@@ -3,3 +3,6 @@ plan.md
 
 # macOS
 .DS_Store
+
+# Local planning worktree (branch "planning", never pushed)
+/planning/
