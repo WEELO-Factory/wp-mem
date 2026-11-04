@@ -16,6 +16,7 @@ wp-mem is the memory Paolo's agents share across sessions and machines. Each mem
 
 - `memory/remember`: store one memory. Send `content` as Markdown (block markup is refused). Add `kind`, `use_class`, `session_id`, `harness`, and a `client_request_id` so a retry returns the same id. CLI: `wp memory remember --content=<markdown>`, or `--content=-` to read the Markdown from stdin.
 - `memory/capture`: append transcript lines of one session, for a harness that has no capture hook. Claude Code and Codex sessions on Paolo's machines are captured by their hooks: never upload those yourself. A capture you upload is digested, but it never confirms your quotes.
+- `memory/context-pack`: the pack a new session reads first, as Markdown. CLI: `wp memory context-pack`.
 - `memory/get`: read one memory by `id`, with its exact Markdown, status and provenance. Read a memory before you act on it. CLI: `wp memory get --id=<id>`.
 - `memory/skill`: this text. CLI: `wp memory skill`.
 

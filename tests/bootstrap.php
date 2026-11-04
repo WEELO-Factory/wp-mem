@@ -29,3 +29,9 @@ foreach ( array(
 		define( $wpmem_constant, $wpmem_seconds );
 	}
 }
+
+if ( ! defined( 'WpMem\\VERSION' ) ) {
+	// The plugin file is never loaded in unit tests; read its VERSION so the two cannot drift.
+	preg_match( "/^const VERSION\s*=\s*'([^']+)';/m", (string) file_get_contents( dirname( __DIR__ ) . '/wp-mem.php' ), $wpmem_version );
+	define( 'WpMem\\VERSION', $wpmem_version[1] ?? '0.0.0' );
+}

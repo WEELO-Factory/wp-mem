@@ -60,10 +60,11 @@ final class Abilities {
 	 */
 	public static function definitions(): array {
 		return array(
-			'memory/remember' => self::remember_definition(),
-			'memory/capture'  => self::capture_definition(),
-			'memory/get'      => self::get_definition(),
-			'memory/skill'    => self::skill_definition(),
+			'memory/remember'     => self::remember_definition(),
+			'memory/capture'      => self::capture_definition(),
+			'memory/get'          => self::get_definition(),
+			'memory/context-pack' => self::context_pack_definition(),
+			'memory/skill'        => self::skill_definition(),
 		);
 	}
 
@@ -338,6 +339,43 @@ final class Abilities {
 				'required'   => array( 'id', 'content', 'status' ),
 			),
 			'execute_callback'    => array( self::class, 'get' ),
+			'permission_callback' => static fn (): bool => current_user_can( 'read_memories' ),
+			'meta'                => array(
+				'public'       => true,
+				'show_in_rest' => true,
+				'annotations'  => array(
+					'readonly'    => true,
+					'destructive' => false,
+					'idempotent'  => true,
+				),
+				'mcp'          => array( 'type' => 'tool' ),
+			),
+		);
+	}
+
+	/**
+	 * @return array<string, mixed>
+	 */
+	private static function context_pack_definition(): array {
+		return array(
+			'label'               => 'Context pack',
+			'description'         => 'What a new session reads first, as Markdown: every active constraint, standing instruction and commitment, the last three daily summaries, the memories since the last daily, and an index of the ids it cites. The header says when the pack is incomplete or the dreamer is behind. Fetch it at session start, and get an id before you act on it.',
+			'category'            => self::CATEGORY,
+			'input_schema'        => array(
+				'type'                 => 'object',
+				'properties'           => array(
+					'budget_tokens' => array(
+						'type'        => 'integer',
+						'minimum'     => ContextPack::MIN_BUDGET,
+						'maximum'     => ContextPack::MAX_BUDGET,
+						'default'     => ContextPack::DEFAULT_BUDGET,
+						'description' => 'Tokens the pack may fill; never-dropped items that do not fit are listed by id.',
+					),
+				),
+				'additionalProperties' => false,
+			),
+			'output_schema'       => array( 'type' => 'string' ),
+			'execute_callback'    => array( ContextPack::class, 'execute' ),
 			'permission_callback' => static fn (): bool => current_user_can( 'read_memories' ),
 			'meta'                => array(
 				'public'       => true,
@@ -645,7 +683,7 @@ final class Abilities {
 	/**
 	 * The Application Password's name, `<host>/<session>`, when the request used one.
 	 */
-	private static function session_label(): string {
+	public static function session_label(): string {
 		$uuid = rest_get_authenticated_app_password();
 		if ( ! is_string( $uuid ) || '' === $uuid ) {
 			return '';
