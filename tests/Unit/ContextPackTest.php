@@ -121,6 +121,15 @@ final class ContextPackTest extends TestCase {
 		$this->assertSame( '2026-11-04', $this->queries[1]['meta_query'][1]['value'], 'only closed days' );
 	}
 
+	public function test_a_standing_item_written_since_the_last_daily_is_not_listed_twice(): void {
+		$this->fill();
+		$this->results['tail'][] = $this->results['standing'][0];
+
+		$pack = $this->build();
+
+		$this->assertSame( 1, substr_count( $pack['markdown'], '- **Never name a branch master**' ) );
+	}
+
 	public function test_a_small_budget_drops_the_dailies_and_lists_them(): void {
 		$this->fill();
 

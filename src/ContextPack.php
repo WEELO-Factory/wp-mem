@@ -118,7 +118,11 @@ final class ContextPack {
 		$tail      = array();
 		$tail_used = 0;
 		$tail_cap  = min( self::TAIL_TOKENS, max( 0, $budget - $used - self::INDEX_TOKENS ) );
+		$in_standing = array_flip( $cited );
 		foreach ( self::tail( false === $since ? $now->modify( '-48 hours' ) : $since ) as $post ) {
+			if ( isset( $in_standing[ (int) $post->ID ] ) ) {
+				continue; // Already in Standing.
+			}
 			$full  = self::item( $post, self::TAIL_BODY_CHARS, false );
 			$short = self::item( $post, 0, false );
 			$line  = $tail_used + Extractor::estimate_tokens( $full ) <= $tail_cap ? $full : $short;
