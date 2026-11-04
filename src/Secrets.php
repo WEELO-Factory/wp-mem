@@ -26,7 +26,7 @@ final class Secrets {
 	private const PATTERNS = array(
 		'private_key_block'       => '/-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----(?:[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----|(?:\s*[A-Za-z0-9+\/=]{16,})*)/',
 		'anthropic_key'           => '/\bsk-ant-[A-Za-z0-9_\-]{20,}/',
-		'openai_key'              => '/\bsk-(?:proj-|svcacct-|admin-)?[A-Za-z0-9_\-]{20,}/',
+		'openai_key'              => '/\bsk-(?!ant-)(?:proj-|svcacct-|admin-)?[A-Za-z0-9_\-]{20,}/',
 		'github_token'            => '/\b(?:gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{40,})/',
 		'slack_token'             => '/\bxox[abposr]-[A-Za-z0-9\-]{10,}/',
 		'aws_access_key'          => '/\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/',

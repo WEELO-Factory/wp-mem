@@ -83,6 +83,13 @@ final class SecretsTest extends TestCase {
 		$this->assertSame( array(), Secrets::find( $text ) );
 	}
 
+	public function test_an_anthropic_key_is_reported_once_not_also_as_an_openai_key(): void {
+		$text = 'sk' . '-ant-api03-' . str_repeat( 'Q7', 20 );
+
+		$this->assertSame( array( 'anthropic_key' ), Secrets::find( $text ) );
+		$this->assertSame( array( 'anthropic_key' => 1 ), Secrets::redact( $text )['counts'] );
+	}
+
 	public function test_counts_add_up_across_patterns(): void {
 		$text = 'gh' . 'p_' . str_repeat( 'Z', 36 ) . ' and gh' . 'o_' . str_repeat( 'Y', 36 ) . ' and AK' . 'IA' . 'QRSTUVWXYZ234567';
 
