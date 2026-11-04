@@ -12,7 +12,12 @@ use RuntimeException;
 use WP_CLI;
 use WP_Error;
 use WpMem\Abilities;
+use WpMem\Capture;
 use WpMem\Cli;
+use WpMem\Dream\Runner;
+use WpMem\Model;
+use WpMem\Tests\Support\InMemoryChunkStore;
+use WpMem\Tests\Support\InMemoryUnitStore;
 use WpMem\Tests\TestCase;
 
 final class CliTest extends TestCase {
@@ -39,6 +44,32 @@ final class CliTest extends TestCase {
 			}
 		};
 		Functions\when( 'wp_get_ability' )->justReturn( $ability );
+	}
+
+	protected function tearDown(): void {
+		Runner::use( null );
+		Capture::use( null );
+		parent::tearDown();
+	}
+
+	/**
+	 * A runner over empty in-memory stores that records what it was asked to do.
+	 *
+	 * @param list<string> $log
+	 */
+	private static function runner( array &$log ): Runner {
+		return new Runner(
+			new InMemoryChunkStore(),
+			new InMemoryUnitStore(),
+			static function () use ( &$log ): array {
+				$log[] = 'extract';
+				return array();
+			},
+			static function ( string $day ) use ( &$log ): array {
+				$log[] = 'summarize ' . $day;
+				return array( 'status' => 'quiet' );
+			}
+		);
 	}
 
 	private function run_verb( string $name, array $assoc_args, string $stdin = '' ): void {
@@ -159,5 +190,68 @@ final class CliTest extends TestCase {
 		$this->expectExceptionMessage( 'The ability memory/get is not registered.' );
 
 		$this->run_verb( 'memory/get', array( 'id' => '1' ) );
+	}
+	public function test_owner_commands_refuse_a_user_without_manage_options(): void {
+		Functions\when( 'current_user_can' )->justReturn( false );
+
+		foreach ( array( 'dream', 'status', 'capture_export' ) as $command ) {
+			try {
+				Cli::$command( array( '1' ), array() );
+				$this->fail( "{$command} ran for an agent" );
+			} catch ( RuntimeException $error ) {
+				$this->assertStringContainsString( 'is an owner command: run it with --user=<an administrator>.', $error->getMessage() );
+			}
+		}
+	}
+
+	public function test_dream_runs_the_due_work_one_day_or_stage_1_alone(): void {
+		Functions\when( 'current_user_can' )->alias( static fn ( string $cap ): bool => 'manage_options' === $cap );
+		Functions\stubs(
+			array(
+				'wp_timezone'   => new \DateTimeZone( 'UTC' ),
+				'get_option'    => array(),
+				'update_option' => true,
+			)
+		);
+		$log = array();
+		Runner::use( self::runner( $log ) );
+
+		Cli::dream( array(), array( 'day' => '2026-11-03' ) );
+		$this->assertSame( array( 'summarize 2026-11-03' ), $log );
+		$this->assertSame( '2026-11-03', json_decode( WP_CLI::$lines[0], true )['day'] );
+
+		Cli::dream( array(), array( 'stage1' => true ) );
+		$this->assertSame( array( 'units' => array(), 'budget_exceeded' => array() ), json_decode( WP_CLI::$lines[1], true ) );
+
+		Cli::dream( array(), array( 'due' => true ) );
+		$this->assertCount( 4, $log, 'the due run checks the last three closed days' );
+
+		$this->expectException( RuntimeException::class );
+		$this->expectExceptionMessage( '--day must be a date as YYYY-MM-DD.' );
+		Cli::dream( array(), array( 'day' => '2026-13-40' ) );
+	}
+
+	public function test_capture_export_prints_lines_in_order_with_placeholders_for_oversize_ones(): void {
+		Functions\when( 'current_user_can' )->justReturn( true );
+		Functions\when( 'get_post_meta' )->justReturn( 'capture' );
+		$store = new InMemoryChunkStore();
+		$store->insert( array( 'capture_id' => 9, 'seq' => 2, 'first_line' => 3, 'last_line' => 3, 'status' => 'oversize', 'bytes' => 40000000, 'reason' => 'line_too_large' ) );
+		$store->insert( array( 'capture_id' => 9, 'seq' => 1, 'first_line' => 1, 'last_line' => 2, 'status' => 'stored' ), "{\"n\":1}\n{\"n\":2}\n" );
+		$store->insert( array( 'capture_id' => 9, 'seq' => 3, 'first_line' => 2, 'last_line' => 2, 'status' => 'conflict' ), "{\"n\":\"other\"}\n" );
+		Capture::use( new Capture( $store ) );
+
+		Cli::capture_export( array( '9' ), array() );
+
+		$this->assertSame( array( "{\"n\":1}\n{\"n\":2}", '{"wpmem":"oversize","line":3,"bytes":40000000,"reason":"line_too_large"}' ), WP_CLI::$lines, 'conflict rows are not part of the transcript' );
+	}
+
+	public function test_capture_export_refuses_a_post_that_is_not_a_capture(): void {
+		Functions\when( 'current_user_can' )->justReturn( true );
+		Functions\when( 'get_post_meta' )->justReturn( 'decision' );
+
+		$this->expectException( RuntimeException::class );
+		$this->expectExceptionMessage( '12 is not a capture.' );
+
+		Cli::capture_export( array( '12' ), array() );
 	}
 }
