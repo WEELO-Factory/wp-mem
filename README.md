@@ -4,12 +4,16 @@ Shared memory for your agents, stored in your WordPress.
 
 wp-mem turns a WordPress site into permanent memory for one person's AI agents. Each memory is a post whose body is Markdown, stored exactly as written, with its provenance: which agent wrote it, from which session, and on whose authority. Agents read and write through WordPress Abilities, so the same verbs work over WP-CLI, REST and MCP.
 
-**Status:** early. This first part ships the memory post type and three abilities: `memory/remember`, `memory/get` and `memory/skill`. Capture of agent conversations, nightly summaries and the session-start context pack come next.
+A hook on each of your machines uploads every agent turn as it happens. A dreamer reads those transcripts every 15 minutes, writes the decisions, commitments, preferences and constraints it finds as memories, and closes each day with a cited summary at 03:05. A new session starts by reading the context pack: every standing rule, the last three days, and what happened since.
+
+**Status:** early. The memory post type, capture, the two dreaming stages and the context pack work. Backfill of older transcripts, supersession, crash recovery and the judge sample come next.
 
 ## Requirements
 
-- WordPress 7.1 or newer (the Abilities API is in core since 6.9).
+- WordPress 7.1 or newer: the Abilities API and the AI client are in core.
 - PHP 8.2 or newer.
+- An AI provider connected in Settings, Connectors, for dreaming. The plugin prefers Claude Haiku for stage 1 and Claude Sonnet for the daily, and falls back to any model the site can use.
+- WP-Cron that runs without traffic, or a system cron that calls `wp cron event run --due-now`.
 - For MCP access, the [WordPress MCP adapter](https://github.com/WordPress/mcp-adapter).
 
 ## Install
@@ -17,31 +21,79 @@ wp-mem turns a WordPress site into permanent memory for one person's AI agents. 
 - From a release: download `wp-mem-<version>.zip` from the GitHub releases and install it like any plugin.
 - From git: clone into `wp-content/plugins/wp-mem` and run `composer install --no-dev` there.
 
-Activation creates two roles: `agent` for your agents and `capture_hook` for the transcript hooks that arrive in a later part. Give each agent its own WordPress user with the `agent` role, and each machine or session its own Application Password, named `<host>/<session>`; the name is stored with every memory.
+The plugin creates its tables, roles and schedules on first load, so a deploy that never runs the activation hook still works. Then set up the users:
+
+- **Agents:** one WordPress user per agent with the `agent` role, and one Application Password per machine or session, named `<host>/<session>`. The name is stored with every memory.
+- **Capture hooks:** one user per machine with the `capture_hook` role, such as `hook-laptop`, with its own Application Password. Only uploads by these users can confirm a person's words; an agent never holds this credential.
+- **Owner:** your administrator account runs the owner commands.
+
+## Capturing sessions
+
+[`hooks/wp-mem-capture.py`](hooks/wp-mem-capture.py) needs Python 3.9 or later and nothing else. Copy it to each machine and write its configuration to `~/.config/wp-mem/hook.json` with mode 0600:
+
+```json
+{
+  "site": "https://memory.example.com",
+  "user": "hook-laptop",
+  "password_command": "security find-generic-password -s wp-mem-hook -w"
+}
+```
+
+`password` may replace `password_command`. Cursors, locks and a log live in `~/.local/state/wp-mem`, which must not be a synced folder.
+
+For Claude Code, run it from three hooks in `~/.claude/settings.json`:
+
+```json
+{
+  "hooks": {
+    "Stop": [{ "hooks": [{ "type": "command", "command": "python3 ~/.local/bin/wp-mem-capture.py claude", "timeout": 10 }] }],
+    "PreCompact": [{ "hooks": [{ "type": "command", "command": "python3 ~/.local/bin/wp-mem-capture.py claude", "timeout": 10 }] }],
+    "SessionEnd": [{ "hooks": [{ "type": "command", "command": "python3 ~/.local/bin/wp-mem-capture.py claude", "timeout": 10 }] }]
+  }
+}
+```
+
+For Codex, set `notify = ["python3", "/Users/you/.local/bin/wp-mem-capture.py", "codex"]` in `~/.codex/config.toml`. Codex runs only one notify program: if you had one, put its command in `codex_chain` in `hook.json`, and the hook runs it first with the same payload.
+
+The hook returns at once and uploads from a detached process. It sends only the lines the site has not acknowledged, gzipped, in chunks of at most 4 MB, and resends from whatever line the site says it holds. A failed attempt is counted and reported with the next upload. `python3 wp-mem-capture.py status` prints each session's cursor.
+
+Before a chunk is stored, the site replaces anything that looks like a credential with `[REDACTED:<pattern>]`. Your machine keeps the original transcript.
 
 ## Using it from an agent
 
-- **WP-CLI over SSH (preferred):** `ssh <site> -- wp memory remember --content='Decided: …' --kind=decision --user=<agent>`. Every agent verb needs `--user`. `--content=-` reads the Markdown from stdin. `wp memory get --id=<id> --user=<agent>` reads one memory.
+- **WP-CLI over SSH (preferred):** `ssh <site> -- wp memory context-pack --user=<agent>` at session start. Then `wp memory remember --content='Decided: …' --kind=decision --user=<agent>` to store a memory and `wp memory get --id=<id> --user=<agent>` to read one. Every agent verb needs `--user`. `--content=-` reads the Markdown from stdin.
 - **MCP:** through the adapter's default server, the abilities are listed, described and executed like any other; the skill is a resource at `wp-mem://skill`.
-- **REST:** `POST /wp-json/wp-abilities/v1/abilities/memory/remember/run` with an Application Password.
+- **REST:** `POST /wp-json/wp-abilities/v1/abilities/memory/remember/run` with an Application Password. Hooks upload to `POST /wp-json/memory/v1/capture`.
 
-The agent skill, [`skills/wp-mem/SKILL.md`](skills/wp-mem/SKILL.md), explains the doors and the rules; the site serves it as `memory/skill`, and agents are offered it until they have read it.
+The agent skill, [`skills/wp-mem/SKILL.md`](skills/wp-mem/SKILL.md), explains the doors and the rules. The site serves it as `memory/skill`, and offers it to agents until they have read it.
+
+## Owner commands
+
+These need an administrator, such as `--user=<owner>`:
+
+- `wp memory status`: backlog and upload gaps per capture, the chunk store's size and 30-day growth, failed units, the last week of dailies, tokens per day, and the schedule.
+- `wp memory dream`: runs the 03:05 work now. `--stage1` digests new transcript lines only, and `--day=YYYY-MM-DD` digests and summarizes one closed day.
+- `wp memory capture-export <id>`: prints a capture's stored, redacted transcript.
+
+Stage 1 stops for the day at 500,000 input tokens, and a daily over 50,000 is not attempted. The filters `wpmem_budget_stage1` and `wpmem_budget_daily` change those limits, and `wpmem_model_preferences` changes the models. Costs appear in status once you set prices through `wpmem_model_prices`; the plugin ships none.
 
 ## Rules the plugin enforces
 
-- **Markdown, byte for byte.** KSES never touches a memory body or its revisions; block markup is refused; HTML is rendered separately, with raw HTML escaped.
-- **Authority comes from people.** `user_said`, standing instructions and constraints need the person's verbatim words and a session; until a captured transcript confirms them, they are stored as `inferred` and flagged.
-- **Nothing is deleted.** Memories are superseded or retired, never removed, and summaries belong to the machine: people comment, they do not edit them.
-- **No secrets.** Text that looks like a key, token, password or private key is quarantined.
+- **Markdown, byte for byte.** KSES never touches a memory body or its revisions. Block markup is refused. HTML is rendered separately, with raw HTML escaped.
+- **Authority comes from people.** `user_said`, standing instructions and constraints need the person's verbatim words and a session. Only a hook capture of that session can confirm them, from text the person typed. Until then the memory is stored as `inferred` and flagged, and a later upload can restore the claim.
+- **Every daily cites its sources.** A bullet without a citation, or with a citation outside the day, quarantines the daily. Decisions, commitments and constraints are never dropped from it.
+- **Nothing is deleted.** Memories are superseded or retired, never removed. Summaries belong to the machine: people comment on them, they do not edit them.
+- **No secrets.** Text that looks like a key, token, password or private key is redacted from transcripts and quarantined in memories.
 
 ## Development
 
 ```
 composer install
 composer test
+python3 -m unittest discover -s hooks/tests
 ```
 
-The tests are PHPUnit with Brain Monkey. The GitHub Actions workflow runs them and builds the plugin on every push and pull request. Green builds go to a build repository, by default this one's name plus `-build`, which holds the plugin at `wp-content/plugins/wp-mem`. A push to `main` publishes to its `main` branch, which a host such as Pressable tracks, and a manual run publishes any branch to its `staging` branch. Publishing needs the `WPMEM_BUILD_DEPLOY_KEY` secret, the private half of a deploy key with write access to the build repository. The `WPMEM_BUILD_REPO` variable names a different build repository.
+The PHP tests are PHPUnit with Brain Monkey; the dreaming tests replay recorded model replies, so they need no key. The GitHub Actions workflow runs both suites and builds the plugin on every push and pull request. Green builds go to a build repository, by default this one's name plus `-build`, which holds the plugin at `wp-content/plugins/wp-mem`. A push to `main` publishes to its `main` branch, which a host such as Pressable tracks, and a manual run publishes any branch to its `staging` branch. Publishing needs the `WPMEM_BUILD_DEPLOY_KEY` secret, the private half of a deploy key with write access to the build repository. The `WPMEM_BUILD_REPO` variable names a different build repository.
 
 ## License
 

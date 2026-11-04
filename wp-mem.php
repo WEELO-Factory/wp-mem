@@ -3,7 +3,7 @@
  * Plugin Name:       wp-mem
  * Plugin URI:        https://github.com/p3ob7o/wp-mem
  * Description:       Permanent, human-readable memory for one person's AI agents: Markdown memories with provenance, served through WordPress Abilities over WP-CLI, REST and MCP.
- * Version:           0.1.0
+ * Version:           0.2.0
  * Requires at least: 7.1
  * Requires PHP:      8.2
  * Author:            Paolo Belcastro
@@ -20,7 +20,7 @@ namespace WpMem;
 
 defined( 'ABSPATH' ) || exit;
 
-const VERSION     = '0.1.0';
+const VERSION     = '0.2.0';
 const PLUGIN_FILE = __FILE__;
 
 // Release builds ship vendor/ (league/commonmark); a bare git checkout needs `composer install`.
