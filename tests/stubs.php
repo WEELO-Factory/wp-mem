@@ -89,3 +89,36 @@ if ( ! class_exists( 'WP_Application_Passwords' ) ) {
 		}
 	}
 }
+
+if ( ! class_exists( 'WP_CLI' ) ) {
+	/**
+	 * Minimal WP_CLI: records commands and lines; error() throws instead of exiting.
+	 */
+	class WP_CLI {
+		/** @var array<string, array{callable, array<string, mixed>}> */
+		public static array $commands = array();
+		/** @var list<string> */
+		public static array $lines = array();
+
+		/**
+		 * @param array<string, mixed> $args
+		 */
+		public static function add_command( string $name, callable $callable, array $args = array() ): bool {
+			self::$commands[ $name ] = array( $callable, $args );
+			return true;
+		}
+
+		public static function line( string $message = '' ): void {
+			self::$lines[] = $message;
+		}
+
+		public static function error( string $message ): never {
+			throw new RuntimeException( $message );
+		}
+
+		public static function reset(): void {
+			self::$commands = array();
+			self::$lines    = array();
+		}
+	}
+}

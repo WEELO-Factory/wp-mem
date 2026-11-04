@@ -14,7 +14,7 @@ wp-mem is the memory Paolo's agents share across sessions and machines. Each mem
 
 ## Abilities
 
-- `memory/remember`: store one memory. Send `content` as Markdown (block markup is refused). Add `kind`, `use_class`, `session_id`, `harness`, and a `client_request_id` so a retry returns the same id. CLI: `wp memory remember --content=<markdown>` or pipe the Markdown on stdin.
+- `memory/remember`: store one memory. Send `content` as Markdown (block markup is refused). Add `kind`, `use_class`, `session_id`, `harness`, and a `client_request_id` so a retry returns the same id. CLI: `wp memory remember --content=<markdown>`, or `--content=-` to read the Markdown from stdin.
 - `memory/get`: read one memory by `id`, with its exact Markdown, status and provenance. Read a memory before you act on it. CLI: `wp memory get --id=<id>`.
 - `memory/skill`: this text. CLI: `wp memory skill`.
 
