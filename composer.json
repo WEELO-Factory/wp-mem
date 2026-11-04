@@ -1,0 +1,39 @@
+{
+	"name": "p3ob7o/wp-mem",
+	"description": "Permanent, human-readable memory for one person's AI agents, stored in WordPress.",
+	"type": "wordpress-plugin",
+	"license": "GPL-2.0-or-later",
+	"authors": [
+		{
+			"name": "Paolo Belcastro"
+		}
+	],
+	"require": {
+		"php": ">=8.2",
+		"league/commonmark": "^2.7"
+	},
+	"require-dev": {
+		"brain/monkey": "^2.6",
+		"phpunit/phpunit": "^11.5",
+		"yoast/phpunit-polyfills": "^3.1"
+	},
+	"autoload": {
+		"psr-4": {
+			"WpMem\\": "src/"
+		}
+	},
+	"autoload-dev": {
+		"psr-4": {
+			"WpMem\\Tests\\": "tests/"
+		}
+	},
+	"scripts": {
+		"test": "phpunit"
+	},
+	"config": {
+		"platform": {
+			"php": "8.2.0"
+		},
+		"sort-packages": true
+	}
+}

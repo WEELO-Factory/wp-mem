@@ -6,3 +6,10 @@ plan.md
 
 # Local planning worktree (branch "planning", never pushed)
 /planning/
+
+# Composer and PHPUnit
+/vendor/
+/.phpunit.cache/
+
+# Build output of the deploy workflow
+/build/
