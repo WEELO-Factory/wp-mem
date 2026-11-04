@@ -65,7 +65,7 @@ use_class:
 - observation: something seen in tool output.
 - fact: everything else.
 
-Skip greetings, acknowledgements, transient debugging steps, and anything an agent could read from the code or the files. Extract only from the lines inside <slice>; <context> is earlier conversation, shown to explain the slice. Return at most 12 memories; none is a fine answer.
+Skip greetings, acknowledgements, transient debugging steps, and anything an agent could read from the code or the files. Extract only from the lines inside <slice>; <context> is earlier conversation, shown to explain the slice. <remembered> lists what is already stored for this session: do not repeat it. Return at most 12 memories; none is a fine answer.
 
 importance: 5 for a decision or constraint that changes how agents work, 1 for a minor detail.
 
@@ -141,13 +141,14 @@ PROMPT;
 		$timezone = wp_timezone();
 		$digest   = trim( (string) get_post_field( 'post_content', $unit['capture_id'] ) );
 		$prompt   = sprintf(
-			"Session %s %s, capture %d. Day %s (%s).\n\n<digest>\n%s\n</digest>\n\n<context>\n%s\n</context>\n\n<slice lines=\"%d-%d\">\n%s\n</slice>",
+			"Session %s %s, capture %d. Day %s (%s).\n\n<digest>\n%s\n</digest>\n\n<remembered>\n%s\n</remembered>\n\n<context>\n%s\n</context>\n\n<slice lines=\"%d-%d\">\n%s\n</slice>",
 			$unit['harness'],
 			$unit['session_id'],
 			$unit['capture_id'],
 			$unit['day'],
 			$timezone->getName(),
 			'' === $digest || self::PENDING_DIGEST === $digest ? '(none yet)' : $digest,
+			self::remembered( $unit['session_id'] ),
 			array() === $context ? '(none)' : Transcript::render( $context, $timezone ),
 			$unit['first_line'],
 			$unit['last_line'],
@@ -257,6 +258,42 @@ PROMPT;
 			$time = $part['time'] ?? $time;
 		}
 		return $time ?? ( $parts[0]['time'] ?? null );
+	}
+
+	/**
+	 * Titles of what agents and earlier units already stored for the session,
+	 * so stage 1 does not write the same claim twice.
+	 */
+	private static function remembered( string $session_id ): string {
+		$posts = get_posts(
+			array(
+				'post_type'        => Model::POST_TYPE,
+				'post_status'      => 'publish',
+				'numberposts'      => 40,
+				'orderby'          => 'date',
+				'order'            => 'DESC',
+				'no_found_rows'    => true,
+				'suppress_filters' => false,
+				'meta_query'       => array( // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_query
+					array(
+						'key'   => Model::meta_key( 'session_id' ),
+						'value' => $session_id,
+					),
+					array(
+						'key'     => Model::meta_key( 'kind' ),
+						'value'   => Model::MACHINE_KINDS,
+						'compare' => 'NOT IN',
+					),
+				),
+			)
+		);
+		$titles = array();
+		foreach ( $posts as $post ) {
+			if ( $post instanceof \WP_Post ) {
+				$titles[] = '- ' . $post->post_title . ' [[m:' . $post->ID . ']]';
+			}
+		}
+		return array() === $titles ? '(none)' : implode( "\n", $titles );
 	}
 
 	public static function estimate_tokens( string $text ): int {
