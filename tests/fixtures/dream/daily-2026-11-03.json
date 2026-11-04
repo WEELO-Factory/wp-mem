@@ -1,0 +1,66 @@
+{
+ "note": "A replayed daily reply for the memories built in tests/Unit/Dream/DailyTest.php. Synthetic.",
+ "model": "claude-sonnet-5-5",
+ "tokens_in": 3200,
+ "tokens_out": 410,
+ "data": {
+  "sections": {
+   "decisions": [
+    {
+     "text": "Agents use WP-CLI over SSH first and MCP as the fallback.",
+     "cites": [
+      201
+     ]
+    }
+   ],
+   "preferences": [
+    {
+     "text": "Branch naming: \"never name a branch master\".",
+     "cites": [
+      202
+     ]
+    },
+    {
+     "text": "Tests always run before a deploy.",
+     "cites": [
+      205
+     ]
+    }
+   ],
+   "commitments": [],
+   "open_questions": [],
+   "entities": [
+    {
+     "text": "jupiter, sol, the wp-mem plugin.",
+     "cites": [
+      201,
+      204
+     ]
+    }
+   ],
+   "facts": [
+    {
+     "text": "jupiter's disk is 92% full.",
+     "cites": [
+      204
+     ]
+    }
+   ],
+   "corrections": [],
+   "contradictions": [],
+   "other": [
+    {
+     "text": "Paolo prefers tea in the afternoon.",
+     "cites": [
+      206
+     ]
+    }
+   ]
+  },
+  "expand": [
+   "the SSH door",
+   "branch naming",
+   "jupiter's disk"
+  ]
+ }
+}

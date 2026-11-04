@@ -59,6 +59,7 @@ if ( ! class_exists( 'WP_Post' ) ) {
 		public string $post_content_filtered = '';
 		public string $post_author = '0';
 		public int $post_parent = 0;
+		public string $post_date = '0000-00-00 00:00:00';
 		public string $post_date_gmt = '0000-00-00 00:00:00';
 		public string $post_modified_gmt = '0000-00-00 00:00:00';
 
