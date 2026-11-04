@@ -1,0 +1,14 @@
+/.git
+/.github
+/.gitignore
+/.distignore
+/.phpunit.cache
+/.DS_Store
+/build
+/hooks
+/planning
+/plan.md
+/tests
+/phpunit.xml.dist
+/composer.json
+/composer.lock
