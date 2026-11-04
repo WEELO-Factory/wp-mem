@@ -106,7 +106,7 @@ final class CaptureTest extends TestCase {
 		return implode( "\n", array_map( static fn ( array $entry ): string => (string) json_encode( $entry, JSON_UNESCAPED_SLASHES ), $entries ) ) . "\n";
 	}
 
-	private static function turn( string $text, string $time = '2026-11-04T09:00:00Z' ): array {
+	private static function turn( string $text, string $time = '2026-11-03T09:00:00Z' ): array {
 		return array(
 			'type'        => 'user',
 			'promptSource' => 'typed',
@@ -155,7 +155,7 @@ final class CaptureTest extends TestCase {
 	}
 
 	public function test_the_first_chunk_creates_the_capture_and_dates_it_at_the_session_start(): void {
-		$text   = self::jsonl( array( self::turn( 'Keep the branch named main.', '2026-11-04T08:00:00Z' ), self::turn( 'Thanks.' ) ) );
+		$text   = self::jsonl( array( self::turn( 'Keep the branch named main.', '2026-11-03T08:00:00Z' ), self::turn( 'Thanks.' ) ) );
 		$result = $this->send( $text, 1 );
 
 		$this->assertSame( 'stored', $result['status'] );
@@ -165,10 +165,16 @@ final class CaptureTest extends TestCase {
 		$this->assertSame( 'hook', $this->meta[ $capture ][ Model::meta_key( 'source' ) ] );
 		$this->assertSame( 'hook:claude-code:' . self::SESSION, $this->meta[ $capture ][ Model::meta_key( 'capture_key' ) ] );
 		$this->assertSame( 2, $this->meta[ $capture ][ Model::meta_key( 'held_through' ) ] );
-		$this->assertSame( '2026-11-04 08:00:00', $this->updates[0]['post_date_gmt'] );
+		$this->assertSame( '2026-11-03 08:00:00', $this->updates[0]['post_date_gmt'] );
 		$this->assertSame( $text, $this->store->text( $result['chunk_id'] ), 'a clean chunk is stored byte for byte' );
-		$this->assertSame( '2026-11-04 08:00:00', $this->store->rows[1]['first_gmt'] );
-		$this->assertSame( '2026-11-04 09:00:00', $this->store->rows[1]['last_gmt'] );
+		$this->assertSame( '2026-11-03 08:00:00', $this->store->rows[1]['first_gmt'] );
+		$this->assertSame( '2026-11-03 09:00:00', $this->store->rows[1]['last_gmt'] );
+	}
+
+	public function test_a_session_start_ahead_of_the_server_clock_is_dated_now(): void {
+		$this->send( self::jsonl( array( self::turn( 'From a machine whose clock runs fast.', gmdate( 'Y-m-d\\TH:i:s\\Z', time() + 3600 ) ) ) ), 1 );
+
+		$this->assertLessThanOrEqual( gmdate( 'Y-m-d H:i:s' ), $this->updates[0]['post_date_gmt'], 'a future post_date would make the capture a scheduled post' );
 	}
 
 	public function test_only_a_chunk_that_starts_after_the_held_lines_is_accepted(): void {

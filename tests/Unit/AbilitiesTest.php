@@ -155,6 +155,21 @@ final class AbilitiesTest extends TestCase {
 		$this->assertTrue( $meta['unverified_origin'] );
 	}
 
+	public function test_a_future_valid_from_is_kept_but_the_post_is_dated_now(): void {
+		Functions\when( 'wp_set_object_terms' )->justReturn( array() );
+		$future = gmdate( 'Y-m-d\\TH:i:s\\Z', time() + 7200 );
+
+		Abilities::remember(
+			array(
+				'content'    => 'The move happens next week.',
+				'valid_from' => $future,
+			)
+		);
+
+		$this->assertSame( $future, $this->inserted_meta()['valid_from'] );
+		$this->assertLessThanOrEqual( gmdate( 'Y-m-d H:i:s' ), $this->inserted['post_date_gmt'], 'a future post_date would hide the memory as a scheduled post' );
+	}
+
 	public function test_a_user_said_constraint_stands_when_a_hook_capture_has_the_quote(): void {
 		Functions\when( 'wp_set_object_terms' )->justReturn( array() );
 		$store = new InMemoryChunkStore();

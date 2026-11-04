@@ -508,7 +508,8 @@ final class Abilities {
 			$meta['importance'] = (int) $input['importance'];
 		}
 
-		$date_gmt = gmdate( 'Y-m-d H:i:s', $valid_from );
+		// post_date is when it happened, but never later than now: a future date would make it a scheduled post.
+		$date_gmt = gmdate( 'Y-m-d H:i:s', min( $valid_from, time() ) );
 		$id       = wp_insert_post(
 			wp_slash(
 				array(

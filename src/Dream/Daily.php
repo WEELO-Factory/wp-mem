@@ -521,6 +521,9 @@ PROMPT;
 			$prefixed[ Model::meta_key( $name ) ] = $value;
 		}
 		$end_of_day = DateTimeImmutable::createFromFormat( '!Y-m-d H:i:s', $day . ' 23:59:59', wp_timezone() );
+		if ( false !== $end_of_day && $end_of_day->getTimestamp() > time() ) {
+			$end_of_day = ( new DateTimeImmutable( '@' . time() ) )->setTimezone( wp_timezone() );
+		}
 		$postarr    = array(
 			'post_type'      => Model::POST_TYPE,
 			'post_status'    => $status,

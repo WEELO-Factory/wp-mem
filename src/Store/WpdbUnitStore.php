@@ -110,8 +110,8 @@ final class WpdbUnitStore implements UnitStore {
 		global $wpdb;
 		$table  = Schema::units();
 		$counts = array();
-		foreach ( (array) $wpdb->get_results( "SELECT stage, status, COUNT(*) AS n FROM {$table} GROUP BY stage, status", ARRAY_A ) as $row ) {
-			$counts[ (string) $row['stage'] ][ (string) $row['status'] ] = (int) $row['n'];
+		foreach ( (array) $wpdb->get_results( "SELECT stage, status, COUNT(*) AS row_count FROM {$table} GROUP BY stage, status", ARRAY_A ) as $row ) {
+			$counts[ (string) $row['stage'] ][ (string) $row['status'] ] = (int) $row['row_count'];
 		}
 		return $counts;
 	}

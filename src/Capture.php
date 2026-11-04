@@ -548,7 +548,7 @@ final class Capture {
 		}
 		if ( null !== $session_start ) {
 			// The capture's post_date is the session start (plan 4.1), so captures sort by when they happened.
-			$gmt = gmdate( 'Y-m-d H:i:s', $session_start );
+			$gmt = gmdate( 'Y-m-d H:i:s', min( $session_start, time() ) );
 			wp_update_post(
 				array(
 					'ID'            => $capture_id,

@@ -266,6 +266,25 @@ final class RunnerTest extends TestCase {
 		$this->assertCount( 2, $this->summarized, 'a done daily unit can be claimed again for a re-dream' );
 	}
 
+	public function test_a_day_that_has_not_closed_gets_no_daily(): void {
+		$today = ( new DateTimeImmutable( 'now', new DateTimeZone( 'Europe/Madrid' ) ) )->format( 'Y-m-d' );
+
+		$report = $this->runner()->dream_day( $today );
+
+		$this->assertSame( 'not_closed', $report['status'] );
+		$this->assertSame( array(), $this->summarized );
+	}
+
+	public function test_a_re_dream_adds_its_tokens_to_what_the_day_already_cost(): void {
+		$runner = $this->runner();
+		$runner->dream_day( '2026-11-03' );
+		$runner->dream_day( '2026-11-03' );
+
+		$daily = array_values( array_filter( $this->units->rows, static fn ( array $row ): bool => 'daily' === $row['stage'] ) )[0];
+		$this->assertSame( 6000, $daily['tokens_in'] );
+		$this->assertSame( 2, $daily['attempts'] );
+	}
+
 	public function test_the_daily_waits_while_stage_1_has_a_backlog_for_the_day(): void {
 		$this->extract_results = array( new WP_Error( 'prompt_network_error', 'timeout' ) );
 

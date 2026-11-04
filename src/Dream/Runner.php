@@ -205,7 +205,7 @@ final class Runner {
 			'days'   => array(),
 		);
 		for ( $back = self::DAYS_BACK; $back >= 1; $back-- ) {
-			$report['days'][] = $this->dream_day( $local->modify( "-{$back} day" )->format( 'Y-m-d' ) );
+			$report['days'][] = $this->dream_day( $local->modify( "-{$back} day" )->format( 'Y-m-d' ), $now );
 		}
 		update_option( self::LAST_RUN_OPTION, gmdate( 'Y-m-d\TH:i:s\Z', $now ), false );
 		return $report;
@@ -216,7 +216,14 @@ final class Runner {
 	 *
 	 * @return array<string, mixed>
 	 */
-	public function dream_day( string $day ): array {
+	public function dream_day( string $day, ?int $now = null ): array {
+		$today = ( new DateTimeImmutable( '@' . ( $now ?? time() ) ) )->setTimezone( wp_timezone() )->format( 'Y-m-d' );
+		if ( $day >= $today ) {
+			return array(
+				'day'    => $day,
+				'status' => 'not_closed',
+			);
+		}
 		$stage1 = $this->stage1( 50, $day );
 		$report = array(
 			'day'          => $day,
@@ -251,8 +258,9 @@ final class Runner {
 				'model'          => (string) ( $result['model'] ?? '' ),
 				'prompt_version' => Daily::PROMPT_VERSION,
 				'input_hash'     => (string) ( $result['input_hash'] ?? '' ),
-				'tokens_in'      => (int) ( $result['tokens_in'] ?? 0 ),
-				'tokens_out'     => (int) ( $result['tokens_out'] ?? 0 ),
+				// A re-dream adds to what the day already cost; an unchanged day adds nothing.
+				'tokens_in'      => (int) $row['tokens_in'] + (int) ( $result['tokens_in'] ?? 0 ),
+				'tokens_out'     => (int) $row['tokens_out'] + (int) ( $result['tokens_out'] ?? 0 ),
 				'cost_usd'       => $result['cost_usd'] ?? null,
 				'output_ids'     => (string) wp_json_encode( isset( $result['id'] ) ? array( (int) $result['id'] ) : array() ),
 				'error'          => 'budget_exceeded' === $result['status'] ? 'budget_exceeded' : null,
@@ -278,6 +286,10 @@ final class Runner {
 		foreach ( $held as $capture_id => $through ) {
 			$done = $digested[ $capture_id ] ?? 0;
 			$gap  = (string) get_post_meta( $capture_id, Model::meta_key( 'last_gap' ), true );
+			$seen = '' === $gap ? false : strtotime( (string) ( json_decode( $gap, true )['reported_gmt'] ?? '' ) );
+			if ( false === $seen || $seen < $now - 7 * DAY_IN_SECONDS ) {
+				$gap = ''; // Gap reports older than a week are history.
+			}
 			if ( $through <= $done && '' === $gap ) {
 				continue;
 			}
@@ -537,8 +549,8 @@ final class Runner {
 				'model'          => $result['model'],
 				'prompt_version' => Extractor::PROMPT_VERSION,
 				'input_hash'     => $result['input_hash'],
-				'tokens_in'      => $result['tokens_in'],
-				'tokens_out'     => $result['tokens_out'],
+				'tokens_in'      => (int) $row['tokens_in'] + $result['tokens_in'],
+				'tokens_out'     => (int) $row['tokens_out'] + $result['tokens_out'],
 				'cost_usd'       => $result['cost_usd'],
 				'output_ids'     => (string) wp_json_encode( $result['memory_ids'] ),
 			)
