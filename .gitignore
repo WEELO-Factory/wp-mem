@@ -13,3 +13,4 @@ plan.md
 
 # Build output of the deploy workflow
 /build/
+__pycache__/
