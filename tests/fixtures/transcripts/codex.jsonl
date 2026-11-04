@@ -1,0 +1,12 @@
+{"timestamp":"2026-11-03T10:00:00.000Z","type":"session_meta","payload":{"id":"019a0000-1111-7222-8333-444455556666","cwd":"/tmp/project","originator":"codex_cli_rs","cli_version":"0.166.0"}}
+{"timestamp":"2026-11-03T10:00:01.000Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"# AGENTS.md instructions\n\n<INSTRUCTIONS>\nBe brief.\n</INSTRUCTIONS>"},{"type":"input_text","text":"<environment_context>\n  <cwd>/tmp/project</cwd>\n</environment_context>"}]}}
+{"timestamp":"2026-11-03T10:00:02.000Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"Use the staging site for every test.\n"}]}}
+{"timestamp":"2026-11-03T10:00:03.000Z","type":"response_item","payload":{"type":"reasoning","summary":[],"encrypted_content":"abc"}}
+{"timestamp":"2026-11-03T10:00:04.000Z","type":"response_item","payload":{"type":"function_call","name":"exec_command","arguments":"{\"cmd\":\"ls\"}","call_id":"c1"}}
+{"timestamp":"2026-11-03T10:00:05.000Z","type":"response_item","payload":{"type":"function_call_output","call_id":"c1","output":"file1\nfile2"}}
+{"timestamp":"2026-11-03T10:00:06.000Z","type":"response_item","payload":{"type":"custom_tool_call","name":"exec","input":"text(1)","call_id":"c2"}}
+{"timestamp":"2026-11-03T10:00:07.000Z","type":"response_item","payload":{"type":"custom_tool_call_output","call_id":"c2","output":"[{\"type\":\"input_text\",\"text\":\"Script completed\"}]"}}
+{"timestamp":"2026-11-03T10:00:08.000Z","type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"Done: staging only."}]}}
+{"timestamp":"2026-11-03T10:00:09.000Z","type":"response_item","payload":{"type":"message","role":"developer","content":[{"type":"input_text","text":"You are Codex."}]}}
+{"timestamp":"2026-11-03T10:00:10.000Z","type":"event_msg","payload":{"type":"token_count","info":null}}
+{"timestamp":"2026-11-03T10:00:11.000Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"The following is the Codex agent history whose request action you are assessing. Approve?"}]}}
