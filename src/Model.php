@@ -30,8 +30,8 @@ final class Model {
 	public const META_PREFIX     = '_wpmem_';
 	public const VERSION_OPTION  = 'wpmem_model_version';
 
-	/** Bump when roles, capabilities or seeded terms change; deploys run no activation hook. */
-	public const MODEL_VERSION = 1;
+	/** Bump when roles, capabilities, seeded terms or tables change; deploys run no activation hook. */
+	public const MODEL_VERSION = 2;
 
 	public const KINDS = array( 'event', 'fact', 'preference', 'decision', 'commitment', 'belief', 'procedure', 'guideline', 'note', 'summary', 'capture' );
 
@@ -78,6 +78,23 @@ final class Model {
 		'valid_until'        => 'string',
 		'redactions'         => 'integer',
 		'quarantine_reason'  => 'string',
+		// Captures: identity, uploader class (D17), what the chunk table holds, gap reports (D12).
+		'source'             => 'string',
+		'capture_key'        => 'string',
+		'held_through'       => 'integer',
+		'last_seq'           => 'integer',
+		'failed_attempts'    => 'integer',
+		'last_gap'           => 'string',
+		// Memories written by the dreamer: the unit that wrote them.
+		'dream_unit'         => 'integer',
+		// Summaries: period, structured output and audit meta.
+		'period'             => 'string',
+		'summary_json'       => 'string',
+		'prompt_version'     => 'string',
+		'input_hash'         => 'string',
+		'tokens_in'          => 'integer',
+		'tokens_out'         => 'integer',
+		'validation'         => 'string',
 	);
 
 	/**
@@ -87,6 +104,7 @@ final class Model {
 	 */
 	public const MULTI_META = array(
 		'derived_from' => 'integer',
+		'summarizes'   => 'integer',
 	);
 
 	/**
@@ -133,6 +151,7 @@ final class Model {
 	}
 
 	private static function upgrade(): void {
+		Store\Schema::install();
 		self::sync_roles();
 		if ( ! term_exists( self::DEFAULT_SPACE, self::SPACE_TAXONOMY ) ) {
 			wp_insert_term(

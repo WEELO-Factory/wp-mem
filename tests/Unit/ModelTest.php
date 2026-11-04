@@ -242,7 +242,14 @@ final class ModelTest extends TestCase {
 	}
 
 	public function test_upgrades_run_once_per_model_version(): void {
+		$GLOBALS['wpdb'] = new class() {
+			public string $prefix = 'wp_';
+			public function get_charset_collate(): string {
+				return 'DEFAULT CHARACTER SET utf8mb4';
+			}
+		};
 		Functions\expect( 'get_option' )->twice()->andReturn( 0, Model::MODEL_VERSION );
+		Functions\expect( 'dbDelta' )->once()->with( Mockery::type( 'array' ) );
 		Functions\expect( 'add_role' )->twice();
 		Functions\when( 'get_role' )->justReturn( null );
 		Functions\expect( 'term_exists' )->once()->andReturn( null );
