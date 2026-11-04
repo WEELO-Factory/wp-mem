@@ -48,7 +48,9 @@ final class CliTest extends TestCase {
 	public function test_one_command_per_ability_with_a_synopsis_from_its_schema(): void {
 		Cli::register();
 
-		$this->assertSame( array( 'memory remember', 'memory get', 'memory skill' ), array_keys( WP_CLI::$commands ) );
+		$verbs = array_map( static fn ( string $name ): string => 'memory ' . substr( $name, strlen( 'memory/' ) ), array_keys( Abilities::definitions() ) );
+		$this->assertSame( $verbs, array_slice( array_keys( WP_CLI::$commands ), 0, count( $verbs ) ), 'one command per ability, in registry order' );
+		$this->assertContains( 'memory capture', $verbs );
 		$get = WP_CLI::$commands['memory get'][1]['synopsis'];
 		$this->assertSame( array( 'type' => 'assoc', 'name' => 'id', 'optional' => false, 'description' => 'id' ), $get[0] );
 		$remember = array_column( WP_CLI::$commands['memory remember'][1]['synopsis'], null, 'name' );

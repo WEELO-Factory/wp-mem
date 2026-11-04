@@ -122,3 +122,57 @@ if ( ! class_exists( 'WP_CLI' ) ) {
 		}
 	}
 }
+
+if ( ! class_exists( 'WP_REST_Request' ) ) {
+	/**
+	 * Minimal WP_REST_Request: headers are canonicalized as core does.
+	 */
+	class WP_REST_Request {
+		/** @var array<string, string> */
+		private array $headers = array();
+
+		private string $body = '';
+
+		/**
+		 * @param array<string, string> $headers
+		 */
+		public function __construct( array $headers = array(), string $body = '' ) {
+			foreach ( $headers as $name => $value ) {
+				$this->headers[ strtolower( str_replace( '-', '_', $name ) ) ] = $value;
+			}
+			$this->body = $body;
+		}
+
+		public function get_header( string $key ): ?string {
+			return $this->headers[ strtolower( str_replace( '-', '_', $key ) ) ] ?? null;
+		}
+
+		public function get_body(): string {
+			return $this->body;
+		}
+	}
+}
+
+if ( ! class_exists( 'WP_REST_Response' ) ) {
+	/**
+	 * Minimal WP_REST_Response: data, status and headers.
+	 */
+	class WP_REST_Response {
+		/** @var array<string, string> */
+		public array $headers = array();
+
+		public function __construct( public mixed $data = null, public int $status = 200 ) {}
+
+		public function header( string $key, string $value ): void {
+			$this->headers[ $key ] = $value;
+		}
+
+		public function get_status(): int {
+			return $this->status;
+		}
+
+		public function get_data(): mixed {
+			return $this->data;
+		}
+	}
+}

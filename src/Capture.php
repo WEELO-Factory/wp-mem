@@ -44,7 +44,21 @@ final class Capture {
 
 	private const INFLATE_STEP = 4096;
 
+	/** HTTP status per protocol outcome on the raw route; the rest are 200. */
+	private const HTTP_STATUS = array(
+		'gap'      => 409,
+		'overlap'  => 409,
+		'rejected' => 422,
+	);
+
 	private static ?self $instance = null;
+
+	/**
+	 * Raw bodies received by the upload route, by one-time token, for this request only.
+	 *
+	 * @var array<string, string>
+	 */
+	private static array $uploads = array();
 
 	public function __construct( private ChunkStore $chunks ) {}
 
@@ -61,6 +75,140 @@ final class Capture {
 
 	public function chunks(): ChunkStore {
 		return $this->chunks;
+	}
+
+	public static function register(): void {
+		add_action( 'rest_api_init', array( self::class, 'register_route' ) );
+	}
+
+	/**
+	 * `POST /wp-json/memory/v1/capture`: a gzip body with the range in headers.
+	 */
+	public static function register_route(): void {
+		register_rest_route(
+			'memory/v1',
+			'/capture',
+			array(
+				'methods'             => 'POST',
+				'callback'            => array( self::class, 'handle_upload' ),
+				'permission_callback' => static fn (): bool => current_user_can( 'capture_memories' ),
+			)
+		);
+	}
+
+	/**
+	 * Hands the raw body to the `memory/capture` ability through a one-time
+	 * token, so every door runs the same ability and one code path (A6).
+	 */
+	public static function handle_upload( \WP_REST_Request $request ): \WP_REST_Response|WP_Error {
+		$ability = wp_get_ability( 'memory/capture' );
+		if ( null === $ability ) {
+			return new WP_Error( 'wpmem_no_abilities', 'The Abilities API is not available on this site.', array( 'status' => 500 ) );
+		}
+		$input = array(
+			'harness'    => (string) $request->get_header( 'x_wpmem_harness' ),
+			'session_id' => (string) $request->get_header( 'x_wpmem_session' ),
+			'first_line' => (int) $request->get_header( 'x_wpmem_first_line' ),
+			'last_line'  => (int) $request->get_header( 'x_wpmem_last_line' ),
+			'sha256'     => strtolower( (string) $request->get_header( 'x_wpmem_sha256' ) ),
+		);
+		foreach ( array(
+			'failed_attempts' => 'x_wpmem_failed_attempts',
+			'oversize_bytes'  => 'x_wpmem_oversize',
+		) as $field => $header ) {
+			$value = (string) $request->get_header( $header );
+			if ( '' !== $value ) {
+				$input[ $field ] = (int) $value;
+			}
+		}
+		$first_failure = (string) $request->get_header( 'x_wpmem_first_failure' );
+		if ( '' !== $first_failure ) {
+			$input['first_failure'] = $first_failure;
+		}
+
+		$token = null;
+		if ( ! isset( $input['oversize_bytes'] ) ) {
+			$token                   = wp_generate_password( 32, false, false );
+			self::$uploads[ $token ] = (string) $request->get_body();
+			$input['upload_token']   = $token;
+		}
+		try {
+			$result = $ability->execute( $input );
+		} finally {
+			if ( null !== $token ) {
+				unset( self::$uploads[ $token ] );
+			}
+		}
+		if ( $result instanceof WP_Error ) {
+			return $result;
+		}
+		$response = new \WP_REST_Response( $result, self::HTTP_STATUS[ $result['status'] ] ?? 200 );
+		$response->header( 'X-WpMem-Held-Through', (string) $result['held_through'] );
+		return $response;
+	}
+
+	/**
+	 * The `memory/capture` ability: the body arrives through the raw route's
+	 * token or as base64, then one path stores it.
+	 *
+	 * @param array<string, mixed> $input
+	 * @return array<string, mixed>|WP_Error
+	 */
+	public static function execute( array $input ): array|WP_Error {
+		$token = (string) ( $input['upload_token'] ?? '' );
+		$data  = $input['body_base64'] ?? null;
+		unset( $input['upload_token'], $input['body_base64'] );
+
+		if ( '' !== $token ) {
+			if ( ! isset( self::$uploads[ $token ] ) ) {
+				return new WP_Error( 'wpmem_capture_token', 'upload_token is only valid inside the upload route\'s own request.', array( 'status' => 400 ) );
+			}
+			$input['body'] = self::$uploads[ $token ];
+		} elseif ( null !== $data ) {
+			$body = base64_decode( (string) $data, true ); // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_decode
+			if ( false === $body ) {
+				return new WP_Error( 'wpmem_capture_base64', 'body_base64 is not valid base64.', array( 'status' => 400 ) );
+			}
+			if ( strlen( $body ) > self::MAX_BASE64_GZIP_BYTES ) {
+				return new WP_Error( 'wpmem_capture_base64_size', 'body_base64 carries at most 2 MB of gzip; split the lines or use the upload route.', array( 'status' => 413 ) );
+			}
+			$input['body'] = $body;
+		}
+
+		$source = self::current_source();
+		$result = self::instance()->receive( $input, $source, get_current_user_id() );
+		if ( is_array( $result ) && self::SOURCE_AGENT === $source ) {
+			$result = Abilities::with_offer( $result );
+		}
+		return $result;
+	}
+
+	/**
+	 * `hook` for a machine's capture_hook user, `agent_supplied` for anyone else (D17).
+	 */
+	public static function current_source(): string {
+		$user = wp_get_current_user();
+		return in_array( Model::ROLE_HOOK, (array) ( $user->roles ?? array() ), true ) ? self::SOURCE_HOOK : self::SOURCE_AGENT;
+	}
+
+	/**
+	 * Whether a person typed this quote in a hook capture of the session (D17).
+	 * Newest chunks first: the quote is usually in the turn that just ended.
+	 */
+	public function quote_confirmed( string $session_id, string $quote ): bool {
+		if ( '' === $session_id || '' === trim( $quote ) ) {
+			return false;
+		}
+		foreach ( $this->hook_captures( $session_id ) as $capture_id ) {
+			$harness = (string) get_post_meta( $capture_id, Model::meta_key( 'harness' ), true );
+			foreach ( $this->chunks->rows( $capture_id, array( 'stored' ), 0, true ) as $row ) {
+				$text = $this->chunks->text( (int) $row['id'] );
+				if ( null !== $text && Transcript::contains_quote( Transcript::parts( $harness, self::lines( $text ), (int) $row['first_line'] ), $quote ) ) {
+					return true;
+				}
+			}
+		}
+		return false;
 	}
 
 	/**
@@ -160,6 +308,9 @@ final class Capture {
 		);
 		$chunk_id = $this->chunks->insert( $row, $prepared['text'] );
 		$this->after_store( $capture_id, $last, $row['seq'], $prepared['redactions'], 1 === $first ? $prepared['first_time'] : null );
+		if ( self::SOURCE_HOOK === $source ) {
+			$this->ground_pending( $session, Transcript::parts( $harness, self::lines( $prepared['text'] ), $first ) );
+		}
 
 		return self::result(
 			'stored',
@@ -405,6 +556,82 @@ final class Capture {
 					'post_date'     => get_date_from_gmt( $gmt ),
 				)
 			);
+		}
+	}
+
+	/**
+	 * @return list<int>
+	 */
+	private function hook_captures( string $session_id ): array {
+		$ids = get_posts(
+			array(
+				'post_type'              => Model::POST_TYPE,
+				'post_status'            => 'publish',
+				'fields'                 => 'ids',
+				'numberposts'            => 10,
+				'no_found_rows'          => true,
+				'update_post_term_cache' => false,
+				'meta_query'             => array( // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_query
+					array(
+						'key'   => Model::meta_key( 'session_id' ),
+						'value' => $session_id,
+					),
+					array(
+						'key'   => Model::meta_key( 'source' ),
+						'value' => self::SOURCE_HOOK,
+					),
+					array(
+						'key'   => Model::meta_key( 'kind' ),
+						'value' => 'capture',
+					),
+				),
+			)
+		);
+		return array_map( 'intval', $ids );
+	}
+
+	/**
+	 * Memories of this session whose quote was not yet confirmed are checked
+	 * against the human turns that just arrived; a match restores the claim.
+	 *
+	 * @param list<array{line: int, time: ?int, kind: string, text: string}> $parts
+	 */
+	private function ground_pending( string $session_id, array $parts ): void {
+		if ( ! in_array( 'human', array_column( $parts, 'kind' ), true ) ) {
+			return;
+		}
+		$ids = get_posts(
+			array(
+				'post_type'              => Model::POST_TYPE,
+				'post_status'            => array( 'publish', 'quarantine' ),
+				'fields'                 => 'ids',
+				'numberposts'            => 50,
+				'no_found_rows'          => true,
+				'update_post_term_cache' => false,
+				'meta_query'             => array( // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_query
+					array(
+						'key'   => Model::meta_key( 'session_id' ),
+						'value' => $session_id,
+					),
+					array(
+						'key'   => Model::meta_key( 'unverified_origin' ),
+						'value' => '1',
+					),
+				),
+			)
+		);
+		foreach ( array_map( 'intval', $ids ) as $id ) {
+			if ( ! Transcript::contains_quote( $parts, (string) get_post_meta( $id, Model::meta_key( 'quote' ), true ) ) ) {
+				continue;
+			}
+			$grounded = Abilities::ground(
+				(string) get_post_meta( $id, Model::meta_key( 'asserted_origin' ), true ),
+				(string) get_post_meta( $id, Model::meta_key( 'asserted_use_class' ), true ),
+				true
+			);
+			update_post_meta( $id, Model::meta_key( 'content_origin' ), $grounded['content_origin'] );
+			update_post_meta( $id, Model::meta_key( 'use_class' ), $grounded['use_class'] );
+			update_post_meta( $id, Model::meta_key( 'unverified_origin' ), false );
 		}
 	}
 

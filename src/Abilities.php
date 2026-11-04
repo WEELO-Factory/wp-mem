@@ -61,6 +61,7 @@ final class Abilities {
 	public static function definitions(): array {
 		return array(
 			'memory/remember' => self::remember_definition(),
+			'memory/capture'  => self::capture_definition(),
 			'memory/get'      => self::get_definition(),
 			'memory/skill'    => self::skill_definition(),
 		);
@@ -176,6 +177,97 @@ final class Abilities {
 			),
 			'execute_callback'    => array( self::class, 'remember' ),
 			'permission_callback' => static fn (): bool => current_user_can( 'publish_memories' ),
+			'meta'                => array(
+				'public'       => true,
+				'show_in_rest' => true,
+				'annotations'  => array(
+					'readonly'    => false,
+					'destructive' => false,
+					'idempotent'  => true,
+				),
+				'mcp'          => array( 'type' => 'tool' ),
+			),
+		);
+	}
+
+	/**
+	 * @return array<string, mixed>
+	 */
+	private static function capture_definition(): array {
+		$integer = array( 'type' => 'integer' );
+		return array(
+			'label'               => 'Capture transcript lines',
+			'description'         => 'Append transcript lines of one session to its capture, gzip compressed. A chunk must start right after the last line the capture holds; every reply names that line as held_through, so a caller resends from there. Hooks send raw gzip to POST /wp-json/memory/v1/capture; this ability takes the same bytes as base64 for doors without a raw body. A capture uploaded by an agent is digested like any other but never grounds user_said.',
+			'category'            => self::CATEGORY,
+			'input_schema'        => array(
+				'type'                 => 'object',
+				'properties'           => array(
+					'harness'         => array(
+						'type' => 'string',
+						'enum' => Transcript::HARNESSES,
+					),
+					'session_id'      => array(
+						'type'    => 'string',
+						'pattern' => '^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$',
+					),
+					'first_line'      => array(
+						'type'    => 'integer',
+						'minimum' => 1,
+					),
+					'last_line'       => array(
+						'type'    => 'integer',
+						'minimum' => 1,
+					),
+					'sha256'          => array(
+						'type'        => 'string',
+						'pattern'     => '^[a-fA-F0-9]{64}$',
+						'description' => 'sha256 of the uncompressed lines, newlines included.',
+					),
+					'body_base64'     => array(
+						'type'        => 'string',
+						'maxLength'   => 2796204,
+						'description' => 'The lines, gzip then base64: at most 2 MB of gzip.',
+					),
+					'upload_token'    => array(
+						'type'        => 'string',
+						'pattern'     => '^[A-Za-z0-9]{32}$',
+						'description' => 'Set by the upload route for its own request; valid nowhere else.',
+					),
+					'oversize_bytes'  => array(
+						'type'        => 'integer',
+						'minimum'     => 0,
+						'description' => 'Declares lines too large to send, by their size; the capture keeps the gap visible.',
+					),
+					'failed_attempts' => array(
+						'type'    => 'integer',
+						'minimum' => 0,
+					),
+					'first_failure'   => array(
+						'type'      => 'string',
+						'maxLength' => 64,
+					),
+				),
+				'required'             => array( 'harness', 'session_id', 'first_line', 'last_line', 'sha256' ),
+				'additionalProperties' => false,
+			),
+			'output_schema'       => array(
+				'type'       => 'object',
+				'properties' => array(
+					'status'       => array(
+						'type' => 'string',
+						'enum' => array( 'stored', 'duplicate', 'conflict', 'gap', 'overlap', 'oversize', 'rejected' ),
+					),
+					'capture_id'   => $integer,
+					'held_through' => $integer,
+					'chunk_id'     => $integer,
+					'redactions'   => $integer,
+					'reason'       => array( 'type' => 'string' ),
+					'skill_offer'  => array( 'type' => 'string' ),
+				),
+				'required'   => array( 'status', 'capture_id', 'held_through' ),
+			),
+			'execute_callback'    => array( Capture::class, 'execute' ),
+			'permission_callback' => static fn (): bool => current_user_can( 'capture_memories' ),
 			'meta'                => array(
 				'public'       => true,
 				'show_in_rest' => true,
@@ -319,8 +411,12 @@ final class Abilities {
 
 		$asserted_origin = (string) ( $input['content_origin'] ?? 'inferred' );
 		$asserted_class  = (string) ( $input['use_class'] ?? 'fact' );
-		// No capture exists before PR2's capture route, so no quote can be confirmed yet.
-		$grounded = self::ground( $asserted_origin, $asserted_class, false );
+		$quote_confirmed = false;
+		if ( self::needs_human( $asserted_origin, $asserted_class ) ) {
+			// Only a hook capture of the session can confirm the quote (D17); a later chunk can still upgrade it.
+			$quote_confirmed = Capture::instance()->quote_confirmed( (string) ( $input['session_id'] ?? '' ), (string) ( $input['quote'] ?? '' ) );
+		}
+		$grounded = self::ground( $asserted_origin, $asserted_class, $quote_confirmed );
 
 		$title   = trim( (string) ( $input['title'] ?? '' ) );
 		$title   = '' !== $title ? $title : Model::title_from_body( $content );
@@ -399,8 +495,7 @@ final class Abilities {
 	 * @return array{content_origin: string, use_class: string, unverified_origin: bool}
 	 */
 	public static function ground( string $asserted_origin, string $asserted_class, bool $quote_confirmed ): array {
-		$needs_human = 'user_said' === $asserted_origin || in_array( $asserted_class, Model::AUTHORITY_CLASSES, true );
-		if ( ! $needs_human || $quote_confirmed ) {
+		if ( ! self::needs_human( $asserted_origin, $asserted_class ) || $quote_confirmed ) {
 			return array(
 				'content_origin'    => $asserted_origin,
 				'use_class'         => $asserted_class,
@@ -412,6 +507,10 @@ final class Abilities {
 			'use_class'         => in_array( $asserted_class, Model::AUTHORITY_CLASSES, true ) ? 'fact' : $asserted_class,
 			'unverified_origin' => true,
 		);
+	}
+
+	public static function needs_human( string $origin, string $use_class ): bool {
+		return 'user_said' === $origin || in_array( $use_class, Model::AUTHORITY_CLASSES, true );
 	}
 
 	/**
@@ -483,7 +582,7 @@ final class Abilities {
 	 * @param array<string, mixed> $result
 	 * @return array<string, mixed>
 	 */
-	private static function with_offer( array $result ): array {
+	public static function with_offer( array $result ): array {
 		$user_id = get_current_user_id();
 		if ( $user_id > 0 && '' === (string) get_user_meta( $user_id, self::SKILL_SEEN_META, true ) ) {
 			$result['skill_offer'] = self::SKILL_OFFER;

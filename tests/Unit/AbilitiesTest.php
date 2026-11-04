@@ -14,7 +14,9 @@ use WP_Application_Passwords;
 use WP_Error;
 use WP_Post;
 use WpMem\Abilities;
+use WpMem\Capture;
 use WpMem\Model;
+use WpMem\Tests\Support\InMemoryChunkStore;
 use WpMem\Tests\TestCase;
 
 final class AbilitiesTest extends TestCase {
@@ -151,6 +153,44 @@ final class AbilitiesTest extends TestCase {
 		$this->assertSame( 'constraint', $meta['asserted_use_class'] );
 		$this->assertSame( 'this should NOT be in brain', $meta['quote'] );
 		$this->assertTrue( $meta['unverified_origin'] );
+	}
+
+	public function test_a_user_said_constraint_stands_when_a_hook_capture_has_the_quote(): void {
+		Functions\when( 'wp_set_object_terms' )->justReturn( array() );
+		$store = new InMemoryChunkStore();
+		$store->insert(
+			array(
+				'capture_id' => 300,
+				'seq'        => 1,
+				'first_line' => 1,
+				'last_line'  => 1,
+				'status'     => 'stored',
+			),
+			'{"type":"user","promptSource":"typed","message":{"role":"user","content":"Ok, this is wrong, this should NOT be in brain."}}' . "\n"
+		);
+		Capture::use( new Capture( $store ) );
+		// The hook capture lookup carries a meta_query; the dedupe lookups do not.
+		Functions\when( 'get_posts' )->alias( static fn ( array $args ): array => isset( $args['meta_query'] ) ? array( 300 ) : array() );
+		Functions\when( 'get_post_meta' )->justReturn( 'claude-code' );
+
+		try {
+			$result = Abilities::remember(
+				array(
+					'content'        => 'wp-mem files never live under ~/brain.',
+					'kind'           => 'guideline',
+					'content_origin' => 'user_said',
+					'use_class'      => 'constraint',
+					'quote'          => 'this should NOT be in brain',
+					'session_id'     => '1eed010a',
+				)
+			);
+		} finally {
+			Capture::use( null );
+		}
+
+		$this->assertSame( 'user_said', $result['content_origin'] );
+		$this->assertSame( 'constraint', $result['use_class'] );
+		$this->assertFalse( $result['unverified_origin'] );
 	}
 
 	/**

@@ -49,12 +49,26 @@ final class CaptureTest extends TestCase {
 		);
 		Functions\when( 'get_posts' )->alias(
 			function ( array $args ): array {
-				foreach ( $this->meta as $id => $meta ) {
-					if ( isset( $args['meta_key'] ) && ( $meta[ $args['meta_key'] ] ?? null ) === $args['meta_value'] ) {
-						return array( $id );
-					}
+				$clauses = array();
+				if ( isset( $args['meta_key'] ) ) {
+					$clauses[] = array(
+						'key'   => $args['meta_key'],
+						'value' => $args['meta_value'],
+					);
 				}
-				return array();
+				foreach ( $args['meta_query'] ?? array() as $clause ) {
+					$clauses[] = $clause;
+				}
+				$ids = array();
+				foreach ( $this->meta as $id => $meta ) {
+					foreach ( $clauses as $clause ) {
+						if ( (string) ( $meta[ $clause['key'] ] ?? '' ) !== (string) $clause['value'] ) {
+							continue 2;
+						}
+					}
+					$ids[] = $id;
+				}
+				return $ids;
 			}
 		);
 		Functions\when( 'wp_insert_post' )->alias(
@@ -78,6 +92,11 @@ final class CaptureTest extends TestCase {
 				return (int) $postarr['ID'];
 			}
 		);
+	}
+
+	protected function tearDown(): void {
+		Capture::use( null );
+		parent::tearDown();
 	}
 
 	/**
@@ -301,6 +320,116 @@ final class CaptureTest extends TestCase {
 		$this->assertSame( 'wpmem_capture_sha256', $this->send( $text, 1, array( 'sha256' => 'abc' ) )->get_error_code() );
 		$this->assertSame( 'wpmem_capture_body', $this->send( $text, 1, array( 'body' => null ) )->get_error_code() );
 		$this->assertSame( array(), $this->posts );
+	}
+
+	private function pending_claim(): void {
+		$this->meta[900] = array(
+			Model::meta_key( 'session_id' )         => self::SESSION,
+			Model::meta_key( 'unverified_origin' )  => '1',
+			Model::meta_key( 'quote' )              => 'never name a branch master',
+			Model::meta_key( 'asserted_origin' )    => 'user_said',
+			Model::meta_key( 'asserted_use_class' ) => 'constraint',
+			Model::meta_key( 'content_origin' )     => 'inferred',
+			Model::meta_key( 'use_class' )          => 'fact',
+		);
+	}
+
+	public function test_a_hook_chunk_restores_a_claim_whose_quote_was_waiting(): void {
+		$this->pending_claim();
+
+		$this->send( self::jsonl( array( self::turn( 'Please never name a branch master, ever.' ) ) ), 1 );
+
+		$this->assertSame( 'user_said', $this->meta[900][ Model::meta_key( 'content_origin' ) ] );
+		$this->assertSame( 'constraint', $this->meta[900][ Model::meta_key( 'use_class' ) ] );
+		$this->assertFalse( $this->meta[900][ Model::meta_key( 'unverified_origin' ) ] );
+	}
+
+	public function test_an_agent_upload_confirms_nothing(): void {
+		$this->pending_claim();
+
+		$this->send( self::jsonl( array( self::turn( 'Please never name a branch master, ever.' ) ) ), 1, array(), Capture::SOURCE_AGENT );
+
+		$this->assertSame( 'inferred', $this->meta[900][ Model::meta_key( 'content_origin' ) ] );
+		$this->assertSame( '1', $this->meta[900][ Model::meta_key( 'unverified_origin' ) ] );
+		$this->assertFalse( $this->capture->quote_confirmed( self::SESSION, 'never name a branch master' ), 'only hook captures confirm (D17)' );
+	}
+
+	public function test_a_quote_is_confirmed_from_any_chunk_of_the_sessions_hook_capture(): void {
+		$this->send( self::jsonl( array( self::turn( 'Ship the hook on Friday.' ) ) ), 1 );
+		$this->send( self::jsonl( array( self::turn( 'And keep the cursor outside the synced folder.' ) ) ), 2 );
+
+		$this->assertTrue( $this->capture->quote_confirmed( self::SESSION, 'ship the hook on friday' ) );
+		$this->assertTrue( $this->capture->quote_confirmed( self::SESSION, 'keep the cursor outside the synced folder' ) );
+		$this->assertFalse( $this->capture->quote_confirmed( self::SESSION, 'something nobody typed' ) );
+		$this->assertFalse( $this->capture->quote_confirmed( 'another-session', 'Ship the hook on Friday.' ) );
+	}
+
+	public function test_the_upload_route_passes_the_raw_body_by_a_one_time_token(): void {
+		Capture::use( $this->capture );
+		Functions\when( 'wp_get_current_user' )->justReturn( (object) array( 'roles' => array( 'capture_hook' ) ) );
+		Functions\when( 'get_current_user_id' )->justReturn( 7 );
+		Functions\when( 'wp_generate_password' )->justReturn( str_repeat( 't', 32 ) );
+		$ability = new class() {
+			/** @var list<array<string, mixed>> */
+			public array $inputs = array();
+			/**
+			 * @param array<string, mixed> $input
+			 * @return array<string, mixed>|WP_Error
+			 */
+			public function execute( array $input ): array|WP_Error {
+				$this->inputs[] = $input;
+				return Capture::execute( $input );
+			}
+		};
+		Functions\when( 'wp_get_ability' )->justReturn( $ability );
+		$text    = self::jsonl( array( self::turn( 'one' ), self::turn( 'two' ) ) );
+		$headers = array(
+			'X-WpMem-Harness'         => 'claude-code',
+			'X-WpMem-Session'         => self::SESSION,
+			'X-WpMem-First-Line'      => '1',
+			'X-WpMem-Last-Line'       => '2',
+			'X-WpMem-Sha256'          => strtoupper( hash( 'sha256', $text ) ),
+			'X-WpMem-Failed-Attempts' => '2',
+			'X-WpMem-First-Failure'   => '2026-11-04T07:00:00Z',
+		);
+
+		$response = Capture::handle_upload( new \WP_REST_Request( $headers, (string) gzencode( $text ) ) );
+
+		$this->assertSame( 200, $response->get_status() );
+		$this->assertSame( 'stored', $response->get_data()['status'] );
+		$this->assertSame( '2', $response->headers['X-WpMem-Held-Through'] );
+		$this->assertSame( str_repeat( 't', 32 ), $ability->inputs[0]['upload_token'] );
+		$this->assertSame( 2, $ability->inputs[0]['failed_attempts'] );
+		$this->assertSame( hash( 'sha256', $text ), $ability->inputs[0]['sha256'] );
+		$this->assertSame( 'wpmem_capture_token', Capture::execute( $ability->inputs[0] )->get_error_code(), 'the token dies with its request' );
+
+		$gap = Capture::handle_upload( new \WP_REST_Request( array( 'X-WpMem-First-Line' => '5', 'X-WpMem-Last-Line' => '5' ) + $headers, (string) gzencode( $text ) ) );
+		$this->assertSame( 409, $gap->get_status() );
+		$this->assertSame( '2', $gap->headers['X-WpMem-Held-Through'] );
+	}
+
+	public function test_the_ability_takes_base64_for_doors_without_a_raw_body(): void {
+		Capture::use( $this->capture );
+		Functions\when( 'wp_get_current_user' )->justReturn( (object) array( 'roles' => array( 'agent' ) ) );
+		Functions\when( 'get_current_user_id' )->justReturn( 5 );
+		Functions\when( 'get_user_meta' )->justReturn( '' );
+		$text  = self::jsonl( array( self::turn( 'one' ) ) );
+		$input = array(
+			'harness'     => 'codex',
+			'session_id'  => self::SESSION,
+			'first_line'  => 1,
+			'last_line'   => 1,
+			'sha256'      => hash( 'sha256', $text ),
+			'body_base64' => base64_encode( (string) gzencode( $text ) ),
+		);
+
+		$result = Capture::execute( $input );
+
+		$this->assertSame( 'stored', $result['status'] );
+		$this->assertSame( 'agent_supplied', $this->meta[ $result['capture_id'] ][ Model::meta_key( 'source' ) ] );
+		$this->assertArrayHasKey( 'skill_offer', $result, 'an agent that has not read the skill is offered it' );
+		$this->assertSame( 'wpmem_capture_base64', Capture::execute( array( 'body_base64' => '%%%' ) + $input )->get_error_code() );
+		$this->assertSame( 'wpmem_capture_base64_size', Capture::execute( array( 'body_base64' => base64_encode( str_repeat( 'z', Capture::MAX_BASE64_GZIP_BYTES + 1 ) ) ) + $input )->get_error_code() );
 	}
 
 	public function test_inflate_refuses_a_truncated_stream(): void {

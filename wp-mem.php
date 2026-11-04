@@ -38,6 +38,7 @@ require __DIR__ . '/vendor/autoload.php';
 register_activation_hook( __FILE__, array( Model::class, 'activate' ) );
 Model::register();
 Abilities::register();
+Capture::register();
 
 if ( defined( 'WP_CLI' ) && WP_CLI ) {
 	Cli::register();
