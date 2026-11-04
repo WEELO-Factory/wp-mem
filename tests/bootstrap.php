@@ -15,3 +15,7 @@ require __DIR__ . '/stubs.php';
 if ( ! defined( 'ABSPATH' ) ) {
 	define( 'ABSPATH', sys_get_temp_dir() . '/wordpress/' );
 }
+
+if ( ! defined( 'WpMem\\PLUGIN_FILE' ) ) {
+	define( 'WpMem\\PLUGIN_FILE', dirname( __DIR__ ) . '/wp-mem.php' );
+}

@@ -72,3 +72,20 @@ if ( ! class_exists( 'WP_Post' ) ) {
 		}
 	}
 }
+
+if ( ! class_exists( 'WP_Application_Passwords' ) ) {
+	/**
+	 * Minimal WP_Application_Passwords: tests put passwords in $passwords.
+	 */
+	class WP_Application_Passwords {
+		/** @var array<int, array<string, array<string, mixed>>> user id => uuid => password */
+		public static array $passwords = array();
+
+		/**
+		 * @return array<string, mixed>|null
+		 */
+		public static function get_user_application_password( int $user_id, string $uuid ): ?array {
+			return self::$passwords[ $user_id ][ $uuid ] ?? null;
+		}
+	}
+}
