@@ -1,0 +1,71 @@
+{
+ "note": "A replayed stage-1 reply for tests/fixtures/transcripts/claude-code.jsonl. Synthetic; re-record with a live model only by hand.",
+ "model": "claude-haiku-5-5",
+ "tokens_in": 2100,
+ "tokens_out": 640,
+ "data": {
+  "digest": "Paolo and the agent settled how the release branch is named and looked at a disk-full log.",
+  "memories": [
+   {
+    "kind": "guideline",
+    "title": "The release branch is main, never master",
+    "content": "The release branch is named main; never name it master.",
+    "content_origin": "user_said",
+    "use_class": "constraint",
+    "quote": "keep the release branch named main, never master",
+    "line": 2,
+    "importance": 5
+   },
+   {
+    "kind": "decision",
+    "title": "SSH is the first door",
+    "content": "Paolo chose SSH as the first door.",
+    "content_origin": "user_said",
+    "use_class": "fact",
+    "quote": "SSH first",
+    "line": 12,
+    "importance": 4
+   },
+   {
+    "kind": "fact",
+    "title": "A disk filled up",
+    "content": "A log showed the disk /dev/disk3 full.",
+    "content_origin": "user_said",
+    "use_class": "fact",
+    "quote": "disk full on /dev/disk3",
+    "line": 11,
+    "importance": 2
+   },
+   {
+    "kind": "fact",
+    "title": "Outside the slice",
+    "content": "This cites a line the unit does not have.",
+    "content_origin": "inferred",
+    "use_class": "fact",
+    "quote": "",
+    "line": 99,
+    "importance": 1
+   },
+   {
+    "kind": "preference",
+    "title": "Paolo wants the alias",
+    "content": "Paolo wants the alias added.",
+    "content_origin": "user_said",
+    "use_class": "fact",
+    "quote": "yes, add the alias",
+    "line": 15,
+    "importance": 2
+   },
+   {
+    "kind": "fact",
+    "title": "A key appeared in output",
+    "content": "The output contained sk-ant-api03-Ab3Ab3Ab3Ab3Ab3Ab3Ab3Ab3Ab3Ab3.",
+    "content_origin": "tool_output",
+    "use_class": "observation",
+    "quote": "",
+    "line": 5,
+    "importance": 1
+   }
+  ]
+ }
+}

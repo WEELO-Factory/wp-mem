@@ -385,6 +385,30 @@ final class Abilities {
 	 * @return array<string, mixed>|WP_Error
 	 */
 	public static function remember( array $input ): array|WP_Error {
+		$asserted_origin = (string) ( $input['content_origin'] ?? 'inferred' );
+		$asserted_class  = (string) ( $input['use_class'] ?? 'fact' );
+		$result          = self::store(
+			$input,
+			// Only a hook capture of the session can confirm the quote (D17); a later chunk can still upgrade it.
+			static fn (): bool => self::needs_human( $asserted_origin, $asserted_class )
+				&& Capture::instance()->quote_confirmed( (string) ( $input['session_id'] ?? '' ), (string) ( $input['quote'] ?? '' ) ),
+			array( 'session_label' => self::session_label() )
+		);
+		return $result instanceof WP_Error ? $result : self::with_offer( $result );
+	}
+
+	/**
+	 * The one write path for memories: `remember` and stage 1 both land
+	 * here, so validation, dedupe, grounding and the secrets quarantine run
+	 * the same way for an agent and for the dreamer.
+	 *
+	 * @param array<string, mixed> $input        Fields as in remember's input schema.
+	 * @param callable(): bool     $confirm      Whether the quote is confirmed; called only when needed.
+	 * @param array<string, mixed> $meta         Extra meta, unprefixed.
+	 * @param list<int>            $derived_from Posts the memory was distilled from.
+	 * @return array<string, mixed>|WP_Error
+	 */
+	public static function store( array $input, callable $confirm, array $meta = array(), array $derived_from = array() ): array|WP_Error {
 		$content = (string) ( $input['content'] ?? '' );
 		$invalid = Model::validate_body( $content );
 		if ( null !== $invalid ) {
@@ -401,22 +425,15 @@ final class Abilities {
 		$existing          = '' !== $client_request_id ? self::find_one( 'client_request_id', $client_request_id ) : null;
 		$existing        ??= self::find_one( 'content_hash', $hash );
 		if ( null !== $existing ) {
-			return self::with_offer(
-				array(
-					'id'     => $existing,
-					'status' => 'duplicate',
-				)
+			return array(
+				'id'     => $existing,
+				'status' => 'duplicate',
 			);
 		}
 
 		$asserted_origin = (string) ( $input['content_origin'] ?? 'inferred' );
 		$asserted_class  = (string) ( $input['use_class'] ?? 'fact' );
-		$quote_confirmed = false;
-		if ( self::needs_human( $asserted_origin, $asserted_class ) ) {
-			// Only a hook capture of the session can confirm the quote (D17); a later chunk can still upgrade it.
-			$quote_confirmed = Capture::instance()->quote_confirmed( (string) ( $input['session_id'] ?? '' ), (string) ( $input['quote'] ?? '' ) );
-		}
-		$grounded = self::ground( $asserted_origin, $asserted_class, $quote_confirmed );
+		$grounded        = self::ground( $asserted_origin, $asserted_class, self::needs_human( $asserted_origin, $asserted_class ) && $confirm() );
 
 		$title   = trim( (string) ( $input['title'] ?? '' ) );
 		$title   = '' !== $title ? $title : Model::title_from_body( $content );
@@ -424,24 +441,27 @@ final class Abilities {
 		$status  = array() === $secrets ? 'publish' : 'quarantine';
 		$reason  = array() === $secrets ? '' : 'secret_like:' . implode( ',', $secrets );
 
-		$meta = array(
-			'kind'               => (string) ( $input['kind'] ?? 'fact' ),
-			'content_origin'     => $grounded['content_origin'],
-			'use_class'          => $grounded['use_class'],
-			'asserted_origin'    => $asserted_origin,
-			'asserted_use_class' => $asserted_class,
-			'unverified_origin'  => $grounded['unverified_origin'],
-			'quote'              => (string) ( $input['quote'] ?? '' ),
-			'session_id'         => (string) ( $input['session_id'] ?? '' ),
-			'session_label'      => self::session_label(),
-			'harness'            => (string) ( $input['harness'] ?? '' ),
-			'model'              => (string) ( $input['model'] ?? '' ),
-			'source_url'         => (string) ( $input['source_url'] ?? '' ),
-			'source_ref'         => (string) ( $input['source_ref'] ?? '' ),
-			'client_request_id'  => $client_request_id,
-			'content_hash'       => $hash,
-			'valid_from'         => gmdate( 'Y-m-d\TH:i:s\Z', $valid_from ),
-			'quarantine_reason'  => $reason,
+		$meta = array_merge(
+			array(
+				'kind'               => (string) ( $input['kind'] ?? 'fact' ),
+				'content_origin'     => $grounded['content_origin'],
+				'use_class'          => $grounded['use_class'],
+				'asserted_origin'    => $asserted_origin,
+				'asserted_use_class' => $asserted_class,
+				'unverified_origin'  => $grounded['unverified_origin'],
+				'quote'              => (string) ( $input['quote'] ?? '' ),
+				'session_id'         => (string) ( $input['session_id'] ?? '' ),
+				'session_label'      => '',
+				'harness'            => (string) ( $input['harness'] ?? '' ),
+				'model'              => (string) ( $input['model'] ?? '' ),
+				'source_url'         => (string) ( $input['source_url'] ?? '' ),
+				'source_ref'         => (string) ( $input['source_ref'] ?? '' ),
+				'client_request_id'  => $client_request_id,
+				'content_hash'       => $hash,
+				'valid_from'         => gmdate( 'Y-m-d\TH:i:s\Z', $valid_from ),
+				'quarantine_reason'  => $reason,
+			),
+			$meta
 		);
 		if ( isset( $input['confidence'] ) ) {
 			$meta['confidence'] = (float) $input['confidence'];
@@ -472,6 +492,9 @@ final class Abilities {
 			return $id;
 		}
 		wp_set_object_terms( (int) $id, Model::DEFAULT_SPACE, Model::SPACE_TAXONOMY );
+		foreach ( array_unique( array_map( 'intval', $derived_from ) ) as $source_id ) {
+			add_post_meta( (int) $id, Model::meta_key( 'derived_from' ), $source_id );
+		}
 
 		$result = array(
 			'id'                => (int) $id,
@@ -483,7 +506,7 @@ final class Abilities {
 		if ( '' !== $reason ) {
 			$result['reason'] = $reason;
 		}
-		return self::with_offer( $result );
+		return $result;
 	}
 
 	/**
