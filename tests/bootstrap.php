@@ -19,3 +19,13 @@ if ( ! defined( 'ABSPATH' ) ) {
 if ( ! defined( 'WpMem\\PLUGIN_FILE' ) ) {
 	define( 'WpMem\\PLUGIN_FILE', dirname( __DIR__ ) . '/wp-mem.php' );
 }
+
+foreach ( array(
+	'MINUTE_IN_SECONDS' => 60,
+	'HOUR_IN_SECONDS'   => 3600,
+	'DAY_IN_SECONDS'    => 86400,
+) as $wpmem_constant => $wpmem_seconds ) {
+	if ( ! defined( $wpmem_constant ) ) {
+		define( $wpmem_constant, $wpmem_seconds );
+	}
+}

@@ -39,6 +39,7 @@ register_activation_hook( __FILE__, array( Model::class, 'activate' ) );
 Model::register();
 Abilities::register();
 Capture::register();
+Dream\Runner::register();
 
 if ( defined( 'WP_CLI' ) && WP_CLI ) {
 	Cli::register();

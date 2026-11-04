@@ -123,9 +123,10 @@ PROMPT;
 	/**
 	 * Summarizes one day of the shared space.
 	 *
+	 * @param int $budget Input tokens the call may use; a bigger day is reported as budget_exceeded.
 	 * @return array<string, mixed>|WP_Error
 	 */
-	public function summarize( string $day ): array|WP_Error {
+	public function summarize( string $day, int $budget = PHP_INT_MAX ): array|WP_Error {
 		$inputs = self::inputs( $day );
 		if ( array() === $inputs ) {
 			return array(
@@ -144,6 +145,17 @@ PROMPT;
 				'day'    => $day,
 				'id'     => $existing,
 				'inputs' => count( $inputs ),
+			);
+		}
+
+		$estimate = Extractor::estimate_tokens( self::SYSTEM . $prompt );
+		if ( $estimate > $budget ) {
+			// Stage 2 never runs over a partial memory set, so a day too big for the budget gets no daily.
+			return array(
+				'status' => 'budget_exceeded',
+				'day'    => $day,
+				'inputs' => count( $inputs ),
+				'tokens' => $estimate,
 			);
 		}
 
@@ -378,38 +390,8 @@ PROMPT;
 	 * @return array<int, array<string, mixed>> Memory id => input.
 	 */
 	public static function inputs( string $day ): array {
-		$date  = DateTimeImmutable::createFromFormat( '!Y-m-d', $day, wp_timezone() );
-		$posts = false === $date ? array() : get_posts(
-			array(
-				'post_type'        => Model::POST_TYPE,
-				'post_status'      => 'publish',
-				'numberposts'      => self::MAX_INPUTS,
-				'orderby'          => 'date',
-				'order'            => 'ASC',
-				'suppress_filters' => false,
-				'date_query'       => array(
-					array(
-						'year'  => (int) $date->format( 'Y' ),
-						'month' => (int) $date->format( 'n' ),
-						'day'   => (int) $date->format( 'j' ),
-					),
-				),
-				'tax_query'        => array( // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_tax_query
-					array(
-						'taxonomy' => Model::SPACE_TAXONOMY,
-						'field'    => 'slug',
-						'terms'    => Model::DEFAULT_SPACE,
-					),
-				),
-				'meta_query'       => array( // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_query
-					array(
-						'key'     => Model::meta_key( 'kind' ),
-						'value'   => Model::MACHINE_KINDS,
-						'compare' => 'NOT IN',
-					),
-				),
-			)
-		);
+		$args  = self::query_args( $day, self::MAX_INPUTS );
+		$posts = null === $args ? array() : get_posts( $args );
 		$inputs = array();
 		foreach ( $posts as $post ) {
 			if ( ! $post instanceof WP_Post ) {
@@ -427,6 +409,56 @@ PROMPT;
 			);
 		}
 		return $inputs;
+	}
+
+	/**
+	 * Whether the day has any memory a daily would summarize.
+	 */
+	public static function has_inputs( string $day ): bool {
+		$args = self::query_args( $day, 1 );
+		return null !== $args && array() !== get_posts( array( 'fields' => 'ids' ) + $args );
+	}
+
+	/**
+	 * The day's active memories in the shared space, in the site's timezone.
+	 *
+	 * @return array<string, mixed>|null
+	 */
+	private static function query_args( string $day, int $limit ): ?array {
+		$date = DateTimeImmutable::createFromFormat( '!Y-m-d', $day, wp_timezone() );
+		if ( false === $date ) {
+			return null;
+		}
+		return array(
+			'post_type'        => Model::POST_TYPE,
+			'post_status'      => 'publish',
+			'numberposts'      => $limit,
+			'orderby'          => 'date',
+			'order'            => 'ASC',
+			'no_found_rows'    => true,
+			'suppress_filters' => false,
+			'date_query'       => array(
+				array(
+					'year'  => (int) $date->format( 'Y' ),
+					'month' => (int) $date->format( 'n' ),
+					'day'   => (int) $date->format( 'j' ),
+				),
+			),
+			'tax_query'        => array( // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_tax_query
+				array(
+					'taxonomy' => Model::SPACE_TAXONOMY,
+					'field'    => 'slug',
+					'terms'    => Model::DEFAULT_SPACE,
+				),
+			),
+			'meta_query'       => array( // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_query
+				array(
+					'key'     => Model::meta_key( 'kind' ),
+					'value'   => Model::MACHINE_KINDS,
+					'compare' => 'NOT IN',
+				),
+			),
+		);
 	}
 
 	/**

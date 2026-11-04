@@ -188,6 +188,15 @@ final class DailyTest extends TestCase {
 		$this->assertStringStartsWith( 'secret_like:', $result['failures'][0] );
 	}
 
+	public function test_a_day_over_the_budget_gets_no_daily_and_no_call(): void {
+		$result = ( new Daily( $this->ai ) )->summarize( '2026-11-03', 100 );
+
+		$this->assertSame( 'budget_exceeded', $result['status'] );
+		$this->assertGreaterThan( 100, $result['tokens'] );
+		$this->assertSame( array(), $this->ai->calls );
+		$this->assertSame( array(), $this->saved );
+	}
+
 	public function test_a_quiet_day_needs_no_daily_and_no_call(): void {
 		$this->posts = array();
 

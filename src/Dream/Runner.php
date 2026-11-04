@@ -1,0 +1,635 @@
+<?php
+/**
+ * The dreamer's clock and bookkeeping (D6, R7).
+ *
+ * Stage 1 runs every 15 minutes as a WP-Cron event over lines not yet
+ * digested: per capture, in line order, one unit per day and at most about
+ * 20,000 filtered tokens, so a decision is in the raw tail within half an
+ * hour of the turn that made it. The daily runs at 03:05 site time: it
+ * finishes stage 1 for the closed days, then summarizes each of the last
+ * three. `wp memory dream --due` runs the same path from WP-CLI.
+ *
+ * Every unit has a row in the units table, which is also its lease: the row
+ * is claimed atomically, a failed unit is retried by the next run, and a
+ * unit that failed three times is skipped and listed for the owner. Stage 1
+ * stops for the day at the provisional budget of 500,000 provider-reported
+ * input tokens, accrued across runs (A8). Crash recovery that reverts
+ * supersessions waits for PR3 (O3); here a retried unit retires what its
+ * earlier attempt wrote before it runs again.
+ *
+ * @package WpMem
+ */
+
+declare(strict_types=1);
+
+namespace WpMem\Dream;
+
+use Closure;
+use DateTimeImmutable;
+use WP_Error;
+use WpMem\AiClient;
+use WpMem\Capture;
+use WpMem\Model;
+use WpMem\Store\ChunkStore;
+use WpMem\Store\UnitStore;
+use WpMem\Store\WpdbUnitStore;
+use WpMem\Transcript;
+
+final class Runner {
+
+	public const STAGE1_HOOK = 'wpmem_stage1';
+	public const DAILY_HOOK  = 'wpmem_daily';
+	public const INTERVAL    = 'wpmem_fifteen_minutes';
+
+	public const LEASE_SECONDS     = 600;
+	public const MAX_UNITS_PER_RUN = 6;
+	public const MAX_RUN_SECONDS   = 240;
+	public const MAX_ATTEMPTS      = 3;
+
+	/** Provisional budgets (design, Budgets); re-set from measured counts before the gate. */
+	public const STAGE1_BUDGET = 500000;
+	public const DAILY_BUDGET  = 50000;
+
+	public const DAILY_HOUR   = 3;
+	public const DAILY_MINUTE = 5;
+
+	/** Closed days the 03:05 run checks; an unchanged day costs no call. */
+	public const DAYS_BACK = 3;
+
+	public const BUDGET_OPTION   = 'wpmem_budget_exceeded';
+	public const LAST_RUN_OPTION = 'wpmem_last_daily_run';
+
+	/** Raw transcript bytes read to plan one unit. */
+	private const PLAN_BYTES = 8 * 1024 * 1024;
+
+	/** Lines before a unit read for its context. */
+	private const CONTEXT_LINES = 40;
+
+	private static ?self $instance = null;
+
+	/**
+	 * @param Closure $extract   fn( array $unit, array $parts, array $context ): array|WP_Error, Extractor::extract by default.
+	 * @param Closure $summarize fn( string $day, int $budget ): array|WP_Error, Daily::summarize by default.
+	 */
+	public function __construct(
+		private ChunkStore $chunks,
+		private UnitStore $units,
+		private Closure $extract,
+		private Closure $summarize
+	) {}
+
+	public static function instance(): self {
+		if ( null === self::$instance ) {
+			$ai             = AiClient::make();
+			$extractor      = new Extractor( $ai );
+			$daily          = new Daily( $ai );
+			self::$instance = new self(
+				Capture::instance()->chunks(),
+				new WpdbUnitStore(),
+				static fn ( array $unit, array $parts, array $context ): array|WP_Error => $extractor->extract( $unit, $parts, $context ),
+				static fn ( string $day, int $budget ): array|WP_Error => $daily->summarize( $day, $budget )
+			);
+		}
+		return self::$instance;
+	}
+
+	public static function use( ?self $runner ): void {
+		self::$instance = $runner;
+	}
+
+	public static function register(): void {
+		add_filter( 'cron_schedules', array( self::class, 'schedules' ) ); // phpcs:ignore WordPress.WP.CronInterval.ChangeDetected
+		add_action( self::STAGE1_HOOK, array( self::class, 'cron_stage1' ) );
+		add_action( self::DAILY_HOOK, array( self::class, 'cron_daily' ) );
+		add_action( 'init', array( self::class, 'schedule' ), 30 );
+	}
+
+	/**
+	 * @param array<string, array<string, mixed>> $schedules
+	 * @return array<string, array<string, mixed>>
+	 */
+	public static function schedules( array $schedules ): array {
+		$schedules[ self::INTERVAL ] = array(
+			'interval' => 15 * MINUTE_IN_SECONDS,
+			'display'  => 'Every 15 minutes (wp-mem stage 1)',
+		);
+		return $schedules;
+	}
+
+	/**
+	 * Schedules both events when missing: deploys never run the activation hook.
+	 */
+	public static function schedule(): void {
+		if ( false === wp_next_scheduled( self::STAGE1_HOOK ) ) {
+			wp_schedule_event( time() + MINUTE_IN_SECONDS, self::INTERVAL, self::STAGE1_HOOK );
+		}
+		if ( false === wp_next_scheduled( self::DAILY_HOOK ) ) {
+			wp_schedule_single_event( self::next_daily_time( time() ), self::DAILY_HOOK );
+		}
+	}
+
+	/**
+	 * The next 03:05 in the site's timezone, as a single event each day, so a
+	 * daylight-saving change never moves it.
+	 */
+	public static function next_daily_time( int $now ): int {
+		$local = ( new DateTimeImmutable( '@' . $now ) )->setTimezone( wp_timezone() );
+		$next  = $local->setTime( self::DAILY_HOUR, self::DAILY_MINUTE );
+		if ( $next->getTimestamp() <= $now ) {
+			$next = $local->modify( '+1 day' )->setTime( self::DAILY_HOUR, self::DAILY_MINUTE );
+		}
+		return $next->getTimestamp();
+	}
+
+	public static function cron_stage1(): void {
+		self::instance()->stage1();
+	}
+
+	public static function cron_daily(): void {
+		try {
+			self::instance()->due();
+		} finally {
+			wp_schedule_single_event( self::next_daily_time( time() + MINUTE_IN_SECONDS ), self::DAILY_HOOK );
+		}
+	}
+
+	/**
+	 * Digests undigested lines, capture by capture, in line order.
+	 *
+	 * @param string|null $until_day Stop at units of later days (the daily's own catch-up).
+	 * @return array{units: list<array<string, mixed>>, budget_exceeded: list<string>}
+	 */
+	public function stage1( int $max_units = self::MAX_UNITS_PER_RUN, ?string $until_day = null ): array {
+		$started  = time();
+		$report   = array(
+			'units'           => array(),
+			'budget_exceeded' => array(),
+		);
+		$digested = $this->units->digested_by_capture();
+		foreach ( $this->chunks->held_by_capture() as $capture_id => $held ) {
+			$from = ( $digested[ $capture_id ] ?? 0 ) + 1;
+			while ( $from <= $held ) {
+				if ( count( $report['units'] ) >= $max_units || time() - $started > self::MAX_RUN_SECONDS ) {
+					break 2;
+				}
+				$plan = $this->plan( (int) $capture_id, $from, (int) $held );
+				if ( null === $plan || ( null !== $until_day && $plan['day'] > $until_day ) ) {
+					break;
+				}
+				if ( $this->units->tokens_on( 'extract', $plan['day'] ) >= self::budget( 'stage1' ) ) {
+					$this->exceeded( $plan['day'], 'extract' );
+					$report['budget_exceeded'][] = $plan['day'];
+					break;
+				}
+				$outcome           = $this->run_unit( $plan );
+				$report['units'][] = $outcome;
+				if ( ! in_array( $outcome['status'], UnitStore::DIGESTED, true ) ) {
+					break;
+				}
+				$from = $plan['last_line'] + 1;
+			}
+		}
+		return $report;
+	}
+
+	/**
+	 * The 03:05 run: a regular stage-1 pass, then each of the last closed days.
+	 *
+	 * @return array<string, mixed>
+	 */
+	public function due( ?int $now = null ): array {
+		$now    = $now ?? time();
+		$local  = ( new DateTimeImmutable( '@' . $now ) )->setTimezone( wp_timezone() );
+		$report = array(
+			'stage1' => $this->stage1(),
+			'days'   => array(),
+		);
+		for ( $back = self::DAYS_BACK; $back >= 1; $back-- ) {
+			$report['days'][] = $this->dream_day( $local->modify( "-{$back} day" )->format( 'Y-m-d' ) );
+		}
+		update_option( self::LAST_RUN_OPTION, gmdate( 'Y-m-d\TH:i:s\Z', $now ), false );
+		return $report;
+	}
+
+	/**
+	 * Finishes stage 1 for the day, then writes or refreshes its daily.
+	 *
+	 * @return array<string, mixed>
+	 */
+	public function dream_day( string $day ): array {
+		$stage1 = $this->stage1( 50, $day );
+		$report = array(
+			'day'          => $day,
+			'stage1_units' => count( $stage1['units'] ),
+		);
+		if ( $this->backlog_through( $day ) ) {
+			return $report + array( 'status' => 'waiting_for_stage1' );
+		}
+		if ( isset( ( (array) get_option( self::BUDGET_OPTION, array() ) )[ $day ] ) ) {
+			return $report + array( 'status' => 'budget_exceeded' );
+		}
+		$row = $this->units->claim( 'daily', 0, $day, 0, 0, self::LEASE_SECONDS, true );
+		if ( null === $row ) {
+			return $report + array( 'status' => 'busy' );
+		}
+		$result = ( $this->summarize )( $day, self::budget( 'daily' ) );
+		if ( $result instanceof WP_Error ) {
+			$this->units->finish( (int) $row['id'], (string) $row['lease_token'], array( 'status' => 'failed', 'error' => self::error_text( $result ) ) );
+			return $report + array(
+				'status' => 'failed',
+				'error'  => $result->get_error_code(),
+			);
+		}
+		if ( 'budget_exceeded' === $result['status'] ) {
+			$this->exceeded( $day, 'daily' );
+		}
+		$this->units->finish(
+			(int) $row['id'],
+			(string) $row['lease_token'],
+			array(
+				'status'         => 'done',
+				'model'          => (string) ( $result['model'] ?? '' ),
+				'prompt_version' => Daily::PROMPT_VERSION,
+				'input_hash'     => (string) ( $result['input_hash'] ?? '' ),
+				'tokens_in'      => (int) ( $result['tokens_in'] ?? 0 ),
+				'tokens_out'     => (int) ( $result['tokens_out'] ?? 0 ),
+				'cost_usd'       => $result['cost_usd'] ?? null,
+				'output_ids'     => (string) wp_json_encode( isset( $result['id'] ) ? array( (int) $result['id'] ) : array() ),
+				'error'          => 'budget_exceeded' === $result['status'] ? 'budget_exceeded' : null,
+			)
+		);
+		return $report + array_intersect_key( $result, array_flip( array( 'status', 'id', 'inputs', 'tokens_in', 'tokens_out', 'failures' ) ) );
+	}
+
+	/**
+	 * What `wp memory status` prints: backlog and gaps per capture, the chunk
+	 * store, units, the last week of dailies, budgets and the schedule.
+	 *
+	 * @return array<string, mixed>
+	 */
+	public function status( ?int $now = null ): array {
+		$now      = $now ?? time();
+		$local    = ( new DateTimeImmutable( '@' . $now ) )->setTimezone( wp_timezone() );
+		$held     = $this->chunks->held_by_capture();
+		$digested = $this->units->digested_by_capture();
+
+		$attention = array();
+		$oldest    = null;
+		foreach ( $held as $capture_id => $through ) {
+			$done = $digested[ $capture_id ] ?? 0;
+			$gap  = (string) get_post_meta( $capture_id, Model::meta_key( 'last_gap' ), true );
+			if ( $through <= $done && '' === $gap ) {
+				continue;
+			}
+			$entry = array(
+				'capture_id'       => $capture_id,
+				'capture_key'      => (string) get_post_meta( $capture_id, Model::meta_key( 'capture_key' ), true ),
+				'held_through'     => $through,
+				'digested_through' => $done,
+			);
+			if ( $through > $done ) {
+				$rows                       = $this->chunks->rows( $capture_id, array( 'stored' ), $done + 1 );
+				$entry['backlog_since_gmt'] = $rows[0]['created_gmt'] ?? null;
+				if ( null !== $entry['backlog_since_gmt'] && ( null === $oldest || $entry['backlog_since_gmt'] < $oldest ) ) {
+					$oldest = $entry['backlog_since_gmt'];
+				}
+			}
+			if ( '' !== $gap ) {
+				$entry['failed_attempts'] = (int) get_post_meta( $capture_id, Model::meta_key( 'failed_attempts' ), true );
+				$entry['last_gap']        = json_decode( $gap, true );
+			}
+			$attention[] = $entry;
+		}
+
+		$dailies = array();
+		$tokens  = array();
+		for ( $back = 1; $back <= 7; $back++ ) {
+			$day       = $local->modify( "-{$back} day" )->format( 'Y-m-d' );
+			$id        = Daily::find( $day );
+			$dailies[] = array(
+				'day'    => $day,
+				'daily'  => $id,
+				'status' => null === $id ? ( Daily::has_inputs( $day ) ? 'missing' : 'quiet' ) : (string) get_post_status( $id ),
+			);
+		}
+		for ( $back = 0; $back <= self::DAYS_BACK; $back++ ) {
+			$day            = $local->modify( "-{$back} day" )->format( 'Y-m-d' );
+			$tokens[ $day ] = array(
+				'extract' => $this->units->tokens_on( 'extract', $day ),
+				'daily'   => $this->units->tokens_on( 'daily', $day ),
+			);
+		}
+
+		$next = static function ( string $hook ): ?string {
+			$time = wp_next_scheduled( $hook );
+			return false === $time ? null : gmdate( 'Y-m-d\TH:i:s\Z', (int) $time );
+		};
+		return array(
+			'generated_gmt'        => gmdate( 'Y-m-d\TH:i:s\Z', $now ),
+			'timezone'             => wp_timezone()->getName(),
+			'captures'             => count( $held ),
+			'attention'            => $attention,
+			'oldest_backlog_gmt'   => $oldest,
+			'chunks'               => $this->chunks->totals(),
+			'stored_bytes_30_days' => $this->chunks->stored_bytes_since( gmdate( 'Y-m-d H:i:s', $now - 30 * DAY_IN_SECONDS ) ),
+			'units'                => $this->units->counts(),
+			'failed_units'         => array_map(
+				static fn ( array $row ): array => array_intersect_key( $row, array_flip( array( 'id', 'stage', 'capture_id', 'day', 'first_line', 'last_line', 'status', 'attempts', 'error' ) ) ),
+				$this->units->recent( array( 'failed', 'skipped' ), 10 )
+			),
+			'dailies'              => $dailies,
+			'tokens'               => $tokens,
+			'budgets'              => array(
+				'stage1' => self::budget( 'stage1' ),
+				'daily'  => self::budget( 'daily' ),
+			),
+			'budget_exceeded'      => (array) get_option( self::BUDGET_OPTION, array() ),
+			'last_daily_run'       => (string) get_option( self::LAST_RUN_OPTION, '' ),
+			'next'                 => array(
+				'stage1' => $next( self::STAGE1_HOOK ),
+				'daily'  => $next( self::DAILY_HOOK ),
+			),
+		);
+	}
+
+	/**
+	 * Why a context pack should say it may be stale: no daily for yesterday
+	 * after 04:00, or stage 1 more than an hour behind.
+	 *
+	 * @return list<string>
+	 */
+	public function overdue( ?int $now = null ): array {
+		$now     = $now ?? time();
+		$local   = ( new DateTimeImmutable( '@' . $now ) )->setTimezone( wp_timezone() );
+		$reasons = array();
+		$day     = $local->modify( '-1 day' )->format( 'Y-m-d' );
+		if ( (int) $local->format( 'G' ) >= self::DAILY_HOUR + 1 && null === Daily::find( $day ) && Daily::has_inputs( $day ) ) {
+			$reasons[] = "no daily for {$day} yet";
+		}
+		$digested = $this->units->digested_by_capture();
+		foreach ( $this->chunks->held_by_capture() as $capture_id => $held ) {
+			$done = $digested[ $capture_id ] ?? 0;
+			if ( $held <= $done ) {
+				continue;
+			}
+			$rows = $this->chunks->rows( $capture_id, array( 'stored' ), $done + 1 );
+			if ( isset( $rows[0]['created_gmt'] ) && strtotime( $rows[0]['created_gmt'] . ' UTC' ) < $now - HOUR_IN_SECONDS ) {
+				$reasons[] = 'stage 1 is more than an hour behind';
+				break;
+			}
+		}
+		return $reasons;
+	}
+
+	/**
+	 * The next unit of a capture from $from: one day, within the slice budget.
+	 *
+	 * @return array<string, mixed>|null
+	 */
+	private function plan( int $capture_id, int $from, int $held ): ?array {
+		$harness = (string) get_post_meta( $capture_id, Model::meta_key( 'harness' ), true );
+		if ( ! in_array( $harness, Transcript::HARNESSES, true ) ) {
+			return null;
+		}
+		$lines = $this->lines( $capture_id, max( 1, $from - self::CONTEXT_LINES ), $held );
+		if ( ! array_key_exists( $from, $lines ) ) {
+			return null;
+		}
+
+		$timezone = wp_timezone();
+		$days     = array();
+		$parts    = array();
+		$day      = null;
+		foreach ( $lines as $number => $raw ) {
+			$time = '' === $raw ? null : Transcript::time_of( json_decode( $raw ) );
+			if ( null !== $time ) {
+				$day = wp_date( 'Y-m-d', $time, $timezone );
+			}
+			$days[ $number ]  = $day;
+			$parts[ $number ] = '' === $raw ? array() : Transcript::parts( $harness, array( $raw ), $number );
+		}
+		// Lines before the first timestamp belong to the first day seen.
+		$first_day = current( array_filter( $days ) );
+		$first_day = false === $first_day ? wp_date( 'Y-m-d', time(), $timezone ) : $first_day;
+		foreach ( $days as $number => $value ) {
+			if ( null !== $value ) {
+				break;
+			}
+			$days[ $number ] = $first_day;
+		}
+
+		$unit_day = (string) $days[ $from ];
+		$slice    = array();
+		$tokens   = 0;
+		$last     = $from;
+		foreach ( $lines as $number => $raw ) {
+			if ( $number < $from ) {
+				continue;
+			}
+			if ( $days[ $number ] !== $unit_day ) {
+				break;
+			}
+			$cost = self::tokens( $parts[ $number ] );
+			if ( $number > $from && $tokens + $cost > Extractor::SLICE_TOKENS ) {
+				break;
+			}
+			array_push( $slice, ...$parts[ $number ] );
+			$tokens += $cost;
+			$last    = $number;
+		}
+
+		$context = array();
+		$budget  = Extractor::CONTEXT_TOKENS;
+		for ( $number = $from - 1; $number >= 1 && isset( $parts[ $number ] ); $number-- ) {
+			$cost = self::tokens( $parts[ $number ] );
+			if ( $cost > $budget ) {
+				break;
+			}
+			$context = array_merge( $parts[ $number ], $context );
+			$budget -= $cost;
+		}
+
+		return array(
+			'capture_id' => $capture_id,
+			'harness'    => $harness,
+			'session_id' => (string) get_post_meta( $capture_id, Model::meta_key( 'session_id' ), true ),
+			'source'     => (string) get_post_meta( $capture_id, Model::meta_key( 'source' ), true ),
+			'day'        => $unit_day,
+			'first_line' => $from,
+			'last_line'  => $last,
+			'parts'      => $slice,
+			'context'    => $context,
+		);
+	}
+
+	/**
+	 * Raw lines of a capture by line number; an oversize range reads as empty lines.
+	 *
+	 * @return array<int, string>
+	 */
+	private function lines( int $capture_id, int $from, int $to ): array {
+		$lines = array();
+		$bytes = 0;
+		foreach ( $this->chunks->rows( $capture_id, ChunkStore::HELD, $from ) as $row ) {
+			if ( $row['first_line'] > $to ) {
+				break;
+			}
+			if ( 'oversize' === $row['status'] ) {
+				for ( $number = max( $from, (int) $row['first_line'] ); $number <= min( $to, (int) $row['last_line'] ); $number++ ) {
+					$lines[ $number ] = '';
+				}
+				continue;
+			}
+			$text = $this->chunks->text( (int) $row['id'] );
+			if ( null === $text ) {
+				break;
+			}
+			foreach ( Capture::lines( $text ) as $offset => $raw ) {
+				$number = (int) $row['first_line'] + $offset;
+				if ( $number >= $from && $number <= $to ) {
+					$lines[ $number ] = $raw;
+					$bytes           += strlen( $raw );
+				}
+			}
+			if ( $bytes > self::PLAN_BYTES ) {
+				break;
+			}
+		}
+		ksort( $lines );
+		return $lines;
+	}
+
+	/**
+	 * @param array<string, mixed> $plan
+	 * @return array<string, mixed>
+	 */
+	private function run_unit( array $plan ): array {
+		$outcome = array_intersect_key( $plan, array_flip( array( 'capture_id', 'day', 'first_line', 'last_line' ) ) );
+		$row     = $this->units->claim( 'extract', $plan['capture_id'], $plan['day'], $plan['first_line'], $plan['last_line'], self::LEASE_SECONDS );
+		if ( null === $row ) {
+			return $outcome + array( 'status' => 'busy' );
+		}
+		$id    = (int) $row['id'];
+		$token = (string) $row['lease_token'];
+		if ( (int) $row['attempts'] > 1 ) {
+			$this->retire_outputs( $id );
+		}
+		if ( (int) $row['attempts'] > self::MAX_ATTEMPTS ) {
+			$this->units->finish( $id, $token, array( 'status' => 'skipped', 'error' => sprintf( 'gave up after %d failed attempts', self::MAX_ATTEMPTS ) ) );
+			return $outcome + array( 'status' => 'skipped' );
+		}
+
+		$unit   = $plan;
+		unset( $unit['parts'], $unit['context'] );
+		$result = ( $this->extract )( $unit + array( 'unit_id' => $id ), $plan['parts'], $plan['context'] );
+		if ( $result instanceof WP_Error ) {
+			$this->units->finish( $id, $token, array( 'status' => 'failed', 'error' => self::error_text( $result ) ) );
+			return $outcome + array(
+				'status' => 'failed',
+				'error'  => $result->get_error_code(),
+			);
+		}
+		$this->units->finish(
+			$id,
+			$token,
+			array(
+				'status'         => 'done',
+				'model'          => $result['model'],
+				'prompt_version' => Extractor::PROMPT_VERSION,
+				'input_hash'     => $result['input_hash'],
+				'tokens_in'      => $result['tokens_in'],
+				'tokens_out'     => $result['tokens_out'],
+				'cost_usd'       => $result['cost_usd'],
+				'output_ids'     => (string) wp_json_encode( $result['memory_ids'] ),
+			)
+		);
+		return $outcome + array(
+			'status'    => 'done',
+			'memories'  => count( $result['memory_ids'] ),
+			'tokens_in' => $result['tokens_in'],
+		);
+	}
+
+	/**
+	 * Retires what an earlier attempt of the unit wrote: originals are never deleted.
+	 */
+	private function retire_outputs( int $unit_id ): void {
+		$ids = get_posts(
+			array(
+				'post_type'     => Model::POST_TYPE,
+				'post_status'   => array( 'publish', 'quarantine' ),
+				'fields'        => 'ids',
+				'numberposts'   => 100,
+				'no_found_rows' => true,
+				'meta_query'    => array( // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_query
+					array(
+						'key'   => Model::meta_key( 'dream_unit' ),
+						'value' => $unit_id,
+					),
+				),
+			)
+		);
+		foreach ( array_map( 'intval', $ids ) as $memory_id ) {
+			wp_update_post(
+				array(
+					'ID'          => $memory_id,
+					'post_status' => 'retired',
+				)
+			);
+		}
+	}
+
+	/**
+	 * Whether a capture still has undigested lines on or before the day.
+	 */
+	private function backlog_through( string $day ): bool {
+		$digested = $this->units->digested_by_capture();
+		foreach ( $this->chunks->held_by_capture() as $capture_id => $held ) {
+			$from = ( $digested[ $capture_id ] ?? 0 ) + 1;
+			if ( $from > $held ) {
+				continue;
+			}
+			$plan = $this->plan( (int) $capture_id, $from, (int) $held );
+			if ( null !== $plan && $plan['day'] <= $day ) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	private function exceeded( string $day, string $stage ): void {
+		$exceeded = (array) get_option( self::BUDGET_OPTION, array() );
+		if ( ! isset( $exceeded[ $day ] ) ) {
+			$exceeded[ $day ] = array(
+				'stage'  => $stage,
+				'tokens' => $this->units->tokens_on( $stage, $day ),
+				'at'     => gmdate( 'Y-m-d\TH:i:s\Z' ),
+			);
+			update_option( self::BUDGET_OPTION, $exceeded, false );
+		}
+	}
+
+	public static function budget( string $stage ): int {
+		/**
+		 * The provisional token budgets: stage1 per day, daily per call.
+		 *
+		 * @param int $budget
+		 */
+		return (int) apply_filters( 'wpmem_budget_' . $stage, 'stage1' === $stage ? self::STAGE1_BUDGET : self::DAILY_BUDGET );
+	}
+
+	/**
+	 * @param list<array{line: int, time: ?int, kind: string, text: string}> $parts
+	 */
+	private static function tokens( array $parts ): int {
+		$sum = 0;
+		foreach ( $parts as $part ) {
+			$sum += Extractor::estimate_tokens( $part['text'] ) + 8;
+		}
+		return $sum;
+	}
+
+	private static function error_text( WP_Error $error ): string {
+		return mb_substr( $error->get_error_code() . ': ' . $error->get_error_message(), 0, 1000 );
+	}
+}

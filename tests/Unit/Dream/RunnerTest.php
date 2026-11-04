@@ -1,0 +1,330 @@
+<?php
+/**
+ * The runner over in-memory stores, with stage 1 and the daily as recorders.
+ *
+ * @package WpMem
+ */
+
+declare(strict_types=1);
+
+namespace WpMem\Tests\Unit\Dream;
+
+use Brain\Monkey\Functions;
+use DateTimeImmutable;
+use DateTimeZone;
+use WP_Error;
+use WpMem\Dream\Runner;
+use WpMem\Model;
+use WpMem\Tests\Support\InMemoryChunkStore;
+use WpMem\Tests\Support\InMemoryUnitStore;
+use WpMem\Tests\TestCase;
+use WpMem\Tests\Unit\TranscriptTest;
+use WpMem\Transcript;
+
+final class RunnerTest extends TestCase {
+
+	private InMemoryChunkStore $chunks;
+
+	private InMemoryUnitStore $units;
+
+	/** @var list<array{unit: array<string, mixed>, parts: list<array<string, mixed>>, context: list<array<string, mixed>>}> */
+	private array $extracted = array();
+
+	/** @var list<array<string, mixed>|WP_Error> Queued stage-1 results; empty means success. */
+	private array $extract_results = array();
+
+	/** @var list<array{0: string, 1: int}> */
+	private array $summarized = array();
+
+	/** @var array<string, mixed> */
+	private array $options = array();
+
+	/** @var list<int> What the retire lookup finds. */
+	private array $earlier_outputs = array();
+
+	/** @var list<array<string, mixed>> */
+	private array $post_updates = array();
+
+	protected function setUp(): void {
+		parent::setUp();
+		$this->chunks          = new InMemoryChunkStore();
+		$this->units           = new InMemoryUnitStore();
+		$this->extracted       = array();
+		$this->extract_results = array();
+		$this->summarized      = array();
+		$this->options         = array();
+		$this->earlier_outputs = array();
+		$this->post_updates    = array();
+
+		$lines = TranscriptTest::fixture( 'claude-code' );
+		$this->chunk( 42, 1, array_slice( $lines, 0, 10 ) );
+		$this->chunk( 42, 11, array_slice( $lines, 10 ) );
+
+		$meta = array(
+			Model::meta_key( 'harness' )     => Transcript::CLAUDE_CODE,
+			Model::meta_key( 'session_id' )  => '0f5c2a9e-7b1d-4c3e-9a8f-1d2e3f4a5b6c',
+			Model::meta_key( 'source' )      => 'hook',
+			Model::meta_key( 'capture_key' ) => 'hook:claude-code:0f5c2a9e-7b1d-4c3e-9a8f-1d2e3f4a5b6c',
+		);
+		Functions\when( 'get_post_meta' )->alias( static fn ( int $id, string $key ) => $meta[ $key ] ?? '' );
+		Functions\when( 'wp_timezone' )->justReturn( new DateTimeZone( 'Europe/Madrid' ) );
+		Functions\when( 'wp_date' )->alias(
+			static fn ( string $format, int $timestamp, DateTimeZone $timezone ): string => ( new DateTimeImmutable( '@' . $timestamp ) )->setTimezone( $timezone )->format( $format )
+		);
+		Functions\when( 'wp_json_encode' )->alias( static fn ( $value ) => json_encode( $value ) );
+		Functions\when( 'get_option' )->alias( fn ( string $name, $default = false ) => $this->options[ $name ] ?? $default );
+		Functions\when( 'update_option' )->alias(
+			function ( string $name, $value ): bool {
+				$this->options[ $name ] = $value;
+				return true;
+			}
+		);
+		Functions\when( 'get_posts' )->alias( fn ( array $args ): array => isset( $args['meta_query'][0]['key'] ) && Model::meta_key( 'dream_unit' ) === $args['meta_query'][0]['key'] ? $this->earlier_outputs : array() );
+		Functions\when( 'wp_update_post' )->alias(
+			function ( array $postarr ): int {
+				$this->post_updates[] = $postarr;
+				return (int) $postarr['ID'];
+			}
+		);
+		Functions\when( 'wp_next_scheduled' )->justReturn( false );
+		Functions\when( 'get_post_status' )->justReturn( 'publish' );
+	}
+
+	/**
+	 * @param list<string> $lines
+	 */
+	private function chunk( int $capture_id, int $first, array $lines ): void {
+		$this->chunks->insert(
+			array(
+				'capture_id'  => $capture_id,
+				'seq'         => $this->chunks->next_seq( $capture_id ),
+				'first_line'  => $first,
+				'last_line'   => $first + count( $lines ) - 1,
+				'status'      => 'stored',
+				'created_gmt' => '2026-11-04 08:40:00',
+			),
+			implode( "\n", $lines ) . "\n"
+		);
+	}
+
+	private function runner(): Runner {
+		return new Runner(
+			$this->chunks,
+			$this->units,
+			function ( array $unit, array $parts, array $context ): array|WP_Error {
+				$this->extracted[] = array(
+					'unit'    => $unit,
+					'parts'   => $parts,
+					'context' => $context,
+				);
+				return array_shift( $this->extract_results ) ?? array(
+					'memory_ids' => array( 900 + count( $this->extracted ) ),
+					'dropped'    => 0,
+					'model'      => 'claude-haiku-5-5',
+					'tokens_in'  => 1000,
+					'tokens_out' => 200,
+					'cost_usd'   => null,
+					'input_hash' => str_repeat( 'a', 64 ),
+				);
+			},
+			function ( string $day, int $budget ): array {
+				$this->summarized[] = array( $day, $budget );
+				return array(
+					'status'     => 'inserted',
+					'id'         => 700,
+					'inputs'     => 3,
+					'tokens_in'  => 3000,
+					'tokens_out' => 400,
+					'model'      => 'claude-sonnet-5-5',
+					'cost_usd'   => null,
+					'input_hash' => str_repeat( 'b', 64 ),
+				);
+			}
+		);
+	}
+
+	/**
+	 * @return list<string>
+	 */
+	private function unit_ranges(): array {
+		return array_map( static fn ( array $call ): string => $call['unit']['day'] . ' ' . $call['unit']['first_line'] . '-' . $call['unit']['last_line'], $this->extracted );
+	}
+
+	public function test_stage_1_cuts_units_at_day_boundaries_in_the_sites_timezone(): void {
+		$report = $this->runner()->stage1();
+
+		$this->assertSame( array( '2026-11-03 1-10', '2026-11-04 11-16' ), $this->unit_ranges() );
+		$this->assertSame( array( 'done', 'done' ), array_column( $report['units'], 'status' ) );
+		$this->assertSame( 'hook', $this->extracted[0]['unit']['source'] );
+		$this->assertSame( 1, $this->extracted[0]['unit']['unit_id'] );
+		$this->assertSame( 2, $this->extracted[0]['parts'][0]['line'] );
+		$this->assertSame( array( 2, 3, 4, 5 ), array_values( array_unique( array_column( $this->extracted[1]['context'], 'line' ) ) ), 'the tail of the day before is context' );
+		$this->assertSame( array( 42 => 16 ), $this->units->digested_by_capture() );
+		$this->assertSame( 'done', $this->units->rows[1]['status'] );
+		$this->assertSame( '[901]', $this->units->rows[1]['output_ids'] );
+		$this->assertSame( 1000, $this->units->tokens_on( 'extract', '2026-11-03' ) );
+	}
+
+	public function test_a_later_run_continues_from_the_last_digested_line(): void {
+		$runner = $this->runner();
+		$runner->stage1();
+		$this->assertSame( array(), $runner->stage1()['units'], 'nothing left' );
+
+		$this->chunk( 42, 17, array( '{"type":"user","promptSource":"typed","timestamp":"2026-11-04T10:00:00Z","message":{"role":"user","content":"Ship it."}}' ) );
+		$runner->stage1();
+
+		$this->assertSame( array( '2026-11-03 1-10', '2026-11-04 11-16', '2026-11-04 17-17' ), $this->unit_ranges() );
+	}
+
+	public function test_a_failed_unit_blocks_its_capture_and_is_retried_after_retiring_its_output(): void {
+		$this->extract_results = array( new WP_Error( 'prompt_network_error', 'timeout' ) );
+		$runner                = $this->runner();
+
+		$first = $runner->stage1();
+		$this->assertSame( array( 'failed' ), array_column( $first['units'], 'status' ), 'the next unit waits' );
+		$this->assertSame( 'prompt_network_error: timeout', $this->units->rows[1]['error'] );
+
+		$this->earlier_outputs = array( 77 );
+		$runner->stage1();
+
+		$this->assertSame( 2, $this->units->rows[1]['attempts'] );
+		$this->assertSame(
+			array(
+				'ID'          => 77,
+				'post_status' => 'retired',
+			),
+			$this->post_updates[0],
+			'what an earlier attempt wrote is retired, never deleted'
+		);
+		$this->assertSame( array( '2026-11-03 1-10', '2026-11-03 1-10', '2026-11-04 11-16' ), $this->unit_ranges() );
+	}
+
+	public function test_a_unit_that_keeps_failing_is_skipped_so_the_capture_moves_on(): void {
+		$this->extract_results = array_fill( 0, 3, new WP_Error( 'wpmem_ai_json', 'not json' ) );
+		$runner                = $this->runner();
+
+		$runner->stage1();
+		$runner->stage1();
+		$runner->stage1();
+		$fourth = $runner->stage1();
+
+		$this->assertSame( array( 'skipped', 'done' ), array_column( $fourth['units'], 'status' ) );
+		$this->assertSame( 'gave up after 3 failed attempts', $this->units->rows[1]['error'] );
+		$this->assertCount( 4, $this->extracted, 'three failed attempts, then the next unit' );
+	}
+
+	public function test_a_unit_leased_by_another_run_is_not_run_twice(): void {
+		$this->units->claim( 'extract', 42, '2026-11-03', 1, 10, Runner::LEASE_SECONDS );
+
+		$report = $this->runner()->stage1();
+
+		$this->assertSame( array( 'busy' ), array_column( $report['units'], 'status' ) );
+		$this->assertSame( array(), $this->extracted );
+	}
+
+	public function test_an_expired_lease_is_taken_over(): void {
+		$this->units->claim( 'extract', 42, '2026-11-03', 1, 10, Runner::LEASE_SECONDS );
+		$this->units->now += Runner::LEASE_SECONDS + 1;
+
+		$this->runner()->stage1();
+
+		$this->assertSame( array( '2026-11-03 1-10', '2026-11-04 11-16' ), $this->unit_ranges() );
+	}
+
+	public function test_the_stage_1_budget_stops_a_day_and_is_recorded(): void {
+		$spent = $this->units->claim( 'extract', 7, '2026-11-03', 1, 1, Runner::LEASE_SECONDS );
+		$this->units->finish(
+			(int) $spent['id'],
+			(string) $spent['lease_token'],
+			array(
+				'status'    => 'done',
+				'tokens_in' => Runner::STAGE1_BUDGET,
+			)
+		);
+
+		$report = $this->runner()->stage1();
+
+		$this->assertSame( array(), $this->extracted );
+		$this->assertSame( array( '2026-11-03' ), $report['budget_exceeded'] );
+		$this->assertSame( 'extract', $this->options[ Runner::BUDGET_OPTION ]['2026-11-03']['stage'] );
+	}
+
+	public function test_dreaming_a_day_digests_it_first_then_summarizes_it(): void {
+		$runner = $this->runner();
+
+		$report = $runner->dream_day( '2026-11-03' );
+
+		$this->assertSame( array( '2026-11-03 1-10' ), $this->unit_ranges(), 'only that day is digested' );
+		$this->assertSame( array( array( '2026-11-03', Runner::DAILY_BUDGET ) ), $this->summarized );
+		$this->assertSame( 'inserted', $report['status'] );
+		$this->assertSame( 700, $report['id'] );
+		$daily = array_values( array_filter( $this->units->rows, static fn ( array $row ): bool => 'daily' === $row['stage'] ) )[0];
+		$this->assertSame( 'done', $daily['status'] );
+		$this->assertSame( 3000, $daily['tokens_in'] );
+
+		$runner->dream_day( '2026-11-03' );
+		$this->assertCount( 2, $this->summarized, 'a done daily unit can be claimed again for a re-dream' );
+	}
+
+	public function test_the_daily_waits_while_stage_1_has_a_backlog_for_the_day(): void {
+		$this->extract_results = array( new WP_Error( 'prompt_network_error', 'timeout' ) );
+
+		$report = $this->runner()->dream_day( '2026-11-03' );
+
+		$this->assertSame( 'waiting_for_stage1', $report['status'] );
+		$this->assertSame( array(), $this->summarized, 'stage 2 never runs over a partial memory set' );
+	}
+
+	public function test_the_due_run_checks_the_last_three_closed_days(): void {
+		$now = ( new DateTimeImmutable( '2026-11-05 03:05:00', new DateTimeZone( 'Europe/Madrid' ) ) )->getTimestamp();
+
+		$report = $this->runner()->due( $now );
+
+		$this->assertSame( array( '2026-11-02', '2026-11-03', '2026-11-04' ), array_column( $report['days'], 'day' ) );
+		$this->assertSame( array( '2026-11-02', '2026-11-03', '2026-11-04' ), array_column( $this->summarized, 0 ) );
+		$this->assertSame( gmdate( 'Y-m-d\TH:i:s\Z', $now ), $this->options[ Runner::LAST_RUN_OPTION ] );
+	}
+
+	public function test_the_daily_event_is_the_next_0305_in_the_sites_timezone(): void {
+		$madrid = new DateTimeZone( 'Europe/Madrid' );
+		$early  = ( new DateTimeImmutable( '2026-11-04 02:00:00', $madrid ) )->getTimestamp();
+		$late   = ( new DateTimeImmutable( '2026-11-04 04:00:00', $madrid ) )->getTimestamp();
+
+		$this->assertSame( ( new DateTimeImmutable( '2026-11-04 03:05:00', $madrid ) )->getTimestamp(), Runner::next_daily_time( $early ) );
+		$this->assertSame( ( new DateTimeImmutable( '2026-11-05 03:05:00', $madrid ) )->getTimestamp(), Runner::next_daily_time( $late ) );
+	}
+
+	public function test_both_events_are_scheduled_when_missing(): void {
+		Functions\expect( 'wp_schedule_event' )->once()->with( \Mockery::type( 'int' ), Runner::INTERVAL, Runner::STAGE1_HOOK );
+		Functions\expect( 'wp_schedule_single_event' )->once()->with( \Mockery::type( 'int' ), Runner::DAILY_HOOK );
+
+		Runner::schedule();
+
+		$this->assertSame( 900, Runner::schedules( array() )[ Runner::INTERVAL ]['interval'] );
+	}
+
+	public function test_status_lists_backlog_gaps_failures_and_the_week_of_dailies(): void {
+		$this->extract_results = array( new WP_Error( 'prompt_network_error', 'timeout' ) );
+		$runner                = $this->runner();
+		$runner->stage1();
+
+		$status = $runner->status( ( new DateTimeImmutable( '2026-11-04 12:00:00', new DateTimeZone( 'Europe/Madrid' ) ) )->getTimestamp() );
+
+		$this->assertSame( 1, $status['captures'] );
+		$this->assertSame( 16, $status['attention'][0]['held_through'] );
+		$this->assertSame( 0, $status['attention'][0]['digested_through'] );
+		$this->assertSame( '2026-11-04 08:40:00', $status['oldest_backlog_gmt'] );
+		$this->assertSame( 'failed', $status['failed_units'][0]['status'] );
+		$this->assertCount( 7, $status['dailies'] );
+		$this->assertSame( 'quiet', $status['dailies'][0]['status'] );
+		$this->assertSame( Runner::STAGE1_BUDGET, $status['budgets']['stage1'] );
+		$this->assertSame( 2, $status['chunks']['stored']['rows'] );
+	}
+
+	public function test_a_stage_1_backlog_older_than_an_hour_makes_packs_overdue(): void {
+		$now = strtotime( '2026-11-04 08:40:00 UTC' );
+
+		$this->assertSame( array(), $this->runner()->overdue( $now + 600 ) );
+		$this->assertSame( array( 'stage 1 is more than an hour behind' ), $this->runner()->overdue( $now + 2 * HOUR_IN_SECONDS ) );
+	}
+}
