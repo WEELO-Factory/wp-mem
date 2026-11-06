@@ -195,6 +195,8 @@ PROMPT;
 		$existing    = self::find( $day );
 		$valid       = null !== $existing && 'publish' === get_post_status( $existing );
 		if ( $valid && $input_hash === (string) get_post_meta( $existing, Model::meta_key( 'input_hash' ), true ) ) {
+			// The inputs are what the valid daily summarizes: an earlier rejected re-dream no longer applies.
+			delete_post_meta( $existing, Model::meta_key( 'redream_rejected' ) );
 			return array(
 				'status' => 'unchanged',
 				'day'    => $day,
