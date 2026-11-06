@@ -136,7 +136,7 @@ final class ContextPackTest extends TestCase {
 		$pack = $this->build( ContextPack::MIN_BUDGET );
 
 		$this->assertStringContainsString( "## Recent days\n\nnone", $pack['markdown'] );
-		$this->assertStringContainsString( 'Not included for size: [[m:703]] [[m:702]]', $pack['markdown'] );
+		$this->assertStringContainsString( 'Not included for size: [[m:703]] Memory 703 · [[m:702]] Memory 702', $pack['markdown'], 'omitted ids carry their titles' );
 		$this->assertStringContainsString( '[[m:11]]', $pack['markdown'], 'standing items stay' );
 		$this->assertFalse( $pack['incomplete'], 'dailies are not never-dropped content' );
 	}
@@ -152,6 +152,18 @@ final class ContextPackTest extends TestCase {
 		$this->assertStringContainsString( 'Incomplete: yes', $pack['markdown'] );
 		$this->assertNotEmpty( $pack['omitted'] );
 		$this->assertStringContainsString( '[[m:' . $pack['omitted'][0] . ']]', explode( '## Standing', $pack['markdown'] )[0], 'omitted ids are listed in the header for get (O7)' );
+	}
+
+	public function test_a_busy_day_uses_the_budget_the_dailies_leave(): void {
+		foreach ( range( 1, 30 ) as $n ) {
+			$this->post( 'tail', 100 + $n, 'decision', 'Decision ' . $n, str_repeat( 'A decision made today. ', 10 ), '2026-11-04 09:00:00' );
+		}
+
+		$pack = $this->build();
+
+		$this->assertSame( array(), $pack['omitted'], 'thirty decisions fit an 8,000-token pack' );
+		$this->assertFalse( $pack['incomplete'] );
+		$this->assertStringContainsString( '[[m:130]]', $pack['markdown'] );
 	}
 
 	public function test_an_overdue_dreamer_is_named_in_the_header(): void {

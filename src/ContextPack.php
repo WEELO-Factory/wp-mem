@@ -32,6 +32,7 @@ final class ContextPack {
 	public const MAX_BUDGET     = 32000;
 
 	public const DAILIES        = 3;
+	/** What the dailies leave free for the tail; the tail itself may use all that remains. */
 	public const TAIL_TOKENS    = 1500;
 	public const INDEX_TOKENS   = 200;
 	public const BODY_CHARS     = 400;
@@ -117,7 +118,8 @@ final class ContextPack {
 		$since     = null === $last ? $now->modify( '-48 hours' ) : DateTimeImmutable::createFromFormat( '!Y-m-d H:i:s', $last . ' 23:59:59', $timezone );
 		$tail      = array();
 		$tail_used = 0;
-		$tail_cap  = min( self::TAIL_TOKENS, max( 0, $budget - $used - self::INDEX_TOKENS ) );
+		// The tail may use whatever the dailies left: a busy day must not hide its decisions while budget remains.
+		$tail_cap  = max( 0, $budget - $used - self::INDEX_TOKENS );
 		$in_standing = array_flip( $cited );
 		foreach ( self::tail( false === $since ? $now->modify( '-48 hours' ) : $since ) as $post ) {
 			if ( isset( $in_standing[ (int) $post->ID ] ) ) {
@@ -166,7 +168,14 @@ final class ContextPack {
 			'Incomplete: ' . ( $incomplete ? 'yes, items the pack must carry did not fit the budget; get them by id.' : 'no' ),
 		);
 		if ( array() !== $omitted ) {
-			$header[] = 'Not included for size: ' . implode( ' ', array_map( static fn ( int $id ): string => '[[m:' . $id . ']]', array_values( array_unique( $omitted ) ) ) );
+			// Titles let an agent choose what to `get`.
+			$header[] = 'Not included for size: ' . implode(
+				' · ',
+				array_map(
+					static fn ( int $id ): string => '[[m:' . $id . ']] ' . mb_strimwidth( (string) get_the_title( $id ), 0, 80, '…' ),
+					array_values( array_unique( $omitted ) )
+				)
+			);
 		}
 		$header[] = 'Read a memory with `get` before you act on it. Superseded memories are not in this pack.';
 		if ( ! empty( $context['offer'] ) ) {
