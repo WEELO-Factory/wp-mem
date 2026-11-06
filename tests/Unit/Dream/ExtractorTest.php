@@ -12,6 +12,7 @@ namespace WpMem\Tests\Unit\Dream;
 use Brain\Monkey\Functions;
 use DateTimeImmutable;
 use DateTimeZone;
+use WpMem\AiClient;
 use WpMem\Capture;
 use WpMem\Dream\Extractor;
 use WpMem\Model;
@@ -123,6 +124,7 @@ final class ExtractorTest extends TestCase {
 		$this->assertSame( 'claude-haiku-5-5', $result['model'] );
 		$this->assertSame( 2100, $result['tokens_in'] );
 		$this->assertSame( 'cheap', $this->ai->calls[0]['tier'] );
+		$this->assertSame( AiClient::MAX_OUTPUT_TOKENS, $this->ai->calls[0]['max_tokens'], 'room for twelve memories and a digest' );
 
 		$constraint = $this->meta( 0 );
 		$this->assertSame( 'user_said', $constraint['content_origin'], 'the quote is in a typed turn of a hook capture' );

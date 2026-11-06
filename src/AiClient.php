@@ -39,6 +39,13 @@ class AiClient {
 	public const TIMEOUT_SECONDS = 120.0;
 	public const RETRIES         = 2;
 
+	/**
+	 * The most a reply may run to. A real stage-1 reply with twelve memories and
+	 * a digest ran to about 5,100 tokens and was cut off at 4,096; a reply that
+	 * hits the limit fails, and only the tokens generated are billed.
+	 */
+	public const MAX_OUTPUT_TOKENS = 16000;
+
 	/** Error codes worth another attempt; anything else fails at once. */
 	private const TRANSIENT = array( 'prompt_network_error', 'prompt_upstream_server_error', 'wpmem_ai_json' );
 
@@ -71,7 +78,7 @@ class AiClient {
 	 * @param array<string, mixed> $schema JSON schema of the reply object.
 	 * @return array{data: array<string, mixed>, model: string, tokens_in: int, tokens_out: int, cost_usd: ?float}|WP_Error
 	 */
-	public function json( string $system, string $prompt, array $schema, string $tier, int $max_tokens = 4096 ): array|WP_Error {
+	public function json( string $system, string $prompt, array $schema, string $tier, int $max_tokens = self::MAX_OUTPUT_TOKENS ): array|WP_Error {
 		if ( ! function_exists( 'wp_ai_client_prompt' ) ) {
 			return new WP_Error( 'wpmem_ai_unavailable', 'Dreaming needs the WordPress AI client (WordPress 7.0 or later) and a provider connector.' );
 		}

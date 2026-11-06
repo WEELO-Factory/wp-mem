@@ -155,7 +155,7 @@ PROMPT;
 			Transcript::render( $parts, $timezone )
 		);
 
-		$reply = $this->ai->json( self::SYSTEM, $prompt, self::schema(), AiClient::TIER_CHEAP, 4096 );
+		$reply = $this->ai->json( self::SYSTEM, $prompt, self::schema(), AiClient::TIER_CHEAP, AiClient::MAX_OUTPUT_TOKENS );
 		if ( $reply instanceof WP_Error ) {
 			return $reply;
 		}

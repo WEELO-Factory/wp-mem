@@ -159,7 +159,7 @@ PROMPT;
 			);
 		}
 
-		$reply = $this->ai->json( self::SYSTEM, $prompt, self::schema(), AiClient::TIER_MID, 4096 );
+		$reply = $this->ai->json( self::SYSTEM, $prompt, self::schema(), AiClient::TIER_MID, AiClient::MAX_OUTPUT_TOKENS );
 		if ( $reply instanceof WP_Error ) {
 			return $reply;
 		}

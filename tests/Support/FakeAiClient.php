@@ -26,12 +26,13 @@ final class FakeAiClient extends AiClient {
 		return $this->available;
 	}
 
-	public function json( string $system, string $prompt, array $schema, string $tier, int $max_tokens = 4096 ): array|WP_Error {
+	public function json( string $system, string $prompt, array $schema, string $tier, int $max_tokens = self::MAX_OUTPUT_TOKENS ): array|WP_Error {
 		$this->calls[] = array(
-			'system' => $system,
-			'prompt' => $prompt,
-			'schema' => $schema,
-			'tier'   => $tier,
+			'system'     => $system,
+			'prompt'     => $prompt,
+			'schema'     => $schema,
+			'tier'       => $tier,
+			'max_tokens' => $max_tokens,
 		);
 		return array_shift( $this->replies ) ?? new WP_Error( 'fake_empty', 'No reply was queued.' );
 	}

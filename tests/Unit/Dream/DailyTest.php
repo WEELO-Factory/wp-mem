@@ -12,6 +12,7 @@ namespace WpMem\Tests\Unit\Dream;
 use Brain\Monkey\Functions;
 use DateTimeZone;
 use WP_Post;
+use WpMem\AiClient;
 use WpMem\Dream\Daily;
 use WpMem\Model;
 use WpMem\Tests\Support\FakeAiClient;
@@ -130,6 +131,7 @@ final class DailyTest extends TestCase {
 
 		$this->assertSame( 'inserted', $result['status'] );
 		$this->assertSame( 'mid', $this->ai->calls[0]['tier'] );
+		$this->assertSame( AiClient::MAX_OUTPUT_TOKENS, $this->ai->calls[0]['max_tokens'] );
 		$markdown = $this->saved[0]['post_content'];
 		$this->assertSame( 'publish', $this->saved[0]['post_status'] );
 		$this->assertStringStartsWith( "# Daily summary: 2026-11-03\n", $markdown );
