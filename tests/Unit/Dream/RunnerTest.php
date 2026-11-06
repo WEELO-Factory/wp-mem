@@ -45,6 +45,9 @@ final class RunnerTest extends TestCase {
 	/** @var list<array<string, mixed>> */
 	private array $post_updates = array();
 
+	/** @var array<int, array<string, string>> Capture id => meta that differs from the default capture's. */
+	private array $capture_meta = array();
+
 	protected function setUp(): void {
 		parent::setUp();
 		$this->chunks          = new InMemoryChunkStore();
@@ -55,6 +58,7 @@ final class RunnerTest extends TestCase {
 		$this->options         = array();
 		$this->earlier_outputs = array();
 		$this->post_updates    = array();
+		$this->capture_meta    = array();
 
 		$lines = TranscriptTest::fixture( 'claude-code' );
 		$this->chunk( 42, 1, array_slice( $lines, 0, 10 ) );
@@ -66,7 +70,13 @@ final class RunnerTest extends TestCase {
 			Model::meta_key( 'source' )      => 'hook',
 			Model::meta_key( 'capture_key' ) => 'hook:claude-code:0f5c2a9e-7b1d-4c3e-9a8f-1d2e3f4a5b6c',
 		);
-		Functions\when( 'get_post_meta' )->alias( static fn ( int $id, string $key ) => $meta[ $key ] ?? '' );
+		Functions\when( 'get_post_meta' )->alias( fn ( int $id, string $key ) => $this->capture_meta[ $id ][ $key ] ?? $meta[ $key ] ?? '' );
+		Functions\when( 'delete_post_meta' )->alias(
+			function ( int $id, string $key ): bool {
+				$this->capture_meta[ $id ][ $key ] = '';
+				return true;
+			}
+		);
 		Functions\when( 'wp_timezone' )->justReturn( new DateTimeZone( 'Europe/Madrid' ) );
 		Functions\when( 'wp_date' )->alias(
 			static fn ( string $format, int $timestamp, DateTimeZone $timezone ): string => ( new DateTimeImmutable( '@' . $timestamp ) )->setTimezone( $timezone )->format( $format )
@@ -164,6 +174,32 @@ final class RunnerTest extends TestCase {
 		$this->assertSame( 'done', $this->units->rows[1]['status'] );
 		$this->assertSame( '[901]', $this->units->rows[1]['output_ids'] );
 		$this->assertSame( 1000, $this->units->tokens_on( 'extract', '2026-11-03' ) );
+	}
+
+	public function test_a_capture_a_backfill_holds_waits_for_the_owners_release(): void {
+		$this->capture_meta[42] = array( Model::meta_key( 'hold' ) => 'backfill' );
+		$runner                 = $this->runner();
+
+		$this->assertSame( array(), $runner->stage1()['units'] );
+		$this->assertSame( array(), $runner->overdue( strtotime( '2026-11-10T12:00:00Z' ) ), 'a held capture is not a backlog' );
+		$this->assertSame( array( 42 ), array_column( $runner->held_for_review(), 'capture_id' ) );
+		$this->assertSame( array(), $runner->status()['attention'] );
+
+		$this->assertSame( array( 42 ), $runner->release() );
+		$runner->stage1();
+		$this->assertSame( array( '2026-11-03 1-10', '2026-11-04 11-16' ), $this->unit_ranges() );
+	}
+
+	public function test_days_before_the_backfill_window_are_digested_with_no_model_call(): void {
+		$this->capture_meta[42] = array( Model::meta_key( 'dream_from' ) => '2026-11-04' );
+
+		$report = $this->runner()->stage1();
+
+		$this->assertSame( array( 'skipped', 'done' ), array_column( $report['units'], 'status' ) );
+		$this->assertSame( array( '2026-11-04 11-16' ), $this->unit_ranges(), 'only the window is read by the model' );
+		$this->assertSame( 10, $this->units->rows[1]['last_line'] );
+		$this->assertStringStartsWith( 'before_window', (string) $this->units->rows[1]['error'] );
+		$this->assertSame( 0, $this->units->tokens_on( 'extract', '2026-11-03' ) );
 	}
 
 	public function test_a_later_run_continues_from_the_last_digested_line(): void {

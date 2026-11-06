@@ -206,6 +206,28 @@ final class TranscriptTest extends TestCase {
 		$this->assertSame( array( '1 agent' ), self::summary( Transcript::parts( Transcript::CODEX, array( $line ), 1 ) ) );
 	}
 
+	public function test_a_codex_session_that_codex_exec_or_a_subagent_started_is_a_programs_run(): void {
+		$meta = static fn ( $source ): string => (string) json_encode(
+			array(
+				'timestamp' => '2026-10-23T23:30:57.000Z',
+				'type'      => 'session_meta',
+				'payload'   => array(
+					'id'     => '019a0000-1111-7222-8333-444455556666',
+					'source' => $source,
+				),
+			)
+		);
+
+		$this->assertSame( 'codex exec', Transcript::program_run( Transcript::CODEX, $meta( 'exec' ) ) );
+		$this->assertSame( 'codex subagent', Transcript::program_run( Transcript::CODEX, $meta( array( 'subagent' => array( 'other' => 'guardian' ) ) ) ) );
+		$this->assertSame( '', Transcript::program_run( Transcript::CODEX, $meta( 'vscode' ) ), 'the desktop app is a person at the keyboard' );
+		$this->assertSame( '', Transcript::program_run( Transcript::CLAUDE_CODE, $meta( 'exec' ) ) );
+		$this->assertSame( '', Transcript::program_run( Transcript::CODEX, '{"type":"response_item"}' ) );
+
+		$parts = Transcript::parts( Transcript::CLAUDE_CODE, array( self::user_line( 'You have 1 Agent Tincan item waiting.' ) ), 2, array(), true );
+		$this->assertSame( array( '2 agent' ), self::summary( $parts ) );
+	}
+
 	public function test_lines_that_are_not_json_objects_are_skipped(): void {
 		$parts = Transcript::parts( Transcript::CLAUDE_CODE, array( 'not json', '[]', '{"type":"user","message":{"role":"user","content":"Ship it on Friday."},"timestamp":"bad"}' ), 7 );
 

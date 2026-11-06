@@ -12,7 +12,7 @@
  * that run WP-CLI in strict args mode, Pressable among them, read global
  * options only before the command.
  *
- * The owner commands, `dream`, `status` and `capture-export`, need a user
+ * The owner commands, `dream`, `status`, `backfill` and `capture-export`, need a user
  * with `manage_options`, which the agent role lacks, and are absent from
  * the agent skill (D16).
  *
@@ -81,6 +81,25 @@ final class Cli {
 			array( 'shortdesc' => 'Backlog, upload gaps, conflicts, failed units, the week of dailies, tokens and the schedule, as JSON.' )
 		);
 		WP_CLI::add_command(
+			'memory backfill',
+			array( self::class, 'backfill' ),
+			array(
+				'shortdesc' => 'List the captures a backfill holds, or release them so stage 1 reads them.',
+				'synopsis'  => array(
+					array(
+						'type'        => 'assoc',
+						'name'        => 'release',
+						'optional'    => true,
+						'value'       => array(
+							'optional' => true,
+							'name'     => 'capture-ids',
+						),
+						'description' => 'Release every held capture, or only these comma-separated capture ids. Check wp memory status --tokens first.',
+					),
+				),
+			)
+		);
+		WP_CLI::add_command(
 			'memory capture-export',
 			array( self::class, 'capture_export' ),
 			array(
@@ -127,6 +146,22 @@ final class Cli {
 		unset( $args, $assoc_args );
 		self::owner( 'status' );
 		WP_CLI::line( self::json( Runner::instance()->status() ) );
+	}
+
+	/**
+	 * @param list<string>         $args
+	 * @param array<string, mixed> $assoc_args
+	 */
+	public static function backfill( array $args, array $assoc_args ): void {
+		unset( $args );
+		self::owner( 'backfill' );
+		$runner = Runner::instance();
+		if ( ! array_key_exists( 'release', $assoc_args ) ) {
+			WP_CLI::line( self::json( array( 'held_for_review' => $runner->held_for_review() ) ) );
+			return;
+		}
+		$ids = true === $assoc_args['release'] ? null : array_values( array_filter( array_map( 'intval', explode( ',', (string) $assoc_args['release'] ) ) ) );
+		WP_CLI::line( self::json( array( 'released' => $runner->release( $ids ) ) ) );
 	}
 
 	/**

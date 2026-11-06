@@ -256,6 +256,11 @@ final class Abilities {
 						'maxItems'    => 1000,
 						'description' => 'Lines of this chunk an agent or a program wrote though they look typed, such as a brief without the agent marker: their text never grounds user_said.',
 					),
+					'backfill'        => array(
+						'type'        => 'string',
+						'pattern'     => '^(1|[0-9]{4}-[0-9]{2}-[0-9]{2})$',
+						'description' => 'Set by a backfill: a capture it creates waits for the owner\'s release, and with a date, no day before it is dreamed.',
+					),
 				),
 				'required'             => array( 'harness', 'session_id', 'first_line', 'last_line', 'sha256' ),
 				'additionalProperties' => false,

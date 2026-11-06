@@ -86,6 +86,10 @@ final class Model {
 		'failed_attempts'    => 'integer',
 		'last_gap'           => 'string',
 		'agent_lines'        => 'string',
+		'program_run'        => 'string',
+		// Backfilled captures: held for the owner's review, and the first day dreamed.
+		'hold'               => 'string',
+		'dream_from'         => 'string',
 		// Memories written by the dreamer: the unit that wrote them.
 		'dream_unit'         => 'integer',
 		// Summaries: period, structured output and audit meta.

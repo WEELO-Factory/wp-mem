@@ -386,6 +386,47 @@ final class CaptureTest extends TestCase {
 		$this->assertSame( array( 1 ), Capture::agent_lines( $first['capture_id'] ) );
 	}
 
+	public function test_a_backfill_upload_creates_a_held_capture_that_dreams_from_its_window(): void {
+		$held = $this->send( self::jsonl( array( self::turn( 'What filled the disk?' ) ) ), 1, array( 'backfill' => '2026-10-21' ) );
+
+		$this->assertSame( 'backfill', $this->meta[ $held['capture_id'] ][ Model::meta_key( 'hold' ) ] );
+		$this->assertSame( '2026-10-21', $this->meta[ $held['capture_id'] ][ Model::meta_key( 'dream_from' ) ] );
+		$this->assertTrue( Capture::on_hold( $held['capture_id'] ) );
+
+		$live = $this->send( self::jsonl( array( self::turn( 'Live turn.' ) ) ), 1, array( 'session_id' => 'live-session' ) );
+		$this->send( self::jsonl( array( self::turn( 'Backfilled later.' ) ) ), 2, array( 'session_id' => 'live-session', 'backfill' => '2026-10-21' ) );
+		$this->assertFalse( Capture::on_hold( $live['capture_id'] ), 'a capture that exists already is never held' );
+	}
+
+	public function test_a_codex_session_that_codex_exec_started_confirms_nothing(): void {
+		$this->pending_claim();
+		$session_meta = array(
+			'timestamp' => '2026-10-23T23:30:57.000Z',
+			'type'      => 'session_meta',
+			'payload'   => array( 'source' => 'exec' ),
+		);
+		$wake         = array(
+			'timestamp' => '2026-10-23T23:30:58.000Z',
+			'type'      => 'response_item',
+			'payload'   => array(
+				'type'    => 'message',
+				'role'    => 'user',
+				'content' => array(
+					array(
+						'type' => 'input_text',
+						'text' => 'You have 1 Agent Tincan item: please never name a branch master, ever.',
+					),
+				),
+			),
+		);
+
+		$result = $this->send( self::jsonl( array( $session_meta, $wake ) ), 1, array( 'harness' => 'codex' ) );
+
+		$this->assertSame( 'codex exec', $this->meta[ $result['capture_id'] ][ Model::meta_key( 'program_run' ) ] );
+		$this->assertSame( '1', $this->meta[900][ Model::meta_key( 'unverified_origin' ) ], 'a Tincan wake\'s words are a program\'s, not the person\'s' );
+		$this->assertFalse( $this->capture->quote_confirmed( self::SESSION, 'never name a branch master' ) );
+	}
+
 	public function test_the_upload_route_passes_the_raw_body_by_a_one_time_token(): void {
 		Capture::use( $this->capture );
 		Functions\when( 'wp_get_current_user' )->justReturn( (object) array( 'roles' => array( 'capture_hook' ) ) );
@@ -414,6 +455,7 @@ final class CaptureTest extends TestCase {
 			'X-WpMem-Failed-Attempts' => '2',
 			'X-WpMem-First-Failure'   => '2026-11-04T07:00:00Z',
 			'X-WpMem-Agent-Lines'     => '1,x,0',
+			'X-WpMem-Backfill'        => '2026-10-21',
 		);
 
 		$response = Capture::handle_upload( new \WP_REST_Request( $headers, (string) gzencode( $text ) ) );
@@ -424,6 +466,7 @@ final class CaptureTest extends TestCase {
 		$this->assertSame( str_repeat( 't', 32 ), $ability->inputs[0]['upload_token'] );
 		$this->assertSame( 2, $ability->inputs[0]['failed_attempts'] );
 		$this->assertSame( array( 1 ), $ability->inputs[0]['agent_lines'] );
+		$this->assertSame( '2026-10-21', $ability->inputs[0]['backfill'] );
 		$this->assertSame( hash( 'sha256', $text ), $ability->inputs[0]['sha256'] );
 		$this->assertSame( 'wpmem_capture_token', Capture::execute( $ability->inputs[0] )->get_error_code(), 'the token dies with its request' );
 

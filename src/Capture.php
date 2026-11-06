@@ -23,7 +23,13 @@
  * An uploader may declare lines of a chunk agent-written, for a prompt an
  * agent wrote without the agent marker: the capture keeps the declaration
  * and those lines' typed text never grounds anything. A declaration can only
- * lower authority, so any uploader may make one.
+ * lower authority, so any uploader may make one. A Codex session that
+ * `codex exec` started is a program's run, read from its first line.
+ *
+ * A backfill upload that creates a capture leaves it held: stage 1 reads
+ * none of it until the owner, having seen what it would cost, releases it
+ * (`wp memory backfill --release`). With the backfill's first day, no day
+ * of the capture before it is ever dreamed.
  *
  * @package WpMem
  */
@@ -130,6 +136,10 @@ final class Capture {
 		if ( '' !== $first_failure ) {
 			$input['first_failure'] = $first_failure;
 		}
+		$backfill = (string) $request->get_header( 'x_wpmem_backfill' );
+		if ( '' !== $backfill ) {
+			$input['backfill'] = $backfill;
+		}
 		$agent_lines = (string) $request->get_header( 'x_wpmem_agent_lines' );
 		if ( '' !== $agent_lines ) {
 			$input['agent_lines'] = array_values( array_filter( array_map( 'intval', explode( ',', $agent_lines ) ), static fn ( int $line ): bool => $line > 0 ) );
@@ -211,14 +221,29 @@ final class Capture {
 		foreach ( $this->hook_captures( $session_id ) as $capture_id ) {
 			$harness     = (string) get_post_meta( $capture_id, Model::meta_key( 'harness' ), true );
 			$agent_lines = self::agent_lines( $capture_id );
+			$program     = self::program_run( $capture_id );
 			foreach ( $this->chunks->rows( $capture_id, array( 'stored' ), 0, true ) as $row ) {
 				$text = $this->chunks->text( (int) $row['id'] );
-				if ( null !== $text && Transcript::contains_quote( Transcript::parts( $harness, self::lines( $text ), (int) $row['first_line'], $agent_lines ), $quote ) ) {
+				if ( null !== $text && Transcript::contains_quote( Transcript::parts( $harness, self::lines( $text ), (int) $row['first_line'], $agent_lines, $program ), $quote ) ) {
 					return true;
 				}
 			}
 		}
 		return false;
+	}
+
+	/**
+	 * Whether the capture is a program's run, so a person typed none of it.
+	 */
+	public static function program_run( int $capture_id ): bool {
+		return '' !== (string) get_post_meta( $capture_id, Model::meta_key( 'program_run' ), true );
+	}
+
+	/**
+	 * Whether a backfill created the capture and the owner has not released it yet.
+	 */
+	public static function on_hold( int $capture_id ): bool {
+		return '' !== (string) get_post_meta( $capture_id, Model::meta_key( 'hold' ), true );
 	}
 
 	/**
@@ -264,7 +289,7 @@ final class Capture {
 			return new WP_Error( 'wpmem_capture_body', 'Send the lines as a gzip body, or declare them with oversize_bytes.', array( 'status' => 400 ) );
 		}
 
-		$capture_id = $this->capture_post( $source, $harness, $session, $uploader );
+		$capture_id = $this->capture_post( $source, $harness, $session, $uploader, (string) ( $input['backfill'] ?? '' ) );
 		if ( $capture_id instanceof WP_Error ) {
 			return $capture_id;
 		}
@@ -326,12 +351,18 @@ final class Capture {
 			'first_gmt'  => null === $prepared['first_time'] ? null : gmdate( 'Y-m-d H:i:s', $prepared['first_time'] ),
 			'last_gmt'   => null === $prepared['last_time'] ? null : gmdate( 'Y-m-d H:i:s', $prepared['last_time'] ),
 		);
-		// The declaration lands with the lines it covers, so stage 1 never reads them without it.
+		// The declarations land with the lines they cover, so stage 1 never reads them without.
 		$agent_lines = $this->declare_agent_lines( $capture_id, (array) ( $input['agent_lines'] ?? array() ), $first, $last );
-		$chunk_id    = $this->chunks->insert( $row, $prepared['text'] );
+		if ( 1 === $first ) {
+			$program = Transcript::program_run( $harness, (string) ( self::lines( $prepared['text'] )[0] ?? '' ) );
+			if ( '' !== $program ) {
+				update_post_meta( $capture_id, Model::meta_key( 'program_run' ), $program );
+			}
+		}
+		$chunk_id = $this->chunks->insert( $row, $prepared['text'] );
 		$this->after_store( $capture_id, $last, $row['seq'], $prepared['redactions'], 1 === $first ? $prepared['first_time'] : null );
 		if ( self::SOURCE_HOOK === $source ) {
-			$this->ground_pending( $session, Transcript::parts( $harness, self::lines( $prepared['text'] ), $first, $agent_lines ) );
+			$this->ground_pending( $session, Transcript::parts( $harness, self::lines( $prepared['text'] ), $first, $agent_lines, self::program_run( $capture_id ) ) );
 		}
 
 		return self::result(
@@ -434,8 +465,9 @@ final class Capture {
 
 	/**
 	 * Finds the capture post for this uploader class, harness and session, or creates it.
+	 * A backfill upload creates it held for the owner, and its date, when given, is the first day dreamed.
 	 */
-	private function capture_post( string $source, string $harness, string $session, int $uploader ): int|WP_Error {
+	private function capture_post( string $source, string $harness, string $session, int $uploader, string $backfill = '' ): int|WP_Error {
 		$key = $source . ':' . $harness . ':' . $session;
 		$ids = get_posts(
 			array(
@@ -469,6 +501,12 @@ final class Capture {
 			'failed_attempts'   => 0,
 			'client_request_id' => 'capture:' . $key,
 		);
+		if ( '' !== $backfill ) {
+			$meta['hold'] = 'backfill';
+			if ( 1 === preg_match( '/^\d{4}-\d{2}-\d{2}$/', $backfill ) ) {
+				$meta['dream_from'] = $backfill;
+			}
+		}
 		$prefixed = array();
 		foreach ( $meta as $name => $value ) {
 			$prefixed[ Model::meta_key( $name ) ] = $value;

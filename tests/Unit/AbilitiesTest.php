@@ -186,7 +186,7 @@ final class AbilitiesTest extends TestCase {
 		Capture::use( new Capture( $store ) );
 		// The hook capture lookup carries a meta_query; the dedupe lookups do not.
 		Functions\when( 'get_posts' )->alias( static fn ( array $args ): array => isset( $args['meta_query'] ) ? array( 300 ) : array() );
-		Functions\when( 'get_post_meta' )->justReturn( 'claude-code' );
+		Functions\when( 'get_post_meta' )->alias( static fn ( int $id, string $key ): string => Model::meta_key( 'harness' ) === $key ? 'claude-code' : '' );
 
 		try {
 			$result = Abilities::remember(

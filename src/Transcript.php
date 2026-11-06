@@ -14,8 +14,9 @@
  *   agent marks what it writes: a first line in square brackets that starts
  *   with "agent", such as "[agent brief from claude-sol, not Paolo's
  *   words]". Prompts of `claude -p` runs started from a script (entrypoint
- *   `sdk-cli`), scheduled-task prompts, and lines the uploader declared
- *   agent-written are agent text too.
+ *   `sdk-cli`), of `codex exec` runs and Codex subagents, scheduled-task
+ *   prompts, and lines the uploader declared agent-written are agent text
+ *   too.
  * - `assistant`: assistant text. Thinking blocks are dropped.
  * - `tool_use`: the tool name and its arguments, cut to 500 characters.
  * - `tool_result`: the first 200 characters of a tool result. Answers to
@@ -94,9 +95,10 @@ final class Transcript {
 	/**
 	 * @param list<string> $lines       Raw JSONL lines without their newlines; the first is line $first_line.
 	 * @param list<int>    $agent_lines Lines the uploader declared agent-written: their typed text becomes agent text.
+	 * @param bool         $program     The whole session is a program's run (see program_run): all its typed text is agent text.
 	 * @return list<array{line: int, time: ?int, kind: string, text: string}>
 	 */
-	public static function parts( string $harness, array $lines, int $first_line, array $agent_lines = array() ): array {
+	public static function parts( string $harness, array $lines, int $first_line, array $agent_lines = array(), bool $program = false ): array {
 		$parts    = array();
 		$declared = array_flip( $agent_lines );
 		foreach ( $lines as $offset => $raw ) {
@@ -108,7 +110,7 @@ final class Transcript {
 			$time = self::time_of( $entry );
 			$found = self::CODEX === $harness ? self::codex_parts( $entry ) : self::claude_parts( $entry );
 			foreach ( $found as [ $kind, $text ] ) {
-				if ( 'human' === $kind && isset( $declared[ $line ] ) ) {
+				if ( 'human' === $kind && ( $program || isset( $declared[ $line ] ) ) ) {
 					$kind = 'agent';
 					$text = self::cut( $text, self::AGENT_CHARS );
 				}
@@ -121,6 +123,24 @@ final class Transcript {
 			}
 		}
 		return $parts;
+	}
+
+	/**
+	 * Why a whole session is a program's run, from its first line, or '' when a person may be in it.
+	 * Codex records how a session started: `codex exec` (a script's or an agent's prompt, such as a
+	 * Tincan wake) and its subagents (the auto-approval reviewer among them) are programs' runs.
+	 * Claude Code marks each entry instead (see AGENT_ENTRYPOINTS).
+	 */
+	public static function program_run( string $harness, string $first_line ): string {
+		$entry = json_decode( $first_line );
+		if ( self::CODEX !== $harness || ! is_object( $entry ) || 'session_meta' !== ( $entry->type ?? '' ) || ! is_object( $entry->payload ?? null ) ) {
+			return '';
+		}
+		$source = $entry->payload->source ?? null;
+		if ( 'exec' === $source ) {
+			return 'codex exec';
+		}
+		return is_object( $source ) && isset( $source->subagent ) ? 'codex subagent' : '';
 	}
 
 	/**

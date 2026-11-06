@@ -114,13 +114,27 @@ final class Runner {
 	}
 
 	private function has_backlog(): bool {
+		return array() !== $this->backlog();
+	}
+
+	/**
+	 * Captures with lines stage 1 has not read, and may: a capture a backfill holds waits for the owner.
+	 *
+	 * @return array<int, array{from: int, held: int}> Capture id => first undigested line and last line held.
+	 */
+	private function backlog(): array {
 		$digested = $this->units->digested_by_capture();
+		$backlog  = array();
 		foreach ( $this->chunks->held_by_capture() as $capture_id => $held ) {
-			if ( $held > ( $digested[ $capture_id ] ?? 0 ) ) {
-				return true;
+			$from = ( $digested[ $capture_id ] ?? 0 ) + 1;
+			if ( $from <= $held && ! Capture::on_hold( (int) $capture_id ) ) {
+				$backlog[ (int) $capture_id ] = array(
+					'from' => $from,
+					'held' => (int) $held,
+				);
 			}
 		}
-		return false;
+		return $backlog;
 	}
 
 	public static function use( ?self $runner ): void {
@@ -198,9 +212,10 @@ final class Runner {
 		if ( $this->has_backlog() && ! $this->ready() ) {
 			return $report + array( 'waiting' => 'no_model' );
 		}
-		$digested = $this->units->digested_by_capture();
-		foreach ( $this->chunks->held_by_capture() as $capture_id => $held ) {
-			$from = ( $digested[ $capture_id ] ?? 0 ) + 1;
+		foreach ( $this->backlog() as $capture_id => $range ) {
+			$from   = $range['from'];
+			$held   = $range['held'];
+			$window = (string) get_post_meta( $capture_id, Model::meta_key( 'dream_from' ), true );
 			while ( $from <= $held ) {
 				if ( count( $report['units'] ) >= $max_units || time() - $started > self::MAX_RUN_SECONDS ) {
 					break 2;
@@ -208,6 +223,15 @@ final class Runner {
 				$plan = $this->plan( (int) $capture_id, $from, (int) $held );
 				if ( null === $plan || ( null !== $until_day && $plan['day'] > $until_day ) ) {
 					break;
+				}
+				if ( '' !== $window && $plan['day'] < $window ) {
+					$outcome           = $this->skip_before_window( $plan, $held, $window );
+					$report['units'][] = $outcome;
+					if ( 'skipped' !== $outcome['status'] ) {
+						break;
+					}
+					$from = $outcome['last_line'] + 1;
+					continue;
 				}
 				if ( $this->units->tokens_on( 'extract', $plan['day'] ) >= self::budget( 'stage1' ) ) {
 					$this->exceeded( $plan['day'], 'extract' );
@@ -323,6 +347,9 @@ final class Runner {
 		$attention = array();
 		$oldest    = null;
 		foreach ( $held as $capture_id => $through ) {
+			if ( Capture::on_hold( (int) $capture_id ) ) {
+				continue; // Listed under held_for_review.
+			}
 			$done = $digested[ $capture_id ] ?? 0;
 			$gap  = (string) get_post_meta( $capture_id, Model::meta_key( 'last_gap' ), true );
 			$seen = '' === $gap ? false : strtotime( (string) ( json_decode( $gap, true )['reported_gmt'] ?? '' ) );
@@ -381,6 +408,7 @@ final class Runner {
 			'dreaming'             => $this->ready() ? 'on' : self::DREAMING_OFF,
 			'captures'             => count( $held ),
 			'attention'            => $attention,
+			'held_for_review'      => $this->held_for_review(),
 			'oldest_backlog_gmt'   => $oldest,
 			'chunks'               => $this->chunks->totals(),
 			'stored_bytes_30_days' => $this->chunks->stored_bytes_since( gmdate( 'Y-m-d H:i:s', $now - 30 * DAY_IN_SECONDS ) ),
@@ -418,17 +446,12 @@ final class Runner {
 		if ( (int) $local->format( 'G' ) >= self::DAILY_HOUR + 1 && null === Daily::find( $day ) && Daily::has_inputs( $day ) ) {
 			$reasons[] = "no daily for {$day} yet";
 		}
-		$digested = $this->units->digested_by_capture();
-		foreach ( $this->chunks->held_by_capture() as $capture_id => $held ) {
-			$done = $digested[ $capture_id ] ?? 0;
-			if ( $held <= $done ) {
-				continue;
-			}
+		foreach ( $this->backlog() as $capture_id => $range ) {
 			if ( ! $this->ready() ) {
 				$reasons[] = self::DREAMING_OFF;
 				break;
 			}
-			$rows = $this->chunks->rows( $capture_id, array( 'stored' ), $done + 1 );
+			$rows = $this->chunks->rows( $capture_id, array( 'stored' ), $range['from'] );
 			if ( isset( $rows[0]['created_gmt'] ) && strtotime( $rows[0]['created_gmt'] . ' UTC' ) < $now - HOUR_IN_SECONDS ) {
 				$reasons[] = 'stage 1 is more than an hour behind';
 				break;
@@ -454,6 +477,7 @@ final class Runner {
 
 		$timezone    = wp_timezone();
 		$agent_lines = Capture::agent_lines( $capture_id );
+		$program     = Capture::program_run( $capture_id );
 		$days        = array();
 		$parts       = array();
 		$day         = null;
@@ -463,7 +487,7 @@ final class Runner {
 				$day = wp_date( 'Y-m-d', $time, $timezone );
 			}
 			$days[ $number ]  = $day;
-			$parts[ $number ] = '' === $raw ? array() : Transcript::parts( $harness, array( $raw ), $number, $agent_lines );
+			$parts[ $number ] = '' === $raw ? array() : Transcript::parts( $harness, array( $raw ), $number, $agent_lines, $program );
 		}
 		// Lines before the first timestamp belong to the first day seen.
 		$first_day = current( array_filter( $days ) );
@@ -637,21 +661,110 @@ final class Runner {
 	}
 
 	/**
+	 * Marks a capture's lines before its backfill window digested, with no model call: one
+	 * unit up to the last line before the window's first day.
+	 *
+	 * @param array<string, mixed> $plan The capture's next unit, on a day before the window.
+	 * @return array<string, mixed>
+	 */
+	private function skip_before_window( array $plan, int $held, string $window ): array {
+		$last = $this->last_line_before( (int) $plan['capture_id'], (int) $plan['first_line'], $held, $window );
+		$row  = $this->units->claim( 'extract', (int) $plan['capture_id'], (string) $plan['day'], (int) $plan['first_line'], $last, self::LEASE_SECONDS );
+		$out  = array(
+			'capture_id' => $plan['capture_id'],
+			'day'        => $plan['day'],
+			'first_line' => $plan['first_line'],
+			'last_line'  => $last,
+		);
+		if ( null === $row ) {
+			return $out + array( 'status' => 'busy' );
+		}
+		$this->units->finish( (int) $row['id'], (string) $row['lease_token'], array( 'status' => 'skipped', 'error' => 'before_window: the backfill dreams from ' . $window ) );
+		return $out + array( 'status' => 'skipped' );
+	}
+
+	/**
+	 * The last line before the first line dated on or after the day, in the site's timezone.
+	 * A chunk whose last turn is older is passed over without reading its body.
+	 */
+	private function last_line_before( int $capture_id, int $from, int $held, string $day ): int {
+		$timezone = wp_timezone();
+		$last     = $from;
+		foreach ( $this->chunks->rows( $capture_id, ChunkStore::HELD, $from ) as $row ) {
+			if ( $row['first_line'] > $held ) {
+				break;
+			}
+			$end = isset( $row['last_gmt'] ) && null !== $row['last_gmt'] ? strtotime( $row['last_gmt'] . ' UTC' ) : false;
+			if ( ( false !== $end && wp_date( 'Y-m-d', $end, $timezone ) < $day ) || 'oversize' === $row['status'] ) {
+				$last = min( $held, (int) $row['last_line'] );
+				continue;
+			}
+			foreach ( Capture::lines( (string) $this->chunks->text( (int) $row['id'] ) ) as $offset => $raw ) {
+				$number = (int) $row['first_line'] + $offset;
+				if ( $number < $from ) {
+					continue;
+				}
+				$time = Transcript::time_of( json_decode( $raw ) );
+				if ( ( null !== $time && wp_date( 'Y-m-d', $time, $timezone ) >= $day ) || $number > $held ) {
+					return max( $from, $number - 1 );
+				}
+				$last = $number;
+			}
+		}
+		return $last;
+	}
+
+	/**
 	 * Whether a capture still has undigested lines on or before the day.
 	 */
 	private function backlog_through( string $day ): bool {
-		$digested = $this->units->digested_by_capture();
-		foreach ( $this->chunks->held_by_capture() as $capture_id => $held ) {
-			$from = ( $digested[ $capture_id ] ?? 0 ) + 1;
-			if ( $from > $held ) {
-				continue;
-			}
-			$plan = $this->plan( (int) $capture_id, $from, (int) $held );
+		foreach ( $this->backlog() as $capture_id => $range ) {
+			$plan = $this->plan( $capture_id, $range['from'], $range['held'] );
 			if ( null !== $plan && $plan['day'] <= $day ) {
 				return true;
 			}
 		}
 		return false;
+	}
+
+	/**
+	 * Captures a backfill created that wait for the owner.
+	 *
+	 * @return list<array<string, mixed>>
+	 */
+	public function held_for_review(): array {
+		$digested = $this->units->digested_by_capture();
+		$held     = array();
+		foreach ( $this->chunks->held_by_capture() as $capture_id => $through ) {
+			if ( ! Capture::on_hold( (int) $capture_id ) ) {
+				continue;
+			}
+			$held[] = array(
+				'capture_id'       => (int) $capture_id,
+				'capture_key'      => (string) get_post_meta( $capture_id, Model::meta_key( 'capture_key' ), true ),
+				'held_through'     => $through,
+				'digested_through' => $digested[ $capture_id ] ?? 0,
+				'dream_from'       => (string) get_post_meta( $capture_id, Model::meta_key( 'dream_from' ), true ),
+			);
+		}
+		return $held;
+	}
+
+	/**
+	 * Lets stage 1 read held captures: all of them, or the ids given.
+	 *
+	 * @param list<int>|null $ids
+	 * @return list<int> The captures released.
+	 */
+	public function release( ?array $ids = null ): array {
+		$released = array();
+		foreach ( $this->held_for_review() as $capture ) {
+			if ( null === $ids || in_array( $capture['capture_id'], $ids, true ) ) {
+				delete_post_meta( $capture['capture_id'], Model::meta_key( 'hold' ) );
+				$released[] = $capture['capture_id'];
+			}
+		}
+		return $released;
 	}
 
 	private function exceeded( string $day, string $stage ): void {
