@@ -58,6 +58,10 @@ For Codex, set `notify = ["python3", "/Users/you/.local/bin/wp-mem-capture.py", 
 
 The hook returns at once and uploads from a detached process. It sends only the lines the site has not acknowledged, gzipped, in chunks of at most 4 MB, and resends from whatever line the site says it holds. A failed attempt is counted and reported with the next upload. `python3 wp-mem-capture.py status` prints each session's cursor.
 
+`hold --harness claude-code --session <id> --reason <text>` stops a session's uploads, and `release --harness claude-code --session <id>` resumes them. Add `--agent-lines 5,7` to `release` for lines an agent wrote that look typed, such as a brief without the agent marker: they go to the site with their chunk, and their text never confirms anything there.
+
+To upload older sessions, run `python3 wp-mem-capture.py backfill --dry-run` first. It lists every Claude Code transcript and Codex session file with lines from the last 14 days (or `--since YYYY-MM-DD`), with its size and what would be sent. It skips held sessions, Codex's own reviewer sessions and agents' throwaway runs in temporary folders, and `--extra <folder>` adds copies whose originals are gone. Without `--dry-run` it uploads them. The site holds the captures a backfill creates, so nothing is dreamed until you have seen the token counts and released them (see Owner commands). Claude Code transcripts sync between machines, so one machine's backfill covers them; run it for Codex on each machine.
+
 Before a chunk is stored, the site replaces anything that looks like a credential with `[REDACTED:<pattern>]`. Your machine keeps the original transcript.
 
 ## Using it from an agent

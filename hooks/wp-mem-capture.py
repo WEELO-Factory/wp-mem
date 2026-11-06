@@ -10,10 +10,28 @@ the hook resends from there, so nothing is lost and nothing is sent twice.
 A failed attempt is counted in the session's cursor file and reported to the
 site with the next chunk that gets through (D12).
 
+A session can be held: its cursor carries a `skip` reason and nothing is
+uploaded until it is released. A cursor may also list `agent_lines`, lines
+an agent wrote that look typed (a brief without the agent marker); they go to
+the site with the chunk that carries them, and their text never grounds
+anything there.
+
+Backfill uploads older sessions through the same path: every Claude Code
+transcript under ~/.claude/projects and every Codex session file with lines
+since a date (14 days ago by default), plus the copies in any --extra folder
+whose original is gone. It skips held sessions, Codex's reviewer sessions
+(F2) and agents' throwaway runs in temporary folders. The site holds the
+captures a backfill creates until the owner releases them, so nothing is
+dreamed before its cost is known. Run it with --dry-run first: it lists each
+session, its size and what would be sent.
+
 Usage:
   wp-mem-capture.py claude             Claude Code hook; the payload is on stdin
   wp-mem-capture.py codex <payload>    Codex notify; the payload is the last argument
   wp-mem-capture.py sync --harness <claude-code|codex> --session <id> --transcript <path>
+  wp-mem-capture.py backfill [--since YYYY-MM-DD | --days N] [--extra <folder>] [--dry-run]
+  wp-mem-capture.py hold --harness <h> --session <id> --reason <text>
+  wp-mem-capture.py release --harness <h> --session <id> [--agent-lines 5,7]
   wp-mem-capture.py status             cursors, held lines and failures
 
 Configuration, from $WPMEM_HOOK_CONFIG or ~/.config/wp-mem/hook.json (mode 0600):
@@ -48,15 +66,20 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-VERSION = "0.2.0"
+VERSION = "0.3.0"
 CHUNK_RAW_BYTES = 4 * 1024 * 1024
 MAX_GZIP_BYTES = 8 * 1024 * 1024
 MAX_LINE_RAW_BYTES = 32 * 1024 * 1024
 TIMEOUT_SECONDS = 10
+BACKFILL_TIMEOUT_SECONDS = 60
+BACKFILL_DAYS = 14
 LOCK_STALE_SECONDS = 300
 LOG_MAX_BYTES = 1024 * 1024
 REVIEWER_MARKER = "The following is the Codex agent history whose request action you are assessing"
 SESSION_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
+CODEX_ROLLOUT = re.compile(r"^rollout-.+-([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.jsonl$")
+# Claude Code project folders of temporary directories: agents' throwaway runs, never a person's session.
+TEMPORARY_PROJECTS = ("-private-tmp-", "-tmp-", "-private-var-folders-", "-var-folders-")
 
 
 class UploadFailed(Exception):
@@ -221,7 +244,7 @@ def read_chunk(path, offset, budget):
     return lines
 
 
-def post(config, harness, session, first, last, data, cursor, oversize=None):
+def post(config, harness, session, first, last, data, cursor, oversize=None, agent_lines=(), backfill=False, timeout=TIMEOUT_SECONDS):
     """Sends one chunk; returns the line the site holds, or raises UploadFailed."""
     endpoint = config.get("endpoint") or config["site"].rstrip("/") + "/wp-json/memory/v1/capture"
     credentials = base64.b64encode(("%s:%s" % (config["user"], password(config))).encode()).decode()
@@ -243,9 +266,13 @@ def post(config, harness, session, first, last, data, cursor, oversize=None):
     if cursor.get("failed_attempts"):
         headers["X-WpMem-Failed-Attempts"] = str(cursor["failed_attempts"])
         headers["X-WpMem-First-Failure"] = cursor.get("first_failure") or ""
+    if agent_lines:
+        headers["X-WpMem-Agent-Lines"] = ",".join(str(line) for line in agent_lines)
+    if backfill:
+        headers["X-WpMem-Backfill"] = "1"
     request = urllib.request.Request(endpoint, data=body, method="POST", headers=headers)
     try:
-        with urllib.request.urlopen(request, timeout=TIMEOUT_SECONDS) as response:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
             status, payload = response.status, response.read()
     except urllib.error.HTTPError as error:
         status, payload = error.code, error.read()
@@ -268,13 +295,25 @@ def fail(harness, session, cursor, reason):
     log("%s %s: %s" % (harness, session, reason))
 
 
-def sync_once(config, harness, session, transcript):
+def declared_lines(cursor):
+    lines = set()
+    for value in cursor.get("agent_lines") or []:
+        try:
+            lines.add(int(value))
+        except (TypeError, ValueError):
+            pass
+    return sorted(line for line in lines if line > 0)
+
+
+def sync_once(config, harness, session, transcript, backfill=False):
     cursor = load_cursor(harness, session)
     if cursor.get("skip"):
         return
     path = Path(transcript)
     if not path.is_file():
         return
+    declared = declared_lines(cursor)
+    timeout = BACKFILL_TIMEOUT_SECONDS if backfill else TIMEOUT_SECONDS
     cursor["transcript"] = str(path)
     held = int(cursor.get("held_through") or 0)
     offset = cursor.get("offset")
@@ -292,8 +331,9 @@ def sync_once(config, harness, session, transcript):
         oversize = None
         if len(lines) == 1 and (len(data) > MAX_LINE_RAW_BYTES or len(gzip.compress(data, 6)) > MAX_GZIP_BYTES):
             oversize = len(data)
+        agent_lines = [line for line in declared if first <= line <= last]
         try:
-            server_held = post(config, harness, session, first, last, data, cursor, oversize)
+            server_held = post(config, harness, session, first, last, data, cursor, oversize, agent_lines, backfill, timeout)
         except UploadFailed as error:
             fail(harness, session, cursor, str(error))
             return
@@ -321,7 +361,7 @@ def sync_once(config, harness, session, transcript):
         save_cursor(harness, session, cursor)
 
 
-def sync(harness, session, transcript):
+def sync(harness, session, transcript, backfill=False):
     """Uploads until caught up; a fire that finds the lock busy leaves a dirty mark for the holder."""
     if not SESSION_PATTERN.match(session):
         log("refusing session id %r" % session)
@@ -336,7 +376,7 @@ def sync(harness, session, transcript):
                 dirty.unlink()
             except FileNotFoundError:
                 pass
-            sync_once(load_config(), harness, session, transcript)
+            sync_once(load_config(), harness, session, transcript, backfill)
         except UploadFailed as error:
             log("%s %s: %s" % (harness, session, error))
         finally:
@@ -438,10 +478,174 @@ def status():
         line = "%s %s held=%s failed=%s" % (path.parent.name, path.stem, cursor.get("held_through"), cursor.get("failed_attempts"))
         if cursor.get("skip"):
             line += " skip=%s" % cursor["skip"]
+        if cursor.get("agent_lines"):
+            line += " agent_lines=%s" % ",".join(str(number) for number in declared_lines(cursor))
         if cursor.get("last_error"):
             line += " error=%s" % cursor["last_error"]
         print(line)
     return 0
+
+
+def hold_session(harness, session, reason):
+    """Stops uploads of a session until it is released."""
+    if not SESSION_PATTERN.match(session):
+        print("not a session id: %r" % session)
+        return 1
+    cursor = load_cursor(harness, session)
+    cursor["skip"] = reason
+    save_cursor(harness, session, cursor)
+    print("%s %s held: %s" % (harness, session, reason))
+    return 0
+
+
+def release_session(harness, session, agent_lines):
+    """Lets a held session upload again, optionally declaring lines an agent wrote first."""
+    if not SESSION_PATTERN.match(session):
+        print("not a session id: %r" % session)
+        return 1
+    cursor = load_cursor(harness, session)
+    cursor.pop("skip", None)
+    if agent_lines:
+        cursor["agent_lines"] = sorted(set(declared_lines(cursor)) | set(agent_lines))
+    save_cursor(harness, session, cursor)
+    print("%s %s released, held=%s agent_lines=%s" % (harness, session, cursor.get("held_through"), ",".join(str(n) for n in declared_lines(cursor)) or "none"))
+    return 0
+
+
+def local_day(stamp):
+    """The local date of an ISO 8601 timestamp, or None."""
+    if not isinstance(stamp, str) or len(stamp) < 19:
+        return None
+    try:
+        moment = datetime.datetime.fromisoformat(stamp.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=datetime.timezone.utc)
+    return moment.astimezone().date().isoformat()
+
+
+def describe(path, held):
+    """Lines, bytes and per-day bytes of a transcript, and of the part after line `held`."""
+    info = {"lines": 0, "bytes": 0, "first_day": None, "last_day": None, "send_lines": 0, "send_bytes": 0, "send_days": {}}
+    day = None
+    with path.open("rb") as handle:
+        for raw in handle:
+            if not raw.endswith(b"\n"):
+                break
+            info["lines"] += 1
+            info["bytes"] += len(raw)
+            try:
+                entry = json.loads(raw)
+            except ValueError:
+                entry = None
+            stamp = local_day(entry.get("timestamp")) if isinstance(entry, dict) else None
+            if stamp:
+                day = stamp
+                info["first_day"] = info["first_day"] or stamp
+                info["last_day"] = stamp
+            if info["lines"] > held:
+                info["send_lines"] += 1
+                info["send_bytes"] += len(raw)
+                key = day or "undated"
+                info["send_days"][key] = info["send_days"].get(key, 0) + len(raw)
+    return info
+
+
+def backfill_candidates(since, claude_projects, codex_sessions, extras):
+    """Every session with lines on or after `since` (a timestamp), once: its live file, else its copy in an extra folder."""
+    found = {}
+    projects = Path(claude_projects).expanduser()
+    sessions = Path(codex_sessions).expanduser()
+    for path in sorted(projects.glob("*/*.jsonl")):
+        if SESSION_PATTERN.match(path.stem) and path.stat().st_mtime >= since:
+            found[("claude-code", path.stem)] = {"path": path, "project": path.parent.name}
+    for path in sorted(sessions.glob("*/*/*/rollout-*.jsonl")):
+        match = CODEX_ROLLOUT.match(path.name)
+        if match and path.stat().st_mtime >= since:
+            found[("codex", match.group(1))] = {"path": path, "project": ""}
+    for extra in extras:
+        base = Path(extra).expanduser()
+        for path in sorted((base / "claude-code").glob("*__*.jsonl")):
+            project, _, session = path.stem.rpartition("__")
+            live = projects / project / (session + ".jsonl")
+            if SESSION_PATTERN.match(session) and ("claude-code", session) not in found:
+                found[("claude-code", session)] = {"path": live if live.is_file() else path, "project": project, "copy": not live.is_file()}
+        for path in sorted((base / "codex").glob("rollout-*.jsonl")):
+            match = CODEX_ROLLOUT.match(path.name)
+            if match and ("codex", match.group(1)) not in found:
+                live = sorted(sessions.glob("*/*/*/" + path.name))
+                found[("codex", match.group(1))] = {"path": live[-1] if live else path, "project": "", "copy": not live}
+    return found
+
+
+def plan_backfill(since, claude_projects, codex_sessions, extras, record):
+    """What a backfill would do with each session; with `record`, Codex reviewer sessions are held for good."""
+    plan = []
+    for (harness, session), found in sorted(backfill_candidates(since, claude_projects, codex_sessions, extras).items()):
+        cursor = load_cursor(harness, session)
+        path = found["path"]
+        entry = {"harness": harness, "session": session, "path": str(path), "project": found["project"], "copy": bool(found.get("copy"))}
+        if cursor.get("skip"):
+            entry["action"] = "skip: held (%s)" % cursor["skip"]
+        elif harness == "claude-code" and found["project"].startswith(TEMPORARY_PROJECTS):
+            entry["action"] = "skip: temporary folder, an agent's throwaway run"
+        elif harness == "codex" and is_reviewer(path):
+            entry["action"] = "skip: Codex reviewer session (F2)"
+            if record:
+                cursor.update({"checked": True, "skip": "reviewer", "transcript": str(path)})
+                save_cursor(harness, session, cursor)
+        held = int(cursor.get("held_through") or 0)
+        entry.update(describe(path, held))
+        entry["held"] = held
+        if "action" not in entry:
+            entry["action"] = "send" if entry["send_lines"] else "up to date"
+        plan.append(entry)
+    plan.sort(key=lambda item: (item["first_day"] or "9999", item["session"]))
+    return plan
+
+
+def print_plan(plan):
+    megabyte = 1024.0 * 1024.0
+    print("%-11s %-8s %-36s %-23s %7s %7s %7s %8s  %s" % ("harness", "session", "project", "days", "lines", "MB", "held", "send MB", "action"))
+    days = {}
+    for entry in plan:
+        span = "%s..%s" % (entry["first_day"] or "?", entry["last_day"] or "?")
+        project = (entry["project"] or "-")[:36] + (" (copy)" if entry["copy"] else "")
+        print("%-11s %-8s %-36s %-23s %7d %7.1f %7d %8.1f  %s" % (entry["harness"], entry["session"][:8], project, span, entry["lines"], entry["bytes"] / megabyte, entry["held"], entry["send_bytes"] / megabyte, entry["action"]))
+        if entry["action"] == "send":
+            for day, size in entry["send_days"].items():
+                days[day] = days.get(day, 0) + size
+    sending = [entry for entry in plan if entry["action"] == "send"]
+    print()
+    print("%d sessions, %d to send, %.1f MB of transcript to send" % (len(plan), len(sending), sum(entry["send_bytes"] for entry in sending) / megabyte))
+    for day in sorted(days):
+        print("  %s  %7.1f MB" % (day, days[day] / megabyte))
+
+
+def backfill(since_day, days, extras, dry_run, claude_projects, codex_sessions):
+    if since_day:
+        start = datetime.datetime.strptime(since_day, "%Y-%m-%d")
+    else:
+        start = datetime.datetime.combine(datetime.date.today() - datetime.timedelta(days=days), datetime.time())
+    since = time.mktime(start.timetuple())
+    plan = plan_backfill(since, claude_projects, codex_sessions, extras, record=not dry_run)
+    print("Backfill since %s%s" % (start.date().isoformat(), ", dry run: nothing is sent" if dry_run else ""))
+    print_plan(plan)
+    if dry_run:
+        return 0
+    load_config()
+    failures = 0
+    for entry in plan:
+        if entry["action"] != "send":
+            continue
+        sync(entry["harness"], entry["session"], entry["path"], backfill=True)
+        cursor = load_cursor(entry["harness"], entry["session"])
+        done = int(cursor.get("held_through") or 0) >= entry["lines"]
+        failures += 0 if done else 1
+        print("%s %s: held %s of %d lines%s" % (entry["harness"], entry["session"][:8], cursor.get("held_through"), entry["lines"], "" if done else ", " + str(cursor.get("last_error") or "incomplete")))
+    print("Backfill finished: %d sessions incomplete" % failures)
+    return 1 if failures else 0
 
 
 def main(argv):
@@ -454,16 +658,42 @@ def main(argv):
     sync_parser.add_argument("--harness", required=True, choices=("claude-code", "codex"))
     sync_parser.add_argument("--session", required=True)
     sync_parser.add_argument("--transcript", required=True)
+    backfill_parser = commands.add_parser("backfill", help="upload older sessions; run with --dry-run first")
+    window = backfill_parser.add_mutually_exclusive_group()
+    window.add_argument("--since", help="first day, YYYY-MM-DD")
+    window.add_argument("--days", type=int, default=BACKFILL_DAYS, help="days back from today (default 14)")
+    backfill_parser.add_argument("--extra", action="append", default=[], help="a folder of copies, with claude-code/<project>__<session>.jsonl and codex/rollout-*.jsonl")
+    backfill_parser.add_argument("--dry-run", action="store_true", help="list sessions and sizes, send nothing")
+    backfill_parser.add_argument("--claude-projects", default="~/.claude/projects")
+    backfill_parser.add_argument("--codex-sessions", default="~/.codex/sessions")
+    for name, text in (("hold", "stop uploading a session until it is released"), ("release", "let a held session upload again")):
+        command = commands.add_parser(name, help=text)
+        command.add_argument("--harness", required=True, choices=("claude-code", "codex"))
+        command.add_argument("--session", required=True)
+        if name == "hold":
+            command.add_argument("--reason", required=True)
+        else:
+            command.add_argument("--agent-lines", default="", help="comma-separated lines an agent wrote that look typed")
     commands.add_parser("status", help="print cursors")
     args = parser.parse_args(argv)
+    if args.command == "backfill":
+        try:
+            return backfill(args.since, args.days, args.extra, args.dry_run, args.claude_projects, args.codex_sessions)
+        except UploadFailed as error:
+            print("backfill: %s" % error)
+            return 1
+    if args.command == "hold":
+        return hold_session(args.harness, args.session, args.reason)
+    if args.command == "release":
+        return release_session(args.harness, args.session, [int(value) for value in args.agent_lines.split(",") if value.strip().isdigit()])
+    if args.command == "status":
+        return status()
     try:
         if args.command == "claude":
             return claude(sys.stdin)
         if args.command == "codex":
             return codex(args.payload)
-        if args.command == "sync":
-            return sync(args.harness, args.session, args.transcript)
-        return status()
+        return sync(args.harness, args.session, args.transcript)
     except Exception as error:  # A hook must never break the harness that runs it.
         log("%s: %s: %s" % (args.command, type(error).__name__, error))
         return 0

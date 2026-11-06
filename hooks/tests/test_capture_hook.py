@@ -284,6 +284,102 @@ class CaptureHookTest(unittest.TestCase):
         self.assertEqual([], self.site.requests)
         self.assertEqual("reviewer", self.cursor("codex", thread)["skip"])
 
+    def test_declared_agent_lines_go_with_the_chunk_that_carries_them(self):
+        self.append(6)
+        self.hook.CHUNK_RAW_BYTES = 3 * len(self.transcript.read_bytes().splitlines(True)[0])
+        with io.StringIO() as out, redirect(out):
+            self.hook.hold_session("claude-code", SESSION, "agent-briefed")
+
+        self.sync()
+        self.assertEqual([], self.site.requests, "a held session uploads nothing")
+
+        with io.StringIO() as out, redirect(out):
+            self.hook.release_session("claude-code", SESSION, [5, 2])
+        self.sync()
+
+        self.assertEqual(["1-3", "4-6"], self.ranges())
+        self.assertEqual("2", self.site.requests[0][0]["x-wpmem-agent-lines"])
+        self.assertEqual("5", self.site.requests[1][0]["x-wpmem-agent-lines"])
+        self.assertNotIn("skip", self.cursor())
+        self.assertEqual([2, 5], self.cursor()["agent_lines"])
+
+    def claude_session(self, project, session, entries, mtime=None):
+        folder = self.tmp / "projects" / project
+        folder.mkdir(parents=True, exist_ok=True)
+        path = folder / ("%s.jsonl" % session)
+        path.write_text("".join(json.dumps(entry) + "\n" for entry in entries))
+        if mtime is not None:
+            os.utime(str(path), (mtime, mtime))
+        return path
+
+    def backfill(self, *extra):
+        args = ["backfill", "--since", "2026-10-21", "--claude-projects", str(self.tmp / "projects"), "--codex-sessions", str(self.tmp / "codex")] + list(extra)
+        with io.StringIO() as out, redirect(out):
+            code = self.hook.main(args)
+            return code, out.getvalue()
+
+    def test_backfill_sends_what_the_site_lacks_and_skips_held_reviewer_and_throwaway_sessions(self):
+        turn = {"type": "user", "timestamp": "2026-10-22T19:00:00.000Z", "message": {"role": "user", "content": "I am low on disk space."}}
+        later = dict(turn, timestamp="2026-10-23T09:00:00.000Z")
+        self.claude_session("-Users-paolo", "bfcff31c-6363-48ae-b6c2-1de80b788c69", [turn, later])
+        self.claude_session("-Users-paolo", "11111111-2222-3333-4444-555555555555", [turn], mtime=time.mktime((2026, 10, 1, 12, 0, 0, 0, 0, -1)))
+        self.claude_session("-private-tmp-claude-501-scratchpad", "22222222-2222-3333-4444-555555555555", [turn])
+        self.claude_session("-Users-paolo", "33333333-2222-3333-4444-555555555555", [turn])
+        with io.StringIO() as out, redirect(out):
+            self.hook.hold_session("claude-code", "33333333-2222-3333-4444-555555555555", "agent-briefed")
+        self.write_rollout("019a0000-9999-7222-8333-444455556666", self.hook.REVIEWER_MARKER + ". Approve?")
+        self.write_rollout("019a0000-1111-7222-8333-444455556666", "Use the staging site for every test.")
+
+        code, dry = self.backfill("--dry-run")
+        self.assertEqual(0, code)
+        self.assertEqual([], self.site.requests, "a dry run sends nothing")
+        self.assertIn("2 to send", dry)
+        self.assertIn("skip: held (agent-briefed)", dry)
+        self.assertIn("skip: temporary folder", dry)
+        self.assertIn("skip: Codex reviewer session (F2)", dry)
+        self.assertNotIn("11111111", dry, "a file untouched since before the window is not a candidate")
+        self.assertIn("2026-10-22", dry)
+
+        code, out = self.backfill()
+        self.assertEqual(0, code, out)
+        self.assertEqual({("claude-code", "bfcff31c-6363-48ae-b6c2-1de80b788c69"): 2, ("codex", "019a0000-1111-7222-8333-444455556666"): 2}, self.site.held)
+        self.assertTrue(all(headers.get("x-wpmem-backfill") == "1" for headers, _ in self.site.requests), "the site holds what a backfill creates")
+        self.assertEqual("reviewer", self.cursor("codex", "019a0000-9999-7222-8333-444455556666")["skip"])
+
+        requests = len(self.site.requests)
+        code, again = self.backfill()
+        self.assertEqual(requests, len(self.site.requests), "a second run finds everything up to date")
+        self.assertIn("0 to send", again)
+
+    def test_backfill_reads_a_copy_only_when_the_original_is_gone(self):
+        turn = {"type": "user", "timestamp": "2026-10-22T19:00:00.000Z", "message": {"role": "user", "content": "What filled the disk?"}}
+        copies = self.tmp / "copies" / "claude-code"
+        copies.mkdir(parents=True)
+        (copies / "-Users-paolo__bfcff31c-6363-48ae-b6c2-1de80b788c69.jsonl").write_text(json.dumps(turn) + "\n")
+        live = self.claude_session("-Users-paolo", "5b9306a8-44f3-4672-9d82-d0a58dbeaaaa", [turn, turn], mtime=time.mktime((2026, 10, 1, 12, 0, 0, 0, 0, -1)))
+        (copies / "-Users-paolo__5b9306a8-44f3-4672-9d82-d0a58dbeaaaa.jsonl").write_text(json.dumps(turn) + "\n")
+
+        code, out = self.backfill("--extra", str(self.tmp / "copies"))
+
+        self.assertEqual(0, code, out)
+        self.assertEqual(1, self.site.held[("claude-code", "bfcff31c-6363-48ae-b6c2-1de80b788c69")], "the copy stands in for a deleted original")
+        self.assertEqual(2, self.site.held[("claude-code", "5b9306a8-44f3-4672-9d82-d0a58dbeaaaa")], "the original, which may have grown, wins over its copy")
+        self.assertIn("(copy)", out)
+        self.assertEqual(str(live), self.cursor("claude-code", "5b9306a8-44f3-4672-9d82-d0a58dbeaaaa")["transcript"])
+
+
+class redirect:
+    """Sends print() to a buffer for the length of a with block."""
+
+    def __init__(self, buffer):
+        self.buffer = buffer
+
+    def __enter__(self):
+        self.saved, sys.stdout = sys.stdout, self.buffer
+
+    def __exit__(self, *exc):
+        sys.stdout = self.saved
+
 
 if __name__ == "__main__":
     unittest.main()
