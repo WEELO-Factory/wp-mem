@@ -41,7 +41,7 @@ composer install
 composer test
 ```
 
-The tests are PHPUnit with Brain Monkey. The GitHub Actions workflow runs them on every push and pull request; a green push to `main` publishes the built plugin to the `deploy` branch, which a host such as Pressable can track, and a manual run publishes any branch to `deploy-staging`.
+The tests are PHPUnit with Brain Monkey. The GitHub Actions workflow runs them and builds the plugin on every push and pull request. Green builds go to a build repository, by default this one's name plus `-build`, which holds the plugin at `wp-content/plugins/wp-mem`. A push to `main` publishes to its `main` branch, which a host such as Pressable tracks, and a manual run publishes any branch to its `staging` branch. Publishing needs the `WPMEM_BUILD_DEPLOY_KEY` secret, the private half of a deploy key with write access to the build repository. The `WPMEM_BUILD_REPO` variable names a different build repository.
 
 ## License
 

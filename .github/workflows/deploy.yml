@@ -1,11 +1,14 @@
 name: test and deploy
 
-# Every push and pull request runs the unit tests. Only a green run builds:
-# - a push to main publishes the built plugin to the `deploy` branch, which the
-#   production Pressable site tracks into wp-content/plugins/wp-mem;
-# - a manual run publishes any branch to `deploy-staging`, which a staging site
-#   tracks, so a pull request is checked live before it merges;
-# - a v* tag attaches an installable zip to a GitHub release.
+# Every push and pull request runs the tests and builds the plugin. Green builds
+# go to a build repository, by default this one's name plus -build, which holds
+# the plugin at wp-content/plugins/wp-mem for a host such as Pressable to deploy:
+# - a push to main publishes to its `main` branch, which the live site tracks;
+# - a manual run publishes any branch to its `staging` branch, for a staging site;
+# - a v* tag also attaches an installable zip to a GitHub release.
+# Publishing needs the WPMEM_BUILD_DEPLOY_KEY secret, the private half of a
+# deploy key with write access to the build repository. The WPMEM_BUILD_REPO
+# variable names a different build repository.
 
 on:
   push:
@@ -15,10 +18,10 @@ on:
   workflow_dispatch:
     inputs:
       target:
-        description: Branch to publish the build to
+        description: Build repository branch to publish to
         type: choice
-        options: [deploy-staging]
-        default: deploy-staging
+        options: [staging]
+        default: staging
 
 permissions:
   contents: read
@@ -42,7 +45,6 @@ jobs:
 
   build:
     needs: test
-    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -63,34 +65,83 @@ jobs:
           name: wp-mem
           path: build/wp-mem
           if-no-files-found: error
+          retention-days: 14
 
-  publish-branch:
+  publish:
     needs: build
     if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
-    permissions:
-      contents: write
     concurrency:
-      group: publish-${{ github.event_name == 'workflow_dispatch' && inputs.target || 'deploy' }}
+      group: publish-${{ github.event_name == 'workflow_dispatch' && inputs.target || 'main' }}
       cancel-in-progress: false
     env:
-      TARGET: ${{ github.event_name == 'workflow_dispatch' && inputs.target || 'deploy' }}
+      BUILD_REPO: ${{ vars.WPMEM_BUILD_REPO || format('{0}-build', github.repository) }}
+      TARGET: ${{ github.event_name == 'workflow_dispatch' && inputs.target || 'main' }}
     steps:
       - uses: actions/download-artifact@v4
         with:
           name: wp-mem
           path: wp-mem
-      - name: Push the build to the deploy branch
+      - name: Push the build to the build repository
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          DEPLOY_KEY: ${{ secrets.WPMEM_BUILD_DEPLOY_KEY }}
+          GH_TOKEN: ${{ github.token }}
         run: |
-          cd wp-mem
-          git init -q -b "$TARGET"
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if [ -z "$DEPLOY_KEY" ]; then
+            echo "::error::Set the WPMEM_BUILD_DEPLOY_KEY secret to publish to ${BUILD_REPO}."
+            exit 1
+          fi
+
+          # Runs can finish out of order. Never replace a newer build of main with this one.
+          if [ "$GITHUB_EVENT_NAME" = push ]; then
+            head=$(gh api "repos/${GITHUB_REPOSITORY}/commits/${GITHUB_REF_NAME}" --jq .sha)
+            if [ "$head" != "$GITHUB_SHA" ]; then
+              echo "::notice::${GITHUB_REF_NAME} has moved on to ${head}, so this older build is not published."
+              exit 0
+            fi
+          fi
+
+          install -d -m 700 ~/.ssh
+          printf '%s\n' "$DEPLOY_KEY" > ~/.ssh/wpmem_build
+          chmod 600 ~/.ssh/wpmem_build
+          echo 'github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl' >> ~/.ssh/known_hosts
+          export GIT_SSH_COMMAND="ssh -i $HOME/.ssh/wpmem_build -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes"
+          remote="git@github.com:${BUILD_REPO}.git"
+
+          # Keep the branch's history, so every deploy is a commit that can be compared or reverted.
+          found=0
+          git ls-remote --exit-code --heads "$remote" "$TARGET" > /dev/null || found=$?
+          case $found in
+            0) git clone -q --depth 1 --branch "$TARGET" "$remote" site ;;
+            2) git init -q -b "$TARGET" site && git -C site remote add origin "$remote" ;;
+            *) echo "::error::Cannot read ${BUILD_REPO}. Check that the deploy key has write access."; exit 1 ;;
+          esac
+
+          mkdir -p site/wp-content/plugins/wp-mem
+          rsync -a --delete wp-mem/ site/wp-content/plugins/wp-mem/
+          {
+            printf '# %s\n\n' "${BUILD_REPO#*/}"
+            printf 'The built wp-mem plugin, published by GitHub Actions from [%s](%s/%s).\n\n' "$GITHUB_REPOSITORY" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY"
+            cat <<'README'
+          - `main` holds the build of the source repository's `main`.
+          - `staging` holds a build of any branch, published by a manual run of the workflow.
+
+          Each publish replaces `wp-content/plugins/wp-mem`, so do not edit it here. A host such as Pressable deploys that folder, from the branch it tracks, to the same path on the site.
+          README
+          } > site/README.md
+
+          cd site
           git add -A
-          git commit -q -m "Build of ${GITHUB_SHA} from ${GITHUB_REF_NAME}"
-          git push --force "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "HEAD:refs/heads/${TARGET}"
+          if git diff --cached --quiet; then
+            echo "${BUILD_REPO}@${TARGET} already holds this build."
+            exit 0
+          fi
+          git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+            commit -q -m "Build of ${GITHUB_REPOSITORY}@${GITHUB_SHA::12} (${GITHUB_REF_NAME})" \
+            -m "Source: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/commit/${GITHUB_SHA}" \
+            -m "Run: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+          git push -q origin "HEAD:refs/heads/${TARGET}"
+          echo "Published ${GITHUB_SHA::12} to ${BUILD_REPO}@${TARGET}."
 
   release:
     needs: build
