@@ -89,11 +89,12 @@ final class WpdbChunkStore implements ChunkStore {
 		$table  = Schema::chunks();
 		$totals = array();
 		// The SQLite translation layer cannot parse some aliases (`bytes`, `stored`); these it can.
-		foreach ( (array) $wpdb->get_results( "SELECT status, COUNT(*) AS row_count, SUM(bytes) AS raw_bytes, SUM(stored_bytes) AS gzip_bytes FROM {$table} GROUP BY status", ARRAY_A ) as $row ) {
+		foreach ( (array) $wpdb->get_results( "SELECT status, COUNT(*) AS row_count, SUM(bytes) AS raw_bytes, SUM(stored_bytes) AS gzip_bytes, SUM(redactions) AS redacted FROM {$table} GROUP BY status", ARRAY_A ) as $row ) {
 			$totals[ (string) $row['status'] ] = array(
 				'rows'         => (int) $row['row_count'],
 				'bytes'        => (int) $row['raw_bytes'],
 				'stored_bytes' => (int) $row['gzip_bytes'],
+				'redactions'   => (int) $row['redacted'],
 			);
 		}
 		return $totals;

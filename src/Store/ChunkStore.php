@@ -62,7 +62,7 @@ interface ChunkStore {
 	public function held_by_capture(): array;
 
 	/**
-	 * @return array<string, array{rows: int, bytes: int, stored_bytes: int}> Per status.
+	 * @return array<string, array{rows: int, bytes: int, stored_bytes: int, redactions: int}> Per status.
 	 */
 	public function totals(): array;
 

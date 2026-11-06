@@ -624,6 +624,12 @@ final class RunnerTest extends TestCase {
 		$this->assertSame( 'quiet', $status['dailies'][0]['status'] );
 		$this->assertSame( Runner::STAGE1_BUDGET, $status['budgets']['stage1'] );
 		$this->assertSame( 2, $status['chunks']['stored']['rows'] );
+		$this->assertSame( array( 'watermark' => null, 'uncovered' => array() ), $status['coverage'], 'a day without memories needs no daily' );
+		$this->assertSame( array(), $status['daily_problems'] );
+		$this->assertSame( array(), $status['contradictions'] );
+		$this->assertSame( 0, $status['redactions'] );
+		$this->assertSame( 1, $status['spent_today']['extract']['units'] );
+		$this->assertArrayHasKey( 'dirty_days', $status );
 	}
 
 	public function test_without_a_model_stage_1_waits_and_spends_no_attempt(): void {

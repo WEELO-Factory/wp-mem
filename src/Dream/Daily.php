@@ -824,6 +824,89 @@ PROMPT;
 		);
 	}
 
+	/**
+	 * Dailies that need the owner or a retry: quarantined, or a rejected re-dream, with why.
+	 *
+	 * @return list<array{day: string, daily: int, status: string, reason: string}>
+	 */
+	public static function problems(): array {
+		$problems = array();
+		foreach ( array( 'quarantine', 'publish' ) as $status ) {
+			$clauses = array(
+				array(
+					'key'   => Model::meta_key( 'kind' ),
+					'value' => 'summary',
+				),
+			);
+			if ( 'publish' === $status ) {
+				$clauses[] = array(
+					'key'     => Model::meta_key( 'redream_rejected' ),
+					'value'   => '',
+					'compare' => '!=',
+				);
+			}
+			$ids = get_posts(
+				array(
+					'post_type'     => Model::POST_TYPE,
+					'post_status'   => $status,
+					'fields'        => 'ids',
+					'numberposts'   => 60,
+					'no_found_rows' => true,
+					'meta_query'    => $clauses, // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_query
+				)
+			);
+			foreach ( array_map( 'intval', $ids ) as $id ) {
+				$rejected   = json_decode( (string) get_post_meta( $id, Model::meta_key( 'redream_rejected' ), true ), true );
+				$problems[] = array(
+					'day'    => (string) get_post_meta( $id, Model::meta_key( 'period' ), true ),
+					'daily'  => $id,
+					'status' => 'quarantine' === $status ? 'quarantined' : 're-dream rejected',
+					'reason' => 'quarantine' === $status ? (string) get_post_meta( $id, Model::meta_key( 'quarantine_reason' ), true ) : (string) ( $rejected['reason'] ?? '' ),
+				);
+			}
+		}
+		usort( $problems, static fn ( array $a, array $b ): int => strcmp( $a['day'], $b['day'] ) );
+		return $problems;
+	}
+
+	/**
+	 * Active memories in a conflict stage 1 could not settle, for the owner.
+	 *
+	 * @return list<array{id: int, title: string, contradicts: int, reason: string}>
+	 */
+	public static function contradictions(): array {
+		$out = array();
+		foreach ( get_posts(
+			array(
+				'post_type'        => Model::POST_TYPE,
+				'post_status'      => 'publish',
+				'numberposts'      => 50,
+				'orderby'          => 'date',
+				'order'            => 'DESC',
+				'no_found_rows'    => true,
+				'suppress_filters' => false,
+				'meta_query'       => array( // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_query
+					array(
+						'key'     => Model::meta_key( 'contradicts' ),
+						'value'   => 0,
+						'compare' => '>',
+						'type'    => 'NUMERIC',
+					),
+				),
+			)
+		) as $post ) {
+			if ( $post instanceof WP_Post ) {
+				$out[] = array(
+					'id'          => (int) $post->ID,
+					'title'       => $post->post_title,
+					'contradicts' => (int) get_post_meta( $post->ID, Model::meta_key( 'contradicts' ), true ),
+					'reason'      => (string) get_post_meta( $post->ID, Model::meta_key( 'contradiction' ), true ),
+				);
+			}
+		}
+		return $out;
+	}
+
 	public static function find( string $day ): ?int {
 		$ids = get_posts(
 			array(

@@ -73,6 +73,13 @@ interface UnitStore {
 	public function counts(): array;
 
 	/**
+	 * What units finished since a UTC time ('Y-m-d H:i:s') cost, per stage.
+	 *
+	 * @return array<string, array{units: int, tokens_in: int, tokens_out: int, cost_usd: ?float}>
+	 */
+	public function spent_since( string $since_gmt ): array;
+
+	/**
 	 * Done stage-1 units that carry the plugin's estimate: their count, estimates,
 	 * and the provider's input and output tokens.
 	 *

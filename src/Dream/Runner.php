@@ -57,6 +57,9 @@ final class Runner {
 	/** Closed days the 03:05 run checks; an unchanged day costs no call. */
 	public const DAYS_BACK = 3;
 
+	/** Closed days status checks for a valid daily: the coverage watermark. */
+	public const COVERAGE_DAYS = 30;
+
 	public const BUDGET_OPTION   = 'wpmem_budget_exceeded';
 	public const LAST_RUN_OPTION = 'wpmem_last_daily_run';
 
@@ -559,6 +562,20 @@ final class Runner {
 			);
 		}
 
+		// Coverage: every closed day with memories needs a valid daily; a quarantined one is no coverage.
+		$uncovered = array();
+		$last      = null;
+		for ( $back = self::COVERAGE_DAYS; $back >= 1; $back-- ) {
+			$day = $local->modify( "-{$back} day" )->format( 'Y-m-d' );
+			$id  = Daily::find( $day );
+			if ( null !== $id && 'publish' === get_post_status( $id ) ) {
+				$last = $day;
+			} elseif ( Daily::has_inputs( $day ) ) {
+				$uncovered[] = $day;
+			}
+		}
+		$midnight = $local->setTime( 0, 0 )->setTimezone( new \DateTimeZone( 'UTC' ) )->format( 'Y-m-d H:i:s' );
+
 		$next = static function ( string $hook ): ?string {
 			$time = wp_next_scheduled( $hook );
 			return false === $time ? null : gmdate( 'Y-m-d\TH:i:s\Z', (int) $time );
@@ -579,6 +596,15 @@ final class Runner {
 				$this->units->recent( array( 'failed', 'skipped' ), 10 )
 			),
 			'dailies'              => $dailies,
+			'last_dreamed_day'     => $last,
+			'coverage'             => array(
+				'watermark' => $uncovered[0] ?? null,
+				'uncovered' => $uncovered,
+			),
+			'daily_problems'       => Daily::problems(),
+			'contradictions'       => Daily::contradictions(),
+			'redactions'           => array_sum( array_column( $this->chunks->totals(), 'redactions' ) ),
+			'spent_today'          => $this->units->spent_since( $midnight ),
 			'tokens'               => $tokens,
 			'budgets'              => array(
 				'stage1' => self::budget( 'stage1' ),

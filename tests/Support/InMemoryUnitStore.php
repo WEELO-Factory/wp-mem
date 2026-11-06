@@ -77,7 +77,10 @@ final class InMemoryUnitStore implements UnitStore {
 		if ( ! isset( $this->rows[ $id ] ) || $token !== $this->rows[ $id ]['lease_token'] ) {
 			return false;
 		}
-		$this->rows[ $id ] = array( 'lease_token' => '' ) + $fields + $this->rows[ $id ];
+		$this->rows[ $id ] = array(
+			'lease_token'  => '',
+			'finished_gmt' => gmdate( 'Y-m-d H:i:s', $this->now ),
+		) + $fields + $this->rows[ $id ];
 		return true;
 	}
 
@@ -120,6 +123,29 @@ final class InMemoryUnitStore implements UnitStore {
 	public function recent( array $statuses, int $limit = 20 ): array {
 		$rows = array_values( array_filter( $this->rows, static fn ( array $row ): bool => in_array( $row['status'], $statuses, true ) ) );
 		return array_slice( array_reverse( $rows ), 0, $limit );
+	}
+
+	public function spent_since( string $since_gmt ): array {
+		$spent = array();
+		foreach ( $this->rows as $row ) {
+			if ( ( $row['finished_gmt'] ?? '' ) < $since_gmt ) {
+				continue;
+			}
+			$stage           = (string) $row['stage'];
+			$spent[ $stage ] ??= array(
+				'units'      => 0,
+				'tokens_in'  => 0,
+				'tokens_out' => 0,
+				'cost_usd'   => null,
+			);
+			++$spent[ $stage ]['units'];
+			$spent[ $stage ]['tokens_in']  += (int) $row['tokens_in'];
+			$spent[ $stage ]['tokens_out'] += (int) $row['tokens_out'];
+			if ( isset( $row['cost_usd'] ) ) {
+				$spent[ $stage ]['cost_usd'] = ( $spent[ $stage ]['cost_usd'] ?? 0.0 ) + (float) $row['cost_usd'];
+			}
+		}
+		return $spent;
 	}
 
 	public function calibration(): array {

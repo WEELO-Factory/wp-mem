@@ -139,6 +139,21 @@ final class WpdbUnitStore implements UnitStore {
 		return $counts;
 	}
 
+	public function spent_since( string $since_gmt ): array {
+		global $wpdb;
+		$table = Schema::units();
+		$spent = array();
+		foreach ( (array) $wpdb->get_results( $wpdb->prepare( "SELECT stage, COUNT(*) AS units, SUM(tokens_in) AS tokens_in, SUM(tokens_out) AS tokens_out, SUM(cost_usd) AS cost, COUNT(cost_usd) AS priced FROM {$table} WHERE finished_gmt >= %s GROUP BY stage", $since_gmt ), ARRAY_A ) as $row ) {
+			$spent[ (string) $row['stage'] ] = array(
+				'units'      => (int) $row['units'],
+				'tokens_in'  => (int) $row['tokens_in'],
+				'tokens_out' => (int) $row['tokens_out'],
+				'cost_usd'   => (int) $row['priced'] > 0 ? round( (float) $row['cost'], 4 ) : null,
+			);
+		}
+		return $spent;
+	}
+
 	public function calibration(): array {
 		global $wpdb;
 		$table = Schema::units();

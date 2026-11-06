@@ -103,10 +103,12 @@ final class InMemoryChunkStore implements ChunkStore {
 				'rows'         => 0,
 				'bytes'        => 0,
 				'stored_bytes' => 0,
+				'redactions'   => 0,
 			);
 			++$totals[ $status ]['rows'];
 			$totals[ $status ]['bytes']        += (int) $row['bytes'];
 			$totals[ $status ]['stored_bytes'] += (int) $row['stored_bytes'];
+			$totals[ $status ]['redactions']   += (int) ( $row['redactions'] ?? 0 );
 		}
 		return $totals;
 	}
