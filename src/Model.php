@@ -85,6 +85,7 @@ final class Model {
 		'last_seq'           => 'integer',
 		'failed_attempts'    => 'integer',
 		'last_gap'           => 'string',
+		'agent_lines'        => 'string',
 		// Memories written by the dreamer: the unit that wrote them.
 		'dream_unit'         => 'integer',
 		// Summaries: period, structured output and audit meta.

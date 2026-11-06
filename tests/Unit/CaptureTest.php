@@ -370,6 +370,22 @@ final class CaptureTest extends TestCase {
 		$this->assertFalse( $this->capture->quote_confirmed( 'another-session', 'Ship the hook on Friday.' ) );
 	}
 
+	public function test_declared_agent_lines_never_confirm_a_quote(): void {
+		$this->pending_claim();
+		$brief = self::turn( 'You are picking up one workstream. Please never name a branch master, ever.' );
+
+		$first = $this->send( self::jsonl( array( $brief, self::turn( 'Hello.' ) ) ), 1, array( 'agent_lines' => array( 1, 40 ) ) );
+
+		$this->assertSame( '[1]', $this->meta[ $first['capture_id'] ][ Model::meta_key( 'agent_lines' ) ], 'a declared line outside the chunk is ignored' );
+		$this->assertSame( '1', $this->meta[900][ Model::meta_key( 'unverified_origin' ) ], 'the brief\'s words do not restore the claim' );
+		$this->assertFalse( $this->capture->quote_confirmed( self::SESSION, 'never name a branch master' ) );
+
+		$this->send( self::jsonl( array( self::turn( 'Please never name a branch master, ever.' ) ) ), 3, array( 'agent_lines' => array( 1 ) ) );
+		$this->assertSame( '[1]', $this->meta[ $first['capture_id'] ][ Model::meta_key( 'agent_lines' ) ] );
+		$this->assertTrue( $this->capture->quote_confirmed( self::SESSION, 'never name a branch master' ), 'the same words typed later do' );
+		$this->assertSame( array( 1 ), Capture::agent_lines( $first['capture_id'] ) );
+	}
+
 	public function test_the_upload_route_passes_the_raw_body_by_a_one_time_token(): void {
 		Capture::use( $this->capture );
 		Functions\when( 'wp_get_current_user' )->justReturn( (object) array( 'roles' => array( 'capture_hook' ) ) );
@@ -397,6 +413,7 @@ final class CaptureTest extends TestCase {
 			'X-WpMem-Sha256'          => strtoupper( hash( 'sha256', $text ) ),
 			'X-WpMem-Failed-Attempts' => '2',
 			'X-WpMem-First-Failure'   => '2026-11-04T07:00:00Z',
+			'X-WpMem-Agent-Lines'     => '1,x,0',
 		);
 
 		$response = Capture::handle_upload( new \WP_REST_Request( $headers, (string) gzencode( $text ) ) );
@@ -406,6 +423,7 @@ final class CaptureTest extends TestCase {
 		$this->assertSame( '2', $response->headers['X-WpMem-Held-Through'] );
 		$this->assertSame( str_repeat( 't', 32 ), $ability->inputs[0]['upload_token'] );
 		$this->assertSame( 2, $ability->inputs[0]['failed_attempts'] );
+		$this->assertSame( array( 1 ), $ability->inputs[0]['agent_lines'] );
 		$this->assertSame( hash( 'sha256', $text ), $ability->inputs[0]['sha256'] );
 		$this->assertSame( 'wpmem_capture_token', Capture::execute( $ability->inputs[0] )->get_error_code(), 'the token dies with its request' );
 

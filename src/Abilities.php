@@ -247,6 +247,15 @@ final class Abilities {
 						'type'      => 'string',
 						'maxLength' => 64,
 					),
+					'agent_lines'     => array(
+						'type'        => 'array',
+						'items'       => array(
+							'type'    => 'integer',
+							'minimum' => 1,
+						),
+						'maxItems'    => 1000,
+						'description' => 'Lines of this chunk an agent or a program wrote though they look typed, such as a brief without the agent marker: their text never grounds user_said.',
+					),
 				),
 				'required'             => array( 'harness', 'session_id', 'first_line', 'last_line', 'sha256' ),
 				'additionalProperties' => false,

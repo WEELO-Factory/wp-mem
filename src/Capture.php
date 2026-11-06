@@ -20,6 +20,11 @@
  * machine's capture_hook user, `agent_supplied` for anyone else. Only hook
  * captures ground `user_said`, and the two never share a capture post.
  *
+ * An uploader may declare lines of a chunk agent-written, for a prompt an
+ * agent wrote without the agent marker: the capture keeps the declaration
+ * and those lines' typed text never grounds anything. A declaration can only
+ * lower authority, so any uploader may make one.
+ *
  * @package WpMem
  */
 
@@ -125,6 +130,10 @@ final class Capture {
 		if ( '' !== $first_failure ) {
 			$input['first_failure'] = $first_failure;
 		}
+		$agent_lines = (string) $request->get_header( 'x_wpmem_agent_lines' );
+		if ( '' !== $agent_lines ) {
+			$input['agent_lines'] = array_values( array_filter( array_map( 'intval', explode( ',', $agent_lines ) ), static fn ( int $line ): bool => $line > 0 ) );
+		}
 
 		$token = null;
 		if ( ! isset( $input['oversize_bytes'] ) ) {
@@ -200,15 +209,26 @@ final class Capture {
 			return false;
 		}
 		foreach ( $this->hook_captures( $session_id ) as $capture_id ) {
-			$harness = (string) get_post_meta( $capture_id, Model::meta_key( 'harness' ), true );
+			$harness     = (string) get_post_meta( $capture_id, Model::meta_key( 'harness' ), true );
+			$agent_lines = self::agent_lines( $capture_id );
 			foreach ( $this->chunks->rows( $capture_id, array( 'stored' ), 0, true ) as $row ) {
 				$text = $this->chunks->text( (int) $row['id'] );
-				if ( null !== $text && Transcript::contains_quote( Transcript::parts( $harness, self::lines( $text ), (int) $row['first_line'] ), $quote ) ) {
+				if ( null !== $text && Transcript::contains_quote( Transcript::parts( $harness, self::lines( $text ), (int) $row['first_line'], $agent_lines ), $quote ) ) {
 					return true;
 				}
 			}
 		}
 		return false;
+	}
+
+	/**
+	 * Lines of the capture its uploader declared agent-written.
+	 *
+	 * @return list<int>
+	 */
+	public static function agent_lines( int $capture_id ): array {
+		$stored = json_decode( (string) get_post_meta( $capture_id, Model::meta_key( 'agent_lines' ), true ), true );
+		return is_array( $stored ) ? array_values( array_map( 'intval', $stored ) ) : array();
 	}
 
 	/**
@@ -306,10 +326,12 @@ final class Capture {
 			'first_gmt'  => null === $prepared['first_time'] ? null : gmdate( 'Y-m-d H:i:s', $prepared['first_time'] ),
 			'last_gmt'   => null === $prepared['last_time'] ? null : gmdate( 'Y-m-d H:i:s', $prepared['last_time'] ),
 		);
-		$chunk_id = $this->chunks->insert( $row, $prepared['text'] );
+		// The declaration lands with the lines it covers, so stage 1 never reads them without it.
+		$agent_lines = $this->declare_agent_lines( $capture_id, (array) ( $input['agent_lines'] ?? array() ), $first, $last );
+		$chunk_id    = $this->chunks->insert( $row, $prepared['text'] );
 		$this->after_store( $capture_id, $last, $row['seq'], $prepared['redactions'], 1 === $first ? $prepared['first_time'] : null );
 		if ( self::SOURCE_HOOK === $source ) {
-			$this->ground_pending( $session, Transcript::parts( $harness, self::lines( $prepared['text'] ), $first ) );
+			$this->ground_pending( $session, Transcript::parts( $harness, self::lines( $prepared['text'] ), $first, $agent_lines ) );
 		}
 
 		return self::result(
@@ -537,6 +559,24 @@ final class Capture {
 			)
 		);
 		return self::result( 'rejected', $capture_id, $held, array( 'reason' => $reason ) );
+	}
+
+	/**
+	 * Adds the chunk's declared agent lines to the capture's; lines outside the chunk are ignored.
+	 *
+	 * @param array<int, mixed> $declared
+	 * @return list<int> Every line of the capture declared so far.
+	 */
+	private function declare_agent_lines( int $capture_id, array $declared, int $first, int $last ): array {
+		$known = self::agent_lines( $capture_id );
+		$new   = array_filter( array_map( 'intval', $declared ), static fn ( int $line ): bool => $line >= $first && $line <= $last );
+		if ( array() === array_diff( $new, $known ) ) {
+			return $known;
+		}
+		$all = array_values( array_unique( array_merge( $known, $new ) ) );
+		sort( $all );
+		update_post_meta( $capture_id, Model::meta_key( 'agent_lines' ), (string) wp_json_encode( $all ) );
+		return $all;
 	}
 
 	private function after_store( int $capture_id, int $held, int $seq, int $redactions, ?int $session_start ): void {

@@ -452,17 +452,18 @@ final class Runner {
 			return null;
 		}
 
-		$timezone = wp_timezone();
-		$days     = array();
-		$parts    = array();
-		$day      = null;
+		$timezone    = wp_timezone();
+		$agent_lines = Capture::agent_lines( $capture_id );
+		$days        = array();
+		$parts       = array();
+		$day         = null;
 		foreach ( $lines as $number => $raw ) {
 			$time = '' === $raw ? null : Transcript::time_of( json_decode( $raw ) );
 			if ( null !== $time ) {
 				$day = wp_date( 'Y-m-d', $time, $timezone );
 			}
 			$days[ $number ]  = $day;
-			$parts[ $number ] = '' === $raw ? array() : Transcript::parts( $harness, array( $raw ), $number );
+			$parts[ $number ] = '' === $raw ? array() : Transcript::parts( $harness, array( $raw ), $number, $agent_lines );
 		}
 		// Lines before the first timestamp belong to the first day seen.
 		$first_day = current( array_filter( $days ) );
