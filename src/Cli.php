@@ -7,7 +7,10 @@
  * verb list exists once (eng review A5), and they run the ability itself
  * through `wp_get_ability()->execute()`, never its callback. Every agent verb
  * needs WP-CLI's global `--user` (eng review D16): without a WordPress user
- * there is no principal for the permission check or the provenance.
+ * there is no principal for the permission check or the provenance. It goes
+ * before `memory`, as in `wp --user=claude-sol memory get --id=12`: hosts
+ * that run WP-CLI in strict args mode, Pressable among them, read global
+ * options only before the command.
  *
  * The owner commands, `dream`, `status` and `capture-export`, need a user
  * with `manage_options`, which the agent role lacks, and are absent from
@@ -162,7 +165,7 @@ final class Cli {
 
 	private static function owner( string $command ): void {
 		if ( get_current_user_id() < 1 || ! current_user_can( 'manage_options' ) ) {
-			WP_CLI::error( "wp memory {$command} is an owner command: run it with --user=<an administrator>." );
+			WP_CLI::error( "wp memory {$command} is an owner command: run it as wp --user=<an administrator> memory {$command}." );
 		}
 	}
 
@@ -181,7 +184,7 @@ final class Cli {
 	public static function run( string $name, array $definition, array $assoc_args, callable $read_stdin ): void {
 		$verb = substr( $name, strlen( self::PREFIX ) );
 		if ( get_current_user_id() < 1 ) {
-			WP_CLI::error( "wp memory {$verb} needs --user=<agent user>: every agent verb runs as a named WordPress user." );
+			WP_CLI::error( "wp memory {$verb} needs --user: run it as wp --user=<agent user> memory {$verb}, so it runs as a named WordPress user." );
 		}
 
 		$format = isset( $assoc_args['format'] ) ? (string) $assoc_args['format'] : null;

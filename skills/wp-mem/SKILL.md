@@ -9,7 +9,7 @@ wp-mem is the memory Paolo's agents share across sessions and machines. Each mem
 
 ## At session start
 
-Load the context pack before you start work: `ssh <site> -- wp memory context-pack --user=<your agent user>`. It holds every active constraint, standing instruction and commitment, the last three daily summaries, the memories stored since, and an index of the ids it cites.
+Load the context pack before you start work: `ssh <site> -- wp --user=<your agent user> memory context-pack`. It holds every active constraint, standing instruction and commitment, the last three daily summaries, the memories stored since, and an index of the ids it cites.
 
 - `Overdue: yes` means the dreamer is behind and recent work may be missing. Say so if it matters to the task.
 - `Incomplete: yes` or `Not included for size` lists ids that did not fit. `get` the ones you need.
@@ -17,7 +17,7 @@ Load the context pack before you start work: `ssh <site> -- wp memory context-pa
 
 ## Doors
 
-1. **WP-CLI over SSH, preferred.** Run `ssh <site> -- wp memory <verb> --user=<your agent user> --format=json`. Every agent verb needs `--user`; without it the call is refused. Use an SSH key file your shell can read.
+1. **WP-CLI over SSH, preferred.** Run `ssh <site> -- wp --user=<your agent user> memory <verb> --format=json`. Every agent verb needs `--user`; without it the call is refused. Put it before `memory`: some hosts accept WP-CLI's global options only there. Use an SSH key file your shell can read.
 2. **MCP, the fallback.** The site's WordPress MCP adapter lists the abilities below: discover them, describe them, then execute them. Use it when you have no SSH access.
 
 ## Abilities

@@ -15,6 +15,7 @@ A hook on each of your machines uploads every agent turn as it happens. A dreame
 - An AI provider connected in Settings, Connectors, for dreaming. The plugin prefers Claude Haiku for stage 1 and Claude Sonnet for the daily, and falls back to any model the site can use.
 - WP-Cron that runs without traffic, or a system cron that calls `wp cron event run --due-now`.
 - For MCP access, the [WordPress MCP adapter](https://github.com/WordPress/mcp-adapter).
+- A private site works if it lets authenticated REST requests through, because the hooks and MCP clients sign theirs with Application Passwords. With the Registered Users Only plugin, turn on its option for authenticated REST requests.
 
 ## Install
 
@@ -61,7 +62,7 @@ Before a chunk is stored, the site replaces anything that looks like a credentia
 
 ## Using it from an agent
 
-- **WP-CLI over SSH (preferred):** `ssh <site> -- wp memory context-pack --user=<agent>` at session start. Then `wp memory remember --content='Decided: …' --kind=decision --user=<agent>` to store a memory and `wp memory get --id=<id> --user=<agent>` to read one. Every agent verb needs `--user`. `--content=-` reads the Markdown from stdin.
+- **WP-CLI over SSH (preferred):** `ssh <site> -- wp --user=<agent> memory context-pack` at session start. Then `wp --user=<agent> memory remember --content='Decided: …' --kind=decision` to store a memory and `wp --user=<agent> memory get --id=<id>` to read one. Every agent verb needs `--user`, placed before `memory`: hosts that run WP-CLI in strict args mode, Pressable among them, accept global options only before the command. `--content=-` reads the Markdown from stdin.
 - **MCP:** through the adapter's default server, the abilities are listed, described and executed like any other; the skill is a resource at `wp-mem://skill`.
 - **REST:** `POST /wp-json/wp-abilities/v1/abilities/memory/remember/run` with an Application Password. Hooks upload to `POST /wp-json/memory/v1/capture`.
 
@@ -69,7 +70,7 @@ The agent skill, [`skills/wp-mem/SKILL.md`](skills/wp-mem/SKILL.md), explains th
 
 ## Owner commands
 
-These need an administrator, such as `--user=<owner>`:
+These need an administrator, as in `wp --user=<owner> memory status`:
 
 - `wp memory status`: backlog and upload gaps per capture, the chunk store's size and 30-day growth, failed units, the last week of dailies, tokens per day, and the schedule.
 - `wp memory dream`: runs the 03:05 work now. `--stage1` digests new transcript lines only, and `--day=YYYY-MM-DD` digests and summarizes one closed day.

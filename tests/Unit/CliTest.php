@@ -95,7 +95,7 @@ final class CliTest extends TestCase {
 		Functions\expect( 'wp_get_ability' )->never();
 
 		$this->expectException( RuntimeException::class );
-		$this->expectExceptionMessage( 'wp memory get needs --user=<agent user>' );
+		$this->expectExceptionMessage( 'wp memory get needs --user: run it as wp --user=<agent user> memory get' );
 
 		$this->run_verb( 'memory/get', array( 'id' => '12' ) );
 	}
@@ -199,7 +199,7 @@ final class CliTest extends TestCase {
 				Cli::$command( array( '1' ), array() );
 				$this->fail( "{$command} ran for an agent" );
 			} catch ( RuntimeException $error ) {
-				$this->assertStringContainsString( 'is an owner command: run it with --user=<an administrator>.', $error->getMessage() );
+				$this->assertStringContainsString( 'is an owner command: run it as wp --user=<an administrator> memory ', $error->getMessage() );
 			}
 		}
 	}

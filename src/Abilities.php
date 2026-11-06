@@ -26,7 +26,7 @@ final class Abilities {
 	/** User meta set once an agent user has read the skill; until then replies offer it (eng review D9). */
 	public const SKILL_SEEN_META = '_wpmem_skill_seen';
 
-	public const SKILL_OFFER = 'wp-mem has a skill that explains its doors and rules: read the memory/skill resource over MCP, or run `wp memory skill --user=<you>` over SSH.';
+	public const SKILL_OFFER = 'wp-mem has a skill that explains its doors and rules: read the memory/skill resource over MCP, or run `wp --user=<you> memory skill` over SSH.';
 
 	/** Kinds an agent may write; summaries and captures are the plugin's own. */
 	private const WRITABLE_KINDS = array( 'event', 'fact', 'preference', 'decision', 'commitment', 'belief', 'procedure', 'guideline', 'note' );
