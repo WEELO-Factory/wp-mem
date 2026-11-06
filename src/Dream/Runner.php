@@ -59,8 +59,8 @@ final class Runner {
 	public const BUDGET_OPTION   = 'wpmem_budget_exceeded';
 	public const LAST_RUN_OPTION = 'wpmem_last_daily_run';
 
-	/** Raw transcript bytes read to plan one unit. */
-	private const PLAN_BYTES = 8 * 1024 * 1024;
+	/** Raw transcript bytes one unit may span: a day of large tool results ends its unit early. */
+	private const PLAN_BYTES = 64 * 1024 * 1024;
 
 	/** Lines before a unit read for its context. */
 	private const CONTEXT_LINES = 40;
@@ -198,7 +198,11 @@ final class Runner {
 	}
 
 	/**
-	 * Digests undigested lines, capture by capture, in line order.
+	 * Digests undigested lines in the order they happened, across captures: each step runs
+	 * the unit, of any capture, whose first turn is the earliest. So a later reversal is read
+	 * after the statement it reverses even when the two are in different sessions, and can
+	 * supersede it (O4). A unit that fails or is busy ends the run, so the next run retries it
+	 * before anything later; a unit that keeps failing is skipped after three attempts.
 	 *
 	 * @param string|null $until_day Stop at units of later days (the daily's own catch-up).
 	 * @return array{units: list<array<string, mixed>>, budget_exceeded: list<string>, waiting?: string}
@@ -209,44 +213,68 @@ final class Runner {
 			'units'           => array(),
 			'budget_exceeded' => array(),
 		);
-		if ( $this->has_backlog() && ! $this->ready() ) {
+		$backlog = $this->backlog();
+		if ( array() === $backlog ) {
+			return $report;
+		}
+		if ( ! $this->ready() ) {
 			return $report + array( 'waiting' => 'no_model' );
 		}
-		foreach ( $this->backlog() as $capture_id => $range ) {
-			$from   = $range['from'];
-			$held   = $range['held'];
-			$window = (string) get_post_meta( $capture_id, Model::meta_key( 'dream_from' ), true );
-			while ( $from <= $held ) {
-				if ( count( $report['units'] ) >= $max_units || time() - $started > self::MAX_RUN_SECONDS ) {
-					break 2;
+		$heads = array();
+		while ( count( $report['units'] ) < $max_units && time() - $started <= self::MAX_RUN_SECONDS ) {
+			foreach ( $backlog as $capture_id => $range ) {
+				if ( ! array_key_exists( $capture_id, $heads ) ) {
+					$heads[ $capture_id ] = $this->plan( $capture_id, $range['from'], $range['held'] );
 				}
-				$plan = $this->plan( (int) $capture_id, $from, (int) $held );
-				if ( null === $plan || ( null !== $until_day && $plan['day'] > $until_day ) ) {
-					break;
-				}
-				if ( '' !== $window && $plan['day'] < $window ) {
-					$outcome           = $this->skip_before_window( $plan, $held, $window );
-					$report['units'][] = $outcome;
-					if ( 'skipped' !== $outcome['status'] ) {
-						break;
-					}
-					$from = $outcome['last_line'] + 1;
-					continue;
-				}
-				if ( $this->units->tokens_on( 'extract', $plan['day'] ) >= self::budget( 'stage1' ) ) {
-					$this->exceeded( $plan['day'], 'extract' );
-					$report['budget_exceeded'][] = $plan['day'];
-					break;
-				}
-				$outcome           = $this->run_unit( $plan );
-				$report['units'][] = $outcome;
-				if ( ! in_array( $outcome['status'], UnitStore::DIGESTED, true ) ) {
-					break;
-				}
-				$from = $plan['last_line'] + 1;
+			}
+			$next = self::earliest( $heads, $until_day );
+			if ( null === $next ) {
+				break;
+			}
+			$capture_id = (int) $next['capture_id'];
+			$window     = (string) get_post_meta( $capture_id, Model::meta_key( 'dream_from' ), true );
+			if ( '' !== $window && $next['day'] < $window ) {
+				$outcome = $this->skip_before_window( $next, $backlog[ $capture_id ]['held'], $window );
+			} elseif ( $this->units->tokens_on( 'extract', $next['day'] ) >= self::budget( 'stage1' ) ) {
+				// The day waits for the owner; this capture's later units wait with it.
+				$this->exceeded( $next['day'], 'extract' );
+				$report['budget_exceeded'][] = $next['day'];
+				unset( $backlog[ $capture_id ], $heads[ $capture_id ] );
+				continue;
+			} else {
+				$outcome = $this->run_unit( $next );
+			}
+			$report['units'][] = $outcome;
+			if ( ! in_array( $outcome['status'], UnitStore::DIGESTED, true ) ) {
+				break;
+			}
+			unset( $heads[ $capture_id ] );
+			$backlog[ $capture_id ]['from'] = (int) $outcome['last_line'] + 1;
+			if ( $backlog[ $capture_id ]['from'] > $backlog[ $capture_id ]['held'] ) {
+				unset( $backlog[ $capture_id ] );
 			}
 		}
+		$report['budget_exceeded'] = array_values( array_unique( $report['budget_exceeded'] ) );
 		return $report;
+	}
+
+	/**
+	 * The planned unit whose first turn happened first; ties go to the older capture.
+	 *
+	 * @param array<int, array<string, mixed>|null> $heads Capture id => its next unit.
+	 * @return array<string, mixed>|null
+	 */
+	private static function earliest( array $heads, ?string $until_day ): ?array {
+		$next = null;
+		foreach ( $heads as $plan ) {
+			if ( null === $plan || ( null !== $until_day && $plan['day'] > $until_day ) ) {
+				continue;
+			}
+			if ( null === $next || array( $plan['start'], $plan['capture_id'] ) < array( $next['start'], $next['capture_id'] ) ) {
+				$next = $plan;
+			}
+		}
+		return $next;
 	}
 
 	/**
@@ -461,72 +489,98 @@ final class Runner {
 	}
 
 	/**
-	 * The next unit of a capture from $from: one day, within the slice budget.
+	 * The next unit of a capture from $from: the lines of one day, within the slice budget,
+	 * with up to CONTEXT_LINES earlier lines as context. Chunks are read one at a time and
+	 * only as far as the unit goes. A line without a timestamp belongs to the day of the
+	 * line before it; lines before the capture's first timestamp, to the first day seen.
 	 *
-	 * @return array<string, mixed>|null
+	 * @return array<string, mixed>|null Null when the capture cannot be read from $from.
 	 */
 	private function plan( int $capture_id, int $from, int $held ): ?array {
 		$harness = (string) get_post_meta( $capture_id, Model::meta_key( 'harness' ), true );
 		if ( ! in_array( $harness, Transcript::HARNESSES, true ) ) {
 			return null;
 		}
-		$lines = $this->lines( $capture_id, max( 1, $from - self::CONTEXT_LINES ), $held );
-		if ( ! array_key_exists( $from, $lines ) ) {
-			return null;
-		}
-
 		$timezone    = wp_timezone();
 		$agent_lines = Capture::agent_lines( $capture_id );
 		$program     = Capture::program_run( $capture_id );
-		$days        = array();
-		$parts       = array();
 		$day         = null;
-		foreach ( $lines as $number => $raw ) {
-			$time = '' === $raw ? null : Transcript::time_of( json_decode( $raw ) );
-			if ( null !== $time ) {
-				$day = wp_date( 'Y-m-d', $time, $timezone );
+		$time        = null;
+		$before      = array();
+		$waiting     = array();
+		$unit_day    = null;
+		$start       = null;
+		$slice       = array();
+		$tokens      = 0;
+		$last        = null;
+		$bytes       = 0;
+		$expected    = max( 1, $from - self::CONTEXT_LINES );
+		foreach ( $this->stream( $capture_id, $expected, $held ) as $number => $raw ) {
+			if ( $number !== $expected ) {
+				break; // A gap in what the capture holds: the unit stops before it.
 			}
-			$days[ $number ]  = $day;
-			$parts[ $number ] = '' === $raw ? array() : Transcript::parts( $harness, array( $raw ), $number, $agent_lines, $program );
-		}
-		// Lines before the first timestamp belong to the first day seen.
-		$first_day = current( array_filter( $days ) );
-		$first_day = false === $first_day ? wp_date( 'Y-m-d', time(), $timezone ) : $first_day;
-		foreach ( $days as $number => $value ) {
-			if ( null !== $value ) {
-				break;
+			++$expected;
+			$entry_time = '' === $raw ? null : Transcript::time_of( json_decode( $raw ) );
+			if ( null !== $entry_time ) {
+				$time = $entry_time;
+				$day  = wp_date( 'Y-m-d', $entry_time, $timezone );
 			}
-			$days[ $number ] = $first_day;
-		}
-
-		$unit_day = (string) $days[ $from ];
-		$slice    = array();
-		$tokens   = 0;
-		$last     = $from;
-		foreach ( $lines as $number => $raw ) {
+			$parts = '' === $raw ? array() : Transcript::parts( $harness, array( $raw ), $number, $agent_lines, $program );
 			if ( $number < $from ) {
+				$before[ $number ] = $parts;
 				continue;
 			}
-			if ( $days[ $number ] !== $unit_day ) {
+			$waiting[ $number ] = $parts;
+			if ( null === $day ) {
+				continue; // Its day is the first day seen.
+			}
+			if ( null === $unit_day ) {
+				$unit_day = $day;
+				$start    = $time;
+			}
+			if ( $day !== $unit_day ) {
 				break;
 			}
-			$cost = self::tokens( $parts[ $number ] );
-			if ( $number > $from && $tokens + $cost > Extractor::SLICE_TOKENS ) {
-				break;
+			foreach ( $waiting as $line => $line_parts ) {
+				$cost = self::tokens( $line_parts );
+				if ( null !== $last && ( $tokens + $cost > Extractor::SLICE_TOKENS || $bytes > self::PLAN_BYTES ) ) {
+					break 2;
+				}
+				array_push( $slice, ...$line_parts );
+				$tokens += $cost;
+				$last    = $line;
 			}
-			array_push( $slice, ...$parts[ $number ] );
-			$tokens += $cost;
-			$last    = $number;
+			$bytes  += strlen( $raw );
+			$waiting = array();
+		}
+		if ( null === $unit_day ) {
+			if ( array() === $waiting ) {
+				return null;
+			}
+			// No timestamp anywhere yet: the lines belong to today until one arrives.
+			$unit_day = wp_date( 'Y-m-d', time(), $timezone );
+			$start    = time();
+			foreach ( $waiting as $line => $line_parts ) {
+				if ( null !== $last && $tokens + self::tokens( $line_parts ) > Extractor::SLICE_TOKENS ) {
+					break;
+				}
+				array_push( $slice, ...$line_parts );
+				$tokens += self::tokens( $line_parts );
+				$last    = $line;
+			}
+		}
+		if ( null === $last ) {
+			return null;
 		}
 
 		$context = array();
 		$budget  = Extractor::CONTEXT_TOKENS;
-		for ( $number = $from - 1; $number >= 1 && isset( $parts[ $number ] ); $number-- ) {
-			$cost = self::tokens( $parts[ $number ] );
+		for ( $number = $from - 1; isset( $before[ $number ] ); $number-- ) {
+			$cost = self::tokens( $before[ $number ] );
 			if ( $cost > $budget ) {
 				break;
 			}
-			$context = array_merge( $parts[ $number ], $context );
+			$context = array_merge( $before[ $number ], $context );
 			$budget -= $cost;
 		}
 
@@ -536,48 +590,46 @@ final class Runner {
 			'session_id' => (string) get_post_meta( $capture_id, Model::meta_key( 'session_id' ), true ),
 			'source'     => (string) get_post_meta( $capture_id, Model::meta_key( 'source' ), true ),
 			'day'        => $unit_day,
+			'start'      => (int) $start,
 			'first_line' => $from,
 			'last_line'  => $last,
+			'est_tokens' => $tokens,
 			'parts'      => $slice,
 			'context'    => $context,
 		);
 	}
 
 	/**
-	 * Raw lines of a capture by line number; an oversize range reads as empty lines.
+	 * A capture's raw lines from $from through $to, by line number, one chunk in memory at a
+	 * time; a line too large to upload reads as an empty line.
 	 *
-	 * @return array<int, string>
+	 * @return \Generator<int, string>
 	 */
-	private function lines( int $capture_id, int $from, int $to ): array {
-		$lines = array();
-		$bytes = 0;
+	private function stream( int $capture_id, int $from, int $to ): \Generator {
 		foreach ( $this->chunks->rows( $capture_id, ChunkStore::HELD, $from ) as $row ) {
 			if ( $row['first_line'] > $to ) {
-				break;
+				return;
 			}
 			if ( 'oversize' === $row['status'] ) {
 				for ( $number = max( $from, (int) $row['first_line'] ); $number <= min( $to, (int) $row['last_line'] ); $number++ ) {
-					$lines[ $number ] = '';
+					yield $number => '';
 				}
 				continue;
 			}
 			$text = $this->chunks->text( (int) $row['id'] );
 			if ( null === $text ) {
-				break;
+				return;
 			}
 			foreach ( Capture::lines( $text ) as $offset => $raw ) {
 				$number = (int) $row['first_line'] + $offset;
-				if ( $number >= $from && $number <= $to ) {
-					$lines[ $number ] = $raw;
-					$bytes           += strlen( $raw );
+				if ( $number > $to ) {
+					return;
+				}
+				if ( $number >= $from ) {
+					yield $number => $raw;
 				}
 			}
-			if ( $bytes > self::PLAN_BYTES ) {
-				break;
-			}
 		}
-		ksort( $lines );
-		return $lines;
 	}
 
 	/**
@@ -601,7 +653,7 @@ final class Runner {
 		}
 
 		$unit   = $plan;
-		unset( $unit['parts'], $unit['context'] );
+		unset( $unit['parts'], $unit['context'], $unit['start'], $unit['est_tokens'] );
 		$result = ( $this->extract )( $unit + array( 'unit_id' => $id ), $plan['parts'], $plan['context'] );
 		if ( $result instanceof WP_Error ) {
 			$this->units->finish( $id, $token, array( 'status' => 'failed', 'error' => self::error_text( $result ) ) );
@@ -620,6 +672,7 @@ final class Runner {
 				'input_hash'     => $result['input_hash'],
 				'tokens_in'      => (int) $row['tokens_in'] + $result['tokens_in'],
 				'tokens_out'     => (int) $row['tokens_out'] + $result['tokens_out'],
+				'est_tokens'     => (int) $plan['est_tokens'],
 				'cost_usd'       => $result['cost_usd'],
 				'output_ids'     => (string) wp_json_encode( $result['memory_ids'] ),
 			)

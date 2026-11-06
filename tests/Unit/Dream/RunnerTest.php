@@ -202,6 +202,51 @@ final class RunnerTest extends TestCase {
 		$this->assertSame( 0, $this->units->tokens_on( 'extract', '2026-11-03' ) );
 	}
 
+	public function test_stage_1_reads_units_in_the_order_they_happened_across_captures(): void {
+		$turn = static fn ( string $time, string $text ): string => (string) json_encode(
+			array(
+				'type'         => 'user',
+				'promptSource' => 'typed',
+				'timestamp'    => $time,
+				'message'      => array(
+					'role'    => 'user',
+					'content' => $text,
+				),
+			)
+		);
+		// Capture 42 holds 2026-11-03 23:00 and 2026-11-04 09:30, Madrid time.
+		$this->chunk( 43, 1, array( $turn( '2026-11-03T22:30:00Z', 'Deploy from the deploy branch.' ), $turn( '2026-11-04T07:00:00Z', 'No: deploy from the build repository.' ) ) );
+
+		$report = $this->runner()->stage1();
+
+		$this->assertSame(
+			array( '42 2026-11-03 1-10', '43 2026-11-03 1-1', '43 2026-11-04 2-2', '42 2026-11-04 11-16' ),
+			array_map( static fn ( array $call ): string => $call['unit']['capture_id'] . ' ' . $call['unit']['day'] . ' ' . $call['unit']['first_line'] . '-' . $call['unit']['last_line'], $this->extracted ),
+			'a later reversal in one session is read after the earlier statement in another'
+		);
+		$this->assertCount( 4, $report['units'] );
+		$this->assertSame( array( 42 => 16, 43 => 2 ), $this->units->digested_by_capture() );
+	}
+
+	public function test_a_failed_unit_ends_the_run_so_nothing_later_is_read_before_it(): void {
+		$this->chunk( 43, 1, array( '{"type":"user","promptSource":"typed","timestamp":"2026-11-04T07:00:00Z","message":{"role":"user","content":"Later."}}' ) );
+		$this->extract_results = array( new WP_Error( 'prompt_network_error', 'timeout' ) );
+		$runner                = $this->runner();
+
+		$first = $runner->stage1();
+		$this->assertSame( array( 'failed' ), array_column( $first['units'], 'status' ) );
+
+		$runner->stage1();
+		$this->assertSame( array( '2026-11-03 1-10', '2026-11-03 1-10', '2026-11-04 1-1', '2026-11-04 11-16' ), $this->unit_ranges(), 'the next run retries the earliest unit first' );
+	}
+
+	public function test_units_record_the_plugins_token_estimate_beside_the_providers(): void {
+		$this->runner()->stage1();
+
+		$this->assertGreaterThan( 0, $this->units->rows[1]['est_tokens'] );
+		$this->assertSame( 1000, $this->units->rows[1]['tokens_in'] );
+	}
+
 	public function test_a_later_run_continues_from_the_last_digested_line(): void {
 		$runner = $this->runner();
 		$runner->stage1();

@@ -11,6 +11,9 @@
  *
  * `memory_dream_units` records each unit of dreaming work, (stage, capture,
  * day, first line): its lease, what it read, what it cost and what it wrote.
+ * `est_tokens` is the plugin's own estimate of a stage-1 unit's filtered
+ * text, kept next to the provider's count so status can calibrate the one
+ * by the other.
  * What is digested is read from here, never copied into capture meta (A4).
  *
  * @package WpMem
@@ -86,6 +89,7 @@ model varchar(128) NOT NULL DEFAULT '',
 prompt_version varchar(32) NOT NULL DEFAULT '',
 tokens_in int(10) unsigned NOT NULL DEFAULT 0,
 tokens_out int(10) unsigned NOT NULL DEFAULT 0,
+est_tokens int(10) unsigned NOT NULL DEFAULT 0,
 cost_usd decimal(12,6) NULL,
 output_ids longtext NULL,
 error text NULL,

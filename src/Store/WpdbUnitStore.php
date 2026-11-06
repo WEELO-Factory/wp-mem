@@ -121,8 +121,8 @@ final class WpdbUnitStore implements UnitStore {
 	 * @return array<string, mixed>
 	 */
 	private static function typed( array $row ): array {
-		foreach ( array( 'id', 'capture_id', 'first_line', 'last_line', 'attempts', 'tokens_in', 'tokens_out' ) as $int ) {
-			$row[ $int ] = (int) $row[ $int ];
+		foreach ( array( 'id', 'capture_id', 'first_line', 'last_line', 'attempts', 'tokens_in', 'tokens_out', 'est_tokens' ) as $int ) {
+			$row[ $int ] = (int) ( $row[ $int ] ?? 0 );
 		}
 		return $row;
 	}

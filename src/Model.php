@@ -31,7 +31,7 @@ final class Model {
 	public const VERSION_OPTION  = 'wpmem_model_version';
 
 	/** Bump when roles, capabilities, seeded terms or tables change; deploys run no activation hook. */
-	public const MODEL_VERSION = 2;
+	public const MODEL_VERSION = 3;
 
 	public const KINDS = array( 'event', 'fact', 'preference', 'decision', 'commitment', 'belief', 'procedure', 'guideline', 'note', 'summary', 'capture' );
 
