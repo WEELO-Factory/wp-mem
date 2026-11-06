@@ -70,7 +70,19 @@ final class Cli {
 						'type'        => 'assoc',
 						'name'        => 'day',
 						'optional'    => true,
-						'description' => 'A closed day, YYYY-MM-DD: digest it, then write or refresh its daily.',
+						'description' => 'A closed day, YYYY-MM-DD: digest it, then write or refresh its daily, whatever its earlier attempts.',
+					),
+					array(
+						'type'        => 'flag',
+						'name'        => 'accept-loss',
+						'optional'    => true,
+						'description' => 'With --day: accept a re-dream that drops more than a quarter of the ids the valid daily cites.',
+					),
+					array(
+						'type'        => 'assoc',
+						'name'        => 'reset',
+						'optional'    => true,
+						'description' => 'Comma-separated capture ids, or all: stage 1 reads them again from their first line. What it wrote before is retired, never deleted. Nothing is dreamed until the next stage-1 run.',
 					),
 				),
 			)
@@ -133,13 +145,19 @@ final class Cli {
 		unset( $args );
 		self::owner( 'dream' );
 		$runner = Runner::instance();
-		if ( isset( $assoc_args['day'] ) ) {
+		if ( isset( $assoc_args['reset'] ) ) {
+			$ids = 'all' === $assoc_args['reset'] ? array_keys( Capture::instance()->chunks()->held_by_capture() ) : array_values( array_filter( array_map( 'intval', explode( ',', (string) $assoc_args['reset'] ) ) ) );
+			if ( array() === $ids ) {
+				WP_CLI::error( '--reset takes capture ids, comma-separated, or all.' );
+			}
+			$report = $runner->reset( array_map( 'intval', $ids ) );
+		} elseif ( isset( $assoc_args['day'] ) ) {
 			$day  = (string) $assoc_args['day'];
 			$date = \DateTimeImmutable::createFromFormat( '!Y-m-d', $day );
 			if ( false === $date || $date->format( 'Y-m-d' ) !== $day ) {
 				WP_CLI::error( '--day must be a date as YYYY-MM-DD.' );
 			}
-			$report = $runner->dream_day( $day );
+			$report = $runner->dream_day( $day, null, true, isset( $assoc_args['accept-loss'] ) );
 		} elseif ( isset( $assoc_args['stage1'] ) ) {
 			$report = $runner->stage1( 50 );
 		} else {

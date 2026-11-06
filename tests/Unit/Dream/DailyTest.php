@@ -39,13 +39,25 @@ final class DailyTest extends TestCase {
 
 	private ?int $existing = null;
 
+	/** @var array<int, string> Post id => status, publish when unset. */
+	private array $statuses = array();
+
+	/** @var array<int, string> Post id => post_content, for the stored daily. */
+	private array $content = array();
+
+	/** @var list<array<string, mixed>> */
+	private array $revisions = array();
+
 	protected function setUp(): void {
 		parent::setUp();
 		$this->ai       = new FakeAiClient();
 		$this->saved    = array();
 		$this->terms    = array();
 		$this->added    = array();
-		$this->existing = null;
+		$this->existing  = null;
+		$this->statuses  = array();
+		$this->content   = array();
+		$this->revisions = array();
 		$this->memories();
 
 		Functions\stubs(
@@ -58,6 +70,27 @@ final class DailyTest extends TestCase {
 		Functions\when( 'wp_json_encode' )->alias( static fn ( $value ) => json_encode( $value ) );
 		Functions\when( 'get_posts' )->alias( fn ( array $args ): array => 'ids' === ( $args['fields'] ?? '' ) ? ( null === $this->existing ? array() : array( $this->existing ) ) : array_values( $this->posts ) );
 		Functions\when( 'get_post_meta' )->alias( fn ( int $id, string $key ) => $this->meta[ $id ][ $key ] ?? '' );
+		Functions\when( 'get_post_status' )->alias( fn ( int $id ): string => $this->statuses[ $id ] ?? 'publish' );
+		Functions\when( 'get_post_field' )->alias( fn ( string $field, int $id ): string => 'post_content' === $field ? (string) ( $this->content[ $id ] ?? '' ) : '' );
+		Functions\when( 'update_post_meta' )->alias(
+			function ( int $id, string $key, $value ): bool {
+				$this->meta[ $id ][ $key ] = $value;
+				return true;
+			}
+		);
+		Functions\when( 'update_metadata' )->alias(
+			function ( string $type, int $id, string $key, $value ): bool {
+				$this->meta[ $id ][ $key ] = $value;
+				return true;
+			}
+		);
+		Functions\when( 'get_post' )->alias( fn ( int $id ) => isset( $this->content[ $id ] ) ? array( 'ID' => $id, 'post_content' => $this->content[ $id ], 'post_type' => Model::POST_TYPE ) : null );
+		Functions\when( '_wp_put_post_revision' )->alias(
+			function ( array $post ): int {
+				$this->revisions[] = $post;
+				return 900 + count( $this->revisions );
+			}
+		);
 		Functions\when( 'wp_insert_post' )->alias(
 			function ( array $postarr ): int {
 				$this->saved[] = $postarr;
@@ -126,6 +159,7 @@ final class DailyTest extends TestCase {
 
 	public function test_the_daily_is_rendered_from_validated_bullets(): void {
 		$this->ai->replies[] = FakeAiClient::fixture( 'daily-2026-11-03' );
+		$this->ai->replies[] = FakeAiClient::fixture( 'judge-2026-11-03' );
 
 		$result = ( new Daily( $this->ai ) )->summarize( '2026-11-03' );
 
@@ -191,6 +225,7 @@ final class DailyTest extends TestCase {
 			fn ( array $args ): array => 'ids' === ( $args['fields'] ?? '' ) ? array() : ( 'superseded' === ( $args['post_status'] ?? '' ) ? array( $posts[207] ) : array_values( $this->posts ) )
 		);
 		$this->ai->replies[] = FakeAiClient::fixture( 'daily-2026-11-03' );
+		$this->ai->replies[] = FakeAiClient::fixture( 'judge-2026-11-03' );
 
 		$result   = ( new Daily( $this->ai ) )->summarize( '2026-11-03' );
 		$markdown = $this->saved[0]['post_content'];
@@ -204,8 +239,128 @@ final class DailyTest extends TestCase {
 		$this->meta[203][ Model::meta_key( 'contradicts' ) ]   = 0;
 		$this->saved                                           = array();
 		$this->ai->replies[]                                   = FakeAiClient::fixture( 'daily-2026-11-03' );
+		$this->ai->replies[]                                   = FakeAiClient::fixture( 'judge-2026-11-03' );
 		( new Daily( $this->ai ) )->summarize( '2026-11-03' );
 		$this->assertNotSame( $hash, $this->saved_meta()['input_hash'], 'a settlement that changes makes the day dirty' );
+	}
+
+	/**
+	 * A judge reply: the bullets it finds unsupported, by number; every other one supported.
+	 *
+	 * @param list<int> $unsupported
+	 * @return array<string, mixed>
+	 */
+	private static function judge_reply( int $count, array $unsupported = array() ): array {
+		$reply                     = FakeAiClient::fixture( 'judge-2026-11-03' );
+		$reply['data']['verdicts'] = array_map(
+			static fn ( int $n ): array => array(
+				'bullet'    => $n,
+				'supported' => ! in_array( $n, $unsupported, true ),
+				'reason'    => in_array( $n, $unsupported, true ) ? 'No cited memory says MCP is the fallback.' : 'Stated.',
+			),
+			range( 1, $count )
+		);
+		return $reply;
+	}
+
+	public function test_the_judge_reads_five_bullets_human_and_constraint_claims_first(): void {
+		$this->ai->replies[] = FakeAiClient::fixture( 'daily-2026-11-03' );
+		$this->ai->replies[] = self::judge_reply( 5 );
+
+		( new Daily( $this->ai ) )->summarize( '2026-11-03' );
+
+		$judge = $this->ai->calls[1];
+		$this->assertSame( 'cheap', $judge['tier'] );
+		$this->assertSame( 5, substr_count( $judge['prompt'], '<bullet n=' ) );
+		$this->assertLessThan( strpos( $judge['prompt'], "jupiter's disk" ), strpos( $judge['prompt'], 'Agents use WP-CLI over SSH first' ), 'a user_said bullet is read before a tool_output one' );
+		$this->assertStringContainsString( "The person's words: \"never name a branch master\"", $judge['prompt'] );
+		$this->assertStringNotContainsString( 'Ship the capture hook on Friday (inferred, fact)', $judge['prompt'], 'a bullet the validator added restates a memory and is not sampled' );
+		$report = json_decode( $this->saved_meta()['validation'], true )['judge'];
+		$this->assertSame( 5, $report['sampled'] );
+		$this->assertSame( 4100, $this->saved_meta()['tokens_in'], 'the judge\'s tokens count with the daily\'s' );
+	}
+
+	public function test_a_bullet_the_judge_finds_unsupported_quarantines_a_new_daily_and_is_named(): void {
+		$this->ai->replies[] = FakeAiClient::fixture( 'daily-2026-11-03' );
+		$this->ai->replies[] = self::judge_reply( 5, array( 1 ) );
+
+		$result = ( new Daily( $this->ai ) )->summarize( '2026-11-03' );
+
+		$this->assertSame( 'quarantined', $result['status'] );
+		$this->assertStringStartsWith( 'judge:decisions#1 "Agents use WP-CLI over SSH first and MCP as the fallback."', $result['failures'][0] );
+		$this->assertStringContainsString( 'No cited memory says MCP is the fallback', $this->saved_meta()['quarantine_reason'] );
+	}
+
+	public function test_a_bullet_the_judge_leaves_unanswered_is_not_validated(): void {
+		$this->ai->replies[] = FakeAiClient::fixture( 'daily-2026-11-03' );
+		$this->ai->replies[] = self::judge_reply( 4 );
+
+		$result = ( new Daily( $this->ai ) )->summarize( '2026-11-03' );
+
+		$this->assertSame( 'quarantined', $result['status'] );
+		$this->assertSame( array( 'judge_missing:facts#1' ), $result['failures'] );
+	}
+
+	public function test_a_re_dream_that_would_drop_a_quarter_of_the_cited_ids_is_rejected_and_the_valid_daily_stays(): void {
+		$this->existing                                     = 700;
+		$this->meta[700][ Model::meta_key( 'input_hash' ) ] = 'stale';
+		$this->content[700]                                 = '- One. [[m:201]] [[m:211]] [[m:212]] [[m:213]] [[m:214]] [[m:215]]';
+		$this->statuses[215]                                = 'superseded';
+		$this->ai->replies[]                                = FakeAiClient::fixture( 'daily-2026-11-03' );
+		$this->ai->replies[]                                = self::judge_reply( 5 );
+
+		$result = ( new Daily( $this->ai ) )->summarize( '2026-11-03' );
+
+		$this->assertSame( 'rejected', $result['status'] );
+		$this->assertSame( 700, $result['id'] );
+		$this->assertSame( array(), $this->saved, 'the valid revision stays the content' );
+		$this->assertStringStartsWith( 'redream_loss: 4 of the 6 ids', $result['failures'][0], 'a memory that left on purpose is no loss' );
+		$this->assertStringStartsWith( '# Daily summary: 2026-11-03', $this->revisions[0]['post_content'], 'the rejected output is kept as a revision' );
+		$this->assertSame( 700, $this->revisions[0]['ID'] );
+		$rejected = json_decode( $this->meta[700][ Model::meta_key( 'redream_rejected' ) ], true );
+		$this->assertSame( 901, $rejected['revision'] );
+		$this->assertStringStartsWith( 'redream_loss', $this->meta[901][ Model::meta_key( 'redream_rejected' ) ] );
+	}
+
+	public function test_the_owner_can_accept_a_re_dream_the_guard_would_reject(): void {
+		$this->existing                                     = 700;
+		$this->meta[700][ Model::meta_key( 'input_hash' ) ] = 'stale';
+		$this->content[700]                                 = '- One. [[m:211]] [[m:212]] [[m:213]]';
+		$this->ai->replies[]                                = FakeAiClient::fixture( 'daily-2026-11-03' );
+		$this->ai->replies[]                                = self::judge_reply( 5 );
+
+		$result = ( new Daily( $this->ai ) )->summarize( '2026-11-03', PHP_INT_MAX, true );
+
+		$this->assertSame( 'updated', $result['status'] );
+		$this->assertSame( 700, $this->saved[0]['ID'] );
+	}
+
+	public function test_a_re_dream_the_judge_fails_is_rejected_not_quarantined(): void {
+		$this->existing                                     = 700;
+		$this->meta[700][ Model::meta_key( 'input_hash' ) ] = 'stale';
+		$this->content[700]                                 = '- Old. [[m:201]] [[m:202]] [[m:204]]';
+		$this->ai->replies[]                                = FakeAiClient::fixture( 'daily-2026-11-03' );
+		$this->ai->replies[]                                = self::judge_reply( 5, array( 2 ) );
+
+		$result = ( new Daily( $this->ai ) )->summarize( '2026-11-03' );
+
+		$this->assertSame( 'rejected', $result['status'], 'quarantine is only for a day with no valid revision' );
+		$this->assertSame( array(), $this->saved );
+	}
+
+	public function test_a_quarantined_daily_is_summarized_again_even_with_the_same_inputs(): void {
+		$this->ai->replies[] = FakeAiClient::fixture( 'daily-2026-11-03' );
+		$this->ai->replies[] = self::judge_reply( 5, array( 1 ) );
+		( new Daily( $this->ai ) )->summarize( '2026-11-03' );
+		$this->existing                                     = 700;
+		$this->statuses[700]                                = 'quarantine';
+		$this->meta[700][ Model::meta_key( 'input_hash' ) ] = $this->saved_meta()['input_hash'];
+		$this->ai->replies[]                                = FakeAiClient::fixture( 'daily-2026-11-03' );
+		$this->ai->replies[]                                = self::judge_reply( 5 );
+
+		$retry = ( new Daily( $this->ai ) )->summarize( '2026-11-03' );
+
+		$this->assertSame( 'updated', $retry['status'], 'a retry is a new revision of the same post' );
 	}
 
 	public function test_a_hallucinated_or_missing_citation_quarantines_the_daily(): void {
@@ -261,6 +416,7 @@ final class DailyTest extends TestCase {
 
 	public function test_a_day_whose_inputs_did_not_change_is_not_dreamed_again(): void {
 		$this->ai->replies[] = FakeAiClient::fixture( 'daily-2026-11-03' );
+		$this->ai->replies[] = FakeAiClient::fixture( 'judge-2026-11-03' );
 		( new Daily( $this->ai ) )->summarize( '2026-11-03' );
 		$this->existing                                         = 700;
 		$this->meta[700][ Model::meta_key( 'input_hash' ) ] = $this->saved_meta()['input_hash'];
@@ -268,13 +424,15 @@ final class DailyTest extends TestCase {
 		$again = ( new Daily( $this->ai ) )->summarize( '2026-11-03' );
 
 		$this->assertSame( 'unchanged', $again['status'] );
-		$this->assertCount( 1, $this->ai->calls );
+		$this->assertCount( 2, $this->ai->calls, 'the daily and its judge, once' );
 	}
 
 	public function test_a_day_whose_inputs_changed_becomes_a_new_revision_of_the_same_post(): void {
 		$this->existing                                         = 700;
 		$this->meta[700][ Model::meta_key( 'input_hash' ) ] = 'stale';
+		$this->content[700]                                     = '- Old bullet. [[m:201]] [[m:202]] [[m:203]] [[m:204]]';
 		$this->ai->replies[]                                    = FakeAiClient::fixture( 'daily-2026-11-03' );
+		$this->ai->replies[]                                    = FakeAiClient::fixture( 'judge-2026-11-03' );
 
 		$result = ( new Daily( $this->ai ) )->summarize( '2026-11-03' );
 

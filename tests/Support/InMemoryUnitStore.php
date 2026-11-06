@@ -32,7 +32,7 @@ final class InMemoryUnitStore implements UnitStore {
 				continue;
 			}
 			$expired = 'started' === $row['status'] && $row['lease_expires'] < $this->now;
-			if ( 'failed' !== $row['status'] && ! $expired && ! ( $reclaim_done && 'done' === $row['status'] ) ) {
+			if ( ! in_array( $row['status'], array( 'failed', 'reset' ), true ) && ! $expired && ! ( $reclaim_done && 'done' === $row['status'] ) ) {
 				return null;
 			}
 			$this->rows[ $id ] = array(
@@ -89,6 +89,22 @@ final class InMemoryUnitStore implements UnitStore {
 			}
 		}
 		return $digested;
+	}
+
+	public function reset_capture( int $capture_id ): array {
+		$reset = array();
+		foreach ( $this->rows as $id => $row ) {
+			if ( 'extract' === $row['stage'] && $capture_id === $row['capture_id'] && in_array( $row['status'], array( 'done', 'skipped', 'failed' ), true ) ) {
+				$reset[]           = $row;
+				$this->rows[ $id ] = array(
+					'status'      => 'reset',
+					'attempts'    => 0,
+					'changes'     => null,
+					'lease_token' => '',
+				) + $row;
+			}
+		}
+		return $reset;
 	}
 
 	public function tokens_on( string $stage, string $day ): int {

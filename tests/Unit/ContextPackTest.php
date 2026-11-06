@@ -135,6 +135,16 @@ final class ContextPackTest extends TestCase {
 		$this->assertStringContainsString( 'A superseded memory appears only where a daily cites it', $markdown );
 	}
 
+	public function test_a_daily_whose_re_dream_was_rejected_is_carried_with_a_header_note(): void {
+		$this->fill();
+		$this->meta[703][ Model::meta_key( 'redream_rejected' ) ] = '{"reason":"redream_loss"}';
+
+		$markdown = $this->build()['markdown'];
+
+		$this->assertStringContainsString( 'Re-dream rejected for 2026-11-03: each daily shown is the last valid one', $markdown );
+		$this->assertStringContainsString( '### Daily summary: 2026-11-03', $markdown, 'the day still counts as covered' );
+	}
+
 	public function test_a_standing_item_written_since_the_last_daily_is_not_listed_twice(): void {
 		$this->fill();
 		$this->results['tail'][] = $this->results['standing'][0];

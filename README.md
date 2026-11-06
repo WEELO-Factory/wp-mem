@@ -6,7 +6,7 @@ wp-mem turns a WordPress site into permanent memory for one person's AI agents. 
 
 A hook on each of your machines uploads every agent turn as it happens. A dreamer reads those transcripts every 15 minutes, writes the decisions, commitments, preferences and constraints it finds as memories, and closes each day with a cited summary at 03:05. A new session starts by reading the context pack: every standing rule, the last three days, and what happened since.
 
-**Status:** early. The memory post type, capture, the two dreaming stages and the context pack work. Backfill of older transcripts, supersession, crash recovery and the judge sample come next.
+**Status:** early. The memory post type, capture with backfill, the two dreaming stages with supersession, crash recovery and the judge sample, and the context pack work.
 
 ## Requirements
 
@@ -78,8 +78,10 @@ These need an administrator, as in `wp --user=<owner> memory status`:
 
 - `wp memory status`: backlog and upload gaps per capture, the chunk store's size and 30-day growth, failed units, the last week of dailies, tokens per day, captures a backfill holds, and the schedule. `--tokens` adds, per day, an estimate of the tokens stage 1 would spend on everything it has not read yet, held backfills included, calibrated by the units already done.
 - `wp memory backfill`: lists the captures a backfill holds. `--release` lets stage 1 read all of them, `--release=<ids>` only those. Check `status --tokens` first.
-- `wp memory dream`: runs the 03:05 work now. `--stage1` digests new transcript lines only, and `--day=YYYY-MM-DD` digests and summarizes one closed day.
+- `wp memory dream`: runs the 03:05 work now. `--stage1` digests new transcript lines only, and `--day=YYYY-MM-DD` digests and summarizes one closed day, whatever its earlier attempts; add `--accept-loss` to accept a re-dream the 25% guard rejected. `--reset=<capture ids>|all` has stage 1 read captures again from their first line, after a prompt or rule change: what it wrote before is retired, never deleted, and the days it covered are dreamed again.
 - `wp memory capture-export <id>`: prints a capture's stored, redacted transcript.
+
+Stage 1 reads transcripts in the order things happened, across sessions, so a later decision can supersede an earlier one from another session: the later memory wins when its provenance is at least as strong, and otherwise the conflict is listed for you in the day's daily. Every daily is checked by the validator and by a judge that reads five of its bullets against the memories they cite. A daily that fails is quarantined, or, when the day already has a valid daily, the re-dream is rejected and the valid one stays; either is retried once at the next 03:05 and then waits for `wp memory dream --day`. A day whose memories change after its daily is dreamed again at the next 03:05.
 
 Stage 1 stops for the day at 500,000 input tokens, and a daily over 50,000 is not attempted. The filters `wpmem_budget_stage1` and `wpmem_budget_daily` change those limits, and `wpmem_model_preferences` changes the models. Costs appear in status once you set prices through `wpmem_model_prices`; the plugin ships none.
 

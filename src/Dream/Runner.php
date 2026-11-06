@@ -60,6 +60,12 @@ final class Runner {
 	public const BUDGET_OPTION   = 'wpmem_budget_exceeded';
 	public const LAST_RUN_OPTION = 'wpmem_last_daily_run';
 
+	/** Closed days whose memories changed after, or without, their daily: day => cause, since, attempts. */
+	public const DIRTY_OPTION = 'wpmem_dirty_days';
+
+	/** Failed attempts at a day's daily (quarantined, or a rejected re-dream) before it waits for the owner. */
+	public const DAILY_ATTEMPTS = 2;
+
 	/** Raw transcript bytes one unit may span: a day of large tool results ends its unit early. */
 	private const PLAN_BYTES = 64 * 1024 * 1024;
 
@@ -85,7 +91,7 @@ final class Runner {
 
 	/**
 	 * @param Closure      $extract   fn( array $unit, array $parts, array $context ): array|WP_Error, Extractor::extract by default.
-	 * @param Closure      $summarize fn( string $day, int $budget ): array|WP_Error, Daily::summarize by default.
+	 * @param Closure      $summarize fn( string $day, int $budget, bool $accept_loss ): array|WP_Error, Daily::summarize by default.
 	 * @param Closure|null $ready     fn(): bool, whether a model can generate text; null means it always can.
 	 */
 	public function __construct(
@@ -105,7 +111,7 @@ final class Runner {
 				Capture::instance()->chunks(),
 				new WpdbUnitStore(),
 				static fn ( array $unit, array $parts, array $context ): array|WP_Error => $extractor->extract( $unit, $parts, $context ),
-				static fn ( string $day, int $budget ): array|WP_Error => $daily->summarize( $day, $budget ),
+				static fn ( string $day, int $budget, bool $accept_loss = false ): array|WP_Error => $daily->summarize( $day, $budget, $accept_loss ),
 				static fn (): bool => $ai->ready()
 			);
 		}
@@ -288,7 +294,8 @@ final class Runner {
 	}
 
 	/**
-	 * The 03:05 run: a regular stage-1 pass, then each of the last closed days.
+	 * The 03:05 run: a regular stage-1 pass, then the last closed days and every dirty day,
+	 * oldest first. A day that failed twice waits for the owner.
 	 *
 	 * @return array<string, mixed>
 	 */
@@ -299,19 +306,91 @@ final class Runner {
 			'stage1' => $this->stage1(),
 			'days'   => array(),
 		);
+		$days = array_keys( $this->dirty() );
 		for ( $back = self::DAYS_BACK; $back >= 1; $back-- ) {
-			$report['days'][] = $this->dream_day( $local->modify( "-{$back} day" )->format( 'Y-m-d' ), $now );
+			$days[] = $local->modify( "-{$back} day" )->format( 'Y-m-d' );
+		}
+		$days = array_values( array_unique( $days ) );
+		sort( $days );
+		foreach ( $days as $day ) {
+			if ( $this->waiting_for_owner( $day ) ) {
+				$report['days'][] = array(
+					'day'    => $day,
+					'status' => 'waiting_for_owner',
+				);
+				continue;
+			}
+			$report['days'][] = $this->dream_day( $day, $now );
 		}
 		update_option( self::LAST_RUN_OPTION, gmdate( 'Y-m-d\TH:i:s\Z', $now ), false );
 		return $report;
 	}
 
 	/**
-	 * Finishes stage 1 for the day, then writes or refreshes its daily.
+	 * @return array<string, array{cause: string, since: string, attempts: int}>
+	 */
+	public function dirty(): array {
+		return (array) get_option( self::DIRTY_OPTION, array() );
+	}
+
+	/**
+	 * Marks a closed day for the next 03:05 run: memories of it changed after its daily, or
+	 * it has none yet. Today is never dirty; its daily comes after it closes.
+	 */
+	public function mark_dirty( string $day, string $cause, ?int $now = null ): void {
+		$today = ( new DateTimeImmutable( '@' . ( $now ?? time() ) ) )->setTimezone( wp_timezone() )->format( 'Y-m-d' );
+		$dirty = $this->dirty();
+		if ( $day >= $today || isset( $dirty[ $day ] ) ) {
+			return;
+		}
+		$dirty[ $day ] = array(
+			'cause'    => $cause,
+			'since'    => gmdate( 'Y-m-d\TH:i:s\Z' ),
+			'attempts' => 0,
+		);
+		update_option( self::DIRTY_OPTION, $dirty, false );
+	}
+
+	private function waiting_for_owner( string $day ): bool {
+		return (int) ( $this->dirty()[ $day ]['attempts'] ?? 0 ) >= self::DAILY_ATTEMPTS;
+	}
+
+	/**
+	 * Settles a day's dirty mark after an attempt at its daily: a valid daily clears it, a
+	 * quarantined daily or a rejected re-dream counts as a failed attempt.
+	 */
+	private function after_daily( string $day, string $status ): void {
+		$dirty = $this->dirty();
+		if ( in_array( $status, array( 'inserted', 'updated', 'unchanged', 'quiet' ), true ) ) {
+			if ( isset( $dirty[ $day ] ) ) {
+				unset( $dirty[ $day ] );
+				update_option( self::DIRTY_OPTION, $dirty, false );
+			}
+			return;
+		}
+		if ( in_array( $status, array( 'quarantined', 'rejected' ), true ) ) {
+			$dirty[ $day ] = array(
+				'cause'    => $status,
+				'since'    => (string) ( $dirty[ $day ]['since'] ?? gmdate( 'Y-m-d\TH:i:s\Z' ) ),
+				'attempts' => (int) ( $dirty[ $day ]['attempts'] ?? 0 ) + 1,
+			);
+			update_option( self::DIRTY_OPTION, $dirty, false );
+		}
+	}
+
+	/**
+	 * Finishes stage 1 for the day, then writes or refreshes its daily. The owner's run
+	 * (`wp memory dream --day`) starts the day's attempts over, and may accept a re-dream
+	 * the 25% guard would reject.
 	 *
 	 * @return array<string, mixed>
 	 */
-	public function dream_day( string $day, ?int $now = null ): array {
+	public function dream_day( string $day, ?int $now = null, bool $owner = false, bool $accept_loss = false ): array {
+		if ( $owner && isset( $this->dirty()[ $day ] ) ) {
+			$dirty                       = $this->dirty();
+			$dirty[ $day ]['attempts'] = 0;
+			update_option( self::DIRTY_OPTION, $dirty, false );
+		}
 		$today = ( new DateTimeImmutable( '@' . ( $now ?? time() ) ) )->setTimezone( wp_timezone() )->format( 'Y-m-d' );
 		if ( $day >= $today ) {
 			return array(
@@ -340,7 +419,7 @@ final class Runner {
 		if ( null === $row ) {
 			return $report + array( 'status' => 'busy' );
 		}
-		$result = ( $this->summarize )( $day, self::budget( 'daily' ) );
+		$result = ( $this->summarize )( $day, self::budget( 'daily' ), $accept_loss );
 		if ( $result instanceof WP_Error ) {
 			$this->units->finish( (int) $row['id'], (string) $row['lease_token'], array( 'status' => 'failed', 'error' => self::error_text( $result ) ) );
 			return $report + array(
@@ -351,6 +430,7 @@ final class Runner {
 		if ( 'budget_exceeded' === $result['status'] ) {
 			$this->exceeded( $day, 'daily' );
 		}
+		$this->after_daily( $day, (string) $result['status'] );
 		$this->units->finish(
 			(int) $row['id'],
 			(string) $row['lease_token'],
@@ -367,7 +447,44 @@ final class Runner {
 				'error'          => 'budget_exceeded' === $result['status'] ? 'budget_exceeded' : null,
 			)
 		);
-		return $report + array_intersect_key( $result, array_flip( array( 'status', 'id', 'inputs', 'tokens_in', 'tokens_out', 'failures' ) ) );
+		return $report + array_intersect_key( $result, array_flip( array( 'status', 'id', 'inputs', 'tokens_in', 'tokens_out', 'failures', 'revision' ) ) );
+	}
+
+	/**
+	 * Lets stage 1 read captures again from their first line: the owner's re-dream, after a
+	 * prompt or rule change. Each extract unit is marked reset, which counts as not digested;
+	 * the status changes it made are reverted and what it wrote is retired, never deleted;
+	 * the days it covered become dirty; the capture's running digest starts over.
+	 *
+	 * @param list<int> $capture_ids
+	 * @return array<int, array{units: int, retired: int}> Capture id => what was reset.
+	 */
+	public function reset( array $capture_ids ): array {
+		$report = array();
+		foreach ( $capture_ids as $capture_id ) {
+			$rows    = $this->units->reset_capture( $capture_id );
+			$retired = 0;
+			foreach ( $rows as $row ) {
+				$this->revert_changes( $row );
+				$retired += $this->retire_outputs( (int) $row['id'] );
+				$this->mark_dirty( (string) $row['day'], 'reset' );
+			}
+			if ( array() !== $rows ) {
+				wp_update_post(
+					wp_slash(
+						array(
+							'ID'           => $capture_id,
+							'post_content' => 'Digest pending: stage 1 has not read this session yet.',
+						)
+					)
+				);
+			}
+			$report[ $capture_id ] = array(
+				'units'   => count( $rows ),
+				'retired' => $retired,
+			);
+		}
+		return $report;
 	}
 
 	/**
@@ -421,11 +538,17 @@ final class Runner {
 		$tokens  = array();
 		for ( $back = 1; $back <= 7; $back++ ) {
 			$day       = $local->modify( "-{$back} day" )->format( 'Y-m-d' );
-			$id        = Daily::find( $day );
+			$id     = Daily::find( $day );
+			$status = null === $id ? ( Daily::has_inputs( $day ) ? 'missing' : 'quiet' ) : (string) get_post_status( $id );
+			if ( null !== $id && '' !== (string) get_post_meta( $id, Model::meta_key( 'redream_rejected' ), true ) ) {
+				$status = $this->waiting_for_owner( $day ) ? 're-dream rejected, waiting for the owner' : 're-dream rejected, retry pending';
+			} elseif ( 'quarantine' === $status && $this->waiting_for_owner( $day ) ) {
+				$status = 'quarantine, waiting for the owner';
+			}
 			$dailies[] = array(
 				'day'    => $day,
 				'daily'  => $id,
-				'status' => null === $id ? ( Daily::has_inputs( $day ) ? 'missing' : 'quiet' ) : (string) get_post_status( $id ),
+				'status' => $status,
 			);
 		}
 		for ( $back = 0; $back <= self::DAYS_BACK; $back++ ) {
@@ -461,6 +584,7 @@ final class Runner {
 				'stage1' => self::budget( 'stage1' ),
 				'daily'  => self::budget( 'daily' ),
 			),
+			'dirty_days'           => $this->dirty(),
 			'budget_exceeded'      => (array) get_option( self::BUDGET_OPTION, array() ),
 			'last_daily_run'       => (string) get_option( self::LAST_RUN_OPTION, '' ),
 			'next'                 => array(
@@ -681,6 +805,7 @@ final class Runner {
 			$this->units->update( $id, $token, array( 'changes' => (string) wp_json_encode( $changes ) ) );
 			$this->apply_changes( $changes );
 		}
+		$this->mark_dirty( (string) $plan['day'], 'late_turns' );
 		$this->units->finish(
 			$id,
 			$token,
@@ -748,6 +873,10 @@ final class Runner {
 			update_post_meta( $change['earlier'], Model::meta_key( 'valid_until' ), $change['valid_until'] );
 			update_post_meta( $change['earlier'], Model::meta_key( 'superseded_by' ), $change['later'] );
 			update_post_meta( $change['later'], Model::meta_key( 'supersedes' ), $change['earlier'] );
+			$earlier = get_post( (int) $change['earlier'] );
+			if ( $earlier instanceof \WP_Post && '' !== (string) $earlier->post_date ) {
+				$this->mark_dirty( substr( (string) $earlier->post_date, 0, 10 ), 'superseded' );
+			}
 		}
 	}
 
@@ -779,7 +908,7 @@ final class Runner {
 	/**
 	 * Retires what an earlier attempt of the unit wrote: originals are never deleted.
 	 */
-	private function retire_outputs( int $unit_id ): void {
+	private function retire_outputs( int $unit_id ): int {
 		$ids = get_posts(
 			array(
 				'post_type'     => Model::POST_TYPE,
@@ -803,6 +932,7 @@ final class Runner {
 				)
 			);
 		}
+		return count( $ids );
 	}
 
 	/**

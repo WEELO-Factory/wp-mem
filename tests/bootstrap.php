@@ -24,6 +24,8 @@ foreach ( array(
 	'MINUTE_IN_SECONDS' => 60,
 	'HOUR_IN_SECONDS'   => 3600,
 	'DAY_IN_SECONDS'    => 86400,
+	'ARRAY_A'           => 'ARRAY_A',
+	'OBJECT'            => 'OBJECT',
 ) as $wpmem_constant => $wpmem_seconds ) {
 	if ( ! defined( $wpmem_constant ) ) {
 		define( $wpmem_constant, $wpmem_seconds );

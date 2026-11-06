@@ -33,8 +33,11 @@ final class RunnerTest extends TestCase {
 	/** @var list<array<string, mixed>|WP_Error> Queued stage-1 results; empty means success. */
 	private array $extract_results = array();
 
-	/** @var list<array{0: string, 1: int}> */
+	/** @var list<array{0: string, 1: int, 2: bool}> */
 	private array $summarized = array();
+
+	/** @var array<string, list<array<string, mixed>>> Day => queued daily results; none means inserted. */
+	private array $summarize_results = array();
 
 	/** @var array<string, mixed> */
 	private array $options = array();
@@ -58,6 +61,7 @@ final class RunnerTest extends TestCase {
 		$this->extracted       = array();
 		$this->extract_results = array();
 		$this->summarized      = array();
+		$this->summarize_results = array();
 		$this->options         = array();
 		$this->earlier_outputs = array();
 		$this->post_updates    = array();
@@ -141,9 +145,12 @@ final class RunnerTest extends TestCase {
 					'input_hash' => str_repeat( 'a', 64 ),
 				);
 			},
-			function ( string $day, int $budget ): array {
-				$this->summarized[] = array( $day, $budget );
-				return array(
+			function ( string $day, int $budget, bool $accept_loss = false ): array {
+				$this->summarized[] = array( $day, $budget, $accept_loss );
+				$queued = $this->summarize_results[ $day ] ?? array();
+				$result = array_shift( $queued );
+				$this->summarize_results[ $day ] = $queued;
+				return $result ?? array(
 					'status'     => 'inserted',
 					'id'         => 700,
 					'inputs'     => 3,
@@ -386,6 +393,64 @@ final class RunnerTest extends TestCase {
 		$this->assertSame( 905, $this->capture_meta[64][ Model::meta_key( 'superseded_by' ) ] );
 	}
 
+	public function test_a_unit_for_a_closed_day_makes_the_day_dirty_and_the_next_due_run_dreams_it(): void {
+		$runner = $this->runner();
+		$runner->stage1();
+
+		$this->assertSame( array( '2026-11-03', '2026-11-04' ), array_keys( $runner->dirty() ) );
+		$this->assertSame( 'late_turns', $runner->dirty()['2026-11-03']['cause'] );
+
+		$now    = ( new DateTimeImmutable( '2026-11-20 03:05:00', new DateTimeZone( 'Europe/Madrid' ) ) )->getTimestamp();
+		$report = $runner->due( $now );
+
+		$this->assertSame( array( '2026-11-03', '2026-11-04', '2026-11-17', '2026-11-18', '2026-11-19' ), array_column( $report['days'], 'day' ), 'a dirty day of any age, then the last three closed days' );
+		$this->assertSame( array(), $runner->dirty(), 'a valid daily clears the mark' );
+	}
+
+	public function test_a_failed_daily_is_retried_once_then_waits_for_the_owner(): void {
+		$runner = $this->runner();
+		$runner->stage1();
+		$this->options[ Runner::DIRTY_OPTION ] = array();
+		$runner->mark_dirty( '2026-11-03', 'late_turns' );
+		$this->summarize_results['2026-11-03'] = array(
+			array( 'status' => 'quarantined', 'id' => 700, 'failures' => array( 'judge:decisions#1' ) ),
+			array( 'status' => 'rejected', 'id' => 700, 'failures' => array( 'redream_loss: 3 of the 6 ids' ) ),
+		);
+		$now = ( new DateTimeImmutable( '2026-11-10 03:05:00', new DateTimeZone( 'Europe/Madrid' ) ) )->getTimestamp();
+
+		$runner->due( $now );
+		$this->assertSame( 1, $runner->dirty()['2026-11-03']['attempts'] );
+		$runner->due( $now + DAY_IN_SECONDS );
+		$third = $runner->due( $now + 2 * DAY_IN_SECONDS );
+
+		$this->assertSame( 'waiting_for_owner', $third['days'][0]['status'] );
+		$this->assertCount( 2, array_filter( $this->summarized, static fn ( array $call ): bool => '2026-11-03' === $call[0] ), 'one automatic retry, no more' );
+
+		$owner = $runner->dream_day( '2026-11-03', $now + 3 * DAY_IN_SECONDS, true, true );
+		$this->assertSame( 'inserted', $owner['status'] );
+		$this->assertTrue( end( $this->summarized )[2], 'the owner may accept what the guard would reject' );
+		$this->assertArrayNotHasKey( '2026-11-03', $runner->dirty() );
+	}
+
+	public function test_a_reset_capture_is_read_again_from_its_first_line(): void {
+		$this->memories();
+		$runner = $this->runner();
+		$runner->stage1();
+		$this->earlier_outputs = array( 901 );
+
+		$report = $runner->reset( array( 42 ) );
+
+		$this->assertSame( array( 42 => array( 'units' => 2, 'retired' => 2 ) ), $report, 'what the units wrote is retired, once per unit' );
+		$this->assertSame( 'retired', $this->statuses[901] );
+		$this->assertSame( array(), $this->units->digested_by_capture() );
+		$this->assertSame( 'Digest pending: stage 1 has not read this session yet.', end( $this->post_updates )['post_content'] );
+
+		$runner->stage1();
+		$this->assertSame( array( '2026-11-03 1-10', '2026-11-04 11-16', '2026-11-03 1-10', '2026-11-04 11-16' ), $this->unit_ranges() );
+		$this->assertSame( 1, $this->units->rows[1]['attempts'], 'a reset unit starts its attempts over' );
+		$this->assertSame( 'done', $this->units->rows[1]['status'] );
+	}
+
 	public function test_a_later_run_continues_from_the_last_digested_line(): void {
 		$runner = $this->runner();
 		$runner->stage1();
@@ -476,7 +541,7 @@ final class RunnerTest extends TestCase {
 		$report = $runner->dream_day( '2026-11-03' );
 
 		$this->assertSame( array( '2026-11-03 1-10' ), $this->unit_ranges(), 'only that day is digested' );
-		$this->assertSame( array( array( '2026-11-03', Runner::DAILY_BUDGET ) ), $this->summarized );
+		$this->assertSame( array( array( '2026-11-03', Runner::DAILY_BUDGET, false ) ), $this->summarized );
 		$this->assertSame( 'inserted', $report['status'] );
 		$this->assertSame( 700, $report['id'] );
 		$daily = array_values( array_filter( $this->units->rows, static fn ( array $row ): bool => 'daily' === $row['stage'] ) )[0];

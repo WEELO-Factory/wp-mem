@@ -5,9 +5,11 @@
  * plugin needs no GET_LOCK, which SQLite lacks.
  *
  * Statuses: `started` (leased until lease_expires_gmt), `done`, `failed`
- * (retried by the next run) and `skipped` (given up after repeated failures,
- * listed in status for the owner). `done` and `skipped` units count as
- * digested, so one bad unit never blocks the rest of a capture.
+ * (retried by the next run), `skipped` (given up after repeated failures,
+ * or before a backfill's window, listed in status for the owner) and
+ * `reset` (the owner asked for its capture to be dreamed again). `done` and
+ * `skipped` units count as digested, so one bad unit never blocks the rest
+ * of a capture; a failed or reset unit can be claimed again.
  *
  * @package WpMem
  */
@@ -47,6 +49,14 @@ interface UnitStore {
 	 * @return array<int, int> Capture id => last line digested.
 	 */
 	public function digested_by_capture(): array;
+
+	/**
+	 * Marks every finished extract unit of a capture reset, with no attempts, so stage 1
+	 * reads the capture again. A unit that is running is left alone.
+	 *
+	 * @return list<array<string, mixed>> The rows as they were before the reset.
+	 */
+	public function reset_capture( int $capture_id ): array;
 
 	/** Provider-reported input tokens of a stage on a day. */
 	public function tokens_on( string $stage, string $day ): int;

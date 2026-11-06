@@ -1,0 +1,15 @@
+{
+ "note": "A replayed judge reply for the daily of tests/fixtures/dream/daily-2026-11-03.json: every sampled bullet supported. Synthetic.",
+ "model": "claude-haiku-5-5",
+ "tokens_in": 900,
+ "tokens_out": 160,
+ "data": {
+  "verdicts": [
+   { "bullet": 1, "supported": true, "reason": "The memory states it." },
+   { "bullet": 2, "supported": true, "reason": "Quoted verbatim." },
+   { "bullet": 3, "supported": true, "reason": "The memory states it." },
+   { "bullet": 4, "supported": true, "reason": "The memory states it." },
+   { "bullet": 5, "supported": true, "reason": "Both memories state it." }
+  ]
+ }
+}

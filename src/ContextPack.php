@@ -96,11 +96,15 @@ final class ContextPack {
 
 		// The tail and the index keep a reserve; dailies use what is left, newest first.
 		$reserve = min( self::TAIL_TOKENS, (int) ( ( $budget - $used ) / 3 ) ) + self::INDEX_TOKENS;
-		$dailies = array();
-		$last    = null;
+		$dailies  = array();
+		$last     = null;
+		$rejected = array();
 		foreach ( self::dailies( $today ) as $post ) {
 			$period = (string) get_post_meta( $post->ID, Model::meta_key( 'period' ), true );
 			$last ??= $period;
+			if ( '' !== (string) get_post_meta( $post->ID, Model::meta_key( 'redream_rejected' ), true ) ) {
+				$rejected[] = $period;
+			}
 			$text   = self::mark_superseded( (string) preg_replace( '/^(#{1,4}) /m', '##$1 ', trim( $post->post_content ) ) );
 			$cost   = Extractor::estimate_tokens( $text );
 			if ( $budget < self::SMALL_BUDGET || $used + $cost > $budget - $reserve ) {
@@ -167,6 +171,9 @@ final class ContextPack {
 			'Overdue: ' . ( array() === $overdue ? 'no' : 'yes, ' . implode( '; ', $overdue ) . '. Recent work may be missing from this pack.' ),
 			'Incomplete: ' . ( $incomplete ? 'yes, items the pack must carry did not fit the budget; get them by id.' : 'no' ),
 		);
+		if ( array() !== $rejected ) {
+			$header[] = 'Re-dream rejected for ' . implode( ', ', array_reverse( $rejected ) ) . ': each daily shown is the last valid one, and memories since may be missing from it.';
+		}
 		if ( array() !== $omitted ) {
 			// Titles let an agent choose what to `get`.
 			$header[] = 'Not included for size: ' . implode(

@@ -103,6 +103,8 @@ final class Model {
 		'tokens_in'          => 'integer',
 		'tokens_out'         => 'integer',
 		'validation'         => 'string',
+		// A re-dream the guard, the validator or the judge rejected: why, and its revision.
+		'redream_rejected'   => 'string',
 	);
 
 	/**

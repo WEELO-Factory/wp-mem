@@ -39,7 +39,7 @@ final class WpdbUnitStore implements UnitStore {
 			)
 		);
 		if ( 1 !== (int) $inserted ) {
-			$takeover = $reclaim_done ? "status IN ('failed','done')" : "status = 'failed'";
+			$takeover = $reclaim_done ? "status IN ('failed','reset','done')" : "status IN ('failed','reset')";
 			$updated  = $wpdb->query(
 				$wpdb->prepare(
 					"UPDATE {$table} SET status = 'started', lease_token = %s, lease_expires_gmt = %s, attempts = attempts + 1, last_line = %d, error = NULL, started_gmt = %s, finished_gmt = NULL
@@ -102,6 +102,17 @@ final class WpdbUnitStore implements UnitStore {
 			$result[ (int) $row['capture_id'] ] = (int) $row['digested'];
 		}
 		return $result;
+	}
+
+	public function reset_capture( int $capture_id ): array {
+		global $wpdb;
+		$table = Schema::units();
+		$rows  = $wpdb->get_results( $wpdb->prepare( "SELECT * FROM {$table} WHERE stage = 'extract' AND capture_id = %d AND status IN ('done','skipped','failed') ORDER BY first_line", $capture_id ), ARRAY_A );
+		$rows  = array_map( array( self::class, 'typed' ), is_array( $rows ) ? $rows : array() );
+		if ( array() !== $rows ) {
+			$wpdb->query( $wpdb->prepare( "UPDATE {$table} SET status = 'reset', attempts = 0, changes = NULL, lease_token = '' WHERE stage = 'extract' AND capture_id = %d AND status IN ('done','skipped','failed')", $capture_id ) );
+		}
+		return $rows;
 	}
 
 	public function tokens_on( string $stage, string $day ): int {
