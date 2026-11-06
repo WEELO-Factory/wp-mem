@@ -338,6 +338,38 @@ final class RunnerTest extends TestCase {
 		$this->assertSame( 'done', $this->units->rows[1]['status'] );
 	}
 
+	public function test_a_memory_is_superseded_once_by_the_strongest_later_memory(): void {
+		$this->memories();
+		$this->statuses[902]                                        = 'publish';
+		$this->capture_meta[901][ Model::meta_key( 'content_origin' ) ] = 'tool_output';
+		$this->capture_meta[902]                                     = array(
+			Model::meta_key( 'content_origin' ) => 'user_said',
+			Model::meta_key( 'valid_from' )     => '2026-11-03T22:01:00Z',
+		);
+		$this->extract_results = array(
+			array(
+				'memory_ids'     => array( 901, 902 ),
+				'dropped'        => 0,
+				'model'          => 'claude-haiku-5-5',
+				'tokens_in'      => 1000,
+				'tokens_out'     => 200,
+				'cost_usd'       => null,
+				'input_hash'     => str_repeat( 'a', 64 ),
+				'supersessions'  => array(
+					array( 'earlier' => 64, 'later' => 901 ),
+					array( 'earlier' => 64, 'later' => 902 ),
+				),
+				'contradictions' => 0,
+			),
+		);
+
+		$report = $this->runner()->stage1();
+
+		$this->assertSame( 1, $report['units'][0]['superseded'] );
+		$this->assertSame( 902, $this->capture_meta[64][ Model::meta_key( 'superseded_by' ) ], 'Paolo\'s words over a tool observation' );
+		$this->assertArrayNotHasKey( Model::meta_key( 'supersedes' ), $this->capture_meta[901] );
+	}
+
 	public function test_a_unit_that_died_after_its_changes_is_undone_before_it_runs_again(): void {
 		$this->memories();
 		$dead = $this->units->claim( 'extract', 42, '2026-11-03', 1, 10, Runner::LEASE_SECONDS );

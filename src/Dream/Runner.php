@@ -866,13 +866,20 @@ final class Runner {
 	 */
 	private function plan_changes( array $pairs ): array {
 		$changes = array();
+		$rank    = array_flip( Model::ORIGINS );
 		foreach ( $pairs as $pair ) {
 			$earlier = get_post( (int) ( $pair['earlier'] ?? 0 ) );
 			$later   = get_post( (int) ( $pair['later'] ?? 0 ) );
 			if ( ! $earlier instanceof \WP_Post || ! $later instanceof \WP_Post || 'publish' !== $earlier->post_status || 'publish' !== $later->post_status ) {
 				continue;
 			}
-			$changes[] = array(
+			// One memory is superseded once: by the later memory with the strongest provenance, the first on a tie.
+			$strength = $rank[ (string) get_post_meta( $later->ID, Model::meta_key( 'content_origin' ), true ) ] ?? 0;
+			if ( isset( $changes[ $earlier->ID ] ) && $changes[ $earlier->ID ]['strength'] >= $strength ) {
+				continue;
+			}
+			$changes[ $earlier->ID ] = array(
+				'strength'            => $strength,
 				'earlier'             => (int) $earlier->ID,
 				'later'               => (int) $later->ID,
 				'valid_until'         => (string) get_post_meta( $later->ID, Model::meta_key( 'valid_from' ), true ),
@@ -882,7 +889,15 @@ final class Runner {
 				'prior_supersedes'    => (int) get_post_meta( $later->ID, Model::meta_key( 'supersedes' ), true ),
 			);
 		}
-		return $changes;
+		return array_values(
+			array_map(
+				static function ( array $change ): array {
+					unset( $change['strength'] );
+					return $change;
+				},
+				$changes
+			)
+		);
 	}
 
 	/**
