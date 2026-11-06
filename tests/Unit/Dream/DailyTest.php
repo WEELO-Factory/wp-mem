@@ -255,8 +255,8 @@ final class DailyTest extends TestCase {
 		$reply['data']['verdicts'] = array_map(
 			static fn ( int $n ): array => array(
 				'bullet'    => $n,
-				'supported' => ! in_array( $n, $unsupported, true ),
 				'reason'    => in_array( $n, $unsupported, true ) ? 'No cited memory says MCP is the fallback.' : 'Stated.',
+				'supported' => ! in_array( $n, $unsupported, true ),
 			),
 			range( 1, $count )
 		);
@@ -320,6 +320,18 @@ final class DailyTest extends TestCase {
 		$rejected = json_decode( $this->meta[700][ Model::meta_key( 'redream_rejected' ) ], true );
 		$this->assertSame( 901, $rejected['revision'] );
 		$this->assertStringStartsWith( 'redream_loss', $this->meta[901][ Model::meta_key( 'redream_rejected' ) ] );
+	}
+
+	public function test_bullets_the_validator_shed_for_size_are_no_loss(): void {
+		$sections = array( 'facts' => array( array( 'text' => 'Kept.', 'cites' => array( 211 ) ) ) );
+		$this->content[700] = '- One. [[m:211]] [[m:212]] [[m:213]]';
+
+		$this->assertNotNull( Daily::loss( 700, $sections ) );
+		$this->assertNull( Daily::loss( 700, $sections, array( 212, 213 ) ), 'a busy day sheds what does not fit; the guard looks for a broken re-dream' );
+	}
+
+	public function test_the_judge_writes_its_reason_before_its_verdict(): void {
+		$this->assertSame( array( 'bullet', 'reason', 'supported' ), array_keys( Daily::judge_schema()['properties']['verdicts']['items']['properties'] ) );
 	}
 
 	public function test_the_owner_can_accept_a_re_dream_the_guard_would_reject(): void {

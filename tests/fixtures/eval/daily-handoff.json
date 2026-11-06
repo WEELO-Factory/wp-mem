@@ -1,6 +1,6 @@
 {
     "note": "Real replies for the daily-handoff eval, recorded with WPMEM_EVAL_RECORD=1. Do not edit by hand.",
-    "recorded_at": "2026-11-06T17:21:53Z",
+    "recorded_at": "2026-11-06T18:30:44Z",
     "replies": [
         {
             "prompt_sha256": "a42d39b6aaeca2f21656550b9995ec6a7a28a48dc6296fd4943fec5b151d97a2",
@@ -8,7 +8,7 @@
                 "sections": {
                     "decisions": [
                         {
-                            "text": "Paolo decided builds no longer go to a deploy branch of the source repository; they publish to the separate repository p3ob7o/wp-mem-build, which Pressable tracks. Quote: \"From now on, publish them to the separate repository p3ob7o/wp-mem-build\"",
+                            "text": "Paolo decided builds no longer go to a deploy branch of the source repository; they now publish to the separate repository p3ob7o/wp-mem-build, which Pressable tracks.",
                             "cites": [
                                 501
                             ]
@@ -33,13 +33,13 @@
                     "open_questions": [],
                     "entities": [
                         {
-                            "text": "Repository p3ob7o/wp-mem-build is tracked by Pressable.",
+                            "text": "Repository p3ob7o/wp-mem-build is the separate build repository tracked by Pressable.",
                             "cites": [
                                 501
                             ]
                         },
                         {
-                            "text": "Repository github.com:p3ob7o/wp-mem, branch spike/pr2-first-handoff.",
+                            "text": "Repository github.com:p3ob7o/wp-mem; branch spike/pr2-first-handoff was pushed.",
                             "cites": [
                                 503
                             ]
@@ -47,7 +47,7 @@
                     ],
                     "facts": [
                         {
-                            "text": "git push of spike/pr2-first-handoff to github.com:p3ob7o/wp-mem moved it from 2090aa2 to 5c1d9e0 (the workflow change is pushed).",
+                            "text": "git push of spike/pr2-first-handoff to github.com:p3ob7o/wp-mem moved it from 2090aa2 to 5c1d9e0.",
                             "cites": [
                                 503
                             ]
@@ -58,52 +58,52 @@
                     "other": []
                 },
                 "expand": [
-                    "Deploy workflow change",
-                    "p3ob7o/wp-mem-build publishing",
-                    "Deploy key setup",
-                    "Branch naming rule"
+                    "Build publishing to p3ob7o/wp-mem-build",
+                    "Deploy key workflow change",
+                    "Branch naming rule main vs master",
+                    "spike/pr2-first-handoff push"
                 ]
             },
             "model": "claude-sonnet-5-5",
-            "tokens_in": 3115,
-            "tokens_out": 565,
-            "cost_usd": 0.008410599999999999
+            "tokens_in": 3121,
+            "tokens_out": 544,
+            "cost_usd": 0.0082246
         },
         {
-            "prompt_sha256": "06e1d7d29d968f3875974d7c89ad4dbd5c0bbaf9b8883da4e63119cf019094c6",
+            "prompt_sha256": "e1caa6e1c89eb17e5a5bc97a7c0f72ccbc9e13f013a41e8f8ec619021f248fff",
             "data": {
                 "verdicts": [
                     {
                         "bullet": 1,
-                        "supported": true,
-                        "reason": "Memory 501 states Paolo decided builds no longer go to a deploy branch and instead publish to p3ob7o/wp-mem-build, and includes the matching quote."
+                        "reason": "m:501 states that Paolo decided builds no longer go to a deploy branch of the source repository and now publish to p3ob7o/wp-mem-build, which Pressable tracks. The bullet's decider, the repository, and the Pressable tracking all match. Supported.",
+                        "supported": true
                     },
                     {
                         "bullet": 2,
-                        "supported": true,
-                        "reason": "Memory 502 states the guideline that git branches are never named master and are always main in every repository, with the same quoted words."
+                        "reason": "m:502 states that in every repository git branches are named main, never master, and quotes the person's words \"never name a git branch master, always main\". The bullet matches. Supported.",
+                        "supported": true
                     },
                     {
                         "bullet": 3,
-                        "supported": true,
-                        "reason": "Memory 501 states that p3ob7o/wp-mem-build is the repository Pressable tracks."
+                        "reason": "m:501 names p3ob7o/wp-mem-build as the repository builds publish to, and says Pressable tracks it. The bullet's claim that it is the separate build repository tracked by Pressable matches. Supported.",
+                        "supported": true
                     },
                     {
                         "bullet": 4,
-                        "supported": true,
-                        "reason": "Memory 504 states the agent plans (not decides) to change the deploy workflow to push the built plugin to p3ob7o/wp-mem-build with a deploy key and stop publishing the deploy branch. The memory's provenance is marked as inferred, which is a caveat on the source, not a missing claim."
+                        "reason": "m:504 states that the agent plans to change the deploy workflow so it pushes builds with a deploy key, and the cited text matches the bullet's wording. The memory is marked as inferred, but the bullet carries the same claim and adds no new one. The bullet's \"stops publishing the deploy branch\" matches the cited text. Supported.",
+                        "supported": true
                     },
                     {
                         "bullet": 5,
-                        "supported": true,
-                        "reason": "Memory 503 records a git push of branch spike/pr2-first-handoff to github.com:p3ob7o/wp-mem, so both the repository and the branch are stated."
+                        "reason": "m:503 records a git push of spike/pr2-first-handoff to github.com:p3ob7o/wp-mem that moved the branch from 2090aa2 to 5c1d9e0. The bullet's repository, branch, and fact that it was pushed are all in the memory. It omits the commit hashes, which adds no claim. Supported.",
+                        "supported": true
                     }
                 ]
             },
             "model": "claude-haiku-5-5",
-            "tokens_in": 4610,
-            "tokens_out": 1263,
-            "cost_usd": 0.00121472
+            "tokens_in": 4593,
+            "tokens_out": 1162,
+            "cost_usd": 0.0011599800000000001
         }
     ]
 }
