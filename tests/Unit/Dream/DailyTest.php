@@ -363,6 +363,23 @@ final class DailyTest extends TestCase {
 		$this->assertSame( 'updated', $retry['status'], 'a retry is a new revision of the same post' );
 	}
 
+	public function test_a_human_rule_no_bullet_carried_with_its_class_comes_back_verbatim(): void {
+		$reply                                      = FakeAiClient::fixture( 'daily-2026-11-03' );
+		$reply['data']['sections']['preferences'][0] = array(
+			'text'  => 'Branches are called main, not master.',
+			'cites' => array( 202 ),
+		);
+		$this->ai->replies[]                         = $reply;
+		$this->ai->replies[]                         = FakeAiClient::fixture( 'judge-2026-11-03' );
+
+		( new Daily( $this->ai ) )->summarize( '2026-11-03' );
+		$markdown = $this->saved[0]['post_content'];
+
+		$this->assertStringContainsString( '- Branches are called main, not master. (user_said) [[m:202]]', $markdown, 'a paraphrase is lowered to a fact' );
+		$this->assertStringContainsString( '- Never name a branch master: "never name a branch master" (user_said, constraint) [[m:202]]', $markdown, 'and the rule comes back in the person\'s words' );
+		$this->assertStringContainsString( 'Quote: "never name a branch master"', $this->ai->calls[0]['prompt'], 'the model is shown the words to copy' );
+	}
+
 	public function test_a_hallucinated_or_missing_citation_quarantines_the_daily(): void {
 		$reply                                       = FakeAiClient::fixture( 'daily-2026-11-03' );
 		$reply['data']['sections']['other'][]        = array(
