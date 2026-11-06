@@ -258,6 +258,15 @@ final class RunnerTest extends TestCase {
 		$this->assertSame( 1000, $this->units->rows[1]['tokens_in'] );
 	}
 
+	public function test_lines_with_nothing_to_read_add_no_unit_to_the_estimate(): void {
+		$this->chunk( 43, 1, array( '{"type":"summary","summary":"An untimed line"}', '{"type":"queue-operation","operation":"enqueue"}' ) );
+
+		$estimate = $this->runner()->token_estimate();
+
+		$this->assertArrayNotHasKey( 'undated', $estimate['days'] );
+		$this->assertSame( 2, $estimate['total']['units'], 'only capture 42\'s two days' );
+	}
+
 	public function test_the_token_estimate_counts_what_stage_1_has_not_read_held_backfills_included(): void {
 		$this->capture_meta[42] = array(
 			Model::meta_key( 'hold' )       => 'backfill',
@@ -266,7 +275,7 @@ final class RunnerTest extends TestCase {
 
 		$estimate = $this->runner()->token_estimate();
 
-		$this->assertSame( array( '2026-11-04' ), array_keys( $estimate['days'] ), 'days before the window are never dreamed, so they cost nothing' );
+		$this->assertSame( array( '2026-11-04' ), array_keys( $estimate['days'] ), 'days before the window are never dreamed, and lines with nothing to read cost nothing' );
 		$this->assertSame( array( 'captures' => 1, 'lines' => 10 ), $estimate['before_window'] );
 		$day = $estimate['days']['2026-11-04'];
 		$this->assertGreaterThan( 0, $day['est_tokens'] );

@@ -1093,7 +1093,7 @@ final class Runner {
 				++$skipped['captures'];
 				$skipped['lines'] += $before;
 			}
-			foreach ( $per_day as $key => $estimate ) {
+			foreach ( array_filter( $per_day ) as $key => $estimate ) {
 				$entry                = $days[ $key ] ?? array(
 					'captures'   => 0,
 					'units'      => 0,
