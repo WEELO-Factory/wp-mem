@@ -44,6 +44,9 @@ final class ContextPackTest extends TestCase {
 		Functions\when( 'get_the_title' )->alias( static fn ( int $id ): string => 'Memory ' . $id );
 		Functions\when( 'get_posts' )->alias(
 			function ( array $args ): array {
+				if ( isset( $args['post__in'] ) ) {
+					return array_values( array_intersect( $this->results['superseded'] ?? array(), $args['post__in'] ) );
+				}
 				$this->queries[] = $args;
 				if ( isset( $args['date_query'] ) ) {
 					return $this->results['tail'];
@@ -119,6 +122,17 @@ final class ContextPackTest extends TestCase {
 		$tail_query = $this->queries[2];
 		$this->assertSame( '2026-11-03 23:59:59', $tail_query['date_query'][0]['after'], 'the tail starts after the last closed day' );
 		$this->assertSame( '2026-11-04', $this->queries[1]['meta_query'][1]['value'], 'only closed days' );
+	}
+
+	public function test_a_daily_citing_a_memory_superseded_since_marks_it_with_its_replacement(): void {
+		$this->fill();
+		$this->results['superseded'] = array( 31 );
+		$this->meta[31]              = array( Model::meta_key( 'superseded_by' ) => '87' );
+
+		$markdown = $this->build()['markdown'];
+
+		$this->assertStringContainsString( '- Agents use SSH first. (user_said) [[m:31]] (superseded by [[m:87]])', $markdown, 'an agent reading an older daily never follows a superseded decision' );
+		$this->assertStringContainsString( 'A superseded memory appears only where a daily cites it', $markdown );
 	}
 
 	public function test_a_standing_item_written_since_the_last_daily_is_not_listed_twice(): void {

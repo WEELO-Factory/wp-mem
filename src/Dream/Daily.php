@@ -16,9 +16,14 @@
  * - Droppable sections are shed past the hard cap, "Everything else" first.
  * - Secret-like text quarantines the summary.
  *
- * PR2 keeps the daily minimal: no judge sample, no 25% guard, no dirty
- * re-dream rules (D18). A day whose inputs changed is regenerated as a new
- * revision of the same summary post.
+ * Supersessions and contradictions stage 1 settled are added as mechanical
+ * bullets citing both memories: every pair with a memory of the day goes
+ * under "Corrections and supersessions", every unsettled conflict under
+ * "Contradictions noticed". A superseded memory is no input of its day, so
+ * these bullets are the only place it is cited.
+ *
+ * A day whose inputs changed is regenerated as a new revision of the same
+ * summary post.
  *
  * @package WpMem
  */
@@ -136,8 +141,9 @@ PROMPT;
 			);
 		}
 
-		$prompt     = self::prompt( $day, $inputs );
-		$input_hash = hash( 'sha256', self::PROMPT_VERSION . "\n" . $prompt );
+		$prompt      = self::prompt( $day, $inputs );
+		$settlements = self::settlements( $day, $inputs );
+		$input_hash  = hash( 'sha256', self::PROMPT_VERSION . "\n" . $prompt . "\n" . wp_json_encode( $settlements ) );
 		$existing   = self::find( $day );
 		if ( null !== $existing && $input_hash === (string) get_post_meta( $existing, Model::meta_key( 'input_hash' ), true ) ) {
 			return array(
@@ -165,6 +171,7 @@ PROMPT;
 		}
 
 		$checked  = self::validate( (array) ( $reply['data']['sections'] ?? array() ), $inputs );
+		$checked  = self::settle( $checked, $settlements, $inputs );
 		$expand   = array_slice( array_values( array_filter( array_map( 'strval', (array) ( $reply['data']['expand'] ?? array() ) ) ) ), 0, 8 );
 		$markdown = self::render( $day, $checked['sections'], $expand, count( $inputs ) );
 		$secrets  = Secrets::find( $markdown );
@@ -310,6 +317,116 @@ PROMPT;
 	}
 
 	/**
+	 * The supersessions and contradictions that touch the day's memories, with what the
+	 * bullets need of the other memory of each pair.
+	 *
+	 * @param array<int, array<string, mixed>> $inputs
+	 * @return array{superseded: list<array{earlier: int, later: int}>, contradictions: list<array{id: int, other: int, reason: string}>, memories: array<int, array<string, mixed>>}
+	 */
+	public static function settlements( string $day, array $inputs ): array {
+		$pairs          = array();
+		$contradictions = array();
+		foreach ( $inputs as $id => $input ) {
+			if ( $input['supersedes'] > 0 ) {
+				$pairs[] = array(
+					'earlier' => $input['supersedes'],
+					'later'   => $id,
+				);
+			}
+			if ( $input['contradicts'] > 0 ) {
+				$contradictions[] = array(
+					'id'     => $id,
+					'other'  => $input['contradicts'],
+					'reason' => $input['contradiction'],
+				);
+			}
+		}
+		$args = self::query_args( $day, self::MAX_INPUTS );
+		foreach ( null === $args ? array() : get_posts( array( 'post_status' => 'superseded' ) + $args ) as $post ) {
+			$later = $post instanceof WP_Post ? (int) get_post_meta( $post->ID, Model::meta_key( 'superseded_by' ), true ) : 0;
+			if ( $later > 0 ) {
+				$pairs[] = array(
+					'earlier' => (int) $post->ID,
+					'later'   => $later,
+				);
+			}
+		}
+		$memories = array();
+		foreach ( array_merge( array_column( $pairs, 'earlier' ), array_column( $pairs, 'later' ), array_column( $contradictions, 'other' ) ) as $id ) {
+			$memories[ $id ] = $inputs[ $id ] ?? self::input_of( (int) $id );
+		}
+		return array(
+			'superseded'     => array_values( array_unique( $pairs, SORT_REGULAR ) ),
+			'contradictions' => $contradictions,
+			'memories'       => array_filter( $memories ),
+		);
+	}
+
+	/**
+	 * Adds the mechanical bullets for the day's settlements; corrections are never shed.
+	 *
+	 * @param array{sections: array<string, list<array<string, mixed>>>, failures: list<string>, report: array<string, mixed>} $checked
+	 * @param array<string, mixed>                                                                                            $settlements
+	 * @param array<int, array<string, mixed>>                                                                                $inputs
+	 * @return array{sections: array<string, list<array<string, mixed>>>, failures: list<string>, report: array<string, mixed>}
+	 */
+	private static function settle( array $checked, array $settlements, array $inputs ): array {
+		$known = $settlements['memories'] + $inputs;
+		$on    = static fn ( int $id ): string => substr( (string) ( $known[ $id ]['date'] ?? '' ), 0, 10 );
+		foreach ( $settlements['superseded'] as $pair ) {
+			if ( ! isset( $known[ $pair['earlier'] ], $known[ $pair['later'] ] ) ) {
+				continue;
+			}
+			$text                               = sprintf( '%s (%s), superseded by: %s (%s)', $known[ $pair['earlier'] ]['title'], $on( $pair['earlier'] ), $known[ $pair['later'] ]['title'], $on( $pair['later'] ) );
+			$bullet                             = self::label( $text, array( $pair['later'], $pair['earlier'] ), $known, $checked['report'] );
+			$bullet['added']                    = true;
+			$checked['sections']['corrections'][] = $bullet;
+			++$checked['report']['added_by_validator'];
+		}
+		foreach ( $settlements['contradictions'] as $conflict ) {
+			if ( ! isset( $known[ $conflict['id'] ], $known[ $conflict['other'] ] ) ) {
+				continue;
+			}
+			$why                                     = 'same_time' === $conflict['reason'] ? 'both stated at the same moment' : 'the later one has weaker provenance';
+			$text                                    = sprintf( '%s (%s) conflicts with: %s (%s); not settled, %s', $known[ $conflict['id'] ]['title'], $on( $conflict['id'] ), $known[ $conflict['other'] ]['title'], $on( $conflict['other'] ), $why );
+			$bullet                                  = self::label( $text, array( $conflict['id'], $conflict['other'] ), $known, $checked['report'] );
+			$bullet['added']                         = true;
+			$checked['sections']['contradictions'][] = $bullet;
+			++$checked['report']['added_by_validator'];
+		}
+		return $checked;
+	}
+
+	/**
+	 * One memory as a daily's input, whatever its status.
+	 *
+	 * @return array<string, mixed>|null
+	 */
+	private static function input_of( int $id ): ?array {
+		$post = get_post( $id );
+		return $post instanceof WP_Post ? self::to_input( $post ) : null;
+	}
+
+	/**
+	 * @return array<string, mixed>
+	 */
+	private static function to_input( WP_Post $post ): array {
+		$meta = static fn ( string $name ): string => (string) get_post_meta( $post->ID, Model::meta_key( $name ), true );
+		return array(
+			'kind'          => $meta( 'kind' ),
+			'origin'        => in_array( $meta( 'content_origin' ), Model::ORIGINS, true ) ? $meta( 'content_origin' ) : 'inferred',
+			'use_class'     => $meta( 'use_class' ),
+			'quote'         => $meta( 'quote' ),
+			'title'         => $post->post_title,
+			'content'       => $post->post_content,
+			'date'          => (string) $post->post_date,
+			'supersedes'    => (int) $meta( 'supersedes' ),
+			'contradicts'   => (int) $meta( 'contradicts' ),
+			'contradiction' => $meta( 'contradiction' ),
+		);
+	}
+
+	/**
 	 * A bullet's provenance and class, derived from what it cites.
 	 *
 	 * @param list<int>                         $cites
@@ -394,19 +511,9 @@ PROMPT;
 		$posts = null === $args ? array() : get_posts( $args );
 		$inputs = array();
 		foreach ( $posts as $post ) {
-			if ( ! $post instanceof WP_Post ) {
-				continue;
+			if ( $post instanceof WP_Post ) {
+				$inputs[ (int) $post->ID ] = self::to_input( $post );
 			}
-			$meta                      = static fn ( string $name ): string => (string) get_post_meta( $post->ID, Model::meta_key( $name ), true );
-			$inputs[ (int) $post->ID ] = array(
-				'kind'      => $meta( 'kind' ),
-				'origin'    => in_array( $meta( 'content_origin' ), Model::ORIGINS, true ) ? $meta( 'content_origin' ) : 'inferred',
-				'use_class' => $meta( 'use_class' ),
-				'quote'     => $meta( 'quote' ),
-				'title'     => $post->post_title,
-				'content'   => $post->post_content,
-				'date'      => (string) $post->post_date,
-			);
 		}
 		return $inputs;
 	}

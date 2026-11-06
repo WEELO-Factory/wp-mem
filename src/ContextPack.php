@@ -101,7 +101,7 @@ final class ContextPack {
 		foreach ( self::dailies( $today ) as $post ) {
 			$period = (string) get_post_meta( $post->ID, Model::meta_key( 'period' ), true );
 			$last ??= $period;
-			$text   = (string) preg_replace( '/^(#{1,4}) /m', '##$1 ', trim( $post->post_content ) );
+			$text   = self::mark_superseded( (string) preg_replace( '/^(#{1,4}) /m', '##$1 ', trim( $post->post_content ) ) );
 			$cost   = Extractor::estimate_tokens( $text );
 			if ( $budget < self::SMALL_BUDGET || $used + $cost > $budget - $reserve ) {
 				$omitted[] = (int) $post->ID;
@@ -177,7 +177,7 @@ final class ContextPack {
 				)
 			);
 		}
-		$header[] = 'Read a memory with `get` before you act on it. Superseded memories are not in this pack.';
+		$header[] = 'Read a memory with `get` before you act on it. A superseded memory appears only where a daily cites it, marked with the memory that replaced it.';
 		if ( ! empty( $context['offer'] ) ) {
 			$header[] = Abilities::SKILL_OFFER;
 		}
@@ -198,6 +198,41 @@ final class ContextPack {
 			'omitted'     => array_values( array_unique( $omitted ) ),
 			'overdue'     => $overdue,
 			'ids'         => array_values( array_unique( $cited ) ),
+		);
+	}
+
+	/**
+	 * Marks every citation of a memory superseded since the daily was written, with the
+	 * memory that replaced it, so an agent reading an older daily never follows it.
+	 */
+	private static function mark_superseded( string $text ): string {
+		preg_match_all( '/\[\[m:(\d+)\]\]/', $text, $matches );
+		$ids = array_values( array_unique( array_map( 'intval', $matches[1] ) ) );
+		if ( array() === $ids ) {
+			return $text;
+		}
+		$superseded = get_posts(
+			array(
+				'post_type'        => Model::POST_TYPE,
+				'post_status'      => 'superseded',
+				'post__in'         => $ids,
+				'fields'           => 'ids',
+				'numberposts'      => count( $ids ),
+				'no_found_rows'    => true,
+				'suppress_filters' => false,
+			)
+		);
+		$by = array();
+		foreach ( array_map( 'intval', $superseded ) as $id ) {
+			$by[ $id ] = (int) get_post_meta( $id, Model::meta_key( 'superseded_by' ), true );
+		}
+		if ( array() === $by ) {
+			return $text;
+		}
+		return (string) preg_replace_callback(
+			'/\[\[m:(\d+)\]\](?! \(superseded)/',
+			static fn ( array $match ): string => isset( $by[ (int) $match[1] ] ) ? $match[0] . ' (superseded' . ( $by[ (int) $match[1] ] > 0 ? ' by [[m:' . $by[ (int) $match[1] ] . ']]' : '' ) . ')' : $match[0],
+			$text
 		);
 	}
 

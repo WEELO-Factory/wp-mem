@@ -157,6 +157,57 @@ final class DailyTest extends TestCase {
 		$this->assertCount( 6, array_filter( $this->added, static fn ( array $row ): bool => Model::meta_key( 'summarizes' ) === $row[1] ) );
 	}
 
+	public function test_supersessions_and_contradictions_of_the_day_are_listed_citing_both_memories(): void {
+		$other = array(
+			150 => array( 'Agents use MCP first', '2026-11-01 09:00:00', 'decision', 'inferred', 'superseded' ),
+			122 => array( 'Ship on Thursday', '2026-11-01 09:00:00', 'commitment', 'user_said', 'publish' ),
+			207 => array( 'Builds deploy from a branch', '2026-11-03 09:00:00', 'fact', 'inferred', 'superseded' ),
+			301 => array( 'Builds deploy from the build repository', '2026-11-05 09:00:00', 'fact', 'inferred', 'publish' ),
+		);
+		$posts = array();
+		foreach ( $other as $id => [ $title, $date, $kind, $origin, $status ] ) {
+			$posts[ $id ]     = new WP_Post(
+				array(
+					'ID'           => $id,
+					'post_type'    => Model::POST_TYPE,
+					'post_title'   => $title,
+					'post_content' => $title . '.',
+					'post_date'    => $date,
+					'post_status'  => $status,
+				)
+			);
+			$this->meta[ $id ] = array(
+				Model::meta_key( 'kind' )           => $kind,
+				Model::meta_key( 'content_origin' ) => $origin,
+				Model::meta_key( 'use_class' )      => 'fact',
+			);
+		}
+		$this->meta[201][ Model::meta_key( 'supersedes' ) ]    = 150;
+		$this->meta[203][ Model::meta_key( 'contradicts' ) ]   = 122;
+		$this->meta[203][ Model::meta_key( 'contradiction' ) ] = 'weaker_provenance';
+		$this->meta[207][ Model::meta_key( 'superseded_by' ) ] = 301;
+		Functions\when( 'get_post' )->alias( static fn ( int $id ) => $posts[ $id ] ?? null );
+		Functions\when( 'get_posts' )->alias(
+			fn ( array $args ): array => 'ids' === ( $args['fields'] ?? '' ) ? array() : ( 'superseded' === ( $args['post_status'] ?? '' ) ? array( $posts[207] ) : array_values( $this->posts ) )
+		);
+		$this->ai->replies[] = FakeAiClient::fixture( 'daily-2026-11-03' );
+
+		$result   = ( new Daily( $this->ai ) )->summarize( '2026-11-03' );
+		$markdown = $this->saved[0]['post_content'];
+
+		$this->assertSame( 'inserted', $result['status'], 'the other memory of a pair is citable here, and only here' );
+		$this->assertStringContainsString( '- Agents use MCP first (2026-11-01), superseded by: Agents use WP-CLI over SSH first (2026-11-03) (inferred) [[m:201]] [[m:150]]', $markdown );
+		$this->assertStringContainsString( '- Builds deploy from a branch (2026-11-03), superseded by: Builds deploy from the build repository (2026-11-05) (inferred) [[m:301]] [[m:207]]', $markdown, 'a memory of the day superseded later is listed with what replaced it' );
+		$this->assertStringContainsString( "## Contradictions noticed\n\n- Ship the capture hook on Friday (2026-11-03) conflicts with: Ship on Thursday (2026-11-01); not settled, the later one has weaker provenance (inferred) [[m:203]] [[m:122]]", $markdown );
+
+		$hash                                                  = $this->saved_meta()['input_hash'];
+		$this->meta[203][ Model::meta_key( 'contradicts' ) ]   = 0;
+		$this->saved                                           = array();
+		$this->ai->replies[]                                   = FakeAiClient::fixture( 'daily-2026-11-03' );
+		( new Daily( $this->ai ) )->summarize( '2026-11-03' );
+		$this->assertNotSame( $hash, $this->saved_meta()['input_hash'], 'a settlement that changes makes the day dirty' );
+	}
+
 	public function test_a_hallucinated_or_missing_citation_quarantines_the_daily(): void {
 		$reply                                       = FakeAiClient::fixture( 'daily-2026-11-03' );
 		$reply['data']['sections']['other'][]        = array(
