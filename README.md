@@ -76,7 +76,8 @@ The agent skill, [`skills/wp-mem/SKILL.md`](skills/wp-mem/SKILL.md), explains th
 
 These need an administrator, as in `wp --user=<owner> memory status`:
 
-- `wp memory status`: backlog and upload gaps per capture, the chunk store's size and 30-day growth, failed units, the last week of dailies, tokens per day, and the schedule.
+- `wp memory status`: backlog and upload gaps per capture, the chunk store's size and 30-day growth, failed units, the last week of dailies, tokens per day, captures a backfill holds, and the schedule. `--tokens` adds, per day, an estimate of the tokens stage 1 would spend on everything it has not read yet, held backfills included, calibrated by the units already done.
+- `wp memory backfill`: lists the captures a backfill holds. `--release` lets stage 1 read all of them, `--release=<ids>` only those. Check `status --tokens` first.
 - `wp memory dream`: runs the 03:05 work now. `--stage1` digests new transcript lines only, and `--day=YYYY-MM-DD` digests and summarizes one closed day.
 - `wp memory capture-export <id>`: prints a capture's stored, redacted transcript.
 

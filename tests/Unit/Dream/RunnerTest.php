@@ -247,6 +247,25 @@ final class RunnerTest extends TestCase {
 		$this->assertSame( 1000, $this->units->rows[1]['tokens_in'] );
 	}
 
+	public function test_the_token_estimate_counts_what_stage_1_has_not_read_held_backfills_included(): void {
+		$this->capture_meta[42] = array(
+			Model::meta_key( 'hold' )       => 'backfill',
+			Model::meta_key( 'dream_from' ) => '2026-11-04',
+		);
+
+		$estimate = $this->runner()->token_estimate();
+
+		$this->assertSame( array( '2026-11-04' ), array_keys( $estimate['days'] ), 'days before the window are never dreamed, so they cost nothing' );
+		$this->assertSame( array( 'captures' => 1, 'lines' => 10 ), $estimate['before_window'] );
+		$day = $estimate['days']['2026-11-04'];
+		$this->assertGreaterThan( 0, $day['est_tokens'] );
+		$this->assertSame( (int) round( $day['est_tokens'] * Runner::DEFAULT_TOKEN_RATIO ), $day['tokens_in'] );
+		$this->assertSame( Runner::DEFAULT_OUTPUT_PER_UNIT, $day['tokens_out'] );
+		$this->assertFalse( $day['over_budget'] );
+		$this->assertSame( 'default, measured on 2026-11-06', $estimate['ratio_source'] );
+		$this->assertSame( array(), $this->extracted, 'estimating calls no model' );
+	}
+
 	public function test_a_later_run_continues_from_the_last_digested_line(): void {
 		$runner = $this->runner();
 		$runner->stage1();

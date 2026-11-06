@@ -65,6 +65,15 @@ final class Runner {
 	/** Lines before a unit read for its context. */
 	private const CONTEXT_LINES = 40;
 
+	/**
+	 * Provider input tokens per estimated token of a unit's filtered text, overhead included,
+	 * until the site has its own done units to measure: 25 units on 2026-11-06 gave 2.24.
+	 */
+	public const DEFAULT_TOKEN_RATIO = 2.24;
+
+	/** Output tokens a stage-1 unit used on average in the same run. */
+	public const DEFAULT_OUTPUT_PER_UNIT = 2800;
+
 	/** What status and packs say while no model is connected. */
 	public const DREAMING_OFF = 'dreaming is off until an AI provider is connected in Settings, Connectors';
 
@@ -778,6 +787,96 @@ final class Runner {
 			}
 		}
 		return false;
+	}
+
+	/**
+	 * What stage 1 has left to read, per day, before any of it is dreamed: the plugin's
+	 * estimate of the filtered tokens of every capture's undigested lines, held captures
+	 * included, and the input and output tokens the provider would likely count, calibrated
+	 * by the units already done. Days before a capture's backfill window are counted apart,
+	 * since they are never dreamed.
+	 *
+	 * @return array<string, mixed>
+	 */
+	public function token_estimate(): array {
+		$calibration = $this->units->calibration();
+		$ratio       = $calibration['units'] >= 5 && $calibration['est_tokens'] > 0 ? $calibration['tokens_in'] / $calibration['est_tokens'] : self::DEFAULT_TOKEN_RATIO;
+		$output      = $calibration['units'] >= 5 ? (int) round( $calibration['tokens_out'] / $calibration['units'] ) : self::DEFAULT_OUTPUT_PER_UNIT;
+		$timezone    = wp_timezone();
+		$digested    = $this->units->digested_by_capture();
+		$days        = array();
+		$skipped     = array(
+			'captures' => 0,
+			'lines'    => 0,
+		);
+		foreach ( $this->chunks->held_by_capture() as $capture_id => $held ) {
+			$from    = ( $digested[ $capture_id ] ?? 0 ) + 1;
+			$harness = (string) get_post_meta( $capture_id, Model::meta_key( 'harness' ), true );
+			if ( $from > $held || ! in_array( $harness, Transcript::HARNESSES, true ) ) {
+				continue;
+			}
+			$window      = (string) get_post_meta( $capture_id, Model::meta_key( 'dream_from' ), true );
+			$agent_lines = Capture::agent_lines( $capture_id );
+			$program     = Capture::program_run( $capture_id );
+			$day         = null;
+			$per_day     = array();
+			$before      = 0;
+			if ( '' !== $window ) {
+				$boundary = $this->last_line_before( $capture_id, $from, $held, $window );
+				$plan     = $this->plan( $capture_id, $from, $held );
+				if ( null !== $plan && $plan['day'] < $window ) {
+					$before = $boundary - $from + 1;
+					$from   = $boundary + 1;
+				}
+			}
+			foreach ( $this->stream( $capture_id, $from, $held ) as $number => $raw ) {
+				$time = '' === $raw ? null : Transcript::time_of( json_decode( $raw ) );
+				$day  = null === $time ? $day : wp_date( 'Y-m-d', $time, $timezone );
+				$key  = $day ?? 'undated';
+				$per_day[ $key ] = ( $per_day[ $key ] ?? 0 ) + ( '' === $raw ? 0 : self::tokens( Transcript::parts( $harness, array( $raw ), $number, $agent_lines, $program ) ) );
+			}
+			if ( $before > 0 ) {
+				++$skipped['captures'];
+				$skipped['lines'] += $before;
+			}
+			foreach ( $per_day as $key => $estimate ) {
+				$entry                = $days[ $key ] ?? array(
+					'captures'   => 0,
+					'units'      => 0,
+					'est_tokens' => 0,
+				);
+				$entry['captures']   += 1;
+				$entry['units']      += max( 1, (int) ceil( $estimate / Extractor::SLICE_TOKENS ) );
+				$entry['est_tokens'] += $estimate;
+				$days[ $key ]         = $entry;
+			}
+		}
+		ksort( $days );
+		$budget = self::budget( 'stage1' );
+		$total  = array(
+			'units'      => 0,
+			'est_tokens' => 0,
+			'tokens_in'  => 0,
+			'tokens_out' => 0,
+		);
+		foreach ( $days as $key => $entry ) {
+			$spent                       = $this->units->tokens_on( 'extract', $key );
+			$days[ $key ]['tokens_in']   = (int) round( $entry['est_tokens'] * $ratio );
+			$days[ $key ]['tokens_out']  = $entry['units'] * $output;
+			$days[ $key ]['over_budget'] = $spent + $days[ $key ]['tokens_in'] > $budget;
+			foreach ( array( 'units', 'est_tokens', 'tokens_in', 'tokens_out' ) as $field ) {
+				$total[ $field ] += $days[ $key ][ $field ];
+			}
+		}
+		return array(
+			'ratio'             => round( $ratio, 3 ),
+			'ratio_source'      => $calibration['units'] >= 5 ? sprintf( 'measured over %d done units', $calibration['units'] ) : 'default, measured on 2026-11-06',
+			'output_per_unit'   => $output,
+			'stage1_budget'     => $budget,
+			'days'              => $days,
+			'total'             => $total,
+			'before_window'     => $skipped,
+		);
 	}
 
 	/**

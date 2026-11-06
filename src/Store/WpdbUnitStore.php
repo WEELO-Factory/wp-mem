@@ -116,6 +116,18 @@ final class WpdbUnitStore implements UnitStore {
 		return $counts;
 	}
 
+	public function calibration(): array {
+		global $wpdb;
+		$table = Schema::units();
+		$row   = (array) $wpdb->get_row( "SELECT COUNT(*) AS units, SUM(est_tokens) AS est_tokens, SUM(tokens_in) AS tokens_in, SUM(tokens_out) AS tokens_out FROM {$table} WHERE stage = 'extract' AND status = 'done' AND est_tokens > 0", ARRAY_A );
+		return array(
+			'units'      => (int) ( $row['units'] ?? 0 ),
+			'est_tokens' => (int) ( $row['est_tokens'] ?? 0 ),
+			'tokens_in'  => (int) ( $row['tokens_in'] ?? 0 ),
+			'tokens_out' => (int) ( $row['tokens_out'] ?? 0 ),
+		);
+	}
+
 	/**
 	 * @param array<string, mixed> $row
 	 * @return array<string, mixed>

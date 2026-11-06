@@ -98,6 +98,24 @@ final class InMemoryUnitStore implements UnitStore {
 		return array_slice( array_reverse( $rows ), 0, $limit );
 	}
 
+	public function calibration(): array {
+		$sum = array(
+			'units'      => 0,
+			'est_tokens' => 0,
+			'tokens_in'  => 0,
+			'tokens_out' => 0,
+		);
+		foreach ( $this->rows as $row ) {
+			if ( 'extract' === $row['stage'] && 'done' === $row['status'] && (int) ( $row['est_tokens'] ?? 0 ) > 0 ) {
+				++$sum['units'];
+				$sum['est_tokens'] += (int) $row['est_tokens'];
+				$sum['tokens_in']  += (int) $row['tokens_in'];
+				$sum['tokens_out'] += (int) $row['tokens_out'];
+			}
+		}
+		return $sum;
+	}
+
 	public function counts(): array {
 		$counts = array();
 		foreach ( $this->rows as $row ) {

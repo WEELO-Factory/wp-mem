@@ -78,7 +78,17 @@ final class Cli {
 		WP_CLI::add_command(
 			'memory status',
 			array( self::class, 'status' ),
-			array( 'shortdesc' => 'Backlog, upload gaps, conflicts, failed units, the week of dailies, tokens and the schedule, as JSON.' )
+			array(
+				'shortdesc' => 'Backlog, upload gaps, conflicts, failed units, the week of dailies, tokens and the schedule, as JSON.',
+				'synopsis'  => array(
+					array(
+						'type'        => 'flag',
+						'name'        => 'tokens',
+						'optional'    => true,
+						'description' => 'Also estimate, per day, the tokens stage 1 would spend on what it has not read yet, held backfills included. Reads every undigested line.',
+					),
+				),
+			)
 		);
 		WP_CLI::add_command(
 			'memory backfill',
@@ -143,9 +153,14 @@ final class Cli {
 	 * @param array<string, mixed> $assoc_args
 	 */
 	public static function status( array $args, array $assoc_args ): void {
-		unset( $args, $assoc_args );
+		unset( $args );
 		self::owner( 'status' );
-		WP_CLI::line( self::json( Runner::instance()->status() ) );
+		$runner = Runner::instance();
+		$status = $runner->status();
+		if ( isset( $assoc_args['tokens'] ) ) {
+			$status['backlog_tokens'] = $runner->token_estimate();
+		}
+		WP_CLI::line( self::json( $status ) );
 	}
 
 	/**

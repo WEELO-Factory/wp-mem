@@ -53,4 +53,12 @@ interface UnitStore {
 	 * @return array<string, array<string, int>> Stage => status => count.
 	 */
 	public function counts(): array;
+
+	/**
+	 * Done stage-1 units that carry the plugin's estimate: their count, estimates,
+	 * and the provider's input and output tokens.
+	 *
+	 * @return array{units: int, est_tokens: int, tokens_in: int, tokens_out: int}
+	 */
+	public function calibration(): array;
 }
