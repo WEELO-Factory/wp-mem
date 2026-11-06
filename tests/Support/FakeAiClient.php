@@ -20,6 +20,12 @@ final class FakeAiClient extends AiClient {
 	/** @var list<array<string, mixed>|WP_Error> */
 	public array $replies = array();
 
+	public bool $available = true;
+
+	public function ready(): bool {
+		return $this->available;
+	}
+
 	public function json( string $system, string $prompt, array $schema, string $tier, int $max_tokens = 4096 ): array|WP_Error {
 		$this->calls[] = array(
 			'system' => $system,

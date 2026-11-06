@@ -65,17 +65,25 @@ final class Runner {
 	/** Lines before a unit read for its context. */
 	private const CONTEXT_LINES = 40;
 
+	/** What status and packs say while no model is connected. */
+	public const DREAMING_OFF = 'dreaming is off until an AI provider is connected in Settings, Connectors';
+
 	private static ?self $instance = null;
 
+	/** Whether a model is connected, asked once per run. */
+	private ?bool $is_ready = null;
+
 	/**
-	 * @param Closure $extract   fn( array $unit, array $parts, array $context ): array|WP_Error, Extractor::extract by default.
-	 * @param Closure $summarize fn( string $day, int $budget ): array|WP_Error, Daily::summarize by default.
+	 * @param Closure      $extract   fn( array $unit, array $parts, array $context ): array|WP_Error, Extractor::extract by default.
+	 * @param Closure      $summarize fn( string $day, int $budget ): array|WP_Error, Daily::summarize by default.
+	 * @param Closure|null $ready     fn(): bool, whether a model can generate text; null means it always can.
 	 */
 	public function __construct(
 		private ChunkStore $chunks,
 		private UnitStore $units,
 		private Closure $extract,
-		private Closure $summarize
+		private Closure $summarize,
+		private ?Closure $ready = null
 	) {}
 
 	public static function instance(): self {
@@ -87,10 +95,32 @@ final class Runner {
 				Capture::instance()->chunks(),
 				new WpdbUnitStore(),
 				static fn ( array $unit, array $parts, array $context ): array|WP_Error => $extractor->extract( $unit, $parts, $context ),
-				static fn ( string $day, int $budget ): array|WP_Error => $daily->summarize( $day, $budget )
+				static fn ( string $day, int $budget ): array|WP_Error => $daily->summarize( $day, $budget ),
+				static fn (): bool => $ai->ready()
 			);
 		}
 		return self::$instance;
+	}
+
+	/**
+	 * Without a connected model every unit would fail and spend one of its
+	 * attempts, so stage 1 and the daily wait instead, and say why.
+	 */
+	private function ready(): bool {
+		if ( null === $this->is_ready ) {
+			$this->is_ready = null === $this->ready || true === ( $this->ready )();
+		}
+		return $this->is_ready;
+	}
+
+	private function has_backlog(): bool {
+		$digested = $this->units->digested_by_capture();
+		foreach ( $this->chunks->held_by_capture() as $capture_id => $held ) {
+			if ( $held > ( $digested[ $capture_id ] ?? 0 ) ) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	public static function use( ?self $runner ): void {
@@ -157,14 +187,17 @@ final class Runner {
 	 * Digests undigested lines, capture by capture, in line order.
 	 *
 	 * @param string|null $until_day Stop at units of later days (the daily's own catch-up).
-	 * @return array{units: list<array<string, mixed>>, budget_exceeded: list<string>}
+	 * @return array{units: list<array<string, mixed>>, budget_exceeded: list<string>, waiting?: string}
 	 */
 	public function stage1( int $max_units = self::MAX_UNITS_PER_RUN, ?string $until_day = null ): array {
-		$started  = time();
-		$report   = array(
+		$started = time();
+		$report  = array(
 			'units'           => array(),
 			'budget_exceeded' => array(),
 		);
+		if ( $this->has_backlog() && ! $this->ready() ) {
+			return $report + array( 'waiting' => 'no_model' );
+		}
 		$digested = $this->units->digested_by_capture();
 		foreach ( $this->chunks->held_by_capture() as $capture_id => $held ) {
 			$from = ( $digested[ $capture_id ] ?? 0 ) + 1;
@@ -222,6 +255,12 @@ final class Runner {
 			return array(
 				'day'    => $day,
 				'status' => 'not_closed',
+			);
+		}
+		if ( ! $this->ready() && ( $this->backlog_through( $day ) || Daily::has_inputs( $day ) ) ) {
+			return array(
+				'day'    => $day,
+				'status' => 'no_model',
 			);
 		}
 		$stage1 = $this->stage1( 50, $day );
@@ -339,6 +378,7 @@ final class Runner {
 		return array(
 			'generated_gmt'        => gmdate( 'Y-m-d\TH:i:s\Z', $now ),
 			'timezone'             => wp_timezone()->getName(),
+			'dreaming'             => $this->ready() ? 'on' : self::DREAMING_OFF,
 			'captures'             => count( $held ),
 			'attention'            => $attention,
 			'oldest_backlog_gmt'   => $oldest,
@@ -383,6 +423,10 @@ final class Runner {
 			$done = $digested[ $capture_id ] ?? 0;
 			if ( $held <= $done ) {
 				continue;
+			}
+			if ( ! $this->ready() ) {
+				$reasons[] = self::DREAMING_OFF;
+				break;
 			}
 			$rows = $this->chunks->rows( $capture_id, array( 'stored' ), $done + 1 );
 			if ( isset( $rows[0]['created_gmt'] ) && strtotime( $rows[0]['created_gmt'] . ' UTC' ) < $now - HOUR_IN_SECONDS ) {

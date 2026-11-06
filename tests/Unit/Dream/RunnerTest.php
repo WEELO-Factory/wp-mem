@@ -107,7 +107,7 @@ final class RunnerTest extends TestCase {
 		);
 	}
 
-	private function runner(): Runner {
+	private function runner( ?\Closure $ready = null ): Runner {
 		return new Runner(
 			$this->chunks,
 			$this->units,
@@ -139,7 +139,8 @@ final class RunnerTest extends TestCase {
 					'cost_usd'   => null,
 					'input_hash' => str_repeat( 'b', 64 ),
 				);
-			}
+			},
+			$ready
 		);
 	}
 
@@ -338,6 +339,51 @@ final class RunnerTest extends TestCase {
 		$this->assertSame( 'quiet', $status['dailies'][0]['status'] );
 		$this->assertSame( Runner::STAGE1_BUDGET, $status['budgets']['stage1'] );
 		$this->assertSame( 2, $status['chunks']['stored']['rows'] );
+	}
+
+	public function test_without_a_model_stage_1_waits_and_spends_no_attempt(): void {
+		$report = $this->runner( static fn (): bool => false )->stage1();
+
+		$this->assertSame( 'no_model', $report['waiting'] );
+		$this->assertSame( array(), $this->extracted );
+		$this->assertSame( array(), $this->units->rows, 'no unit is claimed, so none can run out of attempts' );
+	}
+
+	public function test_without_a_model_a_day_with_work_gets_no_daily_attempt(): void {
+		$report = $this->runner( static fn (): bool => false )->dream_day( '2026-11-03' );
+
+		$this->assertSame( 'no_model', $report['status'] );
+		$this->assertSame( array(), $this->summarized );
+		$this->assertSame( array(), $this->units->rows );
+	}
+
+	public function test_the_model_is_asked_for_once_per_run_and_only_when_there_is_work(): void {
+		$asked  = 0;
+		$runner = $this->runner(
+			static function () use ( &$asked ): bool {
+				++$asked;
+				return true;
+			}
+		);
+
+		$runner->stage1();
+		$runner->status();
+		$this->assertSame( 1, $asked, 'one answer serves the whole run' );
+
+		$idle = new Runner( new InMemoryChunkStore(), new InMemoryUnitStore(), static fn () => array(), static fn () => array(), static function () use ( &$asked ): bool {
+			++$asked;
+			return false;
+		} );
+		$this->assertSame( array(), $idle->stage1()['units'] );
+		$this->assertSame( 1, $asked, 'an idle run asks nothing' );
+	}
+
+	public function test_status_and_packs_say_when_dreaming_is_off(): void {
+		$now = strtotime( '2026-11-04 08:50:00 UTC' );
+
+		$this->assertSame( Runner::DREAMING_OFF, $this->runner( static fn (): bool => false )->status( $now )['dreaming'] );
+		$this->assertSame( array( Runner::DREAMING_OFF ), $this->runner( static fn (): bool => false )->overdue( $now ) );
+		$this->assertSame( 'on', $this->runner()->status( $now )['dreaming'] );
 	}
 
 	public function test_a_stage_1_backlog_older_than_an_hour_makes_packs_overdue(): void {

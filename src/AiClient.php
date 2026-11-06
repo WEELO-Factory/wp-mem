@@ -53,6 +53,21 @@ class AiClient {
 	}
 
 	/**
+	 * Whether a connected provider can generate text. Until one is connected in
+	 * Settings, Connectors, dreaming waits instead of spending its units' attempts.
+	 */
+	public function ready(): bool {
+		if ( ! function_exists( 'wp_ai_client_prompt' ) ) {
+			return false;
+		}
+		try {
+			return true === wp_ai_client_prompt( 'Is text generation available?' )->is_supported_for_text_generation();
+		} catch ( \Throwable ) {
+			return false;
+		}
+	}
+
+	/**
 	 * @param array<string, mixed> $schema JSON schema of the reply object.
 	 * @return array{data: array<string, mixed>, model: string, tokens_in: int, tokens_out: int, cost_usd: ?float}|WP_Error
 	 */

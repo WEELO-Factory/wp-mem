@@ -24,9 +24,13 @@ final class AiClientTest extends TestCase {
 	/** @var list<string> */
 	private array $prompts = array();
 
+	/** What the builder says about text generation. */
+	public bool $supported = true;
+
 	protected function setUp(): void {
 		parent::setUp();
-		$this->calls   = array();
+		$this->supported = true;
+		$this->calls     = array();
 		$this->replies = array();
 		$this->prompts = array();
 		Functions\when( 'wp_json_encode' )->alias( static fn ( $value ) => json_encode( $value ) );
@@ -40,6 +44,9 @@ final class AiClientTest extends TestCase {
 					public function __call( string $name, array $arguments ): mixed {
 						if ( 'generate_text_result' === $name ) {
 							return $this->test->next_reply();
+						}
+						if ( 'is_supported_for_text_generation' === $name ) {
+							return $this->test->supported;
 						}
 						$this->test->record( $name, $arguments );
 						return $this;
@@ -98,6 +105,15 @@ final class AiClientTest extends TestCase {
 	/** @return list<string> */
 	private function call_names(): array {
 		return array_column( $this->calls, 0 );
+	}
+
+	public function test_ready_asks_the_ai_client_whether_any_model_can_generate_text(): void {
+		$this->replies[] = self::reply( '{}' );
+
+		$this->assertTrue( self::client()->ready() );
+		$this->supported = false;
+		$this->assertFalse( self::client()->ready(), 'no connected provider' );
+		$this->assertCount( 1, $this->replies, 'asking generates nothing' );
 	}
 
 	public function test_a_call_sends_the_system_instruction_the_schema_and_the_tier_preference(): void {
