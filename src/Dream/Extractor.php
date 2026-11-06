@@ -32,7 +32,7 @@ use WpMem\Transcript;
 
 final class Extractor {
 
-	public const PROMPT_VERSION = 'stage1-v1';
+	public const PROMPT_VERSION = 'stage1-v2';
 
 	/** Filtered tokens per unit, and of earlier turns shown as context only. */
 	public const SLICE_TOKENS   = 20000;
@@ -53,19 +53,19 @@ Write each memory as one claim that stands alone without the transcript: name th
 Cite the transcript line each memory comes from: the number after L. For a decision or a commitment, cite the turn where the person decided or accepted it, not the agent's proposal.
 
 content_origin:
-- user_said: the person said it in a [user] turn. Copy their exact words into quote, character for character, at least a few words.
+- user_said: the person said it in a [user] turn. Copy their exact words into quote, character for character, at least a few words. The content may claim only what the quote says: names, paths or choices the assistant supplied afterwards go in a separate inferred memory.
 - tool_output: it comes from a [tool_result].
 - inferred: everything else, including what the assistant said or proposed, and your own reading. Leave quote empty.
 
 An assistant's proposal is not a decision until the person accepts it. An answer the person gave through a tool appears as a [tool_result], not as a [user] turn.
 
 use_class:
-- constraint: a rule that limits what agents may do ("never", "always", "only").
-- standing_instruction: a durable instruction about how to work.
+- constraint: a lasting rule that limits what agents may do from now on, usually with "never", "always" or "only". Use it only when the quote itself states the rule. A decision, even in the person's own words, a product requirement, a design choice, a plan, or a statement about the current stage ("at this stage", "for now", "not yet") is not a constraint: write it as a fact, with kind decision when the person decided it.
+- standing_instruction: a durable instruction about how agents should work in every later session. A request to do something now ("rename this folder") is not one.
 - observation: something seen in tool output.
 - fact: everything else.
 
-Skip greetings, acknowledgements, transient debugging steps, and anything an agent could read from the code or the files. Extract only from the lines inside <slice>; <context> is earlier conversation, shown to explain the slice. <remembered> lists what is already stored for this session: do not repeat it. Return at most 12 memories; none is a fine answer.
+Skip greetings, acknowledgements, transient debugging steps, requests that were simply carried out, events that matter only within this session, and anything an agent could read from the code or the files. Extract only from the lines inside <slice>; <context> is earlier conversation, shown to explain the slice. <remembered> lists what is already stored for this session: do not repeat it. Return at most 12 memories; none is a fine answer.
 
 importance: 5 for a decision or constraint that changes how agents work, 1 for a minor detail.
 
