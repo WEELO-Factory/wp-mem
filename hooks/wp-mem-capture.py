@@ -77,7 +77,13 @@ LOCK_STALE_SECONDS = 300
 LOG_MAX_BYTES = 1024 * 1024
 REVIEWER_MARKER = "The following is the Codex agent history whose request action you are assessing"
 SESSION_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
-CODEX_ROLLOUT = re.compile(r"^rollout-.+-([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.jsonl$")
+UUID = r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
+CLAUDE_SESSION_FILE = re.compile(r"^(%s)\.jsonl$" % UUID)
+CODEX_ROLLOUT = re.compile(r"^rollout-.+-(%s)\.jsonl$" % UUID)
+# Text a harness or a program put in a user turn: what the site's input rule never reads as typed.
+NOT_TYPED_PREFIXES = ("<", "[Request interrupted", "Caveat: ", "This session is being continued", "# AGENTS.md", "Base directory for this skill", REVIEWER_MARKER)
+AGENT_MARKER = re.compile(r"^\[agents?(?![a-z])[^\]\n]*\]", re.IGNORECASE)
+TYPED_SOURCES = ("typed", "suggestion_accepted", "queued")
 # Claude Code project folders of temporary directories: agents' throwaway runs, never a person's session.
 TEMPORARY_PROJECTS = ("-private-tmp-", "-tmp-", "-private-var-folders-", "-var-folders-")
 
@@ -269,7 +275,8 @@ def post(config, harness, session, first, last, data, cursor, oversize=None, age
     if agent_lines:
         headers["X-WpMem-Agent-Lines"] = ",".join(str(line) for line in agent_lines)
     if backfill:
-        headers["X-WpMem-Backfill"] = "1"
+        # The site holds a capture a backfill creates and dreams none of its days before this one.
+        headers["X-WpMem-Backfill"] = backfill if isinstance(backfill, str) else "1"
     request = urllib.request.Request(endpoint, data=body, method="POST", headers=headers)
     try:
         with urllib.request.urlopen(request, timeout=timeout) as response:
@@ -552,14 +559,58 @@ def describe(path, held):
     return info
 
 
+def has_person(path, harness):
+    """Whether a person took part in the session, by roughly the site's input rule: a message
+    they sent, or an answer they gave to an agent's question. False for an automated run."""
+    with path.open(encoding="utf-8", errors="replace") as handle:
+        for line in handle:
+            try:
+                entry = json.loads(line)
+            except ValueError:
+                continue
+            if not isinstance(entry, dict):
+                continue
+            payload = entry.get("payload") if isinstance(entry.get("payload"), dict) else {}
+            if harness == "codex":
+                if entry.get("type") == "session_meta" and (payload.get("source") == "exec" or isinstance(payload.get("source"), dict)):
+                    return False
+                if entry.get("type") == "response_item" and payload.get("type") == "message" and payload.get("role") == "user":
+                    for item in payload.get("content") or []:
+                        text = str(item.get("text", "") if isinstance(item, dict) else "").lstrip()
+                        if text and not text.startswith(NOT_TYPED_PREFIXES) and not AGENT_MARKER.match(text):
+                            return True
+                continue
+            if entry.get("type") != "user" or entry.get("isMeta") or entry.get("isCompactSummary") or entry.get("isSidechain"):
+                continue
+            origin = entry.get("origin") if isinstance(entry.get("origin"), dict) else {}
+            if entry.get("promptSource") == "system" or origin.get("kind") not in (None, "human") or entry.get("entrypoint") == "sdk-cli":
+                continue
+            answer = entry.get("toolUseResult")
+            if entry.get("promptSource") in TYPED_SOURCES or (isinstance(answer, dict) and "answers" in answer):
+                return True
+            content = (entry.get("message") or {}).get("content")
+            texts = [content] if isinstance(content, str) else [block.get("text", "") for block in content or [] if isinstance(block, dict) and block.get("type") == "text"]
+            for text in texts:
+                text = str(text).lstrip()
+                if entry.get("promptSource") == "sdk" and text and not text.startswith(NOT_TYPED_PREFIXES) and not AGENT_MARKER.match(text):
+                    return True
+    return False
+
+
 def backfill_candidates(since, claude_projects, codex_sessions, extras):
-    """Every session with lines on or after `since` (a timestamp), once: its live file, else its copy in an extra folder."""
+    """Every session with lines on or after `since` (a timestamp), once: its live file, else its copy in an extra folder.
+    Syncthing's conflict copies of a transcript are listed, never sent: their lines are the session's own."""
     found = {}
     projects = Path(claude_projects).expanduser()
     sessions = Path(codex_sessions).expanduser()
     for path in sorted(projects.glob("*/*.jsonl")):
-        if SESSION_PATTERN.match(path.stem) and path.stat().st_mtime >= since:
-            found[("claude-code", path.stem)] = {"path": path, "project": path.parent.name}
+        if path.stat().st_mtime < since:
+            continue
+        match = CLAUDE_SESSION_FILE.match(path.name)
+        if match:
+            found[("claude-code", match.group(1))] = {"path": path, "project": path.parent.name}
+        elif ".sync-conflict-" in path.name:
+            found[("claude-code", path.stem)] = {"path": path, "project": path.parent.name, "conflict": True}
     for path in sorted(sessions.glob("*/*/*/rollout-*.jsonl")):
         match = CODEX_ROLLOUT.match(path.name)
         if match and path.stat().st_mtime >= since:
@@ -579,14 +630,23 @@ def backfill_candidates(since, claude_projects, codex_sessions, extras):
     return found
 
 
-def plan_backfill(since, claude_projects, codex_sessions, extras, record):
-    """What a backfill would do with each session; with `record`, Codex reviewer sessions are held for good."""
+def plan_backfill(since, claude_projects, codex_sessions, extras, record, automated=False):
+    """What a backfill would do with each session; with `record`, Codex reviewer sessions are held for good.
+    A session whose last line is older than `since` is left out, whatever its file's modification time."""
     plan = []
+    since_day = datetime.date.fromtimestamp(since).isoformat()
     for (harness, session), found in sorted(backfill_candidates(since, claude_projects, codex_sessions, extras).items()):
-        cursor = load_cursor(harness, session)
         path = found["path"]
+        cursor = {} if found.get("conflict") else load_cursor(harness, session)
         entry = {"harness": harness, "session": session, "path": str(path), "project": found["project"], "copy": bool(found.get("copy"))}
-        if cursor.get("skip"):
+        held = int(cursor.get("held_through") or 0)
+        entry.update(describe(path, held))
+        entry["held"] = held
+        if entry["last_day"] and entry["last_day"] < since_day and "copy" not in found:
+            continue  # Touched since, but every line is older: extra folders are kept whatever their age.
+        if found.get("conflict"):
+            entry["action"] = "skip: Syncthing conflict copy of another session"
+        elif cursor.get("skip"):
             entry["action"] = "skip: held (%s)" % cursor["skip"]
         elif harness == "claude-code" and found["project"].startswith(TEMPORARY_PROJECTS):
             entry["action"] = "skip: temporary folder, an agent's throwaway run"
@@ -595,10 +655,9 @@ def plan_backfill(since, claude_projects, codex_sessions, extras, record):
             if record:
                 cursor.update({"checked": True, "skip": "reviewer", "transcript": str(path)})
                 save_cursor(harness, session, cursor)
-        held = int(cursor.get("held_through") or 0)
-        entry.update(describe(path, held))
-        entry["held"] = held
-        if "action" not in entry:
+        elif not automated and "copy" not in found and entry["send_lines"] and not has_person(path, harness):
+            entry["action"] = "skip: nobody typed or answered, an automated run (--automated sends it)"
+        else:
             entry["action"] = "send" if entry["send_lines"] else "up to date"
         plan.append(entry)
     plan.sort(key=lambda item: (item["first_day"] or "9999", item["session"]))
@@ -607,12 +666,12 @@ def plan_backfill(since, claude_projects, codex_sessions, extras, record):
 
 def print_plan(plan):
     megabyte = 1024.0 * 1024.0
-    print("%-11s %-8s %-36s %-23s %7s %7s %7s %8s  %s" % ("harness", "session", "project", "days", "lines", "MB", "held", "send MB", "action"))
+    print("%-11s %-13s %-36s %-23s %7s %7s %7s %8s  %s" % ("harness", "session", "project", "days", "lines", "MB", "held", "send MB", "action"))
     days = {}
     for entry in plan:
         span = "%s..%s" % (entry["first_day"] or "?", entry["last_day"] or "?")
         project = (entry["project"] or "-")[:36] + (" (copy)" if entry["copy"] else "")
-        print("%-11s %-8s %-36s %-23s %7d %7.1f %7d %8.1f  %s" % (entry["harness"], entry["session"][:8], project, span, entry["lines"], entry["bytes"] / megabyte, entry["held"], entry["send_bytes"] / megabyte, entry["action"]))
+        print("%-11s %-13s %-36s %-23s %7d %7.1f %7d %8.1f  %s" % (entry["harness"], entry["session"][:13], project, span, entry["lines"], entry["bytes"] / megabyte, entry["held"], entry["send_bytes"] / megabyte, entry["action"]))
         if entry["action"] == "send":
             for day, size in entry["send_days"].items():
                 days[day] = days.get(day, 0) + size
@@ -623,13 +682,13 @@ def print_plan(plan):
         print("  %s  %7.1f MB" % (day, days[day] / megabyte))
 
 
-def backfill(since_day, days, extras, dry_run, claude_projects, codex_sessions):
+def backfill(since_day, days, extras, dry_run, claude_projects, codex_sessions, automated=False):
     if since_day:
         start = datetime.datetime.strptime(since_day, "%Y-%m-%d")
     else:
         start = datetime.datetime.combine(datetime.date.today() - datetime.timedelta(days=days), datetime.time())
     since = time.mktime(start.timetuple())
-    plan = plan_backfill(since, claude_projects, codex_sessions, extras, record=not dry_run)
+    plan = plan_backfill(since, claude_projects, codex_sessions, extras, record=not dry_run, automated=automated)
     print("Backfill since %s%s" % (start.date().isoformat(), ", dry run: nothing is sent" if dry_run else ""))
     print_plan(plan)
     if dry_run:
@@ -639,11 +698,11 @@ def backfill(since_day, days, extras, dry_run, claude_projects, codex_sessions):
     for entry in plan:
         if entry["action"] != "send":
             continue
-        sync(entry["harness"], entry["session"], entry["path"], backfill=True)
+        sync(entry["harness"], entry["session"], entry["path"], backfill=start.date().isoformat())
         cursor = load_cursor(entry["harness"], entry["session"])
         done = int(cursor.get("held_through") or 0) >= entry["lines"]
         failures += 0 if done else 1
-        print("%s %s: held %s of %d lines%s" % (entry["harness"], entry["session"][:8], cursor.get("held_through"), entry["lines"], "" if done else ", " + str(cursor.get("last_error") or "incomplete")))
+        print("%s %s: held %s of %d lines%s" % (entry["harness"], entry["session"][:13], cursor.get("held_through"), entry["lines"], "" if done else ", " + str(cursor.get("last_error") or "incomplete")))
     print("Backfill finished: %d sessions incomplete" % failures)
     return 1 if failures else 0
 
@@ -664,6 +723,7 @@ def main(argv):
     window.add_argument("--days", type=int, default=BACKFILL_DAYS, help="days back from today (default 14)")
     backfill_parser.add_argument("--extra", action="append", default=[], help="a folder of copies, with claude-code/<project>__<session>.jsonl and codex/rollout-*.jsonl")
     backfill_parser.add_argument("--dry-run", action="store_true", help="list sessions and sizes, send nothing")
+    backfill_parser.add_argument("--automated", action="store_true", help="also send runs nobody typed in, such as scheduled claude -p jobs")
     backfill_parser.add_argument("--claude-projects", default="~/.claude/projects")
     backfill_parser.add_argument("--codex-sessions", default="~/.codex/sessions")
     for name, text in (("hold", "stop uploading a session until it is released"), ("release", "let a held session upload again")):
@@ -678,7 +738,7 @@ def main(argv):
     args = parser.parse_args(argv)
     if args.command == "backfill":
         try:
-            return backfill(args.since, args.days, args.extra, args.dry_run, args.claude_projects, args.codex_sessions)
+            return backfill(args.since, args.days, args.extra, args.dry_run, args.claude_projects, args.codex_sessions, args.automated)
         except UploadFailed as error:
             print("backfill: %s" % error)
             return 1

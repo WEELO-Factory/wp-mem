@@ -319,10 +319,17 @@ class CaptureHookTest(unittest.TestCase):
             return code, out.getvalue()
 
     def test_backfill_sends_what_the_site_lacks_and_skips_held_reviewer_and_throwaway_sessions(self):
-        turn = {"type": "user", "timestamp": "2026-10-22T19:00:00.000Z", "message": {"role": "user", "content": "I am low on disk space."}}
+        turn = {"type": "user", "promptSource": "typed", "timestamp": "2026-10-22T19:00:00.000Z", "message": {"role": "user", "content": "I am low on disk space."}}
         later = dict(turn, timestamp="2026-10-23T09:00:00.000Z")
+        old = dict(turn, timestamp="2026-10-02T09:00:00.000Z")
+        scheduled = dict(turn, promptSource="sdk", entrypoint="sdk-cli", message={"role": "user", "content": "# P2 triage agent. Read the inbox."})
+        answer = {"type": "user", "timestamp": "2026-10-22T19:00:00.000Z", "toolUseResult": {"answers": {"Which?": "B"}}, "message": {"role": "user", "content": [{"type": "tool_result", "content": "B"}]}}
         self.claude_session("-Users-paolo", "bfcff31c-6363-48ae-b6c2-1de80b788c69", [turn, later])
         self.claude_session("-Users-paolo", "11111111-2222-3333-4444-555555555555", [turn], mtime=time.mktime((2026, 10, 1, 12, 0, 0, 0, 0, -1)))
+        self.claude_session("-Users-paolo", "44444444-2222-3333-4444-555555555555", [old], mtime=time.time())
+        self.claude_session("-Users-paolo", "55555555-2222-3333-4444-555555555555", [scheduled])
+        self.claude_session("-Users-paolo", "66666666-2222-3333-4444-555555555555", [dict(scheduled, entrypoint="sdk-ts", promptSource=None), answer])
+        self.claude_session("-Users-paolo", "bfcff31c-6363-48ae-b6c2-1de80b788c69.sync-conflict-20261101-142035-U6XPYIV", [turn, later])
         self.claude_session("-private-tmp-claude-501-scratchpad", "22222222-2222-3333-4444-555555555555", [turn])
         self.claude_session("-Users-paolo", "33333333-2222-3333-4444-555555555555", [turn])
         with io.StringIO() as out, redirect(out):
@@ -333,17 +340,29 @@ class CaptureHookTest(unittest.TestCase):
         code, dry = self.backfill("--dry-run")
         self.assertEqual(0, code)
         self.assertEqual([], self.site.requests, "a dry run sends nothing")
-        self.assertIn("2 to send", dry)
+        self.assertIn("3 to send", dry)
         self.assertIn("skip: held (agent-briefed)", dry)
         self.assertIn("skip: temporary folder", dry)
         self.assertIn("skip: Codex reviewer session (F2)", dry)
+        self.assertIn("skip: Syncthing conflict copy", dry)
+        self.assertIn("55555555-2222 -Users-paolo", dry)
+        self.assertIn("nobody typed or answered", dry, "a scheduled claude -p run is skipped")
         self.assertNotIn("11111111", dry, "a file untouched since before the window is not a candidate")
+        self.assertNotIn("44444444", dry, "nor one touched since whose lines are all older")
         self.assertIn("2026-10-22", dry)
 
         code, out = self.backfill()
         self.assertEqual(0, code, out)
-        self.assertEqual({("claude-code", "bfcff31c-6363-48ae-b6c2-1de80b788c69"): 2, ("codex", "019a0000-1111-7222-8333-444455556666"): 2}, self.site.held)
-        self.assertTrue(all(headers.get("x-wpmem-backfill") == "1" for headers, _ in self.site.requests), "the site holds what a backfill creates")
+        self.assertEqual(
+            {
+                ("claude-code", "bfcff31c-6363-48ae-b6c2-1de80b788c69"): 2,
+                ("claude-code", "66666666-2222-3333-4444-555555555555"): 2,
+                ("codex", "019a0000-1111-7222-8333-444455556666"): 2,
+            },
+            self.site.held,
+            "an answer to an agent's question shows a person took part",
+        )
+        self.assertTrue(all(headers.get("x-wpmem-backfill") == "2026-10-21" for headers, _ in self.site.requests), "the site holds what a backfill creates and dreams nothing before the window")
         self.assertEqual("reviewer", self.cursor("codex", "019a0000-9999-7222-8333-444455556666")["skip"])
 
         requests = len(self.site.requests)
@@ -352,7 +371,7 @@ class CaptureHookTest(unittest.TestCase):
         self.assertIn("0 to send", again)
 
     def test_backfill_reads_a_copy_only_when_the_original_is_gone(self):
-        turn = {"type": "user", "timestamp": "2026-10-22T19:00:00.000Z", "message": {"role": "user", "content": "What filled the disk?"}}
+        turn = {"type": "user", "timestamp": "2026-10-22T19:00:00.000Z", "message": {"role": "user", "content": [{"type": "tool_result", "content": "only tool output"}]}}
         copies = self.tmp / "copies" / "claude-code"
         copies.mkdir(parents=True)
         (copies / "-Users-paolo__bfcff31c-6363-48ae-b6c2-1de80b788c69.jsonl").write_text(json.dumps(turn) + "\n")
@@ -365,6 +384,7 @@ class CaptureHookTest(unittest.TestCase):
         self.assertEqual(1, self.site.held[("claude-code", "bfcff31c-6363-48ae-b6c2-1de80b788c69")], "the copy stands in for a deleted original")
         self.assertEqual(2, self.site.held[("claude-code", "5b9306a8-44f3-4672-9d82-d0a58dbeaaaa")], "the original, which may have grown, wins over its copy")
         self.assertIn("(copy)", out)
+        self.assertNotIn("nobody typed", out, "the copies are the gate's sources: they always go")
         self.assertEqual(str(live), self.cursor("claude-code", "5b9306a8-44f3-4672-9d82-d0a58dbeaaaa")["transcript"])
 
 
