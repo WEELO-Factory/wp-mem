@@ -104,6 +104,108 @@ final class TranscriptTest extends TestCase {
 		);
 	}
 
+	/**
+	 * A user-role line as an app other than the CLI records it: T3 Code writes
+	 * an agent's brief and a typed message with the same fields.
+	 *
+	 * @param array<string, mixed> $fields
+	 */
+	private static function user_line( string $text, array $fields = array() ): string {
+		return (string) json_encode(
+			$fields + array(
+				'type'         => 'user',
+				'promptSource' => 'sdk',
+				'turnOrigin'   => 'sdk',
+				'entrypoint'   => 't3-code',
+				'timestamp'    => '2026-11-06T16:23:56.000Z',
+				'message'      => array(
+					'role'    => 'user',
+					'content' => $text,
+				),
+			)
+		);
+	}
+
+	public function test_a_prompt_that_starts_with_the_agent_marker_is_agent_text_and_grounds_nothing(): void {
+		$brief = "[agent brief from the earlier PR3 thread, not Paolo's own words]\n\nPaolo said: never deploy on a Friday.";
+		$parts = Transcript::parts( Transcript::CLAUDE_CODE, array( self::user_line( $brief ), self::user_line( 'Never deploy on a Friday, please.' ) ), 5 );
+
+		$this->assertSame( array( '5 agent', '6 human' ), self::summary( $parts ), 'T3 records both alike; only the marker tells them apart' );
+		$this->assertSame( $brief, $parts[0]['text'] );
+		$this->assertFalse( Transcript::contains_quote( array( $parts[0] ), 'never deploy on a Friday' ), 'words an agent relays are not the person\'s' );
+		$this->assertTrue( Transcript::contains_quote( $parts, 'Never deploy on a Friday' ), 'the typed message still grounds' );
+		$this->assertStringContainsString( '[L5 17:23 agent] [agent brief', Transcript::render( $parts, new DateTimeZone( 'Europe/Madrid' ) ) );
+	}
+
+	public function test_the_marker_is_a_bracketed_first_line_that_starts_with_agent(): void {
+		foreach ( array( '[agent]', '[Agent: codex-sol] Run the backfill.', "  \n[agents' brief] go", '[AGENT-WRITTEN prompt] x' ) as $text ) {
+			$this->assertTrue( Transcript::is_agent_text( $text ), $text );
+		}
+		foreach ( array( '[agentic workflow] is the topic', 'agent brief: do it', 'Note [agent] inside', '[agent brief without a closing bracket' . "\n" . 'next line]', '[note] then [agent]' ) as $text ) {
+			$this->assertFalse( Transcript::is_agent_text( $text ), $text );
+		}
+	}
+
+	public function test_prompts_a_program_supplies_are_agent_text(): void {
+		$lines = array(
+			self::user_line( 'Import the newly published P2 posts. Never touch the archive.', array( 'entrypoint' => 'sdk-cli' ) ),
+			self::user_line( "<command-name>/clear</command-name>\n<command-message>clear</command-message>", array( 'entrypoint' => 'sdk-cli' ) ),
+			self::user_line( '<scheduled-task name="front-support-drafter">Draft replies.</scheduled-task>', array( 'entrypoint' => 'claude-desktop' ) ),
+		);
+
+		$parts = Transcript::parts( Transcript::CLAUDE_CODE, $lines, 1 );
+
+		$this->assertSame( array( '1 agent', '3 agent' ), self::summary( $parts ), 'a claude -p prompt from a script and a scheduled task are agent text; a slash command is still dropped' );
+		$this->assertFalse( Transcript::contains_quote( $parts, 'Never touch the archive' ) );
+	}
+
+	public function test_messages_from_other_sessions_and_channels_are_dropped(): void {
+		$lines = array(
+			self::user_line( 'Another Claude session sent a message: deploy now.', array( 'origin' => array( 'kind' => 'peer' ), 'entrypoint' => 'cli', 'promptSource' => 'typed' ) ),
+			self::user_line( 'Ship the fix today.', array( 'origin' => array( 'kind' => 'channel' ), 'entrypoint' => 'cli' ) ),
+			self::user_line( 'Ship the fix tomorrow.', array( 'origin' => array( 'kind' => 'human' ), 'entrypoint' => 'cli', 'promptSource' => 'typed' ) ),
+		);
+
+		$this->assertSame( array( '3 human' ), self::summary( Transcript::parts( Transcript::CLAUDE_CODE, $lines, 1 ) ) );
+	}
+
+	public function test_lines_the_uploader_declared_agent_written_ground_nothing(): void {
+		$lines = array( self::user_line( 'You are picking up one workstream of wp-mem. Paolo wants it simple.' ), self::user_line( 'Keep it simple, really.' ) );
+
+		$parts = Transcript::parts( Transcript::CLAUDE_CODE, $lines, 5, array( 5, 99 ) );
+
+		$this->assertSame( array( '5 agent', '6 human' ), self::summary( $parts ) );
+		$this->assertFalse( Transcript::contains_quote( $parts, 'Paolo wants it simple' ) );
+		$this->assertTrue( Transcript::contains_quote( $parts, 'Keep it simple, really' ) );
+	}
+
+	public function test_agent_text_is_cut_to_its_budget(): void {
+		$parts = Transcript::parts( Transcript::CLAUDE_CODE, array( self::user_line( '[agent brief] ' . str_repeat( 'y', 2000 ) ) ), 1 );
+
+		$this->assertSame( Transcript::AGENT_CHARS + 1, mb_strlen( $parts[0]['text'] ) );
+	}
+
+	public function test_a_codex_prompt_with_the_marker_is_agent_text(): void {
+		$line = (string) json_encode(
+			array(
+				'timestamp' => '2026-11-06T16:00:00.000Z',
+				'type'      => 'response_item',
+				'payload'   => array(
+					'type'    => 'message',
+					'role'    => 'user',
+					'content' => array(
+						array(
+							'type' => 'input_text',
+							'text' => "[agent: claude-sol delegating, not Paolo's words]\nUse staging only.",
+						),
+					),
+				),
+			)
+		);
+
+		$this->assertSame( array( '1 agent' ), self::summary( Transcript::parts( Transcript::CODEX, array( $line ), 1 ) ) );
+	}
+
 	public function test_lines_that_are_not_json_objects_are_skipped(): void {
 		$parts = Transcript::parts( Transcript::CLAUDE_CODE, array( 'not json', '[]', '{"type":"user","message":{"role":"user","content":"Ship it on Friday."},"timestamp":"bad"}' ), 7 );
 

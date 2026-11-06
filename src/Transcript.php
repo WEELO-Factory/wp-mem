@@ -3,10 +3,19 @@
  * Transcript lines to turn parts, under the input rule.
  *
  * The rule is defined by content block, not by message role. A part is one
- * block of one JSONL line, of one of five kinds:
+ * block of one JSONL line, of one of six kinds:
  *
  * - `human`: text a person typed into a user-role entry. Only these ground
  *   `user_said` and the authority classes (D17).
+ * - `agent`: a prompt another agent or a program wrote into a user-role
+ *   entry, cut to 1,500 characters. It explains the session's task and
+ *   grounds nothing. Some apps record an agent's prompt exactly like a typed
+ *   one (T3 Code, and the `claude -p` runs an agent starts from it), so an
+ *   agent marks what it writes: a first line in square brackets that starts
+ *   with "agent", such as "[agent brief from claude-sol, not Paolo's
+ *   words]". Prompts of `claude -p` runs started from a script (entrypoint
+ *   `sdk-cli`), scheduled-task prompts, and lines the uploader declared
+ *   agent-written are agent text too.
  * - `assistant`: assistant text. Thinking blocks are dropped.
  * - `tool_use`: the tool name and its arguments, cut to 500 characters.
  * - `tool_result`: the first 200 characters of a tool result. Answers to
@@ -15,9 +24,9 @@
  *
  * System-injected content is dropped whole: system reminders, slash commands
  * and their output, hook output, task notifications, skill bodies, compaction
- * summaries (F3), interrupted-request markers, subagent prompts, and on Codex
- * the AGENTS.md and environment blocks and the auto-approval reviewer's
- * prompts (F2).
+ * summaries (F3), interrupted-request markers, subagent prompts, messages
+ * from other sessions and channels, and on Codex the AGENTS.md and
+ * environment blocks and the auto-approval reviewer's prompts (F2).
  *
  * @package WpMem
  */
@@ -37,6 +46,7 @@ final class Transcript {
 	public const TOOL_USE_CHARS    = 500;
 	public const TOOL_RESULT_CHARS = 200;
 	public const PASTED_CHARS      = 500;
+	public const AGENT_CHARS       = 1500;
 
 	/** A quote shorter than this, once normalized, is too weak to ground anything. */
 	public const MIN_QUOTE_CHARS = 8;
@@ -65,17 +75,30 @@ final class Transcript {
 		'The following is the Codex agent history whose request action you are assessing',
 	);
 
+	/** The first line of a prompt an agent wrote: "[agent ...]", in any case. */
+	private const AGENT_MARKER = '/^\[agents?(?![a-z])[^\]\n]*\]/i';
+
+	/** Text that starts with one of these was supplied by a program, not typed. */
+	private const AGENT_PREFIXES = array(
+		'<scheduled-task',
+	);
+
+	/** Claude Code entrypoints whose prompts come from a program: `claude -p` started by a script. */
+	private const AGENT_ENTRYPOINTS = array( 'sdk-cli' );
+
 	/** Spans removed from human text before anything else reads it. */
 	private const SYSTEM_SPANS = '/<(system-reminder|user-prompt-submit-hook)\b[^>]*>.*?<\/\1>/s';
 
 	private const PASTED_SPAN = '/<pasted_content\b[^>]*>(.*?)<\/pasted_content>/s';
 
 	/**
-	 * @param list<string> $lines Raw JSONL lines without their newlines; the first is line $first_line.
+	 * @param list<string> $lines       Raw JSONL lines without their newlines; the first is line $first_line.
+	 * @param list<int>    $agent_lines Lines the uploader declared agent-written: their typed text becomes agent text.
 	 * @return list<array{line: int, time: ?int, kind: string, text: string}>
 	 */
-	public static function parts( string $harness, array $lines, int $first_line ): array {
-		$parts = array();
+	public static function parts( string $harness, array $lines, int $first_line, array $agent_lines = array() ): array {
+		$parts    = array();
+		$declared = array_flip( $agent_lines );
 		foreach ( $lines as $offset => $raw ) {
 			$entry = json_decode( $raw );
 			if ( ! is_object( $entry ) ) {
@@ -85,6 +108,10 @@ final class Transcript {
 			$time = self::time_of( $entry );
 			$found = self::CODEX === $harness ? self::codex_parts( $entry ) : self::claude_parts( $entry );
 			foreach ( $found as [ $kind, $text ] ) {
+				if ( 'human' === $kind && isset( $declared[ $line ] ) ) {
+					$kind = 'agent';
+					$text = self::cut( $text, self::AGENT_CHARS );
+				}
 				$parts[] = array(
 					'line' => $line,
 					'time' => $time,
@@ -116,6 +143,7 @@ final class Transcript {
 	public static function render( array $parts, DateTimeZone $timezone ): string {
 		$labels = array(
 			'human'       => 'user',
+			'agent'       => 'agent',
 			'assistant'   => 'assistant',
 			'tool_use'    => 'tool_use',
 			'tool_result' => 'tool_result',
@@ -125,7 +153,7 @@ final class Transcript {
 		foreach ( $parts as $part ) {
 			$label = $labels[ $part['kind'] ] ?? $part['kind'];
 			$when  = '';
-			if ( null !== $part['time'] && in_array( $part['kind'], array( 'human', 'assistant' ), true ) ) {
+			if ( null !== $part['time'] && in_array( $part['kind'], array( 'human', 'agent', 'assistant' ), true ) ) {
 				$when = ' ' . wp_date( 'H:i', $part['time'], $timezone );
 			}
 			$out[] = sprintf( '[L%d%s %s] %s', $part['line'], $when, $label, $part['text'] );
@@ -196,9 +224,13 @@ final class Transcript {
 			return $parts;
 		}
 
-		// A user-role entry the harness wrote, or a subagent's prompt from its parent agent.
+		// A user-role entry the harness wrote, a subagent's prompt from its parent agent, or a
+		// message from another session or a channel: anything whose recorded origin is not a person.
+		$origin   = is_object( $entry->origin ?? null ) ? (string) ( $entry->origin->kind ?? '' ) : '';
 		$injected = ! empty( $entry->isMeta ) || ! empty( $entry->isCompactSummary ) || ! empty( $entry->isVisibleInTranscriptOnly )
-			|| ! empty( $entry->isSidechain ) || 'system' === ( $entry->promptSource ?? '' );
+			|| ! empty( $entry->isSidechain ) || 'system' === ( $entry->promptSource ?? '' )
+			|| ( '' !== $origin && 'human' !== $origin );
+		$program  = in_array( (string) ( $entry->entrypoint ?? '' ), self::AGENT_ENTRYPOINTS, true );
 
 		$parts = array();
 		foreach ( $blocks as $block ) {
@@ -209,7 +241,7 @@ final class Transcript {
 			if ( 'tool_result' === $block_type ) {
 				$parts[] = array( 'tool_result', self::cut( self::tool_result_text( $block->content ?? '' ), self::TOOL_RESULT_CHARS ) );
 			} elseif ( 'text' === $block_type && ! $injected ) {
-				array_push( $parts, ...self::human_parts( (string) ( $block->text ?? '' ) ) );
+				array_push( $parts, ...self::human_parts( (string) ( $block->text ?? '' ), $program ) );
 			}
 		}
 		return $parts;
@@ -250,18 +282,24 @@ final class Transcript {
 	}
 
 	/**
-	 * Splits a user text block into the person's words and any pasted content.
+	 * Splits a user text block into the person's words and any pasted content,
+	 * or keeps it whole as agent text when an agent or a program wrote it.
 	 *
+	 * @param bool $program The entry's prompt came from a program, whatever its text says.
 	 * @return list<array{0: string, 1: string}>
 	 */
-	private static function human_parts( string $text ): array {
+	private static function human_parts( string $text, bool $program = false ): array {
 		$trimmed = ltrim( $text );
 		foreach ( self::SYSTEM_PREFIXES as $prefix ) {
 			if ( str_starts_with( $trimmed, $prefix ) ) {
 				return array();
 			}
 		}
-		$text   = (string) preg_replace( self::SYSTEM_SPANS, ' ', $text );
+		$text = (string) preg_replace( self::SYSTEM_SPANS, ' ', $text );
+		if ( $program || self::is_agent_text( $trimmed ) ) {
+			$text = trim( (string) preg_replace( self::PASTED_SPAN, '$1', $text ) );
+			return '' === $text ? array() : array( array( 'agent', self::cut( $text, self::AGENT_CHARS ) ) );
+		}
 		$parts  = array();
 		$pasted = array();
 		$text   = (string) preg_replace_callback(
@@ -282,6 +320,20 @@ final class Transcript {
 			}
 		}
 		return $parts;
+	}
+
+	/**
+	 * Whether a prompt says an agent or a program wrote it: the agent marker
+	 * on its first line, or a scheduled-task wrapper.
+	 */
+	public static function is_agent_text( string $text ): bool {
+		$text = ltrim( $text );
+		foreach ( self::AGENT_PREFIXES as $prefix ) {
+			if ( str_starts_with( $text, $prefix ) ) {
+				return true;
+			}
+		}
+		return 1 === preg_match( self::AGENT_MARKER, $text );
 	}
 
 	private static function tool_result_text( mixed $content ): string {

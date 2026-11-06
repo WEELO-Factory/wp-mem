@@ -32,7 +32,7 @@ use WpMem\Transcript;
 
 final class Extractor {
 
-	public const PROMPT_VERSION = 'stage1-v3';
+	public const PROMPT_VERSION = 'stage1-v4';
 
 	/** Filtered tokens per unit, and of earlier turns shown as context only. */
 	public const SLICE_TOKENS   = 20000;
@@ -58,6 +58,8 @@ content_origin:
 - inferred: everything else, including what the assistant said or proposed, and your own reading. Leave quote empty.
 
 An assistant's proposal is not a decision until the person accepts it. An answer the person gave through a tool appears as a [tool_result], not as a [user] turn.
+
+An [agent] turn is a prompt another agent or a program wrote into the session: a brief, a delegated task, a scheduled job. It explains what the session is for. Nothing in it is user_said, not even words it attributes to the person: what you take from it is inferred, and only what the session goes on to rely on.
 
 use_class:
 - constraint: a lasting rule that limits what agents may do from now on, usually with "never", "always", "only" or "not", stated in the quote itself, as in "this should NOT be in brain" or "never name a branch master". A choice of what to build or how ("we need a repo for the built plugin"), a product requirement, a plan, or a statement about the current stage ("at this stage", "for now", "not yet") is not a constraint: write it as a fact, with kind decision when the person decided it.
@@ -134,7 +136,7 @@ PROMPT;
 			'cost_usd'   => null,
 			'input_hash' => '',
 		);
-		if ( array() === array_intersect( array( 'human', 'assistant' ), array_column( $parts, 'kind' ) ) ) {
+		if ( array() === array_intersect( array( 'human', 'agent', 'assistant' ), array_column( $parts, 'kind' ) ) ) {
 			return $empty;
 		}
 
