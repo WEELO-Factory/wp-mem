@@ -45,8 +45,11 @@ final class RunnerTest extends TestCase {
 	/** @var list<array<string, mixed>> */
 	private array $post_updates = array();
 
-	/** @var array<int, array<string, string>> Capture id => meta that differs from the default capture's. */
+	/** @var array<int, array<string, mixed>> Post id => meta that differs from the default capture's. */
 	private array $capture_meta = array();
+
+	/** @var array<int, string> Post id => status, for the memories get_post returns. */
+	private array $statuses = array();
 
 	protected function setUp(): void {
 		parent::setUp();
@@ -59,6 +62,7 @@ final class RunnerTest extends TestCase {
 		$this->earlier_outputs = array();
 		$this->post_updates    = array();
 		$this->capture_meta    = array();
+		$this->statuses        = array();
 
 		$lines = TranscriptTest::fixture( 'claude-code' );
 		$this->chunk( 42, 1, array_slice( $lines, 0, 10 ) );
@@ -264,6 +268,122 @@ final class RunnerTest extends TestCase {
 		$this->assertFalse( $day['over_budget'] );
 		$this->assertSame( 'default, measured on 2026-11-06', $estimate['ratio_source'] );
 		$this->assertSame( array(), $this->extracted, 'estimating calls no model' );
+	}
+
+	/**
+	 * Memories 64 and 901 as get_post and the meta functions see them, with their statuses.
+	 */
+	private function memories(): void {
+		$this->capture_meta[64]  = array( Model::meta_key( 'valid_from' ) => '2026-11-01T09:00:00Z' );
+		$this->capture_meta[901] = array( Model::meta_key( 'valid_from' ) => '2026-11-03T22:00:00Z' );
+		$this->statuses          = array(
+			64  => 'publish',
+			901 => 'publish',
+		);
+		Functions\when( 'get_post' )->alias( fn ( int $id ) => isset( $this->statuses[ $id ] ) ? new \WP_Post( array( 'ID' => $id, 'post_status' => $this->statuses[ $id ] ) ) : null );
+		Functions\when( 'update_post_meta' )->alias(
+			function ( int $id, string $key, $value ): bool {
+				$this->capture_meta[ $id ][ $key ] = $value;
+				return true;
+			}
+		);
+		Functions\when( 'wp_update_post' )->alias(
+			function ( array $postarr ): int {
+				$this->post_updates[] = $postarr;
+				if ( isset( $postarr['post_status'] ) ) {
+					$this->statuses[ (int) $postarr['ID'] ] = $postarr['post_status'];
+				}
+				return (int) $postarr['ID'];
+			}
+		);
+	}
+
+	public function test_a_supersession_is_recorded_then_made_as_the_unit_commits(): void {
+		$this->memories();
+		$this->extract_results = array(
+			array(
+				'memory_ids'     => array( 901 ),
+				'dropped'        => 0,
+				'model'          => 'claude-haiku-5-5',
+				'tokens_in'      => 1000,
+				'tokens_out'     => 200,
+				'cost_usd'       => null,
+				'input_hash'     => str_repeat( 'a', 64 ),
+				'supersessions'  => array(
+					array(
+						'earlier' => 64,
+						'later'   => 901,
+					),
+				),
+				'contradictions' => 0,
+			),
+		);
+
+		$report = $this->runner()->stage1();
+
+		$this->assertSame( 1, $report['units'][0]['superseded'] );
+		$this->assertSame( 'superseded', $this->statuses[64] );
+		$this->assertSame( '2026-11-03T22:00:00Z', $this->capture_meta[64][ Model::meta_key( 'valid_until' ) ], 'valid until the later memory\'s own time' );
+		$this->assertSame( 901, $this->capture_meta[64][ Model::meta_key( 'superseded_by' ) ] );
+		$this->assertSame( 64, $this->capture_meta[901][ Model::meta_key( 'supersedes' ) ] );
+		$changes = json_decode( (string) $this->units->rows[1]['changes'], true );
+		$this->assertSame( 'publish', $changes[0]['prior_status'], 'the unit row keeps what it replaced' );
+		$this->assertSame( 'done', $this->units->rows[1]['status'] );
+	}
+
+	public function test_a_unit_that_died_after_its_changes_is_undone_before_it_runs_again(): void {
+		$this->memories();
+		$dead = $this->units->claim( 'extract', 42, '2026-11-03', 1, 10, Runner::LEASE_SECONDS );
+		$this->units->update(
+			(int) $dead['id'],
+			(string) $dead['lease_token'],
+			array(
+				'changes' => (string) json_encode(
+					array(
+						array(
+							'earlier'             => 64,
+							'later'               => 901,
+							'valid_until'         => '2026-11-03T22:00:00Z',
+							'prior_status'        => 'publish',
+							'prior_valid_until'   => '',
+							'prior_superseded_by' => 0,
+							'prior_supersedes'    => 0,
+						),
+					)
+				),
+			)
+		);
+		// It made its change, then died before it was done.
+		$this->statuses[64]                                          = 'superseded';
+		$this->capture_meta[64][ Model::meta_key( 'superseded_by' ) ] = 901;
+		$this->capture_meta[64][ Model::meta_key( 'valid_until' ) ]   = '2026-11-03T22:00:00Z';
+		$this->capture_meta[901][ Model::meta_key( 'supersedes' ) ]   = 64;
+		$this->earlier_outputs                                       = array( 901 );
+		$this->units->now                                           += Runner::LEASE_SECONDS + 1;
+
+		$this->runner()->stage1();
+
+		$this->assertSame( 'publish', $this->statuses[64], 'the supersession it made is reverted (O3)' );
+		$this->assertSame( 0, $this->capture_meta[64][ Model::meta_key( 'superseded_by' ) ] );
+		$this->assertSame( '', $this->capture_meta[64][ Model::meta_key( 'valid_until' ) ] );
+		$this->assertSame( 'retired', $this->statuses[901], 'what it wrote is retired, never deleted' );
+		$this->assertSame( 2, $this->units->rows[1]['attempts'] );
+		$this->assertSame( 'done', $this->units->rows[1]['status'] );
+		$this->assertNull( $this->units->rows[1]['changes'], 'the re-run made no supersession of its own' );
+	}
+
+	public function test_a_revert_leaves_a_memory_a_later_unit_changed_since(): void {
+		$this->memories();
+		$dead = $this->units->claim( 'extract', 42, '2026-11-03', 1, 10, Runner::LEASE_SECONDS );
+		$this->units->update( (int) $dead['id'], (string) $dead['lease_token'], array( 'changes' => (string) json_encode( array( array( 'earlier' => 64, 'later' => 901, 'valid_until' => '', 'prior_status' => 'publish', 'prior_valid_until' => '', 'prior_superseded_by' => 0, 'prior_supersedes' => 0 ) ) ) ) );
+		$this->statuses[64]                                          = 'superseded';
+		$this->capture_meta[64][ Model::meta_key( 'superseded_by' ) ] = 905;
+		$this->units->now                                           += Runner::LEASE_SECONDS + 1;
+
+		$this->runner()->stage1();
+
+		$this->assertSame( 'superseded', $this->statuses[64] );
+		$this->assertSame( 905, $this->capture_meta[64][ Model::meta_key( 'superseded_by' ) ] );
 	}
 
 	public function test_a_later_run_continues_from_the_last_digested_line(): void {

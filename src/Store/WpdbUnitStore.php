@@ -68,6 +68,18 @@ final class WpdbUnitStore implements UnitStore {
 		return is_array( $row ) ? self::typed( $row ) : null;
 	}
 
+	public function update( int $id, string $token, array $fields ): bool {
+		global $wpdb;
+		return false !== $wpdb->update(
+			Schema::units(),
+			$fields,
+			array(
+				'id'          => $id,
+				'lease_token' => $token,
+			)
+		);
+	}
+
 	public function finish( int $id, string $token, array $fields ): bool {
 		global $wpdb;
 		$fields['finished_gmt'] = gmdate( 'Y-m-d H:i:s' );

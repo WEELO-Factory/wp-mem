@@ -14,7 +14,8 @@
     "use_class": "constraint",
     "quote": "keep the release branch named main, never master",
     "line": 2,
-    "importance": 5
+    "importance": 5,
+    "conflicts_with": 0
    },
    {
     "kind": "decision",
@@ -24,7 +25,8 @@
     "use_class": "fact",
     "quote": "SSH first",
     "line": 12,
-    "importance": 4
+    "importance": 4,
+    "conflicts_with": 0
    },
    {
     "kind": "fact",
@@ -34,7 +36,8 @@
     "use_class": "fact",
     "quote": "disk full on /dev/disk3",
     "line": 11,
-    "importance": 2
+    "importance": 2,
+    "conflicts_with": 0
    },
    {
     "kind": "fact",
@@ -44,7 +47,8 @@
     "use_class": "fact",
     "quote": "",
     "line": 99,
-    "importance": 1
+    "importance": 1,
+    "conflicts_with": 0
    },
    {
     "kind": "preference",
@@ -54,7 +58,8 @@
     "use_class": "fact",
     "quote": "yes, add the alias",
     "line": 15,
-    "importance": 2
+    "importance": 2,
+    "conflicts_with": 0
    },
    {
     "kind": "fact",
@@ -64,7 +69,8 @@
     "use_class": "observation",
     "quote": "",
     "line": 5,
-    "importance": 1
+    "importance": 1,
+    "conflicts_with": 0
    }
   ]
  }

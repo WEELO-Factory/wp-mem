@@ -74,6 +74,9 @@ final class Model {
 		'content_hash'       => 'string',
 		'supersedes'         => 'integer',
 		'superseded_by'      => 'integer',
+		// A conflict stage 1 found but could not settle: the other memory and why (weaker_provenance, same_time).
+		'contradicts'        => 'integer',
+		'contradiction'      => 'string',
 		'valid_from'         => 'string',
 		'valid_until'        => 'string',
 		'redactions'         => 'integer',

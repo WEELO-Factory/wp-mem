@@ -13,9 +13,10 @@
  * is claimed atomically, a failed unit is retried by the next run, and a
  * unit that failed three times is skipped and listed for the owner. Stage 1
  * stops for the day at the provisional budget of 500,000 provider-reported
- * input tokens, accrued across runs (A8). Crash recovery that reverts
- * supersessions waits for PR3 (O3); here a retried unit retires what its
- * earlier attempt wrote before it runs again.
+ * input tokens, accrued across runs (A8). A unit's supersessions are
+ * recorded on its row, with the values they replace, before they are made,
+ * and made only as it commits; a unit that failed or died is re-run after
+ * those changes are reverted and what it wrote is retired (O3).
  *
  * @package WpMem
  */
@@ -654,7 +655,10 @@ final class Runner {
 		$id    = (int) $row['id'];
 		$token = (string) $row['lease_token'];
 		if ( (int) $row['attempts'] > 1 ) {
+			// An earlier attempt failed or died: undo what it changed, then retire what it wrote (O3).
+			$this->revert_changes( $row );
 			$this->retire_outputs( $id );
+			$this->units->update( $id, $token, array( 'changes' => null ) );
 		}
 		if ( (int) $row['attempts'] > self::MAX_ATTEMPTS ) {
 			$this->units->finish( $id, $token, array( 'status' => 'skipped', 'error' => sprintf( 'gave up after %d failed attempts', self::MAX_ATTEMPTS ) ) );
@@ -670,6 +674,12 @@ final class Runner {
 				'status' => 'failed',
 				'error'  => $result->get_error_code(),
 			);
+		}
+		// The unit commits: its status changes are recorded first, then made, then the unit is done.
+		$changes = $this->plan_changes( (array) ( $result['supersessions'] ?? array() ) );
+		if ( array() !== $changes ) {
+			$this->units->update( $id, $token, array( 'changes' => (string) wp_json_encode( $changes ) ) );
+			$this->apply_changes( $changes );
 		}
 		$this->units->finish(
 			$id,
@@ -687,10 +697,83 @@ final class Runner {
 			)
 		);
 		return $outcome + array(
-			'status'    => 'done',
-			'memories'  => count( $result['memory_ids'] ),
-			'tokens_in' => $result['tokens_in'],
+			'status'         => 'done',
+			'memories'       => count( $result['memory_ids'] ),
+			'tokens_in'      => $result['tokens_in'],
+			'superseded'     => count( $changes ),
+			'contradictions' => (int) ( $result['contradictions'] ?? 0 ),
 		);
+	}
+
+	/**
+	 * What each supersession will change, with the values it replaces: the earlier memory
+	 * becomes superseded by the later, valid until the later one's own time. A pair whose
+	 * memories are no longer both active is left alone.
+	 *
+	 * @param array<int, mixed> $pairs list<array{earlier: int, later: int}>
+	 * @return list<array<string, mixed>>
+	 */
+	private function plan_changes( array $pairs ): array {
+		$changes = array();
+		foreach ( $pairs as $pair ) {
+			$earlier = get_post( (int) ( $pair['earlier'] ?? 0 ) );
+			$later   = get_post( (int) ( $pair['later'] ?? 0 ) );
+			if ( ! $earlier instanceof \WP_Post || ! $later instanceof \WP_Post || 'publish' !== $earlier->post_status || 'publish' !== $later->post_status ) {
+				continue;
+			}
+			$changes[] = array(
+				'earlier'             => (int) $earlier->ID,
+				'later'               => (int) $later->ID,
+				'valid_until'         => (string) get_post_meta( $later->ID, Model::meta_key( 'valid_from' ), true ),
+				'prior_status'        => $earlier->post_status,
+				'prior_valid_until'   => (string) get_post_meta( $earlier->ID, Model::meta_key( 'valid_until' ), true ),
+				'prior_superseded_by' => (int) get_post_meta( $earlier->ID, Model::meta_key( 'superseded_by' ), true ),
+				'prior_supersedes'    => (int) get_post_meta( $later->ID, Model::meta_key( 'supersedes' ), true ),
+			);
+		}
+		return $changes;
+	}
+
+	/**
+	 * @param list<array<string, mixed>> $changes
+	 */
+	private function apply_changes( array $changes ): void {
+		foreach ( $changes as $change ) {
+			wp_update_post(
+				array(
+					'ID'          => $change['earlier'],
+					'post_status' => 'superseded',
+				)
+			);
+			update_post_meta( $change['earlier'], Model::meta_key( 'valid_until' ), $change['valid_until'] );
+			update_post_meta( $change['earlier'], Model::meta_key( 'superseded_by' ), $change['later'] );
+			update_post_meta( $change['later'], Model::meta_key( 'supersedes' ), $change['earlier'] );
+		}
+	}
+
+	/**
+	 * Undoes the status changes an attempt recorded, newest first, and only where its own
+	 * values still stand: a later unit may have changed the memory since.
+	 *
+	 * @param array<string, mixed> $row The unit's row as claimed.
+	 */
+	private function revert_changes( array $row ): void {
+		$changes = json_decode( (string) ( $row['changes'] ?? '' ), true );
+		foreach ( array_reverse( is_array( $changes ) ? $changes : array() ) as $change ) {
+			if ( (int) $change['later'] === (int) get_post_meta( (int) $change['earlier'], Model::meta_key( 'superseded_by' ), true ) ) {
+				wp_update_post(
+					array(
+						'ID'          => (int) $change['earlier'],
+						'post_status' => (string) $change['prior_status'],
+					)
+				);
+				update_post_meta( (int) $change['earlier'], Model::meta_key( 'valid_until' ), (string) $change['prior_valid_until'] );
+				update_post_meta( (int) $change['earlier'], Model::meta_key( 'superseded_by' ), (int) $change['prior_superseded_by'] );
+			}
+			if ( (int) $change['earlier'] === (int) get_post_meta( (int) $change['later'], Model::meta_key( 'supersedes' ), true ) ) {
+				update_post_meta( (int) $change['later'], Model::meta_key( 'supersedes' ), (int) $change['prior_supersedes'] );
+			}
+		}
 	}
 
 	/**
@@ -700,7 +783,7 @@ final class Runner {
 		$ids = get_posts(
 			array(
 				'post_type'     => Model::POST_TYPE,
-				'post_status'   => array( 'publish', 'quarantine' ),
+				'post_status'   => array( 'publish', 'quarantine', 'superseded' ),
 				'fields'        => 'ids',
 				'numberposts'   => 100,
 				'no_found_rows' => true,

@@ -340,6 +340,8 @@ final class Abilities {
 					'valid_until'       => $string,
 					'supersedes'        => $integer,
 					'superseded_by'     => $integer,
+					'contradicts'       => $integer,
+					'contradiction'     => $string,
 					'derived_from'      => array(
 						'type'  => 'array',
 						'items' => $integer,
@@ -644,6 +646,8 @@ final class Abilities {
 			'valid_until'       => $meta( 'valid_until' ),
 			'supersedes'        => (int) $meta( 'supersedes' ),
 			'superseded_by'     => (int) $meta( 'superseded_by' ),
+			'contradicts'       => (int) $meta( 'contradicts' ),
+			'contradiction'     => $meta( 'contradiction' ),
 			'derived_from'      => array_map( 'intval', (array) get_post_meta( $id, Model::meta_key( 'derived_from' ), false ) ),
 			'quarantine_reason' => $meta( 'quarantine_reason' ),
 			'date_gmt'          => $post->post_date_gmt,

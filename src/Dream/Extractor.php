@@ -13,7 +13,16 @@
  * never the extraction time; secrets quarantine. Memories land through the
  * same write path as `remember`, with `derived_from` pointing at the capture.
  *
- * PR2 keeps stage 1 minimal: no supersession and no crash recovery (D18).
+ * Supersession (C5, O4): the prompt shows what the session already stored
+ * and the other sessions' active memories most related to the slice, and a
+ * memory may name one it cannot hold together with. The pair is settled by
+ * time, not by reading order: the later one supersedes the earlier when its
+ * provenance is at least as strong (inferred, tool_output, user_said,
+ * human_confirmed, weakest first), so a statement that arrives late, from a
+ * backfill, is stored already superseded instead of overturning a newer one.
+ * A weaker later memory, or two at the same moment, is a contradiction for
+ * the owner and changes no status. Status changes are returned for the
+ * runner to apply when the unit commits (O3).
  *
  * @package WpMem
  */
@@ -39,6 +48,13 @@ final class Extractor {
 	public const CONTEXT_TOKENS = 2000;
 
 	public const MAX_MEMORIES = 12;
+
+	/** Memories of the session, and of other sessions, shown for dedupe and supersession. */
+	public const REMEMBERED = 40;
+	public const ACTIVE     = 25;
+
+	/** Words too common to relate a memory to a slice. */
+	private const STOPWORDS = array( 'the', 'and', 'for', 'that', 'this', 'with', 'from', 'are', 'was', 'were', 'but', 'not', 'you', 'your', 'its', 'has', 'have', 'had', 'can', 'will', 'would', 'should', 'could', 'into', 'than', 'then', 'them', 'they', 'their', 'there', 'what', 'when', 'which', 'who', 'how', 'all', 'any', 'each', 'one', 'two', 'also', 'only', 'just', 'now', 'out', 'use', 'used', 'uses', 'about', 'after', 'before', 'again', 'more', 'most', 'some', 'such', 'very', 'does', 'did', 'done', 'yes', 'okay', 'let', 'lets', 'need', 'needs', 'want', 'wants', 'make', 'made', 'here', 'where', 'why', 'our', 'his', 'her', 'she', 'him', 'too', 'via', 'per', 'get', 'got', 'set', 'run', 'see', 'say', 'said', 'agent', 'agents', 'paolo', 'session', 'user', 'assistant', 'tool', 'file', 'files', 'line', 'lines' );
 
 	/** Kinds stage 1 may write; summaries and captures are not among them. */
 	public const KINDS = array( 'decision', 'commitment', 'preference', 'guideline', 'fact', 'event', 'procedure' );
@@ -67,7 +83,9 @@ use_class:
 - observation: something seen in tool output.
 - fact: everything else.
 
-Skip greetings, acknowledgements, transient debugging steps, requests that were simply carried out, events that matter only within this session, and anything an agent could read from the code or the files. Extract only from the lines inside <slice>; <context> is earlier conversation, shown to explain the slice. <remembered> lists what is already stored for this session: do not repeat it. Return at most 12 memories; none is a fine answer.
+Skip greetings, acknowledgements, transient debugging steps, requests that were simply carried out, events that matter only within this session, and anything an agent could read from the code or the files. Extract only from the lines inside <slice>; <context> is earlier conversation, shown to explain the slice. Return at most 12 memories; none is a fine answer.
+
+<remembered> lists what this session already stored, and <active> what other sessions stored that may bear on the slice, each with its id, kind, provenance, use class and date. Do not repeat them. When a memory you write cannot hold together with one of them, because the person changed a decision, a fact moved on, or the two disagree, set conflicts_with to that id; otherwise set it to 0. Two memories that can both be true do not conflict.
 
 importance: 5 for a decision or constraint that changes how agents work, 1 for a minor detail.
 
@@ -107,8 +125,9 @@ PROMPT;
 							'quote'          => $string,
 							'line'           => array( 'type' => 'integer' ),
 							'importance'     => array( 'type' => 'integer' ),
+							'conflicts_with' => array( 'type' => 'integer' ),
 						),
-						'required'             => array( 'kind', 'title', 'content', 'content_origin', 'use_class', 'quote', 'line', 'importance' ),
+						'required'             => array( 'kind', 'title', 'content', 'content_origin', 'use_class', 'quote', 'line', 'importance', 'conflicts_with' ),
 						'additionalProperties' => false,
 					),
 				),
@@ -124,33 +143,42 @@ PROMPT;
 	 * @param array{capture_id: int, harness: string, session_id: string, source: string, day: string, first_line: int, last_line: int, unit_id: int} $unit
 	 * @param list<array{line: int, time: ?int, kind: string, text: string}> $parts   The unit's parts.
 	 * @param list<array{line: int, time: ?int, kind: string, text: string}> $context Parts just before the unit, context only.
-	 * @return array{memory_ids: list<int>, dropped: int, model: string, tokens_in: int, tokens_out: int, cost_usd: ?float, input_hash: string}|WP_Error
+	 * @return array{memory_ids: list<int>, dropped: int, model: string, tokens_in: int, tokens_out: int, cost_usd: ?float, input_hash: string, supersessions: list<array{earlier: int, later: int}>, contradictions: int}|WP_Error
 	 */
 	public function extract( array $unit, array $parts, array $context = array() ): array|WP_Error {
 		$empty = array(
-			'memory_ids' => array(),
-			'dropped'    => 0,
-			'model'      => '',
-			'tokens_in'  => 0,
-			'tokens_out' => 0,
-			'cost_usd'   => null,
-			'input_hash' => '',
+			'memory_ids'     => array(),
+			'dropped'        => 0,
+			'model'          => '',
+			'tokens_in'      => 0,
+			'tokens_out'     => 0,
+			'cost_usd'       => null,
+			'input_hash'     => '',
+			'supersessions'  => array(),
+			'contradictions' => 0,
 		);
 		if ( array() === array_intersect( array( 'human', 'agent', 'assistant' ), array_column( $parts, 'kind' ) ) ) {
 			return $empty;
 		}
 
-		$timezone = wp_timezone();
-		$digest   = trim( (string) get_post_field( 'post_content', $unit['capture_id'] ) );
-		$prompt   = sprintf(
-			"Session %s %s, capture %d. Day %s (%s).\n\n<digest>\n%s\n</digest>\n\n<remembered>\n%s\n</remembered>\n\n<context>\n%s\n</context>\n\n<slice lines=\"%d-%d\">\n%s\n</slice>",
+		$timezone   = wp_timezone();
+		$digest     = trim( (string) get_post_field( 'post_content', $unit['capture_id'] ) );
+		$remembered = self::remembered( $unit['session_id'] );
+		$active     = self::active( $parts, $unit['session_id'] );
+		$shown      = array();
+		foreach ( array_merge( $remembered, $active ) as $post ) {
+			$shown[ (int) $post->ID ] = $post;
+		}
+		$prompt = sprintf(
+			"Session %s %s, capture %d. Day %s (%s).\n\n<digest>\n%s\n</digest>\n\n<remembered>\n%s\n</remembered>\n\n<active>\n%s\n</active>\n\n<context>\n%s\n</context>\n\n<slice lines=\"%d-%d\">\n%s\n</slice>",
 			$unit['harness'],
 			$unit['session_id'],
 			$unit['capture_id'],
 			$unit['day'],
 			$timezone->getName(),
 			'' === $digest || self::PENDING_DIGEST === $digest ? '(none yet)' : $digest,
-			self::remembered( $unit['session_id'] ),
+			array() === $remembered ? '(none)' : implode( "\n", array_map( array( self::class, 'listing' ), $remembered ) ),
+			array() === $active ? '(none)' : implode( "\n", array_map( array( self::class, 'listing' ), $active ) ),
 			array() === $context ? '(none)' : Transcript::render( $context, $timezone ),
 			$unit['first_line'],
 			$unit['last_line'],
@@ -162,15 +190,29 @@ PROMPT;
 			return $reply;
 		}
 
-		$ids     = array();
-		$dropped = 0;
+		$ids            = array();
+		$dropped        = 0;
+		$supersessions  = array();
+		$contradictions = 0;
 		foreach ( array_slice( (array) ( $reply['data']['memories'] ?? array() ), 0, self::MAX_MEMORIES ) as $memory ) {
-			$id = is_array( $memory ) ? $this->store( $unit, $parts, $memory, $reply['model'] ) : null;
-			if ( null === $id ) {
+			$stored = is_array( $memory ) ? $this->store( $unit, $parts, $memory, $reply['model'] ) : null;
+			if ( null === $stored ) {
 				++$dropped;
 				continue;
 			}
-			$ids[] = $id;
+			$ids[]  = $stored['id'];
+			$target = (int) ( $memory['conflicts_with'] ?? 0 );
+			if ( 'inserted' !== $stored['status'] || ! isset( $shown[ $target ] ) || $target === $stored['id'] ) {
+				continue; // Only a new, active memory settles a conflict, and only with a memory the prompt showed.
+			}
+			$settled = self::settle( $stored, self::standing_of( $shown[ $target ] ) );
+			if ( isset( $settled['contradiction'] ) ) {
+				update_post_meta( $stored['id'], Model::meta_key( 'contradicts' ), $target );
+				update_post_meta( $stored['id'], Model::meta_key( 'contradiction' ), $settled['contradiction'] );
+				++$contradictions;
+				continue;
+			}
+			$supersessions[] = $settled;
 		}
 		$dropped += max( 0, count( (array) ( $reply['data']['memories'] ?? array() ) ) - self::MAX_MEMORIES );
 
@@ -188,13 +230,52 @@ PROMPT;
 		}
 
 		return array(
-			'memory_ids' => array_values( array_unique( $ids ) ),
-			'dropped'    => $dropped,
-			'model'      => $reply['model'],
-			'tokens_in'  => $reply['tokens_in'],
-			'tokens_out' => $reply['tokens_out'],
-			'cost_usd'   => $reply['cost_usd'],
-			'input_hash' => hash( 'sha256', self::PROMPT_VERSION . "\n" . $prompt ),
+			'memory_ids'     => array_values( array_unique( $ids ) ),
+			'dropped'        => $dropped,
+			'model'          => $reply['model'],
+			'tokens_in'      => $reply['tokens_in'],
+			'tokens_out'     => $reply['tokens_out'],
+			'cost_usd'       => $reply['cost_usd'],
+			'input_hash'     => hash( 'sha256', self::PROMPT_VERSION . "\n" . $prompt ),
+			'supersessions'  => $supersessions,
+			'contradictions' => $contradictions,
+		);
+	}
+
+	/**
+	 * How a new memory and a stored one it conflicts with settle: by time, then provenance.
+	 * The later one supersedes the earlier when its provenance is at least as strong, whichever
+	 * was read first, so a statement arriving late is superseded by the newer one it meets
+	 * (O4). Otherwise, or when both happened at the same moment, it is a contradiction.
+	 *
+	 * @param array{id: int, origin: string, valid_from: int} $new
+	 * @param array{id: int, origin: string, valid_from: int} $old
+	 * @return array{earlier: int, later: int}|array{contradiction: string}
+	 */
+	public static function settle( array $new, array $old ): array {
+		if ( $new['valid_from'] === $old['valid_from'] ) {
+			return array( 'contradiction' => 'same_time' );
+		}
+		[ $earlier, $later ] = $new['valid_from'] > $old['valid_from'] ? array( $old, $new ) : array( $new, $old );
+		$rank                = array_flip( Model::ORIGINS );
+		if ( ( $rank[ $later['origin'] ] ?? 0 ) < ( $rank[ $earlier['origin'] ] ?? 0 ) ) {
+			return array( 'contradiction' => 'weaker_provenance' );
+		}
+		return array(
+			'earlier' => (int) $earlier['id'],
+			'later'   => (int) $later['id'],
+		);
+	}
+
+	/**
+	 * @return array{id: int, origin: string, valid_from: int}
+	 */
+	private static function standing_of( \WP_Post $post ): array {
+		$valid_from = strtotime( (string) get_post_meta( $post->ID, Model::meta_key( 'valid_from' ), true ) );
+		return array(
+			'id'         => (int) $post->ID,
+			'origin'     => (string) get_post_meta( $post->ID, Model::meta_key( 'content_origin' ), true ),
+			'valid_from' => false === $valid_from ? strtotime( $post->post_date_gmt . ' UTC' ) : $valid_from,
 		);
 	}
 
@@ -204,9 +285,9 @@ PROMPT;
 	 * @param array<string, mixed>                                            $unit
 	 * @param list<array{line: int, time: ?int, kind: string, text: string}> $parts
 	 * @param array<string, mixed>                                            $memory
-	 * @return int|null The memory id, or null when the proposal was dropped.
+	 * @return array{id: int, status: string, origin: string, valid_from: int}|null Null when the proposal was dropped.
 	 */
-	private function store( array $unit, array $parts, array $memory, string $model ): ?int {
+	private function store( array $unit, array $parts, array $memory, string $model ): ?array {
 		$line = (int) ( $memory['line'] ?? 0 );
 		if ( $line < $unit['first_line'] || $line > $unit['last_line'] ) {
 			return null; // A citation outside the unit is a hallucination.
@@ -218,7 +299,8 @@ PROMPT;
 		$origin = in_array( $memory['content_origin'] ?? '', array( 'user_said', 'tool_output', 'inferred' ), true ) ? (string) $memory['content_origin'] : 'inferred';
 		$class  = in_array( $memory['use_class'] ?? '', Model::USE_CLASSES, true ) ? (string) $memory['use_class'] : 'fact';
 		$kind   = in_array( $memory['kind'] ?? '', self::KINDS, true ) ? (string) $memory['kind'] : 'fact';
-		$quote  = trim( (string) ( $memory['quote'] ?? '' ) );
+		$quote      = trim( (string) ( $memory['quote'] ?? '' ) );
+		$valid_from = self::time_of_line( $parts, $line ) ?? time();
 
 		$result = Abilities::store(
 			array(
@@ -232,7 +314,7 @@ PROMPT;
 				'harness'           => $unit['harness'],
 				'model'             => $model,
 				'importance'        => min( 5, max( 1, (int) ( $memory['importance'] ?? 3 ) ) ),
-				'valid_from'        => gmdate( 'Y-m-d\TH:i:s\Z', self::time_of_line( $parts, $line ) ?? time() ),
+				'valid_from'        => gmdate( 'Y-m-d\TH:i:s\Z', $valid_from ),
 				'source_ref'        => sprintf( 'capture:%d#L%d', $unit['capture_id'], $line ),
 				'client_request_id' => sprintf( 'stage1:%d:%d:%s', $unit['capture_id'], $line, substr( Model::content_hash( $content ), 0, 16 ) ),
 			),
@@ -243,7 +325,15 @@ PROMPT;
 			),
 			array( $unit['capture_id'] )
 		);
-		return $result instanceof WP_Error ? null : (int) $result['id'];
+		if ( $result instanceof WP_Error ) {
+			return null;
+		}
+		return array(
+			'id'         => (int) $result['id'],
+			'status'     => (string) $result['status'],
+			'origin'     => (string) ( $result['content_origin'] ?? $origin ),
+			'valid_from' => $valid_from,
+		);
 	}
 
 	/**
@@ -263,24 +353,97 @@ PROMPT;
 	}
 
 	/**
-	 * Titles of what agents and earlier units already stored for the session,
-	 * so stage 1 does not write the same claim twice.
+	 * What agents and earlier units already stored for the session, newest first, so stage 1
+	 * neither repeats it nor misses that a later turn reverses it.
+	 *
+	 * @return list<\WP_Post>
 	 */
-	private static function remembered( string $session_id ): string {
+	private static function remembered( string $session_id ): array {
+		return self::active_posts(
+			self::REMEMBERED,
+			array(
+				'key'   => Model::meta_key( 'session_id' ),
+				'value' => $session_id,
+			)
+		);
+	}
+
+	/**
+	 * Other sessions' active memories most related to the slice: the ones sharing its rarer
+	 * words, at least two of them, best first. Newer and older ones alike: a slice may be
+	 * reversed by a later memory as well as reverse an earlier one.
+	 *
+	 * @param list<array{line: int, time: ?int, kind: string, text: string}> $parts
+	 * @return list<\WP_Post>
+	 */
+	private static function active( array $parts, string $session_id ): array {
+		$said  = array_filter( $parts, static fn ( array $part ): bool => in_array( $part['kind'], array( 'human', 'agent', 'assistant' ), true ) );
+		$terms = self::terms( implode( "\n", array_column( $said, 'text' ) ) );
+		if ( array() === $terms ) {
+			return array();
+		}
+		$posts = self::active_posts(
+			500,
+			array(
+				'relation' => 'OR',
+				array(
+					'key'     => Model::meta_key( 'session_id' ),
+					'value'   => $session_id,
+					'compare' => '!=',
+				),
+				array(
+					'key'     => Model::meta_key( 'session_id' ),
+					'compare' => 'NOT EXISTS',
+				),
+			)
+		);
+		$words = array();
+		$df    = array();
+		foreach ( $posts as $post ) {
+			$words[ $post->ID ] = self::terms( $post->post_title . "\n" . mb_substr( $post->post_content, 0, 600 ) );
+			foreach ( array_keys( $words[ $post->ID ] ) as $word ) {
+				$df[ $word ] = ( $df[ $word ] ?? 0 ) + 1;
+			}
+		}
+		$scores = array();
+		foreach ( $posts as $post ) {
+			$shared = array_intersect_key( $words[ $post->ID ], $terms );
+			if ( count( $shared ) < 2 ) {
+				continue;
+			}
+			$score = 0.0;
+			foreach ( array_keys( $shared ) as $word ) {
+				$score += log( ( count( $posts ) + 1 ) / $df[ $word ] );
+			}
+			$scores[ $post->ID ] = $score;
+		}
+		arsort( $scores );
+		$by_id = array();
+		foreach ( $posts as $post ) {
+			$by_id[ $post->ID ] = $post;
+		}
+		return array_values( array_map( static fn ( int $id ): \WP_Post => $by_id[ $id ], array_slice( array_keys( $scores ), 0, self::ACTIVE ) ) );
+	}
+
+	/**
+	 * Active memories, newest first, captures and summaries excluded.
+	 *
+	 * @param array<string|int, mixed> $clause One more meta_query clause.
+	 * @return list<\WP_Post>
+	 */
+	private static function active_posts( int $limit, array $clause ): array {
 		$posts = get_posts(
 			array(
 				'post_type'        => Model::POST_TYPE,
 				'post_status'      => 'publish',
-				'numberposts'      => 40,
+				'numberposts'      => $limit,
 				'orderby'          => 'date',
 				'order'            => 'DESC',
 				'no_found_rows'    => true,
 				'suppress_filters' => false,
 				'meta_query'       => array( // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_query
-					array(
-						'key'   => Model::meta_key( 'session_id' ),
-						'value' => $session_id,
-					),
+					'relation' => 'AND',
+					$clause,
 					array(
 						'key'     => Model::meta_key( 'kind' ),
 						'value'   => Model::MACHINE_KINDS,
@@ -289,13 +452,32 @@ PROMPT;
 				),
 			)
 		);
-		$titles = array();
-		foreach ( $posts as $post ) {
-			if ( $post instanceof \WP_Post ) {
-				$titles[] = '- ' . $post->post_title . ' [[m:' . $post->ID . ']]';
+		return array_values( array_filter( $posts, static fn ( $post ): bool => $post instanceof \WP_Post ) );
+	}
+
+	/**
+	 * One stored memory as the prompt lists it.
+	 */
+	public static function listing( \WP_Post $post ): string {
+		$meta = static fn ( string $name ): string => (string) get_post_meta( $post->ID, Model::meta_key( $name ), true );
+		$body = trim( (string) preg_replace( '/\s+/u', ' ', $post->post_content ) );
+		$body = '' === $body || $body === $post->post_title ? '' : ': ' . ( mb_strlen( $body ) > 160 ? mb_substr( $body, 0, 160 ) . '…' : $body );
+		return sprintf( '- [[m:%d]] %s · %s · %s · %s · %s%s', $post->ID, $meta( 'kind' ), $meta( 'content_origin' ), $meta( 'use_class' ), substr( $meta( 'valid_from' ), 0, 10 ), $post->post_title, $body );
+	}
+
+	/**
+	 * Distinct lowercase words of three letters or more, stopwords out.
+	 *
+	 * @return array<string, true>
+	 */
+	private static function terms( string $text ): array {
+		$terms = array();
+		foreach ( preg_split( '/[^\p{L}\p{N}]+/u', mb_strtolower( $text ) ) ?: array() as $word ) {
+			if ( mb_strlen( $word ) >= 3 && ! in_array( $word, self::STOPWORDS, true ) ) {
+				$terms[ $word ] = true;
 			}
 		}
-		return array() === $titles ? '(none)' : implode( "\n", $titles );
+		return $terms;
 	}
 
 	public static function estimate_tokens( string $text ): int {

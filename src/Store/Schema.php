@@ -13,7 +13,9 @@
  * day, first line): its lease, what it read, what it cost and what it wrote.
  * `est_tokens` is the plugin's own estimate of a stage-1 unit's filtered
  * text, kept next to the provider's count so status can calibrate the one
- * by the other.
+ * by the other. `changes` records the status changes a unit makes, with the
+ * values they replace, before it makes them, so a unit that dies halfway can
+ * be undone (O3).
  * What is digested is read from here, never copied into capture meta (A4).
  *
  * @package WpMem
@@ -92,6 +94,7 @@ tokens_out int(10) unsigned NOT NULL DEFAULT 0,
 est_tokens int(10) unsigned NOT NULL DEFAULT 0,
 cost_usd decimal(12,6) NULL,
 output_ids longtext NULL,
+changes longtext NULL,
 error text NULL,
 started_gmt datetime NOT NULL,
 finished_gmt datetime NULL,

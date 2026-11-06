@@ -29,6 +29,14 @@ interface UnitStore {
 	public function claim( string $stage, int $capture_id, string $day, int $first_line, int $last_line, int $lease_seconds, bool $reclaim_done = false ): ?array;
 
 	/**
+	 * Updates a unit the caller still holds, keeping its lease: the record of the status
+	 * changes it is about to make, for instance.
+	 *
+	 * @param array<string, mixed> $fields
+	 */
+	public function update( int $id, string $token, array $fields ): bool;
+
+	/**
 	 * Finishes a unit the caller still holds.
 	 *
 	 * @param array<string, mixed> $fields status (done, failed or skipped) and metrics.

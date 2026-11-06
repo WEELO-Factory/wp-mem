@@ -65,6 +65,14 @@ final class InMemoryUnitStore implements UnitStore {
 		return $this->rows[ $id ];
 	}
 
+	public function update( int $id, string $token, array $fields ): bool {
+		if ( ! isset( $this->rows[ $id ] ) || $token !== $this->rows[ $id ]['lease_token'] ) {
+			return false;
+		}
+		$this->rows[ $id ] = $fields + $this->rows[ $id ];
+		return true;
+	}
+
 	public function finish( int $id, string $token, array $fields ): bool {
 		if ( ! isset( $this->rows[ $id ] ) || $token !== $this->rows[ $id ]['lease_token'] ) {
 			return false;
