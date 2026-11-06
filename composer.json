@@ -28,12 +28,16 @@
 		}
 	},
 	"scripts": {
-		"test": "phpunit"
+		"test": "phpunit",
+		"eval:record": "WPMEM_EVAL_RECORD=1 phpunit --testsuite eval"
 	},
 	"config": {
 		"platform": {
 			"php": "8.2.0"
 		},
 		"sort-packages": true
+	},
+	"scripts-descriptions": {
+		"eval:record": "Ask the real models again and record their replies for the fixture evals (Claude Code CLI, claude.ai login)."
 	}
 }

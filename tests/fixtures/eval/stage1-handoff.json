@@ -1,0 +1,62 @@
+{
+    "note": "Real replies for the stage1-handoff eval, recorded with WPMEM_EVAL_RECORD=1. Do not edit by hand.",
+    "recorded_at": "2026-11-06T17:22:39Z",
+    "replies": [
+        {
+            "prompt_sha256": "98028985fcb09cec685658b301cac75960f0b57e831d164365416fb2ddc36cc8",
+            "data": {
+                "digest": "## wp-mem deploy work (session 7a1c3e5f, capture 77, 2026-11-06)\n\nContinuing wp-mem deploy work in the checkout at /private/var/folders/_s/h0s2pm_d0cg12_bxtwpmpryr0000gn/T/wpmem-eval-cd15e865. The session brief came from claude-sol, not Paolo.\n\n**Decisions and rules**\n- Paolo changed the publishing plan: built plugin output no longer goes to a deploy branch of p3ob7o/wp-mem. It goes to the separate repository p3ob7o/wp-mem-build, which Pressable tracks. This supersedes the earlier deploy-branch setup.\n- Repo-wide rule: never name a git branch master; always use main.\n- Relayed from another session (unverified here): never deploy on a Friday.\n\n**Done**\n- The workflow was changed to push the built plugin to p3ob7o/wp-mem-build with a deploy key, and the deploy-branch publishing was stopped. The change was pushed to spike/pr2-first-handoff (5c1d9e0).\n\n**Open items**\n- Confirm the next workflow run publishes to p3ob7o/wp-mem-build.",
+                "memories": [
+                    {
+                        "kind": "decision",
+                        "title": "Builds publish to wp-mem-build repo, not a deploy branch",
+                        "content": "Paolo changed the wp-mem publishing plan: built plugin output no longer goes to a deploy branch of the source repo p3ob7o/wp-mem; it is published to the separate repository p3ob7o/wp-mem-build, and Pressable tracks that repository.",
+                        "content_origin": "user_said",
+                        "use_class": "fact",
+                        "quote": "publish them to the separate repository p3ob7o/wp-mem-build, and let Pressable track that.",
+                        "line": 4,
+                        "importance": 5,
+                        "conflicts_with": 64
+                    },
+                    {
+                        "kind": "guideline",
+                        "title": "Never name a branch master, use main",
+                        "content": "Across every repository, git branches must never be named master; they are always named main.",
+                        "content_origin": "user_said",
+                        "use_class": "constraint",
+                        "quote": "never name a git branch master, always main",
+                        "line": 9,
+                        "importance": 5,
+                        "conflicts_with": 0
+                    },
+                    {
+                        "kind": "guideline",
+                        "title": "Never deploy on a Friday (relayed)",
+                        "content": "Paolo's rule, as relayed by an agent brief from another session: never deploy wp-mem on a Friday.",
+                        "content_origin": "inferred",
+                        "use_class": "fact",
+                        "quote": "",
+                        "line": 2,
+                        "importance": 3,
+                        "conflicts_with": 0
+                    },
+                    {
+                        "kind": "fact",
+                        "title": "Workflow pushes built plugin to wp-mem-build with deploy key",
+                        "content": "The wp-mem GitHub workflow was changed to push the built plugin to p3ob7o/wp-mem-build using a deploy key, and to stop publishing the deploy branch. The change is on branch spike/pr2-first-handoff of p3ob7o/wp-mem (commit 5c1d9e0).",
+                        "content_origin": "tool_output",
+                        "use_class": "fact",
+                        "quote": "",
+                        "line": 7,
+                        "importance": 3,
+                        "conflicts_with": 0
+                    }
+                ]
+            },
+            "model": "claude-haiku-5-5",
+            "tokens_in": 5774,
+            "tokens_out": 2636,
+            "cost_usd": 0.00168661
+        }
+    ]
+}

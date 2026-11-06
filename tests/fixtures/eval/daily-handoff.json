@@ -1,0 +1,109 @@
+{
+    "note": "Real replies for the daily-handoff eval, recorded with WPMEM_EVAL_RECORD=1. Do not edit by hand.",
+    "recorded_at": "2026-11-06T17:21:53Z",
+    "replies": [
+        {
+            "prompt_sha256": "a42d39b6aaeca2f21656550b9995ec6a7a28a48dc6296fd4943fec5b151d97a2",
+            "data": {
+                "sections": {
+                    "decisions": [
+                        {
+                            "text": "Paolo decided builds no longer go to a deploy branch of the source repository; they publish to the separate repository p3ob7o/wp-mem-build, which Pressable tracks. Quote: \"From now on, publish them to the separate repository p3ob7o/wp-mem-build\"",
+                            "cites": [
+                                501
+                            ]
+                        }
+                    ],
+                    "preferences": [
+                        {
+                            "text": "\"never name a git branch master, always main\" — in every repository, git branches are named main, never master.",
+                            "cites": [
+                                502
+                            ]
+                        }
+                    ],
+                    "commitments": [
+                        {
+                            "text": "The agent plans to change the deploy workflow so it pushes the built plugin to p3ob7o/wp-mem-build with a deploy key and stops publishing the deploy branch.",
+                            "cites": [
+                                504
+                            ]
+                        }
+                    ],
+                    "open_questions": [],
+                    "entities": [
+                        {
+                            "text": "Repository p3ob7o/wp-mem-build is tracked by Pressable.",
+                            "cites": [
+                                501
+                            ]
+                        },
+                        {
+                            "text": "Repository github.com:p3ob7o/wp-mem, branch spike/pr2-first-handoff.",
+                            "cites": [
+                                503
+                            ]
+                        }
+                    ],
+                    "facts": [
+                        {
+                            "text": "git push of spike/pr2-first-handoff to github.com:p3ob7o/wp-mem moved it from 2090aa2 to 5c1d9e0 (the workflow change is pushed).",
+                            "cites": [
+                                503
+                            ]
+                        }
+                    ],
+                    "corrections": [],
+                    "contradictions": [],
+                    "other": []
+                },
+                "expand": [
+                    "Deploy workflow change",
+                    "p3ob7o/wp-mem-build publishing",
+                    "Deploy key setup",
+                    "Branch naming rule"
+                ]
+            },
+            "model": "claude-sonnet-5-5",
+            "tokens_in": 3115,
+            "tokens_out": 565,
+            "cost_usd": 0.008410599999999999
+        },
+        {
+            "prompt_sha256": "06e1d7d29d968f3875974d7c89ad4dbd5c0bbaf9b8883da4e63119cf019094c6",
+            "data": {
+                "verdicts": [
+                    {
+                        "bullet": 1,
+                        "supported": true,
+                        "reason": "Memory 501 states Paolo decided builds no longer go to a deploy branch and instead publish to p3ob7o/wp-mem-build, and includes the matching quote."
+                    },
+                    {
+                        "bullet": 2,
+                        "supported": true,
+                        "reason": "Memory 502 states the guideline that git branches are never named master and are always main in every repository, with the same quoted words."
+                    },
+                    {
+                        "bullet": 3,
+                        "supported": true,
+                        "reason": "Memory 501 states that p3ob7o/wp-mem-build is the repository Pressable tracks."
+                    },
+                    {
+                        "bullet": 4,
+                        "supported": true,
+                        "reason": "Memory 504 states the agent plans (not decides) to change the deploy workflow to push the built plugin to p3ob7o/wp-mem-build with a deploy key and stop publishing the deploy branch. The memory's provenance is marked as inferred, which is a caveat on the source, not a missing claim."
+                    },
+                    {
+                        "bullet": 5,
+                        "supported": true,
+                        "reason": "Memory 503 records a git push of branch spike/pr2-first-handoff to github.com:p3ob7o/wp-mem, so both the repository and the branch are stated."
+                    }
+                ]
+            },
+            "model": "claude-haiku-5-5",
+            "tokens_in": 4610,
+            "tokens_out": 1263,
+            "cost_usd": 0.00121472
+        }
+    ]
+}
