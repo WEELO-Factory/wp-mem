@@ -64,7 +64,7 @@ Before a chunk is stored, the site replaces anything that looks like a credentia
 
 - **WP-CLI over SSH (preferred):** `ssh <site> -- wp --user=<agent> memory context-pack` at session start. Then `wp --user=<agent> memory remember --content='Decided: …' --kind=decision` to store a memory and `wp --user=<agent> memory get --id=<id>` to read one. Every agent verb needs `--user`, placed before `memory`: hosts that run WP-CLI in strict args mode, Pressable among them, accept global options only before the command. `--content=-` reads the Markdown from stdin.
 - **MCP:** through the adapter's default server, the abilities are listed, described and executed like any other; the skill is a resource at `wp-mem://skill`.
-- **REST:** `POST /wp-json/wp-abilities/v1/abilities/memory/remember/run` with an Application Password. Hooks upload to `POST /wp-json/memory/v1/capture`.
+- **REST:** `POST /wp-json/wp-abilities/v1/abilities/memory/remember/run` with an Application Password. The read-only abilities, `get`, `context-pack` and `skill`, take `GET` with the input as query parameters, as in `GET …/memory/get/run?input[id]=12`. Hooks upload to `POST /wp-json/memory/v1/capture`.
 
 The agent skill, [`skills/wp-mem/SKILL.md`](skills/wp-mem/SKILL.md), explains the doors and the rules. The site serves it as `memory/skill`, and offers it to agents until they have read it.
 
