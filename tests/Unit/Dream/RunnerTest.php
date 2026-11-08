@@ -9,6 +9,7 @@ declare(strict_types=1);
 
 namespace WpMem\Tests\Unit\Dream;
 
+use Brain\Monkey\Filters;
 use Brain\Monkey\Functions;
 use DateTimeImmutable;
 use DateTimeZone;
@@ -558,22 +559,64 @@ final class RunnerTest extends TestCase {
 		$this->assertSame( array( '2026-11-03 1-10', '2026-11-04 11-16' ), $this->unit_ranges() );
 	}
 
-	public function test_the_stage_1_budget_stops_a_day_and_is_recorded(): void {
-		$spent = $this->units->claim( 'extract', 7, '2026-11-03', 1, 1, Runner::LEASE_SECONDS );
+	/**
+	 * Another capture's done unit that spent $tokens on the day.
+	 */
+	private function spend( string $day, int $tokens ): void {
+		$spent = $this->units->claim( 'extract', 7, $day, 1, 1, Runner::LEASE_SECONDS );
 		$this->units->finish(
 			(int) $spent['id'],
 			(string) $spent['lease_token'],
 			array(
 				'status'    => 'done',
-				'tokens_in' => Runner::STAGE1_BUDGET,
+				'tokens_in' => $tokens,
 			)
 		);
+	}
+
+	public function test_the_stage_1_budget_stops_a_day_and_is_recorded(): void {
+		$this->spend( '2026-11-03', Runner::STAGE1_BUDGET );
 
 		$report = $this->runner()->stage1();
 
 		$this->assertSame( array(), $this->extracted );
 		$this->assertSame( array( '2026-11-03' ), $report['budget_exceeded'] );
-		$this->assertSame( 'extract', $this->options[ Runner::BUDGET_OPTION ]['2026-11-03']['stage'] );
+		$mark = $this->options[ Runner::BUDGET_OPTION ]['2026-11-03'];
+		$this->assertSame( array( 'extract', Runner::STAGE1_BUDGET, Runner::STAGE1_BUDGET ), array( $mark['stage'], $mark['tokens'], $mark['budget'] ) );
+	}
+
+	public function test_a_stopped_day_goes_on_once_the_owner_raises_the_budget_then_gets_its_daily(): void {
+		$this->spend( '2026-11-03', Runner::STAGE1_BUDGET );
+		$runner = $this->runner();
+
+		$this->assertSame( 'budget_exceeded', $runner->dream_day( '2026-11-03' )['status'] );
+		$this->assertSame( array(), $this->summarized, 'stage 2 never runs over a partial memory set' );
+
+		Filters\expectApplied( 'wpmem_budget_stage1' )->andReturn( 2 * Runner::STAGE1_BUDGET );
+		$runner->stage1();
+
+		$this->assertSame( array( '2026-11-03 1-10', '2026-11-04 11-16' ), $this->unit_ranges() );
+		$this->assertArrayNotHasKey( '2026-11-03', $this->options[ Runner::BUDGET_OPTION ] );
+		$this->assertSame( 'inserted', $runner->dream_day( '2026-11-03' )['status'] );
+	}
+
+	public function test_a_daily_over_its_budget_is_tried_again_and_its_mark_lifted_once_it_fits(): void {
+		$this->summarize_results['2026-11-03'] = array(
+			array(
+				'status' => 'budget_exceeded',
+				'day'    => '2026-11-03',
+				'inputs' => 400,
+				'tokens' => 64000,
+			),
+		);
+		$runner = $this->runner();
+
+		$this->assertSame( 'budget_exceeded', $runner->dream_day( '2026-11-03' )['status'] );
+		$mark = $this->options[ Runner::BUDGET_OPTION ]['2026-11-03'];
+		$this->assertSame( array( 'daily', 64000, Runner::DAILY_BUDGET ), array( $mark['stage'], $mark['tokens'], $mark['budget'] ) );
+
+		$this->assertSame( 'inserted', $runner->dream_day( '2026-11-03' )['status'] );
+		$this->assertArrayNotHasKey( '2026-11-03', $this->options[ Runner::BUDGET_OPTION ] );
 	}
 
 	public function test_dreaming_a_day_digests_it_first_then_summarizes_it(): void {

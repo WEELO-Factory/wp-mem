@@ -12,11 +12,13 @@
  * Every unit has a row in the units table, which is also its lease: the row
  * is claimed atomically, a failed unit is retried by the next run, and a
  * unit that failed three times is skipped and listed for the owner. Stage 1
- * stops for the day at the provisional budget of 500,000 provider-reported
- * input tokens, accrued across runs (A8). A unit's supersessions are
- * recorded on its row, with the values they replace, before they are made,
- * and made only as it commits; a unit that failed or died is re-run after
- * those changes are reverted and what it wrote is retired (O3).
+ * stops for the day at a budget of 1,000,000 provider-reported input tokens,
+ * accrued across runs (A8); the day goes on once the owner raises the
+ * budget, and gets its daily when stage 1 has read it all. A unit's
+ * supersessions are recorded on its row, with the values they replace,
+ * before they are made, and made only as it commits; a unit that failed or
+ * died is re-run after those changes are reverted and what it wrote is
+ * retired (O3).
  *
  * @package WpMem
  */
@@ -47,8 +49,11 @@ final class Runner {
 	public const MAX_RUN_SECONDS   = 240;
 	public const MAX_ATTEMPTS      = 3;
 
-	/** Provisional budgets (design, Budgets); re-set from measured counts before the gate. */
-	public const STAGE1_BUDGET = 500000;
+	/**
+	 * Budgets (design, Budgets). Stage 1 per day, re-set from the PR3 backfill and the live
+	 * days after it (planning/acceptance.md); the daily per call, provisional.
+	 */
+	public const STAGE1_BUDGET = 1000000;
 	public const DAILY_BUDGET  = 50000;
 
 	public const DAILY_HOUR   = 3;
@@ -261,6 +266,8 @@ final class Runner {
 				unset( $backlog[ $capture_id ], $heads[ $capture_id ] );
 				continue;
 			} else {
+				// A day that had stopped is under the budget again: the owner raised it.
+				$this->lift( $next['day'], 'extract' );
 				$outcome = $this->run_unit( $next );
 			}
 			$report['units'][] = $outcome;
@@ -413,11 +420,12 @@ final class Runner {
 			'stage1_units' => count( $stage1['units'] ),
 		);
 		if ( $this->backlog_through( $day ) ) {
-			return $report + array( 'status' => 'waiting_for_stage1' );
+			$stopped = 'extract' === ( ( (array) get_option( self::BUDGET_OPTION, array() ) )[ $day ]['stage'] ?? '' );
+			return $report + array( 'status' => $stopped ? 'budget_exceeded' : 'waiting_for_stage1' );
 		}
-		if ( isset( ( (array) get_option( self::BUDGET_OPTION, array() ) )[ $day ] ) ) {
-			return $report + array( 'status' => 'budget_exceeded' );
-		}
+		// Stage 1 has read the whole day, so its stop no longer holds. The daily's own budget
+		// is checked again by the summary, before any call, in case the owner raised it.
+		$this->lift( $day, 'extract' );
 		$row = $this->units->claim( 'daily', 0, $day, 0, 0, self::LEASE_SECONDS, true );
 		if ( null === $row ) {
 			return $report + array( 'status' => 'busy' );
@@ -431,7 +439,9 @@ final class Runner {
 			);
 		}
 		if ( 'budget_exceeded' === $result['status'] ) {
-			$this->exceeded( $day, 'daily' );
+			$this->exceeded( $day, 'daily', (int) ( $result['tokens'] ?? 0 ) );
+		} else {
+			$this->lift( $day );
 		}
 		$this->after_daily( $day, (string) $result['status'] );
 		$this->units->finish(
@@ -1173,21 +1183,38 @@ final class Runner {
 		return $released;
 	}
 
-	private function exceeded( string $day, string $stage ): void {
+	/**
+	 * Marks a day stopped at a budget, for status: the stage, its tokens (stage 1's spend,
+	 * or the daily's estimate) and the budget they reached. A mark of the same stage is kept,
+	 * so it shows when the day first stopped.
+	 */
+	private function exceeded( string $day, string $stage, ?int $tokens = null ): void {
 		$exceeded = (array) get_option( self::BUDGET_OPTION, array() );
-		if ( ! isset( $exceeded[ $day ] ) ) {
+		if ( $stage !== ( $exceeded[ $day ]['stage'] ?? '' ) ) {
 			$exceeded[ $day ] = array(
 				'stage'  => $stage,
-				'tokens' => $this->units->tokens_on( $stage, $day ),
+				'tokens' => $tokens ?? $this->units->tokens_on( $stage, $day ),
+				'budget' => self::budget( 'extract' === $stage ? 'stage1' : 'daily' ),
 				'at'     => gmdate( 'Y-m-d\TH:i:s\Z' ),
 			);
 			update_option( self::BUDGET_OPTION, $exceeded, false );
 		}
 	}
 
+	/**
+	 * Clears a day's budget mark, of one stage or of either, once the stop no longer holds.
+	 */
+	private function lift( string $day, ?string $stage = null ): void {
+		$exceeded = (array) get_option( self::BUDGET_OPTION, array() );
+		if ( isset( $exceeded[ $day ] ) && ( null === $stage || $stage === ( $exceeded[ $day ]['stage'] ?? '' ) ) ) {
+			unset( $exceeded[ $day ] );
+			update_option( self::BUDGET_OPTION, $exceeded, false );
+		}
+	}
+
 	public static function budget( string $stage ): int {
 		/**
-		 * The provisional token budgets: stage1 per day, daily per call.
+		 * The token budgets: stage1 per day, daily per call.
 		 *
 		 * @param int $budget
 		 */
