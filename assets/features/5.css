@@ -1,0 +1,157 @@
+/* Shared editing & reading styles for wp-mem/checklist and wp-mem/callout */
+
+.wp-mem-sr-only {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+    border: 0;
+}
+
+/* Interactive Checklist */
+.wp-mem-checklist {
+    margin: 1em 0;
+}
+
+.wp-mem-checklist__list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+}
+
+.wp-mem-checklist__item {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.625rem;
+    line-height: 1.5;
+}
+
+.wp-mem-checklist__checkbox {
+    flex: 0 0 auto;
+    width: 1.125rem;
+    height: 1.125rem;
+    margin-top: 0.2rem;
+    accent-color: #2271b1;
+    cursor: pointer;
+}
+
+.wp-mem-checklist__checkbox:disabled {
+    cursor: default;
+    opacity: 0.75;
+}
+
+.wp-mem-checklist__checkbox:focus-visible {
+    outline: 2px solid #2271b1;
+    outline-offset: 2px;
+}
+
+.wp-mem-checklist__text {
+    flex: 1 1 auto;
+    min-width: 0;
+    word-break: break-word;
+    transition: color 0.15s ease, opacity 0.15s ease;
+}
+
+.wp-mem-checklist__item.is-checked .wp-mem-checklist__text {
+    text-decoration: line-through;
+    opacity: 0.65;
+}
+
+.wp-mem-checklist__controls {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.125rem;
+    flex: 0 0 auto;
+}
+
+.wp-mem-checklist__footer {
+    margin-top: 0.625rem;
+}
+
+/* Callout Block */
+.wp-mem-callout {
+    --wp-mem-callout-bg: #f0f6fc;
+    --wp-mem-callout-border: #2271b1;
+    --wp-mem-callout-icon: #1d5b8c;
+    --wp-mem-callout-text: #1d2327;
+
+    display: flex;
+    align-items: flex-start;
+    gap: 0.75rem;
+    margin: 1.25em 0;
+    padding: 1rem 1.125rem;
+    border: 1px solid color-mix(in srgb, var(--wp-mem-callout-border) 30%, transparent);
+    border-left: 4px solid var(--wp-mem-callout-border);
+    border-radius: 6px;
+    background-color: var(--wp-mem-callout-bg);
+    color: var(--wp-mem-callout-text);
+}
+
+.wp-mem-callout--info {
+    --wp-mem-callout-bg: #f0f6fc;
+    --wp-mem-callout-border: #2271b1;
+    --wp-mem-callout-icon: #1d5b8c;
+}
+
+.wp-mem-callout--warning {
+    --wp-mem-callout-bg: #fcf9e8;
+    --wp-mem-callout-border: #dba617;
+    --wp-mem-callout-icon: #8a6100;
+}
+
+.wp-mem-callout--success {
+    --wp-mem-callout-bg: #edfaef;
+    --wp-mem-callout-border: #00a32a;
+    --wp-mem-callout-icon: #007017;
+}
+
+.wp-mem-callout--danger {
+    --wp-mem-callout-bg: #fcf0f1;
+    --wp-mem-callout-border: #d63638;
+    --wp-mem-callout-icon: #a0181a;
+}
+
+.wp-mem-callout--neutral {
+    --wp-mem-callout-bg: #f6f7f7;
+    --wp-mem-callout-border: #646970;
+    --wp-mem-callout-icon: #3c434a;
+}
+
+.wp-mem-callout__icon {
+    flex: 0 0 auto;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    margin-top: 0.125rem;
+    color: var(--wp-mem-callout-icon);
+}
+
+.wp-mem-callout__svg {
+    display: block;
+}
+
+.wp-mem-callout__content {
+    flex: 1 1 auto;
+    min-width: 0;
+}
+
+.wp-mem-callout__content > p:first-child {
+    margin-top: 0;
+}
+
+.wp-mem-callout__content > p:last-child {
+    margin-bottom: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .wp-mem-checklist__text {
+        transition: none;
+    }
+}
