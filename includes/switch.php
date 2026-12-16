@@ -79,7 +79,7 @@ function wp_mem_mode_change( array $request ) {
 }
 
 /**
- * Read the current site's persisted mode preference for a user.
+ * Respect an explicit choice on this site, then fall back to the site's dashboard.
  *
  * @param int $user_id WordPress user ID. Defaults to current user.
  * @return string 'workspace' or 'native'.
@@ -91,12 +91,12 @@ function wp_mem_switch_get_mode( $user_id = 0 ) {
 
 	if ( $user_id > 0 && function_exists( 'get_user_option' ) ) {
 		$stored = get_user_option( WP_MEM_MODE_OPTION, $user_id );
-		if ( 'native' === $stored ) {
-			return 'native';
+		if ( 'native' === $stored || 'workspace' === $stored ) {
+			return $stored;
 		}
 	}
 
-	return 'workspace';
+	return function_exists( 'wp_mem_default_admin_mode' ) ? wp_mem_default_admin_mode() : 'workspace';
 }
 
 /**
@@ -379,7 +379,7 @@ function wp_mem_switch_enqueue_native_styles() {
 		return;
 	}
 
-	$version = defined( 'WP_MEM_VERSION' ) ? WP_MEM_VERSION : '0.0.1';
+	$version = defined( 'WP_MEM_VERSION' ) ? WP_MEM_VERSION : '0.0.2';
 	$css     = '
 		#wp-admin-bar-wp-mem-return .wp-mem-return-form { display: inline; margin: 0; padding: 0; }
 		#wp-admin-bar-wp-mem-return .wp-mem-adminbar-return-btn {

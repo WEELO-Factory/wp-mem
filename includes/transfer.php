@@ -2874,13 +2874,13 @@ function wp_mem_transfer_rest_compare_revisions( WP_REST_Request $request ) {
 		return new WP_Error( 'wp_mem_forbidden', __( 'You do not have permission to compare revisions for this page.', 'wp-mem' ), array( 'status' => 403 ) );
 	}
 
-	$from_param = (string) $request->get_param( 'from' );
-	$to_param   = (string) $request->get_param( 'to' );
+	$from_id  = (int) $request->get_param( 'from' );
+	$to_param = (string) $request->get_param( 'to' );
 	if ( '' === $to_param ) {
 		$to_param = 'current';
 	}
 
-	$from_rev = wp_get_post_revision( (int) $from_param );
+	$from_rev = wp_get_post_revision( $from_id );
 	if ( ! ( $from_rev instanceof WP_Post ) || (int) $from_rev->post_parent !== $page_id ) {
 		return new WP_Error( 'wp_mem_invalid_revision', __( 'The selected revision does not belong to this page.', 'wp-mem' ), array( 'status' => 400 ) );
 	}
@@ -2895,7 +2895,8 @@ function wp_mem_transfer_rest_compare_revisions( WP_REST_Request $request ) {
 			'date'       => mysql2date( 'c', $post->post_modified_gmt, false ),
 		);
 	} else {
-		$to_post = wp_get_post_revision( (int) $to_param );
+		$to_id   = (int) $to_param;
+		$to_post = wp_get_post_revision( $to_id );
 		if ( ! ( $to_post instanceof WP_Post ) || (int) $to_post->post_parent !== $page_id ) {
 			return new WP_Error( 'wp_mem_invalid_revision', __( 'The comparison revision does not belong to this page.', 'wp-mem' ), array( 'status' => 400 ) );
 		}

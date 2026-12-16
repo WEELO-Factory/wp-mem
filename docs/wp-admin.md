@@ -1,6 +1,12 @@
 # The wp-mem workspace
 
-The plugin opens a writing workspace when a signed-in reader visits the site dashboard. A quiet sidebar keeps the current document in context. The **WordPress admin** switch stays within reach even if the workspace fails to load.
+By default, the plugin opens a writing workspace when a signed-in reader visits the site dashboard. A quiet sidebar keeps the current document in context. The **WordPress admin** switch stays within reach even if the workspace fails to load.
+
+## Choose the default dashboard
+
+In WordPress admin, open **Settings → wp-mem**. Leave **Open wp-mem by default** on for the workspace or turn it off for the native WordPress dashboard. Choose **Save Changes**. You need the `manage_options` capability to change this setting.
+
+The setting applies to your next visit to `/wp-admin/` and to people who have no saved preference on this site. Saving clears your own previous switch choice, including the switch you used to reach Settings. Other accounts keep their choices. Anyone can still switch dashboards. The public home page and direct admin links stay unchanged.
 
 ## What changes for the user
 
@@ -19,7 +25,7 @@ The plugin opens a writing workspace when a signed-in reader visits the site das
 
 ## Automated checks
 
-Run `node --test tests/*.test.mjs` with Node.js 22+ and PHP CLI 8.1+. Each issue lists the command to run its own cases. After the switch PR lands, `php tests/integration/hooks.php /path/to/wordpress` runs the real WordPress hook dispatcher with in-memory user settings and redirect capture. Pass an unpacked copy of WordPress. The harness never loads its configuration or connects to a database.
+Run `node --test tests/*.test.mjs` with Node.js 22+ and PHP CLI 8.1+. Each issue lists the command to run its own cases. Run `php tests/integration/settings.php /path/to/wordpress` to check the WordPress hooks, dashboard switches, permissions and site defaults. Pass an unpacked copy of WordPress. The harness uses the real hook dispatcher with in-memory settings and redirect capture. It never loads site configuration or connects to a database.
 
 The responsive workspace PR adds an optional DOM check. From `tests/integration`, run `npm ci --ignore-scripts` followed by `npm test`. It mounts the installed workspace modules with simulated REST responses and checks navigation, disclosure of page actions, search, sidebar collapse and editor handoff.
 

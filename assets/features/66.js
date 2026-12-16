@@ -411,7 +411,7 @@
     registerFormatType(FORMAT_PERSON, {
         title: __('Person mention', 'wp-mem'),
         tagName: 'span',
-        className: 'wp-mem-mention wp-mem-mention--person',
+        className: 'wp-mem-mention--person',
         attributes: {
             'data-wp-mem-mention-kind': 'data-wp-mem-mention-kind',
             'data-wp-mem-mention-id': 'data-wp-mem-mention-id',
@@ -422,7 +422,7 @@
     registerFormatType(FORMAT_PAGE, {
         title: __('Page mention', 'wp-mem'),
         tagName: 'span',
-        className: 'wp-mem-mention wp-mem-mention--page',
+        className: 'wp-mem-mention--page',
         attributes: {
             'data-wp-mem-mention-kind': 'data-wp-mem-mention-kind',
             'data-wp-mem-mention-id': 'data-wp-mem-mention-id',
@@ -435,7 +435,7 @@
     registerFormatType(FORMAT_DATE, {
         title: __('Date mention', 'wp-mem'),
         tagName: 'time',
-        className: 'wp-mem-mention wp-mem-mention--date',
+        className: 'wp-mem-mention--date',
         attributes: {
             'data-wp-mem-mention-kind': 'data-wp-mem-mention-kind',
             'data-wp-mem-mention-id': 'data-wp-mem-mention-id',

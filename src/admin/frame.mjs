@@ -245,7 +245,7 @@ function extractNavItems(container, kind = 'read') {
         }
         if (!Number.isInteger(id) || id <= 0 || seen.has(id)) continue;
 
-        const labelNode = node.querySelector('[data-wm-title], .wm-row-label, .wm-title, .wm-label');
+        const labelNode = node.querySelector('[data-wm-title], .wm-tree-title, .wm-db-nav-label, .wm-row-label, .wm-title, .wm-label');
         const rawTitle = (labelNode ? labelNode.textContent : node.textContent) || node.getAttribute('title') || '';
         const title = rawTitle.replace(/\s+/g, ' ').trim();
         if (!title || title.length === 1 && /^[▸▾▸▶▼+×★☆]$/.test(title)) continue;

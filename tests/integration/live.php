@@ -66,3 +66,12 @@ $editors = array( 7 );
 expect( is_wp_error( wp_mem_live_session( $get ) ), 'Revoked editors cannot read a snapshot' );
 expect( is_wp_error( wp_mem_live_session( $send ) ) && 1 === $writes, 'Revoked editors cannot write' );
 echo "Passed live-edit revision, replay, text safety and revocation checks.\n";
+
+$grant = array( 'user_id' => 9, 'level' => 'edit' );
+foreach ( array( 'revoked_at', 'expires_at' ) as $reason ) {
+	$inactive = $grant + array( $reason => time() - 10 );
+	update_post_meta( 24, '_wp_mem_sharing_grants', array( $inactive ) );
+	expect( ! wp_mem_tree_page_has_other_grants( $posts[24], 7 ), "Inactive grant ($reason) must leave the owner's draft in Personal" );
+	update_post_meta( 24, '_wp_mem_sharing_grants', array( $inactive, $grant ) );
+	expect( wp_mem_tree_page_has_other_grants( $posts[24], 7 ), 'An active grant still places the draft in Shared' );
+}

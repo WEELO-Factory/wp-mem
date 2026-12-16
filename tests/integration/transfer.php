@@ -1,6 +1,8 @@
 <?php
 require __DIR__ . '/hooks.php';
 require ABSPATH . 'wp-includes/class-wp-post.php';
+define( 'OBJECT', 'OBJECT' );
+require ABSPATH . 'wp-includes/revision.php';
 $GLOBALS['capabilities'] = array( 'read', 'edit_pages', 'edit_post', 'read_post' );
 class WP_REST_Request {
 	public function __construct( public array $params ) {}
@@ -26,6 +28,8 @@ function sanitize_textarea_field( $s ) { return trim( $s ); }
 function sanitize_title( $s ) { return strtolower( $s ); }
 function rest_ensure_response( $v ) { return $v; }
 function absint( $v ) { return abs( (int) $v ); }
+function wp_kses_post( $html ) { return $html; }
+function mysql2date( $format, $date ) { return $date; }
 
 $headers = array( 'Work item', 'Estimated hours', 'Ready?' );
 $rows = array();
@@ -47,3 +51,15 @@ expect( 41 === $download['rowCount'], 'Filtered export spans every page' );
 expect( $headers === $download['columns'], 'Human-readable header labels' );
 expect( str_contains( $download['content'], 'Card 2,2,false' ), 'CSV round trip' );
 echo "Passed CSV import, record formatting and export checks.\n";
+
+// Use WordPress's actual by-reference revision lookup for both endpoints of the diff.
+$page = wp_insert_post( array( 'post_type' => 'page', 'post_status' => 'publish', 'post_content' => 'Latest' ) );
+$revision = array( 'post_type' => 'revision', 'post_parent' => $page );
+$first = wp_insert_post( $revision + array( 'post_content' => 'First' ) );
+$second = wp_insert_post( $revision + array( 'post_content' => 'Second' ) );
+foreach ( array( 'current' => 0, $second => $second ) as $to => $expected ) {
+	$request = new WP_REST_Request( array( 'id' => $page, 'from' => (string) $first, 'to' => (string) $to ) );
+	$diff = wp_mem_transfer_rest_compare_revisions( $request );
+	expect( $first === $diff['from']['id'] && $expected === $diff['to']['id'] && $diff['lines'], 'Compare saved and current revisions' );
+}
+echo "Passed revision comparison checks.\n";

@@ -1,0 +1,57 @@
+/* Keep the native checkbox, its keyboard behavior and the admin focus ring. */
+#wp-mem-default-mode {
+	width: 36px;
+	height: 20px;
+	margin: 0;
+	margin-inline-end: 6px;
+	border-radius: 12px;
+	box-shadow: none;
+	vertical-align: middle;
+}
+
+#wp-mem-default-mode::before {
+	content: "";
+	display: block;
+	float: none;
+	width: 14px;
+	height: 14px;
+	margin: 2px;
+	border-radius: 50%;
+	background: #50575e;
+}
+
+#wp-mem-default-mode:checked {
+	background: var(--wp-admin-theme-color, #2271b1);
+	border-color: transparent;
+}
+
+#wp-mem-default-mode:checked::before {
+	margin-inline-start: 18px;
+	background: white;
+}
+
+#wp-mem-default-mode:focus-visible {
+	outline: 2px solid var(--wp-admin-theme-color, #2271b1);
+	outline-offset: 2px;
+}
+
+@media (forced-colors: active) {
+	#wp-mem-default-mode {
+		forced-color-adjust: none;
+		background: Canvas;
+		border-color: CanvasText;
+		outline-color: Highlight;
+	}
+
+	#wp-mem-default-mode::before {
+		background: CanvasText;
+	}
+
+	#wp-mem-default-mode:checked {
+		background: Highlight;
+	}
+
+	#wp-mem-default-mode:checked::before {
+		background: HighlightText;
+	}
+}
