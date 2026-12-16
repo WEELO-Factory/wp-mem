@@ -6,3 +6,4 @@ export * from './pages/24.mjs';
 export * from './pages/25.mjs';
 export * from './pages/26.mjs';
 export * from './pages/27.mjs';
+export * from './pages/28.mjs';
