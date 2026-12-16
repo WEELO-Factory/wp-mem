@@ -21,7 +21,7 @@ function esc_url( $s ) { return htmlspecialchars( $s ); }
 function esc_attr( $s ) { return htmlspecialchars( $s ); }
 function admin_url( $path = '' ) { return 'https://demo.invalid/wp-admin/' . $path; }
 function is_admin() { return true; }
-function current_user_can( $cap ) { return in_array( $cap, array( 'read', 'edit_pages' ), true ); }
+function current_user_can( $cap ) { return in_array( $cap, $GLOBALS['capabilities'] ?? array( 'read', 'edit_pages' ), true ); }
 function is_user_logged_in() { return true; }
 function get_current_user_id() { return $GLOBALS['user'] ?? 7; }
 function get_current_blog_id() { return $GLOBALS['site'] ?? 2; }
