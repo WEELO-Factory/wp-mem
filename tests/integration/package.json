@@ -1,0 +1,6 @@
+{
+  "name": "wp-mem-integration",
+  "private": true,
+  "scripts": { "test": "node workspace.mjs" },
+  "devDependencies": { "jsdom": "27.4.0" }
+}
