@@ -1,0 +1,601 @@
+/**
+ * Feature #18: High-contrast support for native editor content (?wp_mem_embed=1)
+ * and workspace reading views.
+ *
+ * Shared WCAG AAA (>= 7:1) palette:
+ *   Text:       #000000 on #ffffff (21:1)
+ *   Links:      #0000cc on #ffffff (11.22:1) + persistent underline
+ *   Selection:  #ffffff on #000000 (21:1)
+ *   Focus:      3px solid #000000
+ *   Menus:      2px solid #000000
+ *   Controls:   2px solid #000000
+ *
+ * Standard mode applies zero visual overrides so turning high contrast off
+ * restores the default theme appearance without modifying saved content.
+ * Admin chrome is intentionally excluded here and handled separately by #84.
+ */
+
+/* ==========================================================================
+   1. Explicit high-contrast mode (.wp-mem-high-contrast / data-wp-mem-contrast="high")
+   ========================================================================== */
+
+:is(
+	body.wp-mem-embed-editor.wp-mem-high-contrast,
+	html[data-wp-mem-contrast="high"] body.wp-mem-embed-editor,
+	body.wp-mem-workspace-reading.wp-mem-high-contrast,
+	html[data-wp-mem-contrast="high"] body.wp-mem-workspace-reading,
+	body.editor-styles-wrapper.wp-mem-high-contrast,
+	html[data-wp-mem-contrast="high"] body.editor-styles-wrapper,
+	.wp-mem-high-contrast .editor-styles-wrapper,
+	[data-wp-mem-contrast="high"] .editor-styles-wrapper,
+	.wp-mem-high-contrast .wp-mem-reading,
+	[data-wp-mem-contrast="high"] .wp-mem-reading,
+	.wp-mem-high-contrast .wp-mem-reading-content,
+	[data-wp-mem-contrast="high"] .wp-mem-reading-content,
+	.wp-mem-high-contrast .wp-mem-document-content,
+	[data-wp-mem-contrast="high"] .wp-mem-document-content,
+	.wp-mem-high-contrast [data-wp-mem-view="reading"],
+	[data-wp-mem-contrast="high"] [data-wp-mem-view="reading"],
+	.wp-mem-high-contrast [data-wp-mem-view="editor"],
+	[data-wp-mem-contrast="high"] [data-wp-mem-view="editor"]
+) {
+	--wp-mem-hc-text: #000000;
+	--wp-mem-hc-bg: #ffffff;
+	--wp-mem-hc-link: #0000cc;
+	--wp-mem-hc-selection-text: #ffffff;
+	--wp-mem-hc-selection-bg: #000000;
+	--wp-mem-hc-focus-outline: 3px solid #000000;
+	--wp-mem-hc-menu-border: 2px solid #000000;
+	--wp-mem-hc-control-border: 2px solid #000000;
+}
+
+/* Base reading and editor content surfaces */
+:is(
+	body.editor-styles-wrapper.wp-mem-high-contrast,
+	html[data-wp-mem-contrast="high"] body.editor-styles-wrapper,
+	.wp-mem-high-contrast .editor-styles-wrapper,
+	[data-wp-mem-contrast="high"] .editor-styles-wrapper,
+	.wp-mem-high-contrast .wp-mem-reading,
+	[data-wp-mem-contrast="high"] .wp-mem-reading,
+	.wp-mem-high-contrast .wp-mem-reading-content,
+	[data-wp-mem-contrast="high"] .wp-mem-reading-content,
+	.wp-mem-high-contrast .wp-mem-document-content,
+	[data-wp-mem-contrast="high"] .wp-mem-document-content,
+	.wp-mem-high-contrast [data-wp-mem-view="reading"],
+	[data-wp-mem-contrast="high"] [data-wp-mem-view="reading"],
+	body.wp-mem-workspace-reading.wp-mem-high-contrast .entry-content,
+	html[data-wp-mem-contrast="high"] body.wp-mem-workspace-reading .entry-content
+) {
+	color: var(--wp-mem-hc-text);
+	background-color: var(--wp-mem-hc-bg);
+}
+
+/* Text, headings, captions, quotes, titles, and placeholders */
+:is(
+	body.editor-styles-wrapper.wp-mem-high-contrast,
+	html[data-wp-mem-contrast="high"] body.editor-styles-wrapper,
+	.wp-mem-high-contrast .editor-styles-wrapper,
+	[data-wp-mem-contrast="high"] .editor-styles-wrapper,
+	.wp-mem-high-contrast .wp-mem-reading,
+	[data-wp-mem-contrast="high"] .wp-mem-reading,
+	.wp-mem-high-contrast .wp-mem-reading-content,
+	[data-wp-mem-contrast="high"] .wp-mem-reading-content,
+	.wp-mem-high-contrast .wp-mem-document-content,
+	[data-wp-mem-contrast="high"] .wp-mem-document-content,
+	.wp-mem-high-contrast [data-wp-mem-view="reading"],
+	[data-wp-mem-contrast="high"] [data-wp-mem-view="reading"],
+	body.wp-mem-workspace-reading.wp-mem-high-contrast .entry-content,
+	html[data-wp-mem-contrast="high"] body.wp-mem-workspace-reading .entry-content
+) :is(
+	p,
+	h1,
+	h2,
+	h3,
+	h4,
+	h5,
+	h6,
+	li,
+	blockquote,
+	figcaption,
+	caption,
+	dt,
+	dd,
+	.editor-post-title__input,
+	.wp-block,
+	.wp-element-caption
+) {
+	color: var(--wp-mem-hc-text);
+}
+
+/* Links: high contrast color + non-color underline cue */
+:is(
+	body.editor-styles-wrapper.wp-mem-high-contrast,
+	html[data-wp-mem-contrast="high"] body.editor-styles-wrapper,
+	.wp-mem-high-contrast .editor-styles-wrapper,
+	[data-wp-mem-contrast="high"] .editor-styles-wrapper,
+	.wp-mem-high-contrast .wp-mem-reading,
+	[data-wp-mem-contrast="high"] .wp-mem-reading,
+	.wp-mem-high-contrast .wp-mem-reading-content,
+	[data-wp-mem-contrast="high"] .wp-mem-reading-content,
+	.wp-mem-high-contrast .wp-mem-document-content,
+	[data-wp-mem-contrast="high"] .wp-mem-document-content,
+	.wp-mem-high-contrast [data-wp-mem-view="reading"],
+	[data-wp-mem-contrast="high"] [data-wp-mem-view="reading"],
+	body.wp-mem-workspace-reading.wp-mem-high-contrast .entry-content,
+	html[data-wp-mem-contrast="high"] body.wp-mem-workspace-reading .entry-content
+) a {
+	color: var(--wp-mem-hc-link);
+	text-decoration: underline;
+	text-decoration-thickness: 2px;
+	text-underline-offset: 2px;
+}
+
+/* Text selection */
+:is(
+	body.editor-styles-wrapper.wp-mem-high-contrast,
+	html[data-wp-mem-contrast="high"] body.editor-styles-wrapper,
+	.wp-mem-high-contrast .editor-styles-wrapper,
+	[data-wp-mem-contrast="high"] .editor-styles-wrapper,
+	.wp-mem-high-contrast .wp-mem-reading,
+	[data-wp-mem-contrast="high"] .wp-mem-reading,
+	.wp-mem-high-contrast .wp-mem-reading-content,
+	[data-wp-mem-contrast="high"] .wp-mem-reading-content,
+	.wp-mem-high-contrast .wp-mem-document-content,
+	[data-wp-mem-contrast="high"] .wp-mem-document-content,
+	.wp-mem-high-contrast [data-wp-mem-view="reading"],
+	[data-wp-mem-contrast="high"] [data-wp-mem-view="reading"],
+	body.wp-mem-workspace-reading.wp-mem-high-contrast .entry-content,
+	html[data-wp-mem-contrast="high"] body.wp-mem-workspace-reading .entry-content
+) ::selection {
+	color: var(--wp-mem-hc-selection-text);
+	background-color: var(--wp-mem-hc-selection-bg);
+}
+
+/* Code blocks, tables, quotes, dividers, and media embeds */
+:is(
+	body.editor-styles-wrapper.wp-mem-high-contrast,
+	html[data-wp-mem-contrast="high"] body.editor-styles-wrapper,
+	.wp-mem-high-contrast .editor-styles-wrapper,
+	[data-wp-mem-contrast="high"] .editor-styles-wrapper,
+	.wp-mem-high-contrast .wp-mem-reading,
+	[data-wp-mem-contrast="high"] .wp-mem-reading,
+	.wp-mem-high-contrast .wp-mem-reading-content,
+	[data-wp-mem-contrast="high"] .wp-mem-reading-content,
+	.wp-mem-high-contrast .wp-mem-document-content,
+	[data-wp-mem-contrast="high"] .wp-mem-document-content,
+	.wp-mem-high-contrast [data-wp-mem-view="reading"],
+	[data-wp-mem-contrast="high"] [data-wp-mem-view="reading"],
+	body.wp-mem-workspace-reading.wp-mem-high-contrast .entry-content,
+	html[data-wp-mem-contrast="high"] body.wp-mem-workspace-reading .entry-content
+) :is(pre, .wp-block-code, code) {
+	color: var(--wp-mem-hc-text);
+	background-color: var(--wp-mem-hc-bg);
+	border: var(--wp-mem-hc-control-border);
+}
+
+:is(
+	body.editor-styles-wrapper.wp-mem-high-contrast,
+	html[data-wp-mem-contrast="high"] body.editor-styles-wrapper,
+	.wp-mem-high-contrast .editor-styles-wrapper,
+	[data-wp-mem-contrast="high"] .editor-styles-wrapper,
+	.wp-mem-high-contrast .wp-mem-reading,
+	[data-wp-mem-contrast="high"] .wp-mem-reading,
+	.wp-mem-high-contrast .wp-mem-reading-content,
+	[data-wp-mem-contrast="high"] .wp-mem-reading-content,
+	.wp-mem-high-contrast .wp-mem-document-content,
+	[data-wp-mem-contrast="high"] .wp-mem-document-content,
+	.wp-mem-high-contrast [data-wp-mem-view="reading"],
+	[data-wp-mem-contrast="high"] [data-wp-mem-view="reading"],
+	body.wp-mem-workspace-reading.wp-mem-high-contrast .entry-content,
+	html[data-wp-mem-contrast="high"] body.wp-mem-workspace-reading .entry-content
+) :is(table, th, td) {
+	color: var(--wp-mem-hc-text);
+	background-color: var(--wp-mem-hc-bg);
+	border: var(--wp-mem-hc-control-border);
+	border-collapse: collapse;
+}
+
+:is(
+	body.editor-styles-wrapper.wp-mem-high-contrast,
+	html[data-wp-mem-contrast="high"] body.editor-styles-wrapper,
+	.wp-mem-high-contrast .editor-styles-wrapper,
+	[data-wp-mem-contrast="high"] .editor-styles-wrapper,
+	.wp-mem-high-contrast .wp-mem-reading,
+	[data-wp-mem-contrast="high"] .wp-mem-reading,
+	.wp-mem-high-contrast .wp-mem-reading-content,
+	[data-wp-mem-contrast="high"] .wp-mem-reading-content,
+	.wp-mem-high-contrast .wp-mem-document-content,
+	[data-wp-mem-contrast="high"] .wp-mem-document-content,
+	.wp-mem-high-contrast [data-wp-mem-view="reading"],
+	[data-wp-mem-contrast="high"] [data-wp-mem-view="reading"],
+	body.wp-mem-workspace-reading.wp-mem-high-contrast .entry-content,
+	html[data-wp-mem-contrast="high"] body.wp-mem-workspace-reading .entry-content
+) :is(blockquote, .wp-block-quote) {
+	border-left: 4px solid var(--wp-mem-hc-text);
+}
+
+:is(
+	body.editor-styles-wrapper.wp-mem-high-contrast,
+	html[data-wp-mem-contrast="high"] body.editor-styles-wrapper,
+	.wp-mem-high-contrast .editor-styles-wrapper,
+	[data-wp-mem-contrast="high"] .editor-styles-wrapper,
+	.wp-mem-high-contrast .wp-mem-reading,
+	[data-wp-mem-contrast="high"] .wp-mem-reading,
+	.wp-mem-high-contrast .wp-mem-reading-content,
+	[data-wp-mem-contrast="high"] .wp-mem-reading-content,
+	.wp-mem-high-contrast .wp-mem-document-content,
+	[data-wp-mem-contrast="high"] .wp-mem-document-content,
+	.wp-mem-high-contrast [data-wp-mem-view="reading"],
+	[data-wp-mem-contrast="high"] [data-wp-mem-view="reading"],
+	body.wp-mem-workspace-reading.wp-mem-high-contrast .entry-content,
+	html[data-wp-mem-contrast="high"] body.wp-mem-workspace-reading .entry-content
+) :is(
+	a:focus-visible,
+	button:focus-visible,
+	input:focus-visible,
+	select:focus-visible,
+	textarea:focus-visible,
+	[tabindex]:focus-visible,
+	[contenteditable="true"]:focus-visible
+) {
+	outline: var(--wp-mem-hc-focus-outline);
+	outline-offset: 2px;
+}
+
+/* Block selection states inside embedded block editor canvas */
+:is(
+	body.editor-styles-wrapper.wp-mem-high-contrast,
+	html[data-wp-mem-contrast="high"] body.editor-styles-wrapper,
+	.wp-mem-high-contrast .editor-styles-wrapper,
+	[data-wp-mem-contrast="high"] .editor-styles-wrapper
+) :is(.wp-block.is-selected, .wp-block.is-multi-selected, .wp-block.has-child-selected) {
+	outline: var(--wp-mem-hc-focus-outline);
+	outline-offset: 2px;
+}
+
+:is(
+	body.editor-styles-wrapper.wp-mem-high-contrast,
+	html[data-wp-mem-contrast="high"] body.editor-styles-wrapper,
+	.wp-mem-high-contrast .editor-styles-wrapper,
+	[data-wp-mem-contrast="high"] .editor-styles-wrapper
+) .wp-block.is-multi-selected {
+	color: var(--wp-mem-hc-selection-text);
+	background-color: var(--wp-mem-hc-selection-bg);
+}
+
+/* Block editor content menus, popovers, and inline controls scoped to ?wp_mem_embed=1 */
+:is(
+	body.wp-mem-embed-editor.wp-mem-high-contrast,
+	html[data-wp-mem-contrast="high"] body.wp-mem-embed-editor
+) :is(
+	.block-editor-block-toolbar,
+	.components-popover__content,
+	.components-dropdown-menu__menu,
+	.block-editor-inserter__menu,
+	.block-editor-block-inspector
+) {
+	color: var(--wp-mem-hc-text);
+	background-color: var(--wp-mem-hc-bg);
+	border: var(--wp-mem-hc-menu-border);
+}
+
+:is(
+	body.wp-mem-embed-editor.wp-mem-high-contrast,
+	html[data-wp-mem-contrast="high"] body.wp-mem-embed-editor,
+	body.wp-mem-workspace-reading.wp-mem-high-contrast,
+	html[data-wp-mem-contrast="high"] body.wp-mem-workspace-reading
+) :is(
+	.block-editor-block-toolbar .components-button,
+	.components-popover__content .components-button,
+	.components-dropdown-menu__menu .components-menu-item__button,
+	.wp-block-file__button,
+	.wp-block-button__link,
+	.wp-mem-reading button,
+	.wp-mem-reading [role="button"],
+	.wp-mem-reading [role="menu"]
+) {
+	color: var(--wp-mem-hc-text);
+	background-color: var(--wp-mem-hc-bg);
+	border: var(--wp-mem-hc-control-border);
+}
+
+:is(
+	body.wp-mem-embed-editor.wp-mem-high-contrast,
+	html[data-wp-mem-contrast="high"] body.wp-mem-embed-editor
+) :is(
+	.block-editor-block-toolbar .components-button:focus-visible,
+	.components-popover__content .components-button:focus-visible,
+	.components-dropdown-menu__menu .components-menu-item__button:focus-visible,
+	.block-editor-inserter__menu :focus-visible
+) {
+	outline: var(--wp-mem-hc-focus-outline);
+	outline-offset: 2px;
+}
+
+/* ==========================================================================
+   2. System increased contrast preference (@media (prefers-contrast: more))
+   ========================================================================== */
+
+@media (prefers-contrast: more) {
+	:is(
+		body.wp-mem-embed-editor,
+		body.wp-mem-workspace-reading,
+		body.editor-styles-wrapper,
+		.editor-styles-wrapper,
+		.wp-mem-reading,
+		.wp-mem-reading-content,
+		.wp-mem-document-content,
+		[data-wp-mem-view="reading"],
+		[data-wp-mem-view="editor"]
+	) {
+		--wp-mem-hc-text: #000000;
+		--wp-mem-hc-bg: #ffffff;
+		--wp-mem-hc-link: #0000cc;
+		--wp-mem-hc-selection-text: #ffffff;
+		--wp-mem-hc-selection-bg: #000000;
+		--wp-mem-hc-focus-outline: 3px solid #000000;
+		--wp-mem-hc-menu-border: 2px solid #000000;
+		--wp-mem-hc-control-border: 2px solid #000000;
+	}
+
+	:is(
+		body.editor-styles-wrapper,
+		.editor-styles-wrapper,
+		.wp-mem-reading,
+		.wp-mem-reading-content,
+		.wp-mem-document-content,
+		[data-wp-mem-view="reading"],
+		body.wp-mem-workspace-reading .entry-content
+	) {
+		color: var(--wp-mem-hc-text);
+		background-color: var(--wp-mem-hc-bg);
+	}
+
+	:is(
+		body.editor-styles-wrapper,
+		.editor-styles-wrapper,
+		.wp-mem-reading,
+		.wp-mem-reading-content,
+		.wp-mem-document-content,
+		[data-wp-mem-view="reading"],
+		body.wp-mem-workspace-reading .entry-content
+	) :is(p, h1, h2, h3, h4, h5, h6, li, blockquote, figcaption, caption, .editor-post-title__input, .wp-block) {
+		color: var(--wp-mem-hc-text);
+	}
+
+	:is(
+		body.editor-styles-wrapper,
+		.editor-styles-wrapper,
+		.wp-mem-reading,
+		.wp-mem-reading-content,
+		.wp-mem-document-content,
+		[data-wp-mem-view="reading"],
+		body.wp-mem-workspace-reading .entry-content
+	) a {
+		color: var(--wp-mem-hc-link);
+		text-decoration: underline;
+		text-decoration-thickness: 2px;
+		text-underline-offset: 2px;
+	}
+
+	:is(
+		body.editor-styles-wrapper,
+		.editor-styles-wrapper,
+		.wp-mem-reading,
+		.wp-mem-reading-content,
+		.wp-mem-document-content,
+		[data-wp-mem-view="reading"],
+		body.wp-mem-workspace-reading .entry-content
+	) ::selection {
+		color: var(--wp-mem-hc-selection-text);
+		background-color: var(--wp-mem-hc-selection-bg);
+	}
+
+	:is(
+		body.editor-styles-wrapper,
+		.editor-styles-wrapper,
+		.wp-mem-reading,
+		.wp-mem-reading-content,
+		.wp-mem-document-content,
+		[data-wp-mem-view="reading"],
+		body.wp-mem-workspace-reading .entry-content
+	) :is(pre, .wp-block-code, code, table, th, td, .wp-block-file__button, .wp-block-button__link) {
+		color: var(--wp-mem-hc-text);
+		background-color: var(--wp-mem-hc-bg);
+		border: var(--wp-mem-hc-control-border);
+	}
+
+	:is(
+		body.editor-styles-wrapper,
+		.editor-styles-wrapper,
+		.wp-mem-reading,
+		.wp-mem-reading-content,
+		.wp-mem-document-content,
+		[data-wp-mem-view="reading"],
+		body.wp-mem-workspace-reading .entry-content
+	) :is(
+		a:focus-visible,
+		button:focus-visible,
+		input:focus-visible,
+		select:focus-visible,
+		textarea:focus-visible,
+		[tabindex]:focus-visible,
+		[contenteditable="true"]:focus-visible,
+		.wp-block.is-selected,
+		.wp-block.is-multi-selected
+	) {
+		outline: var(--wp-mem-hc-focus-outline);
+		outline-offset: 2px;
+	}
+
+	body.wp-mem-embed-editor :is(
+		.block-editor-block-toolbar,
+		.components-popover__content,
+		.components-dropdown-menu__menu,
+		.block-editor-inserter__menu,
+		.block-editor-block-inspector
+	) {
+		color: var(--wp-mem-hc-text);
+		background-color: var(--wp-mem-hc-bg);
+		border: var(--wp-mem-hc-menu-border);
+	}
+
+	body.wp-mem-embed-editor :is(
+		.block-editor-block-toolbar .components-button,
+		.components-popover__content .components-button,
+		.components-dropdown-menu__menu .components-menu-item__button
+	) {
+		color: var(--wp-mem-hc-text);
+		background-color: var(--wp-mem-hc-bg);
+		border: var(--wp-mem-hc-control-border);
+	}
+
+	body.wp-mem-embed-editor :is(
+		.block-editor-block-toolbar .components-button:focus-visible,
+		.components-popover__content .components-button:focus-visible,
+		.components-dropdown-menu__menu .components-menu-item__button:focus-visible,
+		.block-editor-inserter__menu :focus-visible
+	) {
+		outline: var(--wp-mem-hc-focus-outline);
+		outline-offset: 2px;
+	}
+}
+
+/* ==========================================================================
+   3. System Forced Colors (@media (forced-colors: active))
+   Uses CSS System Colors + structural cues (underlines, outlines, borders).
+   ========================================================================== */
+
+@media (forced-colors: active) {
+	:is(
+		body.wp-mem-embed-editor,
+		body.wp-mem-workspace-reading,
+		body.editor-styles-wrapper,
+		.editor-styles-wrapper,
+		.wp-mem-reading,
+		.wp-mem-reading-content,
+		.wp-mem-document-content,
+		[data-wp-mem-view="reading"],
+		[data-wp-mem-view="editor"]
+	) {
+		--wp-mem-hc-text: CanvasText;
+		--wp-mem-hc-bg: Canvas;
+		--wp-mem-hc-link: LinkText;
+		--wp-mem-hc-selection-text: HighlightText;
+		--wp-mem-hc-selection-bg: Highlight;
+		--wp-mem-hc-focus-outline: 3px solid Highlight;
+		--wp-mem-hc-menu-border: 2px solid ButtonBorder;
+		--wp-mem-hc-control-border: 2px solid ButtonBorder;
+		forced-color-adjust: auto;
+	}
+
+	:is(
+		body.editor-styles-wrapper,
+		.editor-styles-wrapper,
+		.wp-mem-reading,
+		.wp-mem-reading-content,
+		.wp-mem-document-content,
+		[data-wp-mem-view="reading"],
+		body.wp-mem-workspace-reading .entry-content
+	) {
+		color: CanvasText;
+		background-color: Canvas;
+	}
+
+	:is(
+		body.editor-styles-wrapper,
+		.editor-styles-wrapper,
+		.wp-mem-reading,
+		.wp-mem-reading-content,
+		.wp-mem-document-content,
+		[data-wp-mem-view="reading"],
+		body.wp-mem-workspace-reading .entry-content
+	) a {
+		color: LinkText;
+		text-decoration: underline;
+		text-decoration-thickness: 2px;
+		text-underline-offset: 2px;
+	}
+
+	:is(
+		body.editor-styles-wrapper,
+		.editor-styles-wrapper,
+		.wp-mem-reading,
+		.wp-mem-reading-content,
+		.wp-mem-document-content,
+		[data-wp-mem-view="reading"],
+		body.wp-mem-workspace-reading .entry-content
+	) ::selection {
+		color: HighlightText;
+		background-color: Highlight;
+	}
+
+	:is(
+		body.editor-styles-wrapper,
+		.editor-styles-wrapper,
+		.wp-mem-reading,
+		.wp-mem-reading-content,
+		.wp-mem-document-content,
+		[data-wp-mem-view="reading"],
+		body.wp-mem-workspace-reading .entry-content
+	) :is(pre, .wp-block-code, code, table, th, td, .wp-block-file__button, .wp-block-button__link) {
+		color: CanvasText;
+		background-color: Canvas;
+		border: 2px solid ButtonBorder;
+	}
+
+	:is(
+		body.editor-styles-wrapper,
+		.editor-styles-wrapper,
+		.wp-mem-reading,
+		.wp-mem-reading-content,
+		.wp-mem-document-content,
+		[data-wp-mem-view="reading"],
+		body.wp-mem-workspace-reading .entry-content
+	) :is(
+		a:focus-visible,
+		button:focus-visible,
+		input:focus-visible,
+		select:focus-visible,
+		textarea:focus-visible,
+		[tabindex]:focus-visible,
+		[contenteditable="true"]:focus-visible,
+		.wp-block.is-selected,
+		.wp-block.is-multi-selected
+	) {
+		outline: 3px solid Highlight;
+		outline-offset: 2px;
+	}
+
+	body.wp-mem-embed-editor :is(
+		.block-editor-block-toolbar,
+		.components-popover__content,
+		.components-dropdown-menu__menu,
+		.block-editor-inserter__menu,
+		.block-editor-block-inspector
+	) {
+		color: CanvasText;
+		background-color: Canvas;
+		border: 2px solid ButtonBorder;
+	}
+
+	body.wp-mem-embed-editor :is(
+		.block-editor-block-toolbar .components-button,
+		.components-popover__content .components-button,
+		.components-dropdown-menu__menu .components-menu-item__button
+	) {
+		color: ButtonText;
+		background-color: ButtonFace;
+		border: 2px solid ButtonBorder;
+	}
+
+	body.wp-mem-embed-editor :is(
+		.block-editor-block-toolbar .components-button:focus-visible,
+		.components-popover__content .components-button:focus-visible,
+		.components-dropdown-menu__menu .components-menu-item__button:focus-visible,
+		.block-editor-inserter__menu :focus-visible
+	) {
+		outline: 3px solid Highlight;
+		outline-offset: 2px;
+	}
+}
