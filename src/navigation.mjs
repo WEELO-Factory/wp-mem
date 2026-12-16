@@ -7,3 +7,4 @@ export * from './navigation/34.mjs';
 export * from './navigation/35.mjs';
 export * from './navigation/36.mjs';
 export { searchWorkspace } from './navigation/36.mjs';
+export * from './navigation/37.mjs';
