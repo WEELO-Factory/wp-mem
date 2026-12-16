@@ -145,6 +145,7 @@ try {
     assert(document.body.classList.contains('wp-mem-ready'));
     assert(q('#wm-admin #wp-mem-switch form button'));
     assert(q('#wm-content').textContent.includes('Test'));
+    assert.match(q('#wm-content .wm-home-sections').textContent, /Plans/);
     const row = q('#wm-tree [data-wm-action="tree-open"][data-id="9"]');
     assert(row, 'Missing nested page');
     row.click();
@@ -162,6 +163,13 @@ try {
     await settle();
     mq.matches = true;
     mq.dispatchEvent(new Event('change'));
+    const options = q('#wm-page-options');
+    options.click();
+    assert.equal(options.getAttribute('aria-expanded'), 'true');
+    assert(q('#wm-page-actions').classList.contains('wm-options-open'));
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    assert.equal(options.getAttribute('aria-expanded'), 'false');
+    assert.equal(document.activeElement, options);
     q('#wm-toggle').click();
     await settle();
     assert(root.classList.contains('wm-drawer-open'));
