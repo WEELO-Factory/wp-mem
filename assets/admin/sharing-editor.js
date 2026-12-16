@@ -1,0 +1,248 @@
+/**
+ * wp-mem embedded editor bridge (loaded ONLY on post.php/post-new.php?wp_mem_embed=1).
+ *
+ * Reports live block cursor position, selected quote for anchored editorial notes,
+ * dirty-draft state (so stale server revisions never overwrite local edits), and
+ * native WordPress core collaborative editing availability to the same-origin
+ * parent wp-mem workspace frame.
+ */
+( function () {
+	'use strict';
+
+	if ( typeof window === 'undefined' || ! window.parent || window.parent === window ) {
+		return;
+	}
+
+	const ORIGIN = window.location.origin;
+	let lastSignature = '';
+	let throttleTimer = null;
+	let pendingPayload = null;
+
+	function postToParent( type, data ) {
+		try {
+			window.parent.postMessage(
+				{
+					source: 'wp-mem-sharing-editor',
+					type: type,
+					data: data || {},
+				},
+				ORIGIN
+			);
+		} catch ( _err ) {
+			// Ignore cross-origin or detached frame errors cleanly.
+		}
+	}
+
+	function detectNativeCollab( editorSelect ) {
+		const hasWpSync = Boolean( window.wp && window.wp.sync );
+		let active = false;
+		if ( editorSelect && typeof editorSelect.isCollaborativeEditingEnabled === 'function' ) {
+			try {
+				active = Boolean( editorSelect.isCollaborativeEditingEnabled() );
+			} catch ( _err ) {
+				active = false;
+			}
+		}
+		return {
+			supported: hasWpSync || Boolean( editorSelect && typeof editorSelect.isCollaborativeEditingEnabled === 'function' ),
+			active: active,
+		};
+	}
+
+	function formatBlockLabel( block, index ) {
+		if ( ! block ) {
+			return '';
+		}
+		const rawName = String( block.name || 'core/paragraph' ).replace( /^core\//, '' );
+		const pretty = rawName.charAt( 0 ).toUpperCase() + rawName.slice( 1 ).replace( /-/g, ' ' );
+		return index >= 0 ? 'Block ' + ( index + 1 ) + ' · ' + pretty : pretty;
+	}
+
+	function readCurrentSelectionQuote() {
+		try {
+			const sel = window.getSelection ? window.getSelection() : null;
+			if ( ! sel || sel.isCollapsed ) {
+				return '';
+			}
+			const text = String( sel.toString() || '' ).trim();
+			return text.length > 240 ? text.slice( 0, 240 ) : text;
+		} catch ( _err ) {
+			return '';
+		}
+	}
+
+	function collectState() {
+		const wpData = window.wp && window.wp.data;
+		if ( ! wpData || typeof wpData.select !== 'function' ) {
+			return null;
+		}
+
+		const editorSelect = wpData.select( 'core/editor' );
+		const blockSelect = wpData.select( 'core/block-editor' );
+		if ( ! editorSelect ) {
+			return null;
+		}
+
+		const postId = typeof editorSelect.getCurrentPostId === 'function' ? Number( editorSelect.getCurrentPostId() || 0 ) : 0;
+		const isDirty = typeof editorSelect.isEditedPostDirty === 'function' ? Boolean( editorSelect.isEditedPostDirty() ) : false;
+		const isSaving = typeof editorSelect.isSavingPost === 'function' ? Boolean( editorSelect.isSavingPost() ) : false;
+		const isAutosaving = typeof editorSelect.isAutosavingPost === 'function' ? Boolean( editorSelect.isAutosavingPost() ) : false;
+
+		let blockId = '';
+		let blockLabel = '';
+		let selection = null;
+
+		if ( blockSelect ) {
+			if ( typeof blockSelect.getSelectedBlockClientId === 'function' ) {
+				blockId = String( blockSelect.getSelectedBlockClientId() || '' );
+			}
+			if ( blockId && typeof blockSelect.getBlock === 'function' ) {
+				const block = blockSelect.getBlock( blockId );
+				const index = typeof blockSelect.getBlockIndex === 'function' ? blockSelect.getBlockIndex( blockId ) : -1;
+				blockLabel = formatBlockLabel( block, index );
+			}
+			if ( typeof blockSelect.getSelectionStart === 'function' && typeof blockSelect.getSelectionEnd === 'function' ) {
+				const start = blockSelect.getSelectionStart();
+				const end = blockSelect.getSelectionEnd();
+				if ( start && end && typeof start.offset === 'number' && typeof end.offset === 'number' ) {
+					selection = {
+						start: Math.min( start.offset, end.offset ),
+						end: Math.max( start.offset, end.offset ),
+					};
+				}
+			}
+		}
+
+		return {
+			postId: postId,
+			isDirty: isDirty,
+			isSaving: isSaving && ! isAutosaving,
+			blockId: blockId,
+			blockLabel: blockLabel,
+			selection: selection,
+			selectedQuote: readCurrentSelectionQuote(),
+			nativeCollab: detectNativeCollab( editorSelect ),
+		};
+	}
+
+	function flushState() {
+		throttleTimer = null;
+		if ( ! pendingPayload ) {
+			return;
+		}
+		const payload = pendingPayload;
+		pendingPayload = null;
+		postToParent( 'editor-state', payload );
+	}
+
+	function onEditorChange() {
+		const state = collectState();
+		if ( ! state || ! state.postId ) {
+			return;
+		}
+		const sig = JSON.stringify( [
+			state.postId,
+			state.isDirty,
+			state.isSaving,
+			state.blockId,
+			state.blockLabel,
+			state.selectedQuote,
+			state.nativeCollab.active,
+		] );
+		if ( sig === lastSignature ) {
+			return;
+		}
+		lastSignature = sig;
+		pendingPayload = state;
+		if ( ! throttleTimer ) {
+			throttleTimer = window.setTimeout( flushState, 250 );
+		}
+	}
+
+	window.addEventListener( 'message', function ( event ) {
+		if ( event.origin !== ORIGIN ) {
+			return;
+		}
+		const msg = event.data;
+		if ( ! msg || msg.source !== 'wp-mem-sharing-workspace' ) {
+			return;
+		}
+
+		const wpData = window.wp && window.wp.data;
+		if ( msg.type === 'focus-block' && msg.data ) {
+			const blockId = String( msg.data.blockId || '' );
+			if ( blockId && wpData && typeof wpData.dispatch === 'function' ) {
+				const blockDispatch = wpData.dispatch( 'core/block-editor' );
+				if ( blockDispatch && typeof blockDispatch.selectBlock === 'function' ) {
+					blockDispatch.selectBlock( blockId );
+				}
+				const el = document.querySelector( '[data-block="' + blockId.replace( /[^a-zA-Z0-9_-]/g, '' ) + '"]' );
+				if ( el && typeof el.scrollIntoView === 'function' ) {
+					el.scrollIntoView( { behavior: 'smooth', block: 'center' } );
+				}
+			}
+			return;
+		}
+
+		if ( msg.type === 'request-draft-snapshot' && wpData && typeof wpData.select === 'function' ) {
+			const editorSelect = wpData.select( 'core/editor' );
+			if ( editorSelect ) {
+				const title = typeof editorSelect.getEditedPostAttribute === 'function'
+					? String( editorSelect.getEditedPostAttribute( 'title' ) || '' )
+					: '';
+				const content = typeof editorSelect.getEditedPostContent === 'function'
+					? String( editorSelect.getEditedPostContent() || '' )
+					: '';
+				const isDirty = typeof editorSelect.isEditedPostDirty === 'function'
+					? Boolean( editorSelect.isEditedPostDirty() )
+					: false;
+				postToParent( 'draft-snapshot', {
+					postId: typeof editorSelect.getCurrentPostId === 'function' ? Number( editorSelect.getCurrentPostId() || 0 ) : 0,
+					title: title,
+					content: content,
+					isDirty: isDirty,
+				} );
+			}
+			return;
+		}
+
+		if ( msg.type === 'apply-server-revision' && msg.data ) {
+			if ( msg.data.reload ) {
+				window.location.reload();
+				return;
+			}
+			if ( wpData && typeof wpData.dispatch === 'function' ) {
+				const editorDispatch = wpData.dispatch( 'core/editor' );
+				if ( editorDispatch && typeof editorDispatch.editPost === 'function' ) {
+					const edits = {};
+					if ( typeof msg.data.title === 'string' ) {
+						edits.title = msg.data.title;
+					}
+					if ( typeof msg.data.content === 'string' ) {
+						edits.content = msg.data.content;
+					}
+					editorDispatch.editPost( edits );
+				}
+			}
+		}
+	} );
+
+	document.addEventListener( 'selectionchange', function () {
+		onEditorChange();
+	} );
+
+	function attachSubscriber() {
+		if ( window.wp && window.wp.data && typeof window.wp.data.subscribe === 'function' ) {
+			window.wp.data.subscribe( onEditorChange );
+			onEditorChange();
+			return true;
+		}
+		return false;
+	}
+
+	if ( ! attachSubscriber() ) {
+		window.addEventListener( 'load', function () {
+			attachSubscriber();
+		} );
+	}
+} )();
