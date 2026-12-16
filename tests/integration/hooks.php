@@ -25,6 +25,11 @@ function current_user_can( $cap ) { return in_array( $cap, $GLOBALS['capabilitie
 function is_user_logged_in() { return true; }
 function get_current_user_id() { return $GLOBALS['user'] ?? 7; }
 function get_current_blog_id() { return $GLOBALS['site'] ?? 2; }
+if ( ! function_exists( 'get_option' ) ) {
+	function get_option( $key, $default = false ) {
+		return $GLOBALS['site_options'][ get_current_blog_id() ][ $key ] ?? $default;
+	}
+}
 function get_user_option( $key, $id = 0 ) {
 	return $GLOBALS['options'][ get_current_blog_id() ][ $id ?: get_current_user_id() ][ $key ] ?? false;
 }

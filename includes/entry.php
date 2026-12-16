@@ -32,7 +32,7 @@ if ( ! defined( 'WP_MEM_SCREEN_ID' ) ) {
  *     @type string $screen        WordPress screen ID (e.g. 'dashboard', 'plugins').
  *     @type string $method        HTTP request method (e.g. 'GET', 'POST').
  *     @type bool   $canRead       Whether the current user has the 'read' capability.
- *     @type string $mode          Stored per-site preference ('workspace' or 'native'). Defaults to 'workspace'.
+ *     @type string $mode          Effective dashboard mode ('workspace' or 'native'). Defaults to 'workspace'.
  *     @type bool   $bypass        Whether an explicit native recovery query flag is present.
  *     @type bool   $network       Whether this is a network admin request.
  *     @type bool   $userAdmin     Whether this is a multisite user admin request.
@@ -206,12 +206,12 @@ function wp_mem_entry_get_user_mode( $user_id = 0 ) {
 
 	if ( $user_id > 0 && function_exists( 'get_user_option' ) ) {
 		$stored = get_user_option( WP_MEM_MODE_OPTION, $user_id );
-		if ( 'native' === $stored ) {
-			return 'native';
+		if ( 'native' === $stored || 'workspace' === $stored ) {
+			return $stored;
 		}
 	}
 
-	return 'workspace';
+	return function_exists( 'wp_mem_default_admin_mode' ) ? wp_mem_default_admin_mode() : 'workspace';
 }
 
 /**
