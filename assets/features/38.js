@@ -1,0 +1,320 @@
+(function () {
+    'use strict';
+
+    const config = window.wpMemWikiConfig;
+    if (!config || !config.restBase || !config.nonce) {
+        return;
+    }
+
+    const i18n = config.i18n || {};
+
+    function formatStatusLabel(status) {
+        if (status === 'verified') {
+            return i18n.verified || 'Verified';
+        }
+        if (status === 'needs_review') {
+            return i18n.needsReview || 'Needs review';
+        }
+        return i18n.unreviewed || 'Unreviewed';
+    }
+
+    function setFeedback(container, message) {
+        if (!container) {
+            return;
+        }
+        const feedback = container.querySelector('[data-wp-mem-wiki-feedback]');
+        if (feedback) {
+            feedback.textContent = message;
+        }
+    }
+
+    async function postJson(url, payload) {
+        const response = await window.fetch(url, {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: {
+                'Content-Type': 'application/json',
+                'X-WP-Nonce': config.nonce,
+            },
+            body: JSON.stringify(payload),
+        });
+
+        let data = null;
+        try {
+            data = await response.json();
+        } catch (_err) {
+            data = null;
+        }
+
+        if (!response.ok) {
+            const error = new Error(
+                (data && data.message) || (response.status === 403 ? i18n.forbidden : i18n.error) || 'Request failed',
+            );
+            error.status = response.status;
+            throw error;
+        }
+
+        return data;
+    }
+
+    function buildActionCell(item) {
+        const td = document.createElement('td');
+        if (!item.canReview) {
+            const span = document.createElement('span');
+            span.textContent = 'Read only';
+            td.appendChild(span);
+            return td;
+        }
+
+        const wrapper = document.createElement('div');
+        wrapper.style.display = 'inline-flex';
+        wrapper.style.gap = '6px';
+        wrapper.style.alignItems = 'center';
+
+        const noteInput = document.createElement('input');
+        noteInput.type = 'text';
+        noteInput.name = 'note';
+        noteInput.value = item.reviewNote || '';
+        noteInput.placeholder = 'Optional note';
+        noteInput.className = 'regular-text';
+        noteInput.style.maxWidth = '160px';
+        wrapper.appendChild(noteInput);
+
+        const verifyBtn = document.createElement('button');
+        verifyBtn.type = 'button';
+        verifyBtn.className = 'button button-small';
+        verifyBtn.setAttribute('data-wp-mem-wiki-action', 'verified');
+        verifyBtn.setAttribute('data-page-id', String(item.id));
+        verifyBtn.textContent = i18n.markVerified || 'Mark verified';
+        wrapper.appendChild(verifyBtn);
+
+        const needsBtn = document.createElement('button');
+        needsBtn.type = 'button';
+        needsBtn.className = 'button button-small';
+        needsBtn.setAttribute('data-wp-mem-wiki-action', 'needs_review');
+        needsBtn.setAttribute('data-page-id', String(item.id));
+        needsBtn.textContent = i18n.markNeedsReview || 'Needs review';
+        wrapper.appendChild(needsBtn);
+
+        td.appendChild(wrapper);
+        return td;
+    }
+
+    function renderSectionItems(sectionEl, items) {
+        const heading = sectionEl.querySelector('h2');
+        sectionEl.textContent = '';
+        if (heading) {
+            sectionEl.appendChild(heading);
+        }
+
+        if (!Array.isArray(items) || items.length === 0) {
+            const empty = document.createElement('p');
+            empty.className = 'description';
+            empty.setAttribute('data-wp-mem-wiki-empty', '');
+            empty.textContent = i18n.emptySection || 'No accessible pages in this section.';
+            sectionEl.appendChild(empty);
+            return;
+        }
+
+        const table = document.createElement('table');
+        table.className = 'widefat striped';
+
+        const thead = document.createElement('thead');
+        const headRow = document.createElement('tr');
+        ['Page', 'Path', 'Review status', 'Last reviewed', 'Actions'].forEach(function (label) {
+            const th = document.createElement('th');
+            th.textContent = label;
+            headRow.appendChild(th);
+        });
+        thead.appendChild(headRow);
+        table.appendChild(thead);
+
+        const tbody = document.createElement('tbody');
+        items.forEach(function (item) {
+            const tr = document.createElement('tr');
+            tr.setAttribute('data-wp-mem-wiki-row', String(item.id));
+
+            const titleCell = document.createElement('td');
+            const link = document.createElement('a');
+            link.href = item.url || '#';
+            const strong = document.createElement('strong');
+            strong.textContent = item.title || '';
+            link.appendChild(strong);
+            titleCell.appendChild(link);
+
+            if (item.editUrl) {
+                const sep = document.createElement('span');
+                sep.textContent = ' · ';
+                const editLink = document.createElement('a');
+                editLink.href = item.editUrl;
+                editLink.textContent = i18n.edit || 'Edit';
+                sep.appendChild(editLink);
+                titleCell.appendChild(sep);
+            }
+
+            if (item.reviewNote) {
+                const noteDiv = document.createElement('div');
+                noteDiv.className = 'description';
+                noteDiv.textContent = item.reviewNote;
+                titleCell.appendChild(noteDiv);
+            }
+            tr.appendChild(titleCell);
+
+            const pathCell = document.createElement('td');
+            pathCell.textContent = Array.isArray(item.path) ? item.path.join(' / ') : '';
+            tr.appendChild(pathCell);
+
+            const statusCell = document.createElement('td');
+            const badge = document.createElement('span');
+            badge.setAttribute('data-wp-mem-wiki-status-badge', '');
+            badge.textContent = formatStatusLabel(item.reviewStatus);
+            statusCell.appendChild(badge);
+            tr.appendChild(statusCell);
+
+            const reviewedCell = document.createElement('td');
+            reviewedCell.textContent =
+                item.reviewedByName && item.reviewedAt ? item.reviewedByName + ' · ' + item.reviewedAt : '—';
+            tr.appendChild(reviewedCell);
+
+            tr.appendChild(buildActionCell(item));
+            tbody.appendChild(tr);
+        });
+
+        table.appendChild(tbody);
+        sectionEl.appendChild(table);
+    }
+
+    function updateIndexView(indexRoot, indexData) {
+        if (!indexRoot || !indexData) {
+            return;
+        }
+
+        const totalEl = indexRoot.querySelector('[data-wp-mem-wiki-total]');
+        const verifiedEl = indexRoot.querySelector('[data-wp-mem-wiki-verified]');
+        const needsEl = indexRoot.querySelector('[data-wp-mem-wiki-needs-review]');
+
+        if (totalEl) {
+            totalEl.textContent = String(indexData.totalPages || 0);
+        }
+        if (verifiedEl) {
+            verifiedEl.textContent = String((indexData.countsByStatus && indexData.countsByStatus.verified) || 0);
+        }
+        if (needsEl) {
+            needsEl.textContent = String((indexData.countsByStatus && indexData.countsByStatus.needs_review) || 0);
+        }
+
+        ['guides', 'policies', 'decisions'].forEach(function (sectionKey) {
+            const sectionEl = indexRoot.querySelector('[data-wp-mem-wiki-section="' + sectionKey + '"]');
+            if (sectionEl && indexData.sections) {
+                renderSectionItems(sectionEl, indexData.sections[sectionKey] || []);
+            }
+        });
+
+        if (typeof indexData.rootPageId === 'number') {
+            indexRoot.setAttribute('data-root-page-id', String(indexData.rootPageId));
+        }
+    }
+
+    function updateMetaBoxView(metaBox, pageData) {
+        if (!metaBox || !pageData) {
+            return;
+        }
+
+        const badge = metaBox.querySelector('[data-wp-mem-wiki-status-badge]');
+        if (badge) {
+            badge.textContent = formatStatusLabel(pageData.reviewStatus);
+        }
+
+        const statusSelect = metaBox.querySelector('#wp-mem-wiki-review-status');
+        if (statusSelect && pageData.reviewStatus) {
+            statusSelect.value = pageData.reviewStatus;
+        }
+
+        const metaEl = metaBox.querySelector('[data-wp-mem-wiki-review-meta]');
+        if (metaEl) {
+            if (pageData.reviewedByName && pageData.reviewedAt) {
+                metaEl.textContent = (i18n.reviewedMeta || 'Last reviewed by %1$s on %2$s')
+                    .replace('%1$s', pageData.reviewedByName)
+                    .replace('%2$s', pageData.reviewedAt);
+            } else {
+                metaEl.textContent = i18n.notReviewed || 'Not yet reviewed.';
+            }
+        }
+    }
+
+    document.addEventListener('click', async function (event) {
+        const button = event.target && event.target.closest('[data-wp-mem-wiki-action]');
+        if (!button) {
+            return;
+        }
+
+        const status = button.getAttribute('data-wp-mem-wiki-action');
+        const pageId = Number(button.getAttribute('data-page-id'));
+        if (!pageId || (status !== 'verified' && status !== 'needs_review')) {
+            return;
+        }
+
+        event.preventDefault();
+
+        const indexRoot = button.closest('[data-wp-mem-wiki-index]');
+        const metaBox = button.closest('[data-wp-mem-wiki-metabox]');
+        const container = indexRoot || metaBox;
+
+        const payload = { status: status };
+
+        if (metaBox) {
+            const noteField = metaBox.querySelector('#wp-mem-wiki-review-note');
+            const categoryField = metaBox.querySelector('#wp-mem-wiki-category');
+            payload.note = noteField ? noteField.value : '';
+            if (categoryField) {
+                payload.category = categoryField.value;
+            }
+        } else {
+            const row = button.closest('[data-wp-mem-wiki-row]');
+            const noteInput = row ? row.querySelector('input[name="note"]') : null;
+            payload.note = noteInput ? noteInput.value : '';
+            if (indexRoot) {
+                const rootId = Number(indexRoot.getAttribute('data-root-page-id') || 0);
+                if (rootId > 0) {
+                    payload.root_page_id = rootId;
+                }
+            }
+        }
+
+        button.disabled = true;
+        try {
+            const result = await postJson(config.restBase + '/pages/' + pageId + '/review', payload);
+            if (metaBox && result && result.page) {
+                updateMetaBoxView(metaBox, result.page);
+            }
+            if (indexRoot && result && result.index) {
+                updateIndexView(indexRoot, result.index);
+            }
+            setFeedback(container, i18n.updated || 'Review status updated.');
+        } catch (err) {
+            setFeedback(container, err.message || i18n.error || 'Could not update wiki review status.');
+        } finally {
+            button.disabled = false;
+        }
+    });
+
+    const rootForm = document.querySelector('[data-wp-mem-wiki-root-form]');
+    if (rootForm) {
+        rootForm.addEventListener('submit', async function (event) {
+            event.preventDefault();
+            const indexRoot = rootForm.closest('[data-wp-mem-wiki-index]');
+            const select = rootForm.querySelector('#wp-mem-wiki-root-select');
+            const rootPageId = select ? Number(select.value || 0) : 0;
+
+            try {
+                const result = await postJson(config.restBase + '/root', { root_page_id: rootPageId });
+                if (indexRoot && result && result.index) {
+                    updateIndexView(indexRoot, result.index);
+                }
+                setFeedback(indexRoot, i18n.rootUpdated || 'Wiki root updated.');
+            } catch (err) {
+                setFeedback(indexRoot, err.message || i18n.error || 'Could not update wiki root.');
+            }
+        });
+    }
+})();

@@ -8,3 +8,4 @@ export * from './navigation/35.mjs';
 export * from './navigation/36.mjs';
 export { searchWorkspace } from './navigation/36.mjs';
 export * from './navigation/37.mjs';
+export * from './navigation/38.mjs';
