@@ -16,6 +16,8 @@ node --test --test-name-pattern='^#4 ' tests/editing.test.mjs
 
 Individual PRs implement a subset of the roadmap. Use the issue number to run focused checks on a branch. Run the entire suite once the feature branches are combined. Each missing module or export produces a failure under its own issue number.
 
+The [database integration checks](../docs/databases.md#build-and-verify) run the migration and record queries on a fresh WordPress Playground site.
+
 ## Find an issue
 
 | Issues | Area | File |
@@ -24,8 +26,8 @@ Individual PRs implement a subset of the roadmap. Use the issue number to run fo
 | 12–19 | Selection, media, accessibility and templates | [content.test.mjs](content.test.mjs) |
 | 20–28 | Page lifecycle, hierarchy and links | [pages.test.mjs](pages.test.mjs) |
 | 29–39 | Navigation, search, wiki and help | [navigation.test.mjs](navigation.test.mjs) |
-| 40–48 | Records, fields and database layouts | [database.test.mjs](database.test.mjs) |
-| 49–58 | Views, relations, templates and pagination | [views.test.mjs](views.test.mjs) |
+| 40–48 | Records, fields and database layouts | [database.test.mjs](database.test.mjs), [dataviews.test.mjs](dataviews.test.mjs) |
+| 49–58 | Views, relations, templates and pagination | [views.test.mjs](views.test.mjs), [dataviews.test.mjs](dataviews.test.mjs) |
 | 59–69 | Permissions, live editing, discussions and alerts | [collaboration.test.mjs](collaboration.test.mjs) |
 | 70–76 | Import, export and recovery | [portability.test.mjs](portability.test.mjs) |
 | 78–87 | Dashboard, native switch, sidebar, documents and workspace tools | One file per issue named `wp-admin-<area>.test.mjs` |

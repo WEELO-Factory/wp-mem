@@ -201,7 +201,7 @@ function wp_mem_commands_can_read_page( $post_or_id ) {
 	}
 
 	$post = get_post( $post_or_id );
-	if ( ! ( $post instanceof WP_Post ) || 'page' !== $post->post_type ) {
+	if ( ! ( $post instanceof WP_Post ) || ! in_array( $post->post_type, array( 'page', 'wp_mem_record' ), true ) ) {
 		return false;
 	}
 
@@ -249,7 +249,7 @@ function wp_mem_commands_can_edit_page( $post_or_id ) {
 	}
 
 	$post = get_post( $post_or_id );
-	if ( ! ( $post instanceof WP_Post ) || 'page' !== $post->post_type ) {
+	if ( ! ( $post instanceof WP_Post ) || ! in_array( $post->post_type, array( 'page', 'wp_mem_record' ), true ) ) {
 		return false;
 	}
 
@@ -559,7 +559,7 @@ function wp_mem_commands_rest_search( WP_REST_Request $request ) {
 	// Load candidate pages (covers both standard pages and database records).
 	$page_query = wp_mem_workspace_posts(
 		array(
-			'post_type'              => 'page',
+			'post_type'              => array( 'page', 'wp_mem_record' ),
 			'post_status'            => array( 'publish', 'private', 'draft', 'pending', 'future' ),
 			'suppress_filters'       => false,
 			'orderby'                => array( 'modified' => 'DESC', 'ID' => 'DESC' ),
@@ -1012,7 +1012,7 @@ function wp_mem_commands_rest_capture( WP_REST_Request $request ) {
 
 	$post_id = wp_insert_post(
 		array(
-			'post_type'    => 'page',
+			'post_type'    => 'task' === $kind && $database_id > 0 ? 'wp_mem_record' : 'page',
 			'post_status'  => $post_status,
 			'post_title'   => $raw_title,
 			'post_content' => wp_mem_commands_text_to_blocks( $raw_text ),

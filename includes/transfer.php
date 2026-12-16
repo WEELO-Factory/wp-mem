@@ -279,7 +279,7 @@ function wp_mem_transfer_sharing_can( $post_id, $level = 'read' ) {
  */
 function wp_mem_transfer_can_read_page( $post ) {
 	$post = get_post( $post );
-	if ( ! ( $post instanceof WP_Post ) || 'page' !== $post->post_type ) {
+	if ( ! ( $post instanceof WP_Post ) || ! in_array( $post->post_type, array( 'page', 'wp_mem_record' ), true ) ) {
 		return false;
 	}
 
@@ -1222,7 +1222,7 @@ function wp_mem_transfer_create_csv_database( $title, $headers, $rows, $column_t
 
 		$record_id = wp_insert_post(
 			array(
-				'post_type'    => 'page',
+				'post_type'    => 'wp_mem_record',
 				'post_title'   => $record_title,
 				'post_content' => '',
 				'post_status'  => $post_status,
@@ -2570,7 +2570,7 @@ function wp_mem_transfer_rest_list_trash() {
 	$retention_days = wp_mem_transfer_trash_retention_days();
 	$trashed        = get_posts(
 		array(
-			'post_type'      => 'page',
+			'post_type'      => array( 'page', 'wp_mem_record' ),
 			'post_status'    => 'trash',
 			'posts_per_page' => 100,
 			'orderby'        => 'modified',
@@ -2582,7 +2582,7 @@ function wp_mem_transfer_rest_list_trash() {
 	$items = array();
 
 	foreach ( $trashed as $post ) {
-		if ( ! ( $post instanceof WP_Post ) || 'page' !== $post->post_type || 'trash' !== $post->post_status ) {
+		if ( ! ( $post instanceof WP_Post ) || ! in_array( $post->post_type, array( 'page', 'wp_mem_record' ), true ) || 'trash' !== $post->post_status ) {
 			continue;
 		}
 		// Only show trashed pages the current user has permission to manage/restore.
@@ -2630,7 +2630,7 @@ function wp_mem_transfer_rest_trash_page( WP_REST_Request $request ) {
 	$page_id = (int) $request->get_param( 'id' );
 	$post    = get_post( $page_id );
 
-	if ( ! ( $post instanceof WP_Post ) || 'page' !== $post->post_type || 'trash' === $post->post_status ) {
+	if ( ! ( $post instanceof WP_Post ) || ! in_array( $post->post_type, array( 'page', 'wp_mem_record' ), true ) || 'trash' === $post->post_status ) {
 		return new WP_Error( 'wp_mem_not_found', __( 'Page could not be found.', 'wp-mem' ), array( 'status' => 404 ) );
 	}
 
@@ -2665,7 +2665,7 @@ function wp_mem_transfer_rest_restore_trash( WP_REST_Request $request ) {
 	$page_id = (int) $request->get_param( 'id' );
 	$post    = get_post( $page_id );
 
-	if ( ! ( $post instanceof WP_Post ) || 'page' !== $post->post_type || 'trash' !== $post->post_status ) {
+	if ( ! ( $post instanceof WP_Post ) || ! in_array( $post->post_type, array( 'page', 'wp_mem_record' ), true ) || 'trash' !== $post->post_status ) {
 		return new WP_Error( 'wp_mem_not_in_trash', __( 'Page was not found in the trash.', 'wp-mem' ), array( 'status' => 404 ) );
 	}
 

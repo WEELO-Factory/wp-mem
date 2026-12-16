@@ -48,7 +48,7 @@ const STATUS_TONES = ['slate', 'blue', 'amber', 'green', 'purple', 'rose'];
  * field type (status for board, date for calendar) is absent.
  *
  * @param {{ layout?: string, types?: string[] }} input
- * @returns {'table' | 'list' | 'board' | 'calendar'}
+ * @returns {'table' | 'list' | 'grid' | 'board' | 'calendar'}
  */
 export function chooseLayout({ layout, types = [] } = {}) {
     const normalizedLayout = typeof layout === 'string' ? layout.trim().toLowerCase() : '';
@@ -61,6 +61,7 @@ export function chooseLayout({ layout, types = [] } = {}) {
     if (normalizedLayout === 'table') {
         return 'table';
     }
+    if (normalizedLayout === 'grid' || normalizedLayout === 'gallery') return 'grid';
     if (normalizedLayout === 'list') {
         return 'list';
     }
@@ -383,6 +384,7 @@ function svgIcon(kind) {
             'M3 4.2v7.6c0 1.1 2.2 2 5 2s5-.9 5-2V4.2',
             'M3 8c0 1.1 2.2 2 5 2s5-.9 5-2',
         ],
+        grid: ['M2 2h5v5H2z', 'M9 2h5v5H9z', 'M2 9h5v5H2z', 'M9 9h5v5H9z'],
         table: ['M2.5 3.5h11v9h-11z', 'M2.5 6.5h11', 'M6.5 6.5v6'],
         list: ['M5 4.5h8.5', 'M5 8h8.5', 'M5 11.5h8.5', 'M2.5 4.5h.5', 'M2.5 8h.5', 'M2.5 11.5h.5'],
         board: ['M2.5 3h3v10h-3z', 'M6.5 3h3v7h-3z', 'M10.5 3h3v9h-3z'],
@@ -454,7 +456,13 @@ export function mount(app) {
         return;
     }
 
+    const native = globalThis.wpMemDataViews;
+    let mountedView = null;
+    let mountedForm = null;
     const state = {
+        nativeFilters: [],
+        lanePages: {},
+        dateField: '',
         databases: [],
         canCreate: Boolean(app.config?.canCreate),
         loadedList: false,
@@ -498,7 +506,7 @@ export function mount(app) {
                 viewId: state.activeView?.id || '',
                 search: state.search.trim(),
                 presetId: state.activePresetId,
-                filters: state.adHocFilters.length ? structuredClone(state.adHocFilters) : undefined,
+                filters: [...state.adHocFilters, ...state.nativeFilters],
                 sort: state.sortOverride ? structuredClone(state.sortOverride) : undefined,
             },
             records: state.records.map((rec) => ({
@@ -517,6 +525,8 @@ export function mount(app) {
         host.innerHTML = '';
 
         const close = () => {
+            mountedForm?.destroy();
+            mountedForm = null;
             host.innerHTML = '';
             document.removeEventListener('keydown', onKey);
             if (triggerEl && typeof triggerEl.focus === 'function') {
@@ -751,6 +761,7 @@ export function mount(app) {
                 const layoutSelect = el('select', { className: 'wm-db-select' }, [
                     el('option', { value: 'table', text: 'Table (editable grid)' }),
                     el('option', { value: 'board', text: 'Board (Kanban by status)' }),
+                    native ? el('option', { value: 'grid', text: 'Gallery' }) : null,
                     el('option', { value: 'list', text: 'List (compact queue)' }),
                     el('option', { value: 'calendar', text: 'Calendar (by due date)' }),
                 ]);
@@ -956,17 +967,21 @@ export function mount(app) {
         const viewId =
             opts.viewId !== undefined
                 ? opts.viewId
-                : state.pendingViewByDb.get(dbId) || state.activeView?.id || '';
+                : state.pendingViewByDb.get(dbId) || (state.currentDbId === dbId ? state.activeView?.id : '') || '';
         state.pendingViewByDb.delete(dbId);
 
         const page = opts.page !== undefined ? opts.page : state.pagination.page || 1;
-        const perPage = opts.perPage !== undefined ? opts.perPage : state.pagination.perPage || 25;
+        const perPage = opts.perPage ?? (state.pagination.perPage || undefined);
+        if (page === 1 && !opts.refresh) state.lanePages = {};
 
         const qs = buildQueryString({
             viewId,
+            month: `${state.calendarYear}-${String(state.calendarMonth + 1).padStart(2, '0')}`,
+            dateField: state.dateField,
+            lanePages: state.lanePages,
             search: state.search.trim(),
             presetId: state.activePresetId,
-            filters: state.adHocFilters.length > 0 ? state.adHocFilters : undefined,
+            filters: [...state.adHocFilters, ...state.nativeFilters],
             sort: state.sortOverride ? state.sortOverride : undefined,
             page,
             perPage,
@@ -991,13 +1006,19 @@ export function mount(app) {
             state.people = Array.isArray(data.people) ? data.people : [];
             state.expandedDbIds.add(dbId);
 
-            renderSidebarCollections();
-            renderDatabaseWorkspace();
+            if (opts.refresh && mountedView) {
+                mountedView.render(viewProps());
+            } else {
+                renderSidebarCollections();
+                renderDatabaseWorkspace();
+            }
             emitDatabaseState();
         } catch (err) {
             if (seq !== state.requestSeq) {
                 return;
             }
+            mountedView?.destroy();
+            mountedView = null;
             const host = contentHost();
             if (host) {
                 host.innerHTML = '';
@@ -1017,7 +1038,16 @@ export function mount(app) {
         }
     }
 
+    function clearWindow() {
+        state.lanePages = {};
+        state.dateField = '';
+        state.nativeFilters = [];
+        state.pagination.page = 1;
+        state.pagination.perPage = 0;
+    }
+
     function switchActiveView(viewId) {
+        clearWindow();
         state.activePresetId = '';
         state.adHocFilters = [];
         state.sortOverride = null;
@@ -1031,6 +1061,8 @@ export function mount(app) {
      * On rejection, rolls back cleanly and preserves the prior record intact (#85, #45, #47, #48).
      */
     async function saveRecordPatch(dbId, recordId, patch, onError) {
+        const previous = state.currentDbId === dbId && state.records.find((row) => row.id === recordId);
+        if (previous && !patch.revision) patch = { ...patch, revision: previous.revision };
         try {
             const res = await app.api(`/databases/${dbId}/records/${recordId}`, {
                 method: 'PATCH',
@@ -1038,9 +1070,8 @@ export function mount(app) {
             });
             const savedResult = { ok: true, record: res.record };
             if (state.currentDbId === dbId) {
-                state.records = applySavedRecord({ records: state.records, result: savedResult });
-                renderDatabaseWorkspace();
-                emitDatabaseState();
+                // A saved edit can change the filter, order, month or lane membership.
+                await loadDatabaseView(dbId, { refresh: true });
             }
             app.emit('database-record-updated', { dbId, record: res.record });
             app.emit('pages-changed', { id: recordId });
@@ -1441,21 +1472,22 @@ export function mount(app) {
      * New Record Dialog with Template Picker (#4, #57)
      * ---------------------------------------------------------------------- */
 
-    function openNewRecordDialog({ presetFields = {}, triggerEl = null } = {}) {
+    function openNewRecordDialog({ presetFields = {}, triggerEl = null, record = null } = {}) {
         const db = state.database;
-        if (!db || !db.canCreateRecord) {
+        if (!db || (record ? !record.canEdit : !db.canCreateRecord)) {
             app.notice('You do not have permission to add records here.', 'error');
             return;
         }
 
         openDialog({
-            title: `New record in ${db.title}`,
+            title: record ? `Edit properties in ${db.title}` : `New record in ${db.title}`,
             triggerEl,
             body: (close) => {
                 const titleInput = el('input', {
                     type: 'text',
                     className: 'wm-db-input',
                     placeholder: 'Record title…',
+                    value: record?.title || '',
                     required: true,
                 });
 
@@ -1470,12 +1502,27 @@ export function mount(app) {
                     ),
                 ]);
 
+                let changes = { ...presetFields };
+                const properties = el('div', { className: 'wm-db-dataform' });
+                if (native) {
+                    mountedForm = native.mountForm(properties, {
+                        schema: db.fields, people: state.people,
+                        record: record || { fields: presetFields },
+                        loadOptions: (id) => app.api(`/databases/${id}/relation-options`),
+                        changed: (patch) => Object.assign(changes, patch),
+                    });
+                    tplSelect.addEventListener('change', () => {
+                        const template = db.templates.find((t) => t.id === tplSelect.value);
+                        changes = { ...presetFields };
+                        mountedForm.render({ fields: { ...template?.fields, ...changes } });
+                    });
+                }
                 const openAfterCb = el('input', { type: 'checkbox', checked: false });
                 const errorBox = el('div', { className: 'wm-db-form-error', role: 'alert' });
                 const submitBtn = el('button', {
                     type: 'submit',
                     className: 'wm-db-btn wm-db-btn--primary',
-                    text: 'Add record',
+                    text: record ? 'Save changes' : 'Add record',
                 });
 
                 return el(
@@ -1493,12 +1540,20 @@ export function mount(app) {
                             submitBtn.disabled = true;
                             errorBox.textContent = '';
                             try {
+                                if (record) {
+                                    const saved = await saveRecordPatch(db.id, record.id, {
+                                        title, fields: changes, revision: record.revision,
+                                    }, (message) => { errorBox.textContent = message; });
+                                    if (saved.ok) close();
+                                    submitBtn.disabled = false;
+                                    return;
+                                }
                                 const res = await app.api(`/databases/${db.id}/records`, {
                                     method: 'POST',
                                     data: {
                                         title,
                                         templateId: tplSelect.value,
-                                        fields: presetFields,
+                                        fields: changes,
                                     },
                                 });
                                 close();
@@ -1521,11 +1576,12 @@ export function mount(app) {
                             el('span', { className: 'wm-db-label', text: 'Title' }),
                             titleInput,
                         ]),
-                        el('label', { className: 'wm-db-field-group' }, [
+                        !record && el('label', { className: 'wm-db-field-group' }, [
                             el('span', { className: 'wm-db-label', text: 'Template' }),
                             tplSelect,
                         ]),
-                        el('label', { className: 'wm-db-check-row' }, [
+                        properties,
+                        !record && el('label', { className: 'wm-db-check-row' }, [
                             openAfterCb,
                             el('span', { text: 'Open record page in editor immediately' }),
                         ]),
@@ -1698,7 +1754,7 @@ export function mount(app) {
                         try {
                             await app.api(`/databases/${db.id}`, {
                                 method: 'PATCH',
-                                data: { fields: workingFields },
+                                data: { fields: workingFields, schemaVersion: db.schemaVersion },
                             });
                             close();
                             app.notice('Schema saved.', 'info');
@@ -1897,6 +1953,7 @@ export function mount(app) {
                 });
                 const layoutSelect = el('select', { className: 'wm-db-select' }, [
                     el('option', { value: 'table', text: 'Table' }),
+                    native ? el('option', { value: 'grid', text: 'Gallery' }) : null,
                     el('option', { value: 'list', text: 'Compact list' }),
                     el('option', {
                         value: 'board',
@@ -2009,7 +2066,55 @@ export function mount(app) {
      * Render Active Full-Page Database Workspace
      * ---------------------------------------------------------------------- */
 
+    function viewProps() {
+        const db = state.database;
+        const saved = state.activeView;
+        const layout = chooseLayout({ layout: saved.layout, types: db.fields.map((f) => f.type) });
+        const schema = new Map(db.fields.map((field) => [field.id, field]));
+        return {
+            db, saved, layout, records: state.records, people: state.people, pagination: state.pagination,
+            search: state.search,
+            scope: [app.config.siteId, db.id, db.schemaVersion, saved.id, layout].join('-'),
+            callbacks: {
+                query(next) {
+                    if (state.currentDbId !== db.id || state.activeView?.id !== saved.id) return;
+                    const order = state.sortOverride || saved.sort || [];
+                    const sameSort = JSON.stringify(order.slice(0, 1)) === JSON.stringify(next.sort);
+                    if (sameSort && next.search === state.search && next.page === state.pagination.page &&
+                        next.perPage === state.pagination.perPage &&
+                        JSON.stringify(next.filters) === JSON.stringify(state.nativeFilters)) return;
+                    state.search = next.search;
+                    state.nativeFilters = next.filters;
+                    if (!sameSort) state.sortOverride = next.sort;
+                    state.lanePages = {};
+                    loadDatabaseView(db.id, { page: next.page, perPage: next.perPage, refresh: true });
+                },
+                open: (record) => app.go('read', record.id),
+                edit: (record) => openNewRecordDialog({ record, triggerEl: document.activeElement }),
+                async copy(records) {
+                    const base = (app.config.workspaceUrl || location.href).split('#')[0];
+                    try {
+                        await navigator.clipboard.writeText(records.map((r) => `${base}#/read/${r.id}`).join('\n'));
+                        app.notice('Record links copied.', 'info');
+                    } catch {
+                        app.notice('Clipboard access is unavailable.', 'error');
+                    }
+                },
+                cell: (record, field, inline) => createFieldCell({
+                    dbId: db.id, record, field, people: state.people, canEdit: inline && record.canEdit,
+                    onCommit: (id, value, onError) => saveRecordPatch(db.id, record.id,
+                        { fields: { [id]: value }, revision: record.revision }, onError),
+                }),
+                layout: (fields) => layout === 'board'
+                    ? renderBoardView(db, saved, fields, schema)
+                    : renderCalendarView(db, saved, schema),
+            },
+        };
+    }
+
     function renderDatabaseWorkspace() {
+        mountedView?.destroy();
+        mountedView = null;
         const host = contentHost();
         const db = state.database;
         const view = state.activeView;
@@ -2183,27 +2288,27 @@ export function mount(app) {
         // Active view layout switcher on the right of the tab bar
         if (canModifyActiveView()) {
             const layoutSwitcher = el('div', { className: 'wm-db-layout-switch' });
+            const select = el('select', {
+                className: 'wm-db-default-layout',
+                'aria-label': 'Saved layout for ' + view.name,
+                title: 'Change the saved layout for this view',
+                onChange: () => persistActiveViewPatch({ layout: select.value }),
+            });
             for (const opt of [
                 { id: 'table', label: 'Table' },
                 { id: 'list', label: 'List' },
+                ...(native ? [{ id: 'grid', label: 'Gallery' }] : []),
                 { id: 'board', label: 'Board', needs: 'status' },
                 { id: 'calendar', label: 'Calendar', needs: 'date' },
             ]) {
-                const enabled = !opt.needs || types.includes(opt.needs);
-                layoutSwitcher.appendChild(
-                    el(
-                        'button',
-                        {
-                            type: 'button',
-                            className: `wm-db-layout-btn${effectiveLayout === opt.id ? ' is-active' : ''}`,
-                            disabled: !enabled,
-                            title: enabled ? `${opt.label} layout` : `Add a ${opt.needs} field to enable ${opt.label}`,
-                            onClick: () => persistActiveViewPatch({ layout: opt.id }),
-                        },
-                        [svgIcon(opt.id), el('span', { text: opt.label })],
-                    ),
-                );
+                select.appendChild(el('option', {
+                    value: opt.id, text: opt.label, selected: effectiveLayout === opt.id,
+                    disabled: Boolean(opt.needs && !types.includes(opt.needs)),
+                }));
             }
+            layoutSwitcher.appendChild(el('label', { className: 'wm-db-default-label' }, [
+                el('span', { text: 'Saved layout' }), select,
+            ]));
             if ((db.views || []).length > 1) {
                 layoutSwitcher.appendChild(
                     el('button', {
@@ -2303,7 +2408,14 @@ export function mount(app) {
             }),
         ]);
 
-        toolbar.append(searchBox, controls);
+        if (native) {
+            // Keep the advanced builder for relative, empty and relation rules.
+            controls.firstChild.textContent = 'Advanced filters' + (state.adHocFilters.length ? ` (${state.adHocFilters.length})` : '');
+            while (controls.children.length > 1) controls.lastChild.remove();
+            toolbar.appendChild(controls);
+        } else {
+            toolbar.append(searchBox, controls);
+        }
         root.appendChild(toolbar);
 
         // Quick Filter Presets Row (#51)
@@ -2340,7 +2452,8 @@ export function mount(app) {
                     }),
                 );
             }
-            root.appendChild(presetBar);
+            if (native) toolbar.prepend(presetBar);
+            else root.appendChild(presetBar);
         }
 
         // Expandable Filter Builder Panel (#50, #51)
@@ -2360,6 +2473,13 @@ export function mount(app) {
 
         // 4. Main Data View Surface (Table / List / Board / Calendar)
         const surface = el('div', { className: `wm-db-surface wm-db-surface--${effectiveLayout}` });
+        if (native) {
+            surface.classList.add('wm-db-dataviews');
+            root.appendChild(surface);
+            host.appendChild(root);
+            mountedView = native.mountView(surface, viewProps());
+            return;
+        }
         if (effectiveLayout === 'board') {
             surface.appendChild(renderBoardView(db, view, visibleFields, schemaMap));
         } else if (effectiveLayout === 'calendar') {
@@ -2372,7 +2492,7 @@ export function mount(app) {
         root.appendChild(surface);
 
         // 5. Pagination Footer (#58)
-        root.appendChild(renderPaginationBar(db));
+        if (!['board', 'calendar'].includes(effectiveLayout)) root.appendChild(renderPaginationBar(db));
 
         host.appendChild(root);
     }
@@ -2859,6 +2979,22 @@ export function mount(app) {
      * Layout 3: Kanban Status Board View (#47)
      * ---------------------------------------------------------------------- */
 
+    function lanePager(info, name, calendar = false) {
+        const nav = el('nav', { className: 'wm-db-lane-pages', 'aria-label': `${name} pages` });
+        const move = (page) => {
+            if (!calendar) state.lanePages = { ...state.lanePages, [info.key]: page };
+            loadDatabaseView(state.currentDbId, { refresh: true, page: calendar ? page : 1 });
+        };
+        nav.append(
+            el('button', { type: 'button', className: 'wm-db-btn', text: 'Previous', disabled: info.page <= 1,
+                onClick: () => move(info.page - 1) }),
+            el('span', { text: `${info.page} / ${info.totalPages}` }),
+            el('button', { type: 'button', className: 'wm-db-btn', text: 'Next', disabled: info.page >= info.totalPages,
+                onClick: () => move(info.page + 1) }),
+        );
+        return nav;
+    }
+
     function renderBoardView(db, view, visibleFields, schemaMap) {
         const statusFields = (db.fields || []).filter((f) => f.type === 'status');
         const statusField =
@@ -2874,10 +3010,11 @@ export function mount(app) {
         const board = el('div', { className: 'wm-db-board' });
 
         for (const lane of lanes) {
+            const info = state.pagination.lanes?.find((item) => item.key === lane.key);
             const laneEl = el('section', {
                 className: 'wm-db-lane',
                 dataset: { laneStatus: lane.key },
-                'aria-label': `${lane.label} (${lane.records.length})`,
+                'aria-label': `${lane.label} (${info?.total ?? lane.records.length})`,
                 onDragover: (ev) => {
                     if (!lane.isUnassigned) {
                         ev.preventDefault();
@@ -2911,7 +3048,7 @@ export function mount(app) {
                         className: `wm-db-badge wm-db-tone--${lane.isUnassigned ? 'slate' : toneForOption(lane.key, statusField.options)}`,
                         text: lane.label,
                     }),
-                    el('span', { className: 'wm-db-lane-count', text: String(lane.records.length) }),
+                    el('span', { className: 'wm-db-lane-count', text: String(info?.total ?? lane.records.length) }),
                 ]),
             );
 
@@ -3001,6 +3138,7 @@ export function mount(app) {
             }
 
             laneEl.appendChild(cardsHost);
+            if (info?.totalPages > 1) laneEl.appendChild(lanePager(info, lane.label));
 
             if (db.canCreateRecord && !lane.isUnassigned) {
                 laneEl.appendChild(
@@ -3066,7 +3204,7 @@ export function mount(app) {
                         } else {
                             state.calendarMonth -= 1;
                         }
-                        renderDatabaseWorkspace();
+                        loadDatabaseView(db.id, { refresh: true, page: 1 });
                     },
                 }),
                 el('button', {
@@ -3077,7 +3215,7 @@ export function mount(app) {
                         const now = new Date();
                         state.calendarYear = now.getFullYear();
                         state.calendarMonth = now.getMonth();
-                        renderDatabaseWorkspace();
+                        loadDatabaseView(db.id, { refresh: true, page: 1 });
                     },
                 }),
                 el('button', {
@@ -3091,7 +3229,7 @@ export function mount(app) {
                         } else {
                             state.calendarMonth += 1;
                         }
-                        renderDatabaseWorkspace();
+                        loadDatabaseView(db.id, { refresh: true, page: 1 });
                     },
                 }),
                 el('h2', { className: 'wm-db-cal-month', text: monthLabel }),
@@ -3107,8 +3245,8 @@ export function mount(app) {
                                   if (canModifyActiveView()) {
                                       persistActiveViewPatch({ dateField: ev.target.value });
                                   } else {
-                                      state.activeView.dateField = ev.target.value;
-                                      renderDatabaseWorkspace();
+                                      state.dateField = ev.target.value;
+                                      loadDatabaseView(db.id, { refresh: true, page: 1 });
                                   }
                               },
                           },
@@ -3204,10 +3342,11 @@ export function mount(app) {
 
         // Undated records kept separate (#48)
         if (matrix.undated.length > 0) {
+            const info = state.pagination.lanes?.[0];
             const undatedBox = el('details', { className: 'wm-db-undated', open: true }, [
                 el('summary', {
                     className: 'wm-db-undated-summary',
-                    text: `Undated records (${matrix.undated.length}) — not plotted on the calendar`,
+                    text: `Undated records (${info?.total ?? matrix.undated.length}) — not plotted on the calendar`,
                 }),
                 el(
                     'div',
@@ -3236,6 +3375,7 @@ export function mount(app) {
                     ),
                 ),
             ]);
+            if (info?.totalPages > 1) undatedBox.appendChild(lanePager(info, 'Undated', true));
             wrap.appendChild(undatedBox);
         }
 
@@ -3526,6 +3666,7 @@ export function mount(app) {
             app.go('databases', 0);
             return;
         }
+        clearWindow();
         state.search = '';
         state.activePresetId = '';
         state.adHocFilters = [];
@@ -3549,6 +3690,13 @@ export function mount(app) {
     });
 
     app.on('route', () => {
+        ++state.requestSeq;
+        mountedView?.destroy();
+        mountedView = null;
+        mountedForm?.destroy();
+        mountedForm = null;
+        state.currentDbId = 0;
+        clearWindow();
         renderSidebarCollections();
     });
 

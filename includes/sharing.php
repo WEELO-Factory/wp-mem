@@ -127,7 +127,7 @@ function wp_mem_sharing_get_valid_page( $page_id ) {
 	if ( ! ( $post instanceof WP_Post ) ) {
 		return null;
 	}
-	if ( 'page' !== $post->post_type ) {
+	if ( ! in_array( $post->post_type, array( 'page', 'wp_mem_record' ), true ) ) {
 		return null;
 	}
 	if ( in_array( $post->post_status, array( 'trash', 'auto-draft' ), true ) ) {
@@ -404,6 +404,9 @@ function wp_mem_sharing_can( $page_id, $level = 'read', $user_id = 0 ) {
 		return false;
 	}
 
+	if ( 'wp_mem_record' === $post->post_type && ! wp_mem_record_has_parent_access( $post->ID, $user_id ) ) {
+		return false;
+	}
 	$requested = strtolower( trim( (string) $level ) );
 	if ( 'view' === $requested ) {
 		$requested = 'read';
@@ -581,7 +584,7 @@ function wp_mem_sharing_on_save_page( $post_id, $post, $update ) {
 	if ( wp_is_post_revision( $post_id ) ) {
 		return;
 	}
-	if ( ! ( $post instanceof WP_Post ) || 'page' !== $post->post_type ) {
+	if ( ! ( $post instanceof WP_Post ) || ! in_array( $post->post_type, array( 'page', 'wp_mem_record' ), true ) ) {
 		return;
 	}
 	if ( ! $update ) {
@@ -594,6 +597,7 @@ function wp_mem_sharing_on_save_page( $post_id, $post, $update ) {
 	update_post_meta( $post_id, '_wp_mem_collab_revision', max( 1, $current ) + 1 );
 }
 add_action( 'save_post_page', 'wp_mem_sharing_on_save_page', 20, 3 );
+add_action( 'save_post_wp_mem_record', 'wp_mem_sharing_on_save_page', 20, 3 );
 
 /**
  * Determine whether live email delivery is suppressed (e.g., automated tests or disabled setting).
@@ -3177,7 +3181,7 @@ function wp_mem_sharing_enqueue_editor_bridge( $hook_suffix ) {
 	}
 
 	$screen = function_exists( 'get_current_screen' ) ? get_current_screen() : null;
-	if ( $screen && 'page' !== $screen->post_type ) {
+	if ( $screen && ! in_array( $screen->post_type, array( 'page', 'wp_mem_record' ), true ) ) {
 		return;
 	}
 

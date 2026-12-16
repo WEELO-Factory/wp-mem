@@ -460,36 +460,6 @@
     flex-wrap: wrap;
 }
 
-#wp-mem-root .wm-db-layout-btn {
-    display: inline-flex;
-    align-items: center;
-    gap: 5px;
-    padding: 4px 8px;
-    border: 1px solid transparent;
-    border-radius: 6px;
-    background: transparent;
-    color: var(--wm-muted, #57606a);
-    font-size: 12px;
-    cursor: pointer;
-}
-
-#wp-mem-root .wm-db-layout-btn:hover:not(:disabled) {
-    background: var(--wm-hover, rgba(0, 0, 0, 0.04));
-    color: var(--wm-ink, #1f2328);
-}
-
-#wp-mem-root .wm-db-layout-btn.is-active {
-    border-color: var(--wm-border, #d8dee4);
-    background: #ffffff;
-    color: var(--wm-ink, #1f2328);
-    font-weight: 600;
-}
-
-#wp-mem-root .wm-db-layout-btn:disabled {
-    opacity: 0.4;
-    cursor: not-allowed;
-}
-
 /* Toolbar & Presets */
 #wp-mem-root .wm-db-toolbar {
     display: flex;
@@ -1532,5 +1502,117 @@
     #wp-mem-root .wm-db-lane,
     .wm-db-embed {
         border-color: currentColor;
+    }
+}
+
+/* The board and calendar share WordPress DataViews controls with the grid. */
+#wp-mem-root .wm-db-dataviews {
+    min-width: 0;
+    --wp-dataviews-color-background: var(--wm-bg, #fff);
+}
+
+#wp-mem-root .wm-db-default-label,
+#wp-mem-root .wm-db-custom-controls,
+#wp-mem-root .wm-db-lane-pages {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+    font-size: 12px;
+    color: var(--wm-muted);
+}
+
+#wp-mem-root select.wm-db-default-layout {
+    min-height: 28px;
+    padding-block: 0;
+    border-color: var(--wm-border);
+    font-size: 12px;
+    border-radius: 6px;
+}
+
+#wp-mem-root .wm-db-lane-pages {
+    justify-content: center;
+    margin-block: 8px;
+}
+
+#wp-mem-root .wm-db-toolbar .wm-db-presets {
+    margin-bottom: 0;
+}
+
+#wp-mem-root .wm-db-dataviews .dataviews__view-actions,
+#wp-mem-root .wm-db-custom-controls {
+    padding: 4px 0 12px;
+}
+
+#wp-mem-root .wm-db-custom-controls > :first-child {
+    max-width: min(230px, 100%);
+}
+
+#wp-mem-root .wm-db-custom-controls > :nth-child(3) {
+    margin-inline-start: auto;
+}
+
+#wp-mem-root .wm-db-dataviews .wm-db-lane {
+    flex: 1 0 230px;
+}
+
+#wp-mem-root .wm-db-dataviews .wm-db-inline-select,
+#wp-mem-root .wm-db-dataviews .wm-db-inline-input,
+#wp-mem-root .wm-db-dataviews .wm-db-tag-add,
+#wp-mem-root .wm-db-dataviews .wm-db-card-move {
+    min-height: 30px;
+    line-height: 1.4;
+}
+
+#wp-mem-root .wm-db-dataviews .wm-db-tags {
+    flex-wrap: nowrap;
+    align-items: center;
+}
+
+#wp-mem-root .wm-db-dataviews .wm-db-tag-add {
+    width: 30px;
+    min-width: 30px;
+    padding: 2px 6px;
+}
+
+#wp-mem-root .wm-db-dataviews .wm-db-cell-error:empty {
+    display: none;
+}
+
+#wp-mem-root .wm-db-preview {
+    display: -webkit-box;
+    -webkit-line-clamp: 3;
+    -webkit-box-orient: vertical;
+    text-align: start;
+    overflow: hidden;
+    overflow-wrap: anywhere;
+    width: 100%;
+    padding: 14px;
+    border: 0;
+    background: transparent;
+    color: var(--wm-muted);
+    font-size: 13px;
+    cursor: pointer;
+}
+
+#wp-mem-root .wm-db-dataform .wm-db-select,
+#wp-mem-root .wm-db-dataform .wm-db-input {
+    box-sizing: border-box;
+    max-width: 100%;
+    width: 100%;
+}
+
+#wp-mem-root .wm-db-dataform .wm-db-field-group {
+    font-size: 12px;
+    font-weight: 500;
+}
+
+@media (max-width: 600px) {
+    #wp-mem-root .wm-db-dataviews .wm-db-lane {
+        flex-basis: min(80vw, 260px);
+    }
+
+    #wp-mem-root .wm-db-custom-controls > :first-child {
+        max-width: calc(100% - 88px);
     }
 }

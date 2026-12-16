@@ -300,6 +300,7 @@ function wp_mem_entry_build_config() {
 		'siteName'     => $site_name,
 		'userName'     => $user_name,
 		'userId'       => $user_id,
+		'siteId'       => get_current_blog_id(),
 		'canCreate'    => (bool) $can_create,
 		'restRoot'     => $rest_root,
 		'nonce'        => $nonce,
@@ -514,11 +515,28 @@ function wp_mem_entry_enqueue_assets( $hook_suffix ) {
 
 	$boot_path = $dir . 'assets/admin/boot.mjs';
 	if ( is_file( $boot_path ) ) {
+		$dependencies = array( 'wp-api-fetch' );
+		// 7.2 supplies the matching React, components and preferences stores.
+		// Keep the existing DOM renderer available on older WordPress installs.
+		if ( version_compare( get_bloginfo( 'version' ), '7.2', '>=' ) && is_file( WP_MEM_DIR . 'assets/admin/dataviews.js' ) ) {
+			$asset_version = (string) filemtime( WP_MEM_DIR . 'assets/admin/dataviews.js' );
+			wp_enqueue_style( 'wp-mem-dataviews', $url . 'assets/admin/dataviews.css', array( 'wp-components', 'wp-theme' ), $asset_version );
+			wp_style_add_data( 'wp-mem-dataviews', 'rtl', 'replace' );
+			wp_enqueue_script(
+				'wp-mem-dataviews',
+				$url . 'assets/admin/dataviews.js',
+				array( 'react', 'react-dom', 'react-jsx-runtime', 'wp-a11y', 'wp-components', 'wp-compose', 'wp-data', 'wp-date',
+					'wp-deprecated', 'wp-element', 'wp-i18n', 'wp-keycodes', 'wp-preferences', 'wp-warning' ),
+				$asset_version,
+				true
+			);
+			$dependencies[] = 'wp-mem-dataviews';
+		}
 		$mtime = filemtime( $boot_path );
 		wp_enqueue_script(
 			'wp-mem-boot',
 			$url . 'assets/admin/boot.mjs',
-			array( 'wp-api-fetch' ),
+			$dependencies,
 			false !== $mtime ? (string) $mtime : $version,
 			true
 		);
