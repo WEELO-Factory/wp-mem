@@ -56,7 +56,7 @@ for (const k of [
 ])
     Object.defineProperty(globalThis, k, { value: w[k], configurable: true });
 const pages = [
-    { id: 2, title: 'Plans', parentId: 0, section: 'personal', canEdit: true },
+    { id: 2, title: 'Plans', status: 'draft', parentId: 0, section: 'personal', canEdit: true },
     { id: 9, title: 'Review', parentId: 2, section: 'personal', canEdit: true },
     { id: 12, title: 'Public', parentId: 0, section: 'shared', canEdit: false },
 ];
@@ -116,7 +116,7 @@ const fetch = async ({ path, method = 'GET', data }) => {
             canEdit: true,
         };
     if (route === '/databases')
-        return { databases: [{ id: 17, title: 'Projects', schema: [], views: [] }], canCreate: true };
+        return { databases: [{ id: 17, title: 'Projects', recordCount: 3, schema: [], views: [] }], canCreate: true };
     if (route === '/records/9/context') return { isRecord: false };
     if (route === '/sharing/pages/9')
         return {
@@ -145,7 +145,9 @@ try {
     assert(document.body.classList.contains('wp-mem-ready'));
     assert(q('#wm-admin #wp-mem-switch form button'));
     assert(q('#wm-content').textContent.includes('Test'));
-    assert.match(q('#wm-content .wm-home-sections').textContent, /Plans/);
+    const homeTitle = (id) => q(`.wm-home-list-row[data-id="${id}"] .wm-home-list-title`).textContent;
+    assert.equal(homeTitle(2), 'Plans', 'Draft badges stay out of Home titles');
+    assert.equal(homeTitle(17), 'Projects', 'Record counts stay out of Home titles');
     const row = q('#wm-tree [data-wm-action="tree-open"][data-id="9"]');
     assert(row, 'Missing nested page');
     row.click();

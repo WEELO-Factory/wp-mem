@@ -498,7 +498,7 @@ if ( ! function_exists( 'wp_mem_mentions_styles_css' ) ) {
 	 */
 	function wp_mem_mentions_styles_css() {
 		return '
-.wp-mem-mention{display:inline-flex;align-items:center;gap:0.2em;padding:0.05em 0.35em;border-radius:4px;font-weight:500;text-decoration:none;background:rgba(15,23,42,0.06);color:inherit}
+.wp-mem-mention,.wp-mem-mention--person,.wp-mem-mention--page,.wp-mem-mention--date{display:inline-flex;align-items:center;gap:0.2em;padding:0.05em 0.35em;border-radius:4px;font-weight:500;text-decoration:none;background:rgba(15,23,42,0.06);color:inherit}
 .wp-mem-mention--person{background:rgba(37,99,235,0.1);color:#1d4ed8}
 .wp-mem-mention--page{background:rgba(15,118,110,0.1);color:#0f766e}
 .wp-mem-mention--date{background:rgba(180,83,9,0.1);color:#b45309;font-variant-numeric:tabular-nums}

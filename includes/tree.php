@@ -192,7 +192,13 @@ function wp_mem_tree_page_has_other_grants( $post, $user_id ) {
 	} elseif ( function_exists( 'wp_mem_sharing_get_grants' ) ) {
 		$grants = wp_mem_sharing_get_grants( $post->ID );
 		if ( is_array( $grants ) ) {
+			$now = time();
 			foreach ( $grants as $key => $grant ) {
+				// Sharing retains revoked and expired grants for its history.
+				if ( is_array( $grant ) && ( ! empty( $grant['revoked_at'] ) ||
+					( ! empty( $grant['expires_at'] ) && (int) $grant['expires_at'] <= $now ) ) ) {
+					continue;
+				}
 				$target_id = is_array( $grant ) && isset( $grant['userId'] )
 					? (int) $grant['userId']
 					: ( is_array( $grant ) && isset( $grant['user_id'] ) ? (int) $grant['user_id'] : (int) $key );
