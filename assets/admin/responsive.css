@@ -523,3 +523,71 @@
         forced-color-adjust: auto;
     }
 }
+
+/* Let the available canvas width determine when the page toolbar folds away. */
+body.toplevel_page_wp-mem #wp-mem-root #wm-main {
+    container: workspace / inline-size;
+}
+
+body.toplevel_page_wp-mem #wp-mem-root #wm-page-options { display: none; }
+
+@container workspace (max-width: 930px) {
+    body.toplevel_page_wp-mem #wp-mem-root .wm-topbar {
+        position: relative;
+        z-index: 20;
+        padding-inline: 8px;
+    }
+
+    body.toplevel_page_wp-mem #wp-mem-root #wm-page-options:has(+ #wm-page-actions button:not([hidden], [hidden] *)) {
+        display: inline-flex;
+        justify-content: center;
+        flex-shrink: 0;
+        letter-spacing: 2px;
+        min-width: 40px;
+        min-height: 40px;
+    }
+
+    body.toplevel_page_wp-mem #wp-mem-root #wm-page-actions {
+        display: none;
+        position: absolute;
+        inset-inline-end: 8px;
+        top: calc(100% + 4px);
+        width: min(250px, calc(100vw - 16px));
+        max-height: calc(100dvh - 60px);
+        overflow: auto;
+        padding: 6px;
+        background: var(--wm-surface);
+        border: 1px solid var(--wm-border);
+        border-radius: 8px;
+        box-shadow: 0 6px 24px #15151521;
+    }
+
+    body.toplevel_page_wp-mem #wp-mem-root #wm-page-actions.wm-options-open { display: flex; }
+
+    body.toplevel_page_wp-mem #wp-mem-root #wm-page-actions,
+    body.toplevel_page_wp-mem #wp-mem-root #wm-page-actions #wm-toolbar,
+    body.toplevel_page_wp-mem #wp-mem-root #wm-page-actions #wm-context-actions,
+    body.toplevel_page_wp-mem #wp-mem-root #wm-page-actions .wm-sharing-header {
+        flex-flow: column nowrap;
+        align-items: stretch;
+        gap: 2px;
+    }
+
+    body.toplevel_page_wp-mem #wp-mem-root #wm-page-actions button {
+        width: 100%;
+        min-height: 38px;
+        justify-content: flex-start;
+        padding-inline: 10px;
+    }
+
+    body.toplevel_page_wp-mem #wp-mem-root #wm-page-actions .wm-transfer-context {
+        flex-direction: column;
+        align-items: stretch;
+    }
+
+    body.toplevel_page_wp-mem #wp-mem-root #wm-page-actions .wm-transfer-menu {
+        position: static;
+        min-width: 0;
+        box-shadow: none;
+    }
+}
