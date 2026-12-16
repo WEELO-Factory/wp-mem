@@ -2,7 +2,7 @@
 /**
  * Plugin Name: wp-mem
  * Description: Calm writing workspace inside WordPress admin with reversible native admin access.
- * Version: 0.1.0
+ * Version: 0.0.1
  * Requires at least: 6.2
  * Requires PHP: 8.1
  * License: GPL-2.0-or-later
@@ -16,7 +16,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 }
 
 if ( ! defined( 'WP_MEM_VERSION' ) ) {
-	define( 'WP_MEM_VERSION', '0.1.0' );
+	define( 'WP_MEM_VERSION', '0.0.1' );
 }
 
 if ( ! defined( 'WP_MEM_FILE' ) ) {
