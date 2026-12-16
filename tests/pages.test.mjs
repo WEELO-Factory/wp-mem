@@ -1,0 +1,1645 @@
+import { casesFor } from './support/unit.mjs';
+
+const check = casesFor('pages');
+
+// #20 – Page lifecycle from draft to trash
+check(
+    20,
+    'transitionPageStatus',
+    'Publishing draft page Onboarding Guide under Handbook sets its status to published with the current UTC timestamp and leaves sibling Draft Notes untouched.',
+    {
+        pages: [
+            {
+                id: 101,
+                title: 'Handbook',
+                slug: 'handbook',
+                parentId: null,
+                status: 'published',
+                visibility: 'public',
+                authorId: 'alice',
+                publishedAt: '2026-03-01T09:00:00Z',
+                trashedAt: null,
+                updatedAt: '2026-03-01T09:00:00Z',
+            },
+            {
+                id: 102,
+                title: 'Onboarding Guide',
+                slug: 'onboarding-guide',
+                parentId: 101,
+                status: 'draft',
+                visibility: 'public',
+                authorId: 'alice',
+                publishedAt: null,
+                trashedAt: null,
+                updatedAt: '2026-03-09T14:00:00Z',
+            },
+            {
+                id: 103,
+                title: 'Draft Notes',
+                slug: 'draft-notes',
+                parentId: 101,
+                status: 'draft',
+                visibility: 'public',
+                authorId: 'bob',
+                publishedAt: null,
+                trashedAt: null,
+                updatedAt: '2026-03-09T16:00:00Z',
+            },
+        ],
+        pageId: 102,
+        nextStatus: 'published',
+        actor: { id: 'alice', role: 'editor' },
+        now: '2026-03-10T10:00:00Z',
+    },
+    {
+        ok: true,
+        pages: [
+            {
+                id: 101,
+                title: 'Handbook',
+                slug: 'handbook',
+                parentId: null,
+                status: 'published',
+                visibility: 'public',
+                authorId: 'alice',
+                publishedAt: '2026-03-01T09:00:00Z',
+                trashedAt: null,
+                updatedAt: '2026-03-01T09:00:00Z',
+            },
+            {
+                id: 102,
+                title: 'Onboarding Guide',
+                slug: 'onboarding-guide',
+                parentId: 101,
+                status: 'published',
+                visibility: 'public',
+                authorId: 'alice',
+                publishedAt: '2026-03-10T10:00:00Z',
+                trashedAt: null,
+                updatedAt: '2026-03-10T10:00:00Z',
+            },
+            {
+                id: 103,
+                title: 'Draft Notes',
+                slug: 'draft-notes',
+                parentId: 101,
+                status: 'draft',
+                visibility: 'public',
+                authorId: 'bob',
+                publishedAt: null,
+                trashedAt: null,
+                updatedAt: '2026-03-09T16:00:00Z',
+            },
+        ],
+    },
+);
+
+check(
+    20,
+    'transitionPageStatus',
+    'Moving published page Onboarding Guide to trash sets its status to trash with a deletion timestamp while leaving parent page Handbook published.',
+    {
+        pages: [
+            {
+                id: 101,
+                title: 'Handbook',
+                slug: 'handbook',
+                parentId: null,
+                status: 'published',
+                visibility: 'public',
+                authorId: 'alice',
+                publishedAt: '2026-03-01T09:00:00Z',
+                trashedAt: null,
+                updatedAt: '2026-03-01T09:00:00Z',
+            },
+            {
+                id: 102,
+                title: 'Onboarding Guide',
+                slug: 'onboarding-guide',
+                parentId: 101,
+                status: 'published',
+                visibility: 'public',
+                authorId: 'alice',
+                publishedAt: '2026-03-10T10:00:00Z',
+                trashedAt: null,
+                updatedAt: '2026-03-10T10:00:00Z',
+            },
+        ],
+        pageId: 102,
+        nextStatus: 'trash',
+        actor: { id: 'alice', role: 'editor' },
+        now: '2026-03-11T15:30:00Z',
+    },
+    {
+        ok: true,
+        pages: [
+            {
+                id: 101,
+                title: 'Handbook',
+                slug: 'handbook',
+                parentId: null,
+                status: 'published',
+                visibility: 'public',
+                authorId: 'alice',
+                publishedAt: '2026-03-01T09:00:00Z',
+                trashedAt: null,
+                updatedAt: '2026-03-01T09:00:00Z',
+            },
+            {
+                id: 102,
+                title: 'Onboarding Guide',
+                slug: 'onboarding-guide',
+                parentId: 101,
+                status: 'trash',
+                visibility: 'public',
+                authorId: 'alice',
+                publishedAt: '2026-03-10T10:00:00Z',
+                trashedAt: '2026-03-11T15:30:00Z',
+                updatedAt: '2026-03-11T15:30:00Z',
+            },
+        ],
+    },
+);
+
+const launchPages = [
+    {
+        id: 110,
+        title: 'Launch Checklist',
+        slug: 'launch-checklist',
+        parentId: null,
+        status: 'published',
+        visibility: 'public',
+        authorId: 'maya',
+        allowedUserIds: [],
+    },
+    {
+        id: 111,
+        title: 'Launch Draft',
+        slug: 'launch-draft',
+        parentId: null,
+        status: 'draft',
+        visibility: 'public',
+        authorId: 'maya',
+        allowedUserIds: [],
+    },
+    {
+        id: 112,
+        title: 'Launch Budget',
+        slug: 'launch-budget',
+        parentId: null,
+        status: 'published',
+        visibility: 'private',
+        authorId: 'bob',
+        allowedUserIds: ['bob'],
+    },
+    {
+        id: 113,
+        title: 'Old Launch Plan',
+        slug: 'old-launch-plan',
+        parentId: null,
+        status: 'trash',
+        visibility: 'public',
+        authorId: 'maya',
+        allowedUserIds: [],
+    },
+];
+
+check(
+    20,
+    'listVisiblePages',
+    'Searching the page list for Launch as a reader returns only published page Launch Checklist and hides draft, private and trashed matches.',
+    { pages: launchPages, query: 'Launch', viewer: { id: null, role: 'reader' } },
+    [{ id: 110, title: 'Launch Checklist', slug: 'launch-checklist', parentId: null, status: 'published' }],
+);
+
+check(
+    20,
+    'listVisiblePages',
+    'Maya’s Launch search shows the published checklist and her own draft, excluding the private budget and trashed plan.',
+    { pages: launchPages, query: 'Launch', viewer: { id: 'maya', role: 'author' } },
+    [
+        { id: 110, title: 'Launch Checklist', slug: 'launch-checklist', parentId: null, status: 'published' },
+        { id: 111, title: 'Launch Draft', slug: 'launch-draft', parentId: null, status: 'draft' },
+    ],
+);
+
+// #21 – Nested page hierarchies
+check(
+    21,
+    'buildPageTree',
+    'Nesting Kickoff Notes under Atlas Brief and Atlas Brief under Atlas Project builds a three-level navigation tree with nested paths and depths.',
+    {
+        pages: [
+            {
+                id: 203,
+                title: 'Kickoff Notes',
+                slug: 'kickoff-notes',
+                parentId: 202,
+                menuOrder: 1,
+                status: 'published',
+            },
+            {
+                id: 201,
+                title: 'Atlas Project',
+                slug: 'atlas-project',
+                parentId: null,
+                menuOrder: 1,
+                status: 'published',
+            },
+            {
+                id: 202,
+                title: 'Atlas Brief',
+                slug: 'atlas-brief',
+                parentId: 201,
+                menuOrder: 1,
+                status: 'published',
+            },
+        ],
+    },
+    [
+        {
+            id: 201,
+            title: 'Atlas Project',
+            slug: 'atlas-project',
+            parentId: null,
+            path: '/atlas-project',
+            depth: 0,
+            children: [
+                {
+                    id: 202,
+                    title: 'Atlas Brief',
+                    slug: 'atlas-brief',
+                    parentId: 201,
+                    path: '/atlas-project/atlas-brief',
+                    depth: 1,
+                    children: [
+                        {
+                            id: 203,
+                            title: 'Kickoff Notes',
+                            slug: 'kickoff-notes',
+                            parentId: 202,
+                            path: '/atlas-project/atlas-brief/kickoff-notes',
+                            depth: 2,
+                            children: [],
+                        },
+                    ],
+                },
+            ],
+        },
+    ],
+);
+
+check(
+    21,
+    'buildPageTree',
+    'Building the navigation tree under Atlas Project orders sibling pages by menu order first and then alphabetically by title when orders tie.',
+    {
+        pages: [
+            {
+                id: 201,
+                title: 'Atlas Project',
+                slug: 'atlas-project',
+                parentId: null,
+                menuOrder: 1,
+                status: 'published',
+            },
+            {
+                id: 204,
+                title: 'Meeting Notes',
+                slug: 'meeting-notes',
+                parentId: 201,
+                menuOrder: 2,
+                status: 'published',
+            },
+            {
+                id: 205,
+                title: 'Decisions',
+                slug: 'decisions',
+                parentId: 201,
+                menuOrder: 2,
+                status: 'published',
+            },
+            {
+                id: 202,
+                title: 'Atlas Brief',
+                slug: 'atlas-brief',
+                parentId: 201,
+                menuOrder: 1,
+                status: 'published',
+            },
+        ],
+    },
+    [
+        {
+            id: 201,
+            title: 'Atlas Project',
+            slug: 'atlas-project',
+            parentId: null,
+            path: '/atlas-project',
+            depth: 0,
+            children: [
+                {
+                    id: 202,
+                    title: 'Atlas Brief',
+                    slug: 'atlas-brief',
+                    parentId: 201,
+                    path: '/atlas-project/atlas-brief',
+                    depth: 1,
+                    children: [],
+                },
+                {
+                    id: 205,
+                    title: 'Decisions',
+                    slug: 'decisions',
+                    parentId: 201,
+                    path: '/atlas-project/decisions',
+                    depth: 1,
+                    children: [],
+                },
+                {
+                    id: 204,
+                    title: 'Meeting Notes',
+                    slug: 'meeting-notes',
+                    parentId: 201,
+                    path: '/atlas-project/meeting-notes',
+                    depth: 1,
+                    children: [],
+                },
+            ],
+        },
+    ],
+);
+
+check(
+    21,
+    'buildPageTree',
+    'Building a hierarchy across root pages Atlas and Beacon keeps each project branch separate and omits trashed child Retired Spec from navigation.',
+    {
+        pages: [
+            { id: 210, title: 'Atlas', slug: 'atlas', parentId: null, menuOrder: 1, status: 'published' },
+            { id: 211, title: 'Beacon', slug: 'beacon', parentId: null, menuOrder: 2, status: 'published' },
+            {
+                id: 212,
+                title: 'Atlas Brief',
+                slug: 'atlas-brief',
+                parentId: 210,
+                menuOrder: 1,
+                status: 'published',
+            },
+            {
+                id: 213,
+                title: 'Retired Spec',
+                slug: 'retired-spec',
+                parentId: 210,
+                menuOrder: 2,
+                status: 'trash',
+            },
+            {
+                id: 214,
+                title: 'Beacon Brief',
+                slug: 'beacon-brief',
+                parentId: 211,
+                menuOrder: 1,
+                status: 'published',
+            },
+        ],
+    },
+    [
+        {
+            id: 210,
+            title: 'Atlas',
+            slug: 'atlas',
+            parentId: null,
+            path: '/atlas',
+            depth: 0,
+            children: [
+                {
+                    id: 212,
+                    title: 'Atlas Brief',
+                    slug: 'atlas-brief',
+                    parentId: 210,
+                    path: '/atlas/atlas-brief',
+                    depth: 1,
+                    children: [],
+                },
+            ],
+        },
+        {
+            id: 211,
+            title: 'Beacon',
+            slug: 'beacon',
+            parentId: null,
+            path: '/beacon',
+            depth: 0,
+            children: [
+                {
+                    id: 214,
+                    title: 'Beacon Brief',
+                    slug: 'beacon-brief',
+                    parentId: 211,
+                    path: '/beacon/beacon-brief',
+                    depth: 1,
+                    children: [],
+                },
+            ],
+        },
+    ],
+);
+
+// #22 – Moving a page to a new parent
+check(
+    22,
+    'movePage',
+    'Moving API Spec from parent Product to parent Engineering updates its path to /engineering/api-spec and records a redirect from /product/api-spec.',
+    {
+        pages: [
+            { id: 10, title: 'Product', slug: 'product', parentId: null, path: '/product' },
+            { id: 11, title: 'Engineering', slug: 'engineering', parentId: null, path: '/engineering' },
+            { id: 12, title: 'API Spec', slug: 'api-spec', parentId: 10, path: '/product/api-spec' },
+        ],
+        redirects: [],
+        pageId: 12,
+        newParentId: 11,
+    },
+    {
+        ok: true,
+        pages: [
+            { id: 10, title: 'Product', slug: 'product', parentId: null, path: '/product' },
+            { id: 11, title: 'Engineering', slug: 'engineering', parentId: null, path: '/engineering' },
+            { id: 12, title: 'API Spec', slug: 'api-spec', parentId: 11, path: '/engineering/api-spec' },
+        ],
+        redirects: [{ fromPath: '/product/api-spec', toPath: '/engineering/api-spec', pageId: 12 }],
+    },
+);
+
+check(
+    22,
+    'movePage',
+    'Moving API Spec to Engineering updates both parent and child paths and redirects while Roadmap stays under Product.',
+    {
+        pages: [
+            { id: 10, title: 'Product', slug: 'product', parentId: null, path: '/product' },
+            { id: 11, title: 'Engineering', slug: 'engineering', parentId: null, path: '/engineering' },
+            { id: 12, title: 'API Spec', slug: 'api-spec', parentId: 10, path: '/product/api-spec' },
+            {
+                id: 13,
+                title: 'Auth Flow',
+                slug: 'auth-flow',
+                parentId: 12,
+                path: '/product/api-spec/auth-flow',
+            },
+            { id: 14, title: 'Roadmap', slug: 'roadmap', parentId: 10, path: '/product/roadmap' },
+        ],
+        redirects: [],
+        pageId: 12,
+        newParentId: 11,
+    },
+    {
+        ok: true,
+        pages: [
+            { id: 10, title: 'Product', slug: 'product', parentId: null, path: '/product' },
+            { id: 11, title: 'Engineering', slug: 'engineering', parentId: null, path: '/engineering' },
+            { id: 12, title: 'API Spec', slug: 'api-spec', parentId: 11, path: '/engineering/api-spec' },
+            {
+                id: 13,
+                title: 'Auth Flow',
+                slug: 'auth-flow',
+                parentId: 12,
+                path: '/engineering/api-spec/auth-flow',
+            },
+            { id: 14, title: 'Roadmap', slug: 'roadmap', parentId: 10, path: '/product/roadmap' },
+        ],
+        redirects: [
+            { fromPath: '/product/api-spec', toPath: '/engineering/api-spec', pageId: 12 },
+            {
+                fromPath: '/product/api-spec/auth-flow',
+                toPath: '/engineering/api-spec/auth-flow',
+                pageId: 13,
+            },
+        ],
+    },
+);
+
+check(
+    22,
+    'movePage',
+    'Moving API Spec to the root retargets the old Product link directly to /api-spec.',
+    {
+        pages: [
+            { id: 11, title: 'Engineering', slug: 'engineering', parentId: null, path: '/engineering' },
+            { id: 12, title: 'API Spec', slug: 'api-spec', parentId: 11, path: '/engineering/api-spec' },
+        ],
+        redirects: [{ fromPath: '/product/api-spec', toPath: '/engineering/api-spec', pageId: 12 }],
+        pageId: 12,
+        newParentId: null,
+    },
+    {
+        ok: true,
+        pages: [
+            { id: 11, title: 'Engineering', slug: 'engineering', parentId: null, path: '/engineering' },
+            { id: 12, title: 'API Spec', slug: 'api-spec', parentId: null, path: '/api-spec' },
+        ],
+        redirects: [
+            { fromPath: '/product/api-spec', toPath: '/api-spec', pageId: 12 },
+            { fromPath: '/engineering/api-spec', toPath: '/api-spec', pageId: 12 },
+        ],
+    },
+);
+
+check(
+    22,
+    'movePage',
+    'Attempting to move parent page Product underneath its own descendant Auth Flow returns a circular parent error.',
+    {
+        pages: [
+            { id: 10, title: 'Product', slug: 'product', parentId: null, path: '/product' },
+            { id: 12, title: 'API Spec', slug: 'api-spec', parentId: 10, path: '/product/api-spec' },
+            {
+                id: 13,
+                title: 'Auth Flow',
+                slug: 'auth-flow',
+                parentId: 12,
+                path: '/product/api-spec/auth-flow',
+            },
+        ],
+        redirects: [],
+        pageId: 10,
+        newParentId: 13,
+    },
+    { ok: false, error: 'circular_parent' },
+);
+
+// #23 – One-action page duplication
+check(
+    23,
+    'duplicatePage',
+    'Duplicating Q3 Brief creates a sibling draft with the same nested blocks, image and settings. The original stays published.',
+    {
+        pages: [
+            {
+                id: 301,
+                title: 'Q3 Brief',
+                slug: 'q3-brief',
+                parentId: 300,
+                status: 'published',
+                visibility: 'public',
+                allowedUserIds: [],
+                authorId: 'alice',
+                createdAt: '2026-02-01T09:00:00Z',
+                updatedAt: '2026-02-10T11:00:00Z',
+                settings: {
+                    template: 'project-brief',
+                    excerpt: 'Scope and timeline for the Q3 launch.',
+                    featuredMediaId: 901,
+                    allowComments: false,
+                },
+                blocks: [
+                    { type: 'paragraph', text: 'Deliver the onboarding refresh by August.' },
+                    {
+                        type: 'group',
+                        innerBlocks: [
+                            { type: 'heading', text: 'Milestones' },
+                            { type: 'paragraph', text: 'Beta opens July 15.' },
+                        ],
+                    },
+                    { type: 'image', mediaId: 902, alt: 'Q3 timeline chart' },
+                ],
+            },
+        ],
+        sourcePageId: 301,
+        newPageId: 302,
+        actor: { id: 'maya', role: 'editor' },
+        now: '2026-03-15T14:00:00Z',
+    },
+    {
+        ok: true,
+        pages: [
+            {
+                id: 301,
+                title: 'Q3 Brief',
+                slug: 'q3-brief',
+                parentId: 300,
+                status: 'published',
+                visibility: 'public',
+                allowedUserIds: [],
+                authorId: 'alice',
+                createdAt: '2026-02-01T09:00:00Z',
+                updatedAt: '2026-02-10T11:00:00Z',
+                settings: {
+                    template: 'project-brief',
+                    excerpt: 'Scope and timeline for the Q3 launch.',
+                    featuredMediaId: 901,
+                    allowComments: false,
+                },
+                blocks: [
+                    { type: 'paragraph', text: 'Deliver the onboarding refresh by August.' },
+                    {
+                        type: 'group',
+                        innerBlocks: [
+                            { type: 'heading', text: 'Milestones' },
+                            { type: 'paragraph', text: 'Beta opens July 15.' },
+                        ],
+                    },
+                    { type: 'image', mediaId: 902, alt: 'Q3 timeline chart' },
+                ],
+            },
+            {
+                id: 302,
+                title: 'Copy of Q3 Brief',
+                slug: 'q3-brief-copy',
+                parentId: 300,
+                status: 'draft',
+                visibility: 'public',
+                allowedUserIds: [],
+                authorId: 'maya',
+                createdAt: '2026-03-15T14:00:00Z',
+                updatedAt: '2026-03-15T14:00:00Z',
+                settings: {
+                    template: 'project-brief',
+                    excerpt: 'Scope and timeline for the Q3 launch.',
+                    featuredMediaId: 901,
+                    allowComments: false,
+                },
+                blocks: [
+                    { type: 'paragraph', text: 'Deliver the onboarding refresh by August.' },
+                    {
+                        type: 'group',
+                        innerBlocks: [
+                            { type: 'heading', text: 'Milestones' },
+                            { type: 'paragraph', text: 'Beta opens July 15.' },
+                        ],
+                    },
+                    { type: 'image', mediaId: 902, alt: 'Q3 timeline chart' },
+                ],
+            },
+        ],
+    },
+);
+
+const privatePages = [
+    {
+        id: 310,
+        title: 'Salary Bands',
+        slug: 'salary-bands',
+        parentId: 305,
+        status: 'published',
+        visibility: 'private',
+        allowedUserIds: ['alice', 'maya'],
+        authorId: 'alice',
+        createdAt: '2026-01-20T08:00:00Z',
+        updatedAt: '2026-01-25T12:00:00Z',
+        settings: {
+            template: 'default',
+            excerpt: 'Compensation bands for 2026.',
+            featuredMediaId: null,
+            allowComments: false,
+        },
+        blocks: [{ type: 'paragraph', text: 'Confidential compensation bands.' }],
+    },
+];
+
+check(
+    23,
+    'duplicatePage',
+    'Copying Salary Bands preserves its private visibility and limits access to Alice and Maya.',
+    {
+        pages: privatePages,
+        sourcePageId: 310,
+        newPageId: 311,
+        actor: { id: 'maya', role: 'editor' },
+        now: '2026-03-16T09:00:00Z',
+    },
+    {
+        ok: true,
+        pages: [
+            {
+                id: 310,
+                title: 'Salary Bands',
+                slug: 'salary-bands',
+                parentId: 305,
+                status: 'published',
+                visibility: 'private',
+                allowedUserIds: ['alice', 'maya'],
+                authorId: 'alice',
+                createdAt: '2026-01-20T08:00:00Z',
+                updatedAt: '2026-01-25T12:00:00Z',
+                settings: {
+                    template: 'default',
+                    excerpt: 'Compensation bands for 2026.',
+                    featuredMediaId: null,
+                    allowComments: false,
+                },
+                blocks: [{ type: 'paragraph', text: 'Confidential compensation bands.' }],
+            },
+            {
+                id: 311,
+                title: 'Copy of Salary Bands',
+                slug: 'salary-bands-copy',
+                parentId: 305,
+                status: 'draft',
+                visibility: 'private',
+                allowedUserIds: ['alice', 'maya'],
+                authorId: 'maya',
+                createdAt: '2026-03-16T09:00:00Z',
+                updatedAt: '2026-03-16T09:00:00Z',
+                settings: {
+                    template: 'default',
+                    excerpt: 'Compensation bands for 2026.',
+                    featuredMediaId: null,
+                    allowComments: false,
+                },
+                blocks: [{ type: 'paragraph', text: 'Confidential compensation bands.' }],
+            },
+        ],
+    },
+);
+
+check(
+    23,
+    'duplicatePage',
+    'Attempting to duplicate private page Salary Bands as author Sam who lacks read access returns a forbidden error.',
+    {
+        pages: privatePages,
+        sourcePageId: 310,
+        newPageId: 312,
+        actor: { id: 'sam', role: 'author' },
+        now: '2026-03-16T09:30:00Z',
+    },
+    { ok: false, error: 'forbidden' },
+);
+
+check(
+    23,
+    'duplicatePage',
+    'Duplicating Q3 Brief when slug q3-brief-copy is already taken assigns unique slug q3-brief-copy-2 to the new draft.',
+    {
+        pages: [
+            {
+                id: 301,
+                title: 'Q3 Brief',
+                slug: 'q3-brief',
+                parentId: 300,
+                status: 'published',
+                visibility: 'public',
+                allowedUserIds: [],
+                authorId: 'alice',
+                createdAt: '2026-02-01T09:00:00Z',
+                updatedAt: '2026-02-10T11:00:00Z',
+                settings: {
+                    template: 'project-brief',
+                    excerpt: 'Scope and timeline for the Q3 launch.',
+                    featuredMediaId: null,
+                    allowComments: true,
+                },
+                blocks: [{ type: 'paragraph', text: 'Deliver the onboarding refresh by August.' }],
+            },
+            {
+                id: 302,
+                title: 'Copy of Q3 Brief',
+                slug: 'q3-brief-copy',
+                parentId: 300,
+                status: 'draft',
+                visibility: 'public',
+                allowedUserIds: [],
+                authorId: 'maya',
+                createdAt: '2026-03-15T14:00:00Z',
+                updatedAt: '2026-03-15T14:00:00Z',
+                settings: {
+                    template: 'project-brief',
+                    excerpt: 'Scope and timeline for the Q3 launch.',
+                    featuredMediaId: null,
+                    allowComments: true,
+                },
+                blocks: [{ type: 'paragraph', text: 'Deliver the onboarding refresh by August.' }],
+            },
+        ],
+        sourcePageId: 301,
+        newPageId: 303,
+        actor: { id: 'maya', role: 'editor' },
+        now: '2026-03-17T10:00:00Z',
+    },
+    {
+        ok: true,
+        pages: [
+            {
+                id: 301,
+                title: 'Q3 Brief',
+                slug: 'q3-brief',
+                parentId: 300,
+                status: 'published',
+                visibility: 'public',
+                allowedUserIds: [],
+                authorId: 'alice',
+                createdAt: '2026-02-01T09:00:00Z',
+                updatedAt: '2026-02-10T11:00:00Z',
+                settings: {
+                    template: 'project-brief',
+                    excerpt: 'Scope and timeline for the Q3 launch.',
+                    featuredMediaId: null,
+                    allowComments: true,
+                },
+                blocks: [{ type: 'paragraph', text: 'Deliver the onboarding refresh by August.' }],
+            },
+            {
+                id: 302,
+                title: 'Copy of Q3 Brief',
+                slug: 'q3-brief-copy',
+                parentId: 300,
+                status: 'draft',
+                visibility: 'public',
+                allowedUserIds: [],
+                authorId: 'maya',
+                createdAt: '2026-03-15T14:00:00Z',
+                updatedAt: '2026-03-15T14:00:00Z',
+                settings: {
+                    template: 'project-brief',
+                    excerpt: 'Scope and timeline for the Q3 launch.',
+                    featuredMediaId: null,
+                    allowComments: true,
+                },
+                blocks: [{ type: 'paragraph', text: 'Deliver the onboarding refresh by August.' }],
+            },
+            {
+                id: 303,
+                title: 'Copy of Q3 Brief',
+                slug: 'q3-brief-copy-2',
+                parentId: 300,
+                status: 'draft',
+                visibility: 'public',
+                allowedUserIds: [],
+                authorId: 'maya',
+                createdAt: '2026-03-17T10:00:00Z',
+                updatedAt: '2026-03-17T10:00:00Z',
+                settings: {
+                    template: 'project-brief',
+                    excerpt: 'Scope and timeline for the Q3 launch.',
+                    featuredMediaId: null,
+                    allowComments: true,
+                },
+                blocks: [{ type: 'paragraph', text: 'Deliver the onboarding refresh by August.' }],
+            },
+        ],
+    },
+);
+
+// #24 – Internal links between pages
+check(
+    24,
+    'searchLinkTargets',
+    'Maya’s “release” search returns Release Checklist and Release Notes in title order and omits the trashed plan.',
+    {
+        pages: [
+            {
+                id: 402,
+                title: 'Release Notes',
+                path: '/docs/release-notes',
+                status: 'draft',
+                visibility: 'public',
+                authorId: 'maya',
+                allowedUserIds: [],
+            },
+            {
+                id: 401,
+                title: 'Release Checklist',
+                path: '/docs/release-checklist',
+                status: 'published',
+                visibility: 'public',
+                authorId: 'alice',
+                allowedUserIds: [],
+            },
+            {
+                id: 403,
+                title: 'Old Release Plan',
+                path: '/docs/old-release-plan',
+                status: 'trash',
+                visibility: 'public',
+                authorId: 'alice',
+                allowedUserIds: [],
+            },
+            {
+                id: 404,
+                title: 'Team Roster',
+                path: '/team/roster',
+                status: 'published',
+                visibility: 'public',
+                authorId: 'alice',
+                allowedUserIds: [],
+            },
+        ],
+        query: 'release',
+        viewer: { id: 'maya', role: 'editor' },
+    },
+    [
+        { id: 401, title: 'Release Checklist', path: '/docs/release-checklist', status: 'published' },
+        { id: 402, title: 'Release Notes', path: '/docs/release-notes', status: 'draft' },
+    ],
+);
+
+const linkTargets = [
+    { id: 401, title: 'Release Checklist', path: '/docs/release-checklist', status: 'published' },
+    { id: 405, title: 'Hotfix Runbook', path: '/docs/hotfix-runbook', status: 'published' },
+];
+
+check(
+    24,
+    'applyInternalLink',
+    'Linking the selected phrase release guide inside a paragraph to Release Checklist creates an internal link to /docs/release-checklist while keeping surrounding text intact.',
+    {
+        segments: [{ type: 'text', text: 'Read the release guide before shipping.' }],
+        selection: { start: 9, end: 22 },
+        targetPageId: 401,
+        pages: linkTargets,
+    },
+    {
+        ok: true,
+        segments: [
+            { type: 'text', text: 'Read the ' },
+            { type: 'link', text: 'release guide', targetPageId: 401, href: '/docs/release-checklist' },
+            { type: 'text', text: ' before shipping.' },
+        ],
+    },
+);
+
+check(
+    24,
+    'applyInternalLink',
+    'Retargeting “release guide” to Hotfix Runbook changes the link destination and preserves its visible text.',
+    {
+        segments: [
+            { type: 'text', text: 'Read the ' },
+            { type: 'link', text: 'release guide', targetPageId: 401, href: '/docs/release-checklist' },
+            { type: 'text', text: ' before shipping.' },
+        ],
+        selection: { start: 9, end: 22 },
+        targetPageId: 405,
+        pages: linkTargets,
+    },
+    {
+        ok: true,
+        segments: [
+            { type: 'text', text: 'Read the ' },
+            { type: 'link', text: 'release guide', targetPageId: 405, href: '/docs/hotfix-runbook' },
+            { type: 'text', text: ' before shipping.' },
+        ],
+    },
+);
+
+check(
+    24,
+    'applyInternalLink',
+    'Attempting to link the selected phrase release guide to trashed page Old Release Plan returns a target-unavailable error.',
+    {
+        segments: [{ type: 'text', text: 'Read the release guide before shipping.' }],
+        selection: { start: 9, end: 22 },
+        targetPageId: 403,
+        pages: [{ id: 403, title: 'Old Release Plan', path: '/docs/old-release-plan', status: 'trash' }],
+    },
+    { ok: false, error: 'target_unavailable' },
+);
+
+// #25 – Standalone page references in a document
+check(
+    25,
+    'resolvePageReferences',
+    'The index returns keyboard-focusable links to Architecture Overview and Rollout Plan in document order.',
+    {
+        blocks: [
+            { id: 'blk-1', type: 'heading', text: 'Atlas Index' },
+            { id: 'blk-2', type: 'page-link', targetPageId: 502, label: null },
+            { id: 'blk-3', type: 'button-link', targetPageId: 503, label: 'Open Rollout Plan' },
+        ],
+        pages: [
+            {
+                id: 502,
+                title: 'Architecture Overview',
+                path: '/atlas/architecture-overview',
+                status: 'published',
+                visibility: 'public',
+                authorId: 'alice',
+                allowedUserIds: [],
+            },
+            {
+                id: 503,
+                title: 'Rollout Plan',
+                path: '/atlas/rollout-plan',
+                status: 'published',
+                visibility: 'public',
+                authorId: 'alice',
+                allowedUserIds: [],
+            },
+        ],
+        viewer: { id: null, role: 'reader' },
+    },
+    [
+        {
+            blockId: 'blk-2',
+            blockType: 'page-link',
+            targetPageId: 502,
+            label: 'Architecture Overview',
+            href: '/atlas/architecture-overview',
+            tabIndex: 0,
+        },
+        {
+            blockId: 'blk-3',
+            blockType: 'button-link',
+            targetPageId: 503,
+            label: 'Open Rollout Plan',
+            href: '/atlas/rollout-plan',
+            tabIndex: 0,
+        },
+    ],
+);
+
+check(
+    25,
+    'resolvePageReferences',
+    'Renaming and moving Architecture Overview updates its label and target while preserving the custom button text.',
+    {
+        blocks: [
+            { id: 'blk-2', type: 'page-link', targetPageId: 502, label: null },
+            { id: 'blk-3', type: 'button-link', targetPageId: 503, label: 'Open Rollout Plan' },
+        ],
+        pages: [
+            {
+                id: 502,
+                title: 'System Architecture',
+                path: '/atlas/system-architecture',
+                status: 'published',
+                visibility: 'public',
+                authorId: 'alice',
+                allowedUserIds: [],
+            },
+            {
+                id: 503,
+                title: 'Rollout Plan',
+                path: '/atlas/launch/rollout-plan',
+                status: 'published',
+                visibility: 'public',
+                authorId: 'alice',
+                allowedUserIds: [],
+            },
+        ],
+        viewer: { id: null, role: 'reader' },
+    },
+    [
+        {
+            blockId: 'blk-2',
+            blockType: 'page-link',
+            targetPageId: 502,
+            label: 'System Architecture',
+            href: '/atlas/system-architecture',
+            tabIndex: 0,
+        },
+        {
+            blockId: 'blk-3',
+            blockType: 'button-link',
+            targetPageId: 503,
+            label: 'Open Rollout Plan',
+            href: '/atlas/launch/rollout-plan',
+            tabIndex: 0,
+        },
+    ],
+);
+
+check(
+    25,
+    'resolvePageReferences',
+    'Resolving standalone references for a reader includes published Architecture Overview and omits references to draft Secret Metrics and trashed Legacy Notes.',
+    {
+        blocks: [
+            { id: 'blk-2', type: 'page-link', targetPageId: 502, label: null },
+            { id: 'blk-4', type: 'page-link', targetPageId: 504, label: null },
+            { id: 'blk-5', type: 'button-link', targetPageId: 505, label: 'Read Legacy Notes' },
+        ],
+        pages: [
+            {
+                id: 502,
+                title: 'Architecture Overview',
+                path: '/atlas/architecture-overview',
+                status: 'published',
+                visibility: 'public',
+                authorId: 'alice',
+                allowedUserIds: [],
+            },
+            {
+                id: 504,
+                title: 'Secret Metrics',
+                path: '/atlas/secret-metrics',
+                status: 'draft',
+                visibility: 'public',
+                authorId: 'alice',
+                allowedUserIds: [],
+            },
+            {
+                id: 505,
+                title: 'Legacy Notes',
+                path: '/atlas/legacy-notes',
+                status: 'trash',
+                visibility: 'public',
+                authorId: 'alice',
+                allowedUserIds: [],
+            },
+        ],
+        viewer: { id: null, role: 'reader' },
+    },
+    [
+        {
+            blockId: 'blk-2',
+            blockType: 'page-link',
+            targetPageId: 502,
+            label: 'Architecture Overview',
+            href: '/atlas/architecture-overview',
+            tabIndex: 0,
+        },
+    ],
+);
+
+// #26 – Automatic backlinks for incoming page references
+check(
+    26,
+    'getBacklinks',
+    'Computing backlinks for ADR 014 Caching returns both Checkout Brief and Perf Review once each even when Checkout Brief cites it twice.',
+    {
+        targetPageId: 600,
+        pages: [
+            {
+                id: 600,
+                title: 'ADR 014 Caching',
+                path: '/engineering/adr-014-caching',
+                status: 'published',
+                visibility: 'public',
+                authorId: 'alice',
+                allowedUserIds: [],
+                blocks: [],
+            },
+            {
+                id: 601,
+                title: 'Checkout Brief',
+                path: '/product/checkout-brief',
+                status: 'published',
+                visibility: 'public',
+                authorId: 'maya',
+                allowedUserIds: [],
+                blocks: [
+                    {
+                        id: 'b-1',
+                        type: 'paragraph',
+                        segments: [
+                            { type: 'text', text: 'Follow ' },
+                            {
+                                type: 'link',
+                                text: 'the caching decision',
+                                targetPageId: 600,
+                                href: '/engineering/adr-014-caching',
+                            },
+                            { type: 'text', text: ' during checkout.' },
+                        ],
+                    },
+                    { id: 'b-2', type: 'page-link', targetPageId: 600, label: null },
+                ],
+            },
+            {
+                id: 602,
+                title: 'Perf Review',
+                path: '/engineering/perf-review',
+                status: 'published',
+                visibility: 'public',
+                authorId: 'bob',
+                allowedUserIds: [],
+                blocks: [{ id: 'b-3', type: 'button-link', targetPageId: 600, label: 'See Caching ADR' }],
+            },
+        ],
+        viewer: { id: null, role: 'reader' },
+    },
+    [
+        { pageId: 601, title: 'Checkout Brief', path: '/product/checkout-brief' },
+        { pageId: 602, title: 'Perf Review', path: '/engineering/perf-review' },
+    ],
+);
+
+check(
+    26,
+    'getBacklinks',
+    'Computing backlinks for ADR 014 Caching after removing the link from Perf Review and trashing Old Migration Note returns only active source Checkout Brief.',
+    {
+        targetPageId: 600,
+        pages: [
+            {
+                id: 600,
+                title: 'ADR 014 Caching',
+                path: '/engineering/adr-014-caching',
+                status: 'published',
+                visibility: 'public',
+                authorId: 'alice',
+                allowedUserIds: [],
+                blocks: [],
+            },
+            {
+                id: 601,
+                title: 'Checkout Brief',
+                path: '/product/checkout-brief',
+                status: 'published',
+                visibility: 'public',
+                authorId: 'maya',
+                allowedUserIds: [],
+                blocks: [{ id: 'b-2', type: 'page-link', targetPageId: 600, label: null }],
+            },
+            {
+                id: 602,
+                title: 'Perf Review',
+                path: '/engineering/perf-review',
+                status: 'published',
+                visibility: 'public',
+                authorId: 'bob',
+                allowedUserIds: [],
+                blocks: [
+                    {
+                        id: 'b-3',
+                        type: 'paragraph',
+                        segments: [{ type: 'text', text: 'Updated after cache removal.' }],
+                    },
+                ],
+            },
+            {
+                id: 603,
+                title: 'Old Migration Note',
+                path: '/engineering/old-migration-note',
+                status: 'trash',
+                visibility: 'public',
+                authorId: 'bob',
+                allowedUserIds: [],
+                blocks: [{ id: 'b-4', type: 'page-link', targetPageId: 600, label: null }],
+            },
+        ],
+        viewer: { id: null, role: 'reader' },
+    },
+    [{ pageId: 601, title: 'Checkout Brief', path: '/product/checkout-brief' }],
+);
+
+check(
+    26,
+    'getBacklinks',
+    'Computing backlinks for ADR 014 Caching for a reader hides private source Executive Budget and draft source Draft Postmortem so their titles and paths are never disclosed.',
+    {
+        targetPageId: 600,
+        pages: [
+            {
+                id: 600,
+                title: 'ADR 014 Caching',
+                path: '/engineering/adr-014-caching',
+                status: 'published',
+                visibility: 'public',
+                authorId: 'alice',
+                allowedUserIds: [],
+                blocks: [],
+            },
+            {
+                id: 601,
+                title: 'Checkout Brief',
+                path: '/product/checkout-brief',
+                status: 'published',
+                visibility: 'public',
+                authorId: 'maya',
+                allowedUserIds: [],
+                blocks: [{ id: 'b-2', type: 'page-link', targetPageId: 600, label: null }],
+            },
+            {
+                id: 604,
+                title: 'Executive Budget',
+                path: '/finance/executive-budget',
+                status: 'published',
+                visibility: 'private',
+                authorId: 'alice',
+                allowedUserIds: ['alice'],
+                blocks: [{ id: 'b-5', type: 'page-link', targetPageId: 600, label: null }],
+            },
+            {
+                id: 605,
+                title: 'Draft Postmortem',
+                path: '/engineering/draft-postmortem',
+                status: 'draft',
+                visibility: 'public',
+                authorId: 'bob',
+                allowedUserIds: [],
+                blocks: [{ id: 'b-6', type: 'page-link', targetPageId: 600, label: null }],
+            },
+        ],
+        viewer: { id: null, role: 'reader' },
+    },
+    [{ pageId: 601, title: 'Checkout Brief', path: '/product/checkout-brief' }],
+);
+
+check(
+    26,
+    'getBacklinks',
+    'Computing backlinks for ADR 014 Caching when the page only links to itself excludes the self-reference and returns an empty list.',
+    {
+        targetPageId: 600,
+        pages: [
+            {
+                id: 600,
+                title: 'ADR 014 Caching',
+                path: '/engineering/adr-014-caching',
+                status: 'published',
+                visibility: 'public',
+                authorId: 'alice',
+                allowedUserIds: [],
+                blocks: [
+                    {
+                        id: 'b-7',
+                        type: 'paragraph',
+                        segments: [
+                            {
+                                type: 'link',
+                                text: 'Top of this document',
+                                targetPageId: 600,
+                                href: '/engineering/adr-014-caching',
+                            },
+                        ],
+                    },
+                ],
+            },
+        ],
+        viewer: { id: null, role: 'reader' },
+    },
+    [],
+);
+
+// #27 – Stable block anchors and deep links
+const pricingPage = {
+    id: 701,
+    path: '/handbook/pricing',
+    blocks: [
+        { id: 'h-10', type: 'heading', text: 'Pricing FAQ', anchor: 'pricing-faq' },
+        { id: 'p-42', type: 'paragraph', text: 'Annual plans include a 20 percent discount.', anchor: null },
+    ],
+};
+
+check(
+    27,
+    'buildBlockDeepLink',
+    'Copying a direct link to paragraph p-42 with no manual anchor on /handbook/pricing generates stable deep link /handbook/pricing#block-p-42.',
+    { page: pricingPage, blockId: 'p-42' },
+    { ok: true, anchor: 'block-p-42', href: '/handbook/pricing#block-p-42' },
+);
+
+check(
+    27,
+    'buildBlockDeepLink',
+    'Copying a direct link to heading h-10 with manual anchor pricing-faq on /handbook/pricing preserves the existing anchor in /handbook/pricing#pricing-faq.',
+    { page: pricingPage, blockId: 'h-10' },
+    { ok: true, anchor: 'pricing-faq', href: '/handbook/pricing#pricing-faq' },
+);
+
+check(
+    27,
+    'resolveBlockDeepLink',
+    'Opening /handbook/pricing#block-p-42 after paragraph p-42 is moved below newly inserted blocks still resolves to paragraph p-42 at its updated position.',
+    {
+        href: '/handbook/pricing#block-p-42',
+        pages: [
+            {
+                id: 701,
+                path: '/handbook/pricing',
+                status: 'published',
+                visibility: 'public',
+                authorId: 'alice',
+                allowedUserIds: [],
+                blocks: [
+                    {
+                        id: 'p-50',
+                        type: 'paragraph',
+                        text: 'Updated pricing takes effect in April.',
+                        anchor: null,
+                    },
+                    { id: 'h-10', type: 'heading', text: 'Pricing FAQ', anchor: 'pricing-faq' },
+                    {
+                        id: 'p-42',
+                        type: 'paragraph',
+                        text: 'Annual plans include a 20 percent discount.',
+                        anchor: null,
+                    },
+                ],
+            },
+        ],
+        viewer: { id: null, role: 'reader' },
+    },
+    { ok: true, pageId: 701, blockId: 'p-42', blockIndex: 2, blockType: 'paragraph' },
+);
+
+check(
+    27,
+    'resolveBlockDeepLink',
+    'Opening /handbook/salary-bands#block-p-99 on a private page as a reader without access returns a forbidden error instead of locating the block.',
+    {
+        href: '/handbook/salary-bands#block-p-99',
+        pages: [
+            {
+                id: 702,
+                path: '/handbook/salary-bands',
+                status: 'published',
+                visibility: 'private',
+                authorId: 'alice',
+                allowedUserIds: ['alice'],
+                blocks: [
+                    { id: 'p-99', type: 'paragraph', text: 'Senior band starts at level 5.', anchor: null },
+                ],
+            },
+        ],
+        viewer: { id: null, role: 'reader' },
+    },
+    { ok: false, error: 'forbidden' },
+);
+
+// #28 – Breadcrumbs showing the path to parent pages
+check(
+    28,
+    'buildBreadcrumbs',
+    'Opening deeply nested page Cache Design builds a four-step breadcrumb trail from Workspace through Engineering and RFCs with only Cache Design marked as current.',
+    {
+        pageId: 804,
+        pages: [
+            {
+                id: 801,
+                title: 'Workspace',
+                path: '/workspace',
+                parentId: null,
+                status: 'published',
+                visibility: 'public',
+                authorId: 'alice',
+                allowedUserIds: [],
+            },
+            {
+                id: 802,
+                title: 'Engineering',
+                path: '/workspace/engineering',
+                parentId: 801,
+                status: 'published',
+                visibility: 'public',
+                authorId: 'alice',
+                allowedUserIds: [],
+            },
+            {
+                id: 803,
+                title: 'RFCs',
+                path: '/workspace/engineering/rfcs',
+                parentId: 802,
+                status: 'published',
+                visibility: 'public',
+                authorId: 'alice',
+                allowedUserIds: [],
+            },
+            {
+                id: 804,
+                title: 'Cache Design',
+                path: '/workspace/engineering/rfcs/cache-design',
+                parentId: 803,
+                status: 'published',
+                visibility: 'public',
+                authorId: 'alice',
+                allowedUserIds: [],
+            },
+        ],
+        viewer: { id: null, role: 'reader' },
+    },
+    [
+        { pageId: 801, title: 'Workspace', href: '/workspace', isCurrent: false },
+        { pageId: 802, title: 'Engineering', href: '/workspace/engineering', isCurrent: false },
+        { pageId: 803, title: 'RFCs', href: '/workspace/engineering/rfcs', isCurrent: false },
+        {
+            pageId: 804,
+            title: 'Cache Design',
+            href: '/workspace/engineering/rfcs/cache-design',
+            isCurrent: true,
+        },
+    ],
+);
+
+check(
+    28,
+    'buildBreadcrumbs',
+    'Building breadcrumbs for Cache Design after it is moved under Product and Specs reflects the new branch trail through /workspace/product/specs.',
+    {
+        pageId: 804,
+        pages: [
+            {
+                id: 801,
+                title: 'Workspace',
+                path: '/workspace',
+                parentId: null,
+                status: 'published',
+                visibility: 'public',
+                authorId: 'alice',
+                allowedUserIds: [],
+            },
+            {
+                id: 802,
+                title: 'Engineering',
+                path: '/workspace/engineering',
+                parentId: 801,
+                status: 'published',
+                visibility: 'public',
+                authorId: 'alice',
+                allowedUserIds: [],
+            },
+            {
+                id: 805,
+                title: 'Product',
+                path: '/workspace/product',
+                parentId: 801,
+                status: 'published',
+                visibility: 'public',
+                authorId: 'alice',
+                allowedUserIds: [],
+            },
+            {
+                id: 806,
+                title: 'Specs',
+                path: '/workspace/product/specs',
+                parentId: 805,
+                status: 'published',
+                visibility: 'public',
+                authorId: 'alice',
+                allowedUserIds: [],
+            },
+            {
+                id: 804,
+                title: 'Cache Design',
+                path: '/workspace/product/specs/cache-design',
+                parentId: 806,
+                status: 'published',
+                visibility: 'public',
+                authorId: 'alice',
+                allowedUserIds: [],
+            },
+        ],
+        viewer: { id: null, role: 'reader' },
+    },
+    [
+        { pageId: 801, title: 'Workspace', href: '/workspace', isCurrent: false },
+        { pageId: 805, title: 'Product', href: '/workspace/product', isCurrent: false },
+        { pageId: 806, title: 'Specs', href: '/workspace/product/specs', isCurrent: false },
+        {
+            pageId: 804,
+            title: 'Cache Design',
+            href: '/workspace/product/specs/cache-design',
+            isCurrent: true,
+        },
+    ],
+);
+
+check(
+    28,
+    'buildBreadcrumbs',
+    'Building breadcrumbs for top-level page Workspace with no parent returns a single current-page entry.',
+    {
+        pageId: 801,
+        pages: [
+            {
+                id: 801,
+                title: 'Workspace',
+                path: '/workspace',
+                parentId: null,
+                status: 'published',
+                visibility: 'public',
+                authorId: 'alice',
+                allowedUserIds: [],
+            },
+        ],
+        viewer: { id: null, role: 'reader' },
+    },
+    [{ pageId: 801, title: 'Workspace', href: '/workspace', isCurrent: true }],
+);
+
+check(
+    28,
+    'buildBreadcrumbs',
+    'Building breadcrumbs for draft page Unreleased Roadmap as a reader returns an empty trail so the restricted page and its parent path are not exposed.',
+    {
+        pageId: 807,
+        pages: [
+            {
+                id: 801,
+                title: 'Workspace',
+                path: '/workspace',
+                parentId: null,
+                status: 'published',
+                visibility: 'public',
+                authorId: 'alice',
+                allowedUserIds: [],
+            },
+            {
+                id: 807,
+                title: 'Unreleased Roadmap',
+                path: '/workspace/unreleased-roadmap',
+                parentId: 801,
+                status: 'draft',
+                visibility: 'public',
+                authorId: 'alice',
+                allowedUserIds: [],
+            },
+        ],
+        viewer: { id: null, role: 'reader' },
+    },
+    [],
+);
