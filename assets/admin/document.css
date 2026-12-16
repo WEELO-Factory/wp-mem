@@ -242,6 +242,8 @@
 }
 
 #wp-mem-root .wm-doc-body p {
+	font-size: inherit;
+	line-height: inherit;
 	margin: 0 0 1.05em;
 }
 
@@ -286,6 +288,9 @@
 	margin: 0 0 1.1em;
 	padding-left: 1.5em;
 }
+
+#wp-mem-root .wm-doc-body ul:not(.wp-mem-checklist__list) { list-style: disc; }
+#wp-mem-root .wm-doc-body ol { list-style: decimal; }
 
 #wp-mem-root .wm-doc-body li {
 	margin-bottom: 0.35em;
