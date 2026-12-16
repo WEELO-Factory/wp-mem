@@ -1704,3 +1704,11 @@ check(
         },
     },
 );
+
+check(
+    40,
+    'openRecordPage',
+    'A missing viewer identity cannot open a restricted database record.',
+    { database: { id: 'notes', records: [{ id: 'private', allowedViewerIds: ['author'] }] }, recordId: 'private' },
+    { ok: false, code: 'ACCESS_DENIED', databaseId: 'notes', recordId: 'private' },
+);
