@@ -479,7 +479,7 @@ function wp_mem_databases_sanitize_id( $raw ) {
  */
 function wp_mem_databases_get_schema( $db_id ) {
 	$schema = get_post_meta( (int) $db_id, '_wp_mem_db_schema', true );
-	if ( ! is_array( $schema ) || empty( $schema ) ) {
+	if ( ! is_array( $schema ) ) {
 		return wp_mem_databases_default_schema();
 	}
 	return array_values( $schema );
@@ -1157,6 +1157,8 @@ function wp_mem_databases_format_record( $post, $db_id, $schema, $include_conten
 			$fields[ $fid ] = is_array( $val ) ? array_values( $val ) : array();
 		} elseif ( 'person' === $def['type'] ) {
 			$fields[ $fid ] = is_numeric( $val ) && (int) $val > 0 ? (int) $val : null;
+		} elseif ( 'boolean' === $def['type'] ) {
+			$fields[ $fid ] = wp_mem_databases_validate_field_value( $def, $val )['value'];
 		} elseif ( 'number' === $def['type'] ) {
 			$fields[ $fid ] = ( null !== $val && '' !== $val && is_numeric( $val ) ) ? ( ( floor( (float) $val ) === (float) $val ) ? (int) $val : (float) $val ) : null;
 		} else {
