@@ -1,0 +1,989 @@
+import { casesFor } from './support/unit.mjs';
+
+const check = casesFor('editing');
+
+// #4 – Extend page creation to support user-defined collections
+check(
+    4,
+    'createPage',
+    'Creating “Sprint Retro” adds the page to Sprint Tasks immediately and leaves Team Docs unchanged.',
+    {
+        pages: [
+            {
+                id: 101,
+                title: 'Kickoff Notes',
+                content: 'Initial scope.',
+                collectionId: 'col-sprint',
+                createdAt: '2026-05-01T08:00:00Z',
+            },
+        ],
+        collections: [
+            { id: 'col-sprint', name: 'Sprint Tasks', pageIds: [101] },
+            { id: 'col-docs', name: 'Team Docs', pageIds: [100] },
+        ],
+        title: 'Sprint Retro',
+        content: 'Review shipped milestones.',
+        collectionId: 'col-sprint',
+        nextId: 102,
+        createdAt: '2026-05-01T09:00:00Z',
+    },
+    {
+        ok: true,
+        error: null,
+        page: {
+            id: 102,
+            title: 'Sprint Retro',
+            content: 'Review shipped milestones.',
+            collectionId: 'col-sprint',
+            createdAt: '2026-05-01T09:00:00Z',
+        },
+        pages: [
+            {
+                id: 101,
+                title: 'Kickoff Notes',
+                content: 'Initial scope.',
+                collectionId: 'col-sprint',
+                createdAt: '2026-05-01T08:00:00Z',
+            },
+            {
+                id: 102,
+                title: 'Sprint Retro',
+                content: 'Review shipped milestones.',
+                collectionId: 'col-sprint',
+                createdAt: '2026-05-01T09:00:00Z',
+            },
+        ],
+        collections: [
+            { id: 'col-sprint', name: 'Sprint Tasks', pageIds: [101, 102] },
+            { id: 'col-docs', name: 'Team Docs', pageIds: [100] },
+        ],
+    },
+);
+
+check(
+    4,
+    'createPage',
+    'Creating “Quick Scratchpad” without a collection saves it as a standalone page.',
+    {
+        pages: [
+            {
+                id: 101,
+                title: 'Kickoff Notes',
+                content: 'Initial scope.',
+                collectionId: 'col-sprint',
+                createdAt: '2026-05-01T08:00:00Z',
+            },
+        ],
+        collections: [{ id: 'col-sprint', name: 'Sprint Tasks', pageIds: [101] }],
+        title: 'Quick Scratchpad',
+        content: 'Draft ideas.',
+        collectionId: null,
+        nextId: 103,
+        createdAt: '2026-05-01T09:15:00Z',
+    },
+    {
+        ok: true,
+        error: null,
+        page: {
+            id: 103,
+            title: 'Quick Scratchpad',
+            content: 'Draft ideas.',
+            collectionId: null,
+            createdAt: '2026-05-01T09:15:00Z',
+        },
+        pages: [
+            {
+                id: 101,
+                title: 'Kickoff Notes',
+                content: 'Initial scope.',
+                collectionId: 'col-sprint',
+                createdAt: '2026-05-01T08:00:00Z',
+            },
+            {
+                id: 103,
+                title: 'Quick Scratchpad',
+                content: 'Draft ideas.',
+                collectionId: null,
+                createdAt: '2026-05-01T09:15:00Z',
+            },
+        ],
+        collections: [{ id: 'col-sprint', name: 'Sprint Tasks', pageIds: [101] }],
+    },
+);
+
+check(
+    4,
+    'createPage',
+    'Creating a page in a missing collection fails without saving an orphaned page.',
+    {
+        pages: [
+            {
+                id: 101,
+                title: 'Kickoff Notes',
+                content: 'Initial scope.',
+                collectionId: 'col-sprint',
+                createdAt: '2026-05-01T08:00:00Z',
+            },
+        ],
+        collections: [{ id: 'col-sprint', name: 'Sprint Tasks', pageIds: [101] }],
+        title: 'Orphaned Plan',
+        content: 'Should not save.',
+        collectionId: 'col-missing',
+        nextId: 104,
+        createdAt: '2026-05-01T09:30:00Z',
+    },
+    {
+        ok: false,
+        error: 'collection_not_found',
+        page: null,
+        pages: [
+            {
+                id: 101,
+                title: 'Kickoff Notes',
+                content: 'Initial scope.',
+                collectionId: 'col-sprint',
+                createdAt: '2026-05-01T08:00:00Z',
+            },
+        ],
+        collections: [{ id: 'col-sprint', name: 'Sprint Tasks', pageIds: [101] }],
+    },
+);
+
+check(
+    4,
+    'reopenPage',
+    'Reopening “Release Checklist” restores the paragraph and its Product Releases membership.',
+    {
+        pageId: 102,
+        storedPages: [
+            {
+                id: 102,
+                title: 'Release Checklist',
+                markup: '<!-- wp:paragraph --><p>Verify staging deploy.</p><!-- /wp:paragraph -->',
+                collectionId: 'col-releases',
+                updatedAt: '2026-05-01T09:00:00Z',
+            },
+        ],
+        collections: [{ id: 'col-releases', name: 'Product Releases', pageIds: [101, 102] }],
+    },
+    {
+        id: 102,
+        title: 'Release Checklist',
+        collectionId: 'col-releases',
+        collectionName: 'Product Releases',
+        blocks: [{ type: 'paragraph', text: 'Verify staging deploy.' }],
+    },
+);
+
+// #5 – Extend the block editor with interactive checklists and callouts
+check(
+    5,
+    'buildBlockDocument',
+    'Building Weekly Sync keeps the heading, list, toggle, quote, divider and info callout in order.',
+    {
+        existingBlocks: [],
+        nextBlockNumber: 1,
+        additions: [
+            { type: 'heading', text: 'Weekly Sync' },
+            { type: 'list', items: ['Review milestones', 'Confirm owners'] },
+            { type: 'toggle', summary: 'Past Decisions', body: 'Adopted weekly demos.' },
+            { type: 'quote', text: 'Ship small increments.', citation: 'Team Handbook' },
+            { type: 'divider' },
+            { type: 'callout', tone: 'info', text: 'Next release freezes Thursday.' },
+        ],
+    },
+    [
+        { id: 'b1', type: 'heading', level: 2, text: 'Weekly Sync' },
+        { id: 'b2', type: 'list', ordered: false, items: ['Review milestones', 'Confirm owners'] },
+        { id: 'b3', type: 'toggle', summary: 'Past Decisions', body: 'Adopted weekly demos.', open: false },
+        { id: 'b4', type: 'quote', text: 'Ship small increments.', citation: 'Team Handbook' },
+        { id: 'b5', type: 'divider' },
+        { id: 'b6', type: 'callout', tone: 'info', icon: 'info', text: 'Next release freezes Thursday.' },
+    ],
+);
+
+check(
+    5,
+    'toggleChecklistItem',
+    'Checking “Send meeting summary” preserves the other two check states and all task text.',
+    {
+        blocks: [
+            {
+                id: 'b1',
+                type: 'checklist',
+                items: [
+                    { id: 't1', text: 'Book conference room', checked: false },
+                    { id: 't2', text: 'Send meeting summary', checked: false },
+                    { id: 't3', text: 'Update roadmap', checked: true },
+                ],
+            },
+        ],
+        blockId: 'b1',
+        itemId: 't2',
+    },
+    [
+        {
+            id: 'b1',
+            type: 'checklist',
+            items: [
+                { id: 't1', text: 'Book conference room', checked: false },
+                { id: 't2', text: 'Send meeting summary', checked: true },
+                { id: 't3', text: 'Update roadmap', checked: true },
+            ],
+        },
+    ],
+);
+
+check(
+    5,
+    'toggleChecklistItem',
+    'Unchecking “Update roadmap” leaves its neighbors and the adjacent warning callout unchanged.',
+    {
+        blocks: [
+            {
+                id: 'b1',
+                type: 'checklist',
+                items: [
+                    { id: 't1', text: 'Book conference room', checked: true },
+                    { id: 't2', text: 'Send meeting summary', checked: false },
+                    { id: 't3', text: 'Update roadmap', checked: true },
+                ],
+            },
+            {
+                id: 'b2',
+                type: 'callout',
+                tone: 'warning',
+                icon: 'alert',
+                text: 'Budget approval closes Friday.',
+            },
+        ],
+        blockId: 'b1',
+        itemId: 't3',
+    },
+    [
+        {
+            id: 'b1',
+            type: 'checklist',
+            items: [
+                { id: 't1', text: 'Book conference room', checked: true },
+                { id: 't2', text: 'Send meeting summary', checked: false },
+                { id: 't3', text: 'Update roadmap', checked: false },
+            ],
+        },
+        { id: 'b2', type: 'callout', tone: 'warning', icon: 'alert', text: 'Budget approval closes Friday.' },
+    ],
+);
+
+check(
+    5,
+    'reopenStructuredDocument',
+    'Reloading saved meeting notes preserves checked and unchecked task states and warning callout styling in both editing and reading views.',
+    {
+        savedMarkup: [
+            '<!-- wp:wp-mem/checklist {"items":[{"text":"Book conference room","checked":true},{"text":"Send meeting summary","checked":false}]} /-->',
+            '<!-- wp:wp-mem/callout {"tone":"warning","icon":"alert"} -->',
+            '<p>Budget approval closes Friday.</p>',
+            '<!-- /wp:wp-mem/callout -->',
+        ].join('\n'),
+    },
+    {
+        editingView: [
+            {
+                type: 'checklist',
+                editable: true,
+                items: [
+                    { text: 'Book conference room', checked: true },
+                    { text: 'Send meeting summary', checked: false },
+                ],
+            },
+            {
+                type: 'callout',
+                editable: true,
+                tone: 'warning',
+                icon: 'alert',
+                text: 'Budget approval closes Friday.',
+            },
+        ],
+        readingView: [
+            {
+                type: 'checklist',
+                editable: false,
+                items: [
+                    { text: 'Book conference room', checked: true },
+                    { text: 'Send meeting summary', checked: false },
+                ],
+            },
+            {
+                type: 'callout',
+                editable: false,
+                tone: 'warning',
+                icon: 'alert',
+                text: 'Budget approval closes Friday.',
+            },
+        ],
+    },
+);
+
+// #6 – Verify inline formatting, links and code
+check(
+    6,
+    'applyInlineFormats',
+    'Formatting five ranges in one paragraph applies bold, italic, highlight, link and code only to the selected words.',
+    {
+        text: 'Review the launch brief, check urgent risks, open Design Hub, and run wp eval.',
+        marks: [],
+        operations: [
+            { type: 'bold', start: 0, end: 6 },
+            { type: 'italic', start: 11, end: 23 },
+            { type: 'highlight', start: 31, end: 43, color: 'yellow' },
+            { type: 'link', start: 50, end: 60, href: 'https://docs.example.com/design' },
+            { type: 'code', start: 70, end: 77 },
+        ],
+    },
+    {
+        ok: true,
+        error: null,
+        text: 'Review the launch brief, check urgent risks, open Design Hub, and run wp eval.',
+        html: '<strong>Review</strong> the <em>launch brief</em>, check <mark data-color="yellow">urgent risks</mark>, open <a href="https://docs.example.com/design">Design Hub</a>, and run <code>wp eval</code>.',
+        marks: [
+            { type: 'bold', start: 0, end: 6 },
+            { type: 'italic', start: 11, end: 23 },
+            { type: 'highlight', start: 31, end: 43, color: 'yellow' },
+            { type: 'link', start: 50, end: 60, href: 'https://docs.example.com/design' },
+            { type: 'code', start: 70, end: 77 },
+        ],
+    },
+);
+
+check(
+    6,
+    'parseInlineParagraph',
+    'Reopening a saved paragraph restores the original ranges for bold, italics, yellow highlight, the Design Hub link target, and inline code.',
+    {
+        html: '<strong>Review</strong> the <em>launch brief</em>, check <mark data-color="yellow">urgent risks</mark>, open <a href="https://docs.example.com/design">Design Hub</a>, and run <code>wp eval</code>.',
+    },
+    {
+        text: 'Review the launch brief, check urgent risks, open Design Hub, and run wp eval.',
+        marks: [
+            { type: 'bold', start: 0, end: 6 },
+            { type: 'italic', start: 11, end: 23 },
+            { type: 'highlight', start: 31, end: 43, color: 'yellow' },
+            { type: 'link', start: 50, end: 60, href: 'https://docs.example.com/design' },
+            { type: 'code', start: 70, end: 77 },
+        ],
+    },
+);
+
+check(
+    6,
+    'applyInlineFormats',
+    'Attempting to add a link with an unsafe script address rejects the link and keeps the existing inline code span intact.',
+    {
+        text: 'Run wp eval before opening Help Desk.',
+        marks: [{ type: 'code', start: 4, end: 11 }],
+        operations: [{ type: 'link', start: 27, end: 36, href: 'javascript:alert(1)' }],
+    },
+    {
+        ok: false,
+        error: 'invalid_link_url',
+        text: 'Run wp eval before opening Help Desk.',
+        html: 'Run <code>wp eval</code> before opening Help Desk.',
+        marks: [{ type: 'code', start: 4, end: 11 }],
+    },
+);
+
+// #7 – Verify keyboard block insertion from the slash menu
+check(
+    7,
+    'applySlashCommand',
+    'Confirming the first quote match in the slash menu inserts a focused quote and keeps the preceding heading.',
+    {
+        blocks: [
+            { id: 'b1', type: 'heading', text: 'Project Plan' },
+            { id: 'b2', type: 'paragraph', text: '/quo' },
+        ],
+        activeBlockId: 'b2',
+        catalog: [
+            { type: 'heading', title: 'Heading', keywords: ['title', 'h2'] },
+            { type: 'quote', title: 'Quote', keywords: ['blockquote', 'cite'] },
+            { type: 'callout', title: 'Callout', keywords: ['note', 'notice'] },
+            { type: 'checklist', title: 'Checklist', keywords: ['tasks', 'todo'] },
+        ],
+        action: 'select',
+        selectedIndex: 0,
+    },
+    {
+        blocks: [
+            { id: 'b1', type: 'heading', text: 'Project Plan' },
+            { id: 'b2', type: 'quote', text: '' },
+        ],
+        focusedBlockId: 'b2',
+        caretOffset: 0,
+        menuOpen: false,
+        readyForInput: true,
+    },
+);
+
+check(
+    7,
+    'applySlashCommand',
+    'Choosing the second match for “c” with the keyboard inserts a focused, empty checklist.',
+    {
+        blocks: [{ id: 'b2', type: 'paragraph', text: '/c' }],
+        activeBlockId: 'b2',
+        catalog: [
+            { type: 'heading', title: 'Heading', keywords: ['title', 'h2'] },
+            { type: 'callout', title: 'Callout', keywords: ['note', 'notice'] },
+            { type: 'checklist', title: 'Checklist', keywords: ['tasks', 'todo'] },
+        ],
+        action: 'select',
+        selectedIndex: 1,
+    },
+    {
+        blocks: [{ id: 'b2', type: 'checklist', items: [{ text: '', checked: false }] }],
+        focusedBlockId: 'b2',
+        caretOffset: 0,
+        menuOpen: false,
+        readyForInput: true,
+    },
+);
+
+check(
+    7,
+    'applySlashCommand',
+    'Cancelling a second slash search closes the menu, clears the temporary query from the empty paragraph, and leaves preceding blocks unchanged.',
+    {
+        blocks: [
+            { id: 'b1', type: 'heading', text: 'Project Plan' },
+            { id: 'b2', type: 'quote', text: 'Stay focused.' },
+            { id: 'b3', type: 'paragraph', text: '/cal' },
+        ],
+        activeBlockId: 'b3',
+        catalog: [
+            { type: 'callout', title: 'Callout', keywords: ['note', 'notice'] },
+            { type: 'checklist', title: 'Checklist', keywords: ['tasks', 'todo'] },
+        ],
+        action: 'cancel',
+        selectedIndex: 0,
+    },
+    {
+        blocks: [
+            { id: 'b1', type: 'heading', text: 'Project Plan' },
+            { id: 'b2', type: 'quote', text: 'Stay focused.' },
+            { id: 'b3', type: 'paragraph', text: '' },
+        ],
+        focusedBlockId: 'b3',
+        caretOffset: 0,
+        menuOpen: false,
+        readyForInput: true,
+    },
+);
+
+check(
+    7,
+    'applySlashCommand',
+    'Typing a slash inside a paragraph that already has text does not trigger block replacement and preserves the paragraph wording.',
+    {
+        blocks: [{ id: 'b2', type: 'paragraph', text: 'Check /quo later' }],
+        activeBlockId: 'b2',
+        catalog: [{ type: 'quote', title: 'Quote', keywords: ['blockquote', 'cite'] }],
+        action: 'select',
+        selectedIndex: 0,
+    },
+    {
+        blocks: [{ id: 'b2', type: 'paragraph', text: 'Check /quo later' }],
+        focusedBlockId: 'b2',
+        caretOffset: 16,
+        menuOpen: false,
+        readyForInput: true,
+    },
+);
+
+// #8 – Verify Markdown shortcuts for block formatting
+check(
+    8,
+    'applyMarkdownShortcut',
+    'Typing two hash marks and a space in a paragraph converts it into an editable level 2 heading and records the prior text for undo.',
+    { blocks: [{ id: 'b1', type: 'paragraph', text: '## ' }], activeBlockId: 'b1', history: [] },
+    {
+        blocks: [{ id: 'b1', type: 'heading', level: 2, text: '' }],
+        history: [{ blockId: 'b1', previous: { id: 'b1', type: 'paragraph', text: '## ' } }],
+        transformed: true,
+    },
+);
+
+check(
+    8,
+    'applyMarkdownShortcut',
+    'Typing a hyphen and a space in the second paragraph converts it into an editable unordered list while leaving the heading above intact.',
+    {
+        blocks: [
+            { id: 'b1', type: 'heading', level: 2, text: 'Agenda' },
+            { id: 'b2', type: 'paragraph', text: '- ' },
+        ],
+        activeBlockId: 'b2',
+        history: [],
+    },
+    {
+        blocks: [
+            { id: 'b1', type: 'heading', level: 2, text: 'Agenda' },
+            { id: 'b2', type: 'list', ordered: false, items: [''] },
+        ],
+        history: [{ blockId: 'b2', previous: { id: 'b2', type: 'paragraph', text: '- ' } }],
+        transformed: true,
+    },
+);
+
+check(
+    8,
+    'applyMarkdownShortcut',
+    'Typing a numbered list marker and a space in the third paragraph converts it into an editable ordered list while preserving earlier blocks.',
+    {
+        blocks: [
+            { id: 'b1', type: 'heading', level: 2, text: 'Agenda' },
+            { id: 'b2', type: 'list', ordered: false, items: ['Budget'] },
+            { id: 'b3', type: 'paragraph', text: '1. ' },
+        ],
+        activeBlockId: 'b3',
+        history: [],
+    },
+    {
+        blocks: [
+            { id: 'b1', type: 'heading', level: 2, text: 'Agenda' },
+            { id: 'b2', type: 'list', ordered: false, items: ['Budget'] },
+            { id: 'b3', type: 'list', ordered: true, items: [''] },
+        ],
+        history: [{ blockId: 'b3', previous: { id: 'b3', type: 'paragraph', text: '1. ' } }],
+        transformed: true,
+    },
+);
+
+check(
+    8,
+    'undoLastTransform',
+    'Undoing a heading shortcut restores the two hash marks and space without changing the adjacent blocks.',
+    {
+        blocks: [
+            { id: 'b1', type: 'heading', level: 2, text: '' },
+            { id: 'b2', type: 'paragraph', text: 'Keep this note.' },
+        ],
+        history: [{ blockId: 'b1', previous: { id: 'b1', type: 'paragraph', text: '## ' } }],
+    },
+    {
+        blocks: [
+            { id: 'b1', type: 'paragraph', text: '## ' },
+            { id: 'b2', type: 'paragraph', text: 'Keep this note.' },
+        ],
+        history: [],
+        undone: true,
+    },
+);
+
+check(
+    8,
+    'applyMarkdownShortcut',
+    'Typing two hash marks without a following space leaves the paragraph unchanged and adds no undo entry.',
+    { blocks: [{ id: 'b1', type: 'paragraph', text: '##NoSpace' }], activeBlockId: 'b1', history: [] },
+    { blocks: [{ id: 'b1', type: 'paragraph', text: '##NoSpace' }], history: [], transformed: false },
+);
+
+// #9 – Verify copy, duplicate, move and delete actions on individual blocks
+check(
+    9,
+    'runBlockAction',
+    'Duplicating a formatted paragraph inserts an identical copy directly below it while preserving the original paragraph and the following list.',
+    {
+        blocks: [
+            { id: 'b1', type: 'paragraph', html: '<strong>Launch</strong> day plan.' },
+            { id: 'b2', type: 'list', ordered: false, items: ['QA signoff', 'Publish'] },
+        ],
+        clipboard: null,
+        nextBlockId: 'b4',
+        action: { type: 'duplicate', blockId: 'b1' },
+    },
+    {
+        blocks: [
+            { id: 'b1', type: 'paragraph', html: '<strong>Launch</strong> day plan.' },
+            { id: 'b4', type: 'paragraph', html: '<strong>Launch</strong> day plan.' },
+            { id: 'b2', type: 'list', ordered: false, items: ['QA signoff', 'Publish'] },
+        ],
+        clipboard: null,
+    },
+);
+
+check(
+    9,
+    'runBlockAction',
+    'Copying an unordered list places its list items on the clipboard without altering any blocks in the document.',
+    {
+        blocks: [
+            { id: 'b1', type: 'paragraph', html: 'Release notes.' },
+            { id: 'b2', type: 'list', ordered: false, items: ['QA signoff', 'Publish'] },
+        ],
+        clipboard: null,
+        nextBlockId: 'b4',
+        action: { type: 'copy', blockId: 'b2' },
+    },
+    {
+        blocks: [
+            { id: 'b1', type: 'paragraph', html: 'Release notes.' },
+            { id: 'b2', type: 'list', ordered: false, items: ['QA signoff', 'Publish'] },
+        ],
+        clipboard: { type: 'list', ordered: false, items: ['QA signoff', 'Publish'] },
+    },
+);
+
+check(
+    9,
+    'runBlockAction',
+    'Pasting the copied image after a list keeps its URL and alt text and leaves the clipboard intact.',
+    {
+        blocks: [
+            { id: 'b1', type: 'paragraph', html: 'Release notes.' },
+            { id: 'b2', type: 'list', ordered: false, items: ['QA signoff', 'Publish'] },
+        ],
+        clipboard: { type: 'image', url: 'https://cdn.example.com/wireframe.png', alt: 'Homepage wireframe' },
+        nextBlockId: 'b4',
+        action: { type: 'paste', afterBlockId: 'b2' },
+    },
+    {
+        blocks: [
+            { id: 'b1', type: 'paragraph', html: 'Release notes.' },
+            { id: 'b2', type: 'list', ordered: false, items: ['QA signoff', 'Publish'] },
+            {
+                id: 'b4',
+                type: 'image',
+                url: 'https://cdn.example.com/wireframe.png',
+                alt: 'Homepage wireframe',
+            },
+        ],
+        clipboard: { type: 'image', url: 'https://cdn.example.com/wireframe.png', alt: 'Homepage wireframe' },
+    },
+);
+
+check(
+    9,
+    'runBlockAction',
+    'Moving a duplicated image block up places it ahead of the original image block without modifying either image or the leading paragraph.',
+    {
+        blocks: [
+            { id: 'b1', type: 'paragraph', html: 'Release notes.' },
+            {
+                id: 'b3',
+                type: 'image',
+                url: 'https://cdn.example.com/wireframe.png',
+                alt: 'Homepage wireframe',
+            },
+            {
+                id: 'b4',
+                type: 'image',
+                url: 'https://cdn.example.com/wireframe.png',
+                alt: 'Homepage wireframe',
+            },
+        ],
+        clipboard: null,
+        nextBlockId: 'b5',
+        action: { type: 'move', blockId: 'b4', direction: 'up' },
+    },
+    {
+        blocks: [
+            { id: 'b1', type: 'paragraph', html: 'Release notes.' },
+            {
+                id: 'b4',
+                type: 'image',
+                url: 'https://cdn.example.com/wireframe.png',
+                alt: 'Homepage wireframe',
+            },
+            {
+                id: 'b3',
+                type: 'image',
+                url: 'https://cdn.example.com/wireframe.png',
+                alt: 'Homepage wireframe',
+            },
+        ],
+        clipboard: null,
+    },
+);
+
+check(
+    9,
+    'runBlockAction',
+    'Deleting a copied list block removes only the copy while leaving the original list, formatted paragraph, and image block intact.',
+    {
+        blocks: [
+            { id: 'b1', type: 'paragraph', html: '<strong>Launch</strong> day plan.' },
+            { id: 'b2', type: 'list', ordered: false, items: ['QA signoff', 'Publish'] },
+            { id: 'b5', type: 'list', ordered: false, items: ['QA signoff', 'Publish'] },
+            {
+                id: 'b3',
+                type: 'image',
+                url: 'https://cdn.example.com/wireframe.png',
+                alt: 'Homepage wireframe',
+            },
+        ],
+        clipboard: null,
+        nextBlockId: 'b6',
+        action: { type: 'delete', blockId: 'b5' },
+    },
+    {
+        blocks: [
+            { id: 'b1', type: 'paragraph', html: '<strong>Launch</strong> day plan.' },
+            { id: 'b2', type: 'list', ordered: false, items: ['QA signoff', 'Publish'] },
+            {
+                id: 'b3',
+                type: 'image',
+                url: 'https://cdn.example.com/wireframe.png',
+                alt: 'Homepage wireframe',
+            },
+        ],
+        clipboard: null,
+    },
+);
+
+// #10 – Verify block conversions preserve text and links
+check(
+    10,
+    'convertBlock',
+    'Converting a paragraph containing an API Guide link into a level 2 heading preserves the wording, link range, and target address.',
+    {
+        block: {
+            id: 'b1',
+            type: 'paragraph',
+            text: 'See API Guide for token setup.',
+            links: [{ start: 4, end: 13, href: 'https://docs.example.com/api' }],
+        },
+        targetType: 'heading',
+        options: { level: 2 },
+    },
+    {
+        ok: true,
+        error: null,
+        block: {
+            id: 'b1',
+            type: 'heading',
+            level: 2,
+            text: 'See API Guide for token setup.',
+            links: [{ start: 4, end: 13, href: 'https://docs.example.com/api' }],
+        },
+    },
+);
+
+check(
+    10,
+    'convertBlock',
+    'Converting a level 2 heading with an API Guide link back into a paragraph removes the heading level while keeping the wording and link target intact.',
+    {
+        block: {
+            id: 'b1',
+            type: 'heading',
+            level: 2,
+            text: 'See API Guide for token setup.',
+            links: [{ start: 4, end: 13, href: 'https://docs.example.com/api' }],
+        },
+        targetType: 'paragraph',
+        options: {},
+    },
+    {
+        ok: true,
+        error: null,
+        block: {
+            id: 'b1',
+            type: 'paragraph',
+            text: 'See API Guide for token setup.',
+            links: [{ start: 4, end: 13, href: 'https://docs.example.com/api' }],
+        },
+    },
+);
+
+check(
+    10,
+    'convertBlock',
+    'Converting the three-item list to a checklist keeps the Release Notes link and creates three unchecked tasks.',
+    {
+        block: {
+            id: 'b2',
+            type: 'list',
+            ordered: false,
+            items: [
+                { text: 'Draft agenda', links: [] },
+                {
+                    text: 'Share Release Notes with QA',
+                    links: [{ start: 6, end: 19, href: 'https://docs.example.com/releases' }],
+                },
+                { text: 'Publish recap', links: [] },
+            ],
+        },
+        targetType: 'checklist',
+        options: {},
+    },
+    {
+        ok: true,
+        error: null,
+        block: {
+            id: 'b2',
+            type: 'checklist',
+            items: [
+                { text: 'Draft agenda', links: [], checked: false },
+                {
+                    text: 'Share Release Notes with QA',
+                    links: [{ start: 6, end: 19, href: 'https://docs.example.com/releases' }],
+                    checked: false,
+                },
+                { text: 'Publish recap', links: [], checked: false },
+            ],
+        },
+    },
+);
+
+check(
+    10,
+    'convertBlock',
+    'Attempting to convert a divider into a heading rejects the unsupported conversion and leaves the divider block unchanged.',
+    { block: { id: 'b3', type: 'divider' }, targetType: 'heading', options: { level: 2 } },
+    { ok: false, error: 'unsupported_conversion', block: { id: 'b3', type: 'divider' } },
+);
+
+// #11 – Verify drag-and-drop block reordering
+check(
+    11,
+    'reorderBlocks',
+    'Dragging the Executive summary paragraph above the Annual Report heading on the canvas reorders both blocks while keeping the trailing chart image in place.',
+    {
+        blocks: [
+            { id: 'b1', type: 'heading', level: 2, text: 'Annual Report', children: [] },
+            { id: 'b2', type: 'paragraph', text: 'Executive summary.', children: [] },
+            {
+                id: 'b3',
+                type: 'image',
+                url: 'https://cdn.example.com/chart.png',
+                alt: 'Revenue chart',
+                children: [],
+            },
+        ],
+        sourceId: 'b2',
+        targetId: 'b1',
+        position: 'before',
+        surface: 'canvas',
+    },
+    {
+        ok: true,
+        error: null,
+        blocks: [
+            { id: 'b2', type: 'paragraph', text: 'Executive summary.', children: [] },
+            { id: 'b1', type: 'heading', level: 2, text: 'Annual Report', children: [] },
+            {
+                id: 'b3',
+                type: 'image',
+                url: 'https://cdn.example.com/chart.png',
+                alt: 'Revenue chart',
+                children: [],
+            },
+        ],
+    },
+);
+
+check(
+    11,
+    'reorderBlocks',
+    'Reordering the quarterly targets list below the Revenue chart image in List View places the list after the image without altering list items or the heading.',
+    {
+        blocks: [
+            { id: 'b1', type: 'heading', level: 2, text: 'Annual Report', children: [] },
+            { id: 'b2', type: 'list', ordered: false, items: ['Q1 target', 'Q2 target'], children: [] },
+            {
+                id: 'b3',
+                type: 'image',
+                url: 'https://cdn.example.com/chart.png',
+                alt: 'Revenue chart',
+                children: [],
+            },
+        ],
+        sourceId: 'b2',
+        targetId: 'b3',
+        position: 'after',
+        surface: 'list_view',
+    },
+    {
+        ok: true,
+        error: null,
+        blocks: [
+            { id: 'b1', type: 'heading', level: 2, text: 'Annual Report', children: [] },
+            {
+                id: 'b3',
+                type: 'image',
+                url: 'https://cdn.example.com/chart.png',
+                alt: 'Revenue chart',
+                children: [],
+            },
+            { id: 'b2', type: 'list', ordered: false, items: ['Q1 target', 'Q2 target'], children: [] },
+        ],
+    },
+);
+
+check(
+    11,
+    'reorderBlocks',
+    'Attempting to drop a toggle container inside its own nested paragraph rejects the circular move and keeps the original hierarchy unchanged.',
+    {
+        blocks: [
+            {
+                id: 'b1',
+                type: 'toggle',
+                summary: 'Notes',
+                children: [{ id: 'b1-1', type: 'paragraph', text: 'Nested detail.', children: [] }],
+            },
+            { id: 'b2', type: 'paragraph', text: 'Closing note.', children: [] },
+        ],
+        sourceId: 'b1',
+        targetId: 'b1-1',
+        position: 'inside',
+        surface: 'list_view',
+    },
+    {
+        ok: false,
+        error: 'cannot_nest_into_descendant',
+        blocks: [
+            {
+                id: 'b1',
+                type: 'toggle',
+                summary: 'Notes',
+                children: [{ id: 'b1-1', type: 'paragraph', text: 'Nested detail.', children: [] }],
+            },
+            { id: 'b2', type: 'paragraph', text: 'Closing note.', children: [] },
+        ],
+    },
+);
+
+check(
+    11,
+    'reopenBlockTree',
+    'Reopening the reordered page preserves its reading order, nested detail and list below the chart.',
+    {
+        savedMarkup: [
+            '<!-- wp:paragraph --><p>Executive summary.</p><!-- /wp:paragraph -->',
+            '<!-- wp:heading --><h2 class="wp-block-heading">Annual Report</h2><!-- /wp:heading -->',
+            '<!-- wp:details --><details class="wp-block-details"><summary>Notes</summary>',
+            '<!-- wp:paragraph --><p>Nested detail.</p><!-- /wp:paragraph -->',
+            '</details><!-- /wp:details -->',
+            '<!-- wp:image --><figure class="wp-block-image"><img src="https://cdn.example.com/chart.png" alt="Revenue chart"/></figure><!-- /wp:image -->',
+            '<!-- wp:list --><ul class="wp-block-list">',
+            '<!-- wp:list-item --><li>Q1 target</li><!-- /wp:list-item -->',
+            '<!-- wp:list-item --><li>Q2 target</li><!-- /wp:list-item -->',
+            '</ul><!-- /wp:list -->',
+        ].join('\n'),
+    },
+    {
+        blocks: [
+            { type: 'paragraph', text: 'Executive summary.', children: [] },
+            { type: 'heading', level: 2, text: 'Annual Report', children: [] },
+            {
+                type: 'toggle',
+                summary: 'Notes',
+                children: [{ type: 'paragraph', text: 'Nested detail.', children: [] }],
+            },
+            { type: 'image', url: 'https://cdn.example.com/chart.png', alt: 'Revenue chart', children: [] },
+            { type: 'list', ordered: false, items: ['Q1 target', 'Q2 target'], children: [] },
+        ],
+        readingOrder: ['paragraph', 'heading', 'toggle', 'paragraph', 'image', 'list'],
+    },
+);
