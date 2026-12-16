@@ -4,7 +4,7 @@ These are test-first examples for the [wp-mem roadmap](https://github.com/users/
 
 ## Run the tests
 
-From the repository root, use Node.js 22 or newer. The suite uses the built-in test runner and has no package dependencies.
+From the repository root, use Node.js 22 or newer and PHP CLI 8.1 or newer. The unit suite uses the built-in test runner and has no package dependencies.
 
 ```sh
 # All roadmap tests
@@ -14,7 +14,7 @@ node --test tests/*.test.mjs
 node --test --test-name-pattern='^#4 ' tests/editing.test.mjs
 ```
 
-The initial suite is expected to fail. The project currently has no implementation. Each missing module or export produces a failure under its own issue number. As operations become available the same tests compare their actual results against the expected values.
+Individual PRs implement a subset of the roadmap. Use the issue number to run focused checks on a branch. Run the entire suite once the feature branches are combined. Each missing module or export produces a failure under its own issue number.
 
 ## Find an issue
 
@@ -28,6 +28,9 @@ The initial suite is expected to fail. The project currently has no implementati
 | 49–58 | Views, relations, templates and pagination | [views.test.mjs](views.test.mjs) |
 | 59–69 | Permissions, live editing, discussions and alerts | [collaboration.test.mjs](collaboration.test.mjs) |
 | 70–76 | Import, export and recovery | [portability.test.mjs](portability.test.mjs) |
+| 78–87 | Dashboard, native switch, sidebar, documents and workspace tools | One file per issue named `wp-admin-<area>.test.mjs` |
+
+See the [workspace plan](../docs/wp-admin.md) for the plugin boundaries and the manual verification checklist.
 
 ## Connect an implementation
 
