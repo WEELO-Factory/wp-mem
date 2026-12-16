@@ -339,6 +339,44 @@ export function mount(app) {
     const panels = root.querySelector('#wm-panels');
     const getToggle = () => root.querySelector('#wm-toggle');
 
+    // A long page toolbar must never cover the sidebar trigger. Keep the
+    // existing controls mounted so focus, editor events and menus stay intact.
+    const options = root.querySelector('.wm-topbar-right');
+    const more = doc.createElement('button');
+    more.type = 'button';
+    more.id = 'wm-page-options';
+    more.className = 'wm-button';
+    more.textContent = '•••';
+    more.setAttribute('aria-label', 'Page actions');
+    more.setAttribute('aria-expanded', 'false');
+    more.setAttribute('aria-controls', 'wm-page-actions');
+    if (options) {
+        options.id = 'wm-page-actions';
+        options.before(more);
+    }
+    function showOptions(open) {
+        more.setAttribute('aria-expanded', String(open));
+        options?.classList.toggle('wm-options-open', open);
+    }
+    function closeOutside(event) {
+        if (more.contains(event.target)) return;
+        if (!options?.contains(event.target) || (
+            event.type === 'click' && event.target.closest('button') &&
+            !event.target.closest('.wm-transfer-trigger')
+        )) showOptions(false);
+    }
+    function escapeOptions(event) {
+        if (event.key === 'Escape' && !event.defaultPrevented && options?.classList.contains('wm-options-open')) {
+            showOptions(false);
+            more.focus();
+        }
+    }
+    more.addEventListener('click', () => showOptions(more.getAttribute('aria-expanded') !== 'true'));
+    doc.addEventListener('click', closeOutside);
+    doc.addEventListener('focusin', closeOutside);
+    doc.addEventListener('keydown', escapeOptions);
+    const offOptions = app.on('route', () => showOptions(false));
+
     const storage = (() => {
         try {
             return win.localStorage;
@@ -1079,6 +1117,11 @@ export function mount(app) {
         if (unsubRendered) {
             unsubRendered();
         }
+        doc.removeEventListener('focusin', closeOutside);
+        doc.removeEventListener('click', closeOutside);
+        doc.removeEventListener('keydown', escapeOptions);
+        more.remove();
+        offOptions();
         doc.removeEventListener('focusin', onDocumentFocusIn);
         doc.removeEventListener('keydown', onDocumentKeyDown);
         if (sidebar) {
