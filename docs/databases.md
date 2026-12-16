@@ -18,7 +18,7 @@ The property map is serialized. A normal postmeta index cannot answer “priorit
 
 wp-mem creates one rebuildable table per site, named `{$wpdb->prefix}wp_mem_values`. Its primary key is `(record_id, field_key, slot)`. The database ID and field key lead two lookup indexes, one for text including ISO dates, the other for numbers including people, booleans and relation targets. A single property uses slot zero. Tags and relations use one slot per value. An empty field key marks membership even for a record with no properties. A separate relationship table would duplicate the same lookup and lifecycle.
 
-SQL narrows and orders candidates. WordPress then checks each candidate's access, including the parent database and any grants, before counting or paging. This means broad queries still incur per-record permission work. Substring searches can scan text. Results with equal sort keys use the post ID to break ties.
+One SQL query returns the matching record IDs in order, together with the status or date needed for boards and calendars. The post ID breaks ties. wp-mem keeps this list in memory and loads posts and metadata into WordPress caches in batches of 200. It checks each record's permissions, including the parent database and any grants, before counting or paging. Broad queries still require per-record permission checks. Substring searches can scan text.
 
 - Table, list and gallery use one page of matching rows.
 - A board pages each status independently, including unassigned cards.
@@ -48,7 +48,7 @@ npm --prefix scripts/dataviews run build
 node --test tests/*.test.mjs
 ```
 
-Run the following command to test the upgrade in disposable WordPress Playground with SQLite. The fixture creates 101 legacy records and an unrelated page before activating the plugin. It exercises the real REST routes, indexed and fallback queries, the 41-card pagination regression, schema and record conflicts, permissions, deletion and resumable rebuilds.
+Run the following command to test the upgrade in disposable WordPress Playground with SQLite. The fixture creates 203 legacy records and an unrelated page before activating the plugin. It verifies that one ordered lookup spans two cache batches, with private records on both sides of the boundary. It also exercises the real REST routes, indexed and fallback queries, the 41-card pagination regression, schema and record conflicts, permissions, deletion and resumable rebuilds.
 
 ```sh
 npx --yes @wp-playground/cli@latest run-blueprint --wp=7.2 \

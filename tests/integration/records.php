@@ -30,9 +30,10 @@ function record_request( $method, $path, $data = array(), $expected = 200 ) {
 wp_mem_index_install();
 wp_mem_index_install();
 wp_mem_index_batch();
+wp_mem_index_batch();
 check_record( wp_mem_index_ready( $legacy_db ), 'The index must exist and finish its initial build.' );
 $table = $wpdb->prefix . 'wp_mem_values';
-check_record( 101 === (int) $wpdb->get_var( "SELECT COUNT(*) FROM $table WHERE db_id=$legacy_db AND field_key=''" ), 'Legacy records missing after the first migration batch.' );
+check_record( 203 === (int) $wpdb->get_var( "SELECT COUNT(*) FROM $table WHERE db_id=$legacy_db AND field_key=''" ), 'Legacy records missing after migration.' );
 check_record( 'page' === get_post_type( $ordinary ), 'Ordinary page changed type.' );
 check_record( 'wp_mem_record' === get_post_type( $legacy_id ), 'Existing record did not migrate in place.' );
 check_record( str_contains( get_post( $legacy_id )->post_content, '<p>Blocks</p>' ), 'Block content was lost.' );
@@ -122,12 +123,43 @@ check_record( ! wp_mem_index_ready( $db_id ) && 41 === record_request( 'GET', $p
 wp_mem_index_batch();
 check_record( ! wp_mem_index_ready( $db_id ) && get_option( 'wp_mem_index_cursor' ) > 0, 'Rebuild must record its progress and keep using metadata after the first 100 records.' );
 wp_mem_index_batch();
+wp_mem_index_batch();
 check_record( wp_mem_index_ready( $db_id ), 'Rebuild did not resume.' );
 
 $private_view = record_request( 'POST', "$path/views", array( 'name' => 'Personal', 'layout' => 'grid', 'visibility' => 'private' ), 201 )['view'];
 wp_update_post( array( 'ID' => $record_id, 'post_status' => 'private' ) );
 $reader = wp_insert_user( array( 'user_login' => 'test-reader', 'user_pass' => wp_generate_password(), 'role' => 'subscriber' ) );
 wp_set_current_user( $reader );
+
+// Descending IDs put private records at positions 200 and 201, across the cache boundary.
+$lookups = 0;
+$batches = array();
+$count_lookups = static function ( $sql ) use ( $table, &$lookups ) {
+	if ( str_contains( $sql, "FROM $table " ) ) {
+		++$lookups;
+	}
+	return $sql;
+};
+$track_batches = static function ( $check, $ids ) use ( &$batches ) {
+	if ( count( $ids ) > 1 ) {
+		$batches[] = count( $ids );
+	}
+	return $check;
+};
+add_filter( 'query', $count_lookups );
+add_filter( 'update_post_metadata_cache', $track_batches, 10, 2 );
+$page = record_request( 'GET', "$base/$legacy_db", array(
+	'sort'    => array( array( 'field' => 'id', 'direction' => 'desc' ) ),
+	'page'    => 40,
+	'perPage' => 5,
+) );
+remove_filter( 'query', $count_lookups );
+remove_filter( 'update_post_metadata_cache', $track_batches );
+check_record( 201 === $page['pagination']['total'], 'Private records affected the cross-batch total.' );
+check_record( array( 'Legacy 7', 'Legacy 6', 'Legacy 5', 'Legacy 4', 'Legacy 1' ) === array_column( $page['records'], 'title' ), 'Permission checks changed page size or sort order across batches.' );
+check_record( array( 200, 3 ) === $batches, 'Expected two bounded metadata cache loads, got ' . wp_json_encode( $batches ) );
+check_record( 1 === $lookups, "Expected one ordered index lookup for 203 candidates, got $lookups." );
+
 record_request( 'GET', $path, array( 'viewId' => $private_view['id'] ), 403 );
 $visible = record_request( 'GET', $path, $board );
 check_record( 40 === $visible['pagination']['total'] && 0 === $visible['pagination']['lanes'][3]['total'], 'Private records leaked through lane totals.' );

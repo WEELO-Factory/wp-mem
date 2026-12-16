@@ -6,7 +6,7 @@
     },
     {
       "step": "runPHP",
-      "code": "<?php require '/wordpress/wp-load.php'; wp_set_current_user(1); $db = get_option('wp_mem_test_ids')[0]; foreach (range(1,100) as $i) { wp_insert_post(['post_type'=>'page','post_status'=>'publish','post_title'=>'Legacy '.$i,'meta_input'=>['_wp_mem_db'=>$db]]); }"
+      "code": "<?php require '/wordpress/wp-load.php'; wp_set_current_user(1); $db = get_option('wp_mem_test_ids')[0]; foreach (range(1,202) as $i) { wp_insert_post(['post_type'=>'page','post_status'=>in_array($i,[2,3],true)?'private':'publish','post_title'=>'Legacy '.$i,'meta_input'=>['_wp_mem_db'=>$db]]); }"
     },
     { "step": "activatePlugin", "pluginPath": "wp-mem/wp-mem.php" },
     {

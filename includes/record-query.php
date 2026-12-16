@@ -203,18 +203,20 @@ function wp_mem_index_matches( $db_id, $schema, $filters, $sort, $search, $windo
 	$sql = "SELECT p.ID,$label AS bucket FROM $table m INNER JOIN $wpdb->posts p ON p.ID=m.record_id "
 		. implode( ' ', $joins ) . ' WHERE ' . implode( ' AND ', $where ) . ' ORDER BY ' . implode( ',', $order );
 
+	// Run the ordered lookup once. Repeating it with OFFSET re-sorts the same
+	// candidates for every cache batch and can skip records during concurrent edits.
+	$rows = $wpdb->get_results( $sql );
+	if ( $wpdb->last_error ) {
+		return null; // Fall back to authoritative metadata.
+	}
+
+	// Retain only the ordered ID-to-bucket map while priming WordPress caches.
+	$candidates = array_column( $rows, 'bucket', 'ID' );
+	unset( $rows );
 	$matches = array();
-	$offset = 0;
-	do {
-		$rows = $wpdb->get_results( $sql . " LIMIT 200 OFFSET $offset" );
-		if ( $wpdb->last_error ) {
-			return null; // Authoritative metadata fallback during an interrupted rebuild.
-		}
-		if ( $rows ) {
-			_prime_post_caches( array_column( $rows, 'ID' ), false, true );
-		}
-		foreach ( $rows as $row ) {
-			$id = (int) $row->ID;
+	foreach ( array_chunk( $candidates, 200, true ) as $batch ) {
+		_prime_post_caches( array_keys( $batch ), false, true );
+		foreach ( $batch as $id => $bucket ) {
 			if ( (int) get_post_meta( $id, '_wp_mem_db', true ) !== (int) $db_id || ! wp_mem_databases_can_read_post( $id ) ) {
 				continue;
 			}
@@ -224,9 +226,8 @@ function wp_mem_index_matches( $db_id, $schema, $filters, $sort, $search, $windo
 					continue;
 				}
 			}
-			$matches[ $id ] = (string) $row->bucket;
+			$matches[ $id ] = (string) $bucket;
 		}
-		$offset += 200;
-	} while ( count( $rows ) === 200 );
+	}
 	return $matches;
 }
