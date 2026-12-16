@@ -1,0 +1,593 @@
+/* wp-mem #84 — Narrow screens, keyboard navigation, high contrast & reduced motion.
+ * Strictly scoped to #wp-mem-root so native WordPress chrome and #wp-mem-switch
+ * remain intact whenever the workspace is inactive or fails to mount.
+ */
+
+#wp-mem-root {
+    --wm-drawer-width: min(304px, calc(100vw - 48px));
+    --wm-focus-ring: var(--wm-accent, #2271b1);
+    --wm-scrim: rgba(15, 23, 42, 0.42);
+    --wm-drawer-ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+    --wm-drawer-duration: 210ms;
+}
+
+/* --------------------------------------------------------------------------
+ * Skip to main content link
+ * -------------------------------------------------------------------------- */
+
+#wp-mem-root .wm-skip-link {
+    position: fixed;
+    inset-block-start: -9999px;
+    inset-inline-start: 12px;
+    z-index: 100300;
+    padding: 10px 16px;
+    border-radius: 6px;
+    background: var(--wm-ink, #1e1e1e);
+    color: #ffffff;
+    font-size: 13px;
+    font-weight: 600;
+    line-height: 1.2;
+    text-decoration: none;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.22);
+}
+
+#wp-mem-root .wm-skip-link:focus,
+#wp-mem-root .wm-skip-link:focus-visible {
+    inset-block-start: 12px;
+    outline: 2px solid var(--wm-focus-ring);
+    outline-offset: 2px;
+}
+
+/* --------------------------------------------------------------------------
+ * Visible keyboard focus across workspace controls
+ * -------------------------------------------------------------------------- */
+
+#wp-mem-root :is(a, button, input, select, textarea, summary, [tabindex], [role="button"], [role="treeitem"]):focus-visible {
+    outline: 2px solid var(--wm-focus-ring);
+    outline-offset: 2px;
+}
+
+#wp-mem-root #wm-sidebar :is(a, button, [role="treeitem"]):focus-visible {
+    outline: 2px solid var(--wm-focus-ring);
+    outline-offset: -2px;
+}
+
+#wp-mem-root #wm-main:focus {
+    outline: none;
+}
+
+#wp-mem-root #wm-main:focus-visible {
+    outline: 2px solid var(--wm-focus-ring);
+    outline-offset: -2px;
+}
+
+/* Keep dialogs in #wm-panels above the compact drawer and backdrop. */
+#wp-mem-root #wm-panels {
+    position: relative;
+    z-index: 100200;
+}
+
+/* --------------------------------------------------------------------------
+ * Drawer backdrop & compact header bar (hidden on desktop)
+ * -------------------------------------------------------------------------- */
+
+#wp-mem-root .wm-drawer-backdrop {
+    display: none;
+}
+
+#wp-mem-root .wm-drawer-bar {
+    display: none;
+}
+
+/* --------------------------------------------------------------------------
+ * Desktop collapsible rail (#wp-mem-root:not(.wm-compact))
+ * -------------------------------------------------------------------------- */
+
+#wp-mem-root:not(.wm-compact) #wm-sidebar {
+    transition:
+        width var(--wm-drawer-duration) var(--wm-drawer-ease),
+        min-width var(--wm-drawer-duration) var(--wm-drawer-ease),
+        opacity 150ms ease,
+        visibility 0s linear 0s;
+}
+
+#wp-mem-root.wm-collapsed:not(.wm-compact) {
+    --wm-rail: 0px;
+    grid-template-columns: 0px minmax(0, 1fr);
+}
+
+#wp-mem-root.wm-collapsed:not(.wm-compact) :has(> #wm-sidebar) {
+    grid-template-columns: 0px minmax(0, 1fr);
+}
+
+#wp-mem-root.wm-collapsed:not(.wm-compact) #wm-sidebar {
+    width: 0;
+    min-width: 0;
+    max-width: 0;
+    flex: 0 0 0px;
+    padding-inline: 0;
+    margin-inline: 0;
+    border-inline-end-width: 0;
+    overflow: hidden;
+    opacity: 0;
+    visibility: hidden;
+    pointer-events: none;
+    transition:
+        width var(--wm-drawer-duration) var(--wm-drawer-ease),
+        min-width var(--wm-drawer-duration) var(--wm-drawer-ease),
+        opacity 130ms ease,
+        visibility 0s linear var(--wm-drawer-duration);
+}
+
+#wp-mem-root.wm-collapsed:not(.wm-compact) #wm-main {
+    min-width: 0;
+    margin-inline-start: 0;
+}
+
+/* --------------------------------------------------------------------------
+ * Sidebar overflow safety, long titles, nested branches & pinned admin switch
+ * -------------------------------------------------------------------------- */
+
+#wp-mem-root #wm-sidebar {
+    overflow-x: hidden;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+}
+
+#wp-mem-root #wm-sidebar .wm-row,
+#wp-mem-root #wm-sidebar [role="treeitem"] {
+    max-width: 100%;
+    min-width: 0;
+    scroll-margin-block: 48px;
+}
+
+#wp-mem-root #wm-sidebar .wm-row > span,
+#wp-mem-root #wm-sidebar .wm-row > a,
+#wp-mem-root #wm-tree a,
+#wp-mem-root #wm-tree button,
+#wp-mem-root #wm-favorites a,
+#wp-mem-root #wm-favorites button,
+#wp-mem-root #wm-recent a,
+#wp-mem-root #wm-recent button {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+#wp-mem-root #wm-sidebar .wm-row svg,
+#wp-mem-root #wm-sidebar .wm-row [data-wm-tree-toggle],
+#wp-mem-root #wm-sidebar #wm-unread {
+    flex-shrink: 0;
+}
+
+/* Keep the native WordPress admin switch easy to reach and never clipped. */
+#wp-mem-root #wm-admin {
+    flex-shrink: 0;
+    margin-top: auto;
+    position: sticky;
+    bottom: 0;
+    z-index: 2;
+    background: var(--wm-surface, #f7f7f5);
+    border-top: 1px solid var(--wm-border, #e2e4e7);
+}
+
+#wp-mem-root #wm-admin #wp-mem-switch,
+#wp-mem-root #wm-admin form,
+#wp-mem-root #wm-admin button,
+#wp-mem-root #wm-admin a {
+    max-width: 100%;
+}
+
+/* --------------------------------------------------------------------------
+ * Compact layout & slide-over modal drawer (#wp-mem-root.wm-compact)
+ * -------------------------------------------------------------------------- */
+
+#wp-mem-root.wm-compact {
+    grid-template-columns: minmax(0, 1fr);
+}
+
+#wp-mem-root.wm-compact :has(> #wm-sidebar) {
+    grid-template-columns: minmax(0, 1fr);
+}
+
+#wp-mem-root.wm-compact #wm-main {
+    grid-column: 1 / -1;
+    width: 100%;
+    min-width: 0;
+    flex: 1 1 100%;
+    margin-inline-start: 0;
+}
+
+#wp-mem-root.wm-compact .wm-drawer-backdrop {
+    display: block;
+    position: fixed;
+    inset: 0;
+    z-index: 100090;
+    background: var(--wm-scrim);
+    opacity: 0;
+    visibility: hidden;
+    pointer-events: none;
+    touch-action: none;
+    transition:
+        opacity var(--wm-drawer-duration) ease,
+        visibility 0s linear var(--wm-drawer-duration);
+}
+
+#wp-mem-root.wm-compact.wm-drawer-open .wm-drawer-backdrop {
+    opacity: 1;
+    visibility: visible;
+    pointer-events: auto;
+    transition:
+        opacity var(--wm-drawer-duration) ease,
+        visibility 0s linear 0s;
+}
+
+#wp-mem-root.wm-compact #wm-sidebar {
+    position: fixed;
+    inset-block: 0;
+    inset-inline-start: 0;
+    z-index: 100100;
+    display: flex;
+    flex-direction: column;
+    width: var(--wm-drawer-width);
+    min-width: 0;
+    max-width: 100vw;
+    height: 100vh;
+    height: 100dvh;
+    max-height: 100dvh;
+    background: var(--wm-surface, #f7f7f5);
+    color: var(--wm-ink, #1e1e1e);
+    border-inline-end: 1px solid var(--wm-border, #e2e4e7);
+    box-shadow: 0 20px 44px rgba(0, 0, 0, 0.24);
+    transform: translateX(-104%);
+    opacity: 1;
+    visibility: hidden;
+    pointer-events: none;
+    overflow-x: hidden;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    -webkit-overflow-scrolling: touch;
+    transition:
+        transform var(--wm-drawer-duration) var(--wm-drawer-ease),
+        visibility 0s linear var(--wm-drawer-duration);
+}
+
+[dir="rtl"] #wp-mem-root.wm-compact #wm-sidebar,
+#wp-mem-root.wm-compact[dir="rtl"] #wm-sidebar {
+    transform: translateX(104%);
+}
+
+#wp-mem-root.wm-compact.wm-drawer-open #wm-sidebar {
+    display: flex;
+    width: var(--wm-drawer-width);
+    max-width: 100vw;
+    opacity: 1;
+    transform: translateX(0);
+    visibility: visible;
+    pointer-events: auto;
+    transition:
+        transform var(--wm-drawer-duration) var(--wm-drawer-ease),
+        visibility 0s linear 0s;
+}
+
+/* Visible dismiss bar inside the compact drawer. */
+#wp-mem-root.wm-compact .wm-drawer-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-shrink: 0;
+    position: sticky;
+    top: 0;
+    z-index: 3;
+    padding: 8px 10px 8px 14px;
+    background: var(--wm-surface, #f7f7f5);
+    border-bottom: 1px solid var(--wm-border, #e2e4e7);
+}
+
+#wp-mem-root.wm-compact .wm-drawer-title {
+    font-size: 12px;
+    font-weight: 600;
+    letter-spacing: 0.02em;
+    color: var(--wm-muted, #646970);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+#wp-mem-root.wm-compact .wm-drawer-close {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    min-width: 40px;
+    min-height: 40px;
+    padding: 6px 10px;
+    border: 1px solid transparent;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--wm-ink, #1e1e1e);
+    font-size: 13px;
+    font-weight: 500;
+    line-height: 1;
+    cursor: pointer;
+    flex-shrink: 0;
+}
+
+#wp-mem-root.wm-compact .wm-drawer-close:hover {
+    background: var(--wm-hover, rgba(0, 0, 0, 0.05));
+}
+
+#wp-mem-root.wm-compact .wm-drawer-close-label {
+    font-size: 12px;
+}
+
+/* Compact touch targets & narrow layout adjustments. */
+#wp-mem-root.wm-compact #wm-toggle {
+    flex-shrink: 0;
+    min-width: 40px;
+    min-height: 40px;
+}
+
+#wp-mem-root.wm-compact .wm-row {
+    min-height: 40px;
+}
+
+#wp-mem-root.wm-compact #wm-admin button,
+#wp-mem-root.wm-compact #wm-admin a {
+    min-height: 40px;
+}
+
+/* Keep deeply nested branches legible inside narrow drawers. */
+#wp-mem-root.wm-compact #wm-tree ul,
+#wp-mem-root.wm-compact #wm-tree ol,
+#wp-mem-root.wm-compact #wm-tree [role="group"] {
+    padding-inline-start: 12px;
+    margin-inline-start: 0;
+}
+
+#wp-mem-root.wm-compact #wm-tree ul ul ul ul,
+#wp-mem-root.wm-compact #wm-tree [role="group"] [role="group"] [role="group"] [role="group"] {
+    padding-inline-start: 6px;
+}
+
+/* Prevent horizontal overflow in topbar, breadcrumbs and document canvas. */
+#wp-mem-root.wm-compact #wm-breadcrumbs {
+    min-width: 0;
+    flex: 1 1 auto;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+#wp-mem-root.wm-compact #wm-breadcrumbs > * {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+#wp-mem-root.wm-compact #wm-toolbar,
+#wp-mem-root.wm-compact #wm-context-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+    max-width: 100%;
+}
+
+#wp-mem-root.wm-compact #wm-content {
+    min-width: 0;
+    max-width: 100%;
+    padding-inline: clamp(14px, 4vw, 24px);
+    overflow-wrap: anywhere;
+    word-break: break-word;
+}
+
+#wp-mem-root.wm-compact #wm-content :is(pre, table) {
+    max-width: 100%;
+    overflow-x: auto;
+}
+
+#wp-mem-root.wm-compact #wm-content img,
+#wp-mem-root.wm-compact #wm-content video,
+#wp-mem-root.wm-compact #wm-content iframe {
+    max-width: 100%;
+    height: auto;
+}
+
+/* Very narrow viewports (<= 480px): keep header controls unclipped. */
+@media (max-width: 480px) {
+    #wp-mem-root.wm-compact {
+        --wm-drawer-width: min(304px, calc(100vw - 32px));
+    }
+
+    #wp-mem-root.wm-compact .wm-button {
+        min-height: 36px;
+        padding-inline: 10px;
+    }
+}
+
+/* Landscape phones with short height: unstick drawer header/footer so tree scrolls freely. */
+@media (max-height: 480px) {
+    #wp-mem-root.wm-compact .wm-drawer-bar,
+    #wp-mem-root.wm-compact #wm-admin {
+        position: static;
+    }
+}
+
+/* --------------------------------------------------------------------------
+ * Reduced motion (prefers-reduced-motion: reduce)
+ * -------------------------------------------------------------------------- */
+
+@media (prefers-reduced-motion: reduce) {
+    #wp-mem-root,
+    #wp-mem-root #wm-sidebar,
+    #wp-mem-root #wm-main,
+    #wp-mem-root .wm-drawer-backdrop,
+    #wp-mem-root .wm-drawer-close,
+    #wp-mem-root .wm-skip-link,
+    #wp-mem-root .wm-row,
+    #wp-mem-root .wm-button {
+        transition-duration: 0.001ms !important;
+        animation-duration: 0.001ms !important;
+        scroll-behavior: auto !important;
+    }
+}
+
+/* --------------------------------------------------------------------------
+ * Increased contrast (prefers-contrast: more)
+ * -------------------------------------------------------------------------- */
+
+@media (prefers-contrast: more) {
+    #wp-mem-root {
+        --wm-border: #646970;
+    }
+
+    #wp-mem-root #wm-sidebar {
+        border-inline-end-width: 2px;
+    }
+
+    #wp-mem-root .wm-drawer-close,
+    #wp-mem-root #wm-toggle,
+    #wp-mem-root .wm-button {
+        border: 1px solid currentColor;
+    }
+
+    #wp-mem-root :is(a, button, input, select, textarea, summary, [tabindex], [role="button"], [role="treeitem"]):focus-visible {
+        outline-width: 3px;
+    }
+}
+
+/* --------------------------------------------------------------------------
+ * Forced colors / Windows High Contrast (forced-colors: active)
+ * -------------------------------------------------------------------------- */
+
+@media (forced-colors: active) {
+    #wp-mem-root #wm-sidebar {
+        background: Canvas;
+        color: CanvasText;
+        border-inline-end: 2px solid CanvasText;
+        box-shadow: none;
+    }
+
+    #wp-mem-root.wm-compact .wm-drawer-backdrop {
+        background: Canvas;
+        opacity: 0.72;
+    }
+
+    #wp-mem-root.wm-compact .wm-drawer-bar,
+    #wp-mem-root #wm-admin {
+        background: Canvas;
+        color: CanvasText;
+        border-color: CanvasText;
+    }
+
+    #wp-mem-root .wm-skip-link {
+        background: Canvas;
+        color: LinkText;
+        border: 2px solid LinkText;
+        box-shadow: none;
+    }
+
+    #wp-mem-root .wm-drawer-close,
+    #wp-mem-root #wm-toggle,
+    #wp-mem-root .wm-button {
+        background: ButtonFace;
+        color: ButtonText;
+        border: 1px solid ButtonText;
+    }
+
+    #wp-mem-root :is(.wm-row, [role="treeitem"])[aria-current="page"],
+    #wp-mem-root :is(.wm-row, [role="treeitem"])[aria-selected="true"],
+    #wp-mem-root :is(.wm-row, [role="treeitem"]).is-active,
+    #wp-mem-root :is(.wm-row, [role="treeitem"]).wm-active {
+        background: Highlight;
+        color: HighlightText;
+        border: 1px solid Highlight;
+    }
+
+    #wp-mem-root :is(a, button, input, select, textarea, summary, [tabindex], [role="button"], [role="treeitem"]):focus-visible {
+        outline: 2px solid Highlight;
+        outline-offset: 2px;
+    }
+
+    #wp-mem-root #wm-sidebar :is(a, button, [role="treeitem"]):focus-visible {
+        outline: 2px solid Highlight;
+        outline-offset: -2px;
+    }
+
+    #wp-mem-root svg {
+        forced-color-adjust: auto;
+    }
+}
+
+/* Let the available canvas width determine when the page toolbar folds away. */
+body.toplevel_page_wp-mem #wp-mem-root #wm-main {
+    container: workspace / inline-size;
+}
+
+body.toplevel_page_wp-mem #wp-mem-root #wm-page-options { display: none; }
+
+@container workspace (max-width: 930px) {
+    body.toplevel_page_wp-mem #wp-mem-root .wm-topbar {
+        position: relative;
+        z-index: 20;
+        padding-inline: 8px;
+    }
+
+    body.toplevel_page_wp-mem #wp-mem-root #wm-page-options:has(+ #wm-page-actions button:not([hidden], [hidden] *)) {
+        display: inline-flex;
+        justify-content: center;
+        flex-shrink: 0;
+        letter-spacing: 2px;
+        min-width: 40px;
+        min-height: 40px;
+    }
+
+    body.toplevel_page_wp-mem #wp-mem-root #wm-page-actions {
+        display: none;
+        position: absolute;
+        inset-inline-end: 8px;
+        top: calc(100% + 4px);
+        width: min(250px, calc(100vw - 16px));
+        max-height: calc(100dvh - 60px);
+        overflow: auto;
+        padding: 6px;
+        background: var(--wm-surface);
+        border: 1px solid var(--wm-border);
+        border-radius: 8px;
+        box-shadow: 0 6px 24px #15151521;
+    }
+
+    body.toplevel_page_wp-mem #wp-mem-root #wm-page-actions.wm-options-open { display: flex; }
+
+    body.toplevel_page_wp-mem #wp-mem-root #wm-page-actions,
+    body.toplevel_page_wp-mem #wp-mem-root #wm-page-actions #wm-toolbar,
+    body.toplevel_page_wp-mem #wp-mem-root #wm-page-actions #wm-context-actions,
+    body.toplevel_page_wp-mem #wp-mem-root #wm-page-actions .wm-sharing-header {
+        flex-flow: column nowrap;
+        align-items: stretch;
+        gap: 2px;
+    }
+
+    body.toplevel_page_wp-mem #wp-mem-root #wm-page-actions button {
+        width: 100%;
+        min-height: 38px;
+        justify-content: flex-start;
+        padding-inline: 10px;
+    }
+
+    body.toplevel_page_wp-mem #wp-mem-root #wm-page-actions .wm-transfer-context {
+        flex-direction: column;
+        align-items: stretch;
+    }
+
+    body.toplevel_page_wp-mem #wp-mem-root #wm-page-actions .wm-transfer-menu {
+        position: static;
+        min-width: 0;
+        box-shadow: none;
+    }
+}
