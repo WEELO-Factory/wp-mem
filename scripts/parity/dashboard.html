@@ -1,0 +1,146 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Notion parity · wp-mem</title>
+<style>
+:root {
+    color-scheme: light dark;
+    --ink: var(--foreground, light-dark(#19202e,#eceef3));
+    --soft: var(--muted-foreground, light-dark(#606a7b,#acb4c3));
+    --rule: var(--border, light-dark(#e2e5eb,#323741));
+    --wash: var(--secondary, light-dark(#f3f5f8,#222732));
+    --indigo: light-dark(#485ac7,#9faaff);
+    --mint: light-dark(#08795a,#59c9a0);
+    --gold: light-dark(#99630a,#edb453);
+    --red: light-dark(#b43a47,#fd8c86);
+    --slate: light-dark(#647186,#adbad1);
+}
+* { box-sizing: border-box }
+body { margin: 0; color: var(--ink); font: 14px/1.45 var(--font-sans, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif); font-variant-numeric: tabular-nums }
+main { max-width: 1030px; margin: 0 auto }
+@media (min-width: 1040px) { main { margin: 32px auto } }
+button, input, select { font: inherit; color: inherit; background: transparent; border: 0; margin: 0; padding: 0; border-radius: 6px }
+button, select { cursor: pointer }
+button:disabled { opacity: .46; cursor: default }
+a { color: var(--indigo); text-decoration: none }
+a:hover { text-decoration: underline }
+:focus-visible { outline: 2px solid var(--indigo); outline-offset: 2px }
+header, footer, .flex, .tools, .metrics, .scopes, .legend, .legend button, .pair, .detail-links { display: flex; align-items: center }
+header, footer, .pair { justify-content: space-between; gap: 8px }
+header { padding: 6px 0 16px; flex-wrap: wrap }
+.brand { gap: 9px; font-size: 15px; font-weight: 650; letter-spacing: -.025em }
+.brand svg { width: 23px; color: var(--indigo) }
+.brand span { font-weight: 400; color: var(--soft) }
+.meta, footer { font-size: 12px; color: var(--soft) }
+.meta { display: flex; align-items: center; gap: 9px }
+.scopes { gap: 5px 15px; flex-wrap: wrap; border-bottom: 1px solid var(--rule) }
+.scopes button { font-size: 13px; font-weight: 500; color: var(--soft); border-radius: 0; padding: 6px 0 10px; border-bottom: 2px solid transparent; margin-bottom: -1px }
+.scopes button[aria-pressed=true] { border-color: var(--indigo); color: var(--indigo); font-weight: 650 }
+.scopes small { font-size: 11px; margin-left: 5px; background: var(--wash); border-radius: 4px; padding: 2px 4px; font-weight: 500 }
+.scopes button:hover { color: var(--indigo) }
+.metrics { padding: 20px 0; display: grid; grid-template-columns: repeat(4,1fr); gap: 14px }
+.metric { border-left: 1px solid var(--rule); padding-left: 20px }
+.metric:first-child { border: 0; padding: 0 }
+.metric span { font-size: 12px; font-weight: 500; color: var(--soft); display: block }
+.metric b { font-size: clamp(24px, 3.8vw, 33px); font-weight: 590; line-height: 1.28; letter-spacing: -.04em }
+.metric small { font-size: 15px; padding-left: 4px; font-weight: 400; color: var(--soft); letter-spacing: -.01em }
+.chart { display: grid; align-items: start; gap: 8px 18px; grid-template-columns: 113px 1fr; margin: 0 0 14px }
+.chart-title { font-weight: 580; font-size: 13px; line-height: 17px }
+.bar { display: flex; height: 13px; overflow: hidden; border-radius: 4px; background: var(--wash); margin: 2px 0 6px }
+.bar i { display: block; min-width: 2px; background: var(--swatch); border-right: 2px solid var(--background,Canvas) }
+.bar i:last-child { border-right: none }
+.legend { flex-wrap: wrap; gap: 3px 6px }
+.legend button { padding: 3px 4px; gap: 5px; font-size: 12px; color: var(--soft) }
+.legend button:disabled { opacity: 1 }
+.legend button b { color: var(--ink); font-weight: 550 }
+.legend button:before, .status:before { content: ''; width: 8px; height: 8px; border-radius: 3px; background: var(--swatch); flex-shrink: 0 }
+.legend button[aria-pressed=true] { box-shadow: inset 0 0 0 1px var(--swatch); background: var(--wash) }
+.legend button:hover, .record:hover, .record[aria-expanded=true], .pager button:hover:enabled { background: var(--wash) }
+.note { font-size: 12px; color: var(--soft); margin: 0; padding-bottom: 14px; border-bottom: 1px solid var(--rule) }
+.tools { margin: 16px 0 11px; gap: 8px }
+.search, select, .pager button { border: 1px solid var(--rule); border-radius: 7px; padding: 7px 10px; font-size: 13px }
+.search { flex: 1; min-width: 0; gap: 8px; color: var(--soft) }
+.search svg { width: 15px; flex: none }
+input { width: 100%; min-width: 0; color: var(--ink) }
+input:focus { outline: none }
+.search:focus-within { outline: 2px solid var(--indigo) }
+select { width: 31%; max-width: 240px; text-overflow: ellipsis; height: 35px }
+.reset { font-size: 12px; color: var(--indigo); padding: 6px }
+.columns, .record { display: grid; grid-template-columns: minmax(0,1fr) 108px 75px 56px 18px; gap: 8px; align-items: center; width: 100%; text-align: left; padding: 10px 6px }
+.columns { font-size: 11px; font-weight: 600; color: var(--soft); text-transform: uppercase; letter-spacing: .06em; padding: 5px 6px }
+article, footer { border-top: 1px solid var(--rule) }
+.record { font-size: 13px; border-radius: 0; min-height: 47px }
+.name { display: flex; align-items: baseline; gap: 10px; font-weight: 510 }
+.id { font: 11px var(--font-mono,monospace); color: var(--soft) }
+.status { display: inline-flex; gap: 6px; align-items: center; color: var(--tone); font-weight: 520; font-size: 12px }
+.core, .count { color: var(--soft); font-size: 12px }
+.arrow { width: 100%; text-align: center; color: var(--soft) }
+[aria-expanded=true] .arrow { transform: rotate(90deg) }
+.detail { padding: 9px 16px 16px 42px; font-size: 13px; border-left: 2px solid var(--indigo); background: color-mix(in srgb,var(--wash) 55%,transparent) }
+.detail p { margin: 7px 0 }
+.detail-links { gap: 5px 14px; flex-wrap: wrap }
+.context { color: var(--soft); font-size: 12px }
+.empty { padding: 24px 0; text-align: center; color: var(--soft) }
+footer { padding: 10px 0 6px }
+.pager { gap: 10px }
+.pager button { padding: 4px 10px; font-size: 12px }
+@media (max-width: 630px) {
+    header { padding-bottom: 10px }
+    .brand { font-size: 14px }
+    .scopes { gap: 0 12px }
+    .scopes button { font-size: 12px; padding-bottom: 6px }
+    .scopes small { display: none }
+    .metrics { gap: 6px; padding: 16px 0 }
+    .metric { padding-left: 8px }
+    .metric b { font-size: 21px }
+    .metric small { font-size: 12px; padding-left: 2px }
+    .metric span { font-size: 11px }
+    .chart { grid-template-columns: 1fr; gap: 3px; margin-bottom: 10px }
+    .legend { gap: 1px 3px }
+    .legend button { padding: 5px 2px; font-size: 11px; gap: 4px }
+    .tools { gap: 4px; margin: 12px 0 }
+    .search { padding: 7px }
+    .columns,.record { grid-template-columns: minmax(0,1fr) 84px 40px 12px; font-size: 12px; padding-inline: 1px; gap: 5px }
+    .columns { font-size: 10px }
+    .status, .core { font-size: 11px; gap: 4px }
+    .count,.id { display: none }
+    .detail { padding: 8px 12px 12px }
+    .pager { gap: 5px }
+}
+@media (max-width: 365px) {
+    .metrics { grid-template-columns: 1fr 1fr }
+    .metric:nth-child(3) { border: 0; padding: 0 }
+    .scopes { gap: 0 9px }
+    .pager button { padding: 4px }
+}
+</style>
+</head>
+<body>
+<main>
+<header>
+    <div class="brand flex"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="1" y="1" width="10" height="10" rx="2"/><rect x="13" y="1" width="10" height="10" rx="2" opacity=".58"/><rect x="1" y="13" width="10" height="10" rx="2" opacity=".58"/><path d="m14 18 3 3 6-7" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>wp-mem <span>/</span> Notion parity</div>
+    <div class="meta"><span id="stamp"></span><a id="latest" target="_blank" rel="noopener">Latest on GitHub ↗</a></div>
+</header>
+<nav class="scopes" aria-label="Feature scope"></nav>
+<section id="metrics" class="metrics" aria-label="Selected scope"></section>
+<div id="charts"></div>
+<p class="note" id="note"></p>
+<div class="tools">
+    <label class="flex search"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="8" cy="8" r="6"/><path d="m12 12 6 6"/></svg><input id="search" aria-label="Search features or issues" type="search" placeholder="Search features or #issue"></label>
+    <select id="area" aria-label="Feature area"></select>
+    <button class="reset" id="reset">Reset</button>
+</div>
+<div class="columns" aria-hidden="true"><span>Feature</span><span>Status</span><span>Core</span><span class="count">Tests</span></div>
+<section id="rows" aria-label="Features"></section>
+<footer>
+    <span id="result" aria-live="polite"></span>
+    <div class="flex pager"><button id="prev">Previous</button><span id="page"></span><button id="next">Next</button></div>
+</footer>
+</main>
+<script>
+const data = /* REPORT */null;
+</script>
+</body>
+</html>

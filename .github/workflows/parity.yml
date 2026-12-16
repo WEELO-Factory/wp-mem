@@ -1,0 +1,63 @@
+name: Notion parity
+
+on:
+  push:
+    branches: [main]
+  issues:
+    types: [opened, edited, closed, reopened, labeled, unlabeled, deleted, transferred]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  issues: read
+
+concurrency:
+  group: notion-parity
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: main
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Validate the tracker
+        run: |
+          php -v
+          node --test scripts/parity/*.test.mjs
+      - name: Read all issues in creation order
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/issues?state=all&per_page=100&sort=created&direction=asc" > "$RUNNER_TEMP/issues.json"
+      - name: Run roadmap tests and build the dashboard
+        id: dashboard
+        run: node scripts/parity/build.mjs "$RUNNER_TEMP/parity" "$RUNNER_TEMP/issues.json"
+      - name: Publish only dashboard files to the parity branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SNAPSHOT: ${{ steps.dashboard.outputs.snapshot }}
+        working-directory: ${{ runner.temp }}/parity
+        run: |
+          git init -q -b parity
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git config credential.helper '!gh auth git-credential'
+          git remote add origin "https://github.com/$GITHUB_REPOSITORY.git"
+          previous=$(git ls-remote --heads origin refs/heads/parity)
+          if [[ -n "$previous" ]]; then
+            git fetch --depth=1 origin refs/heads/parity
+            git reset --mixed FETCH_HEAD
+          fi
+          git add -- README.md index.html overview.svg
+          if git diff --cached --quiet; then exit 0; fi
+          git commit -qm "Notion parity · $SNAPSHOT"
+          git push origin HEAD:refs/heads/parity
