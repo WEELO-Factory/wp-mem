@@ -794,10 +794,6 @@
 
 /* Compact / Narrow Screens */
 
-#wp-mem-root.wm-compact .wm-presence-label {
-	display: none;
-}
-
 @media (max-width: 720px) {
 	#wp-mem-root .wm-share-form-row {
 		flex-direction: column;
