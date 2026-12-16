@@ -443,7 +443,7 @@ function wp_mem_entry_enqueue_assets( $hook_suffix ) {
 		return;
 	}
 
-	$version = defined( 'WP_MEM_VERSION' ) ? WP_MEM_VERSION : '0.0.1';
+	$version = defined( 'WP_MEM_VERSION' ) ? WP_MEM_VERSION : '0.0.2';
 
 	// Explicitly embedded native editor surface (post.php / post-new.php with wp_mem_embed=1).
 	if ( in_array( $hook_suffix, array( 'post.php', 'post-new.php' ), true ) && wp_mem_entry_is_embed_request() ) {
