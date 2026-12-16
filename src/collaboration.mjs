@@ -6,3 +6,4 @@ export * from './collaboration/63.mjs';
 export * from './collaboration/64.mjs';
 export * from './collaboration/65.mjs';
 export * from './collaboration/66.mjs';
+export * from './collaboration/67.mjs';
