@@ -1,0 +1,361 @@
+/**
+ * wp-mem embedded WordPress page editor bridge.
+ *
+ * Loaded only on wp_mem_embed=1 page editor screens. Relays dirty state,
+ * saved titles, post IDs, and save completion to the same-origin workspace parent.
+ */
+(function () {
+	'use strict';
+
+	if (!window.parent || window.parent === window) {
+		return;
+	}
+
+	var origin = window.location.origin;
+	var config = window.wpMemEmbedConfig || {};
+	var allowUnload = false;
+	var appliedInitialParent = false;
+
+	function postToParent(eventName, payload) {
+		try {
+			window.parent.postMessage(
+				Object.assign(
+					{
+						type: 'wp-mem:editor',
+						event: eventName,
+					},
+					payload || {}
+				),
+				origin
+			);
+		} catch (_err) {
+			// Ignore cross-origin or detached parent errors.
+		}
+	}
+
+	// Suppress duplicate native browser beforeunload prompt once workspace confirmed discard.
+	window.addEventListener(
+		'beforeunload',
+		function (event) {
+			if (allowUnload) {
+				event.stopImmediatePropagation();
+				window.onbeforeunload = null;
+			}
+		},
+		true
+	);
+
+	function readBlockEditorState() {
+		if (!window.wp || !window.wp.data || typeof window.wp.data.select !== 'function') {
+			return null;
+		}
+		var editor = window.wp.data.select('core/editor');
+		if (!editor || typeof editor.getCurrentPostId !== 'function') {
+			return null;
+		}
+
+		var postId = Number(editor.getCurrentPostId() || config.postId || 0);
+		var currentPost = typeof editor.getCurrentPost === 'function' ? editor.getCurrentPost() : null;
+		var editedTitle =
+			typeof editor.getEditedPostAttribute === 'function'
+				? String(editor.getEditedPostAttribute('title') || '')
+				: '';
+		var savedTitle =
+			currentPost && typeof currentPost.title === 'string'
+				? currentPost.title
+				: editedTitle;
+		var status =
+			typeof editor.getEditedPostAttribute === 'function'
+				? String(editor.getEditedPostAttribute('status') || '')
+				: '';
+		var savedStatus =
+			currentPost && typeof currentPost.status === 'string'
+				? currentPost.status
+				: status;
+		var isDirty =
+			typeof editor.isEditedPostDirty === 'function' ? Boolean(editor.isEditedPostDirty()) : false;
+		var isSaving =
+			typeof editor.isSavingPost === 'function' ? Boolean(editor.isSavingPost()) : false;
+		var isAutosaving =
+			typeof editor.isAutosavingPost === 'function' ? Boolean(editor.isAutosavingPost()) : false;
+		var didSaveFail =
+			typeof editor.didPostSaveRequestFail === 'function'
+				? Boolean(editor.didPostSaveRequestFail())
+				: false;
+		var isNew =
+			typeof editor.isCleanNewPost === 'function'
+				? Boolean(editor.isCleanNewPost())
+				: savedStatus === 'auto-draft';
+
+		return {
+			postId: Number.isFinite(postId) && postId > 0 ? postId : 0,
+			title: editedTitle,
+			savedTitle: savedTitle,
+			status: status || savedStatus,
+			savedStatus: savedStatus || status,
+			isDirty: isDirty,
+			isSaving: isSaving,
+			isAutosaving: isAutosaving,
+			didSaveFail: didSaveFail,
+			isNew: isNew,
+		};
+	}
+
+	function setupBlockEditorBridge() {
+		var initial = readBlockEditorState();
+		if (!initial) {
+			return false;
+		}
+
+		if (
+			!appliedInitialParent &&
+			config.isNew &&
+			Number(config.parentId) > 0 &&
+			window.wp.data.dispatch
+		) {
+			appliedInitialParent = true;
+			try {
+				var dispatchEditor = window.wp.data.dispatch('core/editor');
+				if (dispatchEditor && typeof dispatchEditor.editPost === 'function') {
+					dispatchEditor.editPost({ parent: Number(config.parentId) });
+				}
+			} catch (_err) {
+				// Ignore if parent cannot be pre-populated.
+			}
+		}
+
+		var prev = Object.assign({}, initial);
+		var lastSavedPostId = initial.savedStatus && initial.savedStatus !== 'auto-draft' ? initial.postId : 0;
+
+		postToParent('ready', {
+			postId: initial.postId,
+			title: initial.title,
+			savedTitle: initial.savedTitle,
+			status: initial.status,
+			isDirty: initial.isDirty,
+			isSaving: initial.isSaving,
+			isNew: Boolean(config.isNew || initial.isNew),
+		});
+
+		window.wp.data.subscribe(function () {
+			var next = readBlockEditorState();
+			if (!next) {
+				return;
+			}
+
+			var finishedManualSave =
+				prev.isSaving && !next.isSaving && !prev.isAutosaving && !next.didSaveFail;
+			var becamePersisted =
+				next.postId > 0 &&
+				next.savedStatus &&
+				next.savedStatus !== 'auto-draft' &&
+				next.postId !== lastSavedPostId;
+
+			if (finishedManualSave) {
+				allowUnload = false;
+				if (next.postId > 0) {
+					lastSavedPostId = next.postId;
+				}
+				postToParent('saved', {
+					postId: next.postId,
+					title: next.savedTitle || next.title,
+					status: next.savedStatus || next.status,
+					isDirty: next.isDirty,
+					isSaving: false,
+				});
+			} else if (becamePersisted) {
+				lastSavedPostId = next.postId;
+				postToParent('id-change', {
+					postId: next.postId,
+					title: next.savedTitle || next.title,
+					status: next.savedStatus || next.status,
+					isDirty: next.isDirty,
+					isSaving: next.isSaving,
+				});
+			} else if (
+				next.isDirty !== prev.isDirty ||
+				next.isSaving !== prev.isSaving ||
+				next.title !== prev.title ||
+				next.status !== prev.status ||
+				next.postId !== prev.postId
+			) {
+				postToParent('state', {
+					postId: next.postId,
+					title: next.title,
+					savedTitle: next.savedTitle,
+					status: next.status,
+					isDirty: next.isDirty,
+					isSaving: next.isSaving,
+				});
+			}
+
+			prev = next;
+		});
+
+		return true;
+	}
+
+	function setupClassicEditorBridge() {
+		var form = document.getElementById('post');
+		if (!form) {
+			return false;
+		}
+
+		// Preserve wp_mem_embed=1 across classic form submissions.
+		if (!form.querySelector('input[name="wp_mem_embed"]')) {
+			var hidden = document.createElement('input');
+			hidden.type = 'hidden';
+			hidden.name = 'wp_mem_embed';
+			hidden.value = '1';
+			form.appendChild(hidden);
+		}
+
+		var titleInput = document.getElementById('title');
+		var contentInput = document.getElementById('content');
+		var postIdInput = document.getElementById('post_ID');
+		var dirty = false;
+
+		function currentPostId() {
+			var raw = postIdInput ? Number(postIdInput.value) : Number(config.postId || 0);
+			return Number.isFinite(raw) && raw > 0 ? raw : 0;
+		}
+
+		function currentTitle() {
+			return titleInput ? String(titleInput.value || '') : '';
+		}
+
+		function emitState() {
+			postToParent('state', {
+				postId: currentPostId(),
+				title: currentTitle(),
+				status: '',
+				isDirty: dirty,
+				isSaving: false,
+			});
+		}
+
+		function markDirty() {
+			if (!dirty) {
+				dirty = true;
+			}
+			emitState();
+		}
+
+		if (titleInput) {
+			titleInput.addEventListener('input', markDirty);
+		}
+		if (contentInput) {
+			contentInput.addEventListener('input', markDirty);
+		}
+
+		form.addEventListener('submit', function () {
+			dirty = false;
+			allowUnload = true;
+			postToParent('state', {
+				postId: currentPostId(),
+				title: currentTitle(),
+				status: '',
+				isDirty: false,
+				isSaving: true,
+			});
+		});
+
+		postToParent('ready', {
+			postId: currentPostId(),
+			title: currentTitle(),
+			status: '',
+			isDirty: false,
+			isSaving: false,
+			isNew: Boolean(config.isNew),
+		});
+
+		// Detect classic save redirect (?message=1, 4, 6, 7, 8, 10).
+		var params = new URLSearchParams(window.location.search);
+		if (params.has('message') && currentPostId() > 0) {
+			postToParent('saved', {
+				postId: currentPostId(),
+				title: currentTitle(),
+				status: '',
+				isDirty: false,
+				isSaving: false,
+			});
+		}
+
+		return true;
+	}
+
+	window.addEventListener('message', function (event) {
+		if (event.origin !== origin || event.source !== window.parent) {
+			return;
+		}
+		var data = event.data;
+		if (!data || data.type !== 'wp-mem:workspace') {
+			return;
+		}
+
+		if (data.command === 'allow-unload') {
+			allowUnload = true;
+			window.onbeforeunload = null;
+			return;
+		}
+
+		if (data.command === 'save') {
+			if (window.wp && window.wp.data && typeof window.wp.data.dispatch === 'function') {
+				try {
+					var editor = window.wp.data.dispatch('core/editor');
+					if (editor && typeof editor.savePost === 'function') {
+						editor.savePost();
+						return;
+					}
+				} catch (_err) {
+					// Fall through to classic button click.
+				}
+			}
+			var submitBtn =
+				document.getElementById('publish') || document.getElementById('save-post');
+			if (submitBtn && typeof submitBtn.click === 'function') {
+				submitBtn.click();
+			}
+			return;
+		}
+
+		if (data.command === 'request-state') {
+			var state = readBlockEditorState();
+			if (state) {
+				postToParent('state', {
+					postId: state.postId,
+					title: state.title,
+					savedTitle: state.savedTitle,
+					status: state.status,
+					isDirty: state.isDirty,
+					isSaving: state.isSaving,
+				});
+			}
+		}
+	});
+
+	function boot() {
+		if (setupBlockEditorBridge()) {
+			return;
+		}
+
+		var attempts = 0;
+		var timer = window.setInterval(function () {
+			attempts += 1;
+			if (setupBlockEditorBridge()) {
+				window.clearInterval(timer);
+				return;
+			}
+			if (attempts >= 30) {
+				window.clearInterval(timer);
+				setupClassicEditorBridge();
+			}
+		}, 150);
+	}
+
+	if (document.readyState === 'loading') {
+		document.addEventListener('DOMContentLoaded', boot);
+	} else {
+		boot();
+	}
+})();

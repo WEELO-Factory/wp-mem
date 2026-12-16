@@ -1,0 +1,1084 @@
+<?php
+/**
+ * wp-mem workspace document REST endpoints and native embedded block editor hooks.
+ *
+ * @package wp-mem
+ */
+
+if ( ! defined( 'ABSPATH' ) ) {
+	exit;
+}
+
+if ( function_exists( 'add_action' ) ) {
+	add_action( 'rest_api_init', 'wp_mem_document_register_routes' );
+	add_action( 'admin_enqueue_scripts', 'wp_mem_document_enqueue_embed_assets' );
+	add_filter( 'admin_body_class', 'wp_mem_document_embed_body_class' );
+	add_filter( 'redirect_post_location', 'wp_mem_document_preserve_embed_redirect', 10, 2 );
+}
+
+/**
+ * Return the plugin URL base with a trailing slash.
+ *
+ * @return string
+ */
+function wp_mem_document_plugin_url() {
+	if ( defined( 'WP_MEM_URL' ) ) {
+		return trailingslashit( WP_MEM_URL );
+	}
+	return trailingslashit( plugin_dir_url( dirname( __FILE__ ) ) );
+}
+
+/**
+ * Return the plugin directory path with a trailing slash.
+ *
+ * @return string
+ */
+function wp_mem_document_plugin_dir() {
+	if ( defined( 'WP_MEM_DIR' ) ) {
+		return trailingslashit( WP_MEM_DIR );
+	}
+	return trailingslashit( plugin_dir_path( dirname( __FILE__ ) ) );
+}
+
+/**
+ * Determine whether the current admin request is an explicitly embedded page editor.
+ *
+ * Strictly scoped to wp_mem_embed=1 on post.php / post-new.php for real page post types.
+ * Ordinary direct WordPress admin visits remain completely untouched.
+ *
+ * @return bool
+ */
+function wp_mem_document_is_embed_request() {
+	if ( ! function_exists( 'is_admin' ) || ! is_admin() ) {
+		return false;
+	}
+	if ( ( function_exists( 'wp_doing_ajax' ) && wp_doing_ajax() )
+		|| ( function_exists( 'wp_doing_cron' ) && wp_doing_cron() )
+		|| ( function_exists( 'is_network_admin' ) && is_network_admin() ) ) {
+		return false;
+	}
+
+	// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Presentation scoping flag only; core enforces auth/capabilities.
+	$embed_flag = isset( $_GET['wp_mem_embed'] ) ? sanitize_key( wp_unslash( $_GET['wp_mem_embed'] ) ) : '';
+	if ( '1' !== $embed_flag ) {
+		return false;
+	}
+
+	global $pagenow;
+	if ( 'post-new.php' === $pagenow ) {
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Core checks post_type capability on post-new.php.
+		$post_type = isset( $_GET['post_type'] ) ? sanitize_key( wp_unslash( $_GET['post_type'] ) ) : 'post';
+		return 'page' === $post_type;
+	}
+
+	if ( 'post.php' === $pagenow ) {
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Core checks edit_post capability on post.php.
+		$post_id = isset( $_GET['post'] ) ? absint( $_GET['post'] ) : 0;
+		if ( $post_id > 0 ) {
+			$post = wp_mem_document_get_page( $post_id );
+			return null !== $post;
+		}
+		if ( function_exists( 'get_current_screen' ) ) {
+			$screen = get_current_screen();
+			return ( $screen && 'page' === $screen->post_type && 'post' === $screen->base );
+		}
+	}
+
+	return false;
+}
+
+/**
+ * Retrieve a real WordPress page post by ID.
+ *
+ * @param int $page_id Candidate post ID.
+ * @return WP_Post|null
+ */
+function wp_mem_document_get_page( $page_id ) {
+	$page_id = absint( $page_id );
+	if ( $page_id <= 0 ) {
+		return null;
+	}
+
+	$post = get_post( $page_id );
+	if ( ! ( $post instanceof WP_Post ) ) {
+		return null;
+	}
+
+	if ( 'page' !== $post->post_type ) {
+		return null;
+	}
+
+	return $post;
+}
+
+/**
+ * Check whether the current signed-in user has a sharing grant for a page.
+ *
+ * @param int    $page_id Page ID.
+ * @param string $level   Access level: read, comment, or edit.
+ * @return bool
+ */
+function wp_mem_document_has_sharing_grant( $page_id, $level = 'read' ) {
+	if ( ! function_exists( 'wp_mem_sharing_can' ) ) {
+		return false;
+	}
+	return (bool) wp_mem_sharing_can( absint( $page_id ), $level );
+}
+
+/**
+ * Check whether the current signed-in user can edit a page.
+ *
+ * @param WP_Post|null $post Page post object.
+ * @return bool
+ */
+function wp_mem_document_can_edit( $post ) {
+	if ( ! ( $post instanceof WP_Post ) || 'page' !== $post->post_type ) {
+		return false;
+	}
+	if ( ! is_user_logged_in() || ! current_user_can( 'read' ) ) {
+		return false;
+	}
+	if ( in_array( $post->post_status, array( 'trash', 'inherit' ), true ) ) {
+		return false;
+	}
+
+	if ( current_user_can( 'edit_post', $post->ID ) ) {
+		return true;
+	}
+
+	return wp_mem_document_has_sharing_grant( $post->ID, 'edit' );
+}
+
+/**
+ * Check whether a page is password-protected and locked for the current user.
+ *
+ * Editors who can edit the page retain access; readers without the password cookie do not.
+ *
+ * @param WP_Post|null $post Page post object.
+ * @return bool
+ */
+function wp_mem_document_is_password_locked( $post ) {
+	if ( ! ( $post instanceof WP_Post ) ) {
+		return false;
+	}
+	if ( empty( $post->post_password ) ) {
+		return false;
+	}
+	if ( wp_mem_document_can_edit( $post ) ) {
+		return false;
+	}
+	return function_exists( 'post_password_required' ) ? (bool) post_password_required( $post ) : true;
+}
+
+/**
+ * Check whether the current signed-in user can read a page in the workspace.
+ *
+ * Enforces real page type, disallows trash/auto-draft/inherit, respects private/draft/pending/future
+ * capabilities, respects #86 sharing grants, and blocks locked password-protected pages.
+ *
+ * @param WP_Post|null $post Page post object.
+ * @return bool
+ */
+function wp_mem_document_can_read( $post ) {
+	if ( ! ( $post instanceof WP_Post ) || 'page' !== $post->post_type ) {
+		return false;
+	}
+	if ( ! is_user_logged_in() || ! current_user_can( 'read' ) ) {
+		return false;
+	}
+
+	$allowed_statuses = array( 'publish', 'private', 'draft', 'pending', 'future' );
+	if ( ! in_array( $post->post_status, $allowed_statuses, true ) ) {
+		return false;
+	}
+
+	if ( wp_mem_document_is_password_locked( $post ) ) {
+		return false;
+	}
+
+	$can_edit = wp_mem_document_can_edit( $post );
+	if ( $can_edit ) {
+		return true;
+	}
+
+	if ( 'publish' === $post->post_status ) {
+		return current_user_can( 'read_post', $post->ID );
+	}
+
+	if ( 'private' === $post->post_status ) {
+		if ( current_user_can( 'read_post', $post->ID ) ) {
+			return true;
+		}
+		return wp_mem_document_has_sharing_grant( $post->ID, 'read' );
+	}
+
+	// Draft, pending, and future pages require edit capability or an explicit sharing read grant.
+	return wp_mem_document_has_sharing_grant( $post->ID, 'read' );
+}
+
+/**
+ * Return a safe plain-text title for a page (decoded text, no raw HTML).
+ *
+ * @param WP_Post $post Page post object.
+ * @return string
+ */
+function wp_mem_document_safe_title( $post ) {
+	$raw   = isset( $post->post_title ) ? (string) $post->post_title : '';
+	$clean = wp_strip_all_tags( $raw );
+	return html_entity_decode( $clean, ENT_QUOTES, 'UTF-8' );
+}
+
+/**
+ * Return strict allowed HTML tags and attributes for workspace document reading.
+ *
+ * Explicitly excludes script, style, iframe, object, embed, form controls, svg, and event handlers.
+ *
+ * @return array
+ */
+function wp_mem_document_allowed_html() {
+	$base = function_exists( 'wp_kses_allowed_html' ) ? wp_kses_allowed_html( 'post' ) : array();
+
+	$disallowed = array(
+		'script',
+		'style',
+		'iframe',
+		'frame',
+		'frameset',
+		'object',
+		'embed',
+		'applet',
+		'form',
+		'input',
+		'button',
+		'textarea',
+		'select',
+		'option',
+		'optgroup',
+		'fieldset',
+		'legend',
+		'label',
+		'svg',
+		'math',
+		'link',
+		'meta',
+		'base',
+		'template',
+		'noscript',
+		'canvas',
+	);
+
+	foreach ( $disallowed as $tag ) {
+		unset( $base[ $tag ] );
+	}
+
+	$common_attrs = array(
+		'class'      => true,
+		'id'         => true,
+		'dir'        => true,
+		'lang'       => true,
+		'title'      => true,
+		'aria-label' => true,
+		'role'       => true,
+	);
+
+	$extra_tags = array(
+		// The client keeps only checkboxes belonging to this page's checklist block.
+		'input'      => array(
+			'type' => array( 'values' => array( 'checkbox' ) ),
+			'class' => true, 'disabled' => true, 'checked' => true, 'aria-labelledby' => true,
+		),
+		'details'    => array_merge( $common_attrs, array( 'open' => true ) ),
+		'summary'    => $common_attrs,
+		'figure'     => $common_attrs,
+		'figcaption' => $common_attrs,
+		'mark'       => $common_attrs,
+		'kbd'        => $common_attrs,
+		'time'       => array_merge( $common_attrs, array( 'datetime' => true ) ),
+		'picture'    => $common_attrs,
+		'source'     => array(
+			'src'    => true,
+			'srcset' => true,
+			'sizes'  => true,
+			'media'  => true,
+			'type'   => true,
+		),
+		'audio'      => array_merge(
+			$common_attrs,
+			array(
+				'src'      => true,
+				'controls' => true,
+				'preload'  => true,
+				'loop'     => true,
+			)
+		),
+		'video'      => array_merge(
+			$common_attrs,
+			array(
+				'src'      => true,
+				'poster'   => true,
+				'controls' => true,
+				'preload'  => true,
+				'width'    => true,
+				'height'   => true,
+				'playsinline' => true,
+			)
+		),
+	);
+
+	foreach ( $extra_tags as $tag => $attrs ) {
+		$base[ $tag ] = isset( $base[ $tag ] ) && is_array( $base[ $tag ] )
+			? array_merge( $base[ $tag ], $attrs )
+			: $attrs;
+	}
+
+	// Strip inline style and any event-handler attributes across all allowed tags.
+	foreach ( $base as $tag => $attrs ) {
+		if ( ! is_array( $attrs ) ) {
+			continue;
+		}
+		unset( $attrs['style'] );
+		foreach ( array_keys( $attrs ) as $attr_name ) {
+			if ( 0 === strpos( strtolower( $attr_name ), 'on' ) ) {
+				unset( $attrs[ $attr_name ] );
+			}
+		}
+		$base[ $tag ] = $attrs;
+	}
+
+	return $base;
+}
+
+/**
+ * Sanitize rendered page HTML so no arbitrary scripts, embeds, or unsafe URLs survive.
+ *
+ * Removes dangerous element subtrees before running strict wp_kses filtering.
+ *
+ * @param string $html Rendered HTML string.
+ * @return string
+ */
+function wp_mem_document_sanitize_html( $html ) {
+	$html = (string) $html;
+	if ( '' === trim( $html ) ) {
+		return '';
+	}
+
+	// Remove dangerous elements together with their inner text so script/style bodies never render as text.
+	$strip_with_body = array(
+		'script',
+		'style',
+		'iframe',
+		'frame',
+		'frameset',
+		'object',
+		'embed',
+		'applet',
+		'svg',
+		'math',
+		'template',
+		'noscript',
+		'form',
+	);
+	$pattern = '#<(' . implode( '|', $strip_with_body ) . ')\b[^>]*>.*?</\1>#is';
+	$html    = (string) preg_replace( $pattern, '', $html );
+	$html    = (string) preg_replace( '#<(' . implode( '|', $strip_with_body ) . ')\b[^>]*/?>#is', '', $html );
+
+	$protocols = array( 'http', 'https', 'mailto', 'tel' );
+	$clean     = wp_kses( $html, wp_mem_document_allowed_html(), $protocols );
+
+	// Ensure external links opening in a new tab always include rel="noopener noreferrer".
+	$clean = (string) preg_replace_callback(
+		'/<a\b([^>]*?)>/i',
+		function ( $matches ) {
+			$attrs = $matches[1];
+			if ( preg_match( '/\btarget\s*=\s*["\']?_blank["\']?/i', $attrs ) ) {
+				if ( preg_match( '/\brel\s*=\s*(["\'])(.*?)\1/i', $attrs ) ) {
+					$attrs = (string) preg_replace(
+						'/\brel\s*=\s*(["\'])(.*?)\1/i',
+						'rel="noopener noreferrer"',
+						$attrs
+					);
+				} else {
+					$attrs .= ' rel="noopener noreferrer"';
+				}
+			}
+			return '<a' . $attrs . '>';
+		},
+		$clean
+	);
+
+	return trim( $clean );
+}
+
+/**
+ * Render and sanitize a WordPress page's block/post content safely.
+ *
+ * @param WP_Post $post Page post object.
+ * @return string
+ */
+function wp_mem_document_render_content( $post ) {
+	$raw_content = isset( $post->post_content ) ? (string) $post->post_content : '';
+	if ( '' === trim( $raw_content ) ) {
+		return '';
+	}
+
+	$previous_post = isset( $GLOBALS['post'] ) ? $GLOBALS['post'] : null;
+	$rendered      = '';
+
+	try {
+		$GLOBALS['post'] = $post;
+		if ( function_exists( 'setup_postdata' ) ) {
+			setup_postdata( $post );
+		}
+
+		$rendered = apply_filters( 'the_content', $raw_content );
+	} finally {
+		$GLOBALS['post'] = $previous_post;
+		if ( $previous_post instanceof WP_Post && function_exists( 'setup_postdata' ) ) {
+			setup_postdata( $previous_post );
+		} elseif ( function_exists( 'wp_reset_postdata' ) ) {
+			wp_reset_postdata();
+		}
+	}
+
+	return wp_mem_document_sanitize_html( (string) $rendered );
+}
+
+/**
+ * Build permission-filtered ancestor breadcrumbs for a page.
+ *
+ * Never includes private, draft, password-locked, or otherwise unreadable ancestors.
+ *
+ * @param WP_Post $post Page post object.
+ * @return array<int, array{id: int, title: string}>
+ */
+function wp_mem_document_get_ancestors( $post ) {
+	$ancestor_ids = array_reverse( get_post_ancestors( $post->ID ) );
+	$ancestors    = array();
+
+	foreach ( $ancestor_ids as $ancestor_id ) {
+		$ancestor = wp_mem_document_get_page( $ancestor_id );
+		if ( null === $ancestor || ! wp_mem_document_can_read( $ancestor ) ) {
+			continue;
+		}
+		$ancestors[] = array(
+			'id'    => (int) $ancestor->ID,
+			'title' => wp_mem_document_safe_title( $ancestor ),
+		);
+	}
+
+	return $ancestors;
+}
+
+/**
+ * Build permission-filtered direct child subpages for a page.
+ *
+ * @param WP_Post $post Page post object.
+ * @return array<int, array{id: int, title: string, status: string}>
+ */
+function wp_mem_document_get_children( $post ) {
+	$query = new WP_Query(
+		array(
+			'post_type'              => 'page',
+			'post_parent'            => (int) $post->ID,
+			'post_status'            => array( 'publish', 'private', 'draft', 'pending', 'future' ),
+			'posts_per_page'         => 50,
+			'orderby'                => array(
+				'menu_order' => 'ASC',
+				'title'      => 'ASC',
+			),
+			'no_found_rows'          => true,
+			'update_post_meta_cache' => false,
+			'update_post_term_cache' => false,
+		)
+	);
+
+	$children = array();
+	foreach ( $query->posts as $child ) {
+		if ( ! ( $child instanceof WP_Post ) || ! wp_mem_document_can_read( $child ) ) {
+			continue;
+		}
+		$children[] = array(
+			'id'     => (int) $child->ID,
+			'title'  => wp_mem_document_safe_title( $child ),
+			'status' => (string) $child->post_status,
+		);
+	}
+
+	return $children;
+}
+
+/**
+ * Format human-readable status label for a page status.
+ *
+ * @param string $status WordPress post status.
+ * @return string
+ */
+function wp_mem_document_status_label( $status ) {
+	$map = array(
+		'publish' => __( 'Published', 'wp-mem' ),
+		'draft'   => __( 'Draft', 'wp-mem' ),
+		'private' => __( 'Private', 'wp-mem' ),
+		'pending' => __( 'Pending review', 'wp-mem' ),
+		'future'  => __( 'Scheduled', 'wp-mem' ),
+	);
+	return isset( $map[ $status ] ) ? $map[ $status ] : ucfirst( (string) $status );
+}
+
+/**
+ * Build the workspace REST payload for a readable page.
+ *
+ * @param WP_Post $post Page post object (already verified readable).
+ * @return array<string, mixed>
+ */
+function wp_mem_document_build_payload( $post ) {
+	$can_edit        = wp_mem_document_can_edit( $post );
+	$can_native_edit = $can_edit && current_user_can( 'edit_post', $post->ID );
+
+	$edit_url        = '';
+	$native_edit_url = '';
+	if ( $can_native_edit ) {
+		$edit_url = add_query_arg(
+			array(
+				'post'         => (int) $post->ID,
+				'action'       => 'edit',
+				'wp_mem_embed' => '1',
+			),
+			admin_url( 'post.php' )
+		);
+		$native_edit_url = add_query_arg(
+			array(
+				'post'   => (int) $post->ID,
+				'action' => 'edit',
+			),
+			admin_url( 'post.php' )
+		);
+	}
+
+	$author_name = '';
+	if ( ! empty( $post->post_author ) ) {
+		$author = get_userdata( (int) $post->post_author );
+		if ( $author && ! empty( $author->display_name ) ) {
+			$author_name = wp_strip_all_tags( (string) $author->display_name );
+		}
+	}
+
+	$modified_gmt       = ! empty( $post->post_modified_gmt ) && '0000-00-00 00:00:00' !== $post->post_modified_gmt
+		? $post->post_modified_gmt
+		: $post->post_modified;
+	$modified_timestamp = $modified_gmt ? strtotime( $modified_gmt . ' UTC' ) : false;
+	$modified_formatted = $modified_timestamp
+		? wp_date( get_option( 'date_format' ), $modified_timestamp )
+		: '';
+
+	$parent_id = 0;
+	if ( ! empty( $post->post_parent ) ) {
+		$parent_post = wp_mem_document_get_page( (int) $post->post_parent );
+		if ( null !== $parent_post && wp_mem_document_can_read( $parent_post ) ) {
+			$parent_id = (int) $parent_post->ID;
+		}
+	}
+
+	$permalink = '';
+	if ( 'publish' === $post->post_status || $can_edit ) {
+		$permalink = (string) get_permalink( $post );
+	}
+
+	$payload = array(
+		'id'                => (int) $post->ID,
+		'title'             => wp_mem_document_safe_title( $post ),
+		'canEdit'           => $can_edit,
+		'canNativeEdit'     => $can_native_edit,
+		'html'              => wp_mem_document_render_content( $post ),
+		'editUrl'           => $edit_url,
+		'nativeEditUrl'     => $native_edit_url,
+		'permalink'         => $permalink,
+		'ancestors'         => wp_mem_document_get_ancestors( $post ),
+		'children'          => wp_mem_document_get_children( $post ),
+		'parentId'          => $parent_id,
+		'status'            => (string) $post->post_status,
+		'statusLabel'       => wp_mem_document_status_label( (string) $post->post_status ),
+		'passwordProtected' => ! empty( $post->post_password ),
+		'modified'          => $modified_gmt ? (string) $modified_gmt : '',
+		'modifiedFormatted' => $modified_formatted,
+		'authorName'        => $author_name,
+	);
+
+	// Provide raw plain/block source only to authorized editors who need fallback editing.
+	if ( $can_edit && ! $can_native_edit ) {
+		$payload['rawContent'] = (string) $post->post_content;
+	}
+
+	return $payload;
+}
+
+/**
+ * Register wp-mem/v1 document REST API routes.
+ *
+ * @return void
+ */
+function wp_mem_document_register_routes() {
+	register_rest_route(
+		'wp-mem/v1',
+		'/document/new',
+		array(
+			'methods'             => WP_REST_Server::READABLE,
+			'callback'            => 'wp_mem_document_rest_new',
+			'permission_callback' => 'wp_mem_document_rest_can_create',
+			'args'                => array(
+				'parent' => array(
+					'type'              => 'integer',
+					'default'           => 0,
+					'sanitize_callback' => 'absint',
+				),
+			),
+		)
+	);
+
+	register_rest_route(
+		'wp-mem/v1',
+		'/document',
+		array(
+			'methods'             => WP_REST_Server::CREATABLE,
+			'callback'            => 'wp_mem_document_rest_create',
+			'permission_callback' => 'wp_mem_document_rest_can_create',
+			'args'                => array(
+				'title'    => array(
+					'type'              => 'string',
+					'default'           => '',
+					'sanitize_callback' => 'sanitize_text_field',
+				),
+				'content'  => array(
+					'type'    => 'string',
+					'default' => '',
+				),
+				'parentId' => array(
+					'type'              => 'integer',
+					'default'           => 0,
+					'sanitize_callback' => 'absint',
+				),
+				'status'   => array(
+					'type'              => 'string',
+					'default'           => 'draft',
+					'sanitize_callback' => 'sanitize_key',
+				),
+			),
+		)
+	);
+
+	register_rest_route(
+		'wp-mem/v1',
+		'/document/(?P<id>\d+)',
+		array(
+			array(
+				'methods'             => WP_REST_Server::READABLE,
+				'callback'            => 'wp_mem_document_rest_get',
+				'permission_callback' => 'wp_mem_document_rest_auth_check',
+				'args'                => array(
+					'id' => array(
+						'type'              => 'integer',
+						'required'          => true,
+						'sanitize_callback' => 'absint',
+					),
+				),
+			),
+			array(
+				'methods'             => WP_REST_Server::EDITABLE,
+				'callback'            => 'wp_mem_document_rest_update',
+				'permission_callback' => 'wp_mem_document_rest_auth_check',
+				'args'                => array(
+					'id'      => array(
+						'type'              => 'integer',
+						'required'          => true,
+						'sanitize_callback' => 'absint',
+					),
+					'title'   => array(
+						'type'              => 'string',
+						'sanitize_callback' => 'sanitize_text_field',
+					),
+					'content' => array(
+						'type' => 'string',
+					),
+					'status'  => array(
+						'type'              => 'string',
+						'sanitize_callback' => 'sanitize_key',
+					),
+				),
+			),
+		)
+	);
+}
+
+/**
+ * REST permission check for signed-in workspace readers.
+ *
+ * Per-object read/edit permissions are enforced inside each endpoint handler.
+ *
+ * @return bool|WP_Error
+ */
+function wp_mem_document_rest_auth_check() {
+	if ( ! is_user_logged_in() || ! current_user_can( 'read' ) ) {
+		return new WP_Error(
+			'wp_mem_document_unauthorized',
+			__( 'Authentication required.', 'wp-mem' ),
+			array( 'status' => 401 )
+		);
+	}
+	return true;
+}
+
+/**
+ * REST permission check for creating new WordPress pages.
+ *
+ * @return bool|WP_Error
+ */
+function wp_mem_document_rest_can_create() {
+	if ( ! is_user_logged_in() || ! current_user_can( 'read' ) ) {
+		return new WP_Error(
+			'wp_mem_document_unauthorized',
+			__( 'Authentication required.', 'wp-mem' ),
+			array( 'status' => 401 )
+		);
+	}
+	if ( ! current_user_can( 'edit_pages' ) ) {
+		return new WP_Error(
+			'wp_mem_document_forbidden',
+			__( 'You do not have permission to create pages.', 'wp-mem' ),
+			array( 'status' => 403 )
+		);
+	}
+	return true;
+}
+
+/**
+ * Handle GET /wp-mem/v1/document/{id}.
+ *
+ * @param WP_REST_Request $request REST request.
+ * @return WP_REST_Response|WP_Error
+ */
+function wp_mem_document_rest_get( WP_REST_Request $request ) {
+	$page_id = absint( $request['id'] );
+	$post    = wp_mem_document_get_page( $page_id );
+
+	if ( null === $post ) {
+		return new WP_Error(
+			'wp_mem_document_unavailable',
+			__( 'This page is not available.', 'wp-mem' ),
+			array( 'status' => 403 )
+		);
+	}
+
+	if ( wp_mem_document_is_password_locked( $post ) ) {
+		return new WP_Error(
+			'wp_mem_document_protected',
+			__( 'This page is password protected.', 'wp-mem' ),
+			array( 'status' => 403 )
+		);
+	}
+
+	if ( ! wp_mem_document_can_read( $post ) ) {
+		return new WP_Error(
+			'wp_mem_document_unavailable',
+			__( 'This page is not available.', 'wp-mem' ),
+			array( 'status' => 403 )
+		);
+	}
+
+	return rest_ensure_response( wp_mem_document_build_payload( $post ) );
+}
+
+/**
+ * Handle GET /wp-mem/v1/document/new.
+ *
+ * Returns the core WordPress page creation URL scoped for workspace embedding.
+ *
+ * @param WP_REST_Request $request REST request.
+ * @return WP_REST_Response
+ */
+function wp_mem_document_rest_new( WP_REST_Request $request ) {
+	$parent_id = absint( $request['parent'] );
+	$ancestors = array();
+	$valid_parent_id = 0;
+
+	if ( $parent_id > 0 ) {
+		$parent_post = wp_mem_document_get_page( $parent_id );
+		if ( null !== $parent_post && wp_mem_document_can_read( $parent_post ) ) {
+			$valid_parent_id = (int) $parent_post->ID;
+			$ancestors       = wp_mem_document_get_ancestors( $parent_post );
+			$ancestors[]     = array(
+				'id'    => (int) $parent_post->ID,
+				'title' => wp_mem_document_safe_title( $parent_post ),
+			);
+		}
+	}
+
+	$embed_args = array(
+		'post_type'    => 'page',
+		'wp_mem_embed' => '1',
+	);
+	if ( $valid_parent_id > 0 ) {
+		$embed_args['wp_mem_parent'] = $valid_parent_id;
+	}
+
+	$edit_url = add_query_arg( $embed_args, admin_url( 'post-new.php' ) );
+	$native_edit_url = add_query_arg(
+		array( 'post_type' => 'page' ),
+		admin_url( 'post-new.php' )
+	);
+
+	return rest_ensure_response(
+		array(
+			'canCreate'     => true,
+			'parentId'      => $valid_parent_id,
+			'ancestors'     => $ancestors,
+			'editUrl'       => $edit_url,
+			'nativeEditUrl' => $native_edit_url,
+		)
+	);
+}
+
+/**
+ * Handle POST /wp-mem/v1/document (create a new draft/page via REST).
+ *
+ * @param WP_REST_Request $request REST request.
+ * @return WP_REST_Response|WP_Error
+ */
+function wp_mem_document_rest_create( WP_REST_Request $request ) {
+	$title     = sanitize_text_field( (string) $request->get_param( 'title' ) );
+	$content   = (string) $request->get_param( 'content' );
+	$parent_id = absint( $request->get_param( 'parentId' ) );
+	$status    = sanitize_key( (string) $request->get_param( 'status' ) );
+
+	$allowed_statuses = array( 'draft', 'pending' );
+	if ( current_user_can( 'publish_pages' ) ) {
+		$allowed_statuses[] = 'publish';
+		$allowed_statuses[] = 'private';
+	}
+	if ( ! in_array( $status, $allowed_statuses, true ) ) {
+		$status = 'draft';
+	}
+
+	$valid_parent_id = 0;
+	if ( $parent_id > 0 ) {
+		$parent_post = wp_mem_document_get_page( $parent_id );
+		if ( null !== $parent_post && wp_mem_document_can_read( $parent_post ) ) {
+			$valid_parent_id = (int) $parent_post->ID;
+		}
+	}
+
+	$post_id = wp_insert_post(
+		wp_slash(
+			array(
+				'post_type'    => 'page',
+				'post_status'  => $status,
+				'post_title'   => $title,
+				'post_content' => $content,
+				'post_parent'  => $valid_parent_id,
+			)
+		),
+		true
+	);
+
+	if ( is_wp_error( $post_id ) ) {
+		return new WP_Error(
+			'wp_mem_document_create_failed',
+			__( 'Could not create page.', 'wp-mem' ),
+			array( 'status' => 500 )
+		);
+	}
+
+	$post = wp_mem_document_get_page( $post_id );
+	if ( null === $post ) {
+		return new WP_Error(
+			'wp_mem_document_create_failed',
+			__( 'Could not load newly created page.', 'wp-mem' ),
+			array( 'status' => 500 )
+		);
+	}
+
+	$response = rest_ensure_response( wp_mem_document_build_payload( $post ) );
+	$response->set_status( 201 );
+	return $response;
+}
+
+/**
+ * Handle POST/PUT/PATCH /wp-mem/v1/document/{id} for authorized editors.
+ *
+ * @param WP_REST_Request $request REST request.
+ * @return WP_REST_Response|WP_Error
+ */
+function wp_mem_document_rest_update( WP_REST_Request $request ) {
+	$page_id = absint( $request['id'] );
+	$post    = wp_mem_document_get_page( $page_id );
+
+	if ( null === $post || ! wp_mem_document_can_edit( $post ) ) {
+		return new WP_Error(
+			'wp_mem_document_forbidden',
+			__( 'You do not have permission to edit this page.', 'wp-mem' ),
+			array( 'status' => 403 )
+		);
+	}
+
+	$update = array( 'ID' => (int) $post->ID );
+
+	if ( null !== $request->get_param( 'title' ) ) {
+		$update['post_title'] = sanitize_text_field( (string) $request->get_param( 'title' ) );
+	}
+	if ( null !== $request->get_param( 'content' ) ) {
+		$update['post_content'] = (string) $request->get_param( 'content' );
+	}
+	if ( null !== $request->get_param( 'status' ) ) {
+		$requested_status = sanitize_key( (string) $request->get_param( 'status' ) );
+		$allowed_statuses = array( 'draft', 'pending' );
+		if ( current_user_can( 'publish_pages' ) ) {
+			$allowed_statuses[] = 'publish';
+			$allowed_statuses[] = 'private';
+		}
+		if ( in_array( $requested_status, $allowed_statuses, true ) ) {
+			$update['post_status'] = $requested_status;
+		}
+	}
+
+	$result = wp_update_post( wp_slash( $update ), true );
+	if ( is_wp_error( $result ) ) {
+		return new WP_Error(
+			'wp_mem_document_update_failed',
+			__( 'Could not save page changes.', 'wp-mem' ),
+			array( 'status' => 500 )
+		);
+	}
+
+	$updated = wp_mem_document_get_page( $page_id );
+	if ( null === $updated ) {
+		return new WP_Error(
+			'wp_mem_document_unavailable',
+			__( 'This page is not available.', 'wp-mem' ),
+			array( 'status' => 404 )
+		);
+	}
+
+	return rest_ensure_response( wp_mem_document_build_payload( $updated ) );
+}
+
+/**
+ * Add wp-mem-embed body class only when rendering an embedded page editor.
+ *
+ * @param string $classes Space-separated admin body classes.
+ * @return string
+ */
+function wp_mem_document_embed_body_class( $classes ) {
+	if ( ! wp_mem_document_is_embed_request() ) {
+		return $classes;
+	}
+	return trim( (string) $classes . ' wp-mem-embed' );
+}
+
+/**
+ * Preserve wp_mem_embed=1 across classic post save redirects for pages only.
+ *
+ * @param string $location Redirect URL.
+ * @param int    $post_id  Saved post ID.
+ * @return string
+ */
+function wp_mem_document_preserve_embed_redirect( $location, $post_id ) {
+	$post = wp_mem_document_get_page( $post_id );
+	if ( null === $post ) {
+		return $location;
+	}
+
+	// phpcs:ignore WordPress.Security.NonceVerification.Missing -- Redirect preservation only; save already nonce-verified by core.
+	$from_request = isset( $_REQUEST['wp_mem_embed'] ) && '1' === sanitize_key( wp_unslash( $_REQUEST['wp_mem_embed'] ) );
+	$referer      = function_exists( 'wp_get_referer' ) ? (string) wp_get_referer() : '';
+	$from_referer = false !== strpos( $referer, 'wp_mem_embed=1' );
+
+	if ( $from_request || $from_referer ) {
+		return add_query_arg( 'wp_mem_embed', '1', $location );
+	}
+
+	return $location;
+}
+
+/**
+ * Enqueue embedded editor styling and parent-bridge script on wp_mem_embed=1 page editor screens.
+ *
+ * @return void
+ */
+function wp_mem_document_enqueue_embed_assets() {
+	if ( ! wp_mem_document_is_embed_request() ) {
+		return;
+	}
+
+	$css = <<<'CSS'
+html.wp-toolbar:has(body.wp-mem-embed) {
+	padding-top: 0 !important;
+}
+body.wp-mem-embed {
+	background: #ffffff;
+}
+body.wp-mem-embed #wpadminbar,
+body.wp-mem-embed #adminmenumain,
+body.wp-mem-embed #adminmenuback,
+body.wp-mem-embed #adminmenuwrap,
+body.wp-mem-embed #wpfooter,
+body.wp-mem-embed #screen-meta,
+body.wp-mem-embed #screen-meta-links,
+body.wp-mem-embed .edit-post-fullscreen-mode-close,
+body.wp-mem-embed .edit-site-hub__back-button {
+	display: none !important;
+}
+body.wp-mem-embed #wpcontent,
+body.wp-mem-embed #wpbody,
+body.wp-mem-embed #wpbody-content {
+	margin-left: 0 !important;
+	padding-top: 0 !important;
+	padding-bottom: 0 !important;
+}
+body.wp-mem-embed .interface-interface-skeleton {
+	top: 0 !important;
+	left: 0 !important;
+}
+body.wp-mem-embed .edit-post-header,
+body.wp-mem-embed .editor-header {
+	border-bottom-color: #e6e6e4;
+}
+CSS;
+
+	wp_register_style( 'wp-mem-document-embed', false, array(), '1.0.0' );
+	wp_enqueue_style( 'wp-mem-document-embed' );
+	wp_add_inline_style( 'wp-mem-document-embed', $css );
+
+	$script_path = wp_mem_document_plugin_dir() . 'assets/admin/document-editor.js';
+	$script_url  = wp_mem_document_plugin_url() . 'assets/admin/document-editor.js';
+	$version     = file_exists( $script_path ) ? (string) filemtime( $script_path ) : '1.0.0';
+
+	wp_enqueue_script(
+		'wp-mem-document-editor',
+		$script_url,
+		array(),
+		$version,
+		true
+	);
+
+	global $pagenow;
+	// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only editor metadata.
+	$post_id = isset( $_GET['post'] ) ? absint( $_GET['post'] ) : 0;
+	// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only optional parent hint validated below.
+	$parent_id = isset( $_GET['wp_mem_parent'] ) ? absint( $_GET['wp_mem_parent'] ) : 0;
+	if ( $parent_id > 0 ) {
+		$parent_post = wp_mem_document_get_page( $parent_id );
+		if ( null === $parent_post || ! wp_mem_document_can_read( $parent_post ) ) {
+			$parent_id = 0;
+		}
+	}
+
+	$embed_config = array(
+		'postId'   => $post_id,
+		'isNew'    => 'post-new.php' === $pagenow,
+		'parentId' => $parent_id,
+	);
+
+	wp_add_inline_script(
+		'wp-mem-document-editor',
+		'window.wpMemEmbedConfig = ' . wp_json_encode( $embed_config ) . ';',
+		'before'
+	);
+}
