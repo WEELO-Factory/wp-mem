@@ -219,13 +219,13 @@ function extractNavItems(container, kind = 'read') {
         if (action === 'toggle' || action === 'expand' || action === 'collapse' || action === 'new' || action === 'pin' || action === 'favorite') {
             continue;
         }
-        if (kind === 'read' && action && action !== 'read' && action !== 'edit') {
+        if (kind === 'read' && action && action !== 'read' && action !== 'edit' && action !== 'tree-open') {
             continue;
         }
         if (kind === 'database' && action && action !== 'database') {
             continue;
         }
-        if (node.hasAttribute('aria-expanded') && action !== 'read' && action !== 'database') {
+        if (node.hasAttribute('aria-expanded') && action !== 'read' && action !== 'tree-open' && action !== 'database') {
             continue;
         }
 
