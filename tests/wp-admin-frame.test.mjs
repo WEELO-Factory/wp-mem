@@ -1,0 +1,54 @@
+import { casesFor } from './support/unit.mjs';
+
+const check = casesFor('admin/frame');
+
+check(
+    80,
+    'frameState',
+    "Opening Inbox marks only Inbox active and keeps the WordPress switch available.",
+    {
+        "active": "inbox",
+        "canCreate": true,
+        "unread": 3
+    },
+    {
+        "active": "inbox",
+        "showNew": true,
+        "unread": 3,
+        "showAdmin": true
+    },
+);
+
+check(
+    80,
+    'frameState',
+    "Readers without creation rights see Home but no New page action.",
+    {
+        "active": "home",
+        "canCreate": false,
+        "unread": 0
+    },
+    {
+        "active": "home",
+        "showNew": false,
+        "unread": 0,
+        "showAdmin": true
+    },
+);
+
+check(
+    80,
+    'frameState',
+    "An unknown destination falls back to Home and an invalid unread count is clamped to zero.",
+    {
+        "active": "bogus",
+        "canCreate": true,
+        "unread": -1
+    },
+    {
+        "active": "home",
+        "showNew": true,
+        "unread": 0,
+        "showAdmin": true
+    },
+);
