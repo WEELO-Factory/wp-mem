@@ -36,7 +36,22 @@
 }
 
 @media (forced-colors: active) {
+	#wp-mem-default-mode {
+		forced-color-adjust: none;
+		background: Canvas;
+		border-color: CanvasText;
+		outline-color: Highlight;
+	}
+
 	#wp-mem-default-mode::before {
-		background: ButtonText;
+		background: CanvasText;
+	}
+
+	#wp-mem-default-mode:checked {
+		background: Highlight;
+	}
+
+	#wp-mem-default-mode:checked::before {
+		background: HighlightText;
 	}
 }
