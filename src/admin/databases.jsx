@@ -1,12 +1,4 @@
-import {
-    createPortal,
-    useCallback,
-    useEffect,
-    useLayoutEffect,
-    useMemo,
-    useRef,
-    useState,
-} from '@wordpress/element';
+import { createPortal, useCallback, useLayoutEffect, useMemo, useRef, useState } from '@wordpress/element';
 import {
     Button,
     Card,
@@ -35,7 +27,7 @@ import {
     groupRecordsForBoard,
     OPERATOR_LABELS,
 } from './databases.mjs';
-import { FormDialog, Loading, post, useResource, useSubmit, useWorkspace } from './ui.jsx';
+import { FormDialog, Loading, post, useEvent, useResource, useSubmit, useWorkspace } from './ui.jsx';
 
 const sizes = { __nextHasNoMarginBottom: true, __next40pxDefaultSize: true };
 const layouts = { table: 'Table', list: 'List', grid: 'Gallery', board: 'Board', calendar: 'Calendar' };
@@ -281,6 +273,12 @@ function RecordsPane({ id, view, embedded, setView }) {
     const result = resource.data;
     const db = result?.database;
     const saved = result?.activeView;
+    // A user can open New record before the refresh finishes. Apply the server's
+    // template list immediately to every visible instance of this database.
+    useEvent('templates-changed', ({ dbId, templates }) => {
+        if (db?.id !== dbId) return;
+        resource.update((current) => ({ ...current, database: { ...current.database, templates } }));
+    });
     useLayoutEffect(() => {
         if (embedded) return;
         if (!db) {
@@ -879,9 +877,15 @@ function RecordDialog({ type, db, people, record, preset = {} }) {
     const [fields, setFields] = useState(preset);
     const [edit, setEdit] = useState(false);
     const selected = templates?.find((t) => t.id === templateId);
+    const syncTemplates = ({ templates }) => {
+        setTemplates(templates);
+        app.emit('templates-changed', { dbId: db.id, templates });
+    };
     const save = async () => {
         if (template) {
-            await post(app, endpoint(db) + '/templates', { name: title, fields, description, content });
+            syncTemplates(
+                await post(app, endpoint(db) + '/templates', { name: title, fields, description, content })
+            );
         } else if (record) {
             await savePatch(app, db, record, { title, fields });
             if (app.route.view === 'read' && app.route.id === record.id) app.emit('document-changed');
@@ -910,8 +914,10 @@ function RecordDialog({ type, db, people, record, preset = {} }) {
                             isDestructive
                             onClick={async () => {
                                 try {
-                                    await app.api(endpoint(db) + '/templates/' + t.id, { method: 'DELETE' });
-                                    setTemplates(templates.filter((item) => item.id !== t.id));
+                                    const result = await app.api(endpoint(db) + '/templates/' + t.id, {
+                                        method: 'DELETE',
+                                    });
+                                    syncTemplates(result);
                                     app.emit('pages-changed');
                                 } catch (e) {
                                     app.notice(e.message, 'error');

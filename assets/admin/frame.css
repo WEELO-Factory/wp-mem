@@ -32,7 +32,7 @@
     text-overflow: ellipsis;
 }
 #wm-admin { margin-block-start: auto; }
-#wm-admin form + form { margin-top: var(--wpds-dimension-gap-sm, 8px); }
+#wm-admin form ~ form { margin-top: var(--wpds-dimension-gap-sm, 8px); }
 #wp-mem-root .wm-toolbar {
     padding: var(--wpds-dimension-gap-sm, 8px) var(--wpds-dimension-gap-lg, 16px);
     border-block-end: 1px solid var(--wpds-color-stroke-surface-neutral, ButtonBorder);

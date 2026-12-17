@@ -101,6 +101,7 @@ const config = {
     nativeUrl: 'https://demo.invalid/wp-admin/index.php?wp_mem_native=1',
 };
 config.modules = ['frame', 'tree', 'document', 'commands', 'responsive', 'databases', 'sharing', 'transfer'];
+let templateSaved = false;
 const fetch = async ({ path, method = 'GET', data }) => {
     requests.push(path);
     const route = path.split('?')[0].replace(/^\/wp-mem\/v1/, '');
@@ -127,6 +128,30 @@ const fetch = async ({ path, method = 'GET', data }) => {
             databases: [{ id: 17, title: 'Projects', recordCount: 3, schema: [], views: [] }],
             canCreate: true,
         };
+    if (route === '/databases/17') {
+        // Hold the refetch so the next dialog must use the acknowledged write.
+        if (templateSaved) return new Promise(() => {});
+        const view = { id: 'list', name: 'List', layout: 'list', visibility: 'shared' };
+        return {
+            database: {
+                id: 17,
+                title: 'Projects',
+                fields: [],
+                views: [view],
+                templates: [],
+                canEdit: true,
+                canCreateRecord: true,
+            },
+            activeView: view,
+            records: [],
+            people: [],
+            pagination: { page: 1, total: 0 },
+        };
+    }
+    if (route === '/databases/17/templates' && method === 'POST') {
+        templateSaved = true;
+        return { templates: [{ id: 'review', name: data.name, fields: {} }] };
+    }
     if (route === '/records/9/context') return { isRecord: false };
     if (route === '/sharing/pages/9')
         return {
@@ -256,6 +281,44 @@ try {
     assert(database.querySelector('.components-select-control__input'));
     assert(database.querySelector('button.is-primary').disabled);
     database.querySelector('button.is-tertiary').click();
+    await settle();
+
+    await app.go('database', 17);
+    const optionsMenu = '#wm-content button[aria-label="Database options"]';
+    await new Promise((resolve, reject) => {
+        if (q(optionsMenu)) return resolve();
+        const timeout = setTimeout(() => {
+            observer.disconnect();
+            reject(new Error('Database options did not load'));
+        }, 3000);
+        const observer = new w.MutationObserver(() => {
+            if (!q(optionsMenu)) return;
+            clearTimeout(timeout);
+            observer.disconnect();
+            resolve();
+        });
+        observer.observe(root, { childList: true, subtree: true });
+    });
+    q(optionsMenu).click();
+    await settle();
+    const action = (label) => [...document.querySelectorAll('button')].find((b) => b.textContent === label);
+    action('Templates').click();
+    await settle();
+    const name = document.querySelector('.components-modal__frame input[type="text"]');
+    Object.getOwnPropertyDescriptor(w.HTMLInputElement.prototype, 'value').set.call(name, 'Review ticket');
+    name.dispatchEvent(new w.Event('input', { bubbles: true }));
+    await settle();
+    action('Save template').click();
+    await settle();
+    assert(templateSaved);
+    action('New record').click();
+    await settle();
+    assert.equal(
+        document.querySelector('.components-modal__frame option[value="review"]')?.textContent,
+        'Review ticket',
+        'New record must show a just-saved template without waiting for another read'
+    );
+    document.querySelector('.components-modal__frame button.is-tertiary').click();
     await settle();
 
     // The checkbox remains a native POST when JavaScript is unavailable. The
