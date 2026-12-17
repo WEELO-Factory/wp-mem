@@ -765,7 +765,16 @@ test('#11 drags a block to a new position on the editor canvas and persists the 
     // Drag the paragraph handle to the top edge of the heading on the canvas.
     await page.mouse.move(handleBox.x + handleBox.width / 2, handleBox.y + handleBox.height / 2);
     await page.mouse.down();
-    await page.mouse.move(headingBox.x + headingBox.width / 2, headingBox.y + 4, { steps: 15 });
+    const targetX = headingBox.x + headingBox.width / 2;
+    // The first move into the canvas iframe can fire only dragenter. Move
+    // again inside the heading so Gutenberg receives dragover before release.
+    await page.mouse.move(targetX, headingBox.y + 4, { steps: 15 });
+    await page.mouse.move(targetX, headingBox.y + 2);
+
+    // Gutenberg throttles dragover, so the drop marker can still be below the
+    // heading when the pointer reaches the top. Wait for the intended gap.
+    const marker = page.getByTestId('block-list-insertion-point-indicator');
+    await expect.poll(async () => (await marker.boundingBox())?.y).toBeLessThanOrEqual(headingBox.y);
     await page.mouse.up();
 
     await expect
