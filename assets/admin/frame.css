@@ -57,7 +57,8 @@
 }
 #wm-content mark[aria-current] { outline: 2px solid var(--wp-admin-theme-color); }
 #wm-content .wm-doc-body { overflow-wrap: anywhere; }
-#wm-content .wm-doc-body :is(img, video, audio) { max-width: 100%; height: auto; }
+#wm-content .wm-doc-body :is(img, video) { max-width: 100%; height: auto; }
+#wm-content .wm-doc-body audio { max-width: 100%; }
 #wm-content .wm-doc-body pre, .wm-import-preview, .wm-revisions { overflow: auto; }
 #wm-content .wm-doc-body ul { list-style: disc; padding-inline-start: 1.5em; }
 #wm-content .wm-board {

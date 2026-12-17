@@ -193,18 +193,29 @@
 
 			var currentBlockId = props.attributes ? props.attributes.wpMemBlockId : '';
 
-			// Ensure a unique persistent wpMemBlockId, regenerating if duplicated.
+			// Deduplicate copied wpMemBlockId values without mutating multi-selections
+			// or inserting persistent undo steps during editing/input rules.
+			// New blocks without an ID receive one on save (PHP) or on demand in Copy link.
 			useEffect(
 				function () {
+					if ( ! currentBlockId ) {
+						return;
+					}
 					var blockEditorStore = select( 'core/block-editor' );
 					var allBlocks = blockEditorStore ? blockEditorStore.getBlocks() : [];
-					var needsFreshId =
-						! currentBlockId ||
-						( allBlocks.length > 0 &&
-							hasEarlierBlockWithId( allBlocks, currentBlockId, props.clientId ) );
-
-					if ( needsFreshId ) {
-						props.setAttributes( { wpMemBlockId: generateBlockId() } );
+					if (
+						allBlocks.length > 0 &&
+						hasEarlierBlockWithId( allBlocks, currentBlockId, props.clientId )
+					) {
+						var blockEditorDispatch = dispatch( 'core/block-editor' );
+						if ( blockEditorDispatch && typeof blockEditorDispatch.updateBlockAttributes === 'function' ) {
+							if ( typeof blockEditorDispatch.__unstableMarkNextChangeAsNotPersistent === 'function' ) {
+								blockEditorDispatch.__unstableMarkNextChangeAsNotPersistent();
+							}
+							blockEditorDispatch.updateBlockAttributes( props.clientId, {
+								wpMemBlockId: generateBlockId(),
+							} );
+						}
 					}
 				},
 				[ props.clientId, currentBlockId ]
@@ -212,9 +223,22 @@
 
 			function handleCopyLink() {
 				var blockId = currentBlockId;
-				if ( ! blockId ) {
+				var blockEditorStore = select( 'core/block-editor' );
+				var allBlocks = blockEditorStore ? blockEditorStore.getBlocks() : [];
+				var isDuplicate =
+					Boolean( blockId ) &&
+					allBlocks.length > 0 &&
+					hasEarlierBlockWithId( allBlocks, blockId, props.clientId );
+				if ( ! blockId || isDuplicate ) {
 					blockId = generateBlockId();
-					props.setAttributes( { wpMemBlockId: blockId } );
+					var blockEditorDispatch = dispatch( 'core/block-editor' );
+					if ( blockEditorDispatch && typeof blockEditorDispatch.updateBlockAttributes === 'function' ) {
+						blockEditorDispatch.updateBlockAttributes( props.clientId, {
+							wpMemBlockId: blockId,
+						} );
+					} else {
+						props.setAttributes( { wpMemBlockId: blockId } );
+					}
 				}
 
 				var anchor = resolveAnchor(

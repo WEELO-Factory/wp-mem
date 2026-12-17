@@ -420,30 +420,33 @@ function wp_mem_document_sanitize_html( $html ) {
  */
 function wp_mem_document_render_content( $post ) {
 	$raw_content = isset( $post->post_content ) ? (string) $post->post_content : '';
-	if ( '' === trim( $raw_content ) ) {
-		return '';
+	$rendered    = '';
+
+	if ( '' !== trim( $raw_content ) ) {
+		$previous_post = isset( $GLOBALS['post'] ) ? $GLOBALS['post'] : null;
+
+		try {
+			$GLOBALS['post'] = $post;
+			if ( function_exists( 'setup_postdata' ) ) {
+				setup_postdata( $post );
+			}
+
+			$rendered = (string) apply_filters( 'the_content', $raw_content );
+		} finally {
+			$GLOBALS['post'] = $previous_post;
+			if ( $previous_post instanceof WP_Post && function_exists( 'setup_postdata' ) ) {
+				setup_postdata( $previous_post );
+			} elseif ( function_exists( 'wp_reset_postdata' ) ) {
+				wp_reset_postdata();
+			}
+		}
 	}
 
-	$previous_post = isset( $GLOBALS['post'] ) ? $GLOBALS['post'] : null;
-	$rendered      = '';
-
-	try {
-		$GLOBALS['post'] = $post;
-		if ( function_exists( 'setup_postdata' ) ) {
-			setup_postdata( $post );
-		}
-
-		$rendered = apply_filters( 'the_content', $raw_content );
-	} finally {
-		$GLOBALS['post'] = $previous_post;
-		if ( $previous_post instanceof WP_Post && function_exists( 'setup_postdata' ) ) {
-			setup_postdata( $previous_post );
-		} elseif ( function_exists( 'wp_reset_postdata' ) ) {
-			wp_reset_postdata();
-		}
+	if ( 'page' === $post->post_type && function_exists( 'wp_mem_feature_26_maybe_append_backlinks' ) ) {
+		$rendered = wp_mem_feature_26_maybe_append_backlinks( $rendered, $post );
 	}
 
-	return wp_mem_document_sanitize_html( (string) $rendered );
+	return wp_mem_document_sanitize_html( $rendered );
 }
 
 /**

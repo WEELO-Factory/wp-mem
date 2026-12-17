@@ -1954,13 +1954,25 @@ function wp_mem_databases_rest_create( WP_REST_Request $request ) {
 }
 
 /**
+ * Read a REST route URL parameter without letting JSON body fields shadow it.
+ *
+ * @param WP_REST_Request $request Request.
+ * @param string          $key     Route parameter name.
+ * @return mixed
+ */
+function wp_mem_databases_route_param( WP_REST_Request $request, $key ) {
+	$url_params = $request->get_url_params();
+	return array_key_exists( $key, $url_params ) ? $url_params[ $key ] : $request[ $key ];
+}
+
+/**
  * GET /databases/{id} — Fetch database definition + queried records.
  *
  * @param WP_REST_Request $request Request.
  * @return WP_REST_Response|WP_Error
  */
 function wp_mem_databases_rest_get( WP_REST_Request $request ) {
-	$db = wp_mem_databases_load_db_or_error( (int) $request['id'], 'read' );
+	$db = wp_mem_databases_load_db_or_error( (int) wp_mem_databases_route_param( $request, 'id' ), 'read' );
 	if ( is_wp_error( $db ) ) {
 		return $db;
 	}
@@ -2031,7 +2043,7 @@ function wp_mem_databases_rest_get( WP_REST_Request $request ) {
  * @return WP_REST_Response|WP_Error
  */
 function wp_mem_databases_rest_update( WP_REST_Request $request ) {
-	$db = wp_mem_databases_load_db_or_error( (int) $request['id'], 'edit' );
+	$db = wp_mem_databases_load_db_or_error( (int) wp_mem_databases_route_param( $request, 'id' ), 'edit' );
 	if ( is_wp_error( $db ) ) {
 		return $db;
 	}
@@ -2156,7 +2168,7 @@ function wp_mem_databases_rest_update( WP_REST_Request $request ) {
  * @return WP_REST_Response|WP_Error
  */
 function wp_mem_databases_rest_delete( WP_REST_Request $request ) {
-	$db = wp_mem_databases_load_db_or_error( (int) $request['id'], 'edit' );
+	$db = wp_mem_databases_load_db_or_error( (int) wp_mem_databases_route_param( $request, 'id' ), 'edit' );
 	if ( is_wp_error( $db ) ) {
 		return $db;
 	}
@@ -2282,7 +2294,7 @@ function wp_mem_databases_validate_view_payload( $params, $schema, $existing = n
  * @return WP_REST_Response|WP_Error
  */
 function wp_mem_databases_rest_create_view( WP_REST_Request $request ) {
-	$db = wp_mem_databases_load_db_or_error( (int) $request['id'], 'read' );
+	$db = wp_mem_databases_load_db_or_error( (int) wp_mem_databases_route_param( $request, 'id' ), 'read' );
 	if ( is_wp_error( $db ) ) {
 		return $db;
 	}
@@ -2322,12 +2334,12 @@ function wp_mem_databases_rest_create_view( WP_REST_Request $request ) {
  * @return WP_REST_Response|WP_Error
  */
 function wp_mem_databases_rest_update_view( WP_REST_Request $request ) {
-	$db = wp_mem_databases_load_db_or_error( (int) $request['id'], 'read' );
+	$db = wp_mem_databases_load_db_or_error( (int) wp_mem_databases_route_param( $request, 'id' ), 'read' );
 	if ( is_wp_error( $db ) ) {
 		return $db;
 	}
 
-	$view_id = (string) $request['viewId'];
+	$view_id = (string) wp_mem_databases_route_param( $request, 'viewId' );
 	$schema  = wp_mem_databases_get_schema( $db->ID );
 	$views   = wp_mem_databases_get_all_views( $db->ID, $schema );
 	$index   = -1;
@@ -2389,12 +2401,12 @@ function wp_mem_databases_rest_update_view( WP_REST_Request $request ) {
  * @return WP_REST_Response|WP_Error
  */
 function wp_mem_databases_rest_delete_view( WP_REST_Request $request ) {
-	$db = wp_mem_databases_load_db_or_error( (int) $request['id'], 'read' );
+	$db = wp_mem_databases_load_db_or_error( (int) wp_mem_databases_route_param( $request, 'id' ), 'read' );
 	if ( is_wp_error( $db ) ) {
 		return $db;
 	}
 
-	$view_id = (string) $request['viewId'];
+	$view_id = (string) wp_mem_databases_route_param( $request, 'viewId' );
 	$schema  = wp_mem_databases_get_schema( $db->ID );
 	$views   = wp_mem_databases_get_all_views( $db->ID, $schema );
 	$target  = null;
@@ -2441,7 +2453,7 @@ function wp_mem_databases_rest_delete_view( WP_REST_Request $request ) {
  * @return WP_REST_Response|WP_Error
  */
 function wp_mem_databases_rest_create_preset( WP_REST_Request $request ) {
-	$db = wp_mem_databases_load_db_or_error( (int) $request['id'], 'edit' );
+	$db = wp_mem_databases_load_db_or_error( (int) wp_mem_databases_route_param( $request, 'id' ), 'edit' );
 	if ( is_wp_error( $db ) ) {
 		return $db;
 	}
@@ -2488,12 +2500,12 @@ function wp_mem_databases_rest_create_preset( WP_REST_Request $request ) {
  * @return WP_REST_Response|WP_Error
  */
 function wp_mem_databases_rest_delete_preset( WP_REST_Request $request ) {
-	$db = wp_mem_databases_load_db_or_error( (int) $request['id'], 'edit' );
+	$db = wp_mem_databases_load_db_or_error( (int) wp_mem_databases_route_param( $request, 'id' ), 'edit' );
 	if ( is_wp_error( $db ) ) {
 		return $db;
 	}
 
-	$preset_id = (string) $request['presetId'];
+	$preset_id = (string) wp_mem_databases_route_param( $request, 'presetId' );
 	$presets   = array_values(
 		array_filter(
 			wp_mem_databases_get_presets( $db->ID ),
@@ -2514,7 +2526,7 @@ function wp_mem_databases_rest_delete_preset( WP_REST_Request $request ) {
  * @return WP_REST_Response|WP_Error
  */
 function wp_mem_databases_rest_create_template( WP_REST_Request $request ) {
-	$db = wp_mem_databases_load_db_or_error( (int) $request['id'], 'edit' );
+	$db = wp_mem_databases_load_db_or_error( (int) wp_mem_databases_route_param( $request, 'id' ), 'edit' );
 	if ( is_wp_error( $db ) ) {
 		return $db;
 	}
@@ -2573,12 +2585,12 @@ function wp_mem_databases_rest_create_template( WP_REST_Request $request ) {
  * @return WP_REST_Response|WP_Error
  */
 function wp_mem_databases_rest_delete_template( WP_REST_Request $request ) {
-	$db = wp_mem_databases_load_db_or_error( (int) $request['id'], 'edit' );
+	$db = wp_mem_databases_load_db_or_error( (int) wp_mem_databases_route_param( $request, 'id' ), 'edit' );
 	if ( is_wp_error( $db ) ) {
 		return $db;
 	}
 
-	$tpl_id    = (string) $request['templateId'];
+	$tpl_id    = (string) wp_mem_databases_route_param( $request, 'templateId' );
 	$templates = array_values(
 		array_filter(
 			wp_mem_databases_get_templates( $db->ID ),
@@ -2599,7 +2611,7 @@ function wp_mem_databases_rest_delete_template( WP_REST_Request $request ) {
  * @return WP_REST_Response|WP_Error
  */
 function wp_mem_databases_rest_create_record( WP_REST_Request $request ) {
-	$db = wp_mem_databases_load_db_or_error( (int) $request['id'], 'read' );
+	$db = wp_mem_databases_load_db_or_error( (int) wp_mem_databases_route_param( $request, 'id' ), 'read' );
 	if ( is_wp_error( $db ) ) {
 		return $db;
 	}
@@ -2747,12 +2759,12 @@ function wp_mem_databases_check_reciprocal_permissions( $old_fields, $new_fields
  * @return WP_REST_Response|WP_Error
  */
 function wp_mem_databases_rest_get_record( WP_REST_Request $request ) {
-	$db = wp_mem_databases_load_db_or_error( (int) $request['id'], 'read' );
+	$db = wp_mem_databases_load_db_or_error( (int) wp_mem_databases_route_param( $request, 'id' ), 'read' );
 	if ( is_wp_error( $db ) ) {
 		return $db;
 	}
 
-	$record_id = (int) $request['recordId'];
+	$record_id = (int) wp_mem_databases_route_param( $request, 'recordId' );
 	$post      = get_post( $record_id );
 	if ( ! ( $post instanceof WP_Post ) || ! in_array( $post->post_type, array( 'page', 'wp_mem_record' ), true ) || (int) get_post_meta( $record_id, '_wp_mem_db', true ) !== (int) $db->ID ) {
 		return new WP_Error( 'wp_mem_record_not_found', __( 'Record not found in this database.', 'wp-mem' ), array( 'status' => 404 ) );
@@ -2779,12 +2791,12 @@ function wp_mem_databases_rest_get_record( WP_REST_Request $request ) {
  * @return WP_REST_Response|WP_Error
  */
 function wp_mem_databases_rest_update_record( WP_REST_Request $request ) {
-	$db = wp_mem_databases_load_db_or_error( (int) $request['id'], 'read' );
+	$db = wp_mem_databases_load_db_or_error( (int) wp_mem_databases_route_param( $request, 'id' ), 'read' );
 	if ( is_wp_error( $db ) ) {
 		return $db;
 	}
 
-	$record_id = (int) $request['recordId'];
+	$record_id = (int) wp_mem_databases_route_param( $request, 'recordId' );
 	$post      = get_post( $record_id );
 	if ( ! ( $post instanceof WP_Post ) || ! in_array( $post->post_type, array( 'page', 'wp_mem_record' ), true ) || (int) get_post_meta( $record_id, '_wp_mem_db', true ) !== (int) $db->ID ) {
 		return new WP_Error( 'wp_mem_record_not_found', __( 'Record not found in this database.', 'wp-mem' ), array( 'status' => 404 ) );
@@ -2908,7 +2920,7 @@ function wp_mem_databases_rest_update_record( WP_REST_Request $request ) {
  * @return WP_REST_Response|WP_Error
  */
 function wp_mem_databases_rest_relation_options( WP_REST_Request $request ) {
-	$db = wp_mem_databases_load_db_or_error( (int) $request['id'], 'read' );
+	$db = wp_mem_databases_load_db_or_error( (int) wp_mem_databases_route_param( $request, 'id' ), 'read' );
 	if ( is_wp_error( $db ) ) {
 		return $db;
 	}
@@ -2938,7 +2950,7 @@ function wp_mem_databases_rest_relation_options( WP_REST_Request $request ) {
  * @return WP_REST_Response|WP_Error
  */
 function wp_mem_databases_rest_record_context( WP_REST_Request $request ) {
-	$record_id = (int) $request['recordId'];
+	$record_id = (int) wp_mem_databases_route_param( $request, 'recordId' );
 	$post      = get_post( $record_id );
 	if ( ! ( $post instanceof WP_Post ) || ! in_array( $post->post_type, array( 'page', 'wp_mem_record' ), true ) || ! wp_mem_databases_can_read_post( $post ) ) {
 		return new WP_Error( 'wp_mem_record_not_found', __( 'Page not found or inaccessible.', 'wp-mem' ), array( 'status' => 404 ) );

@@ -1113,11 +1113,16 @@ function wp_mem_commands_get_permitted_inbox( $user_id ) {
 			$unread_count++;
 		}
 
+		$message = isset( $entry['message'] ) ? sanitize_text_field( (string) $entry['message'] ) : '';
+		if ( '' !== $message && function_exists( 'wp_mem_sharing_format_content_for_viewer' ) ) {
+			$message = wp_mem_sharing_format_content_for_viewer( $message, array(), $user_id );
+		}
+
 		$items[] = array(
 			'id'      => $item_id,
 			'pageId'  => $page_id,
 			'title'   => wp_mem_commands_safe_title( $post ),
-			'message' => isset( $entry['message'] ) ? sanitize_text_field( (string) $entry['message'] ) : '',
+			'message' => $message,
 			'read'    => $is_read,
 			'created' => isset( $entry['created'] ) ? sanitize_text_field( (string) $entry['created'] ) : '',
 		);

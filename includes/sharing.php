@@ -774,7 +774,7 @@ function wp_mem_sharing_add_inbox_item( $recipient_id, $entry ) {
  * @param array<int, int>      $participant_ids  Other user IDs participating in thread / page author.
  * @return void
  */
-function wp_mem_sharing_notify_discussion( $post, $actor_id, $scope, $thread_id, $event_id, $content, $mentioned_ids, $participant_ids ) {
+function wp_mem_sharing_notify_discussion( $post, $actor_id, $scope, $thread_id, $event_id, $content, $mentioned_ids, $participant_ids, $mentions = array() ) {
 	$actor      = get_userdata( $actor_id );
 	$actor_name = $actor ? $actor->display_name : __( 'A collaborator', 'wp-mem' );
 	$page_title = '' !== trim( $post->post_title ) ? $post->post_title : __( 'Untitled page', 'wp-mem' );
@@ -795,6 +795,7 @@ function wp_mem_sharing_notify_discussion( $post, $actor_id, $scope, $thread_id,
 	}
 
 	$required_level = ( 'note' === $scope ) ? 'edit' : 'read';
+	$email_preview  = wp_mem_sharing_format_content_for_viewer( $content, $mentions, 0 );
 
 	foreach ( $recipients as $uid => $kind ) {
 		if ( ! wp_mem_sharing_can( $post->ID, $required_level, $uid ) ) {
@@ -802,13 +803,14 @@ function wp_mem_sharing_notify_discussion( $post, $actor_id, $scope, $thread_id,
 		}
 
 		$is_restricted = ( 'publish' !== $post->post_status ) || ! empty( $post->post_password ) || ( 'note' === $scope );
+		$inbox_content = wp_mem_sharing_mask_legacy_page_titles( wp_strip_all_tags( (string) $content ), $mentions, $uid );
 		$excerpt       = $is_restricted
 			? ( 'mention' === $kind
 				? sprintf( __( '%s mentioned you in a private discussion.', 'wp-mem' ), $actor_name )
 				: sprintf( __( '%s replied in a private discussion.', 'wp-mem' ), $actor_name ) )
 			: ( 'mention' === $kind
-				? sprintf( __( '%1$s mentioned you: %2$s', 'wp-mem' ), $actor_name, wp_trim_words( $content, 14, '…' ) )
-				: sprintf( __( '%1$s replied: %2$s', 'wp-mem' ), $actor_name, wp_trim_words( $content, 14, '…' ) ) );
+				? sprintf( __( '%1$s mentioned you: %2$s', 'wp-mem' ), $actor_name, wp_trim_words( $inbox_content, 14, '…' ) )
+				: sprintf( __( '%1$s replied: %2$s', 'wp-mem' ), $actor_name, wp_trim_words( $inbox_content, 14, '…' ) ) );
 
 		$event_key = sprintf( '%s:%d:%s:%s', $scope, $post->ID, $event_id, $uid );
 
@@ -838,7 +840,7 @@ function wp_mem_sharing_notify_discussion( $post, $actor_id, $scope, $thread_id,
 				$post->ID,
 				$kind,
 				$subject,
-				$content,
+				$email_preview,
 				$url,
 				$scope
 			);
@@ -847,16 +849,258 @@ function wp_mem_sharing_notify_discussion( $post, $actor_id, $scope, $thread_id,
 }
 
 /**
+ * Check whether a viewer (signed-in user ID, or 0 for public/anonymous context)
+ * may view a mentioned page's title.
+ *
+ * @param int $page_id Mentioned page ID.
+ * @param int $user_id Viewing user ID (0 for anonymous / email-safe public check).
+ * @return bool
+ */
+function wp_mem_sharing_can_view_mentioned_page( $page_id, $user_id = 0 ) {
+	$page_id = absint( $page_id );
+	$user_id = absint( $user_id );
+	if ( $page_id <= 0 ) {
+		return false;
+	}
+	if ( $user_id > 0 ) {
+		return wp_mem_sharing_can( $page_id, 'read', $user_id );
+	}
+	$post = wp_mem_sharing_get_valid_page( $page_id );
+	return ( $post instanceof WP_Post ) && 'publish' === $post->post_status && empty( $post->post_password );
+}
+
+/**
+ * Replace occurrences of a page title (with optional leading @) with a placeholder.
+ *
+ * @param string $text        Input text.
+ * @param string $title       Page title to replace.
+ * @param string $placeholder Replacement text or token.
+ * @return string
+ */
+function wp_mem_sharing_replace_title_with_placeholder( $text, $title, $placeholder ) {
+	$title = trim( (string) $title );
+	if ( '' === $title || '' === $text ) {
+		return $text;
+	}
+	$quoted = preg_quote( $title, '/' );
+	$prefix = preg_match( '/^\w/u', $title ) ? '(?<!\w)' : '';
+	$suffix = preg_match( '/\w$/u', $title ) ? '(?!\w)' : '';
+	$result = preg_replace_callback(
+		'/' . $prefix . '@?' . $quoted . $suffix . '/iu',
+		static function () use ( $placeholder ) {
+			return $placeholder;
+		},
+		$text
+	);
+	return is_string( $result ) ? $result : $text;
+}
+
+/**
+ * Convert plain-text page mention labels in submitted comment/note text into
+ * canonical [[page:ID]] tokens before persisting so private titles are never
+ * stored in plain text.
+ *
+ * @param string $content      Submitted comment or note text.
+ * @param mixed  $raw_mentions Raw mentions payload from request.
+ * @param int    $author_id    Submitting user ID.
+ * @return string
+ */
+function wp_mem_sharing_tokenize_page_mentions( $content, $raw_mentions, $author_id ) {
+	$text      = (string) $content;
+	$author_id = absint( $author_id );
+	if ( '' === $text ) {
+		return $text;
+	}
+
+	// Prevent an unauthorized commenter from forging a [[page:ID]] token for an inaccessible page.
+	if ( false !== strpos( $text, '[[page:' ) ) {
+		$replaced = preg_replace_callback(
+			'/\[\[page:(\d+)\]\]/',
+			static function ( $matches ) use ( $author_id ) {
+				$pid = absint( $matches[1] );
+				return wp_mem_sharing_can_view_mentioned_page( $pid, $author_id )
+					? $matches[0]
+					: __( 'Private page', 'wp-mem' );
+			},
+			$text
+		);
+		if ( is_string( $replaced ) ) {
+			$text = $replaced;
+		}
+	}
+
+	if ( ! is_array( $raw_mentions ) || empty( $raw_mentions ) ) {
+		return $text;
+	}
+
+	$candidates = array();
+	foreach ( $raw_mentions as $item ) {
+		if ( ! is_array( $item ) || 'page' !== sanitize_key( $item['type'] ?? '' ) ) {
+			continue;
+		}
+		$pid = absint( $item['id'] ?? 0 );
+		if ( $pid <= 0 || ! wp_mem_sharing_can_view_mentioned_page( $pid, $author_id ) ) {
+			continue;
+		}
+		$labels = array();
+		$raw_label = trim( sanitize_text_field( (string) ( $item['label'] ?? '' ) ) );
+		if ( '' !== $raw_label ) {
+			$labels[] = $raw_label;
+		}
+		$target = get_post( $pid );
+		if ( $target instanceof WP_Post && '' !== trim( $target->post_title ) ) {
+			$labels[] = trim( $target->post_title );
+			$decoded  = trim( html_entity_decode( $target->post_title, ENT_QUOTES, 'UTF-8' ) );
+			if ( '' !== $decoded ) {
+				$labels[] = $decoded;
+			}
+		}
+		foreach ( array_unique( $labels ) as $label ) {
+			$candidates[] = array(
+				'id'    => $pid,
+				'label' => $label,
+			);
+		}
+	}
+
+	usort(
+		$candidates,
+		static function ( $a, $b ) {
+			return strlen( $b['label'] ) <=> strlen( $a['label'] );
+		}
+	);
+
+	foreach ( $candidates as $cand ) {
+		$text = wp_mem_sharing_replace_title_with_placeholder( $text, $cand['label'], '[[page:' . $cand['id'] . ']]' );
+	}
+
+	return $text;
+}
+
+/**
+ * Mask legacy plain-text titles of inaccessible mentioned pages in text.
+ *
+ * @param string                           $text            Text to sanitize.
+ * @param array<int, array<string, mixed>> $stored_mentions Stored mentions metadata.
+ * @param int                              $user_id         Viewing user ID.
+ * @return string
+ */
+function wp_mem_sharing_mask_legacy_page_titles( $text, $stored_mentions, $user_id ) {
+	if ( '' === $text || ! is_array( $stored_mentions ) || empty( $stored_mentions ) ) {
+		return $text;
+	}
+
+	$titles = array();
+	foreach ( $stored_mentions as $item ) {
+		if ( ! is_array( $item ) || 'page' !== (string) ( $item['type'] ?? '' ) ) {
+			continue;
+		}
+		$pid = absint( $item['id'] ?? 0 );
+		if ( $pid > 0 && wp_mem_sharing_can_view_mentioned_page( $pid, $user_id ) ) {
+			continue;
+		}
+		$stored_label = trim( (string) ( $item['label'] ?? '' ) );
+		if ( '' !== $stored_label ) {
+			$titles[] = $stored_label;
+		}
+		if ( $pid > 0 ) {
+			$target = get_post( $pid );
+			if ( $target instanceof WP_Post && '' !== trim( $target->post_title ) ) {
+				$titles[] = trim( $target->post_title );
+				$decoded  = trim( html_entity_decode( $target->post_title, ENT_QUOTES, 'UTF-8' ) );
+				if ( '' !== $decoded ) {
+					$titles[] = $decoded;
+				}
+			}
+		}
+	}
+
+	$titles = array_values( array_unique( $titles ) );
+	usort(
+		$titles,
+		static function ( $a, $b ) {
+			return strlen( $b ) <=> strlen( $a );
+		}
+	);
+
+	$placeholder = __( 'Private page', 'wp-mem' );
+	foreach ( $titles as $title ) {
+		$text = wp_mem_sharing_replace_title_with_placeholder( $text, $title, $placeholder );
+	}
+
+	return $text;
+}
+
+/**
+ * Resolve [[page:ID]] tokens and mask any inaccessible legacy page titles for a viewer.
+ *
+ * @param string                           $text            Text containing tokens or legacy titles.
+ * @param array<int, array<string, mixed>> $stored_mentions Stored mentions metadata.
+ * @param int                              $user_id         Viewing user ID (0 for anonymous/public).
+ * @param bool                             $escape_html     Whether to HTML-escape resolved titles.
+ * @return string
+ */
+function wp_mem_sharing_resolve_page_tokens_in_text( $text, $stored_mentions, $user_id, $escape_html = false ) {
+	$text = (string) $text;
+	if ( '' === $text ) {
+		return '';
+	}
+
+	$placeholder = __( 'Private page', 'wp-mem' );
+	if ( $escape_html ) {
+		$placeholder = esc_html( $placeholder );
+	}
+	if ( false !== strpos( $text, '[[page:' ) ) {
+		$resolved = preg_replace_callback(
+			'/\[\[page:(\d+)\]\]/',
+			static function ( $matches ) use ( $user_id, $placeholder, $escape_html ) {
+				$pid = absint( $matches[1] );
+				if ( $pid > 0 && wp_mem_sharing_can_view_mentioned_page( $pid, $user_id ) ) {
+					$target = get_post( $pid );
+					$title  = ( $target instanceof WP_Post && '' !== trim( $target->post_title ) )
+						? $target->post_title
+						: __( 'Untitled page', 'wp-mem' );
+					return $escape_html ? esc_html( $title ) : $title;
+				}
+				return $placeholder;
+			},
+			$text
+		);
+		if ( is_string( $resolved ) ) {
+			$text = $resolved;
+		}
+	}
+
+	return wp_mem_sharing_mask_legacy_page_titles( $text, $stored_mentions, $user_id );
+}
+
+/**
+ * Format stored comment/note content for a specific viewer, stripping HTML tags,
+ * resolving [[page:ID]] tokens, and masking any inaccessible private page titles.
+ *
+ * @param string                           $content         Stored comment or note content.
+ * @param array<int, array<string, mixed>> $stored_mentions Stored mentions metadata.
+ * @param int                              $user_id         Viewing user ID.
+ * @return string
+ */
+function wp_mem_sharing_format_content_for_viewer( $content, $stored_mentions, $user_id ) {
+	$plain = wp_strip_all_tags( (string) $content );
+	return wp_mem_sharing_resolve_page_tokens_in_text( $plain, $stored_mentions, $user_id );
+}
+
+/**
  * Sanitize structured mentions submitted with a comment or editorial note.
  *
  * @param mixed $raw_mentions Mentions array from request.
+ * @param int   $author_id    Submitting user ID (defaults to current user).
  * @return array<int, array<string, mixed>>
  */
-function wp_mem_sharing_sanitize_mentions( $raw_mentions ) {
+function wp_mem_sharing_sanitize_mentions( $raw_mentions, $author_id = 0 ) {
 	if ( ! is_array( $raw_mentions ) ) {
 		return array();
 	}
-	$clean = array();
+	$author_id = $author_id > 0 ? absint( $author_id ) : get_current_user_id();
+	$clean     = array();
 	foreach ( $raw_mentions as $item ) {
 		if ( ! is_array( $item ) ) {
 			continue;
@@ -877,11 +1121,11 @@ function wp_mem_sharing_sanitize_mentions( $raw_mentions ) {
 			}
 		} elseif ( 'page' === $type ) {
 			$pid = absint( $item['id'] ?? 0 );
-			if ( $pid > 0 ) {
+			if ( $pid > 0 && wp_mem_sharing_can_view_mentioned_page( $pid, $author_id ) ) {
+				// Store only the page ID so restricted titles are never persisted in comment/note meta.
 				$clean[] = array(
-					'type'  => 'page',
-					'id'    => $pid,
-					'label' => sanitize_text_field( (string) ( $item['label'] ?? '' ) ),
+					'type' => 'page',
+					'id'   => $pid,
 				);
 			}
 		} elseif ( 'date' === $type ) {
@@ -925,7 +1169,7 @@ function wp_mem_sharing_resolve_mentions_for_viewer( $mentions, $user_id ) {
 			);
 		} elseif ( 'page' === $type ) {
 			$pid = absint( $item['id'] ?? 0 );
-			if ( $pid > 0 && wp_mem_sharing_can( $pid, 'read', $user_id ) ) {
+			if ( $pid > 0 && wp_mem_sharing_can_view_mentioned_page( $pid, $user_id ) ) {
 				$target     = get_post( $pid );
 				$resolved[] = array(
 					'type'       => 'page',
@@ -1277,13 +1521,14 @@ function wp_mem_sharing_get_threaded_comments( $page_id, $user_id ) {
 			continue;
 		}
 		$stored_mentions = get_comment_meta( (int) $comment->comment_ID, '_wp_mem_mentions', true );
+		$mentions_list   = is_array( $stored_mentions ) ? $stored_mentions : array();
 		$node            = array(
 			'id'         => (int) $comment->comment_ID,
 			'parentId'   => (int) $comment->comment_parent,
 			'authorId'   => (int) $comment->user_id,
 			'authorName' => '' !== $comment->comment_author ? $comment->comment_author : __( 'Anonymous', 'wp-mem' ),
-			'content'    => wp_strip_all_tags( (string) $comment->comment_content ),
-			'mentions'   => wp_mem_sharing_resolve_mentions_for_viewer( is_array( $stored_mentions ) ? $stored_mentions : array(), $user_id ),
+			'content'    => wp_mem_sharing_format_content_for_viewer( (string) $comment->comment_content, $mentions_list, $user_id ),
+			'mentions'   => wp_mem_sharing_resolve_mentions_for_viewer( $mentions_list, $user_id ),
 			'createdAt'  => gmdate( 'c', strtotime( $comment->comment_date_gmt . ' UTC' ) ?: time() ),
 			'replies'    => array(),
 		);
@@ -1330,29 +1575,31 @@ function wp_mem_sharing_format_notes_for_editor( $post, $user_id ) {
 			if ( ! is_array( $reply ) ) {
 				continue;
 			}
-			$replies[] = array(
+			$reply_mentions = is_array( $reply['mentions'] ?? null ) ? $reply['mentions'] : array();
+			$replies[]      = array(
 				'id'         => (string) ( $reply['id'] ?? '' ),
 				'authorId'   => absint( $reply['author_id'] ?? 0 ),
 				'authorName' => sanitize_text_field( (string) ( $reply['author_name'] ?? '' ) ),
-				'content'    => sanitize_textarea_field( (string) ( $reply['content'] ?? '' ) ),
-				'mentions'   => wp_mem_sharing_resolve_mentions_for_viewer( is_array( $reply['mentions'] ?? null ) ? $reply['mentions'] : array(), $user_id ),
+				'content'    => wp_mem_sharing_format_content_for_viewer( sanitize_textarea_field( (string) ( $reply['content'] ?? '' ) ), $reply_mentions, $user_id ),
+				'mentions'   => wp_mem_sharing_resolve_mentions_for_viewer( $reply_mentions, $user_id ),
 				'createdAt'  => gmdate( 'c', absint( $reply['created_at'] ?? time() ) ),
 			);
 		}
 
-		$resolved_by = absint( $note['resolved_by'] ?? 0 );
-		$resolver    = $resolved_by > 0 ? get_userdata( $resolved_by ) : false;
+		$resolved_by   = absint( $note['resolved_by'] ?? 0 );
+		$resolver      = $resolved_by > 0 ? get_userdata( $resolved_by ) : false;
+		$note_mentions = is_array( $note['mentions'] ?? null ) ? $note['mentions'] : array();
 
 		$formatted[] = array(
 			'id'         => (string) ( $note['id'] ?? '' ),
 			'authorId'   => absint( $note['author_id'] ?? 0 ),
 			'authorName' => sanitize_text_field( (string) ( $note['author_name'] ?? '' ) ),
-			'content'    => sanitize_textarea_field( (string) ( $note['content'] ?? '' ) ),
+			'content'    => wp_mem_sharing_format_content_for_viewer( sanitize_textarea_field( (string) ( $note['content'] ?? '' ) ), $note_mentions, $user_id ),
 			'status'     => ( 'resolved' === ( $note['status'] ?? 'open' ) ) ? 'resolved' : 'open',
 			'resolvedBy' => $resolver ? $resolver->display_name : '',
 			'resolvedAt' => ! empty( $note['resolved_at'] ) ? gmdate( 'c', absint( $note['resolved_at'] ) ) : null,
 			'anchor'     => wp_mem_sharing_resolve_anchor( is_array( $note['anchor'] ?? null ) ? $note['anchor'] : null, $plain_text ),
-			'mentions'   => wp_mem_sharing_resolve_mentions_for_viewer( is_array( $note['mentions'] ?? null ) ? $note['mentions'] : array(), $user_id ),
+			'mentions'   => wp_mem_sharing_resolve_mentions_for_viewer( $note_mentions, $user_id ),
 			'replies'    => $replies,
 			'createdAt'  => gmdate( 'c', absint( $note['created_at'] ?? time() ) ),
 			'updatedAt'  => gmdate( 'c', absint( $note['updated_at'] ?? time() ) ),
@@ -2452,9 +2699,11 @@ function wp_mem_sharing_rest_create_comment( WP_REST_Request $request ) {
 		return new WP_Error( 'wp_mem_comments_closed', __( 'Comments are closed on this page.', 'wp-mem' ), array( 'status' => 403 ) );
 	}
 
-	$content   = trim( sanitize_textarea_field( (string) $request->get_param( 'content' ) ) );
-	$parent_id = absint( $request->get_param( 'parent_id' ) );
-	$mentions  = wp_mem_sharing_sanitize_mentions( $request->get_param( 'mentions' ) );
+	$raw_mentions = $request->get_param( 'mentions' );
+	$content      = trim( sanitize_textarea_field( (string) $request->get_param( 'content' ) ) );
+	$content      = trim( wp_mem_sharing_tokenize_page_mentions( $content, $raw_mentions, $user_id ) );
+	$parent_id    = absint( $request->get_param( 'parent_id' ) );
+	$mentions     = wp_mem_sharing_sanitize_mentions( $raw_mentions, $user_id );
 
 	if ( '' === $content ) {
 		return new WP_Error( 'wp_mem_empty_comment', __( 'Comment text cannot be empty.', 'wp-mem' ), array( 'status' => 400 ) );
@@ -2528,7 +2777,8 @@ function wp_mem_sharing_rest_create_comment( WP_REST_Request $request ) {
 		'c-' . $cid,
 		$content,
 		$mentioned_ids,
-		$participant_ids
+		$participant_ids,
+		$mentions
 	);
 
 	return rest_ensure_response(
@@ -2589,13 +2839,15 @@ function wp_mem_sharing_rest_create_note( WP_REST_Request $request ) {
 		return wp_mem_sharing_forbidden( __( 'Editorial notes are private to page editors.', 'wp-mem' ) );
 	}
 
-	$post    = wp_mem_sharing_get_valid_page( $page_id );
-	$content = trim( sanitize_textarea_field( (string) $request->get_param( 'content' ) ) );
+	$post         = wp_mem_sharing_get_valid_page( $page_id );
+	$raw_mentions = $request->get_param( 'mentions' );
+	$content      = trim( sanitize_textarea_field( (string) $request->get_param( 'content' ) ) );
+	$content      = trim( wp_mem_sharing_tokenize_page_mentions( $content, $raw_mentions, $user_id ) );
 	if ( '' === $content ) {
 		return new WP_Error( 'wp_mem_empty_note', __( 'Editorial note cannot be empty.', 'wp-mem' ), array( 'status' => 400 ) );
 	}
 
-	$mentions   = wp_mem_sharing_sanitize_mentions( $request->get_param( 'mentions' ) );
+	$mentions   = wp_mem_sharing_sanitize_mentions( $raw_mentions, $user_id );
 	$raw_anchor = $request->get_param( 'anchor' );
 	$anchor     = null;
 	if ( is_array( $raw_anchor ) && ! empty( $raw_anchor['quote'] ) ) {
@@ -2642,7 +2894,8 @@ function wp_mem_sharing_rest_create_note( WP_REST_Request $request ) {
 		'n-' . $note_id,
 		$content,
 		$mentioned_ids,
-		array( absint( $post->post_author ) )
+		array( absint( $post->post_author ) ),
+		$mentions
 	);
 
 	return rest_ensure_response(
@@ -2668,13 +2921,15 @@ function wp_mem_sharing_rest_reply_note( WP_REST_Request $request ) {
 		return wp_mem_sharing_forbidden( __( 'Editorial notes are private to page editors.', 'wp-mem' ) );
 	}
 
-	$post    = wp_mem_sharing_get_valid_page( $page_id );
-	$content = trim( sanitize_textarea_field( (string) $request->get_param( 'content' ) ) );
+	$post         = wp_mem_sharing_get_valid_page( $page_id );
+	$raw_mentions = $request->get_param( 'mentions' );
+	$content      = trim( sanitize_textarea_field( (string) $request->get_param( 'content' ) ) );
+	$content      = trim( wp_mem_sharing_tokenize_page_mentions( $content, $raw_mentions, $user_id ) );
 	if ( '' === $content ) {
 		return new WP_Error( 'wp_mem_empty_reply', __( 'Reply cannot be empty.', 'wp-mem' ), array( 'status' => 400 ) );
 	}
 
-	$mentions = wp_mem_sharing_sanitize_mentions( $request->get_param( 'mentions' ) );
+	$mentions = wp_mem_sharing_sanitize_mentions( $raw_mentions, $user_id );
 	$notes    = wp_mem_sharing_get_editorial_notes( $page_id );
 	$found    = false;
 	$now      = time();
@@ -2726,7 +2981,8 @@ function wp_mem_sharing_rest_reply_note( WP_REST_Request $request ) {
 		'nr-' . $reply_id,
 		$content,
 		$mentioned_ids,
-		$participants
+		$participants,
+		$mentions
 	);
 
 	return rest_ensure_response(
@@ -3202,3 +3458,30 @@ function wp_mem_sharing_enqueue_editor_bridge( $hook_suffix ) {
 	);
 }
 add_action( 'admin_enqueue_scripts', 'wp_mem_sharing_enqueue_editor_bridge', 30 );
+
+/**
+ * Resolve [[page:ID]] tokens and mask inaccessible legacy page mention titles
+ * whenever WordPress renders a comment outside the workspace REST API.
+ *
+ * @param string          $comment_text Comment text.
+ * @param WP_Comment|null $comment      Comment object.
+ * @return string
+ */
+function wp_mem_sharing_filter_comment_text( $comment_text, $comment = null ) {
+	if ( ! is_string( $comment_text ) || '' === $comment_text ) {
+		return $comment_text;
+	}
+	$stored_mentions = array();
+	if ( $comment instanceof WP_Comment ) {
+		$meta = get_comment_meta( (int) $comment->comment_ID, '_wp_mem_mentions', true );
+		if ( is_array( $meta ) ) {
+			$stored_mentions = $meta;
+		}
+	}
+	if ( false === strpos( $comment_text, '[[page:' ) && empty( $stored_mentions ) ) {
+		return $comment_text;
+	}
+	return wp_mem_sharing_resolve_page_tokens_in_text( $comment_text, $stored_mentions, get_current_user_id(), true );
+}
+add_filter( 'get_comment_text', 'wp_mem_sharing_filter_comment_text', 20, 2 );
+add_filter( 'comment_text', 'wp_mem_sharing_filter_comment_text', 20, 2 );

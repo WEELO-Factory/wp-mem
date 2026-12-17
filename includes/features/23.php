@@ -181,10 +181,11 @@ if ( ! function_exists( 'wp_mem_feature_23_duplicate_page' ) ) {
 		}
 
 		$base_slug   = '' !== $source->post_name ? $source->post_name . '-copy' : sanitize_title( $source->post_title . '-copy' );
+		// Request uniqueness with 'publish' because WordPress skips slug deduplication for drafts.
 		$unique_slug = wp_unique_post_slug(
 			$base_slug,
 			0,
-			'draft',
+			'publish',
 			'page',
 			(int) $source->post_parent
 		);
