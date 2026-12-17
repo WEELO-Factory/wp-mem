@@ -224,7 +224,7 @@ function wp_mem_switch_render_to_native_form() {
 	if ( function_exists( 'wp_nonce_field' ) ) {
 		wp_nonce_field( WP_MEM_SWITCH_NONCE_ACTION, '_wpnonce', false, true );
 	}
-	echo '<button type="submit" class="wm-row wp-mem-switch-button" data-wm-switch="native">'
+	echo '<button type="submit" class="button button-secondary wp-mem-switch-button" data-wm-switch="native">'
 		. esc_html__( 'WordPress admin', 'wp-mem' )
 		. '</button>';
 	echo '</form>';
@@ -394,7 +394,7 @@ function wp_mem_switch_enqueue_native_styles() {
 		}
 		#wp-admin-bar-wp-mem-return .wp-mem-adminbar-return-btn:hover,
 		#wp-admin-bar-wp-mem-return .wp-mem-adminbar-return-btn:focus {
-			color: #72aee6;
+			color: var(--wp-admin-theme-color, currentColor);
 			outline: 1px solid currentColor;
 			outline-offset: 2px;
 		}

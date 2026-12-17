@@ -10,10 +10,19 @@ The setting applies to your next visit to `/wp-admin/` and to people who have no
 
 ## What changes for the user
 
-- The left rail shows site identity, Search, Home, Inbox, New page, Favorites, Shared and Personal. A fine divider separates the rail from a wide canvas. Use compact rows, original line icons, a subtle active state, a restrained neutral palette and generous space around the document.
-- The top bar shows the path to the current page and contextual actions. The native block editor handles drafts, revisions and publishing. Section links and search results open the same document without losing position in the tree.
-- On narrow screens the rail becomes a dismissible drawer. Focus follows keyboard navigation. Escape returns focus to the opener. Respect system contrast and motion settings.
+- The sidebar puts Search, Home, Inbox and page creation above collapsible sections for pages and databases. Use the sidebar button or Ctrl/⌘ + \ to collapse it.
+- The top bar shows the path to the current page and contextual actions. The native block editor handles drafts, revisions and publishing.
+- Press Ctrl/⌘ + K to find wp-mem pages in the WordPress command palette. The sidebar’s **Search** action also supports type, person and date filters. It handles the shortcut on WordPress versions without the command palette.
+- On narrow screens the sidebar opens in a WordPress dialog. Escape closes it and returns focus to the opener.
 - Switching to native admin remembers the choice for this account on this site. A return action reopens the workspace. A direct visit to `/wp-admin/index.php?wp_mem_native=1` bypasses the landing route without changing preferences.
+
+## UI development
+
+Use WordPress core components as shipped. Reach for `@wordpress/components` and `@wordpress/icons` first, and let WordPress supply the theme, sizing, interaction states and accessibility behavior. Use core props and composition before adding CSS or a new control. When a workflow needs a custom layout, document the gap and keep the controls inside it native.
+
+The workspace uses the host’s `wp.element` and `wp.components`. The settings toggle uses `ToggleControl` with a standard checkbox fallback. The dashboard switch uses a signed WordPress form so users can always reach the native dashboard, even if scripts fail.
+
+The page hierarchy, embedded editor, board lanes and calendar grid need their own layout. Keep those rules in `assets/admin/frame.css` and use WordPress design tokens where available. See [Databases](databases.md) for DataViews, DataForm and support for earlier WordPress releases.
 
 ## Integration boundaries
 
@@ -27,7 +36,17 @@ The setting applies to your next visit to `/wp-admin/` and to people who have no
 
 Run `node --test tests/*.test.mjs` with Node.js 22+ and PHP CLI 8.1+. Each issue lists the command to run its own cases. Run `php tests/integration/settings.php /path/to/wordpress` to check the WordPress hooks, dashboard switches, permissions and site defaults. Pass an unpacked copy of WordPress. The harness uses the real hook dispatcher with in-memory settings and redirect capture. It never loads site configuration or connects to a database.
 
-The responsive workspace PR adds an optional DOM check. From `tests/integration`, run `npm ci --ignore-scripts` followed by `npm test`. It mounts the installed workspace modules with simulated REST responses and checks navigation, disclosure of page actions, search, sidebar collapse and editor handoff.
+The plugin ships compiled scripts. After editing the workspace, rebuild both bundles and run the integration checks from the repository root with Node.js 22.13 or newer.
+
+```sh
+npm --prefix scripts/dataviews ci --ignore-scripts
+npm --prefix scripts/dataviews run build
+npm --prefix tests/integration ci --ignore-scripts
+npm --prefix tests/integration test
+node tests/integration/live.mjs
+```
+
+The DOM check mounts the compiled workspace with WordPress components and simulated REST responses. It covers navigation, dialogs, keyboard focus, the editor handoff, unsaved changes and the dashboard toggle. The live editing check covers concurrent typing, retries, conflicts and revoked access.
 
 ## Verification before deployment
 

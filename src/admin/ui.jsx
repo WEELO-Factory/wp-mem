@@ -1,0 +1,139 @@
+import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState } from '@wordpress/element';
+import { Button, Flex, Modal, Notice, Spinner } from '@wordpress/components';
+
+export const Workspace = createContext(null);
+export const useWorkspace = () => useContext(Workspace);
+
+// Subscribe once. Always call the handler from the last committed render.
+export function useEvent(name, fn) {
+    const { app } = useWorkspace();
+    const latest = useRef(fn);
+    useLayoutEffect(() => {
+        latest.current = fn;
+    });
+    useLayoutEffect(() => app.on(name, (...args) => latest.current(...args)), [app, name]);
+}
+
+export function useResource(path, refresh = 0, delay = 0, keepPrevious = false) {
+    return useRequest(useWorkspace().app, path, refresh, delay, keepPrevious);
+}
+
+// Command loaders run under the WordPress command palette's own React root.
+export function useRequest(app, path, refresh = 0, delay = 0, keepPrevious = false) {
+    const [state, set] = useState({});
+    const [serial, reload] = useState(0);
+    useEffect(() => {
+        if (!path) return;
+        const controller = new AbortController();
+        const { signal } = controller;
+        const read = () =>
+            app.api(path, { signal }).then(
+                (data) => {
+                    if (!signal.aborted) set({ path, data });
+                },
+                (error) => {
+                    if (!signal.aborted) set({ path, error });
+                }
+            );
+        let timer;
+        if (delay) timer = setTimeout(read, delay);
+        else read();
+        return () => {
+            clearTimeout(timer);
+            controller.abort();
+        };
+    }, [app, path, refresh, serial, delay]);
+    return {
+        ...((state.path === path || keepPrevious) && path ? state : {}),
+        pending: path !== state.path,
+        retry: () => {
+            set({});
+            reload((n) => n + 1);
+        },
+        update: (change) => set((previous) => ({ path, data: change(previous.data) })),
+    };
+}
+
+export function Loading({ resource }) {
+    return resource.error ? (
+        <Notice status="error" isDismissible={false} actions={[{ label: 'Retry', onClick: resource.retry }]}>
+            {resource.error.message || 'Could not load this content.'}
+        </Notice>
+    ) : (
+        <Spinner />
+    );
+}
+
+export function post(app, path, data = {}) {
+    return app.api(path, { method: 'POST', data });
+}
+
+export function query(path, params) {
+    const values = Object.entries(params).filter(([, v]) => v !== '' && v != null);
+    return path + (values.length ? '?' + new URLSearchParams(values) : '');
+}
+
+export function useSubmit() {
+    const [error, setError] = useState(null);
+    const [busy, setBusy] = useState(false);
+    const pending = useRef(false);
+    const run = async (action) => {
+        if (pending.current) return;
+        pending.current = true;
+        setBusy(true);
+        setError(null);
+        try {
+            return await action();
+        } catch (e) {
+            setError(e.message || 'The change could not be saved.');
+        } finally {
+            pending.current = false;
+            setBusy(false);
+        }
+    };
+    return { run, busy, error };
+}
+
+// Keep the form mounted on errors so people can correct and retry their input.
+export function FormDialog({ title, children, submit, close, save, disabled, destructive, size }) {
+    const { run, busy, error } = useSubmit();
+    return (
+        <Modal
+            title={title}
+            size={size}
+            onRequestClose={() => !busy && close()}
+            isDismissible={!busy}
+            shouldCloseOnClickOutside={false}
+        >
+            <form
+                onSubmit={(event) => {
+                    event.preventDefault();
+                    if (!disabled) run(save);
+                }}
+            >
+                <Flex direction="column" expanded={false} justify="flex-start" gap={4} align="stretch">
+                    {children}
+                    {error && (
+                        <Notice status="error" isDismissible={false}>
+                            {error}
+                        </Notice>
+                    )}
+                    <Flex justify="flex-end">
+                        <Button variant="tertiary" onClick={close} disabled={busy}>
+                            Cancel
+                        </Button>
+                        <Button
+                            type="submit"
+                            isDestructive={destructive}
+                            variant="primary"
+                            disabled={busy || disabled}
+                            isBusy={busy}
+                        >
+                            {submit}
+                        </Button>
+                    </Flex>
+                </Flex>
+            </form>
+        </Modal>
+    );
+}

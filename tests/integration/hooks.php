@@ -102,8 +102,25 @@ ob_start();
 wp_mem_entry_render_page();
 $html = ob_get_clean();
 expect( str_contains( $html, 'wp-mem-root' ) && str_contains( $html, 'wp-mem-switch' ), 'Fallback markup' );
-$attrs = apply_filters( 'wp_script_attributes', array( 'id' => 'wp-mem-boot-js' ) );
-expect( 'module' === $attrs['type'], 'Workspace script must load as a module' );
+// The workspace must load as an ordinary bundled script, including on 6.2.
+function get_bloginfo( $name ) { return 'version' === $name ? $GLOBALS['wp_test_version'] : 'Example'; }
+function wp_register_style() {}
+function wp_enqueue_style( $name ) { $GLOBALS['styles'][] = $name; }
+function wp_add_inline_style() {}
+function wp_style_add_data() {}
+function wp_enqueue_script( $name, $url, $deps ) { $GLOBALS['scripts'][ $name ] = $deps; }
+function wp_add_inline_script( $name, $source, $position ) { $GLOBALS['inline'][ $name ][ $position ] = $source; }
+function wp_json_encode( $data, $flags = 0 ) { return json_encode( $data, $flags ); }
+wp_mem_entry_enqueue_assets( 'edit.php' );
+expect( empty( $GLOBALS['scripts'] ), 'Workspace code leaked into a native screen' );
+foreach ( array( '6.2', '7.2' ) as $version ) {
+	$GLOBALS['wp_test_version'] = $version;
+	wp_mem_entry_enqueue_assets( WP_MEM_SCREEN_ID );
+	$deps = $GLOBALS['scripts']['wp-mem-workspace'];
+	expect( in_array( 'wp-components', $deps, true ) && in_array( 'wp-element', $deps, true ), 'Missing core UI dependencies' );
+	expect( ( '7.2' === $version ) === in_array( 'wp-mem-dataviews', $deps, true ), 'Unexpected DataViews version gate' );
+	expect( str_starts_with( $GLOBALS['inline']['wp-mem-workspace']['before'], 'window.wpMemConfig = ' ), 'Missing configuration' );
+}
 
 $action = 'admin_post_' . WP_MEM_SWITCH_ACTION;
 $_SERVER['REQUEST_METHOD'] = 'POST';

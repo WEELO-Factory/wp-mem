@@ -7,7 +7,7 @@
 
     const { registerFormatType, insert, create, applyFormat, slice, getTextContent } = wp.richText;
     const { createElement: el, Fragment, useState, useEffect, useRef, useCallback } = wp.element;
-    const { Popover, Button } = wp.components;
+    const { Popover, MenuItem, SearchControl, Spinner } = wp.components;
     const { RichTextToolbarButton } = wp.blockEditor;
     const apiFetch = wp.apiFetch;
     const __ = wp.i18n && wp.i18n.__ ? wp.i18n.__ : function (text) { return text; };
@@ -358,20 +358,18 @@
                         className: 'wp-mem-mention-popover__content',
                         onKeyDown: toolbarOpen ? handleKeyDown : undefined,
                     },
-                    toolbarOpen && el('input', {
-                        type: 'search',
-                        className: 'wp-mem-mention-popover__search',
+                    toolbarOpen && el(SearchControl, {
+                        __nextHasNoMarginBottom: true,
+                        __next40pxDefaultSize: true,
                         value: manualQuery,
                         placeholder: __('Search person, page, or date (e.g. tomorrow)…', 'wp-mem'),
-                        'aria-label': __('Search person, page, or date', 'wp-mem'),
-                        onChange: function (event) {
-                            setManualQuery(event.target.value);
-                        },
+                        label: __('Search person, page, or date', 'wp-mem'),
+                        onChange: setManualQuery,
                     }),
                     loading && suggestions.length === 0
-                        ? el('div', { className: 'wp-mem-mention-popover__empty' }, __('Searching…', 'wp-mem'))
+                        ? el(Spinner)
                         : suggestions.length === 0
-                            ? el('div', { className: 'wp-mem-mention-popover__empty' }, __('No matching mentions.', 'wp-mem'))
+                            ? el('p', null, __('No matching mentions.', 'wp-mem'))
                             : el(
                                 'ul',
                                 {
@@ -385,9 +383,10 @@
                                         'li',
                                         { key: item.kind + ':' + String(item.id), role: 'presentation' },
                                         el(
-                                            Button,
+                                            MenuItem,
                                             {
-                                                className: 'wp-mem-mention-popover__item',
+                                                shortcut: kindLabel(item.kind),
+                                                isPressed: selected,
                                                 role: 'option',
                                                 'aria-selected': selected ? 'true' : 'false',
                                                 onMouseDown: function (event) {
@@ -397,8 +396,7 @@
                                                     selectSuggestion(item);
                                                 },
                                             },
-                                            el('span', null, item.label),
-                                            el('span', { className: 'wp-mem-mention-popover__kind' }, kindLabel(item.kind))
+                                            item.label
                                         )
                                     );
                                 })

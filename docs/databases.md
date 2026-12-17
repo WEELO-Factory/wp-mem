@@ -1,14 +1,18 @@
 # Databases in wp-mem
 
-Open **Databases** in the workspace and create a database. Choose a named view from the sidebar or the tabs. Each row, card and calendar entry opens the same record in the WordPress block editor.
+In the workspace sidebar, choose **Databases → New database**. Select a saved view from the menu next to a database name or the **Saved view** selector above its records. Each row, card and calendar entry opens the same WordPress record.
 
 ## How views work
 
-On WordPress 7.2, table, list and gallery use WordPress DataViews. Choose **Layout** to change your own presentation. **Reset view** clears personal changes. The **Saved layout** selector changes the named view for everyone who can see it. Use **Add view** to create a private view or, with edit permission, a shared one. WordPress Views stores presentation changes in the current user's site preferences, scoped to the database, schema version, saved view and layout. Search and page position are temporary.
+On WordPress 7.2 and later, table, list and gallery use WordPress DataViews. Change the layout or visible fields to personalize the current view. **Reset view** clears personal changes. WordPress Views stores presentation changes in your site preferences, scoped to the database, schema version, saved view and layout. Search and page position are temporary.
+
+Use **Database options → New view** to create a private view or, with edit permission, a shared one. **Edit view** changes the saved configuration for everyone who can see it. The same menu provides database settings and templates for editors.
 
 Use **New record** or the row action **Edit properties** to open a DataForm generated from the database schema. The same property definitions drive the table columns. Inline edits, template defaults, relation choices, optimistic revision checks and the **Copy record links** bulk action work with the original WordPress post IDs. The WordPress entity registry exposes a read-only database name and an **Open in wp-mem** action. Database-specific properties are delivered with the permission-checked database response.
 
-Boards and calendars reuse DataViews search, filter and view controls. Advanced filters support additional operations such as “is me”, empty values and links to records. Earlier WordPress releases retain the original table, list, board, calendar and property controls.
+Boards and calendars reuse DataViews search, filter and view controls. wp-mem supplies the lanes, date grid and drag targets. **Advanced filters** supports additional operations such as “is me”, empty values and links to records.
+
+On WordPress 6.2 through 7.1, wp-mem uses standard WordPress tables, cards and form controls for records. Board and calendar layouts are also available. Gallery and the DataViews layout controls require WordPress 7.2 or later.
 
 ## Why one SQL table
 

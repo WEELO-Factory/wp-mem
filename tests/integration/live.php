@@ -34,7 +34,6 @@ function add_option( $key, $value ) {
 	return true;
 }
 function delete_option( $key ) { unset( $GLOBALS['locks'][ $key ] ); }
-function wp_json_encode( $v, $flags = 0 ) { return json_encode( $v, $flags ); }
 function rest_ensure_response( $v ) { return $v; }
 function absint( $v ) { return abs( (int) $v ); }
 

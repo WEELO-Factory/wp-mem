@@ -1,12 +1,12 @@
 import { JSDOM } from 'jsdom';
 import { strict as assert } from 'node:assert';
-import { boot } from '../../assets/admin/boot.mjs';
-import { existsSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { readFileSync } from 'node:fs';
 import { setImmediate } from 'node:timers/promises';
 // Mount the same modules as the plugin. Only REST and platform APIs absent from jsdom are simulated.
 const dom = new JSDOM(
     '<!doctype html><html><body class="wp-admin toplevel_page_wp-mem"><div id="wp-mem-root"></div><div id="wp-mem-switch"><form method="post"><button>WordPress admin</button></form></div></body></html>',
-    { url: 'https://demo.invalid/wp-admin/admin.php?page=wp-mem', pretendToBeVisual: true },
+    { url: 'https://demo.invalid/wp-admin/admin.php?page=wp-mem', pretendToBeVisual: true }
 );
 const w = dom.window;
 const mq = Object.assign(new w.EventTarget(), { matches: false, addListener() {}, removeListener() {} });
@@ -34,6 +34,13 @@ for (const k of [
     'history',
     'navigator',
     'HTMLElement',
+    'HTMLIFrameElement',
+    'SVGElement',
+    'Document',
+    'File',
+    'MouseEvent',
+    'FocusEvent',
+    'EventTarget',
     'HTMLInputElement',
     'HTMLButtonElement',
     'Node',
@@ -55,6 +62,16 @@ for (const k of [
     'KeyboardEvent',
 ])
     Object.defineProperty(globalThis, k, { value: w[k], configurable: true });
+// Use the same components and React as the bundle, with wp.* supplied by
+// the build dependencies in place of wp-admin's script loader.
+const require = createRequire(new URL('../../scripts/dataviews/package.json', import.meta.url));
+w.React = require('react');
+w.ReactDOM = require('react-dom');
+w.wp = Object.fromEntries(
+    ['components', 'element', 'i18n', 'primitives'].map((name) => [name, require('@wordpress/' + name)])
+);
+const bundle = readFileSync(new URL('../../assets/admin/workspace.js', import.meta.url), 'utf8');
+w.wpMemWorkspace = new Function(bundle + '\nreturn wpMemWorkspace;')();
 const pages = [
     { id: 2, title: 'Plans', status: 'draft', parentId: 0, section: 'personal', canEdit: true },
     { id: 9, title: 'Review', parentId: 2, section: 'personal', canEdit: true },
@@ -83,21 +100,11 @@ const config = {
     workspaceUrl: w.location.href,
     nativeUrl: 'https://demo.invalid/wp-admin/index.php?wp_mem_native=1',
 };
-config.modules = [
-    'frame',
-    'tree',
-    'document',
-    'commands',
-    'responsive',
-    'databases',
-    'sharing',
-    'transfer',
-].filter((area) => existsSync(new URL('../../src/admin/' + area + '.mjs', import.meta.url)));
+config.modules = ['frame', 'tree', 'document', 'commands', 'responsive', 'databases', 'sharing', 'transfer'];
 const fetch = async ({ path, method = 'GET', data }) => {
     requests.push(path);
     const route = path.split('?')[0].replace(/^\/wp-mem\/v1/, '');
-    if (route === '/tree')
-        return { pages, expanded: [2], pins: [], pinItems: [], recents: [], lastPageId: 0 };
+    if (route === '/tree') return { pages, expanded: [2], pins: [], pinItems: [], recents: [], lastPageId: 0 };
     if (route === '/tree/visit') return { recents: [{ id: 9, title: 'Review' }] };
     if (route === '/tree/expanded') return { expanded: [2] };
     if (route === '/tree/pin') return { pins: [9], pinItems: [pages[1]] };
@@ -116,7 +123,10 @@ const fetch = async ({ path, method = 'GET', data }) => {
             canEdit: true,
         };
     if (route === '/databases')
-        return { databases: [{ id: 17, title: 'Projects', recordCount: 3, schema: [], views: [] }], canCreate: true };
+        return {
+            databases: [{ id: 17, title: 'Projects', recordCount: 3, schema: [], views: [] }],
+            canCreate: true,
+        };
     if (route === '/records/9/context') return { isRecord: false };
     if (route === '/sharing/pages/9')
         return {
@@ -137,15 +147,18 @@ const root = document.querySelector('#wp-mem-root');
 const q = (s) => root.querySelector(s);
 const settle = async () => {
     await setImmediate();
+    await new Promise((resolve) => w.requestAnimationFrame(resolve));
     await setImmediate();
 };
 try {
-    const app = await boot(root, config, fetch);
+    const app = await w.wpMemWorkspace.boot(root, config, fetch);
     await settle();
     assert(document.body.classList.contains('wp-mem-ready'));
     assert(q('#wm-admin #wp-mem-switch form button'));
     assert(q('#wm-content').textContent.includes('Test'));
-    const homeTitle = (id) => q(`.wm-home-list-row[data-id="${id}"] .wm-home-list-title`).textContent;
+    assert(q('#wm-sidebar .components-button'));
+    assert(q('#wm-content .components-card'));
+    const homeTitle = (id) => q(`#wm-content .components-menu-item__button[data-id="${id}"]`).textContent;
     assert.equal(homeTitle(2), 'Plans', 'Draft badges stay out of Home titles');
     assert.equal(homeTitle(17), 'Projects', 'Record counts stay out of Home titles');
     const row = q('#wm-tree [data-wm-action="tree-open"][data-id="9"]');
@@ -158,33 +171,52 @@ try {
     assert.equal(q('.wm-doc-body [data-wm-action]'), null);
     assert(q('.wm-doc-body input[type="checkbox"]'));
     assert.match(q('#wm-breadcrumbs').textContent, /Plans/);
+    q('#wm-toggle').focus();
     q('#wm-toggle').click();
     await settle();
     assert(root.classList.contains('wm-collapsed'));
+    q('#wm-toggle').focus();
     q('#wm-toggle').click();
     await settle();
     mq.matches = true;
     mq.dispatchEvent(new Event('change'));
+    await settle();
     const options = q('#wm-page-options');
+    options.focus();
     options.click();
+    await settle();
     assert.equal(options.getAttribute('aria-expanded'), 'true');
-    assert(q('#wm-page-actions').classList.contains('wm-options-open'));
-    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    assert(document.querySelector('#wm-page-actions .components-button'));
+    document.querySelector('#wm-page-actions button').focus();
+    document.activeElement.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', keyCode: 27, bubbles: true })
+    );
+    await settle();
     assert.equal(options.getAttribute('aria-expanded'), 'false');
     assert.equal(document.activeElement, options);
+    q('#wm-toggle').focus();
     q('#wm-toggle').click();
     await settle();
     assert(root.classList.contains('wm-drawer-open'));
-    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    document.activeElement.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Escape', keyCode: 27, bubbles: true })
+    );
     await settle();
     assert(!root.classList.contains('wm-drawer-open'));
     assert.equal(document.activeElement, q('#wm-toggle'));
     mq.matches = false;
     mq.dispatchEvent(new Event('change'));
+    await settle();
     q('[data-wm-action="search"]').click();
     await settle();
-    assert(q('#wm-panels input'));
-    document.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    assert(document.querySelector('.components-modal__frame .components-search-control input'));
+
+    document.querySelector('.components-modal__frame input').focus();
+    document.activeElement.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', keyCode: 27, bubbles: true })
+    );
+    await settle();
+    assert.equal(document.querySelector('.components-modal__frame'), null);
     await settle();
     await app.go('inbox');
     await settle();
@@ -192,9 +224,60 @@ try {
     await app.go('edit', 9);
     await settle();
     assert.match(q('#wm-content iframe')?.src || '', /wp_mem_embed=1/);
-    await app.go('home');
+    const frame = q('#wm-content iframe');
+    const editorMessage = (dirty, origin) =>
+        w.dispatchEvent(
+            new w.MessageEvent('message', {
+                origin,
+                source: frame.contentWindow,
+                data: { type: 'wp-mem:editor', event: 'state', postId: 9, isDirty: dirty },
+            })
+        );
+    editorMessage(true, location.origin);
+    await settle();
+    editorMessage(false, 'https://other.invalid');
+    await settle();
+    const leaving = app.go('home');
+    await settle();
+    const modal = document.querySelector('.components-modal__frame');
+    assert.match(modal.textContent, /Discard unsaved changes/);
+    modal.querySelector('.components-button.is-tertiary').click();
+    assert.equal(await leaving, false, 'Cancel must preserve the open editor');
+    assert.equal(q('#wm-content iframe'), frame);
+    editorMessage(false, location.origin);
+    await settle();
+    assert(await app.go('home'));
     await settle();
     assert(!q('#wm-content iframe'));
+    q('[data-wm-action="new-database"]').click();
+    await settle();
+    const database = document.querySelector('.components-modal__frame');
+    assert(database.querySelector('.components-text-control__input'));
+    assert(database.querySelector('.components-select-control__input'));
+    assert(database.querySelector('button.is-primary').disabled);
+    database.querySelector('button.is-tertiary').click();
+    await settle();
+
+    // The checkbox remains a native POST when JavaScript is unavailable. The
+    // enhanced switch must submit exactly the same two option values.
+    const settings = document.createElement('form');
+    settings.innerHTML =
+        '<div id="wp-mem-dashboard-setting"><input type="hidden" name="default_mode" value="native">' +
+        '<label><input name="default_mode" type="checkbox" value="workspace" checked>Open wp-mem</label>' +
+        '<p class="description">Choose a dashboard</p></div>';
+    document.body.append(settings);
+    const mode = () => new w.FormData(settings).getAll('default_mode').at(-1);
+    assert.equal(mode(), 'workspace');
+    new Function(readFileSync(new URL('../../assets/admin/settings.js', import.meta.url), 'utf8'))();
+    await settle();
+    assert.equal(mode(), 'workspace');
+    const toggle = settings.querySelector('.components-toggle-control input[type=checkbox]');
+    toggle.click();
+    await settle();
+    assert.equal(mode(), 'native');
+    toggle.click();
+    await settle();
+    assert.equal(mode(), 'workspace');
     assert.deepEqual(failed, []);
     assert.deepEqual(errors, []);
     console.log(
@@ -202,7 +285,7 @@ try {
             config.modules.length +
             ' modules and ' +
             requests.length +
-            ' simulated requests.',
+            ' simulated requests.'
     );
 } finally {
     dom.window.close();

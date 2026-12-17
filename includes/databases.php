@@ -80,7 +80,7 @@ function wp_mem_databases_register_types_and_block() {
 		register_block_type(
 			'wp-mem/database',
 			array(
-				'api_version'     => 2,
+				'api_version'     => 3,
 				'title'           => __( 'Workspace Database', 'wp-mem' ),
 				'category'        => 'widgets',
 				'icon'            => 'database',

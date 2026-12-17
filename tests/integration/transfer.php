@@ -23,7 +23,6 @@ function get_userdata() { return false; }
 function get_the_title( $post ) { return get_post( $post )->post_title; }
 function is_wp_error( $v ) { return $v instanceof WP_Error; }
 function wp_strip_all_tags( $s ) { return strip_tags( $s ); }
-function wp_json_encode( $v ) { return json_encode( $v ); }
 function sanitize_textarea_field( $s ) { return trim( $s ); }
 function sanitize_title( $s ) { return strtolower( $s ); }
 function rest_ensure_response( $v ) { return $v; }
