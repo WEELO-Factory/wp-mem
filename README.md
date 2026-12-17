@@ -1,6 +1,6 @@
 # wp-mem · Notion parity
 
-[wp-mem 0.0.3](https://github.com/p3ob7o/wp-mem/tree/6de012e8e4ff6a4632dfd05fbfea4229c02f3b34) · 2026-12-17 04:55 UTC · [Refresh runs](https://github.com/p3ob7o/wp-mem/actions/workflows/parity.yml) · [History](https://github.com/p3ob7o/wp-mem/commits/parity/) · [Download interactive dashboard](https://github.com/p3ob7o/wp-mem/raw/refs/heads/parity/index.html)
+[wp-mem 0.0.4](https://github.com/p3ob7o/wp-mem/tree/23ca4eb676be7535b43846859ef500df60c78309) · 2026-12-17 11:22 UTC · [Refresh runs](https://github.com/p3ob7o/wp-mem/actions/workflows/parity.yml) · [History](https://github.com/p3ob7o/wp-mem/commits/parity/) · [Download interactive dashboard](https://github.com/p3ob7o/wp-mem/raw/refs/heads/parity/index.html)
 
 **0 of 326 verified** · 73 features tracked · 73 issues completed · 0/195 QA checks confirmed
 
@@ -16,7 +16,7 @@
 
 Launch combines must-haves and launch settings. It overlaps the other groups. **0/88 launch features verified.** [Browse launch settings](#launch-queue) · [Must-haves](#must-have--73) · [Full catalog](https://github.com/p3ob7o/wp-mem/blob/main/FEATURES.md)
 
-**Test run** · 336 passed · 0 failed · 0 skipped. Of those, 291 passing tests link directly to catalog issues. [See the tests](https://github.com/p3ob7o/wp-mem/tree/6de012e8e4ff6a4632dfd05fbfea4229c02f3b34/tests)
+**Test run** · 342 passed · 0 failed · 0 skipped. Of those, 291 passing tests link directly to catalog issues. [See the tests](https://github.com/p3ob7o/wp-mem/tree/23ca4eb676be7535b43846859ef500df60c78309/tests)
 
 A completed issue needs a passing test, completed QA checklist and `parity:verified` sign-off to count as verified. A failed linked test or `parity:gap` flags a gap. WP core shows the original WordPress 7.2 assessment. [How to update a feature](https://github.com/p3ob7o/wp-mem/blob/main/README.md#update-parity)
 
