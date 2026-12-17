@@ -57,6 +57,7 @@ function send(type, data) {
 export function Sharing({ children }) {
     const { app, header, dialog, open, close, route } = useWorkspace();
     const id = header.page?.id;
+    const kind = header.page?.postType === 'post' ? 'post' : 'page';
     const path = id ? '/sharing/pages/' + id : null;
     const details = useResource(path, header.page);
     const access = details.data?.access;
@@ -122,7 +123,7 @@ export function Sharing({ children }) {
                     details.update(() => ({ access: {} }));
                     close();
                     app.emit('pages-changed');
-                    app.notice('Your access to this page has changed.', 'error');
+                    app.notice('Your access to this ' + kind + ' has changed.', 'error');
                     return;
                 }
                 update((previous) => ({ ...previous, offline: true }));
@@ -140,7 +141,7 @@ export function Sharing({ children }) {
             window.removeEventListener('pagehide', leave);
             window.removeEventListener('message', receive);
         };
-    }, [id, controls.presence, route.view, details.data?.page?.revision]);
+    }, [id, kind, controls.presence, route.view, details.data?.page?.revision]);
 
     const discuss = () => {
         const c = cursor.current;
@@ -163,7 +164,11 @@ export function Sharing({ children }) {
             {controls.presence && dialog === 'conflict' && <Conflict />}
             {controls.presence && dialog === 'presence' && (
                 <Modal title="Active collaborators" onRequestClose={close}>
-                    {state.lock?.locked && <p>{state.lock.userName} is editing this page.</p>}
+                    {state.lock?.locked && (
+                        <p>
+                            {state.lock.userName} is editing this {kind}.
+                        </p>
+                    )}
                     {(state.participants || details.data.presence || []).map((user) => (
                         <p key={user.sessionId}>
                             {[user.name, user.mode, user.blockLabel].filter(Boolean).join(' · ')}
@@ -228,7 +233,11 @@ function Share() {
             app.emit('pages-changed');
         });
     return (
-        <Modal title="Share page" onRequestClose={close} size="medium">
+        <Modal
+            title={details.data.page.postType === 'post' ? 'Share post' : 'Share page'}
+            onRequestClose={close}
+            size="medium"
+        >
             <Flex direction="column" expanded={false} justify="flex-start" gap={4} align="stretch">
                 <SelectControl {...sizes} label="Access" value={level} onChange={choose} options={levels} />
                 <TextControl {...sizes} label="Email address" type="email" value={email} onChange={address} />

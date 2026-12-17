@@ -1,6 +1,6 @@
 <?php
 /**
- * Workspace commands, unified search, quick capture, inbox, and help.
+ * Workspace commands, unified search, quick capture and inbox.
  *
  * @package wp-mem
  */
@@ -11,7 +11,6 @@ if ( ! defined( 'ABSPATH' ) ) {
 
 if ( function_exists( 'add_action' ) ) {
 	add_action( 'rest_api_init', 'wp_mem_commands_register_routes' );
-	add_action( 'load-toplevel_page_wp-mem', 'wp_mem_commands_add_help_tab' );
 }
 
 /**
@@ -201,7 +200,7 @@ function wp_mem_commands_can_read_page( $post_or_id ) {
 	}
 
 	$post = get_post( $post_or_id );
-	if ( ! ( $post instanceof WP_Post ) || ! in_array( $post->post_type, array( 'page', 'wp_mem_record' ), true ) ) {
+	if ( ! ( $post instanceof WP_Post ) || ! in_array( $post->post_type, WP_MEM_DOCUMENT_TYPES, true ) ) {
 		return false;
 	}
 
@@ -249,7 +248,7 @@ function wp_mem_commands_can_edit_page( $post_or_id ) {
 	}
 
 	$post = get_post( $post_or_id );
-	if ( ! ( $post instanceof WP_Post ) || ! in_array( $post->post_type, array( 'page', 'wp_mem_record' ), true ) ) {
+	if ( ! ( $post instanceof WP_Post ) || ! in_array( $post->post_type, WP_MEM_DOCUMENT_TYPES, true ) ) {
 		return false;
 	}
 
@@ -507,7 +506,7 @@ function wp_mem_commands_search_comments() {
 	$offset = 0;
 	do {
 		$comments = get_comments( array(
-			'post_type' => 'page',
+			'post_type' => array( 'page', 'post' ),
 			'status'    => 'approve',
 			'number'    => 250,
 			'offset'    => $offset,
@@ -519,7 +518,7 @@ function wp_mem_commands_search_comments() {
 }
 
 /**
- * Unified permission-checked workspace search across pages, comments, and records (#35, #36, #37).
+ * Unified permission-checked workspace search across pages, posts, comments, and records.
  *
  * @param WP_REST_Request $request REST request.
  * @return WP_REST_Response
@@ -532,7 +531,7 @@ function wp_mem_commands_rest_search( WP_REST_Request $request ) {
 	$to     = wp_mem_commands_normalize_date( (string) $request->get_param( 'to' ) );
 	$limit  = absint( $request->get_param( 'limit' ) );
 
-	if ( ! in_array( $type, array( 'all', 'page', 'comment', 'record' ), true ) ) {
+	if ( ! in_array( $type, array( 'all', 'page', 'post', 'comment', 'record' ), true ) ) {
 		$type = 'all';
 	}
 	if ( $limit < 1 ) {
@@ -552,14 +551,12 @@ function wp_mem_commands_rest_search( WP_REST_Request $request ) {
 	$page_cache = array();
 	$db_cache   = array();
 
-	$include_pages    = ( 'all' === $type || 'page' === $type );
-	$include_records  = ( 'all' === $type || 'record' === $type );
 	$include_comments = ( 'all' === $type || 'comment' === $type );
 
-	// Load candidate pages (covers both standard pages and database records).
+	// Scope post-only searches at the query as well as when classifying hits.
 	$page_query = wp_mem_workspace_posts(
 		array(
-			'post_type'              => array( 'page', 'wp_mem_record' ),
+			'post_type'              => 'post' === $type ? 'post' : WP_MEM_DOCUMENT_TYPES,
 			'post_status'            => array( 'publish', 'private', 'draft', 'pending', 'future' ),
 			'suppress_filters'       => false,
 			'orderby'                => array( 'modified' => 'DESC', 'ID' => 'DESC' ),
@@ -587,11 +584,8 @@ function wp_mem_commands_rest_search( WP_REST_Request $request ) {
 
 		$db_id     = absint( get_post_meta( $post->ID, '_wp_mem_db', true ) );
 		$is_record = $db_id > 0;
-
-		if ( $is_record && ! $include_records ) {
-			continue;
-		}
-		if ( ! $is_record && ! $include_pages ) {
+		$kind      = $is_record ? 'record' : $post->post_type;
+		if ( 'all' !== $type && $kind !== $type ) {
 			continue;
 		}
 
@@ -680,18 +674,18 @@ function wp_mem_commands_rest_search( WP_REST_Request $request ) {
 			}
 
 			$parent_context = '';
-			if ( $post->post_parent > 0 ) {
+			if ( 'page' === $post->post_type && $post->post_parent > 0 ) {
 				$parent_post = isset( $page_cache[ $post->post_parent ] ) ? $page_cache[ $post->post_parent ] : get_post( $post->post_parent );
-				if ( $parent_post instanceof WP_Post && wp_mem_commands_can_read_page( $parent_post ) ) {
+				if ( $parent_post instanceof WP_Post && 'page' === $parent_post->post_type && wp_mem_commands_can_read_page( $parent_post ) ) {
 					$parent_context = wp_mem_commands_safe_title( $parent_post );
 				}
 			}
 
 			$results[] = array(
-				'id'        => 'page:' . $post->ID,
+				'id'        => $kind . ':' . $post->ID,
 				'objectId'  => (int) $post->ID,
 				'pageId'    => (int) $post->ID,
-				'type'      => 'page',
+				'type'      => $kind,
 				'title'     => $title,
 				'snippet'   => wp_mem_commands_make_snippet( $plain_body, $query ),
 				'authorId'  => $author_id,
@@ -959,7 +953,7 @@ function wp_mem_commands_rest_capture( WP_REST_Request $request ) {
 	}
 
 	if ( 0 === $database_id && $parent_id > 0 ) {
-		if ( ! wp_mem_commands_can_edit_page( $parent_id ) ) {
+		if ( 'page' !== get_post_type( $parent_id ) || ! wp_mem_commands_can_edit_page( $parent_id ) ) {
 			return new WP_Error(
 				'wp_mem_parent_forbidden',
 				__( 'You do not have permission to add pages under the selected parent.', 'wp-mem' ),
@@ -1197,34 +1191,4 @@ function wp_mem_commands_rest_inbox_read( WP_REST_Request $request ) {
 	update_user_option( $user_id, 'wp_mem_inbox', array_values( $raw ), false );
 
 	return rest_ensure_response( wp_mem_commands_get_permitted_inbox( $user_id ) );
-}
-
-/**
- * Add WordPress contextual Help tabs strictly on the wp-mem workspace screen (#39).
- */
-function wp_mem_commands_add_help_tab() {
-	if ( ! function_exists( 'get_current_screen' ) ) {
-		return;
-	}
-
-	$screen = get_current_screen();
-	if ( ! $screen || 'toplevel_page_wp-mem' !== $screen->id ) {
-		return;
-	}
-
-	$screen->add_help_tab(
-		array(
-			'id'      => 'wp-mem-help-editing',
-			'title'   => __( 'Editing & Navigation', 'wp-mem' ),
-			'content' => '<p>' . esc_html__( 'Browse accessible pages from the left sidebar or press Command+K (Ctrl+K) to search pages, comments, and database records. Select any page to read it, or choose Edit to open the block editor.', 'wp-mem' ) . '</p>',
-		)
-	);
-
-	$screen->add_help_tab(
-		array(
-			'id'      => 'wp-mem-help-sharing-imports',
-			'title'   => __( 'Sharing, Capture & Imports', 'wp-mem' ),
-			'content' => '<p>' . esc_html__( 'Use Quick capture to save draft notes or tasks to a permitted database without leaving the page. Open Share in the page header to manage access and discussions, check Inbox for updates, and use Tools in the sidebar for imports, exports, and recovery.', 'wp-mem' ) . '</p>',
-		)
-	);
 }

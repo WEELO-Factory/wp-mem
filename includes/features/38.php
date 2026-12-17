@@ -61,6 +61,8 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 		 * Register wiki post meta on WordPress pages with editor capability checks.
 		 */
 		public static function register_meta() {
+			// A meta auth callback controls writes. Limit reads to core's edit context too.
+			$edit_only     = array( 'schema' => array( 'context' => array( 'edit' ) ) );
 			$auth_callback = static function ( $allowed, $meta_key, $post_id ) {
 				return self::can_review_page( (int) $post_id );
 			};
@@ -72,7 +74,7 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 					'type'              => 'string',
 					'single'            => true,
 					'default'           => '',
-					'show_in_rest'      => true,
+					'show_in_rest'      => $edit_only,
 					'sanitize_callback' => array( __CLASS__, 'sanitize_category' ),
 					'auth_callback'     => $auth_callback,
 				)
@@ -85,7 +87,7 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 					'type'              => 'string',
 					'single'            => true,
 					'default'           => '',
-					'show_in_rest'      => true,
+					'show_in_rest'      => $edit_only,
 					'sanitize_callback' => array( __CLASS__, 'sanitize_review_status' ),
 					'auth_callback'     => $auth_callback,
 				)
@@ -98,7 +100,7 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 					'type'              => 'integer',
 					'single'            => true,
 					'default'           => 0,
-					'show_in_rest'      => true,
+					'show_in_rest'      => $edit_only,
 					'sanitize_callback' => 'absint',
 					'auth_callback'     => $auth_callback,
 				)
@@ -111,7 +113,7 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 					'type'              => 'string',
 					'single'            => true,
 					'default'           => '',
-					'show_in_rest'      => true,
+					'show_in_rest'      => $edit_only,
 					'sanitize_callback' => 'sanitize_text_field',
 					'auth_callback'     => $auth_callback,
 				)
@@ -124,7 +126,7 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 					'type'              => 'string',
 					'single'            => true,
 					'default'           => '',
-					'show_in_rest'      => true,
+					'show_in_rest'      => $edit_only,
 					'sanitize_callback' => 'sanitize_textarea_field',
 					'auth_callback'     => $auth_callback,
 				)
@@ -1035,6 +1037,10 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 		 * @return string
 		 */
 		public static function render_shortcode( $atts = array() ) {
+			if ( ! is_user_logged_in() ) {
+				return '';
+			}
+
 			$parsed  = shortcode_atts(
 				array(
 					'root' => 0,

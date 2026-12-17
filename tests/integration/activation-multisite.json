@@ -1,0 +1,9 @@
+{
+  "steps": [
+    { "step": "enableMultisite" },
+    {
+      "step": "runPHP",
+      "code": "<?php require '/wordpress/wp-load.php'; wp_set_current_user(1); $phase = 'network'; require '/wordpress/wp-content/plugins/wp-mem/tests/integration/activation.php';"
+    }
+  ]
+}

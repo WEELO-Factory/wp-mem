@@ -1,0 +1,9 @@
+{
+  "steps": [
+    { "step": "activatePlugin", "pluginPath": "wp-mem/wp-mem.php" },
+    {
+      "step": "runPHP",
+      "code": "<?php require '/wordpress/wp-load.php'; try { require '/wordpress/wp-content/plugins/wp-mem/tests/integration/posts.php'; } catch (Throwable $e) { echo $e; exit(1); }"
+    }
+  ]
+}

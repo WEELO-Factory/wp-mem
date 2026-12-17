@@ -71,25 +71,7 @@ if ( ! function_exists( 'wp_mem_feature_18_is_workspace_reading' ) ) {
 	 * @return bool
 	 */
 	function wp_mem_feature_18_is_workspace_reading( $hook_suffix = '' ) {
-		$is_reading = false;
-
-		if ( is_admin() ) {
-			// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only screen check.
-			$page = isset( $_GET['page'] ) ? sanitize_key( wp_unslash( $_GET['page'] ) ) : '';
-			if ( 'wp-mem' === $page || 0 === strpos( $page, 'wp-mem-' ) ) {
-				$is_reading = true;
-			} elseif ( is_string( $hook_suffix ) && false !== strpos( $hook_suffix, 'wp-mem' ) ) {
-				$is_reading = true;
-			}
-		} else {
-			// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only workspace reading query check.
-			$embed = isset( $_GET['wp_mem_embed'] ) ? sanitize_text_field( wp_unslash( $_GET['wp_mem_embed'] ) ) : '';
-			// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only workspace reading query check.
-			$reading = isset( $_GET['wp_mem_reading'] ) ? sanitize_text_field( wp_unslash( $_GET['wp_mem_reading'] ) ) : '';
-			if ( '1' === $embed || '1' === $reading ) {
-				$is_reading = true;
-			}
-		}
+		$is_reading = function_exists( 'wp_mem_is_workspace_request' ) && wp_mem_is_workspace_request();
 
 		/**
 		 * Filter whether the current request is a wp-mem workspace reading view.
@@ -472,7 +454,7 @@ if ( ! function_exists( 'wp_mem_feature_18_handle_contrast_post' ) ) {
 
 		$redirect = wp_get_referer();
 		if ( ! $redirect ) {
-			$redirect = admin_url( 'admin.php?page=wp-mem' );
+			$redirect = wp_mem_entry_workspace_url();
 		}
 
 		wp_safe_redirect( $redirect );

@@ -279,7 +279,7 @@ function wp_mem_transfer_sharing_can( $post_id, $level = 'read' ) {
  */
 function wp_mem_transfer_can_read_page( $post ) {
 	$post = get_post( $post );
-	if ( ! ( $post instanceof WP_Post ) || ! in_array( $post->post_type, array( 'page', 'wp_mem_record' ), true ) ) {
+	if ( ! ( $post instanceof WP_Post ) || ! in_array( $post->post_type, WP_MEM_DOCUMENT_TYPES, true ) ) {
 		return false;
 	}
 
@@ -2087,7 +2087,7 @@ function wp_mem_transfer_rest_import( WP_REST_Request $request ) {
 		}
 
 		// Pass 3: Rewrite local links & images and persist sanitized block content.
-		$workspace_base = admin_url( 'admin.php?page=wp-mem' );
+		$workspace_base = wp_mem_entry_workspace_url();
 		foreach ( $inspected['pages'] as $page ) {
 			if ( ! isset( $path_to_page_id[ $page['path'] ] ) ) {
 				continue;
@@ -2570,7 +2570,7 @@ function wp_mem_transfer_rest_list_trash() {
 	$retention_days = wp_mem_transfer_trash_retention_days();
 	$trashed        = get_posts(
 		array(
-			'post_type'      => array( 'page', 'wp_mem_record' ),
+			'post_type'      => WP_MEM_DOCUMENT_TYPES,
 			'post_status'    => 'trash',
 			'posts_per_page' => 100,
 			'orderby'        => 'modified',
@@ -2582,7 +2582,7 @@ function wp_mem_transfer_rest_list_trash() {
 	$items = array();
 
 	foreach ( $trashed as $post ) {
-		if ( ! ( $post instanceof WP_Post ) || ! in_array( $post->post_type, array( 'page', 'wp_mem_record' ), true ) || 'trash' !== $post->post_status ) {
+		if ( ! ( $post instanceof WP_Post ) || ! in_array( $post->post_type, WP_MEM_DOCUMENT_TYPES, true ) || 'trash' !== $post->post_status ) {
 			continue;
 		}
 		// Only show trashed pages the current user has permission to manage/restore.
@@ -2600,13 +2600,14 @@ function wp_mem_transfer_rest_list_trash() {
 
 		$items[] = array(
 			'id'             => (int) $post->ID,
+			'postType'       => $post->post_type,
 			'title'          => html_entity_decode( get_the_title( $post ), ENT_QUOTES | ENT_HTML5, 'UTF-8' ),
 			'trashedAt'      => $trash_time > 0 ? gmdate( 'c', $trash_time ) : '',
 			'daysInTrash'    => $days_in_trash,
 			'daysRemaining'  => $retention_days > 0 ? max( 0, $retention_days - $days_in_trash ) : 0,
 			'retentionDays'  => $retention_days,
 			'expired'        => $expired,
-			'parentId'       => (int) $post->post_parent,
+			'parentId'       => 'page' === $post->post_type ? (int) $post->post_parent : 0,
 			'previousStatus' => '' !== $prev_status ? $prev_status : 'draft',
 			'canRestore'     => ! $expired,
 		);
@@ -2630,7 +2631,7 @@ function wp_mem_transfer_rest_trash_page( WP_REST_Request $request ) {
 	$page_id = (int) $request->get_param( 'id' );
 	$post    = get_post( $page_id );
 
-	if ( ! ( $post instanceof WP_Post ) || ! in_array( $post->post_type, array( 'page', 'wp_mem_record' ), true ) || 'trash' === $post->post_status ) {
+	if ( ! ( $post instanceof WP_Post ) || ! in_array( $post->post_type, WP_MEM_DOCUMENT_TYPES, true ) || 'trash' === $post->post_status ) {
 		return new WP_Error( 'wp_mem_not_found', __( 'Page could not be found.', 'wp-mem' ), array( 'status' => 404 ) );
 	}
 
@@ -2665,7 +2666,7 @@ function wp_mem_transfer_rest_restore_trash( WP_REST_Request $request ) {
 	$page_id = (int) $request->get_param( 'id' );
 	$post    = get_post( $page_id );
 
-	if ( ! ( $post instanceof WP_Post ) || ! in_array( $post->post_type, array( 'page', 'wp_mem_record' ), true ) || 'trash' !== $post->post_status ) {
+	if ( ! ( $post instanceof WP_Post ) || ! in_array( $post->post_type, WP_MEM_DOCUMENT_TYPES, true ) || 'trash' !== $post->post_status ) {
 		return new WP_Error( 'wp_mem_not_in_trash', __( 'Page was not found in the trash.', 'wp-mem' ), array( 'status' => 404 ) );
 	}
 
@@ -2686,19 +2687,25 @@ function wp_mem_transfer_rest_restore_trash( WP_REST_Request $request ) {
 		}
 	}
 
+	// Core restores to draft first, which clears the public choice. Only carry
+	// it forward if the document was explicitly published before it was trashed.
 	$prev_status = (string) get_post_meta( $post->ID, '_wp_trash_meta_status', true );
-	$untrashed   = wp_untrash_post( $page_id );
+	if ( 'publish' === $prev_status && 'wp_mem_record' !== $post->post_type && '1' !== get_post_meta( $page_id, '_wp_mem_explicit_public', true ) ) {
+		$prev_status = 'private';
+	}
+	$untrashed = wp_untrash_post( $page_id );
 
 	if ( ! $untrashed ) {
 		return new WP_Error( 'wp_mem_restore_failed', __( 'Could not restore the page from the trash.', 'wp-mem' ), array( 'status' => 500 ) );
 	}
 
-	// Preserve original visibility (e.g., private or publish) when user holds publish_pages.
-	if ( in_array( $prev_status, array( 'publish', 'private' ), true ) && current_user_can( 'publish_pages' ) ) {
+	$type = get_post_type_object( $post->post_type );
+	if ( in_array( $prev_status, array( 'publish', 'private' ), true ) && current_user_can( 'edit_post', $page_id ) && current_user_can( $type->cap->publish_posts ) ) {
 		wp_update_post(
 			array(
-				'ID'          => $page_id,
-				'post_status' => $prev_status,
+				'ID'            => $page_id,
+				'post_status'   => $prev_status,
+				'wp_mem_public' => 'publish' === $prev_status,
 			)
 		);
 	}
@@ -2710,7 +2717,7 @@ function wp_mem_transfer_rest_restore_trash( WP_REST_Request $request ) {
 			'id'       => $page_id,
 			'title'    => $restored ? html_entity_decode( get_the_title( $restored ), ENT_QUOTES | ENT_HTML5, 'UTF-8' ) : '',
 			'status'   => $restored ? $restored->post_status : 'draft',
-			'parentId' => $restored ? (int) $restored->post_parent : 0,
+			'parentId' => $restored && 'page' === $restored->post_type ? (int) $restored->post_parent : 0,
 			'restored' => true,
 		)
 	);

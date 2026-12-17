@@ -172,7 +172,6 @@ function wp_mem_feature_5_register_blocks() {
 				),
 			),
 			'editor_script'   => 'wp-mem-feature-5-editor',
-			'view_script'     => 'wp-mem-feature-5-view',
 			'uses_context'    => array( 'postId' ),
 			'style'           => 'wp-mem-feature-5-style',
 			'render_callback' => 'wp_mem_feature_5_render_checklist',
@@ -255,6 +254,7 @@ function wp_mem_feature_5_render_checklist( $attributes, $content = '', $block =
 
 	if ( $can_edit && ! $script_localized ) {
 		$script_localized = true;
+		wp_enqueue_script( 'wp-mem-feature-5-view' );
 		wp_add_inline_script(
 			'wp-mem-feature-5-view',
 			'window.wpMemFeature5 = ' . wp_json_encode(
@@ -529,9 +529,9 @@ function wp_mem_feature_5_register_rest_routes() {
 }
 add_action( 'rest_api_init', 'wp_mem_feature_5_register_rest_routes' );
 
-/** The workspace inserts rendered blocks after the initial admin document loads. */
-function wp_mem_feature_5_workspace_assets( $hook ) {
-	if ( 'toplevel_page_wp-mem' !== $hook ) {
+/** The workspace inserts rendered blocks after the initial document loads. */
+function wp_mem_feature_5_workspace_assets() {
+	if ( ! function_exists( 'wp_mem_is_workspace_request' ) || ! wp_mem_is_workspace_request() ) {
 		return;
 	}
 	wp_enqueue_style( 'wp-mem-feature-5-style' );
@@ -545,4 +545,4 @@ function wp_mem_feature_5_workspace_assets( $hook ) {
 		'before'
 	);
 }
-add_action( 'admin_enqueue_scripts', 'wp_mem_feature_5_workspace_assets' );
+add_action( 'wp_enqueue_scripts', 'wp_mem_feature_5_workspace_assets', 20 );

@@ -39,7 +39,7 @@
 				postId: editor.getCurrentPostId(),
 				postType: editor.getCurrentPostType(),
 				isSaving: editor.isSavingPost(),
-				status: editor.getEditedPostAttribute( 'status' ),
+				status: editor.getCurrentPostAttribute( 'status' ),
 			};
 		}, [] );
 

@@ -253,7 +253,8 @@ if ( ! function_exists( 'wp_mem_feature_27_inject_block_anchor' ) ) {
 			return $block_content;
 		}
 
-		$block_id = isset( $attrs['wpMemBlockId'] ) && is_string( $attrs['wpMemBlockId'] )
+		// Public links use the regular HTML id. Only the workspace needs the block metadata.
+		$block_id = is_user_logged_in() && isset( $attrs['wpMemBlockId'] ) && is_string( $attrs['wpMemBlockId'] )
 			? sanitize_html_class( trim( $attrs['wpMemBlockId'] ) )
 			: '';
 
@@ -404,6 +405,10 @@ if ( ! function_exists( 'wp_mem_feature_27_rest_resolve_permission' ) ) {
 	 * @return true|WP_Error
 	 */
 	function wp_mem_feature_27_rest_resolve_permission( WP_REST_Request $request ) {
+		if ( ! is_user_logged_in() ) {
+			return new WP_Error( 'wp_mem_forbidden', __( 'Sign in to resolve workspace links.', 'wp-mem' ), array( 'status' => 403 ) );
+		}
+
 		$page_id = wp_mem_feature_27_find_page_id_from_href( (string) $request['href'] );
 		if ( $page_id <= 0 ) {
 			return true;
@@ -430,7 +435,7 @@ if ( ! function_exists( 'wp_mem_feature_27_rest_page_permission' ) ) {
 	 */
 	function wp_mem_feature_27_rest_page_permission( WP_REST_Request $request ) {
 		$page_id = absint( $request['id'] );
-		if ( ! wp_mem_feature_27_user_can_view_page( $page_id, get_current_user_id() ) ) {
+		if ( ! is_user_logged_in() || ! wp_mem_feature_27_user_can_view_page( $page_id, get_current_user_id() ) ) {
 			return new WP_Error(
 				'wp_mem_forbidden',
 				__( 'You are not allowed to access this page.', 'wp-mem' ),
@@ -580,7 +585,7 @@ if ( ! function_exists( 'wp_mem_feature_27_enqueue_frontend_assets' ) ) {
 	 * @return void
 	 */
 	function wp_mem_feature_27_enqueue_frontend_assets() {
-		if ( is_admin() || ! is_singular( 'page' ) ) {
+		if ( ! is_user_logged_in() || is_admin() || ! is_singular( 'page' ) ) {
 			return;
 		}
 

@@ -20,9 +20,14 @@ function esc_html_e( $s ) { echo htmlspecialchars( $s ); }
 function esc_url( $s ) { return htmlspecialchars( $s ); }
 function esc_attr( $s ) { return htmlspecialchars( $s ); }
 function admin_url( $path = '' ) { return 'https://demo.invalid/wp-admin/' . $path; }
+function home_url( $path = '' ) { return 'https://demo.invalid/notes' . $path; }
+function wp_logout_url() { return 'https://demo.invalid/wp-login.php?action=logout'; }
 function is_admin() { return true; }
+function get_post_type_object( $type ) {
+	return (object) array( 'cap' => (object) array( 'create_posts' => 'edit_' . $type . 's' ) );
+}
 function current_user_can( $cap ) { return in_array( $cap, $GLOBALS['capabilities'] ?? array( 'read', 'edit_pages' ), true ); }
-function is_user_logged_in() { return true; }
+function is_user_logged_in() { return ! empty( $GLOBALS['user'] ?? 7 ); }
 function get_current_user_id() { return $GLOBALS['user'] ?? 7; }
 function get_current_blog_id() { return $GLOBALS['site'] ?? 2; }
 if ( ! function_exists( 'get_option' ) ) {
@@ -93,11 +98,11 @@ do_action( 'plugins_loaded' );
 do_action( 'rest_api_init' );
 echo count( $GLOBALS['routes'] ?? array() ) . " registered REST handlers have callable permission checks.\n";
 
-expect( false !== has_action( 'load-index.php', 'wp_mem_entry_maybe_redirect_dashboard' ), 'Missing route' );
-expect( redirected( 'load-index.php' ) === admin_url( 'admin.php?page=wp-mem' ), 'Default workspace' );
-$_GET['wp_mem_native'] = '1';
-expect( ! redirected( 'load-index.php' ), 'Native dashboard bypass' );
-$_GET = array();
+expect( false !== has_action( 'template_redirect', 'wp_mem_entry_frontend' ), 'Missing front end' );
+expect( ! redirected( 'load-index.php' ), 'The dashboard must stay native' );
+expect( wp_mem_entry_workspace_url() === home_url( '/' ), 'Workspace must support a home URL in a subdirectory' );
+add_action( 'wp_mem_test_legacy', 'wp_mem_entry_legacy_redirect' );
+expect( redirected( 'wp_mem_test_legacy' ) === home_url( '/' ), 'Old bookmarks must lead to the front end' );
 ob_start();
 wp_mem_entry_render_page();
 $html = ob_get_clean();
@@ -111,17 +116,24 @@ function wp_style_add_data() {}
 function wp_enqueue_script( $name, $url, $deps ) { $GLOBALS['scripts'][ $name ] = $deps; }
 function wp_add_inline_script( $name, $source, $position ) { $GLOBALS['inline'][ $name ][ $position ] = $source; }
 function wp_json_encode( $data, $flags = 0 ) { return json_encode( $data, $flags ); }
-wp_mem_entry_enqueue_assets( 'edit.php' );
+function wp_script_is( $name, $state ) { return 'wp-commands' === $name && '7.2' === $GLOBALS['wp_test_version']; }
+wp_mem_entry_enqueue_assets();
 expect( empty( $GLOBALS['scripts'] ), 'Workspace code leaked into a native screen' );
+$GLOBALS['wp_mem_initial_document'] = 0;
+$GLOBALS['user'] = 0;
+wp_mem_entry_enqueue_assets();
+expect( empty( $GLOBALS['scripts'] ), 'Anonymous visitor got workspace scripts' );
+$GLOBALS['user'] = 7;
 foreach ( array( '6.2', '7.2' ) as $version ) {
 	$GLOBALS['wp_test_version'] = $version;
-	wp_mem_entry_enqueue_assets( WP_MEM_SCREEN_ID );
+	wp_mem_entry_enqueue_assets();
 	$deps = $GLOBALS['scripts']['wp-mem-workspace'];
 	expect( in_array( 'wp-components', $deps, true ) && in_array( 'wp-element', $deps, true ), 'Missing core UI dependencies' );
 	expect( ( '7.2' === $version ) === in_array( 'wp-mem-dataviews', $deps, true ), 'Unexpected DataViews version gate' );
 	expect( str_starts_with( $GLOBALS['inline']['wp-mem-workspace']['before'], 'window.wpMemConfig = ' ), 'Missing configuration' );
 }
 
+unset( $GLOBALS['wp_mem_initial_document'] );
 $action = 'admin_post_' . WP_MEM_SWITCH_ACTION;
 $_SERVER['REQUEST_METHOD'] = 'POST';
 $_POST = array( 'target' => 'native', '_wpnonce' => 'bad' );
@@ -135,14 +147,14 @@ $_POST['_wpnonce'] = 'good';
 $_POST['redirect'] = 'https://example.org/';
 expect( redirected( $action ) === admin_url( 'index.php' ), 'Native mode destination' );
 $_SERVER['REQUEST_METHOD'] = 'GET';
-expect( ! redirected( 'load-index.php' ), 'Native preference' );
+expect( ! redirected( 'load-index.php' ) && 'native' === wp_mem_switch_get_mode(), 'Native preference' );
 $GLOBALS['site'] = 4;
-expect( (bool) redirected( 'load-index.php' ), 'Site option isolation' );
+expect( 'workspace' === wp_mem_switch_get_mode(), 'Site option isolation' );
 $GLOBALS['site'] = 2;
 $GLOBALS['user'] = 12;
-expect( (bool) redirected( 'load-index.php' ), 'User option isolation' );
+expect( 'workspace' === wp_mem_switch_get_mode(), 'User option isolation' );
 $GLOBALS['user'] = 7;
 $_SERVER['REQUEST_METHOD'] = 'POST';
 $_POST['target'] = 'workspace';
-expect( redirected( $action ) === admin_url( 'admin.php?page=wp-mem' ), 'Workspace destination' );
+expect( redirected( $action ) === home_url( '/' ), 'Workspace destination' );
 echo "Passed WordPress hook, routing, rendering and switch checks.\n";

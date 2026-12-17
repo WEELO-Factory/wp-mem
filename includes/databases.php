@@ -1292,7 +1292,7 @@ function wp_mem_databases_format_database( $db_post, $with_counts = false ) {
 		'defaultViewId'   => $default_view,
 		'presets'         => wp_mem_databases_get_presets( $db_post->ID ),
 		'templates'       => wp_mem_databases_get_templates( $db_post->ID ),
-		'link'            => admin_url( 'admin.php?page=wp-mem#/database/' . (int) $db_post->ID ),
+		'link'            => wp_mem_entry_workspace_url() . '#/database/' . (int) $db_post->ID,
 	);
 
 	if ( $with_counts ) {
@@ -2973,12 +2973,17 @@ function wp_mem_databases_rest_record_context( WP_REST_Request $request ) {
  * @return string
  */
 function wp_mem_databases_render_block( $attributes ) {
+	// A public document never publishes its linked workspace database.
+	if ( ! is_user_logged_in() ) {
+		return '';
+	}
+
 	$db_id   = (int) ( $attributes['databaseId'] ?? 0 );
 	$view_id = sanitize_text_field( (string) ( $attributes['viewId'] ?? '' ) );
 	$layout  = sanitize_key( (string) ( $attributes['layout'] ?? '' ) );
 	$per_page = max( 1, min( 100, (int) ( $attributes['perPage'] ?? 25 ) ) );
 
-	if ( $db_id <= 0 || ! is_user_logged_in() ) {
+	if ( $db_id <= 0 ) {
 		return '<div class="wm-db-embed wm-db-embed--restricted">' . esc_html__( 'Database unavailable.', 'wp-mem' ) . '</div>';
 	}
 
@@ -3037,7 +3042,7 @@ function wp_mem_databases_render_block( $attributes ) {
 
 		foreach ( $records as $rec ) {
 			$html .= '<tr data-record-id="' . esc_attr( (string) $rec['id'] ) . '">';
-			$html .= '<td><a href="' . esc_url( admin_url( 'admin.php?page=wp-mem#/read/' . (int) $rec['id'] ) ) . '">' . esc_html( (string) $rec['title'] ) . '</a></td>';
+			$html .= '<td><a href="' . esc_url( wp_mem_entry_workspace_url() . '#/read/' . (int) $rec['id'] ) . '">' . esc_html( (string) $rec['title'] ) . '</a></td>';
 			foreach ( $visible_ids as $fid ) {
 				if ( ! isset( $schema_map[ $fid ] ) ) {
 					continue;

@@ -113,7 +113,7 @@ function wp_mem_sharing_generate_id( $prefix ) {
 }
 
 /**
- * Validate that a post ID refers to a real, non-trashed WordPress page.
+ * Validate that a post ID refers to a real, non-trashed workspace document.
  *
  * @param int $page_id Post ID.
  * @return WP_Post|null
@@ -127,7 +127,7 @@ function wp_mem_sharing_get_valid_page( $page_id ) {
 	if ( ! ( $post instanceof WP_Post ) ) {
 		return null;
 	}
-	if ( ! in_array( $post->post_type, array( 'page', 'wp_mem_record' ), true ) ) {
+	if ( ! in_array( $post->post_type, WP_MEM_DOCUMENT_TYPES, true ) ) {
 		return null;
 	}
 	if ( in_array( $post->post_status, array( 'trash', 'auto-draft' ), true ) ) {
@@ -432,9 +432,7 @@ function wp_mem_sharing_can( $page_id, $level = 'read', $user_id = 0 ) {
 
 	// Core read / comment check for published or permitted private pages.
 	$core_can_read = false;
-	if ( 'publish' === $post->post_status && user_can( $user_id, 'read' ) ) {
-		$core_can_read = true;
-	} elseif ( 'private' === $post->post_status && user_can( $user_id, 'read_post', $post->ID ) ) {
+	if ( in_array( $post->post_status, array( 'publish', 'private' ), true ) && user_can( $user_id, 'read_post', $post->ID ) ) {
 		$core_can_read = true;
 	}
 
@@ -584,7 +582,7 @@ function wp_mem_sharing_on_save_page( $post_id, $post, $update ) {
 	if ( wp_is_post_revision( $post_id ) ) {
 		return;
 	}
-	if ( ! ( $post instanceof WP_Post ) || ! in_array( $post->post_type, array( 'page', 'wp_mem_record' ), true ) ) {
+	if ( ! ( $post instanceof WP_Post ) || ! in_array( $post->post_type, WP_MEM_DOCUMENT_TYPES, true ) ) {
 		return;
 	}
 	if ( ! $update ) {
@@ -597,6 +595,7 @@ function wp_mem_sharing_on_save_page( $post_id, $post, $update ) {
 	update_post_meta( $post_id, '_wp_mem_collab_revision', max( 1, $current ) + 1 );
 }
 add_action( 'save_post_page', 'wp_mem_sharing_on_save_page', 20, 3 );
+add_action( 'save_post_post', 'wp_mem_sharing_on_save_page', 20, 3 );
 add_action( 'save_post_wp_mem_record', 'wp_mem_sharing_on_save_page', 20, 3 );
 
 /**
@@ -779,7 +778,7 @@ function wp_mem_sharing_notify_discussion( $post, $actor_id, $scope, $thread_id,
 	$actor      = get_userdata( $actor_id );
 	$actor_name = $actor ? $actor->display_name : __( 'A collaborator', 'wp-mem' );
 	$page_title = '' !== trim( $post->post_title ) ? $post->post_title : __( 'Untitled page', 'wp-mem' );
-	$url        = admin_url( 'admin.php?page=wp-mem#/read/' . absint( $post->ID ) );
+	$url        = wp_mem_entry_workspace_url() . '#/read/' . absint( $post->ID );
 
 	$recipients = array();
 
@@ -1147,11 +1146,10 @@ function wp_mem_sharing_get_post_lock( $page_id ) {
 function wp_mem_sharing_build_token_url( $page_id, $param, $token ) {
 	return add_query_arg(
 		array(
-			'page'        => 'wp-mem',
 			$param        => $token,
 			'wp_mem_page' => absint( $page_id ),
 		),
-		admin_url( 'admin.php' )
+		wp_mem_entry_workspace_url()
 	);
 }
 
@@ -1663,6 +1661,7 @@ function wp_mem_sharing_rest_get_page( WP_REST_Request $request ) {
 		array(
 			'page'         => array(
 				'id'                => (int) $post->ID,
+				'postType'          => $post->post_type,
 				'title'             => '' !== trim( $post->post_title ) ? $post->post_title : __( 'Untitled page', 'wp-mem' ),
 				'status'            => (string) $post->post_status,
 				'liveEditing'       => $access['edit'] && is_file( WP_MEM_DIR . 'src/collaboration/61.mjs' ),
@@ -2845,7 +2844,7 @@ function wp_mem_sharing_rest_mentions( WP_REST_Request $request ) {
 	// 2. Accessible pages matching query.
 	$pages      = array();
 	$query_args = array(
-		'post_type'      => 'page',
+		'post_type'      => array( 'page', 'post' ),
 		'post_status'    => array( 'publish', 'private', 'draft', 'pending' ),
 		'posts_per_page' => 25,
 		'orderby'        => 'modified',
@@ -3181,7 +3180,7 @@ function wp_mem_sharing_enqueue_editor_bridge( $hook_suffix ) {
 	}
 
 	$screen = function_exists( 'get_current_screen' ) ? get_current_screen() : null;
-	if ( $screen && ! in_array( $screen->post_type, array( 'page', 'wp_mem_record' ), true ) ) {
+	if ( $screen && ! in_array( $screen->post_type, WP_MEM_DOCUMENT_TYPES, true ) ) {
 		return;
 	}
 

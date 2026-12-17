@@ -1,69 +1,30 @@
 import { phpCasesFor } from './support/admin-php.mjs';
 
-const check = phpCasesFor('entry');
+const route = (description, request, surface) =>
+    phpCasesFor('entry')(78, 'wp_mem_home_route', description, request, surface);
 
-check(
-    78,
-    'wp_mem_home_route',
-    "An ordinary dashboard visit by a reader opens the workspace.",
-    {
-        "screen": "dashboard",
-        "method": "GET",
-        "canRead": true,
-        "mode": "workspace"
-    },
-    "workspace",
+const home = { method: 'GET', home: true };
+const reader = { loggedIn: true, canRead: true };
+route('A reader opens the workspace on the site homepage.', { ...home, ...reader }, 'workspace');
+route(
+    'A signed-in reader still gets the workspace on a public homepage.',
+    { ...home, ...reader, publicHome: true },
+    'workspace'
 );
-
-check(
-    78,
-    'wp_mem_home_route',
-    "An explicit recovery link opens native admin even when the workspace is preferred.",
-    {
-        "screen": "dashboard",
-        "method": "GET",
-        "canRead": true,
-        "mode": "workspace",
-        "bypass": true
-    },
-    "native",
+route('Anonymous homepage visits lead to WordPress login.', home, 'login');
+route(
+    'Logged-out visitors see a selected public homepage through the theme.',
+    { ...home, publicHome: true },
+    'native'
 );
-
-check(
-    78,
-    'wp_mem_home_route',
-    "Opening Plugins by its direct URL leaves WordPress in control.",
-    {
-        "screen": "plugins",
-        "method": "GET",
-        "canRead": true,
-        "mode": "workspace"
-    },
-    "native",
+route(
+    'An invitation needs login even on a public homepage.',
+    { ...home, publicHome: true, invitation: true },
+    'login'
 );
-
-check(
-    78,
-    'wp_mem_home_route',
-    "A dashboard POST passes through without a redirect.",
-    {
-        "screen": "dashboard",
-        "method": "POST",
-        "canRead": true,
-        "mode": "workspace"
-    },
-    "native",
-);
-
-check(
-    78,
-    'wp_mem_home_route',
-    "Network dashboards never redirect into a single site’s workspace.",
-    {
-        "screen": "dashboard",
-        "method": "GET",
-        "canRead": true,
-        "network": true
-    },
-    "native",
-);
+route('Public permalinks keep the theme for visitors.', { document: true }, 'native');
+route('Signed-in readers open individual documents in wp-mem.', { ...reader, document: true }, 'workspace');
+route('Logged-in accounts without read access cannot open the workspace.', { ...home, loggedIn: true }, 'native');
+route('An explicit wp-admin link always opens core.', { ...reader, screen: 'dashboard' }, 'native');
+route('A homepage POST passes through without a redirect.', { ...home, ...reader, method: 'POST' }, 'native');
+route('A HEAD request receives the same login redirect as GET.', { ...home, method: 'HEAD' }, 'login');

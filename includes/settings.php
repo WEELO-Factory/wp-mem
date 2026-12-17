@@ -45,16 +45,16 @@ function wp_mem_settings_render() {
 			<?php wp_nonce_field( 'wp_mem_save_settings' ); ?>
 			<table class="form-table" role="presentation">
 				<tr>
-					<th scope="row"><?php esc_html_e( 'Default dashboard', 'wp-mem' ); ?></th>
+					<th scope="row"><?php esc_html_e( 'After login', 'wp-mem' ); ?></th>
 					<td id="wp-mem-dashboard-setting">
 						<input type="hidden" name="default_mode" value="native">
 						<label>
 							<input type="checkbox" role="switch" id="wp-mem-default-mode" name="default_mode" value="workspace"
 								aria-describedby="wp-mem-default-help" <?php checked( wp_mem_default_admin_mode(), 'workspace' ); ?>>
-							<?php esc_html_e( 'Open wp-mem by default', 'wp-mem' ); ?>
+							<?php esc_html_e( 'Open wp-mem after login', 'wp-mem' ); ?>
 						</label>
 						<p class="description" id="wp-mem-default-help">
-							<?php esc_html_e( 'Turn this off to open wp-admin. Saving applies to you and anyone who hasn’t chosen a dashboard on this site.', 'wp-mem' ); ?>
+							<?php esc_html_e( 'Choose the default destination for sign-ins without a return link. The site homepage always opens wp-mem for signed-in users. Direct wp-admin links always open WordPress.', 'wp-mem' ); ?>
 						</p>
 					</td>
 				</tr>

@@ -63,7 +63,15 @@ export function createWorkspace(root, config, apiFetch) {
             return false;
         }
         if (historyMode && fragment(next) !== win.location.hash) {
-            win.history[historyMode](null, '', fragment(next));
+            // Keep the original permalink in browser history. Later views
+            // belong to the workspace root, even on a subdirectory install.
+            const home = historyMode === 'pushState' && config.initialId && config.workspaceUrl;
+            const target = new URL(fragment(next), home || win.location.href);
+            win.history[historyMode](
+                null,
+                '',
+                target.origin === win.location.origin ? target.href : fragment(next)
+            );
         }
         active = next;
         emit('route', next);
@@ -110,8 +118,15 @@ export function createWorkspace(root, config, apiFetch) {
             return navigate(next, 'pushState');
         },
         start() {
-            win.addEventListener('hashchange', () => navigate(parseRoute(win.location.hash)).catch(report));
-            return navigate(parseRoute(win.location.hash), 'replaceState');
+            // Back and Forward may cross from a workspace URL to a permalink.
+            // Those entries have different paths, so hashchange alone misses them.
+            win.addEventListener('popstate', () => navigate(parseRoute(win.location.hash)).catch(report));
+            // A permalink opens its document inside the same authenticated app.
+            const initial =
+                config.initialId && !win.location.hash.startsWith('#/')
+                    ? { view: 'read', id: config.initialId }
+                    : parseRoute(win.location.hash);
+            return navigate(initial, 'replaceState');
         },
     };
     return app;

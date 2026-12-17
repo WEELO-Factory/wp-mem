@@ -399,6 +399,19 @@ if ( ! function_exists( 'wp_mem_mentions_render_resolved_html' ) ) {
 				$kind  = isset( $attrs['data-wp-mem-mention-kind'] ) ? $attrs['data-wp-mem-mention-kind'] : '';
 				$id    = isset( $attrs['data-wp-mem-mention-id'] ) ? $attrs['data-wp-mem-mention-id'] : '';
 
+				if ( ! is_user_logged_in() ) {
+					// Keep the author's text without looking up workspace member profiles.
+					if ( 'page' !== $kind ) {
+						return esc_html( wp_strip_all_tags( $matches[3] ) );
+					}
+
+					$page = absint( $id ) ? get_post( absint( $id ) ) : null;
+					if ( ! $page || ! is_post_publicly_viewable( $page ) || post_password_required( $page ) ) {
+						return esc_html__( 'Restricted page', 'wp-mem' );
+					}
+					return sprintf( '<a href="%s">%s</a>', esc_url( get_permalink( $page ) ), esc_html( get_the_title( $page ) ) );
+				}
+
 				if ( 'person' === $kind ) {
 					$user_id = absint( $id );
 					$user    = $user_id > 0 ? get_userdata( $user_id ) : false;
@@ -562,6 +575,10 @@ if ( ! function_exists( 'wp_mem_mentions_enqueue_frontend_assets' ) ) {
 	 * Enqueue minimal mention chip styles on the frontend.
 	 */
 	function wp_mem_mentions_enqueue_frontend_assets() {
+		if ( ! function_exists( 'wp_mem_is_workspace_request' ) || ! wp_mem_is_workspace_request() ) {
+			return;
+		}
+
 		wp_register_style( 'wp-mem-inline-mentions-front', false, array(), '1.0.0' );
 		wp_enqueue_style( 'wp-mem-inline-mentions-front' );
 		wp_add_inline_style( 'wp-mem-inline-mentions-front', wp_mem_mentions_styles_css() );

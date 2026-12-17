@@ -1,8 +1,8 @@
 <?php
 /**
  * Plugin Name: wp-mem
- * Description: Calm writing workspace inside WordPress admin with reversible native admin access.
- * Version: 0.0.3
+ * Description: A private writing workspace on the front end of WordPress with deliberate public publishing.
+ * Version: 0.0.4
  * Requires at least: 6.2
  * Requires PHP: 8.1
  * License: GPL-2.0-or-later
@@ -16,7 +16,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 }
 
 if ( ! defined( 'WP_MEM_VERSION' ) ) {
-	define( 'WP_MEM_VERSION', '0.0.3' );
+	define( 'WP_MEM_VERSION', '0.0.4' );
 }
 
 if ( ! defined( 'WP_MEM_FILE' ) ) {
@@ -74,6 +74,10 @@ function wp_mem_bootstrap_load() {
 }
 
 if ( function_exists( 'add_action' ) ) {
+	if ( defined( 'WP_PLUGIN_DIR' ) ) {
+		register_activation_hook( WP_MEM_FILE, 'wp_mem_privacy_activate' );
+	}
+
 	if ( function_exists( 'did_action' ) && did_action( 'plugins_loaded' ) ) {
 		wp_mem_bootstrap_load();
 	} else {

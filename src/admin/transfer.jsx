@@ -52,12 +52,8 @@ export function TransferActions() {
         : [
               { title: 'Export Markdown', onClick: () => download('page/' + page.id + '?format=markdown') },
               { title: 'Export HTML', onClick: () => download('page/' + page.id + '?format=html') },
-              ...(page.canEdit
-                  ? [
-                        { title: 'Version history', onClick: () => open('history') },
-                        { title: 'Move to trash', onClick: () => open('trash-page') },
-                    ]
-                  : []),
+              ...(page.canNativeEdit ? [{ title: 'Version history', onClick: () => open('history') }] : []),
+              ...(page.canDelete ? [{ title: 'Move to trash', onClick: () => open('trash-page') }] : []),
           ];
     return (
         <DropdownMenu icon={moreVertical} label={database ? 'Export' : 'Export and history'} controls={controls} />
@@ -279,7 +275,7 @@ function Trash() {
     if (item)
         return (
             <FormDialog
-                title="Restore page?"
+                title={item.postType === 'post' ? 'Restore post?' : 'Restore page?'}
                 submit="Restore"
                 close={() => select(null)}
                 save={async () => {
@@ -346,7 +342,7 @@ function History({ page }) {
                 submit="Restore"
                 save={restore}
             >
-                The current version will remain in the page history.
+                The current version will remain in the version history.
             </FormDialog>
         );
     const options = history.data?.revisions.map((item) => ({

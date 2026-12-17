@@ -26,6 +26,7 @@ import {
     moreVertical,
     page,
     pencil,
+    postContent,
     plus,
     search,
     starEmpty,
@@ -49,6 +50,7 @@ const destinations = {
     read: Document,
     edit: Document,
     new: Document,
+    'new-post': Document,
     databases: Directory,
     database: Database,
 };
@@ -92,7 +94,7 @@ function PageTree({ pages, tree, current }) {
                 )}
                 <Button
                     className="wm-page-name"
-                    icon={parents.has(id) ? undefined : page}
+                    icon={parents.has(id) ? undefined : byId.get(id).postType === 'post' ? postContent : page}
                     data-wm-action="tree-open"
                     data-id={id}
                     title={title}
@@ -118,7 +120,11 @@ function PageTree({ pages, tree, current }) {
 
 function Navigation({ dismiss }) {
     const { app, route, tree, collections, unread, open, current } = useWorkspace();
-    const { active, showNew } = frameState({ active: route.view, canCreate: app.config.canCreate });
+    const { active, showNew } = frameState({
+        active: route.view,
+        canCreate: app.config.canCreate,
+        canCreatePost: app.config.canCreatePost,
+    });
     const native = useRef();
     const touch = useRef();
     useLayoutEffect(() => {
@@ -178,6 +184,7 @@ function Navigation({ dismiss }) {
                     {row('home', 'Home', home)}
                     {row('inbox', unread ? 'Inbox (' + unread + ')' : 'Inbox', inbox)}
                     {showNew && row('new', 'New page', plus)}
+                    {app.config.canCreatePost && row('new-post', 'New post', postContent)}
                     {showNew && row('capture', 'Quick capture', pencil, () => open('capture'))}
                 </Flex>
                 {!tree.data && <Loading resource={tree} />}
@@ -270,7 +277,8 @@ function Home() {
     const groups = [
         ['Recently visited', tree.data?.recents],
         ['Favorites', tree.data?.pinItems],
-        ['Pages', tree.data?.pages],
+        ['Pages', tree.data?.pages.filter((item) => item.postType !== 'post')],
+        ['Posts', tree.data?.pages.filter((item) => item.postType === 'post')],
         ['Databases', collections.data?.databases],
     ];
     return (
@@ -290,6 +298,15 @@ function Home() {
                 {app.config.canCreate && (
                     <Button variant="primary" icon={plus} onClick={() => app.go('new')}>
                         New page
+                    </Button>
+                )}
+                {app.config.canCreatePost && (
+                    <Button
+                        variant={app.config.canCreate ? 'secondary' : 'primary'}
+                        icon={postContent}
+                        onClick={() => app.go('new-post')}
+                    >
+                        New post
                     </Button>
                 )}
                 <Button variant="secondary" icon={search} onClick={() => open('search')}>
@@ -421,7 +438,13 @@ function Shell({ app, ready }) {
             app.register(name, (next) => {
                 setRoute((previous) => ({ ...next, generation: (previous.generation || 0) + 1 }));
                 setHeader({
-                    title: { home: 'Home', inbox: 'Inbox', new: 'New page', databases: 'Databases' }[name],
+                    title: {
+                        home: 'Home',
+                        inbox: 'Inbox',
+                        new: 'New page',
+                        'new-post': 'New post',
+                        databases: 'Databases',
+                    }[name],
                 });
                 open(null);
                 toggle('navigate');
@@ -518,7 +541,14 @@ function Shell({ app, ready }) {
                         <SnackbarList notices={notices} onRemove={remove} />
                     </div>
                 </main>
-                {window.wp?.commands?.useCommands && window.wp.commands.useCommandLoader && <CoreCommands />}
+                {window.wp?.commands?.CommandMenu &&
+                    window.wp.commands.useCommands &&
+                    window.wp.commands.useCommandLoader && (
+                        <>
+                            <window.wp.commands.CommandMenu />
+                            <CoreCommands />
+                        </>
+                    )}
                 <Commands />
                 <DatabaseDialogs />
             </Sharing>
@@ -527,8 +557,7 @@ function Shell({ app, ready }) {
     );
 }
 
-// A rendering failure must always restore native WordPress navigation and
-// the signed switch, including failures after the first successful render.
+// Keep the signed admin switch available even if a component fails after boot.
 class WorkspaceBoundary extends Component {
     state = { failed: false };
     static getDerivedStateFromError() {

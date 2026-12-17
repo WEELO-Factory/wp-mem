@@ -1,6 +1,8 @@
 # wp-mem
 
-A WordPress workspace for writing, organizing pages and tracking projects. [Download the latest plugin](https://github.com/p3ob7o/wp-mem/releases/latest) or [choose your default dashboard](docs/wp-admin.md#choose-the-default-dashboard).
+A private WordPress workspace for writing, organizing posts and pages, and tracking projects. [Download the latest release](https://github.com/p3ob7o/wp-mem/releases/latest) or [read the workspace guide](docs/wp-admin.md).
+
+**Before activating or upgrading this build, back up your database.** Existing published and scheduled posts and pages become private, with exceptions for a public static homepage and deliberate public choices. [Review the migration and access rules](docs/wp-admin.md#before-activating-or-upgrading).
 
 Read [Database views, storage and upgrades](docs/databases.md) for the WordPress DataViews integration and index recovery steps.
 

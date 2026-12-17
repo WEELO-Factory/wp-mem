@@ -34,7 +34,7 @@
 			return {
 				postId: editor.getCurrentPostId(),
 				postType: editor.getCurrentPostType(),
-				status: editor.getEditedPostAttribute( 'status' ),
+				status: editor.getCurrentPostAttribute( 'status' ),
 			};
 		}, [] );
 
