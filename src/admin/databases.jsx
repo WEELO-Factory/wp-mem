@@ -1083,9 +1083,10 @@ function ViewDialog({ db, type, saved, people, setView }) {
     const change = (key) => (value) => set((previous) => ({ ...previous, [key]: value }));
     const save = async () => {
         const path = endpoint(db) + '/views';
+        const { id: _viewId, effectiveLayout: _effectiveLayout, ...payload } = values;
         const result = await app.api(creating ? path : path + '/' + saved.id, {
             method: creating ? 'POST' : 'PATCH',
-            data: values,
+            data: payload,
         });
         setView(result.view.id);
         app.emit('pages-changed');

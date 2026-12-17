@@ -113,6 +113,22 @@ export function extractMentionQuery(text, caretIndex) {
 	};
 }
 
+export function encodePageMentions(content, mentions) {
+	let text = String(content || '');
+	if (!text || !Array.isArray(mentions) || mentions.length === 0) {
+		return text;
+	}
+	const pages = mentions
+		.filter((m) => m && m.type === 'page' && Number(m.id) > 0 && typeof m.label === 'string' && m.label.trim())
+		.sort((a, b) => b.label.length - a.label.length);
+	for (const page of pages) {
+		const label = page.label.trim();
+		const token = `[[page:${Number(page.id)}]]`;
+		text = text.split('@' + label).join(token).split(label).join(token);
+	}
+	return text;
+}
+
 export function randomSessionId(userId) {
 	const rand = Math.random().toString(36).slice(2, 10);
 	return `wm_${Number(userId || 0)}_${Date.now().toString(36)}_${rand}`;

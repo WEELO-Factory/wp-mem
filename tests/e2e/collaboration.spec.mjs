@@ -776,8 +776,14 @@ test('#66 conceals a private page title in both the mention tag and the shared c
     await site.open(page, 'read/' + host);
     const discuss = await openDiscussDialog(page);
     await typeComposerMention(discuss, 'Post comment', 'Please review ', 'Executive', 'Executive Compensation');
+    await typeComposerMention(discuss, 'Post comment', 'with ', 'reader', 'reader');
     await discuss.getByRole('button', { name: 'Post comment' }).click();
     await expect(discuss.locator('span', { hasText: 'Executive Compensation' })).toBeVisible();
+
+    // Stored raw comment text does not persist the restricted page title in plain text.
+    const storedComments = await site.api('GET', `/wp/v2/comments?post=${host}&context=edit`);
+    expect(storedComments.length).toBeGreaterThan(0);
+    expect(storedComments[0].content.raw).not.toContain('Executive Compensation');
 
     const reader = await site.login('reader');
     await site.open(reader, 'read/' + host);
@@ -785,6 +791,23 @@ test('#66 conceals a private page title in both the mention tag and the shared c
     await expect(readerDiscuss.locator('span', { hasText: 'Private page' })).toBeVisible();
     await expect(readerDiscuss.locator('p', { hasText: 'Please review' })).toBeVisible();
     await expect(readerDiscuss).not.toContainText('Executive Compensation');
+
+    // Inbox and email notifications also conceal the private page title.
+    await site.open(reader, 'inbox');
+    await expect(reader.locator('#wm-content')).toContainText('Private page');
+    await expect(reader.locator('#wm-content')).not.toContainText('Executive Compensation');
+
+    await reader.locator('#wm-sidebar [data-wm-action="search"]').click();
+    const search = reader.getByRole('dialog', { name: 'Search workspace' });
+    await search.getByRole('searchbox', { name: 'Search' }).fill('Please review');
+    const results = search.getByRole('menu', { name: 'Results and actions' });
+    await expect(results).toContainText('Please review Private page with @reader');
+    await expect(results).not.toContainText('Executive Compensation');
+
+    const readerMail = site.mail().find((m) => m.to === 'reader@example.test' && /mentioned you/.test(m.subject));
+    expect(readerMail, 'Mention email delivered to reader').toBeTruthy();
+    expect(readerMail.message).toContain('Private page');
+    expect(readerMail.message).not.toContain('Executive Compensation');
 });
 
 // #67 — Notify people about mentions and replies

@@ -22,6 +22,7 @@ import {
     HEARTBEAT_INTERVAL_MS,
     MAX_BACKOFF_MS,
     extractMentionQuery,
+    encodePageMentions,
 } from './sharing.mjs';
 import { openLiveSession } from './sharing-live.mjs';
 
@@ -510,7 +511,11 @@ function Composer({ label, submit }) {
                 isBusy={busy}
                 onClick={() =>
                     run(async () => {
-                        await submit({ content, mentions });
+                        const encoded = encodePageMentions(content, mentions);
+                        const payloadMentions = mentions.map((m) =>
+                            m.type === 'page' ? { type: 'page', id: m.id } : m
+                        );
+                        await submit({ content: encoded, mentions: payloadMentions });
                         set('');
                         select([]);
                         search(null);

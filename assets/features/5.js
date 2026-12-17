@@ -38,6 +38,99 @@
         return candidate;
     }
 
+    function richTextToHtml(value) {
+        if (typeof value === 'string') {
+            return value;
+        }
+        if (value && typeof value.toHTMLString === 'function') {
+            return value.toHTMLString();
+        }
+        if (
+            value &&
+            typeof value === 'object' &&
+            typeof value.text === 'string' &&
+            window.wp &&
+            window.wp.richText &&
+            typeof window.wp.richText.toHTMLString === 'function'
+        ) {
+            return window.wp.richText.toHTMLString({ value: value });
+        }
+        if (value && typeof value.toString === 'function' && value.toString !== Object.prototype.toString) {
+            return value.toString();
+        }
+        return '';
+    }
+
+    function collectListBlockItems(blocks, entries) {
+        if (!Array.isArray(blocks)) {
+            return;
+        }
+        for (var i = 0; i < blocks.length; i += 1) {
+            var block = blocks[i];
+            if (!block) {
+                continue;
+            }
+            if (block.name === 'core/list-item' || (block.attributes && block.attributes.content !== undefined)) {
+                entries.push({
+                    id: 't' + (entries.length + 1),
+                    text: richTextToHtml(block.attributes ? block.attributes.content : ''),
+                    checked: false,
+                });
+            }
+            if (Array.isArray(block.innerBlocks) && block.innerBlocks.length > 0) {
+                collectListBlockItems(block.innerBlocks, entries);
+            }
+        }
+    }
+
+    function extractLegacyQuoteHtml(html) {
+        var raw = richTextToHtml(html).trim();
+        if (!raw) {
+            return '';
+        }
+        var container = document.createElement('div');
+        container.innerHTML = raw;
+        var paragraphs = container.querySelectorAll('p');
+        if (paragraphs.length > 0) {
+            var parts = [];
+            for (var i = 0; i < paragraphs.length; i += 1) {
+                var part = paragraphs[i].innerHTML.trim();
+                if (part) {
+                    parts.push(part);
+                }
+            }
+            return parts.join('<br>');
+        }
+        return raw;
+    }
+
+    function collectBlockHtmlParts(blocks, parts) {
+        if (!Array.isArray(blocks)) {
+            return;
+        }
+        for (var i = 0; i < blocks.length; i += 1) {
+            var block = blocks[i];
+            if (!block) {
+                continue;
+            }
+            var attrs = block.attributes || {};
+            if (attrs.content !== undefined && attrs.content !== null) {
+                var contentHtml = richTextToHtml(attrs.content).trim();
+                if (contentHtml) {
+                    parts.push(contentHtml);
+                }
+            } else if (attrs.value !== undefined && attrs.value !== null) {
+                var valueHtml = extractLegacyQuoteHtml(attrs.value);
+                if (valueHtml) {
+                    parts.push(valueHtml);
+                }
+            }
+            if (Array.isArray(block.innerBlocks) && block.innerBlocks.length > 0) {
+                collectBlockHtmlParts(block.innerBlocks, parts);
+            }
+        }
+    }
+
     function normalizeChecklistItems(rawItems) {
         if (!Array.isArray(rawItems) || rawItems.length === 0) {
             return [{ id: 't1', text: '', checked: false }];
@@ -48,7 +141,7 @@
             var id = item.id ? String(item.id) : nextStableItemId(normalized);
             normalized.push({
                 id: id,
-                text: typeof item.text === 'string' ? item.text : '',
+                text: richTextToHtml(item.text),
                 checked: Boolean(item.checked),
             });
         }
@@ -188,20 +281,9 @@
                         transform: function (attributes, innerBlocks) {
                             var entries = [];
                             if (Array.isArray(innerBlocks) && innerBlocks.length > 0) {
-                                for (var i = 0; i < innerBlocks.length; i += 1) {
-                                    var child = innerBlocks[i];
-                                    var content =
-                                        child && child.attributes && child.attributes.content
-                                            ? child.attributes.content
-                                            : '';
-                                    entries.push({
-                                        id: 't' + (i + 1),
-                                        text: content,
-                                        checked: false,
-                                    });
-                                }
+                                collectListBlockItems(innerBlocks, entries);
                             } else if (attributes && attributes.values) {
-                                var htmlItems = extractListHtmlItems(attributes.values);
+                                var htmlItems = extractListHtmlItems(richTextToHtml(attributes.values));
                                 for (var j = 0; j < htmlItems.length; j += 1) {
                                     entries.push({
                                         id: 't' + (j + 1),
@@ -224,7 +306,7 @@
                                 items: [
                                     {
                                         id: 't1',
-                                        text: (attributes && attributes.content) || '',
+                                        text: richTextToHtml(attributes && attributes.content),
                                         checked: false,
                                     },
                                 ],
@@ -261,7 +343,7 @@
                             !Array.isArray(rawItems) ||
                             rawItems.length === 0 ||
                             rawItems.some(function (entry) {
-                                return !entry || !entry.id;
+                                return !entry || !entry.id || typeof entry.text !== 'string';
                             });
                         if (needsBackfill) {
                             setAttributes({ items: items });
@@ -530,18 +612,26 @@
                             return createBlock('wp-mem/callout', {
                                 tone: 'info',
                                 icon: 'info',
-                                text: (attributes && attributes.content) || '',
+                                text: richTextToHtml(attributes && attributes.content),
                             });
                         },
                     },
                     {
                         type: 'block',
                         blocks: ['core/quote'],
-                        transform: function (attributes) {
+                        transform: function (attributes, innerBlocks) {
+                            var parts = [];
+                            if (Array.isArray(innerBlocks) && innerBlocks.length > 0) {
+                                collectBlockHtmlParts(innerBlocks, parts);
+                            }
+                            var text = parts.join('<br>');
+                            if (!text && attributes && attributes.value) {
+                                text = extractLegacyQuoteHtml(attributes.value);
+                            }
                             return createBlock('wp-mem/callout', {
                                 tone: 'neutral',
                                 icon: 'note',
-                                text: (attributes && attributes.value) || '',
+                                text: text,
                             });
                         },
                     },
@@ -552,7 +642,7 @@
                         blocks: ['core/paragraph'],
                         transform: function (attributes) {
                             return createBlock('core/paragraph', {
-                                content: (attributes && attributes.text) || '',
+                                content: richTextToHtml(attributes && attributes.text),
                             });
                         },
                     },
@@ -560,9 +650,11 @@
                         type: 'block',
                         blocks: ['core/quote'],
                         transform: function (attributes) {
-                            return createBlock('core/quote', {
-                                value: '<p>' + ((attributes && attributes.text) || '') + '</p>',
-                            });
+                            return createBlock('core/quote', {}, [
+                                createBlock('core/paragraph', {
+                                    content: richTextToHtml(attributes && attributes.text),
+                                }),
+                            ]);
                         },
                     },
                 ],

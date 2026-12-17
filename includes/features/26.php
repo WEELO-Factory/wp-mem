@@ -103,8 +103,11 @@ if ( ! function_exists( 'wp_mem_feature_26_resolve_internal_url_to_page_id' ) ) 
 
 		$home_url  = home_url( '/' );
 		$home_host = wp_parse_url( $home_url, PHP_URL_HOST );
+		$home_port = wp_parse_url( $home_url, PHP_URL_PORT );
 
-		if ( '/' === $url[0] && ( strlen( $url ) < 2 || '/' !== $url[1] ) ) {
+		if ( '?' === $url[0] ) {
+			$full_url = home_url( '/' . $url );
+		} elseif ( '/' === $url[0] && ( strlen( $url ) < 2 || '/' !== $url[1] ) ) {
 			$full_url = home_url( $url );
 		} else {
 			$parsed = wp_parse_url( $url );
@@ -114,29 +117,56 @@ if ( ! function_exists( 'wp_mem_feature_26_resolve_internal_url_to_page_id' ) ) 
 			if ( ! $home_host || strtolower( $parsed['host'] ) !== strtolower( $home_host ) ) {
 				return 0;
 			}
+			$url_port = isset( $parsed['port'] ) ? (int) $parsed['port'] : null;
+			if ( null !== $home_port && null !== $url_port && (int) $home_port !== $url_port ) {
+				return 0;
+			}
 			$full_url = $url;
 		}
 
-		$clean_url = strtok( $full_url, '#' );
-		$clean_url = strtok( $clean_url, '?' );
-		if ( ! is_string( $clean_url ) || '' === $clean_url ) {
+		$url_no_fragment = explode( '#', $full_url, 2 )[0];
+		if ( ! is_string( $url_no_fragment ) || '' === $url_no_fragment ) {
 			return 0;
 		}
 
-		$post_id = url_to_postid( $clean_url );
+		// Preserve query parameters first so plain permalinks (e.g. /?page_id=4) resolve.
+		$post_id = url_to_postid( $url_no_fragment );
 		if ( $post_id <= 0 ) {
-			$path      = wp_parse_url( $clean_url, PHP_URL_PATH );
-			$home_path = wp_parse_url( $home_url, PHP_URL_PATH );
-			if ( is_string( $path ) ) {
-				if ( is_string( $home_path ) && '/' !== $home_path && 0 === strpos( $path, $home_path ) ) {
-					$path = substr( $path, strlen( $home_path ) );
-				}
-				$trimmed_path = trim( $path, '/' );
-				if ( '' !== $trimmed_path ) {
-					$page = get_page_by_path( $trimmed_path, OBJECT, 'page' );
+			$parsed_full = wp_parse_url( $url_no_fragment );
+			$home_path   = wp_parse_url( $home_url, PHP_URL_PATH );
+			$home_path   = is_string( $home_path ) ? trim( $home_path, '/' ) : '';
+			$url_path    = isset( $parsed_full['path'] ) && is_string( $parsed_full['path'] ) ? trim( $parsed_full['path'], '/' ) : '';
+			$rel_path    = $url_path;
+			if ( '' !== $home_path && ( $rel_path === $home_path || 0 === strpos( $rel_path, $home_path . '/' ) ) ) {
+				$rel_path = trim( substr( $rel_path, strlen( $home_path ) ), '/' );
+			}
+
+			if ( ! empty( $parsed_full['query'] ) && ( '' === $rel_path || 'index.php' === $rel_path ) ) {
+				$query_vars = array();
+				parse_str( $parsed_full['query'], $query_vars );
+				if ( ! empty( $query_vars['page_id'] ) && is_numeric( $query_vars['page_id'] ) ) {
+					$post_id = absint( $query_vars['page_id'] );
+				} elseif ( ! empty( $query_vars['p'] ) && is_numeric( $query_vars['p'] ) ) {
+					$post_id = absint( $query_vars['p'] );
+				} elseif ( ! empty( $query_vars['pagename'] ) && is_string( $query_vars['pagename'] ) ) {
+					$page = get_page_by_path( trim( $query_vars['pagename'], '/' ), OBJECT, 'page' );
 					if ( $page instanceof WP_Post ) {
 						$post_id = (int) $page->ID;
 					}
+				}
+			}
+
+			if ( $post_id <= 0 ) {
+				$path_only_url = explode( '?', $url_no_fragment, 2 )[0];
+				if ( $path_only_url !== $url_no_fragment && '' !== $path_only_url ) {
+					$post_id = url_to_postid( $path_only_url );
+				}
+			}
+
+			if ( $post_id <= 0 && '' !== $rel_path && 'index.php' !== $rel_path ) {
+				$page = get_page_by_path( $rel_path, OBJECT, 'page' );
+				if ( $page instanceof WP_Post ) {
+					$post_id = (int) $page->ID;
 				}
 			}
 		}
@@ -580,6 +610,40 @@ if ( ! function_exists( 'wp_mem_feature_26_render_backlinks_markup' ) ) {
 	}
 }
 
+if ( ! function_exists( 'wp_mem_feature_26_maybe_append_backlinks' ) ) {
+	/**
+	 * Append the automatic permission-filtered Backlinks section to page HTML
+	 * unless an explicit Backlinks block is already present.
+	 *
+	 * Shared by the singular frontend loop and the signed-in workspace reader.
+	 *
+	 * @param string      $content Rendered page HTML.
+	 * @param WP_Post|int $post    Target page object or ID.
+	 * @return string
+	 */
+	function wp_mem_feature_26_maybe_append_backlinks( $content, $post ) {
+		$page = $post instanceof WP_Post ? $post : get_post( absint( $post ) );
+		if ( ! ( $page instanceof WP_Post ) || 'page' !== $page->post_type ) {
+			return $content;
+		}
+
+		if ( false !== strpos( $content, 'class="wp-mem-backlinks"' ) ) {
+			return $content;
+		}
+
+		if ( function_exists( 'has_block' ) && has_block( 'wp-mem/backlinks', $page ) ) {
+			return $content;
+		}
+
+		$markup = wp_mem_feature_26_render_backlinks_markup( $page->ID );
+		if ( '' === $markup ) {
+			return $content;
+		}
+
+		return '' === trim( $content ) ? $markup : $content . "\n" . $markup;
+	}
+}
+
 if ( ! function_exists( 'wp_mem_feature_26_append_backlinks_to_content' ) ) {
 	/**
 	 * Append the permission-filtered Backlinks section to singular page content.
@@ -592,21 +656,12 @@ if ( ! function_exists( 'wp_mem_feature_26_append_backlinks_to_content' ) ) {
 			return $content;
 		}
 
-		if ( false !== strpos( $content, 'class="wp-mem-backlinks"' ) ) {
-			return $content;
-		}
-
 		$page_id = get_the_ID();
 		if ( ! $page_id ) {
 			return $content;
 		}
 
-		$markup = wp_mem_feature_26_render_backlinks_markup( $page_id );
-		if ( '' === $markup ) {
-			return $content;
-		}
-
-		return $content . "\n" . $markup;
+		return wp_mem_feature_26_maybe_append_backlinks( $content, $page_id );
 	}
 }
 
