@@ -1,6 +1,6 @@
 # wp-mem · Notion parity
 
-[wp-mem 0.0.2](https://github.com/p3ob7o/wp-mem/tree/cee85727ab7e17a516e080e051dd9f2f35ed34a4) · 2026-12-16 15:31 UTC · [Refresh runs](https://github.com/p3ob7o/wp-mem/actions/workflows/parity.yml) · [History](https://github.com/p3ob7o/wp-mem/commits/parity/) · [Download interactive dashboard](https://github.com/p3ob7o/wp-mem/raw/refs/heads/parity/index.html)
+[wp-mem 0.0.3](https://github.com/p3ob7o/wp-mem/tree/6de012e8e4ff6a4632dfd05fbfea4229c02f3b34) · 2026-12-17 04:36 UTC · [Refresh runs](https://github.com/p3ob7o/wp-mem/actions/workflows/parity.yml) · [History](https://github.com/p3ob7o/wp-mem/commits/parity/) · [Download interactive dashboard](https://github.com/p3ob7o/wp-mem/raw/refs/heads/parity/index.html)
 
 **0 of 326 verified** · 73 features tracked · 73 issues completed · 0/195 QA checks confirmed
 
@@ -16,7 +16,7 @@
 
 Launch combines must-haves and launch settings. It overlaps the other groups. **0/88 launch features verified.** [Browse launch settings](#launch-queue) · [Must-haves](#must-have--73) · [Full catalog](https://github.com/p3ob7o/wp-mem/blob/main/FEATURES.md)
 
-**Test run** · 332 passed · 0 failed · 0 skipped. Of those, 287 passing tests link directly to catalog issues. [See the tests](https://github.com/p3ob7o/wp-mem/tree/cee85727ab7e17a516e080e051dd9f2f35ed34a4/tests)
+**Test run** · 336 passed · 0 failed · 0 skipped. Of those, 291 passing tests link directly to catalog issues. [See the tests](https://github.com/p3ob7o/wp-mem/tree/6de012e8e4ff6a4632dfd05fbfea4229c02f3b34/tests)
 
 A completed issue needs a passing test, completed QA checklist and `parity:verified` sign-off to count as verified. A failed linked test or `parity:gap` flags a gap. WP core shows the original WordPress 7.2 assessment. [How to update a feature](https://github.com/p3ob7o/wp-mem/blob/main/README.md#update-parity)
 
@@ -105,7 +105,7 @@ A completed issue needs a passing test, completed QA checklist and `parity:verif
 | Notion | Feature | Status | WP core | Tests passed | QA checks | GitHub |
 | --- | --- | --- | --- | ---: | ---: | --- |
 | [095](https://www.notion.com/product/all-features#feature-6b1hjzRDdk1pJnPyvc4o86) | Store records as pages in a database | Needs QA | [No](https://github.com/WordPress/WordPress/blob/7.2/wp-includes/view-config.php#L213-L344) | 5/5 | 0/3 | [#40](https://github.com/p3ob7o/wp-mem/issues/40) |
-| [092](https://www.notion.com/product/all-features#feature-6vNIsxPKNI8R4NSizSNEeP) | Typed fields and automatic metadata | Needs QA | [Partial](https://wordpress.org/documentation/article/assign-custom-fields/) | 4/4 | 0/2 | [#41](https://github.com/p3ob7o/wp-mem/issues/41) |
+| [092](https://www.notion.com/product/all-features#feature-6vNIsxPKNI8R4NSizSNEeP) | Typed fields and automatic metadata | Needs QA | [Partial](https://wordpress.org/documentation/article/assign-custom-fields/) | 5/5 | 0/2 | [#41](https://github.com/p3ob7o/wp-mem/issues/41) |
 | [134](https://www.notion.com/product/all-features#feature-4pROzSHB7S4Dt6Ojcfncf) | Open a database as its own page | Needs QA | [No](https://github.com/WordPress/WordPress/blob/7.2/wp-includes/view-config.php#L213-L344) | 4/4 | 0/3 | [#42](https://github.com/p3ob7o/wp-mem/issues/42) |
 | [151](https://www.notion.com/product/all-features#feature-3AlBZ5WaDsArCI3LCFaguq) | Place a database inside a document | Needs QA | [Partial](https://wordpress.org/documentation/article/query-loop-block/) | 4/4 | 0/3 | [#43](https://github.com/p3ob7o/wp-mem/issues/43) |
 | [163](https://www.notion.com/product/all-features#feature-1pg82mH8kfyyvoOvxGFAvf) | Show a linked view of an existing database | Needs QA | [Partial](https://wordpress.org/documentation/article/query-loop-block/) | 4/4 | 0/3 | [#44](https://github.com/p3ob7o/wp-mem/issues/44) |
@@ -113,8 +113,8 @@ A completed issue needs a passing test, completed QA checklist and `parity:verif
 | [164](https://www.notion.com/product/all-features#feature-4e3oX9QoMsf4lrgxFlRrll) | Compact list of records | Needs QA | [Partial](https://github.com/WordPress/WordPress/blob/7.2/wp-includes/view-config.php#L213-L344) | 3/3 | 0/2 | [#46](https://github.com/p3ob7o/wp-mem/issues/46) |
 | [045](https://www.notion.com/product/all-features#feature-017hIBOxTFwqatcDOYMcc3) | Kanban board grouped by status | Needs QA | [No](https://github.com/WordPress/WordPress/blob/7.2/wp-includes/view-config.php#L213-L344) | 4/4 | 0/3 | [#47](https://github.com/p3ob7o/wp-mem/issues/47) |
 | [056](https://www.notion.com/product/all-features#feature-183OdrCvuL5bqbd1km9B6d) | Plot dated records on a calendar | Needs QA | [No](https://wordpress.org/documentation/article/calendar-block/) | 4/4 | 0/3 | [#48](https://github.com/p3ob7o/wp-mem/issues/48) |
-| [312](https://www.notion.com/product/all-features#feature-11A6t8jv7Eaiu9szzij3WX) | Save view layouts, sorting and grouping | Needs QA | [Partial](https://github.com/WordPress/WordPress/blob/7.2/wp-includes/view-config.php#L213-L344) | 5/5 | 0/3 | [#49](https://github.com/p3ob7o/wp-mem/issues/49) |
-| [097](https://www.notion.com/product/all-features#feature-4XNLlNjfcwtQPS9pRMlJjq) | Filter operators for database fields | Needs QA | [Partial](https://github.com/WordPress/WordPress/blob/7.2/wp-includes/view-config.php#L213-L344) | 5/5 | 0/2 | [#50](https://github.com/p3ob7o/wp-mem/issues/50) |
+| [312](https://www.notion.com/product/all-features#feature-11A6t8jv7Eaiu9szzij3WX) | Save view layouts, sorting and grouping | Needs QA | [Partial](https://github.com/WordPress/WordPress/blob/7.2/wp-includes/view-config.php#L213-L344) | 6/6 | 0/3 | [#49](https://github.com/p3ob7o/wp-mem/issues/49) |
+| [097](https://www.notion.com/product/all-features#feature-4XNLlNjfcwtQPS9pRMlJjq) | Filter operators for database fields | Needs QA | [Partial](https://github.com/WordPress/WordPress/blob/7.2/wp-includes/view-config.php#L213-L344) | 6/6 | 0/2 | [#50](https://github.com/p3ob7o/wp-mem/issues/50) |
 | [239](https://www.notion.com/product/all-features#feature-1xCb9CoS8zllTaDl2hLXco) | Apply common filters in one click | Needs QA | [Partial](https://github.com/WordPress/WordPress/blob/7.2/wp-includes/view-config.php#L213-L344) | 4/4 | 0/2 | [#51](https://github.com/p3ob7o/wp-mem/issues/51) |
 | [234](https://www.notion.com/product/all-features#feature-mLLimXQJ57cNz4oH66Ttt) | Choose the fields shown in each view | Needs QA | [Partial](https://developer.wordpress.org/block-editor/reference-guides/view-config-reference/) | 4/4 | 0/2 | [#52](https://github.com/p3ob7o/wp-mem/issues/52) |
 | [093](https://www.notion.com/product/all-features#feature-6NIci3yU4Pj52I668UwBJG) | Find a record within one database | Needs QA | [Partial](https://wordpress.org/documentation/article/pages-screen/) | 4/4 | 0/2 | [#53](https://github.com/p3ob7o/wp-mem/issues/53) |
@@ -122,7 +122,7 @@ A completed issue needs a passing test, completed QA checklist and `parity:verif
 | [307](https://www.notion.com/product/all-features#feature-3lmWAHYr6EwFPUhLlbDSuL) | Show a relationship from both ends | Needs QA | [No](https://wordpress.org/documentation/article/assign-custom-fields/) | 4/4 | 0/2 | [#55](https://github.com/p3ob7o/wp-mem/issues/55) |
 | [096](https://www.notion.com/product/all-features#feature-2pkyiwGir7BPJJtvbfuSPS) | Templates for recurring database entries | Needs QA | [No](https://wordpress.org/documentation/article/block-pattern/) | 4/4 | 0/2 | [#56](https://github.com/p3ob7o/wp-mem/issues/56) |
 | [254](https://www.notion.com/product/all-features#feature-5CeJfzDtZmZx2PuUo8g6Xd) | Use a template for a new record’s page | Needs QA | [No](https://wordpress.org/documentation/article/block-pattern/) | 4/4 | 0/2 | [#57](https://github.com/p3ob7o/wp-mem/issues/57) |
-| [091](https://www.notion.com/product/all-features#feature-3RJsO27J7JisjDjFDL26Jr) | Optimize loading for large database views | Needs QA | [Partial](https://github.com/WordPress/WordPress/blob/7.2/wp-includes/view-config.php#L213-L344) | 4/4 | 0/3 | [#58](https://github.com/p3ob7o/wp-mem/issues/58) |
+| [091](https://www.notion.com/product/all-features#feature-3RJsO27J7JisjDjFDL26Jr) | Optimize loading for large database views | Needs QA | [Partial](https://github.com/WordPress/WordPress/blob/7.2/wp-includes/view-config.php#L213-L344) | 5/5 | 0/3 | [#58](https://github.com/p3ob7o/wp-mem/issues/58) |
 
 </details>
 
