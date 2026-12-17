@@ -1,20 +1,36 @@
 # The wp-mem workspace
 
-By default, the plugin opens a writing workspace when a signed-in reader visits the site dashboard. A quiet sidebar keeps the current document in context. The **WordPress admin** switch stays within reach even if the workspace fails to load.
+Signed-in readers open wp-mem at the site’s home URL. A post or page permalink opens that document in the workspace when WordPress grants access. The native dashboard remains at `/wp-admin/`.
+
+Visitors who are signed out see the WordPress login screen at the site root. To give them a public homepage, publish a page publicly and select it as the static homepage under **Settings → Reading**. WordPress renders that page and other public permalinks in the active theme, without the workspace sidebar or controls. A latest-posts homepage still leads to login. Invitations require sign-in even when the homepage is public.
+
+## Before activating or upgrading
+
+**Back up the database first.** Activation and the first upgrade from an earlier version change existing published and scheduled posts and pages to WordPress **Private**. This cancels scheduled publication. A published, password-free static homepage selected in Reading stays public. So do items deliberately made public with wp-mem active. Reactivation also checks content added while the plugin was off. Drafts, pending reviews and trash keep their status.
+
+Deactivation restores the theme at the site root. The status changes persist in WordPress. To restore the exact previous publication and scheduling choices, use the backup.
+
+## Publishing and access
+
+- Use **New post** or **New page** when your WordPress account has the corresponding capability. Drafts and pending reviews still work. On first publication, the WordPress visibility control starts at **Private**. Choose **Public** to let visitors read the document. The same choice applies when scheduling.
+- If you disable pre-publish checks or use the Classic Editor, use **Make public on first publish** to opt in.
+- To make an existing private item public, change its visibility in the WordPress editor. Moving a public item back to draft clears the previous public choice.
+- WordPress normally lets authors read their own private work. Editors and Administrators can read other authors’ private posts and pages. Signing in as a Subscriber opens the workspace without granting access to everyone’s private work. Existing document-specific sharing grants still apply in wp-mem.
+- Public links use WordPress permalinks. Private post status protects the document. Direct URLs to uploads retain the media access rules of your WordPress installation.
+- In the WordPress REST API, set `meta._wp_mem_explicit_public` to `true` with the first `publish` or `future` request to opt in. WordPress checks the user’s publishing and editing capabilities.
 
 ## Choose the default dashboard
 
-In WordPress admin, open **Settings → wp-mem**. Leave **Open wp-mem by default** on for the workspace or turn it off for the native WordPress dashboard. Choose **Save Changes**. You need the `manage_options` capability to change this setting.
+Under **Settings → wp-mem**, an administrator can use **Open wp-mem after login** to choose where a standalone login goes. Sign-ins with a return URL go to the requested destination. A direct visit to the site root opens the workspace for a signed-in reader, and a direct visit to `/wp-admin/` opens WordPress.
 
-The setting applies to your next visit to `/wp-admin/` and to people who have no saved preference on this site. Saving clears your own previous switch choice, including the switch you used to reach Settings. Other accounts keep their choices. Anyone can still switch dashboards. The public home page and direct admin links stay unchanged.
+The **WordPress admin** switch and the return control in the admin bar remember a preference for this account on this site. Saving the site default clears your own previous choice. Other accounts keep theirs.
 
 ## What changes for the user
 
-- The sidebar puts Search, Home, Inbox and page creation above collapsible sections for pages and databases. Use the sidebar button or Ctrl/⌘ + \ to collapse it.
+- The sidebar puts Search, Home, Inbox and creation above collapsible sections for posts, pages and databases. Use the sidebar button or Ctrl/⌘ + \ to collapse it.
 - The top bar shows the path to the current page and contextual actions. The native block editor handles drafts, revisions and publishing.
-- Press Ctrl/⌘ + K to find wp-mem pages in the WordPress command palette. The sidebar’s **Search** action also supports type, person and date filters. It handles the shortcut on WordPress versions without the command palette.
+- Press Ctrl/⌘ + K to find posts and pages in the WordPress command palette. The sidebar’s **Search** action also supports type, person and date filters. It handles the shortcut on WordPress versions without the command palette.
 - On narrow screens the sidebar opens in a WordPress dialog. Escape closes it and returns focus to the opener.
-- Switching to native admin remembers the choice for this account on this site. A return action reopens the workspace. A direct visit to `/wp-admin/index.php?wp_mem_native=1` bypasses the landing route without changing preferences.
 
 ## UI development
 
@@ -26,8 +42,8 @@ The page hierarchy, embedded editor, board lanes and calendar grid need their ow
 
 ## Integration boundaries
 
-1. Register a plugin screen with [add_menu_page](https://developer.wordpress.org/reference/functions/add_menu_page/). Handle ordinary dashboard visits on [load-index.php](https://developer.wordpress.org/reference/hooks/load-pagenow/). Preserve direct URLs, forms, AJAX, REST, cron, login, network admin and all other admin screens.
-2. Scope [scripts and styles](https://developer.wordpress.org/reference/hooks/admin_enqueue_scripts/) to the workspace and explicitly embedded editor. Deactivation must restore the original dashboard without modifying core files, roles, the theme or saved navigation menus.
+1. Choose the authenticated workspace after WordPress resolves the main query, using [template_redirect](https://developer.wordpress.org/reference/hooks/template_redirect/) and [template_include](https://developer.wordpress.org/reference/hooks/template_include/). The existing wp-admin menu entry forwards old bookmarks and invitation links to the site root.
+2. Load workspace dependencies only inside the authenticated template and the embedded editor. Preserve the active theme for public visitors and native routing for previews, feeds, REST, cron and administration.
 3. Post signed mode changes through WordPress. Store [per-site user options](https://developer.wordpress.org/reference/functions/update_user_option/) and derive safe destinations locally. Hiding navigation is a presentation choice. Enforce object permissions again on every read, search result and write.
 4. Keep presentation and state transitions separate. WordPress owns content, identity, capabilities and persistence. Individual JavaScript modules calculate view state from supplied records and user actions. Integration tests must also exercise real hooks and persistence.
 5. Build each feature in a separate PR. The existing roadmap tests form the shared baseline. Keep changes to administration, page navigation, commands, databases, collaboration and transfer independently reviewable.
@@ -48,15 +64,30 @@ node tests/integration/live.mjs
 
 The DOM check mounts the compiled workspace with WordPress components and simulated REST responses. It covers navigation, dialogs, keyboard focus, the editor handoff, unsaved changes and the dashboard toggle. The live editing check covers concurrent typing, retries, conflicts and revoked access.
 
+Run the WordPress integration tests on disposable Playground sites. The activation fixtures deliberately change published content.
+
+```sh
+for fixture in activation privacy posts public-render records; do
+    npx @wp-playground/cli@latest run-blueprint --wp=7.2 \
+        --mount="$PWD:/wordpress/wp-content/plugins/wp-mem" \
+        --blueprint="tests/integration/$fixture.json" || exit 1
+done
+npx @wp-playground/cli@latest run-blueprint --wp=7.2 --site-url=http://example.test \
+    --mount="$PWD:/wordpress/wp-content/plugins/wp-mem" \
+    --blueprint=tests/integration/activation-multisite.json
+```
+
+Repeat with `--wp=6.2` for the minimum supported version.
+
 ## Verification before deployment
 
-Start with two accounts on the same site, one editor and one reader. Check each landing route, a direct Plugins URL, the no-script escape and the two-way preference. Create a draft, move between nested pages, edit and publish, then use a phone-sized viewport and the keyboard to reopen it. Verify the reader cannot discover a private title through search, breadcrumbs, recents, counts or a direct request. Revoke a grant and check an already-open session. Test deactivation with the workspace mode selected.
+Test as a logged-out visitor, an Editor and a Subscriber. Check login with and without a public static homepage, then open a public post and a private page by permalink. Check each landing route, a direct Plugins URL, the no-script escape and the two-way preference. Create a draft, move between nested pages, edit and publish, then use a phone-sized viewport and the keyboard to reopen it. Verify the reader cannot discover a private title through search, breadcrumbs, recents, counts or a direct request. Revoke a grant and check an already-open session. Test deactivation with the workspace mode selected.
 
 Each linked issue records its own automated checks. The browser and WordPress integration checks above are separate from the unit suite.
 
 ## Delivery order
 
-- [#78 · Open the wp-mem workspace from the dashboard](https://github.com/p3ob7o/wp-mem/issues/78) · 5 tests
+- [#78 · Open the wp-mem workspace from the dashboard](https://github.com/p3ob7o/wp-mem/issues/78) · 11 tests
 - [#79 · Switch between the workspace and native WordPress](https://github.com/p3ob7o/wp-mem/issues/79) · 5 tests
 - [#80 · Build a Notion-style workspace frame and sidebar](https://github.com/p3ob7o/wp-mem/issues/80) · 3 tests
 - [#81 · Connect sidebar navigation to accessible WordPress pages](https://github.com/p3ob7o/wp-mem/issues/81) · 4 tests

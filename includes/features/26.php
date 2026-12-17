@@ -552,6 +552,11 @@ if ( ! function_exists( 'wp_mem_feature_26_render_backlinks_markup' ) ) {
 	 * @return string
 	 */
 	function wp_mem_feature_26_render_backlinks_markup( $page_id ) {
+		// Shared by the automatic section and the dynamic block in rendered REST content.
+		if ( ! is_user_logged_in() ) {
+			return '';
+		}
+
 		$backlinks = wp_mem_feature_26_get_visible_backlinks( $page_id );
 		if ( empty( $backlinks ) ) {
 			return '';
@@ -668,7 +673,7 @@ if ( ! function_exists( 'wp_mem_feature_26_rest_permission' ) ) {
 	 */
 	function wp_mem_feature_26_rest_permission( WP_REST_Request $request ) {
 		$page_id = absint( $request['id'] );
-		if ( ! wp_mem_feature_26_user_can_view_page( $page_id, get_current_user_id() ) ) {
+		if ( ! is_user_logged_in() || ! wp_mem_feature_26_user_can_view_page( $page_id, get_current_user_id() ) ) {
 			return new WP_Error(
 				'wp_mem_forbidden',
 				__( 'You are not allowed to view backlinks for this page.', 'wp-mem' ),

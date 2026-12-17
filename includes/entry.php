@@ -1,6 +1,6 @@
 <?php
 /**
- * Workspace entry point, dashboard landing route, and scoped asset loader (#78).
+ * Authenticated front-end workspace, legacy URL handoff and scoped asset loader.
  *
  * Loads safely in isolation under CLI unit tests without WordPress bootstrapped.
  *
@@ -15,72 +15,20 @@ if ( ! defined( 'WP_MEM_MODE_OPTION' ) ) {
 	define( 'WP_MEM_MODE_OPTION', 'wp_mem_admin_mode' );
 }
 
-if ( ! defined( 'WP_MEM_SCREEN_ID' ) ) {
-	define( 'WP_MEM_SCREEN_ID', 'toplevel_page_wp-mem' );
-}
-
 /**
- * Decide whether a WordPress admin request should land in the wp-mem workspace
- * or remain on the native WordPress screen.
- *
- * Pure routing decision function exercised by unit tests and by the
- * `load-index.php` dashboard hook.
- *
- * @param array $context {
- *     Request context.
- *
- *     @type string $screen        WordPress screen ID (e.g. 'dashboard', 'plugins').
- *     @type string $method        HTTP request method (e.g. 'GET', 'POST').
- *     @type bool   $canRead       Whether the current user has the 'read' capability.
- *     @type string $mode          Effective dashboard mode ('workspace' or 'native'). Defaults to 'workspace'.
- *     @type bool   $bypass        Whether an explicit native recovery query flag is present.
- *     @type bool   $network       Whether this is a network admin request.
- *     @type bool   $userAdmin     Whether this is a multisite user admin request.
- *     @type bool   $ajax          Whether this is an admin-ajax request.
- *     @type bool   $rest          Whether this is a REST API request.
- *     @type bool   $cron          Whether this is a cron request.
- *     @type bool   $doingAutosave Whether this is an autosave request.
- *     @type bool   $embed         Whether this is an embedded editor request.
- * }
- * @return string 'workspace' or 'native'.
+ * Choose the HTML surface after WordPress has resolved the main query.
+ * The native query still decides which singular documents the visitor may see.
  */
 function wp_mem_home_route( array $context ) {
-	$screen = isset( $context['screen'] ) && is_string( $context['screen'] ) ? $context['screen'] : '';
-	if ( 'dashboard' !== $screen ) {
+	if ( ! in_array( $context['method'] ?? 'GET', array( 'GET', 'HEAD' ), true ) ) {
 		return 'native';
 	}
 
-	$method = isset( $context['method'] ) && is_string( $context['method'] ) ? strtoupper( $context['method'] ) : '';
-	if ( 'GET' !== $method ) {
-		return 'native';
+	$home = ! empty( $context['home'] );
+	if ( empty( $context['loggedIn'] ) ) {
+		return $home && ( empty( $context['publicHome'] ) || ! empty( $context['invitation'] ) ) ? 'login' : 'native';
 	}
-
-	if ( empty( $context['canRead'] ) ) {
-		return 'native';
-	}
-
-	if (
-		! empty( $context['bypass'] ) ||
-		! empty( $context['network'] ) ||
-		! empty( $context['userAdmin'] ) ||
-		! empty( $context['ajax'] ) ||
-		! empty( $context['rest'] ) ||
-		! empty( $context['cron'] ) ||
-		! empty( $context['doingAutosave'] ) ||
-		! empty( $context['embed'] )
-	) {
-		return 'native';
-	}
-
-	$mode = isset( $context['mode'] ) && is_string( $context['mode'] ) && '' !== $context['mode']
-		? $context['mode']
-		: 'workspace';
-
-	if ( 'workspace' !== $mode ) {
-		return 'native';
-	}
-
-	return 'workspace';
+	return ! empty( $context['canRead'] ) && ( $home || ! empty( $context['document'] ) ) ? 'workspace' : 'native';
 }
 
 /**
@@ -134,84 +82,22 @@ function wp_mem_entry_plugin_url() {
  * @return string
  */
 function wp_mem_entry_workspace_url() {
-	return function_exists( 'admin_url' ) ? admin_url( 'admin.php?page=wp-mem' ) : 'admin.php?page=wp-mem';
+	return home_url( '/' );
 }
 
-/**
- * Return the explicit one-time native dashboard bypass URL.
- *
- * @return string
- */
 function wp_mem_entry_native_url() {
-	$base = function_exists( 'admin_url' ) ? admin_url( 'index.php' ) : 'index.php';
-	if ( function_exists( 'add_query_arg' ) ) {
-		return add_query_arg( 'wp_mem_native', '1', $base );
-	}
-	return $base . '?wp_mem_native=1';
+	return admin_url( 'index.php' );
 }
 
-/**
- * Check whether the current request explicitly bypasses the workspace redirect.
- *
- * @return bool
- */
-function wp_mem_entry_is_native_bypass() {
-	// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only recovery bypass flag, does not change state.
-	if ( ! isset( $_GET['wp_mem_native'] ) ) {
-		return false;
-	}
-	// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only recovery bypass flag, does not change state.
-	$raw = is_scalar( $_GET['wp_mem_native'] ) ? (string) $_GET['wp_mem_native'] : '';
-	if ( function_exists( 'wp_unslash' ) ) {
-		$raw = (string) wp_unslash( $raw );
-	}
-	$value = strtolower( trim( $raw ) );
-	return ! in_array( $value, array( '', '0', 'false', 'no' ), true );
-}
-
-/**
- * Check whether the current request is an explicitly embedded native editor view.
- *
- * @return bool
- */
-function wp_mem_entry_is_embed_request() {
-	// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Presentation-only embed scope flag.
-	if ( ! isset( $_GET['wp_mem_embed'] ) ) {
-		return false;
-	}
-	// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Presentation-only embed scope flag.
-	$raw = is_scalar( $_GET['wp_mem_embed'] ) ? (string) $_GET['wp_mem_embed'] : '';
-	if ( function_exists( 'wp_unslash' ) ) {
-		$raw = (string) wp_unslash( $raw );
-	}
-	return '1' === trim( $raw );
-}
-
-/**
- * Read the current site's stored workspace mode for a user.
- *
- * Works even when includes/switch.php (#79) is not installed.
- *
- * @param int $user_id WordPress user ID.
- * @return string 'workspace' or 'native'.
- */
-function wp_mem_entry_get_user_mode( $user_id = 0 ) {
-	if ( function_exists( 'wp_mem_switch_get_mode' ) ) {
-		return wp_mem_switch_get_mode( $user_id );
-	}
-
-	if ( ! $user_id && function_exists( 'get_current_user_id' ) ) {
-		$user_id = (int) get_current_user_id();
-	}
-
-	if ( $user_id > 0 && function_exists( 'get_user_option' ) ) {
-		$stored = get_user_option( WP_MEM_MODE_OPTION, $user_id );
-		if ( 'native' === $stored || 'workspace' === $stored ) {
-			return $stored;
+/** Only allow the existing, scoped invitation parameters to survive a login. */
+function wp_mem_entry_link_url() {
+	$args = array();
+	foreach ( array( 'wp_mem_page', 'wp_mem_invite', 'wp_mem_share' ) as $key ) {
+		if ( isset( $_GET[ $key ] ) && is_string( $_GET[ $key ] ) ) {
+			$args[ $key ] = rawurlencode( sanitize_text_field( wp_unslash( $_GET[ $key ] ) ) );
 		}
 	}
-
-	return function_exists( 'wp_mem_default_admin_mode' ) ? wp_mem_default_admin_mode() : 'workspace';
+	return $args ? add_query_arg( $args, wp_mem_entry_workspace_url() ) : wp_mem_entry_workspace_url();
 }
 
 /**
@@ -238,15 +124,6 @@ function wp_mem_entry_build_config() {
 			$user_name = (string) $user->user_login;
 		}
 	}
-
-	$create_cap = 'edit_pages';
-	if ( function_exists( 'get_post_type_object' ) ) {
-		$page_type = get_post_type_object( 'page' );
-		if ( $page_type && isset( $page_type->cap->create_posts ) && is_string( $page_type->cap->create_posts ) ) {
-			$create_cap = $page_type->cap->create_posts;
-		}
-	}
-	$can_create = function_exists( 'current_user_can' ) && current_user_can( $create_cap );
 
 	$rest_root = function_exists( 'rest_url' ) ? (string) rest_url() : '';
 	if ( function_exists( 'esc_url_raw' ) ) {
@@ -279,98 +156,98 @@ function wp_mem_entry_build_config() {
 	$nonce = function_exists( 'wp_create_nonce' ) ? wp_create_nonce( 'wp_rest' ) : '';
 
 	return array(
-		'siteName'     => $site_name,
-		'userName'     => $user_name,
-		'userId'       => $user_id,
-		'siteId'       => get_current_blog_id(),
-		'canCreate'    => (bool) $can_create,
-		'restRoot'     => $rest_root,
-		'nonce'        => $nonce,
-		'adminUrl'     => $admin_url,
-		'pluginUrl'    => $plugin_url,
-		'workspaceUrl' => $workspace_url,
-		'nativeUrl'    => $native_url,
-		'modules'      => wp_mem_entry_module_order(),
+		'siteName'      => $site_name,
+		'userName'      => $user_name,
+		'userId'        => $user_id,
+		'siteId'        => get_current_blog_id(),
+		'canCreate'     => current_user_can( get_post_type_object( 'page' )->cap->create_posts ),
+		'canCreatePost' => current_user_can( get_post_type_object( 'post' )->cap->create_posts ),
+		'initialId'     => (int) ( $GLOBALS['wp_mem_initial_document'] ?? 0 ),
+		'restRoot'      => $rest_root,
+		'nonce'         => $nonce,
+		'adminUrl'      => $admin_url,
+		'pluginUrl'     => $plugin_url,
+		'workspaceUrl'  => $workspace_url,
+		'nativeUrl'     => $native_url,
+		'modules'       => wp_mem_entry_module_order(),
 	);
 }
 
 /**
- * Register the top-level wp-mem workspace admin screen for readers.
- *
- * Hooked to `admin_menu` (single-site admin only).
- *
- * @return void
+ * Preserve links from earlier releases, including incoming share links.
+ * Browsers carry the original fragment across a redirect without a fragment.
  */
 function wp_mem_entry_register_menu() {
-	if ( ! function_exists( 'add_menu_page' ) ) {
-		return;
+	$hook = add_menu_page( 'wp-mem', 'wp-mem', 'read', 'wp-mem', '__return_empty_string', 'dashicons-edit-page', 2 );
+	if ( $hook ) {
+		add_action( 'load-' . $hook, 'wp_mem_entry_legacy_redirect' );
 	}
-
-	add_menu_page(
-		__( 'wp-mem Workspace', 'wp-mem' ),
-		__( 'wp-mem', 'wp-mem' ),
-		'read',
-		'wp-mem',
-		'wp_mem_entry_render_page',
-		'dashicons-edit-page',
-		2
-	);
 }
 
-/**
- * Redirect ordinary single-site dashboard visits to the wp-mem workspace.
- *
- * Hooked exclusively to `load-index.php` so direct WordPress screens,
- * non-GET traffic, recovery bypass links, and network/user dashboards
- * remain untouched.
- *
- * @return void
- */
-function wp_mem_entry_maybe_redirect_dashboard() {
-	if ( ! function_exists( 'current_user_can' ) || ! function_exists( 'wp_safe_redirect' ) ) {
+function wp_mem_entry_legacy_redirect() {
+	wp_safe_redirect( wp_mem_entry_link_url() );
+	exit;
+}
+
+/** Do not treat arbitrary page requests that happen to use the root path as Home. */
+function wp_mem_entry_is_home() {
+	if ( is_front_page() || ( is_home() && ! is_paged() && empty( $GLOBALS['wp_query']->is_posts_page ) ) ) {
+		return true;
+	}
+
+	// A static front page can resolve to a 404 once its visibility becomes private.
+	if ( ! is_404() || 'page' !== get_option( 'show_on_front' ) ) {
+		return false;
+	}
+	$path = wp_parse_url( wp_unslash( $_SERVER['REQUEST_URI'] ?? '/' ), PHP_URL_PATH );
+	return untrailingslashit( $path ) === untrailingslashit( wp_parse_url( home_url( '/' ), PHP_URL_PATH ) )
+		&& ! array_intersect( array_keys( $_GET ), array( 'p', 'name', 'page_id', 'pagename', 's', 'attachment_id' ) );
+}
+
+function wp_mem_is_workspace_request() {
+	return isset( $GLOBALS['wp_mem_initial_document'] ) && is_user_logged_in() && current_user_can( 'read' );
+}
+
+function wp_mem_entry_frontend() {
+	if ( is_admin() || is_feed() || is_embed() || is_trackback() || is_robots() || is_favicon()
+		|| is_preview() || wp_doing_ajax() || wp_doing_cron() || ( defined( 'REST_REQUEST' ) && REST_REQUEST ) ) {
 		return;
 	}
 
-	// Preserve plugin pages mounted under index.php?page=...
-	// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only routing guard.
-	if ( isset( $_GET['page'] ) && '' !== (string) $_GET['page'] ) {
-		return;
-	}
-
-	$screen_id = 'dashboard';
-	if ( function_exists( 'get_current_screen' ) ) {
-		$screen = get_current_screen();
-		if ( $screen && ! empty( $screen->id ) ) {
-			$screen_id = (string) $screen->id;
-		}
-	}
-
-	$method  = isset( $_SERVER['REQUEST_METHOD'] ) ? strtoupper( (string) $_SERVER['REQUEST_METHOD'] ) : 'GET';
-	$user_id = function_exists( 'get_current_user_id' ) ? (int) get_current_user_id() : 0;
+	$home = wp_mem_entry_is_home();
+	$post = get_queried_object();
+	$public_home = $home && 'page' === get_option( 'show_on_front' ) && $post instanceof WP_Post
+		&& 'page' === $post->post_type && (int) get_option( 'page_on_front' ) === $post->ID
+		&& 'publish' === $post->post_status && '' === $post->post_password;
 
 	$route = wp_mem_home_route(
 		array(
-			'screen'        => $screen_id,
-			'method'        => $method,
-			'canRead'       => current_user_can( 'read' ),
-			'mode'          => wp_mem_entry_get_user_mode( $user_id ),
-			'bypass'        => wp_mem_entry_is_native_bypass(),
-			'network'       => function_exists( 'is_network_admin' ) && is_network_admin(),
-			'userAdmin'     => function_exists( 'is_user_admin' ) && is_user_admin(),
-			'ajax'          => ( function_exists( 'wp_doing_ajax' ) && wp_doing_ajax() ) || ( defined( 'DOING_AJAX' ) && DOING_AJAX ),
-			'rest'          => defined( 'REST_REQUEST' ) && REST_REQUEST,
-			'cron'          => ( function_exists( 'wp_doing_cron' ) && wp_doing_cron() ) || ( defined( 'DOING_CRON' ) && DOING_CRON ),
-			'doingAutosave' => defined( 'DOING_AUTOSAVE' ) && DOING_AUTOSAVE,
-			'embed'         => wp_mem_entry_is_embed_request(),
+			'method'     => $_SERVER['REQUEST_METHOD'] ?? 'GET',
+			'home'       => $home,
+			'publicHome' => $public_home,
+			'invitation' => isset( $_GET['wp_mem_invite'] ) || isset( $_GET['wp_mem_share'] ),
+			'loggedIn'   => is_user_logged_in(),
+			'canRead'    => current_user_can( 'read' ),
+			'document'   => is_singular( array( 'post', 'page' ) ) && $post instanceof WP_Post && ! post_password_required( $post ),
 		)
 	);
-
-	if ( 'workspace' !== $route ) {
+	if ( 'native' === $route ) {
 		return;
 	}
+	nocache_headers();
+	if ( 'login' === $route ) {
+		wp_safe_redirect( wp_login_url( wp_mem_entry_link_url() ) );
+		exit;
+	}
 
-	wp_safe_redirect( wp_mem_entry_workspace_url() );
-	exit;
+	$GLOBALS['wp_mem_initial_document'] = $home ? 0 : $post->ID;
+	status_header( 200 );
+	show_admin_bar( false );
+	add_filter( 'template_include', 'wp_mem_entry_template', PHP_INT_MAX );
+}
+
+function wp_mem_entry_template( $template ) {
+	return wp_mem_is_workspace_request() ? WP_MEM_DIR . 'includes/templates/workspace.php' : $template;
 }
 
 /**
@@ -387,8 +264,7 @@ function wp_mem_entry_render_fallback_switch() {
 /**
  * Render the wp-mem workspace screen markup.
  *
- * Keeps native chrome intact until client frame mount sets body.wp-mem-ready,
- * and always provides a server-rendered escape to native WordPress admin.
+ * Provide a server-rendered way to reach wp-admin even if scripts fail.
  *
  * @return void
  */
@@ -411,65 +287,15 @@ function wp_mem_entry_render_page() {
 	} else {
 		wp_mem_entry_render_fallback_switch();
 	}
+	echo '<p><a href="' . esc_url( wp_logout_url( wp_mem_entry_workspace_url() ) ) . '">' . esc_html__( 'Log out', 'wp-mem' ) . '</a></p>';
 	echo '</div>';
 }
 
-/**
- * Enqueue workspace assets exclusively on toplevel_page_wp-mem, and minimal
- * embed chrome styles on explicitly embedded native editor screens.
- *
- * @param string $hook_suffix Current admin page hook suffix.
- * @return void
- */
-function wp_mem_entry_enqueue_assets( $hook_suffix ) {
-	if ( ! function_exists( 'current_user_can' ) || ! current_user_can( 'read' ) ) {
+/** The native editor has its own narrowly scoped bridge in document.php. */
+function wp_mem_entry_enqueue_assets() {
+	if ( ! wp_mem_is_workspace_request() ) {
 		return;
 	}
-
-	$version = defined( 'WP_MEM_VERSION' ) ? WP_MEM_VERSION : '0.0.3';
-
-	// Explicitly embedded native editor surface (post.php / post-new.php with wp_mem_embed=1).
-	if ( in_array( $hook_suffix, array( 'post.php', 'post-new.php' ), true ) && wp_mem_entry_is_embed_request() ) {
-		$embed_css = '
-			html:has(body.wp-mem-embed) { padding-top: 0 !important; }
-			body.wp-mem-embed #adminmenumain,
-			body.wp-mem-embed #adminmenuback,
-			body.wp-mem-embed #adminmenuwrap,
-			body.wp-mem-embed #wpadminbar,
-			body.wp-mem-embed #wpfooter { display: none !important; }
-			body.wp-mem-embed #wpcontent,
-			body.wp-mem-embed #wpbody-content { margin-left: 0 !important; padding-left: 0 !important; padding-bottom: 0 !important; }
-		';
-		wp_register_style( 'wp-mem-embed', false, array(), $version );
-		wp_enqueue_style( 'wp-mem-embed' );
-		wp_add_inline_style( 'wp-mem-embed', $embed_css );
-		return;
-	}
-
-	if ( WP_MEM_SCREEN_ID !== $hook_suffix ) {
-		return;
-	}
-
-	// Hide native WordPress chrome ONLY after frame mount adds body.wp-mem-ready.
-	$entry_css = '
-		html:has(body.toplevel_page_wp-mem.wp-mem-ready) { padding-top: 0 !important; }
-		body.toplevel_page_wp-mem.wp-mem-ready #adminmenumain,
-		body.toplevel_page_wp-mem.wp-mem-ready #adminmenuback,
-		body.toplevel_page_wp-mem.wp-mem-ready #adminmenuwrap,
-		body.toplevel_page_wp-mem.wp-mem-ready #wpadminbar,
-		body.toplevel_page_wp-mem.wp-mem-ready #wpfooter,
-		body.toplevel_page_wp-mem.wp-mem-ready #screen-meta,
-		body.toplevel_page_wp-mem.wp-mem-ready #screen-meta-links,
-		body.toplevel_page_wp-mem.wp-mem-ready .update-nag,
-		body.toplevel_page_wp-mem.wp-mem-ready .notice { display: none !important; }
-		body.toplevel_page_wp-mem.wp-mem-ready #wpcontent,
-		body.toplevel_page_wp-mem.wp-mem-ready #wpbody,
-		body.toplevel_page_wp-mem.wp-mem-ready #wpbody-content { margin-left: 0 !important; padding: 0 !important; }
-		body.toplevel_page_wp-mem:not(.wp-mem-ready) #wp-mem-switch { margin: 16px 0; }
-	';
-	wp_register_style( 'wp-mem-entry', false, array( 'wp-components' ), $version );
-	wp_enqueue_style( 'wp-mem-entry' );
-	wp_add_inline_style( 'wp-mem-entry', $entry_css );
 
 	$dir = wp_mem_entry_plugin_dir();
 	$url = wp_mem_entry_plugin_url();
@@ -478,8 +304,12 @@ function wp_mem_entry_enqueue_assets( $hook_suffix ) {
 	if ( ! is_file( $workspace ) ) {
 		return;
 	}
-	wp_enqueue_style( 'wp-mem-frame', $url . 'assets/admin/frame.css', array( 'wp-mem-entry' ), (string) filemtime( $dir . 'assets/admin/frame.css' ) );
+	wp_enqueue_style( 'wp-mem-frame', $url . 'assets/admin/frame.css', array( 'common', 'forms', 'buttons', 'wp-components', 'wp-block-library' ), (string) filemtime( $dir . 'assets/admin/frame.css' ) );
 	$dependencies = array( 'wp-api-fetch', 'react', 'react-dom', 'wp-components', 'wp-element', 'wp-primitives', 'wp-i18n' );
+	if ( wp_script_is( 'wp-commands', 'registered' ) ) {
+		wp_enqueue_style( 'wp-commands' );
+		$dependencies[] = 'wp-commands';
+	}
 	// DataViews uses the matching React runtime and preferences store from WordPress 7.2.
 	if ( version_compare( get_bloginfo( 'version' ), '7.2', '>=' ) && is_file( WP_MEM_DIR . 'assets/admin/dataviews.js' ) ) {
 		$asset_version = (string) filemtime( WP_MEM_DIR . 'assets/admin/dataviews.js' );
@@ -500,37 +330,8 @@ function wp_mem_entry_enqueue_assets( $hook_suffix ) {
 	wp_add_inline_script( 'wp-mem-workspace', 'window.wpMemConfig = ' . ( $config ?: '{}' ) . ';', 'before' );
 }
 
-/**
- * Add body class for explicitly embedded native editor views only.
- *
- * Does NOT add wp-mem-ready; frame JS sets wp-mem-ready only after mounting.
- *
- * @param string $classes Space-separated admin body classes.
- * @return string
- */
-function wp_mem_entry_admin_body_class( $classes ) {
-	if ( ! wp_mem_entry_is_embed_request() ) {
-		return $classes;
-	}
-
-	if ( ! function_exists( 'get_current_screen' ) ) {
-		return $classes;
-	}
-
-	$screen = get_current_screen();
-	if ( $screen && in_array( $screen->base, array( 'post', 'post-new' ), true ) ) {
-		return trim( $classes . ' wp-mem-embed' );
-	}
-
-	return $classes;
-}
-
 if ( function_exists( 'add_action' ) ) {
 	add_action( 'admin_menu', 'wp_mem_entry_register_menu' );
-	add_action( 'load-index.php', 'wp_mem_entry_maybe_redirect_dashboard' );
-	add_action( 'admin_enqueue_scripts', 'wp_mem_entry_enqueue_assets' );
-}
-
-if ( function_exists( 'add_filter' ) ) {
-	add_filter( 'admin_body_class', 'wp_mem_entry_admin_body_class' );
+	add_action( 'template_redirect', 'wp_mem_entry_frontend', 1 );
+	add_action( 'wp_enqueue_scripts', 'wp_mem_entry_enqueue_assets' );
 }

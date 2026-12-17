@@ -44,6 +44,7 @@ export function CoreCommands() {
                 ['databases', 'Databases'],
                 ['search', 'Search workspace with filters'],
                 ['help', 'Workspace help'],
+                ...(app.config.canCreatePost ? [['new-post', 'New post']] : []),
                 ...(app.config.canCreate
                     ? [
                           ['new', 'New page'],
@@ -207,6 +208,7 @@ function Search() {
             { id: 'inbox', title: 'Inbox' },
             { id: 'databases', title: 'Databases' },
             { id: 'help', title: 'Help' },
+            ...(app.config.canCreatePost ? [{ id: 'new-post', title: 'New post' }] : []),
             ...(app.config.canCreate
                 ? [
                       { id: 'new', title: 'New page' },
@@ -241,7 +243,7 @@ function Search() {
                             label="Content"
                             value={params.type}
                             onChange={change('type')}
-                            options={['all', 'page', 'comment', 'record'].map((value) => ({
+                            options={['all', 'page', 'post', 'comment', 'record'].map((value) => ({
                                 value,
                                 label: value[0].toUpperCase() + value.slice(1),
                             }))}

@@ -109,15 +109,16 @@ function wp_mem_tree_is_record( $post_id ) {
  * @return bool
  */
 function wp_mem_tree_can_edit_page( $post, $user_id = 0 ) {
-	if ( ! ( $post instanceof WP_Post ) || ! in_array( $post->post_type, array( 'page', 'wp_mem_record' ), true ) ) {
+	if ( ! ( $post instanceof WP_Post ) || ! in_array( $post->post_type, WP_MEM_DOCUMENT_TYPES, true ) ) {
 		return false;
 	}
 
-	if ( current_user_can( 'edit_post', $post->ID ) ) {
+	$user_id = $user_id > 0 ? (int) $user_id : get_current_user_id();
+	if ( user_can( $user_id, 'edit_post', $post->ID ) ) {
 		return true;
 	}
 
-	if ( function_exists( 'wp_mem_sharing_can' ) && wp_mem_sharing_can( $post->ID, 'edit' ) ) {
+	if ( function_exists( 'wp_mem_sharing_can' ) && wp_mem_sharing_can( $post->ID, 'edit', $user_id ) ) {
 		return true;
 	}
 
@@ -140,7 +141,7 @@ function wp_mem_tree_can_read_page( $post, $user_id = 0 ) {
 		$post = get_post( (int) $post );
 	}
 
-	if ( ! ( $post instanceof WP_Post ) || ! in_array( $post->post_type, array( 'page', 'wp_mem_record' ), true ) ) {
+	if ( ! ( $post instanceof WP_Post ) || ! in_array( $post->post_type, WP_MEM_DOCUMENT_TYPES, true ) ) {
 		return false;
 	}
 
@@ -156,21 +157,21 @@ function wp_mem_tree_can_read_page( $post, $user_id = 0 ) {
 
 	$can_edit    = wp_mem_tree_can_edit_page( $post, $user_id );
 	$is_author   = (int) $post->post_author === $user_id;
-	$shared_read = function_exists( 'wp_mem_sharing_can' ) && (bool) wp_mem_sharing_can( $post->ID, 'read' );
+	$shared_read = function_exists( 'wp_mem_sharing_can' ) && (bool) wp_mem_sharing_can( $post->ID, 'read', $user_id );
 
 	// Guard password-protected pages: require author, edit capability, or unlocked password cookie.
 	if ( ! empty( $post->post_password ) && ! $can_edit && ! $is_author ) {
-		if ( ! function_exists( 'post_password_required' ) || post_password_required( $post ) ) {
+		if ( $user_id !== get_current_user_id() || ! function_exists( 'post_password_required' ) || post_password_required( $post ) ) {
 			return false;
 		}
 	}
 
 	if ( 'publish' === $post->post_status ) {
-		return current_user_can( 'read_post', $post->ID ) || $shared_read;
+		return user_can( $user_id, 'read_post', $post->ID ) || $shared_read;
 	}
 
 	if ( 'private' === $post->post_status ) {
-		return current_user_can( 'read_post', $post->ID ) || $can_edit || $shared_read;
+		return user_can( $user_id, 'read_post', $post->ID ) || $can_edit || $shared_read;
 	}
 
 	// Draft, pending, and scheduled pages require edit capability or an explicit sharing grant.
@@ -312,7 +313,7 @@ function wp_mem_workspace_posts( $args ) {
 function wp_mem_tree_query_accessible_pages( $user_id ) {
 	$candidates = wp_mem_workspace_posts(
 		array(
-			'post_type'              => 'page',
+			'post_type'              => array( 'page', 'post' ),
 			'post_status'            => array( 'publish', 'private', 'draft', 'pending', 'future' ),
 			'orderby'                => array(
 				'menu_order' => 'ASC',
@@ -339,8 +340,11 @@ function wp_mem_tree_query_accessible_pages( $user_id ) {
 		$readable[ $id ] = $post;
 
 		if ( ! wp_mem_tree_is_record( $id ) ) {
-			$documents[]         = $post;
-			$document_ids[ $id ] = true;
+			$documents[] = $post;
+			// Only pages can be parents or expanded branches.
+			if ( 'page' === $post->post_type ) {
+				$document_ids[ $id ] = true;
+			}
 		}
 	}
 
@@ -477,6 +481,7 @@ function wp_mem_tree_resolve_recents( $recents, $readable, $user_id ) {
 		);
 		$items[]  = array(
 			'id'        => $id,
+			'postType'  => $post->post_type,
 			'title'     => wp_mem_tree_page_title( $post ),
 			'status'    => (string) $post->post_status,
 			'section'   => wp_mem_tree_classify_section( $post, $user_id ),
@@ -508,6 +513,7 @@ function wp_mem_tree_resolve_pin_items( $pins, $readable, $user_id ) {
 		$post    = $readable[ $id ];
 		$items[] = array(
 			'id'        => (int) $id,
+			'postType'  => $post->post_type,
 			'title'     => wp_mem_tree_page_title( $post ),
 			'status'    => (string) $post->post_status,
 			'section'   => wp_mem_tree_classify_section( $post, $user_id ),
@@ -521,7 +527,7 @@ function wp_mem_tree_resolve_pin_items( $pins, $readable, $user_id ) {
  * Break any circular parent chain among visible documents and drop inaccessible parent references.
  *
  * @param WP_Post[]       $documents    Accessible document posts.
- * @param array<int,bool> $document_ids Accessible document ID map.
+ * @param array<int,bool> $document_ids Accessible page IDs eligible as parents.
  * @param int             $user_id      Current user ID.
  * @return array<int, array<string, mixed>>
  */
@@ -529,7 +535,7 @@ function wp_mem_tree_serialize_pages( $documents, $document_ids, $user_id ) {
 	$parent_map = array();
 	foreach ( $documents as $post ) {
 		$id        = (int) $post->ID;
-		$parent_id = (int) $post->post_parent;
+		$parent_id = 'page' === $post->post_type ? (int) $post->post_parent : 0;
 		if ( $parent_id === $id || ! isset( $document_ids[ $parent_id ] ) ) {
 			$parent_id = 0;
 		}
@@ -555,6 +561,7 @@ function wp_mem_tree_serialize_pages( $documents, $document_ids, $user_id ) {
 
 		$serialized[] = array(
 			'id'        => $id,
+			'postType'  => $post->post_type,
 			'title'     => wp_mem_tree_page_title( $post ),
 			'parent'    => $parent_id,
 			'status'    => (string) $post->post_status,
@@ -634,7 +641,7 @@ function wp_mem_tree_rest_set_expanded( WP_REST_Request $request ) {
 
 	if ( isset( $params['pageId'] ) ) {
 		$page_id = (int) $params['pageId'];
-		if ( $page_id <= 0 || ! wp_mem_tree_can_read_page( $page_id, $user_id ) ) {
+		if ( $page_id <= 0 || 'page' !== get_post_type( $page_id ) || ! wp_mem_tree_can_read_page( $page_id, $user_id ) ) {
 			return new WP_Error(
 				'wp_mem_forbidden',
 				__( 'You do not have access to this page.', 'wp-mem' ),
@@ -647,7 +654,7 @@ function wp_mem_tree_rest_set_expanded( WP_REST_Request $request ) {
 
 		$next = array();
 		foreach ( $current as $id ) {
-			if ( $id !== $page_id && wp_mem_tree_can_read_page( $id, $user_id ) ) {
+			if ( $id !== $page_id && 'page' === get_post_type( $id ) && wp_mem_tree_can_read_page( $id, $user_id ) ) {
 				$next[] = $id;
 			}
 		}
@@ -659,7 +666,7 @@ function wp_mem_tree_rest_set_expanded( WP_REST_Request $request ) {
 		$requested = isset( $params['expanded'] ) ? wp_mem_tree_normalize_id_list( $params['expanded'], 500 ) : array();
 		$next      = array();
 		foreach ( $requested as $id ) {
-			if ( wp_mem_tree_can_read_page( $id, $user_id ) && ! wp_mem_tree_is_record( $id ) ) {
+			if ( 'page' === get_post_type( $id ) && wp_mem_tree_can_read_page( $id, $user_id ) && ! wp_mem_tree_is_record( $id ) ) {
 				$next[] = $id;
 			}
 		}

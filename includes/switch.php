@@ -133,7 +133,7 @@ function wp_mem_switch_destination_url( $destination ) {
 		return function_exists( 'admin_url' ) ? admin_url( 'index.php' ) : 'index.php';
 	}
 
-	return function_exists( 'admin_url' ) ? admin_url( 'admin.php?page=wp-mem' ) : 'admin.php?page=wp-mem';
+	return wp_mem_entry_workspace_url();
 }
 
 /**
@@ -214,9 +214,6 @@ function wp_mem_switch_render_to_native_form() {
 	}
 
 	$action_url = function_exists( 'admin_url' ) ? admin_url( 'admin-post.php' ) : 'admin-post.php';
-	$bypass_url = function_exists( 'wp_mem_entry_native_url' )
-		? wp_mem_entry_native_url()
-		: ( function_exists( 'add_query_arg' ) ? add_query_arg( 'wp_mem_native', '1', admin_url( 'index.php' ) ) : 'index.php?wp_mem_native=1' );
 
 	echo '<form method="post" action="' . esc_url( $action_url ) . '" class="wp-mem-switch-form">';
 	echo '<input type="hidden" name="action" value="' . esc_attr( WP_MEM_SWITCH_ACTION ) . '" />';
@@ -228,7 +225,7 @@ function wp_mem_switch_render_to_native_form() {
 		. esc_html__( 'WordPress admin', 'wp-mem' )
 		. '</button>';
 	echo '</form>';
-	echo '<noscript><p class="wp-mem-bypass-fallback"><a href="' . esc_url( $bypass_url ) . '">'
+	echo '<noscript><p class="wp-mem-bypass-fallback"><a href="' . esc_url( wp_mem_entry_native_url() ) . '">'
 		. esc_html__( 'Open native dashboard once', 'wp-mem' )
 		. '</a></p></noscript>';
 }
@@ -260,27 +257,7 @@ function wp_mem_switch_is_native_admin_surface() {
 		return false;
 	}
 
-	if ( function_exists( 'wp_mem_entry_is_embed_request' ) && wp_mem_entry_is_embed_request() ) {
-		return false;
-	}
-
-	// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Screen scope detection.
-	if ( isset( $_GET['page'] ) && is_scalar( $_GET['page'] ) ) {
-		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Screen scope detection.
-		$page = sanitize_key( wp_unslash( (string) $_GET['page'] ) );
-		if ( 'wp-mem' === $page ) {
-			return false;
-		}
-	}
-
-	if ( function_exists( 'get_current_screen' ) ) {
-		$screen = get_current_screen();
-		if ( $screen && 'toplevel_page_wp-mem' === $screen->id ) {
-			return false;
-		}
-	}
-
-	return true;
+	return ! wp_mem_document_is_embed_request();
 }
 
 /**
@@ -336,41 +313,26 @@ function wp_mem_switch_add_admin_bar_node( $wp_admin_bar ) {
 }
 
 /**
- * Render a non-intrusive return banner on the native site dashboard.
- *
- * Works without JavaScript so readers and editors can switch back to wp-mem
- * with a single signed POST.
- *
- * @return void
+ * Keep a default destination for logins without an explicit return URL.
+ * Visiting the front page or wp-admin directly always wins.
  */
-function wp_mem_switch_render_return_notice() {
-	if ( ! wp_mem_switch_is_native_admin_surface() ) {
-		return;
+function wp_mem_switch_login_redirect( $destination, $requested, $user ) {
+	if ( '' !== $requested || ( '' !== $destination && admin_url() !== $destination ) ) {
+		return $destination;
 	}
-
-	if ( ! function_exists( 'get_current_screen' ) ) {
-		return;
+	// On the initial form WordPress fills redirect_to with admin_url(). Keep
+	// an unspecified target empty so a real wp-admin link remains distinct.
+	if ( ! ( $user instanceof WP_User ) ) {
+		return '';
 	}
-
-	$screen = get_current_screen();
-	if ( ! $screen || 'dashboard' !== $screen->id ) {
-		return;
+	if ( ! user_can( $user, 'read' ) || 'workspace' !== wp_mem_switch_get_mode( $user->ID ) ) {
+		return $destination;
 	}
-
-	echo '<div class="notice notice-info wp-mem-return-notice">';
-	echo '<p>';
-	echo '<span>' . esc_html__( 'Viewing native WordPress admin.', 'wp-mem' ) . ' </span>';
-	// phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- All values escaped inside builder.
-	echo wp_mem_switch_build_to_workspace_form(
-		'button button-secondary wp-mem-return-button',
-		__( 'Return to wp-mem', 'wp-mem' )
-	);
-	echo '</p>';
-	echo '</div>';
+	return wp_mem_entry_workspace_url();
 }
 
 /**
- * Scope minimal styling for the native admin bar return form and dashboard notice.
+ * Scope minimal styling for the native admin bar return form on native screens.
  *
  * @return void
  */
@@ -398,7 +360,6 @@ function wp_mem_switch_enqueue_native_styles() {
 			outline: 1px solid currentColor;
 			outline-offset: 2px;
 		}
-		.wp-mem-return-notice .wp-mem-return-form { display: inline-block; margin-left: 8px; }
 	';
 
 	wp_register_style( 'wp-mem-switch-native', false, array(), $version );
@@ -410,6 +371,6 @@ if ( function_exists( 'add_action' ) ) {
 	add_action( 'admin_post_' . WP_MEM_SWITCH_ACTION, 'wp_mem_switch_handle_post' );
 	add_action( 'wp_mem_entry_switch_controls', 'wp_mem_switch_render_to_native_form' );
 	add_action( 'admin_bar_menu', 'wp_mem_switch_add_admin_bar_node', 90 );
-	add_action( 'admin_notices', 'wp_mem_switch_render_return_notice' );
+	add_filter( 'login_redirect', 'wp_mem_switch_login_redirect', 10, 3 );
 	add_action( 'admin_enqueue_scripts', 'wp_mem_switch_enqueue_native_styles' );
 }

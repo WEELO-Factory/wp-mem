@@ -8,7 +8,38 @@ defined( 'ABSPATH' ) || exit;
 add_action( 'init', 'wp_mem_register_records', 9 );
 add_filter( 'map_meta_cap', 'wp_mem_record_parent_caps', 10, 4 );
 add_filter( 'rest_request_before_callbacks', 'wp_mem_record_rest_access', 10, 3 );
+add_action( 'pre_get_comments', 'wp_mem_record_public_comments' );
 add_action( 'save_post_wp_mem_record', 'wp_mem_record_saved', 10, 3 );
+
+// Core's comment endpoints ask the post controller for access without going
+// through the record route. A published record still requires database access.
+if ( class_exists( 'WP_REST_Posts_Controller' ) ) {
+	class WP_Mem_Record_Posts_Controller extends WP_REST_Posts_Controller {
+		public function check_read_permission( $post ) {
+			return wp_mem_databases_can_read_post( $post ) && parent::check_read_permission( $post );
+		}
+	}
+}
+
+/** Exclude workspace discussions from guest comment feeds, widgets and REST totals. */
+function wp_mem_record_public_comments( $query ) {
+	if ( is_user_logged_in() || is_admin() || wp_doing_cron() ) {
+		return;
+	}
+	$internal = array( 'wp_mem_record', 'wp_mem_db' );
+	if ( ! empty( $query->query_vars['post_id'] ) && ! in_array( get_post_type( $query->query_vars['post_id'] ), $internal, true ) ) {
+		return;
+	}
+	$types = wp_parse_list( $query->query_vars['post_type'] );
+	if ( ! $types || in_array( 'any', $types, true ) ) {
+		$types = get_post_types();
+	}
+	$query->query_vars['post_type'] = array_diff( $types, $internal );
+	if ( ! $query->query_vars['post_type'] ) {
+		// An empty post type list means all post types to WP_Comment_Query.
+		$query->query_vars['comment__in'] = array( 0 );
+	}
+}
 
 /** Invalidate open property editors when Gutenberg saves a title or body. */
 function wp_mem_record_saved( $id, $post, $update ) {
@@ -40,6 +71,7 @@ function wp_mem_register_records() {
 			'show_in_menu'        => false,
 			'show_in_admin_bar'   => false,
 			'show_in_rest'        => true,
+			'rest_controller_class' => WP_Mem_Record_Posts_Controller::class,
 			'rewrite'             => false,
 			'query_var'           => false,
 			'capability_type'     => 'page',
@@ -133,7 +165,7 @@ function wp_mem_register_record_attributes() {
 					}
 					return 'wp_mem_database' === $field
 						? get_the_title( (int) get_post_meta( $id, '_wp_mem_db', true ) )
-						: admin_url( 'admin.php?page=wp-mem#/read/' . $id );
+						: wp_mem_entry_workspace_url() . '#/read/' . $id;
 				},
 			)
 		);

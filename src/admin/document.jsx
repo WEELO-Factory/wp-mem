@@ -131,8 +131,12 @@ function Reader({ page }) {
         <article className="wm-screen">
             {find && <Find target={body} close={() => showFind(false)} />}
             <h1>{page.title || '(Untitled)'}</h1>
-            <p>{[page.statusLabel, page.authorName, page.modifiedFormatted].filter(Boolean).join(' · ')}</p>
-            <RecordProperties page={page} />
+            <p>
+                {[page.postType === 'post' && 'Post', page.statusLabel, page.authorName, page.modifiedFormatted]
+                    .filter(Boolean)
+                    .join(' · ')}
+            </p>
+            {page.postType !== 'post' && <RecordProperties page={page} />}
             <div
                 className="wm-doc-body wp-mem-reading-content"
                 ref={body}
@@ -143,7 +147,7 @@ function Reader({ page }) {
                     body.current.querySelector('#' + CSS.escape(href.slice(1)))?.scrollIntoView();
                 }}
             />
-            {!page.html && <p>This page has no content yet.</p>}
+            {!page.html && <p>This {page.postType === 'post' ? 'post' : 'page'} has no content yet.</p>}
             <EmbeddedDatabases elements={embeds} />
             {page.children?.length > 0 && (
                 <section>
@@ -161,6 +165,7 @@ function Reader({ page }) {
 
 function Editor({ initial }) {
     const { app, setHeader } = useWorkspace();
+    const isPost = initial.postType === 'post';
     const [page, setPage] = useState(initial);
     const [state, update] = useState({
         title: initial.title || '',
@@ -221,7 +226,7 @@ function Editor({ initial }) {
             if (msg.event === 'saved' && id > 0) {
                 app.saved(id);
                 app.emit('pages-changed');
-                app.notice('Page saved.', 'success');
+                app.notice(isPost ? 'Post saved.' : 'Page saved.', 'success');
                 const version = ++refreshId;
                 app.api('/document/' + id)
                     .then((data) => {
@@ -244,7 +249,7 @@ function Editor({ initial }) {
             setPage(saved);
             update((s) => ({ ...s, dirty: false }));
             app.emit('pages-changed');
-            app.notice('Page saved.', 'success');
+            app.notice(isPost ? 'Post saved.' : 'Page saved.', 'success');
         } catch (e) {
             app.notice(e.message, 'error');
         } finally {
@@ -253,7 +258,7 @@ function Editor({ initial }) {
     };
     useLayoutEffect(() => {
         setHeader({
-            title: (state.title || 'New page') + (state.dirty ? ' *' : ''),
+            title: (state.title || (isPost ? 'New post' : 'New page')) + (state.dirty ? ' *' : ''),
             ancestors: page.ancestors,
             page: page.id ? page : null,
             actions: (
@@ -327,10 +332,9 @@ function Editor({ initial }) {
 
 export function Document() {
     const { app, route } = useWorkspace();
-    const creating = route.view === 'new';
-    const result = useResource(
-        '/document/' + (creating ? 'new' + (route.id ? '?parent=' + route.id : '') : route.id)
-    );
+    const creating = route.view === 'new' || route.view === 'new-post';
+    const createQuery = route.view === 'new-post' ? '?postType=post' : route.id ? '?parent=' + route.id : '';
+    const result = useResource('/document/' + (creating ? 'new' + createQuery : route.id));
     useEvent('document-changed', result.retry);
     const data = result.data;
     const mode = documentRoute({

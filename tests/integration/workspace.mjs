@@ -5,8 +5,8 @@ import { readFileSync } from 'node:fs';
 import { setImmediate } from 'node:timers/promises';
 // Mount the same modules as the plugin. Only REST and platform APIs absent from jsdom are simulated.
 const dom = new JSDOM(
-    '<!doctype html><html><body class="wp-admin toplevel_page_wp-mem"><div id="wp-mem-root"></div><div id="wp-mem-switch"><form method="post"><button>WordPress admin</button></form></div></body></html>',
-    { url: 'https://demo.invalid/wp-admin/admin.php?page=wp-mem', pretendToBeVisual: true }
+    '<!doctype html><html><body class="wp-mem-workspace wp-core-ui"><div id="wp-mem-root"></div><div id="wp-mem-switch"><form method="post"><button>WordPress admin</button></form></div></body></html>',
+    { url: 'https://demo.invalid/notes/review/', pretendToBeVisual: true }
 );
 const w = dom.window;
 const mq = Object.assign(new w.EventTarget(), { matches: false, addListener() {}, removeListener() {} });
@@ -95,10 +95,12 @@ const config = {
     userName: 'Test Person',
     siteName: 'Working Notes',
     canCreate: true,
+    canCreatePost: true,
+    initialId: 9,
     restRoot: 'https://demo.invalid/wp-json/',
     adminUrl: 'https://demo.invalid/wp-admin/',
-    workspaceUrl: w.location.href,
-    nativeUrl: 'https://demo.invalid/wp-admin/index.php?wp_mem_native=1',
+    workspaceUrl: 'https://demo.invalid/notes/',
+    nativeUrl: 'https://demo.invalid/wp-admin/index.php',
 };
 config.modules = ['frame', 'tree', 'document', 'commands', 'responsive', 'databases', 'sharing', 'transfer'];
 let templateSaved = false;
@@ -178,6 +180,12 @@ const settle = async () => {
 try {
     const app = await w.wpMemWorkspace.boot(root, config, fetch);
     await settle();
+    assert.equal(location.href, 'https://demo.invalid/notes/review/#/read/9');
+    assert.match(q('#wm-content').textContent, /Working document/);
+    assert.match(q('#wm-sidebar').textContent, /New post/);
+    await app.go('home');
+    await settle();
+    assert.equal(location.href, 'https://demo.invalid/notes/#/home');
     assert(document.body.classList.contains('wp-mem-ready'));
     assert(q('#wm-admin #wp-mem-switch form button'));
     assert(q('#wm-content').textContent.includes('Test'));
@@ -341,6 +349,60 @@ try {
     toggle.click();
     await settle();
     assert.equal(mode(), 'workspace');
+
+    // Use real React effects with a small stand-in for the editor data store.
+    // Gutenberg's Public radio changes the temporary Private status to Draft.
+    const key = '_wp_mem_explicit_public';
+    const draft = { status: 'auto-draft', meta: { [key]: false } };
+    const edits = { ...draft };
+    let checking = false;
+    let checksEnabled = true;
+    const editor = {
+        getCurrentPostId: () => 99,
+        getCurrentPostAttribute: (name) => draft[name],
+        getEditedPostAttribute: (name) => edits[name],
+        isPublishSidebarOpened: () => checking,
+        isPublishSidebarEnabled: () => checksEnabled,
+        isSavingPost: () => false,
+        editPost: (changes) => Object.assign(edits, changes),
+    };
+    const panel = document.createElement('div');
+    const renderer = w.wp.element.createRoot(panel);
+    let Visibility;
+    const wp = {
+        ...w.wp,
+        editor: { PluginPostStatusInfo: 'div' },
+        plugins: { registerPlugin: (_, plugin) => (Visibility = plugin.render) },
+        data: { useSelect: (select) => select(() => editor), useDispatch: () => editor },
+    };
+    new Function('window', readFileSync(new URL('../../assets/admin/visibility.js', import.meta.url), 'utf8'))({
+        wp,
+    });
+    const renderCheck = async (open) => {
+        checking = open;
+        renderer.render(w.React.createElement(Visibility));
+        await settle();
+    };
+    await renderCheck(false);
+    assert.deepEqual(edits, draft);
+    await renderCheck(true);
+    assert.equal(edits.status, 'private');
+    await renderCheck(false);
+    assert.deepEqual(edits, draft, 'Cancelling must restore Save draft');
+    await renderCheck(true);
+    editor.editPost({ status: 'draft' });
+    await renderCheck(true);
+    assert.equal(edits.meta[key], true, 'An explicit Public choice must reach the server');
+    await renderCheck(false);
+    assert.deepEqual(edits, draft, 'Cancelling a Public choice must restore private defaults');
+    checksEnabled = false;
+    await renderCheck(false);
+    const optIn = panel.querySelector('input[type="checkbox"]');
+    assert.equal(optIn.checked, false);
+    optIn.click();
+    await settle();
+    assert.equal(edits.meta[key], true, 'Editors who skip publish checks can still opt in');
+    renderer.unmount();
     assert.deepEqual(failed, []);
     assert.deepEqual(errors, []);
     console.log(

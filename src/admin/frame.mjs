@@ -5,6 +5,7 @@ const VALID_DESTINATIONS = new Set([
     'read',
     'edit',
     'new',
+    'new-post',
     'databases',
     'database',
 ]);
@@ -19,7 +20,7 @@ export function frameState(input = {}) {
 
     const rawActive = typeof data.active === 'string' ? data.active.trim().toLowerCase() : '';
     let active = VALID_DESTINATIONS.has(rawActive) ? rawActive : 'home';
-    if (active === 'new' && !showNew) {
+    if ((active === 'new' && !showNew) || (active === 'new-post' && !data.canCreatePost)) {
         active = 'home';
     }
 

@@ -6,7 +6,7 @@
 
 const EDITABLE_TAGS = new Set(['INPUT', 'TEXTAREA', 'SELECT']);
 const EDITABLE_ROLES = new Set(['textbox', 'combobox', 'searchbox', 'spinbutton']);
-const VALID_SEARCH_TYPES = new Set(['all', 'page', 'comment', 'record']);
+const VALID_SEARCH_TYPES = new Set(['all', 'page', 'post', 'comment', 'record']);
 
 /**
  * Resolve a keyboard event descriptor to a workspace command action, or null.
@@ -192,7 +192,7 @@ export function filterCommands(commands, query) {
 /**
  * Build in-product help topics accurately describing visible workspace controls (#39).
  *
- * @param {{ canCreate?: boolean, modules?: string[], isMac?: boolean }} options
+ * @param {{ canCreate?: boolean, canCreatePost?: boolean, modules?: string[], isMac?: boolean }} options
  */
 export function buildHelpTopics(options = {}) {
     const canCreate = Boolean(options.canCreate);
@@ -207,28 +207,25 @@ export function buildHelpTopics(options = {}) {
     const topics = [
         {
             id: 'editing',
-            title: 'Editing pages',
-            summary: 'Read, create, and update pages without leaving the workspace.',
-            keywords: ['edit', 'write', 'draft', 'publish', 'block', 'page', 'create', 'new'],
-            steps: canCreate
-                ? [
-                      'Open any page from the sidebar tree, Favorites, Recent, or Search.',
-                      'Click New page in the sidebar to start a fresh page in the block editor.',
-                      'Use Edit in the page toolbar to modify blocks, save drafts, or publish changes.',
-                  ]
-                : [
-                      'Open any readable page from the sidebar tree, Favorites, Recent, or Search.',
-                      'Your account has read-only access, so creation and editing controls stay hidden.',
-                  ],
+            title: 'Editing pages and posts',
+            summary: 'Work with pages and posts without leaving the workspace.',
+            keywords: ['edit', 'write', 'draft', 'publish', 'block', 'page', 'post', 'create', 'new'],
+            steps: [
+                'Open a page or post from the sidebar, Favorites, Recent, or Search.',
+                ...(canCreate ? ['Choose New page to start a page in the block editor.'] : []),
+                ...(options.canCreatePost ? ['Choose New post to start a post in the block editor.'] : []),
+                'When you have permission to change an item, its toolbar includes Edit.',
+                'New posts and pages publish privately. Choose Public in the WordPress visibility settings to let visitors read them.',
+            ],
         },
         {
             id: 'search',
             title: 'Search and filters',
-            summary: 'Jump straight to pages, comments, and database records.',
+            summary: 'Jump straight to pages, posts, comments, and database records.',
             keywords: ['search', 'find', 'filter', 'author', 'person', 'date', 'comment', 'record', 'palette'],
             steps: [
                 `Press ${mod}K to open the command palette, or choose Search in the sidebar for filters.`,
-                'Type a title or phrase to search permitted pages, comments, and records.',
+                'Type a title or phrase to search permitted pages, posts, comments, and records.',
                 'Narrow matches by content type, person, or date range, then press ↑ / ↓ and Enter to open.',
             ],
         },
