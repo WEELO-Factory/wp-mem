@@ -1,0 +1,11 @@
+{
+  "name": "wp-mem-e2e",
+  "private": true,
+  "scripts": {
+    "coverage": "playwright test --list --reporter=json | node coverage.mjs",
+    "test": "playwright test"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.66.0"
+  }
+}

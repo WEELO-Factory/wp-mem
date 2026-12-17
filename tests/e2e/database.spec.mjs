@@ -1,0 +1,915 @@
+import { test, expect, saveEditor } from './fixtures.mjs';
+
+async function createDatabase(site, payload) {
+    const res = await site.post('/wp-mem/v1/databases', payload);
+    return res.database;
+}
+
+async function createRecord(site, dbId, payload) {
+    const res = await site.post(`/wp-mem/v1/databases/${dbId}/records`, payload);
+    return res.record;
+}
+
+async function createView(site, dbId, payload) {
+    const res = await site.post(`/wp-mem/v1/databases/${dbId}/views`, payload);
+    return res.view;
+}
+
+async function insertWorkspaceDatabaseBlock(page, canvas, { dbTitle, viewLabel } = {}) {
+    const inserterToggle = page.getByRole('button', { name: /Block Inserter/i });
+    if ((await inserterToggle.getAttribute('aria-pressed')) !== 'true') {
+        await inserterToggle.click();
+    }
+    const search = page.getByRole('searchbox', { name: /Search/i }).first();
+    await search.fill('Workspace Database');
+    await page.locator('button.editor-block-list-item-wp-mem-database').click();
+
+    const block = canvas.locator('.wm-db-block-editor').last();
+    await expect(block).toBeVisible();
+
+    if (dbTitle) {
+        const dbSelect = block.getByLabel('Database', { exact: true });
+        await expect(dbSelect).toBeVisible();
+        await expect(dbSelect.locator('option', { hasText: dbTitle })).toHaveCount(1);
+        await dbSelect.selectOption({ label: dbTitle });
+        await expect(block).toContainText(dbTitle);
+    }
+
+    if (viewLabel) {
+        const viewSelect = block.getByLabel('Saved view', { exact: true });
+        await expect(viewSelect).toBeVisible();
+        const option = viewSelect.locator('option', { hasText: viewLabel }).first();
+        const value = await option.getAttribute('value');
+        await viewSelect.selectOption(value);
+    }
+
+    return block;
+}
+
+// #40 — Store records as pages in a database
+
+test('#40 creates a database record through the UI, opens it as a page, and edits its body in Gutenberg', async ({ page, site }) => {
+    const db = await createDatabase(site, { title: 'Product Launch' });
+    await site.open(page, `database/${db.id}`);
+
+    await expect(page.getByRole('heading', { name: 'Product Launch', level: 1 })).toBeVisible();
+    await page.getByRole('button', { name: 'New record' }).click();
+
+    const dialog = page.getByRole('dialog', { name: 'New record' });
+    await expect(dialog).toBeVisible();
+    await dialog.getByLabel('Title', { exact: true }).fill('Finalize pricing page');
+    await dialog.getByLabel('Status', { exact: true }).selectOption('In progress');
+    await dialog.getByLabel('Notes', { exact: true }).fill('Tier comparison matrix');
+    await dialog.getByRole('button', { name: 'Create', exact: true }).click();
+    await expect(dialog).toBeHidden();
+
+    const row = page.locator('.dataviews-view-table__row', { hasText: 'Finalize pricing page' });
+    await expect(row).toBeVisible();
+    await expect(row).toContainText('In progress');
+    await expect(row).toContainText('Tier comparison matrix');
+
+    // Database records stay out of the standalone Pages sidebar tree.
+    await expect(page.locator('#wm-tree')).not.toContainText('Finalize pricing page');
+
+    // Open the record as its own page and inspect its database properties header.
+    await row.getByRole('button', { name: 'Finalize pricing page', exact: true }).click();
+    await expect(page).toHaveURL(/#\/read\/\d+$/);
+    const recordId = Number(page.url().match(/#\/read\/(\d+)$/)[1]);
+
+    await expect(page.getByRole('heading', { name: 'Finalize pricing page', level: 1 })).toBeVisible();
+    await expect(page.locator('#wm-content').getByRole('button', { name: 'Product Launch', exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Edit Status for Finalize pricing page' })).toHaveText('In progress');
+    await expect(page.getByRole('button', { name: 'Edit Notes for Finalize pricing page' })).toHaveText(
+        'Tier comparison matrix'
+    );
+
+    // Edit the record's full page body in Gutenberg and verify both body and properties persist.
+    const canvas = await site.editor(page, recordId);
+    const bodyParagraph = canvas.getByRole('document', { name: /Add default block/i });
+    await bodyParagraph.click();
+    await page.keyboard.type('Compare starter and team plans in detail.');
+    await saveEditor(page);
+
+    await site.open(page, `read/${recordId}`);
+    await expect(page.locator('.wm-doc-body')).toContainText('Compare starter and team plans in detail.');
+    await expect(page.getByRole('button', { name: 'Edit Status for Finalize pricing page' })).toHaveText('In progress');
+    await expect(page.getByRole('button', { name: 'Edit Notes for Finalize pricing page' })).toHaveText(
+        'Tier comparison matrix'
+    );
+});
+
+test('#40 edits record properties from its page view and reflects updates back in the database', async ({ page, site }) => {
+    const db = await createDatabase(site, { title: 'Launch Ops' });
+    await createRecord(site, db.id, {
+        title: 'Draft press release',
+        fields: { status: 'In progress', notes: 'Embargo Tuesday' },
+        content: '<!-- wp:paragraph --><p>Press announcement copy.</p><!-- /wp:paragraph -->',
+    });
+    const checklist = await createRecord(site, db.id, {
+        title: 'Launch checklist',
+        fields: { status: 'To do', notes: 'Pending legal' },
+        content: '<!-- wp:paragraph --><p>Final readiness items.</p><!-- /wp:paragraph -->',
+    });
+
+    await site.open(page, `read/${checklist.id}`);
+    await expect(page.getByRole('heading', { name: 'Launch checklist', level: 1 })).toBeVisible();
+    await expect(page.locator('.wm-doc-body')).toContainText('Final readiness items.');
+
+    await page.getByRole('button', { name: 'Edit properties', exact: true }).click();
+    const dialog = page.getByRole('dialog', { name: 'Edit properties' });
+    await expect(dialog).toBeVisible();
+    await dialog.getByLabel('Status', { exact: true }).selectOption('Review');
+    await dialog.getByLabel('Notes', { exact: true }).fill('Legal sign-off received');
+    await dialog.getByRole('button', { name: 'Save', exact: true }).click();
+    await expect(dialog).toBeHidden();
+
+    await expect(page.getByRole('button', { name: 'Edit Status for Launch checklist' })).toHaveText('Review');
+    await expect(page.getByRole('button', { name: 'Edit Notes for Launch checklist' })).toHaveText(
+        'Legal sign-off received'
+    );
+
+    // Navigate back to the database via the record's parent database link.
+    await page.locator('#wm-content').getByRole('button', { name: 'Launch Ops', exact: true }).click();
+    await expect(page).toHaveURL(new RegExp(`#/database/${db.id}$`));
+
+    const checklistRow = page.locator('.dataviews-view-table__row', { hasText: 'Launch checklist' });
+    const pressRow = page.locator('.dataviews-view-table__row', { hasText: 'Draft press release' });
+    await expect(checklistRow).toContainText('Review');
+    await expect(checklistRow).toContainText('Legal sign-off received');
+    await expect(pressRow).toContainText('In progress');
+    await expect(pressRow).toContainText('Embargo Tuesday');
+
+    await page.reload();
+    await expect(page.locator('.dataviews-view-table__row', { hasText: 'Launch checklist' })).toContainText('Review');
+});
+
+// #41 — Typed fields and automatic metadata
+
+test('#41 defines custom typed properties, saves typed values, and tracks creator vs last editor', async ({ page, site }) => {
+    const db = await createDatabase(site, { title: 'Budget Tracker' });
+    await site.open(page, `database/${db.id}`);
+
+    // Add a custom boolean property through Database settings.
+    await page.getByRole('button', { name: 'Database options' }).click();
+    await page.getByRole('menuitem', { name: 'Database settings' }).click();
+
+    const settings = page.getByRole('dialog', { name: 'Database settings' });
+    await expect(settings).toBeVisible();
+    await settings.getByLabel('New property', { exact: true }).fill('Approved');
+    await settings.getByLabel('Type', { exact: true }).selectOption('boolean');
+    await settings.getByRole('button', { name: 'Add property' }).click();
+    await expect(settings).toContainText('Approved · boolean');
+    const schemaRefreshed = page.waitForResponse(
+        async (res) =>
+            res.request().method() === 'GET' &&
+            res.ok() &&
+            decodeURIComponent(res.url()).includes(`/wp-mem/v1/databases/${db.id}`) &&
+            (await res.text()).includes('"approved"')
+    );
+    await settings.getByRole('button', { name: 'Save', exact: true }).click();
+    await expect(settings).toBeHidden();
+    await schemaRefreshed;
+
+    // Confirm DataViews has committed the new Approved property before opening New record.
+    await page.getByRole('button', { name: 'Add filter' }).click();
+    await expect(page.getByRole('menuitem', { name: 'Approved', exact: true })).toBeVisible();
+    await page.keyboard.press('Escape');
+
+    // Create a record populating every typed property.
+    await page.getByRole('button', { name: 'New record' }).click();
+    const dialog = page.getByRole('dialog', { name: 'New record' });
+    await expect(dialog).toBeVisible();
+    await dialog.getByLabel('Title', { exact: true }).fill('Q2 Cloud Spend');
+    await dialog.getByLabel('Status', { exact: true }).selectOption('In progress');
+    await dialog.locator('.dataviews-controls__date input[type="date"]').fill('2026-06-15');
+    await dialog.getByLabel('Owner', { exact: true }).selectOption({ label: 'editor' });
+    await dialog.getByLabel('Priority', { exact: true }).fill('3');
+    const tagsInput = dialog.getByLabel('Tags', { exact: true });
+    await tagsInput.fill('Engineering');
+    await tagsInput.press('Enter');
+    await dialog.getByLabel('Notes', { exact: true }).fill('Reserved instances');
+    await dialog.getByLabel('Approved', { exact: true }).check();
+    await dialog.getByRole('button', { name: 'Create', exact: true }).click();
+    await expect(dialog).toBeHidden();
+
+    const row = page.locator('.dataviews-view-table__row', { hasText: 'Q2 Cloud Spend' });
+    await expect(row).toBeVisible();
+    await expect(row).toContainText('In progress');
+    await expect(row).toContainText('2026-06-15');
+    await expect(row).toContainText('editor');
+    await expect(row).toContainText('3');
+    await expect(row).toContainText('Engineering');
+    await expect(row).toContainText('Reserved instances');
+
+    // Verify custom boolean field and automatic creator/last-editor metadata on the record page.
+    await row.getByRole('button', { name: 'Q2 Cloud Spend', exact: true }).click();
+    await expect(page).toHaveURL(/#\/read\/\d+$/);
+    const recordId = Number(page.url().match(/#\/read\/(\d+)$/)[1]);
+    await expect(page.getByRole('button', { name: 'Edit Approved for Q2 Cloud Spend' })).toHaveText('Yes');
+    await expect(page.locator('#wm-content')).toContainText('Created by admin · Last edited by admin');
+
+    // Have a second user (editor) open the record from the database, edit a property, and verify creator stays admin.
+    const editorPage = await site.login('editor');
+    await site.open(editorPage, `database/${db.id}`);
+    await editorPage
+        .locator('.dataviews-view-table__row', { hasText: 'Q2 Cloud Spend' })
+        .getByRole('button', { name: 'Q2 Cloud Spend', exact: true })
+        .click();
+    await expect(editorPage).toHaveURL(new RegExp(`#/read/${recordId}$`));
+    await editorPage.getByRole('button', { name: 'Edit Status for Q2 Cloud Spend' }).click();
+    const popover = editorPage.locator('.wm-property');
+    await popover.getByLabel('Status', { exact: true }).selectOption('Review');
+    await popover.getByRole('button', { name: 'Save', exact: true }).click();
+    await expect(popover).toBeHidden();
+
+    await expect(editorPage.locator('#wm-content')).toContainText('Created by admin · Last edited by editor');
+    await editorPage.reload();
+    await expect(editorPage.locator('#wm-content')).toContainText('Created by admin · Last edited by editor');
+    await expect(editorPage.getByRole('button', { name: 'Edit Status for Q2 Cloud Spend' })).toHaveText('Review');
+});
+
+test('#41 enforces allowed typed options and protects against stale edits without data loss', async ({ page, site }) => {
+    const db = await createDatabase(site, { title: 'Compliance Queue' });
+    const record = await createRecord(site, db.id, {
+        title: 'SOC2 evidence',
+        fields: { status: 'To do', priority: 2, tags: ['Docs'], notes: 'Initial draft' },
+    });
+
+    await site.open(page, `database/${db.id}`);
+    await expect(page.locator('.dataviews-view-table__row', { hasText: 'SOC2 evidence' })).toBeVisible();
+
+    // Unlisted tags are rejected by the typed FormTokenField validation.
+    await page.getByRole('button', { name: 'Edit Tags for SOC2 evidence' }).click();
+    const popover = page.locator('.wm-property');
+    const tagsInput = popover.getByLabel('Tags', { exact: true });
+    await tagsInput.fill('NotAValidTag');
+    await tagsInput.press('Enter');
+    await expect(popover.getByRole('button', { name: 'Save', exact: true })).toBeDisabled();
+    await popover.getByRole('button', { name: 'Cancel', exact: true }).click();
+    await expect(page.getByRole('button', { name: 'Edit Tags for SOC2 evidence' })).toHaveText('Docs');
+
+    // Open Edit properties, have editor save a newer revision concurrently, and verify conflict notice preserves data.
+    const row = page.locator('.dataviews-view-table__row', { hasText: 'SOC2 evidence' });
+    await row.getByRole('button', { name: 'Actions' }).click();
+    await page.getByRole('menuitem', { name: 'Edit properties' }).click();
+    const editDialog = page.getByRole('dialog', { name: 'Edit properties' });
+    await expect(editDialog).toBeVisible();
+    await editDialog.getByLabel('Notes', { exact: true }).fill('Stale admin overwrite');
+
+    const editorPage = await site.login('editor');
+    await site.open(editorPage, `database/${db.id}`);
+    await editorPage.getByRole('button', { name: 'Edit Notes for SOC2 evidence' }).click();
+    const editorPopover = editorPage.locator('.wm-property');
+    await editorPopover.getByLabel('Notes', { exact: true }).fill('Editor saved revision');
+    await editorPopover.getByRole('button', { name: 'Save', exact: true }).click();
+    await expect(editorPopover).toBeHidden();
+    await expect(editorPage.getByRole('button', { name: 'Edit Notes for SOC2 evidence' })).toHaveText(
+        'Editor saved revision'
+    );
+
+    // Admin's stale save is rejected with an error notice and does not clobber editor's saved value.
+    await editDialog.getByRole('button', { name: 'Save', exact: true }).click();
+    await expect(editDialog).toContainText(/updated by someone else/i);
+    await editDialog.getByRole('button', { name: 'Cancel', exact: true }).click();
+    await expect(editDialog).toBeHidden();
+
+    await page.reload();
+    await expect(page.getByRole('button', { name: 'Edit Notes for SOC2 evidence' })).toHaveText(
+        'Editor saved revision'
+    );
+    expect(record.id).toBeGreaterThan(0);
+});
+
+// #42 — Open a database as its own page
+
+test('#42 creates a standalone database from the sidebar and opens it at its own workspace URL', async ({ page, site }) => {
+    await site.open(page, 'home');
+
+    await page.locator('#wm-sidebar [data-wm-action="new-database"]').click();
+    const dialog = page.getByRole('dialog', { name: 'Create database' });
+    await expect(dialog).toBeVisible();
+    await expect(dialog.getByRole('button', { name: 'Create', exact: true })).toBeDisabled();
+
+    await dialog.getByLabel('Name', { exact: true }).fill('Engineering Roadmap');
+    await dialog.getByLabel('Description', { exact: true }).fill('Quarterly technical milestones');
+    await dialog.getByRole('button', { name: 'Create', exact: true }).click();
+    await expect(dialog).toBeHidden();
+
+    await expect(page).toHaveURL(/#\/database\/\d+$/);
+    await expect(page.getByRole('heading', { name: 'Engineering Roadmap', level: 1 })).toBeVisible();
+    await expect(page.locator('#wm-content')).toContainText('Quarterly technical milestones');
+    await expect(page.locator('#wm-breadcrumbs')).toContainText('Engineering Roadmap');
+
+    const sidebarItem = page.locator('#wm-sidebar button.wm-page-name', { hasText: 'Engineering Roadmap' });
+    await expect(sidebarItem).toHaveAttribute('aria-pressed', 'true');
+
+    // Direct navigation / reload preserves the standalone database screen.
+    await page.reload();
+    await expect(page.locator('#wm-sidebar')).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Engineering Roadmap', level: 1 })).toBeVisible();
+    await expect(page.locator('#wm-content')).toContainText('Quarterly technical milestones');
+});
+
+test('#42 navigates from the Databases directory and sidebar saved-view menu to standalone database pages', async ({ page, site }) => {
+    const specsDb = await createDatabase(site, {
+        title: 'Product Specs',
+        description: 'Architecture proposals',
+    });
+    await createRecord(site, specsDb.id, { title: 'Sync engine spec' });
+    await createRecord(site, specsDb.id, { title: 'Search index spec' });
+
+    const triageDb = await createDatabase(site, {
+        title: 'Bug Triage',
+        description: 'Incoming defects',
+    });
+    await createRecord(site, triageDb.id, { title: 'Safari toolbar alignment', fields: { status: 'Review' } });
+
+    await site.open(page, 'databases');
+    await expect(page.getByRole('heading', { name: 'Databases', level: 1 })).toBeVisible();
+    await expect(page.locator('#wm-content')).toContainText('Product Specs');
+    await expect(page.locator('#wm-content')).toContainText('Architecture proposals');
+    await expect(page.locator('#wm-content')).toContainText('Bug Triage');
+
+    // Open Product Specs as its own full page from the directory.
+    await page.locator('#wm-content').getByRole('menuitem', { name: /Product Specs/ }).click();
+    await expect(page).toHaveURL(new RegExp(`#/database/${specsDb.id}$`));
+    await expect(page.getByRole('heading', { name: 'Product Specs', level: 1 })).toBeVisible();
+    await expect(page.locator('#wm-content')).toContainText('Sync engine spec');
+
+    // Jump directly to Bug Triage's Board view using the sidebar view shortcut menu.
+    await page.locator('#wm-sidebar').getByRole('button', { name: 'Views for Bug Triage' }).click();
+    await page.getByRole('menuitem', { name: 'Board', exact: true }).click();
+    await expect(page).toHaveURL(new RegExp(`#/database/${triageDb.id}$`));
+    await expect(page.getByRole('heading', { name: 'Bug Triage', level: 1 })).toBeVisible();
+    await expect(page.locator('.wm-board')).toBeVisible();
+    await expect(page.getByRole('region', { name: 'Review', exact: true })).toContainText('Safari toolbar alignment');
+});
+
+// #43 — Place a database inside a document
+
+test('#43 inserts a Workspace Database block in Gutenberg and edits records in place inside the document', async ({ page, site }) => {
+    const db = await createDatabase(site, { title: 'Sprint Tasks' });
+    await createRecord(site, db.id, {
+        title: 'Ship API docs',
+        fields: { status: 'To do', notes: 'Add auth examples' },
+    });
+    const docId = await site.createPage(
+        'Q3 Launch Plan',
+        '<!-- wp:paragraph --><p>Plan overview before the embedded tracker.</p><!-- /wp:paragraph -->'
+    );
+
+    const canvas = await site.editor(page, docId);
+    await insertWorkspaceDatabaseBlock(page, canvas, { dbTitle: 'Sprint Tasks' });
+    await saveEditor(page);
+
+    await site.open(page, `read/${docId}`);
+    await expect(page.getByRole('heading', { name: 'Q3 Launch Plan', level: 1 })).toBeVisible();
+    await expect(page.locator('.wm-doc-body')).toContainText('Plan overview before the embedded tracker.');
+
+    const embed = page.locator('.wm-embedded');
+    await expect(embed).toBeVisible();
+    await expect(embed).toContainText('Sprint Tasks');
+    await expect(embed).toContainText('Ship API docs');
+
+    // Edit the record directly inside the embedded document view.
+    await embed.getByRole('button', { name: 'Edit Status for Ship API docs' }).click();
+    const popover = page.locator('.wm-property');
+    await popover.getByLabel('Status', { exact: true }).selectOption('In progress');
+    await popover.getByRole('button', { name: 'Save', exact: true }).click();
+    await expect(popover).toBeHidden();
+    await expect(embed.getByRole('button', { name: 'Edit Status for Ship API docs' })).toHaveText('In progress');
+
+    // Verify the in-place edit updated the source database itself.
+    await embed.getByRole('button', { name: 'Sprint Tasks', exact: true }).click();
+    await expect(page).toHaveURL(new RegExp(`#/database/${db.id}$`));
+    await expect(page.getByRole('button', { name: 'Edit Status for Ship API docs' })).toHaveText('In progress');
+});
+
+test('#43 adds a record from an embedded database and removing the block leaves source records intact', async ({ page, site }) => {
+    const db = await createDatabase(site, { title: 'Design Reviews' });
+    await createRecord(site, db.id, {
+        title: 'Header audit',
+        fields: { status: 'In progress' },
+    });
+    const docId = await site.createPage(
+        'Design Critique Notes',
+        `<!-- wp:paragraph --><p>Weekly visual QA checklist.</p><!-- /wp:paragraph -->\n<!-- wp:wp-mem/database {"databaseId":${db.id}} /-->`
+    );
+
+    await site.open(page, `read/${docId}`);
+    const embed = page.locator('.wm-embedded');
+    await expect(embed).toContainText('Header audit');
+
+    await embed.getByRole('button', { name: 'New record' }).click();
+    const dialog = page.getByRole('dialog', { name: 'New record' });
+    await dialog.getByLabel('Title', { exact: true }).fill('Footer contrast check');
+    await dialog.getByRole('button', { name: 'Create', exact: true }).click();
+    await expect(dialog).toBeHidden();
+    await expect(embed).toContainText('Footer contrast check');
+
+    // Remove the embedded block in Gutenberg and confirm source records remain untouched.
+    const canvas = await site.editor(page, docId);
+    const block = canvas.locator('.wm-db-block-editor');
+    await expect(block).toContainText('Removing this block leaves the source database intact.');
+    await block.click();
+    const blockOptions = page.locator('.block-editor-block-toolbar').getByRole('button', { name: 'Options' });
+    await blockOptions.click();
+    await page.getByRole('menuitem', { name: /Delete|Remove/i }).click();
+    await expect(block).toHaveCount(0);
+    await saveEditor(page);
+
+    await site.open(page, `read/${docId}`);
+    await expect(page.locator('.wm-doc-body')).toContainText('Weekly visual QA checklist.');
+    await expect(page.locator('.wm-embedded')).toHaveCount(0);
+
+    await site.open(page, `database/${db.id}`);
+    await expect(page.locator('.dataviews-view-table__row', { hasText: 'Header audit' })).toBeVisible();
+    await expect(page.locator('.dataviews-view-table__row', { hasText: 'Footer contrast check' })).toBeVisible();
+});
+
+// #44 — Show a linked view of an existing database
+
+test('#44 renders two distinct linked saved views of the same database in one document without duplicating records', async ({ page, site }) => {
+    const db = await createDatabase(site, { title: 'Release Tracker' });
+    await createRecord(site, db.id, {
+        title: 'Build installer',
+        fields: { status: 'In progress', priority: 1 },
+    });
+    await createRecord(site, db.id, {
+        title: 'Publish release notes',
+        fields: { status: 'Done', priority: 2 },
+    });
+
+    const activeView = await createView(site, db.id, {
+        name: 'Active Only',
+        layout: 'table',
+        visibility: 'shared',
+        filters: [{ field: 'status', op: 'neq', value: 'Done' }],
+    });
+    const doneView = await createView(site, db.id, {
+        name: 'Completed Only',
+        layout: 'list',
+        visibility: 'shared',
+        filters: [{ field: 'status', op: 'eq', value: 'Done' }],
+    });
+
+    const hubId = await site.createPage(
+        'Release Hub',
+        [
+            '<!-- wp:heading --><h2>Open work</h2><!-- /wp:heading -->',
+            `<!-- wp:wp-mem/database {"databaseId":${db.id},"viewId":"${activeView.id}"} /-->`,
+            '<!-- wp:heading --><h2>Shipped work</h2><!-- /wp:heading -->',
+            `<!-- wp:wp-mem/database {"databaseId":${db.id},"viewId":"${doneView.id}"} /-->`,
+        ].join('\n')
+    );
+
+    await site.open(page, `read/${hubId}`);
+    const embeds = page.locator('.wm-embedded');
+    await expect(embeds).toHaveCount(2);
+
+    const openEmbed = embeds.nth(0);
+    const doneEmbed = embeds.nth(1);
+
+    await expect(openEmbed.getByLabel('Saved view', { exact: true })).toHaveValue(activeView.id);
+    await expect(openEmbed).toContainText('Build installer');
+    await expect(openEmbed).not.toContainText('Publish release notes');
+
+    await expect(doneEmbed.getByLabel('Saved view', { exact: true })).toHaveValue(doneView.id);
+    await expect(doneEmbed.locator('.dataviews-view-list')).toBeVisible();
+    await expect(doneEmbed).toContainText('Publish release notes');
+    await expect(doneEmbed).not.toContainText('Build installer');
+
+    // Updating a record in the first linked view propagates live to the second linked view.
+    await openEmbed.getByRole('button', { name: 'Edit Status for Build installer' }).click();
+    const popover = page.locator('.wm-property');
+    await popover.getByLabel('Status', { exact: true }).selectOption('Done');
+    await popover.getByRole('button', { name: 'Save', exact: true }).click();
+    await expect(popover).toBeHidden();
+
+    await expect(openEmbed).not.toContainText('Build installer');
+    await expect(doneEmbed).toContainText('Build installer');
+    await expect(doneEmbed).toContainText('Publish release notes');
+});
+
+test('#44 picks a linked saved view in Gutenberg and enforces viewer permissions on linked records', async ({ page, site }) => {
+    const db = await createDatabase(site, { title: 'Team Backlog' });
+    await createRecord(site, db.id, {
+        title: 'Fix login crash',
+        fields: { status: 'Review', notes: 'High severity' },
+    });
+    await createRecord(site, db.id, {
+        title: 'Refactor CSS tokens',
+        fields: { status: 'To do', notes: 'Cleanup' },
+    });
+    const reviewView = await createView(site, db.id, {
+        name: 'Ready for Review',
+        layout: 'table',
+        visibility: 'shared',
+        filters: [{ field: 'status', op: 'eq', value: 'Review' }],
+    });
+
+    const syncPageId = await site.createPage(
+        'Weekly Sync',
+        '<!-- wp:paragraph --><p>Items awaiting review this week:</p><!-- /wp:paragraph -->'
+    );
+
+    const canvas = await site.editor(page, syncPageId);
+    await insertWorkspaceDatabaseBlock(page, canvas, {
+        dbTitle: 'Team Backlog',
+        viewLabel: 'Ready for Review',
+    });
+    await saveEditor(page);
+
+    await site.open(page, `read/${syncPageId}`);
+    const embed = page.locator('.wm-embedded');
+    await expect(embed.getByLabel('Saved view', { exact: true })).toHaveValue(reviewView.id);
+    await expect(embed).toContainText('Fix login crash');
+    await expect(embed).not.toContainText('Refactor CSS tokens');
+
+    // A subscriber sees the linked view read-only without record creation or inline editing controls.
+    const readerPage = await site.login('reader');
+    await site.open(readerPage, `read/${syncPageId}`);
+    const readerEmbed = readerPage.locator('.wm-embedded');
+    await expect(readerEmbed).toContainText('Fix login crash');
+    await expect(readerEmbed).not.toContainText('Refactor CSS tokens');
+    await expect(readerEmbed.getByRole('button', { name: 'New record' })).toHaveCount(0);
+    await expect(readerEmbed.getByRole('button', { name: 'Edit Status for Fix login crash' })).toHaveCount(0);
+});
+
+// #45 — View records in an editable table
+
+test('#45 renders records in a DataViews table and persists inline cell edits across columns', async ({ page, site }) => {
+    const db = await createDatabase(site, { title: 'Customer Issues' });
+    await createRecord(site, db.id, {
+        title: 'Login timeout',
+        fields: { status: 'To do', priority: 1, notes: 'Repro needed' },
+    });
+    await createRecord(site, db.id, {
+        title: 'Export typo',
+        fields: { status: 'In progress', priority: 2, notes: 'Header label' },
+    });
+
+    await site.open(page, `database/${db.id}`);
+    const table = page.locator('table.dataviews-view-table');
+    await expect(table).toBeVisible();
+    for (const heading of ['Title', 'Status', 'Due date', 'Owner', 'Priority', 'Tags', 'Notes']) {
+        await expect(table.locator('thead')).toContainText(heading);
+    }
+
+    // Inline-edit Status, Priority, and Notes cells on Login timeout.
+    await page.getByRole('button', { name: 'Edit Status for Login timeout' }).click();
+    let popover = page.locator('.wm-property');
+    await popover.getByLabel('Status', { exact: true }).selectOption('Review');
+    await popover.getByRole('button', { name: 'Save', exact: true }).click();
+    await expect(popover).toBeHidden();
+    await expect(page.getByRole('button', { name: 'Edit Status for Login timeout' })).toHaveText('Review');
+
+    await page.getByRole('button', { name: 'Edit Priority for Login timeout' }).click();
+    popover = page.locator('.wm-property');
+    await popover.getByLabel('Priority', { exact: true }).fill('9');
+    await popover.getByRole('button', { name: 'Save', exact: true }).click();
+    await expect(popover).toBeHidden();
+    await expect(page.getByRole('button', { name: 'Edit Priority for Login timeout' })).toHaveText('9');
+
+    await page.getByRole('button', { name: 'Edit Notes for Login timeout' }).click();
+    popover = page.locator('.wm-property');
+    await popover.getByLabel('Notes', { exact: true }).fill('Verified on staging');
+    await popover.getByRole('button', { name: 'Save', exact: true }).click();
+    await expect(popover).toBeHidden();
+    await expect(page.getByRole('button', { name: 'Edit Notes for Login timeout' })).toHaveText('Verified on staging');
+
+    const loginRow = page.locator('.dataviews-view-table__row', { hasText: 'Login timeout' });
+    const typoRow = page.locator('.dataviews-view-table__row', { hasText: 'Export typo' });
+    await expect(loginRow).toContainText('Review');
+    await expect(loginRow).toContainText('9');
+    await expect(loginRow).toContainText('Verified on staging');
+    await expect(typoRow).toContainText('In progress');
+    await expect(typoRow).toContainText('2');
+    await expect(typoRow).toContainText('Header label');
+
+    await page.reload();
+    const reloadedRow = page.locator('.dataviews-view-table__row', { hasText: 'Login timeout' });
+    await expect(reloadedRow).toContainText('Review');
+    await expect(reloadedRow).toContainText('9');
+    await expect(reloadedRow).toContainText('Verified on staging');
+});
+
+test('#45 cancels inline table edits cleanly, supports row actions, and renders read-only cells for readers', async ({ page, site }) => {
+    const db = await createDatabase(site, { title: 'Infra Migrations' });
+    await createRecord(site, db.id, {
+        title: 'Migrate storage',
+        fields: { status: 'To do', notes: 'Initial plan' },
+    });
+
+    await site.open(page, `database/${db.id}`);
+
+    // Canceling an inline edit leaves the cell unchanged.
+    await page.getByRole('button', { name: 'Edit Notes for Migrate storage' }).click();
+    const popover = page.locator('.wm-property');
+    await popover.getByLabel('Notes', { exact: true }).fill('Discarded scratch note');
+    await popover.getByRole('button', { name: 'Cancel', exact: true }).click();
+    await expect(popover).toBeHidden();
+    await expect(page.getByRole('button', { name: 'Edit Notes for Migrate storage' })).toHaveText('Initial plan');
+
+    // Edit properties through the DataViews table row Actions menu.
+    const row = page.locator('.dataviews-view-table__row', { hasText: 'Migrate storage' });
+    await row.getByRole('button', { name: 'Actions' }).click();
+    await page.getByRole('menuitem', { name: 'Edit properties' }).click();
+
+    const dialog = page.getByRole('dialog', { name: 'Edit properties' });
+    await dialog.getByLabel('Title', { exact: true }).fill('Migrate object storage');
+    await dialog.getByLabel('Status', { exact: true }).selectOption('In progress');
+    await dialog.getByRole('button', { name: 'Save', exact: true }).click();
+    await expect(dialog).toBeHidden();
+
+    const updatedRow = page.locator('.dataviews-view-table__row', { hasText: 'Migrate object storage' });
+    await expect(updatedRow).toContainText('In progress');
+
+    // A read-only subscriber sees table values without inline edit buttons.
+    const readerPage = await site.login('reader');
+    await site.open(readerPage, `database/${db.id}`);
+    const readerRow = readerPage.locator('.dataviews-view-table__row', { hasText: 'Migrate object storage' });
+    await expect(readerRow).toContainText('In progress');
+    await expect(readerRow).toContainText('Initial plan');
+    await expect(readerRow.getByRole('button', { name: /Edit Status for/i })).toHaveCount(0);
+    await expect(readerRow.getByRole('button', { name: /Edit Notes for/i })).toHaveCount(0);
+});
+
+// #46 — Compact list of records
+
+test('#46 displays records in a compact DataViews list with configured summary fields and page navigation', async ({ page, site }) => {
+    const db = await createDatabase(site, { title: 'Reading Queue' });
+    const rfc = await createRecord(site, db.id, {
+        title: 'Architecture RFC',
+        fields: { status: 'In progress', due_date: '2026-07-10', owner: 1, notes: 'Hidden detailed notes' },
+    });
+    await createRecord(site, db.id, {
+        title: 'Security Audit',
+        fields: { status: 'Review', due_date: '2026-07-14', owner: 2, notes: 'Second hidden note' },
+    });
+
+    await site.open(page, `database/${db.id}`);
+    await page.getByLabel('Saved view', { exact: true }).selectOption('view_list');
+
+    const list = page.locator('.dataviews-view-list');
+    await expect(list).toBeVisible();
+    await expect(page.locator('table.dataviews-view-table')).toHaveCount(0);
+
+    // Compact list displays configured summary fields (status, due_date, owner) without inline edit buttons or hidden fields.
+    await expect(list).toContainText('Architecture RFC');
+    await expect(list).toContainText('In progress');
+    await expect(list).toContainText('2026-07-10');
+    await expect(list).toContainText('admin');
+    await expect(list).toContainText('Security Audit');
+    await expect(list).toContainText('Review');
+    await expect(list).not.toContainText('Hidden detailed notes');
+    await expect(list.getByRole('button', { name: /Edit Status for/i })).toHaveCount(0);
+
+    // Clicking a record title opens its full page.
+    await list
+        .locator('.dataviews-view-list__title-field')
+        .getByRole('button', { name: 'Architecture RFC', exact: true })
+        .click();
+    await expect(page).toHaveURL(new RegExp(`#/read/${rfc.id}$`));
+    await expect(page.getByRole('heading', { name: 'Architecture RFC', level: 1 })).toBeVisible();
+});
+
+test('#46 searches within the compact list and updates a record through list item actions', async ({ page, site }) => {
+    const db = await createDatabase(site, { title: 'Release Notes' });
+    await createRecord(site, db.id, { title: 'Alpha checklist', fields: { status: 'To do' } });
+    await createRecord(site, db.id, { title: 'Beta rollout', fields: { status: 'In progress' } });
+    await createRecord(site, db.id, { title: 'Gamma retro', fields: { status: 'Review' } });
+
+    await site.open(page, `database/${db.id}`);
+    await page.getByLabel('Saved view', { exact: true }).selectOption('view_list');
+
+    const list = page.locator('.dataviews-view-list');
+    await expect(list).toContainText('Alpha checklist');
+    await expect(list).toContainText('Beta rollout');
+    await expect(list).toContainText('Gamma retro');
+
+    // Narrow the compact list with DataViews search.
+    const searchInput = page.locator('#wm-content').getByRole('searchbox', { name: /Search/i });
+    await searchInput.fill('Beta');
+    await expect(list).toContainText('Beta rollout');
+    await expect(list).not.toContainText('Alpha checklist');
+    await expect(list).not.toContainText('Gamma retro');
+
+    // Clear search and edit Alpha checklist via the list item Actions menu.
+    await searchInput.fill('');
+    await expect(list).toContainText('Alpha checklist');
+
+    const alphaRow = list.locator('[role="row"]', { hasText: 'Alpha checklist' });
+    await alphaRow.getByRole('button', { name: 'Actions' }).click();
+    await page.getByRole('menuitem', { name: 'Edit properties' }).click();
+
+    const dialog = page.getByRole('dialog', { name: 'Edit properties' });
+    await dialog.getByLabel('Status', { exact: true }).selectOption('Done');
+    await dialog.getByRole('button', { name: 'Save', exact: true }).click();
+    await expect(dialog).toBeHidden();
+
+    await expect(list.locator('[role="row"]', { hasText: 'Alpha checklist' })).toContainText('Done');
+
+    await page.reload();
+    await page.getByLabel('Saved view', { exact: true }).selectOption('view_list');
+    await expect(page.locator('.dataviews-view-list [role="row"]', { hasText: 'Alpha checklist' })).toContainText(
+        'Done'
+    );
+});
+
+// #47 — Kanban board grouped by status
+
+test('#47 groups records into status lanes and moves cards by drag-and-drop and lane selector', async ({ page, site }) => {
+    const db = await createDatabase(site, { title: 'Feature Board' });
+    await createRecord(site, db.id, { title: 'Wireframes', fields: { status: 'To do' } });
+    await createRecord(site, db.id, { title: 'API schema', fields: { status: 'In progress' } });
+    await createRecord(site, db.id, { title: 'Legacy item', fields: { status: '' } });
+
+    await site.open(page, `database/${db.id}`);
+    await page.getByLabel('Saved view', { exact: true }).selectOption('view_board');
+
+    await expect(page.locator('.wm-board')).toBeVisible();
+    const todoLane = page.getByRole('region', { name: 'To do', exact: true });
+    const progressLane = page.getByRole('region', { name: 'In progress', exact: true });
+    const reviewLane = page.getByRole('region', { name: 'Review', exact: true });
+    const doneLane = page.getByRole('region', { name: 'Done', exact: true });
+    const unassignedLane = page.getByRole('region', { name: 'Unassigned', exact: true });
+
+    await expect(todoLane.getByRole('heading', { level: 2 })).toHaveText('To do (1)');
+    await expect(todoLane).toContainText('Wireframes');
+    await expect(progressLane.getByRole('heading', { level: 2 })).toHaveText('In progress (1)');
+    await expect(progressLane).toContainText('API schema');
+    await expect(reviewLane.getByRole('heading', { level: 2 })).toHaveText('Review (0)');
+    await expect(doneLane.getByRole('heading', { level: 2 })).toHaveText('Done (0)');
+    await expect(unassignedLane.getByRole('heading', { level: 2 })).toHaveText('Unassigned (1)');
+    await expect(unassignedLane).toContainText('Legacy item');
+
+    // Drag Wireframes from To do to Review (grab card edge away from the Move select).
+    const wireframesCard = todoLane.locator('[draggable="true"]', { hasText: 'Wireframes' });
+    await wireframesCard.dragTo(reviewLane, { sourcePosition: { x: 10, y: 10 } });
+    await expect(todoLane.getByRole('heading', { level: 2 })).toHaveText('To do (0)');
+    await expect(reviewLane.getByRole('heading', { level: 2 })).toHaveText('Review (1)');
+    await expect(reviewLane).toContainText('Wireframes');
+
+    // Move API schema from In progress to Done via the accessible lane selector.
+    await progressLane.getByLabel('Move API schema', { exact: true }).selectOption('Done');
+    await expect(progressLane.getByRole('heading', { level: 2 })).toHaveText('In progress (0)');
+    await expect(doneLane.getByRole('heading', { level: 2 })).toHaveText('Done (1)');
+    await expect(doneLane).toContainText('API schema');
+
+    // Verify both lane moves persist after reload.
+    await page.reload();
+    await page.getByLabel('Saved view', { exact: true }).selectOption('view_board');
+    await expect(page.getByRole('region', { name: 'Review', exact: true })).toContainText('Wireframes');
+    await expect(page.getByRole('region', { name: 'Done', exact: true })).toContainText('API schema');
+});
+
+test('#47 creates a record directly inside a status lane and hides board mutation controls from readers', async ({ page, site }) => {
+    const db = await createDatabase(site, { title: 'Support Queue' });
+    await site.open(page, `database/${db.id}`);
+    await page.getByLabel('Saved view', { exact: true }).selectOption('view_board');
+
+    const progressLane = page.getByRole('region', { name: 'In progress', exact: true });
+    await expect(progressLane.getByRole('heading', { level: 2 })).toHaveText('In progress (0)');
+
+    await progressLane.getByRole('button', { name: 'New record for In progress' }).click();
+    const dialog = page.getByRole('dialog', { name: 'New record' });
+    await expect(dialog).toBeVisible();
+    await expect(dialog.getByLabel('Status', { exact: true })).toHaveValue('In progress');
+    await dialog.getByLabel('Title', { exact: true }).fill('Investigate webhook retries');
+    await dialog.getByRole('button', { name: 'Create', exact: true }).click();
+    await expect(dialog).toBeHidden();
+
+    await expect(progressLane.getByRole('heading', { level: 2 })).toHaveText('In progress (1)');
+    await expect(progressLane).toContainText('Investigate webhook retries');
+
+    // Reader sees the card in its lane without drag handles, lane selects, or lane add buttons.
+    const readerPage = await site.login('reader');
+    await site.open(readerPage, `database/${db.id}`);
+    await readerPage.getByLabel('Saved view', { exact: true }).selectOption('view_board');
+    const readerLane = readerPage.getByRole('region', { name: 'In progress', exact: true });
+    await expect(readerLane).toContainText('Investigate webhook retries');
+    await expect(readerLane.getByLabel('Move Investigate webhook retries')).toHaveCount(0);
+    await expect(readerLane.getByRole('button', { name: 'New record for In progress' })).toHaveCount(0);
+    await expect(readerLane.locator('[draggable="true"]')).toHaveCount(0);
+});
+
+// #48 — Plot dated records on a calendar
+
+test('#48 plots dated records on month grid days, separates undated records, and navigates months and date fields', async ({ page, site }) => {
+    await page.clock.setFixedTime(new Date('2026-12-05T12:00:00Z'));
+    const currentMidIso = '2026-12-15';
+    const currentAltIso = '2026-12-18';
+    const nextMonthIso = '2027-01-10';
+
+    const db = await createDatabase(site, {
+        title: 'Editorial Calendar',
+        fields: [
+            { id: 'status', name: 'Status', type: 'status', options: ['Draft', 'Published'], default: 'Draft' },
+            { id: 'due_date', name: 'Due date', type: 'date', default: '' },
+            { id: 'publish_date', name: 'Publish date', type: 'date', default: '' },
+        ],
+    });
+    await createRecord(site, db.id, {
+        title: 'Mid-month feature',
+        fields: { due_date: currentMidIso, publish_date: currentAltIso },
+    });
+    await createRecord(site, db.id, {
+        title: 'Next month launch',
+        fields: { due_date: nextMonthIso, publish_date: '' },
+    });
+    await createRecord(site, db.id, {
+        title: 'Backlog pitch',
+        fields: { due_date: '', publish_date: '' },
+    });
+
+    await site.open(page, `database/${db.id}`);
+    await page.getByLabel('Saved view', { exact: true }).selectOption('view_calendar');
+
+    const calendar = page.locator('.wm-calendar');
+    await expect(calendar).toBeVisible();
+
+    const midCell = calendar.locator('> div', { has: page.locator(`time[datetime="${currentMidIso}"]`) });
+    const altCell = calendar.locator('> div', { has: page.locator(`time[datetime="${currentAltIso}"]`) });
+    await expect(midCell).toContainText('Mid-month feature');
+    await expect(calendar).not.toContainText('Next month launch');
+
+    // Undated records remain listed outside the dated grid.
+    await expect(page.locator('#wm-content')).toContainText('Undated records (1)');
+    await expect(page.locator('.components-panel__body', { hasText: 'Undated records' })).toContainText(
+        'Backlog pitch'
+    );
+
+    // Switch to the second date field (Publish date) and confirm the record moves to its publish date.
+    await page.getByLabel('Date field', { exact: true }).selectOption('publish_date');
+    await expect(altCell).toContainText('Mid-month feature');
+    await expect(midCell).not.toContainText('Mid-month feature');
+
+    // Switch back to Due date and step to next month to inspect Next month launch.
+    await page.getByLabel('Date field', { exact: true }).selectOption('due_date');
+    await expect(midCell).toContainText('Mid-month feature');
+
+    await page.getByRole('button', { name: 'Next month' }).click();
+    const nextCell = calendar.locator('> div', { has: page.locator(`time[datetime="${nextMonthIso}"]`) });
+    await expect(nextCell).toContainText('Next month launch');
+
+    // Jump back to Today and confirm the current month returns.
+    await page.getByRole('button', { name: 'Today', exact: true }).click();
+    await expect(calendar.locator('> div', { has: page.locator(`time[datetime="${currentMidIso}"]`) })).toContainText(
+        'Mid-month feature'
+    );
+});
+
+test('#48 creates a dated record from a calendar day, reschedules by drag-and-drop, and dates an undated record', async ({ page, site }) => {
+    await page.clock.setFixedTime(new Date('2026-12-05T12:00:00Z'));
+    const day10Iso = '2026-12-10';
+    const day20Iso = '2026-12-20';
+
+    const db = await createDatabase(site, { title: 'Deadlines' });
+    await createRecord(site, db.id, { title: 'Draft proposal', fields: { due_date: day10Iso } });
+    await createRecord(site, db.id, { title: 'Unscheduled review', fields: { due_date: '' } });
+
+    await site.open(page, `database/${db.id}`);
+    await page.getByLabel('Saved view', { exact: true }).selectOption('view_calendar');
+
+    const calendar = page.locator('.wm-calendar');
+    const day10Cell = calendar.locator('> div', { has: page.locator(`time[datetime="${day10Iso}"]`) });
+    const day20Cell = calendar.locator('> div', { has: page.locator(`time[datetime="${day20Iso}"]`) });
+    await expect(day10Cell).toContainText('Draft proposal');
+
+    // Reschedule Draft proposal from day 10 to day 20 via drag-and-drop.
+    await day10Cell.locator('[draggable="true"]', { hasText: 'Draft proposal' }).dragTo(day20Cell);
+    await expect(day20Cell).toContainText('Draft proposal');
+    await expect(day10Cell).not.toContainText('Draft proposal');
+
+    // Create a new dated record directly on day 10.
+    await day10Cell.getByRole('button', { name: `New record for ${day10Iso}` }).click();
+    const dialog = page.getByRole('dialog', { name: 'New record' });
+    await expect(dialog).toBeVisible();
+    await dialog.getByLabel('Title', { exact: true }).fill('Kickoff call');
+    await dialog.getByRole('button', { name: 'Create', exact: true }).click();
+    await expect(dialog).toBeHidden();
+    await expect(day10Cell).toContainText('Kickoff call');
+
+    // Assign a date to the undated record inline and verify it moves onto the calendar grid.
+    const undatedPanel = page.locator('.components-panel__body', { hasText: 'Undated records' });
+    await expect(undatedPanel).toContainText('Undated records (1)');
+    await undatedPanel.getByRole('button', { name: 'Edit Due date for Unscheduled review' }).click();
+    const popover = page.locator('.wm-property');
+    await popover.locator('.dataviews-controls__date input[type="date"]').fill(day20Iso);
+    await popover.getByRole('button', { name: 'Save', exact: true }).click();
+    await expect(popover).toBeHidden();
+
+    await expect(day20Cell).toContainText('Unscheduled review');
+    await expect(undatedPanel).toContainText('Undated records (0)');
+
+    // Reload and confirm all three calendar changes persisted.
+    await page.reload();
+    await page.getByLabel('Saved view', { exact: true }).selectOption('view_calendar');
+    await expect(calendar.locator('> div', { has: page.locator(`time[datetime="${day10Iso}"]`) })).toContainText(
+        'Kickoff call'
+    );
+    const reloadedDay20 = calendar.locator('> div', { has: page.locator(`time[datetime="${day20Iso}"]`) });
+    await expect(reloadedDay20).toContainText('Draft proposal');
+    await expect(reloadedDay20).toContainText('Unscheduled review');
+});

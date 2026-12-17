@@ -1,0 +1,807 @@
+import { execFileSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
+import { test, expect } from './fixtures.mjs';
+
+const TINY_PNG = Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=',
+    'base64'
+);
+
+function buildZip(entries) {
+    const payload = JSON.stringify(
+        entries.map(({ path, content }) => ({
+            path,
+            base64: Buffer.from(content).toString('base64'),
+        }))
+    );
+    const script = `
+        $entries = json_decode(stream_get_contents(STDIN), true);
+        $tmp = tempnam(sys_get_temp_dir(), 'wpmem-zip-');
+        $zip = new ZipArchive();
+        if ($zip->open($tmp, ZipArchive::OVERWRITE | ZipArchive::CREATE) !== true) {
+            fwrite(STDERR, "Failed to open ZipArchive");
+            exit(1);
+        }
+        foreach ($entries as $entry) {
+            $zip->addFromString($entry['path'], base64_decode($entry['base64']));
+        }
+        $zip->close();
+        readfile($tmp);
+        unlink($tmp);
+    `;
+    return execFileSync('php', ['-r', script], { input: payload });
+}
+
+async function openImportDialog(page) {
+    await page.locator('#wm-sidebar button[data-wm-action="import"]').click();
+    const dialog = page.getByRole('dialog', { name: 'Import' });
+    await expect(dialog).toBeVisible();
+    return dialog;
+}
+
+async function chooseFile(page, dialog, file) {
+    const [chooser] = await Promise.all([
+        page.waitForEvent('filechooser'),
+        dialog.getByRole('button', { name: 'Choose file' }).click(),
+    ]);
+    await chooser.setFiles(file);
+}
+
+async function captureDownload(page, trigger) {
+    const [download] = await Promise.all([page.waitForEvent('download'), trigger()]);
+    const filePath = await download.path();
+    return {
+        filename: download.suggestedFilename(),
+        content: readFileSync(filePath, 'utf8'),
+    };
+}
+
+test('#70 imports a Notion ZIP archive with nested folders, database, attachment, and rewritten links', async ({
+    page,
+    site,
+}) => {
+    const folder = 'Project Hub 1234567890abcdef1234567890abcdef';
+    const childPath = `${folder}/Design Spec aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.md`;
+    const dbPath = `${folder}/Sprint Tasks bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.csv`;
+    const assetPath = `${folder}/diagram-70.png`;
+
+    const zipBuffer = buildZip([
+        {
+            path: `${folder}.md`,
+            content: [
+                '# Project Hub',
+                '',
+                'Welcome to the workspace migration.',
+                '',
+                `See [Design Spec](${encodeURI(childPath)}) and [Sprint Tasks](${encodeURI(dbPath)}).`,
+                '',
+                `![System diagram](${encodeURI(assetPath)})`,
+            ].join('\n'),
+        },
+        {
+            path: childPath,
+            content: '# Design Spec\n\nDetailed architecture notes for the child page.\n',
+        },
+        {
+            path: dbPath,
+            content: 'Task,Points,Done\nShip importer,5,true\nVerify links,3,false\n',
+        },
+        {
+            path: assetPath,
+            content: TINY_PNG,
+        },
+    ]);
+
+    await site.open(page);
+    const dialog = await openImportDialog(page);
+    await chooseFile(page, dialog, {
+        name: 'notion-export.zip',
+        mimeType: 'application/zip',
+        buffer: zipBuffer,
+    });
+
+    await expect(dialog.getByText('2 pages · 1 databases · 1 attachments')).toBeVisible();
+    await expect(dialog.getByText(childPath)).toBeVisible();
+    await expect(dialog.getByText(dbPath)).toBeVisible();
+    await expect(dialog.getByText(assetPath)).toBeVisible();
+
+    await dialog.getByRole('button', { name: 'Import', exact: true }).click();
+    const complete = page.getByRole('dialog', { name: 'Import complete' });
+    await expect(complete).toBeVisible();
+    await expect(complete.getByRole('button', { name: 'Project Hub' })).toBeVisible();
+    await expect(complete.getByRole('button', { name: 'Design Spec' })).toBeVisible();
+    await expect(complete.getByRole('button', { name: 'Sprint Tasks' })).toBeVisible();
+
+    await complete.getByRole('button', { name: 'Project Hub' }).click();
+    await expect(page.locator('#wm-content > article > h1')).toHaveText('Project Hub');
+    await expect(page.locator('.wm-doc-body')).toContainText('Welcome to the workspace migration.');
+
+    const diagram = page.locator('.wm-doc-body img[alt="System diagram"]');
+    await expect(diagram).toBeVisible();
+    await expect(diagram).toHaveAttribute('src', /\/wp-content\/uploads\/.*diagram-70/);
+    await expect
+        .poll(() => diagram.evaluate((img) => img.complete && img.naturalWidth > 0))
+        .toBe(true);
+
+    await expect(page.getByRole('heading', { name: 'Subpages' })).toBeVisible();
+    await expect(page.locator('#wm-content').getByRole('menuitem', { name: 'Design Spec' })).toBeVisible();
+
+    // Follow rewritten relative link to child page and verify hierarchy persists across reload.
+    await page.locator('.wm-doc-body a', { hasText: 'Design Spec' }).click();
+    await expect(page.locator('#wm-content > article > h1')).toHaveText('Design Spec');
+    await expect(page.locator('.wm-doc-body')).toContainText('Detailed architecture notes for the child page.');
+    await expect(page.locator('#wm-breadcrumbs')).toContainText('Project Hub');
+
+    await page.reload();
+    await expect(page.locator('#wm-sidebar')).toBeVisible();
+    await expect(page.locator('#wm-content > article > h1')).toHaveText('Design Spec');
+    await expect(page.locator('#wm-breadcrumbs')).toContainText('Project Hub');
+
+    // Follow breadcrumb back to parent, then follow rewritten link to imported CSV database.
+    await page.locator('#wm-breadcrumbs').getByRole('button', { name: 'Project Hub' }).click();
+    await expect(page.locator('#wm-content > article > h1')).toHaveText('Project Hub');
+    await page.locator('.wm-doc-body a', { hasText: 'Sprint Tasks' }).click();
+    await expect(page.locator('#wm-content .wm-database h1')).toHaveText('Sprint Tasks');
+    await expect(page.locator('#wm-content')).toContainText('Ship importer');
+    await expect(page.locator('#wm-content')).toContainText('Verify links');
+});
+
+test('#70 skips unsafe archive entries and reports unresolved references while importing valid pages', async ({
+    page,
+    site,
+}) => {
+    const zipBuffer = buildZip([
+        {
+            path: 'Safe Notes 11111111111111111111111111111111.md',
+            content: '# Safe Notes\n\nCheck [Missing guide](missing-guide.md) before launch.\n',
+        },
+        {
+            path: '../escape.md',
+            content: '# Escaped Page\n\nShould never be imported.\n',
+        },
+        {
+            path: 'runner.sh',
+            content: '#!/bin/sh\necho blocked\n',
+        },
+    ]);
+
+    await site.open(page);
+    const dialog = await openImportDialog(page);
+    await chooseFile(page, dialog, {
+        name: 'mixed-archive.zip',
+        mimeType: 'application/zip',
+        buffer: zipBuffer,
+    });
+
+    await expect(dialog.getByText('1 pages · 0 databases · 0 attachments')).toBeVisible();
+    await expect(dialog).toContainText('../escape.md');
+    await expect(dialog).toContainText('runner.sh');
+    await expect(dialog).toContainText('missing-guide.md');
+
+    await dialog.getByRole('button', { name: 'Import', exact: true }).click();
+    const complete = page.getByRole('dialog', { name: 'Import complete' });
+    await expect(complete).toBeVisible();
+    await expect(complete.getByRole('button', { name: 'Safe Notes' })).toBeVisible();
+    await expect(complete.getByRole('button', { name: 'Escaped Page' })).toHaveCount(0);
+    await expect(complete).toContainText('missing-guide.md');
+
+    await complete.getByRole('button', { name: 'Safe Notes' }).click();
+    await expect(page.locator('#wm-content > article > h1')).toHaveText('Safe Notes');
+    await expect(page.locator('.wm-doc-body')).toContainText('Missing guide');
+    await expect(page.locator('#wm-tree')).toContainText('Safe Notes');
+    await expect(page.locator('#wm-tree')).not.toContainText('Escaped Page');
+});
+
+test('#71 imports a Markdown file with headings, lists, and safe links into an editable document', async ({
+    page,
+    site,
+}) => {
+    const markdown = [
+        '# Release Notes',
+        '',
+        '## Highlights',
+        '',
+        'Built **fast** and *portable* imports with `wp-mem`.',
+        '',
+        'Read [WordPress Docs](https://wordpress.org/documentation/) and avoid [Unsafe action](javascript:alert(1)).',
+        '',
+        '- First milestone',
+        '- Second milestone',
+    ].join('\n');
+
+    await site.open(page);
+    const dialog = await openImportDialog(page);
+    await chooseFile(page, dialog, {
+        name: 'release-notes.md',
+        mimeType: 'text/markdown',
+        buffer: Buffer.from(markdown, 'utf8'),
+    });
+
+    const titleInput = dialog.getByLabel('Title');
+    await expect(titleInput).toHaveValue('Release Notes');
+    await expect(dialog.locator('h2', { hasText: 'Highlights' })).toBeVisible();
+    await expect(dialog.locator('a[href="https://wordpress.org/documentation/"]')).toHaveText('WordPress Docs');
+    await expect(dialog.locator('a[href^="javascript:"]')).toHaveCount(0);
+
+    await titleInput.fill('Q4 Release Notes');
+    await dialog.getByRole('button', { name: 'Import', exact: true }).click();
+
+    const complete = page.getByRole('dialog', { name: 'Import complete' });
+    await expect(complete).toBeVisible();
+    await complete.getByRole('button', { name: 'Q4 Release Notes' }).click();
+
+    await expect(page.locator('#wm-content > article > h1')).toHaveText('Q4 Release Notes');
+    await expect(page.locator('.wm-doc-body h2')).toHaveText('Highlights');
+    await expect(page.locator('.wm-doc-body strong')).toHaveText('fast');
+    await expect(page.locator('.wm-doc-body em')).toHaveText('portable');
+    await expect(page.locator('.wm-doc-body code')).toHaveText('wp-mem');
+    await expect(page.locator('.wm-doc-body li')).toHaveText(['First milestone', 'Second milestone']);
+    await expect(page.locator('.wm-doc-body a[href="https://wordpress.org/documentation/"]')).toHaveText(
+        'WordPress Docs'
+    );
+    await expect(page.locator('.wm-doc-body')).toContainText('Unsafe action');
+    await expect(page.locator('.wm-doc-body a[href^="javascript:"]')).toHaveCount(0);
+
+    await page.reload();
+    await expect(page.locator('#wm-sidebar')).toBeVisible();
+    await expect(page.locator('#wm-content > article > h1')).toHaveText('Q4 Release Notes');
+
+    const match = /#\/read\/(\d+)/.exec(page.url());
+    expect(match).not.toBeNull();
+    const canvas = await site.editor(page, Number(match[1]));
+    await expect(canvas.locator('h2', { hasText: 'Highlights' })).toBeVisible();
+    await expect(canvas.getByText('First milestone')).toBeVisible();
+});
+
+test('#71 imports a plain-text file preserving literal characters and rejects unsupported or binary files', async ({
+    page,
+    site,
+}) => {
+    await site.open(page);
+    const dialog = await openImportDialog(page);
+    const submitButton = dialog.getByRole('button', { name: 'Import', exact: true });
+
+    await chooseFile(page, dialog, {
+        name: 'payload.exe',
+        mimeType: 'application/octet-stream',
+        buffer: Buffer.from('MZfake'),
+    });
+    await expect(dialog).toContainText('Choose a Markdown, text, CSV or Notion ZIP file.');
+    await expect(submitButton).toBeDisabled();
+
+    await chooseFile(page, dialog, {
+        name: 'binary.txt',
+        mimeType: 'text/plain',
+        buffer: Buffer.from([0x41, 0x00, 0x42, 0x43]),
+    });
+    await expect(dialog).toContainText('Binary content cannot be imported as text.');
+    await expect(submitButton).toBeDisabled();
+
+    const plainText = [
+        '# Not a heading',
+        'Line two with <b>literal tags</b>.',
+        '',
+        'Compare 5 < 10 & 20 > 15 cleanly.',
+    ].join('\n');
+
+    await chooseFile(page, dialog, {
+        name: 'standup_notes.txt',
+        mimeType: 'text/plain',
+        buffer: Buffer.from(plainText, 'utf8'),
+    });
+
+    await expect(dialog.getByLabel('Title')).toHaveValue('standup notes');
+    await expect(dialog).toContainText('# Not a heading');
+    await expect(dialog).toContainText('<b>literal tags</b>');
+    await expect(dialog.locator('b')).toHaveCount(0);
+    await expect(submitButton).toBeEnabled();
+
+    await submitButton.click();
+    const complete = page.getByRole('dialog', { name: 'Import complete' });
+    await expect(complete).toBeVisible();
+    await complete.getByRole('button', { name: 'standup notes' }).click();
+
+    await expect(page.locator('#wm-content h1')).toHaveText('standup notes');
+    await expect(page.locator('.wm-doc-body')).toContainText('# Not a heading');
+    await expect(page.locator('.wm-doc-body')).toContainText('<b>literal tags</b>');
+    await expect(page.locator('.wm-doc-body')).toContainText('Compare 5 < 10 & 20 > 15 cleanly.');
+    await expect(page.locator('.wm-doc-body b')).toHaveCount(0);
+
+    await page.reload();
+    await expect(page.locator('#wm-sidebar')).toBeVisible();
+    await expect(page.locator('.wm-doc-body')).toContainText('<b>literal tags</b>');
+});
+
+test('#72 previews a CSV file with inferred column types, lets the user override a type, and creates a database', async ({
+    page,
+    site,
+}) => {
+    const csv = [
+        'Task,Points,Due Date,Shipped,Code',
+        '"Fix, login",5,2026-05-01,true,001',
+        '"Say ""hello""",8,2026-05-15,false,002',
+        'Ship docs,3,2026-06-01,yes,003',
+    ].join('\n');
+
+    await site.open(page);
+    const dialog = await openImportDialog(page);
+    await chooseFile(page, dialog, {
+        name: 'sprint_tracker.csv',
+        mimeType: 'text/csv',
+        buffer: Buffer.from(csv, 'utf8'),
+    });
+
+    await expect(dialog.getByText('3 rows')).toBeVisible();
+    await expect(dialog.getByLabel('Task')).toHaveValue('text');
+    await expect(dialog.getByLabel('Points')).toHaveValue('number');
+    await expect(dialog.getByLabel('Due Date')).toHaveValue('date');
+    await expect(dialog.getByLabel('Shipped')).toHaveValue('boolean');
+    await expect(dialog.getByLabel('Code')).toHaveValue('number');
+
+    // Override inferred number type to text so leading zeros stay intact.
+    await dialog.getByLabel('Code').selectOption('text');
+    await dialog.getByLabel('Title').fill('Sprint Tracker');
+    await dialog.getByRole('button', { name: 'Import', exact: true }).click();
+
+    const complete = page.getByRole('dialog', { name: 'Import complete' });
+    await expect(complete).toBeVisible();
+    await expect(complete.getByText('3 imported · 0 rejected')).toBeVisible();
+    await complete.getByRole('button', { name: 'Sprint Tracker' }).click();
+
+    await expect(page.locator('#wm-content h1')).toHaveText('Sprint Tracker');
+    await expect(page.locator('#wm-content')).toContainText('Fix, login');
+    await expect(page.locator('#wm-content')).toContainText('Say "hello"');
+    await expect(page.locator('#wm-content')).toContainText('Ship docs');
+    await expect(page.locator('#wm-content')).toContainText('001');
+
+    await page.reload();
+    await expect(page.locator('#wm-sidebar')).toBeVisible();
+    await expect(page.locator('#wm-content h1')).toHaveText('Sprint Tracker');
+    await expect(page.locator('#wm-content')).toContainText('Fix, login');
+    await expect(page.locator('#wm-content')).toContainText('001');
+});
+
+test('#72 flags invalid CSV cells when column types change and reports rejected rows on import', async ({
+    page,
+    site,
+}) => {
+    const csv = [
+        'Item,Amount,Target Date,Approved',
+        'Hosting,120,2026-06-01,true',
+        'Domain,not-a-number,2026-06-15,false',
+        'CDN,45.5,2026-07-01,yes',
+    ].join('\n');
+
+    await site.open(page);
+    const dialog = await openImportDialog(page);
+    await chooseFile(page, dialog, {
+        name: 'budget_items.csv',
+        mimeType: 'text/csv',
+        buffer: Buffer.from(csv, 'utf8'),
+    });
+
+    await expect(dialog.getByText('3 rows')).toBeVisible();
+    await expect(dialog.getByLabel('Amount')).toHaveValue('text');
+
+    await dialog.getByLabel('Amount').selectOption('number');
+    await expect(dialog).toContainText('Row 3 · Amount Value is not a valid number.');
+
+    await dialog.getByRole('button', { name: 'Import', exact: true }).click();
+    const complete = page.getByRole('dialog', { name: 'Import complete' });
+    await expect(complete).toBeVisible();
+    await expect(complete.getByText('2 imported · 1 rejected')).toBeVisible();
+    await expect(complete).toContainText('Row 3 · Amount Value is not a valid number.');
+
+    await complete.getByRole('button', { name: 'budget items' }).click();
+    await expect(page.locator('#wm-content h1')).toHaveText('budget items');
+    await expect(page.locator('#wm-content')).toContainText('Hosting');
+    await expect(page.locator('#wm-content')).toContainText('CDN');
+    await expect(page.locator('#wm-content')).not.toContainText('Domain');
+});
+
+test('#73 exports an individual page as Markdown and standalone HTML without leaking other pages', async ({
+    page,
+    site,
+}) => {
+    const content = [
+        '<!-- wp:heading --><h2>Goals</h2><!-- /wp:heading -->',
+        '<!-- wp:paragraph --><p>Design a <strong>reliable</strong> workflow based on <a href="https://example.org/rfc">RFC 42</a>.</p><!-- /wp:paragraph -->',
+        '<!-- wp:list --><ul><li>Fast</li><li>Portable</li></ul><!-- /wp:list -->',
+        '<!-- wp:quote --><blockquote class="wp-block-quote"><p>Keep it simple.</p></blockquote><!-- /wp:quote -->',
+    ].join('\n\n');
+
+    const pageId = await site.createPage('Architecture Overview', content);
+    await site.createPage('Private Budget Secret', '<!-- wp:paragraph --><p>Unrelated secret content</p><!-- /wp:paragraph -->');
+
+    await site.open(page, `read/${pageId}`);
+    await expect(page.locator('#wm-content h1')).toHaveText('Architecture Overview');
+
+    await page.getByRole('button', { name: 'Export and history' }).click();
+    const md = await captureDownload(page, () => page.getByRole('menuitem', { name: 'Export Markdown' }).click());
+    expect(md.filename).toBe('architecture-overview.md');
+    expect(md.content).toContain('# Architecture Overview');
+    expect(md.content).toContain('## Goals');
+    expect(md.content).toContain('**reliable**');
+    expect(md.content).toContain('[RFC 42](https://example.org/rfc)');
+    expect(md.content).toContain('- Fast');
+    expect(md.content).toContain('- Portable');
+    expect(md.content).toContain('> Keep it simple.');
+    expect(md.content).not.toContain('Unrelated secret content');
+
+    await page.getByRole('button', { name: 'Export and history' }).click();
+    const html = await captureDownload(page, () => page.getByRole('menuitem', { name: 'Export HTML' }).click());
+    expect(html.filename).toBe('architecture-overview.html');
+    expect(html.content).toContain('<!DOCTYPE html>');
+    expect(html.content).toContain('<title>Architecture Overview</title>');
+    expect(html.content).toContain('<h1>Architecture Overview</h1>');
+    expect(html.content).toMatch(/<h2\b[^>]*>Goals<\/h2>/);
+    expect(html.content).toContain('<strong>reliable</strong>');
+    expect(html.content).toContain('href="https://example.org/rfc"');
+    expect(html.content).toContain('<li>Fast</li>');
+    expect(html.content).not.toContain('<script');
+    expect(html.content).not.toContain('Unrelated secret content');
+});
+
+test('#73 allows a read-only subscriber to export a published page while blocking private page access', async ({
+    site,
+}) => {
+    const publicId = await site.createPage(
+        'Public Guide',
+        '<!-- wp:paragraph --><p>Visible to all readers.</p><!-- /wp:paragraph -->'
+    );
+    const privateId = await site.createPage(
+        'Executive Memo',
+        '<!-- wp:paragraph --><p>Confidential strategy.</p><!-- /wp:paragraph -->',
+        { status: 'private' }
+    );
+
+    const readerPage = await site.login('reader');
+    await site.open(readerPage, `read/${publicId}`);
+    await expect(readerPage.locator('#wm-content h1')).toHaveText('Public Guide');
+
+    await readerPage.getByRole('button', { name: 'Export and history' }).click();
+    await expect(readerPage.getByRole('menuitem', { name: 'Export Markdown' })).toBeVisible();
+    await expect(readerPage.getByRole('menuitem', { name: 'Export HTML' })).toBeVisible();
+    await expect(readerPage.getByRole('menuitem', { name: 'Version history' })).toHaveCount(0);
+    await expect(readerPage.getByRole('menuitem', { name: 'Move to trash' })).toHaveCount(0);
+
+    const md = await captureDownload(readerPage, () =>
+        readerPage.getByRole('menuitem', { name: 'Export Markdown' }).click()
+    );
+    expect(md.filename).toBe('public-guide.md');
+    expect(md.content).toContain('# Public Guide');
+    expect(md.content).toContain('Visible to all readers.');
+
+    await site.open(readerPage, `read/${privateId}`);
+    await expect(readerPage.locator('#wm-content')).not.toContainText('Confidential strategy.');
+    await expect(readerPage.locator('#wm-content .components-notice.is-error')).toBeVisible();
+    await expect(readerPage.getByRole('button', { name: 'Export and history' })).toHaveCount(0);
+});
+
+test('#74 exports an entire database as RFC 4180 CSV with human-readable headers and typed values', async ({
+    page,
+    site,
+}) => {
+    const created = await site.post('/wp-mem/v1/databases', {
+        title: 'Release Tracker',
+        fields: [
+            { id: 'status', name: 'Status', type: 'status', options: ['Open', 'Done'] },
+            { id: 'points', name: 'Story Points', type: 'number' },
+            { id: 'notes', name: 'Notes', type: 'text' },
+            { id: 'shipped', name: 'Shipped', type: 'boolean' },
+        ],
+    });
+    const dbId = created.database.id;
+
+    await site.post(`/wp-mem/v1/databases/${dbId}/records`, {
+        title: 'Alpha, Core',
+        fields: { status: 'Done', points: 8, notes: 'Check "quotes" & commas, ok', shipped: true },
+    });
+    await site.post(`/wp-mem/v1/databases/${dbId}/records`, {
+        title: 'Beta Polish',
+        fields: { status: 'Open', points: 3, notes: 'Ready next sprint', shipped: false },
+    });
+
+    await site.open(page, `database/${dbId}`);
+    await expect(page.locator('#wm-content h1')).toHaveText('Release Tracker');
+    await expect(page.locator('#wm-content')).toContainText('Alpha, Core');
+    await expect(page.locator('#wm-content')).toContainText('Beta Polish');
+
+    await page.getByRole('button', { name: 'Export', exact: true }).click();
+    const csv = await captureDownload(page, () =>
+        page.getByRole('menuitem', { name: 'Export database CSV' }).click()
+    );
+
+    expect(csv.filename).toBe('release-tracker.csv');
+    const lines = csv.content.trim().split('\n');
+    expect(lines[0]).toBe('Title,Status,Story Points,Notes,Shipped');
+    expect(csv.content).toContain('"Alpha, Core",Done,8,"Check ""quotes"" & commas, ok",true');
+    expect(csv.content).toContain('Beta Polish,Open,3,Ready next sprint,false');
+});
+
+test('#74 exports a filtered and sorted database view as CSV respecting visible columns', async ({
+    page,
+    site,
+}) => {
+    const created = await site.post('/wp-mem/v1/databases', {
+        title: 'Bug Triage',
+        fields: [
+            { id: 'status', name: 'Status', type: 'status', options: ['Open', 'Closed'] },
+            { id: 'severity', name: 'Severity', type: 'number' },
+            { id: 'internal_note', name: 'Internal Note', type: 'text' },
+        ],
+    });
+    const dbId = created.database.id;
+
+    const viewRes = await site.post(`/wp-mem/v1/databases/${dbId}/views`, {
+        name: 'Open Queue',
+        layout: 'table',
+        visibility: 'shared',
+        visibleFields: ['status', 'severity'],
+        sort: [{ field: 'severity', direction: 'desc' }],
+    });
+    const viewId = viewRes.view.id;
+
+    await site.post(`/wp-mem/v1/databases/${dbId}/records`, {
+        title: 'Minor glitch',
+        fields: { status: 'Open', severity: 2, internal_note: 'Secret minor' },
+    });
+    await site.post(`/wp-mem/v1/databases/${dbId}/records`, {
+        title: 'Critical crash',
+        fields: { status: 'Open', severity: 5, internal_note: 'Secret critical' },
+    });
+    await site.post(`/wp-mem/v1/databases/${dbId}/records`, {
+        title: 'Old typo',
+        fields: { status: 'Closed', severity: 1, internal_note: 'Secret typo' },
+    });
+    await site.post(`/wp-mem/v1/databases/${dbId}/records`, {
+        title: 'Resolved leak',
+        fields: { status: 'Closed', severity: 4, internal_note: 'Secret leak' },
+    });
+
+    await site.open(page, `database/${dbId}`);
+    await expect(page.locator('#wm-content h1')).toHaveText('Bug Triage');
+    await page.getByLabel('Saved view').selectOption(viewId);
+    await expect(page.locator('#wm-content')).toContainText('Critical crash');
+    await expect(page.locator('#wm-content')).toContainText('Old typo');
+
+    await page.getByRole('button', { name: /Advanced filters/ }).click();
+    const filterDialog = page.getByRole('dialog', { name: 'Advanced filters' });
+    await expect(filterDialog).toBeVisible();
+    await filterDialog.getByRole('button', { name: 'Add filter' }).click();
+    await filterDialog.getByLabel('Status').selectOption('Open');
+    await filterDialog.getByRole('button', { name: 'Apply' }).click();
+
+    await expect(page.locator('#wm-content')).toContainText('Critical crash');
+    await expect(page.locator('#wm-content')).toContainText('Minor glitch');
+    await expect(page.locator('#wm-content')).not.toContainText('Old typo');
+    await expect(page.locator('#wm-content')).not.toContainText('Resolved leak');
+
+    await page.getByRole('button', { name: 'Export', exact: true }).click();
+    const csv = await captureDownload(page, () =>
+        page.getByRole('menuitem', { name: 'Export filtered CSV' }).click()
+    );
+
+    expect(csv.filename).toBe('bug-triage-view.csv');
+    const lines = csv.content.trim().split('\n');
+    expect(lines).toEqual([
+        'Title,Status,Severity',
+        'Critical crash,Open,5',
+        'Minor glitch,Open,2',
+    ]);
+    expect(csv.content).not.toContain('Internal Note');
+    expect(csv.content).not.toContain('Secret');
+});
+
+test('#75 moves a nested page to trash and restores it with its content and parent hierarchy intact', async ({
+    page,
+    site,
+}) => {
+    const parentId = await site.createPage(
+        'Engineering Handbook',
+        '<!-- wp:paragraph --><p>Top-level handbook.</p><!-- /wp:paragraph -->'
+    );
+    const childId = await site.createPage(
+        'Deployment Runbook',
+        '<!-- wp:paragraph --><p>Run smoke checks before release.</p><!-- /wp:paragraph -->',
+        { parent: parentId }
+    );
+
+    await site.open(page, `read/${childId}`);
+    await expect(page.locator('#wm-content h1')).toHaveText('Deployment Runbook');
+    await expect(page.locator('#wm-breadcrumbs')).toContainText('Engineering Handbook');
+    await expect(page.locator('.wm-doc-body')).toContainText('Run smoke checks before release.');
+
+    await page.getByRole('button', { name: 'Export and history' }).click();
+    await page.getByRole('menuitem', { name: 'Move to trash' }).click();
+    const confirmTrash = page.getByRole('dialog', { name: 'Move to trash?' });
+    await expect(confirmTrash).toContainText('Deployment Runbook');
+    await confirmTrash.getByRole('button', { name: 'Move to trash' }).click();
+
+    await expect(page.locator('.wm-notifications')).toContainText('Moved to trash.');
+    await expect(page.locator('#wm-tree')).not.toContainText('Deployment Runbook');
+
+    await page.locator('#wm-sidebar button[data-wm-action="trash"]').click();
+    const trashDialog = page.getByRole('dialog', { name: 'Trash' });
+    await expect(trashDialog).toContainText('Retention in days · 30');
+    await expect(trashDialog).toContainText('Deployment Runbook');
+    await expect(trashDialog).toContainText('days left');
+
+    await trashDialog.getByRole('button', { name: 'Restore' }).click();
+    const confirmRestore = page.getByRole('dialog', { name: 'Restore page?' });
+    await expect(confirmRestore).toContainText('Deployment Runbook');
+    await confirmRestore.getByRole('button', { name: 'Restore' }).click();
+
+    await expect(page.locator('#wm-content h1')).toHaveText('Deployment Runbook');
+    await expect(page.locator('.wm-doc-body')).toContainText('Run smoke checks before release.');
+    await expect(page.locator('#wm-breadcrumbs')).toContainText('Engineering Handbook');
+
+    await page.reload();
+    await expect(page.locator('#wm-sidebar')).toBeVisible();
+    await expect(page.locator('#wm-content h1')).toHaveText('Deployment Runbook');
+    await expect(page.locator('#wm-breadcrumbs')).toContainText('Engineering Handbook');
+
+    await page.locator('#wm-sidebar button[data-wm-action="trash"]').click();
+    await expect(page.getByRole('dialog', { name: 'Trash' })).toContainText('Trash is empty.');
+});
+
+test('#75 lets a non-admin editor trash and recover their page while hiding it from a subscriber', async ({
+    site,
+}) => {
+    const pageId = await site.createPage(
+        'Editor Field Notes',
+        '<!-- wp:paragraph --><p>Field observations from testing.</p><!-- /wp:paragraph -->',
+        { author: 2 }
+    );
+
+    const editorPage = await site.login('editor');
+    await site.open(editorPage, `read/${pageId}`);
+    await expect(editorPage.locator('#wm-content h1')).toHaveText('Editor Field Notes');
+
+    await editorPage.getByRole('button', { name: 'Export and history' }).click();
+    await editorPage.getByRole('menuitem', { name: 'Move to trash' }).click();
+    await editorPage.getByRole('dialog', { name: 'Move to trash?' }).getByRole('button', { name: 'Move to trash' }).click();
+    await expect(editorPage.locator('.wm-notifications')).toContainText('Moved to trash.');
+    await expect(editorPage.locator('#wm-tree')).not.toContainText('Editor Field Notes');
+
+    const readerPage = await site.login('reader');
+    await site.open(readerPage);
+    await readerPage.locator('#wm-sidebar button[data-wm-action="trash"]').click();
+    await expect(readerPage.getByRole('dialog', { name: 'Trash' })).toContainText('Trash is empty.');
+
+    await editorPage.locator('#wm-sidebar button[data-wm-action="trash"]').click();
+    const trashDialog = editorPage.getByRole('dialog', { name: 'Trash' });
+    await expect(trashDialog).toContainText('Editor Field Notes');
+    const restoreBtn = trashDialog.getByRole('button', { name: 'Restore' });
+    await expect(restoreBtn).toBeEnabled();
+    await restoreBtn.click();
+
+    await editorPage.getByRole('dialog', { name: 'Restore page?' }).getByRole('button', { name: 'Restore' }).click();
+    await expect(editorPage.locator('#wm-content h1')).toHaveText('Editor Field Notes');
+    await expect(editorPage.locator('.wm-doc-body')).toContainText('Field observations from testing.');
+});
+
+test('#76 inspects revision diffs against the current version and between two historical revisions', async ({
+    page,
+    site,
+}) => {
+    const pageId = await site.createPage(
+        'Policy Draft',
+        '<!-- wp:paragraph --><p>Initial placeholder.</p><!-- /wp:paragraph -->'
+    );
+    await site.post(`/wp/v2/pages/${pageId}`, {
+        title: 'Policy Draft',
+        content: '<!-- wp:paragraph --><p>Baseline clause one.</p><!-- /wp:paragraph -->',
+    });
+    await site.post(`/wp/v2/pages/${pageId}`, {
+        title: 'Policy Draft',
+        content: '<!-- wp:paragraph --><p>Updated clause two.</p><!-- /wp:paragraph -->',
+    });
+    await site.post(`/wp/v2/pages/${pageId}`, {
+        title: 'Policy Final',
+        content: '<!-- wp:paragraph --><p>Final clause three.</p><!-- /wp:paragraph -->',
+    });
+
+    await site.open(page, `read/${pageId}`);
+    await expect(page.locator('#wm-content h1')).toHaveText('Policy Final');
+
+    await page.getByRole('button', { name: 'Export and history' }).click();
+    await page.getByRole('menuitem', { name: 'Version history' }).click();
+
+    const historyDialog = page.getByRole('dialog', { name: 'Version history' });
+    await expect(historyDialog).toBeVisible();
+
+    const revisionSelect = historyDialog.getByLabel('Revision');
+    const compareSelect = historyDialog.getByLabel('Compare with');
+    await expect(revisionSelect).toBeVisible();
+
+    const revisionValues = await revisionSelect.locator('option').evaluateAll((opts) =>
+        opts.map((o) => ({ value: o.value, text: o.textContent || '' })).filter((o) => o.value !== '')
+    );
+    expect(revisionValues.length).toBeGreaterThanOrEqual(3);
+    expect(revisionValues[0].text).toContain('admin');
+
+    const oldest = revisionValues[revisionValues.length - 1].value;
+    const middle = revisionValues[revisionValues.length - 2].value;
+
+    await revisionSelect.selectOption(oldest);
+    await expect(historyDialog).toContainText('Policy Draft → Policy Final');
+    await expect(historyDialog.locator('pre.wm-revisions')).toContainText('- Baseline clause one.');
+    await expect(historyDialog.locator('pre.wm-revisions')).toContainText('+ Final clause three.');
+
+    await compareSelect.selectOption(middle);
+    await expect(historyDialog.locator('pre.wm-revisions')).toContainText('- Baseline clause one.');
+    await expect(historyDialog.locator('pre.wm-revisions')).toContainText('+ Updated clause two.');
+});
+
+test('#76 restores an earlier revision after another user saved a bad edit while keeping history', async ({
+    page,
+    site,
+}) => {
+    const pageId = await site.createPage(
+        'Launch Plan',
+        '<!-- wp:paragraph --><p>Initial placeholder.</p><!-- /wp:paragraph -->'
+    );
+    await site.post(`/wp/v2/pages/${pageId}`, {
+        title: 'Launch Plan',
+        content: '<!-- wp:paragraph --><p>Approved milestone schedule.</p><!-- /wp:paragraph -->',
+    });
+
+    // Another user (editor) opens Gutenberg and saves a bad edit over the page.
+    const editorPage = await site.login('editor');
+    const canvas = await site.editor(editorPage, pageId);
+    const paragraph = canvas.getByText('Approved milestone schedule.');
+    await expect(paragraph).toBeVisible();
+    await paragraph.click();
+    await editorPage.keyboard.press('ControlOrMeta+A');
+    await editorPage.keyboard.type('Accidental bad overwrite by editor.');
+    await editorPage.getByRole('button', { name: 'Save', exact: true }).click();
+    await expect(editorPage.getByTestId('snackbar')).toContainText('Page updated.');
+
+    // Original author inspects history, sees the editor's revision, and restores the earlier version.
+    await site.open(page, `read/${pageId}`);
+    await expect(page.locator('.wm-doc-body')).toContainText('Accidental bad overwrite by editor.');
+
+    await page.getByRole('button', { name: 'Export and history' }).click();
+    await page.getByRole('menuitem', { name: 'Version history' }).click();
+
+    const historyDialog = page.getByRole('dialog', { name: 'Version history' });
+    const revisionSelect = historyDialog.getByLabel('Revision');
+    await expect(revisionSelect).toBeVisible();
+
+    const options = await revisionSelect.locator('option').evaluateAll((opts) =>
+        opts.map((o) => ({ value: o.value, text: o.textContent || '' })).filter((o) => o.value !== '')
+    );
+    expect(options.length).toBeGreaterThanOrEqual(2);
+    expect(options.some((o) => o.text.includes('editor'))).toBe(true);
+    const beforeCount = options.length;
+    const originalRev = options[options.length - 1].value;
+
+    await revisionSelect.selectOption(originalRev);
+    await expect(historyDialog.locator('pre.wm-revisions')).toContainText('- Approved milestone schedule.');
+    await expect(historyDialog.locator('pre.wm-revisions')).toContainText('+ Accidental bad overwrite by editor.');
+
+    await historyDialog.getByRole('button', { name: 'Restore revision' }).click();
+    const confirmRestore = page.getByRole('dialog', { name: 'Restore revision?' });
+    await expect(confirmRestore).toContainText(/The current version will remain in the .*history\./);
+    await confirmRestore.getByRole('button', { name: 'Restore' }).click();
+
+    await expect(page.locator('.wm-notifications')).toContainText('Revision restored.');
+    await expect(page.locator('.wm-doc-body')).toContainText('Approved milestone schedule.');
+    await expect(page.locator('.wm-doc-body')).not.toContainText('Accidental bad overwrite by editor.');
+
+    await page.reload();
+    await expect(page.locator('#wm-sidebar')).toBeVisible();
+    await expect(page.locator('.wm-doc-body')).toContainText('Approved milestone schedule.');
+
+    // Reopen history to confirm the superseded bad edit remained preserved in revision history.
+    await page.getByRole('button', { name: 'Export and history' }).click();
+    await page.getByRole('menuitem', { name: 'Version history' }).click();
+    const reopened = page.getByRole('dialog', { name: 'Version history' });
+    const afterSelect = reopened.getByLabel('Revision');
+    await expect(afterSelect).toBeVisible();
+    const afterOptions = await afterSelect.locator('option').evaluateAll((opts) =>
+        opts.map((o) => o.value).filter(Boolean)
+    );
+    expect(afterOptions.length).toBeGreaterThan(beforeCount);
+});

@@ -1,0 +1,69 @@
+name: Frontend E2E
+
+on:
+  push:
+    branches-ignore: [parity]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  unit:
+    name: Unit and parity tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a # v2
+        with:
+          php-version: '8.4'
+          coverage: none
+      - name: Run unit and parity tests
+        run: node --test tests/*.test.mjs scripts/parity/*.test.mjs
+
+  browser:
+    name: Frontend E2E (Chromium)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a # v2
+        with:
+          php-version: '8.4'
+          extensions: pdo_sqlite, zip, mbstring, gd
+          coverage: none
+      - name: Build the WordPress assets from this change
+        run: |
+          npm --prefix scripts/dataviews ci --ignore-scripts
+          npm --prefix scripts/dataviews run build
+      - name: Install the test runner and check feature coverage
+        working-directory: tests/e2e
+        run: |
+          npm ci --ignore-scripts
+          npm run coverage
+      - name: Install Chromium
+        working-directory: tests/e2e
+        run: npx playwright install --with-deps --only-shell chromium
+      - name: Run the frontend tests
+        run: npm --prefix tests/e2e test
+      - name: Save Playwright traces and screenshots
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: e2e-failures
+          path: tests/e2e/test-results/
+          retention-days: 7
