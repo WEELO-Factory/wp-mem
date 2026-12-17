@@ -1,0 +1,995 @@
+import { test, expect } from './fixtures.mjs';
+
+function sidebarPanel(page, title) {
+    return page
+        .locator('#wm-sidebar .components-panel__body')
+        .filter({ has: page.locator('.components-panel__body-title', { hasText: new RegExp(`^${title}$`) }) });
+}
+
+function treeRow(page, title) {
+    return page.locator('#wm-tree [data-wm-action="tree-open"]').filter({ hasText: new RegExp(`^${title}$`) });
+}
+
+async function reloadWorkspace(page) {
+    await page.reload();
+    await expect(page.locator('#wm-sidebar')).toBeVisible();
+}
+
+// #29 — A sidebar for browsing pages
+
+test('#29 expands and collapses sidebar branches and persists state across reloads', async ({ page, site }) => {
+    const engId = await site.createPage('Engineering');
+    await site.createPage('API Guide', '<p>Endpoint reference.</p>', { parent: engId });
+    const designId = await site.createPage('Design');
+    const briefId = await site.createPage('Design Brief', '<p>Visual direction.</p>', { parent: designId });
+
+    await site.open(page, `read/${briefId}`);
+
+    await expect(page.locator('#wm-content h1')).toHaveText('Design Brief');
+    await expect(treeRow(page, 'Design Brief')).toBeVisible();
+    await expect(treeRow(page, 'Design Brief')).toHaveAttribute('aria-pressed', 'true');
+    await expect(treeRow(page, 'API Guide')).toHaveCount(0);
+
+    const expandEng = page.getByRole('button', { name: 'Expand Engineering' });
+    await expect(expandEng).toHaveAttribute('aria-expanded', 'false');
+    await expandEng.click();
+
+    await expect(treeRow(page, 'API Guide')).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Collapse Engineering' })).toHaveAttribute('aria-expanded', 'true');
+    await expect(page.locator('#wm-content h1')).toHaveText('Design Brief');
+
+    await reloadWorkspace(page);
+    await expect(treeRow(page, 'API Guide')).toBeVisible();
+    await expect(treeRow(page, 'Design Brief')).toBeVisible();
+    await expect(treeRow(page, 'Design Brief')).toHaveAttribute('aria-pressed', 'true');
+
+    await page.getByRole('button', { name: 'Collapse Engineering' }).click();
+    await expect(treeRow(page, 'API Guide')).toHaveCount(0);
+    await expect(treeRow(page, 'Design Brief')).toBeVisible();
+    await expect(treeRow(page, 'Design Brief')).toHaveAttribute('aria-pressed', 'true');
+
+    await reloadWorkspace(page);
+    await expect(treeRow(page, 'API Guide')).toHaveCount(0);
+    await expect(treeRow(page, 'Design Brief')).toBeVisible();
+});
+
+test('#29 auto-expands collapsed ancestors when opening a deeply nested page', async ({ page, site }) => {
+    const engId = await site.createPage('Engineering');
+    const q2Id = await site.createPage('Q2 Launch', '', { parent: engId });
+    const rolloutId = await site.createPage('Rollout Checklist', '<p>Final steps.</p>', { parent: q2Id });
+
+    await site.open(page, 'home');
+    await expect(treeRow(page, 'Engineering')).toBeVisible();
+    await expect(treeRow(page, 'Q2 Launch')).toHaveCount(0);
+    await expect(treeRow(page, 'Rollout Checklist')).toHaveCount(0);
+
+    await site.open(page, `read/${rolloutId}`);
+    await expect(page.locator('#wm-content h1')).toHaveText('Rollout Checklist');
+    await expect(page.getByRole('button', { name: 'Collapse Engineering' })).toHaveAttribute('aria-expanded', 'true');
+    await expect(page.getByRole('button', { name: 'Collapse Q2 Launch' })).toHaveAttribute('aria-expanded', 'true');
+    await expect(treeRow(page, 'Rollout Checklist')).toBeVisible();
+    await expect(treeRow(page, 'Rollout Checklist')).toHaveAttribute('aria-pressed', 'true');
+});
+
+test('#29 keeps sidebar branch state per user and hides restricted pages from readers', async ({ page, site }) => {
+    const engId = await site.createPage('Engineering');
+    await site.createPage('API Guide', '', { parent: engId });
+    const opsId = await site.createPage('Operations');
+    await site.createPage('Runbook', '', { parent: opsId });
+    await site.createPage('Executive Plan', '<p>Confidential.</p>', { status: 'private' });
+
+    await site.open(page, 'home');
+    await expect(treeRow(page, 'Executive Plan')).toBeVisible();
+    await page.getByRole('button', { name: 'Expand Engineering' }).click();
+    await expect(treeRow(page, 'API Guide')).toBeVisible();
+    await expect(treeRow(page, 'Runbook')).toHaveCount(0);
+
+    const readerPage = await site.login('reader');
+    await site.open(readerPage, 'home');
+
+    await expect(treeRow(readerPage, 'Engineering')).toBeVisible();
+    await expect(treeRow(readerPage, 'Executive Plan')).toHaveCount(0);
+    await expect(treeRow(readerPage, 'API Guide')).toHaveCount(0);
+
+    await readerPage.getByRole('button', { name: 'Expand Operations' }).click();
+    await expect(treeRow(readerPage, 'Runbook')).toBeVisible();
+
+    await reloadWorkspace(page);
+    await expect(treeRow(page, 'API Guide')).toBeVisible();
+    await expect(treeRow(page, 'Runbook')).toHaveCount(0);
+});
+
+// #30 — Separate personal and shared areas in the sidebar
+
+test('#30 separates personal drafts from shared pages in the sidebar for each user', async ({ page, site }) => {
+    await site.createPage('Draft Memo', '<p>Admin private notes.</p>', { status: 'draft' });
+    await site.createPage('Q3 Launch', '<p>Shared roadmap.</p>');
+    await site.createPage('Editor Scratchpad', '<p>Editor private draft.</p>', { status: 'draft', author: 2 });
+
+    await site.open(page, 'home');
+    const adminPersonal = sidebarPanel(page, 'Personal');
+    const adminShared = sidebarPanel(page, 'Shared');
+    await expect(adminPersonal.getByRole('button', { name: 'Draft Memo', exact: true })).toBeVisible();
+    await expect(adminPersonal.getByRole('button', { name: 'Q3 Launch', exact: true })).toHaveCount(0);
+    await expect(adminShared.getByRole('button', { name: 'Q3 Launch', exact: true })).toBeVisible();
+    await expect(adminShared.getByRole('button', { name: 'Editor Scratchpad', exact: true })).toBeVisible();
+    await expect(adminShared.getByRole('button', { name: 'Draft Memo', exact: true })).toHaveCount(0);
+
+    const editorPage = await site.login('editor');
+    await site.open(editorPage, 'home');
+    const editorPersonal = sidebarPanel(editorPage, 'Personal');
+    const editorShared = sidebarPanel(editorPage, 'Shared');
+    await expect(editorPersonal.getByRole('button', { name: 'Editor Scratchpad', exact: true })).toBeVisible();
+    await expect(editorPersonal.getByRole('button', { name: 'Draft Memo', exact: true })).toHaveCount(0);
+    await expect(editorShared.getByRole('button', { name: 'Q3 Launch', exact: true })).toBeVisible();
+    await expect(editorShared.getByRole('button', { name: 'Draft Memo', exact: true })).toBeVisible();
+
+    const readerPage = await site.login('reader');
+    await site.open(readerPage, 'home');
+    const readerShared = sidebarPanel(readerPage, 'Shared');
+    await expect(readerShared.getByRole('button', { name: 'Q3 Launch', exact: true })).toBeVisible();
+    await expect(sidebarPanel(readerPage, 'Personal')).toHaveCount(0);
+    await expect(readerPage.locator('#wm-sidebar')).not.toContainText('Draft Memo');
+    await expect(readerPage.locator('#wm-sidebar')).not.toContainText('Editor Scratchpad');
+});
+
+test('#30 moves a personal draft into Shared when shared with another user and back when revoked', async ({
+    page,
+    site,
+}) => {
+    const draftId = await site.createPage('Draft Memo', '<p>Early outline.</p>', { status: 'draft' });
+    await site.createPage('Q3 Launch', '<p>Shared plan.</p>');
+
+    await site.open(page, `read/${draftId}`);
+    await expect(sidebarPanel(page, 'Personal').getByRole('button', { name: 'Draft Memo', exact: true })).toBeVisible();
+    await expect(sidebarPanel(page, 'Shared').getByRole('button', { name: 'Draft Memo', exact: true })).toHaveCount(0);
+
+    const readerPage = await site.login('reader');
+    await site.open(readerPage, 'home');
+    await expect(readerPage.locator('#wm-sidebar')).not.toContainText('Draft Memo');
+
+    await page.getByRole('button', { name: 'Share', exact: true }).click();
+    const shareModal = page.getByRole('dialog', { name: 'Share page' });
+    await expect(shareModal).toBeVisible();
+    await shareModal.getByLabel('Email address').fill('reader@example.test');
+    await shareModal.getByRole('button', { name: 'Invite', exact: true }).click();
+
+    const linkInput = shareModal.getByLabel('Copy this link before closing');
+    await expect(linkInput).toBeVisible();
+    const inviteUrl = await linkInput.inputValue();
+    await shareModal.getByRole('button', { name: 'Close' }).click();
+
+    await readerPage.goto(inviteUrl);
+    await expect(readerPage.locator('#wm-sidebar')).toBeVisible();
+    await expect(readerPage.locator('#wm-content h1')).toHaveText('Draft Memo');
+    await expect(
+        sidebarPanel(readerPage, 'Shared').getByRole('button', { name: 'Draft Memo', exact: true })
+    ).toBeVisible();
+    await expect(
+        sidebarPanel(readerPage, 'Shared').getByRole('button', { name: 'Q3 Launch', exact: true })
+    ).toBeVisible();
+
+    await reloadWorkspace(page);
+    await expect(sidebarPanel(page, 'Shared').getByRole('button', { name: 'Draft Memo', exact: true })).toBeVisible();
+    await expect(sidebarPanel(page, 'Personal').getByRole('button', { name: 'Draft Memo', exact: true })).toHaveCount(
+        0
+    );
+
+    await page.getByRole('button', { name: 'Share', exact: true }).click();
+    const revokeModal = page.getByRole('dialog', { name: 'Share page' });
+    await expect(revokeModal).toBeVisible();
+    const grantRow = revokeModal.getByText('reader · view', { exact: true }).locator('..');
+    await grantRow.getByRole('button', { name: 'Revoke', exact: true }).click();
+    await expect(revokeModal.getByText('reader · view', { exact: true })).toHaveCount(0);
+    await revokeModal.getByRole('button', { name: 'Close' }).click();
+
+    await expect(sidebarPanel(page, 'Personal').getByRole('button', { name: 'Draft Memo', exact: true })).toBeVisible();
+    await expect(sidebarPanel(page, 'Shared').getByRole('button', { name: 'Draft Memo', exact: true })).toHaveCount(0);
+
+    await site.open(readerPage, 'home');
+    await reloadWorkspace(readerPage);
+    await expect(readerPage.locator('#wm-sidebar')).not.toContainText('Draft Memo');
+    await expect(
+        sidebarPanel(readerPage, 'Shared').getByRole('button', { name: 'Q3 Launch', exact: true })
+    ).toBeVisible();
+});
+
+// #31 — Pin frequently used pages
+
+test('#31 pins and unpins favorites in order, opens from Favorites, and isolates pins per user', async ({
+    page,
+    site,
+}) => {
+    const handbookId = await site.createPage('Team Handbook', '<p>Operating manual.</p>');
+    await site.createPage('Q2 Roadmap', '<p>Quarterly milestones.</p>');
+
+    await site.open(page, 'home');
+    await expect(sidebarPanel(page, 'Favorites')).toHaveCount(0);
+
+    await page.getByRole('button', { name: 'Add to favorites — Team Handbook' }).click();
+    const favPanel = sidebarPanel(page, 'Favorites');
+    await expect(favPanel).toBeVisible();
+    await expect(favPanel.locator('[data-wm-action^="read-"]')).toHaveText(['Team Handbook']);
+
+    await page.getByRole('button', { name: 'Add to favorites — Q2 Roadmap' }).click();
+    await expect(favPanel.locator('[data-wm-action^="read-"]')).toHaveText(['Team Handbook', 'Q2 Roadmap']);
+
+    await favPanel.getByRole('button', { name: 'Team Handbook', exact: true }).click();
+    await expect(page).toHaveURL(new RegExp(`#/read/${handbookId}$`));
+    await expect(page.locator('#wm-content h1')).toHaveText('Team Handbook');
+
+    await reloadWorkspace(page);
+    await expect(sidebarPanel(page, 'Favorites').locator('[data-wm-action^="read-"]')).toHaveText([
+        'Team Handbook',
+        'Q2 Roadmap',
+    ]);
+
+    const editorPage = await site.login('editor');
+    await site.open(editorPage, 'home');
+    await expect(sidebarPanel(editorPage, 'Favorites')).toHaveCount(0);
+    await editorPage.getByRole('button', { name: 'Add to favorites — Q2 Roadmap' }).click();
+    await expect(sidebarPanel(editorPage, 'Favorites').locator('[data-wm-action^="read-"]')).toHaveText([
+        'Q2 Roadmap',
+    ]);
+
+    await page.getByRole('button', { name: 'Remove from favorites — Team Handbook' }).click();
+    await expect(sidebarPanel(page, 'Favorites').locator('[data-wm-action^="read-"]')).toHaveText(['Q2 Roadmap']);
+
+    await reloadWorkspace(page);
+    await expect(sidebarPanel(page, 'Favorites').locator('[data-wm-action^="read-"]')).toHaveText(['Q2 Roadmap']);
+
+    await reloadWorkspace(editorPage);
+    await expect(sidebarPanel(editorPage, 'Favorites').locator('[data-wm-action^="read-"]')).toHaveText([
+        'Q2 Roadmap',
+    ]);
+});
+
+test('#31 omits revoked and trashed pages from Favorites on reload while preserving accessible pins', async ({
+    site,
+}) => {
+    await site.createPage('Team Handbook');
+    await site.createPage('Q2 Roadmap');
+    const oldSpecId = await site.createPage('Old Spec');
+    const budgetId = await site.createPage('Budget 2026', '<p>Restricted budget.</p>', { status: 'draft' });
+    const granted = await site.post(`/wp-mem/v1/sharing/pages/${budgetId}/grants`, { user_id: 3, level: 'view' });
+    const grantId = granted.grants[0].id;
+
+    const readerPage = await site.login('reader');
+    await site.open(readerPage, 'home');
+
+    await readerPage.getByRole('button', { name: 'Add to favorites — Team Handbook' }).click();
+    await readerPage.getByRole('button', { name: 'Add to favorites — Budget 2026' }).click();
+    await readerPage.getByRole('button', { name: 'Add to favorites — Old Spec' }).click();
+    await readerPage.getByRole('button', { name: 'Add to favorites — Q2 Roadmap' }).click();
+
+    await expect(sidebarPanel(readerPage, 'Favorites').locator('[data-wm-action^="read-"]')).toHaveText([
+        'Team Handbook',
+        'Budget 2026',
+        'Old Spec',
+        'Q2 Roadmap',
+    ]);
+
+    await site.api('DELETE', `/wp-mem/v1/sharing/pages/${budgetId}/grants/${grantId}`);
+    await site.api('DELETE', `/wp/v2/pages/${oldSpecId}`);
+
+    await reloadWorkspace(readerPage);
+    await expect(sidebarPanel(readerPage, 'Favorites').locator('[data-wm-action^="read-"]')).toHaveText([
+        'Team Handbook',
+        'Q2 Roadmap',
+    ]);
+});
+
+// #32 — Reopen recently visited pages
+
+test('#32 tracks visited pages in Recent without duplicates, reopens them, persists, and isolates per user', async ({
+    page,
+    site,
+}) => {
+    const handbookId = await site.createPage('Team Handbook', '<p>Handbook body.</p>');
+    const roadmapId = await site.createPage('Q2 Roadmap', '<p>Roadmap body.</p>');
+
+    await site.open(page, 'home');
+    await expect(sidebarPanel(page, 'Recent')).toHaveCount(0);
+
+    await treeRow(page, 'Team Handbook').click();
+    await expect(page.locator('#wm-content h1')).toHaveText('Team Handbook');
+    const recentPanel = sidebarPanel(page, 'Recent');
+    await expect(recentPanel.locator('[data-wm-action^="read-"]')).toHaveText(['Team Handbook']);
+
+    await treeRow(page, 'Q2 Roadmap').click();
+    await expect(page.locator('#wm-content h1')).toHaveText('Q2 Roadmap');
+    await expect(recentPanel.locator('[data-wm-action^="read-"]')).toHaveText(['Q2 Roadmap', 'Team Handbook']);
+
+    await recentPanel.getByRole('button', { name: 'Team Handbook', exact: true }).click();
+    await expect(page).toHaveURL(new RegExp(`#/read/${handbookId}$`));
+    await expect(page.locator('#wm-content h1')).toHaveText('Team Handbook');
+    await expect(recentPanel.locator('[data-wm-action^="read-"]')).toHaveCount(2);
+
+    await page.locator('#wm-sidebar [data-wm-action="home"]').click();
+    await expect(page.locator('#wm-content')).toContainText('Recently visited');
+    await reloadWorkspace(page);
+    await expect(sidebarPanel(page, 'Recent').locator('[data-wm-action^="read-"]')).toHaveCount(2);
+    await expect(sidebarPanel(page, 'Recent')).toContainText('Team Handbook');
+    await expect(sidebarPanel(page, 'Recent')).toContainText('Q2 Roadmap');
+
+    const editorPage = await site.login('editor');
+    await site.open(editorPage, 'home');
+    await expect(sidebarPanel(editorPage, 'Recent')).toHaveCount(0);
+
+    await site.open(editorPage, `read/${roadmapId}`);
+    await expect(sidebarPanel(editorPage, 'Recent').locator('[data-wm-action^="read-"]')).toHaveText(['Q2 Roadmap']);
+});
+
+test('#32 removes trashed and revoked pages from Recent on reload while keeping readable pages', async ({ site }) => {
+    const handbookId = await site.createPage('Team Handbook', '<p>Handbook overview.</p>');
+    const draftSpecId = await site.createPage('Draft Spec', '<p>Spec overview.</p>');
+    const boardId = await site.createPage('Board Deck', '<p>Board notes.</p>', { status: 'draft' });
+    const granted = await site.post(`/wp-mem/v1/sharing/pages/${boardId}/grants`, { user_id: 3, level: 'view' });
+    const grantId = granted.grants[0].id;
+
+    const readerPage = await site.login('reader');
+    await site.open(readerPage, `read/${handbookId}`);
+    await expect(sidebarPanel(readerPage, 'Recent')).toContainText('Team Handbook');
+
+    await treeRow(readerPage, 'Draft Spec').click();
+    await expect(sidebarPanel(readerPage, 'Recent')).toContainText('Draft Spec');
+
+    await treeRow(readerPage, 'Board Deck').click();
+    await expect(sidebarPanel(readerPage, 'Recent')).toContainText('Board Deck');
+    await expect(sidebarPanel(readerPage, 'Recent').locator('[data-wm-action^="read-"]')).toHaveCount(3);
+
+    await site.api('DELETE', `/wp/v2/pages/${draftSpecId}`);
+    await site.api('DELETE', `/wp-mem/v1/sharing/pages/${boardId}/grants/${grantId}`);
+
+    await site.open(readerPage, 'home');
+    await reloadWorkspace(readerPage);
+    await expect(sidebarPanel(readerPage, 'Recent').locator('[data-wm-action^="read-"]')).toHaveText([
+        'Team Handbook',
+    ]);
+});
+
+// #33 — Capture a note or task immediately
+
+test('#33 captures a quick note without leaving the current page and saves it as a personal draft', async ({
+    page,
+    site,
+}) => {
+    const specId = await site.createPage('API Spec', '<p>Current specification.</p>');
+
+    await site.open(page, `read/${specId}`);
+    await expect(page.locator('#wm-content h1')).toHaveText('API Spec');
+
+    await page.locator('#wm-sidebar [data-wm-action="capture"]').click();
+    const dialog = page.getByRole('dialog', { name: 'Quick capture' });
+    await expect(dialog).toBeVisible();
+    await expect(dialog.getByRole('button', { name: 'Save', exact: true })).toBeDisabled();
+
+    await dialog.getByLabel('Title').fill('Follow up on webhook retries');
+    await dialog.getByLabel('Note').fill('Check backoff timing with platform team.');
+    await dialog.getByRole('button', { name: 'Save', exact: true }).click();
+
+    await expect(dialog).toHaveCount(0);
+    await expect(page).toHaveURL(new RegExp(`#/read/${specId}$`));
+    await expect(page.locator('#wm-content h1')).toHaveText('API Spec');
+
+    const snackbar = page.locator('.wm-notifications');
+    await expect(snackbar).toContainText('Saved “Follow up on webhook retries”.');
+    const capturedNoteButton = sidebarPanel(page, 'Personal').getByRole('button', {
+        name: 'Follow up on webhook retries',
+        exact: true,
+    });
+    await expect(capturedNoteButton).toBeVisible();
+
+    await capturedNoteButton.click();
+    await expect(page.locator('#wm-content h1')).toHaveText('Follow up on webhook retries');
+    await expect(page.locator('.wm-doc-body')).toContainText('Check backoff timing with platform team.');
+
+    await reloadWorkspace(page);
+    await expect(page.locator('#wm-content h1')).toHaveText('Follow up on webhook retries');
+    await expect(page.locator('.wm-doc-body')).toContainText('Check backoff timing with platform team.');
+});
+
+test('#33 captures a task with due date into a chosen database without leaving the current page', async ({
+    page,
+    site,
+}) => {
+    const specId = await site.createPage('API Spec', '<p>Spec content.</p>');
+    const launchDb = await site.post('/wp-mem/v1/databases', { title: 'Q2 Launch' });
+    const onboardingDb = await site.post('/wp-mem/v1/databases', { title: 'Onboarding' });
+    const launchDbId = launchDb.database?.id ?? launchDb.id;
+    const onboardingDbId = onboardingDb.database?.id ?? onboardingDb.id;
+
+    await site.open(page, `read/${specId}`);
+    await expect(page.locator('#wm-content h1')).toHaveText('API Spec');
+
+    await page.locator('#wm-content h1').click();
+    await page.keyboard.press('Control+Shift+K');
+    const dialog = page.getByRole('dialog', { name: 'Quick capture' });
+    await expect(dialog).toBeVisible();
+
+    await dialog.getByLabel('Type').selectOption('task');
+    await dialog.getByLabel('Title').fill('Finalize DNS cutover');
+    await dialog.getByLabel('Note').fill('Verify TTL 24 hours ahead.');
+    await expect(dialog.getByRole('button', { name: 'Save', exact: true })).toBeDisabled();
+
+    await dialog.getByLabel('Database').selectOption(String(launchDbId));
+    await dialog.getByLabel('Due date').fill('2026-06-15');
+    await dialog.getByRole('button', { name: 'Save', exact: true }).click();
+
+    await expect(dialog).toHaveCount(0);
+    await expect(page).toHaveURL(new RegExp(`#/read/${specId}$`));
+    await expect(page.locator('#wm-content h1')).toHaveText('API Spec');
+
+    const snackbar = page.locator('.wm-notifications');
+    await expect(snackbar).toContainText('Saved “Finalize DNS cutover”.');
+
+    await sidebarPanel(page, 'Databases').getByRole('button', { name: 'Q2 Launch', exact: true }).click();
+    await expect(page).toHaveURL(new RegExp(`#/database/${launchDbId}$`));
+    await expect(page.locator('#wm-content')).toContainText('Finalize DNS cutover');
+    await expect(page.locator('#wm-content')).toContainText('To do');
+    await expect(page.locator('#wm-content')).toContainText('2026-06-15');
+
+    await sidebarPanel(page, 'Databases').getByRole('button', { name: 'Onboarding', exact: true }).click();
+    await expect(page).toHaveURL(new RegExp(`#/database/${onboardingDbId}$`));
+    await expect(page.locator('#wm-content')).toContainText('Onboarding');
+    await expect(page.locator('#wm-content')).not.toContainText('Finalize DNS cutover');
+});
+
+test('#33 hides Quick capture from read-only users and ignores its keyboard shortcut', async ({ site }) => {
+    const notesId = await site.createPage('Team Notes', '<p>Read-only notes.</p>');
+
+    const readerPage = await site.login('reader');
+    await site.open(readerPage, `read/${notesId}`);
+    await expect(readerPage.locator('#wm-content h1')).toHaveText('Team Notes');
+
+    await expect(readerPage.locator('#wm-sidebar [data-wm-action="capture"]')).toHaveCount(0);
+    await readerPage.locator('#wm-content h1').click();
+    await readerPage.keyboard.press('Control+Shift+K');
+    await expect(readerPage.getByRole('dialog', { name: 'Quick capture' })).toHaveCount(0);
+});
+
+// #34 — Find text in the current document
+
+test('#34 highlights matches across blocks and steps forward and backward with wraparound', async ({ page, site }) => {
+    const id = await site.createPage(
+        'Release Guide',
+        [
+            '<!-- wp:heading --><h2>Release checklist</h2><!-- /wp:heading -->',
+            '<!-- wp:paragraph --><p>Confirm the release notes and release date.</p><!-- /wp:paragraph -->',
+            '<!-- wp:list --><ul><li>Announce the release in team chat.</li></ul><!-- /wp:list -->',
+        ].join('\n')
+    );
+
+    await site.open(page, `read/${id}`);
+    await page.getByRole('button', { name: 'Find in page' }).click();
+
+    const findBar = page.locator('.wm-find');
+    await expect(findBar).toBeVisible();
+    const input = findBar.getByRole('searchbox', { name: 'Find in page' });
+    await expect(input).toBeFocused();
+
+    await input.fill('release');
+    const marks = page.locator('.wm-doc-body mark');
+    await expect(marks).toHaveCount(4);
+    await expect(findBar.getByRole('status')).toHaveText('1 / 4');
+    await expect(marks.nth(0)).toHaveAttribute('aria-current', 'true');
+    await expect(marks.nth(0)).toHaveText('Release');
+
+    await findBar.getByRole('button', { name: 'Next match' }).click();
+    await expect(findBar.getByRole('status')).toHaveText('2 / 4');
+    await expect(marks.nth(1)).toHaveAttribute('aria-current', 'true');
+    await expect(marks.nth(0)).not.toHaveAttribute('aria-current', 'true');
+
+    await findBar.getByRole('button', { name: 'Previous match' }).click();
+    await expect(findBar.getByRole('status')).toHaveText('1 / 4');
+    await expect(marks.nth(0)).toHaveAttribute('aria-current', 'true');
+
+    await findBar.getByRole('button', { name: 'Previous match' }).click();
+    await expect(findBar.getByRole('status')).toHaveText('4 / 4');
+    await expect(marks.nth(3)).toHaveAttribute('aria-current', 'true');
+
+    await findBar.getByRole('button', { name: 'Next match' }).click();
+    await expect(findBar.getByRole('status')).toHaveText('1 / 4');
+    await expect(marks.nth(0)).toHaveAttribute('aria-current', 'true');
+});
+
+test('#34 reports zero matches for absent text and clears highlights on Escape without altering content', async ({
+    page,
+    site,
+}) => {
+    const id = await site.createPage(
+        'Release Guide',
+        '<!-- wp:paragraph --><p>Confirm the release notes and release date.</p><!-- /wp:paragraph -->'
+    );
+
+    await site.open(page, `read/${id}`);
+    await page.locator('#wm-content h1').click();
+    await page.keyboard.press('ControlOrMeta+f');
+
+    const findBar = page.locator('.wm-find');
+    await expect(findBar).toBeVisible();
+    const input = findBar.getByRole('searchbox', { name: 'Find in page' });
+
+    await input.fill('quarterly');
+    await expect(findBar.getByRole('status')).toHaveText('0 / 0');
+    await expect(page.locator('.wm-doc-body mark')).toHaveCount(0);
+
+    await input.fill('release');
+    await expect(findBar.getByRole('status')).toHaveText('1 / 2');
+    await expect(page.locator('.wm-doc-body mark')).toHaveCount(2);
+
+    await input.press('Escape');
+    await expect(findBar).toHaveCount(0);
+    await expect(page.locator('.wm-doc-body mark')).toHaveCount(0);
+    await expect(page.locator('.wm-doc-body')).toHaveText('Confirm the release notes and release date.');
+});
+
+// #35 — Search across the workspace
+
+test('#35 searches across pages, comments, and database records and opens a matching item', async ({ page, site }) => {
+    await site.createPage('Storage Migration Guide', '<p>Step-by-step migration checklist.</p>', {
+        comment_status: 'open',
+    });
+    const archId = await site.createPage('Architecture Notes', '<p>System topology overview.</p>', {
+        comment_status: 'open',
+    });
+    await site.post(`/wp-mem/v1/sharing/pages/${archId}/comments`, {
+        content: 'We need a rollback plan for the migration window.',
+    });
+    const createdDb = await site.post('/wp-mem/v1/databases', { title: 'Ops Tracker' });
+    const dbId = createdDb.database?.id ?? createdDb.id;
+    const createdRecord = await site.post(`/wp-mem/v1/databases/${dbId}/records`, {
+        title: 'Cutover Runbook',
+        content: '<p>Verify migration metrics before switching traffic.</p>',
+    });
+    const recordId = createdRecord.record.id;
+
+    await site.open(page, 'home');
+    await page.locator('#wm-sidebar [data-wm-action="search"]').click();
+
+    const modal = page.getByRole('dialog', { name: 'Search workspace' });
+    await expect(modal).toBeVisible();
+    await modal.getByRole('searchbox', { name: 'Search' }).fill('migration');
+
+    const results = modal.getByRole('menu', { name: 'Results and actions' });
+    await expect(results).toContainText('Storage Migration Guide');
+    await expect(results).toContainText('Architecture Notes');
+    await expect(results).toContainText('rollback plan for the migration window');
+    await expect(results).toContainText('Cutover Runbook');
+
+    await results.getByRole('menuitem', { name: /Cutover Runbook/ }).click();
+    await expect(modal).toHaveCount(0);
+    await expect(page).toHaveURL(new RegExp(`#/read/${recordId}$`));
+    await expect(page.locator('#wm-content h1')).toHaveText('Cutover Runbook');
+});
+
+test('#35 enforces permissions in workspace search without leaking restricted pages, comments, or records', async ({
+    page,
+    site,
+}) => {
+    await site.createPage('Public Migration Guide', '<p>Public migration steps.</p>');
+    const secretId = await site.createPage('Executive Migration Plan', '<p>Confidential migration budget.</p>', {
+        status: 'private',
+        comment_status: 'open',
+    });
+    await site.post(`/wp-mem/v1/sharing/pages/${secretId}/comments`, {
+        content: 'Secret migration approval details.',
+    });
+    await site.createPage('Payroll Schedule', '<p>Annual payroll numbers.</p>', { status: 'private' });
+    const createdDb = await site.post('/wp-mem/v1/databases', { title: 'Ops Tracker' });
+    const dbId = createdDb.database?.id ?? createdDb.id;
+    await site.post('/wp-mem/v1/capture', {
+        kind: 'task',
+        title: 'Private Migration Task',
+        text: 'Internal migration task details.',
+        databaseId: dbId,
+    });
+
+    await site.open(page, 'home');
+    await page.locator('#wm-sidebar [data-wm-action="search"]').click();
+    const adminModal = page.getByRole('dialog', { name: 'Search workspace' });
+    await adminModal.getByRole('searchbox', { name: 'Search' }).fill('migration');
+    const adminResults = adminModal.getByRole('menu', { name: 'Results and actions' });
+    await expect(adminResults).toContainText('Public Migration Guide');
+    await expect(adminResults).toContainText('Executive Migration Plan');
+    await expect(adminResults).toContainText('Private Migration Task');
+
+    const readerPage = await site.login('reader');
+    await site.open(readerPage, 'home');
+    await readerPage.locator('#wm-sidebar [data-wm-action="search"]').click();
+    const readerModal = readerPage.getByRole('dialog', { name: 'Search workspace' });
+    const readerSearch = readerModal.getByRole('searchbox', { name: 'Search' });
+    const readerResults = readerModal.getByRole('menu', { name: 'Results and actions' });
+
+    await readerSearch.fill('migration');
+    await expect(readerResults).toContainText('Public Migration Guide');
+    await expect(readerResults).not.toContainText('Executive Migration Plan');
+    await expect(readerResults).not.toContainText('Secret migration approval');
+    await expect(readerResults).not.toContainText('Private Migration Task');
+
+    await readerSearch.fill('payroll');
+    await expect(readerResults).toContainText('No matching results.');
+    await expect(readerResults).not.toContainText('Payroll Schedule');
+});
+
+// #36 — Narrow search by person, date or content type
+
+test('#36 narrows workspace search by content type and author and restores all matches on Clear filters', async ({
+    page,
+    site,
+}) => {
+    const adminPageId = await site.createPage('Admin Release Plan', '<p>Release overview from admin.</p>', {
+        author: 1,
+        comment_status: 'open',
+    });
+    await site.createPage('Editor Release Checklist', '<p>Release checklist from editor.</p>', { author: 2 });
+    await site.post(`/wp-mem/v1/sharing/pages/${adminPageId}/comments`, {
+        content: 'Release sign-off comment ready.',
+    });
+    const createdDb = await site.post('/wp-mem/v1/databases', { title: 'Releases' });
+    const dbId = createdDb.database?.id ?? createdDb.id;
+    await site.post(`/wp-mem/v1/databases/${dbId}/records`, {
+        title: 'Release Sign-off Tracker',
+        content: '<p>Track release approval status.</p>',
+    });
+
+    await site.open(page, 'home');
+    await page.locator('#wm-sidebar [data-wm-action="search"]').click();
+
+    const modal = page.getByRole('dialog', { name: 'Search workspace' });
+    await modal.getByRole('searchbox', { name: 'Search' }).fill('release');
+    const results = modal.getByRole('menu', { name: 'Results and actions' });
+
+    await expect(results).toContainText('Admin Release Plan');
+    await expect(results).toContainText('Editor Release Checklist');
+    await expect(results).toContainText('Release sign-off comment ready.');
+    await expect(results).toContainText('Release Sign-off Tracker');
+
+    await modal.getByRole('button', { name: 'Filters', exact: true }).click();
+    const contentSelect = modal.getByLabel('Content');
+    const authorSelect = modal.getByLabel('Author');
+
+    await contentSelect.selectOption('record');
+    await expect(results).toContainText('Release Sign-off Tracker');
+    await expect(results).not.toContainText('Admin Release Plan');
+    await expect(results).not.toContainText('Editor Release Checklist');
+
+    await contentSelect.selectOption('comment');
+    await expect(results).toContainText('Release sign-off comment ready.');
+    await expect(results).not.toContainText('Release Sign-off Tracker');
+    await expect(results).not.toContainText('Editor Release Checklist');
+
+    await contentSelect.selectOption('page');
+    await authorSelect.selectOption({ label: 'editor' });
+    await expect(results).toContainText('Editor Release Checklist');
+    await expect(results).not.toContainText('Admin Release Plan');
+    await expect(results).not.toContainText('Release Sign-off Tracker');
+
+    await modal.getByRole('button', { name: 'Clear filters', exact: true }).click();
+    await expect(contentSelect).toHaveValue('all');
+    await expect(authorSelect).toHaveValue('0');
+    await expect(results).toContainText('Admin Release Plan');
+    await expect(results).toContainText('Editor Release Checklist');
+    await expect(results).toContainText('Release sign-off comment ready.');
+    await expect(results).toContainText('Release Sign-off Tracker');
+});
+
+test('#36 narrows workspace search by date range and combines date with content type', async ({ page, site }) => {
+    await site.createPage('April Early Release', '<p>Early release notes.</p>', { date: '2026-04-02T10:00:00' });
+    await site.createPage('April Mid Release', '<p>Mid release notes.</p>', { date: '2026-04-10T10:00:00' });
+    await site.createPage('April Late Release', '<p>Late release notes.</p>', { date: '2026-04-20T10:00:00' });
+
+    await site.open(page, 'home');
+    await page.locator('#wm-sidebar [data-wm-action="search"]').click();
+
+    const modal = page.getByRole('dialog', { name: 'Search workspace' });
+    await modal.getByRole('searchbox', { name: 'Search' }).fill('release');
+    const results = modal.getByRole('menu', { name: 'Results and actions' });
+    await expect(results).toContainText('April Early Release');
+    await expect(results).toContainText('April Mid Release');
+    await expect(results).toContainText('April Late Release');
+
+    await modal.getByRole('button', { name: 'Filters', exact: true }).click();
+    await modal.getByLabel('From').fill('2026-04-05');
+    await modal.getByLabel('To').fill('2026-04-12');
+
+    await expect(results).toContainText('April Mid Release');
+    await expect(results).not.toContainText('April Early Release');
+    await expect(results).not.toContainText('April Late Release');
+
+    await modal.getByLabel('Content').selectOption('record');
+    await expect(results).toContainText('No matching results.');
+
+    await modal.getByRole('button', { name: 'Clear filters', exact: true }).click();
+    await expect(results).toContainText('April Early Release');
+    await expect(results).toContainText('April Mid Release');
+    await expect(results).toContainText('April Late Release');
+});
+
+// #37 — Jump to a page from the keyboard
+
+test('#37 opens the command palette from the keyboard, jumps to a page by title, and closes the palette', async ({
+    page,
+    site,
+}) => {
+    const handbookId = await site.createPage('Team Handbook', '<p>Handbook guide.</p>');
+
+    await site.open(page, 'home');
+    await page.locator('#wm-content h1').click();
+    await page.keyboard.press('ControlOrMeta+k');
+
+    const dialog = page.getByRole('dialog');
+    await expect(dialog).toBeVisible();
+    const input = dialog.locator('input[type="search"], input[role="combobox"], input[type="text"]').first();
+    await expect(input).toBeFocused();
+
+    await input.fill('handbook');
+    await expect(dialog).toContainText('Team Handbook');
+    await input.press('Enter');
+
+    await expect(dialog).toHaveCount(0);
+    await expect(page).toHaveURL(new RegExp(`#/read/${handbookId}$`));
+    await expect(page.locator('#wm-content h1')).toHaveText('Team Handbook');
+});
+
+test('#37 steps through matching pages with ArrowDown and cancels with Escape leaving current page active', async ({
+    site,
+}) => {
+    const planId = await site.createPage('Q2 Launch Plan', '<p>Launch plan.</p>', {
+        date: '2026-05-01T10:00:00',
+    });
+    const retroId = await site.createPage('Q2 Launch Retrospective', '<p>Retro notes.</p>', {
+        date: '2026-05-02T10:00:00',
+    });
+    await site.createPage('Q2 Launch Budget', '<p>Restricted budget.</p>', { status: 'private' });
+
+    const readerPage = await site.login('reader');
+    await site.open(readerPage, 'home');
+    await readerPage.locator('#wm-content h1').click();
+    await readerPage.keyboard.press('ControlOrMeta+k');
+
+    const dialog = readerPage.getByRole('dialog');
+    await expect(dialog).toBeVisible();
+    const input = dialog.locator('input[type="search"], input[role="combobox"], input[type="text"]').first();
+    await input.fill('q2 launch');
+
+    await expect(dialog).toContainText('Q2 Launch Retrospective');
+    await expect(dialog).toContainText('Q2 Launch Plan');
+    await expect(dialog).not.toContainText('Q2 Launch Budget');
+
+    await input.press('Escape');
+    await expect(dialog).toHaveCount(0);
+    await expect(readerPage).toHaveURL(/#\/home$/);
+
+    await readerPage.locator('#wm-content h1').click();
+    await readerPage.keyboard.press('ControlOrMeta+k');
+    await expect(dialog).toBeVisible();
+    const reopenInput = dialog.locator('input[type="search"], input[role="combobox"], input[type="text"]').first();
+    await reopenInput.fill('q2 launch');
+    await expect(dialog).toContainText('Q2 Launch Retrospective');
+    await expect(dialog).toContainText('Q2 Launch Plan');
+
+    // Core Command Palette highlights the first match by default; step down once to the second match.
+    await reopenInput.press('ArrowDown');
+    await readerPage.keyboard.press('Enter');
+
+    await expect(dialog).toHaveCount(0);
+    await expect(readerPage).toHaveURL(new RegExp(`#/read/(${planId}|${retroId})$`));
+    await expect(readerPage.locator('#wm-content h1')).toHaveText('Q2 Launch Plan');
+});
+
+// #38 — A shared wiki for team knowledge
+
+test('#38 configures a wiki root and displays categorized pages by section with paths and counts', async ({
+    page,
+    site,
+}) => {
+    const rootId = await site.createPage('Engineering Wiki');
+    const guideId = await site.createPage('Deployment Guide', '<p>Deploy steps.</p>', {
+        parent: rootId,
+        meta: { _wp_mem_wiki_category: 'guide' },
+    });
+    const policyId = await site.createPage('Security Policy', '<p>Security rules.</p>', {
+        parent: rootId,
+        meta: { _wp_mem_wiki_category: 'policy' },
+    });
+    const archId = await site.createPage('Architecture', '<p>Overview.</p>', { parent: rootId });
+    const decisionId = await site.createPage('ADR 001 Cache', '<p>Cache choice.</p>', {
+        parent: archId,
+        meta: { _wp_mem_wiki_category: 'decision' },
+    });
+    await site.createPage('Scratchpad', '<p>Unrelated notes.</p>', {
+        meta: { _wp_mem_wiki_category: 'guide' },
+    });
+
+    await page.goto('/wp-admin/edit.php?post_type=page&page=wp-mem-wiki');
+    const root = page.locator('[data-wp-mem-wiki-index]');
+    await expect(root.locator('h1')).toHaveText('Team Wiki');
+
+    await root.locator('#wp-mem-wiki-root-select').selectOption(String(rootId));
+    await root.getByRole('button', { name: 'Save wiki root', exact: true }).click();
+
+    await expect(root.locator('[data-wp-mem-wiki-feedback]')).toHaveText('Wiki root updated.');
+    await expect(root.locator('[data-wp-mem-wiki-total]')).toHaveText('3');
+    await expect(root.locator('[data-wp-mem-wiki-verified]')).toHaveText('0');
+    await expect(root.locator('[data-wp-mem-wiki-needs-review]')).toHaveText('0');
+
+    const guides = root.locator('[data-wp-mem-wiki-section="guides"]');
+    const policies = root.locator('[data-wp-mem-wiki-section="policies"]');
+    const decisions = root.locator('[data-wp-mem-wiki-section="decisions"]');
+
+    await expect(guides.locator(`[data-wp-mem-wiki-row="${guideId}"]`)).toContainText('Deployment Guide');
+    await expect(guides.locator(`[data-wp-mem-wiki-row="${guideId}"]`)).toContainText(
+        'Engineering Wiki / Deployment Guide'
+    );
+    await expect(policies.locator(`[data-wp-mem-wiki-row="${policyId}"]`)).toContainText('Security Policy');
+    await expect(decisions.locator(`[data-wp-mem-wiki-row="${decisionId}"]`)).toContainText(
+        'Engineering Wiki / Architecture / ADR 001 Cache'
+    );
+    await expect(guides).not.toContainText('Scratchpad');
+    await expect(policies).not.toContainText('Scratchpad');
+    await expect(decisions).not.toContainText('Scratchpad');
+
+    await page.reload();
+    await expect(root.locator('[data-wp-mem-wiki-total]')).toHaveText('3');
+    await expect(guides.locator(`[data-wp-mem-wiki-row="${guideId}"]`)).toBeVisible();
+    await expect(decisions.locator(`[data-wp-mem-wiki-row="${decisionId}"]`)).toBeVisible();
+});
+
+test('#38 updates wiki review status, reviewer metadata, and notes across Team Wiki and page editor', async ({
+    page,
+    site,
+}) => {
+    const rootId = await site.createPage('Engineering Wiki');
+    const guideId = await site.createPage('Deployment Guide', '<p>Deploy steps.</p>', {
+        parent: rootId,
+        meta: { _wp_mem_wiki_category: 'guide' },
+    });
+    await site.post('/wp-mem/v1/wiki/root', { root_page_id: rootId });
+
+    await page.goto('/wp-admin/edit.php?post_type=page&page=wp-mem-wiki');
+    const root = page.locator('[data-wp-mem-wiki-index]');
+    const row = root.locator(`[data-wp-mem-wiki-row="${guideId}"]`);
+    await expect(row.locator('[data-wp-mem-wiki-status-badge]')).toHaveText('Unreviewed');
+
+    await row.locator('input[name="note"]').fill('Checked for Q2 release');
+    await row.getByRole('button', { name: 'Mark verified', exact: true }).click();
+
+    await expect(root.locator('[data-wp-mem-wiki-feedback]')).toHaveText('Review status updated.');
+    await expect(root.locator('[data-wp-mem-wiki-verified]')).toHaveText('1');
+    await expect(row.locator('[data-wp-mem-wiki-status-badge]')).toHaveText('Verified');
+    await expect(row).toContainText('Checked for Q2 release');
+    await expect(row).toContainText('admin · ');
+
+    await page.reload();
+    await expect(root.locator('[data-wp-mem-wiki-verified]')).toHaveText('1');
+    await expect(row.locator('[data-wp-mem-wiki-status-badge]')).toHaveText('Verified');
+    await expect(row).toContainText('Checked for Q2 release');
+
+    await row.locator('input[name="note"]').fill('Update rollback steps');
+    await row.getByRole('button', { name: 'Needs review', exact: true }).click();
+    await expect(root.locator('[data-wp-mem-wiki-verified]')).toHaveText('0');
+    await expect(root.locator('[data-wp-mem-wiki-needs-review]')).toHaveText('1');
+    await expect(row.locator('[data-wp-mem-wiki-status-badge]')).toHaveText('Needs review');
+
+    await site.editor(page, guideId);
+    const metaBox = page.locator('[data-wp-mem-wiki-metabox]');
+    await expect(metaBox).toBeVisible();
+    await expect(metaBox.locator('[data-wp-mem-wiki-status-badge]')).toHaveText('Needs review');
+    await expect(metaBox.locator('#wp-mem-wiki-review-note')).toHaveValue('Update rollback steps');
+    await expect(metaBox.locator('[data-wp-mem-wiki-review-meta]')).toContainText('Last reviewed by admin on');
+});
+
+test('#38 excludes restricted wiki pages and hides review controls for read-only users', async ({ page, site }) => {
+    const rootId = await site.createPage('Team Wiki');
+    const securityId = await site.createPage('Security Policy', '<p>Public security rules.</p>', {
+        parent: rootId,
+        meta: { _wp_mem_wiki_category: 'policy' },
+    });
+    const compId = await site.createPage('Compensation Policy', '<p>Private compensation bands.</p>', {
+        parent: rootId,
+        status: 'private',
+        meta: { _wp_mem_wiki_category: 'policy' },
+    });
+    await site.post('/wp-mem/v1/wiki/root', { root_page_id: rootId });
+    await site.post(`/wp-mem/v1/wiki/pages/${securityId}/review`, {
+        status: 'needs_review',
+        note: 'Refresh MFA guidance',
+    });
+    await site.post(`/wp-mem/v1/wiki/pages/${compId}/review`, {
+        status: 'verified',
+        note: 'HR approved',
+    });
+
+    await page.goto('/wp-admin/edit.php?post_type=page&page=wp-mem-wiki');
+    const adminRoot = page.locator('[data-wp-mem-wiki-index]');
+    await expect(adminRoot.locator('[data-wp-mem-wiki-total]')).toHaveText('2');
+    await expect(adminRoot.locator('[data-wp-mem-wiki-verified]')).toHaveText('1');
+    await expect(adminRoot.locator('[data-wp-mem-wiki-needs-review]')).toHaveText('1');
+
+    const readerPage = await site.login('reader');
+    await readerPage.goto('/wp-admin/edit.php?post_type=page&page=wp-mem-wiki');
+    const readerRoot = readerPage.locator('[data-wp-mem-wiki-index]');
+
+    await expect(readerRoot.locator('[data-wp-mem-wiki-root-form]')).toHaveCount(0);
+    await expect(readerRoot.locator('[data-wp-mem-wiki-total]')).toHaveText('1');
+    await expect(readerRoot.locator('[data-wp-mem-wiki-verified]')).toHaveText('0');
+    await expect(readerRoot.locator('[data-wp-mem-wiki-needs-review]')).toHaveText('1');
+
+    const securityRow = readerRoot.locator(`[data-wp-mem-wiki-row="${securityId}"]`);
+    await expect(securityRow).toContainText('Security Policy');
+    await expect(securityRow.locator('[data-wp-mem-wiki-status-badge]')).toHaveText('Needs review');
+    await expect(securityRow).toContainText('Read only');
+    await expect(securityRow.locator('[data-wp-mem-wiki-action]')).toHaveCount(0);
+    await expect(readerRoot).not.toContainText('Compensation Policy');
+});
+
+// #39 — In-product help and documentation
+
+test('#39 opens Workspace help from sidebar and keyboard, filters topics, and matches real controls', async ({
+    page,
+    site,
+}) => {
+    await site.open(page, 'home');
+
+    await page.locator('#wm-sidebar [data-wm-action="help"]').click();
+    const modal = page.getByRole('dialog', { name: 'Workspace help' });
+    await expect(modal).toBeVisible();
+
+    for (const topic of [
+        /^Editing pages\b/,
+        'Search and filters',
+        'Quick capture and Inbox',
+        'Sharing and discussions',
+        'Imports, exports, and recovery',
+        'Keyboard shortcuts',
+    ]) {
+        await expect(modal.getByRole('button', { name: topic, exact: true })).toBeVisible();
+    }
+
+    await modal.getByRole('button', { name: /^Editing pages\b/ }).click();
+    await expect(modal).toContainText(/New page .*block editor/);
+    await expect(page.locator('#wm-sidebar [data-wm-action="new"]')).toBeVisible();
+
+    const filterInput = modal.getByRole('searchbox', { name: 'Filter help' });
+    await filterInput.fill('import');
+    await expect(modal.getByRole('button', { name: 'Imports, exports, and recovery', exact: true })).toBeVisible();
+    await expect(modal.getByRole('button', { name: /^Editing pages\b/ })).toHaveCount(0);
+    const importPanelToggle = modal.getByRole('button', { name: 'Imports, exports, and recovery', exact: true });
+    if ((await importPanelToggle.getAttribute('aria-expanded')) !== 'true') {
+        await importPanelToggle.click();
+    }
+    await expect(modal).toContainText('Choose Import or Trash from the sidebar.');
+
+    await filterInput.fill('billing');
+    await expect(modal.locator('.components-panel__body')).toHaveCount(0);
+
+    await filterInput.press('Escape');
+    await expect(modal).toHaveCount(0);
+
+    await page.locator('#wm-content h1').click();
+    await page.keyboard.press('?');
+    await expect(modal).toBeVisible();
+    await modal.getByRole('button', { name: 'Keyboard shortcuts', exact: true }).click();
+    await expect(modal.locator('kbd', { hasText: '?' })).toBeVisible();
+    await expect(modal.locator('kbd', { hasText: 'Esc' })).toBeVisible();
+});
+
+test('#39 tailors in-product help guidance to read-only permissions for readers', async ({ site }) => {
+    const readerPage = await site.login('reader');
+    await site.open(readerPage, 'home');
+
+    await expect(readerPage.locator('#wm-sidebar [data-wm-action="new"]')).toHaveCount(0);
+    await expect(readerPage.locator('#wm-sidebar [data-wm-action="capture"]')).toHaveCount(0);
+
+    await readerPage.locator('#wm-sidebar [data-wm-action="help"]').click();
+    const modal = readerPage.getByRole('dialog', { name: 'Workspace help' });
+    await expect(modal).toBeVisible();
+
+    await modal.getByRole('button', { name: /^Editing pages\b/ }).click();
+    await expect(modal).toContainText(/read-only access|permission to change an item/);
+    await expect(modal).not.toContainText('New page');
+
+    await modal.getByRole('button', { name: 'Quick capture and Inbox', exact: true }).click();
+    await expect(modal).toContainText('Quick capture requires page creation permissions.');
+});

@@ -1,5 +1,7 @@
 # wp-mem roadmap tests
 
+The [frontend end-to-end suite](e2e/README.md) runs the 73 user-facing features in Chromium against a fresh WordPress install. Its index links each feature to the browser tests and their GitHub issue.
+
 These are test-first examples for the [wp-mem roadmap](https://github.com/users/p3ob7o/projects/3). Each test name starts with its GitHub issue number. The same examples appear under **Unit tests** in that issue.
 
 ## Run the tests
