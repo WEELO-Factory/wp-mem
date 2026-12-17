@@ -22,7 +22,7 @@
     var apiFetch = wp.apiFetch;
 
     registerBlockType('wp-mem/database', {
-        apiVersion: 2,
+        apiVersion: 3,
         title: 'Workspace Database',
         icon: 'database',
         category: 'widgets',

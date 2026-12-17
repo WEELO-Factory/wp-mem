@@ -372,9 +372,8 @@
                                 'wp-mem-checklist__item' + (item.checked ? ' is-checked' : ''),
                             'data-item-id': item.id,
                         },
-                        el('input', {
-                            type: 'checkbox',
-                            className: 'wp-mem-checklist__checkbox',
+                        el(wp.components.CheckboxControl, {
+                            __nextHasNoMarginBottom: true,
                             checked: item.checked,
                             'aria-label': sprintf(
                                 __('Toggle completion for %s', 'wp-mem'),

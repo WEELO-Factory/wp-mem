@@ -1,4 +1,4 @@
-const VALID_LAYOUTS = new Set(['table', 'board', 'list', 'gallery', 'calendar', 'timeline']);
+const VALID_LAYOUTS = new Set(['table', 'board', 'list', 'gallery', 'grid', 'calendar', 'timeline']);
 const VALID_DIRECTIONS = new Set(['asc', 'desc']);
 const UNSAFE_KEYS = new Set(['__proto__', 'prototype', 'constructor']);
 

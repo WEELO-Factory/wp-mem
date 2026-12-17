@@ -2,6 +2,8 @@
 
 A WordPress workspace for writing, organizing pages and tracking projects. [Download the latest plugin](https://github.com/p3ob7o/wp-mem/releases/latest) or [choose your default dashboard](docs/wp-admin.md#choose-the-default-dashboard).
 
+Read [Database views, storage and upgrades](docs/databases.md) for the WordPress DataViews integration and index recovery steps.
+
 ## Notion parity
 
 **[Open the live dashboard](https://github.com/p3ob7o/wp-mem/blob/parity/README.md)** · [Download the searchable version](https://github.com/p3ob7o/wp-mem/raw/refs/heads/parity/index.html) · [Roadmap](https://github.com/users/p3ob7o/projects/3) · [Feature catalog](FEATURES.md)

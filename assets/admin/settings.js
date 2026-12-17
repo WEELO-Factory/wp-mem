@@ -1,0 +1,27 @@
+// The standard checkbox and form submission also work without JavaScript.
+(function ({ element: { createElement, createRoot, useState }, components: { ToggleControl } }) {
+    const cell = document.getElementById('wp-mem-dashboard-setting');
+    const original = cell.querySelector('input[type="checkbox"]');
+    const label = original.labels[0].textContent.trim();
+    const help = cell.querySelector('.description').textContent.trim();
+    function Setting() {
+        const [enabled, setEnabled] = useState(original.checked);
+        return [
+            createElement('input', {
+                key: 'value',
+                type: 'hidden',
+                name: original.name,
+                value: enabled ? 'workspace' : 'native',
+            }),
+            createElement(ToggleControl, {
+                key: 'toggle',
+                label,
+                help,
+                checked: enabled,
+                onChange: setEnabled,
+                __nextHasNoMarginBottom: true,
+            }),
+        ];
+    }
+    createRoot(cell).render(createElement(Setting));
+})(window.wp);

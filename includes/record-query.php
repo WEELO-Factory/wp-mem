@@ -1,0 +1,233 @@
+<?php
+/** Shared layout windows and indexed candidate selection for database views. */
+defined( 'ABSPATH' ) || exit;
+
+/**
+ * Calendar uses the same Sunday-to-Saturday grid as buildCalendarMonth.
+ * A board has a separate cursor for each lane, including the unassigned lane.
+ */
+function wp_mem_record_window( $view, $schema, $args, $export ) {
+	$layout = $export ? 'table' : wp_mem_databases_resolve_layout( ( $args['layout'] ?? '' ) ?: ( $view['layout'] ?? 'table' ), $schema );
+	$window = array( 'layout' => $layout, 'field' => '', 'lanes' => array() );
+	if ( ! in_array( $layout, array( 'calendar', 'board' ), true ) ) {
+		return $window;
+	}
+	$type = 'calendar' === $layout ? 'date' : 'status';
+	$key  = $type . 'Field';
+	$preferred = ! empty( $args[ $key ] ) ? $args[ $key ] : ( $view[ $key ] ?? '' );
+	foreach ( $schema as $field ) {
+		if ( $type === $field['type'] && ( ! $window['field'] || $field['id'] === $preferred ) ) {
+			$window['field'] = $field['id'];
+			$window['lanes'] = $field['options'] ?? array();
+		}
+	}
+	if ( 'calendar' === $layout ) {
+		$month = ( $args['month'] ?? '' ) ?: gmdate( 'Y-m' );
+		if ( ! wp_mem_databases_is_valid_date( $month . '-01' ) ) {
+			return new WP_Error( 'invalid_month', __( 'Use a calendar month in YYYY-MM format.', 'wp-mem' ), array( 'status' => 422 ) );
+		}
+		$first = new DateTimeImmutable( $month . '-01', new DateTimeZone( 'UTC' ) );
+		$last = $first->modify( 'last day of this month' );
+		$window['start'] = $first->modify( '-' . $first->format( 'w' ) . ' days' )->format( 'Y-m-d' );
+		$window['end'] = $last->modify( '+' . ( 6 - (int) $last->format( 'w' ) ) . ' days' )->format( 'Y-m-d' );
+	}
+	return $window;
+}
+
+/** Slice only after authorization. Keep full exports independent of display windows. */
+function wp_mem_record_page( $matches, $window, $args, $view, $export ) {
+	$size = (int) ( $args['perPage'] ?? 0 );
+	$size = min( 100, max( 1, $size > 0 ? $size : (int) ( $view['pageSize'] ?? 25 ) ) );
+	$page = max( 1, (int) ( $args['page'] ?? 1 ) );
+	$pages = 1;
+	$lanes = array();
+	$ids = array();
+	if ( 'board' === $window['layout'] ) {
+		$groups = array_fill_keys( $window['lanes'], array() );
+		foreach ( $matches as $id => $label ) {
+			$groups[ isset( $groups[ $label ] ) ? $label : '' ][] = $id;
+		}
+		foreach ( $groups as $label => $group ) {
+			$total = count( $group );
+			$pages = max( 1, (int) ceil( $total / $size ) );
+			$current = min( $pages, max( 1, (int) ( $args['lanePages'][ $label ] ?? 1 ) ) );
+			$lanes[] = array( 'key' => (string) $label, 'page' => $current, 'total' => $total, 'totalPages' => $pages );
+			array_push( $ids, ...array_slice( $group, ( $current - 1 ) * $size, $size ) );
+		}
+	} elseif ( 'calendar' === $window['layout'] ) {
+		$undated = array();
+		foreach ( $matches as $id => $date ) {
+			if ( ! wp_mem_databases_is_valid_date( $date ) ) {
+				$undated[] = $id;
+			} elseif ( $date >= $window['start'] && $date <= $window['end'] ) {
+				$ids[] = $id;
+			}
+		}
+		$total = count( $undated );
+		$pages = max( 1, (int) ceil( $total / $size ) );
+		$current = min( $pages, $page );
+		$lanes[] = array( 'key' => '', 'page' => $current, 'total' => $total, 'totalPages' => $pages );
+		array_push( $ids, ...array_slice( $undated, ( $current - 1 ) * $size, $size ) );
+	} else {
+		$total = count( $matches );
+		if ( $export ) {
+			$size = max( 1, $total );
+			$page = 1;
+		}
+		$pages = max( 1, (int) ceil( $total / $size ) );
+		$page = min( $page, $pages );
+		$ids = array_slice( array_keys( $matches ), ( $page - 1 ) * $size, $size );
+	}
+	$pagination = array(
+		'page'       => $lanes ? 1 : $page,
+		'perPage'    => $size,
+		'total'      => count( $matches ),
+		'totalPages' => $lanes ? 1 : $pages,
+		'hasMore'    => ! $lanes && $page < $pages,
+		'lanes'      => $lanes,
+	);
+	return array( $ids, $pagination );
+}
+
+/**
+ * Compile only a fixed set of operators. Field ids, values and patterns are
+ * parameters. Multi-value comparisons use EXISTS so a tag cannot duplicate a row.
+ */
+function wp_mem_index_predicate( $rule, $type ) {
+	global $wpdb;
+	$table = $wpdb->prefix . 'wp_mem_values';
+	$op = $rule['op'];
+	$value = $rule['value'] ?? '';
+	$condition = $wpdb->prepare( 'v.db_id=m.db_id AND v.record_id=m.record_id AND v.field_key=%s', $rule['field'] );
+	$negative = in_array( $op, array( 'not_contains', 'is_not_me', 'is_empty' ), true );
+	if ( ! in_array( $op, array( 'is_empty', 'is_not_empty' ), true ) ) {
+		if ( in_array( $op, array( 'is_me', 'is_not_me' ), true ) ) {
+			$value = get_current_user_id();
+		}
+		if ( 'in' === $op ) {
+			$list = is_array( $value ) ? $value : array_map( 'trim', explode( ',', $value ) );
+			if ( ! $list ) {
+				return '0=1';
+			}
+			$condition .= $wpdb->prepare( ' AND v.text_value IN (' . implode( ',', array_fill( 0, count( $list ), '%s' ) ) . ')', $list );
+		} elseif ( 'text' === $type && in_array( $op, array( 'contains', 'not_contains' ), true ) ) {
+			$condition .= $wpdb->prepare( ' AND LOWER(v.text_value) LIKE LOWER(%s)', '%' . $wpdb->esc_like( $value ) . '%' );
+		} else {
+			$ops = array( 'gt' => '>', 'gte' => '>=', 'lt' => '<', 'lte' => '<=', 'before' => '<', 'after' => '>', 'on_or_before' => '<=', 'on_or_after' => '>=' );
+			$operator = $ops[ $op ] ?? '=';
+			if ( 'neq' === $op ) {
+				if ( in_array( $type, array( 'boolean', 'number' ), true ) ) {
+					$operator = '<>';
+				} else {
+					$negative = true;
+				}
+			}
+			if ( 'boolean' === $type ) {
+				$value = in_array( $value, array( 'true', '1', true, 1 ), true ) ? 1 : 0;
+			}
+			if ( in_array( $type, array( 'number', 'boolean', 'person', 'relation' ), true ) ) {
+				$condition .= $wpdb->prepare( " AND v.num_value $operator %.17f", (float) $value );
+			} elseif ( 'text' === $type ) {
+				$condition .= $wpdb->prepare( ' AND LOWER(v.text_value)=LOWER(%s)', $value );
+			} else {
+				$condition .= $wpdb->prepare( " AND v.text_value $operator %s", $value );
+			}
+		}
+	}
+	return ( $negative ? 'NOT ' : '' ) . "EXISTS (SELECT 1 FROM $table v WHERE $condition)";
+}
+
+/**
+ * Only project IDs and the active date/status. Keep object-level checks (including
+ * grants supplied by other plugins) ahead of pagination and all reported totals.
+ */
+function wp_mem_index_matches( $db_id, $schema, $filters, $sort, $search, $window ) {
+	global $wpdb;
+	$table = $wpdb->prefix . 'wp_mem_values';
+	$map = wp_mem_databases_schema_map( $schema );
+	$where = array( $wpdb->prepare( "m.db_id=%d AND m.field_key='' AND p.post_type='wp_mem_record' AND p.post_status IN ('publish','private','draft','pending','future')", $db_id ) );
+	$joins = array();
+	$order = array();
+	$private_filters = array();
+	foreach ( $filters as $rule ) {
+		$type = $map[ $rule['field'] ]['type'] ?? '';
+		if ( 'relation' === $type ) {
+			// A hidden target must behave as if no relationship exists.
+			if ( in_array( $rule['op'], array( 'contains', 'not_contains' ), true ) ) {
+				$target = (int) $rule['value'];
+				if ( $target > 0 && (int) get_post_meta( $target, '_wp_mem_db', true ) === (int) $map[ $rule['field'] ]['targetDb']
+					&& wp_mem_databases_can_read_post( $target ) ) {
+					$where[] = wp_mem_index_predicate( $rule, $type );
+				} elseif ( 'contains' === $rule['op'] ) {
+					return array();
+				}
+			} else {
+				// Emptiness depends on which targets this viewer can read.
+				$private_filters[] = $rule;
+			}
+		} elseif ( $type ) {
+			$where[] = wp_mem_index_predicate( $rule, $type );
+		}
+	}
+	$label = "''";
+	if ( $window['field'] ) {
+		$joins[] = $wpdb->prepare( "LEFT JOIN $table b ON b.record_id=m.record_id AND b.slot=0 AND b.field_key=%s", $window['field'] );
+		$label = 'b.text_value';
+		if ( 'calendar' === $window['layout'] ) {
+			$where[] = $wpdb->prepare( '(b.text_value IS NULL OR b.text_value BETWEEN %s AND %s)', $window['start'], $window['end'] );
+		}
+	}
+	if ( '' !== $search ) {
+		$like = '%' . $wpdb->esc_like( $search ) . '%';
+		$where[] = $wpdb->prepare( "(LOWER(p.post_title) LIKE LOWER(%s) OR LOWER(p.post_content) LIKE LOWER(%s) OR EXISTS
+			(SELECT 1 FROM $table v WHERE v.record_id=m.record_id AND LOWER(v.text_value) LIKE LOWER(%s)))", $like, $like, $like );
+	}
+	$core = array( 'title' => 'p.post_title', 'createdAt' => 'p.post_date_gmt', 'modifiedAt' => 'p.post_modified_gmt', 'id' => 'p.ID' );
+	foreach ( array_values( $sort ) as $i => $rule ) {
+		$field = $rule['field'];
+		if ( 'modifiedAt' === $field ) {
+			$joins[] = "LEFT JOIN $wpdb->postmeta t$i ON t$i.post_id=m.record_id AND t$i.meta_key='_wp_mem_modified_at'";
+			$column = "COALESCE(t$i.meta_value,p.post_modified_gmt)";
+		} elseif ( isset( $core[ $field ] ) ) {
+			$column = $core[ $field ];
+		} elseif ( isset( $map[ $field ] ) && 'relation' !== $map[ $field ]['type'] ) {
+			$joins[] = $wpdb->prepare( "LEFT JOIN $table s$i ON s$i.record_id=m.record_id AND s$i.slot=0 AND s$i.field_key=%s", $field );
+			$column = "s$i." . ( in_array( $map[ $field ]['type'], array( 'number', 'person', 'boolean' ), true ) ? 'num_value' : 'text_value' );
+			$order[] = "CASE WHEN $column IS NULL THEN 1 ELSE 0 END";
+		} else {
+			continue;
+		}
+		$order[] = $column . ( 'desc' === $rule['direction'] ? ' DESC' : ' ASC' );
+	}
+	$order[] = 'p.ID ASC';
+	$sql = "SELECT p.ID,$label AS bucket FROM $table m INNER JOIN $wpdb->posts p ON p.ID=m.record_id "
+		. implode( ' ', $joins ) . ' WHERE ' . implode( ' AND ', $where ) . ' ORDER BY ' . implode( ',', $order );
+
+	// Run the ordered lookup once. Repeating it with OFFSET re-sorts the same
+	// candidates for every cache batch and can skip records during concurrent edits.
+	$rows = $wpdb->get_results( $sql );
+	if ( $wpdb->last_error ) {
+		return null; // Fall back to authoritative metadata.
+	}
+
+	// Retain only the ordered ID-to-bucket map while priming WordPress caches.
+	$candidates = array_column( $rows, 'bucket', 'ID' );
+	unset( $rows );
+	$matches = array();
+	foreach ( array_chunk( $candidates, 200, true ) as $batch ) {
+		_prime_post_caches( array_keys( $batch ), false, true );
+		foreach ( $batch as $id => $bucket ) {
+			if ( (int) get_post_meta( $id, '_wp_mem_db', true ) !== (int) $db_id || ! wp_mem_databases_can_read_post( $id ) ) {
+				continue;
+			}
+			if ( $private_filters || '' !== $search ) {
+				$record = wp_mem_databases_format_record( get_post( $id ), $db_id, $schema );
+				if ( ! wp_mem_record_matches( $record, $private_filters, $map, $search ) ) {
+					continue;
+				}
+			}
+			$matches[ $id ] = (string) $bucket;
+		}
+	}
+	return $matches;
+}

@@ -24,12 +24,13 @@ function wp_mem_settings_menu() {
 		'wp_mem_settings_render'
 	);
 	if ( $hook ) {
-		add_action( 'load-' . $hook, 'wp_mem_settings_styles' );
+		add_action( 'load-' . $hook, 'wp_mem_settings_assets' );
 	}
 }
 
-function wp_mem_settings_styles() {
-	wp_enqueue_style( 'wp-mem-settings', WP_MEM_URL . 'assets/admin/settings.css', array(), WP_MEM_VERSION );
+function wp_mem_settings_assets() {
+	wp_enqueue_style( 'wp-components' );
+	wp_enqueue_script( 'wp-mem-settings', WP_MEM_URL . 'assets/admin/settings.js', array( 'wp-element', 'wp-components' ), WP_MEM_VERSION, true );
 }
 
 function wp_mem_settings_render() {
@@ -45,7 +46,7 @@ function wp_mem_settings_render() {
 			<table class="form-table" role="presentation">
 				<tr>
 					<th scope="row"><?php esc_html_e( 'Default dashboard', 'wp-mem' ); ?></th>
-					<td>
+					<td id="wp-mem-dashboard-setting">
 						<input type="hidden" name="default_mode" value="native">
 						<label>
 							<input type="checkbox" role="switch" id="wp-mem-default-mode" name="default_mode" value="workspace"

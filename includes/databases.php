@@ -43,7 +43,7 @@ function wp_mem_databases_register_types_and_block() {
 	);
 
 	register_post_meta(
-		'page',
+		'wp_mem_record',
 		'_wp_mem_db',
 		array(
 			'type'          => 'integer',
@@ -54,7 +54,7 @@ function wp_mem_databases_register_types_and_block() {
 	);
 
 	register_post_meta(
-		'page',
+		'wp_mem_record',
 		'_wp_mem_fields',
 		array(
 			'type'          => 'object',
@@ -80,7 +80,7 @@ function wp_mem_databases_register_types_and_block() {
 		register_block_type(
 			'wp-mem/database',
 			array(
-				'api_version'     => 2,
+				'api_version'     => 3,
 				'title'           => __( 'Workspace Database', 'wp-mem' ),
 				'category'        => 'widgets',
 				'icon'            => 'database',
@@ -148,7 +148,7 @@ function wp_mem_databases_can_read_post( $post ) {
 	if ( ! ( $post instanceof WP_Post ) ) {
 		return false;
 	}
-	if ( ! in_array( $post->post_type, array( 'wp_mem_db', 'page' ), true ) ) {
+	if ( ! in_array( $post->post_type, array( 'wp_mem_db', 'page', 'wp_mem_record' ), true ) ) {
 		return false;
 	}
 	if ( in_array( $post->post_status, array( 'trash', 'auto-draft', 'inherit' ), true ) ) {
@@ -196,7 +196,7 @@ function wp_mem_databases_can_edit_post( $post ) {
 	if ( ! ( $post instanceof WP_Post ) ) {
 		return false;
 	}
-	if ( ! in_array( $post->post_type, array( 'wp_mem_db', 'page' ), true ) ) {
+	if ( ! in_array( $post->post_type, array( 'wp_mem_db', 'page', 'wp_mem_record' ), true ) ) {
 		return false;
 	}
 	if ( in_array( $post->post_status, array( 'trash', 'auto-draft', 'inherit' ), true ) ) {
@@ -229,7 +229,7 @@ function wp_mem_databases_can_create_record( $db_post ) {
 	if ( ! wp_mem_databases_can_read_post( $db_post ) ) {
 		return false;
 	}
-	return current_user_can( 'edit_pages' ) || wp_mem_databases_can_edit_post( $db_post );
+	return wp_mem_databases_can_edit_post( $db_post );
 }
 
 /**
@@ -384,6 +384,8 @@ function wp_mem_databases_default_views( $schema, $owner_id ) {
 		),
 	);
 
+	$views[] = array_merge( $views[1], array( 'id' => 'view_gallery', 'name' => __( 'Gallery', 'wp-mem' ), 'layout' => 'grid' ) );
+
 	if ( $has_status ) {
 		$views[] = array(
 			'id'            => 'view_board',
@@ -397,7 +399,7 @@ function wp_mem_databases_default_views( $schema, $owner_id ) {
 			'sort'          => array(),
 			'filters'       => array(),
 			'visibleFields' => array_slice( $visible, 0, 4 ),
-			'pageSize'      => 50,
+			'pageSize'      => 25,
 		);
 	}
 
@@ -573,6 +575,13 @@ function wp_mem_databases_validate_schema( $raw_fields ) {
 			}
 		}
 
+		if ( null !== $field['default'] ) {
+			$checked = wp_mem_databases_validate_field_value( $field, $field['default'] );
+			if ( ! $checked['ok'] ) {
+				return new WP_Error( 'invalid_field_default', $checked['error'], array( 'status' => 422 ) );
+			}
+			$field['default'] = $checked['value'];
+		}
 		$normalized[] = $field;
 	}
 
@@ -597,6 +606,9 @@ function wp_mem_databases_resolve_layout( $layout, $schema ) {
 	switch ( strtolower( (string) $layout ) ) {
 		case 'list':
 			return 'list';
+		case 'grid':
+		case 'gallery':
+			return 'grid';
 		case 'board':
 			return in_array( 'status', $types, true ) ? 'board' : 'table';
 		case 'calendar':
@@ -745,7 +757,7 @@ function wp_mem_databases_validate_field_value( $field, $value ) {
 					return array( 'ok' => false, 'value' => null, 'error' => __( 'Invalid related record ID.', 'wp-mem' ) );
 				}
 				$target_post = get_post( $target_id );
-				if ( ! ( $target_post instanceof WP_Post ) || 'page' !== $target_post->post_type || ! wp_mem_databases_can_read_post( $target_post ) ) {
+				if ( ! ( $target_post instanceof WP_Post ) || ! in_array( $target_post->post_type, array( 'page', 'wp_mem_record' ), true ) || ! wp_mem_databases_can_read_post( $target_post ) ) {
 					return array( 'ok' => false, 'value' => null, 'error' => __( 'Target record is unavailable or inaccessible.', 'wp-mem' ) );
 				}
 				$actual_db = (int) get_post_meta( $target_id, '_wp_mem_db', true );
@@ -842,6 +854,12 @@ function wp_mem_databases_validate_filters( $raw_filters, $schema ) {
 		}
 
 		$value = $rule['value'] ?? '';
+		if ( ( ! is_scalar( $value ) && 'in' !== $op ) || ( is_array( $value ) && count( array_filter( $value, 'is_scalar' ) ) !== count( $value ) ) ) {
+			return new WP_Error( 'invalid_filter_value', __( 'Invalid filter value.', 'wp-mem' ), array( 'status' => 422 ) );
+		}
+		if ( is_bool( $value ) ) {
+			$value = $value ? 'true' : 'false';
+		}
 		if ( ! in_array( $op, array( 'is_empty', 'is_not_empty', 'is_me', 'is_not_me' ), true ) ) {
 			if ( 'date' === $type && '' !== (string) $value && ! wp_mem_databases_is_valid_date( (string) $value ) ) {
 				return new WP_Error( 'invalid_filter_value', __( 'Date filter requires a valid YYYY-MM-DD date.', 'wp-mem' ), array( 'status' => 422 ) );
@@ -869,6 +887,9 @@ function wp_mem_databases_validate_filters( $raw_filters, $schema ) {
  * @return array<int, array<string, string>>|WP_Error
  */
 function wp_mem_databases_validate_sort( $raw_sort, $schema ) {
+	if ( is_array( $raw_sort ) && count( $raw_sort ) > 12 ) {
+		return new WP_Error( 'invalid_sort', __( 'Choose at most 12 sort fields.', 'wp-mem' ), array( 'status' => 422 ) );
+	}
 	if ( ! is_array( $raw_sort ) ) {
 		return array();
 	}
@@ -934,6 +955,24 @@ function wp_mem_databases_visible_views_for_user( $views ) {
 		$visible[] = $view;
 	}
 	return $visible;
+}
+
+function wp_mem_databases_shared_view_ids( $views ) {
+	$shared = array_filter( $views, static fn( $view ) => 'private' !== ( $view['visibility'] ?? 'shared' ) );
+	return array_column( $shared, 'id' );
+}
+
+/** A private view cannot serve as the database-wide default. */
+function wp_mem_databases_save_views( $db_id, $views ) {
+	$shared = wp_mem_databases_shared_view_ids( $views );
+	if ( ! $shared ) {
+		return new WP_Error( 'wp_mem_last_view', __( 'A database must retain at least one shared view.', 'wp-mem' ), array( 'status' => 422 ) );
+	}
+	update_post_meta( $db_id, '_wp_mem_db_views', $views );
+	if ( ! in_array( get_post_meta( $db_id, '_wp_mem_db_default_view', true ), $shared, true ) ) {
+		update_post_meta( $db_id, '_wp_mem_db_default_view', $shared[0] );
+	}
+	return true;
 }
 
 /**
@@ -1143,7 +1182,7 @@ function wp_mem_databases_format_record( $post, $db_id, $schema, $include_conten
 			$clean_ids = array();
 			foreach ( $ids as $tid ) {
 				$tpost = get_post( $tid );
-				if ( $tpost instanceof WP_Post && 'page' === $tpost->post_type && wp_mem_databases_can_read_post( $tpost ) ) {
+				if ( $tpost instanceof WP_Post && in_array( $tpost->post_type, array( 'page', 'wp_mem_record' ), true ) && (int) get_post_meta( $tid, '_wp_mem_db', true ) === (int) $def['targetDb'] && wp_mem_databases_can_read_post( $tpost ) ) {
 					$clean_ids[] = $tid;
 					$resolved[]  = array(
 						'id'    => $tid,
@@ -1163,13 +1202,6 @@ function wp_mem_databases_format_record( $post, $db_id, $schema, $include_conten
 			$fields[ $fid ] = ( null !== $val && '' !== $val && is_numeric( $val ) ) ? ( ( floor( (float) $val ) === (float) $val ) ? (int) $val : (float) $val ) : null;
 		} else {
 			$fields[ $fid ] = null === $val ? '' : (string) $val;
-		}
-	}
-
-	// Preserve any extra fields written by other modules (e.g. capture tasks).
-	foreach ( $raw_fields as $k => $v ) {
-		if ( ! array_key_exists( $k, $fields ) ) {
-			$fields[ $k ] = $v;
 		}
 	}
 
@@ -1217,6 +1249,7 @@ function wp_mem_databases_format_record( $post, $db_id, $schema, $include_conten
 		'searchText'        => wp_strip_all_tags( (string) $post->post_content ),
 	);
 
+	$record['preview'] = '' !== $record['searchText'] ? wp_html_excerpt( $record['searchText'], 110, '…' ) : '';
 	if ( $include_content ) {
 		$record['content'] = (string) $post->post_content;
 	}
@@ -1236,7 +1269,7 @@ function wp_mem_databases_format_database( $db_post, $with_counts = false ) {
 	$all_views    = wp_mem_databases_get_all_views( $db_post->ID, $schema );
 	$views        = wp_mem_databases_visible_views_for_user( $all_views );
 	$default_view = (string) get_post_meta( $db_post->ID, '_wp_mem_db_default_view', true );
-	if ( '' === $default_view && ! empty( $views ) ) {
+	if ( ! in_array( $default_view, array_column( $views, 'id' ), true ) && ! empty( $views ) ) {
 		$default_view = (string) $views[0]['id'];
 	}
 
@@ -1254,6 +1287,7 @@ function wp_mem_databases_format_database( $db_post, $with_counts = false ) {
 		'canEdit'         => wp_mem_databases_can_edit_post( $db_post ),
 		'canCreateRecord' => wp_mem_databases_can_create_record( $db_post ),
 		'fields'          => $schema,
+		'schemaVersion'   => wp_mem_schema_version( $db_post->ID ),
 		'views'           => $views,
 		'defaultViewId'   => $default_view,
 		'presets'         => wp_mem_databases_get_presets( $db_post->ID ),
@@ -1262,7 +1296,8 @@ function wp_mem_databases_format_database( $db_post, $with_counts = false ) {
 	);
 
 	if ( $with_counts ) {
-		$records             = wp_mem_databases_query_accessible_record_posts( $db_post->ID );
+		$records = wp_mem_index_ready( $db_post->ID ) ? wp_mem_index_matches( $db_post->ID, $schema, array(), array(), '', array( 'field' => '' ) ) : null;
+		$records ??= wp_mem_databases_query_accessible_record_posts( $db_post->ID );
 		$data['recordCount'] = count( $records );
 	}
 
@@ -1276,9 +1311,15 @@ function wp_mem_databases_format_database( $db_post, $with_counts = false ) {
  * @return WP_Post[]
  */
 function wp_mem_databases_query_accessible_record_posts( $db_id ) {
+	if ( wp_mem_index_ready( $db_id ) ) {
+		$matches = wp_mem_index_matches( $db_id, wp_mem_databases_get_schema( $db_id ), array(), array(), '', array( 'field' => '' ) );
+		if ( null !== $matches ) {
+			return array_map( 'get_post', array_keys( $matches ) );
+		}
+	}
 	$posts = get_posts(
 		array(
-			'post_type'      => 'page',
+			'post_type'      => array( 'page', 'wp_mem_record' ),
 			'post_status'    => array( 'publish', 'private', 'draft', 'pending', 'future' ),
 			'posts_per_page' => -1,
 			'meta_key'       => '_wp_mem_db',
@@ -1336,7 +1377,6 @@ function wp_mem_databases_list_people() {
  */
 function wp_mem_databases_execute_view_query( $db_post, $args = array(), $export = false ) {
 	$schema     = wp_mem_databases_get_schema( $db_post->ID );
-	$schema_map = wp_mem_databases_schema_map( $schema );
 	$all_views  = wp_mem_databases_get_all_views( $db_post->ID, $schema );
 	$view_id    = sanitize_text_field( (string) ( $args['viewId'] ?? '' ) );
 
@@ -1402,45 +1442,58 @@ function wp_mem_databases_execute_view_query( $db_post, $args = array(), $export
 	}
 
 	$search = trim( (string) ( $args['search'] ?? '' ) );
-	$needle = '' !== $search ? strtolower( $search ) : '';
-
-	$posts           = wp_mem_databases_query_accessible_record_posts( $db_post->ID );
-	$current_user_id = get_current_user_id();
-	$matched         = array();
-
-	foreach ( $posts as $post ) {
-		$record = wp_mem_databases_format_record( $post, $db_post->ID, $schema, false );
-
-		// Scoped search (#53) on title, body text, and text/status/tag fields.
-		if ( '' !== $needle ) {
-			$haystack = strtolower( $record['title'] . "\n" . $record['searchText'] );
-			foreach ( $record['fields'] as $fv ) {
-				if ( is_scalar( $fv ) ) {
-					$haystack .= "\n" . strtolower( (string) $fv );
-				} elseif ( is_array( $fv ) ) {
-					$haystack .= "\n" . strtolower( implode( ' ', array_map( 'strval', $fv ) ) );
-				}
-			}
-			if ( false === strpos( $haystack, $needle ) ) {
-				continue;
-			}
-		}
-
-		$passes = true;
-		foreach ( $filters as $rule ) {
-			if ( ! wp_mem_databases_matches_filter( $record, $rule, $schema_map, $current_user_id ) ) {
-				$passes = false;
-				break;
-			}
-		}
-		if ( ! $passes ) {
-			continue;
-		}
-
-		unset( $record['searchText'] );
-		$matched[] = $record;
+	$window = wp_mem_record_window( $active_view, $schema, $args, $export );
+	if ( is_wp_error( $window ) ) {
+		return $window;
 	}
+	if ( $window['field'] ) {
+		$active_view[ 'calendar' === $window['layout'] ? 'dateField' : 'statusField' ] = $window['field'];
+	}
+	$matches = null;
+	if ( wp_mem_index_ready( $db_post->ID ) ) {
+		$matches = wp_mem_index_matches( $db_post->ID, $schema, $filters, $sort, $search, $window );
+	}
+	if ( null === $matches ) {
+		$matches = wp_mem_record_meta_matches( $db_post->ID, $schema, $filters, $sort, $search, $window );
+	}
+	list( $ids, $pagination ) = wp_mem_record_page( $matches, $window, $args, $active_view, $export );
+	$records = array();
+	foreach ( $ids as $id ) {
+		$record = wp_mem_databases_format_record( get_post( $id ), $db_post->ID, $schema );
+		unset( $record['searchText'] );
+		$records[] = $record;
+	}
+	return array( 'activeView' => $active_view, 'records' => $records, 'pagination' => $pagination );
+}
 
+function wp_mem_record_matches( $record, $filters, $schema_map, $search ) {
+	if ( '' !== $search ) {
+		$text = array( $record['title'], $record['searchText'] );
+		foreach ( $record['fields'] as $value ) {
+			$text[] = is_array( $value ) ? implode( ' ', $value ) : (string) $value;
+		}
+		if ( false === stripos( implode( "\n", $text ), $search ) ) {
+			return false;
+		}
+	}
+	foreach ( $filters as $rule ) {
+		if ( ! wp_mem_databases_matches_filter( $record, $rule, $schema_map, get_current_user_id() ) ) {
+			return false;
+		}
+	}
+	return true;
+}
+
+/** Preserve existing data access while upgrading, rebuilding or lacking CREATE TABLE. */
+function wp_mem_record_meta_matches( $db_id, $schema, $filters, $sort, $search, $window ) {
+	$schema_map = wp_mem_databases_schema_map( $schema );
+	$matched = array();
+	foreach ( wp_mem_databases_query_accessible_record_posts( $db_id ) as $post ) {
+		$record = wp_mem_databases_format_record( $post, $db_id, $schema );
+		if ( wp_mem_record_matches( $record, $filters, $schema_map, $search ) ) {
+			$matched[] = $record;
+		}
+	}
 	// Sort full filtered result set before slicing, breaking ties deterministically by record ID (#58).
 	usort(
 		$matched,
@@ -1487,32 +1540,16 @@ function wp_mem_databases_execute_view_query( $db_post, $args = array(), $export
 		}
 	);
 
-	$default_per_page = (int) ( $active_view['pageSize'] ?? 25 );
-	if ( $default_per_page < 1 ) {
-		$default_per_page = 25;
+	$matches = array();
+	foreach ( $matched as $record ) {
+		$value = $record['fields'][ $window['field'] ] ?? '';
+		if ( 'calendar' === $window['layout'] && wp_mem_databases_is_valid_date( $value )
+			&& ( $value < $window['start'] || $value > $window['end'] ) ) {
+			continue;
+		}
+		$matches[ $record['id'] ] = (string) $value;
 	}
-	$per_page    = isset( $args['perPage'] ) && (int) $args['perPage'] > 0 ? min( 100, (int) $args['perPage'] ) : min( 100, $default_per_page );
-	$page        = max( 1, (int) ( $args['page'] ?? 1 ) );
-	$total       = count( $matched );
-	if ( $export ) {
-		$page = 1;
-		$per_page = max( 1, $total );
-	}
-	$total_pages = max( 1, (int) ceil( $total / $per_page ) );
-	$offset      = ( $page - 1 ) * $per_page;
-	$slice       = array_slice( $matched, $offset, $per_page );
-
-	return array(
-		'activeView' => $active_view,
-		'records'    => array_values( $slice ),
-		'pagination' => array(
-			'page'       => $page,
-			'perPage'    => $per_page,
-			'total'      => $total,
-			'totalPages' => $total_pages,
-			'hasMore'    => ( $offset + count( $slice ) ) < $total,
-		),
-	);
+	return $matches;
 }
 
 /**
@@ -1552,7 +1589,7 @@ function wp_mem_databases_sync_reciprocal_relations( $record_id, $old_fields, $n
 
 		foreach ( array_merge( $added, $removed ) as $tid ) {
 			$tpost = get_post( $tid );
-			if ( ! ( $tpost instanceof WP_Post ) || 'page' !== $tpost->post_type ) {
+			if ( ! ( $tpost instanceof WP_Post ) || ! in_array( $tpost->post_type, array( 'page', 'wp_mem_record' ), true ) ) {
 				continue;
 			}
 			if ( ! wp_mem_databases_can_edit_post( $tpost ) ) {
@@ -1585,7 +1622,8 @@ function wp_mem_databases_sync_reciprocal_relations( $record_id, $old_fields, $n
 				$list[] = (int) $record_id;
 			}
 			$tfields[ $rfid ] = $list;
-			update_post_meta( $tid, '_wp_mem_fields', $tfields );
+			update_post_meta( $tid, '_wp_mem_fields', wp_slash( $tfields ) );
+			wp_mem_record_saved( $tid, get_post( $tid ), true );
 		}
 
 		foreach ( $step['removed'] as $tid ) {
@@ -1603,7 +1641,8 @@ function wp_mem_databases_sync_reciprocal_relations( $record_id, $old_fields, $n
 				)
 			);
 			$tfields[ $rfid ] = $list;
-			update_post_meta( $tid, '_wp_mem_fields', $tfields );
+			update_post_meta( $tid, '_wp_mem_fields', wp_slash( $tfields ) );
+			wp_mem_record_saved( $tid, get_post( $tid ), true );
 		}
 	}
 
@@ -1948,7 +1987,13 @@ function wp_mem_databases_rest_get( WP_REST_Request $request ) {
 		}
 	}
 
+	$lanes = $request->get_param( 'lanePages' );
+	$lanes = is_string( $lanes ) ? json_decode( $lanes, true ) : $lanes;
 	$query_args = array(
+		'lanePages'      => is_array( $lanes ) ? $lanes : array(),
+		'month'          => (string) $request->get_param( 'month' ),
+		'dateField'      => (string) $request->get_param( 'dateField' ),
+		'layout'         => (string) $request->get_param( 'layout' ),
 		'viewId'         => (string) $request->get_param( 'viewId' ),
 		'search'         => (string) $request->get_param( 'search' ),
 		'presetId'       => (string) $request->get_param( 'presetId' ),
@@ -1997,6 +2042,13 @@ function wp_mem_databases_rest_update( WP_REST_Request $request ) {
 	$post_update = array( 'ID' => $db->ID );
 	$needs_post  = false;
 
+	if ( array_key_exists( 'defaultViewId', $params ) ) {
+		$views = wp_mem_databases_get_all_views( $db->ID, wp_mem_databases_get_schema( $db->ID ) );
+		if ( ! in_array( $params['defaultViewId'], wp_mem_databases_shared_view_ids( $views ), true ) ) {
+			return new WP_Error( 'invalid_default_view', __( 'Choose a shared view as the database default.', 'wp-mem' ), array( 'status' => 422 ) );
+		}
+	}
+
 	if ( array_key_exists( 'title', $params ) ) {
 		$title = sanitize_text_field( (string) $params['title'] );
 		if ( '' === trim( $title ) ) {
@@ -2012,6 +2064,9 @@ function wp_mem_databases_rest_update( WP_REST_Request $request ) {
 	}
 
 	if ( array_key_exists( 'fields', $params ) ) {
+		if ( isset( $params['schemaVersion'] ) && (int) $params['schemaVersion'] !== wp_mem_schema_version( $db->ID ) ) {
+			return new WP_Error( 'stale_schema', __( 'The database properties have changed. Reload before saving.', 'wp-mem' ), array( 'status' => 409 ) );
+		}
 		$validated_schema = wp_mem_databases_validate_schema( $params['fields'] );
 		if ( is_wp_error( $validated_schema ) ) {
 			return $validated_schema;
@@ -2060,6 +2115,15 @@ function wp_mem_databases_rest_update( WP_REST_Request $request ) {
 		foreach ( $views as &$v ) {
 			if ( is_array( $v['visibleFields'] ?? null ) ) {
 				$v['visibleFields'] = array_values( array_intersect( $v['visibleFields'], $valid_ids ) );
+			}
+			foreach ( array( 'statusField', 'dateField', 'groupBy' ) as $key ) {
+				if ( ! in_array( $v[ $key ] ?? '', $valid_ids, true ) ) {
+					$v[ $key ] = '';
+				}
+			}
+			foreach ( array( 'filters', 'sort' ) as $key ) {
+				$allowed = 'sort' === $key ? array_merge( $valid_ids, array( 'title', 'id', 'createdAt', 'modifiedAt' ) ) : $valid_ids;
+				$v[ $key ] = array_values( array_filter( $v[ $key ] ?? array(), static fn( $rule ) => in_array( $rule['field'], $allowed, true ) ) );
 			}
 		}
 		unset( $v );
@@ -2296,8 +2360,18 @@ function wp_mem_databases_rest_update_view( WP_REST_Request $request ) {
 		return $updated;
 	}
 
+	if ( $is_priv && 'shared' === $updated['visibility'] && ! wp_mem_databases_can_edit_post( $db ) ) {
+		return new WP_Error( 'wp_mem_view_forbidden', __( 'Only a database editor can share a view.', 'wp-mem' ), array( 'status' => 403 ) );
+	}
+	if ( ! $is_priv && 'private' === $updated['visibility'] && (int) ( $existing['ownerId'] ?? 0 ) !== get_current_user_id() ) {
+		return new WP_Error( 'wp_mem_view_forbidden', __( 'Only the owner can make this view private.', 'wp-mem' ), array( 'status' => 403 ) );
+	}
+
 	$views[ $index ] = $updated;
-	update_post_meta( $db->ID, '_wp_mem_db_views', $views );
+	$saved = wp_mem_databases_save_views( $db->ID, $views );
+	if ( is_wp_error( $saved ) ) {
+		return $saved;
+	}
 
 	$updated['effectiveLayout'] = wp_mem_databases_resolve_layout( $updated['layout'], $schema );
 	return rest_ensure_response(
@@ -2337,9 +2411,6 @@ function wp_mem_databases_rest_delete_view( WP_REST_Request $request ) {
 	if ( null === $target ) {
 		return new WP_Error( 'wp_mem_view_not_found', __( 'View not found.', 'wp-mem' ), array( 'status' => 404 ) );
 	}
-	if ( empty( $next ) ) {
-		return new WP_Error( 'wp_mem_last_view', __( 'A database must retain at least one view.', 'wp-mem' ), array( 'status' => 422 ) );
-	}
 
 	$is_priv = 'private' === (string) ( $target['visibility'] ?? 'shared' );
 	if ( $is_priv ) {
@@ -2350,9 +2421,9 @@ function wp_mem_databases_rest_delete_view( WP_REST_Request $request ) {
 		return new WP_Error( 'wp_mem_view_forbidden', __( 'You do not have permission to delete this shared view.', 'wp-mem' ), array( 'status' => 403 ) );
 	}
 
-	update_post_meta( $db->ID, '_wp_mem_db_views', $next );
-	if ( (string) get_post_meta( $db->ID, '_wp_mem_db_default_view', true ) === $view_id ) {
-		update_post_meta( $db->ID, '_wp_mem_db_default_view', (string) $next[0]['id'] );
+	$saved = wp_mem_databases_save_views( $db->ID, $next );
+	if ( is_wp_error( $saved ) ) {
+		return $saved;
 	}
 
 	return rest_ensure_response(
@@ -2607,7 +2678,7 @@ function wp_mem_databases_rest_create_record( WP_REST_Request $request ) {
 	$user_id     = get_current_user_id();
 	$page_id     = wp_insert_post(
 		array(
-			'post_type'    => 'page',
+			'post_type'    => 'wp_mem_record',
 			'post_title'   => $title,
 			'post_content' => $content,
 			'post_status'  => $post_status,
@@ -2621,7 +2692,7 @@ function wp_mem_databases_rest_create_record( WP_REST_Request $request ) {
 	}
 
 	update_post_meta( $page_id, '_wp_mem_db', (int) $db->ID );
-	update_post_meta( $page_id, '_wp_mem_fields', $checked['values'] );
+	update_post_meta( $page_id, '_wp_mem_fields', wp_slash( $checked['values'] ) );
 	update_post_meta( $page_id, '_wp_mem_last_editor', $user_id );
 	update_post_meta( $page_id, '_wp_mem_modified_at', current_time( 'mysql', true ) );
 	update_post_meta( $page_id, '_wp_mem_record_rev', 1 );
@@ -2683,7 +2754,7 @@ function wp_mem_databases_rest_get_record( WP_REST_Request $request ) {
 
 	$record_id = (int) $request['recordId'];
 	$post      = get_post( $record_id );
-	if ( ! ( $post instanceof WP_Post ) || 'page' !== $post->post_type || (int) get_post_meta( $record_id, '_wp_mem_db', true ) !== (int) $db->ID ) {
+	if ( ! ( $post instanceof WP_Post ) || ! in_array( $post->post_type, array( 'page', 'wp_mem_record' ), true ) || (int) get_post_meta( $record_id, '_wp_mem_db', true ) !== (int) $db->ID ) {
 		return new WP_Error( 'wp_mem_record_not_found', __( 'Record not found in this database.', 'wp-mem' ), array( 'status' => 404 ) );
 	}
 	if ( ! wp_mem_databases_can_read_post( $post ) ) {
@@ -2715,12 +2786,11 @@ function wp_mem_databases_rest_update_record( WP_REST_Request $request ) {
 
 	$record_id = (int) $request['recordId'];
 	$post      = get_post( $record_id );
-	if ( ! ( $post instanceof WP_Post ) || 'page' !== $post->post_type || (int) get_post_meta( $record_id, '_wp_mem_db', true ) !== (int) $db->ID ) {
+	if ( ! ( $post instanceof WP_Post ) || ! in_array( $post->post_type, array( 'page', 'wp_mem_record' ), true ) || (int) get_post_meta( $record_id, '_wp_mem_db', true ) !== (int) $db->ID ) {
 		return new WP_Error( 'wp_mem_record_not_found', __( 'Record not found in this database.', 'wp-mem' ), array( 'status' => 404 ) );
 	}
 
-	$schema       = wp_mem_databases_get_schema( $db->ID );
-	$prior_record = wp_mem_databases_format_record( $post, $db->ID, $schema, false );
+	$schema = wp_mem_databases_get_schema( $db->ID );
 
 	if ( ! wp_mem_databases_can_edit_post( $post ) ) {
 		return new WP_Error(
@@ -2728,7 +2798,6 @@ function wp_mem_databases_rest_update_record( WP_REST_Request $request ) {
 			__( 'You do not have permission to edit this record.', 'wp-mem' ),
 			array(
 				'status' => 403,
-				'record' => $prior_record,
 			)
 		);
 	}
@@ -2736,6 +2805,7 @@ function wp_mem_databases_rest_update_record( WP_REST_Request $request ) {
 	$params = $request->get_json_params();
 	$params = is_array( $params ) ? $params : $request->get_params();
 
+	$prior_record = wp_mem_databases_format_record( $post, $db->ID, $schema, false );
 	// Optimistic revision check (#40) if caller supplies expected revision.
 	if ( isset( $params['revision'] ) && is_numeric( $params['revision'] ) ) {
 		$current_rev = (int) $prior_record['revision'];
@@ -2817,10 +2887,10 @@ function wp_mem_databases_rest_update_record( WP_REST_Request $request ) {
 		}
 	}
 
-	update_post_meta( $record_id, '_wp_mem_fields', $next_fields );
-	update_post_meta( $record_id, '_wp_mem_last_editor', get_current_user_id() );
-	update_post_meta( $record_id, '_wp_mem_modified_at', current_time( 'mysql', true ) );
-	update_post_meta( $record_id, '_wp_mem_record_rev', (int) $prior_record['revision'] + 1 );
+	update_post_meta( $record_id, '_wp_mem_fields', wp_slash( $next_fields ) );
+	if ( ! $needs_post || 'page' === $post->post_type ) {
+		wp_mem_record_saved( $record_id, $post, true );
+	}
 
 	$fresh = get_post( $record_id );
 	return rest_ensure_response(
@@ -2870,7 +2940,7 @@ function wp_mem_databases_rest_relation_options( WP_REST_Request $request ) {
 function wp_mem_databases_rest_record_context( WP_REST_Request $request ) {
 	$record_id = (int) $request['recordId'];
 	$post      = get_post( $record_id );
-	if ( ! ( $post instanceof WP_Post ) || 'page' !== $post->post_type || ! wp_mem_databases_can_read_post( $post ) ) {
+	if ( ! ( $post instanceof WP_Post ) || ! in_array( $post->post_type, array( 'page', 'wp_mem_record' ), true ) || ! wp_mem_databases_can_read_post( $post ) ) {
 		return new WP_Error( 'wp_mem_record_not_found', __( 'Page not found or inaccessible.', 'wp-mem' ), array( 'status' => 404 ) );
 	}
 
@@ -2921,6 +2991,7 @@ function wp_mem_databases_render_block( $attributes ) {
 		$db,
 		array(
 			'viewId'  => $view_id,
+			'layout'  => $layout,
 			'page'    => 1,
 			'perPage' => $per_page,
 		)

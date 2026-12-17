@@ -84,7 +84,7 @@ function wp_mem_home_route( array $context ) {
 }
 
 /**
- * Return the ordered list of workspace module areas defined by the contract.
+ * List the features in the workspace bundle for contextual help.
  *
  * @return string[]
  */
@@ -215,25 +215,7 @@ function wp_mem_entry_get_user_mode( $user_id = 0 ) {
 }
 
 /**
- * Determine which workspace JS modules are installed, preserving contract order.
- *
- * @return string[]
- */
-function wp_mem_entry_installed_modules() {
-	$dir       = wp_mem_entry_plugin_dir();
-	$installed = array();
-
-	foreach ( wp_mem_entry_module_order() as $area ) {
-		if ( is_file( $dir . 'src/admin/' . $area . '.mjs' ) ) {
-			$installed[] = $area;
-		}
-	}
-
-	return $installed;
-}
-
-/**
- * Build the window.wpMemConfig payload exposed to assets/admin/boot.mjs.
+ * Build the window.wpMemConfig payload exposed to the workspace script.
  *
  * @return array
  */
@@ -300,6 +282,7 @@ function wp_mem_entry_build_config() {
 		'siteName'     => $site_name,
 		'userName'     => $user_name,
 		'userId'       => $user_id,
+		'siteId'       => get_current_blog_id(),
 		'canCreate'    => (bool) $can_create,
 		'restRoot'     => $rest_root,
 		'nonce'        => $nonce,
@@ -307,7 +290,7 @@ function wp_mem_entry_build_config() {
 		'pluginUrl'    => $plugin_url,
 		'workspaceUrl' => $workspace_url,
 		'nativeUrl'    => $native_url,
-		'modules'      => wp_mem_entry_installed_modules(),
+		'modules'      => wp_mem_entry_module_order(),
 	);
 }
 
@@ -443,7 +426,7 @@ function wp_mem_entry_enqueue_assets( $hook_suffix ) {
 		return;
 	}
 
-	$version = defined( 'WP_MEM_VERSION' ) ? WP_MEM_VERSION : '0.0.2';
+	$version = defined( 'WP_MEM_VERSION' ) ? WP_MEM_VERSION : '0.0.3';
 
 	// Explicitly embedded native editor surface (post.php / post-new.php with wp_mem_embed=1).
 	if ( in_array( $hook_suffix, array( 'post.php', 'post-new.php' ), true ) && wp_mem_entry_is_embed_request() ) {
@@ -484,58 +467,37 @@ function wp_mem_entry_enqueue_assets( $hook_suffix ) {
 		body.toplevel_page_wp-mem.wp-mem-ready #wpbody-content { margin-left: 0 !important; padding: 0 !important; }
 		body.toplevel_page_wp-mem:not(.wp-mem-ready) #wp-mem-switch { margin: 16px 0; }
 	';
-	wp_register_style( 'wp-mem-entry', false, array(), $version );
+	wp_register_style( 'wp-mem-entry', false, array( 'wp-components' ), $version );
 	wp_enqueue_style( 'wp-mem-entry' );
 	wp_add_inline_style( 'wp-mem-entry', $entry_css );
 
 	$dir = wp_mem_entry_plugin_dir();
 	$url = wp_mem_entry_plugin_url();
 
-	// Load all available area stylesheets in contract order.
-	foreach ( wp_mem_entry_module_order() as $area ) {
-		$css_path = $dir . 'assets/admin/' . $area . '.css';
-		if ( is_file( $css_path ) ) {
-			$mtime = filemtime( $css_path );
-			wp_enqueue_style(
-				'wp-mem-admin-' . $area,
-				$url . 'assets/admin/' . $area . '.css',
-				array( 'wp-mem-entry' ),
-				false !== $mtime ? (string) $mtime : $version
-			);
-		}
+	$workspace = $dir . 'assets/admin/workspace.js';
+	if ( ! is_file( $workspace ) ) {
+		return;
 	}
-
-	// Expose window.wpMemConfig before loading assets/admin/boot.mjs as type="module".
-	$config_json = function_exists( 'wp_json_encode' )
-		? wp_json_encode( wp_mem_entry_build_config(), JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT )
-		: json_encode( wp_mem_entry_build_config(), JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT );
-
-	$inline_config = 'window.wpMemConfig = ' . ( is_string( $config_json ) ? $config_json : '{}' ) . ';';
-
-	$boot_path = $dir . 'assets/admin/boot.mjs';
-	if ( is_file( $boot_path ) ) {
-		$mtime = filemtime( $boot_path );
+	wp_enqueue_style( 'wp-mem-frame', $url . 'assets/admin/frame.css', array( 'wp-mem-entry' ), (string) filemtime( $dir . 'assets/admin/frame.css' ) );
+	$dependencies = array( 'wp-api-fetch', 'react', 'react-dom', 'wp-components', 'wp-element', 'wp-primitives', 'wp-i18n' );
+	// DataViews uses the matching React runtime and preferences store from WordPress 7.2.
+	if ( version_compare( get_bloginfo( 'version' ), '7.2', '>=' ) && is_file( WP_MEM_DIR . 'assets/admin/dataviews.js' ) ) {
+		$asset_version = (string) filemtime( WP_MEM_DIR . 'assets/admin/dataviews.js' );
+		wp_enqueue_style( 'wp-mem-dataviews', $url . 'assets/admin/dataviews.css', array( 'wp-components', 'wp-theme' ), $asset_version );
+		wp_style_add_data( 'wp-mem-dataviews', 'rtl', 'replace' );
 		wp_enqueue_script(
-			'wp-mem-boot',
-			$url . 'assets/admin/boot.mjs',
-			array( 'wp-api-fetch' ),
-			false !== $mtime ? (string) $mtime : $version,
+			'wp-mem-dataviews',
+			$url . 'assets/admin/dataviews.js',
+			array( 'react', 'react-dom', 'react-jsx-runtime', 'wp-a11y', 'wp-components', 'wp-compose', 'wp-data', 'wp-date',
+				'wp-deprecated', 'wp-element', 'wp-i18n', 'wp-keycodes', 'wp-preferences', 'wp-warning' ),
+			$asset_version,
 			true
 		);
-		wp_add_inline_script( 'wp-mem-boot', $inline_config, 'before' );
-	} else {
-		wp_register_script( 'wp-mem-config', false, array(), $version, true );
-		wp_enqueue_script( 'wp-mem-config' );
-		wp_add_inline_script( 'wp-mem-config', $inline_config, 'before' );
+		$dependencies[] = 'wp-mem-dataviews';
 	}
-}
-
-/** Set the module type only on the external entry script. Keep the inline config synchronous. */
-function wp_mem_entry_script_attributes( $attributes ) {
-	if ( 'wp-mem-boot-js' === ( $attributes['id'] ?? '' ) ) {
-		$attributes['type'] = 'module';
-	}
-	return $attributes;
+	wp_enqueue_script( 'wp-mem-workspace', $url . 'assets/admin/workspace.js', $dependencies, (string) filemtime( $workspace ), true );
+	$config = wp_json_encode( wp_mem_entry_build_config(), JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT );
+	wp_add_inline_script( 'wp-mem-workspace', 'window.wpMemConfig = ' . ( $config ?: '{}' ) . ';', 'before' );
 }
 
 /**
@@ -570,6 +532,5 @@ if ( function_exists( 'add_action' ) ) {
 }
 
 if ( function_exists( 'add_filter' ) ) {
-	add_filter( 'wp_script_attributes', 'wp_mem_entry_script_attributes' );
 	add_filter( 'admin_body_class', 'wp_mem_entry_admin_body_class' );
 }

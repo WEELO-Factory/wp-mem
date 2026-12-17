@@ -1,0 +1,679 @@
+import { createContext, useContext, useEffect, useRef, useState } from '@wordpress/element';
+import {
+    Button,
+    CheckboxControl,
+    Flex,
+    MenuItem,
+    Modal,
+    NavigableMenu,
+    Notice,
+    SelectControl,
+    TabPanel,
+    TextControl,
+    TextareaControl,
+    ToggleControl,
+} from '@wordpress/components';
+import { comment, people, share } from '@wordpress/icons';
+import { FormDialog, Loading, post, query, useResource, useSubmit, useWorkspace } from './ui.jsx';
+import {
+    pageControls,
+    acceptRevision,
+    randomSessionId,
+    HEARTBEAT_INTERVAL_MS,
+    MAX_BACKOFF_MS,
+    extractMentionQuery,
+} from './sharing.mjs';
+import { openLiveSession } from './sharing-live.mjs';
+
+const Collaboration = createContext(null);
+const sizes = { __nextHasNoMarginBottom: true, __next40pxDefaultSize: true };
+const levels = ['view', 'comment', 'edit'].map((value) => ({ value, label: 'Can ' + value }));
+
+export async function redeem(app) {
+    const url = new URL(location.href);
+    const params = url.searchParams;
+    const invite = params.get('wp_mem_invite');
+    const token = invite || params.get('wp_mem_share');
+    if (!token) return;
+    const page_id = Number(params.get('wp_mem_page'));
+    for (const key of ['wp_mem_page', 'wp_mem_share', 'wp_mem_invite']) params.delete(key);
+    history.replaceState(null, '', url.href);
+    try {
+        const result = await post(app, '/sharing/redeem', { page_id, type: invite ? 'invite' : 'link', token });
+        app.emit('pages-changed');
+        app.go('read', result.pageId);
+    } catch (e) {
+        app.notice(e.message, 'error');
+    }
+}
+
+function editor() {
+    return document.querySelector('#wm-content iframe.wm-editor')?.contentWindow;
+}
+function send(type, data) {
+    editor()?.postMessage({ source: 'wp-mem-sharing-workspace', type, data }, location.origin);
+}
+
+export function Sharing({ children }) {
+    const { app, header, dialog, open, close, route } = useWorkspace();
+    const id = header.page?.id;
+    const path = id ? '/sharing/pages/' + id : null;
+    const details = useResource(path, header.page);
+    const access = details.data?.access;
+    const controls = pageControls(access);
+    const [session_id] = useState(() => randomSessionId(app.config.userId));
+    const [state, update] = useState({});
+    const [anchor, select] = useState(null);
+    const cursor = useRef({});
+    const draft = useRef(null);
+    const base = useRef(0);
+
+    useEffect(() => {
+        if (!controls.presence) return;
+        let active = true;
+        let timer;
+        let delay = 3000;
+        base.current = Number(details.data.page.revision);
+        cursor.current = {};
+        draft.current = null;
+        update({});
+        const leave = () => post(app, path + '/presence/leave', { session_id }).catch(() => {});
+        const receive = (event) => {
+            if (event.origin !== location.origin || !editor() || event.source !== editor()) return;
+            const msg = event.data;
+            if (msg?.source !== 'wp-mem-sharing-editor') return;
+            if (msg.type === 'editor-state' && Number(msg.data?.postId) === id) cursor.current = msg.data;
+            if (msg.type === 'draft-snapshot') {
+                draft.current = msg.data;
+                update((previous) => ({ ...previous, local: msg.data }));
+            }
+        };
+        const heartbeat = async () => {
+            try {
+                const c = cursor.current;
+                const result = await post(app, path + '/presence', {
+                    session_id,
+                    block_id: c.blockId || '',
+                    block_label: c.blockLabel || '',
+                    selection: c.selection || null,
+                    mode: route.view === 'edit' ? 'editing' : 'viewing',
+                });
+                if (!active) return;
+                const remoteRevision = Number(result.revision);
+                if (
+                    acceptRevision({
+                        draftDirty: cursor.current.isDirty,
+                        localRevision: base.current,
+                        remoteRevision,
+                    })
+                ) {
+                    base.current = remoteRevision;
+                }
+                update((previous) => ({
+                    ...result,
+                    local: previous.local,
+                    conflict: remoteRevision > base.current,
+                }));
+                delay = 3000;
+                timer = setTimeout(heartbeat, HEARTBEAT_INTERVAL_MS);
+            } catch (e) {
+                if (!active) return;
+                if ([401, 403, 404].includes(e.data?.status || e.status)) {
+                    details.update(() => ({ access: {} }));
+                    close();
+                    app.emit('pages-changed');
+                    app.notice('Your access to this page has changed.', 'error');
+                    return;
+                }
+                update((previous) => ({ ...previous, offline: true }));
+                timer = setTimeout(heartbeat, delay);
+                delay = Math.min(delay * 2, MAX_BACKOFF_MS);
+            }
+        };
+        window.addEventListener('message', receive);
+        window.addEventListener('pagehide', leave);
+        heartbeat();
+        return () => {
+            active = false;
+            clearTimeout(timer);
+            leave();
+            window.removeEventListener('pagehide', leave);
+            window.removeEventListener('message', receive);
+        };
+    }, [id, controls.presence, route.view, details.data?.page?.revision]);
+
+    const discuss = () => {
+        const c = cursor.current;
+        const selection = window.getSelection();
+        const quote =
+            c.selectedQuote ||
+            (document.querySelector('.wm-doc-body')?.contains(selection?.anchorNode)
+                ? selection.toString().trim()
+                : '');
+        select(quote ? { quote, blockId: c.blockId || '' } : null);
+        open('discuss');
+    };
+    const context = { id, path, details, controls, state, discuss, anchor, base, session_id };
+    return (
+        <Collaboration.Provider value={context}>
+            {children}
+            {controls.share && dialog === 'share' && <Share />}
+            {controls.discuss && dialog === 'discuss' && <Discuss />}
+            {controls.edit && dialog === 'live' && <Live cursor={cursor} />}
+            {controls.presence && dialog === 'conflict' && <Conflict />}
+            {controls.presence && dialog === 'presence' && (
+                <Modal title="Active collaborators" onRequestClose={close}>
+                    {state.lock?.locked && <p>{state.lock.userName} is editing this page.</p>}
+                    {(state.participants || details.data.presence || []).map((user) => (
+                        <p key={user.sessionId}>
+                            {[user.name, user.mode, user.blockLabel].filter(Boolean).join(' · ')}
+                        </p>
+                    ))}
+                </Modal>
+            )}
+        </Collaboration.Provider>
+    );
+}
+
+export function SharingActions() {
+    const { open, route } = useWorkspace();
+    const { controls, state, discuss, details } = useContext(Collaboration);
+    const data = details.data;
+    const count = (data?.counts?.comments || 0) + (data?.counts?.openNotes || 0);
+    return (
+        <>
+            {controls.presence && (
+                <Button
+                    icon={people}
+                    label="Active collaborators"
+                    onClick={() => open(state.conflict ? 'conflict' : 'presence')}
+                >
+                    {state.conflict
+                        ? 'Review conflict'
+                        : state.offline
+                          ? 'Reconnecting…'
+                          : state.participants?.length || 1}
+                </Button>
+            )}
+            {controls.edit && route.view === 'read' && data.page.liveEditing && (
+                <Button onClick={() => open('live')}>Edit together</Button>
+            )}
+            {controls.discuss && (
+                <Button icon={comment} onClick={discuss}>
+                    Discuss{count ? ' (' + count + ')' : ''}
+                </Button>
+            )}
+            {controls.share && (
+                <Button icon={share} variant="secondary" onClick={() => open('share')}>
+                    Share
+                </Button>
+            )}
+        </>
+    );
+}
+
+function Share() {
+    const { app, close } = useWorkspace();
+    const { details, path } = useContext(Collaboration);
+    const [url, show] = useState('');
+    const [name, rename] = useState('');
+    const [email, address] = useState('');
+    const [level, choose] = useState('view');
+    const { run, busy, error } = useSubmit();
+    const change = (route, method, data) =>
+        run(async () => {
+            const result = await app.api(path + '/' + route, { method, data });
+            details.update((previous) => ({ ...previous, ...result }));
+            show(result.url || '');
+            app.emit('pages-changed');
+        });
+    return (
+        <Modal title="Share page" onRequestClose={close} size="medium">
+            <Flex direction="column" expanded={false} justify="flex-start" gap={4} align="stretch">
+                <SelectControl {...sizes} label="Access" value={level} onChange={choose} options={levels} />
+                <TextControl {...sizes} label="Email address" type="email" value={email} onChange={address} />
+                <Button
+                    variant="primary"
+                    disabled={!email.trim() || busy}
+                    onClick={() => change('invites', 'POST', { email, level, expires_in_days: 7 })}
+                >
+                    Invite
+                </Button>
+                <TextControl {...sizes} label="Link label (optional)" value={name} onChange={rename} />
+                <Button
+                    variant="secondary"
+                    disabled={busy}
+                    onClick={() => change('links', 'POST', { label: name, level })}
+                >
+                    Create link
+                </Button>
+                {url && (
+                    <>
+                        <TextControl {...sizes} label="Copy this link before closing" value={url} readOnly />
+                        <Button
+                            variant="secondary"
+                            onClick={() =>
+                                run(async () => {
+                                    await navigator.clipboard.writeText(url);
+                                    app.notice('Link copied.');
+                                })
+                            }
+                        >
+                            Copy link
+                        </Button>
+                    </>
+                )}
+                {error && (
+                    <Notice status="error" isDismissible={false}>
+                        {error}
+                    </Notice>
+                )}
+                {['grants', 'invites', 'links'].map((group) =>
+                    details.data[group]?.map((item) => (
+                        <Flex key={item.id} wrap>
+                            <span>
+                                {item.name || item.email || item.label || 'Link ' + item.tokenPrefix} ·{' '}
+                                {item.status || item.level}
+                            </span>
+                            {group === 'grants' && (
+                                <SelectControl
+                                    {...sizes}
+                                    label={'Access for ' + item.name}
+                                    options={levels}
+                                    value={item.level}
+                                    onChange={(level) => change(group + '/' + item.id, 'PATCH', { level })}
+                                />
+                            )}
+                            <Button
+                                disabled={busy}
+                                isDestructive
+                                onClick={() => change(group + '/' + item.id, 'DELETE')}
+                            >
+                                Revoke
+                            </Button>
+                        </Flex>
+                    ))
+                )}
+            </Flex>
+        </Modal>
+    );
+}
+
+function Live({ cursor }) {
+    const { id } = useContext(Collaboration);
+    const { app, close } = useWorkspace();
+    const [state, render] = useState({ status: 'Connecting…', blocks: [] });
+    const [confirm, ask] = useState(false);
+    const session = useRef();
+    const pending = useRef();
+    useEffect(() => {
+        const editing = openLiveSession(app, id, render);
+        session.current = editing;
+        const unguard = app.guard(() => {
+            if (!editing.dirty()) return true;
+            pending.current?.(false);
+            ask(true);
+            return new Promise((resolve) => {
+                pending.current = resolve;
+            });
+        });
+        const unload = (event) => {
+            if (editing.dirty()) {
+                event.preventDefault();
+                event.returnValue = '';
+            }
+        };
+        window.addEventListener('beforeunload', unload);
+        return () => {
+            editing.close();
+            unguard();
+            cursor.current = {};
+            window.removeEventListener('beforeunload', unload);
+        };
+    }, [app, id]);
+    const finish = (leave) => {
+        ask(false);
+        if (pending.current) {
+            pending.current(leave);
+            pending.current = null;
+        } else if (leave) {
+            close();
+            app.emit('document-changed');
+        }
+    };
+    if (confirm)
+        return (
+            <FormDialog
+                title="Discard unsaved text?"
+                destructive
+                close={() => finish(false)}
+                submit="Discard"
+                save={() => finish(true)}
+            >
+                Your unsaved changes will be lost.
+            </FormDialog>
+        );
+    const done = () => (session.current.dirty() ? ask(true) : finish(true));
+    return (
+        <Modal title="Edit together" onRequestClose={done} size="medium">
+            <p>Changes save automatically. Use the block editor for formatting and other blocks.</p>
+            <p role="status">{state.status}</p>
+            {!state.blocks.length && state.status === 'Up to date' && (
+                <p>Add a paragraph or heading in the block editor to get started.</p>
+            )}
+            {state.blocks.map((block, index) => (
+                <TextareaControl
+                    key={block.id}
+                    label={'Block ' + (index + 1)}
+                    rows={Math.min(12, Math.max(2, Math.ceil(block.text.length / 65)))}
+                    value={block.text}
+                    onChange={(value) => session.current.edit(block.id, value)}
+                    onCompositionStart={() => session.current.compose(true)}
+                    onCompositionEnd={() => session.current.compose(false)}
+                    onFocus={() => {
+                        cursor.current = { blockId: block.id, blockLabel: 'Block ' + (index + 1) };
+                    }}
+                    __nextHasNoMarginBottom
+                />
+            ))}
+            <Button variant="primary" onClick={done}>
+                Done
+            </Button>
+        </Modal>
+    );
+}
+
+function Conflict() {
+    const { app, close } = useWorkspace();
+    const { path, base, state, session_id } = useContext(Collaboration);
+    const snapshot = useResource(path + '/sync');
+    useEffect(() => {
+        send('request-draft-snapshot', {});
+    }, []);
+    const load = (data) => {
+        base.current = Number(data.revision);
+        send('apply-server-revision', { title: data.title, content: data.content, reload: true });
+        close();
+    };
+    return (
+        <FormDialog
+            title="Review conflict"
+            close={close}
+            submit="Save my draft over the latest version"
+            destructive
+            disabled={!state.local || !snapshot.data}
+            save={async () => {
+                const result = await post(app, path + '/sync', {
+                    base_revision: base.current,
+                    title: state.local.title,
+                    content: state.local.content,
+                    force: true,
+                    session_id,
+                });
+                load({ ...state.local, ...result });
+            }}
+        >
+            {!snapshot.data ? (
+                <Loading resource={snapshot} />
+            ) : (
+                <>
+                    <h2>Latest version</h2>
+                    <pre className="wm-revisions">{snapshot.data.content}</pre>
+                    <h2>My draft</h2>
+                    <pre className="wm-revisions">{state.local?.content}</pre>
+                    <Button variant="secondary" onClick={() => load(snapshot.data)}>
+                        Load latest version
+                    </Button>
+                </>
+            )}
+        </FormDialog>
+    );
+}
+
+function Composer({ label, submit }) {
+    const { id } = useContext(Collaboration);
+    const [content, set] = useState('');
+    const [mentions, select] = useState([]);
+    const [match, search] = useState(null);
+    const field = useRef();
+    const results = useResource(match && query('/sharing/mentions', { page_id: id, q: match.query }), 0, 180);
+    const { run, busy, error } = useSubmit();
+    const options = results.data
+        ? [...(results.data.people || []), ...(results.data.pages || []), ...(results.data.dates || [])]
+        : [];
+    const choose = (item) => {
+        const token = (item.type === 'person' ? '@' : '') + item.label + ' ';
+        set(content.slice(0, match.start) + token + content.slice(match.end));
+        if (!mentions.some((m) => m.type === item.type && (m.id || m.value) === (item.id || item.value)))
+            select([...mentions, item]);
+        search(null);
+        field.current.querySelector('textarea').focus();
+    };
+    return (
+        <Flex direction="column" expanded={false} justify="flex-start" align="stretch">
+            <div ref={field}>
+                <TextareaControl
+                    label={label}
+                    __nextHasNoMarginBottom
+                    value={content}
+                    placeholder="Type @ to mention a person, page or date"
+                    onChange={(value) => {
+                        set(value);
+                        search(extractMentionQuery(value, field.current.querySelector('textarea').selectionStart));
+                    }}
+                    onKeyDown={(event) => {
+                        if (!options.length || event.isComposing) return;
+                        if (event.key === 'ArrowDown') field.current.querySelector('[role="menu"] button')?.focus();
+                        else if (event.key === 'Enter') choose(options[0]);
+                        else if (event.key === 'Escape') search(null);
+                        else return;
+                        event.preventDefault();
+                        event.stopPropagation();
+                    }}
+                />
+                {options.length > 0 && (
+                    <NavigableMenu orientation="vertical" aria-label="Mention suggestions">
+                        {options.map((item) => (
+                            <MenuItem key={item.type + (item.id || item.value)} onClick={() => choose(item)}>
+                                {item.label}
+                            </MenuItem>
+                        ))}
+                    </NavigableMenu>
+                )}
+            </div>
+            {mentions.map((item) => (
+                <Button
+                    key={item.type + (item.id || item.value)}
+                    variant="tertiary"
+                    onClick={() => select(mentions.filter((m) => m !== item))}
+                >
+                    Remove mention · {item.label}
+                </Button>
+            ))}
+            {error && (
+                <Notice status="error" isDismissible={false}>
+                    {error}
+                </Notice>
+            )}
+            <Button
+                variant="primary"
+                disabled={!content.trim() || busy}
+                isBusy={busy}
+                onClick={() =>
+                    run(async () => {
+                        await submit({ content, mentions });
+                        set('');
+                        select([]);
+                        search(null);
+                        field.current?.querySelector('textarea')?.focus();
+                    })
+                }
+            >
+                {label}
+            </Button>
+        </Flex>
+    );
+}
+
+function Message({ item }) {
+    return (
+        <>
+            <strong>{item.authorName}</strong> · {new Date(item.createdAt).toLocaleString()}
+            <p>{item.content}</p>
+            {item.mentions?.map((m, i) => (
+                <span key={i}>{m.label} </span>
+            ))}
+            {item.replies?.map((reply) => (
+                <blockquote key={reply.id}>
+                    <Message item={reply} />
+                </blockquote>
+            ))}
+        </>
+    );
+}
+
+function Discuss() {
+    const { app, close } = useWorkspace();
+    const { path, details, anchor } = useContext(Collaboration);
+    const [version, reload] = useState(0);
+    const discussion = useResource(path + '/discussions', version);
+    const [resolved, show] = useState(false);
+    const [reply, respond] = useState(null);
+    const [attach, check] = useState(!!anchor);
+    const { run, busy, error } = useSubmit();
+    const data = discussion.data;
+    const save = async (target, payload) => {
+        await post(app, path + '/' + target, payload);
+        reload((n) => n + 1);
+        respond(null);
+        app.emit('pages-changed');
+        const result = await app.api(path);
+        details.update(() => result);
+    };
+    return (
+        <Modal title="Discuss" onRequestClose={close} size="medium">
+            {error && (
+                <Notice status="error" isDismissible={false}>
+                    {error}
+                </Notice>
+            )}
+            {!data ? (
+                <Loading resource={discussion} />
+            ) : (
+                <TabPanel
+                    tabs={[
+                        { name: 'comments', title: 'Comments' },
+                        ...(data.canEdit ? [{ name: 'notes', title: 'Private notes' }] : []),
+                    ]}
+                >
+                    {({ name }) => {
+                        const notes = name === 'notes';
+                        const items = notes
+                            ? data.notes.filter((item) => (item.status === 'resolved') === resolved)
+                            : data.comments;
+                        const canPost = notes || (data.commentsOpen && data.canComment);
+                        return (
+                            <Flex direction="column" expanded={false} justify="flex-start" gap={4} align="stretch">
+                                {notes ? (
+                                    <>
+                                        <ToggleControl
+                                            __nextHasNoMarginBottom
+                                            label="Show resolved notes"
+                                            checked={resolved}
+                                            onChange={show}
+                                        />
+                                        {anchor && (
+                                            <CheckboxControl
+                                                __nextHasNoMarginBottom
+                                                label={'Attach to “' + anchor.quote + '”'}
+                                                checked={attach}
+                                                onChange={check}
+                                            />
+                                        )}
+                                    </>
+                                ) : (
+                                    data.canEdit && (
+                                        <ToggleControl
+                                            __nextHasNoMarginBottom
+                                            label="Allow comments"
+                                            checked={data.commentsOpen}
+                                            disabled={busy}
+                                            onChange={(commentsOpen) =>
+                                                run(() => save('discussion-settings', { commentsOpen }))
+                                            }
+                                        />
+                                    )
+                                )}
+                                {canPost && (
+                                    <Composer
+                                        key={name}
+                                        label={notes ? 'Add note' : 'Post comment'}
+                                        submit={(payload) =>
+                                            save(name, {
+                                                ...payload,
+                                                ...(notes ? { anchor: attach ? anchor : null } : { parent_id: 0 }),
+                                            })
+                                        }
+                                    />
+                                )}
+                                {!items.length && <p>No {name} yet.</p>}
+                                {items.map((item) => (
+                                    <div key={item.id}>
+                                        {item.anchor?.quote && (
+                                            <blockquote>
+                                                {item.anchor.quote}
+                                                {item.anchor.orphaned
+                                                    ? ' (text changed)'
+                                                    : item.anchor.blockId && (
+                                                          <Button
+                                                              variant="link"
+                                                              onClick={() => send('focus-block', item.anchor)}
+                                                          >
+                                                              Show in editor
+                                                          </Button>
+                                                      )}
+                                            </blockquote>
+                                        )}
+                                        <Message item={item} />
+                                        {canPost && (
+                                            <Button
+                                                variant="tertiary"
+                                                onClick={() => respond(reply === item ? null : item)}
+                                            >
+                                                Reply
+                                            </Button>
+                                        )}
+                                        {notes && (
+                                            <Button
+                                                variant="tertiary"
+                                                onClick={() =>
+                                                    run(() =>
+                                                        save('notes/' + item.id + '/status', {
+                                                            status: resolved ? 'open' : 'resolved',
+                                                        })
+                                                    )
+                                                }
+                                            >
+                                                {resolved ? 'Reopen' : 'Resolve'}
+                                            </Button>
+                                        )}
+                                        {canPost && reply === item && (
+                                            <Composer
+                                                label="Send reply"
+                                                submit={(payload) =>
+                                                    notes
+                                                        ? save('notes/' + item.id + '/replies', payload)
+                                                        : save('comments', { ...payload, parent_id: item.id })
+                                                }
+                                            />
+                                        )}
+                                    </div>
+                                ))}
+                            </Flex>
+                        );
+                    }}
+                </TabPanel>
+            )}
+        </Modal>
+    );
+}

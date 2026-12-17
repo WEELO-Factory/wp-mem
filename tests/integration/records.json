@@ -1,0 +1,17 @@
+{
+  "steps": [
+    {
+      "step": "runPHP",
+      "code": "<?php require '/wordpress/wp-load.php'; wp_set_current_user(1); $db = wp_insert_post(['post_type'=>'wp_mem_db','post_title'=>'Upgrade','post_status'=>'publish']); $id = wp_insert_post(['post_type'=>'page','post_status'=>'publish','post_title'=>'Existing','post_content'=>'<!-- wp:paragraph --><p>Blocks</p><!-- /wp:paragraph -->']); update_post_meta($id,'_wp_mem_db',$db); update_post_meta($id,'_wp_mem_fields',['priority'=>2.5,'status'=>'Review']); update_option('wp_mem_test_ids',[$db,$id,wp_insert_post(['post_type'=>'page','post_title'=>'Ordinary page'])]);"
+    },
+    {
+      "step": "runPHP",
+      "code": "<?php require '/wordpress/wp-load.php'; wp_set_current_user(1); $db = get_option('wp_mem_test_ids')[0]; foreach (range(1,202) as $i) { wp_insert_post(['post_type'=>'page','post_status'=>in_array($i,[2,3],true)?'private':'publish','post_title'=>'Legacy '.$i,'meta_input'=>['_wp_mem_db'=>$db]]); }"
+    },
+    { "step": "activatePlugin", "pluginPath": "wp-mem/wp-mem.php" },
+    {
+      "step": "runPHP",
+      "code": "<?php require '/wordpress/wp-load.php'; wp_set_current_user(1); require '/wordpress/wp-content/plugins/wp-mem/tests/integration/records.php';"
+    }
+  ]
+}

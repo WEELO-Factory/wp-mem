@@ -496,7 +496,7 @@ function wp_mem_feature_18_control() {
 		<input type="hidden" name="action" value="wp_mem_set_high_contrast">
 		<input type="hidden" name="wp_mem_contrast" value="<?php echo $active ? 'standard' : 'high'; ?>">
 		<?php wp_nonce_field( 'wp_mem_set_high_contrast' ); ?>
-		<button class="wm-row" type="submit" aria-pressed="<?php echo $active ? 'true' : 'false'; ?>"><?php esc_html_e( 'High contrast', 'wp-mem' ); ?></button>
+		<button class="button button-secondary" type="submit" aria-pressed="<?php echo $active ? 'true' : 'false'; ?>"><?php esc_html_e( 'High contrast', 'wp-mem' ); ?></button>
 	</form>
 	<?php
 }
