@@ -738,6 +738,7 @@ function wp_mem_sharing_add_inbox_item( $recipient_id, $entry ) {
 		'pageId'    => $page_id,
 		'title'     => sanitize_text_field( (string) ( $entry['title'] ?? '' ) ),
 		'message'   => sanitize_text_field( (string) ( $entry['message'] ?? '' ) ),
+		'textFormat' => 2, // Page mentions in the message are stored by ID.
 		'read'      => false,
 		'created'   => gmdate( 'c' ),
 		'threadId'  => sanitize_text_field( (string) ( $entry['threadId'] ?? '' ) ),
@@ -758,6 +759,56 @@ function wp_mem_sharing_add_inbox_item( $recipient_id, $entry ) {
 }
 
 /**
+ * Older previews can contain even a partial private title if the excerpt was
+ * cut mid-mention. Rebuild them from approved comments before trimming, using
+ * the event's comment ID (the thread ID can point to a different comment).
+ */
+function wp_mem_sharing_refresh_legacy_previews( $items, $user_id ) {
+	$ids = array();
+	foreach ( $items as $index => $item ) {
+		if ( ! is_array( $item ) || isset( $item['textFormat'] ) || ! is_string( $item['eventKey'] ?? null ) ) {
+			continue;
+		}
+		if ( ! preg_match( '/^comment:\d+:c-(\d+):\d+$/', $item['eventKey'], $match ) ) {
+			continue;
+		}
+		$ids[ $index ] = (int) $match[1];
+	}
+	if ( ! $ids ) {
+		return $items;
+	}
+
+	$comments = get_comments( array( 'comment__in' => array_values( $ids ), 'status' => 'approve', 'type' => 'comment' ) );
+	$by_id    = array_column( $comments, null, 'comment_ID' );
+	foreach ( $ids as $index => $id ) {
+		$comment = $by_id[ $id ] ?? null;
+		$item    = $items[ $index ];
+		$post    = wp_mem_sharing_get_valid_page( $item['pageId'] ?? 0 );
+		if ( ! $comment || ! $post || (int) $comment->comment_post_ID !== (int) $post->ID
+			|| 'publish' !== $post->post_status || ! empty( $post->post_password ) || get_comment_meta( $id, '_wp_mem_private', true ) ) {
+			$items[ $index ]['message'] = __( 'Open the workspace to view this update.', 'wp-mem' );
+			continue;
+		}
+
+		$mentions = get_comment_meta( $id, '_wp_mem_mentions', true );
+		if ( ! is_array( $mentions ) || ! in_array( 'page', array_column( $mentions, 'type' ), true ) ) {
+			continue;
+		}
+		$text = wp_mem_sharing_format_content_for_viewer( $comment->comment_content, $mentions, $user_id );
+		$items[ $index ]['message'] = wp_mem_sharing_comment_preview( $item['actorName'] ?? '', $item['kind'] ?? 'reply', $text );
+	}
+	return $items;
+}
+
+/** Format the public comment excerpt after protecting page mentions. */
+function wp_mem_sharing_comment_preview( $actor_name, $kind, $content ) {
+	$excerpt = wp_trim_words( $content, 14, '…' );
+	return 'mention' === $kind
+		? sprintf( __( '%1$s mentioned you: %2$s', 'wp-mem' ), $actor_name, $excerpt )
+		: sprintf( __( '%1$s replied: %2$s', 'wp-mem' ), $actor_name, $excerpt );
+}
+
+/**
  * Dispatch deduplicated mention and reply alerts to eligible thread participants.
  *
  * - Excludes sender.
@@ -772,6 +823,7 @@ function wp_mem_sharing_add_inbox_item( $recipient_id, $entry ) {
  * @param string               $content          Message text.
  * @param array<int, int>      $mentioned_ids    User IDs mentioned in message.
  * @param array<int, int>      $participant_ids  Other user IDs participating in thread / page author.
+ * @param array                $mentions         Structured mentions for this message.
  * @return void
  */
 function wp_mem_sharing_notify_discussion( $post, $actor_id, $scope, $thread_id, $event_id, $content, $mentioned_ids, $participant_ids, $mentions = array() ) {
@@ -808,9 +860,7 @@ function wp_mem_sharing_notify_discussion( $post, $actor_id, $scope, $thread_id,
 			? ( 'mention' === $kind
 				? sprintf( __( '%s mentioned you in a private discussion.', 'wp-mem' ), $actor_name )
 				: sprintf( __( '%s replied in a private discussion.', 'wp-mem' ), $actor_name ) )
-			: ( 'mention' === $kind
-				? sprintf( __( '%1$s mentioned you: %2$s', 'wp-mem' ), $actor_name, wp_trim_words( $inbox_content, 14, '…' ) )
-				: sprintf( __( '%1$s replied: %2$s', 'wp-mem' ), $actor_name, wp_trim_words( $inbox_content, 14, '…' ) ) );
+			: wp_mem_sharing_comment_preview( $actor_name, $kind, $inbox_content );
 
 		$event_key = sprintf( '%s:%d:%s:%s', $scope, $post->ID, $event_id, $uid );
 

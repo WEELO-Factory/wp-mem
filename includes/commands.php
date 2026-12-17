@@ -744,7 +744,8 @@ function wp_mem_commands_rest_search( WP_REST_Request $request ) {
 			}
 
 			$page_title = wp_mem_commands_safe_title( $post );
-			$plain_text = wp_mem_commands_plain_text( $comment->comment_content );
+			// Match and excerpt the same permission-filtered text that the reader sees.
+			$plain_text = wp_mem_commands_plain_text( get_comment_text( $comment ) );
 
 			if ( '' !== $query ) {
 				$matches = (
@@ -1081,6 +1082,10 @@ function wp_mem_commands_get_permitted_inbox( $user_id ) {
 			'unread'         => 0,
 			'visiblePageIds' => array(),
 		);
+	}
+
+	if ( function_exists( 'wp_mem_sharing_refresh_legacy_previews' ) ) {
+		$raw = wp_mem_sharing_refresh_legacy_previews( $raw, $user_id );
 	}
 
 	$items        = array();

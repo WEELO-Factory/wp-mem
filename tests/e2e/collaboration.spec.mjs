@@ -797,6 +797,13 @@ test('#66 conceals a private page title in both the mention tag and the shared c
     await expect(reader.locator('#wm-content')).toContainText('Private page');
     await expect(reader.locator('#wm-content')).not.toContainText('Executive Compensation');
 
+    await reader.locator('#wm-sidebar [data-wm-action="search"]').click();
+    const search = reader.getByRole('dialog', { name: 'Search workspace' });
+    await search.getByRole('searchbox', { name: 'Search' }).fill('Please review');
+    const results = search.getByRole('menu', { name: 'Results and actions' });
+    await expect(results).toContainText('Please review Private page with @reader');
+    await expect(results).not.toContainText('Executive Compensation');
+
     const readerMail = site.mail().find((m) => m.to === 'reader@example.test' && /mentioned you/.test(m.subject));
     expect(readerMail, 'Mention email delivered to reader').toBeTruthy();
     expect(readerMail.message).toContain('Private page');

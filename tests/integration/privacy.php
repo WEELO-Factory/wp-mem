@@ -20,6 +20,47 @@ function wp_mem_privacy_request( $route, $data = null, $expected = 200 ) {
 	return $body;
 }
 
+/** Older comments and inbox previews stored page names in plain text. */
+function wp_mem_verify_legacy_mention( $host, $private, $reader ) {
+	$title = get_post_field( 'post_title', $private, 'raw' );
+	$text  = 'Please review ' . $title;
+	$cid   = wp_insert_comment( array( 'comment_post_ID' => $host, 'comment_content' => $text, 'comment_approved' => 1 ) );
+	update_comment_meta( $cid, '_wp_mem_mentions', array( array( 'type' => 'page', 'id' => $private, 'label' => $title ) ) );
+	$entry = array(
+		'pageId' => $host, 'scope' => 'comment', 'kind' => 'mention', 'actorName' => 'Sam',
+		'eventKey' => "comment:$host:c-$cid:$reader", 'message' => "Sam mentioned you: $text",
+	);
+	update_user_option( $reader, 'wp_mem_inbox', array( $entry ) );
+
+	wp_mem_privacy_assert( get_comment_text( $cid ) === $text, 'The author lost the original page mention.' );
+	wp_set_current_user( $reader );
+	$masked = 'Please review Private page';
+	wp_mem_privacy_assert( get_comment_text( $cid ) === $masked, 'A legacy comment exposed a page title.' );
+	$search = new WP_REST_Request( 'GET', '/wp-mem/v1/search' );
+	$search->set_query_params( array( 'type' => 'comment', 'q' => 'Please review' ) );
+	$results = rest_do_request( $search )->get_data();
+	wp_mem_privacy_assert( $masked === $results['results'][0]['snippet'], 'Search exposed a legacy page mention.' );
+	$search->set_param( 'q', $title );
+	wp_mem_privacy_assert( ! rest_do_request( $search )->get_data()['results'], 'Search matched a hidden title.' );
+	$inbox = wp_mem_commands_get_permitted_inbox( $reader );
+	wp_mem_privacy_assert( "Sam mentioned you: $masked" === $inbox['items'][0]['message'], 'An old inbox preview exposed a page title.' );
+
+	// The old 14-word excerpt could end partway through a private title.
+	wp_set_current_user( 1 );
+	$prefix = 'Please review this draft of our upcoming board notes before discussing the latest ';
+	wp_update_comment( array( 'comment_ID' => $cid, 'comment_content' => $prefix . $title ) );
+	$entry['message'] = 'Sam mentioned you: ' . wp_trim_words( $prefix . $title, 14, '…' );
+	update_user_option( $reader, 'wp_mem_inbox', array( $entry ) );
+	wp_set_current_user( $reader );
+	$inbox = wp_mem_commands_get_permitted_inbox( $reader );
+	wp_mem_privacy_assert( str_ends_with( $inbox['items'][0]['message'], 'latest Private…' ), 'A truncated notification exposed part of a title.' );
+	wp_set_current_user( 1 );
+	wp_delete_comment( $cid, true );
+	wp_set_current_user( $reader );
+	$inbox = wp_mem_commands_get_permitted_inbox( $reader );
+	wp_mem_privacy_assert( 'Open the workspace to view this update.' === $inbox['items'][0]['message'], 'A deleted comment exposed its cached preview.' );
+}
+
 function wp_mem_verify_privacy() {
 	$admin      = get_user_by( 'id', 1 );
 	$subscriber = wp_insert_user( array( 'user_login' => 'reader', 'user_pass' => wp_generate_password(), 'role' => 'subscriber' ) );
@@ -42,6 +83,9 @@ function wp_mem_verify_privacy() {
 		$open = $public['id'];
 		wp_mem_privacy_assert( 'publish' === $public['status'] && '1' === get_post_meta( $open, $key, true ), "Explicit $type publication lost." );
 
+		if ( 'page' === $type ) {
+			wp_mem_verify_legacy_mention( $open, $id, $subscriber );
+		}
 		wp_set_current_user( $subscriber );
 		wp_mem_privacy_assert( ! current_user_can( 'read_post', $id ), "Subscriber can read another user's private $type." );
 		wp_mem_privacy_request( "$route/$id", null, 403 );
