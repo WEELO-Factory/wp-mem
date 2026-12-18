@@ -34,7 +34,7 @@ On Linux, use `npx playwright install --with-deps --only-shell chromium` inside 
 The [workflow](../../.github/workflows/e2e.yml) runs on pull requests, pushes to branches other than the generated parity dashboard, and manual runs. It reports two independent checks.
 
 - **Unit and parity tests** runs `node --test tests/*.test.mjs scripts/parity/*.test.mjs` on a GitHub-hosted Ubuntu runner.
-- **Frontend E2E (Chromium)** uses an 8-vCPU Blacksmith runner to rebuild the frontend, check feature coverage and run the full browser suite with six Playwright workers. Failed runs retain test artifacts for seven days.
+- **Frontend E2E (Chromium)** uses an 8-vCPU Blacksmith runner to rebuild the frontend, check feature coverage, run the [WordPress REST and MCP suites](../../docs/wordpress-com-mcp.md#verify-the-integration) and run the full browser suite with six Playwright workers. Failed runs retain test artifacts for seven days.
 
 If either job name changes, update the corresponding required check in the [repository rules](https://github.com/WEELO-Factory/wp-mem/settings/rules).
 

@@ -46,7 +46,7 @@ jobs:
           use_builds_cache: 'true'
         with:
           php-version: '8.4'
-          extensions: pdo_sqlite, zip, mbstring, gd
+          extensions: pdo_sqlite, zip, mbstring, gd, dom
           coverage: none
       - name: Build the WordPress assets from this change
         run: |
@@ -57,6 +57,10 @@ jobs:
         run: |
           npm ci --ignore-scripts
           npm run coverage
+      - name: Exercise all workspace features through WordPress Abilities REST and MCP
+        run: |
+          node tests/abilities/run.mjs
+          node tests/abilities/run.mjs --mcp
       - name: Install Chromium
         working-directory: tests/e2e
         run: npx playwright install --with-deps --only-shell chromium
