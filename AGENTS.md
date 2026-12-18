@@ -1,0 +1,32 @@
+# Working on wp-mem
+
+## Choose work from Todo
+
+Use the **Status** field on the [WEELO-Factory project](https://github.com/orgs/WEELO-Factory/projects/1) to decide what to work on.
+
+- **Backlog** is where every new issue starts. Check for duplicates, file the issue in `WEELO-Factory/wp-mem`, add it to the project and verify its status is **Backlog**.
+- **Paolo decides what moves from Backlog to Todo.** Only Paolo or an agent acting at his explicit request may make that move. A request to file an issue leaves it in **Backlog**.
+- **Todo** is the queue for agents. Pick up issues only from **Todo**. If the queue is empty, leave the backlog alone.
+- **In Progress** is for active work. Before starting, move the issue from **Todo** to **In Progress** and verify the new status on the board. Keep it there while you work on it.
+
+## Build on WordPress core
+
+Use core primitives and components wherever possible. Start with posts, metadata, revisions, capabilities and the block editor. For UI, compose WordPress components, icons, DataViews and DataForm using their existing props and styles.
+
+Justify every extension in the issue or pull request. Name the core option you tried, the requirement it cannot meet and the smallest addition that closes the gap. See the [workspace UI guidance](docs/wp-admin.md#ui-development) and [database index rationale](docs/databases.md#why-one-sql-table) for examples.
+
+## Make every feature accessible through WordPress.com MCP
+
+For each new feature, describe how an agent can discover and complete the same task through WordPress.com MCP. Reuse an existing WordPress ability when it covers the workflow. Otherwise register the missing operations in [includes/abilities/](includes/abilities/) with [`wp_mem_mcp_register()`](includes/abilities.php).
+
+Use the same underlying WordPress operations and permission checks as the UI. Enforce access on each object, including in search results and exports. Keep the [MCP feature index](docs/wordpress-com-mcp.md#feature-index) in sync. A feature is incomplete until an authorized agent can perform it through WordPress.com MCP.
+
+## Test every change in behavior
+
+Every feature and bug fix needs **both unit and end-to-end tests**. Cover the expected result, failure cases and relevant permission boundaries. For a bug, reproduce the failure in a regression test and confirm the fix.
+
+- Add [unit tests](tests/README.md) for the underlying behavior. Prefix roadmap test names with the original feature issue number, such as `#4 `.
+- Exercise the user workflow in [Chromium against WordPress](tests/e2e/README.md#run-locally). [Rebuild the assets](docs/databases.md#build-and-verify) first when workspace sources change.
+- Exercise the agent workflow through [WordPress Abilities REST and MCP](docs/wordpress-com-mcp.md#verify-the-integration). Check discovery, execution and the resulting state. Test denied access too.
+
+Run the [CI checks](.github/workflows/e2e.yml) and report what passed, failed or remains unverified. Distinguish local adapter tests from live WordPress.com verification.

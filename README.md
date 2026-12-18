@@ -1,14 +1,34 @@
 # wp-mem
 
-A private WordPress workspace for writing, organizing posts and pages, and tracking projects. [Download the latest release](https://github.com/p3ob7o/wp-mem/releases/latest) or [read the workspace guide](docs/wp-admin.md).
+**Like Notion, but open source.** wp-mem turns your WordPress site into a private workspace you share with your AI agents.
 
-**Before activating or upgrading this build, back up your database.** Existing published and scheduled posts and pages become private, with exceptions for a public static homepage and deliberate public choices. [Review the migration and access rules](docs/wp-admin.md#before-activating-or-upgrading).
+The context you give your agents and the work they send back belong together. Write a project brief, ask one agent to add its research, then ask another to turn the open questions into tasks. When you need to remember why you made a decision, you can all go back to the same page.
 
-Read [Database views, storage and upgrades](docs/databases.md) for the WordPress DataViews integration and index recovery steps.
+**You own the workspace and the data.** Your pages, project records and discussions live on your WordPress site. You can move the whole site to another host, export individual pages as Markdown or HTML, or take a database or saved view with you as CSV.
 
-## WordPress.com MCP
+## Get started
 
-[Connect an MCP client and explore the feature index](docs/wordpress-com-mcp.md) to work with documents, databases and collaborators through the site’s WordPress abilities.
+wp-mem runs anywhere you can install WordPress plugins, with WordPress 6.2 or later and PHP 8.1 or later. Self-host it or run it on [WordPress.com Personal for $4/month billed annually](https://wordpress.com/pricing/).
+
+**Back up your database before activating or upgrading.** wp-mem makes existing published and scheduled posts and pages private and cancels scheduled publication. A public static homepage and items you explicitly made public in wp-mem can stay public. Deactivating the plugin leaves these changes in place. [Review the migration and access rules](docs/wp-admin.md#before-activating-or-upgrading).
+
+1. Download `wp-mem.zip` from the [latest release](https://github.com/WEELO-Factory/wp-mem/releases/latest).
+2. In WordPress, go to **Plugins → Add New Plugin → Upload Plugin**, upload the ZIP and activate wp-mem.
+3. Visit your site’s home page while signed in. Create a page for your first project or [set up a database](docs/databases.md) to track tasks.
+
+See the [workspace guide](docs/wp-admin.md) for sharing, publishing and access to the WordPress dashboard.
+
+## Connect your agents
+
+Any agent that supports the Model Context Protocol (MCP) can connect to your workspace through WordPress.com MCP. You choose which tools to enable. Each agent works within the permissions of its connected WordPress account.
+
+**Version 0.0.5 does not include the wp-mem abilities.** They are available on [`main`](https://github.com/WEELO-Factory/wp-mem/tree/main). Use WordPress 6.9 or later on WordPress.com or a self-hosted site connected through Jetpack.
+
+[Connect an MCP client](docs/wordpress-com-mcp.md#connect-a-site), then [try creating a private document](docs/wordpress-com-mcp.md#try-a-private-document). The [feature index](docs/wordpress-com-mcp.md#feature-index) lists the tools for each task.
+
+## Contributing
+
+See the [project board](https://github.com/orgs/WEELO-Factory/projects/1) and [contribution standards](AGENTS.md) for how we choose issues, build on WordPress core, support MCP and test each feature.
 
 ## WordPress.com deployments
 
@@ -18,15 +38,15 @@ The first stable release creates `deploy`. In [WordPress.com GitHub Deployments]
 
 ## Notion parity
 
-**[Open the live dashboard](https://github.com/p3ob7o/wp-mem/blob/parity/README.md)** · [Download the searchable version](https://github.com/p3ob7o/wp-mem/raw/refs/heads/parity/index.html) · [Roadmap](https://github.com/users/p3ob7o/projects/3) · [Feature catalog](FEATURES.md)
+**[Open the live dashboard](https://github.com/WEELO-Factory/wp-mem/blob/parity/README.md)** · [Download the searchable version](https://github.com/WEELO-Factory/wp-mem/raw/refs/heads/parity/index.html) · [Roadmap](https://github.com/orgs/WEELO-Factory/projects/1) · [Feature catalog](FEATURES.md)
 
-The [workflow](https://github.com/p3ob7o/wp-mem/actions/workflows/parity.yml) reads the catalog, checks GitHub issues and runs the roadmap tests after pushes to `main` and changes to issues. It publishes the results to the [parity branch](https://github.com/p3ob7o/wp-mem/tree/parity). Refresh the GitHub page to see the latest run. The downloadable HTML works offline and shows the data from the time of download.
+The [workflow](https://github.com/WEELO-Factory/wp-mem/actions/workflows/parity.yml) reads the catalog, checks GitHub issues and runs the roadmap tests after pushes to `main` and changes to issues. It publishes the results to the [parity branch](https://github.com/WEELO-Factory/wp-mem/tree/parity). Refresh the GitHub page to see the latest run. The downloadable HTML works offline and shows the data from the time of download.
 
 The launch view combines user-facing must-haves with settings marked **Launch**. Each Notion card counts once. WordPress core ratings describe the original baseline. The status column tracks wp-mem against the scope defined for that card.
 
 ## Update parity
 
-1. Open a feature’s issue from the dashboard. For an untracked feature, **Create issue** opens a draft with its Notion link. Keep that link in the body so the dashboard can match the feature even if the issue title changes.
+1. Open a feature’s issue from the dashboard. For an untracked feature, **Create issue** opens a draft with its Notion link. Keep that link in the body so the dashboard can match the feature even if the issue title changes. Follow the [project workflow](AGENTS.md#choose-work-from-todo) when filing or picking up an issue.
 2. Run the workflow in WordPress and compare it with Notion. Check off the **Acceptance criteria** or **Verification** tasks as you go. Record the comparison and any limitations in the issue.
 3. For a confirmed match, add `parity:verified` and close the issue as completed. If the feature falls short, use `parity:gap` and remove the sign-off. Remove the gap label when the difference is resolved.
 
@@ -46,7 +66,11 @@ With Node.js 22+, PHP CLI 8.1+ and GitHub CLI signed in to this repository, run 
 
 ```sh
 node --test scripts/parity/*.test.mjs
-node scripts/parity/build.mjs
+GITHUB_REPOSITORY=WEELO-Factory/wp-mem node scripts/parity/build.mjs
 ```
 
 Open `.git/parity/index.html` in a browser. Use the scope tabs for launch or priority, the chart legends to filter the feature list and a feature row to inspect its sources, checks and issues. To refresh GitHub directly, run **Notion parity** from Actions on `main`.
+
+## License
+
+Like [WordPress](https://wordpress.org/about/license/), wp-mem is free software licensed under the [GNU General Public License, version 2 or later](https://www.gnu.org/licenses/old-licenses/gpl-2.0.html) (`GPL-2.0-or-later`).
