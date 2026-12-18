@@ -1,0 +1,831 @@
+<?php
+/**
+ * Integration tests for wp-mem MCP block abilities (features #5-#14, #24-#25).
+ *
+ * Initial users in test fixture: admin ID 1, editor ID 2, subscriber ID 3.
+ *
+ * @package wp-mem
+ */
+
+$blocks_make_page = static function ( string $title, string $content = '', string $status = 'publish', int $author = 1 ): int {
+	$postarr = array(
+		'post_type'    => 'page',
+		'post_status'  => $status,
+		'post_title'   => $title,
+		'post_content' => $content,
+		'post_author'  => $author,
+	);
+	if ( 'publish' === $status ) {
+		$postarr['wp_mem_public'] = true;
+	}
+	$id = wp_insert_post( wp_slash( $postarr ), true );
+	mcp_assert( ! is_wp_error( $id ) && $id > 0, "Failed to create fixture page: $title" );
+	return (int) $id;
+};
+
+// ============================================================================
+// #5 — Headings, lists, checklists, toggles, quotes, dividers and callouts
+// ============================================================================
+wp_set_current_user( 1 );
+
+$catalog = mcp_call( 'list-block-types' );
+$catalog_types = array_column( $catalog['blocks'], 'type' );
+foreach ( array( 'paragraph', 'heading', 'list', 'checklist', 'details', 'quote', 'separator', 'callout', 'code', 'table', 'page-link', 'button' ) as $required_type ) {
+	mcp_assert( in_array( $required_type, $catalog_types, true ), "#5 catalog missing block type: $required_type" );
+}
+
+$p5 = $blocks_make_page( 'Structured Workspace Notes' );
+
+mcp_call( 'insert-block', array( 'pageId' => $p5, 'type' => 'heading', 'level' => 2, 'text' => 'Weekly Sync', 'anchor' => 'weekly-sync' ) );
+mcp_call( 'insert-block', array( 'pageId' => $p5, 'type' => 'list', 'items' => array( 'Review milestones', 'Confirm owners' ) ) );
+$cl_res = mcp_call(
+	'insert-block',
+	array(
+		'pageId'         => $p5,
+		'type'           => 'checklist',
+		'checklistItems' => array(
+			array( 'id' => 't1', 'text' => 'Book conference room', 'checked' => false ),
+			array( 'id' => 't2', 'text' => 'Send meeting summary', 'checked' => false ),
+			array( 'id' => 't3', 'text' => 'Update roadmap', 'checked' => true ),
+		),
+	)
+);
+mcp_call( 'insert-block', array( 'pageId' => $p5, 'type' => 'details', 'summary' => 'Past Decisions', 'body' => array( 'Adopted weekly demos.' ), 'open' => false ) );
+mcp_call( 'insert-block', array( 'pageId' => $p5, 'type' => 'quote', 'text' => 'Ship small increments.', 'citation' => 'Team Handbook' ) );
+mcp_call( 'insert-block', array( 'pageId' => $p5, 'type' => 'separator' ) );
+mcp_call( 'insert-block', array( 'pageId' => $p5, 'type' => 'callout', 'tone' => 'warning', 'text' => 'Next release freezes Thursday.' ) );
+
+// Reopen and verify every listed block persisted with plugin attributes.
+$read5 = mcp_call( 'get-document-blocks', array( 'pageId' => $p5 ) );
+mcp_assert( 7 === $read5['blockCount'], '#5 expected 7 blocks persisted' );
+$names5 = array_column( $read5['blocks'], 'blockName' );
+mcp_assert(
+	array( 'core/heading', 'core/list', 'wp-mem/checklist', 'core/details', 'core/quote', 'core/separator', 'wp-mem/callout' ) === $names5,
+	'#5 persisted block types mismatch'
+);
+mcp_assert( 'weekly-sync' === $read5['blocks'][0]['anchor'], '#5 manual anchor on heading must be preserved' );
+mcp_assert( 'Past Decisions' === $read5['blocks'][3]['attrs']['summary'], '#5 details summary persisted' );
+mcp_assert( 'Adopted weekly demos.' === $read5['blocks'][3]['innerBlocks'][0]['text'], '#5 details nested paragraph persisted' );
+mcp_assert( 'Team Handbook' === $read5['blocks'][4]['attrs']['citation'], '#5 quote citation persisted' );
+mcp_assert( 'warning' === $read5['blocks'][6]['attrs']['tone'] && 'alert' === $read5['blocks'][6]['attrs']['icon'], '#5 callout tone/default icon persisted' );
+
+// Verify rendered HTML renders the wp-mem callout and interactive checklist safely.
+$rendered5 = wp_mem_document_render_content( get_post( $p5 ) );
+mcp_assert( false !== strpos( $rendered5, 'wp-mem-callout--warning' ), '#5 rendered callout tone missing' );
+mcp_assert( false !== strpos( $rendered5, 'Book conference room' ), '#5 rendered checklist text missing' );
+
+// Toggle checklist item t2 -> true and verify persisted state.
+$toggle_res = mcp_call(
+	'set-checklist-item',
+	array(
+		'pageId'   => $p5,
+		'blockRef' => $cl_res['block']['blockRef'],
+		'itemId'   => 't2',
+		'checked'  => true,
+		'version'  => $read5['version'],
+	)
+);
+mcp_assert( true === $toggle_res['checked'], '#5 set-checklist-item returned checked=true' );
+
+$read5_after = mcp_call( 'get-document-blocks', array( 'pageId' => $p5 ) );
+$cl_items_after = $read5_after['blocks'][2]['attrs']['items'];
+mcp_assert( false === $cl_items_after[0]['checked'] && true === $cl_items_after[1]['checked'] && true === $cl_items_after[2]['checked'], '#5 checklist item state must persist' );
+mcp_assert( 'warning' === $read5_after['blocks'][6]['attrs']['tone'], '#5 adjacent callout must remain intact' );
+
+// Reject checklist change and block insertion for a read-only subscriber (ID 3).
+wp_set_current_user( 3 );
+$reader_view5 = mcp_call( 'get-document-blocks', array( 'pageId' => $p5 ) );
+mcp_assert( false === $reader_view5['canEdit'], '#5 read-only user canEdit should be false' );
+mcp_denied( 'set-checklist-item', array( 'pageId' => $p5, 'itemId' => 't1', 'checked' => true ), 403 );
+mcp_denied( 'insert-block', array( 'pageId' => $p5, 'type' => 'paragraph', 'text' => 'Unauthorized' ), 403 );
+
+// Verify explicit guest sharing edit grant allows subscriber ID 3 to toggle checklist without blanket edit_pages cap.
+wp_set_current_user( 1 );
+wp_mem_sharing_save_grants(
+	$p5,
+	array(
+		array(
+			'page_id'    => $p5,
+			'user_id'    => 3,
+			'level'      => 'edit',
+			'revoked_at' => 0,
+			'expires_at' => 0,
+		),
+	)
+);
+wp_set_current_user( 3 );
+$guest_toggle = mcp_call( 'set-checklist-item', array( 'pageId' => $p5, 'itemId' => 't1', 'checked' => true ) );
+mcp_assert( true === $guest_toggle['checked'] && true === $guest_toggle['items'][0]['checked'], '#5 explicit sharing edit grant must allow checklist update' );
+wp_set_current_user( 1 );
+wp_mem_sharing_save_grants( $p5, array() );
+mcp_feature( 5 );
+
+// ============================================================================
+// #6 — Inline text styles, links and code
+// ============================================================================
+wp_set_current_user( 1 );
+$sentence = 'Review the launch brief, check urgent risks, open Design Hub, and run wp eval.';
+$p6 = $blocks_make_page( 'Inline Formatting', "<!-- wp:paragraph -->\n<p>{$sentence}</p>\n<!-- /wp:paragraph -->" );
+$r6 = mcp_call( 'get-document-blocks', array( 'pageId' => $p6 ) );
+$b6 = $r6['blocks'][0]['blockRef'];
+$v6 = $r6['version'];
+
+$f1 = mcp_call( 'format-inline-text', array( 'pageId' => $p6, 'blockRef' => $b6, 'action' => 'add', 'format' => 'bold', 'text' => 'Review', 'version' => $v6 ) );
+$f2 = mcp_call( 'format-inline-text', array( 'pageId' => $p6, 'blockRef' => $b6, 'action' => 'add', 'format' => 'italic', 'text' => 'launch brief', 'version' => $f1['version'] ) );
+$f3 = mcp_call( 'format-inline-text', array( 'pageId' => $p6, 'blockRef' => $b6, 'action' => 'add', 'format' => 'highlight', 'text' => 'urgent risks', 'color' => '#fff3a3', 'version' => $f2['version'] ) );
+$f4 = mcp_call( 'format-inline-text', array( 'pageId' => $p6, 'blockRef' => $b6, 'action' => 'add', 'format' => 'link', 'text' => 'Design Hub', 'url' => 'https://docs.example.com/design', 'version' => $f3['version'] ) );
+$f5 = mcp_call( 'format-inline-text', array( 'pageId' => $p6, 'blockRef' => $b6, 'action' => 'add', 'format' => 'code', 'text' => 'wp eval', 'version' => $f4['version'] ) );
+
+// Verify unsafe URLs and stale version / stale selection are rejected without altering saved content.
+$before_bad_url = get_post( $p6 )->post_content;
+mcp_denied( 'format-inline-text', array( 'pageId' => $p6, 'blockRef' => $b6, 'action' => 'update', 'format' => 'link', 'text' => 'Design Hub', 'url' => 'javascript:alert(1)' ), 400 );
+mcp_denied( 'format-inline-text', array( 'pageId' => $p6, 'blockRef' => $b6, 'action' => 'update', 'format' => 'link', 'text' => 'Design Hub', 'url' => 'data:text/html,<script>alert(1)</script>' ), 400 );
+mcp_denied( 'format-inline-text', array( 'pageId' => $p6, 'blockRef' => $b6, 'action' => 'update', 'format' => 'link', 'text' => 'Design Hub', 'url' => 'java&#x09;script:alert(1)' ), 400 );
+mcp_denied( 'format-inline-text', array( 'pageId' => $p6, 'blockRef' => $b6, 'action' => 'add', 'format' => 'bold', 'text' => 'nonexistent phrase' ), 409 );
+mcp_denied( 'format-inline-text', array( 'pageId' => $p6, 'blockRef' => $b6, 'action' => 'add', 'format' => 'bold', 'text' => 'check', 'start' => 0, 'end' => 5 ), 409 );
+mcp_denied( 'format-inline-text', array( 'pageId' => $p6, 'blockRef' => $b6, 'action' => 'add', 'format' => 'bold', 'text' => 'check', 'version' => $v6 ), 409 );
+mcp_assert( get_post( $p6 )->post_content === $before_bad_url, '#6 rejected inline edits must leave saved document untouched' );
+
+// Retarget link to v2, then remove link, and verify adjacent strong, em, mark, and code survive reload.
+$f6 = mcp_call( 'format-inline-text', array( 'pageId' => $p6, 'blockRef' => $b6, 'action' => 'update', 'format' => 'link', 'text' => 'Design Hub', 'url' => 'https://docs.example.com/v2', 'version' => $f5['version'] ) );
+mcp_assert( false !== strpos( $f6['block']['innerHtml'], 'href="https://docs.example.com/v2"' ), '#6 link retarget should update href' );
+mcp_assert( false !== strpos( $f6['block']['innerHtml'], '<strong>Review</strong>' ), '#6 adjacent bold survives link retarget' );
+mcp_assert( false !== strpos( $f6['block']['innerHtml'], '<em>launch brief</em>' ), '#6 adjacent italic survives link retarget' );
+mcp_assert( false !== strpos( $f6['block']['innerHtml'], '<code>wp eval</code>' ), '#6 adjacent code survives link retarget' );
+
+$f7 = mcp_call( 'format-inline-text', array( 'pageId' => $p6, 'blockRef' => $b6, 'action' => 'remove', 'format' => 'link', 'text' => 'Design Hub', 'version' => $f6['version'] ) );
+$reloaded6 = mcp_call( 'get-document-blocks', array( 'pageId' => $p6 ) );
+$html6 = $reloaded6['blocks'][0]['innerHtml'];
+mcp_assert( $reloaded6['blocks'][0]['text'] === $sentence, '#6 visible plain text must remain intact after removing link' );
+mcp_assert( false === strpos( $html6, '<a ' ), '#6 removed link tag must be gone after reload' );
+mcp_assert( false !== strpos( $html6, '<strong>Review</strong>' ), '#6 bold survives link removal' );
+mcp_assert( false !== strpos( $html6, '<em>launch brief</em>' ), '#6 italic survives link removal' );
+mcp_assert( false !== strpos( $html6, '<mark' ) && false !== strpos( $html6, 'urgent risks</mark>' ), '#6 highlight survives link removal' );
+mcp_assert( false !== strpos( $html6, '<code>wp eval</code>' ), '#6 inline code survives link removal' );
+// Verify partial bold removal and inline formatting across <br> line breaks.
+$p6_partial = $blocks_make_page( 'Partial Inline', "<!-- wp:paragraph -->\n<p><strong>foo bar baz</strong><br />second line</p>\n<!-- /wp:paragraph -->" );
+$r6p = mcp_call( 'get-document-blocks', array( 'pageId' => $p6_partial ) );
+$b6p = $r6p['blocks'][0]['blockRef'];
+$rm_mid = mcp_call( 'format-inline-text', array( 'pageId' => $p6_partial, 'blockRef' => $b6p, 'action' => 'remove', 'format' => 'bold', 'text' => 'bar' ) );
+mcp_assert( false !== strpos( $rm_mid['block']['innerHtml'], '<strong>foo </strong>bar<strong> baz</strong>' ), '#6 partial bold removal keeps surrounding bold slices' );
+$add_after_br = mcp_call( 'format-inline-text', array( 'pageId' => $p6_partial, 'blockRef' => $b6p, 'action' => 'add', 'format' => 'italic', 'text' => 'second' ) );
+mcp_assert( false !== strpos( $add_after_br['block']['innerHtml'], '<em>second</em> line' ), '#6 inline formatting works accurately after <br />' );
+mcp_feature( 6 );
+
+// ============================================================================
+// #7 — Insert blocks with a slash menu
+// ============================================================================
+$slash_q = mcp_call( 'list-block-types', array( 'query' => '/todo' ) );
+mcp_assert( 1 === $slash_q['count'] && 'wp-mem/checklist' === $slash_q['blocks'][0]['name'], '#7 slash alias /todo should resolve wp-mem/checklist' );
+
+$p7 = $blocks_make_page( 'Slash Menu Doc', "<!-- wp:heading -->\n<h2 class=\"wp-block-heading\">Project Plan</h2>\n<!-- /wp:heading -->" );
+$ins_q = mcp_call( 'insert-block', array( 'pageId' => $p7, 'command' => '/quote', 'text' => 'Stay focused.', 'position' => 1 ) );
+mcp_assert( 'core/quote' === $ins_q['block']['blockName'], '#7 /quote command inserts core/quote' );
+
+$ins_c = mcp_call( 'insert-block', array( 'pageId' => $p7, 'command' => '/checklist', 'items' => array( 'Ship milestone' ), 'position' => 2 ) );
+mcp_assert( 'wp-mem/checklist' === $ins_c['block']['blockName'], '#7 /checklist command inserts wp-mem/checklist' );
+
+// Unknown slash command must fail without modifying the saved post.
+$raw7_before = get_post( $p7 )->post_content;
+mcp_denied( 'insert-block', array( 'pageId' => $p7, 'command' => '/nonexistent-widget', 'text' => 'Nope' ), 400 );
+mcp_assert( get_post( $p7 )->post_content === $raw7_before, '#7 unknown slash command must leave document untouched' );
+
+$r7 = mcp_call( 'get-document-blocks', array( 'pageId' => $p7 ) );
+mcp_assert(
+	array( 'core/heading', 'core/quote', 'wp-mem/checklist' ) === array_column( $r7['blocks'], 'blockName' ),
+	'#7 earlier heading preserved and quote + checklist inserted in order'
+);
+mcp_assert( 'Project Plan' === $r7['blocks'][0]['text'] && 'Stay focused.' === $r7['blocks'][1]['text'] && 'Ship milestone' === $r7['blocks'][2]['text'], '#7 block texts match' );
+// Verify additional slash command aliases (/h3, /ol, /warning).
+$ins_h3 = mcp_call( 'insert-block', array( 'pageId' => $p7, 'command' => '/h3', 'text' => 'Subheading', 'position' => 3 ) );
+mcp_assert( 'core/heading' === $ins_h3['block']['blockName'] && 3 === $ins_h3['block']['attrs']['level'], '#7 /h3 alias creates level-3 heading' );
+$ins_ol = mcp_call( 'insert-block', array( 'pageId' => $p7, 'command' => '/ol', 'items' => array( 'Step 1', 'Step 2' ), 'position' => 4 ) );
+mcp_assert( 'core/list' === $ins_ol['block']['blockName'] && true === $ins_ol['block']['attrs']['ordered'], '#7 /ol alias creates ordered list' );
+mcp_feature( 7 );
+
+// ============================================================================
+// #8 — Type Markdown to format a block
+// ============================================================================
+$p8 = $blocks_make_page( 'Markdown Doc', "<!-- wp:paragraph -->\n<p>Existing intro.</p>\n<!-- /wp:paragraph -->" );
+$md_input = implode(
+	"\n\n",
+	array(
+		'## Agenda',
+		"- Budget\n- Timeline",
+		"1. First step\n2. Second step",
+		'> Ship small increments.',
+		'##NoSpace',
+	)
+);
+$md_res = mcp_call( 'insert-markdown-blocks', array( 'pageId' => $p8, 'markdown' => $md_input, 'position' => 1 ) );
+mcp_assert( 5 === $md_res['insertedCount'], '#8 expected 5 blocks inserted from markdown prefixes + literal line' );
+
+$r8 = mcp_call( 'get-document-blocks', array( 'pageId' => $p8 ) );
+mcp_assert( 6 === $r8['blockCount'], '#8 existing block preserved alongside 5 converted blocks' );
+mcp_assert( 'Existing intro.' === $r8['blocks'][0]['text'], '#8 existing intro block preserved' );
+mcp_assert( 'core/heading' === $r8['blocks'][1]['blockName'] && 2 === $r8['blocks'][1]['attrs']['level'] && 'Agenda' === $r8['blocks'][1]['text'], '#8 ## heading converted' );
+mcp_assert( 'core/list' === $r8['blocks'][2]['blockName'] && false === $r8['blocks'][2]['attrs']['ordered'] && array( 'Budget', 'Timeline' ) === $r8['blocks'][2]['attrs']['items'], '#8 bullet list converted' );
+mcp_assert( 'core/list' === $r8['blocks'][3]['blockName'] && true === $r8['blocks'][3]['attrs']['ordered'] && array( 'First step', 'Second step' ) === $r8['blocks'][3]['attrs']['items'], '#8 numbered list converted' );
+mcp_assert( 'core/quote' === $r8['blocks'][4]['blockName'] && 'Ship small increments.' === $r8['blocks'][4]['text'], '#8 quote converted' );
+mcp_assert( 'core/paragraph' === $r8['blocks'][5]['blockName'] && '##NoSpace' === $r8['blocks'][5]['text'], '#8 hash with no space stays literal paragraph' );
+mcp_feature( 8 );
+
+// ============================================================================
+// #9 — Actions on individual blocks (read/copy, duplicate, move, delete)
+// ============================================================================
+$p9_content = implode(
+	"\n\n",
+	array(
+		'<!-- wp:paragraph {"anchor":"launch-plan"} --><p id="launch-plan"><strong>Launch</strong> day plan.</p><!-- /wp:paragraph -->',
+		'<!-- wp:list --><ul class="wp-block-list"><!-- wp:list-item --><li>QA signoff</li><!-- /wp:list-item --><!-- wp:list-item --><li>Publish</li><!-- /wp:list-item --></ul><!-- /wp:list -->',
+		'<!-- wp:paragraph --><p>Temporary scratch note.</p><!-- /wp:paragraph -->',
+	)
+);
+$p9 = $blocks_make_page( 'Single Block Actions', $p9_content );
+$r9 = mcp_call( 'get-document-blocks', array( 'pageId' => $p9 ) );
+$para_ref    = $r9['blocks'][0]['blockRef'];
+$list_ref    = $r9['blocks'][1]['blockRef'];
+$scratch_ref = $r9['blocks'][2]['blockRef'];
+
+// Read single block path for copying.
+$copy_read = mcp_call( 'get-document-blocks', array( 'pageId' => $p9, 'blockRef' => $para_ref, 'includeMarkup' => true ) );
+mcp_assert( 1 === count( $copy_read['blocks'] ) && false !== strpos( $copy_read['blocks'][0]['markup'], '<strong>Launch</strong>' ), '#9 single block read returns markup for copying' );
+
+// Duplicate the formatted paragraph and verify fresh unique identity and deep link.
+$dup9 = mcp_call( 'duplicate-blocks', array( 'pageId' => $p9, 'blockRef' => $para_ref, 'version' => $r9['version'] ) );
+mcp_assert( 1 === $dup9['duplicatedCount'], '#9 duplicate count is 1' );
+$dup_block = $dup9['duplicatedBlocks'][0];
+mcp_assert( $dup_block['blockId'] !== $r9['blocks'][0]['blockId'], '#9 duplicated block must get a fresh wpMemBlockId' );
+mcp_assert( $dup_block['anchor'] !== $r9['blocks'][0]['anchor'], '#9 duplicated block must get a unique anchor/deep link' );
+mcp_assert( $dup_block['deepLink'] !== $r9['blocks'][0]['deepLink'] && '' !== $dup_block['deepLink'], '#9 duplicated block has unique deep link' );
+
+// Move list block above the duplicated paragraph.
+$mv9 = mcp_call( 'move-blocks', array( 'pageId' => $p9, 'blockRef' => $list_ref, 'beforeBlockRef' => $dup_block['blockRef'], 'version' => $dup9['version'] ) );
+mcp_assert(
+	array( 'core/paragraph', 'core/list', 'core/paragraph', 'core/paragraph' ) === array_column( $mv9['blocks'], 'blockName' ),
+	'#9 list moved above duplicated paragraph'
+);
+
+// Delete temporary scratch paragraph and reload.
+$del9 = mcp_call( 'delete-blocks', array( 'pageId' => $p9, 'blockRef' => $scratch_ref, 'version' => $mv9['version'] ) );
+mcp_assert( 1 === $del9['deletedCount'] && 3 === $del9['blockCount'], '#9 deleted scratch block' );
+
+$r9_final = mcp_call( 'get-document-blocks', array( 'pageId' => $p9 ) );
+mcp_assert( array( 'core/paragraph', 'core/list', 'core/paragraph' ) === array_column( $r9_final['blocks'], 'blockName' ), '#9 final persisted order matches' );
+mcp_assert( array( 'QA signoff', 'Publish' ) === $r9_final['blocks'][1]['attrs']['items'], '#9 nested list items survived move' );
+mcp_assert( 'launch-plan' === $r9_final['blocks'][0]['anchor'], '#9 original manual anchor preserved' );
+mcp_assert( $r9_final['blocks'][0]['deepLink'] !== $r9_final['blocks'][2]['deepLink'], '#9 original and duplicate retain unique deep links after reload' );
+// Verify read without markup over GET query coercion works.
+$no_markup9 = mcp_call( 'get-document-blocks', array( 'pageId' => $p9, 'includeMarkup' => false ) );
+mcp_assert( '' === $no_markup9['blocks'][0]['markup'], '#9 includeMarkup=false omits serialized markup' );
+
+// Copy (duplicate) list block to end of document and verify fresh nested identity.
+$copy_to_end = mcp_call( 'duplicate-blocks', array( 'pageId' => $p9, 'blockRef' => $list_ref, 'position' => 3, 'version' => $r9_final['version'] ) );
+mcp_assert( 4 === $copy_to_end['blockCount'] && $copy_to_end['duplicatedBlocks'][0]['blockId'] !== $r9_final['blocks'][1]['blockId'], '#9 copy-to-position creates distinct block ID' );
+mcp_feature( 9 );
+
+// ============================================================================
+// #10 — Convert one block type to another
+// ============================================================================
+$p10_content = implode(
+	"\n\n",
+	array(
+		'<!-- wp:paragraph --><p>See <a href="https://docs.example.com/api">API Guide</a> for token setup.</p><!-- /wp:paragraph -->',
+		'<!-- wp:list --><ul class="wp-block-list"><!-- wp:list-item --><li>Draft agenda</li><!-- /wp:list-item --><!-- wp:list-item --><li>Share <a href="https://docs.example.com/releases">Release Notes</a> with QA</li><!-- /wp:list-item --></ul><!-- /wp:list -->',
+		'<!-- wp:quote --><blockquote class="wp-block-quote"><!-- wp:paragraph --><p>Keep customer feedback visible.</p><!-- /wp:paragraph --></blockquote><!-- /wp:quote -->',
+		'<!-- wp:separator --><hr class="wp-block-separator has-alpha-channel-opacity"/><!-- /wp:separator -->',
+	)
+);
+$p10 = $blocks_make_page( 'Transform Blocks', $p10_content );
+$r10 = mcp_call( 'get-document-blocks', array( 'pageId' => $p10 ) );
+$p_id_before = $r10['blocks'][0]['blockId'];
+
+// Paragraph -> Heading (retains inline link + wpMemBlockId) -> back to Paragraph.
+$t1 = mcp_call( 'transform-block', array( 'pageId' => $p10, 'blockRef' => $r10['blocks'][0]['blockRef'], 'targetType' => 'heading', 'level' => 2 ) );
+mcp_assert( 'core/heading' === $t1['toBlockName'], '#10 paragraph converted to heading' );
+mcp_assert( false !== strpos( $t1['block']['innerHtml'], 'href="https://docs.example.com/api"' ), '#10 inline link preserved on paragraph->heading' );
+mcp_assert( $p_id_before === $t1['block']['blockId'], '#10 stable wpMemBlockId preserved on paragraph->heading' );
+
+$t1_back = mcp_call( 'transform-block', array( 'pageId' => $p10, 'blockRef' => $t1['block']['blockRef'], 'targetType' => 'paragraph' ) );
+mcp_assert( 'core/paragraph' === $t1_back['toBlockName'] && $p_id_before === $t1_back['block']['blockId'], '#10 heading converted back to paragraph with same ID' );
+mcp_assert( false !== strpos( $t1_back['block']['innerHtml'], 'href="https://docs.example.com/api"' ), '#10 inline link preserved on heading->paragraph' );
+
+// List -> Checklist (retains items and inline link).
+$t2 = mcp_call( 'transform-block', array( 'pageId' => $p10, 'blockRef' => $r10['blocks'][1]['blockRef'], 'targetType' => 'checklist' ) );
+mcp_assert( 'wp-mem/checklist' === $t2['toBlockName'] && 2 === count( $t2['block']['attrs']['items'] ), '#10 list converted to checklist with 2 items' );
+mcp_assert( false !== strpos( $t2['block']['attrs']['items'][1]['html'], 'https://docs.example.com/releases' ), '#10 inline link preserved in checklist item' );
+
+// Quote -> Callout.
+$t3 = mcp_call( 'transform-block', array( 'pageId' => $p10, 'blockRef' => $r10['blocks'][2]['blockRef'], 'targetType' => 'callout' ) );
+mcp_assert( 'wp-mem/callout' === $t3['toBlockName'] && 'Keep customer feedback visible.' === $t3['block']['text'], '#10 quote converted to callout preserving text' );
+
+// Incompatible separator -> heading conversion must fail without saving.
+$raw10_before = get_post( $p10 )->post_content;
+mcp_denied( 'transform-block', array( 'pageId' => $p10, 'blockRef' => 'pos:3', 'targetType' => 'heading' ), 400 );
+mcp_assert( get_post( $p10 )->post_content === $raw10_before, '#10 incompatible separator conversion must not alter saved document' );
+mcp_feature( 10 );
+
+// ============================================================================
+// #11 — Drag blocks into a new order (preserve nested toggle, anchors & IDs, stale guard)
+// ============================================================================
+$p11_content = implode(
+	"\n\n",
+	array(
+		'<!-- wp:heading {"anchor":"annual-report"} --><h2 class="wp-block-heading" id="annual-report">Annual Report</h2><!-- /wp:heading -->',
+		'<!-- wp:list --><ul class="wp-block-list"><!-- wp:list-item --><li>Q1 target</li><!-- /wp:list-item --><!-- wp:list-item --><li>Q2 target</li><!-- /wp:list-item --></ul><!-- /wp:list -->',
+		'<!-- wp:details --><details class="wp-block-details"><summary>Notes</summary><!-- wp:paragraph --><p>Nested detail.</p><!-- /wp:paragraph --></details><!-- /wp:details -->',
+		'<!-- wp:paragraph --><p>Closing note.</p><!-- /wp:paragraph -->',
+	)
+);
+$p11 = $blocks_make_page( 'Drag Reorder', $p11_content );
+$r11 = mcp_call( 'get-document-blocks', array( 'pageId' => $p11 ) );
+$ids_before = array_column( $r11['blocks'], 'blockId' );
+$v11_old    = $r11['version'];
+
+// Move list block past nested toggle and closing note.
+$mv11_down = mcp_call(
+	'move-blocks',
+	array(
+		'pageId'        => $p11,
+		'blockRef'      => $r11['blocks'][1]['blockRef'],
+		'afterBlockRef' => $r11['blocks'][3]['blockRef'],
+		'version'       => $v11_old,
+	)
+);
+mcp_assert(
+	array( 'core/heading', 'core/details', 'core/paragraph', 'core/list' ) === array_column( $mv11_down['blocks'], 'blockName' ),
+	'#11 list moved past nested toggle and closing note'
+);
+
+// Guard against moving stale positions using the outdated version token.
+mcp_denied(
+	'move-blocks',
+	array(
+		'pageId'   => $p11,
+		'blockRef' => 'pos:1',
+		'toIndex'  => 0,
+		'version'  => $v11_old,
+	),
+	409
+);
+
+// Move list back to index 1 and verify persisted order, nested toggle text, anchors, and original identities.
+$mv11_back = mcp_call(
+	'move-blocks',
+	array(
+		'pageId'   => $p11,
+		'blockRef' => $r11['blocks'][1]['blockRef'],
+		'toIndex'  => 1,
+		'version'  => $mv11_down['version'],
+	)
+);
+$r11_after = mcp_call( 'get-document-blocks', array( 'pageId' => $p11 ) );
+mcp_assert( array( 'core/heading', 'core/list', 'core/details', 'core/paragraph' ) === array_column( $r11_after['blocks'], 'blockName' ), '#11 original order restored' );
+mcp_assert( $ids_before === array_column( $r11_after['blocks'], 'blockId' ), '#11 original block identities preserved across moves' );
+mcp_assert( 'annual-report' === $r11_after['blocks'][0]['anchor'], '#11 manual anchor preserved' );
+mcp_assert( 'Notes' === $r11_after['blocks'][2]['attrs']['summary'] && 'Nested detail.' === $r11_after['blocks'][2]['innerBlocks'][0]['text'], '#11 nested toggle content intact' );
+mcp_feature( 11 );
+
+// ============================================================================
+// #12 — Select several blocks together (move, copy/duplicate, delete range + atomic validation)
+// ============================================================================
+$p12_content = implode(
+	"\n\n",
+	array(
+		'<!-- wp:paragraph --><p>Intro block</p><!-- /wp:paragraph -->',
+		'<!-- wp:heading --><h2 class="wp-block-heading">Alpha heading</h2><!-- /wp:heading -->',
+		'<!-- wp:paragraph --><p>Beta body</p><!-- /wp:paragraph -->',
+		'<!-- wp:paragraph --><p>Closing block</p><!-- /wp:paragraph -->',
+	)
+);
+$p12 = $blocks_make_page( 'Multi-Block Selection', $p12_content );
+$r12 = mcp_call( 'get-document-blocks', array( 'pageId' => $p12 ) );
+$alpha_ref   = $r12['blocks'][1]['blockRef'];
+$beta_ref    = $r12['blocks'][2]['blockRef'];
+$closing_ref = $r12['blocks'][3]['blockRef'];
+
+// Reject range with an invalid endpoint without any partial save.
+$raw12_before = get_post( $p12 )->post_content;
+mcp_denied(
+	'delete-blocks',
+	array(
+		'pageId' => $p12,
+		'range'  => array( 'startBlockRef' => $alpha_ref, 'endBlockRef' => 'b-doesnotexist' ),
+	),
+	404
+);
+mcp_denied(
+	'move-blocks',
+	array(
+		'pageId'    => $p12,
+		'blockRefs' => array( $alpha_ref, 'b-invalid999' ),
+		'toIndex'   => 0,
+	),
+	404
+);
+mcp_assert( get_post( $p12 )->post_content === $raw12_before, '#12 invalid selection endpoint must not cause partial save' );
+
+// Move the two-block range [Alpha heading, Beta body] after Closing block.
+$mv12 = mcp_call(
+	'move-blocks',
+	array(
+		'pageId'        => $p12,
+		'range'         => array( 'startBlockRef' => $alpha_ref, 'endBlockRef' => $beta_ref ),
+		'afterBlockRef' => $closing_ref,
+		'version'       => $r12['version'],
+	)
+);
+mcp_assert(
+	array( 'Intro block', 'Closing block', 'Alpha heading', 'Beta body' ) === array_column( $mv12['blocks'], 'text' ),
+	'#12 two-block range moved together after Closing block'
+);
+
+// Duplicate the two-block range and verify fresh identities on duplicates.
+$dup12 = mcp_call(
+	'duplicate-blocks',
+	array(
+		'pageId'  => $p12,
+		'range'   => array( 'startBlockRef' => $alpha_ref, 'endBlockRef' => $beta_ref ),
+		'version' => $mv12['version'],
+	)
+);
+mcp_assert( 2 === $dup12['duplicatedCount'] && 6 === $dup12['blockCount'], '#12 duplicated two-block range' );
+mcp_assert(
+	$dup12['duplicatedBlocks'][0]['blockId'] !== $r12['blocks'][1]['blockId'] &&
+	$dup12['duplicatedBlocks'][1]['blockId'] !== $r12['blocks'][2]['blockId'],
+	'#12 duplicated range received fresh unique block IDs'
+);
+
+// Delete the duplicated two-block range and verify untouched neighbors survive.
+$del12 = mcp_call(
+	'delete-blocks',
+	array(
+		'pageId'    => $p12,
+		'blockRefs' => array(
+			$dup12['duplicatedBlocks'][0]['blockRef'],
+			$dup12['duplicatedBlocks'][1]['blockRef'],
+		),
+		'version'   => $dup12['version'],
+	)
+);
+mcp_assert( 2 === $del12['deletedCount'], '#12 deleted two-block selection' );
+mcp_assert(
+	array( 'Intro block', 'Closing block', 'Alpha heading', 'Beta body' ) === array_column( $del12['blocks'], 'text' ),
+	'#12 untouched neighbors intact after range delete'
+);
+// Reject reversed range (start > end) without touching document.
+$raw12_after_del = get_post( $p12 )->post_content;
+mcp_denied(
+	'delete-blocks',
+	array(
+		'pageId' => $p12,
+		'range'  => array( 'startBlockRef' => $beta_ref, 'endBlockRef' => $alpha_ref ),
+	),
+	400
+);
+mcp_assert( get_post( $p12 )->post_content === $raw12_after_del, '#12 reversed range rejected without saving' );
+mcp_feature( 12 );
+
+// ============================================================================
+// #13 — Formatted code snippets (whitespace, XML, literal HTML entity, no XSS)
+// ============================================================================
+$p13 = $blocks_make_page( 'Code Snippets' );
+$code_snippet = "\t<config>\n\t\t<flag>a & b</flag>\n\n\t\t<entity>&amp;</entity>\n\t\t<script>alert(1)</script>\n\t</config>";
+$ins13 = mcp_call( 'insert-block', array( 'pageId' => $p13, 'type' => 'code', 'code' => $code_snippet ) );
+mcp_assert( 'core/code' === $ins13['block']['blockName'], '#13 inserted core/code block' );
+
+$r13 = mcp_call( 'get-document-blocks', array( 'pageId' => $p13 ) );
+mcp_assert( $code_snippet === $r13['blocks'][0]['text'], '#13 stored code text must round-trip verbatim with tabs, blank lines, XML and &amp;' );
+mcp_assert( $code_snippet === $r13['blocks'][0]['attrs']['code'], '#13 attrs.code matches exact snippet' );
+
+$raw13      = get_post( $p13 )->post_content;
+$rendered13 = wp_mem_document_render_content( get_post( $p13 ) );
+mcp_assert( false === strpos( $raw13, '<script>' ) && false === strpos( $rendered13, '<script>' ), '#13 snippet must never become executable markup' );
+mcp_assert( false !== strpos( $raw13, '&amp;amp;' ), '#13 literal &amp; entity must be escaped in storage' );
+mcp_feature( 13 );
+
+// ============================================================================
+// #14 — Simple grids inside documents (table with head/body/foot, row insert, col delete)
+// ============================================================================
+$p14 = $blocks_make_page( 'Comparison Grid' );
+
+// Reject non-rectangular table input before saving.
+$raw14_empty = get_post( $p14 )->post_content;
+mcp_denied(
+	'edit-table-block',
+	array(
+		'pageId'    => $p14,
+		'operation' => 'create',
+		'head'      => array( array( 'Plan', 'Storage', 'Price' ) ),
+		'body'      => array( array( 'Starter', '10 GB' ) ), // Mismatched column count.
+	),
+	400
+);
+mcp_assert( get_post( $p14 )->post_content === $raw14_empty, '#14 malformed non-rectangular table rejected before saving' );
+
+// Create structured table with head, body, foot and special HTML characters in a cell.
+$tbl_create = mcp_call(
+	'edit-table-block',
+	array(
+		'pageId'    => $p14,
+		'operation' => 'create',
+		'head'      => array( array( 'Plan', 'Storage', 'Price' ) ),
+		'body'      => array(
+			array( 'Starter', '10 GB', '$0' ),
+			array( 'Business <Pro>', '1 TB', '$25' ),
+		),
+		'foot'      => array( array( 'Summary', '2 tiers', '$25' ) ),
+	)
+);
+$tbl_ref = $tbl_create['blockRef'];
+mcp_assert( 3 === $tbl_create['table']['columnCount'] && 2 === $tbl_create['table']['rowCount'], '#14 table created with 3 columns and 2 body rows' );
+
+// Reject inserting a row with wrong column count.
+mcp_denied(
+	'edit-table-block',
+	array(
+		'pageId'    => $p14,
+		'operation' => 'insert-row',
+		'blockRef'  => $tbl_ref,
+		'section'   => 'body',
+		'rowIndex'  => 1,
+		'cells'     => array( 'Team', '100 GB' ),
+	),
+	400
+);
+
+// Insert a row at body index 1.
+$tbl_row = mcp_call(
+	'edit-table-block',
+	array(
+		'pageId'    => $p14,
+		'operation' => 'insert-row',
+		'blockRef'  => $tbl_ref,
+		'section'   => 'body',
+		'rowIndex'  => 1,
+		'cells'     => array( 'Team', '100 GB', '$12' ),
+		'version'   => $tbl_create['version'],
+	)
+);
+mcp_assert( 3 === $tbl_row['table']['rowCount'] && array( 'Team', '100 GB', '$12' ) === $tbl_row['table']['body'][1], '#14 inserted Team row at index 1' );
+
+// Delete the middle "Storage" column (index 1) across head, body, and foot.
+$tbl_del_col = mcp_call(
+	'edit-table-block',
+	array(
+		'pageId'      => $p14,
+		'operation'   => 'delete-column',
+		'blockRef'    => $tbl_ref,
+		'columnIndex' => 1,
+		'version'     => $tbl_row['version'],
+	)
+);
+$r14 = mcp_call( 'get-document-blocks', array( 'pageId' => $p14 ) );
+$final_table = $r14['blocks'][0]['attrs']['table'];
+mcp_assert( array( array( 'Plan', 'Price' ) ) === $final_table['head'], '#14 head aligned after column deletion' );
+mcp_assert(
+	array(
+		array( 'Starter', '$0' ),
+		array( 'Team', '$12' ),
+		array( 'Business <Pro>', '$25' ),
+	) === $final_table['body'],
+	'#14 body aligned and escaped cell text preserved'
+);
+mcp_assert( array( array( 'Summary', '$25' ) ) === $final_table['foot'], '#14 foot aligned after column deletion' );
+mcp_assert( false !== strpos( get_post( $p14 )->post_content, 'Business &lt;Pro&gt;' ), '#14 cell HTML characters must be escaped in persisted markup' );
+// Update a cell, insert a column, and verify last-column / last-body-row protections.
+$tbl_cell = mcp_call(
+	'edit-table-block',
+	array(
+		'pageId'      => $p14,
+		'operation'   => 'update-cell',
+		'blockRef'    => $tbl_ref,
+		'section'     => 'body',
+		'rowIndex'    => 0,
+		'columnIndex' => 1,
+		'value'       => 'Free',
+		'version'     => $tbl_del_col['version'],
+	)
+);
+mcp_assert( 'Free' === $tbl_cell['table']['body'][0][1], '#14 update-cell updates targeted cell' );
+
+$tbl_add_col = mcp_call(
+	'edit-table-block',
+	array(
+		'pageId'      => $p14,
+		'operation'   => 'insert-column',
+		'blockRef'    => $tbl_ref,
+		'columnIndex' => 2,
+		'headCells'   => array( 'SLA' ),
+		'bodyCells'   => array( 'Community', '99.5%', '99.9%' ),
+		'footCells'   => array( 'N/A' ),
+		'version'     => $tbl_cell['version'],
+	)
+);
+mcp_assert( 3 === $tbl_add_col['table']['columnCount'] && 'SLA' === $tbl_add_col['table']['head'][0][2], '#14 insert-column keeps all sections aligned' );
+
+$tbl_del_row = mcp_call(
+	'edit-table-block',
+	array(
+		'pageId'    => $p14,
+		'operation' => 'delete-row',
+		'blockRef'  => $tbl_ref,
+		'section'   => 'body',
+		'rowIndex'  => 2,
+		'version'   => $tbl_add_col['version'],
+	)
+);
+mcp_assert( 2 === $tbl_del_row['table']['rowCount'], '#14 delete-row removes targeted body row' );
+
+mcp_denied( 'edit-table-block', array( 'pageId' => $p14, 'operation' => 'delete-column', 'blockRef' => $tbl_ref, 'columnIndex' => 99 ), 400 );
+mcp_feature( 14 );
+
+// ============================================================================
+// #24 — Links between pages (permitted lookup, link, retarget, backlinks)
+// ============================================================================
+wp_set_current_user( 1 );
+$target_a  = $blocks_make_page( 'Release Checklist Target', '<!-- wp:paragraph --><p>Checklist body.</p><!-- /wp:paragraph -->', 'publish', 1 );
+$target_b  = $blocks_make_page( 'Hotfix Runbook Target', '<!-- wp:paragraph --><p>Hotfix steps.</p><!-- /wp:paragraph -->', 'publish', 1 );
+$trashed_p = $blocks_make_page( 'Old Release Plan Target', '<!-- wp:paragraph --><p>Retired.</p><!-- /wp:paragraph -->', 'publish', 1 );
+wp_trash_post( $trashed_p );
+$private_p = $blocks_make_page( 'Secret Release Budget', '<!-- wp:paragraph --><p>Confidential.</p><!-- /wp:paragraph -->', 'private', 1 );
+
+// Verify search-link-targets excludes trashed pages for admin and private pages for subscriber.
+$lookup_admin = mcp_call( 'search-link-targets', array( 'query' => 'Release' ) );
+$admin_ids    = array_column( $lookup_admin['pages'], 'id' );
+mcp_assert( in_array( $target_a, $admin_ids, true ), '#24 readable target included in lookup' );
+mcp_assert( ! in_array( $trashed_p, $admin_ids, true ), '#24 trashed page excluded from lookup' );
+
+wp_set_current_user( 3 );
+$lookup_reader = mcp_call( 'search-link-targets', array( 'query' => 'Release' ) );
+$reader_ids    = array_column( $lookup_reader['pages'], 'id' );
+mcp_assert( in_array( $target_a, $reader_ids, true ), '#24 published target visible to subscriber' );
+mcp_assert( ! in_array( $private_p, $reader_ids, true ), '#24 private page hidden from subscriber lookup' );
+mcp_assert( ! in_array( $trashed_p, $reader_ids, true ), '#24 trashed page hidden from subscriber lookup' );
+
+// Link phrase "release guide" to Release Checklist Target, verify visible label and backlinks.
+wp_set_current_user( 1 );
+$guide = $blocks_make_page( 'Shipping Guide', '<!-- wp:paragraph --><p>Read the release guide before shipping.</p><!-- /wp:paragraph -->' );
+$rg    = mcp_call( 'get-document-blocks', array( 'pageId' => $guide ) );
+$gb    = $rg['blocks'][0]['blockRef'];
+
+// Reject linking to trashed target.
+mcp_denied(
+	'format-inline-text',
+	array(
+		'pageId'       => $guide,
+		'blockRef'     => $gb,
+		'action'       => 'add',
+		'format'       => 'link',
+		'text'         => 'release guide',
+		'targetPageId' => $trashed_p,
+	),
+	403
+);
+
+$linked = mcp_call(
+	'format-inline-text',
+	array(
+		'pageId'       => $guide,
+		'blockRef'     => $gb,
+		'action'       => 'add',
+		'format'       => 'link',
+		'text'         => 'release guide',
+		'targetPageId' => $target_a,
+		'version'      => $rg['version'],
+	)
+);
+mcp_assert( $target_a === $linked['targetPageId'], '#24 linked phrase to target_a' );
+mcp_assert( 'Read the release guide before shipping.' === $linked['block']['text'], '#24 visible text preserved when linking' );
+$bl_a1 = wp_mem_feature_26_get_visible_backlinks( $target_a, 1 );
+mcp_assert( in_array( $guide, array_column( $bl_a1, 'id' ), true ), '#24 backlinks index updated for target_a on save' );
+
+// Retarget link to Hotfix Runbook Target without losing label; verify backlinks move from target_a to target_b.
+$retargeted = mcp_call(
+	'format-inline-text',
+	array(
+		'pageId'       => $guide,
+		'blockRef'     => $gb,
+		'action'       => 'update',
+		'format'       => 'link',
+		'text'         => 'release guide',
+		'targetPageId' => $target_b,
+		'version'      => $linked['version'],
+	)
+);
+mcp_assert( $target_b === $retargeted['targetPageId'], '#24 retargeted link to target_b' );
+mcp_assert( 'Read the release guide before shipping.' === $retargeted['block']['text'], '#24 visible label preserved on retarget' );
+mcp_assert( false !== strpos( $retargeted['block']['innerHtml'], get_permalink( $target_b ) ), '#24 href updated to target_b permalink' );
+
+$bl_a2 = wp_mem_feature_26_get_visible_backlinks( $target_a, 1 );
+$bl_b2 = wp_mem_feature_26_get_visible_backlinks( $target_b, 1 );
+mcp_assert( ! in_array( $guide, array_column( $bl_a2, 'id' ), true ), '#24 old target_a backlink removed after retarget' );
+mcp_assert( in_array( $guide, array_column( $bl_b2, 'id' ), true ), '#24 new target_b backlink added after retarget' );
+
+// Guest editor (subscriber with edit grant on $guide) cannot link to inaccessible private page.
+wp_mem_sharing_save_grants(
+	$guide,
+	array(
+		array(
+			'page_id'    => $guide,
+			'user_id'    => 3,
+			'level'      => 'edit',
+			'revoked_at' => 0,
+			'expires_at' => 0,
+		),
+	)
+);
+wp_set_current_user( 3 );
+mcp_denied(
+	'format-inline-text',
+	array(
+		'pageId'       => $guide,
+		'blockRef'     => $gb,
+		'action'       => 'update',
+		'format'       => 'link',
+		'text'         => 'release guide',
+		'targetPageId' => $private_p,
+	),
+	403
+);
+wp_set_current_user( 1 );
+mcp_feature( 24 );
+
+// ============================================================================
+// #25 — Standalone page references in a document
+// ============================================================================
+$index_page = $blocks_make_page( 'Atlas Index', "<!-- wp:heading -->\n<h2 class=\"wp-block-heading\">Atlas Index</h2>\n<!-- /wp:heading -->" );
+
+$ref1 = mcp_call(
+	'insert-page-reference',
+	array(
+		'pageId'       => $index_page,
+		'targetPageId' => $target_a,
+		'kind'         => 'page-link',
+		'label'        => 'Architecture Overview',
+		'position'     => 1,
+	)
+);
+mcp_assert( 'core/navigation' === $ref1['block']['blockName'] && $target_a === $ref1['targetPageId'], '#25 inserted native navigation page-link reference' );
+
+$ref2 = mcp_call(
+	'insert-page-reference',
+	array(
+		'pageId'       => $index_page,
+		'targetPageId' => $target_b,
+		'kind'         => 'button',
+		'label'        => 'Open Rollout Plan',
+		'position'     => 2,
+		'version'      => $ref1['version'],
+	)
+);
+mcp_assert( 'core/buttons' === $ref2['block']['blockName'] && $target_b === $ref2['targetPageId'], '#25 inserted native linked button reference' );
+
+$r25 = mcp_call( 'get-document-blocks', array( 'pageId' => $index_page ) );
+mcp_assert( array( 'core/heading', 'core/navigation', 'core/buttons' ) === array_column( $r25['blocks'], 'blockName' ), '#25 both standalone references persisted in order' );
+mcp_assert( $target_a === $r25['blocks'][1]['attrs']['references'][0]['targetPageId'], '#25 first reference targets target_a' );
+mcp_assert( 'Open Rollout Plan' === $r25['blocks'][2]['attrs']['references'][0]['label'] && get_permalink( $target_b ) === $r25['blocks'][2]['attrs']['references'][0]['url'], '#25 second reference button points to target_b' );
+
+// Verify caller with edit grant on index page CANNOT insert a standalone reference to a private page they cannot read.
+wp_mem_sharing_save_grants(
+	$index_page,
+	array(
+		array(
+			'page_id'    => $index_page,
+			'user_id'    => 3,
+			'level'      => 'edit',
+			'revoked_at' => 0,
+			'expires_at' => 0,
+		),
+	)
+);
+wp_set_current_user( 3 );
+$raw25_before = get_post( $index_page )->post_content;
+mcp_denied( 'insert-page-reference', array( 'pageId' => $index_page, 'targetPageId' => $private_p, 'kind' => 'page-link' ), 403 );
+mcp_denied( 'insert-page-reference', array( 'pageId' => $index_page, 'targetPageId' => $trashed_p, 'kind' => 'button' ), 403 );
+mcp_assert( get_post( $index_page )->post_content === $raw25_before, '#25 denied references must not modify saved document' );
+
+// Private document read isolation check.
+mcp_denied( 'get-document-blocks', array( 'pageId' => $private_p ), 403 );
+
+// Verify default label fallback (when label omitted) and backlinks index registration for standalone references.
+wp_set_current_user( 1 );
+$ref3 = mcp_call(
+	'insert-page-reference',
+	array(
+		'pageId'       => $index_page,
+		'targetPageId' => $target_a,
+		'kind'         => 'button',
+	)
+);
+mcp_assert( 'Release Checklist Target' === $ref3['label'], '#25 omitted label defaults to safe target page title' );
+$bl_ref = wp_mem_feature_26_get_visible_backlinks( $target_a, 1 );
+mcp_assert( in_array( $index_page, array_column( $bl_ref, 'id' ), true ), '#25 standalone page reference updates backlinks index' );
+
+// Verify editor (user ID 2) can edit pages and subscriber cannot read private pages.
+wp_set_current_user( 2 );
+$ed_ins = mcp_call( 'insert-block', array( 'pageId' => $index_page, 'type' => 'paragraph', 'text' => 'Editor note' ) );
+mcp_assert( 'Editor note' === $ed_ins['block']['text'], '#25 editor user can append blocks to editable page' );
+
+wp_set_current_user( 1 );
+mcp_feature( 25 );

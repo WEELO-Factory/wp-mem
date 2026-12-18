@@ -7,7 +7,7 @@ import { join, resolve } from 'node:path';
 const here = import.meta.dirname;
 const cache = join(here, '.cache');
 
-function extract(url, checksum, directory) {
+export function extract(url, checksum, directory) {
     const archive = join(cache, url.split('/').pop());
     const digest = (file) => createHash('sha256').update(readFileSync(file)).digest('hex');
     if (!existsSync(archive) || digest(archive) !== checksum) {
