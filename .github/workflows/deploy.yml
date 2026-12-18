@@ -1,0 +1,36 @@
+name: Publish wp-mem to the WordPress.com deployment branch
+
+on:
+  release:
+    # Covers both publishing a stable release and promoting a pre-release.
+    types: [released]
+
+permissions:
+  contents: write
+
+jobs:
+  deploy:
+    if: ${{ !github.event.release.draft && !github.event.release.prerelease }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Advance deploy to the released commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git init -q --bare "$RUNNER_TEMP/release.git"
+          cd "$RUNNER_TEMP/release.git"
+          git config credential.helper '!gh auth git-credential'
+          git remote add origin "https://github.com/$GITHUB_REPOSITORY.git"
+          git fetch --no-tags origin "$GITHUB_REF"
+          if [[ "$(git rev-parse 'FETCH_HEAD^{commit}')" != "$GITHUB_SHA" ]]; then
+            echo "::error::The release tag no longer points to the published commit."
+            exit 1
+          fi
+
+          # WordPress.com reads the ignore rules from the deployed revision.
+          git cat-file -e "$GITHUB_SHA:.deployignore"
+          git cat-file -e "$GITHUB_SHA:wp-mem.php"
+
+          # A normal push creates the branch or advances it without allowing a rollback.
+          git push origin "$GITHUB_SHA:refs/heads/deploy"
