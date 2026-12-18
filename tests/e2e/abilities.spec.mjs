@@ -80,6 +80,21 @@ test('#16 opens ability-authored media in Gutenberg without recovery', async ({ 
     await openBlocks(site, page, pageId, ['core/image', 'core/gallery', 'core/audio', 'core/video', 'core/file']);
 });
 
+test('#25 keeps private titles out of references rendered on the public site', async ({ site }) => {
+    const { id: pageId } = await write(site, 'create-document', { title: 'Release links', status: 'publish', public: true });
+    const { id: targetPageId } = await write(site, 'create-document', { title: 'Confidential budget', status: 'private' });
+    for (const kind of ['page-link', 'button']) {
+        await write(site, 'insert-page-reference', { pageId, targetPageId, kind });
+    }
+
+    const visitor = await site.visitor();
+    await visitor.goto('/?page_id=' + pageId);
+    await expect(visitor.locator('.wp-block-button__link')).toHaveText('Restricted page');
+    expect(await visitor.content()).not.toMatch(/confidential[ -]budget/i);
+    const backlinks = await site.api('GET', route('get-backlinks'), { 'input[pageId]': targetPageId });
+    expect(backlinks.count).toBe(1);
+});
+
 test('#27 opens a block link from an ability after a move and a normal Gutenberg save', async ({ site, page }) => {
     const { id: pageId } = await write(site, 'create-document', { title: 'Link target', status: 'publish', public: true });
     await write(site, 'insert-block', { pageId, type: 'paragraph', text: 'Intro' });

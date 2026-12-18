@@ -1707,15 +1707,26 @@ function wp_mem_mcp_blocks_build_table( array $head, array $body, array $foot = 
 	);
 }
 
+/** A stored link can outlive the editor's grant and reach a wider audience. */
+function wp_mem_mcp_blocks_reference( WP_Post $target ): array {
+	if ( 'publish' === $target->post_status && empty( $target->post_password ) ) {
+		return array( 'url' => (string) get_permalink( $target ), 'label' => wp_mem_document_safe_title( $target ) );
+	}
+	return array(
+		'url'   => add_query_arg( 'page_id', (int) $target->ID, home_url( '/' ) ),
+		'label' => __( 'Restricted page', 'wp-mem' ),
+	);
+}
+
 /**
  * Build a standalone core/navigation + core/navigation-link page reference block.
  *
  * @param WP_Post $target Readable target page.
+ * @param string  $url    Destination safe to include in a document.
  * @param string  $label  Display label.
  * @return array<string, mixed>
  */
-function wp_mem_mcp_blocks_build_page_link( WP_Post $target, string $label ): array {
-	$url = (string) get_permalink( $target );
+function wp_mem_mcp_blocks_build_page_link( WP_Post $target, string $url, string $label ): array {
 	$nav_link = array(
 		'blockName'    => 'core/navigation-link',
 		'attrs'        => array(
@@ -3249,7 +3260,7 @@ function wp_mem_mcp_blocks_exec_format_inline( array $input ) {
 					array( 'status' => 403 )
 				);
 			}
-			$resolved_url = (string) get_permalink( $target_page );
+			$resolved_url = wp_mem_mcp_blocks_reference( $target_page )['url'];
 		} else {
 			$validated = wp_mem_mcp_blocks_validate_url( (string) $input['url'] );
 			if ( is_wp_error( $validated ) ) {
@@ -3909,16 +3920,17 @@ function wp_mem_mcp_blocks_exec_insert_page_reference( array $input ) {
 		);
 	}
 
-	$kind  = isset( $input['kind'] ) ? (string) $input['kind'] : 'page-link';
-	$label = isset( $input['label'] ) && '' !== trim( (string) $input['label'] )
+	$kind      = $input['kind'] ?? 'page-link';
+	$reference = wp_mem_mcp_blocks_reference( $target );
+	$url       = $reference['url'];
+	$label     = isset( $input['label'] ) && '' !== trim( (string) $input['label'] )
 		? sanitize_text_field( (string) $input['label'] )
-		: ( function_exists( 'wp_mem_document_safe_title' ) ? wp_mem_document_safe_title( $target ) : wp_strip_all_tags( (string) $target->post_title ) );
-	$url   = (string) get_permalink( $target );
+		: $reference['label'];
 
 	if ( 'button' === $kind ) {
 		$ref_block = wp_mem_mcp_blocks_build_button( $url, $label );
 	} elseif ( 'page-link' === $kind ) {
-		$ref_block = wp_mem_mcp_blocks_build_page_link( $target, $label );
+		$ref_block = wp_mem_mcp_blocks_build_page_link( $target, $url, $label );
 	} else {
 		return new WP_Error( 'wp_mem_invalid_reference_kind', __( 'Unsupported standalone reference kind.', 'wp-mem' ), array( 'status' => 400 ) );
 	}
@@ -4366,7 +4378,7 @@ wp_mem_mcp_register(
 		'pageId'       => wp_mem_mcp_id( 'Editable document ID.' ),
 		'targetPageId' => wp_mem_mcp_id( 'Readable workspace page ID to reference.' ),
 		'kind'         => wp_mem_mcp_string( 'Standalone block presentation.', array( 'page-link', 'button' ) ),
-		'label'        => wp_mem_mcp_string( 'Optional custom display label (defaults to the target page title).' ),
+		'label'        => wp_mem_mcp_string( 'Optional label visible to every reader. Defaults to the public title or “Restricted page”.' ),
 		'position'     => array( 'type' => 'integer', 'minimum' => 0, 'description' => 'Optional 0-based insertion index; appends when omitted.' ),
 		'version'      => wp_mem_mcp_string( 'Optional content version token for stale-change detection.' ),
 	),

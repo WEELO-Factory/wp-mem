@@ -827,5 +827,38 @@ wp_set_current_user( 2 );
 $ed_ins = mcp_call( 'insert-block', array( 'pageId' => $index_page, 'type' => 'paragraph', 'text' => 'Editor note' ) );
 mcp_assert( 'Editor note' === $ed_ins['block']['text'], '#25 editor user can append blocks to editable page' );
 
+// A reference is stored once and rendered to readers with different access.
+// Never copy a restricted target's title or pretty slug into a public page.
+wp_set_current_user( 1 );
+// Plain fixture permalinks would otherwise hide an accidental get_permalink() call.
+$pretty_url = static function ( $url, $id ) use ( $private_p ) {
+	return $private_p === $id ? home_url( '/secret-release-budget/' ) : $url;
+};
+add_filter( 'page_link', $pretty_url, 10, 2 );
+$public_index = $blocks_make_page( 'Public links', '<!-- wp:paragraph --><p>Links</p><!-- /wp:paragraph -->' );
+$inline = mcp_call( 'format-inline-text', array(
+	'pageId'       => $public_index,
+	'blockRef'     => mcp_call( 'get-document-blocks', array( 'pageId' => $public_index ) )['blocks'][0]['blockRef'],
+	'action'       => 'add',
+	'format'       => 'link',
+	'text'         => 'Links',
+	'targetPageId' => $private_p,
+) );
+mcp_assert( str_contains( $inline['block']['innerHtml'], 'page_id=' . $private_p ), 'A restricted inline link needs an ID-based link' );
+foreach ( array( 'button', 'page-link' ) as $presentation ) {
+	$ref = mcp_call( 'insert-page-reference', array(
+		'pageId'       => $public_index,
+		'targetPageId' => $private_p,
+		'kind'         => $presentation,
+	) );
+	mcp_assert( 'Restricted page' === $ref['label'], 'A restricted target needs a safe default label' );
+	mcp_assert( str_contains( $ref['url'], 'page_id=' . $private_p ), 'A restricted target needs an ID-based link' );
+}
+mcp_assert( in_array( $public_index, array_column( wp_mem_feature_26_get_visible_backlinks( $private_p, 1 ), 'id' ), true ), 'Restricted reference lost the backlink' );
+remove_filter( 'page_link', $pretty_url, 10 );
+wp_set_current_user( 3 );
+$visible = mcp_call( 'get-document', array( 'pageId' => $public_index ) );
+mcp_assert( ! str_contains( $visible['html'], 'Secret Release Budget' ), 'Public reference discloses a private title' );
+mcp_assert( ! str_contains( $visible['html'], 'secret-release-budget' ), 'Public reference discloses a private slug' );
 wp_set_current_user( 1 );
 mcp_feature( 25 );
