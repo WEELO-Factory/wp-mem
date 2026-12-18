@@ -1,0 +1,13 @@
+# Keep src/ in the deployment. The live editor loads its collaboration modules from there.
+/tests
+/tests/**
+/scripts
+/scripts/**
+
+/docs
+/docs/**
+/*.md
+
+/.github
+/.github/**
+/.deployignore
