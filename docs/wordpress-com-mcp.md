@@ -7,9 +7,21 @@ wp-mem publishes its workspace operations through the [WordPress Abilities API](
 1. Use a plugin-enabled WordPress.com site or a Jetpack-connected site with the Abilities API (WordPress 6.9 or later). On earlier WordPress versions the existing workspace continues to load without these registrations. [Review the privacy migration](wp-admin.md#before-activating-or-upgrading) before activating wp-mem.
 2. Connect an MCP client to the [standard WordPress.com server](https://wordpress.com/support/mcp/) at `https://public-api.wordpress.com/wpcom/v2/mcp/v1`. Sign in with an account that belongs to the site. Keep the account read-only until the client needs to make changes.
 3. Review the site’s AI tools or Jetpack AI settings under **MCP and Connectors**. Allow only the wp-mem abilities the client needs. Writes require permission at the account, site and individual resource levels. The [ChatGPT WordPress app](https://jetpack.com/support/create-better-content-with-jetpack-ai/mcp/) has a curated tool list and may report wp-mem in `not_offered` even when the site publishes all its abilities.
-4. Ask the client to search for `wp-mem` with `wpcom_site` set to the intended domain or site ID. Page through the results and describe an ability before running it.
+4. Ask the client to search for `wp-mem` with `wpcom_site` set to the intended domain or site ID. On the four-tool interface, **search twice**. The default `readonly: false` search returns operations that require approval. Use `readonly: true` to find reads.
 
 The [WordPress.com tools reference](https://wordpress.com/support/mcp/tools-reference/#abilities-published-by-connected-sites) covers both interfaces. In a client with `search`, `describe` and `execute`, use the discovered names such as `remote:wp-mem/get-document`. In a client with individual tools, use `search_remote_abilities`, `describe_remote_abilities`, `execute_remote_read_ability` and `execute_remote_ability`. WordPress.com may ask for approval. The plugin never needs your WordPress.com credential.
+
+On the four-tool interface, run each of these `search` requests with your site in place of `example.com`. Increase `offset` by the number returned while `has_more` is true. With all operations enabled, the two searches return 44 reads and 66 operations requiring approval.
+
+```json
+{"wpcom_site":"example.com","query":"wp-mem","readonly":true,"limit":25,"offset":0}
+```
+
+```json
+{"wpcom_site":"example.com","query":"wp-mem","readonly":false,"limit":25,"offset":0}
+```
+
+Pass up to five exact names at a time to `describe` with the same `wpcom_site` and `include_output_schema: true`. To run an ability, pass its `name`, `wpcom_site` and `input` to `execute`. Approve the specific change and content before any write. The site's result is in `data`.
 
 ## Try a private document
 
