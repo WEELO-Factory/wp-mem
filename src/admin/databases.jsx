@@ -756,11 +756,37 @@ function Layout({ value, onChange, db }) {
     );
 }
 
+function CreationVisibility({ value, onChange, record = false }) {
+    const { app } = useWorkspace();
+    if (!app.config.canPublishPages) {
+        return <p>WordPress will save a draft because your account can’t publish pages.</p>;
+    }
+    const audience = record ? 'Database readers' : 'Signed-in workspace members';
+    return (
+        <SelectControl
+            {...sizes}
+            label="Visibility"
+            value={value}
+            onChange={onChange}
+            options={[
+                { label: 'Workspace', value: 'workspace' },
+                { label: 'Private', value: 'private' },
+            ]}
+            help={
+                value === 'workspace'
+                    ? audience + ' can read this in wp-mem. It stays off the public site.'
+                    : 'Only you and people with private page access can read this by default.'
+            }
+        />
+    );
+}
+
 function DatabaseForm({ db }) {
     const { app, close, collections } = useWorkspace();
     const [title, name] = useState(db?.title || '');
     const [description, describe] = useState(db?.description || '');
     const [layout, setLayout] = useState('table');
+    const [visibility, setVisibility] = useState(app.config.canPublishPages ? 'workspace' : 'private');
     const [fields, setFields] = useState(db?.fields || []);
     const [pending, setPending] = useState({ type: 'text', options: [] });
     const merge = (key) => (value) => setPending((previous) => ({ ...previous, [key]: value }));
@@ -773,7 +799,7 @@ function DatabaseForm({ db }) {
             const patch = fields !== db.fields ? { fields, schemaVersion: db.schemaVersion } : {};
             await app.api(endpoint(db), { method: 'PATCH', data: { title, description, ...patch } });
         } else {
-            const created = await post(app, '/databases', { title, description, layout });
+            const created = await post(app, '/databases', { title, description, layout, visibility });
             app.go('database', created.database.id);
         }
         app.emit('pages-changed');
@@ -790,7 +816,10 @@ function DatabaseForm({ db }) {
             <TextControl {...sizes} label="Name" value={title} onChange={name} required />
             <TextareaControl __nextHasNoMarginBottom label="Description" value={description} onChange={describe} />
             {!db ? (
-                <Layout value={layout} onChange={setLayout} />
+                <>
+                    <Layout value={layout} onChange={setLayout} />
+                    <CreationVisibility value={visibility} onChange={setVisibility} />
+                </>
             ) : (
                 <>
                     <h2>Properties</h2>
@@ -874,6 +903,9 @@ function RecordDialog({ type, db, people, record, preset = {} }) {
     const [content, setContent] = useState('');
     const [description, describe] = useState('');
     const [templateId, chooseTemplate] = useState('');
+    const [visibility, setVisibility] = useState(
+        app.config.canPublishPages && db.postStatus === 'publish' ? 'workspace' : 'private'
+    );
     const [fields, setFields] = useState(preset);
     const [edit, setEdit] = useState(false);
     const selected = templates?.find((t) => t.id === templateId);
@@ -890,7 +922,7 @@ function RecordDialog({ type, db, people, record, preset = {} }) {
             await savePatch(app, db, record, { title, fields });
             if (app.route.view === 'read' && app.route.id === record.id) app.emit('document-changed');
         } else {
-            const result = await post(app, endpoint(db) + '/records', { title, fields, templateId });
+            const result = await post(app, endpoint(db) + '/records', { title, fields, templateId, visibility });
             if (edit) app.go('edit', result.record.id);
         }
         if (!record) app.emit('pages-changed');
@@ -934,16 +966,19 @@ function RecordDialog({ type, db, people, record, preset = {} }) {
                 required
             />
             {!template && !record && (
-                <SelectControl
-                    {...sizes}
-                    label="Template"
-                    value={templateId}
-                    onChange={(id) => {
-                        chooseTemplate(id);
-                        setFields(preset);
-                    }}
-                    options={[{ value: '', label: 'Blank page' }, ...options(templates || [])]}
-                />
+                <>
+                    <CreationVisibility value={visibility} onChange={setVisibility} record />
+                    <SelectControl
+                        {...sizes}
+                        label="Template"
+                        value={templateId}
+                        onChange={(id) => {
+                            chooseTemplate(id);
+                            setFields(preset);
+                        }}
+                        options={[{ value: '', label: 'Blank page' }, ...options(templates || [])]}
+                    />
+                </>
             )}
             <Properties
                 key={templateId}

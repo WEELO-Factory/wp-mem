@@ -156,3 +156,42 @@ test('#59 revokes an ability-issued link after browser redemption', async ({ sit
     await reader.goto(url);
     await expect(reader.locator('.wm-notifications')).toContainText(/revoked/i);
 });
+
+test('#42 keeps private ability creations out of another reader’s workspace and the public site', async ({ site, page }) => {
+    const { database: vault } = await write(site, 'create-database', { title: 'Confidential planning' });
+    const { database: team } = await write(site, 'create-database', { title: 'Team planning', visibility: 'workspace' });
+    const { record: child } = await write(site, 'create-record', {
+        databaseId: vault.id, title: 'Restricted by parent', visibility: 'workspace',
+    });
+    const { record: personal } = await write(site, 'create-record', { databaseId: team.id, title: 'Personal notes' });
+    const { record: shared } = await write(site, 'create-record', {
+        databaseId: team.id, title: 'Shared agenda', visibility: 'workspace',
+    });
+    expect([vault, team, child, personal, shared].map(item => item.postStatus))
+        .toEqual(['private', 'publish', 'publish', 'private', 'publish']);
+
+    await site.open(page, 'database/' + vault.id);
+    await expect(page.locator('#wm-content')).toContainText(child.title);
+    await site.open(page, 'database/' + team.id);
+    await expect(page.locator('#wm-content')).toContainText(personal.title);
+
+    const reader = await site.login('reader');
+    await site.open(reader, 'database/' + team.id);
+    await expect(reader.locator('#wm-content')).toContainText(shared.title);
+    await expect(reader.locator('#wm-content')).not.toContainText(personal.title);
+    await expect(reader.locator('#wm-sidebar')).toContainText(team.title);
+    await expect(reader.locator('#wm-sidebar')).not.toContainText(vault.title);
+    await site.open(reader, 'database/' + vault.id);
+    await expect(reader.locator('#wm-content .components-notice.is-error')).toBeVisible();
+    await expect(reader.locator('#wm-content')).not.toContainText(child.title);
+
+    const visitor = await site.visitor();
+    for (const item of [vault, team, child, personal, shared]) {
+        const type = item.dbId ? 'wp_mem_record' : 'wp_mem_db';
+        const response = await visitor.request.get('/?post_type=' + type + '&p=' + item.id);
+        expect(await response.text()).not.toContain(item.title);
+        const api = await visitor.request.get('/?rest_route=/wp/v2/' + type + '/' + item.id);
+        expect([401, 403, 404]).toContain(api.status());
+        expect(await api.text()).not.toContain(item.title);
+    }
+});

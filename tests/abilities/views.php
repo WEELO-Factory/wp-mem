@@ -146,8 +146,7 @@ mcp_assert( true === $guest_remove['removed'], 'Explicit edit-grant collaborator
 
 // Private database embedded in public page must be redacted for unauthorized readers.
 wp_set_current_user( 1 );
-$private_db = $views_create_db( array( 'title' => 'Executive Compensation' ) );
-wp_update_post( array( 'ID' => $private_db['id'], 'post_status' => 'private' ) );
+$private_db = $views_create_db( array( 'title' => 'Executive Compensation', 'visibility' => 'private' ) );
 $views_create_record( $private_db['id'], array( 'title' => 'Secret Salary Row' ) );
 mcp_call( 'embed-database', array( 'pageId' => $granted_page_id, 'databaseId' => $private_db['id'] ) );
 wp_set_current_user( 3 );
@@ -242,8 +241,9 @@ $pr1 = $views_create_record(
 $pr2 = $views_create_record(
 	$proj_db['id'],
 	array(
-		'title'  => 'API schema',
-		'fields' => array( 'status' => 'In progress', 'due_date' => '2026-07-14', 'owner' => 2, 'priority' => 2, 'notes' => 'OpenAPI draft' ),
+		'title'      => 'API schema',
+		'visibility' => 'private',
+		'fields'     => array( 'status' => 'In progress', 'due_date' => '2026-07-14', 'owner' => 2, 'priority' => 2, 'notes' => 'OpenAPI draft' ),
 	)
 );
 $pr3 = $views_create_record(
@@ -306,7 +306,6 @@ $after_lanes = array_column( $board_after['projection']['lanes'], null, 'key' );
 mcp_assert( 0 === $after_lanes['In progress']['total'] && array( $pr2['id'] ) === $after_lanes['Done']['recordIds'], 'Board lanes did not reflect status move.' );
 
 // Private record must not leak into subscriber's board lane totals.
-wp_update_post( array( 'ID' => $pr2['id'], 'post_status' => 'private' ) );
 wp_set_current_user( 3 );
 $reader_board = mcp_call( 'query-view', array( 'databaseId' => $proj_db['id'], 'viewId' => 'view_board' ) );
 $reader_lanes = array_column( $reader_board['projection']['lanes'], null, 'key' );

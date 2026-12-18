@@ -217,6 +217,7 @@ function wp_mem_mcp_databases_database_schema( bool $include_count = false ): ar
 	$properties = array(
 		'id'              => wp_mem_mcp_id( 'Database post ID.' ),
 		'title'           => wp_mem_mcp_string( 'Database title.' ),
+		'postStatus'      => wp_mem_mcp_string( 'Stored WordPress status. publish means shared within the workspace, never on the public website.' ),
 		'slug'            => wp_mem_mcp_string( 'Database post slug.' ),
 		'description'     => wp_mem_mcp_string( 'Plain-text database description.' ),
 		'canEdit'         => array(
@@ -249,7 +250,7 @@ function wp_mem_mcp_databases_database_schema( bool $include_count = false ): ar
 		),
 	);
 
-	$required = array( 'id', 'title', 'slug', 'description', 'canEdit', 'canCreateRecord', 'fields', 'schemaVersion', 'views', 'defaultViewId', 'presets', 'templates', 'link' );
+	$required = array( 'id', 'title', 'postStatus', 'slug', 'description', 'canEdit', 'canCreateRecord', 'fields', 'schemaVersion', 'views', 'defaultViewId', 'presets', 'templates', 'link' );
 	if ( $include_count ) {
 		$required[] = 'recordCount';
 	}
@@ -268,7 +269,7 @@ function wp_mem_mcp_databases_record_schema(): array {
 			'id'                => wp_mem_mcp_id( 'Record page post ID.' ),
 			'dbId'              => wp_mem_mcp_id( 'Owning database post ID.' ),
 			'title'             => wp_mem_mcp_string( 'Record page title.' ),
-			'postStatus'        => wp_mem_mcp_string( 'WordPress post status for the private record post.' ),
+			'postStatus'        => wp_mem_mcp_string( 'Stored WordPress status. publish means shared with database readers, never on the public website.' ),
 			'canEdit'           => array(
 				'type'        => 'boolean',
 				'description' => 'Whether the signed-in user can edit this record.',
@@ -555,6 +556,7 @@ function wp_mem_mcp_databases_create_database( array $input ) {
 		}
 	}
 
+	$input['visibility'] ??= 'private';
 	$created = wp_mem_mcp_databases_request( 'POST', '/databases', $input );
 	if ( is_wp_error( $created ) || ! $needs_reciprocal_pair ) {
 		return $created;
@@ -628,6 +630,7 @@ function wp_mem_mcp_databases_create_record( array $input ) {
 	$db_id = (int) $input['databaseId'];
 	$body  = $input;
 	unset( $body['databaseId'] );
+	$body['visibility'] ??= 'private';
 
 	return wp_mem_mcp_databases_request( 'POST', '/databases/' . $db_id . '/records', $body );
 }
@@ -755,10 +758,11 @@ wp_mem_mcp_register(
 	'create-database',
 	array( 41, 42, 54, 55 ),
 	'Create a database',
-	'Create a new private workspace database with a title, optional description, initial layout preference and optional custom typed field schema (including relation and auto-paired reciprocal relation fields). Returns the created database definition, schemaVersion, default views and workspace link.',
+	'Create a database with optional layout, typed fields and reciprocal relations. Defaults to private. Choose workspace to share with signed-in readers. Neither choice publishes to the website. Without page publishing rights the database is a draft. Check database.postStatus for the stored status.',
 	'write',
 	array(
 		'title'       => wp_mem_mcp_string( 'Name of the new workspace database.' ),
+		'visibility'  => wp_mem_databases_creation_visibility_schema( 'private' ),
 		'description' => wp_mem_mcp_string( 'Optional description shown on the database page.' ),
 		'layout'      => wp_mem_mcp_string( 'Preferred initial default view layout.', array( 'table', 'list', 'grid', 'board', 'calendar' ) ),
 		'fields'      => wp_mem_mcp_list( wp_mem_mcp_databases_field_def_schema( true ) ) + array(
@@ -847,11 +851,12 @@ wp_mem_mcp_register(
 	'create-record',
 	array( 4, 40, 41, 45, 46, 47, 48, 54, 55, 57 ),
 	'Create a database record',
-	'Create a new private record page inside a chosen workspace database with a title, optional HTML/block body content, optional typed field values and an optional templateId belonging to that database. Applies schema defaults, then template defaults, then explicit field overrides; non-empty content overrides template body content. Enforces relation target access and reciprocal edit permissions before inserting. Returns ok and the created record (with id, dbId, fields, content, metadata and revision).',
+	'Create a record, private by default even in a shared database. Choose workspace to share with database readers. Neither choice publishes to the website. Without page publishing rights the record is a draft. Template defaults override schema defaults and explicit values override both. Checks relation access and reciprocal edit permissions. Check record.postStatus for the stored status.',
 	'write',
 	array(
 		'databaseId' => wp_mem_mcp_id( 'ID of the target workspace database.' ),
 		'title'      => wp_mem_mcp_string( 'Title of the new record page.' ),
+		'visibility' => wp_mem_databases_creation_visibility_schema( 'private' ),
 		'content'    => wp_mem_mcp_string( 'Optional HTML or WordPress block markup for the record page body. Overrides template content when non-empty.' ),
 		'templateId' => wp_mem_mcp_string( 'Optional entry template ID belonging to this database. Omit to create a blank record.' ),
 		'fields'     => wp_mem_mcp_databases_fields_map_schema( 'Optional map of field IDs to typed values validated against the database schema.' ),

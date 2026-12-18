@@ -232,6 +232,24 @@ function wp_mem_databases_can_create_record( $db_post ) {
 	return wp_mem_databases_can_edit_post( $db_post );
 }
 
+/** Shared by the REST routes and their Abilities API wrappers. */
+function wp_mem_databases_creation_visibility_schema( string $default ): array {
+	return array(
+		'type'        => 'string',
+		'enum'        => array( 'private', 'workspace' ),
+		'default'     => $default,
+		'description' => 'Private uses WordPress private page permissions. Workspace shares with signed-in readers who have database access. Neither publishes to the website. Without permission to publish pages, both choices save a draft.',
+	);
+}
+
+/** Both non-public post types map publishing to the core page capability. */
+function wp_mem_databases_creation_status( $visibility ): string {
+	if ( ! current_user_can( 'publish_pages' ) ) {
+		return 'draft';
+	}
+	return 'workspace' === $visibility ? 'publish' : 'private';
+}
+
 /**
  * Base REST permission callback requiring an authenticated WordPress user with read cap.
  *
@@ -1282,6 +1300,7 @@ function wp_mem_databases_format_database( $db_post, $with_counts = false ) {
 	$data = array(
 		'id'              => (int) $db_post->ID,
 		'title'           => '' !== $db_post->post_title ? $db_post->post_title : __( 'Untitled database', 'wp-mem' ),
+		'postStatus'      => (string) $db_post->post_status,
 		'slug'            => (string) $db_post->post_name,
 		'description'     => wp_strip_all_tags( (string) $db_post->post_content ),
 		'canEdit'         => wp_mem_databases_can_edit_post( $db_post ),
@@ -1656,6 +1675,8 @@ function wp_mem_databases_sync_reciprocal_relations( $record_id, $old_fields, $n
  */
 function wp_mem_databases_register_rest_routes() {
 	$ns = 'wp-mem/v1';
+	// Older workspace clients omitted visibility. MCP always sends its own choice.
+	$creation_args = array( 'visibility' => wp_mem_databases_creation_visibility_schema( 'workspace' ) );
 
 	register_rest_route(
 		$ns,
@@ -1670,6 +1691,7 @@ function wp_mem_databases_register_rest_routes() {
 				'methods'             => WP_REST_Server::CREATABLE,
 				'callback'            => 'wp_mem_databases_rest_create',
 				'permission_callback' => 'wp_mem_databases_rest_auth',
+				'args'                => $creation_args,
 			),
 		)
 	);
@@ -1781,6 +1803,7 @@ function wp_mem_databases_register_rest_routes() {
 				'methods'             => WP_REST_Server::CREATABLE,
 				'callback'            => 'wp_mem_databases_rest_create_record',
 				'permission_callback' => 'wp_mem_databases_rest_auth',
+				'args'                => $creation_args,
 			),
 		)
 	);
@@ -1910,13 +1933,12 @@ function wp_mem_databases_rest_create( WP_REST_Request $request ) {
 		$schema = wp_mem_databases_default_schema();
 	}
 
-	$status  = current_user_can( 'publish_pages' ) ? 'publish' : 'draft';
 	$post_id = wp_insert_post(
 		array(
 			'post_type'    => 'wp_mem_db',
 			'post_title'   => $title,
 			'post_content' => $description,
-			'post_status'  => $status,
+			'post_status'  => wp_mem_databases_creation_status( $request->get_param( 'visibility' ) ),
 			'post_author'  => get_current_user_id(),
 		),
 		true
@@ -2686,14 +2708,13 @@ function wp_mem_databases_rest_create_record( WP_REST_Request $request ) {
 		return $recip_check;
 	}
 
-	$post_status = current_user_can( 'publish_pages' ) ? 'publish' : 'draft';
-	$user_id     = get_current_user_id();
-	$page_id     = wp_insert_post(
+	$user_id = get_current_user_id();
+	$page_id = wp_insert_post(
 		array(
 			'post_type'    => 'wp_mem_record',
 			'post_title'   => $title,
 			'post_content' => $content,
-			'post_status'  => $post_status,
+			'post_status'  => wp_mem_databases_creation_status( $request->get_param( 'visibility' ) ),
 			'post_author'  => $user_id,
 		),
 		true

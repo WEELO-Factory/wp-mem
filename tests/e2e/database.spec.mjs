@@ -913,3 +913,77 @@ test('#48 creates a dated record from a calendar day, reschedules by drag-and-dr
     await expect(reloadedDay20).toContainText('Draft proposal');
     await expect(reloadedDay20).toContainText('Unscheduled review');
 });
+
+test('#40 creation dialogs send the chosen visibility and keep private rows out of shared views', async ({ site, page }) => {
+    await site.open(page, 'home');
+    const create = async (label, title, visibility, defaultChoice) => {
+        const dialog = page.getByRole('dialog', { name: label });
+        const isDatabase = label === 'Create database';
+        await dialog.getByLabel(isDatabase ? 'Name' : 'Title', { exact: true }).fill(title);
+        const picker = dialog.getByLabel('Visibility', { exact: true });
+        await expect(picker).toHaveValue(defaultChoice);
+        if (visibility !== defaultChoice) await picker.selectOption(visibility);
+        const saved = page.waitForResponse(response => {
+            const request = response.request();
+            return request.method() === 'POST' && decodeURIComponent(response.url()).includes('/wp-mem/v1/databases')
+                && request.postDataJSON().title === title;
+        });
+        await dialog.getByRole('button', { name: 'Create', exact: true }).click();
+        const response = await saved;
+        expect(response.request().postDataJSON().visibility).toBe(visibility);
+        const item = (await response.json())[isDatabase ? 'database' : 'record'];
+        expect(item.postStatus).toBe(visibility === 'workspace' ? 'publish' : 'private');
+        await expect(dialog).toBeHidden();
+        return item;
+    };
+    const newDatabase = async (title, visibility) => {
+        await page.locator('#wm-sidebar [data-wm-action="new-database"]').click();
+        const db = await create('Create database', title, visibility, 'workspace');
+        await expect(page.getByRole('heading', { name: title, level: 1 })).toBeVisible();
+        return db;
+    };
+    const newRecord = async (title, visibility, defaultChoice) => {
+        await page.getByRole('button', { name: 'New record' }).click();
+        await create('New record', title, visibility, defaultChoice);
+        await expect(page.locator('#wm-content')).toContainText(title);
+    };
+
+    await newDatabase('Private desk', 'private');
+    await newRecord('Private default', 'private', 'private');
+    const team = await newDatabase('Team desk', 'workspace');
+    await newRecord('Private reminder', 'private', 'workspace');
+    await newRecord('Team reminder', 'workspace', 'workspace');
+
+    const reader = await site.login('reader');
+    await site.open(reader, 'database/' + team.id);
+    await expect(reader.locator('#wm-content')).toContainText('Team reminder');
+    await expect(reader.locator('#wm-content')).not.toContainText('Private reminder');
+    await expect(reader.locator('#wm-sidebar')).not.toContainText('Private desk');
+});
+
+test('#42 page writers without publishing rights see and save drafts for databases and records', async ({ site }) => {
+    await site.post('/wp/v2/users', {
+        username: 'pagewriter', email: 'pagewriter@example.test',
+        roles: ['page_writer'], password: process.env.WP_MEM_E2E_PASSWORD,
+    });
+    const writer = await site.login('pagewriter');
+    await site.open(writer, 'home');
+    await writer.locator('#wm-sidebar [data-wm-action="new-database"]').click();
+    for (const [label, field, title] of [
+        ['Create database', 'Name', 'Unpublished board'],
+        ['New record', 'Title', 'Unpublished item'],
+    ]) {
+        const dialog = writer.getByRole('dialog', { name: label });
+        await expect(dialog).toContainText('WordPress will save a draft');
+        await expect(dialog.getByLabel('Visibility', { exact: true })).toHaveCount(0);
+        await dialog.getByLabel(field, { exact: true }).fill(title);
+        await dialog.getByRole('button', { name: 'Create', exact: true }).click();
+        await expect(dialog).toBeHidden();
+        await expect(writer.locator('#wm-content')).toContainText(title);
+        if (field === 'Name') await writer.getByRole('button', { name: 'New record' }).click();
+    }
+    const id = writer.url().match(/#\/database\/(\d+)/)[1];
+    const result = await site.api('GET', '/wp-mem/v1/databases/' + id);
+    expect(result.database.postStatus).toBe('draft');
+    expect(result.records.map(record => record.postStatus)).toEqual(['draft']);
+});

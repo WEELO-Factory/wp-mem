@@ -15,6 +15,8 @@ wp_installing( false );
 wp_set_current_user( 1 );
 update_option( 'permalink_structure', '' );
 update_option( 'show_avatars', 0 );
+// A page creator without publish_pages for the draft-only database workflow.
+add_role( 'page_writer', 'Page writer', array( 'read' => true, 'edit_pages' => true ) );
 foreach ( array( 'editor' => 'editor', 'reader' => 'subscriber' ) as $name => $role ) {
     $id = wp_insert_user( array(
         'user_login' => $name, 'user_email' => $name . '@example.test',

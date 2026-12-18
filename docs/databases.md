@@ -2,6 +2,14 @@
 
 In the workspace sidebar, choose **Databases → New database**. Select a saved view from the menu next to a database name or the **Saved view** selector above its records. Each row, card and calendar entry opens the same WordPress record.
 
+## Who can read a new database or record?
+
+Choose **Visibility** when you create a database or record. **Workspace** lets signed-in workspace members read a database and its shared records. **Private** uses WordPress private page permissions. The author and users with permission to read private pages can read it. A record always requires access to its database, including when someone shares that record individually. Neither setting puts content on the public website.
+
+The database form starts on **Workspace**. The record form starts on **Workspace** in a shared database and **Private** in a restricted database. If you can create pages but cannot publish them, the forms explain that WordPress will save a draft. These defaults leave existing content unchanged.
+
+The workspace sends `visibility` explicitly to `POST /wp-mem/v1/databases` and `POST /wp-mem/v1/databases/{id}/records`. Older REST clients that omit it retain the workspace default. [MCP creation](wordpress-com-mcp.md#feature-index) defaults to `private` for both operations. Check `database.postStatus` or `record.postStatus` in the response for the saved WordPress status.
+
 ## How views work
 
 On WordPress 7.2 and later, table, list and gallery use WordPress DataViews. Change the layout or visible fields to personalize the current view. **Reset view** clears personal changes. WordPress Views stores presentation changes in your site preferences, scoped to the database, schema version, saved view and layout. Search and page position are temporary.
