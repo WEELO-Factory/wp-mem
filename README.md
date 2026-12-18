@@ -6,6 +6,10 @@ A private WordPress workspace for writing, organizing posts and pages, and track
 
 Read [Database views, storage and upgrades](docs/databases.md) for the WordPress DataViews integration and index recovery steps.
 
+## WordPress.com MCP
+
+[Connect an MCP client and explore the feature index](docs/wordpress-com-mcp.md) to work with documents, databases and collaborators through the site’s WordPress abilities.
+
 ## WordPress.com deployments
 
 Publishing a stable GitHub release or promoting a pre-release advances `deploy` to the tagged commit. Pushes to `main`, tags alone, drafts and pre-releases leave it unchanged. The [release workflow](.github/workflows/deploy.yml) only allows fast-forward updates.

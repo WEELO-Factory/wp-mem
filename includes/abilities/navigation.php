@@ -1,0 +1,1988 @@
+<?php
+/**
+ * WordPress Abilities API registrations for wp-mem navigation, search,
+ * quick capture, team wiki, keyboard command guide, and workspace help.
+ *
+ * Covers roadmap features #17, #29–33, and #35–39.
+ *
+ * @package wp-mem
+ */
+
+defined( 'ABSPATH' ) || exit;
+
+/**
+ * Strict readability check for workspace documents (pages, posts, and records).
+ *
+ * Enforces tree readability plus parent database visibility for database records.
+ *
+ * @param int $page_id Candidate post ID.
+ * @param int $user_id Optional user ID (defaults to current user).
+ * @return bool
+ */
+function wp_mem_mcp_navigation_can_read_document( int $page_id, int $user_id = 0 ): bool {
+	$user_id = $user_id > 0 ? $user_id : (int) get_current_user_id();
+	if ( $page_id <= 0 || $user_id <= 0 ) {
+		return false;
+	}
+
+	if ( ! wp_mem_tree_can_read_page( $page_id, $user_id ) ) {
+		return false;
+	}
+
+	if ( wp_mem_tree_is_record( $page_id ) && $user_id === (int) get_current_user_id() ) {
+		return wp_mem_commands_can_read_page( $page_id );
+	}
+
+	return true;
+}
+
+/**
+ * Compute current user's workspace creation and editing capabilities.
+ *
+ * @param int $page_id Optional page ID for object-scoped edit checks (including sharing grants).
+ * @return array{canCreate: bool, canCreatePost: bool, canEditPages: bool, canEditTarget: bool}
+ */
+function wp_mem_mcp_navigation_user_permissions( int $page_id = 0 ): array {
+	$page_type       = get_post_type_object( 'page' );
+	$post_type       = get_post_type_object( 'post' );
+	$can_create      = $page_type && ! empty( $page_type->cap->create_posts )
+		? current_user_can( $page_type->cap->create_posts )
+		: current_user_can( 'edit_pages' );
+	$can_create_post = $post_type && ! empty( $post_type->cap->create_posts )
+		? current_user_can( $post_type->cap->create_posts )
+		: current_user_can( 'edit_posts' );
+	$can_edit_pages  = current_user_can( 'edit_pages' );
+
+	$can_edit_target = $can_edit_pages;
+	if ( $page_id > 0 ) {
+		$post            = get_post( $page_id );
+		$can_edit_target = ( $post instanceof WP_Post ) && wp_mem_tree_can_edit_page( $post, (int) get_current_user_id() );
+	}
+
+	return array(
+		'canCreate'     => (bool) $can_create,
+		'canCreatePost' => (bool) $can_create_post,
+		'canEditPages'  => (bool) $can_edit_pages,
+		'canEditTarget' => (bool) $can_edit_target,
+	);
+}
+
+/**
+ * Return platform modifier prefixes matching src/admin/commands.mjs.
+ *
+ * @param string $platform 'mac' or 'standard'.
+ * @return array{mod: string, shiftMod: string}
+ */
+function wp_mem_mcp_navigation_platform_mods( string $platform ): array {
+	if ( 'mac' === $platform ) {
+		return array(
+			'mod'      => '⌘',
+			'shiftMod' => '⌘⇧',
+		);
+	}
+
+	return array(
+		'mod'      => 'Ctrl+',
+		'shiftMod' => 'Ctrl+Shift+',
+	);
+}
+
+/**
+ * Shared JSON Schema definitions for reusable navigation output structures.
+ *
+ * @param string $kind Schema identifier.
+ * @return array<string, mixed>
+ */
+function wp_mem_mcp_navigation_schema( string $kind ): array {
+	switch ( $kind ) {
+		case 'tree_page':
+			return wp_mem_mcp_object(
+				array(
+					'id'        => wp_mem_mcp_id( 'Document post ID.' ),
+					'postType'  => wp_mem_mcp_string( 'WordPress post type.', array( 'page', 'post' ) ),
+					'title'     => wp_mem_mcp_string( 'Plain-text document title.' ),
+					'parent'    => array(
+						'type'        => 'integer',
+						'minimum'     => 0,
+						'description' => 'Readable parent page ID, or 0 for top-level documents.',
+					),
+					'status'    => wp_mem_mcp_string( 'WordPress post status.' ),
+					'section'   => wp_mem_mcp_string( 'Sidebar section for this viewer.', array( 'personal', 'shared' ) ),
+					'canEdit'   => array( 'type' => 'boolean', 'description' => 'Whether the current user can edit this document.' ),
+					'protected' => array( 'type' => 'boolean', 'description' => 'Whether the document has a post password.' ),
+					'menuOrder' => array( 'type' => 'integer', 'description' => 'Sibling sort order.' ),
+				),
+				array( 'id', 'postType', 'title', 'parent', 'status', 'section', 'canEdit', 'protected', 'menuOrder' )
+			);
+
+		case 'pin_item':
+			return wp_mem_mcp_object(
+				array(
+					'id'        => wp_mem_mcp_id( 'Pinned document ID.' ),
+					'postType'  => wp_mem_mcp_string( 'WordPress post type.' ),
+					'title'     => wp_mem_mcp_string( 'Plain-text document title.' ),
+					'status'    => wp_mem_mcp_string( 'WordPress post status.' ),
+					'section'   => wp_mem_mcp_string( 'Sidebar section for this viewer.', array( 'personal', 'shared' ) ),
+					'protected' => array( 'type' => 'boolean', 'description' => 'Whether the document has a post password.' ),
+				),
+				array( 'id', 'postType', 'title', 'status', 'section', 'protected' )
+			);
+
+		case 'recent_item':
+			return wp_mem_mcp_object(
+				array(
+					'id'        => wp_mem_mcp_id( 'Recently visited document ID.' ),
+					'postType'  => wp_mem_mcp_string( 'WordPress post type.' ),
+					'title'     => wp_mem_mcp_string( 'Plain-text document title.' ),
+					'status'    => wp_mem_mcp_string( 'WordPress post status.' ),
+					'section'   => wp_mem_mcp_string( 'Sidebar section for this viewer.', array( 'personal', 'shared' ) ),
+					'protected' => array( 'type' => 'boolean', 'description' => 'Whether the document has a post password.' ),
+					'visitedAt' => array( 'type' => 'integer', 'minimum' => 0, 'description' => 'Unix timestamp of the last visit.' ),
+				),
+				array( 'id', 'postType', 'title', 'status', 'section', 'protected', 'visitedAt' )
+			);
+
+		case 'route':
+			return wp_mem_mcp_object(
+				array(
+					'view' => wp_mem_mcp_string( 'Workspace view identifier.', array( 'read', 'database' ) ),
+					'id'   => wp_mem_mcp_id( 'Target object ID.' ),
+				),
+				array( 'view', 'id' )
+			);
+
+		case 'wiki_entry':
+			return wp_mem_mcp_object(
+				array(
+					'id'             => wp_mem_mcp_id( 'Wiki page ID.' ),
+					'title'          => wp_mem_mcp_string( 'Page title.' ),
+					'url'            => wp_mem_mcp_string( 'Permalink URL.' ),
+					'editUrl'        => array( 'type' => array( 'string', 'null' ), 'description' => 'Admin edit URL when caller can review, else null.' ),
+					'path'           => wp_mem_mcp_list( wp_mem_mcp_string( 'Readable ancestor title.' ) ),
+					'wikiCategory'   => array( 'type' => array( 'string', 'null' ), 'enum' => array( 'guide', 'policy', 'decision', null ) ),
+					'reviewStatus'   => array( 'type' => array( 'string', 'null' ), 'enum' => array( 'verified', 'needs_review', null ) ),
+					'reviewedBy'     => array( 'type' => array( 'integer', 'null' ), 'description' => 'Reviewer user ID, or null if unreviewed.' ),
+					'reviewedByName' => array( 'type' => array( 'string', 'null' ), 'description' => 'Reviewer display name, or null.' ),
+					'reviewedAt'     => array( 'type' => array( 'string', 'null' ), 'description' => 'UTC ISO 8601 review timestamp, or null.' ),
+					'reviewNote'     => array( 'type' => array( 'string', 'null' ), 'description' => 'Review note, or null.' ),
+					'canReview'      => array( 'type' => 'boolean', 'description' => 'Whether the current user can update review status.' ),
+				),
+				array( 'id', 'title', 'url', 'editUrl', 'path', 'wikiCategory', 'reviewStatus', 'reviewedBy', 'reviewedByName', 'reviewedAt', 'reviewNote', 'canReview' )
+			);
+
+		case 'wiki_index':
+			$entry = wp_mem_mcp_navigation_schema( 'wiki_entry' );
+			return wp_mem_mcp_object(
+				array(
+					'rootPageId'     => array( 'type' => 'integer', 'minimum' => 0, 'description' => 'Accessible wiki root page ID, or 0 if unset or inaccessible.' ),
+					'rootTitle'      => array( 'type' => array( 'string', 'null' ), 'description' => 'Accessible wiki root title, or null.' ),
+					'totalPages'     => array( 'type' => 'integer', 'minimum' => 0, 'description' => 'Count of readable categorized pages matching the query.' ),
+					'countsByStatus' => wp_mem_mcp_object(
+						array(
+							'verified'     => array( 'type' => 'integer', 'minimum' => 0 ),
+							'needs_review' => array( 'type' => 'integer', 'minimum' => 0 ),
+						),
+						array( 'verified', 'needs_review' )
+					),
+					'sections'       => wp_mem_mcp_object(
+						array(
+							'guides'    => wp_mem_mcp_list( $entry ),
+							'policies'  => wp_mem_mcp_list( $entry ),
+							'decisions' => wp_mem_mcp_list( $entry ),
+						),
+						array( 'guides', 'policies', 'decisions' )
+					),
+				),
+				array( 'rootPageId', 'rootTitle', 'totalPages', 'countsByStatus', 'sections' )
+			);
+	}
+
+	return array( 'type' => 'object' );
+}
+
+/**
+ * Execute get-tree: read accessible workspace tree, section partition, and user nav state.
+ *
+ * @param array<string, mixed> $input Validated input.
+ * @return array<string, mixed>|WP_Error
+ */
+function wp_mem_mcp_navigation_get_tree( array $input ) {
+	$data = wp_mem_mcp_request( 'GET', '/tree' );
+	if ( is_wp_error( $data ) ) {
+		return $data;
+	}
+
+	$section  = isset( $input['section'] ) ? (string) $input['section'] : 'all';
+	$pages    = isset( $data['pages'] ) && is_array( $data['pages'] ) ? $data['pages'] : array();
+	$personal = array();
+	$shared   = array();
+
+	foreach ( $pages as $page ) {
+		if ( ! is_array( $page ) ) {
+			continue;
+		}
+		if ( ( $page['section'] ?? '' ) === 'personal' ) {
+			$personal[] = $page;
+		} else {
+			$shared[] = $page;
+		}
+	}
+
+	if ( 'personal' === $section ) {
+		$pages  = $personal;
+		$shared = array();
+	} elseif ( 'shared' === $section ) {
+		$pages    = $shared;
+		$personal = array();
+	}
+
+	$pins = array();
+	foreach ( ( isset( $data['pins'] ) && is_array( $data['pins'] ) ? $data['pins'] : array() ) as $pin_id ) {
+		$pin_id = (int) $pin_id;
+		if ( wp_mem_mcp_navigation_can_read_document( $pin_id ) ) {
+			$pins[] = $pin_id;
+		}
+	}
+
+	$pin_items = array();
+	foreach ( ( isset( $data['pinItems'] ) && is_array( $data['pinItems'] ) ? $data['pinItems'] : array() ) as $item ) {
+		if ( is_array( $item ) && isset( $item['id'] ) && wp_mem_mcp_navigation_can_read_document( (int) $item['id'] ) ) {
+			$pin_items[] = $item;
+		}
+	}
+
+	$recents = array();
+	foreach ( ( isset( $data['recents'] ) && is_array( $data['recents'] ) ? $data['recents'] : array() ) as $item ) {
+		if ( is_array( $item ) && isset( $item['id'] ) && wp_mem_mcp_navigation_can_read_document( (int) $item['id'] ) ) {
+			$recents[] = $item;
+		}
+	}
+
+	$last_page_id = isset( $data['lastPageId'] ) ? (int) $data['lastPageId'] : 0;
+	if ( $last_page_id > 0 && ! wp_mem_mcp_navigation_can_read_document( $last_page_id ) ) {
+		$last_page_id = 0;
+	}
+
+	return array(
+		'section'    => $section,
+		'pages'      => array_values( $pages ),
+		'sections'   => array(
+			'personal' => array_values( $personal ),
+			'shared'   => array_values( $shared ),
+		),
+		'expanded'   => array_values( isset( $data['expanded'] ) && is_array( $data['expanded'] ) ? $data['expanded'] : array() ),
+		'pins'       => array_values( $pins ),
+		'pinItems'   => array_values( $pin_items ),
+		'recents'    => array_values( $recents ),
+		'lastPageId' => $last_page_id,
+	);
+}
+
+/**
+ * Permission callback for set-tree-branch.
+ *
+ * @param array<string, mixed> $input Validated input.
+ * @return bool|WP_Error
+ */
+function wp_mem_mcp_navigation_can_set_tree_branch( array $input ) {
+	if ( isset( $input['pageId'] ) ) {
+		$page_id = (int) $input['pageId'];
+		$user_id = (int) get_current_user_id();
+		if ( 'page' !== get_post_type( $page_id ) || wp_mem_tree_is_record( $page_id ) || ! wp_mem_tree_can_read_page( $page_id, $user_id ) ) {
+			return new WP_Error(
+				'wp_mem_forbidden',
+				__( 'You do not have access to this page.', 'wp-mem' ),
+				array( 'status' => 403 )
+			);
+		}
+	}
+
+	return wp_mem_tree_rest_permission();
+}
+
+/**
+ * Execute set-tree-branch: expand/collapse one branch or replace the expanded branch list.
+ *
+ * @param array<string, mixed> $input Validated input.
+ * @return array<string, mixed>|WP_Error
+ */
+function wp_mem_mcp_navigation_set_tree_branch( array $input ) {
+	$has_page = isset( $input['pageId'] );
+	$has_list = array_key_exists( 'expandedIds', $input );
+
+	if ( $has_page === $has_list ) {
+		return new WP_Error(
+			'wp_mem_invalid_params',
+			__( 'Provide either pageId with expanded, or expandedIds, not both.', 'wp-mem' ),
+			array( 'status' => 400 )
+		);
+	}
+
+	if ( $has_page ) {
+		if ( ! array_key_exists( 'expanded', $input ) || ! is_bool( $input['expanded'] ) ) {
+			return new WP_Error(
+				'wp_mem_invalid_params',
+				__( 'Provide a boolean expanded value when updating a single branch.', 'wp-mem' ),
+				array( 'status' => 400 )
+			);
+		}
+
+		return wp_mem_mcp_request(
+			'POST',
+			'/tree/expanded',
+			array(
+				'pageId'   => (int) $input['pageId'],
+				'expanded' => (bool) $input['expanded'],
+			)
+		);
+	}
+
+	if ( array_key_exists( 'expanded', $input ) ) {
+		return new WP_Error(
+			'wp_mem_invalid_params',
+			__( 'Do not combine expanded with expandedIds.', 'wp-mem' ),
+			array( 'status' => 400 )
+		);
+	}
+
+	$ids = array_map( 'intval', (array) $input['expandedIds'] );
+
+	return wp_mem_mcp_request(
+		'POST',
+		'/tree/expanded',
+		array( 'expanded' => array_values( $ids ) )
+	);
+}
+
+/**
+ * Execute record-page-visit while preserving strict recency order for rapid same-second visits.
+ *
+ * @param array<string, mixed> $input Validated input.
+ * @return array<string, mixed>|WP_Error
+ */
+function wp_mem_mcp_navigation_record_visit( array $input ) {
+	$user_id = (int) get_current_user_id();
+	$page_id = (int) $input['pageId'];
+
+	// Preserve strict relative recency if multiple visits occur within the same Unix second.
+	$stored = wp_mem_tree_normalize_recents( get_user_option( WP_MEM_TREE_OPT_RECENTS, $user_id ), 15 );
+	$now    = time();
+	if ( ! empty( $stored ) && (int) $stored[0]['visitedAt'] >= $now ) {
+		$shift = (int) $stored[0]['visitedAt'] - $now + 1;
+		foreach ( $stored as &$entry ) {
+			$entry['visitedAt'] = max( 0, (int) $entry['visitedAt'] - $shift );
+		}
+		unset( $entry );
+		update_user_option( $user_id, WP_MEM_TREE_OPT_RECENTS, $stored, false );
+	}
+
+	return wp_mem_mcp_request( 'POST', '/tree/visit', array( 'pageId' => $page_id ) );
+}
+
+/**
+ * Permission callback for quick-capture.
+ *
+ * @param array<string, mixed> $input Validated input.
+ * @return bool|WP_Error
+ */
+function wp_mem_mcp_navigation_can_capture( array $input ) {
+	if ( ! current_user_can( 'edit_pages' ) ) {
+		return new WP_Error(
+			'wp_mem_capture_forbidden',
+			__( 'You do not have permission to create notes or tasks in this workspace.', 'wp-mem' ),
+			array( 'status' => 403 )
+		);
+	}
+
+	$kind        = isset( $input['kind'] ) ? (string) $input['kind'] : 'note';
+	$database_id = isset( $input['databaseId'] ) ? (int) $input['databaseId'] : 0;
+	$parent_id   = isset( $input['parentId'] ) ? (int) $input['parentId'] : 0;
+
+	if ( 'task' === $kind && $database_id > 0 && ! wp_mem_commands_can_create_in_db( $database_id ) ) {
+		return new WP_Error(
+			'wp_mem_destination_forbidden',
+			__( 'You do not have permission to add tasks to the selected database.', 'wp-mem' ),
+			array( 'status' => 403 )
+		);
+	}
+
+	if ( 0 === $database_id && $parent_id > 0 ) {
+		if ( 'page' !== get_post_type( $parent_id ) || ! wp_mem_commands_can_edit_page( $parent_id ) ) {
+			return new WP_Error(
+				'wp_mem_parent_forbidden',
+				__( 'You do not have permission to add pages under the selected parent.', 'wp-mem' ),
+				array( 'status' => 403 )
+			);
+		}
+	}
+
+	return true;
+}
+
+/**
+ * Execute quick-capture: validate destination & date parameters, then dispatch to /capture.
+ *
+ * @param array<string, mixed> $input Validated input.
+ * @return array<string, mixed>|WP_Error
+ */
+function wp_mem_mcp_navigation_quick_capture( array $input ) {
+	$kind        = isset( $input['kind'] ) ? (string) $input['kind'] : 'note';
+	$title       = isset( $input['title'] ) ? trim( (string) $input['title'] ) : '';
+	$text        = isset( $input['text'] ) ? trim( (string) $input['text'] ) : '';
+	$database_id = isset( $input['databaseId'] ) ? (int) $input['databaseId'] : 0;
+	$parent_id   = isset( $input['parentId'] ) ? (int) $input['parentId'] : 0;
+	$due_date    = isset( $input['dueDate'] ) ? trim( (string) $input['dueDate'] ) : '';
+
+	if ( '' === $title && '' === $text ) {
+		return new WP_Error(
+			'wp_mem_capture_empty',
+			__( 'Enter a title or note before saving.', 'wp-mem' ),
+			array( 'status' => 400 )
+		);
+	}
+
+	if ( 'note' === $kind && $database_id > 0 ) {
+		return new WP_Error(
+			'wp_mem_invalid_destination',
+			__( 'A databaseId can only be used when kind is task.', 'wp-mem' ),
+			array( 'status' => 400 )
+		);
+	}
+
+	if ( $database_id > 0 && $parent_id > 0 ) {
+		return new WP_Error(
+			'wp_mem_invalid_destination',
+			__( 'Provide either databaseId or parentId, not both.', 'wp-mem' ),
+			array( 'status' => 400 )
+		);
+	}
+
+	if ( '' !== $due_date ) {
+		if ( 'task' !== $kind ) {
+			return new WP_Error(
+				'wp_mem_invalid_due_date',
+				__( 'A dueDate can only be set when kind is task.', 'wp-mem' ),
+				array( 'status' => 400 )
+			);
+		}
+		if ( '' === wp_mem_commands_normalize_date( $due_date ) ) {
+			return new WP_Error(
+				'wp_mem_invalid_due_date',
+				__( 'dueDate must be a valid calendar date in YYYY-MM-DD format.', 'wp-mem' ),
+				array( 'status' => 400 )
+			);
+		}
+	}
+
+	$payload = array(
+		'kind'  => $kind,
+		'title' => $title,
+		'text'  => $text,
+	);
+	if ( $database_id > 0 ) {
+		$payload['databaseId'] = $database_id;
+	}
+	if ( $parent_id > 0 ) {
+		$payload['parentId'] = $parent_id;
+	}
+	if ( '' !== $due_date ) {
+		$payload['dueDate'] = $due_date;
+	}
+	if ( isset( $input['clientRequestId'] ) && '' !== trim( (string) $input['clientRequestId'] ) ) {
+		$payload['clientRequestId'] = (string) $input['clientRequestId'];
+	}
+
+	$result = wp_mem_mcp_request( 'POST', '/capture', $payload );
+	if ( is_wp_error( $result ) ) {
+		return $result;
+	}
+
+	$post_id          = isset( $result['id'] ) ? (int) $result['id'] : 0;
+	$result['status'] = $post_id > 0 ? (string) get_post_status( $post_id ) : '';
+	if ( ! isset( $result['database'] ) ) {
+		$db_post            = ! empty( $result['databaseId'] ) ? get_post( (int) $result['databaseId'] ) : null;
+		$result['database'] = ( $db_post instanceof WP_Post ) ? wp_mem_commands_safe_title( $db_post ) : '';
+	}
+
+	return $result;
+}
+
+/**
+ * Execute search-workspace: validate date bounds and dispatch to GET /search.
+ *
+ * @param array<string, mixed> $input Validated input.
+ * @return array<string, mixed>|WP_Error
+ */
+function wp_mem_mcp_navigation_search_workspace( array $input ) {
+	$params = array();
+
+	if ( isset( $input['q'] ) ) {
+		$params['q'] = (string) $input['q'];
+	}
+	if ( isset( $input['type'] ) ) {
+		$params['type'] = (string) $input['type'];
+	}
+	if ( isset( $input['author'] ) ) {
+		$params['author'] = (int) $input['author'];
+	}
+	if ( isset( $input['limit'] ) ) {
+		$params['limit'] = (int) $input['limit'];
+	}
+
+	foreach ( array( 'from', 'to' ) as $date_key ) {
+		if ( isset( $input[ $date_key ] ) && '' !== trim( (string) $input[ $date_key ] ) ) {
+			$normalized = wp_mem_commands_normalize_date( (string) $input[ $date_key ] );
+			if ( '' === $normalized ) {
+				return new WP_Error(
+					'wp_mem_invalid_date',
+					sprintf(
+						/* translators: %s: filter parameter name */
+						__( 'Filter "%s" must be a valid calendar date in YYYY-MM-DD format.', 'wp-mem' ),
+						$date_key
+					),
+					array( 'status' => 400 )
+				);
+			}
+			$params[ $date_key ] = $normalized;
+		}
+	}
+
+	return wp_mem_mcp_request( 'GET', '/search', $params );
+}
+
+/**
+ * Execute jump-to-page: permission-aware title lookup without recording a visit.
+ *
+ * @param array<string, mixed> $input Validated input.
+ * @return array<string, mixed>|WP_Error
+ */
+function wp_mem_mcp_navigation_jump_to_page( array $input ) {
+	$query = trim( (string) ( $input['query'] ?? '' ) );
+	if ( '' === $query ) {
+		return new WP_Error(
+			'wp_mem_empty_query',
+			__( 'Enter a page title or phrase to jump to.', 'wp-mem' ),
+			array( 'status' => 400 )
+		);
+	}
+
+	$type  = isset( $input['type'] ) ? (string) $input['type'] : 'all';
+	$limit = isset( $input['limit'] ) ? max( 1, min( 50, (int) $input['limit'] ) ) : 10;
+
+	$user_id       = (int) get_current_user_id();
+	$workspace_url = function_exists( 'wp_mem_entry_workspace_url' )
+		? rtrim( (string) wp_mem_entry_workspace_url(), '/' ) . '/'
+		: home_url( '/' );
+	$lower_query   = function_exists( 'mb_strtolower' ) ? mb_strtolower( $query, 'UTF-8' ) : strtolower( $query );
+
+	$post_types = 'post' === $type ? 'post' : WP_MEM_DOCUMENT_TYPES;
+	$candidates = wp_mem_workspace_posts(
+		array(
+			'post_type'              => $post_types,
+			'post_status'            => array( 'publish', 'private', 'draft', 'pending', 'future' ),
+			'suppress_filters'       => false,
+			'orderby'                => array(
+				'modified' => 'DESC',
+				'ID'       => 'DESC',
+			),
+			'no_found_rows'          => true,
+			'update_post_term_cache' => false,
+		)
+	);
+
+	$matches    = array();
+	$page_cache = array();
+	$db_cache   = array();
+
+	foreach ( $candidates as $post ) {
+		if ( ! ( $post instanceof WP_Post ) || ! wp_mem_commands_can_read_page( $post ) ) {
+			continue;
+		}
+
+		$page_cache[ $post->ID ] = $post;
+
+		$db_id     = absint( get_post_meta( $post->ID, '_wp_mem_db', true ) );
+		$is_record = $db_id > 0;
+		$kind      = $is_record ? 'record' : (string) $post->post_type;
+		if ( 'all' !== $type && $kind !== $type ) {
+			continue;
+		}
+
+		$title = wp_mem_commands_safe_title( $post );
+		$pos   = wp_mem_commands_stripos( $title, $query );
+		if ( false === $pos ) {
+			continue;
+		}
+
+		$lower_title = function_exists( 'mb_strtolower' ) ? mb_strtolower( $title, 'UTF-8' ) : strtolower( $title );
+		if ( $lower_title === $lower_query ) {
+			$rank = 0;
+		} elseif ( 0 === $pos ) {
+			$rank = 1;
+		} elseif ( preg_match( '/(?:^|[\s\/\-_:(])' . preg_quote( $lower_query, '/' ) . '/u', $lower_title ) ) {
+			$rank = 2;
+		} else {
+			$rank = 3;
+		}
+
+		$context = '';
+		if ( $is_record ) {
+			if ( ! isset( $db_cache[ $db_id ] ) ) {
+				$db_post            = get_post( $db_id );
+				$db_cache[ $db_id ] = ( $db_post instanceof WP_Post ) ? wp_mem_commands_safe_title( $db_post ) : __( 'Database', 'wp-mem' );
+			}
+			$context = $db_cache[ $db_id ];
+		} elseif ( 'page' === $post->post_type && $post->post_parent > 0 ) {
+			$parent_post = $page_cache[ $post->post_parent ] ?? get_post( $post->post_parent );
+			if ( $parent_post instanceof WP_Post && 'page' === $parent_post->post_type && wp_mem_commands_can_read_page( $parent_post ) ) {
+				$context = wp_mem_commands_safe_title( $parent_post );
+			}
+		}
+
+		$dates = wp_mem_commands_format_dates( $post->post_modified_gmt, $post->post_modified );
+		$item  = array(
+			'pageId'       => (int) $post->ID,
+			'title'        => $title,
+			'type'         => $kind,
+			'status'       => (string) $post->post_status,
+			'section'      => wp_mem_tree_classify_section( $post, $user_id ),
+			'context'      => $context,
+			'updatedAt'    => $dates['iso'],
+			'route'        => array(
+				'view' => 'read',
+				'id'   => (int) $post->ID,
+			),
+			'workspaceUrl' => $workspace_url . '#/read/' . (int) $post->ID,
+			'_rank'        => $rank,
+			'_ts'          => $dates['ts'],
+		);
+
+		if ( $is_record ) {
+			$item['databaseId']    = $db_id;
+			$item['databaseRoute'] = array(
+				'view' => 'database',
+				'id'   => $db_id,
+			);
+		}
+
+		$matches[] = $item;
+	}
+
+	usort(
+		$matches,
+		static function ( array $a, array $b ): int {
+			if ( $a['_rank'] !== $b['_rank'] ) {
+				return $a['_rank'] <=> $b['_rank'];
+			}
+			if ( $a['_ts'] !== $b['_ts'] ) {
+				return $b['_ts'] <=> $a['_ts'];
+			}
+			$title_cmp = strcasecmp( $a['title'], $b['title'] );
+			if ( 0 !== $title_cmp ) {
+				return $title_cmp;
+			}
+			return $b['pageId'] <=> $a['pageId'];
+		}
+	);
+
+	$total   = count( $matches );
+	$trimmed = array_slice( $matches, 0, $limit );
+	foreach ( $trimmed as &$match ) {
+		unset( $match['_rank'], $match['_ts'] );
+	}
+	unset( $match );
+
+	return array(
+		'query'               => $query,
+		'total'               => $total,
+		'matches'             => array_values( $trimmed ),
+		'openAbility'         => 'wp-mem/get-document',
+		'recordVisitAbility'  => 'wp-mem/record-page-visit',
+	);
+}
+
+/**
+ * Harden a wiki index payload against password-protected or inaccessible root disclosure,
+ * and apply optional search/category/status filters while recomputing totals.
+ *
+ * @param array<string, mixed> $index   Raw wiki index from REST endpoint.
+ * @param array<string, mixed> $filters Optional query, category, reviewStatus filters.
+ * @return array<string, mixed>
+ */
+function wp_mem_mcp_navigation_filter_wiki_index( array $index, array $filters = array() ): array {
+	$user_id       = (int) get_current_user_id();
+	$query         = isset( $filters['query'] ) ? trim( (string) $filters['query'] ) : '';
+	$category      = isset( $filters['category'] ) ? (string) $filters['category'] : 'all';
+	$review_status = isset( $filters['reviewStatus'] ) ? (string) $filters['reviewStatus'] : 'all';
+
+	// Do not disclose the ID of an inaccessible configured root page.
+	$root_id    = isset( $index['rootPageId'] ) ? (int) $index['rootPageId'] : 0;
+	$root_title = $index['rootTitle'] ?? null;
+	if ( null === $root_title ) {
+		$root_id = 0;
+	} elseif ( $root_id > 0 ) {
+		$root_post = get_post( $root_id );
+		if ( ! ( $root_post instanceof WP_Post ) || ( ! empty( $root_post->post_password ) && ! wp_mem_tree_can_read_page( $root_post, $user_id ) ) ) {
+			return array(
+				'rootPageId'     => 0,
+				'rootTitle'      => null,
+				'totalPages'     => 0,
+				'countsByStatus' => array(
+					'verified'     => 0,
+					'needs_review' => 0,
+				),
+				'sections'       => array(
+					'guides'    => array(),
+					'policies'  => array(),
+					'decisions' => array(),
+				),
+			);
+		}
+	}
+
+	$category_to_section = array(
+		'guide'    => 'guides',
+		'policy'   => 'policies',
+		'decision' => 'decisions',
+	);
+
+	$raw_sections = isset( $index['sections'] ) && is_array( $index['sections'] ) ? $index['sections'] : array();
+	$out_sections = array(
+		'guides'    => array(),
+		'policies'  => array(),
+		'decisions' => array(),
+	);
+	$counts       = array(
+		'verified'     => 0,
+		'needs_review' => 0,
+	);
+	$total        = 0;
+
+	foreach ( array( 'guides', 'policies', 'decisions' ) as $section_key ) {
+		if ( 'all' !== $category && ( $category_to_section[ $category ] ?? '' ) !== $section_key ) {
+			continue;
+		}
+
+		$entries = isset( $raw_sections[ $section_key ] ) && is_array( $raw_sections[ $section_key ] )
+			? $raw_sections[ $section_key ]
+			: array();
+
+		foreach ( $entries as $entry ) {
+			if ( ! is_array( $entry ) || empty( $entry['id'] ) ) {
+				continue;
+			}
+
+			$post = get_post( (int) $entry['id'] );
+			if ( ! ( $post instanceof WP_Post ) || wp_mem_tree_is_record( (int) $post->ID ) ) {
+				continue;
+			}
+			if ( ! empty( $post->post_password ) && ! wp_mem_tree_can_read_page( $post, $user_id ) ) {
+				continue;
+			}
+
+			$entry_status = $entry['reviewStatus'] ?? null;
+			if ( 'verified' === $review_status && 'verified' !== $entry_status ) {
+				continue;
+			}
+			if ( 'needs_review' === $review_status && 'needs_review' !== $entry_status ) {
+				continue;
+			}
+			if ( 'unreviewed' === $review_status && null !== $entry_status && '' !== $entry_status ) {
+				continue;
+			}
+
+			if ( '' !== $query ) {
+				$haystack = implode(
+					' ',
+					array_filter(
+						array(
+							(string) ( $entry['title'] ?? '' ),
+							implode( ' / ', is_array( $entry['path'] ?? null ) ? $entry['path'] : array() ),
+							(string) ( $entry['reviewNote'] ?? '' ),
+							(string) ( $entry['reviewedByName'] ?? '' ),
+							(string) ( $entry['wikiCategory'] ?? '' ),
+						),
+						'strlen'
+					)
+				);
+				if ( false === wp_mem_commands_stripos( $haystack, $query ) ) {
+					continue;
+				}
+			}
+
+			$out_sections[ $section_key ][] = $entry;
+			++$total;
+			if ( 'verified' === $entry_status || 'needs_review' === $entry_status ) {
+				++$counts[ $entry_status ];
+			}
+		}
+	}
+
+	return array(
+		'rootPageId'     => $root_id,
+		'rootTitle'      => $root_title,
+		'totalPages'     => $total,
+		'countsByStatus' => $counts,
+		'sections'       => $out_sections,
+	);
+}
+
+/**
+ * Execute get-wiki-index: read capability-filtered, searchable wiki index.
+ *
+ * @param array<string, mixed> $input Validated input.
+ * @return array<string, mixed>|WP_Error
+ */
+function wp_mem_mcp_navigation_get_wiki_index( array $input ) {
+	$params = array();
+	if ( isset( $input['rootPageId'] ) ) {
+		$params['root_page_id'] = (int) $input['rootPageId'];
+	}
+
+	$data = wp_mem_mcp_request( 'GET', '/wiki/index', $params );
+	if ( is_wp_error( $data ) ) {
+		return $data;
+	}
+
+	return wp_mem_mcp_navigation_filter_wiki_index( $data, $input );
+}
+
+/**
+ * Permission callback for set-wiki-root.
+ *
+ * @param array<string, mixed> $input Validated input.
+ * @return bool|WP_Error
+ */
+function wp_mem_mcp_navigation_can_set_wiki_root( array $input ) {
+	if ( ! current_user_can( 'edit_pages' ) ) {
+		return new WP_Error(
+			'forbidden',
+			__( 'You are not allowed to configure the wiki root page.', 'wp-mem' ),
+			array( 'status' => 403 )
+		);
+	}
+
+	$root_page_id = isset( $input['rootPageId'] ) ? (int) $input['rootPageId'] : 0;
+	if ( $root_page_id > 0 ) {
+		if ( wp_mem_tree_is_record( $root_page_id )
+			|| ! class_exists( 'WP_Mem_Feature_38_Wiki' )
+			|| ! WP_Mem_Feature_38_Wiki::can_read_page( $root_page_id )
+			|| ! wp_mem_tree_can_read_page( $root_page_id, (int) get_current_user_id() ) ) {
+			return new WP_Error(
+				'forbidden',
+				__( 'Selected wiki root page is not accessible.', 'wp-mem' ),
+				array( 'status' => 403 )
+			);
+		}
+	}
+
+	return true;
+}
+
+/**
+ * Execute set-wiki-root: set or clear the team wiki root page.
+ *
+ * @param array<string, mixed> $input Validated input.
+ * @return array<string, mixed>|WP_Error
+ */
+function wp_mem_mcp_navigation_set_wiki_root( array $input ) {
+	$root_page_id = (int) $input['rootPageId'];
+	$result       = wp_mem_mcp_request( 'POST', '/wiki/root', array( 'root_page_id' => $root_page_id ) );
+	if ( is_wp_error( $result ) ) {
+		return $result;
+	}
+
+	if ( isset( $result['index'] ) && is_array( $result['index'] ) ) {
+		$result['index'] = wp_mem_mcp_navigation_filter_wiki_index( $result['index'] );
+	}
+
+	return $result;
+}
+
+/**
+ * Permission callback for review-wiki-page.
+ *
+ * @param array<string, mixed> $input Validated input.
+ * @return bool|WP_Error
+ */
+function wp_mem_mcp_navigation_can_review_wiki_page( array $input ) {
+	$page_id = isset( $input['pageId'] ) ? (int) $input['pageId'] : 0;
+	if ( $page_id <= 0
+		|| wp_mem_tree_is_record( $page_id )
+		|| ! class_exists( 'WP_Mem_Feature_38_Wiki' )
+		|| ! WP_Mem_Feature_38_Wiki::can_review_page( $page_id ) ) {
+		return new WP_Error(
+			'forbidden',
+			__( 'You are not allowed to update review status for this page.', 'wp-mem' ),
+			array( 'status' => 403 )
+		);
+	}
+
+	return true;
+}
+
+/**
+ * Execute review-wiki-page: update wiki verification state, note, and optional category.
+ *
+ * @param array<string, mixed> $input Validated input.
+ * @return array<string, mixed>|WP_Error
+ */
+function wp_mem_mcp_navigation_review_wiki_page( array $input ) {
+	$page_id = (int) $input['pageId'];
+	$body    = array(
+		'status' => (string) $input['status'],
+	);
+
+	if ( array_key_exists( 'note', $input ) ) {
+		$body['note'] = (string) $input['note'];
+	}
+	if ( array_key_exists( 'category', $input ) ) {
+		$body['category'] = (string) $input['category'];
+	}
+	if ( isset( $input['rootPageId'] ) ) {
+		$body['root_page_id'] = (int) $input['rootPageId'];
+	}
+
+	$result = wp_mem_mcp_request( 'POST', '/wiki/pages/' . $page_id . '/review', $body );
+	if ( is_wp_error( $result ) ) {
+		return $result;
+	}
+
+	if ( isset( $result['index'] ) && is_array( $result['index'] ) ) {
+		$result['index'] = wp_mem_mcp_navigation_filter_wiki_index( $result['index'] );
+	}
+
+	return $result;
+}
+
+/**
+ * Permission callback for get-command-guide (checks optional pageId readability).
+ *
+ * @param array<string, mixed> $input Validated input.
+ * @return bool|WP_Error
+ */
+function wp_mem_mcp_navigation_can_get_command_guide( array $input ) {
+	if ( isset( $input['pageId'] ) ) {
+		if ( ! wp_mem_mcp_navigation_can_read_document( (int) $input['pageId'] ) ) {
+			return new WP_Error(
+				'wp_mem_forbidden',
+				__( 'You do not have access to this page.', 'wp-mem' ),
+				array( 'status' => 403 )
+			);
+		}
+	}
+
+	return true;
+}
+
+/**
+ * Build the permission-filtered keyboard command and shortcut catalog (#17).
+ *
+ * @param array<string, mixed> $input Validated input.
+ * @return array<string, mixed>
+ */
+function wp_mem_mcp_navigation_get_command_guide( array $input ): array {
+	$page_id  = isset( $input['pageId'] ) ? (int) $input['pageId'] : 0;
+	$platform = isset( $input['platform'] ) ? (string) $input['platform'] : 'standard';
+	$category = isset( $input['category'] ) ? (string) $input['category'] : 'all';
+	$query    = isset( $input['query'] ) ? trim( (string) $input['query'] ) : '';
+
+	$perms = wp_mem_mcp_navigation_user_permissions( $page_id );
+	$mods  = wp_mem_mcp_navigation_platform_mods( $platform );
+	$mod   = $mods['mod'];
+	$shift = $mods['shiftMod'];
+
+	$definitions = array(
+		// Workspace navigation & discovery (readable by all signed-in users).
+		array(
+			'id'                    => 'search',
+			'label'                 => 'Open workspace search & command palette',
+			'category'              => 'navigation',
+			'scope'                 => 'workspace',
+			'keys'                  => $mod . 'K',
+			'alternateKeys'         => array( 'Ctrl+K', '⌘K' ),
+			'description'           => 'Search across readable pages, posts, comments, and database records, or jump to a page by title.',
+			'keywords'              => array( 'search', 'palette', 'find', 'filter', 'jump', 'command' ),
+			'abilities'             => array( 'wp-mem/search-workspace', 'wp-mem/jump-to-page' ),
+			'operationalEquivalent' => 'Call search-workspace for full filtered search, or jump-to-page for quick title lookup.',
+			'allowed'               => true,
+		),
+		array(
+			'id'                    => 'jump-to-page',
+			'label'                 => 'Jump to a page by title',
+			'category'              => 'navigation',
+			'scope'                 => 'workspace',
+			'keys'                  => $mod . 'K',
+			'alternateKeys'         => array( 'Ctrl+K', '⌘K' ),
+			'description'           => 'Resolve matching readable workspace pages by title and open the selected page.',
+			'keywords'              => array( 'jump', 'goto', 'open', 'title', 'navigate', 'page' ),
+			'abilities'             => array( 'wp-mem/jump-to-page', 'wp-mem/get-document', 'wp-mem/record-page-visit' ),
+			'operationalEquivalent' => 'Call jump-to-page to find matches, then open the chosen pageId and optionally call record-page-visit.',
+			'allowed'               => true,
+		),
+		array(
+			'id'                    => 'toggle-sidebar',
+			'label'                 => 'Browse or toggle sidebar page tree',
+			'category'              => 'navigation',
+			'scope'                 => 'workspace',
+			'keys'                  => $mod . '\\',
+			'alternateKeys'         => array( 'Ctrl+\\', '⌘\\' ),
+			'description'           => 'Browse the personal and shared sidebar hierarchy, pinned favorites, and recents, or expand/collapse branches.',
+			'keywords'              => array( 'sidebar', 'tree', 'branch', 'expand', 'collapse', 'favorites', 'recents' ),
+			'abilities'             => array( 'wp-mem/get-tree', 'wp-mem/set-tree-branch', 'wp-mem/pin-page' ),
+			'operationalEquivalent' => 'Call get-tree to inspect sidebar sections and state, set-tree-branch to expand/collapse, and pin-page for favorites.',
+			'allowed'               => true,
+		),
+		array(
+			'id'                    => 'find-in-page',
+			'label'                 => 'Find text in the current document',
+			'category'              => 'navigation',
+			'scope'                 => 'workspace',
+			'keys'                  => $mod . 'F',
+			'alternateKeys'         => array( 'Ctrl+F', '⌘F' ),
+			'description'           => 'Search for occurrences within a single readable document without modifying it.',
+			'keywords'              => array( 'find', 'in-page', 'search', 'highlight', 'match' ),
+			'abilities'             => array( 'wp-mem/find-in-document' ),
+			'operationalEquivalent' => 'Call the in-document search ability on the target pageId.',
+			'allowed'               => true,
+		),
+		array(
+			'id'                    => 'navigate-results',
+			'label'                 => 'Move through search results',
+			'category'              => 'navigation',
+			'scope'                 => 'workspace',
+			'keys'                  => '↑ / ↓',
+			'alternateKeys'         => array( 'ArrowUp', 'ArrowDown' ),
+			'description'           => 'Step through ordered search or title-jump matches.',
+			'keywords'              => array( 'arrow', 'up', 'down', 'results', 'select', 'list' ),
+			'abilities'             => array( 'wp-mem/search-workspace', 'wp-mem/jump-to-page' ),
+			'operationalEquivalent' => 'Inspect the ordered results/matches array returned by search-workspace or jump-to-page.',
+			'allowed'               => true,
+		),
+		array(
+			'id'                    => 'open-selected',
+			'label'                 => 'Open selected page or result',
+			'category'              => 'navigation',
+			'scope'                 => 'workspace',
+			'keys'                  => 'Enter',
+			'alternateKeys'         => array( 'Enter', 'Return' ),
+			'description'           => 'Open the chosen readable page and optionally record the visit in Recent.',
+			'keywords'              => array( 'open', 'enter', 'read', 'document', 'visit' ),
+			'abilities'             => array( 'wp-mem/get-document', 'wp-mem/record-page-visit' ),
+			'operationalEquivalent' => 'Call get-document with the chosen pageId, and record-page-visit to update Recent.',
+			'allowed'               => true,
+		),
+		array(
+			'id'                    => 'inbox',
+			'label'                 => 'Open workspace Inbox',
+			'category'              => 'workspace',
+			'scope'                 => 'workspace',
+			'keys'                  => $shift . 'U',
+			'alternateKeys'         => array( 'Ctrl+Shift+U', '⌘⇧U' ),
+			'description'           => 'Review permitted mention and discussion notifications and mark items read.',
+			'keywords'              => array( 'inbox', 'notifications', 'unread', 'mentions', 'updates' ),
+			'abilities'             => array( 'wp-mem/get-inbox', 'wp-mem/mark-inbox-read' ),
+			'operationalEquivalent' => 'Call the inbox read and mark-read abilities for the authenticated user.',
+			'allowed'               => true,
+		),
+		array(
+			'id'                    => 'help',
+			'label'                 => 'Open Workspace help',
+			'category'              => 'workspace',
+			'scope'                 => 'workspace',
+			'keys'                  => '?',
+			'alternateKeys'         => array( '?' ),
+			'description'           => 'Browse role-aware workspace documentation topics and keyboard shortcuts.',
+			'keywords'              => array( 'help', 'docs', 'documentation', 'guide', 'shortcuts' ),
+			'abilities'             => array( 'wp-mem/get-workspace-help', 'wp-mem/get-command-guide' ),
+			'operationalEquivalent' => 'Call get-workspace-help for structured topics or get-command-guide for shortcut mappings.',
+			'allowed'               => true,
+		),
+		array(
+			'id'                    => 'dismiss-overlay',
+			'label'                 => 'Close open dialog and restore focus',
+			'category'              => 'navigation',
+			'scope'                 => 'workspace',
+			'keys'                  => 'Esc',
+			'alternateKeys'         => array( 'Escape', 'Esc' ),
+			'description'           => 'Dismiss an open modal, command palette, or inserter without saving pending changes.',
+			'keywords'              => array( 'escape', 'esc', 'close', 'cancel', 'dismiss', 'dialog' ),
+			'abilities'             => array(),
+			'operationalEquivalent' => 'Omit further changes to cancel without saving.',
+			'allowed'               => true,
+		),
+
+		// Creation shortcuts (require page/post creation capabilities).
+		array(
+			'id'                    => 'quick-capture',
+			'label'                 => 'Open Quick capture (note or task)',
+			'category'              => 'insertion',
+			'scope'                 => 'workspace',
+			'keys'                  => $shift . 'K',
+			'alternateKeys'         => array( 'Ctrl+Shift+K', '⌘⇧K' ),
+			'description'           => 'Capture a personal draft note or a task inside a permitted database without leaving the current page.',
+			'keywords'              => array( 'capture', 'note', 'task', 'todo', 'quick', 'create' ),
+			'abilities'             => array( 'wp-mem/list-capture-destinations', 'wp-mem/quick-capture' ),
+			'operationalEquivalent' => 'Call list-capture-destinations to see permitted databases, then quick-capture to create a note or task.',
+			'allowed'               => $perms['canCreate'],
+		),
+		array(
+			'id'                    => 'new-page',
+			'label'                 => 'Create a new page',
+			'category'              => 'insertion',
+			'scope'                 => 'workspace',
+			'keys'                  => 'Palette: New page',
+			'alternateKeys'         => array( 'Ctrl+K → New page', '⌘K → New page' ),
+			'description'           => 'Create a new private draft page in the workspace.',
+			'keywords'              => array( 'new', 'create', 'page', 'draft' ),
+			'abilities'             => array( 'wp-mem/create-document' ),
+			'operationalEquivalent' => 'Call the document creation ability with a title and optional parentId.',
+			'allowed'               => $perms['canCreate'],
+		),
+		array(
+			'id'                    => 'new-post',
+			'label'                 => 'Create a new post',
+			'category'              => 'insertion',
+			'scope'                 => 'workspace',
+			'keys'                  => 'Palette: New post',
+			'alternateKeys'         => array( 'Ctrl+K → New post', '⌘K → New post' ),
+			'description'           => 'Create a new private draft post in the workspace.',
+			'keywords'              => array( 'new', 'create', 'post', 'draft' ),
+			'abilities'             => array( 'wp-mem/create-document' ),
+			'operationalEquivalent' => 'Call the document creation ability with postType set to post.',
+			'allowed'               => $perms['canCreatePost'],
+		),
+
+		// Editor commands (require edit permission on pages or the specified pageId).
+		array(
+			'id'                    => 'navigate-regions',
+			'label'                 => 'Navigate between editor regions',
+			'category'              => 'navigation',
+			'scope'                 => 'editor',
+			'keys'                  => 'Ctrl+`',
+			'alternateKeys'         => array( 'Ctrl+`', 'Control+Backquote' ),
+			'description'           => 'Move keyboard focus across Gutenberg editor regions (toolbar, canvas, settings).',
+			'keywords'              => array( 'region', 'focus', 'editor', 'gutenberg', 'navigate', 'backquote' ),
+			'abilities'             => array( 'wp-mem/get-document', 'wp-mem/get-document-blocks' ),
+			'operationalEquivalent' => 'Call get-document for page metadata and get-document-blocks for editable blocks.',
+			'allowed'               => $perms['canEditTarget'],
+		),
+		array(
+			'id'                    => 'insert-block',
+			'label'                 => 'Insert a new block',
+			'category'              => 'insertion',
+			'scope'                 => 'editor',
+			'keys'                  => 'Enter',
+			'alternateKeys'         => array( 'Enter', 'Return' ),
+			'description'           => 'Insert a paragraph or structured workspace block at a document position.',
+			'keywords'              => array( 'insert', 'block', 'paragraph', 'heading', 'list', 'checklist', 'callout' ),
+			'abilities'             => array( 'wp-mem/insert-block' ),
+			'operationalEquivalent' => 'Call the block insertion ability on the editable document with block type and position.',
+			'allowed'               => $perms['canEditTarget'],
+		),
+		array(
+			'id'                    => 'slash-insert',
+			'label'                 => 'Insert a block via slash command',
+			'category'              => 'insertion',
+			'scope'                 => 'editor',
+			'keys'                  => '/',
+			'alternateKeys'         => array( '/' ),
+			'description'           => 'Look up a supported block by slash command name or alias and insert it.',
+			'keywords'              => array( 'slash', 'inserter', 'command', 'block', 'insert' ),
+			'abilities'             => array( 'wp-mem/insert-block' ),
+			'operationalEquivalent' => 'Pass a command such as /quote to insert-block with a pageId and optional position.',
+			'allowed'               => $perms['canEditTarget'],
+		),
+		array(
+			'id'                    => 'format-bold',
+			'label'                 => 'Toggle bold formatting',
+			'category'              => 'formatting',
+			'scope'                 => 'editor',
+			'keys'                  => $mod . 'B',
+			'alternateKeys'         => array( 'Ctrl+B', '⌘B' ),
+			'description'           => 'Apply or remove bold inline formatting on a selected text range.',
+			'keywords'              => array( 'bold', 'strong', 'format', 'inline', 'style' ),
+			'abilities'             => array( 'wp-mem/format-inline-text' ),
+			'operationalEquivalent' => 'Call the inline formatting ability with bold styling on the target block and range.',
+			'allowed'               => $perms['canEditTarget'],
+		),
+		array(
+			'id'                    => 'format-italic',
+			'label'                 => 'Toggle italic formatting',
+			'category'              => 'formatting',
+			'scope'                 => 'editor',
+			'keys'                  => $mod . 'I',
+			'alternateKeys'         => array( 'Ctrl+I', '⌘I' ),
+			'description'           => 'Apply or remove italic inline formatting on a selected text range.',
+			'keywords'              => array( 'italic', 'emphasis', 'format', 'inline', 'style' ),
+			'abilities'             => array( 'wp-mem/format-inline-text' ),
+			'operationalEquivalent' => 'Call the inline formatting ability with italic styling on the target block and range.',
+			'allowed'               => $perms['canEditTarget'],
+		),
+		array(
+			'id'                    => 'format-link',
+			'label'                 => 'Add or edit an inline link',
+			'category'              => 'formatting',
+			'scope'                 => 'editor',
+			'keys'                  => $mod . 'K (in editor)',
+			'alternateKeys'         => array( 'Ctrl+K', '⌘K' ),
+			'description'           => 'Attach, retarget, or remove a safe link on a text range in the block editor.',
+			'keywords'              => array( 'link', 'url', 'href', 'format', 'inline' ),
+			'abilities'             => array( 'wp-mem/format-inline-text' ),
+			'operationalEquivalent' => 'Call the inline formatting or page-link ability with the target range and validated destination.',
+			'allowed'               => $perms['canEditTarget'],
+		),
+		array(
+			'id'                    => 'save-page',
+			'label'                 => 'Save document changes',
+			'category'              => 'saving',
+			'scope'                 => 'editor',
+			'keys'                  => $mod . 'S',
+			'alternateKeys'         => array( 'Ctrl+S', '⌘S' ),
+			'description'           => 'Persist title, content, or status edits to the authorized workspace document.',
+			'keywords'              => array( 'save', 'update', 'persist', 'commit', 'document' ),
+			'abilities'             => array( 'wp-mem/update-document' ),
+			'operationalEquivalent' => 'Call the document update ability with the pageId and updated title or content.',
+			'allowed'               => $perms['canEditTarget'],
+		),
+		array(
+			'id'                    => 'undo',
+			'label'                 => 'Undo recent document change',
+			'category'              => 'undo',
+			'scope'                 => 'editor',
+			'keys'                  => $mod . 'Z',
+			'alternateKeys'         => array( 'Ctrl+Z', '⌘Z' ),
+			'description'           => 'Revert a saved edit by restoring a previous revision of the document.',
+			'keywords'              => array( 'undo', 'revert', 'restore', 'revision', 'history', 'rollback' ),
+			'abilities'             => array( 'wp-mem/list-revisions', 'wp-mem/restore-revision' ),
+			'operationalEquivalent' => 'Inspect saved revisions and call the revision restore ability to undo a previous save.',
+			'allowed'               => $page_id ? wp_mem_mcp_transfer_can_edit_revisions( $input ) : $perms['canEditPages'],
+		),
+	);
+
+	$commands = array();
+	foreach ( $definitions as $def ) {
+		if ( empty( $def['allowed'] ) ) {
+			continue;
+		}
+		if ( 'all' !== $category && $def['category'] !== $category ) {
+			continue;
+		}
+
+		if ( '' !== $query ) {
+			$haystack = implode(
+				' ',
+				array(
+					$def['id'],
+					$def['label'],
+					$def['category'],
+					$def['scope'],
+					$def['keys'],
+					implode( ' ', $def['alternateKeys'] ),
+					$def['description'],
+					implode( ' ', $def['keywords'] ),
+				)
+			);
+			if ( false === wp_mem_commands_stripos( $haystack, $query ) ) {
+				continue;
+			}
+		}
+
+		$abilities = $def['abilities'];
+		$commands[] = array(
+			'id'                    => $def['id'],
+			'label'                 => $def['label'],
+			'category'              => $def['category'],
+			'scope'                 => $def['scope'],
+			'keys'                  => $def['keys'],
+			'alternateKeys'         => $def['alternateKeys'],
+			'description'           => $def['description'],
+			'keywords'              => $def['keywords'],
+			'abilities'             => $abilities,
+			'registeredAbilities'   => array_values( array_filter( $abilities, 'wp_has_ability' ) ),
+			'operationalEquivalent' => $def['operationalEquivalent'],
+		);
+	}
+
+	return array(
+		'query'       => $query,
+		'category'    => $category,
+		'platform'    => $platform,
+		'pageId'      => $page_id,
+		'permissions' => $perms,
+		'total'       => count( $commands ),
+		'commands'    => array_values( $commands ),
+	);
+}
+
+/**
+ * Build searchable, role-aware help topics aligned with buildHelpTopics() in src/admin/commands.mjs (#39).
+ *
+ * @param array<string, mixed> $input Validated input.
+ * @return array<string, mixed>
+ */
+function wp_mem_mcp_navigation_get_workspace_help( array $input ): array {
+	$query    = isset( $input['query'] ) ? trim( (string) $input['query'] ) : '';
+	$topic_id = isset( $input['topic'] ) ? (string) $input['topic'] : 'all';
+	$platform = isset( $input['platform'] ) ? (string) $input['platform'] : 'standard';
+
+	$perms = wp_mem_mcp_navigation_user_permissions();
+	$mods  = wp_mem_mcp_navigation_platform_mods( $platform );
+	$mod   = $mods['mod'];
+	$shift = $mods['shiftMod'];
+
+	$modules       = function_exists( 'wp_mem_entry_module_order' ) ? wp_mem_entry_module_order() : array();
+	$has_databases = empty( $modules ) || in_array( 'databases', $modules, true );
+	$has_sharing   = empty( $modules ) || in_array( 'sharing', $modules, true );
+	$has_transfer  = empty( $modules ) || in_array( 'transfer', $modules, true );
+
+	$editing_steps = array(
+		'Open a page or post from the sidebar, Favorites, Recent, or Search.',
+	);
+	if ( $perms['canCreate'] ) {
+		$editing_steps[] = 'Choose New page to start a page in the block editor.';
+	}
+	if ( $perms['canCreatePost'] ) {
+		$editing_steps[] = 'Choose New post to start a post in the block editor.';
+	}
+	$editing_steps[] = 'When you have permission to change an item, its toolbar includes Edit.';
+	$editing_steps[] = 'New posts and pages publish privately. Choose Public in the WordPress visibility settings to let visitors read them.';
+
+	$editing_abilities = array( 'wp-mem/get-tree', 'wp-mem/get-document', 'wp-mem/search-workspace', 'wp-mem/jump-to-page' );
+	if ( $perms['canCreate'] || $perms['canCreatePost'] ) {
+		$editing_abilities[] = 'wp-mem/create-document';
+	}
+	if ( $perms['canEditPages'] ) {
+		$editing_abilities = array_merge(
+			$editing_abilities,
+			array( 'wp-mem/update-document', 'wp-mem/list-block-types', 'wp-mem/insert-block', 'wp-mem/format-inline-text', 'wp-mem/restore-revision' )
+		);
+	}
+
+	$capture_steps = $perms['canCreate']
+		? array(
+			"Press {$shift}K (or click Quick capture) to jot down a note or task without losing your current page.",
+			$has_databases
+				? 'Switch to Task to file an item with status To do into any database you can edit.'
+				: 'Switch to Task to save a task with status To do.',
+			"Press {$shift}U (or click Inbox) to review permitted updates and mark them read.",
+		)
+		: array(
+			"Press {$shift}U (or click Inbox) to review updates on pages you can read and mark them read.",
+			'Quick capture requires page creation permissions.',
+		);
+
+	$capture_abilities = $perms['canCreate']
+		? array( 'wp-mem/list-capture-destinations', 'wp-mem/quick-capture', 'wp-mem/get-inbox', 'wp-mem/mark-inbox-read' )
+		: array( 'wp-mem/get-inbox', 'wp-mem/mark-inbox-read' );
+
+	$topics = array(
+		array(
+			'id'         => 'editing',
+			'title'      => 'Editing pages and posts',
+			'summary'    => 'Work with pages and posts without leaving the workspace.',
+			'keywords'   => array( 'edit', 'write', 'draft', 'publish', 'block', 'page', 'post', 'create', 'new' ),
+			'steps'      => $editing_steps,
+			'shortcuts'  => array(),
+			'abilities'  => $editing_abilities,
+		),
+		array(
+			'id'         => 'search',
+			'title'      => 'Search and filters',
+			'summary'    => 'Jump straight to pages, posts, comments, and database records.',
+			'keywords'   => array( 'search', 'find', 'filter', 'author', 'person', 'date', 'comment', 'record', 'palette' ),
+			'steps'      => array(
+				"Press {$mod}K to open the command palette, or choose Search in the sidebar for filters.",
+				'Type a title or phrase to search permitted pages, posts, comments, and records.',
+				'Narrow matches by content type, person, or date range, then press ↑ / ↓ and Enter to open.',
+			),
+			'shortcuts'  => array(),
+			'abilities'  => array( 'wp-mem/search-workspace', 'wp-mem/jump-to-page', 'wp-mem/find-in-document', 'wp-mem/get-wiki-index' ),
+		),
+		array(
+			'id'         => 'capture',
+			'title'      => 'Quick capture and Inbox',
+			'summary'    => 'Save notes or tasks in place and track updates on pages you can read.',
+			'keywords'   => array( 'capture', 'note', 'task', 'todo', 'inbox', 'unread', 'notifications' ),
+			'steps'      => $capture_steps,
+			'shortcuts'  => array(),
+			'abilities'  => $capture_abilities,
+		),
+	);
+
+	if ( $has_sharing ) {
+		$topics[] = array(
+			'id'         => 'sharing',
+			'title'      => 'Sharing and discussions',
+			'summary'    => 'Manage page access, guest links, and page discussions.',
+			'keywords'   => array( 'share', 'sharing', 'permissions', 'access', 'guest', 'discussion', 'mention', 'collaborate' ),
+			'steps'      => array(
+				'Open a page and use the header actions to open Share or Discuss.',
+				'Grant or revoke read, comment, or edit access per page without leaving the workspace.',
+				'Mentions and page updates appear in Inbox for users with access to that page.',
+			),
+			'shortcuts'  => array(),
+			'abilities'  => $perms['canEditPages']
+				? array( 'wp-mem/get-page-sharing', 'wp-mem/get-discussions', 'wp-mem/get-inbox' )
+				: array( 'wp-mem/get-discussions', 'wp-mem/get-inbox' ),
+		);
+	}
+
+	if ( $has_transfer ) {
+		$topics[] = array(
+			'id'         => 'imports',
+			'title'      => 'Imports, exports, and recovery',
+			'summary'    => 'Bring existing content into the workspace, export pages, or recover trash.',
+			'keywords'   => array( 'import', 'export', 'upload', 'markdown', 'html', 'trash', 'recover', 'tools' ),
+			'steps'      => array(
+				'Choose Import or Trash from the sidebar.',
+				'Use the page header actions to export an individual page or database view.',
+				'Use WordPress admin at the bottom of the sidebar whenever you need native wp-admin tools.',
+			),
+			'shortcuts'  => array(),
+			'abilities'  => $perms['canCreate']
+				? array( 'wp-mem/preview-import', 'wp-mem/import-content', 'wp-mem/export-page', 'wp-mem/export-database', 'wp-mem/list-trash', 'wp-mem/restore-trashed-page' )
+				: array( 'wp-mem/export-page' ),
+		);
+	}
+
+	$shortcuts = array(
+		array(
+			'keys'  => "{$mod}K",
+			'label' => 'Open workspace search & command palette',
+		),
+	);
+	if ( $perms['canCreate'] ) {
+		$shortcuts[] = array(
+			'keys'  => "{$shift}K",
+			'label' => 'Open Quick capture (note or task)',
+		);
+	}
+	$shortcuts = array_merge(
+		$shortcuts,
+		array(
+			array(
+				'keys'  => "{$shift}U",
+				'label' => 'Open Inbox',
+			),
+			array(
+				'keys'  => '?',
+				'label' => 'Open Workspace help',
+			),
+			array(
+				'keys'  => '↑ / ↓',
+				'label' => 'Move through search results',
+			),
+			array(
+				'keys'  => 'Enter',
+				'label' => 'Open selected result or run command',
+			),
+			array(
+				'keys'  => 'Esc',
+				'label' => 'Close open dialog and restore focus',
+			),
+		)
+	);
+
+	$topics[] = array(
+		'id'         => 'shortcuts',
+		'title'      => 'Keyboard shortcuts',
+		'summary'    => 'Navigate quickly without stealing shortcuts while typing in an editor.',
+		'keywords'   => array( 'keyboard', 'shortcut', 'hotkey', 'escape', 'keys' ),
+		'steps'      => array(),
+		'shortcuts'  => $shortcuts,
+		'abilities'  => array( 'wp-mem/get-command-guide', 'wp-mem/search-workspace', 'wp-mem/jump-to-page' ),
+	);
+
+	$filtered = array();
+	foreach ( $topics as $topic ) {
+		if ( 'all' !== $topic_id && $topic['id'] !== $topic_id ) {
+			continue;
+		}
+
+		if ( '' !== $query ) {
+			$matched = false !== wp_mem_commands_stripos( $topic['title'], $query );
+			if ( ! $matched ) {
+				foreach ( $topic['keywords'] as $kw ) {
+					if ( false !== wp_mem_commands_stripos( $kw, $query ) ) {
+						$matched = true;
+						break;
+					}
+				}
+			}
+			if ( ! $matched ) {
+				continue;
+			}
+		}
+
+		$abilities = $topic['abilities'];
+		$filtered[] = array(
+			'id'                  => $topic['id'],
+			'title'               => $topic['title'],
+			'summary'             => $topic['summary'],
+			'keywords'            => $topic['keywords'],
+			'steps'               => $topic['steps'],
+			'shortcuts'           => $topic['shortcuts'],
+			'abilities'           => $abilities,
+			'registeredAbilities' => array_values( array_filter( $abilities, 'wp_has_ability' ) ),
+		);
+	}
+
+	return array(
+		'query'       => $query,
+		'topic'       => $topic_id,
+		'platform'    => $platform,
+		'permissions' => array(
+			'canCreate'     => $perms['canCreate'],
+			'canCreatePost' => $perms['canCreatePost'],
+			'canEditPages'  => $perms['canEditPages'],
+		),
+		'total'       => count( $filtered ),
+		'topics'      => array_values( $filtered ),
+	);
+}
+
+// ---------------------------------------------------------------------------
+// Ability registrations (#17, #29–33, #35–39)
+// ---------------------------------------------------------------------------
+
+wp_mem_mcp_register(
+	'get-tree',
+	array( 29, 30, 31, 32 ),
+	'Get workspace navigation tree',
+	'Read the current user’s accessible workspace page hierarchy split into personal and shared sections, along with persisted expanded branch IDs, pinned favorites, recent visits, and lastPageId. Reconciles and omits inaccessible or trashed pages.',
+	'read',
+	array(
+		'section' => wp_mem_mcp_string( 'Optional sidebar section filter: all, personal, or shared.', array( 'all', 'personal', 'shared' ) ),
+	),
+	array(),
+	'wp_mem_mcp_navigation_get_tree',
+	static fn() => wp_mem_tree_rest_permission(),
+	array(
+		'section'    => wp_mem_mcp_string( 'Applied section filter.', array( 'all', 'personal', 'shared' ) ),
+		'pages'      => wp_mem_mcp_list( wp_mem_mcp_navigation_schema( 'tree_page' ) ),
+		'sections'   => wp_mem_mcp_object(
+			array(
+				'personal' => wp_mem_mcp_list( wp_mem_mcp_navigation_schema( 'tree_page' ) ),
+				'shared'   => wp_mem_mcp_list( wp_mem_mcp_navigation_schema( 'tree_page' ) ),
+			),
+			array( 'personal', 'shared' )
+		),
+		'expanded'   => wp_mem_mcp_list( wp_mem_mcp_id( 'Expanded branch page ID.' ) ),
+		'pins'       => wp_mem_mcp_list( wp_mem_mcp_id( 'Pinned page ID in favorite order.' ) ),
+		'pinItems'   => wp_mem_mcp_list( wp_mem_mcp_navigation_schema( 'pin_item' ) ),
+		'recents'    => wp_mem_mcp_list( wp_mem_mcp_navigation_schema( 'recent_item' ) ),
+		'lastPageId' => array( 'type' => 'integer', 'minimum' => 0, 'description' => 'Most recently visited readable page ID, or 0.' ),
+	)
+);
+
+wp_mem_mcp_register(
+	'set-tree-branch',
+	array( 29 ),
+	'Expand or collapse sidebar tree branches',
+	'Update this user’s persisted sidebar expansion state for a single readable page (pageId + expanded) or replace the full expanded branch list (expandedIds). Returns the reconciled expanded IDs.',
+	'set',
+	array(
+		'pageId'      => wp_mem_mcp_id( 'Readable page ID to expand or collapse (must be paired with expanded).' ),
+		'expanded'    => array( 'type' => 'boolean', 'description' => 'True to expand pageId, false to collapse it.' ),
+		'expandedIds' => wp_mem_mcp_list( wp_mem_mcp_id( 'Readable page ID to keep expanded.' ) ) + array(
+			'description' => 'Full list of expanded branch page IDs to persist (mutually exclusive with pageId).',
+		),
+	),
+	array(),
+	'wp_mem_mcp_navigation_set_tree_branch',
+	'wp_mem_mcp_navigation_can_set_tree_branch',
+	array(
+		'expanded' => wp_mem_mcp_list( wp_mem_mcp_id( 'Persisted expanded branch page ID.' ) ),
+	)
+);
+
+wp_mem_mcp_register(
+	'pin-page',
+	array( 31 ),
+	'Pin or unpin a page',
+	'Change a readable page’s favorite state for the current user and site. Preserves pin order and returns pins and hydrated pinItems.',
+	'set',
+	array(
+		'pageId' => wp_mem_mcp_id( 'Readable page, post, or record ID to pin or unpin.' ),
+		'pinned' => array( 'type' => 'boolean', 'description' => 'True to pin the page in Favorites, false to unpin it.' ),
+	),
+	array( 'pageId', 'pinned' ),
+	static fn( array $input ) => wp_mem_mcp_request(
+		'POST',
+		'/tree/pin',
+		array(
+			'pageId' => (int) $input['pageId'],
+			'pinned' => (bool) $input['pinned'],
+		)
+	),
+	static fn( array $input ) => wp_mem_mcp_navigation_can_read_document( (int) $input['pageId'] ),
+	array(
+		'pins'     => wp_mem_mcp_list( wp_mem_mcp_id( 'Pinned page ID in favorite order.' ) ),
+		'pinItems' => wp_mem_mcp_list( wp_mem_mcp_navigation_schema( 'pin_item' ) ),
+	)
+);
+
+wp_mem_mcp_register(
+	'record-page-visit',
+	array( 32 ),
+	'Record a page visit',
+	'Record that the current user visited a readable page, updating their per-user, site-scoped Recent list (deduplicated, newest-first, up to 15 items) and lastPageId.',
+	'set',
+	array(
+		'pageId' => wp_mem_mcp_id( 'Readable page, post, or record ID that was visited.' ),
+	),
+	array( 'pageId' ),
+	'wp_mem_mcp_navigation_record_visit',
+	static fn( array $input ) => wp_mem_mcp_navigation_can_read_document( (int) $input['pageId'] ),
+	array(
+		'recents'    => wp_mem_mcp_list( wp_mem_mcp_navigation_schema( 'recent_item' ) ),
+		'lastPageId' => wp_mem_mcp_id( 'Most recently visited page ID.' ),
+	)
+);
+
+wp_mem_mcp_register(
+	'list-capture-destinations',
+	array( 33 ),
+	'List quick capture destinations',
+	'Return whether the current user can create notes or tasks via Quick Capture and the list of workspace databases where they have permission to add task records.',
+	'read',
+	array(),
+	array(),
+	static fn() => wp_mem_mcp_request( 'GET', '/capture/destinations' ),
+	static fn() => wp_mem_commands_rest_can_read(),
+	array(
+		'canCreate' => array( 'type' => 'boolean', 'description' => 'Whether the current user can quick-capture notes or tasks.' ),
+		'databases' => wp_mem_mcp_list(
+			wp_mem_mcp_object(
+				array(
+					'id'    => wp_mem_mcp_id( 'Database post ID.' ),
+					'title' => wp_mem_mcp_string( 'Database title.' ),
+				),
+				array( 'id', 'title' )
+			)
+		),
+	)
+);
+
+wp_mem_mcp_register(
+	'quick-capture',
+	array( 33 ),
+	'Quick capture a note or task',
+	'Create a personal draft note page or a task (with initial status To do, optional dueDate, and optional target databaseId or editable parentId). Supports clientRequestId for duplicate-safe retries.',
+	'write',
+	array(
+		'kind'            => wp_mem_mcp_string( 'Capture type: note (personal draft page) or task (task page or database record).', array( 'note', 'task' ) ),
+		'title'           => wp_mem_mcp_string( 'Title of the captured note or task; derived from the first line of text if omitted.' ),
+		'text'            => wp_mem_mcp_string( 'Plain-text body converted into escaped paragraph blocks.' ),
+		'databaseId'      => wp_mem_mcp_id( 'Permitted target database ID (only valid when kind is task).' ),
+		'parentId'        => wp_mem_mcp_id( 'Permitted editable parent page ID when not targeting a database.' ),
+		'dueDate'         => wp_mem_mcp_string( 'Optional task due date in YYYY-MM-DD format (only valid when kind is task).' ),
+		'clientRequestId' => wp_mem_mcp_string( 'Optional idempotency key (alphanumeric, dashes, underscores; max 64 chars) to prevent duplicate creation.' ),
+	),
+	array(),
+	'wp_mem_mcp_navigation_quick_capture',
+	'wp_mem_mcp_navigation_can_capture',
+	array(
+		'id'            => wp_mem_mcp_id( 'Created page or record ID.' ),
+		'kind'          => wp_mem_mcp_string( 'Captured item kind.', array( 'note', 'task' ) ),
+		'title'         => wp_mem_mcp_string( 'Saved title.' ),
+		'status'        => wp_mem_mcp_string( 'WordPress post status (draft or private).' ),
+		'databaseId'    => array( 'type' => 'integer', 'minimum' => 0, 'description' => 'Target database ID, or 0 for standalone pages.' ),
+		'database'      => wp_mem_mcp_string( 'Target database title, or empty string.' ),
+		'fields'        => array(
+			'type'                 => 'object',
+			'description'          => 'Structured task fields (e.g. status, due_date).',
+			'additionalProperties' => array( 'type' => 'string' ),
+		),
+		'duplicate'     => array( 'type' => 'boolean', 'description' => 'True when an existing item was returned via clientRequestId.' ),
+		'route'         => wp_mem_mcp_navigation_schema( 'route' ),
+		'databaseRoute' => wp_mem_mcp_navigation_schema( 'route' ),
+	)
+);
+
+wp_mem_mcp_register(
+	'search-workspace',
+	array( 35, 36 ),
+	'Search across the workspace',
+	'Search permitted pages, posts, comments, and database records across the workspace with optional combined filters for type, author ID, date range (from/to YYYY-MM-DD), and limit (1-50). Excludes inaccessible items and private editorial notes for non-editors.',
+	'read',
+	array(
+		'q'      => wp_mem_mcp_string( 'Optional search phrase matched against titles, bodies, comments, and record fields.' ),
+		'type'   => wp_mem_mcp_string( 'Content type filter.', array( 'all', 'page', 'post', 'comment', 'record' ) ),
+		'author' => wp_mem_mcp_id( 'Optional WordPress user ID to narrow matches to one author.' ),
+		'from'   => wp_mem_mcp_string( 'Optional inclusive start date filter (YYYY-MM-DD).' ),
+		'to'     => wp_mem_mcp_string( 'Optional inclusive end date filter (YYYY-MM-DD).' ),
+		'limit'  => array(
+			'type'        => 'integer',
+			'minimum'     => 1,
+			'maximum'     => 50,
+			'description' => 'Maximum number of matches to return (1-50, default 25).',
+		),
+	),
+	array(),
+	'wp_mem_mcp_navigation_search_workspace',
+	static fn() => wp_mem_commands_rest_can_read(),
+	array(
+		'query'   => wp_mem_mcp_string( 'Normalized search query.' ),
+		'filters' => wp_mem_mcp_object(
+			array(
+				'type'   => wp_mem_mcp_string( 'Applied content type filter.', array( 'all', 'page', 'post', 'comment', 'record' ) ),
+				'author' => array( 'type' => 'integer', 'minimum' => 0 ),
+				'from'   => wp_mem_mcp_string( 'Normalized inclusive start date or empty string.' ),
+				'to'     => wp_mem_mcp_string( 'Normalized inclusive end date or empty string.' ),
+			),
+			array( 'type', 'author', 'from', 'to' )
+		),
+		'total'   => array( 'type' => 'integer', 'minimum' => 0, 'description' => 'Total readable matches before limit truncation.' ),
+		'results' => wp_mem_mcp_list(
+			wp_mem_mcp_object(
+				array(
+					'id'            => wp_mem_mcp_string( 'Typed result identifier (e.g. page:12, comment:3, record:9).' ),
+					'objectId'      => wp_mem_mcp_id( 'Underlying post or comment ID.' ),
+					'commentId'     => wp_mem_mcp_id( 'Comment ID for comment results.' ),
+					'pageId'        => wp_mem_mcp_id( 'Readable destination page or record ID.' ),
+					'databaseId'    => wp_mem_mcp_id( 'Parent database ID for record results.' ),
+					'databaseName'  => wp_mem_mcp_string( 'Parent database title for record results.' ),
+					'type'          => wp_mem_mcp_string( 'Result kind.', array( 'page', 'post', 'comment', 'record' ) ),
+					'title'         => wp_mem_mcp_string( 'Plain-text title.' ),
+					'snippet'       => wp_mem_mcp_string( 'Permission-filtered plain-text excerpt.' ),
+					'fields'        => array(
+						'type'                 => 'object',
+						'additionalProperties' => array( 'type' => 'string' ),
+					),
+					'authorId'      => array( 'type' => 'integer', 'minimum' => 0 ),
+					'author'        => wp_mem_mcp_string( 'Author display name.' ),
+					'updatedAt'     => wp_mem_mcp_string( 'ISO 8601 timestamp.' ),
+					'date'          => wp_mem_mcp_string( 'YYYY-MM-DD date.' ),
+					'status'        => wp_mem_mcp_string( 'Post status for document and record results.' ),
+					'context'       => wp_mem_mcp_string( 'Readable parent page, database, or comment context.' ),
+					'route'         => wp_mem_mcp_navigation_schema( 'route' ),
+					'databaseRoute' => wp_mem_mcp_navigation_schema( 'route' ),
+				),
+				array( 'id', 'objectId', 'pageId', 'type', 'title', 'snippet', 'authorId', 'author', 'updatedAt', 'date', 'context', 'route' )
+			)
+		),
+		'authors' => wp_mem_mcp_list(
+			wp_mem_mcp_object(
+				array(
+					'id'   => wp_mem_mcp_id( 'Author user ID.' ),
+					'name' => wp_mem_mcp_string( 'Author display name.' ),
+				),
+				array( 'id', 'name' )
+			)
+		),
+	)
+);
+
+wp_mem_mcp_register(
+	'jump-to-page',
+	array( 37 ),
+	'Jump to a page by title',
+	'Look up readable workspace pages, posts, or database records by title and return ordered candidates with pageId, route, and workspaceUrl for opening. Does not record a page visit.',
+	'read',
+	array(
+		'query' => wp_mem_mcp_string( 'Title or partial title to look up.' ),
+		'type'  => wp_mem_mcp_string( 'Optional document kind filter.', array( 'all', 'page', 'post', 'record' ) ),
+		'limit' => array(
+			'type'        => 'integer',
+			'minimum'     => 1,
+			'maximum'     => 50,
+			'description' => 'Maximum number of title matches to return (1-50, default 10).',
+		),
+	),
+	array( 'query' ),
+	'wp_mem_mcp_navigation_jump_to_page',
+	static fn() => wp_mem_commands_rest_can_read(),
+	array(
+		'query'              => wp_mem_mcp_string( 'Normalized lookup query.' ),
+		'total'              => array( 'type' => 'integer', 'minimum' => 0, 'description' => 'Total readable title matches.' ),
+		'matches'            => wp_mem_mcp_list(
+			wp_mem_mcp_object(
+				array(
+					'pageId'        => wp_mem_mcp_id( 'Readable document ID.' ),
+					'title'         => wp_mem_mcp_string( 'Plain-text title.' ),
+					'type'          => wp_mem_mcp_string( 'Document kind.', array( 'page', 'post', 'record' ) ),
+					'status'        => wp_mem_mcp_string( 'WordPress post status.' ),
+					'section'       => wp_mem_mcp_string( 'Sidebar section for this viewer.', array( 'personal', 'shared' ) ),
+					'context'       => wp_mem_mcp_string( 'Readable parent page or database title.' ),
+					'updatedAt'     => wp_mem_mcp_string( 'ISO 8601 modified timestamp.' ),
+					'route'         => wp_mem_mcp_navigation_schema( 'route' ),
+					'workspaceUrl'  => wp_mem_mcp_string( 'Direct workspace URL to open this document.' ),
+					'databaseId'    => wp_mem_mcp_id( 'Parent database ID for record matches.' ),
+					'databaseRoute' => wp_mem_mcp_navigation_schema( 'route' ),
+				),
+				array( 'pageId', 'title', 'type', 'status', 'section', 'context', 'updatedAt', 'route', 'workspaceUrl' )
+			)
+		),
+		'openAbility'        => wp_mem_mcp_string( 'Ability name for opening a matched pageId.' ),
+		'recordVisitAbility' => wp_mem_mcp_string( 'Ability name for explicitly recording a page visit.' ),
+	)
+);
+
+wp_mem_mcp_register(
+	'get-wiki-index',
+	array( 38 ),
+	'Get shared team wiki index',
+	'Return the capability-filtered team wiki index grouped into guides, policies, and decisions with readable ancestor paths, review metadata, and counts. Supports optional search query, category, reviewStatus, and rootPageId preview without disclosing inaccessible pages.',
+	'read',
+	array(
+		'rootPageId'   => wp_mem_mcp_id( 'Optional readable wiki root page ID to inspect without changing the saved root.' ),
+		'query'        => wp_mem_mcp_string( 'Optional search phrase matching readable wiki titles, paths, notes, or reviewer names.' ),
+		'category'     => wp_mem_mcp_string( 'Optional wiki category filter.', array( 'all', 'guide', 'policy', 'decision' ) ),
+		'reviewStatus' => wp_mem_mcp_string( 'Optional review status filter.', array( 'all', 'verified', 'needs_review', 'unreviewed' ) ),
+	),
+	array(),
+	'wp_mem_mcp_navigation_get_wiki_index',
+	static fn() => wp_mem_tree_rest_permission(),
+	wp_mem_mcp_navigation_schema( 'wiki_index' )['properties']
+);
+
+wp_mem_mcp_register(
+	'set-wiki-root',
+	array( 38 ),
+	'Set team wiki root page',
+	'Configure or clear the shared team wiki root page (pass 0 to clear). Requires edit_pages capability and read access to the chosen root page. Returns the refreshed filtered wiki index.',
+	'set',
+	array(
+		'rootPageId' => array(
+			'type'        => 'integer',
+			'minimum'     => 0,
+			'description' => 'Readable page ID to set as the team wiki root, or 0 to clear the wiki root.',
+		),
+	),
+	array( 'rootPageId' ),
+	'wp_mem_mcp_navigation_set_wiki_root',
+	'wp_mem_mcp_navigation_can_set_wiki_root',
+	array(
+		'ok'    => array( 'type' => 'boolean' ),
+		'index' => wp_mem_mcp_navigation_schema( 'wiki_index' ),
+	)
+);
+
+wp_mem_mcp_register(
+	'review-wiki-page',
+	array( 38 ),
+	'Update wiki page review status',
+	'Mark an editable wiki page as verified or needs_review with an optional review note and optional wiki category (guide, policy, decision, or empty string to remove from the index). Records the current user as reviewer and returns the updated page entry and refreshed wiki index.',
+	'set',
+	array(
+		'pageId'     => wp_mem_mcp_id( 'Editable WordPress page ID to review.' ),
+		'status'     => wp_mem_mcp_string( 'Verification status to record.', array( 'verified', 'needs_review' ) ),
+		'note'       => wp_mem_mcp_string( 'Optional review note.' ),
+		'category'   => wp_mem_mcp_string( 'Optional wiki category (guide, policy, decision, or empty string to uncategorize).', array( 'guide', 'policy', 'decision', '' ) ),
+		'rootPageId' => wp_mem_mcp_id( 'Optional wiki root page ID for the refreshed index in the response.' ),
+	),
+	array( 'pageId', 'status' ),
+	'wp_mem_mcp_navigation_review_wiki_page',
+	'wp_mem_mcp_navigation_can_review_wiki_page',
+	array(
+		'ok'    => array( 'type' => 'boolean' ),
+		'page'  => wp_mem_mcp_navigation_schema( 'wiki_entry' ),
+		'index' => wp_mem_mcp_navigation_schema( 'wiki_index' ),
+	)
+);
+
+wp_mem_mcp_register(
+	'get-command-guide',
+	array( 17 ),
+	'Get keyboard command and shortcut guide',
+	'Return the permission-aware workspace and editor keyboard shortcut guide with operational MCP equivalents for navigation, block insertion, inline formatting, saving, and undo. Excludes unauthorized actions for readers and supports optional pageId for per-page edit grants.',
+	'read',
+	array(
+		'query'    => wp_mem_mcp_string( 'Optional filter matching shortcut keys, labels, descriptions, or keywords.' ),
+		'category' => wp_mem_mcp_string( 'Optional command category filter.', array( 'all', 'navigation', 'editing', 'formatting', 'insertion', 'saving', 'undo', 'workspace' ) ),
+		'platform' => wp_mem_mcp_string( 'Modifier key style for shortcuts.', array( 'standard', 'mac' ) ),
+		'pageId'   => wp_mem_mcp_id( 'Optional readable page ID to evaluate page-specific edit permissions (including sharing grants).' ),
+	),
+	array(),
+	'wp_mem_mcp_navigation_get_command_guide',
+	'wp_mem_mcp_navigation_can_get_command_guide',
+	array(
+		'query'       => wp_mem_mcp_string( 'Applied query filter.' ),
+		'category'    => wp_mem_mcp_string( 'Applied category filter.' ),
+		'platform'    => wp_mem_mcp_string( 'Modifier key style.', array( 'standard', 'mac' ) ),
+		'pageId'      => array( 'type' => 'integer', 'minimum' => 0 ),
+		'permissions' => wp_mem_mcp_object(
+			array(
+				'canCreate'     => array( 'type' => 'boolean' ),
+				'canCreatePost' => array( 'type' => 'boolean' ),
+				'canEditPages'  => array( 'type' => 'boolean' ),
+				'canEditTarget' => array( 'type' => 'boolean' ),
+			),
+			array( 'canCreate', 'canCreatePost', 'canEditPages', 'canEditTarget' )
+		),
+		'total'       => array( 'type' => 'integer', 'minimum' => 0 ),
+		'commands'    => wp_mem_mcp_list(
+			wp_mem_mcp_object(
+				array(
+					'id'                    => wp_mem_mcp_string( 'Command identifier.' ),
+					'label'                 => wp_mem_mcp_string( 'Human-readable command label.' ),
+					'category'              => wp_mem_mcp_string( 'Command category.' ),
+					'scope'                 => wp_mem_mcp_string( 'Surface scope.', array( 'workspace', 'editor' ) ),
+					'keys'                  => wp_mem_mcp_string( 'Formatted keyboard shortcut.' ),
+					'alternateKeys'         => wp_mem_mcp_list( wp_mem_mcp_string() ),
+					'description'           => wp_mem_mcp_string( 'What the command does.' ),
+					'keywords'              => wp_mem_mcp_list( wp_mem_mcp_string() ),
+					'abilities'             => wp_mem_mcp_list( wp_mem_mcp_string( 'Operational MCP ability name.' ) ),
+					'registeredAbilities'   => wp_mem_mcp_list( wp_mem_mcp_string( 'Currently registered operational MCP ability name.' ) ),
+					'operationalEquivalent' => wp_mem_mcp_string( 'How to perform this command through MCP abilities.' ),
+				),
+				array( 'id', 'label', 'category', 'scope', 'keys', 'alternateKeys', 'description', 'keywords', 'abilities', 'registeredAbilities', 'operationalEquivalent' )
+			)
+		),
+	)
+);
+
+wp_mem_mcp_register(
+	'get-workspace-help',
+	array( 39 ),
+	'Get in-product workspace help topics',
+	'Query the role-aware workspace help documentation aligned with buildHelpTopics(), returning structured topics with steps, shortcuts, and permitted operational MCP actions tailored to the signed-in user.',
+	'read',
+	array(
+		'query'    => wp_mem_mcp_string( 'Optional search phrase matching topic titles or keywords (e.g. editing, sharing, import, shortcut).' ),
+		'topic'    => wp_mem_mcp_string( 'Optional topic ID filter.', array( 'all', 'editing', 'search', 'capture', 'sharing', 'imports', 'shortcuts' ) ),
+		'platform' => wp_mem_mcp_string( 'Modifier key style for shortcuts.', array( 'standard', 'mac' ) ),
+	),
+	array(),
+	'wp_mem_mcp_navigation_get_workspace_help',
+	static fn() => wp_mem_commands_rest_can_read(),
+	array(
+		'query'       => wp_mem_mcp_string( 'Applied search phrase.' ),
+		'topic'       => wp_mem_mcp_string( 'Applied topic filter.' ),
+		'platform'    => wp_mem_mcp_string( 'Modifier key style.', array( 'standard', 'mac' ) ),
+		'permissions' => wp_mem_mcp_object(
+			array(
+				'canCreate'     => array( 'type' => 'boolean' ),
+				'canCreatePost' => array( 'type' => 'boolean' ),
+				'canEditPages'  => array( 'type' => 'boolean' ),
+			),
+			array( 'canCreate', 'canCreatePost', 'canEditPages' )
+		),
+		'total'       => array( 'type' => 'integer', 'minimum' => 0 ),
+		'topics'      => wp_mem_mcp_list(
+			wp_mem_mcp_object(
+				array(
+					'id'                  => wp_mem_mcp_string( 'Help topic ID.' ),
+					'title'               => wp_mem_mcp_string( 'Help topic title.' ),
+					'summary'             => wp_mem_mcp_string( 'Short summary.' ),
+					'keywords'            => wp_mem_mcp_list( wp_mem_mcp_string() ),
+					'steps'               => wp_mem_mcp_list( wp_mem_mcp_string() ),
+					'shortcuts'           => wp_mem_mcp_list(
+						wp_mem_mcp_object(
+							array(
+								'keys'  => wp_mem_mcp_string( 'Shortcut keys.' ),
+								'label' => wp_mem_mcp_string( 'Shortcut description.' ),
+							),
+							array( 'keys', 'label' )
+						)
+					),
+					'abilities'           => wp_mem_mcp_list( wp_mem_mcp_string( 'Permitted MCP ability name for this topic.' ) ),
+					'registeredAbilities' => wp_mem_mcp_list( wp_mem_mcp_string( 'Currently registered MCP ability name.' ) ),
+				),
+				array( 'id', 'title', 'summary', 'keywords', 'steps', 'shortcuts', 'abilities', 'registeredAbilities' )
+			)
+		),
+	)
+);

@@ -1,0 +1,138 @@
+# Use wp-mem through WordPress.com MCP
+
+wp-mem publishes its workspace operations through the [WordPress Abilities API](https://developer.wordpress.org/apis/abilities-api/). A connected client can search the workspace, edit a block, query a view, work with collaborators, and import or export content. The [feature index](#feature-index) maps each of the 73 must-haves to its abilities, implementation issue and tests.
+
+## Connect a site
+
+1. Use a plugin-enabled WordPress.com site or a Jetpack-connected site with the Abilities API (WordPress 6.9 or later). On earlier WordPress versions the existing workspace continues to load without these registrations. [Review the privacy migration](wp-admin.md#before-activating-or-upgrading) before activating wp-mem.
+2. Connect an MCP client to the [standard WordPress.com server](https://wordpress.com/support/mcp/) at `https://public-api.wordpress.com/wpcom/v2/mcp/v1`. Sign in with an account that belongs to the site. Keep the account read-only until the client needs to make changes.
+3. Review the site’s AI tools or Jetpack AI settings under **MCP and Connectors**. Allow only the wp-mem abilities the client needs. Writes require permission at the account, site and individual resource levels. The [ChatGPT WordPress app](https://jetpack.com/support/create-better-content-with-jetpack-ai/mcp/) has a curated tool list and may report wp-mem in `not_offered` even when the site publishes all its abilities.
+4. Ask the client to search for `wp-mem` with `wpcom_site` set to the intended domain or site ID. On the four-tool interface, **search twice**. The default `readonly: false` search returns operations that require approval. Use `readonly: true` to find reads.
+
+The [WordPress.com tools reference](https://wordpress.com/support/mcp/tools-reference/#abilities-published-by-connected-sites) covers both interfaces. In a client with `search`, `describe` and `execute`, use the discovered names such as `remote:wp-mem/get-document`. In a client with individual tools, use `search_remote_abilities`, `describe_remote_abilities`, `execute_remote_read_ability` and `execute_remote_ability`. WordPress.com may ask for approval. The plugin never needs your WordPress.com credential.
+
+On the four-tool interface, run each of these `search` requests with your site in place of `example.com`. Increase `offset` by the number returned while `has_more` is true. With all operations enabled, the two searches return 44 reads and 66 operations requiring approval.
+
+```json
+{"wpcom_site":"example.com","query":"wp-mem","readonly":true,"limit":25,"offset":0}
+```
+
+```json
+{"wpcom_site":"example.com","query":"wp-mem","readonly":false,"limit":25,"offset":0}
+```
+
+Pass up to five exact names at a time to `describe` with the same `wpcom_site` and `include_output_schema: true`. To run an ability, pass its `name`, `wpcom_site` and `input` to `execute`. Approve the specific change and content before any write. The site's result is in `data`.
+
+## Try a private document
+
+Start with a test site. These are ability inputs, separate from the server’s site selector. Substitute the returned `id` for `42`.
+
+| Step | Ability | Input |
+| --- | --- | --- |
+| Review available commands | `wp-mem/get-command-guide` | `{}` |
+| Create a draft | `wp-mem/create-document` | `{"title":"Project notes"}` |
+| Insert a heading | `wp-mem/insert-block` | `{"pageId":42,"command":"/h3","text":"Decisions"}` |
+| Check the rendered result | `wp-mem/get-document` | `{"pageId":42}` |
+| Move the test page to trash | `wp-mem/trash-page` | `{"pageId":42}` |
+
+- A first publication defaults to private. Public publication requires `status: "publish"`, `public: true` and the relevant WordPress capability. An existing public document stays public during an ordinary edit.
+- Editors can use `get-document-blocks` for source, block references and a `version` to send with a block edit. Pass the current `revision` to `update-record`, or `schemaVersion` when changing database fields. On a conflict, read the current data before retrying.
+- Use `query-view` to inspect table, list, board and calendar projections. Change the record’s fields with `update-record` to move a card or reschedule it. Linked views reference the same records.
+- Invitations and mentions can send real email. Treat newly issued sharing URLs and redemption tokens as secrets. A page grant applies only to the named page and confers no site role.
+- Use `preview-import` before `import-content`. Preview uses a POST body to keep file data out of URLs and therefore needs write access. Send a filename and text or base64 content, never a path. Host request limits can be lower than the plugin’s limits.
+
+## Verify the integration
+
+The [test setup](../tests/e2e/README.md#run-locally) uses disposable WordPress and SQLite installs with intercepted mail. The ability suites use Node.js, PHP with DOM, GD, mbstring, PDO SQLite and ZIP, curl and unzip. They need no account, browser or hosted credentials.
+
+```sh
+node tests/abilities/run.mjs
+node tests/abilities/run.mjs --mcp
+node tests/abilities/run.mjs --mcp catalog workflows
+```
+
+The first command exercises the authenticated WordPress Abilities REST routes. The second uses the official [WordPress MCP Adapter](https://github.com/WordPress/mcp-adapter) in the fixture, including JSON-RPC discovery, descriptions and tool calls. The adapter is a test dependency. The third runs only discovery and cross-feature scenarios. Full runs fail if a registered ability has no successful call, a feature lacks a matching exercise or this index is stale. After intentional coverage changes, run `node tests/abilities/run.mjs --write-index` and review the diff.
+
+Hosted verification is separate. On an authorized disposable site, compare the live names and schemas against the index, try the private document workflow, and verify that read-only callers cannot save changes. Respect site-level exclusions. A count of published abilities alone cannot establish that the account may execute them.
+
+## Feature index
+
+Feature links point to the original roadmap. The MCP issues record the gaps in wp-mem 0.0.5. Each suite link opens the assertions for that area. The [cross-feature tests](../tests/abilities/workflows.php) also follow command mappings, role changes, live embeds and exports.
+
+<!-- Generated by node tests/abilities/run.mjs --write-index -->
+
+| Catalog | Feature | MCP issue | Abilities under `wp-mem/` | Passing suites |
+| --- | --- | --- | --- | --- |
+| 003 | [Create a page inside a collection](https://github.com/WEELO-Factory/wp-mem/issues/4) | [#265](https://github.com/WEELO-Factory/wp-mem/issues/265) | `create-record`, `get-record` | [databases](../tests/abilities/databases.php) |
+| 041 | [Headings, lists, checklists, toggles, quotes, dividers and callouts](https://github.com/WEELO-Factory/wp-mem/issues/5) | [#266](https://github.com/WEELO-Factory/wp-mem/issues/266) | `get-document-blocks`, `insert-block`, `list-block-types`, `set-checklist-item` | [blocks](../tests/abilities/blocks.php) |
+| 251 | [Inline text styles, links and code](https://github.com/WEELO-Factory/wp-mem/issues/6) | [#267](https://github.com/WEELO-Factory/wp-mem/issues/267) | `format-inline-text` | [blocks](../tests/abilities/blocks.php) |
+| 281 | [Insert blocks with a slash menu](https://github.com/WEELO-Factory/wp-mem/issues/7) | [#268](https://github.com/WEELO-Factory/wp-mem/issues/268) | `insert-block`, `list-block-types` | [blocks](../tests/abilities/blocks.php) |
+| 175 | [Type Markdown to format a block](https://github.com/WEELO-Factory/wp-mem/issues/8) | [#269](https://github.com/WEELO-Factory/wp-mem/issues/269) | `insert-markdown-blocks` | [blocks](../tests/abilities/blocks.php) |
+| 042 | [Actions on individual blocks](https://github.com/WEELO-Factory/wp-mem/issues/9) | [#270](https://github.com/WEELO-Factory/wp-mem/issues/270) | `delete-blocks`, `duplicate-blocks`, `get-document-blocks`, `move-blocks` | [blocks](../tests/abilities/blocks.php) |
+| 305 | [Convert one block type to another](https://github.com/WEELO-Factory/wp-mem/issues/10) | [#271](https://github.com/WEELO-Factory/wp-mem/issues/271) | `transform-block` | [blocks](../tests/abilities/blocks.php) |
+| 043 | [Drag blocks into a new order](https://github.com/WEELO-Factory/wp-mem/issues/11) | [#272](https://github.com/WEELO-Factory/wp-mem/issues/272) | `get-document-blocks`, `move-blocks` | [blocks](../tests/abilities/blocks.php) |
+| 193 | [Select several blocks together](https://github.com/WEELO-Factory/wp-mem/issues/12) | [#273](https://github.com/WEELO-Factory/wp-mem/issues/273) | `delete-blocks`, `duplicate-blocks`, `get-document-blocks`, `move-blocks` | [blocks](../tests/abilities/blocks.php) |
+| 060 | [Formatted code snippets](https://github.com/WEELO-Factory/wp-mem/issues/13) | [#274](https://github.com/WEELO-Factory/wp-mem/issues/274) | `get-document-blocks`, `insert-block` | [blocks](../tests/abilities/blocks.php) |
+| 291 | [Simple grids inside documents](https://github.com/WEELO-Factory/wp-mem/issues/14) | [#275](https://github.com/WEELO-Factory/wp-mem/issues/275) | `edit-table-block`, `get-document-blocks` | [blocks](../tests/abilities/blocks.php) |
+| 124 | [Attach files to pages](https://github.com/WEELO-Factory/wp-mem/issues/15) | [#276](https://github.com/WEELO-Factory/wp-mem/issues/276) | `attach-file`, `list-page-media`, `upload-media` | [content](../tests/abilities/content.php) |
+| 178 | [Display images, files, audio and video in the page](https://github.com/WEELO-Factory/wp-mem/issues/16) | [#277](https://github.com/WEELO-Factory/wp-mem/issues/277) | `insert-media`, `list-page-media`, `upload-media` | [content](../tests/abilities/content.php) |
+| 157 | [Keyboard navigation and editing commands](https://github.com/WEELO-Factory/wp-mem/issues/17) | [#278](https://github.com/WEELO-Factory/wp-mem/issues/278) | `get-command-guide` | [navigation](../tests/abilities/navigation.php) |
+| 073 | [High-contrast reading and editing](https://github.com/WEELO-Factory/wp-mem/issues/18) | [#279](https://github.com/WEELO-Factory/wp-mem/issues/279) | `get-contrast`, `set-contrast` | [content](../tests/abilities/content.php) |
+| 299 | [Reusable page templates](https://github.com/WEELO-Factory/wp-mem/issues/19) | [#280](https://github.com/WEELO-Factory/wp-mem/issues/280) | `apply-page-template`, `create-page-template`, `get-page-template`, `list-page-templates`, `update-page-template` | [content](../tests/abilities/content.php) |
+| 223 | [Create, organize and manage pages](https://github.com/WEELO-Factory/wp-mem/issues/20) | [#281](https://github.com/WEELO-Factory/wp-mem/issues/281) | `create-document`, `get-document`, `update-document` | [pages](../tests/abilities/pages.php) |
+| 197 | [Nest pages under one another](https://github.com/WEELO-Factory/wp-mem/issues/21) | [#282](https://github.com/WEELO-Factory/wp-mem/issues/282) | `create-document`, `get-document`, `get-page-hierarchy`, `reorder-pages`, `update-document` | [pages](../tests/abilities/pages.php) |
+| 192 | [Move a page to a new parent](https://github.com/WEELO-Factory/wp-mem/issues/22) | [#283](https://github.com/WEELO-Factory/wp-mem/issues/283) | `move-page` | [pages](../tests/abilities/pages.php) |
+| 106 | [Make a copy of a page](https://github.com/WEELO-Factory/wp-mem/issues/23) | [#284](https://github.com/WEELO-Factory/wp-mem/issues/284) | `duplicate-page` | [pages](../tests/abilities/pages.php) |
+| 222 | [Links between pages](https://github.com/WEELO-Factory/wp-mem/issues/24) | [#285](https://github.com/WEELO-Factory/wp-mem/issues/285) | `format-inline-text`, `search-link-targets` | [blocks](../tests/abilities/blocks.php) |
+| 162 | [Standalone page references in a document](https://github.com/WEELO-Factory/wp-mem/issues/25) | [#286](https://github.com/WEELO-Factory/wp-mem/issues/286) | `insert-page-reference`, `search-link-targets` | [blocks](../tests/abilities/blocks.php) |
+| 038 | [Backlinks to pages that cite the current page](https://github.com/WEELO-Factory/wp-mem/issues/26) | [#287](https://github.com/WEELO-Factory/wp-mem/issues/287) | `get-backlinks` | [pages](../tests/abilities/pages.php) |
+| 074 | [Copy a link to a specific block](https://github.com/WEELO-Factory/wp-mem/issues/27) | [#288](https://github.com/WEELO-Factory/wp-mem/issues/288) | `get-block-link`, `resolve-block-link` | [pages](../tests/abilities/pages.php) |
+| 047 | [Show the path to parent pages](https://github.com/WEELO-Factory/wp-mem/issues/28) | [#289](https://github.com/WEELO-Factory/wp-mem/issues/289) | `get-document`, `get-page-hierarchy`, `move-page` | [pages](../tests/abilities/pages.php) |
+| 274 | [A sidebar for browsing pages](https://github.com/WEELO-Factory/wp-mem/issues/29) | [#290](https://github.com/WEELO-Factory/wp-mem/issues/290) | `get-tree`, `set-tree-branch` | [navigation](../tests/abilities/navigation.php) |
+| 276 | [Separate personal and shared areas in the sidebar](https://github.com/WEELO-Factory/wp-mem/issues/30) | [#291](https://github.com/WEELO-Factory/wp-mem/issues/291) | `get-tree` | [navigation](../tests/abilities/navigation.php) |
+| 120 | [Pin frequently used pages](https://github.com/WEELO-Factory/wp-mem/issues/31) | [#292](https://github.com/WEELO-Factory/wp-mem/issues/292) | `get-tree`, `pin-page` | [navigation](../tests/abilities/navigation.php) |
+| 242 | [Reopen recently visited pages](https://github.com/WEELO-Factory/wp-mem/issues/32) | [#293](https://github.com/WEELO-Factory/wp-mem/issues/293) | `get-tree`, `record-page-visit` | [navigation](../tests/abilities/navigation.php) |
+| 238 | [Capture a note or task immediately](https://github.com/WEELO-Factory/wp-mem/issues/33) | [#294](https://github.com/WEELO-Factory/wp-mem/issues/294) | `list-capture-destinations`, `quick-capture` | [navigation](../tests/abilities/navigation.php) |
+| 125 | [Find text in the current document](https://github.com/WEELO-Factory/wp-mem/issues/34) | [#295](https://github.com/WEELO-Factory/wp-mem/issues/295) | `find-in-document` | [pages](../tests/abilities/pages.php) |
+| 322 | [Search across the workspace](https://github.com/WEELO-Factory/wp-mem/issues/35) | [#296](https://github.com/WEELO-Factory/wp-mem/issues/296) | `search-workspace` | [navigation](../tests/abilities/navigation.php) |
+| 261 | [Narrow search by person, date or content type](https://github.com/WEELO-Factory/wp-mem/issues/36) | [#297](https://github.com/WEELO-Factory/wp-mem/issues/297) | `search-workspace` | [navigation](../tests/abilities/navigation.php) |
+| 240 | [Jump to a page from the keyboard](https://github.com/WEELO-Factory/wp-mem/issues/37) | [#298](https://github.com/WEELO-Factory/wp-mem/issues/298) | `jump-to-page` | [navigation](../tests/abilities/navigation.php) |
+| 316 | [A shared wiki for team knowledge](https://github.com/WEELO-Factory/wp-mem/issues/38) | [#299](https://github.com/WEELO-Factory/wp-mem/issues/299) | `get-wiki-index`, `review-wiki-page`, `set-wiki-root` | [navigation](../tests/abilities/navigation.php) |
+| 143 | [In-product help and documentation](https://github.com/WEELO-Factory/wp-mem/issues/39) | [#300](https://github.com/WEELO-Factory/wp-mem/issues/300) | `get-workspace-help` | [navigation](../tests/abilities/navigation.php) |
+| 095 | [Store records as pages in a database](https://github.com/WEELO-Factory/wp-mem/issues/40) | [#301](https://github.com/WEELO-Factory/wp-mem/issues/301) | `create-record`, `get-database`, `get-record`, `get-record-context`, `update-record` | [databases](../tests/abilities/databases.php) |
+| 092 | [Typed fields and automatic metadata](https://github.com/WEELO-Factory/wp-mem/issues/41) | [#302](https://github.com/WEELO-Factory/wp-mem/issues/302) | `create-database`, `create-record`, `get-database`, `get-record`, `update-database`, `update-record` | [databases](../tests/abilities/databases.php) |
+| 134 | [Open a database as its own page](https://github.com/WEELO-Factory/wp-mem/issues/42) | [#303](https://github.com/WEELO-Factory/wp-mem/issues/303) | `create-database`, `delete-database`, `get-database`, `list-databases`, `update-database` | [databases](../tests/abilities/databases.php) |
+| 151 | [Place a database inside a document](https://github.com/WEELO-Factory/wp-mem/issues/43) | [#304](https://github.com/WEELO-Factory/wp-mem/issues/304) | `embed-database`, `list-embedded-databases`, `remove-embedded-database` | [views](../tests/abilities/views.php) |
+| 163 | [Show a linked view of an existing database](https://github.com/WEELO-Factory/wp-mem/issues/44) | [#305](https://github.com/WEELO-Factory/wp-mem/issues/305) | `embed-database`, `list-embedded-databases`, `remove-embedded-database` | [views](../tests/abilities/views.php) |
+| 293 | [View records in an editable table](https://github.com/WEELO-Factory/wp-mem/issues/45) | [#306](https://github.com/WEELO-Factory/wp-mem/issues/306) | `create-record`, `query-view`, `update-record` | [views](../tests/abilities/views.php) |
+| 164 | [Compact list of records](https://github.com/WEELO-Factory/wp-mem/issues/46) | [#307](https://github.com/WEELO-Factory/wp-mem/issues/307) | `create-record`, `query-view`, `update-record` | [views](../tests/abilities/views.php) |
+| 045 | [Kanban board grouped by status](https://github.com/WEELO-Factory/wp-mem/issues/47) | [#308](https://github.com/WEELO-Factory/wp-mem/issues/308) | `create-record`, `query-view`, `update-record` | [views](../tests/abilities/views.php) |
+| 056 | [Plot dated records on a calendar](https://github.com/WEELO-Factory/wp-mem/issues/48) | [#309](https://github.com/WEELO-Factory/wp-mem/issues/309) | `create-record`, `query-view`, `update-record` | [views](../tests/abilities/views.php) |
+| 312 | [Save view layouts, sorting and grouping](https://github.com/WEELO-Factory/wp-mem/issues/49) | [#310](https://github.com/WEELO-Factory/wp-mem/issues/310) | `create-view`, `delete-view`, `list-views`, `update-view` | [views](../tests/abilities/views.php) |
+| 097 | [Filter operators for database fields](https://github.com/WEELO-Factory/wp-mem/issues/50) | [#311](https://github.com/WEELO-Factory/wp-mem/issues/311) | `create-view`, `list-presets`, `list-views`, `query-view`, `update-view` | [views](../tests/abilities/views.php) |
+| 239 | [Apply common filters in one click](https://github.com/WEELO-Factory/wp-mem/issues/51) | [#312](https://github.com/WEELO-Factory/wp-mem/issues/312) | `create-preset`, `delete-preset`, `list-presets`, `query-view` | [views](../tests/abilities/views.php) |
+| 234 | [Choose the fields shown in each view](https://github.com/WEELO-Factory/wp-mem/issues/52) | [#313](https://github.com/WEELO-Factory/wp-mem/issues/313) | `create-view`, `list-views`, `query-view`, `update-view` | [views](../tests/abilities/views.php) |
+| 093 | [Find a record within one database](https://github.com/WEELO-Factory/wp-mem/issues/53) | [#314](https://github.com/WEELO-Factory/wp-mem/issues/314) | `query-view` | [views](../tests/abilities/views.php) |
+| 244 | [Link records across databases](https://github.com/WEELO-Factory/wp-mem/issues/54) | [#315](https://github.com/WEELO-Factory/wp-mem/issues/315) | `create-database`, `create-record`, `get-record`, `list-relation-options`, `update-database`, `update-record` | [databases](../tests/abilities/databases.php) |
+| 307 | [Show a relationship from both ends](https://github.com/WEELO-Factory/wp-mem/issues/55) | [#316](https://github.com/WEELO-Factory/wp-mem/issues/316) | `create-database`, `create-record`, `get-record`, `list-relation-options`, `update-database`, `update-record` | [databases](../tests/abilities/databases.php) |
+| 096 | [Templates for recurring database entries](https://github.com/WEELO-Factory/wp-mem/issues/56) | [#317](https://github.com/WEELO-Factory/wp-mem/issues/317) | `create-database-template`, `delete-database-template`, `list-database-templates` | [databases](../tests/abilities/databases.php) |
+| 254 | [Use a template for a new record’s page](https://github.com/WEELO-Factory/wp-mem/issues/57) | [#318](https://github.com/WEELO-Factory/wp-mem/issues/318) | `create-record`, `list-database-templates` | [databases](../tests/abilities/databases.php) |
+| 091 | [Optimize loading for large database views](https://github.com/WEELO-Factory/wp-mem/issues/58) | [#319](https://github.com/WEELO-Factory/wp-mem/issues/319) | `query-view` | [views](../tests/abilities/views.php) |
+| 270 | [Share a page through a permission-aware link](https://github.com/WEELO-Factory/wp-mem/issues/59) | [#320](https://github.com/WEELO-Factory/wp-mem/issues/320) | `create-share-link`, `get-page-sharing`, `list-shared-pages`, `redeem-share-token`, `revoke-share-link` | [sharing](../tests/abilities/sharing.php) |
+| 141 | [Invite an outside collaborator to one page](https://github.com/WEELO-Factory/wp-mem/issues/60) | [#321](https://github.com/WEELO-Factory/wp-mem/issues/321) | `create-page-invite`, `get-page-sharing`, `grant-page-access`, `list-shared-pages`, `redeem-share-token`, `revoke-page-grant`, `revoke-page-invite`, `update-page-grant` | [sharing](../tests/abilities/sharing.php) |
+| 165 | [Edit the same page together in real time](https://github.com/WEELO-Factory/wp-mem/issues/61) | [#322](https://github.com/WEELO-Factory/wp-mem/issues/322) | `apply-live-edits`, `get-live-session`, `get-page-sharing`, `get-page-sync`, `save-page-sync` | [sharing](../tests/abilities/sharing.php) |
+| 228 | [Show other editors’ presence on the page](https://github.com/WEELO-Factory/wp-mem/issues/62) | [#323](https://github.com/WEELO-Factory/wp-mem/issues/323) | `get-page-presence`, `get-page-sharing`, `heartbeat-page-presence`, `leave-page-presence` | [sharing](../tests/abilities/sharing.php) |
+| 064 | [Discuss a page in comments](https://github.com/WEELO-Factory/wp-mem/issues/63) | [#324](https://github.com/WEELO-Factory/wp-mem/issues/324) | `add-comment`, `get-discussions`, `set-discussion-settings` | [discussions](../tests/abilities/discussions.php) |
+| 150 | [Attach comments to selected text](https://github.com/WEELO-Factory/wp-mem/issues/64) | [#325](https://github.com/WEELO-Factory/wp-mem/issues/325) | `add-note`, `get-discussions`, `reply-note` | [discussions](../tests/abilities/discussions.php) |
+| 063 | [Resolve and reopen discussion threads](https://github.com/WEELO-Factory/wp-mem/issues/65) | [#326](https://github.com/WEELO-Factory/wp-mem/issues/326) | `get-discussions`, `set-note-status` | [discussions](../tests/abilities/discussions.php) |
+| 183 | [Mention people, pages and dates in text](https://github.com/WEELO-Factory/wp-mem/issues/66) | [#327](https://github.com/WEELO-Factory/wp-mem/issues/327) | `add-comment`, `add-note`, `get-page-mentions`, `insert-page-mention`, `reply-note`, `suggest-mentions` | [discussions](../tests/abilities/discussions.php) |
+| 201 | [Notify people about mentions and replies](https://github.com/WEELO-Factory/wp-mem/issues/67) | [#328](https://github.com/WEELO-Factory/wp-mem/issues/328) | `add-comment`, `add-note`, `get-inbox`, `reply-note` | [discussions](../tests/abilities/discussions.php) |
+| 148 | [One inbox for updates](https://github.com/WEELO-Factory/wp-mem/issues/68) | [#329](https://github.com/WEELO-Factory/wp-mem/issues/329) | `get-inbox`, `mark-inbox-read` | [discussions](../tests/abilities/discussions.php) |
+| 111 | [Deliver important alerts by email](https://github.com/WEELO-Factory/wp-mem/issues/69) | [#330](https://github.com/WEELO-Factory/wp-mem/issues/330) | `add-comment`, `add-note`, `create-page-invite`, `reply-note` | [discussions](../tests/abilities/discussions.php), [sharing](../tests/abilities/sharing.php) |
+| 326 | [Bring in a ZIP archive](https://github.com/WEELO-Factory/wp-mem/issues/70) | [#331](https://github.com/WEELO-Factory/wp-mem/issues/331) | `import-content`, `preview-import` | [transfer](../tests/abilities/transfer.php) |
+| 174 | [Read Markdown and plain-text files](https://github.com/WEELO-Factory/wp-mem/issues/71) | [#332](https://github.com/WEELO-Factory/wp-mem/issues/332) | `import-content`, `preview-import` | [transfer](../tests/abilities/transfer.php) |
+| 077 | [Turn CSV files into databases](https://github.com/WEELO-Factory/wp-mem/issues/72) | [#333](https://github.com/WEELO-Factory/wp-mem/issues/333) | `import-content`, `preview-import` | [transfer](../tests/abilities/transfer.php) |
+| 218 | [Download individual pages in usable formats](https://github.com/WEELO-Factory/wp-mem/issues/73) | [#334](https://github.com/WEELO-Factory/wp-mem/issues/334) | `export-page` | [transfer](../tests/abilities/transfer.php) |
+| 090 | [Download a database or view as CSV](https://github.com/WEELO-Factory/wp-mem/issues/74) | [#335](https://github.com/WEELO-Factory/wp-mem/issues/335) | `export-database` | [transfer](../tests/abilities/transfer.php) |
+| 303 | [Recover deleted pages from the trash](https://github.com/WEELO-Factory/wp-mem/issues/75) | [#336](https://github.com/WEELO-Factory/wp-mem/issues/336) | `list-trash`, `restore-trashed-page`, `trash-page` | [transfer](../tests/abilities/transfer.php) |
+| 310 | [Inspect and restore earlier page revisions](https://github.com/WEELO-Factory/wp-mem/issues/76) | [#337](https://github.com/WEELO-Factory/wp-mem/issues/337) | `compare-revisions`, `list-revisions`, `restore-revision` | [transfer](../tests/abilities/transfer.php) |
