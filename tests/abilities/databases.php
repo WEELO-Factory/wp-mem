@@ -804,6 +804,27 @@ $apollo_still_clean = mcp_call( 'get-record', array( 'databaseId' => $programs_i
 mcp_assert( array() === $apollo_still_clean['fields']['author_items'], 'Denied reciprocal create-record mutated target record.' );
 mcp_feature( 55 );
 
+// A database author may edit their own definitions and templates while a
+// relation target on somebody else's database has become private.
+$source = array( 'databaseId' => (int) $own_db['id'] );
+mcp_call( 'create-database-template', $source + array(
+	'name'   => 'Program follow-up',
+	'fields' => array( 'prog' => array( $apollo_id ) ),
+) );
+wp_update_post( array( 'ID' => $apollo_id, 'post_status' => 'private' ) );
+$limited_user->add_cap( 'edit_published_pages' );
+wp_set_current_user( $limited_editor_id );
+mcp_denied( 'get-record', array( 'databaseId' => $programs_id, 'recordId' => $apollo_id ), 403 );
+$updated_source = mcp_call( 'update-database', $source + array( 'title' => 'Updated owner database' ) );
+mcp_assert( array() === $updated_source['database']['templates'][0]['fields']['prog'], 'Updating a database disclosed a private template relation' );
+$added = mcp_call( 'create-database-template', $source + array( 'name' => 'Another template' ) );
+mcp_assert( array() === $added['templates'][0]['fields']['prog'], 'Creating a template disclosed a private relation' );
+$remaining = mcp_call( 'delete-database-template', $source + array( 'templateId' => $added['template']['id'] ) );
+mcp_assert( array() === $remaining['templates'][0]['fields']['prog'], 'Deleting a template disclosed a private relation' );
+wp_set_current_user( 1 );
+$admin_defaults = mcp_call( 'list-database-templates', $source );
+mcp_assert( array( $apollo_id ) === $admin_defaults['templates'][0]['fields']['prog'], 'Redaction must not rewrite the saved relation' );
+
 // -----------------------------------------------------------------------------
 // #56 — Templates for recurring database entries (list, create, delete)
 // -----------------------------------------------------------------------------

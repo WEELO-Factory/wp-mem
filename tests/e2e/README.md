@@ -46,7 +46,7 @@ Use the [fixtures](fixtures.mjs) to create prerequisites through the real REST A
 
 ## Feature index
 
-Follow the feature name for its original issue, the test prefix for the suite, or the last column for the browser test issue.
+Follow the feature name for its original issue, the test prefix for the suite, or the last column for the browser test issue. The [abilities suite](abilities.spec.mjs) also checks that documents, media, links, database rows and share links created through WordPress Abilities work in Gutenberg and the workspace.
 
 | Catalog | Feature | Test prefix | Test issue |
 | --- | --- | --- | --- |

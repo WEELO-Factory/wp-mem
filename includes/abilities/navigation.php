@@ -1163,7 +1163,7 @@ function wp_mem_mcp_navigation_get_command_guide( array $input ): array {
 			'alternateKeys'         => array( 'Ctrl+`', 'Control+Backquote' ),
 			'description'           => 'Move keyboard focus across Gutenberg editor regions (toolbar, canvas, settings).',
 			'keywords'              => array( 'region', 'focus', 'editor', 'gutenberg', 'navigate', 'backquote' ),
-			'abilities'             => $perms['canEditTarget'] ? array( 'wp-mem/get-document', 'wp-mem/get-document-blocks' ) : array( 'wp-mem/get-document' ),
+			'abilities'             => array( 'wp-mem/get-document', 'wp-mem/get-document-blocks' ),
 			'operationalEquivalent' => 'Call get-document for page metadata and get-document-blocks for editable blocks.',
 			'allowed'               => $perms['canEditTarget'],
 		),
@@ -1256,7 +1256,7 @@ function wp_mem_mcp_navigation_get_command_guide( array $input ): array {
 			'keywords'              => array( 'undo', 'revert', 'restore', 'revision', 'history', 'rollback' ),
 			'abilities'             => array( 'wp-mem/list-revisions', 'wp-mem/restore-revision' ),
 			'operationalEquivalent' => 'Inspect saved revisions and call the revision restore ability to undo a previous save.',
-			'allowed'               => $perms['canEditTarget'],
+			'allowed'               => $page_id ? wp_mem_mcp_transfer_can_edit_revisions( $input ) : $perms['canEditPages'],
 		),
 	);
 

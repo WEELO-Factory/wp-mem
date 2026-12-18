@@ -509,71 +509,24 @@ function wp_mem_mcp_databases_sanitize_database_payload( array $database ): arra
 }
 
 /**
- * Execute list-databases and filter inaccessible relation defaults from embedded templates.
+ * Both reads and writes can return a complete database or its templates.
+ * Apply the caller's current relation visibility to the response only.
  *
- * @return array<string, mixed>|WP_Error
+ * @return array|WP_Error
  */
-function wp_mem_mcp_databases_list_databases() {
-	$result = wp_mem_mcp_request( 'GET', '/databases' );
+function wp_mem_mcp_databases_request( string $method, string $path, array $params = array(), int $template_db_id = 0 ) {
+	$result = wp_mem_mcp_request( $method, $path, $params );
 	if ( is_wp_error( $result ) ) {
 		return $result;
 	}
-	if ( isset( $result['databases'] ) && is_array( $result['databases'] ) ) {
+	if ( isset( $result['databases'] ) ) {
 		$result['databases'] = array_map( 'wp_mem_mcp_databases_sanitize_database_payload', $result['databases'] );
 	}
-	return $result;
-}
-
-/**
- * Execute get-database as a simple database read by ID.
- *
- * @param array<string, mixed> $input Validated input.
- * @return array<string, mixed>|WP_Error
- */
-function wp_mem_mcp_databases_get_database( array $input ) {
-	$result = wp_mem_mcp_request( 'GET', '/databases/' . (int) $input['databaseId'] );
-	if ( is_wp_error( $result ) ) {
-		return $result;
-	}
 	if ( isset( $result['database'] ) && is_array( $result['database'] ) ) {
 		$result['database'] = wp_mem_mcp_databases_sanitize_database_payload( $result['database'] );
 	}
-	return $result;
-}
-
-/**
- * Execute get-record and sanitize embedded database template relation defaults.
- *
- * @param array<string, mixed> $input Validated input.
- * @return array<string, mixed>|WP_Error
- */
-function wp_mem_mcp_databases_get_record( array $input ) {
-	$result = wp_mem_mcp_request(
-		'GET',
-		'/databases/' . (int) $input['databaseId'] . '/records/' . (int) $input['recordId']
-	);
-	if ( is_wp_error( $result ) ) {
-		return $result;
-	}
-	if ( isset( $result['database'] ) && is_array( $result['database'] ) ) {
-		$result['database'] = wp_mem_mcp_databases_sanitize_database_payload( $result['database'] );
-	}
-	return $result;
-}
-
-/**
- * Execute get-record-context and sanitize embedded database template relation defaults.
- *
- * @param array<string, mixed> $input Validated input.
- * @return array<string, mixed>|WP_Error
- */
-function wp_mem_mcp_databases_get_record_context( array $input ) {
-	$result = wp_mem_mcp_request( 'GET', '/records/' . (int) $input['recordId'] . '/context' );
-	if ( is_wp_error( $result ) ) {
-		return $result;
-	}
-	if ( isset( $result['database'] ) && is_array( $result['database'] ) ) {
-		$result['database'] = wp_mem_mcp_databases_sanitize_database_payload( $result['database'] );
+	if ( $template_db_id && isset( $result['templates'] ) ) {
+		$result['templates'] = wp_mem_mcp_databases_filter_templates_for_reader( $template_db_id, $result['templates'] );
 	}
 	return $result;
 }
@@ -602,7 +555,7 @@ function wp_mem_mcp_databases_create_database( array $input ) {
 		}
 	}
 
-	$created = wp_mem_mcp_request( 'POST', '/databases', $input );
+	$created = wp_mem_mcp_databases_request( 'POST', '/databases', $input );
 	if ( is_wp_error( $created ) || ! $needs_reciprocal_pair ) {
 		return $created;
 	}
@@ -612,7 +565,7 @@ function wp_mem_mcp_databases_create_database( array $input ) {
 		return $created;
 	}
 
-	return wp_mem_mcp_request(
+	return wp_mem_mcp_databases_request(
 		'PATCH',
 		'/databases/' . $db_id,
 		array(
@@ -662,7 +615,7 @@ function wp_mem_mcp_databases_update_database( array $input ) {
 		}
 	}
 
-	return wp_mem_mcp_request( 'PATCH', '/databases/' . $db_id, $body );
+	return wp_mem_mcp_databases_request( 'PATCH', '/databases/' . $db_id, $body );
 }
 
 /**
@@ -676,7 +629,7 @@ function wp_mem_mcp_databases_create_record( array $input ) {
 	$body  = $input;
 	unset( $body['databaseId'] );
 
-	return wp_mem_mcp_request( 'POST', '/databases/' . $db_id . '/records', $body );
+	return wp_mem_mcp_databases_request( 'POST', '/databases/' . $db_id . '/records', $body );
 }
 
 /**
@@ -699,7 +652,7 @@ function wp_mem_mcp_databases_update_record( array $input ) {
 		);
 	}
 
-	return wp_mem_mcp_request( 'PATCH', '/databases/' . $db_id . '/records/' . $record_id, $body );
+	return wp_mem_mcp_databases_request( 'PATCH', '/databases/' . $db_id . '/records/' . $record_id, $body );
 }
 
 /**
@@ -715,7 +668,7 @@ function wp_mem_mcp_databases_list_relation_options( array $input ) {
 		$query['search'] = (string) $input['search'];
 	}
 
-	return wp_mem_mcp_request( 'GET', '/databases/' . $db_id . '/relation-options', $query );
+	return wp_mem_mcp_databases_request( 'GET', '/databases/' . $db_id . '/relation-options', $query );
 }
 
 /**
@@ -753,7 +706,7 @@ function wp_mem_mcp_databases_create_template( array $input ) {
 	$body  = $input;
 	unset( $body['databaseId'] );
 
-	return wp_mem_mcp_request( 'POST', '/databases/' . $db_id . '/templates', $body );
+	return wp_mem_mcp_databases_request( 'POST', '/databases/' . $db_id . '/templates', $body, $db_id );
 }
 
 /**
@@ -774,7 +727,7 @@ function wp_mem_mcp_databases_delete_template( array $input ) {
 		);
 	}
 
-	return wp_mem_mcp_request( 'DELETE', '/databases/' . $db_id . '/templates/' . $template_id );
+	return wp_mem_mcp_databases_request( 'DELETE', '/databases/' . $db_id . '/templates/' . $template_id, array(), $db_id );
 }
 
 wp_mem_mcp_register(
@@ -785,7 +738,7 @@ wp_mem_mcp_register(
 	'read',
 	array(),
 	array(),
-	'wp_mem_mcp_databases_list_databases',
+	static fn() => wp_mem_mcp_databases_request( 'GET', '/databases' ),
 	null,
 	array(
 		'databases' => wp_mem_mcp_list( wp_mem_mcp_databases_database_schema( true ) ) + array(
@@ -830,7 +783,7 @@ wp_mem_mcp_register(
 		'databaseId' => wp_mem_mcp_id( 'ID of the workspace database to read.' ),
 	),
 	array( 'databaseId' ),
-	'wp_mem_mcp_databases_get_database',
+	static fn( array $input ) => wp_mem_mcp_databases_request( 'GET', '/databases/' . (int) $input['databaseId'] ),
 	static fn( array $input ) => wp_mem_mcp_databases_permission_db( (int) ( $input['databaseId'] ?? 0 ), 'read' ),
 	array(
 		'database'   => wp_mem_mcp_databases_database_schema( false ),
@@ -879,7 +832,7 @@ wp_mem_mcp_register(
 		'databaseId' => wp_mem_mcp_id( 'ID of the workspace database to move to trash.' ),
 	),
 	array( 'databaseId' ),
-	static fn( array $input ) => wp_mem_mcp_request( 'DELETE', '/databases/' . (int) $input['databaseId'] ),
+	static fn( array $input ) => wp_mem_mcp_databases_request( 'DELETE', '/databases/' . (int) $input['databaseId'] ),
 	static fn( array $input ) => wp_mem_mcp_databases_permission_db( (int) ( $input['databaseId'] ?? 0 ), 'delete' ),
 	array(
 		'deleted' => array(
@@ -926,7 +879,10 @@ wp_mem_mcp_register(
 		'recordId'   => wp_mem_mcp_id( 'ID of the record page to retrieve.' ),
 	),
 	array( 'databaseId', 'recordId' ),
-	'wp_mem_mcp_databases_get_record',
+	static fn( array $input ) => wp_mem_mcp_databases_request(
+		'GET',
+		'/databases/' . (int) $input['databaseId'] . '/records/' . (int) $input['recordId']
+	),
 	static fn( array $input ) => wp_mem_mcp_databases_permission_record(
 		(int) ( $input['databaseId'] ?? 0 ),
 		(int) ( $input['recordId'] ?? 0 ),
@@ -981,7 +937,7 @@ wp_mem_mcp_register(
 		'recordId' => wp_mem_mcp_id( 'ID of the page or record to inspect.' ),
 	),
 	array( 'recordId' ),
-	'wp_mem_mcp_databases_get_record_context',
+	static fn( array $input ) => wp_mem_mcp_databases_request( 'GET', '/records/' . (int) $input['recordId'] . '/context' ),
 	static function ( array $input ): bool {
 		$record_id = (int) ( $input['recordId'] ?? 0 );
 		$post      = $record_id > 0 ? get_post( $record_id ) : null;
