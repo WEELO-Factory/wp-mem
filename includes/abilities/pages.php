@@ -392,7 +392,7 @@ function wp_mem_mcp_pages_create_document( array $input ) {
  * @return true|WP_Error
  */
 function wp_mem_mcp_pages_can_update_document( array $input ) {
-	$document_id = isset( $input['id'] ) ? (int) $input['id'] : 0;
+	$document_id = isset( $input['pageId'] ) ? (int) $input['pageId'] : 0;
 	$post        = wp_mem_document_get_page( $document_id );
 
 	if ( null === $post || ! wp_mem_document_can_edit( $post ) ) {
@@ -444,7 +444,7 @@ function wp_mem_mcp_pages_can_update_document( array $input ) {
  * @return array<string, mixed>|WP_Error
  */
 function wp_mem_mcp_pages_update_document( array $input ) {
-	$document_id = (int) $input['id'];
+	$document_id = (int) $input['pageId'];
 	$post        = wp_mem_document_get_page( $document_id );
 
 	if ( null === $post || ! wp_mem_document_can_edit( $post ) ) {
@@ -1538,7 +1538,7 @@ function wp_mem_mcp_pages_strpos( string $haystack, string $needle, int $offset,
  * @return array<string, mixed>|WP_Error
  */
 function wp_mem_mcp_pages_find_in_document( array $input ) {
-	$document_id    = (int) $input['id'];
+	$document_id    = (int) $input['pageId'];
 	$query          = (string) $input['query'];
 	$case_sensitive = ! empty( $input['caseSensitive'] );
 	$context_chars  = isset( $input['contextChars'] ) ? (int) $input['contextChars'] : 40;
@@ -1745,11 +1745,11 @@ wp_mem_mcp_register(
 	'Read an authorized wp-mem document (page, post, or database record) with sanitized HTML, ordered permission-filtered parent breadcrumbs, direct subpages, visibility and edit capabilities, and raw block source for authorized editors only.',
 	'read',
 	array(
-		'id' => wp_mem_mcp_id( 'ID of the page, post, or database record to read.' ),
+		'pageId' => wp_mem_mcp_id( 'ID of the page, post, or database record to read.' ),
 	),
-	array( 'id' ),
-	static fn( array $input ) => wp_mem_mcp_pages_read_document( (int) $input['id'] ),
-	static fn( array $input ) => wp_mem_mcp_pages_can_read_document( (int) ( $input['id'] ?? 0 ) ),
+	array( 'pageId' ),
+	static fn( array $input ) => wp_mem_mcp_pages_read_document( (int) $input['pageId'] ),
+	static fn( array $input ) => wp_mem_mcp_pages_can_read_document( (int) ( $input['pageId'] ?? 0 ) ),
 	wp_mem_mcp_pages_document_output_schema()
 );
 
@@ -1798,7 +1798,7 @@ wp_mem_mcp_register(
 	'Update an existing wp-mem document. Authorized editors (including page-scoped sharing edit guests) may update title, content, and excerpt. Native editors may also change status, explicit public visibility, parentId, menuOrder, or commentStatus. Transitioning a non-public document to publish defaults to private unless public is explicitly true.',
 	'set',
 	array(
-		'id'            => wp_mem_mcp_id( 'ID of the document to update.' ),
+		'pageId'        => wp_mem_mcp_id( 'ID of the document to update.' ),
 		'title'         => wp_mem_mcp_string( 'Updated document title.' ),
 		'content'       => wp_mem_mcp_string( 'Updated Gutenberg block markup or HTML content.' ),
 		'excerpt'       => wp_mem_mcp_string( 'Updated document excerpt.' ),
@@ -1823,7 +1823,7 @@ wp_mem_mcp_register(
 		),
 		'commentStatus' => wp_mem_mcp_string( 'Updated comment status: open or closed. Requires native edit permission.', array( 'open', 'closed' ) ),
 	),
-	array( 'id' ),
+	array( 'pageId' ),
 	'wp_mem_mcp_pages_update_document',
 	'wp_mem_mcp_pages_can_update_document',
 	wp_mem_mcp_pages_document_output_schema()
@@ -2045,7 +2045,7 @@ wp_mem_mcp_register(
 	'Read-only search for non-overlapping occurrences of a query string within the visible sanitized text of an authorized wp-mem document. Returns ordered matches with surrounding context, character positions, block indexes, anchors, and wraparound navigation indexes without modifying the document or searching hidden markup.',
 	'read',
 	array(
-		'id'            => wp_mem_mcp_id( 'ID of the workspace document to search.' ),
+		'pageId'        => wp_mem_mcp_id( 'ID of the workspace document to search.' ),
 		'query'         => array(
 			'type'        => 'string',
 			'minLength'   => 1,
@@ -2078,9 +2078,9 @@ wp_mem_mcp_register(
 			array( 'search', 'next', 'previous' )
 		),
 	),
-	array( 'id', 'query' ),
+	array( 'pageId', 'query' ),
 	'wp_mem_mcp_pages_find_in_document',
-	static fn( array $input ) => wp_mem_mcp_pages_can_read_document( (int) ( $input['id'] ?? 0 ) ),
+	static fn( array $input ) => wp_mem_mcp_pages_can_read_document( (int) ( $input['pageId'] ?? 0 ) ),
 	array(
 		'id'            => wp_mem_mcp_id( 'Searched document ID.' ),
 		'query'         => wp_mem_mcp_string( 'Search query string.' ),

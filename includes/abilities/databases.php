@@ -892,7 +892,7 @@ wp_mem_mcp_register(
 
 wp_mem_mcp_register(
 	'create-record',
-	array( 4, 40, 41, 54, 55, 57 ),
+	array( 4, 40, 41, 45, 46, 47, 48, 54, 55, 57 ),
 	'Create a database record',
 	'Create a new private record page inside a chosen workspace database with a title, optional HTML/block body content, optional typed field values and an optional templateId belonging to that database. Applies schema defaults, then template defaults, then explicit field overrides; non-empty content overrides template body content. Enforces relation target access and reciprocal edit permissions before inserting. Returns ok and the created record (with id, dbId, fields, content, metadata and revision).',
 	'write',
@@ -943,7 +943,7 @@ wp_mem_mcp_register(
 
 wp_mem_mcp_register(
 	'update-record',
-	array( 40, 41, 54, 55 ),
+	array( 40, 41, 45, 46, 47, 48, 54, 55 ),
 	'Update a database record',
 	'Update a database record page’s title, body content and/or typed field values (including relation and reciprocal relation edits). Requires the current revision for optimistic concurrency protection (rejects stale revisions with HTTP 409 without overwriting data), enforces edit permissions on both ends of reciprocal relations atomically, preserves original creator metadata and updates lastEditor and revision. Returns ok and the updated record.',
 	'write',

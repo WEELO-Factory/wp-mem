@@ -49,19 +49,19 @@ mcp_assert( isset( $draft['rawContent'] ) && str_contains( $draft['rawContent'],
 
 // Reader cannot read draft, cannot create documents, cannot update documents.
 wp_set_current_user( 3 );
-mcp_denied( 'get-document', array( 'id' => $draft_id ), 403 );
+mcp_denied( 'get-document', array( 'pageId' => $draft_id ), 403 );
 mcp_denied( 'create-document', array( 'title' => 'Reader Attempt' ), 403 );
-mcp_denied( 'update-document', array( 'id' => $draft_id, 'title' => 'Hijacked' ), 403 );
+mcp_denied( 'update-document', array( 'pageId' => $draft_id, 'title' => 'Hijacked' ), 403 );
 
 // Unauthenticated callers are denied across read and write abilities.
 wp_set_current_user( 0 );
-mcp_denied( 'get-document', array( 'id' => $draft_id ) );
+mcp_denied( 'get-document', array( 'pageId' => $draft_id ) );
 mcp_denied( 'create-document', array( 'title' => 'Anon Attempt' ) );
 mcp_denied( 'get-page-hierarchy' );
 
 // Editor (user 2) can read and edit drafts and pages.
 wp_set_current_user( 2 );
-$editor_read = mcp_call( 'get-document', array( 'id' => $draft_id ) );
+$editor_read = mcp_call( 'get-document', array( 'pageId' => $draft_id ) );
 mcp_assert( true === $editor_read['canEdit'] && true === $editor_read['canNativeEdit'], '#20 editor should have native edit access to pages' );
 
 // Admin edits draft and publishes WITHOUT explicit public:true -> defaults to private!
@@ -69,7 +69,7 @@ wp_set_current_user( 1 );
 $private_pub = mcp_call(
 	'update-document',
 	array(
-		'id'      => $draft_id,
+		'pageId'  => $draft_id,
 		'content' => $wp_mem_para( 'Welcome to the private team handbook.' ),
 		'status'  => 'publish',
 	)
@@ -80,24 +80,24 @@ mcp_assert( 'private' === get_post_status( $draft_id ), '#20 private status must
 
 // Reader STILL cannot see the privately published page.
 wp_set_current_user( 3 );
-mcp_denied( 'get-document', array( 'id' => $draft_id ), 403 );
+mcp_denied( 'get-document', array( 'pageId' => $draft_id ), 403 );
 
 // Contradictory visibility choices fail cleanly without mutating.
 wp_set_current_user( 1 );
 mcp_denied( 'create-document', array( 'title' => 'Bad Combo', 'status' => 'draft', 'public' => true ), 400 );
-mcp_denied( 'update-document', array( 'id' => $draft_id, 'status' => 'private', 'public' => true ), 400 );
-mcp_denied( 'update-document', array( 'id' => $draft_id, 'public' => true ), 400 );
-mcp_denied( 'update-document', array( 'id' => $draft_id ), 400 );
+mcp_denied( 'update-document', array( 'pageId' => $draft_id, 'status' => 'private', 'public' => true ), 400 );
+mcp_denied( 'update-document', array( 'pageId' => $draft_id, 'public' => true ), 400 );
+mcp_denied( 'update-document', array( 'pageId' => $draft_id ), 400 );
 
 // Publishing a private page without explicit public:true keeps it private.
-$still_private = mcp_call( 'update-document', array( 'id' => $draft_id, 'status' => 'publish' ) );
+$still_private = mcp_call( 'update-document', array( 'pageId' => $draft_id, 'status' => 'publish' ) );
 mcp_assert( 'private' === $still_private['status'], '#20 publishing private page without public:true stays private' );
 
 // Deliberate explicit authorized public choice makes the page readable to subscribers.
 $made_public = mcp_call(
 	'update-document',
 	array(
-		'id'     => $draft_id,
+		'pageId' => $draft_id,
 		'status' => 'publish',
 		'public' => true,
 	)
@@ -108,7 +108,7 @@ mcp_assert( 'publish' === $made_public['status'] && true === $made_public['isPub
 $edited_public = mcp_call(
 	'update-document',
 	array(
-		'id'      => $draft_id,
+		'pageId'  => $draft_id,
 		'content' => $wp_mem_para( 'Welcome to the public team handbook.' ),
 	)
 );
@@ -116,7 +116,7 @@ mcp_assert( 'publish' === $edited_public['status'], '#20 content edit on publish
 
 // Reader can now read the public page, without receiving rawContent or edit URLs.
 wp_set_current_user( 3 );
-$reader_view = mcp_call( 'get-document', array( 'id' => $draft_id ) );
+$reader_view = mcp_call( 'get-document', array( 'pageId' => $draft_id ) );
 mcp_assert( 'Onboarding Guide' === $reader_view['title'], '#20 reader should see public title' );
 mcp_assert( str_contains( $reader_view['html'], 'Welcome to the public team handbook.' ), '#20 reader should see rendered HTML' );
 mcp_assert( false === $reader_view['canEdit'] && false === $reader_view['canNativeEdit'], '#20 reader must not have edit flags' );
@@ -163,7 +163,7 @@ wp_set_current_user( $contrib_id );
 $contrib_draft = mcp_call( 'create-document', array( 'postType' => 'post', 'title' => 'Contrib Draft' ) );
 mcp_assert( 'draft' === $contrib_draft['status'], '#20 contributor can create draft post' );
 mcp_denied( 'create-document', array( 'postType' => 'post', 'title' => 'No Pub', 'status' => 'publish', 'public' => true ), 403 );
-mcp_denied( 'update-document', array( 'id' => (int) $contrib_draft['id'], 'status' => 'publish', 'public' => true ), 403 );
+mcp_denied( 'update-document', array( 'pageId' => (int) $contrib_draft['id'], 'status' => 'publish', 'public' => true ), 403 );
 
 // Explicitly permitted sharing-grant guest (subscriber without edit_pages) can edit title/content but not visibility or hierarchy.
 wp_set_current_user( 1 );
@@ -201,14 +201,14 @@ if ( function_exists( 'wp_mem_sharing_save_grants' ) ) {
 	);
 
 	wp_set_current_user( 3 );
-	$guest_read = mcp_call( 'get-document', array( 'id' => $shared_id ) );
+	$guest_read = mcp_call( 'get-document', array( 'pageId' => $shared_id ) );
 	mcp_assert( true === $guest_read['canEdit'] && false === $guest_read['canNativeEdit'], '#20 shared edit guest should have canEdit without canNativeEdit' );
 	mcp_assert( isset( $guest_read['rawContent'] ), '#20 shared edit guest should receive rawContent' );
 
 	$guest_edit = mcp_call(
 		'update-document',
 		array(
-			'id'      => $shared_id,
+			'pageId'  => $shared_id,
 			'title'   => 'Shared Spec Revised',
 			'content' => $wp_mem_para( 'Updated by permitted guest.' ),
 		)
@@ -217,10 +217,10 @@ if ( function_exists( 'wp_mem_sharing_save_grants' ) ) {
 	mcp_assert( str_contains( $guest_edit['html'], 'Updated by permitted guest.' ), '#20 shared edit guest should update content' );
 
 	// Guest cannot escalate visibility, reparent, or access unshared sibling.
-	mcp_denied( 'update-document', array( 'id' => $shared_id, 'status' => 'publish', 'public' => true ), 403 );
-	mcp_denied( 'update-document', array( 'id' => $shared_id, 'parentId' => $draft_id ), 403 );
+	mcp_denied( 'update-document', array( 'pageId' => $shared_id, 'status' => 'publish', 'public' => true ), 403 );
+	mcp_denied( 'update-document', array( 'pageId' => $shared_id, 'parentId' => $draft_id ), 403 );
 	mcp_denied( 'move-page', array( 'pageId' => $shared_id, 'parentId' => 0 ), 403 );
-	mcp_denied( 'get-document', array( 'id' => $unshared_id ), 403 );
+	mcp_denied( 'get-document', array( 'pageId' => $unshared_id ), 403 );
 
 	// Downgrading to a read-only sharing grant allows reading and in-document find, but denies editing.
 	wp_set_current_user( 1 );
@@ -237,18 +237,18 @@ if ( function_exists( 'wp_mem_sharing_save_grants' ) ) {
 		)
 	);
 	wp_set_current_user( 3 );
-	$guest_ro = mcp_call( 'get-document', array( 'id' => $shared_id ) );
+	$guest_ro = mcp_call( 'get-document', array( 'pageId' => $shared_id ) );
 	mcp_assert( false === $guest_ro['canEdit'] && ! array_key_exists( 'rawContent', $guest_ro ), '#20 read-only sharing guest must not have canEdit or rawContent' );
-	$guest_find = mcp_call( 'find-in-document', array( 'id' => $shared_id, 'query' => 'permitted guest' ) );
+	$guest_find = mcp_call( 'find-in-document', array( 'pageId' => $shared_id, 'query' => 'permitted guest' ) );
 	mcp_assert( 1 === $guest_find['total'], '#34 read-only sharing guest can search visible text on shared private page' );
-	mcp_denied( 'update-document', array( 'id' => $shared_id, 'title' => 'Read Only Attempt' ), 403 );
+	mcp_denied( 'update-document', array( 'pageId' => $shared_id, 'title' => 'Read Only Attempt' ), 403 );
 
 	// Revoking grant removes access immediately.
 	wp_set_current_user( 1 );
 	wp_mem_sharing_save_grants( $shared_id, array() );
 	wp_set_current_user( 3 );
-	mcp_denied( 'get-document', array( 'id' => $shared_id ), 403 );
-	mcp_denied( 'update-document', array( 'id' => $shared_id, 'title' => 'After Revoke' ), 403 );
+	mcp_denied( 'get-document', array( 'pageId' => $shared_id ), 403 );
+	mcp_denied( 'update-document', array( 'pageId' => $shared_id, 'title' => 'After Revoke' ), 403 );
 }
 
 // Password-protected published page is readable to admin but blocked for reader.
@@ -263,17 +263,17 @@ $locked_id = wp_insert_post(
 		'wp_mem_public' => true,
 	)
 );
-$admin_locked = mcp_call( 'get-document', array( 'id' => $locked_id ) );
+$admin_locked = mcp_call( 'get-document', array( 'pageId' => $locked_id ) );
 mcp_assert( true === $admin_locked['passwordProtected'], '#20 admin should see passwordProtected true' );
 wp_set_current_user( 3 );
-mcp_denied( 'get-document', array( 'id' => $locked_id ), 403 );
+mcp_denied( 'get-document', array( 'pageId' => $locked_id ), 403 );
 
 // Explicit public:false demotes a published document back to private.
 wp_set_current_user( 1 );
-$demoted_post = mcp_call( 'update-document', array( 'id' => (int) $public_post['id'], 'public' => false ) );
+$demoted_post = mcp_call( 'update-document', array( 'pageId' => (int) $public_post['id'], 'public' => false ) );
 mcp_assert( 'private' === $demoted_post['status'] && false === $demoted_post['isPublic'], '#20 public:false should demote published post to private' );
 wp_set_current_user( 3 );
-mcp_denied( 'get-document', array( 'id' => (int) $public_post['id'] ), 403 );
+mcp_denied( 'get-document', array( 'pageId' => (int) $public_post['id'] ), 403 );
 wp_set_current_user( 1 );
 
 // Non-document post types (e.g. attachments) are never exposed as workspace documents.
@@ -284,20 +284,20 @@ $attachment_id = wp_insert_post(
 		'post_title'  => 'Internal Upload',
 	)
 );
-mcp_denied( 'get-document', array( 'id' => $attachment_id ), 403 );
-mcp_denied( 'update-document', array( 'id' => $attachment_id, 'title' => 'Nope' ), 403 );
+mcp_denied( 'get-document', array( 'pageId' => $attachment_id ), 403 );
+mcp_denied( 'update-document', array( 'pageId' => $attachment_id, 'title' => 'Nope' ), 403 );
 
 // Trash and restore integration.
 wp_set_current_user( 1 );
 wp_trash_post( $draft_id );
-mcp_denied( 'get-document', array( 'id' => $draft_id ), 403 );
-mcp_denied( 'update-document', array( 'id' => $draft_id, 'title' => 'Trashed' ), 403 );
+mcp_denied( 'get-document', array( 'pageId' => $draft_id ), 403 );
+mcp_denied( 'update-document', array( 'pageId' => $draft_id, 'title' => 'Trashed' ), 403 );
 wp_set_current_user( 3 );
-mcp_denied( 'get-document', array( 'id' => $draft_id ), 403 );
+mcp_denied( 'get-document', array( 'pageId' => $draft_id ), 403 );
 
 wp_set_current_user( 1 );
 wp_untrash_post( $draft_id );
-$restored = mcp_call( 'get-document', array( 'id' => $draft_id ) );
+$restored = mcp_call( 'get-document', array( 'pageId' => $draft_id ) );
 mcp_assert( 'Onboarding Guide' === $restored['title'], '#20 restored page should be readable again' );
 
 mcp_feature( 20 );
@@ -476,7 +476,7 @@ mcp_assert(
 	'#21 reorder-pages should persist new sibling order'
 );
 
-$atlas_doc = mcp_call( 'get-document', array( 'id' => $atlas_id ) );
+$atlas_doc = mcp_call( 'get-document', array( 'pageId' => $atlas_id ) );
 mcp_assert(
 	array( 'Meeting Notes', 'Decisions', 'Atlas Brief' ) === array_slice( array_column( $atlas_doc['children'], 'title' ), 0, 3 ),
 	'#21 get-document children should reflect persisted sibling order'
@@ -515,10 +515,10 @@ mcp_assert( (int) $eng['id'] === $moved['parentId'], '#22 move-page should updat
 mcp_assert( array( 'Engineering' ) === array_column( $moved['ancestors'], 'title' ), '#22 move-page should return updated ancestors' );
 mcp_assert( array( 'Auth Flow' ) === array_column( $moved['children'], 'title' ), '#22 move-page must preserve child subtree' );
 
-$product_after = mcp_call( 'get-document', array( 'id' => (int) $product['id'] ) );
+$product_after = mcp_call( 'get-document', array( 'pageId' => (int) $product['id'] ) );
 mcp_assert( array( 'Roadmap' ) === array_column( $product_after['children'], 'title' ), '#22 old parent should keep remaining children only' );
 
-$auth_after = mcp_call( 'get-document', array( 'id' => (int) $auth['id'] ) );
+$auth_after = mcp_call( 'get-document', array( 'pageId' => (int) $auth['id'] ) );
 mcp_assert( array( 'Engineering', 'API Spec' ) === array_column( $auth_after['ancestors'], 'title' ), '#22 grandchild breadcrumbs should follow moved parent' );
 
 // Reject self-parent, descendant cycle, non-page posts, and missing destination.
@@ -527,7 +527,7 @@ mcp_denied( 'move-page', array( 'pageId' => (int) $eng['id'], 'parentId' => (int
 mcp_denied( 'move-page', array( 'pageId' => (int) $eng['id'], 'parentId' => (int) $auth['id'] ), 400 );
 mcp_denied( 'move-page', array( 'pageId' => (int) $api['id'], 'parentId' => 999999 ), 403 );
 mcp_denied( 'move-page', array( 'pageId' => (int) $private_post['id'], 'parentId' => 0 ), 403 );
-mcp_denied( 'update-document', array( 'id' => (int) $eng['id'], 'parentId' => (int) $auth['id'] ), 400 );
+mcp_denied( 'update-document', array( 'pageId' => (int) $eng['id'], 'parentId' => (int) $auth['id'] ), 400 );
 
 // Promote API Spec to root (parentId 0) and confirm Auth Flow stays underneath it.
 $promoted = mcp_call( 'move-page', array( 'pageId' => (int) $api['id'], 'parentId' => 0 ) );
@@ -586,8 +586,8 @@ mcp_assert( (int) $projects['id'] === $copy1['parentId'] && (int) $projects['id'
 mcp_assert( $copy1['slug'] !== $copy2['slug'] && '' !== $copy1['slug'] && '' !== $copy2['slug'], '#23 repeated duplicates must receive unique slugs' );
 mcp_assert( 'Copy of Salary Bands' === $copy1['title'], '#23 duplicate title should be prefixed' );
 
-$copy1_doc = mcp_call( 'get-document', array( 'id' => (int) $copy1['id'] ) );
-$copy2_doc = mcp_call( 'get-document', array( 'id' => (int) $copy2['id'] ) );
+$copy1_doc = mcp_call( 'get-document', array( 'pageId' => (int) $copy1['id'] ) );
+$copy2_doc = mcp_call( 'get-document', array( 'pageId' => (int) $copy2['id'] ) );
 mcp_assert( 'Annual comp bands.' === $copy1_doc['excerpt'] && 'closed' === $copy1_doc['commentStatus'], '#23 duplicate must preserve excerpt and commentStatus' );
 
 preg_match_all( '/"wpMemBlockId":"([^"]+)"/', $copy1_doc['rawContent'], $c1_matches );
@@ -600,14 +600,14 @@ mcp_assert( empty( array_intersect( $src_block_ids, $c2_ids ) ), '#23 copy 2 blo
 mcp_assert( empty( array_intersect( $c1_ids, $c2_ids ) ), '#23 copy 1 and copy 2 block IDs must not collide with each other' );
 
 // Editing copy 1 leaves source and copy 2 unchanged.
-mcp_call( 'update-document', array( 'id' => (int) $copy1['id'], 'title' => 'Revised Bands', 'content' => $wp_mem_para( 'Changed copy 1.' ) ) );
-$src_reloaded = mcp_call( 'get-document', array( 'id' => $salary_id ) );
+mcp_call( 'update-document', array( 'pageId' => (int) $copy1['id'], 'title' => 'Revised Bands', 'content' => $wp_mem_para( 'Changed copy 1.' ) ) );
+$src_reloaded = mcp_call( 'get-document', array( 'pageId' => $salary_id ) );
 mcp_assert( 'Salary Bands' === $src_reloaded['title'] && str_contains( $src_reloaded['html'], 'Confidential compensation bands.' ), '#23 editing duplicate must leave source unchanged' );
 
 // Reader cannot read private duplicate copies.
 wp_set_current_user( 3 );
-mcp_denied( 'get-document', array( 'id' => (int) $copy1['id'] ), 403 );
-mcp_denied( 'get-document', array( 'id' => (int) $copy2['id'] ), 403 );
+mcp_denied( 'get-document', array( 'pageId' => (int) $copy1['id'] ), 403 );
+mcp_denied( 'get-document', array( 'pageId' => (int) $copy2['id'] ), 403 );
 
 // Optional destination parentId on duplicate-page validates target, supports root (0), and rejects missing parent.
 wp_set_current_user( 1 );
@@ -640,7 +640,7 @@ $adr_link = $adr['permalink'];
 mcp_call(
 	'update-document',
 	array(
-		'id'      => $adr_id,
+		'pageId'  => $adr_id,
 		'content' => $wp_mem_para( 'Top of <a href="' . esc_url( $adr_link ) . '">this document</a>.' ),
 	)
 );
@@ -726,14 +726,14 @@ $reader_after_draft_restore = mcp_call( 'get-backlinks', array( 'pageId' => $adr
 mcp_assert( 1 === $reader_after_draft_restore['count'], '#26 restored draft citing page must stay hidden from reader until republished' );
 
 wp_set_current_user( 1 );
-mcp_call( 'update-document', array( 'id' => (int) $perf['id'], 'status' => 'publish', 'public' => true ) );
+mcp_call( 'update-document', array( 'pageId' => (int) $perf['id'], 'status' => 'publish', 'public' => true ) );
 wp_set_current_user( 3 );
 $after_restore_bl = mcp_call( 'get-backlinks', array( 'pageId' => $adr_id ) );
 mcp_assert( 2 === $after_restore_bl['count'], '#26 republished citing page must reappear in reader backlinks' );
 
 // Removing outgoing link reconciles reverse index.
 wp_set_current_user( 1 );
-mcp_call( 'update-document', array( 'id' => (int) $checkout['id'], 'content' => $wp_mem_para( 'No longer referencing cache ADR.' ) ) );
+mcp_call( 'update-document', array( 'pageId' => (int) $checkout['id'], 'content' => $wp_mem_para( 'No longer referencing cache ADR.' ) ) );
 wp_set_current_user( 3 );
 $after_unlink_bl = mcp_call( 'get-backlinks', array( 'pageId' => $adr_id ) );
 mcp_assert( 1 === $after_unlink_bl['count'] && array( 'Perf Review' ) === array_column( $after_unlink_bl['backlinks'], 'title' ), '#26 removing link must remove backlink' );
@@ -787,7 +787,7 @@ mcp_assert( $pricing_id === $resolved_rel['pageId'] && 2 === $resolved_rel['bloc
 
 // Reorder blocks (prepend a new paragraph while preserving existing block IDs) and resolve again.
 $reordered_content = $wp_mem_para( 'Updated pricing takes effect in April.' ) . "\n" . $pricing['rawContent'];
-mcp_call( 'update-document', array( 'id' => $pricing_id, 'content' => $reordered_content ) );
+mcp_call( 'update-document', array( 'pageId' => $pricing_id, 'content' => $reordered_content ) );
 
 $resolved_after_move = mcp_call( 'resolve-block-link', array( 'href' => $discount_link['href'] ) );
 mcp_assert( $pricing_id === $resolved_after_move['pageId'] && 3 === $resolved_after_move['blockIndex'] && $discount_block_id === $resolved_after_move['blockId'], '#27 deep link must survive block reordering at updated index' );
@@ -801,7 +801,7 @@ $reader_resolved = mcp_call( 'resolve-block-link', array( 'href' => $discount_li
 mcp_assert( $pricing_id === $reader_resolved['pageId'], '#27 reader can resolve deep link on public page' );
 
 wp_set_current_user( 1 );
-mcp_call( 'update-document', array( 'id' => $pricing_id, 'status' => 'private' ) );
+mcp_call( 'update-document', array( 'pageId' => $pricing_id, 'status' => 'private' ) );
 
 wp_set_current_user( 3 );
 mcp_denied( 'get-block-link', array( 'pageId' => $pricing_id, 'blockId' => $discount_block_id ), 403 );
@@ -842,13 +842,13 @@ $public_faq = mcp_call(
 $specs_parent = mcp_call( 'create-document', array( 'title' => 'Specs', 'parentId' => (int) $product['id'], 'status' => 'publish', 'public' => true ) );
 
 // Admin sees full breadcrumb path including private ancestor with workspace destinations.
-$admin_faq = mcp_call( 'get-document', array( 'id' => (int) $public_faq['id'] ) );
+$admin_faq = mcp_call( 'get-document', array( 'pageId' => (int) $public_faq['id'] ) );
 mcp_assert( array( 'Workspace', 'Secret Dept' ) === array_column( $admin_faq['ancestors'], 'title' ), '#28 admin should see full ancestor path' );
 mcp_assert( str_contains( $admin_faq['ancestors'][0]['workspaceUrl'], '#/read/' . $ws_root['id'] ), '#28 ancestors should include workspace destination URLs' );
 
 // Reader sees ONLY readable ancestor Workspace; Secret Dept must NOT appear.
 wp_set_current_user( 3 );
-$reader_faq = mcp_call( 'get-document', array( 'id' => (int) $public_faq['id'] ) );
+$reader_faq = mcp_call( 'get-document', array( 'pageId' => (int) $public_faq['id'] ) );
 mcp_assert( array( 'Workspace' ) === array_column( $reader_faq['ancestors'], 'title' ), '#28 reader breadcrumbs must omit inaccessible private ancestors' );
 mcp_assert( 0 === $reader_faq['parentId'], '#28 unreadable immediate parentId must be masked to 0' );
 mcp_assert( ! str_contains( wp_json_encode( $reader_faq ), 'Secret Dept' ), '#28 inaccessible ancestor title must not appear anywhere in response' );
@@ -861,7 +861,7 @@ wp_set_current_user( 1 );
 mcp_call( 'move-page', array( 'pageId' => (int) $public_faq['id'], 'parentId' => (int) $specs_parent['id'] ) );
 
 wp_set_current_user( 3 );
-$reader_faq_moved = mcp_call( 'get-document', array( 'id' => (int) $public_faq['id'] ) );
+$reader_faq_moved = mcp_call( 'get-document', array( 'pageId' => (int) $public_faq['id'] ) );
 mcp_assert( array( 'Product', 'Specs' ) === array_column( $reader_faq_moved['ancestors'], 'title' ), '#28 breadcrumbs must update immediately after moving page' );
 
 mcp_feature( 28 );
@@ -908,27 +908,27 @@ $before_modified = get_post_field( 'post_modified_gmt', $release_id );
 
 // Search as reader across blocks with wraparound stepping.
 wp_set_current_user( 3 );
-$found = mcp_call( 'find-in-document', array( 'id' => $release_id, 'query' => 'release' ) );
+$found = mcp_call( 'find-in-document', array( 'pageId' => $release_id, 'query' => 'release' ) );
 mcp_assert( 4 === $found['total'] && 4 === $found['returned'] && false === $found['truncated'], '#34 should find 4 case-insensitive occurrences of release across blocks' );
 mcp_assert( 0 === $found['activeIndex'] && 1 === $found['nextIndex'] && 3 === $found['previousIndex'], '#34 search should initialize active/next/previous wraparound indexes' );
 mcp_assert( 'Release' === $found['matches'][0]['text'] && 1 === $found['matches'][0]['position'], '#34 first match should preserve original case and 1-based position' );
 mcp_assert( 0 === $found['matches'][0]['blockIndex'] && 1 === $found['matches'][1]['blockIndex'] && 1 === $found['matches'][2]['blockIndex'] && 2 === $found['matches'][3]['blockIndex'], '#34 matches should track block indexes accurately' );
 mcp_assert( '' !== $found['matches'][0]['context'], '#34 matches should include surrounding context' );
 
-$step_next = mcp_call( 'find-in-document', array( 'id' => $release_id, 'query' => 'release', 'currentIndex' => 0, 'direction' => 'next' ) );
+$step_next = mcp_call( 'find-in-document', array( 'pageId' => $release_id, 'query' => 'release', 'currentIndex' => 0, 'direction' => 'next' ) );
 mcp_assert( 1 === $step_next['activeIndex'], '#34 stepping next from 0 should move to 1' );
 
-$step_prev_wrap = mcp_call( 'find-in-document', array( 'id' => $release_id, 'query' => 'release', 'currentIndex' => 0, 'direction' => 'previous' ) );
+$step_prev_wrap = mcp_call( 'find-in-document', array( 'pageId' => $release_id, 'query' => 'release', 'currentIndex' => 0, 'direction' => 'previous' ) );
 mcp_assert( 3 === $step_prev_wrap['activeIndex'], '#34 stepping previous from 0 should wrap to last match' );
 
-$step_next_wrap = mcp_call( 'find-in-document', array( 'id' => $release_id, 'query' => 'release', 'currentIndex' => 3, 'direction' => 'next' ) );
+$step_next_wrap = mcp_call( 'find-in-document', array( 'pageId' => $release_id, 'query' => 'release', 'currentIndex' => 3, 'direction' => 'next' ) );
 mcp_assert( 0 === $step_next_wrap['activeIndex'], '#34 stepping next from last should wrap to 0' );
 
 // Case-sensitive search and bounded limit truncation.
-$case_only = mcp_call( 'find-in-document', array( 'id' => $release_id, 'query' => 'Release', 'caseSensitive' => true ) );
+$case_only = mcp_call( 'find-in-document', array( 'pageId' => $release_id, 'query' => 'Release', 'caseSensitive' => true ) );
 mcp_assert( 1 === $case_only['total'], '#34 caseSensitive search should match exact case only' );
 
-$limited = mcp_call( 'find-in-document', array( 'id' => $release_id, 'query' => 'release', 'limit' => 2 ) );
+$limited = mcp_call( 'find-in-document', array( 'pageId' => $release_id, 'query' => 'release', 'limit' => 2 ) );
 mcp_assert( 4 === $limited['total'] && 2 === $limited['returned'] && true === $limited['truncated'] && 2 === count( $limited['matches'] ), '#34 limit should bound returned matches while preserving total count' );
 
 // Multibyte UTF-8 case-insensitive search.
@@ -943,11 +943,11 @@ $utf8_doc = mcp_call(
 	)
 );
 wp_set_current_user( 3 );
-$utf8_found = mcp_call( 'find-in-document', array( 'id' => (int) $utf8_doc['id'], 'query' => 'café' ) );
+$utf8_found = mcp_call( 'find-in-document', array( 'pageId' => (int) $utf8_doc['id'], 'query' => 'café' ) );
 mcp_assert( 2 === $utf8_found['total'] && 'Café' === $utf8_found['matches'][0]['text'] && 'CAFÉ' === $utf8_found['matches'][1]['text'], '#34 UTF-8 case-insensitive search should match accurately' );
 
 // Absent phrase returns zero matches and null navigation indexes.
-$missing = mcp_call( 'find-in-document', array( 'id' => $release_id, 'query' => 'quarterly' ) );
+$missing = mcp_call( 'find-in-document', array( 'pageId' => $release_id, 'query' => 'quarterly' ) );
 mcp_assert( 0 === $missing['total'] && empty( $missing['matches'] ) && null === $missing['activeIndex'], '#34 absent phrase should return 0 matches and null activeIndex' );
 
 // Hidden text (comments, scripts, styles, tag attributes, block metadata, private backlinks) must NOT be searchable.
@@ -963,7 +963,7 @@ if ( '' !== $rel_block_id ) {
 	$hidden_needles[] = $rel_block_id;
 }
 foreach ( $hidden_needles as $needle ) {
-	$hidden_res = mcp_call( 'find-in-document', array( 'id' => $release_id, 'query' => $needle ) );
+	$hidden_res = mcp_call( 'find-in-document', array( 'pageId' => $release_id, 'query' => $needle ) );
 	mcp_assert( 0 === $hidden_res['total'], "#34 hidden text '{$needle}' must not be searchable" );
 }
 
@@ -972,7 +972,7 @@ mcp_assert( $before_raw === get_post_field( 'post_content', $release_id ), '#34 
 mcp_assert( $before_modified === get_post_field( 'post_modified_gmt', $release_id ), '#34 find-in-document must not alter post_modified_gmt' );
 
 // Whitespace query rejected, and unauthorized reader denied on private page.
-mcp_denied( 'find-in-document', array( 'id' => $release_id, 'query' => '   ' ), 400 );
-mcp_denied( 'find-in-document', array( 'id' => $unshared_id, 'query' => 'Strictly' ), 403 );
+mcp_denied( 'find-in-document', array( 'pageId' => $release_id, 'query' => '   ' ), 400 );
+mcp_denied( 'find-in-document', array( 'pageId' => $unshared_id, 'query' => 'Strictly' ), 403 );
 
 mcp_feature( 34 );

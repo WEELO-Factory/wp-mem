@@ -309,24 +309,6 @@ function wp_mem_mcp_blocks_get_post( int $page_id ): ?WP_Post {
 }
 
 /**
- * Permission helper checking whether the current user can read the requested document.
- *
- * @param array<string, mixed> $input Ability input.
- * @return bool
- */
-function wp_mem_mcp_blocks_can_read( array $input ): bool {
-	$page_id = isset( $input['pageId'] ) ? absint( $input['pageId'] ) : 0;
-	$post    = wp_mem_mcp_blocks_get_post( $page_id );
-	if ( ! $post ) {
-		return false;
-	}
-	if ( function_exists( 'wp_mem_document_can_read' ) ) {
-		return wp_mem_document_can_read( $post );
-	}
-	return current_user_can( 'read_post', $post->ID );
-}
-
-/**
  * Permission helper checking whether the current user can edit the requested document.
  *
  * Honors native edit_post capabilities and explicit wp-mem sharing edit grants.
@@ -4013,7 +3995,7 @@ wp_mem_mcp_register(
 	'get-document-blocks',
 	array( 5, 9, 11, 12, 13, 14 ),
 	'Read identified blocks of a document',
-	'Return the ordered top-level blocks of a readable wp-mem document with stable block references, anchors, deep links, structured attributes (checklist items, callout tone, literal code text, table sections), serialized markup for copying, and a content version token for stale-change checks.',
+	'Editors can read the ordered top-level blocks of a wp-mem document with stable block references, anchors, deep links, structured attributes (checklist items, callout tone, literal code text, table sections), serialized markup for copying, and a content version token for stale-change checks. Use get-document for a reader’s rendered content.',
 	'read',
 	array(
 		'pageId'        => wp_mem_mcp_id( 'Document ID to inspect.' ),
@@ -4025,7 +4007,7 @@ wp_mem_mcp_register(
 	),
 	array( 'pageId' ),
 	'wp_mem_mcp_blocks_exec_get_document_blocks',
-	'wp_mem_mcp_blocks_can_read',
+	'wp_mem_mcp_blocks_can_edit',
 	array(
 		'pageId'     => wp_mem_mcp_id(),
 		'version'    => wp_mem_mcp_string( 'SHA-256 content version token to pass to mutations for stale-change detection.' ),
@@ -4189,7 +4171,7 @@ wp_mem_mcp_register(
 	array( 9, 11, 12 ),
 	'Move a block or selection to a new order',
 	'Reorder a single block, contiguous range, or ordered list of blocks to a validated destination while preserving nested block trees, manual anchors, and original block identities. Rejects invalid selections or stale versions before saving.',
-	'set',
+	'write',
 	array_merge(
 		array(
 			'pageId'         => wp_mem_mcp_id( 'Editable document ID.' ),

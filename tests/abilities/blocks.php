@@ -94,8 +94,8 @@ mcp_assert( 'warning' === $read5_after['blocks'][6]['attrs']['tone'], '#5 adjace
 
 // Reject checklist change and block insertion for a read-only subscriber (ID 3).
 wp_set_current_user( 3 );
-$reader_view5 = mcp_call( 'get-document-blocks', array( 'pageId' => $p5 ) );
-mcp_assert( false === $reader_view5['canEdit'], '#5 read-only user canEdit should be false' );
+// Readers get rendered documents. Serialized block source can include private attributes.
+mcp_denied( 'get-document-blocks', array( 'pageId' => $p5, 'includeMarkup' => true ), 403 );
 mcp_denied( 'set-checklist-item', array( 'pageId' => $p5, 'itemId' => 't1', 'checked' => true ), 403 );
 mcp_denied( 'insert-block', array( 'pageId' => $p5, 'type' => 'paragraph', 'text' => 'Unauthorized' ), 403 );
 

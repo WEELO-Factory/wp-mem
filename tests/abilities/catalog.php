@@ -16,7 +16,10 @@ do {
 	++$page;
 } while ( $page <= (int) $response->get_headers()['X-WP-TotalPages'] );
 
-$registered = wp_get_abilities( array( 'namespace' => 'wp-mem' ) );
+// WordPress 6.9 and 7.0 do not support filtering wp_get_abilities by namespace.
+$registered = array_filter( wp_get_abilities(), static fn( $name ) => str_starts_with( $name, 'wp-mem/' ), ARRAY_FILTER_USE_KEY );
+ksort( $registered );
+ksort( $listed );
 mcp_assert( count( $registered ) > 0, 'No wp-mem abilities registered' );
 mcp_assert( array_keys( $registered ) === array_keys( $listed ), 'REST discovery and registration disagree' );
 
