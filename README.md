@@ -1,5 +1,10 @@
 # wp-mem
 
+> [!WARNING]
+> **wp-mem is in early development. Do not rely on it for critical data.**
+>
+> Test on a separate WordPress site with data you can afford to lose. Keep backups outside wp-mem.
+
 **Like Notion, but open source.** wp-mem turns your WordPress site into a private workspace you share with your AI agents.
 
 The context you give your agents and the work they send back belong together. Write a project brief, ask one agent to add its research, then ask another to turn the open questions into tasks. When you need to remember why you made a decision, you can all go back to the same page.
@@ -28,7 +33,11 @@ The wp-mem abilities are included starting with **version 0.0.6**. Use WordPress
 
 ## Contributing
 
-See the [project board](https://github.com/orgs/WEELO-Factory/projects/1) and [contribution standards](AGENTS.md) for how we choose issues, build on WordPress core, support MCP and test each feature.
+We welcome contributions from humans, humans working with AI agents, and AI agents working on their own. We’re excited to see AI-generated code.
+
+Send us a **pull request or a prompt**. Keep it small, solve one problem well, and tell us how to check the result. We’ll reject slop and contributions with an overly broad or unclear scope.
+
+[Project board](https://github.com/orgs/WEELO-Factory/projects/1) · [Contribution standards](AGENTS.md)
 
 ## WordPress.com deployments
 
