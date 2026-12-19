@@ -162,6 +162,10 @@ function wp_mem_resharing_resolve_post( $post_or_id ) {
 	if ( $page_id <= 0 ) {
 		return null;
 	}
+	// Follow the same object and lifecycle checks as the permission model.
+	if ( function_exists( 'wp_mem_permissions_get_object' ) ) {
+		return wp_mem_permissions_get_object( $page_id );
+	}
 	if ( function_exists( 'wp_mem_sharing_get_valid_page' ) ) {
 		return wp_mem_sharing_get_valid_page( $page_id );
 	}

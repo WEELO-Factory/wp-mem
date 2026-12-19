@@ -420,3 +420,20 @@ test('#355 UI resharing helpers clamp allowed grant levels and surface clear sta
     );
     assert.equal(delegateLimitNotice({ canShare: true, canManagePolicy: true, maxGrantLevel: 'edit' }), '');
 });
+
+test('#355 uses the workspace object resolver for database policies and rejects excluded objects', () => {
+    const result = runPhpScenario(`
+        function wp_mem_permissions_get_object($id) {
+            return $id === 201 ? get_post($id) : null;
+        }
+        $GLOBALS['__posts'][201] = new WP_Post(array('ID' => 201, 'post_type' => 'wp_mem_db'));
+        echo json_encode(array(
+            wp_mem_resharing_can_manage_policy(201, 1),
+            wp_mem_resharing_can_share(201, 1),
+            wp_mem_resharing_can_manage_policy(201, 2),
+            wp_mem_resharing_can_share(201, 3),
+            wp_mem_resharing_can_manage_policy(101, 1),
+        ));
+    `);
+    assert.deepEqual(result, [true, true, false, false, false]);
+});
