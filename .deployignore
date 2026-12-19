@@ -12,6 +12,7 @@
 
 /.github
 /.github/**
+/.gitleaks.toml
 /.deployignore
 /.gitignore
 /biome.json

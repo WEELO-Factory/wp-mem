@@ -1,0 +1,12 @@
+[extend]
+useDefault = true
+
+# Fixed export and restore fixtures in the workspace snapshot tests.
+[[rules]]
+id = "generic-api-key"
+
+[[rules.allowlists]]
+description = "Synthetic invitation hash and restore confirmation"
+condition = "AND"
+paths = ['''^tests/launch-360\.test\.mjs$''']
+regexes = ['''^secret_inv_456$''', '''^cfm_0123456789abcdef$''']
