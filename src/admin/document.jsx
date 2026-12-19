@@ -10,6 +10,8 @@ import {
     isSafeSameOriginUrl,
 } from './document.mjs';
 import { EmbeddedDatabases, RecordProperties } from './databases.jsx';
+import { useResharingSummary } from './sharing.jsx';
+import { ResharingStatus } from './resharing.jsx';
 
 function Find({ target, close }) {
     const [q, set] = useState('');
@@ -84,6 +86,7 @@ function Find({ target, close }) {
 
 function Reader({ page }) {
     const { app, setHeader } = useWorkspace();
+    const resharing = useResharingSummary();
     const [find, showFind] = useState(false);
     const [embeds, setEmbeds] = useState([]);
     const body = useRef();
@@ -136,6 +139,7 @@ function Reader({ page }) {
                     .filter(Boolean)
                     .join(' · ')}
             </p>
+            <ResharingStatus resharing={resharing} />
             {page.postType !== 'post' && <RecordProperties page={page} />}
             <div
                 className="wm-doc-body wp-mem-reading-content"

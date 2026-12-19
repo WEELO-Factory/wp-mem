@@ -172,7 +172,7 @@ Each issue covers the feature and its agent workflow. Suite links appear when th
 
 - **[224 · Initial access for new pages](https://github.com/WEELO-Factory/wp-mem/issues/354)** · Pending implementation
 
-- **[272 · Who can share content with others](https://github.com/WEELO-Factory/wp-mem/issues/355)** · Pending implementation
+- **[272 · Who can share content with others](https://github.com/WEELO-Factory/wp-mem/issues/355)** · `create-page-invite`, `create-share-link`, `get-page-sharing`, `get-resharing-policy`, `grant-page-access`, `revoke-page-grant`, `revoke-page-invite`, `revoke-share-link`, `set-resharing-policy`, `update-page-grant` · [Tests](../tests/abilities/launch-355.php)
 
 - **[252 · Roles and their capabilities](https://github.com/WEELO-Factory/wp-mem/issues/356)** · Pending implementation
 

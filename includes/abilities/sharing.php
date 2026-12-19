@@ -582,7 +582,7 @@ function wp_mem_mcp_sharing_save_sync( array $input ) {
 // 1. Inspect page sharing state, access matrix, controls, presence, links, invites, and grants.
 wp_mem_mcp_register(
 	'get-page-sharing',
-	array( 59, 60, 61, 62 ),
+	array( 59, 60, 61, 62, 355 ),
 	'Get page sharing state',
 	'Inspect a readable page\'s sharing summary, access flags, header controls, counts, and (when permitted) active editor presence, lock status, share links, invitations, and grants. Never returns raw link or invite secrets; links, invites, and grants are only populated for users with share authority, and presence/lock only for editors.',
 	'read',
@@ -618,6 +618,7 @@ wp_mem_mcp_register(
 			),
 			array( 'discuss', 'edit', 'share', 'presence' )
 		),
+		'resharing'    => wp_mem_mcp_resharing_summary_schema(),
 		'counts'       => wp_mem_mcp_object(
 			array(
 				'comments'            => array( 'type' => 'integer', 'minimum' => 0 ),
@@ -664,7 +665,7 @@ wp_mem_mcp_register(
 // 3. Create a revocable, permission-aware share link for one page.
 wp_mem_mcp_register(
 	'create-share-link',
-	array( 59 ),
+	array( 59, 355 ),
 	'Create a page share link',
 	'Create a revocable, page-scoped share link with view, comment, or edit access (never grants share authority or site-wide roles). Returns the one-time share URL containing the wp_mem_share token along with formatted link metadata; raw secrets are never stored or returned again.',
 	'write',
@@ -696,7 +697,7 @@ wp_mem_mcp_register(
 // 4. Revoke an existing share link and any grants redeemed from it.
 wp_mem_mcp_register(
 	'revoke-share-link',
-	array( 59 ),
+	array( 59, 355 ),
 	'Revoke a page share link',
 	'Revoke a share link by ID on a page. Immediately revokes any page-scoped grants redeemed through that link, removes revoked editors from active presence, and prevents reuse of the link token. Returns updated links and grants.',
 	'delete',
@@ -717,7 +718,7 @@ wp_mem_mcp_register(
 // 5. Invite an outside collaborator to one page (triggers email alert under #69).
 wp_mem_mcp_register(
 	'create-page-invite',
-	array( 60, 69 ),
+	array( 60, 69, 355 ),
 	'Invite a collaborator to a page',
 	'Create a single-page, email-bound collaborator invitation without granting a site-wide role, and dispatch an email alert to the invited address through the workspace mail and redaction path (non-public or password-protected pages redact the preview text). Returns the one-time invite URL containing wp_mem_invite and the updated invitations list.',
 	'write',
@@ -751,7 +752,7 @@ wp_mem_mcp_register(
 // 6. Revoke a collaborator invitation and any grant redeemed from it.
 wp_mem_mcp_register(
 	'revoke-page-invite',
-	array( 60 ),
+	array( 60, 355 ),
 	'Revoke a page invitation',
 	'Revoke a single-page collaborator invitation by ID. Also revokes any page-scoped grant previously redeemed from that invitation, purges revoked editor presence, and prevents further redemption. Returns updated invitations and grants.',
 	'delete',
@@ -772,7 +773,7 @@ wp_mem_mcp_register(
 // 7. Directly grant or update page-scoped access for an existing site user.
 wp_mem_mcp_register(
 	'grant-page-access',
-	array( 60 ),
+	array( 60, 355 ),
 	'Grant page-scoped access to a user',
 	'Grant or update page-scoped view, comment, or edit access on a single page for an existing site user identified by userId or email, without changing site roles. Downgrading from edit immediately removes active editor presence. Returns active page grants.',
 	'set',
@@ -799,7 +800,7 @@ wp_mem_mcp_register(
 // 8. Change the access level of an existing page-scoped grant.
 wp_mem_mcp_register(
 	'update-page-grant',
-	array( 60 ),
+	array( 60, 355 ),
 	'Update a page access grant',
 	'Change the page-scoped access level (view, comment, or edit) of an existing active grant on a page. Downgrading from edit removes the user from active presence immediately. Returns active page grants.',
 	'set',
@@ -819,7 +820,7 @@ wp_mem_mcp_register(
 // 9. Revoke an existing page-scoped grant.
 wp_mem_mcp_register(
 	'revoke-page-grant',
-	array( 60 ),
+	array( 60, 355 ),
 	'Revoke a page access grant',
 	'Revoke an active page-scoped grant by ID, removing the user\'s access to this page, updating their shared-with-me index, and clearing their live presence if they lose edit rights. Returns updated active grants.',
 	'delete',

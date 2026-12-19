@@ -25,10 +25,16 @@ import {
     encodePageMentions,
 } from './sharing.mjs';
 import { openLiveSession } from './sharing-live.mjs';
+import { allowedGrantOptions, clampGrantLevel } from './resharing.mjs';
+import { DelegateShareNotice, ResharingPolicyPanel } from './resharing.jsx';
 
 const Collaboration = createContext(null);
 const sizes = { __nextHasNoMarginBottom: true, __next40pxDefaultSize: true };
-const levels = ['view', 'comment', 'edit'].map((value) => ({ value, label: 'Can ' + value }));
+
+export function useResharingSummary() {
+    const ctx = useContext(Collaboration);
+    return ctx?.details?.data?.resharing || null;
+}
 
 export async function redeem(app) {
     const url = new URL(location.href);
@@ -221,11 +227,16 @@ export function SharingActions() {
 function Share() {
     const { app, close } = useWorkspace();
     const { details, path } = useContext(Collaboration);
+    const resharing = details.data?.resharing;
+    const levels = allowedGrantOptions(resharing);
     const [url, show] = useState('');
     const [name, rename] = useState('');
     const [email, address] = useState('');
-    const [level, choose] = useState('view');
+    const [level, choose] = useState(() => clampGrantLevel('view', resharing));
     const { run, busy, error } = useSubmit();
+    useEffect(() => {
+        choose((current) => clampGrantLevel(current, resharing));
+    }, [resharing?.maxGrantLevel]);
     const change = (route, method, data) =>
         run(async () => {
             const result = await app.api(path + '/' + route, { method, data });
@@ -240,6 +251,7 @@ function Share() {
             size="medium"
         >
             <Flex direction="column" expanded={false} justify="flex-start" gap={4} align="stretch">
+                <DelegateShareNotice resharing={resharing} />
                 <SelectControl {...sizes} label="Access" value={level} onChange={choose} options={levels} />
                 <TextControl {...sizes} label="Email address" type="email" value={email} onChange={address} />
                 <Button
@@ -278,6 +290,7 @@ function Share() {
                         {error}
                     </Notice>
                 )}
+                <ResharingPolicyPanel details={details} path={path} busy={busy} run={run} />
                 {['grants', 'invites', 'links'].map((group) =>
                     details.data[group]?.map((item) => (
                         <Flex key={item.id} wrap>
