@@ -101,6 +101,47 @@ test('#29 keeps sidebar branch state per user and hides restricted pages from re
 
 // #30 — Separate personal and shared areas in the sidebar
 
+test('#30 guides a reader from an empty workspace to shared pages without revealing private material', async ({ site }) => {
+    const handoff = await site.createPage('Instructor handoff', 'Unpublished outline', { status: 'draft' });
+    await site.post('/wp-mem/v1/databases', { title: 'Private roster', visibility: 'private' });
+    const reader = await site.login('reader');
+    await site.open(reader);
+    const content = reader.locator('#wm-content');
+    const restricted = /Instructor handoff|Unpublished outline|Private roster/;
+    await expect(content).toContainText('under Shared in the sidebar');
+    await expect(content).toContainText('Ask the page owner');
+    await expect(content.getByRole('button', { name: 'All databases' })).toBeVisible();
+    await expect(reader.locator('body')).not.toContainText(restricted);
+
+    await content.getByRole('button', { name: 'Search workspace' }).click();
+    const dialog = reader.getByRole('dialog', { name: 'Search workspace' });
+    const search = dialog.getByRole('searchbox');
+    await search.fill('instructor');
+    await expect(dialog).toContainText('No matching results.');
+    await expect(dialog).toContainText('Ask the page owner');
+    await expect(dialog).not.toContainText(restricted);
+    await search.clear();
+    await expect(dialog).toContainText('Ask the page owner');
+    await search.press('Escape');
+
+    await content.getByRole('button', { name: 'All databases' }).click();
+    await expect(content).toContainText('ask a site administrator for access');
+    await expect(content).not.toContainText(restricted);
+    await expect(content.getByRole('button', { name: 'New database' })).toHaveCount(0);
+
+    await site.post(`/wp-mem/v1/sharing/pages/${handoff}/grants`, { user_id: 3, level: 'view' });
+    await site.open(reader);
+    await reloadWorkspace(reader);
+    await expect(sidebarPanel(reader, 'Shared')).toContainText('Instructor handoff');
+    await expect(content).toContainText('Instructor handoff');
+    await expect(content).not.toContainText('Ask the page owner');
+    await expect(reader.locator('body')).not.toContainText('Private roster');
+    await content.getByRole('button', { name: 'Search workspace' }).click();
+    await search.fill('instructor');
+    await expect(dialog.getByRole('menuitem', { name: /Instructor handoff/ })).toBeVisible();
+    await expect(dialog).not.toContainText('Ask the page owner');
+});
+
 test('#30 separates personal drafts from shared pages in the sidebar for each user', async ({ page, site }) => {
     await site.createPage('Draft Memo', '<p>Admin private notes.</p>', { status: 'draft' });
     await site.createPage('Q3 Launch', '<p>Shared roadmap.</p>');
@@ -1052,4 +1093,10 @@ test('#39 tailors in-product help guidance to read-only permissions for readers'
 
     await modal.getByRole('button', { name: 'Quick capture and Inbox', exact: true }).click();
     await expect(modal).toContainText('Quick capture requires page creation permissions.');
+
+    await modal.getByRole('searchbox', { name: 'Filter help' }).fill('shared');
+    const sharing = modal.getByRole('button', { name: 'Sharing and discussions' });
+    if ((await sharing.getAttribute('aria-expanded')) !== 'true') await sharing.click();
+    await expect(modal).toContainText('Ask the page owner');
+    await expect(modal).toContainText('ask a site administrator for access');
 });

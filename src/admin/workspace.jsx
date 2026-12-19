@@ -34,7 +34,8 @@ import {
     trash,
     upload,
 } from '@wordpress/icons';
-import { frameState } from './frame.mjs';
+import { frameState, isWorkspaceEmpty } from './frame.mjs';
+import { databaseAccessGuidance, sharedPageGuidance } from './commands.mjs';
 import { partitionPages, sidebarRows, toggleExpandedList } from './tree.mjs';
 import { COMPACT_BREAKPOINT, drawerState, preferenceKey } from './responsive.mjs';
 import { Workspace, useWorkspace, useResource, Loading, post } from './ui.jsx';
@@ -269,7 +270,7 @@ function Navigation({ dismiss }) {
 }
 
 function Home() {
-    const { app, tree, collections, open } = useWorkspace();
+    const { app, tree, collections, open, workspaceEmpty } = useWorkspace();
     const hour = new Date().getHours();
     const greeting =
         hour >= 5 && hour < 12 ? 'Good morning' : hour >= 12 && hour < 18 ? 'Good afternoon' : 'Good evening';
@@ -313,6 +314,23 @@ function Home() {
                     Search workspace
                 </Button>
             </Flex>
+            {workspaceEmpty && (
+                <Card>
+                    <CardHeader>
+                        <strong>Looking for shared work?</strong>
+                    </CardHeader>
+                    <CardBody>
+                        <p>{sharedPageGuidance}</p>
+                        <p>
+                            Check{' '}
+                            <Button variant="link" onClick={() => app.go('databases')}>
+                                All databases
+                            </Button>
+                            . {databaseAccessGuidance}
+                        </p>
+                    </CardBody>
+                </Card>
+            )}
             {groups.map(([label, items]) => {
                 const db = label === 'Databases';
                 if (!items?.length) return null;
@@ -511,6 +529,7 @@ function Shell({ app, ready }) {
         current,
         tree,
         collections,
+        workspaceEmpty: isWorkspaceEmpty(tree.data, collections.data),
         inbox,
         unread,
         compact,

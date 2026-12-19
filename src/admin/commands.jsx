@@ -21,6 +21,7 @@ import {
     isEditableTarget,
     normalizeSearchFilters,
     noteGuidance,
+    sharedPageGuidance,
     shortcut,
     taskGuidance,
 } from './commands.mjs';
@@ -199,7 +200,7 @@ function CaptureDestination({ draft, change, destinations }) {
 }
 
 function Search() {
-    const { app, close, open } = useWorkspace();
+    const { app, close, open, workspaceEmpty } = useWorkspace();
     const [q, search] = useState('');
     const [filters, set] = useState({});
     const change = (key) => (value) => set((previous) => ({ ...previous, [key]: value }));
@@ -298,7 +299,9 @@ function Search() {
                                 {item.title}
                             </MenuItem>
                         ))}
-                        {!results.data?.results.length && results.data && <p>No matching results.</p>}
+                        {results.data?.results.length === 0 && (
+                            <p role="status">No matching results. {workspaceEmpty && sharedPageGuidance}</p>
+                        )}
                         {commands.map((command) => (
                             <MenuItem key={command.id} onClick={() => run(command.id)}>
                                 {command.title}

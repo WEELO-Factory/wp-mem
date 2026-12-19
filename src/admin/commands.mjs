@@ -8,6 +8,11 @@ const EDITABLE_TAGS = new Set(['INPUT', 'TEXTAREA', 'SELECT']);
 const EDITABLE_ROLES = new Set(['textbox', 'combobox', 'searchbox', 'spinbutton']);
 const VALID_SEARCH_TYPES = new Set(['all', 'page', 'post', 'comment', 'record']);
 
+export const sharedPageGuidance =
+    'Pages shared with you appear under Shared in the sidebar. Ask the page owner to invite you using the email address for this account, then open the invitation link.';
+
+export const databaseAccessGuidance = 'If you’re missing a database, ask a site administrator for access.';
+
 export const noteGuidance =
     'Your note will be saved as a draft page under Personal. You and anyone who can edit the draft can read it. To give others access, open the saved page and choose Share.';
 
@@ -266,10 +271,14 @@ export function buildHelpTopics(options = {}) {
             id: 'sharing',
             title: 'Sharing and discussions',
             summary: 'Manage page access, guest links, and page discussions.',
-            keywords: ['share', 'sharing', 'permissions', 'access', 'guest', 'discussion', 'mention', 'collaborate'],
+            keywords: [
+                'share', 'shared', 'sharing', 'permissions', 'access', 'invite', 'guest', 'discussion', 'mention', 'collaborate',
+            ],
             steps: [
+                sharedPageGuidance,
+                ...(hasDatabases ? ['Check All databases in the sidebar. ' + databaseAccessGuidance] : []),
                 'Open a page and use the header actions to open Share or Discuss.',
-                'Grant or revoke read, comment, or edit access per page without leaving the workspace.',
+                'If you manage the page, use Share to grant or revoke access.',
                 'Mentions and page updates appear in Inbox for users with access to that page.',
             ],
         });

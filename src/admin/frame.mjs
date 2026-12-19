@@ -10,6 +10,11 @@ const VALID_DESTINATIONS = new Set([
     'database',
 ]);
 
+// Missing data may still be loading or have failed to load.
+export function isWorkspaceEmpty(tree, directory) {
+    return tree?.pages?.length === 0 && directory?.databases?.length === 0;
+}
+
 /**
  * Computes normalized frame navigation state from route, capabilities and unread count.
  * Pure and Node-safe.

@@ -1,9 +1,15 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { buildHelpTopics, canSaveCapture } from '../src/admin/commands.mjs';
+import { buildHelpTopics, canSaveCapture, filterCommands } from '../src/admin/commands.mjs';
 import { casesFor } from './support/unit.mjs';
 
 const check = casesFor('admin/commands');
+
+test('#39 readers can find page and database access instructions by searching help for shared material', () => {
+    const [topic] = filterCommands(buildHelpTopics({ canCreate: false }), 'shared');
+    assert.equal(topic?.id, 'sharing');
+    assert.match(topic.steps.join(' '), /under Shared in the sidebar.*Ask the page owner.*site administrator/);
+});
 
 test('#33 capture help explains the draft destination and access only to people who can capture', () => {
     const steps = (canCreate) => buildHelpTopics({ canCreate }).find(({ id }) => id === 'capture').steps.join(' ');

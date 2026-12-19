@@ -740,6 +740,14 @@ mcp_assert( 0 === $missing_help['total'] && empty( $missing_help['topics'] ), '#
 
 // Reader receives tailored read-only help guidance without New page / Quick capture actions.
 wp_set_current_user( 3 );
+$shared_help = mcp_call( 'get-workspace-help', array( 'query' => 'shared' ) );
+mcp_assert( 1 === $shared_help['total'] && 'sharing' === $shared_help['topics'][0]['id'], '#39 reader can find shared material guidance' );
+$shared_topic = $shared_help['topics'][0];
+$shared_steps = implode( ' ', $shared_topic['steps'] );
+mcp_assert( str_contains( $shared_steps, 'under Shared in the sidebar' ) && str_contains( $shared_steps, 'Ask the page owner' ) && str_contains( $shared_steps, 'site administrator' ), '#39 reader help describes finding and requesting access to pages and databases' );
+mcp_assert( ! array_diff( array( 'wp-mem/get-tree', 'wp-mem/list-databases' ), $shared_topic['registeredAbilities'] ), '#39 shared material guidance links to filtered listings' );
+mcp_assert( ! str_contains( wp_json_encode( $shared_help ), 'Executive Plan' ), '#39 help does not reveal restricted titles' );
+
 $reader_help_edit = mcp_call( 'get-workspace-help', array( 'topic' => 'editing' ) );
 $reader_edit_text = implode( ' ', $reader_help_edit['topics'][0]['steps'] );
 mcp_assert( ! str_contains( $reader_edit_text, 'New page' ), '#39 reader editing help omits New page' );
