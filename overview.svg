@@ -7,12 +7,12 @@
     <text class="label" text-anchor="end" x="916" y="37">TRACKED</text>
     <g transform="translate(0 88)">
             <text x="26" font-weight="600">All features</text>
-            <rect x="218" y="-14" width="0" height="16" fill="#1c9776"/><rect x="218" y="-14" width="127.19018404907976" height="16" fill="#536cda"/><rect x="345.1901840490798" y="-14" width="24.392638036809817" height="16" fill="#d59628"/><rect x="369.58282208588963" y="-14" width="0" height="16" fill="#d35552"/><rect x="369.58282208588963" y="-14" width="416.4171779141104" height="16" fill="#bdc5d3"/>
-            <text x="916" text-anchor="end">87 / 326</text></g>
+            <rect x="218" y="-14" width="0" height="16" fill="#1c9776"/><rect x="218" y="-14" width="127.19018404907976" height="16" fill="#536cda"/><rect x="345.1901840490798" y="-14" width="26.134969325153374" height="16" fill="#d59628"/><rect x="371.32515337423314" y="-14" width="0" height="16" fill="#d35552"/><rect x="371.32515337423314" y="-14" width="414.67484662576686" height="16" fill="#bdc5d3"/>
+            <text x="916" text-anchor="end">88 / 326</text></g>
 <g transform="translate(0 131)">
             <text x="26" font-weight="600">Launch</text>
-            <rect x="218" y="-14" width="0" height="16" fill="#1c9776"/><rect x="218" y="-14" width="471.1818181818182" height="16" fill="#536cda"/><rect x="689.1818181818182" y="-14" width="90.36363636363636" height="16" fill="#d59628"/><rect x="779.5454545454546" y="-14" width="0" height="16" fill="#d35552"/><rect x="779.5454545454546" y="-14" width="6.454545454545454" height="16" fill="#bdc5d3"/>
-            <text x="916" text-anchor="end">87 / 88</text></g>
+            <rect x="218" y="-14" width="0" height="16" fill="#1c9776"/><rect x="218" y="-14" width="471.1818181818182" height="16" fill="#536cda"/><rect x="689.1818181818182" y="-14" width="96.81818181818181" height="16" fill="#d59628"/><rect x="786" y="-14" width="0" height="16" fill="#d35552"/><rect x="786" y="-14" width="0" height="16" fill="#bdc5d3"/>
+            <text x="916" text-anchor="end">88 / 88</text></g>
 <g transform="translate(0 174)">
             <text x="26" font-weight="600">Must-have</text>
             <rect x="218" y="-14" width="0" height="16" fill="#1c9776"/><rect x="218" y="-14" width="568" height="16" fill="#536cda"/><rect x="786" y="-14" width="0" height="16" fill="#d59628"/><rect x="786" y="-14" width="0" height="16" fill="#d35552"/><rect x="786" y="-14" width="0" height="16" fill="#bdc5d3"/>
@@ -23,8 +23,8 @@
             <text x="916" text-anchor="end">0 / 185</text></g>
 <g transform="translate(0 260)">
             <text x="26" font-weight="600">Settings &amp; admin</text>
-            <rect x="218" y="-14" width="0" height="16" fill="#1c9776"/><rect x="218" y="-14" width="0" height="16" fill="#536cda"/><rect x="218" y="-14" width="116.94117647058823" height="16" fill="#d59628"/><rect x="334.94117647058823" y="-14" width="0" height="16" fill="#d35552"/><rect x="334.94117647058823" y="-14" width="451.05882352941177" height="16" fill="#bdc5d3"/>
-            <text x="916" text-anchor="end">14 / 68</text></g><g transform="translate(26 314)">
+            <rect x="218" y="-14" width="0" height="16" fill="#1c9776"/><rect x="218" y="-14" width="0" height="16" fill="#536cda"/><rect x="218" y="-14" width="125.29411764705883" height="16" fill="#d59628"/><rect x="343.29411764705884" y="-14" width="0" height="16" fill="#d35552"/><rect x="343.29411764705884" y="-14" width="442.70588235294116" height="16" fill="#bdc5d3"/>
+            <text x="916" text-anchor="end">15 / 68</text></g><g transform="translate(26 314)">
         <circle cy="-5" r="6" fill="#1c9776"/><text x="15">Verified</text></g>
 <g transform="translate(208 314)">
         <circle cy="-5" r="6" fill="#536cda"/><text x="15">Needs QA</text></g>

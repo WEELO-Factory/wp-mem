@@ -2,17 +2,17 @@
 
 [wp-mem 0.0.6](https://github.com/WEELO-Factory/wp-mem/tree/df5e26eb83ceac39272f92984b576d5d59625272) · 2026-12-19 04:47 UTC · [Refresh runs](https://github.com/WEELO-Factory/wp-mem/actions/workflows/parity.yml) · [History](https://github.com/WEELO-Factory/wp-mem/commits/parity/) · [Download interactive dashboard](https://github.com/WEELO-Factory/wp-mem/raw/refs/heads/parity/index.html)
 
-**0 of 326 verified** · 87 features tracked · 73 issues completed · 0/251 QA checks confirmed
+**0 of 326 verified** · 88 features tracked · 73 issues completed · 0/255 QA checks confirmed
 
 ![Parity status by scope, with exact counts in the following table](overview.svg)
 
 | Scope | Features | Verified | Needs QA | Open | Gap | Untracked |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| All features | 326 | **0** | 73 | 14 | 0 | 239 |
-| Launch | 88 | **0** | 73 | 14 | 0 | 1 |
+| All features | 326 | **0** | 73 | 15 | 0 | 238 |
+| Launch | 88 | **0** | 73 | 15 | 0 | 0 |
 | Must-have | 73 | **0** | 73 | 0 | 0 | 0 |
 | Nice-to-have | 185 | **0** | 0 | 0 | 0 | 185 |
-| Settings & admin | 68 | **0** | 0 | 14 | 0 | 54 |
+| Settings & admin | 68 | **0** | 0 | 15 | 0 | 53 |
 
 Launch combines must-haves and launch settings. It overlaps the other groups. **0/88 launch features verified.** [Browse launch settings](#launch-queue) · [Must-haves](#must-have--73) · [Full catalog](https://github.com/WEELO-Factory/wp-mem/blob/main/FEATURES.md)
 
@@ -22,14 +22,7 @@ A completed issue needs a passing test, completed QA checklist and `parity:verif
 
 ## Launch queue
 
-<details>
-<summary><strong>1 launch features need an issue</strong></summary>
-
-| Notion | Feature | Status | WP core | Tests passed | QA checks | GitHub |
-| --- | --- | --- | --- | ---: | ---: | --- |
-| [321](https://www.notion.com/product/all-features#feature-4ZbMPxgAhtv19IPcLsglG3) | **Launch** · Export the complete workspace | Untracked | [Partial](https://wordpress.org/documentation/article/tools-export-screen/) | — | — | [Create issue](https://github.com/WEELO-Factory/wp-mem/issues/new?title=Extend+Export+the+complete+workspace&body=%5BNotion+321+%E2%80%94+Export+the+complete+workspace%5D%28https%3A%2F%2Fwww.notion.com%2Fproduct%2Fall-features%23feature-4ZbMPxgAhtv19IPcLsglG3%29%0A%0AOwners+must+be+able+to+leave+with+their+content%2C+records+and+attachments.%0A%0A%23%23+Acceptance+criteria%0A%0A-+%5B+%5D+Export+the+complete+workspace%0A-+%5B+%5D+Compare+with+Notion+and+record+any+differences+in+a+comment.) |
-
-</details>
+Every launch feature has an issue.
 
 ## Must-have · 73
 
@@ -496,12 +489,12 @@ A completed issue needs a passing test, completed QA checklist and `parity:verif
 </details>
 
 <details>
-<summary><strong>Data stewardship, security and operations</strong> · 0/18 verified · 1 tracked</summary>
+<summary><strong>Data stewardship, security and operations</strong> · 0/18 verified · 2 tracked</summary>
 
 | Notion | Feature | Status | WP core | Tests passed | QA checks | GitHub |
 | --- | --- | --- | --- | ---: | ---: | --- |
 | [039](https://www.notion.com/product/all-features#feature-4jjwgBvAQ298tlyaNOV2Pu) | **Launch** · Back up the workspace and recover from failure | Open | [No](https://developer.wordpress.org/advanced-administration/security/backup/) | — | 0/4 | [#360](https://github.com/WEELO-Factory/wp-mem/issues/360) |
-| [321](https://www.notion.com/product/all-features#feature-4ZbMPxgAhtv19IPcLsglG3) | **Launch** · Export the complete workspace | Untracked | [Partial](https://wordpress.org/documentation/article/tools-export-screen/) | — | — | [Create issue](https://github.com/WEELO-Factory/wp-mem/issues/new?title=Extend+Export+the+complete+workspace&body=%5BNotion+321+%E2%80%94+Export+the+complete+workspace%5D%28https%3A%2F%2Fwww.notion.com%2Fproduct%2Fall-features%23feature-4ZbMPxgAhtv19IPcLsglG3%29%0A%0AOwners+must+be+able+to+leave+with+their+content%2C+records+and+attachments.%0A%0A%23%23+Acceptance+criteria%0A%0A-+%5B+%5D+Export+the+complete+workspace%0A-+%5B+%5D+Compare+with+Notion+and+record+any+differences+in+a+comment.) |
+| [321](https://www.notion.com/product/all-features#feature-4ZbMPxgAhtv19IPcLsglG3) | **Launch** · Export the complete workspace | Open | [Partial](https://wordpress.org/documentation/article/tools-export-screen/) | — | 0/4 | [#361](https://github.com/WEELO-Factory/wp-mem/issues/361) |
 | [035](https://www.notion.com/product/all-features#feature-2jI5gO1uh6ygCftHMMzhO1) | Administrative audit trail | Untracked | [No](https://wordpress.org/documentation/article/revisions/) | — | — | [Create issue](https://github.com/WEELO-Factory/wp-mem/issues/new?title=Add+Administrative+audit+trail&body=%5BNotion+035+%E2%80%94+Administrative+audit+trail%5D%28https%3A%2F%2Fwww.notion.com%2Fproduct%2Fall-features%23feature-2jI5gO1uh6ygCftHMMzhO1%29%0A%0AMake+sensitive+changes+traceable+when+oversight+requirements+grow.%0A%0A%23%23+Acceptance+criteria%0A%0A-+%5B+%5D+Administrative+audit+trail%0A-+%5B+%5D+Compare+with+Notion+and+record+any+differences+in+a+comment.) |
 | [185](https://www.notion.com/product/all-features#feature-29BDxrl59Vme8YEqs6apoB) | Require multifactor authentication across an organization | Untracked | [No](https://developer.wordpress.org/advanced-administration/security/hardening/) | — | — | [Create issue](https://github.com/WEELO-Factory/wp-mem/issues/new?title=Add+Require+multifactor+authentication+across+an+organization&body=%5BNotion+185+%E2%80%94+Require+multifactor+authentication+across+an+organization%5D%28https%3A%2F%2Fwww.notion.com%2Fproduct%2Fall-features%23feature-29BDxrl59Vme8YEqs6apoB%29%0A%0AAdd+central+enforcement+for+organizations+with+a+sign-in+policy.%0A%0A%23%23+Acceptance+criteria%0A%0A-+%5B+%5D+Require+multifactor+authentication+across+an+organization%0A-+%5B+%5D+Compare+with+Notion+and+record+any+differences+in+a+comment.) |
 | [255](https://www.notion.com/product/all-features#feature-7q0feiv5BVSxMexWwoRaeH) | Single sign-on through SAML | Untracked | [No](https://developer.wordpress.org/rest-api/using-the-rest-api/authentication/) | — | — | [Create issue](https://github.com/WEELO-Factory/wp-mem/issues/new?title=Add+Single+sign-on+through+SAML&body=%5BNotion+255+%E2%80%94+Single+sign-on+through+SAML%5D%28https%3A%2F%2Fwww.notion.com%2Fproduct%2Fall-features%23feature-7q0feiv5BVSxMexWwoRaeH%29%0A%0ASupport+organizations+that+rely+on+a+central+identity+provider.%0A%0A%23%23+Acceptance+criteria%0A%0A-+%5B+%5D+Single+sign-on+through+SAML%0A-+%5B+%5D+Compare+with+Notion+and+record+any+differences+in+a+comment.) |
