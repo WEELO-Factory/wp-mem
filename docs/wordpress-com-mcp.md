@@ -52,6 +52,14 @@ Read `wp-mem/get-workspace-help` with `{"topic":"capture"}` and check `wp-mem/li
 
 Use `wp-mem/get-tree` with `{"section":"shared"}` for shared pages and `wp-mem/list-databases` for readable databases. If nothing appears, call `wp-mem/get-workspace-help` with `{"query":"shared"}` for instructions on asking for access. Empty results only describe what the signed-in account can see.
 
+## Second-factor sign-in
+
+Optional second-factor authentication ([#349](https://github.com/WEELO-Factory/wp-mem/issues/349)) integrates with the maintained official [Two Factor](https://wordpress.org/plugins/two-factor/) WordPress plugin (tested against `0.17.0` in the disposable test fixture; never bundled inside wp-mem).
+
+- Call `wp-mem/get-two-factor-status` with `{}` to inspect only the connected account’s protection status, provider availability, remaining recovery code count and whether fresh browser proof is required.
+- Call `wp-mem/start-two-factor-flow` with `{"action":"enroll"}`, `{"action":"manage"}`, `{"action":"recovery"}`, `{"action":"revalidate"}` or `{"action":"disable"}` to obtain the safe local WordPress handoff URL and steps for the user to finish in their browser.
+- Agents never receive TOTP secrets, `otpauth://` URIs, verification codes, recovery codes or login nonces, cannot inspect another user, and cannot enroll or disable protection without interactive browser proof.
+
 ## Verify the integration
 
 The [test setup](../tests/e2e/README.md#run-locally) uses disposable WordPress and SQLite installs with intercepted mail. The ability suites use Node.js, PHP with DOM, GD, mbstring, PDO SQLite and ZIP, curl and unzip. They need no account, browser or hosted credentials.
@@ -160,7 +168,7 @@ Each issue covers the feature and its agent workflow. Suite links appear when th
 
 - **[170 · Sign-in options](https://github.com/WEELO-Factory/wp-mem/issues/348)** · Pending implementation
 
-- **[306 · A second verification step at sign-in](https://github.com/WEELO-Factory/wp-mem/issues/349)** · Pending implementation
+- **[306 · A second verification step at sign-in](https://github.com/WEELO-Factory/wp-mem/issues/349)** · `get-two-factor-status`, `start-two-factor-flow` · [Tests](../tests/abilities/launch-349.php)
 
 - **[269 · Review devices and end sessions](https://github.com/WEELO-Factory/wp-mem/issues/350)** · Pending implementation
 

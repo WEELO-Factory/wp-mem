@@ -25,6 +25,15 @@ Under **Settings → wp-mem**, an administrator can use **Open wp-mem after logi
 
 The **WordPress admin** switch and the return control in the admin bar remember a preference for this account on this site. Saving the site default clears your own previous choice. Other accounts keep theirs.
 
+## Second-factor sign-in
+
+WordPress core has no built-in second-factor authentication. wp-mem integrates with the maintained official [Two Factor](https://wordpress.org/plugins/two-factor/) WordPress feature plugin (tested against `two-factor` 0.17.0, GPL-2.0-or-later) rather than bundling its own cryptography or login override.
+
+- Install and activate **Two Factor** alongside wp-mem to offer Authenticator App (TOTP), single-use Recovery Codes and Email verification codes from **Users → Profile → Two-Factor Options** (linked directly from **Two-factor sign-in** in the workspace sidebar).
+- Authenticator App enrollment requires verifying a live 6-digit code before enabling. After enrollment, password-only sign-in cannot create a browser session, original workspace destinations are preserved across the challenge, and disabling or modifying protection requires fresh session revalidation (`wp-login.php?action=revalidate_2fa`).
+- Unenrolled accounts continue signing in normally. Non-interactive WordPress integrations keep working with WordPress Application Passwords.
+- If a user has enrolled providers stored and their provider or the Two Factor plugin becomes unavailable, wp-mem fails closed rather than silently downgrading the account to password-only sign-in.
+
 ## What changes for the user
 
 - The sidebar puts Search, Home, Inbox and creation above collapsible sections for posts, pages and databases. Use the sidebar button or Ctrl/⌘ + \ to collapse it.
