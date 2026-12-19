@@ -155,6 +155,17 @@ const fetch = async ({ path, method = 'GET', data }) => {
         return { templates: [{ id: 'review', name: data.name, fields: {} }] };
     }
     if (route === '/records/9/context') return { isRecord: false };
+    if (route === '/sharing/pages/17' && method === 'GET')
+        return {
+            page: { id: 17, title: 'Projects', postType: 'wp_mem_db' },
+            level: 'manage',
+            access: { read: true, comment: false, edit: true, manage: true, share: true },
+            counts: {},
+            links: [],
+            invites: [],
+            grants: [],
+            presence: [],
+        };
     if (route === '/sharing/pages/9')
         return {
             page: { id: 9, title: 'Review', revision: 1 },
@@ -307,6 +318,10 @@ try {
         });
         observer.observe(root, { childList: true, subtree: true });
     });
+    await settle();
+    const databaseActions = q('#wm-page-actions');
+    assert.match(databaseActions.textContent, /Share/, 'Database managers can share');
+    assert.doesNotMatch(databaseActions.textContent, /Discuss/, 'Databases have no discussion thread');
     q(optionsMenu).click();
     await settle();
     const action = (label) => [...document.querySelectorAll('button')].find((b) => b.textContent === label);

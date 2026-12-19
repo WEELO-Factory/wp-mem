@@ -84,7 +84,7 @@ function wp_mem_mcp_sharing_access_schema(): array {
 			'comment' => array( 'type' => 'boolean', 'description' => 'Whether the current user can comment on the object.' ),
 			'edit'    => array( 'type' => 'boolean', 'description' => 'Whether the current user can edit the object.' ),
 			'manage'  => array( 'type' => 'boolean', 'description' => 'Whether the current user can inspect and change named access (owner/core manager only).' ),
-			'share'   => array( 'type' => 'boolean', 'description' => 'Alias of manage: whether the current user can manage links, invitations, and grants.' ),
+			'share'   => array( 'type' => 'boolean', 'description' => 'Whether the current user can distribute access subject to the sharing policy.' ),
 		),
 		array( 'read', 'comment', 'edit', 'manage', 'share' )
 	);

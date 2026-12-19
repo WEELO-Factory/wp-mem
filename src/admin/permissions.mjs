@@ -56,7 +56,7 @@ export function effectiveAccessLevel(access) {
 	if (!access || typeof access !== 'object' || !access.read) {
 		return 'none';
 	}
-	if (access.manage || access.share) {
+	if (access.manage ?? access.share) {
 		return 'manage';
 	}
 	if (access.edit) {
@@ -90,7 +90,7 @@ export function canPerformAction(access, action) {
 		return false;
 	}
 	const normalized = action.trim().toLowerCase();
-	if (!(normalized in ACTION_RANKS)) {
+	if (!Object.hasOwn(ACTION_RANKS, normalized)) {
 		return false;
 	}
 	if (normalized === 'read' || normalized === 'view') {
@@ -102,5 +102,8 @@ export function canPerformAction(access, action) {
 	if (normalized === 'edit') {
 		return Boolean(access.edit);
 	}
-	return Boolean(access.manage || access.share);
+	if (normalized === 'share') {
+		return Boolean(access.share ?? access.manage);
+	}
+	return Boolean(access.manage ?? access.share);
 }

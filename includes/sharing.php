@@ -423,6 +423,10 @@ function wp_mem_sharing_can( $page_id, $level = 'read', $user_id = 0 ) {
 	if ( 'view' === $requested ) {
 		$requested = 'read';
 	} elseif ( 'manage' === $requested ) {
+		// Delegated sharing alone cannot confer control of access.
+		if ( function_exists( 'wp_mem_resharing_can_manage_policy' ) ) {
+			return wp_mem_resharing_can_manage_policy( $post, $user_id );
+		}
 		$requested = 'share';
 	}
 	if ( ! in_array( $requested, array( 'read', 'comment', 'edit', 'share' ), true ) ) {
@@ -508,8 +512,9 @@ function wp_mem_sharing_access_matrix( $page_id, $user_id = 0 ) {
 	$is_db   = ( $post instanceof WP_Post ) && 'wp_mem_db' === $post->post_type;
 	$comment = $is_db ? false : wp_mem_sharing_can( $page_id, 'comment', $user_id );
 	$edit    = wp_mem_sharing_can( $page_id, 'edit', $user_id );
-	$share   = wp_mem_sharing_can( $page_id, 'manage', $user_id );
-	$level   = $share ? 'manage' : ( $edit ? 'edit' : ( $comment ? 'comment' : 'read' ) );
+	$share   = wp_mem_sharing_can( $page_id, 'share', $user_id );
+	$manage  = wp_mem_sharing_can( $page_id, 'manage', $user_id );
+	$level   = $manage ? 'manage' : ( $edit ? 'edit' : ( $comment ? 'comment' : 'read' ) );
 
 	return array(
 		'level'    => $level,
@@ -517,13 +522,13 @@ function wp_mem_sharing_access_matrix( $page_id, $user_id = 0 ) {
 			'read'    => true,
 			'comment' => $comment,
 			'edit'    => $edit,
-			'manage'  => $share,
+			'manage'  => $manage,
 			'share'   => $share,
 		),
 		'controls' => array(
 			'discuss'  => ! $is_db && ( $comment || $edit ),
 			'edit'     => $edit,
-			'manage'   => $share,
+			'manage'   => $manage,
 			'share'    => $share,
 			'presence' => ! $is_db && $edit,
 		),

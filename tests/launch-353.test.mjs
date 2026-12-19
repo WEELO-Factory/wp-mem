@@ -64,6 +64,14 @@ test('#353 JS and PHP four-level action matrix enforces read, comment, edit and 
 	assert.equal(canPerformAction(editorOnly, 'delete'), false);
 	assert.deepEqual(pageControls(editorOnly), { discuss: true, edit: true, share: false, presence: true });
 
+	const delegate = { ...editorOnly, share: true };
+	assert.equal(effectiveAccessLevel(delegate), 'edit');
+	assert.equal(canPerformAction(delegate, 'share'), true);
+	assert.equal(canPerformAction(delegate, 'manage'), false);
+	assert.equal(pageControls(delegate).share, true);
+	assert.equal(effectiveAccessLevel({ read: true, share: true }), 'manage', 'Legacy payloads have no manage flag');
+	assert.equal(canPerformAction(editorOnly, 'constructor'), false);
+
 	const manager = { read: true, comment: true, edit: true, manage: true };
 	assert.equal(canPerformAction(manager, 'manage'), true);
 	assert.deepEqual(pageControls(manager), { discuss: true, edit: true, share: true, presence: true });
