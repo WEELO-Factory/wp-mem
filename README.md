@@ -1,6 +1,6 @@
 # wp-mem · Notion parity
 
-[wp-mem 0.0.5](https://github.com/WEELO-Factory/wp-mem/tree/8ac5246981391bfedcc6f64607d7a7d43fa6270d) · 2026-12-19 02:29 UTC · [Refresh runs](https://github.com/WEELO-Factory/wp-mem/actions/workflows/parity.yml) · [History](https://github.com/WEELO-Factory/wp-mem/commits/parity/) · [Download interactive dashboard](https://github.com/WEELO-Factory/wp-mem/raw/refs/heads/parity/index.html)
+[wp-mem 0.0.5](https://github.com/WEELO-Factory/wp-mem/tree/8ed547f1577e810c835da47147bcdafff81b881e) · 2026-12-19 03:41 UTC · [Refresh runs](https://github.com/WEELO-Factory/wp-mem/actions/workflows/parity.yml) · [History](https://github.com/WEELO-Factory/wp-mem/commits/parity/) · [Download interactive dashboard](https://github.com/WEELO-Factory/wp-mem/raw/refs/heads/parity/index.html)
 
 **0 of 326 verified** · 73 features tracked · 73 issues completed · 0/195 QA checks confirmed
 
@@ -16,7 +16,7 @@
 
 Launch combines must-haves and launch settings. It overlaps the other groups. **0/88 launch features verified.** [Browse launch settings](#launch-queue) · [Must-haves](#must-have--73) · [Full catalog](https://github.com/WEELO-Factory/wp-mem/blob/main/FEATURES.md)
 
-**Test run** · 344 passed · 0 failed · 0 skipped. Of those, 293 passing tests link directly to catalog issues. [See the tests](https://github.com/WEELO-Factory/wp-mem/tree/8ac5246981391bfedcc6f64607d7a7d43fa6270d/tests)
+**Test run** · 348 passed · 0 failed · 0 skipped. Of those, 297 passing tests link directly to catalog issues. [See the tests](https://github.com/WEELO-Factory/wp-mem/tree/8ed547f1577e810c835da47147bcdafff81b881e/tests)
 
 A completed issue needs a passing test, completed QA checklist and `parity:verified` sign-off to count as verified. A failed linked test or `parity:gap` flags a gap. WP core shows the original WordPress 7.2 assessment. [How to update a feature](https://github.com/WEELO-Factory/wp-mem/blob/main/README.md#update-parity)
 
@@ -86,16 +86,16 @@ A completed issue needs a passing test, completed QA checklist and `parity:verif
 | [074](https://www.notion.com/product/all-features#feature-1AUy4KjtMCJfwBfYgW0RPv) | Copy a link to a specific block | Needs QA | [Partial](https://wordpress.org/documentation/article/page-jumps/) | 4/4 | 0/3 | [#27](https://github.com/WEELO-Factory/wp-mem/issues/27) |
 | [047](https://www.notion.com/product/all-features#feature-2AESpSFm2z8vdwSX6SMJrX) | Show the path to parent pages | Needs QA | [Yes](https://wordpress.org/documentation/article/breadcrumbs-block/) | 4/4 | 0/3 | [#28](https://github.com/WEELO-Factory/wp-mem/issues/28) |
 | [274](https://www.notion.com/product/all-features#feature-7M74DoGkNYfa8BuK7jdj2t) | A sidebar for browsing pages | Needs QA | [Partial](https://wordpress.org/documentation/article/site-editor-pages/) | 3/3 | 0/3 | [#29](https://github.com/WEELO-Factory/wp-mem/issues/29) |
-| [276](https://www.notion.com/product/all-features#feature-5wA3RHJh2J6wttzPbYVaDp) | Separate personal and shared areas in the sidebar | Needs QA | [No](https://wordpress.org/documentation/article/site-editor-pages/) | 4/4 | 0/2 | [#30](https://github.com/WEELO-Factory/wp-mem/issues/30) |
+| [276](https://www.notion.com/product/all-features#feature-5wA3RHJh2J6wttzPbYVaDp) | Separate personal and shared areas in the sidebar | Needs QA | [No](https://wordpress.org/documentation/article/site-editor-pages/) | 5/5 | 0/2 | [#30](https://github.com/WEELO-Factory/wp-mem/issues/30) |
 | [120](https://www.notion.com/product/all-features#feature-3ftPibBro5hufG1A3PcJRZ) | Pin frequently used pages | Needs QA | [No](https://wordpress.org/documentation/article/site-editor-pages/) | 4/4 | 0/2 | [#31](https://github.com/WEELO-Factory/wp-mem/issues/31) |
 | [242](https://www.notion.com/product/all-features#feature-1yhVjEw88dSFSc6kywdFuv) | Reopen recently visited pages | Needs QA | [No](https://wordpress.org/documentation/article/site-editor-command-palette/) | 3/3 | 0/2 | [#32](https://github.com/WEELO-Factory/wp-mem/issues/32) |
-| [238](https://www.notion.com/product/all-features#feature-1qHom5aYYK3wk9TvhKrWID) | Capture a note or task immediately | Needs QA | [Partial](https://wordpress.org/documentation/article/dashboard-screen/) | 3/3 | 0/2 | [#33](https://github.com/WEELO-Factory/wp-mem/issues/33) |
+| [238](https://www.notion.com/product/all-features#feature-1qHom5aYYK3wk9TvhKrWID) | Capture a note or task immediately | Needs QA | [Partial](https://wordpress.org/documentation/article/dashboard-screen/) | 5/5 | 0/2 | [#33](https://github.com/WEELO-Factory/wp-mem/issues/33) |
 | [125](https://www.notion.com/product/all-features#feature-4BS91KP87E0vR32tDned5U) | Find text in the current document | Needs QA | [No](https://wordpress.org/documentation/article/wordpress-block-editor/) | 5/5 | 0/2 | [#34](https://github.com/WEELO-Factory/wp-mem/issues/34) |
 | [322](https://www.notion.com/product/all-features#feature-5m127cCsf2FLiLAy7sOjxB) | Search across the workspace | Needs QA | [Partial](https://developer.wordpress.org/rest-api/reference/search-results/) | 3/3 | 0/2 | [#35](https://github.com/WEELO-Factory/wp-mem/issues/35) |
 | [261](https://www.notion.com/product/all-features#feature-6Oq7rZYadocf6DP9q58op5) | Narrow search by person, date or content type | Needs QA | [Partial](https://wordpress.org/documentation/article/posts-screen/) | 5/5 | 0/2 | [#36](https://github.com/WEELO-Factory/wp-mem/issues/36) |
 | [240](https://www.notion.com/product/all-features#feature-jD24fZQecgSdhj6FcAOiM) | Jump to a page from the keyboard | Needs QA | [Yes](https://wordpress.org/documentation/article/site-editor-command-palette/) | 3/3 | 0/3 | [#37](https://github.com/WEELO-Factory/wp-mem/issues/37) |
 | [316](https://www.notion.com/product/all-features#feature-7J4tUQdChQRCG1baJNM2Mt) | A shared wiki for team knowledge | Needs QA | [Partial](https://wordpress.org/documentation/article/create-pages/) | 4/4 | 0/3 | [#38](https://github.com/WEELO-Factory/wp-mem/issues/38) |
-| [143](https://www.notion.com/product/all-features#feature-4ZRlyqZkohewCJtWkxE3E8) | In-product help and documentation | Needs QA | [Yes](https://wordpress.org/documentation/article/dashboard-screen/) | 4/4 | 0/3 | [#39](https://github.com/WEELO-Factory/wp-mem/issues/39) |
+| [143](https://www.notion.com/product/all-features#feature-4ZRlyqZkohewCJtWkxE3E8) | In-product help and documentation | Needs QA | [Yes](https://wordpress.org/documentation/article/dashboard-screen/) | 5/5 | 0/3 | [#39](https://github.com/WEELO-Factory/wp-mem/issues/39) |
 
 </details>
 
