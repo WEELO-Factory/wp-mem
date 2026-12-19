@@ -11,7 +11,7 @@ wp-mem publishes its workspace operations through the [WordPress Abilities API](
 
 The [WordPress.com tools reference](https://wordpress.com/support/mcp/tools-reference/#abilities-published-by-connected-sites) covers both interfaces. In a client with `search`, `describe` and `execute`, use the discovered names such as `remote:wp-mem/get-document`. In a client with individual tools, use `search_remote_abilities`, `describe_remote_abilities`, `execute_remote_read_ability` and `execute_remote_ability`. WordPress.com may ask for approval. The plugin never needs your WordPress.com credential.
 
-On the four-tool interface, run each of these `search` requests with your site in place of `example.com`. Increase `offset` by the number returned while `has_more` is true. With all operations enabled, the two searches return 44 reads and 66 operations requiring approval.
+On the four-tool interface, run each of these `search` requests with your site in place of `example.com`. Increase `offset` by the number returned while `has_more` is true. The number of results depends on the installed version and the operations enabled on the site.
 
 ```json
 {"wpcom_site":"example.com","query":"wp-mem","readonly":true,"limit":25,"offset":0}
@@ -151,3 +151,37 @@ Read `database.postStatus` or `record.postStatus` to confirm the result. `privat
 | 090 | [Download a database or view as CSV](https://github.com/WEELO-Factory/wp-mem/issues/74) | [#335](https://github.com/WEELO-Factory/wp-mem/issues/335) | `export-database` | [transfer](../tests/abilities/transfer.php) |
 | 303 | [Recover deleted pages from the trash](https://github.com/WEELO-Factory/wp-mem/issues/75) | [#336](https://github.com/WEELO-Factory/wp-mem/issues/336) | `list-trash`, `restore-trashed-page`, `trash-page` | [transfer](../tests/abilities/transfer.php) |
 | 310 | [Inspect and restore earlier page revisions](https://github.com/WEELO-Factory/wp-mem/issues/76) | [#337](https://github.com/WEELO-Factory/wp-mem/issues/337) | `compare-revisions`, `list-revisions`, `restore-revision` | [transfer](../tests/abilities/transfer.php) |
+
+### Launch settings
+
+Each issue covers the feature and its agent workflow. Suite links appear when the implementation has passing coverage.
+
+- **[001 · Personal account controls](https://github.com/WEELO-Factory/wp-mem/issues/347)** · Pending implementation
+
+- **[170 · Sign-in options](https://github.com/WEELO-Factory/wp-mem/issues/348)** · Pending implementation
+
+- **[306 · A second verification step at sign-in](https://github.com/WEELO-Factory/wp-mem/issues/349)** · Pending implementation
+
+- **[269 · Review devices and end sessions](https://github.com/WEELO-Factory/wp-mem/issues/350)** · Pending implementation
+
+- **[200 · Choose notification channels and events](https://github.com/WEELO-Factory/wp-mem/issues/351)** · Pending implementation
+
+- **[323 · Workspace administration](https://github.com/WEELO-Factory/wp-mem/issues/352)** · Pending implementation
+
+- **[227 · Access to read, comment, edit or manage content](https://github.com/WEELO-Factory/wp-mem/issues/353)** · Pending implementation
+
+- **[224 · Initial access for new pages](https://github.com/WEELO-Factory/wp-mem/issues/354)** · Pending implementation
+
+- **[272 · Who can share content with others](https://github.com/WEELO-Factory/wp-mem/issues/355)** · Pending implementation
+
+- **[252 · Roles and their capabilities](https://github.com/WEELO-Factory/wp-mem/issues/356)** · Pending implementation
+
+- **[140 · Guest accounts scoped to individual pages](https://github.com/WEELO-Factory/wp-mem/issues/357)** · Pending implementation
+
+- **[142 · Review and revoke guest access](https://github.com/WEELO-Factory/wp-mem/issues/358)** · Pending implementation
+
+- **[072 · Transfer ownership when a member leaves](https://github.com/WEELO-Factory/wp-mem/issues/359)** · Pending implementation
+
+- **[039 · Back up the workspace and recover from failure](https://github.com/WEELO-Factory/wp-mem/issues/360)** · Pending implementation
+
+- **[321 · Export the complete workspace](https://github.com/WEELO-Factory/wp-mem/issues/361)** · Pending implementation

@@ -36,7 +36,7 @@ foreach ( $listed as $name => $item ) {
 	$schema  = $item['input_schema'];
 	$slug    = substr( $name, 7 );
 	mcp_assert( $meta['public'] && $meta['show_in_rest'] && $meta['mcp']['public'], "Missing exposure flag for $name" );
-	mcp_assert( ! empty( $meta['wp_mem_features'] ) && ! array_diff( $meta['wp_mem_features'], range( 4, 76 ) ), "Invalid feature IDs for $name" );
+	mcp_assert( ! empty( $meta['wp_mem_features'] ) && ! array_diff( $meta['wp_mem_features'], mcp_feature_ids() ), "Invalid feature IDs for $name" );
 	mcp_assert( $item['label'] && $item['description'] && 'wp-mem' === $item['category'], "Missing description for $name" );
 	mcp_assert( 'object' === $schema['type'] && false === $schema['additionalProperties'], "Unbounded input for $name" );
 	mcp_assert( 'object' === $item['output_schema']['type'], "Missing output schema for $name" );
