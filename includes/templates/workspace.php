@@ -9,9 +9,21 @@ if ( ! wp_mem_is_workspace_request() ) {
 }
 wp_enqueue_scripts();
 $styles = array_filter(
-	array( 'wp-mem-frame', 'wp-commands', 'wp-mem-dataviews', 'wp-mem-feature-18', 'wp-mem-feature-5-style', 'wp-mem-inline-mentions-front' ),
+	apply_filters(
+		'wp_mem_workspace_styles',
+		array( 'wp-mem-frame', 'wp-commands', 'wp-mem-dataviews', 'wp-mem-feature-18', 'wp-mem-feature-5-style', 'wp-mem-inline-mentions-front' )
+	),
 	static function ( $handle ) {
 		return wp_style_is( $handle, 'enqueued' );
+	}
+);
+$scripts = array_filter(
+	apply_filters(
+		'wp_mem_workspace_scripts',
+		array( 'wp-mem-workspace', 'wp-mem-feature-5-view' )
+	),
+	static function ( $handle ) {
+		return wp_script_is( $handle, 'enqueued' );
 	}
 );
 ?>
@@ -28,6 +40,6 @@ $styles = array_filter(
 </head>
 <body <?php body_class( 'wp-mem-workspace wp-core-ui' ); ?>>
 	<?php wp_mem_entry_render_page(); ?>
-	<?php wp_print_scripts( array( 'wp-mem-workspace', 'wp-mem-feature-5-view' ) ); ?>
+	<?php wp_print_scripts( $scripts ); ?>
 </body>
 </html>

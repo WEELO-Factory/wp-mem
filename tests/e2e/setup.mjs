@@ -36,6 +36,9 @@ export default function setup() {
             '1c2cc8b25bf47aedc0bf5efcdd3188280cadab326ef40f2f90f84940517889a7', root);
         extract('https://downloads.wordpress.org/plugin/sqlite-database-integration.3.2.1.zip',
             '931fb6767b8296e69eb6e681725f4b194cc7faabb9b0976150553d14277bf798', plugins);
+        // Official WordPress Two-Factor provider plugin for #349; test fixture only, never bundled in wp-mem.
+        extract('https://downloads.wordpress.org/plugin/two-factor.0.17.0.zip',
+            '4d1b0f8e5d82e24876c2b4e86f119122e28a8dbaf76dfde495173226c3356f37', plugins);
         cpSync(join(plugins, 'sqlite-database-integration/db.copy'), join(content, 'db.php'));
         // The live editor also loads its collaboration module from src/.
         for (const path of ['wp-mem.php', 'includes', 'assets', 'src']) {

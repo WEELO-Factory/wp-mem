@@ -1,0 +1,240 @@
+import { test, expect } from './fixtures.mjs';
+
+const abilityRoute = (slug) => '/wp-abilities/v1/abilities/wp-mem/' + slug + '/run';
+
+async function openAccountDialog(page) {
+    const trigger = page.locator('#wm-sidebar').getByRole('button', { name: 'Account', exact: true });
+    await expect(trigger).toBeVisible();
+    await trigger.click();
+    const dialog = page.getByRole('dialog', { name: 'Account' });
+    await expect(dialog).toBeVisible();
+    return dialog;
+}
+
+async function signInViaForm(page, username) {
+    await page.goto('/wp-login.php');
+    await page.locator('#user_login').fill(username);
+    await page.locator('#user_pass').fill(process.env.WP_MEM_E2E_PASSWORD);
+    await Promise.all([
+        page.waitForURL((url) => !url.pathname.endsWith('/wp-login.php')),
+        page.locator('#wp-submit').click(),
+    ]);
+}
+
+test('#347 saves display name and opening preference from the workspace and syncs core Profile and sign-in destination', async ({
+    page,
+    site,
+}) => {
+    await site.open(page, 'home');
+    await expect(page.locator('#wp-mem-account-control')).toContainText('admin');
+
+    const dialog = await openAccountDialog(page);
+    await expect(dialog.locator('[data-wp-mem-account-modal-username]')).toHaveText('admin');
+    await expect(dialog.locator('[data-wp-mem-account-modal-email]')).toHaveText('admin@example.test');
+    await expect(dialog.getByRole('radio', { name: /Site default \(wp-mem workspace\)/ })).toBeChecked();
+
+    await dialog.getByLabel('Display name').fill('  Alex Rivera  ');
+    await dialog.getByRole('radio', { name: 'WordPress admin', exact: true }).check();
+    await dialog.getByRole('button', { name: 'Save changes', exact: true }).click();
+
+    await expect(dialog).toContainText('Account settings saved.');
+    await expect(dialog.getByLabel('Display name')).toHaveValue('Alex Rivera');
+    await expect(page.locator('#wp-mem-account-control [data-wp-mem-account-display-name]')).toHaveText('Alex Rivera');
+
+    await page.reload();
+    await expect(page.locator('#wm-sidebar')).toBeVisible();
+    await expect(page.locator('#wm-content h1')).toContainText('Alex');
+    await expect(page.locator('#wp-mem-account-control [data-wp-mem-account-display-name]')).toHaveText('Alex Rivera');
+
+    const reopened = await openAccountDialog(page);
+    await expect(reopened.getByLabel('Display name')).toHaveValue('Alex Rivera');
+    await expect(reopened.getByRole('radio', { name: 'WordPress admin', exact: true })).toBeChecked();
+
+    // Verify core WordPress Profile reflects both the display name and personal opening preference.
+    await reopened.getByRole('link', { name: 'Open WordPress Profile', exact: true }).click();
+    await expect(page).toHaveURL(/\/wp-admin\/profile\.php/);
+    await expect(page.locator('#display_name')).toHaveValue('Alex Rivera');
+    await expect(page.locator('input[name="wp_mem_opening_preference"][value="native"]')).toBeChecked();
+
+    // Fresh standalone sign-in follows the personal WordPress admin preference.
+    const freshAdmin = await site.visitor();
+    await signInViaForm(freshAdmin, 'admin');
+    await expect(freshAdmin).toHaveURL(/\/wp-admin\/$/);
+
+    // Switching back to Site default on core Profile restores workspace sign-in destination.
+    await page.locator('input[name="wp_mem_opening_preference"][value="default"]').check();
+    await Promise.all([page.waitForLoadState('networkidle'), page.locator('#submit').click()]);
+    await expect(page.locator('input[name="wp_mem_opening_preference"][value="default"]')).toBeChecked();
+
+    const workspaceAgain = await site.visitor();
+    await signInViaForm(workspaceAgain, 'admin');
+    await expect(workspaceAgain.locator('#wm-sidebar')).toBeVisible();
+
+    const finalDialog = await openAccountDialog(workspaceAgain);
+    await expect(finalDialog.getByRole('radio', { name: /Site default \(wp-mem workspace\)/ })).toBeChecked();
+});
+
+test('#347 isolates personal account settings per user and shows actionable errors on invalid edits', async ({
+    page,
+    site,
+}) => {
+    await site.open(page, 'home');
+    const adminDialog = await openAccountDialog(page);
+    await adminDialog.getByLabel('Display name').fill('Admin Lead');
+    await adminDialog.getByRole('radio', { name: 'WordPress admin', exact: true }).check();
+    await adminDialog.getByRole('button', { name: 'Save changes', exact: true }).click();
+    await expect(adminDialog).toContainText('Account settings saved.');
+
+    // A second account (subscriber) sees only their own identity and site default preference.
+    const readerPage = await site.login('reader');
+    await site.open(readerPage, 'home');
+    await expect(readerPage.locator('#wp-mem-account-control')).toContainText('reader');
+    await expect(readerPage.locator('#wp-mem-account-control')).not.toContainText('Admin Lead');
+
+    const readerDialog = await openAccountDialog(readerPage);
+    await expect(readerDialog.locator('[data-wp-mem-account-modal-username]')).toHaveText('reader');
+    await expect(readerDialog.locator('[data-wp-mem-account-modal-email]')).toHaveText('reader@example.test');
+    await expect(readerDialog).not.toContainText('admin@example.test');
+    await expect(readerDialog.getByRole('radio', { name: /Site default \(wp-mem workspace\)/ })).toBeChecked();
+
+    await readerDialog.getByLabel('Display name').fill('Reader One');
+    await readerDialog.getByRole('radio', { name: 'wp-mem workspace', exact: true }).check();
+    await readerDialog.getByRole('button', { name: 'Save changes', exact: true }).click();
+    await expect(readerDialog).toContainText('Account settings saved.');
+
+    // Invalid edits show actionable errors and keep the previously saved values intact.
+    await readerDialog.getByLabel('Display name').fill('   ');
+    await readerDialog.getByRole('button', { name: 'Save changes', exact: true }).click();
+    await expect(readerDialog.locator('.components-notice.is-error')).toContainText('Display name cannot be empty.');
+
+    await readerDialog.getByLabel('Display name').fill('<script>alert(1)</script>');
+    await readerDialog.getByRole('button', { name: 'Save changes', exact: true }).click();
+    await expect(readerDialog.locator('.components-notice.is-error')).toContainText(
+        'Display name cannot contain HTML markup.'
+    );
+
+    await readerPage.reload();
+    await expect(readerPage.locator('#wp-mem-account-control [data-wp-mem-account-display-name]')).toHaveText(
+        'Reader One'
+    );
+
+    // Admin's settings stay intact and isolated from reader's edits.
+    await page.reload();
+    await expect(page.locator('#wp-mem-account-control [data-wp-mem-account-display-name]')).toHaveText('Admin Lead');
+    const adminRecheck = await openAccountDialog(page);
+    await expect(adminRecheck.getByRole('radio', { name: 'WordPress admin', exact: true })).toBeChecked();
+});
+
+test('#347 hands off email and password changes to core Profile and preserves email confirmation with captured mail', async ({
+    site,
+}) => {
+    const editorPage = await site.login('editor');
+    await site.open(editorPage, 'home');
+
+    const dialog = await openAccountDialog(editorPage);
+    await expect(dialog.getByRole('link', { name: 'Change password', exact: true })).toHaveAttribute(
+        'href',
+        /\/wp-admin\/profile\.php#password$/
+    );
+
+    const changeEmailLink = dialog.getByRole('link', { name: 'Change email', exact: true });
+    await expect(changeEmailLink).toHaveAttribute('href', /\/wp-admin\/profile\.php#email$/);
+    await changeEmailLink.click();
+    await expect(editorPage).toHaveURL(/\/wp-admin\/profile\.php#email$/);
+
+    // Submit a new email on WordPress core Profile; core holds the change until confirmed via mail.
+    await editorPage.locator('#email').fill('editor-confirmed@example.test');
+    await Promise.all([editorPage.waitForLoadState('networkidle'), editorPage.locator('#submit').click()]);
+    await expect(editorPage.locator('#email')).toHaveValue('editor@example.test');
+
+    const confirmationMail = site
+        .mail()
+        .find((entry) => String(entry.to).includes('editor-confirmed@example.test') && /newuseremail=/.test(entry.message));
+    expect(confirmationMail, 'Expected WordPress email confirmation mail').toBeTruthy();
+    const confirmUrl = confirmationMail.message.match(/https?:\/\/[^\s"'<>]+newuseremail=[^\s"'<>]+/)?.[0];
+    expect(confirmUrl, 'Expected confirmation URL in captured mail').toBeTruthy();
+
+    // Workspace shows the pending email notice without exposing confirmation tokens or links.
+    await site.open(editorPage, 'home');
+    const pendingDialog = await openAccountDialog(editorPage);
+    await expect(pendingDialog.locator('[data-wp-mem-account-modal-email]')).toHaveText('editor@example.test');
+    await expect(pendingDialog).toContainText('Pending email change to editor-confirmed@example.test');
+    const pendingText = await pendingDialog.textContent();
+    expect(pendingText).not.toContain('newuseremail=');
+
+    // Follow core's confirmation link from captured mail and verify the confirmed address.
+    await editorPage.goto(confirmUrl);
+    await expect(editorPage.locator('#email')).toHaveValue('editor-confirmed@example.test');
+
+    await site.open(editorPage, 'home');
+    const confirmedDialog = await openAccountDialog(editorPage);
+    await expect(confirmedDialog.locator('[data-wp-mem-account-modal-email]')).toHaveText(
+        'editor-confirmed@example.test'
+    );
+    await expect(confirmedDialog).not.toContainText('Pending email change');
+});
+
+test('#347 discovers and runs personal account abilities over REST with least privilege and no secret leakage', async ({
+    site,
+}) => {
+    const readerPage = await site.login('reader');
+    const nonceResp = await readerPage.request.get('/wp-admin/admin-ajax.php?action=rest-nonce');
+    await expect(nonceResp).toBeOK();
+    const readerNonce = await nonceResp.text();
+
+    const catalogResp = await readerPage.request.get('/', {
+        headers: { 'X-WP-Nonce': readerNonce },
+        params: { rest_route: '/wp-abilities/v1/abilities', category: 'wp-mem', per_page: 100 },
+    });
+    await expect(catalogResp).toBeOK();
+    const names = (await catalogResp.json()).map((item) => item.name);
+    expect(names).toContain('wp-mem/get-account');
+    expect(names).toContain('wp-mem/update-account');
+
+    const updateResp = await readerPage.request.post('/?rest_route=' + encodeURIComponent(abilityRoute('update-account')), {
+        headers: { 'X-WP-Nonce': readerNonce },
+        data: { input: { displayName: 'Reader Via Ability', openingPreference: 'native' } },
+    });
+    await expect(updateResp).toBeOK();
+    const updated = await updateResp.json();
+    expect(updated).toMatchObject({
+        displayName: 'Reader Via Ability',
+        username: 'reader',
+        email: 'reader@example.test',
+        openingPreference: 'native',
+        effectiveMode: 'native',
+        usesSiteDefault: false,
+    });
+    const serialized = JSON.stringify(updated);
+    expect(serialized).not.toMatch(/user_pass|user_activation_key|newuseremail=|admin@example\.test/);
+
+    // Disallowed fields (cross-user ID, role, sensitive fields) are denied with 400 and preserve state.
+    for (const badInput of [
+        { userId: 1, displayName: 'Hijacked Admin' },
+        { role: 'administrator' },
+        { email: 'hijack@example.test' },
+        { password: 'NewPassword123!' },
+    ]) {
+        const denied = await readerPage.request.post(
+            '/?rest_route=' + encodeURIComponent(abilityRoute('update-account')),
+            {
+                headers: { 'X-WP-Nonce': readerNonce },
+                data: { input: badInput },
+            }
+        );
+        expect(denied.status()).toBe(400);
+    }
+
+    // Anonymous caller is denied.
+    const visitor = await site.visitor();
+    const anonGet = await visitor.request.get('/', {
+        params: { rest_route: abilityRoute('get-account') },
+    });
+    expect([401, 403]).toContain(anonGet.status());
+
+    // Workspace reflects the ability-persisted profile change on load.
+    await site.open(readerPage, 'home');
+    await expect(readerPage.locator('#wp-mem-account-control [data-wp-mem-account-display-name]')).toHaveText(
+        'Reader Via Ability'
+    );
+});

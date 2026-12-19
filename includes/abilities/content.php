@@ -168,6 +168,9 @@ function wp_mem_mcp_content_mime_matches( string $claimed, string $detected ): b
  * @return bool
  */
 function wp_mem_mcp_content_can_access_attachment( $attachment ): bool {
+	if ( function_exists( 'wp_mem_permissions_can_access_attachment' ) ) {
+		return wp_mem_permissions_can_access_attachment( $attachment );
+	}
 	$post = $attachment instanceof WP_Post ? $attachment : get_post( absint( $attachment ) );
 	if ( ! ( $post instanceof WP_Post ) || 'attachment' !== $post->post_type ) {
 		return false;
@@ -950,9 +953,10 @@ function wp_mem_mcp_content_collect_page_media( array $blocks, array &$output ):
 		if ( 'core/image' === $name ) {
 			$att_id   = isset( $attrs['id'] ) ? absint( $attrs['id'] ) : 0;
 			$att_post = $att_id > 0 ? get_post( $att_id ) : null;
-			$safe_att = wp_mem_mcp_content_can_access_attachment( $att_post )
-				? wp_mem_mcp_content_attachment_payload( $att_post )
-				: null;
+			if ( $att_id > 0 && ! wp_mem_mcp_content_can_access_attachment( $att_post ) ) {
+				continue;
+			}
+			$safe_att = $att_id > 0 ? wp_mem_mcp_content_attachment_payload( $att_post ) : null;
 
 			$src = $safe_att ? $safe_att['url'] : '';
 			$alt = $safe_att ? $safe_att['alt'] : '';
@@ -1008,11 +1012,12 @@ function wp_mem_mcp_content_collect_page_media( array $blocks, array &$output ):
 				}
 				$child_attrs = isset( $child['attrs'] ) && is_array( $child['attrs'] ) ? $child['attrs'] : array();
 				$child_html  = isset( $child['innerHTML'] ) && is_string( $child['innerHTML'] ) ? $child['innerHTML'] : '';
-				$cid         = isset( $child_attrs['id'] ) ? absint( $child_attrs['id'] ) : 0;
-				$cpost       = $cid > 0 ? get_post( $cid ) : null;
-				$csafe       = wp_mem_mcp_content_can_access_attachment( $cpost )
-					? wp_mem_mcp_content_attachment_payload( $cpost )
-					: null;
+				$cid   = isset( $child_attrs['id'] ) ? absint( $child_attrs['id'] ) : 0;
+				$cpost = $cid > 0 ? get_post( $cid ) : null;
+				if ( $cid > 0 && ! wp_mem_mcp_content_can_access_attachment( $cpost ) ) {
+					continue;
+				}
+				$csafe = $cid > 0 ? wp_mem_mcp_content_attachment_payload( $cpost ) : null;
 
 				$csrc = $csafe ? $csafe['url'] : '';
 				$calt = $csafe ? $csafe['alt'] : '';
@@ -1038,6 +1043,10 @@ function wp_mem_mcp_content_collect_page_media( array $blocks, array &$output ):
 					'alt'          => $calt,
 					'mimeType'     => $csafe ? $csafe['mimeType'] : '',
 				);
+			}
+
+			if ( empty( $items ) && ! empty( $inner ) ) {
+				continue;
 			}
 
 			$caption = '';
@@ -1071,9 +1080,10 @@ function wp_mem_mcp_content_collect_page_media( array $blocks, array &$output ):
 		if ( 'core/file' === $name ) {
 			$att_id   = isset( $attrs['id'] ) ? absint( $attrs['id'] ) : 0;
 			$att_post = $att_id > 0 ? get_post( $att_id ) : null;
-			$safe_att = wp_mem_mcp_content_can_access_attachment( $att_post )
-				? wp_mem_mcp_content_attachment_payload( $att_post )
-				: null;
+			if ( $att_id > 0 && ! wp_mem_mcp_content_can_access_attachment( $att_post ) ) {
+				continue;
+			}
+			$safe_att = $att_id > 0 ? wp_mem_mcp_content_attachment_payload( $att_post ) : null;
 
 			$href = isset( $attrs['href'] ) && is_string( $attrs['href'] ) ? esc_url_raw( $attrs['href'] ) : '';
 			if ( '' === $href && $safe_att ) {
@@ -1120,9 +1130,10 @@ function wp_mem_mcp_content_collect_page_media( array $blocks, array &$output ):
 			$tag      = strtoupper( $kind );
 			$att_id   = isset( $attrs['id'] ) ? absint( $attrs['id'] ) : 0;
 			$att_post = $att_id > 0 ? get_post( $att_id ) : null;
-			$safe_att = wp_mem_mcp_content_can_access_attachment( $att_post )
-				? wp_mem_mcp_content_attachment_payload( $att_post )
-				: null;
+			if ( $att_id > 0 && ! wp_mem_mcp_content_can_access_attachment( $att_post ) ) {
+				continue;
+			}
+			$safe_att = $att_id > 0 ? wp_mem_mcp_content_attachment_payload( $att_post ) : null;
 
 			$src          = $safe_att ? $safe_att['url'] : '';
 			$has_controls = ! array_key_exists( 'controls', $attrs ) || (bool) $attrs['controls'];
