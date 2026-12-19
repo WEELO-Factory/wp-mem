@@ -155,6 +155,14 @@ wp_set_current_user( 3 );
 mcp_denied( 'inspect-page-invite', array( 'pageId' => $shared_id, 'inviteId' => $invite_id ), 403 );
 mcp_denied( 'redeem-share-token', array( 'type' => 'invite', 'token' => $invite_token ), 403 );
 
+// A collaborator with distribution rights cannot inspect someone else's invitation.
+wp_set_current_user( 1 );
+if ( wp_has_ability( 'wp-mem/set-resharing-policy' ) ) {
+	mcp_call( 'set-resharing-policy', array( 'pageId' => $shared_id, 'mode' => 'editors', 'editorMaxLevel' => 'view' ) );
+}
+wp_set_current_user( 2 );
+mcp_denied( 'inspect-page-invite', array( 'pageId' => $shared_id, 'inviteId' => $invite_id ), 403 );
+
 // Wrong signed-in account (editor) cannot redeem guest's invitation.
 wp_set_current_user( 2 );
 mcp_denied( 'redeem-share-token', array( 'type' => 'invite', 'token' => $invite_token ), 403 );

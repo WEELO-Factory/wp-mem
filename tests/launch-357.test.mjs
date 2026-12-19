@@ -279,3 +279,25 @@ test('#357 page-scoped guest policy isolates nested pages, files, databases, rec
     assert.equal(check({ resourceType: 'users', resourceId: 0, requestedAction: 'read' }), false);
     assert.equal(check({ resourceType: 'page', resourceId: 42, requestedAction: 'manage_users' }), false);
 });
+
+test('#357 invitation details are visible only to managers and the still-authorized inviter', () => {
+    const result = execFileSync('php', ['-r', `
+        define('ABSPATH', dirname($argv[1]) . '/');
+        function get_post($id) { return (object) ['post_author' => 1]; }
+        function user_can($id, $cap) { return $id === 4 && $cap === 'manage_options'; }
+        function wp_mem_sharing_can($page, $level, $id) { return $page === 11 && $level === 'share' && $id !== 5; }
+        function wp_mem_sharing_get_invites($id) {
+            return [['id' => 'inv_A', 'invited_by' => 2], ['id' => 'inv_B', 'invited_by' => 5]];
+        }
+        require $argv[1];
+        echo json_encode([
+            wp_mem_guest_can_inspect_invite(11, 1, 'inv_A'),
+            wp_mem_guest_can_inspect_invite(11, 2, 'inv_A'),
+            wp_mem_guest_can_inspect_invite(11, 3, 'inv_A'),
+            wp_mem_guest_can_inspect_invite(11, 4, 'inv_A'),
+            wp_mem_guest_can_inspect_invite(11, 5, 'inv_B'),
+            wp_mem_guest_can_inspect_invite(12, 2, 'inv_A'),
+        ]);
+    `, guestModule], { encoding: 'utf8' });
+    assert.deepEqual(JSON.parse(result), [true, true, false, true, false, false]);
+});

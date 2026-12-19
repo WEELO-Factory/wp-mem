@@ -1035,6 +1035,29 @@ function wp_mem_guest_rest_guard( $response, $handler, $request ) {
 }
 
 /**
+ * Only page managers can inspect other people's invitations. A collaborator
+ * can inspect their own invitations while they retain permission to share.
+ */
+function wp_mem_guest_can_inspect_invite( int $page_id, int $user_id, string $invite_id ): bool {
+	if ( $page_id <= 0 || $user_id <= 0 || '' === $invite_id || ! wp_mem_sharing_can( $page_id, 'share', $user_id ) ) {
+		return false;
+	}
+	$post = get_post( $page_id );
+	if ( ! $post ) {
+		return false;
+	}
+	if ( (int) $post->post_author === $user_id || user_can( $user_id, 'manage_options' ) ) {
+		return true;
+	}
+	foreach ( wp_mem_sharing_get_invites( $page_id ) as $invite ) {
+		if ( is_array( $invite ) && (string) ( $invite['id'] ?? '' ) === $invite_id ) {
+			return (int) ( $invite['invited_by'] ?? 0 ) === $user_id;
+		}
+	}
+	return false;
+}
+
+/**
  * Inspect a single page invitation's lifecycle and onboarding state for an authorized owner.
  *
  * Never exposes raw tokens or stored token hashes.
@@ -1047,8 +1070,8 @@ function wp_mem_guest_rest_inspect_invite( WP_REST_Request $request ) {
 	$invite_id = sanitize_text_field( (string) $request['invite_id'] );
 	$user_id   = get_current_user_id();
 
-	if ( ! wp_mem_sharing_can( $page_id, 'share', $user_id ) ) {
-		return wp_mem_sharing_forbidden( __( 'Only authorized page editors can inspect page invitations.', 'wp-mem' ) );
+	if ( ! wp_mem_guest_can_inspect_invite( $page_id, $user_id, $invite_id ) ) {
+		return wp_mem_sharing_forbidden( __( 'You cannot inspect this invitation.', 'wp-mem' ) );
 	}
 
 	$invites = wp_mem_sharing_get_invites( $page_id );

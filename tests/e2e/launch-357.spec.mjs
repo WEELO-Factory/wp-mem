@@ -116,6 +116,17 @@ test('#357 guest is isolated from private parent, child, sibling, search, sideba
     await editor.goto(inviteUrl);
     await expect(editor.locator('#wm-sidebar')).toBeVisible();
     await expect(editor.locator('.wm-notifications')).toContainText('different email address');
+    const state = await site.api('GET', '/wp-mem/v1/sharing/pages/' + sharedId);
+    const invite = state.invites.find(({ email }) => email === guestEmail);
+    expect(invite).toBeTruthy();
+    const editorNonce = await (await editor.request.get('/wp-admin/admin-ajax.php?action=rest-nonce')).text();
+    const inspect = await editor.request.get('/', {
+        headers: { 'X-WP-Nonce': editorNonce },
+        params: { rest_route: '/wp-mem/v1/sharing/pages/' + sharedId + '/invites/' + invite.id },
+    });
+    expect(inspect.status()).toBe(403);
+    expect(await inspect.text()).not.toContain(guestEmail);
+
 
     // Fresh guest completes onboarding and sees strictly the shared page.
     const guest = await site.visitor();

@@ -788,7 +788,7 @@ wp_mem_mcp_register(
 	'inspect-page-invite',
 	array( 357 ),
 	'Inspect a page invitation',
-	'Inspect a single-page invitation by ID for an authorized page owner, returning its status (pending, accepted, expired, or revoked), recipient email, access level, guest onboarding scope, and whether an active grant exists. Never exposes raw tokens or token hashes.',
+	'Inspect a single-page invitation by ID for a page manager or the authorized sender, returning its status (pending, accepted, expired, or revoked), recipient email, access level, guest onboarding scope, and whether an active grant exists. Never exposes raw tokens or token hashes.',
 	'read',
 	array(
 		'pageId'   => wp_mem_mcp_id( 'ID of the page owning the invitation.' ),
@@ -796,7 +796,13 @@ wp_mem_mcp_register(
 	),
 	array( 'pageId', 'inviteId' ),
 	'wp_mem_mcp_sharing_inspect_invite',
-	wp_mem_mcp_sharing_can_callback( 'share' ),
+	static function ( array $input ): bool {
+		return wp_mem_guest_can_inspect_invite(
+			(int) ( $input['pageId'] ?? 0 ),
+			get_current_user_id(),
+			(string) ( $input['inviteId'] ?? '' )
+		);
+	},
 	array(
 		'invite' => wp_mem_mcp_object(
 			array(
