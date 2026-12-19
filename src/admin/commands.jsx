@@ -8,6 +8,7 @@ import {
     Modal,
     NavigableMenu,
     PanelBody,
+    RadioControl,
     SearchControl,
     SelectControl,
     TextControl,
@@ -15,10 +16,13 @@ import {
 } from '@wordpress/components';
 import {
     buildHelpTopics,
+    canSaveCapture,
     filterCommands,
     isEditableTarget,
     normalizeSearchFilters,
+    noteGuidance,
     shortcut,
+    taskGuidance,
 } from './commands.mjs';
 import { FormDialog, Loading, post, query, useRequest, useResource, useWorkspace } from './ui.jsx';
 
@@ -140,48 +144,57 @@ function Capture({ draft, setDraft }) {
     return (
         <FormDialog
             title="Quick capture"
+            size="medium"
             close={close}
             submit="Save"
             save={save}
-            disabled={(!draft.title.trim() && !draft.text.trim()) || (task && !Number(draft.databaseId))}
+            disabled={!canSaveCapture(draft, destinations.data)}
         >
-            <SelectControl
-                {...sizes}
+            <RadioControl
                 label="Type"
-                value={draft.kind}
+                selected={draft.kind}
                 onChange={change('kind')}
                 options={[
                     { label: 'Note', value: 'note' },
                     { label: 'Task', value: 'task' },
                 ]}
             />
+            <CaptureDestination draft={draft} change={change} destinations={destinations} />
             <TextControl {...sizes} label="Title" value={draft.title} onChange={change('title')} />
-            <TextareaControl __nextHasNoMarginBottom label="Note" value={draft.text} onChange={change('text')} />
-            {task &&
-                (destinations.data ? (
-                    <>
-                        <SelectControl
-                            {...sizes}
-                            label="Database"
-                            value={draft.databaseId}
-                            onChange={change('databaseId')}
-                            options={[
-                                { label: 'Choose a database', value: 0 },
-                                ...destinations.data.databases.map((db) => ({ label: db.title, value: db.id })),
-                            ]}
-                        />
-                        <TextControl
-                            {...sizes}
-                            label="Due date"
-                            type="date"
-                            value={draft.dueDate}
-                            onChange={change('dueDate')}
-                        />
-                    </>
-                ) : (
-                    <Loading resource={destinations} />
-                ))}
+            <TextareaControl __nextHasNoMarginBottom label="Details" value={draft.text} onChange={change('text')} />
         </FormDialog>
+    );
+}
+
+function CaptureDestination({ draft, change, destinations }) {
+    const { data } = destinations;
+    if (data?.canCreate === false) return <p role="status">Quick capture requires page creation permissions.</p>;
+    if (draft.kind === 'note') return <p role="status">{noteGuidance}</p>;
+    if (!data) return <Loading resource={destinations} />;
+    if (!data.databases.length) {
+        return <p role="status">{taskGuidance} Switch to Note to save a draft instead.</p>;
+    }
+    return (
+        <>
+            <SelectControl
+                {...sizes}
+                label="Database"
+                required
+                value={draft.databaseId || ''}
+                onChange={change('databaseId')}
+                options={[
+                    { label: 'Choose a database', value: '' },
+                    ...data.databases.map((db) => ({ label: db.title, value: db.id })),
+                ]}
+            />
+            <TextControl
+                {...sizes}
+                label="Due date (optional)"
+                type="date"
+                value={draft.dueDate}
+                onChange={change('dueDate')}
+            />
+        </>
     );
 }
 

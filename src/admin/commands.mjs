@@ -8,6 +8,19 @@ const EDITABLE_TAGS = new Set(['INPUT', 'TEXTAREA', 'SELECT']);
 const EDITABLE_ROLES = new Set(['textbox', 'combobox', 'searchbox', 'spinbutton']);
 const VALID_SEARCH_TYPES = new Set(['all', 'page', 'post', 'comment', 'record']);
 
+export const noteGuidance =
+    'Your note will be saved as a draft page under Personal. You and anyone who can edit the draft can read it. To give others access, open the saved page and choose Share.';
+
+export const taskGuidance =
+    'Tasks need a database you can edit. Choose New database in the sidebar or ask a site administrator for edit access.';
+
+export function canSaveCapture(draft, destinations) {
+    if (destinations?.canCreate === false || (!draft.title.trim() && !draft.text.trim())) return false;
+    if (draft.kind === 'note') return true;
+    // A draft survives closing the dialog, but its selected database may no longer be writable.
+    return Boolean(destinations?.databases.some((db) => db.id === Number(draft.databaseId)));
+}
+
 /**
  * Resolve a keyboard event descriptor to a workspace command action, or null.
  *
@@ -237,9 +250,8 @@ export function buildHelpTopics(options = {}) {
             steps: canCreate
                 ? [
                       `Press ${shiftMod}K (or click Quick capture) to jot down a note or task without losing your current page.`,
-                      hasDatabases
-                          ? 'Switch to Task to file an item with status To do into any database you can edit.'
-                          : 'Switch to Task to save a task with status To do.',
+                      noteGuidance,
+                      ...(hasDatabases ? ['Choose Task and select a database to save a To do item.', taskGuidance] : []),
                       `Press ${shiftMod}U (or click Inbox) to review permitted updates and mark them read.`,
                   ]
                 : [

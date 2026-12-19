@@ -1359,22 +1359,27 @@ function wp_mem_mcp_navigation_get_workspace_help( array $input ): array {
 		);
 	}
 
-	$capture_steps = $perms['canCreate']
-		? array(
+	if ( $perms['canCreate'] ) {
+		$capture_steps = array(
 			"Press {$shift}K (or click Quick capture) to jot down a note or task without losing your current page.",
-			$has_databases
-				? 'Switch to Task to file an item with status To do into any database you can edit.'
-				: 'Switch to Task to save a task with status To do.',
-			"Press {$shift}U (or click Inbox) to review permitted updates and mark them read.",
-		)
-		: array(
+			'Your note will be saved as a draft page under Personal. You and anyone who can edit the draft can read it. To give others access, open the saved page and choose Share.',
+		);
+		$capture_abilities = array( 'wp-mem/list-capture-destinations', 'wp-mem/quick-capture' );
+		if ( $has_databases ) {
+			$capture_steps[]     = 'Choose Task and select a database to save a To do item.';
+			$capture_steps[]     = 'Tasks need a database you can edit. Choose New database in the sidebar or ask a site administrator for edit access.';
+			$capture_abilities[] = 'wp-mem/create-database';
+		}
+		$capture_steps[] = "Press {$shift}U (or click Inbox) to review permitted updates and mark them read.";
+	} else {
+		$capture_steps = array(
 			"Press {$shift}U (or click Inbox) to review updates on pages you can read and mark them read.",
 			'Quick capture requires page creation permissions.',
 		);
-
-	$capture_abilities = $perms['canCreate']
-		? array( 'wp-mem/list-capture-destinations', 'wp-mem/quick-capture', 'wp-mem/get-inbox', 'wp-mem/mark-inbox-read' )
-		: array( 'wp-mem/get-inbox', 'wp-mem/mark-inbox-read' );
+		$capture_abilities = array();
+	}
+	$capture_abilities[] = 'wp-mem/get-inbox';
+	$capture_abilities[] = 'wp-mem/mark-inbox-read';
 
 	$topics = array(
 		array(
