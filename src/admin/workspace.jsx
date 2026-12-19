@@ -19,6 +19,7 @@ import {
     chevronDown,
     chevronRight,
     database,
+    download,
     drawerLeft,
     help,
     home,
@@ -44,6 +45,7 @@ import { Document } from './document.jsx';
 import { Database, Directory, DatabaseDialogs } from './databases.jsx';
 import { Sharing, SharingActions, redeem } from './sharing.jsx';
 import { Transfer, TransferActions } from './transfer.jsx';
+import { WorkspaceExport } from './workspace-export.jsx';
 
 const destinations = {
     home: Home,
@@ -260,6 +262,8 @@ function Navigation({ dismiss }) {
                     className="wm-nav"
                 >
                     {showNew && row('import', 'Import', upload, () => open('import'))}
+                    {app.config.canExportWorkspace &&
+                        row('workspace-export', 'Export workspace', download, () => open('workspace-export'))}
                     {row('trash', 'Trash', trash, () => open('trash'))}
                     {row('help', 'Help', help, () => open('help'))}
                 </Flex>
@@ -572,6 +576,7 @@ function Shell({ app, ready }) {
                 <DatabaseDialogs />
             </Sharing>
             <Transfer />
+            <WorkspaceExport />
         </Workspace.Provider>
     );
 }

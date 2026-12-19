@@ -184,4 +184,4 @@ Each issue covers the feature and its agent workflow. Suite links appear when th
 
 - **[039 · Back up the workspace and recover from failure](https://github.com/WEELO-Factory/wp-mem/issues/360)** · Pending implementation
 
-- **[321 · Export the complete workspace](https://github.com/WEELO-Factory/wp-mem/issues/361)** · Pending implementation
+- **[321 · Export the complete workspace](https://github.com/WEELO-Factory/wp-mem/issues/361)** · `delete-workspace-export`, `export-workspace`, `get-workspace-export` · [Tests](../tests/abilities/launch-361.php)
