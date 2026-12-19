@@ -22,7 +22,7 @@ See the [workspace guide](docs/wp-admin.md) for sharing, publishing and access t
 
 Any agent that supports the Model Context Protocol (MCP) can connect to your workspace through WordPress.com MCP. You choose which tools to enable. Each agent works within the permissions of its connected WordPress account.
 
-**Version 0.0.5 does not include the wp-mem abilities.** They are available on [`main`](https://github.com/WEELO-Factory/wp-mem/tree/main). Use WordPress 6.9 or later on WordPress.com or a self-hosted site connected through Jetpack.
+The wp-mem abilities are included starting with **version 0.0.6**. Use WordPress 6.9 or later on WordPress.com or a self-hosted site connected through Jetpack.
 
 [Connect an MCP client](docs/wordpress-com-mcp.md#connect-a-site), then [try creating a private document](docs/wordpress-com-mcp.md#try-a-private-document). The [feature index](docs/wordpress-com-mcp.md#feature-index) lists the tools for each task.
 
