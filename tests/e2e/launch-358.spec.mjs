@@ -182,6 +182,16 @@ test('#358 non-owner cannot list or revoke guest access while authorized owner a
     });
     expect(deniedRevoke.status()).toBe(403);
 
+    const editor = await site.login('editor');
+    await site.open(editor, 'guests');
+    const editorNonce = await (await editor.request.get('/wp-admin/admin-ajax.php?action=rest-nonce')).text();
+    const editorList = await editor.request.get('/', {
+        headers: { 'X-WP-Nonce': editorNonce },
+        params: { rest_route: abilityRoute('list-guest-access'), 'input[pageId]': vaultPage },
+    });
+    expect(editorList.status()).toBe(403);
+    await expect(editor.locator('#wm-content')).not.toContainText('Owner Vault');
+
     // Authorized owner lists and revokes via Abilities REST, reflected immediately in Guests UI and reader session.
     const listed = await site.api('GET', abilityRoute('list-guest-access'));
     expect(listed.items.some((item) => item.pageId === vaultPage && item.state === 'active')).toBe(true);

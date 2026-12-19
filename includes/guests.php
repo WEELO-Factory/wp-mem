@@ -1275,6 +1275,19 @@ function wp_mem_guests_revoke_all( array $pages, array $target, callable $persis
 // WordPress runtime integration (hooks, queries, persistence, REST routes)
 // =========================================================================
 
+/** Guest administration is an owner action, separate from delegated resharing. */
+function wp_mem_guests_can_manage_page( int $page_id, int $user_id ): bool {
+	if ( $page_id <= 0 || $user_id <= 0 || ! function_exists( 'wp_mem_sharing_can' ) ) {
+		return false;
+	}
+	if ( function_exists( 'wp_mem_resharing_can_manage_policy' ) ) {
+		return wp_mem_sharing_can( $page_id, 'manage_sharing', $user_id );
+	}
+	$post = get_post( $page_id );
+	return $post && wp_mem_sharing_can( $page_id, 'share', $user_id )
+		&& ( (int) $post->post_author === $user_id || user_can( $user_id, 'manage_options' ) );
+}
+
 /**
  * Determine whether a user can manage sharing on at least one document type.
  *
@@ -1353,7 +1366,7 @@ function wp_mem_guests_find_candidate_page_ids( $page_id = 0 ) {
 
 /**
  * Build WordPress-backed page snapshots and user directory scoped strictly to what
- * the caller can manage (`wp_mem_sharing_can( $page_id, 'share', $caller_id )`).
+ * the caller can manage through wp_mem_guests_can_manage_page().
  *
  * @param int   $caller_id Caller user ID.
  * @param int[] $page_ids  Candidate page IDs.
@@ -1370,7 +1383,7 @@ function wp_mem_guests_load_wp_context( $caller_id, array $page_ids ) {
 		if ( $pid <= 0 ) {
 			continue;
 		}
-		if ( ! function_exists( 'wp_mem_sharing_can' ) || ! wp_mem_sharing_can( $pid, 'share', $caller_id ) ) {
+		if ( ! wp_mem_guests_can_manage_page( $pid, $caller_id ) ) {
 			continue;
 		}
 		$post = get_post( $pid );
@@ -1474,7 +1487,7 @@ function wp_mem_guests_persist_wp_change( $caller_id, $page_id, array $change ) 
 	$caller_id = absint( $caller_id );
 	$page_id   = absint( $page_id );
 
-	if ( ! function_exists( 'wp_mem_sharing_can' ) || ! wp_mem_sharing_can( $page_id, 'share', $caller_id ) ) {
+	if ( ! wp_mem_guests_can_manage_page( $page_id, $caller_id ) ) {
 		return new WP_Error(
 			'wp_mem_forbidden',
 			__( 'You do not have permission to manage guest access on this page.', 'wp-mem' ),
@@ -1482,11 +1495,21 @@ function wp_mem_guests_persist_wp_change( $caller_id, $page_id, array $change ) 
 		);
 	}
 
+	// The sharing save helpers return void. Verify each write before removing
+	// index entries or reporting success to the guest administrator.
 	if ( ! empty( $change['invitesChanged'] ) ) {
-		wp_mem_sharing_save_invites( $page_id, is_array( $change['invites'] ?? null ) ? $change['invites'] : array() );
+		$invites = array_values( $change['invites'] );
+		wp_mem_sharing_save_invites( $page_id, $invites );
+		if ( wp_mem_sharing_get_invites( $page_id ) !== $invites ) {
+			return new WP_Error( 'wp_mem_persist_failed', __( 'Invitation changes could not be confirmed. Refresh and retry.', 'wp-mem' ), array( 'status' => 409 ) );
+		}
 	}
 	if ( ! empty( $change['grantsChanged'] ) ) {
-		wp_mem_sharing_save_grants( $page_id, is_array( $change['grants'] ?? null ) ? $change['grants'] : array() );
+		$grants = array_values( $change['grants'] );
+		wp_mem_sharing_save_grants( $page_id, $grants );
+		if ( wp_mem_sharing_get_grants( $page_id ) !== $grants ) {
+			return new WP_Error( 'wp_mem_persist_failed', __( 'Guest access changes could not be confirmed. Refresh and retry.', 'wp-mem' ), array( 'status' => 409 ) );
+		}
 	}
 
 	$removed_hashes = is_array( $change['removedTokenHashes'] ?? null ) ? $change['removedTokenHashes'] : array();
@@ -1538,7 +1561,7 @@ function wp_mem_guests_rest_permission() {
 	if ( ! wp_mem_guests_caller_can_manage_any() ) {
 		return new WP_Error(
 			'wp_mem_forbidden',
-			__( 'Only document owners and editors can review or revoke guest access.', 'wp-mem' ),
+			__( 'Only document owners and administrators can review or revoke guest access.', 'wp-mem' ),
 			array( 'status' => 403 )
 		);
 	}
@@ -1592,7 +1615,7 @@ function wp_mem_guests_rest_list( WP_REST_Request $request ) {
 	$caller_id = get_current_user_id();
 	$page_id   = absint( $request->get_param( 'page_id' ) );
 
-	if ( $page_id > 0 && ! wp_mem_sharing_can( $page_id, 'share', $caller_id ) ) {
+	if ( $page_id > 0 && ! wp_mem_guests_can_manage_page( $page_id, $caller_id ) ) {
 		return wp_mem_sharing_forbidden( __( 'You do not have permission to view guest access for this page.', 'wp-mem' ) );
 	}
 
@@ -1648,7 +1671,7 @@ function wp_mem_guests_rest_revoke_item( WP_REST_Request $request ) {
 		return new WP_Error( 'wp_mem_invalid_record', __( 'Specify a valid pageId, recordKind, and recordId.', 'wp-mem' ), array( 'status' => 400 ) );
 	}
 
-	if ( ! wp_mem_sharing_can( $page_id, 'share', $caller_id ) ) {
+	if ( ! wp_mem_guests_can_manage_page( $page_id, $caller_id ) ) {
 		return wp_mem_sharing_forbidden( __( 'You do not have permission to manage guest access on this page.', 'wp-mem' ) );
 	}
 

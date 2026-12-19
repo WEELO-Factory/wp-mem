@@ -146,6 +146,20 @@ mcp_denied( 'list-guest-access', array( 'pageId' => $page_b ), 403 );
 mcp_denied( 'revoke-guest-item', array( 'pageId' => $page_b, 'recordKind' => 'grant', 'recordId' => 'grt_direct_indep_358' ), 403 );
 mcp_denied( 'revoke-guest-access', array( 'email' => 'reader@example.test' ), 403 );
 
+// Being able to edit another person's page is not permission to manage its guests.
+wp_set_current_user( 2 );
+mcp_assert( current_user_can( 'edit_post', $page_c ), 'Editor fixture must have normal content rights' );
+if ( wp_has_ability( 'wp-mem/set-resharing-policy' ) ) {
+	wp_set_current_user( 1 );
+	mcp_call( 'set-resharing-policy', array( 'pageId' => $page_c, 'mode' => 'editors', 'editorMaxLevel' => 'view' ) );
+	wp_set_current_user( 2 );
+	mcp_assert( wp_mem_sharing_can( $page_c, 'share' ), 'Limited resharing enabled for the editor' );
+}
+mcp_denied( 'list-guest-access', array( 'pageId' => $page_c ), 403 );
+mcp_denied( 'revoke-guest-item', array( 'pageId' => $page_c, 'recordKind' => 'invite', 'recordId' => $inv_c['invite']['id'] ), 403 );
+mcp_assert( empty( mcp_call( 'list-guest-access' )['items'] ), 'Cross-page inventory must omit other owners’ guests' );
+mcp_assert( empty( mcp_call( 'revoke-guest-access', array( 'email' => 'reader@example.test' ) )['revokedPages'] ), 'Bulk revocation must also respect ownership' );
+
 // Restricted owner (page_writer) sees ONLY Page D, is denied on Admin's Page A, and bulk revoke touches ONLY Page D.
 wp_set_current_user( $writer_id );
 $writer_inventory = mcp_call( 'list-guest-access' );
@@ -204,6 +218,16 @@ foreach ( $reader_items as $item ) {
 	}
 }
 mcp_assert( is_string( $grant_a ) && is_string( $grant_b_inv ), 'Found active invite grants for reader on Page A and Page B' );
+
+// A storage failure must leave the grant in the inventory and allow a safe retry.
+$fail_guest_write = static function ( $result, $id, $key ) use ( $page_b ) {
+	return $page_b === $id && '_wp_mem_sharing_grants' === $key ? false : $result;
+};
+add_filter( 'update_post_metadata', $fail_guest_write, 10, 3 );
+mcp_denied( 'revoke-guest-item', array( 'pageId' => $page_b, 'recordKind' => 'grant', 'recordId' => $grant_b_inv ), 409 );
+remove_filter( 'update_post_metadata', $fail_guest_write, 10 );
+$remaining = mcp_call( 'list-guest-access', array( 'pageId' => $page_b, 'state' => 'open' ) );
+mcp_assert( in_array( $grant_b_inv, array_column( $remaining['items'], 'recordId' ), true ), 'Failed revocation remains visible for retry' );
 
 // 1. Revoke reader's invite grant on Page B: independent direct grant grt_direct_indep_358 MUST be retained!
 $revoke_b_inv = mcp_call( 'revoke-guest-item', array( 'pageId' => $page_b, 'recordKind' => 'grant', 'recordId' => $grant_b_inv ) );

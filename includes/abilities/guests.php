@@ -3,7 +3,7 @@
  * WordPress.com MCP abilities for reviewing and revoking guest access (#358).
  *
  * Uses the same underlying REST routes, existing per-page grant/invite meta,
- * and per-page `wp_mem_sharing_can( $page_id, 'share' )` checks as the UI.
+ * and per-page wp_mem_guests_can_manage_page() checks as the UI.
  *
  * @package wp-mem
  */
@@ -228,7 +228,7 @@ wp_mem_mcp_register(
 			return false;
 		}
 		if ( isset( $input['pageId'] ) && (int) $input['pageId'] > 0 ) {
-			return function_exists( 'wp_mem_sharing_can' ) && wp_mem_sharing_can( (int) $input['pageId'], 'share', get_current_user_id() );
+			return wp_mem_guests_can_manage_page( (int) $input['pageId'], get_current_user_id() );
 		}
 		return true;
 	},
@@ -283,7 +283,7 @@ wp_mem_mcp_register(
 		if ( $page_id <= 0 || ! function_exists( 'wp_mem_guests_caller_can_manage_any' ) || ! wp_mem_guests_caller_can_manage_any() ) {
 			return false;
 		}
-		return function_exists( 'wp_mem_sharing_can' ) && wp_mem_sharing_can( $page_id, 'share', get_current_user_id() );
+		return wp_mem_guests_can_manage_page( $page_id, get_current_user_id() );
 	},
 	array(
 		'revoked'            => array( 'type' => 'boolean', 'description' => 'True if the record transitioned to revoked in this call.' ),

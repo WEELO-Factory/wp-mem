@@ -28,6 +28,18 @@ function runPhp(code, payload = {}) {
 
 const NOW = 1_760_000_000;
 
+test('#358 separates delegated sharing from guest management on each page', () => {
+    const managed = runPhp(`
+        function wp_mem_resharing_can_manage_policy() {}
+        function wp_mem_sharing_can($page, $level, $user) {
+            return $level === 'share' || ($level === 'manage_sharing' && $page === 11 && $user === 8);
+        }
+        echo json_encode([wp_mem_guests_can_manage_page(11, 8), wp_mem_guests_can_manage_page(12, 8),
+            wp_mem_guests_can_manage_page(11, 7), wp_mem_guests_can_manage_page(11, 0)]);
+    `);
+    assert.deepEqual(managed, [true, false, false, false]);
+});
+
 test('#358 aggregates mixed sources, deduplicates accepted invites, handles expiry and strips secrets', () => {
     const pages = [
         {
