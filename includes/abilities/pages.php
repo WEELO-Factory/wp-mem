@@ -322,6 +322,27 @@ function wp_mem_mcp_pages_create_document( array $input ) {
 		);
 	}
 
+	$initial_access = 'inherit';
+	if ( array_key_exists( 'initialAccess', $input ) ) {
+		$initial_access = function_exists( 'wp_mem_initial_access_normalize_choice' )
+			? wp_mem_initial_access_normalize_choice( $input['initialAccess'] )
+			: '';
+		if ( '' === $initial_access ) {
+			return new WP_Error(
+				'wp_mem_invalid_initial_access',
+				__( 'initialAccess must be inherit or private.', 'wp-mem' ),
+				array( 'status' => 400 )
+			);
+		}
+		if ( 'private' === $initial_access && $explicit_public ) {
+			return new WP_Error(
+				'wp_mem_invalid_visibility',
+				__( 'Cannot combine initialAccess "private" with public visibility.', 'wp-mem' ),
+				array( 'status' => 400 )
+			);
+		}
+	}
+
 	$parent_id = isset( $input['parentId'] ) ? (int) $input['parentId'] : 0;
 	if ( 'post' === $post_type && $parent_id > 0 ) {
 		return new WP_Error(
@@ -370,7 +391,14 @@ function wp_mem_mcp_pages_create_document( array $input ) {
 		$slashed['wp_mem_public'] = $explicit_public;
 	}
 
-	$post_id = wp_insert_post( $slashed, true );
+	if ( 'page' === $post_type && function_exists( 'wp_mem_initial_access_with_create_override' ) ) {
+		$post_id = wp_mem_initial_access_with_create_override(
+			'private' === $initial_access,
+			static fn() => wp_insert_post( $slashed, true )
+		);
+	} else {
+		$post_id = wp_insert_post( $slashed, true );
+	}
 	if ( is_wp_error( $post_id ) ) {
 		return new WP_Error(
 			'wp_mem_document_create_failed',
@@ -1755,9 +1783,9 @@ wp_mem_mcp_register(
 
 wp_mem_mcp_register(
 	'create-document',
-	array( 20, 21 ),
+	array( 20, 21, 354 ),
 	'Create a workspace document',
-	'Create a wp-mem page or post with private-by-default visibility. Defaults to draft; publishing defaults to private unless public is explicitly true and the caller has publish permission. Validates parentId on pages and rejects missing or inaccessible parents instead of creating a top-level page.',
+	'Create a wp-mem page or post with private-by-default visibility. Defaults to draft; publishing defaults to private unless public is explicitly true and the caller has publish permission. Validates parentId on pages, applies any configured direct parent initial-access policy unless initialAccess is "private", and rejects missing or inaccessible parents instead of creating a top-level page.',
 	'write',
 	array(
 		'postType'      => wp_mem_mcp_string( 'Document post type: page (default) or post.', array( 'page', 'post' ) ),
@@ -1782,6 +1810,10 @@ wp_mem_mcp_register(
 		'public'        => array(
 			'type'        => 'boolean',
 			'description' => 'Explicit opt-in to make the document publicly visible when status is publish. Requires publish permission.',
+		),
+		'initialAccess' => wp_mem_mcp_string(
+			'Initial audience handling for new pages: inherit (default, apply direct parent policy if configured) or private (keep strictly private even under a configured parent).',
+			array( 'inherit', 'private' )
 		),
 		'commentStatus' => wp_mem_mcp_string( 'Comment status: open or closed.', array( 'open', 'closed' ) ),
 	),

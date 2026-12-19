@@ -8,7 +8,7 @@ Visitors who are signed out see the WordPress login screen at the site root. To 
 
 **Back up the database first.** Activation and the first upgrade from an earlier version change existing published and scheduled posts and pages to WordPress **Private**. This cancels scheduled publication. A published, password-free static homepage selected in Reading stays public. So do items deliberately made public with wp-mem active. Reactivation also checks content added while the plugin was off. Drafts, pending reviews and trash keep their status.
 
-Deactivation restores the theme at the site root. The status changes persist in WordPress. To restore the exact previous publication and scheduling choices, use the backup.
+Deactivation restores the theme at the site root. The status changes persist in WordPress. To restore the exact previous publication and scheduling choices, use the backup. See the [workspace backup and restore guide](backup-restore.md) for recoverable snapshots, host prerequisites and operator restore steps.
 
 ## Publishing and access
 
@@ -24,6 +24,15 @@ Deactivation restores the theme at the site root. The status changes persist in 
 Under **Settings → wp-mem**, an administrator can use **Open wp-mem after login** to choose where a standalone login goes. Sign-ins with a return URL go to the requested destination. A direct visit to the site root opens the workspace for a signed-in reader, and a direct visit to `/wp-admin/` opens WordPress.
 
 The **WordPress admin** switch and the return control in the admin bar remember a preference for this account on this site. Saving the site default clears your own previous choice. Other accounts keep theirs.
+
+## Second-factor sign-in
+
+WordPress core has no built-in second-factor authentication. wp-mem integrates with the maintained official [Two Factor](https://wordpress.org/plugins/two-factor/) WordPress feature plugin (tested against `two-factor` 0.17.0, GPL-2.0-or-later) rather than bundling its own cryptography or login override.
+
+- Install and activate **Two Factor** alongside wp-mem to offer Authenticator App (TOTP), single-use Recovery Codes and Email verification codes from **Users → Profile → Two-Factor Options** (linked directly from **Two-factor sign-in** in the workspace sidebar).
+- Authenticator App enrollment requires verifying a live 6-digit code before enabling. After enrollment, password-only sign-in cannot create a browser session, original workspace destinations are preserved across the challenge, and disabling or modifying protection requires fresh session revalidation (`wp-login.php?action=revalidate_2fa`).
+- Unenrolled accounts continue signing in normally. Non-interactive WordPress integrations keep working with WordPress Application Passwords.
+- If a user has enrolled providers stored and their provider or the Two Factor plugin becomes unavailable, wp-mem fails closed rather than silently downgrading the account to password-only sign-in.
 
 ## What changes for the user
 

@@ -1,0 +1,454 @@
+import { useEffect, useMemo, useState } from '@wordpress/element';
+import {
+    Button,
+    Card,
+    CardBody,
+    CardHeader,
+    CheckboxControl,
+    Flex,
+    FlexItem,
+    Notice,
+    SearchControl,
+    SelectControl,
+    TextControl,
+    ToggleControl,
+} from '@wordpress/components';
+import { plus, trash } from '@wordpress/icons';
+import { FormDialog, Loading, post, query, useResource, useSubmit, useWorkspace } from './ui.jsx';
+import {
+    adminCapabilities,
+    settingsChanges,
+    settingsDraftFromData,
+    validateMemberDraft,
+} from './workspace-admin.mjs';
+
+const sizes = { __nextHasNoMarginBottom: true, __next40pxDefaultSize: true };
+const freshMember = () => ({ login: '', email: '', displayName: '', sendNotification: true });
+
+function SiteDefaultsCard() {
+    const { app } = useWorkspace();
+    const settings = useResource('/admin/settings');
+    const [draft, setDraft] = useState(null);
+    const { run, busy, error } = useSubmit();
+
+    const baseline = useMemo(
+        () => (settings.data ? settingsDraftFromData(settings.data) : null),
+        [settings.data]
+    );
+
+    useEffect(() => {
+        if (baseline) setDraft(baseline);
+    }, [baseline]);
+
+    if (!settings.data) {
+        return (
+            <Card>
+                <CardHeader>
+                    <strong>Site defaults</strong>
+                </CardHeader>
+                <CardBody>
+                    <Loading resource={settings} />
+                </CardBody>
+            </Card>
+        );
+    }
+
+    const current = draft || baseline;
+    const changes = settingsChanges(baseline, current, settings.data.isMultisite);
+    const hasChanges = Object.keys(changes).length > 0;
+    const roleOptions = (settings.data.editableRoles || []).map((role) => ({
+        label: role.name,
+        value: role.slug,
+    }));
+    if (current.defaultRole && !roleOptions.some((option) => option.value === current.defaultRole)) {
+        roleOptions.unshift({ label: current.defaultRole, value: current.defaultRole });
+    }
+
+    const save = (event) => {
+        event.preventDefault();
+        if (!hasChanges || !current.siteTitle.trim()) return;
+        run(async () => {
+            const updated = await post(app, '/admin/settings', changes);
+            settings.update(() => updated);
+            app.notice('Saved workspace defaults.', 'success');
+        });
+    };
+
+    return (
+        <Card>
+            <CardHeader>
+                <strong>Site defaults</strong>
+                <Flex gap={3} expanded={false}>
+                    <Button variant="link" href={settings.data.urls.generalSettings}>
+                        Settings → General
+                    </Button>
+                    <Button variant="link" href={settings.data.urls.wpMemSettings}>
+                        Settings → wp-mem
+                    </Button>
+                </Flex>
+            </CardHeader>
+            <CardBody>
+                <form onSubmit={save}>
+                    <Flex direction="column" expanded={false} justify="flex-start" gap={4} align="stretch">
+                        <ToggleControl
+                            label="Open wp-mem after login"
+                            help="Choose the default destination for sign-ins without a return link on this site. Existing personal preferences remain unchanged."
+                            checked={current.defaultMode === 'workspace'}
+                            onChange={(checked) =>
+                                setDraft((prev) => ({
+                                    ...(prev || baseline),
+                                    defaultMode: checked ? 'workspace' : 'native',
+                                }))
+                            }
+                            __nextHasNoMarginBottom
+                        />
+                        <TextControl
+                            label="Site title"
+                            value={current.siteTitle}
+                            onChange={(siteTitle) =>
+                                setDraft((prev) => ({ ...(prev || baseline), siteTitle }))
+                            }
+                            required
+                            {...sizes}
+                        />
+                        <TextControl
+                            label="Tagline"
+                            value={current.siteTagline}
+                            onChange={(siteTagline) =>
+                                setDraft((prev) => ({ ...(prev || baseline), siteTagline }))
+                            }
+                            {...sizes}
+                        />
+                        <SelectControl
+                            label="Default role for new members"
+                            value={current.defaultRole}
+                            options={roleOptions}
+                            help="Applied when adding a member or when open registration is enabled. Detailed role changes stay in WordPress Users."
+                            onChange={(defaultRole) =>
+                                setDraft((prev) => ({ ...(prev || baseline), defaultRole }))
+                            }
+                            {...sizes}
+                        />
+                        <ToggleControl
+                            label="Allow anyone to register"
+                            help={
+                                settings.data.isMultisite
+                                    ? 'Registration is managed at the network level on multisite installs.'
+                                    : 'Matches WordPress Settings → General membership for this site.'
+                            }
+                            checked={current.membershipOpen}
+                            disabled={settings.data.isMultisite}
+                            onChange={(membershipOpen) =>
+                                setDraft((prev) => ({ ...(prev || baseline), membershipOpen }))
+                            }
+                            __nextHasNoMarginBottom
+                        />
+                        {error && (
+                            <Notice status="error" isDismissible={false}>
+                                {error}
+                            </Notice>
+                        )}
+                        <Flex justify="flex-start">
+                            <Button
+                                type="submit"
+                                variant="primary"
+                                disabled={busy || !hasChanges || !current.siteTitle.trim()}
+                                isBusy={busy}
+                            >
+                                Save defaults
+                            </Button>
+                        </Flex>
+                    </Flex>
+                </form>
+            </CardBody>
+        </Card>
+    );
+}
+
+function AddMemberDialog({ close, onAdded }) {
+    const { app } = useWorkspace();
+    const [draft, setDraft] = useState(freshMember);
+    const checked = validateMemberDraft(draft);
+
+    const save = async () => {
+        const result = await post(app, '/admin/members', {
+            login: checked.login,
+            email: checked.email,
+            ...(checked.displayName ? { displayName: checked.displayName } : {}),
+            sendNotification: checked.sendNotification,
+        });
+        app.notice('Added member “' + (result.member?.displayName || checked.login) + '”.', 'success');
+        onAdded();
+        close();
+    };
+
+    return (
+        <FormDialog
+            title="Add member"
+            size="medium"
+            submit="Add member"
+            close={close}
+            save={save}
+            disabled={!checked.valid}
+        >
+            <TextControl
+                label="Username"
+                value={draft.login}
+                onChange={(login) => setDraft((prev) => ({ ...prev, login }))}
+                autoComplete="off"
+                required
+                {...sizes}
+            />
+            <TextControl
+                label="Email"
+                type="email"
+                value={draft.email}
+                onChange={(email) => setDraft((prev) => ({ ...prev, email }))}
+                autoComplete="off"
+                required
+                {...sizes}
+            />
+            <TextControl
+                label="Display name (optional)"
+                value={draft.displayName}
+                onChange={(displayName) => setDraft((prev) => ({ ...prev, displayName }))}
+                {...sizes}
+            />
+            <CheckboxControl
+                label="Send welcome email with password setup link"
+                help="New members receive the site’s current default role. WordPress generates their password securely."
+                checked={draft.sendNotification}
+                onChange={(sendNotification) => setDraft((prev) => ({ ...prev, sendNotification }))}
+                __nextHasNoMarginBottom
+            />
+        </FormDialog>
+    );
+}
+
+function RemoveMemberDialog({ member, close, onRemoved }) {
+    const { app } = useWorkspace();
+    const save = async () => {
+        await app.api('/admin/members/' + member.id, { method: 'DELETE' });
+        app.notice('Removed member “' + member.displayName + '”.', 'success');
+        onRemoved();
+        close();
+    };
+
+    return (
+        <FormDialog
+            title="Remove member"
+            submit="Remove member"
+            destructive
+            close={close}
+            save={save}
+        >
+            <p>
+                Remove <strong>{member.displayName}</strong> (@{member.login}) from this workspace?
+            </p>
+            <p>
+                Accounts that own workspace pages, databases or media must have their content reassigned
+                in WordPress Users before the account can be deleted.
+            </p>
+        </FormDialog>
+    );
+}
+
+function MembersCard({ caps }) {
+    const [search, setSearch] = useState('');
+    const [role, setRole] = useState('');
+    const [page, setPage] = useState(1);
+    const [refresh, setRefresh] = useState(0);
+    const [adding, setAdding] = useState(false);
+    const [removing, setRemoving] = useState(null);
+
+    const path = caps.canListUsers
+        ? query('/admin/members', { search: search.trim(), role, page, perPage: 10 })
+        : '';
+    const members = useResource(path, refresh, search ? 120 : 0, true);
+    const reload = () => setRefresh((n) => n + 1);
+
+    const roleOptions = [
+        { label: 'All roles', value: '' },
+        ...((members.data?.roles || []).map((item) => ({ label: item.name, value: item.slug }))),
+    ];
+
+    return (
+        <>
+            <Card>
+                <CardHeader>
+                    <strong>Members</strong>
+                    <Flex gap={3} expanded={false} align="center">
+                        {members.data?.urls?.users && (
+                            <Button variant="link" href={members.data.urls.users}>
+                                WordPress Users
+                            </Button>
+                        )}
+                        {caps.canCreateUsers && (
+                            <Button variant="primary" icon={plus} onClick={() => setAdding(true)}>
+                                Add member
+                            </Button>
+                        )}
+                    </Flex>
+                </CardHeader>
+                <CardBody>
+                    <Flex direction="column" expanded={false} justify="flex-start" gap={4} align="stretch">
+                        {caps.canListUsers ? (
+                            <>
+                                <Flex wrap gap={3} align="flex-end">
+                                    <FlexItem isBlock>
+                                        <SearchControl
+                                            label="Search members"
+                                            placeholder="Search by name, username or email"
+                                            value={search}
+                                            onChange={(value) => {
+                                                setSearch(value);
+                                                setPage(1);
+                                            }}
+                                            __nextHasNoMarginBottom
+                                        />
+                                    </FlexItem>
+                                    <SelectControl
+                                        label="Role"
+                                        value={role}
+                                        options={roleOptions}
+                                        onChange={(value) => {
+                                            setRole(value);
+                                            setPage(1);
+                                        }}
+                                        {...sizes}
+                                    />
+                                </Flex>
+                                {!members.data ? (
+                                    <Loading resource={members} />
+                                ) : members.data.items.length === 0 ? (
+                                    <p>No members match the current filter.</p>
+                                ) : (
+                                    <Flex
+                                        direction="column"
+                                        expanded={false}
+                                        justify="flex-start"
+                                        gap={2}
+                                        align="stretch"
+                                        role="list"
+                                        aria-label="Workspace members"
+                                    >
+                                        {members.data.items.map((member) => (
+                                            <Flex
+                                                key={member.id}
+                                                role="listitem"
+                                                data-member-id={member.id}
+                                                data-member-login={member.login}
+                                                justify="space-between"
+                                                align="center"
+                                                wrap
+                                                gap={2}
+                                                className="wm-member-row"
+                                            >
+                                                <FlexItem>
+                                                    <div>
+                                                        <strong>{member.displayName}</strong>
+                                                        {member.isCurrentUser && ' (You)'}
+                                                    </div>
+                                                    <div>
+                                                        @{member.login} · {member.email} ·{' '}
+                                                        {member.roleLabels.join(', ') || 'No role'}
+                                                    </div>
+                                                </FlexItem>
+                                                <Flex expanded={false} gap={2}>
+                                                    {member.editUrl && (
+                                                        <Button variant="tertiary" size="small" href={member.editUrl}>
+                                                            Edit in WordPress
+                                                        </Button>
+                                                    )}
+                                                    {member.canRemove && (
+                                                        <Button
+                                                            variant="tertiary"
+                                                            size="small"
+                                                            isDestructive
+                                                            icon={trash}
+                                                            onClick={() => setRemoving(member)}
+                                                        >
+                                                            Remove
+                                                        </Button>
+                                                    )}
+                                                </Flex>
+                                            </Flex>
+                                        ))}
+                                    </Flex>
+                                )}
+                                {members.data && (
+                                    <Flex justify="space-between" align="center" wrap>
+                                        <span>
+                                            {members.data.total}{' '}
+                                            {members.data.total === 1 ? 'member' : 'members'} · Page{' '}
+                                            {members.data.page} of {members.data.totalPages}
+                                        </span>
+                                        <Flex expanded={false} gap={2}>
+                                            <Button
+                                                variant="secondary"
+                                                size="small"
+                                                disabled={members.data.page <= 1}
+                                                onClick={() => setPage((p) => Math.max(1, p - 1))}
+                                            >
+                                                Previous
+                                            </Button>
+                                            <Button
+                                                variant="secondary"
+                                                size="small"
+                                                disabled={members.data.page >= members.data.totalPages}
+                                                onClick={() => setPage((p) => p + 1)}
+                                            >
+                                                Next
+                                            </Button>
+                                        </Flex>
+                                    </Flex>
+                                )}
+                            </>
+                        ) : (
+                            <p>You can add new members to this site, but listing existing accounts requires list_users.</p>
+                        )}
+                    </Flex>
+                </CardBody>
+            </Card>
+            {adding && <AddMemberDialog close={() => setAdding(false)} onAdded={reload} />}
+            {removing && (
+                <RemoveMemberDialog
+                    member={removing}
+                    close={() => setRemoving(null)}
+                    onRemoved={reload}
+                />
+            )}
+        </>
+    );
+}
+
+export function WorkspaceAdmin() {
+    const { app } = useWorkspace();
+    const caps = adminCapabilities(app.config);
+
+    if (!caps.canAccess) {
+        return (
+            <div className="wm-screen">
+                <h1>Workspace administration</h1>
+                <Notice status="error" isDismissible={false}>
+                    You do not have permission to access workspace administration.
+                </Notice>
+            </div>
+        );
+    }
+
+    return (
+        <Flex
+            direction="column"
+            expanded={false}
+            justify="flex-start"
+            gap={6}
+            align="stretch"
+            className="wm-screen"
+        >
+            <h1>Workspace administration</h1>
+            {caps.canManageSettings && <SiteDefaultsCard />}
+            {(caps.canListUsers || caps.canCreateUsers) && <MembersCard caps={caps} />}
+        </Flex>
+    );
+}

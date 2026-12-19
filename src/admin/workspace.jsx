@@ -16,9 +16,13 @@ import {
     SnackbarList,
 } from '@wordpress/components';
 import {
+    backup,
     chevronDown,
     chevronRight,
+    cog,
     database,
+    desktop,
+    download,
     drawerLeft,
     help,
     home,
@@ -26,6 +30,7 @@ import {
     moreVertical,
     page,
     pencil,
+    people,
     postContent,
     plus,
     search,
@@ -43,17 +48,27 @@ import { Commands, Inbox, CoreCommands } from './commands.jsx';
 import { Document } from './document.jsx';
 import { Database, Directory, DatabaseDialogs } from './databases.jsx';
 import { Sharing, SharingActions, redeem } from './sharing.jsx';
+import { SessionsDialog } from './sessions.jsx';
+import { Guests } from './guests.jsx';
 import { Transfer, TransferActions } from './transfer.jsx';
+import { WorkspaceAdmin } from './workspace-admin.jsx';
+import { adminCapabilities } from './workspace-admin.mjs';
+import { Roles } from './roles.jsx';
+import { WorkspaceExport } from './workspace-export.jsx';
+import { Backup } from './backup.jsx';
 
 const destinations = {
     home: Home,
     inbox: Inbox,
+    guests: Guests,
     read: Document,
     edit: Document,
     new: Document,
     'new-post': Document,
     databases: Directory,
     database: Database,
+    admin: WorkspaceAdmin,
+    roles: Roles,
 };
 
 function titleOf(item) {
@@ -121,10 +136,12 @@ function PageTree({ pages, tree, current }) {
 
 function Navigation({ dismiss }) {
     const { app, route, tree, collections, unread, open, current } = useWorkspace();
+    const admin = adminCapabilities(app.config);
     const { active, showNew } = frameState({
         active: route.view,
         canCreate: app.config.canCreate,
         canCreatePost: app.config.canCreatePost,
+        canAdmin: admin.canAccess,
     });
     const native = useRef();
     const touch = useRef();
@@ -259,8 +276,15 @@ function Navigation({ dismiss }) {
                     align="stretch"
                     className="wm-nav"
                 >
+                    {admin.canAccess && row('admin', 'Administration', cog)}
+                    {app.config.canManageGuests && row('guests', 'Guests', people)}
                     {showNew && row('import', 'Import', upload, () => open('import'))}
+                    {app.config.canExportWorkspace &&
+                        row('workspace-export', 'Export workspace', download, () => open('workspace-export'))}
+                    {app.config.canManageBackups && row('backup', 'Backup & restore', backup, () => open('backup'))}
                     {row('trash', 'Trash', trash, () => open('trash'))}
+                    {row('sessions', 'Devices & sessions', desktop, () => open('sessions'))}
+                    {row('roles', 'Roles & access', people)}
                     {row('help', 'Help', help, () => open('help'))}
                 </Flex>
             </NavigableMenu>
@@ -369,7 +393,7 @@ function Toolbar() {
     const controls = (
         <>
             {actions}
-            {page && <SharingActions />}
+            {(page || database) && <SharingActions />}
             {(page || database) && <TransferActions />}
         </>
     );
@@ -459,9 +483,12 @@ function Shell({ app, ready }) {
                     title: {
                         home: 'Home',
                         inbox: 'Inbox',
+                        guests: 'Guests',
                         new: 'New page',
                         'new-post': 'New post',
                         databases: 'Databases',
+                        admin: 'Workspace administration',
+                        roles: 'Roles & access',
                     }[name],
                 });
                 open(null);
@@ -572,6 +599,9 @@ function Shell({ app, ready }) {
                 <DatabaseDialogs />
             </Sharing>
             <Transfer />
+            <SessionsDialog />
+            <WorkspaceExport />
+            <Backup />
         </Workspace.Provider>
     );
 }

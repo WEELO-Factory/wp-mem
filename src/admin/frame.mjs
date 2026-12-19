@@ -1,6 +1,7 @@
 const VALID_DESTINATIONS = new Set([
     'home',
     'inbox',
+    'guests',
     'search',
     'read',
     'edit',
@@ -8,6 +9,8 @@ const VALID_DESTINATIONS = new Set([
     'new-post',
     'databases',
     'database',
+    'admin',
+    'roles',
 ]);
 
 // Missing data may still be loading or have failed to load.
@@ -25,7 +28,11 @@ export function frameState(input = {}) {
 
     const rawActive = typeof data.active === 'string' ? data.active.trim().toLowerCase() : '';
     let active = VALID_DESTINATIONS.has(rawActive) ? rawActive : 'home';
-    if ((active === 'new' && !showNew) || (active === 'new-post' && !data.canCreatePost)) {
+    if (
+        (active === 'new' && !showNew) ||
+        (active === 'new-post' && !data.canCreatePost) ||
+        (active === 'admin' && !data.canAdmin)
+    ) {
         active = 'home';
     }
 

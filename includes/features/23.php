@@ -209,7 +209,13 @@ if ( ! function_exists( 'wp_mem_feature_23_duplicate_page' ) ) {
 			'ping_status'    => $source->ping_status,
 		);
 
-		$new_post_id = wp_insert_post( wp_slash( $new_post_args ), true );
+		$previous_duplicating               = ! empty( $GLOBALS['wp_mem_duplicating_page'] );
+		$GLOBALS['wp_mem_duplicating_page'] = true;
+		try {
+			$new_post_id = wp_insert_post( wp_slash( $new_post_args ), true );
+		} finally {
+			$GLOBALS['wp_mem_duplicating_page'] = $previous_duplicating;
+		}
 		if ( is_wp_error( $new_post_id ) ) {
 			return $new_post_id;
 		}
@@ -225,6 +231,9 @@ if ( ! function_exists( 'wp_mem_feature_23_duplicate_page' ) ) {
 			'_wp_desired_post_slug',
 			'_wp_mem_outgoing_links',
 			'_wp_mem_backlink_sources',
+			'_wp_mem_initial_access_policy',
+			'_wp_mem_initial_access_applied',
+			'_wp_mem_initial_access_private',
 		);
 
 		$source_meta = get_post_meta( $source->ID );

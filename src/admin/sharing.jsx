@@ -25,10 +25,19 @@ import {
     encodePageMentions,
 } from './sharing.mjs';
 import { openLiveSession } from './sharing-live.mjs';
+import { allowedGrantOptions, clampGrantLevel } from './resharing.mjs';
+import { DelegateShareNotice, ResharingPolicyPanel } from './resharing.jsx';
+import { ParentInitialAccessPanel } from './initial-access.jsx';
 
 const Collaboration = createContext(null);
 const sizes = { __nextHasNoMarginBottom: true, __next40pxDefaultSize: true };
-const levels = ['view', 'comment', 'edit'].map((value) => ({ value, label: 'Can ' + value }));
+
+export function useResharingSummary() {
+    const ctx = useContext(Collaboration);
+    return ctx?.details?.data?.resharing || null;
+}
+import { accessLevelLabel, effectiveAccessLevel } from './permissions.mjs';
+
 
 export async function redeem(app) {
     const url = new URL(location.href);
@@ -57,12 +66,17 @@ function send(type, data) {
 
 export function Sharing({ children }) {
     const { app, header, dialog, open, close, route } = useWorkspace();
-    const id = header.page?.id;
-    const kind = header.page?.postType === 'post' ? 'post' : 'page';
+    const isDatabase = Boolean(!header.page && header.database);
+    const id = header.page?.id || header.database?.id;
+    const kind = isDatabase ? 'database' : header.page?.postType === 'post' ? 'post' : 'page';
     const path = id ? '/sharing/pages/' + id : null;
-    const details = useResource(path, header.page);
+    const details = useResource(path, header.page || header.database);
     const access = details.data?.access;
-    const controls = pageControls(access);
+    const level = details.data?.level || effectiveAccessLevel(access);
+    const baseControls = pageControls(access);
+    const controls = isDatabase
+        ? { discuss: false, edit: baseControls.edit, share: baseControls.share, presence: false }
+        : baseControls;
     const [session_id] = useState(() => randomSessionId(app.config.userId));
     const [state, update] = useState({});
     const [anchor, select] = useState(null);
@@ -155,7 +169,7 @@ export function Sharing({ children }) {
         select(quote ? { quote, blockId: c.blockId || '' } : null);
         open('discuss');
     };
-    const context = { id, path, details, controls, state, discuss, anchor, base, session_id };
+    const context = { id, kind, isDatabase, path, details, level, controls, state, discuss, anchor, base, session_id };
     return (
         <Collaboration.Provider value={context}>
             {children}
@@ -183,11 +197,16 @@ export function Sharing({ children }) {
 
 export function SharingActions() {
     const { open, route } = useWorkspace();
-    const { controls, state, discuss, details } = useContext(Collaboration);
+    const { controls, state, discuss, details, level, isDatabase } = useContext(Collaboration);
     const data = details.data;
     const count = (data?.counts?.comments || 0) + (data?.counts?.openNotes || 0);
     return (
         <>
+            {level && level !== 'none' && (
+                <span className="wm-access-level" data-access-level={level}>
+                    {accessLevelLabel(level)}
+                </span>
+            )}
             {controls.presence && (
                 <Button
                     icon={people}
@@ -201,7 +220,7 @@ export function SharingActions() {
                           : state.participants?.length || 1}
                 </Button>
             )}
-            {controls.edit && route.view === 'read' && data.page.liveEditing && (
+            {!isDatabase && controls.edit && route.view === 'read' && data?.page?.liveEditing && (
                 <Button onClick={() => open('live')}>Edit together</Button>
             )}
             {controls.discuss && (
@@ -220,12 +239,18 @@ export function SharingActions() {
 
 function Share() {
     const { app, close } = useWorkspace();
-    const { details, path } = useContext(Collaboration);
+    const { details, path, level: effectiveLevel, isDatabase } = useContext(Collaboration);
+    const resharing = details.data?.resharing;
+    const levels = allowedGrantOptions(resharing);
     const [url, show] = useState('');
     const [name, rename] = useState('');
     const [email, address] = useState('');
-    const [level, choose] = useState('view');
+    const [level, choose] = useState(() => clampGrantLevel('view', resharing));
     const { run, busy, error } = useSubmit();
+    useEffect(() => {
+        choose((current) => clampGrantLevel(current, resharing));
+    }, [resharing?.maxGrantLevel]);
+    const grantOptions = isDatabase ? levels.filter(({ value }) => value !== 'comment') : levels;
     const change = (route, method, data) =>
         run(async () => {
             const result = await app.api(path + '/' + route, { method, data });
@@ -233,22 +258,44 @@ function Share() {
             show(result.url || '');
             app.emit('pages-changed');
         });
+    const postType = details.data?.page?.postType;
+    const title =
+        postType === 'wp_mem_db' ? 'Share database' : postType === 'post' ? 'Share post' : 'Share page';
     return (
-        <Modal
-            title={details.data.page.postType === 'post' ? 'Share post' : 'Share page'}
-            onRequestClose={close}
-            size="medium"
-        >
+        <Modal title={title} onRequestClose={close} size="medium">
             <Flex direction="column" expanded={false} justify="flex-start" gap={4} align="stretch">
-                <SelectControl {...sizes} label="Access" value={level} onChange={choose} options={levels} />
-                <TextControl {...sizes} label="Email address" type="email" value={email} onChange={address} />
-                <Button
-                    variant="primary"
-                    disabled={!email.trim() || busy}
-                    onClick={() => change('invites', 'POST', { email, level, expires_in_days: 7 })}
-                >
-                    Invite
-                </Button>
+                <DelegateShareNotice resharing={resharing} />
+                <SelectControl {...sizes} label="Access" value={level} onChange={choose} options={grantOptions} />
+                <TextControl
+                    {...sizes}
+                    label="Email address"
+                    type="email"
+                    value={email}
+                    onChange={address}
+                    help="New email recipients can set up a guest account scoped to this page from their invitation link."
+                />
+                <p>
+                    Your access: <strong>{accessLevelLabel(effectiveLevel)}</strong>.{' '}
+                    {isDatabase
+                        ? 'Named grants give view or edit access without access management.'
+                        : 'Named grants give view, comment, or edit access without access management.'}
+                </p>
+                <Flex justify="flex-start" wrap>
+                    <Button
+                        variant="primary"
+                        disabled={!email.trim() || busy}
+                        onClick={() => change('invites', 'POST', { email, level, expires_in_days: 7 })}
+                    >
+                        Invite
+                    </Button>
+                    <Button
+                        variant="secondary"
+                        disabled={!email.trim() || busy}
+                        onClick={() => change('grants', 'POST', { email, level })}
+                    >
+                        Grant access
+                    </Button>
+                </Flex>
                 <TextControl {...sizes} label="Link label (optional)" value={name} onChange={rename} />
                 <Button
                     variant="secondary"
@@ -278,6 +325,7 @@ function Share() {
                         {error}
                     </Notice>
                 )}
+                <ResharingPolicyPanel details={details} path={path} busy={busy} run={run} />
                 {['grants', 'invites', 'links'].map((group) =>
                     details.data[group]?.map((item) => (
                         <Flex key={item.id} wrap>
@@ -289,9 +337,9 @@ function Share() {
                                 <SelectControl
                                     {...sizes}
                                     label={'Access for ' + item.name}
-                                    options={levels}
+                                    options={grantOptions}
                                     value={item.level}
-                                    onChange={(level) => change(group + '/' + item.id, 'PATCH', { level })}
+                                    onChange={(nextLevel) => change(group + '/' + item.id, 'PATCH', { level: nextLevel })}
                                 />
                             )}
                             <Button
@@ -304,6 +352,7 @@ function Share() {
                         </Flex>
                     ))
                 )}
+                {details.data.page.postType === 'page' && <ParentInitialAccessPanel pageId={details.data.page.id} />}
             </Flex>
         </Modal>
     );

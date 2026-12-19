@@ -80,12 +80,13 @@ function wp_mem_mcp_sharing_level_schema( string $description = 'Page-scoped acc
 function wp_mem_mcp_sharing_access_schema(): array {
 	return wp_mem_mcp_object(
 		array(
-			'read'    => array( 'type' => 'boolean', 'description' => 'Whether the current user can read the page.' ),
-			'comment' => array( 'type' => 'boolean', 'description' => 'Whether the current user can comment on the page.' ),
-			'edit'    => array( 'type' => 'boolean', 'description' => 'Whether the current user can edit the page.' ),
-			'share'   => array( 'type' => 'boolean', 'description' => 'Whether the current user can manage links, invitations, and grants.' ),
+			'read'    => array( 'type' => 'boolean', 'description' => 'Whether the current user can read the object.' ),
+			'comment' => array( 'type' => 'boolean', 'description' => 'Whether the current user can comment on the object.' ),
+			'edit'    => array( 'type' => 'boolean', 'description' => 'Whether the current user can edit the object.' ),
+			'manage'  => array( 'type' => 'boolean', 'description' => 'Whether the current user can inspect and change named access (owner/core manager only).' ),
+			'share'   => array( 'type' => 'boolean', 'description' => 'Whether the current user can distribute access subject to the sharing policy.' ),
 		),
-		array( 'read', 'comment', 'edit', 'share' )
+		array( 'read', 'comment', 'edit', 'manage', 'share' )
 	);
 }
 
@@ -312,6 +313,20 @@ function wp_mem_mcp_sharing_create_invite( array $input ) {
 		$body['expires_in_days'] = (int) $input['expiresInDays'];
 	}
 	return wp_mem_mcp_request( 'POST', '/sharing/pages/' . (int) $input['pageId'] . '/invites', $body );
+}
+
+/**
+ * Execute GET /sharing/pages/{id}/invites/{invite_id} for an authorized page owner.
+ *
+ * @param array<string, mixed> $input Validated ability input.
+ * @return array<string, mixed>|WP_Error
+ */
+function wp_mem_mcp_sharing_inspect_invite( array $input ) {
+	$invite_id = wp_mem_mcp_sharing_validate_opaque_id( $input['inviteId'] ?? '', 'inviteId' );
+	if ( is_wp_error( $invite_id ) ) {
+		return $invite_id;
+	}
+	return wp_mem_mcp_request( 'GET', '/sharing/pages/' . (int) $input['pageId'] . '/invites/' . $invite_id );
 }
 
 /**
@@ -579,15 +594,15 @@ function wp_mem_mcp_sharing_save_sync( array $input ) {
 	return $response->is_error() ? $response->as_error() : $response->get_data();
 }
 
-// 1. Inspect page sharing state, access matrix, controls, presence, links, invites, and grants.
+// 1. Inspect page or database sharing state, effective access level, access matrix, controls, presence, links, invites, and grants.
 wp_mem_mcp_register(
 	'get-page-sharing',
-	array( 59, 60, 61, 62 ),
+	array( 59, 60, 61, 62, 353, 355, 357 ),
 	'Get page sharing state',
-	'Inspect a readable page\'s sharing summary, access flags, header controls, counts, and (when permitted) active editor presence, lock status, share links, invitations, and grants. Never returns raw link or invite secrets; links, invites, and grants are only populated for users with share authority, and presence/lock only for editors.',
+	'Inspect a readable workspace object\'s (page, post, record, or database) effective access level (read, comment, edit, or manage), access flags, header controls, counts, and (when permitted) active editor presence, lock status, share links, invitations, and grants. Never returns raw link or invite secrets; links, invites, and grants are only populated for owners/managers, and presence/lock only for document editors.',
 	'read',
 	array(
-		'pageId' => wp_mem_mcp_id( 'ID of the workspace page to inspect.' ),
+		'pageId' => wp_mem_mcp_id( 'ID of the workspace object (page, post, record, or database) to inspect.' ),
 	),
 	array( 'pageId' ),
 	static fn( array $input ) => wp_mem_mcp_request( 'GET', '/sharing/pages/' . (int) $input['pageId'] ),
@@ -595,29 +610,32 @@ wp_mem_mcp_register(
 	array(
 		'page'         => wp_mem_mcp_object(
 			array(
-				'id'                => wp_mem_mcp_id( 'Page post ID.' ),
-				'postType'          => wp_mem_mcp_string( 'Workspace document post type.', array( 'page', 'post', 'wp_mem_record' ) ),
-				'title'             => wp_mem_mcp_string( 'Page title.' ),
+				'id'                => wp_mem_mcp_id( 'Object post ID.' ),
+				'postType'          => wp_mem_mcp_string( 'Workspace object post type.', array( 'page', 'post', 'wp_mem_record', 'wp_mem_db' ) ),
+				'title'             => wp_mem_mcp_string( 'Object title.' ),
 				'status'            => wp_mem_mcp_string( 'WordPress post status.' ),
 				'liveEditing'       => array( 'type' => 'boolean', 'description' => 'Whether live collaborative text editing is available for this user.' ),
-				'commentsOpen'      => array( 'type' => 'boolean', 'description' => 'Whether comments are open on the page.' ),
+				'commentsOpen'      => array( 'type' => 'boolean', 'description' => 'Whether comments are open on the object.' ),
 				'revision'          => array( 'type' => 'integer', 'minimum' => 1, 'description' => 'Current monotonic collaborative revision number.' ),
 				'updatedAt'         => wp_mem_mcp_string( 'ISO-8601 last modified timestamp.' ),
 				'updatedBy'         => wp_mem_mcp_string( 'Display name of the last editor.' ),
-				'passwordProtected' => array( 'type' => 'boolean', 'description' => 'Whether the page is password protected.' ),
+				'passwordProtected' => array( 'type' => 'boolean', 'description' => 'Whether the object is password protected.' ),
 			),
 			array( 'id', 'postType', 'title', 'status', 'liveEditing', 'commentsOpen', 'revision', 'updatedAt', 'updatedBy', 'passwordProtected' )
 		),
+		'level'        => wp_mem_mcp_string( 'Effective access level for the current user.', array( 'none', 'read', 'comment', 'edit', 'manage' ) ),
 		'access'       => wp_mem_mcp_sharing_access_schema(),
 		'controls'     => wp_mem_mcp_object(
 			array(
 				'discuss'  => array( 'type' => 'boolean' ),
 				'edit'     => array( 'type' => 'boolean' ),
+				'manage'   => array( 'type' => 'boolean' ),
 				'share'    => array( 'type' => 'boolean' ),
 				'presence' => array( 'type' => 'boolean' ),
 			),
-			array( 'discuss', 'edit', 'share', 'presence' )
+			array( 'discuss', 'edit', 'manage', 'share', 'presence' )
 		),
+		'resharing'    => wp_mem_mcp_resharing_summary_schema(),
 		'counts'       => wp_mem_mcp_object(
 			array(
 				'comments'            => array( 'type' => 'integer', 'minimum' => 0 ),
@@ -639,7 +657,7 @@ wp_mem_mcp_register(
 // 2. List pages currently shared with the authenticated user.
 wp_mem_mcp_register(
 	'list-shared-pages',
-	array( 59, 60 ),
+	array( 59, 60, 357 ),
 	'List pages shared with me',
 	'Return workspace pages currently shared with the authenticated user through active page-scoped grants, re-verified for current read access. Returns each page ID, title, and effective grant level.',
 	'read',
@@ -664,7 +682,7 @@ wp_mem_mcp_register(
 // 3. Create a revocable, permission-aware share link for one page.
 wp_mem_mcp_register(
 	'create-share-link',
-	array( 59 ),
+	array( 59, 355 ),
 	'Create a page share link',
 	'Create a revocable, page-scoped share link with view, comment, or edit access (never grants share authority or site-wide roles). Returns the one-time share URL containing the wp_mem_share token along with formatted link metadata; raw secrets are never stored or returned again.',
 	'write',
@@ -696,7 +714,7 @@ wp_mem_mcp_register(
 // 4. Revoke an existing share link and any grants redeemed from it.
 wp_mem_mcp_register(
 	'revoke-share-link',
-	array( 59 ),
+	array( 59, 355 ),
 	'Revoke a page share link',
 	'Revoke a share link by ID on a page. Immediately revokes any page-scoped grants redeemed through that link, removes revoked editors from active presence, and prevents reuse of the link token. Returns updated links and grants.',
 	'delete',
@@ -717,7 +735,7 @@ wp_mem_mcp_register(
 // 5. Invite an outside collaborator to one page (triggers email alert under #69).
 wp_mem_mcp_register(
 	'create-page-invite',
-	array( 60, 69 ),
+	array( 60, 69, 355, 357 ),
 	'Invite a collaborator to a page',
 	'Create a single-page, email-bound collaborator invitation without granting a site-wide role, and dispatch an email alert to the invited address through the workspace mail and redaction path (non-public or password-protected pages redact the preview text). Returns the one-time invite URL containing wp_mem_invite and the updated invitations list.',
 	'write',
@@ -751,7 +769,7 @@ wp_mem_mcp_register(
 // 6. Revoke a collaborator invitation and any grant redeemed from it.
 wp_mem_mcp_register(
 	'revoke-page-invite',
-	array( 60 ),
+	array( 60, 355, 357 ),
 	'Revoke a page invitation',
 	'Revoke a single-page collaborator invitation by ID. Also revokes any page-scoped grant previously redeemed from that invitation, purges revoked editor presence, and prevents further redemption. Returns updated invitations and grants.',
 	'delete',
@@ -769,10 +787,80 @@ wp_mem_mcp_register(
 	)
 );
 
-// 7. Directly grant or update page-scoped access for an existing site user.
+// 6b. Inspect a single page invitation's lifecycle and guest onboarding state (#357).
+wp_mem_mcp_register(
+	'inspect-page-invite',
+	array( 357 ),
+	'Inspect a page invitation',
+	'Inspect a single-page invitation by ID for a page manager or the authorized sender, returning its status (pending, accepted, expired, or revoked), recipient email, access level, guest onboarding scope, and whether an active grant exists. Never exposes raw tokens or token hashes.',
+	'read',
+	array(
+		'pageId'   => wp_mem_mcp_id( 'ID of the page owning the invitation.' ),
+		'inviteId' => wp_mem_mcp_sharing_opaque_id_schema( 'Opaque identifier of the invitation to inspect (e.g. inv_...).' ),
+	),
+	array( 'pageId', 'inviteId' ),
+	'wp_mem_mcp_sharing_inspect_invite',
+	static function ( array $input ): bool {
+		return wp_mem_guest_can_inspect_invite(
+			(int) ( $input['pageId'] ?? 0 ),
+			get_current_user_id(),
+			(string) ( $input['inviteId'] ?? '' )
+		);
+	},
+	array(
+		'invite' => wp_mem_mcp_object(
+			array(
+				'id'             => wp_mem_mcp_string( 'Opaque invitation identifier.' ),
+				'pageId'         => wp_mem_mcp_id( 'Page ID bound to this invitation.' ),
+				'email'          => wp_mem_mcp_string( 'Bound recipient email address.' ),
+				'level'          => wp_mem_mcp_sharing_level_schema( 'Page-scoped access level offered by this invitation.' ),
+				'status'         => wp_mem_mcp_string( 'Current invitation lifecycle status.', array( 'pending', 'accepted', 'expired', 'revoked' ) ),
+				'invitedBy'      => wp_mem_mcp_string( 'Display name of the inviter.' ),
+				'createdAt'      => wp_mem_mcp_string( 'ISO-8601 creation timestamp.' ),
+				'expiresAt'      => array(
+					'type'        => array( 'string', 'null' ),
+					'description' => 'ISO-8601 expiration timestamp, or null if unset.',
+				),
+				'acceptedBy'     => array( 'type' => 'integer', 'minimum' => 0, 'description' => 'WordPress user ID that accepted this invitation, or 0.' ),
+				'acceptedAt'     => array(
+					'type'        => array( 'string', 'null' ),
+					'description' => 'ISO-8601 acceptance timestamp, or null if not yet accepted.',
+				),
+				'revokedAt'      => array(
+					'type'        => array( 'string', 'null' ),
+					'description' => 'ISO-8601 revocation timestamp, or null if not revoked.',
+				),
+				'accountScope'   => wp_mem_mcp_string(
+					'Recipient onboarding or account scope.',
+					array( 'pending', 'new_guest', 'existing_account', 'guest', 'member' )
+				),
+				'isGuestAccount' => array( 'type' => 'boolean', 'description' => 'Whether the accepting user is a page-scoped guest account.' ),
+				'hasActiveGrant' => array( 'type' => 'boolean', 'description' => 'Whether an active grant currently exists from this invitation.' ),
+			),
+			array(
+				'id',
+				'pageId',
+				'email',
+				'level',
+				'status',
+				'invitedBy',
+				'createdAt',
+				'expiresAt',
+				'acceptedBy',
+				'acceptedAt',
+				'revokedAt',
+				'accountScope',
+				'isGuestAccount',
+				'hasActiveGrant',
+			)
+		),
+	)
+);
+
+// 7. Directly grant or update object-scoped access for an existing site user.
 wp_mem_mcp_register(
 	'grant-page-access',
-	array( 60 ),
+	array( 60, 353, 355 ),
 	'Grant page-scoped access to a user',
 	'Grant or update page-scoped view, comment, or edit access on a single page for an existing site user identified by userId or email, without changing site roles. Downgrading from edit immediately removes active editor presence. Returns active page grants.',
 	'set',
@@ -799,7 +887,7 @@ wp_mem_mcp_register(
 // 8. Change the access level of an existing page-scoped grant.
 wp_mem_mcp_register(
 	'update-page-grant',
-	array( 60 ),
+	array( 60, 353, 355 ),
 	'Update a page access grant',
 	'Change the page-scoped access level (view, comment, or edit) of an existing active grant on a page. Downgrading from edit removes the user from active presence immediately. Returns active page grants.',
 	'set',
@@ -819,7 +907,7 @@ wp_mem_mcp_register(
 // 9. Revoke an existing page-scoped grant.
 wp_mem_mcp_register(
 	'revoke-page-grant',
-	array( 60 ),
+	array( 60, 353, 355 ),
 	'Revoke a page access grant',
 	'Revoke an active page-scoped grant by ID, removing the user\'s access to this page, updating their shared-with-me index, and clearing their live presence if they lose edit rights. Returns updated active grants.',
 	'delete',
@@ -839,7 +927,7 @@ wp_mem_mcp_register(
 // 10. Redeem a share link or email-bound collaborator invitation token.
 wp_mem_mcp_register(
 	'redeem-share-token',
-	array( 59, 60 ),
+	array( 59, 60, 357 ),
 	'Redeem a share link or invitation token',
 	'Redeem an opaque share link token (type "link", requires pageId) or email-bound collaborator invitation token (type "invite") for the currently authenticated user. Fails closed on revoked, expired, mismatched-email, or wrong-page tokens without granting site-wide roles. Returns the granted pageId, level, and effective access flags.',
 	'set',

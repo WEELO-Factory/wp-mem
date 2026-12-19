@@ -250,7 +250,11 @@ function wp_mem_feature_5_render_checklist( $attributes, $content = '', $block =
 	$block_index = $post_block_counters[ $post_id ];
 	$post_block_counters[ $post_id ]++;
 
-	$can_edit = $post_id > 0 && is_user_logged_in() && current_user_can( 'edit_post', $post_id );
+	$can_edit = $post_id > 0 && is_user_logged_in() && (
+		function_exists( 'wp_mem_sharing_can' )
+			? wp_mem_sharing_can( $post_id, 'edit' )
+			: current_user_can( 'edit_post', $post_id )
+	);
 
 	if ( $can_edit && ! $script_localized ) {
 		$script_localized = true;
@@ -501,7 +505,11 @@ function wp_mem_feature_5_register_rest_routes() {
 			'callback'            => 'wp_mem_feature_5_rest_toggle_checklist',
 			'permission_callback' => function ( WP_REST_Request $request ) {
 				$post_id = (int) $request->get_param( 'post_id' );
-				return $post_id > 0 && is_user_logged_in() && current_user_can( 'edit_post', $post_id );
+				return $post_id > 0 && is_user_logged_in() && (
+					function_exists( 'wp_mem_sharing_can' )
+						? wp_mem_sharing_can( $post_id, 'edit' )
+						: current_user_can( 'edit_post', $post_id )
+				);
 			},
 			'args'                => array(
 				'post_id'     => array(
