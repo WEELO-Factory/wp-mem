@@ -8,7 +8,7 @@ Visitors who are signed out see the WordPress login screen at the site root. To 
 
 **Back up the database first.** Activation and the first upgrade from an earlier version change existing published and scheduled posts and pages to WordPress **Private**. This cancels scheduled publication. A published, password-free static homepage selected in Reading stays public. So do items deliberately made public with wp-mem active. Reactivation also checks content added while the plugin was off. Drafts, pending reviews and trash keep their status.
 
-Deactivation restores the theme at the site root. The status changes persist in WordPress. To restore the exact previous publication and scheduling choices, use the backup.
+Deactivation restores the theme at the site root. The status changes persist in WordPress. To restore the exact previous publication and scheduling choices, use the backup. See the [workspace backup and restore guide](backup-restore.md) for recoverable snapshots, host prerequisites and operator restore steps.
 
 ## Publishing and access
 

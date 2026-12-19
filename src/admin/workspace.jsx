@@ -16,6 +16,7 @@ import {
     SnackbarList,
 } from '@wordpress/components';
 import {
+    backup,
     chevronDown,
     chevronRight,
     database,
@@ -44,6 +45,7 @@ import { Document } from './document.jsx';
 import { Database, Directory, DatabaseDialogs } from './databases.jsx';
 import { Sharing, SharingActions, redeem } from './sharing.jsx';
 import { Transfer, TransferActions } from './transfer.jsx';
+import { Backup } from './backup.jsx';
 
 const destinations = {
     home: Home,
@@ -260,6 +262,7 @@ function Navigation({ dismiss }) {
                     className="wm-nav"
                 >
                     {showNew && row('import', 'Import', upload, () => open('import'))}
+                    {app.config.canManageBackups && row('backup', 'Backup & restore', backup, () => open('backup'))}
                     {row('trash', 'Trash', trash, () => open('trash'))}
                     {row('help', 'Help', help, () => open('help'))}
                 </Flex>
@@ -572,6 +575,7 @@ function Shell({ app, ready }) {
                 <DatabaseDialogs />
             </Sharing>
             <Transfer />
+            <Backup />
         </Workspace.Provider>
     );
 }

@@ -155,7 +155,7 @@ function wp_mem_entry_build_config() {
 
 	$nonce = function_exists( 'wp_create_nonce' ) ? wp_create_nonce( 'wp_rest' ) : '';
 
-	return array(
+	$config = array(
 		'siteName'      => $site_name,
 		'userName'      => $user_name,
 		'userId'        => $user_id,
@@ -172,6 +172,8 @@ function wp_mem_entry_build_config() {
 		'nativeUrl'     => $native_url,
 		'modules'       => wp_mem_entry_module_order(),
 	);
+
+	return function_exists( 'apply_filters' ) ? apply_filters( 'wp_mem_entry_config', $config ) : $config;
 }
 
 /**

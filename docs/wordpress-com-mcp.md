@@ -182,6 +182,6 @@ Each issue covers the feature and its agent workflow. Suite links appear when th
 
 - **[072 · Transfer ownership when a member leaves](https://github.com/WEELO-Factory/wp-mem/issues/359)** · Pending implementation
 
-- **[039 · Back up the workspace and recover from failure](https://github.com/WEELO-Factory/wp-mem/issues/360)** · Pending implementation
+- **[039 · Back up the workspace and recover from failure](https://github.com/WEELO-Factory/wp-mem/issues/360)** · `create-workspace-backup`, `delete-workspace-backup`, `get-backup-status`, `restore-workspace-backup`, `validate-workspace-backup` · [Tests](../tests/abilities/launch-360.php)
 
 - **[321 · Export the complete workspace](https://github.com/WEELO-Factory/wp-mem/issues/361)** · Pending implementation
