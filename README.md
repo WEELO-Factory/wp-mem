@@ -1,6 +1,6 @@
 # wp-mem · Notion parity
 
-[wp-mem 0.0.5](https://github.com/WEELO-Factory/wp-mem/tree/d47c3ce8366022695f6eefd21f48c72e8e662f08) · 2026-12-18 22:47 UTC · [Refresh runs](https://github.com/WEELO-Factory/wp-mem/actions/workflows/parity.yml) · [History](https://github.com/WEELO-Factory/wp-mem/commits/parity/) · [Download interactive dashboard](https://github.com/WEELO-Factory/wp-mem/raw/refs/heads/parity/index.html)
+[wp-mem 0.0.5](https://github.com/WEELO-Factory/wp-mem/tree/8ac5246981391bfedcc6f64607d7a7d43fa6270d) · 2026-12-19 02:28 UTC · [Refresh runs](https://github.com/WEELO-Factory/wp-mem/actions/workflows/parity.yml) · [History](https://github.com/WEELO-Factory/wp-mem/commits/parity/) · [Download interactive dashboard](https://github.com/WEELO-Factory/wp-mem/raw/refs/heads/parity/index.html)
 
 **0 of 326 verified** · 73 features tracked · 73 issues completed · 0/195 QA checks confirmed
 
@@ -16,7 +16,7 @@
 
 Launch combines must-haves and launch settings. It overlaps the other groups. **0/88 launch features verified.** [Browse launch settings](#launch-queue) · [Must-haves](#must-have--73) · [Full catalog](https://github.com/WEELO-Factory/wp-mem/blob/main/FEATURES.md)
 
-**Test run** · 342 passed · 0 failed · 0 skipped. Of those, 291 passing tests link directly to catalog issues. [See the tests](https://github.com/WEELO-Factory/wp-mem/tree/d47c3ce8366022695f6eefd21f48c72e8e662f08/tests)
+**Test run** · 344 passed · 0 failed · 0 skipped. Of those, 293 passing tests link directly to catalog issues. [See the tests](https://github.com/WEELO-Factory/wp-mem/tree/8ac5246981391bfedcc6f64607d7a7d43fa6270d/tests)
 
 A completed issue needs a passing test, completed QA checklist and `parity:verified` sign-off to count as verified. A failed linked test or `parity:gap` flags a gap. WP core shows the original WordPress 7.2 assessment. [How to update a feature](https://github.com/WEELO-Factory/wp-mem/blob/main/README.md#update-parity)
 
@@ -104,9 +104,9 @@ A completed issue needs a passing test, completed QA checklist and `parity:verif
 
 | Notion | Feature | Status | WP core | Tests passed | QA checks | GitHub |
 | --- | --- | --- | --- | ---: | ---: | --- |
-| [095](https://www.notion.com/product/all-features#feature-6b1hjzRDdk1pJnPyvc4o86) | Store records as pages in a database | Needs QA | [No](https://github.com/WordPress/WordPress/blob/7.2/wp-includes/view-config.php#L213-L344) | 5/5 | 0/3 | [#40](https://github.com/WEELO-Factory/wp-mem/issues/40) |
+| [095](https://www.notion.com/product/all-features#feature-6b1hjzRDdk1pJnPyvc4o86) | Store records as pages in a database | Needs QA | [No](https://github.com/WordPress/WordPress/blob/7.2/wp-includes/view-config.php#L213-L344) | 6/6 | 0/3 | [#40](https://github.com/WEELO-Factory/wp-mem/issues/40) |
 | [092](https://www.notion.com/product/all-features#feature-6vNIsxPKNI8R4NSizSNEeP) | Typed fields and automatic metadata | Needs QA | [Partial](https://wordpress.org/documentation/article/assign-custom-fields/) | 5/5 | 0/2 | [#41](https://github.com/WEELO-Factory/wp-mem/issues/41) |
-| [134](https://www.notion.com/product/all-features#feature-4pROzSHB7S4Dt6Ojcfncf) | Open a database as its own page | Needs QA | [No](https://github.com/WordPress/WordPress/blob/7.2/wp-includes/view-config.php#L213-L344) | 4/4 | 0/3 | [#42](https://github.com/WEELO-Factory/wp-mem/issues/42) |
+| [134](https://www.notion.com/product/all-features#feature-4pROzSHB7S4Dt6Ojcfncf) | Open a database as its own page | Needs QA | [No](https://github.com/WordPress/WordPress/blob/7.2/wp-includes/view-config.php#L213-L344) | 5/5 | 0/3 | [#42](https://github.com/WEELO-Factory/wp-mem/issues/42) |
 | [151](https://www.notion.com/product/all-features#feature-3AlBZ5WaDsArCI3LCFaguq) | Place a database inside a document | Needs QA | [Partial](https://wordpress.org/documentation/article/query-loop-block/) | 4/4 | 0/3 | [#43](https://github.com/WEELO-Factory/wp-mem/issues/43) |
 | [163](https://www.notion.com/product/all-features#feature-1pg82mH8kfyyvoOvxGFAvf) | Show a linked view of an existing database | Needs QA | [Partial](https://wordpress.org/documentation/article/query-loop-block/) | 4/4 | 0/3 | [#44](https://github.com/WEELO-Factory/wp-mem/issues/44) |
 | [293](https://www.notion.com/product/all-features#feature-2Cby2QuB3vDokxHd3IHQW0) | View records in an editable table | Needs QA | [Partial](https://github.com/WordPress/WordPress/blob/7.2/wp-includes/view-config.php#L213-L344) | 4/4 | 0/2 | [#45](https://github.com/WEELO-Factory/wp-mem/issues/45) |
