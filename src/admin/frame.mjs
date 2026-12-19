@@ -1,6 +1,7 @@
 const VALID_DESTINATIONS = new Set([
     'home',
     'inbox',
+    'guests',
     'search',
     'read',
     'edit',

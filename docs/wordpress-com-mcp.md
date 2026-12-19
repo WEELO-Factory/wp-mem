@@ -178,7 +178,7 @@ Each issue covers the feature and its agent workflow. Suite links appear when th
 
 - **[140 · Guest accounts scoped to individual pages](https://github.com/WEELO-Factory/wp-mem/issues/357)** · Pending implementation
 
-- **[142 · Review and revoke guest access](https://github.com/WEELO-Factory/wp-mem/issues/358)** · Pending implementation
+- **[142 · Review and revoke guest access](https://github.com/WEELO-Factory/wp-mem/issues/358)** · `list-guest-access`, `revoke-guest-access`, `revoke-guest-item` · [Tests](../tests/abilities/launch-358.php)
 
 - **[072 · Transfer ownership when a member leaves](https://github.com/WEELO-Factory/wp-mem/issues/359)** · Pending implementation
 

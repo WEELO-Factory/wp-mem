@@ -26,6 +26,7 @@ import {
     moreVertical,
     page,
     pencil,
+    people,
     postContent,
     plus,
     search,
@@ -43,11 +44,13 @@ import { Commands, Inbox, CoreCommands } from './commands.jsx';
 import { Document } from './document.jsx';
 import { Database, Directory, DatabaseDialogs } from './databases.jsx';
 import { Sharing, SharingActions, redeem } from './sharing.jsx';
+import { Guests } from './guests.jsx';
 import { Transfer, TransferActions } from './transfer.jsx';
 
 const destinations = {
     home: Home,
     inbox: Inbox,
+    guests: Guests,
     read: Document,
     edit: Document,
     new: Document,
@@ -259,6 +262,7 @@ function Navigation({ dismiss }) {
                     align="stretch"
                     className="wm-nav"
                 >
+                    {app.config.canManageGuests && row('guests', 'Guests', people)}
                     {showNew && row('import', 'Import', upload, () => open('import'))}
                     {row('trash', 'Trash', trash, () => open('trash'))}
                     {row('help', 'Help', help, () => open('help'))}
@@ -459,6 +463,7 @@ function Shell({ app, ready }) {
                     title: {
                         home: 'Home',
                         inbox: 'Inbox',
+                        guests: 'Guests',
                         new: 'New page',
                         'new-post': 'New post',
                         databases: 'Databases',
