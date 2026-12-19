@@ -19,6 +19,7 @@ import {
     chevronDown,
     chevronRight,
     database,
+    desktop,
     drawerLeft,
     help,
     home,
@@ -43,6 +44,7 @@ import { Commands, Inbox, CoreCommands } from './commands.jsx';
 import { Document } from './document.jsx';
 import { Database, Directory, DatabaseDialogs } from './databases.jsx';
 import { Sharing, SharingActions, redeem } from './sharing.jsx';
+import { SessionsDialog } from './sessions.jsx';
 import { Transfer, TransferActions } from './transfer.jsx';
 
 const destinations = {
@@ -261,6 +263,7 @@ function Navigation({ dismiss }) {
                 >
                     {showNew && row('import', 'Import', upload, () => open('import'))}
                     {row('trash', 'Trash', trash, () => open('trash'))}
+                    {row('sessions', 'Devices & sessions', desktop, () => open('sessions'))}
                     {row('help', 'Help', help, () => open('help'))}
                 </Flex>
             </NavigableMenu>
@@ -572,6 +575,7 @@ function Shell({ app, ready }) {
                 <DatabaseDialogs />
             </Sharing>
             <Transfer />
+            <SessionsDialog />
         </Workspace.Provider>
     );
 }

@@ -162,7 +162,7 @@ Each issue covers the feature and its agent workflow. Suite links appear when th
 
 - **[306 · A second verification step at sign-in](https://github.com/WEELO-Factory/wp-mem/issues/349)** · Pending implementation
 
-- **[269 · Review devices and end sessions](https://github.com/WEELO-Factory/wp-mem/issues/350)** · Pending implementation
+- **[269 · Review devices and end sessions](https://github.com/WEELO-Factory/wp-mem/issues/350)** · `list-sessions`, `revoke-other-sessions`, `revoke-session` · [Tests](../tests/abilities/launch-350.php)
 
 - **[200 · Choose notification channels and events](https://github.com/WEELO-Factory/wp-mem/issues/351)** · Pending implementation
 

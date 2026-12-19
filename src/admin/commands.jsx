@@ -48,6 +48,7 @@ export function CoreCommands() {
                 ['inbox', 'Inbox'],
                 ['databases', 'Databases'],
                 ['search', 'Search workspace with filters'],
+                ['sessions', 'Devices & sessions'],
                 ['help', 'Workspace help'],
                 ...(app.config.canCreatePost ? [['new-post', 'New post']] : []),
                 ...(app.config.canCreate
@@ -61,7 +62,7 @@ export function CoreCommands() {
                 label: 'wp-mem · ' + label,
                 callback({ close }) {
                     close();
-                    if (['search', 'help', 'capture'].includes(name)) open(name);
+                    if (['search', 'help', 'capture', 'sessions'].includes(name)) open(name);
                     else app.go(name);
                 },
             })),
