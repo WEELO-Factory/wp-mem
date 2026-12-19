@@ -224,3 +224,59 @@ mcp_assert( WP_Session_Tokens::get_instance( 3 )->verify( $reader_token_a ), '#3
 mcp_assert( WP_Session_Tokens::get_instance( 1 )->verify( $admin_mac_token ), '#350 admin session stays untouched' );
 
 wp_set_current_user( 1 );
+
+// A rejected write must not produce a successful logout response.
+$target = $create_session( 1, 'Firefox/130.0', '203.0.113.23' );
+$handle = wp_mem_sessions_handle( 1, hash( 'sha256', $target ) );
+$block  = static fn( $check, $user_id, $key ) => 1 === $user_id && 'session_tokens' === $key ? false : $check;
+add_filter( 'update_user_metadata', $block, 10, 3 );
+try {
+	$failed = mcp_response( 'revoke-session', array( 'sessionId' => $handle ) );
+	mcp_assert( 500 === $failed->get_status(), '#350 failed session write must not report success' );
+	mcp_assert( WP_Session_Tokens::get_instance( 1 )->verify( $target ), '#350 failed write should leave the target active' );
+	if ( function_exists( 'mcp_adapter_execute' ) ) {
+		$failed_bulk = mcp_adapter_execute( 'revoke-other-sessions', array( 'keepSessionId' => $by_label['Chrome on macOS'] ) );
+		mcp_assert( empty( $failed_bulk['success'] ), '#350 adapter must surface a failed bulk session write' );
+	}
+} finally {
+	remove_filter( 'update_user_metadata', $block );
+}
+
+// Interleave a second logout immediately before the conditional write.
+$concurrent = $create_session( 1, 'Opera/80.0', '203.0.113.24' );
+$interleave = static function ( $check, $user_id, $key ) use ( &$interleave, $concurrent ) {
+	if ( 1 === $user_id && 'session_tokens' === $key ) {
+		remove_filter( 'update_user_metadata', $interleave );
+		WP_Session_Tokens::get_instance( 1 )->destroy( $concurrent );
+	}
+	return $check;
+};
+add_filter( 'update_user_metadata', $interleave, 10, 3 );
+try {
+	$conflict = mcp_response( 'revoke-session', array( 'sessionId' => $handle ) );
+	mcp_assert( ! WP_Session_Tokens::get_instance( 1 )->verify( $concurrent ), '#350 never restore a concurrently revoked device' );
+	mcp_assert( 409 === $conflict->get_status(), '#350 reject a stale snapshot' );
+} finally {
+	remove_filter( 'update_user_metadata', $interleave );
+}
+$retry = mcp_call( 'revoke-session', array( 'sessionId' => $handle ) );
+mcp_assert( $retry['revoked'] && ! WP_Session_Tokens::get_instance( 1 )->verify( $target ), '#350 fresh retry ends the requested device' );
+mcp_assert( WP_Session_Tokens::get_instance( 1 )->verify( $admin_mac_token ), '#350 unrelated session still active' );
+
+// A simultaneous logout everywhere deletes the whole meta row. Core's update
+// fallback must not add the session we were originally asked to keep.
+$create_session( 1, 'Firefox/130.0', '203.0.113.25' );
+$logout = static function ( $check, $user_id, $key ) {
+	if ( 1 === $user_id && 'session_tokens' === $key ) {
+		WP_Session_Tokens::get_instance( 1 )->destroy_all();
+	}
+	return $check;
+};
+add_filter( 'update_user_metadata', $logout, 10, 3 );
+try {
+	$bulk = mcp_response( 'revoke-other-sessions', array( 'keepSessionId' => $by_label['Chrome on macOS'] ) );
+	mcp_assert( 409 === $bulk->get_status(), '#350 concurrent logout everywhere must win' );
+	mcp_assert( ! metadata_exists( 'user', 1, 'session_tokens' ), '#350 a removed session row must stay removed' );
+} finally {
+	remove_filter( 'update_user_metadata', $logout );
+}

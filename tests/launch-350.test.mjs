@@ -346,6 +346,38 @@ test('#350 executes bulk revoke-others for browser and non-browser keepSessionId
     assert.equal(result.selfRevoke.response.totalCount, 0);
 });
 
+test('#350 reports a failed write, scopes the insert guard and removes it before retrying', () => {
+    const result = runPhp(`
+        class WP_Error {
+            public function __construct(public $code, $message, $data) {}
+        }
+        function __($text) { return $text; }
+        function add_filter($hook, $fn) { $GLOBALS['guard'] = $fn; }
+        function remove_filter($hook, $fn) { unset($GLOBALS['guard']); }
+        function wp_slash($value) { return $value; }
+        function wp_cache_delete() {}
+        function update_user_meta($id, $key, $next, $previous) {
+            $guard = $GLOBALS['guard'];
+            if ($guard(null, $id, $key) !== false || $guard(null, $id + 1, $key) !== null ||
+                $guard(null, $id, 'other') !== null) throw new Exception('Guard scope');
+            if ($previous !== $GLOBALS['stored'] || $GLOBALS['blocked']) return false;
+            $GLOBALS['stored'] = $next;
+            return true;
+        }
+        function get_user_meta() { return $GLOBALS['stored']; }
+        $stored = $original = ['one' => ['expiration' => 9999999999]];
+        $change = ['ok' => true, 'changed' => true, 'currentSessionEnded' => true,
+            'nextSessions' => [], 'response' => ['revoked' => true]];
+        $blocked = true;
+        $failure = wp_mem_sessions_commit_change(1, $original, $change);
+        $blocked = false;
+        $clean = !isset($guard);
+        $retry = wp_mem_sessions_commit_change(1, $original, $change);
+        echo json_encode([$failure->code, $clean, $retry['revoked'], $stored, isset($guard)]);
+    `, {});
+    assert.deepEqual(result, ['wp_mem_session_write_failed', true, true, [], false]);
+});
+
 test('#350 frontend session helpers normalize responses, format metadata, and produce clear notice states', () => {
     const validHandle = 'sess_0123456789abcdef01234567';
     assert.equal(isValidSessionHandle(validHandle), true);

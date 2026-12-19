@@ -170,6 +170,40 @@ test('#350 logs out everywhere else, preserves another user session, and ignores
     }
 });
 
+test('#350 keeps the device visible on a write conflict and lets the user retry', async ({ browser, baseURL, site, page }) => {
+    const phone = await openDeviceContext(browser, baseURL, 'admin', UA_IPHONE_SAFARI);
+    try {
+        const dialog = await openSessionsDialog(site, page);
+        const end = dialog.getByRole('button', { name: 'End session for Safari on iPhone' });
+        const message = 'The session list changed. Refresh it and try again.';
+        await page.route(url => decodeURIComponent(url.href).includes('/sessions/revoke'), route =>
+            route.fulfill({ status: 409, json: { code: 'wp_mem_sessions_changed', message, data: { status: 409 } } }),
+            { times: 1 });
+        await end.click();
+        await expect(dialog).toContainText(message);
+        await expect(end).toBeEnabled();
+        await site.open(phone.page, 'home');
+        const refreshed = page.waitForResponse(response => response.request().method() === 'GET'
+            && decodeURIComponent(response.url()).includes('/wp-mem/v1/sessions'));
+        await dialog.getByRole('button', { name: 'Refresh' }).click();
+        expect((await refreshed).ok()).toBe(true);
+        await end.click();
+        await expect(dialog).toContainText('Ended session for Safari on iPhone.');
+        await phone.page.goto('/');
+        await expect(phone.page).toHaveURL(/wp-login\.php/);
+    } finally {
+        await phone.context.close();
+    }
+});
+
+test('#350 ends the current browser session and returns to sign-in', async ({ site, page }) => {
+    const dialog = await openSessionsDialog(site, page);
+    await dialog.getByRole('button', { name: /^End this session for / }).click();
+    await expect(dialog).toContainText('Ended this browser session');
+    await dialog.getByRole('button', { name: 'Sign in again' }).click();
+    await expect(page).toHaveURL(/wp-login\.php/);
+});
+
 test('#350 discovers and executes session abilities with user permissions and enforces denials', async ({
     browser,
     baseURL,

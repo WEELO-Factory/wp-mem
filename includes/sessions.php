@@ -13,7 +13,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 }
 
 if ( ! defined( 'WP_MEM_SESSION_HANDLE_PATTERN' ) ) {
-	define( 'WP_MEM_SESSION_HANDLE_PATTERN', '/^sess_[0-9a-f]{24}$/' );
+	define( 'WP_MEM_SESSION_HANDLE_PATTERN', '/^sess_[0-9a-f]{24}$/D' );
 }
 
 if ( function_exists( 'add_action' ) ) {
@@ -43,13 +43,7 @@ function wp_mem_sessions_is_valid_handle( $handle ): bool {
  */
 function wp_mem_sessions_handle( int $user_id, string $verifier, ?string $secret = null ): string {
 	if ( null === $secret || '' === $secret ) {
-		if ( function_exists( 'wp_salt' ) ) {
-			$secret = wp_salt( 'auth' );
-		} elseif ( defined( 'AUTH_KEY' ) && '' !== AUTH_KEY ) {
-			$secret = (string) AUTH_KEY;
-		} else {
-			$secret = 'wp-mem-session-handle-fallback';
-		}
+		$secret = wp_salt( 'auth' );
 	}
 
 	$digest = hash_hmac( 'sha256', 'wp-mem-session|' . $user_id . '|' . $verifier, $secret );
@@ -703,18 +697,45 @@ function wp_mem_sessions_load_raw( int $user_id ) {
 }
 
 /**
- * Persist updated verifier-keyed session records using core's session_tokens meta.
+ * Commit a revocation only while the original session list still matches.
  *
- * @param int   $user_id  Authenticated user ID.
- * @param array $sessions Remaining active sessions keyed by verifier.
- * @return void
+ * Core's destroy methods don't report write failures. Use the same user meta
+ * with a previous-value check so a simultaneous logout cannot be undone.
+ * Keep an empty list after the final logout to make that write conditional too.
+ *
+ * @return array|WP_Error
  */
-function wp_mem_sessions_save_raw( int $user_id, array $sessions ): void {
-	if ( ! empty( $sessions ) ) {
-		update_user_meta( $user_id, 'session_tokens', $sessions );
-	} else {
-		delete_user_meta( $user_id, 'session_tokens' );
+function wp_mem_sessions_commit_change( int $user_id, array $raw, array $result ) {
+	if ( empty( $result['ok'] ) ) {
+		return new WP_Error( $result['errorCode'], $result['message'], array( 'status' => $result['httpStatus'] ) );
 	}
+	if ( empty( $result['changed'] ) ) {
+		return $result['response'];
+	}
+
+	// update_user_meta() falls back to adding a row, even with a previous
+	// value, if a concurrent logout has removed the entire row. Block that
+	// fallback for this account and key only during the conditional update.
+	$prevent_insert = static fn( $check, $id, $key ) => $user_id === $id && 'session_tokens' === $key ? false : $check;
+	add_filter( 'add_user_metadata', $prevent_insert, 10, 3 );
+	try {
+		$saved = update_user_meta( $user_id, 'session_tokens', wp_slash( $result['nextSessions'] ), $raw );
+	} finally {
+		remove_filter( 'add_user_metadata', $prevent_insert );
+	}
+
+	wp_cache_delete( $user_id, 'user_meta' );
+	$stored = get_user_meta( $user_id, 'session_tokens', true );
+	if ( ! $saved || $stored !== $result['nextSessions'] ) {
+		if ( $stored !== $raw ) {
+			return new WP_Error( 'wp_mem_sessions_changed', __( 'The session list changed. Refresh it and try again.', 'wp-mem' ), array( 'status' => 409 ) );
+		}
+		return new WP_Error( 'wp_mem_session_write_failed', __( 'WordPress could not save the session change. Try again.', 'wp-mem' ), array( 'status' => 500 ) );
+	}
+	if ( ! empty( $result['currentSessionEnded'] ) ) {
+		wp_mem_sessions_clear_browser_cookies();
+	}
+	return $result['response'];
 }
 
 /**
@@ -768,24 +789,7 @@ function wp_mem_sessions_revoke_for_current_user( $session_id ) {
 	$current = wp_mem_sessions_current_browser_token( $user_id );
 	$result  = wp_mem_sessions_apply_revoke( $user_id, $raw, $session_id, $current['token'], null, null, $current['valid'] );
 
-	if ( empty( $result['ok'] ) ) {
-		return new WP_Error(
-			(string) $result['errorCode'],
-			(string) $result['message'],
-			array( 'status' => (int) $result['httpStatus'] )
-		);
-	}
-
-	if ( ! empty( $result['changed'] ) ) {
-		if ( ! empty( $result['currentSessionEnded'] ) && '' !== $current['token'] ) {
-			WP_Session_Tokens::get_instance( $user_id )->destroy( $current['token'] );
-			wp_mem_sessions_clear_browser_cookies();
-		} else {
-			wp_mem_sessions_save_raw( $user_id, $result['nextSessions'] );
-		}
-	}
-
-	return $result['response'];
+	return wp_mem_sessions_commit_change( $user_id, $raw, $result );
 }
 
 /**
@@ -816,26 +820,7 @@ function wp_mem_sessions_revoke_others_for_current_user( $keep_session_id = null
 		$current['valid']
 	);
 
-	if ( empty( $result['ok'] ) ) {
-		return new WP_Error(
-			(string) $result['errorCode'],
-			(string) $result['message'],
-			array( 'status' => (int) $result['httpStatus'] )
-		);
-	}
-
-	if ( ! empty( $result['changed'] ) ) {
-		if ( ! empty( $result['usedCurrentBrowserSession'] ) && '' !== $current['token'] ) {
-			WP_Session_Tokens::get_instance( $user_id )->destroy_others( $current['token'] );
-		} else {
-			wp_mem_sessions_save_raw( $user_id, $result['nextSessions'] );
-			if ( ! empty( $result['currentSessionEnded'] ) ) {
-				wp_mem_sessions_clear_browser_cookies();
-			}
-		}
-	}
-
-	return $result['response'];
+	return wp_mem_sessions_commit_change( $user_id, $raw, $result );
 }
 
 /**
