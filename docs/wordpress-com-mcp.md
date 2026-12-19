@@ -158,7 +158,7 @@ Each issue covers the feature and its agent workflow. Suite links appear when th
 
 - **[001 · Personal account controls](https://github.com/WEELO-Factory/wp-mem/issues/347)** · Pending implementation
 
-- **[170 · Sign-in options](https://github.com/WEELO-Factory/wp-mem/issues/348)** · Pending implementation
+- **[170 · Sign-in options](https://github.com/WEELO-Factory/wp-mem/issues/348)** · `get-sign-in-options`, `request-password-reset` · [Tests](../tests/abilities/launch-348.php)
 
 - **[306 · A second verification step at sign-in](https://github.com/WEELO-Factory/wp-mem/issues/349)** · Pending implementation
 

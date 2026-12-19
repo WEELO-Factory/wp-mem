@@ -91,6 +91,9 @@ function wp_mem_entry_native_url() {
 
 /** Only allow the existing, scoped invitation parameters to survive a login. */
 function wp_mem_entry_link_url() {
+	if ( function_exists( 'wp_mem_login_workspace_destination' ) ) {
+		return wp_mem_login_workspace_destination( $_GET, wp_mem_entry_workspace_url() );
+	}
 	$args = array();
 	foreach ( array( 'wp_mem_page', 'wp_mem_invite', 'wp_mem_share' ) as $key ) {
 		if ( isset( $_GET[ $key ] ) && is_string( $_GET[ $key ] ) ) {
@@ -226,7 +229,9 @@ function wp_mem_entry_frontend() {
 			'method'     => $_SERVER['REQUEST_METHOD'] ?? 'GET',
 			'home'       => $home,
 			'publicHome' => $public_home,
-			'invitation' => isset( $_GET['wp_mem_invite'] ) || isset( $_GET['wp_mem_share'] ),
+			'invitation' => function_exists( 'wp_mem_login_invitation_params' )
+				? ! empty( wp_mem_login_invitation_params( wp_unslash( $_GET ) ) )
+				: ( isset( $_GET['wp_mem_invite'] ) || isset( $_GET['wp_mem_share'] ) ),
 			'loggedIn'   => is_user_logged_in(),
 			'canRead'    => current_user_can( 'read' ),
 			'document'   => is_singular( array( 'post', 'page' ) ) && $post instanceof WP_Post && ! post_password_required( $post ),
