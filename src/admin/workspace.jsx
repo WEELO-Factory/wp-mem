@@ -18,6 +18,7 @@ import {
 import {
     chevronDown,
     chevronRight,
+    cog,
     database,
     drawerLeft,
     help,
@@ -44,6 +45,8 @@ import { Document } from './document.jsx';
 import { Database, Directory, DatabaseDialogs } from './databases.jsx';
 import { Sharing, SharingActions, redeem } from './sharing.jsx';
 import { Transfer, TransferActions } from './transfer.jsx';
+import { WorkspaceAdmin } from './workspace-admin.jsx';
+import { adminCapabilities } from './workspace-admin.mjs';
 
 const destinations = {
     home: Home,
@@ -54,6 +57,7 @@ const destinations = {
     'new-post': Document,
     databases: Directory,
     database: Database,
+    admin: WorkspaceAdmin,
 };
 
 function titleOf(item) {
@@ -121,10 +125,12 @@ function PageTree({ pages, tree, current }) {
 
 function Navigation({ dismiss }) {
     const { app, route, tree, collections, unread, open, current } = useWorkspace();
+    const admin = adminCapabilities(app.config);
     const { active, showNew } = frameState({
         active: route.view,
         canCreate: app.config.canCreate,
         canCreatePost: app.config.canCreatePost,
+        canAdmin: admin.canAccess,
     });
     const native = useRef();
     const touch = useRef();
@@ -259,6 +265,7 @@ function Navigation({ dismiss }) {
                     align="stretch"
                     className="wm-nav"
                 >
+                    {admin.canAccess && row('admin', 'Administration', cog)}
                     {showNew && row('import', 'Import', upload, () => open('import'))}
                     {row('trash', 'Trash', trash, () => open('trash'))}
                     {row('help', 'Help', help, () => open('help'))}
@@ -462,6 +469,7 @@ function Shell({ app, ready }) {
                         new: 'New page',
                         'new-post': 'New post',
                         databases: 'Databases',
+                        admin: 'Workspace administration',
                     }[name],
                 });
                 open(null);

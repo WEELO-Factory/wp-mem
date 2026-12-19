@@ -155,23 +155,25 @@ function wp_mem_entry_build_config() {
 
 	$nonce = function_exists( 'wp_create_nonce' ) ? wp_create_nonce( 'wp_rest' ) : '';
 
-	return array(
-		'siteName'      => $site_name,
-		'userName'      => $user_name,
-		'userId'        => $user_id,
-		'siteId'        => get_current_blog_id(),
-		'canCreate'     => current_user_can( get_post_type_object( 'page' )->cap->create_posts ),
-		'canCreatePost' => current_user_can( get_post_type_object( 'post' )->cap->create_posts ),
+	$config = array(
+		'siteName'        => $site_name,
+		'userName'        => $user_name,
+		'userId'          => $user_id,
+		'siteId'          => get_current_blog_id(),
+		'canCreate'       => current_user_can( get_post_type_object( 'page' )->cap->create_posts ),
+		'canCreatePost'   => current_user_can( get_post_type_object( 'post' )->cap->create_posts ),
 		'canPublishPages' => current_user_can( 'publish_pages' ),
-		'initialId'     => (int) ( $GLOBALS['wp_mem_initial_document'] ?? 0 ),
-		'restRoot'      => $rest_root,
-		'nonce'         => $nonce,
-		'adminUrl'      => $admin_url,
-		'pluginUrl'     => $plugin_url,
-		'workspaceUrl'  => $workspace_url,
-		'nativeUrl'     => $native_url,
-		'modules'       => wp_mem_entry_module_order(),
+		'initialId'       => (int) ( $GLOBALS['wp_mem_initial_document'] ?? 0 ),
+		'restRoot'        => $rest_root,
+		'nonce'           => $nonce,
+		'adminUrl'        => $admin_url,
+		'pluginUrl'       => $plugin_url,
+		'workspaceUrl'    => $workspace_url,
+		'nativeUrl'       => $native_url,
+		'modules'         => wp_mem_entry_module_order(),
 	);
+
+	return function_exists( 'apply_filters' ) ? apply_filters( 'wp_mem_entry_config', $config ) : $config;
 }
 
 /**

@@ -166,7 +166,7 @@ Each issue covers the feature and its agent workflow. Suite links appear when th
 
 - **[200 · Choose notification channels and events](https://github.com/WEELO-Factory/wp-mem/issues/351)** · Pending implementation
 
-- **[323 · Workspace administration](https://github.com/WEELO-Factory/wp-mem/issues/352)** · Pending implementation
+- **[323 · Workspace administration](https://github.com/WEELO-Factory/wp-mem/issues/352)** · `add-workspace-member`, `get-workspace-settings`, `list-workspace-members`, `remove-workspace-member`, `update-workspace-settings` · [Tests](../tests/abilities/launch-352.php)
 
 - **[227 · Access to read, comment, edit or manage content](https://github.com/WEELO-Factory/wp-mem/issues/353)** · Pending implementation
 

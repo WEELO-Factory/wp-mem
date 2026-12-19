@@ -26,6 +26,7 @@ import {
     taskGuidance,
 } from './commands.mjs';
 import { FormDialog, Loading, post, query, useRequest, useResource, useWorkspace } from './ui.jsx';
+import { adminCapabilities } from './workspace-admin.mjs';
 
 const sizes = { __nextHasNoMarginBottom: true, __next40pxDefaultSize: true };
 const freshDraft = () => ({
@@ -49,6 +50,7 @@ export function CoreCommands() {
                 ['databases', 'Databases'],
                 ['search', 'Search workspace with filters'],
                 ['help', 'Workspace help'],
+                ...(adminCapabilities(app.config).canAccess ? [['admin', 'Workspace administration']] : []),
                 ...(app.config.canCreatePost ? [['new-post', 'New post']] : []),
                 ...(app.config.canCreate
                     ? [
