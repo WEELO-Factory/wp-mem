@@ -180,7 +180,7 @@ Each issue covers the feature and its agent workflow. Suite links appear when th
 
 - **[142 · Review and revoke guest access](https://github.com/WEELO-Factory/wp-mem/issues/358)** · Pending implementation
 
-- **[072 · Transfer ownership when a member leaves](https://github.com/WEELO-Factory/wp-mem/issues/359)** · Pending implementation
+- **[072 · Transfer ownership when a member leaves](https://github.com/WEELO-Factory/wp-mem/issues/359)** · `list-ownership-transfer-members`, `preview-ownership-transfer`, `transfer-ownership` · [Tests](../tests/abilities/launch-359.php)
 
 - **[039 · Back up the workspace and recover from failure](https://github.com/WEELO-Factory/wp-mem/issues/360)** · Pending implementation
 
