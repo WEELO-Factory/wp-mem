@@ -80,8 +80,27 @@ mcp_denied( 'get-document', array( 'pageId' => $default_child_id ), 403 );
 wp_set_current_user( $outsider_id );
 mcp_denied( 'get-document', array( 'pageId' => $default_child_id ), 403 );
 
+// An editor may preview the audience while creating a child. Even a delegated
+// right to reshare the parent must not let them change future audiences.
+wp_set_current_user( 1 );
+if ( wp_has_ability( 'wp-mem/set-resharing-policy' ) ) {
+	mcp_call( 'set-resharing-policy', array( 'pageId' => $parent_a_id, 'mode' => 'editors', 'editorMaxLevel' => 'view' ) );
+}
+wp_set_current_user( 2 );
+mcp_assert( current_user_can( 'edit_post', $parent_a_id ), '#354 editor can edit this parent' );
+$as_editor = mcp_call( 'get-initial-access-policy', array( 'pageId' => $parent_a_id ) );
+mcp_assert( ! $as_editor['canManage'] && empty( $as_editor['candidates'] ), '#354 editor only gets the preview' );
+mcp_denied( 'set-initial-access-policy', array( 'pageId' => $parent_a_id, 'audience' => 'private' ), 403 );
+mcp_denied( 'clear-initial-access-policy', array( 'pageId' => $parent_a_id ), 403 );
+
 // 2. Configure an explicit "members" policy on Parent A granting reader (user 3) view access.
 wp_set_current_user( 1 );
+$fail_policy_write = static function ( $result, $id, $key ) use ( $parent_a_id ) {
+	return $parent_a_id === $id && WP_MEM_INITIAL_ACCESS_POLICY_META === $key ? false : $result;
+};
+add_filter( 'update_post_metadata', $fail_policy_write, 10, 3 );
+mcp_denied( 'set-initial-access-policy', array( 'pageId' => $parent_a_id, 'audience' => 'private' ), 409 );
+remove_filter( 'update_post_metadata', $fail_policy_write, 10 );
 $set_a = mcp_call(
 	'set-initial-access-policy',
 	array(
@@ -295,6 +314,9 @@ mcp_denied( 'get-document', array( 'pageId' => $writer_child_id ), 403 );
 
 // 8. Clear policy on Parent A: earlier Child 1 stays shared, new Child 2 stays private; retries do not re-grant.
 wp_set_current_user( 1 );
+add_filter( 'delete_post_metadata', $fail_policy_write, 10, 3 );
+mcp_denied( 'clear-initial-access-policy', array( 'pageId' => $parent_a_id ), 409 );
+remove_filter( 'delete_post_metadata', $fail_policy_write, 10 );
 $cleared = mcp_call( 'clear-initial-access-policy', array( 'pageId' => $parent_a_id ) );
 mcp_assert( false === $cleared['configured'] && null === $cleared['policy'] && 'private' === $cleared['preview']['effectiveAudience'], '#354 clear-initial-access-policy must reset parent to private default' );
 

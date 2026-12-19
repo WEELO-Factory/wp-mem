@@ -210,6 +210,15 @@ test('#354 preserves private exceptions, leaves earlier children unchanged after
         input: { pageId: parentId, audience: 'private' },
     });
     expect(abilityAttempt.status).toBe(403);
+
+    const editor = await site.login('editor');
+    await site.open(editor, 'read/' + parentId);
+    const path = '/wp-mem/v1/initial-access/pages/' + parentId;
+    const preview = await restCallAsCurrentUser(editor, path);
+    expect(preview.status).toBe(200);
+    expect(preview.body.canManage).toBe(false);
+    expect(preview.body.candidates).toEqual([]);
+    expect((await restCallAsCurrentUser(editor, path, 'POST', { audience: 'private' })).status).toBe(403);
 });
 
 test('#354 supports parent_collaborators without reusing share links and enforces ability discovery and permissions', async ({

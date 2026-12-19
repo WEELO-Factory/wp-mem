@@ -10,6 +10,21 @@ import {
 
 const modulePath = fileURLToPath(new URL('../includes/initial-access.php', import.meta.url));
 
+test('#354 delegated resharing cannot change the audience for future children', () => {
+    const result = execFileSync('php', ['-r', `
+        define('ABSPATH', dirname($argv[1]) . '/');
+        require $argv[1];
+        class WP_Post { public $ID = 5, $post_type = 'page', $post_status = 'private', $post_author = 1; }
+        function get_post($id) { return new WP_Post(); }
+        function wp_mem_resharing_can_manage_policy() {}
+        function wp_mem_sharing_can($page, $level, $user) {
+            return $level === 'share' || ($level === 'manage_sharing' && $user === 1);
+        }
+        echo json_encode([wp_mem_initial_access_can_manage(5, 1), wp_mem_initial_access_can_manage(5, 2)]);
+    `, modulePath], { encoding: 'utf8' });
+    assert.deepEqual(JSON.parse(result), [true, false]);
+});
+
 function runPhp(fn, payload) {
     const code = `
         define('ABSPATH', dirname($argv[1]) . '/');

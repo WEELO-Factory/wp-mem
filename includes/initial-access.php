@@ -740,8 +740,8 @@ function wp_mem_initial_access_get_valid_parent_page( int $page_id ): ?WP_Post {
 /**
  * Check whether a user can manage (set or clear) the initial-access policy on a page.
  *
- * Strictly uses existing sharing management authority (core edit_post on the page).
- * Page-scoped sharing grants (view/comment/edit) never confer management authority.
+ * Changing the audience for future pages requires owner or administrator
+ * authority. Editing or resharing an existing page is insufficient.
  *
  * @param int $page_id Page ID.
  * @param int $user_id Optional user ID (defaults to current user).
@@ -756,10 +756,11 @@ function wp_mem_initial_access_can_manage( int $page_id, int $user_id = 0 ): boo
 	if ( null === $post ) {
 		return false;
 	}
-	if ( function_exists( 'wp_mem_sharing_can' ) ) {
-		return (bool) wp_mem_sharing_can( (int) $post->ID, 'share', $user_id );
+	if ( function_exists( 'wp_mem_resharing_can_manage_policy' ) ) {
+		return wp_mem_sharing_can( $page_id, 'manage_sharing', $user_id );
 	}
-	return function_exists( 'user_can' ) && user_can( $user_id, 'edit_post', $post->ID );
+	return user_can( $user_id, 'edit_post', $page_id )
+		&& ( (int) $post->post_author === $user_id || user_can( $user_id, 'manage_options' ) );
 }
 
 /**
@@ -1050,6 +1051,13 @@ function wp_mem_initial_access_set_policy( int $page_id, array $input, int $user
 	$policy['updatedBy'] = $user_id;
 
 	update_post_meta( $page_id, WP_MEM_INITIAL_ACCESS_POLICY_META, $policy );
+	if ( get_post_meta( $page_id, WP_MEM_INITIAL_ACCESS_POLICY_META, true ) !== $policy ) {
+		return new WP_Error(
+			'wp_mem_initial_access_conflict',
+			__( 'The initial access change could not be confirmed. Refresh and retry.', 'wp-mem' ),
+			array( 'status' => 409 )
+		);
+	}
 
 	$post = wp_mem_initial_access_get_valid_parent_page( $page_id );
 	return wp_mem_initial_access_build_page_payload( $post, $user_id );
@@ -1073,6 +1081,13 @@ function wp_mem_initial_access_clear_policy( int $page_id, int $user_id = 0 ) {
 	}
 
 	delete_post_meta( $page_id, WP_MEM_INITIAL_ACCESS_POLICY_META );
+	if ( metadata_exists( 'post', $page_id, WP_MEM_INITIAL_ACCESS_POLICY_META ) ) {
+		return new WP_Error(
+			'wp_mem_initial_access_conflict',
+			__( 'The initial access change could not be confirmed. Refresh and retry.', 'wp-mem' ),
+			array( 'status' => 409 )
+		);
+	}
 
 	$post = wp_mem_initial_access_get_valid_parent_page( $page_id );
 	return wp_mem_initial_access_build_page_payload( $post, $user_id );
