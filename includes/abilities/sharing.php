@@ -315,6 +315,20 @@ function wp_mem_mcp_sharing_create_invite( array $input ) {
 }
 
 /**
+ * Execute GET /sharing/pages/{id}/invites/{invite_id} for an authorized page owner.
+ *
+ * @param array<string, mixed> $input Validated ability input.
+ * @return array<string, mixed>|WP_Error
+ */
+function wp_mem_mcp_sharing_inspect_invite( array $input ) {
+	$invite_id = wp_mem_mcp_sharing_validate_opaque_id( $input['inviteId'] ?? '', 'inviteId' );
+	if ( is_wp_error( $invite_id ) ) {
+		return $invite_id;
+	}
+	return wp_mem_mcp_request( 'GET', '/sharing/pages/' . (int) $input['pageId'] . '/invites/' . $invite_id );
+}
+
+/**
  * Execute DELETE /sharing/pages/{id}/invites/{invite_id}.
  *
  * @param array<string, mixed> $input Validated ability input.
@@ -582,7 +596,7 @@ function wp_mem_mcp_sharing_save_sync( array $input ) {
 // 1. Inspect page sharing state, access matrix, controls, presence, links, invites, and grants.
 wp_mem_mcp_register(
 	'get-page-sharing',
-	array( 59, 60, 61, 62 ),
+	array( 59, 60, 61, 62, 357 ),
 	'Get page sharing state',
 	'Inspect a readable page\'s sharing summary, access flags, header controls, counts, and (when permitted) active editor presence, lock status, share links, invitations, and grants. Never returns raw link or invite secrets; links, invites, and grants are only populated for users with share authority, and presence/lock only for editors.',
 	'read',
@@ -639,7 +653,7 @@ wp_mem_mcp_register(
 // 2. List pages currently shared with the authenticated user.
 wp_mem_mcp_register(
 	'list-shared-pages',
-	array( 59, 60 ),
+	array( 59, 60, 357 ),
 	'List pages shared with me',
 	'Return workspace pages currently shared with the authenticated user through active page-scoped grants, re-verified for current read access. Returns each page ID, title, and effective grant level.',
 	'read',
@@ -717,7 +731,7 @@ wp_mem_mcp_register(
 // 5. Invite an outside collaborator to one page (triggers email alert under #69).
 wp_mem_mcp_register(
 	'create-page-invite',
-	array( 60, 69 ),
+	array( 60, 69, 357 ),
 	'Invite a collaborator to a page',
 	'Create a single-page, email-bound collaborator invitation without granting a site-wide role, and dispatch an email alert to the invited address through the workspace mail and redaction path (non-public or password-protected pages redact the preview text). Returns the one-time invite URL containing wp_mem_invite and the updated invitations list.',
 	'write',
@@ -751,7 +765,7 @@ wp_mem_mcp_register(
 // 6. Revoke a collaborator invitation and any grant redeemed from it.
 wp_mem_mcp_register(
 	'revoke-page-invite',
-	array( 60 ),
+	array( 60, 357 ),
 	'Revoke a page invitation',
 	'Revoke a single-page collaborator invitation by ID. Also revokes any page-scoped grant previously redeemed from that invitation, purges revoked editor presence, and prevents further redemption. Returns updated invitations and grants.',
 	'delete',
@@ -766,6 +780,70 @@ wp_mem_mcp_register(
 		'revoked' => array( 'type' => 'boolean', 'description' => 'Whether the invitation was revoked.' ),
 		'invites' => wp_mem_mcp_list( wp_mem_mcp_sharing_invite_schema() ),
 		'grants'  => wp_mem_mcp_list( wp_mem_mcp_sharing_grant_schema() ),
+	)
+);
+
+// 6b. Inspect a single page invitation's lifecycle and guest onboarding state (#357).
+wp_mem_mcp_register(
+	'inspect-page-invite',
+	array( 357 ),
+	'Inspect a page invitation',
+	'Inspect a single-page invitation by ID for an authorized page owner, returning its status (pending, accepted, expired, or revoked), recipient email, access level, guest onboarding scope, and whether an active grant exists. Never exposes raw tokens or token hashes.',
+	'read',
+	array(
+		'pageId'   => wp_mem_mcp_id( 'ID of the page owning the invitation.' ),
+		'inviteId' => wp_mem_mcp_sharing_opaque_id_schema( 'Opaque identifier of the invitation to inspect (e.g. inv_...).' ),
+	),
+	array( 'pageId', 'inviteId' ),
+	'wp_mem_mcp_sharing_inspect_invite',
+	wp_mem_mcp_sharing_can_callback( 'share' ),
+	array(
+		'invite' => wp_mem_mcp_object(
+			array(
+				'id'             => wp_mem_mcp_string( 'Opaque invitation identifier.' ),
+				'pageId'         => wp_mem_mcp_id( 'Page ID bound to this invitation.' ),
+				'email'          => wp_mem_mcp_string( 'Bound recipient email address.' ),
+				'level'          => wp_mem_mcp_sharing_level_schema( 'Page-scoped access level offered by this invitation.' ),
+				'status'         => wp_mem_mcp_string( 'Current invitation lifecycle status.', array( 'pending', 'accepted', 'expired', 'revoked' ) ),
+				'invitedBy'      => wp_mem_mcp_string( 'Display name of the inviter.' ),
+				'createdAt'      => wp_mem_mcp_string( 'ISO-8601 creation timestamp.' ),
+				'expiresAt'      => array(
+					'type'        => array( 'string', 'null' ),
+					'description' => 'ISO-8601 expiration timestamp, or null if unset.',
+				),
+				'acceptedBy'     => array( 'type' => 'integer', 'minimum' => 0, 'description' => 'WordPress user ID that accepted this invitation, or 0.' ),
+				'acceptedAt'     => array(
+					'type'        => array( 'string', 'null' ),
+					'description' => 'ISO-8601 acceptance timestamp, or null if not yet accepted.',
+				),
+				'revokedAt'      => array(
+					'type'        => array( 'string', 'null' ),
+					'description' => 'ISO-8601 revocation timestamp, or null if not revoked.',
+				),
+				'accountScope'   => wp_mem_mcp_string(
+					'Recipient onboarding or account scope.',
+					array( 'pending', 'new_guest', 'existing_account', 'guest', 'member' )
+				),
+				'isGuestAccount' => array( 'type' => 'boolean', 'description' => 'Whether the accepting user is a page-scoped guest account.' ),
+				'hasActiveGrant' => array( 'type' => 'boolean', 'description' => 'Whether an active grant currently exists from this invitation.' ),
+			),
+			array(
+				'id',
+				'pageId',
+				'email',
+				'level',
+				'status',
+				'invitedBy',
+				'createdAt',
+				'expiresAt',
+				'acceptedBy',
+				'acceptedAt',
+				'revokedAt',
+				'accountScope',
+				'isGuestAccount',
+				'hasActiveGrant',
+			)
+		),
 	)
 );
 
@@ -839,7 +917,7 @@ wp_mem_mcp_register(
 // 10. Redeem a share link or email-bound collaborator invitation token.
 wp_mem_mcp_register(
 	'redeem-share-token',
-	array( 59, 60 ),
+	array( 59, 60, 357 ),
 	'Redeem a share link or invitation token',
 	'Redeem an opaque share link token (type "link", requires pageId) or email-bound collaborator invitation token (type "invite") for the currently authenticated user. Fails closed on revoked, expired, mismatched-email, or wrong-page tokens without granting site-wide roles. Returns the granted pageId, level, and effective access flags.',
 	'set',

@@ -2474,6 +2474,98 @@ function wp_mem_sharing_rest_revoke_grant( WP_REST_Request $request ) {
 }
 
 /**
+ * Redeem a single-use email-bound invitation for a specific WordPress user.
+ *
+ * Shared by authenticated REST/MCP redemption and self-service guest onboarding
+ * so both paths enforce identical validation, recipient matching, replay rejection,
+ * and per-page invite/grant persistence.
+ *
+ * @param string $raw_token Raw opaque invitation token.
+ * @param int    $page_id   Optional target page ID (resolved via invite index when 0).
+ * @param int    $user_id   WordPress user ID redeeming the invitation.
+ * @return array<string, mixed>|WP_Error
+ */
+function wp_mem_sharing_redeem_invite_for_user( $raw_token, $page_id, $user_id ) {
+	$raw_token = trim( sanitize_text_field( (string) $raw_token ) );
+	$page_id   = absint( $page_id );
+	$user_id   = absint( $user_id );
+	$user      = $user_id > 0 ? get_userdata( $user_id ) : false;
+
+	if ( '' === $raw_token || ! ( $user instanceof WP_User ) ) {
+		return wp_mem_sharing_forbidden( __( 'Invalid or expired access link.', 'wp-mem' ) );
+	}
+
+	$found            = wp_mem_guest_find_invite_by_token( $raw_token, $page_id );
+	$resolved_page_id = (int) $found['pageId'];
+	$matched          = $found['invite'];
+	$idx              = (int) $found['index'];
+	$invites          = $found['invites'];
+	$now              = time();
+
+	$has_active_grant = false;
+	if ( is_array( $matched ) && $resolved_page_id > 0 ) {
+		$has_active_grant = wp_mem_guest_has_active_invite_grant(
+			$resolved_page_id,
+			(string) ( $matched['id'] ?? '' ),
+			$user_id
+		);
+	}
+
+	$decision = wp_mem_guest_evaluate_invite(
+		array(
+			'invite'           => $matched,
+			'now'              => $now,
+			'targetPageId'     => $page_id,
+			'targetPageValid'  => ( $found['post'] instanceof WP_Post ),
+			'existingUserId'   => $user_id,
+			'currentUserId'    => $user_id,
+			'currentUserEmail' => (string) $user->user_email,
+			'hasActiveGrant'   => $has_active_grant,
+		)
+	);
+
+	if ( ! $decision['allowed'] ) {
+		return new WP_Error( $decision['code'], $decision['message'], array( 'status' => $decision['status'] ) );
+	}
+
+	$level      = $decision['level'];
+	$user_email = wp_mem_guest_normalize_email( $user->user_email );
+
+	if ( 'redeem_existing' === $decision['action'] ) {
+		$invites[ $idx ]['status']      = 'accepted';
+		$invites[ $idx ]['accepted_by'] = $user_id;
+		$invites[ $idx ]['accepted_at'] = $now;
+		wp_mem_sharing_save_invites( $resolved_page_id, $invites );
+
+		$grants   = wp_mem_sharing_get_grants( $resolved_page_id );
+		$grants[] = array(
+			'id'         => wp_mem_sharing_generate_id( 'grt' ),
+			'page_id'    => $resolved_page_id,
+			'user_id'    => $user_id,
+			'email'      => $user_email,
+			'level'      => $level,
+			'source'     => 'invite',
+			'invite_id'  => (string) $matched['id'],
+			'link_id'    => '',
+			'granted_by' => absint( $matched['invited_by'] ?? 0 ),
+			'granted_at' => $now,
+			'expires_at' => 0,
+			'revoked_at' => 0,
+		);
+		wp_mem_sharing_save_grants( $resolved_page_id, $grants );
+		wp_mem_sharing_update_user_shared_index( $user_id, $resolved_page_id, true );
+	}
+
+	$matrix = wp_mem_sharing_access_matrix( $resolved_page_id, $user_id );
+	return array(
+		'redeemed' => true,
+		'pageId'   => $resolved_page_id,
+		'level'    => $level,
+		'access'   => $matrix['access'],
+	);
+}
+
+/**
  * POST /wp-mem/v1/sharing/redeem
  *
  * Redeems a single-use invitation or active share link token for the signed-in user,
@@ -2493,96 +2585,12 @@ function wp_mem_sharing_rest_redeem( WP_REST_Request $request ) {
 		return wp_mem_sharing_forbidden( __( 'Invalid or expired access link.', 'wp-mem' ) );
 	}
 
+	if ( 'invite' === $type ) {
+		return rest_ensure_response( wp_mem_sharing_redeem_invite_for_user( $raw_token, $page_id, $user_id ) );
+	}
+
 	$token_hash = wp_mem_sharing_hash_token( $raw_token );
 	$now        = time();
-
-	if ( 'invite' === $type ) {
-		if ( $page_id <= 0 ) {
-			$index   = get_option( 'wp_mem_sharing_invite_index', array() );
-			$page_id = is_array( $index ) && isset( $index[ $token_hash ] ) ? absint( $index[ $token_hash ] ) : 0;
-		}
-		$post = wp_mem_sharing_get_valid_page( $page_id );
-		if ( ! $post ) {
-			return wp_mem_sharing_forbidden( __( 'This invitation is no longer valid.', 'wp-mem' ) );
-		}
-
-		$invites = wp_mem_sharing_get_invites( $page_id );
-		$matched = null;
-		$idx     = -1;
-
-		foreach ( $invites as $i => $invite ) {
-			if ( ! is_array( $invite ) ) {
-				continue;
-			}
-			$stored_hash = (string) ( $invite['token_hash'] ?? '' );
-			if ( '' !== $stored_hash && hash_equals( $stored_hash, $token_hash ) ) {
-				$matched = $invite;
-				$idx     = $i;
-				break;
-			}
-		}
-
-		if ( null === $matched ) {
-			return wp_mem_sharing_forbidden( __( 'This invitation is invalid or has been revoked.', 'wp-mem' ) );
-		}
-		if ( ! empty( $matched['revoked_at'] ) || 'revoked' === ( $matched['status'] ?? '' ) ) {
-			return wp_mem_sharing_forbidden( __( 'This invitation has been revoked.', 'wp-mem' ) );
-		}
-		if ( 'accepted' === ( $matched['status'] ?? '' ) && absint( $matched['accepted_by'] ?? 0 ) !== $user_id ) {
-			return wp_mem_sharing_forbidden( __( 'This invitation has already been used.', 'wp-mem' ) );
-		}
-		$expires_at = absint( $matched['expires_at'] ?? 0 );
-		if ( $expires_at > 0 && $expires_at <= $now ) {
-			return wp_mem_sharing_forbidden( __( 'This invitation has expired.', 'wp-mem' ) );
-		}
-
-		// Strictly bind invitation to the invited email address.
-		$invited_email = strtolower( sanitize_email( (string) ( $matched['email'] ?? '' ) ) );
-		$user_email    = strtolower( sanitize_email( (string) $user->user_email ) );
-		if ( '' === $invited_email || $invited_email !== $user_email ) {
-			return wp_mem_sharing_forbidden( __( 'This invitation was issued for a different email address.', 'wp-mem' ) );
-		}
-
-		$level = wp_mem_sharing_normalize_level( $matched['level'] ?? 'view' );
-		if ( '' === $level ) {
-			return wp_mem_sharing_forbidden();
-		}
-
-		if ( 'pending' === ( $matched['status'] ?? 'pending' ) ) {
-			$invites[ $idx ]['status']      = 'accepted';
-			$invites[ $idx ]['accepted_by'] = $user_id;
-			$invites[ $idx ]['accepted_at'] = $now;
-			wp_mem_sharing_save_invites( $page_id, $invites );
-
-			$grants   = wp_mem_sharing_get_grants( $page_id );
-			$grants[] = array(
-				'id'         => wp_mem_sharing_generate_id( 'grt' ),
-				'page_id'    => $page_id,
-				'user_id'    => $user_id,
-				'email'      => $user_email,
-				'level'      => $level,
-				'source'     => 'invite',
-				'invite_id'  => (string) $matched['id'],
-				'link_id'    => '',
-				'granted_by' => absint( $matched['invited_by'] ?? 0 ),
-				'granted_at' => $now,
-				'expires_at' => 0,
-				'revoked_at' => 0,
-			);
-			wp_mem_sharing_save_grants( $page_id, $grants );
-			wp_mem_sharing_update_user_shared_index( $user_id, $page_id, true );
-		}
-
-		$matrix = wp_mem_sharing_access_matrix( $page_id, $user_id );
-		return rest_ensure_response(
-			array(
-				'redeemed' => true,
-				'pageId'   => $page_id,
-				'level'    => $level,
-				'access'   => $matrix['access'],
-			)
-		);
-	}
 
 	if ( 'link' === $type ) {
 		$post = wp_mem_sharing_get_valid_page( $page_id );

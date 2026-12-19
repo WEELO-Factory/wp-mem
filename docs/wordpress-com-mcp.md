@@ -176,7 +176,7 @@ Each issue covers the feature and its agent workflow. Suite links appear when th
 
 - **[252 · Roles and their capabilities](https://github.com/WEELO-Factory/wp-mem/issues/356)** · Pending implementation
 
-- **[140 · Guest accounts scoped to individual pages](https://github.com/WEELO-Factory/wp-mem/issues/357)** · Pending implementation
+- **[140 · Guest accounts scoped to individual pages](https://github.com/WEELO-Factory/wp-mem/issues/357)** · `create-page-invite`, `get-page-sharing`, `inspect-page-invite`, `list-shared-pages`, `redeem-share-token`, `revoke-page-invite` · [Tests](../tests/abilities/launch-357.php)
 
 - **[142 · Review and revoke guest access](https://github.com/WEELO-Factory/wp-mem/issues/358)** · Pending implementation
 

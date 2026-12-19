@@ -237,6 +237,13 @@ function wp_mem_entry_frontend() {
 	}
 	nocache_headers();
 	if ( 'login' === $route ) {
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Token validated on wp-login.php action.
+		if ( isset( $_GET['wp_mem_invite'] ) && is_string( $_GET['wp_mem_invite'] ) && function_exists( 'wp_mem_guest_login_url' ) ) {
+			$invite_token = sanitize_text_field( wp_unslash( $_GET['wp_mem_invite'] ) );
+			$invite_page  = isset( $_GET['wp_mem_page'] ) ? absint( wp_unslash( $_GET['wp_mem_page'] ) ) : 0;
+			wp_safe_redirect( wp_mem_guest_login_url( $invite_page, $invite_token ) );
+			exit;
+		}
 		wp_safe_redirect( wp_login_url( wp_mem_entry_link_url() ) );
 		exit;
 	}

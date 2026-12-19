@@ -241,7 +241,14 @@ function Share() {
         >
             <Flex direction="column" expanded={false} justify="flex-start" gap={4} align="stretch">
                 <SelectControl {...sizes} label="Access" value={level} onChange={choose} options={levels} />
-                <TextControl {...sizes} label="Email address" type="email" value={email} onChange={address} />
+                <TextControl
+                    {...sizes}
+                    label="Email address"
+                    type="email"
+                    value={email}
+                    onChange={address}
+                    help="New email recipients can set up a guest account scoped to this page from their invitation link."
+                />
                 <Button
                     variant="primary"
                     disabled={!email.trim() || busy}

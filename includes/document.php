@@ -205,7 +205,7 @@ function wp_mem_document_can_read( $post ) {
 	}
 
 	if ( 'publish' === $post->post_status ) {
-		return current_user_can( 'read_post', $post->ID );
+		return current_user_can( 'read_post', $post->ID ) || wp_mem_document_has_sharing_grant( $post->ID, 'read' );
 	}
 
 	if ( 'private' === $post->post_status ) {
