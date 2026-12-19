@@ -326,7 +326,7 @@ function wp_mem_switch_login_redirect( $destination, $requested, $user ) {
 		return '';
 	}
 	if ( ! user_can( $user, 'read' ) || 'workspace' !== wp_mem_switch_get_mode( $user->ID ) ) {
-		return $destination;
+		return '' !== $destination ? $destination : admin_url();
 	}
 	return wp_mem_entry_workspace_url();
 }
@@ -341,7 +341,7 @@ function wp_mem_switch_enqueue_native_styles() {
 		return;
 	}
 
-	$version = defined( 'WP_MEM_VERSION' ) ? WP_MEM_VERSION : '0.0.6';
+	$version = defined( 'WP_MEM_VERSION' ) ? WP_MEM_VERSION : '0.0.7';
 	$css     = '
 		#wp-admin-bar-wp-mem-return .wp-mem-return-form { display: inline; margin: 0; padding: 0; }
 		#wp-admin-bar-wp-mem-return .wp-mem-adminbar-return-btn {

@@ -1,0 +1,63 @@
+/**
+ * Pure, Node-safe helpers for the workspace administration screen (#352).
+ */
+
+export function adminCapabilities(config) {
+    const raw =
+        config && typeof config === 'object' && config.admin && typeof config.admin === 'object'
+            ? config.admin
+            : {};
+    const canManageSettings = Boolean(raw.canManageSettings);
+    const canListUsers = Boolean(raw.canListUsers);
+    const canCreateUsers = Boolean(raw.canCreateUsers);
+    const canRemoveUsers = Boolean(raw.canRemoveUsers);
+    return {
+        canManageSettings,
+        canListUsers,
+        canCreateUsers,
+        canRemoveUsers,
+        canAccess: canManageSettings || canListUsers || canCreateUsers || canRemoveUsers,
+    };
+}
+
+export function settingsDraftFromData(data) {
+    return {
+        defaultMode: data?.defaultMode === 'native' ? 'native' : 'workspace',
+        siteTitle: typeof data?.siteTitle === 'string' ? data.siteTitle : '',
+        siteTagline: typeof data?.siteTagline === 'string' ? data.siteTagline : '',
+        defaultRole: typeof data?.defaultRole === 'string' ? data.defaultRole : 'subscriber',
+        membershipOpen: Boolean(data?.membershipOpen),
+    };
+}
+
+export function settingsChanges(initial, draft, isMultisite = false) {
+    if (!initial || !draft) return {};
+    const changes = {};
+    if (draft.defaultMode !== initial.defaultMode) {
+        changes.defaultMode = draft.defaultMode;
+    }
+    const nextTitle = typeof draft.siteTitle === 'string' ? draft.siteTitle.trim() : '';
+    if (nextTitle !== (initial.siteTitle || '').trim()) {
+        changes.siteTitle = nextTitle;
+    }
+    const nextTagline = typeof draft.siteTagline === 'string' ? draft.siteTagline.trim() : '';
+    if (nextTagline !== (initial.siteTagline || '').trim()) {
+        changes.siteTagline = nextTagline;
+    }
+    if (draft.defaultRole !== initial.defaultRole) {
+        changes.defaultRole = draft.defaultRole;
+    }
+    if (!isMultisite && Boolean(draft.membershipOpen) !== Boolean(initial.membershipOpen)) {
+        changes.membershipOpen = Boolean(draft.membershipOpen);
+    }
+    return changes;
+}
+
+export function validateMemberDraft(draft) {
+    const login = typeof draft?.login === 'string' ? draft.login.trim() : '';
+    const email = typeof draft?.email === 'string' ? draft.email.trim() : '';
+    const displayName = typeof draft?.displayName === 'string' ? draft.displayName.trim() : '';
+    const sendNotification = draft?.sendNotification !== false;
+    const valid = login.length > 0 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
+    return { valid, login, email, displayName, sendNotification };
+}

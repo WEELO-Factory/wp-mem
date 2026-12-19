@@ -32,7 +32,7 @@ export function pageControls(capabilities) {
 
 	const canEdit = Boolean(capabilities.edit);
 	const canComment = Boolean(capabilities.comment);
-	const canShare = Boolean(capabilities.share);
+	const canShare = Boolean(capabilities.manage || capabilities.share);
 
 	return {
 		discuss: canComment || canEdit,

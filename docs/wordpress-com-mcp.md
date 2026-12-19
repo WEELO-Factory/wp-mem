@@ -52,6 +52,14 @@ Read `wp-mem/get-workspace-help` with `{"topic":"capture"}` and check `wp-mem/li
 
 Use `wp-mem/get-tree` with `{"section":"shared"}` for shared pages and `wp-mem/list-databases` for readable databases. If nothing appears, call `wp-mem/get-workspace-help` with `{"query":"shared"}` for instructions on asking for access. Empty results only describe what the signed-in account can see.
 
+## Second-factor sign-in
+
+Optional second-factor authentication ([#349](https://github.com/WEELO-Factory/wp-mem/issues/349)) integrates with the maintained official [Two Factor](https://wordpress.org/plugins/two-factor/) WordPress plugin (tested against `0.17.0` in the disposable test fixture; never bundled inside wp-mem).
+
+- Call `wp-mem/get-two-factor-status` with `{}` to inspect only the connected account’s protection status, provider availability, remaining recovery code count and whether fresh browser proof is required.
+- Call `wp-mem/start-two-factor-flow` with `{"action":"enroll"}`, `{"action":"manage"}`, `{"action":"recovery"}`, `{"action":"revalidate"}` or `{"action":"disable"}` to obtain the safe local WordPress handoff URL and steps for the user to finish in their browser.
+- Agents never receive TOTP secrets, `otpauth://` URIs, verification codes, recovery codes or login nonces, cannot inspect another user, and cannot enroll or disable protection without interactive browser proof.
+
 ## Verify the integration
 
 The [test setup](../tests/e2e/README.md#run-locally) uses disposable WordPress and SQLite installs with intercepted mail. The ability suites use Node.js, PHP with DOM, GD, mbstring, PDO SQLite and ZIP, curl and unzip. They need no account, browser or hosted credentials.
@@ -156,32 +164,32 @@ Read `database.postStatus` or `record.postStatus` to confirm the result. `privat
 
 Each issue covers the feature and its agent workflow. Suite links appear when the implementation has passing coverage.
 
-- **[001 · Personal account controls](https://github.com/WEELO-Factory/wp-mem/issues/347)** · Pending implementation
+- **[001 · Personal account controls](https://github.com/WEELO-Factory/wp-mem/issues/347)** · `get-account`, `update-account` · [Tests](../tests/abilities/launch-347.php)
 
-- **[170 · Sign-in options](https://github.com/WEELO-Factory/wp-mem/issues/348)** · Pending implementation
+- **[170 · Sign-in options](https://github.com/WEELO-Factory/wp-mem/issues/348)** · `get-sign-in-options`, `request-password-reset` · [Tests](../tests/abilities/launch-348.php)
 
-- **[306 · A second verification step at sign-in](https://github.com/WEELO-Factory/wp-mem/issues/349)** · Pending implementation
+- **[306 · A second verification step at sign-in](https://github.com/WEELO-Factory/wp-mem/issues/349)** · `get-two-factor-status`, `start-two-factor-flow` · [Tests](../tests/abilities/launch-349.php)
 
-- **[269 · Review devices and end sessions](https://github.com/WEELO-Factory/wp-mem/issues/350)** · Pending implementation
+- **[269 · Review devices and end sessions](https://github.com/WEELO-Factory/wp-mem/issues/350)** · `list-sessions`, `revoke-other-sessions`, `revoke-session` · [Tests](../tests/abilities/launch-350.php)
 
-- **[200 · Choose notification channels and events](https://github.com/WEELO-Factory/wp-mem/issues/351)** · Pending implementation
+- **[200 · Choose notification channels and events](https://github.com/WEELO-Factory/wp-mem/issues/351)** · `get-notification-preferences`, `set-notification-preferences` · [Tests](../tests/abilities/launch-351.php)
 
-- **[323 · Workspace administration](https://github.com/WEELO-Factory/wp-mem/issues/352)** · Pending implementation
+- **[323 · Workspace administration](https://github.com/WEELO-Factory/wp-mem/issues/352)** · `add-workspace-member`, `get-workspace-settings`, `list-workspace-members`, `remove-workspace-member`, `update-workspace-settings` · [Tests](../tests/abilities/launch-352.php)
 
-- **[227 · Access to read, comment, edit or manage content](https://github.com/WEELO-Factory/wp-mem/issues/353)** · Pending implementation
+- **[227 · Access to read, comment, edit or manage content](https://github.com/WEELO-Factory/wp-mem/issues/353)** · `get-page-sharing`, `grant-page-access`, `revoke-page-grant`, `update-page-grant` · [Tests](../tests/abilities/launch-353.php)
 
-- **[224 · Initial access for new pages](https://github.com/WEELO-Factory/wp-mem/issues/354)** · Pending implementation
+- **[224 · Initial access for new pages](https://github.com/WEELO-Factory/wp-mem/issues/354)** · `clear-initial-access-policy`, `create-document`, `get-initial-access-policy`, `preview-initial-access`, `set-initial-access-policy` · [Tests](../tests/abilities/launch-354.php)
 
-- **[272 · Who can share content with others](https://github.com/WEELO-Factory/wp-mem/issues/355)** · Pending implementation
+- **[272 · Who can share content with others](https://github.com/WEELO-Factory/wp-mem/issues/355)** · `create-page-invite`, `create-share-link`, `get-page-sharing`, `get-resharing-policy`, `grant-page-access`, `revoke-page-grant`, `revoke-page-invite`, `revoke-share-link`, `set-resharing-policy`, `update-page-grant` · [Tests](../tests/abilities/launch-355.php)
 
-- **[252 · Roles and their capabilities](https://github.com/WEELO-Factory/wp-mem/issues/356)** · Pending implementation
+- **[252 · Roles and their capabilities](https://github.com/WEELO-Factory/wp-mem/issues/356)** · `change-member-role`, `get-role-capabilities`, `list-member-roles` · [Tests](../tests/abilities/launch-356.php)
 
-- **[140 · Guest accounts scoped to individual pages](https://github.com/WEELO-Factory/wp-mem/issues/357)** · Pending implementation
+- **[140 · Guest accounts scoped to individual pages](https://github.com/WEELO-Factory/wp-mem/issues/357)** · `create-page-invite`, `get-page-sharing`, `inspect-page-invite`, `list-shared-pages`, `redeem-share-token`, `revoke-page-invite` · [Tests](../tests/abilities/launch-357.php)
 
-- **[142 · Review and revoke guest access](https://github.com/WEELO-Factory/wp-mem/issues/358)** · Pending implementation
+- **[142 · Review and revoke guest access](https://github.com/WEELO-Factory/wp-mem/issues/358)** · `list-guest-access`, `revoke-guest-access`, `revoke-guest-item` · [Tests](../tests/abilities/launch-358.php)
 
-- **[072 · Transfer ownership when a member leaves](https://github.com/WEELO-Factory/wp-mem/issues/359)** · Pending implementation
+- **[072 · Transfer ownership when a member leaves](https://github.com/WEELO-Factory/wp-mem/issues/359)** · `list-ownership-transfer-members`, `preview-ownership-transfer`, `transfer-ownership` · [Tests](../tests/abilities/launch-359.php)
 
-- **[039 · Back up the workspace and recover from failure](https://github.com/WEELO-Factory/wp-mem/issues/360)** · Pending implementation
+- **[039 · Back up the workspace and recover from failure](https://github.com/WEELO-Factory/wp-mem/issues/360)** · `create-workspace-backup`, `delete-workspace-backup`, `get-backup-status`, `restore-workspace-backup`, `validate-workspace-backup` · [Tests](../tests/abilities/launch-360.php)
 
-- **[321 · Export the complete workspace](https://github.com/WEELO-Factory/wp-mem/issues/361)** · Pending implementation
+- **[321 · Export the complete workspace](https://github.com/WEELO-Factory/wp-mem/issues/361)** · `delete-workspace-export`, `export-workspace`, `get-workspace-export` · [Tests](../tests/abilities/launch-361.php)

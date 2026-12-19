@@ -10,6 +10,9 @@ import {
     isSafeSameOriginUrl,
 } from './document.mjs';
 import { EmbeddedDatabases, RecordProperties } from './databases.jsx';
+import { useResharingSummary } from './sharing.jsx';
+import { ResharingStatus } from './resharing.jsx';
+import { NewPageAudienceBar } from './initial-access.jsx';
 
 function Find({ target, close }) {
     const [q, set] = useState('');
@@ -84,6 +87,7 @@ function Find({ target, close }) {
 
 function Reader({ page }) {
     const { app, setHeader } = useWorkspace();
+    const resharing = useResharingSummary();
     const [find, showFind] = useState(false);
     const [embeds, setEmbeds] = useState([]);
     const body = useRef();
@@ -94,6 +98,11 @@ function Reader({ page }) {
             actions: (
                 <>
                     <Button icon={search} label="Find in page" onClick={() => showFind(true)} />
+                    {app.config.canCreate && page.postType === 'page' && (
+                        <Button variant="secondary" onClick={() => app.go('new', page.id)}>
+                            New subpage
+                        </Button>
+                    )}
                     {page.canEdit && (
                         <Button variant="primary" onClick={() => app.go('edit', page.id)}>
                             Edit
@@ -136,6 +145,7 @@ function Reader({ page }) {
                     .filter(Boolean)
                     .join(' · ')}
             </p>
+            <ResharingStatus resharing={resharing} />
             {page.postType !== 'post' && <RecordProperties page={page} />}
             <div
                 className="wm-doc-body wp-mem-reading-content"
@@ -173,10 +183,20 @@ function Editor({ initial }) {
         dirty: false,
     });
     const [discard, confirm] = useState(false);
+    const [keepPrivate, setKeepPrivate] = useState(false);
+    const [previewParentId, setPreviewParentId] = useState(Number(initial.parentId || 0));
+    const [audiencePreview, setAudiencePreview] = useState(initial.initialAccessPreview || null);
+    const keepPrivateRef = useRef(false);
     const pending = useRef(null);
     const iframe = useRef();
-    const send = (command) =>
-        iframe.current?.contentWindow?.postMessage({ type: 'wp-mem:workspace', command }, location.origin);
+    const send = (command, extra = {}) =>
+        iframe.current?.contentWindow?.postMessage({ type: 'wp-mem:workspace', command, ...extra }, location.origin);
+    const togglePrivate = (value) => {
+        const next = Boolean(value);
+        keepPrivateRef.current = next;
+        setKeepPrivate(next);
+        send('set-initial-private', { value: next });
+    };
     const finish = (leave) => {
         if (leave) send('allow-unload');
         pending.current?.(leave);
@@ -205,6 +225,18 @@ function Editor({ initial }) {
         };
     }, [state.dirty]);
     useEffect(() => {
+        if (isPost || page.id) return;
+        let active = true;
+        app.api('/initial-access/preview?parentId=' + previewParentId)
+            .then((result) => {
+                if (active) setAudiencePreview(result);
+            })
+            .catch(() => {});
+        return () => {
+            active = false;
+        };
+    }, [isPost, page.id, previewParentId]);
+    useEffect(() => {
         let active = true;
         let refreshId = 0;
         const receive = (event) => {
@@ -216,6 +248,12 @@ function Editor({ initial }) {
                 return;
             const msg = event.data;
             if (msg?.type !== 'wp-mem:editor') return;
+            if (msg.event === 'ready' && keepPrivateRef.current) {
+                send('set-initial-private', { value: true });
+            }
+            if (!isPost && !initial.id && typeof msg.parent === 'number' && Number.isFinite(msg.parent)) {
+                setPreviewParentId(msg.parent);
+            }
             update((s) => ({
                 ...s,
                 title: msg.title ?? s.title,
@@ -297,6 +335,13 @@ function Editor({ initial }) {
                 >
                     Your unsaved changes will be lost.
                 </FormDialog>
+            )}
+            {!isPost && !page.id && audiencePreview && (
+                <NewPageAudienceBar
+                    preview={audiencePreview}
+                    keepPrivate={keepPrivate}
+                    onTogglePrivate={togglePrivate}
+                />
             )}
             {initial.editUrl ? (
                 <iframe className="wm-editor" ref={iframe} title="WordPress block editor" src={initial.editUrl} />
