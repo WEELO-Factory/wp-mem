@@ -652,9 +652,15 @@ function wp_mem_sharing_dispatch_email( $recipient_id, $to_email, $page_id, $kin
 		}
 	}
 
-	// Respect reply email preference when this is a non-mention reply.
-	if ( 'reply' === $kind && ! apply_filters( 'wp_mem_sharing_reply_emails_enabled', (bool) get_option( 'wp_mem_sharing_reply_emails', true ) ) ) {
-		return false;
+	// Respect per-user and site notification preferences for discussion alerts (never blocks invites).
+	if ( in_array( $kind, array( 'mention', 'reply' ), true ) ) {
+		if ( function_exists( 'wp_mem_notifications_allows' ) ) {
+			if ( ! wp_mem_notifications_allows( absint( $recipient_id ), $kind, 'email' ) ) {
+				return false;
+			}
+		} elseif ( 'reply' === $kind && ! apply_filters( 'wp_mem_sharing_reply_emails_enabled', (bool) get_option( 'wp_mem_sharing_reply_emails', true ) ) ) {
+			return false;
+		}
 	}
 
 	// Redact body preview on non-public pages, password-protected pages, or private editorial notes.
@@ -719,6 +725,13 @@ function wp_mem_sharing_add_inbox_item( $recipient_id, $entry ) {
 	$required_level = ( 'note' === $scope ) ? 'edit' : 'read';
 	if ( ! wp_mem_sharing_can( $page_id, $required_level, $recipient_id ) ) {
 		return false;
+	}
+
+	$kind = sanitize_key( (string) ( $entry['kind'] ?? 'reply' ) );
+	if ( in_array( $kind, array( 'mention', 'reply' ), true ) && function_exists( 'wp_mem_notifications_allows' ) ) {
+		if ( ! wp_mem_notifications_allows( $recipient_id, $kind, 'inbox' ) ) {
+			return false;
+		}
 	}
 
 	$existing = get_user_option( 'wp_mem_inbox', $recipient_id );
@@ -832,68 +845,91 @@ function wp_mem_sharing_notify_discussion( $post, $actor_id, $scope, $thread_id,
 	$page_title = '' !== trim( $post->post_title ) ? $post->post_title : __( 'Untitled page', 'wp-mem' );
 	$url        = wp_mem_entry_workspace_url() . '#/read/' . absint( $post->ID );
 
-	$recipients = array();
-
+	$mention_map = array();
 	foreach ( array_unique( array_map( 'absint', $mentioned_ids ) ) as $uid ) {
 		if ( $uid > 0 && $uid !== absint( $actor_id ) ) {
-			$recipients[ $uid ] = 'mention';
+			$mention_map[ $uid ] = true;
 		}
 	}
 
+	$reply_map = array();
 	foreach ( array_unique( array_map( 'absint', $participant_ids ) ) as $uid ) {
-		if ( $uid > 0 && $uid !== absint( $actor_id ) && ! isset( $recipients[ $uid ] ) ) {
-			$recipients[ $uid ] = 'reply';
+		if ( $uid > 0 && $uid !== absint( $actor_id ) ) {
+			$reply_map[ $uid ] = true;
 		}
 	}
 
+	$recipient_ids  = array_keys( $mention_map + $reply_map );
 	$required_level = ( 'note' === $scope ) ? 'edit' : 'read';
 	$email_preview  = wp_mem_sharing_format_content_for_viewer( $content, $mentions, 0 );
 
-	foreach ( $recipients as $uid => $kind ) {
+	foreach ( $recipient_ids as $uid ) {
 		if ( ! wp_mem_sharing_can( $post->ID, $required_level, $uid ) ) {
 			continue;
 		}
 
-		$is_restricted = ( 'publish' !== $post->post_status ) || ! empty( $post->post_password ) || ( 'note' === $scope );
-		$inbox_content = wp_mem_sharing_mask_legacy_page_titles( wp_strip_all_tags( (string) $content ), $mentions, $uid );
-		$excerpt       = $is_restricted
-			? ( 'mention' === $kind
-				? sprintf( __( '%s mentioned you in a private discussion.', 'wp-mem' ), $actor_name )
-				: sprintf( __( '%s replied in a private discussion.', 'wp-mem' ), $actor_name ) )
-			: wp_mem_sharing_comment_preview( $actor_name, $kind, $inbox_content );
-
-		$event_key = sprintf( '%s:%d:%s:%s', $scope, $post->ID, $event_id, $uid );
-
-		wp_mem_sharing_add_inbox_item(
-			$uid,
-			array(
-				'pageId'    => $post->ID,
-				'title'     => $page_title,
-				'message'   => $excerpt,
-				'threadId'  => $thread_id,
-				'kind'      => $kind,
-				'scope'     => $scope,
-				'eventKey'  => $event_key,
-				'actorName' => $actor_name,
-			)
-		);
-
-		$recipient = get_userdata( $uid );
-		if ( $recipient && ! empty( $recipient->user_email ) ) {
-			$subject = 'mention' === $kind
-				? sprintf( __( '[%1$s] %2$s mentioned you on "%3$s"', 'wp-mem' ), wp_specialchars_decode( get_bloginfo( 'name' ), ENT_QUOTES ), $actor_name, $page_title )
-				: sprintf( __( '[%1$s] New reply from %2$s on "%3$s"', 'wp-mem' ), wp_specialchars_decode( get_bloginfo( 'name' ), ENT_QUOTES ), $actor_name, $page_title );
-
-			wp_mem_sharing_dispatch_email(
-				$uid,
-				$recipient->user_email,
-				$post->ID,
-				$kind,
-				$subject,
-				$email_preview,
-				$url,
-				$scope
+		$is_mention = ! empty( $mention_map[ $uid ] );
+		$is_reply   = ! empty( $reply_map[ $uid ] );
+		if ( function_exists( 'wp_mem_notifications_resolve_channels' ) ) {
+			$channels = wp_mem_notifications_resolve_channels( $uid, $is_mention, $is_reply );
+		} else {
+			$fallback = $is_mention ? 'mention' : 'reply';
+			$channels = array(
+				'inbox' => $fallback,
+				'email' => $fallback,
 			);
+		}
+
+		$inbox_kind = $channels['inbox'];
+		$email_kind = $channels['email'];
+		if ( null === $inbox_kind && null === $email_kind ) {
+			continue;
+		}
+
+		if ( null !== $inbox_kind ) {
+			$is_restricted = ( 'publish' !== $post->post_status ) || ! empty( $post->post_password ) || ( 'note' === $scope );
+			$inbox_content = wp_mem_sharing_mask_legacy_page_titles( wp_strip_all_tags( (string) $content ), $mentions, $uid );
+			$excerpt       = $is_restricted
+				? ( 'mention' === $inbox_kind
+					? sprintf( __( '%s mentioned you in a private discussion.', 'wp-mem' ), $actor_name )
+					: sprintf( __( '%s replied in a private discussion.', 'wp-mem' ), $actor_name ) )
+				: wp_mem_sharing_comment_preview( $actor_name, $inbox_kind, $inbox_content );
+
+			$event_key = sprintf( '%s:%d:%s:%s', $scope, $post->ID, $event_id, $uid );
+
+			wp_mem_sharing_add_inbox_item(
+				$uid,
+				array(
+					'pageId'    => $post->ID,
+					'title'     => $page_title,
+					'message'   => $excerpt,
+					'threadId'  => $thread_id,
+					'kind'      => $inbox_kind,
+					'scope'     => $scope,
+					'eventKey'  => $event_key,
+					'actorName' => $actor_name,
+				)
+			);
+		}
+
+		if ( null !== $email_kind ) {
+			$recipient = get_userdata( $uid );
+			if ( $recipient && ! empty( $recipient->user_email ) ) {
+				$subject = 'mention' === $email_kind
+					? sprintf( __( '[%1$s] %2$s mentioned you on "%3$s"', 'wp-mem' ), wp_specialchars_decode( get_bloginfo( 'name' ), ENT_QUOTES ), $actor_name, $page_title )
+					: sprintf( __( '[%1$s] New reply from %2$s on "%3$s"', 'wp-mem' ), wp_specialchars_decode( get_bloginfo( 'name' ), ENT_QUOTES ), $actor_name, $page_title );
+
+				wp_mem_sharing_dispatch_email(
+					$uid,
+					$recipient->user_email,
+					$post->ID,
+					$email_kind,
+					$subject,
+					$email_preview,
+					$url,
+					$scope
+				);
+			}
 		}
 	}
 }

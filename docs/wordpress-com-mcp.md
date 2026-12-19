@@ -164,7 +164,7 @@ Each issue covers the feature and its agent workflow. Suite links appear when th
 
 - **[269 · Review devices and end sessions](https://github.com/WEELO-Factory/wp-mem/issues/350)** · Pending implementation
 
-- **[200 · Choose notification channels and events](https://github.com/WEELO-Factory/wp-mem/issues/351)** · Pending implementation
+- **[200 · Choose notification channels and events](https://github.com/WEELO-Factory/wp-mem/issues/351)** · `get-notification-preferences`, `set-notification-preferences` · [Tests](../tests/abilities/launch-351.php)
 
 - **[323 · Workspace administration](https://github.com/WEELO-Factory/wp-mem/issues/352)** · Pending implementation
 

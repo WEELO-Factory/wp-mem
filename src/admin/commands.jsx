@@ -26,6 +26,7 @@ import {
     taskGuidance,
 } from './commands.mjs';
 import { FormDialog, Loading, post, query, useRequest, useResource, useWorkspace } from './ui.jsx';
+import { NotificationSettings } from './notifications.jsx';
 
 const sizes = { __nextHasNoMarginBottom: true, __next40pxDefaultSize: true };
 const freshDraft = () => ({
@@ -46,6 +47,7 @@ export function CoreCommands() {
             [
                 ['home', 'Home'],
                 ['inbox', 'Inbox'],
+                ['notification-settings', 'Notification settings'],
                 ['databases', 'Databases'],
                 ['search', 'Search workspace with filters'],
                 ['help', 'Workspace help'],
@@ -61,7 +63,7 @@ export function CoreCommands() {
                 label: 'wp-mem · ' + label,
                 callback({ close }) {
                     close();
-                    if (['search', 'help', 'capture'].includes(name)) open(name);
+                    if (['search', 'help', 'capture', 'notification-settings'].includes(name)) open(name);
                     else app.go(name);
                 },
             })),
@@ -117,6 +119,7 @@ export function Commands() {
     }, [app, open]);
     if (dialog === 'help') return <Help />;
     if (dialog === 'search') return <Search />;
+    if (dialog === 'notification-settings') return <NotificationSettings />;
     if (dialog !== 'capture') return null;
     return <Capture draft={draft} setDraft={setDraft} />;
 }
@@ -220,6 +223,11 @@ function Search() {
         [
             { id: 'home', title: 'Home' },
             { id: 'inbox', title: 'Inbox' },
+            {
+                id: 'notification-settings',
+                title: 'Notification settings',
+                keywords: ['notifications', 'email', 'inbox', 'mentions', 'replies', 'alerts', 'preferences'],
+            },
             { id: 'databases', title: 'Databases' },
             { id: 'help', title: 'Help' },
             ...(app.config.canCreatePost ? [{ id: 'new-post', title: 'New post' }] : []),
@@ -232,7 +240,7 @@ function Search() {
         ],
         q
     );
-    const run = (name) => (['capture', 'help'].includes(name) ? open(name) : app.go(name));
+    const run = (name) => (['capture', 'help', 'notification-settings'].includes(name) ? open(name) : app.go(name));
     return (
         <Modal title="Search workspace" focusOnMount="firstContentElement" onRequestClose={close} size="medium">
             <Flex direction="column" expanded={false} justify="flex-start" gap={3} align="stretch">
@@ -343,7 +351,7 @@ function Help() {
 }
 
 export function Inbox() {
-    const { app, inbox } = useWorkspace();
+    const { app, inbox, open } = useWorkspace();
     useEffect(() => {
         inbox.retry();
     }, []);
@@ -365,15 +373,20 @@ export function Inbox() {
             gap={3}
             align="stretch"
         >
-            <Flex>
+            <Flex wrap>
                 <h1>Inbox</h1>
-                <Button
-                    disabled={!inbox.data.unread}
-                    variant="secondary"
-                    onClick={() => mark({ all: true, read: true })}
-                >
-                    Mark all read
-                </Button>
+                <Flex gap={2} justify="flex-end" expanded={false} wrap>
+                    <Button variant="secondary" onClick={() => open('notification-settings')}>
+                        Notification settings
+                    </Button>
+                    <Button
+                        disabled={!inbox.data.unread}
+                        variant="secondary"
+                        onClick={() => mark({ all: true, read: true })}
+                    >
+                        Mark all read
+                    </Button>
+                </Flex>
             </Flex>
             {!inbox.data.items.length && <p>No updates yet.</p>}
             {inbox.data.items.map((item) => (
