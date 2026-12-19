@@ -155,12 +155,18 @@ function wp_mem_tree_can_read_page( $post, $user_id = 0 ) {
 		return false;
 	}
 
+	if ( function_exists( 'wp_mem_permissions_record_db_id' ) && wp_mem_permissions_record_db_id( $post ) !== 0 ) {
+		if ( ! function_exists( 'wp_mem_record_has_parent_access' ) || ! wp_mem_record_has_parent_access( $post->ID, $user_id ) ) {
+			return false;
+		}
+	}
+
 	$can_edit    = wp_mem_tree_can_edit_page( $post, $user_id );
 	$is_author   = (int) $post->post_author === $user_id;
 	$shared_read = function_exists( 'wp_mem_sharing_can' ) && (bool) wp_mem_sharing_can( $post->ID, 'read', $user_id );
 
-	// Guard password-protected pages: require author, edit capability, or unlocked password cookie.
-	if ( ! empty( $post->post_password ) && ! $can_edit && ! $is_author ) {
+	// Guard password-protected pages: require author, core edit capability, or unlocked password cookie.
+	if ( ! empty( $post->post_password ) && ! user_can( $user_id, 'edit_post', $post->ID ) && ! $is_author ) {
 		if ( $user_id !== get_current_user_id() || ! function_exists( 'post_password_required' ) || post_password_required( $post ) ) {
 			return false;
 		}

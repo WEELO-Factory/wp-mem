@@ -369,7 +369,7 @@ function Toolbar() {
     const controls = (
         <>
             {actions}
-            {page && <SharingActions />}
+            {(page || database) && <SharingActions />}
             {(page || database) && <TransferActions />}
         </>
     );

@@ -141,8 +141,17 @@ function wp_mem_document_can_edit( $post ) {
 	if ( ! is_user_logged_in() || ! current_user_can( 'read' ) ) {
 		return false;
 	}
-	if ( in_array( $post->post_status, array( 'trash', 'inherit' ), true ) ) {
+	if ( in_array( $post->post_status, array( 'trash', 'auto-draft', 'inherit' ), true ) ) {
 		return false;
+	}
+
+	if ( function_exists( 'wp_mem_permissions_record_db_id' ) && wp_mem_permissions_record_db_id( $post ) !== 0 ) {
+		if ( ! function_exists( 'wp_mem_record_has_parent_access' ) || ! wp_mem_record_has_parent_access( $post->ID, get_current_user_id() ) ) {
+			return false;
+		}
+		if ( function_exists( 'wp_mem_permissions_can_edit_record' ) && wp_mem_permissions_can_edit_record( $post ) ) {
+			return true;
+		}
 	}
 
 	if ( current_user_can( 'edit_post', $post->ID ) ) {
@@ -167,7 +176,7 @@ function wp_mem_document_is_password_locked( $post ) {
 	if ( empty( $post->post_password ) ) {
 		return false;
 	}
-	if ( wp_mem_document_can_edit( $post ) ) {
+	if ( current_user_can( 'edit_post', $post->ID ) ) {
 		return false;
 	}
 	return function_exists( 'post_password_required' ) ? (bool) post_password_required( $post ) : true;
@@ -197,6 +206,12 @@ function wp_mem_document_can_read( $post ) {
 
 	if ( wp_mem_document_is_password_locked( $post ) ) {
 		return false;
+	}
+
+	if ( function_exists( 'wp_mem_permissions_record_db_id' ) && wp_mem_permissions_record_db_id( $post ) !== 0 ) {
+		if ( ! function_exists( 'wp_mem_record_has_parent_access' ) || ! wp_mem_record_has_parent_access( $post->ID, get_current_user_id() ) ) {
+			return false;
+		}
 	}
 
 	$can_edit = wp_mem_document_can_edit( $post );
@@ -420,6 +435,9 @@ function wp_mem_document_sanitize_html( $html ) {
  */
 function wp_mem_document_render_content( $post ) {
 	$raw_content = isset( $post->post_content ) ? (string) $post->post_content : '';
+	if ( '' !== trim( $raw_content ) && function_exists( 'wp_mem_permissions_filter_blocks_for_viewer' ) ) {
+		$raw_content = wp_mem_permissions_filter_blocks_for_viewer( $raw_content );
+	}
 	$rendered    = '';
 
 	if ( '' !== trim( $raw_content ) ) {

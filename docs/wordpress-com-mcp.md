@@ -168,7 +168,7 @@ Each issue covers the feature and its agent workflow. Suite links appear when th
 
 - **[323 · Workspace administration](https://github.com/WEELO-Factory/wp-mem/issues/352)** · Pending implementation
 
-- **[227 · Access to read, comment, edit or manage content](https://github.com/WEELO-Factory/wp-mem/issues/353)** · Pending implementation
+- **[227 · Access to read, comment, edit or manage content](https://github.com/WEELO-Factory/wp-mem/issues/353)** · `get-page-sharing`, `grant-page-access`, `revoke-page-grant`, `update-page-grant` · [Tests](../tests/abilities/launch-353.php)
 
 - **[224 · Initial access for new pages](https://github.com/WEELO-Factory/wp-mem/issues/354)** · Pending implementation
 

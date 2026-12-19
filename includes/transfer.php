@@ -291,6 +291,12 @@ function wp_mem_transfer_can_read_page( $post ) {
 		return false;
 	}
 
+	if ( function_exists( 'wp_mem_permissions_record_db_id' ) && wp_mem_permissions_record_db_id( $post ) !== 0 ) {
+		if ( ! function_exists( 'wp_mem_record_has_parent_access' ) || ! wp_mem_record_has_parent_access( $post->ID, get_current_user_id() ) ) {
+			return false;
+		}
+	}
+
 	if ( 'publish' === $post->post_status ) {
 		return current_user_can( 'read_post', $post->ID ) || wp_mem_transfer_sharing_can( $post->ID, 'read' );
 	}
@@ -2168,6 +2174,9 @@ function wp_mem_transfer_page_attachments( $page_id ) {
 		if ( ! ( $att instanceof WP_Post ) ) {
 			continue;
 		}
+		if ( function_exists( 'wp_mem_permissions_can_access_attachment' ) && ! wp_mem_permissions_can_access_attachment( $att ) ) {
+			continue;
+		}
 		$url = wp_get_attachment_url( $att->ID );
 		if ( ! $url ) {
 			continue;
@@ -2369,12 +2378,15 @@ function wp_mem_transfer_rest_export_page( WP_REST_Request $request ) {
 		return new WP_Error( 'wp_mem_forbidden', __( 'You do not have permission to export this page.', 'wp-mem' ), array( 'status' => 403 ) );
 	}
 
-	$title       = html_entity_decode( get_the_title( $post ), ENT_QUOTES | ENT_HTML5, 'UTF-8' );
-	$slug        = sanitize_title( $title );
-	$base_name   = '' !== $slug ? $slug : 'page-' . $page_id;
-	$raw_html    = function_exists( 'do_blocks' ) ? do_blocks( $post->post_content ) : $post->post_content;
-	$clean_html  = wp_kses_post( $raw_html );
-	$attachments = wp_mem_transfer_page_attachments( $page_id );
+	$title        = html_entity_decode( get_the_title( $post ), ENT_QUOTES | ENT_HTML5, 'UTF-8' );
+	$slug         = sanitize_title( $title );
+	$base_name    = '' !== $slug ? $slug : 'page-' . $page_id;
+	$safe_content = function_exists( 'wp_mem_permissions_filter_blocks_for_viewer' )
+		? wp_mem_permissions_filter_blocks_for_viewer( (string) $post->post_content )
+		: (string) $post->post_content;
+	$raw_html     = function_exists( 'do_blocks' ) ? do_blocks( $safe_content ) : $safe_content;
+	$clean_html   = wp_kses_post( $raw_html );
+	$attachments  = wp_mem_transfer_page_attachments( $page_id );
 
 	// Filter attachments to those not already referenced in body HTML.
 	$extra_attachments = array();
