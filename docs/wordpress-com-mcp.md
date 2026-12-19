@@ -41,6 +41,17 @@ Start with a test site. These are ability inputs, separate from the server’s s
 - Invitations and mentions can send real email. Treat newly issued sharing URLs and redemption tokens as secrets. A page grant applies only to the named page and confers no site role.
 - Use `preview-import` before `import-content`. Preview uses a POST body to keep file data out of URLs and therefore needs write access. Send a filename and text or base64 content, never a path. Host request limits can be lower than the plugin’s limits.
 
+## Quick capture
+
+Read `wp-mem/get-workspace-help` with `{"topic":"capture"}` and check `wp-mem/list-capture-destinations` before saving. If `canCreate` is false, this account cannot capture notes or tasks.
+
+- Use `wp-mem/quick-capture` with `{"kind":"note","text":"Review the handoff"}` to save a draft page under **Personal**. People who can edit the draft can read it. To share it with another account, use **Share** on the saved page or `wp-mem/grant-page-access` with the returned page ID.
+- For a database task, pass `{"kind":"task","title":"Review the handoff","databaseId":42}` with an editable database ID from the destinations list. If the list is empty, ask for edit access or use `wp-mem/create-database` first. The workspace form requires a database for tasks. The ability also supports standalone task pages when you omit `databaseId`.
+
+## Find shared work
+
+Use `wp-mem/get-tree` with `{"section":"shared"}` for shared pages and `wp-mem/list-databases` for readable databases. If nothing appears, call `wp-mem/get-workspace-help` with `{"query":"shared"}` for instructions on asking for access. Empty results only describe what the signed-in account can see.
+
 ## Verify the integration
 
 The [test setup](../tests/e2e/README.md#run-locally) uses disposable WordPress and SQLite installs with intercepted mail. The ability suites use Node.js, PHP with DOM, GD, mbstring, PDO SQLite and ZIP, curl and unzip. They need no account, browser or hosted credentials.

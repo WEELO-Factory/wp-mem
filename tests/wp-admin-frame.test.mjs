@@ -1,6 +1,19 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { isWorkspaceEmpty } from '../src/admin/frame.mjs';
 import { casesFor } from './support/unit.mjs';
 
 const check = casesFor('admin/frame');
+
+test('#30 an empty workspace requires both permission-filtered lists to have loaded successfully', () => {
+    const tree = { pages: [] };
+    const directory = { databases: [] };
+    assert.equal(isWorkspaceEmpty(undefined, directory), false);
+    assert.equal(isWorkspaceEmpty(tree, undefined), false);
+    assert.equal(isWorkspaceEmpty({ pages: [{ id: 7 }] }, directory), false);
+    assert.equal(isWorkspaceEmpty(tree, { databases: [{ id: 8 }] }), false);
+    assert.equal(isWorkspaceEmpty(tree, directory), true);
+});
 
 check(
     80,

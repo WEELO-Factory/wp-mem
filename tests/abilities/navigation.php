@@ -270,9 +270,16 @@ mcp_feature( 32 );
 // #33 — Quick capture destinations & note/task capture + reader denial
 // ---------------------------------------------------------------------------
 wp_set_current_user( 1 );
-$launch_db_res = wp_mem_mcp_request( 'POST', '/databases', array( 'title' => 'Q2 Launch' ) );
-mcp_assert( ! is_wp_error( $launch_db_res ), 'Failed to create Q2 Launch database' );
-$launch_db_id = (int) ( $launch_db_res['database']['id'] ?? $launch_db_res['id'] ?? 0 );
+$empty_dests = mcp_call( 'list-capture-destinations' );
+mcp_assert( $empty_dests['canCreate'] && empty( $empty_dests['databases'] ), '#33 a creator can capture notes before setting up any task databases' );
+$capture_help = mcp_call( 'get-workspace-help', array( 'topic' => 'capture' ) );
+$capture_text = implode( ' ', $capture_help['topics'][0]['steps'] );
+mcp_assert( str_contains( $capture_text, 'draft page under Personal' ) && str_contains( $capture_text, 'can edit the draft' ) && str_contains( $capture_text, 'choose Share' ), '#33 capture help explains where notes go and who can see them' );
+mcp_assert( str_contains( $capture_text, 'database you can edit' ) && str_contains( $capture_text, 'New database' ), '#33 capture help explains how to get a task destination' );
+mcp_assert( in_array( 'wp-mem/create-database', $capture_help['topics'][0]['registeredAbilities'], true ), '#33 agents can discover how to create a missing task destination' );
+
+$launch_db_res = mcp_call( 'create-database', array( 'title' => 'Q2 Launch', 'visibility' => 'workspace' ) );
+$launch_db_id  = (int) $launch_db_res['database']['id'];
 mcp_assert( $launch_db_id > 0, 'Q2 Launch database ID must be positive' );
 
 $dests_admin = mcp_call( 'list-capture-destinations' );
@@ -292,6 +299,8 @@ $cap_note = mcp_call(
 mcp_assert( 'note' === $cap_note['kind'] && 'draft' === $cap_note['status'], '#33 captured note saved as draft' );
 mcp_assert( 0 === $cap_note['databaseId'], '#33 note has no databaseId' );
 mcp_assert( 'draft' === get_post_status( $cap_note['id'] ), '#33 note persisted as draft in DB' );
+$note_tree = mcp_call( 'get-tree', array( 'section' => 'personal' ) );
+mcp_assert( in_array( $cap_note['id'], $nav_ids( $note_tree['sections']['personal'] ), true ), '#33 default note is listed in Personal' );
 
 // Duplicate clientRequestId returns existing item without duplicating.
 $cap_note_dup = mcp_call(
@@ -346,6 +355,7 @@ wp_set_current_user( 3 );
 $dests_reader = mcp_call( 'list-capture-destinations' );
 mcp_assert( false === $dests_reader['canCreate'], '#33 reader cannot capture' );
 mcp_assert( empty( $dests_reader['databases'] ), '#33 reader sees no capture databases' );
+mcp_denied( 'get-document', array( 'pageId' => $cap_note['id'] ), 403 );
 mcp_denied( 'quick-capture', array( 'kind' => 'note', 'title' => 'Unauthorized Note' ), 403 );
 mcp_denied( 'quick-capture', array( 'kind' => 'task', 'title' => 'Unauthorized Task', 'databaseId' => $launch_db_id ), 403 );
 mcp_feature( 33 );
@@ -730,6 +740,14 @@ mcp_assert( 0 === $missing_help['total'] && empty( $missing_help['topics'] ), '#
 
 // Reader receives tailored read-only help guidance without New page / Quick capture actions.
 wp_set_current_user( 3 );
+$shared_help = mcp_call( 'get-workspace-help', array( 'query' => 'shared' ) );
+mcp_assert( 1 === $shared_help['total'] && 'sharing' === $shared_help['topics'][0]['id'], '#39 reader can find shared material guidance' );
+$shared_topic = $shared_help['topics'][0];
+$shared_steps = implode( ' ', $shared_topic['steps'] );
+mcp_assert( str_contains( $shared_steps, 'under Shared in the sidebar' ) && str_contains( $shared_steps, 'Ask the page owner' ) && str_contains( $shared_steps, 'site administrator' ), '#39 reader help describes finding and requesting access to pages and databases' );
+mcp_assert( ! array_diff( array( 'wp-mem/get-tree', 'wp-mem/list-databases' ), $shared_topic['registeredAbilities'] ), '#39 shared material guidance links to filtered listings' );
+mcp_assert( ! str_contains( wp_json_encode( $shared_help ), 'Executive Plan' ), '#39 help does not reveal restricted titles' );
+
 $reader_help_edit = mcp_call( 'get-workspace-help', array( 'topic' => 'editing' ) );
 $reader_edit_text = implode( ' ', $reader_help_edit['topics'][0]['steps'] );
 mcp_assert( ! str_contains( $reader_edit_text, 'New page' ), '#39 reader editing help omits New page' );
@@ -738,6 +756,7 @@ mcp_assert( ! in_array( 'wp-mem/create-document', $reader_help_edit['topics'][0]
 $reader_help_cap = mcp_call( 'get-workspace-help', array( 'topic' => 'capture' ) );
 mcp_assert( str_contains( implode( ' ', $reader_help_cap['topics'][0]['steps'] ), 'Quick capture requires page creation permissions.' ), '#39 reader capture topic matches buildHelpTopics read-only copy' );
 mcp_assert( ! in_array( 'wp-mem/quick-capture', $reader_help_cap['topics'][0]['abilities'], true ), '#39 reader capture abilities exclude quick-capture' );
+mcp_assert( ! in_array( 'wp-mem/create-database', $reader_help_cap['topics'][0]['abilities'], true ), '#39 reader capture help excludes database creation' );
 
 $reader_help_keys = mcp_call( 'get-workspace-help', array( 'topic' => 'shortcuts', 'platform' => 'mac' ) );
 $reader_key_labels = array_column( $reader_help_keys['topics'][0]['shortcuts'], 'label' );

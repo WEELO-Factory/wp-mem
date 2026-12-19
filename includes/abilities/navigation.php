@@ -1359,22 +1359,27 @@ function wp_mem_mcp_navigation_get_workspace_help( array $input ): array {
 		);
 	}
 
-	$capture_steps = $perms['canCreate']
-		? array(
+	if ( $perms['canCreate'] ) {
+		$capture_steps = array(
 			"Press {$shift}K (or click Quick capture) to jot down a note or task without losing your current page.",
-			$has_databases
-				? 'Switch to Task to file an item with status To do into any database you can edit.'
-				: 'Switch to Task to save a task with status To do.',
-			"Press {$shift}U (or click Inbox) to review permitted updates and mark them read.",
-		)
-		: array(
+			'Your note will be saved as a draft page under Personal. You and anyone who can edit the draft can read it. To give others access, open the saved page and choose Share.',
+		);
+		$capture_abilities = array( 'wp-mem/list-capture-destinations', 'wp-mem/quick-capture' );
+		if ( $has_databases ) {
+			$capture_steps[]     = 'Choose Task and select a database to save a To do item.';
+			$capture_steps[]     = 'Tasks need a database you can edit. Choose New database in the sidebar or ask a site administrator for edit access.';
+			$capture_abilities[] = 'wp-mem/create-database';
+		}
+		$capture_steps[] = "Press {$shift}U (or click Inbox) to review permitted updates and mark them read.";
+	} else {
+		$capture_steps = array(
 			"Press {$shift}U (or click Inbox) to review updates on pages you can read and mark them read.",
 			'Quick capture requires page creation permissions.',
 		);
-
-	$capture_abilities = $perms['canCreate']
-		? array( 'wp-mem/list-capture-destinations', 'wp-mem/quick-capture', 'wp-mem/get-inbox', 'wp-mem/mark-inbox-read' )
-		: array( 'wp-mem/get-inbox', 'wp-mem/mark-inbox-read' );
+		$capture_abilities = array();
+	}
+	$capture_abilities[] = 'wp-mem/get-inbox';
+	$capture_abilities[] = 'wp-mem/mark-inbox-read';
 
 	$topics = array(
 		array(
@@ -1415,16 +1420,18 @@ function wp_mem_mcp_navigation_get_workspace_help( array $input ): array {
 			'id'         => 'sharing',
 			'title'      => 'Sharing and discussions',
 			'summary'    => 'Manage page access, guest links, and page discussions.',
-			'keywords'   => array( 'share', 'sharing', 'permissions', 'access', 'guest', 'discussion', 'mention', 'collaborate' ),
+			'keywords'   => array( 'share', 'shared', 'sharing', 'permissions', 'access', 'invite', 'guest', 'discussion', 'mention', 'collaborate' ),
 			'steps'      => array(
+				'Pages shared with you appear under Shared in the sidebar. Ask the page owner to invite you using the email address for this account, then open the invitation link.',
+				'Check All databases in the sidebar. If you’re missing a database, ask a site administrator for access.',
 				'Open a page and use the header actions to open Share or Discuss.',
-				'Grant or revoke read, comment, or edit access per page without leaving the workspace.',
+				'If you manage the page, use Share to grant or revoke access.',
 				'Mentions and page updates appear in Inbox for users with access to that page.',
 			),
 			'shortcuts'  => array(),
 			'abilities'  => $perms['canEditPages']
-				? array( 'wp-mem/get-page-sharing', 'wp-mem/get-discussions', 'wp-mem/get-inbox' )
-				: array( 'wp-mem/get-discussions', 'wp-mem/get-inbox' ),
+				? array( 'wp-mem/get-tree', 'wp-mem/list-databases', 'wp-mem/get-page-sharing', 'wp-mem/get-discussions', 'wp-mem/get-inbox' )
+				: array( 'wp-mem/get-tree', 'wp-mem/list-databases', 'wp-mem/get-discussions', 'wp-mem/get-inbox' ),
 		);
 	}
 

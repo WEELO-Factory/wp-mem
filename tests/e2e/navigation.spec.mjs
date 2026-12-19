@@ -101,6 +101,47 @@ test('#29 keeps sidebar branch state per user and hides restricted pages from re
 
 // #30 — Separate personal and shared areas in the sidebar
 
+test('#30 guides a reader from an empty workspace to shared pages without revealing private material', async ({ site }) => {
+    const handoff = await site.createPage('Instructor handoff', 'Unpublished outline', { status: 'draft' });
+    await site.post('/wp-mem/v1/databases', { title: 'Private roster', visibility: 'private' });
+    const reader = await site.login('reader');
+    await site.open(reader);
+    const content = reader.locator('#wm-content');
+    const restricted = /Instructor handoff|Unpublished outline|Private roster/;
+    await expect(content).toContainText('under Shared in the sidebar');
+    await expect(content).toContainText('Ask the page owner');
+    await expect(content.getByRole('button', { name: 'All databases' })).toBeVisible();
+    await expect(reader.locator('body')).not.toContainText(restricted);
+
+    await content.getByRole('button', { name: 'Search workspace' }).click();
+    const dialog = reader.getByRole('dialog', { name: 'Search workspace' });
+    const search = dialog.getByRole('searchbox');
+    await search.fill('instructor');
+    await expect(dialog).toContainText('No matching results.');
+    await expect(dialog).toContainText('Ask the page owner');
+    await expect(dialog).not.toContainText(restricted);
+    await search.clear();
+    await expect(dialog).toContainText('Ask the page owner');
+    await search.press('Escape');
+
+    await content.getByRole('button', { name: 'All databases' }).click();
+    await expect(content).toContainText('ask a site administrator for access');
+    await expect(content).not.toContainText(restricted);
+    await expect(content.getByRole('button', { name: 'New database' })).toHaveCount(0);
+
+    await site.post(`/wp-mem/v1/sharing/pages/${handoff}/grants`, { user_id: 3, level: 'view' });
+    await site.open(reader);
+    await reloadWorkspace(reader);
+    await expect(sidebarPanel(reader, 'Shared')).toContainText('Instructor handoff');
+    await expect(content).toContainText('Instructor handoff');
+    await expect(content).not.toContainText('Ask the page owner');
+    await expect(reader.locator('body')).not.toContainText('Private roster');
+    await content.getByRole('button', { name: 'Search workspace' }).click();
+    await search.fill('instructor');
+    await expect(dialog.getByRole('menuitem', { name: /Instructor handoff/ })).toBeVisible();
+    await expect(dialog).not.toContainText('Ask the page owner');
+});
+
 test('#30 separates personal drafts from shared pages in the sidebar for each user', async ({ page, site }) => {
     await site.createPage('Draft Memo', '<p>Admin private notes.</p>', { status: 'draft' });
     await site.createPage('Q3 Launch', '<p>Shared roadmap.</p>');
@@ -362,10 +403,13 @@ test('#33 captures a quick note without leaving the current page and saves it as
     await page.locator('#wm-sidebar [data-wm-action="capture"]').click();
     const dialog = page.getByRole('dialog', { name: 'Quick capture' });
     await expect(dialog).toBeVisible();
+    await expect(dialog).toContainText('draft page under Personal');
+    await expect(dialog).toContainText('anyone who can edit the draft can read it');
+    await expect(dialog).toContainText('choose Share');
     await expect(dialog.getByRole('button', { name: 'Save', exact: true })).toBeDisabled();
 
     await dialog.getByLabel('Title').fill('Follow up on webhook retries');
-    await dialog.getByLabel('Note').fill('Check backoff timing with platform team.');
+    await dialog.getByLabel('Details').fill('Check backoff timing with platform team.');
     await dialog.getByRole('button', { name: 'Save', exact: true }).click();
 
     await expect(dialog).toHaveCount(0);
@@ -387,6 +431,15 @@ test('#33 captures a quick note without leaving the current page and saves it as
     await reloadWorkspace(page);
     await expect(page.locator('#wm-content h1')).toHaveText('Follow up on webhook retries');
     await expect(page.locator('.wm-doc-body')).toContainText('Check backoff timing with platform team.');
+    await expect(page.getByRole('button', { name: 'Share', exact: true })).toBeVisible();
+
+    const editor = await site.login('editor');
+    await site.open(editor);
+    await expect(sidebarPanel(editor, 'Shared')).toContainText('Follow up on webhook retries');
+    const reader = await site.login('reader');
+    await site.open(reader);
+    await expect(treeRow(reader, 'API Spec')).toBeVisible();
+    await expect(treeRow(reader, 'Follow up on webhook retries')).toHaveCount(0);
 });
 
 test('#33 captures a task with due date into a chosen database without leaving the current page', async ({
@@ -407,9 +460,11 @@ test('#33 captures a task with due date into a chosen database without leaving t
     const dialog = page.getByRole('dialog', { name: 'Quick capture' });
     await expect(dialog).toBeVisible();
 
-    await dialog.getByLabel('Type').selectOption('task');
+    await dialog.getByRole('radio', { name: 'Task' }).check();
+    await expect(dialog.getByRole('radio', { name: 'Task' })).toBeChecked();
+    await expect(dialog).not.toContainText('draft page under Personal');
     await dialog.getByLabel('Title').fill('Finalize DNS cutover');
-    await dialog.getByLabel('Note').fill('Verify TTL 24 hours ahead.');
+    await dialog.getByLabel('Details').fill('Verify TTL 24 hours ahead.');
     await expect(dialog.getByRole('button', { name: 'Save', exact: true })).toBeDisabled();
 
     await dialog.getByLabel('Database').selectOption(String(launchDbId));
@@ -433,6 +488,52 @@ test('#33 captures a task with due date into a chosen database without leaving t
     await expect(page).toHaveURL(new RegExp(`#/database/${onboardingDbId}$`));
     await expect(page.locator('#wm-content')).toContainText('Onboarding');
     await expect(page.locator('#wm-content')).not.toContainText('Finalize DNS cutover');
+});
+
+test('#33 switching to Task by keyboard explains missing databases and preserves the draft', async ({ page, site }) => {
+    await site.open(page);
+    await page.locator('#wm-sidebar [data-wm-action="capture"]').click();
+    const dialog = page.getByRole('dialog', { name: 'Quick capture' });
+    const note = dialog.getByRole('radio', { name: 'Note' });
+    const task = dialog.getByRole('radio', { name: 'Task' });
+    const save = dialog.getByRole('button', { name: 'Save', exact: true });
+    await expect(note).toBeChecked();
+    await dialog.getByLabel('Details').fill('Confirm replay period');
+    await expect(save).toBeEnabled();
+
+    await note.click();
+    await note.press('ArrowDown');
+    await expect(task).toBeChecked();
+    await expect(dialog).toContainText('Tasks need a database you can edit');
+    await expect(dialog).toContainText('New database');
+    await expect(dialog.getByRole('combobox', { name: 'Database' })).toHaveCount(0);
+    await expect(save).toBeDisabled();
+
+    await task.press('ArrowUp');
+    await expect(note).toBeChecked();
+    await expect(dialog.getByLabel('Details')).toHaveValue('Confirm replay period');
+    await expect(dialog).toContainText('draft page under Personal');
+    await expect(save).toBeEnabled();
+
+    await task.check();
+    await dialog.getByRole('button', { name: 'Cancel' }).click();
+    await page.locator('#wm-sidebar [data-wm-action="new-database"]').click();
+    const create = page.getByRole('dialog', { name: 'Create database' });
+    await create.getByLabel('Name', { exact: true }).fill('Support');
+    await create.getByRole('button', { name: 'Create', exact: true }).click();
+    await expect(page.getByRole('heading', { name: 'Support', level: 1 })).toBeVisible();
+    const databaseId = page.url().match(/#\/database\/(\d+)/)[1];
+    await page.locator('#wm-sidebar [data-wm-action="capture"]').click();
+    await expect(task).toBeChecked();
+    await expect(dialog.getByLabel('Details')).toHaveValue('Confirm replay period');
+    await dialog.getByLabel('Database').selectOption({ label: 'Support' });
+    await expect(save).toBeEnabled();
+
+    await dialog.getByRole('button', { name: 'Cancel' }).click();
+    await site.api('DELETE', '/wp-mem/v1/databases/' + databaseId);
+    await page.locator('#wm-sidebar [data-wm-action="capture"]').click();
+    await expect(dialog).toContainText('Tasks need a database you can edit');
+    await expect(save).toBeDisabled();
 });
 
 test('#33 hides Quick capture from read-only users and ignores its keyboard shortcut', async ({ site }) => {
@@ -992,4 +1093,10 @@ test('#39 tailors in-product help guidance to read-only permissions for readers'
 
     await modal.getByRole('button', { name: 'Quick capture and Inbox', exact: true }).click();
     await expect(modal).toContainText('Quick capture requires page creation permissions.');
+
+    await modal.getByRole('searchbox', { name: 'Filter help' }).fill('shared');
+    const sharing = modal.getByRole('button', { name: 'Sharing and discussions' });
+    if ((await sharing.getAttribute('aria-expanded')) !== 'true') await sharing.click();
+    await expect(modal).toContainText('Ask the page owner');
+    await expect(modal).toContainText('ask a site administrator for access');
 });

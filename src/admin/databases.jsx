@@ -18,6 +18,7 @@ import {
     TextareaControl,
 } from '@wordpress/components';
 import { chevronLeft, chevronRight, database, moreVertical, plus, trash } from '@wordpress/icons';
+import { databaseAccessGuidance } from './commands.mjs';
 import {
     buildCalendarMonth,
     buildQueryString,
@@ -226,7 +227,7 @@ export function Directory() {
                     </Button>
                 )}
             </Flex>
-            {!databases.length && <p>No databases yet.</p>}
+            {!databases.length && <p>No databases to show. {databaseAccessGuidance}</p>}
             {databases.map((db) => (
                 <Card key={db.id}>
                     <CardBody>
