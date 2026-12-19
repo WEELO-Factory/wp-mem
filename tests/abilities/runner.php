@@ -1,6 +1,6 @@
 <?php
 /** Run one integration suite inside a disposable, activated WordPress install. */
-if ( 'cli' !== PHP_SAPI || getcwd() !== realpath( getenv( 'WP_MEM_E2E_ROOT' ) ) || ! preg_match( '/^[a-z-]+$/D', $argv[1] ?? '' ) ) {
+if ( 'cli' !== PHP_SAPI || getcwd() !== realpath( getenv( 'WP_MEM_E2E_ROOT' ) ) || ! preg_match( '/^(?:[a-z-]+|launch-[0-9]+)$/D', $argv[1] ?? '' ) ) {
 	exit( 1 );
 }
 $_SERVER['HTTP_HOST']       = '127.0.0.1';
@@ -29,9 +29,18 @@ function mcp_assert( $condition, string $message ) {
 	}
 }
 
+function mcp_feature_ids(): array {
+	static $ids;
+	if ( ! isset( $ids ) ) {
+		$launch = json_decode( file_get_contents( dirname( __DIR__ ) . '/launch.json' ), true, 512, JSON_THROW_ON_ERROR );
+		$ids    = array_merge( range( 4, 76 ), array_keys( $launch ) );
+	}
+	return $ids;
+}
+
 function mcp_feature( int $id ) {
 	global $report;
-	mcp_assert( $id >= 4 && $id <= 76, "Unknown roadmap feature #$id" );
+	mcp_assert( in_array( $id, mcp_feature_ids(), true ), "Unknown roadmap feature #$id" );
 	$report['features'][] = $id;
 }
 

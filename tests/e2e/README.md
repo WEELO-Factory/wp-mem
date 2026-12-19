@@ -44,6 +44,15 @@ The [setup script](setup.mjs) installs the checked-out plugin on a temporary Wor
 
 Use the [fixtures](fixtures.mjs) to create prerequisites through the real REST API. Perform the action being tested in the browser and verify the outcome a person would see. Use a second account for access checks. Avoid fixed sleeps and shared data between cases. A saved change should survive reopening the page.
 
+## Launch settings
+
+[Launch issues](../launch.json) map GitHub issue numbers to the settings marked **Launch** in the catalog.
+For issue N, add `tests/launch-N.test.mjs`, `tests/e2e/launch-N.spec.mjs` and `tests/abilities/launch-N.php` in the same change.
+Use `#N ` at the start of unit and browser test names. Add 2–5 runnable browser cases.
+Register the issue number in the relevant abilities and call `mcp_feature( N )` in the PHP suite after testing those abilities.
+Run `node tests/abilities/run.mjs --write-index` and include the updated [MCP index](../../docs/wordpress-com-mcp.md#launch-settings).
+Coverage checks apply independently as each feature arrives. A partial set of suites fails the build.
+
 ## Feature index
 
 Follow the feature name for its original issue, the test prefix for the suite, or the last column for the browser test issue. The [abilities suite](abilities.spec.mjs) also checks that documents, media, links, database rows and share links created through WordPress Abilities work in Gutenberg and the workspace.
