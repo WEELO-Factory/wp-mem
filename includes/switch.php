@@ -326,7 +326,7 @@ function wp_mem_switch_login_redirect( $destination, $requested, $user ) {
 		return '';
 	}
 	if ( ! user_can( $user, 'read' ) || 'workspace' !== wp_mem_switch_get_mode( $user->ID ) ) {
-		return $destination;
+		return '' !== $destination ? $destination : admin_url();
 	}
 	return wp_mem_entry_workspace_url();
 }

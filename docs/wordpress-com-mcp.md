@@ -156,7 +156,7 @@ Read `database.postStatus` or `record.postStatus` to confirm the result. `privat
 
 Each issue covers the feature and its agent workflow. Suite links appear when the implementation has passing coverage.
 
-- **[001 · Personal account controls](https://github.com/WEELO-Factory/wp-mem/issues/347)** · Pending implementation
+- **[001 · Personal account controls](https://github.com/WEELO-Factory/wp-mem/issues/347)** · `get-account`, `update-account` · [Tests](../tests/abilities/launch-347.php)
 
 - **[170 · Sign-in options](https://github.com/WEELO-Factory/wp-mem/issues/348)** · Pending implementation
 
