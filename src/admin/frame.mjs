@@ -8,6 +8,7 @@ const VALID_DESTINATIONS = new Set([
     'new-post',
     'databases',
     'database',
+    'roles',
 ]);
 
 // Missing data may still be loading or have failed to load.

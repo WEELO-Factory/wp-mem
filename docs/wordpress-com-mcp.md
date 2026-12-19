@@ -174,7 +174,7 @@ Each issue covers the feature and its agent workflow. Suite links appear when th
 
 - **[272 · Who can share content with others](https://github.com/WEELO-Factory/wp-mem/issues/355)** · Pending implementation
 
-- **[252 · Roles and their capabilities](https://github.com/WEELO-Factory/wp-mem/issues/356)** · Pending implementation
+- **[252 · Roles and their capabilities](https://github.com/WEELO-Factory/wp-mem/issues/356)** · `change-member-role`, `get-role-capabilities`, `list-member-roles` · [Tests](../tests/abilities/launch-356.php)
 
 - **[140 · Guest accounts scoped to individual pages](https://github.com/WEELO-Factory/wp-mem/issues/357)** · Pending implementation
 

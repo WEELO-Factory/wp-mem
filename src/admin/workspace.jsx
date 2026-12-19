@@ -26,6 +26,7 @@ import {
     moreVertical,
     page,
     pencil,
+    people,
     postContent,
     plus,
     search,
@@ -44,6 +45,7 @@ import { Document } from './document.jsx';
 import { Database, Directory, DatabaseDialogs } from './databases.jsx';
 import { Sharing, SharingActions, redeem } from './sharing.jsx';
 import { Transfer, TransferActions } from './transfer.jsx';
+import { Roles } from './roles.jsx';
 
 const destinations = {
     home: Home,
@@ -54,6 +56,7 @@ const destinations = {
     'new-post': Document,
     databases: Directory,
     database: Database,
+    roles: Roles,
 };
 
 function titleOf(item) {
@@ -261,6 +264,7 @@ function Navigation({ dismiss }) {
                 >
                     {showNew && row('import', 'Import', upload, () => open('import'))}
                     {row('trash', 'Trash', trash, () => open('trash'))}
+                    {row('roles', 'Roles & access', people)}
                     {row('help', 'Help', help, () => open('help'))}
                 </Flex>
             </NavigableMenu>
@@ -462,6 +466,7 @@ function Shell({ app, ready }) {
                         new: 'New page',
                         'new-post': 'New post',
                         databases: 'Databases',
+                        roles: 'Roles & access',
                     }[name],
                 });
                 open(null);
