@@ -25,6 +25,7 @@ $created_projects = mcp_call(
 	'create-database',
 	array(
 		'title'       => 'Engineering Roadmap',
+		'visibility'  => 'workspace',
 		'description' => 'Quarterly technical milestones',
 		'layout'      => 'board',
 	)
@@ -43,12 +44,7 @@ mcp_assert( str_contains( (string) $projects_db['link'], '#/database/' . $projec
 // Create a private database that subscribers must never see.
 $secret_db = mcp_call( 'create-database', array( 'title' => 'Executive Vault' ) )['database'];
 $secret_db_id = (int) $secret_db['id'];
-wp_update_post(
-	array(
-		'ID'          => $secret_db_id,
-		'post_status' => 'private',
-	)
-);
+mcp_assert( 'private' === get_post_status( $secret_db_id ), 'Creation must persist private status by default.' );
 
 // Create, update, and delete a temporary database.
 $temp_db = mcp_call( 'create-database', array( 'title' => 'Scratchpad DB' ) )['database'];
@@ -103,7 +99,7 @@ mcp_feature( 42 );
 // #4 — Create a page inside a collection
 // -----------------------------------------------------------------------------
 wp_set_current_user( 1 );
-$alpha_db = mcp_call( 'create-database', array( 'title' => 'Collection Alpha' ) )['database'];
+$alpha_db = mcp_call( 'create-database', array( 'title' => 'Collection Alpha', 'visibility' => 'workspace' ) )['database'];
 $beta_db  = mcp_call( 'create-database', array( 'title' => 'Collection Beta' ) )['database'];
 $alpha_id = (int) $alpha_db['id'];
 $beta_id  = (int) $beta_db['id'];
@@ -284,12 +280,7 @@ $private_rec_id = (int) mcp_call(
 		'title'      => 'Confidential Alpha Row',
 	)
 )['record']['id'];
-wp_update_post(
-	array(
-		'ID'          => $private_rec_id,
-		'post_status' => 'private',
-	)
-);
+mcp_assert( 'private' === get_post_status( $private_rec_id ), 'Creation must persist private status by default.' );
 wp_set_current_user( 3 );
 mcp_denied( 'get-record', array( 'databaseId' => $alpha_id, 'recordId' => $private_rec_id ), 403 );
 mcp_denied( 'get-record-context', array( 'recordId' => $private_rec_id ), 403 );
@@ -485,21 +476,17 @@ mcp_feature( 41 );
 // #54 — Link records across databases & exclude inaccessible targets
 // -----------------------------------------------------------------------------
 wp_set_current_user( 1 );
-$client_projects_id = (int) mcp_call( 'create-database', array( 'title' => 'Client Projects' ) )['database']['id'];
-$pub_project_id     = (int) mcp_call( 'create-record', array( 'databaseId' => $client_projects_id, 'title' => 'Public Project' ) )['record']['id'];
+$client_projects_id = (int) mcp_call( 'create-database', array( 'title' => 'Client Projects', 'visibility' => 'workspace' ) )['database']['id'];
+$pub_project_id     = (int) mcp_call( 'create-record', array( 'databaseId' => $client_projects_id, 'title' => 'Public Project', 'visibility' => 'workspace' ) )['record']['id'];
 $secret_project_id  = (int) mcp_call( 'create-record', array( 'databaseId' => $client_projects_id, 'title' => 'Secret Project' ) )['record']['id'];
-wp_update_post(
-	array(
-		'ID'          => $secret_project_id,
-		'post_status' => 'private',
-	)
-);
+mcp_assert( 'private' === get_post_status( $secret_project_id ), 'Creation must persist private status by default.' );
 
 $shared_tasks_db = mcp_call(
 	'create-database',
 	array(
-		'title'  => 'Shared Tasks',
-		'fields' => array(
+		'title'      => 'Shared Tasks',
+		'visibility' => 'workspace',
+		'fields'     => array(
 			array(
 				'id'      => 'status',
 				'name'    => 'Status',
@@ -528,6 +515,7 @@ $handoff = mcp_call(
 	array(
 		'databaseId' => $shared_tasks_id,
 		'title'      => 'Client handoff',
+		'visibility' => 'workspace',
 		'fields'     => array(
 			'status'  => 'To do',
 			'project' => array( $pub_project_id, $secret_project_id ),
@@ -603,15 +591,16 @@ mcp_feature( 54 );
 // #55 — Show a relationship from both ends (reciprocal pairing, reassignment, two-sided auth)
 // -----------------------------------------------------------------------------
 wp_set_current_user( 1 );
-$programs_id = (int) mcp_call( 'create-database', array( 'title' => 'Programs' ) )['database']['id'];
-$apollo_id   = (int) mcp_call( 'create-record', array( 'databaseId' => $programs_id, 'title' => 'Apollo' ) )['record']['id'];
-$gemini_id   = (int) mcp_call( 'create-record', array( 'databaseId' => $programs_id, 'title' => 'Gemini' ) )['record']['id'];
+$programs_id = (int) mcp_call( 'create-database', array( 'title' => 'Programs', 'visibility' => 'workspace' ) )['database']['id'];
+$apollo_id   = (int) mcp_call( 'create-record', array( 'databaseId' => $programs_id, 'title' => 'Apollo', 'visibility' => 'workspace' ) )['record']['id'];
+$gemini_id   = (int) mcp_call( 'create-record', array( 'databaseId' => $programs_id, 'title' => 'Gemini', 'visibility' => 'workspace' ) )['record']['id'];
 
 $work_items_db = mcp_call(
 	'create-database',
 	array(
-		'title'  => 'Work Items',
-		'fields' => array(
+		'title'      => 'Work Items',
+		'visibility' => 'workspace',
+		'fields'     => array(
 			array(
 				'id'      => 'status',
 				'name'    => 'Status',
@@ -749,7 +738,7 @@ $limited_user->add_cap( 'edit_pages' );
 $limited_user->add_cap( 'publish_pages' );
 
 wp_set_current_user( $limited_editor_id );
-$own_db = mcp_call( 'create-database', array( 'title' => 'Author Owned DB' ) )['database'];
+$own_db = mcp_call( 'create-database', array( 'title' => 'Author Owned DB', 'visibility' => 'workspace' ) )['database'];
 $own_fields   = $own_db['fields'];
 $own_fields[] = array(
 	'id'             => 'prog',
@@ -829,7 +818,7 @@ mcp_assert( array( $apollo_id ) === $admin_defaults['templates'][0]['fields']['p
 // #56 — Templates for recurring database entries (list, create, delete)
 // -----------------------------------------------------------------------------
 wp_set_current_user( 1 );
-$bugs_id = (int) mcp_call( 'create-database', array( 'title' => 'Bug Tracker' ) )['database']['id'];
+$bugs_id = (int) mcp_call( 'create-database', array( 'title' => 'Bug Tracker', 'visibility' => 'workspace' ) )['database']['id'];
 
 $initial_tpls = mcp_call( 'list-database-templates', array( 'databaseId' => $bugs_id ) );
 mcp_assert( array() === $initial_tpls['templates'] && true === $initial_tpls['canEdit'], 'New database should start with empty template list.' );
