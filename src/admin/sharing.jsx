@@ -25,6 +25,7 @@ import {
     encodePageMentions,
 } from './sharing.mjs';
 import { openLiveSession } from './sharing-live.mjs';
+import { ParentInitialAccessPanel } from './initial-access.jsx';
 
 const Collaboration = createContext(null);
 const sizes = { __nextHasNoMarginBottom: true, __next40pxDefaultSize: true };
@@ -304,6 +305,7 @@ function Share() {
                         </Flex>
                     ))
                 )}
+                {details.data.page.postType === 'page' && <ParentInitialAccessPanel pageId={details.data.page.id} />}
             </Flex>
         </Modal>
     );

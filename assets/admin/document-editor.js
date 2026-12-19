@@ -15,6 +15,7 @@
 	var config = window.wpMemEmbedConfig || {};
 	var allowUnload = false;
 	var appliedInitialParent = false;
+	var initialPrivate = false;
 
 	function postToParent(eventName, payload) {
 		try {
@@ -86,9 +87,14 @@
 			typeof editor.isCleanNewPost === 'function'
 				? Boolean(editor.isCleanNewPost())
 				: savedStatus === 'auto-draft';
+		var parent =
+			typeof editor.getEditedPostAttribute === 'function'
+				? Number(editor.getEditedPostAttribute('parent') || 0)
+				: 0;
 
 		return {
 			postId: Number.isFinite(postId) && postId > 0 ? postId : 0,
+			parent: Number.isFinite(parent) && parent > 0 ? parent : 0,
 			title: editedTitle,
 			savedTitle: savedTitle,
 			status: status || savedStatus,
@@ -101,34 +107,77 @@
 		};
 	}
 
+	function syncInitialPrivateMeta(value) {
+		initialPrivate = Boolean(value);
+		if (window.wp && window.wp.data && typeof window.wp.data.dispatch === 'function') {
+			try {
+				var selectEditor = window.wp.data.select('core/editor');
+				var dispatchEditor = window.wp.data.dispatch('core/editor');
+				if (selectEditor && dispatchEditor && typeof dispatchEditor.editPost === 'function') {
+					var currentMeta =
+						typeof selectEditor.getEditedPostAttribute === 'function'
+							? selectEditor.getEditedPostAttribute('meta')
+							: null;
+					var currentFlag = Boolean(
+						currentMeta &&
+							typeof currentMeta === 'object' &&
+							currentMeta._wp_mem_initial_access_private
+					);
+					if (currentFlag === initialPrivate) {
+						return;
+					}
+					var nextMeta = Object.assign(
+						{},
+						currentMeta && typeof currentMeta === 'object' ? currentMeta : {},
+						{ _wp_mem_initial_access_private: initialPrivate }
+					);
+					dispatchEditor.editPost({ meta: nextMeta }, { undoIgnore: true });
+				}
+			} catch (_err) {
+				// Ignore if block editor meta is not yet ready.
+			}
+		}
+	}
+
 	function setupBlockEditorBridge() {
 		var initial = readBlockEditorState();
 		if (!initial) {
 			return false;
 		}
 
-		if (
-			!appliedInitialParent &&
-			config.isNew &&
-			Number(config.parentId) > 0 &&
-			window.wp.data.dispatch
-		) {
-			appliedInitialParent = true;
-			try {
-				var dispatchEditor = window.wp.data.dispatch('core/editor');
-				if (dispatchEditor && typeof dispatchEditor.editPost === 'function') {
-					dispatchEditor.editPost({ parent: Number(config.parentId) });
+		function ensureInitialAttributes(state) {
+			if (!state || !state.postId) {
+				return;
+			}
+			if (
+				!appliedInitialParent &&
+				config.isNew &&
+				Number(config.parentId) > 0 &&
+				window.wp.data.dispatch
+			) {
+				appliedInitialParent = true;
+				try {
+					var dispatchEditor = window.wp.data.dispatch('core/editor');
+					if (dispatchEditor && typeof dispatchEditor.editPost === 'function') {
+						dispatchEditor.editPost({ parent: Number(config.parentId) }, { undoIgnore: true });
+					}
+				} catch (_err) {
+					// Ignore if parent cannot be pre-populated.
 				}
-			} catch (_err) {
-				// Ignore if parent cannot be pre-populated.
+			}
+			if (initialPrivate && config.isNew) {
+				syncInitialPrivateMeta(true);
 			}
 		}
+
+		ensureInitialAttributes(initial);
 
 		var prev = Object.assign({}, initial);
 		var lastSavedPostId = initial.savedStatus && initial.savedStatus !== 'auto-draft' ? initial.postId : 0;
 
 		postToParent('ready', {
 			postId: initial.postId,
+			parent: Number(config.parentId || initial.parent || 0),
 			title: initial.title,
 			savedTitle: initial.savedTitle,
 			status: initial.status,
@@ -142,6 +191,7 @@
 			if (!next) {
 				return;
 			}
+			ensureInitialAttributes(next);
 
 			var finishedManualSave =
 				prev.isSaving && !next.isSaving && !prev.isAutosaving && !next.didSaveFail;
@@ -177,10 +227,16 @@
 				next.isSaving !== prev.isSaving ||
 				next.title !== prev.title ||
 				next.status !== prev.status ||
-				next.postId !== prev.postId
+				next.postId !== prev.postId ||
+				next.parent !== prev.parent
 			) {
+				var reportedParent =
+					!appliedInitialParent && config.isNew && Number(config.parentId) > 0
+						? Number(config.parentId)
+						: next.parent;
 				postToParent('state', {
 					postId: next.postId,
+					parent: reportedParent,
 					title: next.title,
 					savedTitle: next.savedTitle,
 					status: next.status,
@@ -299,9 +355,17 @@
 			return;
 		}
 
+		if (data.command === 'set-initial-private') {
+			syncInitialPrivateMeta(Boolean(data.value));
+			return;
+		}
+
 		if (data.command === 'save') {
 			if (window.wp && window.wp.data && typeof window.wp.data.dispatch === 'function') {
 				try {
+					if (config.isNew && initialPrivate) {
+						syncInitialPrivateMeta(true);
+					}
 					var editor = window.wp.data.dispatch('core/editor');
 					if (editor && typeof editor.savePost === 'function') {
 						editor.savePost();

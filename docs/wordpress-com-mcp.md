@@ -170,7 +170,7 @@ Each issue covers the feature and its agent workflow. Suite links appear when th
 
 - **[227 · Access to read, comment, edit or manage content](https://github.com/WEELO-Factory/wp-mem/issues/353)** · Pending implementation
 
-- **[224 · Initial access for new pages](https://github.com/WEELO-Factory/wp-mem/issues/354)** · Pending implementation
+- **[224 · Initial access for new pages](https://github.com/WEELO-Factory/wp-mem/issues/354)** · `clear-initial-access-policy`, `create-document`, `get-initial-access-policy`, `preview-initial-access`, `set-initial-access-policy` · [Tests](../tests/abilities/launch-354.php)
 
 - **[272 · Who can share content with others](https://github.com/WEELO-Factory/wp-mem/issues/355)** · Pending implementation
 
