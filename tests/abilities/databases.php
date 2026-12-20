@@ -378,9 +378,9 @@ mcp_assert( 1 === (int) $editor_saved['creator']['id'], 'Editor update must pres
 mcp_assert( 2 === (int) $editor_saved['lastEditor']['id'], 'Editor update must set lastEditor to editor (2).' );
 mcp_assert( 2 === (int) $editor_saved['revision'], 'Editor update must advance revision.' );
 
-// Reject invalid options, invalid date, missing revision, unknown metadata override, and stale revision.
+// Reject invalid values across all six typed properties, missing revision, metadata override, stale revision, and denied subscriber writes.
 wp_set_current_user( 1 );
-mcp_denied(
+$denied_status = mcp_denied(
 	'update-record',
 	array(
 		'databaseId' => $budget_id,
@@ -390,7 +390,8 @@ mcp_denied(
 	),
 	422
 );
-mcp_denied(
+mcp_assert( ! empty( $denied_status['data']['errors']['status'] ), 'Invalid status must return a status field error.' );
+$denied_tags = mcp_denied(
 	'update-record',
 	array(
 		'databaseId' => $budget_id,
@@ -400,15 +401,49 @@ mcp_denied(
 	),
 	422
 );
+mcp_assert( ! empty( $denied_tags['data']['errors']['tags'] ), 'Unlisted tag must return a tags field error.' );
+$denied_date = mcp_denied(
+	'update-record',
+	array(
+		'databaseId' => $budget_id,
+		'recordId'   => $spend_id,
+		'revision'   => (int) $editor_saved['revision'],
+		'fields'     => array( 'due_date' => '2027-02-29' ),
+	),
+	422
+);
+mcp_assert( ! empty( $denied_date['data']['errors']['due_date'] ), 'Invalid calendar date must return a due_date field error.' );
+$denied_priority = mcp_denied(
+	'update-record',
+	array(
+		'databaseId' => $budget_id,
+		'recordId'   => $spend_id,
+		'revision'   => (int) $editor_saved['revision'],
+		'fields'     => array( 'priority' => 'not numeric' ),
+	),
+	422
+);
+mcp_assert( ! empty( $denied_priority['data']['errors']['priority'] ), 'Non-numeric priority must return a priority field error.' );
+$denied_owner = mcp_denied(
+	'update-record',
+	array(
+		'databaseId' => $budget_id,
+		'recordId'   => $spend_id,
+		'revision'   => (int) $editor_saved['revision'],
+		'fields'     => array( 'owner' => 7777777 ),
+	),
+	422
+);
+mcp_assert( ! empty( $denied_owner['data']['errors']['owner'] ), 'Unknown person must return an owner field error.' );
 mcp_denied(
 	'update-record',
 	array(
 		'databaseId' => $budget_id,
 		'recordId'   => $spend_id,
 		'revision'   => (int) $editor_saved['revision'],
-		'fields'     => array( 'due_date' => '2026-02-31' ),
+		'fields'     => array( 'notes' => array( 'x' => 'test' ) ),
 	),
-	422
+	400
 );
 mcp_denied(
 	'update-record',
@@ -440,6 +475,18 @@ mcp_denied(
 	),
 	409
 );
+wp_set_current_user( 3 );
+mcp_denied(
+	'update-record',
+	array(
+		'databaseId' => $budget_id,
+		'recordId'   => $spend_id,
+		'revision'   => (int) $editor_saved['revision'],
+		'fields'     => array( 'tags' => array( 'Urgent' ) ),
+	),
+	403
+);
+wp_set_current_user( 1 );
 
 $spend_persisted = mcp_call(
 	'get-record',
@@ -449,8 +496,27 @@ $spend_persisted = mcp_call(
 	)
 )['record'];
 mcp_assert( 'Review' === $spend_persisted['fields']['status'], 'Rejected writes must not change status.' );
+mcp_assert( array( 'Engineering', 'Docs' ) === $spend_persisted['fields']['tags'], 'Rejected writes must not change tags.' );
+mcp_assert( 3.5 === (float) $spend_persisted['fields']['priority'], 'Rejected writes must not change priority.' );
+mcp_assert( 2 === (int) $spend_persisted['fields']['owner'], 'Rejected writes must not change owner.' );
+mcp_assert( '2026-06-15' === $spend_persisted['fields']['due_date'], 'Rejected writes must not change due_date.' );
 mcp_assert( 'Editor verified spend' === $spend_persisted['fields']['notes'], 'Stale write clobbered editor notes.' );
+mcp_assert( $spend_rec['createdAt'] === $spend_persisted['createdAt'], 'Creation timestamp must stay unchanged.' );
 mcp_assert( 1 === (int) $spend_persisted['creator']['id'] && 2 === (int) $spend_persisted['lastEditor']['id'], 'Metadata corrupted after rejected writes.' );
+
+// Correcting the rejected unlisted tag to a valid tag succeeds and preserves creator metadata.
+$corrected_tags = mcp_call(
+	'update-record',
+	array(
+		'databaseId' => $budget_id,
+		'recordId'   => $spend_id,
+		'revision'   => (int) $spend_persisted['revision'],
+		'fields'     => array( 'tags' => array( 'Docs', 'Urgent' ) ),
+	)
+)['record'];
+mcp_assert( array( 'Docs', 'Urgent' ) === $corrected_tags['fields']['tags'], 'Corrected valid tags did not save.' );
+mcp_assert( 1 === (int) $corrected_tags['creator']['id'] && $spend_rec['createdAt'] === $corrected_tags['createdAt'], 'Tag correction must preserve creator and createdAt.' );
+$spend_persisted = $corrected_tags;
 
 // A native WordPress editor save also advances revision and rejects stale MCP updates.
 $rev_before_native = (int) $spend_persisted['revision'];
