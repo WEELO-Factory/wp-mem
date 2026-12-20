@@ -1,20 +1,20 @@
 # wp-mem · Notion parity
 
-[wp-mem 0.0.8](https://github.com/WEELO-Factory/wp-mem/tree/c1bec4c19b029c8597c4da8019383954b0ba342f) · 2026-12-20 20:01 UTC · [Refresh runs](https://github.com/WEELO-Factory/wp-mem/actions/workflows/parity.yml) · [History](https://github.com/WEELO-Factory/wp-mem/commits/parity/) · [Download interactive dashboard](https://github.com/WEELO-Factory/wp-mem/raw/refs/heads/parity/index.html)
+[wp-mem 0.0.8](https://github.com/WEELO-Factory/wp-mem/tree/c1bec4c19b029c8597c4da8019383954b0ba342f) · 2026-12-20 20:28 UTC · [Refresh runs](https://github.com/WEELO-Factory/wp-mem/actions/workflows/parity.yml) · [History](https://github.com/WEELO-Factory/wp-mem/commits/parity/) · [Download interactive dashboard](https://github.com/WEELO-Factory/wp-mem/raw/refs/heads/parity/index.html)
 
-**11 of 326 verified** · 88 features tracked · 87 issues completed · 172/255 QA checks confirmed
+**12 of 326 verified** · 88 features tracked · 87 issues completed · 172/255 QA checks confirmed
 
 ![Parity status by scope, with exact counts in the following table](overview.svg)
 
 | Scope | Features | Verified | Needs QA | Open | Gap | Untracked |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| All features | 326 | **11** | 76 | 0 | 1 | 238 |
-| Launch | 88 | **11** | 76 | 0 | 1 | 0 |
-| Must-have | 73 | **11** | 61 | 0 | 1 | 0 |
+| All features | 326 | **12** | 75 | 0 | 1 | 238 |
+| Launch | 88 | **12** | 75 | 0 | 1 | 0 |
+| Must-have | 73 | **12** | 60 | 0 | 1 | 0 |
 | Nice-to-have | 185 | **0** | 0 | 0 | 0 | 185 |
 | Settings & admin | 68 | **0** | 15 | 0 | 0 | 53 |
 
-Launch combines must-haves and launch settings. It overlaps the other groups. **11/88 launch features verified.** [Browse launch settings](#launch-queue) · [Must-haves](#must-have--73) · [Full catalog](https://github.com/WEELO-Factory/wp-mem/blob/main/FEATURES.md)
+Launch combines must-haves and launch settings. It overlaps the other groups. **12/88 launch features verified.** [Browse launch settings](#launch-queue) · [Must-haves](#must-have--73) · [Full catalog](https://github.com/WEELO-Factory/wp-mem/blob/main/FEATURES.md)
 
 **Test run** · 496 passed · 0 failed · 0 skipped. Of those, 442 passing tests link directly to catalog issues. [See the tests](https://github.com/WEELO-Factory/wp-mem/tree/c1bec4c19b029c8597c4da8019383954b0ba342f/tests)
 
@@ -112,7 +112,7 @@ Every launch feature has an issue.
 </details>
 
 <details>
-<summary><strong>Collaboration and sharing</strong> · 1/11 verified · 11 tracked</summary>
+<summary><strong>Collaboration and sharing</strong> · 2/11 verified · 11 tracked</summary>
 
 | Notion | Feature | Status | WP core | Tests passed | QA checks | GitHub |
 | --- | --- | --- | --- | ---: | ---: | --- |
@@ -124,7 +124,7 @@ Every launch feature has an issue.
 | [150](https://www.notion.com/product/all-features#feature-13BleDBSnHSwrBtN9QEFlB) | Attach comments to selected text | Verified | [Yes](https://wordpress.org/documentation/article/notes/) | 16/16 | 3/3 | [#64](https://github.com/WEELO-Factory/wp-mem/issues/64) |
 | [063](https://www.notion.com/product/all-features#feature-6gos27LV5Y2BOn6Nk04fFz) | Resolve and reopen discussion threads | Needs QA | [Yes](https://wordpress.org/documentation/article/notes/) | 3/3 | 2/3 | [#65](https://github.com/WEELO-Factory/wp-mem/issues/65) |
 | [183](https://www.notion.com/product/all-features#feature-61HS2yDhqHIKWewlCmvRWu) | Mention people, pages and dates in text | Needs QA | [Partial](https://wordpress.org/documentation/article/notes/) | 5/5 | 2/2 | [#66](https://github.com/WEELO-Factory/wp-mem/issues/66) |
-| [201](https://www.notion.com/product/all-features#feature-6Ej7FDSGgb5m3Y3aVA9jBy) | Notify people about mentions and replies | Needs QA | [Partial](https://wordpress.org/documentation/article/notes/) | 9/9 | 2/2 | [#67](https://github.com/WEELO-Factory/wp-mem/issues/67) |
+| [201](https://www.notion.com/product/all-features#feature-6Ej7FDSGgb5m3Y3aVA9jBy) | Notify people about mentions and replies | Verified | [Partial](https://wordpress.org/documentation/article/notes/) | 9/9 | 2/2 | [#67](https://github.com/WEELO-Factory/wp-mem/issues/67) |
 | [148](https://www.notion.com/product/all-features#feature-VqvTzxMkdapithe9V8Nri) | One inbox for updates | Needs QA | [No](https://wordpress.org/documentation/article/notes/) | 5/5 | 3/3 | [#68](https://github.com/WEELO-Factory/wp-mem/issues/68) |
 | [111](https://www.notion.com/product/all-features#feature-1x5CqblPO69w2C2RTIb4Kl) | Deliver important alerts by email | Needs QA | [Yes](https://wordpress.org/documentation/article/notes/) | 4/4 | 1/3 | [#69](https://github.com/WEELO-Factory/wp-mem/issues/69) |
 
