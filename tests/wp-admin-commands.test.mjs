@@ -1,10 +1,13 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 import { createWorkspace, normalizeDiscussionTarget, parseRoute } from '../src/admin/boot.mjs';
 import {
     buildHelpTopics,
     canSaveCapture,
     filterCommands,
+    inboxTarget,
     searchResultNavigation,
 } from '../src/admin/commands.mjs';
 import { casesFor } from './support/unit.mjs';
@@ -178,6 +181,102 @@ test('#35 read route carries ephemeral route.discussion while preserving #/read/
     assert.deepEqual(app.route, { view: 'read', id: 77 });
     assert.equal(win.location.hash, '#/read/77');
     unguardSlow();
+});
+
+test('#67 inboxTarget builds read-route discussion targets only for valid scope and threadId', () => {
+    assert.equal(typeof inboxTarget, 'function', 'Expected inboxTarget export in src/admin/commands.mjs');
+    assert.deepEqual(inboxTarget({ pageId: 10, scope: 'comment', threadId: '42' }), {
+        scope: 'comment',
+        threadId: '42',
+    });
+    assert.deepEqual(inboxTarget({ pageId: 10, scope: 'comment', threadId: 42 }), {
+        scope: 'comment',
+        threadId: '42',
+    });
+    assert.deepEqual(inboxTarget({ pageId: 10, scope: 'note', threadId: 'note_abc123' }), {
+        scope: 'note',
+        threadId: 'note_abc123',
+    });
+    assert.equal(inboxTarget({ pageId: 10 }), null);
+    assert.equal(inboxTarget({ pageId: 10, scope: 'comment', threadId: '' }), null);
+    assert.equal(inboxTarget({ pageId: 10, scope: 'invite', threadId: 'inv_1' }), null);
+    assert.equal(inboxTarget(null), null);
+});
+
+test('#67 inbox target parsing normalizes comment, private note and legacy inbox entries', () => {
+    const file = fileURLToPath(new URL('../includes/commands.php', import.meta.url));
+    const parse = (entry) =>
+        JSON.parse(
+            execFileSync(
+                'php',
+                [
+                    '-r',
+                    `
+                    define('ABSPATH', dirname($argv[1]) . '/');
+                    require $argv[1];
+                    if (!function_exists('wp_mem_commands_parse_inbox_target')) {
+                        fwrite(STDERR, 'Missing wp_mem_commands_parse_inbox_target');
+                        exit(2);
+                    }
+                    $entry = json_decode(stream_get_contents(STDIN), true, 512, JSON_THROW_ON_ERROR);
+                    echo json_encode(wp_mem_commands_parse_inbox_target($entry), JSON_THROW_ON_ERROR);
+                    `,
+                    file,
+                ],
+                { input: JSON.stringify(entry), encoding: 'utf8' }
+            )
+        );
+
+    assert.deepEqual(parse({ scope: 'comment', threadId: 'comment-42' }), {
+        isNote: false,
+        scope: 'comment',
+        threadId: '42',
+    });
+    assert.deepEqual(parse({ scope: 'comment', threadId: '42' }), {
+        isNote: false,
+        scope: 'comment',
+        threadId: '42',
+    });
+    assert.deepEqual(parse({ scope: 'comment', eventKey: 'comment:10:c-55:3' }), {
+        isNote: false,
+        scope: 'comment',
+        threadId: '55',
+    });
+    assert.deepEqual(parse({ scope: 'note', threadId: 'note_abc123' }), {
+        isNote: true,
+        scope: 'note',
+        threadId: 'note_abc123',
+    });
+    assert.deepEqual(parse({ threadId: 'note_legacy01' }), {
+        isNote: true,
+        scope: 'note',
+        threadId: 'note_legacy01',
+    });
+    assert.deepEqual(parse({ eventKey: 'note:10:n-note_legacy02:2' }), {
+        isNote: true,
+        scope: 'note',
+        threadId: 'note_legacy02',
+    });
+    assert.deepEqual(parse({ scope: 'note', threadId: '' }), {
+        isNote: true,
+        scope: '',
+        threadId: '',
+    });
+    assert.deepEqual(parse({ scope: 'note', threadId: '../bad' }), {
+        isNote: true,
+        scope: '',
+        threadId: '',
+    });
+    assert.deepEqual(parse({ scope: 'comment', threadId: 'comment-0' }), {
+        isNote: false,
+        scope: '',
+        threadId: '',
+    });
+    assert.deepEqual(parse({ pageId: 10, message: 'Legacy alert without metadata' }), {
+        isNote: false,
+        scope: '',
+        threadId: '',
+    });
 });
 
 test('#39 readers can find page and database access instructions by searching help for shared material', () => {

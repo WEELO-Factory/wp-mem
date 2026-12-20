@@ -633,6 +633,8 @@ function Message({ item, scope, activeKey }) {
                     <blockquote
                         key={reply.id}
                         data-wm-discussion-item={replyKey || undefined}
+                        data-wm-discussion-scope={scope}
+                        data-wm-thread-id={String(reply.id)}
                         tabIndex={focused ? -1 : undefined}
                         aria-current={focused ? 'true' : undefined}
                     >
@@ -775,6 +777,8 @@ function Discuss({ target = null }) {
                                             <div
                                                 key={item.id}
                                                 data-wm-discussion-item={itemKey || undefined}
+                                                data-wm-discussion-scope={scope}
+                                                data-wm-thread-id={String(item.id)}
                                                 tabIndex={focused ? -1 : undefined}
                                                 aria-current={focused ? 'true' : undefined}
                                             >

@@ -122,6 +122,24 @@ export function inboxCount(input) {
 }
 
 /**
+ * Extract an allowed read-route discussion target from a permitted inbox item, or null.
+ *
+ * @param {{ scope?: string, threadId?: string|number } | null | undefined} item
+ * @returns {{ scope: 'comment'|'note', threadId: string } | null}
+ */
+export function inboxTarget(item) {
+    if (!item || typeof item !== 'object') {
+        return null;
+    }
+    const scope = item.scope === 'comment' || item.scope === 'note' ? item.scope : '';
+    const threadId = item.threadId === null || item.threadId === undefined ? '' : String(item.threadId).trim();
+    if (!scope || !threadId) {
+        return null;
+    }
+    return { scope, threadId };
+}
+
+/**
  * Detect whether a DOM event target is an editable control or editor writing area.
  *
  * @param {any} target DOM event target.

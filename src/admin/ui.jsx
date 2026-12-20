@@ -23,7 +23,10 @@ export function useRequest(app, path, refresh = 0, delay = 0, keepPrevious = fal
     const [state, set] = useState({});
     const [serial, reload] = useState(0);
     useEffect(() => {
-        if (!path) return;
+        if (!path) {
+            set((previous) => (previous.path || previous.data || previous.error ? {} : previous));
+            return;
+        }
         const controller = new AbortController();
         const { signal } = controller;
         const read = () =>

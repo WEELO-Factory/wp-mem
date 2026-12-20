@@ -877,6 +877,169 @@ test('#67 replying notifies prior thread participants and skips non-editors for 
     await expect(reader.locator('#wm-content')).not.toContainText('Internal follow-up');
 });
 
+test('#67 clicking a second thread mention in inbox opens Discuss focused on that comment, marks read and handles deleted targets', async ({ page, site }) => {
+    const pageId = await site.createPage(
+        'Review',
+        BLOCK('Multiple threads'),
+        { comment_status: 'open' }
+    );
+
+    // Seed several earlier threads so the target comment sits below the initial fold inside Discuss.
+    for (let i = 1; i <= 6; i += 1) {
+        await site.post(`/wp-mem/v1/sharing/pages/${pageId}/comments`, {
+            content: `Earlier thread ${i} covering routine checklist items for the release review.`,
+        });
+    }
+
+    await site.open(page, 'read/' + pageId);
+    const adminDiscuss = await openDiscussDialog(page);
+    await adminDiscuss.getByRole('textbox', { name: 'Post comment' }).fill('First thread');
+    await adminDiscuss.getByRole('button', { name: 'Post comment' }).click();
+    await expect(adminDiscuss).toContainText('First thread');
+    await expect(adminDiscuss.getByRole('textbox', { name: 'Post comment' })).toHaveValue('');
+
+    // Mention editor twice in the second thread to verify deduplication alongside direct thread navigation.
+    await typeComposerMention(adminDiscuss, 'Post comment', 'Second thread for ', 'editor', 'editor');
+    await adminDiscuss.getByRole('textbox', { name: 'Post comment' }).pressSequentially('and follow-up @editor');
+    await adminDiscuss.getByLabel('Mention suggestions').getByRole('menuitem', { name: 'editor' }).click();
+    await adminDiscuss.getByRole('button', { name: 'Post comment' }).click();
+    await expect(adminDiscuss).toContainText('Second thread for @editor');
+
+    const editor = await site.login('editor');
+    await site.open(editor, 'home');
+    const inboxNav = editor.locator('#wm-sidebar [data-wm-action="inbox"]');
+    await expect(inboxNav).toHaveText('Inbox (1)');
+    await inboxNav.click();
+
+    const cards = editor.locator('#wm-content .components-card');
+    await expect(cards).toHaveCount(1);
+    await cards.first().getByRole('button', { name: 'Review', exact: true }).click();
+
+    // Opens the page, marks the inbox item read, and opens Discuss scrolled and focused on the second thread.
+    await expect(editor.locator('article h1')).toHaveText('Review');
+    await expect(inboxNav).toHaveText('Inbox');
+    const editorDiscuss = editor.getByRole('dialog', { name: 'Discuss' });
+    await expect(editorDiscuss).toBeVisible({ timeout: 3000 });
+    const targetThread = editorDiscuss.locator('[data-wm-discussion-scope="comment"][data-wm-thread-id]', {
+        hasText: 'Second thread for @editor',
+    });
+    await expect(targetThread).toBeVisible();
+    await expect(targetThread).toBeInViewport();
+    await expect(targetThread).toBeFocused();
+
+    // Closing Discuss does not reopen it, and reloading the page keeps Discuss closed (ephemeral route.discussion).
+    await editorDiscuss.getByRole('button', { name: 'Close' }).click();
+    await expect(editorDiscuss).toHaveCount(0);
+    await reloadWorkspace(editor);
+    await expect(editor.locator('article h1')).toHaveText('Review');
+    await expect(editor.getByRole('dialog', { name: 'Discuss' })).toHaveCount(0);
+
+    // Deleting the target comment omits target metadata and clicking the inbox card safely opens only the page.
+    const comments = await site.api('GET', `/wp/v2/comments?post=${pageId}&per_page=50`);
+    const mentioned = comments.find((c) => /Second thread for @editor/.test(c.content?.rendered || ''));
+    expect(mentioned?.id, 'Locate mentioned comment ID').toBeTruthy();
+    await site.api('DELETE', `/wp/v2/comments/${mentioned.id}?force=true`);
+
+    await inboxNav.click();
+    await expect(editor.locator('#wm-content .components-card')).toHaveCount(1);
+    await editor.locator('#wm-content .components-card').first().getByRole('button', { name: 'Review', exact: true }).click();
+    await expect(editor.locator('article h1')).toHaveText('Review');
+    await expect(editor.locator('#wm-page-actions').getByRole('button', { name: /^Discuss/ })).toBeVisible();
+    await expect(editor.getByRole('dialog', { name: 'Discuss' })).toHaveCount(0);
+});
+
+test('#67 private note inbox alert opens Private notes focused on the target note and hides content after downgrade or revocation', async ({ page, site }) => {
+    const pageId = await site.createPage(
+        'Editorial Draft',
+        BLOCK('Confidential launch draft.'),
+        { status: 'private', comment_status: 'open' }
+    );
+
+    // Grant reader temporary edit access so they participate in private editorial notes.
+    const grantRes = await site.post(`/wp-mem/v1/sharing/pages/${pageId}/grants`, {
+        user_id: 3,
+        level: 'edit',
+    });
+    const readerGrant = grantRes.grants.find((g) => g.userId === 3);
+    expect(readerGrant?.id, 'Reader edit grant created').toBeTruthy();
+
+    // Admin adds an earlier note, then a second private note mentioning reader, and resolves it.
+    await site.post(`/wp-mem/v1/sharing/pages/${pageId}/notes`, {
+        content: 'Earlier open note.',
+    });
+    const secondNote = await site.post(`/wp-mem/v1/sharing/pages/${pageId}/notes`, {
+        content: 'Urgent private review for @reader',
+        mentions: [{ type: 'person', id: 3, label: 'reader' }],
+    });
+    expect(secondNote.noteId, 'Second private note created').toBeTruthy();
+    await site.post(`/wp-mem/v1/sharing/pages/${pageId}/notes/${secondNote.noteId}/status`, {
+        status: 'resolved',
+    });
+
+    // Reader sees a redacted private alert in Inbox; clicking opens Private notes (with resolved shown) focused on that note.
+    const reader = await site.login('reader');
+    await site.open(reader, 'inbox');
+    const inboxNav = reader.locator('#wm-sidebar [data-wm-action="inbox"]');
+    await expect(inboxNav).toHaveText('Inbox (1)');
+    const firstCard = reader.locator('#wm-content .components-card').first();
+    await expect(firstCard).toContainText('Editorial Draft');
+    await expect(firstCard).toContainText('private discussion');
+    await expect(firstCard).not.toContainText('Urgent private review');
+
+    await firstCard.getByRole('button', { name: 'Editorial Draft', exact: true }).click();
+    await expect(reader.locator('article h1')).toHaveText('Editorial Draft');
+    await expect(inboxNav).toHaveText('Inbox');
+    const readerDiscuss = reader.getByRole('dialog', { name: 'Discuss' });
+    await expect(readerDiscuss).toBeVisible({ timeout: 3000 });
+    await expect(readerDiscuss.getByRole('tab', { name: 'Private notes', selected: true })).toBeVisible();
+    await expect(readerDiscuss.getByRole('checkbox', { name: 'Show resolved notes' })).toBeChecked();
+    const targetNote = readerDiscuss.locator(`[data-wm-discussion-scope="note"][data-wm-thread-id="${secondNote.noteId}"]`);
+    await expect(targetNote).toContainText('Urgent private review for @reader');
+    await expect(targetNote).toBeFocused();
+    await readerDiscuss.getByRole('button', { name: 'Close' }).click();
+
+    // Admin adds another private note mentioning reader, reader opens Inbox, then Admin downgrades reader to comment.
+    await site.post(`/wp-mem/v1/sharing/pages/${pageId}/notes`, {
+        content: 'Secret budget cut 44123 for @reader',
+        mentions: [{ type: 'person', id: 3, label: 'reader' }],
+    });
+    await site.open(reader, 'inbox');
+    await expect(inboxNav).toHaveText('Inbox (1)');
+
+    // Downgrade reader from edit to comment BEFORE reader clicks the stale inbox card.
+    await site.api('PATCH', `/wp-mem/v1/sharing/pages/${pageId}/grants/${readerGrant.id}`, {
+        level: 'comment',
+    });
+    await reader.locator('#wm-content .components-card').first().getByRole('button', { name: 'Editorial Draft', exact: true }).click();
+    await expect(reader.locator('article h1')).toHaveText('Editorial Draft');
+    await expect(reader.locator('#wm-page-actions .wm-access-level')).toHaveText('Comment');
+    await expect(reader.getByRole('dialog', { name: 'Discuss' })).toHaveCount(0);
+    await expect(reader.locator('body')).not.toContainText('Secret budget cut 44123');
+
+    // Reloading Inbox immediately drops all private-note items after losing edit permission.
+    await site.open(reader, 'inbox');
+    await expect(inboxNav).toHaveText('Inbox');
+    await expect(reader.locator('#wm-content')).toContainText('No updates yet.');
+
+    // Mention reader in a comment while they hold comment access, then revoke access completely.
+    await site.post(`/wp-mem/v1/sharing/pages/${pageId}/comments`, {
+        content: 'Comment alert before full revocation for @reader',
+        mentions: [{ type: 'person', id: 3, label: 'reader' }],
+    });
+    await site.open(reader, 'inbox');
+    await expect(inboxNav).toHaveText('Inbox (1)');
+
+    await site.api('DELETE', `/wp-mem/v1/sharing/pages/${pageId}/grants/${readerGrant.id}`);
+    await reader.locator('#wm-content .components-card').first().getByRole('button', { name: 'Editorial Draft', exact: true }).click();
+    await expect(reader.locator('#wm-content')).not.toContainText('Confidential launch draft.');
+    await expect(reader.getByRole('dialog', { name: 'Discuss' })).toHaveCount(0);
+
+    await site.open(reader, 'inbox');
+    await expect(inboxNav).toHaveText('Inbox');
+    await expect(reader.locator('#wm-content')).toContainText('No updates yet.');
+    await expect(reader.locator('#wm-content')).not.toContainText('Editorial Draft');
+});
+
 // #68 — One inbox for updates
 
 test('#68 inbox aggregates updates across pages with read state and direct navigation', async ({ page, site }) => {
@@ -925,6 +1088,9 @@ test('#68 inbox aggregates updates across pages with read state and direct navig
     await editor.locator('#wm-content .components-card').nth(1).getByRole('button', { name: 'Alpha Spec' }).click();
     await expect(editor.locator('article h1')).toHaveText('Alpha Spec');
     await expect(inboxNav).toHaveText('Inbox (1)');
+    const alphaDiscuss = editor.getByRole('dialog', { name: 'Discuss' });
+    await expect(alphaDiscuss).toContainText('First update for @editor');
+    await alphaDiscuss.getByRole('button', { name: 'Close' }).click();
 
     // Return to Inbox and clear remaining unread items with Mark all read.
     await inboxNav.click();

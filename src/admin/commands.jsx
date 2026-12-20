@@ -18,6 +18,7 @@ import {
     buildHelpTopics,
     canSaveCapture,
     filterCommands,
+    inboxTarget,
     isEditableTarget,
     normalizeSearchFilters,
     noteGuidance,
@@ -408,7 +409,8 @@ export function Inbox() {
                                 variant="link"
                                 onClick={() => {
                                     if (!item.read) mark({ id: item.id, read: true });
-                                    app.go('read', item.pageId);
+                                    const target = inboxTarget(item);
+                                    app.go('read', item.pageId, target || undefined);
                                 }}
                             >
                                 {item.title}

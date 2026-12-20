@@ -11,13 +11,18 @@ export function normalizeDiscussionTarget(target) {
     if (!scope) return null;
     const normalized = { scope };
     for (const key of ['threadId', 'messageId', 'eventId']) {
-        const value = raw[key];
-        if (value !== null && value !== undefined) {
-            const text = String(value).trim();
-            if (text) normalized[key] = text;
+        const value = String(raw[key] ?? '').trim();
+        if (!value) continue;
+        if (scope === 'comment') {
+            const match = /^(?:comment-|c-)?([1-9]\d*)$/.exec(value);
+            if (!match) return null;
+            normalized[key] = match[1];
+        } else {
+            if (!/^[a-zA-Z0-9_-]{1,64}$/.test(value)) return null;
+            normalized[key] = value;
         }
     }
-    return normalized;
+    return normalized.threadId || normalized.messageId || normalized.eventId ? normalized : null;
 }
 
 function fragment({ view, id }) {

@@ -139,12 +139,14 @@ function wp_mem_mcp_discussions_inbox_output_properties(): array {
 			array(
 				'type'       => 'object',
 				'properties' => array(
-					'id'      => wp_mem_mcp_string(),
-					'pageId'  => array( 'type' => 'integer' ),
-					'title'   => wp_mem_mcp_string(),
-					'message' => wp_mem_mcp_string(),
-					'read'    => array( 'type' => 'boolean' ),
-					'created' => wp_mem_mcp_string(),
+					'id'       => wp_mem_mcp_string(),
+					'pageId'   => array( 'type' => 'integer' ),
+					'title'    => wp_mem_mcp_string(),
+					'message'  => wp_mem_mcp_string(),
+					'read'     => array( 'type' => 'boolean' ),
+					'created'  => wp_mem_mcp_string(),
+					'scope'    => wp_mem_mcp_string( 'Permitted discussion scope when the target thread still exists.', array( 'comment', 'note' ) ),
+					'threadId' => wp_mem_mcp_string( 'Permitted discussion thread identifier matching get-discussions comments[].id or notes[].id when available.' ),
 				),
 			)
 		),
@@ -593,8 +595,10 @@ function wp_mem_mcp_discussions_disallowed_note_inbox_ids( int $user_id ): array
 		if ( ! is_array( $entry ) ) {
 			continue;
 		}
-		$scope = sanitize_key( (string) ( $entry['scope'] ?? 'comment' ) );
-		if ( 'note' !== $scope ) {
+		$is_note = function_exists( 'wp_mem_commands_parse_inbox_target' )
+			? ! empty( wp_mem_commands_parse_inbox_target( $entry )['isNote'] )
+			: ( 'note' === sanitize_key( (string) ( $entry['scope'] ?? 'comment' ) ) );
+		if ( ! $is_note ) {
 			continue;
 		}
 		$page_id = absint( $entry['pageId'] ?? 0 );
@@ -1409,7 +1413,7 @@ wp_mem_mcp_register(
 	'get-inbox',
 	array( 67, 68 ),
 	'Get workspace inbox',
-	'Read the authenticated user’s workspace notification inbox (ordered newest first), unread count, and visible page IDs. Automatically removes notifications for pages whose access was revoked (or private notes if edit access was lost) and masks inaccessible mentioned page titles.',
+	'Read the authenticated user’s workspace notification inbox (ordered newest first), unread count, and visible page IDs. Includes permitted discussion target metadata (scope and threadId matching get-discussions) when the target comment or private note still exists. Automatically removes notifications for pages whose access was revoked (or private notes if edit access was lost) and masks inaccessible mentioned page titles.',
 	'read',
 	array(
 		'unreadOnly' => array(
