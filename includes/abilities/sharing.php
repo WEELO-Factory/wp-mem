@@ -646,6 +646,7 @@ wp_mem_mcp_register(
 			array( 'comments', 'openNotes', 'resolvedNotes', 'activeCollaborators' )
 		),
 		'presence'     => wp_mem_mcp_list( wp_mem_mcp_sharing_presence_item_schema() ),
+		'serverTime'   => array( 'type' => 'integer', 'minimum' => 0, 'description' => 'Server Unix timestamp in seconds when presence was evaluated.' ),
 		'lock'         => wp_mem_mcp_sharing_lock_schema(),
 		'nativeCollab' => wp_mem_mcp_sharing_native_collab_schema(),
 		'links'        => wp_mem_mcp_list( wp_mem_mcp_sharing_link_schema() ),
@@ -1019,10 +1020,13 @@ wp_mem_mcp_register(
 	),
 	array( 'pageId' ),
 	static fn( array $input ) => wp_mem_mcp_request( 'GET', '/sharing/pages/' . (int) $input['pageId'] . '/presence' ),
-	wp_mem_mcp_sharing_can_callback( 'edit' ),
+	static fn( array $input ) => isset( $input['pageId'] )
+		&& (bool) wp_mem_sharing_get_valid_page( (int) $input['pageId'] )
+		&& wp_mem_sharing_can( (int) $input['pageId'], 'edit', get_current_user_id() ),
 	array(
 		'pageId'       => wp_mem_mcp_id( 'Page post ID.' ),
 		'participants' => wp_mem_mcp_list( wp_mem_mcp_sharing_presence_item_schema() ),
+		'serverTime'   => array( 'type' => 'integer', 'minimum' => 0, 'description' => 'Server Unix timestamp in seconds when presence was evaluated.' ),
 		'revision'     => array( 'type' => 'integer', 'minimum' => 1, 'description' => 'Current collaborative revision number.' ),
 		'updatedAt'    => wp_mem_mcp_string( 'ISO-8601 last modified timestamp.' ),
 		'lock'         => wp_mem_mcp_sharing_lock_schema(),
@@ -1061,11 +1065,14 @@ wp_mem_mcp_register(
 	),
 	array( 'pageId' ),
 	'wp_mem_mcp_sharing_heartbeat_presence',
-	wp_mem_mcp_sharing_can_callback( 'edit' ),
+	static fn( array $input ) => isset( $input['pageId'] )
+		&& (bool) wp_mem_sharing_get_valid_page( (int) $input['pageId'] )
+		&& wp_mem_sharing_can( (int) $input['pageId'], 'edit', get_current_user_id() ),
 	array(
 		'pageId'       => wp_mem_mcp_id( 'Page post ID.' ),
 		'sessionId'    => wp_mem_mcp_string( 'Assigned or refreshed presence session identifier.' ),
 		'participants' => wp_mem_mcp_list( wp_mem_mcp_sharing_presence_item_schema() ),
+		'serverTime'   => array( 'type' => 'integer', 'minimum' => 0, 'description' => 'Server Unix timestamp in seconds when presence was evaluated.' ),
 		'revision'     => array( 'type' => 'integer', 'minimum' => 1, 'description' => 'Current collaborative revision number.' ),
 		'updatedAt'    => wp_mem_mcp_string( 'ISO-8601 last modified timestamp.' ),
 		'lock'         => wp_mem_mcp_sharing_lock_schema(),
@@ -1086,7 +1093,9 @@ wp_mem_mcp_register(
 	),
 	array( 'pageId' ),
 	'wp_mem_mcp_sharing_leave_presence',
-	wp_mem_mcp_sharing_can_callback( 'edit' ),
+	static fn( array $input ) => isset( $input['pageId'] )
+		&& (bool) wp_mem_sharing_get_valid_page( (int) $input['pageId'] )
+		&& wp_mem_sharing_can( (int) $input['pageId'], 'edit', get_current_user_id() ),
 	array(
 		'left' => array( 'type' => 'boolean', 'description' => 'Whether the leave request completed.' ),
 	)

@@ -421,6 +421,188 @@ test('#62 non-editors never see live editor presence controls', async ({ page, s
     await expect(reader.locator('#wm-page-actions').getByRole('button', { name: 'Active collaborators' })).toHaveCount(0);
 });
 
+test('#62 Edit together reports active writer as editing across saves, block moves, transitions and departure', async ({ page, site }) => {
+    const pageId = await site.createPage(
+        'Two writers',
+        BLOCK('Alpha') + '\n' + BLOCK('Beta')
+    );
+
+    // Both editors start in reading view and appear as viewing without block cursors.
+    const editor = await site.login('editor');
+    await site.open(editor, 'read/' + pageId);
+    await expect(editor.locator('#wm-page-actions').getByRole('button', { name: 'Active collaborators' })).toContainText('1');
+
+    await site.open(page, 'read/' + pageId);
+    const adminPresenceBtn = page.locator('#wm-page-actions').getByRole('button', { name: 'Active collaborators' });
+    await expect(adminPresenceBtn).toContainText('2');
+    await adminPresenceBtn.click();
+    const roster = page.getByRole('dialog', { name: 'Active collaborators' });
+    await expect(roster).toContainText('admin · viewing');
+    await expect(roster).toContainText('editor · viewing');
+    await expect(roster).not.toContainText('editor · editing');
+    await expect(roster).not.toContainText('Block 1');
+
+    // Editor opens Edit together, edits and saves Block 1: roster labels writer as editing on Block 1.
+    await editor.locator('#wm-page-actions').getByRole('button', { name: 'Edit together', exact: true }).click();
+    const editDialog = editor.getByRole('dialog', { name: 'Edit together' });
+    await expect(editDialog.getByRole('status')).toContainText('Up to date');
+    await editDialog.getByLabel('Block 1').fill('Alpha revised');
+    await expect(editDialog.getByRole('status')).toContainText('Up to date');
+
+    await expect(roster).toContainText('editor · editing · Block 1', { timeout: 15_000 });
+    await expect(roster).toContainText('admin · viewing');
+    await expect(roster).not.toContainText('editor · viewing');
+
+    // Moving to Block 2 updates the editing cursor in place while keeping admin viewing.
+    await editDialog.getByLabel('Block 2').focus();
+    await expect(roster).toContainText('editor · editing · Block 2', { timeout: 15_000 });
+    await expect(roster).not.toContainText('Block 1');
+    await expect(roster).not.toContainText('editor · viewing');
+    await expect(roster).toContainText('admin · viewing');
+
+    // Closing Edit together returns editor to true viewing state without a stale block cursor.
+    await editDialog.getByRole('button', { name: 'Done', exact: true }).click();
+    await expect(editDialog).toHaveCount(0);
+    await expect(roster).toContainText('editor · viewing', { timeout: 15_000 });
+    await expect(roster).not.toContainText('editor · editing');
+    await expect(roster).not.toContainText('Block 2');
+
+    // Leaving the page removes the departed editor immediately while keeping admin active.
+    await roster.getByRole('button', { name: 'Close' }).click();
+    await Promise.all([
+        editor.waitForResponse((res) => decodeURIComponent(res.url()).includes('/presence/leave') && res.ok()),
+        editor.locator('#wm-sidebar [data-wm-action="home"]').click(),
+    ]);
+    await adminPresenceBtn.click();
+    const afterLeave = page.getByRole('dialog', { name: 'Active collaborators' });
+    await expect(afterLeave).toContainText('admin · viewing');
+    await expect(afterLeave).not.toContainText('editor');
+    await afterLeave.getByRole('button', { name: 'Close' }).click();
+    await expect(adminPresenceBtn).toContainText('1');
+});
+
+test('#62 idle presence expires after silent disconnect and on stale offline snapshots', async ({ page, site }) => {
+    test.setTimeout(60_000);
+    const pageId = await site.createPage(
+        'Idle Presence Check',
+        BLOCK('Paragraph one') + '\n' + BLOCK('Paragraph two')
+    );
+
+    const editor = await site.login('editor');
+    await site.open(editor, 'read/' + pageId);
+    await editor.locator('#wm-page-actions').getByRole('button', { name: 'Edit together', exact: true }).click();
+    const editDialog = editor.getByRole('dialog', { name: 'Edit together' });
+    await expect(editDialog.getByRole('status')).toContainText('Up to date');
+    await editDialog.getByLabel('Block 1').focus();
+
+    await site.open(page, 'read/' + pageId);
+    const adminPresenceBtn = page.locator('#wm-page-actions').getByRole('button', { name: 'Active collaborators' });
+    await expect(adminPresenceBtn).toContainText('2');
+    await adminPresenceBtn.click();
+    const roster = page.getByRole('dialog', { name: 'Active collaborators' });
+    await expect(roster).toContainText('editor · editing · Block 1', { timeout: 15_000 });
+
+    // Disconnect editor silently without sending /presence/leave.
+    await editor.context().setOffline(true);
+    await editor.close();
+
+    // Verify controlled-clock client expiry when an observer loses connectivity past the 30s TTL.
+    const offlineObserver = await site.login('admin');
+    await offlineObserver.clock.install();
+    await site.open(offlineObserver, 'read/' + pageId);
+    const offlineBtn = offlineObserver.locator('#wm-page-actions').getByRole('button', { name: 'Active collaborators' });
+    await offlineBtn.click();
+    const offlineRoster = offlineObserver.getByRole('dialog', { name: 'Active collaborators' });
+    await expect(offlineRoster).toContainText('editor · editing · Block 1');
+
+    await offlineObserver.route(
+        (url) => {
+            const decoded = decodeURIComponent(url.href);
+            return decoded.includes('/presence') && !decoded.includes('/presence/leave');
+        },
+        (route) => route.abort('internetdisconnected')
+    );
+    await offlineObserver.clock.fastForward(35_000);
+    await expect(offlineRoster).not.toContainText('editor · editing · Block 1');
+    await offlineObserver.unrouteAll({ behavior: 'ignoreErrors' });
+    await offlineRoster.getByRole('button', { name: 'Close' }).click();
+    await Promise.all([
+        offlineObserver.waitForResponse((res) => decodeURIComponent(res.url()).includes('/presence/leave') && res.ok()),
+        offlineObserver.locator('#wm-sidebar [data-wm-action="home"]').click(),
+    ]);
+    await offlineObserver.close();
+
+    // Confirm editor is still present before the 30s server TTL elapses, then expires automatically.
+    await expect(roster).toContainText('editor · editing · Block 1');
+    await expect(roster).not.toContainText('editor', { timeout: 40_000 });
+    await expect(roster).toContainText('admin · viewing');
+    await roster.getByRole('button', { name: 'Close' }).click();
+    await expect(adminPresenceBtn).toContainText('1');
+});
+
+test('#62 revoking edit access purges active presence immediately without leaking peer state', async ({ page, site }) => {
+    const pageId = await site.createPage(
+        'Confidential Presence Spec',
+        BLOCK('Sensitive draft paragraph.'),
+        { status: 'private' }
+    );
+
+    // Grant reader temporary edit access on this private page.
+    await site.open(page, 'read/' + pageId);
+    const shareDialog = await openShareDialog(page);
+    await shareDialog.getByLabel('Access', { exact: true }).selectOption('edit');
+    await shareDialog.getByLabel('Email address').fill('reader@example.test');
+    await shareDialog.getByRole('button', { name: 'Grant access', exact: true }).click();
+    await expect(shareDialog).toContainText('reader · edit');
+    await shareDialog.getByRole('button', { name: 'Close' }).click();
+
+    // Reader opens Edit together and focuses Block 1; Admin sees reader as actively editing.
+    const reader = await site.login('reader');
+    await reader.clock.install();
+    await site.open(reader, 'read/' + pageId);
+    await reader.locator('#wm-page-actions').getByRole('button', { name: 'Edit together', exact: true }).click();
+    const readerLive = reader.getByRole('dialog', { name: 'Edit together' });
+    await expect(readerLive.getByRole('status')).toContainText('Up to date');
+    await readerLive.getByLabel('Block 1').focus();
+
+    const adminPresenceBtn = page.locator('#wm-page-actions').getByRole('button', { name: 'Active collaborators' });
+    await adminPresenceBtn.click();
+    const roster = page.getByRole('dialog', { name: 'Active collaborators' });
+    await expect(roster).toContainText('reader · editing · Block 1', { timeout: 15_000 });
+    await expect(roster).toContainText('admin · viewing');
+    await roster.getByRole('button', { name: 'Close' }).click();
+
+    // Admin downgrades reader from edit to view; reader's presence disappears immediately from Admin's roster.
+    const shareAgain = await openShareDialog(page);
+    await shareAgain.getByLabel('Access for reader').selectOption('view');
+    await expect(shareAgain).toContainText('reader · view');
+    await shareAgain.getByRole('button', { name: 'Close' }).click();
+
+    await adminPresenceBtn.click();
+    const rosterAfterDowngrade = page.getByRole('dialog', { name: 'Active collaborators' });
+    await expect(rosterAfterDowngrade).toContainText('admin · viewing');
+    await expect(rosterAfterDowngrade).not.toContainText('reader');
+    await rosterAfterDowngrade.getByRole('button', { name: 'Close' }).click();
+    await expect(adminPresenceBtn).toContainText('1');
+
+    // Reader's active session loses presence/editing controls on next heartbeat without leaking peer presence.
+    await reader.clock.fastForward(10_000);
+    await expect(readerLive).toHaveCount(0);
+    await expect(reader.locator('#wm-page-actions').getByRole('button', { name: 'Active collaborators' })).toHaveCount(0);
+    await expect(reader.locator('#wm-page-actions').getByRole('button', { name: 'Edit together' })).toHaveCount(0);
+
+    // Direct REST presence request from downgraded reader is denied (403) and leaks no participants.
+    const presenceStatus = await reader.evaluate(async (id) => {
+        const res = await fetch('/?rest_route=' + encodeURIComponent('/wp-mem/v1/sharing/pages/' + id + '/presence'), {
+            headers: { 'X-WP-Nonce': window.wpMemConfig?.nonce || '' },
+        });
+        const text = await res.text();
+        return { status: res.status, text };
+    }, pageId);
+    expect(presenceStatus.status).toBe(403);
+    expect(presenceStatus.text).not.toContain('admin');
+});
+
 // #63 — Discuss a page in comments
 
 test('#63 collaborators discuss a page in threaded comments that persist across reloads', async ({ page, site }) => {

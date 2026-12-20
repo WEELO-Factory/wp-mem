@@ -1388,10 +1388,11 @@ function wp_mem_sharing_resolve_anchor( $anchor, $plain_text ) {
  * Removes sessions older than WP_MEM_SHARING_PRESENCE_TTL or belonging to users
  * who have lost edit access to this page.
  *
- * @param int $page_id Page ID.
+ * @param int      $page_id Page ID.
+ * @param int|null $now     Optional Unix timestamp override (defaults to current server time).
  * @return array<int, array<string, mixed>>
  */
-function wp_mem_sharing_get_active_presence( $page_id ) {
+function wp_mem_sharing_get_active_presence( $page_id, $now = null ) {
 	$page_id = absint( $page_id );
 	$key     = 'wp_mem_presence_' . $page_id;
 	$stored  = get_transient( $key );
@@ -1399,7 +1400,7 @@ function wp_mem_sharing_get_active_presence( $page_id ) {
 		return array();
 	}
 
-	$now     = time();
+	$now     = is_numeric( $now ) ? (int) $now : (int) apply_filters( 'wp_mem_presence_now', time(), $page_id );
 	$pruned  = array();
 	$changed = false;
 
@@ -1417,6 +1418,19 @@ function wp_mem_sharing_get_active_presence( $page_id ) {
 		if ( ! wp_mem_sharing_can( $page_id, 'edit', $uid ) ) {
 			$changed = true;
 			continue;
+		}
+		if ( 'editing' !== ( $session['mode'] ?? '' ) ) {
+			$needs_norm = 'viewing' !== ( $session['mode'] ?? '' )
+				|| '' !== (string) ( $session['blockId'] ?? '' )
+				|| '' !== (string) ( $session['blockLabel'] ?? '' )
+				|| null !== ( $session['selection'] ?? null );
+			$session['mode']       = 'viewing';
+			$session['blockId']    = '';
+			$session['blockLabel'] = '';
+			$session['selection']  = null;
+			if ( $needs_norm ) {
+				$changed = true;
+			}
 		}
 		$pruned[ $sid ] = $session;
 	}
@@ -2072,6 +2086,7 @@ function wp_mem_sharing_rest_get_page( WP_REST_Request $request ) {
 				'activeCollaborators' => count( $presence ),
 			),
 			'presence'     => $presence,
+			'serverTime'   => (int) apply_filters( 'wp_mem_presence_now', time(), $page_id ),
 			'lock'         => $lock,
 			'nativeCollab' => wp_mem_sharing_native_collab_info(),
 			'links'        => $access['share'] ? wp_mem_sharing_format_links( $visible_links ) : array(),
@@ -3561,19 +3576,21 @@ function wp_mem_sharing_rest_mentions( WP_REST_Request $request ) {
 function wp_mem_sharing_rest_get_presence( WP_REST_Request $request ) {
 	$page_id = absint( $request['id'] );
 	$user_id = get_current_user_id();
+	$post    = wp_mem_sharing_get_valid_page( $page_id );
 
-	if ( ! wp_mem_sharing_can( $page_id, 'edit', $user_id ) ) {
+	if ( ! $post || ! wp_mem_sharing_can( $page_id, 'edit', $user_id ) ) {
 		return wp_mem_sharing_forbidden( __( 'Only authorized editors can view live editor presence.', 'wp-mem' ) );
 	}
 
-	$post = wp_mem_sharing_get_valid_page( $page_id );
+	$now = (int) apply_filters( 'wp_mem_presence_now', time(), $page_id );
 
 	return rest_ensure_response(
 		array(
 			'pageId'       => $page_id,
-			'participants' => wp_mem_sharing_get_active_presence( $page_id ),
+			'participants' => wp_mem_sharing_get_active_presence( $page_id, $now ),
+			'serverTime'   => $now,
 			'revision'     => wp_mem_sharing_get_revision( $page_id ),
-			'updatedAt'    => gmdate( 'c', strtotime( $post->post_modified_gmt . ' UTC' ) ?: time() ),
+			'updatedAt'    => gmdate( 'c', strtotime( $post->post_modified_gmt . ' UTC' ) ?: $now ),
 			'lock'         => wp_mem_sharing_get_post_lock( $page_id ),
 			'nativeCollab' => wp_mem_sharing_native_collab_info(),
 		)
@@ -3591,36 +3608,65 @@ function wp_mem_sharing_rest_get_presence( WP_REST_Request $request ) {
 function wp_mem_sharing_rest_heartbeat_presence( WP_REST_Request $request ) {
 	$page_id = absint( $request['id'] );
 	$user_id = get_current_user_id();
+	$post    = wp_mem_sharing_get_valid_page( $page_id );
 
-	if ( ! wp_mem_sharing_can( $page_id, 'edit', $user_id ) ) {
+	if ( ! $post || ! wp_mem_sharing_can( $page_id, 'edit', $user_id ) ) {
 		return wp_mem_sharing_forbidden( __( 'Only authorized editors can join a live editing session.', 'wp-mem' ) );
 	}
 
-	$post       = wp_mem_sharing_get_valid_page( $page_id );
 	$session_id = sanitize_text_field( (string) $request->get_param( 'session_id' ) );
 	if ( '' === $session_id ) {
 		$session_id = 'sess_' . $user_id . '_' . substr( wp_mem_sharing_generate_token( 6 ), 0, 8 );
 	}
 
-	$block_id    = sanitize_text_field( (string) $request->get_param( 'block_id' ) );
-	$block_label = sanitize_text_field( (string) $request->get_param( 'block_label' ) );
-	$mode        = 'editing' === $request->get_param( 'mode' ) ? 'editing' : 'viewing';
-	$raw_sel     = $request->get_param( 'selection' );
-	$selection   = null;
+	$mode      = 'editing' === $request->get_param( 'mode' ) ? 'editing' : 'viewing';
+	$raw_sel   = $request->get_param( 'selection' );
+	$selection = null;
 	if ( is_array( $raw_sel ) && isset( $raw_sel['start'], $raw_sel['end'] ) ) {
+		$start = absint( $raw_sel['start'] );
+		$end   = absint( $raw_sel['end'] );
+		if ( $end < $start ) {
+			return new WP_Error(
+				'wp_mem_invalid_selection',
+				__( 'Selection end offset must be greater than or equal to start offset.', 'wp-mem' ),
+				array( 'status' => 400 )
+			);
+		}
 		$selection = array(
-			'start' => absint( $raw_sel['start'] ),
-			'end'   => absint( $raw_sel['end'] ),
+			'start' => $start,
+			'end'   => $end,
 		);
+	}
+
+	if ( 'editing' === $mode ) {
+		$block_id    = sanitize_text_field( (string) $request->get_param( 'block_id' ) );
+		$block_label = sanitize_text_field( (string) $request->get_param( 'block_label' ) );
+	} else {
+		$block_id    = '';
+		$block_label = '';
+		$selection   = null;
 	}
 
 	$user = get_userdata( $user_id );
 	$key  = 'wp_mem_presence_' . $page_id;
-	$now  = time();
+	$now  = (int) apply_filters( 'wp_mem_presence_now', time(), $page_id );
 
 	$stored = get_transient( $key );
 	if ( ! is_array( $stored ) ) {
 		$stored = array();
+	}
+
+	if ( isset( $stored[ $session_id ] ) && is_array( $stored[ $session_id ] ) ) {
+		$owner_id  = absint( $stored[ $session_id ]['userId'] ?? 0 );
+		$last_seen = absint( $stored[ $session_id ]['lastSeen'] ?? 0 );
+		$is_live   = $owner_id > 0 && ( $now - $last_seen ) <= WP_MEM_SHARING_PRESENCE_TTL && wp_mem_sharing_can( $page_id, 'edit', $owner_id );
+		if ( $is_live && $owner_id !== $user_id ) {
+			return new WP_Error(
+				'wp_mem_presence_session_conflict',
+				__( 'That presence session belongs to another editor.', 'wp-mem' ),
+				array( 'status' => 403 )
+			);
+		}
 	}
 
 	$stored[ $session_id ] = array(
@@ -3641,9 +3687,10 @@ function wp_mem_sharing_rest_heartbeat_presence( WP_REST_Request $request ) {
 		array(
 			'pageId'       => $page_id,
 			'sessionId'    => $session_id,
-			'participants' => wp_mem_sharing_get_active_presence( $page_id ),
+			'participants' => wp_mem_sharing_get_active_presence( $page_id, $now ),
+			'serverTime'   => $now,
 			'revision'     => wp_mem_sharing_get_revision( $page_id ),
-			'updatedAt'    => gmdate( 'c', strtotime( $post->post_modified_gmt . ' UTC' ) ?: time() ),
+			'updatedAt'    => gmdate( 'c', strtotime( $post->post_modified_gmt . ' UTC' ) ?: $now ),
 			'lock'         => wp_mem_sharing_get_post_lock( $page_id ),
 			'nativeCollab' => wp_mem_sharing_native_collab_info(),
 		)
