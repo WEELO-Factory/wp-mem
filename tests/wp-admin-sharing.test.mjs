@@ -278,7 +278,7 @@ test('#67 read route carries ephemeral route.discussion while preserving databas
 
     // Existing database savedView behavior stays intact.
     await app.go('database', 17, 'board-view');
-    assert.equal(location.hash, '#/database/17');
+    assert.equal(location.hash, '#/database/17/board-view');
     assert.deepEqual(seen.at(-1), { view: 'database', id: 17, savedView: 'board-view' });
 });
 

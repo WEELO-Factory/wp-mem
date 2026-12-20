@@ -80,19 +80,58 @@ $reopened = mcp_call( 'get-database', array( 'databaseId' => $projects_id ) );
 mcp_assert( $projects_id === (int) $reopened['database']['id'], 'get-database returned wrong database.' );
 mcp_assert( ! empty( $reopened['database']['views'] ), 'get-database must return visible views.' );
 mcp_assert( str_contains( (string) $reopened['database']['link'], '#/database/' . $projects_id ), 'get-database must return workspace link.' );
+mcp_assert( str_ends_with( (string) $reopened['activeView']['link'], '#/database/' . $projects_id . '/' . $reopened['activeView']['id'] ), 'activeView must expose a direct saved-view workspace link.' );
 mcp_assert( ! empty( $reopened['people'] ), 'get-database must return minimal people list.' );
 
-// Subscriber directory omits unauthorized private database and denies mutations.
+// Owner can create a private board view, inspect its direct link, and reopen it via get-database(viewId).
+$private_board = mcp_call(
+	'create-view',
+	array(
+		'databaseId' => $projects_id,
+		'name'       => 'Owner Private Board',
+		'layout'     => 'board',
+		'visibility' => 'private',
+		'groupBy'    => 'status',
+		'sort'       => array( array( 'field' => 'priority', 'direction' => 'desc' ) ),
+	)
+)['view'];
+$private_board_id = (string) $private_board['id'];
+mcp_assert( str_ends_with( (string) $private_board['link'], '#/database/' . $projects_id . '/' . $private_board_id ), 'Private board view must return its direct workspace link.' );
+
+$reopened_private = mcp_call(
+	'get-database',
+	array(
+		'databaseId' => $projects_id,
+		'viewId'     => $private_board_id,
+	)
+);
+mcp_assert( $private_board_id === (string) $reopened_private['activeView']['id'], 'get-database(viewId) did not activate owner private board.' );
+mcp_assert( 'board' === (string) $reopened_private['activeView']['effectiveLayout'], 'get-database(viewId) did not preserve board layout.' );
+mcp_assert( str_ends_with( (string) $reopened_private['activeView']['link'], '#/database/' . $projects_id . '/' . $private_board_id ), 'get-database(viewId) activeView link mismatch.' );
+mcp_denied( 'get-database', array( 'databaseId' => $projects_id, 'viewId' => 'view_does_not_exist' ), 404 );
+mcp_denied( 'get-database', array( 'databaseId' => $projects_id, 'viewId' => '../bad' ), 422 );
+
+// Subscriber directory omits unauthorized private database and private views, and denies mutations/private view reads.
 wp_set_current_user( 3 );
 $reader_list = mcp_call( 'list-databases' );
 $reader_ids  = array_column( $reader_list['databases'], 'id' );
 mcp_assert( false === $reader_list['canCreate'], 'Subscriber must have canCreate=false.' );
 mcp_assert( in_array( $projects_id, $reader_ids, true ), 'Subscriber should see readable Engineering Roadmap.' );
 mcp_assert( ! in_array( $secret_db_id, $reader_ids, true ), 'Subscriber directory leaked private Executive Vault.' );
+$reader_projects = mcp_call( 'get-database', array( 'databaseId' => $projects_id ) );
+mcp_assert( ! in_array( $private_board_id, array_column( $reader_projects['database']['views'], 'id' ), true ), 'Subscriber database read leaked owner private board.' );
+mcp_denied( 'get-database', array( 'databaseId' => $projects_id, 'viewId' => $private_board_id ), 403 );
+mcp_denied( 'get-database', array( 'databaseId' => $projects_id, 'viewId' => 'view_does_not_exist' ), 404 );
 mcp_denied( 'get-database', array( 'databaseId' => $secret_db_id ), 403 );
+mcp_denied( 'get-database', array( 'databaseId' => $secret_db_id, 'viewId' => 'view_table' ), 403 );
 mcp_denied( 'create-database', array( 'title' => 'Unauthorized DB' ), 403 );
 mcp_denied( 'update-database', array( 'databaseId' => $projects_id, 'title' => 'Hijacked' ), 403 );
 mcp_denied( 'delete-database', array( 'databaseId' => $projects_id ), 403 );
+
+// Deleting the private board makes subsequent get-database(viewId) return 404 safely.
+wp_set_current_user( 1 );
+mcp_call( 'delete-view', array( 'databaseId' => $projects_id, 'viewId' => $private_board_id ) );
+mcp_denied( 'get-database', array( 'databaseId' => $projects_id, 'viewId' => $private_board_id ), 404 );
 mcp_feature( 42 );
 
 // -----------------------------------------------------------------------------

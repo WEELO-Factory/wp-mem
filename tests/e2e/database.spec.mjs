@@ -555,10 +555,144 @@ test('#42 navigates from the Databases directory and sidebar saved-view menu to 
     // Jump directly to Bug Triage's Board view using the sidebar view shortcut menu.
     await page.locator('#wm-sidebar').getByRole('button', { name: 'Views for Bug Triage' }).click();
     await page.getByRole('menuitem', { name: 'Board', exact: true }).click();
-    await expect(page).toHaveURL(new RegExp(`#/database/${triageDb.id}$`));
+    await expect(page).toHaveURL(new RegExp(`#/database/${triageDb.id}/view_board$`));
     await expect(page.getByRole('heading', { name: 'Bug Triage', level: 1 })).toBeVisible();
+    await expect(page.getByLabel('Saved view', { exact: true })).toHaveValue('view_board');
     await expect(page.locator('.wm-board')).toBeVisible();
     await expect(page.getByRole('region', { name: 'Review', exact: true })).toContainText('Safari toolbar alignment');
+});
+
+test('#42 round-trips a private saved board URL across tabs, reloads, history, unauthorized viewers, and deleted views', async ({
+    page,
+    site,
+}) => {
+    const db = await createDatabase(site, { title: 'Release flow', visibility: 'workspace' });
+    await createRecord(site, db.id, {
+        title: 'Brief',
+        visibility: 'workspace',
+        fields: { status: 'To do', priority: 2, notes: 'Launch 2', due_date: '2026-12-10' },
+    });
+    await createRecord(site, db.id, {
+        title: 'Tasks',
+        visibility: 'workspace',
+        fields: { status: 'To do', priority: 1, notes: 'Launch 1', due_date: '2026-12-10' },
+    });
+    const privateBoard = await createView(site, db.id, {
+        name: 'Private board',
+        layout: 'board',
+        visibility: 'private',
+        groupBy: 'status',
+        sort: [{ field: 'priority', direction: 'desc' }],
+    });
+
+    const vault = await createDatabase(site, { title: 'Executive Vault', visibility: 'private' });
+    await createRecord(site, vault.id, {
+        title: 'Vault secret',
+        visibility: 'private',
+        fields: { status: 'To do' },
+    });
+
+    // Opening the database normally preserves the default route without a saved-view segment.
+    await site.open(page, `database/${db.id}`);
+    await expect(page).toHaveURL(new RegExp(`#/database/${db.id}$`));
+    await expect(page.locator('table.dataviews-view-table')).toBeVisible();
+    await expect(page.getByLabel('Saved view', { exact: true })).toHaveValue('view_table');
+
+    // Selecting the named private board updates the URL and renders sorted cards.
+    await page.getByLabel('Saved view', { exact: true }).selectOption(privateBoard.id);
+    await expect(page).toHaveURL(new RegExp(`#/database/${db.id}/${privateBoard.id}$`));
+    await expect(page.locator('.wm-board')).toContainText('Brief');
+    await expect(page.getByLabel('Saved view', { exact: true })).toHaveValue(privateBoard.id);
+    const todoCards = page.getByRole('region', { name: 'To do', exact: true }).locator('[draggable="true"] button.is-link');
+    await expect(todoCards).toHaveText(['Brief', 'Tasks']);
+
+    // Copy link and open the copied URL in a fresh tab as the same user to verify the private board persists (QA #42.2).
+    await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+    await page.getByRole('button', { name: 'Database options' }).click();
+    await page.getByRole('menuitem', { name: 'Copy link', exact: true }).click();
+    await expect(page.locator('.wm-notifications')).toContainText('Link copied.');
+    const boardUrl = await page.evaluate(() => navigator.clipboard.readText());
+    expect(boardUrl).toBe(page.url());
+    const freshTab = await page.context().newPage();
+    await freshTab.goto(boardUrl);
+    await expect(freshTab.locator('.wm-board')).toContainText('Brief');
+    await expect(freshTab.getByLabel('Saved view', { exact: true })).toHaveValue(privateBoard.id);
+    await expect(freshTab).toHaveURL(new RegExp(`#/database/${db.id}/${privateBoard.id}$`));
+
+    // Reloading the fresh tab also preserves the private board view.
+    await freshTab.reload();
+    await expect(freshTab.locator('.wm-board')).toContainText('Brief');
+    await expect(freshTab.getByLabel('Saved view', { exact: true })).toHaveValue(privateBoard.id);
+
+    // Browser history Back/Forward moves cleanly between views and the normal default route.
+    await page.getByLabel('Saved view', { exact: true }).selectOption('view_list');
+    await expect(page).toHaveURL(new RegExp(`#/database/${db.id}/view_list$`));
+    await expect(page.locator('.dataviews-view-list')).toContainText('Brief');
+
+    await page.goBack();
+    await expect(page).toHaveURL(new RegExp(`#/database/${db.id}/${privateBoard.id}$`));
+    await expect(page.locator('.wm-board')).toContainText('Brief');
+    await expect(page.getByLabel('Saved view', { exact: true })).toHaveValue(privateBoard.id);
+
+    await page.goBack();
+    await expect(page).toHaveURL(new RegExp(`#/database/${db.id}$`));
+    await expect(page.locator('table.dataviews-view-table')).toContainText('Brief');
+    await expect(page.getByLabel('Saved view', { exact: true })).toHaveValue('view_table');
+
+    await page.goForward();
+    await expect(page).toHaveURL(new RegExp(`#/database/${db.id}/${privateBoard.id}$`));
+    await expect(page.locator('.wm-board')).toContainText('Brief');
+    await expect(page.getByLabel('Saved view', { exact: true })).toHaveValue(privateBoard.id);
+
+    // Another reader who can read the database cannot open the copied private view link or see its config/records.
+    const reader = await site.login('reader');
+    await reader.goto(boardUrl);
+    await expect(reader.locator('#wm-sidebar')).toBeVisible();
+    await expect(reader.locator('#wm-content .components-notice.is-error')).toBeVisible();
+    await expect(reader.locator('.wm-board')).toHaveCount(0);
+    await expect(reader.locator('#wm-content')).not.toContainText('Private board');
+    await expect(reader.locator('#wm-content')).not.toContainText('Brief');
+
+    // Reader can recover cleanly to the shared default view without discovering the private view.
+    await reader.getByRole('button', { name: 'Open default view', exact: true }).click();
+    await expect(reader).toHaveURL(new RegExp(`#/database/${db.id}$`));
+    await expect(reader.locator('table.dataviews-view-table')).toContainText('Brief');
+    const readerViewLabels = await reader.getByLabel('Saved view', { exact: true }).locator('option').allTextContents();
+    expect(readerViewLabels).not.toContain('Private board');
+
+    // Reader opening a saved-view link to a private database gets denied with zero metadata or record leaks.
+    await site.open(reader, `database/${vault.id}/view_board`);
+    await expect(reader.locator('#wm-content .components-notice.is-error')).toBeVisible();
+    await expect(reader.locator('#wm-content')).not.toContainText('Executive Vault');
+    await expect(reader.locator('#wm-content')).not.toContainText('Vault secret');
+    await expect(reader.getByRole('button', { name: 'Open default view', exact: true })).toHaveCount(0);
+
+    // A logged-out visitor cannot access the copied view URL.
+    const visitor = await site.visitor();
+    await visitor.goto(boardUrl);
+    await expect(visitor).toHaveURL(/wp-login\.php/);
+    await expect(visitor.locator('body')).not.toContainText('Private board');
+    await expect(visitor.locator('body')).not.toContainText('Brief');
+
+    // Unknown saved view ID falls back safely to the default view and cleans the URL.
+    await site.open(page, `database/${db.id}/view_does_not_exist`);
+    await expect(page).toHaveURL(new RegExp(`#/database/${db.id}$`));
+    await expect(page.locator('table.dataviews-view-table')).toContainText('Brief');
+    await expect(page.getByLabel('Saved view', { exact: true })).toHaveValue('view_table');
+    await expect(page.locator('.wm-notifications')).toContainText(/unavailable/i);
+
+    // Malformed view segments fail closed to Home without crashing.
+    await site.open(page, `database/${db.id}/bad..view`);
+    await expect(page).toHaveURL(/#\/home$/);
+
+    // Deleting the private board while another tab holds its URL recovers cleanly on reload.
+    await site.api('DELETE', `/wp-mem/v1/databases/${db.id}/views/${privateBoard.id}`);
+    await freshTab.reload();
+    await expect(freshTab).toHaveURL(new RegExp(`#/database/${db.id}$`));
+    await expect(freshTab.locator('table.dataviews-view-table')).toContainText('Brief');
+    await expect(freshTab.getByLabel('Saved view', { exact: true })).toHaveValue('view_table');
+    await expect(freshTab.locator('.wm-notifications')).toContainText(/unavailable/i);
+    await freshTab.close();
 });
 
 // #43 — Place a database inside a document

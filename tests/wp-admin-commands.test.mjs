@@ -143,7 +143,7 @@ test('#35 read route carries ephemeral route.discussion while preserving #/read/
 
     // Database savedView behavior remains intact.
     await app.go('database', 17, 'kanban');
-    assert.equal(win.location.hash, '#/database/17');
+    assert.equal(win.location.hash, '#/database/17/kanban');
     assert.deepEqual(app.route, { view: 'database', id: 17, savedView: 'kanban' });
 
     // Popstate back to #/read/42 omits ephemeral discussion state.

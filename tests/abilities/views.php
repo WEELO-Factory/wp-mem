@@ -388,8 +388,10 @@ $grouped_res = mcp_call(
 $grouped_id = $grouped_res['view']['id'];
 mcp_assert( 'status' === $grouped_res['view']['groupBy'], 'Saved view did not persist groupBy.' );
 mcp_assert( array( 'notes', 'status', 'priority' ) === $grouped_res['view']['visibleFields'], 'Saved view did not preserve visibleFields order.' );
+mcp_assert( str_ends_with( (string) $grouped_res['view']['link'], '#/database/' . $views_db['id'] . '/' . $grouped_id ), 'create-view must return a direct saved-view workspace link.' );
 
 $grouped_query = mcp_call( 'query-view', array( 'databaseId' => $views_db['id'], 'viewId' => $grouped_id ) );
+mcp_assert( str_ends_with( (string) $grouped_query['activeView']['link'], '#/database/' . $views_db['id'] . '/' . $grouped_id ), 'query-view activeView must include its direct saved-view workspace link.' );
 mcp_assert( array( 'notes', 'status', 'priority' ) === $grouped_query['visibleFields'], 'Query did not return saved visibleFields order.' );
 mcp_assert( array( 'notes', 'status', 'priority' ) === array_column( $grouped_query['visibleColumns'], 'id' ), 'visibleColumns order mismatch.' );
 $groups_by_key = array_column( $grouped_query['projection']['groups'], null, 'key' );

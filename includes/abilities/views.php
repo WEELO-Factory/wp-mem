@@ -115,6 +115,7 @@ function wp_mem_mcp_views_view_schema(): array {
 		array(
 			'id'              => wp_mem_mcp_string( 'Saved view identifier.' ),
 			'name'            => wp_mem_mcp_string( 'View display name.' ),
+			'link'            => wp_mem_mcp_string( 'Direct wp-mem workspace URL for opening this saved view.' ),
 			'layout'          => wp_mem_mcp_string( 'Configured layout.' ),
 			'effectiveLayout' => wp_mem_mcp_string( 'Resolved layout after schema capability checks.' ),
 			'visibility'      => wp_mem_mcp_string( 'Visibility scope.', array( 'shared', 'private' ) ),
@@ -645,11 +646,14 @@ function wp_mem_mcp_views_validate_lane_pages( array $raw_lanes ) {
  * @param array<int, array<string, mixed>> $schema Database schema.
  * @return array<string, mixed>
  */
-function wp_mem_mcp_views_normalize_view( array $view, array $schema ): array {
-	$layout = (string) ( $view['layout'] ?? 'table' );
+function wp_mem_mcp_views_normalize_view( array $view, array $schema, int $db_id = 0 ): array {
+	$layout  = (string) ( $view['layout'] ?? 'table' );
+	$view_id = (string) ( $view['id'] ?? '' );
+	$link    = $db_id > 0 ? wp_mem_databases_view_link( $db_id, $view_id ) : (string) ( $view['link'] ?? '' );
 	return array(
-		'id'              => (string) ( $view['id'] ?? '' ),
+		'id'              => $view_id,
 		'name'            => (string) ( $view['name'] ?? '' ),
+		'link'            => $link,
 		'layout'          => $layout,
 		'effectiveLayout' => (string) ( $view['effectiveLayout'] ?? wp_mem_databases_resolve_layout( $layout, $schema ) ),
 		'visibility'      => 'private' === (string) ( $view['visibility'] ?? 'shared' ) ? 'private' : 'shared',
@@ -669,13 +673,14 @@ function wp_mem_mcp_views_normalize_view( array $view, array $schema ): array {
  *
  * @param array<int, array<string, mixed>> $views  Views list.
  * @param array<int, array<string, mixed>> $schema Database schema.
+ * @param int                              $db_id  Optional database ID for workspace links.
  * @return array<int, array<string, mixed>>
  */
-function wp_mem_mcp_views_normalize_views( array $views, array $schema ): array {
+function wp_mem_mcp_views_normalize_views( array $views, array $schema, int $db_id = 0 ): array {
 	$out = array();
 	foreach ( $views as $view ) {
 		if ( is_array( $view ) ) {
-			$out[] = wp_mem_mcp_views_normalize_view( $view, $schema );
+			$out[] = wp_mem_mcp_views_normalize_view( $view, $schema, $db_id );
 		}
 	}
 	return $out;
@@ -977,12 +982,12 @@ function wp_mem_mcp_views_describe_embed( array $entry, bool $include_records ):
 			$restricted['databaseTitle'] = $db_title;
 			return $restricted;
 		}
-		$resolved_view = wp_mem_mcp_views_normalize_view( $checked_view, $schema );
+		$resolved_view = wp_mem_mcp_views_normalize_view( $checked_view, $schema, (int) $db->ID );
 	} else {
 		$visible       = wp_mem_databases_visible_views_for_user( wp_mem_databases_get_all_views( $db->ID, $schema ) );
 		$default_id    = (string) get_post_meta( $db->ID, '_wp_mem_db_default_view', true );
 		$picked        = wp_mem_mcp_views_find_view( $visible, $default_id ) ?? ( $visible[0] ?? array() );
-		$resolved_view = wp_mem_mcp_views_normalize_view( $picked, $schema );
+		$resolved_view = wp_mem_mcp_views_normalize_view( $picked, $schema, (int) $db->ID );
 	}
 
 	$eff_layout = '' !== $layout
@@ -1008,7 +1013,7 @@ function wp_mem_mcp_views_describe_embed( array $entry, bool $include_records ):
 			$restricted['databaseTitle'] = $db_title;
 			return $restricted;
 		}
-		$resolved_view                    = wp_mem_mcp_views_normalize_view( $query['activeView'], $schema );
+		$resolved_view                    = wp_mem_mcp_views_normalize_view( $query['activeView'], $schema, (int) $db->ID );
 		$resolved_view['effectiveLayout'] = $eff_layout;
 		$records                          = wp_mem_mcp_views_format_records( $query['records'] );
 		$pagination                       = $query['pagination'];
@@ -1686,7 +1691,7 @@ function wp_mem_mcp_views_exec_query_view( array $input ) {
 	}
 
 	$db_data          = is_array( $response['database'] ?? null ) ? $response['database'] : wp_mem_databases_format_database( $db, false );
-	$active_view      = wp_mem_mcp_views_normalize_view( is_array( $response['activeView'] ?? null ) ? $response['activeView'] : array(), $schema );
+	$active_view      = wp_mem_mcp_views_normalize_view( is_array( $response['activeView'] ?? null ) ? $response['activeView'] : array(), $schema, (int) $db->ID );
 	$effective_layout = wp_mem_databases_resolve_layout( '' !== $layout ? $layout : $active_view['layout'], $schema );
 	$active_view['effectiveLayout'] = $effective_layout;
 	if ( null !== $group_by_override ) {
@@ -1752,7 +1757,7 @@ function wp_mem_mcp_views_exec_list_views( array $input ) {
 		'canEdit'         => (bool) $formatted['canEdit'],
 		'fields'          => $schema,
 		'operatorsByType' => wp_mem_databases_operators_by_type(),
-		'views'           => wp_mem_mcp_views_normalize_views( $formatted['views'], $schema ),
+		'views'           => wp_mem_mcp_views_normalize_views( $formatted['views'], $schema, (int) $db->ID ),
 	);
 }
 
@@ -1860,7 +1865,7 @@ function wp_mem_mcp_views_exec_create_view( array $input ) {
 		return $res;
 	}
 
-	$created = wp_mem_mcp_views_normalize_view( is_array( $res['view'] ?? null ) ? $res['view'] : array(), $schema );
+	$created = wp_mem_mcp_views_normalize_view( is_array( $res['view'] ?? null ) ? $res['view'] : array(), $schema, $db_id );
 	if ( ! empty( $input['setAsDefault'] ) && '' !== $created['id'] ) {
 		$def_res = wp_mem_mcp_request( 'PATCH', '/databases/' . $db_id, array( 'defaultViewId' => $created['id'] ) );
 		if ( is_wp_error( $def_res ) ) {
@@ -1873,7 +1878,7 @@ function wp_mem_mcp_views_exec_create_view( array $input ) {
 		'databaseId'    => $db_id,
 		'defaultViewId' => (string) $formatted['defaultViewId'],
 		'view'          => $created,
-		'views'         => wp_mem_mcp_views_normalize_views( $formatted['views'], $schema ),
+		'views'         => wp_mem_mcp_views_normalize_views( $formatted['views'], $schema, $db_id ),
 	);
 }
 
@@ -1912,13 +1917,13 @@ function wp_mem_mcp_views_exec_update_view( array $input ) {
 		if ( is_wp_error( $res ) ) {
 			return $res;
 		}
-		$updated_view = wp_mem_mcp_views_normalize_view( is_array( $res['view'] ?? null ) ? $res['view'] : array(), $schema );
+		$updated_view = wp_mem_mcp_views_normalize_view( is_array( $res['view'] ?? null ) ? $res['view'] : array(), $schema, $db_id );
 	} else {
 		$checked = wp_mem_mcp_views_check_view_read( $db, $view_id );
 		if ( is_wp_error( $checked ) ) {
 			return $checked;
 		}
-		$updated_view = wp_mem_mcp_views_normalize_view( $checked, $schema );
+		$updated_view = wp_mem_mcp_views_normalize_view( $checked, $schema, $db_id );
 	}
 
 	if ( $set_as_default ) {
@@ -1933,7 +1938,7 @@ function wp_mem_mcp_views_exec_update_view( array $input ) {
 		'databaseId'    => $db_id,
 		'defaultViewId' => (string) $formatted['defaultViewId'],
 		'view'          => $updated_view,
-		'views'         => wp_mem_mcp_views_normalize_views( $formatted['views'], $schema ),
+		'views'         => wp_mem_mcp_views_normalize_views( $formatted['views'], $schema, $db_id ),
 	);
 }
 
@@ -1967,7 +1972,7 @@ function wp_mem_mcp_views_exec_delete_view( array $input ) {
 		'deleted'       => true,
 		'deletedViewId' => $view_id,
 		'defaultViewId' => (string) $formatted['defaultViewId'],
-		'views'         => wp_mem_mcp_views_normalize_views( $formatted['views'], $formatted['fields'] ),
+		'views'         => wp_mem_mcp_views_normalize_views( $formatted['views'], $formatted['fields'], $db_id ),
 	);
 }
 
