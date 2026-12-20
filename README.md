@@ -1,16 +1,16 @@
 # wp-mem · Notion parity
 
-[wp-mem 0.0.7](https://github.com/WEELO-Factory/wp-mem/tree/9ac7006d6375a79be05e0f829fcea72a1dc3d995) · 2026-12-20 06:27 UTC · [Refresh runs](https://github.com/WEELO-Factory/wp-mem/actions/workflows/parity.yml) · [History](https://github.com/WEELO-Factory/wp-mem/commits/parity/) · [Download interactive dashboard](https://github.com/WEELO-Factory/wp-mem/raw/refs/heads/parity/index.html)
+[wp-mem 0.0.7](https://github.com/WEELO-Factory/wp-mem/tree/9ac7006d6375a79be05e0f829fcea72a1dc3d995) · 2026-12-20 06:28 UTC · [Refresh runs](https://github.com/WEELO-Factory/wp-mem/actions/workflows/parity.yml) · [History](https://github.com/WEELO-Factory/wp-mem/commits/parity/) · [Download interactive dashboard](https://github.com/WEELO-Factory/wp-mem/raw/refs/heads/parity/index.html)
 
-**5 of 326 verified** · 88 features tracked · 88 issues completed · 135/255 QA checks confirmed
+**5 of 326 verified** · 88 features tracked · 88 issues completed · 153/255 QA checks confirmed
 
 ![Parity status by scope, with exact counts in the following table](overview.svg)
 
 | Scope | Features | Verified | Needs QA | Open | Gap | Untracked |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| All features | 326 | **5** | 76 | 0 | 7 | 238 |
-| Launch | 88 | **5** | 76 | 0 | 7 | 0 |
-| Must-have | 73 | **5** | 61 | 0 | 7 | 0 |
+| All features | 326 | **5** | 74 | 0 | 9 | 238 |
+| Launch | 88 | **5** | 74 | 0 | 9 | 0 |
+| Must-have | 73 | **5** | 59 | 0 | 9 | 0 |
 | Nice-to-have | 185 | **0** | 0 | 0 | 0 | 185 |
 | Settings & admin | 68 | **0** | 15 | 0 | 0 | 53 |
 
@@ -30,6 +30,8 @@ A completed issue needs a passing test, completed QA checklist and `parity:verif
 | [092](https://www.notion.com/product/all-features#feature-6vNIsxPKNI8R4NSizSNEeP) | Typed fields and automatic metadata | Gap | [Partial](https://wordpress.org/documentation/article/assign-custom-fields/) | 5/5 | 1/2 | [#41](https://github.com/WEELO-Factory/wp-mem/issues/41) |
 | [134](https://www.notion.com/product/all-features#feature-4pROzSHB7S4Dt6Ojcfncf) | Open a database as its own page | Gap | [No](https://github.com/WordPress/WordPress/blob/7.2/wp-includes/view-config.php#L213-L344) | 5/5 | 2/3 | [#42](https://github.com/WEELO-Factory/wp-mem/issues/42) |
 | [228](https://www.notion.com/product/all-features#feature-7CLySdZfPFqFDgmv4ZRNcg) | Show other editors’ presence on the page | Gap | [Partial](https://developer.wordpress.org/reference/functions/wp_check_post_lock/) | 4/4 | 0/2 | [#62](https://github.com/WEELO-Factory/wp-mem/issues/62) |
+| [150](https://www.notion.com/product/all-features#feature-13BleDBSnHSwrBtN9QEFlB) | Attach comments to selected text | Gap | [Yes](https://wordpress.org/documentation/article/notes/) | 4/4 | 2/3 | [#64](https://github.com/WEELO-Factory/wp-mem/issues/64) |
+| [201](https://www.notion.com/product/all-features#feature-6Ej7FDSGgb5m3Y3aVA9jBy) | Notify people about mentions and replies | Gap | [Partial](https://wordpress.org/documentation/article/notes/) | 3/3 | 1/2 | [#67](https://github.com/WEELO-Factory/wp-mem/issues/67) |
 | [326](https://www.notion.com/product/all-features#feature-1VETkqm7VIj88P7oVcc0fp) | Bring in a ZIP archive | Gap | [No](https://wordpress.org/documentation/article/tools-import-screen/) | 3/3 | 0/3 | [#70](https://github.com/WEELO-Factory/wp-mem/issues/70) |
 
 ## Launch queue
@@ -126,13 +128,13 @@ Every launch feature has an issue.
 | [141](https://www.notion.com/product/all-features#feature-2DRdxXVSe0kGt61xW9Hrkc) | Invite an outside collaborator to one page | Needs QA | [No](https://wordpress.org/documentation/article/roles-and-capabilities/) | 5/5 | 3/3 | [#60](https://github.com/WEELO-Factory/wp-mem/issues/60) |
 | [165](https://www.notion.com/product/all-features#feature-1c2yEA3CEhHfOYmLyk1aaV) | Edit the same page together in real time | Needs QA | [No](https://github.com/WordPress/WordPress/blob/7.2/wp-includes/js/dist/editor.js#L7249-L7267) | 4/4 | 3/3 | [#61](https://github.com/WEELO-Factory/wp-mem/issues/61) |
 | [228](https://www.notion.com/product/all-features#feature-7CLySdZfPFqFDgmv4ZRNcg) | Show other editors’ presence on the page | Gap | [Partial](https://developer.wordpress.org/reference/functions/wp_check_post_lock/) | 4/4 | 0/2 | [#62](https://github.com/WEELO-Factory/wp-mem/issues/62) |
-| [064](https://www.notion.com/product/all-features#feature-83um99e5JZpZDPpxyqmWv) | Discuss a page in comments | Needs QA | [Yes](https://wordpress.org/documentation/article/comments-in-wordpress/) | 3/3 | 0/3 | [#63](https://github.com/WEELO-Factory/wp-mem/issues/63) |
-| [150](https://www.notion.com/product/all-features#feature-13BleDBSnHSwrBtN9QEFlB) | Attach comments to selected text | Needs QA | [Yes](https://wordpress.org/documentation/article/notes/) | 4/4 | 0/3 | [#64](https://github.com/WEELO-Factory/wp-mem/issues/64) |
-| [063](https://www.notion.com/product/all-features#feature-6gos27LV5Y2BOn6Nk04fFz) | Resolve and reopen discussion threads | Needs QA | [Yes](https://wordpress.org/documentation/article/notes/) | 3/3 | 0/3 | [#65](https://github.com/WEELO-Factory/wp-mem/issues/65) |
-| [183](https://www.notion.com/product/all-features#feature-61HS2yDhqHIKWewlCmvRWu) | Mention people, pages and dates in text | Needs QA | [Partial](https://wordpress.org/documentation/article/notes/) | 5/5 | 0/2 | [#66](https://github.com/WEELO-Factory/wp-mem/issues/66) |
-| [201](https://www.notion.com/product/all-features#feature-6Ej7FDSGgb5m3Y3aVA9jBy) | Notify people about mentions and replies | Needs QA | [Partial](https://wordpress.org/documentation/article/notes/) | 3/3 | 0/2 | [#67](https://github.com/WEELO-Factory/wp-mem/issues/67) |
-| [148](https://www.notion.com/product/all-features#feature-VqvTzxMkdapithe9V8Nri) | One inbox for updates | Needs QA | [No](https://wordpress.org/documentation/article/notes/) | 5/5 | 0/3 | [#68](https://github.com/WEELO-Factory/wp-mem/issues/68) |
-| [111](https://www.notion.com/product/all-features#feature-1x5CqblPO69w2C2RTIb4Kl) | Deliver important alerts by email | Needs QA | [Yes](https://wordpress.org/documentation/article/notes/) | 4/4 | 0/3 | [#69](https://github.com/WEELO-Factory/wp-mem/issues/69) |
+| [064](https://www.notion.com/product/all-features#feature-83um99e5JZpZDPpxyqmWv) | Discuss a page in comments | Needs QA | [Yes](https://wordpress.org/documentation/article/comments-in-wordpress/) | 3/3 | 2/3 | [#63](https://github.com/WEELO-Factory/wp-mem/issues/63) |
+| [150](https://www.notion.com/product/all-features#feature-13BleDBSnHSwrBtN9QEFlB) | Attach comments to selected text | Gap | [Yes](https://wordpress.org/documentation/article/notes/) | 4/4 | 2/3 | [#64](https://github.com/WEELO-Factory/wp-mem/issues/64) |
+| [063](https://www.notion.com/product/all-features#feature-6gos27LV5Y2BOn6Nk04fFz) | Resolve and reopen discussion threads | Needs QA | [Yes](https://wordpress.org/documentation/article/notes/) | 3/3 | 2/3 | [#65](https://github.com/WEELO-Factory/wp-mem/issues/65) |
+| [183](https://www.notion.com/product/all-features#feature-61HS2yDhqHIKWewlCmvRWu) | Mention people, pages and dates in text | Needs QA | [Partial](https://wordpress.org/documentation/article/notes/) | 5/5 | 2/2 | [#66](https://github.com/WEELO-Factory/wp-mem/issues/66) |
+| [201](https://www.notion.com/product/all-features#feature-6Ej7FDSGgb5m3Y3aVA9jBy) | Notify people about mentions and replies | Gap | [Partial](https://wordpress.org/documentation/article/notes/) | 3/3 | 1/2 | [#67](https://github.com/WEELO-Factory/wp-mem/issues/67) |
+| [148](https://www.notion.com/product/all-features#feature-VqvTzxMkdapithe9V8Nri) | One inbox for updates | Needs QA | [No](https://wordpress.org/documentation/article/notes/) | 5/5 | 3/3 | [#68](https://github.com/WEELO-Factory/wp-mem/issues/68) |
+| [111](https://www.notion.com/product/all-features#feature-1x5CqblPO69w2C2RTIb4Kl) | Deliver important alerts by email | Needs QA | [Yes](https://wordpress.org/documentation/article/notes/) | 4/4 | 1/3 | [#69](https://github.com/WEELO-Factory/wp-mem/issues/69) |
 
 </details>
 
@@ -142,8 +144,8 @@ Every launch feature has an issue.
 | Notion | Feature | Status | WP core | Tests passed | QA checks | GitHub |
 | --- | --- | --- | --- | ---: | ---: | --- |
 | [326](https://www.notion.com/product/all-features#feature-1VETkqm7VIj88P7oVcc0fp) | Bring in a ZIP archive | Gap | [No](https://wordpress.org/documentation/article/tools-import-screen/) | 3/3 | 0/3 | [#70](https://github.com/WEELO-Factory/wp-mem/issues/70) |
-| [174](https://www.notion.com/product/all-features#feature-4euiq7xQtLHRDEJzd0il6y) | Read Markdown and plain-text files | Needs QA | [Partial](https://github.com/WordPress/WordPress/blob/7.2/wp-includes/js/dist/blocks.js#L8140-L8168) | 3/3 | 0/2 | [#71](https://github.com/WEELO-Factory/wp-mem/issues/71) |
-| [077](https://www.notion.com/product/all-features#feature-5bHzqhze97H9pbTXnt5HuJ) | Turn CSV files into databases | Needs QA | [No](https://wordpress.org/documentation/article/tools-import-screen/) | 3/3 | 0/3 | [#72](https://github.com/WEELO-Factory/wp-mem/issues/72) |
+| [174](https://www.notion.com/product/all-features#feature-4euiq7xQtLHRDEJzd0il6y) | Read Markdown and plain-text files | Needs QA | [Partial](https://github.com/WordPress/WordPress/blob/7.2/wp-includes/js/dist/blocks.js#L8140-L8168) | 3/3 | 2/2 | [#71](https://github.com/WEELO-Factory/wp-mem/issues/71) |
+| [077](https://www.notion.com/product/all-features#feature-5bHzqhze97H9pbTXnt5HuJ) | Turn CSV files into databases | Needs QA | [No](https://wordpress.org/documentation/article/tools-import-screen/) | 3/3 | 3/3 | [#72](https://github.com/WEELO-Factory/wp-mem/issues/72) |
 | [218](https://www.notion.com/product/all-features#feature-7LHRIeZkRmagos1tIBkFwY) | Download individual pages in usable formats | Needs QA | [No](https://wordpress.org/documentation/article/tools-export-screen/) | 3/3 | 0/2 | [#73](https://github.com/WEELO-Factory/wp-mem/issues/73) |
 | [090](https://www.notion.com/product/all-features#feature-fz4DbsjcMg7zdjmnbAI5d) | Download a database or view as CSV | Needs QA | [No](https://wordpress.org/documentation/article/tools-export-screen/) | 4/4 | 0/3 | [#74](https://github.com/WEELO-Factory/wp-mem/issues/74) |
 | [303](https://www.notion.com/product/all-features#feature-5UK2CIYovMuSZ1Pf5M2qKl) | Recover deleted pages from the trash | Needs QA | [Yes](https://wordpress.org/documentation/article/pages-screen/) | 4/4 | 0/3 | [#75](https://github.com/WEELO-Factory/wp-mem/issues/75) |
