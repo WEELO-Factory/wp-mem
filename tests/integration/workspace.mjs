@@ -262,6 +262,36 @@ try {
     assert.equal(q('.wm-doc-body [data-wm-action]'), null);
     assert(q('.wm-doc-body input[type="checkbox"]'));
     assert.match(q('#wm-breadcrumbs').textContent, /Plans/);
+    const readerPara = q('.wm-doc-body #a');
+    const readerRange = document.createRange();
+    readerRange.setStart(readerPara.firstChild, 8);
+    readerRange.setEnd(readerPara.firstChild, 16);
+    w.getSelection().removeAllRanges();
+    w.getSelection().addRange(readerRange);
+    assert.equal(w.getSelection().toString(), 'document');
+    q('#wm-content').scrollTop = 180;
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'f', ctrlKey: true, bubbles: true, cancelable: true }));
+    await settle();
+    const findInput = q('.wm-find input');
+    assert(findInput, 'Ctrl+F must open reader Find');
+    Object.getOwnPropertyDescriptor(w.HTMLInputElement.prototype, 'value').set.call(findInput, 'document');
+    findInput.dispatchEvent(new w.Event('input', { bubbles: true }));
+    await settle();
+    assert.equal(q('.wm-doc-body mark')?.textContent, 'document');
+    q('#wm-content').scrollTop = 420;
+    Object.getOwnPropertyDescriptor(w.HTMLInputElement.prototype, 'value').set.call(findInput, 'missing');
+    findInput.dispatchEvent(new w.Event('input', { bubbles: true }));
+    await settle();
+    assert.equal(q('.wm-doc-body mark'), null);
+    assert.equal(q('.wm-find [role="status"]').textContent, '0 / 0');
+    findInput.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', keyCode: 27, bubbles: true, cancelable: true })
+    );
+    await settle();
+    assert.equal(q('.wm-find'), null);
+    assert.equal(readerPara.textContent, 'Working document.');
+    assert.equal(w.getSelection().toString(), 'document', 'Escape must restore the reader selection after highlights');
+    assert.equal(q('#wm-content').scrollTop, 180, 'Escape must restore the reader scroll position');
     q('#wm-toggle').focus();
     q('#wm-toggle').click();
     await settle();

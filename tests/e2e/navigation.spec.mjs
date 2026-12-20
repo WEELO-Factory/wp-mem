@@ -626,6 +626,231 @@ test('#34 reports zero matches for absent text and clears highlights on Escape w
     await expect(page.locator('.wm-doc-body')).toHaveText('Confirm the release notes and release date.');
 });
 
+test('#34 restores reader selection and collapsed caret on Escape and Close button after highlights without altering content', async ({
+    page,
+    site,
+}) => {
+    const id = await site.createPage(
+        'Search',
+        '<!-- wp:paragraph --><p>Look here first.</p><!-- /wp:paragraph --><!-- wp:paragraph --><p>Second <strong>target</strong> passage.</p><!-- /wp:paragraph -->'
+    );
+    const before = await site.api('GET', `/wp/v2/pages/${id}?context=edit`);
+
+    await site.open(page, `read/${id}`);
+    const firstParagraph = page.locator('.wm-doc-body p').first();
+    await firstParagraph.evaluate((el) => {
+        const text = el.firstChild;
+        window.getSelection().setBaseAndExtent(text, 5, text, 9);
+    });
+    const selectedText = () => page.evaluate(() => String(window.getSelection()));
+    expect(await selectedText()).toBe('here');
+
+    // Exact QA #34.2 path: match in another block, then missing term, then Escape.
+    await page.keyboard.press('ControlOrMeta+f');
+    const findBar = page.locator('.wm-find');
+    await expect(findBar).toBeVisible();
+    const input = findBar.getByRole('searchbox', { name: 'Find in page' });
+    await input.fill('target');
+    await expect(page.locator('.wm-doc-body mark')).toHaveCount(1);
+    await input.fill('absent');
+    await expect(findBar.getByRole('status')).toHaveText(/No matches|0/);
+    await expect(page.locator('.wm-doc-body mark')).toHaveCount(0);
+    await input.press('Escape');
+    await expect(findBar).toBeHidden();
+    await expect(firstParagraph).toHaveText('Look here first.');
+    expect(await selectedText()).toBe('here');
+
+    // Toolbar open + overlapping highlight on the selected word itself + repeated Ctrl+F + Close button.
+    await page.getByRole('button', { name: 'Find in page' }).click();
+    await expect(findBar).toBeVisible();
+    await input.fill('here');
+    await expect(page.locator('.wm-doc-body mark')).toHaveCount(1);
+    await page.keyboard.press('ControlOrMeta+f');
+    await expect(input).toBeFocused();
+    await findBar.getByRole('button', { name: 'Close find' }).click();
+    await expect(findBar).toBeHidden();
+    await expect(page.locator('.wm-doc-body mark')).toHaveCount(0);
+    await expect(firstParagraph).toHaveText('Look here first.');
+    expect(await selectedText()).toBe('here');
+
+    // Collapsed caret inside a text node split by highlights is restored on Escape.
+    await firstParagraph.evaluate((el) => {
+        const text = el.firstChild;
+        window.getSelection().setBaseAndExtent(text, 5, text, 5);
+    });
+    await page.keyboard.press('ControlOrMeta+f');
+    await input.fill('Look');
+    await expect(page.locator('.wm-doc-body mark')).toHaveCount(1);
+    await input.press('Escape');
+    await expect(findBar).toBeHidden();
+    const caret = await page.evaluate(() => {
+        const sel = window.getSelection();
+        const p = document.querySelector('.wm-doc-body p');
+        return {
+            collapsed: sel.isCollapsed,
+            inFirstParagraph: Boolean(p && p.contains(sel.anchorNode)),
+            anchorOffset: sel.anchorOffset,
+            focusOffset: sel.focusOffset,
+        };
+    });
+    expect(caret).toEqual({
+        collapsed: true,
+        inFirstParagraph: true,
+        anchorOffset: 5,
+        focusOffset: 5,
+    });
+
+    // Backward selection spanning inline formatting survives overlapping highlights on Escape.
+    const secondParagraph = page.locator('.wm-doc-body p').nth(1);
+    await secondParagraph.evaluate((el) => {
+        const strongText = el.querySelector('strong').firstChild;
+        window.getSelection().setBaseAndExtent(strongText, 6, el.firstChild, 0);
+    });
+    expect(await selectedText()).toBe('Second target');
+    await page.keyboard.press('ControlOrMeta+f');
+    await input.fill('target');
+    await expect(page.locator('.wm-doc-body mark')).toHaveCount(1);
+    await input.press('Escape');
+    await expect(findBar).toBeHidden();
+    expect(await selectedText()).toBe('Second target');
+    const direction = await page.evaluate(() => {
+        const sel = window.getSelection();
+        return { anchorTag: sel.anchorNode?.parentElement?.tagName, anchorOffset: sel.anchorOffset, focusOffset: sel.focusOffset };
+    });
+    expect(direction).toEqual({ anchorTag: 'STRONG', anchorOffset: 6, focusOffset: 0 });
+
+    const after = await site.api('GET', `/wp/v2/pages/${id}?context=edit`);
+    expect(after.content.raw).toBe(before.content.raw);
+});
+
+test('#34 restores long-document scroll position and focus on close without carrying selection across pages', async ({
+    site,
+}) => {
+    const blocks = [
+        '<!-- wp:heading --><h2>Release checklist</h2><!-- /wp:heading -->',
+        '<!-- wp:paragraph --><p>Confirm the release notes and release date.</p><!-- /wp:paragraph -->',
+        ...Array.from({ length: 60 }, (_, i) => `<!-- wp:paragraph --><p>Context ${i}</p><!-- /wp:paragraph -->`),
+        '<!-- wp:paragraph --><p>Midpoint marker with <a href="#midpoint-anchor">Midpoint link</a> here.</p><!-- /wp:paragraph -->',
+        ...Array.from({ length: 60 }, (_, i) => `<!-- wp:paragraph --><p>Context ${i + 60}</p><!-- /wp:paragraph -->`),
+        '<!-- wp:list --><ul><li>Announce the release in team chat.</li></ul><!-- /wp:list -->',
+    ].join('\n');
+    const longId = await site.createPage('Long Release Guide', blocks);
+    const otherId = await site.createPage(
+        'Followup Notes',
+        '<!-- wp:paragraph --><p>Fresh destination content.</p><!-- /wp:paragraph -->'
+    );
+
+    // Verify with read-only reader permissions as well as long-document navigation.
+    const readerPage = await site.login('reader');
+    await site.open(readerPage, `read/${longId}`);
+    const link = readerPage.locator('.wm-doc-body a', { hasText: 'Midpoint link' });
+    await link.scrollIntoViewIfNeeded();
+    await link.focus();
+    await expect(link).toBeFocused();
+    const initialScrollTop = await readerPage.locator('#wm-content').evaluate((el) => el.scrollTop);
+    expect(initialScrollTop).toBeGreaterThan(200);
+
+    await readerPage.keyboard.press('ControlOrMeta+f');
+    const findBar = readerPage.locator('.wm-find');
+    await expect(findBar).toBeVisible();
+    const input = findBar.getByRole('searchbox', { name: 'Find in page' });
+    await input.fill('release');
+    await expect(readerPage.locator('.wm-doc-body mark')).toHaveCount(4);
+    await expect(findBar.getByRole('status')).toHaveText('1 / 4');
+
+    // Keyboard wraparound: Enter moves to 2 / 4, Shift+Enter back to 1 / 4, Shift+Enter wraps to 4 / 4 at bottom.
+    await input.press('Enter');
+    await expect(findBar.getByRole('status')).toHaveText('2 / 4');
+    await input.press('Shift+Enter');
+    await expect(findBar.getByRole('status')).toHaveText('1 / 4');
+    await input.press('Shift+Enter');
+    await expect(findBar.getByRole('status')).toHaveText('4 / 4');
+    const bottomScrollTop = await readerPage.locator('#wm-content').evaluate((el) => el.scrollTop);
+    expect(bottomScrollTop).toBeGreaterThan(initialScrollTop + 200);
+
+    await input.fill('not-in-this-long-document');
+    await expect(findBar.getByRole('status')).toHaveText('0 / 0');
+    await expect(readerPage.locator('.wm-doc-body mark')).toHaveCount(0);
+
+    await input.press('Escape');
+    await expect(findBar).toBeHidden();
+    await expect(readerPage.locator('.wm-doc-body')).toContainText('Context 119');
+    await expect(link).toBeFocused();
+    const restoredScrollTop = await readerPage.locator('#wm-content').evaluate((el) => el.scrollTop);
+    expect(Math.abs(restoredScrollTop - initialScrollTop)).toBeLessThanOrEqual(4);
+
+    // Selection must not carry across pages when navigating away while Find is open.
+    const midpointParagraph = readerPage.locator('.wm-doc-body p', { hasText: 'Midpoint marker' });
+    await midpointParagraph.evaluate((el) => {
+        const text = el.firstChild;
+        window.getSelection().setBaseAndExtent(text, 0, text, 8);
+    });
+    expect(await readerPage.evaluate(() => String(window.getSelection()))).toBe('Midpoint');
+    await readerPage.keyboard.press('ControlOrMeta+f');
+    await input.fill('release');
+    await expect(readerPage.locator('.wm-doc-body mark')).toHaveCount(4);
+
+    await readerPage.locator(`#wm-tree [data-wm-action="tree-open"][data-id="${otherId}"]`).click();
+    await expect(readerPage).toHaveURL(new RegExp(`#/read/${otherId}$`));
+    await expect(readerPage.locator('#wm-content h1')).toHaveText('Followup Notes');
+    await expect(findBar).toHaveCount(0);
+    expect(await readerPage.evaluate(() => String(window.getSelection()))).toBe('');
+
+    // Opening and closing Find on the new page must not resurrect the previous page's selection.
+    await readerPage.keyboard.press('ControlOrMeta+f');
+    await expect(findBar).toBeVisible();
+    await findBar.getByRole('searchbox', { name: 'Find in page' }).fill('Fresh');
+    await expect(readerPage.locator('.wm-doc-body mark')).toHaveCount(1);
+    await findBar.getByRole('searchbox', { name: 'Find in page' }).press('Escape');
+    await expect(findBar).toBeHidden();
+    expect(await readerPage.evaluate(() => String(window.getSelection()))).toBe('');
+});
+
+test('#34 restores toolbar trigger focus, steps cleanly via button keyboard activation, and keeps native block editor intact', async ({
+    page,
+    site,
+}) => {
+    const id = await site.createPage(
+        'Editor Handshake',
+        '<!-- wp:paragraph --><p>First release draft.</p><!-- /wp:paragraph --><!-- wp:paragraph --><p>Second release note.</p><!-- /wp:paragraph -->'
+    );
+
+    await site.open(page, `read/${id}`);
+    const findTrigger = page.getByRole('button', { name: 'Find in page' });
+    await findTrigger.focus();
+    await page.keyboard.press('Enter');
+
+    const findBar = page.locator('.wm-find');
+    await expect(findBar).toBeVisible();
+    const input = findBar.getByRole('searchbox', { name: 'Find in page' });
+    await expect(input).toBeFocused();
+    await input.fill('release');
+    await expect(findBar.getByRole('status')).toHaveText('1 / 2');
+
+    // Pressing Enter while focused on Next match must step once (to 2 / 2), not double-step back to 1 / 2.
+    const nextButton = findBar.getByRole('button', { name: 'Next match' });
+    await nextButton.focus();
+    await page.keyboard.press('Enter');
+    await expect(findBar.getByRole('status')).toHaveText('2 / 2');
+
+    await page.keyboard.press('Escape');
+    await expect(findBar).toBeHidden();
+    await expect(findTrigger).toBeFocused();
+
+    // Switching to Edit keeps native block editor behavior intact without mounting reader Find.
+    await page.getByRole('button', { name: 'Edit', exact: true }).click();
+    await expect(page).toHaveURL(new RegExp(`#/edit/${id}$`));
+    await expect(page.locator('.wm-find')).toHaveCount(0);
+    const canvas = page.frameLocator('iframe.wm-editor').frameLocator('iframe[name="editor-canvas"]');
+    const firstPara = canvas.locator('p[data-type="core/paragraph"]').first();
+    await expect(firstPara).toHaveText('First release draft.');
+    await firstPara.click();
+    await page.keyboard.press('End');
+    await page.keyboard.type(' Updated');
+    await expect(firstPara).toHaveText('First release draft. Updated');
+    await expect(page.locator('.wm-find')).toHaveCount(0);
+});
+
 // #35 — Search across the workspace
 
 test('#35 searches across pages, comments, and database records and opens a matching item', async ({ page, site }) => {
