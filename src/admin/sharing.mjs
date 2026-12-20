@@ -133,3 +133,168 @@ export function randomSessionId(userId) {
 	const rand = Math.random().toString(36).slice(2, 10);
 	return `wm_${Number(userId || 0)}_${Date.now().toString(36)}_${rand}`;
 }
+
+/**
+ * Determine whether the current viewer's resolved permissions allow opening
+ * Discuss directly to a requested discussion target (`comment` or `note`).
+ *
+ * Separate note permissions: private editorial notes strictly require `edit`
+ * access; public page comments require `read` access on a non-database page.
+ *
+ * @param {{ read?: boolean, comment?: boolean, edit?: boolean } | null | undefined} access
+ * @param {{ scope?: string, threadId?: string|number } | null | undefined} target
+ * @param {boolean} isDatabase
+ * @returns {boolean}
+ */
+export function canOpenDiscussionTarget(access, target, isDatabase = false) {
+	if (isDatabase || !access || typeof access !== 'object' || !access.read) {
+		return false;
+	}
+	if (!target || typeof target !== 'object') {
+		return false;
+	}
+	const rawId = target.threadId === null || target.threadId === undefined ? '' : String(target.threadId).trim();
+	if (!rawId) {
+		return false;
+	}
+	if (target.scope === 'note') {
+		return Boolean(access.edit);
+	}
+	if (target.scope === 'comment') {
+		return true;
+	}
+	return false;
+}
+
+function findCommentNode(comments, targetId) {
+	if (!Array.isArray(comments)) {
+		return null;
+	}
+	for (const item of comments) {
+		if (!item || typeof item !== 'object') {
+			continue;
+		}
+		if (String(item.id) === targetId) {
+			return item;
+		}
+		const nested = findCommentNode(item.replies, targetId);
+		if (nested) {
+			return nested;
+		}
+	}
+	return null;
+}
+
+/**
+ * Resolve which Discuss tab, resolved-notes filter, and exact thread ID should
+ * be focused for a loaded `/discussions` response and ephemeral target.
+ *
+ * @param {{ canEdit?: boolean, comments?: Array<object>, notes?: Array<object> } | null | undefined} data
+ * @param {{ scope?: string, threadId?: string|number } | null | undefined} target
+ * @returns {{ tab: 'comments'|'notes', showResolved: boolean, found: boolean, scope: 'comment'|'note'|null, threadId: string|null }}
+ */
+export function resolveDiscussionFocusPlan(data, target) {
+	const fallback = {
+		tab: 'comments',
+		showResolved: false,
+		found: false,
+		scope: null,
+		threadId: null,
+	};
+	if (!data || typeof data !== 'object' || !target || typeof target !== 'object') {
+		return fallback;
+	}
+	const rawId = target.threadId === null || target.threadId === undefined ? '' : String(target.threadId).trim();
+	if (!rawId) {
+		return fallback;
+	}
+
+	if (target.scope === 'note') {
+		if (!data.canEdit) {
+			return fallback;
+		}
+		const notes = Array.isArray(data.notes) ? data.notes : [];
+		for (const note of notes) {
+			if (!note || typeof note !== 'object') {
+				continue;
+			}
+			const isResolved = note.status === 'resolved';
+			if (String(note.id) === rawId) {
+				return {
+					tab: 'notes',
+					showResolved: isResolved,
+					found: true,
+					scope: 'note',
+					threadId: String(note.id),
+				};
+			}
+			const reply = Array.isArray(note.replies)
+				? note.replies.find((r) => r && String(r.id) === rawId)
+				: null;
+			if (reply) {
+				return {
+					tab: 'notes',
+					showResolved: isResolved,
+					found: true,
+					scope: 'note',
+					threadId: String(reply.id),
+				};
+			}
+		}
+		return {
+			tab: 'notes',
+			showResolved: false,
+			found: false,
+			scope: null,
+			threadId: null,
+		};
+	}
+
+	if (target.scope === 'comment') {
+		const match = /^(?:comment-)?([1-9]\d*)$/.exec(rawId);
+		if (!match) {
+			return fallback;
+		}
+		const normalizedId = match[1];
+		const found = findCommentNode(data.comments, normalizedId);
+		if (!found) {
+			return fallback;
+		}
+		return {
+			tab: 'comments',
+			showResolved: false,
+			found: true,
+			scope: 'comment',
+			threadId: String(found.id),
+		};
+	}
+
+	return fallback;
+}
+
+/**
+ * Scroll and focus the matching discussion thread element strictly inside the
+ * Discuss modal container.
+ *
+ * @param {ParentNode | null | undefined} container
+ * @param {'comment'|'note'|null} scope
+ * @param {string|number|null} threadId
+ * @returns {Element | null}
+ */
+export function focusDiscussionElement(container, scope, threadId) {
+	if (!container || typeof container.querySelectorAll !== 'function' || !scope || !threadId) {
+		return null;
+	}
+	const wantScope = String(scope);
+	const wantId = String(threadId);
+	const candidates = Array.from(container.querySelectorAll('[data-wm-discussion-scope][data-wm-thread-id]'));
+	const element = candidates.find(
+		(el) => el?.dataset?.wmDiscussionScope === wantScope && el?.dataset?.wmThreadId === wantId
+	);
+	if (!element) {
+		return null;
+	}
+	element.scrollIntoView?.({ block: 'center' });
+	element.focus?.({ preventScroll: true });
+	return element;
+}

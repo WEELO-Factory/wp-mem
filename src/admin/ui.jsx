@@ -23,16 +23,19 @@ export function useRequest(app, path, refresh = 0, delay = 0, keepPrevious = fal
     const [state, set] = useState({});
     const [serial, reload] = useState(0);
     useEffect(() => {
-        if (!path) return;
+        if (!path) {
+            set((previous) => (previous.path || previous.data || previous.error ? {} : previous));
+            return;
+        }
         const controller = new AbortController();
         const { signal } = controller;
         const read = () =>
             app.api(path, { signal }).then(
                 (data) => {
-                    if (!signal.aborted) set({ path, data });
+                    if (!signal.aborted) set({ path, refresh, data });
                 },
                 (error) => {
-                    if (!signal.aborted) set({ path, error });
+                    if (!signal.aborted) set({ path, refresh, error });
                 }
             );
         let timer;
@@ -46,11 +49,12 @@ export function useRequest(app, path, refresh = 0, delay = 0, keepPrevious = fal
     return {
         ...((state.path === path || keepPrevious) && path ? state : {}),
         pending: path !== state.path,
+        settled: Boolean(path) && state.path === path && state.refresh === refresh,
         retry: () => {
             set({});
             reload((n) => n + 1);
         },
-        update: (change) => set((previous) => ({ path, data: change(previous.data) })),
+        update: (change) => set((previous) => ({ path, refresh, data: change(previous.data) })),
     };
 }
 

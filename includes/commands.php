@@ -1072,7 +1072,132 @@ function wp_mem_commands_rest_capture( WP_REST_Request $request ) {
 }
 
 /**
- * Load and filter the current user's site-scoped inbox, rechecking page permissions (#83, #86).
+ * Parse stored scope/threadId/eventKey metadata on a raw inbox entry.
+ *
+ * Pure helper (safe in CLI unit tests without WordPress bootstrapped).
+ * Keeps private-note entries flagged via `isNote` even when threadId is missing
+ * so callers always enforce separate editor permissions on private notes.
+ *
+ * @param array<string, mixed> $entry Raw inbox entry.
+ * @return array{isNote: bool, scope: string, threadId: string}
+ */
+function wp_mem_commands_parse_inbox_target( array $entry ) {
+	$raw_scope  = isset( $entry['scope'] ) ? strtolower( trim( (string) $entry['scope'] ) ) : '';
+	$raw_scope  = preg_replace( '/[^a-z0-9_-]/', '', $raw_scope );
+	$raw_thread = isset( $entry['threadId'] ) ? trim( (string) $entry['threadId'] ) : '';
+	$event_key  = isset( $entry['eventKey'] ) ? trim( (string) $entry['eventKey'] ) : '';
+
+	$is_note = ( 'note' === $raw_scope )
+		|| ( '' === $raw_scope && ( 0 === strpos( $raw_thread, 'note_' ) || 0 === strpos( $event_key, 'note:' ) ) );
+
+	if ( $is_note ) {
+		$note_id = '';
+		if ( '' !== $raw_thread && preg_match( '/^[a-zA-Z0-9_-]{1,64}$/D', $raw_thread ) ) {
+			$note_id = $raw_thread;
+		} elseif ( '' === $raw_thread && preg_match( '/^note:\d+:n-([a-zA-Z0-9_-]{1,64}):\d+$/D', $event_key, $matches ) ) {
+			$note_id = $matches[1];
+		}
+
+		return array(
+			'isNote'   => true,
+			'scope'    => '' !== $note_id ? 'note' : '',
+			'threadId' => $note_id,
+		);
+	}
+
+	$is_comment = ( 'comment' === $raw_scope )
+		|| ( '' === $raw_scope && ( 0 === strpos( $raw_thread, 'comment-' ) || 0 === strpos( $event_key, 'comment:' ) ) );
+
+	if ( $is_comment ) {
+		$comment_id = '';
+		if ( '' !== $raw_thread && preg_match( '/^(?:comment-)?([1-9]\d*)$/D', $raw_thread, $matches ) ) {
+			$comment_id = $matches[1];
+		} elseif ( '' === $raw_thread && preg_match( '/^comment:\d+:c-([1-9]\d*):\d+$/D', $event_key, $matches ) ) {
+			$comment_id = $matches[1];
+		}
+
+		return array(
+			'isNote'   => false,
+			'scope'    => '' !== $comment_id ? 'comment' : '',
+			'threadId' => $comment_id,
+		);
+	}
+
+	return array(
+		'isNote'   => false,
+		'scope'    => '',
+		'threadId' => '',
+	);
+}
+
+/**
+ * Enforce separate private-note permissions and verify that the target comment
+ * or editorial note still exists on this exact page.
+ *
+ * @param array<string, mixed> $entry   Raw inbox entry.
+ * @param int                  $page_id Permitted page ID.
+ * @param int                  $user_id WordPress user ID.
+ * @return array{allowed: bool, scope: string, threadId: string}
+ */
+function wp_mem_commands_resolve_inbox_target( array $entry, $page_id, $user_id ) {
+	$parsed  = wp_mem_commands_parse_inbox_target( $entry );
+	$page_id = absint( $page_id );
+	$user_id = absint( $user_id );
+
+	if ( $parsed['isNote'] ) {
+		$can_edit = function_exists( 'wp_mem_sharing_can' )
+			? wp_mem_sharing_can( $page_id, 'edit', $user_id )
+			: wp_mem_commands_can_edit_page( $page_id );
+		if ( ! $can_edit ) {
+			return array(
+				'allowed'  => false,
+				'scope'    => '',
+				'threadId' => '',
+			);
+		}
+
+		$note_id = '';
+		if ( 'note' === $parsed['scope'] && '' !== $parsed['threadId'] && function_exists( 'wp_mem_sharing_get_editorial_notes' ) ) {
+			foreach ( wp_mem_sharing_get_editorial_notes( $page_id ) as $note ) {
+				if ( is_array( $note ) && (string) ( $note['id'] ?? '' ) === $parsed['threadId'] ) {
+					$note_id = $parsed['threadId'];
+					break;
+				}
+			}
+		}
+
+		return array(
+			'allowed'  => true,
+			'scope'    => '' !== $note_id ? 'note' : '',
+			'threadId' => $note_id,
+		);
+	}
+
+	if ( 'comment' === $parsed['scope'] && '' !== $parsed['threadId'] ) {
+		$comment_id = absint( $parsed['threadId'] );
+		$comment    = $comment_id > 0 ? get_comment( $comment_id ) : null;
+		$valid      = ( $comment instanceof WP_Comment )
+			&& (int) $comment->comment_post_ID === $page_id
+			&& in_array( (string) $comment->comment_approved, array( '1', 'approve' ), true )
+			&& in_array( (string) $comment->comment_type, array( '', 'comment' ), true )
+			&& ! get_comment_meta( $comment_id, '_wp_mem_private', true );
+
+		return array(
+			'allowed'  => true,
+			'scope'    => $valid ? 'comment' : '',
+			'threadId' => $valid ? (string) $comment_id : '',
+		);
+	}
+
+	return array(
+		'allowed'  => true,
+		'scope'    => '',
+		'threadId' => '',
+	);
+}
+
+/**
+ * Load and filter the current user's site-scoped inbox, rechecking page permissions (#83, #86, #67).
  *
  * @param int $user_id WordPress user ID.
  * @return array{items: array<int, array<string, mixed>>, unread: int, visiblePageIds: array<int, int>}
@@ -1110,6 +1235,11 @@ function wp_mem_commands_get_permitted_inbox( $user_id ) {
 			continue;
 		}
 
+		$target = wp_mem_commands_resolve_inbox_target( $entry, $page_id, $user_id );
+		if ( empty( $target['allowed'] ) ) {
+			continue;
+		}
+
 		$visible_map[ $page_id ] = $page_id;
 
 		$item_id = isset( $entry['id'] ) && '' !== (string) $entry['id']
@@ -1126,7 +1256,7 @@ function wp_mem_commands_get_permitted_inbox( $user_id ) {
 			$message = wp_mem_sharing_format_content_for_viewer( $message, array(), $user_id );
 		}
 
-		$items[] = array(
+		$item = array(
 			'id'      => $item_id,
 			'pageId'  => $page_id,
 			'title'   => wp_mem_commands_safe_title( $post ),
@@ -1134,6 +1264,12 @@ function wp_mem_commands_get_permitted_inbox( $user_id ) {
 			'read'    => $is_read,
 			'created' => isset( $entry['created'] ) ? sanitize_text_field( (string) $entry['created'] ) : '',
 		);
+		if ( '' !== $target['scope'] && '' !== $target['threadId'] ) {
+			$item['scope']    = $target['scope'];
+			$item['threadId'] = $target['threadId'];
+		}
+
+		$items[] = $item;
 	}
 
 	return array(
@@ -1180,6 +1316,11 @@ function wp_mem_commands_rest_inbox_read( WP_REST_Request $request ) {
 
 		$page_id = isset( $entry['pageId'] ) ? absint( $entry['pageId'] ) : 0;
 		if ( $page_id <= 0 || ! wp_mem_commands_can_read_page( $page_id ) ) {
+			continue;
+		}
+
+		$target = wp_mem_commands_resolve_inbox_target( $entry, $page_id, $user_id );
+		if ( empty( $target['allowed'] ) ) {
 			continue;
 		}
 

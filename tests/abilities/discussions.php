@@ -568,7 +568,7 @@ $critique_page  = $create_page( 'Design Critique', 'Typography and spacing notes
 $mail_before_67 = count( $read_mail() );
 
 // Admin mentions editor (ID 2), who is ALSO the page author -> deduplicated into 1 mention notification, zero self-notifications.
-mcp_call(
+$checklist_mention = mcp_call(
 	'add-comment',
 	array(
 		'pageId'   => $checklist_page,
@@ -576,6 +576,7 @@ mcp_call(
 		'mentions' => array( array( 'type' => 'person', 'id' => 2 ) ),
 	)
 );
+$checklist_cid = (int) ( $checklist_mention['commentId'] ?? 0 );
 
 $admin_inbox = mcp_call( 'get-inbox' );
 mcp_assert( 0 === (int) ( $admin_inbox['unread'] ?? -1 ), '#67 sender receives no self-notification.' );
@@ -584,6 +585,8 @@ wp_set_current_user( 2 );
 $editor_inbox_67 = mcp_call( 'get-inbox' );
 mcp_assert( 1 === count( $editor_inbox_67['items'] ?? array() ), '#67 author+mention is deduplicated into exactly 1 inbox entry.' );
 mcp_assert( false !== strpos( (string) ( $editor_inbox_67['items'][0]['message'] ?? '' ), 'mentioned you' ), '#67 deduplicated notification prefers mention over reply.' );
+mcp_assert( 'comment' === ( $editor_inbox_67['items'][0]['scope'] ?? '' ), '#67 comment mention inbox item exposes scope=comment.' );
+mcp_assert( (string) $checklist_cid === (string) ( $editor_inbox_67['items'][0]['threadId'] ?? '' ), '#67 comment mention inbox item exposes matching threadId.' );
 
 // Reader starts a thread on Design Critique, admin replies without @mention -> reader notified as participant.
 wp_set_current_user( 3 );
@@ -607,7 +610,7 @@ mcp_call(
 );
 
 // Admin creates a private editorial note mentioning BOTH editor (authorized) and reader (unauthorized).
-mcp_call(
+$critique_note = mcp_call(
 	'add-note',
 	array(
 		'pageId'   => $critique_page,
@@ -618,24 +621,29 @@ mcp_call(
 		),
 	)
 );
+$critique_note_id = (string) ( $critique_note['noteId'] ?? '' );
 
 wp_set_current_user( 3 );
 $reader_inbox_67 = mcp_call( 'get-inbox' );
 mcp_assert( 1 === count( $reader_inbox_67['items'] ?? array() ), '#67 reader receives only the public reply, never the private note.' );
 mcp_assert( false !== strpos( (string) ( $reader_inbox_67['items'][0]['message'] ?? '' ), 'Good catch, updated spacing.' ), '#67 reader receives thread reply notification.' );
+mcp_assert( 'comment' === ( $reader_inbox_67['items'][0]['scope'] ?? '' ), '#67 reply notification exposes scope=comment.' );
+mcp_assert( (string) $critique_cid === (string) ( $reader_inbox_67['items'][0]['threadId'] ?? '' ), '#67 reply notification points to parent threadId.' );
 mcp_assert( false === strpos( wp_json_encode( $reader_inbox_67 ), 'Confidential bonus 987654' ), '#67 private note never leaks into non-editor inbox.' );
 
 wp_set_current_user( 2 );
 $editor_inbox_after_note = mcp_call( 'get-inbox' );
 mcp_assert( 2 === count( $editor_inbox_after_note['items'] ?? array() ), '#67 authorized editor receives private note inbox notification.' );
 mcp_assert( false !== strpos( (string) ( $editor_inbox_after_note['items'][0]['message'] ?? '' ), 'private discussion' ), '#67 private note inbox preview is redacted.' );
+mcp_assert( 'note' === ( $editor_inbox_after_note['items'][0]['scope'] ?? '' ), '#67 private note inbox item exposes scope=note for authorized editor.' );
+mcp_assert( $critique_note_id === (string) ( $editor_inbox_after_note['items'][0]['threadId'] ?? '' ), '#67 private note inbox item exposes matching note threadId.' );
 mcp_assert( false === strpos( wp_json_encode( $editor_inbox_after_note ), 'Confidential bonus 987654' ), '#67 private note secret text redacted in inbox.' );
 
-// Downgrading a guest editor's edit grant to view hides their private-note inbox item immediately.
+// Downgrading a guest editor's edit grant to view hides their private-note inbox item immediately (both REST and MCP).
 $downgrade_page  = $create_page( 'Downgrade Note Page', 'Shared draft.', array( 'post_status' => 'private' ) );
 $downgrade_grant = $grant_page_access( $downgrade_page, 3, 'edit' );
 wp_set_current_user( 1 );
-mcp_call(
+$downgrade_note = mcp_call(
 	'add-note',
 	array(
 		'pageId'   => $downgrade_page,
@@ -643,22 +651,77 @@ mcp_call(
 		'mentions' => array( array( 'type' => 'person', 'id' => 3 ) ),
 	)
 );
+$downgrade_note_id = (string) ( $downgrade_note['noteId'] ?? '' );
 wp_set_current_user( 3 );
 $guest_note_inbox_before = mcp_call( 'get-inbox' );
-$guest_note_item_id      = '';
+$guest_note_item         = null;
 foreach ( $guest_note_inbox_before['items'] as $it ) {
 	if ( (int) $it['pageId'] === $downgrade_page ) {
-		$guest_note_item_id = (string) $it['id'];
+		$guest_note_item = $it;
 	}
 }
+$guest_note_item_id = (string) ( $guest_note_item['id'] ?? '' );
 mcp_assert( '' !== $guest_note_item_id, '#67 guest editor receives private-note inbox notification while holding edit grant.' );
+mcp_assert( 'note' === ( $guest_note_item['scope'] ?? '' ) && $downgrade_note_id === ( $guest_note_item['threadId'] ?? '' ), '#67 guest editor receives note scope/threadId while holding edit grant.' );
 
-// Downgrade from edit to view -> private note inbox item disappears and cannot be marked read.
+// Downgrade from edit to view -> private note inbox item disappears from BOTH REST /inbox and MCP get-inbox and cannot be marked read.
 $grant_page_access( $downgrade_page, 3, 'view' );
 wp_set_current_user( 3 );
 $guest_note_inbox_after = mcp_call( 'get-inbox' );
 mcp_assert( ! in_array( $downgrade_page, $guest_note_inbox_after['visiblePageIds'] ?? array(), true ), '#67/#68 downgraded guest no longer sees private-note inbox item.' );
 mcp_denied( 'mark-inbox-read', array( 'id' => $guest_note_item_id, 'read' => true ), 404 );
+
+$rest_inbox_after = rest_do_request( new WP_REST_Request( 'GET', '/wp-mem/v1/inbox' ) )->get_data();
+mcp_assert( ! in_array( $downgrade_page, $rest_inbox_after['visiblePageIds'] ?? array(), true ), '#67 REST /inbox also excludes private-note item after edit downgrade.' );
+$rest_mark_req = new WP_REST_Request( 'POST', '/wp-mem/v1/inbox/read' );
+$rest_mark_req->set_header( 'Content-Type', 'application/json' );
+$rest_mark_req->set_body( wp_json_encode( array( 'id' => $guest_note_item_id, 'read' => true ) ) );
+$rest_mark_res = rest_do_request( $rest_mark_req );
+mcp_assert( 404 === $rest_mark_res->get_status(), '#67 REST /inbox/read returns 404 for disallowed private-note item after downgrade.' );
+
+// Deleted comment target and legacy entry without metadata omit scope/threadId safely without crashing.
+wp_set_current_user( 1 );
+$deleted_target_page = $create_page( 'Deleted Target Page', 'Body for deleted target test.' );
+$del_comment_res     = mcp_call(
+	'add-comment',
+	array(
+		'pageId'   => $deleted_target_page,
+		'content'  => 'Temporary comment for @editor',
+		'mentions' => array( array( 'type' => 'person', 'id' => 2 ) ),
+	)
+);
+$del_cid = (int) ( $del_comment_res['commentId'] ?? 0 );
+wp_delete_comment( $del_cid, true );
+
+// Append a legacy inbox entry without scope/threadId for editor on Launch Checklist.
+$editor_raw_inbox   = get_user_option( 'wp_mem_inbox', 2 );
+$editor_raw_inbox   = is_array( $editor_raw_inbox ) ? $editor_raw_inbox : array();
+$editor_raw_inbox[] = array(
+	'id'      => 'legacy_67_entry',
+	'pageId'  => $checklist_page,
+	'title'   => 'Launch Checklist',
+	'message' => 'Legacy notification without thread metadata.',
+	'read'    => true,
+	'created' => gmdate( 'c' ),
+);
+update_user_option( 2, 'wp_mem_inbox', $editor_raw_inbox );
+
+wp_set_current_user( 2 );
+$editor_inbox_edge = mcp_call( 'get-inbox' );
+$deleted_item      = null;
+$legacy_item       = null;
+foreach ( $editor_inbox_edge['items'] as $it ) {
+	if ( (int) $it['pageId'] === $deleted_target_page ) {
+		$deleted_item = $it;
+	}
+	if ( 'legacy_67_entry' === ( $it['id'] ?? '' ) ) {
+		$legacy_item = $it;
+	}
+}
+mcp_assert( null !== $deleted_item, '#67 deleted comment notification remains safely readable in inbox.' );
+mcp_assert( ! isset( $deleted_item['scope'] ) && ! isset( $deleted_item['threadId'] ), '#67 deleted comment omits scope and threadId.' );
+mcp_assert( null !== $legacy_item && ! isset( $legacy_item['scope'] ) && ! isset( $legacy_item['threadId'] ), '#67 legacy inbox item without metadata omits scope and threadId.' );
+
 $revoke_page_grant( $downgrade_page, $downgrade_grant );
 mcp_feature( 67 );
 

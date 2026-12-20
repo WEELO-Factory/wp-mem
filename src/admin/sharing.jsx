@@ -23,6 +23,9 @@ import {
     MAX_BACKOFF_MS,
     extractMentionQuery,
     encodePageMentions,
+    canOpenDiscussionTarget,
+    resolveDiscussionFocusPlan,
+    focusDiscussionElement,
 } from './sharing.mjs';
 import { openLiveSession } from './sharing-live.mjs';
 import { allowedGrantOptions, clampGrantLevel } from './resharing.mjs';
@@ -80,6 +83,8 @@ export function Sharing({ children }) {
     const [session_id] = useState(() => randomSessionId(app.config.userId));
     const [state, update] = useState({});
     const [anchor, select] = useState(null);
+    const [discussionTarget, setDiscussionTarget] = useState(null);
+    const consumedDiscussion = useRef(null);
     const cursor = useRef({});
     const draft = useRef(null);
     const base = useRef(0);
@@ -158,6 +163,36 @@ export function Sharing({ children }) {
         };
     }, [id, kind, controls.presence, route.view, details.data?.page?.revision]);
 
+    useEffect(() => {
+        if (route.view !== 'read' || !route.discussion) return;
+        if (consumedDiscussion.current === route.generation) return;
+        if (isDatabase || !header.page || Number(header.page.id) !== Number(route.id)) return;
+        if (!details.settled) return;
+        if (!details.error && Number(details.data?.page?.id) !== Number(route.id)) return;
+        consumedDiscussion.current = route.generation;
+        if (!details.error && canOpenDiscussionTarget(access, route.discussion, isDatabase)) {
+            select(null);
+            setDiscussionTarget({ ...route.discussion, token: route.generation });
+            open('discuss');
+        }
+    }, [
+        route.view,
+        route.id,
+        route.generation,
+        route.discussion,
+        isDatabase,
+        header.page,
+        details.settled,
+        details.error,
+        details.data,
+        access,
+        open,
+    ]);
+
+    useEffect(() => {
+        if (dialog !== 'discuss' && discussionTarget) setDiscussionTarget(null);
+    }, [dialog, discussionTarget]);
+
     const discuss = () => {
         const c = cursor.current;
         const selection = window.getSelection();
@@ -167,14 +202,22 @@ export function Sharing({ children }) {
                 ? selection.toString().trim()
                 : '');
         select(quote ? { quote, blockId: c.blockId || '' } : null);
+        setDiscussionTarget(null);
         open('discuss');
     };
+    const closeDiscuss = () => {
+        setDiscussionTarget(null);
+        close();
+    };
+    const canRenderDiscuss = controls.discuss || canOpenDiscussionTarget(access, discussionTarget, isDatabase);
     const context = { id, kind, isDatabase, path, details, level, controls, state, discuss, anchor, base, session_id };
     return (
         <Collaboration.Provider value={context}>
             {children}
             {controls.share && dialog === 'share' && <Share />}
-            {controls.discuss && dialog === 'discuss' && <Discuss />}
+            {canRenderDiscuss && dialog === 'discuss' && (
+                <Discuss target={discussionTarget} onClose={closeDiscuss} />
+            )}
             {controls.edit && dialog === 'live' && <Live cursor={cursor} />}
             {controls.presence && dialog === 'conflict' && <Conflict />}
             {controls.presence && dialog === 'presence' && (
@@ -578,7 +621,7 @@ function Composer({ label, submit }) {
     );
 }
 
-function Message({ item }) {
+function Message({ item, scope }) {
     return (
         <>
             <strong>{item.authorName}</strong> · {new Date(item.createdAt).toLocaleString()}
@@ -587,15 +630,20 @@ function Message({ item }) {
                 <span key={i}>{m.label} </span>
             ))}
             {item.replies?.map((reply) => (
-                <blockquote key={reply.id}>
-                    <Message item={reply} />
+                <blockquote
+                    key={reply.id}
+                    data-wm-discussion-scope={scope}
+                    data-wm-thread-id={String(reply.id)}
+                    tabIndex={-1}
+                >
+                    <Message item={reply} scope={scope} />
                 </blockquote>
             ))}
         </>
     );
 }
 
-function Discuss() {
+function Discuss({ target, onClose }) {
     const { app, close } = useWorkspace();
     const { path, details, anchor } = useContext(Collaboration);
     const [version, reload] = useState(0);
@@ -603,10 +651,29 @@ function Discuss() {
     const [resolved, show] = useState(false);
     const [reply, respond] = useState(null);
     const [attach, check] = useState(!!anchor);
+    const panelRef = useRef();
+    const focusedToken = useRef(null);
     const { run, busy, error } = useSubmit();
     const data = discussion.data;
-    const save = async (target, payload) => {
-        await post(app, path + '/' + target, payload);
+    const plan = resolveDiscussionFocusPlan(data, target);
+
+    useEffect(() => {
+        if (!target || !data || focusedToken.current === target.token) return;
+        if (!plan.found) {
+            focusedToken.current = target.token;
+            return;
+        }
+        if (plan.tab === 'notes' && Boolean(plan.showResolved) !== resolved) {
+            show(Boolean(plan.showResolved));
+            return;
+        }
+        if (focusDiscussionElement(panelRef.current, plan.scope, plan.threadId)) {
+            focusedToken.current = target.token;
+        }
+    }, [target, data, plan.found, plan.tab, plan.showResolved, plan.scope, plan.threadId, resolved]);
+
+    const save = async (targetPath, payload) => {
+        await post(app, path + '/' + targetPath, payload);
         reload((n) => n + 1);
         respond(null);
         app.emit('pages-changed');
@@ -614,129 +681,139 @@ function Discuss() {
         details.update(() => result);
     };
     return (
-        <Modal title="Discuss" onRequestClose={close} size="medium">
-            {error && (
-                <Notice status="error" isDismissible={false}>
-                    {error}
-                </Notice>
-            )}
-            {!data ? (
-                <Loading resource={discussion} />
-            ) : (
-                <TabPanel
-                    tabs={[
-                        { name: 'comments', title: 'Comments' },
-                        ...(data.canEdit ? [{ name: 'notes', title: 'Private notes' }] : []),
-                    ]}
-                >
-                    {({ name }) => {
-                        const notes = name === 'notes';
-                        const items = notes
-                            ? data.notes.filter((item) => (item.status === 'resolved') === resolved)
-                            : data.comments;
-                        const canPost = notes || (data.commentsOpen && data.canComment);
-                        return (
-                            <Flex direction="column" expanded={false} justify="flex-start" gap={4} align="stretch">
-                                {notes ? (
-                                    <>
-                                        <ToggleControl
-                                            __nextHasNoMarginBottom
-                                            label="Show resolved notes"
-                                            checked={resolved}
-                                            onChange={show}
-                                        />
-                                        {anchor && (
-                                            <CheckboxControl
+        <Modal title="Discuss" onRequestClose={onClose || close} size="medium">
+            <div ref={panelRef}>
+                {error && (
+                    <Notice status="error" isDismissible={false}>
+                        {error}
+                    </Notice>
+                )}
+                {!data ? (
+                    <Loading resource={discussion} />
+                ) : (
+                    <TabPanel
+                        key={target?.token || 'default'}
+                        initialTabName={plan.tab}
+                        tabs={[
+                            { name: 'comments', title: 'Comments' },
+                            ...(data.canEdit ? [{ name: 'notes', title: 'Private notes' }] : []),
+                        ]}
+                    >
+                        {({ name }) => {
+                            const notes = name === 'notes';
+                            const scope = notes ? 'note' : 'comment';
+                            const items = notes
+                                ? data.notes.filter((item) => (item.status === 'resolved') === resolved)
+                                : data.comments;
+                            const canPost = notes || (data.commentsOpen && data.canComment);
+                            return (
+                                <Flex direction="column" expanded={false} justify="flex-start" gap={4} align="stretch">
+                                    {notes ? (
+                                        <>
+                                            <ToggleControl
                                                 __nextHasNoMarginBottom
-                                                label={'Attach to “' + anchor.quote + '”'}
-                                                checked={attach}
-                                                onChange={check}
+                                                label="Show resolved notes"
+                                                checked={resolved}
+                                                onChange={show}
                                             />
-                                        )}
-                                    </>
-                                ) : (
-                                    data.canEdit && (
-                                        <ToggleControl
-                                            __nextHasNoMarginBottom
-                                            label="Allow comments"
-                                            checked={data.commentsOpen}
-                                            disabled={busy}
-                                            onChange={(commentsOpen) =>
-                                                run(() => save('discussion-settings', { commentsOpen }))
+                                            {anchor && (
+                                                <CheckboxControl
+                                                    __nextHasNoMarginBottom
+                                                    label={'Attach to “' + anchor.quote + '”'}
+                                                    checked={attach}
+                                                    onChange={check}
+                                                />
+                                            )}
+                                        </>
+                                    ) : (
+                                        data.canEdit && (
+                                            <ToggleControl
+                                                __nextHasNoMarginBottom
+                                                label="Allow comments"
+                                                checked={data.commentsOpen}
+                                                disabled={busy}
+                                                onChange={(commentsOpen) =>
+                                                    run(() => save('discussion-settings', { commentsOpen }))
+                                                }
+                                            />
+                                        )
+                                    )}
+                                    {canPost && (
+                                        <Composer
+                                            key={name}
+                                            label={notes ? 'Add note' : 'Post comment'}
+                                            submit={(payload) =>
+                                                save(name, {
+                                                    ...payload,
+                                                    ...(notes ? { anchor: attach ? anchor : null } : { parent_id: 0 }),
+                                                })
                                             }
                                         />
-                                    )
-                                )}
-                                {canPost && (
-                                    <Composer
-                                        key={name}
-                                        label={notes ? 'Add note' : 'Post comment'}
-                                        submit={(payload) =>
-                                            save(name, {
-                                                ...payload,
-                                                ...(notes ? { anchor: attach ? anchor : null } : { parent_id: 0 }),
-                                            })
-                                        }
-                                    />
-                                )}
-                                {!items.length && <p>No {name} yet.</p>}
-                                {items.map((item) => (
-                                    <div key={item.id}>
-                                        {item.anchor?.quote && (
-                                            <blockquote>
-                                                {item.anchor.quote}
-                                                {item.anchor.orphaned
-                                                    ? ' (text changed)'
-                                                    : item.anchor.blockId && (
-                                                          <Button
-                                                              variant="link"
-                                                              onClick={() => send('focus-block', item.anchor)}
-                                                          >
-                                                              Show in editor
-                                                          </Button>
-                                                      )}
-                                            </blockquote>
-                                        )}
-                                        <Message item={item} />
-                                        {canPost && (
-                                            <Button
-                                                variant="tertiary"
-                                                onClick={() => respond(reply === item ? null : item)}
-                                            >
-                                                Reply
-                                            </Button>
-                                        )}
-                                        {notes && (
-                                            <Button
-                                                variant="tertiary"
-                                                onClick={() =>
-                                                    run(() =>
-                                                        save('notes/' + item.id + '/status', {
-                                                            status: resolved ? 'open' : 'resolved',
-                                                        })
-                                                    )
-                                                }
-                                            >
-                                                {resolved ? 'Reopen' : 'Resolve'}
-                                            </Button>
-                                        )}
-                                        {canPost && reply === item && (
-                                            <Composer
-                                                label="Send reply"
-                                                submit={(payload) =>
-                                                    notes
-                                                        ? save('notes/' + item.id + '/replies', payload)
-                                                        : save('comments', { ...payload, parent_id: item.id })
-                                                }
-                                            />
-                                        )}
-                                    </div>
-                                ))}
-                            </Flex>
-                        );
-                    }}
-                </TabPanel>
-            )}
+                                    )}
+                                    {!items.length && <p>No {name} yet.</p>}
+                                    {items.map((item) => (
+                                        <div
+                                            key={item.id}
+                                            data-wm-discussion-scope={scope}
+                                            data-wm-thread-id={String(item.id)}
+                                            tabIndex={-1}
+                                        >
+                                            {item.anchor?.quote && (
+                                                <blockquote>
+                                                    {item.anchor.quote}
+                                                    {item.anchor.orphaned
+                                                        ? ' (text changed)'
+                                                        : item.anchor.blockId && (
+                                                              <Button
+                                                                  variant="link"
+                                                                  onClick={() => send('focus-block', item.anchor)}
+                                                              >
+                                                                  Show in editor
+                                                              </Button>
+                                                          )}
+                                                </blockquote>
+                                            )}
+                                            <Message item={item} scope={scope} />
+                                            {canPost && (
+                                                <Button
+                                                    variant="tertiary"
+                                                    onClick={() => respond(reply === item ? null : item)}
+                                                >
+                                                    Reply
+                                                </Button>
+                                            )}
+                                            {notes && (
+                                                <Button
+                                                    variant="tertiary"
+                                                    onClick={() =>
+                                                        run(() =>
+                                                            save('notes/' + item.id + '/status', {
+                                                                status: resolved ? 'open' : 'resolved',
+                                                            })
+                                                        )
+                                                    }
+                                                >
+                                                    {resolved ? 'Reopen' : 'Resolve'}
+                                                </Button>
+                                            )}
+                                            {canPost && reply === item && (
+                                                <Composer
+                                                    label="Send reply"
+                                                    submit={(payload) =>
+                                                        notes
+                                                            ? save('notes/' + item.id + '/replies', payload)
+                                                            : save('comments', { ...payload, parent_id: item.id })
+                                                    }
+                                                />
+                                            )}
+                                        </div>
+                                    ))}
+                                </Flex>
+                            );
+                        }}
+                    </TabPanel>
+                )}
+            </div>
         </Modal>
     );
 }

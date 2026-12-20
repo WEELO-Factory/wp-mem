@@ -4,6 +4,22 @@ export function parseRoute(hash) {
     return match && Number.isSafeInteger(id) ? { view: match[1], id } : { view: 'home', id: 0 };
 }
 
+export function normalizeDiscussionTarget(target) {
+    if (!target || typeof target !== 'object') {
+        return null;
+    }
+    const scope = target.scope === 'comment' || target.scope === 'note' ? target.scope : '';
+    const raw = target.threadId === null || target.threadId === undefined ? '' : String(target.threadId).trim();
+    if (!scope || !raw) {
+        return null;
+    }
+    if (scope === 'comment') {
+        const match = /^(?:comment-)?([1-9]\d*)$/.exec(raw);
+        return match ? { scope: 'comment', threadId: match[1] } : null;
+    }
+    return /^[a-zA-Z0-9_-]{1,64}$/.test(raw) ? { scope: 'note', threadId: raw } : null;
+}
+
 function fragment({ view, id }) {
     return '#/' + view + (id ? '/' + id : '');
 }
@@ -112,9 +128,13 @@ export function createWorkspace(root, config, apiFetch) {
         register(view, render) {
             views.set(view, render);
         },
-        go(view, id = 0, savedView) {
+        go(view, id = 0, target) {
             const next = parseRoute(fragment({ view, id }));
-            if (next.view === 'database' && savedView) next.savedView = savedView;
+            if (next.view === 'database' && target) next.savedView = target;
+            if (next.view === 'read' && next.id) {
+                const discussion = normalizeDiscussionTarget(target);
+                if (discussion) next.discussion = discussion;
+            }
             return navigate(next, 'pushState');
         },
         start() {
