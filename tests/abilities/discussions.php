@@ -228,9 +228,84 @@ wp_update_post(
 wp_set_current_user( 2 );
 $after_edit_disc = mcp_call( 'get-discussions', array( 'pageId' => $revenue_page ) );
 mcp_assert( true === ( $after_edit_disc['notes'][0]['anchor']['orphaned'] ?? false ), '#64 anchor flagged orphaned when quoted passage changes.' );
+mcp_assert( false === ( $after_edit_disc['notes'][0]['anchor']['ambiguous'] ?? true ), '#64 orphaned anchor is not marked ambiguous.' );
+mcp_assert( 0 === (int) ( $after_edit_disc['notes'][0]['anchor']['matchCount'] ?? -1 ), '#64 orphaned anchor reports zero matches.' );
 mcp_assert( array_key_exists( 'startOffset', $after_edit_disc['notes'][0]['anchor'] ) && null === $after_edit_disc['notes'][0]['anchor']['startOffset'], '#64 orphaned anchor startOffset is null.' );
 mcp_assert( '42 percent year over year' === ( $after_edit_disc['notes'][0]['anchor']['quote'] ?? '' ), '#64 orphaned anchor keeps original quote.' );
 mcp_assert( 1 === count( $after_edit_disc['notes'][0]['replies'] ?? array() ), '#64 note reply preserved after passage edit.' );
+
+// Repeated quotes: context prefix/suffix disambiguates across nearby edits; missing context fails safely as ambiguous.
+wp_set_current_user( 1 );
+$repeated_page = $create_page(
+	'Repeated Budget Plan',
+	'Draft budget overview for Q1.',
+	array(
+		'post_content' => '<!-- wp:paragraph --><p>Draft budget overview for Q1.</p><!-- /wp:paragraph -->' . "\n" . '<!-- wp:paragraph --><p>Final budget forecast for Q2.</p><!-- /wp:paragraph -->',
+	)
+);
+$contextual_note = mcp_call(
+	'add-note',
+	array(
+		'pageId'  => $repeated_page,
+		'content' => 'Confirm Q2 budget totals.',
+		'anchor'  => array(
+			'quote'  => 'budget',
+			'prefix' => 'Final ',
+			'suffix' => ' forecast for Q2.',
+		),
+	)
+);
+$contextual_id = (string) ( $contextual_note['noteId'] ?? '' );
+$ctx_anchor_before = $contextual_note['notes'][0]['anchor'] ?? array();
+mcp_assert( false === ( $ctx_anchor_before['orphaned'] ?? true ) && false === ( $ctx_anchor_before['ambiguous'] ?? true ), '#64 contextual anchor resolves uniquely among repeated words.' );
+mcp_assert( 2 === (int) ( $ctx_anchor_before['matchCount'] ?? 0 ), '#64 contextual anchor reports repeated matchCount.' );
+$offset_before = (int) ( $ctx_anchor_before['startOffset'] ?? -1 );
+mcp_assert( $offset_before > 20, '#64 contextual anchor resolves to the second occurrence, not the first.' );
+
+$ambiguous_note = mcp_call(
+	'add-note',
+	array(
+		'pageId'  => $repeated_page,
+		'content' => 'Unscoped repeated quote note.',
+		'anchor'  => array( 'quote' => 'budget' ),
+	)
+);
+$ambig_anchor = $ambiguous_note['notes'][1]['anchor'] ?? array();
+mcp_assert( false === ( $ambig_anchor['orphaned'] ?? true ) && true === ( $ambig_anchor['ambiguous'] ?? false ), '#64 repeated quote without context is marked ambiguous.' );
+mcp_assert(
+	array_key_exists( 'startOffset', $ambig_anchor ) && null === $ambig_anchor['startOffset'] &&
+	array_key_exists( 'endOffset', $ambig_anchor ) && null === $ambig_anchor['endOffset'],
+	'#64 ambiguous anchor does not guess offsets.'
+);
+mcp_assert( 2 === (int) ( $ambig_anchor['matchCount'] ?? 0 ), '#64 ambiguous anchor reports matchCount.' );
+
+// Nearby edit shifts offsets; another editor reads shifted unique offset and replies.
+wp_update_post(
+	array(
+		'ID'           => $repeated_page,
+		'post_content' => '<!-- wp:paragraph --><p>Revised. Draft budget overview for Q1.</p><!-- /wp:paragraph -->' . "\n" . '<!-- wp:paragraph --><p>Updated budget forecast for Q2.</p><!-- /wp:paragraph -->',
+	)
+);
+wp_set_current_user( 2 );
+$shifted_disc = mcp_call( 'get-discussions', array( 'pageId' => $repeated_page ) );
+$shifted_ctx  = $shifted_disc['notes'][0]['anchor'] ?? array();
+mcp_assert( false === ( $shifted_ctx['orphaned'] ?? true ) && false === ( $shifted_ctx['ambiguous'] ?? true ), '#64 contextual anchor survives nearby edits.' );
+mcp_assert( (int) ( $shifted_ctx['startOffset'] ?? -1 ) > $offset_before, '#64 contextual anchor startOffset shifts with nearby edits.' );
+mcp_assert( true === ( $shifted_disc['notes'][1]['anchor']['ambiguous'] ?? false ), '#64 unscoped repeated quote stays ambiguous after nearby edits.' );
+$ctx_reply = mcp_call(
+	'reply-note',
+	array(
+		'pageId'  => $repeated_page,
+		'noteId'  => $contextual_id,
+		'content' => 'Confirmed by team.',
+	)
+);
+mcp_assert( 1 === count( $ctx_reply['notes'][0]['replies'] ?? array() ), '#64 another editor replies to contextualized note.' );
+// Non-editor remains barred from private notes and anchors on repeated page.
+wp_set_current_user( 3 );
+$reader_repeated = mcp_call( 'get-discussions', array( 'pageId' => $repeated_page ) );
+mcp_assert( empty( $reader_repeated['notes'] ), '#64 non-editor receives no private notes on repeated-quote page.' );
+wp_set_current_user( 2 );
 
 // Invalid anchor quote / invalid noteId path rejected.
 mcp_denied( 'add-note', array( 'pageId' => $revenue_page, 'content' => 'Bad anchor', 'anchor' => array( 'quote' => '   ' ) ), 400 );

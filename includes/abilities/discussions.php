@@ -91,9 +91,13 @@ function wp_mem_mcp_discussions_note_output_schema(): array {
 		'properties' => array(
 			'blockId'     => wp_mem_mcp_string(),
 			'quote'       => wp_mem_mcp_string(),
+			'prefix'      => wp_mem_mcp_string( 'Bounded surrounding text immediately before the quote.' ),
+			'suffix'      => wp_mem_mcp_string( 'Bounded surrounding text immediately after the quote.' ),
 			'startOffset' => array( 'type' => array( 'integer', 'null' ) ),
 			'endOffset'   => array( 'type' => array( 'integer', 'null' ) ),
 			'orphaned'    => array( 'type' => 'boolean', 'description' => 'True when the quoted text no longer matches the current page text.' ),
+			'ambiguous'   => array( 'type' => 'boolean', 'description' => 'True when multiple occurrences match equally without distinguishing context.' ),
+			'matchCount'  => array( 'type' => 'integer', 'description' => 'Number of matching occurrences in the current page text.' ),
 		),
 	);
 
@@ -832,6 +836,8 @@ wp_mem_mcp_register(
 			array(
 				'quote'   => wp_mem_mcp_string( 'Exact selected text passage on the page to anchor the note to.' ),
 				'blockId' => wp_mem_mcp_string( 'Optional block identifier containing the quoted text.' ),
+				'prefix'  => wp_mem_mcp_string( 'Optional surrounding text immediately before the quote to disambiguate repeated phrases.' ),
+				'suffix'  => wp_mem_mcp_string( 'Optional surrounding text immediately after the quote to disambiguate repeated phrases.' ),
 			),
 			array( 'quote' )
 		),
@@ -867,6 +873,8 @@ wp_mem_mcp_register(
 			$body['anchor'] = array(
 				'quote'   => $quote,
 				'blockId' => sanitize_text_field( (string) ( $input['anchor']['blockId'] ?? '' ) ),
+				'prefix'  => isset( $input['anchor']['prefix'] ) ? (string) $input['anchor']['prefix'] : '',
+				'suffix'  => isset( $input['anchor']['suffix'] ) ? (string) $input['anchor']['suffix'] : '',
 			);
 		}
 

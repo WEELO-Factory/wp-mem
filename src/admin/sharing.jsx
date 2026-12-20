@@ -29,6 +29,8 @@ import {
     resolveDiscussionTarget,
 } from './sharing.mjs';
 import { openLiveSession } from './sharing-live.mjs';
+import { describeAnchorAction, resolveQuoteAnchor } from '../collaboration/64.mjs';
+import { captureDomSelectionAnchor, collectDocumentText, selectAnchorInElement } from './sharing-anchor.mjs';
 import { allowedGrantOptions, clampGrantLevel } from './resharing.mjs';
 import { DelegateShareNotice, ResharingPolicyPanel } from './resharing.jsx';
 import { ParentInitialAccessPanel } from './initial-access.jsx';
@@ -89,6 +91,23 @@ export function Sharing({ children }) {
     const cursor = useRef({});
     const draft = useRef(null);
     const base = useRef(0);
+    const pendingLocate = useRef(null);
+
+    useEffect(() => {
+        pendingLocate.current = null;
+    }, [id, route.view]);
+
+    useEffect(() => {
+        if (dialog !== null || !pendingLocate.current || route.view !== 'read') return;
+        const target = pendingLocate.current;
+        pendingLocate.current = null;
+        const result = selectAnchorInElement(document.querySelector('.wm-doc-body'), target);
+        if (result.status === 'orphaned') {
+            app.notice('The quoted text could not be found on this page.', 'warning');
+        } else if (result.status === 'ambiguous') {
+            app.notice('Multiple matches were found for this quote.', 'warning');
+        }
+    }, [dialog, route.view, id, app]);
 
     useEffect(() => {
         if (dialog !== 'discuss') setDiscussionTarget(null);
@@ -198,18 +217,41 @@ export function Sharing({ children }) {
 
     const discuss = () => {
         const c = cursor.current;
-        const selection = window.getSelection();
-        const quote =
-            c.selectedQuote ||
-            (document.querySelector('.wm-doc-body')?.contains(selection?.anchorNode)
-                ? selection.toString().trim()
-                : '');
-        select(quote ? { quote, blockId: c.blockId || '' } : null);
+        let nextAnchor = null;
+        if (route.view === 'edit' && c.selectedQuote) {
+            nextAnchor = {
+                quote: c.selectedQuote,
+                blockId: c.blockId || '',
+                ...(c.selectedPrefix ? { prefix: c.selectedPrefix } : {}),
+                ...(c.selectedSuffix ? { suffix: c.selectedSuffix } : {}),
+            };
+        } else {
+            nextAnchor = captureDomSelectionAnchor(document.querySelector('.wm-doc-body'), window.getSelection());
+        }
+        select(nextAnchor);
         setDiscussionTarget(null);
         open('discuss');
     };
+    const locateInReader = (targetAnchor) => {
+        pendingLocate.current = targetAnchor;
+        close();
+    };
     const canShowDiscuss = controls.discuss || canOpenDiscussionTarget(access, discussionTarget, isDatabase);
-    const context = { id, kind, isDatabase, path, details, level, controls, state, discuss, anchor, base, session_id };
+    const context = {
+        id,
+        kind,
+        isDatabase,
+        path,
+        details,
+        level,
+        controls,
+        state,
+        discuss,
+        locateInReader,
+        anchor,
+        base,
+        session_id,
+    };
     return (
         <Collaboration.Provider value={context}>
             {children}
@@ -647,8 +689,8 @@ function Message({ item, scope, activeKey }) {
 }
 
 function Discuss({ target = null }) {
-    const { app, close } = useWorkspace();
-    const { path, details, anchor } = useContext(Collaboration);
+    const { app, close, route } = useWorkspace();
+    const { path, details, anchor, locateInReader } = useContext(Collaboration);
     const [version, reload] = useState(0);
     const discussion = useResource(path + '/discussions', version);
     const [resolved, show] = useState(false);
@@ -658,6 +700,7 @@ function Discuss({ target = null }) {
     const panelRef = useRef(null);
     const focusedTarget = useRef(null);
     const data = discussion.data;
+    const readingText = route.view === 'read' ? collectDocumentText(document.querySelector('.wm-doc-body')).text : '';
     const resolvedTarget = data && target ? resolveDiscussionTarget(data, target) : null;
     const activeKey = resolvedTarget?.found ? resolvedTarget.targetKey : null;
     const initialTab = resolvedTarget?.allowed ? resolvedTarget.tab : 'comments';
@@ -771,6 +814,19 @@ function Discuss({ target = null }) {
                                     )}
                                     {!items.length && <p>No {name} yet.</p>}
                                     {items.map((item) => {
+                                        const liveResolution =
+                                            notes && item.anchor?.quote && route.view === 'read'
+                                                ? resolveQuoteAnchor({ text: readingText, anchor: item.anchor })
+                                                : null;
+                                        const anchorAction =
+                                            notes && item.anchor?.quote
+                                                ? describeAnchorAction({
+                                                      view: route.view,
+                                                      canEdit: data.canEdit,
+                                                      anchor: item.anchor,
+                                                      liveResolution,
+                                                  })
+                                                : null;
                                         const itemKey = discussionItemKey(scope, item.id);
                                         const focused = Boolean(activeKey && itemKey === activeKey);
                                         return (
@@ -785,15 +841,31 @@ function Discuss({ target = null }) {
                                                 {item.anchor?.quote && (
                                                     <blockquote>
                                                         {item.anchor.quote}
-                                                        {item.anchor.orphaned
-                                                            ? ' (text changed)'
-                                                            : item.anchor.blockId && (
-                                                                  <Button
-                                                                      variant="link"
-                                                                      onClick={() => send('focus-block', item.anchor)}
-                                                                  >
-                                                                      Show in editor
-                                                                  </Button>
+                                                        {anchorAction?.kind === 'orphaned' || anchorAction?.kind === 'ambiguous'
+                                                            ? anchorAction.label
+                                                            : anchorAction?.kind === 'editor' ? (
+                                                                  <>
+                                                                      {' '}
+                                                                      <Button
+                                                                          variant="link"
+                                                                          onClick={() => send('focus-block', item.anchor)}
+                                                                      >
+                                                                          {anchorAction.label}
+                                                                      </Button>
+                                                                  </>
+                                                              ) : (
+                                                                  anchorAction?.kind === 'reader' && (
+                                                                      <>
+                                                                          {' '}
+                                                                          <Button
+                                                                              variant="link"
+                                                                              aria-label={anchorAction.ariaLabel}
+                                                                              onClick={() => locateInReader(item.anchor)}
+                                                                          >
+                                                                              {anchorAction.label}
+                                                                          </Button>
+                                                                      </>
+                                                                  )
                                                               )}
                                                     </blockquote>
                                                 )}

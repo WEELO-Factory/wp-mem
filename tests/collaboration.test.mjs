@@ -890,6 +890,247 @@ check(
     [],
 );
 
+check(
+    64,
+    'captureQuoteAnchor',
+    'Capturing a reading-view selection trims edge whitespace and stores bounded surrounding context.',
+    {
+        text: 'Draft budget overview.\nFinal budget forecast for Q2.',
+        start: 28,
+        end: 36,
+        blockId: '',
+    },
+    {
+        quote: 'budget',
+        prefix: 'Draft budget overview. Final ',
+        suffix: ' forecast for Q2.',
+        blockId: '',
+    },
+);
+
+check(
+    64,
+    'resolveQuoteAnchor',
+    'Resolving a saved reading quote after nearby words change locates the shifted phrase.',
+    {
+        text: 'Revised. Before the budget forecast.',
+        anchor: {
+            quote: 'budget',
+            prefix: 'Before the ',
+            suffix: ' forecast.',
+            blockId: '',
+        },
+    },
+    {
+        status: 'anchored',
+        start: 20,
+        end: 26,
+        selectedText: 'budget',
+        matchCount: 1,
+        orphaned: false,
+        ambiguous: false,
+    },
+);
+
+check(
+    64,
+    'resolveQuoteAnchor',
+    'Resolving a repeated quote with surrounding context selects the intended occurrence after nearby edits.',
+    {
+        text: 'Revised. Draft budget overview.\nUpdated budget forecast for Q2.',
+        anchor: {
+            quote: 'budget',
+            prefix: 'Draft budget overview. Final ',
+            suffix: ' forecast for Q2.',
+            blockId: '',
+        },
+    },
+    {
+        status: 'anchored',
+        start: 40,
+        end: 46,
+        selectedText: 'budget',
+        matchCount: 2,
+        orphaned: false,
+        ambiguous: false,
+    },
+);
+
+check(
+    64,
+    'resolveQuoteAnchor',
+    'Resolving a repeated quote without distinguishing context marks it ambiguous instead of guessing.',
+    {
+        text: 'First budget overview and second budget forecast.',
+        anchor: {
+            quote: 'budget',
+            blockId: '',
+        },
+    },
+    {
+        status: 'ambiguous',
+        start: null,
+        end: null,
+        selectedText: null,
+        matchCount: 2,
+        orphaned: false,
+        ambiguous: true,
+    },
+);
+
+check(
+    64,
+    'resolveQuoteAnchor',
+    'Resolving a repeated quote after surrounding words change with only coincidental shared letters stays ambiguous.',
+    {
+        text: 'One budget dog.\nThree budget cat.',
+        anchor: {
+            quote: 'budget',
+            prefix: 'Gamma ',
+            suffix: ' delta.',
+            blockId: '',
+        },
+    },
+    {
+        status: 'ambiguous',
+        start: null,
+        end: null,
+        selectedText: null,
+        matchCount: 2,
+        orphaned: false,
+        ambiguous: true,
+    },
+);
+
+check(
+    64,
+    'resolveQuoteAnchor',
+    'Resolving a deleted reading quote marks it orphaned with no target range.',
+    {
+        text: 'Audited summary approved by finance.',
+        anchor: {
+            quote: 'budget',
+            prefix: 'Before the ',
+            suffix: ' forecast.',
+            blockId: '',
+        },
+    },
+    {
+        status: 'orphaned',
+        start: null,
+        end: null,
+        selectedText: null,
+        matchCount: 0,
+        orphaned: true,
+        ambiguous: false,
+    },
+);
+
+check(
+    64,
+    'resolveQuoteAnchor',
+    'Resolving a quote against typographic apostrophes and collapsed whitespace maps back to the live reading range.',
+    {
+        text: 'Team\u2019s   budget forecast.',
+        anchor: {
+            quote: "Team's budget",
+            prefix: '',
+            suffix: ' forecast.',
+            blockId: '',
+        },
+    },
+    {
+        status: 'anchored',
+        start: 0,
+        end: 15,
+        selectedText: 'Team\u2019s   budget',
+        matchCount: 1,
+        orphaned: false,
+        ambiguous: false,
+    },
+);
+
+check(
+    64,
+    'describeAnchorAction',
+    'Reading view returns an accessible Show in page action when the anchor uniquely resolves for an editor.',
+    {
+        view: 'read',
+        canEdit: true,
+        anchor: { quote: 'budget', blockId: '', orphaned: false, ambiguous: false },
+        liveResolution: { status: 'anchored' },
+    },
+    {
+        kind: 'reader',
+        label: 'Show in page',
+        ariaLabel: 'Show in page: “budget”',
+    },
+);
+
+check(
+    64,
+    'describeAnchorAction',
+    'Edit view preserves the native Show in editor action when a blockId is available.',
+    {
+        view: 'edit',
+        canEdit: true,
+        anchor: { quote: 'budget', blockId: 'blk-1', orphaned: false, ambiguous: false },
+        liveResolution: null,
+    },
+    {
+        kind: 'editor',
+        label: 'Show in editor',
+        ariaLabel: 'Show in editor',
+    },
+);
+
+check(
+    64,
+    'describeAnchorAction',
+    'Reading view reports multiple matches with no jump action when the quote is ambiguous.',
+    {
+        view: 'read',
+        canEdit: true,
+        anchor: { quote: 'budget', blockId: '', orphaned: false, ambiguous: true },
+        liveResolution: { status: 'ambiguous' },
+    },
+    {
+        kind: 'ambiguous',
+        label: ' (multiple matches)',
+        ariaLabel: '',
+    },
+);
+
+check(
+    64,
+    'describeAnchorAction',
+    'Reading view reports text changed with no jump action when the quote is orphaned.',
+    {
+        view: 'read',
+        canEdit: true,
+        anchor: { quote: 'budget', blockId: '', orphaned: true, ambiguous: false },
+        liveResolution: { status: 'orphaned' },
+    },
+    {
+        kind: 'orphaned',
+        label: ' (text changed)',
+        ariaLabel: '',
+    },
+);
+
+check(
+    64,
+    'describeAnchorAction',
+    'Non-editors receive no anchor navigation action for private notes.',
+    {
+        view: 'read',
+        canEdit: false,
+        anchor: { quote: 'budget', blockId: '', orphaned: false, ambiguous: false },
+        liveResolution: { status: 'anchored' },
+    },
+    null,
+);
+
 // #65 – Verify resolving and reopening discussion threads
 check(
     65,
