@@ -11,6 +11,8 @@ import {
     clearHighlights,
     captureFindContext,
     restoreFindContext,
+    parseDocumentAnchor,
+    findAnchorTarget,
 } from './document.mjs';
 import { EmbeddedDatabases, RecordProperties } from './databases.jsx';
 import { useResharingSummary } from './sharing.jsx';
@@ -73,12 +75,13 @@ function Find({ target, inputRef, contentVersion, close }) {
 }
 
 function Reader({ page }) {
-    const { app, setHeader } = useWorkspace();
+    const { app, route, setHeader } = useWorkspace();
     const resharing = useResharingSummary();
     const [find, showFind] = useState(false);
     const [embeds, setEmbeds] = useState([]);
     const article = useRef();
     const body = useRef();
+    const scrolled = useRef('');
     const findInput = useRef();
     const findOpenRef = useRef(false);
     const findSnapshotRef = useRef(null);
@@ -186,6 +189,14 @@ function Reader({ page }) {
         for (const target of containers) target.replaceChildren();
         setEmbeds(containers);
         document.dispatchEvent(new CustomEvent('wp-mem:document-rendered'));
+        const anchorKey =
+            route.anchor && Number(route.id) === Number(page.id)
+                ? `${route.generation || 0}:${page.id}:${route.anchor}`
+                : '';
+        if (anchorKey && scrolled.current !== anchorKey) {
+            scrolled.current = anchorKey;
+            findAnchorTarget(body.current, route.anchor)?.scrollIntoView({ block: 'start' });
+        }
         const keydown = (event) => {
             if (
                 (event.metaKey || event.ctrlKey) &&
@@ -201,7 +212,7 @@ function Reader({ page }) {
         };
         document.addEventListener('keydown', keydown);
         return () => document.removeEventListener('keydown', keydown);
-    }, [page]);
+    }, [page, route.anchor, route.generation, route.id]);
     useLayoutEffect(() => {
         if (find || !pendingRestoreRef.current) return;
         const snapshot = pendingRestoreRef.current;
@@ -238,9 +249,10 @@ function Reader({ page }) {
                 ref={body}
                 onClick={(event) => {
                     const href = event.target.closest('a')?.getAttribute('href');
-                    if (!href?.startsWith('#') || href.length < 2 || href.startsWith('#/')) return;
+                    const anchor = parseDocumentAnchor(href);
+                    if (!anchor) return;
                     event.preventDefault();
-                    body.current.querySelector('#' + CSS.escape(href.slice(1)))?.scrollIntoView();
+                    findAnchorTarget(body.current, anchor)?.scrollIntoView({ block: 'start' });
                 }}
             />
             {!page.html && <p>This {page.postType === 'post' ? 'post' : 'page'} has no content yet.</p>}
