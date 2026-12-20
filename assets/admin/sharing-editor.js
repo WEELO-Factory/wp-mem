@@ -196,6 +196,7 @@
 			state.isSaving,
 			state.blockId,
 			state.blockLabel,
+			state.selection ? [ state.selection.start, state.selection.end ] : null,
 			state.selectedQuote,
 			state.selectedPrefix,
 			state.selectedSuffix,

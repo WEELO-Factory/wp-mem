@@ -20,7 +20,13 @@ import {
     acceptRevision,
     randomSessionId,
     HEARTBEAT_INTERVAL_MS,
+    ROSTER_POLL_INTERVAL_MS,
+    PRESENCE_TTL_SECONDS,
     MAX_BACKOFF_MS,
+    presenceMode,
+    buildPresencePayload,
+    activePresenceRoster,
+    formatPresenceParticipant,
     extractMentionQuery,
     encodePageMentions,
     canOpenDiscussionTarget,
@@ -91,6 +97,13 @@ export function Sharing({ children }) {
     const cursor = useRef({});
     const draft = useRef(null);
     const base = useRef(0);
+    const mode = presenceMode({ routeView: route.view, dialog });
+    const routeViewRef = useRef(route.view);
+    const dialogRef = useRef(dialog);
+    const syncRef = useRef(null);
+    const scheduleCursorSyncRef = useRef(null);
+    routeViewRef.current = route.view;
+    dialogRef.current = dialog;
     const pendingLocate = useRef(null);
 
     useEffect(() => {
@@ -142,35 +155,92 @@ export function Sharing({ children }) {
     ]);
 
     useEffect(() => {
-        if (!controls.presence) return;
+        if (!controls.presence) {
+            cursor.current = {};
+            draft.current = null;
+            base.current = 0;
+            syncRef.current = null;
+            scheduleCursorSyncRef.current = null;
+            update({});
+            return;
+        }
         let active = true;
-        let timer;
+        let revoked = false;
+        let timer = null;
+        let cursorTimer = null;
         let delay = 3000;
-        base.current = Number(details.data.page.revision);
+        let inFlight = null;
+        let controller = null;
+        let queued = false;
+        base.current = Number(details.data?.page?.revision || 0);
         cursor.current = {};
         draft.current = null;
         update({});
-        const leave = () => post(app, path + '/presence/leave', { session_id }).catch(() => {});
+        const sendLeave = () => {
+            if (revoked) return;
+            post(app, path + '/presence/leave', { session_id }).catch(() => {});
+        };
+        const nextInterval = () =>
+            dialogRef.current === 'presence' ? ROSTER_POLL_INTERVAL_MS : HEARTBEAT_INTERVAL_MS;
+        const scheduleCursorSync = () => {
+            if (!active || cursorTimer) return;
+            cursorTimer = setTimeout(() => {
+                cursorTimer = null;
+                if (active) heartbeat();
+            }, 400);
+        };
         const receive = (event) => {
             if (event.origin !== location.origin || !editor() || event.source !== editor()) return;
             const msg = event.data;
             if (msg?.source !== 'wp-mem-sharing-editor') return;
-            if (msg.type === 'editor-state' && Number(msg.data?.postId) === id) cursor.current = msg.data;
+            if (msg.type === 'editor-state' && Number(msg.data?.postId) === id) {
+                const prev = cursor.current || {};
+                const next = msg.data;
+                const blockChanged =
+                    (prev.blockId || '') !== (next.blockId || '') ||
+                    (prev.blockLabel || '') !== (next.blockLabel || '');
+                const selChanged =
+                    (prev.selection?.start ?? null) !== (next.selection?.start ?? null) ||
+                    (prev.selection?.end ?? null) !== (next.selection?.end ?? null);
+                cursor.current = next;
+                if (blockChanged) {
+                    heartbeat();
+                } else if (selChanged) {
+                    scheduleCursorSync();
+                }
+            }
             if (msg.type === 'draft-snapshot') {
                 draft.current = msg.data;
                 update((previous) => ({ ...previous, local: msg.data }));
             }
         };
         const heartbeat = async () => {
+            if (!active) return;
+            if (inFlight) {
+                queued = true;
+                return;
+            }
+            clearTimeout(timer);
+            timer = null;
+            clearTimeout(cursorTimer);
+            cursorTimer = null;
+            queued = false;
+            controller = new AbortController();
+            const payload = buildPresencePayload({
+                routeView: routeViewRef.current,
+                dialog: dialogRef.current,
+                sessionId: session_id,
+                cursor: cursor.current,
+            });
+            const request = app.api(path + '/presence', {
+                method: 'POST',
+                data: payload,
+                signal: controller.signal,
+            });
+            inFlight = request;
+            let runAgain = false;
             try {
-                const c = cursor.current;
-                const result = await post(app, path + '/presence', {
-                    session_id,
-                    block_id: c.blockId || '',
-                    block_label: c.blockLabel || '',
-                    selection: c.selection || null,
-                    mode: route.view === 'edit' ? 'editing' : 'viewing',
-                });
+                const result = await request;
                 if (!active) return;
                 const remoteRevision = Number(result.revision);
                 if (
@@ -182,38 +252,170 @@ export function Sharing({ children }) {
                 ) {
                     base.current = remoteRevision;
                 }
+                const receivedAtMs = Date.now();
+                const serverTime =
+                    result.serverTime !== null &&
+                    result.serverTime !== undefined &&
+                    Number.isFinite(Number(result.serverTime))
+                        ? Number(result.serverTime)
+                        : Math.floor(receivedAtMs / 1000);
                 update((previous) => ({
                     ...result,
+                    serverTime,
+                    receivedAtMs,
+                    checkedAtMs: receivedAtMs,
                     local: previous.local,
                     conflict: remoteRevision > base.current,
+                    offline: false,
                 }));
                 delay = 3000;
-                timer = setTimeout(heartbeat, HEARTBEAT_INTERVAL_MS);
+                if (queued) {
+                    runAgain = true;
+                    queued = false;
+                } else {
+                    timer = setTimeout(heartbeat, nextInterval());
+                }
             } catch (e) {
-                if (!active) return;
+                if (!active || e?.name === 'AbortError') return;
                 if ([401, 403, 404].includes(e.data?.status || e.status)) {
-                    details.update(() => ({ access: {} }));
+                    revoked = true;
+                    active = false;
+                    cursor.current = {};
+                    draft.current = null;
+                    update({});
+                    details.update(() => ({ access: {}, presence: [] }));
                     close();
                     app.emit('pages-changed');
+                    app.emit('document-changed');
                     app.notice('Your access to this ' + kind + ' has changed.', 'error');
                     return;
                 }
-                update((previous) => ({ ...previous, offline: true }));
+                update((previous) => ({ ...previous, offline: true, checkedAtMs: Date.now() }));
                 timer = setTimeout(heartbeat, delay);
                 delay = Math.min(delay * 2, MAX_BACKOFF_MS);
+            } finally {
+                if (inFlight === request) {
+                    inFlight = null;
+                    controller = null;
+                }
+            }
+            if (active && runAgain) {
+                heartbeat();
             }
         };
+        const onPageHide = () => {
+            active = false;
+            clearTimeout(timer);
+            clearTimeout(cursorTimer);
+            controller?.abort();
+            sendLeave();
+        };
+        syncRef.current = () => {
+            if (active) heartbeat();
+        };
+        scheduleCursorSyncRef.current = scheduleCursorSync;
         window.addEventListener('message', receive);
-        window.addEventListener('pagehide', leave);
+        window.addEventListener('pagehide', onPageHide);
         heartbeat();
         return () => {
             active = false;
+            syncRef.current = null;
+            scheduleCursorSyncRef.current = null;
             clearTimeout(timer);
-            leave();
-            window.removeEventListener('pagehide', leave);
+            clearTimeout(cursorTimer);
+            const pending = inFlight;
+            controller?.abort();
+            window.removeEventListener('pagehide', onPageHide);
             window.removeEventListener('message', receive);
+            if (!revoked) {
+                if (pending) {
+                    pending.catch(() => {}).finally(sendLeave);
+                } else {
+                    sendLeave();
+                }
+            }
         };
-    }, [id, kind, controls.presence, route.view, details.data?.page?.revision]);
+    }, [id, kind, controls.presence]);
+
+    useEffect(() => {
+        const nextRev = Number(details.data?.page?.revision || 0);
+        if (!nextRev) return;
+        if (
+            !base.current ||
+            acceptRevision({
+                draftDirty: cursor.current.isDirty,
+                localRevision: base.current,
+                remoteRevision: nextRev,
+            })
+        ) {
+            base.current = nextRev;
+        }
+    }, [id, details.data?.page?.revision]);
+
+    const previousMode = useRef(mode);
+    const previousDialog = useRef(dialog);
+    useEffect(() => {
+        const modeChanged = previousMode.current !== mode;
+        const openedRoster = previousDialog.current !== 'presence' && dialog === 'presence';
+        previousMode.current = mode;
+        previousDialog.current = dialog;
+        if (!controls.presence) return;
+        if (modeChanged) {
+            if (mode === 'viewing') {
+                cursor.current = {};
+                draft.current = null;
+            }
+            syncRef.current?.();
+        } else if (openedRoster) {
+            syncRef.current?.();
+        }
+    }, [controls.presence, mode, dialog]);
+
+    useEffect(() => {
+        if (!controls.presence || !state.participants?.length || !Number.isFinite(state.receivedAtMs)) return;
+        const serverTime = Number(state.serverTime);
+        if (!Number.isFinite(serverTime)) return;
+        const nowMs = Date.now();
+        const effectiveNow = serverTime + Math.max(0, (nowMs - state.receivedAtMs) / 1000);
+        let earliestRemainingMs = Infinity;
+        for (const entry of state.participants) {
+            const lastSeen = Number(entry?.lastSeen || 0);
+            if (!Number.isFinite(lastSeen) || lastSeen <= 0) continue;
+            const remainingMs = (lastSeen + PRESENCE_TTL_SECONDS - effectiveNow) * 1000;
+            if (remainingMs > 0 && remainingMs < earliestRemainingMs) {
+                earliestRemainingMs = remainingMs;
+            }
+        }
+        if (!Number.isFinite(earliestRemainingMs)) return;
+        const expiryTimer = setTimeout(() => {
+            update((previous) => ({ ...previous, checkedAtMs: Date.now() }));
+        }, Math.ceil(earliestRemainingMs) + 50);
+        return () => clearTimeout(expiryTimer);
+    }, [controls.presence, state.participants, state.serverTime, state.receivedAtMs, state.checkedAtMs]);
+
+    const reportCursor = (next, { immediate = false } = {}) => {
+        const prev = cursor.current || {};
+        const merged = { ...next };
+        const blockChanged =
+            (prev.blockId || '') !== (merged.blockId || '') ||
+            (prev.blockLabel || '') !== (merged.blockLabel || '');
+        const selChanged =
+            (prev.selection?.start ?? null) !== (merged.selection?.start ?? null) ||
+            (prev.selection?.end ?? null) !== (merged.selection?.end ?? null);
+        cursor.current = merged;
+        if (immediate || blockChanged) {
+            syncRef.current?.();
+        } else if (selChanged) {
+            scheduleCursorSyncRef.current?.();
+        }
+    };
+
+    const participants = activePresenceRoster({
+        participants: state.participants ?? details.data?.presence ?? [],
+        serverTime: state.participants ? state.serverTime : details.data?.serverTime,
+        receivedAtMs: state.participants ? state.receivedAtMs : null,
+        nowMs: state.checkedAtMs ?? Date.now(),
+    });
 
     const discuss = () => {
         const c = cursor.current;
@@ -246,6 +448,7 @@ export function Sharing({ children }) {
         level,
         controls,
         state,
+        participants,
         discuss,
         locateInReader,
         anchor,
@@ -257,7 +460,7 @@ export function Sharing({ children }) {
             {children}
             {controls.share && dialog === 'share' && <Share />}
             {canShowDiscuss && dialog === 'discuss' && <Discuss target={discussionTarget} />}
-            {controls.edit && dialog === 'live' && <Live cursor={cursor} />}
+            {controls.edit && dialog === 'live' && <Live cursor={cursor} reportCursor={reportCursor} />}
             {controls.presence && dialog === 'conflict' && <Conflict />}
             {controls.presence && dialog === 'presence' && (
                 <Modal title="Active collaborators" onRequestClose={close}>
@@ -266,10 +469,9 @@ export function Sharing({ children }) {
                             {state.lock.userName} is editing this {kind}.
                         </p>
                     )}
-                    {(state.participants || details.data.presence || []).map((user) => (
-                        <p key={user.sessionId}>
-                            {[user.name, user.mode, user.blockLabel].filter(Boolean).join(' · ')}
-                        </p>
+                    {!participants.length && !state.lock?.locked && <p>No active collaborators.</p>}
+                    {participants.map((user) => (
+                        <p key={user.sessionId}>{formatPresenceParticipant(user)}</p>
                     ))}
                 </Modal>
             )}
@@ -279,7 +481,7 @@ export function Sharing({ children }) {
 
 export function SharingActions() {
     const { open, route } = useWorkspace();
-    const { controls, state, discuss, details, level, isDatabase } = useContext(Collaboration);
+    const { controls, state, participants, discuss, details, level, isDatabase } = useContext(Collaboration);
     const data = details.data;
     const count = (data?.counts?.comments || 0) + (data?.counts?.openNotes || 0);
     return (
@@ -299,7 +501,7 @@ export function SharingActions() {
                         ? 'Review conflict'
                         : state.offline
                           ? 'Reconnecting…'
-                          : state.participants?.length || 1}
+                          : participants.length || 1}
                 </Button>
             )}
             {!isDatabase && controls.edit && route.view === 'read' && data?.page?.liveEditing && (
@@ -440,7 +642,7 @@ function Share() {
     );
 }
 
-function Live({ cursor }) {
+function Live({ cursor, reportCursor }) {
     const { id } = useContext(Collaboration);
     const { app, close } = useWorkspace();
     const [state, render] = useState({ status: 'Connecting…', blocks: [] });
@@ -472,6 +674,30 @@ function Live({ cursor }) {
             window.removeEventListener('beforeunload', unload);
         };
     }, [app, id]);
+    useEffect(() => {
+        const current = cursor.current;
+        if (!current?.blockLabel || !state.blocks.length) return;
+        const match = /^Block (\d+)$/.exec(current.blockLabel);
+        if (!match) return;
+        const block = state.blocks[Number(match[1]) - 1];
+        if (block && block.id !== current.blockId) {
+            reportCursor({ ...current, blockId: block.id }, { immediate: false });
+        }
+    }, [state.blocks]);
+    const updateLiveCursor = (block, index, target, immediate = false) => {
+        const start = Number.isInteger(target?.selectionStart) ? target.selectionStart : null;
+        const end = Number.isInteger(target?.selectionEnd) ? target.selectionEnd : null;
+        const selection =
+            start !== null && end !== null ? { start: Math.min(start, end), end: Math.max(start, end) } : null;
+        reportCursor(
+            {
+                blockId: block.id,
+                blockLabel: 'Block ' + (index + 1),
+                selection,
+            },
+            { immediate }
+        );
+    };
     const finish = (leave) => {
         ask(false);
         if (pending.current) {
@@ -508,12 +734,17 @@ function Live({ cursor }) {
                     label={'Block ' + (index + 1)}
                     rows={Math.min(12, Math.max(2, Math.ceil(block.text.length / 65)))}
                     value={block.text}
-                    onChange={(value) => session.current.edit(block.id, value)}
+                    onChange={(value) => {
+                        session.current.edit(block.id, value);
+                        const activeEl = document.activeElement?.tagName === 'TEXTAREA' ? document.activeElement : null;
+                        updateLiveCursor(block, index, activeEl, false);
+                    }}
                     onCompositionStart={() => session.current.compose(true)}
                     onCompositionEnd={() => session.current.compose(false)}
-                    onFocus={() => {
-                        cursor.current = { blockId: block.id, blockLabel: 'Block ' + (index + 1) };
-                    }}
+                    onFocus={(event) => updateLiveCursor(block, index, event.target, true)}
+                    onSelect={(event) => updateLiveCursor(block, index, event.target, false)}
+                    onKeyUp={(event) => updateLiveCursor(block, index, event.target, false)}
+                    onClick={(event) => updateLiveCursor(block, index, event.target, false)}
                     __nextHasNoMarginBottom
                 />
             ))}

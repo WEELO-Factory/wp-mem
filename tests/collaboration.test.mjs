@@ -610,6 +610,126 @@ check(
     },
 );
 
+check(
+    62,
+    'resolvePagePresence',
+    'An Edit together writer transitions from viewing to editing across blocks while a reader stays viewing without a block cursor.',
+    {
+        pageId: 401,
+        now: '2026-06-14T10:05:20Z',
+        staleAfterMs: 30000,
+        events: [
+            {
+                pageId: 401,
+                sessionId: 'sess-maya',
+                userId: 11,
+                name: 'Maya Lin',
+                type: 'heartbeat',
+                mode: 'viewing',
+                blockId: 'blk-stale',
+                offset: 4,
+                timestamp: '2026-06-14T10:05:00Z',
+            },
+            {
+                pageId: 401,
+                sessionId: 'sess-devon',
+                userId: 12,
+                name: 'Devon Brooks',
+                type: 'heartbeat',
+                mode: 'viewing',
+                blockId: 'blk-1',
+                offset: 2,
+                timestamp: '2026-06-14T10:05:05Z',
+            },
+            {
+                pageId: 401,
+                sessionId: 'sess-maya',
+                userId: 11,
+                name: 'Maya Lin',
+                type: 'cursor',
+                mode: 'editing',
+                blockId: 'blk-1',
+                offset: 13,
+                timestamp: '2026-06-14T10:05:10Z',
+            },
+            {
+                pageId: 401,
+                sessionId: 'sess-maya',
+                userId: 11,
+                name: 'Maya Lin',
+                type: 'cursor',
+                mode: 'editing',
+                blockId: 'blk-2',
+                offset: 0,
+                timestamp: '2026-06-14T10:05:15Z',
+            },
+        ],
+    },
+    {
+        pageId: 401,
+        participants: [
+            { userId: 11, name: 'Maya Lin', sessionId: 'sess-maya', mode: 'editing', blockId: 'blk-2', offset: 0 },
+            { userId: 12, name: 'Devon Brooks', sessionId: 'sess-devon', mode: 'viewing', blockId: null, offset: null },
+        ],
+    },
+);
+
+check(
+    62,
+    'resolvePagePresence',
+    'Closing Edit together transitions the writer back to viewing and clears their block cursor while revocation removes lost access.',
+    {
+        pageId: 401,
+        now: '2026-06-14T10:05:25Z',
+        staleAfterMs: 30000,
+        events: [
+            {
+                pageId: 401,
+                sessionId: 'sess-maya',
+                userId: 11,
+                name: 'Maya Lin',
+                type: 'cursor',
+                mode: 'editing',
+                blockId: 'blk-2',
+                offset: 6,
+                timestamp: '2026-06-14T10:05:10Z',
+            },
+            {
+                pageId: 401,
+                sessionId: 'sess-maya',
+                userId: 11,
+                name: 'Maya Lin',
+                type: 'heartbeat',
+                mode: 'viewing',
+                timestamp: '2026-06-14T10:05:18Z',
+            },
+            {
+                pageId: 401,
+                sessionId: 'sess-devon',
+                userId: 12,
+                name: 'Devon Brooks',
+                type: 'cursor',
+                mode: 'editing',
+                blockId: 'blk-1',
+                offset: 3,
+                timestamp: '2026-06-14T10:05:12Z',
+            },
+            {
+                pageId: 401,
+                userId: 12,
+                type: 'revoke',
+                timestamp: '2026-06-14T10:05:20Z',
+            },
+        ],
+    },
+    {
+        pageId: 401,
+        participants: [
+            { userId: 11, name: 'Maya Lin', sessionId: 'sess-maya', mode: 'viewing', blockId: null, offset: null },
+        ],
+    },
+);
+
 // #63 – Verify threaded comments on a page
 const discussionEntries = [
     {

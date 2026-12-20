@@ -1,4 +1,5 @@
 import { mergeCollaborativeEdits } from '../collaboration/61.mjs';
+import { formatPresenceParticipant } from './sharing.mjs';
 
 // A textarea edit replaces the interval between a shared prefix and suffix.
 // Compare Unicode code points to avoid splitting a surrogate pair at a boundary.
@@ -128,7 +129,8 @@ export function openLiveSession(app, pageId, render) {
             pending = null;
             const people = (data.participants || [])
                 .filter((p) => Number(p.userId) !== Number(app.config.userId))
-                .map((p) => [p.name, p.blockLabel].filter(Boolean).join(' · '));
+                .map((p) => formatPresenceParticipant(p))
+                .filter(Boolean);
             display([dirty() ? 'Saving…' : 'Up to date', ...people].join(' — '));
         } catch (error) {
             if (!open) return;
