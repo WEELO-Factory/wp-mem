@@ -433,26 +433,84 @@ $wpdb->update(
 clean_post_cache( $mig_task['id'] );
 
 // Admin search finds page, private page, comment, editorial note, and database record.
+$pub_reply_id = wp_insert_comment(
+	array(
+		'comment_post_ID'  => $pub_mig_id,
+		'comment_parent'   => $pub_comment_id,
+		'user_id'          => 1,
+		'comment_author'   => 'admin',
+		'comment_content'  => 'Migration reply referencing [[page:' . $priv_mig_id . ']].',
+		'comment_approved' => 1,
+		'comment_date'     => '2026-04-18 10:00:00',
+		'comment_date_gmt' => '2026-04-18 10:00:00',
+	)
+);
+update_comment_meta(
+	$pub_reply_id,
+	'_wp_mem_mentions',
+	array( array( 'type' => 'page', 'id' => $priv_mig_id ) )
+);
+
 $admin_search = mcp_call( 'search-workspace', array( 'q' => 'migration' ) );
 $admin_result_ids = array_column( $admin_search['results'], 'id' );
+$admin_by_id      = array_column( $admin_search['results'], null, 'id' );
 mcp_assert( in_array( 'page:' . $pub_mig_id, $admin_result_ids, true ), '#35 admin search finds public page' );
 mcp_assert( in_array( 'page:' . $priv_mig_id, $admin_result_ids, true ), '#35 admin search finds private page' );
 mcp_assert( in_array( 'comment:' . $pub_comment_id, $admin_result_ids, true ), '#35 admin search finds comment' );
+mcp_assert( in_array( 'comment:' . $pub_reply_id, $admin_result_ids, true ), '#35 admin search finds nested reply comment' );
 mcp_assert( in_array( 'record:' . $mig_task['id'], $admin_result_ids, true ), '#35 admin search finds database record' );
+mcp_assert(
+	array( 'scope' => 'comment', 'threadId' => (string) $pub_comment_id ) === ( $admin_by_id[ 'comment:' . $pub_comment_id ]['route']['discussion'] ?? null ),
+	'#35 public comment search result includes route.discussion target'
+);
+mcp_assert(
+	array( 'scope' => 'comment', 'threadId' => (string) $pub_reply_id ) === ( $admin_by_id[ 'comment:' . $pub_reply_id ]['route']['discussion'] ?? null ),
+	'#35 nested reply search result includes exact reply route.discussion target'
+);
+mcp_assert( ! isset( $admin_by_id[ 'page:' . $pub_mig_id ]['route']['discussion'] ), '#35 page result omits route.discussion' );
+mcp_assert( ! isset( $admin_by_id[ 'record:' . $mig_task['id'] ]['route']['discussion'] ), '#35 record result omits route.discussion' );
+mcp_assert( ! isset( $admin_by_id[ 'comment:' . $priv_note_comment_id ]['route']['discussion'] ), '#35 legacy private note comment omits public route.discussion' );
 
-// Reader search sees only public page + approved public comment; no private page, no private record, no editorial note, no secret comment.
+// Agents can open the matched comment and reply in context via get-discussions, while databases are rejected.
+$admin_discussions = mcp_call( 'get-discussions', array( 'pageId' => $pub_mig_id ) );
+$root_node         = null;
+foreach ( $admin_discussions['comments'] as $node ) {
+	if ( (int) $node['id'] === (int) $pub_comment_id ) {
+		$root_node = $node;
+		break;
+	}
+}
+mcp_assert( is_array( $root_node ), '#35 get-discussions locates matched root comment' );
+mcp_assert(
+	in_array( (int) $pub_reply_id, array_map( 'intval', array_column( $root_node['replies'], 'id' ) ), true ),
+	'#35 get-discussions locates matched reply inside parent thread'
+);
+mcp_denied( 'get-discussions', array( 'pageId' => $launch_db_id ), 403 );
+
+// Reader search sees only public page + approved public comment/reply (with private mention masked); no private page, no private record, no editorial note, no secret comment.
 wp_set_current_user( 3 );
 $reader_search = mcp_call( 'search-workspace', array( 'q' => 'migration' ) );
 $reader_result_ids = array_column( $reader_search['results'], 'id' );
+$reader_by_id      = array_column( $reader_search['results'], null, 'id' );
 $reader_json       = wp_json_encode( $reader_search );
 mcp_assert( in_array( 'page:' . $pub_mig_id, $reader_result_ids, true ), '#35 reader search finds public page' );
 mcp_assert( in_array( 'comment:' . $pub_comment_id, $reader_result_ids, true ), '#35 reader search finds public comment' );
+mcp_assert( in_array( 'comment:' . $pub_reply_id, $reader_result_ids, true ), '#35 reader search finds public reply' );
+mcp_assert(
+	false !== strpos( (string) ( $reader_by_id[ 'comment:' . $pub_reply_id ]['snippet'] ?? '' ), 'Private page' ),
+	'#35 reader comment snippet masks private page mention'
+);
 mcp_assert( ! in_array( 'page:' . $priv_mig_id, $reader_result_ids, true ), '#35 reader search omits private page' );
 mcp_assert( ! in_array( 'comment:' . $priv_note_comment_id, $reader_result_ids, true ), '#35 reader search omits private editorial note' );
 mcp_assert( ! in_array( 'comment:' . $secret_comment_id, $reader_result_ids, true ), '#35 reader search omits comment on private page' );
 mcp_assert( ! in_array( 'record:' . $mig_task['id'], $reader_result_ids, true ), '#35 reader search omits private record' );
 mcp_assert( false === stripos( $reader_json, 'Executive Migration Plan' ), '#35 no private title disclosure' );
 mcp_assert( false === stripos( $reader_json, 'editorial migration secret' ), '#35 no editorial note snippet disclosure' );
+
+$reader_discussions = mcp_call( 'get-discussions', array( 'pageId' => $pub_mig_id ) );
+mcp_assert( false === stripos( wp_json_encode( $reader_discussions ), 'Executive Migration Plan' ), '#35 reader get-discussions omits inaccessible page mention title' );
+mcp_assert( empty( $reader_discussions['notes'] ), '#35 reader get-discussions omits private editorial notes' );
+mcp_denied( 'get-discussions', array( 'pageId' => $priv_mig_id ), 403 );
 mcp_feature( 35 );
 
 // #36 Combined filters: author + date + type, then clear filters.

@@ -229,7 +229,7 @@ function wp_mem_commands_can_read_page( $post_or_id ) {
 	}
 
 	$db_id = absint( get_post_meta( $post->ID, '_wp_mem_db', true ) );
-	if ( $db_id > 0 && ! wp_mem_commands_can_read_db( $db_id ) ) {
+	if ( ( 'wp_mem_record' === $post->post_type && $db_id <= 0 ) || ( $db_id > 0 && ! wp_mem_commands_can_read_db( $db_id ) ) ) {
 		return false;
 	}
 
@@ -760,6 +760,17 @@ function wp_mem_commands_rest_search( WP_REST_Request $request ) {
 				}
 			}
 
+			$route = array(
+				'view' => 'read',
+				'id'   => (int) $post->ID,
+			);
+			if ( ! $is_private ) {
+				$route['discussion'] = array(
+					'scope'    => 'comment',
+					'threadId' => (string) (int) $comment->comment_ID,
+				);
+			}
+
 			$results[] = array(
 				'id'        => 'comment:' . $comment->comment_ID,
 				'objectId'  => (int) $comment->comment_ID,
@@ -777,10 +788,7 @@ function wp_mem_commands_rest_search( WP_REST_Request $request ) {
 					__( 'Comment on %s', 'wp-mem' ),
 					$page_title
 				),
-				'route'     => array(
-					'view' => 'read',
-					'id'   => (int) $post->ID,
-				),
+				'route'     => $route,
 				'_ts'       => $dates['ts'],
 			);
 		}

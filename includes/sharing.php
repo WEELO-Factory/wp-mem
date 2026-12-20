@@ -1665,18 +1665,31 @@ function wp_mem_sharing_get_threaded_comments( $page_id, $user_id ) {
 		$by_id[ $node['id'] ] = $node;
 	}
 
+	$children = array();
+	$roots    = array();
+
 	foreach ( $by_id as $cid => $node ) {
 		$parent_id = $node['parentId'];
 		if ( $parent_id > 0 && isset( $by_id[ $parent_id ] ) ) {
-			$by_id[ $parent_id ]['replies'][] = $node;
+			$children[ $parent_id ][] = $cid;
 		} else {
 			$roots[] = $cid;
 		}
 	}
 
+	$build = static function ( $cid ) use ( &$build, &$by_id, &$children ) {
+		$node = $by_id[ $cid ];
+		if ( ! empty( $children[ $cid ] ) ) {
+			foreach ( $children[ $cid ] as $child_id ) {
+				$node['replies'][] = $build( $child_id );
+			}
+		}
+		return $node;
+	};
+
 	$tree = array();
 	foreach ( $roots as $root_id ) {
-		$tree[] = $by_id[ $root_id ];
+		$tree[] = $build( $root_id );
 	}
 	return $tree;
 }
@@ -3028,7 +3041,10 @@ function wp_mem_sharing_rest_get_discussions( WP_REST_Request $request ) {
 		return wp_mem_sharing_forbidden();
 	}
 
-	$post     = wp_mem_sharing_get_valid_page( $page_id );
+	$post = wp_mem_sharing_get_valid_page( $page_id );
+	if ( ! $post ) {
+		return wp_mem_sharing_forbidden();
+	}
 	$can_edit = wp_mem_sharing_can( $page_id, 'edit', $user_id );
 
 	return rest_ensure_response(

@@ -21,10 +21,18 @@ import {
     isEditableTarget,
     normalizeSearchFilters,
     noteGuidance,
+    searchResultNavigation,
     sharedPageGuidance,
     shortcut,
     taskGuidance,
 } from './commands.mjs';
+
+function openSearchResult(app, item) {
+    const target = searchResultNavigation(item);
+    if (!target) return;
+    if (target.options) app.go(target.view, target.id, target.options);
+    else app.go(target.view, target.id);
+}
 import { FormDialog, Loading, post, query, useRequest, useResource, useWorkspace } from './ui.jsx';
 import { adminCapabilities } from './workspace-admin.mjs';
 import { NotificationSettings } from './notifications.jsx';
@@ -88,7 +96,7 @@ export function CoreCommands() {
                         category: 'view',
                         callback({ close }) {
                             close();
-                            app.go('read', result.pageId);
+                            openSearchResult(app, result);
                         },
                     })),
                 }),
@@ -305,7 +313,7 @@ function Search() {
                             <MenuItem
                                 key={item.type + '-' + item.id}
                                 info={item.snippet}
-                                onClick={() => app.go('read', item.pageId || item.id)}
+                                onClick={() => openSearchResult(app, item)}
                             >
                                 {item.title}
                             </MenuItem>
