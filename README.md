@@ -2,15 +2,15 @@
 
 [wp-mem 0.0.7](https://github.com/WEELO-Factory/wp-mem/tree/9ac7006d6375a79be05e0f829fcea72a1dc3d995) · 2026-12-20 06:27 UTC · [Refresh runs](https://github.com/WEELO-Factory/wp-mem/actions/workflows/parity.yml) · [History](https://github.com/WEELO-Factory/wp-mem/commits/parity/) · [Download interactive dashboard](https://github.com/WEELO-Factory/wp-mem/raw/refs/heads/parity/index.html)
 
-**5 of 326 verified** · 88 features tracked · 88 issues completed · 129/255 QA checks confirmed
+**5 of 326 verified** · 88 features tracked · 88 issues completed · 135/255 QA checks confirmed
 
 ![Parity status by scope, with exact counts in the following table](overview.svg)
 
 | Scope | Features | Verified | Needs QA | Open | Gap | Untracked |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| All features | 326 | **5** | 77 | 0 | 6 | 238 |
-| Launch | 88 | **5** | 77 | 0 | 6 | 0 |
-| Must-have | 73 | **5** | 62 | 0 | 6 | 0 |
+| All features | 326 | **5** | 76 | 0 | 7 | 238 |
+| Launch | 88 | **5** | 76 | 0 | 7 | 0 |
+| Must-have | 73 | **5** | 61 | 0 | 7 | 0 |
 | Nice-to-have | 185 | **0** | 0 | 0 | 0 | 185 |
 | Settings & admin | 68 | **0** | 15 | 0 | 0 | 53 |
 
@@ -29,6 +29,7 @@ A completed issue needs a passing test, completed QA checklist and `parity:verif
 | [322](https://www.notion.com/product/all-features#feature-5m127cCsf2FLiLAy7sOjxB) | Search across the workspace | Gap | [Partial](https://developer.wordpress.org/rest-api/reference/search-results/) | 3/3 | 1/2 | [#35](https://github.com/WEELO-Factory/wp-mem/issues/35) |
 | [092](https://www.notion.com/product/all-features#feature-6vNIsxPKNI8R4NSizSNEeP) | Typed fields and automatic metadata | Gap | [Partial](https://wordpress.org/documentation/article/assign-custom-fields/) | 5/5 | 1/2 | [#41](https://github.com/WEELO-Factory/wp-mem/issues/41) |
 | [134](https://www.notion.com/product/all-features#feature-4pROzSHB7S4Dt6Ojcfncf) | Open a database as its own page | Gap | [No](https://github.com/WordPress/WordPress/blob/7.2/wp-includes/view-config.php#L213-L344) | 5/5 | 2/3 | [#42](https://github.com/WEELO-Factory/wp-mem/issues/42) |
+| [228](https://www.notion.com/product/all-features#feature-7CLySdZfPFqFDgmv4ZRNcg) | Show other editors’ presence on the page | Gap | [Partial](https://developer.wordpress.org/reference/functions/wp_check_post_lock/) | 4/4 | 0/2 | [#62](https://github.com/WEELO-Factory/wp-mem/issues/62) |
 | [326](https://www.notion.com/product/all-features#feature-1VETkqm7VIj88P7oVcc0fp) | Bring in a ZIP archive | Gap | [No](https://wordpress.org/documentation/article/tools-import-screen/) | 3/3 | 0/3 | [#70](https://github.com/WEELO-Factory/wp-mem/issues/70) |
 
 ## Launch queue
@@ -122,9 +123,9 @@ Every launch feature has an issue.
 | Notion | Feature | Status | WP core | Tests passed | QA checks | GitHub |
 | --- | --- | --- | --- | ---: | ---: | --- |
 | [270](https://www.notion.com/product/all-features#feature-1IyTN4DIr4IW92sMunwWT1) | Share a page through a permission-aware link | Needs QA | [Partial](https://wordpress.org/documentation/article/content-visibility-block-editor/) | 5/5 | 2/2 | [#59](https://github.com/WEELO-Factory/wp-mem/issues/59) |
-| [141](https://www.notion.com/product/all-features#feature-2DRdxXVSe0kGt61xW9Hrkc) | Invite an outside collaborator to one page | Needs QA | [No](https://wordpress.org/documentation/article/roles-and-capabilities/) | 5/5 | 0/3 | [#60](https://github.com/WEELO-Factory/wp-mem/issues/60) |
-| [165](https://www.notion.com/product/all-features#feature-1c2yEA3CEhHfOYmLyk1aaV) | Edit the same page together in real time | Needs QA | [No](https://github.com/WordPress/WordPress/blob/7.2/wp-includes/js/dist/editor.js#L7249-L7267) | 4/4 | 0/3 | [#61](https://github.com/WEELO-Factory/wp-mem/issues/61) |
-| [228](https://www.notion.com/product/all-features#feature-7CLySdZfPFqFDgmv4ZRNcg) | Show other editors’ presence on the page | Needs QA | [Partial](https://developer.wordpress.org/reference/functions/wp_check_post_lock/) | 4/4 | 0/2 | [#62](https://github.com/WEELO-Factory/wp-mem/issues/62) |
+| [141](https://www.notion.com/product/all-features#feature-2DRdxXVSe0kGt61xW9Hrkc) | Invite an outside collaborator to one page | Needs QA | [No](https://wordpress.org/documentation/article/roles-and-capabilities/) | 5/5 | 3/3 | [#60](https://github.com/WEELO-Factory/wp-mem/issues/60) |
+| [165](https://www.notion.com/product/all-features#feature-1c2yEA3CEhHfOYmLyk1aaV) | Edit the same page together in real time | Needs QA | [No](https://github.com/WordPress/WordPress/blob/7.2/wp-includes/js/dist/editor.js#L7249-L7267) | 4/4 | 3/3 | [#61](https://github.com/WEELO-Factory/wp-mem/issues/61) |
+| [228](https://www.notion.com/product/all-features#feature-7CLySdZfPFqFDgmv4ZRNcg) | Show other editors’ presence on the page | Gap | [Partial](https://developer.wordpress.org/reference/functions/wp_check_post_lock/) | 4/4 | 0/2 | [#62](https://github.com/WEELO-Factory/wp-mem/issues/62) |
 | [064](https://www.notion.com/product/all-features#feature-83um99e5JZpZDPpxyqmWv) | Discuss a page in comments | Needs QA | [Yes](https://wordpress.org/documentation/article/comments-in-wordpress/) | 3/3 | 0/3 | [#63](https://github.com/WEELO-Factory/wp-mem/issues/63) |
 | [150](https://www.notion.com/product/all-features#feature-13BleDBSnHSwrBtN9QEFlB) | Attach comments to selected text | Needs QA | [Yes](https://wordpress.org/documentation/article/notes/) | 4/4 | 0/3 | [#64](https://github.com/WEELO-Factory/wp-mem/issues/64) |
 | [063](https://www.notion.com/product/all-features#feature-6gos27LV5Y2BOn6Nk04fFz) | Resolve and reopen discussion threads | Needs QA | [Yes](https://wordpress.org/documentation/article/notes/) | 3/3 | 0/3 | [#65](https://github.com/WEELO-Factory/wp-mem/issues/65) |
