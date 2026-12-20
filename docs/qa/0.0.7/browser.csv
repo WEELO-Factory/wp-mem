@@ -1,0 +1,286 @@
+Suite,Test,Result,Time ms,Source file,Line
+Release,#5 opens ability-authored blocks and references in Gutenberg without recovery,passed,1720,tests/e2e/abilities.spec.mjs,33
+Release,#16 opens ability-authored media in Gutenberg without recovery,passed,1625,tests/e2e/abilities.spec.mjs,62
+Release,#25 keeps private titles out of references rendered on the public site,passed,905,tests/e2e/abilities.spec.mjs,83
+Release,#27 opens a block link from an ability after a move and a normal Gutenberg save,passed,2003,tests/e2e/abilities.spec.mjs,98
+Release,#45 edits an ability-created row in DataViews and reads its new revision back through the API,passed,1992,tests/e2e/abilities.spec.mjs,119
+Release,#59 revokes an ability-issued link after browser redemption,passed,1427,tests/e2e/abilities.spec.mjs,146
+Release,#42 keeps private ability creations out of another reader’s workspace and the public site,passed,2521,tests/e2e/abilities.spec.mjs,160
+Release,#59 permission-aware view and comment links enforce scoped access,passed,3004,tests/e2e/collaboration.spec.mjs,69
+Release,#59 revoking a share link removes edit access and rejects reuse,passed,2531,tests/e2e/collaboration.spec.mjs,129
+Release,#60 inviting a collaborator grants access strictly to one page and binds to invited email,passed,2657,tests/e2e/collaboration.spec.mjs,174
+Release,#60 changing and revoking an invited collaborator grant updates and removes access,passed,3008,tests/e2e/collaboration.spec.mjs,223
+Release,#61 two editors edit the same page together in real time without overwriting each other,passed,6431,tests/e2e/collaboration.spec.mjs,272
+Release,#61 embedded editor detects concurrent revision changes and offers conflict review,passed,4925,tests/e2e/collaboration.spec.mjs,318
+Release,#62 editors see active collaborators and editing mode in presence roster and remove on leave,passed,2247,tests/e2e/collaboration.spec.mjs,366
+Release,#62 non-editors never see live editor presence controls,passed,1590,tests/e2e/collaboration.spec.mjs,405
+Release,#63 collaborators discuss a page in threaded comments that persist across reloads,passed,2835,tests/e2e/collaboration.spec.mjs,426
+Release,#63 closing comments disables new replies while preserving existing discussion,passed,2829,tests/e2e/collaboration.spec.mjs,463
+Release,#64 editor attaches a private note to selected page text and keeps it hidden from non-editors,passed,2509,tests/e2e/collaboration.spec.mjs,507
+Release,#64 anchored note indicates when the quoted text has changed on the page,passed,2962,tests/e2e/collaboration.spec.mjs,544
+Release,#65 editor resolves a private note thread and reviews it under resolved notes,passed,3155,tests/e2e/collaboration.spec.mjs,583
+Release,#65 another editor reopens a resolved thread and restores open status,passed,2700,tests/e2e/collaboration.spec.mjs,626
+Release,"#66 block editor inline mention picker inserts person, page and date mentions that render on frontend",passed,2698,tests/e2e/collaboration.spec.mjs,666
+Release,#66 private page mention is masked on frontend for readers without access,passed,2560,tests/e2e/collaboration.spec.mjs,710
+Release,"#66 discussion composer mentions people, pages and dates and hides inaccessible pages from suggestions",passed,3515,tests/e2e/collaboration.spec.mjs,743
+Release,#66 conceals a private page title in both the mention tag and the shared comment text,passed,3228,tests/e2e/collaboration.spec.mjs,773
+Release,#67 mentioning a page author notifies them once without notifying the sender,passed,2334,tests/e2e/collaboration.spec.mjs,815
+Release,#67 replying notifies prior thread participants and skips non-editors for private notes,passed,2985,tests/e2e/collaboration.spec.mjs,842
+Release,#68 inbox aggregates updates across pages with read state and direct navigation,passed,3990,tests/e2e/collaboration.spec.mjs,882
+Release,#68 inbox removes notifications immediately when access to a private page is revoked,passed,2750,tests/e2e/collaboration.spec.mjs,942
+Release,"#69 mentions, replies and collaborator invitations deliver email alerts with workspace links",passed,3920,tests/e2e/collaboration.spec.mjs,985
+Release,#69 restricted private notes redact sensitive text in email and never email unauthorized users,passed,2082,tests/e2e/collaboration.spec.mjs,1045
+Release,#12 moves a multi-block selection together and persists the new order,passed,2510,tests/e2e/content.spec.mjs,69
+Release,#12 duplicates a multi-block selection and saves two intact copies,passed,2788,tests/e2e/content.spec.mjs,118
+Release,#12 deletes a multi-block selection without disturbing its neighbours,passed,2792,tests/e2e/content.spec.mjs,134
+Release,"#13 creates a Code block in Gutenberg preserving indentation, blank lines, and literal angle brackets",passed,2829,tests/e2e/content.spec.mjs,155
+Release,#13 displays saved indented XML and literal HTML entities without mangling whitespace,passed,1253,tests/e2e/content.spec.mjs,189
+Release,"#14 creates a Table block with header, body, and footer sections in Gutenberg",passed,3064,tests/e2e/content.spec.mjs,215
+Release,#14 inserts a row and deletes a column in an existing Table block while keeping cells aligned,passed,2633,tests/e2e/content.spec.mjs,266
+Release,#15 uploads a file through the Gutenberg File block and serves a working download link,passed,2613,tests/e2e/content.spec.mjs,323
+Release,#15 attaches an existing Media Library file without duplicating the library item,passed,2784,tests/e2e/content.spec.mjs,362
+Release,"#16 displays inline Image, Gallery, and Video blocks in context across reader and frontend",passed,1452,tests/e2e/content.spec.mjs,400
+Release,#16 renders usable audio controls in the public page and the workspace reader,passed,1448,tests/e2e/content.spec.mjs,482
+Release,#16 embeds a PDF inline via the File block on frontend and keeps the download link in workspace reader,passed,2625,tests/e2e/content.spec.mjs,502
+Release,"#17 formats, inserts, undoes, and saves content using only keyboard shortcuts in Gutenberg",passed,1945,tests/e2e/content.spec.mjs,546
+Release,#17 navigates Gutenberg regions and workspace controls via keyboard and dismisses overlays with Escape,passed,2358,tests/e2e/content.spec.mjs,594
+Release,#18 toggles high-contrast mode across workspace reading and embedded editing without altering page content,passed,2147,tests/e2e/content.spec.mjs,637
+Release,#18 responds to system prefers-contrast and forced-colors media preferences,passed,1100,tests/e2e/content.spec.mjs,709
+Release,#18 stores high-contrast preference per user without affecting other accounts,passed,1635,tests/e2e/content.spec.mjs,737
+Release,#19 saves an unsynced pattern in Gutenberg and creates independent pages from it,passed,5429,tests/e2e/content.spec.mjs,764
+Release,#19 updating an unsynced pattern affects future pages without changing pages already created from it,passed,4329,tests/e2e/content.spec.mjs,834
+Release,"#40 creates a database record through the UI, opens it as a page, and edits its body in Gutenberg",passed,2726,tests/e2e/database.spec.mjs,51
+Release,#40 edits record properties from its page view and reflects updates back in the database,passed,1989,tests/e2e/database.spec.mjs,101
+Release,"#41 defines custom typed properties, saves typed values, and tracks creator vs last editor",passed,3799,tests/e2e/database.spec.mjs,148
+Release,#41 enforces allowed typed options and protects against stale edits without data loss,passed,2985,tests/e2e/database.spec.mjs,231
+Release,#42 creates a standalone database from the sidebar and opens it at its own workspace URL,passed,1676,tests/e2e/database.spec.mjs,285
+Release,#42 navigates from the Databases directory and sidebar saved-view menu to standalone database pages,passed,1693,tests/e2e/database.spec.mjs,313
+Release,#43 inserts a Workspace Database block in Gutenberg and edits records in place inside the document,passed,3326,tests/e2e/database.spec.mjs,350
+Release,#43 adds a record from an embedded database and removing the block leaves source records intact,passed,3482,tests/e2e/database.spec.mjs,388
+Release,#44 renders two distinct linked saved views of the same database in one document without duplicating records,passed,1820,tests/e2e/database.spec.mjs,432
+Release,#44 picks a linked saved view in Gutenberg and enforces viewer permissions on linked records,passed,3525,tests/e2e/database.spec.mjs,494
+Release,#45 renders records in a DataViews table and persists inline cell edits across columns,passed,3009,tests/e2e/database.spec.mjs,541
+Release,"#45 cancels inline table edits cleanly, supports row actions, and renders read-only cells for readers",passed,2768,tests/e2e/database.spec.mjs,597
+Release,#46 displays records in a compact DataViews list with configured summary fields and page navigation,passed,1617,tests/e2e/database.spec.mjs,640
+Release,#46 searches within the compact list and updates a record through list item actions,passed,4302,tests/e2e/database.spec.mjs,677
+Release,#47 groups records into status lanes and moves cards by drag-and-drop and lane selector,passed,2365,tests/e2e/database.spec.mjs,722
+Release,#47 creates a record directly inside a status lane and hides board mutation controls from readers,passed,2699,tests/e2e/database.spec.mjs,767
+Release,"#48 plots dated records on month grid days, separates undated records, and navigates months and date fields",passed,2245,tests/e2e/database.spec.mjs,799
+Release,"#48 creates a dated record from a calendar day, reschedules by drag-and-drop, and dates an undated record",passed,3149,tests/e2e/database.spec.mjs,863
+Release,#40 creation dialogs send the chosen visibility and keep private rows out of shared views,passed,4155,tests/e2e/database.spec.mjs,917
+Release,#42 page writers without publishing rights see and save drafts for databases and records,passed,2353,tests/e2e/database.spec.mjs,964
+Release,#4 creates a record inside a database without affecting sibling databases,passed,2222,tests/e2e/editing.spec.mjs,69
+Release,#4 creates a database record with open editor enabled and persists body content,passed,3051,tests/e2e/editing.spec.mjs,106
+Release,"#5 authors and persists headings, lists, toggles, quotes, dividers, checklists and callouts",passed,3169,tests/e2e/editing.spec.mjs,150
+Release,#5 toggles checklist items interactively in reading view and editor and persists state,passed,2547,tests/e2e/editing.spec.mjs,222
+Release,#5 renders checklists as read-only for a subscriber without edit permission,passed,1210,tests/e2e/editing.spec.mjs,285
+Release,"#6 applies bold, italic, highlight, link and inline code in one paragraph and persists them",passed,3363,tests/e2e/editing.spec.mjs,308
+Release,#6 edits and removes an inline link without disturbing adjacent bold and code formatting,passed,3097,tests/e2e/editing.spec.mjs,361
+Release,#7 inserts a quote and a checklist from the keyboard slash menu and preserves earlier blocks,passed,2522,tests/e2e/editing.spec.mjs,404
+Release,#7 dismisses the slash menu with Escape and ignores mid-sentence slashes,passed,2396,tests/e2e/editing.spec.mjs,444
+Release,"#8 transforms Markdown prefixes into heading, bullet list, numbered list and quote blocks",passed,2420,tests/e2e/editing.spec.mjs,481
+Release,"#8 undoes a Markdown heading transform, restoring the typed prefix",passed,1615,tests/e2e/editing.spec.mjs,518
+Release,#8 leaves hash marks without a space as plain text,passed,2015,tests/e2e/editing.spec.mjs,534
+Release,"#9 duplicates, moves and deletes individual blocks from the block toolbar",passed,3380,tests/e2e/editing.spec.mjs,554
+Release,#9 copies a block from the block options menu and pastes it elsewhere in the page,passed,2465,tests/e2e/editing.spec.mjs,594
+Release,#10 converts a paragraph to a heading and back while preserving text and inline links,passed,3633,tests/e2e/editing.spec.mjs,633
+Release,#10 converts a list to an interactive checklist while preserving text and links,passed,2365,tests/e2e/editing.spec.mjs,670
+Release,#10 converts a quote to a callout without dropping the paragraph,passed,2366,tests/e2e/editing.spec.mjs,709
+Release,#10 offers only compatible conversions for a separator,passed,1578,tests/e2e/editing.spec.mjs,725
+Release,#11 drags a block to a new position on the editor canvas and persists the order,passed,2233,tests/e2e/editing.spec.mjs,744
+Release,#11 reorders blocks by dragging in List View and preserves nested toggle content,passed,2369,tests/e2e/editing.spec.mjs,800
+Release,#347 saves display name and opening preference from the workspace and syncs core Profile and sign-in destination,passed,3453,tests/e2e/launch-347.spec.mjs,24
+Release,#347 isolates personal account settings per user and shows actionable errors on invalid edits,passed,2653,tests/e2e/launch-347.spec.mjs,77
+Release,#347 hands off email and password changes to core Profile and preserves email confirmation with captured mail,passed,2835,tests/e2e/launch-347.spec.mjs,128
+Release,#347 discovers and runs personal account abilities over REST with least privilege and no secret leakage,passed,1437,tests/e2e/launch-347.spec.mjs,177
+Release,#348 signs in to the private workspace by username and by email after a failed retry,passed,2056,tests/e2e/launch-348.spec.mjs,5
+Release,#348 preserves a scoped invitation across logged-out sign-in and failed retry,passed,2236,tests/e2e/launch-348.spec.mjs,43
+Release,"#348 recovers access through WordPress mail, invalidates the previous password and rejects reused reset links",passed,2812,tests/e2e/launch-348.spec.mjs,87
+Release,#348 discovers and runs sign-in and recovery abilities over Abilities REST with permission boundaries,passed,1080,tests/e2e/launch-348.spec.mjs,152
+Release,"#349 enrolls with proof, blocks password-only sign-in, and lands at the original destination",passed,4843,tests/e2e/launch-349.spec.mjs,58
+Release,#349 recovers access with single-use recovery and emailed codes while rejecting replay,passed,10653,tests/e2e/launch-349.spec.mjs,126
+Release,#349 requires fresh proof to disable protection and leaves unenrolled accounts unaffected,passed,2588,tests/e2e/launch-349.spec.mjs,193
+Release,#349 exposes safe status and protected self-service handoff through Abilities REST,passed,1439,tests/e2e/launch-349.spec.mjs,241
+Release,#350 revokes another signed-in device immediately while keeping the current browser active,passed,2207,tests/e2e/launch-350.spec.mjs,38
+Release,"#350 logs out everywhere else, preserves another user session, and ignores invalid or foreign selections",passed,3033,tests/e2e/launch-350.spec.mjs,91
+Release,#350 keeps the device visible on a write conflict and lets the user retry,passed,1941,tests/e2e/launch-350.spec.mjs,173
+Release,#350 ends the current browser session and returns to sign-in,passed,1356,tests/e2e/launch-350.spec.mjs,199
+Release,#350 discovers and executes session abilities with user permissions and enforces denials,passed,1673,tests/e2e/launch-350.spec.mjs,207
+Release,"#351 recipient sets opposite mention and reply channels, reloads, and verifies inbox and intercepted email",passed,4090,tests/e2e/launch-351.spec.mjs,68
+Release,#351 changing preferences applies to subsequent events without affecting another recipient or invitation emails,passed,5697,tests/e2e/launch-351.spec.mjs,135
+Release,#351 revoked recipient receives no private inbox or email alert and preferences stay self-only,passed,3945,tests/e2e/launch-351.spec.mjs,218
+Release,#352 owner changes site defaults and preserves personal overrides on standalone login,passed,3458,tests/e2e/launch-352.spec.mjs,13
+Release,"#352 owner adds, finds and safely removes a fixture member from workspace administration",passed,2525,tests/e2e/launch-352.spec.mjs,55
+Release,#352 ordinary member cannot see admin controls or invoke admin REST and ability endpoints,passed,1931,tests/e2e/launch-352.spec.mjs,95
+Release,"#353 owner assigns, upgrades, downgrades and revokes named access with UI and direct request enforcement",passed,4284,tests/e2e/launch-353.spec.mjs,37
+Release,"#353 enforces permissions on associated files, database views, search and exports before and after revocation",passed,4319,tests/e2e/launch-353.spec.mjs,127
+Release,#353 enforces connected user permissions through WordPress Abilities REST discovery and execution,passed,1418,tests/e2e/launch-353.spec.mjs,276
+Release,"#354 configures a parent policy, previews audience, and applies it to UI and ability children while blocking outsiders",passed,5202,tests/e2e/launch-354.spec.mjs,80
+Release,"#354 preserves private exceptions, leaves earlier children unchanged after clearing, and blocks non-managers",passed,8131,tests/e2e/launch-354.spec.mjs,146
+Release,#354 supports parent_collaborators without reusing share links and enforces ability discovery and permissions,passed,2623,tests/e2e/launch-354.spec.mjs,224
+Release,"#355 restricting a private page blocks sharing while preserving reading, commenting and editing",passed,2815,tests/e2e/launch-355.spec.mjs,26
+Release,#355 allowing and withdrawing resharing enforces grant limits across open sessions and isolates pages,passed,4057,tests/e2e/launch-355.spec.mjs,71
+Release,"#355 WordPress Abilities REST enforces resharing policy for owner, delegate and viewer",passed,2163,tests/e2e/launch-355.spec.mjs,139
+Release,"#356 administrator reviews a member, changes their role in the UI, and demotes them while preserving page grants",passed,3618,tests/e2e/launch-356.spec.mjs,22
+Release,#356 ordinary member sees own capabilities only and direct requests cannot read admin data or change roles,passed,1569,tests/e2e/launch-356.spec.mjs,82
+Release,#356 protects the last workspace owner in the UI and across direct requests until another owner exists,passed,1496,tests/e2e/launch-356.spec.mjs,112
+Release,#356 enforces connected user permissions through WordPress Abilities REST discovery and execution,passed,1466,tests/e2e/launch-356.spec.mjs,148
+Release,"#357 fresh email recipient completes guest onboarding from captured mail, comments, signs out and returns",passed,3293,tests/e2e/launch-357.spec.mjs,18
+Release,"#357 guest is isolated from private parent, child, sibling, search, sidebar and member admin while wrong accounts cannot redeem",passed,3676,tests/e2e/launch-357.spec.mjs,84
+Release,#357 existing account signs in without duplicate onboarding and revoked invitation is rejected,passed,2424,tests/e2e/launch-357.spec.mjs,174
+Release,#358 revoking one accepted page from guest inventory removes it on refresh while keeping the second page usable,passed,2406,tests/e2e/launch-358.spec.mjs,18
+Release,#358 cancelling a pending invite stops its link and removing all access clears remaining pages while keeping the account,passed,2574,tests/e2e/launch-358.spec.mjs,74
+Release,#358 non-owner cannot list or revoke guest access while authorized owner abilities update inventory state,passed,2378,tests/e2e/launch-358.spec.mjs,149
+Release,"#359 previews, cancels, then confirms ownership transfer in the workspace and lets the successor edit transferred work",passed,5593,tests/e2e/launch-359.spec.mjs,61
+Release,#359 removes the departing member through core WordPress Users after transfer and blocks non-owners,passed,4780,tests/e2e/launch-359.spec.mjs,176
+Release,"#359 verifies discovery, permission checks, conflict handling and execution through WordPress Abilities REST",passed,2883,tests/e2e/launch-359.spec.mjs,254
+Release,"#360 backs up a populated workspace, simulates loss on the disposable install, restores via UI, and verifies pages, records, media bytes, and restricted access",passed,3958,tests/e2e/launch-360.spec.mjs,33
+Release,#360 rejects a corrupted archive with an actionable error without mutating existing data and keeps backups private from non-owners,passed,2136,tests/e2e/launch-360.spec.mjs,185
+Release,#360 enforces explicit confirmation before restore and skips duplicates safely on retry,passed,1931,tests/e2e/launch-360.spec.mjs,243
+Release,"#361 owner downloads a complete offline workspace archive with nested pages, private draft, related databases, and same-named uploads",passed,1535,tests/e2e/launch-361.spec.mjs,57
+Release,"#361 non-owner member cannot see export controls, initiate an export, or retrieve an owner export",passed,1673,tests/e2e/launch-361.spec.mjs,197
+Release,#361 missing attachment file produces an explicitly incomplete archive warning in UI and unpacked manifest,passed,1384,tests/e2e/launch-361.spec.mjs,247
+Release,#29 expands and collapses sidebar branches and persists state across reloads,passed,1473,tests/e2e/navigation.spec.mjs,20
+Release,#29 auto-expands collapsed ancestors when opening a deeply nested page,passed,1194,tests/e2e/navigation.spec.mjs,56
+Release,#29 keeps sidebar branch state per user and hides restricted pages from readers,passed,1829,tests/e2e/navigation.spec.mjs,74
+Release,#30 guides a reader from an empty workspace to shared pages without revealing private material,passed,2786,tests/e2e/navigation.spec.mjs,104
+Release,#30 separates personal drafts from shared pages in the sidebar for each user,passed,1887,tests/e2e/navigation.spec.mjs,145
+Release,#30 moves a personal draft into Shared when shared with another user and back when revoked,passed,3246,tests/e2e/navigation.spec.mjs,177
+Release,"#31 pins and unpins favorites in order, opens from Favorites, and isolates pins per user",passed,2370,tests/e2e/navigation.spec.mjs,240
+Release,#31 omits revoked and trashed pages from Favorites on reload while preserving accessible pins,passed,1785,tests/e2e/navigation.spec.mjs,288
+Release,"#32 tracks visited pages in Recent without duplicates, reopens them, persists, and isolates per user",passed,2434,tests/e2e/navigation.spec.mjs,325
+Release,#32 removes trashed and revoked pages from Recent on reload while keeping readable pages,passed,2037,tests/e2e/navigation.spec.mjs,364
+Release,#33 captures a quick note without leaving the current page and saves it as a personal draft,passed,2783,tests/e2e/navigation.spec.mjs,394
+Release,#33 captures a task with due date into a chosen database without leaving the current page,passed,2087,tests/e2e/navigation.spec.mjs,445
+Release,#33 switching to Task by keyboard explains missing databases and preserves the draft,passed,2279,tests/e2e/navigation.spec.mjs,493
+Release,#33 hides Quick capture from read-only users and ignores its keyboard shortcut,passed,1313,tests/e2e/navigation.spec.mjs,539
+Release,#34 highlights matches across blocks and steps forward and backward with wraparound,passed,1287,tests/e2e/navigation.spec.mjs,554
+Release,#34 reports zero matches for absent text and clears highlights on Escape without altering content,passed,1114,tests/e2e/navigation.spec.mjs,597
+Release,"#35 searches across pages, comments, and database records and opens a matching item",passed,1470,tests/e2e/navigation.spec.mjs,630
+Release,"#35 enforces permissions in workspace search without leaking restricted pages, comments, or records",passed,2539,tests/e2e/navigation.spec.mjs,667
+Release,#36 narrows workspace search by content type and author and restores all matches on Clear filters,passed,2651,tests/e2e/navigation.spec.mjs,718
+Release,#36 narrows workspace search by date range and combines date with content type,passed,2271,tests/e2e/navigation.spec.mjs,778
+Release,"#37 opens the command palette from the keyboard, jumps to a page by title, and closes the palette",passed,1541,tests/e2e/navigation.spec.mjs,812
+Release,#37 steps through matching pages with ArrowDown and cancels with Escape leaving current page active,passed,2320,tests/e2e/navigation.spec.mjs,836
+Release,#38 configures a wiki root and displays categorized pages by section with paths and counts,passed,1381,tests/e2e/navigation.spec.mjs,884
+Release,"#38 updates wiki review status, reviewer metadata, and notes across Team Wiki and page editor",passed,1939,tests/e2e/navigation.spec.mjs,940
+Release,#38 excludes restricted wiki pages and hides review controls for read-only users,passed,1740,tests/e2e/navigation.spec.mjs,984
+Release,"#39 opens Workspace help from sidebar and keyboard, filters topics, and matches real controls",passed,1971,tests/e2e/navigation.spec.mjs,1030
+Release,#39 tailors in-product help guidance to read-only permissions for readers,passed,1532,tests/e2e/navigation.spec.mjs,1079
+Release,"#20 creates a page from workspace, publishes it, and shows it in sidebar and frontend",passed,2655,tests/e2e/pages.spec.mjs,122
+Release,"#20 searches pages, publishes a draft via Quick Edit, and trashes and restores in workspace",passed,3376,tests/e2e/pages.spec.mjs,161
+Release,"#20 hides draft, private, and trashed pages from readers in workspace and frontend",passed,1961,tests/e2e/pages.spec.mjs,210
+Release,#21 nests pages three levels deep via Gutenberg and navigates through subpages and tree,passed,3248,tests/e2e/pages.spec.mjs,252
+Release,"#21 orders nested siblings by menu order then title, hides trashed children, and persists tree expansion",passed,1463,tests/e2e/pages.spec.mjs,289
+Release,#22 moves a page and its child subtree to a new parent via Quick Edit,passed,2054,tests/e2e/pages.spec.mjs,331
+Release,#22 promotes a nested page to top level in Gutenberg and prevents circular parent selection,passed,2611,tests/e2e/pages.spec.mjs,362
+Release,"#23 duplicates a nested page from Pages list preserving blocks, parent, excerpt, and regenerating block IDs",passed,1777,tests/e2e/pages.spec.mjs,397
+Release,#23 duplicates a page from the Gutenberg editor action and assigns unique slugs to repeated copies,passed,3829,tests/e2e/pages.spec.mjs,452
+Release,#23 preserves privacy when duplicating a private page and blocks readers from duplicating,passed,2654,tests/e2e/pages.spec.mjs,495
+Release,"#24 searches pages in Gutenberg link picker, excludes trashed pages, and inserts a working internal link",passed,8202,tests/e2e/pages.spec.mjs,526
+Release,#24 retargets an existing internal link in Gutenberg while keeping its visible text,passed,7982,tests/e2e/pages.spec.mjs,583
+Release,#25 inserts a standalone linked Button block in Gutenberg and activates it by keyboard on frontend,passed,3227,tests/e2e/pages.spec.mjs,621
+Release,#25 renders standalone Navigation Page Link references in order and omits trashed targets for readers,passed,1778,tests/e2e/pages.spec.mjs,655
+Release,#26 shows deduplicated backlinks in Gutenberg panel and Page Backlinks block while excluding self-links,passed,1850,tests/e2e/pages.spec.mjs,712
+Release,#26 automatically displays backlinks in reading view without inserting a manual block,passed,947,tests/e2e/pages.spec.mjs,766
+Release,#26 indexes inline internal links using WordPress plain permalink URLs,passed,915,tests/e2e/pages.spec.mjs,785
+Release,"#26 reconciles backlinks when a citing page is trashed, restored, or its link is removed",passed,2245,tests/e2e/pages.spec.mjs,804
+Release,#26 hides private and draft citing pages from readers without disclosing titles or counts,passed,1751,tests/e2e/pages.spec.mjs,859
+Release,#27 copies a stable block deep link from Gutenberg and lands on that block on frontend,passed,1948,tests/e2e/pages.spec.mjs,902
+Release,#27 preserves manual HTML anchors and keeps block deep links stable after reordering blocks,passed,2960,tests/e2e/pages.spec.mjs,938
+Release,#27 prevents unauthorized readers from opening or resolving a block deep link on a private page,passed,1232,tests/e2e/pages.spec.mjs,979
+Release,#28 displays clickable parent breadcrumbs in workspace and updates them when a page moves,passed,1811,tests/e2e/pages.spec.mjs,1012
+Release,#28 hides inaccessible private ancestors from workspace breadcrumbs for readers,passed,1498,tests/e2e/pages.spec.mjs,1050
+Release,#28 renders the WordPress Breadcrumbs block trail on the frontend for nested pages,passed,1144,tests/e2e/pages.spec.mjs,1071
+Release,"#70 imports a Notion ZIP archive with nested folders, database, attachment, and rewritten links",passed,2287,tests/e2e/portability.spec.mjs,59
+Release,#70 skips unsafe archive entries and reports unresolved references while importing valid pages,passed,1676,tests/e2e/portability.spec.mjs,149
+Release,"#71 imports a Markdown file with headings, lists, and safe links into an editable document",passed,2326,tests/e2e/portability.spec.mjs,195
+Release,#71 imports a plain-text file preserving literal characters and rejects unsupported or binary files,passed,1893,tests/e2e/portability.spec.mjs,256
+Release,"#72 previews a CSV file with inferred column types, lets the user override a type, and creates a database",passed,1964,tests/e2e/portability.spec.mjs,315
+Release,#72 flags invalid CSV cells when column types change and reports rejected rows on import,passed,1749,tests/e2e/portability.spec.mjs,364
+Release,#73 exports an individual page as Markdown and standalone HTML without leaking other pages,passed,1617,tests/e2e/portability.spec.mjs,402
+Release,#73 allows a read-only subscriber to export a published page while blocking private page access,passed,1630,tests/e2e/portability.spec.mjs,445
+Release,#74 exports an entire database as RFC 4180 CSV with human-readable headers and typed values,passed,1382,tests/e2e/portability.spec.mjs,481
+Release,#74 exports a filtered and sorted database view as CSV respecting visible columns,passed,2149,tests/e2e/portability.spec.mjs,522
+Release,#75 moves a nested page to trash and restores it with its content and parent hierarchy intact,passed,2469,tests/e2e/portability.spec.mjs,596
+Release,#75 lets a non-admin editor trash and recover their page while hiding it from a subscriber,passed,2936,tests/e2e/portability.spec.mjs,648
+Release,#76 inspects revision diffs against the current version and between two historical revisions,passed,1384,tests/e2e/portability.spec.mjs,684
+Release,#76 restores an earlier revision after another user saved a bad edit while keeping history,passed,3801,tests/e2e/portability.spec.mjs,737
+Release,"#49 saves a named view with layout, sorting, and grouping that persists across reloads",passed,2623,tests/e2e/views.spec.mjs,39
+Release,#49 isolates private views per user while sharing shared views and deleting a view keeps records,passed,4125,tests/e2e/views.spec.mjs,92
+Release,#50 filters records using DataViews typed operators for number and date fields,passed,2587,tests/e2e/views.spec.mjs,147
+Release,"#50 applies advanced filter operators including is me, date before, and is empty",passed,2330,tests/e2e/views.spec.mjs,192
+Release,#51 applies the built-in My open items quick filter in one click per viewer,passed,2250,tests/e2e/views.spec.mjs,237
+Release,#51 saves a custom quick filter preset and reuses it across reloads,passed,2106,tests/e2e/views.spec.mjs,262
+Release,#52 creates views with distinct visible fields that persist independently across reloads,passed,2609,tests/e2e/views.spec.mjs,295
+Release,#52 edits visible fields of an existing saved view and persists after reload,passed,2031,tests/e2e/views.spec.mjs,346
+Release,#52 toggles columns via DataViews View options and resets to the saved view,passed,1429,tests/e2e/views.spec.mjs,374
+Release,"#53 searches records by title, property text, and page body scoped to the current database",passed,3480,tests/e2e/views.spec.mjs,395
+Release,#53 combines database search with active filters and clears cleanly,passed,3227,tests/e2e/views.spec.mjs,440
+Release,#54 adds a relation property and links records across two databases via the UI,passed,3532,tests/e2e/views.spec.mjs,473
+Release,#54 hides inaccessible related records from viewers without read access,passed,1865,tests/e2e/views.spec.mjs,532
+Release,#55 creates a reciprocal relation field and mirrors links on both databases,passed,2682,tests/e2e/views.spec.mjs,572
+Release,#55 updates both ends when a reciprocal link is reassigned to another record,passed,2029,tests/e2e/views.spec.mjs,625
+Release,#56 creates a recurring entry template with default properties and page content,passed,2585,tests/e2e/views.spec.mjs,692
+Release,#56 deletes a database template without affecting records already created from it,passed,2074,tests/e2e/views.spec.mjs,724
+Release,#57 creates a new record from a template with pre-filled properties and page body,passed,1699,tests/e2e/views.spec.mjs,754
+Release,#57 creates a blank record alongside a templated one and opens the editor when checked,passed,2312,tests/e2e/views.spec.mjs,788
+Release,#58 paginates a large database view with deterministic ordering and no duplicates or gaps,passed,3073,tests/e2e/views.spec.mjs,828
+Release,#58 changes page size in DataViews View options and paginates Board lanes independently,passed,2325,tests/e2e/views.spec.mjs,877
+Supplemental,"#41.1 six typed properties, field validation and unchanged stored values",passed,1160,docs/qa/0.0.7/tests/qa-access.spec.mjs,6
+Supplemental,"#17.1 #17.2 select, style, insert, undo and save with the keyboard, return focus from menus",passed,4393,docs/qa/0.0.7/tests/qa-access.spec.mjs,51
+Supplemental,"#18.1 #18.2 #18.3 forced colors across the reader and embedded Gutenberg, including restoration",passed,2607,docs/qa/0.0.7/tests/qa-access.spec.mjs,117
+Supplemental,#65.1 #65.2 two editors keep two separate threads and replies through resolve and reopen,passed,3727,docs/qa/0.0.7/tests/qa-collab.spec.mjs,36
+Supplemental,#64.2 a saved reading note navigates back to its quote after a nearby edit,failed,4092,docs/qa/0.0.7/tests/qa-collab.spec.mjs,69
+Supplemental,#67.2 mention from the Inbox opens the intended discussion,failed,5358,docs/qa/0.0.7/tests/qa-collab.spec.mjs,87
+Supplemental,"#62.1 #62.2 live roster updates the other editor’s current block, then removes it",failed,33499,docs/qa/0.0.7/tests/qa-collab.spec.mjs,105
+Supplemental,#43.1 #43.2 #44.1 #44.2 separate embeds refresh a shared record without changing adjacent paragraphs,passed,3617,docs/qa/0.0.7/tests/qa-flow.spec.mjs,38
+Supplemental,"#45.1 #47.2 #47.3 #48.2 same card round-trips through board, record, table and calendar",passed,9614,docs/qa/0.0.7/tests/qa-flow.spec.mjs,86
+Supplemental,#4.2 #40.2 #41.2 reopen a multiblock record after a second editor changes properties,passed,3315,docs/qa/0.0.7/tests/qa-flow.spec.mjs,138
+Supplemental,#42.2 URL opened in a fresh tab keeps the saved board view,failed,4091,docs/qa/0.0.7/tests/qa-flow.spec.mjs,165
+Supplemental,"#49.1 #49.2 #52.1 #52.2 named table and board use separate sort, grouping and visible fields",passed,2951,docs/qa/0.0.7/tests/qa-flow.spec.mjs,183
+Supplemental,"#53.1 #53.2 restricted database search honors scope, count and clearing",passed,1226,docs/qa/0.0.7/tests/qa-flow.spec.mjs,233
+Supplemental,#41.1 invalid tag provides a useful message in the inline editor,failed,2983,docs/qa/0.0.7/tests/qa-followup.spec.mjs,4
+Supplemental,#69.1 invitation for an existing WordPress reader generates one private email,passed,621,docs/qa/0.0.7/tests/qa-followup.spec.mjs,27
+Supplemental,#34.2 reader Find closes and preserves the selected passage,failed,963,docs/qa/0.0.7/tests/qa-followup.spec.mjs,45
+Supplemental,"#39.2 follow help for creating, sharing and importing as a new editor",passed,5234,docs/qa/0.0.7/tests/qa-followup.spec.mjs,67
+Supplemental,#75 record recovery with database still available,passed,725,docs/qa/0.0.7/tests/qa-followup.spec.mjs,112
+Supplemental,"#15.2 #16.1 displays inline Image, Gallery, and Video blocks in context across reader and frontend",passed,2152,docs/qa/0.0.7/tests/qa-media.spec.mjs,77
+Supplemental,#11.1 reorders blocks by dragging in List View and preserves nested toggle content,passed,2348,docs/qa/0.0.7/tests/qa-media.spec.mjs,204
+Supplemental,#19.2 saves an unsynced pattern in Gutenberg and creates independent pages from it,passed,6169,docs/qa/0.0.7/tests/qa-media.spec.mjs,262
+Supplemental,"#9.1 #9.2 copy, paste, duplicate, move and delete paragraph",passed,3880,docs/qa/0.0.7/tests/qa-media.spec.mjs,343
+Supplemental,"#9.1 #9.2 copy, paste, duplicate, move and delete list",passed,4117,docs/qa/0.0.7/tests/qa-media.spec.mjs,343
+Supplemental,"#9.1 #9.2 copy, paste, duplicate, move and delete image",passed,3911,docs/qa/0.0.7/tests/qa-media.spec.mjs,343
+Supplemental,#22.1 #22.2 #25.1 #25.2 follow saved index links before and after a parent change with plain permalinks,passed,3623,docs/qa/0.0.7/tests/qa-navigation.spec.mjs,74
+Supplemental,#22.1 #22.2 #25.1 #25.2 follow saved index links before and after a parent change with pretty permalinks,passed,4245,docs/qa/0.0.7/tests/qa-navigation.spec.mjs,74
+Supplemental,"#23.1 duplicates a nested page from Pages list preserving blocks, parent, excerpt, and regenerating block IDs",passed,1913,docs/qa/0.0.7/tests/qa-navigation.spec.mjs,143
+Supplemental,#27.2 preserves manual HTML anchors and keeps block deep links stable after reordering blocks,failed,8872,docs/qa/0.0.7/tests/qa-navigation.spec.mjs,210
+Supplemental,"#29.1 #33.1 expand, collapse and capture while editing without dropping unsaved text",passed,2165,docs/qa/0.0.7/tests/qa-navigation.spec.mjs,271
+Supplemental,#33.2 captures a task with due date into a chosen database without leaving the current page,passed,1843,docs/qa/0.0.7/tests/qa-navigation.spec.mjs,298
+Supplemental,#34.1 #34.2 highlights matches across blocks and steps forward and backward with wraparound,passed,1147,docs/qa/0.0.7/tests/qa-navigation.spec.mjs,352
+Supplemental,"#35.1 searches across pages, comments, and database records and opens a matching item",failed,4072,docs/qa/0.0.7/tests/qa-navigation.spec.mjs,405
+Supplemental,#38.1 configures a wiki root and displays categorized pages by section with paths and counts,passed,1966,docs/qa/0.0.7/tests/qa-navigation.spec.mjs,457
+Supplemental,#60.1 #60.2 direct comment invitation in a private family,passed,2915,docs/qa/0.0.7/tests/qa-priority.spec.mjs,14
+Supplemental,#61.2 two users race in one paragraph,passed,6803,docs/qa/0.0.7/tests/qa-priority.spec.mjs,66
+Supplemental,#61.3 offline queued change reconnects and reads back,passed,6591,docs/qa/0.0.7/tests/qa-priority.spec.mjs,66
+Supplemental,#75.1 #75.2 editor trashes and restores a private nested document and file,passed,3320,docs/qa/0.0.7/tests/qa-priority.spec.mjs,108
+Supplemental,"#58.1 #58.3 500 rows sorted, filtered and paged with exact IDs",passed,8140,docs/qa/0.0.7/tests/qa-priority.spec.mjs,149
+Supplemental,#46.2 open and rename from a 390px list,passed,2197,docs/qa/0.0.7/tests/qa-records.spec.mjs,21
+Supplemental,"#54.1 #54.2 #54.3 link two tasks, rename, then detach while preserving records",passed,4294,docs/qa/0.0.7/tests/qa-records.spec.mjs,37
+Supplemental,"#56.2 #57.2 editing one of two template instances leaves its sibling, template and blank row independent",passed,4843,docs/qa/0.0.7/tests/qa-records.spec.mjs,82
+Supplemental,"#70.1 #70.2 #70.3 Notion archive with database, hierarchy and assets",failed,2207,docs/qa/0.0.7/tests/qa-transfer.spec.mjs,30
+Supplemental,#71.2 reopen edited import txt,passed,2707,docs/qa/0.0.7/tests/qa-transfer.spec.mjs,102
+Supplemental,#71.2 reopen edited import md,passed,2729,docs/qa/0.0.7/tests/qa-transfer.spec.mjs,102
+Supplemental,#72.2 #74.2 multiline and empty field roundtrip both exports,passed,2660,docs/qa/0.0.7/tests/qa-transfer.spec.mjs,123
+Supplemental,#73.1 #73.2 independent readers preserve attachments without private notes,passed,2014,docs/qa/0.0.7/tests/qa-transfer.spec.mjs,182
+Supplemental,#5.3 toggles checklist items interactively in reading view and editor and persists state,passed,2407,docs/qa/0.0.7/tests/qa-writing.spec.mjs,104
+Supplemental,"#6.2 applies bold, italic, highlight, link and inline code in one paragraph and persists them",passed,8635,docs/qa/0.0.7/tests/qa-writing.spec.mjs,171
+Supplemental,#7.1 inserts a quote and a checklist from the keyboard slash menu and preserves earlier blocks,passed,2210,docs/qa/0.0.7/tests/qa-writing.spec.mjs,256
+Supplemental,#7.2 dismisses the slash menu with Escape and ignores mid-sentence slashes,passed,2063,docs/qa/0.0.7/tests/qa-writing.spec.mjs,298
+Supplemental,#8.2 undo - restores the editable literal,passed,1597,docs/qa/0.0.7/tests/qa-writing.spec.mjs,339
+Supplemental,#8.2 undo 1. restores the editable literal,passed,1580,docs/qa/0.0.7/tests/qa-writing.spec.mjs,339
+Supplemental,#8.2 undo > restores the editable literal,passed,1531,docs/qa/0.0.7/tests/qa-writing.spec.mjs,339
+Supplemental,#8.2 undo ## restores the editable literal,passed,1513,docs/qa/0.0.7/tests/qa-writing.spec.mjs,339
+Supplemental,#12.1 moves a multi-block selection together and persists the new order,passed,2266,docs/qa/0.0.7/tests/qa-writing.spec.mjs,352
+Supplemental,"#13.1 #13.2 pastes into a Code block in Gutenberg preserving indentation, blank lines, and literal angle brackets",passed,2790,docs/qa/0.0.7/tests/qa-writing.spec.mjs,388
+Supplemental,#14.1 #14.2 inserts a row and deletes a column in an existing Table block while keeping cells aligned,passed,3615,docs/qa/0.0.7/tests/qa-writing.spec.mjs,436
