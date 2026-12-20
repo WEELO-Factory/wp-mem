@@ -35,7 +35,6 @@ function save_dashboard( $mode, $nonce = 'good', $method = 'POST' ) {
 class WP_User {
 	public function __construct( public int $ID ) {}
 }
-function user_can( $user, $cap ) { return $user->ID > 0 && 'read' === $cap; }
 function login_destination( $requested = '' ) {
 	return apply_filters( 'login_redirect', $requested ?: admin_url(), $requested, new WP_User( get_current_user_id() ) );
 }
