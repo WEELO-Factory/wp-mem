@@ -1,16 +1,16 @@
 # wp-mem · Notion parity
 
-[wp-mem 0.0.8](https://github.com/WEELO-Factory/wp-mem/tree/c1bec4c19b029c8597c4da8019383954b0ba342f) · 2026-12-20 19:52 UTC · [Refresh runs](https://github.com/WEELO-Factory/wp-mem/actions/workflows/parity.yml) · [History](https://github.com/WEELO-Factory/wp-mem/commits/parity/) · [Download interactive dashboard](https://github.com/WEELO-Factory/wp-mem/raw/refs/heads/parity/index.html)
+[wp-mem 0.0.8](https://github.com/WEELO-Factory/wp-mem/tree/c1bec4c19b029c8597c4da8019383954b0ba342f) · 2026-12-20 20:00 UTC · [Refresh runs](https://github.com/WEELO-Factory/wp-mem/actions/workflows/parity.yml) · [History](https://github.com/WEELO-Factory/wp-mem/commits/parity/) · [Download interactive dashboard](https://github.com/WEELO-Factory/wp-mem/raw/refs/heads/parity/index.html)
 
-**11 of 326 verified** · 88 features tracked · 87 issues completed · 169/255 QA checks confirmed
+**11 of 326 verified** · 88 features tracked · 87 issues completed · 172/255 QA checks confirmed
 
 ![Parity status by scope, with exact counts in the following table](overview.svg)
 
 | Scope | Features | Verified | Needs QA | Open | Gap | Untracked |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| All features | 326 | **11** | 74 | 0 | 3 | 238 |
-| Launch | 88 | **11** | 74 | 0 | 3 | 0 |
-| Must-have | 73 | **11** | 59 | 0 | 3 | 0 |
+| All features | 326 | **11** | 76 | 0 | 1 | 238 |
+| Launch | 88 | **11** | 76 | 0 | 1 | 0 |
+| Must-have | 73 | **11** | 61 | 0 | 1 | 0 |
 | Nice-to-have | 185 | **0** | 0 | 0 | 0 | 185 |
 | Settings & admin | 68 | **0** | 15 | 0 | 0 | 53 |
 
@@ -24,8 +24,6 @@ A completed issue needs a passing test, completed QA checklist and `parity:verif
 
 | Notion | Feature | Status | WP core | Tests passed | QA checks | GitHub |
 | --- | --- | --- | --- | ---: | ---: | --- |
-| [228](https://www.notion.com/product/all-features#feature-7CLySdZfPFqFDgmv4ZRNcg) | Show other editors’ presence on the page | Gap | [Partial](https://developer.wordpress.org/reference/functions/wp_check_post_lock/) | 14/14 | 0/2 | [#62](https://github.com/WEELO-Factory/wp-mem/issues/62) |
-| [201](https://www.notion.com/product/all-features#feature-6Ej7FDSGgb5m3Y3aVA9jBy) | Notify people about mentions and replies | Gap | [Partial](https://wordpress.org/documentation/article/notes/) | 9/9 | 1/2 | [#67](https://github.com/WEELO-Factory/wp-mem/issues/67) |
 | [326](https://www.notion.com/product/all-features#feature-1VETkqm7VIj88P7oVcc0fp) | Bring in a ZIP archive | Gap | [No](https://wordpress.org/documentation/article/tools-import-screen/) | 8/8 | 1/3 | [#70](https://github.com/WEELO-Factory/wp-mem/issues/70) |
 
 ## Launch queue
@@ -121,12 +119,12 @@ Every launch feature has an issue.
 | [270](https://www.notion.com/product/all-features#feature-1IyTN4DIr4IW92sMunwWT1) | Share a page through a permission-aware link | Needs QA | [Partial](https://wordpress.org/documentation/article/content-visibility-block-editor/) | 5/5 | 2/2 | [#59](https://github.com/WEELO-Factory/wp-mem/issues/59) |
 | [141](https://www.notion.com/product/all-features#feature-2DRdxXVSe0kGt61xW9Hrkc) | Invite an outside collaborator to one page | Needs QA | [No](https://wordpress.org/documentation/article/roles-and-capabilities/) | 5/5 | 3/3 | [#60](https://github.com/WEELO-Factory/wp-mem/issues/60) |
 | [165](https://www.notion.com/product/all-features#feature-1c2yEA3CEhHfOYmLyk1aaV) | Edit the same page together in real time | Needs QA | [No](https://github.com/WordPress/WordPress/blob/7.2/wp-includes/js/dist/editor.js#L7249-L7267) | 4/4 | 3/3 | [#61](https://github.com/WEELO-Factory/wp-mem/issues/61) |
-| [228](https://www.notion.com/product/all-features#feature-7CLySdZfPFqFDgmv4ZRNcg) | Show other editors’ presence on the page | Gap | [Partial](https://developer.wordpress.org/reference/functions/wp_check_post_lock/) | 14/14 | 0/2 | [#62](https://github.com/WEELO-Factory/wp-mem/issues/62) |
+| [228](https://www.notion.com/product/all-features#feature-7CLySdZfPFqFDgmv4ZRNcg) | Show other editors’ presence on the page | Needs QA | [Partial](https://developer.wordpress.org/reference/functions/wp_check_post_lock/) | 14/14 | 2/2 | [#62](https://github.com/WEELO-Factory/wp-mem/issues/62) |
 | [064](https://www.notion.com/product/all-features#feature-83um99e5JZpZDPpxyqmWv) | Discuss a page in comments | Needs QA | [Yes](https://wordpress.org/documentation/article/comments-in-wordpress/) | 3/3 | 2/3 | [#63](https://github.com/WEELO-Factory/wp-mem/issues/63) |
 | [150](https://www.notion.com/product/all-features#feature-13BleDBSnHSwrBtN9QEFlB) | Attach comments to selected text | Verified | [Yes](https://wordpress.org/documentation/article/notes/) | 16/16 | 3/3 | [#64](https://github.com/WEELO-Factory/wp-mem/issues/64) |
 | [063](https://www.notion.com/product/all-features#feature-6gos27LV5Y2BOn6Nk04fFz) | Resolve and reopen discussion threads | Needs QA | [Yes](https://wordpress.org/documentation/article/notes/) | 3/3 | 2/3 | [#65](https://github.com/WEELO-Factory/wp-mem/issues/65) |
 | [183](https://www.notion.com/product/all-features#feature-61HS2yDhqHIKWewlCmvRWu) | Mention people, pages and dates in text | Needs QA | [Partial](https://wordpress.org/documentation/article/notes/) | 5/5 | 2/2 | [#66](https://github.com/WEELO-Factory/wp-mem/issues/66) |
-| [201](https://www.notion.com/product/all-features#feature-6Ej7FDSGgb5m3Y3aVA9jBy) | Notify people about mentions and replies | Gap | [Partial](https://wordpress.org/documentation/article/notes/) | 9/9 | 1/2 | [#67](https://github.com/WEELO-Factory/wp-mem/issues/67) |
+| [201](https://www.notion.com/product/all-features#feature-6Ej7FDSGgb5m3Y3aVA9jBy) | Notify people about mentions and replies | Needs QA | [Partial](https://wordpress.org/documentation/article/notes/) | 9/9 | 2/2 | [#67](https://github.com/WEELO-Factory/wp-mem/issues/67) |
 | [148](https://www.notion.com/product/all-features#feature-VqvTzxMkdapithe9V8Nri) | One inbox for updates | Needs QA | [No](https://wordpress.org/documentation/article/notes/) | 5/5 | 3/3 | [#68](https://github.com/WEELO-Factory/wp-mem/issues/68) |
 | [111](https://www.notion.com/product/all-features#feature-1x5CqblPO69w2C2RTIb4Kl) | Deliver important alerts by email | Needs QA | [Yes](https://wordpress.org/documentation/article/notes/) | 4/4 | 1/3 | [#69](https://github.com/WEELO-Factory/wp-mem/issues/69) |
 
