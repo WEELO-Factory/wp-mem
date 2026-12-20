@@ -3,6 +3,7 @@ import { Button, Flex } from '@wordpress/components';
 import { DataViews, DataForm } from '@wordpress/dataviews';
 import { useView } from '@wordpress/views';
 import { asItem, changedProperties, describeProperty, propertyId, viewQuery } from './fields.mjs';
+import { ValidatedTagsField } from '../../src/admin/tags-field.jsx';
 
 const layouts = { table: {}, list: {}, grid: { mediaField: 'preview', layout: { aspectRatio: '16/9' } } };
 const customLayouts = { table: {} };
@@ -141,6 +142,23 @@ export function Records({ db, saved, layout, people, records, pagination, callba
     );
 }
 
+function TagsEdit({ data, field, onChange, hideLabelFromVision }) {
+    const value = field.getValue({ item: data });
+    const disabled = field.isDisabled({ item: data, field });
+    const allowed = useMemo(() => (field.elements || []).map((element) => element.value), [field.elements]);
+    return (
+        <ValidatedTagsField
+            label={hideLabelFromVision ? undefined : field.label}
+            value={value}
+            options={allowed}
+            disabled={disabled}
+            placeholder={field.placeholder}
+            help={field.description}
+            onChange={(next) => onChange(field.setValue({ item: data, value: next }))}
+        />
+    );
+}
+
 // Describe the schema to DataForm. Even related records use its built-in
 // async options and array control, so keyboard and validation behavior match core.
 export function RecordForm({ schema, record, people, loadOptions, changed }) {
@@ -160,7 +178,10 @@ export function RecordForm({ schema, record, people, loadOptions, changed }) {
                     field.Edit = 'select';
                     field.elements.unshift({ label: 'Unassigned', value: '' });
                 }
-                if (property.type === 'tags' && property.options?.length) field.isValid = { elements: true };
+                if (property.type === 'tags' && property.options?.length) {
+                    field.isValid = { elements: true };
+                    field.Edit = TagsEdit;
+                }
                 return field;
             }),
         [schema, people, loadOptions]

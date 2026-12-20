@@ -81,6 +81,9 @@
     overflow-wrap: anywhere;
 }
 .wm-property { padding: var(--wpds-dimension-gap-lg, 16px); min-width: min(260px, 75vw); }
+.wm-tags-field .components-form-token-field__token.is-error :is(.components-form-token-field__token-text, .components-form-token-field__remove-token.components-button, .components-form-token-field__remove-token.components-button:hover) {
+    color: var(--wpds-color-foreground-content-neutral-inverted, #fff);
+}
 .wm-revisions { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 40vh; }
 .wm-member-row {
     padding: var(--wpds-dimension-gap-sm, 8px) 0;

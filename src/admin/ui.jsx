@@ -85,7 +85,11 @@ export function useSubmit() {
         try {
             return await action();
         } catch (e) {
-            setError(e.message || 'The change could not be saved.');
+            const fieldErrors =
+                e?.data?.errors && typeof e.data.errors === 'object'
+                    ? Object.values(e.data.errors).filter(Boolean).join(' ')
+                    : '';
+            setError(fieldErrors || e.message || 'The change could not be saved.');
         } finally {
             pending.current = false;
             setBusy(false);
@@ -119,7 +123,12 @@ export function FormDialog({ title, children, submit, close, save, disabled, des
                         </Notice>
                     )}
                     <Flex justify="flex-end">
-                        <Button variant="tertiary" onClick={close} disabled={busy}>
+                        <Button
+                            variant="tertiary"
+                            onMouseDown={(event) => event.preventDefault()}
+                            onClick={close}
+                            disabled={busy}
+                        >
                             Cancel
                         </Button>
                         <Button

@@ -28,6 +28,8 @@ import {
     groupRecordsForBoard,
     OPERATOR_LABELS,
 } from './databases.mjs';
+import { validateRecordValues } from '../../scripts/dataviews/fields.mjs';
+import { ValidatedTagsField } from './tags-field.jsx';
 import { FormDialog, Loading, post, useEvent, useResource, useSubmit, useWorkspace } from './ui.jsx';
 
 const sizes = { __nextHasNoMarginBottom: true, __next40pxDefaultSize: true };
@@ -76,7 +78,14 @@ function PropertyInput({ field, people, value, onChange }) {
             />
         );
     if (field.type === 'tags')
-        return <FormTokenField {...sizes} {...props} suggestions={field.options} value={value || []} />;
+        return (
+            <ValidatedTagsField
+                label={field.name}
+                options={field.options}
+                value={value || []}
+                onChange={onChange}
+            />
+        );
     return (
         <TextControl {...sizes} {...props} type={field.type} step={field.type === 'number' ? 'any' : undefined} />
     );
@@ -117,6 +126,8 @@ function EditProperty({ db, field, record, people, onClose }) {
     const { busy, run, error } = useSubmit();
     const [patch, change] = useState(null);
     const schema = useMemo(() => [field], [field]);
+    const mergedFields = patch ? { ...record.fields, ...patch } : record.fields;
+    const { valid } = validateRecordValues(schema, mergedFields);
     return (
         <Flex
             direction="column"
@@ -133,19 +144,20 @@ function EditProperty({ db, field, record, people, onClose }) {
                 </Notice>
             )}
             <Flex justify="flex-end">
-                <Button variant="tertiary" onClick={onClose}>
+                <Button variant="tertiary" onMouseDown={(event) => event.preventDefault()} onClick={onClose}>
                     Cancel
                 </Button>
                 <Button
                     variant="primary"
                     isBusy={busy}
-                    disabled={busy || !patch}
-                    onClick={() =>
+                    disabled={busy || !patch || !valid}
+                    onClick={() => {
+                        if (!valid) return;
                         run(async () => {
                             await savePatch(app, db, record, { fields: patch });
                             onClose();
-                        })
-                    }
+                        });
+                    }}
                 >
                     Save
                 </Button>
@@ -910,11 +922,14 @@ function RecordDialog({ type, db, people, record, preset = {} }) {
     const [fields, setFields] = useState(preset);
     const [edit, setEdit] = useState(false);
     const selected = templates?.find((t) => t.id === templateId);
+    const mergedFields = { ...(record?.fields || selected?.fields), ...preset, ...fields };
+    const { valid } = validateRecordValues(db.fields, mergedFields);
     const syncTemplates = ({ templates }) => {
         setTemplates(templates);
         app.emit('templates-changed', { dbId: db.id, templates });
     };
     const save = async () => {
+        if (!valid) return;
         if (template) {
             syncTemplates(
                 await post(app, endpoint(db) + '/templates', { name: title, fields, description, content })
@@ -933,7 +948,7 @@ function RecordDialog({ type, db, people, record, preset = {} }) {
         <FormDialog
             title={template ? 'Templates' : record ? 'Edit properties' : 'New record'}
             submit={template ? 'Save template' : record ? 'Save' : 'Create'}
-            disabled={!title.trim()}
+            disabled={!title.trim() || !valid}
             close={close}
             save={save}
         >
