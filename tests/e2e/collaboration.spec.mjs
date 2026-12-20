@@ -578,6 +578,260 @@ test('#64 anchored note indicates when the quoted text has changed on the page',
     await expect(discussAfterEdit).toContainText('Needs CFO citation.');
 });
 
+test('#64 saved reading note navigates back to its quote after another editor replies, nearby words change and the page reloads', async ({
+    page,
+    site,
+}) => {
+    const filler = Array.from({ length: 18 }, (_, i) => BLOCK(`Background section ${i + 1} with quarterly context.`)).join('\n');
+    const pageId = await site.createPage(
+        'Draft Budget Review',
+        filler + '\n' + BLOCK('Before the budget forecast.'),
+        { comment_status: 'open' }
+    );
+
+    await site.open(page, 'read/' + pageId);
+    await selectPhraseInDocBody(page, 'budget');
+
+    const discuss = await openDiscussDialog(page);
+    await discuss.getByRole('tab', { name: 'Private notes' }).click();
+    await expect(discuss.getByRole('checkbox', { name: /Attach to.*budget/ })).toBeChecked();
+    await discuss.getByRole('textbox', { name: 'Add note', exact: true }).fill('Confirm totals');
+    await discuss.getByRole('button', { name: 'Add note', exact: true }).click();
+    await expect(discuss.locator('blockquote').first()).toContainText('budget');
+    await discuss.getByRole('button', { name: 'Close', exact: true }).click();
+
+    // Another editor reads the saved note and replies.
+    const editor = await site.login('editor');
+    await site.open(editor, 'read/' + pageId);
+    const editorDiscuss = await openDiscussDialog(editor);
+    await editorDiscuss.getByRole('tab', { name: 'Private notes' }).click();
+    await expect(editorDiscuss).toContainText('Confirm totals');
+    await editorDiscuss.getByRole('button', { name: 'Reply', exact: true }).click();
+    await editorDiscuss.getByRole('textbox', { name: 'Send reply', exact: true }).fill('Confirmed by team');
+    await editorDiscuss.getByRole('button', { name: 'Send reply', exact: true }).click();
+    await expect(editorDiscuss).toContainText('Confirmed by team');
+    await editorDiscuss.getByRole('button', { name: 'Close', exact: true }).click();
+
+    // Nearby words change before the quoted word, then the reading view reloads at the top.
+    await site.post('/wp/v2/pages/' + pageId, {
+        content: filler + '\n' + BLOCK('Revised. Before the budget forecast.'),
+    });
+    await reloadWorkspace(page);
+    await page.evaluate(() => {
+        const scroller = document.querySelector('#wm-content');
+        if (scroller) scroller.scrollTop = 0;
+        window.getSelection()?.removeAllRanges();
+    });
+
+    const fresh = await openDiscussDialog(page);
+    await fresh.getByRole('tab', { name: 'Private notes' }).click();
+    await expect(fresh).toContainText('Confirmed by team');
+    await expect(fresh.locator('blockquote').first()).toHaveText(/budget/);
+    await expect(fresh).not.toContainText('text changed');
+
+    const locate = fresh
+        .locator('blockquote')
+        .first()
+        .getByRole('button')
+        .or(fresh.locator('blockquote').first().getByRole('link'));
+    await expect(locate).toBeVisible();
+    await locate.click();
+
+    await expect(page.getByRole('dialog', { name: 'Discuss' })).toHaveCount(0);
+    await expect.poll(() => page.evaluate(() => String(window.getSelection()))).toBe('budget');
+    const inView = await page.evaluate(() => {
+        const sel = window.getSelection();
+        if (!sel || !sel.rangeCount) return false;
+        const rect = sel.getRangeAt(0).getBoundingClientRect();
+        const scroller = document.querySelector('#wm-content')?.getBoundingClientRect();
+        if (!scroller) return rect.top >= 0 && rect.bottom <= window.innerHeight;
+        return rect.height > 0 && rect.top >= scroller.top - 2 && rect.bottom <= scroller.bottom + 2;
+    });
+    expect(inView, 'Located quote should be scrolled into view').toBe(true);
+
+    // Non-editor reader still sees no private notes or anchor controls.
+    const reader = await site.login('reader');
+    await site.open(reader, 'read/' + pageId);
+    const readerDiscuss = await openDiscussDialog(reader);
+    await expect(readerDiscuss.getByRole('tab', { name: 'Private notes' })).toHaveCount(0);
+    await expect(readerDiscuss).not.toContainText('Confirm totals');
+    await expect(readerDiscuss).not.toContainText('Confirmed by team');
+});
+
+test('#64 reading note disambiguates repeated quotes and handles ambiguous and orphaned anchors safely', async ({
+    page,
+    site,
+}) => {
+    const filler = Array.from({ length: 16 }, (_, i) => BLOCK(`Spacer paragraph ${i + 1} between sections.`)).join('\n');
+    const pageId = await site.createPage(
+        'Repeated Budget Notes',
+        BLOCK('Draft budget overview for Q1.') + '\n' + filler + '\n' + BLOCK('Final budget forecast for Q2.')
+    );
+
+    await site.open(page, 'read/' + pageId);
+    // Select the SECOND occurrence of "budget" in the lower paragraph.
+    const selectedSecond = await page.evaluate(() => {
+        const target = Array.from(document.querySelectorAll('.wm-doc-body p')).find((el) =>
+            el.textContent.includes('Final budget forecast for Q2.')
+        );
+        if (!target || !target.firstChild) return false;
+        const idx = target.firstChild.data.indexOf('budget');
+        if (idx < 0) return false;
+        const range = document.createRange();
+        range.setStart(target.firstChild, idx);
+        range.setEnd(target.firstChild, idx + 6);
+        const sel = window.getSelection();
+        sel.removeAllRanges();
+        sel.addRange(range);
+        return sel.toString() === 'budget';
+    });
+    expect(selectedSecond).toBe(true);
+
+    const discuss = await openDiscussDialog(page);
+    await discuss.getByRole('tab', { name: 'Private notes' }).click();
+    await discuss.getByRole('textbox', { name: 'Add note', exact: true }).fill('Verify Q2 numbers');
+    await discuss.getByRole('button', { name: 'Add note', exact: true }).click();
+    await expect(discuss).toContainText('Verify Q2 numbers');
+    await discuss.getByRole('button', { name: 'Close', exact: true }).click();
+
+    // Seed an uncontextualized note whose quote appears twice (genuinely ambiguous).
+    await site.post(`/wp-mem/v1/sharing/pages/${pageId}/notes`, {
+        content: 'Unscoped note without context',
+        anchor: { quote: 'budget' },
+    });
+
+    // Nearby words change before both sections, then reload at the top.
+    await site.post('/wp/v2/pages/' + pageId, {
+        content:
+            BLOCK('Intro update. Draft budget overview for Q1.') +
+            '\n' +
+            filler +
+            '\n' +
+            BLOCK('Updated budget forecast for Q2.'),
+    });
+    await reloadWorkspace(page);
+    await page.evaluate(() => {
+        const scroller = document.querySelector('#wm-content');
+        if (scroller) scroller.scrollTop = 0;
+        window.getSelection()?.removeAllRanges();
+    });
+
+    const reopened = await openDiscussDialog(page);
+    await reopened.getByRole('tab', { name: 'Private notes' }).click();
+
+    // Ambiguous note must not offer a jump control that guesses an occurrence.
+    const ambiguousCard = reopened
+        .getByText('Unscoped note without context', { exact: true })
+        .locator('xpath=ancestor::div[blockquote][1]');
+    await expect(ambiguousCard.locator('blockquote').first()).toContainText('budget (multiple matches)');
+    await expect(
+        ambiguousCard.locator('blockquote').first().getByRole('button').or(ambiguousCard.locator('blockquote').first().getByRole('link'))
+    ).toHaveCount(0);
+
+    // Contextualized note resolves cleanly to the second occurrence and scrolls it into view.
+    const contextualCard = reopened
+        .getByText('Verify Q2 numbers', { exact: true })
+        .locator('xpath=ancestor::div[blockquote][1]');
+    const locateSecond = contextualCard
+        .locator('blockquote')
+        .first()
+        .getByRole('button')
+        .or(contextualCard.locator('blockquote').first().getByRole('link'));
+    await expect(locateSecond).toBeVisible();
+    await locateSecond.click();
+
+    await expect(page.getByRole('dialog', { name: 'Discuss' })).toHaveCount(0);
+    const located = await page.evaluate(() => {
+        const sel = window.getSelection();
+        if (!sel || !sel.rangeCount) return { text: '', paragraph: '' };
+        const range = sel.getRangeAt(0);
+        const p =
+            range.startContainer.nodeType === Node.TEXT_NODE
+                ? range.startContainer.parentElement?.closest('p')
+                : range.startContainer.closest?.('p');
+        return { text: String(sel), paragraph: p?.textContent || '' };
+    });
+    expect(located.text).toBe('budget');
+    expect(located.paragraph).toContain('Updated budget forecast for Q2.');
+
+    // Delete all occurrences of "budget": both notes become orphaned with no jump control.
+    await site.post('/wp/v2/pages/' + pageId, {
+        content: BLOCK('Audited summary approved by finance.'),
+    });
+    await reloadWorkspace(page);
+    const afterDelete = await openDiscussDialog(page);
+    await afterDelete.getByRole('tab', { name: 'Private notes' }).click();
+    await expect(afterDelete.locator('blockquote')).toHaveCount(2);
+    for (let i = 0; i < 2; i++) {
+        const quoteEl = afterDelete.locator('blockquote').nth(i);
+        await expect(quoteEl).toContainText('budget (text changed)');
+        await expect(quoteEl.getByRole('button').or(quoteEl.getByRole('link'))).toHaveCount(0);
+    }
+});
+
+test('#64 preserves Show in editor in the block editor while reading view navigates back to the quote', async ({
+    page,
+    site,
+}) => {
+    const pageId = await site.createPage('Editor And Reader Anchor', BLOCK('Before the budget forecast.'));
+
+    await site.open(page, 'edit/' + pageId);
+    const editorFrame = page.frameLocator('iframe.wm-editor');
+    const canvas = editorFrame.frameLocator('iframe[name="editor-canvas"]');
+    await expect(canvas.locator('p', { hasText: 'Before the budget forecast.' })).toBeVisible();
+
+    // Read the live Gutenberg block clientId and create an editor-anchored note.
+    const blockId = await page.evaluate(() => {
+        const frame = document.querySelector('iframe.wm-editor');
+        const blocks = frame?.contentWindow?.wp?.data?.select('core/block-editor')?.getBlocks?.() || [];
+        return blocks[0]?.clientId || '';
+    });
+    expect(blockId).not.toBe('');
+
+    await site.post(`/wp-mem/v1/sharing/pages/${pageId}/notes`, {
+        content: 'Check this paragraph in both views.',
+        anchor: {
+            quote: 'budget',
+            blockId,
+            prefix: 'Before the ',
+            suffix: ' forecast.',
+        },
+    });
+
+    // In edit view, native "Show in editor" is preserved and focuses the block.
+    const editDiscuss = await openDiscussDialog(page);
+    await editDiscuss.getByRole('tab', { name: 'Private notes' }).click();
+    const showInEditor = editDiscuss.locator('blockquote').first().getByRole('button', { name: 'Show in editor', exact: true });
+    await expect(showInEditor).toBeVisible();
+    await showInEditor.click();
+    await expect
+        .poll(() =>
+            page.evaluate(() => {
+                const frame = document.querySelector('iframe.wm-editor');
+                return frame?.contentWindow?.wp?.data?.select('core/block-editor')?.getSelectedBlockClientId?.() || '';
+            })
+        )
+        .toBe(blockId);
+    await editDiscuss.getByRole('button', { name: 'Close', exact: true }).click();
+
+    // Switch to reading view and verify the quote navigates back and selects "budget".
+    await page.locator('#wm-page-actions').getByRole('button', { name: 'Read', exact: true }).click();
+    await expect(page.locator('.wm-doc-body')).toContainText('Before the budget forecast.');
+    const readDiscuss = await openDiscussDialog(page);
+    await readDiscuss.getByRole('tab', { name: 'Private notes' }).click();
+    const locateInPage = readDiscuss
+        .locator('blockquote')
+        .first()
+        .getByRole('button')
+        .or(readDiscuss.locator('blockquote').first().getByRole('link'));
+    await expect(locateInPage).toBeVisible();
+    await expect(locateInPage).not.toHaveText('Show in editor');
+    await locateInPage.click();
+
+    await expect(page.getByRole('dialog', { name: 'Discuss' })).toHaveCount(0);
+    await expect.poll(() => page.evaluate(() => String(window.getSelection()))).toBe('budget');
+});
+
 // #65 — Resolve and reopen discussion threads
 
 test('#65 editor resolves a private note thread and reviews it under resolved notes', async ({ page, site }) => {
