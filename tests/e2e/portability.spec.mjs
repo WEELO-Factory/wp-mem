@@ -1,6 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { test, expect } from './fixtures.mjs';
+import { PDF_BYTES, PNG_BYTES } from './media.mjs';
 
 const TINY_PNG = Buffer.from(
     'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=',
@@ -190,6 +191,283 @@ test('#70 skips unsafe archive entries and reports unresolved references while i
     await expect(page.locator('.wm-doc-body')).toContainText('Missing guide');
     await expect(page.locator('#wm-tree')).toContainText('Safe Notes');
     await expect(page.locator('#wm-tree')).not.toContainText('Escaped Page');
+});
+
+test('#70 imports a real Notion export with stripped companion folders, _all CSV deduplication, task rows, single headings, and assets', async ({
+    page,
+    site,
+}) => {
+    const zipBuffer = buildZip([
+        {
+            path: 'Private & Shared/WMQA19 Atlas feed0000000000000000000000000003.md',
+            content: [
+                '# WMQA19 Atlas',
+                '',
+                'Project briefing and decisions',
+                '',
+                '# Release plan',
+                '',
+                '[Atlas Tasks](WMQA19%20Atlas/Atlas%20Tasks%20feed0000000000000000000000000006.csv)',
+                '',
+                '[WMQA19 Review](WMQA19%20Atlas/WMQA19%20Review%20feed0000000000000000000000000004.md)',
+            ].join('\n'),
+        },
+        {
+            path: 'Private & Shared/WMQA19 Atlas/Atlas Tasks feed0000000000000000000000000006.csv',
+            content:
+                '\uFEFFName,Status,Status 1\r\nCheck permissions,Not started,Not started\r\nVerify links,Not started,Not started',
+        },
+        {
+            path: 'Private & Shared/WMQA19 Atlas/Atlas Tasks feed0000000000000000000000000006_all.csv',
+            content:
+                '\uFEFFName,Status,Status 1\r\nCheck permissions,Not started,Not started\r\nVerify links,Not started,Not started',
+        },
+        {
+            path: 'Private & Shared/WMQA19 Atlas/WMQA19 Review feed0000000000000000000000000004.md',
+            content: [
+                '# WMQA19 Review',
+                '',
+                'Atlas launch review and open questions.',
+                '',
+                '[WMQA19 Schedule](WMQA19%20Review/WMQA19%20Schedule%20feed0000000000000000000000000005.md)',
+            ].join('\n'),
+        },
+        {
+            path: 'Private & Shared/WMQA19 Atlas/Atlas Tasks/Verify links feed0000000000000000000000000001.md',
+            content: '# Verify links\n\nStatus: Not started\nStatus 1: Not started',
+        },
+        {
+            path: 'Private & Shared/WMQA19 Atlas/Atlas Tasks/Check permissions feed0000000000000000000000000002.md',
+            content: '# Check permissions\n\nStatus: Not started\nStatus 1: Not started',
+        },
+        {
+            path: 'Private & Shared/WMQA19 Atlas/WMQA19 Review/WMQA19 Schedule feed0000000000000000000000000005.md',
+            content: [
+                '# WMQA19 Schedule',
+                '',
+                'Milestones and links',
+                '',
+                '![atlas.png](WMQA19%20Schedule/atlas.png)',
+                '',
+                '[brief.pdf](WMQA19%20Schedule/brief.pdf)',
+            ].join('\n'),
+        },
+        {
+            path: 'Private & Shared/WMQA19 Atlas/WMQA19 Review/WMQA19 Schedule/atlas.png',
+            content: PNG_BYTES,
+        },
+        {
+            path: 'Private & Shared/WMQA19 Atlas/WMQA19 Review/WMQA19 Schedule/brief.pdf',
+            content: PDF_BYTES,
+        },
+    ]);
+
+    await site.open(page);
+    const dialog = await openImportDialog(page);
+    await chooseFile(page, dialog, {
+        name: 'atlas.zip',
+        mimeType: 'application/zip',
+        buffer: zipBuffer,
+    });
+
+    await expect(dialog.getByText('3 pages · 1 databases · 2 attachments')).toBeVisible();
+    await expect(dialog.locator('.components-notice.is-warning')).toHaveCount(0);
+
+    const [importResp] = await Promise.all([
+        page.waitForResponse((r) => decodeURIComponent(r.url()).includes('/transfer/import')),
+        dialog.getByRole('button', { name: 'Import', exact: true }).click(),
+    ]);
+    expect(importResp.ok()).toBe(true);
+    const imported = await importResp.json();
+
+    const complete = page.getByRole('dialog', { name: 'Import complete' });
+    await expect(complete).toBeVisible();
+    await expect(complete.locator('.components-notice.is-warning')).toHaveCount(0);
+
+    expect(imported.pages).toHaveLength(3);
+    expect(imported.databases).toHaveLength(1);
+    expect(imported.assets).toHaveLength(2);
+    expect(imported.warnings).toHaveLength(0);
+
+    const ids = ['WMQA19 Atlas', 'WMQA19 Review', 'WMQA19 Schedule'].map(
+        (name) => imported.pages.find((x) => x.title === name)?.id
+    );
+    expect(ids.every((id) => Number.isInteger(id) && id > 0)).toBe(true);
+
+    const docs = await Promise.all(ids.map((id) => site.api('GET', `/wp/v2/pages/${id}?context=edit`)));
+    expect(docs.map((d) => d.parent)).toEqual([0, ids[0], ids[1]]);
+
+    const db = imported.databases[0];
+    const dbData = await site.api('GET', `/wp-mem/v1/databases/${db.id}`);
+    expect(dbData.records.map((r) => r.title).sort()).toEqual(['Check permissions', 'Verify links']);
+
+    // Navigate from Atlas -> Review -> Schedule, checking single title headings and working links.
+    await complete.getByRole('button', { name: 'WMQA19 Atlas' }).click();
+    await expect(page.locator('#wm-content > article > h1')).toHaveText('WMQA19 Atlas');
+    await expect(page.getByRole('heading', { name: 'WMQA19 Atlas', exact: true })).toHaveCount(1);
+    await expect(page.getByRole('heading', { name: 'Release plan', exact: true })).toHaveCount(1);
+    await expect(page.locator('#wm-tree')).not.toContainText('Check permissions');
+    await expect(page.locator('#wm-tree')).not.toContainText('Verify links');
+
+    const reviewLink = page.locator('.wm-doc-body a', { hasText: 'WMQA19 Review' }).first();
+    await expect(reviewLink).toHaveAttribute('href', new RegExp(`/read/${ids[1]}$`));
+    await reviewLink.click();
+
+    await expect(page.locator('#wm-content > article > h1')).toHaveText('WMQA19 Review');
+    await expect(page.getByRole('heading', { name: 'WMQA19 Review', exact: true })).toHaveCount(1);
+    await expect(page.locator('#wm-breadcrumbs')).toContainText('WMQA19 Atlas');
+
+    const scheduleLink = page.locator('.wm-doc-body a', { hasText: 'WMQA19 Schedule' }).first();
+    await expect(scheduleLink).toHaveAttribute('href', new RegExp(`/read/${ids[2]}$`));
+    await scheduleLink.click();
+
+    await expect(page.locator('#wm-content > article > h1')).toHaveText('WMQA19 Schedule');
+    await expect(page.getByRole('heading', { name: 'WMQA19 Schedule', exact: true })).toHaveCount(1);
+    await expect(page.locator('#wm-breadcrumbs')).toContainText('WMQA19 Atlas');
+    await expect(page.locator('#wm-breadcrumbs')).toContainText('WMQA19 Review');
+
+    const imgUrl = await page.locator('.wm-doc-body img').first().getAttribute('src');
+    const pdfUrl = await page.locator('.wm-doc-body a').first().getAttribute('href');
+    const imgRes = await page.request.get(imgUrl);
+    const pdfRes = await page.request.get(pdfUrl);
+    expect(imgRes.ok()).toBe(true);
+    expect(pdfRes.ok()).toBe(true);
+    expect((await imgRes.body()).equals(PNG_BYTES)).toBe(true);
+    expect((await pdfRes.body()).equals(PDF_BYTES)).toBe(true);
+
+    // Follow breadcrumb back to Atlas and open the linked Atlas Tasks database.
+    await page.locator('#wm-breadcrumbs').getByRole('button', { name: 'WMQA19 Atlas' }).click();
+    await page.locator('.wm-doc-body a', { hasText: 'Atlas Tasks' }).first().click();
+    await expect(page.locator('#wm-content .wm-database h1')).toHaveText('Atlas Tasks');
+    await expect(page.locator('#wm-content')).toContainText('Check permissions');
+    await expect(page.locator('#wm-content')).toContainText('Verify links');
+});
+
+test('#70 preserves same-name sibling pages, reports ambiguous folders, and enforces import permissions', async ({
+    page,
+    site,
+}) => {
+    const zipBuffer = buildZip([
+        {
+            path: 'Notes 11111111111111111111111111111111.md',
+            content:
+                '# Notes\n\nAlpha notes.\n\n[Alpha Child](Notes/Alpha%20Child%2044444444444444444444444444444444.md)\n',
+        },
+        {
+            path: 'Notes 22222222222222222222222222222222.md',
+            content: '# Notes\n\nBeta notes.\n',
+        },
+        {
+            path: 'Notes/Alpha Child 44444444444444444444444444444444.md',
+            content: '# Alpha Child\n\nBelongs to Alpha.\n',
+        },
+        {
+            path: 'Notes/Ambiguous Child 55555555555555555555555555555555.md',
+            content: '# Ambiguous Child\n\nUnlinked child in shared folder name.\n',
+        },
+        {
+            path: 'Index 33333333333333333333333333333333.md',
+            content: [
+                '# Index',
+                '',
+                '- [Alpha](Notes%2011111111111111111111111111111111.md)',
+                '- [Beta](Notes%2022222222222222222222222222222222.md)',
+                '- [Docs](https://wordpress.org/documentation/)',
+            ].join('\n'),
+        },
+    ]);
+
+    await site.open(page);
+    const dialog = await openImportDialog(page);
+    await chooseFile(page, dialog, {
+        name: 'same-name.zip',
+        mimeType: 'application/zip',
+        buffer: zipBuffer,
+    });
+
+    await expect(dialog.getByText('5 pages · 0 databases · 0 attachments')).toBeVisible();
+    await expect(dialog).toContainText('Notes/Ambiguous Child 55555555555555555555555555555555.md');
+
+    const [importResp] = await Promise.all([
+        page.waitForResponse((r) => decodeURIComponent(r.url()).includes('/transfer/import')),
+        dialog.getByRole('button', { name: 'Import', exact: true }).click(),
+    ]);
+    expect(importResp.ok()).toBe(true);
+    const imported = await importResp.json();
+    expect(imported.pages).toHaveLength(5);
+    expect(imported.warnings.map((w) => w.code)).toEqual(['ambiguous_parent']);
+
+    const byPath = Object.fromEntries(imported.pages.map((p) => [p.path, p]));
+    const alphaId = byPath['Notes 11111111111111111111111111111111.md'].id;
+    const betaId = byPath['Notes 22222222222222222222222222222222.md'].id;
+    const alphaChildId = byPath['Notes/Alpha Child 44444444444444444444444444444444.md'].id;
+    const ambiguousChildId = byPath['Notes/Ambiguous Child 55555555555555555555555555555555.md'].id;
+    const indexId = byPath['Index 33333333333333333333333333333333.md'].id;
+    expect(alphaId).not.toBe(betaId);
+
+    const [alphaChildDoc, ambiguousChildDoc] = await Promise.all([
+        site.api('GET', `/wp/v2/pages/${alphaChildId}?context=edit`),
+        site.api('GET', `/wp/v2/pages/${ambiguousChildId}?context=edit`),
+    ]);
+    expect(alphaChildDoc.parent).toBe(alphaId);
+    expect(ambiguousChildDoc.parent).toBe(0);
+
+    await site.open(page, `read/${indexId}`);
+    await expect(page.locator('.wm-doc-body a', { hasText: 'Alpha' })).toHaveAttribute('href', new RegExp(`/read/${alphaId}$`));
+    await expect(page.locator('.wm-doc-body a', { hasText: 'Beta' })).toHaveAttribute('href', new RegExp(`/read/${betaId}$`));
+    await expect(page.locator('.wm-doc-body a', { hasText: 'Docs' })).toHaveAttribute('href', 'https://wordpress.org/documentation/');
+
+    // Read-only subscriber sees no Import control and is rejected by the REST importer endpoints.
+    const readerPage = await site.login('reader');
+    await site.open(readerPage);
+    await expect(readerPage.locator('#wm-sidebar button[data-wm-action="import"]')).toHaveCount(0);
+
+    const readerStatus = await readerPage.evaluate(async (bytes) => {
+        const results = {};
+        for (const action of ['preview', 'import']) {
+            const body = new FormData();
+            body.append('file', new File([new Uint8Array(bytes)], 'same-name.zip', { type: 'application/zip' }));
+            try {
+                await wp.apiFetch({ path: '/wp-mem/v1/transfer/' + action, method: 'POST', body });
+                results[action] = 200;
+            } catch (err) {
+                results[action] = err?.data?.status ?? 0;
+            }
+        }
+        return results;
+    }, Array.from(zipBuffer));
+    expect(readerStatus).toEqual({ preview: 403, import: 403 });
+
+    // Malformed ZIP fails with 400 and importing under a trashed parent fails with 403.
+    const trashedId = await site.createPage('Trashed Destination', '<!-- wp:paragraph --><p>Temp</p><!-- /wp:paragraph -->');
+    await site.post(`/wp-mem/v1/transfer/trash/${trashedId}`, {});
+
+    const boundaryStatus = await page.evaluate(
+        async ({ validBytes, parentId }) => {
+            const out = {};
+            const badBody = new FormData();
+            badBody.append('file', new File([new TextEncoder().encode('not-a-zip')], 'broken.zip', { type: 'application/zip' }));
+            try {
+                await wp.apiFetch({ path: '/wp-mem/v1/transfer/preview', method: 'POST', body: badBody });
+                out.badZip = 200;
+            } catch (err) {
+                out.badZip = err?.data?.status ?? 0;
+            }
+
+            const trashBody = new FormData();
+            trashBody.append('file', new File([new Uint8Array(validBytes)], 'same-name.zip', { type: 'application/zip' }));
+            trashBody.append('parentId', String(parentId));
+            try {
+                await wp.apiFetch({ path: '/wp-mem/v1/transfer/import', method: 'POST', body: trashBody });
+                out.trashedParent = 200;
+            } catch (err) {
+                out.trashedParent = err?.data?.status ?? 0;
+            }
+            return out;
+        },
+        { validBytes: Array.from(zipBuffer), parentId: trashedId }
+    );
+    expect(boundaryStatus).toEqual({ badZip: 400, trashedParent: 403 });
 });
 
 test('#71 imports a Markdown file with headings, lists, and safe links into an editable document', async ({
