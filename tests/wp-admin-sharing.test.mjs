@@ -648,6 +648,20 @@ check(
 
 check(
     62,
+    'activePresenceRoster',
+    'A response delayed beyond the presence window cannot revive expired collaborators.',
+    {
+        participants: [{ sessionId: 'stale', mode: 'editing', lastSeen: 1000 }],
+        serverTime: 1000,
+        requestedAtMs: 50000,
+        receivedAtMs: 85000,
+        nowMs: 85001,
+    },
+    [],
+);
+
+check(
+    62,
     'formatPresenceParticipant',
     'Formatting an active Edit together writer includes editing mode and block label.',
     {

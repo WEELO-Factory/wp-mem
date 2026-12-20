@@ -175,7 +175,14 @@ export function Sharing({ children }) {
         base.current = Number(details.data?.page?.revision || 0);
         cursor.current = {};
         draft.current = null;
-        update({});
+        // The initial roster also needs to expire if the very first heartbeat stalls.
+        const initialTime = Date.now();
+        update({
+            participants: details.data?.presence ?? [],
+            serverTime: details.data?.serverTime,
+            requestedAtMs: initialTime,
+            checkedAtMs: initialTime,
+        });
         const sendLeave = () => {
             if (revoked) return;
             post(app, path + '/presence/leave', { session_id }).catch(() => {});
@@ -232,6 +239,7 @@ export function Sharing({ children }) {
                 sessionId: session_id,
                 cursor: cursor.current,
             });
+            const requestedAtMs = Date.now();
             const request = app.api(path + '/presence', {
                 method: 'POST',
                 data: payload,
@@ -258,11 +266,11 @@ export function Sharing({ children }) {
                     result.serverTime !== undefined &&
                     Number.isFinite(Number(result.serverTime))
                         ? Number(result.serverTime)
-                        : Math.floor(receivedAtMs / 1000);
+                        : Math.floor(requestedAtMs / 1000);
                 update((previous) => ({
                     ...result,
                     serverTime,
-                    receivedAtMs,
+                    requestedAtMs,
                     checkedAtMs: receivedAtMs,
                     local: previous.local,
                     conflict: remoteRevision > base.current,
@@ -372,26 +380,28 @@ export function Sharing({ children }) {
     }, [controls.presence, mode, dialog]);
 
     useEffect(() => {
-        if (!controls.presence || !state.participants?.length || !Number.isFinite(state.receivedAtMs)) return;
+        if (!controls.presence || !state.participants?.length || !Number.isFinite(state.requestedAtMs)) return;
         const serverTime = Number(state.serverTime);
         if (!Number.isFinite(serverTime)) return;
-        const nowMs = Date.now();
-        const effectiveNow = serverTime + Math.max(0, (nowMs - state.receivedAtMs) / 1000);
+        // Schedule from the last rendered state. If the tab slept before this effect ran,
+        // process an overdue expiry immediately instead of skipping that participant.
+        const effectiveNow = serverTime + Math.max(0, (state.checkedAtMs - state.requestedAtMs) / 1000);
         let earliestRemainingMs = Infinity;
         for (const entry of state.participants) {
             const lastSeen = Number(entry?.lastSeen || 0);
             if (!Number.isFinite(lastSeen) || lastSeen <= 0) continue;
             const remainingMs = (lastSeen + PRESENCE_TTL_SECONDS - effectiveNow) * 1000;
-            if (remainingMs > 0 && remainingMs < earliestRemainingMs) {
+            if (remainingMs >= 0 && remainingMs < earliestRemainingMs) {
                 earliestRemainingMs = remainingMs;
             }
         }
         if (!Number.isFinite(earliestRemainingMs)) return;
+        const elapsedMs = Math.max(0, Date.now() - state.checkedAtMs);
         const expiryTimer = setTimeout(() => {
             update((previous) => ({ ...previous, checkedAtMs: Date.now() }));
-        }, Math.ceil(earliestRemainingMs) + 50);
+        }, Math.max(0, Math.ceil(earliestRemainingMs) + 50 - elapsedMs));
         return () => clearTimeout(expiryTimer);
-    }, [controls.presence, state.participants, state.serverTime, state.receivedAtMs, state.checkedAtMs]);
+    }, [controls.presence, state.participants, state.serverTime, state.requestedAtMs, state.checkedAtMs]);
 
     const reportCursor = (next, { immediate = false } = {}) => {
         const prev = cursor.current || {};
@@ -413,7 +423,7 @@ export function Sharing({ children }) {
     const participants = activePresenceRoster({
         participants: state.participants ?? details.data?.presence ?? [],
         serverTime: state.participants ? state.serverTime : details.data?.serverTime,
-        receivedAtMs: state.participants ? state.receivedAtMs : null,
+        requestedAtMs: state.requestedAtMs,
         nowMs: state.checkedAtMs ?? Date.now(),
     });
 
