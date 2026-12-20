@@ -166,6 +166,43 @@ export function isEditableTarget(target) {
 }
 
 /**
+ * Resolve navigation arguments for a workspace search result (#35).
+ *
+ * Comment results pass an ephemeral discussion target on the read route while
+ * keeping page, post, and record navigation on plain `#/read/<id>`.
+ *
+ * @param {object} item Search result payload.
+ * @returns {{ view: 'read', id: number, options?: { scope: 'comment'|'note', threadId: string } } | null}
+ */
+export function searchResultNavigation(item) {
+    if (!item || typeof item !== 'object') {
+        return null;
+    }
+
+    const route = item.route && typeof item.route === 'object' ? item.route : null;
+    const rawPageId =
+        item.pageId ?? route?.id ?? (item.type === 'comment' ? 0 : (item.objectId ?? item.id));
+    const pageId = Number(rawPageId);
+    if (!Number.isSafeInteger(pageId) || pageId <= 0) {
+        return null;
+    }
+
+    if (item.type === 'comment') {
+        const discussion = route?.discussion && typeof route.discussion === 'object' ? route.discussion : null;
+        const fromTypedId =
+            typeof item.id === 'string' && /^comment:(\d+)$/.test(item.id) ? item.id.slice(8) : '';
+        const rawThreadId = discussion?.threadId ?? item.commentId ?? item.objectId ?? fromTypedId;
+        const threadId = rawThreadId === null || rawThreadId === undefined ? '' : String(rawThreadId).trim();
+        const scope = discussion?.scope === 'note' ? 'note' : 'comment';
+        if (threadId) {
+            return { view: 'read', id: pageId, options: { scope, threadId } };
+        }
+    }
+
+    return { view: 'read', id: pageId };
+}
+
+/**
  * Normalize workspace search filter state.
  *
  * @param {object} raw

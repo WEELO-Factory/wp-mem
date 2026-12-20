@@ -112,7 +112,23 @@ const fetch = async ({ path, method = 'GET', data }) => {
     if (route === '/tree/expanded') return { expanded: [2] };
     if (route === '/tree/pin') return { pins: [9], pinItems: [pages[1]] };
     if (route === '/inbox') return { items: [], unread: 0 };
-    if (route === '/search') return { results: [], authors: [] };
+    if (route === '/search') {
+        return {
+            results: [
+                {
+                    id: 'comment:44',
+                    objectId: 44,
+                    commentId: 44,
+                    pageId: 9,
+                    type: 'comment',
+                    title: 'Review',
+                    snippet: 'Confirm rollback plan in Discuss.',
+                    route: { view: 'read', id: 9, discussion: { scope: 'comment', threadId: '44' } },
+                },
+            ],
+            authors: [],
+        };
+    }
     if (route === '/document/9')
         return {
             ...pages[1],
@@ -170,11 +186,42 @@ const fetch = async ({ path, method = 'GET', data }) => {
         return {
             page: { id: 9, title: 'Review', revision: 1 },
             access: { read: true, comment: true, edit: true, share: true },
-            counts: {},
+            counts: { comments: 2 },
             links: [],
             invites: [],
             grants: [],
             presence: [],
+        };
+    if (route === '/sharing/pages/9/discussions')
+        return {
+            pageId: 9,
+            commentsOpen: true,
+            canComment: true,
+            canEdit: true,
+            comments: [
+                {
+                    id: 41,
+                    parentId: 0,
+                    authorId: 1,
+                    authorName: 'Test Person',
+                    content: 'Initial review thread.',
+                    mentions: [],
+                    createdAt: '2026-04-12T10:00:00Z',
+                    replies: [
+                        {
+                            id: 44,
+                            parentId: 41,
+                            authorId: 1,
+                            authorName: 'Test Person',
+                            content: 'Confirm rollback plan in Discuss.',
+                            mentions: [],
+                            createdAt: '2026-04-12T10:05:00Z',
+                            replies: [],
+                        },
+                    ],
+                },
+            ],
+            notes: [],
         };
     if (route === '/sharing/pages/9/presence' || route === '/sharing/pages/9/presence/leave')
         return { participants: [], revision: 1 };
@@ -265,6 +312,21 @@ try {
     await app.go('inbox');
     await settle();
     assert.equal(app.route.view, 'inbox');
+    // Clicking a comment search result opens Discuss and focuses the exact reply once.
+    await app.go('read', 9, { scope: 'comment', threadId: '44' });
+    for (let i = 0; i < 6 && !document.querySelector('[data-wm-discussion-item="comment:44"]'); i += 1) {
+        await settle();
+    }
+    assert.equal(location.hash, '#/read/9');
+    const focusedReply = document.querySelector('[data-wm-discussion-item="comment:44"]');
+    assert(focusedReply, 'Discuss must open and render the targeted reply');
+    assert.equal(focusedReply.getAttribute('aria-current'), 'true');
+    assert.equal(document.activeElement, focusedReply);
+    document.activeElement.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', keyCode: 27, bubbles: true })
+    );
+    await settle();
+    assert.equal(document.querySelector('.components-modal__frame'), null);
     await app.go('edit', 9);
     await settle();
     assert.match(q('#wm-content iframe')?.src || '', /wp_mem_embed=1/);

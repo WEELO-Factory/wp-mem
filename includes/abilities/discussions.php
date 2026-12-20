@@ -730,7 +730,9 @@ wp_mem_mcp_register(
 		return wp_mem_mcp_request( 'GET', '/sharing/pages/' . (int) $input['pageId'] . '/discussions' );
 	},
 	static function ( array $input ) {
-		return wp_mem_sharing_can( (int) ( $input['pageId'] ?? 0 ), 'read', get_current_user_id() );
+		$page_id = (int) ( $input['pageId'] ?? 0 );
+		return null !== wp_mem_sharing_get_valid_page( $page_id )
+			&& wp_mem_sharing_can( $page_id, 'read', get_current_user_id() );
 	},
 	array(
 		'pageId'       => array( 'type' => 'integer' ),

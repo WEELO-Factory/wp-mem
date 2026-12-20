@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { test, expect } from './fixtures.mjs';
 
 function sidebarPanel(page, title) {
@@ -711,6 +712,317 @@ test('#35 enforces permissions in workspace search without leaking restricted pa
     await readerSearch.fill('payroll');
     await expect(readerResults).toContainText('No matching results.');
     await expect(readerResults).not.toContainText('Payroll Schedule');
+});
+
+test('#35 opens Discuss focused on the matching comment while pages and records keep Discuss closed', async ({
+    page,
+    site,
+}) => {
+    const guideId = await site.createPage('Storage Migration Guide', '<p>Step-by-step migration checklist.</p>', {
+        comment_status: 'open',
+    });
+    const archId = await site.createPage('Architecture Notes', '<p>System topology overview.</p>', {
+        comment_status: 'open',
+    });
+    const createdComment = await site.post(`/wp-mem/v1/sharing/pages/${archId}/comments`, {
+        content: 'We need a rollback plan for the migration window.',
+    });
+    const commentId = createdComment.commentId;
+    const createdDb = await site.post('/wp-mem/v1/databases', { title: 'Ops Tracker' });
+    const dbId = createdDb.database?.id ?? createdDb.id;
+    const createdRecord = await site.post(`/wp-mem/v1/databases/${dbId}/records`, {
+        title: 'Cutover Runbook',
+        content: '<p>Verify migration metrics before switching traffic.</p>',
+    });
+    const recordId = createdRecord.record.id;
+
+    await site.open(page, 'home');
+    const searchModal = page.getByRole('dialog', { name: 'Search workspace' });
+    const searchBox = searchModal.getByRole('searchbox', { name: 'Search' });
+    const results = searchModal.getByRole('menu', { name: 'Results and actions' });
+    const discuss = page.getByRole('dialog', { name: 'Discuss' });
+
+    // Record result opens the record page without opening Discuss.
+    await page.locator('#wm-sidebar [data-wm-action="search"]').click();
+    await searchBox.fill('migration');
+    await results.getByRole('menuitem', { name: /Cutover Runbook/ }).click();
+    await expect(searchModal).toHaveCount(0);
+    await expect(page).toHaveURL(new RegExp(`#/read/${recordId}$`));
+    await expect(page.locator('#wm-content h1')).toHaveText('Cutover Runbook');
+    await expect(discuss).toHaveCount(0);
+
+    // Page result opens the page without opening Discuss.
+    await page.locator('#wm-sidebar [data-wm-action="search"]').click();
+    await searchBox.fill('migration');
+    await results.getByRole('menuitem', { name: /Storage Migration Guide/ }).click();
+    await expect(searchModal).toHaveCount(0);
+    await expect(page).toHaveURL(new RegExp(`#/read/${guideId}$`));
+    await expect(page.locator('#wm-content h1')).toHaveText('Storage Migration Guide');
+    await expect(discuss).toHaveCount(0);
+
+    // Comment result navigates to #/read/<archId>, opens Discuss, and focuses the exact comment.
+    await page.locator('#wm-sidebar [data-wm-action="search"]').click();
+    await searchBox.fill('migration');
+    await results.getByRole('menuitem', { name: /Architecture Notes/ }).click();
+    await expect(searchModal).toHaveCount(0);
+    await expect(page).toHaveURL(new RegExp(`#/read/${archId}$`));
+    await expect(page.locator('#wm-content h1')).toHaveText('Architecture Notes');
+    await expect(discuss).toBeVisible();
+
+    const target = discuss.locator(`[data-wm-discussion-item="comment:${commentId}"]`);
+    await expect(target).toBeVisible();
+    await expect(target).toContainText('We need a rollback plan for the migration window.');
+    await expect(target).toHaveAttribute('aria-current', 'true');
+    await expect(target).toBeFocused();
+
+    // Closing Discuss does not reopen it; reload and Back also keep route.discussion ephemeral.
+    await discuss.getByRole('button', { name: 'Close' }).click();
+    await expect(discuss).toHaveCount(0);
+
+    await page.reload();
+    await expect(page.locator('#wm-content h1')).toHaveText('Architecture Notes');
+    await expect(discuss).toHaveCount(0);
+
+    await page.locator('#wm-sidebar [data-wm-action="home"]').click();
+    await expect(page).toHaveURL(/#\/home$/);
+    await page.goBack();
+    await expect(page).toHaveURL(new RegExp(`#/read/${archId}$`));
+    await expect(page.locator('#wm-content h1')).toHaveText('Architecture Notes');
+    await expect(discuss).toHaveCount(0);
+
+    // Command palette comment results use the same read-route discussion target.
+    await page.locator('#wm-sidebar [data-wm-action="home"]').click();
+    await page.locator('#wm-content h1').click();
+    await page.keyboard.press('ControlOrMeta+k');
+    const palette = page.getByRole('dialog');
+    await expect(palette).toBeVisible();
+    const paletteInput = palette.locator('input[type="search"], input[role="combobox"], input[type="text"]').first();
+    await paletteInput.fill('rollback plan for the migration window');
+    const paletteOption = palette.getByRole('option', { name: /Architecture Notes · comment/ });
+    await expect(paletteOption).toBeVisible();
+    await paletteOption.click();
+    await expect(page).toHaveURL(new RegExp(`#/read/${archId}$`));
+    await expect(discuss).toBeVisible();
+    await expect(discuss.locator(`[data-wm-discussion-item="comment:${commentId}"]`)).toBeFocused();
+});
+
+test('#35 scrolls and focuses a nested reply inside a crowded discussion and supports same-page comment jumps', async ({
+    page,
+    site,
+}) => {
+    const pageId = await site.createPage('Release Discussion', '<p>Launch readiness tracker.</p>', {
+        comment_status: 'open',
+    });
+
+    const first = await site.post(`/wp-mem/v1/sharing/pages/${pageId}/comments`, {
+        content: 'Alpha opening checkpoint before traffic shift.',
+    });
+    const firstId = first.commentId;
+
+    let lastRootId = firstId;
+    for (let i = 1; i <= 22; i += 1) {
+        const res = await site.post(`/wp-mem/v1/sharing/pages/${pageId}/comments`, {
+            content: `Thread ${i}: routine deployment checklist item with enough text to expand the discussion modal height cleanly.`,
+        });
+        lastRootId = res.commentId;
+    }
+
+    const deepReply = await site.post(`/wp-mem/v1/sharing/pages/${pageId}/comments`, {
+        parent_id: lastRootId,
+        content: 'Zeta nested reply rollback signoff for crowded discussion.',
+    });
+    const deepReplyId = deepReply.commentId;
+
+    await site.open(page, 'home');
+    await page.locator('#wm-sidebar [data-wm-action="search"]').click();
+    const searchModal = page.getByRole('dialog', { name: 'Search workspace' });
+    const searchBox = searchModal.getByRole('searchbox', { name: 'Search' });
+    const results = searchModal.getByRole('menu', { name: 'Results and actions' });
+    const discuss = page.getByRole('dialog', { name: 'Discuss' });
+
+    await searchBox.fill('Zeta nested reply rollback signoff');
+    await results.getByRole('menuitem', { name: /Release Discussion/ }).click();
+
+    await expect(page).toHaveURL(new RegExp(`#/read/${pageId}$`));
+    await expect(discuss).toBeVisible();
+
+    const replyTarget = discuss.locator(`[data-wm-discussion-item="comment:${deepReplyId}"]`);
+    await expect(replyTarget).toBeVisible();
+    await expect(replyTarget).toContainText('Zeta nested reply rollback signoff');
+    await expect(replyTarget).toHaveAttribute('aria-current', 'true');
+    await expect(replyTarget).toBeFocused();
+
+    // Confirm the nested reply is scrolled into the visible area of the modal, below its sticky header.
+    const box = await replyTarget.boundingBox();
+    const contentBox = await discuss.locator('.components-modal__content').boundingBox();
+    const headerBox = await discuss.locator('.components-modal__header').boundingBox();
+    expect(box).not.toBeNull();
+    expect(contentBox).not.toBeNull();
+    expect(headerBox).not.toBeNull();
+    expect(box.y).toBeGreaterThanOrEqual(headerBox.y + headerBox.height - 2);
+    expect(box.y + box.height).toBeLessThanOrEqual(contentBox.y + contentBox.height + 2);
+
+    // Close Discuss while staying on the same page, then jump to the first comment from Search.
+    await page.keyboard.press('Escape');
+    await expect(discuss).toHaveCount(0);
+
+    await page.locator('#wm-sidebar [data-wm-action="search"]').click();
+    await searchBox.fill('Alpha opening checkpoint');
+    await results.getByRole('menuitem', { name: /Release Discussion/ }).click();
+
+    await expect(page).toHaveURL(new RegExp(`#/read/${pageId}$`));
+    await expect(discuss).toBeVisible();
+    const firstTarget = discuss.locator(`[data-wm-discussion-item="comment:${firstId}"]`);
+    await expect(firstTarget).toBeVisible();
+    await expect(firstTarget).toHaveAttribute('aria-current', 'true');
+    await expect(firstTarget).toBeFocused();
+});
+
+test('#35 rechecks access and safely handles read-only viewers, revoked access, deleted comments, and cancelled navigation', async ({
+    page,
+    site,
+    server,
+}) => {
+    const secretId = await site.createPage('Secret Acquisition Terms', '<p>Confidential terms.</p>', {
+        status: 'private',
+    });
+    const sharedId = await site.createPage('Quarterly Operations', '<p>Quarterly status summary.</p>', {
+        status: 'private',
+        comment_status: 'open',
+    });
+    const otherId = await site.createPage(
+        'Draft Scratchpad',
+        '<!-- wp:paragraph -->\n<p>Editable notes.</p>\n<!-- /wp:paragraph -->',
+    );
+
+    // Public comment referencing a private page, plus an editor-only private note.
+    const sharedComment = await site.post(`/wp-mem/v1/sharing/pages/${sharedId}/comments`, {
+        content: `Review quarterly35sync alongside [[page:${secretId}]].`,
+        mentions: [{ type: 'page', id: secretId }],
+    });
+    const sharedCommentId = sharedComment.commentId;
+    // Match the protected metadata WordPress restores from a workspace backup.
+    const restricted = await site.post(`/wp-mem/v1/sharing/pages/${sharedId}/comments`, {
+        parent_id: sharedCommentId,
+        content: 'Editor-only reply to quarterly35sync.',
+    });
+    const markPrivate = `
+        $_SERVER['HTTP_HOST'] = '127.0.0.1';
+        $_SERVER['SERVER_PORT'] = 80;
+        $_SERVER['REQUEST_URI'] = '/';
+        require 'wordpress/wp-load.php';
+        if (!update_comment_meta((int) $argv[1], '_wp_mem_private', '1')) exit(1);
+    `;
+    execFileSync('php', ['-r', markPrivate, String(restricted.commentId)], {
+        cwd: process.env.WP_MEM_E2E_ROOT,
+        env: { ...process.env, WP_MEM_E2E_STATE: server.state },
+    });
+    await site.post(`/wp-mem/v1/sharing/pages/${sharedId}/notes`, {
+        content: 'Internal quarterly35sync editor-only note.',
+    });
+
+    // Grant reader view-only access to the private page.
+    const grantRes = await site.post(`/wp-mem/v1/sharing/pages/${sharedId}/grants`, {
+        email: 'reader@example.test',
+        level: 'view',
+    });
+    const grantId = grantRes.grants.find((g) => g.level === 'view')?.id;
+    expect(grantId).toBeTruthy();
+
+    // 1. Read-only viewer searches and opens the comment without private note or secret title leaks.
+    const reader = await site.login('reader');
+    await site.open(reader, 'home');
+    await reader.locator('#wm-sidebar [data-wm-action="search"]').click();
+    const readerSearchModal = reader.getByRole('dialog', { name: 'Search workspace' });
+    const readerSearchBox = readerSearchModal.getByRole('searchbox', { name: 'Search' });
+    const readerResults = readerSearchModal.getByRole('menu', { name: 'Results and actions' });
+
+    await readerSearchBox.fill('quarterly35sync');
+    await expect(readerResults).toContainText('Review quarterly35sync alongside Private page.');
+    await expect(readerResults).not.toContainText('Secret Acquisition Terms');
+    await expect(readerResults).not.toContainText('editor-only note');
+    await expect(readerResults).not.toContainText('Editor-only reply');
+
+    await readerResults.getByRole('menuitem', { name: /Quarterly Operations/ }).click();
+    await expect(reader).toHaveURL(new RegExp(`#/read/${sharedId}$`));
+    const readerDiscuss = reader.getByRole('dialog', { name: 'Discuss' });
+    await expect(readerDiscuss).toBeVisible();
+    const readerTarget = readerDiscuss.locator(`[data-wm-discussion-item="comment:${sharedCommentId}"]`);
+    await expect(readerTarget).toContainText('Review quarterly35sync alongside Private page.');
+    await expect(readerTarget).toBeFocused();
+    await expect(readerDiscuss).not.toContainText('Secret Acquisition Terms');
+    await expect(readerDiscuss).not.toContainText('Editor-only reply');
+    await expect(readerDiscuss.getByRole('tab', { name: 'Private notes' })).toHaveCount(0);
+    await expect(readerDiscuss.getByRole('textbox', { name: 'Post comment' })).toHaveCount(0);
+    await expect(readerDiscuss.getByRole('button', { name: 'Reply', exact: true })).toHaveCount(0);
+
+    await readerDiscuss.getByRole('button', { name: 'Close' }).click();
+    await expect(readerDiscuss).toHaveCount(0);
+    await expect(reader.locator('#wm-page-actions').getByRole('button', { name: /^Discuss/ })).toHaveCount(0);
+
+    // 2. Access revoked after search: clicking stale search result does not open Discuss or leak content.
+    await reader.locator('#wm-sidebar [data-wm-action="home"]').click();
+    await reader.locator('#wm-sidebar [data-wm-action="search"]').click();
+    await readerSearchBox.fill('quarterly35sync');
+    await expect(readerResults.getByRole('menuitem', { name: /Quarterly Operations/ })).toBeVisible();
+
+    await site.api('DELETE', `/wp-mem/v1/sharing/pages/${sharedId}/grants/${grantId}`);
+
+    await readerResults.getByRole('menuitem', { name: /Quarterly Operations/ }).click();
+    await expect(reader.locator('#wm-content .components-notice.is-error')).toBeVisible();
+    await expect(readerDiscuss).toHaveCount(0);
+    await expect(reader.locator('#wm-content')).not.toContainText('Quarterly status summary.');
+
+    // 3. Deleted comment after search: Discuss opens safely and reports unavailable comment without crashing.
+    const deletableComment = await site.post(`/wp-mem/v1/sharing/pages/${sharedId}/comments`, {
+        content: 'Ephemeral deleted35target comment text.',
+    });
+    const deletableCommentId = deletableComment.commentId;
+
+    await site.open(page, 'home');
+    await page.locator('#wm-sidebar [data-wm-action="search"]').click();
+    const adminSearchModal = page.getByRole('dialog', { name: 'Search workspace' });
+    const adminSearchBox = adminSearchModal.getByRole('searchbox', { name: 'Search' });
+    const adminResults = adminSearchModal.getByRole('menu', { name: 'Results and actions' });
+    const adminDiscuss = page.getByRole('dialog', { name: 'Discuss' });
+
+    await adminSearchBox.fill('deleted35target');
+    await expect(adminResults.getByRole('menuitem', { name: /Quarterly Operations/ })).toBeVisible();
+
+    await site.api('DELETE', `/wp/v2/comments/${deletableCommentId}?force=true`);
+
+    await adminResults.getByRole('menuitem', { name: /Quarterly Operations/ }).click();
+    await expect(page).toHaveURL(new RegExp(`#/read/${sharedId}$`));
+    await expect(adminDiscuss).toBeVisible();
+    await expect(adminDiscuss).toContainText('The selected comment is no longer available.');
+    await expect(adminDiscuss).toContainText('Review quarterly35sync alongside Secret Acquisition Terms.');
+    await expect(adminDiscuss).toContainText('Editor-only reply');
+    await adminDiscuss.getByRole('button', { name: 'Close' }).click();
+
+    // 4. Cancelled navigation from a dirty editor keeps the editor open and never opens Discuss.
+    await site.open(page, 'edit/' + otherId);
+    const editorFrame = page.frameLocator('iframe.wm-editor');
+    const editorCanvas = editorFrame.frameLocator('iframe[name="editor-canvas"]');
+    const editableParagraph = editorCanvas.locator('p', { hasText: 'Editable notes.' });
+    await expect(editableParagraph).toBeVisible({ timeout: 15_000 });
+    await editableParagraph.click();
+    await page.keyboard.press('End');
+    await page.keyboard.type(' Unsaved draft edit.');
+    await expect(page.locator('#wm-breadcrumbs')).toContainText('*');
+
+    await page.locator('#wm-sidebar [data-wm-action="search"]').click();
+    await adminSearchBox.fill('quarterly35sync');
+    await adminResults
+        .getByRole('menuitem', { name: /Quarterly Operations/ })
+        .filter({ hasText: 'Review quarterly35sync' })
+        .click();
+
+    const discardDialog = page.getByRole('dialog', { name: 'Discard unsaved changes?' });
+    await expect(discardDialog).toBeVisible();
+    await discardDialog.getByRole('button', { name: 'Cancel' }).click();
+    await expect(discardDialog).toHaveCount(0);
+    await expect(page).toHaveURL(new RegExp(`#/edit/${otherId}$`));
+    await expect(adminDiscuss).toHaveCount(0);
 });
 
 // #36 — Narrow search by person, date or content type

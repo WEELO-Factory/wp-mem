@@ -29,10 +29,10 @@ export function useRequest(app, path, refresh = 0, delay = 0, keepPrevious = fal
         const read = () =>
             app.api(path, { signal }).then(
                 (data) => {
-                    if (!signal.aborted) set({ path, data });
+                    if (!signal.aborted) set({ path, refresh, serial, data });
                 },
                 (error) => {
-                    if (!signal.aborted) set({ path, error });
+                    if (!signal.aborted) set({ path, refresh, serial, error });
                 }
             );
         let timer;
@@ -45,12 +45,12 @@ export function useRequest(app, path, refresh = 0, delay = 0, keepPrevious = fal
     }, [app, path, refresh, serial, delay]);
     return {
         ...((state.path === path || keepPrevious) && path ? state : {}),
-        pending: path !== state.path,
+        pending: !path || state.path !== path || state.refresh !== refresh || state.serial !== serial,
         retry: () => {
             set({});
             reload((n) => n + 1);
         },
-        update: (change) => set((previous) => ({ path, data: change(previous.data) })),
+        update: (change) => set((previous) => ({ path, refresh, serial, data: change(previous.data) })),
     };
 }
 

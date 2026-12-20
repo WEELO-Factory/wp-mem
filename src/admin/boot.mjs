@@ -4,6 +4,22 @@ export function parseRoute(hash) {
     return match && Number.isSafeInteger(id) ? { view: match[1], id } : { view: 'home', id: 0 };
 }
 
+export function normalizeDiscussionTarget(target) {
+    if (!target || typeof target !== 'object') return null;
+    const raw = target.discussion && typeof target.discussion === 'object' ? target.discussion : target;
+    const scope = raw.scope === 'note' ? 'note' : raw.scope === 'comment' ? 'comment' : '';
+    if (!scope) return null;
+    const normalized = { scope };
+    for (const key of ['threadId', 'messageId', 'eventId']) {
+        const value = raw[key];
+        if (value !== null && value !== undefined) {
+            const text = String(value).trim();
+            if (text) normalized[key] = text;
+        }
+    }
+    return normalized;
+}
+
 function fragment({ view, id }) {
     return '#/' + view + (id ? '/' + id : '');
 }
@@ -112,9 +128,15 @@ export function createWorkspace(root, config, apiFetch) {
         register(view, render) {
             views.set(view, render);
         },
-        go(view, id = 0, savedView) {
+        go(view, id = 0, options) {
             const next = parseRoute(fragment({ view, id }));
-            if (next.view === 'database' && savedView) next.savedView = savedView;
+            if (next.view === 'database') {
+                const savedView = typeof options === 'string' ? options : options?.savedView;
+                if (typeof savedView === 'string' && savedView) next.savedView = savedView;
+            } else if (next.view === 'read' && next.id > 0) {
+                const discussion = normalizeDiscussionTarget(options);
+                if (discussion) next.discussion = discussion;
+            }
             return navigate(next, 'pushState');
         },
         start() {
