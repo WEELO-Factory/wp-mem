@@ -74,7 +74,7 @@ export function buildPresencePayload(state) {
  * server-anchored clock so stale peers expire cleanly without clock-skew bugs
  * and viewing readers never display stale editing cursors.
  *
- * @param {{ participants?: Array<Record<string, any>>, serverTime?: number | null, receivedAtMs?: number | null, nowMs?: number, ttlSeconds?: number }} state
+ * @param {{ participants?: Array<Record<string, any>>, serverTime?: number | null, requestedAtMs?: number | null, receivedAtMs?: number | null, nowMs?: number, ttlSeconds?: number }} state
  * @returns {Array<Record<string, any>>}
  */
 export function activePresenceRoster(state) {
@@ -84,18 +84,17 @@ export function activePresenceRoster(state) {
 	const ttlSeconds = Number.isFinite(Number(state.ttlSeconds)) ? Number(state.ttlSeconds) : PRESENCE_TTL_SECONDS;
 	const hasServerTime =
 		state.serverTime !== null && state.serverTime !== undefined && Number.isFinite(Number(state.serverTime));
-	const hasReceivedAt =
-		state.receivedAtMs !== null &&
-		state.receivedAtMs !== undefined &&
-		Number.isFinite(Number(state.receivedAtMs));
+	// A delayed response must not grant an old roster another full TTL on delivery.
+	const sampledAtMs = state.requestedAtMs ?? state.receivedAtMs;
+	const hasSampleTime = sampledAtMs != null && Number.isFinite(Number(sampledAtMs));
 	const nowMs =
 		state.nowMs !== null && state.nowMs !== undefined && Number.isFinite(Number(state.nowMs))
 			? Number(state.nowMs)
 			: Date.now();
 
 	const effectiveNowSeconds =
-		hasServerTime && hasReceivedAt
-			? Number(state.serverTime) + Math.max(0, (nowMs - Number(state.receivedAtMs)) / 1000)
+		hasServerTime && hasSampleTime
+			? Number(state.serverTime) + Math.max(0, (nowMs - Number(sampledAtMs)) / 1000)
 			: hasServerTime
 				? Number(state.serverTime)
 				: Math.floor(nowMs / 1000);

@@ -509,20 +509,37 @@ test('#62 idle presence expires after silent disconnect and on stale offline sna
     // Verify controlled-clock client expiry when an observer loses connectivity past the 30s TTL.
     const offlineObserver = await site.login('admin');
     await offlineObserver.clock.install();
-    await site.open(offlineObserver, 'read/' + pageId);
-    const offlineBtn = offlineObserver.locator('#wm-page-actions').getByRole('button', { name: 'Active collaborators' });
-    await offlineBtn.click();
-    const offlineRoster = offlineObserver.getByRole('dialog', { name: 'Active collaborators' });
-    await expect(offlineRoster).toContainText('editor · editing · Block 1');
-
+    // Hold a real response past expiry. Opening the roster queues another refresh,
+    // which fails offline after the first response has been processed.
+    const release = Promise.withResolvers();
+    let captured = false;
     await offlineObserver.route(
         (url) => {
             const decoded = decodeURIComponent(url.href);
             return decoded.includes('/presence') && !decoded.includes('/presence/leave');
         },
-        (route) => route.abort('internetdisconnected')
+        async (route) => {
+            if (captured) return route.abort('internetdisconnected');
+            const response = await route.fetch();
+            captured = true;
+            await release.promise;
+            await route.fulfill({ response });
+        }
     );
-    await offlineObserver.clock.fastForward(35_000);
+
+    const actions = offlineObserver.locator('#wm-page-actions');
+    const offlineRoster = offlineObserver.getByRole('dialog', { name: 'Active collaborators' });
+    try {
+        await site.open(offlineObserver, 'read/' + pageId);
+        await expect.poll(() => captured).toBe(true);
+        await actions.getByRole('button', { name: 'Active collaborators' }).click();
+        await expect(offlineRoster).toContainText('editor · editing · Block 1');
+        await offlineObserver.clock.fastForward(35_000);
+        await expect(offlineRoster).not.toContainText('editor · editing · Block 1');
+    } finally {
+        release.resolve();
+    }
+    await expect(actions).toContainText('Reconnecting');
     await expect(offlineRoster).not.toContainText('editor · editing · Block 1');
     await offlineObserver.unrouteAll({ behavior: 'ignoreErrors' });
     await offlineRoster.getByRole('button', { name: 'Close' }).click();
