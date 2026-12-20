@@ -1,11 +1,23 @@
+const SAVED_VIEW = /^[a-zA-Z0-9_-]{1,64}$/;
+
 export function parseRoute(hash) {
+    const database = /^#\/database\/([1-9]\d*)\/([a-zA-Z0-9_-]{1,64})$/.exec(hash);
+    if (database) {
+        const id = Number(database[1]);
+        return Number.isSafeInteger(id)
+            ? { view: 'database', id, savedView: database[2] }
+            : { view: 'home', id: 0 };
+    }
     const match = /^#\/([a-z][a-z-]*)(?:\/([1-9]\d*))?$/.exec(hash);
     const id = Number(match?.[2] || 0);
     return match && Number.isSafeInteger(id) ? { view: match[1], id } : { view: 'home', id: 0 };
 }
 
-function fragment({ view, id }) {
-    return '#/' + view + (id ? '/' + id : '');
+function fragment({ view, id, savedView }) {
+    const base = '#/' + view + (id ? '/' + id : '');
+    return view === 'database' && id && typeof savedView === 'string' && SAVED_VIEW.test(savedView)
+        ? base + '/' + savedView
+        : base;
 }
 
 export function createWorkspace(root, config, apiFetch) {
@@ -112,10 +124,10 @@ export function createWorkspace(root, config, apiFetch) {
         register(view, render) {
             views.set(view, render);
         },
-        go(view, id = 0, savedView) {
-            const next = parseRoute(fragment({ view, id }));
-            if (next.view === 'database' && savedView) next.savedView = savedView;
-            return navigate(next, 'pushState');
+        go(view, id = 0, savedView, options = {}) {
+            const next = parseRoute(fragment({ view, id, savedView }));
+            const mode = next.view === 'database' && options?.replace ? 'replaceState' : 'pushState';
+            return navigate(next, mode);
         },
         start() {
             // Back and Forward may cross from a workspace URL to a permalink.

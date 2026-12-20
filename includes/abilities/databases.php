@@ -144,6 +144,7 @@ function wp_mem_mcp_databases_view_schema(): array {
 		array(
 			'id'              => wp_mem_mcp_string( 'Saved view identifier.' ),
 			'name'            => wp_mem_mcp_string( 'Saved view label.' ),
+			'link'            => wp_mem_mcp_string( 'Direct wp-mem workspace URL for opening this saved view.' ),
 			'layout'          => wp_mem_mcp_string( 'Configured layout mode.', $layouts ),
 			'effectiveLayout' => wp_mem_mcp_string( 'Resolved layout mode compatible with the current schema.', $layouts ),
 			'visibility'      => wp_mem_mcp_string( 'Whether the view is shared with all database readers or private to its owner.', array( 'shared', 'private' ) ),
@@ -777,23 +778,108 @@ wp_mem_mcp_register(
 	)
 );
 
+/**
+ * Permission check for reading a database, enforcing private view ownership when viewId is provided (#42).
+ *
+ * @param array<string, mixed> $input Ability input.
+ * @return bool|WP_Error
+ */
+function wp_mem_mcp_databases_can_read_database_view( array $input ) {
+	$db_id = (int) ( $input['databaseId'] ?? 0 );
+	if ( ! wp_mem_mcp_databases_permission_db( $db_id, 'read' ) ) {
+		return false;
+	}
+	$view_id = trim( (string) ( $input['viewId'] ?? '' ) );
+	if ( '' !== $view_id && wp_mem_databases_is_safe_view_id( $view_id ) ) {
+		$all_views = wp_mem_databases_get_all_views( $db_id, wp_mem_databases_get_schema( $db_id ) );
+		foreach ( $all_views as $candidate ) {
+			if ( (string) ( $candidate['id'] ?? '' ) === $view_id ) {
+				if ( 'private' === (string) ( $candidate['visibility'] ?? 'shared' ) && (int) ( $candidate['ownerId'] ?? 0 ) !== get_current_user_id() ) {
+					return new WP_Error(
+						'wp_mem_view_forbidden',
+						__( 'You do not have access to this private view.', 'wp-mem' ),
+						array( 'status' => 403 )
+					);
+				}
+				break;
+			}
+		}
+	}
+	return true;
+}
+
+/**
+ * Execute get-database with optional strict saved-view selection (#42).
+ *
+ * @param array<string, mixed> $input Validated input.
+ * @return array<string, mixed>|WP_Error
+ */
+function wp_mem_mcp_databases_get_database( array $input ) {
+	$db_id   = (int) $input['databaseId'];
+	$view_id = trim( (string) ( $input['viewId'] ?? '' ) );
+	$params  = array();
+
+	if ( '' !== $view_id ) {
+		if ( ! wp_mem_databases_is_safe_view_id( $view_id ) ) {
+			return new WP_Error(
+				'invalid_view_id',
+				__( 'Invalid view identifier.', 'wp-mem' ),
+				array( 'status' => 422 )
+			);
+		}
+		$db = wp_mem_databases_load_db_or_error( $db_id, 'read' );
+		if ( is_wp_error( $db ) ) {
+			return $db;
+		}
+		$matched = null;
+		foreach ( wp_mem_databases_get_all_views( $db->ID, wp_mem_databases_get_schema( $db->ID ) ) as $candidate ) {
+			if ( (string) ( $candidate['id'] ?? '' ) === $view_id ) {
+				$matched = $candidate;
+				break;
+			}
+		}
+		if ( null === $matched ) {
+			return new WP_Error(
+				'wp_mem_view_not_found',
+				__( 'View not found in this database.', 'wp-mem' ),
+				array( 'status' => 404 )
+			);
+		}
+		if ( 'private' === (string) ( $matched['visibility'] ?? 'shared' ) && (int) ( $matched['ownerId'] ?? 0 ) !== get_current_user_id() ) {
+			return new WP_Error(
+				'wp_mem_view_forbidden',
+				__( 'You do not have access to this private view.', 'wp-mem' ),
+				array( 'status' => 403 )
+			);
+		}
+		$params['viewId'] = $view_id;
+	}
+
+	return wp_mem_mcp_databases_request( 'GET', '/databases/' . $db_id, $params );
+}
+
 wp_mem_mcp_register(
 	'get-database',
 	array( 40, 41, 42 ),
 	'Get a database',
-	'Read a workspace database definition by ID, including its typed field schema, schemaVersion, visible saved views, templates, workspace link, default view records, pagination summary and people directory.',
+	'Read a workspace database definition by ID, optionally selecting a specific accessible saved view by viewId. Returns its typed field schema, schemaVersion, visible saved views with direct workspace links, templates, workspace link, active view records, pagination summary and people directory.',
 	'read',
 	array(
 		'databaseId' => wp_mem_mcp_id( 'ID of the workspace database to read.' ),
+		'viewId'     => array(
+			'type'        => 'string',
+			'maxLength'   => 64,
+			'description' => 'Optional accessible saved view ID (for example from a saved view link or view.id). Private views of other users and unknown IDs are rejected.',
+		),
 	),
 	array( 'databaseId' ),
-	static fn( array $input ) => wp_mem_mcp_databases_request( 'GET', '/databases/' . (int) $input['databaseId'] ),
-	static fn( array $input ) => wp_mem_mcp_databases_permission_db( (int) ( $input['databaseId'] ?? 0 ), 'read' ),
+	'wp_mem_mcp_databases_get_database',
+	'wp_mem_mcp_databases_can_read_database_view',
 	array(
 		'database'   => wp_mem_mcp_databases_database_schema( false ),
 		'activeView' => wp_mem_mcp_databases_view_schema(),
 		'records'    => wp_mem_mcp_list( wp_mem_mcp_databases_record_schema() ) + array(
-			'description' => 'Accessible records for the database’s default view.',
+			'description' => 'Accessible records for the active or default view.',
 		),
 		'pagination' => wp_mem_mcp_databases_pagination_schema(),
 		'people'     => wp_mem_mcp_list( wp_mem_mcp_databases_user_ref_schema() ) + array(
