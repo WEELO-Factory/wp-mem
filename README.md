@@ -1,8 +1,8 @@
 # wp-mem · Notion parity
 
-[wp-mem 0.0.7](https://github.com/WEELO-Factory/wp-mem/tree/9ac7006d6375a79be05e0f829fcea72a1dc3d995) · 2026-12-20 06:28 UTC · [Refresh runs](https://github.com/WEELO-Factory/wp-mem/actions/workflows/parity.yml) · [History](https://github.com/WEELO-Factory/wp-mem/commits/parity/) · [Download interactive dashboard](https://github.com/WEELO-Factory/wp-mem/raw/refs/heads/parity/index.html)
+[wp-mem 0.0.7](https://github.com/WEELO-Factory/wp-mem/tree/9ac7006d6375a79be05e0f829fcea72a1dc3d995) · 2026-12-20 06:29 UTC · [Refresh runs](https://github.com/WEELO-Factory/wp-mem/actions/workflows/parity.yml) · [History](https://github.com/WEELO-Factory/wp-mem/commits/parity/) · [Download interactive dashboard](https://github.com/WEELO-Factory/wp-mem/raw/refs/heads/parity/index.html)
 
-**5 of 326 verified** · 88 features tracked · 88 issues completed · 153/255 QA checks confirmed
+**5 of 326 verified** · 88 features tracked · 88 issues completed · 162/255 QA checks confirmed
 
 ![Parity status by scope, with exact counts in the following table](overview.svg)
 
@@ -146,10 +146,10 @@ Every launch feature has an issue.
 | [326](https://www.notion.com/product/all-features#feature-1VETkqm7VIj88P7oVcc0fp) | Bring in a ZIP archive | Gap | [No](https://wordpress.org/documentation/article/tools-import-screen/) | 3/3 | 0/3 | [#70](https://github.com/WEELO-Factory/wp-mem/issues/70) |
 | [174](https://www.notion.com/product/all-features#feature-4euiq7xQtLHRDEJzd0il6y) | Read Markdown and plain-text files | Needs QA | [Partial](https://github.com/WordPress/WordPress/blob/7.2/wp-includes/js/dist/blocks.js#L8140-L8168) | 3/3 | 2/2 | [#71](https://github.com/WEELO-Factory/wp-mem/issues/71) |
 | [077](https://www.notion.com/product/all-features#feature-5bHzqhze97H9pbTXnt5HuJ) | Turn CSV files into databases | Needs QA | [No](https://wordpress.org/documentation/article/tools-import-screen/) | 3/3 | 3/3 | [#72](https://github.com/WEELO-Factory/wp-mem/issues/72) |
-| [218](https://www.notion.com/product/all-features#feature-7LHRIeZkRmagos1tIBkFwY) | Download individual pages in usable formats | Needs QA | [No](https://wordpress.org/documentation/article/tools-export-screen/) | 3/3 | 0/2 | [#73](https://github.com/WEELO-Factory/wp-mem/issues/73) |
-| [090](https://www.notion.com/product/all-features#feature-fz4DbsjcMg7zdjmnbAI5d) | Download a database or view as CSV | Needs QA | [No](https://wordpress.org/documentation/article/tools-export-screen/) | 4/4 | 0/3 | [#74](https://github.com/WEELO-Factory/wp-mem/issues/74) |
-| [303](https://www.notion.com/product/all-features#feature-5UK2CIYovMuSZ1Pf5M2qKl) | Recover deleted pages from the trash | Needs QA | [Yes](https://wordpress.org/documentation/article/pages-screen/) | 4/4 | 0/3 | [#75](https://github.com/WEELO-Factory/wp-mem/issues/75) |
-| [310](https://www.notion.com/product/all-features#feature-63naTkSV4e2MxGJoooUmxj) | Inspect and restore earlier page revisions | Needs QA | [Yes](https://wordpress.org/documentation/article/revisions/) | 4/4 | 0/3 | [#76](https://github.com/WEELO-Factory/wp-mem/issues/76) |
+| [218](https://www.notion.com/product/all-features#feature-7LHRIeZkRmagos1tIBkFwY) | Download individual pages in usable formats | Needs QA | [No](https://wordpress.org/documentation/article/tools-export-screen/) | 3/3 | 2/2 | [#73](https://github.com/WEELO-Factory/wp-mem/issues/73) |
+| [090](https://www.notion.com/product/all-features#feature-fz4DbsjcMg7zdjmnbAI5d) | Download a database or view as CSV | Needs QA | [No](https://wordpress.org/documentation/article/tools-export-screen/) | 4/4 | 3/3 | [#74](https://github.com/WEELO-Factory/wp-mem/issues/74) |
+| [303](https://www.notion.com/product/all-features#feature-5UK2CIYovMuSZ1Pf5M2qKl) | Recover deleted pages from the trash | Needs QA | [Yes](https://wordpress.org/documentation/article/pages-screen/) | 4/4 | 2/3 | [#75](https://github.com/WEELO-Factory/wp-mem/issues/75) |
+| [310](https://www.notion.com/product/all-features#feature-63naTkSV4e2MxGJoooUmxj) | Inspect and restore earlier page revisions | Needs QA | [Yes](https://wordpress.org/documentation/article/revisions/) | 4/4 | 2/3 | [#76](https://github.com/WEELO-Factory/wp-mem/issues/76) |
 
 </details>
 
