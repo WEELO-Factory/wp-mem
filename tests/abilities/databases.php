@@ -80,19 +80,58 @@ $reopened = mcp_call( 'get-database', array( 'databaseId' => $projects_id ) );
 mcp_assert( $projects_id === (int) $reopened['database']['id'], 'get-database returned wrong database.' );
 mcp_assert( ! empty( $reopened['database']['views'] ), 'get-database must return visible views.' );
 mcp_assert( str_contains( (string) $reopened['database']['link'], '#/database/' . $projects_id ), 'get-database must return workspace link.' );
+mcp_assert( str_ends_with( (string) $reopened['activeView']['link'], '#/database/' . $projects_id . '/' . $reopened['activeView']['id'] ), 'activeView must expose a direct saved-view workspace link.' );
 mcp_assert( ! empty( $reopened['people'] ), 'get-database must return minimal people list.' );
 
-// Subscriber directory omits unauthorized private database and denies mutations.
+// Owner can create a private board view, inspect its direct link, and reopen it via get-database(viewId).
+$private_board = mcp_call(
+	'create-view',
+	array(
+		'databaseId' => $projects_id,
+		'name'       => 'Owner Private Board',
+		'layout'     => 'board',
+		'visibility' => 'private',
+		'groupBy'    => 'status',
+		'sort'       => array( array( 'field' => 'priority', 'direction' => 'desc' ) ),
+	)
+)['view'];
+$private_board_id = (string) $private_board['id'];
+mcp_assert( str_ends_with( (string) $private_board['link'], '#/database/' . $projects_id . '/' . $private_board_id ), 'Private board view must return its direct workspace link.' );
+
+$reopened_private = mcp_call(
+	'get-database',
+	array(
+		'databaseId' => $projects_id,
+		'viewId'     => $private_board_id,
+	)
+);
+mcp_assert( $private_board_id === (string) $reopened_private['activeView']['id'], 'get-database(viewId) did not activate owner private board.' );
+mcp_assert( 'board' === (string) $reopened_private['activeView']['effectiveLayout'], 'get-database(viewId) did not preserve board layout.' );
+mcp_assert( str_ends_with( (string) $reopened_private['activeView']['link'], '#/database/' . $projects_id . '/' . $private_board_id ), 'get-database(viewId) activeView link mismatch.' );
+mcp_denied( 'get-database', array( 'databaseId' => $projects_id, 'viewId' => 'view_does_not_exist' ), 404 );
+mcp_denied( 'get-database', array( 'databaseId' => $projects_id, 'viewId' => '../bad' ), 422 );
+
+// Subscriber directory omits unauthorized private database and private views, and denies mutations/private view reads.
 wp_set_current_user( 3 );
 $reader_list = mcp_call( 'list-databases' );
 $reader_ids  = array_column( $reader_list['databases'], 'id' );
 mcp_assert( false === $reader_list['canCreate'], 'Subscriber must have canCreate=false.' );
 mcp_assert( in_array( $projects_id, $reader_ids, true ), 'Subscriber should see readable Engineering Roadmap.' );
 mcp_assert( ! in_array( $secret_db_id, $reader_ids, true ), 'Subscriber directory leaked private Executive Vault.' );
+$reader_projects = mcp_call( 'get-database', array( 'databaseId' => $projects_id ) );
+mcp_assert( ! in_array( $private_board_id, array_column( $reader_projects['database']['views'], 'id' ), true ), 'Subscriber database read leaked owner private board.' );
+mcp_denied( 'get-database', array( 'databaseId' => $projects_id, 'viewId' => $private_board_id ), 403 );
+mcp_denied( 'get-database', array( 'databaseId' => $projects_id, 'viewId' => 'view_does_not_exist' ), 404 );
 mcp_denied( 'get-database', array( 'databaseId' => $secret_db_id ), 403 );
+mcp_denied( 'get-database', array( 'databaseId' => $secret_db_id, 'viewId' => 'view_table' ), 403 );
 mcp_denied( 'create-database', array( 'title' => 'Unauthorized DB' ), 403 );
 mcp_denied( 'update-database', array( 'databaseId' => $projects_id, 'title' => 'Hijacked' ), 403 );
 mcp_denied( 'delete-database', array( 'databaseId' => $projects_id ), 403 );
+
+// Deleting the private board makes subsequent get-database(viewId) return 404 safely.
+wp_set_current_user( 1 );
+mcp_call( 'delete-view', array( 'databaseId' => $projects_id, 'viewId' => $private_board_id ) );
+mcp_denied( 'get-database', array( 'databaseId' => $projects_id, 'viewId' => $private_board_id ), 404 );
 mcp_feature( 42 );
 
 // -----------------------------------------------------------------------------
@@ -378,9 +417,9 @@ mcp_assert( 1 === (int) $editor_saved['creator']['id'], 'Editor update must pres
 mcp_assert( 2 === (int) $editor_saved['lastEditor']['id'], 'Editor update must set lastEditor to editor (2).' );
 mcp_assert( 2 === (int) $editor_saved['revision'], 'Editor update must advance revision.' );
 
-// Reject invalid options, invalid date, missing revision, unknown metadata override, and stale revision.
+// Reject invalid values across all six typed properties, missing revision, metadata override, stale revision, and denied subscriber writes.
 wp_set_current_user( 1 );
-mcp_denied(
+$denied_status = mcp_denied(
 	'update-record',
 	array(
 		'databaseId' => $budget_id,
@@ -390,7 +429,8 @@ mcp_denied(
 	),
 	422
 );
-mcp_denied(
+mcp_assert( ! empty( $denied_status['data']['errors']['status'] ), 'Invalid status must return a status field error.' );
+$denied_tags = mcp_denied(
 	'update-record',
 	array(
 		'databaseId' => $budget_id,
@@ -400,15 +440,49 @@ mcp_denied(
 	),
 	422
 );
+mcp_assert( ! empty( $denied_tags['data']['errors']['tags'] ), 'Unlisted tag must return a tags field error.' );
+$denied_date = mcp_denied(
+	'update-record',
+	array(
+		'databaseId' => $budget_id,
+		'recordId'   => $spend_id,
+		'revision'   => (int) $editor_saved['revision'],
+		'fields'     => array( 'due_date' => '2027-02-29' ),
+	),
+	422
+);
+mcp_assert( ! empty( $denied_date['data']['errors']['due_date'] ), 'Invalid calendar date must return a due_date field error.' );
+$denied_priority = mcp_denied(
+	'update-record',
+	array(
+		'databaseId' => $budget_id,
+		'recordId'   => $spend_id,
+		'revision'   => (int) $editor_saved['revision'],
+		'fields'     => array( 'priority' => 'not numeric' ),
+	),
+	422
+);
+mcp_assert( ! empty( $denied_priority['data']['errors']['priority'] ), 'Non-numeric priority must return a priority field error.' );
+$denied_owner = mcp_denied(
+	'update-record',
+	array(
+		'databaseId' => $budget_id,
+		'recordId'   => $spend_id,
+		'revision'   => (int) $editor_saved['revision'],
+		'fields'     => array( 'owner' => 7777777 ),
+	),
+	422
+);
+mcp_assert( ! empty( $denied_owner['data']['errors']['owner'] ), 'Unknown person must return an owner field error.' );
 mcp_denied(
 	'update-record',
 	array(
 		'databaseId' => $budget_id,
 		'recordId'   => $spend_id,
 		'revision'   => (int) $editor_saved['revision'],
-		'fields'     => array( 'due_date' => '2026-02-31' ),
+		'fields'     => array( 'notes' => array( 'x' => 'test' ) ),
 	),
-	422
+	400
 );
 mcp_denied(
 	'update-record',
@@ -440,6 +514,18 @@ mcp_denied(
 	),
 	409
 );
+wp_set_current_user( 3 );
+mcp_denied(
+	'update-record',
+	array(
+		'databaseId' => $budget_id,
+		'recordId'   => $spend_id,
+		'revision'   => (int) $editor_saved['revision'],
+		'fields'     => array( 'tags' => array( 'Urgent' ) ),
+	),
+	403
+);
+wp_set_current_user( 1 );
 
 $spend_persisted = mcp_call(
 	'get-record',
@@ -449,8 +535,27 @@ $spend_persisted = mcp_call(
 	)
 )['record'];
 mcp_assert( 'Review' === $spend_persisted['fields']['status'], 'Rejected writes must not change status.' );
+mcp_assert( array( 'Engineering', 'Docs' ) === $spend_persisted['fields']['tags'], 'Rejected writes must not change tags.' );
+mcp_assert( 3.5 === (float) $spend_persisted['fields']['priority'], 'Rejected writes must not change priority.' );
+mcp_assert( 2 === (int) $spend_persisted['fields']['owner'], 'Rejected writes must not change owner.' );
+mcp_assert( '2026-06-15' === $spend_persisted['fields']['due_date'], 'Rejected writes must not change due_date.' );
 mcp_assert( 'Editor verified spend' === $spend_persisted['fields']['notes'], 'Stale write clobbered editor notes.' );
+mcp_assert( $spend_rec['createdAt'] === $spend_persisted['createdAt'], 'Creation timestamp must stay unchanged.' );
 mcp_assert( 1 === (int) $spend_persisted['creator']['id'] && 2 === (int) $spend_persisted['lastEditor']['id'], 'Metadata corrupted after rejected writes.' );
+
+// Correcting the rejected unlisted tag to a valid tag succeeds and preserves creator metadata.
+$corrected_tags = mcp_call(
+	'update-record',
+	array(
+		'databaseId' => $budget_id,
+		'recordId'   => $spend_id,
+		'revision'   => (int) $spend_persisted['revision'],
+		'fields'     => array( 'tags' => array( 'Docs', 'Urgent' ) ),
+	)
+)['record'];
+mcp_assert( array( 'Docs', 'Urgent' ) === $corrected_tags['fields']['tags'], 'Corrected valid tags did not save.' );
+mcp_assert( 1 === (int) $corrected_tags['creator']['id'] && $spend_rec['createdAt'] === $corrected_tags['createdAt'], 'Tag correction must preserve creator and createdAt.' );
+$spend_persisted = $corrected_tags;
 
 // A native WordPress editor save also advances revision and rejects stale MCP updates.
 $rev_before_native = (int) $spend_persisted['revision'];

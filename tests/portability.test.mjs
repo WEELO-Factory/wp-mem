@@ -1,6 +1,175 @@
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
 import { casesFor } from './support/unit.mjs';
 
 const check = casesFor('portability');
+const transferPhp = fileURLToPath(new URL('../includes/transfer.php', import.meta.url));
+
+function runTransferPhp(snippet, payload = {}) {
+    const script = `
+        define('ABSPATH', dirname($argv[1]) . '/');
+        if (!defined('DAY_IN_SECONDS')) define('DAY_IN_SECONDS', 86400);
+        if (!defined('WP_MEM_DOCUMENT_TYPES')) define('WP_MEM_DOCUMENT_TYPES', ['page', 'post', 'wp_mem_record']);
+        if (!defined('UPLOAD_ERR_OK')) define('UPLOAD_ERR_OK', 0);
+        if (!defined('UPLOAD_ERR_NO_FILE')) define('UPLOAD_ERR_NO_FILE', 4);
+        if (!defined('UPLOAD_ERR_INI_SIZE')) define('UPLOAD_ERR_INI_SIZE', 1);
+        if (!defined('UPLOAD_ERR_FORM_SIZE')) define('UPLOAD_ERR_FORM_SIZE', 2);
+
+        class WP_Error {
+            public string $code;
+            public string $message;
+            public $data;
+            public function __construct($code = '', $message = '', $data = '') {
+                $this->code = (string) $code;
+                $this->message = (string) $message;
+                $this->data = $data;
+            }
+            public function get_error_code() { return $this->code; }
+            public function get_error_message() { return $this->message; }
+            public function get_error_data() { return $this->data; }
+        }
+        class WP_Post {
+            public int $ID = 0;
+            public string $post_type = 'page';
+            public string $post_title = '';
+            public string $post_content = '';
+            public string $post_status = 'draft';
+            public int $post_parent = 0;
+            public int $post_author = 1;
+            public string $post_password = '';
+            public function __construct(array $props = []) {
+                foreach ($props as $k => $v) {
+                    $this->$k = $v;
+                }
+            }
+        }
+        class WP_REST_Server { const READABLE = 'GET'; const CREATABLE = 'POST'; }
+        class WP_REST_Request {
+            private array $params;
+            private array $files;
+            public function __construct(array $params = [], array $files = []) {
+                $this->params = $params;
+                $this->files = $files;
+            }
+            public function get_param($key) { return $this->params[$key] ?? null; }
+            public function get_file_params() { return $this->files; }
+        }
+
+        $GLOBALS['wp_mem_test_user_id'] = 1;
+        $GLOBALS['wp_mem_test_caps'] = ['read', 'edit_pages', 'publish_pages', 'upload_files', 'edit_post'];
+        $GLOBALS['wp_mem_test_posts'] = [];
+        $GLOBALS['wp_mem_test_meta'] = [];
+        $GLOBALS['wp_mem_test_attachments'] = [];
+        $GLOBALS['wp_mem_test_next_id'] = 100;
+
+        function add_action() {}
+        function add_filter() {}
+        function register_rest_route() {}
+        function post_type_exists() { return true; }
+        function __($text) { return (string) $text; }
+        function is_wp_error($v) { return $v instanceof WP_Error; }
+        function rest_ensure_response($v) { return $v; }
+        function is_user_logged_in() { return $GLOBALS['wp_mem_test_user_id'] > 0; }
+        function get_current_user_id() { return (int) $GLOBALS['wp_mem_test_user_id']; }
+        function current_user_can($cap, ...$args) {
+            if ($cap === 'edit_post' && isset($args[0])) {
+                $denied = $GLOBALS['wp_mem_test_denied_edit_posts'] ?? [];
+                if (in_array((int) $args[0], $denied, true)) return false;
+            }
+            return in_array($cap, $GLOBALS['wp_mem_test_caps'], true);
+        }
+        function wp_basename($path) { return basename((string) $path); }
+        function sanitize_file_name($name) { return preg_replace('/[^A-Za-z0-9._-]/', '-', (string) $name); }
+        function sanitize_key($key) { return preg_replace('/[^a-z0-9_\\-]/', '', strtolower((string) $key)); }
+        function sanitize_text_field($str) { return trim(preg_replace('/[\\r\\n\\t ]+/', ' ', strip_tags((string) $str))); }
+        function sanitize_textarea_field($str) { return trim(strip_tags((string) $str)); }
+        function wp_strip_all_tags($str) { return strip_tags((string) $str); }
+        function wp_kses_post($html) { return (string) $html; }
+        function esc_html($s) { return htmlspecialchars((string) $s, ENT_QUOTES, 'UTF-8'); }
+        function esc_attr($s) { return htmlspecialchars((string) $s, ENT_QUOTES, 'UTF-8'); }
+        function esc_url($url, $protocols = null) {
+            $url = trim((string) $url);
+            if ($url === '') return '';
+            if (is_array($protocols)) {
+                $scheme = parse_url($url, PHP_URL_SCHEME);
+                if ($scheme !== null && !in_array(strtolower($scheme), $protocols, true)) return '';
+            }
+            return $url;
+        }
+        function wp_parse_url($url, $component = -1) { return parse_url((string) $url, $component); }
+        function size_format($bytes) { return (string) $bytes . ' B'; }
+        function wp_slash($value) { return $value; }
+        function wp_mem_entry_workspace_url() { return 'http://example.test/workspace/'; }
+        function wp_tempnam($filename = '') { return tempnam(sys_get_temp_dir(), 'wpmem-u-'); }
+        function wp_delete_file($file) { if (file_exists($file)) @unlink($file); }
+        function media_handle_sideload($file_array, $post_id = 0) {
+            $id = ++$GLOBALS['wp_mem_test_next_id'];
+            $url = 'http://example.test/wp-content/uploads/' . $id . '-' . $file_array['name'];
+            $GLOBALS['wp_mem_test_attachments'][$id] = [
+                'id' => $id,
+                'parent' => (int) $post_id,
+                'name' => $file_array['name'],
+                'type' => $file_array['type'],
+                'bytes_b64' => base64_encode((string) file_get_contents($file_array['tmp_name'])),
+                'url' => $url,
+            ];
+            return $id;
+        }
+        function wp_get_attachment_url($id) { return $GLOBALS['wp_mem_test_attachments'][$id]['url'] ?? ''; }
+        function wp_insert_post($data, $wp_error = false) {
+            $id = ++$GLOBALS['wp_mem_test_next_id'];
+            $data['ID'] = $id;
+            $GLOBALS['wp_mem_test_posts'][$id] = new WP_Post($data);
+            return $id;
+        }
+        function wp_update_post($data) {
+            $id = (int) ($data['ID'] ?? 0);
+            if (!isset($GLOBALS['wp_mem_test_posts'][$id])) return 0;
+            foreach ($data as $k => $v) {
+                if ($k !== 'ID') $GLOBALS['wp_mem_test_posts'][$id]->$k = $v;
+            }
+            return $id;
+        }
+        function get_post($post) {
+            if ($post instanceof WP_Post) return $post;
+            return $GLOBALS['wp_mem_test_posts'][(int) $post] ?? null;
+        }
+        function update_post_meta($id, $key, $value) { $GLOBALS['wp_mem_test_meta'][(int) $id][$key] = $value; return true; }
+        function get_post_meta($id, $key, $single = false) { return $GLOBALS['wp_mem_test_meta'][(int) $id][$key] ?? ''; }
+
+        function build_test_zip(array $entries): string {
+            $tmp = tempnam(sys_get_temp_dir(), 'wpmem-zip-unit-');
+            $zip = new ZipArchive();
+            if ($zip->open($tmp, ZipArchive::OVERWRITE | ZipArchive::CREATE) !== true) {
+                throw new RuntimeException('Failed to create zip');
+            }
+            foreach ($entries as $entry) {
+                $raw = isset($entry['base64']) ? base64_decode($entry['base64']) : (string) ($entry['content'] ?? '');
+                $zip->addFromString($entry['path'], $raw);
+                if (!empty($entry['symlink']) && method_exists($zip, 'setExternalAttributesName')) {
+                    $zip->setExternalAttributesName($entry['path'], ZipArchive::OPSYS_UNIX, 0120777 << 16);
+                }
+            }
+            $zip->close();
+            return $tmp;
+        }
+
+        $payload = json_decode(stream_get_contents(STDIN), true, 512, JSON_THROW_ON_ERROR);
+        if (!empty($payload['defineLimits'])) {
+            define('WP_MEM_TRANSFER_MAX_ZIP_ENTRY_BYTES', 500);
+            define('WP_MEM_TRANSFER_MAX_ZIP_UNCOMPRESSED', 1000);
+        }
+        require $argv[1];
+        ${snippet}
+    `;
+    const out = execFileSync('php', ['-r', script, transferPhp], {
+        input: JSON.stringify(payload),
+        encoding: 'utf8',
+    });
+    return JSON.parse(out);
+}
 
 // #70 – Notion ZIP importer
 check(
@@ -191,6 +360,538 @@ check(
         warnings: [],
     },
 );
+
+check(
+    70,
+    'importNotionZip',
+    'Importing a modern Notion export with stripped companion folders, _all CSV duplicate, and database row pages preserves three nested pages, one database, and both assets without warnings.',
+    {
+        archiveName: 'atlas.zip',
+        entries: [
+            {
+                path: 'Private & Shared/WMQA19 Atlas feed0000000000000000000000000003.md',
+                type: 'markdown',
+                content:
+                    '# WMQA19 Atlas\n\nProject briefing and decisions\n\n# Release plan\n\n[Atlas Tasks](WMQA19%20Atlas/Atlas%20Tasks%20feed0000000000000000000000000006.csv)\n\n[WMQA19 Review](WMQA19%20Atlas/WMQA19%20Review%20feed0000000000000000000000000004.md)',
+            },
+            {
+                path: 'Private & Shared/WMQA19 Atlas/Atlas Tasks feed0000000000000000000000000006.csv',
+                type: 'csv',
+                content: '\uFEFFName,Status,Status 1\r\nCheck permissions,Not started,Not started\r\nVerify links,Not started,Not started',
+            },
+            {
+                path: 'Private & Shared/WMQA19 Atlas/Atlas Tasks feed0000000000000000000000000006_all.csv',
+                type: 'csv',
+                content: '\uFEFFName,Status,Status 1\r\nCheck permissions,Not started,Not started\r\nVerify links,Not started,Not started',
+            },
+            {
+                path: 'Private & Shared/WMQA19 Atlas/WMQA19 Review feed0000000000000000000000000004.md',
+                type: 'markdown',
+                content:
+                    '# WMQA19 Review\n\nAtlas launch review and open questions.\n\n[WMQA19 Schedule](WMQA19%20Review/WMQA19%20Schedule%20feed0000000000000000000000000005.md)',
+            },
+            {
+                path: 'Private & Shared/WMQA19 Atlas/Atlas Tasks/Verify links feed0000000000000000000000000001.md',
+                type: 'markdown',
+                content: '# Verify links\n\nStatus: Not started\nStatus 1: Not started',
+            },
+            {
+                path: 'Private & Shared/WMQA19 Atlas/Atlas Tasks/Check permissions feed0000000000000000000000000002.md',
+                type: 'markdown',
+                content: '# Check permissions\n\nStatus: Not started\nStatus 1: Not started',
+            },
+            {
+                path: 'Private & Shared/WMQA19 Atlas/WMQA19 Review/WMQA19 Schedule feed0000000000000000000000000005.md',
+                type: 'markdown',
+                content:
+                    '# WMQA19 Schedule\n\nMilestones and links\n\n![atlas.png](WMQA19%20Schedule/atlas.png)\n\n[brief.pdf](WMQA19%20Schedule/brief.pdf)',
+            },
+            {
+                path: 'Private & Shared/WMQA19 Atlas/WMQA19 Review/WMQA19 Schedule/atlas.png',
+                type: 'asset',
+                mimeType: 'image/png',
+                sizeBytes: 68,
+            },
+            {
+                path: 'Private & Shared/WMQA19 Atlas/WMQA19 Review/WMQA19 Schedule/brief.pdf',
+                type: 'asset',
+                mimeType: 'application/pdf',
+                sizeBytes: 303,
+            },
+        ],
+    },
+    {
+        pages: [
+            {
+                slug: 'private-shared/wmqa19-atlas',
+                title: 'WMQA19 Atlas',
+                parentSlug: 'private-shared',
+                content:
+                    '# WMQA19 Atlas\n\nProject briefing and decisions\n\n# Release plan\n\n[Atlas Tasks](/databases/private-shared/wmqa19-atlas/atlas-tasks)\n\n[WMQA19 Review](/pages/private-shared/wmqa19-atlas/wmqa19-review)',
+            },
+            {
+                slug: 'private-shared/wmqa19-atlas/wmqa19-review',
+                title: 'WMQA19 Review',
+                parentSlug: 'private-shared/wmqa19-atlas',
+                content:
+                    '# WMQA19 Review\n\nAtlas launch review and open questions.\n\n[WMQA19 Schedule](/pages/private-shared/wmqa19-atlas/wmqa19-review/wmqa19-schedule)',
+            },
+            {
+                slug: 'private-shared/wmqa19-atlas/wmqa19-review/wmqa19-schedule',
+                title: 'WMQA19 Schedule',
+                parentSlug: 'private-shared/wmqa19-atlas/wmqa19-review',
+                content:
+                    '# WMQA19 Schedule\n\nMilestones and links\n\n![atlas.png](/assets/private-shared/wmqa19-atlas/wmqa19-review/wmqa19-schedule/atlas.png)\n\n[brief.pdf](/assets/private-shared/wmqa19-atlas/wmqa19-review/wmqa19-schedule/brief.pdf)',
+            },
+        ],
+        databases: [
+            {
+                slug: 'private-shared/wmqa19-atlas/atlas-tasks',
+                title: 'Atlas Tasks',
+                parentSlug: 'private-shared/wmqa19-atlas',
+                columns: ['Name', 'Status', 'Status 1'],
+                records: [
+                    { Name: 'Check permissions', Status: 'Not started', 'Status 1': 'Not started' },
+                    { Name: 'Verify links', Status: 'Not started', 'Status 1': 'Not started' },
+                ],
+            },
+        ],
+        assets: [
+            {
+                path: '/assets/private-shared/wmqa19-atlas/wmqa19-review/wmqa19-schedule/atlas.png',
+                fileName: 'atlas.png',
+                mimeType: 'image/png',
+                sizeBytes: 68,
+                ownerSlug: 'private-shared/wmqa19-atlas/wmqa19-review/wmqa19-schedule',
+            },
+            {
+                path: '/assets/private-shared/wmqa19-atlas/wmqa19-review/wmqa19-schedule/brief.pdf',
+                fileName: 'brief.pdf',
+                mimeType: 'application/pdf',
+                sizeBytes: 303,
+                ownerSlug: 'private-shared/wmqa19-atlas/wmqa19-review/wmqa19-schedule',
+            },
+        ],
+        warnings: [],
+    },
+);
+
+const UNIT_PNG_B64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aK3cAAAAASUVORK5CYII=';
+const UNIT_PDF_B64 = Buffer.from(
+    '%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Count 1/Kids[3 0 R]>>endobj\n3 0 obj<</Type/Page/MediaBox[0 0 200 200]/Parent 2 0 R>>endobj\nxref\n0 4\n0000000000 65535 f \n0000000009 00000 n \n0000000052 00000 n \n0000000101 00000 n \ntrailer<</Size 4/Root 1 0 R>>\nstartxref\n170\n%%EOF\n',
+).toString('base64');
+
+test('#70 WordPress importer restores real Notion export hierarchy, deduplicates _all CSV and task rows, strips duplicate title H1s, and attaches assets consistently across preview and import', () => {
+    const entries = [
+        {
+            path: 'Private & Shared/WMQA19 Atlas feed0000000000000000000000000003.md',
+            content:
+                '# WMQA19 Atlas\n\nProject briefing and decisions\n\n# Release plan\n\n[Atlas Tasks](WMQA19%20Atlas/Atlas%20Tasks%20feed0000000000000000000000000006.csv)\n\n[WMQA19 Review](WMQA19%20Atlas/WMQA19%20Review%20feed0000000000000000000000000004.md)',
+        },
+        {
+            path: 'Private & Shared/WMQA19 Atlas/Atlas Tasks feed0000000000000000000000000006.csv',
+            content: '\uFEFFName,Status,Status 1\r\nCheck permissions,Not started,Not started\r\nVerify links,Not started,Not started',
+        },
+        {
+            path: 'Private & Shared/WMQA19 Atlas/Atlas Tasks feed0000000000000000000000000006_all.csv',
+            content: '\uFEFFName,Status,Status 1\r\nCheck permissions,Not started,Not started\r\nVerify links,Not started,Not started',
+        },
+        {
+            path: 'Private & Shared/WMQA19 Atlas/WMQA19 Review feed0000000000000000000000000004.md',
+            content:
+                '# WMQA19 Review\n\nAtlas launch review and open questions.\n\n[WMQA19 Schedule](WMQA19%20Review/WMQA19%20Schedule%20feed0000000000000000000000000005.md)',
+        },
+        {
+            path: 'Private & Shared/WMQA19 Atlas/Atlas Tasks/Verify links feed0000000000000000000000000001.md',
+            content: '# Verify links\n\nStatus: Not started\nStatus 1: Not started',
+        },
+        {
+            path: 'Private & Shared/WMQA19 Atlas/Atlas Tasks/Check permissions feed0000000000000000000000000002.md',
+            content: '# Check permissions\n\nStatus: Not started\nStatus 1: Not started',
+        },
+        {
+            path: 'Private & Shared/WMQA19 Atlas/WMQA19 Review/WMQA19 Schedule feed0000000000000000000000000005.md',
+            content:
+                '# WMQA19 Schedule\n\nMilestones and links\n\n![atlas.png](WMQA19%20Schedule/atlas.png)\n\n[brief.pdf](WMQA19%20Schedule/brief.pdf)',
+        },
+        {
+            path: 'Private & Shared/WMQA19 Atlas/WMQA19 Review/WMQA19 Schedule/atlas.png',
+            base64: UNIT_PNG_B64,
+        },
+        {
+            path: 'Private & Shared/WMQA19 Atlas/WMQA19 Review/WMQA19 Schedule/brief.pdf',
+            base64: UNIT_PDF_B64,
+        },
+    ];
+
+    const out = runTransferPhp(
+        `
+        $zip = build_test_zip($payload['entries']);
+        try {
+            $req = new WP_REST_Request([], ['file' => ['name' => 'atlas.zip', 'tmp_name' => $zip, 'error' => UPLOAD_ERR_OK]]);
+            $preview = wp_mem_transfer_rest_preview($req);
+            $imported = wp_mem_transfer_rest_import($req);
+            $posts = [];
+            foreach ($GLOBALS['wp_mem_test_posts'] as $id => $post) {
+                $posts[$id] = [
+                    'id' => $post->ID,
+                    'type' => $post->post_type,
+                    'title' => $post->post_title,
+                    'parent' => (int) $post->post_parent,
+                    'content' => $post->post_content,
+                    'db' => (int) get_post_meta($id, '_wp_mem_db', true),
+                ];
+            }
+            echo json_encode([
+                'preview' => $preview,
+                'imported' => $imported,
+                'posts' => $posts,
+                'attachments' => $GLOBALS['wp_mem_test_attachments'],
+            ]);
+        } finally {
+            if (file_exists($zip)) unlink($zip);
+        }
+        `,
+        { entries },
+    );
+
+    assert.equal(out.preview.pages.length, 3);
+    assert.equal(out.preview.databases.length, 1);
+    assert.equal(out.preview.databases[0].title, 'Atlas Tasks');
+    assert.equal(out.preview.databases[0].rowCount, 2);
+    assert.equal(out.preview.assets.length, 2);
+    assert.deepStrictEqual(out.preview.warnings, []);
+    assert.deepStrictEqual(
+        out.preview.pages.map((p) => [p.title, p.parentPath]),
+        [
+            ['WMQA19 Atlas', null],
+            ['WMQA19 Review', 'Private & Shared/WMQA19 Atlas feed0000000000000000000000000003.md'],
+            ['WMQA19 Schedule', 'Private & Shared/WMQA19 Atlas/WMQA19 Review feed0000000000000000000000000004.md'],
+        ],
+    );
+
+    assert.equal(out.imported.pages.length, 3);
+    assert.equal(out.imported.databases.length, 1);
+    assert.equal(out.imported.databases[0].title, 'Atlas Tasks');
+    assert.equal(out.imported.databases[0].importedCount, 2);
+    assert.equal(out.imported.assets.length, 2);
+    assert.deepStrictEqual(out.imported.warnings, []);
+
+    const byTitle = Object.fromEntries(out.imported.pages.map((p) => [p.title, p]));
+    const atlas = out.posts[byTitle['WMQA19 Atlas'].id];
+    const review = out.posts[byTitle['WMQA19 Review'].id];
+    const schedule = out.posts[byTitle['WMQA19 Schedule'].id];
+    const dbId = out.imported.databases[0].id;
+
+    assert.deepStrictEqual([atlas.parent, review.parent, schedule.parent], [0, atlas.id, review.id]);
+    assert.equal(out.posts[dbId].parent, atlas.id);
+
+    const recordTitles = Object.values(out.posts)
+        .filter((p) => p.type === 'wp_mem_record' && p.db === dbId)
+        .map((p) => p.title)
+        .sort();
+    assert.deepStrictEqual(recordTitles, ['Check permissions', 'Verify links']);
+
+    // Leading H1 title is stripped, while secondary H1 headings remain intact.
+    assert.ok(!atlas.content.includes('>WMQA19 Atlas</h1>'), 'Atlas must not duplicate its page title H1');
+    assert.ok(atlas.content.includes('>Release plan</h1>'), 'Atlas must keep secondary H1 heading');
+    assert.ok(atlas.content.includes('#/database/' + dbId), 'Atlas links to Atlas Tasks database');
+    assert.ok(atlas.content.includes('#/read/' + review.id), 'Atlas links to WMQA19 Review');
+    assert.ok(!review.content.includes('>WMQA19 Review</h1>'), 'Review must not duplicate its page title H1');
+    assert.ok(review.content.includes('#/read/' + schedule.id), 'Review links to WMQA19 Schedule');
+    assert.ok(!schedule.content.includes('>WMQA19 Schedule</h1>'), 'Schedule must not duplicate its page title H1');
+
+    const attParents = Object.values(out.attachments).map((a) => a.parent);
+    assert.deepStrictEqual(attParents, [schedule.id, schedule.id]);
+    for (const asset of out.imported.assets) {
+        assert.ok(schedule.content.includes(asset.url), `Schedule references sideloaded asset ${asset.fileName}`);
+    }
+});
+
+test('#70 WordPress importer uses fuller _all CSV rows, preserves task row body content, and resolves links to _all CSV and row pages', () => {
+    const entries = [
+        {
+            path: 'Hub aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.md',
+            content:
+                '# Hub\n\nSee [All Tasks](Hub/Tasks%20bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb_all.csv) and [Task B](Hub/Tasks/Task%20B%20dddddddddddddddddddddddddddddddd.md).',
+        },
+        {
+            path: 'Hub/Tasks bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.csv',
+            content: 'Name,Status\nTask A,Open\n',
+        },
+        {
+            path: 'Hub/Tasks bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb_all.csv',
+            content: 'Name,Status,Priority\nTask A,Open,High\nTask B,Done,Low\n',
+        },
+        {
+            path: 'Hub/Tasks/Task A cccccccccccccccccccccccccccccccc.md',
+            content: '# Task A\n\nStatus: Open\nPriority: High\n',
+        },
+        {
+            path: 'Hub/Tasks/Task B dddddddddddddddddddddddddddddddd.md',
+            content: '# Task B\n\nStatus: Done\nPriority: Low\n\nFollow up on [Hub](../../Hub%20aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.md).\n',
+        },
+    ];
+
+    const out = runTransferPhp(
+        `
+        $zip = build_test_zip($payload['entries']);
+        try {
+            $req = new WP_REST_Request([], ['file' => ['name' => 'filtered.zip', 'tmp_name' => $zip, 'error' => UPLOAD_ERR_OK]]);
+            $preview = wp_mem_transfer_rest_preview($req);
+            $imported = wp_mem_transfer_rest_import($req);
+            $posts = [];
+            foreach ($GLOBALS['wp_mem_test_posts'] as $id => $post) {
+                $posts[$id] = [
+                    'id' => $post->ID,
+                    'type' => $post->post_type,
+                    'title' => $post->post_title,
+                    'content' => $post->post_content,
+                    'db' => (int) get_post_meta($id, '_wp_mem_db', true),
+                ];
+            }
+            echo json_encode(['preview' => $preview, 'imported' => $imported, 'posts' => $posts]);
+        } finally {
+            if (file_exists($zip)) unlink($zip);
+        }
+        `,
+        { entries },
+    );
+
+    assert.equal(out.preview.pages.length, 1);
+    assert.equal(out.preview.databases.length, 1);
+    assert.equal(out.preview.databases[0].rowCount, 2);
+    assert.deepStrictEqual(out.preview.databases[0].columns, ['Name', 'Status', 'Priority']);
+    assert.deepStrictEqual(out.preview.warnings, []);
+
+    assert.equal(out.imported.pages.length, 1);
+    assert.equal(out.imported.databases.length, 1);
+    assert.equal(out.imported.databases[0].importedCount, 2);
+    assert.deepStrictEqual(out.imported.warnings, []);
+
+    const hub = out.posts[out.imported.pages[0].id];
+    const dbId = out.imported.databases[0].id;
+    const records = Object.values(out.posts).filter((p) => p.type === 'wp_mem_record' && p.db === dbId);
+    const taskA = records.find((r) => r.title === 'Task A');
+    const taskB = records.find((r) => r.title === 'Task B');
+
+    assert.ok(taskA && taskB, 'Both records from _all.csv must be imported');
+    assert.equal(taskA.content, '', 'Property-only task row should not duplicate metadata into body');
+    assert.ok(taskB.content.includes('Follow up on'), 'Task B body text must be preserved');
+    assert.ok(taskB.content.includes('#/read/' + hub.id), 'Task B link to Hub must be rewritten');
+    assert.ok(!taskB.content.includes('Status: Done'), 'Task B property lines should not duplicate into body');
+    assert.ok(hub.content.includes('#/database/' + dbId), 'Link to _all.csv resolves to database');
+    assert.ok(hub.content.includes('#/read/' + taskB.id), 'Link to row Markdown resolves to record page');
+});
+
+test('#70 WordPress importer keeps same-name sibling pages distinct, disambiguates linked children, and warns on ambiguous folders without breaking external links', () => {
+    const entries = [
+        {
+            path: 'Notes 11111111111111111111111111111111.md',
+            content: '# Notes\n\nAlpha notes with [Linked Child](Notes/Linked%20Child%2044444444444444444444444444444444.md).',
+        },
+        {
+            path: 'Notes 22222222222222222222222222222222.md',
+            content: '# Notes\n\nBeta notes.',
+        },
+        {
+            path: 'Notes/Linked Child 44444444444444444444444444444444.md',
+            content: '# Linked Child\n\nBelongs to Alpha.',
+        },
+        {
+            path: 'Notes/Orphan Child 55555555555555555555555555555555.md',
+            content: '# Orphan Child\n\nNot linked by either sibling.',
+        },
+        {
+            path: 'Index 33333333333333333333333333333333.md',
+            content:
+                '# Index\n\n- [Alpha](Notes%2011111111111111111111111111111111.md)\n- [Beta](Notes%2022222222222222222222222222222222.md)\n- [Docs](https://wordpress.org/documentation/)',
+        },
+    ];
+
+    const out = runTransferPhp(
+        `
+        $zip = build_test_zip($payload['entries']);
+        try {
+            $req = new WP_REST_Request([], ['file' => ['name' => 'siblings.zip', 'tmp_name' => $zip, 'error' => UPLOAD_ERR_OK]]);
+            $preview = wp_mem_transfer_rest_preview($req);
+            $imported = wp_mem_transfer_rest_import($req);
+            $posts = [];
+            foreach ($GLOBALS['wp_mem_test_posts'] as $id => $post) {
+                $posts[$id] = ['id' => $post->ID, 'parent' => (int) $post->post_parent, 'content' => $post->post_content];
+            }
+            echo json_encode(['preview' => $preview, 'imported' => $imported, 'posts' => $posts]);
+        } finally {
+            if (file_exists($zip)) unlink($zip);
+        }
+        `,
+        { entries },
+    );
+
+    assert.equal(out.preview.pages.length, 5);
+    assert.equal(out.imported.pages.length, 5);
+    assert.deepStrictEqual(
+        out.preview.warnings.map((w) => [w.code, w.path]),
+        [['ambiguous_parent', 'Notes/Orphan Child 55555555555555555555555555555555.md']],
+    );
+    assert.deepStrictEqual(
+        out.imported.warnings.map((w) => [w.code, w.path]),
+        [['ambiguous_parent', 'Notes/Orphan Child 55555555555555555555555555555555.md']],
+    );
+
+    const byPath = Object.fromEntries(out.imported.pages.map((p) => [p.path, p]));
+    const alpha = byPath['Notes 11111111111111111111111111111111.md'];
+    const beta = byPath['Notes 22222222222222222222222222222222.md'];
+    const linkedChild = byPath['Notes/Linked Child 44444444444444444444444444444444.md'];
+    const orphanChild = byPath['Notes/Orphan Child 55555555555555555555555555555555.md'];
+    const indexPost = out.posts[byPath['Index 33333333333333333333333333333333.md'].id];
+
+    assert.notEqual(alpha.id, beta.id);
+    assert.equal(linkedChild.parentId, alpha.id);
+    assert.equal(orphanChild.parentId, 0);
+    assert.ok(indexPost.content.includes('#/read/' + alpha.id));
+    assert.ok(indexPost.content.includes('#/read/' + beta.id));
+    assert.ok(indexPost.content.includes('https://wordpress.org/documentation/'));
+});
+
+test('#70 WordPress importer enforces preview/import warning consistency, path and size safety, unmatched row warnings, and permission boundaries', () => {
+    const entries = [
+        {
+            path: 'Safe 11111111111111111111111111111111.md',
+            content:
+                '# Safe\n\nCode `[not-a-link](ignored.md)` and:\n\n```\n[also-ignored](ignored-block.md)\n```\n\nReal [Missing](missing-doc.md) and [External](https://example.org/docs).\n\n![Pic](Safe/pic.png)',
+        },
+        {
+            path: 'Safe/pic.png',
+            base64: UNIT_PNG_B64,
+        },
+        {
+            path: 'Safe/Tasks 22222222222222222222222222222222.csv',
+            content: 'Name,Status\nKnown task,Open\n',
+        },
+        {
+            path: 'Safe/Tasks/Extra Row 33333333333333333333333333333333.md',
+            content: '# Extra Row\n\nStatus: Archived\n',
+        },
+        {
+            path: '../escape.md',
+            content: '# Escape\n',
+        },
+        {
+            path: 'link.md',
+            content: '/etc/passwd',
+            symlink: true,
+        },
+        {
+            path: 'wireframe.sketch',
+            content: 'sketch-binary',
+        },
+    ];
+
+    const out = runTransferPhp(
+        `
+        $zip = build_test_zip($payload['entries']);
+        try {
+            $req = new WP_REST_Request([], ['file' => ['name' => 'edge.zip', 'tmp_name' => $zip, 'error' => UPLOAD_ERR_OK]]);
+            $preview = wp_mem_transfer_rest_preview($req);
+            $imported = wp_mem_transfer_rest_import($req);
+
+            // Trashed parent is rejected with 403.
+            $trashed = wp_insert_post(['post_type' => 'page', 'post_title' => 'Trashed', 'post_status' => 'trash']);
+            $trash_res = wp_mem_transfer_rest_import(new WP_REST_Request(['parentId' => $trashed], ['file' => ['name' => 'edge.zip', 'tmp_name' => $zip, 'error' => UPLOAD_ERR_OK]]));
+
+            // Uneditable parent is rejected with 403.
+            $locked = wp_insert_post(['post_type' => 'page', 'post_title' => 'Locked', 'post_status' => 'private']);
+            $GLOBALS['wp_mem_test_denied_edit_posts'] = [$locked];
+            $locked_res = wp_mem_transfer_rest_import(new WP_REST_Request(['parentId' => $locked], ['file' => ['name' => 'edge.zip', 'tmp_name' => $zip, 'error' => UPLOAD_ERR_OK]]));
+
+            // User without upload_files imports pages/db and reports upload_permission_denied.
+            $GLOBALS['wp_mem_test_caps'] = ['read', 'edit_pages', 'edit_post'];
+            $no_upload = wp_mem_transfer_rest_import($req);
+
+            // User without edit_pages cannot import at all.
+            $GLOBALS['wp_mem_test_caps'] = ['read'];
+            $can_subscriber_import = wp_mem_transfer_can_import();
+
+            echo json_encode([
+                'previewWarnings' => $preview['warnings'],
+                'importWarnings' => $imported['warnings'],
+                'previewPageCount' => count($preview['pages']),
+                'importPageCount' => count($imported['pages']),
+                'trashErr' => is_wp_error($trash_res) ? [$trash_res->get_error_code(), $trash_res->get_error_data()['status'] ?? null] : null,
+                'lockedErr' => is_wp_error($locked_res) ? [$locked_res->get_error_code(), $locked_res->get_error_data()['status'] ?? null] : null,
+                'noUploadAssets' => count($no_upload['assets']),
+                'noUploadCodes' => array_column($no_upload['warnings'], 'code'),
+                'canSubscriberImport' => $can_subscriber_import,
+            ]);
+        } finally {
+            if (file_exists($zip)) unlink($zip);
+        }
+        `,
+        { entries },
+    );
+
+    assert.equal(out.previewPageCount, 1);
+    assert.equal(out.importPageCount, 1);
+    const summarize = (ws) => ws.map((w) => [w.code, w.path, w.target ?? null]).sort();
+    assert.deepStrictEqual(summarize(out.previewWarnings), summarize(out.importWarnings));
+    assert.ok(
+        out.previewWarnings.some((w) => w.code === 'missing_target' && w.target === 'missing-doc.md'),
+        'Real missing link must be reported',
+    );
+    assert.ok(
+        !out.previewWarnings.some((w) => w.target === 'ignored.md' || w.target === 'ignored-block.md'),
+        'Code-span and fenced-code pseudo-links must not emit warnings',
+    );
+    assert.ok(
+        out.previewWarnings.some(
+            (w) => w.code === 'unmatched_database_row' && w.path === 'Safe/Tasks/Extra Row 33333333333333333333333333333333.md',
+        ),
+        'Unmatched Notion database row must emit an actionable warning with path',
+    );
+    assert.ok(out.previewWarnings.some((w) => w.code === 'unsafe_path' && w.path === '../escape.md'));
+    assert.ok(out.previewWarnings.some((w) => w.code === 'unsafe_path' && w.path === 'link.md'));
+    assert.ok(out.previewWarnings.some((w) => w.code === 'unsupported_file' && w.path === 'wireframe.sketch'));
+
+    assert.deepStrictEqual(out.trashErr, ['wp_mem_invalid_parent', 403]);
+    assert.deepStrictEqual(out.lockedErr, ['wp_mem_invalid_parent', 403]);
+    assert.equal(out.noUploadAssets, 0);
+    assert.ok(out.noUploadCodes.includes('upload_permission_denied'));
+    assert.equal(out.canSubscriberImport, false);
+
+    // Bounded size safety: oversized entry is skipped with entry_too_large; excessive total uncompressed bytes returns 413.
+    const sizeOut = runTransferPhp(
+        `
+        $small_zip = build_test_zip([
+            ['path' => 'Keep.md', 'content' => "# Keep\n\nOk."],
+            ['path' => 'Huge.md', 'content' => str_repeat('A', 600)],
+        ]);
+        $bomb_zip = build_test_zip([
+            ['path' => 'A.md', 'content' => str_repeat('B', 400)],
+            ['path' => 'B.md', 'content' => str_repeat('C', 400)],
+            ['path' => 'C.md', 'content' => str_repeat('D', 400)],
+        ]);
+        try {
+            $one = wp_mem_transfer_inspect_zip($small_zip, false);
+            $two = wp_mem_transfer_inspect_zip($bomb_zip, false);
+            echo json_encode([
+                'onePages' => count($one['pages']),
+                'oneWarnings' => array_map(fn($w) => [$w['code'], $w['path']], $one['warnings']),
+                'twoErr' => is_wp_error($two) ? [$two->get_error_code(), $two->get_error_data()['status'] ?? null] : null,
+            ]);
+        } finally {
+            if (file_exists($small_zip)) unlink($small_zip);
+            if (file_exists($bomb_zip)) unlink($bomb_zip);
+        }
+        `,
+        {
+            defineLimits: true,
+        },
+    );
+    assert.equal(sizeOut.onePages, 1);
+    assert.deepStrictEqual(sizeOut.oneWarnings, [['entry_too_large', 'Huge.md']]);
+    assert.deepStrictEqual(sizeOut.twoErr, ['wp_mem_zip_uncompressed_limit', 413]);
+});
 
 // #71 – Markdown and plain-text file import
 check(

@@ -145,8 +145,15 @@ function wp_mem_mcp_navigation_schema( string $kind ): array {
 		case 'route':
 			return wp_mem_mcp_object(
 				array(
-					'view' => wp_mem_mcp_string( 'Workspace view identifier.', array( 'read', 'database' ) ),
-					'id'   => wp_mem_mcp_id( 'Target object ID.' ),
+					'view'       => wp_mem_mcp_string( 'Workspace view identifier.', array( 'read', 'database' ) ),
+					'id'         => wp_mem_mcp_id( 'Target object ID.' ),
+					'discussion' => wp_mem_mcp_object(
+						array(
+							'scope'    => wp_mem_mcp_string( 'Discussion context scope.', array( 'comment', 'note' ) ),
+							'threadId' => wp_mem_mcp_string( 'Target comment or thread identifier.' ),
+						),
+						array( 'scope', 'threadId' )
+					),
 				),
 				array( 'view', 'id' )
 			);

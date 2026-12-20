@@ -15,6 +15,7 @@ require ABSPATH . 'wp-includes/plugin.php';
 function plugins_url() { return 'https://demo.invalid/wp-content/plugins/wp-mem'; }
 function trailingslashit( $dir ) { return rtrim( $dir, '/' ) . '/'; }
 function __( $s ) { return $s; }
+function esc_html( $s ) { return htmlspecialchars( $s ); }
 function esc_html__( $s ) { return $s; }
 function esc_html_e( $s ) { echo htmlspecialchars( $s ); }
 function esc_url( $s ) { return htmlspecialchars( $s ); }
@@ -25,6 +26,12 @@ function wp_logout_url() { return 'https://demo.invalid/wp-login.php?action=logo
 function is_admin() { return true; }
 function get_post_type_object( $type ) {
 	return (object) array( 'cap' => (object) array( 'create_posts' => 'edit_' . $type . 's' ) );
+}
+function absint( $v ) { return abs( (int) $v ); }
+function get_userdata() { return false; }
+function user_can( $user, $cap ) {
+	$id = is_object( $user ) ? $user->ID : (int) $user;
+	return $id > 0 && $id === get_current_user_id() && current_user_can( $cap );
 }
 function current_user_can( $cap ) { return in_array( $cap, $GLOBALS['capabilities'] ?? array( 'read', 'edit_pages' ), true ); }
 function is_user_logged_in() { return ! empty( $GLOBALS['user'] ?? 7 ); }

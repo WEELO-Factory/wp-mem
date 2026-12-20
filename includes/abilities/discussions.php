@@ -91,9 +91,13 @@ function wp_mem_mcp_discussions_note_output_schema(): array {
 		'properties' => array(
 			'blockId'     => wp_mem_mcp_string(),
 			'quote'       => wp_mem_mcp_string(),
+			'prefix'      => wp_mem_mcp_string( 'Bounded surrounding text immediately before the quote.' ),
+			'suffix'      => wp_mem_mcp_string( 'Bounded surrounding text immediately after the quote.' ),
 			'startOffset' => array( 'type' => array( 'integer', 'null' ) ),
 			'endOffset'   => array( 'type' => array( 'integer', 'null' ) ),
 			'orphaned'    => array( 'type' => 'boolean', 'description' => 'True when the quoted text no longer matches the current page text.' ),
+			'ambiguous'   => array( 'type' => 'boolean', 'description' => 'True when multiple occurrences match equally without distinguishing context.' ),
+			'matchCount'  => array( 'type' => 'integer', 'description' => 'Number of matching occurrences in the current page text.' ),
 		),
 	);
 
@@ -139,12 +143,14 @@ function wp_mem_mcp_discussions_inbox_output_properties(): array {
 			array(
 				'type'       => 'object',
 				'properties' => array(
-					'id'      => wp_mem_mcp_string(),
-					'pageId'  => array( 'type' => 'integer' ),
-					'title'   => wp_mem_mcp_string(),
-					'message' => wp_mem_mcp_string(),
-					'read'    => array( 'type' => 'boolean' ),
-					'created' => wp_mem_mcp_string(),
+					'id'       => wp_mem_mcp_string(),
+					'pageId'   => array( 'type' => 'integer' ),
+					'title'    => wp_mem_mcp_string(),
+					'message'  => wp_mem_mcp_string(),
+					'read'     => array( 'type' => 'boolean' ),
+					'created'  => wp_mem_mcp_string(),
+					'scope'    => wp_mem_mcp_string( 'Permitted discussion scope when the target thread still exists.', array( 'comment', 'note' ) ),
+					'threadId' => wp_mem_mcp_string( 'Permitted discussion thread identifier matching get-discussions comments[].id or notes[].id when available.' ),
 				),
 			)
 		),
@@ -593,8 +599,10 @@ function wp_mem_mcp_discussions_disallowed_note_inbox_ids( int $user_id ): array
 		if ( ! is_array( $entry ) ) {
 			continue;
 		}
-		$scope = sanitize_key( (string) ( $entry['scope'] ?? 'comment' ) );
-		if ( 'note' !== $scope ) {
+		$is_note = function_exists( 'wp_mem_commands_parse_inbox_target' )
+			? ! empty( wp_mem_commands_parse_inbox_target( $entry )['isNote'] )
+			: ( 'note' === sanitize_key( (string) ( $entry['scope'] ?? 'comment' ) ) );
+		if ( ! $is_note ) {
 			continue;
 		}
 		$page_id = absint( $entry['pageId'] ?? 0 );
@@ -730,7 +738,9 @@ wp_mem_mcp_register(
 		return wp_mem_mcp_request( 'GET', '/sharing/pages/' . (int) $input['pageId'] . '/discussions' );
 	},
 	static function ( array $input ) {
-		return wp_mem_sharing_can( (int) ( $input['pageId'] ?? 0 ), 'read', get_current_user_id() );
+		$page_id = (int) ( $input['pageId'] ?? 0 );
+		return null !== wp_mem_sharing_get_valid_page( $page_id )
+			&& wp_mem_sharing_can( $page_id, 'read', get_current_user_id() );
 	},
 	array(
 		'pageId'       => array( 'type' => 'integer' ),
@@ -826,6 +836,8 @@ wp_mem_mcp_register(
 			array(
 				'quote'   => wp_mem_mcp_string( 'Exact selected text passage on the page to anchor the note to.' ),
 				'blockId' => wp_mem_mcp_string( 'Optional block identifier containing the quoted text.' ),
+				'prefix'  => wp_mem_mcp_string( 'Optional surrounding text immediately before the quote to disambiguate repeated phrases.' ),
+				'suffix'  => wp_mem_mcp_string( 'Optional surrounding text immediately after the quote to disambiguate repeated phrases.' ),
 			),
 			array( 'quote' )
 		),
@@ -861,6 +873,8 @@ wp_mem_mcp_register(
 			$body['anchor'] = array(
 				'quote'   => $quote,
 				'blockId' => sanitize_text_field( (string) ( $input['anchor']['blockId'] ?? '' ) ),
+				'prefix'  => isset( $input['anchor']['prefix'] ) ? (string) $input['anchor']['prefix'] : '',
+				'suffix'  => isset( $input['anchor']['suffix'] ) ? (string) $input['anchor']['suffix'] : '',
 			);
 		}
 
@@ -1407,7 +1421,7 @@ wp_mem_mcp_register(
 	'get-inbox',
 	array( 67, 68 ),
 	'Get workspace inbox',
-	'Read the authenticated user’s workspace notification inbox (ordered newest first), unread count, and visible page IDs. Automatically removes notifications for pages whose access was revoked (or private notes if edit access was lost) and masks inaccessible mentioned page titles.',
+	'Read the authenticated user’s workspace notification inbox (ordered newest first), unread count, and visible page IDs. Includes permitted discussion target metadata (scope and threadId matching get-discussions) when the target comment or private note still exists. Automatically removes notifications for pages whose access was revoked (or private notes if edit access was lost) and masks inaccessible mentioned page titles.',
 	'read',
 	array(
 		'unreadOnly' => array(

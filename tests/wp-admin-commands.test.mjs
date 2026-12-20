@@ -1,9 +1,283 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
-import { buildHelpTopics, canSaveCapture, filterCommands } from '../src/admin/commands.mjs';
+import { createWorkspace, normalizeDiscussionTarget, parseRoute } from '../src/admin/boot.mjs';
+import {
+    buildHelpTopics,
+    canSaveCapture,
+    filterCommands,
+    inboxTarget,
+    searchResultNavigation,
+} from '../src/admin/commands.mjs';
 import { casesFor } from './support/unit.mjs';
 
 const check = casesFor('admin/commands');
+
+function createMockWindow(initialHash = '') {
+    let hash = initialHash;
+    let href = 'https://example.test/workspace/' + initialHash;
+    const listeners = new Map();
+    const historyCalls = [];
+    const win = {
+        location: {
+            origin: 'https://example.test',
+            get hash() {
+                return hash;
+            },
+            get href() {
+                return href;
+            },
+        },
+        history: {
+            pushState(_state, _title, url) {
+                historyCalls.push({ method: 'pushState', url });
+                const parsed = new URL(url, href);
+                href = parsed.href;
+                hash = parsed.hash;
+            },
+            replaceState(_state, _title, url) {
+                historyCalls.push({ method: 'replaceState', url });
+                const parsed = new URL(url, href);
+                href = parsed.href;
+                hash = parsed.hash;
+            },
+        },
+        addEventListener(type, fn) {
+            if (!listeners.has(type)) listeners.set(type, new Set());
+            listeners.get(type).add(fn);
+        },
+        dispatch(type) {
+            for (const fn of listeners.get(type) || []) fn();
+        },
+    };
+    const root = { ownerDocument: { defaultView: win } };
+    return { root, win, historyCalls, setHash(nextHash) { hash = nextHash; href = 'https://example.test/workspace/' + nextHash; } };
+}
+
+test('#35 searchResultNavigation targets Discuss for comments and replies while keeping pages and records plain', () => {
+    assert.deepEqual(
+        searchResultNavigation({
+            id: 'comment:22',
+            objectId: 22,
+            commentId: 22,
+            pageId: 10,
+            type: 'comment',
+            route: { view: 'read', id: 10, discussion: { scope: 'comment', threadId: '22' } },
+        }),
+        { view: 'read', id: 10, options: { scope: 'comment', threadId: '22' } },
+    );
+
+    assert.deepEqual(
+        searchResultNavigation({
+            id: 'comment:45',
+            objectId: 45,
+            commentId: 45,
+            pageId: 10,
+            type: 'comment',
+        }),
+        { view: 'read', id: 10, options: { scope: 'comment', threadId: '45' } },
+    );
+
+    assert.deepEqual(
+        searchResultNavigation({
+            id: 'page:10',
+            objectId: 10,
+            pageId: 10,
+            type: 'page',
+            route: { view: 'read', id: 10 },
+        }),
+        { view: 'read', id: 10 },
+    );
+
+    assert.deepEqual(
+        searchResultNavigation({
+            id: 'record:35',
+            objectId: 35,
+            pageId: 35,
+            databaseId: 7,
+            type: 'record',
+            route: { view: 'read', id: 35 },
+        }),
+        { view: 'read', id: 35 },
+    );
+
+    assert.equal(searchResultNavigation({ id: 'comment:99', type: 'comment' }), null);
+    assert.equal(searchResultNavigation(null), null);
+});
+
+test('#35 read route carries ephemeral route.discussion while preserving #/read/<id>, savedView, and cancelled navigation', async () => {
+    assert.deepEqual(normalizeDiscussionTarget({ scope: 'comment', threadId: '22' }), {
+        scope: 'comment',
+        threadId: '22',
+    });
+    assert.deepEqual(normalizeDiscussionTarget({ scope: 'note', threadId: 'note_7' }), {
+        scope: 'note',
+        threadId: 'note_7',
+    });
+    assert.equal(normalizeDiscussionTarget({ scope: 'other', threadId: '22' }), null);
+    assert.equal(normalizeDiscussionTarget('board'), null);
+
+    const { root, win, setHash } = createMockWindow('#/home');
+    const app = createWorkspace(root, {}, async () => ({}));
+    const rendered = [];
+    for (const view of ['home', 'read', 'edit', 'database']) {
+        app.register(view, (next) => {
+            rendered.push(next);
+        });
+    }
+    await app.start();
+
+    // Comment navigation attaches ephemeral discussion metadata and keeps #/read/<id>.
+    const ok = await app.go('read', 42, { scope: 'comment', threadId: '15' });
+    assert.equal(ok, true);
+    assert.equal(win.location.hash, '#/read/42');
+    assert.deepEqual(app.route, {
+        view: 'read',
+        id: 42,
+        discussion: { scope: 'comment', threadId: '15' },
+    });
+
+    // Parsing the URL hash (reload / history navigation) never carries route.discussion.
+    assert.deepEqual(parseRoute(win.location.hash), { view: 'read', id: 42 });
+
+    // Database savedView behavior remains intact.
+    await app.go('database', 17, 'kanban');
+    assert.equal(win.location.hash, '#/database/17/kanban');
+    assert.deepEqual(app.route, { view: 'database', id: 17, savedView: 'kanban' });
+
+    // Popstate back to #/read/42 omits ephemeral discussion state.
+    setHash('#/read/42');
+    win.dispatch('popstate');
+    await Promise.resolve();
+    assert.deepEqual(app.route, { view: 'read', id: 42 });
+
+    // Cancelled navigation (e.g. dirty editor guard) never activates route.discussion.
+    await app.go('edit', 9);
+    const unguard = app.guard(async () => false);
+    const countBefore = rendered.length;
+    const cancelled = await app.go('read', 42, { scope: 'comment', threadId: '15' });
+    assert.equal(cancelled, false);
+    assert.equal(rendered.length, countBefore);
+    assert.deepEqual(app.route, { view: 'edit', id: 9 });
+    assert.equal(win.location.hash, '#/edit/9');
+    unguard();
+
+    // Superseded async navigation discards the earlier discussion route.
+    let releaseFirst;
+    const unguardSlow = app.guard(async (next) => {
+        if (next.id === 42) {
+            return new Promise((resolve) => {
+                releaseFirst = resolve;
+            });
+        }
+        return true;
+    });
+    const slowNav = app.go('read', 42, { scope: 'comment', threadId: '15' });
+    const fastNav = app.go('read', 77);
+    assert.equal(await fastNav, true);
+    releaseFirst(true);
+    assert.equal(await slowNav, false);
+    assert.deepEqual(app.route, { view: 'read', id: 77 });
+    assert.equal(win.location.hash, '#/read/77');
+    unguardSlow();
+});
+
+test('#67 inboxTarget builds read-route discussion targets only for valid scope and threadId', () => {
+    assert.equal(typeof inboxTarget, 'function', 'Expected inboxTarget export in src/admin/commands.mjs');
+    assert.deepEqual(inboxTarget({ pageId: 10, scope: 'comment', threadId: '42' }), {
+        scope: 'comment',
+        threadId: '42',
+    });
+    assert.deepEqual(inboxTarget({ pageId: 10, scope: 'comment', threadId: 42 }), {
+        scope: 'comment',
+        threadId: '42',
+    });
+    assert.deepEqual(inboxTarget({ pageId: 10, scope: 'note', threadId: 'note_abc123' }), {
+        scope: 'note',
+        threadId: 'note_abc123',
+    });
+    assert.equal(inboxTarget({ pageId: 10 }), null);
+    assert.equal(inboxTarget({ pageId: 10, scope: 'comment', threadId: '' }), null);
+    assert.equal(inboxTarget({ pageId: 10, scope: 'invite', threadId: 'inv_1' }), null);
+    assert.equal(inboxTarget(null), null);
+});
+
+test('#67 inbox target parsing normalizes comment, private note and legacy inbox entries', () => {
+    const file = fileURLToPath(new URL('../includes/commands.php', import.meta.url));
+    const parse = (entry) =>
+        JSON.parse(
+            execFileSync(
+                'php',
+                [
+                    '-r',
+                    `
+                    define('ABSPATH', dirname($argv[1]) . '/');
+                    require $argv[1];
+                    if (!function_exists('wp_mem_commands_parse_inbox_target')) {
+                        fwrite(STDERR, 'Missing wp_mem_commands_parse_inbox_target');
+                        exit(2);
+                    }
+                    $entry = json_decode(stream_get_contents(STDIN), true, 512, JSON_THROW_ON_ERROR);
+                    echo json_encode(wp_mem_commands_parse_inbox_target($entry), JSON_THROW_ON_ERROR);
+                    `,
+                    file,
+                ],
+                { input: JSON.stringify(entry), encoding: 'utf8' }
+            )
+        );
+
+    assert.deepEqual(parse({ scope: 'comment', threadId: 'comment-42' }), {
+        isNote: false,
+        scope: 'comment',
+        threadId: '42',
+    });
+    assert.deepEqual(parse({ scope: 'comment', threadId: '42' }), {
+        isNote: false,
+        scope: 'comment',
+        threadId: '42',
+    });
+    assert.deepEqual(parse({ scope: 'comment', eventKey: 'comment:10:c-55:3' }), {
+        isNote: false,
+        scope: 'comment',
+        threadId: '55',
+    });
+    assert.deepEqual(parse({ scope: 'note', threadId: 'note_abc123' }), {
+        isNote: true,
+        scope: 'note',
+        threadId: 'note_abc123',
+    });
+    assert.deepEqual(parse({ threadId: 'note_legacy01' }), {
+        isNote: true,
+        scope: 'note',
+        threadId: 'note_legacy01',
+    });
+    assert.deepEqual(parse({ eventKey: 'note:10:n-note_legacy02:2' }), {
+        isNote: true,
+        scope: 'note',
+        threadId: 'note_legacy02',
+    });
+    assert.deepEqual(parse({ scope: 'note', threadId: '' }), {
+        isNote: true,
+        scope: '',
+        threadId: '',
+    });
+    assert.deepEqual(parse({ scope: 'note', threadId: '../bad' }), {
+        isNote: true,
+        scope: '',
+        threadId: '',
+    });
+    assert.deepEqual(parse({ scope: 'comment', threadId: 'comment-0' }), {
+        isNote: false,
+        scope: '',
+        threadId: '',
+    });
+    assert.deepEqual(parse({ pageId: 10, message: 'Legacy alert without metadata' }), {
+        isNote: false,
+        scope: '',
+        threadId: '',
+    });
+});
 
 test('#39 readers can find page and database access instructions by searching help for shared material', () => {
     const [topic] = filterCommands(buildHelpTopics({ canCreate: false }), 'shared');

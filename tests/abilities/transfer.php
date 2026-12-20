@@ -232,6 +232,152 @@ mcp_assert(
 	'Missing upload_files capability must be reported in warnings.'
 );
 
+// Real Notion Markdown & CSV export layout (QA #70): Private & Shared wrapper,
+// stripped-ID companion folders, _all.csv duplicate, task row Markdown files,
+// leading title H1 alongside secondary H1, internal links, and PNG + PDF assets.
+wp_set_current_user( 1 );
+$tiny_pdf = "%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Count 1/Kids[3 0 R]>>endobj\n3 0 obj<</Type/Page/MediaBox[0 0 200 200]/Parent 2 0 R>>endobj\nxref\n0 4\n0000000000 65535 f \n0000000009 00000 n \n0000000052 00000 n \n0000000101 00000 n \ntrailer<</Size 4/Root 1 0 R>>\nstartxref\n170\n%%EOF\n";
+
+$atlas_zip_b64 = $build_zip_b64(
+	array(
+		array(
+			'path'    => 'Private & Shared/WMQA19 Atlas feed0000000000000000000000000003.md',
+			'content' => "# WMQA19 Atlas\n\nProject briefing and decisions\n\n# Release plan\n\n[Atlas Tasks](WMQA19%20Atlas/Atlas%20Tasks%20feed0000000000000000000000000006.csv)\n\n[WMQA19 Review](WMQA19%20Atlas/WMQA19%20Review%20feed0000000000000000000000000004.md)",
+		),
+		array(
+			'path'    => 'Private & Shared/WMQA19 Atlas/Atlas Tasks feed0000000000000000000000000006.csv',
+			'content' => "\xEF\xBB\xBFName,Status,Status 1\r\nCheck permissions,Not started,Not started\r\nVerify links,Not started,Not started",
+		),
+		array(
+			'path'    => 'Private & Shared/WMQA19 Atlas/Atlas Tasks feed0000000000000000000000000006_all.csv',
+			'content' => "\xEF\xBB\xBFName,Status,Status 1\r\nCheck permissions,Not started,Not started\r\nVerify links,Not started,Not started",
+		),
+		array(
+			'path'    => 'Private & Shared/WMQA19 Atlas/WMQA19 Review feed0000000000000000000000000004.md',
+			'content' => "# WMQA19 Review\n\nAtlas launch review and open questions.\n\n[WMQA19 Schedule](WMQA19%20Review/WMQA19%20Schedule%20feed0000000000000000000000000005.md)",
+		),
+		array(
+			'path'    => 'Private & Shared/WMQA19 Atlas/Atlas Tasks/Verify links feed0000000000000000000000000001.md',
+			'content' => "# Verify links\n\nStatus: Not started\nStatus 1: Not started",
+		),
+		array(
+			'path'    => 'Private & Shared/WMQA19 Atlas/Atlas Tasks/Check permissions feed0000000000000000000000000002.md',
+			'content' => "# Check permissions\n\nStatus: Not started\nStatus 1: Not started",
+		),
+		array(
+			'path'    => 'Private & Shared/WMQA19 Atlas/WMQA19 Review/WMQA19 Schedule feed0000000000000000000000000005.md',
+			'content' => "# WMQA19 Schedule\n\nMilestones and links\n\n![atlas.png](WMQA19%20Schedule/atlas.png)\n\n[brief.pdf](WMQA19%20Schedule/brief.pdf)",
+		),
+		array(
+			'path'    => 'Private & Shared/WMQA19 Atlas/WMQA19 Review/WMQA19 Schedule/atlas.png',
+			'content' => $tiny_png,
+		),
+		array(
+			'path'    => 'Private & Shared/WMQA19 Atlas/WMQA19 Review/WMQA19 Schedule/brief.pdf',
+			'content' => $tiny_pdf,
+		),
+	)
+);
+
+$atlas_preview = mcp_call(
+	'preview-import',
+	array(
+		'filename'      => 'atlas.zip',
+		'contentBase64' => $atlas_zip_b64,
+	)
+);
+mcp_assert( 3 === count( $atlas_preview['pages'] ), 'Atlas preview must list exactly 3 nested pages.' );
+mcp_assert( 1 === count( $atlas_preview['databases'] ), 'Atlas preview must deduplicate _all.csv into 1 database.' );
+mcp_assert( 2 === $atlas_preview['databases'][0]['rowCount'], 'Atlas preview database reports 2 task rows.' );
+mcp_assert( 2 === count( $atlas_preview['assets'] ), 'Atlas preview lists both PNG and PDF assets.' );
+mcp_assert( empty( $atlas_preview['warnings'] ), 'Clean Atlas Notion export previews with zero warnings.' );
+mcp_assert( null === $atlas_preview['pages'][0]['parentPath'], 'Atlas root page has null parentPath.' );
+mcp_assert( 'Private & Shared/WMQA19 Atlas feed0000000000000000000000000003.md' === $atlas_preview['pages'][1]['parentPath'], 'Review nests under Atlas in preview.' );
+mcp_assert( 'Private & Shared/WMQA19 Atlas/WMQA19 Review feed0000000000000000000000000004.md' === $atlas_preview['pages'][2]['parentPath'], 'Schedule nests under Review in preview.' );
+
+$atlas_import = mcp_call(
+	'import-content',
+	array(
+		'filename'      => 'atlas.zip',
+		'contentBase64' => $atlas_zip_b64,
+	)
+);
+mcp_assert( 3 === count( $atlas_import['pages'] ), 'Atlas import creates exactly 3 pages without duplicating task rows.' );
+mcp_assert( 1 === count( $atlas_import['databases'] ), 'Atlas import creates exactly 1 database.' );
+mcp_assert( 2 === $atlas_import['databases'][0]['importedCount'], 'Atlas Tasks database imports both rows.' );
+mcp_assert( 2 === count( $atlas_import['assets'] ), 'Atlas import sideloads both PNG and PDF assets.' );
+mcp_assert( empty( $atlas_import['warnings'] ), 'Clean Atlas Notion export imports with zero warnings.' );
+
+$atlas_pages_by_title = array_column( $atlas_import['pages'], null, 'title' );
+$atlas_id             = (int) $atlas_pages_by_title['WMQA19 Atlas']['id'];
+$review_id            = (int) $atlas_pages_by_title['WMQA19 Review']['id'];
+$schedule_id          = (int) $atlas_pages_by_title['WMQA19 Schedule']['id'];
+$atlas_db_id          = (int) $atlas_import['databases'][0]['id'];
+
+mcp_assert( 0 === (int) get_post( $atlas_id )->post_parent, 'WMQA19 Atlas has parent 0.' );
+mcp_assert( $atlas_id === (int) get_post( $review_id )->post_parent, 'WMQA19 Review nests under WMQA19 Atlas.' );
+mcp_assert( $review_id === (int) get_post( $schedule_id )->post_parent, 'WMQA19 Schedule nests under WMQA19 Review.' );
+mcp_assert( $atlas_id === (int) get_post( $atlas_db_id )->post_parent, 'Atlas Tasks database nests under WMQA19 Atlas.' );
+
+$atlas_body    = (string) get_post( $atlas_id )->post_content;
+$review_body   = (string) get_post( $review_id )->post_content;
+$schedule_body = (string) get_post( $schedule_id )->post_content;
+mcp_assert( ! str_contains( $atlas_body, '>WMQA19 Atlas</h1>' ), 'Atlas body omits duplicated title heading.' );
+mcp_assert( str_contains( $atlas_body, '>Release plan</h1>' ), 'Atlas body preserves secondary H1 heading.' );
+mcp_assert( str_contains( $atlas_body, '#/database/' . $atlas_db_id ), 'Atlas links to Atlas Tasks database.' );
+mcp_assert( str_contains( $atlas_body, '#/read/' . $review_id ), 'Atlas links to WMQA19 Review.' );
+mcp_assert( ! str_contains( $review_body, '>WMQA19 Review</h1>' ), 'Review body omits duplicated title heading.' );
+mcp_assert( str_contains( $review_body, '#/read/' . $schedule_id ), 'Review links to WMQA19 Schedule.' );
+mcp_assert( ! str_contains( $schedule_body, '>WMQA19 Schedule</h1>' ), 'Schedule body omits duplicated title heading.' );
+
+foreach ( $atlas_import['assets'] as $asset ) {
+	mcp_assert( $schedule_id === (int) get_post( (int) $asset['id'] )->post_parent, 'Atlas asset attaches to WMQA19 Schedule.' );
+	mcp_assert( str_contains( $schedule_body, $asset['url'] ), 'Schedule body references sideloaded asset URL.' );
+}
+
+$atlas_db_read = mcp_call( 'get-database', array( 'databaseId' => $atlas_db_id ) );
+$atlas_records = array_column( $atlas_db_read['records'], 'title' );
+sort( $atlas_records );
+mcp_assert( array( 'Check permissions', 'Verify links' ) === $atlas_records, 'Atlas Tasks contains both task records.' );
+
+// Same-name sibling pages keep distinct IDs and links while preserving external URLs.
+$siblings_zip_b64 = $build_zip_b64(
+	array(
+		array(
+			'path'    => 'Notes 11111111111111111111111111111111.md',
+			'content' => "# Notes\n\nAlpha notes.\n",
+		),
+		array(
+			'path'    => 'Notes 22222222222222222222222222222222.md',
+			'content' => "# Notes\n\nBeta notes.\n",
+		),
+		array(
+			'path'    => 'Index 33333333333333333333333333333333.md',
+			'content' => "# Index\n\n- [Alpha](Notes%2011111111111111111111111111111111.md)\n- [Beta](Notes%2022222222222222222222222222222222.md)\n- [Docs](https://wordpress.org/documentation/)\n",
+		),
+	)
+);
+$siblings_import = mcp_call(
+	'import-content',
+	array(
+		'filename'      => 'siblings.zip',
+		'contentBase64' => $siblings_zip_b64,
+	)
+);
+mcp_assert( 3 === count( $siblings_import['pages'] ) && empty( $siblings_import['warnings'] ), 'Same-name sibling pages import cleanly.' );
+$siblings_by_path = array_column( $siblings_import['pages'], null, 'path' );
+$notes_a_id       = (int) $siblings_by_path['Notes 11111111111111111111111111111111.md']['id'];
+$notes_b_id       = (int) $siblings_by_path['Notes 22222222222222222222222222222222.md']['id'];
+$index_body       = (string) get_post( (int) $siblings_by_path['Index 33333333333333333333333333333333.md']['id'] )->post_content;
+mcp_assert( $notes_a_id !== $notes_b_id, 'Same-name siblings receive distinct page IDs.' );
+mcp_assert( str_contains( $index_body, '#/read/' . $notes_a_id ) && str_contains( $index_body, '#/read/' . $notes_b_id ), 'Links resolve to each distinct same-name sibling.' );
+mcp_assert( str_contains( $index_body, 'https://wordpress.org/documentation/' ), 'External URLs remain unchanged.' );
+
+// Subscriber cannot preview or import Atlas ZIP.
+wp_set_current_user( 3 );
+mcp_denied( 'preview-import', array( 'filename' => 'atlas.zip', 'contentBase64' => $atlas_zip_b64 ), 403 );
+mcp_denied( 'import-content', array( 'filename' => 'atlas.zip', 'contentBase64' => $atlas_zip_b64 ), 403 );
+
 mcp_feature( 70 );
 
 // =========================================================================

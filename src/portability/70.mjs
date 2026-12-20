@@ -1,4 +1,5 @@
 const NOTION_ID_SUFFIX_RE = /^(.*?)\s+([0-9a-f]{32})$/i;
+const NOTION_CSV_ID_SUFFIX_RE = /^(.*?)\s+([0-9a-f]{32})(_all)?$/i;
 const EXTERNAL_URL_RE = /^(?:[a-z][a-z0-9+.-]*:|\/\/|#)/i;
 
 const DEFAULT_MAX_ENTRY_BYTES = 50 * 1024 * 1024;
@@ -188,19 +189,44 @@ function stripExtension(fileName) {
     return fileName.slice(0, dotIndex);
 }
 
-function parseNotionName(rawName) {
+function parseNotionName(rawName, allowAllSuffix = false) {
     const trimmed = rawName.trim();
-    const match = NOTION_ID_SUFFIX_RE.exec(trimmed);
+    const match = (allowAllSuffix ? NOTION_CSV_ID_SUFFIX_RE : NOTION_ID_SUFFIX_RE).exec(trimmed);
     if (match && match[1].trim().length > 0) {
         return {
             title: match[1].trim(),
             notionId: match[2].toLowerCase(),
+            isAll: Boolean(allowAllSuffix && match[3]),
+            stemWithoutAll: `${match[1].trim()} ${match[2]}`,
         };
     }
     return {
         title: trimmed || 'Untitled',
         notionId: null,
+        isAll: false,
+        stemWithoutAll: trimmed || 'Untitled',
     };
+}
+
+function normalizeMatchTitle(value) {
+    return String(value ?? '')
+        .trim()
+        .replace(/\s+/g, ' ')
+        .toLowerCase();
+}
+
+function extractLeadingHeadingTitle(markdown, fallback) {
+    const lines = String(markdown ?? '').split(/\r\n|\r|\n/);
+    for (const line of lines) {
+        const trimmed = line.trim();
+        if (!trimmed) continue;
+        const m = /^#\s+(.+?)\s*#*$/.exec(trimmed);
+        if (m && m[1].trim()) {
+            return m[1].trim();
+        }
+        break;
+    }
+    return fallback;
 }
 
 function validateArchivePath(rawPath) {
@@ -653,21 +679,172 @@ export function importNotionZip(input) {
         return { folderSlug, ownerPageSlug: parentInfo.ownerPageSlug };
     }
 
+    // Pre-parse and deduplicate Notion CSV databases (`.csv` + `_all.csv` pairs) so
+    // database row Markdown companions inside `<Database>/` are not duplicated as pages.
+    const sortedCsv = validatedEntries
+        .filter((item) => item.kind === 'csv')
+        .sort((a, b) => a.segments.length - b.segments.length || a.index - b.index);
+
+    const parsedCsvEntries = [];
+    const csvPairIndex = new Map();
+    for (const item of sortedCsv) {
+        const stem = stripExtension(item.fileName);
+        const { title, notionId, isAll, stemWithoutAll } = parseNotionName(stem, true);
+        const parsed = parseCsvRows(typeof item.entry.content === 'string' ? item.entry.content : '');
+
+        if (parsed.error || parsed.rows.length === 0) {
+            warningsByEntry[item.index].push({
+                code: 'invalid_csv',
+                sourcePath: item.normalizedPath,
+                reference: null,
+                reason: parsed.error || 'CSV database has no header row',
+            });
+            continue;
+        }
+
+        const dirKey = item.dirSegments.join('/');
+        const exactFolderKey = [...item.dirSegments, stemWithoutAll].join('/');
+        const strippedFolderKey = notionId ? [...item.dirSegments, title].join('/') : exactFolderKey;
+        const entryInfo = {
+            item,
+            title,
+            notionId,
+            isAll,
+            exactFolderKey,
+            strippedFolderKey,
+            aliasPaths: [item.normalizedPath],
+            columns: parsed.rows[0],
+            rows: parsed.rows.slice(1),
+        };
+
+        if (notionId) {
+            const pairKey = `${dirKey}\0${notionId}`;
+            if (csvPairIndex.has(pairKey)) {
+                const existingIdx = csvPairIndex.get(pairKey);
+                const existing = parsedCsvEntries[existingIdx];
+                if (existing.isAll !== isAll) {
+                    const viewEntry = existing.isAll ? entryInfo : existing;
+                    const allEntry = existing.isAll ? existing : entryInfo;
+                    const useAll =
+                        allEntry.rows.length > viewEntry.rows.length ||
+                        (allEntry.rows.length === viewEntry.rows.length &&
+                            allEntry.columns.length > viewEntry.columns.length);
+                    const dataSource = useAll ? allEntry : viewEntry;
+                    parsedCsvEntries[existingIdx] = {
+                        ...viewEntry,
+                        columns: dataSource.columns,
+                        rows: dataSource.rows,
+                        aliasPaths: Array.from(new Set([...existing.aliasPaths, ...entryInfo.aliasPaths])),
+                    };
+                    continue;
+                }
+            } else {
+                csvPairIndex.set(pairKey, parsedCsvEntries.length);
+            }
+        }
+
+        parsedCsvEntries.push(entryInfo);
+    }
+
     const sortedMarkdown = validatedEntries
         .filter((item) => item.kind === 'markdown')
         .sort((a, b) => a.segments.length - b.segments.length || a.index - b.index);
 
+    const exactPageFolders = new Set();
+    const strippedPageFolderCounts = new Map();
     for (const item of sortedMarkdown) {
+        const stem = stripExtension(item.fileName);
+        const { title, notionId } = parseNotionName(stem);
+        const exactKey = [...item.dirSegments, stem].join('/');
+        const strippedKey = notionId ? [...item.dirSegments, title].join('/') : exactKey;
+        exactPageFolders.add(exactKey);
+        strippedPageFolderCounts.set(strippedKey, (strippedPageFolderCounts.get(strippedKey) ?? 0) + 1);
+    }
+
+    const exactDbFolders = new Map();
+    const strippedDbFolders = new Map();
+    for (let dbIdx = 0; dbIdx < parsedCsvEntries.length; dbIdx += 1) {
+        const db = parsedCsvEntries[dbIdx];
+        if (!exactDbFolders.has(db.exactFolderKey)) exactDbFolders.set(db.exactFolderKey, []);
+        exactDbFolders.get(db.exactFolderKey).push(dbIdx);
+        if (!strippedDbFolders.has(db.strippedFolderKey)) strippedDbFolders.set(db.strippedFolderKey, []);
+        strippedDbFolders.get(db.strippedFolderKey).push(dbIdx);
+    }
+
+    const consumedDbRows = new Map();
+    const standaloneMarkdown = [];
+    for (const item of sortedMarkdown) {
+        const dirKey = item.dirSegments.join('/');
+        const stem = stripExtension(item.fileName);
+        const { title } = parseNotionName(stem);
+        const mdTitle = extractLeadingHeadingTitle(item.entry.content, title);
+        const mdTitleNorm = normalizeMatchTitle(mdTitle);
+        const stemTitleNorm = normalizeMatchTitle(title);
+
+        let candidateDbs = [];
+        let isExactDbDir = false;
+        if (dirKey && exactDbFolders.has(dirKey)) {
+            candidateDbs = exactDbFolders.get(dirKey);
+            isExactDbDir = true;
+        } else if (dirKey && strippedDbFolders.has(dirKey) && !exactPageFolders.has(dirKey) && !strippedPageFolderCounts.has(dirKey)) {
+            candidateDbs = strippedDbFolders.get(dirKey);
+        }
+
+        let matchedDbRow = false;
+        for (const dbIdx of candidateDbs) {
+            const db = parsedCsvEntries[dbIdx];
+            if (!consumedDbRows.has(dbIdx)) consumedDbRows.set(dbIdx, new Set());
+            const used = consumedDbRows.get(dbIdx);
+            const rowIdx = db.rows.findIndex((row, idx) => {
+                if (used.has(idx)) return false;
+                const cellNorm = normalizeMatchTitle(row[0] ?? '');
+                if (!cellNorm) return mdTitleNorm === 'untitled' || stemTitleNorm === 'untitled';
+                return cellNorm === mdTitleNorm || cellNorm === stemTitleNorm;
+            });
+            if (rowIdx !== -1) {
+                used.add(rowIdx);
+                matchedDbRow = true;
+                break;
+            }
+            if (isExactDbDir) {
+                matchedDbRow = true;
+                break;
+            }
+        }
+
+        if (!matchedDbRow) {
+            standaloneMarkdown.push(item);
+        }
+    }
+
+    const standaloneStrippedCounts = new Map();
+    for (const item of standaloneMarkdown) {
+        const stem = stripExtension(item.fileName);
+        const { title, notionId } = parseNotionName(stem);
+        if (notionId) {
+            const strippedKey = [...item.dirSegments, title].join('/');
+            standaloneStrippedCounts.set(strippedKey, (standaloneStrippedCounts.get(strippedKey) ?? 0) + 1);
+        }
+    }
+
+    for (const item of standaloneMarkdown) {
         const { folderSlug: parentSlug } = resolveParentDirSlug(item.dirSegments);
         const stem = stripExtension(item.fileName);
         const { title, notionId } = parseNotionName(stem);
         const slug = allocateUniqueSlug(parentSlug, slugifySegment(title), usedPageAndDbSlugs);
         usedFolderSlugs.add(slug);
 
-        // Register the Notion companion folder (same path without .md) to map child pages & assets.
+        // Register both exact and unambiguous stripped Notion companion folders.
         const companionDirKey = [...item.dirSegments, stem].join('/');
         folderPathToSlug.set(companionDirKey, slug);
         folderPathToPageSlug.set(companionDirKey, slug);
+        if (notionId) {
+            const strippedDirKey = [...item.dirSegments, title].join('/');
+            if (standaloneStrippedCounts.get(strippedDirKey) === 1 && !folderPathToSlug.has(strippedDirKey)) {
+                folderPathToSlug.set(strippedDirKey, slug);
+                folderPathToPageSlug.set(strippedDirKey, slug);
+            }
+        }
 
         const pageObj = {
             slug,
@@ -683,29 +860,11 @@ export function importNotionZip(input) {
         pageRecords.set(item.index, { item, pageObj });
     }
 
-    const sortedCsv = validatedEntries
-        .filter((item) => item.kind === 'csv')
-        .sort((a, b) => a.segments.length - b.segments.length || a.index - b.index);
-
-    for (const item of sortedCsv) {
+    for (const dbInfo of parsedCsvEntries) {
+        const { item, title, notionId, columns, rows, aliasPaths } = dbInfo;
         const { folderSlug: parentSlug } = resolveParentDirSlug(item.dirSegments);
-        const stem = stripExtension(item.fileName);
-        const { title, notionId } = parseNotionName(stem);
-        const parsed = parseCsvRows(typeof item.entry.content === 'string' ? item.entry.content : '');
-
-        if (parsed.error || parsed.rows.length === 0) {
-            warningsByEntry[item.index].push({
-                code: 'invalid_csv',
-                sourcePath: item.normalizedPath,
-                reference: null,
-                reason: parsed.error || 'CSV database has no header row',
-            });
-            continue;
-        }
-
         const slug = allocateUniqueSlug(parentSlug, slugifySegment(title), usedPageAndDbSlugs);
-        const columns = parsed.rows[0];
-        const records = parsed.rows.slice(1).map((row) => {
+        const records = rows.map((row) => {
             const record = {};
             for (let colIdx = 0; colIdx < columns.length; colIdx += 1) {
                 record[columns[colIdx]] = row[colIdx] ?? '';
@@ -721,7 +880,9 @@ export function importNotionZip(input) {
             records,
         };
 
-        databaseByPath.set(item.normalizedPath, dbObj);
+        for (const aliasPath of aliasPaths) {
+            databaseByPath.set(aliasPath, dbObj);
+        }
         if (notionId && !databaseByNotionId.has(notionId)) {
             databaseByNotionId.set(notionId, dbObj);
         }

@@ -5,59 +5,36 @@ import { useWorkspace, useResource, useEvent, Loading, FormDialog, post } from '
 import {
     documentRoute,
     sanitizeHtmlToFragment,
-    findTextMatches,
     stepMatchIndex,
     isSafeSameOriginUrl,
+    highlightMatches,
+    clearHighlights,
+    captureFindContext,
+    restoreFindContext,
+    parseDocumentAnchor,
+    findAnchorTarget,
 } from './document.mjs';
 import { EmbeddedDatabases, RecordProperties } from './databases.jsx';
 import { useResharingSummary } from './sharing.jsx';
 import { ResharingStatus } from './resharing.jsx';
 import { NewPageAudienceBar } from './initial-access.jsx';
 
-function Find({ target, close }) {
+function Find({ target, inputRef, contentVersion, close }) {
     const [q, set] = useState('');
     const [matches, show] = useState([]);
     const [current, select] = useState(null);
     const field = useRef();
-    useEffect(() => {
-        field.current.querySelector('input')?.focus();
-    }, []);
-    useEffect(() => {
-        const marks = [];
-        const walker = document.createTreeWalker(target.current, NodeFilter.SHOW_TEXT, {
-            acceptNode: (node) =>
-                node.parentElement.closest('button, input, textarea, [data-wp-mem-embed-db]')
-                    ? NodeFilter.FILTER_REJECT
-                    : NodeFilter.FILTER_ACCEPT,
-        });
-        const nodes = [];
-        while (q && walker.nextNode()) nodes.push(walker.currentNode);
-        for (const node of nodes) {
-            const ranges = findTextMatches(node.data, q);
-            if (!ranges.length) continue;
-            const fragment = document.createDocumentFragment();
-            let start = 0;
-            for (const range of ranges) {
-                const mark = document.createElement('mark');
-                mark.textContent = range.text;
-                marks.push(mark);
-                fragment.append(node.data.slice(start, range.start), mark);
-                start = range.end;
-            }
-            fragment.append(node.data.slice(start));
-            node.replaceWith(fragment);
-        }
+    useLayoutEffect(() => {
+        const input = inputRef?.current || field.current?.querySelector('input');
+        input?.focus({ preventScroll: true });
+    }, [inputRef]);
+    useLayoutEffect(() => {
+        const marks = highlightMatches(target.current, q);
         show(marks);
         select(marks.length ? 0 : null);
-        return () => {
-            for (const mark of marks) {
-                const parent = mark.parentNode;
-                mark.replaceWith(mark.textContent);
-                parent?.normalize();
-            }
-        };
-    }, [q, target]);
-    useEffect(() => {
+        return () => clearHighlights(marks);
+    }, [q, target, contentVersion]);
+    useLayoutEffect(() => {
         const mark = matches[current];
         if (!mark) return;
         mark.setAttribute('aria-current', 'true');
@@ -65,18 +42,30 @@ function Find({ target, close }) {
         return () => mark.removeAttribute('aria-current');
     }, [matches, current]);
     const step = (direction) => select(stepMatchIndex(matches.length, current, direction));
+    const countLabel = `${current === null ? 0 : current + 1} / ${matches.length}`;
+    const noMatches = Boolean(q) && matches.length === 0;
     return (
         <Flex
             ref={field}
             className="wm-find"
+            role="search"
+            aria-label="Find in page"
             onKeyDown={(e) => {
-                if (e.key === 'Escape') close();
-                if (e.key === 'Enter') step(e.shiftKey ? 'previous' : 'next');
+                if (e.key === 'Escape') {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    close();
+                    return;
+                }
+                if (e.key === 'Enter' && !e.isComposing && e.target?.tagName === 'INPUT') {
+                    e.preventDefault();
+                    step(e.shiftKey ? 'previous' : 'next');
+                }
             }}
         >
-            <SearchControl label="Find in page" value={q} onChange={set} __nextHasNoMarginBottom />
-            <span role="status">
-                {current === null ? 0 : current + 1} / {matches.length}
+            <SearchControl ref={inputRef} label="Find in page" value={q} onChange={set} __nextHasNoMarginBottom />
+            <span role="status" aria-label={noMatches ? `No matches (${countLabel})` : undefined}>
+                {countLabel}
             </span>
             <Button label="Previous match" icon={chevronUp} onClick={() => step('previous')} />
             <Button label="Next match" icon={chevronDown} onClick={() => step('next')} />
@@ -86,18 +75,95 @@ function Find({ target, close }) {
 }
 
 function Reader({ page }) {
-    const { app, setHeader } = useWorkspace();
+    const { app, route, setHeader } = useWorkspace();
     const resharing = useResharingSummary();
     const [find, showFind] = useState(false);
     const [embeds, setEmbeds] = useState([]);
+    const article = useRef();
     const body = useRef();
+    const scrolled = useRef('');
+    const findInput = useRef();
+    const findOpenRef = useRef(false);
+    const findSnapshotRef = useRef(null);
+    const preCaptureRef = useRef(null);
+    const pendingRestoreRef = useRef(null);
+    const pageIdRef = useRef(page.id);
+
+    const focusFindInput = () => {
+        const input = findInput.current || article.current?.querySelector('.wm-find input');
+        if (!input) return;
+        input.focus({ preventScroll: true });
+        input.select?.();
+    };
+
+    const openFind = (trigger = null, captured = null) => {
+        if (findOpenRef.current) {
+            focusFindInput();
+            return;
+        }
+        findSnapshotRef.current =
+            captured && captured.pageId === pageIdRef.current
+                ? captured
+                : captureFindContext({
+                      root: body.current,
+                      scope: article.current,
+                      doc: document,
+                      win: window,
+                      pageId: pageIdRef.current,
+                      trigger,
+                      fallbackFocus: trigger ? document.getElementById('wm-page-options') : null,
+                  });
+        pendingRestoreRef.current = null;
+        findOpenRef.current = true;
+        showFind(true);
+    };
+
+    const closeFind = () => {
+        preCaptureRef.current = null;
+        pendingRestoreRef.current = findSnapshotRef.current;
+        findSnapshotRef.current = null;
+        findOpenRef.current = false;
+        showFind(false);
+    };
+
     useLayoutEffect(() => {
+        const pageChanged = pageIdRef.current !== page.id;
+        pageIdRef.current = page.id;
+        if (pageChanged) {
+            findSnapshotRef.current = null;
+            preCaptureRef.current = null;
+            pendingRestoreRef.current = null;
+            if (findOpenRef.current) {
+                findOpenRef.current = false;
+                showFind(false);
+            }
+        }
         setHeader({
             ...page,
             page,
             actions: (
                 <>
-                    <Button icon={search} label="Find in page" onClick={() => showFind(true)} />
+                    <Button
+                        icon={search}
+                        label="Find in page"
+                        onMouseDown={(event) => {
+                            if (findOpenRef.current) return;
+                            preCaptureRef.current = captureFindContext({
+                                root: body.current,
+                                scope: article.current,
+                                doc: document,
+                                win: window,
+                                pageId: pageIdRef.current,
+                                trigger: event.currentTarget,
+                                fallbackFocus: document.getElementById('wm-page-options'),
+                            });
+                        }}
+                        onClick={(event) => {
+                            const pre = preCaptureRef.current;
+                            preCaptureRef.current = null;
+                            openFind(event.currentTarget, event.detail > 0 ? pre : null);
+                        }}
+                    />
                     {app.config.canCreate && page.postType === 'page' && (
                         <Button variant="secondary" onClick={() => app.go('new', page.id)}>
                             New subpage
@@ -123,22 +189,53 @@ function Reader({ page }) {
         for (const target of containers) target.replaceChildren();
         setEmbeds(containers);
         document.dispatchEvent(new CustomEvent('wp-mem:document-rendered'));
+        const anchorKey =
+            route.anchor && Number(route.id) === Number(page.id)
+                ? `${route.generation || 0}:${page.id}:${route.anchor}`
+                : '';
+        if (anchorKey && scrolled.current !== anchorKey) {
+            scrolled.current = anchorKey;
+            findAnchorTarget(body.current, route.anchor)?.scrollIntoView({ block: 'start' });
+        }
         const keydown = (event) => {
             if (
                 (event.metaKey || event.ctrlKey) &&
+                !event.altKey &&
+                !event.shiftKey &&
                 event.key.toLowerCase() === 'f' &&
                 !document.querySelector('[role="dialog"]')
             ) {
                 event.preventDefault();
-                showFind(true);
+                preCaptureRef.current = null;
+                openFind(null, null);
             }
         };
         document.addEventListener('keydown', keydown);
         return () => document.removeEventListener('keydown', keydown);
-    }, [page]);
+    }, [page, route.anchor, route.generation, route.id]);
+    useLayoutEffect(() => {
+        if (find || !pendingRestoreRef.current) return;
+        const snapshot = pendingRestoreRef.current;
+        pendingRestoreRef.current = null;
+        restoreFindContext(snapshot, {
+            root: body.current,
+            scope: article.current,
+            doc: document,
+            win: window,
+            pageId: page.id,
+        });
+    }, [find, page.id]);
+    useEffect(() => {
+        return () => {
+            findOpenRef.current = false;
+            findSnapshotRef.current = null;
+            preCaptureRef.current = null;
+            pendingRestoreRef.current = null;
+        };
+    }, []);
     return (
-        <article className="wm-screen">
-            {find && <Find target={body} close={() => showFind(false)} />}
+        <article className="wm-screen" ref={article}>
+            {find && <Find target={body} inputRef={findInput} contentVersion={embeds} close={closeFind} />}
             <h1>{page.title || '(Untitled)'}</h1>
             <p>
                 {[page.postType === 'post' && 'Post', page.statusLabel, page.authorName, page.modifiedFormatted]
@@ -152,9 +249,10 @@ function Reader({ page }) {
                 ref={body}
                 onClick={(event) => {
                     const href = event.target.closest('a')?.getAttribute('href');
-                    if (!href?.startsWith('#') || href.length < 2 || href.startsWith('#/')) return;
+                    const anchor = parseDocumentAnchor(href);
+                    if (!anchor) return;
                     event.preventDefault();
-                    body.current.querySelector('#' + CSS.escape(href.slice(1)))?.scrollIntoView();
+                    findAnchorTarget(body.current, anchor)?.scrollIntoView({ block: 'start' });
                 }}
             />
             {!page.html && <p>This {page.postType === 'post' ? 'post' : 'page'} has no content yet.</p>}

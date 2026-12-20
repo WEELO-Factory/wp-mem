@@ -663,19 +663,53 @@ mcp_assert( 2 === $editor_hb['participants'][0]['userId'], 'Presence identity bo
 mcp_assert( 'editing' === $editor_hb['participants'][0]['mode'], 'Presence mode recorded as editing' );
 mcp_assert( 15 === $editor_hb['participants'][0]['selection']['end'], 'Presence selection range persisted' );
 
-// Admin joins presence; both editors appear in roster.
+// Editor updates block cursor in place on the same session while staying in editing mode.
+$editor_moved = mcp_call(
+	'heartbeat-page-presence',
+	array(
+		'pageId'     => $presence_page_id,
+		'sessionId'  => $editor_sid,
+		'mode'       => 'editing',
+		'blockId'    => 'position-1',
+		'blockLabel' => 'Block 2',
+		'selection'  => array( 'start' => 4, 'end' => 12 ),
+	)
+);
+mcp_assert( 1 === count( $editor_moved['participants'] ), 'Block move updates existing presence session in place' );
+mcp_assert( 'editing' === $editor_moved['participants'][0]['mode'], 'Mode stays editing after moving blocks' );
+mcp_assert( 'position-1' === $editor_moved['participants'][0]['blockId'], 'Updated blockId persisted' );
+mcp_assert( 'Block 2' === $editor_moved['participants'][0]['blockLabel'], 'Updated blockLabel persisted' );
+mcp_assert( 4 === $editor_moved['participants'][0]['selection']['start'] && 12 === $editor_moved['participants'][0]['selection']['end'], 'Updated selection offsets persisted' );
+
+// Admin joins presence in viewing mode (even with stale cursor hints, viewing retains true viewing state without block cursor).
 wp_set_current_user( 1 );
 $admin_hb  = mcp_call(
 	'heartbeat-page-presence',
 	array(
-		'pageId' => $presence_page_id,
-		'mode'   => 'viewing',
+		'pageId'     => $presence_page_id,
+		'mode'       => 'viewing',
+		'blockId'    => 'stale-block',
+		'blockLabel' => 'Block 9',
+		'selection'  => array( 'start' => 1, 'end' => 3 ),
 	)
 );
 $admin_sid = $admin_hb['sessionId'];
 mcp_assert( 2 === count( $admin_hb['participants'] ), 'Roster shows both active editors' );
+$admin_entry = array_values( array_filter( $admin_hb['participants'], static fn( $p ) => $p['sessionId'] === $admin_sid ) );
+mcp_assert( 1 === count( $admin_entry ) && 'viewing' === $admin_entry[0]['mode'], 'Admin stays in viewing mode' );
+mcp_assert( '' === $admin_entry[0]['blockId'] && '' === $admin_entry[0]['blockLabel'] && null === $admin_entry[0]['selection'], 'Viewing presence clears stale block cursor and selection' );
 
-// Admin cannot spoof or evict editor's presence session.
+// Page sharing summary reflects the same presence roster and active collaborator count.
+$sharing_presence = mcp_call( 'get-page-sharing', array( 'pageId' => $presence_page_id ) );
+mcp_assert( 2 === (int) $sharing_presence['counts']['activeCollaborators'], 'Page sharing summary counts both active collaborators' );
+mcp_assert( 2 === count( $sharing_presence['presence'] ), 'Page sharing summary includes both presence entries' );
+
+// Separate page has an isolated presence roster.
+$other_presence_page_id = $make_page( 'Unrelated Spec', $block( 'Separate page body.' ), 'publish' );
+$other_roster           = mcp_call( 'get-page-presence', array( 'pageId' => $other_presence_page_id ) );
+mcp_assert( empty( $other_roster['participants'] ), 'Presence from another page does not leak into unrelated pages' );
+
+// Admin cannot spoof or evict editor's presence session via MCP or direct REST.
 mcp_denied(
 	'heartbeat-page-presence',
 	array(
@@ -685,6 +719,11 @@ mcp_denied(
 	),
 	403
 );
+$rest_spoof_req = new WP_REST_Request( 'POST', '/wp-mem/v1/sharing/pages/' . $presence_page_id . '/presence' );
+$rest_spoof_req->set_header( 'Content-Type', 'application/json' );
+$rest_spoof_req->set_body( wp_json_encode( array( 'session_id' => $editor_sid, 'mode' => 'editing' ) ) );
+$rest_spoof_res = rest_do_request( $rest_spoof_req );
+mcp_assert( 403 === $rest_spoof_res->get_status(), 'Direct REST heartbeat rejects hijacking another editor session' );
 mcp_denied(
 	'leave-page-presence',
 	array(
@@ -694,8 +733,21 @@ mcp_denied(
 	403
 );
 
-// Editor leaves their session; admin observes roster drop to 1.
+// Editor transitions from editing back to viewing; stale cursor clears while session stays active.
 wp_set_current_user( 2 );
+$editor_viewing = mcp_call(
+	'heartbeat-page-presence',
+	array(
+		'pageId'    => $presence_page_id,
+		'sessionId' => $editor_sid,
+		'mode'      => 'viewing',
+	)
+);
+$editor_view_entry = array_values( array_filter( $editor_viewing['participants'], static fn( $p ) => $p['sessionId'] === $editor_sid ) );
+mcp_assert( 1 === count( $editor_view_entry ) && 'viewing' === $editor_view_entry[0]['mode'], 'Editor transitioned from editing to viewing in place' );
+mcp_assert( '' === $editor_view_entry[0]['blockId'] && '' === $editor_view_entry[0]['blockLabel'] && null === $editor_view_entry[0]['selection'], 'Returning to viewing clears previous editing cursor' );
+
+// Editor leaves their session; admin observes roster drop to 1.
 $left = mcp_call(
 	'leave-page-presence',
 	array(
@@ -710,14 +762,46 @@ $roster_after_leave = mcp_call( 'get-page-presence', array( 'pageId' => $presenc
 mcp_assert( 1 === count( $roster_after_leave['participants'] ), 'Roster dropped to 1 after editor left' );
 mcp_assert( 1 === $roster_after_leave['participants'][0]['userId'], 'Only admin remains in presence roster' );
 
-// Stale presence sessions expire according to WP_MEM_SHARING_PRESENCE_TTL.
+// Stale presence sessions expire according to WP_MEM_SHARING_PRESENCE_TTL while active peers remain.
+wp_set_current_user( 2 );
+$editor_rejoin = mcp_call(
+	'heartbeat-page-presence',
+	array(
+		'pageId'     => $presence_page_id,
+		'mode'       => 'editing',
+		'blockId'    => 'position-0',
+		'blockLabel' => 'Block 1',
+	)
+);
+$editor_rejoin_sid = $editor_rejoin['sessionId'];
+wp_set_current_user( 1 );
 $presence_key    = 'wp_mem_presence_' . $presence_page_id;
 $presence_stored = get_transient( $presence_key );
-mcp_assert( is_array( $presence_stored ) && isset( $presence_stored[ $admin_sid ] ), 'Admin session stored in presence transient' );
+mcp_assert( is_array( $presence_stored ) && isset( $presence_stored[ $admin_sid ], $presence_stored[ $editor_rejoin_sid ] ), 'Both sessions stored in presence transient' );
+$presence_stored[ $editor_rejoin_sid ]['lastSeen'] = time() - ( WP_MEM_SHARING_PRESENCE_TTL + 30 );
+set_transient( $presence_key, $presence_stored, WP_MEM_SHARING_PRESENCE_TTL * 2 );
+
+$roster_partial = mcp_call( 'get-page-presence', array( 'pageId' => $presence_page_id ) );
+mcp_assert( 1 === count( $roster_partial['participants'] ) && 1 === $roster_partial['participants'][0]['userId'], 'Expired peer is pruned while active editor remains' );
+
+$presence_stored = get_transient( $presence_key );
 $presence_stored[ $admin_sid ]['lastSeen'] = time() - ( WP_MEM_SHARING_PRESENCE_TTL + 30 );
 set_transient( $presence_key, $presence_stored, WP_MEM_SHARING_PRESENCE_TTL * 2 );
 
 $roster_expired = mcp_call( 'get-page-presence', array( 'pageId' => $presence_page_id ) );
 mcp_assert( empty( $roster_expired['participants'] ), 'Expired presence sessions are automatically pruned' );
+
+// Non-document objects (databases) fail closed on presence endpoints without leaking errors.
+$db_id = wp_insert_post(
+	array(
+		'post_type'   => 'wp_mem_db',
+		'post_status' => 'private',
+		'post_title'  => 'Presence Guard DB',
+		'post_author' => 1,
+	)
+);
+mcp_assert( $db_id > 0, 'Created database fixture for presence guard' );
+mcp_denied( 'get-page-presence', array( 'pageId' => $db_id ), 403 );
+mcp_denied( 'heartbeat-page-presence', array( 'pageId' => $db_id, 'mode' => 'editing' ), 403 );
 
 mcp_feature( 62 );

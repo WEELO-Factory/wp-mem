@@ -23,16 +23,19 @@ export function useRequest(app, path, refresh = 0, delay = 0, keepPrevious = fal
     const [state, set] = useState({});
     const [serial, reload] = useState(0);
     useEffect(() => {
-        if (!path) return;
+        if (!path) {
+            set((previous) => (previous.path || previous.data || previous.error ? {} : previous));
+            return;
+        }
         const controller = new AbortController();
         const { signal } = controller;
         const read = () =>
             app.api(path, { signal }).then(
                 (data) => {
-                    if (!signal.aborted) set({ path, data });
+                    if (!signal.aborted) set({ path, refresh, serial, data });
                 },
                 (error) => {
-                    if (!signal.aborted) set({ path, error });
+                    if (!signal.aborted) set({ path, refresh, serial, error });
                 }
             );
         let timer;
@@ -45,12 +48,12 @@ export function useRequest(app, path, refresh = 0, delay = 0, keepPrevious = fal
     }, [app, path, refresh, serial, delay]);
     return {
         ...((state.path === path || keepPrevious) && path ? state : {}),
-        pending: path !== state.path,
+        pending: !path || state.path !== path || state.refresh !== refresh || state.serial !== serial,
         retry: () => {
             set({});
             reload((n) => n + 1);
         },
-        update: (change) => set((previous) => ({ path, data: change(previous.data) })),
+        update: (change) => set((previous) => ({ path, refresh, serial, data: change(previous.data) })),
     };
 }
 
@@ -85,7 +88,11 @@ export function useSubmit() {
         try {
             return await action();
         } catch (e) {
-            setError(e.message || 'The change could not be saved.');
+            const fieldErrors =
+                e?.data?.errors && typeof e.data.errors === 'object'
+                    ? Object.values(e.data.errors).filter(Boolean).join(' ')
+                    : '';
+            setError(fieldErrors || e.message || 'The change could not be saved.');
         } finally {
             pending.current = false;
             setBusy(false);
@@ -119,7 +126,12 @@ export function FormDialog({ title, children, submit, close, save, disabled, des
                         </Notice>
                     )}
                     <Flex justify="flex-end">
-                        <Button variant="tertiary" onClick={close} disabled={busy}>
+                        <Button
+                            variant="tertiary"
+                            onMouseDown={(event) => event.preventDefault()}
+                            onClick={close}
+                            disabled={busy}
+                        >
                             Cancel
                         </Button>
                         <Button

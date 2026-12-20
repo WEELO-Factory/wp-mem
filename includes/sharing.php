@@ -1351,35 +1351,385 @@ function wp_mem_sharing_save_editorial_notes( $page_id, $notes ) {
 }
 
 /**
- * Recompute anchor status (exact offset or orphaned) against current page text.
+ * UTF-8 safe string helpers for anchor offset and context calculations.
+ */
+function wp_mem_sharing_mb_len( $text ) {
+	$text = (string) $text;
+	return function_exists( 'mb_strlen' ) ? mb_strlen( $text, 'UTF-8' ) : strlen( $text );
+}
+
+function wp_mem_sharing_mb_sub( $text, $start, $length = null ) {
+	$text = (string) $text;
+	if ( function_exists( 'mb_substr' ) ) {
+		return null === $length ? mb_substr( $text, $start, null, 'UTF-8' ) : mb_substr( $text, $start, $length, 'UTF-8' );
+	}
+	return null === $length ? substr( $text, $start ) : substr( $text, $start, $length );
+}
+
+function wp_mem_sharing_mb_pos( $haystack, $needle, $offset = 0 ) {
+	$haystack = (string) $haystack;
+	$needle   = (string) $needle;
+	if ( function_exists( 'mb_strpos' ) ) {
+		return mb_strpos( $haystack, $needle, $offset, 'UTF-8' );
+	}
+	return strpos( $haystack, $needle, $offset );
+}
+
+/**
+ * Sanitize bounded prefix or suffix context for a text-quote anchor while
+ * preserving the single boundary space adjacent to the quoted phrase.
  *
- * @param array<string, mixed>|null $anchor       Stored anchor data.
- * @param string                    $plain_text   Stripped page content text.
+ * @param mixed  $value   Raw context string.
+ * @param string $side    'prefix' or 'suffix'.
+ * @param int    $max_len Maximum character length (default 64).
+ * @return string
+ */
+function wp_mem_sharing_sanitize_anchor_context( $value, $side = 'prefix', $max_len = 64 ) {
+	if ( ! is_string( $value ) && ! is_numeric( $value ) ) {
+		return '';
+	}
+	$text = wp_check_invalid_utf8( (string) $value );
+	$text = wp_strip_all_tags( $text, false );
+	$text = (string) preg_replace( '/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/u', '', $text );
+	$text = (string) preg_replace( '/[\s\x{00A0}]+/u', ' ', $text );
+	$limit = max( 1, absint( $max_len ) );
+
+	if ( 'prefix' === $side ) {
+		$text = ltrim( $text, ' ' );
+		$len  = wp_mem_sharing_mb_len( $text );
+		return $len > $limit ? wp_mem_sharing_mb_sub( $text, $len - $limit ) : $text;
+	}
+
+	$text = rtrim( $text, ' ' );
+	$len  = wp_mem_sharing_mb_len( $text );
+	return $len > $limit ? wp_mem_sharing_mb_sub( $text, 0, $limit ) : $text;
+}
+
+/**
+ * Extract block-separated, entity-decoded plain text from a document for anchor resolution.
+ *
+ * @param WP_Post $post    Page or record post object.
+ * @param int     $user_id Viewing editor ID.
+ * @return string
+ */
+function wp_mem_sharing_extract_plain_text( $post, $user_id = 0 ) {
+	$html = (string) $post->post_content;
+	if ( '' === trim( $html ) ) {
+		return '';
+	}
+	if ( $user_id > 0 && (int) $user_id === (int) get_current_user_id() && function_exists( 'wp_mem_mentions_render_resolved_html' ) ) {
+		$html = (string) wp_mem_mentions_render_resolved_html( $html );
+	}
+	$html = (string) preg_replace( '/<br\s*\/?>/i', "\n", $html );
+	$html = (string) preg_replace(
+		'/<\/(?:p|div|li|h[1-6]|blockquote|pre|tr|td|th|dt|dd|figcaption|section|article|header|footer)>/i',
+		"$0\n",
+		$html
+	);
+	$plain = wp_strip_all_tags( $html, false );
+	$plain = html_entity_decode( $plain, ENT_QUOTES | ENT_HTML5, 'UTF-8' );
+	return trim( $plain );
+}
+
+/**
+ * Normalize typographic quotes to ASCII equivalents for fallback comparison.
+ *
+ * @param string $text Input text.
+ * @return string
+ */
+function wp_mem_sharing_normalize_typography( $text ) {
+	return str_replace(
+		array( "\u{2018}", "\u{2019}", "\u{201C}", "\u{201D}" ),
+		array( "'", "'", '"', '"' ),
+		(string) $text
+	);
+}
+
+/**
+ * Find all occurrences of a quote using whitespace + typographic normalization,
+ * mapped back to exact character offsets in the original plain text.
+ *
+ * @param string $plain_text Current document plain text.
+ * @param string $quote      Quote text.
+ * @return array<int, array{start: int, end: int}>
+ */
+function wp_mem_sharing_find_normalized_matches( $plain_text, $quote ) {
+	$norm_quote = wp_mem_sharing_normalize_typography(
+		trim( (string) preg_replace( '/[\s\x{00A0}]+/u', ' ', $quote ) )
+	);
+	if ( '' === $norm_quote ) {
+		return array();
+	}
+
+	$chars = preg_split( '//u', $plain_text, -1, PREG_SPLIT_NO_EMPTY );
+	if ( ! is_array( $chars ) || empty( $chars ) ) {
+		return array();
+	}
+
+	$norm      = '';
+	$map_start = array();
+	$map_end   = array();
+	$count     = count( $chars );
+	$i         = 0;
+
+	while ( $i < $count ) {
+		if ( 1 === preg_match( '/^[\s\x{00A0}]$/u', $chars[ $i ] ) ) {
+			$start = $i;
+			while ( $i < $count && 1 === preg_match( '/^[\s\x{00A0}]$/u', $chars[ $i ] ) ) {
+				++$i;
+			}
+			$norm       .= ' ';
+			$map_start[] = $start;
+			$map_end[]   = $i;
+			continue;
+		}
+		$norm       .= wp_mem_sharing_normalize_typography( $chars[ $i ] );
+		$map_start[] = $i;
+		$map_end[]   = $i + 1;
+		++$i;
+	}
+
+	$matches    = array();
+	$quote_len  = wp_mem_sharing_mb_len( $norm_quote );
+	$norm_len   = wp_mem_sharing_mb_len( $norm );
+	$offset     = 0;
+
+	while ( $offset <= $norm_len - $quote_len ) {
+		$idx = wp_mem_sharing_mb_pos( $norm, $norm_quote, $offset );
+		if ( false === $idx ) {
+			break;
+		}
+		$matches[] = array(
+			'start' => $map_start[ $idx ],
+			'end'   => $map_end[ $idx + $quote_len - 1 ],
+		);
+		$offset    = $idx + 1;
+	}
+
+	return $matches;
+}
+
+/**
+ * Word-boundary-aware common suffix score for prefix context disambiguation.
+ *
+ * @param string $candidate     Candidate text preceding the quote.
+ * @param string $anchor_prefix Stored anchor prefix.
+ * @param int    $context_limit Context character limit.
+ * @return int
+ */
+function wp_mem_sharing_anchor_suffix_score( $candidate, $anchor_prefix, $context_limit = 64 ) {
+	$c_chars = preg_split( '//u', $candidate, -1, PREG_SPLIT_NO_EMPTY );
+	$a_chars = preg_split( '//u', $anchor_prefix, -1, PREG_SPLIT_NO_EMPTY );
+	if ( ! is_array( $c_chars ) || ! is_array( $a_chars ) ) {
+		return 0;
+	}
+
+	$c_len   = count( $c_chars );
+	$a_len   = count( $a_chars );
+	$max_len = min( $c_len, $a_len );
+	$len     = 0;
+
+	while ( $len < $max_len && $c_chars[ $c_len - 1 - $len ] === $a_chars[ $a_len - 1 - $len ] ) {
+		++$len;
+	}
+	if ( 0 === $len ) {
+		return 0;
+	}
+
+	$common            = implode( '', array_slice( $a_chars, $a_len - $len ) );
+	$first_is_word     = 1 === preg_match( '/^[\p{L}\p{N}_]$/u', $a_chars[ $a_len - $len ] );
+	$c_has_word_before = ( $c_len - $len > 0 ) && 1 === preg_match( '/^[\p{L}\p{N}_]$/u', $c_chars[ $c_len - $len - 1 ] );
+	$a_has_word_before = ( $a_len - $len > 0 ) && 1 === preg_match( '/^[\p{L}\p{N}_]$/u', $a_chars[ $a_len - $len - 1 ] );
+
+	if ( $first_is_word && $c_has_word_before && ( $a_has_word_before || $len < $context_limit ) ) {
+		$common = (string) preg_replace( '/^[\p{L}\p{N}_]+/u', '', $common );
+	}
+
+	return 1 === preg_match( '/\S/u', $common ) ? wp_mem_sharing_mb_len( $common ) : 0;
+}
+
+/**
+ * Word-boundary-aware common prefix score for suffix context disambiguation.
+ *
+ * @param string $candidate     Candidate text following the quote.
+ * @param string $anchor_suffix Stored anchor suffix.
+ * @param int    $context_limit Context character limit.
+ * @return int
+ */
+function wp_mem_sharing_anchor_prefix_score( $candidate, $anchor_suffix, $context_limit = 64 ) {
+	$c_chars = preg_split( '//u', $candidate, -1, PREG_SPLIT_NO_EMPTY );
+	$a_chars = preg_split( '//u', $anchor_suffix, -1, PREG_SPLIT_NO_EMPTY );
+	if ( ! is_array( $c_chars ) || ! is_array( $a_chars ) ) {
+		return 0;
+	}
+
+	$c_len   = count( $c_chars );
+	$a_len   = count( $a_chars );
+	$max_len = min( $c_len, $a_len );
+	$len     = 0;
+
+	while ( $len < $max_len && $c_chars[ $len ] === $a_chars[ $len ] ) {
+		++$len;
+	}
+	if ( 0 === $len ) {
+		return 0;
+	}
+
+	$common           = implode( '', array_slice( $a_chars, 0, $len ) );
+	$last_is_word     = 1 === preg_match( '/^[\p{L}\p{N}_]$/u', $a_chars[ $len - 1 ] );
+	$c_has_word_after = ( $c_len > $len ) && 1 === preg_match( '/^[\p{L}\p{N}_]$/u', $c_chars[ $len ] );
+	$a_has_word_after = ( $a_len > $len ) && 1 === preg_match( '/^[\p{L}\p{N}_]$/u', $a_chars[ $len ] );
+
+	if ( $last_is_word && $c_has_word_after && ( $a_has_word_after || $len < $context_limit ) ) {
+		$common = (string) preg_replace( '/[\p{L}\p{N}_]+$/u', '', $common );
+	}
+
+	return 1 === preg_match( '/\S/u', $common ) ? wp_mem_sharing_mb_len( $common ) : 0;
+}
+
+/**
+ * Recompute anchor status (exact offset, ambiguous, or orphaned) against current page text.
+ *
+ * @param array<string, mixed>|null $anchor     Stored anchor data.
+ * @param string                    $plain_text Block-separated page content text.
  * @return array<string, mixed>|null
  */
 function wp_mem_sharing_resolve_anchor( $anchor, $plain_text ) {
 	if ( ! is_array( $anchor ) || empty( $anchor['quote'] ) ) {
 		return null;
 	}
-	$quote = (string) $anchor['quote'];
-	$pos   = '' !== $quote ? strpos( $plain_text, $quote ) : false;
 
-	if ( false === $pos ) {
+	$quote = trim( (string) preg_replace( '/[\s\x{00A0}]+/u', ' ', (string) $anchor['quote'] ) );
+	if ( '' === $quote ) {
+		return null;
+	}
+
+	$block_id      = sanitize_text_field( (string) ( $anchor['blockId'] ?? '' ) );
+	$prefix        = wp_mem_sharing_sanitize_anchor_context( $anchor['prefix'] ?? '', 'prefix' );
+	$suffix        = wp_mem_sharing_sanitize_anchor_context( $anchor['suffix'] ?? '', 'suffix' );
+	$plain_text    = (string) $plain_text;
+	$context_limit = 64;
+
+	$matches   = array();
+	$quote_len = wp_mem_sharing_mb_len( $quote );
+	$text_len  = wp_mem_sharing_mb_len( $plain_text );
+	$offset    = 0;
+
+	while ( $offset <= $text_len - $quote_len ) {
+		$pos = wp_mem_sharing_mb_pos( $plain_text, $quote, $offset );
+		if ( false === $pos ) {
+			break;
+		}
+		$matches[] = array(
+			'start' => (int) $pos,
+			'end'   => (int) ( $pos + $quote_len ),
+		);
+		$offset    = $pos + 1;
+	}
+
+	if ( empty( $matches ) ) {
+		$matches = wp_mem_sharing_find_normalized_matches( $plain_text, $quote );
+	}
+
+	$match_count = count( $matches );
+	if ( 0 === $match_count ) {
 		return array(
-			'blockId'     => sanitize_text_field( (string) ( $anchor['blockId'] ?? '' ) ),
+			'blockId'     => $block_id,
 			'quote'       => $quote,
+			'prefix'      => $prefix,
+			'suffix'      => $suffix,
 			'startOffset' => null,
 			'endOffset'   => null,
 			'orphaned'    => true,
+			'ambiguous'   => false,
+			'matchCount'  => 0,
+		);
+	}
+
+	if ( 1 === $match_count ) {
+		return array(
+			'blockId'     => $block_id,
+			'quote'       => $quote,
+			'prefix'      => $prefix,
+			'suffix'      => $suffix,
+			'startOffset' => $matches[0]['start'],
+			'endOffset'   => $matches[0]['end'],
+			'orphaned'    => false,
+			'ambiguous'   => false,
+			'matchCount'  => 1,
+		);
+	}
+
+	$norm_prefix  = wp_mem_sharing_normalize_typography( $prefix );
+	$norm_suffix  = wp_mem_sharing_normalize_typography( $suffix );
+	$best_score   = 0;
+	$best_matches = array();
+
+	foreach ( $matches as $candidate ) {
+		$prefix_score = 0;
+		if ( '' !== $norm_prefix ) {
+			$win_start   = max( 0, $candidate['start'] - ( $context_limit * 2 ) );
+			$before      = wp_mem_sharing_mb_sub( $plain_text, $win_start, $candidate['start'] - $win_start );
+			$norm_before = wp_mem_sharing_normalize_typography(
+				wp_mem_sharing_sanitize_anchor_context( $before, 'prefix', $context_limit * 2 )
+			);
+			$prefix_score = wp_mem_sharing_anchor_suffix_score( $norm_before, $norm_prefix, $context_limit );
+			if ( ' ' !== substr( $norm_prefix, -1 ) && ' ' === substr( $norm_before, -1 ) ) {
+				$prefix_score = max(
+					$prefix_score,
+					wp_mem_sharing_anchor_suffix_score( rtrim( $norm_before, ' ' ), $norm_prefix, $context_limit )
+				);
+			}
+		}
+
+		$suffix_score = 0;
+		if ( '' !== $norm_suffix ) {
+			$after       = wp_mem_sharing_mb_sub( $plain_text, $candidate['end'], $context_limit * 2 );
+			$norm_after  = wp_mem_sharing_normalize_typography(
+				wp_mem_sharing_sanitize_anchor_context( $after, 'suffix', $context_limit * 2 )
+			);
+			$suffix_score = wp_mem_sharing_anchor_prefix_score( $norm_after, $norm_suffix, $context_limit );
+			if ( ' ' !== substr( $norm_suffix, 0, 1 ) && ' ' === substr( $norm_after, 0, 1 ) ) {
+				$suffix_score = max(
+					$suffix_score,
+					wp_mem_sharing_anchor_prefix_score( ltrim( $norm_after, ' ' ), $norm_suffix, $context_limit )
+				);
+			}
+		}
+
+		$score = $prefix_score + $suffix_score;
+		if ( $score > $best_score ) {
+			$best_score   = $score;
+			$best_matches = array( $candidate );
+		} elseif ( $score === $best_score && $score > 0 ) {
+			$best_matches[] = $candidate;
+		}
+	}
+
+	if ( $best_score > 0 && 1 === count( $best_matches ) ) {
+		return array(
+			'blockId'     => $block_id,
+			'quote'       => $quote,
+			'prefix'      => $prefix,
+			'suffix'      => $suffix,
+			'startOffset' => $best_matches[0]['start'],
+			'endOffset'   => $best_matches[0]['end'],
+			'orphaned'    => false,
+			'ambiguous'   => false,
+			'matchCount'  => $match_count,
 		);
 	}
 
 	return array(
-		'blockId'     => sanitize_text_field( (string) ( $anchor['blockId'] ?? '' ) ),
+		'blockId'     => $block_id,
 		'quote'       => $quote,
-		'startOffset' => (int) $pos,
-		'endOffset'   => (int) ( $pos + strlen( $quote ) ),
+		'prefix'      => $prefix,
+		'suffix'      => $suffix,
+		'startOffset' => null,
+		'endOffset'   => null,
 		'orphaned'    => false,
+		'ambiguous'   => true,
+		'matchCount'  => $match_count,
 	);
 }
 
@@ -1388,10 +1738,11 @@ function wp_mem_sharing_resolve_anchor( $anchor, $plain_text ) {
  * Removes sessions older than WP_MEM_SHARING_PRESENCE_TTL or belonging to users
  * who have lost edit access to this page.
  *
- * @param int $page_id Page ID.
+ * @param int      $page_id Page ID.
+ * @param int|null $now     Optional Unix timestamp override (defaults to current server time).
  * @return array<int, array<string, mixed>>
  */
-function wp_mem_sharing_get_active_presence( $page_id ) {
+function wp_mem_sharing_get_active_presence( $page_id, $now = null ) {
 	$page_id = absint( $page_id );
 	$key     = 'wp_mem_presence_' . $page_id;
 	$stored  = get_transient( $key );
@@ -1399,7 +1750,7 @@ function wp_mem_sharing_get_active_presence( $page_id ) {
 		return array();
 	}
 
-	$now     = time();
+	$now     = is_numeric( $now ) ? (int) $now : (int) apply_filters( 'wp_mem_presence_now', time(), $page_id );
 	$pruned  = array();
 	$changed = false;
 
@@ -1417,6 +1768,19 @@ function wp_mem_sharing_get_active_presence( $page_id ) {
 		if ( ! wp_mem_sharing_can( $page_id, 'edit', $uid ) ) {
 			$changed = true;
 			continue;
+		}
+		if ( 'editing' !== ( $session['mode'] ?? '' ) ) {
+			$needs_norm = 'viewing' !== ( $session['mode'] ?? '' )
+				|| '' !== (string) ( $session['blockId'] ?? '' )
+				|| '' !== (string) ( $session['blockLabel'] ?? '' )
+				|| null !== ( $session['selection'] ?? null );
+			$session['mode']       = 'viewing';
+			$session['blockId']    = '';
+			$session['blockLabel'] = '';
+			$session['selection']  = null;
+			if ( $needs_norm ) {
+				$changed = true;
+			}
 		}
 		$pruned[ $sid ] = $session;
 	}
@@ -1625,6 +1989,12 @@ function wp_mem_sharing_format_grants( $grants ) {
 	return $out;
 }
 
+/** Search and discussion must agree on legacy notes and restored private comments. */
+function wp_mem_sharing_comment_is_private( $comment ) {
+	return in_array( (string) $comment->comment_type, array( 'wp_mem_note', 'wp_mem_editorial_note', 'editorial_note' ), true )
+		|| (bool) get_comment_meta( $comment->comment_ID, '_wp_mem_private', true );
+}
+
 /**
  * Format threaded WP comments for a page.
  *
@@ -1643,11 +2013,14 @@ function wp_mem_sharing_get_threaded_comments( $page_id, $user_id ) {
 		)
 	);
 
-	$by_id = array();
-	$roots = array();
+	$by_id    = array();
+	$can_edit = wp_mem_sharing_can( $page_id, 'edit', $user_id );
 
 	foreach ( $raw_comments as $comment ) {
 		if ( ! ( $comment instanceof WP_Comment ) ) {
+			continue;
+		}
+		if ( ! $can_edit && wp_mem_sharing_comment_is_private( $comment ) ) {
 			continue;
 		}
 		$stored_mentions = get_comment_meta( (int) $comment->comment_ID, '_wp_mem_mentions', true );
@@ -1665,18 +2038,31 @@ function wp_mem_sharing_get_threaded_comments( $page_id, $user_id ) {
 		$by_id[ $node['id'] ] = $node;
 	}
 
+	$children = array();
+	$roots    = array();
+
 	foreach ( $by_id as $cid => $node ) {
 		$parent_id = $node['parentId'];
 		if ( $parent_id > 0 && isset( $by_id[ $parent_id ] ) ) {
-			$by_id[ $parent_id ]['replies'][] = $node;
+			$children[ $parent_id ][] = $cid;
 		} else {
 			$roots[] = $cid;
 		}
 	}
 
+	$build = static function ( $cid ) use ( &$build, &$by_id, &$children ) {
+		$node = $by_id[ $cid ];
+		if ( ! empty( $children[ $cid ] ) ) {
+			foreach ( $children[ $cid ] as $child_id ) {
+				$node['replies'][] = $build( $child_id );
+			}
+		}
+		return $node;
+	};
+
 	$tree = array();
 	foreach ( $roots as $root_id ) {
-		$tree[] = $by_id[ $root_id ];
+		$tree[] = $build( $root_id );
 	}
 	return $tree;
 }
@@ -1692,8 +2078,11 @@ function wp_mem_sharing_format_notes_for_editor( $post, $user_id ) {
 	if ( ! wp_mem_sharing_can( $post->ID, 'edit', $user_id ) ) {
 		return array();
 	}
-	$plain_text = wp_strip_all_tags( (string) $post->post_content );
-	$raw_notes  = wp_mem_sharing_get_editorial_notes( $post->ID );
+	$raw_notes = wp_mem_sharing_get_editorial_notes( $post->ID );
+	if ( empty( $raw_notes ) ) {
+		return array();
+	}
+	$plain_text = wp_mem_sharing_extract_plain_text( $post, $user_id );
 	$formatted  = array();
 
 	foreach ( $raw_notes as $note ) {
@@ -2072,6 +2461,7 @@ function wp_mem_sharing_rest_get_page( WP_REST_Request $request ) {
 				'activeCollaborators' => count( $presence ),
 			),
 			'presence'     => $presence,
+			'serverTime'   => (int) apply_filters( 'wp_mem_presence_now', time(), $page_id ),
 			'lock'         => $lock,
 			'nativeCollab' => wp_mem_sharing_native_collab_info(),
 			'links'        => $access['share'] ? wp_mem_sharing_format_links( $visible_links ) : array(),
@@ -3028,7 +3418,10 @@ function wp_mem_sharing_rest_get_discussions( WP_REST_Request $request ) {
 		return wp_mem_sharing_forbidden();
 	}
 
-	$post     = wp_mem_sharing_get_valid_page( $page_id );
+	$post = wp_mem_sharing_get_valid_page( $page_id );
+	if ( ! $post ) {
+		return wp_mem_sharing_forbidden();
+	}
 	$can_edit = wp_mem_sharing_can( $page_id, 'edit', $user_id );
 
 	return rest_ensure_response(
@@ -3219,10 +3612,15 @@ function wp_mem_sharing_rest_create_note( WP_REST_Request $request ) {
 	$raw_anchor = $request->get_param( 'anchor' );
 	$anchor     = null;
 	if ( is_array( $raw_anchor ) && ! empty( $raw_anchor['quote'] ) ) {
-		$anchor = array(
-			'blockId' => sanitize_text_field( (string) ( $raw_anchor['blockId'] ?? '' ) ),
-			'quote'   => trim( sanitize_text_field( (string) $raw_anchor['quote'] ) ),
-		);
+		$quote = trim( sanitize_text_field( (string) $raw_anchor['quote'] ) );
+		if ( '' !== $quote ) {
+			$anchor = array(
+				'blockId' => sanitize_text_field( (string) ( $raw_anchor['blockId'] ?? '' ) ),
+				'quote'   => $quote,
+				'prefix'  => wp_mem_sharing_sanitize_anchor_context( $raw_anchor['prefix'] ?? '', 'prefix' ),
+				'suffix'  => wp_mem_sharing_sanitize_anchor_context( $raw_anchor['suffix'] ?? '', 'suffix' ),
+			);
+		}
 	}
 
 	$user    = get_userdata( $user_id );
@@ -3561,19 +3959,21 @@ function wp_mem_sharing_rest_mentions( WP_REST_Request $request ) {
 function wp_mem_sharing_rest_get_presence( WP_REST_Request $request ) {
 	$page_id = absint( $request['id'] );
 	$user_id = get_current_user_id();
+	$post    = wp_mem_sharing_get_valid_page( $page_id );
 
-	if ( ! wp_mem_sharing_can( $page_id, 'edit', $user_id ) ) {
+	if ( ! $post || ! wp_mem_sharing_can( $page_id, 'edit', $user_id ) ) {
 		return wp_mem_sharing_forbidden( __( 'Only authorized editors can view live editor presence.', 'wp-mem' ) );
 	}
 
-	$post = wp_mem_sharing_get_valid_page( $page_id );
+	$now = (int) apply_filters( 'wp_mem_presence_now', time(), $page_id );
 
 	return rest_ensure_response(
 		array(
 			'pageId'       => $page_id,
-			'participants' => wp_mem_sharing_get_active_presence( $page_id ),
+			'participants' => wp_mem_sharing_get_active_presence( $page_id, $now ),
+			'serverTime'   => $now,
 			'revision'     => wp_mem_sharing_get_revision( $page_id ),
-			'updatedAt'    => gmdate( 'c', strtotime( $post->post_modified_gmt . ' UTC' ) ?: time() ),
+			'updatedAt'    => gmdate( 'c', strtotime( $post->post_modified_gmt . ' UTC' ) ?: $now ),
 			'lock'         => wp_mem_sharing_get_post_lock( $page_id ),
 			'nativeCollab' => wp_mem_sharing_native_collab_info(),
 		)
@@ -3591,36 +3991,65 @@ function wp_mem_sharing_rest_get_presence( WP_REST_Request $request ) {
 function wp_mem_sharing_rest_heartbeat_presence( WP_REST_Request $request ) {
 	$page_id = absint( $request['id'] );
 	$user_id = get_current_user_id();
+	$post    = wp_mem_sharing_get_valid_page( $page_id );
 
-	if ( ! wp_mem_sharing_can( $page_id, 'edit', $user_id ) ) {
+	if ( ! $post || ! wp_mem_sharing_can( $page_id, 'edit', $user_id ) ) {
 		return wp_mem_sharing_forbidden( __( 'Only authorized editors can join a live editing session.', 'wp-mem' ) );
 	}
 
-	$post       = wp_mem_sharing_get_valid_page( $page_id );
 	$session_id = sanitize_text_field( (string) $request->get_param( 'session_id' ) );
 	if ( '' === $session_id ) {
 		$session_id = 'sess_' . $user_id . '_' . substr( wp_mem_sharing_generate_token( 6 ), 0, 8 );
 	}
 
-	$block_id    = sanitize_text_field( (string) $request->get_param( 'block_id' ) );
-	$block_label = sanitize_text_field( (string) $request->get_param( 'block_label' ) );
-	$mode        = 'editing' === $request->get_param( 'mode' ) ? 'editing' : 'viewing';
-	$raw_sel     = $request->get_param( 'selection' );
-	$selection   = null;
+	$mode      = 'editing' === $request->get_param( 'mode' ) ? 'editing' : 'viewing';
+	$raw_sel   = $request->get_param( 'selection' );
+	$selection = null;
 	if ( is_array( $raw_sel ) && isset( $raw_sel['start'], $raw_sel['end'] ) ) {
+		$start = absint( $raw_sel['start'] );
+		$end   = absint( $raw_sel['end'] );
+		if ( $end < $start ) {
+			return new WP_Error(
+				'wp_mem_invalid_selection',
+				__( 'Selection end offset must be greater than or equal to start offset.', 'wp-mem' ),
+				array( 'status' => 400 )
+			);
+		}
 		$selection = array(
-			'start' => absint( $raw_sel['start'] ),
-			'end'   => absint( $raw_sel['end'] ),
+			'start' => $start,
+			'end'   => $end,
 		);
+	}
+
+	if ( 'editing' === $mode ) {
+		$block_id    = sanitize_text_field( (string) $request->get_param( 'block_id' ) );
+		$block_label = sanitize_text_field( (string) $request->get_param( 'block_label' ) );
+	} else {
+		$block_id    = '';
+		$block_label = '';
+		$selection   = null;
 	}
 
 	$user = get_userdata( $user_id );
 	$key  = 'wp_mem_presence_' . $page_id;
-	$now  = time();
+	$now  = (int) apply_filters( 'wp_mem_presence_now', time(), $page_id );
 
 	$stored = get_transient( $key );
 	if ( ! is_array( $stored ) ) {
 		$stored = array();
+	}
+
+	if ( isset( $stored[ $session_id ] ) && is_array( $stored[ $session_id ] ) ) {
+		$owner_id  = absint( $stored[ $session_id ]['userId'] ?? 0 );
+		$last_seen = absint( $stored[ $session_id ]['lastSeen'] ?? 0 );
+		$is_live   = $owner_id > 0 && ( $now - $last_seen ) <= WP_MEM_SHARING_PRESENCE_TTL && wp_mem_sharing_can( $page_id, 'edit', $owner_id );
+		if ( $is_live && $owner_id !== $user_id ) {
+			return new WP_Error(
+				'wp_mem_presence_session_conflict',
+				__( 'That presence session belongs to another editor.', 'wp-mem' ),
+				array( 'status' => 403 )
+			);
+		}
 	}
 
 	$stored[ $session_id ] = array(
@@ -3641,9 +4070,10 @@ function wp_mem_sharing_rest_heartbeat_presence( WP_REST_Request $request ) {
 		array(
 			'pageId'       => $page_id,
 			'sessionId'    => $session_id,
-			'participants' => wp_mem_sharing_get_active_presence( $page_id ),
+			'participants' => wp_mem_sharing_get_active_presence( $page_id, $now ),
+			'serverTime'   => $now,
 			'revision'     => wp_mem_sharing_get_revision( $page_id ),
-			'updatedAt'    => gmdate( 'c', strtotime( $post->post_modified_gmt . ' UTC' ) ?: time() ),
+			'updatedAt'    => gmdate( 'c', strtotime( $post->post_modified_gmt . ' UTC' ) ?: $now ),
 			'lock'         => wp_mem_sharing_get_post_lock( $page_id ),
 			'nativeCollab' => wp_mem_sharing_native_collab_info(),
 		)

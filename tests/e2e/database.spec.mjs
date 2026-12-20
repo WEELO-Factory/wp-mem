@@ -280,6 +280,222 @@ test('#41 enforces allowed typed options and protects against stale edits withou
     expect(record.id).toBeGreaterThan(0);
 });
 
+test('#41 shows accessible feedback for unsupported tags across Enter and Tab and allows correction', async ({
+    page,
+    site,
+}) => {
+    const db = await createDatabase(site, { title: 'Types' });
+    const record = await createRecord(site, db.id, {
+        title: 'Brief',
+        fields: {
+            status: 'To do',
+            tags: ['Docs'],
+            priority: 3,
+            notes: 'Scope',
+            owner: 2,
+            due_date: '2028-02-29',
+        },
+    });
+
+    await site.open(page, `read/${record.id}`);
+    await page.getByRole('button', { name: 'Edit Tags for Brief', exact: true }).click();
+    const field = page.locator('.wm-property');
+    const tags = field.getByLabel('Tags', { exact: true });
+    const save = field.getByRole('button', { name: 'Save', exact: true });
+
+    // Typing an unsupported tag and pressing Enter shows visible, accessible feedback and blocks Save.
+    await tags.fill('UnsupportedTag');
+    await tags.press('Enter');
+    await expect(save).toBeDisabled();
+    await expect(field.locator('.components-form-token-field__token.is-error')).toContainText('UnsupportedTag');
+    await expect(field).toContainText(
+        /invalid|allowed|choose|unknown|select|unlisted|valid |not a |not an |does not|isn.t|can.t/i
+    );
+    await expect(field).toContainText('UnsupportedTag');
+    await expect(field).toContainText('Design, Engineering, Docs, Urgent');
+    await expect(tags).toHaveAttribute('aria-invalid', 'true');
+    const describedBy = await tags.getAttribute('aria-describedby');
+    expect(describedBy).toBeTruthy();
+    const describedText = await page.evaluate((ids) =>
+        ids
+            .split(/\s+/)
+            .map((id) => document.getElementById(id)?.textContent || '')
+            .join(' '),
+        describedBy
+    );
+    expect(describedText).toContain('UnsupportedTag');
+
+    // Tabbing away must preserve the unsupported tag feedback instead of silently discarding it.
+    await tags.press('Tab');
+    await expect(field).toContainText(
+        /invalid|allowed|choose|unknown|select|unlisted|valid |not a |not an |does not|isn.t|can.t/i
+    );
+    await expect(field).toContainText('UnsupportedTag');
+    await expect(field.locator('.components-form-token-field__token.is-error')).toContainText('UnsupportedTag');
+    await expect(tags).toHaveAttribute('aria-invalid', 'true');
+    await expect(save).toBeDisabled();
+
+    // Cancelling leaves the saved record untouched.
+    await field.getByRole('button', { name: 'Cancel', exact: true }).click();
+    await expect(field).toBeHidden();
+    await expect(page.getByRole('button', { name: 'Edit Tags for Brief', exact: true })).toHaveText('Docs');
+    const unchanged = (await site.api('GET', `/wp-mem/v1/databases/${db.id}/records/${record.id}`)).record;
+    expect(unchanged.fields.tags).toEqual(['Docs']);
+    expect(unchanged.revision).toBe(record.revision);
+
+    // Reopen, reproduce Enter + Tab, remove the invalid tag, add a valid tag, and save.
+    await page.getByRole('button', { name: 'Edit Tags for Brief', exact: true }).click();
+    await tags.fill('UnsupportedTag');
+    await tags.press('Enter');
+    await tags.press('Tab');
+    await expect(save).toBeDisabled();
+    await field.locator('.components-form-token-field__token.is-error button').click();
+    await expect(field.locator('.components-form-token-field__token.is-error')).toHaveCount(0);
+    await expect(tags).not.toHaveAttribute('aria-invalid', 'true');
+    await tags.fill('Engineering');
+    await tags.press('Enter');
+    await expect(save).toBeEnabled();
+    await save.click();
+    await expect(field).toBeHidden();
+    await expect(page.getByRole('button', { name: 'Edit Tags for Brief', exact: true })).toHaveText(
+        'Docs, Engineering'
+    );
+    await page.reload();
+    await expect(page.getByRole('button', { name: 'Edit Tags for Brief', exact: true })).toHaveText(
+        'Docs, Engineering'
+    );
+
+    // Edit properties dialog also prevents saving invalid tags even when Title is valid.
+    await page.getByRole('button', { name: 'Edit properties', exact: true }).click();
+    const dialog = page.getByRole('dialog', { name: 'Edit properties' });
+    const modalTags = dialog.getByLabel('Tags', { exact: true });
+    const modalSave = dialog.getByRole('button', { name: 'Save', exact: true });
+    await expect(modalSave).toBeEnabled();
+    await modalTags.fill('BadModalTag');
+    await modalTags.press('Enter');
+    await expect(modalSave).toBeDisabled();
+    await expect(dialog).toContainText('BadModalTag');
+    await expect(modalTags).toHaveAttribute('aria-invalid', 'true');
+    await dialog.locator('.components-form-token-field__token.is-error button').click();
+    await modalTags.fill('Design');
+    await modalTags.press('Enter');
+    await expect(modalSave).toBeEnabled();
+    await modalSave.click();
+    await expect(dialog).toBeHidden();
+    await expect(page.getByRole('button', { name: 'Edit Tags for Brief', exact: true })).toHaveText(
+        'Docs, Engineering, Design'
+    );
+});
+
+test('#41 rejects invalid values across all six typed properties while preserving data, metadata and permissions', async ({
+    page,
+    site,
+}) => {
+    const db = await createDatabase(site, { title: 'Types' });
+    const path = `/wp-mem/v1/databases/${db.id}/records`;
+    const valid = {
+        status: 'To do',
+        tags: ['Docs'],
+        priority: 3,
+        notes: 'Scope',
+        owner: 2,
+        due_date: '2028-02-29',
+    };
+    const record = await createRecord(site, db.id, { title: 'Brief', fields: valid });
+    expect(record.fields).toMatchObject(valid);
+
+    await site.open(page, `read/${record.id}`);
+    for (const [key, value] of Object.entries({
+        status: 'Unlisted',
+        tags: ['Unlisted'],
+        priority: 'not numeric',
+        notes: { x: 'test' },
+        owner: 7777777,
+        due_date: '2027-02-29',
+    })) {
+        const result = await page.evaluate(
+            async ({ recordPath, revision, fieldKey, fieldValue }) => {
+                try {
+                    await window.wp.apiFetch({
+                        path: recordPath,
+                        method: 'PATCH',
+                        data: { revision, fields: { [fieldKey]: fieldValue } },
+                    });
+                    return { status: 200 };
+                } catch (e) {
+                    return { status: e.data?.status, code: e.code, message: e.message, errors: e.data?.errors };
+                }
+            },
+            { recordPath: `${path}/${record.id}`, fieldKey: key, fieldValue: value, revision: record.revision }
+        );
+        expect(result.status).toBeGreaterThanOrEqual(400);
+        expect(result.message).toBeTruthy();
+        expect(result.errors?.[key]).toBeTruthy();
+
+        const actual = (await site.api('GET', `${path}/${record.id}`)).record;
+        expect(actual.fields).toMatchObject(valid);
+        expect(actual.revision).toBe(record.revision);
+        expect(actual.creator).toEqual(record.creator);
+        expect(actual.createdAt).toBe(record.createdAt);
+        expect(actual.lastEditor).toEqual(record.lastEditor);
+        expect(actual.modifiedAt).toBe(record.modifiedAt);
+    }
+
+    // A read-only subscriber sees the record values but gets no edit controls and is denied on write.
+    const readerPage = await site.login('reader');
+    await site.open(readerPage, `read/${record.id}`);
+    await expect(readerPage.locator('#wm-content')).toContainText('Docs');
+    await expect(readerPage.locator('#wm-content')).toContainText('Scope');
+    await expect(readerPage.getByRole('button', { name: 'Edit Tags for Brief', exact: true })).toHaveCount(0);
+    await expect(readerPage.getByRole('button', { name: 'Edit properties', exact: true })).toHaveCount(0);
+    const denied = await readerPage.evaluate(
+        async ({ recordPath, revision }) => {
+            try {
+                await window.wp.apiFetch({
+                    path: recordPath,
+                    method: 'PATCH',
+                    data: { revision, fields: { tags: ['Urgent'] } },
+                });
+                return { status: 200 };
+            } catch (e) {
+                return { status: e.data?.status };
+            }
+        },
+        { recordPath: `${path}/${record.id}`, revision: record.revision }
+    );
+    expect(denied.status).toBe(403);
+
+    // An editor gets feedback on Tab without Enter too, corrects to a valid tag, and updates last editor while keeping creator fixed.
+    const editorPage = await site.login('editor');
+    await site.open(editorPage, `read/${record.id}`);
+    await editorPage.getByRole('button', { name: 'Edit Tags for Brief', exact: true }).click();
+    const field = editorPage.locator('.wm-property');
+    const tags = field.getByLabel('Tags', { exact: true });
+    const save = field.getByRole('button', { name: 'Save', exact: true });
+    await tags.fill('UnsupportedTabTag');
+    await tags.press('Tab');
+    await expect(field).toContainText('UnsupportedTabTag');
+    await expect(save).toBeDisabled();
+    await field.locator('.components-form-token-field__token.is-error button').click();
+    await tags.fill('Urgent');
+    await tags.press('Enter');
+    await expect(save).toBeEnabled();
+    await save.click();
+    await expect(field).toBeHidden();
+
+    await expect(editorPage.getByRole('button', { name: 'Edit Tags for Brief', exact: true })).toHaveText(
+        'Docs, Urgent'
+    );
+    await expect(editorPage.locator('#wm-content')).toContainText('Created by admin · Last edited by editor');
+
+    const afterEdit = (await site.api('GET', `${path}/${record.id}`)).record;
+    expect(afterEdit.fields).toMatchObject({ ...valid, tags: ['Docs', 'Urgent'] });
+    expect(afterEdit.creator).toEqual(record.creator);
+    expect(afterEdit.createdAt).toBe(record.createdAt);
+    expect(afterEdit.lastEditor.name).toBe('editor');
+    expect(afterEdit.revision).toBeGreaterThan(record.revision);
+});
+
 // #42 — Open a database as its own page
 
 test('#42 creates a standalone database from the sidebar and opens it at its own workspace URL', async ({ page, site }) => {
@@ -339,10 +555,144 @@ test('#42 navigates from the Databases directory and sidebar saved-view menu to 
     // Jump directly to Bug Triage's Board view using the sidebar view shortcut menu.
     await page.locator('#wm-sidebar').getByRole('button', { name: 'Views for Bug Triage' }).click();
     await page.getByRole('menuitem', { name: 'Board', exact: true }).click();
-    await expect(page).toHaveURL(new RegExp(`#/database/${triageDb.id}$`));
+    await expect(page).toHaveURL(new RegExp(`#/database/${triageDb.id}/view_board$`));
     await expect(page.getByRole('heading', { name: 'Bug Triage', level: 1 })).toBeVisible();
+    await expect(page.getByLabel('Saved view', { exact: true })).toHaveValue('view_board');
     await expect(page.locator('.wm-board')).toBeVisible();
     await expect(page.getByRole('region', { name: 'Review', exact: true })).toContainText('Safari toolbar alignment');
+});
+
+test('#42 round-trips a private saved board URL across tabs, reloads, history, unauthorized viewers, and deleted views', async ({
+    page,
+    site,
+}) => {
+    const db = await createDatabase(site, { title: 'Release flow', visibility: 'workspace' });
+    await createRecord(site, db.id, {
+        title: 'Brief',
+        visibility: 'workspace',
+        fields: { status: 'To do', priority: 2, notes: 'Launch 2', due_date: '2026-12-10' },
+    });
+    await createRecord(site, db.id, {
+        title: 'Tasks',
+        visibility: 'workspace',
+        fields: { status: 'To do', priority: 1, notes: 'Launch 1', due_date: '2026-12-10' },
+    });
+    const privateBoard = await createView(site, db.id, {
+        name: 'Private board',
+        layout: 'board',
+        visibility: 'private',
+        groupBy: 'status',
+        sort: [{ field: 'priority', direction: 'desc' }],
+    });
+
+    const vault = await createDatabase(site, { title: 'Executive Vault', visibility: 'private' });
+    await createRecord(site, vault.id, {
+        title: 'Vault secret',
+        visibility: 'private',
+        fields: { status: 'To do' },
+    });
+
+    // Opening the database normally preserves the default route without a saved-view segment.
+    await site.open(page, `database/${db.id}`);
+    await expect(page).toHaveURL(new RegExp(`#/database/${db.id}$`));
+    await expect(page.locator('table.dataviews-view-table')).toBeVisible();
+    await expect(page.getByLabel('Saved view', { exact: true })).toHaveValue('view_table');
+
+    // Selecting the named private board updates the URL and renders sorted cards.
+    await page.getByLabel('Saved view', { exact: true }).selectOption(privateBoard.id);
+    await expect(page).toHaveURL(new RegExp(`#/database/${db.id}/${privateBoard.id}$`));
+    await expect(page.locator('.wm-board')).toContainText('Brief');
+    await expect(page.getByLabel('Saved view', { exact: true })).toHaveValue(privateBoard.id);
+    const todoCards = page.getByRole('region', { name: 'To do', exact: true }).locator('[draggable="true"] button.is-link');
+    await expect(todoCards).toHaveText(['Brief', 'Tasks']);
+
+    // Copy link and open the copied URL in a fresh tab as the same user to verify the private board persists (QA #42.2).
+    await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+    await page.getByRole('button', { name: 'Database options' }).click();
+    await page.getByRole('menuitem', { name: 'Copy link', exact: true }).click();
+    await expect(page.locator('.wm-notifications')).toContainText('Link copied.');
+    const boardUrl = await page.evaluate(() => navigator.clipboard.readText());
+    expect(boardUrl).toBe(page.url());
+    const freshTab = await page.context().newPage();
+    await freshTab.goto(boardUrl);
+    await expect(freshTab.locator('.wm-board')).toContainText('Brief');
+    await expect(freshTab.getByLabel('Saved view', { exact: true })).toHaveValue(privateBoard.id);
+    await expect(freshTab).toHaveURL(new RegExp(`#/database/${db.id}/${privateBoard.id}$`));
+
+    // Reloading the fresh tab also preserves the private board view.
+    await freshTab.reload();
+    await expect(freshTab.locator('.wm-board')).toContainText('Brief');
+    await expect(freshTab.getByLabel('Saved view', { exact: true })).toHaveValue(privateBoard.id);
+
+    // Browser history Back/Forward moves cleanly between views and the normal default route.
+    await page.getByLabel('Saved view', { exact: true }).selectOption('view_list');
+    await expect(page).toHaveURL(new RegExp(`#/database/${db.id}/view_list$`));
+    await expect(page.locator('.dataviews-view-list')).toContainText('Brief');
+
+    await page.goBack();
+    await expect(page).toHaveURL(new RegExp(`#/database/${db.id}/${privateBoard.id}$`));
+    await expect(page.locator('.wm-board')).toContainText('Brief');
+    await expect(page.getByLabel('Saved view', { exact: true })).toHaveValue(privateBoard.id);
+
+    await page.goBack();
+    await expect(page).toHaveURL(new RegExp(`#/database/${db.id}$`));
+    await expect(page.locator('table.dataviews-view-table')).toContainText('Brief');
+    await expect(page.getByLabel('Saved view', { exact: true })).toHaveValue('view_table');
+
+    await page.goForward();
+    await expect(page).toHaveURL(new RegExp(`#/database/${db.id}/${privateBoard.id}$`));
+    await expect(page.locator('.wm-board')).toContainText('Brief');
+    await expect(page.getByLabel('Saved view', { exact: true })).toHaveValue(privateBoard.id);
+
+    // Another reader who can read the database cannot open the copied private view link or see its config/records.
+    const reader = await site.login('reader');
+    await reader.goto(boardUrl);
+    await expect(reader.locator('#wm-sidebar')).toBeVisible();
+    await expect(reader.locator('#wm-content .components-notice.is-error')).toBeVisible();
+    await expect(reader.locator('.wm-board')).toHaveCount(0);
+    await expect(reader.locator('#wm-content')).not.toContainText('Private board');
+    await expect(reader.locator('#wm-content')).not.toContainText('Brief');
+
+    // Reader can recover cleanly to the shared default view without discovering the private view.
+    await reader.getByRole('button', { name: 'Open default view', exact: true }).click();
+    await expect(reader).toHaveURL(new RegExp(`#/database/${db.id}$`));
+    await expect(reader.locator('table.dataviews-view-table')).toContainText('Brief');
+    const readerViewLabels = await reader.getByLabel('Saved view', { exact: true }).locator('option').allTextContents();
+    expect(readerViewLabels).not.toContain('Private board');
+
+    // Reader opening a saved-view link to a private database gets denied with zero metadata or record leaks.
+    await site.open(reader, `database/${vault.id}/view_board`);
+    await expect(reader.locator('#wm-content .components-notice.is-error')).toBeVisible();
+    await expect(reader.locator('#wm-content')).not.toContainText('Executive Vault');
+    await expect(reader.locator('#wm-content')).not.toContainText('Vault secret');
+    await expect(reader.getByRole('button', { name: 'Open default view', exact: true })).toHaveCount(0);
+
+    // A logged-out visitor cannot access the copied view URL.
+    const visitor = await site.visitor();
+    await visitor.goto(boardUrl);
+    await expect(visitor).toHaveURL(/wp-login\.php/);
+    await expect(visitor.locator('body')).not.toContainText('Private board');
+    await expect(visitor.locator('body')).not.toContainText('Brief');
+
+    // Unknown saved view ID falls back safely to the default view and cleans the URL.
+    await site.open(page, `database/${db.id}/view_does_not_exist`);
+    await expect(page).toHaveURL(new RegExp(`#/database/${db.id}$`));
+    await expect(page.locator('table.dataviews-view-table')).toContainText('Brief');
+    await expect(page.getByLabel('Saved view', { exact: true })).toHaveValue('view_table');
+    await expect(page.locator('.wm-notifications')).toContainText(/unavailable/i);
+
+    // Malformed view segments fail closed to Home without crashing.
+    await site.open(page, `database/${db.id}/bad..view`);
+    await expect(page).toHaveURL(/#\/home$/);
+
+    // Deleting the private board while another tab holds its URL recovers cleanly on reload.
+    await site.api('DELETE', `/wp-mem/v1/databases/${db.id}/views/${privateBoard.id}`);
+    await freshTab.reload();
+    await expect(freshTab).toHaveURL(new RegExp(`#/database/${db.id}$`));
+    await expect(freshTab.locator('table.dataviews-view-table')).toContainText('Brief');
+    await expect(freshTab.getByLabel('Saved view', { exact: true })).toHaveValue('view_table');
+    await expect(freshTab.locator('.wm-notifications')).toContainText(/unavailable/i);
+    await freshTab.close();
 });
 
 // #43 — Place a database inside a document

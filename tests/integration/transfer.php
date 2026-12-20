@@ -19,14 +19,12 @@ function update_post_meta( $id, $name, $value ) { $GLOBALS['meta'][ $id ][ $name
 function get_post_meta( $id, $name ) { return $GLOBALS['meta'][ $id ][ $name ] ?? ''; }
 function get_post( $post ) { return is_object( $post ) ? $post : ( $GLOBALS['posts'][ $post ] ?? null ); }
 function get_posts( $args ) { return array_values( $GLOBALS['posts'] ); }
-function get_userdata() { return false; }
 function get_the_title( $post ) { return get_post( $post )->post_title; }
 function is_wp_error( $v ) { return $v instanceof WP_Error; }
 function wp_strip_all_tags( $s ) { return strip_tags( $s ); }
 function sanitize_textarea_field( $s ) { return trim( $s ); }
 function sanitize_title( $s ) { return strtolower( $s ); }
 function rest_ensure_response( $v ) { return $v; }
-function absint( $v ) { return abs( (int) $v ); }
 function wp_kses_post( $html ) { return $html; }
 function mysql2date( $format, $date ) { return $date; }
 

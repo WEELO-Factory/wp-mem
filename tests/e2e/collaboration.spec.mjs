@@ -421,6 +421,205 @@ test('#62 non-editors never see live editor presence controls', async ({ page, s
     await expect(reader.locator('#wm-page-actions').getByRole('button', { name: 'Active collaborators' })).toHaveCount(0);
 });
 
+test('#62 Edit together reports active writer as editing across saves, block moves, transitions and departure', async ({ page, site }) => {
+    const pageId = await site.createPage(
+        'Two writers',
+        BLOCK('Alpha') + '\n' + BLOCK('Beta')
+    );
+
+    // Both editors start in reading view and appear as viewing without block cursors.
+    const editor = await site.login('editor');
+    await site.open(editor, 'read/' + pageId);
+    await expect(editor.locator('#wm-page-actions').getByRole('button', { name: 'Active collaborators' })).toContainText('1');
+
+    await site.open(page, 'read/' + pageId);
+    const adminPresenceBtn = page.locator('#wm-page-actions').getByRole('button', { name: 'Active collaborators' });
+    await expect(adminPresenceBtn).toContainText('2');
+    await adminPresenceBtn.click();
+    const roster = page.getByRole('dialog', { name: 'Active collaborators' });
+    await expect(roster).toContainText('admin · viewing');
+    await expect(roster).toContainText('editor · viewing');
+    await expect(roster).not.toContainText('editor · editing');
+    await expect(roster).not.toContainText('Block 1');
+
+    // Editor opens Edit together, edits and saves Block 1: roster labels writer as editing on Block 1.
+    await editor.locator('#wm-page-actions').getByRole('button', { name: 'Edit together', exact: true }).click();
+    const editDialog = editor.getByRole('dialog', { name: 'Edit together' });
+    await expect(editDialog.getByRole('status')).toContainText('Up to date');
+    await editDialog.getByLabel('Block 1').fill('Alpha revised');
+    await expect(editDialog.getByRole('status')).toContainText('Up to date');
+
+    await expect(roster).toContainText('editor · editing · Block 1', { timeout: 15_000 });
+    await expect(roster).toContainText('admin · viewing');
+    await expect(roster).not.toContainText('editor · viewing');
+
+    // Moving to Block 2 updates the editing cursor in place while keeping admin viewing.
+    await editDialog.getByLabel('Block 2').focus();
+    await expect(roster).toContainText('editor · editing · Block 2', { timeout: 15_000 });
+    await expect(roster).not.toContainText('Block 1');
+    await expect(roster).not.toContainText('editor · viewing');
+    await expect(roster).toContainText('admin · viewing');
+
+    // Closing Edit together returns editor to true viewing state without a stale block cursor.
+    await editDialog.getByRole('button', { name: 'Done', exact: true }).click();
+    await expect(editDialog).toHaveCount(0);
+    await expect(roster).toContainText('editor · viewing', { timeout: 15_000 });
+    await expect(roster).not.toContainText('editor · editing');
+    await expect(roster).not.toContainText('Block 2');
+
+    // Leaving the page removes the departed editor immediately while keeping admin active.
+    await roster.getByRole('button', { name: 'Close' }).click();
+    await Promise.all([
+        editor.waitForResponse((res) => decodeURIComponent(res.url()).includes('/presence/leave') && res.ok()),
+        editor.locator('#wm-sidebar [data-wm-action="home"]').click(),
+    ]);
+    await adminPresenceBtn.click();
+    const afterLeave = page.getByRole('dialog', { name: 'Active collaborators' });
+    await expect(afterLeave).toContainText('admin · viewing');
+    await expect(afterLeave).not.toContainText('editor');
+    await afterLeave.getByRole('button', { name: 'Close' }).click();
+    await expect(adminPresenceBtn).toContainText('1');
+});
+
+test('#62 idle presence expires after silent disconnect and on stale offline snapshots', async ({ page, site }) => {
+    test.setTimeout(60_000);
+    const pageId = await site.createPage(
+        'Idle Presence Check',
+        BLOCK('Paragraph one') + '\n' + BLOCK('Paragraph two')
+    );
+
+    const editor = await site.login('editor');
+    await site.open(editor, 'read/' + pageId);
+    await editor.locator('#wm-page-actions').getByRole('button', { name: 'Edit together', exact: true }).click();
+    const editDialog = editor.getByRole('dialog', { name: 'Edit together' });
+    await expect(editDialog.getByRole('status')).toContainText('Up to date');
+    await editDialog.getByLabel('Block 1').focus();
+
+    await site.open(page, 'read/' + pageId);
+    const adminPresenceBtn = page.locator('#wm-page-actions').getByRole('button', { name: 'Active collaborators' });
+    await expect(adminPresenceBtn).toContainText('2');
+    await adminPresenceBtn.click();
+    const roster = page.getByRole('dialog', { name: 'Active collaborators' });
+    await expect(roster).toContainText('editor · editing · Block 1', { timeout: 15_000 });
+
+    // Disconnect editor silently without sending /presence/leave.
+    await editor.context().setOffline(true);
+    await editor.close();
+
+    // Verify controlled-clock client expiry when an observer loses connectivity past the 30s TTL.
+    const offlineObserver = await site.login('admin');
+    await offlineObserver.clock.install();
+    // Hold a real response past expiry. Opening the roster queues another refresh,
+    // which fails offline after the first response has been processed.
+    const release = Promise.withResolvers();
+    let captured = false;
+    await offlineObserver.route(
+        (url) => {
+            const decoded = decodeURIComponent(url.href);
+            return decoded.includes('/presence') && !decoded.includes('/presence/leave');
+        },
+        async (route) => {
+            if (captured) return route.abort('internetdisconnected');
+            const response = await route.fetch();
+            captured = true;
+            await release.promise;
+            await route.fulfill({ response });
+        }
+    );
+
+    const actions = offlineObserver.locator('#wm-page-actions');
+    const offlineRoster = offlineObserver.getByRole('dialog', { name: 'Active collaborators' });
+    try {
+        await site.open(offlineObserver, 'read/' + pageId);
+        await expect.poll(() => captured).toBe(true);
+        await actions.getByRole('button', { name: 'Active collaborators' }).click();
+        await expect(offlineRoster).toContainText('editor · editing · Block 1');
+        await offlineObserver.clock.fastForward(35_000);
+        await expect(offlineRoster).not.toContainText('editor · editing · Block 1');
+    } finally {
+        release.resolve();
+    }
+    await expect(actions).toContainText('Reconnecting');
+    await expect(offlineRoster).not.toContainText('editor · editing · Block 1');
+    await offlineObserver.unrouteAll({ behavior: 'ignoreErrors' });
+    await offlineRoster.getByRole('button', { name: 'Close' }).click();
+    await Promise.all([
+        offlineObserver.waitForResponse((res) => decodeURIComponent(res.url()).includes('/presence/leave') && res.ok()),
+        offlineObserver.locator('#wm-sidebar [data-wm-action="home"]').click(),
+    ]);
+    await offlineObserver.close();
+
+    // Confirm editor is still present before the 30s server TTL elapses, then expires automatically.
+    await expect(roster).toContainText('editor · editing · Block 1');
+    await expect(roster).not.toContainText('editor', { timeout: 40_000 });
+    await expect(roster).toContainText('admin · viewing');
+    await roster.getByRole('button', { name: 'Close' }).click();
+    await expect(adminPresenceBtn).toContainText('1');
+});
+
+test('#62 revoking edit access purges active presence immediately without leaking peer state', async ({ page, site }) => {
+    const pageId = await site.createPage(
+        'Confidential Presence Spec',
+        BLOCK('Sensitive draft paragraph.'),
+        { status: 'private' }
+    );
+
+    // Grant reader temporary edit access on this private page.
+    await site.open(page, 'read/' + pageId);
+    const shareDialog = await openShareDialog(page);
+    await shareDialog.getByLabel('Access', { exact: true }).selectOption('edit');
+    await shareDialog.getByLabel('Email address').fill('reader@example.test');
+    await shareDialog.getByRole('button', { name: 'Grant access', exact: true }).click();
+    await expect(shareDialog).toContainText('reader · edit');
+    await shareDialog.getByRole('button', { name: 'Close' }).click();
+
+    // Reader opens Edit together and focuses Block 1; Admin sees reader as actively editing.
+    const reader = await site.login('reader');
+    await reader.clock.install();
+    await site.open(reader, 'read/' + pageId);
+    await reader.locator('#wm-page-actions').getByRole('button', { name: 'Edit together', exact: true }).click();
+    const readerLive = reader.getByRole('dialog', { name: 'Edit together' });
+    await expect(readerLive.getByRole('status')).toContainText('Up to date');
+    await readerLive.getByLabel('Block 1').focus();
+
+    const adminPresenceBtn = page.locator('#wm-page-actions').getByRole('button', { name: 'Active collaborators' });
+    await adminPresenceBtn.click();
+    const roster = page.getByRole('dialog', { name: 'Active collaborators' });
+    await expect(roster).toContainText('reader · editing · Block 1', { timeout: 15_000 });
+    await expect(roster).toContainText('admin · viewing');
+    await roster.getByRole('button', { name: 'Close' }).click();
+
+    // Admin downgrades reader from edit to view; reader's presence disappears immediately from Admin's roster.
+    const shareAgain = await openShareDialog(page);
+    await shareAgain.getByLabel('Access for reader').selectOption('view');
+    await expect(shareAgain).toContainText('reader · view');
+    await shareAgain.getByRole('button', { name: 'Close' }).click();
+
+    await adminPresenceBtn.click();
+    const rosterAfterDowngrade = page.getByRole('dialog', { name: 'Active collaborators' });
+    await expect(rosterAfterDowngrade).toContainText('admin · viewing');
+    await expect(rosterAfterDowngrade).not.toContainText('reader');
+    await rosterAfterDowngrade.getByRole('button', { name: 'Close' }).click();
+    await expect(adminPresenceBtn).toContainText('1');
+
+    // Reader's active session loses presence/editing controls on next heartbeat without leaking peer presence.
+    await reader.clock.fastForward(10_000);
+    await expect(readerLive).toHaveCount(0);
+    await expect(reader.locator('#wm-page-actions').getByRole('button', { name: 'Active collaborators' })).toHaveCount(0);
+    await expect(reader.locator('#wm-page-actions').getByRole('button', { name: 'Edit together' })).toHaveCount(0);
+
+    // Direct REST presence request from downgraded reader is denied (403) and leaks no participants.
+    const presenceStatus = await reader.evaluate(async (id) => {
+        const res = await fetch('/?rest_route=' + encodeURIComponent('/wp-mem/v1/sharing/pages/' + id + '/presence'), {
+            headers: { 'X-WP-Nonce': window.wpMemConfig?.nonce || '' },
+        });
+        const text = await res.text();
+        return { status: res.status, text };
+    }, pageId);
+    expect(presenceStatus.status).toBe(403);
+    expect(presenceStatus.text).not.toContain('admin');
+});
+
 // #63 — Discuss a page in comments
 
 test('#63 collaborators discuss a page in threaded comments that persist across reloads', async ({ page, site }) => {
@@ -576,6 +775,260 @@ test('#64 anchored note indicates when the quoted text has changed on the page',
     await discussAfterEdit.getByRole('tab', { name: 'Private notes' }).click();
     await expect(discussAfterEdit.locator('blockquote')).toContainText('Original claim about budget allocation (text changed)');
     await expect(discussAfterEdit).toContainText('Needs CFO citation.');
+});
+
+test('#64 saved reading note navigates back to its quote after another editor replies, nearby words change and the page reloads', async ({
+    page,
+    site,
+}) => {
+    const filler = Array.from({ length: 18 }, (_, i) => BLOCK(`Background section ${i + 1} with quarterly context.`)).join('\n');
+    const pageId = await site.createPage(
+        'Draft Budget Review',
+        filler + '\n' + BLOCK('Before the budget forecast.'),
+        { comment_status: 'open' }
+    );
+
+    await site.open(page, 'read/' + pageId);
+    await selectPhraseInDocBody(page, 'budget');
+
+    const discuss = await openDiscussDialog(page);
+    await discuss.getByRole('tab', { name: 'Private notes' }).click();
+    await expect(discuss.getByRole('checkbox', { name: /Attach to.*budget/ })).toBeChecked();
+    await discuss.getByRole('textbox', { name: 'Add note', exact: true }).fill('Confirm totals');
+    await discuss.getByRole('button', { name: 'Add note', exact: true }).click();
+    await expect(discuss.locator('blockquote').first()).toContainText('budget');
+    await discuss.getByRole('button', { name: 'Close', exact: true }).click();
+
+    // Another editor reads the saved note and replies.
+    const editor = await site.login('editor');
+    await site.open(editor, 'read/' + pageId);
+    const editorDiscuss = await openDiscussDialog(editor);
+    await editorDiscuss.getByRole('tab', { name: 'Private notes' }).click();
+    await expect(editorDiscuss).toContainText('Confirm totals');
+    await editorDiscuss.getByRole('button', { name: 'Reply', exact: true }).click();
+    await editorDiscuss.getByRole('textbox', { name: 'Send reply', exact: true }).fill('Confirmed by team');
+    await editorDiscuss.getByRole('button', { name: 'Send reply', exact: true }).click();
+    await expect(editorDiscuss).toContainText('Confirmed by team');
+    await editorDiscuss.getByRole('button', { name: 'Close', exact: true }).click();
+
+    // Nearby words change before the quoted word, then the reading view reloads at the top.
+    await site.post('/wp/v2/pages/' + pageId, {
+        content: filler + '\n' + BLOCK('Revised. Before the budget forecast.'),
+    });
+    await reloadWorkspace(page);
+    await page.evaluate(() => {
+        const scroller = document.querySelector('#wm-content');
+        if (scroller) scroller.scrollTop = 0;
+        window.getSelection()?.removeAllRanges();
+    });
+
+    const fresh = await openDiscussDialog(page);
+    await fresh.getByRole('tab', { name: 'Private notes' }).click();
+    await expect(fresh).toContainText('Confirmed by team');
+    await expect(fresh.locator('blockquote').first()).toHaveText(/budget/);
+    await expect(fresh).not.toContainText('text changed');
+
+    const locate = fresh
+        .locator('blockquote')
+        .first()
+        .getByRole('button')
+        .or(fresh.locator('blockquote').first().getByRole('link'));
+    await expect(locate).toBeVisible();
+    await locate.click();
+
+    await expect(page.getByRole('dialog', { name: 'Discuss' })).toHaveCount(0);
+    await expect.poll(() => page.evaluate(() => String(window.getSelection()))).toBe('budget');
+    const inView = await page.evaluate(() => {
+        const sel = window.getSelection();
+        if (!sel || !sel.rangeCount) return false;
+        const rect = sel.getRangeAt(0).getBoundingClientRect();
+        const scroller = document.querySelector('#wm-content')?.getBoundingClientRect();
+        if (!scroller) return rect.top >= 0 && rect.bottom <= window.innerHeight;
+        return rect.height > 0 && rect.top >= scroller.top - 2 && rect.bottom <= scroller.bottom + 2;
+    });
+    expect(inView, 'Located quote should be scrolled into view').toBe(true);
+
+    // Non-editor reader still sees no private notes or anchor controls.
+    const reader = await site.login('reader');
+    await site.open(reader, 'read/' + pageId);
+    const readerDiscuss = await openDiscussDialog(reader);
+    await expect(readerDiscuss.getByRole('tab', { name: 'Private notes' })).toHaveCount(0);
+    await expect(readerDiscuss).not.toContainText('Confirm totals');
+    await expect(readerDiscuss).not.toContainText('Confirmed by team');
+});
+
+test('#64 reading note disambiguates repeated quotes and handles ambiguous and orphaned anchors safely', async ({
+    page,
+    site,
+}) => {
+    const filler = Array.from({ length: 16 }, (_, i) => BLOCK(`Spacer paragraph ${i + 1} between sections.`)).join('\n');
+    const pageId = await site.createPage(
+        'Repeated Budget Notes',
+        BLOCK('Draft budget overview for Q1.') + '\n' + filler + '\n' + BLOCK('Final budget forecast for Q2.')
+    );
+
+    await site.open(page, 'read/' + pageId);
+    // Select the SECOND occurrence of "budget" in the lower paragraph.
+    const selectedSecond = await page.evaluate(() => {
+        const target = Array.from(document.querySelectorAll('.wm-doc-body p')).find((el) =>
+            el.textContent.includes('Final budget forecast for Q2.')
+        );
+        if (!target || !target.firstChild) return false;
+        const idx = target.firstChild.data.indexOf('budget');
+        if (idx < 0) return false;
+        const range = document.createRange();
+        range.setStart(target.firstChild, idx);
+        range.setEnd(target.firstChild, idx + 6);
+        const sel = window.getSelection();
+        sel.removeAllRanges();
+        sel.addRange(range);
+        return sel.toString() === 'budget';
+    });
+    expect(selectedSecond).toBe(true);
+
+    const discuss = await openDiscussDialog(page);
+    await discuss.getByRole('tab', { name: 'Private notes' }).click();
+    await discuss.getByRole('textbox', { name: 'Add note', exact: true }).fill('Verify Q2 numbers');
+    await discuss.getByRole('button', { name: 'Add note', exact: true }).click();
+    await expect(discuss).toContainText('Verify Q2 numbers');
+    await discuss.getByRole('button', { name: 'Close', exact: true }).click();
+
+    // Seed an uncontextualized note whose quote appears twice (genuinely ambiguous).
+    await site.post(`/wp-mem/v1/sharing/pages/${pageId}/notes`, {
+        content: 'Unscoped note without context',
+        anchor: { quote: 'budget' },
+    });
+
+    // Nearby words change before both sections, then reload at the top.
+    await site.post('/wp/v2/pages/' + pageId, {
+        content:
+            BLOCK('Intro update. Draft budget overview for Q1.') +
+            '\n' +
+            filler +
+            '\n' +
+            BLOCK('Updated budget forecast for Q2.'),
+    });
+    await reloadWorkspace(page);
+    await page.evaluate(() => {
+        const scroller = document.querySelector('#wm-content');
+        if (scroller) scroller.scrollTop = 0;
+        window.getSelection()?.removeAllRanges();
+    });
+
+    const reopened = await openDiscussDialog(page);
+    await reopened.getByRole('tab', { name: 'Private notes' }).click();
+
+    // Ambiguous note must not offer a jump control that guesses an occurrence.
+    const ambiguousCard = reopened
+        .getByText('Unscoped note without context', { exact: true })
+        .locator('xpath=ancestor::div[blockquote][1]');
+    await expect(ambiguousCard.locator('blockquote').first()).toContainText('budget (multiple matches)');
+    await expect(
+        ambiguousCard.locator('blockquote').first().getByRole('button').or(ambiguousCard.locator('blockquote').first().getByRole('link'))
+    ).toHaveCount(0);
+
+    // Contextualized note resolves cleanly to the second occurrence and scrolls it into view.
+    const contextualCard = reopened
+        .getByText('Verify Q2 numbers', { exact: true })
+        .locator('xpath=ancestor::div[blockquote][1]');
+    const locateSecond = contextualCard
+        .locator('blockquote')
+        .first()
+        .getByRole('button')
+        .or(contextualCard.locator('blockquote').first().getByRole('link'));
+    await expect(locateSecond).toBeVisible();
+    await locateSecond.click();
+
+    await expect(page.getByRole('dialog', { name: 'Discuss' })).toHaveCount(0);
+    const located = await page.evaluate(() => {
+        const sel = window.getSelection();
+        if (!sel || !sel.rangeCount) return { text: '', paragraph: '' };
+        const range = sel.getRangeAt(0);
+        const p =
+            range.startContainer.nodeType === Node.TEXT_NODE
+                ? range.startContainer.parentElement?.closest('p')
+                : range.startContainer.closest?.('p');
+        return { text: String(sel), paragraph: p?.textContent || '' };
+    });
+    expect(located.text).toBe('budget');
+    expect(located.paragraph).toContain('Updated budget forecast for Q2.');
+
+    // Delete all occurrences of "budget": both notes become orphaned with no jump control.
+    await site.post('/wp/v2/pages/' + pageId, {
+        content: BLOCK('Audited summary approved by finance.'),
+    });
+    await reloadWorkspace(page);
+    const afterDelete = await openDiscussDialog(page);
+    await afterDelete.getByRole('tab', { name: 'Private notes' }).click();
+    await expect(afterDelete.locator('blockquote')).toHaveCount(2);
+    for (let i = 0; i < 2; i++) {
+        const quoteEl = afterDelete.locator('blockquote').nth(i);
+        await expect(quoteEl).toContainText('budget (text changed)');
+        await expect(quoteEl.getByRole('button').or(quoteEl.getByRole('link'))).toHaveCount(0);
+    }
+});
+
+test('#64 preserves Show in editor in the block editor while reading view navigates back to the quote', async ({
+    page,
+    site,
+}) => {
+    const pageId = await site.createPage('Editor And Reader Anchor', BLOCK('Before the budget forecast.'));
+
+    await site.open(page, 'edit/' + pageId);
+    const editorFrame = page.frameLocator('iframe.wm-editor');
+    const canvas = editorFrame.frameLocator('iframe[name="editor-canvas"]');
+    await expect(canvas.locator('p', { hasText: 'Before the budget forecast.' })).toBeVisible();
+
+    // Read the live Gutenberg block clientId and create an editor-anchored note.
+    const blockId = await page.evaluate(() => {
+        const frame = document.querySelector('iframe.wm-editor');
+        const blocks = frame?.contentWindow?.wp?.data?.select('core/block-editor')?.getBlocks?.() || [];
+        return blocks[0]?.clientId || '';
+    });
+    expect(blockId).not.toBe('');
+
+    await site.post(`/wp-mem/v1/sharing/pages/${pageId}/notes`, {
+        content: 'Check this paragraph in both views.',
+        anchor: {
+            quote: 'budget',
+            blockId,
+            prefix: 'Before the ',
+            suffix: ' forecast.',
+        },
+    });
+
+    // In edit view, native "Show in editor" is preserved and focuses the block.
+    const editDiscuss = await openDiscussDialog(page);
+    await editDiscuss.getByRole('tab', { name: 'Private notes' }).click();
+    const showInEditor = editDiscuss.locator('blockquote').first().getByRole('button', { name: 'Show in editor', exact: true });
+    await expect(showInEditor).toBeVisible();
+    await showInEditor.click();
+    await expect
+        .poll(() =>
+            page.evaluate(() => {
+                const frame = document.querySelector('iframe.wm-editor');
+                return frame?.contentWindow?.wp?.data?.select('core/block-editor')?.getSelectedBlockClientId?.() || '';
+            })
+        )
+        .toBe(blockId);
+    await editDiscuss.getByRole('button', { name: 'Close', exact: true }).click();
+
+    // Switch to reading view and verify the quote navigates back and selects "budget".
+    await page.locator('#wm-page-actions').getByRole('button', { name: 'Read', exact: true }).click();
+    await expect(page.locator('.wm-doc-body')).toContainText('Before the budget forecast.');
+    const readDiscuss = await openDiscussDialog(page);
+    await readDiscuss.getByRole('tab', { name: 'Private notes' }).click();
+    const locateInPage = readDiscuss
+        .locator('blockquote')
+        .first()
+        .getByRole('button')
+        .or(readDiscuss.locator('blockquote').first().getByRole('link'));
+    await expect(locateInPage).toBeVisible();
+    await expect(locateInPage).not.toHaveText('Show in editor');
+    await locateInPage.click();
+
+    await expect(page.getByRole('dialog', { name: 'Discuss' })).toHaveCount(0);
+    await expect.poll(() => page.evaluate(() => String(window.getSelection()))).toBe('budget');
 });
 
 // #65 — Resolve and reopen discussion threads
@@ -877,6 +1330,169 @@ test('#67 replying notifies prior thread participants and skips non-editors for 
     await expect(reader.locator('#wm-content')).not.toContainText('Internal follow-up');
 });
 
+test('#67 clicking a second thread mention in inbox opens Discuss focused on that comment, marks read and handles deleted targets', async ({ page, site }) => {
+    const pageId = await site.createPage(
+        'Review',
+        BLOCK('Multiple threads'),
+        { comment_status: 'open' }
+    );
+
+    // Seed several earlier threads so the target comment sits below the initial fold inside Discuss.
+    for (let i = 1; i <= 6; i += 1) {
+        await site.post(`/wp-mem/v1/sharing/pages/${pageId}/comments`, {
+            content: `Earlier thread ${i} covering routine checklist items for the release review.`,
+        });
+    }
+
+    await site.open(page, 'read/' + pageId);
+    const adminDiscuss = await openDiscussDialog(page);
+    await adminDiscuss.getByRole('textbox', { name: 'Post comment' }).fill('First thread');
+    await adminDiscuss.getByRole('button', { name: 'Post comment' }).click();
+    await expect(adminDiscuss).toContainText('First thread');
+    await expect(adminDiscuss.getByRole('textbox', { name: 'Post comment' })).toHaveValue('');
+
+    // Mention editor twice in the second thread to verify deduplication alongside direct thread navigation.
+    await typeComposerMention(adminDiscuss, 'Post comment', 'Second thread for ', 'editor', 'editor');
+    await adminDiscuss.getByRole('textbox', { name: 'Post comment' }).pressSequentially('and follow-up @editor');
+    await adminDiscuss.getByLabel('Mention suggestions').getByRole('menuitem', { name: 'editor' }).click();
+    await adminDiscuss.getByRole('button', { name: 'Post comment' }).click();
+    await expect(adminDiscuss).toContainText('Second thread for @editor');
+
+    const editor = await site.login('editor');
+    await site.open(editor, 'home');
+    const inboxNav = editor.locator('#wm-sidebar [data-wm-action="inbox"]');
+    await expect(inboxNav).toHaveText('Inbox (1)');
+    await inboxNav.click();
+
+    const cards = editor.locator('#wm-content .components-card');
+    await expect(cards).toHaveCount(1);
+    await cards.first().getByRole('button', { name: 'Review', exact: true }).click();
+
+    // Opens the page, marks the inbox item read, and opens Discuss scrolled and focused on the second thread.
+    await expect(editor.locator('article h1')).toHaveText('Review');
+    await expect(inboxNav).toHaveText('Inbox');
+    const editorDiscuss = editor.getByRole('dialog', { name: 'Discuss' });
+    await expect(editorDiscuss).toBeVisible({ timeout: 3000 });
+    const targetThread = editorDiscuss.locator('[data-wm-discussion-scope="comment"][data-wm-thread-id]', {
+        hasText: 'Second thread for @editor',
+    });
+    await expect(targetThread).toBeVisible();
+    await expect(targetThread).toBeInViewport();
+    await expect(targetThread).toBeFocused();
+
+    // Closing Discuss does not reopen it, and reloading the page keeps Discuss closed (ephemeral route.discussion).
+    await editorDiscuss.getByRole('button', { name: 'Close' }).click();
+    await expect(editorDiscuss).toHaveCount(0);
+    await reloadWorkspace(editor);
+    await expect(editor.locator('article h1')).toHaveText('Review');
+    await expect(editor.getByRole('dialog', { name: 'Discuss' })).toHaveCount(0);
+
+    // Deleting the target comment omits target metadata and clicking the inbox card safely opens only the page.
+    const comments = await site.api('GET', `/wp/v2/comments?post=${pageId}&per_page=50`);
+    const mentioned = comments.find((c) => /Second thread for @editor/.test(c.content?.rendered || ''));
+    expect(mentioned?.id, 'Locate mentioned comment ID').toBeTruthy();
+    await site.api('DELETE', `/wp/v2/comments/${mentioned.id}?force=true`);
+
+    await inboxNav.click();
+    await expect(editor.locator('#wm-content .components-card')).toHaveCount(1);
+    await editor.locator('#wm-content .components-card').first().getByRole('button', { name: 'Review', exact: true }).click();
+    await expect(editor.locator('article h1')).toHaveText('Review');
+    await expect(editor.locator('#wm-page-actions').getByRole('button', { name: /^Discuss/ })).toBeVisible();
+    await expect(editor.getByRole('dialog', { name: 'Discuss' })).toHaveCount(0);
+});
+
+test('#67 private note inbox alert opens Private notes focused on the target note and hides content after downgrade or revocation', async ({ page, site }) => {
+    const pageId = await site.createPage(
+        'Editorial Draft',
+        BLOCK('Confidential launch draft.'),
+        { status: 'private', comment_status: 'open' }
+    );
+
+    // Grant reader temporary edit access so they participate in private editorial notes.
+    const grantRes = await site.post(`/wp-mem/v1/sharing/pages/${pageId}/grants`, {
+        user_id: 3,
+        level: 'edit',
+    });
+    const readerGrant = grantRes.grants.find((g) => g.userId === 3);
+    expect(readerGrant?.id, 'Reader edit grant created').toBeTruthy();
+
+    // Admin adds an earlier note, then a second private note mentioning reader, and resolves it.
+    await site.post(`/wp-mem/v1/sharing/pages/${pageId}/notes`, {
+        content: 'Earlier open note.',
+    });
+    const secondNote = await site.post(`/wp-mem/v1/sharing/pages/${pageId}/notes`, {
+        content: 'Urgent private review for @reader',
+        mentions: [{ type: 'person', id: 3, label: 'reader' }],
+    });
+    expect(secondNote.noteId, 'Second private note created').toBeTruthy();
+    await site.post(`/wp-mem/v1/sharing/pages/${pageId}/notes/${secondNote.noteId}/status`, {
+        status: 'resolved',
+    });
+
+    // Reader sees a redacted private alert in Inbox; clicking opens Private notes (with resolved shown) focused on that note.
+    const reader = await site.login('reader');
+    await site.open(reader, 'inbox');
+    const inboxNav = reader.locator('#wm-sidebar [data-wm-action="inbox"]');
+    await expect(inboxNav).toHaveText('Inbox (1)');
+    const firstCard = reader.locator('#wm-content .components-card').first();
+    await expect(firstCard).toContainText('Editorial Draft');
+    await expect(firstCard).toContainText('private discussion');
+    await expect(firstCard).not.toContainText('Urgent private review');
+
+    await firstCard.getByRole('button', { name: 'Editorial Draft', exact: true }).click();
+    await expect(reader.locator('article h1')).toHaveText('Editorial Draft');
+    await expect(inboxNav).toHaveText('Inbox');
+    const readerDiscuss = reader.getByRole('dialog', { name: 'Discuss' });
+    await expect(readerDiscuss).toBeVisible({ timeout: 3000 });
+    await expect(readerDiscuss.getByRole('tab', { name: 'Private notes', selected: true })).toBeVisible();
+    await expect(readerDiscuss.getByRole('checkbox', { name: 'Show resolved notes' })).toBeChecked();
+    const targetNote = readerDiscuss.locator(`[data-wm-discussion-scope="note"][data-wm-thread-id="${secondNote.noteId}"]`);
+    await expect(targetNote).toContainText('Urgent private review for @reader');
+    await expect(targetNote).toBeFocused();
+    await readerDiscuss.getByRole('button', { name: 'Close' }).click();
+
+    // Admin adds another private note mentioning reader, reader opens Inbox, then Admin downgrades reader to comment.
+    await site.post(`/wp-mem/v1/sharing/pages/${pageId}/notes`, {
+        content: 'Secret budget cut 44123 for @reader',
+        mentions: [{ type: 'person', id: 3, label: 'reader' }],
+    });
+    await site.open(reader, 'inbox');
+    await expect(inboxNav).toHaveText('Inbox (1)');
+
+    // Downgrade reader from edit to comment BEFORE reader clicks the stale inbox card.
+    await site.api('PATCH', `/wp-mem/v1/sharing/pages/${pageId}/grants/${readerGrant.id}`, {
+        level: 'comment',
+    });
+    await reader.locator('#wm-content .components-card').first().getByRole('button', { name: 'Editorial Draft', exact: true }).click();
+    await expect(reader.locator('article h1')).toHaveText('Editorial Draft');
+    await expect(reader.locator('#wm-page-actions .wm-access-level')).toHaveText('Comment');
+    await expect(reader.getByRole('dialog', { name: 'Discuss' })).toHaveCount(0);
+    await expect(reader.locator('body')).not.toContainText('Secret budget cut 44123');
+
+    // Reloading Inbox immediately drops all private-note items after losing edit permission.
+    await site.open(reader, 'inbox');
+    await expect(inboxNav).toHaveText('Inbox');
+    await expect(reader.locator('#wm-content')).toContainText('No updates yet.');
+
+    // Mention reader in a comment while they hold comment access, then revoke access completely.
+    await site.post(`/wp-mem/v1/sharing/pages/${pageId}/comments`, {
+        content: 'Comment alert before full revocation for @reader',
+        mentions: [{ type: 'person', id: 3, label: 'reader' }],
+    });
+    await site.open(reader, 'inbox');
+    await expect(inboxNav).toHaveText('Inbox (1)');
+
+    await site.api('DELETE', `/wp-mem/v1/sharing/pages/${pageId}/grants/${readerGrant.id}`);
+    await reader.locator('#wm-content .components-card').first().getByRole('button', { name: 'Editorial Draft', exact: true }).click();
+    await expect(reader.locator('#wm-content')).not.toContainText('Confidential launch draft.');
+    await expect(reader.getByRole('dialog', { name: 'Discuss' })).toHaveCount(0);
+
+    await site.open(reader, 'inbox');
+    await expect(inboxNav).toHaveText('Inbox');
+    await expect(reader.locator('#wm-content')).toContainText('No updates yet.');
+    await expect(reader.locator('#wm-content')).not.toContainText('Editorial Draft');
+});
+
 // #68 — One inbox for updates
 
 test('#68 inbox aggregates updates across pages with read state and direct navigation', async ({ page, site }) => {
@@ -925,6 +1541,9 @@ test('#68 inbox aggregates updates across pages with read state and direct navig
     await editor.locator('#wm-content .components-card').nth(1).getByRole('button', { name: 'Alpha Spec' }).click();
     await expect(editor.locator('article h1')).toHaveText('Alpha Spec');
     await expect(inboxNav).toHaveText('Inbox (1)');
+    const alphaDiscuss = editor.getByRole('dialog', { name: 'Discuss' });
+    await expect(alphaDiscuss).toContainText('First update for @editor');
+    await alphaDiscuss.getByRole('button', { name: 'Close' }).click();
 
     // Return to Inbox and clear remaining unread items with Mark all read.
     await inboxNav.click();

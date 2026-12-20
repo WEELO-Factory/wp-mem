@@ -1,4 +1,4 @@
-import { createPortal, useCallback, useLayoutEffect, useMemo, useRef, useState } from '@wordpress/element';
+import { createPortal, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from '@wordpress/element';
 import {
     Button,
     Card,
@@ -28,6 +28,8 @@ import {
     groupRecordsForBoard,
     OPERATOR_LABELS,
 } from './databases.mjs';
+import { validateRecordValues } from '../../scripts/dataviews/fields.mjs';
+import { ValidatedTagsField } from './tags-field.jsx';
 import { FormDialog, Loading, post, useEvent, useResource, useSubmit, useWorkspace } from './ui.jsx';
 
 const sizes = { __nextHasNoMarginBottom: true, __next40pxDefaultSize: true };
@@ -76,7 +78,14 @@ function PropertyInput({ field, people, value, onChange }) {
             />
         );
     if (field.type === 'tags')
-        return <FormTokenField {...sizes} {...props} suggestions={field.options} value={value || []} />;
+        return (
+            <ValidatedTagsField
+                label={field.name}
+                options={field.options}
+                value={value || []}
+                onChange={onChange}
+            />
+        );
     return (
         <TextControl {...sizes} {...props} type={field.type} step={field.type === 'number' ? 'any' : undefined} />
     );
@@ -117,6 +126,8 @@ function EditProperty({ db, field, record, people, onClose }) {
     const { busy, run, error } = useSubmit();
     const [patch, change] = useState(null);
     const schema = useMemo(() => [field], [field]);
+    const mergedFields = patch ? { ...record.fields, ...patch } : record.fields;
+    const { valid } = validateRecordValues(schema, mergedFields);
     return (
         <Flex
             direction="column"
@@ -133,19 +144,20 @@ function EditProperty({ db, field, record, people, onClose }) {
                 </Notice>
             )}
             <Flex justify="flex-end">
-                <Button variant="tertiary" onClick={onClose}>
+                <Button variant="tertiary" onMouseDown={(event) => event.preventDefault()} onClick={onClose}>
                     Cancel
                 </Button>
                 <Button
                     variant="primary"
                     isBusy={busy}
-                    disabled={busy || !patch}
-                    onClick={() =>
+                    disabled={busy || !patch || !valid}
+                    onClick={() => {
+                        if (!valid) return;
                         run(async () => {
                             await savePatch(app, db, record, { fields: patch });
                             onClose();
-                        })
-                    }
+                        });
+                    }}
                 >
                     Save
                 </Button>
@@ -259,9 +271,18 @@ export function EmbeddedDatabases({ elements }) {
 }
 
 export function Database({ embedded = false, id, initialView = '' }) {
-    const { route } = useWorkspace();
-    const [view, setView] = useState(embedded ? initialView : route.savedView || '');
-    return <RecordsPane key={view} {...{ embedded, view, setView }} id={id || route.id} />;
+    const { app, route } = useWorkspace();
+    const [embeddedView, setEmbeddedView] = useState(initialView);
+    const dbId = id || route.id;
+    const view = embedded ? embeddedView : route.savedView || '';
+    const selectView = useCallback(
+        (nextView, options) => {
+            if (embedded) setEmbeddedView(nextView);
+            else app.go('database', dbId, nextView, options);
+        },
+        [app, dbId, embedded]
+    );
+    return <RecordsPane key={dbId + ':' + view} {...{ embedded, view, setView: selectView }} id={dbId} />;
 }
 
 function RecordsPane({ id, view, embedded, setView }) {
@@ -291,13 +312,31 @@ function RecordsPane({ id, view, embedded, setView }) {
             database: { ...db, viewTitle: saved.name, query: { ...query, viewId: saved.id } },
         });
     }, [db, saved]);
-    if (!result) return <Loading resource={resource} />;
+    useEffect(() => {
+        if (embedded || !view || !saved || saved.id === view) return;
+        app.notice('That saved view is unavailable. Showing the default view.');
+        setView('', { replace: true });
+    }, [app, embedded, saved, setView, view]);
+    if (!result) {
+        if (!embedded && view && resource.error?.code === 'wp_mem_view_forbidden') {
+            return (
+                <Notice
+                    status="error"
+                    isDismissible={false}
+                    actions={[{ label: 'Open default view', onClick: () => setView('', { replace: true }) }]}
+                >
+                    {resource.error.message || 'This saved view is unavailable.'}
+                </Notice>
+            );
+        }
+        return <Loading resource={resource} />;
+    }
     const { people, records, pagination } = result;
     const layout = chooseLayout({ layout: saved.layout, types: db.fields.map((f) => f.type) });
     const canModify =
         saved.visibility === 'private' ? Number(saved.ownerId) === Number(app.config.userId) : db.canEdit;
     const edit = (type, options = {}) =>
-        open({ type, db, people, saved, params, extra, setExtra, set, setView, ...options });
+        open({ type, db, people, saved, params, extra, setExtra, set, setView, embedded, ...options });
     const changed = (patch) => set((previous) => ({ ...previous, page: 1, lanePages: {}, ...patch }));
     const callbacks = {
         query(next) {
@@ -347,7 +386,18 @@ function RecordsPane({ id, view, embedded, setView }) {
     };
     const Records = window.wpMemDataViews?.Records;
     const fields = db.fields.filter((field) => !saved.visibleFields || saved.visibleFields.includes(field.id));
+    const copyLink = async () => {
+        try {
+            const base = (app.config.workspaceUrl || location.href).split('#')[0];
+            const href = base + '#/database/' + db.id + (view && saved?.id ? '/' + saved.id : '');
+            await navigator.clipboard.writeText(href);
+            app.notice('Link copied.');
+        } catch {
+            app.notice('Clipboard access is unavailable.', 'error');
+        }
+    };
     const controls = [
+        ...(!embedded ? [{ title: 'Copy link', onClick: copyLink }] : []),
         { title: 'New view', onClick: () => edit('add-view') },
         ...(canModify ? [{ title: 'Edit view', onClick: () => edit('edit-view') }] : []),
         ...(canModify && db.views.length > 1 ? [{ title: 'Delete view', onClick: () => edit('remove-view') }] : []),
@@ -390,7 +440,7 @@ function RecordsPane({ id, view, embedded, setView }) {
                     {...sizes}
                     label="Saved view"
                     value={saved.id}
-                    onChange={setView}
+                    onChange={(nextView) => setView(nextView)}
                     options={options(db.views)}
                 />
                 {db.presets?.length > 0 && (
@@ -729,7 +779,8 @@ export function DatabaseDialogs() {
                 submit="Delete"
                 save={async () => {
                     await app.api(endpoint(db) + '/views/' + saved.id, { method: 'DELETE' });
-                    setView(db.views.find((view) => view.id !== saved.id).id);
+                    const next = dialog.embedded ? db.views.find((view) => view.id !== saved.id)?.id || '' : '';
+                    setView(next, { replace: true });
                     app.emit('pages-changed');
                     close();
                 }}
@@ -910,11 +961,14 @@ function RecordDialog({ type, db, people, record, preset = {} }) {
     const [fields, setFields] = useState(preset);
     const [edit, setEdit] = useState(false);
     const selected = templates?.find((t) => t.id === templateId);
+    const mergedFields = { ...(record?.fields || selected?.fields), ...preset, ...fields };
+    const { valid } = validateRecordValues(db.fields, mergedFields);
     const syncTemplates = ({ templates }) => {
         setTemplates(templates);
         app.emit('templates-changed', { dbId: db.id, templates });
     };
     const save = async () => {
+        if (!valid) return;
         if (template) {
             syncTemplates(
                 await post(app, endpoint(db) + '/templates', { name: title, fields, description, content })
@@ -933,7 +987,7 @@ function RecordDialog({ type, db, people, record, preset = {} }) {
         <FormDialog
             title={template ? 'Templates' : record ? 'Edit properties' : 'New record'}
             submit={template ? 'Save template' : record ? 'Save' : 'Create'}
-            disabled={!title.trim()}
+            disabled={!title.trim() || !valid}
             close={close}
             save={save}
         >
@@ -1119,12 +1173,12 @@ function ViewDialog({ db, type, saved, people, setView }) {
     const change = (key) => (value) => set((previous) => ({ ...previous, [key]: value }));
     const save = async () => {
         const path = endpoint(db) + '/views';
-        const { id: _viewId, effectiveLayout: _effectiveLayout, ...payload } = values;
+        const { id: _viewId, effectiveLayout: _effectiveLayout, link: _link, ...payload } = values;
         const result = await app.api(creating ? path : path + '/' + saved.id, {
             method: creating ? 'POST' : 'PATCH',
             data: payload,
         });
-        setView(result.view.id);
+        if (creating) setView(result.view.id);
         app.emit('pages-changed');
         close();
     };

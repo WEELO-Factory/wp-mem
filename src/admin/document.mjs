@@ -98,6 +98,580 @@ export function stepMatchIndex(total, currentIndex, direction = 'next') {
 	return (currentIndex + 1) % total;
 }
 
+const ELEMENT_NODE = 1;
+const TEXT_NODE = 3;
+const SHOW_TEXT = 4;
+const FILTER_ACCEPT = 1;
+const FILTER_REJECT = 2;
+
+function isInsideFindBar(node) {
+	if (!node) {
+		return false;
+	}
+	const element = node.nodeType === ELEMENT_NODE ? node : node.parentElement;
+	return Boolean(element?.closest?.('.wm-find'));
+}
+
+function elementPath(element, root) {
+	const path = [];
+	let current = element;
+	while (current && current !== root) {
+		const parent = current.parentElement;
+		if (!parent) {
+			return null;
+		}
+		let index = 0;
+		let sibling = current.previousElementSibling;
+		while (sibling) {
+			index += 1;
+			sibling = sibling.previousElementSibling;
+		}
+		path.push(index);
+		current = parent;
+	}
+	if (current !== root) {
+		return null;
+	}
+	path.reverse();
+	return path;
+}
+
+/**
+ * Serialize a DOM boundary point inside `root` into a highlight-resilient descriptor
+ * anchored on its containing Element, non-Find Element sibling slot, and text offset.
+ *
+ * @param {Node|null} node
+ * @param {number} offset
+ * @param {Element|null} root
+ * @returns {{ kind: 'text'|'element', element: Element, path: number[], slot: number, textOffset: number }|null}
+ */
+export function captureDomPoint(node, offset, root) {
+	if (!node || !root || !root.contains(node)) {
+		return null;
+	}
+
+	if (node.nodeType === TEXT_NODE) {
+		const parent = node.parentNode;
+		if (!parent || parent.nodeType !== ELEMENT_NODE || !root.contains(parent)) {
+			return null;
+		}
+		const path = elementPath(parent, root);
+		if (!path) {
+			return null;
+		}
+		let slot = 0;
+		let textOffset = 0;
+		let found = false;
+		for (const child of parent.childNodes) {
+			if (child === node) {
+				found = true;
+				break;
+			}
+			if (child.nodeType === ELEMENT_NODE) {
+				slot += 1;
+				textOffset = 0;
+			} else if (child.nodeType === TEXT_NODE) {
+				textOffset += child.data.length;
+			}
+		}
+		if (!found) {
+			return null;
+		}
+		const clamped = Math.max(0, Math.min(Number(offset) || 0, node.data.length));
+		return {
+			kind: 'text',
+			element: parent,
+			path,
+			slot,
+			textOffset: textOffset + clamped,
+		};
+	}
+
+	if (node.nodeType === ELEMENT_NODE) {
+		const parent = node;
+		const path = elementPath(parent, root);
+		if (!path) {
+			return null;
+		}
+		const limit = Math.max(0, Math.min(Number(offset) || 0, parent.childNodes.length));
+		let slot = 0;
+		let textOffset = 0;
+		let sawText = false;
+		for (let i = 0; i < limit; i += 1) {
+			const child = parent.childNodes[i];
+			if (child.nodeType === ELEMENT_NODE) {
+				slot += 1;
+				textOffset = 0;
+				sawText = false;
+			} else if (child.nodeType === TEXT_NODE) {
+				textOffset += child.data.length;
+				sawText = true;
+			}
+		}
+		return {
+			kind: sawText ? 'text' : 'element',
+			element: parent,
+			path,
+			slot,
+			textOffset,
+		};
+	}
+
+	return null;
+}
+
+/**
+ * Resolve a previously captured DOM boundary point back to a live (node, offset)
+ * inside `root` after temporary highlight markup has been removed and normalized.
+ *
+ * @param {{ kind: 'text'|'element', element?: Element, path?: number[], slot: number, textOffset: number }|null} point
+ * @param {Element|null} root
+ * @returns {{ node: Node, offset: number }|null}
+ */
+export function resolveDomPoint(point, root) {
+	if (!point || !root) {
+		return null;
+	}
+
+	let parent = null;
+	if (point.element) {
+		if (!root.contains(point.element)) {
+			return null;
+		}
+		parent = point.element;
+	} else if (Array.isArray(point.path)) {
+		parent = root;
+		for (const index of point.path) {
+			if (!parent?.children || index < 0 || index >= parent.children.length) {
+				return null;
+			}
+			parent = parent.children[index];
+		}
+	}
+
+	if (!parent || parent.nodeType !== ELEMENT_NODE || !root.contains(parent)) {
+		return null;
+	}
+
+	const children = parent.childNodes;
+	let seenElements = 0;
+	let slotStart = point.slot === 0 ? 0 : -1;
+	let slotEnd = children.length;
+
+	for (let i = 0; i < children.length; i += 1) {
+		if (children[i].nodeType === ELEMENT_NODE) {
+			seenElements += 1;
+			if (seenElements === point.slot) {
+				slotStart = i + 1;
+			} else if (seenElements === point.slot + 1) {
+				slotEnd = i;
+				break;
+			}
+		}
+	}
+
+	if (slotStart === -1) {
+		return null;
+	}
+
+	if (point.kind === 'element') {
+		return { node: parent, offset: slotStart };
+	}
+
+	let remaining = Math.max(0, Number(point.textOffset) || 0);
+	let lastText = null;
+	for (let i = slotStart; i < slotEnd; i += 1) {
+		const child = children[i];
+		if (child.nodeType !== TEXT_NODE) {
+			continue;
+		}
+		lastText = child;
+		if (remaining <= child.data.length) {
+			return { node: child, offset: remaining };
+		}
+		remaining -= child.data.length;
+	}
+
+	if (lastText) {
+		return { node: lastText, offset: lastText.data.length };
+	}
+
+	return { node: parent, offset: slotStart };
+}
+
+/**
+ * Wrap all case-insensitive non-overlapping matches of `query` inside `root`
+ * with temporary <mark> elements, skipping interactive controls and embeds.
+ *
+ * @param {Element|null} root
+ * @param {string} query
+ * @returns {HTMLElement[]}
+ */
+export function highlightMatches(root, query) {
+	if (!root || !query) {
+		return [];
+	}
+	const doc = root.ownerDocument;
+	if (!doc || typeof doc.createTreeWalker !== 'function') {
+		return [];
+	}
+
+	const marks = [];
+	const walker = doc.createTreeWalker(root, SHOW_TEXT, {
+		acceptNode: (node) =>
+			node.parentElement?.closest?.('button, input, textarea, [data-wp-mem-embed-db]')
+				? FILTER_REJECT
+				: FILTER_ACCEPT,
+	});
+	const nodes = [];
+	while (walker.nextNode()) {
+		nodes.push(walker.currentNode);
+	}
+
+	for (const node of nodes) {
+		const ranges = findTextMatches(node.data, query);
+		if (!ranges.length) {
+			continue;
+		}
+		const fragment = doc.createDocumentFragment();
+		let start = 0;
+		for (const range of ranges) {
+			if (range.start > start) {
+				fragment.append(node.data.slice(start, range.start));
+			}
+			const mark = doc.createElement('mark');
+			mark.textContent = range.text;
+			marks.push(mark);
+			fragment.append(mark);
+			start = range.end;
+		}
+		if (start < node.data.length) {
+			fragment.append(node.data.slice(start));
+		}
+		node.replaceWith(fragment);
+	}
+
+	return marks;
+}
+
+/**
+ * Remove temporary <mark> elements created by highlightMatches and normalize parent text nodes.
+ *
+ * @param {HTMLElement[]} marks
+ */
+export function clearHighlights(marks) {
+	if (!Array.isArray(marks) || !marks.length) {
+		return;
+	}
+	const parents = new Set();
+	for (const mark of marks) {
+		const parent = mark?.parentNode;
+		if (!parent) {
+			continue;
+		}
+		mark.replaceWith(mark.textContent);
+		parents.add(parent);
+	}
+	for (const parent of parents) {
+		if (typeof parent.normalize === 'function') {
+			parent.normalize();
+		}
+	}
+}
+
+function captureInputSelection(element) {
+	if (!element || (element.tagName !== 'INPUT' && element.tagName !== 'TEXTAREA')) {
+		return null;
+	}
+	try {
+		if (typeof element.selectionStart !== 'number' || typeof element.selectionEnd !== 'number') {
+			return null;
+		}
+		return {
+			start: element.selectionStart,
+			end: element.selectionEnd,
+			direction: element.selectionDirection || 'none',
+		};
+	} catch {
+		return null;
+	}
+}
+
+function captureDomSelection(scope, win) {
+	if (!scope || !win || typeof win.getSelection !== 'function') {
+		return null;
+	}
+	const selection = win.getSelection();
+	if (!selection || !selection.rangeCount) {
+		return null;
+	}
+	let anchorNode = selection.anchorNode;
+	let anchorOffset = selection.anchorOffset;
+	let focusNode = selection.focusNode;
+	let focusOffset = selection.focusOffset;
+	if (!anchorNode || !focusNode) {
+		if (typeof selection.getRangeAt !== 'function') {
+			return null;
+		}
+		const range = selection.getRangeAt(0);
+		if (!range) {
+			return null;
+		}
+		anchorNode = range.startContainer;
+		anchorOffset = range.startOffset;
+		focusNode = range.endContainer;
+		focusOffset = range.endOffset;
+	}
+	if (isInsideFindBar(anchorNode) || isInsideFindBar(focusNode)) {
+		return null;
+	}
+	const anchor = captureDomPoint(anchorNode, anchorOffset, scope);
+	const focus = captureDomPoint(focusNode, focusOffset, scope);
+	if (!anchor || !focus) {
+		return null;
+	}
+	return { anchor, focus };
+}
+
+function captureScrollPositions(root, win) {
+	const containers = [];
+	let current = root;
+	while (current) {
+		containers.push({
+			element: current,
+			top: current.scrollTop || 0,
+			left: current.scrollLeft || 0,
+		});
+		current = current.parentElement;
+	}
+	return {
+		containers,
+		windowX: typeof win?.scrollX === 'number' ? win.scrollX : 0,
+		windowY: typeof win?.scrollY === 'number' ? win.scrollY : 0,
+	};
+}
+
+function isPointAfter(a, b, doc) {
+	if (a.node === b.node) {
+		return a.offset > b.offset;
+	}
+	if (doc && typeof doc.createRange === 'function') {
+		try {
+			const probe = doc.createRange();
+			probe.setStart(a.node, a.offset);
+			if (typeof probe.comparePoint === 'function') {
+				return probe.comparePoint(b.node, b.offset) < 0;
+			}
+		} catch {
+			// Fall back to document position flags.
+		}
+	}
+	if (typeof a.node.compareDocumentPosition === 'function') {
+		return Boolean(a.node.compareDocumentPosition(b.node) & 2);
+	}
+	return false;
+}
+
+/**
+ * Capture reader selection or caret, focused element (with text input range),
+ * and ancestor/window scroll positions before opening Find in page (#34).
+ *
+ * @param {{ root?: Element|null, scope?: Element|null, doc?: Document, win?: Window, pageId?: number, trigger?: Element|null, fallbackFocus?: Element|null }} options
+ */
+export function captureFindContext(options = {}) {
+	const root = options.root || null;
+	const scope = options.scope || root;
+	const doc = options.doc || root?.ownerDocument || scope?.ownerDocument || null;
+	const win = options.win || doc?.defaultView || null;
+	const trigger = options.trigger || null;
+	const fallbackFocus = options.fallbackFocus || null;
+
+	const active = doc?.activeElement || null;
+	const meaningfulActive =
+		active &&
+		active !== doc.body &&
+		active !== doc.documentElement &&
+		!isInsideFindBar(active)
+			? active
+			: null;
+	const focusTarget =
+		meaningfulActive || (trigger && !isInsideFindBar(trigger) ? trigger : null);
+	const inputSelection = meaningfulActive ? captureInputSelection(meaningfulActive) : null;
+	const domSelection = inputSelection ? null : captureDomSelection(scope, win);
+	const scroll = captureScrollPositions(root || scope, win);
+
+	return {
+		pageId: options.pageId,
+		focusTarget,
+		fallbackFocus: fallbackFocus && !isInsideFindBar(fallbackFocus) ? fallbackFocus : null,
+		inputSelection,
+		domSelection,
+		scroll,
+	};
+}
+
+/**
+ * Restore reader focus, selection or caret, and scroll positions on Find close
+ * after temporary highlights have been removed (#34).
+ *
+ * Never carries selection, focus, or scroll across pages or detached DOM.
+ *
+ * @param {object|null} snapshot
+ * @param {{ root?: Element|null, scope?: Element|null, doc?: Document, win?: Window, pageId?: number }} options
+ * @returns {boolean}
+ */
+export function restoreFindContext(snapshot, options = {}) {
+	if (!snapshot) {
+		return false;
+	}
+	const root = options.root || null;
+	const scope = options.scope || root;
+	const doc = options.doc || root?.ownerDocument || scope?.ownerDocument || null;
+	const win = options.win || doc?.defaultView || null;
+
+	if (
+		snapshot.pageId !== undefined &&
+		options.pageId !== undefined &&
+		snapshot.pageId !== options.pageId
+	) {
+		return false;
+	}
+	if (root && !root.isConnected) {
+		return false;
+	}
+	if (scope && !scope.isConnected) {
+		return false;
+	}
+
+	let restored = false;
+
+	const focusEl =
+		snapshot.focusTarget && snapshot.focusTarget.isConnected
+			? snapshot.focusTarget
+			: snapshot.fallbackFocus && snapshot.fallbackFocus.isConnected
+				? snapshot.fallbackFocus
+				: null;
+
+	if (focusEl && typeof focusEl.focus === 'function') {
+		try {
+			focusEl.focus({ preventScroll: true });
+		} catch {
+			focusEl.focus();
+		}
+		restored = true;
+		if (snapshot.inputSelection && typeof focusEl.setSelectionRange === 'function') {
+			try {
+				focusEl.setSelectionRange(
+					snapshot.inputSelection.start,
+					snapshot.inputSelection.end,
+					snapshot.inputSelection.direction || 'none'
+				);
+			} catch {
+				// Ignore input types that reject selection ranges.
+			}
+		}
+	}
+
+	if (snapshot.domSelection && !snapshot.inputSelection && scope && win) {
+		const anchor = resolveDomPoint(snapshot.domSelection.anchor, scope);
+		const focus = resolveDomPoint(snapshot.domSelection.focus, scope);
+		const selection = win.getSelection?.();
+		if (anchor && focus && selection) {
+			if (typeof selection.setBaseAndExtent === 'function') {
+				selection.setBaseAndExtent(anchor.node, anchor.offset, focus.node, focus.offset);
+			} else if (doc && typeof doc.createRange === 'function') {
+				const range = doc.createRange();
+				const backwards = isPointAfter(anchor, focus, doc);
+				const start = backwards ? focus : anchor;
+				const end = backwards ? anchor : focus;
+				range.setStart(start.node, start.offset);
+				range.setEnd(end.node, end.offset);
+				selection.removeAllRanges();
+				selection.addRange(range);
+			}
+			restored = true;
+		}
+	}
+
+	if (snapshot.scroll) {
+		for (const entry of snapshot.scroll.containers || []) {
+			if (!entry.element || !entry.element.isConnected) {
+				continue;
+			}
+			if (entry.element.scrollTop !== entry.top) {
+				entry.element.scrollTop = entry.top;
+				restored = true;
+			}
+			if (entry.element.scrollLeft !== entry.left) {
+				entry.element.scrollLeft = entry.left;
+				restored = true;
+			}
+		}
+		if (
+			win &&
+			typeof win.scrollTo === 'function' &&
+			(win.scrollX !== snapshot.scroll.windowX || win.scrollY !== snapshot.scroll.windowY)
+		) {
+			win.scrollTo(snapshot.scroll.windowX, snapshot.scroll.windowY);
+			restored = true;
+		}
+	}
+
+	return restored;
+}
+
+/**
+ * Extract a decoded in-document anchor ID from a URL hash fragment.
+ * Workspace hash routes (`#/...`) and empty fragments return an empty string.
+ *
+ * @param {string} hash
+ * @returns {string}
+ */
+export function parseDocumentAnchor(hash) {
+	if (typeof hash !== 'string' || !hash.startsWith('#') || hash.startsWith('#/')) {
+		return '';
+	}
+	const raw = hash.slice(1);
+	if (!raw) {
+		return '';
+	}
+	try {
+		return decodeURIComponent(raw).trim();
+	} catch {
+		return raw.trim();
+	}
+}
+
+/**
+ * Find an anchor target element strictly within the rendered document body.
+ *
+ * @param {Element|null|undefined} container
+ * @param {string} anchor
+ * @returns {Element|null}
+ */
+export function findAnchorTarget(container, anchor) {
+	if (!container || typeof anchor !== 'string') {
+		return null;
+	}
+	const id = anchor.trim();
+	if (!id) {
+		return null;
+	}
+	if (typeof CSS !== 'undefined' && typeof CSS.escape === 'function') {
+		try {
+			return container.querySelector('#' + CSS.escape(id));
+		} catch {
+			// Fall back to direct attribute matching below.
+		}
+	}
+	for (const element of container.querySelectorAll('[id]')) {
+		if (element.getAttribute('id') === id) {
+			return element;
+		}
+	}
+	return null;
+}
+
 /**
  * Validate that a candidate editor URL is strictly same-origin.
  *
