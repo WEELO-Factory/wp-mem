@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { test, expect } from './fixtures.mjs';
 
 function sidebarPanel(page, title) {
@@ -880,6 +881,7 @@ test('#35 scrolls and focuses a nested reply inside a crowded discussion and sup
 test('#35 rechecks access and safely handles read-only viewers, revoked access, deleted comments, and cancelled navigation', async ({
     page,
     site,
+    server,
 }) => {
     const secretId = await site.createPage('Secret Acquisition Terms', '<p>Confidential terms.</p>', {
         status: 'private',
@@ -899,6 +901,22 @@ test('#35 rechecks access and safely handles read-only viewers, revoked access, 
         mentions: [{ type: 'page', id: secretId }],
     });
     const sharedCommentId = sharedComment.commentId;
+    // Match the protected metadata WordPress restores from a workspace backup.
+    const restricted = await site.post(`/wp-mem/v1/sharing/pages/${sharedId}/comments`, {
+        parent_id: sharedCommentId,
+        content: 'Editor-only reply to quarterly35sync.',
+    });
+    const markPrivate = `
+        $_SERVER['HTTP_HOST'] = '127.0.0.1';
+        $_SERVER['SERVER_PORT'] = 80;
+        $_SERVER['REQUEST_URI'] = '/';
+        require 'wordpress/wp-load.php';
+        if (!update_comment_meta((int) $argv[1], '_wp_mem_private', '1')) exit(1);
+    `;
+    execFileSync('php', ['-r', markPrivate, String(restricted.commentId)], {
+        cwd: process.env.WP_MEM_E2E_ROOT,
+        env: { ...process.env, WP_MEM_E2E_STATE: server.state },
+    });
     await site.post(`/wp-mem/v1/sharing/pages/${sharedId}/notes`, {
         content: 'Internal quarterly35sync editor-only note.',
     });
@@ -923,6 +941,7 @@ test('#35 rechecks access and safely handles read-only viewers, revoked access, 
     await expect(readerResults).toContainText('Review quarterly35sync alongside Private page.');
     await expect(readerResults).not.toContainText('Secret Acquisition Terms');
     await expect(readerResults).not.toContainText('editor-only note');
+    await expect(readerResults).not.toContainText('Editor-only reply');
 
     await readerResults.getByRole('menuitem', { name: /Quarterly Operations/ }).click();
     await expect(reader).toHaveURL(new RegExp(`#/read/${sharedId}$`));
@@ -932,6 +951,7 @@ test('#35 rechecks access and safely handles read-only viewers, revoked access, 
     await expect(readerTarget).toContainText('Review quarterly35sync alongside Private page.');
     await expect(readerTarget).toBeFocused();
     await expect(readerDiscuss).not.toContainText('Secret Acquisition Terms');
+    await expect(readerDiscuss).not.toContainText('Editor-only reply');
     await expect(readerDiscuss.getByRole('tab', { name: 'Private notes' })).toHaveCount(0);
     await expect(readerDiscuss.getByRole('textbox', { name: 'Post comment' })).toHaveCount(0);
     await expect(readerDiscuss.getByRole('button', { name: 'Reply', exact: true })).toHaveCount(0);
@@ -976,6 +996,7 @@ test('#35 rechecks access and safely handles read-only viewers, revoked access, 
     await expect(adminDiscuss).toBeVisible();
     await expect(adminDiscuss).toContainText('The selected comment is no longer available.');
     await expect(adminDiscuss).toContainText('Review quarterly35sync alongside Secret Acquisition Terms.');
+    await expect(adminDiscuss).toContainText('Editor-only reply');
     await adminDiscuss.getByRole('button', { name: 'Close' }).click();
 
     // 4. Cancelled navigation from a dirty editor keeps the editor open and never opens Discuss.
@@ -991,7 +1012,10 @@ test('#35 rechecks access and safely handles read-only viewers, revoked access, 
 
     await page.locator('#wm-sidebar [data-wm-action="search"]').click();
     await adminSearchBox.fill('quarterly35sync');
-    await adminResults.getByRole('menuitem', { name: /Quarterly Operations/ }).click();
+    await adminResults
+        .getByRole('menuitem', { name: /Quarterly Operations/ })
+        .filter({ hasText: 'Review quarterly35sync' })
+        .click();
 
     const discardDialog = page.getByRole('dialog', { name: 'Discard unsaved changes?' });
     await expect(discardDialog).toBeVisible();

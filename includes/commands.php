@@ -720,11 +720,7 @@ function wp_mem_commands_rest_search( WP_REST_Request $request ) {
 			}
 
 			// Keep editorial/private notes restricted to page editors (#86 boundary).
-			$comment_type = (string) $comment->comment_type;
-			$is_private   = (
-				in_array( $comment_type, array( 'wp_mem_note', 'wp_mem_editorial_note', 'editorial_note' ), true ) ||
-				(bool) get_comment_meta( $comment->comment_ID, '_wp_mem_private', true )
-			);
+			$is_private = wp_mem_sharing_comment_is_private( $comment );
 			if ( $is_private && ! wp_mem_commands_can_edit_page( $post ) ) {
 				continue;
 			}

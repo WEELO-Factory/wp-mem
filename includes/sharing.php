@@ -1625,6 +1625,12 @@ function wp_mem_sharing_format_grants( $grants ) {
 	return $out;
 }
 
+/** Search and discussion must agree on legacy notes and restored private comments. */
+function wp_mem_sharing_comment_is_private( $comment ) {
+	return in_array( (string) $comment->comment_type, array( 'wp_mem_note', 'wp_mem_editorial_note', 'editorial_note' ), true )
+		|| (bool) get_comment_meta( $comment->comment_ID, '_wp_mem_private', true );
+}
+
 /**
  * Format threaded WP comments for a page.
  *
@@ -1643,11 +1649,14 @@ function wp_mem_sharing_get_threaded_comments( $page_id, $user_id ) {
 		)
 	);
 
-	$by_id = array();
-	$roots = array();
+	$by_id    = array();
+	$can_edit = wp_mem_sharing_can( $page_id, 'edit', $user_id );
 
 	foreach ( $raw_comments as $comment ) {
 		if ( ! ( $comment instanceof WP_Comment ) ) {
+			continue;
+		}
+		if ( ! $can_edit && wp_mem_sharing_comment_is_private( $comment ) ) {
 			continue;
 		}
 		$stored_mentions = get_comment_meta( (int) $comment->comment_ID, '_wp_mem_mentions', true );

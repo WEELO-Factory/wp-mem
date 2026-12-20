@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
 import {
     canOpenDiscussionTarget,
     discussionItemKey,
@@ -9,6 +11,25 @@ import {
 import { casesFor } from './support/unit.mjs';
 
 const check = casesFor('admin/sharing');
+
+test('#35 search and discussion use both comment type and restored privacy metadata', () => {
+    const source = fileURLToPath(new URL('../includes/sharing.php', import.meta.url));
+    const results = execFileSync('php', ['-r', `
+        define('ABSPATH', dirname($argv[1]) . '/');
+        function add_action() {}
+        function add_filter() {}
+        function get_comment_meta($id, $key, $single) {
+            return $id === 2 && $key === '_wp_mem_private' && $single ? '1' : '';
+        }
+        require $argv[1];
+        foreach (['comment', 'comment', 'wp_mem_note', 'wp_mem_editorial_note', 'editorial_note'] as $i => $type) {
+            $comment = (object) ['comment_ID' => $i + 1, 'comment_type' => $type];
+            $values[] = wp_mem_sharing_comment_is_private($comment);
+        }
+        echo json_encode($values);
+    `, source]);
+    assert.deepEqual(JSON.parse(results), [false, true, true, true, true]);
+});
 
 test('#35 canOpenDiscussionTarget rechecks permissions and fails closed on databases, revoked read, and non-editor notes', () => {
     const commentTarget = { scope: 'comment', threadId: '15' };

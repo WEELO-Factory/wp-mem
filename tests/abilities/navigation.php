@@ -450,6 +450,17 @@ update_comment_meta(
 	'_wp_mem_mentions',
 	array( array( 'type' => 'page', 'id' => $priv_mig_id ) )
 );
+// A restored private comment may use the standard WordPress comment type.
+$restricted_reply = wp_insert_comment(
+	array(
+		'comment_post_ID'  => $pub_mig_id,
+		'comment_parent'   => $pub_comment_id,
+		'user_id'          => 1,
+		'comment_content'  => 'Editor-only migration decision.',
+		'comment_approved' => 1,
+	)
+);
+update_comment_meta( $restricted_reply, '_wp_mem_private', '1' );
 
 $admin_search = mcp_call( 'search-workspace', array( 'q' => 'migration' ) );
 $admin_result_ids = array_column( $admin_search['results'], 'id' );
@@ -481,6 +492,7 @@ foreach ( $admin_discussions['comments'] as $node ) {
 	}
 }
 mcp_assert( is_array( $root_node ), '#35 get-discussions locates matched root comment' );
+mcp_assert( in_array( (int) $restricted_reply, $nav_ids( $root_node['replies'] ), true ), '#35 editors can read marked private replies' );
 mcp_assert(
 	in_array( (int) $pub_reply_id, array_map( 'intval', array_column( $root_node['replies'], 'id' ) ), true ),
 	'#35 get-discussions locates matched reply inside parent thread'
@@ -508,6 +520,8 @@ mcp_assert( false === stripos( $reader_json, 'Executive Migration Plan' ), '#35 
 mcp_assert( false === stripos( $reader_json, 'editorial migration secret' ), '#35 no editorial note snippet disclosure' );
 
 $reader_discussions = mcp_call( 'get-discussions', array( 'pageId' => $pub_mig_id ) );
+mcp_assert( ! isset( $reader_by_id[ 'comment:' . $restricted_reply ] ), '#35 search excludes marked private replies' );
+mcp_assert( false === strpos( wp_json_encode( $reader_discussions ), 'Editor-only migration decision.' ), '#35 opening the public match excludes marked private replies' );
 mcp_assert( false === stripos( wp_json_encode( $reader_discussions ), 'Executive Migration Plan' ), '#35 reader get-discussions omits inaccessible page mention title' );
 mcp_assert( empty( $reader_discussions['notes'] ), '#35 reader get-discussions omits private editorial notes' );
 mcp_denied( 'get-discussions', array( 'pageId' => $priv_mig_id ), 403 );
