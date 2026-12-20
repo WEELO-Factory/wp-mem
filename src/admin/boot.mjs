@@ -1,3 +1,5 @@
+import { parseDocumentAnchor } from './document.mjs';
+
 export function parseRoute(hash) {
     const match = /^#\/([a-z][a-z-]*)(?:\/([1-9]\d*))?$/.exec(hash);
     const id = Number(match?.[2] || 0);
@@ -11,11 +13,29 @@ function fragment({ view, id }) {
 export function createWorkspace(root, config, apiFetch) {
     const doc = root.ownerDocument;
     const win = doc.defaultView;
+    const initialPermalink = config.initialId ? win.location.pathname + win.location.search : '';
     const views = new Map();
     const listeners = new Map();
     const guards = new Set();
     let active = null;
     let navigation = 0;
+
+    function resolveLocation() {
+        const hash = win.location.hash;
+        if (
+            config.initialId &&
+            !hash.startsWith('#/') &&
+            win.location.pathname + win.location.search === initialPermalink
+        ) {
+            const anchor = parseDocumentAnchor(hash);
+            return anchor ? { view: 'read', id: config.initialId, anchor } : { view: 'read', id: config.initialId };
+        }
+        return parseRoute(hash);
+    }
+
+    function routeHash(route) {
+        return route.anchor ? '#' + encodeURIComponent(route.anchor) : fragment(route);
+    }
 
     function notice(message, type = 'info', actions = []) {
         emit('notice', { message, type, actions });
@@ -46,7 +66,7 @@ export function createWorkspace(root, config, apiFetch) {
         const serial = ++navigation;
         for (const canLeave of guards) {
             if (!(await canLeave(next))) {
-                if (active && serial === navigation) win.history.replaceState(null, '', fragment(active));
+                if (active && serial === navigation) win.history.replaceState(null, '', routeHash(active));
                 return false;
             }
             if (serial !== navigation) return false;
@@ -56,13 +76,13 @@ export function createWorkspace(root, config, apiFetch) {
         if (!render) {
             notice('This view is unavailable.', 'error');
             if (active) {
-                win.history.replaceState(null, '', fragment(active));
+                win.history.replaceState(null, '', routeHash(active));
                 return false;
             }
             if (next.view !== 'home') return navigate({ view: 'home', id: 0 }, 'replaceState');
             return false;
         }
-        if (historyMode && fragment(next) !== win.location.hash) {
+        if (historyMode && !(historyMode === 'replaceState' && next.anchor) && fragment(next) !== win.location.hash) {
             // Keep the original permalink in browser history. Later views
             // belong to the workspace root, even on a subdirectory install.
             const home = historyMode === 'pushState' && config.initialId && config.workspaceUrl;
@@ -94,7 +114,7 @@ export function createWorkspace(root, config, apiFetch) {
         on,
         emit,
         get route() {
-            return active || parseRoute(win.location.hash);
+            return active || resolveLocation();
         },
         api(path, options = {}) {
             if (!/^\/(?!\/)/.test(path)) throw new TypeError('Expected a workspace REST path.');
@@ -120,13 +140,9 @@ export function createWorkspace(root, config, apiFetch) {
         start() {
             // Back and Forward may cross from a workspace URL to a permalink.
             // Those entries have different paths, so hashchange alone misses them.
-            win.addEventListener('popstate', () => navigate(parseRoute(win.location.hash)).catch(report));
+            win.addEventListener('popstate', () => navigate(resolveLocation()).catch(report));
             // A permalink opens its document inside the same authenticated app.
-            const initial =
-                config.initialId && !win.location.hash.startsWith('#/')
-                    ? { view: 'read', id: config.initialId }
-                    : parseRoute(win.location.hash);
-            return navigate(initial, 'replaceState');
+            return navigate(resolveLocation(), 'replaceState');
         },
     };
     return app;

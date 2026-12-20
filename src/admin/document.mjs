@@ -99,6 +99,58 @@ export function stepMatchIndex(total, currentIndex, direction = 'next') {
 }
 
 /**
+ * Extract a decoded in-document anchor ID from a URL hash fragment.
+ * Workspace hash routes (`#/...`) and empty fragments return an empty string.
+ *
+ * @param {string} hash
+ * @returns {string}
+ */
+export function parseDocumentAnchor(hash) {
+	if (typeof hash !== 'string' || !hash.startsWith('#') || hash.startsWith('#/')) {
+		return '';
+	}
+	const raw = hash.slice(1);
+	if (!raw) {
+		return '';
+	}
+	try {
+		return decodeURIComponent(raw).trim();
+	} catch {
+		return raw.trim();
+	}
+}
+
+/**
+ * Find an anchor target element strictly within the rendered document body.
+ *
+ * @param {Element|null|undefined} container
+ * @param {string} anchor
+ * @returns {Element|null}
+ */
+export function findAnchorTarget(container, anchor) {
+	if (!container || typeof anchor !== 'string') {
+		return null;
+	}
+	const id = anchor.trim();
+	if (!id) {
+		return null;
+	}
+	if (typeof CSS !== 'undefined' && typeof CSS.escape === 'function') {
+		try {
+			return container.querySelector('#' + CSS.escape(id));
+		} catch {
+			// Fall back to direct attribute matching below.
+		}
+	}
+	for (const element of container.querySelectorAll('[id]')) {
+		if (element.getAttribute('id') === id) {
+			return element;
+		}
+	}
+	return null;
+}
+
+/**
  * Validate that a candidate editor URL is strictly same-origin.
  *
  * @param {string} url

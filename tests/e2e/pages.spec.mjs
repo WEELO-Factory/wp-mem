@@ -1005,6 +1005,135 @@ test('#27 prevents unauthorized readers from opening or resolving a block deep l
     expect(resolveRes.status).toBe(403);
 });
 
+test('#27 scrolls a separate reader to copied block and manual anchors before and after reordering, across history, public visits, and denied access', async ({
+    page,
+    site,
+}) => {
+    await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+
+    const pageId = await site.createPage(
+        'Long Pricing Guide',
+        [
+            headingBlock('Pricing FAQ', 2, { anchor: 'pricing-faq' }),
+            ...Array.from({ length: 48 }, (_, i) => paragraphBlock(`Section ${i}`)),
+            paragraphBlock('Annual plans include a 20 percent discount.'),
+            ...Array.from({ length: 24 }, (_, i) => paragraphBlock(`Appendix ${i}`)),
+            headingBlock('Enterprise Terms', 2, { anchor: 'enterprise-terms' }),
+            paragraphBlock('Custom invoicing is available for annual teams.'),
+        ].join('\n')
+    );
+
+    const privateId = await site.createPage(
+        'Executive Comp',
+        [
+            ...Array.from({ length: 48 }, (_, i) => paragraphBlock(`Confidential band ${i}`)),
+            paragraphBlock('VP band starts at level 8.'),
+        ].join('\n'),
+        { status: 'private' }
+    );
+
+    const canvas = await site.editor(page, pageId);
+
+    // Copy link for the generated paragraph anchor far below the fold.
+    const discountPara = canvas.locator('p', { hasText: 'Annual plans include a 20 percent discount.' });
+    await openBlockOptionsMenu(page, discountPara);
+    await page.getByRole('menuitem', { name: 'Copy link', exact: true }).click();
+    const paraUrl = await page.evaluate(() => navigator.clipboard.readText());
+    const paraAnchor = new URL(paraUrl).hash.slice(1);
+    expect(paraAnchor).toMatch(/^block-b-[a-z0-9]+$/i);
+
+    // Copy link for a manual HTML anchor further below the fold.
+    const enterpriseHeading = canvas.locator('h2', { hasText: 'Enterprise Terms' });
+    await openBlockOptionsMenu(page, enterpriseHeading);
+    await page.getByRole('menuitem', { name: 'Copy link', exact: true }).click();
+    const manualUrl = await page.evaluate(() => navigator.clipboard.readText());
+    expect(new URL(manualUrl).hash).toBe('#enterprise-terms');
+
+    // Separate signed-in reader follows the copied permalink and lands with the target block in viewport.
+    const reader = await site.login('reader');
+    await reader.goto(paraUrl);
+    await expect(reader.locator('#wm-sidebar')).toBeVisible();
+    await expect(reader.locator(`#${paraAnchor}`)).toHaveText('Annual plans include a 20 percent discount.');
+    expect(new URL(reader.url()).hash).toBe(`#${paraAnchor}`);
+    await expect(reader.locator(`#${paraAnchor}`)).toBeInViewport();
+    await expect(reader.locator('#pricing-faq')).not.toBeInViewport();
+
+    // Navigating to the manual anchor on the same page scrolls to that manual anchor.
+    await reader.goto(manualUrl);
+    await expect(reader.locator('#enterprise-terms')).toHaveText('Enterprise Terms');
+    expect(new URL(reader.url()).hash).toBe('#enterprise-terms');
+    await expect(reader.locator('#enterprise-terms')).toBeInViewport();
+
+    // Back/forward navigation preserves workspace routing and scrolls back to each anchor.
+    await reader.locator('#wm-sidebar [data-wm-action="home"]').click();
+    await expect(reader).toHaveURL(/#\/home$/);
+
+    await reader.goBack();
+    await expect(reader.locator('#enterprise-terms')).toHaveText('Enterprise Terms');
+    expect(new URL(reader.url()).hash).toBe('#enterprise-terms');
+    await expect(reader.locator('#enterprise-terms')).toBeInViewport();
+
+    await reader.goBack();
+    await expect(reader.locator(`#${paraAnchor}`)).toHaveText('Annual plans include a 20 percent discount.');
+    expect(new URL(reader.url()).hash).toBe(`#${paraAnchor}`);
+    await expect(reader.locator(`#${paraAnchor}`)).toBeInViewport();
+
+    await reader.goForward();
+    await expect(reader.locator('#enterprise-terms')).toBeInViewport();
+
+    await reader.goForward();
+    await expect(reader).toHaveURL(/#\/home$/);
+
+    // Missing anchors load the page cleanly at the top without errors.
+    const missingUrl = `${paraUrl.split('#')[0]}#missing-block-anchor`;
+    await reader.goto(missingUrl);
+    await expect(reader.locator('#wm-content h1')).toHaveText('Long Pricing Guide');
+    await expect(reader.locator('#pricing-faq')).toBeInViewport();
+    await expect(reader.locator('#wm-content .components-notice.is-error')).toHaveCount(0);
+
+    // Insert a paragraph before the target block in Gutenberg and save; re-opening paraUrl still scrolls to it.
+    await reader.goto('about:blank');
+    await page.bringToFront();
+    await openBlockOptionsMenu(page, discountPara);
+    await page.getByRole('menuitem', { name: 'Add before' }).click();
+    const insertedPara = canvas.locator('[data-type="core/paragraph"]').nth(48);
+    await insertedPara.fill('Updated pricing takes effect in April.');
+    await expect(insertedPara).toHaveText('Updated pricing takes effect in April.');
+    await saveEditor(page);
+
+    await reader.goto(paraUrl);
+    await expect(reader.locator('#wm-sidebar')).toBeVisible();
+    await expect(reader.locator('#wm-content')).toContainText('Updated pricing takes effect in April.');
+    await expect(reader.locator(`#${paraAnchor}`)).toHaveText('Annual plans include a 20 percent discount.');
+    expect(new URL(reader.url()).hash).toBe(`#${paraAnchor}`);
+    await expect(reader.locator(`#${paraAnchor}`)).toBeInViewport();
+
+    // Native public WordPress behavior stays intact for logged-out visitors.
+    const visitor = await site.visitor();
+    await visitor.goto(paraUrl);
+    await expect(visitor.locator('#wm-sidebar')).toHaveCount(0);
+    await expect(visitor.locator(`#${paraAnchor}`)).toHaveText('Annual plans include a 20 percent discount.');
+    await expect(visitor.locator(`#${paraAnchor}`)).toBeInViewport();
+
+    // Denied access on a private page block link exposes neither the block nor private text.
+    const privateData = await site.api('GET', `/wp/v2/pages/${privateId}?context=edit`);
+    const privateIds = [...privateData.content.raw.matchAll(/"wpMemBlockId":"([^"]+)"/g)].map((m) => m[1]);
+    const privateTargetId = privateIds.at(-1);
+    expect(privateTargetId).toBeTruthy();
+    const privateLink = await site.api('GET', `/wp-mem/v1/pages/${privateId}/block-link?block_id=${privateTargetId}`);
+
+    await reader.goto(privateLink.href);
+    await expect(reader.locator('body')).not.toContainText('VP band starts at level 8.');
+    await expect(reader.locator(`#block-${privateTargetId}`)).toHaveCount(0);
+
+    await site.open(reader, 'home');
+    const deniedResolve = await restFetchAsCurrentUser(
+        reader,
+        `/wp-mem/v1/resolve-block-link?href=${encodeURIComponent(privateLink.href)}`
+    );
+    expect(deniedResolve.status).toBe(403);
+});
+
 // ============================================================================
 // #28 — Show the path to parent pages
 // ============================================================================
