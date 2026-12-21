@@ -299,6 +299,7 @@ function wp_mem_mcp_content_attachment_payload( WP_Post $attachment, ?string $sh
 		'storage'             => (string) $descriptor['storage'],
 		'isPrivate'           => (bool) $descriptor['isPrivate'],
 		'publiclyRetrievable' => (bool) $descriptor['publiclyRetrievable'],
+		'uploadWarning'       => 'public' === $descriptor['storage'] ? wp_mem_media_upload_warning() : '',
 	);
 }
 
@@ -306,8 +307,7 @@ function wp_mem_mcp_content_attachment_payload( WP_Post $attachment, ?string $sh
  * Validate and sideload a bounded JSON-safe base64 upload into the WordPress Media Library.
  *
  * Rejects filesystem paths, URLs, oversized payloads, invalid base64, blocked executable or
- * scriptable types, and mismatched MIME declarations. Routes private workspace uploads into
- * protected storage outside the webroot and fails closed if protected storage is unavailable.
+ * scriptable types, and mismatched MIME declarations. Uses the same upload policy as the editor.
  *
  * @param array<string, mixed> $upload          Upload payload containing filename and contentBase64.
  * @param int                  $parent_id       Optional owning workspace page ID (already authorized).
@@ -511,7 +511,7 @@ function wp_mem_mcp_content_upload_local_media( array $upload, int $parent_id = 
 			$post_data['post_excerpt'] = sanitize_text_field( $upload['caption'] );
 		}
 
-		$force_private = ( 0 === $parent_id && ! $explicit_public );
+		$force_private = ( 0 === $parent_id && ! $explicit_public && ! wp_mem_media_uses_wpcom_uploads() );
 		$sideload      = static function () use ( $file_array, $parent_id, $post_data ) {
 			return media_handle_sideload( $file_array, $parent_id, null, $post_data );
 		};
@@ -1744,7 +1744,8 @@ function wp_mem_mcp_content_template_payload( WP_Post $pattern, bool $include_co
 			'parentId'            => array( 'type' => 'integer', 'minimum' => 0 ),
 			'storage'             => wp_mem_mcp_string( 'Storage backend: protected (outside webroot) or public (WordPress uploads).', array( 'protected', 'public' ) ),
 			'isPrivate'           => array( 'type' => 'boolean', 'description' => 'True only when bytes are stored outside the webroot and restricted from public retrieval.' ),
-			'publiclyRetrievable' => array( 'type' => 'boolean', 'description' => 'True when bytes can be retrieved without signing in (public upload or explicitly public parent page).' ),
+			'publiclyRetrievable' => array( 'type' => 'boolean', 'description' => 'True if wp-mem does not restrict direct file access. Site-wide access rules can still apply.' ),
+			'uploadWarning'       => wp_mem_mcp_string( 'File URL exposure warning on WordPress.com, empty otherwise.' ),
 		),
 		array(
 			'id', 'url', 'downloadUrl', 'filename', 'mimeType', 'mediaKind', 'title',
@@ -1826,11 +1827,13 @@ function wp_mem_mcp_content_template_payload( WP_Post $pattern, bool $include_co
 	// ------------------------------------------------------------------------
 	// 1. upload-media (#15, #16)
 	// ------------------------------------------------------------------------
+	$warning = wp_mem_media_upload_warning();
 	wp_mem_mcp_register(
 		'upload-media',
 		array( 15, 16 ),
 		'Upload a local media file',
-		'Upload a bounded base64-encoded local file into the WordPress Media Library using WordPress upload permissions and strict MIME/signature checks. Stores uploads for private/draft/password-locked pages and unattached workspace uploads in protected storage outside the webroot (failing closed if protected storage cannot be enforced), while keeping uploads for explicitly public pages or public=true in standard WordPress uploads.',
+		'Upload a bounded base64-encoded local file to the WordPress Media Library with permission and MIME checks. ' .
+			( $warning ?: 'Nonpublic pages and unattached uploads require protected storage. Public pages and unattached uploads with public=true use standard uploads.' ),
 		'write',
 		array(
 			'filename'      => wp_mem_mcp_string( 'Plain filename with extension (no paths or URLs).' ),
@@ -1840,7 +1843,7 @@ function wp_mem_mcp_content_template_payload( WP_Post $pattern, bool $include_co
 			'altText'       => wp_mem_mcp_string( 'Optional accessible alt text for image uploads.' ),
 			'caption'       => wp_mem_mcp_string( 'Optional attachment caption.' ),
 			'pageId'        => wp_mem_mcp_id( 'Optional editable workspace page ID to set as attachment parent.' ),
-			'public'        => array( 'type' => 'boolean', 'description' => 'When pageId is omitted, explicitly opt in to standard public Media Library storage (default false: protected private storage).' ),
+			'public'        => array( 'type' => 'boolean', 'description' => $warning ?: 'When pageId is omitted, explicitly opt in to standard public Media Library storage. Defaults to protected storage.' ),
 		),
 		array( 'filename', 'contentBase64' ),
 		static function ( array $input ) {
@@ -1884,7 +1887,7 @@ function wp_mem_mcp_content_template_payload( WP_Post $pattern, bool $include_co
 		'attach-file',
 		array( 15 ),
 		'Attach a file to a page',
-		'Attach an existing accessible Media Library item (without duplicating it) or a newly uploaded bounded base64 file to an authorized workspace page by inserting a native Gutenberg core/file block with download references and optional inline PDF preview.',
+		trim( 'Attach an accessible Media Library item or a new base64 file to an editable page using a core File block with an optional PDF preview. ' . $warning ),
 		'write',
 		array(
 			'pageId'             => wp_mem_mcp_id( 'Authorized editable workspace page ID.' ),

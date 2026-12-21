@@ -424,6 +424,59 @@ test('#15 attaches an existing Media Library file without duplicating the librar
     expect(afterItems.length).toBe(beforeCount);
 });
 
+test('#15 warns before WordPress.com uploads and keeps page access separate from direct file URLs', async ({ page, site, server }) => {
+    const warning = /anyone with the file URL/i;
+    await page.goto('/wp-admin/media-new.php');
+    await expect(page.getByText(warning)).toHaveCount(0);
+    server.emulateWordPressCom();
+    await page.reload();
+    await expect(page.getByText(warning)).toBeVisible();
+    await page.goto('/wp-admin/upload.php?mode=grid');
+    await expect(page.getByText(warning)).toBeVisible();
+    await page.getByRole('link', { name: 'Add Media File' }).click();
+    await expect(page.getByText(warning)).toHaveCount(1);
+
+    const id = await site.createPage('Hosted private document', '', { status: 'private' });
+    const canvas = await site.editor(page, id);
+    await insertBlockViaInserter(page, 'file', 'File');
+    const file = canvas.locator('.wp-block-file');
+    await file.getByRole('button', { name: 'Media Library' }).click();
+    const library = page.locator('.media-modal');
+    await library.getByRole('tab', { name: /Upload files/i }).click();
+    await expect(library.getByText(warning)).toBeVisible();
+    await library.getByRole('button', { name: 'Close', exact: true }).click();
+
+    // The block's direct file input bypasses the Media Library dialog.
+    const uploads = [];
+    const isUpload = request => request.method() === 'POST' && decodeURIComponent(request.url()).includes('/wp/v2/media');
+    page.on('request', request => { if (isUpload(request)) uploads.push(request.url()); });
+    const pick = name => file.locator('input[type="file"]').setInputFiles({
+        name, mimeType: 'application/pdf', buffer: PDF_BYTES,
+    });
+    const dialog = page.getByRole('dialog', { name: 'File privacy' });
+    await pick('cancelled.pdf');
+    await expect(dialog.getByText(warning)).toBeVisible();
+    await dialog.getByRole('button', { name: 'Cancel' }).click();
+    await expect(dialog).toBeHidden();
+    expect(uploads).toHaveLength(0);
+    await pick('shared-by-url.pdf');
+    await expect(dialog.getByText(warning)).toBeVisible();
+    expect(uploads).toHaveLength(0);
+    const response = page.waitForResponse(res => isUpload(res.request()));
+    await dialog.getByRole('button', { name: 'Upload', exact: true }).click();
+    const media = await (await response).json();
+    expect(uploads).toHaveLength(1);
+    expect(media.source_url).toContain('/wp-content/uploads/');
+    await expect(file.locator('.wp-block-file__button')).toBeVisible();
+    await saveEditor(page);
+    const visitor = await site.visitor();
+    const direct = await visitor.request.get(media.source_url);
+    expect((await direct.body()).equals(PDF_BYTES)).toBe(true);
+    for (const route of ['pages/' + id, 'media/' + media.id]) {
+        expect([401, 403, 404]).toContain((await visitor.request.get('/?rest_route=/wp/v2/' + route)).status());
+    }
+});
+
 test('#15 protects private page attachment bytes across separate sessions, sharing, and revocation', async ({ page, site }) => {
     const id = await site.createPage('Confidential Attachment Page', '', { status: 'private' });
     const canvas = await site.editor(page, id);

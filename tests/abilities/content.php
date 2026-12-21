@@ -353,6 +353,7 @@
 	$uploads_base_norm = rtrim( str_replace( '\\', '/', (string) realpath( wp_upload_dir()['basedir'] ) ), '/' ) . '/';
 	$private_storage   = wp_mem_media_private_storage_dir();
 	mcp_assert( is_array( $private_storage ) && ! empty( $private_storage['outsideWebroot'] ), 'Private media storage is outside webroot' );
+	mcp_assert( realpath( WP_MEM_PRIVATE_MEDIA_DIR ) === realpath( $private_storage['dir'] ), 'Uses the configured wp-config.php directory' );
 	$private_base_norm = rtrim( str_replace( '\\', '/', (string) realpath( $private_storage['dir'] ) ), '/' ) . '/';
 
 	// Public page upload stays in standard public uploads; private/locked/unattached workspace uploads stay strictly outside webroot.
@@ -360,6 +361,7 @@
 	mcp_assert( str_starts_with( str_replace( '\\', '/', (string) realpath( get_attached_file( $uploaded_pdf['id'] ) ) ), $uploads_base_norm ), 'Public page PDF resides in standard uploads' );
 
 	foreach ( array( $guest_pdf, $secret_pdf, $locked_pdf, $unattached_pdf ) as $priv_item ) {
+		mcp_assert( '' === $priv_item['uploadWarning'], 'No public URL warning for a protected file' );
 		mcp_assert( 'protected' === $priv_item['storage'] && true === $priv_item['isPrivate'] && false === $priv_item['publiclyRetrievable'], 'Private upload reports protected private storage' );
 		mcp_assert( str_contains( $priv_item['url'], 'wp_mem_media=' . $priv_item['id'] ), 'Private upload URL routes through protected endpoint' );
 		$priv_path = (string) realpath( (string) get_attached_file( $priv_item['id'] ) );
