@@ -478,6 +478,9 @@ $private_task     = mcp_call(
 );
 
 // Shorter title + additional details surfaces existing follow-up for admin.
+// #381 Draft contents belong in the Abilities request body, never in the URL.
+$match_transport = wp_get_ability( 'wp-mem/find-capture-matches' )->get_meta_item( 'annotations' );
+mcp_assert( ! $match_transport['readonly'] && $match_transport['idempotent'] && ! $match_transport['destructive'], '#33 (#381) matching uses an idempotent POST for private drafts' );
 $matches_admin = mcp_call(
 	'find-capture-matches',
 	array(
