@@ -113,6 +113,49 @@ check(
     },
 );
 
+check(
+    59,
+    'evaluateShareLinkAccess',
+    'Opening Q3 Launch Brief with a comment link while discussion is closed grants viewing only and denies commenting and editing.',
+    {
+        links: [{ token: 'lnk-q3-comment', pageId: 401, level: 'comment', revokedAt: null }],
+        pages: [
+            { id: 401, title: 'Q3 Launch Brief', visibility: 'private', commentsOpen: false },
+            { id: 402, title: 'Executive Compensation', visibility: 'private' },
+        ],
+        token: 'lnk-q3-comment',
+        requestedPageId: 401,
+    },
+    {
+        allowed: true,
+        pageId: 401,
+        level: 'view',
+        capabilities: { view: true, comment: false, edit: false },
+        reason: null,
+    },
+);
+
+check(
+    59,
+    'evaluateShareLinkAccess',
+    'Opening Q3 Launch Brief with an edit link while discussion is closed preserves reading and editing without promising commenting.',
+    {
+        links: [{ token: 'lnk-q3-edit', pageId: 401, level: 'edit', revokedAt: null }],
+        pages: [
+            { id: 401, title: 'Q3 Launch Brief', visibility: 'private', commentStatus: 'closed' },
+        ],
+        token: 'lnk-q3-edit',
+        requestedPageId: 401,
+    },
+    {
+        allowed: true,
+        pageId: 401,
+        level: 'edit',
+        capabilities: { view: true, comment: false, edit: true },
+        reason: null,
+    },
+);
+
 // #60 – Add invitations for outside collaborators on a single page
 const guestPageTree = [
     { id: 501, parentId: null, title: 'Launch Hub', visibility: 'private' },
@@ -250,6 +293,66 @@ check(
         query: '',
     },
     [],
+);
+
+check(
+    60,
+    'evaluateGuestPageAccess',
+    'Invited outside reviewer Nora Patel opening Launch Press Kit while discussion is closed gets viewing only without commenting or editing.',
+    {
+        invitations: [
+            {
+                id: 'inv-801',
+                email: 'nora.patel@agency.example',
+                pageId: 502,
+                role: 'commenter',
+                status: 'active',
+                revokedAt: null,
+            },
+        ],
+        pages: [
+            { id: 502, parentId: 501, title: 'Launch Press Kit', visibility: 'private', commentsOpen: false },
+        ],
+        guestEmail: 'nora.patel@agency.example',
+        requestedPageId: 502,
+    },
+    {
+        allowed: true,
+        pageId: 502,
+        role: 'viewer',
+        capabilities: { view: true, comment: false, edit: false },
+        reason: null,
+    },
+);
+
+check(
+    60,
+    'evaluateGuestPageAccess',
+    'Invited outside editor opening Launch Press Kit while discussion is closed keeps editing without promising commenting.',
+    {
+        invitations: [
+            {
+                id: 'inv-802',
+                email: 'nora.patel@agency.example',
+                pageId: 502,
+                role: 'editor',
+                status: 'active',
+                revokedAt: null,
+            },
+        ],
+        pages: [
+            { id: 502, parentId: 501, title: 'Launch Press Kit', visibility: 'private', commentStatus: 'closed' },
+        ],
+        guestEmail: 'nora.patel@agency.example',
+        requestedPageId: 502,
+    },
+    {
+        allowed: true,
+        pageId: 502,
+        role: 'editor',
+        capabilities: { view: true, comment: false, edit: true },
+        reason: null,
+    },
 );
 
 // #61 – Add real-time collaborative page editing

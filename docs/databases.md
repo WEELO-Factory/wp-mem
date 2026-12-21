@@ -6,7 +6,7 @@ In the workspace sidebar, choose **Databases → New database**. Select a saved 
 
 Choose **Visibility** when you create a database or record. **Workspace** lets signed-in workspace members read a database and its shared records. **Private** uses WordPress private page permissions. The author and users with permission to read private pages can read it. A record always requires access to its database, including when someone shares that record individually. Neither setting puts content on the public website.
 
-The database form starts on **Workspace**. The record form starts on **Workspace** in a shared database and **Private** in a restricted database. If you can create pages but cannot publish them, the forms explain that WordPress will save a draft. These defaults leave existing content unchanged.
+The database form starts on **Workspace**. The record form starts on **Workspace** in a shared database and **Private** in a restricted database. If you cannot publish pages—including collaborators with scoped **edit** access to a database—the forms explain that WordPress will save a draft, and the creator can view, reopen, and edit their own draft records while their database edit access remains active (private records and other users’ drafts stay restricted). These defaults leave existing content unchanged.
 
 The workspace sends `visibility` explicitly to `POST /wp-mem/v1/databases` and `POST /wp-mem/v1/databases/{id}/records`. Older REST clients that omit it retain the workspace default. [MCP creation](wordpress-com-mcp.md#feature-index) defaults to `private` for both operations. Check `database.postStatus` or `record.postStatus` in the response for the saved WordPress status.
 

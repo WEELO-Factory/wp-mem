@@ -683,3 +683,240 @@ check(
     },
     'admin · viewing',
 );
+
+test('#59 PHP effective rights and comment-link enforcement align with discussion status and guard disclosure', () => {
+    const permissionsPhp = fileURLToPath(new URL('../includes/permissions.php', import.meta.url));
+    const resharingPhp = fileURLToPath(new URL('../includes/resharing.php', import.meta.url));
+    const sharingPhp = fileURLToPath(new URL('../includes/sharing.php', import.meta.url));
+
+    const out = execFileSync(
+        'php',
+        [
+            '-r',
+            `
+            define('ABSPATH', __DIR__ . '/');
+            define('DAY_IN_SECONDS', 86400);
+            define('WP_MEM_DOCUMENT_TYPES', array('page', 'post', 'wp_mem_record'));
+            class WP_Post {
+                public int $ID; public string $post_type = 'page'; public string $post_status = 'private';
+                public int $post_author = 1; public string $post_title = 'Fresh Page'; public string $post_content = '';
+                public string $post_password = ''; public string $post_modified_gmt = '2026-12-21 00:00:00';
+                public string $comment_status = 'closed';
+                public function __construct(array $p) { foreach ($p as $k => $v) $this->$k = $v; }
+            }
+            class WP_User {
+                public int $ID; public string $display_name; public string $user_email; public string $user_nicename;
+                public function __construct(int $id, string $n, string $e) { $this->ID=$id; $this->display_name=$n; $this->user_email=$e; $this->user_nicename=strtolower($n); }
+            }
+            class WP_Error {
+                public string $code; public string $message; public array $data;
+                public function __construct(string $c, string $m='', $d=array()) { $this->code=$c; $this->message=$m; $this->data=is_array($d)?$d:array(); }
+                public function get_error_code(): string { return $this->code; }
+                public function get_error_message(): string { return $this->message; }
+                public function get_error_data() { return $this->data; }
+            }
+            function is_wp_error($t): bool { return $t instanceof WP_Error; }
+            function absint($v): int { return abs((int)$v); }
+            function __(string $t): string { return $t; }
+            function sanitize_text_field(string $s): string { return trim(strip_tags($s)); }
+            function sanitize_key(string $s): string { return preg_replace('/[^a-z0-9_\\-]/', '', strtolower($s)); }
+            function sanitize_email(string $s): string { return trim($s); }
+            function is_email(string $s): bool { return (bool)filter_var($s, FILTER_VALIDATE_EMAIL); }
+            function add_action() {}
+            function add_filter() {}
+            function wp_salt(): string { return 'unit-salt'; }
+            $GLOBALS['__posts'] = array(
+                101 => new WP_Post(array('ID' => 101, 'comment_status' => 'closed')),
+                102 => new WP_Post(array('ID' => 102, 'comment_status' => 'open')),
+                201 => new WP_Post(array('ID' => 201, 'post_type' => 'wp_mem_db', 'comment_status' => 'closed')),
+            );
+            $GLOBALS['__users'] = array(
+                1 => new WP_User(1, 'Owner', 'owner@example.test'),
+                2 => new WP_User(2, 'Editor', 'editor@example.test'),
+                3 => new WP_User(3, 'Reader', 'reader@example.test'),
+                4 => new WP_User(4, 'Outsider', 'outsider@example.test'),
+            );
+            $GLOBALS['__meta'] = array();
+            $GLOBALS['__current_user'] = 1;
+            function get_post($id) { return $GLOBALS['__posts'][(int)$id] ?? null; }
+            function get_userdata($id) { return $GLOBALS['__users'][(int)$id] ?? false; }
+            function get_user_by($f, $v) { foreach ($GLOBALS['__users'] as $u) if ($f==='email' && strtolower($u->user_email)===strtolower($v)) return $u; return false; }
+            function get_users() { return array_values($GLOBALS['__users']); }
+            function get_current_user_id(): int { return (int)$GLOBALS['__current_user']; }
+            function comments_open($id): bool { return ($GLOBALS['__posts'][(int)$id]->comment_status ?? 'closed') === 'open'; }
+            function post_password_required($p): bool { return false; }
+            function get_post_meta($id, $k, $s=false) { return $GLOBALS['__meta'][(int)$id][$k] ?? ''; }
+            function update_post_meta($id, $k, $v) { $GLOBALS['__meta'][(int)$id][$k] = $v; return true; }
+            function wp_update_post(array $args, $wp_error = false) {
+                $id = (int)($args['ID'] ?? 0);
+                if (!isset($GLOBALS['__posts'][$id])) return new WP_Error('missing', 'Missing');
+                if (isset($args['comment_status'])) $GLOBALS['__posts'][$id]->comment_status = $args['comment_status'];
+                return $id;
+            }
+            function user_can($uid, $cap, $oid=0): bool {
+                if ($cap === 'manage_options') return $uid === 1;
+                if ($cap === 'edit_post' || $cap === 'read_post') return in_array($uid, array(1, 2), true);
+                return isset($GLOBALS['__users'][$uid]);
+            }
+            require $argv[1];
+            require $argv[2];
+            require $argv[3];
+
+            $err = static fn($v) => true === $v ? array('ok' => true) : array('code' => $v->get_error_code(), 'status' => $v->get_error_data()['status'] ?? 0, 'data' => $v->get_error_data());
+
+            // Seed comment link-sourced grant for reader on closed page 101 and open page 102.
+            wp_mem_sharing_save_grants(101, array(
+                array('id' => 'grt_c1', 'page_id' => 101, 'user_id' => 3, 'email' => 'reader@example.test', 'level' => 'comment', 'source' => 'link', 'granted_by' => 1, 'granted_at' => time(), 'expires_at' => 0, 'revoked_at' => 0),
+            ));
+            wp_mem_sharing_save_grants(102, array(
+                array('id' => 'grt_c2', 'page_id' => 102, 'user_id' => 3, 'email' => 'reader@example.test', 'level' => 'comment', 'source' => 'link', 'granted_by' => 1, 'granted_at' => time(), 'expires_at' => 0, 'revoked_at' => 0),
+            ));
+
+            // Delegate user 2 capped at comment on closed page 101.
+            wp_mem_resharing_update_policy(101, 1, array(
+                'mode' => 'delegates',
+                'delegates' => array(array('userId' => 2, 'maxLevel' => 'comment')),
+            ));
+
+            $closedReaderMatrix = wp_mem_sharing_access_matrix(101, 3);
+            $openReaderMatrix   = wp_mem_sharing_access_matrix(102, 3);
+            $closedOwnerMatrix  = wp_mem_sharing_access_matrix(101, 1);
+            $closedOwnerAllowed = wp_mem_resharing_allowed_grant_levels(101, 1);
+            $closedDelAllowed   = wp_mem_resharing_allowed_grant_levels(101, 2);
+            $openOwnerAllowed   = wp_mem_resharing_allowed_grant_levels(102, 1);
+            $dbOwnerAllowed     = wp_mem_resharing_allowed_grant_levels(201, 1);
+
+            $ownerBlocked       = $err(wp_mem_sharing_enforce_comment_setting(101, 'comment', 1, false));
+            $delegateBlocked    = $err(wp_mem_sharing_enforce_comment_setting(101, 'comment', 2, false));
+            $delegateEnableDeny = $err(wp_mem_sharing_enforce_comment_setting(101, 'comment', 2, true));
+            $stillClosedAfterDel = comments_open(101);
+            $dbCommentBlocked   = $err(wp_mem_sharing_enforce_comment_setting(201, 'comment', 1, false));
+
+            // Pure context evaluator agrees when commentsOpen is false vs true.
+            $ctxClosed = wp_mem_permissions_evaluate_context(array(
+                'userId' => 3, 'postType' => 'page', 'postStatus' => 'private',
+                'coreEdit' => false, 'coreRead' => false, 'commentsOpen' => false, 'grantLevel' => 'comment',
+            ));
+            $ctxOpen = wp_mem_permissions_evaluate_context(array(
+                'userId' => 3, 'postType' => 'page', 'postStatus' => 'private',
+                'coreEdit' => false, 'coreRead' => false, 'commentsOpen' => true, 'grantLevel' => 'comment',
+            ));
+
+            // Owner explicitly enables comments -> succeeds and reader immediately gets effective comment rights.
+            $ownerEnabled = $err(wp_mem_sharing_enforce_comment_setting(101, 'comment', 1, true));
+            $afterEnableOpen = comments_open(101);
+            $afterEnableMatrix = wp_mem_sharing_access_matrix(101, 3);
+
+            echo json_encode(compact(
+                'closedReaderMatrix', 'openReaderMatrix', 'closedOwnerMatrix',
+                'closedOwnerAllowed', 'closedDelAllowed', 'openOwnerAllowed', 'dbOwnerAllowed',
+                'ownerBlocked', 'delegateBlocked', 'delegateEnableDeny', 'stillClosedAfterDel', 'dbCommentBlocked',
+                'ctxClosed', 'ctxOpen', 'ownerEnabled', 'afterEnableOpen', 'afterEnableMatrix'
+            ));
+            `,
+            permissionsPhp,
+            resharingPhp,
+            sharingPhp,
+        ],
+        { encoding: 'utf8' }
+    );
+    const r = JSON.parse(out);
+
+    assert.equal(r.closedReaderMatrix.level, 'read');
+    assert.equal(r.closedReaderMatrix.access.comment, false);
+    assert.equal(r.closedReaderMatrix.controls.discuss, false);
+
+    assert.equal(r.openReaderMatrix.level, 'comment');
+    assert.equal(r.openReaderMatrix.access.comment, true);
+    assert.equal(r.openReaderMatrix.controls.discuss, true);
+
+    assert.equal(r.closedOwnerMatrix.level, 'manage');
+    assert.equal(r.closedOwnerMatrix.access.comment, false);
+    assert.equal(r.closedOwnerMatrix.controls.discuss, true);
+
+    assert.deepEqual(r.closedOwnerAllowed, ['view', 'edit']);
+    assert.deepEqual(r.closedDelAllowed, ['view']);
+    assert.deepEqual(r.openOwnerAllowed, ['view', 'comment', 'edit']);
+    assert.deepEqual(r.dbOwnerAllowed, ['view', 'edit']);
+
+    assert.equal(r.ownerBlocked.code, 'wp_mem_comments_closed');
+    assert.equal(r.ownerBlocked.status, 409);
+    assert.equal(r.ownerBlocked.data.canEnableComments, true);
+    assert.equal(r.delegateBlocked.code, 'wp_mem_comments_closed');
+    assert.equal(r.delegateBlocked.data.canEnableComments, false);
+    assert.equal(r.delegateEnableDeny.code, 'wp_mem_forbidden');
+    assert.equal(r.delegateEnableDeny.status, 403);
+    assert.equal(r.stillClosedAfterDel, false);
+    assert.equal(r.dbCommentBlocked.code, 'wp_mem_comments_unsupported');
+    assert.equal(r.dbCommentBlocked.status, 400);
+
+    assert.equal(r.ctxClosed.level, 'read');
+    assert.equal(r.ctxClosed.access.comment, false);
+    assert.equal(r.ctxOpen.level, 'comment');
+    assert.equal(r.ctxOpen.access.comment, true);
+
+    assert.equal(r.ownerEnabled.ok, true);
+    assert.equal(r.afterEnableOpen, true);
+    assert.equal(r.afterEnableMatrix.level, 'comment');
+    assert.equal(r.afterEnableMatrix.access.comment, true);
+    assert.equal(r.afterEnableMatrix.controls.discuss, true);
+});
+
+test('#60 guest invitation evaluation reflects discussion status safely without leaking on denied invites', () => {
+    const onboardingPhp = fileURLToPath(new URL('../includes/guest-onboarding.php', import.meta.url));
+    const out = execFileSync(
+        'php',
+        [
+            '-r',
+            `
+            define('ABSPATH', __DIR__ . '/');
+            require $argv[1];
+            $invite = array(
+                'id' => 'inv_60',
+                'page_id' => 42,
+                'email' => 'reviewer@example.test',
+                'level' => 'comment',
+                'status' => 'pending',
+                'expires_at' => 2000,
+                'revoked_at' => 0,
+            );
+            $openPending = wp_mem_guest_evaluate_invite(array(
+                'invite' => $invite, 'now' => 1000, 'targetPageId' => 42, 'targetPageValid' => true,
+                'commentsOpen' => true, 'existingUserId' => 0, 'currentUserId' => 0, 'currentUserEmail' => '',
+            ));
+            $closedPending = wp_mem_guest_evaluate_invite(array(
+                'invite' => $invite, 'now' => 1000, 'targetPageId' => 42, 'targetPageValid' => true,
+                'commentsOpen' => false, 'existingUserId' => 0, 'currentUserId' => 0, 'currentUserEmail' => '',
+            ));
+            $closedRedeem = wp_mem_guest_evaluate_invite(array(
+                'invite' => $invite, 'now' => 1000, 'targetPageId' => 42, 'targetPageValid' => true,
+                'commentsOpen' => false, 'existingUserId' => 7, 'currentUserId' => 7, 'currentUserEmail' => 'reviewer@example.test',
+            ));
+            $closedWrongEmail = wp_mem_guest_evaluate_invite(array(
+                'invite' => $invite, 'now' => 1000, 'targetPageId' => 42, 'targetPageValid' => true,
+                'commentsOpen' => false, 'existingUserId' => 7, 'currentUserId' => 9, 'currentUserEmail' => 'other@example.test',
+            ));
+            $closedEditInvite = wp_mem_guest_evaluate_invite(array(
+                'invite' => array_merge($invite, array('level' => 'edit')), 'now' => 1000, 'targetPageId' => 42, 'targetPageValid' => true,
+                'commentsOpen' => false, 'existingUserId' => 0, 'currentUserId' => 0, 'currentUserEmail' => '',
+            ));
+            echo json_encode(compact('openPending', 'closedPending', 'closedRedeem', 'closedWrongEmail', 'closedEditInvite'));
+            `,
+            onboardingPhp,
+        ],
+        { encoding: 'utf8' }
+    );
+    const r = JSON.parse(out);
+
+    assert.equal(r.openPending.allowed, true);
+    assert.equal(r.openPending.level, 'comment');
+    assert.equal(r.closedPending.allowed, true);
+    assert.equal(r.closedPending.level, 'view');
+    assert.equal(r.closedRedeem.allowed, true);
+    assert.equal(r.closedRedeem.level, 'view');
+    assert.equal(r.closedWrongEmail.allowed, false);
+    assert.equal(r.closedWrongEmail.code, 'wp_mem_invite_wrong_email');
+    assert.equal(r.closedWrongEmail.level, '');
+    assert.equal(r.closedEditInvite.allowed, true);
+    assert.equal(r.closedEditInvite.level, 'edit');
+});

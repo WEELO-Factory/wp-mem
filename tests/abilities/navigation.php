@@ -1359,6 +1359,10 @@ mcp_denied( 'get-workspace-help', array( 'pageId' => $secret_id ), 403 );
 $nav_revoke( $view_only_page_id, $view_only_grant );
 
 // Reader with explicit comment grant on a page sees Discuss guidance while Share remains omitted.
+wp_set_current_user( 1 );
+mcp_denied( 'grant-page-access', array( 'pageId' => $view_only_page_id, 'userId' => 3, 'level' => 'comment' ), 409 );
+mcp_call( 'set-discussion-settings', array( 'pageId' => $view_only_page_id, 'commentsOpen' => true ) );
+wp_set_current_user( 3 );
 $comment_grant_39 = $nav_grant( $view_only_page_id, 3, 'comment' );
 $commenter_help = mcp_call( 'get-workspace-help', array( 'pageId' => $view_only_page_id, 'topic' => 'sharing' ) );
 mcp_assert( true === $commenter_help['permissions']['canDiscussCurrent'] && false === $commenter_help['permissions']['canShareCurrent'], '#39 comment grant enables Discuss in page-scoped help' );

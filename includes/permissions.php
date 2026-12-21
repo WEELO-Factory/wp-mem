@@ -18,7 +18,9 @@ if ( ! defined( 'ABSPATH' ) ) {
 }
 
 if ( function_exists( 'add_filter' ) ) {
+	add_filter( 'map_meta_cap', 'wp_mem_permissions_map_attachment_cap', 25, 4 );
 	add_filter( 'rest_request_before_callbacks', 'wp_mem_permissions_guard_media_rest', 10, 3 );
+	add_filter( 'rest_request_after_callbacks', 'wp_mem_permissions_filter_media_collection', 10, 3 );
 }
 
 /**
@@ -207,15 +209,18 @@ function wp_mem_permissions_evaluate_context( array $context ) {
 		return $deny;
 	}
 
-	$supports_comments = 'wp_mem_db' !== $post_type;
-	$core_edit         = ! empty( $context['coreEdit'] );
+	$supports_comments  = 'wp_mem_db' !== $post_type;
+	$has_comments_flag  = array_key_exists( 'commentsOpen', $context );
+	$comments_open      = $supports_comments && ( $has_comments_flag ? ! empty( $context['commentsOpen'] ) : true );
+	$core_comments_open = $supports_comments && ! empty( $context['commentsOpen'] );
+	$core_edit          = ! empty( $context['coreEdit'] );
 
 	if ( $core_edit ) {
 		return array(
 			'level'  => 'manage',
 			'access' => array(
 				'read'    => true,
-				'comment' => $supports_comments,
+				'comment' => $comments_open,
 				'edit'    => true,
 				'manage'  => true,
 				'share'   => true,
@@ -228,17 +233,29 @@ function wp_mem_permissions_evaluate_context( array $context ) {
 	}
 
 	$core_read = in_array( $post_status, array( 'publish', 'private' ), true ) && ! empty( $context['coreRead'] );
-	$comments_open = $supports_comments && ! empty( $context['commentsOpen'] );
 
 	$grant_level = wp_mem_permissions_normalize_grant_level( $context['grantLevel'] ?? '' );
 
-	$can_read    = $core_read || wp_mem_permissions_grant_satisfies( $grant_level, 'read' );
-	$can_comment = $supports_comments && (
-		( $core_read && $comments_open )
-		|| wp_mem_permissions_grant_satisfies( $grant_level, 'comment' )
-	);
+	$own_draft_via_parent = $is_record
+		&& in_array( $post_status, array( 'draft', 'pending', 'future' ), true )
+		&& ! empty( $context['isAuthor'] )
+		&& ! empty( $context['parentEditable'] );
+	$workspace_via_parent = $is_record
+		&& 'publish' === $post_status
+		&& ( ! empty( $context['parentGranted'] ) || ! empty( $context['parentEditable'] ) );
+
+	$can_read = $core_read
+		|| wp_mem_permissions_grant_satisfies( $grant_level, 'read' )
+		|| $workspace_via_parent
+		|| $own_draft_via_parent;
 	$can_edit = wp_mem_permissions_grant_satisfies( $grant_level, 'edit' )
-		|| ( $is_record && $can_read && ! empty( $context['parentEditable'] ) );
+		|| $own_draft_via_parent
+		|| ( $is_record && 'publish' === $post_status && $can_read && ! empty( $context['parentEditable'] ) );
+	$can_comment = $supports_comments && $comments_open && (
+		( $core_read && $core_comments_open )
+		|| wp_mem_permissions_grant_satisfies( $grant_level, 'comment' )
+		|| $can_edit
+	);
 
 	if ( ! $can_read ) {
 		return $deny;
@@ -306,8 +323,68 @@ function wp_mem_permissions_record_db_id( $post_or_id ) {
 }
 
 /**
+ * Resolve the scoped permission level ('', 'view', or 'edit') conferred on a database
+ * record by its parent database grant, while respecting narrower object restrictions.
+ *
+ * - Workspace ('publish') records inherit 'edit' when the parent database is editable,
+ *   or 'view' when the user holds an active grant on the parent database (including
+ *   database-scoped guests).
+ * - Draft/pending/future records inherit 'edit' ONLY for their own creator while the
+ *   creator retains 'edit' permission on the parent database.
+ * - Private records and other users' drafts never inherit parent database grants.
+ * - Never confers 'manage' or 'share', and fails closed on password-locked or trashed
+ *   records or inaccessible parent databases.
+ *
+ * @param WP_Post|int $post_or_id Record post or ID.
+ * @param int         $user_id    Optional user ID.
+ * @return string '' | 'view' | 'edit'
+ */
+function wp_mem_permissions_record_scoped_level( $post_or_id, $user_id = 0 ) {
+	$post = wp_mem_permissions_get_object( $post_or_id );
+	if ( ! $post ) {
+		return '';
+	}
+	$db_id = wp_mem_permissions_record_db_id( $post );
+	if ( $db_id <= 0 ) {
+		return '';
+	}
+	$user_id = $user_id > 0 ? absint( $user_id ) : get_current_user_id();
+	if ( $user_id <= 0 ) {
+		return '';
+	}
+	if ( ! function_exists( 'wp_mem_record_has_parent_access' ) || ! wp_mem_record_has_parent_access( $post->ID, $user_id ) ) {
+		return '';
+	}
+	if ( function_exists( 'wp_mem_sharing_is_password_blocked' ) && wp_mem_sharing_is_password_blocked( $post, $user_id ) ) {
+		return '';
+	}
+	if ( ! function_exists( 'wp_mem_sharing_can' ) ) {
+		return '';
+	}
+
+	if ( 'publish' === $post->post_status ) {
+		if ( wp_mem_sharing_can( $db_id, 'edit', $user_id ) ) {
+			return 'edit';
+		}
+		if ( function_exists( 'wp_mem_sharing_active_grant_level' ) && '' !== wp_mem_sharing_active_grant_level( $db_id, $user_id ) ) {
+			return 'view';
+		}
+		return '';
+	}
+
+	if ( in_array( $post->post_status, array( 'draft', 'pending', 'future' ), true ) && (int) $post->post_author === $user_id ) {
+		if ( wp_mem_sharing_can( $db_id, 'edit', $user_id ) ) {
+			return 'edit';
+		}
+	}
+
+	return '';
+}
+
+/**
  * Check whether a user can edit a database record through core caps, a direct record edit grant,
- * or an edit grant on its readable parent database (without exposing unreadable private records).
+ * or scoped parent database edit permission (without exposing unreadable private records or
+ * escalating a narrower direct view grant on a private record).
  *
  * @param WP_Post|int $post_or_id Record post or ID.
  * @param int         $user_id    Optional user ID.
@@ -329,14 +406,10 @@ function wp_mem_permissions_can_edit_record( $post_or_id, $user_id = 0 ) {
 	if ( ! function_exists( 'wp_mem_sharing_can' ) ) {
 		return user_can( $user_id, 'edit_post', $post->ID );
 	}
-	if ( ! wp_mem_sharing_can( $post->ID, 'read', $user_id ) ) {
-		return false;
-	}
 	if ( ! empty( $post->post_password ) && ! user_can( $user_id, 'edit_post', $post->ID ) ) {
 		return false;
 	}
-	return wp_mem_sharing_can( $post->ID, 'edit', $user_id )
-		|| wp_mem_sharing_can( $db_id, 'edit', $user_id );
+	return wp_mem_sharing_can( $post->ID, 'edit', $user_id );
 }
 
 /**
@@ -513,6 +586,145 @@ function wp_mem_permissions_filter_blocks_for_viewer( $content, $user_id = 0 ) {
 }
 
 /**
+ * Whether a post is a publicly published, unlocked standalone document (page or post,
+ * not a database record) governed by core public visibility rather than workspace guards.
+ *
+ * @param WP_Post $post Candidate parent post.
+ * @return bool
+ */
+function wp_mem_permissions_is_public_document( WP_Post $post ) {
+	return in_array( $post->post_type, array( 'page', 'post' ), true )
+		&& 'publish' === $post->post_status
+		&& empty( $post->post_password )
+		&& 0 === wp_mem_permissions_record_db_id( $post );
+}
+
+/**
+ * Pure decision helper for reconciling core `read_post` capability mapping on
+ * workspace-parented attachments.
+ *
+ * Returns 'passthrough' (leave core caps unchanged), 'allow' (map to ['read']),
+ * or 'deny' (map to ['do_not_allow']).
+ *
+ * @param array<string, mixed> $context Attachment capability context.
+ * @return string 'passthrough' | 'allow' | 'deny'
+ */
+function wp_mem_permissions_attachment_cap_decision( array $context ) {
+	$cap = (string) ( $context['cap'] ?? '' );
+	if ( 'read_post' !== $cap ) {
+		return 'passthrough';
+	}
+	if ( 'attachment' !== (string) ( $context['postType'] ?? '' ) ) {
+		return 'passthrough';
+	}
+	if ( 'private' === (string) ( $context['postStatus'] ?? '' ) ) {
+		return 'passthrough';
+	}
+
+	$parent_id   = (int) ( $context['parentId'] ?? 0 );
+	$parent_type = (string) ( $context['parentType'] ?? '' );
+	if ( $parent_id <= 0 || ! in_array( $parent_type, wp_mem_permissions_object_types(), true ) ) {
+		return 'passthrough';
+	}
+
+	$is_public_doc = in_array( $parent_type, array( 'page', 'post' ), true )
+		&& 'publish' === (string) ( $context['parentStatus'] ?? '' )
+		&& empty( $context['parentPassword'] )
+		&& empty( $context['parentIsRecord'] );
+
+	if ( $is_public_doc && empty( $context['isScopedGuest'] ) ) {
+		return 'passthrough';
+	}
+
+	$user_id = (int) ( $context['userId'] ?? 0 );
+	if ( $user_id > 0 && ! empty( $context['canAccessAttachment'] ) ) {
+		return 'allow';
+	}
+
+	return 'deny';
+}
+
+/**
+ * Reconcile core `read_post` capability checks for attachments parented to workspace
+ * objects so authorized readers (via core caps or explicit page/database grants) can
+ * inspect associated media metadata via WordPress REST (/wp/v2/media/{id}) without
+ * global role changes, while unauthorized callers and revoked grants fail closed.
+ *
+ * Never elevates `edit_post`, `delete_post`, or private attachment capabilities.
+ *
+ * @param string[] $caps    Mapped primitive capabilities.
+ * @param string   $cap     Capability being checked.
+ * @param int      $user_id User ID.
+ * @param array    $args    Additional context arguments (attachment ID in $args[0]).
+ * @return string[]
+ */
+function wp_mem_permissions_map_attachment_cap( $caps, $cap, $user_id, $args ) {
+	static $checking = array();
+
+	if ( 'read_post' !== $cap || empty( $args[0] ) ) {
+		return $caps;
+	}
+
+	$att_id  = absint( $args[0] );
+	$user_id = absint( $user_id );
+	$guard   = $att_id . ':' . $user_id;
+	if ( $att_id <= 0 || isset( $checking[ $guard ] ) ) {
+		return $caps;
+	}
+
+	$post = get_post( $att_id );
+	if ( ! ( $post instanceof WP_Post ) || 'attachment' !== $post->post_type || 'private' === $post->post_status ) {
+		return $caps;
+	}
+
+	$parent_id = (int) $post->post_parent;
+	if ( $parent_id <= 0 ) {
+		return $caps;
+	}
+
+	$parent = get_post( $parent_id );
+	if ( ! ( $parent instanceof WP_Post ) || ! in_array( $parent->post_type, wp_mem_permissions_object_types(), true ) ) {
+		return $caps;
+	}
+
+	$is_scoped_guest = $user_id > 0
+		&& function_exists( 'wp_mem_guest_is_scoped_guest' )
+		&& wp_mem_guest_is_scoped_guest( $user_id );
+
+	$checking[ $guard ] = true;
+	try {
+		$can_access = $user_id > 0 && wp_mem_permissions_can_access_attachment( $post, $user_id );
+	} finally {
+		unset( $checking[ $guard ] );
+	}
+
+	$decision = wp_mem_permissions_attachment_cap_decision(
+		array(
+			'cap'                 => $cap,
+			'postType'            => $post->post_type,
+			'postStatus'          => $post->post_status,
+			'parentId'            => $parent_id,
+			'parentType'          => $parent->post_type,
+			'parentStatus'        => $parent->post_status,
+			'parentPassword'      => ! empty( $parent->post_password ),
+			'parentIsRecord'      => wp_mem_permissions_record_db_id( $parent ) !== 0,
+			'isScopedGuest'       => $is_scoped_guest,
+			'userId'              => $user_id,
+			'canAccessAttachment' => $can_access,
+		)
+	);
+
+	if ( 'allow' === $decision ) {
+		return array( 'read' );
+	}
+	if ( 'deny' === $decision ) {
+		return array( 'do_not_allow' );
+	}
+
+	return $caps;
+}
+
+/**
  * Guard direct /wp/v2/media/{id} REST reads when an attachment is associated with a
  * protected workspace object (private, draft, password-locked, trashed, or restricted DB/record).
  *
@@ -549,11 +761,7 @@ function wp_mem_permissions_guard_media_rest( $response, $handler, $request ) {
 	}
 
 	// Publicly published, unlocked pages/posts remain governed by core.
-	$is_public_doc = in_array( $parent->post_type, array( 'page', 'post' ), true )
-		&& 'publish' === $parent->post_status
-		&& empty( $parent->post_password )
-		&& 0 === (int) get_post_meta( $parent->ID, '_wp_mem_db', true );
-	if ( $is_public_doc ) {
+	if ( wp_mem_permissions_is_public_document( $parent ) ) {
 		return $response;
 	}
 
@@ -563,6 +771,59 @@ function wp_mem_permissions_guard_media_rest( $response, $handler, $request ) {
 			__( 'You do not have permission to access this file.', 'wp-mem' ),
 			array( 'status' => is_user_logged_in() ? 403 : 401 )
 		);
+	}
+
+	return $response;
+}
+
+/**
+ * Filter /wp/v2/media collection responses so attachments parented to protected
+ * workspace objects (including publish-status database records in private databases)
+ * are never leaked to unauthorized callers.
+ *
+ * @param WP_REST_Response|WP_HTTP_Response|WP_Error|mixed $response Response object.
+ * @param array                                            $handler  Matched route handler.
+ * @param WP_REST_Request                                  $request  REST request.
+ * @return mixed
+ */
+function wp_mem_permissions_filter_media_collection( $response, $handler, $request ) {
+	if ( ! ( $response instanceof WP_REST_Response ) || ! ( $request instanceof WP_REST_Request ) ) {
+		return $response;
+	}
+	if ( 'GET' !== $request->get_method() || '/wp/v2/media' !== $request->get_route() ) {
+		return $response;
+	}
+	$data = $response->get_data();
+	if ( ! is_array( $data ) ) {
+		return $response;
+	}
+
+	$filtered = array();
+	$changed  = false;
+	foreach ( $data as $item ) {
+		if ( ! is_array( $item ) || empty( $item['id'] ) ) {
+			$filtered[] = $item;
+			continue;
+		}
+		$att = get_post( (int) $item['id'] );
+		if ( ! ( $att instanceof WP_Post ) || 'attachment' !== $att->post_type || (int) $att->post_parent <= 0 ) {
+			$filtered[] = $item;
+			continue;
+		}
+		$parent = get_post( (int) $att->post_parent );
+		if ( ! ( $parent instanceof WP_Post ) || ! in_array( $parent->post_type, wp_mem_permissions_object_types(), true ) ) {
+			$filtered[] = $item;
+			continue;
+		}
+		if ( ! wp_mem_permissions_is_public_document( $parent ) && ( ! is_user_logged_in() || ! wp_mem_permissions_can_access_attachment( $att ) ) ) {
+			$changed = true;
+			continue;
+		}
+		$filtered[] = $item;
+	}
+
+	if ( $changed ) {
+		$response->set_data( array_values( $filtered ) );
 	}
 
 	return $response;

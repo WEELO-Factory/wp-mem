@@ -28,6 +28,52 @@ export function revokeActionLabel(recordKind) {
     return recordKind === 'invite' ? 'Cancel invite' : 'Revoke';
 }
 
+export function objectTypeLabel(pageType) {
+    if (pageType === 'wp_mem_db') return 'Database';
+    if (pageType === 'wp_mem_record') return 'Record';
+    if (pageType === 'post') return 'Post';
+    return 'Page';
+}
+
+export function accountScopeLabel(guest) {
+    if (!guest || typeof guest !== 'object') return '';
+    if (guest.accountScope === 'guest' || guest.isGuestAccount) return 'Guest account';
+    if (guest.accountScope === 'member') return 'Site member';
+    if (guest.accountScope === 'invited') return 'Invited guest';
+    return '';
+}
+
+export function itemRoute(item) {
+    return item?.pageType === 'wp_mem_db' ? 'database' : 'read';
+}
+
+export function revokeAllNotice(guest, result) {
+    const name = guest?.name || 'Guest';
+    const remaining = Number(result?.remainingCount || 0);
+    if (result?.complete === false || remaining > 0) {
+        const suffix = remaining > 0
+            ? `${remaining} ${remaining === 1 ? 'record remains' : 'records remain'} active or pending.`
+            : 'Some records could not be revoked.';
+        return {
+            type: 'error',
+            message: `Could not confirm complete removal for ${name}: ${suffix}`,
+        };
+    }
+    if (result?.alreadyEnded || Number(result?.revokedCount || 0) === 0) {
+        return {
+            type: 'info',
+            message: `No remaining active or pending access for ${name}.`,
+        };
+    }
+    const count = Number(result.revokedCount);
+    return {
+        type: 'success',
+        message: `Removed remaining access for ${name} (${count} ${
+            count === 1 ? 'record' : 'records'
+        }). Their WordPress account was preserved.`,
+    };
+}
+
 export function guestSummaryLine(guest) {
     if (!guest || typeof guest !== 'object') return '';
     const parts = [];

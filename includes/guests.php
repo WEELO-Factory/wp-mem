@@ -98,15 +98,34 @@ function wp_mem_guests_normalize_source( $source ) {
 }
 
 /**
- * Allowed workspace document post types.
+ * Fallback title for an untitled workspace object in guest inventory results.
+ *
+ * @param string $post_type Workspace post type.
+ * @param bool   $translate Whether to translate when WordPress i18n is loaded.
+ * @return string
+ */
+function wp_mem_guests_default_title( $post_type, $translate = false ) {
+	if ( 'wp_mem_db' === (string) $post_type ) {
+		return ( $translate && function_exists( '__' ) ) ? __( 'Untitled database', 'wp-mem' ) : 'Untitled database';
+	}
+	return ( $translate && function_exists( '__' ) ) ? __( 'Untitled page', 'wp-mem' ) : 'Untitled page';
+}
+
+/**
+ * Allowed workspace object post types across review, removal, and verification (#358).
+ *
+ * Includes all supported shareable types: pages, posts, database records, and databases.
  *
  * @return string[]
  */
 function wp_mem_guests_document_types() {
-	if ( defined( 'WP_MEM_DOCUMENT_TYPES' ) && is_array( WP_MEM_DOCUMENT_TYPES ) ) {
-		return WP_MEM_DOCUMENT_TYPES;
+	if ( function_exists( 'wp_mem_permissions_object_types' ) ) {
+		return wp_mem_permissions_object_types();
 	}
-	return array( 'page', 'post', 'wp_mem_record' );
+	$doc_types = ( defined( 'WP_MEM_DOCUMENT_TYPES' ) && is_array( WP_MEM_DOCUMENT_TYPES ) )
+		? WP_MEM_DOCUMENT_TYPES
+		: array( 'page', 'post', 'wp_mem_record' );
+	return array_values( array_unique( array_merge( $doc_types, array( 'wp_mem_db' ) ) ) );
 }
 
 /**
@@ -159,10 +178,14 @@ function wp_mem_guests_build_user_directory( array $pages, array $users = array(
 		}
 		$email             = wp_mem_guests_normalize_email( $info['email'] ?? '' );
 		$name              = trim( (string) ( $info['name'] ?? '' ) );
+		$is_guest          = ! empty( $info['isGuestAccount'] ) || 'guest' === strtolower( (string) ( $info['accountScope'] ?? '' ) );
+		$account_scope     = $is_guest ? 'guest' : 'member';
 		$entry             = array(
-			'id'    => $id,
-			'email' => $email,
-			'name'  => '' !== $name ? $name : $email,
+			'id'             => $id,
+			'email'          => $email,
+			'name'           => '' !== $name ? $name : $email,
+			'isGuestAccount' => $is_guest,
+			'accountScope'   => $account_scope,
 		);
 		$norm_users[ $id ] = $entry;
 		if ( '' !== $email ) {
@@ -180,10 +203,14 @@ function wp_mem_guests_build_user_directory( array $pages, array $users = array(
 		if ( '' === $email ) {
 			continue;
 		}
-		$entry = array(
-			'id'    => $id,
-			'email' => $email,
-			'name'  => '' !== $name ? $name : $email,
+		$is_guest      = ! empty( $info['isGuestAccount'] ) || 'guest' === strtolower( (string) ( $info['accountScope'] ?? '' ) );
+		$account_scope = $id > 0 ? ( $is_guest ? 'guest' : 'member' ) : 'invited';
+		$entry         = array(
+			'id'             => $id,
+			'email'          => $email,
+			'name'           => '' !== $name ? $name : $email,
+			'isGuestAccount' => $id > 0 && $is_guest,
+			'accountScope'   => $account_scope,
 		);
 		if ( ! isset( $norm_by_email[ $email ] ) ) {
 			$norm_by_email[ $email ] = $entry;
@@ -312,9 +339,9 @@ function wp_mem_guests_build_inventory( array $pages, array $options = array() )
 		if ( $page_f > 0 && $page_id !== $page_f ) {
 			continue;
 		}
-		$raw_title  = trim( (string) ( $page['title'] ?? '' ) );
-		$page_title = '' !== $raw_title ? $raw_title : 'Untitled page';
 		$post_type  = (string) $page['postType'];
+		$raw_title  = trim( (string) ( $page['title'] ?? '' ) );
+		$page_title = '' !== $raw_title ? $raw_title : wp_mem_guests_default_title( $post_type );
 
 		$grants            = is_array( $page['grants'] ?? null ) ? $page['grants'] : array();
 		$invites           = is_array( $page['invites'] ?? null ) ? $page['invites'] : array();
@@ -556,17 +583,24 @@ function wp_mem_guests_build_inventory( array $pages, array $options = array() )
 		}
 	);
 
-	// Group guest summaries across all matching (non-state-filtered? or state-filtered) entries.
-	// Build guest summaries from $filtered so the list matches active filters, while preserving accurate per-guest counts.
+	// Group guest summaries from the filtered entries so the summary list matches active filters.
 	$guest_map = array();
 	foreach ( $filtered as $entry ) {
 		$key = $entry['guestKey'];
 		if ( ! isset( $guest_map[ $key ] ) ) {
+			$entry_uid  = (int) $entry['userId'];
+			$dir_info   = $entry_uid > 0 && isset( $users[ $entry_uid ] )
+				? $users[ $entry_uid ]
+				: ( '' !== $entry['guestEmail'] && isset( $by_email[ $entry['guestEmail'] ] ) ? $by_email[ $entry['guestEmail'] ] : null );
+			$is_guest   = $entry_uid > 0 && is_array( $dir_info ) && ! empty( $dir_info['isGuestAccount'] );
+			$acct_scope = $entry_uid > 0 ? ( $is_guest ? 'guest' : 'member' ) : 'invited';
 			$guest_map[ $key ] = array(
 				'guestKey'       => $key,
-				'userId'         => $entry['userId'],
+				'userId'         => $entry_uid,
 				'name'           => $entry['guestName'],
 				'email'          => $entry['guestEmail'],
+				'accountScope'   => $acct_scope,
+				'isGuestAccount' => $is_guest,
 				'status'         => 'ended',
 				'activeCount'    => 0,
 				'pendingCount'   => 0,
@@ -1084,16 +1118,105 @@ function wp_mem_guests_invite_matches_target( array $invite, array $resolved, ar
 }
 
 /**
- * Pure bulk ("remove all remaining access") revocation across manageable pages.
+ * Inspect fresh manageable object snapshots with the same inventory rules to find
+ * any remaining active grants or pending invitations for a resolved target guest.
  *
- * Enforces per-page authorization on every affected object, never touches
- * unauthorized/missing/trashed pages or unrelated guests, handles stale retries
- * idempotently, and reports incomplete/partial persistence failures honestly.
+ * @param array<int, array<string, mixed>> $pages     Manageable object snapshots.
+ * @param array{valid: bool, userId: int, email: string} $resolved Resolved target identity.
+ * @param array<string, mixed>             $directory User directory.
+ * @param int                              $now       Current Unix timestamp.
+ * @return array{remainingCount: int, remainingPages: array<int, array<string, mixed>>}
+ */
+function wp_mem_guests_find_remaining_open_access( array $pages, array $resolved, array $directory, $now = 0 ) {
+	$now = $now > 0 ? wp_mem_guests_absint( $now ) : time();
+	if ( empty( $resolved['valid'] ) ) {
+		return array(
+			'remainingCount' => 0,
+			'remainingPages' => array(),
+		);
+	}
+
+	$by_page = array();
+	$total   = 0;
+
+	foreach ( $pages as $page ) {
+		if ( ! wp_mem_guests_is_manageable_page_snapshot( $page ) ) {
+			continue;
+		}
+		$page_id    = wp_mem_guests_absint( $page['id'] );
+		$post_type  = (string) ( $page['postType'] ?? 'page' );
+		$raw_title  = trim( (string) ( $page['title'] ?? '' ) );
+		$page_title = '' !== $raw_title ? $raw_title : wp_mem_guests_default_title( $post_type );
+		$grants     = is_array( $page['grants'] ?? null ) ? $page['grants'] : array();
+		$invites    = is_array( $page['invites'] ?? null ) ? $page['invites'] : array();
+
+		$open_count = 0;
+		foreach ( $grants as $grant ) {
+			if ( ! is_array( $grant ) || wp_mem_guests_absint( $grant['page_id'] ?? $page_id ) !== $page_id ) {
+				continue;
+			}
+			if ( ! wp_mem_guests_grant_matches_target( $grant, $resolved, $directory ) ) {
+				continue;
+			}
+			if ( ! empty( $grant['revoked_at'] ) ) {
+				continue;
+			}
+			$expires_at = wp_mem_guests_absint( $grant['expires_at'] ?? 0 );
+			if ( $expires_at > 0 && $expires_at <= $now ) {
+				continue;
+			}
+			++$open_count;
+		}
+
+		foreach ( $invites as $invite ) {
+			if ( ! is_array( $invite ) || wp_mem_guests_absint( $invite['page_id'] ?? $page_id ) !== $page_id ) {
+				continue;
+			}
+			if ( ! wp_mem_guests_invite_matches_target( $invite, $resolved, $directory ) ) {
+				continue;
+			}
+			$raw_status = strtolower( trim( (string) ( $invite['status'] ?? 'pending' ) ) );
+			if ( 'pending' !== $raw_status || ! empty( $invite['revoked_at'] ) ) {
+				continue;
+			}
+			$expires_at = wp_mem_guests_absint( $invite['expires_at'] ?? 0 );
+			if ( $expires_at > 0 && $expires_at <= $now ) {
+				continue;
+			}
+			++$open_count;
+		}
+
+		if ( $open_count > 0 ) {
+			$by_page[ $page_id ] = array(
+				'pageId'      => $page_id,
+				'pageTitle'   => $page_title,
+				'pageType'    => $post_type,
+				'recordCount' => $open_count,
+			);
+			$total += $open_count;
+		}
+	}
+
+	ksort( $by_page, SORT_NUMERIC );
+
+	return array(
+		'remainingCount' => $total,
+		'remainingPages' => array_values( $by_page ),
+	);
+}
+
+/**
+ * Pure bulk ("remove all remaining access") revocation across manageable objects.
  *
- * @param array<int, array<string, mixed>> $pages        Candidate page snapshots.
+ * Enforces per-object authorization on every affected object across all supported
+ * types, never touches unauthorized/missing/trashed objects or unrelated guests,
+ * handles stale retries idempotently, and verifies/reports any remaining access
+ * instead of confirming complete removal.
+ *
+ * @param array<int, array<string, mixed>> $pages        Candidate object snapshots.
  * @param array<string, mixed>             $target       Target guest (`guestKey`, `userId`, `email`).
  * @param callable                         $persist_page Callback `fn(int $page_id, array $change): true|array|WP_Error`.
- * @param array<string, mixed>             $options      Optional `now`, `users`, `usersByEmail`.
+ * @param array<string, mixed>             $options      Optional `now`, `users`, `usersByEmail`, `verify`.
  * @return array<string, mixed>
  */
 function wp_mem_guests_revoke_all( array $pages, array $target, callable $persist_page, array $options = array() ) {
@@ -1114,19 +1237,23 @@ function wp_mem_guests_revoke_all( array $pages, array $target, callable $persis
 		);
 	}
 
-	$revoked_grants  = 0;
-	$revoked_invites = 0;
-	$matched_ended   = 0;
-	$revoked_pages   = array();
-	$failed_pages    = array();
+	$revoked_grants      = 0;
+	$revoked_invites     = 0;
+	$matched_ended       = 0;
+	$revoked_pages       = array();
+	$failed_pages        = array();
+	$remaining_by_page   = array();
 
 	foreach ( $pages as $page ) {
 		if ( ! wp_mem_guests_is_manageable_page_snapshot( $page ) ) {
 			continue;
 		}
-		$page_id = wp_mem_guests_absint( $page['id'] );
-		$grants  = is_array( $page['grants'] ?? null ) ? array_values( $page['grants'] ) : array();
-		$invites = is_array( $page['invites'] ?? null ) ? array_values( $page['invites'] ) : array();
+		$page_id    = wp_mem_guests_absint( $page['id'] );
+		$post_type  = (string) ( $page['postType'] ?? 'page' );
+		$raw_title  = trim( (string) ( $page['title'] ?? '' ) );
+		$page_title = '' !== $raw_title ? $raw_title : wp_mem_guests_default_title( $post_type );
+		$grants     = is_array( $page['grants'] ?? null ) ? array_values( $page['grants'] ) : array();
+		$invites    = is_array( $page['invites'] ?? null ) ? array_values( $page['invites'] ) : array();
 
 		$page_revoked_grants  = 0;
 		$page_revoked_invites = 0;
@@ -1251,11 +1378,52 @@ function wp_mem_guests_revoke_all( array $pages, array $target, callable $persis
 				'code'    => $err_code,
 				'message' => $err_msg,
 			);
+			$unrevoked = $page_revoked_grants + $page_revoked_invites;
+			if ( $unrevoked > 0 ) {
+				$remaining_by_page[ $page_id ] = array(
+					'pageId'      => $page_id,
+					'pageTitle'   => $page_title,
+					'pageType'    => $post_type,
+					'recordCount' => $unrevoked,
+				);
+			}
 		}
 	}
 
+	// Post-revocation verification across the same permission-checked inventory.
+	if ( isset( $options['verify'] ) && is_callable( $options['verify'] ) ) {
+		$verified = $options['verify']( $resolved, $directory, $now );
+		if ( is_array( $verified ) && ! empty( $verified['remainingPages'] ) && is_array( $verified['remainingPages'] ) ) {
+			foreach ( $verified['remainingPages'] as $rem ) {
+				if ( ! is_array( $rem ) ) {
+					continue;
+				}
+				$rem_pid = wp_mem_guests_absint( $rem['pageId'] ?? 0 );
+				$rem_cnt = wp_mem_guests_absint( $rem['recordCount'] ?? 0 );
+				if ( $rem_pid <= 0 || $rem_cnt <= 0 ) {
+					continue;
+				}
+				$rem_type  = (string) ( $rem['pageType'] ?? 'page' );
+				$rem_title = trim( (string) ( $rem['pageTitle'] ?? '' ) );
+				$remaining_by_page[ $rem_pid ] = array(
+					'pageId'      => $rem_pid,
+					'pageTitle'   => '' !== $rem_title ? $rem_title : wp_mem_guests_default_title( $rem_type ),
+					'pageType'    => $rem_type,
+					'recordCount' => $rem_cnt,
+				);
+			}
+		}
+	}
+
+	ksort( $remaining_by_page, SORT_NUMERIC );
+	$remaining_pages = array_values( $remaining_by_page );
+	$remaining_count = 0;
+	foreach ( $remaining_pages as $rem ) {
+		$remaining_count += (int) $rem['recordCount'];
+	}
+
 	$revoked_total = $revoked_grants + $revoked_invites;
-	$complete      = empty( $failed_pages );
+	$complete      = empty( $failed_pages ) && 0 === $remaining_count;
 
 	return array(
 		'ok'               => $complete,
@@ -1267,6 +1435,8 @@ function wp_mem_guests_revoke_all( array $pages, array $target, callable $persis
 		'revokedInvites'   => $revoked_invites,
 		'revokedPages'     => array_values( array_unique( $revoked_pages ) ),
 		'failedPages'      => $failed_pages,
+		'remainingCount'   => $remaining_count,
+		'remainingPages'   => $remaining_pages,
 		'accountPreserved' => true,
 	);
 }
@@ -1365,6 +1535,25 @@ function wp_mem_guests_find_candidate_page_ids( $page_id = 0 ) {
 }
 
 /**
+ * Format a WordPress user into the inventory user-directory shape with distinct
+ * guest-vs-member scope metadata.
+ *
+ * @param WP_User $user WordPress user object.
+ * @return array{id: int, email: string, name: string, isGuestAccount: bool, accountScope: string}
+ */
+function wp_mem_guests_format_wp_user( WP_User $user ) {
+	$email    = wp_mem_guests_normalize_email( $user->user_email );
+	$is_guest = function_exists( 'wp_mem_guest_is_scoped_guest' ) && wp_mem_guest_is_scoped_guest( (int) $user->ID );
+	return array(
+		'id'             => (int) $user->ID,
+		'email'          => $email,
+		'name'           => '' !== trim( (string) $user->display_name ) ? (string) $user->display_name : $email,
+		'isGuestAccount' => $is_guest,
+		'accountScope'   => $is_guest ? 'guest' : 'member',
+	);
+}
+
+/**
  * Build WordPress-backed page snapshots and user directory scoped strictly to what
  * the caller can manage through wp_mem_guests_can_manage_page().
  *
@@ -1421,7 +1610,7 @@ function wp_mem_guests_load_wp_context( $caller_id, array $page_ids ) {
 
 		$pages[] = array(
 			'id'        => (int) $post->ID,
-			'title'     => '' !== trim( $post->post_title ) ? $post->post_title : __( 'Untitled page', 'wp-mem' ),
+			'title'     => '' !== trim( $post->post_title ) ? $post->post_title : wp_mem_guests_default_title( $post->post_type, true ),
 			'postType'  => (string) $post->post_type,
 			'status'    => (string) $post->post_status,
 			'exists'    => true,
@@ -1437,15 +1626,10 @@ function wp_mem_guests_load_wp_context( $caller_id, array $page_ids ) {
 	foreach ( array_keys( $user_ids ) as $uid ) {
 		$user = get_userdata( $uid );
 		if ( $user instanceof WP_User ) {
-			$email        = wp_mem_guests_normalize_email( $user->user_email );
-			$entry        = array(
-				'id'    => (int) $user->ID,
-				'email' => $email,
-				'name'  => '' !== trim( (string) $user->display_name ) ? (string) $user->display_name : $email,
-			);
+			$entry         = wp_mem_guests_format_wp_user( $user );
 			$users[ $uid ] = $entry;
-			if ( '' !== $email ) {
-				$users_by_email[ $email ] = $entry;
+			if ( '' !== $entry['email'] ) {
+				$users_by_email[ $entry['email'] ] = $entry;
 			}
 		}
 	}
@@ -1456,11 +1640,7 @@ function wp_mem_guests_load_wp_context( $caller_id, array $page_ids ) {
 		}
 		$user = get_user_by( 'email', $email );
 		if ( $user instanceof WP_User ) {
-			$entry                    = array(
-				'id'    => (int) $user->ID,
-				'email' => wp_mem_guests_normalize_email( $user->user_email ),
-				'name'  => '' !== trim( (string) $user->display_name ) ? (string) $user->display_name : $email,
-			);
+			$entry                    = wp_mem_guests_format_wp_user( $user );
 			$users[ (int) $user->ID ] = $entry;
 			$users_by_email[ $email ] = $entry;
 		}
@@ -1744,15 +1924,10 @@ function wp_mem_guests_rest_revoke_all( WP_REST_Request $request ) {
 	if ( $lookup_uid > 0 ) {
 		$u = get_userdata( $lookup_uid );
 		if ( $u instanceof WP_User ) {
-			$u_email = wp_mem_guests_normalize_email( $u->user_email );
-			$entry   = array(
-				'id'    => (int) $u->ID,
-				'email' => $u_email,
-				'name'  => (string) $u->display_name,
-			);
+			$entry                       = wp_mem_guests_format_wp_user( $u );
 			$extra_users[ (int) $u->ID ] = $entry;
-			if ( '' !== $u_email ) {
-				$extra_by_email[ $u_email ] = $entry;
+			if ( '' !== $entry['email'] ) {
+				$extra_by_email[ $entry['email'] ] = $entry;
 			}
 		}
 	}
@@ -1763,12 +1938,8 @@ function wp_mem_guests_rest_revoke_all( WP_REST_Request $request ) {
 	if ( '' !== $lookup_email ) {
 		$u = get_user_by( 'email', $lookup_email );
 		if ( $u instanceof WP_User ) {
-			$entry                       = array(
-				'id'    => (int) $u->ID,
-				'email' => wp_mem_guests_normalize_email( $u->user_email ),
-				'name'  => (string) $u->display_name,
-			);
-			$extra_users[ (int) $u->ID ]    = $entry;
+			$entry                           = wp_mem_guests_format_wp_user( $u );
+			$extra_users[ (int) $u->ID ]     = $entry;
 			$extra_by_email[ $lookup_email ] = $entry;
 		}
 	}
@@ -1790,6 +1961,29 @@ function wp_mem_guests_rest_revoke_all( WP_REST_Request $request ) {
 			'now'          => time(),
 			'users'        => $context['users'] + $extra_users,
 			'usersByEmail' => $context['usersByEmail'] + $extra_by_email,
+			'verify'       => static function ( $resolved, $directory, $now ) use ( $caller_id, $extra_users, $extra_by_email ) {
+				$target_uid = (int) ( $resolved['userId'] ?? 0 );
+				if ( $target_uid > 0 ) {
+					$indexed = get_user_option( 'wp_mem_shared_pages', $target_uid );
+					if ( is_array( $indexed ) ) {
+						foreach ( array_unique( array_map( 'absint', $indexed ) ) as $indexed_pid ) {
+							if ( $indexed_pid > 0
+								&& wp_mem_guests_can_manage_page( $indexed_pid, $caller_id )
+								&& '' === wp_mem_sharing_active_grant_level( $indexed_pid, $target_uid ) ) {
+								wp_mem_sharing_update_user_shared_index( $target_uid, $indexed_pid, false );
+							}
+						}
+					}
+				}
+				$fresh_ids  = wp_mem_guests_find_candidate_page_ids();
+				$fresh_ctx  = wp_mem_guests_load_wp_context( $caller_id, $fresh_ids );
+				$fresh_dir  = wp_mem_guests_build_user_directory(
+					$fresh_ctx['pages'],
+					$fresh_ctx['users'] + $extra_users,
+					$fresh_ctx['usersByEmail'] + $extra_by_email
+				);
+				return wp_mem_guests_find_remaining_open_access( $fresh_ctx['pages'], $resolved, $fresh_dir, $now );
+			},
 		)
 	);
 
@@ -1810,13 +2004,28 @@ function wp_mem_guests_rest_revoke_all( WP_REST_Request $request ) {
 		'revokedInvites'   => (int) $result['revokedInvites'],
 		'revokedPages'     => array_values( array_map( 'intval', $result['revokedPages'] ) ),
 		'failedPages'      => array_values( $result['failedPages'] ),
+		'remainingCount'   => (int) ( $result['remainingCount'] ?? 0 ),
+		'remainingPages'   => array_values( is_array( $result['remainingPages'] ?? null ) ? $result['remainingPages'] : array() ),
 		'accountPreserved' => true,
 	);
 
 	if ( ! $payload['complete'] ) {
+		$remaining_count = (int) $payload['remainingCount'];
+		$error_message   = $remaining_count > 0
+			? sprintf(
+				/* translators: %d: number of remaining open access records */
+				_n(
+					'Could not confirm complete removal: %d access record remains active or pending.',
+					'Could not confirm complete removal: %d access records remain active or pending.',
+					$remaining_count,
+					'wp-mem'
+				),
+				$remaining_count
+			)
+			: __( 'Some guest access records could not be revoked.', 'wp-mem' );
 		return new WP_Error(
 			'wp_mem_partial_revocation',
-			__( 'Some guest access records could not be revoked.', 'wp-mem' ),
+			$error_message,
 			array(
 				'status' => 500,
 				'result' => $payload,

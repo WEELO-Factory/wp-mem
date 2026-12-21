@@ -98,12 +98,31 @@ function wp_mem_record_has_parent_access( $record_id, $user_id ) {
 	return function_exists( 'wp_mem_sharing_can' ) && wp_mem_sharing_can( $db_id, 'read', $user_id );
 }
 
+function wp_mem_record_has_parent_edit_access( $record_id, $user_id ) {
+	if ( ! wp_mem_record_has_parent_access( $record_id, $user_id ) ) {
+		return false;
+	}
+	$db_id = (int) get_post_meta( $record_id, '_wp_mem_db', true );
+	if ( $db_id <= 0 ) {
+		return false;
+	}
+	if ( user_can( $user_id, 'edit_post', $db_id ) ) {
+		return true;
+	}
+	return function_exists( 'wp_mem_sharing_can' ) && wp_mem_sharing_can( $db_id, 'edit', $user_id );
+}
+
 // Gate editor, revision, trash and direct post.php requests as well as wp-mem.
 function wp_mem_record_parent_caps( $caps, $cap, $user_id, $args ) {
 	if ( ! empty( $args[0] ) && in_array( $cap, array( 'edit_post', 'read_post', 'delete_post', 'edit_page', 'read_page', 'delete_page' ), true )
-		&& 'wp_mem_record' === get_post_type( (int) $args[0] )
-		&& ! wp_mem_record_has_parent_access( (int) $args[0], $user_id ) ) {
-		return array( 'do_not_allow' );
+		&& 'wp_mem_record' === get_post_type( (int) $args[0] ) ) {
+		$requires_edit = in_array( $cap, array( 'edit_post', 'delete_post', 'edit_page', 'delete_page' ), true );
+		$allowed       = $requires_edit
+			? wp_mem_record_has_parent_edit_access( (int) $args[0], $user_id )
+			: wp_mem_record_has_parent_access( (int) $args[0], $user_id );
+		if ( ! $allowed ) {
+			return array( 'do_not_allow' );
+		}
 	}
 	return $caps;
 }

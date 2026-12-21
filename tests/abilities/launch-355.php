@@ -269,4 +269,84 @@ mcp_assert( true === $rev_del_grant['revoked'], 'Owner revokes delegate-created 
 wp_set_current_user( $recipient_id );
 mcp_denied( 'get-page-sharing', array( 'pageId' => $page_a ), 403 );
 
+// 6. Lowering a delegate's ceiling updates per-item actions immediately and matches write authorization.
+wp_set_current_user( 1 );
+mcp_call(
+	'set-resharing-policy',
+	array(
+		'pageId'    => $page_a,
+		'mode'      => 'delegates',
+		'delegates' => array( array( 'userId' => 2, 'maxLevel' => 'comment' ) ),
+	)
+);
+
+wp_set_current_user( 2 );
+$lowered_grant_res  = mcp_call( 'grant-page-access', array( 'pageId' => $page_a, 'userId' => $recipient_id, 'level' => 'comment' ) );
+$lowered_grant_id   = $lowered_grant_res['grants'][0]['id'];
+$lowered_clink_res  = mcp_call( 'create-share-link', array( 'pageId' => $page_a, 'level' => 'comment', 'label' => 'Delegate comment link' ) );
+$lowered_clink_id   = $lowered_clink_res['link']['id'];
+$lowered_vlink_res  = mcp_call( 'create-share-link', array( 'pageId' => $page_a, 'level' => 'view', 'label' => 'Delegate view link 2' ) );
+$lowered_vlink_id   = $lowered_vlink_res['link']['id'];
+$lowered_inv_res    = mcp_call( 'create-page-invite', array( 'pageId' => $page_a, 'email' => 'ceiling-guest@example.test', 'level' => 'comment' ) );
+$lowered_inv_id     = $lowered_inv_res['invite']['id'];
+
+$before_lower = mcp_call( 'get-page-sharing', array( 'pageId' => $page_a ) );
+$before_grant = array_values( array_filter( $before_lower['grants'], static fn( $g ) => $g['id'] === $lowered_grant_id ) )[0];
+mcp_assert( true === $before_grant['actions']['canRevoke'] && true === $before_grant['actions']['canUpdate'], 'Delegate can revoke and update own comment grant before ceiling lowers' );
+mcp_assert( array( 'view', 'comment' ) === $before_grant['actions']['allowedLevels'], 'Delegate allowedLevels includes view and comment before ceiling lowers' );
+
+// Owner lowers delegate's maximum from comment to view.
+wp_set_current_user( 1 );
+mcp_call(
+	'set-resharing-policy',
+	array(
+		'pageId'    => $page_a,
+		'mode'      => 'delegates',
+		'delegates' => array( array( 'userId' => 2, 'maxLevel' => 'view' ) ),
+	)
+);
+
+wp_set_current_user( 2 );
+$after_lower = mcp_call( 'get-page-sharing', array( 'pageId' => $page_a ) );
+$after_grant = array_values( array_filter( $after_lower['grants'], static fn( $g ) => $g['id'] === $lowered_grant_id ) )[0];
+$after_clink = array_values( array_filter( $after_lower['links'], static fn( $l ) => $l['id'] === $lowered_clink_id ) )[0];
+$after_vlink = array_values( array_filter( $after_lower['links'], static fn( $l ) => $l['id'] === $lowered_vlink_id ) )[0];
+$after_inv   = array_values( array_filter( $after_lower['invites'], static fn( $i ) => $i['id'] === $lowered_inv_id ) )[0];
+
+mcp_assert( false === $after_grant['actions']['canRevoke'] && false === $after_grant['actions']['canUpdate'], 'Lowered delegate sees canRevoke=false and canUpdate=false on pre-existing comment grant' );
+mcp_assert( empty( $after_grant['actions']['allowedLevels'] ) && 'owner' === $after_grant['actions']['managedBy'], 'Pre-existing comment grant marked owner-managed with no allowedLevels' );
+mcp_assert( false !== stripos( $after_grant['actions']['reason'], 'owner' ), 'Restricted grant explains contacting a page owner or administrator' );
+mcp_assert( false === $after_clink['actions']['canRevoke'] && 'owner' === $after_clink['actions']['managedBy'], 'Pre-existing comment link marked owner-managed' );
+mcp_assert( false === $after_inv['actions']['canRevoke'] && 'owner' === $after_inv['actions']['managedBy'], 'Pre-existing comment invite marked owner-managed' );
+mcp_assert( true === $after_vlink['actions']['canRevoke'] && 'delegate' === $after_vlink['actions']['managedBy'], 'Within-limit view link stays revocable by delegate' );
+
+// Denied mutations match the read actions exactly.
+mcp_denied( 'revoke-page-grant', array( 'pageId' => $page_a, 'grantId' => $lowered_grant_id ), 403 );
+mcp_denied( 'update-page-grant', array( 'pageId' => $page_a, 'grantId' => $lowered_grant_id, 'level' => 'view' ), 403 );
+mcp_denied( 'update-page-grant', array( 'pageId' => $page_a, 'grantId' => $lowered_grant_id, 'level' => 'edit' ), 403 );
+mcp_denied( 'grant-page-access', array( 'pageId' => $page_a, 'userId' => $recipient_id, 'level' => 'view' ), 403 );
+mcp_denied( 'revoke-share-link', array( 'pageId' => $page_a, 'linkId' => $lowered_clink_id ), 403 );
+mcp_denied( 'revoke-page-invite', array( 'pageId' => $page_a, 'inviteId' => $lowered_inv_id ), 403 );
+
+// Offered within-limit revocation succeeds.
+$rev_vlink = mcp_call( 'revoke-share-link', array( 'pageId' => $page_a, 'linkId' => $lowered_vlink_id ) );
+mcp_assert( true === $rev_vlink['revoked'], 'Delegate successfully revokes own within-limit view link' );
+
+// Pre-existing recipient comment grant remains preserved until owner explicitly modifies or revokes it.
+wp_set_current_user( $recipient_id );
+$preserved_state = mcp_call( 'get-page-sharing', array( 'pageId' => $page_a ) );
+mcp_assert( 'comment' === $preserved_state['level'] && true === $preserved_state['access']['comment'], 'Pre-existing recipient comment grant preserved after ceiling reduction' );
+
+// Owner sees full actions and successfully downgrades and revokes the delegate-created items.
+wp_set_current_user( 1 );
+$owner_lower_view = mcp_call( 'get-page-sharing', array( 'pageId' => $page_a ) );
+$owner_seen_grant = array_values( array_filter( $owner_lower_view['grants'], static fn( $g ) => $g['id'] === $lowered_grant_id ) )[0];
+mcp_assert( true === $owner_seen_grant['actions']['canRevoke'] && true === $owner_seen_grant['actions']['canUpdate'], 'Owner retains full update and revoke actions on delegate-created grant' );
+$owner_downgraded = mcp_call( 'update-page-grant', array( 'pageId' => $page_a, 'grantId' => $lowered_grant_id, 'level' => 'view' ) );
+$downgraded_row   = array_values( array_filter( $owner_downgraded['grants'], static fn( $g ) => $g['id'] === $lowered_grant_id ) )[0];
+mcp_assert( 'view' === $downgraded_row['level'], 'Owner downgrades pre-existing delegate grant to view' );
+mcp_call( 'revoke-page-grant', array( 'pageId' => $page_a, 'grantId' => $lowered_grant_id ) );
+mcp_call( 'revoke-share-link', array( 'pageId' => $page_a, 'linkId' => $lowered_clink_id ) );
+mcp_call( 'revoke-page-invite', array( 'pageId' => $page_a, 'inviteId' => $lowered_inv_id ) );
+
 mcp_feature( 355 );

@@ -21,9 +21,9 @@ function wp_mem_mcp_guests_item_schema(): array {
 			'entryId'     => wp_mem_mcp_string( 'Stable inventory entry identifier.' ),
 			'recordKind'  => wp_mem_mcp_string( 'Underlying record kind.', array( 'grant', 'invite' ) ),
 			'recordId'    => wp_mem_mcp_string( 'Opaque grant or invitation identifier.' ),
-			'pageId'      => wp_mem_mcp_id( 'Workspace document post ID.' ),
-			'pageTitle'   => wp_mem_mcp_string( 'Workspace document title.' ),
-			'pageType'    => wp_mem_mcp_string( 'WordPress post type.', array( 'page', 'post', 'wp_mem_record' ) ),
+			'pageId'      => wp_mem_mcp_id( 'Workspace object post ID (page, post, record, or database).' ),
+			'pageTitle'   => wp_mem_mcp_string( 'Workspace object title.' ),
+			'pageType'    => wp_mem_mcp_string( 'WordPress post type.', array( 'page', 'post', 'wp_mem_record', 'wp_mem_db' ) ),
 			'guestKey'    => wp_mem_mcp_string( 'Canonical guest identifier (user:<id> or email:<address>).' ),
 			'userId'      => array( 'type' => 'integer', 'minimum' => 0, 'description' => 'WordPress user ID when an account exists, or 0.' ),
 			'guestName'   => wp_mem_mcp_string( 'Guest display name or invited email.' ),
@@ -78,6 +78,8 @@ function wp_mem_mcp_guests_summary_schema(): array {
 			'userId'         => array( 'type' => 'integer', 'minimum' => 0 ),
 			'name'           => wp_mem_mcp_string( 'Guest display name or email.' ),
 			'email'          => wp_mem_mcp_string( 'Guest email address.' ),
+			'accountScope'   => wp_mem_mcp_string( 'Distinguishes scoped guest accounts from site members and pending invitees.', array( 'guest', 'member', 'invited' ) ),
+			'isGuestAccount' => array( 'type' => 'boolean', 'description' => 'True only for least-privilege scoped guest accounts.' ),
 			'status'         => wp_mem_mcp_string( 'Overall guest state.', array( 'active', 'pending', 'ended' ) ),
 			'activeCount'    => array( 'type' => 'integer', 'minimum' => 0 ),
 			'pendingCount'   => array( 'type' => 'integer', 'minimum' => 0 ),
@@ -89,11 +91,11 @@ function wp_mem_mcp_guests_summary_schema(): array {
 			'pages'          => wp_mem_mcp_list(
 				wp_mem_mcp_object(
 					array(
-						'pageId'      => wp_mem_mcp_id( 'Document ID.' ),
-						'pageTitle'   => wp_mem_mcp_string( 'Document title.' ),
-						'pageType'    => wp_mem_mcp_string( 'WordPress post type.', array( 'page', 'post', 'wp_mem_record' ) ),
-						'level'       => wp_mem_mcp_string( 'Highest level on this page.', array( 'view', 'comment', 'edit' ) ),
-						'state'       => wp_mem_mcp_string( 'Best state on this page.', array( 'active', 'pending', 'ended' ) ),
+						'pageId'      => wp_mem_mcp_id( 'Workspace object ID.' ),
+						'pageTitle'   => wp_mem_mcp_string( 'Workspace object title.' ),
+						'pageType'    => wp_mem_mcp_string( 'WordPress post type.', array( 'page', 'post', 'wp_mem_record', 'wp_mem_db' ) ),
+						'level'       => wp_mem_mcp_string( 'Highest level on this object.', array( 'view', 'comment', 'edit' ) ),
+						'state'       => wp_mem_mcp_string( 'Best state on this object.', array( 'active', 'pending', 'ended' ) ),
 						'recordCount' => array( 'type' => 'integer', 'minimum' => 1 ),
 					),
 					array( 'pageId', 'pageTitle', 'pageType', 'level', 'state', 'recordCount' )
@@ -105,6 +107,8 @@ function wp_mem_mcp_guests_summary_schema(): array {
 			'userId',
 			'name',
 			'email',
+			'accountScope',
+			'isGuestAccount',
 			'status',
 			'activeCount',
 			'pendingCount',
@@ -202,12 +206,12 @@ function wp_mem_mcp_guests_revoke_all_access( array $input ) {
 	return wp_mem_mcp_request( 'POST', '/guests/revoke-all', $body );
 }
 
-// 1. Review guest access inventory across all pages the caller can manage.
+// 1. Review guest access inventory across all supported workspace objects the caller can manage.
 wp_mem_mcp_register(
 	'list-guest-access',
 	array( 358 ),
 	'List guest access inventory',
-	'Review pending invitations, active page-scoped grants, and ended (revoked or expired) guest access across workspace documents the caller is authorized to manage. Supports state, source, pageId, guest search, and pagination without exposing invitation secrets.',
+	'Review pending invitations, active scoped grants, and ended (revoked or expired) guest access across all supported workspace object types (pages, posts, database records, and databases) the caller is authorized to manage. Distinguishes scoped guest accounts from site members and supports state, source, pageId, guest search, and pagination without exposing invitation secrets.',
 	'read',
 	array(
 		'state'   => wp_mem_mcp_string( 'Filter by lifecycle state (default all).', array( 'all', 'active', 'pending', 'ended', 'open' ) ),
@@ -258,12 +262,12 @@ wp_mem_mcp_register(
 	)
 );
 
-// 2. Scoped revocation of one pending invitation or one active grant on a single page.
+// 2. Scoped revocation of one pending invitation or one active grant on a single manageable object.
 wp_mem_mcp_register(
 	'revoke-guest-item',
 	array( 358 ),
 	'Revoke a single guest grant or invite',
-	'Revoke one pending invitation or one active page-scoped grant on a specific manageable document. Invalidates invite tokens and updates the guest shared index and live presence immediately while preserving the WordPress account, unrelated guests, and independent grants. Idempotent on already-ended records.',
+	'Revoke one pending invitation or one active scoped grant on a specific manageable workspace object (page, post, record, or database). Invalidates invite tokens and updates the guest shared index and live presence immediately while preserving the WordPress account, unrelated guests, and independent grants. Idempotent on already-ended records.',
 	'delete',
 	array(
 		'pageId'     => wp_mem_mcp_id( 'ID of the manageable document owning the grant or invitation.' ),
@@ -298,12 +302,12 @@ wp_mem_mcp_register(
 	)
 );
 
-// 3. Bulk removal of all remaining guest access across every page the caller can manage.
+// 3. Bulk removal of all remaining guest access across every supported object the caller can manage.
 wp_mem_mcp_register(
 	'revoke-guest-access',
 	array( 358 ),
 	'Remove all remaining guest access',
-	'Revoke all remaining pending invitations and active page-scoped grants for a guest across every workspace document the caller is authorized to manage. Enforces per-page sharing authorization on each document, preserves the WordPress user account, leaves unrelated guests and unmanageable pages untouched, and behaves idempotently on stale retries.',
+	'Revoke all remaining pending invitations and active scoped grants for a guest across all supported workspace object types (pages, posts, database records, and databases) the caller is authorized to manage, then verify removal against the same permission-checked inventory. Reports any remaining access instead of confirming complete removal, preserves the WordPress user account, leaves unrelated guests and unmanageable objects untouched, and behaves idempotently on stale retries.',
 	'delete',
 	array(
 		'guestKey' => array(
@@ -325,21 +329,33 @@ wp_mem_mcp_register(
 	'wp_mem_mcp_guests_revoke_all_access',
 	static fn(): bool => function_exists( 'wp_mem_guests_caller_can_manage_any' ) && wp_mem_guests_caller_can_manage_any(),
 	array(
-		'complete'         => array( 'type' => 'boolean', 'description' => 'True when every manageable affected page saved without error.' ),
-		'partial'          => array( 'type' => 'boolean', 'description' => 'True when some pages revoked and others failed.' ),
+		'complete'         => array( 'type' => 'boolean', 'description' => 'True only when every manageable affected object saved without error and verification confirmed zero remaining open access.' ),
+		'partial'          => array( 'type' => 'boolean', 'description' => 'True when some objects revoked and others failed or still have remaining access.' ),
 		'alreadyEnded'     => array( 'type' => 'boolean', 'description' => 'True when all matching manageable records were already ended.' ),
 		'revokedCount'     => array( 'type' => 'integer', 'minimum' => 0 ),
 		'revokedGrants'    => array( 'type' => 'integer', 'minimum' => 0 ),
 		'revokedInvites'   => array( 'type' => 'integer', 'minimum' => 0 ),
-		'revokedPages'     => wp_mem_mcp_list( wp_mem_mcp_id( 'Affected document ID.' ) ),
+		'revokedPages'     => wp_mem_mcp_list( wp_mem_mcp_id( 'Affected workspace object ID.' ) ),
 		'failedPages'      => wp_mem_mcp_list(
 			wp_mem_mcp_object(
 				array(
-					'pageId'  => wp_mem_mcp_id( 'Failed document ID.' ),
+					'pageId'  => wp_mem_mcp_id( 'Failed workspace object ID.' ),
 					'code'    => wp_mem_mcp_string( 'Error code.' ),
 					'message' => wp_mem_mcp_string( 'Error message.' ),
 				),
 				array( 'pageId', 'code', 'message' )
+			)
+		),
+		'remainingCount'   => array( 'type' => 'integer', 'minimum' => 0, 'description' => 'Count of open manageable records still remaining for this guest after verification.' ),
+		'remainingPages'   => wp_mem_mcp_list(
+			wp_mem_mcp_object(
+				array(
+					'pageId'      => wp_mem_mcp_id( 'Workspace object ID with remaining open access.' ),
+					'pageTitle'   => wp_mem_mcp_string( 'Workspace object title.' ),
+					'pageType'    => wp_mem_mcp_string( 'WordPress post type.', array( 'page', 'post', 'wp_mem_record', 'wp_mem_db' ) ),
+					'recordCount' => array( 'type' => 'integer', 'minimum' => 1 ),
+				),
+				array( 'pageId', 'pageTitle', 'pageType', 'recordCount' )
 			)
 		),
 		'accountPreserved' => array( 'type' => 'boolean', 'description' => 'Always true; revocation never deletes the WordPress account.' ),

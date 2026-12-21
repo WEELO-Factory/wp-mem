@@ -179,7 +179,8 @@ export function ResharingPolicyPanel({ details, path, busy, run }) {
                 )}
                 <p>
                     Changes apply immediately. Existing links, invitations and grants remain active until you revoke
-                    them.
+                    them. Delegates can only change or revoke items they created within their current access limit;
+                    owners and administrators can manage all existing access.
                 </p>
             </Flex>
         </section>

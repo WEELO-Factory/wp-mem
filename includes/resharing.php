@@ -314,13 +314,14 @@ function wp_mem_resharing_can_share( $post_or_id, $user_id = 0 ) {
 }
 
 /**
- * Return the ordered list of access levels a user may grant on this document.
+ * Return the ordered list of access levels permitted by the document's resharing
+ * policy ceiling alone (independent of current WordPress discussion status).
  *
  * @param WP_Post|int $post_or_id Document post or ID.
  * @param int         $user_id    User ID (defaults to current user).
  * @return string[]
  */
-function wp_mem_resharing_allowed_grant_levels( $post_or_id, $user_id = 0 ) {
+function wp_mem_resharing_policy_allowed_levels( $post_or_id, $user_id = 0 ) {
 	$max = wp_mem_resharing_max_grant_level( $post_or_id, $user_id );
 	if ( 'edit' === $max ) {
 		return array( 'view', 'comment', 'edit' );
@@ -332,6 +333,65 @@ function wp_mem_resharing_allowed_grant_levels( $post_or_id, $user_id = 0 ) {
 		return array( 'view' );
 	}
 	return array();
+}
+
+/**
+ * Check whether the resharing policy ceiling alone permits a specific level.
+ *
+ * @param WP_Post|int $post_or_id Document post or ID.
+ * @param string      $level      Access level ('view', 'comment', 'edit').
+ * @param int         $user_id    User ID (defaults to current user).
+ * @return bool
+ */
+function wp_mem_resharing_policy_can_grant_level( $post_or_id, $level, $user_id = 0 ) {
+	$normalized = wp_mem_resharing_normalize_level( $level );
+	if ( '' === $normalized ) {
+		return false;
+	}
+	return in_array( $normalized, wp_mem_resharing_policy_allowed_levels( $post_or_id, $user_id ), true );
+}
+
+/**
+ * Return the ordered list of access levels a user may currently grant on this
+ * document, intersecting the resharing policy ceiling with object capabilities
+ * (databases and documents with closed comments cannot grant 'comment').
+ *
+ * @param WP_Post|int $post_or_id Document post or ID.
+ * @param int         $user_id    User ID (defaults to current user).
+ * @return string[]
+ */
+function wp_mem_resharing_allowed_grant_levels( $post_or_id, $user_id = 0 ) {
+	$levels = wp_mem_resharing_policy_allowed_levels( $post_or_id, $user_id );
+	if ( empty( $levels ) ) {
+		return array();
+	}
+
+	$post = wp_mem_resharing_resolve_post( $post_or_id );
+	if ( ! $post ) {
+		return array();
+	}
+
+	$comments_available = 'wp_mem_db' !== $post->post_type;
+	if ( $comments_available ) {
+		if ( function_exists( 'wp_mem_sharing_comments_open' ) ) {
+			$comments_available = wp_mem_sharing_comments_open( $post );
+		} elseif ( function_exists( 'comments_open' ) ) {
+			$comments_available = (bool) comments_open( $post->ID );
+		}
+	}
+
+	if ( ! $comments_available ) {
+		$levels = array_values(
+			array_filter(
+				$levels,
+				static function ( $lvl ) {
+					return 'comment' !== $lvl;
+				}
+			)
+		);
+	}
+
+	return $levels;
 }
 
 /**
@@ -393,10 +453,11 @@ function wp_mem_resharing_authorize_mutation( $post_or_id, $user_id, $action, ar
 		);
 	}
 
-	// Validate requested level ceiling on create/update actions.
+	// Validate requested level ceiling on create/update actions against policy ceiling
+	// (before consulting discussion status so lower-ceiling delegates never probe commentsOpen).
 	if ( isset( $context['level'] ) ) {
 		$requested_level = wp_mem_resharing_normalize_level( $context['level'] );
-		if ( '' === $requested_level || ! wp_mem_resharing_can_grant_level( $post, $requested_level, $user_id ) ) {
+		if ( '' === $requested_level || ! wp_mem_resharing_policy_can_grant_level( $post, $requested_level, $user_id ) ) {
 			return new WP_Error(
 				'wp_mem_resharing_level_exceeded',
 				sprintf(
@@ -455,16 +516,111 @@ function wp_mem_resharing_authorize_mutation( $post_or_id, $user_id, $action, ar
 		$owner_key = 'revoke_link' === $action ? 'created_by' : ( 'revoke_invite' === $action ? 'invited_by' : 'granted_by' );
 		$owner_id  = absint( $record[ $owner_key ] ?? 0 );
 		$cur_level = wp_mem_resharing_normalize_level( $record['level'] ?? '' );
-		if ( $owner_id !== $user_id || ( '' !== $cur_level && ! wp_mem_resharing_can_grant_level( $post, $cur_level, $user_id ) ) ) {
+		if ( $owner_id !== $user_id ) {
 			return new WP_Error(
 				'wp_mem_resharing_not_owner',
 				__( 'Delegates can only update or revoke sharing items they created within their allowed access limit.', 'wp-mem' ),
 				array( 'status' => 403 )
 			);
 		}
+		if ( '' !== $cur_level && ! wp_mem_resharing_policy_can_grant_level( $post, $cur_level, $user_id ) ) {
+			return new WP_Error(
+				'wp_mem_resharing_level_exceeded',
+				sprintf(
+					/* translators: 1: current access level on the existing item, 2: delegate's maximum allowed sharing level. */
+					__( 'This %1$s access exceeds your current %2$s sharing limit. Contact the page owner or a site administrator to change or revoke it.', 'wp-mem' ),
+					$cur_level,
+					$max_level
+				),
+				array( 'status' => 403 )
+			);
+		}
 	}
 
 	return true;
+}
+
+/**
+ * Derive available per-record actions for the Share UI and API responses from
+ * the exact same authorization rules enforced on write mutations (#355).
+ *
+ * Ensures Share never offers an update or revoke control that the server would
+ * reject (for example after an owner lowers a delegate's maximum sharing level),
+ * and supplies a clear explanation naming who can retract or modify the item.
+ *
+ * @param WP_Post|int          $post_or_id Document post or ID.
+ * @param int                  $user_id    Acting user ID.
+ * @param string               $kind       Record kind: 'link', 'invite', or 'grant'.
+ * @param array<string, mixed> $record     Raw stored record.
+ * @return array<string, mixed>
+ */
+function wp_mem_resharing_item_actions( $post_or_id, $user_id, $kind, array $record ) {
+	$post    = wp_mem_resharing_resolve_post( $post_or_id );
+	$user_id = absint( $user_id );
+	$kind    = strtolower( trim( (string) $kind ) );
+	$is_grant = 'grant' === $kind;
+
+	if ( ! $post || $user_id <= 0 ) {
+		$denied = array(
+			'canRevoke' => false,
+			'managedBy' => 'owner',
+			'reason'    => __( 'Contact the page owner or a site administrator to change or revoke this access.', 'wp-mem' ),
+		);
+		if ( $is_grant ) {
+			$denied['canUpdate']     = false;
+			$denied['allowedLevels'] = array();
+		}
+		return $denied;
+	}
+
+	$is_manager    = wp_mem_resharing_can_manage_policy( $post, $user_id );
+	$revoke_action = 'link' === $kind ? 'revoke_link' : ( 'invite' === $kind ? 'revoke_invite' : 'revoke_grant' );
+	$revoke_auth   = wp_mem_resharing_authorize_mutation(
+		$post,
+		$user_id,
+		$revoke_action,
+		array( 'record' => $record )
+	);
+	$can_revoke = ( true === $revoke_auth );
+	$reason     = $can_revoke ? '' : ( is_wp_error( $revoke_auth ) ? (string) $revoke_auth->get_error_message() : '' );
+
+	if ( ! $is_grant ) {
+		return array(
+			'canRevoke' => $can_revoke,
+			'managedBy' => $can_revoke ? ( $is_manager ? 'manager' : 'delegate' ) : 'owner',
+			'reason'    => $reason,
+		);
+	}
+
+	$allowed_levels = array();
+	$effective_pool = wp_mem_resharing_allowed_grant_levels( $post, $user_id );
+	foreach ( $effective_pool as $candidate_level ) {
+		$update_auth = wp_mem_resharing_authorize_mutation(
+			$post,
+			$user_id,
+			'update_grant',
+			array(
+				'level'  => $candidate_level,
+				'record' => $record,
+			)
+		);
+		if ( true === $update_auth ) {
+			$allowed_levels[] = $candidate_level;
+		}
+	}
+
+	$can_update = ! empty( $allowed_levels );
+	if ( '' === $reason && ! $can_update && ! $can_revoke ) {
+		$reason = __( 'Contact the page owner or a site administrator to change or revoke this access.', 'wp-mem' );
+	}
+
+	return array(
+		'canRevoke'     => $can_revoke,
+		'canUpdate'     => $can_update,
+		'allowedLevels' => $allowed_levels,
+		'managedBy'     => ( $can_revoke || $can_update ) ? ( $is_manager ? 'manager' : 'delegate' ) : 'owner',
+		'reason'        => $reason,
+	);
 }
 
 /**
@@ -637,6 +793,7 @@ function wp_mem_resharing_get_summary( $post_or_id, $user_id = 0 ) {
 			'editorMaxLevel'        => 'view',
 			'canShare'              => false,
 			'canManagePolicy'       => false,
+			'canEnableComments'     => false,
 			'maxGrantLevel'         => '',
 			'allowedGrantLevels'    => array(),
 			'existingGrantsPolicy'  => 'preserved',
@@ -645,16 +802,18 @@ function wp_mem_resharing_get_summary( $post_or_id, $user_id = 0 ) {
 		);
 	}
 
-	$policy            = wp_mem_resharing_get_policy( $post->ID );
-	$can_manage_policy = wp_mem_resharing_can_manage_policy( $post, $user_id );
-	$max_grant_level   = wp_mem_resharing_max_grant_level( $post, $user_id );
-	$allowed_levels    = wp_mem_resharing_allowed_grant_levels( $post, $user_id );
+	$policy              = wp_mem_resharing_get_policy( $post->ID );
+	$can_manage_policy   = wp_mem_resharing_can_manage_policy( $post, $user_id );
+	$can_enable_comments = $can_manage_policy && 'wp_mem_db' !== $post->post_type;
+	$max_grant_level     = wp_mem_resharing_max_grant_level( $post, $user_id );
+	$allowed_levels      = wp_mem_resharing_allowed_grant_levels( $post, $user_id );
 
 	return array(
 		'mode'                  => (string) $policy['mode'],
 		'editorMaxLevel'        => (string) $policy['max_level'],
 		'canShare'              => '' !== $max_grant_level,
 		'canManagePolicy'       => $can_manage_policy,
+		'canEnableComments'     => $can_enable_comments,
 		'maxGrantLevel'         => $max_grant_level,
 		'allowedGrantLevels'    => $allowed_levels,
 		'existingGrantsPolicy'  => 'preserved',

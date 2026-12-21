@@ -11,13 +11,17 @@ import {
     SearchControl,
     SelectControl,
 } from '@wordpress/components';
-import { page as pageIcon, postContent } from '@wordpress/icons';
+import { database as databaseIcon, page as pageIcon, postContent } from '@wordpress/icons';
 import { Loading, post, query, useResource, useSubmit, useWorkspace } from './ui.jsx';
 import {
+    accountScopeLabel,
     groupInventoryItems,
     guestSummaryLine,
+    itemRoute,
     levelLabel,
+    objectTypeLabel,
     revokeActionLabel,
+    revokeAllNotice,
     sourceLabel,
     stateLabel,
 } from './guests.mjs';
@@ -68,18 +72,17 @@ export function Guests() {
             const payload = { guest_key: guest.guestKey };
             if (guest.userId > 0) payload.user_id = guest.userId;
             if (guest.email) payload.email = guest.email;
-            const result = await post(app, '/guests/revoke-all', payload);
-            setConfirmGuest(null);
-            if (result.alreadyEnded || result.revokedCount === 0) {
-                app.notice(`No remaining active or pending access for ${guest.name}.`);
-            } else {
-                app.notice(
-                    `Removed remaining access for ${guest.name} (${result.revokedCount} ${
-                        result.revokedCount === 1 ? 'record' : 'records'
-                    }). Their WordPress account was preserved.`
-                );
+            try {
+                const result = await post(app, '/guests/revoke-all', payload);
+                setConfirmGuest(null);
+                const notice = revokeAllNotice(guest, result);
+                app.notice(notice.message, notice.type === 'error' ? 'error' : undefined);
+                reload();
+            } catch (err) {
+                setConfirmGuest(null);
+                reload();
+                throw err;
             }
-            reload();
         });
 
     const data = inventory.data;
@@ -108,8 +111,9 @@ export function Guests() {
             <div>
                 <h1>Guest access</h1>
                 <p>
-                    Review pending invitations, active page grants, and ended access across documents you manage.
-                    Revoking access updates permissions immediately without deleting the guest&rsquo;s WordPress account.
+                    Review pending invitations, active grants, and ended access across pages, posts, records, and
+                    databases you manage. Revoking access updates permissions immediately without deleting the
+                    guest&rsquo;s WordPress account.
                 </p>
             </div>
 
@@ -166,6 +170,9 @@ export function Guests() {
                                 <Flex wrap gap={3} align="center" justify="space-between" style={{ width: '100%' }}>
                                     <div>
                                         <strong>{guest.name}</strong>
+                                        {accountScopeLabel(guest) && (
+                                            <small> · {accountScopeLabel(guest)}</small>
+                                        )}
                                         {guest.email && guest.email !== guest.name && (
                                             <div>
                                                 <small>{guest.email}</small>
@@ -203,13 +210,20 @@ export function Guests() {
                                                 <Flex gap={2} align="center" justify="flex-start" wrap>
                                                     <Button
                                                         variant="link"
-                                                        icon={item.pageType === 'post' ? postContent : pageIcon}
-                                                        onClick={() => app.go('read', item.pageId)}
+                                                        icon={
+                                                            item.pageType === 'wp_mem_db'
+                                                                ? databaseIcon
+                                                                : item.pageType === 'post'
+                                                                  ? postContent
+                                                                  : pageIcon
+                                                        }
+                                                        onClick={() => app.go(itemRoute(item), item.pageId)}
                                                     >
                                                         {item.pageTitle}
                                                     </Button>
                                                     <span>
                                                         {[
+                                                            objectTypeLabel(item.pageType),
                                                             levelLabel(item.level),
                                                             sourceLabel(item.source),
                                                             stateLabel(item.state, item.stateReason),
@@ -270,9 +284,10 @@ export function Guests() {
                     <Flex direction="column" expanded={false} justify="flex-start" gap={4} align="stretch">
                         <p>
                             This immediately revokes all remaining pending invitations ({confirmGuest.pendingCount}) and
-                            active page grants ({confirmGuest.activeCount}) for{' '}
-                            <strong>{confirmGuest.email || confirmGuest.name}</strong> across documents you manage. Their
-                            WordPress account and other guests&rsquo; access will not be affected.
+                            active grants ({confirmGuest.activeCount}) for{' '}
+                            <strong>{confirmGuest.email || confirmGuest.name}</strong> across pages, posts, records, and
+                            databases you manage. Their WordPress account and other guests&rsquo; access will not be
+                            affected.
                         </p>
                         <Flex justify="flex-end" gap={2}>
                             <Button variant="tertiary" disabled={busy} onClick={() => setConfirmGuest(null)}>

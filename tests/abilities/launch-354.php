@@ -259,9 +259,10 @@ mcp_assert( 1 === count( $set_b['preview']['grants'] ) && 'comment' === $set_b['
 $child_b = mcp_call(
 	'create-document',
 	array(
-		'title'    => 'Launch 354 Collab Child',
-		'parentId' => $parent_b_id,
-		'status'   => 'private',
+		'title'         => 'Launch 354 Collab Child',
+		'parentId'      => $parent_b_id,
+		'status'        => 'private',
+		'commentStatus' => 'open',
 	)
 );
 $child_b_id = (int) $child_b['id'];

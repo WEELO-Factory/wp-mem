@@ -1433,6 +1433,20 @@ function wp_mem_databases_query_accessible_record_posts( $db_id ) {
  * @return array<int, array{id: int, name: string}>
  */
 function wp_mem_databases_list_people() {
+	// Never expose the site member directory to scoped guest accounts (#357).
+	if ( function_exists( 'wp_mem_guest_is_scoped_guest' ) && wp_mem_guest_is_scoped_guest() ) {
+		$current = wp_get_current_user();
+		if ( ! ( $current instanceof WP_User ) || (int) $current->ID <= 0 ) {
+			return array();
+		}
+		return array(
+			array(
+				'id'   => (int) $current->ID,
+				'name' => '' !== trim( (string) $current->display_name ) ? (string) $current->display_name : (string) $current->user_login,
+			),
+		);
+	}
+
 	$users  = get_users(
 		array(
 			'fields'  => array( 'ID', 'display_name' ),

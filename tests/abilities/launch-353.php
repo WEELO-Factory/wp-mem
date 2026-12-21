@@ -270,6 +270,16 @@ $media_view = mcp_call( 'list-page-media', array( 'pageId' => $main_page ) );
 mcp_assert( 1 === (int) $media_view['count'] && 1 === count( $media_view['media'] ), 'list-page-media filters inaccessible sibling file before count' );
 mcp_assert( $main_att_id === (int) $media_view['media'][0]['attachmentId'], 'list-page-media returns only accessible attachment' );
 
+// Reconciled WordPress REST media lookup succeeds for authorized reader on parent private page,
+// while context=edit and write attempts stay denied (no global role elevation).
+$main_media_ok = rest_do_request( new WP_REST_Request( 'GET', '/wp/v2/media/' . $main_att_id ) );
+mcp_assert( 200 === $main_media_ok->get_status() && $main_att_id === (int) ( $main_media_ok->get_data()['id'] ?? 0 ), 'Authorized page reader can read associated attachment via /wp/v2/media/{id}' );
+$main_media_edit_ctx = new WP_REST_Request( 'GET', '/wp/v2/media/' . $main_att_id );
+$main_media_edit_ctx->set_param( 'context', 'edit' );
+mcp_assert( 403 === rest_do_request( $main_media_edit_ctx )->get_status(), 'Page reader cannot inspect media with edit context' );
+$main_media_del = rest_do_request( new WP_REST_Request( 'DELETE', '/wp/v2/media/' . $main_att_id ) );
+mcp_assert( 403 === $main_media_del->get_status(), 'Page reader cannot delete associated media' );
+
 $export_view = mcp_call( 'export-page', array( 'pageId' => $main_page, 'format' => 'markdown' ) );
 mcp_assert( false !== strpos( $export_view['content'], 'Alpha353 visible roadmap body.' ), 'Viewer can export readable page' );
 mcp_assert( false !== strpos( $export_view['content'], 'Roadmap Brief File' ), 'Viewer export includes permitted file' );
@@ -420,8 +430,62 @@ mcp_denied( 'export-database', array( 'databaseId' => $db_id, 'viewId' => $admin
 $db_search = mcp_call( 'search-workspace', array( 'q' => 'Perm353', 'type' => 'record' ) );
 mcp_assert( 1 === (int) $db_search['total'] && $ws_record_id === (int) $db_search['results'][0]['pageId'], 'Record search filters before counts and excludes private record' );
 
-// Upgrade reader to edit on database -> can edit workspace record & create shared view, still cannot read private record or manage DB access.
+// Upgrade reader to edit on database -> can edit workspace record, create/reopen/edit own draft record,
+// and still cannot read private record, other users' drafts, or manage DB access.
 wp_set_current_user( 1 );
+$admin_draft_record = wp_insert_post(
+	wp_slash(
+		array(
+			'post_type'    => 'wp_mem_record',
+			'post_title'   => 'Perm353 Admin Draft',
+			'post_content' => $block( 'AdminDraft353 secret note.' ),
+			'post_status'  => 'draft',
+			'post_author'  => 1,
+		)
+	),
+	true
+);
+mcp_assert( is_int( $admin_draft_record ) && $admin_draft_record > 0, 'Created admin draft record control' );
+update_post_meta( $admin_draft_record, '_wp_mem_db', $db_id );
+update_post_meta( $admin_draft_record, '_wp_mem_fields', wp_slash( array( 'status' => 'To do', 'notes' => 'AdminDraftSecret353' ) ) );
+
+$other_collab_id = wp_insert_user(
+	array(
+		'user_login'   => 'collab2_353',
+		'user_email'   => 'collab2_353@example.test',
+		'user_pass'    => wp_generate_password( 20 ),
+		'display_name' => 'Second Collaborator 353',
+		'role'         => 'subscriber',
+	)
+);
+$outsider_id = wp_insert_user(
+	array(
+		'user_login'   => 'outsider_353',
+		'user_email'   => 'outsider_353@example.test',
+		'user_pass'    => wp_generate_password( 20 ),
+		'display_name' => 'Outsider 353',
+		'role'         => 'subscriber',
+	)
+);
+mcp_assert( is_int( $other_collab_id ) && $other_collab_id > 0 && is_int( $outsider_id ) && $outsider_id > 0, 'Created collaborator and outsider control accounts' );
+
+// Attach a file to the workspace record to test record-parented media lookups as well.
+$rec_file = mcp_call(
+	'attach-file',
+	array(
+		'pageId' => $ws_record_id,
+		'upload' => array(
+			'filename'      => 'record-353-brief.pdf',
+			'contentBase64' => $pdf_base64,
+			'title'         => 'Record Brief File 353',
+		),
+		'label'  => 'Record Brief File 353',
+	)
+);
+$rec_att_id = (int) $rec_file['attachment']['id'];
+// Attaching the file saved the record. Use that revision for the next edit.
+$ws_record_rev = (int) mcp_call( 'get-record', array( 'databaseId' => $db_id, 'recordId' => $ws_record_id ) )['record']['revision'];
+
 mcp_call(
 	'update-page-grant',
 	array(
@@ -430,6 +494,21 @@ mcp_call(
 		'level'   => 'edit',
 	)
 );
+$collab2_grant = mcp_call(
+	'grant-page-access',
+	array(
+		'pageId' => $db_id,
+		'userId' => $other_collab_id,
+		'level'  => 'edit',
+	)
+);
+$collab2_grant_id = '';
+foreach ( $collab2_grant['grants'] as $g ) {
+	if ( (int) $g['userId'] === $other_collab_id ) {
+		$collab2_grant_id = (string) $g['id'];
+	}
+}
+
 wp_set_current_user( 3 );
 $db_edit_state = mcp_call( 'get-page-sharing', array( 'pageId' => $db_id ) );
 mcp_assert( 'edit' === $db_edit_state['level'] && false === $db_edit_state['access']['manage'], 'Database edit grant never grants manage' );
@@ -444,10 +523,96 @@ $edited_rec = mcp_call(
 );
 $ws_record_rev = (int) $edited_rec['record']['revision'];
 mcp_assert( 'In progress' === $edited_rec['record']['fields']['status'], 'Database editor can update readable workspace record' );
+mcp_assert( 200 === rest_do_request( new WP_REST_Request( 'GET', '/wp/v2/media/' . $rec_att_id ) )->get_status(), 'Database collaborator can read attachment on readable workspace record via /wp/v2/media/{id}' );
+
+// Limited collaborator without publish_pages adds a record -> saved as draft, stays visible, reopenable & editable.
+$collab_draft = mcp_call(
+	'create-record',
+	array(
+		'databaseId' => $db_id,
+		'title'      => 'Perm353 Collaborator Draft',
+		'visibility' => 'private',
+		'content'    => $block( 'CollabDraft353 initial body.' ),
+		'fields'     => array( 'status' => 'To do', 'notes' => 'CollabDraftNote353' ),
+	)
+);
+$collab_draft_id  = (int) $collab_draft['record']['id'];
+$collab_draft_rev = (int) $collab_draft['record']['revision'];
+mcp_assert( 'draft' === $collab_draft['record']['postStatus'] && true === $collab_draft['record']['canEdit'], 'Limited collaborator draft record is saved as editable draft without global role elevation' );
+
+$view_with_draft = mcp_call( 'query-view', array( 'databaseId' => $db_id ) );
+mcp_assert( 2 === (int) $view_with_draft['pagination']['total'] && in_array( $collab_draft_id, array_column( $view_with_draft['records'], 'id' ), true ), 'Creator draft stays visible in database view' );
+
+$reopened_draft = mcp_call( 'get-record', array( 'databaseId' => $db_id, 'recordId' => $collab_draft_id ) );
+mcp_assert( 'Perm353 Collaborator Draft' === $reopened_draft['record']['title'] && true === $reopened_draft['record']['canEdit'], 'Creator can reopen own draft via get-record' );
+$reopened_draft_doc = mcp_call( 'get-document', array( 'pageId' => $collab_draft_id ) );
+mcp_assert( true === $reopened_draft_doc['canEdit'] && false !== strpos( $reopened_draft_doc['html'], 'CollabDraft353 initial body.' ), 'Creator can reopen own draft via get-document' );
+$draft_sharing_state = mcp_call( 'get-page-sharing', array( 'pageId' => $collab_draft_id ) );
+mcp_assert( 'edit' === $draft_sharing_state['level'] && true === $draft_sharing_state['access']['edit'] && false === $draft_sharing_state['access']['manage'], 'Creator draft sharing state reports edit without manage' );
+
+$updated_draft = mcp_call(
+	'update-record',
+	array(
+		'databaseId' => $db_id,
+		'recordId'   => $collab_draft_id,
+		'revision'   => $collab_draft_rev,
+		'title'      => 'Perm353 Collaborator Draft Edited',
+		'fields'     => array( 'status' => 'Review', 'notes' => 'CollabDraftUpdated353' ),
+	)
+);
+$collab_draft_rev = (int) $updated_draft['record']['revision'];
+mcp_assert( 'Review' === $updated_draft['record']['fields']['status'] && 'Perm353 Collaborator Draft Edited' === $updated_draft['record']['title'], 'Creator can edit own draft properties' );
+$updated_draft_doc = mcp_call( 'update-document', array( 'pageId' => $collab_draft_id, 'content' => $block( 'CollabDraft353 edited body.' ) ) );
+mcp_assert( false !== strpos( $updated_draft_doc['html'], 'CollabDraft353 edited body.' ), 'Creator can edit own draft content' );
+
+// Search and CSV export include creator's draft while excluding admin private & draft records.
+$creator_search = mcp_call( 'search-workspace', array( 'q' => 'Perm353', 'type' => 'record' ) );
+$creator_search_ids = array_column( $creator_search['results'], 'pageId' );
+mcp_assert( in_array( $collab_draft_id, $creator_search_ids, true ) && in_array( $ws_record_id, $creator_search_ids, true ), 'Creator search finds workspace record and own draft' );
+mcp_assert( ! in_array( $priv_record_id, $creator_search_ids, true ) && ! in_array( $admin_draft_record, $creator_search_ids, true ), 'Creator search excludes admin private and draft records' );
+
+$creator_csv = mcp_call( 'export-database', array( 'databaseId' => $db_id ) );
+mcp_assert( 2 === (int) $creator_csv['rowCount'] && false !== strpos( $creator_csv['content'], 'Perm353 Collaborator Draft Edited' ), 'Creator CSV export includes own draft' );
+mcp_assert( false === strpos( $creator_csv['content'], 'Perm353 Hidden Record' ) && false === strpos( $creator_csv['content'], 'Perm353 Admin Draft' ), 'Creator CSV export excludes restricted records' );
+
+$draft_export = mcp_call( 'export-page', array( 'pageId' => $collab_draft_id, 'format' => 'markdown' ) );
+mcp_assert( false !== strpos( $draft_export['content'], 'CollabDraft353 edited body.' ), 'Creator can export own draft page' );
+
+// Verify indexed query agrees with non-indexed query.
+wp_set_current_user( 1 );
+wp_mem_index_install();
+wp_set_current_user( 3 );
+$indexed_view = mcp_call( 'query-view', array( 'databaseId' => $db_id ) );
+mcp_assert( 2 === (int) $indexed_view['pagination']['total'] && in_array( $collab_draft_id, array_column( $indexed_view['records'], 'id' ), true ), 'Indexed view preserves creator draft visibility' );
+
 mcp_denied( 'get-record', array( 'databaseId' => $db_id, 'recordId' => $priv_record_id ), 403 );
+mcp_denied( 'get-record', array( 'databaseId' => $db_id, 'recordId' => $admin_draft_record ), 403 );
 mcp_denied( 'grant-page-access', array( 'pageId' => $db_id, 'userId' => 2, 'level' => 'view' ), 403 );
 
-// Downgrade database access back to view -> edit immediately denied.
+// Second collaborator with edit on the same DB sees workspace record ONLY, never creator's draft or admin's restricted records.
+wp_set_current_user( $other_collab_id );
+$collab2_view = mcp_call( 'query-view', array( 'databaseId' => $db_id ) );
+mcp_assert( 1 === (int) $collab2_view['pagination']['total'] && array( $ws_record_id ) === array_column( $collab2_view['records'], 'id' ), 'Other DB collaborator cannot see creator draft or admin restricted records' );
+mcp_denied( 'get-record', array( 'databaseId' => $db_id, 'recordId' => $collab_draft_id ), 403 );
+mcp_denied( 'get-document', array( 'pageId' => $collab_draft_id ), 403 );
+mcp_denied( 'update-record', array( 'databaseId' => $db_id, 'recordId' => $collab_draft_id, 'revision' => $collab_draft_rev, 'title' => 'Hijack' ), 403 );
+$collab2_search = mcp_call( 'search-workspace', array( 'q' => 'CollabDraft', 'type' => 'record' ) );
+mcp_assert( 0 === (int) $collab2_search['total'], 'Other collaborator search never sees another collaborator draft' );
+
+// Unrelated outsider cannot access database, draft, media, search, or export.
+wp_set_current_user( $outsider_id );
+mcp_denied( 'get-database', array( 'databaseId' => $db_id ), 403 );
+mcp_denied( 'get-record', array( 'databaseId' => $db_id, 'recordId' => $collab_draft_id ), 403 );
+mcp_denied( 'export-database', array( 'databaseId' => $db_id ), 403 );
+mcp_assert( 403 === rest_do_request( new WP_REST_Request( 'GET', '/wp/v2/media/' . $main_att_id ) )->get_status(), 'Outsider denied private page media via /wp/v2/media/{id}' );
+mcp_assert( 403 === rest_do_request( new WP_REST_Request( 'GET', '/wp/v2/media/' . $rec_att_id ) )->get_status(), 'Outsider denied private database record media via /wp/v2/media/{id}' );
+$outsider_media_col = rest_do_request( new WP_REST_Request( 'GET', '/wp/v2/media' ) );
+$outsider_media_ids = is_array( $outsider_media_col->get_data() ) ? array_column( $outsider_media_col->get_data(), 'id' ) : array();
+mcp_assert( ! in_array( $main_att_id, $outsider_media_ids, true ) && ! in_array( $rec_att_id, $outsider_media_ids, true ), 'Outsider /wp/v2/media collection omits protected workspace attachments' );
+$outsider_search = mcp_call( 'search-workspace', array( 'q' => 'Perm353' ) );
+mcp_assert( 0 === (int) $outsider_search['total'], 'Outsider search returns zero Perm353 hits' );
+
+// Downgrade database access back to view -> edit AND unpublished draft access immediately denied.
 wp_set_current_user( 1 );
 mcp_call(
 	'update-page-grant',
@@ -457,8 +622,16 @@ mcp_call(
 		'level'   => 'view',
 	)
 );
+if ( '' !== $collab2_grant_id ) {
+	mcp_call( 'revoke-page-grant', array( 'pageId' => $db_id, 'grantId' => $collab2_grant_id ) );
+}
 wp_set_current_user( 3 );
 mcp_denied( 'update-record', array( 'databaseId' => $db_id, 'recordId' => $ws_record_id, 'revision' => $ws_record_rev, 'fields' => array( 'status' => 'Done' ) ), 403 );
+mcp_denied( 'get-record', array( 'databaseId' => $db_id, 'recordId' => $collab_draft_id ), 403 );
+mcp_denied( 'get-document', array( 'pageId' => $collab_draft_id ), 403 );
+mcp_denied( 'update-record', array( 'databaseId' => $db_id, 'recordId' => $collab_draft_id, 'revision' => $collab_draft_rev, 'title' => 'Post-downgrade edit' ), 403 );
+$view_after_downgrade = mcp_call( 'query-view', array( 'databaseId' => $db_id ) );
+mcp_assert( 1 === (int) $view_after_downgrade['pagination']['total'] && array( $ws_record_id ) === array_column( $view_after_downgrade['records'], 'id' ), 'Downgrade to view removes unpublished draft from view' );
 
 // Revoke both database and page grants -> full loss of access across content, files, views, search, and export.
 wp_set_current_user( 1 );
@@ -470,10 +643,13 @@ mcp_denied( 'get-page-sharing', array( 'pageId' => $main_page ), 403 );
 mcp_denied( 'get-document', array( 'pageId' => $main_page ), 403 );
 mcp_denied( 'list-page-media', array( 'pageId' => $main_page ), 403 );
 mcp_denied( 'export-page', array( 'pageId' => $main_page, 'format' => 'markdown' ), 403 );
+mcp_assert( 403 === rest_do_request( new WP_REST_Request( 'GET', '/wp/v2/media/' . $main_att_id ) )->get_status(), 'Revoked page reader loses /wp/v2/media/{id} access immediately' );
+mcp_assert( 403 === rest_do_request( new WP_REST_Request( 'GET', '/wp/v2/media/' . $rec_att_id ) )->get_status(), 'Revoked database reader loses record attachment /wp/v2/media/{id} access immediately' );
 mcp_denied( 'get-database', array( 'databaseId' => $db_id ), 403 );
 mcp_denied( 'query-view', array( 'databaseId' => $db_id ), 403 );
 mcp_denied( 'export-database', array( 'databaseId' => $db_id ), 403 );
 mcp_denied( 'get-record', array( 'databaseId' => $db_id, 'recordId' => $ws_record_id ), 403 );
+mcp_denied( 'get-record', array( 'databaseId' => $db_id, 'recordId' => $collab_draft_id ), 403 );
 $search_after = mcp_call( 'search-workspace', array( 'q' => 'Perm353' ) );
 mcp_assert( 0 === (int) $search_after['total'] && empty( $search_after['results'] ), 'Revocation removes all private pages and records from search' );
 

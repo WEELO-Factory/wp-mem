@@ -210,6 +210,129 @@ mcp_assert( empty( $after_expiry['links'] ), 'Expired link omitted from active l
 wp_set_current_user( 3 );
 mcp_denied( 'redeem-share-token', array( 'type' => 'link', 'token' => $exp_token, 'pageId' => $link_page_id ), 403 );
 
+// #59 Regression: fresh private page with WordPress default closed discussion.
+wp_set_current_user( 1 );
+$fresh_closed_link_page = wp_insert_post(
+	wp_slash(
+		array(
+			'post_type'    => 'page',
+			'post_title'   => 'Fresh Private Brief 59',
+			'post_content' => $block( 'Default closed discussion page.' ),
+			'post_status'  => 'private',
+			'post_author'  => 1,
+		)
+	),
+	true
+);
+mcp_assert( is_int( $fresh_closed_link_page ) && $fresh_closed_link_page > 0, 'Created fresh private page with WordPress default discussion setting' );
+mcp_assert( ! comments_open( $fresh_closed_link_page ), 'Fresh private page defaults to closed discussion in WordPress core' );
+
+$closed_admin_state = mcp_call( 'get-page-sharing', array( 'pageId' => $fresh_closed_link_page ) );
+mcp_assert( false === $closed_admin_state['page']['commentsOpen'], 'get-page-sharing exposes commentsOpen=false on fresh page' );
+mcp_assert( false === $closed_admin_state['access']['comment'], 'access.comment is false while discussion is closed' );
+mcp_assert( array( 'view', 'edit' ) === $closed_admin_state['resharing']['allowedGrantLevels'], 'allowedGrantLevels omits comment while discussion is closed' );
+mcp_assert( true === $closed_admin_state['resharing']['canEnableComments'], 'Owner sees canEnableComments=true' );
+
+// Issuing a comment link without enabling comments fails 409 and never opens comments silently.
+$closed_link_err = mcp_denied( 'create-share-link', array( 'pageId' => $fresh_closed_link_page, 'level' => 'comment' ), 409 );
+mcp_assert( 'wp_mem_comments_closed' === ( $closed_link_err['code'] ?? '' ), 'Closed discussion link creation returns wp_mem_comments_closed' );
+mcp_assert( ! comments_open( $fresh_closed_link_page ), 'Rejected comment link leaves discussion closed' );
+
+// Safe disclosure: unauthorized reader and view-capped delegate receive 403 (never 409 discussion conflict).
+wp_set_current_user( 3 );
+mcp_denied( 'create-share-link', array( 'pageId' => $fresh_closed_link_page, 'level' => 'comment' ), 403 );
+wp_set_current_user( 1 );
+mcp_call(
+	'set-resharing-policy',
+	array(
+		'pageId'    => $fresh_closed_link_page,
+		'mode'      => 'delegates',
+		'delegates' => array( array( 'userId' => 2, 'maxLevel' => 'view' ) ),
+	)
+);
+wp_set_current_user( 2 );
+$view_del_err = mcp_denied( 'create-share-link', array( 'pageId' => $fresh_closed_link_page, 'level' => 'comment' ), 403 );
+mcp_assert( 'wp_mem_resharing_level_exceeded' === ( $view_del_err['code'] ?? '' ), 'View-capped delegate gets level error before discussion check' );
+
+// Comment-capped delegate cannot override closed discussion with enableComments=true.
+wp_set_current_user( 1 );
+mcp_call(
+	'set-resharing-policy',
+	array(
+		'pageId'    => $fresh_closed_link_page,
+		'mode'      => 'delegates',
+		'delegates' => array( array( 'userId' => 2, 'maxLevel' => 'comment' ) ),
+	)
+);
+wp_set_current_user( 2 );
+$del_closed_state = mcp_call( 'get-page-sharing', array( 'pageId' => $fresh_closed_link_page ) );
+mcp_assert( false === $del_closed_state['resharing']['canEnableComments'], 'Delegate sees canEnableComments=false' );
+mcp_assert( array( 'view' ) === $del_closed_state['resharing']['allowedGrantLevels'], 'Comment-capped delegate only sees view while comments are closed' );
+mcp_denied( 'create-share-link', array( 'pageId' => $fresh_closed_link_page, 'level' => 'comment', 'enableComments' => true ), 403 );
+mcp_denied( 'create-share-link', array( 'pageId' => $fresh_closed_link_page, 'level' => 'comment' ), 409 );
+mcp_assert( ! comments_open( $fresh_closed_link_page ), 'Delegate cannot open comments on owner-closed page' );
+
+// Owner explicitly enables comments when creating the comment link; unrelated fresh page stays closed.
+wp_set_current_user( 1 );
+$unrelated_fresh_page = wp_insert_post(
+	wp_slash(
+		array(
+			'post_type'    => 'page',
+			'post_title'   => 'Unrelated Fresh Private 59',
+			'post_content' => $block( 'Stays private and closed.' ),
+			'post_status'  => 'private',
+			'post_author'  => 1,
+		)
+	),
+	true
+);
+$enabled_comment_link = mcp_call(
+	'create-share-link',
+	array(
+		'pageId'         => $fresh_closed_link_page,
+		'level'          => 'comment',
+		'label'          => 'Explicitly enabled comment link',
+		'enableComments' => true,
+	)
+);
+mcp_assert( true === $enabled_comment_link['commentsOpen'], 'Explicit enableComments opens discussion on target page' );
+mcp_assert( comments_open( $fresh_closed_link_page ) && ! comments_open( $unrelated_fresh_page ), 'Only target page comments opened; other page stays closed' );
+$fresh_comment_token = $extract_token( $enabled_comment_link['url'], 'wp_mem_share' );
+$fresh_comment_id    = $enabled_comment_link['link']['id'];
+
+// Reader redeems comment link, verifies effective comment access, and posts a comment without edit rights.
+wp_set_current_user( 3 );
+$redeemed_fresh = mcp_call( 'redeem-share-token', array( 'type' => 'link', 'token' => $fresh_comment_token, 'pageId' => $fresh_closed_link_page ) );
+mcp_assert( 'comment' === $redeemed_fresh['level'] && true === $redeemed_fresh['access']['comment'] && false === $redeemed_fresh['access']['edit'], 'Redeemed comment link reflects effective comment access' );
+$posted_59 = mcp_call( 'add-comment', array( 'pageId' => $fresh_closed_link_page, 'content' => 'Feedback via #59 comment link.' ) );
+mcp_assert( (int) $posted_59['commentId'] > 0, 'Comment link recipient can post comment when open' );
+mcp_denied( 'get-page-sharing', array( 'pageId' => $unrelated_fresh_page ), 403 );
+
+// Owner closes comments later -> effective rights degrade consistently to read/view (no unavailable comment promise).
+wp_set_current_user( 1 );
+mcp_call( 'set-discussion-settings', array( 'pageId' => $fresh_closed_link_page, 'commentsOpen' => false ) );
+wp_set_current_user( 3 );
+$degraded_state = mcp_call( 'get-page-sharing', array( 'pageId' => $fresh_closed_link_page ) );
+mcp_assert( 'read' === $degraded_state['level'] && false === $degraded_state['access']['comment'] && false === $degraded_state['controls']['discuss'], 'Closing discussion downgrades effective level and hides discuss for commenter' );
+$degraded_redeem = mcp_call( 'redeem-share-token', array( 'type' => 'link', 'token' => $fresh_comment_token, 'pageId' => $fresh_closed_link_page ) );
+mcp_assert( 'view' === $degraded_redeem['level'] && false === $degraded_redeem['access']['comment'], 'Redemption reports effective view level when discussion is closed' );
+$shared_when_closed = mcp_call( 'list-shared-pages' );
+$closed_entry       = array_values( array_filter( $shared_when_closed['pages'], static fn( $p ) => (int) $p['id'] === $fresh_closed_link_page ) );
+mcp_assert( 1 === count( $closed_entry ) && 'view' === $closed_entry[0]['level'], 'list-shared-pages reports effective view level while comments are closed' );
+mcp_denied( 'add-comment', array( 'pageId' => $fresh_closed_link_page, 'content' => 'Blocked after close' ), 403 );
+
+// Revoking the link removes link access while preserving an independent direct view grant.
+wp_set_current_user( 1 );
+$indep_grant = mcp_call( 'grant-page-access', array( 'pageId' => $fresh_closed_link_page, 'userId' => 3, 'level' => 'view' ) );
+$indep_id    = array_values( array_filter( $indep_grant['grants'], static fn( $g ) => 'direct' === $g['source'] ) )[0]['id'];
+mcp_call( 'revoke-share-link', array( 'pageId' => $fresh_closed_link_page, 'linkId' => $fresh_comment_id ) );
+wp_set_current_user( 3 );
+mcp_denied( 'redeem-share-token', array( 'type' => 'link', 'token' => $fresh_comment_token, 'pageId' => $fresh_closed_link_page ), 403 );
+$still_reads = mcp_call( 'get-page-sharing', array( 'pageId' => $fresh_closed_link_page ) );
+mcp_assert( true === $still_reads['access']['read'], 'Independent direct grant survives share link revocation' );
+wp_set_current_user( 1 );
+mcp_call( 'revoke-page-grant', array( 'pageId' => $fresh_closed_link_page, 'grantId' => $indep_id ) );
+
 mcp_feature( 59 );
 
 // =========================================================================
@@ -399,6 +522,75 @@ mcp_call( 'grant-page-access', array( 'pageId' => $pw_page_id, 'level' => 'edit'
 wp_set_current_user( 3 );
 mcp_denied( 'get-page-sharing', array( 'pageId' => $pw_page_id ), 403 );
 mcp_denied( 'get-live-session', array( 'pageId' => $pw_page_id ), 403 );
+
+// #60 Regression: comment invitations on fresh default closed-discussion page and acceptance after close.
+wp_set_current_user( 1 );
+$fresh_invite_page = wp_insert_post(
+	wp_slash(
+		array(
+			'post_type'    => 'page',
+			'post_title'   => 'Fresh Private Invite 60',
+			'post_content' => $block( 'Fresh private invite content.' ),
+			'post_status'  => 'private',
+			'post_author'  => 1,
+		)
+	),
+	true
+);
+mcp_assert( is_int( $fresh_invite_page ) && $fresh_invite_page > 0 && ! comments_open( $fresh_invite_page ), 'Created fresh closed-discussion page for #60' );
+
+$mail_before_blocked_invite = count( $read_mail() );
+$closed_invite_err          = mcp_denied(
+	'create-page-invite',
+	array(
+		'pageId' => $fresh_invite_page,
+		'email'  => 'reader@example.test',
+		'level'  => 'comment',
+	),
+	409
+);
+mcp_assert( 'wp_mem_comments_closed' === ( $closed_invite_err['code'] ?? '' ), 'Comment invite on closed page fails with wp_mem_comments_closed' );
+mcp_assert( count( $read_mail() ) === $mail_before_blocked_invite, 'Rejected comment invite sends no email' );
+mcp_assert( ! comments_open( $fresh_invite_page ), 'Rejected comment invite preserves closed discussion' );
+mcp_denied( 'grant-page-access', array( 'pageId' => $fresh_invite_page, 'userId' => 3, 'level' => 'comment' ), 409 );
+
+// Owner explicitly enables comments when issuing the invitation.
+$enabled_invite = mcp_call(
+	'create-page-invite',
+	array(
+		'pageId'         => $fresh_invite_page,
+		'email'          => 'reader@example.test',
+		'level'          => 'comment',
+		'enableComments' => true,
+	)
+);
+mcp_assert( true === $enabled_invite['commentsOpen'], 'enableComments opens discussion for comment invitation' );
+$enabled_inv_id    = $enabled_invite['invite']['id'];
+$enabled_inv_token = $extract_token( $enabled_invite['url'], 'wp_mem_invite' );
+
+// Owner explicitly closes comments BEFORE acceptance -> redemption reflects effective view-only rights!
+mcp_call( 'set-discussion-settings', array( 'pageId' => $fresh_invite_page, 'commentsOpen' => false ) );
+wp_set_current_user( 3 );
+$redeemed_closed_inv = mcp_call( 'redeem-share-token', array( 'type' => 'invite', 'token' => $enabled_inv_token ) );
+mcp_assert( true === $redeemed_closed_inv['redeemed'] && 'view' === $redeemed_closed_inv['level'], 'Accepting comment invite after owner closed discussion yields effective view level' );
+mcp_assert( true === $redeemed_closed_inv['access']['read'] && false === $redeemed_closed_inv['access']['comment'] && false === $redeemed_closed_inv['access']['edit'], 'Closed discussion prevents commenting without granting edit' );
+mcp_denied( 'add-comment', array( 'pageId' => $fresh_invite_page, 'content' => 'Blocked closed invite comment' ), 403 );
+
+// Owner reopens comments -> invited reviewer can comment without edit rights, then revocation removes access.
+wp_set_current_user( 1 );
+mcp_call( 'set-discussion-settings', array( 'pageId' => $fresh_invite_page, 'commentsOpen' => true ) );
+wp_set_current_user( 3 );
+$reopened_inv_state = mcp_call( 'get-page-sharing', array( 'pageId' => $fresh_invite_page ) );
+mcp_assert( 'comment' === $reopened_inv_state['level'] && true === $reopened_inv_state['access']['comment'] && false === $reopened_inv_state['access']['edit'], 'Reopening discussion restores comment rights for invited reviewer' );
+$inv_comment_60 = mcp_call( 'add-comment', array( 'pageId' => $fresh_invite_page, 'content' => 'Reviewer reply via #60 invite.' ) );
+mcp_assert( (int) $inv_comment_60['commentId'] > 0, 'Invited commenter posts reply when discussion is open' );
+mcp_denied( 'save-page-sync', array( 'pageId' => $fresh_invite_page, 'baseRevision' => 1, 'title' => 'Blocked' ), 403 );
+
+wp_set_current_user( 1 );
+mcp_call( 'revoke-page-invite', array( 'pageId' => $fresh_invite_page, 'inviteId' => $enabled_inv_id ) );
+wp_set_current_user( 3 );
+mcp_denied( 'get-page-sharing', array( 'pageId' => $fresh_invite_page ), 403 );
+mcp_denied( 'add-comment', array( 'pageId' => $fresh_invite_page, 'content' => 'Blocked after revoke' ), 403 );
 
 mcp_feature( 60 );
 

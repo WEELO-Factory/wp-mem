@@ -206,3 +206,104 @@ test('#355 WordPress Abilities REST enforces resharing policy for owner, delegat
     });
     expect(blockedAfter.status).toBe(403);
 });
+
+test('#355 lowering a delegate ceiling updates Share actions immediately, explains owner-only grants, and denies unauthorized revocation', async ({
+    page,
+    site,
+}) => {
+    const pageId = await site.createPage(
+        'Board Ceiling Brief',
+        BLOCK('Confidential Q4 board review.'),
+        { status: 'private', comment_status: 'open' }
+    );
+
+    // Owner delegates resharing to editor (user 2) with maxLevel = comment.
+    await site.open(page, 'read/' + pageId);
+    const ownerShare = await openShareDialog(page);
+    await ownerShare.getByLabel('Who can reshare').selectOption('delegates');
+    await ownerShare.getByLabel('Eligible editor').selectOption('2');
+    await ownerShare.getByLabel('Maximum access delegate can grant').selectOption('comment');
+    await ownerShare.getByRole('button', { name: 'Allow resharing', exact: true }).click();
+    await expect(ownerShare).toContainText('editor · up to Can comment');
+
+    // In a second browser, editor opens Share and creates both a comment grant for reader and a view link.
+    const editor = await site.login('editor');
+    await site.open(editor, 'read/' + pageId);
+    const editorShare = await openShareDialog(editor);
+    await editorShare.getByLabel('Access', { exact: true }).selectOption('comment');
+    await editorShare.getByLabel('Email address').fill('reader@example.test');
+    await editorShare.getByRole('button', { name: 'Grant access', exact: true }).click();
+    await expect(editorShare).toContainText('reader · comment');
+
+    await editorShare.getByLabel('Access', { exact: true }).selectOption('view');
+    await editorShare.getByLabel('Link label (optional)').fill('Delegate view link');
+    await editorShare.getByRole('button', { name: 'Create link', exact: true }).click();
+    await expect(editorShare).toContainText('Delegate view link · view');
+    await editorShare.getByRole('button', { name: 'Close' }).click();
+
+    // Capture the comment grant ID for direct REST & Abilities checks.
+    const adminSharing = await site.api('GET', `/wp-mem/v1/sharing/pages/${pageId}`);
+    const commentGrant = adminSharing.grants.find((g) => g.userId === 3);
+    expect(commentGrant?.level).toBe('comment');
+
+    // Owner reduces editor's maximum from Comment down to View.
+    await ownerShare.getByLabel('Eligible editor').selectOption('2');
+    await ownerShare.getByLabel('Maximum access delegate can grant').selectOption('view');
+    await ownerShare.getByRole('button', { name: 'Allow resharing', exact: true }).click();
+    await expect(ownerShare).toContainText('editor · up to Can view');
+
+    // Editor reopens Share without even reloading: pre-existing comment grant is read-only and explained,
+    // while the within-limit view link still offers Revoke and succeeds!
+    const reopenedShare = await openShareDialog(editor);
+    await expect(reopenedShare).toContainText('You can share this page with up to Can view access.');
+    const commentGrantRow = reopenedShare.locator(`[data-share-item="${commentGrant.id}"]`);
+    await expect(commentGrantRow).toContainText('reader · comment');
+    await expect(commentGrantRow).toContainText(/exceeds your current view sharing limit/i);
+    await expect(commentGrantRow).toContainText(/page owner or a site administrator/i);
+    await expect(commentGrantRow.getByRole('button', { name: 'Revoke' })).toHaveCount(0);
+    await expect(commentGrantRow.getByLabel('Access for reader')).toHaveCount(0);
+
+    const viewLinkRow = reopenedShare.locator('span', { hasText: 'Delegate view link · view' }).locator('..');
+    await expect(viewLinkRow.getByRole('button', { name: 'Revoke' })).toBeVisible();
+    await viewLinkRow.getByRole('button', { name: 'Revoke' }).click();
+    await expect(reopenedShare).not.toContainText('Delegate view link');
+    await expect(reopenedShare.locator('.components-notice.is-error')).toHaveCount(0);
+
+    // Direct REST and WordPress Abilities REST attempts by lowered delegate to revoke or downgrade the comment grant fail 403.
+    expect((await restCall(editor, 'DELETE', `/wp-mem/v1/sharing/pages/${pageId}/grants/${commentGrant.id}`)).status).toBe(403);
+    expect((await restCall(editor, 'PATCH', `/wp-mem/v1/sharing/pages/${pageId}/grants/${commentGrant.id}`, { level: 'view' })).status).toBe(403);
+    expect(
+        (
+            await restCall(
+                editor,
+                'DELETE',
+                `/wp-abilities/v1/abilities/wp-mem/revoke-page-grant/run?input[pageId]=${pageId}&input[grantId]=${commentGrant.id}`
+            )
+        ).status
+    ).toBe(403);
+    expect(
+        (
+            await restCall(editor, 'POST', '/wp-abilities/v1/abilities/wp-mem/update-page-grant/run', {
+                input: { pageId, grantId: commentGrant.id, level: 'view' },
+            })
+        ).status
+    ).toBe(403);
+
+    // Reader's pre-existing comment grant remains preserved until the owner explicitly changes or revokes it.
+    const reader = await site.login('reader');
+    await site.open(reader, 'read/' + pageId);
+    await expect(reader.locator('#wm-page-actions .wm-access-level')).toHaveText('Comment');
+
+    // Owner reopens Share, downgrades reader's comment grant to view, and revokes it cleanly.
+    await ownerShare.getByRole('button', { name: 'Close' }).click();
+    const ownerRefreshed = await openShareDialog(page);
+    await expect(ownerRefreshed).toContainText('reader · comment');
+    await ownerRefreshed.getByLabel('Access for reader').selectOption('view');
+    await expect(ownerRefreshed).toContainText('reader · view');
+    const ownerGrantRow = ownerRefreshed.locator(`[data-share-item="${commentGrant.id}"]`);
+    await ownerGrantRow.getByRole('button', { name: 'Revoke' }).click();
+    await expect(ownerRefreshed).not.toContainText('reader · view');
+
+    await site.open(reader, 'read/' + pageId);
+    await expect(reader.locator('#wm-content')).not.toContainText('Confidential Q4 board review.');
+});

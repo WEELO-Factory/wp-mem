@@ -12,6 +12,7 @@ function callPhp(fn, ...args) {
             '-r',
             `
                 define('ABSPATH', dirname($argv[1]) . '/');
+                function __( $text, $domain ) { return $text; }
                 require $argv[1];
                 $args = json_decode(stream_get_contents(STDIN), true, 512, JSON_THROW_ON_ERROR);
                 echo json_encode(call_user_func_array($argv[2], $args), JSON_THROW_ON_ERROR);
@@ -300,4 +301,99 @@ test('#357 invitation details are visible only to managers and the still-authori
         ]);
     `, guestModule], { encoding: 'utf8' });
     assert.deepEqual(JSON.parse(result), [true, true, false, true, false, false]);
+});
+
+test('#357 shared scoped object resolver supports pages and databases and rejects unsupported or trashed targets', () => {
+    const supported = callPhp('wp_mem_guest_supported_object_types');
+    assert.ok(supported.includes('page'));
+    assert.ok(supported.includes('post'));
+    assert.ok(supported.includes('wp_mem_record'));
+    assert.ok(supported.includes('wp_mem_db'));
+
+    // Target type + status validation.
+    assert.equal(callPhp('wp_mem_guest_is_supported_target', 'page', 'private'), true);
+    assert.equal(callPhp('wp_mem_guest_is_supported_target', 'wp_mem_db', 'private'), true);
+    assert.equal(callPhp('wp_mem_guest_is_supported_target', 'wp_mem_db', 'publish'), true);
+    assert.equal(callPhp('wp_mem_guest_is_supported_target', 'wp_mem_db', 'draft'), true);
+    assert.equal(callPhp('wp_mem_guest_is_supported_target', 'wp_mem_db', 'trash'), false);
+    assert.equal(callPhp('wp_mem_guest_is_supported_target', 'page', 'auto-draft'), false);
+    assert.equal(callPhp('wp_mem_guest_is_supported_target', 'attachment', 'inherit'), false);
+    assert.equal(callPhp('wp_mem_guest_is_supported_target', 'revision', 'inherit'), false);
+
+    // Target route & level descriptions.
+    assert.equal(callPhp('wp_mem_guest_target_route', 'wp_mem_db', 77), '#/database/77');
+    assert.equal(callPhp('wp_mem_guest_target_route', 'page', 42), '#/read/42');
+    assert.equal(callPhp('wp_mem_guest_level_description', 'view', 'wp_mem_db'), 'View one shared database');
+    assert.equal(callPhp('wp_mem_guest_level_description', 'edit', 'wp_mem_db'), 'Edit one shared database');
+
+    // Database invitation evaluation allows view/edit and rejects comment or unsupported target type.
+    const dbInvite = { ...baseInvite, page_id: 77, level: 'edit' };
+    const dbOnboard = callPhp('wp_mem_guest_evaluate_invite', {
+        invite: dbInvite,
+        now: 1_700_000_500,
+        targetPageId: 77,
+        targetPageValid: true,
+        targetPostType: 'wp_mem_db',
+        existingUserId: 0,
+        currentUserId: 0,
+        currentUserEmail: '',
+        hasActiveGrant: false,
+    });
+    assert.equal(dbOnboard.allowed, true);
+    assert.equal(dbOnboard.action, 'onboard_new_guest');
+    assert.equal(dbOnboard.level, 'edit');
+
+    const dbCommentRejected = callPhp('wp_mem_guest_evaluate_invite', {
+        invite: { ...dbInvite, level: 'comment' },
+        now: 1_700_000_500,
+        targetPageId: 77,
+        targetPageValid: true,
+        targetPostType: 'wp_mem_db',
+        existingUserId: 0,
+        currentUserId: 0,
+        currentUserEmail: '',
+        hasActiveGrant: false,
+    });
+    assert.equal(dbCommentRejected.allowed, false);
+    assert.equal(dbCommentRejected.code, 'wp_mem_invite_invalid');
+
+    const unsupportedTypeRejected = callPhp('wp_mem_guest_evaluate_invite', {
+        invite: dbInvite,
+        now: 1_700_000_500,
+        targetPageId: 77,
+        targetPageValid: true,
+        targetPostType: 'attachment',
+        existingUserId: 0,
+        currentUserId: 0,
+        currentUserEmail: '',
+        hasActiveGrant: false,
+    });
+    assert.equal(unsupportedTypeRejected.allowed, false);
+    assert.equal(unsupportedTypeRejected.code, 'wp_mem_invite_invalid');
+
+    // Database-scoped guest resource policy allows granted DB + workspace/own-draft records, denies unshared/private.
+    const dbCheck = (overrides) =>
+        callPhp('wp_mem_guest_resource_allowed', {
+            isScopedGuest: true,
+            resourceType: 'wp_mem_db',
+            resourceId: 77,
+            parentId: 0,
+            requestedAction: 'read',
+            grantedPages: { 77: 'edit' },
+            ...overrides,
+        });
+
+    assert.equal(dbCheck({ requestedAction: 'read' }), true);
+    assert.equal(dbCheck({ requestedAction: 'edit' }), true);
+    assert.equal(dbCheck({ requestedAction: 'comment' }), false);
+    assert.equal(dbCheck({ requestedAction: 'share' }), false);
+    assert.equal(dbCheck({ resourceId: 88 }), false, 'Unshared database must stay denied');
+    assert.equal(dbCheck({ resourceType: 'wp_mem_record', resourceId: 91, parentId: 77, requestedAction: 'read' }), true);
+    assert.equal(dbCheck({ resourceType: 'wp_mem_record', resourceId: 91, parentId: 77, requestedAction: 'edit' }), true);
+    assert.equal(dbCheck({ resourceType: 'wp_mem_record', resourceId: 92, parentId: 77, isOwnDraft: true, requestedAction: 'edit' }), true);
+    assert.equal(dbCheck({ resourceType: 'wp_mem_record', resourceId: 93, parentId: 77, isRestricted: true, requestedAction: 'read' }), false);
+    assert.equal(dbCheck({ resourceType: 'wp_mem_record', resourceId: 94, parentId: 88, requestedAction: 'read' }), false);
+    assert.equal(dbCheck({ resourceType: 'wp_mem_record', resourceId: 92, parentId: 77, grantedPages: { 77: 'view' }, isOwnDraft: true, requestedAction: 'read' }), false);
+    assert.equal(dbCheck({ resourceType: 'wp_mem_record', resourceId: 91, parentId: 77, grantedPages: { 77: 'view' }, requestedAction: 'edit' }), false);
+    assert.equal(dbCheck({ resourceType: 'page', resourceId: 42, requestedAction: 'read' }), false, 'Unshared page must stay denied');
 });

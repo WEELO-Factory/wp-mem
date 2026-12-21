@@ -76,7 +76,10 @@ test('#358 cancelling a pending invite stops its link and removing all access cl
     site,
 }) => {
     const pendingPage = await site.createPage('Pending Proposal', BLOCK('Pending proposal text.'), { status: 'private' });
-    const activePage = await site.createPage('Active Proposal', BLOCK('Active proposal text.'), { status: 'private' });
+    const activePage = await site.createPage('Active Proposal', BLOCK('Active proposal text.'), {
+        status: 'private',
+        comment_status: 'open',
+    });
     const secondPending = await site.createPage('Second Pending', BLOCK('Second pending text.'), { status: 'private' });
 
     const invPending = await site.post(`/wp-mem/v1/sharing/pages/${pendingPage}/invites`, {
@@ -209,4 +212,145 @@ test('#358 non-owner cannot list or revoke guest access while authorized owner a
     await site.open(reader, 'read/' + vaultPage);
     await expect(reader.locator('#wm-content')).not.toContainText('Vault secret body.');
     await expect(reader.locator('#wm-content')).toContainText(/not available|permission|failed/i);
+});
+
+test('#358 guest inventory lists and revokes mixed page and database access across owner and guest sessions', async ({
+    page,
+    site,
+}) => {
+    const sharedPageId = await site.createPage('Mixed358 Page', BLOCK('Mixed358 page content.'), {
+        status: 'private',
+    });
+    const { database: activeDb } = await site.post('/wp-mem/v1/databases', {
+        title: 'Mixed358 Active DB',
+        visibility: 'private',
+    });
+    await site.post(`/wp-mem/v1/databases/${activeDb.id}/records`, {
+        title: 'Mixed358 DB Row',
+        visibility: 'workspace',
+        fields: { status: 'To do', notes: 'Active DB row for external guest.' },
+    });
+    const { database: pendingDb } = await site.post('/wp-mem/v1/databases', {
+        title: 'Mixed358 Pending DB',
+        visibility: 'private',
+    });
+
+    const guestEmail = 'mixed-guest-358@example.test';
+    const invPage = await site.post(`/wp-mem/v1/sharing/pages/${sharedPageId}/invites`, {
+        email: guestEmail,
+        level: 'view',
+        expires_in_days: 7,
+    });
+    const invActiveDb = await site.post(`/wp-mem/v1/sharing/pages/${activeDb.id}/invites`, {
+        email: guestEmail,
+        level: 'edit',
+        expires_in_days: 7,
+    });
+    const invPendingDb = await site.post(`/wp-mem/v1/sharing/pages/${pendingDb.id}/invites`, {
+        email: guestEmail,
+        level: 'view',
+        expires_in_days: 7,
+    });
+    const pendingDbToken = new URL(invPendingDb.url).searchParams.get('wp_mem_invite');
+    expect(pendingDbToken).toBeTruthy();
+
+    // Fresh external guest onboards via page invite, then accepts the active database invite (leaving Pending DB pending).
+    const guest = await site.visitor();
+    await guest.goto(invPage.url);
+    await expect(guest.locator('#wp-mem-guest-form')).toBeVisible();
+    await guest.getByLabel('Your name').fill('Morgan Mixed Guest');
+    await guest.getByLabel('Choose a password').fill('MixedGuestPass!2026');
+    await guest.getByRole('button', { name: 'Create guest account' }).click();
+    await expect(guest.locator('article h1')).toHaveText('Mixed358 Page');
+
+    await guest.goto(invActiveDb.url);
+    await expect(guest).toHaveURL(new RegExp(`#/database/${activeDb.id}$`));
+    await expect(guest.getByRole('heading', { name: 'Mixed358 Active DB', level: 1 })).toBeVisible();
+    await expect(guest.locator('#wm-content')).toContainText('Mixed358 DB Row');
+
+    // Owner opens Guest access inventory: distinguishes Guest account and lists page + active DB + pending DB with no secret leak.
+    await site.open(page, 'home');
+    await openGuests(page);
+    const guestCard = page.locator('[data-guest-key]').filter({ hasText: guestEmail });
+    await expect(guestCard).toBeVisible();
+    await expect(guestCard).toContainText('Guest account');
+    await expect(page.locator('[data-wm-view="guests"]')).not.toContainText(pendingDbToken);
+
+    const pageRow = guestCard.locator('[data-entry-id^="grant:' + sharedPageId + ':"]');
+    const activeDbRow = guestCard.locator('[data-entry-id^="grant:' + activeDb.id + ':"]');
+    const pendingDbRow = guestCard.locator('[data-entry-id^="invite:' + pendingDb.id + ':"]');
+    await expect(pageRow).toContainText('Page · Can view · Invited · Active');
+    await expect(activeDbRow).toContainText('Database · Can edit · Invited · Active');
+    await expect(pendingDbRow).toContainText('Database · Can view · Invited · Pending');
+
+    // Clicking the database item in the guest inventory routes to #/database/{id}.
+    await activeDbRow.getByRole('button', { name: 'Mixed358 Active DB', exact: true }).click();
+    await expect(page).toHaveURL(new RegExp(`#/database/${activeDb.id}$`));
+    await expect(page.getByRole('heading', { name: 'Mixed358 Active DB', level: 1 })).toBeVisible();
+
+    // Return to Guests inventory and revoke ONLY the active database grant.
+    await openGuests(page);
+    const guestCard2 = page.locator('[data-guest-key]').filter({ hasText: guestEmail });
+    const activeDbRow2 = guestCard2.locator('[data-entry-id^="grant:' + activeDb.id + ':"]');
+    await activeDbRow2.getByRole('button', { name: /Revoke/ }).click();
+    await expect(page.locator('.wm-notifications')).toContainText(/Revoked/i);
+    await expect(activeDbRow2).toContainText('Ended (revoked)');
+
+    // Guest's open database session immediately loses DB access on reload, while the shared page stays usable.
+    await guest.reload();
+    await expect(guest.locator('#wm-sidebar')).toBeVisible();
+    await expect(guest.locator('#wm-content')).not.toContainText('Mixed358 DB Row');
+    await expect(guest.locator('#wm-content')).toContainText(/not available|permission|do not have access|failed/i);
+
+    await site.open(guest, 'read/' + sharedPageId);
+    await expect(guest.locator('article h1')).toHaveText('Mixed358 Page');
+    await expect(guest.locator('.wm-doc-body')).toContainText('Mixed358 page content.');
+
+    // Owner clicks Remove all access -> revokes remaining page grant + pending DB invite while preserving guest's WP account.
+    await guestCard2.getByRole('button', { name: 'Remove all access', exact: true }).click();
+    const confirmModal = page.getByRole('dialog', { name: /Remove all access/i });
+    await expect(confirmModal).toBeVisible();
+    await confirmModal.getByRole('button', { name: 'Confirm removal', exact: true }).click();
+    await expect(confirmModal).toBeHidden();
+    await expect(page.locator('.wm-notifications')).toContainText(/Removed remaining access/i);
+    await expect(guestCard2.getByRole('button', { name: 'Remove all access', exact: true })).toHaveCount(0);
+
+    // Verify guest loses the remaining page, cannot redeem pending DB invite, and retains their WP account/session.
+    await guest.reload();
+    await expect(guest.locator('#wm-content')).not.toContainText('Mixed358 page content.');
+    await expect(guest.locator('#wm-content')).toContainText(/not available|permission|failed/i);
+
+    await guest.goto(invPendingDb.url);
+    await expect(guest.locator('#wm-sidebar')).toBeVisible();
+    await expect(guest.locator('.wm-notifications')).toContainText(/revoked|invalid/i);
+
+    await site.open(guest, 'home');
+    await expect(guest.locator('#wm-content h1')).toContainText(/Good /);
+
+    // Owner Abilities REST confirms zero open access remaining for this guest across all types.
+    const ownerInventory = await site.api('GET', abilityRoute('list-guest-access') + '?input[guest]=' + encodeURIComponent(guestEmail));
+    const remainingOpen = ownerInventory.items.filter((i) => i.state === 'active' || i.state === 'pending');
+    expect(remainingOpen).toEqual([]);
+
+    // Non-owner manager (editor) cannot list or revoke Admin's database guest access.
+    await site.post(`/wp-mem/v1/sharing/pages/${activeDb.id}/grants`, {
+        email: 'reader@example.test',
+        level: 'view',
+    });
+    const editor = await site.login('editor');
+    const editorNonce = await (await editor.request.get('/wp-admin/admin-ajax.php?action=rest-nonce')).text();
+    const editorDbList = await editor.request.get('/', {
+        headers: { 'X-WP-Nonce': editorNonce },
+        params: { rest_route: abilityRoute('list-guest-access'), 'input[pageId]': String(activeDb.id) },
+    });
+    expect(editorDbList.status()).toBe(403);
+    const editorRevoke = await editor.request.fetch('/', {
+        method: 'DELETE',
+        headers: { 'X-WP-Nonce': editorNonce },
+        params: { rest_route: abilityRoute('revoke-guest-access'), 'input[email]': 'reader@example.test' },
+    });
+    expect(editorRevoke.ok()).toBe(true);
+    expect((await editorRevoke.json()).revokedCount).toBe(0);
+    const ownerDbInventory = await site.api('GET', abilityRoute('list-guest-access') + '?input[pageId]=' + activeDb.id);
+    expect(ownerDbInventory.items.some((i) => i.guestEmail === 'reader@example.test' && i.state === 'active')).toBe(true);
 });
