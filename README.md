@@ -1,20 +1,20 @@
 # wp-mem · Notion parity
 
-[wp-mem 0.0.8](https://github.com/WEELO-Factory/wp-mem/tree/c1bec4c19b029c8597c4da8019383954b0ba342f) · 2026-12-21 12:36 UTC · [Refresh runs](https://github.com/WEELO-Factory/wp-mem/actions/workflows/parity.yml) · [History](https://github.com/WEELO-Factory/wp-mem/commits/parity/) · [Download interactive dashboard](https://github.com/WEELO-Factory/wp-mem/raw/refs/heads/parity/index.html)
+[wp-mem 0.0.8](https://github.com/WEELO-Factory/wp-mem/tree/c1bec4c19b029c8597c4da8019383954b0ba342f) · 2026-12-21 12:40 UTC · [Refresh runs](https://github.com/WEELO-Factory/wp-mem/actions/workflows/parity.yml) · [History](https://github.com/WEELO-Factory/wp-mem/commits/parity/) · [Download interactive dashboard](https://github.com/WEELO-Factory/wp-mem/raw/refs/heads/parity/index.html)
 
-**26 of 326 verified** · 88 features tracked · 47 issues completed · 201/255 QA checks confirmed
+**29 of 326 verified** · 88 features tracked · 43 issues completed · 203/255 QA checks confirmed
 
 ![Parity status by scope, with exact counts in the following table](overview.svg)
 
 | Scope | Features | Verified | Needs QA | Open | Gap | Untracked |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| All features | 326 | **26** | 21 | 0 | 41 | 238 |
-| Launch | 88 | **26** | 21 | 0 | 41 | 0 |
-| Must-have | 73 | **23** | 19 | 0 | 31 | 0 |
+| All features | 326 | **29** | 14 | 0 | 45 | 238 |
+| Launch | 88 | **29** | 14 | 0 | 45 | 0 |
+| Must-have | 73 | **26** | 12 | 0 | 35 | 0 |
 | Nice-to-have | 185 | **0** | 0 | 0 | 0 | 185 |
 | Settings & admin | 68 | **3** | 2 | 0 | 10 | 53 |
 
-Launch combines must-haves and launch settings. It overlaps the other groups. **26/88 launch features verified.** [Browse launch settings](#launch-queue) · [Must-haves](#must-have--73) · [Full catalog](https://github.com/WEELO-Factory/wp-mem/blob/main/FEATURES.md)
+Launch combines must-haves and launch settings. It overlaps the other groups. **29/88 launch features verified.** [Browse launch settings](#launch-queue) · [Must-haves](#must-have--73) · [Full catalog](https://github.com/WEELO-Factory/wp-mem/blob/main/FEATURES.md)
 
 **Test run** · 496 passed · 0 failed · 0 skipped. Of those, 442 passing tests link directly to catalog issues. [See the tests](https://github.com/WEELO-Factory/wp-mem/tree/c1bec4c19b029c8597c4da8019383954b0ba342f/tests)
 
@@ -35,6 +35,10 @@ A completed issue needs a passing test, completed QA checklist and `parity:verif
 | [157](https://www.notion.com/product/all-features#feature-5SMagZZwiKlA1X9664oM89) | Keyboard navigation and editing commands | Gap | [Yes](https://wordpress.org/documentation/article/keyboard-shortcuts-block-editor/) | 4/4 | 3/3 | [#17](https://github.com/WEELO-Factory/wp-mem/issues/17) |
 | [073](https://www.notion.com/product/all-features#feature-21xJ1krZncDc1SUo5jD3QR) | High-contrast reading and editing | Gap | [Partial](https://github.com/WordPress/WordPress/blob/7.2/wp-includes/css/dist/block-editor/style.css#L1288-L1301) | 5/5 | 2/3 | [#18](https://github.com/WEELO-Factory/wp-mem/issues/18) |
 | [299](https://www.notion.com/product/all-features#feature-292gTpWLpfMaIB4C8HxnpR) | Reusable page templates | Gap | [Yes](https://wordpress.org/documentation/article/block-pattern/) | 4/4 | 3/3 | [#19](https://github.com/WEELO-Factory/wp-mem/issues/19) |
+| [192](https://www.notion.com/product/all-features#feature-6xUmMljPduYQZYViZg73E7) | Move a page to a new parent | Gap | [Yes](https://wordpress.org/documentation/article/create-pages/) | 4/4 | 2/3 | [#22](https://github.com/WEELO-Factory/wp-mem/issues/22) |
+| [106](https://www.notion.com/product/all-features#feature-3MAjJw3t37ihx3FFkPHgul) | Make a copy of a page | Gap | [Partial](https://github.com/WordPress/WordPress/blob/7.2/wp-includes/build/scripts/core-actions/index.php#L22-L75) | 4/4 | 2/2 | [#23](https://github.com/WEELO-Factory/wp-mem/issues/23) |
+| [162](https://www.notion.com/product/all-features#feature-2im1E7m6TtMXhTbC0CHxeq) | Standalone page references in a document | Gap | [Yes](https://developer.wordpress.org/block-editor/reference-guides/core-blocks/) | 3/3 | 2/3 | [#25](https://github.com/WEELO-Factory/wp-mem/issues/25) |
+| [038](https://www.notion.com/product/all-features#feature-5MAZyEiZkmGpvccXfEyF5Z) | Backlinks to pages that cite the current page | Gap | [No](https://wordpress.org/documentation/article/trackbacks-and-pingbacks/) | 4/4 | 2/3 | [#26](https://github.com/WEELO-Factory/wp-mem/issues/26) |
 | [274](https://www.notion.com/product/all-features#feature-7M74DoGkNYfa8BuK7jdj2t) | A sidebar for browsing pages | Gap | [Partial](https://wordpress.org/documentation/article/site-editor-pages/) | 3/3 | 0/3 | [#29](https://github.com/WEELO-Factory/wp-mem/issues/29) |
 | [276](https://www.notion.com/product/all-features#feature-5wA3RHJh2J6wttzPbYVaDp) | Separate personal and shared areas in the sidebar | Gap | [No](https://wordpress.org/documentation/article/site-editor-pages/) | 5/5 | 0/2 | [#30](https://github.com/WEELO-Factory/wp-mem/issues/30) |
 | [120](https://www.notion.com/product/all-features#feature-3ftPibBro5hufG1A3PcJRZ) | Pin frequently used pages | Gap | [No](https://wordpress.org/documentation/article/site-editor-pages/) | 4/4 | 2/2 | [#31](https://github.com/WEELO-Factory/wp-mem/issues/31) |
@@ -97,17 +101,17 @@ Every launch feature has an issue.
 </details>
 
 <details>
-<summary><strong>Pages, navigation and search</strong> · 8/20 verified · 20 tracked</summary>
+<summary><strong>Pages, navigation and search</strong> · 9/20 verified · 20 tracked</summary>
 
 | Notion | Feature | Status | WP core | Tests passed | QA checks | GitHub |
 | --- | --- | --- | --- | ---: | ---: | --- |
-| [223](https://www.notion.com/product/all-features#feature-3owtsRuQ5df7v5hWADBJR) | Create, organize and manage pages | Needs QA | [Yes](https://wordpress.org/documentation/article/pages-screen/) | 4/4 | 2/3 | [#20](https://github.com/WEELO-Factory/wp-mem/issues/20) |
+| [223](https://www.notion.com/product/all-features#feature-3owtsRuQ5df7v5hWADBJR) | Create, organize and manage pages | Verified | [Yes](https://wordpress.org/documentation/article/pages-screen/) | 4/4 | 3/3 | [#20](https://github.com/WEELO-Factory/wp-mem/issues/20) |
 | [197](https://www.notion.com/product/all-features#feature-6fFE9q4ZeN2qgvb7ELqgMC) | Nest pages under one another | Verified | [Yes](https://wordpress.org/documentation/article/create-pages/) | 3/3 | 3/3 | [#21](https://github.com/WEELO-Factory/wp-mem/issues/21) |
-| [192](https://www.notion.com/product/all-features#feature-6xUmMljPduYQZYViZg73E7) | Move a page to a new parent | Needs QA | [Yes](https://wordpress.org/documentation/article/create-pages/) | 4/4 | 2/3 | [#22](https://github.com/WEELO-Factory/wp-mem/issues/22) |
-| [106](https://www.notion.com/product/all-features#feature-3MAjJw3t37ihx3FFkPHgul) | Make a copy of a page | Needs QA | [Partial](https://github.com/WordPress/WordPress/blob/7.2/wp-includes/build/scripts/core-actions/index.php#L22-L75) | 4/4 | 2/2 | [#23](https://github.com/WEELO-Factory/wp-mem/issues/23) |
+| [192](https://www.notion.com/product/all-features#feature-6xUmMljPduYQZYViZg73E7) | Move a page to a new parent | Gap | [Yes](https://wordpress.org/documentation/article/create-pages/) | 4/4 | 2/3 | [#22](https://github.com/WEELO-Factory/wp-mem/issues/22) |
+| [106](https://www.notion.com/product/all-features#feature-3MAjJw3t37ihx3FFkPHgul) | Make a copy of a page | Gap | [Partial](https://github.com/WordPress/WordPress/blob/7.2/wp-includes/build/scripts/core-actions/index.php#L22-L75) | 4/4 | 2/2 | [#23](https://github.com/WEELO-Factory/wp-mem/issues/23) |
 | [222](https://www.notion.com/product/all-features#feature-2DaGth31ra9BWJ5D8i1qkh) | Links between pages | Verified | [Yes](https://wordpress.org/documentation/article/link-editing/) | 4/4 | 3/3 | [#24](https://github.com/WEELO-Factory/wp-mem/issues/24) |
-| [162](https://www.notion.com/product/all-features#feature-2im1E7m6TtMXhTbC0CHxeq) | Standalone page references in a document | Needs QA | [Yes](https://developer.wordpress.org/block-editor/reference-guides/core-blocks/) | 3/3 | 2/3 | [#25](https://github.com/WEELO-Factory/wp-mem/issues/25) |
-| [038](https://www.notion.com/product/all-features#feature-5MAZyEiZkmGpvccXfEyF5Z) | Backlinks to pages that cite the current page | Needs QA | [No](https://wordpress.org/documentation/article/trackbacks-and-pingbacks/) | 4/4 | 3/3 | [#26](https://github.com/WEELO-Factory/wp-mem/issues/26) |
+| [162](https://www.notion.com/product/all-features#feature-2im1E7m6TtMXhTbC0CHxeq) | Standalone page references in a document | Gap | [Yes](https://developer.wordpress.org/block-editor/reference-guides/core-blocks/) | 3/3 | 2/3 | [#25](https://github.com/WEELO-Factory/wp-mem/issues/25) |
+| [038](https://www.notion.com/product/all-features#feature-5MAZyEiZkmGpvccXfEyF5Z) | Backlinks to pages that cite the current page | Gap | [No](https://wordpress.org/documentation/article/trackbacks-and-pingbacks/) | 4/4 | 2/3 | [#26](https://github.com/WEELO-Factory/wp-mem/issues/26) |
 | [074](https://www.notion.com/product/all-features#feature-1AUy4KjtMCJfwBfYgW0RPv) | Copy a link to a specific block | Verified | [Partial](https://wordpress.org/documentation/article/page-jumps/) | 8/8 | 3/3 | [#27](https://github.com/WEELO-Factory/wp-mem/issues/27) |
 | [047](https://www.notion.com/product/all-features#feature-2AESpSFm2z8vdwSX6SMJrX) | Show the path to parent pages | Verified | [Yes](https://wordpress.org/documentation/article/breadcrumbs-block/) | 4/4 | 3/3 | [#28](https://github.com/WEELO-Factory/wp-mem/issues/28) |
 | [274](https://www.notion.com/product/all-features#feature-7M74DoGkNYfa8BuK7jdj2t) | A sidebar for browsing pages | Gap | [Partial](https://wordpress.org/documentation/article/site-editor-pages/) | 3/3 | 0/3 | [#29](https://github.com/WEELO-Factory/wp-mem/issues/29) |
@@ -171,7 +175,7 @@ Every launch feature has an issue.
 </details>
 
 <details>
-<summary><strong>Portability and recovery</strong> · 0/7 verified · 7 tracked</summary>
+<summary><strong>Portability and recovery</strong> · 2/7 verified · 7 tracked</summary>
 
 | Notion | Feature | Status | WP core | Tests passed | QA checks | GitHub |
 | --- | --- | --- | --- | ---: | ---: | --- |
@@ -180,8 +184,8 @@ Every launch feature has an issue.
 | [077](https://www.notion.com/product/all-features#feature-5bHzqhze97H9pbTXnt5HuJ) | Turn CSV files into databases | Needs QA | [No](https://wordpress.org/documentation/article/tools-import-screen/) | 3/3 | 3/3 | [#72](https://github.com/WEELO-Factory/wp-mem/issues/72) |
 | [218](https://www.notion.com/product/all-features#feature-7LHRIeZkRmagos1tIBkFwY) | Download individual pages in usable formats | Needs QA | [No](https://wordpress.org/documentation/article/tools-export-screen/) | 3/3 | 2/2 | [#73](https://github.com/WEELO-Factory/wp-mem/issues/73) |
 | [090](https://www.notion.com/product/all-features#feature-fz4DbsjcMg7zdjmnbAI5d) | Download a database or view as CSV | Needs QA | [No](https://wordpress.org/documentation/article/tools-export-screen/) | 4/4 | 3/3 | [#74](https://github.com/WEELO-Factory/wp-mem/issues/74) |
-| [303](https://www.notion.com/product/all-features#feature-5UK2CIYovMuSZ1Pf5M2qKl) | Recover deleted pages from the trash | Needs QA | [Yes](https://wordpress.org/documentation/article/pages-screen/) | 4/4 | 2/3 | [#75](https://github.com/WEELO-Factory/wp-mem/issues/75) |
-| [310](https://www.notion.com/product/all-features#feature-63naTkSV4e2MxGJoooUmxj) | Inspect and restore earlier page revisions | Needs QA | [Yes](https://wordpress.org/documentation/article/revisions/) | 4/4 | 2/3 | [#76](https://github.com/WEELO-Factory/wp-mem/issues/76) |
+| [303](https://www.notion.com/product/all-features#feature-5UK2CIYovMuSZ1Pf5M2qKl) | Recover deleted pages from the trash | Verified | [Yes](https://wordpress.org/documentation/article/pages-screen/) | 4/4 | 3/3 | [#75](https://github.com/WEELO-Factory/wp-mem/issues/75) |
+| [310](https://www.notion.com/product/all-features#feature-63naTkSV4e2MxGJoooUmxj) | Inspect and restore earlier page revisions | Verified | [Yes](https://wordpress.org/documentation/article/revisions/) | 4/4 | 3/3 | [#76](https://github.com/WEELO-Factory/wp-mem/issues/76) |
 
 </details>
 
