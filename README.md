@@ -1,18 +1,18 @@
 # wp-mem · Notion parity
 
-[wp-mem 0.0.8](https://github.com/WEELO-Factory/wp-mem/tree/c1bec4c19b029c8597c4da8019383954b0ba342f) · 2026-12-21 12:31 UTC · [Refresh runs](https://github.com/WEELO-Factory/wp-mem/actions/workflows/parity.yml) · [History](https://github.com/WEELO-Factory/wp-mem/commits/parity/) · [Download interactive dashboard](https://github.com/WEELO-Factory/wp-mem/raw/refs/heads/parity/index.html)
+[wp-mem 0.0.8](https://github.com/WEELO-Factory/wp-mem/tree/c1bec4c19b029c8597c4da8019383954b0ba342f) · 2026-12-21 12:32 UTC · [Refresh runs](https://github.com/WEELO-Factory/wp-mem/actions/workflows/parity.yml) · [History](https://github.com/WEELO-Factory/wp-mem/commits/parity/) · [Download interactive dashboard](https://github.com/WEELO-Factory/wp-mem/raw/refs/heads/parity/index.html)
 
-**25 of 326 verified** · 88 features tracked · 61 issues completed · 175/255 QA checks confirmed
+**25 of 326 verified** · 88 features tracked · 59 issues completed · 180/255 QA checks confirmed
 
 ![Parity status by scope, with exact counts in the following table](overview.svg)
 
 | Scope | Features | Verified | Needs QA | Open | Gap | Untracked |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| All features | 326 | **25** | 36 | 0 | 27 | 238 |
-| Launch | 88 | **25** | 36 | 0 | 27 | 0 |
+| All features | 326 | **25** | 34 | 0 | 29 | 238 |
+| Launch | 88 | **25** | 34 | 0 | 29 | 0 |
 | Must-have | 73 | **23** | 26 | 0 | 24 | 0 |
 | Nice-to-have | 185 | **0** | 0 | 0 | 0 | 185 |
-| Settings & admin | 68 | **2** | 10 | 0 | 3 | 53 |
+| Settings & admin | 68 | **2** | 8 | 0 | 5 | 53 |
 
 Launch combines must-haves and launch settings. It overlaps the other groups. **25/88 launch features verified.** [Browse launch settings](#launch-queue) · [Must-haves](#must-have--73) · [Full catalog](https://github.com/WEELO-Factory/wp-mem/blob/main/FEATURES.md)
 
@@ -51,6 +51,8 @@ A completed issue needs a passing test, completed QA checklist and `parity:verif
 | [170](https://www.notion.com/product/all-features#feature-gdbdgNqlwutcBzlJKNDG3) | **Launch** · Sign-in options | Gap | [Partial](https://github.com/WordPress/WordPress/blob/7.2/wp-includes/default-filters.php#L530-L532) | 6/6 | 3/4 | [#348](https://github.com/WEELO-Factory/wp-mem/issues/348) |
 | [306](https://www.notion.com/product/all-features#feature-4QfFIv2EVfXEFs28gUr49H) | **Launch** · A second verification step at sign-in | Gap | [No](https://developer.wordpress.org/advanced-administration/security/hardening/) | 6/6 | 3/4 | [#349](https://github.com/WEELO-Factory/wp-mem/issues/349) |
 | [200](https://www.notion.com/product/all-features#feature-nLvouLepKVbfGkO6VDan5) | **Launch** · Choose notification channels and events | Gap | [Partial](https://wordpress.org/documentation/article/settings-discussion-screen/) | 5/5 | 3/4 | [#351](https://github.com/WEELO-Factory/wp-mem/issues/351) |
+| [323](https://www.notion.com/product/all-features#feature-5z8PIDGX3A4U14xhiWNXS7) | **Launch** · Workspace administration | Gap | [Yes](https://wordpress.org/documentation/article/settings-general-screen/) | 7/7 | 3/4 | [#352](https://github.com/WEELO-Factory/wp-mem/issues/352) |
+| [142](https://www.notion.com/product/all-features#feature-67Ip09LeNBKovh3V8tK1ab) | **Launch** · Review and revoke guest access | Gap | [No](https://wordpress.org/documentation/article/users-screen/) | 6/6 | 2/4 | [#358](https://github.com/WEELO-Factory/wp-mem/issues/358) |
 
 ## Launch queue
 
@@ -485,13 +487,13 @@ Every launch feature has an issue.
 
 | Notion | Feature | Status | WP core | Tests passed | QA checks | GitHub |
 | --- | --- | --- | --- | ---: | ---: | --- |
-| [323](https://www.notion.com/product/all-features#feature-5z8PIDGX3A4U14xhiWNXS7) | **Launch** · Workspace administration | Needs QA | [Yes](https://wordpress.org/documentation/article/settings-general-screen/) | 7/7 | 0/4 | [#352](https://github.com/WEELO-Factory/wp-mem/issues/352) |
+| [323](https://www.notion.com/product/all-features#feature-5z8PIDGX3A4U14xhiWNXS7) | **Launch** · Workspace administration | Gap | [Yes](https://wordpress.org/documentation/article/settings-general-screen/) | 7/7 | 3/4 | [#352](https://github.com/WEELO-Factory/wp-mem/issues/352) |
 | [227](https://www.notion.com/product/all-features#feature-2e4fuAqnlwGMc9i5pLq2p8) | **Launch** · Access to read, comment, edit or manage content | Needs QA | [Partial](https://wordpress.org/documentation/article/roles-and-capabilities/) | 3/3 | 0/4 | [#353](https://github.com/WEELO-Factory/wp-mem/issues/353) |
 | [224](https://www.notion.com/product/all-features#feature-kBzKevMHfaCITEUWQZBX6) | **Launch** · Initial access for new pages | Needs QA | [Partial](https://wordpress.org/documentation/article/page-post-settings-sidebar/) | 8/8 | 0/4 | [#354](https://github.com/WEELO-Factory/wp-mem/issues/354) |
 | [272](https://www.notion.com/product/all-features#feature-hN0HRo3x6I8ReZmsRhWeB) | **Launch** · Who can share content with others | Needs QA | [Partial](https://wordpress.org/documentation/article/roles-and-capabilities/) | 5/5 | 0/4 | [#355](https://github.com/WEELO-Factory/wp-mem/issues/355) |
 | [252](https://www.notion.com/product/all-features#feature-32I9zLeRGRZ1tlUFINE46W) | **Launch** · Roles and their capabilities | Needs QA | [Yes](https://wordpress.org/documentation/article/roles-and-capabilities/) | 7/7 | 0/4 | [#356](https://github.com/WEELO-Factory/wp-mem/issues/356) |
 | [140](https://www.notion.com/product/all-features#feature-4RKZFV5YoL1pz7gAPrmuHt) | **Launch** · Guest accounts scoped to individual pages | Needs QA | [No](https://wordpress.org/documentation/article/users-screen/) | 10/10 | 0/4 | [#357](https://github.com/WEELO-Factory/wp-mem/issues/357) |
-| [142](https://www.notion.com/product/all-features#feature-67Ip09LeNBKovh3V8tK1ab) | **Launch** · Review and revoke guest access | Needs QA | [No](https://wordpress.org/documentation/article/users-screen/) | 6/6 | 0/4 | [#358](https://github.com/WEELO-Factory/wp-mem/issues/358) |
+| [142](https://www.notion.com/product/all-features#feature-67Ip09LeNBKovh3V8tK1ab) | **Launch** · Review and revoke guest access | Gap | [No](https://wordpress.org/documentation/article/users-screen/) | 6/6 | 2/4 | [#358](https://github.com/WEELO-Factory/wp-mem/issues/358) |
 | [072](https://www.notion.com/product/all-features#feature-5cVP6PJ1UevzcfZF3hOB3t) | **Launch** · Transfer ownership when a member leaves | Needs QA | [Yes](https://developer.wordpress.org/reference/functions/wp_delete_user/) | 5/5 | 0/4 | [#359](https://github.com/WEELO-Factory/wp-mem/issues/359) |
 | [309](https://www.notion.com/product/all-features#feature-5BaEfeuNQXCYF3jCEmCe6i) | Manage groups for mentions and access | Untracked | [No](https://wordpress.org/documentation/article/roles-and-capabilities/) | — | — | [Create issue](https://github.com/WEELO-Factory/wp-mem/issues/new?title=Add+Manage+groups+for+mentions+and+access&body=%5BNotion+309+%E2%80%94+Manage+groups+for+mentions+and+access%5D%28https%3A%2F%2Fwww.notion.com%2Fproduct%2Fall-features%23feature-5BaEfeuNQXCYF3jCEmCe6i%29%0A%0AUseful+once+assigning+rights+person+by+person+becomes+impractical.%0A%0A%23%23+Acceptance+criteria%0A%0A-+%5B+%5D+Manage+groups+for+mentions+and+access%0A-+%5B+%5D+Compare+with+Notion+and+record+any+differences+in+a+comment.) |
 | [250](https://www.notion.com/product/all-features#feature-42Af11xvZwHiGzemd3O6NX) | Members with access only by explicit grant | Untracked | [No](https://wordpress.org/documentation/article/roles-and-capabilities/) | — | — | [Create issue](https://github.com/WEELO-Factory/wp-mem/issues/new?title=Add+Members+with+access+only+by+explicit+grant&body=%5BNotion+250+%E2%80%94+Members+with+access+only+by+explicit+grant%5D%28https%3A%2F%2Fwww.notion.com%2Fproduct%2Fall-features%23feature-42Af11xvZwHiGzemd3O6NX%29%0A%0AAdd+a+distinct+restricted+role+if+ordinary+guest+and+member+roles+prove+insufficient.%0A%0A%23%23+Acceptance+criteria%0A%0A-+%5B+%5D+Members+with+access+only+by+explicit+grant%0A-+%5B+%5D+Compare+with+Notion+and+record+any+differences+in+a+comment.) |
