@@ -27,6 +27,12 @@ Files uploaded to a nonpublic page, post, database or record use a WordPress att
 
 The workspace reader previews a PDF when the core File block has preview enabled and the reader has access to the matching attachment. A download link remains available when the browser cannot preview the file. The reader strips arbitrary embedded objects and frames.
 
+## Discussions and page comments
+
+- Signed-in workspace collaborators can discuss published, private and draft pages from the **Discuss** panel in the page header. WordPress creates new pages with comments closed by default; editors can turn comments on with **Enable comments** (or **Allow comments**) or switch to **Private notes** for editor-only feedback.
+- On the public theme front end (for logged-out visitors), WordPress renders comments on a Page only when the active page template or page content includes the standard **Comments** block (`core/comments`). Some block themes, including the bundled WordPress 7.2 **Ipsum** theme, include the Comments block on the Posts (`single`) template but omit it from the default Pages (`page`) template. Add the standard Comments block to a compatible page template (or directly in the page) when you want public visitors to read or submit page comments while preserving the active theme’s rendering.
+- WordPress comment moderation settings (such as manual approval, moderation keys and disallowed keys) remain in force for public comments. Private editorial Notes (WordPress core Notes and wp-mem’s Private notes tab) stay strictly separate from public comments and remain hidden from non-editors.
+
 ## Choose the default dashboard
 
 Under **Settings → wp-mem**, an administrator can use **Open wp-mem after login** to choose where a standalone login goes. Sign-ins with a return URL go to the requested destination. A direct visit to the site root opens the workspace for a signed-in reader, and a direct visit to `/wp-admin/` opens WordPress.

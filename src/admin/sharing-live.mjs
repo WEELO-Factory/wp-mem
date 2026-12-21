@@ -1,58 +1,111 @@
-import { mergeCollaborativeEdits } from '../collaboration/61.mjs';
+import { diffCollaborativeText, mergeCollaborativeEdits } from '../collaboration/61.mjs';
 import { formatPresenceParticipant } from './sharing.mjs';
 
-// A textarea edit replaces the interval between a shared prefix and suffix.
-// Compare Unicode code points to avoid splitting a surrogate pair at a boundary.
-function change(before, after, id) {
-    const a = Array.from(before);
-    const b = Array.from(after);
-    let start = 0;
-    let end = 0;
-    while (start < a.length && start < b.length && a[start] === b[start]) start++;
-    while (end < Math.min(a.length, b.length) - start && a.at(-1 - end) === b.at(-1 - end)) end++;
-    return {
-        id,
-        sessionId: id,
-        blockId: 'text',
-        type: 'replace',
-        baseRevision: 0,
-        index: a.slice(0, start).join('').length,
-        length: a.slice(start, a.length - end).join('').length,
-        text: b.slice(start, b.length - end).join(''),
-    };
+/**
+ * Decide which live collaborative editing path to use for an editable page.
+ *
+ * - Prefers supported WordPress core collaborative editing (`'native'`) when
+ *   active AND the signed-in editor can open the native WordPress block editor.
+ * - Falls back to wp-mem's structured live text editor (`'fallback'`) when
+ *   WordPress core collaboration is inactive or unavailable, or for page-scoped
+ *   guest editors who cannot open wp-admin/post.php.
+ * - Returns `'none'` when the user cannot edit or live editing is unavailable.
+ *
+ * @param {{ nativeCollab?: { active?: boolean, supported?: boolean } | null, canNativeEdit?: boolean, liveEditing?: boolean, hasEditAccess?: boolean } | null | undefined} options
+ * @returns {'native' | 'fallback' | 'none'}
+ */
+export function chooseLiveEditingMode(options) {
+    if (!options || typeof options !== 'object' || !options.hasEditAccess) {
+        return 'none';
+    }
+    if (options.nativeCollab?.active && options.canNativeEdit) {
+        return 'native';
+    }
+    return options.liveEditing ? 'fallback' : 'none';
+}
+
+/**
+ * Format an accessible, unique label for an editable structured live block.
+ *
+ * Keeps the `'Block N'` prefix expected by presence and editor tests while
+ * showing the structured block kind (Paragraph, Heading 2, List item 1, etc.).
+ *
+ * @param {{ label?: string, kind?: string } | null | undefined} block
+ * @param {number} index Zero-based index in the live editable blocks list.
+ * @returns {string}
+ */
+export function formatLiveBlockLabel(block, index) {
+    const base = 'Block ' + (index + 1);
+    const kindLabel = typeof block?.label === 'string' ? block.label.trim() : '';
+    return kindLabel ? `${base} · ${kindLabel}` : base;
+}
+
+/**
+ * Format a short help caption describing preserved formatting or literal code handling.
+ *
+ * @param {{ formatted?: boolean, formats?: string[], kind?: string } | null | undefined} block
+ * @returns {string | undefined}
+ */
+export function formatLiveBlockHelp(block) {
+    if (!block || typeof block !== 'object') {
+        return undefined;
+    }
+    if (block.formatted && Array.isArray(block.formats) && block.formats.length > 0) {
+        return `Formatting preserved: ${block.formats.join(', ')}.`;
+    }
+    if (block.kind === 'code') {
+        return 'Code block — line breaks and symbols save as literal text.';
+    }
+    return undefined;
 }
 
 export function reconcileText(base, local, remote) {
     if (local === base || local === remote) return remote;
     if (remote === base) return local;
-    const committed = change(base, remote, '1-remote');
-    const pending = change(base, local, '2-local');
-    // Overlapping replacements require a decision. A disjoint edit or another
-    // insertion at the same position can safely be transformed and replayed.
-    if (
-        committed.length &&
-        pending.length &&
-        committed.index < pending.index + pending.length &&
-        pending.index < committed.index + committed.length
-    ) {
-        return null;
+    const committed = diffCollaborativeText(base, remote, {
+        id: '1-remote',
+        sessionId: '1-remote',
+        blockId: 'text',
+        baseRevision: 0,
+    });
+    const pending = diffCollaborativeText(base, local, {
+        id: '2-local',
+        sessionId: '2-local',
+        blockId: 'text',
+        baseRevision: 0,
+    });
+    // Overlapping replacements require a decision. Disjoint edits (including
+    // edits on opposite sides of inline formatting) or concurrent insertions at
+    // the same position can safely be transformed and replayed.
+    for (const c of committed) {
+        const cLen = c.length || 0;
+        if (!cLen) continue;
+        for (const p of pending) {
+            const pLen = p.length || 0;
+            if (!pLen) continue;
+            if (c.index < p.index + pLen && p.index < c.index + cLen) {
+                return null;
+            }
+        }
     }
     const result = mergeCollaborativeEdits({
         baseRevision: 0,
         blocks: [{ id: 'text', text: base }],
-        operations: [committed, pending],
+        operations: [...committed, ...pending],
     });
     return result.blocks[0].text;
 }
 
 // The session owns the optimistic text and retry identity. The WordPress
 // controls subscribe to snapshots and send input back through edit().
-export function openLiveSession(app, pageId, render) {
+export function openLiveSession(app, pageId, render, options = {}) {
     let open = true;
     const url = '/sharing/pages/' + pageId + '/live';
+    const onRevoked = typeof options?.onRevoked === 'function' ? options.onRevoked : null;
     let snapshot;
     let pending;
     let timer;
+    let syncing = false;
     let halted = false;
     let composing = false;
     let inputs = new Map();
@@ -60,7 +113,12 @@ export function openLiveSession(app, pageId, render) {
     function display(status) {
         render({
             status,
-            blocks: (snapshot?.blocks || []).map((block) => ({ ...block, text: inputs.get(block.id) })),
+            loaded: Boolean(snapshot),
+            blocks: (snapshot?.blocks || []).map((block) => ({ ...block, text: inputs.get(block.id) ?? block.text })),
+            unsupportedBlocks: Array.isArray(snapshot?.unsupportedBlocks) ? snapshot.unsupportedBlocks : [],
+            revision: Number(snapshot?.revision || 0),
+            lock: snapshot?.lock || null,
+            nativeCollab: snapshot?.nativeCollab || null,
         });
     }
 
@@ -78,8 +136,9 @@ export function openLiveSession(app, pageId, render) {
 
     function reflect(data, sent) {
         if (!snapshot || data.version !== snapshot.version) {
-            const next = new Map(data.blocks.map((block) => [block.id, block]));
-            const newInputs = new Map(data.blocks.map((block) => [block.id, block.text]));
+            const nextBlocks = Array.isArray(data.blocks) ? data.blocks : [];
+            const next = new Map(nextBlocks.map((block) => [block.id, block]));
+            const newInputs = new Map(nextBlocks.map((block) => [block.id, block.text]));
             for (const block of snapshot?.blocks || []) {
                 const text = inputs.get(block.id);
                 const acknowledged = data.accepted && sent && Object.hasOwn(sent.changes, block.id);
@@ -87,7 +146,12 @@ export function openLiveSession(app, pageId, render) {
                 const current =
                     next.get(block.id) ||
                     (acknowledged && block.id.startsWith('position-')
-                        ? data.blocks.find((item) => item.index === block.index && item.text === base)
+                        ? nextBlocks.find(
+                              (item) =>
+                                  item.index === block.index &&
+                                  item.kind === block.kind &&
+                                  item.text === base
+                          )
                         : null);
                 if (!current) {
                     if (text !== base) return false;
@@ -103,8 +167,17 @@ export function openLiveSession(app, pageId, render) {
         return true;
     }
 
+    function scheduleNext(delayMs = 1500) {
+        window.clearTimeout(timer);
+        if (open && !halted) {
+            timer = window.setTimeout(sync, delayMs);
+        }
+    }
+
     async function sync() {
-        if (!open || halted) return;
+        if (!open || halted || syncing) return;
+        syncing = true;
+        window.clearTimeout(timer);
         try {
             if (composing || document.hidden) return;
             const changes = edits();
@@ -141,6 +214,7 @@ export function openLiveSession(app, pageId, render) {
                 pending = null;
                 inputs.clear();
                 display('You no longer have permission to edit this page.');
+                onRevoked?.();
             } else if (code >= 400 && code < 500) {
                 halted = true;
                 display('Could not save this edit. Copy your draft before closing.');
@@ -148,9 +222,18 @@ export function openLiveSession(app, pageId, render) {
                 display('Connection interrupted. Retrying…');
             }
         } finally {
-            if (open && !halted) timer = window.setTimeout(sync, 1500);
+            syncing = false;
+            scheduleNext(1500);
         }
     }
+
+    const onOnline = () => {
+        if (open && !halted) {
+            sync();
+        }
+    };
+    window.addEventListener?.('online', onOnline);
+
     return {
         ready: sync(),
         dirty,
@@ -165,6 +248,7 @@ export function openLiveSession(app, pageId, render) {
         close() {
             open = false;
             window.clearTimeout(timer);
+            window.removeEventListener?.('online', onOnline);
         },
     };
 }

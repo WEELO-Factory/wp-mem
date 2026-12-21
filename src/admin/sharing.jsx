@@ -12,6 +12,7 @@ import {
     TextControl,
     TextareaControl,
     ToggleControl,
+    Tooltip,
 } from '@wordpress/components';
 import { comment, people, share } from '@wordpress/icons';
 import { FormDialog, Loading, post, query, useResource, useSubmit, useWorkspace } from './ui.jsx';
@@ -29,12 +30,18 @@ import {
     formatPresenceParticipant,
     extractMentionQuery,
     encodePageMentions,
+    commentAvailability,
     canOpenDiscussionTarget,
     discussionItemKey,
     focusDiscussionItem,
     resolveDiscussionTarget,
 } from './sharing.mjs';
-import { openLiveSession } from './sharing-live.mjs';
+import {
+    chooseLiveEditingMode,
+    formatLiveBlockHelp,
+    formatLiveBlockLabel,
+    openLiveSession,
+} from './sharing-live.mjs';
 import { describeAnchorAction, resolveQuoteAnchor } from '../collaboration/64.mjs';
 import { captureDomSelectionAnchor, collectDocumentText, selectAnchorInElement } from './sharing-anchor.mjs';
 import {
@@ -266,14 +273,16 @@ export function Sharing({ children }) {
                 const result = await request;
                 if (!active) return;
                 const remoteRevision = Number(result.revision);
+                const nativeActive = Boolean(result.nativeCollab?.active && cursor.current?.nativeCollab?.active);
                 if (
+                    nativeActive ||
                     acceptRevision({
                         draftDirty: cursor.current.isDirty,
                         localRevision: base.current,
                         remoteRevision,
                     })
                 ) {
-                    base.current = remoteRevision;
+                    base.current = Math.max(base.current, remoteRevision);
                 }
                 const receivedAtMs = Date.now();
                 const serverTime =
@@ -288,7 +297,7 @@ export function Sharing({ children }) {
                     requestedAtMs,
                     checkedAtMs: receivedAtMs,
                     local: previous.local,
-                    conflict: remoteRevision > base.current,
+                    conflict: !nativeActive && remoteRevision > base.current,
                     offline: false,
                 }));
                 delay = 3000;
@@ -505,16 +514,34 @@ export function Sharing({ children }) {
 }
 
 export function SharingActions() {
-    const { open, route } = useWorkspace();
+    const { app, open, route, header } = useWorkspace();
     const { controls, state, participants, discuss, details, level, isDatabase } = useContext(Collaboration);
     const data = details.data;
     const count = (data?.counts?.comments || 0) + (data?.counts?.openNotes || 0);
+    const liveMode = chooseLiveEditingMode({
+        nativeCollab: data?.nativeCollab,
+        canNativeEdit: Boolean(header.page?.canNativeEdit),
+        liveEditing: Boolean(data?.page?.liveEditing),
+        hasEditAccess: Boolean(!isDatabase && controls.edit),
+    });
+    const startCoediting = () => {
+        if (liveMode === 'native' && header.page?.id) {
+            app.go('edit', header.page.id);
+            return;
+        }
+        open('live');
+    };
     return (
         <>
             {level && level !== 'none' && (
                 <span className="wm-access-level" data-access-level={level}>
                     {accessLevelLabel(level)}
                 </span>
+            )}
+            {level === 'read' && !isDatabase && data?.page?.status === 'draft' && data.page.commentsOpen === false && (
+                <Tooltip text={commentAvailability({ postStatus: 'draft', commentsOpen: false }).reason}>
+                    <span tabIndex={0}>Comments off</span>
+                </Tooltip>
             )}
             {controls.presence && (
                 <Button
@@ -529,8 +556,8 @@ export function SharingActions() {
                           : participants.length || 1}
                 </Button>
             )}
-            {!isDatabase && controls.edit && route.view === 'read' && data?.page?.liveEditing && (
-                <Button onClick={() => open('live')}>Edit together</Button>
+            {!isDatabase && controls.edit && route.view === 'read' && liveMode !== 'none' && (
+                <Button onClick={startCoediting}>Edit together</Button>
             )}
             {controls.discuss && (
                 <Button icon={comment} onClick={discuss}>
@@ -756,14 +783,30 @@ function Share() {
 }
 
 function Live({ cursor, reportCursor }) {
-    const { id } = useContext(Collaboration);
-    const { app, close } = useWorkspace();
-    const [state, render] = useState({ status: 'Connecting…', blocks: [] });
+    const { id, details } = useContext(Collaboration);
+    const { app, close, header } = useWorkspace();
+    const [state, render] = useState({
+        status: 'Connecting…',
+        loaded: false,
+        blocks: [],
+        unsupportedBlocks: [],
+        revision: 0,
+        lock: null,
+        nativeCollab: null,
+    });
     const [confirm, ask] = useState(false);
     const session = useRef();
     const pending = useRef();
     useEffect(() => {
-        const editing = openLiveSession(app, id, render);
+        const editing = openLiveSession(app, id, render, {
+            onRevoked: () => {
+                details.retry();
+                close();
+                app.emit('pages-changed');
+                app.emit('document-changed');
+                app.notice('You no longer have permission to edit this page.', 'error');
+            },
+        });
         session.current = editing;
         const unguard = app.guard(() => {
             if (!editing.dirty()) return true;
@@ -790,7 +833,7 @@ function Live({ cursor, reportCursor }) {
     useEffect(() => {
         const current = cursor.current;
         if (!current?.blockLabel || !state.blocks.length) return;
-        const match = /^Block (\d+)$/.exec(current.blockLabel);
+        const match = /^Block (\d+)\b/.exec(current.blockLabel);
         if (!match) return;
         const block = state.blocks[Number(match[1]) - 1];
         if (block && block.id !== current.blockId) {
@@ -805,7 +848,7 @@ function Live({ cursor, reportCursor }) {
         reportCursor(
             {
                 blockId: block.id,
-                blockLabel: 'Block ' + (index + 1),
+                blockLabel: formatLiveBlockLabel(block, index),
                 selection,
             },
             { immediate }
@@ -834,36 +877,89 @@ function Live({ cursor, reportCursor }) {
             </FormDialog>
         );
     const done = () => (session.current.dirty() ? ask(true) : finish(true));
+    const unsupported = state.unsupportedBlocks || [];
     return (
         <Modal title="Edit together" onRequestClose={done} size="medium">
-            <p>Changes save automatically. Use the block editor for formatting and other blocks.</p>
-            <p role="status">{state.status}</p>
-            {!state.blocks.length && state.status === 'Up to date' && (
-                <p>Add a paragraph or heading in the block editor to get started.</p>
-            )}
-            {state.blocks.map((block, index) => (
-                <TextareaControl
-                    key={block.id}
-                    label={'Block ' + (index + 1)}
-                    rows={Math.min(12, Math.max(2, Math.ceil(block.text.length / 65)))}
-                    value={block.text}
-                    onChange={(value) => {
-                        session.current.edit(block.id, value);
-                        const activeEl = document.activeElement?.tagName === 'TEXTAREA' ? document.activeElement : null;
-                        updateLiveCursor(block, index, activeEl, false);
-                    }}
-                    onCompositionStart={() => session.current.compose(true)}
-                    onCompositionEnd={() => session.current.compose(false)}
-                    onFocus={(event) => updateLiveCursor(block, index, event.target, true)}
-                    onSelect={(event) => updateLiveCursor(block, index, event.target, false)}
-                    onKeyUp={(event) => updateLiveCursor(block, index, event.target, false)}
-                    onClick={(event) => updateLiveCursor(block, index, event.target, false)}
-                    __nextHasNoMarginBottom
-                />
-            ))}
-            <Button variant="primary" onClick={done}>
-                Done
-            </Button>
+            <Flex direction="column" expanded={false} justify="flex-start" gap={3} align="stretch">
+                <p>
+                    Changes save automatically. Inline formatting is preserved while you edit text in paragraphs,
+                    headings, lists, checklists, quotes, callouts, toggles, and code blocks.
+                </p>
+                <p role="status">{state.status}</p>
+                {state.lock?.locked && (
+                    <Notice status="warning" isDismissible={false}>
+                        {state.lock.userName} currently has the block editor open. Edit together saves without taking
+                        over their post lock.
+                    </Notice>
+                )}
+                {state.loaded && !state.blocks.length && !unsupported.length && (
+                    <p>Add a paragraph, heading, or list in the block editor to get started.</p>
+                )}
+                {state.loaded && !state.blocks.length && unsupported.length > 0 && (
+                    <p>
+                        This page has no editable text blocks for Edit together. Open the block editor to edit the
+                        blocks listed below.
+                    </p>
+                )}
+                {state.blocks.map((block, index) => (
+                    <TextareaControl
+                        key={block.id}
+                        label={formatLiveBlockLabel(block, index)}
+                        help={formatLiveBlockHelp(block)}
+                        rows={Math.min(12, Math.max(2, Math.ceil((block.text?.length || 0) / 65)))}
+                        value={block.text ?? ''}
+                        onChange={(value) => {
+                            session.current.edit(block.id, value);
+                            const activeEl =
+                                document.activeElement?.tagName === 'TEXTAREA' ? document.activeElement : null;
+                            updateLiveCursor(block, index, activeEl, false);
+                        }}
+                        onCompositionStart={() => session.current.compose(true)}
+                        onCompositionEnd={() => session.current.compose(false)}
+                        onFocus={(event) => updateLiveCursor(block, index, event.target, true)}
+                        onSelect={(event) => updateLiveCursor(block, index, event.target, false)}
+                        onKeyUp={(event) => updateLiveCursor(block, index, event.target, false)}
+                        onClick={(event) => updateLiveCursor(block, index, event.target, false)}
+                        __nextHasNoMarginBottom
+                    />
+                ))}
+                {unsupported.length > 0 && (
+                    <Notice status="info" isDismissible={false}>
+                        <p>
+                            {unsupported.length === 1
+                                ? '1 block cannot be edited here and stays unchanged:'
+                                : `${unsupported.length} blocks cannot be edited here and stay unchanged:`}
+                        </p>
+                        <ul>
+                            {unsupported.map((item, idx) => (
+                                <li key={`${item.index}-${item.blockName}-${idx}`}>
+                                    <strong>{item.label}</strong> — {item.reason}
+                                </li>
+                            ))}
+                        </ul>
+                    </Notice>
+                )}
+                <Flex justify="flex-end">
+                    {unsupported.length > 0 && header.page?.canNativeEdit && (
+                        <Button
+                            variant="secondary"
+                            onClick={() => {
+                                if (session.current.dirty()) {
+                                    ask(true);
+                                    return;
+                                }
+                                close();
+                                app.go('edit', id);
+                            }}
+                        >
+                            Open block editor
+                        </Button>
+                    )}
+                    <Button variant="primary" onClick={done}>
+                        Done
+                    </Button>
+                </Flex>
+            </Flex>
         </Modal>
     );
 }
@@ -915,14 +1011,17 @@ function Conflict() {
     );
 }
 
-function Composer({ label, submit }) {
+function Composer({ label, submit, scope = 'comment', autoFocus = false }) {
     const { id } = useContext(Collaboration);
     const [content, set] = useState('');
     const [mentions, select] = useState([]);
     const [match, search] = useState(null);
     const field = useRef();
-    const results = useResource(match && query('/sharing/mentions', { page_id: id, q: match.query }), 0, 180);
+    const results = useResource(match && query('/sharing/mentions', { page_id: id, scope, q: match.query }), 0, 180);
     const { run, busy, error } = useSubmit();
+    useEffect(() => {
+        if (autoFocus) field.current?.querySelector('textarea')?.focus();
+    }, [autoFocus]);
     const options = results.data
         ? [...(results.data.people || []), ...(results.data.pages || []), ...(results.data.dates || [])]
         : [];
@@ -959,7 +1058,11 @@ function Composer({ label, submit }) {
                 {options.length > 0 && (
                     <NavigableMenu orientation="vertical" aria-label="Mention suggestions">
                         {options.map((item) => (
-                            <MenuItem key={item.type + (item.id || item.value)} onClick={() => choose(item)}>
+                            <MenuItem
+                                key={item.type + ':' + (item.id || item.value) + ':' + (item.hint || '')}
+                                shortcut={item.hint || undefined}
+                                onClick={() => choose(item)}
+                            >
                                 {item.label}
                             </MenuItem>
                         ))}
@@ -1040,21 +1143,31 @@ function Discuss({ target = null }) {
     const [resolved, show] = useState(false);
     const [reply, respond] = useState(null);
     const [attach, check] = useState(!!anchor);
+    const [forcedTab, setForcedTab] = useState(null);
+    const [focusComposer, setFocusComposer] = useState(false);
+    const [moderationNotice, setModerationNotice] = useState('');
     const { run, busy, error } = useSubmit();
     const panelRef = useRef(null);
     const focusedTarget = useRef(null);
     const data = discussion.data;
+    const pageStatus = data?.postStatus || details.data?.page?.status || '';
     const readingText = route.view === 'read' ? collectDocumentText(document.querySelector('.wm-doc-body')).text : '';
     const resolvedTarget = data && target ? resolveDiscussionTarget(data, target) : null;
     const activeKey = resolvedTarget?.found ? resolvedTarget.targetKey : null;
     const initialTab = resolvedTarget?.allowed ? resolvedTarget.tab : 'comments';
     const save = async (targetPath, payload) => {
-        await post(app, path + '/' + targetPath, payload);
+        const created = await post(app, path + '/' + targetPath, payload);
+        if (targetPath === 'comments' && created?.status && created.status !== 'approve') {
+            setModerationNotice('Your comment was submitted and is awaiting moderation.');
+        } else if (targetPath === 'comments') {
+            setModerationNotice('');
+        }
         reload((n) => n + 1);
         respond(null);
         app.emit('pages-changed');
         const result = await app.api(path);
         details.update(() => result);
+        return created;
     };
     useEffect(() => {
         if (!resolvedTarget?.found || !resolvedTarget.targetKey) return;
@@ -1099,7 +1212,8 @@ function Discuss({ target = null }) {
             ) : (
                 <div ref={panelRef}>
                     <TabPanel
-                        initialTabName={initialTab}
+                        key={forcedTab ? 'tab-' + forcedTab.seq : 'tab-0'}
+                        initialTabName={forcedTab ? forcedTab.name : initialTab}
                         tabs={[
                             { name: 'comments', title: 'Comments' },
                             ...(data.canEdit ? [{ name: 'notes', title: 'Private notes' }] : []),
@@ -1111,7 +1225,16 @@ function Discuss({ target = null }) {
                             const items = notes
                                 ? data.notes.filter((item) => (item.status === 'resolved') === resolved)
                                 : data.comments;
-                            const canPost = notes || (data.commentsOpen && data.canComment);
+                            const availability = notes
+                                ? { canPost: true, canEnableComments: false, canSwitchToNotes: false, reason: '' }
+                                : commentAvailability({
+                                      commentsOpen: data.commentsOpen,
+                                      canComment: data.canComment,
+                                      canEdit: data.canEdit,
+                                      postStatus: pageStatus,
+                                      hasComments: items.length > 0,
+                                  });
+                            const canPost = availability.canPost;
                             return (
                                 <Flex direction="column" expanded={false} justify="flex-start" gap={4} align="stretch">
                                     {notes ? (
@@ -1139,14 +1262,64 @@ function Discuss({ target = null }) {
                                                 checked={data.commentsOpen}
                                                 disabled={busy}
                                                 onChange={(commentsOpen) =>
-                                                    run(() => save('discussion-settings', { commentsOpen }))
+                                                    run(async () => {
+                                                        await save('discussion-settings', { commentsOpen });
+                                                        if (commentsOpen) setFocusComposer(true);
+                                                    })
                                                 }
                                             />
                                         )
                                     )}
+                                    {!notes && moderationNotice && (
+                                        <Notice status="info" isDismissible={false}>
+                                            {moderationNotice}
+                                        </Notice>
+                                    )}
+                                    {!notes && !canPost && availability.reason && (
+                                        <>
+                                            <Notice status="info" isDismissible={false}>
+                                                {availability.reason}
+                                            </Notice>
+                                            {availability.canEnableComments && (
+                                                <Flex justify="flex-start" wrap gap={2}>
+                                                    <Button
+                                                        variant="primary"
+                                                        disabled={busy}
+                                                        isBusy={busy}
+                                                        onClick={() =>
+                                                            run(async () => {
+                                                                await save('discussion-settings', {
+                                                                    commentsOpen: true,
+                                                                });
+                                                                setFocusComposer(true);
+                                                            })
+                                                        }
+                                                    >
+                                                        Enable comments
+                                                    </Button>
+                                                    {availability.canSwitchToNotes && !items.length && (
+                                                        <Button
+                                                            variant="secondary"
+                                                            disabled={busy}
+                                                            onClick={() =>
+                                                                setForcedTab((prev) => ({
+                                                                    name: 'notes',
+                                                                    seq: (prev?.seq || 0) + 1,
+                                                                }))
+                                                            }
+                                                        >
+                                                            Open private notes
+                                                        </Button>
+                                                    )}
+                                                </Flex>
+                                            )}
+                                        </>
+                                    )}
                                     {canPost && (
                                         <Composer
                                             key={name}
+                                            scope={scope}
+                                            autoFocus={!notes && focusComposer}
                                             label={notes ? 'Add note' : 'Post comment'}
                                             submit={(payload) =>
                                                 save(name, {
@@ -1156,7 +1329,7 @@ function Discuss({ target = null }) {
                                             }
                                         />
                                     )}
-                                    {!items.length && <p>No {name} yet.</p>}
+                                    {!items.length && (notes || canPost) && <p>No {name} yet.</p>}
                                     {items.map((item) => {
                                         const liveResolution =
                                             notes && item.anchor?.quote && route.view === 'read'
@@ -1238,6 +1411,7 @@ function Discuss({ target = null }) {
                                                 )}
                                                 {canPost && reply === item && (
                                                     <Composer
+                                                        scope={scope}
                                                         label="Send reply"
                                                         submit={(payload) =>
                                                             notes

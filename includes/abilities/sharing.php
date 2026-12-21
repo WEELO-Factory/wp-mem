@@ -252,20 +252,41 @@ function wp_mem_mcp_sharing_native_collab_schema(): array {
  */
 function wp_mem_mcp_sharing_live_output_properties(): array {
 	return array(
-		'version'      => wp_mem_mcp_string( 'SHA-256 hash of the current page content used for optimistic concurrency.' ),
-		'blocks'       => wp_mem_mcp_list(
+		'version'           => wp_mem_mcp_string( 'SHA-256 hash of the current page content used for optimistic concurrency.' ),
+		'revision'          => array( 'type' => 'integer', 'minimum' => 1, 'description' => 'Current collaborative revision number.' ),
+		'blocks'            => wp_mem_mcp_list(
 			wp_mem_mcp_object(
 				array(
-					'id'    => wp_mem_mcp_string( 'Stable block identifier for targeted live text updates.' ),
-					'index' => array( 'type' => 'integer', 'minimum' => 0, 'description' => 'Zero-based block index in the document.' ),
-					'kind'  => wp_mem_mcp_string( 'Plain-text HTML tag kind.', array( 'p', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6' ) ),
-					'text'  => wp_mem_mcp_string( 'Decoded plain text content of the block.' ),
+					'id'        => wp_mem_mcp_string( 'Stable block or item identifier for targeted live text updates.' ),
+					'index'     => array( 'type' => 'integer', 'minimum' => 0, 'description' => 'Zero-based top-level block index in the document.' ),
+					'kind'      => wp_mem_mcp_string(
+						'Structured text slot kind.',
+						array( 'p', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'li', 'checklist-item', 'cite', 'summary', 'callout', 'code' )
+					),
+					'blockName' => wp_mem_mcp_string( 'Gutenberg block type name (e.g. core/paragraph, core/list-item, wp-mem/checklist).' ),
+					'label'     => wp_mem_mcp_string( 'Human-readable structured label for this editable slot.' ),
+					'text'      => wp_mem_mcp_string( 'Decoded plain text content of the block or item.' ),
+					'formatted' => array( 'type' => 'boolean', 'description' => 'True when existing inline formatting tags are present and preserved around edits.' ),
+					'formats'   => wp_mem_mcp_list( wp_mem_mcp_string( 'Human-readable inline formatting name preserved on this block.' ) ),
 				),
-				array( 'id', 'index', 'kind', 'text' )
+				array( 'id', 'index', 'kind', 'blockName', 'label', 'text', 'formatted', 'formats' )
 			)
 		),
-		'participants' => wp_mem_mcp_list( wp_mem_mcp_sharing_presence_item_schema() ),
-		'accepted'     => array( 'type' => 'boolean', 'description' => 'True if a submitted live edit was applied or replayed; false on snapshot reads or stale versions.' ),
+		'unsupportedBlocks' => wp_mem_mcp_list(
+			wp_mem_mcp_object(
+				array(
+					'index'     => array( 'type' => 'integer', 'minimum' => 0, 'description' => 'Zero-based top-level block index in the document.' ),
+					'blockName' => wp_mem_mcp_string( 'Gutenberg block type name that stays untouched in live editing.' ),
+					'label'     => wp_mem_mcp_string( 'Human-readable label for the unsupported block.' ),
+					'reason'    => wp_mem_mcp_string( 'Plain-English explanation of why this block stays unchanged here.' ),
+				),
+				array( 'index', 'blockName', 'label', 'reason' )
+			)
+		),
+		'participants'      => wp_mem_mcp_list( wp_mem_mcp_sharing_presence_item_schema() ),
+		'lock'              => wp_mem_mcp_sharing_lock_schema(),
+		'nativeCollab'      => wp_mem_mcp_sharing_native_collab_schema(),
+		'accepted'          => array( 'type' => 'boolean', 'description' => 'True if a submitted live edit was applied or replayed; false on snapshot reads or stale versions.' ),
 	);
 }
 
@@ -1020,14 +1041,16 @@ wp_mem_mcp_register(
 	'get-live-session',
 	array( 61 ),
 	'Read live collaborative editing snapshot',
-	'Read the current live text snapshot of an editable page, returning the SHA-256 content version, editable plain-text paragraph and heading blocks, and active editor participants.',
+	'Read the current live collaborative snapshot of an editable page, returning the SHA-256 content version, revision number, editable structured blocks (paragraphs, headings, list items, checklists, quotes, callouts, toggles, and code with inline formatting preserved), explanations for any unsupported blocks, active editor participants, post lock state, and native WordPress collaboration status.',
 	'read',
 	array(
 		'pageId' => wp_mem_mcp_id( 'ID of the editable page to read.' ),
 	),
 	array( 'pageId' ),
 	static fn( array $input ) => wp_mem_mcp_request( 'GET', '/sharing/pages/' . (int) $input['pageId'] . '/live' ),
-	wp_mem_mcp_sharing_can_callback( 'edit' ),
+	static fn( array $input ) => isset( $input['pageId'] )
+		&& (bool) wp_mem_sharing_get_valid_page( (int) $input['pageId'] )
+		&& wp_mem_sharing_can( (int) $input['pageId'], 'edit', get_current_user_id() ),
 	wp_mem_mcp_sharing_live_output_properties()
 );
 
@@ -1036,7 +1059,7 @@ wp_mem_mcp_register(
 	'apply-live-edits',
 	array( 61 ),
 	'Apply versioned live text edits',
-	'Apply targeted plain-text updates to paragraph/heading blocks in a live collaborative session using the snapshot version and an idempotency operation key. Uses existing live locking, replay deduplication, and conflict semantics: returns accepted=false with the refreshed snapshot on stale version, accepted=true without duplicating edits on retried operation keys, 409 on stale block IDs, and 503 if another write holds the lock.',
+	'Apply targeted text updates to structured editable blocks (paragraphs, headings, list items, checklists, quotes, callouts, toggles, and code) in a live collaborative session while preserving existing inline formatting and leaving unsupported blocks untouched. Uses live locking, replay deduplication, and conflict semantics: returns accepted=false with the refreshed snapshot on stale version, accepted=true without duplicating edits on retried operation keys, 409 on stale block IDs, and 503 if another write holds the lock.',
 	'write',
 	array(
 		'pageId'    => wp_mem_mcp_id( 'ID of the editable page to update.' ),
@@ -1061,12 +1084,14 @@ wp_mem_mcp_register(
 				'type'      => 'string',
 				'maxLength' => 100000,
 			),
-			'description'          => 'Map of editable block IDs (from get-live-session) to their updated plain text.',
+			'description'          => 'Map of editable block or item IDs (from get-live-session) to their updated plain text.',
 		),
 	),
 	array( 'pageId', 'version', 'operation', 'changes' ),
 	'wp_mem_mcp_sharing_apply_live_edits',
-	wp_mem_mcp_sharing_can_callback( 'edit' ),
+	static fn( array $input ) => isset( $input['pageId'] )
+		&& (bool) wp_mem_sharing_get_valid_page( (int) $input['pageId'] )
+		&& wp_mem_sharing_can( (int) $input['pageId'], 'edit', get_current_user_id() ),
 	wp_mem_mcp_sharing_live_output_properties()
 );
 
@@ -1175,7 +1200,9 @@ wp_mem_mcp_register(
 	),
 	array( 'pageId' ),
 	static fn( array $input ) => wp_mem_mcp_request( 'GET', '/sharing/pages/' . (int) $input['pageId'] . '/sync' ),
-	wp_mem_mcp_sharing_can_callback( 'edit' ),
+	static fn( array $input ) => isset( $input['pageId'] )
+		&& (bool) wp_mem_sharing_get_valid_page( (int) $input['pageId'] )
+		&& wp_mem_sharing_can( (int) $input['pageId'], 'edit', get_current_user_id() ),
 	array(
 		'pageId'       => wp_mem_mcp_id( 'Page post ID.' ),
 		'revision'     => array( 'type' => 'integer', 'minimum' => 1, 'description' => 'Authoritative server revision number.' ),
@@ -1218,7 +1245,9 @@ wp_mem_mcp_register(
 	),
 	array( 'pageId', 'baseRevision' ),
 	'wp_mem_mcp_sharing_save_sync',
-	wp_mem_mcp_sharing_can_callback( 'edit' ),
+	static fn( array $input ) => isset( $input['pageId'] )
+		&& (bool) wp_mem_sharing_get_valid_page( (int) $input['pageId'] )
+		&& wp_mem_sharing_can( (int) $input['pageId'], 'edit', get_current_user_id() ),
 	array(
 		'status'    => wp_mem_mcp_string( 'Save outcome status.', array( 'saved', 'noop' ) ),
 		'revision'  => array( 'type' => 'integer', 'minimum' => 1, 'description' => 'Resulting server revision number.' ),

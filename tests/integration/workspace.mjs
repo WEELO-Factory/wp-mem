@@ -104,6 +104,7 @@ const config = {
 };
 config.modules = ['frame', 'tree', 'document', 'commands', 'responsive', 'databases', 'sharing', 'transfer'];
 let templateSaved = false;
+let nativeCollabActive = false;
 const fetch = async ({ path, method = 'GET', data }) => {
     requests.push(path);
     const route = path.split('?')[0].replace(/^\/wp-mem\/v1/, '');
@@ -132,6 +133,7 @@ const fetch = async ({ path, method = 'GET', data }) => {
     if (route === '/document/9')
         return {
             ...pages[1],
+            canNativeEdit: true,
             ancestors: [pages[0]],
             editUrl: 'https://demo.invalid/wp-admin/post.php?post=9&action=edit&wp_mem_embed=1',
             html: '<p id="a">Working document.</p><script>window.injected=true;</script><a data-wm-action="new" href="#">Safe</a><div data-post-id="9" data-wp-mem-checklist="true"><input type="checkbox" class="wp-mem-checklist__checkbox"></div>',
@@ -184,9 +186,10 @@ const fetch = async ({ path, method = 'GET', data }) => {
         };
     if (route === '/sharing/pages/9')
         return {
-            page: { id: 9, title: 'Review', revision: 1 },
+            page: { id: 9, title: 'Review', revision: 1, liveEditing: true },
             access: { read: true, comment: true, edit: true, share: true },
             counts: { comments: 2 },
+            nativeCollab: { supported: nativeCollabActive, active: nativeCollabActive, notesSupported: true, wpVersion: '7.2' },
             links: [],
             invites: [],
             grants: [],
@@ -434,6 +437,23 @@ try {
         'New record must show a just-saved template without waiting for another read'
     );
     document.querySelector('.components-modal__frame button.is-tertiary').click();
+    await settle();
+
+    // When WordPress native collaborative editing is active, Edit together opens the native block editor first.
+    nativeCollabActive = true;
+    await app.go('read', 9);
+    await settle();
+    const editTogether = Array.from(q('#wm-page-actions').querySelectorAll('button')).find(
+        (btn) => btn.textContent.trim() === 'Edit together'
+    );
+    assert(editTogether, 'Expected Edit together button on readable editable page');
+    editTogether.click();
+    await settle();
+    assert.equal(location.hash, '#/edit/9', 'Active native collaboration should open the native block editor');
+    assert(q('iframe.wm-editor'), 'Native block editor iframe should mount for active native collaboration');
+    assert.equal(document.querySelector('.components-modal__frame'), null, 'Fallback live modal must not open when native collaboration is active');
+    nativeCollabActive = false;
+    await app.go('home');
     await settle();
 
     // The checkbox remains a native POST when JavaScript is unavailable. The
