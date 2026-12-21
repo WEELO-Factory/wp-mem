@@ -1,0 +1,223 @@
+import type { DatabaseSync } from 'node:sqlite';
+import { randomUUID } from 'node:crypto';
+import { pilotWindow, startPilot } from './budget.ts';
+import { calendar, openingQuestion, people, weeklyGoal, type Slot } from './calendar.ts';
+import { team, type Person } from './models.ts';
+import { ProfileError } from './profile.ts';
+import type { Browser } from './visit.ts';
+import type { runtime } from './runtime.ts';
+
+export type Open = (person: Person, beforeWrite: () => void) => Promise<{
+    browser: Browser; build: string; close(): Promise<void>;
+}>;
+const minute = 60000;
+
+export function scheduler(db: DatabaseSync, worker: ReturnType<typeof runtime>, open: Open, now = Date.now) {
+    db.exec(
+        'CREATE TABLE IF NOT EXISTS control(id INTEGER PRIMARY KEY, enabled INTEGER DEFAULT 0, ' +
+            'heartbeat INTEGER, retry INTEGER DEFAULT 0, reportingError INTEGER DEFAULT 0);' +
+        'INSERT OR IGNORE INTO control(id) VALUES(1);' +
+        'CREATE TABLE IF NOT EXISTS requests(actor TEXT PRIMARY KEY, id TEXT, goal TEXT, queued INTEGER);' +
+        'CREATE TABLE IF NOT EXISTS shift_context(visit TEXT PRIMARY KEY, goal TEXT, resolved TEXT, checked INTEGER);' +
+        'CREATE TABLE IF NOT EXISTS shifts(id TEXT PRIMARY KEY, actor TEXT, scheduled TEXT, state TEXT, ' +
+            'attempted INTEGER DEFAULT 0, started INTEGER, finished INTEGER, lease INTEGER);' +
+        'CREATE INDEX IF NOT EXISTS shifts_state ON shifts(state);'
+    );
+    const expired = () => now() >= (pilotWindow(db)?.ends ?? Infinity);
+    const enabled = () => !expired() && db.prepare('SELECT enabled FROM control WHERE id=1').get()?.enabled === 1;
+    function setEnabled(active: boolean) {
+        if (active && expired()) throw Error('Pilot finished');
+        db.prepare('UPDATE control SET enabled=? WHERE id=1').run(Number(active));
+    }
+
+    function beginPilot(days: 1 | 7 = 1) {
+        db.exec('BEGIN IMMEDIATE');
+        try {
+            if (enabled() || db.prepare("SELECT 1 FROM shifts WHERE state='active'").get() ||
+                db.prepare('SELECT 1 FROM requests').get() || worker.status().unreviewed.length) {
+                throw Error('Pilot already configured or work still pending');
+            }
+            const time = now();
+            startPilot(db, time, days);
+            // Bring forward one upcoming visit during local working hours so we
+            // can check the service immediately without duplicating that shift.
+            const calendars = people.map(person => calendar(person, time));
+            if (days === 1 && !calendars.some(c => c.due)) {
+                const next = calendars.flatMap(c => {
+                    const [hour, minutes] = c.clock.split(':').map(Number);
+                    return c.slots.filter(s => hour >= 9 && s.minute > hour * 60 + minutes &&
+                        s.minute <= hour * 60 + minutes + 60);
+                })[0];
+                if (next) db.prepare('INSERT INTO requests VALUES(?,?,?,?)')
+                    .run(next.actor, next.id, next.goal, time);
+            }
+            setEnabled(true);
+            db.exec('COMMIT');
+        } catch (error) {
+            db.exec('ROLLBACK');
+            throw error;
+        }
+    }
+    const known = (id: string) => db.prepare('SELECT payload FROM visits WHERE id=?').get(id);
+    function closeShift(id: string, fallback: string) {
+        const saved = known(id);
+        const snapshot = saved ? JSON.parse(String(saved.payload)) : null;
+        const state = snapshot?.outcome ?? fallback;
+        // Never repeat uncertain writes. Hold just the affected profile for inspection.
+        db.prepare("UPDATE shifts SET state=CASE WHEN attempted=1 AND ?='interrupted' THEN 'uncertain' ELSE ? END," +
+            " finished=?, lease=NULL WHERE id=? AND state='active'").run(state, state, now(), id);
+    }
+    function claim(slot: Slot) {
+        db.exec('BEGIN IMMEDIATE');
+        try {
+            const count = db.prepare("SELECT count(*) AS n FROM shifts WHERE state='active'").get()!;
+            const held = db.prepare("SELECT 1 FROM shifts WHERE actor=? AND state IN ('active','uncertain','login')").get(slot.actor);
+            const accepted = enabled() && !held && Number(count.n) < 2 && !known(slot.id) &&
+                db.prepare("INSERT OR IGNORE INTO shifts(id,actor,scheduled,state,started,lease) VALUES(?,?,?,'active',?,?)")
+                    .run(slot.id, slot.actor, slot.local, now(), now() + 15 * minute).changes;
+            if (accepted) {
+                db.prepare('INSERT INTO shift_context(visit,goal) VALUES(?,?)').run(slot.id, slot.goal);
+                db.prepare('DELETE FROM requests WHERE id=?').run(slot.id);
+            }
+            db.exec('COMMIT');
+            return !!accepted;
+        } catch (error) {
+            db.exec('ROLLBACK');
+            throw error;
+        }
+    }
+
+    function deferReports() {
+        db.prepare('UPDATE control SET retry=?, reportingError=1 WHERE id=1').run(now() + 15 * minute);
+    }
+    async function perform(slot: Slot) {
+        if (worker.status().budget.paused || !worker.canVisit(slot.actor) || !claim(slot)) return;
+        const check = () => {
+            if (!enabled() || !db.prepare("SELECT 1 FROM shifts WHERE id=? AND state='active' AND lease>?").get(slot.id, now())) {
+                throw Error('Paused or expired visit');
+            }
+        };
+        let session;
+        let fallback = 'interrupted';
+        try {
+            session = await open(slot.actor, () => {
+                check();
+                db.prepare('UPDATE shifts SET attempted=1 WHERE id=?').run(slot.id);
+            });
+            const { browser, build } = session;
+            const journal = worker.journal(slot.actor);
+            await worker.visit({ id: slot.id, actor: slot.actor, goal: slot.goal, journal, build }, {
+                async capture(...args) { check(); return browser.capture(...args); },
+                async perform(...args) { check(); return browser.perform(...args); },
+            });
+        } catch (error) {
+            if (error instanceof ProfileError) fallback = 'login';
+            if (known(slot.id)) deferReports();
+        } finally {
+            await session?.close().catch(() => {});
+            closeShift(slot.id, fallback);
+        }
+    }
+
+    async function tick() {
+        const time = now();
+        if (expired()) setEnabled(false);
+        db.prepare('UPDATE control SET heartbeat=? WHERE id=1').run(time);
+        for (const row of db.prepare("SELECT id FROM shifts WHERE state='active' AND lease<=?").all(time)) {
+            closeShift(String(row.id), 'interrupted');
+        }
+        if (!enabled()) return;
+        const { retry, reportingError } = db.prepare('SELECT retry, reportingError FROM control WHERE id=1').get()!;
+        const state = worker.status();
+        if (state.budget.paused) return;
+        if (Number(retry) <= time && (reportingError || state.unreviewed.length ||
+            state.reports.some(r => ['ready', 'creating', 'created', 'placing'].includes(String(r.stage))))) {
+            try {
+                await worker.drain();
+                db.exec('UPDATE control SET retry=0, reportingError=0 WHERE id=1');
+            } catch { deferReports(); }
+        }
+        const run = pilotWindow(db);
+        const due = people.flatMap(person => {
+            const planned = calendar(person, time);
+            const manual = db.prepare('SELECT id,goal FROM requests WHERE actor=?').get(person);
+            if (manual) return [{ actor: person, id: String(manual.id), local: planned.date + ' ' + planned.clock,
+                goal: String(manual.goal), minute: 0 }];
+            if (!planned.due) return [];
+            if (run?.id === 2) {
+                return [{ ...planned.due, goal: weeklyGoal(person, planned.due.goal, time - run.started) }];
+            }
+            if (person === 'jo' && !db.prepare("SELECT 1 FROM journal WHERE actor='jo'").get() &&
+                !db.prepare("SELECT 1 FROM shifts WHERE actor='jo' AND state='completed'").get()) {
+                return [{ ...planned.due, goal: openingQuestion }];
+            }
+            return [planned.due];
+        });
+        await Promise.all(due.map(perform));
+    }
+
+    function status() {
+        const c = db.prepare('SELECT * FROM control WHERE id=1').get()!;
+        const timestamp = (n: unknown) => n ? new Date(Number(n)).toISOString() : null;
+        const last = db.prepare("SELECT max(finished) AS time FROM shifts WHERE state='completed'").get()!;
+        const busy = db.prepare("SELECT 1 FROM shifts WHERE state='active' AND lease>?").get(now());
+        return {
+            enabled: enabled(), heartbeat: timestamp(c.heartbeat), reportingRetry: timestamp(c.retry),
+            heartbeatOverdue: !busy && (!c.heartbeat || now() - Number(c.heartbeat) > 3 * minute),
+            lastCompleted: timestamp(last.time),
+            queued: db.prepare('SELECT actor,id FROM requests').all(),
+            heldProfiles: db.prepare("SELECT actor, id, state FROM shifts WHERE state IN ('uncertain','login')").all(),
+            recent: db.prepare('SELECT id,state,started,finished FROM shifts ORDER BY started DESC LIMIT 10').all()
+                .map(r => ({ id: r.id, state: r.state, started: timestamp(r.started), finished: timestamp(r.finished) })),
+            today: people.map(person => ({
+                person, zone: team[person].zone, visits: calendar(person, now()).slots.map(slot => slot.local),
+            })),
+            ...worker.status(),
+        };
+    }
+
+    function release(id: string) {
+        // Operator has checked the old save or repaired login. Only future visits can run.
+        db.prepare("UPDATE shift_context SET resolved=(SELECT state FROM shifts WHERE id=?),checked=? " +
+            "WHERE visit=? AND EXISTS(SELECT 1 FROM shifts WHERE id=? AND state IN ('uncertain','login'))")
+            .run(id, now(), id, id);
+        if (!db.prepare("UPDATE shifts SET state='checked' WHERE id=? AND state IN ('uncertain','login')").run(id).changes) {
+            throw Error('No matching hold');
+        }
+    }
+    function request(actor: Person, goal: string) {
+        if (!enabled()) throw Error('Paused');
+        db.prepare('INSERT INTO requests VALUES(?,?,?,?)').run(actor, randomUUID(), goal, now());
+    }
+    function retry() {
+        worker.retryCredit();
+        db.exec('UPDATE control SET retry=0, reportingError=1 WHERE id=1');
+    }
+    function report() {
+        const run = pilotWindow(db);
+        if (!run) throw Error('No pilot configured');
+        return {
+            ...status(),
+            reports: db.prepare("SELECT j.number,j.stage FROM jobs j JOIN observations o ON o.key=j.key " +
+                "JOIN shifts s ON o.visit=s.id WHERE o.disposition='queued' AND s.started>=? AND s.started<? ORDER BY j.rowid")
+                .all(run.started, run.ends),
+            attention: db.prepare("SELECT o.visit,o.disposition,o.number FROM observations o JOIN shifts s ON o.visit=s.id " +
+                "WHERE o.disposition IN ('private','regression-review') AND s.started>=? AND s.started<?")
+                .all(run.started, run.ends),
+            costs: db.prepare('SELECT day,model,count(*) AS calls, count(receipts.cost) AS settled, count(rejections.cost) AS rejected, ' +
+                'coalesce(sum(actual),0)/1e6 AS estimatedUSD, ' +
+                'coalesce(sum(CASE WHEN actual IS NULL THEN reserved ELSE 0 END),0)/1e6 AS heldUSD, ' +
+                'sum(input) AS inputTokens,sum(output) AS outputTokens FROM costs LEFT JOIN receipts ON receipts.cost=id ' +
+                'LEFT JOIN rejections ON rejections.cost=id ' +
+                'WHERE id>? GROUP BY day,model ORDER BY day,model').all(run.baseline),
+            visits: db.prepare('SELECT s.id,s.actor,s.scheduled,s.started,s.finished,s.state,s.attempted AS writeAttempted, ' +
+                'v.reviewed,json_extract(v.payload,\'$.build\') AS build,json_array_length(v.payload,\'$.evidence\') AS steps ' +
+                'FROM shifts s LEFT JOIN visits v ON s.id=v.id WHERE s.started>=? AND s.started<? ORDER BY s.started')
+                .all(run.started, run.ends),
+            findings: db.prepare('SELECT o.visit,o.disposition,coalesce(o.number,j.number) AS number,j.stage FROM observations o ' +
+                'JOIN shifts s ON o.visit=s.id LEFT JOIN jobs j ON o.key=j.key WHERE s.started>=? AND s.started<?')
+                .all(run.started, run.ends),
+        };
+    }
+    return { enabled, setEnabled, beginPilot, tick, status, report, release, request, retry };
+}

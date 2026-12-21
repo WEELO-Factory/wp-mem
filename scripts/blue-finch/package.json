@@ -1,0 +1,21 @@
+{
+  "name": "wp-mem-blue-finch",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24.12"
+  },
+  "scripts": {
+    "check": "tsc --noEmit",
+    "test": "node --test *.test.ts",
+    "doctor": "node cli.ts doctor"
+  },
+  "dependencies": {
+    "playwright": "1.66.0",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "26.6.12",
+    "typescript": "7.1.2"
+  }
+}
