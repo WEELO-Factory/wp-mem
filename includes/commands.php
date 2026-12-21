@@ -71,10 +71,57 @@ function wp_mem_commands_register_routes() {
 
 	register_rest_route(
 		'wp-mem/v1',
+		'/capture/matches',
+		array(
+			'methods'             => WP_REST_Server::CREATABLE,
+			'callback'            => 'wp_mem_commands_rest_capture_matches',
+			'permission_callback' => 'wp_mem_commands_rest_can_read',
+			'args'                => array(
+				'title'      => array(
+					'type'              => 'string',
+					'default'           => '',
+					'sanitize_callback' => 'sanitize_text_field',
+				),
+				'text'       => array(
+					'type'              => 'string',
+					'default'           => '',
+					'sanitize_callback' => 'sanitize_textarea_field',
+				),
+				'kind'       => array(
+					'type'              => 'string',
+					'default'           => 'note',
+					'sanitize_callback' => 'sanitize_key',
+				),
+				'databaseId' => array(
+					'type'              => 'integer',
+					'default'           => 0,
+					'sanitize_callback' => 'absint',
+				),
+				'limit'      => array(
+					'type'              => 'integer',
+					'default'           => 5,
+					'sanitize_callback' => 'absint',
+				),
+			),
+		)
+	);
+
+	register_rest_route(
+		'wp-mem/v1',
 		'/capture',
 		array(
 			'methods'             => WP_REST_Server::CREATABLE,
 			'callback'            => 'wp_mem_commands_rest_capture',
+			'permission_callback' => 'wp_mem_commands_rest_can_read',
+		)
+	);
+
+	register_rest_route(
+		'wp-mem/v1',
+		'/capture/access-request',
+		array(
+			'methods'             => WP_REST_Server::CREATABLE,
+			'callback'            => 'wp_mem_commands_rest_capture_access_request',
 			'permission_callback' => 'wp_mem_commands_rest_can_read',
 		)
 	);
@@ -446,12 +493,28 @@ function wp_mem_commands_author_name( $user_id, $fallback = '' ) {
 /**
  * Sanitize record custom fields associative array for search & response.
  *
- * @param mixed $raw Raw `_wp_mem_fields` meta value.
+ * @param mixed   $raw    Raw `_wp_mem_fields` meta value.
+ * @param WP_Post $record Accessible note or record.
+ * @param int     $db_id  Parent database, or zero for standalone notes.
  * @return array<string, string>
  */
-function wp_mem_commands_sanitize_fields( $raw ) {
+function wp_mem_commands_sanitize_fields( $raw, $record, $db_id ) {
 	if ( ! is_array( $raw ) ) {
 		return array();
+	}
+
+	// Use the same relation visibility checks as the database view. Never
+	// include an inaccessible target in a match, snippet or retry response.
+	if ( $db_id > 0 ) {
+		if ( ! ( $record instanceof WP_Post ) || ! function_exists( 'wp_mem_databases_format_record' ) ) {
+			return array();
+		}
+		$schema = wp_mem_databases_get_schema( $db_id );
+		$raw    = array_intersect_key( $raw, wp_mem_databases_schema_map( $schema ) );
+		if ( in_array( 'relation', array_column( $schema, 'type' ), true ) ) {
+			$visible = wp_mem_databases_format_record( $record, $db_id, $schema );
+			$raw     = array_intersect_key( $visible['fields'], $raw );
+		}
 	}
 
 	$clean = array();
@@ -609,7 +672,7 @@ function wp_mem_commands_rest_search( WP_REST_Request $request ) {
 				$db_cache[ $db_id ] = ( $db_post instanceof WP_Post ) ? wp_mem_commands_safe_title( $db_post ) : __( 'Database', 'wp-mem' );
 			}
 			$db_title = $db_cache[ $db_id ];
-			$fields   = wp_mem_commands_sanitize_fields( get_post_meta( $post->ID, '_wp_mem_fields', true ) );
+			$fields   = wp_mem_commands_sanitize_fields( get_post_meta( $post->ID, '_wp_mem_fields', true ), $post, $db_id );
 
 			$fields_text = '';
 			if ( ! empty( $fields ) ) {
@@ -832,7 +895,577 @@ function wp_mem_commands_rest_search( WP_REST_Request $request ) {
 }
 
 /**
- * List permitted destinations for Quick Capture (#33, #83).
+ * Check whether the current user may update an existing note or record from Quick Capture (#33, #381).
+ *
+ * Enforces read access, password locks, parent database access, and per-object edit rights.
+ *
+ * @param int|WP_Post $post_or_id Candidate post or ID.
+ * @return bool
+ */
+function wp_mem_commands_can_update_capture_target( $post_or_id ) {
+	$post = get_post( $post_or_id );
+	if ( ! ( $post instanceof WP_Post ) || ! wp_mem_commands_can_read_page( $post ) ) {
+		return false;
+	}
+
+	if ( ! empty( $post->post_password ) && ! current_user_can( 'edit_post', $post->ID ) ) {
+		return false;
+	}
+
+	$db_id = absint( get_post_meta( $post->ID, '_wp_mem_db', true ) );
+	if ( 'wp_mem_record' === $post->post_type || $db_id > 0 ) {
+		return function_exists( 'wp_mem_databases_can_edit_post' )
+			? (bool) wp_mem_databases_can_edit_post( $post )
+			: wp_mem_commands_can_edit_page( $post );
+	}
+
+	return function_exists( 'wp_mem_document_can_edit' )
+		? (bool) wp_mem_document_can_edit( $post )
+		: wp_mem_commands_can_edit_page( $post );
+}
+
+/**
+ * Compute a deterministic concurrency version token for a capture update target (#381).
+ *
+ * @param WP_Post $post Target post.
+ * @return string 24-character hex digest.
+ */
+function wp_mem_commands_document_version( WP_Post $post ) {
+	$rev    = (int) get_post_meta( $post->ID, '_wp_mem_record_rev', true );
+	$fields = get_post_meta( $post->ID, '_wp_mem_fields', true );
+	$seed   = implode(
+		"\0",
+		array(
+			(string) (int) $post->ID,
+			(string) $post->post_modified_gmt,
+			(string) $post->post_title,
+			(string) $post->post_content,
+			(string) $rev,
+			is_array( $fields ) ? wp_json_encode( $fields ) : '',
+		)
+	);
+	return substr( hash( 'sha256', $seed ), 0, 24 );
+}
+
+/**
+ * Lowercase a UTF-8 string with multibyte fallback (pure, CLI-safe).
+ *
+ * @param string $text Input text.
+ * @return string
+ */
+function wp_mem_commands_lowercase( $text ) {
+	$text = (string) $text;
+	return function_exists( 'mb_strtolower' ) ? mb_strtolower( $text, 'UTF-8' ) : strtolower( $text );
+}
+
+/**
+ * Normalize text for capture similarity matching (pure, CLI-safe).
+ *
+ * @param string $text Input text.
+ * @return string
+ */
+function wp_mem_commands_normalize_match_text( $text ) {
+	$lower = wp_mem_commands_lowercase( (string) $text );
+	$clean = preg_replace( '/[^\p{L}\p{N}]+/u', ' ', $lower );
+	return trim( (string) preg_replace( '/\s+/u', ' ', (string) $clean ) );
+}
+
+/**
+ * Extract unique meaningful tokens for capture matching, omitting common stopwords (pure, CLI-safe).
+ *
+ * @param string $text Input text.
+ * @return string[]
+ */
+function wp_mem_commands_tokenize_capture_text( $text ) {
+	static $stopwords = array(
+		'a' => true, 'an' => true, 'and' => true, 'are' => true, 'as' => true, 'at' => true,
+		'be' => true, 'by' => true, 'do' => true, 'for' => true, 'from' => true, 'go' => true,
+		'has' => true, 'have' => true, 'if' => true, 'in' => true, 'into' => true, 'is' => true,
+		'it' => true, 'its' => true, 'me' => true, 'my' => true, 'no' => true, 'of' => true,
+		'on' => true, 'or' => true, 'our' => true, 'so' => true, 'that' => true, 'the' => true,
+		'their' => true, 'them' => true, 'these' => true, 'they' => true, 'this' => true,
+		'those' => true, 'to' => true, 'up' => true, 'us' => true, 'was' => true, 'we' => true,
+		'were' => true, 'will' => true, 'with' => true, 'you' => true, 'your' => true,
+	);
+
+	$norm = wp_mem_commands_normalize_match_text( $text );
+	if ( '' === $norm ) {
+		return array();
+	}
+
+	$tokens = array();
+	foreach ( explode( ' ', $norm ) as $part ) {
+		if ( '' === $part || wp_mem_commands_strlen( $part ) < 2 || isset( $stopwords[ $part ] ) ) {
+			continue;
+		}
+		$tokens[ $part ] = $part;
+	}
+
+	return array_values( $tokens );
+}
+
+/**
+ * Check whether a token matches any token in a list by exact match or close prefix (pure, CLI-safe).
+ *
+ * @param string   $token           Query token.
+ * @param string[] $haystack_tokens Candidate tokens.
+ * @return bool
+ */
+function wp_mem_commands_token_matches_list( $token, array $haystack_tokens ) {
+	$token_len = wp_mem_commands_strlen( $token );
+	foreach ( $haystack_tokens as $cand ) {
+		if ( $token === $cand ) {
+			return true;
+		}
+		if ( $token_len >= 4 ) {
+			$cand_len = wp_mem_commands_strlen( $cand );
+			if ( $cand_len >= 4 && abs( $cand_len - $token_len ) <= 3 ) {
+				if ( 0 === strpos( $cand, $token ) || 0 === strpos( $token, $cand ) ) {
+					return true;
+				}
+			}
+		}
+	}
+	return false;
+}
+
+/**
+ * Score how well an existing accessible note or record matches an in-progress Quick Capture draft (#381).
+ *
+ * Pure function safe under CLI unit tests without WordPress bootstrapped.
+ * Returns 0 when the candidate does not meet the relevance threshold.
+ *
+ * @param array<string, mixed> $draft     Draft descriptor: kind, title, text, databaseId.
+ * @param array<string, mixed> $candidate Candidate descriptor: type, title, body, fieldsText, context, databaseId, captured.
+ * @return int Non-negative relevance score.
+ */
+function wp_mem_commands_score_capture_match( array $draft, array $candidate ) {
+	$draft_title_norm = wp_mem_commands_normalize_match_text( (string) ( $draft['title'] ?? '' ) );
+	$draft_text_norm  = wp_mem_commands_normalize_match_text( (string) ( $draft['text'] ?? '' ) );
+	$cand_title_norm  = wp_mem_commands_normalize_match_text( (string) ( $candidate['title'] ?? '' ) );
+
+	if ( '' === $draft_title_norm && '' === $draft_text_norm ) {
+		return 0;
+	}
+
+	$draft_title_tokens = wp_mem_commands_tokenize_capture_text( $draft_title_norm );
+	$draft_all_text_tok = wp_mem_commands_tokenize_capture_text( $draft_text_norm );
+	$draft_body_tokens  = array_values( array_diff( $draft_all_text_tok, $draft_title_tokens ) );
+
+	if ( empty( $draft_title_tokens ) && empty( $draft_body_tokens ) ) {
+		return 0;
+	}
+
+	$cand_title_tokens = wp_mem_commands_tokenize_capture_text( $cand_title_norm );
+	$cand_extra_text   = trim(
+		implode(
+			' ',
+			array(
+				(string) ( $candidate['body'] ?? '' ),
+				(string) ( $candidate['fieldsText'] ?? '' ),
+				(string) ( $candidate['context'] ?? '' ),
+			)
+		)
+	);
+	$cand_body_tokens  = array_values( array_diff( wp_mem_commands_tokenize_capture_text( $cand_extra_text ), $cand_title_tokens ) );
+
+	$score = 0;
+
+	$exact_title  = '' !== $draft_title_norm && '' !== $cand_title_norm && wp_mem_commands_strlen( $draft_title_norm ) >= 3 && $draft_title_norm === $cand_title_norm;
+	$title_phrase = false;
+	if ( $exact_title ) {
+		$score       += 100;
+		$title_phrase = true;
+	} elseif ( ! empty( $draft_title_tokens ) && ! empty( $cand_title_tokens ) ) {
+		$draft_len = wp_mem_commands_strlen( $draft_title_norm );
+		$cand_len  = wp_mem_commands_strlen( $cand_title_norm );
+		if ( ( $draft_len >= 3 && false !== strpos( $cand_title_norm, $draft_title_norm ) )
+			|| ( $cand_len >= 3 && false !== strpos( $draft_title_norm, $cand_title_norm ) ) ) {
+			$score       += 65;
+			$title_phrase = true;
+		}
+	}
+
+	$title_to_title = 0;
+	$title_to_body  = 0;
+	foreach ( $draft_title_tokens as $tok ) {
+		if ( wp_mem_commands_token_matches_list( $tok, $cand_title_tokens ) ) {
+			++$title_to_title;
+			$score += 24;
+		} elseif ( wp_mem_commands_token_matches_list( $tok, $cand_body_tokens ) ) {
+			++$title_to_body;
+			$score += 10;
+		}
+	}
+
+	$body_to_title = 0;
+	$body_to_body  = 0;
+	foreach ( $draft_body_tokens as $tok ) {
+		if ( wp_mem_commands_token_matches_list( $tok, $cand_title_tokens ) ) {
+			++$body_to_title;
+			$score += 14;
+		} elseif ( wp_mem_commands_token_matches_list( $tok, $cand_body_tokens ) ) {
+			++$body_to_body;
+			$score += 6;
+		}
+	}
+
+	$qualified = $exact_title
+		|| $title_phrase
+		|| $title_to_title >= 2
+		|| ( 1 === $title_to_title && ( count( $draft_title_tokens ) <= 2 || ( $title_to_body + $body_to_title + $body_to_body ) >= 1 ) )
+		|| ( 0 === $title_to_title && ( $body_to_title >= 2 || ( $body_to_title >= 1 && ( $title_to_body + $body_to_body ) >= 1 ) || ( $title_to_body + $body_to_body ) >= 3 ) );
+
+	if ( ! $qualified || $score <= 0 ) {
+		return 0;
+	}
+
+	$draft_kind = (string) ( $draft['kind'] ?? 'note' );
+	$cand_type  = (string) ( $candidate['type'] ?? 'page' );
+	$draft_db   = (int) ( $draft['databaseId'] ?? 0 );
+	$cand_db    = (int) ( $candidate['databaseId'] ?? 0 );
+
+	if ( 'note' === $draft_kind && 'page' === $cand_type ) {
+		$score += 4;
+	} elseif ( 'task' === $draft_kind && 'record' === $cand_type ) {
+		$score += 4;
+		if ( $draft_db > 0 && $cand_db === $draft_db ) {
+			$score += 6;
+		}
+	}
+
+	if ( ! empty( $candidate['captured'] ) ) {
+		$score += 2;
+	}
+
+	return $score;
+}
+
+/**
+ * Build non-overwriting Gutenberg paragraph blocks to append to an existing note or record (#381).
+ *
+ * Preserves the existing item's title; omits a shorter/duplicate draft title when details exist,
+ * and returns empty string if the draft adds no new text. Pure, CLI-safe.
+ *
+ * @param string $existing_title Existing document title.
+ * @param string $draft_title    Draft title entered in Quick Capture.
+ * @param string $draft_text     Draft details entered in Quick Capture.
+ * @return string Gutenberg block markup to append, or empty string.
+ */
+function wp_mem_commands_build_append_blocks( $existing_title, $draft_title, $draft_text ) {
+	$draft_title = trim( (string) $draft_title );
+	$draft_text  = trim( (string) $draft_text );
+
+	$norm_existing = wp_mem_commands_normalize_match_text( (string) $existing_title );
+	$norm_draft    = wp_mem_commands_normalize_match_text( $draft_title );
+
+	$title_is_redundant = '' === $draft_title
+		|| ( '' !== $norm_existing && '' !== $norm_draft && ( $norm_draft === $norm_existing || false !== strpos( $norm_existing, $norm_draft ) ) );
+
+	$parts = array();
+	if ( ! $title_is_redundant ) {
+		if ( '' !== $draft_text ) {
+			$parts[] = "<!-- wp:paragraph -->\n<p><strong>" . esc_html( $draft_title ) . "</strong></p>\n<!-- /wp:paragraph -->";
+		} else {
+			$parts[] = wp_mem_commands_text_to_blocks( $draft_title );
+		}
+	}
+
+	if ( '' !== $draft_text ) {
+		$text_blocks = wp_mem_commands_text_to_blocks( $draft_text );
+		if ( '' !== $text_blocks ) {
+			$parts[] = $text_blocks;
+		}
+	}
+
+	return implode( "\n\n", array_filter( $parts, 'strlen' ) );
+}
+
+/**
+ * Check whether a WordPress user ID is a valid member of the current site for task ownership (#386).
+ *
+ * @param int $owner_id Candidate WordPress user ID.
+ * @return bool
+ */
+function wp_mem_commands_is_valid_owner( $owner_id ) {
+	$owner_id = absint( $owner_id );
+	if ( $owner_id <= 0 ) {
+		return false;
+	}
+	$user = get_userdata( $owner_id );
+	if ( ! ( $user instanceof WP_User ) ) {
+		return false;
+	}
+	if ( is_multisite() && ! is_user_member_of_blog( $owner_id ) ) {
+		return false;
+	}
+	return true;
+}
+
+/**
+ * Resolve recipient user IDs for a task database access request (#386).
+ *
+ * Includes site administrators (manage_options) and, when requesting edit access
+ * to a specific database, that database's author if they still hold edit rights.
+ *
+ * @param int          $exclude_user_id Requester user ID to exclude.
+ * @param WP_Post|null $db_post         Optional target database post.
+ * @return int[]
+ */
+function wp_mem_commands_capture_access_recipients( $exclude_user_id = 0, $db_post = null ) {
+	$exclude_user_id = absint( $exclude_user_id );
+	$recipients      = array();
+
+	$admins = get_users(
+		array(
+			'capability' => 'manage_options',
+			'fields'     => 'ID',
+		)
+	);
+	foreach ( $admins as $admin_id ) {
+		$id = absint( $admin_id );
+		if ( $id > 0 && $id !== $exclude_user_id ) {
+			$recipients[ $id ] = $id;
+		}
+	}
+
+	if ( $db_post instanceof WP_Post && 'wp_mem_db' === $db_post->post_type ) {
+		$author_id = absint( $db_post->post_author );
+		if ( $author_id > 0 && $author_id !== $exclude_user_id && user_can( $author_id, 'edit_post', $db_post->ID ) ) {
+			$recipients[ $author_id ] = $author_id;
+		}
+	}
+
+	ksort( $recipients, SORT_NUMERIC );
+	return array_values( $recipients );
+}
+
+/**
+ * Return the current user's active pending task-database access requests (#386).
+ *
+ * Automatically omits requests whose database has since been granted edit access,
+ * trashed, or revoked from read access.
+ *
+ * @param int $user_id Current WordPress user ID.
+ * @return array<int, array<string, mixed>>
+ */
+function wp_mem_commands_get_user_pending_access_requests( $user_id ) {
+	$user_id = absint( $user_id );
+	if ( $user_id <= 0 ) {
+		return array();
+	}
+
+	$stored = get_option( 'wp_mem_capture_access_requests', array() );
+	if ( ! is_array( $stored ) ) {
+		return array();
+	}
+
+	$pending = array();
+	foreach ( $stored as $entry ) {
+		if ( ! is_array( $entry ) ) {
+			continue;
+		}
+		if ( absint( $entry['requesterId'] ?? 0 ) !== $user_id ) {
+			continue;
+		}
+		if ( 'pending' !== (string) ( $entry['status'] ?? 'pending' ) ) {
+			continue;
+		}
+
+		$db_id    = absint( $entry['databaseId'] ?? 0 );
+		$db_title = '';
+		if ( $db_id > 0 ) {
+			if ( wp_mem_commands_can_create_in_db( $db_id ) || ! wp_mem_commands_can_read_db( $db_id ) ) {
+				continue;
+			}
+			$db_post = get_post( $db_id );
+			if ( ! ( $db_post instanceof WP_Post ) ) {
+				continue;
+			}
+			$db_title = wp_mem_commands_safe_title( $db_post );
+		}
+
+		$pending[] = array(
+			'id'            => sanitize_text_field( (string) ( $entry['id'] ?? '' ) ),
+			'databaseId'    => $db_id,
+			'databaseTitle' => $db_title,
+			'note'          => sanitize_textarea_field( (string) ( $entry['note'] ?? '' ) ),
+			'status'        => 'pending',
+			'createdAt'     => sanitize_text_field( (string) ( $entry['createdAt'] ?? '' ) ),
+		);
+	}
+
+	return $pending;
+}
+
+/**
+ * Deliver an access-request notification into an authorized manager/admin's site-scoped Inbox (#386).
+ *
+ * @param int                  $recipient_id Recipient WordPress user ID.
+ * @param array<string, mixed> $record       Persisted request record.
+ * @return bool
+ */
+function wp_mem_commands_add_access_request_inbox_item( $recipient_id, array $record ) {
+	$recipient_id = absint( $recipient_id );
+	$db_id        = absint( $record['databaseId'] ?? 0 );
+	if ( $recipient_id <= 0 ) {
+		return false;
+	}
+
+	if ( $db_id > 0 ) {
+		$can_manage = user_can( $recipient_id, 'edit_post', $db_id )
+			|| ( function_exists( 'wp_mem_sharing_can' ) && wp_mem_sharing_can( $db_id, 'edit', $recipient_id ) );
+		if ( ! $can_manage ) {
+			return false;
+		}
+	} elseif ( ! user_can( $recipient_id, 'manage_options' ) ) {
+		return false;
+	}
+
+	$existing = get_user_option( 'wp_mem_inbox', $recipient_id );
+	$items    = is_array( $existing ) ? array_values( $existing ) : array();
+
+	$event_key = 'access-request:' . $db_id . ':' . absint( $record['requesterId'] ?? 0 ) . ':' . sanitize_key( (string) ( $record['id'] ?? '' ) );
+	foreach ( $items as $item ) {
+		if ( is_array( $item ) && (string) ( $item['eventKey'] ?? '' ) === $event_key ) {
+			return false;
+		}
+	}
+
+	$requester_name = sanitize_text_field( (string) ( $record['requesterName'] ?? __( 'A member', 'wp-mem' ) ) );
+	$db_title       = sanitize_text_field( (string) ( $record['databaseTitle'] ?? '' ) );
+	$note           = trim( sanitize_textarea_field( (string) ( $record['note'] ?? '' ) ) );
+
+	if ( $db_id > 0 ) {
+		$message = sprintf(
+			/* translators: 1: requester display name, 2: database title */
+			__( '%1$s requested edit access to “%2$s” for Quick capture tasks.', 'wp-mem' ),
+			$requester_name,
+			$db_title
+		);
+		$title = $db_title;
+		$route = array(
+			'view' => 'database',
+			'id'   => $db_id,
+		);
+	} else {
+		$message = sprintf(
+			/* translators: %s: requester display name */
+			__( '%s requested a task database for Quick capture.', 'wp-mem' ),
+			$requester_name
+		);
+		$title = __( 'Task database access request', 'wp-mem' );
+		$route = array(
+			'view' => 'databases',
+		);
+	}
+
+	if ( '' !== $note ) {
+		$message .= ' ' . wp_mem_commands_make_snippet( $note, '', 140 );
+	}
+
+	$item_id = function_exists( 'wp_mem_sharing_generate_id' )
+		? wp_mem_sharing_generate_id( 'ntf' )
+		: 'ntf_' . substr( md5( $event_key . microtime( true ) ), 0, 12 );
+
+	$new_item = array(
+		'id'        => $item_id,
+		'pageId'    => $db_id,
+		'title'     => $title,
+		'message'   => $message,
+		'read'      => false,
+		'created'   => sanitize_text_field( (string) ( $record['createdAt'] ?? gmdate( 'c' ) ) ),
+		'kind'      => 'access_request',
+		'scope'     => '',
+		'threadId'  => '',
+		'eventKey'  => $event_key,
+		'route'     => $route,
+		'actorName' => $requester_name,
+	);
+
+	array_unshift( $items, $new_item );
+	$limit = defined( 'WP_MEM_SHARING_INBOX_LIMIT' ) ? (int) WP_MEM_SHARING_INBOX_LIMIT : 50;
+	if ( count( $items ) > $limit ) {
+		$items = array_slice( $items, 0, $limit );
+	}
+
+	update_user_option( $recipient_id, 'wp_mem_inbox', $items, false );
+	return true;
+}
+
+/**
+ * Send a privacy-preserving email notification for a task database access request (#386).
+ *
+ * Never discloses non-public database titles in email text and respects test suppression settings.
+ *
+ * @param int                  $recipient_id Recipient WordPress user ID.
+ * @param array<string, mixed> $record       Persisted request record.
+ * @param WP_Post|null         $db_post      Optional target database post.
+ * @return bool
+ */
+function wp_mem_commands_send_access_request_email( $recipient_id, array $record, $db_post = null ) {
+	$user = get_userdata( absint( $recipient_id ) );
+	if ( ! ( $user instanceof WP_User ) ) {
+		return false;
+	}
+
+	$to = sanitize_email( (string) $user->user_email );
+	if ( '' === $to || ! is_email( $to ) ) {
+		return false;
+	}
+
+	$workspace_url = function_exists( 'wp_mem_entry_workspace_url' )
+		? rtrim( (string) wp_mem_entry_workspace_url(), '/' ) . '/'
+		: home_url( '/' );
+	$db_id         = absint( $record['databaseId'] ?? 0 );
+	$is_restricted = ( $db_post instanceof WP_Post ) && 'publish' !== $db_post->post_status;
+	$url           = $db_id > 0 ? $workspace_url . '#/database/' . $db_id : $workspace_url . '#/databases';
+
+	if ( $db_id > 0 && ! $is_restricted ) {
+		$subject = sprintf(
+			/* translators: %s: database title */
+			__( 'Task database edit access requested: %s', 'wp-mem' ),
+			sanitize_text_field( (string) ( $record['databaseTitle'] ?? '' ) )
+		);
+		$body = sprintf(
+			"%s\n\n%s\n",
+			sprintf(
+				/* translators: 1: requester display name, 2: database title */
+				__( '%1$s requested edit access to “%2$s” for Quick capture tasks.', 'wp-mem' ),
+				sanitize_text_field( (string) ( $record['requesterName'] ?? __( 'A member', 'wp-mem' ) ) ),
+				sanitize_text_field( (string) ( $record['databaseTitle'] ?? '' ) )
+			),
+			esc_url_raw( $url )
+		);
+	} else {
+		$subject = __( 'Task database access requested in workspace', 'wp-mem' );
+		$body    = sprintf(
+			"%s\n\n%s\n",
+			__( 'A workspace member requested access to a task database for Quick capture. Open the workspace to review.', 'wp-mem' ),
+			esc_url_raw( $url )
+		);
+	}
+
+	$payload = array(
+		'to'          => $to,
+		'recipientId' => absint( $recipient_id ),
+		'databaseId'  => $db_id,
+		'subject'     => $subject,
+		'body'        => $body,
+		'url'         => $url,
+		'restricted'  => $is_restricted,
+	);
+	do_action( 'wp_mem_capture_access_request_email', $payload );
+
+	if ( function_exists( 'wp_mem_sharing_is_email_suppressed' ) && wp_mem_sharing_is_email_suppressed() ) {
+		return false;
+	}
+
+	return (bool) wp_mail( $payload['to'], $payload['subject'], $payload['body'] );
+}
+
+/**
+ * List permitted destinations, readable databases, people, and pending access requests for Quick Capture (#33, #83, #386).
  *
  * @param WP_REST_Request $request REST request.
  * @return WP_REST_Response
@@ -840,37 +1473,387 @@ function wp_mem_commands_rest_search( WP_REST_Request $request ) {
 function wp_mem_commands_rest_capture_destinations( WP_REST_Request $request ) {
 	unset( $request );
 
-	$can_create = current_user_can( 'edit_pages' );
-	$databases  = array();
+	$user_id             = get_current_user_id();
+	$can_create          = current_user_can( 'edit_pages' );
+	$can_create_database = $can_create && ( function_exists( 'wp_mem_databases_can_create_db' ) ? wp_mem_databases_can_create_db() : true );
+	$can_publish_pages   = current_user_can( 'publish_pages' );
+	$databases           = array();
+	$readable_databases  = array();
+	$people              = array();
+	$pending_requests    = array();
+	$can_request_access  = false;
 
-	if ( $can_create && post_type_exists( 'wp_mem_db' ) ) {
-		$db_query = wp_mem_workspace_posts(
-			array(
-				'post_type'              => 'wp_mem_db',
-				'post_status'            => array( 'publish', 'private', 'draft' ),
-				'suppress_filters'       => false,
-				'orderby'                => array( 'title' => 'ASC', 'ID' => 'ASC' ),
-				'order'                  => 'ASC',
-				'no_found_rows'          => true,
-				'update_post_term_cache' => false,
-			)
-		);
+	if ( $can_create ) {
+		if ( post_type_exists( 'wp_mem_db' ) ) {
+			$db_query = wp_mem_workspace_posts(
+				array(
+					'post_type'              => 'wp_mem_db',
+					'post_status'            => array( 'publish', 'private', 'draft' ),
+					'suppress_filters'       => false,
+					'orderby'                => array( 'title' => 'ASC', 'ID' => 'ASC' ),
+					'order'                  => 'ASC',
+					'no_found_rows'          => true,
+					'update_post_term_cache' => false,
+				)
+			);
 
-		foreach ( $db_query as $db ) {
-			if ( $db instanceof WP_Post && wp_mem_commands_can_create_in_db( $db ) ) {
-				$databases[] = array(
-					'id'    => (int) $db->ID,
-					'title' => wp_mem_commands_safe_title( $db ),
-				);
+			foreach ( $db_query as $db ) {
+				if ( ! ( $db instanceof WP_Post ) ) {
+					continue;
+				}
+				if ( wp_mem_commands_can_create_in_db( $db ) ) {
+					$databases[] = array(
+						'id'    => (int) $db->ID,
+						'title' => wp_mem_commands_safe_title( $db ),
+					);
+				} elseif ( wp_mem_commands_can_read_db( $db ) ) {
+					$readable_databases[] = array(
+						'id'    => (int) $db->ID,
+						'title' => wp_mem_commands_safe_title( $db ),
+					);
+				}
 			}
 		}
+
+		if ( function_exists( 'wp_mem_databases_list_people' ) ) {
+			$people = wp_mem_databases_list_people();
+		}
+
+		$pending_requests   = wp_mem_commands_get_user_pending_access_requests( $user_id );
+		$admin_recipients   = wp_mem_commands_capture_access_recipients( $user_id );
+		$can_request_access = ! empty( $readable_databases ) || ! empty( $admin_recipients );
 	}
 
 	return rest_ensure_response(
 		array(
-			'canCreate' => $can_create,
-			'databases' => $databases,
+			'canCreate'         => $can_create,
+			'canCreateDatabase' => $can_create_database,
+			'canPublishPages'   => $can_publish_pages,
+			'canRequestAccess'  => $can_request_access,
+			'databases'         => $databases,
+			'readableDatabases' => $readable_databases,
+			'people'            => $people,
+			'pendingRequests'   => $pending_requests,
 		)
+	);
+}
+
+/**
+ * Surface relevant accessible existing notes and records for an in-progress Quick Capture draft (#33, #381).
+ *
+ * Strictly enforces per-object read permissions, filters restricted blocks, and marks editability per match.
+ *
+ * @param WP_REST_Request $request REST request.
+ * @return WP_REST_Response
+ */
+function wp_mem_commands_rest_capture_matches( WP_REST_Request $request ) {
+	$title       = trim( sanitize_text_field( (string) $request->get_param( 'title' ) ) );
+	$text        = trim( sanitize_textarea_field( (string) $request->get_param( 'text' ) ) );
+	$kind        = sanitize_key( (string) $request->get_param( 'kind' ) );
+	$database_id = absint( $request->get_param( 'databaseId' ) );
+	$limit       = absint( $request->get_param( 'limit' ) );
+
+	if ( ! in_array( $kind, array( 'note', 'task', 'all' ), true ) ) {
+		$kind = 'note';
+	}
+	if ( $limit < 1 ) {
+		$limit = 5;
+	} elseif ( $limit > 10 ) {
+		$limit = 10;
+	}
+
+	if ( '' === $title && '' === $text ) {
+		return rest_ensure_response(
+			array(
+				'total'   => 0,
+				'matches' => array(),
+			)
+		);
+	}
+
+	$draft = array(
+		'kind'       => $kind,
+		'title'      => $title,
+		'text'       => $text,
+		'databaseId' => $database_id,
+	);
+
+	$user_id    = get_current_user_id();
+	$candidates = wp_mem_workspace_posts(
+		array(
+			'post_type'              => WP_MEM_DOCUMENT_TYPES,
+			'post_status'            => array( 'publish', 'private', 'draft', 'pending', 'future' ),
+			'suppress_filters'       => false,
+			'orderby'                => array( 'modified' => 'DESC', 'ID' => 'DESC' ),
+			'order'                  => 'DESC',
+			'no_found_rows'          => true,
+			'update_post_term_cache' => false,
+		)
+	);
+
+	$matches    = array();
+	$db_cache   = array();
+	$page_cache = array();
+	$snippet_q  = '' !== $title ? $title : $text;
+
+	foreach ( $candidates as $post ) {
+		if ( ! ( $post instanceof WP_Post ) || ! wp_mem_commands_can_read_page( $post ) ) {
+			continue;
+		}
+
+		$page_cache[ $post->ID ] = $post;
+
+		$db_id     = absint( get_post_meta( $post->ID, '_wp_mem_db', true ) );
+		$is_record = $db_id > 0;
+		$type      = $is_record ? 'record' : (string) $post->post_type;
+
+		$item_title = wp_mem_commands_safe_title( $post );
+		$raw_body   = function_exists( 'wp_mem_permissions_filter_blocks_for_viewer' )
+			? wp_mem_permissions_filter_blocks_for_viewer( (string) $post->post_content )
+			: (string) $post->post_content;
+		$plain_body = wp_mem_commands_plain_text( $raw_body );
+
+		$db_title    = '';
+		$context     = '';
+		$section     = 'shared';
+		$fields      = array();
+		$fields_text = '';
+
+		if ( $is_record ) {
+			if ( ! isset( $db_cache[ $db_id ] ) ) {
+				$db_post            = get_post( $db_id );
+				$db_cache[ $db_id ] = ( $db_post instanceof WP_Post ) ? wp_mem_commands_safe_title( $db_post ) : __( 'Database', 'wp-mem' );
+			}
+			$db_title = $db_cache[ $db_id ];
+			$context  = $db_title;
+			$section  = 'database';
+			$raw_f    = get_post_meta( $post->ID, '_wp_mem_fields', true );
+			$fields   = wp_mem_commands_sanitize_fields( $raw_f, $post, $db_id );
+
+			$field_parts = array();
+			if ( is_array( $raw_f ) && ! empty( $raw_f['owner'] ) && is_numeric( $raw_f['owner'] ) ) {
+				$owner_name = wp_mem_commands_author_name( (int) $raw_f['owner'] );
+				if ( '' !== $owner_name ) {
+					$field_parts[] = 'Owner: ' . $owner_name;
+				}
+			}
+			foreach ( $fields as $k => $v ) {
+				if ( '' !== $v ) {
+					$field_parts[] = ucfirst( $k ) . ': ' . $v;
+				}
+			}
+			$fields_text = implode( ' · ', $field_parts );
+		} else {
+			$section = function_exists( 'wp_mem_tree_classify_section' )
+				? wp_mem_tree_classify_section( $post, $user_id )
+				: ( 'draft' === $post->post_status && (int) $post->post_author === $user_id ? 'personal' : 'shared' );
+			if ( 'page' === $post->post_type && $post->post_parent > 0 ) {
+				$parent_post = $page_cache[ $post->post_parent ] ?? get_post( $post->post_parent );
+				if ( $parent_post instanceof WP_Post && 'page' === $parent_post->post_type && wp_mem_commands_can_read_page( $parent_post ) ) {
+					$context = wp_mem_commands_safe_title( $parent_post );
+				}
+			}
+			if ( '' === $context ) {
+				$context = 'personal' === $section ? __( 'Personal', 'wp-mem' ) : __( 'Shared', 'wp-mem' );
+			}
+		}
+
+		$score = wp_mem_commands_score_capture_match(
+			$draft,
+			array(
+				'type'       => $type,
+				'title'      => $item_title,
+				'body'       => $plain_body,
+				'fieldsText' => $fields_text,
+				'context'    => $context,
+				'databaseId' => $db_id,
+				'captured'   => '' !== (string) get_post_meta( $post->ID, '_wp_mem_captured', true ),
+			)
+		);
+
+		if ( $score <= 0 ) {
+			continue;
+		}
+
+		$dates     = wp_mem_commands_format_dates( $post->post_modified_gmt, $post->post_modified );
+		$author_id = absint( $post->post_author );
+		$can_edit  = wp_mem_commands_can_update_capture_target( $post );
+		$snippet   = wp_mem_commands_make_snippet( '' !== $plain_body ? $plain_body : $fields_text, $snippet_q );
+
+		$matches[] = array(
+			'id'           => (int) $post->ID,
+			'type'         => $type,
+			'title'        => $item_title,
+			'snippet'      => $snippet,
+			'status'       => (string) $post->post_status,
+			'section'      => $section,
+			'context'      => $context,
+			'databaseId'   => $db_id,
+			'databaseName' => $db_title,
+			'fields'       => $fields,
+			'authorId'     => $author_id,
+			'author'       => wp_mem_commands_author_name( $author_id ),
+			'updatedAt'    => $dates['iso'],
+			'canEdit'      => $can_edit,
+			'baseVersion'  => wp_mem_commands_document_version( $post ),
+			'route'        => array(
+				'view' => 'read',
+				'id'   => (int) $post->ID,
+			),
+			'_score'       => $score,
+			'_ts'          => $dates['ts'],
+		);
+	}
+
+	usort(
+		$matches,
+		static function ( $a, $b ) {
+			if ( $a['_score'] !== $b['_score'] ) {
+				return $b['_score'] <=> $a['_score'];
+			}
+			if ( $a['_ts'] !== $b['_ts'] ) {
+				return $b['_ts'] <=> $a['_ts'];
+			}
+			return $b['id'] <=> $a['id'];
+		}
+	);
+
+	$total   = count( $matches );
+	$trimmed = array_slice( $matches, 0, $limit );
+	foreach ( $trimmed as &$item ) {
+		unset( $item['_score'], $item['_ts'] );
+	}
+	unset( $item );
+
+	return rest_ensure_response(
+		array(
+			'total'   => $total,
+			'matches' => $trimmed,
+		)
+	);
+}
+
+/**
+ * Request edit access to a readable database or a new task database from Quick Capture (#33, #386).
+ *
+ * @param WP_REST_Request $request REST request.
+ * @return WP_REST_Response|WP_Error
+ */
+function wp_mem_commands_rest_capture_access_request( WP_REST_Request $request ) {
+	if ( ! current_user_can( 'edit_pages' ) ) {
+		return new WP_Error(
+			'wp_mem_capture_forbidden',
+			__( 'You do not have permission to create notes or tasks in this workspace.', 'wp-mem' ),
+			array( 'status' => 403 )
+		);
+	}
+
+	$user_id     = get_current_user_id();
+	$database_id = absint( $request->get_param( 'databaseId' ) );
+	$note        = trim( sanitize_textarea_field( (string) $request->get_param( 'note' ) ) );
+	if ( wp_mem_commands_strlen( $note ) > 500 ) {
+		$note = wp_mem_commands_substr( $note, 0, 500 );
+	}
+
+	$db_post  = null;
+	$db_title = '';
+	if ( $database_id > 0 ) {
+		$candidate = get_post( $database_id );
+		if ( ! ( $candidate instanceof WP_Post ) || 'wp_mem_db' !== $candidate->post_type || ! wp_mem_commands_can_read_db( $candidate ) ) {
+			return new WP_Error(
+				'wp_mem_destination_forbidden',
+				__( 'You do not have access to the selected database.', 'wp-mem' ),
+				array( 'status' => 403 )
+			);
+		}
+		if ( wp_mem_commands_can_create_in_db( $candidate ) ) {
+			return new WP_Error(
+				'wp_mem_already_editable',
+				__( 'You already have edit access to this database.', 'wp-mem' ),
+				array( 'status' => 400 )
+			);
+		}
+		$db_post  = $candidate;
+		$db_title = wp_mem_commands_safe_title( $db_post );
+	}
+
+	$stored = get_option( 'wp_mem_capture_access_requests', array() );
+	if ( ! is_array( $stored ) ) {
+		$stored = array();
+	}
+
+	// Avoid duplicate notification spam when an identical pending request already exists.
+	foreach ( $stored as $entry ) {
+		if ( is_array( $entry )
+			&& absint( $entry['requesterId'] ?? 0 ) === $user_id
+			&& absint( $entry['databaseId'] ?? 0 ) === $database_id
+			&& 'pending' === (string) ( $entry['status'] ?? 'pending' ) ) {
+			return new WP_REST_Response(
+				array(
+					'ok'            => true,
+					'duplicate'     => true,
+					'request'       => array(
+						'id'            => sanitize_text_field( (string) ( $entry['id'] ?? '' ) ),
+						'databaseId'    => $database_id,
+						'databaseTitle' => $db_title,
+						'note'          => sanitize_textarea_field( (string) ( $entry['note'] ?? '' ) ),
+						'status'        => 'pending',
+						'createdAt'     => sanitize_text_field( (string) ( $entry['createdAt'] ?? '' ) ),
+					),
+					'notifiedCount' => 0,
+				),
+				200
+			);
+		}
+	}
+
+	$recipients = wp_mem_commands_capture_access_recipients( $user_id, $db_post );
+	$req_id     = 'car_' . wp_generate_password( 10, false, false );
+	$created_at = gmdate( 'c' );
+	$record     = array(
+		'id'            => $req_id,
+		'requesterId'   => $user_id,
+		'requesterName' => wp_mem_commands_author_name( $user_id ),
+		'databaseId'    => $database_id,
+		'databaseTitle' => $db_title,
+		'note'          => $note,
+		'status'        => 'pending',
+		'createdAt'     => $created_at,
+		'recipientIds'  => $recipients,
+	);
+
+	array_unshift( $stored, $record );
+	if ( count( $stored ) > 100 ) {
+		$stored = array_slice( $stored, 0, 100 );
+	}
+	update_option( 'wp_mem_capture_access_requests', $stored, false );
+
+	$notified = 0;
+	foreach ( $recipients as $recipient_id ) {
+		$inbox_sent = wp_mem_commands_add_access_request_inbox_item( $recipient_id, $record );
+		$email_sent = wp_mem_commands_send_access_request_email( $recipient_id, $record, $db_post );
+		if ( $inbox_sent || $email_sent ) {
+			++$notified;
+		}
+	}
+
+	do_action( 'wp_mem_capture_access_requested', $record, $recipients );
+
+	return new WP_REST_Response(
+		array(
+			'ok'            => true,
+			'duplicate'     => false,
+			'request'       => array(
+				'id'            => $req_id,
+				'databaseId'    => $database_id,
+				'databaseTitle' => $db_title,
+				'note'          => $note,
+				'status'        => 'pending',
+				'createdAt'     => $created_at,
+			),
+			'notifiedCount' => $notified,
+		),
+		201
 	);
 }
 
@@ -902,7 +1885,7 @@ function wp_mem_commands_text_to_blocks( $text ) {
 }
 
 /**
- * Create a quick-captured note or project task with strict object permission checks (#33, #83).
+ * Create a quick-captured note or project task, or intentionally append to an editable existing item (#33, #83, #381, #386).
  *
  * @param WP_REST_Request $request REST request.
  * @return WP_REST_Response|WP_Error
@@ -921,7 +1904,11 @@ function wp_mem_commands_rest_capture( WP_REST_Request $request ) {
 	$raw_text          = trim( sanitize_textarea_field( (string) $request->get_param( 'text' ) ) );
 	$database_id       = absint( $request->get_param( 'databaseId' ) );
 	$parent_id         = absint( $request->get_param( 'parentId' ) );
-	$due_date          = wp_mem_commands_normalize_date( (string) $request->get_param( 'dueDate' ) );
+	$target_id         = absint( $request->get_param( 'targetId' ) );
+	$base_version      = trim( sanitize_text_field( (string) $request->get_param( 'baseVersion' ) ) );
+	$owner_id          = absint( $request->get_param( 'ownerId' ) );
+	$raw_due_date      = trim( (string) $request->get_param( 'dueDate' ) );
+	$due_date          = wp_mem_commands_normalize_date( $raw_due_date );
 	$client_request_id = preg_replace( '/[^a-zA-Z0-9_-]/', '', (string) $request->get_param( 'clientRequestId' ) );
 	$client_request_id = substr( (string) $client_request_id, 0, 64 );
 
@@ -933,6 +1920,227 @@ function wp_mem_commands_rest_capture( WP_REST_Request $request ) {
 		return new WP_Error(
 			'wp_mem_capture_empty',
 			__( 'Enter a title or note before saving.', 'wp-mem' ),
+			array( 'status' => 400 )
+		);
+	}
+
+	if ( '' !== $raw_due_date && '' === $due_date ) {
+		return new WP_Error(
+			'wp_mem_invalid_due_date',
+			__( 'dueDate must be a valid calendar date in YYYY-MM-DD format.', 'wp-mem' ),
+			array( 'status' => 400 )
+		);
+	}
+
+	if ( $owner_id > 0 && ! wp_mem_commands_is_valid_owner( $owner_id ) ) {
+		return new WP_Error(
+			'wp_mem_invalid_owner',
+			__( 'Select a valid workspace member as the task owner.', 'wp-mem' ),
+			array( 'status' => 400 )
+		);
+	}
+
+	$user_id       = get_current_user_id();
+	$transient_key = '' !== $client_request_id ? 'wp_mem_cap_' . $user_id . '_' . md5( $client_request_id ) : '';
+
+	// Guard against duplicate submissions via short-lived idempotency token.
+	if ( '' !== $transient_key ) {
+		$cached      = get_transient( $transient_key );
+		$existing_id = is_array( $cached ) ? absint( $cached['id'] ?? 0 ) : absint( $cached );
+		$was_updated = is_array( $cached ) && ! empty( $cached['updated'] );
+		if ( $existing_id > 0 ) {
+			$existing = get_post( $existing_id );
+			if ( $existing instanceof WP_Post && wp_mem_commands_can_read_page( $existing ) ) {
+				$existing_db     = absint( get_post_meta( $existing->ID, '_wp_mem_db', true ) );
+				$existing_db_obj = $existing_db > 0 ? get_post( $existing_db ) : null;
+				$raw_existing_f  = get_post_meta( $existing->ID, '_wp_mem_fields', true );
+				$existing_fields = wp_mem_commands_sanitize_fields( $raw_existing_f, $existing, $existing_db );
+				$existing_owner  = ( is_array( $raw_existing_f ) && ! empty( $raw_existing_f['owner'] ) && is_numeric( $raw_existing_f['owner'] ) )
+					? (int) $raw_existing_f['owner']
+					: 0;
+				if ( $existing_owner > 0 ) {
+					$existing_fields['owner'] = $existing_owner;
+				}
+				$payload = array(
+					'id'          => (int) $existing->ID,
+					'kind'        => $existing_db > 0 ? 'task' : $kind,
+					'title'       => wp_mem_commands_safe_title( $existing ),
+					'status'      => (string) $existing->post_status,
+					'databaseId'  => $existing_db,
+					'database'    => ( $existing_db_obj instanceof WP_Post ) ? wp_mem_commands_safe_title( $existing_db_obj ) : '',
+					'ownerId'     => $existing_owner,
+					'fields'      => $existing_fields,
+					'duplicate'   => true,
+					'updated'     => $was_updated,
+					'appended'    => false,
+					'baseVersion' => wp_mem_commands_document_version( $existing ),
+					'route'       => array(
+						'view' => 'read',
+						'id'   => (int) $existing->ID,
+					),
+				);
+				if ( $existing_db > 0 ) {
+					$payload['databaseRoute'] = array(
+						'view' => 'database',
+						'id'   => $existing_db,
+					);
+				}
+				return new WP_REST_Response( $payload, 200 );
+			}
+		}
+	}
+
+	// Intentional update mode (#381): append follow-up details to an authorized existing item without overwriting.
+	if ( $target_id > 0 ) {
+		if ( $database_id > 0 || $parent_id > 0 ) {
+			return new WP_Error(
+				'wp_mem_invalid_destination',
+				__( 'Do not combine targetId with databaseId or parentId.', 'wp-mem' ),
+				array( 'status' => 400 )
+			);
+		}
+
+		$target_post = get_post( $target_id );
+		if ( ! ( $target_post instanceof WP_Post ) || ! wp_mem_commands_can_update_capture_target( $target_post ) ) {
+			return new WP_Error(
+				'wp_mem_target_forbidden',
+				__( 'You do not have permission to update the selected item.', 'wp-mem' ),
+				array( 'status' => 403 )
+			);
+		}
+
+		$target_db_id = absint( get_post_meta( $target_post->ID, '_wp_mem_db', true ) );
+		if ( 0 === $target_db_id && 'note' === $kind && ( '' !== $due_date || $owner_id > 0 ) ) {
+			return new WP_Error(
+				'wp_mem_invalid_fields',
+				__( 'Task owner and due date apply only to tasks or database records.', 'wp-mem' ),
+				array( 'status' => 400 )
+			);
+		}
+
+		if ( '' === $base_version ) {
+			return new WP_Error( 'wp_mem_capture_missing_version', __( 'Select a current match before updating this item.', 'wp-mem' ), array( 'status' => 400 ) );
+		}
+		$current_version = wp_mem_commands_document_version( $target_post );
+		if ( ! hash_equals( $current_version, $base_version ) ) {
+			$latest_body = function_exists( 'wp_mem_permissions_filter_blocks_for_viewer' )
+				? wp_mem_permissions_filter_blocks_for_viewer( (string) $target_post->post_content )
+				: (string) $target_post->post_content;
+			$latest_dates = wp_mem_commands_format_dates( $target_post->post_modified_gmt, $target_post->post_modified );
+			return new WP_Error(
+				'wp_mem_capture_conflict',
+				__( 'This item changed while you were reviewing it. Refresh matches to review the latest version before updating.', 'wp-mem' ),
+				array(
+					'status'          => 409,
+					'currentVersion'  => $current_version,
+					'latestTitle'     => wp_mem_commands_safe_title( $target_post ),
+					'latestSnippet'   => wp_mem_commands_make_snippet( wp_mem_commands_plain_text( $latest_body ) ),
+					'latestUpdatedAt' => $latest_dates['iso'],
+				)
+			);
+		}
+
+		$existing_title = wp_mem_commands_safe_title( $target_post );
+		$append_blocks  = wp_mem_commands_build_append_blocks( $existing_title, $raw_title, $raw_text );
+		$has_field_edit = ( $target_db_id > 0 || 'task' === $kind ) && ( '' !== $due_date || $owner_id > 0 );
+
+		if ( '' === $append_blocks && ! $has_field_edit ) {
+			return new WP_Error(
+				'wp_mem_capture_empty_update',
+				__( 'Enter additional details to append to this item.', 'wp-mem' ),
+				array( 'status' => 400 )
+			);
+		}
+
+		$existing_content = (string) $target_post->post_content;
+		$next_content     = '' !== $append_blocks
+			? ( '' !== $existing_content ? $existing_content . "\n\n" . $append_blocks : $append_blocks )
+			: $existing_content;
+
+		$updated_id = wp_update_post(
+			wp_slash(
+				array(
+					'ID'           => (int) $target_post->ID,
+					'post_content' => $next_content,
+				)
+			),
+			true
+		);
+
+		if ( is_wp_error( $updated_id ) ) {
+			return new WP_Error(
+				'wp_mem_capture_failed',
+				$updated_id->get_error_message(),
+				array( 'status' => 500 )
+			);
+		}
+
+		$stored_fields = get_post_meta( $target_post->ID, '_wp_mem_fields', true );
+		if ( ! is_array( $stored_fields ) ) {
+			$stored_fields = array();
+		}
+		if ( $has_field_edit ) {
+			if ( '' !== $due_date ) {
+				$stored_fields['due_date'] = $due_date;
+			}
+			if ( $owner_id > 0 ) {
+				$stored_fields['owner'] = $owner_id;
+			}
+			update_post_meta( $target_post->ID, '_wp_mem_fields', wp_slash( $stored_fields ) );
+		}
+
+		if ( '' !== $transient_key ) {
+			set_transient(
+				$transient_key,
+				array(
+					'id'      => (int) $target_post->ID,
+					'updated' => true,
+				),
+				5 * MINUTE_IN_SECONDS
+			);
+		}
+
+		$fresh            = get_post( $target_post->ID );
+		$target_db_post   = $target_db_id > 0 ? get_post( $target_db_id ) : null;
+		$response_fields  = wp_mem_commands_sanitize_fields( $stored_fields, $fresh, $target_db_id );
+		$effective_owner  = ( ! empty( $stored_fields['owner'] ) && is_numeric( $stored_fields['owner'] ) )
+			? (int) $stored_fields['owner']
+			: 0;
+		if ( $effective_owner > 0 ) {
+			$response_fields['owner'] = $effective_owner;
+		}
+
+		$response_data = array(
+			'id'          => (int) $fresh->ID,
+			'kind'        => $target_db_id > 0 ? 'task' : $kind,
+			'title'       => wp_mem_commands_safe_title( $fresh ),
+			'status'      => (string) $fresh->post_status,
+			'databaseId'  => $target_db_id,
+			'database'    => ( $target_db_post instanceof WP_Post ) ? wp_mem_commands_safe_title( $target_db_post ) : '',
+			'ownerId'     => $effective_owner,
+			'fields'      => $response_fields,
+			'updated'     => true,
+			'appended'    => '' !== $append_blocks,
+			'baseVersion' => wp_mem_commands_document_version( $fresh ),
+			'route'       => array(
+				'view' => 'read',
+				'id'   => (int) $fresh->ID,
+			),
+		);
+		if ( $target_db_id > 0 ) {
+			$response_data['databaseRoute'] = array(
+				'view' => 'database',
+				'id'   => $target_db_id,
+			);
+		}
+
+		return new WP_REST_Response( $response_data, 200 );
+	}
+
+	if ( 'note' === $kind && $owner_id > 0 ) {
+		return new WP_Error(
+			'wp_mem_invalid_owner',
+			__( 'An ownerId can only be set when kind is task.', 'wp-mem' ),
 			array( 'status' => 400 )
 		);
 	}
@@ -972,40 +2180,6 @@ function wp_mem_commands_rest_capture( WP_REST_Request $request ) {
 		$parent_id = 0;
 	}
 
-	$user_id       = get_current_user_id();
-	$transient_key = '' !== $client_request_id ? 'wp_mem_cap_' . $user_id . '_' . md5( $client_request_id ) : '';
-
-	// Guard against duplicate submissions via short-lived idempotency token.
-	if ( '' !== $transient_key ) {
-		$existing_id = absint( get_transient( $transient_key ) );
-		if ( $existing_id > 0 ) {
-			$existing = get_post( $existing_id );
-			if ( $existing instanceof WP_Post && wp_mem_commands_can_read_page( $existing ) ) {
-				$existing_db     = absint( get_post_meta( $existing->ID, '_wp_mem_db', true ) );
-				$existing_fields = wp_mem_commands_sanitize_fields( get_post_meta( $existing->ID, '_wp_mem_fields', true ) );
-				$payload         = array(
-					'id'         => (int) $existing->ID,
-					'kind'       => $kind,
-					'title'      => wp_mem_commands_safe_title( $existing ),
-					'databaseId' => $existing_db,
-					'fields'     => $existing_fields,
-					'duplicate'  => true,
-					'route'      => array(
-						'view' => 'read',
-						'id'   => (int) $existing->ID,
-					),
-				);
-				if ( $existing_db > 0 ) {
-					$payload['databaseRoute'] = array(
-						'view' => 'database',
-						'id'   => $existing_db,
-					);
-				}
-				return new WP_REST_Response( $payload, 200 );
-			}
-		}
-	}
-
 	// Keep captured notes and private-db records off the public site frontend.
 	$post_status = 'draft';
 	if ( 'task' === $kind && $database_id > 0 && current_user_can( 'publish_pages' ) ) {
@@ -1013,13 +2187,15 @@ function wp_mem_commands_rest_capture( WP_REST_Request $request ) {
 	}
 
 	$post_id = wp_insert_post(
-		array(
-			'post_type'    => 'task' === $kind && $database_id > 0 ? 'wp_mem_record' : 'page',
-			'post_status'  => $post_status,
-			'post_title'   => $raw_title,
-			'post_content' => wp_mem_commands_text_to_blocks( $raw_text ),
-			'post_author'  => $user_id,
-			'post_parent'  => $parent_id,
+		wp_slash(
+			array(
+				'post_type'    => 'task' === $kind && $database_id > 0 ? 'wp_mem_record' : 'page',
+				'post_status'  => $post_status,
+				'post_title'   => $raw_title,
+				'post_content' => wp_mem_commands_text_to_blocks( $raw_text ),
+				'post_author'  => $user_id,
+				'post_parent'  => $parent_id,
+			)
 		),
 		true
 	);
@@ -1042,24 +2218,43 @@ function wp_mem_commands_rest_capture( WP_REST_Request $request ) {
 		if ( '' !== $due_date ) {
 			$fields['due_date'] = $due_date;
 		}
+		if ( $owner_id > 0 ) {
+			$fields['owner'] = $owner_id;
+		}
 		if ( $database_id > 0 ) {
 			update_post_meta( $post_id, '_wp_mem_db', $database_id );
+			update_post_meta( $post_id, '_wp_mem_last_editor', $user_id );
+			update_post_meta( $post_id, '_wp_mem_modified_at', current_time( 'mysql', true ) );
+			update_post_meta( $post_id, '_wp_mem_record_rev', 1 );
 		}
 		update_post_meta( $post_id, '_wp_mem_fields', $fields );
 	}
 
 	if ( '' !== $transient_key ) {
-		set_transient( $transient_key, $post_id, 5 * MINUTE_IN_SECONDS );
+		set_transient(
+			$transient_key,
+			array(
+				'id'      => $post_id,
+				'updated' => false,
+			),
+			5 * MINUTE_IN_SECONDS
+		);
 	}
 
+	$fresh         = get_post( $post_id );
 	$response_data = array(
-		'id'         => $post_id,
-		'kind'       => $kind,
-		'title'      => $raw_title,
-		'databaseId' => $database_id,
-		'database'   => ( $db_post instanceof WP_Post ) ? wp_mem_commands_safe_title( $db_post ) : '',
-		'fields'     => $fields,
-		'route'      => array(
+		'id'          => $post_id,
+		'kind'        => $kind,
+		'title'       => $raw_title,
+		'status'      => $fresh instanceof WP_Post ? (string) $fresh->post_status : $post_status,
+		'databaseId'  => $database_id,
+		'database'    => ( $db_post instanceof WP_Post ) ? wp_mem_commands_safe_title( $db_post ) : '',
+		'ownerId'     => $owner_id,
+		'fields'      => $fields,
+		'updated'     => false,
+		'appended'    => false,
+		'baseVersion' => $fresh instanceof WP_Post ? wp_mem_commands_document_version( $fresh ) : '',
+		'route'       => array(
 			'view' => 'read',
 			'id'   => $post_id,
 		),
@@ -1229,6 +2424,54 @@ function wp_mem_commands_get_permitted_inbox( $user_id ) {
 			continue;
 		}
 
+		$kind = isset( $entry['kind'] ) ? sanitize_key( (string) $entry['kind'] ) : '';
+		if ( 'access_request' === $kind ) {
+			$db_id = isset( $entry['pageId'] ) ? absint( $entry['pageId'] ) : 0;
+			if ( $db_id > 0 ) {
+				if ( ! wp_mem_commands_can_create_in_db( $db_id ) ) {
+					continue;
+				}
+				$db_post = get_post( $db_id );
+				if ( ! ( $db_post instanceof WP_Post ) ) {
+					continue;
+				}
+				$title                 = wp_mem_commands_safe_title( $db_post );
+				$visible_map[ $db_id ] = $db_id;
+				$route                 = array(
+					'view' => 'database',
+					'id'   => $db_id,
+				);
+			} else {
+				if ( ! current_user_can( 'manage_options' ) ) {
+					continue;
+				}
+				$title = __( 'Task database access request', 'wp-mem' );
+				$route = array(
+					'view' => 'databases',
+				);
+			}
+
+			$item_id = isset( $entry['id'] ) && '' !== (string) $entry['id']
+				? sanitize_text_field( (string) $entry['id'] )
+				: 'inbox-req-' . $db_id . '-' . $index;
+
+			$is_read = ! empty( $entry['read'] );
+			if ( ! $is_read ) {
+				$unread_count++;
+			}
+
+			$items[] = array(
+				'id'      => $item_id,
+				'pageId'  => $db_id,
+				'title'   => $title,
+				'message' => isset( $entry['message'] ) ? sanitize_text_field( (string) $entry['message'] ) : '',
+				'read'    => $is_read,
+				'created' => isset( $entry['created'] ) ? sanitize_text_field( (string) $entry['created'] ) : '',
+				'route'   => $route,
+			);
+			continue;
+		}
+
 		$page_id = isset( $entry['pageId'] ) ? absint( $entry['pageId'] ) : 0;
 		if ( $page_id <= 0 || ! wp_mem_commands_can_read_page( $page_id ) ) {
 			continue;
@@ -1315,6 +2558,22 @@ function wp_mem_commands_rest_inbox_read( WP_REST_Request $request ) {
 
 	foreach ( $raw as $index => $entry ) {
 		if ( ! is_array( $entry ) ) {
+			continue;
+		}
+
+		$kind = isset( $entry['kind'] ) ? sanitize_key( (string) $entry['kind'] ) : '';
+		if ( 'access_request' === $kind ) {
+			$db_id = isset( $entry['pageId'] ) ? absint( $entry['pageId'] ) : 0;
+			if ( $db_id > 0 ? ! wp_mem_commands_can_create_in_db( $db_id ) : ! current_user_can( 'manage_options' ) ) {
+				continue;
+			}
+			$entry_id = isset( $entry['id'] ) && '' !== (string) $entry['id']
+				? sanitize_text_field( (string) $entry['id'] )
+				: 'inbox-req-' . $db_id . '-' . $index;
+			if ( $mark_all || ( '' !== $target_id && $entry_id === $target_id ) ) {
+				$raw[ $index ]['read'] = $read_flag;
+				$found                 = true;
+			}
 			continue;
 		}
 

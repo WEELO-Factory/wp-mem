@@ -355,9 +355,372 @@ wp_set_current_user( 3 );
 $dests_reader = mcp_call( 'list-capture-destinations' );
 mcp_assert( false === $dests_reader['canCreate'], '#33 reader cannot capture' );
 mcp_assert( empty( $dests_reader['databases'] ), '#33 reader sees no capture databases' );
+mcp_assert( false === ( $dests_reader['canCreateDatabase'] ?? true ), '#33 (#386) reader cannot create capture database' );
+mcp_assert( false === ( $dests_reader['canRequestAccess'] ?? true ), '#33 (#386) reader cannot request capture database access' );
+mcp_assert( empty( $dests_reader['readableDatabases'] ?? array() ), '#33 (#386) reader sees no readable capture databases' );
+mcp_assert( empty( $dests_reader['people'] ?? array() ), '#33 (#386) reader sees no capture people directory' );
 mcp_denied( 'get-document', array( 'pageId' => $cap_note['id'] ), 403 );
 mcp_denied( 'quick-capture', array( 'kind' => 'note', 'title' => 'Unauthorized Note' ), 403 );
 mcp_denied( 'quick-capture', array( 'kind' => 'task', 'title' => 'Unauthorized Task', 'databaseId' => $launch_db_id ), 403 );
+mcp_denied( 'request-capture-access', array( 'databaseId' => $launch_db_id ), 403 );
+
+// ---------------------------------------------------------------------------
+// #33 (#381) — Surface accessible matches & update intentionally without overwrites
+// ---------------------------------------------------------------------------
+wp_set_current_user( 1 );
+$writer_id = (int) wp_insert_user(
+	array(
+		'user_login' => 'capture_writer',
+		'user_email' => 'capture_writer@example.test',
+		'user_pass'  => 'capture-writer-pass-1234',
+		'role'       => 'page_writer',
+	)
+);
+mcp_assert( $writer_id > 0, '#33 (#381/#386) created page_writer user' );
+
+$followup_note = mcp_call(
+	'quick-capture',
+	array(
+		'kind'  => 'note',
+		'title' => 'Follow up on instructor brief for Sam',
+		'text'  => 'Confirm room setup and schedule with Sam.',
+	)
+);
+$shared_brief_id  = $nav_page( 'Shared instructor brief overview', '<p>Shared instructor schedule.</p>' );
+$private_brief_id = $nav_page( 'Confidential instructor brief budget', '<p>Private numbers.</p>', array( 'post_status' => 'private' ) );
+$private_db_res   = mcp_call( 'create-database', array( 'title' => 'Private Operations', 'visibility' => 'private' ) );
+$private_db_id    = (int) $private_db_res['database']['id'];
+$private_task     = mcp_call(
+	'quick-capture',
+	array(
+		'kind'       => 'task',
+		'title'      => 'Private instructor brief task',
+		'text'       => 'Restricted database task.',
+		'databaseId' => $private_db_id,
+	)
+);
+
+// Shorter title + additional details surfaces existing follow-up for admin.
+// #381 Draft contents belong in the Abilities request body, never in the URL.
+$match_transport = wp_get_ability( 'wp-mem/find-capture-matches' )->get_meta_item( 'annotations' );
+mcp_assert( ! $match_transport['readonly'] && $match_transport['idempotent'] && ! $match_transport['destructive'], '#33 (#381) matching uses an idempotent POST for private drafts' );
+$matches_admin = mcp_call(
+	'find-capture-matches',
+	array(
+		'kind'  => 'note',
+		'title' => 'Instructor brief',
+		'text'  => 'Add slide deck link and arrival checklist for Sam.',
+	)
+);
+$matched_followup = null;
+foreach ( $matches_admin['matches'] as $candidate ) {
+	if ( (int) $candidate['id'] === (int) $followup_note['id'] ) {
+		$matched_followup = $candidate;
+		break;
+	}
+}
+mcp_assert( null !== $matched_followup, '#33 (#381) find-capture-matches surfaces existing follow-up from shorter title' );
+mcp_assert( true === $matched_followup['canEdit'] && '' !== (string) ( $matched_followup['baseVersion'] ?? '' ), '#33 (#381) match includes editability and baseVersion' );
+
+// Intentional update appends details without overwriting title or prior body, and deduplicates retries.
+$updated_followup = mcp_call(
+	'quick-capture',
+	array(
+		'kind'            => 'note',
+		'targetId'        => $followup_note['id'],
+		'baseVersion'     => $matched_followup['baseVersion'],
+		'title'           => 'Instructor brief',
+		'text'            => 'Add slide deck link and arrival checklist for Sam.',
+		'clientRequestId' => 'followup-update-001',
+	)
+);
+mcp_assert( (int) $updated_followup['id'] === (int) $followup_note['id'], '#33 (#381) intentional update modifies existing note ID' );
+mcp_assert( true === ( $updated_followup['updated'] ?? false ) && true === ( $updated_followup['appended'] ?? false ), '#33 (#381) response reports intentional append update' );
+mcp_assert( 'Follow up on instructor brief for Sam' === $updated_followup['title'], '#33 (#381) existing title preserved when updating with shorter draft title' );
+$updated_post = get_post( $followup_note['id'] );
+mcp_assert( str_contains( $updated_post->post_content, 'Confirm room setup and schedule with Sam.' ), '#33 (#381) prior body content preserved' );
+mcp_assert( str_contains( $updated_post->post_content, 'Add slide deck link and arrival checklist for Sam.' ), '#33 (#381) new follow-up details appended' );
+
+// Duplicate clientRequestId retry must not append a second copy.
+$updated_dup = mcp_call(
+	'quick-capture',
+	array(
+		'kind'            => 'note',
+		'targetId'        => $followup_note['id'],
+		'baseVersion'     => $matched_followup['baseVersion'],
+		'title'           => 'Instructor brief',
+		'text'            => 'Add slide deck link and arrival checklist for Sam.',
+		'clientRequestId' => 'followup-update-001',
+	)
+);
+mcp_assert( ! empty( $updated_dup['duplicate'] ), '#33 (#381) retry of update deduplicated by clientRequestId' );
+mcp_assert( 1 === substr_count( get_post( $followup_note['id'] )->post_content, 'Add slide deck link and arrival checklist for Sam.' ), '#33 (#381) retry did not append twice' );
+
+// Stale baseVersion is rejected with HTTP 409 without overwriting concurrent changes.
+mcp_denied(
+	'quick-capture',
+	array(
+		'kind'        => 'note',
+		'targetId'    => $followup_note['id'],
+		'baseVersion' => $matched_followup['baseVersion'],
+		'title'       => 'Instructor brief',
+		'text'        => 'Stale concurrent edit attempt.',
+	),
+	409
+);
+mcp_assert( ! str_contains( get_post( $followup_note['id'] )->post_content, 'Stale concurrent edit attempt.' ), '#33 (#381) 409 conflict leaves target untouched' );
+
+// Invalid update combinations rejected.
+mcp_denied(
+	'quick-capture',
+	array(
+		'kind'       => 'task',
+		'targetId'   => $followup_note['id'],
+		'databaseId' => $launch_db_id,
+		'text'       => 'Cannot combine targetId and databaseId.',
+	),
+	400
+);
+mcp_denied(
+	'quick-capture',
+	array(
+		'kind'     => 'note',
+		'targetId' => $launch_db_id,
+		'text'     => 'Cannot target a database post.',
+	),
+	403
+);
+mcp_denied(
+	'quick-capture',
+	array(
+		'kind'        => 'note',
+		'targetId'    => $followup_note['id'],
+		'baseVersion' => $updated_followup['baseVersion'],
+		'title'       => 'Instructor brief',
+	),
+	400
+);
+
+// Permission boundaries for page_writer and reader on matching & updating.
+wp_set_current_user( $writer_id );
+$matches_writer = mcp_call(
+	'find-capture-matches',
+	array(
+		'kind'  => 'note',
+		'title' => 'Instructor brief',
+		'text'  => 'Room setup and schedule.',
+	)
+);
+$writer_match_ids = $nav_ids( $matches_writer['matches'] );
+mcp_assert( in_array( $shared_brief_id, $writer_match_ids, true ), '#33 (#381) writer sees readable shared page match' );
+mcp_assert( ! in_array( $followup_note['id'], $writer_match_ids, true ), '#33 (#381) writer cannot see admin personal draft match' );
+mcp_assert( ! in_array( $private_brief_id, $writer_match_ids, true ), '#33 (#381) writer cannot see admin private page match' );
+mcp_assert( ! in_array( $private_task['id'], $writer_match_ids, true ), '#33 (#381) writer cannot see private database record match' );
+foreach ( $matches_writer['matches'] as $candidate ) {
+	if ( (int) $candidate['id'] === $shared_brief_id ) {
+		mcp_assert( false === $candidate['canEdit'], '#33 (#381) read-only shared page marked canEdit=false for writer' );
+	}
+}
+mcp_denied( 'quick-capture', array( 'kind' => 'note', 'targetId' => $shared_brief_id, 'text' => 'Unauthorized edit.' ), 403 );
+mcp_denied( 'quick-capture', array( 'kind' => 'note', 'targetId' => $private_brief_id, 'text' => 'Unauthorized private edit.' ), 403 );
+mcp_denied( 'quick-capture', array( 'kind' => 'note', 'targetId' => $followup_note['id'], 'text' => 'Unauthorized draft edit.' ), 403 );
+
+wp_set_current_user( 3 );
+$matches_reader = mcp_call( 'find-capture-matches', array( 'kind' => 'note', 'title' => 'Instructor brief' ) );
+$reader_match_ids = $nav_ids( $matches_reader['matches'] );
+mcp_assert( in_array( $shared_brief_id, $reader_match_ids, true ), '#33 (#381) reader sees readable shared page in matches' );
+mcp_assert( ! in_array( $private_brief_id, $reader_match_ids, true ) && ! in_array( $followup_note['id'], $reader_match_ids, true ), '#33 (#381) reader never sees private or draft matches' );
+mcp_denied( 'quick-capture', array( 'kind' => 'note', 'targetId' => $shared_brief_id, 'text' => 'Subscriber cannot update.' ), 403 );
+
+// ---------------------------------------------------------------------------
+// #33 (#386) — Task owner assignment, direct DB setup & access request workflow
+// ---------------------------------------------------------------------------
+wp_set_current_user( 1 );
+$dests_admin_full = mcp_call( 'list-capture-destinations' );
+mcp_assert( true === ( $dests_admin_full['canCreateDatabase'] ?? false ), '#33 (#386) admin can create capture database' );
+mcp_assert( ! empty( $dests_admin_full['people'] ), '#33 (#386) capture destinations include people for task owner' );
+
+$owned_task = mcp_call(
+	'quick-capture',
+	array(
+		'kind'       => 'task',
+		'title'      => 'Assign workshop facilitator',
+		'text'       => 'Confirm owner and schedule.',
+		'databaseId' => $launch_db_id,
+		'ownerId'    => 2,
+		'dueDate'    => '2026-07-10',
+	)
+);
+mcp_assert( 2 === (int) ( $owned_task['ownerId'] ?? 0 ), '#33 (#386) task capture returns ownerId' );
+$owned_record = mcp_call( 'get-record', array( 'databaseId' => $launch_db_id, 'recordId' => $owned_task['id'] ) );
+mcp_assert( 2 === (int) ( $owned_record['record']['fields']['owner'] ?? 0 ), '#33 (#386) task owner persisted on database record' );
+mcp_assert( '2026-07-10' === ( $owned_record['record']['fields']['due_date'] ?? '' ), '#33 (#386) task due_date persisted on database record' );
+mcp_denied( 'quick-capture', array( 'kind' => 'note', 'title' => 'Note owner invalid', 'ownerId' => 2 ), 400 );
+mcp_denied( 'quick-capture', array( 'kind' => 'task', 'title' => 'Unknown owner', 'databaseId' => $launch_db_id, 'ownerId' => 999999 ), 400 );
+
+// page_writer sees workspace DB as readable-only (not editable) and cannot see private DB.
+wp_set_current_user( $writer_id );
+$dests_writer = mcp_call( 'list-capture-destinations' );
+mcp_assert( true === $dests_writer['canCreate'], '#33 (#386) page_writer can quick capture' );
+mcp_assert( true === ( $dests_writer['canCreateDatabase'] ?? false ), '#33 (#386) page_writer can create own task database' );
+mcp_assert( true === ( $dests_writer['canRequestAccess'] ?? false ), '#33 (#386) page_writer can request access' );
+mcp_assert( empty( $dests_writer['databases'] ), '#33 (#386) page_writer has no editable database yet' );
+mcp_assert( in_array( $launch_db_id, $nav_ids( $dests_writer['readableDatabases'] ?? array() ), true ), '#33 (#386) page_writer sees readable workspace DB for access request' );
+mcp_assert( ! in_array( $private_db_id, $nav_ids( $dests_writer['readableDatabases'] ?? array() ), true ), '#33 (#386) private DB hidden from readableDatabases' );
+
+// Denied access requests on private DB or non-DB post.
+mcp_denied( 'request-capture-access', array( 'databaseId' => $private_db_id, 'note' => 'Probe private DB' ), 403 );
+mcp_denied( 'request-capture-access', array( 'databaseId' => $handbook_id, 'note' => 'Not a DB' ), 403 );
+
+// Valid access request notifies admin in Inbox and mail, and deduplicates repeats.
+$mailbox_path = getenv( 'WP_MEM_E2E_STATE' ) . '/mail.jsonl';
+$mail_before  = is_file( $mailbox_path ) ? count( file( $mailbox_path, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES ) ) : 0;
+$req_res      = mcp_call(
+	'request-capture-access',
+	array(
+		'databaseId' => $launch_db_id,
+		'note'       => 'Need edit access to add workshop tasks.',
+	)
+);
+mcp_assert( true === ( $req_res['ok'] ?? false ) && false === ( $req_res['duplicate'] ?? true ), '#33 (#386) access request created' );
+mcp_assert( (int) ( $req_res['notifiedCount'] ?? 0 ) >= 1, '#33 (#386) access request notified administrator' );
+$req_dup = mcp_call(
+	'request-capture-access',
+	array(
+		'databaseId' => $launch_db_id,
+		'note'       => 'Repeat request.',
+	)
+);
+mcp_assert( true === ( $req_dup['duplicate'] ?? false ) && 0 === (int) ( $req_dup['notifiedCount'] ?? -1 ), '#33 (#386) duplicate access request does not spam notifications' );
+$mail_after = is_file( $mailbox_path ) ? file( $mailbox_path, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES ) : array();
+mcp_assert( count( $mail_after ) > $mail_before, '#33 (#386) access request sent notification email to admin' );
+
+$dests_writer_pending = mcp_call( 'list-capture-destinations' );
+mcp_assert( count( $dests_writer_pending['pendingRequests'] ?? array() ) >= 1, '#33 (#386) pending access request visible to requester' );
+
+// Admin sees access request in Inbox, can mark it read, and grants edit access.
+wp_set_current_user( 1 );
+$admin_inbox = mcp_call( 'get-inbox' );
+$req_inbox_item = null;
+foreach ( $admin_inbox['items'] as $inbox_item ) {
+	if ( (int) ( $inbox_item['pageId'] ?? 0 ) === $launch_db_id && str_contains( (string) ( $inbox_item['message'] ?? '' ), 'edit access' ) ) {
+		$req_inbox_item = $inbox_item;
+		break;
+	}
+}
+mcp_assert( null !== $req_inbox_item, '#33 (#386) admin receives access request in workspace Inbox' );
+mcp_call( 'mark-inbox-read', array( 'id' => $req_inbox_item['id'], 'read' => true ) );
+$nav_grant( $launch_db_id, $writer_id, 'edit' );
+
+// After grant, page_writer sees Q2 Launch as editable, pending request clears, and task capture succeeds.
+wp_set_current_user( $writer_id );
+$dests_writer_granted = mcp_call( 'list-capture-destinations' );
+mcp_assert( in_array( $launch_db_id, $nav_ids( $dests_writer_granted['databases'] ), true ), '#33 (#386) granted DB moves into editable databases' );
+mcp_assert( ! in_array( $launch_db_id, $nav_ids( $dests_writer_granted['readableDatabases'] ?? array() ), true ), '#33 (#386) granted DB leaves readableDatabases' );
+mcp_assert( empty( $dests_writer_granted['pendingRequests'] ?? array() ), '#33 (#386) fulfilled pending request clears automatically' );
+mcp_denied( 'request-capture-access', array( 'databaseId' => $launch_db_id ), 400 );
+
+$writer_task = mcp_call(
+	'quick-capture',
+	array(
+		'kind'       => 'task',
+		'title'      => 'Check projector cables',
+		'text'       => 'Test HDMI adapter.',
+		'databaseId' => $launch_db_id,
+		'ownerId'    => $writer_id,
+		'dueDate'    => '2026-07-12',
+	)
+);
+mcp_assert( $writer_task['databaseId'] === $launch_db_id && (int) $writer_task['ownerId'] === $writer_id, '#33 (#386) writer resumes task capture after grant' );
+
+// Writer can also request a new task database (without databaseId) and create a new task database directly.
+$general_req = mcp_call( 'request-capture-access', array( 'note' => 'Please set up a shared workshop task database.' ) );
+mcp_assert( true === ( $general_req['ok'] ?? false ) && 0 === (int) ( $general_req['request']['databaseId'] ?? -1 ), '#33 (#386) general task database request recorded' );
+mcp_assert( (int) ( $general_req['notifiedCount'] ?? 0 ) >= 1, '#33 (#386) general task database request notifies administrator' );
+
+// Grant edit on shared brief -> writer can intentionally append -> revoke -> denied 403.
+wp_set_current_user( 1 );
+$general_inbox = mcp_call( 'get-inbox' );
+$general_inbox_item = null;
+foreach ( $general_inbox['items'] as $inbox_item ) {
+	if ( 'databases' === ( $inbox_item['route']['view'] ?? '' ) && str_contains( (string) ( $inbox_item['message'] ?? '' ), 'task database' ) ) {
+		$general_inbox_item = $inbox_item;
+		break;
+	}
+}
+mcp_assert( null !== $general_inbox_item, '#33 (#386) admin receives general task database request in Inbox' );
+mcp_call( 'mark-inbox-read', array( 'id' => $general_inbox_item['id'], 'read' => true ) );
+
+// Intentional update on an existing database task record preserves status, prior body, and updates owner/dueDate cleanly.
+$capture_schema = wp_mem_databases_get_schema( $launch_db_id );
+$capture_schema[] = array( 'id' => 'reference', 'name' => 'Reference', 'type' => 'relation', 'targetDb' => $launch_db_id );
+update_post_meta( $launch_db_id, '_wp_mem_db_schema', $capture_schema );
+$capture_fields = get_post_meta( $owned_task['id'], '_wp_mem_fields', true );
+$capture_fields['reference'] = array( $private_brief_id ); // Not a visible target in the related database.
+$capture_fields['notes'] = 'Folder\\instructions';
+update_post_meta( $owned_task['id'], '_wp_mem_fields', wp_slash( $capture_fields ) );
+$task_matches = mcp_call( 'find-capture-matches', array( 'kind' => 'task', 'title' => 'workshop facilitator', 'databaseId' => $launch_db_id ) );
+$matched_task = null;
+foreach ( $task_matches['matches'] as $candidate ) {
+	if ( (int) $candidate['id'] === (int) $owned_task['id'] ) {
+		$matched_task = $candidate;
+		break;
+	}
+}
+mcp_assert( null !== $matched_task && 'record' === $matched_task['type'], '#33 (#381) find-capture-matches surfaces accessible database task records' );
+mcp_assert( empty( $matched_task['fields']['reference'] ), '#33 (#381) matches omit unavailable relation IDs' );
+mcp_denied( 'quick-capture', array( 'kind' => 'task', 'targetId' => $owned_task['id'], 'text' => 'Missing concurrency token' ), 400 );
+$updated_task = mcp_call(
+	'quick-capture',
+	array(
+		'kind'        => 'task',
+		'targetId'    => $owned_task['id'],
+		'baseVersion' => $matched_task['baseVersion'],
+		'title'       => 'Workshop facilitator',
+		'text'        => 'Confirm backup co-facilitator.',
+		'dueDate'     => '2026-07-15',
+	)
+);
+mcp_assert( true === ( $updated_task['updated'] ?? false ) && 'To do' === ( $updated_task['fields']['status'] ?? '' ), '#33 (#381) updating database task preserves existing status' );
+mcp_assert( empty( $updated_task['fields']['reference'] ), '#33 (#381) append response omits unavailable relation IDs' );
+$stored_task_fields = get_post_meta( $owned_task['id'], '_wp_mem_fields', true );
+mcp_assert( $stored_task_fields['reference'] === $capture_fields['reference'] && $stored_task_fields['notes'] === $capture_fields['notes'], '#33 (#381) updating a task leaves unrelated stored values intact' );
+mcp_assert( 2 === (int) ( $updated_task['ownerId'] ?? 0 ) && '2026-07-15' === ( $updated_task['fields']['due_date'] ?? '' ), '#33 (#381/#386) updating database task preserves owner and applies dueDate' );
+$task_post = get_post( $owned_task['id'] );
+mcp_assert( str_contains( $task_post->post_content, 'Confirm owner and schedule.' ) && str_contains( $task_post->post_content, 'Confirm backup co-facilitator.' ), '#33 (#381) updating database task appends without overwriting body' );
+
+$shared_grant_id = $nav_grant( $shared_brief_id, $writer_id, 'edit' );
+wp_set_current_user( $writer_id );
+$writer_edit_matches = mcp_call( 'find-capture-matches', array( 'kind' => 'note', 'title' => 'Shared instructor brief' ) );
+$shared_match_after  = null;
+foreach ( $writer_edit_matches['matches'] as $candidate ) {
+	if ( (int) $candidate['id'] === $shared_brief_id ) {
+		$shared_match_after = $candidate;
+		break;
+	}
+}
+mcp_assert( null !== $shared_match_after && true === $shared_match_after['canEdit'], '#33 (#381) sharing edit grant flips match canEdit to true' );
+$writer_append = mcp_call(
+	'quick-capture',
+	array(
+		'kind'        => 'note',
+		'targetId'    => $shared_brief_id,
+		'baseVersion' => $shared_match_after['baseVersion'],
+		'title'       => 'Instructor brief',
+		'text'        => 'Collaborator schedule note.',
+	)
+);
+mcp_assert( true === ( $writer_append['updated'] ?? false ), '#33 (#381) writer with edit grant can intentionally append to shared page' );
+$nav_revoke( $shared_brief_id, $shared_grant_id );
+wp_set_current_user( $writer_id );
+mcp_denied( 'quick-capture', array( 'kind' => 'note', 'targetId' => $shared_brief_id, 'text' => 'After revoke.' ), 403 );
+
+$writer_db_res = mcp_call( 'create-database', array( 'title' => 'Writer Prep Tasks' ) );
+$writer_db_id  = (int) $writer_db_res['database']['id'];
+$dests_writer_new_db = mcp_call( 'list-capture-destinations' );
+mcp_assert( in_array( $writer_db_id, $nav_ids( $dests_writer_new_db['databases'] ), true ), '#33 (#386) newly created database immediately available for task capture' );
+
+wp_set_current_user( 1 );
 mcp_feature( 33 );
 
 // ---------------------------------------------------------------------------

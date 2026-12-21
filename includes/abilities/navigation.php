@@ -404,6 +404,18 @@ function wp_mem_mcp_navigation_can_capture( array $input ) {
 	$kind        = isset( $input['kind'] ) ? (string) $input['kind'] : 'note';
 	$database_id = isset( $input['databaseId'] ) ? (int) $input['databaseId'] : 0;
 	$parent_id   = isset( $input['parentId'] ) ? (int) $input['parentId'] : 0;
+	$target_id   = isset( $input['targetId'] ) ? (int) $input['targetId'] : 0;
+
+	if ( $target_id > 0 && 0 === $database_id && 0 === $parent_id ) {
+		if ( ! wp_mem_commands_can_update_capture_target( $target_id ) ) {
+			return new WP_Error(
+				'wp_mem_target_forbidden',
+				__( 'You do not have permission to update the selected item.', 'wp-mem' ),
+				array( 'status' => 403 )
+			);
+		}
+		return true;
+	}
 
 	if ( 'task' === $kind && $database_id > 0 && ! wp_mem_commands_can_create_in_db( $database_id ) ) {
 		return new WP_Error(
@@ -427,18 +439,96 @@ function wp_mem_mcp_navigation_can_capture( array $input ) {
 }
 
 /**
- * Execute quick-capture: validate destination & date parameters, then dispatch to /capture.
+ * Permission callback for request-capture-access (#33, #386).
+ *
+ * @param array<string, mixed> $input Validated input.
+ * @return bool|WP_Error
+ */
+function wp_mem_mcp_navigation_can_request_capture_access( array $input ) {
+	if ( ! current_user_can( 'edit_pages' ) ) {
+		return new WP_Error(
+			'wp_mem_capture_forbidden',
+			__( 'You do not have permission to create notes or tasks in this workspace.', 'wp-mem' ),
+			array( 'status' => 403 )
+		);
+	}
+
+	$database_id = isset( $input['databaseId'] ) ? (int) $input['databaseId'] : 0;
+	if ( $database_id > 0 ) {
+		$candidate = get_post( $database_id );
+		if ( ! ( $candidate instanceof WP_Post ) || 'wp_mem_db' !== $candidate->post_type || ! wp_mem_commands_can_read_db( $candidate ) ) {
+			return new WP_Error(
+				'wp_mem_destination_forbidden',
+				__( 'You do not have access to the selected database.', 'wp-mem' ),
+				array( 'status' => 403 )
+			);
+		}
+	}
+
+	return true;
+}
+
+/**
+ * Execute find-capture-matches: surface accessible matching notes/records before capturing (#33, #381).
+ *
+ * @param array<string, mixed> $input Validated input.
+ * @return array<string, mixed>|WP_Error
+ */
+function wp_mem_mcp_navigation_find_capture_matches( array $input ) {
+	$params = array();
+	if ( isset( $input['title'] ) ) {
+		$params['title'] = (string) $input['title'];
+	}
+	if ( isset( $input['text'] ) ) {
+		$params['text'] = (string) $input['text'];
+	}
+	if ( isset( $input['kind'] ) ) {
+		$params['kind'] = (string) $input['kind'];
+	}
+	if ( isset( $input['databaseId'] ) ) {
+		$params['databaseId'] = (int) $input['databaseId'];
+	}
+	if ( isset( $input['limit'] ) ) {
+		$params['limit'] = (int) $input['limit'];
+	}
+
+	return wp_mem_mcp_request( 'POST', '/capture/matches', $params );
+}
+
+/**
+ * Execute request-capture-access: request edit access to a readable database or a new task database (#33, #386).
+ *
+ * @param array<string, mixed> $input Validated input.
+ * @return array<string, mixed>|WP_Error
+ */
+function wp_mem_mcp_navigation_request_capture_access( array $input ) {
+	$payload = array();
+	if ( isset( $input['databaseId'] ) ) {
+		$payload['databaseId'] = (int) $input['databaseId'];
+	}
+	if ( isset( $input['note'] ) ) {
+		$payload['note'] = (string) $input['note'];
+	}
+
+	return wp_mem_mcp_request( 'POST', '/capture/access-request', $payload );
+}
+
+/**
+ * Execute quick-capture: validate destination, update target, owner & date parameters, then dispatch to /capture.
  *
  * @param array<string, mixed> $input Validated input.
  * @return array<string, mixed>|WP_Error
  */
 function wp_mem_mcp_navigation_quick_capture( array $input ) {
-	$kind        = isset( $input['kind'] ) ? (string) $input['kind'] : 'note';
-	$title       = isset( $input['title'] ) ? trim( (string) $input['title'] ) : '';
-	$text        = isset( $input['text'] ) ? trim( (string) $input['text'] ) : '';
-	$database_id = isset( $input['databaseId'] ) ? (int) $input['databaseId'] : 0;
-	$parent_id   = isset( $input['parentId'] ) ? (int) $input['parentId'] : 0;
-	$due_date    = isset( $input['dueDate'] ) ? trim( (string) $input['dueDate'] ) : '';
+	$kind         = isset( $input['kind'] ) ? (string) $input['kind'] : 'note';
+	$title        = isset( $input['title'] ) ? trim( (string) $input['title'] ) : '';
+	$text         = isset( $input['text'] ) ? trim( (string) $input['text'] ) : '';
+	$database_id  = isset( $input['databaseId'] ) ? (int) $input['databaseId'] : 0;
+	$parent_id    = isset( $input['parentId'] ) ? (int) $input['parentId'] : 0;
+	$target_id    = isset( $input['targetId'] ) ? (int) $input['targetId'] : 0;
+	$base_version = isset( $input['baseVersion'] ) ? trim( (string) $input['baseVersion'] ) : '';
+	$owner_id     = isset( $input['ownerId'] ) ? (int) $input['ownerId'] : 0;
+	$due_date     = isset( $input['dueDate'] ) ? trim( (string) $input['dueDate'] ) : '';
 
 	if ( '' === $title && '' === $text ) {
 		return new WP_Error(
@@ -448,7 +538,15 @@ function wp_mem_mcp_navigation_quick_capture( array $input ) {
 		);
 	}
 
-	if ( 'note' === $kind && $database_id > 0 ) {
+	if ( $target_id > 0 && ( $database_id > 0 || $parent_id > 0 ) ) {
+		return new WP_Error(
+			'wp_mem_invalid_destination',
+			__( 'Do not combine targetId with databaseId or parentId.', 'wp-mem' ),
+			array( 'status' => 400 )
+		);
+	}
+
+	if ( 0 === $target_id && 'note' === $kind && $database_id > 0 ) {
 		return new WP_Error(
 			'wp_mem_invalid_destination',
 			__( 'A databaseId can only be used when kind is task.', 'wp-mem' ),
@@ -464,8 +562,25 @@ function wp_mem_mcp_navigation_quick_capture( array $input ) {
 		);
 	}
 
+	if ( $owner_id > 0 ) {
+		if ( 0 === $target_id && 'task' !== $kind ) {
+			return new WP_Error(
+				'wp_mem_invalid_owner',
+				__( 'An ownerId can only be set when kind is task.', 'wp-mem' ),
+				array( 'status' => 400 )
+			);
+		}
+		if ( ! wp_mem_commands_is_valid_owner( $owner_id ) ) {
+			return new WP_Error(
+				'wp_mem_invalid_owner',
+				__( 'Select a valid workspace member as the task owner.', 'wp-mem' ),
+				array( 'status' => 400 )
+			);
+		}
+	}
+
 	if ( '' !== $due_date ) {
-		if ( 'task' !== $kind ) {
+		if ( 0 === $target_id && 'task' !== $kind ) {
 			return new WP_Error(
 				'wp_mem_invalid_due_date',
 				__( 'A dueDate can only be set when kind is task.', 'wp-mem' ),
@@ -486,11 +601,20 @@ function wp_mem_mcp_navigation_quick_capture( array $input ) {
 		'title' => $title,
 		'text'  => $text,
 	);
+	if ( $target_id > 0 ) {
+		$payload['targetId'] = $target_id;
+	}
+	if ( '' !== $base_version ) {
+		$payload['baseVersion'] = $base_version;
+	}
 	if ( $database_id > 0 ) {
 		$payload['databaseId'] = $database_id;
 	}
 	if ( $parent_id > 0 ) {
 		$payload['parentId'] = $parent_id;
+	}
+	if ( $owner_id > 0 ) {
+		$payload['ownerId'] = $owner_id;
 	}
 	if ( '' !== $due_date ) {
 		$payload['dueDate'] = $due_date;
@@ -1127,10 +1251,10 @@ function wp_mem_mcp_navigation_get_command_guide( array $input ): array {
 			'scope'                 => 'workspace',
 			'keys'                  => $shift . 'K',
 			'alternateKeys'         => array( 'Ctrl+Shift+K', '⌘⇧K' ),
-			'description'           => 'Capture a personal draft note or a task inside a permitted database without leaving the current page.',
-			'keywords'              => array( 'capture', 'note', 'task', 'todo', 'quick', 'create' ),
-			'abilities'             => array( 'wp-mem/list-capture-destinations', 'wp-mem/quick-capture' ),
-			'operationalEquivalent' => 'Call list-capture-destinations to see permitted databases, then quick-capture to create a note or task.',
+			'description'           => 'Capture a personal draft note or a task inside a permitted database without leaving the current page, review matching existing notes, or set up a task destination.',
+			'keywords'              => array( 'capture', 'note', 'task', 'todo', 'quick', 'create', 'update', 'duplicate' ),
+			'abilities'             => array( 'wp-mem/list-capture-destinations', 'wp-mem/find-capture-matches', 'wp-mem/quick-capture', 'wp-mem/request-capture-access' ),
+			'operationalEquivalent' => 'Call list-capture-destinations to inspect destinations, find-capture-matches to check for existing accessible notes, create-database or request-capture-access if a task database is missing, then quick-capture to create or intentionally append.',
 			'allowed'               => $perms['canCreate'],
 		),
 		array(
@@ -1369,13 +1493,15 @@ function wp_mem_mcp_navigation_get_workspace_help( array $input ): array {
 	if ( $perms['canCreate'] ) {
 		$capture_steps = array(
 			"Press {$shift}K (or click Quick capture) to jot down a note or task without losing your current page.",
+			'Review matching existing notes shown while typing to append follow-up details intentionally without overwriting existing content.',
 			'Your note will be saved as a draft page under Personal. You and anyone who can edit the draft can read it. To give others access, open the saved page and choose Share.',
 		);
-		$capture_abilities = array( 'wp-mem/list-capture-destinations', 'wp-mem/quick-capture' );
+		$capture_abilities = array( 'wp-mem/list-capture-destinations', 'wp-mem/find-capture-matches', 'wp-mem/quick-capture' );
 		if ( $has_databases ) {
-			$capture_steps[]     = 'Choose Task and select a database to save a To do item.';
-			$capture_steps[]     = 'Tasks need a database you can edit. Choose New database in the sidebar or ask a site administrator for edit access.';
+			$capture_steps[]     = 'Choose Task and select a database, owner, and due date to save a To do item.';
+			$capture_steps[]     = 'Tasks need a database you can edit. Choose New database in Quick capture or the sidebar, or request access from a site administrator.';
 			$capture_abilities[] = 'wp-mem/create-database';
+			$capture_abilities[] = 'wp-mem/request-capture-access';
 		}
 		$capture_steps[] = "Press {$shift}U (or click Inbox) to review permitted updates and mark them read.";
 	} else {
@@ -1659,15 +1785,18 @@ wp_mem_mcp_register(
 	'list-capture-destinations',
 	array( 33 ),
 	'List quick capture destinations',
-	'Return whether the current user can create notes or tasks via Quick Capture and the list of workspace databases where they have permission to add task records.',
+	'Return whether the current user can create notes, tasks, or task databases via Quick Capture, along with editable task databases, readable read-only databases eligible for edit-access requests, workspace people for task ownership, and the user’s pending access requests.',
 	'read',
 	array(),
 	array(),
 	static fn() => wp_mem_mcp_request( 'GET', '/capture/destinations' ),
 	static fn() => wp_mem_commands_rest_can_read(),
 	array(
-		'canCreate' => array( 'type' => 'boolean', 'description' => 'Whether the current user can quick-capture notes or tasks.' ),
-		'databases' => wp_mem_mcp_list(
+		'canCreate'         => array( 'type' => 'boolean', 'description' => 'Whether the current user can quick-capture notes or tasks.' ),
+		'canCreateDatabase' => array( 'type' => 'boolean', 'description' => 'Whether the current user can create a new task database.' ),
+		'canPublishPages'   => array( 'type' => 'boolean', 'description' => 'Whether new databases can be shared with the workspace rather than saved as drafts.' ),
+		'canRequestAccess'  => array( 'type' => 'boolean', 'description' => 'Whether the current user can request task database access from a manager or administrator.' ),
+		'databases'         => wp_mem_mcp_list(
 			wp_mem_mcp_object(
 				array(
 					'id'    => wp_mem_mcp_id( 'Database post ID.' ),
@@ -1676,6 +1805,125 @@ wp_mem_mcp_register(
 				array( 'id', 'title' )
 			)
 		),
+		'readableDatabases' => wp_mem_mcp_list(
+			wp_mem_mcp_object(
+				array(
+					'id'    => wp_mem_mcp_id( 'Readable read-only database post ID.' ),
+					'title' => wp_mem_mcp_string( 'Database title.' ),
+				),
+				array( 'id', 'title' )
+			)
+		),
+		'people'            => wp_mem_mcp_list(
+			wp_mem_mcp_object(
+				array(
+					'id'   => wp_mem_mcp_id( 'Workspace member WordPress user ID.' ),
+					'name' => wp_mem_mcp_string( 'Display name.' ),
+				),
+				array( 'id', 'name' )
+			)
+		),
+		'pendingRequests'   => wp_mem_mcp_list(
+			wp_mem_mcp_object(
+				array(
+					'id'            => wp_mem_mcp_string( 'Access request identifier.' ),
+					'databaseId'    => array( 'type' => 'integer', 'minimum' => 0, 'description' => 'Target database ID, or 0 for a general task database request.' ),
+					'databaseTitle' => wp_mem_mcp_string( 'Readable target database title, or empty string.' ),
+					'note'          => wp_mem_mcp_string( 'Optional request note.' ),
+					'status'        => wp_mem_mcp_string( 'Request status.', array( 'pending' ) ),
+					'createdAt'     => wp_mem_mcp_string( 'ISO 8601 request timestamp.' ),
+				),
+				array( 'id', 'databaseId', 'databaseTitle', 'note', 'status', 'createdAt' )
+			)
+		),
+	)
+);
+
+wp_mem_mcp_register(
+	'find-capture-matches',
+	array( 33 ),
+	'Find matching existing notes before quick capture',
+	'Surface relevant accessible existing pages, posts, and database records matching an in-progress Quick Capture title or details so callers can intentionally append to an existing follow-up instead of creating a duplicate. Enforces per-object read access and reports canEdit and baseVersion on each match.',
+	// As with preview-import, request POST transport to keep private, potentially long text out of URLs.
+	'set',
+	array(
+		'title'      => wp_mem_mcp_string( 'In-progress note or task title.' ),
+		'text'       => wp_mem_mcp_string( 'In-progress details text.' ),
+		'kind'       => wp_mem_mcp_string( 'Capture kind hint for ranking.', array( 'note', 'task', 'all' ) ),
+		'databaseId' => wp_mem_mcp_id( 'Optional selected task database ID for ranking.' ),
+		'limit'      => array(
+			'type'        => 'integer',
+			'minimum'     => 1,
+			'maximum'     => 10,
+			'description' => 'Maximum number of matching items to return (1-10, default 5).',
+		),
+	),
+	array(),
+	'wp_mem_mcp_navigation_find_capture_matches',
+	static fn() => wp_mem_commands_rest_can_read(),
+	array(
+		'total'   => array( 'type' => 'integer', 'minimum' => 0, 'description' => 'Total accessible matching items.' ),
+		'matches' => wp_mem_mcp_list(
+			wp_mem_mcp_object(
+				array(
+					'id'           => wp_mem_mcp_id( 'Accessible matching page, post, or record ID.' ),
+					'type'         => wp_mem_mcp_string( 'Document kind.', array( 'page', 'post', 'record' ) ),
+					'title'        => wp_mem_mcp_string( 'Existing plain-text title.' ),
+					'snippet'      => wp_mem_mcp_string( 'Permission-filtered plain-text excerpt.' ),
+					'status'       => wp_mem_mcp_string( 'WordPress post status.' ),
+					'section'      => wp_mem_mcp_string( 'Location section.', array( 'personal', 'shared', 'database' ) ),
+					'context'      => wp_mem_mcp_string( 'Readable parent page, section, or database title.' ),
+					'databaseId'   => array( 'type' => 'integer', 'minimum' => 0, 'description' => 'Owning database ID for records, or 0.' ),
+					'databaseName' => wp_mem_mcp_string( 'Owning database title for records, or empty string.' ),
+					'fields'       => array(
+						'type'                 => 'object',
+						'additionalProperties' => array( 'type' => 'string' ),
+					),
+					'authorId'     => array( 'type' => 'integer', 'minimum' => 0 ),
+					'author'       => wp_mem_mcp_string( 'Author display name.' ),
+					'updatedAt'    => wp_mem_mcp_string( 'ISO 8601 last-modified timestamp.' ),
+					'canEdit'      => array( 'type' => 'boolean', 'description' => 'Whether the current user may update this item via quick-capture targetId.' ),
+					'baseVersion'  => wp_mem_mcp_string( 'Optimistic concurrency token to pass back as baseVersion when updating.' ),
+					'route'        => wp_mem_mcp_navigation_schema( 'route' ),
+				),
+				array( 'id', 'type', 'title', 'snippet', 'status', 'section', 'context', 'databaseId', 'databaseName', 'authorId', 'author', 'updatedAt', 'canEdit', 'baseVersion', 'route' )
+			)
+		),
+	)
+);
+
+wp_mem_mcp_register(
+	'request-capture-access',
+	array( 33 ),
+	'Request task database access from quick capture',
+	'Request edit access to a readable workspace database (by passing databaseId from readableDatabases) or request a new task database from site administrators (by omitting databaseId). Persists the request, deduplicates repeats, and notifies authorized database managers/administrators without disclosing restricted databases.',
+	'write',
+	array(
+		'databaseId' => wp_mem_mcp_id( 'Optional readable read-only database ID to request edit access to. Omit to request a new task database.' ),
+		'note'       => array(
+			'type'        => 'string',
+			'maxLength'   => 500,
+			'description' => 'Optional brief context explaining the requested task destination.',
+		),
+	),
+	array(),
+	'wp_mem_mcp_navigation_request_capture_access',
+	'wp_mem_mcp_navigation_can_request_capture_access',
+	array(
+		'ok'            => array( 'type' => 'boolean' ),
+		'duplicate'     => array( 'type' => 'boolean', 'description' => 'True when an identical pending request already existed.' ),
+		'request'       => wp_mem_mcp_object(
+			array(
+				'id'            => wp_mem_mcp_string( 'Access request identifier.' ),
+				'databaseId'    => array( 'type' => 'integer', 'minimum' => 0 ),
+				'databaseTitle' => wp_mem_mcp_string( 'Target database title, or empty string.' ),
+				'note'          => wp_mem_mcp_string( 'Request note.' ),
+				'status'        => wp_mem_mcp_string( 'Request status.', array( 'pending' ) ),
+				'createdAt'     => wp_mem_mcp_string( 'ISO 8601 timestamp.' ),
+			),
+			array( 'id', 'databaseId', 'databaseTitle', 'note', 'status', 'createdAt' )
+		),
+		'notifiedCount' => array( 'type' => 'integer', 'minimum' => 0, 'description' => 'Number of managers or administrators notified.' ),
 	)
 );
 
@@ -1683,33 +1931,40 @@ wp_mem_mcp_register(
 	'quick-capture',
 	array( 33 ),
 	'Quick capture a note or task',
-	'Create a personal draft note page or a task (with initial status To do, optional dueDate, and optional target databaseId or editable parentId). Supports clientRequestId for duplicate-safe retries.',
+	'Create a personal draft note page or a task (with initial status To do, optional ownerId, optional dueDate, and optional target databaseId or editable parentId), or intentionally update an editable existing note/record by passing targetId and baseVersion to append details without overwriting existing title or content. Supports clientRequestId for duplicate-safe retries.',
 	'write',
 	array(
 		'kind'            => wp_mem_mcp_string( 'Capture type: note (personal draft page) or task (task page or database record).', array( 'note', 'task' ) ),
-		'title'           => wp_mem_mcp_string( 'Title of the captured note or task; derived from the first line of text if omitted.' ),
-		'text'            => wp_mem_mcp_string( 'Plain-text body converted into escaped paragraph blocks.' ),
-		'databaseId'      => wp_mem_mcp_id( 'Permitted target database ID (only valid when kind is task).' ),
-		'parentId'        => wp_mem_mcp_id( 'Permitted editable parent page ID when not targeting a database.' ),
-		'dueDate'         => wp_mem_mcp_string( 'Optional task due date in YYYY-MM-DD format (only valid when kind is task).' ),
-		'clientRequestId' => wp_mem_mcp_string( 'Optional idempotency key (alphanumeric, dashes, underscores; max 64 chars) to prevent duplicate creation.' ),
+		'title'           => wp_mem_mcp_string( 'Title of the captured note or task; derived from the first line of text if omitted. Existing titles are preserved when updating targetId.' ),
+		'text'            => wp_mem_mcp_string( 'Plain-text body converted into escaped paragraph blocks (appended when targetId is provided).' ),
+		'databaseId'      => wp_mem_mcp_id( 'Permitted target database ID (only valid when kind is task and targetId is omitted).' ),
+		'parentId'        => wp_mem_mcp_id( 'Permitted editable parent page ID when not targeting a database or existing item.' ),
+		'targetId'        => wp_mem_mcp_id( 'Optional editable existing page, post, or record ID from find-capture-matches to intentionally append details without overwriting.' ),
+		'baseVersion'     => wp_mem_mcp_string( 'Required with targetId. Use the token from find-capture-matches. A stale token returns HTTP 409.' ),
+		'ownerId'         => wp_mem_mcp_id( 'Optional WordPress user ID for the task Owner field (only valid when kind is task or updating a database record).' ),
+		'dueDate'         => wp_mem_mcp_string( 'Optional task due date in YYYY-MM-DD format (only valid when kind is task or updating a database record).' ),
+		'clientRequestId' => wp_mem_mcp_string( 'Optional idempotency key (alphanumeric, dashes, underscores; max 64 chars) to prevent duplicate creation or double-append.' ),
 	),
 	array(),
 	'wp_mem_mcp_navigation_quick_capture',
 	'wp_mem_mcp_navigation_can_capture',
 	array(
-		'id'            => wp_mem_mcp_id( 'Created page or record ID.' ),
+		'id'            => wp_mem_mcp_id( 'Created or updated page or record ID.' ),
 		'kind'          => wp_mem_mcp_string( 'Captured item kind.', array( 'note', 'task' ) ),
 		'title'         => wp_mem_mcp_string( 'Saved title.' ),
-		'status'        => wp_mem_mcp_string( 'WordPress post status (draft or private).' ),
+		'status'        => wp_mem_mcp_string( 'WordPress post status (draft, private, or existing status).' ),
 		'databaseId'    => array( 'type' => 'integer', 'minimum' => 0, 'description' => 'Target database ID, or 0 for standalone pages.' ),
 		'database'      => wp_mem_mcp_string( 'Target database title, or empty string.' ),
+		'ownerId'       => array( 'type' => 'integer', 'minimum' => 0, 'description' => 'Assigned task owner WordPress user ID, or 0.' ),
 		'fields'        => array(
 			'type'                 => 'object',
-			'description'          => 'Structured task fields (e.g. status, due_date).',
-			'additionalProperties' => array( 'type' => 'string' ),
+			'description'          => 'Structured task fields (e.g. status, due_date, owner).',
+			'additionalProperties' => array( 'type' => array( 'string', 'integer' ) ),
 		),
-		'duplicate'     => array( 'type' => 'boolean', 'description' => 'True when an existing item was returned via clientRequestId.' ),
+		'duplicate'     => array( 'type' => 'boolean', 'description' => 'True when an existing result was returned via clientRequestId.' ),
+		'updated'       => array( 'type' => 'boolean', 'description' => 'True when an existing item was updated via targetId.' ),
+		'appended'      => array( 'type' => 'boolean', 'description' => 'True when new blocks were appended to an existing item.' ),
+		'baseVersion'   => wp_mem_mcp_string( 'Current concurrency version token after save or update.' ),
 		'route'         => wp_mem_mcp_navigation_schema( 'route' ),
 		'databaseRoute' => wp_mem_mcp_navigation_schema( 'route' ),
 	)

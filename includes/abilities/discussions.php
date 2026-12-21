@@ -151,6 +151,13 @@ function wp_mem_mcp_discussions_inbox_output_properties(): array {
 					'created'  => wp_mem_mcp_string(),
 					'scope'    => wp_mem_mcp_string( 'Permitted discussion scope when the target thread still exists.', array( 'comment', 'note' ) ),
 					'threadId' => wp_mem_mcp_string( 'Permitted discussion thread identifier matching get-discussions comments[].id or notes[].id when available.' ),
+					'route'    => wp_mem_mcp_object(
+						array(
+							'view' => wp_mem_mcp_string( 'Workspace destination view.', array( 'read', 'database', 'databases' ) ),
+							'id'   => wp_mem_mcp_id( 'Optional target object ID.' ),
+						),
+						array( 'view' )
+					),
 				),
 			)
 		),

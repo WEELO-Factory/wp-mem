@@ -3,10 +3,13 @@ import {
     Button,
     Card,
     CardBody,
+    CardHeader,
     Flex,
+    FlexItem,
     MenuItem,
     Modal,
     NavigableMenu,
+    Notice,
     PanelBody,
     RadioControl,
     SearchControl,
@@ -16,9 +19,13 @@ import {
 } from '@wordpress/components';
 import {
     buildHelpTopics,
+    canCreateCaptureDatabase,
+    canRequestCaptureAccess,
     canSaveCapture,
+    captureMatchQuery,
+    captureSubmitLabel,
     filterCommands,
-    inboxTarget,
+    inboxNavigation,
     isEditableTarget,
     normalizeSearchFilters,
     noteGuidance,
@@ -44,7 +51,12 @@ const freshDraft = () => ({
     text: '',
     kind: 'note',
     databaseId: 0,
+    ownerId: 0,
     dueDate: '',
+    targetId: 0,
+    targetTitle: '',
+    targetCanEdit: false,
+    baseVersion: '',
     clientRequestId: globalThis.crypto?.randomUUID?.() || Date.now() + '-' + Math.random(),
 });
 
@@ -139,30 +151,88 @@ export function Commands() {
 function Capture({ draft, setDraft }) {
     const { app, close } = useWorkspace();
     const destinations = useResource('/capture/destinations');
-    const change = (field) => (value) => setDraft((prev) => ({ ...prev, [field]: value }));
+    const [matchRefresh, setMatchRefresh] = useState(0);
+    const findMatches = useMemo(() => {
+        const data = captureMatchQuery(draft);
+        return data ? (signal) => app.api('/capture/matches', { method: 'POST', data, signal }) : null;
+    }, [app, draft.title, draft.text, draft.kind, draft.databaseId]);
+    const matches = useResource(findMatches, matchRefresh, 180, true);
+    const change = (field) => (value) =>
+        setDraft((prev) =>
+            field === 'kind'
+                ? {
+                      ...prev,
+                      kind: value,
+                      targetId: 0,
+                      targetTitle: '',
+                      targetCanEdit: false,
+                      baseVersion: '',
+                  }
+                : { ...prev, [field]: value }
+        );
+    const selectTarget = (match) =>
+        setDraft((prev) => ({
+            ...prev,
+            targetId: match.id,
+            targetTitle: match.title,
+            targetCanEdit: Boolean(match.canEdit),
+            baseVersion: match.baseVersion || '',
+        }));
+    const clearTarget = () =>
+        setDraft((prev) => ({
+            ...prev,
+            targetId: 0,
+            targetTitle: '',
+            targetCanEdit: false,
+            baseVersion: '',
+        }));
     const task = draft.kind === 'task';
+    const updating = Number(draft.targetId) > 0;
     const save = async () => {
-        const result = await post(app, '/capture', {
-            ...draft,
-            databaseId: task ? Number(draft.databaseId) : 0,
-            dueDate: task ? draft.dueDate : '',
-        });
-        setDraft(freshDraft());
-        close();
-        app.emit('pages-changed');
-        app.notice('Saved “' + result.title + '”.', 'success', [
-            { label: 'Open', onClick: () => app.go('read', result.id) },
-            ...(result.databaseId
-                ? [{ label: 'View database', onClick: () => app.go('database', result.databaseId) }]
-                : []),
-        ]);
+        const payload = {
+            kind: draft.kind,
+            title: draft.title,
+            text: draft.text,
+            clientRequestId: draft.clientRequestId,
+        };
+        if (updating) {
+            payload.targetId = Number(draft.targetId);
+            if (draft.baseVersion) payload.baseVersion = draft.baseVersion;
+            if (task && Number(draft.ownerId) > 0) payload.ownerId = Number(draft.ownerId);
+            if (task && draft.dueDate) payload.dueDate = draft.dueDate;
+        } else if (task) {
+            payload.databaseId = Number(draft.databaseId);
+            if (Number(draft.ownerId) > 0) payload.ownerId = Number(draft.ownerId);
+            if (draft.dueDate) payload.dueDate = draft.dueDate;
+        }
+        try {
+            const result = await post(app, '/capture', payload);
+            setDraft(freshDraft());
+            close();
+            app.emit('pages-changed');
+            if (result.updated && app.route?.view === 'read' && Number(app.route?.id) === Number(result.id)) {
+                app.emit('document-changed');
+            }
+            const verb = result.updated ? 'Updated' : 'Saved';
+            app.notice(verb + ' “' + result.title + '”.', 'success', [
+                { label: 'Open', onClick: () => app.go('read', result.id) },
+                ...(result.databaseId
+                    ? [{ label: 'View database', onClick: () => app.go('database', result.databaseId) }]
+                    : []),
+            ]);
+        } catch (error) {
+            if (error?.code === 'wp_mem_capture_conflict' || error?.data?.status === 409) {
+                setMatchRefresh((n) => n + 1);
+            }
+            throw error;
+        }
     };
     return (
         <FormDialog
             title="Quick capture"
             size="medium"
             close={close}
-            submit="Save"
+            submit={captureSubmitLabel(draft)}
             save={save}
             disabled={!canSaveCapture(draft, destinations.data)}
         >
@@ -175,32 +245,411 @@ function Capture({ draft, setDraft }) {
                     { label: 'Task', value: 'task' },
                 ]}
             />
-            <CaptureDestination draft={draft} change={change} destinations={destinations} />
+            <CaptureDestination
+                app={app}
+                draft={draft}
+                setDraft={setDraft}
+                change={change}
+                destinations={destinations}
+                updating={updating}
+            />
             <TextControl {...sizes} label="Title" value={draft.title} onChange={change('title')} />
             <TextareaControl __nextHasNoMarginBottom label="Details" value={draft.text} onChange={change('text')} />
+            <CaptureMatches
+                app={app}
+                draft={draft}
+                matches={matches}
+                selectTarget={selectTarget}
+                clearTarget={clearTarget}
+            />
         </FormDialog>
     );
 }
 
-function CaptureDestination({ draft, change, destinations }) {
+function CaptureMatches({ app, draft, matches, selectTarget, clearTarget }) {
+    const items = matches.data?.matches || [];
+    const targetId = Number(draft.targetId) || 0;
+    if (!targetId && !items.length) return null;
+    return (
+        <Flex direction="column" expanded={false} gap={2} align="stretch" data-wm-capture-matches="">
+            {targetId > 0 && (
+                <Notice status="info" isDismissible={false}>
+                    <Flex direction="column" expanded={false} gap={2} align="stretch">
+                        <span>
+                            Updating “{draft.targetTitle}”. New details will be appended without overwriting existing
+                            content.
+                        </span>
+                        <Flex justify="flex-start" expanded={false}>
+                            <Button variant="secondary" size="small" onClick={clearTarget}>
+                                Create new instead
+                            </Button>
+                        </Flex>
+                    </Flex>
+                </Notice>
+            )}
+            {items.length > 0 && (
+                <Card size="small">
+                    <CardHeader>
+                        <strong>Matching existing notes</strong>
+                    </CardHeader>
+                    <CardBody>
+                        <Flex direction="column" expanded={false} gap={3} align="stretch">
+                            {items.map((item) => {
+                                const selected = targetId === item.id;
+                                const stale = selected && item.baseVersion && item.baseVersion !== draft.baseVersion;
+                                const meta = [
+                                    item.context,
+                                    item.type === 'record' ? 'Record' : item.status,
+                                    !item.canEdit ? 'Read-only' : '',
+                                ]
+                                    .filter(Boolean)
+                                    .join(' · ');
+                                return (
+                                    <Flex
+                                        key={item.id}
+                                        data-wm-capture-match={item.id}
+                                        justify="space-between"
+                                        align="flex-start"
+                                        gap={2}
+                                        wrap
+                                    >
+                                        <FlexItem>
+                                            <div>
+                                                <strong>{item.title}</strong>
+                                            </div>
+                                            <div>
+                                                <small>{meta}</small>
+                                            </div>
+                                            {item.snippet && <div>{item.snippet}</div>}
+                                        </FlexItem>
+                                        <Flex gap={1} expanded={false} wrap>
+                                            {item.canEdit &&
+                                                (selected && !stale ? (
+                                                    <Button variant="secondary" size="small" isPressed onClick={clearTarget}>
+                                                        Selected
+                                                    </Button>
+                                                ) : (
+                                                    <Button
+                                                        variant="secondary"
+                                                        size="small"
+                                                        onClick={() => selectTarget(item)}
+                                                    >
+                                                        {stale ? 'Use latest version' : 'Update this'}
+                                                    </Button>
+                                                ))}
+                                            <Button
+                                                variant="tertiary"
+                                                size="small"
+                                                onClick={() => app.go('read', item.id)}
+                                            >
+                                                Open
+                                            </Button>
+                                        </Flex>
+                                    </Flex>
+                                );
+                            })}
+                        </Flex>
+                    </CardBody>
+                </Card>
+            )}
+        </Flex>
+    );
+}
+
+function CaptureDestination({ app, draft, setDraft, change, destinations, updating }) {
     const { data } = destinations;
+    const [setupMode, setSetupMode] = useState('');
+    const [setupBusy, setSetupBusy] = useState(false);
+    const [setupError, setSetupError] = useState('');
+    const [setupNotice, setSetupNotice] = useState('');
+    const [dbTitle, setDbTitle] = useState('');
+    const [dbVisibility, setDbVisibility] = useState('workspace');
+    const [reqDbId, setReqDbId] = useState('');
+    const [reqNote, setReqNote] = useState('');
+
+    useEffect(() => {
+        if (data?.readableDatabases?.length && !reqDbId) {
+            setReqDbId(String(data.readableDatabases[0].id));
+        }
+    }, [data?.readableDatabases]);
+
     if (data?.canCreate === false) return <p role="status">Quick capture requires page creation permissions.</p>;
-    if (draft.kind === 'note') return <p role="status">{noteGuidance}</p>;
+    if (draft.kind === 'note') return updating ? null : <p role="status">{noteGuidance}</p>;
     if (!data) return <Loading resource={destinations} />;
-    if (!data.databases.length) {
-        return <p role="status">{taskGuidance} Switch to Note to save a draft instead.</p>;
-    }
+
+    const canCreateDb = canCreateCaptureDatabase(data);
+    const canRequest = canRequestCaptureAccess(data);
+    const readable = data.readableDatabases || [];
+    const pendingRequests = data.pendingRequests || [];
+
+    const toggleSetup = (mode) => {
+        setSetupError('');
+        setSetupMode((prev) => (prev === mode ? '' : mode));
+    };
+
+    const createDatabase = async () => {
+        if (!dbTitle.trim() || setupBusy) return;
+        setSetupBusy(true);
+        setSetupError('');
+        setSetupNotice('');
+        try {
+            const visibility = data.canPublishPages ? dbVisibility : 'private';
+            const created = await post(app, '/databases', {
+                title: dbTitle.trim(),
+                layout: 'table',
+                visibility,
+            });
+            const db = created.database;
+            destinations.update((prev) => {
+                const next = [...(prev?.databases || []), { id: db.id, title: db.title }].sort((a, b) =>
+                    a.title.localeCompare(b.title)
+                );
+                return { ...prev, databases: next };
+            });
+            setDraft((prev) => ({ ...prev, databaseId: db.id }));
+            setDbTitle('');
+            setSetupMode('');
+            setSetupNotice('Created database “' + db.title + '” and selected it for this task.');
+            app.emit('pages-changed');
+        } catch (error) {
+            setSetupError(error?.message || 'Could not create the database.');
+        } finally {
+            setSetupBusy(false);
+        }
+    };
+
+    const submitAccessRequest = async () => {
+        if (setupBusy) return;
+        setSetupBusy(true);
+        setSetupError('');
+        setSetupNotice('');
+        try {
+            const payload = { note: reqNote.trim() };
+            if (reqDbId) payload.databaseId = Number(reqDbId);
+            const result = await post(app, '/capture/access-request', payload);
+            setSetupMode('');
+            setReqNote('');
+            setSetupNotice(
+                result.duplicate
+                    ? 'Access request is already pending. Your task draft is preserved.'
+                    : 'Access request sent. Your task draft is preserved until access is granted.'
+            );
+            destinations.update((prev) => {
+                if (!prev || !result.request) return prev;
+                const existing = prev.pendingRequests || [];
+                const already = existing.some((item) => item.id === result.request.id);
+                return {
+                    ...prev,
+                    pendingRequests: already ? existing : [result.request, ...existing],
+                };
+            });
+        } catch (error) {
+            setSetupError(error?.message || 'Could not send the access request.');
+        } finally {
+            setSetupBusy(false);
+        }
+    };
+
     return (
         <>
+            {!updating && (
+                <>
+                    {!data.databases.length ? (
+                        <Flex direction="column" expanded={false} gap={2} align="stretch">
+                            <p role="status">{taskGuidance} Switch to Note to save a draft instead.</p>
+                            <Flex gap={2} wrap justify="flex-start" expanded={false}>
+                                {canCreateDb && (
+                                    <Button variant="secondary" onClick={() => toggleSetup('create')}>
+                                        Create database
+                                    </Button>
+                                )}
+                                {canRequest && (
+                                    <Button variant="secondary" onClick={() => toggleSetup('request')}>
+                                        Request access
+                                    </Button>
+                                )}
+                                {pendingRequests.length > 0 && (
+                                    <Button variant="tertiary" onClick={() => destinations.retry()}>
+                                        Check access
+                                    </Button>
+                                )}
+                            </Flex>
+                        </Flex>
+                    ) : (
+                        <Flex direction="column" expanded={false} gap={2} align="stretch">
+                            <SelectControl
+                                {...sizes}
+                                label="Database"
+                                required
+                                value={draft.databaseId || ''}
+                                onChange={change('databaseId')}
+                                options={[
+                                    { label: 'Choose a database', value: '' },
+                                    ...data.databases.map((db) => ({ label: db.title, value: db.id })),
+                                ]}
+                            />
+                            {(canCreateDb || (canRequest && readable.length > 0)) && (
+                                <Flex gap={3} wrap justify="flex-start" expanded={false}>
+                                    {canCreateDb && (
+                                        <Button variant="link" onClick={() => toggleSetup('create')}>
+                                            Create database
+                                        </Button>
+                                    )}
+                                    {canRequest && readable.length > 0 && (
+                                        <Button variant="link" onClick={() => toggleSetup('request')}>
+                                            Request access
+                                        </Button>
+                                    )}
+                                </Flex>
+                            )}
+                        </Flex>
+                    )}
+
+                    {setupNotice && (
+                        <Notice status="success" isDismissible={false}>
+                            {setupNotice}
+                        </Notice>
+                    )}
+
+                    {!setupNotice && !data.databases.length && pendingRequests.length > 0 && (
+                        <Notice status="info" isDismissible={false}>
+                            {pendingRequests[0].databaseTitle
+                                ? 'Access requested for “' +
+                                  pendingRequests[0].databaseTitle +
+                                  '”. Your task draft stays saved here until access is granted.'
+                                : 'Access requested for a task database. Your task draft stays saved here until access is granted.'}
+                        </Notice>
+                    )}
+
+                    {setupMode === 'create' && canCreateDb && (
+                        <Card size="small">
+                            <CardHeader>
+                                <strong>Create a task database</strong>
+                            </CardHeader>
+                            <CardBody>
+                                <Flex direction="column" expanded={false} gap={3} align="stretch">
+                                    <TextControl
+                                        {...sizes}
+                                        label="Database name"
+                                        value={dbTitle}
+                                        onChange={setDbTitle}
+                                        onKeyDown={(event) => {
+                                            if (event.key === 'Enter') {
+                                                event.preventDefault();
+                                                createDatabase();
+                                            }
+                                        }}
+                                    />
+                                    {data.canPublishPages ? (
+                                        <SelectControl
+                                            {...sizes}
+                                            label="Visibility"
+                                            value={dbVisibility}
+                                            onChange={setDbVisibility}
+                                            options={[
+                                                { label: 'Workspace', value: 'workspace' },
+                                                { label: 'Private', value: 'private' },
+                                            ]}
+                                            help={
+                                                dbVisibility === 'workspace'
+                                                    ? 'Signed-in workspace members can read this in wp-mem. It stays off the public site.'
+                                                    : 'Only you and people with private page access can read this by default.'
+                                            }
+                                        />
+                                    ) : (
+                                        <p>WordPress will save a draft because your account can’t publish pages.</p>
+                                    )}
+                                    {setupError && (
+                                        <Notice status="error" isDismissible={false}>
+                                            {setupError}
+                                        </Notice>
+                                    )}
+                                    <Flex justify="flex-end" gap={2}>
+                                        <Button
+                                            variant="tertiary"
+                                            disabled={setupBusy}
+                                            onClick={() => setSetupMode('')}
+                                        >
+                                            Cancel
+                                        </Button>
+                                        <Button
+                                            variant="primary"
+                                            disabled={!dbTitle.trim() || setupBusy}
+                                            isBusy={setupBusy}
+                                            onClick={createDatabase}
+                                        >
+                                            Create and select
+                                        </Button>
+                                    </Flex>
+                                </Flex>
+                            </CardBody>
+                        </Card>
+                    )}
+
+                    {setupMode === 'request' && canRequest && (
+                        <Card size="small">
+                            <CardHeader>
+                                <strong>Request task database access</strong>
+                            </CardHeader>
+                            <CardBody>
+                                <Flex direction="column" expanded={false} gap={3} align="stretch">
+                                    {readable.length > 0 ? (
+                                        <SelectControl
+                                            {...sizes}
+                                            label="Choose collection"
+                                            value={reqDbId}
+                                            onChange={setReqDbId}
+                                            options={[
+                                                { label: 'Ask for a new task database', value: '' },
+                                                ...readable.map((db) => ({ label: db.title, value: String(db.id) })),
+                                            ]}
+                                        />
+                                    ) : (
+                                        <p>Send a request to a site administrator to set up or share a task database.</p>
+                                    )}
+                                    <TextareaControl
+                                        __nextHasNoMarginBottom
+                                        label="Request note (optional)"
+                                        value={reqNote}
+                                        onChange={setReqNote}
+                                    />
+                                    {setupError && (
+                                        <Notice status="error" isDismissible={false}>
+                                            {setupError}
+                                        </Notice>
+                                    )}
+                                    <Flex justify="flex-end" gap={2}>
+                                        <Button
+                                            variant="tertiary"
+                                            disabled={setupBusy}
+                                            onClick={() => setSetupMode('')}
+                                        >
+                                            Cancel
+                                        </Button>
+                                        <Button
+                                            variant="primary"
+                                            disabled={setupBusy}
+                                            isBusy={setupBusy}
+                                            onClick={submitAccessRequest}
+                                        >
+                                            Send request
+                                        </Button>
+                                    </Flex>
+                                </Flex>
+                            </CardBody>
+                        </Card>
+                    )}
+                </>
+            )}
+
             <SelectControl
                 {...sizes}
-                label="Database"
-                required
-                value={draft.databaseId || ''}
-                onChange={change('databaseId')}
+                label="Owner (optional)"
+                value={draft.ownerId || ''}
+                onChange={change('ownerId')}
                 options={[
-                    { label: 'Choose a database', value: '' },
-                    ...data.databases.map((db) => ({ label: db.title, value: db.id })),
+                    { label: 'Unassigned', value: '' },
+                    ...(data.people || []).map((person) => ({ label: person.name, value: person.id })),
                 ]}
             />
             <TextControl
@@ -409,8 +858,11 @@ export function Inbox() {
                                 variant="link"
                                 onClick={() => {
                                     if (!item.read) mark({ id: item.id, read: true });
-                                    const target = inboxTarget(item);
-                                    app.go('read', item.pageId, target || undefined);
+                                    const nav = inboxNavigation(item);
+                                    if (!nav) return;
+                                    if (nav.view === 'databases') app.go('databases');
+                                    else if (nav.options) app.go(nav.view, nav.id, nav.options);
+                                    else app.go(nav.view, nav.id);
                                 }}
                             >
                                 {item.title}
