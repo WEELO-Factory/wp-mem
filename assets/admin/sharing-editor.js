@@ -35,16 +35,31 @@
 
 	function detectNativeCollab( editorSelect ) {
 		const hasWpSync = Boolean( window.wp && window.wp.sync );
+		const hasLegacySelector = Boolean(
+			editorSelect && typeof editorSelect.isCollaborativeEditingEnabled === 'function'
+		);
+		const hasPostSelector = Boolean(
+			editorSelect && typeof editorSelect.isCollaborationEnabledForCurrentPost === 'function'
+		);
+		const hasExperimentalFlag = Boolean( window.__experimentalEnableRealTimeCollaboration );
 		let active = false;
-		if ( editorSelect && typeof editorSelect.isCollaborativeEditingEnabled === 'function' ) {
+		if ( hasLegacySelector ) {
 			try {
 				active = Boolean( editorSelect.isCollaborativeEditingEnabled() );
 			} catch ( _err ) {
 				active = false;
 			}
+		} else if ( hasPostSelector ) {
+			try {
+				active = Boolean( editorSelect.isCollaborationEnabledForCurrentPost() );
+			} catch ( _err ) {
+				active = false;
+			}
+		} else if ( hasExperimentalFlag ) {
+			active = true;
 		}
 		return {
-			supported: hasWpSync || Boolean( editorSelect && typeof editorSelect.isCollaborativeEditingEnabled === 'function' ),
+			supported: hasWpSync || hasLegacySelector || hasPostSelector || hasExperimentalFlag,
 			active: active,
 		};
 	}
@@ -223,8 +238,22 @@
 
 		const wpData = window.wp && window.wp.data;
 		if ( msg.type === 'focus-block' && msg.data ) {
-			const blockId = String( msg.data.blockId || '' );
+			let blockId = String( msg.data.blockId || '' );
 			if ( blockId && wpData && typeof wpData.dispatch === 'function' ) {
+				const blockSelect = wpData.select( 'core/block-editor' );
+				if ( 0 === blockId.indexOf( 'core-block:' ) && blockSelect && typeof blockSelect.getBlocks === 'function' ) {
+					const pathParts = blockId.slice( 11 ).split( '.' ).map( Number );
+					let list = blockSelect.getBlocks();
+					let found = null;
+					for ( let p = 0; p < pathParts.length; p++ ) {
+						found = Array.isArray( list ) ? list[ pathParts[ p ] ] : null;
+						if ( ! found ) break;
+						list = found.innerBlocks || [];
+					}
+					if ( found && found.clientId ) {
+						blockId = found.clientId;
+					}
+				}
 				const blockDispatch = wpData.dispatch( 'core/block-editor' );
 				if ( blockDispatch && typeof blockDispatch.selectBlock === 'function' ) {
 					blockDispatch.selectBlock( blockId );

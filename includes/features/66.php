@@ -121,6 +121,121 @@ if ( ! function_exists( 'wp_mem_mentions_resolve_date_query' ) ) {
 	}
 }
 
+if ( ! function_exists( 'wp_mem_mentions_suggest_dates' ) ) {
+	/**
+	 * Build unambiguous canonical YYYY-MM-DD date suggestions for exact or partial
+	 * relative date queries (including multiword phrases like "next week" and "next monday").
+	 *
+	 * @param string $query          Raw or sanitized mention query without leading @.
+	 * @param string $today          Reference calendar date in YYYY-MM-DD.
+	 * @param bool   $include_empty  When true and query is empty, suggest Today and Tomorrow.
+	 * @return array<int, array<string, mixed>>
+	 */
+	function wp_mem_mentions_suggest_dates( $query, $today, $include_empty = false ) {
+		$raw_lower = strtolower( ltrim( (string) $query, '@' ) );
+		$trimmed   = trim( $raw_lower );
+
+		$phrases = array(
+			'today'          => __( 'Today', 'wp-mem' ),
+			'tomorrow'       => __( 'Tomorrow', 'wp-mem' ),
+			'yesterday'      => __( 'Yesterday', 'wp-mem' ),
+			'next week'      => __( 'Next week', 'wp-mem' ),
+			'last week'      => __( 'Last week', 'wp-mem' ),
+			'next monday'    => __( 'Next Monday', 'wp-mem' ),
+			'next tuesday'   => __( 'Next Tuesday', 'wp-mem' ),
+			'next wednesday' => __( 'Next Wednesday', 'wp-mem' ),
+			'next thursday'  => __( 'Next Thursday', 'wp-mem' ),
+			'next friday'    => __( 'Next Friday', 'wp-mem' ),
+			'next saturday'  => __( 'Next Saturday', 'wp-mem' ),
+			'next sunday'    => __( 'Next Sunday', 'wp-mem' ),
+		);
+
+		$results = array();
+		$seen    = array();
+		$push    = static function ( $iso, $hint ) use ( &$results, &$seen ) {
+			if ( null === $iso || '' === $iso ) {
+				return;
+			}
+			$key = $iso . ':' . $hint;
+			if ( isset( $seen[ $key ] ) ) {
+				return;
+			}
+			$seen[ $key ] = true;
+			$results[]    = array(
+				'kind'  => 'date',
+				'type'  => 'date',
+				'id'    => $iso,
+				'label' => $iso,
+				'value' => $iso,
+				'hint'  => $hint,
+				'href'  => null,
+			);
+		};
+
+		if ( '' === $trimmed ) {
+			if ( $include_empty ) {
+				$push( wp_mem_mentions_resolve_date_query( 'today', $today ), $phrases['today'] );
+				$push( wp_mem_mentions_resolve_date_query( 'tomorrow', $today ), $phrases['tomorrow'] );
+			}
+			return $results;
+		}
+
+		$exact = wp_mem_mentions_resolve_date_query( $trimmed, $today );
+		if ( null !== $exact ) {
+			$hint = isset( $phrases[ $trimmed ] ) ? $phrases[ $trimmed ] : __( 'Date', 'wp-mem' );
+			$push( $exact, $hint );
+		}
+
+		if ( strlen( $raw_lower ) >= 2 ) {
+			foreach ( $phrases as $phrase => $hint ) {
+				if ( 0 === strpos( $phrase, $raw_lower ) && $phrase !== $trimmed ) {
+					$push( wp_mem_mentions_resolve_date_query( $phrase, $today ), $hint );
+				}
+			}
+		}
+
+		return $results;
+	}
+}
+
+if ( ! function_exists( 'wp_mem_mentions_can_read_page' ) ) {
+	/**
+	 * Unified object-level read check for mentioned pages across suggestions,
+	 * body rendering, REST, and MCP. Uses wp_mem_sharing_can() when available so
+	 * active per-page sharing grants resolve consistently and revocations mask immediately.
+	 *
+	 * @param WP_Post|int|null $post_or_id Candidate post object or ID.
+	 * @param int              $user_id    Viewing user ID (0 for anonymous/public).
+	 * @return bool
+	 */
+	function wp_mem_mentions_can_read_page( $post_or_id, $user_id = 0 ) {
+		$post = $post_or_id instanceof WP_Post ? $post_or_id : get_post( absint( $post_or_id ) );
+		if ( ! ( $post instanceof WP_Post ) ) {
+			return false;
+		}
+		if ( in_array( $post->post_status, array( 'trash', 'auto-draft', 'inherit' ), true ) ) {
+			return false;
+		}
+		if ( ! in_array( $post->post_type, array( 'page', 'post' ), true ) ) {
+			return false;
+		}
+		if ( (int) get_post_meta( (int) $post->ID, '_wp_mem_db', true ) > 0 ) {
+			return false;
+		}
+
+		$user_id = $user_id > 0 ? absint( $user_id ) : get_current_user_id();
+		if ( $user_id <= 0 ) {
+			return is_post_publicly_viewable( $post ) && ! post_password_required( $post );
+		}
+
+		if ( function_exists( 'wp_mem_sharing_can' ) ) {
+			return wp_mem_sharing_can( (int) $post->ID, 'read', $user_id );
+		}
+
+		return ! post_password_required( $post ) && user_can( $user_id, 'read_post', (int) $post->ID );
+	}
+}
+
 if ( ! function_exists( 'wp_mem_mentions_safe_user_label' ) ) {
 	/**
 	 * Produce a safe display label for a user without ever leaking their email address.
@@ -163,12 +278,39 @@ if ( ! function_exists( 'wp_mem_mentions_safe_user_handle' ) ) {
 
 if ( ! function_exists( 'wp_mem_mentions_rest_permission_check' ) ) {
 	/**
-	 * Restrict inline mention search to signed-in users who can edit content.
+	 * Restrict inline mention search to signed-in editors or page-scoped authorized users.
 	 *
+	 * @param WP_REST_Request|null $request Optional REST request.
 	 * @return bool|WP_Error True if permitted, WP_Error otherwise.
 	 */
-	function wp_mem_mentions_rest_permission_check() {
-		if ( ! is_user_logged_in() || ! current_user_can( 'edit_posts' ) ) {
+	function wp_mem_mentions_rest_permission_check( $request = null ) {
+		if ( ! is_user_logged_in() ) {
+			return new WP_Error(
+				'wp_mem_mentions_forbidden',
+				__( 'You do not have permission to search inline mentions.', 'wp-mem' ),
+				array( 'status' => rest_authorization_required_code() )
+			);
+		}
+
+		$page_id = ( $request instanceof WP_REST_Request ) ? absint( $request->get_param( 'page_id' ) ) : 0;
+		$scope   = ( $request instanceof WP_REST_Request ) ? sanitize_key( (string) $request->get_param( 'scope' ) ) : 'body';
+		if ( ! in_array( $scope, array( 'body', 'comment', 'note' ), true ) ) {
+			$scope = 'body';
+		}
+
+		if ( $page_id > 0 && function_exists( 'wp_mem_sharing_can' ) ) {
+			$required = ( 'note' === $scope ) ? 'edit' : 'read';
+			if ( ! wp_mem_sharing_can( $page_id, $required, get_current_user_id() ) ) {
+				return new WP_Error(
+					'wp_mem_mentions_forbidden',
+					__( 'You do not have permission to search inline mentions on this page.', 'wp-mem' ),
+					array( 'status' => 403 )
+				);
+			}
+			return true;
+		}
+
+		if ( ! current_user_can( 'edit_posts' ) ) {
 			return new WP_Error(
 				'wp_mem_mentions_forbidden',
 				__( 'You do not have permission to search inline mentions.', 'wp-mem' ),
@@ -188,11 +330,20 @@ if ( ! function_exists( 'wp_mem_mentions_rest_suggest' ) ) {
 	 * @return WP_REST_Response
 	 */
 	function wp_mem_mentions_rest_suggest( WP_REST_Request $request ) {
-		$raw_query = (string) $request->get_param( 'q' );
-		$query     = sanitize_text_field( ltrim( trim( $raw_query ), '@' ) );
-		$today     = wp_mem_mentions_parse_iso_date( (string) $request->get_param( 'today' ) );
+		$raw_query  = (string) $request->get_param( 'q' );
+		$raw_no_at  = ltrim( $raw_query, '@' );
+		// Preserve a single trailing space for partial multiword date prefixes like "next ".
+		$date_query = sanitize_text_field( rtrim( $raw_no_at, ' ' ) ) . ( preg_match( '/\s$/', $raw_no_at ) ? ' ' : '' );
+		$query      = sanitize_text_field( trim( $raw_no_at ) );
+		$today      = wp_mem_mentions_parse_iso_date( (string) $request->get_param( 'today' ) );
 		if ( null === $today ) {
 			$today = wp_date( 'Y-m-d' );
+		}
+
+		$page_id = absint( $request->get_param( 'page_id' ) );
+		$scope   = sanitize_key( (string) $request->get_param( 'scope' ) );
+		if ( ! in_array( $scope, array( 'body', 'comment', 'note' ), true ) ) {
+			$scope = 'body';
 		}
 
 		$limit = (int) $request->get_param( 'limit' );
@@ -202,18 +353,23 @@ if ( ! function_exists( 'wp_mem_mentions_rest_suggest' ) ) {
 			$limit = 20;
 		}
 
+		$user_id     = get_current_user_id();
 		$suggestions = array();
 
-		// 1. People: strictly exclude user_email from both search columns and response payload.
-		if ( current_user_can( 'edit_posts' ) ) {
+		// 1. People: strictly exclude user_email from both search columns and response payload,
+		// and enforce page/discussion scope eligibility when page_id is supplied.
+		$use_page_scope = $page_id > 0 && function_exists( 'wp_mem_sharing_can' );
+		if ( $use_page_scope || current_user_can( 'edit_posts' ) ) {
 			$user_query_args = array(
-				'blog_id'        => get_current_blog_id(),
-				'number'         => $limit,
-				'orderby'        => 'display_name',
-				'order'          => 'ASC',
-				'capability__in' => array( 'edit_posts' ),
-				'fields'         => 'all',
+				'blog_id' => get_current_blog_id(),
+				'number'  => $use_page_scope ? max( 40, $limit * 4 ) : $limit,
+				'orderby' => 'display_name',
+				'order'   => 'ASC',
+				'fields'  => 'all',
 			);
+			if ( ! $use_page_scope ) {
+				$user_query_args['capability__in'] = array( 'edit_posts' );
+			}
 
 			if ( '' !== $query ) {
 				$user_query_args['search']         = '*' . $query . '*';
@@ -234,13 +390,18 @@ if ( ! function_exists( 'wp_mem_mentions_rest_suggest' ) ) {
 				);
 			}
 
-			$user_query = new WP_User_Query( $user_query_args );
+			$required_level = ( 'note' === $scope ) ? 'edit' : 'read';
+			$people_count   = 0;
+			$user_query     = new WP_User_Query( $user_query_args );
 			foreach ( (array) $user_query->get_results() as $user ) {
 				if ( ! ( $user instanceof WP_User ) ) {
 					continue;
 				}
-				$label  = wp_mem_mentions_safe_user_label( $user );
-				$handle = wp_mem_mentions_safe_user_handle( $user );
+				if ( $use_page_scope && ! wp_mem_sharing_can( $page_id, $required_level, (int) $user->ID ) ) {
+					continue;
+				}
+				$label         = wp_mem_mentions_safe_user_label( $user );
+				$handle        = wp_mem_mentions_safe_user_handle( $user );
 				$suggestions[] = array(
 					'kind'   => 'person',
 					'id'     => (int) $user->ID,
@@ -249,10 +410,14 @@ if ( ! function_exists( 'wp_mem_mentions_rest_suggest' ) ) {
 					'handle' => $handle,
 					'href'   => esc_url_raw( get_author_posts_url( $user->ID ) ),
 				);
+				++$people_count;
+				if ( $people_count >= $limit ) {
+					break;
+				}
 			}
 		}
 
-		// 2. Pages: query candidate pages and enforce read_post capability per item.
+		// 2. Pages: query candidate pages and enforce unified object-level read check (including grants).
 		$post_types = apply_filters( 'wp_mem_mention_post_types', array( 'page' ) );
 		$post_query = new WP_Query(
 			array(
@@ -268,13 +433,13 @@ if ( ! function_exists( 'wp_mem_mentions_rest_suggest' ) ) {
 			)
 		);
 
-		$page_count   = 0;
-		$lower_query  = function_exists( 'mb_strtolower' ) ? mb_strtolower( $query ) : strtolower( $query );
+		$page_count  = 0;
+		$lower_query = function_exists( 'mb_strtolower' ) ? mb_strtolower( $query ) : strtolower( $query );
 		foreach ( (array) $post_query->posts as $post ) {
 			if ( ! ( $post instanceof WP_Post ) ) {
 				continue;
 			}
-			if ( ! current_user_can( 'read_post', $post->ID ) || post_password_required( $post ) ) {
+			if ( ! wp_mem_mentions_can_read_page( $post, $user_id ) ) {
 				continue;
 			}
 
@@ -302,14 +467,14 @@ if ( ! function_exists( 'wp_mem_mentions_rest_suggest' ) ) {
 			}
 		}
 
-		// 3. Date: resolve unambiguous calendar date from relative or explicit ISO input.
-		$resolved_date = wp_mem_mentions_resolve_date_query( $query, $today );
-		if ( null !== $resolved_date ) {
+		// 3. Date: resolve exact and supported multiword prefix dates relative to today.
+		foreach ( wp_mem_mentions_suggest_dates( $date_query, $today, false ) as $date_item ) {
 			$suggestions[] = array(
 				'kind'  => 'date',
-				'id'    => $resolved_date,
-				'label' => $resolved_date,
-				'value' => $resolved_date,
+				'id'    => $date_item['id'],
+				'label' => $date_item['label'],
+				'value' => $date_item['value'],
+				'hint'  => $date_item['hint'],
 				'href'  => null,
 			);
 		}
@@ -336,20 +501,33 @@ if ( ! function_exists( 'wp_mem_mentions_register_rest_routes' ) ) {
 				'callback'            => 'wp_mem_mentions_rest_suggest',
 				'permission_callback' => 'wp_mem_mentions_rest_permission_check',
 				'args'                => array(
-					'q'     => array(
+					'q'       => array(
+						'type'              => 'string',
+						'default'           => '',
+						'sanitize_callback' => static function ( $value ) {
+							$raw = (string) $value;
+							return sanitize_text_field( rtrim( $raw, ' ' ) ) . ( preg_match( '/\s$/', $raw ) ? ' ' : '' );
+						},
+					),
+					'today'   => array(
 						'type'              => 'string',
 						'default'           => '',
 						'sanitize_callback' => 'sanitize_text_field',
 					),
-					'today' => array(
-						'type'              => 'string',
-						'default'           => '',
-						'sanitize_callback' => 'sanitize_text_field',
-					),
-					'limit' => array(
+					'limit'   => array(
 						'type'              => 'integer',
 						'default'           => 8,
 						'sanitize_callback' => 'absint',
+					),
+					'page_id' => array(
+						'type'              => 'integer',
+						'default'           => 0,
+						'sanitize_callback' => 'absint',
+					),
+					'scope'   => array(
+						'type'              => 'string',
+						'default'           => 'body',
+						'sanitize_callback' => 'sanitize_key',
 					),
 				),
 			)
@@ -436,10 +614,7 @@ if ( ! function_exists( 'wp_mem_mentions_render_resolved_html' ) ) {
 				if ( 'page' === $kind ) {
 					$page_id = absint( $id );
 					$post    = $page_id > 0 ? get_post( $page_id ) : null;
-					$allowed = ( $post instanceof WP_Post )
-						&& ! in_array( $post->post_status, array( 'trash', 'auto-draft' ), true )
-						&& ! post_password_required( $post )
-						&& current_user_can( 'read_post', $post->ID );
+					$allowed = ( $post instanceof WP_Post ) && wp_mem_mentions_can_read_page( $post, get_current_user_id() );
 
 					if ( $allowed ) {
 						return sprintf(
@@ -585,7 +760,164 @@ if ( ! function_exists( 'wp_mem_mentions_enqueue_frontend_assets' ) ) {
 	}
 }
 
+if ( ! function_exists( 'wp_mem_mentions_extract_person_ids' ) ) {
+	/**
+	 * Extract unique mentioned WordPress user IDs from inline mention spans in block HTML.
+	 *
+	 * @param string $html Raw post_content HTML.
+	 * @return int[]
+	 */
+	function wp_mem_mentions_extract_person_ids( $html ) {
+		$html = (string) $html;
+		if ( '' === $html || false === strpos( $html, 'data-wp-mem-mention-kind' ) ) {
+			return array();
+		}
+
+		$pattern = '/<(span|time)\b([^>]*\bdata-wp-mem-mention-kind\s*=\s*(?:"person"|\'person\')[^>]*)>/is';
+		if ( ! preg_match_all( $pattern, $html, $matches, PREG_SET_ORDER ) ) {
+			return array();
+		}
+
+		$ids = array();
+		foreach ( $matches as $match ) {
+			$attrs = wp_mem_mentions_parse_attributes( $match[2] );
+			$uid   = absint( $attrs['data-wp-mem-mention-id'] ?? 0 );
+			if ( $uid > 0 ) {
+				$ids[ $uid ] = $uid;
+			}
+		}
+
+		return array_values( $ids );
+	}
+}
+
+if ( ! function_exists( 'wp_mem_mentions_prepare_body_notification' ) ) {
+	/**
+	 * Build a privacy-safe notification excerpt and page-mention list from saved body HTML
+	 * so any private page mentions in the paragraph are tokenized and masked in inbox and email.
+	 *
+	 * @param string $html Raw post_content HTML.
+	 * @return array{content: string, mentions: array<int, array<string, mixed>>}
+	 */
+	function wp_mem_mentions_prepare_body_notification( $html ) {
+		$page_mentions = array();
+		$tokenized     = preg_replace_callback(
+			'/<(span|time)\b([^>]*\bdata-wp-mem-mention-kind\s*=\s*(?:"(?:person|page|date)"|\'(?:person|page|date)\')[^>]*)>(.*?)<\/\1>/is',
+			static function ( $m ) use ( &$page_mentions ) {
+				$attrs = wp_mem_mentions_parse_attributes( $m[2] );
+				$kind  = (string) ( $attrs['data-wp-mem-mention-kind'] ?? '' );
+				$id    = (string) ( $attrs['data-wp-mem-mention-id'] ?? '' );
+				if ( 'page' === $kind ) {
+					$pid = absint( $id );
+					if ( $pid > 0 ) {
+						$page_mentions[ $pid ] = array(
+							'type' => 'page',
+							'id'   => $pid,
+						);
+						return '[[page:' . $pid . ']]';
+					}
+					return __( 'Private page', 'wp-mem' );
+				}
+				return wp_strip_all_tags( $m[3] );
+			},
+			(string) $html
+		);
+
+		$plain = wp_strip_all_tags( (string) $tokenized );
+		$plain = html_entity_decode( $plain, ENT_QUOTES | ENT_HTML5, 'UTF-8' );
+		$plain = trim( (string) preg_replace( '/\s+/u', ' ', $plain ) );
+
+		return array(
+			'content'  => $plain,
+			'mentions' => array_values( $page_mentions ),
+		);
+	}
+}
+
+if ( ! function_exists( 'wp_mem_mentions_on_save_post' ) ) {
+	/**
+	 * Route eligible new inline person mentions in saved document content through
+	 * the existing deduplicated discussion notification settings without re-notifying
+	 * on repeated saves or notifying ineligible/self accounts.
+	 *
+	 * @param int     $post_id Post ID.
+	 * @param WP_Post $post    Post object.
+	 * @param bool    $update  Whether updating an existing post.
+	 * @return void
+	 */
+	function wp_mem_mentions_on_save_post( $post_id, $post, $update ) {
+		if ( defined( 'DOING_AUTOSAVE' ) && DOING_AUTOSAVE ) {
+			return;
+		}
+		if ( wp_is_post_revision( $post_id ) || ! ( $post instanceof WP_Post ) ) {
+			return;
+		}
+		$allowed_types = defined( 'WP_MEM_DOCUMENT_TYPES' ) ? WP_MEM_DOCUMENT_TYPES : array( 'page', 'post', 'wp_mem_record' );
+		if ( ! in_array( $post->post_type, $allowed_types, true ) ) {
+			return;
+		}
+		if ( in_array( $post->post_status, array( 'trash', 'auto-draft', 'inherit' ), true ) ) {
+			return;
+		}
+
+		$actor_id = get_current_user_id();
+		if ( $actor_id <= 0 ) {
+			return;
+		}
+
+		$current_ids = wp_mem_mentions_extract_person_ids( (string) $post->post_content );
+		$prev_raw    = get_post_meta( (int) $post_id, '_wp_mem_notified_body_mentions', true );
+		$prev_ids    = is_array( $prev_raw ) ? array_values( array_unique( array_filter( array_map( 'absint', $prev_raw ) ) ) ) : array();
+		$retained    = array_values( array_intersect( $prev_ids, $current_ids ) );
+		$new_ids     = array_values( array_diff( $current_ids, $retained ) );
+
+		$eligible_new = array();
+		foreach ( $new_ids as $uid ) {
+			if ( $uid <= 0 || $uid === $actor_id ) {
+				continue;
+			}
+			if ( ! get_userdata( $uid ) ) {
+				continue;
+			}
+			if ( function_exists( 'wp_mem_sharing_can' ) && ! wp_mem_sharing_can( (int) $post_id, 'read', $uid ) ) {
+				continue;
+			}
+			$eligible_new[] = $uid;
+		}
+
+		$next_notified = array_values( array_unique( array_merge( $retained, $eligible_new ) ) );
+		if ( $next_notified !== $prev_ids ) {
+			if ( empty( $next_notified ) ) {
+				delete_post_meta( (int) $post_id, '_wp_mem_notified_body_mentions' );
+			} else {
+				update_post_meta( (int) $post_id, '_wp_mem_notified_body_mentions', $next_notified );
+			}
+		}
+
+		if ( empty( $eligible_new ) || ! function_exists( 'wp_mem_sharing_notify_discussion' ) ) {
+			return;
+		}
+
+		$prepared = wp_mem_mentions_prepare_body_notification( (string) $post->post_content );
+		$revision = function_exists( 'wp_mem_sharing_get_revision' ) ? wp_mem_sharing_get_revision( (int) $post_id ) : time();
+		$event_id = 'bm-' . $revision . '-' . substr( md5( implode( ',', $eligible_new ) . '|' . $prepared['content'] ), 0, 8 );
+
+		wp_mem_sharing_notify_discussion(
+			$post,
+			$actor_id,
+			'body',
+			'',
+			$event_id,
+			$prepared['content'],
+			$eligible_new,
+			array(),
+			$prepared['mentions']
+		);
+	}
+}
+
 add_action( 'rest_api_init', 'wp_mem_mentions_register_rest_routes' );
 add_action( 'enqueue_block_editor_assets', 'wp_mem_mentions_enqueue_editor_assets' );
 add_action( 'wp_enqueue_scripts', 'wp_mem_mentions_enqueue_frontend_assets' );
+add_action( 'save_post', 'wp_mem_mentions_on_save_post', 25, 3 );
 add_filter( 'render_block', 'wp_mem_mentions_filter_render_block', 20 );

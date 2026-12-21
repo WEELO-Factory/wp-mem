@@ -2,9 +2,10 @@
  * wp-mem Workspace Sharing, Discussions, Mentions, Presence & Conflict UI (#86).
  *
  * Exports pure testable logic (`pageControls`, `acceptRevision`, presence helpers).
- * Safe to import under Node with zero top-level DOM/window access and zero
- * cross-module imports.
+ * Safe to import under Node without DOM or window access.
  */
+
+import { describeCommentAvailability } from '../collaboration/63.mjs';
 
 export const HEARTBEAT_INTERVAL_MS = 10_000;
 export const ROSTER_POLL_INTERVAL_MS = 2_500;
@@ -214,8 +215,40 @@ export function filterActivePresence(participants, nowSeconds, ttlSeconds = PRES
 	});
 }
 
+const SUPPORTED_SPACED_DATE_PHRASES = [
+	'next week',
+	'last week',
+	'next sunday',
+	'next monday',
+	'next tuesday',
+	'next wednesday',
+	'next thursday',
+	'next friday',
+	'next saturday',
+];
+
+/**
+ * Check whether a query containing spaces is a supported relative date phrase
+ * or an in-progress prefix of one (e.g. "next ", "next week", "next monday",
+ * "last week", "in 3 days").
+ *
+ * @param {string} query
+ * @returns {boolean}
+ */
+export function isSupportedSpacedDateQuery(query) {
+	const lower = String(query || '').toLowerCase();
+	if (!lower.includes(' ') || /[\r\n]/.test(lower) || /\s{2,}/.test(lower)) {
+		return false;
+	}
+	if (SUPPORTED_SPACED_DATE_PHRASES.some((phrase) => phrase.startsWith(lower))) {
+		return true;
+	}
+	return /^in (?:(\d{1,3})(?: (d(?:a(?:y(?:s)?)?)?)?)?)?$/.test(lower);
+}
+
 /**
  * Extract active `@query` mention token immediately preceding caret position.
+ * Keeps supported spaced relative date queries open while closing on unrelated spaces.
  *
  * @param {string} text
  * @param {number} caretIndex
@@ -225,17 +258,39 @@ export function extractMentionQuery(text, caretIndex) {
 	const value = String(text || '');
 	const pos = Math.max(0, Math.min(Number(caretIndex || 0), value.length));
 	const before = value.slice(0, pos);
-	const match = /(^|[\s([{"'])@([a-zA-Z0-9._-]{0,32})$/.exec(before);
-	if (!match) {
-		return null;
+	const single = /(^|[\s([{"'])@([a-zA-Z0-9._-]{0,32})$/.exec(before);
+	if (single) {
+		const query = single[2];
+		return {
+			start: pos - query.length - 1,
+			end: pos,
+			query,
+		};
 	}
-	const query = match[2];
-	const atIndex = pos - query.length - 1;
-	return {
-		start: atIndex,
-		end: pos,
-		query,
-	};
+
+	const spaced = /(^|[\s([{"'])@([a-zA-Z0-9 ]{2,24})$/.exec(before);
+	if (spaced && isSupportedSpacedDateQuery(spaced[2])) {
+		const query = spaced[2];
+		return {
+			start: pos - query.length - 1,
+			end: pos,
+			query,
+		};
+	}
+
+	return null;
+}
+
+/**
+ * Describe comment availability and permitted recovery actions for the Discuss
+ * panel's Comments tab. Keeps controls consistent with existing permissions.
+ *
+ * @param {{ commentsOpen?: boolean, canComment?: boolean, canEdit?: boolean, postStatus?: string, hasComments?: boolean } | null | undefined} state
+ * @returns {{ state: string, canPost: boolean, canEnableComments: boolean, canSwitchToNotes: boolean, reason: string }}
+ */
+export function commentAvailability(state) {
+	const { hasComments, ...availability } = describeCommentAvailability(state);
+	return availability;
 }
 
 export function encodePageMentions(content, mentions) {

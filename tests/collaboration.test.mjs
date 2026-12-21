@@ -526,6 +526,248 @@ check(
     },
 );
 
+check(
+    61,
+    'mergeFormattedCollaborativeEdits',
+    'Concurrent edits by Maya before and Devon after a bold word and link preserve inline formatting spans.',
+    {
+        baseRevision: 10,
+        blocks: [
+            {
+                id: 'blk-rich',
+                kind: 'p',
+                html: 'Launch plan with a <strong>bold</strong> word and <a href="https://example.test/spec">spec</a>.',
+            },
+        ],
+        operations: [
+            {
+                id: 'op-rich-1',
+                sessionId: 'sess-maya',
+                baseRevision: 10,
+                timestamp: '2026-06-14T11:00:01Z',
+                blockId: 'blk-rich',
+                type: 'insert',
+                index: 0,
+                text: 'Q4 ',
+            },
+            {
+                id: 'op-rich-2',
+                sessionId: 'sess-devon',
+                baseRevision: 10,
+                timestamp: '2026-06-14T11:00:02Z',
+                blockId: 'blk-rich',
+                type: 'insert',
+                index: 37,
+                text: ' ready',
+            },
+        ],
+    },
+    {
+        revision: 12,
+        blocks: [
+            {
+                id: 'blk-rich',
+                kind: 'p',
+                text: 'Q4 Launch plan with a bold word and spec ready.',
+                html: 'Q4 Launch plan with a <strong>bold</strong> word and <a href="https://example.test/spec">spec</a> ready.',
+                formats: ['bold', 'link'],
+            },
+        ],
+        appliedOperationIds: ['op-rich-1', 'op-rich-2'],
+        conflicts: [],
+    },
+);
+
+check(
+    61,
+    'mergeFormattedCollaborativeEdits',
+    'Editing inside a bold word concurrently with an outside edit preserves bold formatting and converges.',
+    {
+        baseRevision: 2,
+        blocks: [
+            {
+                id: 'blk-rich-inside',
+                kind: 'p',
+                html: 'Ship the <strong>bold</strong> release.',
+            },
+        ],
+        operations: [
+            {
+                id: 'op-in-1',
+                sessionId: 'sess-maya',
+                baseRevision: 2,
+                timestamp: '2026-06-14T11:05:01Z',
+                blockId: 'blk-rich-inside',
+                type: 'replace',
+                index: 9,
+                length: 4,
+                text: 'vivid',
+            },
+            {
+                id: 'op-in-2',
+                sessionId: 'sess-devon',
+                baseRevision: 2,
+                timestamp: '2026-06-14T11:05:02Z',
+                blockId: 'blk-rich-inside',
+                type: 'insert',
+                index: 21,
+                text: ' notes',
+            },
+        ],
+    },
+    {
+        revision: 4,
+        blocks: [
+            {
+                id: 'blk-rich-inside',
+                kind: 'p',
+                text: 'Ship the vivid release notes.',
+                html: 'Ship the <strong>vivid</strong> release notes.',
+                formats: ['bold'],
+            },
+        ],
+        appliedOperationIds: ['op-in-1', 'op-in-2'],
+        conflicts: [],
+    },
+);
+
+check(
+    61,
+    'mergeFormattedCollaborativeEdits',
+    'Concurrent edits by Maya and Devon to independent list items and an offline replay converge without dropping formatting.',
+    {
+        baseRevision: 5,
+        blocks: [
+            { id: 'list-1/item-0', kind: 'li', html: 'Confirm <strong>budget</strong> owner' },
+            { id: 'list-1/item-1', kind: 'li', html: 'Review <em>timeline</em> milestones' },
+        ],
+        operations: [
+            {
+                id: 'op-li-1',
+                sessionId: 'sess-maya',
+                baseRevision: 5,
+                timestamp: '2026-06-14T11:10:01Z',
+                blockId: 'list-1/item-0',
+                type: 'insert',
+                index: 20,
+                text: ' today',
+            },
+            {
+                id: 'op-li-2',
+                sessionId: 'sess-devon',
+                baseRevision: 5,
+                timestamp: '2026-06-14T11:10:02Z',
+                blockId: 'list-1/item-1',
+                type: 'insert',
+                index: 26,
+                text: ' with QA',
+            },
+            {
+                id: 'op-li-3',
+                sessionId: 'sess-devon',
+                baseRevision: 5,
+                timestamp: '2026-06-14T11:10:03Z',
+                blockId: 'list-1/item-0',
+                type: 'insert',
+                index: 0,
+                text: 'Step 1: ',
+            },
+        ],
+    },
+    {
+        revision: 8,
+        blocks: [
+            {
+                id: 'list-1/item-0',
+                kind: 'li',
+                text: 'Step 1: Confirm budget owner today',
+                html: 'Step 1: Confirm <strong>budget</strong> owner today',
+                formats: ['bold'],
+            },
+            {
+                id: 'list-1/item-1',
+                kind: 'li',
+                text: 'Review timeline milestones with QA',
+                html: 'Review <em>timeline</em> milestones with QA',
+                formats: ['italic'],
+            },
+        ],
+        appliedOperationIds: ['op-li-1', 'op-li-2', 'op-li-3'],
+        conflicts: [],
+    },
+);
+
+check(
+    61,
+    'mergeFormattedCollaborativeEdits',
+    'Overlapping conflicting replacements on the same formatted word halt with a conflict instead of silently overwriting.',
+    {
+        baseRevision: 3,
+        blocks: [
+            {
+                id: 'blk-conflict',
+                kind: 'p',
+                html: 'Launch a <strong>bold</strong> draft.',
+            },
+        ],
+        operations: [
+            {
+                id: 'op-c-1',
+                sessionId: 'sess-maya',
+                baseRevision: 3,
+                timestamp: '2026-06-14T11:15:01Z',
+                blockId: 'blk-conflict',
+                type: 'replace',
+                index: 9,
+                length: 4,
+                text: 'vivid',
+            },
+            {
+                id: 'op-c-2',
+                sessionId: 'sess-devon',
+                baseRevision: 3,
+                timestamp: '2026-06-14T11:15:02Z',
+                blockId: 'blk-conflict',
+                type: 'replace',
+                index: 9,
+                length: 4,
+                text: 'sharp',
+            },
+        ],
+    },
+    {
+        revision: 4,
+        blocks: [
+            {
+                id: 'blk-conflict',
+                kind: 'p',
+                text: 'Launch a vivid draft.',
+                html: 'Launch a <strong>vivid</strong> draft.',
+                formats: ['bold'],
+            },
+        ],
+        appliedOperationIds: ['op-c-1'],
+        conflicts: [
+            {
+                operationId: 'op-c-2',
+                blockId: 'blk-conflict',
+                reason: 'overlapping_edit',
+            },
+        ],
+    },
+);
+
+check(
+    61,
+    'parseFormattedInlineHtml',
+    'Unsupported inline image markup fails closed instead of dropping or corrupting HTML.',
+    'Hello <img src="chart.png" alt="Chart"> world',
+    {
+        supported: false,
+        reason: 'Contains unsupported inline <img> markup.',
+    },
+);
+
 // #62 – Extend editor presence with live participants and cursors
 check(
     62,
@@ -981,6 +1223,111 @@ check(
                 replies: [],
             },
         ],
+    },
+);
+
+check(
+    63,
+    'describeCommentAvailability',
+    'Draft page with comments closed gives editors a clear explanation and actions to enable comments or use private notes (#378).',
+    {
+        commentsOpen: false,
+        canComment: true,
+        canEdit: true,
+        postStatus: 'draft',
+        commentCount: 0,
+    },
+    {
+        state: 'closed_can_enable',
+        canPost: false,
+        canEnableComments: true,
+        canSwitchToNotes: true,
+        hasComments: false,
+        reason: 'Comments are turned off on this draft. Enable comments to start a discussion, or use Private notes for editor-only feedback.',
+    },
+);
+
+check(
+    63,
+    'describeCommentAvailability',
+    'Draft page with comments closed explains unavailability to a non-editor commenter without exposing editor controls (#378).',
+    {
+        commentsOpen: false,
+        canComment: true,
+        canEdit: false,
+        postStatus: 'draft',
+        commentCount: 0,
+    },
+    {
+        state: 'closed_readonly',
+        canPost: false,
+        canEnableComments: false,
+        canSwitchToNotes: false,
+        hasComments: false,
+        reason: 'Comments are turned off on this draft. Ask an editor to enable comments before posting.',
+    },
+);
+
+check(
+    63,
+    'describeCommentAvailability',
+    'View-only reader on an open page sees a read-only explanation without a composer or settings controls.',
+    {
+        commentsOpen: true,
+        canComment: false,
+        canEdit: false,
+        postStatus: 'private',
+        commentCount: 2,
+    },
+    {
+        state: 'view_only',
+        canPost: false,
+        canEnableComments: false,
+        canSwitchToNotes: false,
+        hasComments: true,
+        reason: 'Your current access lets you read comments, but not post new ones.',
+    },
+);
+
+check(
+    63,
+    'describePublicCommentsAvailability',
+    'Public page without a Comments block reports the theme block prerequisite while workspace discussion stays available and Notes stay editor-only.',
+    {
+        commentsOpen: true,
+        postStatus: 'publish',
+        hasCommentsBlock: false,
+        isSignedIn: true,
+        canRead: true,
+        canEdit: false,
+    },
+    {
+        publicThemeShowsComments: false,
+        publicThemeCanSubmit: false,
+        workspaceDiscussAvailable: true,
+        privateNotesVisible: false,
+        requiresCommentsBlock: true,
+    },
+);
+
+check(
+    63,
+    'describePublicCommentsAvailability',
+    'Public page with a Comments block allows public theme comment display and keeps private editorial notes restricted to editors.',
+    {
+        commentsOpen: true,
+        postStatus: 'publish',
+        hasCommentsBlock: true,
+        isSignedIn: true,
+        canRead: true,
+        canEdit: true,
+    },
+    {
+        publicThemeShowsComments: true,
+        publicThemeCanSubmit: true,
+        workspaceDiscussAvailable: true,
+        privateNotesVisible: true,
+        requiresCommentsBlock: false,
     },
 );
 
@@ -1514,6 +1861,88 @@ check(
     },
 );
 
+check(
+    65,
+    'resolveReopenedNoteAnchor',
+    'Reopening a core Note whose native marker still survives prefers the core anchor without re-marking.',
+    {
+        coreMarker: { quote: 'deadline', blockRef: 'core-block:0', start: 8, end: 16 },
+        preservedAnchor: { quote: 'deadline', prefix: 'Confirm ', suffix: ' with ops.', blockRef: 'core-block:0' },
+        blockText: 'Confirm deadline with ops.',
+    },
+    {
+        source: 'core',
+        status: 'anchored',
+        quote: 'deadline',
+        blockRef: 'core-block:0',
+        start: 8,
+        end: 16,
+        shouldRestoreMarker: false,
+    },
+);
+
+check(
+    65,
+    'resolveReopenedNoteAnchor',
+    'Reopening a resolved core Note after core removed the marker restores the exact quote inside the owning block.',
+    {
+        coreMarker: null,
+        preservedAnchor: { quote: 'deadline', prefix: 'Confirm ', suffix: ' with ops.', blockRef: 'core-block:0' },
+        blockText: 'Please confirm deadline with ops.',
+        documentText: 'Please confirm deadline with ops.',
+    },
+    {
+        source: 'preserved',
+        status: 'anchored',
+        quote: 'deadline',
+        blockRef: 'core-block:0',
+        start: 15,
+        end: 23,
+        shouldRestoreMarker: true,
+    },
+);
+
+check(
+    65,
+    'resolveReopenedNoteAnchor',
+    'Reopening a resolved core Note after its owning block was edited marks it orphaned and never reattaches to unrelated words.',
+    {
+        coreMarker: null,
+        preservedAnchor: { quote: 'deadline', prefix: 'Confirm ', suffix: ' with ops.', blockRef: 'core-block:0' },
+        blockText: 'Confirm schedule with ops.',
+        documentText: 'Confirm schedule with ops.\nAnother deadline in an unrelated paragraph.',
+    },
+    {
+        source: 'preserved',
+        status: 'orphaned',
+        quote: 'deadline',
+        blockRef: 'core-block:0',
+        start: null,
+        end: null,
+        shouldRestoreMarker: false,
+    },
+);
+
+check(
+    65,
+    'resolveReopenedNoteAnchor',
+    'Reopening a resolved core Note with an ambiguous repeated phrase without distinguishing context does not reattach.',
+    {
+        coreMarker: null,
+        preservedAnchor: { quote: 'budget', prefix: '', suffix: '', blockRef: 'core-block:0' },
+        blockText: 'Draft budget and final budget.',
+    },
+    {
+        source: 'preserved',
+        status: 'ambiguous',
+        quote: 'budget',
+        blockRef: 'core-block:0',
+        start: null,
+        end: null,
+        shouldRestoreMarker: false,
+    },
+);
+
 // #66 – Extend inline mentions to people, pages and dates
 check(
     66,
@@ -1598,6 +2027,85 @@ check(
         { kind: 'page', id: 701, accessible: false, label: 'Restricted page', href: null },
         { kind: 'date', id: '2026-06-16', accessible: true, label: '2026-06-16', href: null },
     ],
+);
+
+check(
+    66,
+    'extractInlineMentionTrigger',
+    'Typing a multiword relative date keeps the inline mention trigger open through supported spaces.',
+    'Ship by @next monday',
+    { query: 'next monday', start: 8, end: 20 },
+);
+
+check(
+    66,
+    'extractInlineMentionTrigger',
+    'Typing an in-progress spaced date prefix keeps the inline trigger open for suggestions.',
+    'Ship by @next ',
+    { query: 'next ', start: 8, end: 14 },
+);
+
+check(
+    66,
+    'extractInlineMentionTrigger',
+    'Typing ordinary prose after a space closes the inline mention trigger.',
+    'Ask @marco please',
+    null,
+);
+
+check(
+    66,
+    'suggestMentionDates',
+    'Querying next week on 2026-12-21 suggests canonical calendar date 2026-12-28.',
+    { query: 'next week', today: '2026-12-21' },
+    [{ kind: 'date', id: '2026-12-28', label: '2026-12-28', value: '2026-12-28', hint: 'Next week' }],
+);
+
+check(
+    66,
+    'suggestInlineMentions',
+    'Private-note mention suggestions exclude ineligible readers and include editors only.',
+    {
+        viewerId: 11,
+        today: '2026-12-21',
+        query: '',
+        scope: 'note',
+        people: [
+            { id: 21, name: 'Marco Silva', handle: 'marco', canEdit: true },
+            { id: 22, name: 'Riley Reader', handle: 'riley', canEdit: false },
+        ],
+        pages: [],
+    },
+    [{ kind: 'person', id: 21, label: 'Marco Silva', value: '@marco' }],
+);
+
+check(
+    66,
+    'resolveInlineMentions',
+    'Granting viewer 99 access to private page 701 resolves its title and link consistently with discussion mentions.',
+    {
+        viewerId: 99,
+        mentions: [{ kind: 'page', id: 701 }],
+        people: [],
+        pages: [{ id: 701, title: 'Q3 Marketing Plan', slug: 'marketing-plan', allowedUserIds: [11], grantedUserIds: [99] }],
+    },
+    [{ kind: 'page', id: 701, accessible: true, label: 'Q3 Marketing Plan', href: '/pages/marketing-plan' }],
+);
+
+check(
+    66,
+    'planBodyMentionNotifications',
+    'New body person mentions notify eligible recipients once while skipping self, ineligible readers and duplicate saves.',
+    {
+        actorId: 1,
+        currentMentionIds: [1, 2, 2, 3, 4],
+        previouslyNotifiedIds: [4],
+        eligibleReaderIds: [1, 2, 4],
+    },
+    {
+        notifyUserIds: [2],
+        nextNotifiedIds: [4, 2],
+    },
 );
 
 // #67 – Extend mention and reply notifications to thread participants

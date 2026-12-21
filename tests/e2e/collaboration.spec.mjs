@@ -569,6 +569,271 @@ test('#61 embedded editor detects concurrent revision changes and offers conflic
     await expect(canvas.locator('p').filter({ hasText: 'Editor published update.' })).toBeVisible({ timeout: 15_000 });
 });
 
+test('#61 structured rich blocks edit jointly while preserving formatting, explaining unsupported blocks, and keeping post lock protection', async ({ page, site }) => {
+    const richContent = [
+        '<!-- wp:paragraph --><p>Launch plan with a <strong>bold</strong> word and <a href="https://example.test/brief">brief</a>.</p><!-- /wp:paragraph -->',
+        '<!-- wp:list --><ul class="wp-block-list"><!-- wp:list-item --><li>First <em>priority</em> item</li><!-- /wp:list-item --><!-- wp:list-item --><li>Second rollout item</li><!-- /wp:list-item --></ul><!-- /wp:list -->',
+        '<!-- wp:wp-mem/checklist {"items":[{"id":"t1","text":"Verify <code>backup</code>","checked":true}]} /-->',
+        '<!-- wp:table --><figure class="wp-block-table"><table><tbody><tr><td>Metric</td><td>Green</td></tr></tbody></table></figure><!-- /wp:table -->',
+        '<!-- wp:separator --><hr class="wp-block-separator has-alpha-channel-opacity"/><!-- /wp:separator -->',
+    ].join('\n\n');
+    const pageId = await site.createPage('Structured Rich Plan', richContent);
+
+    const editor = await site.login('editor');
+    await Promise.all([
+        site.open(page, 'read/' + pageId),
+        site.open(editor, 'read/' + pageId),
+    ]);
+
+    await Promise.all([
+        page.locator('#wm-page-actions').getByRole('button', { name: 'Edit together', exact: true }).click(),
+        editor.locator('#wm-page-actions').getByRole('button', { name: 'Edit together', exact: true }).click(),
+    ]);
+
+    const adminModal = page.getByRole('dialog', { name: 'Edit together' });
+    const editorModal = editor.getByRole('dialog', { name: 'Edit together' });
+    await expect(adminModal.getByRole('status')).toContainText('Up to date');
+    await expect(editorModal.getByRole('status')).toContainText('Up to date');
+
+    // Structured blocks are editable (no empty-page fallback error), formatting hints appear,
+    // and unsupported blocks (Table, Divider) are explicitly explained.
+    await expect(adminModal).toContainText('Formatting preserved: bold, link.');
+    await expect(adminModal).toContainText('2 blocks cannot be edited here and stay unchanged:');
+    await expect(adminModal).toContainText('Table');
+    await expect(adminModal).toContainText('Divider');
+
+    // Two editors concurrently update around bold/link formatting and independent list items.
+    await Promise.all([
+        adminModal.getByLabel('Block 1 · Paragraph').fill('Q4 Launch plan with a bold word and brief.'),
+        editorModal.getByLabel('Block 3 · List item 2').fill('Second rollout item confirmed by editor'),
+    ]);
+    await expect(adminModal.getByLabel('Block 3 · List item 2')).toHaveValue('Second rollout item confirmed by editor');
+    await expect(editorModal.getByLabel('Block 1 · Paragraph')).toHaveValue('Q4 Launch plan with a bold word and brief.');
+
+    await Promise.all([
+        editorModal.getByLabel('Block 1 · Paragraph').fill('Q4 Launch plan with a bold word and brief ready.'),
+        adminModal.getByLabel('Block 2 · List item 1').fill('First priority item owned by admin'),
+    ]);
+    await expect(adminModal.getByLabel('Block 1 · Paragraph')).toHaveValue('Q4 Launch plan with a bold word and brief ready.');
+    await expect(editorModal.getByLabel('Block 2 · List item 1')).toHaveValue('First priority item owned by admin');
+    await expect(adminModal.getByRole('status')).toContainText('Up to date');
+    await expect(editorModal.getByRole('status')).toContainText('Up to date');
+
+    await adminModal.getByRole('button', { name: 'Done', exact: true }).click();
+    await editorModal.getByRole('button', { name: 'Done', exact: true }).click();
+
+    // Reload both browsers and verify formatted HTML, list items, checklist, and untouched table agree.
+    await Promise.all([reloadWorkspace(page), reloadWorkspace(editor)]);
+    for (const session of [page, editor]) {
+        const body = session.locator('.wm-doc-body');
+        await expect(body.locator('strong', { hasText: 'bold' })).toBeVisible();
+        await expect(body.locator('a[href="https://example.test/brief"]', { hasText: 'brief' })).toBeVisible();
+        await expect(body.locator('em', { hasText: 'priority' })).toBeVisible();
+        await expect(body).toContainText('Q4 Launch plan with a bold word and brief ready.');
+        await expect(body).toContainText('First priority item owned by admin');
+        await expect(body).toContainText('Second rollout item confirmed by editor');
+        await expect(body.locator('input[type="checkbox"]')).toBeChecked();
+        await expect(body.locator('table')).toContainText('Metric');
+    }
+
+    // Preserve WordPress post lock protection in the normal block editor while Edit together
+    // saves without taking over that lock.
+    await site.open(page, 'edit/' + pageId);
+    const adminEmbed = page.frameLocator('iframe.wm-editor');
+    await expect(adminEmbed.frameLocator('iframe[name="editor-canvas"]').locator('strong', { hasText: 'bold' })).toBeVisible({
+        timeout: 15_000,
+    });
+
+    await editor.locator('#wm-page-actions').getByRole('button', { name: 'Edit together', exact: true }).click();
+    const lockAwareModal = editor.getByRole('dialog', { name: 'Edit together' });
+    await expect(lockAwareModal).toContainText('currently has the block editor open');
+    await expect(lockAwareModal).toContainText('without taking over their post lock');
+    await lockAwareModal.getByRole('button', { name: 'Done', exact: true }).click();
+
+    // Opening the normal block editor in the second browser still shows WordPress's native post lock dialog.
+    await site.open(editor, 'edit/' + pageId);
+    const editorEmbed = editor.frameLocator('iframe.wm-editor');
+    await expect(editorEmbed.getByText(/currently editing|take over/i).first()).toBeVisible({ timeout: 15_000 });
+});
+
+test('#61 disconnected editor edits structured blocks offline, reconnects, and agrees on saved blocks and revisions', async ({ page, site }) => {
+    const richContent = [
+        '<!-- wp:paragraph --><p>Release notes with a <strong>bold</strong> summary.</p><!-- /wp:paragraph -->',
+        '<!-- wp:list --><ul class="wp-block-list"><!-- wp:list-item --><li>Item alpha</li><!-- /wp:list-item --><!-- wp:list-item --><li>Item beta</li><!-- /wp:list-item --></ul><!-- /wp:list -->',
+    ].join('\n\n');
+    const pageId = await site.createPage('Offline Rich Sync', richContent);
+
+    const editor = await site.login('editor');
+    await Promise.all([
+        site.open(page, 'read/' + pageId),
+        site.open(editor, 'read/' + pageId),
+    ]);
+
+    await Promise.all([
+        page.locator('#wm-page-actions').getByRole('button', { name: 'Edit together', exact: true }).click(),
+        editor.locator('#wm-page-actions').getByRole('button', { name: 'Edit together', exact: true }).click(),
+    ]);
+
+    const adminModal = page.getByRole('dialog', { name: 'Edit together' });
+    const editorModal = editor.getByRole('dialog', { name: 'Edit together' });
+    await expect(adminModal.getByRole('status')).toContainText('Up to date');
+    await expect(editorModal.getByRole('status')).toContainText('Up to date');
+
+    // Disconnect Editor and make offline edits to the formatted paragraph (end) and List item 2.
+    await editor.context().setOffline(true);
+    try {
+        await editorModal.getByLabel('Block 1 · Paragraph').fill('Release notes with a bold summary offline.');
+        await editorModal.getByLabel('Block 3 · List item 2').fill('Item beta updated offline');
+        await expect(editorModal.getByRole('status')).toContainText('Connection interrupted', { timeout: 10_000 });
+
+        // Meanwhile online Admin edits the formatted paragraph (start) and List item 1.
+        await adminModal.getByLabel('Block 1 · Paragraph').fill('Final Release notes with a bold summary.');
+        await adminModal.getByLabel('Block 2 · List item 1').fill('Item alpha updated online');
+        await expect(adminModal.getByRole('status')).toContainText('Up to date');
+    } finally {
+        await editor.context().setOffline(false);
+    }
+
+    // Reconnected Editor replays and merges around bold formatting and list items.
+    const expectedParagraph = 'Final Release notes with a bold summary offline.';
+    await expect(editorModal.getByLabel('Block 1 · Paragraph')).toHaveValue(expectedParagraph, { timeout: 15_000 });
+    await expect(editorModal.getByLabel('Block 2 · List item 1')).toHaveValue('Item alpha updated online');
+    await expect(editorModal.getByLabel('Block 3 · List item 2')).toHaveValue('Item beta updated offline');
+    await expect(editorModal.getByRole('status')).toContainText('Up to date');
+
+    await expect(adminModal.getByLabel('Block 1 · Paragraph')).toHaveValue(expectedParagraph, { timeout: 15_000 });
+    await expect(adminModal.getByLabel('Block 3 · List item 2')).toHaveValue('Item beta updated offline');
+    await expect(adminModal.getByRole('status')).toContainText('Up to date');
+
+    await adminModal.getByRole('button', { name: 'Done', exact: true }).click();
+    await editorModal.getByRole('button', { name: 'Done', exact: true }).click();
+
+    // Reopen saved page in both browsers and compare saved blocks + revision data via REST.
+    await Promise.all([reloadWorkspace(page), reloadWorkspace(editor)]);
+    const readSnapshot = async (session) =>
+        session.evaluate(async (id) => {
+            const headers = { 'X-WP-Nonce': window.wpMemConfig?.nonce || '' };
+            const syncRes = await fetch('/?rest_route=' + encodeURIComponent('/wp-mem/v1/sharing/pages/' + id + '/sync'), { headers });
+            const revRes = await fetch('/?rest_route=' + encodeURIComponent('/wp-mem/v1/transfer/revisions/' + id), { headers });
+            return {
+                syncStatus: syncRes.status,
+                sync: await syncRes.json(),
+                revStatus: revRes.status,
+                revisions: await revRes.json(),
+            };
+        }, pageId);
+
+    const [adminData, editorData] = await Promise.all([readSnapshot(page), readSnapshot(editor)]);
+    expect(adminData.syncStatus).toBe(200);
+    expect(editorData.syncStatus).toBe(200);
+    expect(adminData.sync.revision).toBe(editorData.sync.revision);
+    expect(adminData.sync.content).toBe(editorData.sync.content);
+    expect(adminData.sync.content).toContain('Final Release notes with a <strong>bold</strong> summary offline.');
+    expect(adminData.sync.content).toContain('<li>Item alpha updated online</li>');
+    expect(adminData.sync.content).toContain('<li>Item beta updated offline</li>');
+    expect(adminData.revStatus).toBe(200);
+    expect(editorData.revStatus).toBe(200);
+    expect(adminData.revisions.revisions.length).toBeGreaterThanOrEqual(2);
+    expect(adminData.revisions.revisions[0].id).toBe(editorData.revisions.revisions[0].id);
+});
+
+test('#61 revoked edit access halts live coediting and denies REST access while conflicting formatted edits stop safely', async ({ page, site }) => {
+    const richContent = [
+        '<!-- wp:paragraph --><p>Launch a <strong>bold</strong> brief.</p><!-- /wp:paragraph -->',
+        '<!-- wp:list --><ul class="wp-block-list"><!-- wp:list-item --><li>Confirm scope</li><!-- /wp:list-item --></ul><!-- /wp:list -->',
+    ].join('\n\n');
+    const pageId = await site.createPage('Permission & Conflict Guard', richContent, { status: 'private' });
+
+    // Grant reader temporary edit access to this private rich page.
+    await site.open(page, 'read/' + pageId);
+    const shareDialog = await openShareDialog(page);
+    await shareDialog.getByLabel('Access', { exact: true }).selectOption('edit');
+    await shareDialog.getByLabel('Email address').fill('reader@example.test');
+    await shareDialog.getByRole('button', { name: 'Grant access', exact: true }).click();
+    await expect(shareDialog).toContainText('reader · edit');
+    await shareDialog.getByRole('button', { name: 'Close' }).click();
+
+    // Scoped guest editor opens Edit together and saves a list item edit while preserving bold paragraph.
+    const reader = await site.login('reader');
+    await site.open(reader, 'read/' + pageId);
+    await reader.locator('#wm-page-actions').getByRole('button', { name: 'Edit together', exact: true }).click();
+    const readerModal = reader.getByRole('dialog', { name: 'Edit together' });
+    await expect(readerModal.getByRole('status')).toContainText('Up to date');
+    await readerModal.getByLabel('Block 2 · List item 1').fill('Confirm scope with guest');
+    await expect(readerModal.getByRole('status')).toContainText('Up to date');
+
+    // Admin downgrades reader from edit to view; reader's open live session closes and loses edit controls.
+    const shareAgain = await openShareDialog(page);
+    await shareAgain.getByLabel('Access for reader').selectOption('view');
+    await expect(shareAgain).toContainText('reader · view');
+    await shareAgain.getByRole('button', { name: 'Close' }).click();
+
+    await expect(readerModal).toHaveCount(0, { timeout: 10_000 });
+    await expect(reader.locator('#wm-page-actions').getByRole('button', { name: 'Edit together' })).toHaveCount(0);
+
+    // Direct REST live read, live write, and sync read from the downgraded reader all return 403.
+    const deniedChecks = await reader.evaluate(async (id) => {
+        const headers = {
+            'Content-Type': 'application/json',
+            'X-WP-Nonce': window.wpMemConfig?.nonce || '',
+        };
+        const liveGet = await fetch('/?rest_route=' + encodeURIComponent('/wp-mem/v1/sharing/pages/' + id + '/live'), { headers });
+        const livePost = await fetch('/?rest_route=' + encodeURIComponent('/wp-mem/v1/sharing/pages/' + id + '/live'), {
+            method: 'POST',
+            headers,
+            body: JSON.stringify({
+                version: '0'.repeat(64),
+                operation: 'op_revoked_browser_01',
+                changes: { 'position-0': 'Unauthorized overwrite' },
+            }),
+        });
+        const syncGet = await fetch('/?rest_route=' + encodeURIComponent('/wp-mem/v1/sharing/pages/' + id + '/sync'), { headers });
+        return {
+            liveGet: liveGet.status,
+            livePost: livePost.status,
+            syncGet: syncGet.status,
+            liveGetText: await liveGet.text(),
+        };
+    }, pageId);
+    expect(deniedChecks.liveGet).toBe(403);
+    expect(deniedChecks.livePost).toBe(403);
+    expect(deniedChecks.syncGet).toBe(403);
+    expect(deniedChecks.liveGetText).not.toContain('Launch a');
+
+    // Conflicting overlapping replacement on the same bold word halts safely instead of silently overwriting.
+    const editor = await site.login('editor');
+    await site.open(editor, 'read/' + pageId);
+    await Promise.all([
+        page.locator('#wm-page-actions').getByRole('button', { name: 'Edit together', exact: true }).click(),
+        editor.locator('#wm-page-actions').getByRole('button', { name: 'Edit together', exact: true }).click(),
+    ]);
+    const adminModal = page.getByRole('dialog', { name: 'Edit together' });
+    const editorModal = editor.getByRole('dialog', { name: 'Edit together' });
+    await expect(adminModal.getByRole('status')).toContainText('Up to date');
+    await expect(editorModal.getByRole('status')).toContainText('Up to date');
+
+    await editor.context().setOffline(true);
+    try {
+        await editorModal.getByLabel('Block 1 · Paragraph').fill('Launch a sharp brief.');
+        await expect(editorModal.getByRole('status')).toContainText('Connection interrupted', { timeout: 10_000 });
+
+        await adminModal.getByLabel('Block 1 · Paragraph').fill('Launch a vivid brief.');
+        await expect(adminModal.getByRole('status')).toContainText('Up to date');
+    } finally {
+        await editor.context().setOffline(false);
+    }
+
+    await expect(editorModal.getByRole('status')).toContainText('Another editor changed the same text', {
+        timeout: 15_000,
+    });
+    // Admin's formatted save remains intact on the server without being silently overwritten.
+    await adminModal.getByRole('button', { name: 'Done', exact: true }).click();
+    await reloadWorkspace(page);
+    await expect(page.locator('.wm-doc-body strong')).toHaveText('vivid');
+    await expect(page.locator('.wm-doc-body')).toContainText('Launch a vivid brief.');
+    await expect(page.locator('.wm-doc-body')).toContainText('Confirm scope with guest');
+});
+
 // #62 — Show other editors' presence on the page
 
 test('#62 editors see active collaborators and editing mode in presence roster and remove on leave', async ({ page, site }) => {
@@ -907,6 +1172,138 @@ test('#63 closing comments disables new replies while preserving existing discus
     await expect(discuss.getByRole('textbox', { name: 'Post comment' })).toBeVisible();
     await reloadWorkspace(reader);
     await expect(reader.locator('#wm-page-actions').getByRole('button', { name: /^Discuss/ })).toBeVisible();
+});
+
+test('#63 draft discussion explains closed comments, enables commenting cleanly and preserves non-editor permissions (#378)', async ({
+    page,
+    site,
+}) => {
+    // WordPress defaults newly created pages/drafts to comment_status = 'closed'.
+    const draftId = await site.createPage(
+        'Workshop Planning Draft',
+        BLOCK('Follow up on overdue participant questions.'),
+        { status: 'draft', comment_status: 'closed' }
+    );
+
+    await site.open(page, 'read/' + draftId);
+    const discuss = await openDiscussDialog(page);
+    await expect(discuss).toContainText('Comments are turned off on this draft.');
+    const enableButton = discuss.getByRole('button', { name: 'Enable comments', exact: true });
+    const notesButton = discuss.getByRole('button', { name: 'Open private notes', exact: true });
+    await expect(enableButton).toBeVisible();
+    await expect(notesButton).toBeVisible();
+    await expect(discuss.getByRole('textbox', { name: 'Post comment' })).toHaveCount(0);
+
+    // Editor can switch directly to Private notes from the empty draft state.
+    await notesButton.click();
+    await expect(discuss.getByRole('textbox', { name: 'Add note' })).toBeVisible();
+
+    // Returning to Comments and clicking Enable comments opens and focuses the composer.
+    await discuss.getByRole('tab', { name: 'Comments' }).click();
+    await discuss.getByRole('button', { name: 'Enable comments', exact: true }).click();
+    const commentBox = discuss.getByRole('textbox', { name: 'Post comment' });
+    await expect(commentBox).toBeVisible();
+    await expect(commentBox).toBeFocused();
+    await commentBox.fill('Did every participant receive the venue map?');
+    await discuss.getByRole('button', { name: 'Post comment' }).click();
+    await expect(discuss).toContainText('Did every participant receive the venue map?');
+
+    // Second editor replies in the same draft thread.
+    const editor = await site.login('editor');
+    await site.open(editor, 'read/' + draftId);
+    const editorDiscuss = await openDiscussDialog(editor);
+    await editorDiscuss.getByRole('button', { name: 'Reply', exact: true }).click();
+    await editorDiscuss.getByRole('textbox', { name: 'Send reply' }).fill('Yes, sent to all attendees.');
+    await editorDiscuss.getByRole('button', { name: 'Send reply' }).click();
+    await expect(editorDiscuss.locator('blockquote')).toContainText('Yes, sent to all attendees.');
+
+    // Close discussion after granting access. A commenter can still read the
+    // draft, but cannot re-enable comments or see private notes.
+    const closedDraftId = await site.createPage(
+        'Participant Follow-up Draft',
+        BLOCK('Pending workshop logistics.'),
+        { status: 'draft', comment_status: 'open' }
+    );
+    await site.post(`/wp-mem/v1/sharing/pages/${closedDraftId}/grants`, {
+        email: 'reader@example.test',
+        level: 'comment',
+    });
+    await site.post(`/wp-mem/v1/sharing/pages/${closedDraftId}/discussion-settings`, { commentsOpen: false });
+
+    const reader = await site.login('reader');
+    await site.open(reader, 'read/' + closedDraftId);
+    const readerActions = reader.locator('#wm-page-actions');
+    await expect(readerActions.locator('.wm-access-level')).toHaveText('Read');
+    await expect(readerActions.getByRole('button', { name: /^Discuss/ })).toHaveCount(0);
+    await readerActions.getByText('Comments off', { exact: true }).focus();
+    await expect(reader.getByRole('tooltip')).toContainText('Comments are turned off on this draft. You have read access. Ask an editor to enable comments.');
+    await expect(reader.getByRole('checkbox', { name: 'Allow comments' })).toHaveCount(0);
+    await expect(reader.getByRole('button', { name: 'Enable comments' })).toHaveCount(0);
+    await expect(reader.getByRole('button', { name: 'Open private notes' })).toHaveCount(0);
+    await expect(reader.getByRole('tab', { name: 'Private notes' })).toHaveCount(0);
+    await expect(reader.getByRole('textbox', { name: 'Post comment' })).toHaveCount(0);
+});
+
+test('#63 public theme comments require a Comments block while workspace discussion and moderation keep Notes separate', async ({
+    page,
+    site,
+}) => {
+    // Page A: standard public Page without a Comments block (default WP 7.2 ipsum Pages template).
+    const plainPageId = await site.createPage(
+        'Public FAQ Without Comments Block',
+        BLOCK('Answers to common participant questions.'),
+        { status: 'publish', comment_status: 'open' }
+    );
+    await site.post(`/wp-mem/v1/sharing/pages/${plainPageId}/comments`, {
+        content: 'Approved comment on template-only page.',
+    });
+
+    // Page B: standard public Page including the core WordPress Comments block.
+    const commentsBlockPageId = await site.createPage(
+        'Public FAQ With Comments Block',
+        BLOCK('Open discussion guide.') +
+            '\n<!-- wp:comments --><div class="wp-block-comments"><!-- wp:comments-title /--><!-- wp:comment-template --><!-- wp:comment-author-name /--><!-- wp:comment-content /--><!-- /wp:comment-template --><!-- wp:post-comments-form /--></div><!-- /wp:comments -->',
+        { status: 'publish', comment_status: 'open' }
+    );
+    await site.post(`/wp-mem/v1/sharing/pages/${commentsBlockPageId}/comments`, {
+        content: 'Approved public comment rendered via Comments block.',
+    });
+    await site.post(`/wp-mem/v1/sharing/pages/${commentsBlockPageId}/notes`, {
+        content: 'Private editor-only note never shown publicly.',
+    });
+
+    // Logged-out visitor sees the active theme on both pages:
+    // Page A omits comments (bundled ipsum Pages template gap), while Page B renders the
+    // standard Comments block and form while keeping private Notes completely hidden.
+    const visitor = await site.visitor();
+    await visitor.goto('/?page_id=' + plainPageId);
+    await expect(visitor.locator('body')).toContainText('Answers to common participant questions.');
+    await expect(visitor.locator('body')).not.toContainText('Approved comment on template-only page.');
+    await expect(visitor.locator('#commentform, form.comment-form')).toHaveCount(0);
+
+    await visitor.goto('/?page_id=' + commentsBlockPageId);
+    await expect(visitor.locator('body')).toContainText('Approved public comment rendered via Comments block.');
+    await expect(visitor.locator('#commentform, form.comment-form')).toBeVisible();
+    await expect(visitor.locator('body')).not.toContainText('Private editor-only note never shown publicly.');
+
+    // Meanwhile in the wp-mem workspace, two signed-in accounts can reply on Page A regardless of theme template.
+    await site.open(page, 'read/' + plainPageId);
+    const adminDiscuss = await openDiscussDialog(page);
+    await expect(adminDiscuss).toContainText('Approved comment on template-only page.');
+    await adminDiscuss.getByRole('button', { name: 'Close' }).click();
+
+    const reader = await site.login('reader');
+    await site.open(reader, 'read/' + plainPageId);
+    const readerDiscuss = await openDiscussDialog(reader);
+    await expect(readerDiscuss.getByRole('tab', { name: 'Private notes' })).toHaveCount(0);
+    await readerDiscuss.getByRole('button', { name: 'Reply', exact: true }).click();
+    await readerDiscuss.getByRole('textbox', { name: 'Send reply' }).fill('Workspace reply works on any theme.');
+    await readerDiscuss.getByRole('button', { name: 'Send reply' }).click();
+    await expect(readerDiscuss.locator('blockquote')).toContainText('Workspace reply works on any theme.');
+
+    await reloadWorkspace(page);
+    const reloaded = await openDiscussDialog(page);
+    await expect(reloaded.locator('blockquote')).toContainText('Workspace reply works on any theme.');
 });
 
 // #64 — Attach comments to selected text
@@ -1322,6 +1719,139 @@ test('#65 another editor reopens a resolved thread and restores open status', as
     await expect(adminDiscuss).toContainText('Confirm pricing table currency.');
 });
 
+test('#65 core Notes preserve inline selection across resolve, reload and second-editor reopen without reattaching edited text', async ({
+    page,
+    site,
+}) => {
+    const pageId = await site.createPage(
+        'Launch Readiness Signoff',
+        BLOCK('Confirm deadline with operations.') + '\n' + BLOCK('Verify budget with finance.')
+    );
+
+    // Create two native WordPress core Note threads anchored to single words via core Notes REST + block markup.
+    const note1 = await site.post('/wp/v2/comments', {
+        post: pageId,
+        content: 'Double check deadline before sending invites.',
+        type: 'note',
+        status: 'hold',
+    });
+    const note2 = await site.post('/wp/v2/comments', {
+        post: pageId,
+        content: 'Confirm budget totals remain current.',
+        type: 'note',
+        status: 'hold',
+    });
+    await site.post('/wp/v2/pages/' + pageId, {
+        content:
+            `<!-- wp:paragraph {"metadata":{"noteId":${note1.id}}} --><p>Confirm <mark class="wp-note" data-id="${note1.id}">deadline</mark> with operations.</p><!-- /wp:paragraph -->\n` +
+            `<!-- wp:paragraph {"metadata":{"noteId":${note2.id}}} --><p>Verify <mark class="wp-note" data-id="${note2.id}">budget</mark> with finance.</p><!-- /wp:paragraph -->`,
+    });
+
+    // Session 1 (admin): reply to thread 1 via wp-mem Discuss, then resolve thread 1 in native WordPress editor
+    // (which strips mark.wp-note[data-id=note1.id] while leaving note2 highlighted), and save.
+    await site.open(page, 'read/' + pageId);
+    const adminDiscuss = await openDiscussDialog(page);
+    await adminDiscuss.getByRole('tab', { name: 'Private notes' }).click();
+    await expect(adminDiscuss).toContainText('Double check deadline before sending invites.');
+    await expect(adminDiscuss).toContainText('Confirm budget totals remain current.');
+    await adminDiscuss.getByRole('button', { name: 'Reply', exact: true }).first().click();
+    await adminDiscuss.getByRole('textbox', { name: 'Send reply' }).fill('Operations confirmed Friday.');
+    await adminDiscuss.getByRole('button', { name: 'Send reply' }).click();
+    await expect(adminDiscuss).toContainText('Operations confirmed Friday.');
+    await adminDiscuss.getByRole('button', { name: 'Close' }).click();
+
+    const adminCanvas = await site.editor(page, pageId);
+    await expect(adminCanvas.locator(`mark.wp-note[data-id="${note1.id}"]`)).toHaveText('deadline');
+    await expect(adminCanvas.locator(`mark.wp-note[data-id="${note2.id}"]`)).toHaveText('budget');
+
+    // Open the native WordPress Notes sidebar, select thread 1 to reveal actions, resolve it, and save.
+    const notesToggle = page.getByRole('button', { name: /^All notes|^Notes/i }).first();
+    await expect(notesToggle).toBeVisible();
+    await notesToggle.click();
+    const note1Card = page.getByRole('treeitem', { name: /Double check deadline before sending invites\./ });
+    await expect(note1Card).toBeVisible();
+    await note1Card.click();
+    await note1Card.getByRole('button', { name: /Resolve/i }).first().click();
+    await expect(adminCanvas.locator(`mark.wp-note[data-id="${note1.id}"]`)).toHaveCount(0);
+    await expect(adminCanvas.locator(`mark.wp-note[data-id="${note2.id}"]`)).toHaveText('budget');
+    await page.getByRole('button', { name: 'Save', exact: true }).click();
+    await expect(page.locator('.components-snackbar')).toContainText(/updated|saved/i);
+    await site.open(page, 'read/' + pageId);
+
+    // Session 2 (editor): open editor fresh, take over post lock if present, verify thread 2 is still highlighted,
+    // filter Resolved, reopen thread 1, and confirm wp-mem restores the exact mark.wp-note highlight on "deadline".
+    const editor = await site.login('editor');
+    let editorCanvas = await site.editor(editor, pageId);
+    const takeOver = editor.getByRole('link', { name: 'Take over' });
+    if (await takeOver.isVisible().catch(() => false)) {
+        await takeOver.click();
+        editorCanvas = editor.frameLocator('iframe[name="editor-canvas"]');
+        await expect(editorCanvas.locator('.block-editor-block-list__layout.is-root-container')).toBeVisible();
+    }
+    await expect(editorCanvas.locator(`mark.wp-note[data-id="${note1.id}"]`)).toHaveCount(0);
+    await expect(editorCanvas.locator(`mark.wp-note[data-id="${note2.id}"]`)).toHaveText('budget');
+
+    await editor.getByRole('button', { name: /^All notes|^Notes/i }).first().click();
+    const filterButton = editor.getByRole('button', { name: /^Filter/i }).first();
+    await expect(filterButton).toBeVisible();
+    await filterButton.click();
+    await editor.getByRole('menuitemradio', { name: 'Resolved' }).or(editor.getByRole('menuitem', { name: 'Resolved' })).first().click();
+    await editor.keyboard.press('Escape');
+
+    const resolvedCard = editor.getByRole('treeitem', { name: /Double check deadline before sending invites\./ });
+    await expect(resolvedCard).toBeVisible();
+    await resolvedCard.click();
+    await expect(resolvedCard).toContainText('Operations confirmed Friday.');
+    await resolvedCard.getByRole('button', { name: 'Actions' }).first().click();
+    await editor.getByRole('menuitem', { name: 'Reopen' }).click();
+
+    // Exact highlight returns on "deadline" while thread 2 stays untouched.
+    await expect(editorCanvas.locator(`mark.wp-note[data-id="${note1.id}"]`)).toHaveText('deadline');
+    await expect(editorCanvas.locator(`mark.wp-note[data-id="${note2.id}"]`)).toHaveText('budget');
+    await editor.getByRole('button', { name: 'Save', exact: true }).click();
+    await expect(editor.locator('.components-snackbar')).toContainText(/updated|saved/i);
+
+    // Reload editor and check workspace Discuss: both quote, highlight, and reply survived reload.
+    await editor.reload();
+    const reloadedCanvas = editor.frameLocator('iframe[name="editor-canvas"]');
+    await expect(reloadedCanvas.locator(`mark.wp-note[data-id="${note1.id}"]`)).toHaveText('deadline');
+    await expect(reloadedCanvas.locator(`mark.wp-note[data-id="${note2.id}"]`)).toHaveText('budget');
+
+    // Now simulate resolving thread 1, editing the source word from "deadline" to "schedule"
+    // (with "deadline" placed in an unrelated third paragraph), and reopening: never reattach to unrelated words!
+    await site.post(`/wp-mem/v1/sharing/pages/${pageId}/notes/note_core_${note1.id}/status`, { status: 'resolved' });
+    await site.post('/wp/v2/pages/' + pageId, {
+        content:
+            `<!-- wp:paragraph {"metadata":{"noteId":${note1.id}}} --><p>Confirm schedule with operations.</p><!-- /wp:paragraph -->\n` +
+            `<!-- wp:paragraph {"metadata":{"noteId":${note2.id}}} --><p>Verify <mark class="wp-note" data-id="${note2.id}">budget</mark> with finance.</p><!-- /wp:paragraph -->\n` +
+            BLOCK('Unrelated archive deadline reference.'),
+    });
+    await site.post(`/wp-mem/v1/sharing/pages/${pageId}/notes/note_core_${note1.id}/status`, { status: 'open' });
+
+    const afterEditCanvas = await site.editor(editor, pageId);
+    await expect(afterEditCanvas.locator(`mark.wp-note[data-id="${note2.id}"]`)).toHaveText('budget');
+    await expect(afterEditCanvas.locator(`mark.wp-note[data-id="${note1.id}"]`)).toHaveCount(0);
+
+    await site.open(editor, 'read/' + pageId);
+    const afterEditDiscuss = await openDiscussDialog(editor);
+    await afterEditDiscuss.getByRole('tab', { name: 'Private notes' }).click();
+    await expect(afterEditDiscuss).toContainText('deadline (text changed)');
+    await expect(afterEditDiscuss).toContainText('Operations confirmed Friday.');
+    await expect(afterEditDiscuss).toContainText('budget');
+
+    // Reader cannot view or mutate editorial notes in UI or REST.
+    const reader = await site.login('reader');
+    await site.open(reader, 'read/' + pageId);
+    await expect(reader.locator('#wm-page-actions').getByRole('button', { name: /^Discuss/ })).toHaveCount(0);
+    const readerNonce = await (await reader.request.get('/wp-admin/admin-ajax.php?action=rest-nonce')).text();
+    const readerMutate = await reader.request.post('/', {
+        params: { rest_route: `/wp-mem/v1/sharing/pages/${pageId}/notes/note_core_${note1.id}/status` },
+        headers: { 'X-WP-Nonce': readerNonce },
+        data: { status: 'resolved' },
+    });
+    expect(readerMutate.status()).toBe(403);
+});
+
 // #66 — Mention people, pages and dates in text
 
 test('#66 block editor inline mention picker inserts person, page and date mentions that render on frontend', async ({ page, site }) => {
@@ -1471,6 +2001,113 @@ test('#66 conceals a private page title in both the mention tag and the shared c
     expect(readerMail.message).not.toContain('Executive Compensation');
 });
 
+test('#66 spaced relative dates, granted private page mentions, private-note scope and body mention notifications work end to end', async ({
+    page,
+    site,
+}) => {
+    const privateTargetId = await site.createPage(
+        'Board Forecast Private',
+        BLOCK('Confidential quarterly forecast.'),
+        { status: 'private' }
+    );
+    const hostId = await site.createPage('Release Coordination', BLOCK('Owner:'), { comment_status: 'open' });
+    const unsharedPrivateHostId = await site.createPage(
+        'Executive Private Draft',
+        BLOCK('Internal review:'),
+        { status: 'private' }
+    );
+
+    const canvas = await site.editor(page, hostId);
+    const paragraph = canvas.locator('p').filter({ hasText: 'Owner:' });
+    await paragraph.click();
+    await page.keyboard.press('End');
+
+    const listbox = page.getByRole('listbox', { name: 'Inline mention suggestions' });
+
+    // 1. Multiword relative date typed directly in the paragraph stays open past the space!
+    await page.keyboard.type(' @next week');
+    await expect(listbox).toBeVisible();
+    const dateOption = listbox.getByRole('option', { name: /Next week|\d{4}-\d{2}-\d{2}/i }).first();
+    await expect(dateOption).toBeVisible();
+    await dateOption.click();
+
+    // 2. Person mention and private page mention in the same paragraph.
+    await page.keyboard.type('with @editor');
+    await expect(listbox).toBeVisible();
+    await listbox.getByRole('option', { name: /editor/i }).first().click();
+
+    await page.keyboard.type('see @Board');
+    await expect(listbox).toBeVisible();
+    await listbox.getByRole('option', { name: /Board Forecast Private/ }).first().click();
+
+    await page.getByRole('button', { name: 'Save', exact: true }).click();
+    await expect(page.locator('.components-snackbar')).toContainText(/updated|saved/i);
+
+    // Editor receives 1 inbox event and 1 intercepted email for the new body person mention.
+    const editor = await site.login('editor');
+    await site.open(editor, 'inbox');
+    await expect(editor.locator('#wm-content')).toContainText('Release Coordination');
+    const firstEditorMails = site.mail().filter(
+        (m) => m.to === 'editor@example.test' && /Release Coordination/.test(m.subject)
+    );
+    expect(firstEditorMails.length).toBe(1);
+
+    // Saving the page a second time with unrelated edits must NOT duplicate inbox or email alerts.
+    await paragraph.click();
+    await page.keyboard.press('End');
+    await page.keyboard.type(' confirmed.');
+    await page.getByRole('button', { name: 'Save', exact: true }).click();
+    await expect(page.locator('.components-snackbar')).toContainText(/updated|saved/i);
+    const afterResaveMails = site.mail().filter(
+        (m) => m.to === 'editor@example.test' && /Release Coordination/.test(m.subject)
+    );
+    expect(afterResaveMails.length).toBe(1);
+
+    // Mentioning an ineligible reader on an unshared private page body delivers ZERO inbox or email alerts.
+    await site.post('/wp/v2/pages/' + unsharedPrivateHostId, {
+        content: '<!-- wp:paragraph --><p>Internal review: <span class="wp-mem-mention--person" data-wp-mem-mention-kind="person" data-wp-mem-mention-id="3">@reader</span></p><!-- /wp:paragraph -->',
+    });
+    const readerPrivMails = site.mail().filter(
+        (m) => m.to === 'reader@example.test' && /Executive Private Draft/.test(m.subject)
+    );
+    expect(readerPrivMails.length).toBe(0);
+
+    // Reopen Release Coordination as reader: masked before grant, resolved under grant, masked after revoke.
+    const reader = await site.login('reader');
+    await site.open(reader, 'read/' + hostId);
+    await expect(reader.locator('time.wp-mem-mention--date')).toHaveAttribute('datetime', /^\d{4}-\d{2}-\d{2}$/);
+    await expect(reader.locator('a.wp-mem-mention--person')).toHaveText('@editor');
+    await expect(reader.locator('.wp-mem-mention--restricted')).toHaveText('Restricted page');
+    await expect(reader.locator('.wm-doc-body')).not.toContainText('Board Forecast Private');
+
+    const grantRes = await site.post(`/wp-mem/v1/sharing/pages/${privateTargetId}/grants`, {
+        email: 'reader@example.test',
+        level: 'view',
+    });
+    const grantId = grantRes.grants.find((g) => g.email === 'reader@example.test')?.id;
+    expect(grantId).toBeTruthy();
+
+    await reloadWorkspace(reader);
+    await expect(reader.locator('a.wp-mem-mention--page')).toContainText('Board Forecast Private');
+    await expect(reader.locator('a.wp-mem-mention--page')).toHaveAttribute('href', new RegExp(`page_id=${privateTargetId}`));
+
+    await site.api('DELETE', `/wp-mem/v1/sharing/pages/${privateTargetId}/grants/${grantId}`);
+    await reloadWorkspace(reader);
+    await expect(reader.locator('.wp-mem-mention--restricted')).toHaveText('Restricted page');
+    await expect(reader.locator('.wm-doc-body')).not.toContainText('Board Forecast Private');
+
+    // Private-note composer suggestions exclude ineligible readers and only suggest editors.
+    await site.open(page, 'read/' + hostId);
+    const discuss = await openDiscussDialog(page);
+    await discuss.getByRole('tab', { name: 'Private notes' }).click();
+    const noteBox = discuss.getByRole('textbox', { name: 'Add note' });
+    await noteBox.click();
+    await noteBox.pressSequentially('@');
+    const noteSuggestions = discuss.getByLabel('Mention suggestions');
+    await expect(noteSuggestions.getByRole('menuitem', { name: 'editor' })).toBeVisible();
+    await expect(noteSuggestions).not.toContainText('reader');
+});
+
 // #67 — Notify people about mentions and replies
 
 test('#67 mentioning a page author notifies them once without notifying the sender', async ({ page, site }) => {
@@ -1523,11 +2160,20 @@ test('#67 replying notifies prior thread participants and skips non-editors for 
     await adminDiscuss.getByRole('button', { name: 'Send reply' }).click();
     await expect(adminDiscuss.locator('blockquote')).toContainText('Good catch, updated spacing.');
 
-    // Admin also mentions reader in a private editorial note -> must NOT notify non-editor reader.
+    // Admin also tries to mention non-editor reader in a private editorial note:
+    // Private-note suggestions exclude ineligible readers (#66), and even a crafted
+    // direct mention payload must NOT notify non-editor reader.
     await adminDiscuss.getByRole('tab', { name: 'Private notes' }).click();
-    await typeComposerMention(adminDiscuss, 'Add note', 'Internal follow-up about ', 'reader', 'reader');
+    const noteBox = adminDiscuss.getByRole('textbox', { name: 'Add note' });
+    await noteBox.click();
+    await noteBox.pressSequentially('Internal follow-up about @reader');
+    await expect(adminDiscuss.getByLabel('Mention suggestions')).toHaveCount(0);
     await adminDiscuss.getByRole('button', { name: 'Add note' }).click();
     await expect(adminDiscuss.locator('p', { hasText: 'Internal follow-up about @reader' })).toBeVisible();
+    await site.post(`/wp-mem/v1/sharing/pages/${pageId}/notes`, {
+        content: 'Internal follow-up direct mention @reader',
+        mentions: [{ type: 'person', id: 3 }],
+    });
 
     await site.open(reader, 'inbox');
     await expect(reader.locator('#wm-sidebar')).toContainText('Inbox (1)');
@@ -1880,9 +2526,16 @@ test('#69 restricted private notes redact sensitive text in email and never emai
     const discuss = await openDiscussDialog(page);
     await discuss.getByRole('tab', { name: 'Private notes' }).click();
     await typeComposerMention(discuss, 'Add note', 'Confidential bonus 987654 for ', 'editor', 'editor');
-    await typeComposerMention(discuss, 'Add note', 'and cc ', 'reader', 'reader');
+    const noteBox = discuss.getByRole('textbox', { name: 'Add note' });
+    await noteBox.pressSequentially('and cc @reader');
+    await expect(discuss.getByLabel('Mention suggestions')).toHaveCount(0);
     await discuss.getByRole('button', { name: 'Add note' }).click();
     await expect(discuss.locator('p', { hasText: 'Confidential bonus 987654' })).toBeVisible();
+    // Even if a crafted direct request mentions an unauthorized reader, no email is sent.
+    await site.post(`/wp-mem/v1/sharing/pages/${pageId}/notes`, {
+        content: 'Confidential bonus 987654 direct cc @reader',
+        mentions: [{ type: 'person', id: 3 }],
+    });
 
     const mails = site.mail();
 

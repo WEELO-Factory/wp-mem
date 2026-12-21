@@ -5,10 +5,19 @@ import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import {
     canOpenDiscussionTarget,
+    commentAvailability,
     discussionItemKey,
+    extractMentionQuery,
     focusDiscussionItem,
     resolveDiscussionTarget,
 } from '../src/admin/sharing.mjs';
+import {
+    chooseLiveEditingMode,
+    formatLiveBlockHelp,
+    formatLiveBlockLabel,
+    reconcileText,
+} from '../src/admin/sharing-live.mjs';
+import { applyFormattedTextUpdate } from '../src/collaboration/61.mjs';
 import { casesFor } from './support/unit.mjs';
 
 const check = casesFor('admin/sharing');
@@ -23,13 +32,106 @@ test('#35 search and discussion use both comment type and restored privacy metad
             return $id === 2 && $key === '_wp_mem_private' && $single ? '1' : '';
         }
         require $argv[1];
-        foreach (['comment', 'comment', 'wp_mem_note', 'wp_mem_editorial_note', 'editorial_note'] as $i => $type) {
+        foreach (['comment', 'comment', 'wp_mem_note', 'wp_mem_editorial_note', 'editorial_note', 'note', 'reaction'] as $i => $type) {
             $comment = (object) ['comment_ID' => $i + 1, 'comment_type' => $type];
             $values[] = wp_mem_sharing_comment_is_private($comment);
         }
         echo json_encode($values);
     `, source]);
-    assert.deepEqual(JSON.parse(results), [false, true, true, true, true]);
+    assert.deepEqual(JSON.parse(results), [false, true, true, true, true, true, true]);
+});
+
+test('#63 commentAvailability keeps draft empty-state actions and read-only explanations aligned with permissions (#378)', () => {
+    const closedReader = commentAvailability({ postStatus: 'draft', commentsOpen: false, canComment: false });
+    assert.equal(closedReader.reason, 'Comments are turned off on this draft. You have read access. Ask an editor to enable comments.');
+    assert.equal(closedReader.canPost || closedReader.canEnableComments || closedReader.canSwitchToNotes, false);
+    assert.deepEqual(
+        commentAvailability({ commentsOpen: false, canComment: true, canEdit: true, postStatus: 'draft', hasComments: false }),
+        {
+            state: 'closed_can_enable',
+            canPost: false,
+            canEnableComments: true,
+            canSwitchToNotes: true,
+            reason: 'Comments are turned off on this draft. Enable comments to start a discussion, or use Private notes for editor-only feedback.',
+        }
+    );
+    assert.deepEqual(
+        commentAvailability({ commentsOpen: false, canComment: true, canEdit: false, postStatus: 'draft', hasComments: false }),
+        {
+            state: 'closed_readonly',
+            canPost: false,
+            canEnableComments: false,
+            canSwitchToNotes: false,
+            reason: 'Comments are turned off on this draft. Ask an editor to enable comments before posting.',
+        }
+    );
+    assert.deepEqual(
+        commentAvailability({ commentsOpen: true, canComment: false, canEdit: false, postStatus: 'private', hasComments: true }),
+        {
+            state: 'view_only',
+            canPost: false,
+            canEnableComments: false,
+            canSwitchToNotes: false,
+            reason: 'Your current access lets you read comments, but not post new ones.',
+        }
+    );
+    assert.deepEqual(
+        commentAvailability({ commentsOpen: true, canComment: true, canEdit: false, postStatus: 'draft', hasComments: false }),
+        {
+            state: 'open',
+            canPost: true,
+            canEnableComments: false,
+            canSwitchToNotes: false,
+            reason: '',
+        }
+    );
+});
+
+test('#66 extractMentionQuery preserves supported spaced relative date queries and closes on unrelated spaces', () => {
+    assert.deepEqual(extractMentionQuery('Due @next week', 14), { start: 4, end: 14, query: 'next week' });
+    assert.deepEqual(extractMentionQuery('Due @next ', 10), { start: 4, end: 10, query: 'next ' });
+    assert.deepEqual(extractMentionQuery('Due @in 3 days', 14), { start: 4, end: 14, query: 'in 3 days' });
+    assert.equal(extractMentionQuery('Ask @editor to review', 21), null);
+});
+
+test('#65 core Notes marker extractor captures block references, inline quotes and nested marks', () => {
+    const source = fileURLToPath(new URL('../includes/features/65.php', import.meta.url));
+    const result = execFileSync('php', ['-r', `
+        define('ABSPATH', dirname($argv[1]) . '/');
+        function absint($value) {
+            return abs((int) $value);
+        }
+        function wp_strip_all_tags($text, $remove_breaks = false) {
+            return strip_tags((string) $text);
+        }
+        function parse_blocks($content) {
+            return [
+                [
+                    'blockName' => 'core/paragraph',
+                    'attrs' => ['metadata' => ['noteId' => [11, 12]]],
+                    'innerHTML' => '<p>Confirm <mark class="wp-note" data-id="11">deadline</mark> and <mark data-id="12" class="wp-note">budget</mark> today.</p>',
+                    'innerBlocks' => [],
+                ],
+                [
+                    'blockName' => 'core/paragraph',
+                    'attrs' => ['metadata' => ['noteId' => 13]],
+                    'innerHTML' => '<p>Block without inline mark after resolve.</p>',
+                    'innerBlocks' => [],
+                ],
+            ];
+        }
+        require $argv[1];
+        echo json_encode(wp_mem_core_notes_extract_markers('fixture'));
+    `, source]);
+    const parsed = JSON.parse(result);
+    assert.equal(parsed['11'].quote, 'deadline');
+    assert.equal(parsed['11'].prefix, 'Confirm ');
+    assert.equal(parsed['11'].hasCoreMarker, true);
+    assert.equal(parsed['11'].blockPath, '0');
+    assert.equal(parsed['12'].quote, 'budget');
+    assert.equal(parsed['12'].hasCoreMarker, true);
+    assert.equal(parsed['13'].hasCoreMarker, false);
+    assert.equal(parsed['13'].blockPath, '1');
 });
 
 test('#35 canOpenDiscussionTarget rechecks permissions and fails closed on databases, revoked read, and non-editor notes', () => {
@@ -919,4 +1021,333 @@ test('#60 guest invitation evaluation reflects discussion status safely without 
     assert.equal(r.closedWrongEmail.level, '');
     assert.equal(r.closedEditInvite.allowed, true);
     assert.equal(r.closedEditInvite.level, 'edit');
+});
+
+// #61 – Structured rich collaborative editing, native preference, and PHP block round-trips
+
+test('#61 chooseLiveEditingMode prefers native WordPress collaborative editing when active and falls back safely', () => {
+    assert.equal(
+        chooseLiveEditingMode({
+            nativeCollab: { supported: true, active: true },
+            canNativeEdit: true,
+            liveEditing: true,
+            hasEditAccess: true,
+        }),
+        'native',
+    );
+    // Page-scoped guest editors cannot open wp-admin/post.php, so they keep the structured fallback.
+    assert.equal(
+        chooseLiveEditingMode({
+            nativeCollab: { supported: true, active: true },
+            canNativeEdit: false,
+            liveEditing: true,
+            hasEditAccess: true,
+        }),
+        'fallback',
+    );
+    // Standard WordPress 7.2 installs without active native collaboration use the structured fallback.
+    assert.equal(
+        chooseLiveEditingMode({
+            nativeCollab: { supported: false, active: false },
+            canNativeEdit: true,
+            liveEditing: true,
+            hasEditAccess: true,
+        }),
+        'fallback',
+    );
+    // Users without edit access never see live editing controls.
+    assert.equal(
+        chooseLiveEditingMode({
+            nativeCollab: { supported: true, active: true },
+            canNativeEdit: true,
+            liveEditing: true,
+            hasEditAccess: false,
+        }),
+        'none',
+    );
+});
+
+test('#61 live block labels, formatting help, and reconcileText handle rich edits and conflicts', () => {
+    assert.equal(formatLiveBlockLabel({ label: 'Paragraph' }, 0), 'Block 1 · Paragraph');
+    assert.equal(formatLiveBlockLabel({ label: 'List item 2' }, 2), 'Block 3 · List item 2');
+    assert.equal(formatLiveBlockLabel({}, 0), 'Block 1');
+    assert.equal(
+        formatLiveBlockHelp({ formatted: true, formats: ['bold', 'link'] }),
+        'Formatting preserved: bold, link.',
+    );
+    assert.equal(
+        formatLiveBlockHelp({ kind: 'code', formatted: false, formats: [] }),
+        'Code block — line breaks and symbols save as literal text.',
+    );
+    assert.equal(formatLiveBlockHelp({ formatted: false, formats: [] }), undefined);
+
+    // Multi-spot edit around a middle formatted word merges cleanly with a concurrent middle edit.
+    assert.equal(
+        reconcileText(
+            'Launch plan with a bold word.',
+            'Q4 Launch plan with a bold word today.',
+            'Launch plan with a vivid word.',
+        ),
+        'Q4 Launch plan with a vivid word today.',
+    );
+    // Overlapping replacements on the same formatted word halt with conflict (null).
+    assert.equal(
+        reconcileText(
+            'Launch plan with a bold word.',
+            'Launch plan with a sharp word.',
+            'Launch plan with a vivid word.',
+        ),
+        null,
+    );
+    // Inline formatting projection preserves tags around multi-spot edits and escapes unsafe text.
+    assert.equal(
+        applyFormattedTextUpdate(
+            'Launch plan with a <strong>bold</strong> word and <a href="https://example.test">link</a>.',
+            'Q4 Launch plan with a bolder word and link <script>[tag]</script>.',
+        ),
+        'Q4 Launch plan with a <strong>bolder</strong> word and <a href="https://example.test">link</a> &lt;script&gt;&#91;tag&#93;&lt;/script&gt;.',
+    );
+    // Deleting a formatted word drops the empty tag cleanly.
+    assert.equal(
+        applyFormattedTextUpdate('Keep <strong>bold</strong> clean.', 'Keep clean.'),
+        'Keep clean.',
+    );
+    // Unsupported inline HTML fails closed.
+    assert.equal(applyFormattedTextUpdate('Hi <img src="x.png"> there', 'Hi there'), null);
+});
+
+test('#61 PHP structured live block engine preserves formatting, list items, checklists, quotes, toggles, code, and explains unsupported blocks', () => {
+    const source = fileURLToPath(new URL('../includes/sharing-live.php', import.meta.url));
+    const output = execFileSync(
+        'php',
+        [
+            '-r',
+            `
+            define('ABSPATH', dirname($argv[1]) . '/');
+            function add_action() {}
+            function __($s) { return $s; }
+            require $argv[1];
+
+            $blocks = [
+                [
+                    'blockName' => 'core/paragraph',
+                    'attrs' => ['wpMemBlockId' => 'p-rich'],
+                    'innerBlocks' => [],
+                    'innerHTML' => '<p>Launch plan with a <strong>bold</strong> word and <a href="https://example.test/doc">doc</a>.</p>',
+                    'innerContent' => ['<p>Launch plan with a <strong>bold</strong> word and <a href="https://example.test/doc">doc</a>.</p>'],
+                ],
+                [
+                    'blockName' => 'core/heading',
+                    'attrs' => ['level' => 2],
+                    'innerBlocks' => [],
+                    'innerHTML' => '<h2 class="wp-block-heading">Key <em>Milestones</em></h2>',
+                    'innerContent' => ['<h2 class="wp-block-heading">Key <em>Milestones</em></h2>'],
+                ],
+                [
+                    'blockName' => 'core/list',
+                    'attrs' => [],
+                    'innerBlocks' => [
+                        [
+                            'blockName' => 'core/list-item',
+                            'attrs' => [],
+                            'innerBlocks' => [],
+                            'innerHTML' => '<li>First <strong>task</strong></li>',
+                            'innerContent' => ['<li>First <strong>task</strong></li>'],
+                        ],
+                        [
+                            'blockName' => 'core/list-item',
+                            'attrs' => [],
+                            'innerBlocks' => [
+                                [
+                                    'blockName' => 'core/list',
+                                    'attrs' => ['ordered' => true],
+                                    'innerBlocks' => [
+                                        [
+                                            'blockName' => 'core/list-item',
+                                            'attrs' => [],
+                                            'innerBlocks' => [],
+                                            'innerHTML' => '<li>Sub step one</li>',
+                                            'innerContent' => ['<li>Sub step one</li>'],
+                                        ],
+                                    ],
+                                    'innerHTML' => '<ol class="wp-block-list"></ol>',
+                                    'innerContent' => ['<ol class="wp-block-list">', null, '</ol>'],
+                                ],
+                            ],
+                            'innerHTML' => '<li>Second task</li>',
+                            'innerContent' => ['<li>Second task', null, '</li>'],
+                        ],
+                    ],
+                    'innerHTML' => '<ul class="wp-block-list"></ul>',
+                    'innerContent' => ['<ul class="wp-block-list">', null, null, '</ul>'],
+                ],
+                [
+                    'blockName' => 'wp-mem/checklist',
+                    'attrs' => [
+                        'items' => [
+                            ['id' => 't1', 'text' => 'Verify <code>backup</code>', 'checked' => true],
+                            ['id' => 't2', 'text' => 'Notify team', 'checked' => false],
+                        ],
+                    ],
+                    'innerBlocks' => [],
+                    'innerHTML' => '',
+                    'innerContent' => [],
+                ],
+                [
+                    'blockName' => 'core/quote',
+                    'attrs' => [],
+                    'innerBlocks' => [
+                        [
+                            'blockName' => 'core/paragraph',
+                            'attrs' => [],
+                            'innerBlocks' => [],
+                            'innerHTML' => '<p>Stay <em>focused</em>.</p>',
+                            'innerContent' => ['<p>Stay <em>focused</em>.</p>'],
+                        ],
+                    ],
+                    'innerHTML' => '<blockquote class="wp-block-quote"><cite>Lead</cite></blockquote>',
+                    'innerContent' => ['<blockquote class="wp-block-quote">', null, '<cite>Lead</cite></blockquote>'],
+                ],
+                [
+                    'blockName' => 'core/details',
+                    'attrs' => ['showContent' => true],
+                    'innerBlocks' => [
+                        [
+                            'blockName' => 'core/paragraph',
+                            'attrs' => [],
+                            'innerBlocks' => [],
+                            'innerHTML' => '<p>Hidden details.</p>',
+                            'innerContent' => ['<p>Hidden details.</p>'],
+                        ],
+                    ],
+                    'innerHTML' => '<details class="wp-block-details" open><summary>More info</summary></details>',
+                    'innerContent' => ['<details class="wp-block-details" open><summary>More info</summary>', null, '</details>'],
+                ],
+                [
+                    'blockName' => 'wp-mem/callout',
+                    'attrs' => ['tone' => 'warning', 'icon' => 'alert'],
+                    'innerBlocks' => [],
+                    'innerHTML' => '<p>Watch <strong>latency</strong>.</p>',
+                    'innerContent' => ['<p>Watch <strong>latency</strong>.</p>'],
+                ],
+                [
+                    'blockName' => 'core/code',
+                    'attrs' => [],
+                    'innerBlocks' => [],
+                    'innerHTML' => '<pre class="wp-block-code"><code>const x = 1 &lt; 2;</code></pre>',
+                    'innerContent' => ['<pre class="wp-block-code"><code>const x = 1 &lt; 2;</code></pre>'],
+                ],
+                [
+                    'blockName' => 'core/table',
+                    'attrs' => [],
+                    'innerBlocks' => [],
+                    'innerHTML' => '<figure class="wp-block-table"><table><tbody><tr><td>A</td></tr></tbody></table></figure>',
+                    'innerContent' => ['<figure class="wp-block-table"><table><tbody><tr><td>A</td></tr></tbody></table></figure>'],
+                ],
+                [
+                    'blockName' => 'core/image',
+                    'attrs' => ['id' => 9],
+                    'innerBlocks' => [],
+                    'innerHTML' => '<figure class="wp-block-image"><img src="x.png" alt="x"/></figure>',
+                    'innerContent' => ['<figure class="wp-block-image"><img src="x.png" alt="x"/></figure>'],
+                ],
+                [
+                    'blockName' => 'core/paragraph',
+                    'attrs' => [],
+                    'innerBlocks' => [],
+                    'innerHTML' => '<p>Inline <img src="badge.png" alt=""/> image</p>',
+                    'innerContent' => ['<p>Inline <img src="badge.png" alt=""/> image</p>'],
+                ],
+            ];
+
+            $initial = wp_mem_live_inspect_blocks($blocks);
+            $byId = [];
+            foreach ($initial['blocks'] as $row) {
+                $byId[$row['id']] = $row;
+            }
+            $updated = wp_mem_live_inspect_blocks($blocks, [
+                'p-rich' => 'Q4 Launch plan with a bolder word and doc <bad>[sc]</bad>.',
+                'position-1' => 'Key Milestones 2027',
+                'position-2/item-0' => 'First task done',
+                'position-2/item-1' => 'Second task updated',
+                'position-2/item-1/sub-0/item-0' => 'Sub step one verified',
+                'position-3/check-t1' => 'Verify backup nightly',
+                'position-4/cite' => '2027 Engineering',
+                'position-5/summary' => '2027 Rollout FAQ',
+                'position-6' => 'Watch latency closely.',
+                'position-7' => "const x = 1 < 3;\nconst y = [2];",
+            ]);
+
+            echo json_encode([
+                'initialCount' => count($initial['blocks']),
+                'unsupported' => $initial['unsupportedBlocks'],
+                'pRichFormats' => $byId['p-rich']['formats'],
+                'pRichHtml' => $blocks[0]['innerHTML'],
+                'headingHtml' => $blocks[1]['innerHTML'],
+                'listItem0Html' => $blocks[2]['innerBlocks'][0]['innerHTML'],
+                'listItem1Chunk0' => $blocks[2]['innerBlocks'][1]['innerContent'][0],
+                'nestedListItemHtml' => $blocks[2]['innerBlocks'][1]['innerBlocks'][0]['innerBlocks'][0]['innerHTML'],
+                'checklistItem0' => $blocks[3]['attrs']['items'][0],
+                'checklistItem1' => $blocks[3]['attrs']['items'][1],
+                'quoteCiteChunk' => $blocks[4]['innerContent'][2],
+                'detailsSummaryChunk' => $blocks[5]['innerContent'][0],
+                'calloutAttrs' => $blocks[6]['attrs'],
+                'calloutHtml' => $blocks[6]['innerHTML'],
+                'codeHtml' => $blocks[7]['innerHTML'],
+                'tableHtml' => $blocks[8]['innerHTML'],
+                'imageHtml' => $blocks[9]['innerHTML'],
+                'inlineImgHtml' => $blocks[10]['innerHTML'],
+                'updatedCount' => count($updated['blocks']),
+            ]);
+            `,
+            source,
+        ],
+        { encoding: 'utf8' },
+    );
+
+    const data = JSON.parse(output);
+    assert.equal(data.initialCount, 13);
+    assert.equal(data.updatedCount, 13);
+    assert.deepEqual(data.pRichFormats, ['bold', 'link']);
+    assert.equal(
+        data.pRichHtml,
+        '<p>Q4 Launch plan with a <strong>bolder</strong> word and <a href="https://example.test/doc">doc</a> &lt;bad&gt;&#91;sc&#93;&lt;/bad&gt;.</p>',
+    );
+    assert.equal(data.headingHtml, '<h2 class="wp-block-heading">Key <em>Milestones</em> 2027</h2>');
+    assert.equal(data.listItem0Html, '<li>First <strong>task</strong> done</li>');
+    assert.equal(data.listItem1Chunk0, '<li>Second task updated');
+    assert.equal(data.nestedListItemHtml, '<li>Sub step one verified</li>');
+    assert.deepEqual(data.checklistItem0, {
+        id: 't1',
+        text: 'Verify <code>backup</code> nightly',
+        checked: true,
+    });
+    assert.deepEqual(data.checklistItem1, {
+        id: 't2',
+        text: 'Notify team',
+        checked: false,
+    });
+    assert.equal(data.quoteCiteChunk, '<cite>2027 Engineering</cite></blockquote>');
+    assert.equal(data.detailsSummaryChunk, '<details class="wp-block-details" open><summary>2027 Rollout FAQ</summary>');
+    assert.deepEqual(data.calloutAttrs, { tone: 'warning', icon: 'alert' });
+    assert.equal(data.calloutHtml, '<p>Watch <strong>latency</strong> closely.</p>');
+    assert.equal(
+        data.codeHtml,
+        '<pre class="wp-block-code"><code>const x = 1 &lt; 3;\nconst y = &#91;2&#93;;</code></pre>',
+    );
+    // Unsupported blocks remain untouched and explicitly explained.
+    assert.equal(data.unsupported.length, 3);
+    assert.deepEqual(
+        data.unsupported.map((u) => u.label),
+        ['Table', 'Image', 'Paragraph'],
+    );
+    assert.match(data.unsupported[0].reason, /block editor/i);
+    assert.match(data.unsupported[1].reason, /block editor/i);
+    assert.match(data.unsupported[2].reason, /<img>/i);
+    assert.equal(
+        data.tableHtml,
+        '<figure class="wp-block-table"><table><tbody><tr><td>A</td></tr></tbody></table></figure>',
+    );
+    assert.equal(data.imageHtml, '<figure class="wp-block-image"><img src="x.png" alt="x"/></figure>');
+    assert.equal(data.inlineImgHtml, '<p>Inline <img src="badge.png" alt=""/> image</p>');
 });

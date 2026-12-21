@@ -71,6 +71,11 @@ class WP_REST_Server {
 	const DELETABLE = 'DELETE';
 	const ALLMETHODS = 'GET, POST, PUT, PATCH, DELETE';
 }
+function register_rest_field( $object_type, $attribute, $args = array() ) {
+	foreach ( (array) $object_type as $type ) {
+		$GLOBALS['rest_fields'][ $type ][ $attribute ] = $args;
+	}
+}
 function register_rest_route( $namespace, $path, $routes ) {
 	expect( 'wp-mem/v1' === $namespace, "Unexpected namespace for $path" );
 	if ( isset( $routes['callback'] ) ) {
@@ -103,6 +108,7 @@ function redirected( $action ) {
 require dirname( __DIR__, 2 ) . '/wp-mem.php';
 do_action( 'plugins_loaded' );
 do_action( 'rest_api_init' );
+expect( is_callable( $GLOBALS['rest_fields']['comment']['wp_mem_note_anchor']['get_callback'] ?? null ), 'Missing Note anchor reader' );
 echo count( $GLOBALS['routes'] ?? array() ) . " registered REST handlers have callable permission checks.\n";
 
 expect( false !== has_action( 'template_redirect', 'wp_mem_entry_frontend' ), 'Missing front end' );
