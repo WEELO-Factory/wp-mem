@@ -2,17 +2,17 @@
 
 [wp-mem 0.0.8](https://github.com/WEELO-Factory/wp-mem/tree/c1bec4c19b029c8597c4da8019383954b0ba342f) · 2026-12-21 12:33 UTC · [Refresh runs](https://github.com/WEELO-Factory/wp-mem/actions/workflows/parity.yml) · [History](https://github.com/WEELO-Factory/wp-mem/commits/parity/) · [Download interactive dashboard](https://github.com/WEELO-Factory/wp-mem/raw/refs/heads/parity/index.html)
 
-**26 of 326 verified** · 88 features tracked · 55 issues completed · 195/255 QA checks confirmed
+**26 of 326 verified** · 88 features tracked · 54 issues completed · 198/255 QA checks confirmed
 
 ![Parity status by scope, with exact counts in the following table](overview.svg)
 
 | Scope | Features | Verified | Needs QA | Open | Gap | Untracked |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| All features | 326 | **26** | 29 | 0 | 33 | 238 |
-| Launch | 88 | **26** | 29 | 0 | 33 | 0 |
+| All features | 326 | **26** | 28 | 0 | 34 | 238 |
+| Launch | 88 | **26** | 28 | 0 | 34 | 0 |
 | Must-have | 73 | **23** | 26 | 0 | 24 | 0 |
 | Nice-to-have | 185 | **0** | 0 | 0 | 0 | 185 |
-| Settings & admin | 68 | **3** | 3 | 0 | 9 | 53 |
+| Settings & admin | 68 | **3** | 2 | 0 | 10 | 53 |
 
 Launch combines must-haves and launch settings. It overlaps the other groups. **26/88 launch features verified.** [Browse launch settings](#launch-queue) · [Must-haves](#must-have--73) · [Full catalog](https://github.com/WEELO-Factory/wp-mem/blob/main/FEATURES.md)
 
@@ -57,6 +57,7 @@ A completed issue needs a passing test, completed QA checklist and `parity:verif
 | [252](https://www.notion.com/product/all-features#feature-32I9zLeRGRZ1tlUFINE46W) | **Launch** · Roles and their capabilities | Gap | [Yes](https://wordpress.org/documentation/article/roles-and-capabilities/) | 7/7 | 3/4 | [#356](https://github.com/WEELO-Factory/wp-mem/issues/356) |
 | [140](https://www.notion.com/product/all-features#feature-4RKZFV5YoL1pz7gAPrmuHt) | **Launch** · Guest accounts scoped to individual pages | Gap | [No](https://wordpress.org/documentation/article/users-screen/) | 10/10 | 3/4 | [#357](https://github.com/WEELO-Factory/wp-mem/issues/357) |
 | [142](https://www.notion.com/product/all-features#feature-67Ip09LeNBKovh3V8tK1ab) | **Launch** · Review and revoke guest access | Gap | [No](https://wordpress.org/documentation/article/users-screen/) | 6/6 | 2/4 | [#358](https://github.com/WEELO-Factory/wp-mem/issues/358) |
+| [072](https://www.notion.com/product/all-features#feature-5cVP6PJ1UevzcfZF3hOB3t) | **Launch** · Transfer ownership when a member leaves | Gap | [Yes](https://developer.wordpress.org/reference/functions/wp_delete_user/) | 5/5 | 3/4 | [#359](https://github.com/WEELO-Factory/wp-mem/issues/359) |
 
 ## Launch queue
 
@@ -498,7 +499,7 @@ Every launch feature has an issue.
 | [252](https://www.notion.com/product/all-features#feature-32I9zLeRGRZ1tlUFINE46W) | **Launch** · Roles and their capabilities | Gap | [Yes](https://wordpress.org/documentation/article/roles-and-capabilities/) | 7/7 | 3/4 | [#356](https://github.com/WEELO-Factory/wp-mem/issues/356) |
 | [140](https://www.notion.com/product/all-features#feature-4RKZFV5YoL1pz7gAPrmuHt) | **Launch** · Guest accounts scoped to individual pages | Gap | [No](https://wordpress.org/documentation/article/users-screen/) | 10/10 | 3/4 | [#357](https://github.com/WEELO-Factory/wp-mem/issues/357) |
 | [142](https://www.notion.com/product/all-features#feature-67Ip09LeNBKovh3V8tK1ab) | **Launch** · Review and revoke guest access | Gap | [No](https://wordpress.org/documentation/article/users-screen/) | 6/6 | 2/4 | [#358](https://github.com/WEELO-Factory/wp-mem/issues/358) |
-| [072](https://www.notion.com/product/all-features#feature-5cVP6PJ1UevzcfZF3hOB3t) | **Launch** · Transfer ownership when a member leaves | Needs QA | [Yes](https://developer.wordpress.org/reference/functions/wp_delete_user/) | 5/5 | 0/4 | [#359](https://github.com/WEELO-Factory/wp-mem/issues/359) |
+| [072](https://www.notion.com/product/all-features#feature-5cVP6PJ1UevzcfZF3hOB3t) | **Launch** · Transfer ownership when a member leaves | Gap | [Yes](https://developer.wordpress.org/reference/functions/wp_delete_user/) | 5/5 | 3/4 | [#359](https://github.com/WEELO-Factory/wp-mem/issues/359) |
 | [309](https://www.notion.com/product/all-features#feature-5BaEfeuNQXCYF3jCEmCe6i) | Manage groups for mentions and access | Untracked | [No](https://wordpress.org/documentation/article/roles-and-capabilities/) | — | — | [Create issue](https://github.com/WEELO-Factory/wp-mem/issues/new?title=Add+Manage+groups+for+mentions+and+access&body=%5BNotion+309+%E2%80%94+Manage+groups+for+mentions+and+access%5D%28https%3A%2F%2Fwww.notion.com%2Fproduct%2Fall-features%23feature-5BaEfeuNQXCYF3jCEmCe6i%29%0A%0AUseful+once+assigning+rights+person+by+person+becomes+impractical.%0A%0A%23%23+Acceptance+criteria%0A%0A-+%5B+%5D+Manage+groups+for+mentions+and+access%0A-+%5B+%5D+Compare+with+Notion+and+record+any+differences+in+a+comment.) |
 | [250](https://www.notion.com/product/all-features#feature-42Af11xvZwHiGzemd3O6NX) | Members with access only by explicit grant | Untracked | [No](https://wordpress.org/documentation/article/roles-and-capabilities/) | — | — | [Create issue](https://github.com/WEELO-Factory/wp-mem/issues/new?title=Add+Members+with+access+only+by+explicit+grant&body=%5BNotion+250+%E2%80%94+Members+with+access+only+by+explicit+grant%5D%28https%3A%2F%2Fwww.notion.com%2Fproduct%2Fall-features%23feature-42Af11xvZwHiGzemd3O6NX%29%0A%0AAdd+a+distinct+restricted+role+if+ordinary+guest+and+member+roles+prove+insufficient.%0A%0A%23%23+Acceptance+criteria%0A%0A-+%5B+%5D+Members+with+access+only+by+explicit+grant%0A-+%5B+%5D+Compare+with+Notion+and+record+any+differences+in+a+comment.) |
 | [119](https://www.notion.com/product/all-features#feature-20A9Y5Lo785UsoJdsVLkOt) | Rules for who may export content | Untracked | [Partial](https://wordpress.org/documentation/article/roles-and-capabilities/) | — | — | [Create issue](https://github.com/WEELO-Factory/wp-mem/issues/new?title=Extend+Rules+for+who+may+export+content&body=%5BNotion+119+%E2%80%94+Rules+for+who+may+export+content%5D%28https%3A%2F%2Fwww.notion.com%2Fproduct%2Fall-features%23feature-20A9Y5Lo785UsoJdsVLkOt%29%0A%0AAdd+organizational+restrictions+for+workspaces+with+formal+data+policies.%0A%0A%23%23+Acceptance+criteria%0A%0A-+%5B+%5D+Rules+for+who+may+export+content%0A-+%5B+%5D+Compare+with+Notion+and+record+any+differences+in+a+comment.) |
