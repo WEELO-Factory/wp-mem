@@ -1,16 +1,16 @@
 # wp-mem · Notion parity
 
-[wp-mem 0.0.8](https://github.com/WEELO-Factory/wp-mem/tree/c1bec4c19b029c8597c4da8019383954b0ba342f) · 2026-12-21 12:33 UTC · [Refresh runs](https://github.com/WEELO-Factory/wp-mem/actions/workflows/parity.yml) · [History](https://github.com/WEELO-Factory/wp-mem/commits/parity/) · [Download interactive dashboard](https://github.com/WEELO-Factory/wp-mem/raw/refs/heads/parity/index.html)
+[wp-mem 0.0.8](https://github.com/WEELO-Factory/wp-mem/tree/c1bec4c19b029c8597c4da8019383954b0ba342f) · 2026-12-21 12:36 UTC · [Refresh runs](https://github.com/WEELO-Factory/wp-mem/actions/workflows/parity.yml) · [History](https://github.com/WEELO-Factory/wp-mem/commits/parity/) · [Download interactive dashboard](https://github.com/WEELO-Factory/wp-mem/raw/refs/heads/parity/index.html)
 
-**26 of 326 verified** · 88 features tracked · 54 issues completed · 198/255 QA checks confirmed
+**26 of 326 verified** · 88 features tracked · 51 issues completed · 198/255 QA checks confirmed
 
 ![Parity status by scope, with exact counts in the following table](overview.svg)
 
 | Scope | Features | Verified | Needs QA | Open | Gap | Untracked |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| All features | 326 | **26** | 28 | 0 | 34 | 238 |
-| Launch | 88 | **26** | 28 | 0 | 34 | 0 |
-| Must-have | 73 | **23** | 26 | 0 | 24 | 0 |
+| All features | 326 | **26** | 25 | 0 | 37 | 238 |
+| Launch | 88 | **26** | 25 | 0 | 37 | 0 |
+| Must-have | 73 | **23** | 23 | 0 | 27 | 0 |
 | Nice-to-have | 185 | **0** | 0 | 0 | 0 | 185 |
 | Settings & admin | 68 | **3** | 2 | 0 | 10 | 53 |
 
@@ -28,6 +28,9 @@ A completed issue needs a passing test, completed QA checklist and `parity:verif
 | [251](https://www.notion.com/product/all-features#feature-3gvcaeFxRkq0Rxt3r1HDf8) | Inline text styles, links and code | Gap | [Yes](https://wordpress.org/documentation/article/wordpress-block-editor/) | 3/3 | 2/3 | [#6](https://github.com/WEELO-Factory/wp-mem/issues/6) |
 | [175](https://www.notion.com/product/all-features#feature-2Gr4SzDhf9dE4lvmwcKrWZ) | Type Markdown to format a block | Gap | [Yes](https://github.com/WordPress/WordPress/blob/7.2/wp-includes/js/dist/block-library.js#L52969-L52989) | 5/5 | 3/3 | [#8](https://github.com/WEELO-Factory/wp-mem/issues/8) |
 | [305](https://www.notion.com/product/all-features#feature-3eC9E7VjaMF6hhsmdLVYAr) | Convert one block type to another | Gap | [Yes](https://wordpress.org/documentation/article/wordpress-block-editor/) | 4/4 | 2/3 | [#10](https://github.com/WEELO-Factory/wp-mem/issues/10) |
+| [124](https://www.notion.com/product/all-features#feature-26wR4pMCqoPdhXmZMKyFdy) | Attach files to pages | Gap | [Yes](https://wordpress.org/documentation/article/file-block/) | 4/4 | 3/3 | [#15](https://github.com/WEELO-Factory/wp-mem/issues/15) |
+| [178](https://www.notion.com/product/all-features#feature-dwSyV7DzJSAFjCYZLoewl) | Display images, files, audio and video in the page | Gap | [Yes](https://developer.wordpress.org/block-editor/reference-guides/core-blocks/) | 3/3 | 2/3 | [#16](https://github.com/WEELO-Factory/wp-mem/issues/16) |
+| [073](https://www.notion.com/product/all-features#feature-21xJ1krZncDc1SUo5jD3QR) | High-contrast reading and editing | Gap | [Partial](https://github.com/WordPress/WordPress/blob/7.2/wp-includes/css/dist/block-editor/style.css#L1288-L1301) | 5/5 | 2/3 | [#18](https://github.com/WEELO-Factory/wp-mem/issues/18) |
 | [274](https://www.notion.com/product/all-features#feature-7M74DoGkNYfa8BuK7jdj2t) | A sidebar for browsing pages | Gap | [Partial](https://wordpress.org/documentation/article/site-editor-pages/) | 3/3 | 0/3 | [#29](https://github.com/WEELO-Factory/wp-mem/issues/29) |
 | [276](https://www.notion.com/product/all-features#feature-5wA3RHJh2J6wttzPbYVaDp) | Separate personal and shared areas in the sidebar | Gap | [No](https://wordpress.org/documentation/article/site-editor-pages/) | 5/5 | 0/2 | [#30](https://github.com/WEELO-Factory/wp-mem/issues/30) |
 | [120](https://www.notion.com/product/all-features#feature-3ftPibBro5hufG1A3PcJRZ) | Pin frequently used pages | Gap | [No](https://wordpress.org/documentation/article/site-editor-pages/) | 4/4 | 2/2 | [#31](https://github.com/WEELO-Factory/wp-mem/issues/31) |
@@ -81,10 +84,10 @@ Every launch feature has an issue.
 | [193](https://www.notion.com/product/all-features#feature-4Tzivxz7q39l3lY3kJq8MX) | Select several blocks together | Verified | [Yes](https://wordpress.org/documentation/article/keyboard-shortcuts-block-editor/) | 4/4 | 3/3 | [#12](https://github.com/WEELO-Factory/wp-mem/issues/12) |
 | [060](https://www.notion.com/product/all-features#feature-4Xzh3dovzb1TbTJyJOLiOM) | Formatted code snippets | Needs QA | [Yes](https://wordpress.org/documentation/article/code-block/) | 4/4 | 2/3 | [#13](https://github.com/WEELO-Factory/wp-mem/issues/13) |
 | [291](https://www.notion.com/product/all-features#feature-1XrtH0LUMB1SRqfgiTacR5) | Simple grids inside documents | Needs QA | [Yes](https://wordpress.org/documentation/article/table-block/) | 4/4 | 2/3 | [#14](https://github.com/WEELO-Factory/wp-mem/issues/14) |
-| [124](https://www.notion.com/product/all-features#feature-26wR4pMCqoPdhXmZMKyFdy) | Attach files to pages | Needs QA | [Yes](https://wordpress.org/documentation/article/file-block/) | 4/4 | 2/3 | [#15](https://github.com/WEELO-Factory/wp-mem/issues/15) |
-| [178](https://www.notion.com/product/all-features#feature-dwSyV7DzJSAFjCYZLoewl) | Display images, files, audio and video in the page | Needs QA | [Yes](https://developer.wordpress.org/block-editor/reference-guides/core-blocks/) | 3/3 | 2/3 | [#16](https://github.com/WEELO-Factory/wp-mem/issues/16) |
+| [124](https://www.notion.com/product/all-features#feature-26wR4pMCqoPdhXmZMKyFdy) | Attach files to pages | Gap | [Yes](https://wordpress.org/documentation/article/file-block/) | 4/4 | 3/3 | [#15](https://github.com/WEELO-Factory/wp-mem/issues/15) |
+| [178](https://www.notion.com/product/all-features#feature-dwSyV7DzJSAFjCYZLoewl) | Display images, files, audio and video in the page | Gap | [Yes](https://developer.wordpress.org/block-editor/reference-guides/core-blocks/) | 3/3 | 2/3 | [#16](https://github.com/WEELO-Factory/wp-mem/issues/16) |
 | [157](https://www.notion.com/product/all-features#feature-5SMagZZwiKlA1X9664oM89) | Keyboard navigation and editing commands | Needs QA | [Yes](https://wordpress.org/documentation/article/keyboard-shortcuts-block-editor/) | 4/4 | 2/3 | [#17](https://github.com/WEELO-Factory/wp-mem/issues/17) |
-| [073](https://www.notion.com/product/all-features#feature-21xJ1krZncDc1SUo5jD3QR) | High-contrast reading and editing | Needs QA | [Partial](https://github.com/WordPress/WordPress/blob/7.2/wp-includes/css/dist/block-editor/style.css#L1288-L1301) | 5/5 | 3/3 | [#18](https://github.com/WEELO-Factory/wp-mem/issues/18) |
+| [073](https://www.notion.com/product/all-features#feature-21xJ1krZncDc1SUo5jD3QR) | High-contrast reading and editing | Gap | [Partial](https://github.com/WordPress/WordPress/blob/7.2/wp-includes/css/dist/block-editor/style.css#L1288-L1301) | 5/5 | 2/3 | [#18](https://github.com/WEELO-Factory/wp-mem/issues/18) |
 | [299](https://www.notion.com/product/all-features#feature-292gTpWLpfMaIB4C8HxnpR) | Reusable page templates | Needs QA | [Yes](https://wordpress.org/documentation/article/block-pattern/) | 4/4 | 3/3 | [#19](https://github.com/WEELO-Factory/wp-mem/issues/19) |
 
 </details>
