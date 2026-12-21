@@ -1961,7 +1961,8 @@ wp_mem_mcp_register(
 	array( 33 ),
 	'Find matching existing notes before quick capture',
 	'Surface relevant accessible existing pages, posts, and database records matching an in-progress Quick Capture title or details so callers can intentionally append to an existing follow-up instead of creating a duplicate. Enforces per-object read access and reports canEdit and baseVersion on each match.',
-	'read',
+	// As with preview-import, request POST transport to keep private, potentially long text out of URLs.
+	'set',
 	array(
 		'title'      => wp_mem_mcp_string( 'In-progress note or task title.' ),
 		'text'       => wp_mem_mcp_string( 'In-progress details text.' ),
