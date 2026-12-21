@@ -2,7 +2,7 @@
 
 [wp-mem 0.0.9](https://github.com/WEELO-Factory/wp-mem/tree/0df1433a27b1dd9e1f8004e7d15f8b397f71192a) · 2026-12-21 23:53 UTC · [Refresh runs](https://github.com/WEELO-Factory/wp-mem/actions/workflows/parity.yml) · [History](https://github.com/WEELO-Factory/wp-mem/commits/parity/) · [Download interactive dashboard](https://github.com/WEELO-Factory/wp-mem/raw/refs/heads/parity/index.html)
 
-**30 of 326 verified** · 88 features tracked · 30 issues completed · 198/257 QA checks confirmed
+**30 of 326 verified** · 88 features tracked · 30 issues completed · 198/259 QA checks confirmed
 
 ![Parity status by scope, with exact counts in the following table](overview.svg)
 
@@ -33,7 +33,7 @@ A completed issue needs a passing test, completed QA checklist and `parity:verif
 | [124](https://www.notion.com/product/all-features#feature-26wR4pMCqoPdhXmZMKyFdy) | Attach files to pages | Gap | [Yes](https://wordpress.org/documentation/article/file-block/) | 19/19 | 3/3 | [#15](https://github.com/WEELO-Factory/wp-mem/issues/15) |
 | [178](https://www.notion.com/product/all-features#feature-dwSyV7DzJSAFjCYZLoewl) | Display images, files, audio and video in the page | Gap | [Yes](https://developer.wordpress.org/block-editor/reference-guides/core-blocks/) | 10/10 | 2/3 | [#16](https://github.com/WEELO-Factory/wp-mem/issues/16) |
 | [157](https://www.notion.com/product/all-features#feature-5SMagZZwiKlA1X9664oM89) | Keyboard navigation and editing commands | Gap | [Yes](https://wordpress.org/documentation/article/keyboard-shortcuts-block-editor/) | 5/5 | 3/3 | [#17](https://github.com/WEELO-Factory/wp-mem/issues/17) |
-| [073](https://www.notion.com/product/all-features#feature-21xJ1krZncDc1SUo5jD3QR) | High-contrast reading and editing | Gap | [Partial](https://github.com/WordPress/WordPress/blob/7.2/wp-includes/css/dist/block-editor/style.css#L1288-L1301) | 9/9 | 2/3 | [#18](https://github.com/WEELO-Factory/wp-mem/issues/18) |
+| [073](https://www.notion.com/product/all-features#feature-21xJ1krZncDc1SUo5jD3QR) | High-contrast reading and editing | Gap | [Partial](https://github.com/WordPress/WordPress/blob/7.2/wp-includes/css/dist/block-editor/style.css#L1288-L1301) | 9/9 | 2/5 | [#18](https://github.com/WEELO-Factory/wp-mem/issues/18), [#413](https://github.com/WEELO-Factory/wp-mem/issues/413) |
 | [299](https://www.notion.com/product/all-features#feature-292gTpWLpfMaIB4C8HxnpR) | Reusable page templates | Gap | [Yes](https://wordpress.org/documentation/article/block-pattern/) | 7/7 | 3/3 | [#19](https://github.com/WEELO-Factory/wp-mem/issues/19) |
 | [192](https://www.notion.com/product/all-features#feature-6xUmMljPduYQZYViZg73E7) | Move a page to a new parent | Gap | [Yes](https://wordpress.org/documentation/article/create-pages/) | 10/10 | 2/3 | [#22](https://github.com/WEELO-Factory/wp-mem/issues/22) |
 | [106](https://www.notion.com/product/all-features#feature-3MAjJw3t37ihx3FFkPHgul) | Make a copy of a page | Gap | [Partial](https://github.com/WordPress/WordPress/blob/7.2/wp-includes/build/scripts/core-actions/index.php#L22-L75) | 8/8 | 2/2 | [#23](https://github.com/WEELO-Factory/wp-mem/issues/23) |
@@ -108,7 +108,7 @@ Every launch feature has an issue.
 | [124](https://www.notion.com/product/all-features#feature-26wR4pMCqoPdhXmZMKyFdy) | Attach files to pages | Gap | [Yes](https://wordpress.org/documentation/article/file-block/) | 19/19 | 3/3 | [#15](https://github.com/WEELO-Factory/wp-mem/issues/15) |
 | [178](https://www.notion.com/product/all-features#feature-dwSyV7DzJSAFjCYZLoewl) | Display images, files, audio and video in the page | Gap | [Yes](https://developer.wordpress.org/block-editor/reference-guides/core-blocks/) | 10/10 | 2/3 | [#16](https://github.com/WEELO-Factory/wp-mem/issues/16) |
 | [157](https://www.notion.com/product/all-features#feature-5SMagZZwiKlA1X9664oM89) | Keyboard navigation and editing commands | Gap | [Yes](https://wordpress.org/documentation/article/keyboard-shortcuts-block-editor/) | 5/5 | 3/3 | [#17](https://github.com/WEELO-Factory/wp-mem/issues/17) |
-| [073](https://www.notion.com/product/all-features#feature-21xJ1krZncDc1SUo5jD3QR) | High-contrast reading and editing | Gap | [Partial](https://github.com/WordPress/WordPress/blob/7.2/wp-includes/css/dist/block-editor/style.css#L1288-L1301) | 9/9 | 2/3 | [#18](https://github.com/WEELO-Factory/wp-mem/issues/18) |
+| [073](https://www.notion.com/product/all-features#feature-21xJ1krZncDc1SUo5jD3QR) | High-contrast reading and editing | Gap | [Partial](https://github.com/WordPress/WordPress/blob/7.2/wp-includes/css/dist/block-editor/style.css#L1288-L1301) | 9/9 | 2/5 | [#18](https://github.com/WEELO-Factory/wp-mem/issues/18), [#413](https://github.com/WEELO-Factory/wp-mem/issues/413) |
 | [299](https://www.notion.com/product/all-features#feature-292gTpWLpfMaIB4C8HxnpR) | Reusable page templates | Gap | [Yes](https://wordpress.org/documentation/article/block-pattern/) | 7/7 | 3/3 | [#19](https://github.com/WEELO-Factory/wp-mem/issues/19) |
 
 </details>
