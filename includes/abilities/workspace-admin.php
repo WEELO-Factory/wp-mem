@@ -56,20 +56,25 @@ function wp_mem_mcp_admin_member_schema(): array {
  */
 function wp_mem_mcp_admin_settings_output_schema(): array {
 	return array(
-		'siteId'         => wp_mem_mcp_id( 'Current WordPress site ID.' ),
-		'siteTitle'      => wp_mem_mcp_string( 'Site title.' ),
-		'siteTagline'    => wp_mem_mcp_string( 'Site tagline.' ),
-		'defaultMode'    => wp_mem_mcp_string( 'Default destination after standalone login for users without a personal override.', array( 'workspace', 'native' ) ),
-		'defaultRole'    => wp_mem_mcp_string( 'Default WordPress role assigned to new members.' ),
-		'membershipOpen' => array( 'type' => 'boolean', 'description' => 'Whether open user registration is enabled on this site.' ),
-		'isMultisite'    => array( 'type' => 'boolean', 'description' => 'Whether WordPress is running in multisite mode.' ),
-		'editableRoles'  => wp_mem_mcp_list( wp_mem_mcp_admin_role_schema() ),
-		'urls'           => wp_mem_mcp_object(
+		'siteId'                      => wp_mem_mcp_id( 'Current WordPress site ID.' ),
+		'siteTitle'                   => wp_mem_mcp_string( 'Site title.' ),
+		'siteTagline'                 => wp_mem_mcp_string( 'Site tagline.' ),
+		'defaultMode'                 => wp_mem_mcp_string( 'Default destination after standalone login for users without a personal override.', array( 'workspace', 'native' ) ),
+		'defaultRole'                 => wp_mem_mcp_string( 'Default WordPress role assigned to new members.' ),
+		'membershipOpen'              => array( 'type' => 'boolean', 'description' => 'Whether open user registration is enabled on this site.' ),
+		'workspaceEmailsEnabled'      => array( 'type' => 'boolean', 'description' => 'Whether site-wide workspace discussion and invitation email delivery is enabled.' ),
+		'workspaceReplyEmailsEnabled' => array( 'type' => 'boolean', 'description' => 'Whether site-wide workspace discussion reply emails are enabled.' ),
+		'commentsNotify'              => array( 'type' => 'boolean', 'description' => 'WordPress Settings -> Discussion comments_notify switch for comment emails.' ),
+		'notesNotify'                 => array( 'type' => 'boolean', 'description' => 'WordPress Settings -> Discussion wp_notes_notify switch for note emails.' ),
+		'isMultisite'                 => array( 'type' => 'boolean', 'description' => 'Whether WordPress is running in multisite mode.' ),
+		'editableRoles'               => wp_mem_mcp_list( wp_mem_mcp_admin_role_schema() ),
+		'urls'                        => wp_mem_mcp_object(
 			array(
-				'generalSettings' => wp_mem_mcp_string( 'WordPress Settings -> General URL.' ),
-				'wpMemSettings'   => wp_mem_mcp_string( 'WordPress Settings -> wp-mem URL.' ),
-				'users'           => wp_mem_mcp_string( 'WordPress Users screen URL.' ),
-				'addUser'         => wp_mem_mcp_string( 'WordPress Add User screen URL.' ),
+				'generalSettings'    => wp_mem_mcp_string( 'WordPress Settings -> General URL.' ),
+				'discussionSettings' => wp_mem_mcp_string( 'WordPress Settings -> Discussion URL.' ),
+				'wpMemSettings'      => wp_mem_mcp_string( 'WordPress Settings -> wp-mem URL.' ),
+				'users'              => wp_mem_mcp_string( 'WordPress Users screen URL.' ),
+				'addUser'            => wp_mem_mcp_string( 'WordPress Add User screen URL.' ),
 			)
 		),
 	);
@@ -78,9 +83,9 @@ function wp_mem_mcp_admin_settings_output_schema(): array {
 // 1. Inspect current site-scoped workspace defaults (manage_options).
 wp_mem_mcp_register(
 	'get-workspace-settings',
-	array( 352 ),
+	array( 69, 352 ),
 	'Get workspace administration settings',
-	'Read site-scoped workspace defaults including the post-login opening mode, site title, tagline, default member role and registration setting. Requires manage_options.',
+	'Read site-scoped workspace defaults including the post-login opening mode, site title, tagline, default member role, registration setting, workspace email delivery switches, and WordPress Discussion email switches. Requires manage_options.',
 	'read',
 	array(),
 	array(),
@@ -96,27 +101,43 @@ wp_mem_mcp_register(
 // 2. Update safe site-scoped workspace defaults without touching personal overrides (manage_options).
 wp_mem_mcp_register(
 	'update-workspace-settings',
-	array( 352 ),
+	array( 69, 352 ),
 	'Update workspace administration settings',
-	'Update safe site-scoped workspace defaults such as the default post-login opening behavior (workspace or native), site title, tagline, default non-administrative role or single-site open registration. Preserves individual user opening overrides. Requires manage_options.',
+	'Update safe site-scoped workspace defaults such as the default post-login opening behavior (workspace or native), site title, tagline, default non-administrative role, single-site open registration, workspace email delivery switches, or WordPress Discussion comment/note email switches. Preserves individual user overrides. Requires manage_options.',
 	'set',
 	array(
-		'defaultMode'    => wp_mem_mcp_string( 'Default destination after standalone login for users without a personal override.', array( 'workspace', 'native' ) ),
-		'siteTitle'      => array(
+		'defaultMode'                 => wp_mem_mcp_string( 'Default destination after standalone login for users without a personal override.', array( 'workspace', 'native' ) ),
+		'siteTitle'                   => array(
 			'type'        => 'string',
 			'minLength'   => 1,
 			'maxLength'   => 200,
 			'description' => 'Site title shown in the workspace and WordPress.',
 		),
-		'siteTagline'    => array(
+		'siteTagline'                 => array(
 			'type'        => 'string',
 			'maxLength'   => 300,
 			'description' => 'Site tagline.',
 		),
-		'defaultRole'    => wp_mem_mcp_string( 'Default non-administrative WordPress role slug for new members.' ),
-		'membershipOpen' => array(
+		'defaultRole'                 => wp_mem_mcp_string( 'Default non-administrative WordPress role slug for new members.' ),
+		'membershipOpen'              => array(
 			'type'        => 'boolean',
 			'description' => 'Enable or disable open registration on a single-site WordPress install.',
+		),
+		'workspaceEmailsEnabled'      => array(
+			'type'        => 'boolean',
+			'description' => 'Enable or disable site-wide workspace discussion and invitation email delivery.',
+		),
+		'workspaceReplyEmailsEnabled' => array(
+			'type'        => 'boolean',
+			'description' => 'Enable or disable site-wide workspace discussion reply emails.',
+		),
+		'commentsNotify'              => array(
+			'type'        => 'boolean',
+			'description' => 'Enable or disable WordPress core Settings -> Discussion comment email notifications (comments_notify).',
+		),
+		'notesNotify'                 => array(
+			'type'        => 'boolean',
+			'description' => 'Enable or disable WordPress core Settings -> Discussion note email notifications (wp_notes_notify).',
 		),
 	),
 	array(),

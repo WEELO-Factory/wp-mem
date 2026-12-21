@@ -982,6 +982,69 @@ function wp_mem_sharing_is_email_suppressed() {
 }
 
 /**
+ * Build a safe, non-secret workspace URL targeting a specific authorized discussion thread.
+ *
+ * Keeps the canonical `#/read/<pageId>` fragment for direct navigation while adding
+ * validated query parameters so the workspace can focus the exact thread on load (including
+ * after an away recipient completes WordPress sign-in) and immediately strip transient params.
+ *
+ * @param int    $page_id    Target page/document ID.
+ * @param string $scope      'comment' | 'note'.
+ * @param string $thread_id  Thread identifier (e.g. 'comment-15', '15', or 'note_abc').
+ * @param string $message_id Optional specific reply/message identifier.
+ * @return string
+ */
+function wp_mem_sharing_discussion_thread_url( $page_id, $scope, $thread_id = '', $message_id = '' ) {
+	$page_id  = absint( $page_id );
+	$base_url = wp_mem_entry_workspace_url();
+	if ( $page_id <= 0 ) {
+		return $base_url;
+	}
+
+	$scope      = sanitize_key( (string) $scope );
+	$thread_raw = trim( (string) $thread_id );
+	$msg_raw    = trim( (string) $message_id );
+	$clean_thread = '';
+	$clean_msg    = '';
+
+	if ( 'comment' === $scope ) {
+		if ( preg_match( '/^(?:comment-|c-)?([1-9]\d*)$/D', $thread_raw, $m ) ) {
+			$clean_thread = $m[1];
+		}
+		if ( '' !== $msg_raw && preg_match( '/^(?:comment-|c-)?([1-9]\d*)$/D', $msg_raw, $m ) ) {
+			$clean_msg = $m[1];
+		}
+	} elseif ( 'note' === $scope ) {
+		if ( preg_match( '/^[a-zA-Z0-9_-]{1,64}$/D', $thread_raw ) && 0 !== strpos( $thread_raw, 'wpnote-' ) ) {
+			$clean_thread = $thread_raw;
+		}
+		if ( '' !== $msg_raw && preg_match( '/^[a-zA-Z0-9_-]{1,64}$/D', $msg_raw ) && 0 !== strpos( $msg_raw, 'wpnote-' ) ) {
+			$clean_msg = $msg_raw;
+		}
+	}
+
+	$fragment = '#/read/' . $page_id;
+	if ( '' === $clean_thread ) {
+		return $base_url . $fragment;
+	}
+
+	$args = array(
+		'wp_mem_page'   => (string) $page_id,
+		'wp_mem_scope'  => $scope,
+		'wp_mem_thread' => $clean_thread,
+	);
+	if ( '' !== $clean_msg && $clean_msg !== $clean_thread ) {
+		$args['wp_mem_message'] = $clean_msg;
+	}
+
+	$query_url = function_exists( 'add_query_arg' )
+		? add_query_arg( $args, $base_url )
+		: $base_url . ( false === strpos( $base_url, '?' ) ? '?' : '&' ) . http_build_query( $args, '', '&', PHP_QUERY_RFC3986 );
+
+	return $query_url . $fragment;
+}
+
+/**
  * Dispatch an authorized, privacy-preserving email alert through WordPress hooks.
  * Never sends live email during tests, never leaks restricted content on private/draft/password
  * pages or editorial notes, and rechecks recipient page access before dispatching.
@@ -989,7 +1052,7 @@ function wp_mem_sharing_is_email_suppressed() {
  * @param int    $recipient_id Recipient WP user ID (0 allowed only for external email invites).
  * @param string $to_email     Recipient email address.
  * @param int    $page_id      Source page ID.
- * @param string $kind         'mention' | 'reply' | 'invite'.
+ * @param string $kind         'mention' | 'reply' | 'page_author' | 'invite'.
  * @param string $subject      Email subject line.
  * @param string $preview      Optional safe preview text (stripped for private/restricted pages).
  * @param string $url          Workspace destination URL.
@@ -1017,14 +1080,22 @@ function wp_mem_sharing_dispatch_email( $recipient_id, $to_email, $page_id, $kin
 		}
 	}
 
-	// Respect per-user and site notification preferences for discussion alerts (never blocks invites).
-	if ( in_array( $kind, array( 'mention', 'reply' ), true ) ) {
+	// Respect per-user preferences, site switches, and WordPress Discussion email switches (never blocks invites).
+	if ( in_array( $kind, array( 'mention', 'reply', 'page_author' ), true ) ) {
 		if ( function_exists( 'wp_mem_notifications_allows' ) ) {
-			if ( ! wp_mem_notifications_allows( absint( $recipient_id ), $kind, 'email' ) ) {
+			if ( ! wp_mem_notifications_allows( absint( $recipient_id ), $kind, 'email', $scope ) ) {
 				return false;
 			}
-		} elseif ( 'reply' === $kind && ! apply_filters( 'wp_mem_sharing_reply_emails_enabled', (bool) get_option( 'wp_mem_sharing_reply_emails', true ) ) ) {
-			return false;
+		} else {
+			if ( 'comment' === $scope && ! (bool) get_option( 'comments_notify', true ) ) {
+				return false;
+			}
+			if ( 'note' === $scope && ! (bool) get_option( 'wp_notes_notify', true ) ) {
+				return false;
+			}
+			if ( 'reply' === $kind && ! apply_filters( 'wp_mem_sharing_reply_emails_enabled', (bool) get_option( 'wp_mem_sharing_reply_emails', true ) ) ) {
+				return false;
+			}
 		}
 	}
 
@@ -1093,8 +1164,8 @@ function wp_mem_sharing_add_inbox_item( $recipient_id, $entry ) {
 	}
 
 	$kind = sanitize_key( (string) ( $entry['kind'] ?? 'reply' ) );
-	if ( in_array( $kind, array( 'mention', 'reply' ), true ) && function_exists( 'wp_mem_notifications_allows' ) ) {
-		if ( ! wp_mem_notifications_allows( $recipient_id, $kind, 'inbox' ) ) {
+	if ( in_array( $kind, array( 'mention', 'reply', 'page_author' ), true ) && function_exists( 'wp_mem_notifications_allows' ) ) {
+		if ( ! wp_mem_notifications_allows( $recipient_id, $kind, 'inbox', $scope ) ) {
 			return false;
 		}
 	}
@@ -1179,18 +1250,28 @@ function wp_mem_sharing_refresh_legacy_previews( $items, $user_id ) {
 }
 
 /** Format the public comment excerpt after protecting page mentions. */
-function wp_mem_sharing_comment_preview( $actor_name, $kind, $content ) {
+function wp_mem_sharing_comment_preview( $actor_name, $kind, $content, $scope = 'comment' ) {
 	$excerpt = wp_trim_words( $content, 14, '…' );
-	return 'mention' === $kind
-		? sprintf( __( '%1$s mentioned you: %2$s', 'wp-mem' ), $actor_name, $excerpt )
-		: sprintf( __( '%1$s replied: %2$s', 'wp-mem' ), $actor_name, $excerpt );
+	if ( 'mention' === $kind ) {
+		return sprintf( __( '%1$s mentioned you: %2$s', 'wp-mem' ), $actor_name, $excerpt );
+	}
+	if ( 'page_author' === $kind ) {
+		return 'note' === $scope
+			? sprintf( __( '%1$s added a note: %2$s', 'wp-mem' ), $actor_name, $excerpt )
+			: sprintf( __( '%1$s commented: %2$s', 'wp-mem' ), $actor_name, $excerpt );
+	}
+	return sprintf( __( '%1$s replied: %2$s', 'wp-mem' ), $actor_name, $excerpt );
 }
 
 /**
- * Dispatch deduplicated mention and reply alerts to eligible thread participants.
+ * Dispatch deduplicated mention, reply, and explicit page-owner alerts to eligible recipients.
  *
  * - Excludes sender.
- * - Prefers 'mention' over 'reply' when a recipient qualifies for both in the same event.
+ * - Distinguishes real thread replies from new top-level comments/notes so an opted-out
+ *   top-level mention never falls back to a reply alert.
+ * - Prefers 'mention' over 'reply' on each channel independently when a genuine thread
+ *   participant is also mentioned, emitting at most one inbox alert and one email per event.
+ * - Uses explicit page-owner alerts only for unmentioned, non-replying page authors.
  * - Rechecks per-page access (and edit access for editorial notes) before delivery.
  *
  * @param WP_Post              $post             Page object.
@@ -1200,15 +1281,25 @@ function wp_mem_sharing_comment_preview( $actor_name, $kind, $content ) {
  * @param string               $event_id         Unique event identifier for deduplication.
  * @param string               $content          Message text.
  * @param array<int, int>      $mentioned_ids    User IDs mentioned in message.
- * @param array<int, int>      $participant_ids  Other user IDs participating in thread / page author.
+ * @param array<int, int>      $participant_ids  Genuine thread participant user IDs for replies.
  * @param array                $mentions         Structured mentions for this message.
+ * @param array<string, mixed> $options          Optional context: ['isReply' => bool, 'pageAuthorId' => int, 'messageId' => string, 'targetUrl' => string].
  * @return void
  */
-function wp_mem_sharing_notify_discussion( $post, $actor_id, $scope, $thread_id, $event_id, $content, $mentioned_ids, $participant_ids, $mentions = array() ) {
+function wp_mem_sharing_notify_discussion( $post, $actor_id, $scope, $thread_id, $event_id, $content, $mentioned_ids, $participant_ids, $mentions = array(), $options = array() ) {
 	$actor      = get_userdata( $actor_id );
 	$actor_name = $actor ? $actor->display_name : __( 'A collaborator', 'wp-mem' );
 	$page_title = '' !== trim( $post->post_title ) ? $post->post_title : __( 'Untitled page', 'wp-mem' );
-	$url        = wp_mem_entry_workspace_url() . '#/read/' . absint( $post->ID );
+	$options    = is_array( $options ) ? $options : array();
+
+	$is_reply_event = array_key_exists( 'isReply', $options )
+		? (bool) $options['isReply']
+		: ! empty( $participant_ids );
+	$page_author_id = isset( $options['pageAuthorId'] ) ? absint( $options['pageAuthorId'] ) : 0;
+	$message_id     = isset( $options['messageId'] ) ? (string) $options['messageId'] : '';
+	$url            = ! empty( $options['targetUrl'] ) && is_string( $options['targetUrl'] )
+		? $options['targetUrl']
+		: wp_mem_sharing_discussion_thread_url( $post->ID, $scope, $thread_id, $message_id );
 
 	$mention_map = array();
 	foreach ( array_unique( array_map( 'absint', $mentioned_ids ) ) as $uid ) {
@@ -1218,27 +1309,45 @@ function wp_mem_sharing_notify_discussion( $post, $actor_id, $scope, $thread_id,
 	}
 
 	$reply_map = array();
-	foreach ( array_unique( array_map( 'absint', $participant_ids ) ) as $uid ) {
-		if ( $uid > 0 && $uid !== absint( $actor_id ) ) {
-			$reply_map[ $uid ] = true;
+	if ( $is_reply_event ) {
+		foreach ( array_unique( array_map( 'absint', $participant_ids ) ) as $uid ) {
+			if ( $uid > 0 && $uid !== absint( $actor_id ) ) {
+				$reply_map[ $uid ] = true;
+			}
 		}
 	}
 
-	$recipient_ids  = array_keys( $mention_map + $reply_map );
+	$author_map = array();
+	if ( $page_author_id > 0 && $page_author_id !== absint( $actor_id ) ) {
+		$author_map[ $page_author_id ] = true;
+	}
+
+	$recipient_ids  = array_keys( $mention_map + $reply_map + $author_map );
 	$required_level = ( 'note' === $scope ) ? 'edit' : 'read';
 	$email_preview  = wp_mem_sharing_format_content_for_viewer( $content, $mentions, 0 );
+	$site_name      = wp_specialchars_decode( get_bloginfo( 'name' ), ENT_QUOTES );
 
 	foreach ( $recipient_ids as $uid ) {
 		if ( ! wp_mem_sharing_can( $post->ID, $required_level, $uid ) ) {
 			continue;
 		}
 
-		$is_mention = ! empty( $mention_map[ $uid ] );
-		$is_reply   = ! empty( $reply_map[ $uid ] );
+		$is_mention     = ! empty( $mention_map[ $uid ] );
+		$is_reply       = ! empty( $reply_map[ $uid ] );
+		$is_page_author = ! empty( $author_map[ $uid ] );
+
 		if ( function_exists( 'wp_mem_notifications_resolve_channels' ) ) {
-			$channels = wp_mem_notifications_resolve_channels( $uid, $is_mention, $is_reply );
+			$channels = wp_mem_notifications_resolve_channels(
+				$uid,
+				$is_mention,
+				$is_reply,
+				array(
+					'scope'        => $scope,
+					'isPageAuthor' => $is_page_author,
+				)
+			);
 		} else {
-			$fallback = $is_mention ? 'mention' : 'reply';
+			$fallback = $is_mention ? 'mention' : ( $is_reply ? 'reply' : ( $is_page_author ? 'page_author' : null ) );
 			$channels = array(
 				'inbox' => $fallback,
 				'email' => $fallback,
@@ -1254,11 +1363,19 @@ function wp_mem_sharing_notify_discussion( $post, $actor_id, $scope, $thread_id,
 		if ( null !== $inbox_kind ) {
 			$is_restricted = ( 'publish' !== $post->post_status ) || ! empty( $post->post_password ) || ( 'note' === $scope );
 			$inbox_content = wp_mem_sharing_mask_legacy_page_titles( wp_strip_all_tags( (string) $content ), $mentions, $uid );
-			$excerpt       = $is_restricted
-				? ( 'mention' === $inbox_kind
-					? sprintf( __( '%s mentioned you in a private discussion.', 'wp-mem' ), $actor_name )
-					: sprintf( __( '%s replied in a private discussion.', 'wp-mem' ), $actor_name ) )
-				: wp_mem_sharing_comment_preview( $actor_name, $inbox_kind, $inbox_content );
+			if ( $is_restricted ) {
+				if ( 'mention' === $inbox_kind ) {
+					$excerpt = sprintf( __( '%s mentioned you in a private discussion.', 'wp-mem' ), $actor_name );
+				} elseif ( 'page_author' === $inbox_kind ) {
+					$excerpt = 'note' === $scope
+						? sprintf( __( '%s added a note in a private discussion.', 'wp-mem' ), $actor_name )
+						: sprintf( __( '%s commented in a private discussion.', 'wp-mem' ), $actor_name );
+				} else {
+					$excerpt = sprintf( __( '%s replied in a private discussion.', 'wp-mem' ), $actor_name );
+				}
+			} else {
+				$excerpt = wp_mem_sharing_comment_preview( $actor_name, $inbox_kind, $inbox_content, $scope );
+			}
 
 			$event_key = sprintf( '%s:%d:%s:%s', $scope, $post->ID, $event_id, $uid );
 
@@ -1280,9 +1397,15 @@ function wp_mem_sharing_notify_discussion( $post, $actor_id, $scope, $thread_id,
 		if ( null !== $email_kind ) {
 			$recipient = get_userdata( $uid );
 			if ( $recipient && ! empty( $recipient->user_email ) ) {
-				$subject = 'mention' === $email_kind
-					? sprintf( __( '[%1$s] %2$s mentioned you on "%3$s"', 'wp-mem' ), wp_specialchars_decode( get_bloginfo( 'name' ), ENT_QUOTES ), $actor_name, $page_title )
-					: sprintf( __( '[%1$s] New reply from %2$s on "%3$s"', 'wp-mem' ), wp_specialchars_decode( get_bloginfo( 'name' ), ENT_QUOTES ), $actor_name, $page_title );
+				if ( 'mention' === $email_kind ) {
+					$subject = sprintf( __( '[%1$s] %2$s mentioned you on "%3$s"', 'wp-mem' ), $site_name, $actor_name, $page_title );
+				} elseif ( 'page_author' === $email_kind ) {
+					$subject = 'note' === $scope
+						? sprintf( __( '[%1$s] New note from %2$s on "%3$s"', 'wp-mem' ), $site_name, $actor_name, $page_title )
+						: sprintf( __( '[%1$s] New comment from %2$s on "%3$s"', 'wp-mem' ), $site_name, $actor_name, $page_title );
+				} else {
+					$subject = sprintf( __( '[%1$s] New reply from %2$s on "%3$s"', 'wp-mem' ), $site_name, $actor_name, $page_title );
+				}
 
 				wp_mem_sharing_dispatch_email(
 					$uid,
@@ -3937,7 +4060,7 @@ function wp_mem_sharing_rest_create_comment( WP_REST_Request $request ) {
 		: ( ( 0 === $approved || '0' === (string) $approved ) ? 'hold' : (string) $approved );
 
 	if ( $is_approved ) {
-		// Collect mentioned user IDs and thread participants (page author + thread commenters).
+		// Collect mentioned user IDs and genuine thread participants (for replies only; page author is tracked separately).
 		$mentioned_ids = array();
 		foreach ( $mentions as $m ) {
 			if ( 'person' === ( $m['type'] ?? '' ) && ! empty( $m['id'] ) ) {
@@ -3945,28 +4068,46 @@ function wp_mem_sharing_rest_create_comment( WP_REST_Request $request ) {
 			}
 		}
 
-		$participant_ids = array( absint( $post->post_author ) );
+		$participant_ids = array();
 		if ( $parent_id > 0 ) {
-			$thread_root = get_comment( $parent_id );
-			if ( $thread_root instanceof WP_Comment && absint( $thread_root->user_id ) > 0 ) {
-				$participant_ids[] = absint( $thread_root->user_id );
+			$cursor   = get_comment( $parent_id );
+			$root_id  = $parent_id;
+			$visited  = array();
+			$hop      = 0;
+			while ( $cursor instanceof WP_Comment && (int) $cursor->comment_post_ID === $page_id && $hop < 25 ) {
+				$cur_id = (int) $cursor->comment_ID;
+				if ( isset( $visited[ $cur_id ] ) ) {
+					break;
+				}
+				$visited[ $cur_id ] = true;
+				$root_id            = $cur_id;
+				if ( absint( $cursor->user_id ) > 0 ) {
+					$participant_ids[] = absint( $cursor->user_id );
+				}
+				$next_parent = absint( $cursor->comment_parent );
+				$cursor      = $next_parent > 0 ? get_comment( $next_parent ) : null;
+				++$hop;
 			}
-			$siblings = get_comments(
-				array(
-					'post_id' => $page_id,
-					'parent'  => $parent_id,
-					'status'  => 'approve',
-					'type'    => 'comment',
-				)
-			);
-			foreach ( $siblings as $sib ) {
-				if ( $sib instanceof WP_Comment && absint( $sib->user_id ) > 0 ) {
-					$participant_ids[] = absint( $sib->user_id );
+
+			$parent_targets = array_unique( array( $parent_id, $root_id ) );
+			foreach ( $parent_targets as $target_parent ) {
+				$siblings = get_comments(
+					array(
+						'post_id' => $page_id,
+						'parent'  => $target_parent,
+						'status'  => 'approve',
+						'type'    => 'comment',
+					)
+				);
+				foreach ( $siblings as $sib ) {
+					if ( $sib instanceof WP_Comment && absint( $sib->user_id ) > 0 ) {
+						$participant_ids[] = absint( $sib->user_id );
+					}
 				}
 			}
 		}
 
-		$thread_id = $parent_id > 0 ? 'comment-' . $parent_id : 'comment-' . $cid;
+		$thread_id = $parent_id > 0 ? 'comment-' . $root_id : 'comment-' . $cid;
 		wp_mem_sharing_notify_discussion(
 			$post,
 			$user_id,
@@ -3976,7 +4117,12 @@ function wp_mem_sharing_rest_create_comment( WP_REST_Request $request ) {
 			$content,
 			$mentioned_ids,
 			$participant_ids,
-			$mentions
+			$mentions,
+			array(
+				'isReply'      => $parent_id > 0,
+				'pageAuthorId' => absint( $post->post_author ),
+				'messageId'    => (string) $cid,
+			)
 		);
 	}
 
@@ -4107,8 +4253,13 @@ function wp_mem_sharing_rest_create_note( WP_REST_Request $request ) {
 		'n-' . $note_id,
 		$content,
 		$mentioned_ids,
-		array( absint( $post->post_author ) ),
-		$mentions
+		array(),
+		$mentions,
+		array(
+			'isReply'      => false,
+			'pageAuthorId' => absint( $post->post_author ),
+			'messageId'    => $note_id,
+		)
 	);
 
 	return rest_ensure_response(
@@ -4158,7 +4309,7 @@ function wp_mem_sharing_rest_reply_note( WP_REST_Request $request ) {
 		$now          = time();
 		$reply_id     = wp_mem_sharing_generate_id( 'rep' );
 		$user         = get_userdata( $user_id );
-		$participants = array( absint( $post->post_author ) );
+		$participants = array();
 
 		foreach ( $notes as &$note ) {
 			if ( is_array( $note ) && (string) ( $note['id'] ?? '' ) === $note_id ) {
@@ -4206,7 +4357,12 @@ function wp_mem_sharing_rest_reply_note( WP_REST_Request $request ) {
 		$content,
 		$mentioned_ids,
 		$participants,
-		$mentions
+		$mentions,
+		array(
+			'isReply'      => true,
+			'pageAuthorId' => absint( $post->post_author ),
+			'messageId'    => $reply_id,
+		)
 	);
 
 	return rest_ensure_response(
@@ -4750,3 +4906,219 @@ function wp_mem_sharing_filter_comment_text( $comment_text, $comment = null ) {
 }
 add_filter( 'get_comment_text', 'wp_mem_sharing_filter_comment_text', 20, 2 );
 add_filter( 'comment_text', 'wp_mem_sharing_filter_comment_text', 20, 2 );
+
+/**
+ * Route WordPress 7.2 core REST note creations on wp-mem documents through the unified
+ * privacy-redacted, preference-respecting, deduplicated discussion dispatcher (#69, #351).
+ *
+ * Prevents core's separate author and mention callbacks from duplicating mail, leaking
+ * unredacted private note content, or dropping the thread starter on replies.
+ *
+ * @param WP_Comment      $comment  Inserted/updated comment object.
+ * @param WP_REST_Request $request  REST request (may be null).
+ * @param bool            $creating True when creating a new comment/note.
+ * @return void
+ */
+function wp_mem_sharing_on_rest_insert_comment( $comment, $request = null, $creating = true ) {
+	if ( ! ( $comment instanceof WP_Comment ) || 'note' !== $comment->comment_type ) {
+		return;
+	}
+
+	$post = get_post( (int) $comment->comment_post_ID );
+	if ( ! ( $post instanceof WP_Post ) || ! in_array( $post->post_type, WP_MEM_DOCUMENT_TYPES, true ) ) {
+		if ( function_exists( 'wp_notify_note_mentions' ) ) {
+			wp_notify_note_mentions( $comment, $request, (bool) $creating );
+		}
+		return;
+	}
+
+	if ( ! $creating ) {
+		return;
+	}
+
+	$actor_id = absint( $comment->user_id );
+	if ( $actor_id <= 0 ) {
+		$actor_id = get_current_user_id();
+	}
+
+	$mentioned_ids = function_exists( 'wp_get_note_mentioned_user_ids' )
+		? wp_get_note_mentioned_user_ids( (string) $comment->comment_content )
+		: array();
+
+	$parent_id       = absint( $comment->comment_parent );
+	$is_reply        = $parent_id > 0;
+	$participant_ids = array();
+	$root_id         = (int) $comment->comment_ID;
+
+	if ( $is_reply ) {
+		$cursor  = get_comment( $parent_id );
+		$visited = array();
+		$hop     = 0;
+		while ( $cursor instanceof WP_Comment && (int) $cursor->comment_post_ID === (int) $post->ID && $hop < 25 ) {
+			$cur_id = (int) $cursor->comment_ID;
+			if ( isset( $visited[ $cur_id ] ) ) {
+				break;
+			}
+			$visited[ $cur_id ] = true;
+			$root_id            = $cur_id;
+			if ( absint( $cursor->user_id ) > 0 ) {
+				$participant_ids[] = absint( $cursor->user_id );
+			}
+			$next_parent = absint( $cursor->comment_parent );
+			$cursor      = $next_parent > 0 ? get_comment( $next_parent ) : null;
+			++$hop;
+		}
+
+		foreach ( array_unique( array( $parent_id, $root_id ) ) as $target_parent ) {
+			$siblings = get_comments(
+				array(
+					'post_id' => (int) $post->ID,
+					'parent'  => $target_parent,
+					'type'    => 'note',
+					'status'  => 'all',
+				)
+			);
+			foreach ( $siblings as $sib ) {
+				if ( $sib instanceof WP_Comment && absint( $sib->user_id ) > 0 ) {
+					$participant_ids[] = absint( $sib->user_id );
+				}
+			}
+		}
+	}
+
+	$plain_content = trim( wp_strip_all_tags( (string) $comment->comment_content ) );
+	$thread_id     = wp_mem_core_notes_format_id( $root_id );
+	$message_id    = $is_reply ? 'rep_core_' . (int) $comment->comment_ID : $thread_id;
+	wp_mem_sharing_notify_discussion(
+		$post,
+		$actor_id,
+		'note',
+		$thread_id,
+		'wpnote-' . (int) $comment->comment_ID,
+		$plain_content,
+		$mentioned_ids,
+		$participant_ids,
+		array(),
+		array(
+			'isReply'      => $is_reply,
+			'pageAuthorId' => absint( $post->post_author ),
+			'messageId'    => $message_id,
+		)
+	);
+}
+
+/**
+ * Gate WordPress core comment/note author emails on wp-mem documents so workspace email
+ * switches, core Discussion settings, live recipient access, and per-user preferences apply (#69, #351).
+ *
+ * @param bool $maybe_notify Core's computed notification flag.
+ * @param int  $comment_id   Comment ID.
+ * @return bool
+ */
+function wp_mem_sharing_filter_core_notify_post_author( $maybe_notify, $comment_id ) {
+	if ( ! $maybe_notify ) {
+		return false;
+	}
+
+	$comment = get_comment( $comment_id );
+	if ( ! ( $comment instanceof WP_Comment ) ) {
+		return $maybe_notify;
+	}
+
+	$post = get_post( (int) $comment->comment_post_ID );
+	if ( ! ( $post instanceof WP_Post ) || ! in_array( $post->post_type, WP_MEM_DOCUMENT_TYPES, true ) ) {
+		return $maybe_notify;
+	}
+
+	// Deliver each workspace Note once, through the permission-aware dispatcher.
+	// Core also hooks wp_set_comment_status after an approval in the same request.
+	// That hook can fire before rest_insert_comment and on subsequent status changes.
+	if ( 'note' === $comment->comment_type && ( doing_action( 'rest_insert_comment' ) || doing_action( 'wp_set_comment_status' ) ) ) {
+		return false;
+	}
+
+	if ( wp_mem_sharing_is_email_suppressed() ) {
+		return false;
+	}
+
+	$scope    = 'note' === $comment->comment_type ? 'note' : 'comment';
+	$required = 'note' === $scope ? 'edit' : 'read';
+	$author   = absint( $post->post_author );
+	if ( $author <= 0 || ! wp_mem_sharing_can( $post->ID, $required, $author ) ) {
+		return false;
+	}
+
+	if ( function_exists( 'wp_mem_notifications_allows' ) ) {
+		$kind = absint( $comment->comment_parent ) > 0 ? 'reply' : 'page_author';
+		if ( ! wp_mem_notifications_allows( $author, $kind, 'email', $scope ) ) {
+			return false;
+		}
+	}
+
+	return true;
+}
+
+/**
+ * Redact restricted comment or note text in WordPress core notification/moderation emails
+ * on non-public, password-protected, or private editorial wp-mem documents (#69).
+ *
+ * @param string $notify_message Core notification email text.
+ * @param int    $comment_id     Comment ID.
+ * @return string
+ */
+function wp_mem_sharing_filter_core_notification_text( $notify_message, $comment_id ) {
+	$comment = get_comment( $comment_id );
+	if ( ! ( $comment instanceof WP_Comment ) ) {
+		return $notify_message;
+	}
+
+	$post = get_post( (int) $comment->comment_post_ID );
+	if ( ! ( $post instanceof WP_Post ) || ! in_array( $post->post_type, WP_MEM_DOCUMENT_TYPES, true ) ) {
+		return $notify_message;
+	}
+
+	$is_private_comment = ( 'note' === $comment->comment_type )
+		|| (bool) get_comment_meta( (int) $comment->comment_ID, '_wp_mem_private', true );
+	$is_restricted      = ( 'publish' !== $post->post_status )
+		|| ! empty( $post->post_password )
+		|| $is_private_comment;
+
+	if ( ! $is_restricted ) {
+		return $notify_message;
+	}
+
+	$url = 'note' === $comment->comment_type
+		? wp_mem_entry_workspace_url() . '#/edit/' . absint( $post->ID )
+		: wp_mem_sharing_discussion_thread_url(
+			$post->ID,
+			'comment',
+			(string) ( absint( $comment->comment_parent ) > 0 ? absint( $comment->comment_parent ) : (int) $comment->comment_ID ),
+			(string) (int) $comment->comment_ID
+		);
+
+	return sprintf(
+		"%s\n\n%s\n",
+		__( 'Open the workspace to view this update.', 'wp-mem' ),
+		esc_url_raw( $url )
+	);
+}
+
+/**
+ * Attach core comment/note notification guards after WordPress default filters load.
+ *
+ * @return void
+ */
+function wp_mem_sharing_hook_core_notifications() {
+	if ( function_exists( 'remove_action' ) ) {
+		remove_action( 'rest_insert_comment', 'wp_notify_note_mentions', 10 );
+	}
+	if ( function_exists( 'add_action' ) ) {
+		add_action( 'rest_insert_comment', 'wp_mem_sharing_on_rest_insert_comment', 10, 3 );
+	}
+	if ( function_exists( 'add_filter' ) ) {
+		add_filter( 'notify_post_author', 'wp_mem_sharing_filter_core_notify_post_author', 20, 2 );
+		add_filter( 'comment_notification_text', 'wp_mem_sharing_filter_core_notification_text', 20, 2 );
+		add_filter( 'comment_moderation_text', 'wp_mem_sharing_filter_core_notification_text', 20, 2 );
+	}
+}
+add_action( 'init', 'wp_mem_sharing_hook_core_notifications', 20 );

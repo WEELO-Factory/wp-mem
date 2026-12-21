@@ -6,7 +6,43 @@
  */
 
 export const NOTIFICATION_EVENTS = ['mentions', 'replies'];
+export const NOTIFICATION_UPDATE_EVENTS = ['mentions', 'replies', 'pageOwner'];
 export const NOTIFICATION_CHANNELS = ['inbox', 'email'];
+
+/**
+ * Default explicit page-owner subscription (unmentioned discussion activity on authored pages).
+ *
+ * @returns {{ inbox: boolean, email: boolean }}
+ */
+export function defaultPageOwnerPreferences() {
+    return {
+        inbox: true,
+        email: true,
+    };
+}
+
+/**
+ * Resolve stored page-owner preferences while honoring prior legacy email opt-outs.
+ *
+ * @param {object|null|undefined} raw
+ * @param {{ emailOptIn?: unknown }} [legacy]
+ * @returns {{ inbox: boolean, email: boolean }}
+ */
+export function normalizePageOwnerPreferences(raw, legacy = {}) {
+    const prefs = defaultPageOwnerPreferences();
+    const legacyEmail = parseLegacyBoolean(legacy?.emailOptIn);
+    if (legacyEmail === false) {
+        prefs.email = false;
+    }
+    if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+        const source = raw.pageOwner && typeof raw.pageOwner === 'object' && !Array.isArray(raw.pageOwner)
+            ? raw.pageOwner
+            : raw;
+        if (typeof source.inbox === 'boolean') prefs.inbox = source.inbox;
+        if (typeof source.email === 'boolean') prefs.email = source.email;
+    }
+    return prefs;
+}
 
 /**
  * Default event-by-channel matrix preserving existing account defaults and
@@ -111,7 +147,7 @@ export function validateNotificationUpdate(input) {
 
     const patch = {};
     for (const event of keys) {
-        if (!NOTIFICATION_EVENTS.includes(event)) {
+        if (!NOTIFICATION_UPDATE_EVENTS.includes(event)) {
             return { valid: false, error: `Unknown notification preference key: ${event}.` };
         }
         const channels = input[event];
@@ -166,17 +202,32 @@ export function applyNotificationUpdate(current, update) {
 export function effectiveNotificationPreferences(preferences, site = {}) {
     const prefs = normalizeNotificationPreferences(preferences, site);
     const siteEmailActive = site?.emailEnabled !== false && site?.emailSuppressed !== true;
+    const discussionScopeActive = site?.commentsNotify !== false || site?.notesNotify !== false;
     const siteReplyActive = site?.replyEmailsEnabled !== false;
     return {
         mentions: {
             inbox: Boolean(prefs.mentions.inbox),
-            email: Boolean(prefs.mentions.email) && siteEmailActive,
+            email: Boolean(prefs.mentions.email) && siteEmailActive && discussionScopeActive,
         },
         replies: {
             inbox: Boolean(prefs.replies.inbox),
-            email: Boolean(prefs.replies.email) && siteEmailActive && siteReplyActive,
+            email: Boolean(prefs.replies.email) && siteEmailActive && discussionScopeActive && siteReplyActive,
         },
     };
+}
+
+/**
+ * Check whether site workspace and WordPress Discussion switches allow email for a scope.
+ *
+ * @param {'comment'|'note'|'invite'|''} scope
+ * @param {{ emailEnabled?: boolean, emailSuppressed?: boolean, commentsNotify?: boolean, notesNotify?: boolean }} [site]
+ * @returns {boolean}
+ */
+export function isScopeEmailActive(scope = '', site = {}) {
+    if (site?.emailEnabled === false || site?.emailSuppressed === true) return false;
+    if (scope === 'comment') return site?.commentsNotify !== false;
+    if (scope === 'note') return site?.notesNotify !== false;
+    return true;
 }
 
 /**
@@ -217,6 +268,8 @@ export function planDiscussionDelivery(input) {
         content = '',
         mentionedIds = [],
         participantIds = [],
+        isReply = Array.isArray(participantIds) && participantIds.length > 0,
+        pageAuthorId = null,
         users = [],
         deliveredKeys = [],
         site = {},
@@ -239,16 +292,25 @@ export function planDiscussionDelivery(input) {
     }
 
     const replySet = new Set();
-    for (const uid of Array.isArray(participantIds) ? participantIds : []) {
-        if (uid != null && uid !== actorId) replySet.add(uid);
+    if (isReply) {
+        for (const uid of Array.isArray(participantIds) ? participantIds : []) {
+            if (uid != null && uid !== actorId) replySet.add(uid);
+        }
+    }
+
+    const authorSet = new Set();
+    const resolvedAuthorId = pageAuthorId ?? null;
+    if (resolvedAuthorId != null && resolvedAuthorId !== actorId) {
+        authorSet.add(resolvedAuthorId);
     }
 
     const deliveredSet = new Set(Array.isArray(deliveredKeys) ? deliveredKeys : []);
     const allowedRead = new Set(Array.isArray(page.allowedUserIds) ? page.allowedUserIds : []);
     const allowedEdit = new Set(Array.isArray(page.editorUserIds) ? page.editorUserIds : []);
     const isRestricted = page.status !== 'publish' || Boolean(page.password) || scope === 'note';
+    const scopeEmailActive = isScopeEmailActive(scope, site);
 
-    const recipientIds = [...new Set([...mentionSet, ...replySet])];
+    const recipientIds = [...new Set([...mentionSet, ...replySet, ...authorSet])];
     const inbox = [];
     const email = [];
 
@@ -261,39 +323,60 @@ export function planDiscussionDelivery(input) {
             normalizeNotificationPreferences(user.preferences, site, user.legacy),
             site
         );
+        const pageOwnerPrefs = normalizePageOwnerPreferences(user.pageOwner ?? user.preferences?.pageOwner, user.legacy);
 
         const isMention = mentionSet.has(uid);
-        const isReply = replySet.has(uid);
+        const isReplyParticipant = replySet.has(uid);
+        const isPageAuthor = authorSet.has(uid);
 
-        const inboxKind =
-            isMention && effective.mentions.inbox
-                ? 'mention'
-                : isReply && effective.replies.inbox
-                  ? 'reply'
-                  : null;
+        let inboxKind = null;
+        let emailKind = null;
 
-        const emailKind =
-            isMention && effective.mentions.email
-                ? 'mention'
-                : isReply && effective.replies.email
-                  ? 'reply'
-                  : null;
+        if (isMention || isReplyParticipant) {
+            inboxKind =
+                isMention && effective.mentions.inbox
+                    ? 'mention'
+                    : isReplyParticipant && effective.replies.inbox
+                      ? 'reply'
+                      : null;
+
+            emailKind =
+                isMention && effective.mentions.email && scopeEmailActive
+                    ? 'mention'
+                    : isReplyParticipant && effective.replies.email && scopeEmailActive
+                      ? 'reply'
+                      : null;
+        } else if (isPageAuthor) {
+            inboxKind = pageOwnerPrefs.inbox ? 'page_author' : null;
+            emailKind = pageOwnerPrefs.email && scopeEmailActive ? 'page_author' : null;
+        }
 
         const eventKey = `${scope}:${page.id}:${eventId}:${uid}`;
         if (inboxKind && !deliveredSet.has(eventKey)) {
             deliveredSet.add(eventKey);
+            let message;
+            if (isRestricted) {
+                if (inboxKind === 'mention') message = `${actorName} mentioned you in a private discussion.`;
+                else if (inboxKind === 'page_author')
+                    message =
+                        scope === 'note'
+                            ? `${actorName} added a note in a private discussion.`
+                            : `${actorName} commented in a private discussion.`;
+                else message = `${actorName} replied in a private discussion.`;
+            } else if (inboxKind === 'mention') {
+                message = `${actorName} mentioned you: ${content}`;
+            } else if (inboxKind === 'page_author') {
+                message =
+                    scope === 'note' ? `${actorName} added a note: ${content}` : `${actorName} commented: ${content}`;
+            } else {
+                message = `${actorName} replied: ${content}`;
+            }
             inbox.push({
                 recipientId: uid,
                 pageId: page.id,
                 kind: inboxKind,
                 eventKey,
-                message: isRestricted
-                    ? inboxKind === 'mention'
-                        ? `${actorName} mentioned you in a private discussion.`
-                        : `${actorName} replied in a private discussion.`
-                    : inboxKind === 'mention'
-                      ? `${actorName} mentioned you: ${content}`
-                      : `${actorName} replied: ${content}`,
+                message,
                 redacted: isRestricted,
             });
         }

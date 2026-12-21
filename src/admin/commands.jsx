@@ -30,6 +30,8 @@ import {
     filterCommands,
     inboxNavigation,
     filterHelpTopics,
+    formatFollowUpMeta,
+    inboxFollowUpTarget,
     isEditableTarget,
     normalizeSearchFilters,
     noteGuidance,
@@ -1006,12 +1008,75 @@ function Help() {
     );
 }
 
+function FollowUpList({ followUps, followUpCount, app }) {
+    const openFollowUp = (item) => {
+        const target = inboxFollowUpTarget(item);
+        if (!target) return;
+        if (target.options) app.go(target.view, target.id, target.options);
+        else app.go(target.view, target.id);
+    };
+
+    return (
+        <section aria-label="Outstanding follow-ups">
+            <Flex direction="column" expanded={false} justify="flex-start" gap={2} align="stretch">
+                <Flex wrap justify="space-between" align="center">
+                    <h2>
+                        Outstanding follow-ups{followUpCount > 0 ? ` (${followUpCount})` : ''}
+                    </h2>
+                    <Button variant="link" onClick={() => app.go('databases')}>
+                        All databases
+                    </Button>
+                </Flex>
+                <div role="list" aria-label="Unresolved work">
+                    {followUps.map((item) => {
+                        const meta = formatFollowUpMeta(item);
+                        return (
+                            <Flex
+                                key={item.id}
+                                role="listitem"
+                                data-wm-followup-kind={item.kind}
+                                data-wm-followup-id={item.id}
+                                wrap
+                                justify="space-between"
+                                align="center"
+                                gap={2}
+                            >
+                                <Flex direction="column" expanded={false} gap={0} align="flex-start">
+                                    <Button variant="link" onClick={() => openFollowUp(item)}>
+                                        {item.title}
+                                    </Button>
+                                    {meta && <p>{meta}</p>}
+                                </Flex>
+                                <Flex expanded={false} gap={2} wrap>
+                                    {item.databaseId > 0 && (
+                                        <Button
+                                            variant="tertiary"
+                                            size="small"
+                                            onClick={() => app.go('database', item.databaseId)}
+                                        >
+                                            Open database
+                                        </Button>
+                                    )}
+                                    <Button variant="secondary" size="small" onClick={() => openFollowUp(item)}>
+                                        {item.kind === 'note' ? 'Open note' : 'Review'}
+                                    </Button>
+                                </Flex>
+                            </Flex>
+                        );
+                    })}
+                </div>
+            </Flex>
+        </section>
+    );
+}
+
 export function Inbox() {
     const { app, inbox, open } = useWorkspace();
-    useEffect(() => {
-        inbox.retry();
-    }, []);
+    const [showFollowUps, setShowFollowUps] = useState(false);
     if (!inbox.data) return <Loading resource={inbox} />;
+    const followUps = Array.isArray(inbox.data.followUps) ? inbox.data.followUps : [];
+    const followUpCount = Number(inbox.data.followUpCount ?? followUps.length) || 0;
+    const isEmpty = !inbox.data.items.length;
     const mark = async (data) => {
         try {
             const response = await post(app, '/inbox/read', data);
@@ -1032,6 +1097,15 @@ export function Inbox() {
             <Flex wrap>
                 <h1>Inbox</h1>
                 <Flex gap={2} justify="flex-end" expanded={false} wrap>
+                    {!isEmpty && followUpCount > 0 && (
+                        <Button
+                            variant="tertiary"
+                            aria-expanded={showFollowUps}
+                            onClick={() => setShowFollowUps((value) => !value)}
+                        >
+                            {showFollowUps ? 'Hide follow-ups' : `Review follow-ups (${followUpCount})`}
+                        </Button>
+                    )}
                     <Button variant="secondary" onClick={() => open('notification-settings')}>
                         Notification settings
                     </Button>
@@ -1044,7 +1118,35 @@ export function Inbox() {
                     </Button>
                 </Flex>
             </Flex>
-            {!inbox.data.items.length && <p>No updates yet.</p>}
+            {isEmpty && (
+                <Card>
+                    <CardHeader>
+                        <strong>No updates yet.</strong>
+                    </CardHeader>
+                    <CardBody>
+                        <Flex direction="column" expanded={false} justify="flex-start" gap={3} align="stretch">
+                            <p>
+                                Inbox shows mentions and replies, separate from outstanding work in your pages and
+                                databases.
+                            </p>
+                            <Flex justify="flex-start" gap={2} wrap>
+                                <Button variant="secondary" onClick={() => app.go('databases')}>
+                                    Browse databases
+                                </Button>
+                                <Button variant="tertiary" onClick={() => open('search')}>
+                                    Search workspace
+                                </Button>
+                            </Flex>
+                        </Flex>
+                    </CardBody>
+                </Card>
+            )}
+            {isEmpty && followUps.length > 0 && (
+                <FollowUpList followUps={followUps} followUpCount={followUpCount} app={app} />
+            )}
+            {!isEmpty && showFollowUps && followUps.length > 0 && (
+                <FollowUpList followUps={followUps} followUpCount={followUpCount} app={app} />
+            )}
             {inbox.data.items.map((item) => (
                 <Card key={item.id}>
                     <CardBody>

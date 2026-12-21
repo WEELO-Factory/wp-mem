@@ -82,6 +82,11 @@ function SiteDefaultsCard() {
                     <Button variant="link" href={settings.data.urls.generalSettings}>
                         Settings → General
                     </Button>
+                    {settings.data.urls.discussionSettings && (
+                        <Button variant="link" href={settings.data.urls.discussionSettings}>
+                            Settings → Discussion
+                        </Button>
+                    )}
                     <Button variant="link" href={settings.data.urls.wpMemSettings}>
                         Settings → wp-mem
                     </Button>
@@ -140,6 +145,42 @@ function SiteDefaultsCard() {
                             disabled={settings.data.isMultisite}
                             onChange={(membershipOpen) =>
                                 setDraft((prev) => ({ ...(prev || baseline), membershipOpen }))
+                            }
+                            __nextHasNoMarginBottom
+                        />
+                        <ToggleControl
+                            label="Send workspace discussion and invitation emails"
+                            help="Independent workspace switch controlling outbound discussion alerts and page invitations."
+                            checked={current.workspaceEmailsEnabled}
+                            onChange={(workspaceEmailsEnabled) =>
+                                setDraft((prev) => ({ ...(prev || baseline), workspaceEmailsEnabled }))
+                            }
+                            __nextHasNoMarginBottom
+                        />
+                        <ToggleControl
+                            label="Send email alerts for discussion replies"
+                            help="Allow email delivery for replies in workspace comment and private note threads."
+                            checked={current.workspaceReplyEmailsEnabled}
+                            onChange={(workspaceReplyEmailsEnabled) =>
+                                setDraft((prev) => ({ ...(prev || baseline), workspaceReplyEmailsEnabled }))
+                            }
+                            __nextHasNoMarginBottom
+                        />
+                        <ToggleControl
+                            label="Email when anyone posts a comment"
+                            help="Matches WordPress Settings → Discussion (comments_notify) for comment email alerts."
+                            checked={current.commentsNotify}
+                            onChange={(commentsNotify) =>
+                                setDraft((prev) => ({ ...(prev || baseline), commentsNotify }))
+                            }
+                            __nextHasNoMarginBottom
+                        />
+                        <ToggleControl
+                            label="Email when anyone posts a note"
+                            help="Matches WordPress Settings → Discussion (wp_notes_notify) for editorial note email alerts."
+                            checked={current.notesNotify}
+                            onChange={(notesNotify) =>
+                                setDraft((prev) => ({ ...(prev || baseline), notesNotify }))
                             }
                             __nextHasNoMarginBottom
                         />

@@ -138,6 +138,9 @@ function wp_mem_commands_register_routes() {
 			'methods'             => WP_REST_Server::READABLE,
 			'callback'            => 'wp_mem_commands_rest_inbox',
 			'permission_callback' => 'wp_mem_commands_rest_can_read',
+			'args'                => array(
+				'summary' => array( 'type' => 'boolean', 'default' => false ),
+			),
 		)
 	);
 
@@ -2602,18 +2605,337 @@ function wp_mem_commands_resolve_inbox_target( array $entry, $page_id, $user_id 
 }
 
 /**
- * Load and filter the current user's site-scoped inbox, rechecking page permissions (#83, #86, #67).
+ * Check whether a database task status value represents completed/closed work (#397).
+ *
+ * Pure helper (safe in CLI unit tests without WordPress bootstrapped).
+ *
+ * @param string $status Status label.
+ * @return bool
+ */
+function wp_mem_commands_is_completed_status( $status ) {
+	$normalized = strtolower( trim( (string) $status ) );
+	return in_array(
+		$normalized,
+		array( 'done', 'completed', 'complete', 'closed', 'resolved', 'archived', 'cancelled', 'canceled' ),
+		true
+	);
+}
+
+/**
+ * Count unchecked checklist items inside parsed Gutenberg blocks (`wp-mem/checklist`) (#397).
+ *
+ * @param array<int, mixed> $blocks Parsed block tree.
+ * @return int
+ */
+function wp_mem_commands_count_open_checklist_blocks( array $blocks ) {
+	$count = 0;
+	foreach ( $blocks as $block ) {
+		if ( ! is_array( $block ) ) {
+			continue;
+		}
+		if ( 'wp-mem/checklist' === ( $block['blockName'] ?? '' ) ) {
+			$attrs = isset( $block['attrs'] ) && is_array( $block['attrs'] ) ? $block['attrs'] : array();
+			$items = array();
+			if ( isset( $attrs['checklistItems'] ) && is_array( $attrs['checklistItems'] ) ) {
+				$items = $attrs['checklistItems'];
+			} elseif ( isset( $attrs['items'] ) && is_array( $attrs['items'] ) ) {
+				$items = $attrs['items'];
+			}
+			foreach ( $items as $item ) {
+				if ( is_array( $item ) && empty( $item['checked'] ) && '' !== trim( wp_strip_all_tags( (string) ( $item['text'] ?? '' ) ) ) ) {
+					++$count;
+				}
+			}
+		}
+		if ( ! empty( $block['innerBlocks'] ) && is_array( $block['innerBlocks'] ) ) {
+			$count += wp_mem_commands_count_open_checklist_blocks( $block['innerBlocks'] );
+		}
+	}
+	return $count;
+}
+
+/**
+ * Resolve field IDs for status, due date, and person owner from a database schema.
+ *
+ * @param int $db_id Database post ID.
+ * @return array{statusId: string, dateId: string, personId: string}
+ */
+function wp_mem_commands_db_followup_fields( $db_id ) {
+	$schema    = get_post_meta( absint( $db_id ), '_wp_mem_db_schema', true );
+	$status_id = '';
+	$date_id   = '';
+	$person_id = '';
+
+	if ( is_array( $schema ) ) {
+		foreach ( $schema as $field ) {
+			if ( ! is_array( $field ) || empty( $field['id'] ) || empty( $field['type'] ) ) {
+				continue;
+			}
+			$fid  = (string) $field['id'];
+			$type = (string) $field['type'];
+			if ( 'status' === $type && '' === $status_id ) {
+				$status_id = $fid;
+			} elseif ( 'date' === $type && '' === $date_id ) {
+				$date_id = $fid;
+			} elseif ( 'person' === $type && '' === $person_id ) {
+				$person_id = $fid;
+			}
+		}
+	}
+
+	return array(
+		'statusId' => $status_id,
+		'dateId'   => $date_id,
+		'personId' => $person_id,
+	);
+}
+
+/**
+ * Collect permission-checked unresolved workspace follow-ups for Inbox review (#397, #68).
+ *
+ * Surfaces actionable outstanding work — open/overdue database task records, open
+ * editorial note threads (strictly for verified page editors), pages with unchecked
+ * checklist items, and pending-review pages — while excluding completed work, revoked
+ * items, and unrelated ordinary drafts.
  *
  * @param int $user_id WordPress user ID.
- * @return array{items: array<int, array<string, mixed>>, unread: int, visiblePageIds: array<int, int>}
+ * @param int $limit   Maximum number of follow-up items to return.
+ * @return array{items: array<int, array<string, mixed>>, count: int}
  */
-function wp_mem_commands_get_permitted_inbox( $user_id ) {
-	$raw = get_user_option( 'wp_mem_inbox', $user_id );
+function wp_mem_commands_get_follow_ups( $user_id, $limit = 12 ) {
+	$user_id = absint( $user_id );
+	$limit   = max( 1, min( 25, absint( $limit ) ) );
+
+	if ( $user_id <= 0 || ! function_exists( 'wp_mem_workspace_posts' ) ) {
+		return array(
+			'items' => array(),
+			'count' => 0,
+		);
+	}
+
+	$today    = function_exists( 'wp_date' ) ? wp_date( 'Y-m-d' ) : gmdate( 'Y-m-d' );
+	$posts    = wp_mem_workspace_posts(
+		array(
+			'post_type'              => WP_MEM_DOCUMENT_TYPES,
+			'post_status'            => array( 'publish', 'private', 'draft', 'pending', 'future' ),
+			'suppress_filters'       => false,
+			'orderby'                => array( 'modified' => 'DESC', 'ID' => 'DESC' ),
+			'order'                  => 'DESC',
+			'no_found_rows'          => true,
+			'update_post_term_cache' => false,
+		)
+	);
+	$db_cache = array();
+	$items    = array();
+
+	foreach ( $posts as $post ) {
+		if ( ! ( $post instanceof WP_Post ) || ! wp_mem_commands_can_read_page( $post ) ) {
+			continue;
+		}
+
+		$page_id  = (int) $post->ID;
+		$title    = wp_mem_commands_safe_title( $post );
+		$dates    = wp_mem_commands_format_dates( $post->post_modified_gmt, $post->post_modified );
+		$db_id    = absint( get_post_meta( $page_id, '_wp_mem_db', true ) );
+		$can_edit = wp_mem_commands_can_edit_page( $post )
+			&& ( ! function_exists( 'wp_mem_sharing_can' ) || wp_mem_sharing_can( $page_id, 'edit', $user_id ) );
+
+		if ( $db_id > 0 ) {
+			if ( ! isset( $db_cache[ $db_id ] ) ) {
+				$db_post            = get_post( $db_id );
+				$db_cache[ $db_id ] = array(
+					'title'  => ( $db_post instanceof WP_Post ) ? wp_mem_commands_safe_title( $db_post ) : __( 'Database', 'wp-mem' ),
+					'fields' => wp_mem_commands_db_followup_fields( $db_id ),
+				);
+			}
+			$db_meta   = $db_cache[ $db_id ];
+			$field_map = $db_meta['fields'];
+			$raw_vals  = get_post_meta( $page_id, '_wp_mem_fields', true );
+			$raw_vals  = is_array( $raw_vals ) ? $raw_vals : array();
+
+			$status_key = '' !== $field_map['statusId'] ? $field_map['statusId'] : 'status';
+			$date_key   = '' !== $field_map['dateId'] ? $field_map['dateId'] : 'due_date';
+			$person_key = '' !== $field_map['personId'] ? $field_map['personId'] : 'owner';
+
+			$status_val = isset( $raw_vals[ $status_key ] ) && is_scalar( $raw_vals[ $status_key ] )
+				? sanitize_text_field( (string) $raw_vals[ $status_key ] )
+				: '';
+			$due_raw    = isset( $raw_vals[ $date_key ] ) && is_scalar( $raw_vals[ $date_key ] )
+				? (string) $raw_vals[ $date_key ]
+				: '';
+			$due_date   = wp_mem_commands_normalize_date( $due_raw );
+
+			$assigned_to_me = false;
+			if ( array_key_exists( $person_key, $raw_vals ) ) {
+				$owner_val = $raw_vals[ $person_key ];
+				if ( is_numeric( $owner_val ) ) {
+					$assigned_to_me = absint( $owner_val ) === $user_id;
+				} elseif ( is_array( $owner_val ) ) {
+					$assigned_to_me = in_array( $user_id, array_map( 'absint', $owner_val ), true );
+				}
+			}
+
+			$is_done = '' !== $status_val && wp_mem_commands_is_completed_status( $status_val );
+			$is_open = ! $is_done && ( '' !== $status_val || '' !== $due_date || $assigned_to_me );
+			if ( $is_open ) {
+				$overdue = '' !== $due_date && $due_date < $today;
+				$items[] = array(
+					'id'           => 'task-' . $page_id,
+					'kind'         => 'task',
+					'pageId'       => $page_id,
+					'title'        => $title,
+					'status'       => '' !== $status_val ? $status_val : __( 'Open', 'wp-mem' ),
+					'dueDate'      => $due_date,
+					'overdue'      => $overdue,
+					'assignedToMe' => $assigned_to_me,
+					'openCount'    => 1,
+					'databaseId'   => $db_id,
+					'databaseName' => $db_meta['title'],
+					'updated'      => $dates['iso'],
+					'_priority'    => $overdue ? ( $assigned_to_me ? 0 : 1 ) : ( $assigned_to_me ? 2 : 4 ),
+					'_ts'          => $dates['ts'],
+				);
+			}
+		}
+
+		// Open editorial notes are strictly editor-only (#64, #86 boundary).
+		if ( $can_edit && function_exists( 'wp_mem_sharing_get_editorial_notes' ) ) {
+			$notes      = wp_mem_sharing_get_editorial_notes( $page_id );
+			$open_notes = array();
+			foreach ( $notes as $note ) {
+				if ( is_array( $note ) && '' !== (string) ( $note['id'] ?? '' ) && 'resolved' !== (string) ( $note['status'] ?? 'open' ) ) {
+					$open_notes[] = $note;
+				}
+			}
+			if ( ! empty( $open_notes ) ) {
+				usort(
+					$open_notes,
+					static function ( $a, $b ) {
+						$at = (int) ( $a['updated_at'] ?? $a['created_at'] ?? 0 );
+						$bt = (int) ( $b['updated_at'] ?? $b['created_at'] ?? 0 );
+						return $bt <=> $at;
+					}
+				);
+				$latest    = $open_notes[0];
+				$latest_ts = (int) ( $latest['updated_at'] ?? $latest['created_at'] ?? $dates['ts'] );
+				$note_id   = sanitize_text_field( (string) $latest['id'] );
+				$items[]   = array(
+					'id'           => 'note-' . $page_id . '-' . $note_id,
+					'kind'         => 'note',
+					'pageId'       => $page_id,
+					'title'        => $title,
+					'status'       => __( 'Open note', 'wp-mem' ),
+					'dueDate'      => '',
+					'overdue'      => false,
+					'assignedToMe' => false,
+					'openCount'    => count( $open_notes ),
+					'scope'        => 'note',
+					'threadId'     => $note_id,
+					'updated'      => $latest_ts > 0 ? gmdate( 'c', $latest_ts ) : $dates['iso'],
+					'_priority'    => 3,
+					'_ts'          => $latest_ts,
+				);
+			}
+		}
+
+		if ( $db_id <= 0 ) {
+			$raw_content = function_exists( 'wp_mem_permissions_filter_blocks_for_viewer' )
+				? wp_mem_permissions_filter_blocks_for_viewer( (string) $post->post_content )
+				: (string) $post->post_content;
+			$open_checks = ( false !== strpos( $raw_content, 'wp-mem/checklist' ) && function_exists( 'parse_blocks' ) )
+				? wp_mem_commands_count_open_checklist_blocks( parse_blocks( $raw_content ) )
+				: 0;
+
+			if ( $open_checks > 0 ) {
+				$items[] = array(
+					'id'           => 'checklist-' . $page_id,
+					'kind'         => 'checklist',
+					'pageId'       => $page_id,
+					'title'        => $title,
+					'status'       => __( 'Open checklist', 'wp-mem' ),
+					'dueDate'      => '',
+					'overdue'      => false,
+					'assignedToMe' => absint( $post->post_author ) === $user_id,
+					'openCount'    => $open_checks,
+					'updated'      => $dates['iso'],
+					'_priority'    => 5,
+					'_ts'          => $dates['ts'],
+				);
+			} elseif ( 'pending' === $post->post_status && $can_edit ) {
+				$items[] = array(
+					'id'           => 'pending-' . $page_id,
+					'kind'         => 'pending',
+					'pageId'       => $page_id,
+					'title'        => $title,
+					'status'       => __( 'Pending review', 'wp-mem' ),
+					'dueDate'      => '',
+					'overdue'      => false,
+					'assignedToMe' => absint( $post->post_author ) === $user_id,
+					'openCount'    => 1,
+					'updated'      => $dates['iso'],
+					'_priority'    => 6,
+					'_ts'          => $dates['ts'],
+				);
+			}
+		}
+	}
+
+	usort(
+		$items,
+		static function ( $a, $b ) {
+			if ( $a['_priority'] !== $b['_priority'] ) {
+				return $a['_priority'] <=> $b['_priority'];
+			}
+			$a_due = (string) ( $a['dueDate'] ?? '' );
+			$b_due = (string) ( $b['dueDate'] ?? '' );
+			if ( '' !== $a_due && '' !== $b_due && $a_due !== $b_due ) {
+				return strcmp( $a_due, $b_due );
+			}
+			if ( '' !== $a_due && '' === $b_due ) {
+				return -1;
+			}
+			if ( '' === $a_due && '' !== $b_due ) {
+				return 1;
+			}
+			if ( $a['_ts'] !== $b['_ts'] ) {
+				return $b['_ts'] <=> $a['_ts'];
+			}
+			return $b['pageId'] <=> $a['pageId'];
+		}
+	);
+
+	$total   = count( $items );
+	$trimmed = array_slice( $items, 0, $limit );
+	foreach ( $trimmed as &$entry ) {
+		unset( $entry['_priority'], $entry['_ts'] );
+	}
+	unset( $entry );
+
+	return array(
+		'items' => $trimmed,
+		'count' => $total,
+	);
+}
+
+/**
+ * Load and filter the current user's site-scoped inbox, rechecking page permissions (#83, #86, #67, #68, #397).
+ *
+ * @param int $user_id WordPress user ID.
+ * @param bool $include_follow_ups Scan documents for open work only in the full Inbox.
+ * @return array{items: array<int, array<string, mixed>>, unread: int, visiblePageIds: array<int, int>, followUps: array<int, array<string, mixed>>, followUpCount: int}
+ */
+function wp_mem_commands_get_permitted_inbox( $user_id, $include_follow_ups = true ) {
+	$follow_ups = $include_follow_ups
+		? wp_mem_commands_get_follow_ups( $user_id )
+		: array( 'items' => array(), 'count' => 0 );
+	$raw        = get_user_option( 'wp_mem_inbox', $user_id );
 	if ( ! is_array( $raw ) ) {
 		return array(
 			'items'          => array(),
 			'unread'         => 0,
 			'visiblePageIds' => array(),
+			'followUps'      => $follow_ups['items'],
+			'followUpCount'  => $follow_ups['count'],
 		);
 	}
 
@@ -2729,6 +3051,8 @@ function wp_mem_commands_get_permitted_inbox( $user_id ) {
 		'items'          => $items,
 		'unread'         => $unread_count,
 		'visiblePageIds' => array_values( $visible_map ),
+		'followUps'      => $follow_ups['items'],
+		'followUpCount'  => $follow_ups['count'],
 	);
 }
 
@@ -2739,8 +3063,9 @@ function wp_mem_commands_get_permitted_inbox( $user_id ) {
  * @return WP_REST_Response
  */
 function wp_mem_commands_rest_inbox( WP_REST_Request $request ) {
-	unset( $request );
-	return rest_ensure_response( wp_mem_commands_get_permitted_inbox( get_current_user_id() ) );
+	$summary = (bool) $request->get_param( 'summary' );
+	$inbox   = wp_mem_commands_get_permitted_inbox( get_current_user_id(), ! $summary );
+	return rest_ensure_response( $summary ? array( 'unread' => $inbox['unread'] ) : $inbox );
 }
 
 /**

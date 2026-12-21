@@ -36,6 +36,42 @@ export function normalizeDiscussionTarget(target) {
     return normalized.threadId || normalized.messageId || normalized.eventId ? normalized : null;
 }
 
+const DISCUSSION_QUERY_KEYS = ['wp_mem_page', 'wp_mem_scope', 'wp_mem_thread', 'wp_mem_message'];
+
+export function parseDiscussionLinkParams(search) {
+    if (typeof search !== 'string' || !search) return null;
+    const params = new URLSearchParams(search);
+    const scope = params.get('wp_mem_scope');
+    const threadId = params.get('wp_mem_thread');
+    const messageId = params.get('wp_mem_message');
+    if (!scope || !threadId) return null;
+    const discussion = normalizeDiscussionTarget({
+        scope,
+        threadId,
+        ...(messageId ? { messageId } : {}),
+    });
+    if (!discussion) return null;
+    const rawPage = params.get('wp_mem_page') || '';
+    const pageId = /^[1-9]\d*$/.test(rawPage) ? Number(rawPage) : 0;
+    return {
+        pageId: Number.isSafeInteger(pageId) ? pageId : 0,
+        discussion,
+    };
+}
+
+function stripDiscussionQuery(href, nextHash) {
+    try {
+        const url = new URL(href);
+        for (const key of DISCUSSION_QUERY_KEYS) {
+            url.searchParams.delete(key);
+        }
+        url.hash = nextHash;
+        return url.href;
+    } catch {
+        return nextHash;
+    }
+}
+
 function fragment({ view, id, savedView }) {
     const base = '#/' + view + (id ? '/' + id : '');
     return view === 'database' && id && typeof savedView === 'string' && SAVED_VIEW.test(savedView)
@@ -63,7 +99,17 @@ export function createWorkspace(root, config, apiFetch) {
             const anchor = parseDocumentAnchor(hash);
             return anchor ? { view: 'read', id: config.initialId, anchor } : { view: 'read', id: config.initialId };
         }
-        return parseRoute(hash);
+        const parsed = parseRoute(hash);
+        const linked = parseDiscussionLinkParams(win.location.search || '');
+        if (linked) {
+            if (parsed.view === 'read' && parsed.id > 0 && (!linked.pageId || linked.pageId === parsed.id)) {
+                return { ...parsed, discussion: linked.discussion, _stripDiscussionParams: true };
+            }
+            if (!hash.startsWith('#/') && linked.pageId > 0) {
+                return { view: 'read', id: linked.pageId, discussion: linked.discussion, _stripDiscussionParams: true };
+            }
+        }
+        return parsed;
     }
 
     function routeHash(route) {
@@ -115,7 +161,20 @@ export function createWorkspace(root, config, apiFetch) {
             if (next.view !== 'home') return navigate({ view: 'home', id: 0 }, 'replaceState');
             return false;
         }
-        if (historyMode && !(historyMode === 'replaceState' && next.anchor) && fragment(next) !== win.location.hash) {
+        const stripDiscussionParams = Boolean(next._stripDiscussionParams);
+        if (stripDiscussionParams) {
+            const clean = { ...next };
+            delete clean._stripDiscussionParams;
+            next = clean;
+        }
+        if (historyMode && stripDiscussionParams) {
+            const target = new URL(stripDiscussionQuery(win.location.href, fragment(next)), win.location.href);
+            win.history.replaceState(
+                null,
+                '',
+                target.origin === win.location.origin ? target.href : fragment(next)
+            );
+        } else if (historyMode && !(historyMode === 'replaceState' && next.anchor) && fragment(next) !== win.location.hash) {
             // Keep the original permalink in browser history. Later views
             // belong to the workspace root, even on a subdirectory install.
             const home = historyMode === 'pushState' && config.initialId && config.workspaceUrl;

@@ -263,6 +263,67 @@ export function inboxNavigation(item) {
 }
 
 /**
+ * Resolve navigation arguments for an outstanding follow-up surfaced from Inbox (#397, #68).
+ *
+ * Open editorial notes navigate straight to Discuss focused on that note thread, while
+ * database tasks, open checklists, and pending pages open the target document directly.
+ *
+ * @param {object|null|undefined} item
+ * @returns {{ view: 'read', id: number, options?: { scope: 'note', threadId: string } } | null}
+ */
+export function inboxFollowUpTarget(item) {
+    if (!item || typeof item !== 'object') {
+        return null;
+    }
+    const pageId = Number(item.pageId);
+    if (!Number.isSafeInteger(pageId) || pageId <= 0) {
+        return null;
+    }
+    if (item.kind === 'note' && item.scope === 'note') {
+        const threadId = item.threadId === null || item.threadId === undefined ? '' : String(item.threadId).trim();
+        if (threadId) {
+            return { view: 'read', id: pageId, options: { scope: 'note', threadId } };
+        }
+    }
+    return { view: 'read', id: pageId };
+}
+
+/**
+ * Build a concise, screen-reader-friendly metadata summary for an Inbox follow-up item (#397).
+ *
+ * @param {object|null|undefined} item
+ * @returns {string}
+ */
+export function formatFollowUpMeta(item) {
+    if (!item || typeof item !== 'object') {
+        return '';
+    }
+    const parts = [];
+    if (item.overdue) {
+        parts.push('Overdue');
+    }
+    if (typeof item.dueDate === 'string' && item.dueDate.trim()) {
+        parts.push('Due ' + item.dueDate.trim());
+    }
+    if (item.kind === 'note') {
+        const n = Number(item.openCount) || 1;
+        parts.push(n === 1 ? '1 open note' : `${n} open notes`);
+    } else if (item.kind === 'checklist') {
+        const n = Number(item.openCount) || 1;
+        parts.push(n === 1 ? '1 open checklist item' : `${n} open checklist items`);
+    } else if (typeof item.status === 'string' && item.status.trim()) {
+        parts.push(item.status.trim());
+    }
+    if (typeof item.databaseName === 'string' && item.databaseName.trim()) {
+        parts.push(item.databaseName.trim());
+    }
+    if (item.assignedToMe && item.kind === 'task') {
+        parts.push('Assigned to you');
+    }
+    return parts.join(' · ');
+}
+
+/**
  * Detect whether a DOM event target is an editable control or editor writing area.
  *
  * @param {any} target DOM event target.

@@ -27,6 +27,10 @@ export function settingsDraftFromData(data) {
         siteTagline: typeof data?.siteTagline === 'string' ? data.siteTagline : '',
         defaultRole: typeof data?.defaultRole === 'string' ? data.defaultRole : 'subscriber',
         membershipOpen: Boolean(data?.membershipOpen),
+        workspaceEmailsEnabled: data?.workspaceEmailsEnabled !== false,
+        workspaceReplyEmailsEnabled: data?.workspaceReplyEmailsEnabled !== false,
+        commentsNotify: data?.commentsNotify !== false,
+        notesNotify: data?.notesNotify !== false,
     };
 }
 
@@ -49,6 +53,11 @@ export function settingsChanges(initial, draft, isMultisite = false) {
     }
     if (!isMultisite && Boolean(draft.membershipOpen) !== Boolean(initial.membershipOpen)) {
         changes.membershipOpen = Boolean(draft.membershipOpen);
+    }
+    for (const key of ['workspaceEmailsEnabled', 'workspaceReplyEmailsEnabled', 'commentsNotify', 'notesNotify']) {
+        if (Boolean(draft[key]) !== Boolean(initial[key])) {
+            changes[key] = Boolean(draft[key]);
+        }
     }
     return changes;
 }

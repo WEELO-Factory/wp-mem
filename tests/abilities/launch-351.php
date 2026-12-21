@@ -466,6 +466,19 @@ $rest_bad_get = new WP_REST_Request( 'GET', '/wp-mem/v1/notifications/preference
 $rest_bad_get->set_query_params( array( 'userId' => 1 ) );
 mcp_assert( 400 === rest_do_request( $rest_bad_get )->get_status(), '#351 REST GET rejects userId override.' );
 
+// Direct REST POST also rejects extraneous account selectors in query string (#351 alignment with #347).
+foreach ( array( 'userId', 'user_id', 'accountId' ) as $selector_key ) {
+	$rest_bad_post_q = new WP_REST_Request( 'POST', '/wp-mem/v1/notifications/preferences' );
+	$rest_bad_post_q->set_query_params( array( $selector_key => 1 ) );
+	$rest_bad_post_q->set_header( 'Content-Type', 'application/json' );
+	$rest_bad_post_q->set_body( wp_json_encode( array( 'mentions' => array( 'email' => false ) ) ) );
+	mcp_assert( 400 === rest_do_request( $rest_bad_post_q )->get_status(), "#351 REST POST rejects query selector $selector_key." );
+}
+
+$rest_bad_account_get = new WP_REST_Request( 'GET', '/wp-mem/v1/account' );
+$rest_bad_account_get->set_query_params( array( 'userId' => 1 ) );
+mcp_assert( 400 === rest_do_request( $rest_bad_account_get )->get_status(), '#351/#347 REST GET /account rejects userId selector.' );
+
 foreach (
 	array(
 		array( 'mentions' => array( 'email' => 'false' ) ),
@@ -481,6 +494,134 @@ foreach (
 // Failed writes leave stored preferences unchanged.
 $after_denied = mcp_call( 'get-notification-preferences' );
 mcp_assert( $before_denied['preferences'] === $after_denied['preferences'], '#351 rejected inputs do not modify preferences.' );
+
+// =========================================================================
+// 6. Top-level mention vs threaded reply for page author, explicit pageOwner,
+//    real boolean + core schema boolean-string conversion (#351)
+// =========================================================================
+wp_set_current_user( 2 ); // editor owns the page.
+$author_page = $create_page( 'Author Classification 351', 'Top-level mention vs reply check.', array( 'post_author' => 2 ) );
+delete_user_option( 2, 'wp_mem_inbox' );
+
+// Real boolean update via ability: mentions -> inbox only (email=false); replies -> email only (inbox=false); pageOwner -> enabled.
+$author_prefs = mcp_call(
+	'set-notification-preferences',
+	array(
+		'mentions'  => array( 'inbox' => true, 'email' => false ),
+		'replies'   => array( 'inbox' => false, 'email' => true ),
+		'pageOwner' => array( 'inbox' => true, 'email' => true ),
+	)
+);
+mcp_assert(
+	false === $author_prefs['preferences']['mentions']['email']
+		&& true === $author_prefs['preferences']['replies']['email']
+		&& true === ( $author_prefs['pageOwner']['email'] ?? null ),
+	'#351 author real-boolean preferences persisted including explicit pageOwner.'
+);
+
+// Documented WordPress core Abilities schema boolean-string conversion ("false" -> false) on Abilities REST / MCP.
+$bool_str_res = mcp_call(
+	'set-notification-preferences',
+	array(
+		'mentions' => array( 'email' => 'false' ),
+	)
+);
+mcp_assert(
+	false === ( $bool_str_res['preferences']['mentions']['email'] ?? null ),
+	'#351 WordPress core schema validation normalizes boolean string "false" to false on Abilities REST/MCP.'
+);
+
+// A) Top-level comment mentioning page author (editor): NO parent comment -> 1 mention in inbox, 0 emails (never "New reply").
+$mail_cursor = count( $read_mail() );
+wp_set_current_user( 1 );
+mcp_call(
+	'add-comment',
+	array(
+		'pageId'   => $author_page,
+		'content'  => 'Top-level mention for @editor without parent.',
+		'mentions' => array( array( 'type' => 'person', 'id' => 2 ) ),
+	)
+);
+$top_mention_mails = array_values(
+	array_filter( array_slice( $read_mail(), $mail_cursor ), static fn( $m ) => 'editor@example.test' === ( $m['to'] ?? '' ) )
+);
+mcp_assert( 0 === count( $top_mention_mails ), '#351 top-level mention of page author with mentions.email=false sends ZERO emails (no New reply fallback).' );
+wp_set_current_user( 2 );
+$author_inbox_top = mcp_call( 'get-inbox' );
+mcp_assert( 1 === count( $author_inbox_top['items'] ?? array() ) && false !== strpos( (string) $author_inbox_top['items'][0]['message'], 'mentioned you' ), '#351 top-level mention still delivers to enabled mentions.inbox.' );
+
+// B) Top-level comment WITHOUT mentioning page author -> explicit pageOwner delivers "New comment" (not "New reply").
+$mail_cursor = count( $read_mail() );
+wp_set_current_user( 1 );
+mcp_call(
+	'add-comment',
+	array(
+		'pageId'  => $author_page,
+		'content' => 'Unmentioned comment on author page.',
+	)
+);
+$owner_mails = array_values(
+	array_filter( array_slice( $read_mail(), $mail_cursor ), static fn( $m ) => 'editor@example.test' === ( $m['to'] ?? '' ) )
+);
+mcp_assert( 1 === count( $owner_mails ) && false !== strpos( (string) $owner_mails[0]['subject'], 'New comment' ), '#351 unmentioned comment notifies page author via explicit pageOwner as New comment.' );
+
+// Opt out of pageOwner.email immediately -> next unmentioned comment sends 0 emails.
+wp_set_current_user( 2 );
+$owner_off = mcp_call( 'set-notification-preferences', array( 'pageOwner' => array( 'email' => false ) ) );
+mcp_assert( false === ( $owner_off['pageOwner']['email'] ?? null ), '#351 pageOwner email opt-out takes effect immediately.' );
+
+$mail_cursor = count( $read_mail() );
+wp_set_current_user( 1 );
+mcp_call(
+	'add-comment',
+	array(
+		'pageId'  => $author_page,
+		'content' => 'Second unmentioned comment after pageOwner email opt-out.',
+	)
+);
+$owner_off_mails = array_values(
+	array_filter( array_slice( $read_mail(), $mail_cursor ), static fn( $m ) => 'editor@example.test' === ( $m['to'] ?? '' ) )
+);
+mcp_assert( 0 === count( $owner_off_mails ), '#351 opted-out pageOwner receives zero emails for unmentioned comment.' );
+
+// C) Editor starts a real thread, then admin replies mentioning editor -> genuine overlap: inbox=mention, email=New reply.
+wp_set_current_user( 2 );
+$editor_thread = mcp_call(
+	'add-comment',
+	array(
+		'pageId'  => $author_page,
+		'content' => 'Editor starts a real comment thread.',
+	)
+);
+$editor_root_id = (int) ( $editor_thread['commentId'] ?? 0 );
+$mail_cursor    = count( $read_mail() );
+wp_set_current_user( 1 );
+mcp_call(
+	'add-comment',
+	array(
+		'pageId'   => $author_page,
+		'parentId' => $editor_root_id,
+		'content'  => 'Real threaded reply mentioning @editor.',
+		'mentions' => array( array( 'type' => 'person', 'id' => 2 ) ),
+	)
+);
+$thread_reply_mails = array_values(
+	array_filter( array_slice( $read_mail(), $mail_cursor ), static fn( $m ) => 'editor@example.test' === ( $m['to'] ?? '' ) )
+);
+mcp_assert( 1 === count( $thread_reply_mails ) && false !== strpos( (string) $thread_reply_mails[0]['subject'], 'New reply' ), '#351 real threaded reply still delivers New reply email via enabled replies.email.' );
+mcp_assert( false !== strpos( (string) $thread_reply_mails[0]['message'], 'wp_mem_scope=comment' ), '#351/#69 reply email links to authorized comment thread.' );
+
+// Restore editor defaults for remaining negative tests.
+wp_set_current_user( 2 );
+mcp_call(
+	'set-notification-preferences',
+	array(
+		'mentions'  => array( 'inbox' => true, 'email' => true ),
+		'replies'   => array( 'inbox' => true, 'email' => true ),
+		'pageOwner' => array( 'inbox' => true, 'email' => true ),
+	)
+);
+wp_set_current_user( 3 );
 
 // User without read capability is denied (403) on Abilities REST, plugin REST, and MCP server.
 $nocap_uid = wp_insert_user(

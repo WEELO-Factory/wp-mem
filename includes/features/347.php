@@ -640,11 +640,48 @@ function wp_mem_account_register_routes() {
 }
 
 /**
+ * Reject extraneous query parameters (such as account/site selectors) on self-only account routes.
+ *
+ * @param WP_REST_Request $request REST request.
+ * @return true|WP_Error
+ */
+function wp_mem_account_reject_unexpected_query_params( WP_REST_Request $request ) {
+	$query = $request->get_query_params();
+	if ( ! is_array( $query ) || empty( $query ) ) {
+		return true;
+	}
+
+	$allowed_transport = array( 'rest_route', '_locale', '_wpnonce', '_envelope', '_method', '_jsonp' );
+	$unexpected        = array();
+	foreach ( array_keys( $query ) as $key ) {
+		if ( ! in_array( (string) $key, $allowed_transport, true ) ) {
+			$unexpected[] = (string) $key;
+		}
+	}
+
+	if ( empty( $unexpected ) ) {
+		return true;
+	}
+
+	return new WP_Error(
+		'wp_mem_account_unsupported_field',
+		__( 'Account requests are self-only and cannot include account selectors or unsupported parameters.', 'wp-mem' ),
+		array( 'status' => 400 )
+	);
+}
+
+/**
  * REST GET /wp-mem/v1/account handler.
  *
+ * @param WP_REST_Request $request REST request.
  * @return WP_REST_Response|WP_Error
  */
-function wp_mem_account_rest_get() {
+function wp_mem_account_rest_get( WP_REST_Request $request ) {
+	$query_check = wp_mem_account_reject_unexpected_query_params( $request );
+	if ( is_wp_error( $query_check ) ) {
+		return $query_check;
+	}
+
 	$result = wp_mem_account_get_for_current_user();
 	if ( is_wp_error( $result ) ) {
 		return $result;
