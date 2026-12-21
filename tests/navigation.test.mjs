@@ -1529,6 +1529,115 @@ check(
     },
 );
 
+check(
+    38,
+    'buildWikiIndex',
+    'Building the Team Wiki index for Clara honors active named page grants, excludes revoked grants and password-protected pages, and derives counts from visible pages only.',
+    {
+        viewerId: 'clara',
+        rootPageId: 'wiki-root',
+        pages: [
+            {
+                id: 'wiki-root',
+                title: 'Team Wiki',
+                parentId: null,
+                wikiCategory: null,
+                readers: ['alice', 'clara'],
+            },
+            {
+                id: 'wiki-granted',
+                title: 'Incident Runbook',
+                parentId: 'wiki-root',
+                wikiCategory: 'guide',
+                reviewStatus: 'verified',
+                reviewedBy: 'alice',
+                reviewedAt: '2026-04-12T10:00:00Z',
+                readers: ['alice'],
+                grants: [{ userId: 'clara', level: 'read', revoked: false }],
+            },
+            {
+                id: 'wiki-revoked',
+                title: 'Revoked Policy',
+                parentId: 'wiki-root',
+                wikiCategory: 'policy',
+                reviewStatus: 'verified',
+                reviewedBy: 'alice',
+                reviewedAt: '2026-04-12T10:00:00Z',
+                readers: ['alice'],
+                grants: [{ userId: 'clara', level: 'read', revoked: true }],
+            },
+            {
+                id: 'wiki-locked',
+                title: 'Protected Architecture ADR',
+                parentId: 'wiki-root',
+                wikiCategory: 'decision',
+                reviewStatus: 'needs_review',
+                reviewedBy: 'alice',
+                reviewedAt: '2026-04-12T10:00:00Z',
+                readers: ['alice', 'clara'],
+                editors: ['alice'],
+                passwordProtected: true,
+            },
+        ],
+    },
+    {
+        rootPageId: 'wiki-root',
+        rootTitle: 'Team Wiki',
+        totalPages: 1,
+        countsByStatus: { verified: 1, needs_review: 0 },
+        sections: {
+            guides: [
+                {
+                    id: 'wiki-granted',
+                    title: 'Incident Runbook',
+                    path: ['Team Wiki', 'Incident Runbook'],
+                    reviewStatus: 'verified',
+                    reviewedBy: 'alice',
+                    reviewedAt: '2026-04-12T10:00:00Z',
+                },
+            ],
+            policies: [],
+            decisions: [],
+        },
+    },
+);
+
+check(
+    38,
+    'buildWikiIndex',
+    'Building the Team Wiki index with an inaccessible private root discloses neither rootPageId nor entries or counts.',
+    {
+        viewerId: 'clara',
+        rootPageId: 'wiki-private-root',
+        pages: [
+            {
+                id: 'wiki-private-root',
+                title: 'Private Root',
+                parentId: null,
+                wikiCategory: null,
+                readers: ['alice'],
+            },
+            {
+                id: 'wiki-child',
+                title: 'Public Guide Under Private Root',
+                parentId: 'wiki-private-root',
+                wikiCategory: 'guide',
+                reviewStatus: 'verified',
+                reviewedBy: 'alice',
+                reviewedAt: '2026-04-12T10:00:00Z',
+                readers: ['alice', 'clara'],
+            },
+        ],
+    },
+    {
+        rootPageId: null,
+        rootTitle: null,
+        totalPages: 0,
+        countsByStatus: { verified: 0, needs_review: 0 },
+        sections: { guides: [], policies: [], decisions: [] },
+    },
+);
+
 // #39 – In-product help for editing, sharing and imports
 check(
     39,

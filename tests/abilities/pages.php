@@ -534,6 +534,91 @@ $promoted = mcp_call( 'move-page', array( 'pageId' => (int) $api['id'], 'parentI
 mcp_assert( 0 === $promoted['parentId'] && empty( $promoted['ancestors'] ), '#22 promoted page should be top level with empty ancestors' );
 mcp_assert( array( 'Auth Flow' ) === array_column( $promoted['children'], 'title' ), '#22 subtree must stay intact after promoting to root' );
 
+// Post-name permalinks: descendant paths, duplicate slugs, successive moves, and access changes.
+$prev_permalink_22 = get_option( 'permalink_structure', '' );
+update_option( 'permalink_structure', '/%postname%/' );
+flush_rewrite_rules( false );
+
+try {
+	$hub_a = mcp_call( 'create-document', array( 'title' => 'Hub Alpha', 'status' => 'publish', 'public' => true ) );
+	$hub_b = mcp_call( 'create-document', array( 'title' => 'Hub Beta', 'status' => 'publish', 'public' => true ) );
+	$hub_c = mcp_call( 'create-document', array( 'title' => 'Hub Gamma', 'status' => 'publish', 'public' => true ) );
+
+	$ov_a = mcp_call(
+		'create-document',
+		array(
+			'title'    => 'Overview',
+			'content'  => $wp_mem_para( 'Alpha overview.' ),
+			'parentId' => (int) $hub_a['id'],
+			'status'   => 'publish',
+			'public'   => true,
+		)
+	);
+	$ov_b = mcp_call(
+		'create-document',
+		array(
+			'title'    => 'Overview',
+			'content'  => $wp_mem_para( 'Beta overview.' ),
+			'parentId' => (int) $hub_b['id'],
+			'status'   => 'publish',
+			'public'   => true,
+		)
+	);
+	$ov_sub = mcp_call(
+		'create-document',
+		array(
+			'title'    => 'Deep Detail',
+			'content'  => $wp_mem_para( 'Nested detail under Alpha overview.' ),
+			'parentId' => (int) $ov_a['id'],
+			'status'   => 'publish',
+			'public'   => true,
+		)
+	);
+	preg_match( '/"wpMemBlockId":"([^"]+)"/', $ov_sub['rawContent'], $sub_blk_m );
+	$sub_block_id = $sub_blk_m[1] ?? '';
+	mcp_assert( '' !== $sub_block_id, '#22 descendant should have a persistent block ID' );
+	$old_sub_href = home_url( '/hub-alpha/overview/deep-detail/#block-' . $sub_block_id );
+
+	// Move Alpha Overview to Hub Gamma, then to root (successive moves).
+	$move1 = mcp_call( 'move-page', array( 'pageId' => (int) $ov_a['id'], 'parentId' => (int) $hub_c['id'] ) );
+	mcp_assert( (int) $ov_a['id'] === $move1['id'] && (int) $hub_c['id'] === $move1['parentId'], '#22 first move updates parent while preserving identity' );
+	mcp_assert( array( 'Hub Gamma' ) === array_column( $move1['ancestors'], 'title' ), '#22 first move updates trail' );
+
+	$move2 = mcp_call( 'move-page', array( 'pageId' => (int) $ov_a['id'], 'parentId' => 0 ) );
+	mcp_assert( 0 === $move2['parentId'] && empty( $move2['ancestors'] ), '#22 second move promotes to root' );
+
+	// Both original and intermediate paths for moved page and descendant map uniquely to Alpha Overview / Deep Detail (never Beta Overview).
+	$res_ov_old   = wp_mem_feature_22_resolve_old_path( 'hub-alpha/overview' );
+	$res_ov_mid   = wp_mem_feature_22_resolve_old_path( 'hub-gamma/overview' );
+	$res_sub_old  = wp_mem_feature_22_resolve_old_path( 'hub-alpha/overview/deep-detail' );
+	$res_sub_mid  = wp_mem_feature_22_resolve_old_path( 'hub-gamma/overview/deep-detail' );
+	mcp_assert( 'unique' === $res_ov_old['status'] && (int) $ov_a['id'] === $res_ov_old['page_id'], '#22 duplicate-slug old path resolves unambiguously to moved Alpha Overview, not Beta Overview' );
+	mcp_assert( 'unique' === $res_ov_mid['status'] && (int) $ov_a['id'] === $res_ov_mid['page_id'], '#22 intermediate path after successive moves resolves directly to Alpha Overview' );
+	mcp_assert( 'unique' === $res_sub_old['status'] && (int) $ov_sub['id'] === $res_sub_old['page_id'], '#22 old descendant path resolves unambiguously after parent moves' );
+	mcp_assert( 'unique' === $res_sub_mid['status'] && (int) $ov_sub['id'] === $res_sub_mid['page_id'], '#22 intermediate descendant path resolves unambiguously' );
+	mcp_assert( true === wp_mem_feature_22_should_block_404_guess( 'unrecorded-parent/overview' ), '#22 unrecorded hierarchical duplicate-slug path blocks same-slug guessing' );
+
+	// Reader can resolve the moved descendant via old path and reads updated trail via MCP.
+	wp_set_current_user( 3 );
+	$reader_sub_doc = mcp_call( 'get-document', array( 'pageId' => (int) $ov_sub['id'] ) );
+	mcp_assert( array( 'Overview' ) === array_column( $reader_sub_doc['ancestors'], 'title' ), '#22 reader sees updated trail after successive moves' );
+	$reader_old_link = mcp_call( 'resolve-block-link', array( 'href' => $old_sub_href ) );
+	mcp_assert( (int) $ov_sub['id'] === $reader_old_link['pageId'], '#22 reader resolves old descendant path via MCP' );
+
+	// Make descendant private -> reader is denied on direct lookup and old-path lookup.
+	wp_set_current_user( 1 );
+	mcp_call( 'update-document', array( 'pageId' => (int) $ov_sub['id'], 'public' => false ) );
+	wp_set_current_user( 3 );
+	mcp_denied( 'get-document', array( 'pageId' => (int) $ov_sub['id'] ), 403 );
+	mcp_denied( 'resolve-block-link', array( 'href' => $old_sub_href ), 403 );
+	mcp_assert( false === wp_mem_feature_22_can_read_target( (int) $ov_sub['id'], 3 ), '#22 denied moved target must not redirect unauthorized reader' );
+	wp_set_current_user( 1 );
+	mcp_assert( (int) $ov_b['id'] > 0, '#22 sibling duplicate-slug page stays distinct' );
+} finally {
+	update_option( 'permalink_structure', $prev_permalink_22 );
+	flush_rewrite_rules( false );
+}
+
 mcp_feature( 22 );
 
 // ============================================================================
@@ -616,6 +701,54 @@ $copy_under_eng = mcp_call( 'duplicate-page', array( 'pageId' => (int) $projects
 mcp_assert( (int) $eng['id'] === $copy_under_eng['parentId'], '#23 duplicate-page should support explicit destination parentId' );
 $copy_at_root = mcp_call( 'duplicate-page', array( 'pageId' => $salary_id, 'parentId' => 0 ) );
 mcp_assert( 0 === $copy_at_root['parentId'], '#23 duplicate-page should support promoting duplicate to top level (parentId 0)' );
+
+// Verify strict metadata allowlist and isolated sharing/discussion state on duplicate.
+update_post_meta( $salary_id, '_wp_page_template', 'template-brief.php' );
+update_post_meta( $salary_id, '_thumbnail_id', 9991 );
+update_post_meta( $salary_id, '_wp_mem_editorial_notes', array( array( 'id' => 'note_orig', 'body' => 'Private source note' ) ) );
+update_post_meta( $salary_id, '_wp_mem_resharing_policy', 'owner_only' );
+update_post_meta( $salary_id, '_wp_mem_wiki_review_status', 'verified' );
+if ( function_exists( 'wp_mem_sharing_save_grants' ) ) {
+	wp_mem_sharing_save_grants(
+		$salary_id,
+		array(
+			array( 'id' => 'grt_active', 'page_id' => $salary_id, 'user_id' => 3, 'level' => 'view', 'created_at' => time(), 'revoked_at' => 0 ),
+			array( 'id' => 'grt_revoked', 'page_id' => $salary_id, 'user_id' => 2, 'level' => 'view', 'created_at' => time() - 60, 'revoked_at' => time() - 10 ),
+		)
+	);
+}
+if ( function_exists( 'wp_mem_sharing_save_links' ) ) {
+	wp_mem_sharing_save_links( $salary_id, array( array( 'id' => 'lnk_orig', 'page_id' => $salary_id, 'level' => 'view', 'token_hash' => 'abc', 'revoked_at' => 0 ) ) );
+}
+
+$isolated_rest = wp_mem_mcp_request( 'POST', '/pages/' . $salary_id . '/duplicate' );
+mcp_assert( ! is_wp_error( $isolated_rest ) && ! empty( $isolated_rest['id'] ), '#23 REST duplicate should succeed' );
+mcp_assert( str_contains( (string) ( $isolated_rest['embedEditUrl'] ?? '' ), 'wp_mem_embed=1' ), '#23 REST duplicate exposes embedEditUrl' );
+mcp_assert( str_contains( (string) ( $isolated_rest['workspaceEditUrl'] ?? '' ), '#/edit/' . (int) $isolated_rest['id'] ), '#23 REST duplicate exposes workspaceEditUrl' );
+
+$isolated_id = (int) $isolated_rest['id'];
+mcp_assert( 'template-brief.php' === get_post_meta( $isolated_id, '_wp_page_template', true ), '#23 allowlisted page template is copied' );
+mcp_assert( '9991' === (string) get_post_meta( $isolated_id, '_thumbnail_id', true ), '#23 allowlisted featured media is copied' );
+mcp_assert( '' === get_post_meta( $isolated_id, '_wp_mem_editorial_notes', true ), '#23 private editorial notes are not copied' );
+mcp_assert( '' === get_post_meta( $isolated_id, '_wp_mem_sharing_grants', true ), '#23 active and revoked sharing grants are not copied' );
+mcp_assert( '' === get_post_meta( $isolated_id, '_wp_mem_sharing_links', true ), '#23 sharing links are not copied' );
+mcp_assert( '' === get_post_meta( $isolated_id, '_wp_mem_resharing_policy', true ), '#23 resharing policy is not copied' );
+mcp_assert( '' === get_post_meta( $isolated_id, '_wp_mem_wiki_review_status', true ), '#23 wiki review status is not copied' );
+
+$copy_sharing = mcp_call( 'get-page-sharing', array( 'pageId' => $isolated_id ) );
+mcp_assert( empty( $copy_sharing['grants'] ) && empty( $copy_sharing['links'] ) && empty( $copy_sharing['invites'] ), '#23 duplicated page starts with clean sharing state in MCP' );
+$copy_disc = mcp_call( 'get-discussions', array( 'pageId' => $isolated_id ) );
+mcp_assert( empty( $copy_disc['notes'] ) && empty( $copy_disc['comments'] ), '#23 duplicated page starts with clean discussion state in MCP' );
+
+// Reader who had a grant on the original cannot read or discuss the duplicate.
+wp_set_current_user( 3 );
+mcp_assert( 'Salary Bands' === mcp_call( 'get-document', array( 'pageId' => $salary_id ) )['title'], '#23 reader still reads original granted page' );
+mcp_denied( 'get-document', array( 'pageId' => $isolated_id ), 403 );
+mcp_denied( 'get-discussions', array( 'pageId' => $isolated_id ), 403 );
+wp_set_current_user( 1 );
+if ( function_exists( 'wp_mem_sharing_save_grants' ) ) {
+	wp_mem_sharing_save_grants( $salary_id, array() );
+}
 
 mcp_feature( 23 );
 
@@ -737,6 +870,105 @@ mcp_call( 'update-document', array( 'pageId' => (int) $checkout['id'], 'content'
 wp_set_current_user( 3 );
 $after_unlink_bl = mcp_call( 'get-backlinks', array( 'pageId' => $adr_id ) );
 mcp_assert( 1 === $after_unlink_bl['count'] && array( 'Perf Review' ) === array_column( $after_unlink_bl['backlinks'], 'title' ), '#26 removing link must remove backlink' );
+
+// Regression #26: workspace reader links (#/read/{id}), post-name target moves + source resave, and explicit sharing grants.
+wp_set_current_user( 1 );
+$ws_citer = mcp_call(
+	'create-document',
+	array(
+		'title'   => 'Workspace Reader Citer',
+		'content' => $wp_mem_para( 'Open <a href="' . esc_url( home_url( '/#/read/' . $adr_id ) ) . '">ADR in workspace</a>.' ),
+		'status'  => 'publish',
+		'public'  => true,
+	)
+);
+wp_set_current_user( 3 );
+$ws_bl = mcp_call( 'get-backlinks', array( 'pageId' => $adr_id ) );
+mcp_assert( in_array( (int) $ws_citer['id'], array_column( $ws_bl['backlinks'], 'id' ), true ), '#26 workspace reader #/read/{id} link is indexed in backlinks' );
+
+// Share private citing page Executive Budget with reader -> appears in reader backlinks, disappears on revoke.
+wp_set_current_user( 1 );
+if ( function_exists( 'wp_mem_sharing_save_grants' ) ) {
+	wp_mem_sharing_save_grants(
+		(int) $exec_budget['id'],
+		array(
+			array( 'id' => 'grt_bl_26', 'page_id' => (int) $exec_budget['id'], 'user_id' => 3, 'level' => 'view', 'created_at' => time(), 'revoked_at' => 0 ),
+		)
+	);
+	wp_set_current_user( 3 );
+	$granted_bl = mcp_call( 'get-backlinks', array( 'pageId' => $adr_id ) );
+	mcp_assert( in_array( (int) $exec_budget['id'], array_column( $granted_bl['backlinks'], 'id' ), true ), '#26 explicitly shared private citing source appears in reader backlinks' );
+
+	wp_set_current_user( 1 );
+	wp_mem_sharing_save_grants( (int) $exec_budget['id'], array() );
+	wp_set_current_user( 3 );
+	$revoked_bl = mcp_call( 'get-backlinks', array( 'pageId' => $adr_id ) );
+	mcp_assert( ! in_array( (int) $exec_budget['id'], array_column( $revoked_bl['backlinks'], 'id' ), true ), '#26 revoking grant removes private citing source from reader backlinks' );
+	mcp_assert( ! str_contains( wp_json_encode( $revoked_bl ), 'Executive Budget' ), '#26 revoked private citing title is not disclosed' );
+}
+
+// Moving target under post-name permalinks then saving an unrelated edit on citing source preserves backlink.
+wp_set_current_user( 1 );
+$prev_permalink_26 = get_option( 'permalink_structure', '' );
+update_option( 'permalink_structure', '/%postname%/' );
+flush_rewrite_rules( false );
+try {
+	$bl_p1     = mcp_call( 'create-document', array( 'title' => 'Area One', 'status' => 'publish', 'public' => true ) );
+	$bl_p2     = mcp_call( 'create-document', array( 'title' => 'Area Two', 'status' => 'publish', 'public' => true ) );
+	$bl_target = mcp_call( 'create-document', array( 'title' => 'Cache Decision', 'parentId' => (int) $bl_p1['id'], 'status' => 'publish', 'public' => true ) );
+	$old_url   = $bl_target['permalink'];
+	$bl_citer  = mcp_call(
+		'create-document',
+		array(
+			'title'   => 'Service Plan',
+			'content' => $wp_mem_para( 'See <a href="' . esc_url( $old_url ) . '">Cache Decision</a>.' ),
+			'status'  => 'publish',
+			'public'  => true,
+		)
+	);
+	mcp_call( 'move-page', array( 'pageId' => (int) $bl_target['id'], 'parentId' => (int) $bl_p2['id'] ) );
+	mcp_call(
+		'update-document',
+		array(
+			'pageId'  => (int) $bl_citer['id'],
+			'content' => $wp_mem_para( 'See <a href="' . esc_url( $old_url ) . '">Cache Decision</a>. Unrelated edit.' ),
+		)
+	);
+	wp_set_current_user( 3 );
+	$post_move_bl = mcp_call( 'get-backlinks', array( 'pageId' => (int) $bl_target['id'] ) );
+	mcp_assert( array( 'Service Plan' ) === array_column( $post_move_bl['backlinks'], 'title' ), '#26 backlink survives target move and unrelated source resave under post-name permalinks' );
+	wp_set_current_user( 1 );
+} finally {
+	update_option( 'permalink_structure', $prev_permalink_26 );
+	flush_rewrite_rules( false );
+}
+
+// Regression #379 (mapped to #26/#25): contextual relatedPages on get-document enable reviewing related planning pages without returning to Home.
+$workshop_root = mcp_call( 'create-document', array( 'title' => 'Workshop Ops', 'status' => 'publish', 'public' => true ) );
+$team_handoff  = mcp_call( 'create-document', array( 'title' => 'Team Handoff', 'parentId' => (int) $workshop_root['id'], 'status' => 'publish', 'public' => true ) );
+$working_draft = mcp_call( 'create-document', array( 'title' => 'Working Draft', 'parentId' => (int) $workshop_root['id'], 'status' => 'publish', 'public' => true ) );
+$private_notes = mcp_call( 'create-document', array( 'title' => 'Private Workshop Notes', 'parentId' => (int) $workshop_root['id'], 'status' => 'private' ) );
+$plan_handoff  = mcp_call(
+	'create-document',
+	array(
+		'title'    => 'Planning Handoff',
+		'parentId' => (int) $workshop_root['id'],
+		'content'  => $wp_mem_para( 'Review <a href="' . esc_url( home_url( '/#/read/' . (int) $team_handoff['id'] ) ) . '">Team Handoff</a> and <a href="' . esc_url( home_url( '/#/read/' . (int) $working_draft['id'] ) ) . '">Working Draft</a>.' ),
+		'status'   => 'publish',
+		'public'   => true,
+	)
+);
+$admin_handoff_doc = mcp_call( 'get-document', array( 'pageId' => (int) $team_handoff['id'] ) );
+$admin_related_ids = array_column( $admin_handoff_doc['relatedPages'] ?? array(), 'id' );
+mcp_assert( in_array( (int) $plan_handoff['id'], $admin_related_ids, true ) && in_array( (int) $working_draft['id'], $admin_related_ids, true ), '#26 contextual relatedPages expose related planning pages (#379)' );
+mcp_assert( in_array( (int) $private_notes['id'], $admin_related_ids, true ), '#26 admin sees readable private sibling in relatedPages (#379)' );
+
+wp_set_current_user( 3 );
+$reader_handoff_doc = mcp_call( 'get-document', array( 'pageId' => (int) $team_handoff['id'] ) );
+$reader_related_ids = array_column( $reader_handoff_doc['relatedPages'] ?? array(), 'id' );
+mcp_assert( in_array( (int) $plan_handoff['id'], $reader_related_ids, true ) && in_array( (int) $working_draft['id'], $reader_related_ids, true ), '#26 reader sees readable contextual planning links (#379)' );
+mcp_assert( ! in_array( (int) $private_notes['id'], $reader_related_ids, true ) && ! str_contains( wp_json_encode( $reader_handoff_doc ), 'Private Workshop Notes' ), '#26 reader relatedPages never disclose restricted siblings (#379)' );
+wp_set_current_user( 1 );
 
 mcp_feature( 26 );
 

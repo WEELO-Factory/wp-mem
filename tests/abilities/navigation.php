@@ -1237,6 +1237,40 @@ mcp_assert( 0 === $cleared_root['index']['rootPageId'] && null === $cleared_root
 
 // Restore public wiki root for clean state.
 mcp_call( 'set-wiki-root', array( 'rootPageId' => $wiki_root_id ) );
+
+// Regression #38: named page grant makes a private wiki page visible in index and document reader,
+// updates counts consistently, denies reader review writes, and hides again on revocation.
+$wiki_grant_id = $nav_grant( $wiki_private_id, 3, 'view' );
+wp_set_current_user( 3 );
+$wiki_after_grant = mcp_call( 'get-wiki-index' );
+mcp_assert( 3 === $wiki_after_grant['totalPages'] && 2 === $wiki_after_grant['countsByStatus']['verified'], '#38 named page grant makes private wiki policy visible and updates reader counts' );
+$granted_policy_ids = array_column( $wiki_after_grant['sections']['policies'], 'id' );
+mcp_assert( in_array( $wiki_private_id, $granted_policy_ids, true ), '#38 granted private wiki policy appears in policies section' );
+$granted_doc = mcp_call( 'get-document', array( 'pageId' => $wiki_private_id ) );
+mcp_assert( 'verified' === ( $granted_doc['wiki']['reviewStatus'] ?? null ) && false === ( $granted_doc['wiki']['canReview'] ?? true ), '#38 document reader exposes read-only wiki review status for granted reader' );
+mcp_denied( 'review-wiki-page', array( 'pageId' => $wiki_private_id, 'status' => 'needs_review' ), 403 );
+
+wp_set_current_user( 1 );
+$nav_revoke( $wiki_private_id, $wiki_grant_id );
+wp_set_current_user( 3 );
+$wiki_after_revoke = mcp_call( 'get-wiki-index' );
+mcp_assert( 2 === $wiki_after_revoke['totalPages'] && 1 === $wiki_after_revoke['countsByStatus']['verified'], '#38 revoking grant removes private wiki policy from reader index and counts' );
+mcp_assert( false === stripos( wp_json_encode( $wiki_after_revoke ), 'Compensation Policy' ), '#38 revoked private wiki policy title is no longer disclosed' );
+
+// Password-protected wiki root hides rootPageId, entries, and counts from reader via REST and MCP.
+wp_set_current_user( 1 );
+$pw_root_id = $nav_page( 'Protected Wiki Root', '<p>Locked root.</p>', array( 'post_password' => 'rootpass' ) );
+$pw_child_id = $nav_page( 'Guide Under Locked Root', '<p>Child guide.</p>', array( 'post_parent' => $pw_root_id ) );
+update_post_meta( $pw_child_id, '_wp_mem_wiki_category', 'guide' );
+mcp_call( 'set-wiki-root', array( 'rootPageId' => $pw_root_id ) );
+wp_set_current_user( 3 );
+$rest_pw_root = wp_mem_mcp_request( 'GET', '/wiki/index' );
+mcp_assert( is_array( $rest_pw_root ) && 0 === (int) ( $rest_pw_root['rootPageId'] ?? -1 ) && array_key_exists( 'rootTitle', $rest_pw_root ) && null === $rest_pw_root['rootTitle'] && 0 === (int) ( $rest_pw_root['totalPages'] ?? -1 ), '#38 REST wiki index hides password-protected root ID and entries from reader' );
+$mcp_pw_root = mcp_call( 'get-wiki-index' );
+mcp_assert( 0 === $mcp_pw_root['rootPageId'] && null === $mcp_pw_root['rootTitle'] && 0 === $mcp_pw_root['totalPages'], '#38 MCP wiki index hides password-protected root ID and entries from reader' );
+
+wp_set_current_user( 1 );
+mcp_call( 'set-wiki-root', array( 'rootPageId' => $wiki_root_id ) );
 mcp_feature( 38 );
 
 // ---------------------------------------------------------------------------

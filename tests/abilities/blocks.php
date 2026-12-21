@@ -860,5 +860,56 @@ wp_set_current_user( 3 );
 $visible = mcp_call( 'get-document', array( 'pageId' => $public_index ) );
 mcp_assert( ! str_contains( $visible['html'], 'Secret Release Budget' ), 'Public reference discloses a private title' );
 mcp_assert( ! str_contains( $visible['html'], 'secret-release-budget' ), 'Public reference discloses a private slug' );
+
+// Regression #25: default labels update on rename while custom button text stays intact,
+// trashed targets are omitted, external buttons remain untouched, and grant changes toggle visibility.
+wp_set_current_user( 1 );
+$dyn_target  = $blocks_make_page( 'Initial Architecture', '<!-- wp:paragraph --><p>Arch body.</p><!-- /wp:paragraph -->' );
+$trash_btn_p = $blocks_make_page( 'Retired Playbook', '<!-- wp:paragraph --><p>To be trashed.</p><!-- /wp:paragraph -->' );
+$dyn_index   = $blocks_make_page(
+	'Dynamic Index',
+	'<!-- wp:buttons --><div class="wp-block-buttons"><!-- wp:button --><div class="wp-block-button"><a class="wp-block-button__link wp-element-button" href="https://example.test/external-guide">External Guide</a></div><!-- /wp:button --></div><!-- /wp:buttons -->'
+);
+mcp_call( 'insert-page-reference', array( 'pageId' => $dyn_index, 'targetPageId' => $dyn_target, 'kind' => 'page-link' ) );
+mcp_call( 'insert-page-reference', array( 'pageId' => $dyn_index, 'targetPageId' => $dyn_target, 'kind' => 'button', 'label' => 'Open Custom Arch' ) );
+mcp_call( 'insert-page-reference', array( 'pageId' => $dyn_index, 'targetPageId' => $trash_btn_p, 'kind' => 'button', 'label' => 'Read Retired Playbook' ) );
+
+// Rename target without editing Dynamic Index, and trash Retired Playbook.
+mcp_call( 'update-document', array( 'pageId' => $dyn_target, 'title' => 'Renamed Platform Architecture' ) );
+wp_trash_post( $trash_btn_p );
+
+$dyn_blocks = mcp_call( 'get-document-blocks', array( 'pageId' => $dyn_index ) );
+mcp_assert( 'Renamed Platform Architecture' === $dyn_blocks['blocks'][1]['attrs']['references'][0]['label'], '#25 default page-link label updates automatically on rename in MCP blocks' );
+mcp_assert( 'Open Custom Arch' === $dyn_blocks['blocks'][2]['attrs']['references'][0]['label'], '#25 deliberate custom button label is preserved after rename' );
+mcp_assert( empty( $dyn_blocks['blocks'][3]['attrs']['references'] ), '#25 trashed button reference is omitted from resolved MCP references' );
+mcp_assert( 'External Guide' === $dyn_blocks['blocks'][0]['attrs']['references'][0]['label'], '#25 external button link stays untouched' );
+
+wp_set_current_user( 3 );
+$dyn_reader_doc = mcp_call( 'get-document', array( 'pageId' => $dyn_index ) );
+mcp_assert( str_contains( $dyn_reader_doc['html'], 'Renamed Platform Architecture' ), '#25 reader HTML renders renamed default label' );
+mcp_assert( ! str_contains( $dyn_reader_doc['html'], 'Initial Architecture' ), '#25 stale pre-rename default label is replaced' );
+mcp_assert( str_contains( $dyn_reader_doc['html'], 'Open Custom Arch' ), '#25 reader HTML preserves deliberate custom button text' );
+mcp_assert( ! str_contains( $dyn_reader_doc['html'], 'Read Retired Playbook' ), '#25 reader HTML omits trashed static button reference' );
+mcp_assert( str_contains( $dyn_reader_doc['html'], 'External Guide' ), '#25 reader HTML keeps arbitrary external button link intact' );
+
+// Granting then revoking access to a private target toggles standalone reference visibility for reader.
+wp_set_current_user( 1 );
+wp_mem_sharing_save_grants(
+	$private_p,
+	array(
+		array( 'id' => 'grt_ref_25', 'page_id' => $private_p, 'user_id' => 3, 'level' => 'view', 'created_at' => time(), 'revoked_at' => 0 ),
+	)
+);
+wp_set_current_user( 3 );
+$granted_ref_doc = mcp_call( 'get-document', array( 'pageId' => $public_index ) );
+mcp_assert( str_contains( $granted_ref_doc['html'], 'Secret Release Budget' ), '#25 granted reader sees live title of shared private page reference' );
+
+wp_set_current_user( 1 );
+wp_mem_sharing_save_grants( $private_p, array() );
+wp_set_current_user( 3 );
+$revoked_ref_doc = mcp_call( 'get-document', array( 'pageId' => $public_index ) );
+mcp_assert( ! str_contains( $revoked_ref_doc['html'], 'Secret Release Budget' ), '#25 revoking access hides private page reference again' );
+mcp_assert( ! str_contains( $revoked_ref_doc['html'], 'Restricted page' ), '#25 signed-in reader without access sees no dead restricted button' );
+
 wp_set_current_user( 1 );
 mcp_feature( 25 );

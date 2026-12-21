@@ -1168,12 +1168,44 @@ function wp_mem_mcp_blocks_structured_attrs( array $block ): array {
 			if ( ! empty( $block['innerBlocks'] ) && is_array( $block['innerBlocks'] ) ) {
 				foreach ( $block['innerBlocks'] as $child ) {
 					if ( is_array( $child ) && 'core/navigation-link' === ( $child['blockName'] ?? '' ) ) {
-						$c_attrs = is_array( $child['attrs'] ?? null ) ? $child['attrs'] : array();
-						$refs[]  = array(
+						$c_attrs     = is_array( $child['attrs'] ?? null ) ? $child['attrs'] : array();
+						$target_id   = isset( $c_attrs['id'] ) ? absint( $c_attrs['id'] ) : 0;
+						$saved_label = (string) ( $c_attrs['label'] ?? '' );
+						$saved_url   = (string) ( $c_attrs['url'] ?? '' );
+
+						if ( $target_id <= 0 && '' !== $saved_url && function_exists( 'wp_mem_feature_25_resolve_url_to_page_info' ) ) {
+							$url_info = wp_mem_feature_25_resolve_url_to_page_info( $saved_url );
+							if ( $url_info['is_internal_page'] ) {
+								$target_id = $url_info['page_id'];
+							}
+						}
+
+						if ( ( $target_id > 0 || 'page' === ( $c_attrs['type'] ?? '' ) ) && function_exists( 'wp_mem_feature_25_resolve_reference' ) ) {
+							$resolved = wp_mem_feature_25_resolve_reference(
+								$target_id,
+								$saved_label,
+								$saved_url,
+								'page-link',
+								get_current_user_id(),
+								! empty( $c_attrs['metadata']['wpMemDefaultLabel'] )
+							);
+							if ( ! $resolved['visible'] ) {
+								continue;
+							}
+							$refs[] = array(
+								'kind'         => 'page-link',
+								'targetPageId' => $resolved['target_id'],
+								'label'        => $resolved['label'],
+								'url'          => $resolved['url'],
+							);
+							continue;
+						}
+
+						$refs[] = array(
 							'kind'         => 'page-link',
-							'targetPageId' => isset( $c_attrs['id'] ) ? absint( $c_attrs['id'] ) : 0,
-							'label'        => (string) ( $c_attrs['label'] ?? '' ),
-							'url'          => (string) ( $c_attrs['url'] ?? '' ),
+							'targetPageId' => $target_id,
+							'label'        => $saved_label,
+							'url'          => $saved_url,
 						);
 					}
 				}
@@ -1186,15 +1218,51 @@ function wp_mem_mcp_blocks_structured_attrs( array $block ): array {
 			if ( ! empty( $block['innerBlocks'] ) && is_array( $block['innerBlocks'] ) ) {
 				foreach ( $block['innerBlocks'] as $child ) {
 					if ( is_array( $child ) && 'core/button' === ( $child['blockName'] ?? '' ) ) {
-						$c_html = (string) ( $child['innerHTML'] ?? '' );
-						$href   = '';
-						$label  = trim( html_entity_decode( wp_strip_all_tags( $c_html ), ENT_QUOTES | ENT_HTML5, 'UTF-8' ) );
+						$c_attrs = is_array( $child['attrs'] ?? null ) ? $child['attrs'] : array();
+						$c_html  = (string) ( $child['innerHTML'] ?? '' );
+						$href    = '';
+						$label   = trim( html_entity_decode( wp_strip_all_tags( $c_html ), ENT_QUOTES | ENT_HTML5, 'UTF-8' ) );
 						if ( preg_match( '/<a\b[^>]*\bhref\s*=\s*"([^"]*)"/i', $c_html, $m ) ) {
 							$href = html_entity_decode( $m[1], ENT_QUOTES | ENT_HTML5, 'UTF-8' );
 						}
-						$target_id = '' !== $href && function_exists( 'wp_mem_feature_26_resolve_internal_url_to_page_id' )
-							? wp_mem_feature_26_resolve_internal_url_to_page_id( $href )
-							: 0;
+
+						$is_internal_page = false;
+						$target_id        = 0;
+						if ( isset( $c_attrs['metadata']['wpMemTargetPageId'] ) && is_numeric( $c_attrs['metadata']['wpMemTargetPageId'] ) ) {
+							$is_internal_page = true;
+							$target_id        = absint( $c_attrs['metadata']['wpMemTargetPageId'] );
+						} elseif ( '' !== $href && function_exists( 'wp_mem_feature_25_resolve_url_to_page_info' ) ) {
+							$url_info = wp_mem_feature_25_resolve_url_to_page_info( $href );
+							if ( $url_info['is_internal_page'] ) {
+								$is_internal_page = true;
+								$target_id        = $url_info['page_id'];
+							}
+						} elseif ( '' !== $href && function_exists( 'wp_mem_feature_26_resolve_internal_url_to_page_id' ) ) {
+							$target_id        = wp_mem_feature_26_resolve_internal_url_to_page_id( $href );
+							$is_internal_page = $target_id > 0;
+						}
+
+						if ( $is_internal_page && function_exists( 'wp_mem_feature_25_resolve_reference' ) ) {
+							$resolved = wp_mem_feature_25_resolve_reference(
+								$target_id,
+								$label,
+								$href,
+								'button',
+								get_current_user_id(),
+								! empty( $c_attrs['metadata']['wpMemDefaultLabel'] )
+							);
+							if ( ! $resolved['visible'] ) {
+								continue;
+							}
+							$refs[] = array(
+								'kind'         => 'button',
+								'targetPageId' => $resolved['target_id'],
+								'label'        => $resolved['label'],
+								'url'          => $resolved['url'],
+							);
+							continue;
+						}
+
 						$refs[] = array(
 							'kind'         => 'button',
 							'targetPageId' => $target_id,
@@ -1726,16 +1794,21 @@ function wp_mem_mcp_blocks_reference( WP_Post $target ): array {
  * @param string  $label  Display label.
  * @return array<string, mixed>
  */
-function wp_mem_mcp_blocks_build_page_link( WP_Post $target, string $url, string $label ): array {
+function wp_mem_mcp_blocks_build_page_link( WP_Post $target, string $url, string $label, bool $is_default_label = false ): array {
+	$attrs = array(
+		'label' => $label,
+		'type'  => 'page',
+		'id'    => (int) $target->ID,
+		'url'   => $url,
+		'kind'  => 'post-type',
+	);
+	if ( $is_default_label ) {
+		$attrs['metadata'] = array( 'wpMemDefaultLabel' => true );
+	}
+
 	$nav_link = array(
 		'blockName'    => 'core/navigation-link',
-		'attrs'        => array(
-			'label' => $label,
-			'type'  => 'page',
-			'id'    => (int) $target->ID,
-			'url'   => $url,
-			'kind'  => 'post-type',
-		),
+		'attrs'        => $attrs,
 		'innerBlocks'  => array(),
 		'innerHTML'    => '',
 		'innerContent' => array(),
@@ -1753,15 +1826,25 @@ function wp_mem_mcp_blocks_build_page_link( WP_Post $target, string $url, string
 /**
  * Build a standalone core/buttons + core/button page reference block.
  *
- * @param string $url   Validated destination URL.
- * @param string $label Display label.
+ * @param string       $url              Validated destination URL.
+ * @param string       $label            Display label.
+ * @param WP_Post|null $target           Optional target page for stable entity metadata.
+ * @param bool         $is_default_label Whether the label defaulted to the target title.
  * @return array<string, mixed>
  */
-function wp_mem_mcp_blocks_build_button( string $url, string $label ): array {
+function wp_mem_mcp_blocks_build_button( string $url, string $label, ?WP_Post $target = null, bool $is_default_label = false ): array {
 	$btn_html = '<div class="wp-block-button"><a class="wp-block-button__link wp-element-button" href="' . esc_url( $url ) . '">' . esc_html( $label ) . '</a></div>';
-	$button   = array(
+	$attrs    = array();
+	if ( $target instanceof WP_Post ) {
+		$meta = array( 'wpMemTargetPageId' => (int) $target->ID );
+		if ( $is_default_label ) {
+			$meta['wpMemDefaultLabel'] = true;
+		}
+		$attrs['metadata'] = $meta;
+	}
+	$button = array(
 		'blockName'    => 'core/button',
-		'attrs'        => array(),
+		'attrs'        => $attrs,
 		'innerBlocks'  => array(),
 		'innerHTML'    => $btn_html,
 		'innerContent' => array( $btn_html ),
@@ -3920,17 +4003,18 @@ function wp_mem_mcp_blocks_exec_insert_page_reference( array $input ) {
 		);
 	}
 
-	$kind      = $input['kind'] ?? 'page-link';
-	$reference = wp_mem_mcp_blocks_reference( $target );
-	$url       = $reference['url'];
-	$label     = isset( $input['label'] ) && '' !== trim( (string) $input['label'] )
+	$kind             = $input['kind'] ?? 'page-link';
+	$reference        = wp_mem_mcp_blocks_reference( $target );
+	$url              = $reference['url'];
+	$has_custom_label = isset( $input['label'] ) && '' !== trim( (string) $input['label'] );
+	$label            = $has_custom_label
 		? sanitize_text_field( (string) $input['label'] )
 		: $reference['label'];
 
 	if ( 'button' === $kind ) {
-		$ref_block = wp_mem_mcp_blocks_build_button( $url, $label );
+		$ref_block = wp_mem_mcp_blocks_build_button( $url, $label, $target, ! $has_custom_label );
 	} elseif ( 'page-link' === $kind ) {
-		$ref_block = wp_mem_mcp_blocks_build_page_link( $target, $url, $label );
+		$ref_block = wp_mem_mcp_blocks_build_page_link( $target, $url, $label, ! $has_custom_label );
 	} else {
 		return new WP_Error( 'wp_mem_invalid_reference_kind', __( 'Unsupported standalone reference kind.', 'wp-mem' ), array( 'status' => 400 ) );
 	}

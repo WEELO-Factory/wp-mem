@@ -7,7 +7,28 @@ const CATEGORY_TO_SECTION = Object.freeze({
 const VALID_REVIEW_STATUSES = new Set(['verified', 'needs_review']);
 
 function isReadablePage(page, viewerId) {
-    return Boolean(page) && !page.deleted && Array.isArray(page.readers) && page.readers.includes(viewerId);
+    if (!page || page.deleted) {
+        return false;
+    }
+    const editors = Array.isArray(page.editors) ? page.editors : [];
+    const isEditor = editors.includes(viewerId);
+    if (page.passwordProtected && !isEditor && !page.passwordUnlocked) {
+        return false;
+    }
+    if (Array.isArray(page.readers) && page.readers.includes(viewerId)) {
+        return true;
+    }
+    if (Array.isArray(page.grants)) {
+        return page.grants.some(
+            (grant) =>
+                grant &&
+                grant.userId === viewerId &&
+                !grant.revoked &&
+                !grant.expired &&
+                ['read', 'view', 'comment', 'edit'].includes(grant.level ?? 'read'),
+        );
+    }
+    return false;
 }
 
 function cloneWikiPage(page) {
@@ -53,7 +74,7 @@ export function buildWikiIndex({ viewerId, rootPageId, pages = [] } = {}) {
     const rootPage = pageById.get(rootPageId);
     if (!isReadablePage(rootPage, viewerId)) {
         return {
-            rootPageId,
+            rootPageId: null,
             rootTitle: null,
             totalPages: 0,
             countsByStatus,

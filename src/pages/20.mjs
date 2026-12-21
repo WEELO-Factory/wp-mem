@@ -14,11 +14,29 @@ export function canViewPage(page, viewer) {
     const allowedUserIds = Array.isArray(page.allowedUserIds) ? page.allowedUserIds : [];
     const hasExplicitAllowList = allowedUserIds.length > 0;
     const isAllowedUser = viewerId != null && allowedUserIds.includes(viewerId);
+    const grants = Array.isArray(page.grants) ? page.grants : [];
+    const hasActiveGrant =
+        viewerId != null &&
+        grants.some(
+            (grant) =>
+                grant &&
+                grant.userId === viewerId &&
+                !grant.revoked &&
+                !grant.expired &&
+                ['read', 'view', 'comment', 'edit'].includes(grant.level ?? 'read'),
+        );
+
+    if (page.passwordProtected && !isElevated && !isAuthor && !page.passwordUnlocked) {
+        return false;
+    }
 
     const isPrivate = page.visibility === 'private' || page.status === 'private';
     if (isPrivate) {
         if (viewerId == null) {
             return false;
+        }
+        if (hasActiveGrant) {
+            return true;
         }
         if (hasExplicitAllowList) {
             if (!isAllowedUser && !isAuthor) {
@@ -30,7 +48,7 @@ export function canViewPage(page, viewer) {
     }
 
     if (page.status !== 'published' && page.status !== 'private') {
-        if (!isElevated && !isAuthor) {
+        if (!isElevated && !isAuthor && !hasActiveGrant) {
             return false;
         }
     }

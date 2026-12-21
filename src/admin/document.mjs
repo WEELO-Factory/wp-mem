@@ -621,6 +621,61 @@ export function restoreFindContext(snapshot, options = {}) {
 }
 
 /**
+ * Parse a same-origin workspace reader link (`#/read/{id}` or `https://site/#/read/{id}`)
+ * into its target document ID so the reader can navigate without a full reload (#379).
+ *
+ * @param {string|null|undefined} href
+ * @param {string} [expectedOrigin]
+ * @returns {number|null}
+ */
+export function parseWorkspaceReadLink(href, expectedOrigin = '') {
+	if (typeof href !== 'string') {
+		return null;
+	}
+	const trimmed = href.trim();
+	if (!trimmed) {
+		return null;
+	}
+	if (trimmed.startsWith('#/read/')) {
+		const match = /^#\/read\/([1-9]\d*)(?:$|[/?#])/.exec(trimmed);
+		return match ? Number(match[1]) : null;
+	}
+	if (!expectedOrigin) {
+		return null;
+	}
+	try {
+		const parsed = new URL(trimmed, expectedOrigin);
+		if (parsed.origin !== expectedOrigin) {
+			return null;
+		}
+		const match = /^#\/read\/([1-9]\d*)(?:$|[/?#])/.exec(parsed.hash || '');
+		return match ? Number(match[1]) : null;
+	} catch {
+		return null;
+	}
+}
+
+/**
+ * Format concise secondary context for a related page link in the workspace reader (#379).
+ *
+ * @param {{ status?: string, statusLabel?: string, relationLabel?: string }|null|undefined} item
+ * @returns {string}
+ */
+export function formatRelatedPageInfo(item) {
+	if (!item || typeof item !== 'object') {
+		return '';
+	}
+	const parts = [];
+	if (item.status && item.status !== 'publish' && item.statusLabel) {
+		parts.push(item.statusLabel);
+	}
+	if (item.relationLabel) {
+		parts.push(item.relationLabel);
+	}
+	return parts.join(' · ');
+}
+
+/**
  * Extract a decoded in-document anchor ID from a URL hash fragment.
  * Workspace hash routes (`#/...`) and empty fragments return an empty string.
  *
@@ -670,6 +725,37 @@ export function findAnchorTarget(container, anchor) {
 		}
 	}
 	return null;
+}
+
+/**
+ * Determine how the editor should navigate after duplicating a page (#23).
+ *
+ * Embedded workspace editors route through the workspace editor view so native
+ * admin chrome never loads inside the workspace iframe.
+ *
+ * @param {{ embedded?: boolean, hasParent?: boolean, response?: { id?: number, editUrl?: string, embedEditUrl?: string }, origin?: string }} input
+ * @returns {{ mode: 'workspace'|'location'|'none', pageId?: number, url?: string }}
+ */
+export function resolveDuplicateDestination(input = {}) {
+	const { embedded = false, hasParent = false, response = null, origin = '' } = input || {};
+	if (!response || typeof response !== 'object') {
+		return { mode: 'none' };
+	}
+
+	const copyId = Number(response.id);
+	if (embedded && hasParent && Number.isInteger(copyId) && copyId > 0) {
+		return { mode: 'workspace', pageId: copyId };
+	}
+
+	const candidate = embedded
+		? response.embedEditUrl || response.editUrl || ''
+		: response.editUrl || '';
+
+	if (candidate && (!origin || isSafeSameOriginUrl(candidate, origin))) {
+		return { mode: 'location', url: candidate };
+	}
+
+	return { mode: 'none' };
 }
 
 /**

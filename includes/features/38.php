@@ -165,6 +165,10 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 		/**
 		 * Determine whether a user is allowed to read a given WordPress page.
 		 *
+		 * Uses the same object-level read decision as the workspace reader (including
+		 * active page-scoped sharing grants and password-lock enforcement) so wiki
+		 * visibility never disagrees with the workspace document reader.
+		 *
 		 * @param WP_Post|int $page    Page object or ID.
 		 * @param int         $user_id Optional user ID (defaults to current user).
 		 * @return bool
@@ -179,28 +183,40 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 				return false;
 			}
 
-			$resolved_user_id = $user_id > 0 ? (int) $user_id : get_current_user_id();
+			if ( function_exists( 'wp_mem_tree_is_record' ) && wp_mem_tree_is_record( (int) $post->ID ) ) {
+				return false;
+			}
+
+			$current_user_id  = (int) get_current_user_id();
+			$resolved_user_id = $user_id > 0 ? (int) $user_id : $current_user_id;
 			$allowed          = false;
 
-			if ( 'publish' === $post->post_status ) {
-				if ( $resolved_user_id > 0 ) {
-					$allowed = user_can( $resolved_user_id, 'read_post', $post->ID );
-				} else {
-					$allowed = function_exists( 'is_post_publicly_viewable' )
-						? is_post_publicly_viewable( $post )
-						: true;
-				}
-			} elseif ( 'private' === $post->post_status ) {
-				$allowed = $resolved_user_id > 0 && user_can( $resolved_user_id, 'read_post', $post->ID );
+			if ( $resolved_user_id <= 0 ) {
+				$allowed = 'publish' === $post->post_status
+					&& empty( $post->post_password )
+					&& ( ! function_exists( 'is_post_publicly_viewable' ) || is_post_publicly_viewable( $post ) );
+			} elseif ( ! user_can( $resolved_user_id, 'read' ) ) {
+				$allowed = false;
+			} elseif ( ! empty( $post->post_password )
+				&& ! user_can( $resolved_user_id, 'edit_post', $post->ID )
+				&& ( $resolved_user_id !== $current_user_id || ! function_exists( 'post_password_required' ) || post_password_required( $post ) )
+			) {
+				$allowed = false;
+			} elseif ( $resolved_user_id === $current_user_id && function_exists( 'wp_mem_document_can_read' ) ) {
+				$allowed = (bool) wp_mem_document_can_read( $post );
+			} elseif ( function_exists( 'wp_mem_sharing_can' ) ) {
+				$allowed = (bool) wp_mem_sharing_can( $post->ID, 'read', $resolved_user_id );
+			} elseif ( 'publish' === $post->post_status || 'private' === $post->post_status ) {
+				$allowed = user_can( $resolved_user_id, 'read_post', $post->ID );
 			} else {
 				// Drafts, pending, future, and custom non-published statuses require edit capability.
-				$allowed = $resolved_user_id > 0 && user_can( $resolved_user_id, 'edit_post', $post->ID );
+				$allowed = user_can( $resolved_user_id, 'edit_post', $post->ID );
 			}
 
 			/**
 			 * Filter whether a user can read a page in the wp-mem wiki index.
 			 *
-			 * @param bool $allowed          Default WordPress capability result.
+			 * @param bool $allowed          Default workspace/WordPress capability result.
 			 * @param int  $page_id          Page post ID.
 			 * @param int  $resolved_user_id User ID being evaluated.
 			 */
@@ -247,6 +263,19 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 		}
 
 		/**
+		 * Return plain-text page title consistent with the workspace document reader.
+		 *
+		 * @param WP_Post $page Page post object.
+		 * @return string
+		 */
+		private static function safe_page_title( WP_Post $page ) {
+			if ( function_exists( 'wp_mem_document_safe_title' ) ) {
+				return wp_mem_document_safe_title( $page );
+			}
+			return get_the_title( $page );
+		}
+
+		/**
 		 * Format review metadata for a single accessible page.
 		 *
 		 * @param WP_Post $page    Page object.
@@ -272,7 +301,7 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 
 			return array(
 				'id'             => (int) $page->ID,
-				'title'          => get_the_title( $page ),
+				'title'          => self::safe_page_title( $page ),
 				'url'            => get_permalink( $page ),
 				'editUrl'        => $can_review ? get_edit_post_link( $page->ID, 'raw' ) : null,
 				'path'           => $path,
@@ -287,7 +316,74 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 		}
 
 		/**
+		 * Return wiki membership and review context for the workspace document reader
+		 * without disclosing an inaccessible wiki root.
+		 *
+		 * @param WP_Post $page    Readable page post.
+		 * @param int     $user_id Optional viewer user ID.
+		 * @return array<string, mixed>|null
+		 */
+		public static function get_page_review_context( WP_Post $page, $user_id = 0 ) {
+			if ( 'page' !== $page->post_type || ! self::can_read_page( $page, $user_id ) ) {
+				return null;
+			}
+
+			$resolved_user_id = $user_id > 0 ? (int) $user_id : (int) get_current_user_id();
+			$root_id          = self::get_root_page_id();
+			$root_post        = $root_id > 0 ? get_post( $root_id ) : null;
+			$root_readable    = ( $root_post instanceof WP_Post ) && self::can_read_page( $root_post, $resolved_user_id );
+
+			$accessible_root_id    = $root_readable ? (int) $root_post->ID : 0;
+			$accessible_root_title = $root_readable ? self::safe_page_title( $root_post ) : null;
+			$is_root               = $root_readable && (int) $page->ID === (int) $root_post->ID;
+
+			$category      = self::sanitize_category( get_post_meta( $page->ID, self::META_CATEGORY, true ) );
+			$review_status = self::sanitize_review_status( get_post_meta( $page->ID, self::META_REVIEW_STATUS, true ) );
+
+			$under_root = false;
+			if ( $root_readable && ! $is_root ) {
+				$cursor  = (int) $page->post_parent;
+				$visited = array( (int) $page->ID => true );
+				while ( $cursor > 0 && ! isset( $visited[ $cursor ] ) ) {
+					if ( $cursor === $accessible_root_id ) {
+						$under_root = true;
+						break;
+					}
+					$visited[ $cursor ] = true;
+					$parent             = get_post( $cursor );
+					$cursor             = ( $parent instanceof WP_Post && 'page' === $parent->post_type ) ? (int) $parent->post_parent : 0;
+				}
+			}
+
+			$in_wiki = $under_root && '' !== $category;
+
+			if ( ! $is_root && ! $in_wiki && '' === $category && '' === $review_status ) {
+				return null;
+			}
+
+			$entry = self::format_page_entry( $page, array( self::safe_page_title( $page ) ), $resolved_user_id );
+
+			return array(
+				'isRoot'            => $is_root,
+				'inWiki'            => $in_wiki,
+				'rootPageId'        => $accessible_root_id,
+				'rootTitle'         => $accessible_root_title,
+				'category'          => $entry['wikiCategory'],
+				'reviewStatus'      => $entry['reviewStatus'],
+				'reviewStatusLabel' => self::format_status_label( $entry['reviewStatus'] ),
+				'reviewedBy'        => $entry['reviewedBy'],
+				'reviewedByName'    => $entry['reviewedByName'],
+				'reviewedAt'        => $entry['reviewedAt'],
+				'reviewNote'        => $entry['reviewNote'],
+				'canReview'         => $entry['canReview'],
+			);
+		}
+
+		/**
 		 * Build a capability-filtered wiki index under the configured or given root page.
+		 *
+		 * Applies workspace object-level read checks to the root, entries, ancestor paths,
+		 * metadata, and counts before grouping so restricted pages never leak.
 		 *
 		 * @param int $root_page_id Optional wiki root page ID.
 		 * @param int $user_id      Optional viewer user ID.
@@ -298,7 +394,7 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 			$resolved_user_id = $user_id > 0 ? (int) $user_id : get_current_user_id();
 
 			$empty_index = array(
-				'rootPageId'     => $resolved_root_id,
+				'rootPageId'     => 0,
 				'rootTitle'      => null,
 				'totalPages'     => 0,
 				'countsByStatus' => array(
@@ -374,7 +470,7 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 
 				while ( $current instanceof WP_Post ) {
 					if ( self::can_read_page( $current, $resolved_user_id ) ) {
-						$readable_chain[] = get_the_title( $current );
+						$readable_chain[] = self::safe_page_title( $current );
 					}
 
 					if ( (int) $current->ID === $resolved_root_id ) {
@@ -409,7 +505,7 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 
 			return array(
 				'rootPageId'     => $resolved_root_id,
-				'rootTitle'      => get_the_title( $root_post ),
+				'rootTitle'      => self::safe_page_title( $root_post ),
 				'totalPages'     => $total,
 				'countsByStatus' => $counts,
 				'sections'       => $sections,
@@ -905,6 +1001,10 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 						'reviewedMeta'   => __( 'Last reviewed by %1$s on %2$s', 'wp-mem' ),
 						'notReviewed'    => __( 'Not yet reviewed.', 'wp-mem' ),
 						'edit'           => __( 'Edit', 'wp-mem' ),
+						'reviewNote'     => __( 'Review note', 'wp-mem' ),
+						'reviewNoteFor'  => __( 'for %s', 'wp-mem' ),
+						'optionalNote'   => __( 'Optional note', 'wp-mem' ),
+						'readOnly'       => __( 'Read only', 'wp-mem' ),
 					),
 				)
 			);
@@ -988,7 +1088,7 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 				}
 			}
 			?>
-			<div class="wrap" data-wp-mem-wiki-index data-root-page-id="<?php echo esc_attr( (string) $root_page_id ); ?>">
+			<div class="wrap" data-wp-mem-wiki-index data-root-page-id="<?php echo esc_attr( (string) $index['rootPageId'] ); ?>">
 				<h1><?php esc_html_e( 'Team Wiki', 'wp-mem' ); ?></h1>
 
 				<p class="description" role="status" aria-live="polite" data-wp-mem-wiki-feedback>
@@ -1137,7 +1237,21 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 														<input type="hidden" name="action" value="wp_mem_wiki_set_review" />
 														<input type="hidden" name="page_id" value="<?php echo esc_attr( (string) $item['id'] ); ?>" />
 														<?php wp_nonce_field( 'wp_mem_wiki_set_review' ); ?>
+														<label for="wp-mem-wiki-note-<?php echo esc_attr( (string) $item['id'] ); ?>"><?php
+															echo esc_html__( 'Review note', 'wp-mem' ) . ' ';
+															printf(
+																'<span class="screen-reader-text">%s</span>',
+																esc_html(
+																	sprintf(
+																		/* translators: %s: Page title. */
+																		__( 'for %s', 'wp-mem' ),
+																		(string) $item['title']
+																	)
+																)
+															);
+														?></label>
 														<input
+															id="wp-mem-wiki-note-<?php echo esc_attr( (string) $item['id'] ); ?>"
 															type="text"
 															name="note"
 															value="<?php echo esc_attr( (string) $item['reviewNote'] ); ?>"

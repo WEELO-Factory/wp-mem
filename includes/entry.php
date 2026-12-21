@@ -221,8 +221,43 @@ function wp_mem_entry_frontend() {
 		return;
 	}
 
-	$home = wp_mem_entry_is_home();
-	$post = get_queried_object();
+	$home        = wp_mem_entry_is_home();
+	$post        = get_queried_object();
+	$is_document = is_singular( array( 'post', 'page' ) ) && $post instanceof WP_Post && ! post_password_required( $post );
+
+	// Allow signed-in readers with a page-scoped grant to open a shared page directly by permalink or page_id.
+	if ( ! $home && ! $is_document && is_404() && is_user_logged_in() && current_user_can( 'read' )
+		&& function_exists( 'wp_mem_document_get_page' ) && function_exists( 'wp_mem_document_can_read' ) ) {
+		$shared_candidate = null;
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only document lookup gated by wp_mem_document_can_read().
+		if ( isset( $_GET['page_id'] ) && is_numeric( $_GET['page_id'] ) ) {
+			$shared_candidate = wp_mem_document_get_page( absint( $_GET['page_id'] ) );
+		} elseif ( isset( $_GET['p'] ) && is_numeric( $_GET['p'] ) ) {
+			// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only document lookup gated by wp_mem_document_can_read().
+			$shared_candidate = wp_mem_document_get_page( absint( $_GET['p'] ) );
+		} elseif ( function_exists( 'wp_mem_feature_22_extract_request_path' ) ) {
+			$rel_path = wp_mem_feature_22_extract_request_path();
+			if ( '' !== $rel_path ) {
+				$by_path = get_page_by_path( $rel_path, OBJECT, 'page' );
+				if ( $by_path instanceof WP_Post ) {
+					$shared_candidate = $by_path;
+				}
+			}
+		}
+
+		if ( $shared_candidate instanceof WP_Post
+			&& in_array( $shared_candidate->post_type, array( 'post', 'page' ), true )
+			&& wp_mem_document_can_read( $shared_candidate ) ) {
+			$post        = $shared_candidate;
+			$is_document = true;
+			// Prevent core's 404 permalink guesser from redirecting a resolved shared page.
+			if ( isset( $GLOBALS['wp_query'] ) && $GLOBALS['wp_query'] instanceof WP_Query
+				&& ! isset( $_GET['page_id'] ) && ! isset( $_GET['p'] ) ) {
+				$GLOBALS['wp_query']->is_404 = false;
+			}
+		}
+	}
+
 	$public_home = $home && 'page' === get_option( 'show_on_front' ) && $post instanceof WP_Post
 		&& 'page' === $post->post_type && (int) get_option( 'page_on_front' ) === $post->ID
 		&& 'publish' === $post->post_status && '' === $post->post_password;
@@ -237,7 +272,7 @@ function wp_mem_entry_frontend() {
 				: ( isset( $_GET['wp_mem_invite'] ) || isset( $_GET['wp_mem_share'] ) ),
 			'loggedIn'   => is_user_logged_in(),
 			'canRead'    => current_user_can( 'read' ),
-			'document'   => is_singular( array( 'post', 'page' ) ) && $post instanceof WP_Post && ! post_password_required( $post ),
+			'document'   => $is_document,
 		)
 	);
 	if ( 'native' === $route ) {

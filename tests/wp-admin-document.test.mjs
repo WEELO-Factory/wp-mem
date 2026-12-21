@@ -1,8 +1,11 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 import { casesFor } from './support/unit.mjs';
 import { createWorkspace } from '../src/admin/boot.mjs';
 import * as documentModule from '../src/admin/document.mjs';
+import * as wikiModule from '../src/admin/wiki.mjs';
 
 const check = casesFor('admin/document');
 
@@ -755,4 +758,157 @@ test('#27 parseDocumentAnchor and findAnchorTarget handle encoded, malformed, mi
     assert.equal(documentModule.findAnchorTarget(container, 'missing-anchor'), null);
     assert.equal(documentModule.findAnchorTarget(container, ''), null);
     assert.equal(documentModule.findAnchorTarget(null, 'block-b-123'), null);
+});
+
+test('#23 resolveDuplicateDestination routes embedded workspace editors into workspace and native editors to editUrl', () => {
+    const response = {
+        id: 88,
+        editUrl: 'https://demo.invalid/wp-admin/post.php?post=88&action=edit',
+        embedEditUrl: 'https://demo.invalid/wp-admin/post.php?post=88&action=edit&wp_mem_embed=1',
+    };
+
+    assert.deepStrictEqual(
+        documentModule.resolveDuplicateDestination({
+            embedded: true,
+            hasParent: true,
+            response,
+            origin: 'https://demo.invalid',
+        }),
+        { mode: 'workspace', pageId: 88 }
+    );
+
+    assert.deepStrictEqual(
+        documentModule.resolveDuplicateDestination({
+            embedded: true,
+            hasParent: false,
+            response,
+            origin: 'https://demo.invalid',
+        }),
+        { mode: 'location', url: response.embedEditUrl }
+    );
+
+    assert.deepStrictEqual(
+        documentModule.resolveDuplicateDestination({
+            embedded: false,
+            hasParent: false,
+            response,
+            origin: 'https://demo.invalid',
+        }),
+        { mode: 'location', url: response.editUrl }
+    );
+
+    assert.deepStrictEqual(
+        documentModule.resolveDuplicateDestination({
+            embedded: false,
+            hasParent: false,
+            response: { id: 88, editUrl: 'https://evil.invalid/wp-admin/post.php?post=88' },
+            origin: 'https://demo.invalid',
+        }),
+        { mode: 'none' }
+    );
+});
+
+test('#23 PHP duplicate metadata filter strictly allowlists eligible page settings and drops collaboration state', () => {
+    const file = fileURLToPath(new URL('../includes/features/23.php', import.meta.url));
+    const sampleMeta = {
+        _wp_page_template: ['brief.php'],
+        _thumbnail_id: ['901'],
+        footnotes: ['[]'],
+        _wp_mem_icon: ['page'],
+        _wp_mem_visibility: ['private'],
+        _wp_mem_sharing_grants: ['a:1:{i:0;a:1:{s:7:"user_id";i:3;}}'],
+        _wp_mem_sharing_links: ['a:0:{}'],
+        _wp_mem_sharing_invites: ['a:0:{}'],
+        _wp_mem_editorial_notes: ['a:1:{i:0;s:4:"note";}'],
+        _wp_mem_collab_revision: ['4'],
+        _wp_mem_resharing_policy: ['owner_only'],
+        _wp_mem_explicit_public: ['1'],
+        _wp_mem_wiki_review_status: ['verified'],
+        _wp_mem_old_page_path: ['product/brief'],
+    };
+    const out = execFileSync(
+        'php',
+        [
+            '-r',
+            `
+            define('ABSPATH', dirname($argv[1]) . '/');
+            require $argv[1];
+            $meta = json_decode(stream_get_contents(STDIN), true, 512, JSON_THROW_ON_ERROR);
+            echo json_encode(wp_mem_feature_23_filter_duplicate_meta($meta), JSON_THROW_ON_ERROR);
+            `,
+            file,
+        ],
+        { input: JSON.stringify(sampleMeta), encoding: 'utf8' }
+    );
+    assert.deepStrictEqual(JSON.parse(out), {
+        _wp_page_template: ['brief.php'],
+        _thumbnail_id: ['901'],
+        footnotes: ['[]'],
+        _wp_mem_icon: ['page'],
+        _wp_mem_visibility: ['private'],
+    });
+});
+
+test('#22 PHP path normalization handles nested paths, PATHINFO index.php prefixes, and subdirectory home URLs', () => {
+    const file = fileURLToPath(new URL('../includes/features/22.php', import.meta.url));
+    const out = execFileSync(
+        'php',
+        [
+            '-r',
+            `
+            define('ABSPATH', dirname($argv[1]) . '/');
+            require $argv[1];
+            echo json_encode([
+                'nested' => wp_mem_feature_22_normalize_path('/Product/API-Spec/Auth-Flow/?ref=1#sec'),
+                'pathinfo' => wp_mem_feature_22_normalize_path('/index.php/Engineering/Overview/'),
+                'subdir' => wp_mem_feature_22_extract_request_path('/team/product/overview/?x=1', 'https://demo.invalid/team/'),
+            ], JSON_THROW_ON_ERROR);
+            `,
+            file,
+        ],
+        { encoding: 'utf8' }
+    );
+    assert.deepStrictEqual(JSON.parse(out), {
+        nested: 'product/api-spec/auth-flow',
+        pathinfo: 'engineering/overview',
+        subdir: 'product/overview',
+    });
+});
+
+test('#38 workspace wiki helpers format status badges, reviewer metadata, and accessible note labels', () => {
+    assert.equal(wikiModule.wikiStatusLabel('verified'), 'Verified');
+    assert.equal(wikiModule.wikiStatusLabel('needs_review'), 'Needs review');
+    assert.equal(wikiModule.wikiStatusLabel(null), 'Unreviewed');
+    assert.equal(wikiModule.wikiNoteLabel('Deployment Guide'), 'Review note for Deployment Guide');
+    assert.equal(wikiModule.wikiNoteLabel(''), 'Review note for (Untitled)');
+    assert.equal(
+        wikiModule.wikiReviewedSummary({ reviewedByName: 'Alice', reviewedAt: '2026-04-12T10:00:00Z' }),
+        'Last reviewed by Alice on 2026-04-12T10:00:00Z'
+    );
+    assert.equal(wikiModule.wikiReviewedSummary({}), 'Not yet reviewed.');
+});
+
+test('#25 parseWorkspaceReadLink and formatRelatedPageInfo support contextual planning navigation (#379)', () => {
+    assert.equal(documentModule.parseWorkspaceReadLink('#/read/42', 'https://demo.invalid'), 42);
+    assert.equal(
+        documentModule.parseWorkspaceReadLink('https://demo.invalid/#/read/91', 'https://demo.invalid'),
+        91
+    );
+    assert.equal(
+        documentModule.parseWorkspaceReadLink('https://demo.invalid/wp-admin/admin.php?page=wp-mem#/read/77', 'https://demo.invalid'),
+        77
+    );
+    assert.equal(
+        documentModule.parseWorkspaceReadLink('https://external.invalid/#/read/42', 'https://demo.invalid'),
+        null
+    );
+    assert.equal(documentModule.parseWorkspaceReadLink('/product/api-spec/', 'https://demo.invalid'), null);
+    assert.equal(
+        documentModule.formatRelatedPageInfo({ status: 'draft', statusLabel: 'Draft', relationLabel: 'Under Workshop Plan' }),
+        'Draft · Under Workshop Plan'
+    );
+    assert.equal(
+        documentModule.formatRelatedPageInfo({ status: 'publish', statusLabel: 'Published', relationLabel: 'Links here' }),
+        'Links here'
+    );
 });

@@ -1643,3 +1643,367 @@ check(
     },
     [],
 );
+
+// #22 – Regression cases: descendant paths, duplicate slugs, successive moves, and access changes
+check(
+    22,
+    'resolvePagePath',
+    'Resolving an old descendant path after successive moves returns a single-hop 301 directly to the current path.',
+    {
+        pages: [
+            { id: 10, title: 'Product', slug: 'product', parentId: null, path: '/product', status: 'published' },
+            { id: 11, title: 'Engineering', slug: 'engineering', parentId: null, path: '/engineering', status: 'published' },
+            { id: 12, title: 'API Spec', slug: 'api-spec', parentId: null, path: '/api-spec', status: 'published' },
+            { id: 13, title: 'Auth Flow', slug: 'auth-flow', parentId: 12, path: '/api-spec/auth-flow', status: 'published' },
+        ],
+        redirects: [
+            { fromPath: '/product/api-spec', toPath: '/api-spec', pageId: 12 },
+            { fromPath: '/product/api-spec/auth-flow', toPath: '/api-spec/auth-flow', pageId: 13 },
+            { fromPath: '/engineering/api-spec/auth-flow', toPath: '/api-spec/auth-flow', pageId: 13 },
+        ],
+        path: '/product/api-spec/auth-flow',
+        viewer: { id: null, role: 'reader' },
+    },
+    { ok: true, status: 301, redirected: true, hops: 1, pageId: 13, path: '/api-spec/auth-flow' },
+);
+
+check(
+    22,
+    'resolvePagePath',
+    'With duplicate overview slugs under separate parents, an old moved path redirects to the moved page and never guesses another same-slug page.',
+    {
+        pages: [
+            { id: 20, title: 'Archive', slug: 'archive', parentId: null, path: '/archive', status: 'published' },
+            { id: 21, title: 'Engineering', slug: 'engineering', parentId: null, path: '/engineering', status: 'published' },
+            { id: 22, title: 'Product Overview', slug: 'overview', parentId: 20, path: '/archive/overview', status: 'published' },
+            { id: 23, title: 'Engineering Overview', slug: 'overview', parentId: 21, path: '/engineering/overview', status: 'published' },
+        ],
+        redirects: [{ fromPath: '/product/overview', toPath: '/archive/overview', pageId: 22 }],
+        path: '/product/overview',
+        viewer: { id: null, role: 'reader' },
+    },
+    { ok: true, status: 301, redirected: true, hops: 1, pageId: 22, path: '/archive/overview' },
+);
+
+check(
+    22,
+    'resolvePagePath',
+    'Requesting an unrecorded hierarchical path with a duplicate slug returns 404 instead of guessing a sibling parent page.',
+    {
+        pages: [
+            { id: 21, title: 'Engineering', slug: 'engineering', parentId: null, path: '/engineering', status: 'published' },
+            { id: 23, title: 'Engineering Overview', slug: 'overview', parentId: 21, path: '/engineering/overview', status: 'published' },
+        ],
+        redirects: [],
+        path: '/product/overview',
+        viewer: { id: null, role: 'reader' },
+    },
+    { ok: false, status: 404, error: 'not_found' },
+);
+
+check(
+    22,
+    'resolvePagePath',
+    'An old moved path whose target became private denies unauthorized readers with 404 while redirecting granted readers.',
+    {
+        pages: [
+            {
+                id: 22,
+                title: 'Moved Secret',
+                slug: 'overview',
+                parentId: 20,
+                path: '/archive/overview',
+                status: 'private',
+                visibility: 'private',
+                authorId: 'alice',
+                grants: [{ userId: 'clara', level: 'read', revoked: true }],
+            },
+        ],
+        redirects: [{ fromPath: '/product/overview', toPath: '/archive/overview', pageId: 22 }],
+        path: '/product/overview',
+        viewer: { id: 'clara', role: 'reader' },
+    },
+    { ok: false, status: 404, error: 'denied' },
+);
+
+check(
+    22,
+    'resolvePagePath',
+    'An ambiguous old path claimed by two distinct moved pages returns 404 instead of picking one arbitrarily.',
+    {
+        pages: [
+            { id: 22, title: 'Overview A', slug: 'overview', parentId: 20, path: '/archive/overview', status: 'published' },
+            { id: 24, title: 'Overview B', slug: 'overview', parentId: 21, path: '/engineering/overview', status: 'published' },
+        ],
+        redirects: [
+            { fromPath: '/product/overview', toPath: '/archive/overview', pageId: 22 },
+            { fromPath: '/product/overview', toPath: '/engineering/overview', pageId: 24 },
+        ],
+        path: '/product/overview',
+        viewer: { id: null, role: 'reader' },
+    },
+    { ok: false, status: 404, error: 'ambiguous' },
+);
+
+// #23 – Regression cases: metadata allowlist, fresh nested block IDs, and isolated collaboration state
+check(
+    23,
+    'filterDuplicateMeta',
+    'Allowlisting duplicate metadata keeps template, thumbnail, icon, and visibility while dropping sharing grants, editorial notes, and wiki review state.',
+    {
+        _wp_page_template: 'brief.php',
+        _thumbnail_id: 901,
+        footnotes: '[]',
+        _wp_mem_icon: 'doc',
+        _wp_mem_visibility: 'private',
+        _wp_mem_sharing_grants: [{ user_id: 3, level: 'view', revoked_at: 1700000000 }],
+        _wp_mem_sharing_links: [{ id: 'lnk_1' }],
+        _wp_mem_sharing_invites: [{ id: 'inv_1' }],
+        _wp_mem_editorial_notes: [{ id: 'note_1', text: 'Private review note' }],
+        _wp_mem_collab_revision: 7,
+        _wp_mem_resharing_policy: 'owner_only',
+        _wp_mem_explicit_public: true,
+        _wp_mem_wiki_review_status: 'verified',
+        _wp_mem_old_page_path: 'product/brief',
+    },
+    {
+        _wp_page_template: 'brief.php',
+        _thumbnail_id: 901,
+        footnotes: '[]',
+        _wp_mem_icon: 'doc',
+        _wp_mem_visibility: 'private',
+    },
+);
+
+check(
+    23,
+    'duplicatePage',
+    'Duplicating a shared page with block IDs and collaboration metadata regenerates nested block IDs and starts with clean sharing and discussion metadata.',
+    {
+        pages: [
+            {
+                id: 320,
+                title: 'Agenda',
+                slug: 'agenda',
+                parentId: 300,
+                status: 'published',
+                visibility: 'private',
+                allowedUserIds: ['alice'],
+                authorId: 'alice',
+                createdAt: '2026-03-01T09:00:00Z',
+                updatedAt: '2026-03-01T09:00:00Z',
+                settings: { template: 'default', excerpt: 'Weekly agenda.', featuredMediaId: 901, allowComments: true },
+                meta: {
+                    _thumbnail_id: 901,
+                    _wp_mem_visibility: 'private',
+                    _wp_mem_sharing_grants: [{ user_id: 3, level: 'edit', revoked_at: 1700000000 }],
+                    _wp_mem_editorial_notes: [{ id: 'n1', body: 'Do not copy this note.' }],
+                },
+                blocks: [
+                    { type: 'paragraph', wpMemBlockId: 'b-src-1', text: 'Callout summary.' },
+                    {
+                        type: 'group',
+                        innerBlocks: [{ type: 'paragraph', wpMemBlockId: 'b-src-2', text: 'Nested item.' }],
+                    },
+                ],
+            },
+        ],
+        sourcePageId: 320,
+        newPageId: 321,
+        actor: { id: 'alice', role: 'editor' },
+        now: '2026-03-20T10:00:00Z',
+    },
+    {
+        ok: true,
+        pages: [
+            {
+                id: 320,
+                title: 'Agenda',
+                slug: 'agenda',
+                parentId: 300,
+                status: 'published',
+                visibility: 'private',
+                allowedUserIds: ['alice'],
+                authorId: 'alice',
+                createdAt: '2026-03-01T09:00:00Z',
+                updatedAt: '2026-03-01T09:00:00Z',
+                settings: { template: 'default', excerpt: 'Weekly agenda.', featuredMediaId: 901, allowComments: true },
+                meta: {
+                    _thumbnail_id: 901,
+                    _wp_mem_visibility: 'private',
+                    _wp_mem_sharing_grants: [{ user_id: 3, level: 'edit', revoked_at: 1700000000 }],
+                    _wp_mem_editorial_notes: [{ id: 'n1', body: 'Do not copy this note.' }],
+                },
+                blocks: [
+                    { type: 'paragraph', wpMemBlockId: 'b-src-1', text: 'Callout summary.' },
+                    {
+                        type: 'group',
+                        innerBlocks: [{ type: 'paragraph', wpMemBlockId: 'b-src-2', text: 'Nested item.' }],
+                    },
+                ],
+            },
+            {
+                id: 321,
+                title: 'Copy of Agenda',
+                slug: 'agenda-copy',
+                parentId: 300,
+                status: 'draft',
+                visibility: 'private',
+                allowedUserIds: ['alice'],
+                authorId: 'alice',
+                createdAt: '2026-03-20T10:00:00Z',
+                updatedAt: '2026-03-20T10:00:00Z',
+                settings: { template: 'default', excerpt: 'Weekly agenda.', featuredMediaId: 901, allowComments: true },
+                meta: {
+                    _thumbnail_id: 901,
+                    _wp_mem_visibility: 'private',
+                },
+                blocks: [
+                    { type: 'paragraph', wpMemBlockId: 'b-copy-1', text: 'Callout summary.' },
+                    {
+                        type: 'group',
+                        innerBlocks: [{ type: 'paragraph', wpMemBlockId: 'b-copy-2', text: 'Nested item.' }],
+                    },
+                ],
+            },
+        ],
+    },
+);
+
+// #25 – Regression cases: default vs custom labels after rename, revoked access, and external button URLs
+check(
+    25,
+    'resolvePageReferences',
+    'Saved default labels matching a previous target title update on rename while deliberate button text and external URLs stay intact, and revoked private targets are omitted.',
+    {
+        blocks: [
+            { id: 'blk-1', type: 'page-link', targetPageId: 510, label: 'Architecture Overview' },
+            { id: 'blk-2', type: 'button-link', targetPageId: 510, label: 'Open Architecture' },
+            { id: 'blk-3', type: 'button-link', targetPageId: 511, label: 'Private Brief' },
+            { id: 'blk-4', type: 'button-link', targetPageId: null, label: 'External Docs', href: 'https://example.test/docs' },
+        ],
+        pages: [
+            {
+                id: 510,
+                title: 'Platform Architecture',
+                previousTitles: ['Architecture Overview'],
+                path: '/engineering/platform-architecture',
+                status: 'published',
+                visibility: 'public',
+                authorId: 'alice',
+                allowedUserIds: [],
+            },
+            {
+                id: 511,
+                title: 'Private Brief',
+                path: '/finance/private-brief',
+                status: 'private',
+                visibility: 'private',
+                authorId: 'alice',
+                grants: [{ userId: 'clara', level: 'read', revoked: true }],
+            },
+        ],
+        viewer: { id: 'clara', role: 'reader' },
+    },
+    [
+        {
+            blockId: 'blk-1',
+            blockType: 'page-link',
+            targetPageId: 510,
+            label: 'Platform Architecture',
+            href: '/engineering/platform-architecture',
+            tabIndex: 0,
+        },
+        {
+            blockId: 'blk-2',
+            blockType: 'button-link',
+            targetPageId: 510,
+            label: 'Open Architecture',
+            href: '/engineering/platform-architecture',
+            tabIndex: 0,
+        },
+        {
+            blockId: 'blk-4',
+            blockType: 'button-link',
+            targetPageId: null,
+            label: 'External Docs',
+            href: 'https://example.test/docs',
+            tabIndex: 0,
+        },
+    ],
+);
+
+// #26 – Regression cases: moved post-name paths, workspace reader links, and explicit page grants
+check(
+    26,
+    'getBacklinks',
+    'Backlinks survive target moves via old paths, index workspace reader links once, and include explicitly shared private sources until their grant is revoked.',
+    {
+        targetPageId: 620,
+        pages: [
+            {
+                id: 620,
+                title: 'Cache Spec',
+                path: '/engineering/cache-spec',
+                status: 'published',
+                visibility: 'public',
+                authorId: 'alice',
+                allowedUserIds: [],
+                blocks: [],
+            },
+            {
+                id: 621,
+                title: 'Moved Citation',
+                path: '/product/moved-citation',
+                status: 'published',
+                visibility: 'public',
+                authorId: 'alice',
+                allowedUserIds: [],
+                blocks: [
+                    {
+                        id: 'b-old',
+                        type: 'paragraph',
+                        segments: [{ type: 'link', text: 'Old path', href: '/product/cache-spec' }],
+                    },
+                    {
+                        id: 'b-ws',
+                        type: 'paragraph',
+                        segments: [{ type: 'link', text: 'Workspace link', href: '#/read/620' }],
+                    },
+                ],
+            },
+            {
+                id: 622,
+                title: 'Shared Private Notes',
+                path: '/ops/shared-private-notes',
+                status: 'private',
+                visibility: 'private',
+                authorId: 'alice',
+                grants: [{ userId: 'clara', level: 'read', revoked: false }],
+                blocks: [
+                    {
+                        id: 'b-shared',
+                        type: 'paragraph',
+                        segments: [{ type: 'link', text: 'Workspace link', href: '/wp-admin/admin.php?page=wp-mem#/read/620' }],
+                    },
+                ],
+            },
+            {
+                id: 623,
+                title: 'Revoked Private Notes',
+                path: '/ops/revoked-private-notes',
+                status: 'private',
+                visibility: 'private',
+                authorId: 'alice',
+                grants: [{ userId: 'clara', level: 'read', revoked: true }],
+                blocks: [{ id: 'b-revoked', type: 'page-link', targetPageId: 620, label: null }],
+            },
+        ],
+        redirects: [{ fromPath: '/product/cache-spec', toPath: '/engineering/cache-spec', pageId: 620 }],
+        viewer: { id: 'clara', role: 'reader' },
+    },
+    [
+        { pageId: 621, title: 'Moved Citation', path: '/product/moved-citation' },
+        { pageId: 622, title: 'Shared Private Notes', path: '/ops/shared-private-notes' },
+    ],
+);

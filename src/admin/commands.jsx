@@ -75,6 +75,7 @@ export function CoreCommands() {
             [
                 ['home', 'Home'],
                 ['inbox', 'Inbox'],
+                ['wiki', 'Team Wiki'],
                 ['notification-settings', 'Notification settings'],
                 ['databases', 'Databases'],
                 ['search', 'Search workspace with filters'],

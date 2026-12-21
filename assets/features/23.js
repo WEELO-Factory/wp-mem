@@ -20,6 +20,100 @@
 	var PluginPostStatusInfo =
 		( wp.editor && wp.editor.PluginPostStatusInfo ) ||
 		( wp.editPost && wp.editPost.PluginPostStatusInfo );
+	var useCommand = wp.commands && wp.commands.useCommand;
+
+	function isEmbeddedEditor() {
+		try {
+			if ( window.wpMemEmbedConfig ) {
+				return true;
+			}
+			return new URLSearchParams( window.location.search ).get( 'wp_mem_embed' ) === '1';
+		} catch ( _err ) {
+			return false;
+		}
+	}
+
+	function openDuplicatedCopy( response, sourceId ) {
+		var copyId = response && Number( response.id );
+		var embedded = isEmbeddedEditor();
+
+		if ( embedded && copyId > 0 && window.parent && window.parent !== window ) {
+			window.parent.postMessage(
+				{
+					type: 'wp-mem:editor',
+					event: 'duplicated',
+					postId: copyId,
+					sourceId: Number( sourceId || 0 ),
+					title: response.title || '',
+					editUrl: response.embedEditUrl || response.editUrl || '',
+					workspaceEditUrl: response.workspaceEditUrl || '',
+				},
+				window.location.origin
+			);
+			return true;
+		}
+
+		var destination = embedded
+			? ( response && ( response.embedEditUrl || response.editUrl ) )
+			: ( response && response.editUrl );
+
+		if ( destination ) {
+			window.location.assign( destination );
+			return true;
+		}
+
+		return false;
+	}
+
+	function duplicatePageById( postId, callbacks ) {
+		var id = Number( postId );
+		if ( ! id || id <= 0 ) {
+			return Promise.resolve( null );
+		}
+
+		return apiFetch( {
+			path: '/wp-mem/v1/pages/' + id + '/duplicate',
+			method: 'POST',
+		} )
+			.then( function ( response ) {
+				openDuplicatedCopy( response, id );
+				if ( callbacks && typeof callbacks.onDone === 'function' ) {
+					callbacks.onDone( response );
+				}
+				return response;
+			} )
+			.catch( function ( err ) {
+				if ( callbacks && typeof callbacks.onError === 'function' ) {
+					callbacks.onError( err );
+				} else {
+					var notices = wp.data && wp.data.dispatch ? wp.data.dispatch( 'core/notices' ) : null;
+					if ( notices && typeof notices.createErrorNotice === 'function' ) {
+						notices.createErrorNotice(
+							__( 'Unable to duplicate this page.', 'wp-mem' ),
+							{ type: 'snackbar' }
+						);
+					}
+				}
+				return null;
+			} );
+	}
+
+	// Shared entry point used by both the editor plugin slots and the WP 7.2 Page Actions module.
+	window.wpMemDuplicatePage = duplicatePageById;
+
+	function DuplicatePageCommand( props ) {
+		useCommand( {
+			name: 'wp-mem/duplicate-page',
+			label: __( 'Duplicate page', 'wp-mem' ),
+			callback: function ( ctx ) {
+				if ( ctx && typeof ctx.close === 'function' ) {
+					ctx.close();
+				}
+				props.onDuplicate();
+			},
+		} );
+		return null;
+	}
 
 	function DuplicatePageAction() {
 		var state = useState( false );
@@ -57,18 +151,13 @@
 
 			setIsDuplicating( true );
 
-			apiFetch( {
-				path: '/wp-mem/v1/pages/' + postInfo.postId + '/duplicate',
-				method: 'POST',
-			} )
-				.then( function ( response ) {
-					if ( response && response.editUrl ) {
-						window.location.assign( response.editUrl );
-						return;
+			duplicatePageById( postInfo.postId, {
+				onDone: function () {
+					if ( isEmbeddedEditor() ) {
+						setIsDuplicating( false );
 					}
-					setIsDuplicating( false );
-				} )
-				.catch( function () {
+				},
+				onError: function () {
 					setIsDuplicating( false );
 					if ( noticesDispatch && noticesDispatch.createErrorNotice ) {
 						noticesDispatch.createErrorNotice(
@@ -76,7 +165,8 @@
 							{ type: 'snackbar' }
 						);
 					}
-				} );
+				},
+			} );
 		}
 
 		var label = isDuplicating
@@ -84,6 +174,15 @@
 			: __( 'Duplicate page', 'wp-mem' );
 
 		var children = [];
+
+		if ( typeof useCommand === 'function' ) {
+			children.push(
+				createElement( DuplicatePageCommand, {
+					key: 'command',
+					onDuplicate: handleDuplicate,
+				} )
+			);
+		}
 
 		if ( PluginMoreMenuItem ) {
 			children.push(
