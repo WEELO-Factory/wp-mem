@@ -150,3 +150,177 @@ export function syncReciprocalRelation({
 
     return { ok: true, records: nextRecords };
 }
+
+function canEditDatabase(database, editorId) {
+    if (!isPlainObject(database)) {
+        return false;
+    }
+    const editors = database.editableBy;
+    if (editors === null || editors === undefined) {
+        return true;
+    }
+    if (!Array.isArray(editors) || !isNonEmptyString(editorId)) {
+        return false;
+    }
+    return editors.includes(editorId);
+}
+
+function canReadDatabase(database, viewerId) {
+    if (!isPlainObject(database)) {
+        return false;
+    }
+    if (canEditDatabase(database, viewerId)) {
+        return true;
+    }
+    const readers = database.readableBy;
+    if (readers === null || readers === undefined) {
+        return true;
+    }
+    if (!Array.isArray(readers) || !isNonEmptyString(viewerId)) {
+        return false;
+    }
+    return readers.includes(viewerId);
+}
+
+function sanitizeFieldId(raw) {
+    return String(raw || '')
+        .toLowerCase()
+        .trim()
+        .replace(/[^a-z0-9_-]+/g, '_')
+        .replace(/^_+|_+$/g, '')
+        .slice(0, 64);
+}
+
+export function configureReciprocalRelationSchema({
+    databases,
+    sourceDatabaseId,
+    fields,
+    editorId,
+} = {}) {
+    if (!Array.isArray(databases)) {
+        return { ok: false, error: 'invalid_databases' };
+    }
+    if (!isNonEmptyString(sourceDatabaseId)) {
+        return { ok: false, error: 'invalid_source_database_id' };
+    }
+    if (!Array.isArray(fields)) {
+        return { ok: false, error: 'invalid_schema' };
+    }
+
+    const byId = new Map();
+    for (const db of databases) {
+        if (isPlainObject(db) && isNonEmptyString(db.id)) {
+            byId.set(db.id, db);
+        }
+    }
+
+    const sourceDb = byId.get(sourceDatabaseId);
+    if (!sourceDb) {
+        return { ok: false, error: 'database_not_found' };
+    }
+    if (!canEditDatabase(sourceDb, editorId)) {
+        return { ok: false, error: 'forbidden' };
+    }
+
+    const plannedSourceFields = [];
+    const targetSchemas = new Map();
+    const seenSourceIds = new Set();
+
+    for (const rawField of fields) {
+        if (!isPlainObject(rawField) || !isNonEmptyString(rawField.name)) {
+            return { ok: false, error: 'invalid_field' };
+        }
+        const fieldId = sanitizeFieldId(rawField.id || rawField.name);
+        if (!isSafeFieldName(fieldId) || seenSourceIds.has(fieldId)) {
+            return { ok: false, error: 'invalid_field' };
+        }
+        seenSourceIds.add(fieldId);
+
+        const nextField = cloneValue(rawField);
+        nextField.id = fieldId;
+
+        if (nextField.type === 'relation') {
+            const targetDb = byId.get(nextField.targetDb);
+            if (!targetDb || !canReadDatabase(targetDb, editorId)) {
+                return { ok: false, error: 'invalid_relation_target' };
+            }
+
+            const reciprocalName = typeof nextField.reciprocalName === 'string' ? nextField.reciprocalName.trim() : '';
+            const reciprocalId = sanitizeFieldId(nextField.reciprocalFieldId || '');
+
+            if (reciprocalName && !reciprocalId) {
+                if (!canEditDatabase(targetDb, editorId)) {
+                    return { ok: false, error: 'forbidden' };
+                }
+
+                if (!targetSchemas.has(targetDb.id)) {
+                    targetSchemas.set(
+                        targetDb.id,
+                        Array.isArray(targetDb.fields) ? cloneValue(targetDb.fields) : [],
+                    );
+                }
+                const targetList = targetSchemas.get(targetDb.id);
+                const taken = new Set(targetList.map((item) => item.id));
+                let candidateId = sanitizeFieldId(reciprocalName) || `rel_${sanitizeFieldId(sourceDatabaseId)}`;
+                const baseId = candidateId;
+                let suffix = 2;
+                while (taken.has(candidateId)) {
+                    candidateId = `${baseId}_${suffix}`;
+                    suffix += 1;
+                }
+                targetList.push({
+                    id: candidateId,
+                    name: reciprocalName,
+                    type: 'relation',
+                    targetDb: sourceDatabaseId,
+                    reciprocalFieldId: fieldId,
+                });
+                nextField.reciprocalFieldId = candidateId;
+                delete nextField.reciprocalName;
+            } else if (reciprocalId) {
+                const targetList = targetSchemas.has(targetDb.id)
+                    ? targetSchemas.get(targetDb.id)
+                    : Array.isArray(targetDb.fields)
+                      ? targetDb.fields
+                      : [];
+                const targetField = targetList.find((item) => item && item.id === reciprocalId);
+                if (!targetField || targetField.type !== 'relation' || targetField.targetDb !== sourceDatabaseId) {
+                    return { ok: false, error: 'invalid_reciprocal_field' };
+                }
+                if (targetField.reciprocalFieldId && targetField.reciprocalFieldId !== fieldId) {
+                    return { ok: false, error: 'invalid_reciprocal_field' };
+                }
+                if (!targetField.reciprocalFieldId) {
+                    if (!canEditDatabase(targetDb, editorId)) {
+                        return { ok: false, error: 'forbidden' };
+                    }
+                    if (!targetSchemas.has(targetDb.id)) {
+                        targetSchemas.set(
+                            targetDb.id,
+                            Array.isArray(targetDb.fields) ? cloneValue(targetDb.fields) : [],
+                        );
+                    }
+                    const mutableTarget = targetSchemas.get(targetDb.id).find((item) => item.id === reciprocalId);
+                    mutableTarget.reciprocalFieldId = fieldId;
+                }
+                delete nextField.reciprocalName;
+            } else {
+                delete nextField.reciprocalName;
+            }
+        }
+
+        plannedSourceFields.push(nextField);
+    }
+
+    const nextDatabases = databases.map((db) => {
+        const copy = cloneValue(db);
+        if (copy.id === sourceDatabaseId) {
+            copy.fields = plannedSourceFields;
+        } else if (targetSchemas.has(copy.id)) {
+            copy.fields = targetSchemas.get(copy.id);
+        }
+        return copy;
+    });
+
+    return { ok: true, databases: nextDatabases };
+}

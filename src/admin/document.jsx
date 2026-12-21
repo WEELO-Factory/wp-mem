@@ -522,7 +522,7 @@ function Reader({ page }) {
             {codeBlocks.map((item) =>
                 createPortal(<CodeBlockBar wrapper={item.wrapper} code={item.code} />, item.bar, item.key)
             )}
-            <EmbeddedDatabases elements={embeds} />
+            <EmbeddedDatabases elements={embeds} pageId={page.id} canEditPage={Boolean(page.canEdit)} />
             {page.children?.length > 0 && (
                 <section>
                     <h2>Subpages</h2>

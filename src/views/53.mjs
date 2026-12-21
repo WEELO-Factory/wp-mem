@@ -32,10 +32,60 @@ function collectSearchableStrings(value, output) {
     }
 }
 
-function recordMatchesQuery(record, normalizedNeedle) {
+function fieldTypeOf(schema, field) {
+    if (!isPlainObject(schema) || !Object.hasOwn(schema, field)) {
+        return null;
+    }
+    const entry = schema[field];
+    if (typeof entry === 'string') {
+        return entry;
+    }
+    if (isPlainObject(entry) && typeof entry.type === 'string') {
+        return entry.type;
+    }
+    return null;
+}
+
+function resolvePersonName(people, id) {
+    if (id === null || id === undefined || id === '') {
+        return '';
+    }
+    if (Array.isArray(people)) {
+        const match = people.find((person) => person && String(person.id) === String(id));
+        return match?.name ? String(match.name) : '';
+    }
+    if (isPlainObject(people) && Object.hasOwn(people, String(id))) {
+        return String(people[String(id)]);
+    }
+    return '';
+}
+
+function recordMatchesQuery(record, normalizedNeedle, { schema, accessibleItems, people } = {}) {
     const texts = [];
     if (isPlainObject(record.fields)) {
-        for (const fieldValue of Object.values(record.fields)) {
+        for (const [fieldName, fieldValue] of Object.entries(record.fields)) {
+            const type = fieldTypeOf(schema, fieldName);
+            if (type === 'relation') {
+                const ids = Array.isArray(fieldValue) ? fieldValue : [];
+                for (const targetId of ids) {
+                    const target = accessibleItems?.get(targetId);
+                    const title = target?.fields?.title ?? target?.title;
+                    if (typeof title === 'string' && title.length > 0) {
+                        texts.push(title);
+                    }
+                }
+                continue;
+            }
+            if (type === 'person') {
+                const ids = Array.isArray(fieldValue) ? fieldValue : [fieldValue];
+                for (const pid of ids) {
+                    const name = resolvePersonName(people, pid);
+                    if (name.length > 0) {
+                        texts.push(name);
+                    }
+                }
+                continue;
+            }
             if (typeof fieldValue === 'string') {
                 texts.push(fieldValue);
             } else if (Array.isArray(fieldValue)) {
@@ -58,6 +108,7 @@ export function searchDatabaseRecords({
     baseFilters = [],
     schema,
     items,
+    people,
 } = {}) {
     if (!isNonEmptyString(databaseId)) {
         return { ok: false, error: 'invalid_database_id' };
@@ -67,6 +118,12 @@ export function searchDatabaseRecords({
     }
 
     const normalizedQuery = typeof query === 'string' ? query.trim() : '';
+    const accessibleItems = new Map();
+    for (const item of items) {
+        if (isPlainObject(item) && item.id !== undefined && canAccessDatabaseRecord(item, viewerId)) {
+            accessibleItems.set(item.id, item);
+        }
+    }
 
     const databaseRecords = items.filter((item) => {
         if (!isPlainObject(item)) {
@@ -99,7 +156,9 @@ export function searchDatabaseRecords({
     }
 
     const needle = normalizedQuery.toLowerCase();
-    const matched = filtered.records.filter((record) => recordMatchesQuery(record, needle));
+    const matched = filtered.records.filter((record) =>
+        recordMatchesQuery(record, needle, { schema, accessibleItems, people }),
+    );
 
     return {
         query: normalizedQuery,
