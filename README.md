@@ -1,20 +1,20 @@
 # wp-mem · Notion parity
 
-[wp-mem 0.0.8](https://github.com/WEELO-Factory/wp-mem/tree/c1bec4c19b029c8597c4da8019383954b0ba342f) · 2026-12-21 12:13 UTC · [Refresh runs](https://github.com/WEELO-Factory/wp-mem/actions/workflows/parity.yml) · [History](https://github.com/WEELO-Factory/wp-mem/commits/parity/) · [Download interactive dashboard](https://github.com/WEELO-Factory/wp-mem/raw/refs/heads/parity/index.html)
+[wp-mem 0.0.8](https://github.com/WEELO-Factory/wp-mem/tree/c1bec4c19b029c8597c4da8019383954b0ba342f) · 2026-12-21 12:15 UTC · [Refresh runs](https://github.com/WEELO-Factory/wp-mem/actions/workflows/parity.yml) · [History](https://github.com/WEELO-Factory/wp-mem/commits/parity/) · [Download interactive dashboard](https://github.com/WEELO-Factory/wp-mem/raw/refs/heads/parity/index.html)
 
-**13 of 326 verified** · 88 features tracked · 82 issues completed · 170/255 QA checks confirmed
+**16 of 326 verified** · 88 features tracked · 82 issues completed · 173/255 QA checks confirmed
 
 ![Parity status by scope, with exact counts in the following table](overview.svg)
 
 | Scope | Features | Verified | Needs QA | Open | Gap | Untracked |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| All features | 326 | **13** | 69 | 0 | 6 | 238 |
-| Launch | 88 | **13** | 69 | 0 | 6 | 0 |
-| Must-have | 73 | **13** | 54 | 0 | 6 | 0 |
+| All features | 326 | **16** | 66 | 0 | 6 | 238 |
+| Launch | 88 | **16** | 66 | 0 | 6 | 0 |
+| Must-have | 73 | **16** | 51 | 0 | 6 | 0 |
 | Nice-to-have | 185 | **0** | 0 | 0 | 0 | 185 |
 | Settings & admin | 68 | **0** | 15 | 0 | 0 | 53 |
 
-Launch combines must-haves and launch settings. It overlaps the other groups. **13/88 launch features verified.** [Browse launch settings](#launch-queue) · [Must-haves](#must-have--73) · [Full catalog](https://github.com/WEELO-Factory/wp-mem/blob/main/FEATURES.md)
+Launch combines must-haves and launch settings. It overlaps the other groups. **16/88 launch features verified.** [Browse launch settings](#launch-queue) · [Must-haves](#must-have--73) · [Full catalog](https://github.com/WEELO-Factory/wp-mem/blob/main/FEATURES.md)
 
 **Test run** · 496 passed · 0 failed · 0 skipped. Of those, 442 passing tests link directly to catalog issues. [See the tests](https://github.com/WEELO-Factory/wp-mem/tree/c1bec4c19b029c8597c4da8019383954b0ba342f/tests)
 
@@ -38,7 +38,7 @@ Every launch feature has an issue.
 ## Must-have · 73
 
 <details>
-<summary><strong>Writing and editing</strong> · 1/16 verified · 16 tracked</summary>
+<summary><strong>Writing and editing</strong> · 4/16 verified · 16 tracked</summary>
 
 | Notion | Feature | Status | WP core | Tests passed | QA checks | GitHub |
 | --- | --- | --- | --- | ---: | ---: | --- |
@@ -47,10 +47,10 @@ Every launch feature has an issue.
 | [251](https://www.notion.com/product/all-features#feature-3gvcaeFxRkq0Rxt3r1HDf8) | Inline text styles, links and code | Gap | [Yes](https://wordpress.org/documentation/article/wordpress-block-editor/) | 3/3 | 2/3 | [#6](https://github.com/WEELO-Factory/wp-mem/issues/6) |
 | [281](https://www.notion.com/product/all-features#feature-4XVBRIYjxuD2TqYBnaRZbl) | Insert blocks with a slash menu | Verified | [Yes](https://wordpress.org/documentation/article/adding-a-new-block/) | 4/4 | 3/3 | [#7](https://github.com/WEELO-Factory/wp-mem/issues/7) |
 | [175](https://www.notion.com/product/all-features#feature-2Gr4SzDhf9dE4lvmwcKrWZ) | Type Markdown to format a block | Gap | [Yes](https://github.com/WordPress/WordPress/blob/7.2/wp-includes/js/dist/block-library.js#L52969-L52989) | 5/5 | 3/3 | [#8](https://github.com/WEELO-Factory/wp-mem/issues/8) |
-| [042](https://www.notion.com/product/all-features#feature-5ZLWe2TEnkDhKJY0Xn3M7x) | Actions on individual blocks | Needs QA | [Yes](https://wordpress.org/documentation/article/more-options/) | 5/5 | 2/3 | [#9](https://github.com/WEELO-Factory/wp-mem/issues/9) |
+| [042](https://www.notion.com/product/all-features#feature-5ZLWe2TEnkDhKJY0Xn3M7x) | Actions on individual blocks | Verified | [Yes](https://wordpress.org/documentation/article/more-options/) | 5/5 | 3/3 | [#9](https://github.com/WEELO-Factory/wp-mem/issues/9) |
 | [305](https://www.notion.com/product/all-features#feature-3eC9E7VjaMF6hhsmdLVYAr) | Convert one block type to another | Gap | [Yes](https://wordpress.org/documentation/article/wordpress-block-editor/) | 4/4 | 2/3 | [#10](https://github.com/WEELO-Factory/wp-mem/issues/10) |
-| [043](https://www.notion.com/product/all-features#feature-347kM8DMFXq7qqUiwueq8M) | Drag blocks into a new order | Needs QA | [Yes](https://wordpress.org/documentation/article/wordpress-block-editor/) | 4/4 | 2/3 | [#11](https://github.com/WEELO-Factory/wp-mem/issues/11) |
-| [193](https://www.notion.com/product/all-features#feature-4Tzivxz7q39l3lY3kJq8MX) | Select several blocks together | Needs QA | [Yes](https://wordpress.org/documentation/article/keyboard-shortcuts-block-editor/) | 4/4 | 2/3 | [#12](https://github.com/WEELO-Factory/wp-mem/issues/12) |
+| [043](https://www.notion.com/product/all-features#feature-347kM8DMFXq7qqUiwueq8M) | Drag blocks into a new order | Verified | [Yes](https://wordpress.org/documentation/article/wordpress-block-editor/) | 4/4 | 3/3 | [#11](https://github.com/WEELO-Factory/wp-mem/issues/11) |
+| [193](https://www.notion.com/product/all-features#feature-4Tzivxz7q39l3lY3kJq8MX) | Select several blocks together | Verified | [Yes](https://wordpress.org/documentation/article/keyboard-shortcuts-block-editor/) | 4/4 | 3/3 | [#12](https://github.com/WEELO-Factory/wp-mem/issues/12) |
 | [060](https://www.notion.com/product/all-features#feature-4Xzh3dovzb1TbTJyJOLiOM) | Formatted code snippets | Needs QA | [Yes](https://wordpress.org/documentation/article/code-block/) | 4/4 | 2/3 | [#13](https://github.com/WEELO-Factory/wp-mem/issues/13) |
 | [291](https://www.notion.com/product/all-features#feature-1XrtH0LUMB1SRqfgiTacR5) | Simple grids inside documents | Needs QA | [Yes](https://wordpress.org/documentation/article/table-block/) | 4/4 | 2/3 | [#14](https://github.com/WEELO-Factory/wp-mem/issues/14) |
 | [124](https://www.notion.com/product/all-features#feature-26wR4pMCqoPdhXmZMKyFdy) | Attach files to pages | Needs QA | [Yes](https://wordpress.org/documentation/article/file-block/) | 4/4 | 2/3 | [#15](https://github.com/WEELO-Factory/wp-mem/issues/15) |
