@@ -13,7 +13,11 @@ async function openAccountDialog(page) {
 
 async function signInViaForm(page, username) {
     await page.goto('/wp-login.php');
-    await page.locator('#user_login').fill(username);
+    // Let core's delayed wp_attempt_focus() run before filling either field.
+    // Otherwise it can select the username during the password entry.
+    const login = page.locator('#user_login');
+    await expect(login).toBeFocused();
+    await login.fill(username);
     await page.locator('#user_pass').fill(process.env.WP_MEM_E2E_PASSWORD);
     await Promise.all([
         page.waitForURL((url) => !url.pathname.endsWith('/wp-login.php')),
