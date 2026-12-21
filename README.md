@@ -1,16 +1,16 @@
 # wp-mem · Notion parity
 
-[wp-mem 0.0.8](https://github.com/WEELO-Factory/wp-mem/tree/c1bec4c19b029c8597c4da8019383954b0ba342f) · 2026-12-21 12:16 UTC · [Refresh runs](https://github.com/WEELO-Factory/wp-mem/actions/workflows/parity.yml) · [History](https://github.com/WEELO-Factory/wp-mem/commits/parity/) · [Download interactive dashboard](https://github.com/WEELO-Factory/wp-mem/raw/refs/heads/parity/index.html)
+[wp-mem 0.0.8](https://github.com/WEELO-Factory/wp-mem/tree/c1bec4c19b029c8597c4da8019383954b0ba342f) · 2026-12-21 12:20 UTC · [Refresh runs](https://github.com/WEELO-Factory/wp-mem/actions/workflows/parity.yml) · [History](https://github.com/WEELO-Factory/wp-mem/commits/parity/) · [Download interactive dashboard](https://github.com/WEELO-Factory/wp-mem/raw/refs/heads/parity/index.html)
 
-**16 of 326 verified** · 88 features tracked · 82 issues completed · 173/255 QA checks confirmed
+**16 of 326 verified** · 88 features tracked · 79 issues completed · 168/255 QA checks confirmed
 
 ![Parity status by scope, with exact counts in the following table](overview.svg)
 
 | Scope | Features | Verified | Needs QA | Open | Gap | Untracked |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| All features | 326 | **16** | 66 | 0 | 6 | 238 |
-| Launch | 88 | **16** | 66 | 0 | 6 | 0 |
-| Must-have | 73 | **16** | 51 | 0 | 6 | 0 |
+| All features | 326 | **16** | 63 | 0 | 9 | 238 |
+| Launch | 88 | **16** | 63 | 0 | 9 | 0 |
+| Must-have | 73 | **16** | 48 | 0 | 9 | 0 |
 | Nice-to-have | 185 | **0** | 0 | 0 | 0 | 185 |
 | Settings & admin | 68 | **0** | 15 | 0 | 0 | 53 |
 
@@ -28,6 +28,9 @@ A completed issue needs a passing test, completed QA checklist and `parity:verif
 | [251](https://www.notion.com/product/all-features#feature-3gvcaeFxRkq0Rxt3r1HDf8) | Inline text styles, links and code | Gap | [Yes](https://wordpress.org/documentation/article/wordpress-block-editor/) | 3/3 | 2/3 | [#6](https://github.com/WEELO-Factory/wp-mem/issues/6) |
 | [175](https://www.notion.com/product/all-features#feature-2Gr4SzDhf9dE4lvmwcKrWZ) | Type Markdown to format a block | Gap | [Yes](https://github.com/WordPress/WordPress/blob/7.2/wp-includes/js/dist/block-library.js#L52969-L52989) | 5/5 | 3/3 | [#8](https://github.com/WEELO-Factory/wp-mem/issues/8) |
 | [305](https://www.notion.com/product/all-features#feature-3eC9E7VjaMF6hhsmdLVYAr) | Convert one block type to another | Gap | [Yes](https://wordpress.org/documentation/article/wordpress-block-editor/) | 4/4 | 2/3 | [#10](https://github.com/WEELO-Factory/wp-mem/issues/10) |
+| [274](https://www.notion.com/product/all-features#feature-7M74DoGkNYfa8BuK7jdj2t) | A sidebar for browsing pages | Gap | [Partial](https://wordpress.org/documentation/article/site-editor-pages/) | 3/3 | 0/3 | [#29](https://github.com/WEELO-Factory/wp-mem/issues/29) |
+| [276](https://www.notion.com/product/all-features#feature-5wA3RHJh2J6wttzPbYVaDp) | Separate personal and shared areas in the sidebar | Gap | [No](https://wordpress.org/documentation/article/site-editor-pages/) | 5/5 | 0/2 | [#30](https://github.com/WEELO-Factory/wp-mem/issues/30) |
+| [120](https://www.notion.com/product/all-features#feature-3ftPibBro5hufG1A3PcJRZ) | Pin frequently used pages | Gap | [No](https://wordpress.org/documentation/article/site-editor-pages/) | 4/4 | 2/2 | [#31](https://github.com/WEELO-Factory/wp-mem/issues/31) |
 | [316](https://www.notion.com/product/all-features#feature-7J4tUQdChQRCG1baJNM2Mt) | A shared wiki for team knowledge | Gap | [Partial](https://wordpress.org/documentation/article/create-pages/) | 4/4 | 2/3 | [#38](https://github.com/WEELO-Factory/wp-mem/issues/38) |
 | [326](https://www.notion.com/product/all-features#feature-1VETkqm7VIj88P7oVcc0fp) | Bring in a ZIP archive | Gap | [No](https://wordpress.org/documentation/article/tools-import-screen/) | 8/8 | 1/3 | [#70](https://github.com/WEELO-Factory/wp-mem/issues/70) |
 
@@ -75,9 +78,9 @@ Every launch feature has an issue.
 | [038](https://www.notion.com/product/all-features#feature-5MAZyEiZkmGpvccXfEyF5Z) | Backlinks to pages that cite the current page | Needs QA | [No](https://wordpress.org/documentation/article/trackbacks-and-pingbacks/) | 4/4 | 3/3 | [#26](https://github.com/WEELO-Factory/wp-mem/issues/26) |
 | [074](https://www.notion.com/product/all-features#feature-1AUy4KjtMCJfwBfYgW0RPv) | Copy a link to a specific block | Verified | [Partial](https://wordpress.org/documentation/article/page-jumps/) | 8/8 | 3/3 | [#27](https://github.com/WEELO-Factory/wp-mem/issues/27) |
 | [047](https://www.notion.com/product/all-features#feature-2AESpSFm2z8vdwSX6SMJrX) | Show the path to parent pages | Verified | [Yes](https://wordpress.org/documentation/article/breadcrumbs-block/) | 4/4 | 3/3 | [#28](https://github.com/WEELO-Factory/wp-mem/issues/28) |
-| [274](https://www.notion.com/product/all-features#feature-7M74DoGkNYfa8BuK7jdj2t) | A sidebar for browsing pages | Needs QA | [Partial](https://wordpress.org/documentation/article/site-editor-pages/) | 3/3 | 3/3 | [#29](https://github.com/WEELO-Factory/wp-mem/issues/29) |
-| [276](https://www.notion.com/product/all-features#feature-5wA3RHJh2J6wttzPbYVaDp) | Separate personal and shared areas in the sidebar | Needs QA | [No](https://wordpress.org/documentation/article/site-editor-pages/) | 5/5 | 2/2 | [#30](https://github.com/WEELO-Factory/wp-mem/issues/30) |
-| [120](https://www.notion.com/product/all-features#feature-3ftPibBro5hufG1A3PcJRZ) | Pin frequently used pages | Needs QA | [No](https://wordpress.org/documentation/article/site-editor-pages/) | 4/4 | 2/2 | [#31](https://github.com/WEELO-Factory/wp-mem/issues/31) |
+| [274](https://www.notion.com/product/all-features#feature-7M74DoGkNYfa8BuK7jdj2t) | A sidebar for browsing pages | Gap | [Partial](https://wordpress.org/documentation/article/site-editor-pages/) | 3/3 | 0/3 | [#29](https://github.com/WEELO-Factory/wp-mem/issues/29) |
+| [276](https://www.notion.com/product/all-features#feature-5wA3RHJh2J6wttzPbYVaDp) | Separate personal and shared areas in the sidebar | Gap | [No](https://wordpress.org/documentation/article/site-editor-pages/) | 5/5 | 0/2 | [#30](https://github.com/WEELO-Factory/wp-mem/issues/30) |
+| [120](https://www.notion.com/product/all-features#feature-3ftPibBro5hufG1A3PcJRZ) | Pin frequently used pages | Gap | [No](https://wordpress.org/documentation/article/site-editor-pages/) | 4/4 | 2/2 | [#31](https://github.com/WEELO-Factory/wp-mem/issues/31) |
 | [242](https://www.notion.com/product/all-features#feature-1yhVjEw88dSFSc6kywdFuv) | Reopen recently visited pages | Needs QA | [No](https://wordpress.org/documentation/article/site-editor-command-palette/) | 3/3 | 2/2 | [#32](https://github.com/WEELO-Factory/wp-mem/issues/32) |
 | [238](https://www.notion.com/product/all-features#feature-1qHom5aYYK3wk9TvhKrWID) | Capture a note or task immediately | Needs QA | [Partial](https://wordpress.org/documentation/article/dashboard-screen/) | 5/5 | 2/2 | [#33](https://github.com/WEELO-Factory/wp-mem/issues/33) |
 | [125](https://www.notion.com/product/all-features#feature-4BS91KP87E0vR32tDned5U) | Find text in the current document | Verified | [No](https://wordpress.org/documentation/article/wordpress-block-editor/) | 9/9 | 2/2 | [#34](https://github.com/WEELO-Factory/wp-mem/issues/34) |
