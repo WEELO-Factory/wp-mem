@@ -93,6 +93,28 @@ mcp_assert( $checked_user instanceof WP_User && 3 === (int) $checked_user->ID, '
 mcp_denied( 'request-password-reset', array( 'userId' => 1 ), 403 );
 mcp_assert( count( $read_mail() ) === $mail_before + 1, 'Denied reset request must not send email.' );
 
+// Verify all three #347 personal opening choices (native, workspace, default) flow through #348 options and post-reset loginUrl.
+mcp_call( 'update-account', array( 'openingPreference' => 'native' ) );
+$native_pref_options = mcp_call( 'get-sign-in-options' );
+mcp_assert( 'native' === $native_pref_options['defaultSurface'] && 'native' === $native_pref_options['destination']['surface'], 'Native personal preference must resolve to wp-admin in get-sign-in-options.' );
+$native_reset = mcp_call( 'request-password-reset' );
+mcp_assert( str_contains( rawurldecode( $native_reset['loginUrl'] ), '/wp-admin/' ), 'request-password-reset loginUrl must respect native personal preference.' );
+mcp_assert( ! str_contains( wp_json_encode( $native_reset ), 'reader@example.test' ), 'Native reset response must not expose email.' );
+
+// Post-reset confirmation login URL with no explicit return link must leave redirect_to unset so ordinary sign-in resolves the saved preference.
+$GLOBALS['wp_mem_login_reset_user_id'] = 3;
+$post_reset_login_url                  = wp_login_url();
+unset( $GLOBALS['wp_mem_login_reset_user_id'] );
+mcp_assert( ! str_contains( $post_reset_login_url, 'redirect_to=' ), 'Post-reset Log in link without explicit return target must not force redirect_to to workspace.' );
+
+mcp_call( 'update-account', array( 'openingPreference' => 'workspace' ) );
+$ws_pref_options = mcp_call( 'get-sign-in-options' );
+mcp_assert( 'workspace' === $ws_pref_options['defaultSurface'] && 'workspace' === $ws_pref_options['destination']['surface'], 'Workspace personal preference must resolve to workspace.' );
+
+mcp_call( 'update-account', array( 'openingPreference' => 'default' ) );
+$default_pref_options = mcp_call( 'get-sign-in-options' );
+mcp_assert( 'workspace' === $default_pref_options['defaultSurface'], 'Site default preference must follow site default mode.' );
+
 // Password reset denied when allow_password_reset is disabled for the account.
 $disallow = static fn() => false;
 add_filter( 'allow_password_reset', $disallow );

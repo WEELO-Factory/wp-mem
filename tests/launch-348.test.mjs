@@ -403,3 +403,118 @@ test('#69 safe discussion link parameters survive login redirects while malforme
     assert.deepEqual(results.malformedScope, []);
     assert.deepEqual(results.malformedThread, []);
 });
+
+test('#348 post-reset login respects explicit destination precedence and all three opening choices', () => {
+    const results = runPhp(
+        `echo json_encode([
+            'resetNoExplicit' => wp_mem_login_resolve_screen_login_url($input['base'] + [
+                'loginUrl' => 'https://workspace.example/wp-login.php',
+                'redirect' => '',
+                'requestedRedirect' => '',
+            ]),
+            'resetExplicitInvite' => wp_mem_login_resolve_screen_login_url($input['base'] + [
+                'loginUrl' => 'https://workspace.example/wp-login.php',
+                'redirect' => '',
+                'requestedRedirect' => 'https://workspace.example/?wp_mem_page=11&wp_mem_invite=valid_reset_invite_88&extra=drop',
+            ]),
+            'resetExplicitNative' => wp_mem_login_resolve_screen_login_url($input['base'] + [
+                'loginUrl' => 'https://workspace.example/wp-login.php',
+                'redirect' => '',
+                'requestedRedirect' => 'https://workspace.example/wp-admin/options-general.php',
+            ]),
+            'resetOffsiteIgnored' => wp_mem_login_resolve_screen_login_url($input['base'] + [
+                'loginUrl' => 'https://workspace.example/wp-login.php',
+                'redirect' => '',
+                'requestedRedirect' => 'https://evil.example/hijack',
+            ]),
+            'callerRedirectWins' => wp_mem_login_resolve_screen_login_url($input['base'] + [
+                'loginUrl' => 'https://workspace.example/wp-login.php?redirect_to=https%3A%2F%2Fworkspace.example%2Fwp-admin%2F',
+                'redirect' => 'https://workspace.example/wp-admin/',
+                'requestedRedirect' => 'https://workspace.example/',
+            ]),
+            'choiceDefaultSiteWorkspace' => wp_mem_login_resolve_login_redirect($input['base'] + [
+                'destination' => '',
+                'requested' => '',
+                'authenticated' => true,
+                'canRead' => true,
+                'personalPreference' => 'default',
+                'siteDefault' => 'workspace',
+            ]),
+            'choiceDefaultSiteNative' => wp_mem_login_resolve_login_redirect($input['base'] + [
+                'destination' => '',
+                'requested' => '',
+                'authenticated' => true,
+                'canRead' => true,
+                'personalPreference' => 'default',
+                'siteDefault' => 'native',
+            ]),
+            'choiceWorkspaceOverridesNativeSite' => wp_mem_login_resolve_login_redirect($input['base'] + [
+                'destination' => '',
+                'requested' => '',
+                'authenticated' => true,
+                'canRead' => true,
+                'personalPreference' => 'workspace',
+                'siteDefault' => 'native',
+            ]),
+            'choiceNativeOverridesWorkspaceSite' => wp_mem_login_resolve_login_redirect($input['base'] + [
+                'destination' => '',
+                'requested' => '',
+                'authenticated' => true,
+                'canRead' => true,
+                'personalPreference' => 'native',
+                'siteDefault' => 'workspace',
+            ]),
+            'explicitDocOverridesNativeChoice' => wp_mem_login_resolve_login_redirect($input['base'] + [
+                'destination' => 'https://workspace.example/?page_id=99',
+                'requested' => 'https://workspace.example/?page_id=99',
+                'authenticated' => true,
+                'canRead' => true,
+                'personalPreference' => 'native',
+                'siteDefault' => 'native',
+            ]),
+            'explicitInviteOverridesNativeChoice' => wp_mem_login_resolve_login_redirect($input['base'] + [
+                'destination' => 'https://workspace.example/?wp_mem_page=11&wp_mem_invite=valid_reset_invite_88',
+                'requested' => 'https://workspace.example/?wp_mem_page=11&wp_mem_invite=valid_reset_invite_88',
+                'authenticated' => true,
+                'canRead' => true,
+                'personalPreference' => 'native',
+                'siteDefault' => 'native',
+            ]),
+            'explicitAdminOverridesWorkspaceChoice' => wp_mem_login_resolve_login_redirect($input['base'] + [
+                'destination' => 'https://workspace.example/wp-admin/plugins.php',
+                'requested' => 'https://workspace.example/wp-admin/plugins.php',
+                'authenticated' => true,
+                'canRead' => true,
+                'personalPreference' => 'workspace',
+                'siteDefault' => 'workspace',
+            ]),
+        ], JSON_THROW_ON_ERROR);`,
+        { base: baseSite }
+    );
+
+    assert.equal(results.resetNoExplicit, 'https://workspace.example/wp-login.php');
+    assert.equal(
+        results.resetExplicitInvite,
+        'https://workspace.example/wp-login.php?redirect_to=https%3A%2F%2Fworkspace.example%2F%3Fwp_mem_page%3D11%26wp_mem_invite%3Dvalid_reset_invite_88'
+    );
+    assert.equal(
+        results.resetExplicitNative,
+        'https://workspace.example/wp-login.php?redirect_to=https%3A%2F%2Fworkspace.example%2Fwp-admin%2Foptions-general.php'
+    );
+    assert.equal(results.resetOffsiteIgnored, 'https://workspace.example/wp-login.php');
+    assert.equal(
+        results.callerRedirectWins,
+        'https://workspace.example/wp-login.php?redirect_to=https%3A%2F%2Fworkspace.example%2Fwp-admin%2F'
+    );
+
+    assert.equal(results.choiceDefaultSiteWorkspace, 'https://workspace.example/');
+    assert.equal(results.choiceDefaultSiteNative, 'https://workspace.example/wp-admin/index.php');
+    assert.equal(results.choiceWorkspaceOverridesNativeSite, 'https://workspace.example/');
+    assert.equal(results.choiceNativeOverridesWorkspaceSite, 'https://workspace.example/wp-admin/index.php');
+    assert.equal(results.explicitDocOverridesNativeChoice, 'https://workspace.example/?page_id=99');
+    assert.equal(
+        results.explicitInviteOverridesNativeChoice,
+        'https://workspace.example/?wp_mem_page=11&wp_mem_invite=valid_reset_invite_88'
+    );
+    assert.equal(results.explicitAdminOverridesWorkspaceChoice, 'https://workspace.example/wp-admin/plugins.php');
+});

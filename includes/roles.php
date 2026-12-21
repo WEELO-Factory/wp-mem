@@ -183,26 +183,175 @@ function wp_mem_roles_resolve_effective_caps(
 }
 
 /**
- * Summarize effective capabilities into workspace capability flags and owner/member tier.
+ * Summarize effective capabilities into workspace capability flags and owner/member/guest tier.
  *
- * Classification relies strictly on effective capabilities, never on role slugs or names.
+ * Classification relies strictly on effective capabilities and existing guest
+ * scope markers, never on role slugs or names and without altering WordPress roles.
  *
- * @param array<string, mixed> $effective_caps Resolved capability map.
+ * @param array<string, mixed> $effective_caps  Resolved capability map.
+ * @param bool                 $is_scoped_guest Whether the account is currently a page-only guest.
  * @return array<string, mixed>
  */
-function wp_mem_roles_summarize_capabilities( array $effective_caps ): array {
+function wp_mem_roles_summarize_capabilities( array $effective_caps, bool $is_scoped_guest = false ): array {
 	$capabilities = array();
 	foreach ( wp_mem_roles_capability_catalog() as $entry ) {
 		$capabilities[ $entry['key'] ] = ! empty( $effective_caps[ $entry['capability'] ] );
 	}
 
 	$is_owner = $capabilities['manageSettings'] && $capabilities['manageRoles'];
+	$is_guest = ! $is_owner && $is_scoped_guest;
+
+	if ( $is_owner ) {
+		$tier        = 'owner';
+		$tier_label  = wp_mem_roles_text( 'Owner' );
+		$description = wp_mem_roles_text( 'Workspace owner with site-wide administration and role-management capabilities.' );
+	} elseif ( $is_guest ) {
+		$tier        = 'guest';
+		$tier_label  = wp_mem_roles_text( 'Guest' );
+		$description = wp_mem_roles_text( 'Page-only guest using the WordPress Subscriber role. Access is limited to explicitly shared pages; workspace administration and unshared workspace content remain restricted.' );
+	} else {
+		$tier        = 'member';
+		$tier_label  = wp_mem_roles_text( 'Member' );
+		$description = wp_mem_roles_text( 'Workspace member whose access is determined by effective WordPress capabilities.' );
+	}
 
 	return array(
-		'tier'         => $is_owner ? 'owner' : 'member',
-		'tierLabel'    => $is_owner ? wp_mem_roles_text( 'Owner' ) : wp_mem_roles_text( 'Member' ),
-		'isOwner'      => $is_owner,
-		'capabilities' => $capabilities,
+		'tier'            => $tier,
+		'tierLabel'       => $tier_label,
+		'isOwner'         => $is_owner,
+		'isGuest'         => $is_guest,
+		'roleDescription' => $description,
+		'capabilities'    => $capabilities,
+	);
+}
+
+/**
+ * Normalize member-role search, role filter, and pagination bounds.
+ *
+ * Pure helper shared by unit tests and GET /wp-mem/v1/roles/members.
+ *
+ * @param array<string, mixed> $params Raw query parameters.
+ * @return array{search: string, role: string, page: int, perPage: int, offset: int}
+ */
+function wp_mem_roles_normalize_member_query( array $params ): array {
+	$search = '';
+	if ( isset( $params['search'] ) && is_string( $params['search'] ) ) {
+		$search = trim( $params['search'] );
+		if ( strlen( $search ) > 100 ) {
+			$search = substr( $search, 0, 100 );
+		}
+	}
+
+	$role = '';
+	if ( isset( $params['role'] ) && is_string( $params['role'] ) ) {
+		$role = trim( $params['role'] );
+	}
+
+	$page = isset( $params['page'] ) && is_numeric( $params['page'] ) ? (int) $params['page'] : 1;
+	if ( $page < 1 ) {
+		$page = 1;
+	}
+
+	$raw_per_page = null;
+	if ( isset( $params['per_page'] ) && is_numeric( $params['per_page'] ) ) {
+		$raw_per_page = (int) $params['per_page'];
+	} elseif ( isset( $params['perPage'] ) && is_numeric( $params['perPage'] ) ) {
+		$raw_per_page = (int) $params['perPage'];
+	}
+	$per_page = null !== $raw_per_page ? $raw_per_page : 50;
+	if ( $per_page < 1 ) {
+		$per_page = 1;
+	} elseif ( $per_page > 100 ) {
+		$per_page = 100;
+	}
+
+	return array(
+		'search'  => $search,
+		'role'    => $role,
+		'page'    => $page,
+		'perPage' => $per_page,
+		'offset'  => ( $page - 1 ) * $per_page,
+	);
+}
+
+/**
+ * Compute total page count for a paginated member-role query.
+ *
+ * @param int $total    Total matching accounts.
+ * @param int $per_page Page size (1..100).
+ * @return int
+ */
+function wp_mem_roles_total_pages( int $total, int $per_page ): int {
+	$total    = max( 0, $total );
+	$per_page = max( 1, min( 100, $per_page ) );
+	return $total > 0 ? (int) ceil( $total / $per_page ) : 1;
+}
+
+/**
+ * Pure search, role-filter, and pagination helper over a list of member records.
+ *
+ * Mirrors the server-side WP_User_Query filtering and page boundaries so unit
+ * tests can exercise >50 accounts deterministically without a database.
+ *
+ * @param array<int, array<string, mixed>> $members Candidate site member records.
+ * @param array<string, mixed>             $params  Query parameters (`search`, `role`, `page`, `perPage`/`per_page`).
+ * @return array{total: int, totalPages: int, page: int, perPage: int, members: array<int, array<string, mixed>>}
+ */
+function wp_mem_roles_paginate_members( array $members, array $params = array() ): array {
+	$query    = wp_mem_roles_normalize_member_query( $params );
+	$term     = strtolower( $query['search'] );
+	$role     = $query['role'];
+	$filtered = array();
+
+	foreach ( $members as $member ) {
+		if ( ! is_array( $member ) ) {
+			continue;
+		}
+		if ( '' !== $role ) {
+			$assigned = array();
+			if ( isset( $member['roles'] ) && is_array( $member['roles'] ) ) {
+				foreach ( $member['roles'] as $entry ) {
+					if ( is_string( $entry ) ) {
+						$assigned[] = $entry;
+					} elseif ( is_array( $entry ) && isset( $entry['slug'] ) && is_string( $entry['slug'] ) ) {
+						$assigned[] = $entry['slug'];
+					}
+				}
+			}
+			if ( ! in_array( $role, $assigned, true ) ) {
+				continue;
+			}
+		}
+		if ( '' !== $term ) {
+			$haystack = strtolower(
+				implode(
+					' ',
+					array_filter(
+						array(
+							(string) ( $member['login'] ?? $member['user_login'] ?? '' ),
+							(string) ( $member['displayName'] ?? $member['display_name'] ?? '' ),
+							(string) ( $member['nicename'] ?? $member['user_nicename'] ?? '' ),
+						)
+					)
+				)
+			);
+			if ( false === strpos( $haystack, $term ) ) {
+				continue;
+			}
+		}
+		$filtered[] = $member;
+	}
+
+	$total       = count( $filtered );
+	$total_pages = wp_mem_roles_total_pages( $total, $query['perPage'] );
+	$slice       = array_slice( $filtered, $query['offset'], $query['perPage'] );
+
+	return array(
+		'total'      => $total,
+		'totalPages' => $total_pages,
+		'page'       => $query['page'],
+		'perPage'    => $query['perPage'],
+		'members'    => array_values( $slice ),
 	);
 }
 
@@ -577,10 +726,11 @@ function wp_mem_roles_format_role_definitions( bool $only_editable = false ): ar
  * @return array<string, mixed>
  */
 function wp_mem_roles_format_member( WP_User $user, array $owner_ids = array(), bool $include_admin_fields = false ): array {
-	$all_roles      = wp_mem_roles_all_role_definitions();
-	$effective_caps = wp_mem_roles_user_effective_caps( $user );
-	$summary        = wp_mem_roles_summarize_capabilities( $effective_caps );
-	$assigned_roles = array();
+	$all_roles       = wp_mem_roles_all_role_definitions();
+	$effective_caps  = wp_mem_roles_user_effective_caps( $user );
+	$is_scoped_guest = function_exists( 'wp_mem_guest_is_scoped_guest' ) && wp_mem_guest_is_scoped_guest( (int) $user->ID );
+	$summary         = wp_mem_roles_summarize_capabilities( $effective_caps, $is_scoped_guest );
+	$assigned_roles  = array();
 
 	foreach ( (array) $user->roles as $slug ) {
 		if ( ! is_string( $slug ) || '' === $slug ) {
@@ -604,6 +754,8 @@ function wp_mem_roles_format_member( WP_User $user, array $owner_ids = array(), 
 		'tier'             => $summary['tier'],
 		'tierLabel'        => $summary['tierLabel'],
 		'isOwner'          => $summary['isOwner'],
+		'isGuest'          => $summary['isGuest'],
+		'roleDescription'  => $summary['roleDescription'],
 		'capabilities'     => $summary['capabilities'],
 		'isCurrentUser'    => (int) $user->ID === (int) get_current_user_id(),
 	);
@@ -954,11 +1106,19 @@ function wp_mem_roles_rest_list_members( WP_REST_Request $request ) {
 		return new WP_Error( 'wp_mem_forbidden', wp_mem_roles_text( 'You do not have permission to review site members.' ), array( 'status' => 403 ) );
 	}
 
-	$site_id  = (int) get_current_blog_id();
-	$search   = trim( (string) $request->get_param( 'search' ) );
-	$role     = trim( (string) $request->get_param( 'role' ) );
-	$page     = max( 1, (int) ( $request->get_param( 'page' ) ?: 1 ) );
-	$per_page = max( 1, min( 100, (int) ( $request->get_param( 'per_page' ) ?: 50 ) ) );
+	$site_id    = (int) get_current_blog_id();
+	$normalized = wp_mem_roles_normalize_member_query(
+		array(
+			'search'   => $request->get_param( 'search' ),
+			'role'     => $request->get_param( 'role' ),
+			'page'     => $request->get_param( 'page' ),
+			'per_page' => $request->get_param( 'per_page' ) ?? $request->get_param( 'perPage' ),
+		)
+	);
+	$search     = $normalized['search'];
+	$role       = $normalized['role'];
+	$page       = $normalized['page'];
+	$per_page   = $normalized['perPage'];
 
 	if ( '' !== $role ) {
 		$all_roles = wp_mem_roles_all_role_definitions();
@@ -968,12 +1128,29 @@ function wp_mem_roles_rest_list_members( WP_REST_Request $request ) {
 	}
 
 	$query_args = array(
-		'blog_id' => $site_id,
-		'number'  => $per_page,
-		'paged'   => $page,
-		'orderby' => 'ID',
-		'order'   => 'ASC',
+		'blog_id'     => $site_id,
+		'number'      => $per_page,
+		'paged'       => $page,
+		'orderby'     => 'ID',
+		'order'       => 'ASC',
+		'count_total' => true,
 	);
+	global $wpdb;
+	if ( ! is_multisite() && isset( $wpdb ) && method_exists( $wpdb, 'get_blog_prefix' ) ) {
+		$cap_key                  = $wpdb->get_blog_prefix( $site_id ) . 'capabilities';
+		$query_args['meta_query'] = array(
+			'relation' => 'AND',
+			array(
+				'key'     => $cap_key,
+				'compare' => 'EXISTS',
+			),
+			array(
+				'key'     => $cap_key,
+				'value'   => array( '', 'a:0:{}' ),
+				'compare' => 'NOT IN',
+			),
+		);
+	}
 	if ( '' !== $search ) {
 		$query_args['search']         = '*' . $search . '*';
 		$query_args['search_columns'] = array( 'user_login', 'display_name', 'user_nicename' );
@@ -982,10 +1159,12 @@ function wp_mem_roles_rest_list_members( WP_REST_Request $request ) {
 		$query_args['role'] = $role;
 	}
 
-	$query     = new WP_User_Query( $query_args );
-	$users     = $query->get_results();
-	$owner_ids = wp_mem_roles_site_owner_ids( $site_id );
-	$members   = array();
+	$query       = new WP_User_Query( $query_args );
+	$users       = $query->get_results();
+	$total       = (int) $query->get_total();
+	$total_pages = wp_mem_roles_total_pages( $total, $per_page );
+	$owner_ids   = wp_mem_roles_site_owner_ids( $site_id );
+	$members     = array();
 
 	foreach ( $users as $user ) {
 		if ( ! ( $user instanceof WP_User ) || ! wp_mem_roles_is_site_member( (int) $user->ID, $site_id ) ) {
@@ -998,7 +1177,8 @@ function wp_mem_roles_rest_list_members( WP_REST_Request $request ) {
 		array(
 			'siteId'         => $site_id,
 			'ownerCount'     => count( $owner_ids ),
-			'total'          => (int) $query->get_total(),
+			'total'          => $total,
+			'totalPages'     => $total_pages,
 			'page'           => $page,
 			'perPage'        => $per_page,
 			'canManageRoles' => current_user_can( 'promote_users' ),

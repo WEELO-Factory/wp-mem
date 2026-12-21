@@ -113,6 +113,62 @@ function wp_mem_mcp_ownership_core_removal_schema(): array {
 }
 
 /**
+ * Shared JSON Schema fragment for reconciled member-removal blockers.
+ *
+ * @return array<string, mixed>
+ */
+function wp_mem_mcp_ownership_removal_blockers_schema(): array {
+	return wp_mem_mcp_object(
+		array(
+			'total'                    => wp_mem_mcp_ownership_count( 'Total authored items that still block direct single-site member removal.' ),
+			'workspaceCount'           => wp_mem_mcp_ownership_count( 'Remaining transferable workspace items.' ),
+			'unassociatedMedia'        => wp_mem_mcp_ownership_count( 'Remaining unassociated media uploads left untouched by workspace transfer.' ),
+			'unrelatedTypes'           => wp_mem_mcp_ownership_count( 'Remaining non-workspace post types left untouched by workspace transfer.' ),
+			'unauthorizedObjects'      => wp_mem_mcp_ownership_count( 'Remaining workspace items the caller could not edit.' ),
+			'nonWorkspaceTotal'        => wp_mem_mcp_ownership_count( 'Total non-workspace or inaccessible items that require WordPress core reassignment.' ),
+			'canRemoveDirectly'        => array(
+				'type'        => 'boolean',
+				'description' => 'True when the member can be removed directly without WordPress core content reassignment.',
+			),
+			'requiresCoreReassignment' => array(
+				'type'        => 'boolean',
+				'description' => 'True when remaining non-workspace items require WordPress Users reassignment (“Attribute all content to”) so files are not deleted.',
+			),
+			'items'                    => wp_mem_mcp_list(
+				wp_mem_mcp_object(
+					array(
+						'id'       => wp_mem_mcp_id( 'Blocking post ID.' ),
+						'title'    => wp_mem_mcp_string( 'Plain-text item title.' ),
+						'postType' => wp_mem_mcp_string( 'WordPress post type.' ),
+						'category' => wp_mem_mcp_string( 'Item category.' ),
+						'status'   => wp_mem_mcp_string( 'WordPress post status.' ),
+						'reason'   => wp_mem_mcp_string( 'Machine-readable reason this item blocks direct removal.' ),
+					),
+					array( 'id', 'title', 'postType', 'category', 'status', 'reason' )
+				)
+			),
+			'transferUrl'              => wp_mem_mcp_string( 'Users → Transfer ownership screen URL for this member.' ),
+			'coreReassignmentUrl'      => wp_mem_mcp_string( 'WordPress Users URL for core reassignment and member deletion.' ),
+			'guidance'                 => wp_mem_mcp_string( 'Actionable next-step explanation for removing this member safely.' ),
+		),
+		array(
+			'total',
+			'workspaceCount',
+			'unassociatedMedia',
+			'unrelatedTypes',
+			'unauthorizedObjects',
+			'nonWorkspaceTotal',
+			'canRemoveDirectly',
+			'requiresCoreReassignment',
+			'items',
+			'transferUrl',
+			'coreReassignmentUrl',
+			'guidance',
+		)
+	);
+}
+
+/**
  * Permission callback for ownership transfer abilities.
  *
  * @param array<string, mixed> $input Ability input.
@@ -146,11 +202,12 @@ wp_mem_mcp_register(
 						'type'        => 'boolean',
 						'description' => 'Whether this member is eligible to receive transferred ownership.',
 					),
-					'canTransferFrom' => array(
+					'canTransferFrom'   => array(
 						'type'        => 'boolean',
 						'description' => 'Whether the acting owner can reassign content from this member.',
 					),
-					'counts'          => wp_mem_mcp_object(
+					'nonWorkspaceCount' => wp_mem_mcp_ownership_count( 'Count of non-workspace or unassociated media items excluded from workspace transfer.' ),
+					'counts'            => wp_mem_mcp_object(
 						array(
 							'documents' => wp_mem_mcp_ownership_count( 'Workspace pages and posts.' ),
 							'databases' => wp_mem_mcp_ownership_count( 'Workspace databases.' ),
@@ -161,7 +218,7 @@ wp_mem_mcp_register(
 						array( 'documents', 'databases', 'records', 'media', 'total' )
 					),
 				),
-				array( 'id', 'login', 'displayName', 'roles', 'eligible', 'canTransferFrom', 'counts' )
+				array( 'id', 'login', 'displayName', 'roles', 'eligible', 'canTransferFrom', 'nonWorkspaceCount', 'counts' )
 			)
 		),
 		'successors'  => wp_mem_mcp_list(
@@ -217,7 +274,7 @@ wp_mem_mcp_register(
 			),
 			array( 'unrelatedTypes', 'unassociatedMedia', 'unauthorizedObjects', 'internal', 'total' )
 		),
-		'excludedItems' => wp_mem_mcp_list(
+		'excludedItems'   => wp_mem_mcp_list(
 			wp_mem_mcp_object(
 				array(
 					'id'       => wp_mem_mcp_id( 'Excluded post ID.' ),
@@ -230,12 +287,13 @@ wp_mem_mcp_register(
 				array( 'id', 'title', 'postType', 'category', 'status', 'reason' )
 			)
 		),
-		'canConfirm'    => array(
+		'removalBlockers' => wp_mem_mcp_ownership_removal_blockers_schema(),
+		'canConfirm'      => array(
 			'type'        => 'boolean',
 			'description' => 'True when at least one workspace item is eligible to transfer.',
 		),
-		'previewToken'  => wp_mem_mcp_string( 'Deterministic fingerprint of the previewed transfer scope required by transfer-ownership.' ),
-		'coreRemoval'   => wp_mem_mcp_ownership_core_removal_schema(),
+		'previewToken'    => wp_mem_mcp_string( 'Deterministic fingerprint of the previewed transfer scope required by transfer-ownership.' ),
+		'coreRemoval'     => wp_mem_mcp_ownership_core_removal_schema(),
 	)
 );
 
@@ -300,6 +358,7 @@ wp_mem_mcp_register(
 		),
 		'remainingCount'    => wp_mem_mcp_ownership_count( 'Remaining transferable items after a partial failure.' ),
 		'retryPreviewToken' => wp_mem_mcp_string( 'Updated previewToken for safely retrying remaining failed items, or empty string when completed.' ),
+		'removalBlockers'   => wp_mem_mcp_ownership_removal_blockers_schema(),
 		'coreRemoval'       => wp_mem_mcp_ownership_core_removal_schema(),
 	)
 );

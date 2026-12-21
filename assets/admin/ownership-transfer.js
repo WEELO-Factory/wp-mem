@@ -58,6 +58,61 @@
         return parts.join(', ');
     }
 
+    function formatBlockerReason(reason) {
+        if (reason === 'unassociated') {
+            return __('unassociated media', 'wp-mem');
+        }
+        if (reason === 'unrelated_parent') {
+            return __('attached to unrelated content', 'wp-mem');
+        }
+        if (reason === 'unrelated_type') {
+            return __('unrelated post type', 'wp-mem');
+        }
+        if (reason === 'unauthorized') {
+            return __('inaccessible item', 'wp-mem');
+        }
+        if (reason === 'workspace_content') {
+            return __('workspace item', 'wp-mem');
+        }
+        return reason || __('remaining item', 'wp-mem');
+    }
+
+    function renderRemovalBlockers(blockers) {
+        if (!blockers || !blockers.total) {
+            return null;
+        }
+        const items = Array.isArray(blockers.items) ? blockers.items : [];
+        return el(
+            Notice,
+            {
+                status: 'warning',
+                isDismissible: false,
+                className: 'wm-ownership-blockers',
+            },
+            el('p', null, blockers.guidance),
+            items.length > 0 && el(
+                'ul',
+                { className: 'wm-ownership-blocker-items' },
+                items.map(function (item) {
+                    return el(
+                        'li',
+                        { key: item.id },
+                        item.title + ' — ' + item.postType + ' (' + formatBlockerReason(item.reason) + ')'
+                    );
+                })
+            ),
+            blockers.coreReassignmentUrl && el(
+                'p',
+                null,
+                el(
+                    'a',
+                    { href: blockers.coreReassignmentUrl },
+                    __('Reassign remaining items in WordPress Users', 'wp-mem')
+                )
+            )
+        );
+    }
+
     function OwnershipTransferFlow(props) {
         const onClose = props.onClose || null;
         const [membersData, setMembersData] = useState(null);
@@ -338,6 +393,7 @@
                             { status: 'info', isDismissible: false },
                             __('Excluded and left untouched: ', 'wp-mem') + excludedText + '.'
                         ),
+                        renderRemovalBlockers(preview.removalBlockers),
                         coreRemoval && el(
                             'p',
                             null,
@@ -418,6 +474,7 @@
                                 );
                             })
                         ),
+                        renderRemovalBlockers(result.removalBlockers),
                         coreRemoval && el(
                             'p',
                             null,

@@ -5,6 +5,8 @@ import { useView } from '@wordpress/views';
 import { asItem, changedProperties, describeProperty, propertyId, viewQuery } from './fields.mjs';
 import { ValidatedTagsField } from '../../src/admin/tags-field.jsx';
 
+export { DataViews };
+
 const layouts = { table: {}, list: {}, grid: { mediaField: 'preview', layout: { aspectRatio: '16/9' } } };
 const customLayouts = { table: {} };
 

@@ -362,3 +362,112 @@ test('#359 verifies discovery, permission checks, conflict handling and executio
     await site.open(successorPage, 'read/' + doc.id);
     await expect(successorPage.locator('#wm-content')).toContainText('Transferred via ability.');
 });
+
+test('#359 reconciles transfer and member removal with attached and unattached uploads while preserving files', async ({ site, page }) => {
+    const departing = await createUser(site, 'departing359d', 'editor', 'Departing Hannah');
+    const successor = await createUser(site, 'successor359d', 'editor', 'Successor Ivan');
+
+    const departingPage = await site.login(departing.username);
+    const departingApi = await restClient(departingPage);
+
+    // Seed workspace doc + attached media + one unattached media upload.
+    const doc = await departingApi.post('/wp/v2/pages', {
+        title: 'Mixed Uploads Brief 359',
+        content: '<!-- wp:paragraph --><p>Workspace document with attached upload.</p><!-- /wp:paragraph -->',
+        status: 'private',
+    });
+    const attached = await departingApi.post(abilityRoute('upload-media'), {
+        input: { pageId: doc.id, filename: 'attached-359d.png', contentBase64: PNG_BYTES.toString('base64') },
+    });
+    const unattached = await departingApi.uploadUnattached('unattached-359d.png', PNG_BYTES);
+    expect(attached.id).toBeGreaterThan(0);
+    expect(unattached.id).toBeGreaterThan(0);
+
+    // 1. Transfer workspace content in the UI: preview and result both surface the unattached upload blocker.
+    await site.open(page);
+    await page.locator('[data-wm-action="ownership-transfer"]').click();
+    const modal = page.getByRole('dialog', { name: 'Transfer workspace ownership' });
+    await modal.getByLabel('Departing member').selectOption(String(departing.id));
+    await modal.getByLabel('New owner (successor)').selectOption(String(successor.id));
+    await modal.getByRole('button', { name: 'Preview transfer' }).click();
+
+    await expect(modal.locator('.wm-ownership-preview')).toContainText('Mixed Uploads Brief 359');
+    await expect(modal.locator('.wm-ownership-blockers')).toContainText(/unassociated media/i);
+    await expect(modal.locator('.wm-ownership-blockers')).toContainText('unattached-359d');
+
+    await modal.getByRole('checkbox').check();
+    await modal.getByRole('button', { name: 'Confirm transfer' }).click();
+    await expect(modal.locator('.wm-ownership-result')).toContainText('Ownership transfer complete');
+    await expect(modal.locator('.wm-ownership-blockers')).toContainText('unattached-359d');
+    await expect(modal.locator('.wm-ownership-blockers')).toContainText(/Attribute all content to/i);
+    await modal.getByRole('button', { name: 'Done' }).click();
+
+    // Workspace page + attached upload moved; unattached upload was NOT silently deleted or taken over.
+    const attachedAfterTransfer = await site.api('GET', '/wp/v2/media/' + attached.id, { context: 'edit' });
+    const unattachedAfterTransfer = await site.api('GET', '/wp/v2/media/' + unattached.id, { context: 'edit' });
+    expect(attachedAfterTransfer.author).toBe(successor.id);
+    expect(unattachedAfterTransfer.author).toBe(departing.id);
+
+    // 2. REST & Abilities repeat preview and #352 removal surface the EXACT SAME blocker, while non-owners are denied.
+    const adminApi = await restClient(page);
+    const repeatPreview = await adminApi.get(abilityRoute('preview-ownership-transfer'), {
+        'input[fromUserId]': String(departing.id),
+        'input[toUserId]': String(successor.id),
+    });
+    expect(repeatPreview.total).toBe(0);
+    expect(repeatPreview.removalBlockers.unassociatedMedia).toBe(1);
+    expect(repeatPreview.removalBlockers.requiresCoreReassignment).toBe(true);
+
+    const abilityRemoveBlocked = await adminApi.raw('DELETE', abilityRoute('remove-workspace-member') + '?input[userId]=' + departing.id);
+    expect(abilityRemoveBlocked.status()).toBe(409);
+    const blockedJson = await abilityRemoveBlocked.json();
+    expect(blockedJson.data.blockers).toEqual(repeatPreview.removalBlockers);
+
+    const editorPage = await site.login('editor');
+    const editorApi = await restClient(editorPage);
+    expect((await editorApi.raw('DELETE', abilityRoute('remove-workspace-member') + '?input[userId]=' + departing.id)).status()).toBe(403);
+
+    // 3. In Workspace Administration (#352), Remove surfaces the unattached upload blocker with direct core Users link.
+    await site.open(page, 'admin');
+    await page.getByPlaceholder('Search by name, username or email').fill(departing.username);
+    const row = page.locator(`[data-member-login="${departing.username}"]`);
+    await expect(row).toBeVisible();
+    await row.getByRole('button', { name: 'Remove' }).click();
+
+    const removeDialog = page.locator('.components-modal__frame');
+    await expect(removeDialog).toBeVisible();
+    await removeDialog.getByRole('button', { name: 'Remove member' }).click();
+    await expect(removeDialog.locator('.components-notice.is-error')).toContainText(/Attribute all content to/i);
+    const blockersBox = removeDialog.locator('[data-wm-removal-blockers="1"]');
+    await expect(blockersBox).toContainText('unattached-359d');
+
+    // 4. Follow the core reassignment link to WordPress Users, attribute remaining content to successor, and confirm deletion.
+    await blockersBox.getByRole('link', { name: /Reassign and delete in WordPress Users/i }).click();
+    const userRow = page.locator('#the-list tr', { hasText: departing.username });
+    await expect(userRow).toBeVisible();
+    await userRow.hover();
+    await userRow.getByRole('link', { name: 'Delete' }).click();
+
+    const attributeRadio = page.getByRole('radio', { name: /Attribute all content/i });
+    await expect(attributeRadio).toBeVisible();
+    await attributeRadio.check();
+    await page.getByRole('combobox', { name: /Select a user/i }).selectOption(String(successor.id));
+    await page.getByRole('button', { name: 'Confirm Deletion' }).click();
+    await expect(page.locator('#message, .notice-success')).toContainText(/User deleted/i);
+
+    // 5. Verify both attached and unattached uploads belong to successor AND both files remain preserved and downloadable!
+    const attachedFinal = await site.api('GET', '/wp/v2/media/' + attached.id, { context: 'edit' });
+    const unattachedFinal = await site.api('GET', '/wp/v2/media/' + unattached.id, { context: 'edit' });
+    expect(attachedFinal.author).toBe(successor.id);
+    expect(unattachedFinal.author).toBe(successor.id);
+
+    const attachedFileRes = await page.request.get(attachedFinal.source_url);
+    const unattachedFileRes = await page.request.get(unattachedFinal.source_url);
+    expect(attachedFileRes.status()).toBe(200);
+    expect(unattachedFileRes.status()).toBe(200);
+    expect((await unattachedFileRes.body()).equals(PNG_BYTES)).toBe(true);
+
+    const successorPage = await site.login(successor.username);
+    await site.open(successorPage, 'read/' + doc.id);
+    await expect(successorPage.locator('#wm-content')).toContainText('Workspace document with attached upload.');
+});

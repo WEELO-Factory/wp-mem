@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { test, expect } from './fixtures.mjs';
 
 const abilityRoute = (slug) => '/wp-abilities/v1/abilities/wp-mem/' + slug + '/run';
@@ -201,4 +202,120 @@ test('#356 enforces connected user permissions through WordPress Abilities REST 
     const afterList = await site.api('GET', abilityRoute('list-member-roles'));
     const readerAfter = afterList.members.find((m) => m.id === 3);
     expect(readerAfter.primaryRole).toBe('page_writer');
+});
+
+test('#356 finds and manages a member beyond 50 accounts with DataViews server paging and labels page-only guests accurately', async ({
+    page,
+    site,
+    server,
+}) => {
+    const seedScript = `
+        $_SERVER['HTTP_HOST'] = '127.0.0.1';
+        $_SERVER['SERVER_PORT'] = 80;
+        $_SERVER['REQUEST_URI'] = '/';
+        require getcwd() . '/wordpress/wp-load.php';
+        $pass = getenv('WP_MEM_E2E_PASSWORD');
+        $late_id = 0;
+        for ($i = 1; $i <= 54; $i++) {
+            $pad = str_pad((string) $i, 3, '0', STR_PAD_LEFT);
+            $login = 'member50_' . $pad;
+            $uid = wp_insert_user([
+                'user_login'   => $login,
+                'display_name' => 'Roster Member ' . $pad,
+                'user_email'   => $login . '@example.test',
+                'user_pass'    => $pass,
+                'role'         => 'subscriber',
+            ]);
+            if (is_wp_error($uid)) { fwrite(STDERR, $uid->get_error_message()); exit(1); }
+            if ($i === 54) { $late_id = $uid; }
+        }
+        $guest_id = wp_insert_user([
+            'user_login'   => 'pageguest356',
+            'display_name' => 'Page Guest 356',
+            'user_email'   => 'pageguest356@example.test',
+            'user_pass'    => $pass,
+            'role'         => 'subscriber',
+        ]);
+        if (is_wp_error($guest_id)) { fwrite(STDERR, $guest_id->get_error_message()); exit(1); }
+        update_user_option($guest_id, WP_MEM_GUEST_ACCOUNT_OPTION, 1, false);
+        echo json_encode(['lateId' => $late_id, 'guestId' => $guest_id]);
+    `;
+    const seeded = JSON.parse(
+        execFileSync('php', ['-r', seedScript], {
+            cwd: process.env.WP_MEM_E2E_ROOT,
+            env: { ...process.env, WP_MEM_E2E_STATE: server.state },
+            encoding: 'utf8',
+        })
+    );
+
+    // 1. Open Roles as administrator with >50 accounts; verify server-side pagination and search beyond first 50.
+    await site.open(page, 'roles');
+    const memberSection = page.locator('[data-wm-section="member-roles"]');
+    await expect(memberSection).toBeVisible();
+    await expect(memberSection.locator(`[data-wm-member-id="${seeded.lateId}"]`)).toHaveCount(0);
+
+    // DataViews pagination advances to page 2 from the server.
+    const nextPageBtn = memberSection.getByRole('button', { name: /Next page|Next/i });
+    await expect(nextPageBtn).toBeVisible();
+    await nextPageBtn.click();
+    await expect(memberSection.locator('[data-wm-member-id="1"]')).toHaveCount(0);
+
+    // Server-side search locates member #54 outside the first 50 and matches REST + Abilities results.
+    const searchInput = memberSection.getByRole('searchbox', { name: /Filter members/i });
+    await searchInput.fill('member50_054');
+    const lateCard = memberSection.locator(`[data-wm-member-id="${seeded.lateId}"]`);
+    await expect(lateCard).toBeVisible();
+    await expect(lateCard).toContainText('Roster Member 054');
+    await expect(lateCard).toContainText('Member · Subscriber');
+
+    const restMatch = await site.api('GET', abilityRoute('list-member-roles'), { 'input[search]': 'member50_054' });
+    expect(restMatch.total).toBe(1);
+    expect(restMatch.members[0].id).toBe(seeded.lateId);
+
+    // Promote and demote member #54 through the UI and compare with Abilities REST after each change.
+    await lateCard.getByLabel('Role for Roster Member 054').selectOption('editor');
+    await lateCard.getByRole('button', { name: 'Save role' }).click();
+    await expect(page.locator('.wm-notifications')).toContainText('Updated Roster Member 054 to Editor');
+    await expect(lateCard).toContainText('Member · Editor');
+
+    const afterPromote = await site.api('GET', abilityRoute('list-member-roles'), { 'input[search]': 'member50_054' });
+    expect(afterPromote.members[0].primaryRole).toBe('editor');
+
+    await lateCard.getByLabel('Role for Roster Member 054').selectOption('subscriber');
+    await lateCard.getByRole('button', { name: 'Save role' }).click();
+    await expect(page.locator('.wm-notifications')).toContainText('Updated Roster Member 054 to Subscriber');
+    await expect(lateCard).toContainText('Member · Subscriber');
+
+    const afterDemote = await site.api('GET', abilityRoute('list-member-roles'), { 'input[search]': 'member50_054' });
+    expect(afterDemote.members[0].primaryRole).toBe('subscriber');
+
+    // Repeat as non-owner: denied member list & role updates.
+    const lateSession = await site.login('member50_054');
+    await site.open(lateSession, 'roles');
+    await expect(lateSession.locator('[data-wm-section="my-role"]')).toContainText('Member (Subscriber)');
+    await expect(lateSession.locator('[data-wm-section="member-roles"]')).toHaveCount(0);
+    expect((await rawRest(lateSession, 'GET', abilityRoute('list-member-roles'), { 'input[search]': 'member50_054' })).status()).toBe(403);
+    expect((await rawRest(lateSession, 'POST', abilityRoute('change-member-role'), { input: { userId: seeded.lateId, role: 'editor' } })).status()).toBe(403);
+
+    // 2. Compare page-only guest vs ordinary subscriber (both hold core Subscriber role).
+    const guestSession = await site.login('pageguest356');
+    await site.open(guestSession, 'roles');
+    const guestMyRole = guestSession.locator('[data-wm-section="my-role"]');
+    await expect(guestMyRole).toHaveAttribute('data-wm-tier', 'guest');
+    await expect(guestMyRole).toContainText('Guest (Subscriber)');
+    await expect(guestMyRole).toContainText(/Page-only guest/i);
+    await expect(guestSession.locator('[data-wm-section="member-roles"]')).toHaveCount(0);
+
+    const guestMeRes = await rawRest(guestSession, 'GET', abilityRoute('get-role-capabilities'));
+    expect(guestMeRes.status()).toBe(200);
+    const guestMeData = await guestMeRes.json();
+    expect(guestMeData.user).toMatchObject({ tier: 'guest', tierLabel: 'Guest', isGuest: true, isOwner: false, primaryRole: 'subscriber' });
+    expect((await rawRest(guestSession, 'GET', abilityRoute('list-member-roles'))).status()).toBe(403);
+
+    const readerSession = await site.login('reader');
+    await site.open(readerSession, 'roles');
+    const readerMyRole = readerSession.locator('[data-wm-section="my-role"]');
+    await expect(readerMyRole).toHaveAttribute('data-wm-tier', 'member');
+    await expect(readerMyRole).toContainText('Member (Subscriber)');
+    await expect(readerMyRole).not.toContainText(/Page-only guest/i);
 });

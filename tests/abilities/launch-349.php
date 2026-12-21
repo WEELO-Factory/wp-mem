@@ -30,6 +30,10 @@ $enroll_flow = mcp_call( 'start-two-factor-flow', array( 'action' => 'enroll' ) 
 mcp_assert( 'enroll' === $enroll_flow['action'] && false === $enroll_flow['completed'] && true === $enroll_flow['requiresBrowserProof'],
 	'Enroll flow must require browser proof and never complete automatically.' );
 mcp_assert( str_contains( $enroll_flow['handoffUrl'], 'profile.php#two-factor-options' ), 'Enroll handoff must point to profile two-factor options.' );
+mcp_assert( str_contains( (string) ( $enroll_flow['recoveryRevalidateUrl'] ?? '' ), 'action=revalidate_2fa' ) && str_contains( (string) ( $enroll_flow['recoveryRevalidateUrl'] ?? '' ), 'two-factor-backup-codes' ),
+	'Enroll handoff must include safe recovery revalidation URL.' );
+mcp_assert( false !== stripos( implode( ' ', $enroll_flow['steps'] ), 'revalidate' ),
+	'Enroll instructions must explicitly explain revalidating before generating recovery codes.' );
 mcp_assert( ! Two_Factor_Core::is_user_using_two_factor( 1 ), 'Starting enroll flow must not enable 2FA without proof.' );
 
 $recovery_flow = mcp_call( 'start-two-factor-flow', array( 'action' => 'recovery' ) );
@@ -115,8 +119,27 @@ mcp_assert( str_contains( $revalidate_flow['handoffUrl'], 'action=revalidate_2fa
 $manage_flow = mcp_call( 'start-two-factor-flow', array( 'action' => 'manage' ) );
 mcp_assert( str_contains( $manage_flow['handoffUrl'], 'action=revalidate_2fa' ), 'Manage handoff must require revalidation when session lacks fresh 2FA.' );
 
+$recovery_after_enroll = mcp_call( 'start-two-factor-flow', array( 'action' => 'recovery' ) );
+mcp_assert(
+	'recovery' === $recovery_after_enroll['action']
+		&& true === $recovery_after_enroll['requiresFreshProof']
+		&& str_contains( $recovery_after_enroll['handoffUrl'], 'action=revalidate_2fa' )
+		&& str_contains( rawurldecode( $recovery_after_enroll['handoffUrl'] ), 'profile.php#two-factor-backup-codes' ),
+	'Recovery handoff after enrollment in a password-only session must require revalidation before generating codes.'
+);
+
+// Direct Two-Factor backup-code generation fails closed with revalidation_required when 2FA is active without fresh proof.
+$unreval_backup = new WP_REST_Request( 'POST', '/two-factor/1.0/generate-backup-codes' );
+$unreval_backup->set_header( 'Content-Type', 'application/json' );
+$unreval_backup->set_body( wp_json_encode( array( 'user_id' => 1 ) ) );
+$unreval_backup_res = rest_do_request( $unreval_backup );
+mcp_assert(
+	$unreval_backup_res->is_error() && 'revalidation_required' === ( $unreval_backup_res->get_data()['code'] ?? '' ),
+	'Backup code generation must fail with revalidation_required before fresh 2FA revalidation.'
+);
+
 // Confirm ZERO verification secrets appear in any ability output.
-$serialized = wp_json_encode( array( $enrolled, $disable_flow, $revalidate_flow, $manage_flow ) );
+$serialized = wp_json_encode( array( $enrolled, $disable_flow, $revalidate_flow, $manage_flow, $recovery_after_enroll ) );
 mcp_assert( ! str_contains( $serialized, $totp_secret ), 'TOTP secret leaked in ability output.' );
 mcp_assert( ! str_contains( $serialized, 'otpauth://' ), 'otpauth URI leaked in ability output.' );
 mcp_assert( ! str_contains( $serialized, $email_code ), 'Email code leaked in ability output.' );

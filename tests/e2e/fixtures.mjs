@@ -7,6 +7,16 @@ import { createInterface } from 'node:readline';
 
 export { expect };
 
+// Core delays focus and preselects the password field after a password
+// reset. Wait for the correct field before Playwright types.
+export async function fillFreshLogin(page, username, password = process.env.WP_MEM_E2E_PASSWORD) {
+    const field = page.locator('#user_login');
+    const secret = page.locator('#user_pass');
+    await expect((await field.inputValue()) ? secret : field).toBeFocused();
+    await field.fill(username);
+    await secret.fill(password);
+}
+
 // Wait for Gutenberg to confirm a successful write before leaving the editor.
 // A disabled Save button alone also occurs while WordPress is still saving.
 export async function saveEditor(page) {

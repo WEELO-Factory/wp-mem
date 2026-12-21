@@ -134,11 +134,15 @@ wp_mem_mcp_register(
 			);
 		}
 
+		$target_surface = function_exists( 'wp_mem_switch_get_mode' )
+			? wp_mem_switch_get_mode( (int) $target->ID )
+			: 'workspace';
+
 		$actions = wp_mem_login_build_actions(
 			array(
-				'destination'     => 'workspace',
+				'destination'     => 'default',
 				'allowInvitation' => false,
-				'fallback'        => 'workspace',
+				'fallback'        => $target_surface,
 			)
 		);
 
@@ -168,6 +172,6 @@ wp_mem_mcp_register(
 		'sent'        => array( 'type' => 'boolean', 'description' => 'Whether WordPress dispatched the password recovery email.' ),
 		'userId'      => wp_mem_mcp_id( 'WordPress user ID whose recovery email was sent.' ),
 		'recoveryUrl' => wp_mem_mcp_string( 'Core WordPress lost-password URL.' ),
-		'loginUrl'    => wp_mem_mcp_string( 'Core WordPress sign-in URL targeting the workspace.' ),
+		'loginUrl'    => wp_mem_mcp_string( 'Core WordPress sign-in URL targeting the user’s resolved post-login destination.' ),
 	)
 );

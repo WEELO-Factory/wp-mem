@@ -5,8 +5,11 @@ import { fileURLToPath } from 'node:url';
 import {
     canSubmitRoleChange,
     capabilityGroups,
+    DEFAULT_MEMBER_ROLES_VIEW,
     editableRoleOptions,
     filterMembers,
+    memberRolesQueryParams,
+    nextMemberRolesView,
     roleLabels,
 } from '../src/admin/roles.mjs';
 
@@ -519,4 +522,92 @@ test('#356 UI helpers format multi-role labels, capability groups, and assignabl
 
     assert.equal(filterMembers([member], 'page writer').length, 1);
     assert.equal(filterMembers([member], 'owner').length, 0);
+});
+
+test('#356 server-side pagination and search locate members past 50 accounts and distinguish page-only guests from subscribers', () => {
+    const accounts = Array.from({ length: 56 }, (_, idx) => {
+        const n = idx + 1;
+        const pad = String(n).padStart(3, '0');
+        return {
+            id: n,
+            login: `member_${pad}`,
+            displayName: `Workspace Person ${pad}`,
+            nicename: `member-${pad}`,
+            roles: [{ slug: n === 1 ? 'administrator' : n === 54 ? 'editor' : 'subscriber', name: n === 1 ? 'Administrator' : n === 54 ? 'Editor' : 'Subscriber' }],
+        };
+    });
+
+    const results = runPhp(
+        `
+        $subCaps = wp_mem_roles_resolve_effective_caps(['subscriber'], $input['defs']);
+        $adminCaps = wp_mem_roles_resolve_effective_caps(['administrator'], $input['defs']);
+        echo json_encode([
+            'page1'       => wp_mem_roles_paginate_members($input['accounts'], ['page' => 1, 'per_page' => 20]),
+            'page3'       => wp_mem_roles_paginate_members($input['accounts'], ['page' => 3, 'per_page' => 20]),
+            'past50Page2' => wp_mem_roles_paginate_members($input['accounts'], ['page' => 2, 'per_page' => 50]),
+            'search54'    => wp_mem_roles_paginate_members($input['accounts'], ['search' => 'member_054', 'page' => 1, 'per_page' => 20]),
+            'roleEditor'  => wp_mem_roles_paginate_members($input['accounts'], ['role' => 'editor', 'page' => 1, 'per_page' => 20]),
+            'clamped'     => wp_mem_roles_normalize_member_query(['search' => '  member_054  ', 'page' => -2, 'perPage' => 999]),
+            'guestSub'    => wp_mem_roles_summarize_capabilities($subCaps, true),
+            'memberSub'   => wp_mem_roles_summarize_capabilities($subCaps, false),
+            'ownerFlag'   => wp_mem_roles_summarize_capabilities($adminCaps, true),
+        ], JSON_THROW_ON_ERROR);
+        `,
+        { accounts, defs: ROLE_DEFS }
+    );
+
+    assert.equal(results.page1.total, 56);
+    assert.equal(results.page1.totalPages, 3);
+    assert.equal(results.page1.members.length, 20);
+    assert.equal(results.page1.members[0].id, 1);
+    assert.equal(results.page1.members[19].id, 20);
+
+    assert.equal(results.page3.page, 3);
+    assert.equal(results.page3.members.length, 16);
+    assert.equal(results.page3.members[0].id, 41);
+    assert.equal(results.page3.members[15].id, 56);
+
+    assert.equal(results.past50Page2.total, 56);
+    assert.equal(results.past50Page2.totalPages, 2);
+    assert.equal(results.past50Page2.members.length, 6);
+    assert.equal(results.past50Page2.members[0].id, 51);
+    assert.equal(results.past50Page2.members[5].id, 56);
+
+    assert.equal(results.search54.total, 1);
+    assert.equal(results.search54.totalPages, 1);
+    assert.equal(results.search54.members[0].login, 'member_054');
+
+    assert.equal(results.roleEditor.total, 1);
+    assert.equal(results.roleEditor.members[0].id, 54);
+
+    assert.deepEqual(results.clamped, { search: 'member_054', role: '', page: 1, perPage: 100, offset: 0 });
+
+    // Page-only guest vs ordinary subscriber with the exact same core WordPress role.
+    assert.equal(results.guestSub.tier, 'guest');
+    assert.equal(results.guestSub.tierLabel, 'Guest');
+    assert.equal(results.guestSub.isGuest, true);
+    assert.equal(results.guestSub.isOwner, false);
+    assert.match(results.guestSub.roleDescription, /Page-only guest/i);
+
+    assert.equal(results.memberSub.tier, 'member');
+    assert.equal(results.memberSub.tierLabel, 'Member');
+    assert.equal(results.memberSub.isGuest, false);
+    assert.equal(results.memberSub.isOwner, false);
+    assert.doesNotMatch(results.memberSub.roleDescription, /Page-only guest/i);
+
+    // Effective owner capabilities always win over any stale guest flag.
+    assert.equal(results.ownerFlag.tier, 'owner');
+    assert.equal(results.ownerFlag.isOwner, true);
+    assert.equal(results.ownerFlag.isGuest, false);
+
+    // DataViews server-side query builders reset to page 1 when search, role filter, or perPage change.
+    assert.deepEqual(memberRolesQueryParams(DEFAULT_MEMBER_ROLES_VIEW), { page: 1, per_page: 20 });
+    const onPage3 = nextMemberRolesView(DEFAULT_MEMBER_ROLES_VIEW, { page: 3 });
+    assert.equal(onPage3.page, 3);
+    const searched = nextMemberRolesView(onPage3, { search: 'member_054' });
+    assert.equal(searched.page, 1);
+    assert.deepEqual(memberRolesQueryParams(searched), { page: 1, per_page: 20, search: 'member_054' });
+    const roleFiltered = nextMemberRolesView(onPage3, { filters: [{ field: 'role', operator: 'is', value: 'editor' }] });
+    assert.equal(roleFiltered.page, 1);
+    assert.deepEqual(memberRolesQueryParams(roleFiltered), { page: 1, per_page: 20, role: 'editor' });
 });

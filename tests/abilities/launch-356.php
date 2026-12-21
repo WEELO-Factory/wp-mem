@@ -270,4 +270,100 @@ mcp_denied( 'create-document', array( 'title' => 'Should Fail After Demotion' ),
 $shared_after_demote = mcp_call( 'get-document', array( 'pageId' => $shared_page_id ) );
 mcp_assert( $shared_page_id === $shared_after_demote['id'], 'Individual page grant persists after demotion back to subscriber' );
 
+// =========================================================================
+// 7. >50 site members: server-side paging & search, plus page-only guest label
+// =========================================================================
+
+wp_set_current_user( 1 );
+$late_member_id = 0;
+for ( $i = 1; $i <= 54; $i++ ) {
+	$pad   = str_pad( (string) $i, 3, '0', STR_PAD_LEFT );
+	$login = 'bulk_member_' . $pad;
+	$uid   = wp_insert_user(
+		array(
+			'user_login'   => $login,
+			'display_name' => 'Bulk Member ' . $pad,
+			'user_email'   => $login . '@example.test',
+			'user_pass'    => 'Pass123456!',
+			'role'         => 'subscriber',
+		)
+	);
+	mcp_assert( is_int( $uid ) && $uid > 0, "Created bulk member $login" );
+	if ( 54 === $i ) {
+		$late_member_id = $uid;
+	}
+}
+
+$page_one = mcp_call( 'list-member-roles', array( 'page' => 1, 'perPage' => 50 ) );
+mcp_assert( $page_one['total'] >= 58 && $page_one['totalPages'] >= 2 && 50 === count( $page_one['members'] ), 'First batch of >50 members returns accurate total and totalPages' );
+mcp_assert( ! in_array( $late_member_id, array_column( $page_one['members'], 'id' ), true ), 'Member #54 is outside the first 50 batch' );
+
+$page_two = mcp_call( 'list-member-roles', array( 'page' => 2, 'perPage' => 50 ) );
+mcp_assert( in_array( $late_member_id, array_column( $page_two['members'], 'id' ), true ), 'Page 2 reaches member outside the first 50' );
+
+$found_late = mcp_call( 'list-member-roles', array( 'search' => 'bulk_member_054', 'page' => 1, 'perPage' => 20 ) );
+mcp_assert( 1 === $found_late['total'] && 1 === $found_late['totalPages'] && $late_member_id === $found_late['members'][0]['id'], 'Server-side search finds unique member outside first 50' );
+
+// Promote and demote the later member through change-member-role.
+$late_promoted = mcp_call( 'change-member-role', array( 'userId' => $late_member_id, 'role' => 'editor' ) );
+mcp_assert( 'editor' === $late_promoted['member']['primaryRole'] && 'member' === $late_promoted['member']['tier'], 'Later member promoted cleanly' );
+$late_demoted = mcp_call( 'change-member-role', array( 'userId' => $late_member_id, 'role' => 'subscriber' ) );
+mcp_assert( 'subscriber' === $late_demoted['member']['primaryRole'] && false === $late_demoted['member']['isGuest'], 'Ordinary subscriber keeps member tier after demotion' );
+
+// Non-owner cannot list or change the later member.
+wp_set_current_user( $late_member_id );
+mcp_denied( 'list-member-roles', array( 'search' => 'bulk_member_054' ), 403 );
+mcp_denied( 'change-member-role', array( 'userId' => $late_member_id, 'role' => 'editor' ), 403 );
+
+// Page-only guest (subscriber role + site-scoped guest marker) vs ordinary subscriber (same core role).
+wp_set_current_user( 1 );
+$guest_id = wp_insert_user(
+	array(
+		'user_login'   => 'scoped_guest_356',
+		'display_name' => 'Scoped Guest 356',
+		'user_email'   => 'scoped_guest_356@example.test',
+		'user_pass'    => 'Pass123456!',
+		'role'         => 'subscriber',
+	)
+);
+mcp_assert( is_int( $guest_id ) && $guest_id > 0, 'Created page-only guest fixture account' );
+update_user_option( $guest_id, WP_MEM_GUEST_ACCOUNT_OPTION, 1, false );
+
+$guest_in_admin_list = mcp_call( 'list-member-roles', array( 'search' => 'scoped_guest_356' ) );
+mcp_assert(
+	1 === count( $guest_in_admin_list['members'] )
+		&& 'guest' === $guest_in_admin_list['members'][0]['tier']
+		&& 'Guest' === $guest_in_admin_list['members'][0]['tierLabel']
+		&& true === $guest_in_admin_list['members'][0]['isGuest']
+		&& 'subscriber' === $guest_in_admin_list['members'][0]['primaryRole'],
+	'Admin member list labels page-only guest without changing core subscriber role'
+);
+
+wp_set_current_user( $guest_id );
+$guest_me = mcp_call( 'get-role-capabilities' );
+mcp_assert(
+	'guest' === $guest_me['user']['tier']
+		&& 'Guest' === $guest_me['user']['tierLabel']
+		&& true === $guest_me['user']['isGuest']
+		&& false === $guest_me['user']['isOwner']
+		&& 'subscriber' === $guest_me['user']['primaryRole']
+		&& false === $guest_me['permissions']['canReviewMembers']
+		&& false === $guest_me['permissions']['canManageRoles'],
+	'Current-role response describes page-only guest as Guest with no admin permissions'
+);
+mcp_assert( false !== stripos( $guest_me['user']['roleDescription'], 'guest' ), 'Guest role description explains page-only scope' );
+mcp_denied( 'list-member-roles', array(), 403 );
+mcp_denied( 'change-member-role', array( 'userId' => $guest_id, 'role' => 'editor' ), 403 );
+
+wp_set_current_user( 3 );
+$ordinary_sub_me = mcp_call( 'get-role-capabilities' );
+mcp_assert(
+	'member' === $ordinary_sub_me['user']['tier']
+		&& 'Member' === $ordinary_sub_me['user']['tierLabel']
+		&& false === $ordinary_sub_me['user']['isGuest']
+		&& 'subscriber' === $ordinary_sub_me['user']['primaryRole'],
+	'Ordinary subscriber with the same WordPress role stays described as Member'
+);
+
+wp_set_current_user( 1 );
 mcp_feature( 356 );

@@ -17,6 +17,7 @@ import { plus, trash } from '@wordpress/icons';
 import { FormDialog, Loading, post, query, useResource, useSubmit, useWorkspace } from './ui.jsx';
 import {
     adminCapabilities,
+    adminPanels,
     settingsChanges,
     settingsDraftFromData,
     validateMemberDraft,
@@ -268,8 +269,17 @@ function AddMemberDialog({ close, onAdded }) {
 
 function RemoveMemberDialog({ member, close, onRemoved }) {
     const { app } = useWorkspace();
+    const [blockers, setBlockers] = useState(null);
     const save = async () => {
-        await app.api('/admin/members/' + member.id, { method: 'DELETE' });
+        setBlockers(null);
+        try {
+            await app.api('/admin/members/' + member.id, { method: 'DELETE' });
+        } catch (err) {
+            if (err?.data?.blockers) {
+                setBlockers(err.data.blockers);
+            }
+            throw err;
+        }
         app.notice('Removed member “' + member.displayName + '”.', 'success');
         onRemoved();
         close();
@@ -287,14 +297,41 @@ function RemoveMemberDialog({ member, close, onRemoved }) {
                 Remove <strong>{member.displayName}</strong> (@{member.login}) from this workspace?
             </p>
             <p>
-                Accounts that own workspace pages, databases or media must have their content reassigned
-                in WordPress Users before the account can be deleted.
+                Accounts that own workspace pages, databases or other authored uploads must have
+                their content transferred or reassigned in WordPress Users before the account can
+                be deleted.
             </p>
+            {blockers && (
+                <div className="wm-removal-blockers" data-wm-removal-blockers="1">
+                    {Array.isArray(blockers.items) && blockers.items.length > 0 && (
+                        <ul>
+                            {blockers.items.map((item) => (
+                                <li key={item.id}>
+                                    {item.title} — {item.postType} ({item.reason})
+                                </li>
+                            ))}
+                        </ul>
+                    )}
+                    <Flex wrap gap={3} justify="flex-start">
+                        {blockers.workspaceCount > 0 && blockers.transferUrl && (
+                            <Button variant="secondary" href={blockers.transferUrl}>
+                                Transfer workspace ownership
+                            </Button>
+                        )}
+                        {blockers.coreReassignmentUrl && (
+                            <Button variant="secondary" href={blockers.coreReassignmentUrl}>
+                                Reassign and delete in WordPress Users
+                            </Button>
+                        )}
+                    </Flex>
+                </div>
+            )}
         </FormDialog>
     );
 }
 
 function MembersCard({ caps }) {
+    const { app } = useWorkspace();
     const [search, setSearch] = useState('');
     const [role, setRole] = useState('');
     const [page, setPage] = useState(1);
@@ -446,7 +483,30 @@ function MembersCard({ caps }) {
                                 )}
                             </>
                         ) : (
-                            <p>You can add new members to this site, but listing existing accounts requires list_users.</p>
+                            <Flex
+                                direction="column"
+                                expanded={false}
+                                justify="flex-start"
+                                gap={3}
+                                align="flex-start"
+                                data-wm-admin-panel={caps.canCreateUsers ? 'create-without-list' : 'remove-only-guidance'}
+                            >
+                                <p>
+                                    {caps.canCreateUsers && caps.canRemoveUsers
+                                        ? 'Your current role can add and remove workspace members, but viewing the member directory requires list_users.'
+                                        : caps.canCreateUsers
+                                          ? 'You can add new members to this site, but listing existing accounts requires list_users.'
+                                          : 'Your current role allows removing workspace members, but browsing the member directory requires list_users, adding members requires create_users, and changing site defaults requires manage_options.'}
+                                </p>
+                                <p>
+                                    No additional member records or site settings are exposed on this screen.
+                                    {caps.canRemoveUsers &&
+                                        ' Ask a site owner to grant list_users if you need to browse accounts before removing them.'}
+                                </p>
+                                <Button variant="secondary" onClick={() => app.go('roles')}>
+                                    Review roles &amp; access
+                                </Button>
+                            </Flex>
                         )}
                     </Flex>
                 </CardBody>
@@ -466,8 +526,9 @@ function MembersCard({ caps }) {
 export function WorkspaceAdmin() {
     const { app } = useWorkspace();
     const caps = adminCapabilities(app.config);
+    const panels = adminPanels(caps);
 
-    if (!caps.canAccess) {
+    if (!caps.canAccess || !panels.hasPanel) {
         return (
             <div className="wm-screen">
                 <h1>Workspace administration</h1>
@@ -488,8 +549,8 @@ export function WorkspaceAdmin() {
             className="wm-screen"
         >
             <h1>Workspace administration</h1>
-            {caps.canManageSettings && <SiteDefaultsCard />}
-            {(caps.canListUsers || caps.canCreateUsers) && <MembersCard caps={caps} />}
+            {panels.showSettings && <SiteDefaultsCard />}
+            {panels.showMembersCard && <MembersCard caps={caps} />}
         </Flex>
     );
 }

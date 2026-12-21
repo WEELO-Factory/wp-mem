@@ -1,5 +1,5 @@
 import { createHmac } from 'node:crypto';
-import { test, expect } from './fixtures.mjs';
+import { test, expect, fillFreshLogin } from './fixtures.mjs';
 
 const BASE32 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
 const abilityRoute = slug => '/wp-abilities/v1/abilities/wp-mem/' + slug + '/run';
@@ -93,8 +93,7 @@ test('#349 enrolls with proof, blocks password-only sign-in, and lands at the or
     await expect(visitor).toHaveURL(/wp-login\.php/);
 
     // Submit password alone -> intercepted by Two-Factor challenge, no workspace access yet.
-    await visitor.locator('#user_login').fill('admin');
-    await visitor.locator('#user_pass').fill(process.env.WP_MEM_E2E_PASSWORD);
+    await fillFreshLogin(visitor, 'admin');
     await visitor.locator('#wp-submit').click();
     await expect(visitor.locator('form[name="validate_2fa_form"]')).toBeVisible();
 
@@ -147,8 +146,7 @@ test('#349 recovers access with single-use recovery and emailed codes while reje
     // 1. Recover access using recovery code #1.
     const recoverySession = await site.visitor();
     await recoverySession.goto('/');
-    await recoverySession.locator('#user_login').fill('admin');
-    await recoverySession.locator('#user_pass').fill(process.env.WP_MEM_E2E_PASSWORD);
+    await fillFreshLogin(recoverySession, 'admin');
     await recoverySession.locator('#wp-submit').click();
     await expect(recoverySession.locator('form[name="validate_2fa_form"]')).toBeVisible();
 
@@ -159,8 +157,7 @@ test('#349 recovers access with single-use recovery and emailed codes while reje
     // 2. Replaying the already-used recovery code #1 is rejected.
     const replaySession = await site.visitor();
     await replaySession.goto('/');
-    await replaySession.locator('#user_login').fill('admin');
-    await replaySession.locator('#user_pass').fill(process.env.WP_MEM_E2E_PASSWORD);
+    await fillFreshLogin(replaySession, 'admin');
     await replaySession.locator('#wp-submit').click();
     await replaySession.getByRole('link', { name: /Use a recovery code/i }).click();
     await submitChallenge(replaySession, recoveryCodes[0]);
@@ -182,8 +179,7 @@ test('#349 recovers access with single-use recovery and emailed codes while reje
     // 4. Replaying the already-consumed emailed code is rejected.
     const emailReplay = await site.visitor();
     await emailReplay.goto('/');
-    await emailReplay.locator('#user_login').fill('admin');
-    await emailReplay.locator('#user_pass').fill(process.env.WP_MEM_E2E_PASSWORD);
+    await fillFreshLogin(emailReplay, 'admin');
     await emailReplay.locator('#wp-submit').click();
     await emailReplay.getByRole('link', { name: /Send a code to your email/i }).click();
     await submitChallenge(emailReplay, emailCode, 'input[name="two-factor-email-code"]');
@@ -212,8 +208,7 @@ test('#349 requires fresh proof to disable protection and leaves unenrolled acco
     // A second, unenrolled user (editor) can still sign in with username + password alone.
     const editorPage = await site.visitor();
     await editorPage.goto('/');
-    await editorPage.locator('#user_login').fill('editor');
-    await editorPage.locator('#user_pass').fill(process.env.WP_MEM_E2E_PASSWORD);
+    await fillFreshLogin(editorPage, 'editor');
     await editorPage.locator('#wp-submit').click();
     await expect(editorPage.locator('#wm-sidebar')).toBeVisible();
 
@@ -231,8 +226,7 @@ test('#349 requires fresh proof to disable protection and leaves unenrolled acco
     // Subsequent sign-in as admin succeeds with password alone and no second-factor challenge.
     const afterDisable = await site.visitor();
     await afterDisable.goto('/');
-    await afterDisable.locator('#user_login').fill('admin');
-    await afterDisable.locator('#user_pass').fill(process.env.WP_MEM_E2E_PASSWORD);
+    await fillFreshLogin(afterDisable, 'admin');
     await afterDisable.locator('#wp-submit').click();
     await expect(afterDisable.locator('#wm-sidebar')).toBeVisible();
     await expect(afterDisable.locator('#wm-admin a[data-wm-two-factor-status="disabled"]')).toBeVisible();
@@ -299,4 +293,80 @@ test('#349 exposes safe status and protected self-service handoff through Abilit
         { headers: { 'X-WP-Nonce': readerNonce } }
     );
     expect(crossUserAttempt.status()).toBe(400);
+});
+
+test('#349 guides revalidation before recovery code generation from a password-only session and surfaces actionable errors', async ({ site, page }) => {
+    // 1. Start enrollment handoff from a fresh password-only session and verify explicit instructions.
+    const enrollFlow = await site.post(abilityRoute('start-two-factor-flow'), { input: { action: 'enroll' } });
+    expect(enrollFlow.requiresFreshProof).toBe(false);
+    expect(enrollFlow.handoffUrl).toContain('profile.php#two-factor-options');
+    expect(enrollFlow.recoveryRevalidateUrl).toContain('action=revalidate_2fa');
+    expect(enrollFlow.steps.join(' ')).toMatch(/revalidate.*recovery codes/i);
+
+    // 2. Follow returned handoff URL and verify TOTP from the password-only session.
+    await page.goto(enrollFlow.handoffUrl);
+    const secret = await page.locator('#two-factor-totp-key').inputValue();
+    expect(secret).toMatch(/^[A-Z2-7]{16,}$/);
+    await page.locator('#two-factor-totp-authcode').fill(totp(secret));
+    await page.locator('#two-factor-totp-options .totp-submit').click();
+    await expect(page.locator('#two-factor-totp-options .success')).toBeVisible();
+
+    // Browser shows explicit post-verify guidance pointing to the provider revalidation flow.
+    await expect(page.locator('#wp-mem-backup-codes-revalidation-hint')).toBeVisible();
+    await expect(page.locator('#wp-mem-backup-codes-revalidation-hint a')).toHaveAttribute('href', /action=revalidate_2fa/);
+
+    // 3. Clicking Generate new recovery codes before revalidating surfaces an actionable error (never silent).
+    await page.locator('.button-two-factor-backup-codes-generate').click();
+    const errorNotice = page.locator('#wp-mem-backup-codes-error');
+    await expect(errorNotice).toBeVisible();
+    await expect(errorNotice).toContainText(/revalidate/i);
+    await expect(page.locator('.two-factor-backup-codes-unused-codes li')).toHaveCount(0);
+
+    // Recovery ability handoff agrees: requires fresh proof and leaks no secrets.
+    const recoveryFlow = await site.post(abilityRoute('start-two-factor-flow'), { input: { action: 'recovery' } });
+    expect(recoveryFlow.requiresFreshProof).toBe(true);
+    expect(recoveryFlow.handoffUrl).toContain('action=revalidate_2fa');
+    expect(decodeURIComponent(recoveryFlow.handoffUrl)).toContain('profile.php#two-factor-backup-codes');
+    expect(JSON.stringify(recoveryFlow)).not.toContain(secret);
+
+    // 4. Follow the actionable Revalidate now link, confirm with a fresh TOTP step, and generate codes.
+    await errorNotice.getByRole('link', { name: /Revalidate now/i }).click();
+    await expect(page).toHaveURL(/action=revalidate_2fa/);
+    await submitChallenge(page, totp(secret, 1));
+    await expect(page).toHaveURL(/profile\.php#two-factor-backup-codes/);
+
+    await page.locator('.button-two-factor-backup-codes-generate').click();
+    const codeItems = page.locator('.two-factor-backup-codes-unused-codes li');
+    await expect(codeItems).toHaveCount(10);
+    await expect(page.locator('#wp-mem-backup-codes-error')).toHaveCount(0);
+    const recoveryCodes = (await codeItems.allTextContents()).map(text => text.trim());
+
+    await page.locator('#enabled-Two_Factor_Backup_Codes').check();
+    await page.locator('#submit').click();
+    await expect(page.locator('#message')).toBeVisible();
+
+    // Status reflects 10 recovery codes remaining without exposing any code.
+    const statusAfter = await site.api('GET', abilityRoute('get-two-factor-status'));
+    expect(statusAfter.recoveryCodesRemaining).toBe(10);
+    for (const code of recoveryCodes) {
+        expect(JSON.stringify(statusAfter)).not.toContain(code);
+    }
+
+    // 5. Recovery code #1 works once to sign in and fails on replay.
+    const recoverVisitor = await site.visitor();
+    await recoverVisitor.goto('/');
+    await fillFreshLogin(recoverVisitor, 'admin');
+    await recoverVisitor.locator('#wp-submit').click();
+    await expect(recoverVisitor.locator('form[name="validate_2fa_form"]')).toBeVisible();
+    await recoverVisitor.getByRole('link', { name: /Use a recovery code/i }).click();
+    await submitChallenge(recoverVisitor, recoveryCodes[0]);
+    await expect(recoverVisitor.locator('#wm-sidebar')).toBeVisible();
+
+    const replayVisitor = await site.visitor();
+    await replayVisitor.goto('/');
+    await fillFreshLogin(replayVisitor, 'admin');
+    await replayVisitor.locator('#wp-submit').click();
+    await replayVisitor.getByRole('link', { name: /Use a recovery code/i }).click();
+    await submitChallenge(replayVisitor, recoveryCodes[0]);
+    await expect(replayVisitor.locator('#login_error')).toContainText(/Invalid verification code/i);
 });
