@@ -674,6 +674,19 @@ function wp_mem_mcp_discussions_filter_inbox( array $inbox, int $user_id ): arra
  * @return array<int, array<string, string>>
  */
 function wp_mem_mcp_discussions_suggest_dates( string $query, string $today ): array {
+	if ( function_exists( 'wp_mem_mentions_suggest_dates' ) ) {
+		$dates = array();
+		foreach ( wp_mem_mentions_suggest_dates( $query, $today, true ) as $item ) {
+			$dates[] = array(
+				'type'  => 'date',
+				'value' => (string) $item['value'],
+				'label' => (string) $item['label'],
+				'hint'  => (string) $item['hint'],
+			);
+		}
+		return $dates;
+	}
+
 	$dates   = array();
 	$seen    = array();
 	$q_lower = strtolower( trim( $query ) );
@@ -751,6 +764,7 @@ wp_mem_mcp_register(
 	},
 	array(
 		'pageId'       => array( 'type' => 'integer' ),
+		'postStatus'   => wp_mem_mcp_string( 'WordPress post status such as draft, private, or publish.' ),
 		'commentsOpen' => array( 'type' => 'boolean' ),
 		'canComment'   => array( 'type' => 'boolean' ),
 		'canEdit'      => array( 'type' => 'boolean' ),
@@ -798,6 +812,7 @@ wp_mem_mcp_register(
 	},
 	array(
 		'commentId' => array( 'type' => 'integer' ),
+		'status'    => wp_mem_mcp_string( 'WordPress comment moderation status.', array( 'approve', 'hold', 'spam', 'trash' ) ),
 		'comments'  => wp_mem_mcp_list( wp_mem_mcp_discussions_comment_output_schema() ),
 	)
 );
@@ -987,6 +1002,7 @@ wp_mem_mcp_register(
 	array(
 		'query'  => wp_mem_mcp_string( 'Optional search term (with or without leading @) for people, pages, or relative/ISO dates.' ),
 		'pageId' => wp_mem_mcp_id( 'Optional workspace page or record ID for page-scoped mention suggestions.' ),
+		'scope'  => wp_mem_mcp_string( 'Optional suggestion scope: comment (default, readable collaborators), note (editors only), or body (page content).', array( 'comment', 'note', 'body' ) ),
 		'today'  => wp_mem_mcp_string( 'Optional YYYY-MM-DD reference date for resolving relative dates.' ),
 		'limit'  => array(
 			'type'        => 'integer',
@@ -998,8 +1014,14 @@ wp_mem_mcp_register(
 	),
 	array(),
 	static function ( array $input ) {
-		$clean_q = sanitize_text_field( ltrim( trim( (string) ( $input['query'] ?? '' ) ), '@' ) );
+		$raw_q   = ltrim( (string) ( $input['query'] ?? '' ), '@' );
+		$date_q  = sanitize_text_field( rtrim( $raw_q, ' ' ) ) . ( preg_match( '/\s$/', $raw_q ) ? ' ' : '' );
+		$clean_q = sanitize_text_field( trim( $raw_q ) );
 		$limit   = isset( $input['limit'] ) ? max( 1, min( 20, (int) $input['limit'] ) ) : 8;
+		$scope   = sanitize_key( (string) ( $input['scope'] ?? 'comment' ) );
+		if ( ! in_array( $scope, array( 'comment', 'note', 'body' ), true ) ) {
+			$scope = 'comment';
+		}
 		$today   = wp_mem_mcp_discussions_resolve_today( (string) ( $input['today'] ?? '' ) );
 		if ( is_wp_error( $today ) ) {
 			return $today;
@@ -1012,7 +1034,8 @@ wp_mem_mcp_register(
 				'/sharing/mentions',
 				array(
 					'page_id' => $page_id,
-					'q'       => $clean_q,
+					'scope'   => $scope,
+					'q'       => $date_q,
 				)
 			);
 			if ( is_wp_error( $result ) ) {
@@ -1063,7 +1086,7 @@ wp_mem_mcp_register(
 				'today'  => $today,
 				'people' => $people,
 				'pages'  => $pages,
-				'dates'  => wp_mem_mcp_discussions_suggest_dates( $clean_q, $today ),
+				'dates'  => wp_mem_mcp_discussions_suggest_dates( $date_q, $today ),
 			);
 		}
 
@@ -1071,7 +1094,8 @@ wp_mem_mcp_register(
 			'GET',
 			'/mentions/suggest',
 			array(
-				'q'     => $clean_q,
+				'q'     => $date_q,
+				'scope' => $scope,
 				'today' => $today,
 				'limit' => $limit,
 			)
@@ -1112,14 +1136,14 @@ wp_mem_mcp_register(
 						'type'  => 'date',
 						'value' => $iso,
 						'label' => $iso,
-						'hint'  => __( 'Date', 'wp-mem' ),
+						'hint'  => ! empty( $item['hint'] ) ? sanitize_text_field( (string) $item['hint'] ) : __( 'Date', 'wp-mem' ),
 					);
 				}
 			}
 		}
 
 		if ( ! $dates ) {
-			$dates = wp_mem_mcp_discussions_suggest_dates( $clean_q, $today );
+			$dates = wp_mem_mcp_discussions_suggest_dates( $date_q, $today );
 		}
 
 		return array(
@@ -1131,8 +1155,10 @@ wp_mem_mcp_register(
 	},
 	static function ( array $input ) {
 		$page_id = isset( $input['pageId'] ) ? (int) $input['pageId'] : 0;
+		$scope   = sanitize_key( (string) ( $input['scope'] ?? 'comment' ) );
 		if ( $page_id > 0 ) {
-			return wp_mem_sharing_can( $page_id, 'read', get_current_user_id() );
+			$required = ( 'note' === $scope ) ? 'edit' : 'read';
+			return wp_mem_sharing_can( $page_id, $required, get_current_user_id() );
 		}
 		return current_user_can( 'edit_posts' );
 	},
@@ -1178,7 +1204,7 @@ wp_mem_mcp_register(
 	'insert-page-mention',
 	array( 66 ),
 	'Insert an inline mention into a page block',
-	'Insert a wp-mem inline person, page, or date mention token into an existing text block or a new paragraph block on an editable workspace page or record. Validates target access, normalizes dates, never stores private page titles in raw block fallback text, and returns viewer-resolved HTML and mention metadata.',
+	'Insert a wp-mem inline person, page, or date mention token into an existing text block or a new paragraph block on an editable workspace page or record. Validates target access, normalizes dates, never stores private page titles in raw block fallback text, routes eligible new person mentions through deduplicated workspace inbox/email notification settings without re-notifying on repeated saves, and returns viewer-resolved HTML and mention metadata.',
 	'write',
 	array(
 		'pageId'      => wp_mem_mcp_id( 'Editable workspace page or record ID.' ),

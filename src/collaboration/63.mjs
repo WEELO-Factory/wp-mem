@@ -119,3 +119,93 @@ export function buildPageDiscussion(input) {
         editorialNotes: buildThreadsForVisibility(noteEntries),
     };
 }
+
+/**
+ * Describe comment availability and permitted recovery actions for a workspace page or draft.
+ * Keeps controls strictly aligned with existing comment/edit permissions.
+ */
+export function describeCommentAvailability(input) {
+    const state = input && typeof input === 'object' ? input : {};
+    const commentsOpen = Boolean(state.commentsOpen);
+    const canComment = Boolean(state.canComment);
+    const canEdit = Boolean(state.canEdit);
+    const postStatus = typeof state.postStatus === 'string' ? state.postStatus.trim().toLowerCase() : 'publish';
+    const hasComments = Boolean(state.hasComments || Number(state.commentCount || 0) > 0);
+    const isDraft = postStatus === 'draft';
+    const subject = isDraft ? 'this draft' : 'this page';
+
+    if (commentsOpen && canComment) {
+        return {
+            state: 'open',
+            canPost: true,
+            canEnableComments: false,
+            canSwitchToNotes: false,
+            hasComments,
+            reason: '',
+        };
+    }
+
+    if (!commentsOpen && canEdit) {
+        return {
+            state: 'closed_can_enable',
+            canPost: false,
+            canEnableComments: true,
+            canSwitchToNotes: true,
+            hasComments,
+            reason: isDraft
+                ? 'Comments are turned off on this draft. Enable comments to start a discussion, or use Private notes for editor-only feedback.'
+                : 'Comments are turned off on this page. Enable comments to allow new replies, or use Private notes for editor-only feedback.',
+        };
+    }
+
+    if (!commentsOpen) {
+        return {
+            state: 'closed_readonly',
+            canPost: false,
+            canEnableComments: false,
+            canSwitchToNotes: false,
+            hasComments,
+            reason: canComment
+                ? `Comments are turned off on ${subject}. Ask an editor to enable comments before posting.`
+                : `Comments are turned off on ${subject}. You have read access. Ask an editor to enable comments.`,
+        };
+    }
+
+    return {
+        state: 'view_only',
+        canPost: false,
+        canEnableComments: false,
+        canSwitchToNotes: false,
+        hasComments,
+        reason: 'Your current access lets you read comments, but not post new ones.',
+    };
+}
+
+/**
+ * Describe public theme vs workspace discussion visibility for a WordPress page.
+ * Reflects the core WordPress Comments block prerequisite on block themes whose
+ * Pages template omits the Comments block while preserving public rendering and
+ * keeping private editorial notes off public views.
+ */
+export function describePublicCommentsAvailability(input) {
+    const state = input && typeof input === 'object' ? input : {};
+    const commentsOpen = Boolean(state.commentsOpen);
+    const postStatus = typeof state.postStatus === 'string' ? state.postStatus.trim().toLowerCase() : 'publish';
+    const hasCommentsBlock = Boolean(state.hasCommentsBlock);
+    const isSignedIn = Boolean(state.isSignedIn);
+    const canRead = Boolean(state.canRead);
+    const canEdit = Boolean(state.canEdit);
+    const isPubliclyViewable = postStatus === 'publish' && !state.passwordProtected;
+
+    const publicThemeShowsComments = isPubliclyViewable && hasCommentsBlock;
+    const publicThemeCanSubmit = publicThemeShowsComments && commentsOpen;
+    const workspaceDiscussAvailable = isSignedIn && canRead && (commentsOpen || canEdit);
+
+    return {
+        publicThemeShowsComments,
+        publicThemeCanSubmit,
+        workspaceDiscussAvailable,
+        privateNotesVisible: isSignedIn && canEdit,
+        requiresCommentsBlock: isPubliclyViewable && !hasCommentsBlock,
+    };
+}

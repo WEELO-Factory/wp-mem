@@ -27,6 +27,33 @@
         saturday: 6,
     };
 
+    const SPACED_DATE_PHRASES = [
+        'next week',
+        'last week',
+        'next monday',
+        'next tuesday',
+        'next wednesday',
+        'next thursday',
+        'next friday',
+        'next saturday',
+        'next sunday',
+    ];
+
+    const RELATIVE_DATE_HINTS = [
+        { phrase: 'today', hint: __('Today', 'wp-mem') },
+        { phrase: 'tomorrow', hint: __('Tomorrow', 'wp-mem') },
+        { phrase: 'yesterday', hint: __('Yesterday', 'wp-mem') },
+        { phrase: 'next week', hint: __('Next week', 'wp-mem') },
+        { phrase: 'last week', hint: __('Last week', 'wp-mem') },
+        { phrase: 'next monday', hint: __('Next Monday', 'wp-mem') },
+        { phrase: 'next tuesday', hint: __('Next Tuesday', 'wp-mem') },
+        { phrase: 'next wednesday', hint: __('Next Wednesday', 'wp-mem') },
+        { phrase: 'next thursday', hint: __('Next Thursday', 'wp-mem') },
+        { phrase: 'next friday', hint: __('Next Friday', 'wp-mem') },
+        { phrase: 'next saturday', hint: __('Next Saturday', 'wp-mem') },
+        { phrase: 'next sunday', hint: __('Next Sunday', 'wp-mem') },
+    ];
+
     function getConfig() {
         const cfg = window.wpMemMentionsConfig || {};
         return {
@@ -73,16 +100,14 @@
         return formatUtcDate(next);
     }
 
-    function resolveLocalDateSuggestion(query, today) {
-        const normalized = String(query || '').trim().replace(/^@+/, '').toLowerCase();
+    function resolveDatePhrase(normalized, today) {
         if (!normalized) {
             return null;
         }
 
         const explicit = parseIsoDate(normalized);
         if (explicit) {
-            const iso = formatUtcDate(explicit);
-            return { kind: 'date', id: iso, label: iso, value: iso, href: null };
+            return formatUtcDate(explicit);
         }
 
         const base = parseIsoDate(today);
@@ -90,33 +115,78 @@
             return null;
         }
 
-        let iso = null;
         if (normalized === 'today') {
-            iso = addDays(base, 0);
-        } else if (normalized === 'tomorrow') {
-            iso = addDays(base, 1);
-        } else if (normalized === 'yesterday') {
-            iso = addDays(base, -1);
-        } else if (normalized === 'next week') {
-            iso = addDays(base, 7);
-        } else if (normalized === 'last week') {
-            iso = addDays(base, -7);
-        } else {
-            const inDays = /^in\s+(\d{1,3})\s+days?$/.exec(normalized);
-            if (inDays) {
-                iso = addDays(base, Number(inDays[1]));
-            } else {
-                const nextWeekday = /^next\s+(sunday|monday|tuesday|wednesday|thursday|friday|saturday)$/.exec(normalized);
-                if (nextWeekday) {
-                    const target = WEEKDAYS[nextWeekday[1]];
-                    const current = base.getUTCDay();
-                    const delta = ((target - current + 7) % 7) || 7;
-                    iso = addDays(base, delta);
-                }
-            }
+            return addDays(base, 0);
+        }
+        if (normalized === 'tomorrow') {
+            return addDays(base, 1);
+        }
+        if (normalized === 'yesterday') {
+            return addDays(base, -1);
+        }
+        if (normalized === 'next week') {
+            return addDays(base, 7);
+        }
+        if (normalized === 'last week') {
+            return addDays(base, -7);
+        }
+        const inDays = /^in\s+(\d{1,3})\s+days?$/.exec(normalized);
+        if (inDays) {
+            return addDays(base, Number(inDays[1]));
+        }
+        const nextWeekday = /^next\s+(sunday|monday|tuesday|wednesday|thursday|friday|saturday)$/.exec(normalized);
+        if (nextWeekday) {
+            const target = WEEKDAYS[nextWeekday[1]];
+            const current = base.getUTCDay();
+            const delta = ((target - current + 7) % 7) || 7;
+            return addDays(base, delta);
+        }
+        return null;
+    }
+
+    function resolveLocalDateSuggestions(query, today) {
+        const raw = String(query || '').replace(/^@+/, '').toLowerCase();
+        const trimmed = raw.trim();
+        if (!trimmed) {
+            return [];
         }
 
-        return iso ? { kind: 'date', id: iso, label: iso, value: iso, href: null } : null;
+        const out = [];
+        const seen = new Set();
+        function push(iso, hint) {
+            if (!iso) return;
+            const key = iso + ':' + (hint || '');
+            if (seen.has(key)) return;
+            seen.add(key);
+            out.push({ kind: 'date', id: iso, label: iso, value: iso, hint: hint || '', href: null });
+        }
+
+        const exactIso = resolveDatePhrase(trimmed, today);
+        if (exactIso) {
+            const exactMeta = RELATIVE_DATE_HINTS.find(function (entry) { return entry.phrase === trimmed; });
+            push(exactIso, exactMeta ? exactMeta.hint : '');
+        }
+
+        if (raw.length >= 2) {
+            RELATIVE_DATE_HINTS.forEach(function (entry) {
+                if (entry.phrase.indexOf(raw) === 0 && entry.phrase !== trimmed) {
+                    push(resolveDatePhrase(entry.phrase, today), entry.hint);
+                }
+            });
+        }
+
+        return out;
+    }
+
+    function isSupportedSpacedDateQuery(query) {
+        const lower = String(query || '').toLowerCase();
+        if (lower.indexOf(' ') === -1 || /[\r\n]/.test(lower) || /\s{2,}/.test(lower)) {
+            return false;
+        }
+        if (SPACED_DATE_PHRASES.some(function (phrase) { return phrase.indexOf(lower) === 0; })) {
+            return true;
+        }
+        return /^in (?:(\d{1,3})(?: (d(?:a(?:y(?:s)?)?)?)?)?)?$/.test(lower);
     }
 
     function detectInlineTrigger(value) {
@@ -125,16 +195,42 @@
         }
         const beforeCaret = getTextContent(slice(value, 0, value.start));
         const match = /(?:^|[\s(\[])@([^\s@]{1,40})$/.exec(beforeCaret);
-        if (!match) {
-            return null;
+        if (match) {
+            const query = match[1];
+            const triggerLength = query.length + 1;
+            return {
+                query: query,
+                start: value.start - triggerLength,
+                end: value.start,
+            };
         }
-        const query = match[1];
-        const triggerLength = query.length + 1;
-        return {
-            query: query,
-            start: value.start - triggerLength,
-            end: value.start,
-        };
+
+        const spaced = /(?:^|[\s(\[])@([a-zA-Z0-9 ]{2,24})$/.exec(beforeCaret);
+        if (spaced && isSupportedSpacedDateQuery(spaced[1])) {
+            const query = spaced[1];
+            const triggerLength = query.length + 1;
+            return {
+                query: query,
+                start: value.start - triggerLength,
+                end: value.start,
+            };
+        }
+
+        return null;
+    }
+
+    function getCurrentEditorPostId() {
+        try {
+            if (wp.data && typeof wp.data.select === 'function') {
+                const editor = wp.data.select('core/editor');
+                if (editor && typeof editor.getCurrentPostId === 'function') {
+                    return Number(editor.getCurrentPostId() || 0);
+                }
+            }
+        } catch (_err) {
+            return 0;
+        }
+        return 0;
     }
 
     function formatForSuggestion(suggestion) {
@@ -226,10 +322,10 @@
 
             const config = getConfig();
             const seq = ++requestSeq.current;
-            const localDate = resolveLocalDateSuggestion(activeQuery, config.today);
+            const localDates = resolveLocalDateSuggestions(activeQuery, config.today);
 
             if (!apiFetch) {
-                setSuggestions(localDate ? [localDate] : []);
+                setSuggestions(localDates);
                 setActiveIndex(0);
                 setLoading(false);
                 return;
@@ -240,6 +336,10 @@
                 const params = new URLSearchParams();
                 params.set('q', activeQuery);
                 params.set('today', config.today);
+                const postId = getCurrentEditorPostId();
+                if (postId > 0) {
+                    params.set('page_id', String(postId));
+                }
 
                 apiFetch({ path: config.restPath + '?' + params.toString() })
                     .then(function (response) {
@@ -247,13 +347,15 @@
                             return;
                         }
                         const items = response && Array.isArray(response.suggestions)
-                            ? response.suggestions
+                            ? response.suggestions.slice()
                             : [];
-                        if (localDate && !items.some(function (item) {
-                            return item.kind === 'date' && item.id === localDate.id;
-                        })) {
-                            items.push(localDate);
-                        }
+                        localDates.forEach(function (localDate) {
+                            if (!items.some(function (item) {
+                                return item.kind === 'date' && item.id === localDate.id && (!localDate.hint || (item.hint || '') === localDate.hint);
+                            })) {
+                                items.push(localDate);
+                            }
+                        });
                         setSuggestions(items);
                         setActiveIndex(0);
                         setLoading(false);
@@ -262,7 +364,7 @@
                         if (seq !== requestSeq.current) {
                             return;
                         }
-                        setSuggestions(localDate ? [localDate] : []);
+                        setSuggestions(localDates);
                         setActiveIndex(0);
                         setLoading(false);
                     });
@@ -379,13 +481,16 @@
                                 },
                                 suggestions.map(function (item, idx) {
                                     const selected = idx === activeIndex;
+                                    const shortcut = item.kind === 'date' && item.hint
+                                        ? item.hint + ' · ' + kindLabel(item.kind)
+                                        : kindLabel(item.kind);
                                     return el(
                                         'li',
-                                        { key: item.kind + ':' + String(item.id), role: 'presentation' },
+                                        { key: item.kind + ':' + String(item.id) + ':' + String(item.hint || ''), role: 'presentation' },
                                         el(
                                             MenuItem,
                                             {
-                                                shortcut: kindLabel(item.kind),
+                                                shortcut: shortcut,
                                                 isPressed: selected,
                                                 role: 'option',
                                                 'aria-selected': selected ? 'true' : 'false',

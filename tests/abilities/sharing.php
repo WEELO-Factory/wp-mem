@@ -795,6 +795,174 @@ $saved_editor = mcp_call(
 mcp_assert( 'saved' === $saved_editor['status'], 'Refreshed sync save succeeded' );
 mcp_assert( 'Meeting Minutes (Q4 Final)' === get_post( $live_page_id )->post_title, 'Refreshed sync title persisted' );
 
+// Structured rich blocks (formatted paragraph, independent list items, checklist, quote, unsupported table/image),
+// scoped guest editor edits without KSES corruption, revision agreement, and revocation enforcement.
+wp_set_current_user( 1 );
+$rich_content = implode(
+	"\n\n",
+	array(
+		'<!-- wp:paragraph {"wpMemBlockId":"intro-rich"} --><p>Launch plan with a <strong>bold</strong> word and <a href="https://example.test/brief">brief</a>.</p><!-- /wp:paragraph -->',
+		'<!-- wp:list --><ul class="wp-block-list"><!-- wp:list-item --><li>Confirm <em>budget</em></li><!-- /wp:list-item --><!-- wp:list-item --><li>Prepare QA checklist</li><!-- /wp:list-item --></ul><!-- /wp:list -->',
+		'<!-- wp:wp-mem/checklist {"items":[{"id":"c1","text":"Verify <code>backups</code>","checked":true},{"id":"c2","text":"Send summary","checked":false}]} /-->',
+		'<!-- wp:table --><figure class="wp-block-table"><table><tbody><tr><td>Metric</td><td>Ready</td></tr></tbody></table></figure><!-- /wp:table -->',
+		'<!-- wp:separator --><hr class="wp-block-separator has-alpha-channel-opacity"/><!-- /wp:separator -->',
+	)
+);
+$rich_page_id = $make_page( 'Structured Coedit Spec', $rich_content, 'private' );
+
+$rich_snap = mcp_call( 'get-live-session', array( 'pageId' => $rich_page_id ) );
+mcp_assert( 5 === count( $rich_snap['blocks'] ), 'Structured rich page exposes paragraph, two list items, and two checklist items' );
+mcp_assert( true === $rich_snap['blocks'][0]['formatted'] && array( 'bold', 'link' ) === $rich_snap['blocks'][0]['formats'], 'Formatted paragraph reports preserved bold and link formats' );
+mcp_assert( 'li' === $rich_snap['blocks'][1]['kind'] && 'li' === $rich_snap['blocks'][2]['kind'], 'List items are exposed as independent editable slots' );
+mcp_assert( 'checklist-item' === $rich_snap['blocks'][3]['kind'], 'Checklist items are exposed as independent editable slots' );
+mcp_assert( 2 === count( $rich_snap['unsupportedBlocks'] ), 'Unsupported table and divider are explicitly reported' );
+mcp_assert( 'Table' === $rich_snap['unsupportedBlocks'][0]['label'] && 'Divider' === $rich_snap['unsupportedBlocks'][1]['label'], 'Unsupported block labels explain skipped blocks' );
+mcp_assert( $rich_snap['revision'] >= 1, 'Live snapshot returns collaborative revision number' );
+mcp_assert( isset( $rich_snap['nativeCollab']['active'], $rich_snap['lock']['locked'] ), 'Live snapshot includes nativeCollab and lock state' );
+
+// Grant user 3 (subscriber lacking unfiltered_html) temporary edit access on this private rich page.
+$rich_grant    = mcp_call(
+	'grant-page-access',
+	array(
+		'pageId' => $rich_page_id,
+		'level'  => 'edit',
+		'userId' => 3,
+	)
+);
+$rich_grant_id = $rich_grant['grants'][0]['id'];
+
+// Admin edits around bold/link formatting and List item 1.
+$rich_admin = mcp_call(
+	'apply-live-edits',
+	array(
+		'pageId'    => $rich_page_id,
+		'version'   => $rich_snap['version'],
+		'operation' => 'op_rich_admin_00001',
+		'changes'   => array(
+			$rich_snap['blocks'][0]['id'] => 'Q4 Launch plan with a bold word and brief ready.',
+			$rich_snap['blocks'][1]['id'] => 'Confirm budget with finance',
+		),
+	)
+);
+mcp_assert( true === $rich_admin['accepted'], 'Admin structured rich edit accepted' );
+mcp_assert( $rich_admin['revision'] > $rich_snap['revision'], 'Structured edit increments collaborative revision' );
+
+// Scoped guest editor (user 3) edits List item 2 and Checklist item 1 with unsafe-looking text;
+// structured blocks and checked state survive without KSES stripping and literal text is escaped.
+wp_set_current_user( 3 );
+$guest_snap = mcp_call( 'get-live-session', array( 'pageId' => $rich_page_id ) );
+mcp_assert( $rich_admin['version'] === $guest_snap['version'], 'Scoped guest editor reads current structured live version' );
+$rich_guest = mcp_call(
+	'apply-live-edits',
+	array(
+		'pageId'    => $rich_page_id,
+		'version'   => $guest_snap['version'],
+		'operation' => 'op_rich_guest_00002',
+		'changes'   => array(
+			$guest_snap['blocks'][2]['id'] => 'Prepare QA checklist <script>x</script> [short]',
+			$guest_snap['blocks'][3]['id'] => 'Verify backups nightly',
+		),
+	)
+);
+mcp_assert( true === $rich_guest['accepted'], 'Scoped guest editor live edit accepted' );
+
+$rich_saved_post = get_post( $rich_page_id );
+mcp_assert(
+	false !== strpos( $rich_saved_post->post_content, 'Q4 Launch plan with a <strong>bold</strong> word and <a href="https://example.test/brief">brief</a> ready.' ),
+	'Saved content preserves inline bold and link formatting around edits'
+);
+mcp_assert( false !== strpos( $rich_saved_post->post_content, '<li>Confirm <em>budget</em> with finance</li>' ), 'List item 1 preserves italic formatting and admin edit' );
+mcp_assert( false !== strpos( $rich_saved_post->post_content, '&lt;script&gt;x&lt;/script&gt; &#91;short&#93;' ), 'Guest editor text is escaped without HTML or shortcode injection' );
+mcp_assert( false === strpos( $rich_saved_post->post_content, '<script>' ), 'No raw script tag persisted in post_content' );
+$rich_parsed_blocks = array_values( array_filter( parse_blocks( $rich_saved_post->post_content ), static fn( $b ) => ! empty( $b['blockName'] ) ) );
+$rich_checklist     = array_values( array_filter( $rich_parsed_blocks, static fn( $b ) => 'wp-mem/checklist' === $b['blockName'] ) );
+mcp_assert( 1 === count( $rich_checklist ), 'Checklist block survived guest live edit' );
+mcp_assert(
+	'Verify <code>backups</code> nightly' === ( $rich_checklist[0]['attrs']['items'][0]['text'] ?? '' ),
+	'Checklist item preserves inline code formatting'
+);
+mcp_assert( true === ( $rich_checklist[0]['attrs']['items'][0]['checked'] ?? false ), 'Checklist checked state survives guest live edit without KSES corruption' );
+mcp_assert( false !== strpos( $rich_saved_post->post_content, '<td>Metric</td><td>Ready</td>' ), 'Unsupported table stays untouched in saved content' );
+mcp_assert( count( wp_get_post_revisions( $rich_page_id ) ) >= 2, 'Live edits record real WordPress post revisions' );
+
+$rich_sync = mcp_call( 'get-page-sync', array( 'pageId' => $rich_page_id ) );
+mcp_assert( $rich_guest['revision'] === $rich_sync['revision'], 'Live snapshot revision agrees with get-page-sync revision' );
+mcp_assert( $rich_saved_post->post_content === $rich_sync['content'], 'get-page-sync content matches saved structured blocks' );
+
+// Downgrading guest from edit to view immediately revokes live editing and sync access.
+wp_set_current_user( 1 );
+mcp_call(
+	'update-page-grant',
+	array(
+		'pageId'  => $rich_page_id,
+		'grantId' => $rich_grant_id,
+		'level'   => 'view',
+	)
+);
+wp_set_current_user( 3 );
+mcp_denied( 'get-live-session', array( 'pageId' => $rich_page_id ), 403 );
+mcp_denied(
+	'apply-live-edits',
+	array(
+		'pageId'    => $rich_page_id,
+		'version'   => $rich_guest['version'],
+		'operation' => 'op_revoked_guest_001',
+		'changes'   => array( $guest_snap['blocks'][2]['id'] => 'Unauthorized edit after revoke' ),
+	),
+	403
+);
+mcp_denied( 'get-page-sync', array( 'pageId' => $rich_page_id ), 403 );
+mcp_denied(
+	'save-page-sync',
+	array(
+		'pageId'       => $rich_page_id,
+		'baseRevision' => $rich_sync['revision'],
+		'title'        => 'Unauthorized sync overwrite',
+	),
+	403
+);
+
+// Non-document objects (databases) fail closed on live editing and revision sync endpoints.
+wp_set_current_user( 1 );
+$live_guard_db_id = wp_insert_post(
+	array(
+		'post_type'   => 'wp_mem_db',
+		'post_status' => 'private',
+		'post_title'  => 'Coedit Guard DB',
+		'post_author' => 1,
+	)
+);
+mcp_assert( $live_guard_db_id > 0, 'Created database fixture for live editing guard' );
+mcp_denied( 'get-live-session', array( 'pageId' => $live_guard_db_id ), 403 );
+mcp_denied( 'get-page-sync', array( 'pageId' => $live_guard_db_id ), 403 );
+mcp_denied(
+	'save-page-sync',
+	array(
+		'pageId'       => $live_guard_db_id,
+		'baseRevision' => 1,
+		'title'        => 'Cannot sync DB',
+	),
+	403
+);
+
+// Native collaboration capability filter propagates consistently across sharing, live, and sync reads.
+$native_collab_filter = static function ( array $info ): array {
+	$info['supported'] = true;
+	$info['active']    = true;
+	return $info;
+};
+add_filter( 'wp_mem_native_collab_info', $native_collab_filter );
+try {
+	$sharing_native = mcp_call( 'get-page-sharing', array( 'pageId' => $rich_page_id ) );
+	$live_native    = mcp_call( 'get-live-session', array( 'pageId' => $rich_page_id ) );
+	$sync_native    = mcp_call( 'get-page-sync', array( 'pageId' => $rich_page_id ) );
+	mcp_assert( true === $sharing_native['nativeCollab']['active'], 'get-page-sharing reports active native collaboration' );
+	mcp_assert( true === $live_native['nativeCollab']['active'], 'get-live-session reports active native collaboration' );
+	mcp_assert( true === $sync_native['nativeCollab']['active'], 'get-page-sync reports active native collaboration' );
+} finally {
+	remove_filter( 'wp_mem_native_collab_info', $native_collab_filter );
+}
+
 mcp_feature( 61 );
 
 // =========================================================================

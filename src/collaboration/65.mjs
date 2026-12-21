@@ -1,3 +1,5 @@
+import { resolveQuoteAnchor } from './64.mjs';
+
 const EDITORIAL_ROLES = new Set(['editor', 'administrator', 'admin']);
 
 function canManageThreadStatus(actorRole) {
@@ -103,5 +105,87 @@ export function transitionThreadStatus(input) {
         ok: true,
         error: null,
         ...partitionThreads(nextThreads),
+    };
+}
+
+/**
+ * Resolve the inline selection anchor when a core Note thread is reopened.
+ *
+ * Prefers a surviving core marker whenever present. When core stripped the
+ * marker on resolve, re-verifies the preserved minimal quote and context
+ * against the owning block text and restores the highlight ONLY on a unique
+ * match. Never reattaches to unrelated or ambiguous words.
+ */
+export function resolveReopenedNoteAnchor(input) {
+    const empty = {
+        source: 'none',
+        status: 'block',
+        quote: '',
+        blockRef: null,
+        start: null,
+        end: null,
+        shouldRestoreMarker: false,
+    };
+    if (!input || typeof input !== 'object') {
+        return empty;
+    }
+
+    const { coreMarker = null, preservedAnchor = null, blockText = '', documentText = '' } = input;
+
+    if (coreMarker && typeof coreMarker === 'object' && typeof coreMarker.quote === 'string' && coreMarker.quote.trim() !== '') {
+        return {
+            source: 'core',
+            status: 'anchored',
+            quote: coreMarker.quote.trim(),
+            blockRef: coreMarker.blockRef ?? null,
+            start: Number.isInteger(coreMarker.start) ? coreMarker.start : null,
+            end: Number.isInteger(coreMarker.end) ? coreMarker.end : null,
+            shouldRestoreMarker: false,
+        };
+    }
+
+    if (
+        !preservedAnchor ||
+        typeof preservedAnchor !== 'object' ||
+        typeof preservedAnchor.quote !== 'string' ||
+        preservedAnchor.quote.trim() === ''
+    ) {
+        return empty;
+    }
+
+    const quote = preservedAnchor.quote.trim();
+    const blockRef = preservedAnchor.blockRef ?? null;
+    // When a block reference scopes the note, resolve strictly against that owning block
+    // so an edited/deleted phrase never reattaches to unrelated text elsewhere on the page.
+    const searchText = typeof blockText === 'string' && blockRef !== null ? blockText : String(blockText || documentText || '');
+    const resolution = resolveQuoteAnchor({
+        text: searchText,
+        anchor: {
+            quote,
+            prefix: typeof preservedAnchor.prefix === 'string' ? preservedAnchor.prefix : '',
+            suffix: typeof preservedAnchor.suffix === 'string' ? preservedAnchor.suffix : '',
+        },
+    });
+
+    if (resolution.status === 'anchored') {
+        return {
+            source: 'preserved',
+            status: 'anchored',
+            quote,
+            blockRef,
+            start: resolution.start,
+            end: resolution.end,
+            shouldRestoreMarker: true,
+        };
+    }
+
+    return {
+        source: 'preserved',
+        status: resolution.status,
+        quote,
+        blockRef,
+        start: null,
+        end: null,
+        shouldRestoreMarker: false,
     };
 }
