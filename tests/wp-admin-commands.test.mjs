@@ -4,15 +4,20 @@ import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 import { createWorkspace, normalizeDiscussionTarget, parseRoute } from '../src/admin/boot.mjs';
 import {
+    activeSearchFilters,
     buildHelpTopics,
     canCreateCaptureDatabase,
     canRequestCaptureAccess,
+    buildSearchRecovery,
     canSaveCapture,
     captureMatchQuery,
     captureSubmitLabel,
     filterCommands,
     inboxNavigation,
+    filterHelpTopics,
     inboxTarget,
+    normalizeSearchFilters,
+    searchDateRangeError,
     searchResultNavigation,
 } from '../src/admin/commands.mjs';
 import { casesFor } from './support/unit.mjs';
@@ -282,6 +287,223 @@ test('#67 inbox target parsing normalizes comment, private note and legacy inbox
         scope: '',
         threadId: '',
     });
+});
+
+test('#36 searchDateRangeError, activeSearchFilters, and PHP inclusive date bounds reject reversed ranges instead of swapping', () => {
+    assert.equal(searchDateRangeError({ from: '2026-04-05', to: '2026-04-12' }), '');
+    assert.equal(searchDateRangeError({ from: '2026-04-10', to: '2026-04-10' }), '');
+    assert.match(searchDateRangeError({ from: '2026-04-20', to: '2026-04-05' }), /From date.*To date/i);
+
+    const params = normalizeSearchFilters({
+        q: 'release',
+        type: 'post',
+        author: '2',
+        from: '2026-04-05',
+        to: '2026-04-12',
+    });
+    assert.deepEqual(
+        activeSearchFilters(params, [
+            { id: 1, name: 'admin' },
+            { id: 2, name: 'editor' },
+            { id: 3, name: 'commenter' },
+        ]),
+        [
+            { key: 'type', label: 'Content: Post' },
+            { key: 'author', label: 'Author: editor' },
+            { key: 'from', label: 'From: 2026-04-05' },
+            { key: 'to', label: 'To: 2026-04-12' },
+        ]
+    );
+    assert.deepEqual(activeSearchFilters(normalizeSearchFilters({ q: 'release' }), []), []);
+
+    // Verify real PHP validation and inclusive date boundary checks.
+    const file = fileURLToPath(new URL('../includes/commands.php', import.meta.url));
+    const phpDates = JSON.parse(
+        execFileSync(
+            'php',
+            [
+                '-r',
+                `
+                define('ABSPATH', dirname($argv[1]) . '/');
+                function absint($v) { return abs((int) $v); }
+                require $argv[1];
+                echo json_encode([
+                    'reversed' => wp_mem_commands_validate_date_range('2026-04-20', '2026-04-05'),
+                    'malformed' => wp_mem_commands_validate_date_range('2026-02-30', '2026-04-05'),
+                    'valid' => wp_mem_commands_validate_date_range('2026-04-05', '2026-04-12'),
+                    'onStart' => wp_mem_commands_date_in_range('2026-04-05', '2026-04-05', '2026-04-12'),
+                    'onEnd' => wp_mem_commands_date_in_range('2026-04-12', '2026-04-05', '2026-04-12'),
+                    'beforeStart' => wp_mem_commands_date_in_range('2026-04-04', '2026-04-05', '2026-04-12'),
+                    'afterEnd' => wp_mem_commands_date_in_range('2026-04-13', '2026-04-05', '2026-04-12'),
+                ], JSON_THROW_ON_ERROR);
+                `,
+                file,
+            ],
+            { encoding: 'utf8' }
+        )
+    );
+    assert.equal(phpDates.reversed.code, 'wp_mem_invalid_date_range');
+    assert.match(phpDates.reversed.error, /From date.*To date/i);
+    assert.equal(phpDates.malformed.code, 'wp_mem_invalid_date');
+    assert.deepEqual(phpDates.valid, { from: '2026-04-05', to: '2026-04-12', code: '', error: '' });
+    assert.equal(phpDates.onStart, true);
+    assert.equal(phpDates.onEnd, true);
+    assert.equal(phpDates.beforeStart, false);
+    assert.equal(phpDates.afterEnd, false);
+});
+
+test('#35 empty-search recovery offers broadening, accessible browsing, and permission-checked actions (#385)', () => {
+    const editorWithFilters = buildSearchRecovery({
+        query: 'transfer policy',
+        filters: { type: 'record', author: 0, from: '', to: '' },
+        accessiblePages: [
+            { id: 10, title: 'Workshop Guide' },
+            { id: 11, title: 'Booking Notes' },
+        ],
+        accessibleDatabases: [{ id: 20, title: 'Workshops' }],
+        canCreate: true,
+        workspaceEmpty: false,
+    });
+    assert.equal(editorWithFilters.reason, 'filters_active');
+    assert.deepEqual(
+        editorWithFilters.actions.map((a) => a.id),
+        ['clear-filters', 'clear-query', 'home', 'databases', 'new', 'help']
+    );
+    assert.deepEqual(
+        editorWithFilters.suggestedPages.map((p) => p.id),
+        [10, 11]
+    );
+    assert.equal(
+        editorWithFilters.actions.some((a) => ['capture', 'notification-settings'].includes(a.id)),
+        false,
+        'Recovery must leave unrelated Quick capture and notification actions alone'
+    );
+
+    const readerEmpty = buildSearchRecovery({
+        query: 'transfer policy',
+        filters: { type: 'all' },
+        accessiblePages: [],
+        accessibleDatabases: [],
+        canCreate: false,
+        workspaceEmpty: true,
+    });
+    assert.equal(readerEmpty.reason, 'workspace_empty');
+    assert.match(readerEmpty.message, /Ask the page owner.*site administrator/);
+    assert.deepEqual(
+        readerEmpty.actions.map((a) => a.id),
+        ['clear-query', 'home', 'help']
+    );
+    assert.deepEqual(readerEmpty.suggestedPages, []);
+
+    // Verify PHP recovery helper matches permission boundaries.
+    const file = fileURLToPath(new URL('../includes/commands.php', import.meta.url));
+    const phpRecovery = JSON.parse(
+        execFileSync(
+            'php',
+            [
+                '-r',
+                `
+                define('ABSPATH', dirname($argv[1]) . '/');
+                function absint($v) { return abs((int) $v); }
+                require $argv[1];
+                echo json_encode([
+                    'reader' => wp_mem_commands_build_search_recovery([
+                        'query' => 'transfer policy',
+                        'type' => 'all',
+                        'accessibleDocs' => 1,
+                        'accessibleDbs' => 0,
+                        'canCreatePage' => false,
+                    ]),
+                    'editor' => wp_mem_commands_build_search_recovery([
+                        'query' => 'transfer policy',
+                        'type' => 'record',
+                        'accessibleDocs' => 2,
+                        'accessibleDbs' => 1,
+                        'canCreatePage' => true,
+                    ]),
+                ], JSON_THROW_ON_ERROR);
+                `,
+                file,
+            ],
+            { encoding: 'utf8' }
+        )
+    );
+    assert.equal(phpRecovery.reader.reason, 'query_no_match');
+    assert.equal(phpRecovery.reader.accessibleCount, 1);
+    assert.equal(
+        phpRecovery.reader.suggestions.some((s) => s.id === 'create-page'),
+        false
+    );
+    assert.equal(phpRecovery.editor.reason, 'filters_active');
+    assert.equal(
+        phpRecovery.editor.suggestions.some((s) => s.id === 'clear-filters'),
+        true
+    );
+    assert.equal(
+        phpRecovery.editor.suggestions.some((s) => s.id === 'create-page'),
+        true
+    );
+});
+
+test('#39 help role and topic matrix aligns visible controls, includes wiki guidance, and searches step text', () => {
+    const editorTopics = buildHelpTopics({
+        canCreate: true,
+        canCreatePost: true,
+        canEditPages: true,
+        isMac: false,
+    });
+    assert.deepEqual(
+        editorTopics.map((t) => t.id),
+        ['editing', 'search', 'capture', 'sharing', 'wiki', 'imports', 'shortcuts']
+    );
+    assert.match(editorTopics.find((t) => t.id === 'imports').steps.join(' '), /Choose Import.*CSV.*Notion ZIP/);
+    assert.match(editorTopics.find((t) => t.id === 'wiki').steps.join(' '), /Team Wiki.*Verified.*Needs review/);
+    assert.equal(
+        editorTopics.find((t) => t.id === 'shortcuts').shortcuts.some((s) => s.label.includes('Quick capture')),
+        true
+    );
+
+    // Read-only user on a view-only page sees no instructions for absent Import, Quick capture shortcut, Share, or Discuss.
+    const viewOnlyReader = buildHelpTopics({
+        canCreate: false,
+        canCreatePost: false,
+        canEditPages: false,
+        pageContext: { isDatabase: false, canEdit: false, canDiscuss: false, canShare: false },
+    });
+    assert.equal(viewOnlyReader.find((t) => t.id === 'imports').title, 'Exports and recovery');
+    assert.doesNotMatch(viewOnlyReader.find((t) => t.id === 'imports').steps.join(' '), /\bImport\b/);
+    assert.doesNotMatch(viewOnlyReader.find((t) => t.id === 'sharing').steps.join(' '), /\b(Share|Discuss)\b/);
+    assert.doesNotMatch(viewOnlyReader.find((t) => t.id === 'editing').steps.join(' '), /\bNew page\b/);
+    assert.doesNotMatch(viewOnlyReader.find((t) => t.id === 'wiki').steps.join(' '), /Mark editable wiki pages/);
+    assert.equal(
+        viewOnlyReader.find((t) => t.id === 'shortcuts').shortcuts.some((s) => s.label.includes('Quick capture')),
+        false
+    );
+
+    // Reader with comment access on the open page sees Discuss guidance, still no Share or Import.
+    const commenter = buildHelpTopics({
+        canCreate: false,
+        canCreatePost: false,
+        canEditPages: false,
+        pageContext: { isDatabase: false, canEdit: false, canDiscuss: true, canShare: false },
+    });
+    assert.match(commenter.find((t) => t.id === 'sharing').steps.join(' '), /\bDiscuss\b/);
+    assert.doesNotMatch(commenter.find((t) => t.id === 'sharing').steps.join(' '), /\bShare\b/);
+
+    // Searching by 'wiki' and by a phrase inside a step finds matching topics; unmatched returns empty.
+    assert.deepEqual(
+        filterHelpTopics(viewOnlyReader, 'wiki').map((t) => t.id),
+        ['wiki']
+    );
+    assert.deepEqual(
+        filterHelpTopics(editorTopics, 'column type mapping').map((t) => t.id),
+        ['imports']
+    );
+    assert.deepEqual(
+        filterHelpTopics(viewOnlyReader, 'verification status').map((t) => t.id),
+        ['wiki']
+    );
+    assert.deepEqual(filterHelpTopics(editorTopics, 'billing'), []);
 });
 
 test('#39 readers can find page and database access instructions by searching help for shared material', () => {

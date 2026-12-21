@@ -318,33 +318,207 @@ export function filterCommands(commands, query) {
 }
 
 /**
+ * Validate inclusive search date bounds without silently swapping (#36).
+ *
+ * @param {{ from?: string, to?: string }} filters
+ * @returns {string} Validation error message or empty string.
+ */
+export function searchDateRangeError({ from = '', to = '' } = {}) {
+    if (from && to && from > to) {
+        return 'The From date must be on or before the To date.';
+    }
+    return '';
+}
+
+/**
+ * Describe active non-default workspace search filters so they remain visible when Filters is collapsed (#36).
+ *
+ * @param {{ type?: string, author?: number, from?: string, to?: string }} params
+ * @param {Array<{ id: number, name: string }>} authors
+ * @returns {Array<{ key: 'type'|'author'|'from'|'to', label: string }>}
+ */
+export function activeSearchFilters(params = {}, authors = []) {
+    const active = [];
+    if (params.type && params.type !== 'all') {
+        active.push({
+            key: 'type',
+            label: 'Content: ' + params.type[0].toUpperCase() + params.type.slice(1),
+        });
+    }
+    if (params.author > 0) {
+        const match = Array.isArray(authors) ? authors.find((a) => Number(a.id) === Number(params.author)) : null;
+        active.push({
+            key: 'author',
+            label: 'Author: ' + (match?.name || '#' + params.author),
+        });
+    }
+    if (params.from) {
+        active.push({ key: 'from', label: 'From: ' + params.from });
+    }
+    if (params.to) {
+        active.push({ key: 'to', label: 'To: ' + params.to });
+    }
+    return active;
+}
+
+/**
+ * Build permission-safe empty-search recovery options for workspace search (#385).
+ *
+ * Offers broadening, browsing accessible knowledge, and obtaining missing material
+ * without disclosing restricted titles or altering Quick capture / notifications.
+ *
+ * @param {{ query?: string, filters?: object, accessiblePages?: Array<object>, accessibleDatabases?: Array<object>, canCreate?: boolean, workspaceEmpty?: boolean }} input
+ * @returns {{ reason: 'workspace_empty'|'filters_active'|'query_no_match', message: string, actions: Array<{ id: string, label: string }>, suggestedPages: Array<object> }}
+ */
+export function buildSearchRecovery({
+    query = '',
+    filters = {},
+    accessiblePages = [],
+    accessibleDatabases = [],
+    canCreate = false,
+    workspaceEmpty = false,
+} = {}) {
+    const normalizedQuery = typeof query === 'string' ? query.trim() : '';
+    const hasFilters = Boolean(
+        (filters?.type && filters.type !== 'all') ||
+            Number(filters?.author) > 0 ||
+            Boolean(filters?.from) ||
+            Boolean(filters?.to)
+    );
+    const pages = Array.isArray(accessiblePages) ? accessiblePages.filter((p) => p && p.id) : [];
+    const databases = Array.isArray(accessibleDatabases) ? accessibleDatabases.filter((d) => d && d.id) : [];
+    const empty = Boolean(workspaceEmpty) || (pages.length === 0 && databases.length === 0);
+
+    let reason = 'query_no_match';
+    let message =
+        'Try broader terms, browse accessible pages, or ask the page owner or a site administrator if material has not been shared with you yet.';
+
+    if (empty) {
+        reason = 'workspace_empty';
+        message = sharedPageGuidance + ' ' + databaseAccessGuidance;
+    } else if (hasFilters) {
+        reason = 'filters_active';
+        message = 'Active filters may be hiding matches. Broaden the search or browse accessible pages below.';
+    }
+
+    const actions = [];
+    if (hasFilters) {
+        actions.push({ id: 'clear-filters', label: 'Search without filters' });
+    }
+    if (normalizedQuery) {
+        actions.push({ id: 'clear-query', label: 'Show all accessible items' });
+    }
+    actions.push({ id: 'home', label: 'Browse Home' });
+    if (databases.length > 0) {
+        actions.push({ id: 'databases', label: 'Browse databases' });
+    }
+    if (canCreate) {
+        actions.push({ id: 'new', label: 'Start a new page' });
+    }
+    actions.push({ id: 'help', label: 'Open Workspace help' });
+
+    const suggestedPages = normalizedQuery || hasFilters ? pages.slice(0, 3) : [];
+
+    return {
+        reason,
+        message,
+        actions,
+        suggestedPages,
+    };
+}
+
+/**
+ * Filter help topics across title, summary, keywords, step text, and shortcut labels (#39).
+ *
+ * @param {Array<object>} topics
+ * @param {string} query
+ */
+export function filterHelpTopics(topics, query) {
+    const list = Array.isArray(topics) ? topics : [];
+    const needle = typeof query === 'string' ? query.trim().toLowerCase() : '';
+    if (!needle) {
+        return list;
+    }
+    return list.filter((topic) => {
+        if (!topic || typeof topic !== 'object') {
+            return false;
+        }
+        if (typeof topic.title === 'string' && topic.title.toLowerCase().includes(needle)) {
+            return true;
+        }
+        if (typeof topic.summary === 'string' && topic.summary.toLowerCase().includes(needle)) {
+            return true;
+        }
+        if (Array.isArray(topic.keywords) && topic.keywords.some((kw) => String(kw).toLowerCase().includes(needle))) {
+            return true;
+        }
+        if (Array.isArray(topic.steps) && topic.steps.some((step) => String(step).toLowerCase().includes(needle))) {
+            return true;
+        }
+        if (
+            Array.isArray(topic.shortcuts) &&
+            topic.shortcuts.some(
+                (item) =>
+                    String(item?.keys || '').toLowerCase().includes(needle) ||
+                    String(item?.label || '').toLowerCase().includes(needle)
+            )
+        ) {
+            return true;
+        }
+        return false;
+    });
+}
+
+/**
  * Build in-product help topics accurately describing visible workspace controls (#39).
  *
- * @param {{ canCreate?: boolean, canCreatePost?: boolean, modules?: string[], isMac?: boolean }} options
+ * @param {{ canCreate?: boolean, canCreatePost?: boolean, canEditPages?: boolean, modules?: string[], isMac?: boolean, pageContext?: { isDatabase?: boolean, canEdit?: boolean, canDiscuss?: boolean, canShare?: boolean } | null }} options
  */
 export function buildHelpTopics(options = {}) {
     const canCreate = Boolean(options.canCreate);
+    const canCreatePost = Boolean(options.canCreatePost);
+    const canEditPages = options.canEditPages !== undefined ? Boolean(options.canEditPages) : canCreate;
     const modules = Array.isArray(options.modules) ? options.modules : [];
     const mod = options.isMac ? '⌘' : 'Ctrl+';
     const shiftMod = options.isMac ? '⌘⇧' : 'Ctrl+Shift+';
+    const pageContext = options.pageContext && typeof options.pageContext === 'object' ? options.pageContext : null;
+
+    const canEditCurrent = pageContext ? Boolean(pageContext.canEdit) : canEditPages;
+    const canDiscussCurrent = pageContext ? Boolean(pageContext.canDiscuss) : canEditPages;
+    const canShareCurrent = pageContext ? Boolean(pageContext.canShare) : canEditPages;
 
     const hasDatabases = modules.length === 0 || modules.includes('databases');
     const hasSharing = modules.length === 0 || modules.includes('sharing');
     const hasTransfer = modules.length === 0 || modules.includes('transfer');
 
+    const editingSteps = [
+        'Open a page or post from the sidebar, Favorites, Recent, or Search.',
+        ...(canCreate ? ['Choose New page to start a page in the block editor.'] : []),
+        ...(canCreatePost ? ['Choose New post to start a post in the block editor.'] : []),
+        pageContext
+            ? canEditCurrent
+                ? 'Choose Edit in the page header to update this item in the block editor.'
+                : 'This item is view-only for your account. When you have permission to change an item, its toolbar includes Edit.'
+            : canEditPages
+              ? 'When you have permission to change an item, its toolbar includes Edit.'
+              : 'You have read-only access by default. When you have permission to change an item, its toolbar includes Edit.',
+        ...(canCreate || canCreatePost || canEditPages
+            ? [
+                  'New posts and pages publish privately. Choose Public in the WordPress visibility settings to let visitors read them.',
+              ]
+            : []),
+    ];
+
     const topics = [
         {
             id: 'editing',
             title: 'Editing pages and posts',
-            summary: 'Work with pages and posts without leaving the workspace.',
-            keywords: ['edit', 'write', 'draft', 'publish', 'block', 'page', 'post', 'create', 'new'],
-            steps: [
-                'Open a page or post from the sidebar, Favorites, Recent, or Search.',
-                ...(canCreate ? ['Choose New page to start a page in the block editor.'] : []),
-                ...(options.canCreatePost ? ['Choose New post to start a post in the block editor.'] : []),
-                'When you have permission to change an item, its toolbar includes Edit.',
-                'New posts and pages publish privately. Choose Public in the WordPress visibility settings to let visitors read them.',
-            ],
+            summary:
+                canCreate || canCreatePost || canEditCurrent
+                    ? 'Work with pages and posts without leaving the workspace.'
+                    : 'Read accessible pages and posts in the workspace.',
+            keywords: ['edit', 'write', 'draft', 'publish', 'block', 'page', 'post', 'create', 'new', 'read'],
+            steps: editingSteps,
         },
         {
             id: 'search',
@@ -360,7 +534,9 @@ export function buildHelpTopics(options = {}) {
         {
             id: 'capture',
             title: 'Quick capture and Inbox',
-            summary: 'Save notes or tasks in place and track updates on pages you can read.',
+            summary: canCreate
+                ? 'Save notes or tasks in place and track updates on pages you can read.'
+                : 'Track updates on pages you can read in Inbox.',
             keywords: ['capture', 'note', 'task', 'todo', 'inbox', 'unread', 'notifications'],
             steps: canCreate
                 ? [
@@ -380,35 +556,100 @@ export function buildHelpTopics(options = {}) {
     ];
 
     if (hasSharing) {
+        const sharingSteps = [
+            sharedPageGuidance,
+            ...(hasDatabases ? ['Check All databases in the sidebar. ' + databaseAccessGuidance] : []),
+            ...(canShareCurrent && canDiscussCurrent
+                ? [
+                      'Open a page and use the header actions to open Share or Discuss.',
+                      'If you manage the page, use Share to grant or revoke access.',
+                  ]
+                : canShareCurrent
+                  ? ['Use Share in the header to grant or revoke access.']
+                  : canDiscussCurrent
+                    ? ['Use Discuss in the page header to read and post comments on this page.']
+                    : []),
+            'Mentions and page updates appear in Inbox for users with access to that page.',
+        ];
         topics.push({
             id: 'sharing',
             title: 'Sharing and discussions',
-            summary: 'Manage page access, guest links, and page discussions.',
+            summary: canShareCurrent
+                ? 'Manage page access, guest links, and page discussions.'
+                : canDiscussCurrent
+                  ? 'Find pages sent to you and join page discussions.'
+                  : 'Find pages and databases you can access and review updates in Inbox.',
             keywords: [
-                'share', 'shared', 'sharing', 'permissions', 'access', 'invite', 'guest', 'discussion', 'mention', 'collaborate',
+                'share',
+                'shared',
+                'sharing',
+                'permissions',
+                'access',
+                'invite',
+                'guest',
+                'discussion',
+                'mention',
+                'collaborate',
             ],
-            steps: [
-                sharedPageGuidance,
-                ...(hasDatabases ? ['Check All databases in the sidebar. ' + databaseAccessGuidance] : []),
-                'Open a page and use the header actions to open Share or Discuss.',
-                'If you manage the page, use Share to grant or revoke access.',
-                'Mentions and page updates appear in Inbox for users with access to that page.',
-            ],
+            steps: sharingSteps,
         });
     }
 
+    topics.push({
+        id: 'wiki',
+        title: 'Team wiki',
+        summary: 'Browse verified guides, policies, and decisions organized under your team wiki.',
+        keywords: ['wiki', 'knowledge', 'handbook', 'guide', 'policy', 'decision', 'verified', 'review'],
+        steps: [
+            'Open WordPress admin at the bottom of the sidebar, then choose Pages → Team Wiki to browse readable guides, policies, and decisions.',
+            'Each wiki entry shows its readable path and current verification status (Verified or Needs review).',
+            ...(canEditPages
+                ? [
+                      'Choose a wiki root page on Team Wiki to scope the index to that page hierarchy.',
+                      'Mark editable wiki pages as Verified or Needs review with an optional review note from Team Wiki or the page editor.',
+                  ]
+                : []),
+        ],
+    });
+
     if (hasTransfer) {
-        topics.push({
-            id: 'imports',
-            title: 'Imports, exports, and recovery',
-            summary: 'Bring existing content into the workspace, export pages, or recover trash.',
-            keywords: ['import', 'export', 'upload', 'markdown', 'html', 'trash', 'recover', 'tools'],
-            steps: [
-                'Choose Import or Trash from the sidebar.',
-                'Use the page header actions to export an individual page or database view.',
-                'Use WordPress admin at the bottom of the sidebar whenever you need native wp-admin tools.',
-            ],
-        });
+        topics.push(
+            canCreate
+                ? {
+                      id: 'imports',
+                      title: 'Imports, exports, and recovery',
+                      summary: 'Bring existing content into the workspace, export pages, or recover trash.',
+                      keywords: [
+                          'import',
+                          'export',
+                          'upload',
+                          'markdown',
+                          'html',
+                          'csv',
+                          'zip',
+                          'trash',
+                          'recover',
+                          'tools',
+                      ],
+                      steps: [
+                          'Choose Import or Trash from the sidebar.',
+                          'Import accepts Markdown (.md), plain text (.txt), CSV files (into databases with column type mapping), and Notion ZIP archives.',
+                          'Use the page header actions to export an individual page or database view.',
+                          'Use WordPress admin at the bottom of the sidebar whenever you need native wp-admin tools.',
+                      ],
+                  }
+                : {
+                      id: 'imports',
+                      title: 'Exports and recovery',
+                      summary: 'Download readable pages or databases and open native WordPress tools.',
+                      keywords: ['export', 'download', 'markdown', 'html', 'csv', 'trash', 'recover', 'tools'],
+                      steps: [
+                          'Use Export and history in the page header (or Export on a database) to download readable pages or database views.',
+                          'Choose Trash in the sidebar to view recoverable items you have permission to see.',
+                          'Use WordPress admin at the bottom of the sidebar whenever you need native wp-admin tools.',
+                      ],
+                  }
+        );
     }
 
     topics.push({
@@ -418,7 +659,7 @@ export function buildHelpTopics(options = {}) {
         keywords: ['keyboard', 'shortcut', 'hotkey', 'escape', 'keys'],
         shortcuts: [
             { keys: `${mod}K`, label: 'Open workspace search & command palette' },
-            { keys: `${shiftMod}K`, label: 'Open Quick capture (note or task)' },
+            ...(canCreate ? [{ keys: `${shiftMod}K`, label: 'Open Quick capture (note or task)' }] : []),
             { keys: `${shiftMod}U`, label: 'Open Inbox' },
             { keys: '?', label: 'Open Workspace help' },
             { keys: '↑ / ↓', label: 'Move through search results' },

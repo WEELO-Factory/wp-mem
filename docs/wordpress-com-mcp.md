@@ -52,7 +52,7 @@ Read `wp-mem/get-workspace-help` with `{"topic":"capture"}` and check `wp-mem/li
 
 ## Find shared work
 
-Use `wp-mem/get-tree` with `{"section":"shared"}` for shared pages and `wp-mem/list-databases` for readable databases. If nothing appears, call `wp-mem/get-workspace-help` with `{"query":"shared"}` for instructions on asking for access. Empty results only describe what the signed-in account can see.
+Use `wp-mem/get-tree` with `{"section":"shared"}` for shared pages (including pages with active share links; `sectionNotes.personal` explains WordPress role access for Personal items) and `wp-mem/list-databases` for readable databases. Use `wp-mem/search-workspace` with `limit` and `offset` while `hasMore` is true to paginate beyond 25 matches; reversed `from`/`to` dates return a 400 error. When a search returns zero results, inspect `recovery.suggestions` for permission-checked ways to broaden the search, browse accessible pages or the team wiki (`wp-mem/get-wiki-index`), or create a missing page when allowed. Call `wp-mem/get-workspace-help` with `{"query":"shared"}` (or pass `pageId` to match a page’s active controls) for role-aware guidance. Empty results only describe what the signed-in account can see.
 
 ## Second-factor sign-in
 

@@ -279,6 +279,102 @@ function wp_mem_sharing_update_user_shared_index( $user_id, $page_id, $add = tru
 }
 
 /**
+ * Determine whether grants or live share links actively distribute a page beyond its owner.
+ *
+ * Pure helper safe to invoke from unit tests with explicit timestamps.
+ *
+ * @param array<int, mixed> $grants   Stored grant records.
+ * @param array<int, mixed> $links    Stored share link records.
+ * @param int               $page_id  Page post ID.
+ * @param int               $owner_id Owner user ID.
+ * @param int               $now      Current Unix timestamp.
+ * @return bool
+ */
+function wp_mem_sharing_has_active_distribution( $grants, $links, $page_id, $owner_id, $now = 0 ) {
+	$page_id  = absint( $page_id );
+	$owner_id = absint( $owner_id );
+	$now      = $now > 0 ? (int) $now : time();
+
+	if ( is_array( $grants ) ) {
+		foreach ( $grants as $key => $grant ) {
+			if ( ! is_array( $grant ) ) {
+				continue;
+			}
+			$grant_page_id = isset( $grant['page_id'] ) ? absint( $grant['page_id'] ) : $page_id;
+			if ( $page_id > 0 && $grant_page_id !== $page_id ) {
+				continue;
+			}
+			if ( ! empty( $grant['revoked_at'] ) ) {
+				continue;
+			}
+			$expires_at = absint( $grant['expires_at'] ?? 0 );
+			if ( $expires_at > 0 && $expires_at <= $now ) {
+				continue;
+			}
+			$level = wp_mem_sharing_normalize_level( $grant['level'] ?? ( $grant['role'] ?? '' ) );
+			if ( '' === $level ) {
+				continue;
+			}
+			$target_id = isset( $grant['userId'] )
+				? absint( $grant['userId'] )
+				: ( isset( $grant['user_id'] ) ? absint( $grant['user_id'] ) : ( is_numeric( $key ) ? absint( $key ) : 0 ) );
+			if ( $target_id > 0 && $target_id !== $owner_id ) {
+				return true;
+			}
+		}
+	}
+
+	if ( is_array( $links ) ) {
+		foreach ( $links as $link ) {
+			if ( ! is_array( $link ) ) {
+				continue;
+			}
+			$link_page_id = isset( $link['page_id'] ) ? absint( $link['page_id'] ) : $page_id;
+			if ( $page_id > 0 && $link_page_id !== $page_id ) {
+				continue;
+			}
+			if ( ! empty( $link['revoked_at'] ) ) {
+				continue;
+			}
+			$expires_at = absint( $link['expires_at'] ?? 0 );
+			if ( $expires_at > 0 && $expires_at <= $now ) {
+				continue;
+			}
+			$level = wp_mem_sharing_normalize_level( $link['level'] ?? '' );
+			if ( '' !== $level ) {
+				return true;
+			}
+		}
+	}
+
+	return false;
+}
+
+/**
+ * Determine whether a workspace page has effective sharing grants or active share links (#30).
+ *
+ * @param int $page_id  Page post ID.
+ * @param int $owner_id Optional owner user ID (defaults to post_author).
+ * @param int $now      Optional Unix timestamp (defaults to time()).
+ * @return bool
+ */
+function wp_mem_sharing_is_shared( $page_id, $owner_id = 0, $now = 0 ) {
+	$post = wp_mem_sharing_get_valid_page( $page_id );
+	if ( ! $post ) {
+		return false;
+	}
+
+	$resolved_owner = $owner_id > 0 ? absint( $owner_id ) : absint( $post->post_author );
+	return wp_mem_sharing_has_active_distribution(
+		wp_mem_sharing_get_grants( $post->ID ),
+		wp_mem_sharing_get_links( $post->ID ),
+		(int) $post->ID,
+		$resolved_owner,
+		$now
+	);
+}
+
+/**
  * Return page IDs currently shared with a user via active page-scoped grants.
  *
  * @param int $user_id Optional user ID (defaults to current user).

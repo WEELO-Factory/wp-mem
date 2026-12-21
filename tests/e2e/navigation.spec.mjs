@@ -100,6 +100,69 @@ test('#29 keeps sidebar branch state per user and hides restricted pages from re
     await expect(treeRow(page, 'Runbook')).toHaveCount(0);
 });
 
+test('#29 handles keyboard disclosure, collapsing an active ancestor without reversing saved state, and highlighting a newly saved subpage', async ({
+    page,
+    site,
+}) => {
+    const engId = await site.createPage('Engineering');
+    await site.createPage('API Guide', '<p>Endpoint reference.</p>', { parent: engId });
+    const designId = await site.createPage('Design');
+    const briefId = await site.createPage('Design Brief', '<p>Visual direction.</p>', { parent: designId });
+
+    // 1. Focus collapsed parent and press Right/Left to expand/collapse without moving focus.
+    await site.open(page, 'home');
+    const engBtn = treeRow(page, 'Engineering');
+    await engBtn.focus();
+    await expect(engBtn).toBeFocused();
+    await page.keyboard.press('ArrowRight');
+    await expect(treeRow(page, 'API Guide')).toBeVisible();
+    await expect(engBtn).toBeFocused();
+    await page.keyboard.press('ArrowLeft');
+    await expect(treeRow(page, 'API Guide')).toHaveCount(0);
+    await expect(engBtn).toBeFocused();
+
+    // 2. Open nested child (auto-expanding Design), then click Collapse Design:
+    //    branch collapses immediately and does NOT save Design as expanded.
+    await site.open(page, `read/${briefId}`);
+    await expect(treeRow(page, 'Design Brief')).toBeVisible();
+    await expect(treeRow(page, 'Design Brief')).toHaveAttribute('aria-pressed', 'true');
+    await page.getByRole('button', { name: 'Collapse Design' }).click();
+    await expect(treeRow(page, 'Design Brief')).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Expand Design' })).toHaveAttribute('aria-expanded', 'false');
+
+    await site.open(page, 'home');
+    await reloadWorkspace(page);
+    await expect(treeRow(page, 'Design Brief')).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Expand Design' })).toHaveAttribute('aria-expanded', 'false');
+
+    // Second user retains separate expanded state after reload.
+    const readerPage = await site.login('reader');
+    await site.open(readerPage, 'home');
+    await readerPage.getByRole('button', { name: 'Expand Design' }).click();
+    await expect(treeRow(readerPage, 'Design Brief')).toBeVisible();
+    await reloadWorkspace(readerPage);
+    await expect(treeRow(readerPage, 'Design Brief')).toBeVisible();
+    await reloadWorkspace(page);
+    await expect(treeRow(page, 'Design Brief')).toHaveCount(0);
+
+    // 3. Create and save a subpage: newly saved subpage is highlighted instead of its parent.
+    await site.open(page, `read/${engId}`);
+    await page.getByRole('button', { name: 'New subpage', exact: true }).click();
+    await expect(page).toHaveURL(new RegExp(`#/new/${engId}$`));
+    const editorFrame = page.frameLocator('iframe.wm-editor');
+    const canvas = editorFrame.frameLocator('iframe[name="editor-canvas"]');
+    const titleBox = canvas.getByRole('textbox', { name: 'Add title' });
+    await expect(titleBox).toBeVisible({ timeout: 20_000 });
+    await titleBox.click();
+    await titleBox.fill('Subpage Alpha');
+    await page.locator('#wm-page-actions').getByRole('button', { name: 'Save', exact: true }).click();
+    await expect(page.locator('.wm-notifications')).toContainText('Page saved.');
+    await expect(page).toHaveURL(/#\/edit\/\d+$/);
+    await expect(treeRow(page, 'Subpage Alpha')).toBeVisible();
+    await expect(treeRow(page, 'Subpage Alpha')).toHaveAttribute('aria-pressed', 'true');
+    await expect(treeRow(page, 'Engineering')).toHaveAttribute('aria-pressed', 'false');
+});
+
 // #30 — Separate personal and shared areas in the sidebar
 
 test('#30 guides a reader from an empty workspace to shared pages without revealing private material', async ({ site }) => {
@@ -236,6 +299,88 @@ test('#30 moves a personal draft into Shared when shared with another user and b
     ).toBeVisible();
 });
 
+test('#30 moves Personal pages to Shared on live share links, honors independent grants, hides private ancestors, and explains WordPress roles', async ({
+    page,
+    site,
+}) => {
+    const privateParentId = await site.createPage('Private Parent Vault', '<p>Hidden parent.</p>', {
+        status: 'private',
+    });
+    const draftId = await site.createPage('Link Shared Brief', '<p>Draft shared by link.</p>', {
+        status: 'draft',
+        parent: privateParentId,
+    });
+    await site.createPage('Owner Private Note', '<p>Unshared private note.</p>', { status: 'private' });
+
+    await site.open(page, 'home');
+    const adminPersonal = sidebarPanel(page, 'Personal');
+    await expect(adminPersonal).toContainText(/Administrators and Editors.*WordPress role/i);
+    await expect(adminPersonal.getByRole('button', { name: 'Owner Private Note', exact: true })).toBeVisible();
+
+    // Editor can access owner's Personal private/draft pages through WordPress role under Shared; reader sees neither.
+    const editorPage = await site.login('editor');
+    await site.open(editorPage, 'home');
+    await expect(sidebarPanel(editorPage, 'Shared')).toContainText('Owner Private Note');
+    await editorPage.getByRole('button', { name: 'Expand Private Parent Vault' }).click();
+    await expect(sidebarPanel(editorPage, 'Shared')).toContainText('Link Shared Brief');
+
+    const readerPage = await site.login('reader');
+    await site.open(readerPage, 'home');
+    await expect(readerPage.locator('#wm-sidebar')).not.toContainText('Owner Private Note');
+    await expect(readerPage.locator('#wm-sidebar')).not.toContainText('Link Shared Brief');
+    await expect(readerPage.locator('#wm-sidebar')).not.toContainText('Private Parent Vault');
+
+    // Issue a live Share link -> owner sees page move to Shared immediately and after reload BEFORE anyone opens it.
+    await site.open(page, `read/${draftId}`);
+    await page.getByRole('button', { name: 'Share', exact: true }).click();
+    const shareModal = page.getByRole('dialog', { name: 'Share page' });
+    await shareModal.getByLabel('Link label (optional)').fill('Guest review link');
+    await shareModal.getByRole('button', { name: 'Create link', exact: true }).click();
+    const linkInput = shareModal.getByLabel('Copy this link before closing');
+    await expect(linkInput).toBeVisible();
+    const shareUrl = await linkInput.inputValue();
+    await shareModal.getByRole('button', { name: 'Close' }).click();
+
+    await expect(sidebarPanel(page, 'Shared').getByRole('button', { name: 'Link Shared Brief', exact: true })).toBeVisible();
+    await expect(sidebarPanel(page, 'Personal').getByRole('button', { name: 'Link Shared Brief', exact: true })).toHaveCount(0);
+    await reloadWorkspace(page);
+    await expect(sidebarPanel(page, 'Shared').getByRole('button', { name: 'Link Shared Brief', exact: true })).toBeVisible();
+
+    // Reader opens link -> sees child under Shared without exposing inaccessible Private Parent Vault.
+    await readerPage.goto(shareUrl);
+    await expect(readerPage.locator('#wm-sidebar')).toBeVisible();
+    await expect(readerPage.locator('#wm-content h1')).toHaveText('Link Shared Brief');
+    await expect(sidebarPanel(readerPage, 'Shared').getByRole('button', { name: 'Link Shared Brief', exact: true })).toBeVisible();
+    await expect(readerPage.locator('#wm-sidebar')).not.toContainText('Private Parent Vault');
+
+    // Revoke link -> returns to Personal for owner and disappears for reader.
+    await page.getByRole('button', { name: 'Share', exact: true }).click();
+    const revokeModal = page.getByRole('dialog', { name: 'Share page' });
+    const linkRow = revokeModal.getByText('Guest review link · view', { exact: true }).locator('..');
+    await linkRow.getByRole('button', { name: 'Revoke', exact: true }).click();
+    await expect(revokeModal.getByText('Guest review link · view', { exact: true })).toHaveCount(0);
+    await revokeModal.getByRole('button', { name: 'Close' }).click();
+
+    await reloadWorkspace(page);
+    await expect(sidebarPanel(page, 'Personal').getByRole('button', { name: 'Link Shared Brief', exact: true })).toBeVisible();
+    await expect(sidebarPanel(page, 'Shared').getByRole('button', { name: 'Link Shared Brief', exact: true })).toHaveCount(0);
+
+    await site.open(readerPage, 'home');
+    await reloadWorkspace(readerPage);
+    await expect(readerPage.locator('#wm-sidebar')).not.toContainText('Link Shared Brief');
+
+    // Independent direct grant keeps draft in Shared even after a separate share link is revoked.
+    const directGrant = await site.post(`/wp-mem/v1/sharing/pages/${draftId}/grants`, { user_id: 3, level: 'view' });
+    const directGrantId = directGrant.grants[0].id;
+    const extraLink = await site.post(`/wp-mem/v1/sharing/pages/${draftId}/links`, { level: 'view', label: 'Temp link' });
+    await site.api('DELETE', `/wp-mem/v1/sharing/pages/${draftId}/links/${extraLink.link.id}`);
+    await reloadWorkspace(page);
+    await expect(sidebarPanel(page, 'Shared').getByRole('button', { name: 'Link Shared Brief', exact: true })).toBeVisible();
+    await site.api('DELETE', `/wp-mem/v1/sharing/pages/${draftId}/grants/${directGrantId}`);
+    await reloadWorkspace(page);
+    await expect(sidebarPanel(page, 'Personal').getByRole('button', { name: 'Link Shared Brief', exact: true })).toBeVisible();
+});
+
 // #31 — Pin frequently used pages
 
 test('#31 pins and unpins favorites in order, opens from Favorites, and isolates pins per user', async ({
@@ -321,6 +466,58 @@ test('#31 omits revoked and trashed pages from Favorites on reload while preserv
     ]);
 });
 
+test('#31 shows active state in Favorites and unpins from header and Favorites row by keyboard while original branch is collapsed', async ({
+    page,
+    site,
+}) => {
+    const parentId = await site.createPage('Handbook Index', '<p>Index page.</p>');
+    const childId = await site.createPage('Nested SOP', '<p>Procedure content stays intact.</p>', {
+        parent: parentId,
+    });
+    const otherId = await site.createPage('Other Page', '<p>Unrelated page.</p>');
+
+    await site.open(page, 'home');
+    await page.getByRole('button', { name: 'Expand Handbook Index' }).click();
+    await page.getByRole('button', { name: 'Add to favorites — Nested SOP' }).click();
+    await page.getByRole('button', { name: 'Collapse Handbook Index' }).click();
+    await expect(treeRow(page, 'Nested SOP')).toHaveCount(0);
+
+    // Open from Favorites and verify active state is highlighted.
+    const favPanel = sidebarPanel(page, 'Favorites');
+    const favRowBtn = favPanel.getByRole('button', { name: 'Nested SOP', exact: true });
+    await favRowBtn.click();
+    await expect(page).toHaveURL(new RegExp(`#/read/${childId}$`));
+    await expect(favRowBtn).toHaveAttribute('aria-pressed', 'true');
+
+    // Collapse parent branch so original tree entry is hidden, then unpin from page header; page stays intact.
+    await page.getByRole('button', { name: 'Collapse Handbook Index' }).click();
+    await expect(treeRow(page, 'Nested SOP')).toHaveCount(0);
+    const headerUnpin = page.locator('#wm-page-actions').getByRole('button', { name: 'Unpin from favorites' });
+    await expect(headerUnpin).toHaveAttribute('aria-pressed', 'true');
+    await headerUnpin.click();
+    await expect(sidebarPanel(page, 'Favorites')).toHaveCount(0);
+    await expect(page.locator('#wm-content h1')).toHaveText('Nested SOP');
+    await expect(page.locator('.wm-doc-body')).toContainText('Procedure content stays intact.');
+
+    // Re-pin from page header, navigate elsewhere with branch collapsed, and unpin from Favorites row via keyboard.
+    await page.locator('#wm-page-actions').getByRole('button', { name: 'Pin to favorites' }).click();
+    await expect(sidebarPanel(page, 'Favorites').getByRole('button', { name: 'Nested SOP', exact: true })).toHaveAttribute(
+        'aria-pressed',
+        'true'
+    );
+    await site.open(page, `read/${otherId}`);
+    await expect(treeRow(page, 'Nested SOP')).toHaveCount(0);
+    const favUnpin = sidebarPanel(page, 'Favorites').getByRole('button', { name: 'Unpin Nested SOP' });
+    await favUnpin.focus();
+    await page.keyboard.press('Enter');
+    await expect(sidebarPanel(page, 'Favorites')).toHaveCount(0);
+
+    await reloadWorkspace(page);
+    await expect(sidebarPanel(page, 'Favorites')).toHaveCount(0);
+    await site.open(page, `read/${childId}`);
+    await expect(page.locator('#wm-content h1')).toHaveText('Nested SOP');
+});
+
 // #32 — Reopen recently visited pages
 
 test('#32 tracks visited pages in Recent without duplicates, reopens them, persists, and isolates per user', async ({
@@ -388,6 +585,36 @@ test('#32 removes trashed and revoked pages from Recent on reload while keeping 
     await expect(sidebarPanel(readerPage, 'Recent').locator('[data-wm-action^="read-"]')).toHaveText([
         'Team Handbook',
     ]);
+});
+
+test('#32 keeps latest visit first across sidebar and Home when A, B, A occur within the same second', async ({
+    page,
+    site,
+}) => {
+    const pageA = await site.createPage('Page Alpha', '<p>Alpha body.</p>');
+    const pageB = await site.createPage('Page Beta', '<p>Beta body.</p>');
+    expect(pageB).toBeGreaterThan(pageA);
+
+    // Record rapid A -> B -> A visits back-to-back (same Unix second).
+    await site.post('/wp-mem/v1/tree/visit', { pageId: pageA });
+    await site.post('/wp-mem/v1/tree/visit', { pageId: pageB });
+    const third = await site.post('/wp-mem/v1/tree/visit', { pageId: pageA });
+    expect(third.recents.map((item) => item.id)).toEqual([pageA, pageB]);
+
+    await site.open(page, 'home');
+    await expect(sidebarPanel(page, 'Recent').locator('[data-wm-action^="read-"]')).toHaveText([
+        'Page Alpha',
+        'Page Beta',
+    ]);
+    const homeRecentCard = page.locator('#wm-content .components-card').filter({ hasText: 'Recently visited' });
+    await expect(homeRecentCard.locator('.components-menu-item__button')).toHaveText(['Page Alpha', 'Page Beta']);
+
+    await reloadWorkspace(page);
+    await expect(sidebarPanel(page, 'Recent').locator('[data-wm-action^="read-"]')).toHaveText([
+        'Page Alpha',
+        'Page Beta',
+    ]);
+    await expect(homeRecentCard.locator('.components-menu-item__button')).toHaveText(['Page Alpha', 'Page Beta']);
 });
 
 // #33 — Capture a note or task immediately
@@ -1108,7 +1335,7 @@ test('#35 searches across pages, comments, and database records and opens a matc
     await expect(page.locator('#wm-content h1')).toHaveText('Cutover Runbook');
 });
 
-test('#35 enforces permissions in workspace search without leaking restricted pages, comments, or records', async ({
+test('#35 enforces permissions in workspace search and offers safe empty-search recovery (#385)', async ({
     page,
     site,
 }) => {
@@ -1133,11 +1360,23 @@ test('#35 enforces permissions in workspace search without leaking restricted pa
     await site.open(page, 'home');
     await page.locator('#wm-sidebar [data-wm-action="search"]').click();
     const adminModal = page.getByRole('dialog', { name: 'Search workspace' });
-    await adminModal.getByRole('searchbox', { name: 'Search' }).fill('migration');
+    const adminSearch = adminModal.getByRole('searchbox', { name: 'Search' });
+    await adminSearch.fill('migration');
     const adminResults = adminModal.getByRole('menu', { name: 'Results and actions' });
     await expect(adminResults).toContainText('Public Migration Guide');
     await expect(adminResults).toContainText('Executive Migration Plan');
     await expect(adminResults).toContainText('Private Migration Task');
+
+    // #385 Empty search for an editor offers broadening, accessible browsing, and starting a new page.
+    await adminSearch.fill('workshop385transfer');
+    await expect(adminResults).toContainText('No matching results.');
+    await expect(adminResults.getByRole('menuitem', { name: 'Show all accessible items' })).toBeVisible();
+    await expect(adminResults.getByRole('menuitem', { name: 'Browse databases' })).toBeVisible();
+    await expect(adminResults.getByRole('menuitem', { name: 'Start a new page' })).toBeVisible();
+    await expect(adminResults.getByRole('menuitem', { name: 'Open Workspace help' })).toBeVisible();
+    await adminResults.getByRole('menuitem', { name: 'Show all accessible items' }).click();
+    await expect(adminSearch).toHaveValue('');
+    await expect(adminResults).toContainText('Public Migration Guide');
 
     const readerPage = await site.login('reader');
     await site.open(readerPage, 'home');
@@ -1152,9 +1391,16 @@ test('#35 enforces permissions in workspace search without leaking restricted pa
     await expect(readerResults).not.toContainText('Secret migration approval');
     await expect(readerResults).not.toContainText('Private Migration Task');
 
+    // #385 Empty search for a reader offers safe recovery without leaking private pages or creation actions.
     await readerSearch.fill('payroll');
     await expect(readerResults).toContainText('No matching results.');
     await expect(readerResults).not.toContainText('Payroll Schedule');
+    await expect(readerResults).not.toContainText('Executive Migration Plan');
+    await expect(readerResults.getByRole('menuitem', { name: 'Show all accessible items' })).toBeVisible();
+    await expect(readerResults.getByRole('menuitem', { name: 'Start a new page' })).toHaveCount(0);
+    await expect(readerResults.getByRole('menuitem', { name: /Public Migration Guide/ })).toBeVisible();
+    await readerResults.getByRole('menuitem', { name: 'Show all accessible items' }).click();
+    await expect(readerResults).toContainText('Public Migration Guide');
 });
 
 test('#35 opens Discuss focused on the matching comment while pages and records keep Discuss closed', async ({
@@ -1562,6 +1808,92 @@ test('#36 narrows workspace search by date range and combines date with content 
     await expect(results).toContainText('April Late Release');
 });
 
+test('#36 keeps comment-only and page-only authors discoverable, exposes active filters when collapsed, and reports reversed dates', async ({
+    page,
+    site,
+}) => {
+    const publicId = await site.createPage('Shared Release Notes', '<p>Notes for everyone.</p>', {
+        author: 1,
+        comment_status: 'open',
+    });
+    await site.createPage('Editor Spec Page', '<p>Written only by editor.</p>', { author: 2 });
+
+    // Reader posts the only approved comment and has authored no pages, posts, or records.
+    const readerPage = await site.login('reader');
+    await site.open(readerPage, `read/${publicId}`);
+    await readerPage.locator('#wm-page-actions').getByRole('button', { name: /^Discuss/ }).click();
+    const discuss = readerPage.getByRole('dialog', { name: 'Discuss' });
+    await discuss.getByLabel('Post comment').fill('Comment-only author release question.');
+    await discuss.getByRole('button', { name: 'Post comment', exact: true }).click();
+    await expect(discuss).toContainText('Comment-only author release question.');
+
+    await site.open(page, 'home');
+    await page.locator('#wm-sidebar [data-wm-action="search"]').click();
+    const modal = page.getByRole('dialog', { name: 'Search workspace' });
+    await modal.getByRole('button', { name: 'Filters', exact: true }).click();
+
+    // Comment-only author is already discoverable on initial load and stays present when switching to Post.
+    const authorSelect = modal.getByLabel('Author');
+    await expect(authorSelect.locator('option', { hasText: 'reader' })).toHaveCount(1);
+    await modal.getByLabel('Content').selectOption('post');
+    await expect(authorSelect.locator('option', { hasText: 'reader' })).toHaveCount(1);
+    await expect(authorSelect.locator('option', { hasText: 'editor' })).toHaveCount(1);
+
+    // Collapsing Filters keeps active filter badges and Clear filters visible.
+    await modal.getByLabel('Content').selectOption('page');
+    await authorSelect.selectOption({ label: 'editor' });
+    await modal.getByRole('button', { name: 'Filters', exact: true }).click();
+
+    const activeRegion = modal.getByRole('region', { name: 'Active filters' });
+    await expect(activeRegion).toBeVisible();
+    await expect(activeRegion).toContainText('Content: Page');
+    await expect(activeRegion).toContainText('Author: editor');
+    await activeRegion.getByRole('button', { name: 'Remove Author: editor' }).click();
+    await expect(activeRegion).not.toContainText('Author: editor');
+
+    // Reversed date range reports an explicit validation error instead of silently swapping inputs.
+    await modal.getByRole('button', { name: 'Filters', exact: true }).click();
+    await modal.getByLabel('From').fill('2026-04-20');
+    await modal.getByLabel('To').fill('2026-04-05');
+    await expect(modal.locator('.components-notice.is-error')).toContainText('From date must be on or before the To date');
+    await expect(modal.getByLabel('From')).toHaveValue('2026-04-20');
+    await expect(modal.getByLabel('To')).toHaveValue('2026-04-05');
+
+    await modal.getByRole('button', { name: 'Clear filters', exact: true }).click();
+    await expect(modal.locator('.components-notice.is-error')).toHaveCount(0);
+    await expect(modal.getByRole('menu', { name: 'Results and actions' })).toContainText('Shared Release Notes');
+});
+
+test('#36 shows search totals and loads further pages to reach the 28th match', async ({ page, site }) => {
+    for (let i = 1; i <= 28; i += 1) {
+        const label = String(i).padStart(2, '0');
+        await site.createPage(`Paginated Match ${label}`, `<p>Shared batch36token entry ${label}.</p>`, {
+            date: `2026-04-${String(Math.min(28, i)).padStart(2, '0')}T10:${label}:00`,
+        });
+    }
+
+    await site.open(page, 'home');
+    await page.locator('#wm-sidebar [data-wm-action="search"]').click();
+    const modal = page.getByRole('dialog', { name: 'Search workspace' });
+    await modal.getByRole('searchbox', { name: 'Search' }).fill('batch36token');
+
+    await expect(modal).toContainText('Showing 25 of 28 results');
+    const results = modal.getByRole('menu', { name: 'Results and actions' });
+    await expect(results.getByRole('menuitem', { name: /Paginated Match/ })).toHaveCount(25);
+
+    const loadMore = modal.getByRole('button', { name: 'Show more results', exact: true });
+    await expect(loadMore).toBeVisible();
+    await loadMore.click();
+
+    await expect(modal).toContainText('Showing 28 of 28 results');
+    await expect(loadMore).toHaveCount(0);
+    await expect(results.getByRole('menuitem', { name: /Paginated Match/ })).toHaveCount(28);
+
+    // Open the 28th (oldest) result directly from the second page.
+    await results.getByRole('menuitem', { name: /Paginated Match 01/ }).click();
+    await expect(page.locator('#wm-content h1')).toHaveText('Paginated Match 01');
+});
+
 // #37 — Jump to a page from the keyboard
 
 test('#37 opens the command palette from the keyboard, jumps to a page by title, and closes the palette', async ({
@@ -1854,4 +2186,71 @@ test('#39 tailors in-product help guidance to read-only permissions for readers'
     if ((await sharing.getAttribute('aria-expanded')) !== 'true') await sharing.click();
     await expect(modal).toContainText('Ask the page owner');
     await expect(modal).toContainText('ask a site administrator for access');
+});
+
+test('#39 aligns help with active page permissions, includes wiki guidance, filters step text, and recovers from empty queries', async ({
+    site,
+}) => {
+    const viewOnlyId = await site.createPage('View Only Policy', '<p>Read-only policy.</p>', {
+        status: 'draft',
+        comment_status: 'closed',
+    });
+    const granted = await site.post(`/wp-mem/v1/sharing/pages/${viewOnlyId}/grants`, { user_id: 3, level: 'view' });
+    const grantId = granted.grants[0].id;
+
+    // 1. Read-only user on a view-only page: Import, Quick capture shortcut, Share, and Discuss are absent in UI and Help.
+    const readerPage = await site.login('reader');
+    await site.open(readerPage, `read/${viewOnlyId}`);
+    await expect(readerPage.locator('#wm-page-actions').getByRole('button', { name: 'Share', exact: true })).toHaveCount(0);
+    await expect(readerPage.locator('#wm-page-actions').getByRole('button', { name: /^Discuss/ })).toHaveCount(0);
+    await expect(readerPage.locator('#wm-sidebar [data-wm-action="import"]')).toHaveCount(0);
+
+    await readerPage.locator('#wm-sidebar [data-wm-action="help"]').click();
+    const readerModal = readerPage.getByRole('dialog', { name: 'Workspace help' });
+    await expect(readerModal.getByRole('button', { name: 'Exports and recovery', exact: true })).toBeVisible();
+    await readerModal.getByRole('button', { name: 'Exports and recovery', exact: true }).click();
+    await expect(readerModal).not.toContainText('Choose Import');
+
+    await readerModal.getByRole('button', { name: 'Sharing and discussions', exact: true }).click();
+    await expect(readerModal).not.toContainText('open Share or Discuss');
+    await expect(readerModal).not.toContainText('use Share');
+
+    await readerModal.getByRole('button', { name: 'Keyboard shortcuts', exact: true }).click();
+    await expect(readerModal).not.toContainText('Open Quick capture');
+
+    // Search for wiki and for a phrase inside a help step, plus unmatched recovery with Clear search.
+    const readerFilter = readerModal.getByRole('searchbox', { name: 'Filter help' });
+    await readerFilter.fill('wiki');
+    await expect(readerModal).toContainText('1 matching help topic.');
+    await expect(readerModal).toContainText('Pages → Team Wiki');
+
+    await readerFilter.fill('verification status');
+    await expect(readerModal).toContainText('1 matching help topic.');
+    await expect(readerModal.getByRole('button', { name: 'Team wiki', exact: true })).toBeVisible();
+
+    await readerFilter.fill('billing');
+    await expect(readerModal).toContainText('No help topics match “billing”');
+    await readerModal.getByRole('button', { name: 'Clear search', exact: true }).click();
+    await expect(readerFilter).toHaveValue('');
+    await expect(readerModal.getByRole('button', { name: 'Team wiki', exact: true })).toBeVisible();
+    await readerModal.getByRole('button', { name: 'Close' }).click();
+
+    // Upgrade reader to comment access on that page -> Discuss now appears in page header and Help.
+    await site.api('PATCH', `/wp-mem/v1/sharing/pages/${viewOnlyId}/grants/${grantId}`, { level: 'comment' });
+    await reloadWorkspace(readerPage);
+    await expect(readerPage.locator('#wm-page-actions').getByRole('button', { name: /^Discuss/ })).toBeVisible();
+    await readerPage.locator('#wm-sidebar [data-wm-action="help"]').click();
+    await readerModal.getByRole('button', { name: 'Sharing and discussions', exact: true }).click();
+    await expect(readerModal).toContainText('Use Discuss in the page header');
+    await expect(readerModal).not.toContainText('use Share');
+
+    // 2. Editor sees editing, sharing, wiki review, and CSV/Markdown/ZIP import guidance matching visible controls.
+    const editorPage = await site.login('editor');
+    await site.open(editorPage, 'home');
+    await editorPage.locator('#wm-sidebar [data-wm-action="help"]').click();
+    const editorModal = editorPage.getByRole('dialog', { name: 'Workspace help' });
+    await editorModal.getByRole('searchbox', { name: 'Filter help' }).fill('column type mapping');
+    await expect(editorModal).toContainText('1 matching help topic.');
+    await expect(editorModal.getByRole('button', { name: 'Imports, exports, and recovery', exact: true })).toBeVisible();
+    await expect(editorModal).toContainText('Notion ZIP archives');
 });
