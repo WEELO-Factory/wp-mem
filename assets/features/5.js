@@ -16,6 +16,13 @@
         { label: 'Note', value: 'note' },
     ];
 
+    var MAX_CHECKLIST_DEPTH = 5;
+    var SELECTION_MARKER = '\u0086';
+
+    function stripSelectionMarker(html) {
+        return String(html || '').split(SELECTION_MARKER).join('');
+    }
+
     function nextStableItemId(items) {
         var existing = {};
         var maxNum = 0;
@@ -61,32 +68,120 @@
         return '';
     }
 
-    function collectListBlockItems(blocks, entries) {
+    function makeChecklistItem(id, text, checked, depth, listOrdered) {
+        var entry = {
+            id: id,
+            text: text,
+            checked: Boolean(checked),
+        };
+        if (depth > 0) {
+            entry.depth = depth;
+            if (listOrdered) {
+                entry.listOrdered = true;
+            }
+        }
+        return entry;
+    }
+
+    function collectListBlockItems(blocks, entries, depth, parentOrdered) {
         if (!Array.isArray(blocks)) {
             return;
         }
+        var level = typeof depth === 'number' && depth > 0 ? Math.min(MAX_CHECKLIST_DEPTH, depth) : 0;
         for (var i = 0; i < blocks.length; i += 1) {
             var block = blocks[i];
             if (!block) {
                 continue;
             }
-            if (block.name === 'core/list-item' || (block.attributes && block.attributes.content !== undefined)) {
-                entries.push({
-                    id: 't' + (entries.length + 1),
-                    text: richTextToHtml(block.attributes ? block.attributes.content : ''),
-                    checked: false,
-                });
-            }
-            if (Array.isArray(block.innerBlocks) && block.innerBlocks.length > 0) {
-                collectListBlockItems(block.innerBlocks, entries);
+            if (block.name === 'core/list-item') {
+                entries.push(
+                    makeChecklistItem(
+                        't' + (entries.length + 1),
+                        richTextToHtml(block.attributes ? block.attributes.content : ''),
+                        false,
+                        level,
+                        Boolean(parentOrdered),
+                    ),
+                );
+                if (Array.isArray(block.innerBlocks) && block.innerBlocks.length > 0) {
+                    collectListBlockItems(block.innerBlocks, entries, level + 1, Boolean(parentOrdered));
+                }
+            } else if (block.name === 'core/list') {
+                var childOrdered = Boolean(block.attributes && block.attributes.ordered);
+                if (Array.isArray(block.innerBlocks) && block.innerBlocks.length > 0) {
+                    collectListBlockItems(block.innerBlocks, entries, level, childOrdered);
+                } else if (block.attributes && block.attributes.values) {
+                    collectListHtmlItems(
+                        richTextToHtml(block.attributes.values),
+                        entries,
+                        level,
+                        childOrdered,
+                    );
+                }
+            } else if (block.attributes && block.attributes.content !== undefined) {
+                entries.push(
+                    makeChecklistItem(
+                        't' + (entries.length + 1),
+                        richTextToHtml(block.attributes.content),
+                        false,
+                        level,
+                        Boolean(parentOrdered),
+                    ),
+                );
+                if (Array.isArray(block.innerBlocks) && block.innerBlocks.length > 0) {
+                    collectListBlockItems(block.innerBlocks, entries, level + 1, Boolean(parentOrdered));
+                }
             }
         }
     }
 
-    function extractLegacyQuoteHtml(html) {
+    function collectListElementItems(listEl, entries, depth, ordered) {
+        var level = Math.min(MAX_CHECKLIST_DEPTH, Math.max(0, depth || 0));
+        var children = listEl.children || [];
+        for (var i = 0; i < children.length; i += 1) {
+            var child = children[i];
+            if (!child || child.tagName !== 'LI') {
+                continue;
+            }
+            var clone = child.cloneNode(true);
+            var nestedLists = [];
+            var subNodes = Array.from(clone.children || []);
+            for (var j = 0; j < subNodes.length; j += 1) {
+                if (subNodes[j].tagName === 'UL' || subNodes[j].tagName === 'OL') {
+                    nestedLists.push(subNodes[j]);
+                    subNodes[j].remove();
+                }
+            }
+            entries.push(
+                makeChecklistItem(
+                    't' + (entries.length + 1),
+                    clone.innerHTML.trim(),
+                    false,
+                    level,
+                    Boolean(ordered),
+                ),
+            );
+            for (var k = 0; k < nestedLists.length; k += 1) {
+                collectListElementItems(
+                    nestedLists[k],
+                    entries,
+                    level + 1,
+                    nestedLists[k].tagName === 'OL',
+                );
+            }
+        }
+    }
+
+    function collectListHtmlItems(listValuesHtml, entries, depth, ordered) {
+        var container = document.createElement(ordered ? 'ol' : 'ul');
+        container.innerHTML = listValuesHtml || '';
+        collectListElementItems(container, entries, depth || 0, Boolean(ordered));
+    }
+
+    function extractLegacyParagraphHtmls(html) {
         var raw = richTextToHtml(html).trim();
         if (!raw) {
-            return '';
+            return [];
         }
         var container = document.createElement('div');
         container.innerHTML = raw;
@@ -99,36 +194,9 @@
                     parts.push(part);
                 }
             }
-            return parts.join('<br>');
+            return parts;
         }
-        return raw;
-    }
-
-    function collectBlockHtmlParts(blocks, parts) {
-        if (!Array.isArray(blocks)) {
-            return;
-        }
-        for (var i = 0; i < blocks.length; i += 1) {
-            var block = blocks[i];
-            if (!block) {
-                continue;
-            }
-            var attrs = block.attributes || {};
-            if (attrs.content !== undefined && attrs.content !== null) {
-                var contentHtml = richTextToHtml(attrs.content).trim();
-                if (contentHtml) {
-                    parts.push(contentHtml);
-                }
-            } else if (attrs.value !== undefined && attrs.value !== null) {
-                var valueHtml = extractLegacyQuoteHtml(attrs.value);
-                if (valueHtml) {
-                    parts.push(valueHtml);
-                }
-            }
-            if (Array.isArray(block.innerBlocks) && block.innerBlocks.length > 0) {
-                collectBlockHtmlParts(block.innerBlocks, parts);
-            }
-        }
+        return [raw];
     }
 
     function normalizeChecklistItems(rawItems) {
@@ -136,16 +204,70 @@
             return [{ id: 't1', text: '', checked: false }];
         }
         var normalized = [];
+        var prevDepth = 0;
         for (var i = 0; i < rawItems.length; i += 1) {
             var item = rawItems[i] || {};
             var id = item.id ? String(item.id) : nextStableItemId(normalized);
-            normalized.push({
-                id: id,
-                text: richTextToHtml(item.text),
-                checked: Boolean(item.checked),
-            });
+            var rawDepth = typeof item.depth === 'number' && isFinite(item.depth) ? Math.floor(item.depth) : 0;
+            var depth = Math.max(0, Math.min(MAX_CHECKLIST_DEPTH, rawDepth));
+            if (normalized.length === 0) {
+                depth = 0;
+            } else if (depth > prevDepth + 1) {
+                depth = prevDepth + 1;
+            }
+            prevDepth = depth;
+            normalized.push(
+                makeChecklistItem(
+                    id,
+                    richTextToHtml(item.text),
+                    Boolean(item.checked),
+                    depth,
+                    Boolean(item.listOrdered),
+                ),
+            );
         }
         return normalized;
+    }
+
+    function buildChecklistTree(items) {
+        var roots = [];
+        var stack = [];
+        for (var i = 0; i < items.length; i += 1) {
+            var item = items[i];
+            var depth = item.depth || 0;
+            var node = { item: item, index: i, depth: depth, children: [] };
+            while (stack.length > depth) {
+                stack.pop();
+            }
+            if (stack.length === 0) {
+                roots.push(node);
+            } else {
+                stack[stack.length - 1].children.push(node);
+            }
+            stack.push(node);
+        }
+        return roots;
+    }
+
+    function buildListBlocksFromChecklist(items, rootOrdered, createBlock) {
+        var tree = buildChecklistTree(items);
+        function buildNodes(nodes) {
+            return nodes.map(function (node) {
+                var innerBlocks = [];
+                if (node.children.length > 0) {
+                    var childOrdered = Boolean(node.children[0].item.listOrdered);
+                    innerBlocks.push(
+                        createBlock(
+                            'core/list',
+                            { ordered: childOrdered },
+                            buildNodes(node.children),
+                        ),
+                    );
+                }
+                return createBlock('core/list-item', { content: node.item.text }, innerBlocks);
+            });
+        }
+        return createBlock('core/list', { ordered: Boolean(rootOrdered) }, buildNodes(tree));
     }
 
     function extractPlainText(html) {
@@ -154,15 +276,72 @@
         return (div.textContent || div.innerText || '').trim();
     }
 
-    function extractListHtmlItems(listValuesHtml) {
-        var container = document.createElement('ul');
-        container.innerHTML = listValuesHtml || '';
-        var liNodes = container.querySelectorAll('li');
-        var results = [];
-        for (var i = 0; i < liNodes.length; i += 1) {
-            results.push(liNodes[i].innerHTML);
+    function focusEditableAt(editable, position) {
+        if (!editable || typeof editable.focus !== 'function') {
+            return;
         }
-        return results;
+        editable.focus();
+        var doc = editable.ownerDocument;
+        var win = doc && doc.defaultView;
+        if (!doc || !win || typeof win.getSelection !== 'function' || typeof doc.createRange !== 'function') {
+            return;
+        }
+        try {
+            var range = doc.createRange();
+            range.selectNodeContents(editable);
+            range.collapse(position !== 'end');
+            var selection = win.getSelection();
+            if (selection) {
+                selection.removeAllRanges();
+                selection.addRange(range);
+            }
+        } catch (_err) {
+            // Leave browser default caret position if selection cannot be updated.
+        }
+    }
+
+    function splitRichTextAtSelection(editableEl, fallbackHtml) {
+        var rt = window.wp && window.wp.richText;
+        var doc = editableEl && editableEl.ownerDocument;
+        var win = doc && doc.defaultView;
+        if (
+            !rt ||
+            typeof rt.create !== 'function' ||
+            typeof rt.split !== 'function' ||
+            typeof rt.toHTMLString !== 'function' ||
+            !win ||
+            typeof win.getSelection !== 'function'
+        ) {
+            return { before: fallbackHtml, after: '' };
+        }
+        var selection = win.getSelection();
+        if (!selection || !selection.rangeCount) {
+            return { before: fallbackHtml, after: '' };
+        }
+        var range = selection.getRangeAt(0);
+        if (!editableEl.contains(range.startContainer) || !editableEl.contains(range.endContainer)) {
+            return { before: fallbackHtml, after: '' };
+        }
+        try {
+            var value = rt.create({
+                element: editableEl,
+                range: range,
+                __unstableIsEditableTree: true,
+            });
+            if (!value || value.start === undefined || value.end === undefined) {
+                return { before: fallbackHtml, after: '' };
+            }
+            var pieces = rt.split(value);
+            if (!Array.isArray(pieces) || pieces.length < 2) {
+                return { before: fallbackHtml, after: '' };
+            }
+            return {
+                before: rt.toHTMLString({ value: pieces[0] }),
+                after: rt.toHTMLString({ value: pieces[1] }),
+            };
+        } catch (_err) {
+            return { before: fallbackHtml, after: '' };
+        }
     }
 
     function registerEditorBlocks() {
@@ -173,32 +352,49 @@
 
         var registerBlockType = wp.blocks.registerBlockType;
         var createBlock = wp.blocks.createBlock;
+        var cloneBlock = wp.blocks.cloneBlock;
+        var getDefaultBlockName = wp.blocks.getDefaultBlockName;
         var el = wp.element.createElement;
         var Fragment = wp.element.Fragment;
         var useEffect = wp.element.useEffect;
+        var useLayoutEffect = wp.element.useLayoutEffect || useEffect;
         var useRef = wp.element.useRef;
         var useBlockProps = wp.blockEditor.useBlockProps;
+        var useInnerBlocksProps = wp.blockEditor.useInnerBlocksProps;
+        var InnerBlocks = wp.blockEditor.InnerBlocks;
         var RichText = wp.blockEditor.RichText;
         var InspectorControls = wp.blockEditor.InspectorControls;
         var BlockControls = wp.blockEditor.BlockControls;
         var PanelBody = wp.components.PanelBody;
         var SelectControl = wp.components.SelectControl;
         var Button = wp.components.Button;
+        var Fill = wp.components.Fill;
         var ToolbarGroup = wp.components.ToolbarGroup;
         var ToolbarDropdownMenu = wp.components.ToolbarDropdownMenu;
         var __ = wp.i18n.__;
         var sprintf = wp.i18n.sprintf;
 
+        function cloneBlockList(blocks) {
+            if (!Array.isArray(blocks) || blocks.length === 0) {
+                return [];
+            }
+            return blocks.map(function (b) {
+                return typeof cloneBlock === 'function'
+                    ? cloneBlock(b)
+                    : createBlock(b.name, b.attributes, cloneBlockList(b.innerBlocks));
+            });
+        }
+
         function renderCalloutIcon(icon) {
             var svgProps = {
                 className: 'wp-mem-callout__svg',
+                xmlns: 'http://www.w3.org/2000/svg',
                 viewBox: '0 0 24 24',
                 width: 20,
                 height: 20,
                 fill: 'none',
                 stroke: 'currentColor',
-                strokeWidth: 2,
-                strokeLinecap: 'round',
+                strokeWidth: 1.5,
                 strokeLinejoin: 'round',
                 'aria-hidden': 'true',
                 focusable: 'false',
@@ -209,18 +405,15 @@
                     'svg',
                     svgProps,
                     el('path', {
-                        d: 'M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z',
+                        d: 'M12 8L12 13M12 14.5L12 16M4.75 12C4.75 7.99593 7.99594 4.75 12 4.75C16.0041 4.75 19.25 7.99594 19.25 12C19.25 16.0041 16.0041 19.25 12 19.25C7.99594 19.25 4.75 16.0041 4.75 12Z',
                     }),
-                    el('line', { x1: 12, y1: 9, x2: 12, y2: 13 }),
-                    el('line', { x1: 12, y1: 17, x2: 12.01, y2: 17 }),
                 );
             }
             if (icon === 'check') {
                 return el(
                     'svg',
                     svgProps,
-                    el('circle', { cx: 12, cy: 12, r: 10 }),
-                    el('path', { d: 'm9 12 2 2 4-4' }),
+                    el('path', { d: 'M7 12L10 15L17 8' }),
                 );
             }
             if (icon === 'note') {
@@ -228,21 +421,41 @@
                     'svg',
                     svgProps,
                     el('path', {
-                        d: 'M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z',
+                        d: 'M8.5 8.25H15.5M8.5 11.75H15.5M8.5 15.25H15.5M18.25 18V6C18.25 5.30964 17.6904 4.75 17 4.75H7C6.30964 4.75 5.75 5.30964 5.75 6L5.75 18C5.75 18.6904 6.30964 19.25 7 19.25H17C17.6904 19.25 18.25 18.6904 18.25 18Z',
                     }),
-                    el('polyline', { points: '14 2 14 8 20 8' }),
-                    el('line', { x1: 16, y1: 13, x2: 8, y2: 13 }),
-                    el('line', { x1: 16, y1: 17, x2: 8, y2: 17 }),
                 );
             }
             return el(
                 'svg',
                 svgProps,
-                el('circle', { cx: 12, cy: 12, r: 10 }),
-                el('line', { x1: 12, y1: 16, x2: 12, y2: 12 }),
-                el('line', { x1: 12, y1: 8, x2: 12.01, y2: 8 }),
+                el('path', {
+                    d: 'M12 16V11M12 9.5V8M19.25 12C19.25 16.0041 16.0041 19.25 12 19.25C7.99594 19.25 4.75 16.0041 4.75 12C4.75 7.99594 7.99594 4.75 12 4.75C16.0041 4.75 19.25 7.99594 19.25 12Z',
+                }),
             );
         }
+
+        var checklistPrefixTransforms = [
+            { prefix: '[]', checked: false },
+            { prefix: '[ ]', checked: false },
+            { prefix: '[x]', checked: true },
+            { prefix: '[X]', checked: true },
+        ].map(function (def) {
+            return {
+                type: 'prefix',
+                prefix: def.prefix,
+                transform: function (content) {
+                    return createBlock('wp-mem/checklist', {
+                        items: [
+                            {
+                                id: 't1',
+                                text: stripSelectionMarker(richTextToHtml(content)),
+                                checked: def.checked,
+                            },
+                        ],
+                    });
+                },
+            };
+        });
 
         registerBlockType('wp-mem/checklist', {
             apiVersion: 3,
@@ -264,6 +477,10 @@
                     type: 'array',
                     default: [{ id: 't1', text: '', checked: false }],
                 },
+                ordered: {
+                    type: 'boolean',
+                    default: false,
+                },
             },
             supports: {
                 html: false,
@@ -280,22 +497,25 @@
                         blocks: ['core/list'],
                         transform: function (attributes, innerBlocks) {
                             var entries = [];
+                            var rootOrdered = Boolean(attributes && attributes.ordered);
                             if (Array.isArray(innerBlocks) && innerBlocks.length > 0) {
-                                collectListBlockItems(innerBlocks, entries);
+                                collectListBlockItems(innerBlocks, entries, 0, rootOrdered);
                             } else if (attributes && attributes.values) {
-                                var htmlItems = extractListHtmlItems(richTextToHtml(attributes.values));
-                                for (var j = 0; j < htmlItems.length; j += 1) {
-                                    entries.push({
-                                        id: 't' + (j + 1),
-                                        text: htmlItems[j],
-                                        checked: false,
-                                    });
-                                }
+                                collectListHtmlItems(
+                                    richTextToHtml(attributes.values),
+                                    entries,
+                                    0,
+                                    rootOrdered,
+                                );
                             }
                             if (entries.length === 0) {
                                 entries.push({ id: 't1', text: '', checked: false });
                             }
-                            return createBlock('wp-mem/checklist', { items: entries });
+                            var nextAttrs = { items: entries };
+                            if (rootOrdered) {
+                                nextAttrs.ordered = true;
+                            }
+                            return createBlock('wp-mem/checklist', nextAttrs);
                         },
                     },
                     {
@@ -313,17 +533,15 @@
                             });
                         },
                     },
-                ],
+                ].concat(checklistPrefixTransforms),
                 to: [
                     {
                         type: 'block',
                         blocks: ['core/list'],
                         transform: function (attributes) {
                             var items = normalizeChecklistItems(attributes && attributes.items);
-                            var listItemBlocks = items.map(function (item) {
-                                return createBlock('core/list-item', { content: item.text });
-                            });
-                            return createBlock('core/list', { ordered: false }, listItemBlocks);
+                            var rootOrdered = Boolean(attributes && attributes.ordered);
+                            return buildListBlocksFromChecklist(items, rootOrdered, createBlock);
                         },
                     },
                 ],
@@ -332,10 +550,13 @@
                 var attributes = props.attributes;
                 var setAttributes = props.setAttributes;
                 var isSelected = props.isSelected;
+                var clientId = props.clientId;
+                var onReplace = props.onReplace;
                 var rawItems = attributes.items;
                 var items = normalizeChecklistItems(rawItems);
                 var listRef = useRef(null);
-                var pendingFocusIdRef = useRef(null);
+                var pendingFocusRef = useRef(null);
+                var didInitialFocusRef = useRef(false);
 
                 useEffect(
                     function () {
@@ -352,64 +573,225 @@
                     [rawItems],
                 );
 
-                useEffect(function () {
-                    var targetId = pendingFocusIdRef.current;
-                    if (!targetId || !listRef.current) {
+                // Focus the first task item immediately when newly inserted or created via a prefix shortcut (#8).
+                useLayoutEffect(function () {
+                    if (didInitialFocusRef.current || !isSelected || !listRef.current) {
                         return;
                     }
-                    pendingFocusIdRef.current = null;
+                    didInitialFocusRef.current = true;
+                    var doc = listRef.current.ownerDocument;
+                    if (doc && listRef.current.contains(doc.activeElement)) {
+                        return;
+                    }
+                    var firstEditable = listRef.current.querySelector('.wp-mem-checklist__text');
+                    if (firstEditable) {
+                        focusEditableAt(firstEditable, 'start');
+                    }
+                }, [isSelected]);
+
+                useLayoutEffect(function () {
+                    var target = pendingFocusRef.current;
+                    if (!target || !listRef.current) {
+                        return;
+                    }
+                    pendingFocusRef.current = null;
                     var rows = listRef.current.querySelectorAll('.wp-mem-checklist__item');
                     for (var i = 0; i < rows.length; i += 1) {
-                        if (rows[i].getAttribute('data-item-id') === targetId) {
-                            var editable = rows[i].querySelector('.wp-mem-checklist__text');
-                            if (editable && typeof editable.focus === 'function') {
-                                editable.focus();
+                        if (rows[i].getAttribute('data-item-id') === target.id) {
+                            var editable = rows[i].querySelector(
+                                ':scope > .wp-mem-checklist__row > .wp-mem-checklist__text',
+                            ) || rows[i].querySelector('.wp-mem-checklist__text');
+                            if (editable) {
+                                focusEditableAt(editable, target.position || 'start');
                             }
                             break;
                         }
                     }
                 });
 
-                function toggleItem(itemId) {
+                function updateItem(itemId, patch) {
                     setAttributes({
                         items: items.map(function (item) {
                             if (item.id !== itemId) {
                                 return item;
                             }
-                            return {
-                                id: item.id,
-                                text: item.text,
-                                checked: !item.checked,
-                            };
+                            return makeChecklistItem(
+                                item.id,
+                                patch.text !== undefined ? patch.text : item.text,
+                                patch.checked !== undefined ? patch.checked : item.checked,
+                                patch.depth !== undefined ? patch.depth : item.depth || 0,
+                                patch.listOrdered !== undefined
+                                    ? patch.listOrdered
+                                    : Boolean(item.listOrdered),
+                            );
                         }),
                     });
+                }
+
+                function toggleItem(itemId) {
+                    var target = items.find(function (item) {
+                        return item.id === itemId;
+                    });
+                    if (!target) {
+                        return;
+                    }
+                    updateItem(itemId, { checked: !target.checked });
                 }
 
                 function updateItemText(itemId, nextText) {
-                    setAttributes({
-                        items: items.map(function (item) {
-                            if (item.id !== itemId) {
-                                return item;
-                            }
-                            return {
-                                id: item.id,
-                                text: nextText,
-                                checked: item.checked,
-                            };
-                        }),
-                    });
+                    updateItem(itemId, { text: nextText });
                 }
 
                 function insertItemAfter(index, initialText) {
+                    var current = items[index] || {};
                     var newId = nextStableItemId(items);
                     var nextItems = items.slice();
-                    nextItems.splice(index + 1, 0, {
-                        id: newId,
-                        text: initialText || '',
-                        checked: false,
-                    });
-                    pendingFocusIdRef.current = newId;
+                    nextItems.splice(
+                        index + 1,
+                        0,
+                        makeChecklistItem(
+                            newId,
+                            initialText || '',
+                            false,
+                            current.depth || 0,
+                            Boolean(current.listOrdered),
+                        ),
+                    );
+                    pendingFocusRef.current = { id: newId, position: 'start' };
                     setAttributes({ items: nextItems });
+                }
+
+                function splitItemAtCaret(index, editableEl) {
+                    var current = items[index];
+                    if (!current) {
+                        return;
+                    }
+                    var split = splitRichTextAtSelection(editableEl, current.text);
+                    var newId = nextStableItemId(items);
+                    var nextItems = items.slice();
+                    nextItems[index] = makeChecklistItem(
+                        current.id,
+                        split.before,
+                        current.checked,
+                        current.depth || 0,
+                        Boolean(current.listOrdered),
+                    );
+                    nextItems.splice(
+                        index + 1,
+                        0,
+                        makeChecklistItem(
+                            newId,
+                            split.after,
+                            false,
+                            current.depth || 0,
+                            Boolean(current.listOrdered),
+                        ),
+                    );
+                    pendingFocusRef.current = { id: newId, position: 'start' };
+                    setAttributes({ items: nextItems });
+                }
+
+                function outdentItemAt(index) {
+                    var current = items[index];
+                    if (!current || !(current.depth > 0)) {
+                        return;
+                    }
+                    var nextItems = items.slice();
+                    var targetDepth = current.depth - 1;
+                    nextItems[index] = makeChecklistItem(
+                        current.id,
+                        current.text,
+                        current.checked,
+                        targetDepth,
+                        targetDepth > 0 ? Boolean(current.listOrdered) : false,
+                    );
+                    pendingFocusRef.current = { id: current.id, position: 'start' };
+                    setAttributes({ items: normalizeChecklistItems(nextItems) });
+                }
+
+                function exitChecklistAtEmptyRow(index) {
+                    var defaultName =
+                        typeof getDefaultBlockName === 'function'
+                            ? getDefaultBlockName()
+                            : 'core/paragraph';
+                    var paragraphBlock = createBlock(defaultName || 'core/paragraph');
+                    var data = window.wp && window.wp.data;
+                    var blockSelect = data && data.select && data.select('core/block-editor');
+                    var blockDispatch = data && data.dispatch && data.dispatch('core/block-editor');
+
+                    if (items.length <= 1) {
+                        if (blockDispatch && typeof blockDispatch.replaceBlocks === 'function' && clientId) {
+                            blockDispatch.replaceBlocks(clientId, paragraphBlock);
+                            if (typeof blockDispatch.selectionChange === 'function') {
+                                blockDispatch.selectionChange(paragraphBlock.clientId, 'content', 0, 0);
+                            }
+                            return;
+                        }
+                        if (typeof onReplace === 'function') {
+                            onReplace([paragraphBlock]);
+                            return;
+                        }
+                    }
+
+                    if (index === items.length - 1) {
+                        var headItems = items.slice(0, index);
+                        if (
+                            blockSelect &&
+                            blockDispatch &&
+                            clientId &&
+                            typeof blockSelect.getBlockRootClientId === 'function' &&
+                            typeof blockSelect.getBlockIndex === 'function' &&
+                            typeof blockDispatch.insertBlock === 'function'
+                        ) {
+                            var rootClientId = blockSelect.getBlockRootClientId(clientId);
+                            var blockIndex = blockSelect.getBlockIndex(clientId);
+                            var commitExit = function () {
+                                setAttributes({ items: headItems });
+                                blockDispatch.insertBlock(paragraphBlock, blockIndex + 1, rootClientId, true);
+                                if (typeof blockDispatch.selectionChange === 'function') {
+                                    blockDispatch.selectionChange(paragraphBlock.clientId, 'content', 0, 0);
+                                }
+                            };
+                            if (typeof data.batch === 'function') {
+                                data.batch(commitExit);
+                            } else {
+                                commitExit();
+                            }
+                            return;
+                        }
+                        if (typeof onReplace === 'function') {
+                            var preservedHead = createBlock('wp-mem/checklist', Object.assign({}, attributes, { items: headItems }));
+                            onReplace([preservedHead, paragraphBlock]);
+                            return;
+                        }
+                    }
+
+                    var beforeItems = items.slice(0, index);
+                    var afterItems = normalizeChecklistItems(items.slice(index + 1));
+                    var replacement = [];
+                    var selectIndex = 0;
+                    if (beforeItems.length > 0) {
+                        replacement.push(
+                            createBlock('wp-mem/checklist', Object.assign({}, attributes, { items: beforeItems })),
+                        );
+                        selectIndex = 1;
+                    }
+                    replacement.push(paragraphBlock);
+                    if (afterItems.length > 0) {
+                        replacement.push(
+                            createBlock('wp-mem/checklist', Object.assign({}, attributes, { items: afterItems })),
+                        );
+                    }
+                    if (blockDispatch && typeof blockDispatch.replaceBlocks === 'function' && clientId) {
+                        blockDispatch.replaceBlocks(clientId, replacement, selectIndex);
+                        if (typeof blockDispatch.selectionChange === 'function') {
+                            blockDispatch.selectionChange(paragraphBlock.clientId, 'content', 0, 0);
+                        }
+                        return;
+                    }
+                    if (typeof onReplace === 'function') {
+                        onReplace(replacement);
+                    }
                 }
 
                 function removeItemAt(index) {
@@ -420,10 +802,13 @@
                         return;
                     }
                     var fallbackIndex = index > 0 ? index - 1 : 1;
-                    pendingFocusIdRef.current = items[fallbackIndex].id;
+                    pendingFocusRef.current = {
+                        id: items[fallbackIndex].id,
+                        position: index > 0 ? 'end' : 'start',
+                    };
                     var nextItems = items.slice();
                     nextItems.splice(index, 1);
-                    setAttributes({ items: nextItems });
+                    setAttributes({ items: normalizeChecklistItems(nextItems) });
                 }
 
                 function moveItem(index, delta) {
@@ -434,107 +819,159 @@
                     var nextItems = items.slice();
                     var moved = nextItems.splice(index, 1)[0];
                     nextItems.splice(target, 0, moved);
-                    setAttributes({ items: nextItems });
+                    setAttributes({ items: normalizeChecklistItems(nextItems) });
                 }
 
                 var blockProps = useBlockProps({
                     className: 'wp-mem-checklist is-editor',
                 });
 
-                var listRows = items.map(function (item, index) {
-                    var plainLabel =
-                        extractPlainText(item.text) ||
-                        sprintf(__('Task %d', 'wp-mem'), index + 1);
+                var tree = buildChecklistTree(items);
 
-                    return el(
-                        'li',
-                        {
-                            key: item.id,
-                            className:
-                                'wp-mem-checklist__item' + (item.checked ? ' is-checked' : ''),
-                            'data-item-id': item.id,
-                        },
-                        el(wp.components.CheckboxControl, {
-                            __nextHasNoMarginBottom: true,
-                            checked: item.checked,
-                            'aria-label': sprintf(
-                                __('Toggle completion for %s', 'wp-mem'),
-                                plainLabel,
+                function renderTreeNodes(nodes) {
+                    return nodes.map(function (node) {
+                        var item = node.item;
+                        var index = node.index;
+                        var plainLabel =
+                            extractPlainText(item.text) ||
+                            sprintf(__('Task %d', 'wp-mem'), index + 1);
+
+                        return el(
+                            'li',
+                            {
+                                key: item.id,
+                                className:
+                                    'wp-mem-checklist__item' + (item.checked ? ' is-checked' : ''),
+                                'data-item-id': item.id,
+                                'data-depth': String(node.depth),
+                            },
+                            el(
+                                'div',
+                                { className: 'wp-mem-checklist__row' },
+                                el(wp.components.CheckboxControl, {
+                                    __nextHasNoMarginBottom: true,
+                                    checked: item.checked,
+                                    'aria-label': sprintf(
+                                        __('Toggle completion for %s', 'wp-mem'),
+                                        plainLabel,
+                                    ),
+                                    onChange: function () {
+                                        toggleItem(item.id);
+                                    },
+                                }),
+                                el(RichText, {
+                                    tagName: 'span',
+                                    className: 'wp-mem-checklist__text',
+                                    value: item.text,
+                                    placeholder: __('Add a task…', 'wp-mem'),
+                                    allowedFormats: [
+                                        'core/bold',
+                                        'core/italic',
+                                        'core/link',
+                                        'core/code',
+                                        'core/strikethrough',
+                                        'core/text-color',
+                                    ],
+                                    onChange: function (value) {
+                                        updateItemText(item.id, value);
+                                    },
+                                    onKeyDown: function (event) {
+                                        if (event.isComposing || event.keyCode === 229) {
+                                            return;
+                                        }
+                                        if (event.key === 'Enter' && !event.shiftKey) {
+                                            event.preventDefault();
+                                            if (extractPlainText(item.text) === '') {
+                                                if (item.depth > 0) {
+                                                    outdentItemAt(index);
+                                                } else {
+                                                    exitChecklistAtEmptyRow(index);
+                                                }
+                                            } else {
+                                                splitItemAtCaret(index, event.currentTarget);
+                                            }
+                                        } else if (
+                                            event.key === 'Backspace' &&
+                                            extractPlainText(item.text) === ''
+                                        ) {
+                                            if (item.depth > 0) {
+                                                event.preventDefault();
+                                                outdentItemAt(index);
+                                            } else if (items.length > 1) {
+                                                event.preventDefault();
+                                                removeItemAt(index);
+                                            }
+                                        }
+                                    },
+                                }),
+                                isSelected
+                                    ? el(
+                                          'span',
+                                          { className: 'wp-mem-checklist__controls' },
+                                          el(
+                                              Button,
+                                              {
+                                                  size: 'small',
+                                                  variant: 'tertiary',
+                                                  disabled: index === 0,
+                                                  label: sprintf(__('Move %s up', 'wp-mem'), plainLabel),
+                                                  onClick: function () {
+                                                      moveItem(index, -1);
+                                                  },
+                                              },
+                                              '↑',
+                                          ),
+                                          el(
+                                              Button,
+                                              {
+                                                  size: 'small',
+                                                  variant: 'tertiary',
+                                                  disabled: index === items.length - 1,
+                                                  label: sprintf(__('Move %s down', 'wp-mem'), plainLabel),
+                                                  onClick: function () {
+                                                      moveItem(index, 1);
+                                                  },
+                                              },
+                                              '↓',
+                                          ),
+                                          el(
+                                              Button,
+                                              {
+                                                  size: 'small',
+                                                  variant: 'tertiary',
+                                                  isDestructive: true,
+                                                  label: sprintf(__('Remove %s', 'wp-mem'), plainLabel),
+                                                  onClick: function () {
+                                                      removeItemAt(index);
+                                                  },
+                                              },
+                                              '×',
+                                          ),
+                                      )
+                                    : null,
                             ),
-                            onChange: function () {
-                                toggleItem(item.id);
-                            },
-                        }),
-                        el(RichText, {
-                            tagName: 'span',
-                            className: 'wp-mem-checklist__text',
-                            value: item.text,
-                            placeholder: __('Add a task…', 'wp-mem'),
-                            allowedFormats: [
-                                'core/bold',
-                                'core/italic',
-                                'core/link',
-                                'core/code',
-                                'core/strikethrough',
-                                'core/text-color',
-                            ],
-                            onChange: function (value) {
-                                updateItemText(item.id, value);
-                            },
-                            onKeyDown: function (event) {
-                                if (event.key === 'Enter' && !event.shiftKey) {
-                                    event.preventDefault();
-                                    insertItemAfter(index, '');
-                                } else if (
-                                    event.key === 'Backspace' &&
-                                    extractPlainText(item.text) === '' &&
-                                    items.length > 1
-                                ) {
-                                    event.preventDefault();
-                                    removeItemAt(index);
-                                }
-                            },
-                        }),
-                        isSelected
-                            ? el(
-                                  'span',
-                                  { className: 'wp-mem-checklist__controls' },
-                                  el(Button, {
-                                      size: 'small',
-                                      variant: 'tertiary',
-                                      disabled: index === 0,
-                                      label: sprintf(__('Move %s up', 'wp-mem'), plainLabel),
-                                      onClick: function () {
-                                          moveItem(index, -1);
+                            node.children.length > 0
+                                ? el(
+                                      'ul',
+                                      {
+                                          className: 'wp-mem-checklist__list wp-mem-checklist__sublist',
+                                          role: 'list',
                                       },
-                                  }, '↑'),
-                                  el(Button, {
-                                      size: 'small',
-                                      variant: 'tertiary',
-                                      disabled: index === items.length - 1,
-                                      label: sprintf(__('Move %s down', 'wp-mem'), plainLabel),
-                                      onClick: function () {
-                                          moveItem(index, 1);
-                                      },
-                                  }, '↓'),
-                                  el(Button, {
-                                      size: 'small',
-                                      variant: 'tertiary',
-                                      isDestructive: true,
-                                      label: sprintf(__('Remove %s', 'wp-mem'), plainLabel),
-                                      onClick: function () {
-                                          removeItemAt(index);
-                                      },
-                                  }, '×'),
-                              )
-                            : null,
-                    );
-                });
+                                      renderTreeNodes(node.children),
+                                  )
+                                : null,
+                        );
+                    });
+                }
 
                 return el(
                     'div',
                     blockProps,
-                    el('ul', { ref: listRef, className: 'wp-mem-checklist__list', role: 'list' }, listRows),
+                    el(
+                        'ul',
+                        { ref: listRef, className: 'wp-mem-checklist__list', role: 'list' },
+                        renderTreeNodes(tree),
+                    ),
                     isSelected
                         ? el(
                               'div',
@@ -558,6 +995,53 @@
                 return null;
             },
         });
+
+        var calloutSupports = {
+            html: false,
+            anchor: true,
+            color: {
+                background: true,
+                text: true,
+            },
+            spacing: {
+                margin: true,
+                padding: true,
+            },
+        };
+
+        var calloutDeprecated = [
+            {
+                attributes: {
+                    tone: { type: 'string', default: 'info' },
+                    icon: { type: 'string', default: 'info' },
+                    text: {
+                        type: 'string',
+                        source: 'html',
+                        selector: 'p',
+                        default: '',
+                    },
+                },
+                supports: calloutSupports,
+                isEligible: function (attributes, innerBlocks) {
+                    return !Array.isArray(innerBlocks) || innerBlocks.length === 0;
+                },
+                migrate: function (attributes) {
+                    var nextAttrs = Object.assign({}, attributes);
+                    var legacyHtml = richTextToHtml(nextAttrs.text);
+                    delete nextAttrs.text;
+                    return [
+                        nextAttrs,
+                        [createBlock('core/paragraph', { content: legacyHtml })],
+                    ];
+                },
+                save: function LegacyCalloutSave(props) {
+                    return el(RichText.Content, {
+                        tagName: 'p',
+                        value: props.attributes.text,
+                    });
+                },
+            },
+        ];
 
         registerBlockType('wp-mem/callout', {
             apiVersion: 3,
@@ -586,53 +1070,114 @@
                 },
                 text: {
                     type: 'string',
-                    source: 'html',
-                    selector: 'p',
+                    default: '',
+                },
+                citation: {
+                    type: 'string',
                     default: '',
                 },
             },
-            supports: {
-                html: false,
-                anchor: true,
-                color: {
-                    background: true,
-                    text: true,
-                },
-                spacing: {
-                    margin: true,
-                    padding: true,
-                },
-            },
+            supports: calloutSupports,
+            deprecated: calloutDeprecated,
             transforms: {
                 from: [
                     {
                         type: 'block',
                         blocks: ['core/paragraph'],
                         transform: function (attributes) {
-                            return createBlock('wp-mem/callout', {
-                                tone: 'info',
-                                icon: 'info',
-                                text: richTextToHtml(attributes && attributes.content),
-                            });
+                            return createBlock(
+                                'wp-mem/callout',
+                                {
+                                    tone: 'info',
+                                    icon: 'info',
+                                },
+                                [
+                                    createBlock('core/paragraph', {
+                                        content: richTextToHtml(attributes && attributes.content),
+                                    }),
+                                ],
+                            );
                         },
                     },
                     {
                         type: 'block',
                         blocks: ['core/quote'],
                         transform: function (attributes, innerBlocks) {
-                            var parts = [];
+                            var children = [];
                             if (Array.isArray(innerBlocks) && innerBlocks.length > 0) {
-                                collectBlockHtmlParts(innerBlocks, parts);
+                                children = cloneBlockList(innerBlocks);
+                            } else if (attributes && attributes.value) {
+                                var legacyParas = extractLegacyParagraphHtmls(attributes.value);
+                                children = legacyParas.map(function (paraHtml) {
+                                    return createBlock('core/paragraph', { content: paraHtml });
+                                });
                             }
-                            var text = parts.join('<br>');
-                            if (!text && attributes && attributes.value) {
-                                text = extractLegacyQuoteHtml(attributes.value);
+                            if (children.length === 0) {
+                                children = [createBlock('core/paragraph', { content: '' })];
                             }
-                            return createBlock('wp-mem/callout', {
+                            var nextAttrs = {
                                 tone: 'neutral',
                                 icon: 'note',
-                                text: text,
-                            });
+                            };
+                            var citationHtml = richTextToHtml(attributes && attributes.citation).trim();
+                            if (citationHtml) {
+                                nextAttrs.citation = citationHtml;
+                            }
+                            if (attributes && attributes.anchor) {
+                                nextAttrs.anchor = attributes.anchor;
+                            }
+                            if (attributes && attributes.backgroundColor) {
+                                nextAttrs.backgroundColor = attributes.backgroundColor;
+                            }
+                            if (attributes && attributes.textColor) {
+                                nextAttrs.textColor = attributes.textColor;
+                            }
+                            if (attributes && attributes.style && attributes.style.color) {
+                                nextAttrs.style = { color: attributes.style.color };
+                            }
+                            return createBlock('wp-mem/callout', nextAttrs, children);
+                        },
+                    },
+                    {
+                        type: 'raw',
+                        selector: 'aside.wp-mem-callout',
+                        schema: function () {
+                            return {
+                                aside: {
+                                    classes: ['wp-mem-callout'],
+                                    attributes: ['data-tone', 'data-icon'],
+                                    children: '*',
+                                },
+                            };
+                        },
+                        transform: function (node, handler) {
+                            var rawTone = node.getAttribute('data-tone') || 'info';
+                            var tone = CALLOUT_TONES[rawTone] ? rawTone : 'info';
+                            var rawIcon = node.getAttribute('data-icon') || CALLOUT_TONES[tone].defaultIcon;
+                            var contentEl = node.querySelector('.wp-mem-callout__content') || node;
+                            var clone = contentEl.cloneNode(true);
+                            var citeNode = clone.querySelector('.wp-mem-callout__citation, cite');
+                            var citationHtml = '';
+                            if (citeNode) {
+                                citationHtml = citeNode.innerHTML.trim();
+                                citeNode.remove();
+                            }
+                            var innerBlocks =
+                                typeof handler === 'function'
+                                    ? handler({ HTML: clone.innerHTML, mode: 'BLOCKS' })
+                                    : [];
+                            if (!Array.isArray(innerBlocks) || innerBlocks.length === 0) {
+                                innerBlocks = [
+                                    createBlock('core/paragraph', {
+                                        content: clone.innerHTML.trim(),
+                                    }),
+                                ];
+                            }
+                            var nextAttrs = { tone: tone, icon: rawIcon };
+                            if (citationHtml) {
+                                nextAttrs.citation = citationHtml;
+                            }
+                            return createBlock('wp-mem/callout', nextAttrs, innerBlocks);
                         },
                     },
                 ],
@@ -640,21 +1185,89 @@
                     {
                         type: 'block',
                         blocks: ['core/paragraph'],
-                        transform: function (attributes) {
-                            return createBlock('core/paragraph', {
-                                content: richTextToHtml(attributes && attributes.text),
+                        isMatch: function (attributes, block) {
+                            var children = (block && block.innerBlocks) || [];
+                            if (children.length === 0) {
+                                return true;
+                            }
+                            return children.every(function (child) {
+                                return child && child.name === 'core/paragraph';
                             });
+                        },
+                        transform: function (attributes, innerBlocks) {
+                            var result = [];
+                            if (Array.isArray(innerBlocks) && innerBlocks.length > 0) {
+                                for (var i = 0; i < innerBlocks.length; i += 1) {
+                                    var child = innerBlocks[i];
+                                    if (child && child.name === 'core/paragraph') {
+                                        result.push(
+                                            createBlock('core/paragraph', {
+                                                content: richTextToHtml(
+                                                    child.attributes && child.attributes.content,
+                                                ),
+                                            }),
+                                        );
+                                    }
+                                }
+                            } else if (attributes && attributes.text) {
+                                result.push(
+                                    createBlock('core/paragraph', {
+                                        content: richTextToHtml(attributes.text),
+                                    }),
+                                );
+                            }
+                            var citationHtml = richTextToHtml(attributes && attributes.citation).trim();
+                            if (citationHtml) {
+                                result.push(createBlock('core/paragraph', { content: citationHtml }));
+                            }
+                            if (result.length === 0) {
+                                result.push(createBlock('core/paragraph', { content: '' }));
+                            }
+                            return result;
                         },
                     },
                     {
                         type: 'block',
                         blocks: ['core/quote'],
-                        transform: function (attributes) {
-                            return createBlock('core/quote', {}, [
-                                createBlock('core/paragraph', {
-                                    content: richTextToHtml(attributes && attributes.text),
-                                }),
-                            ]);
+                        transform: function (attributes, innerBlocks) {
+                            var children = [];
+                            if (Array.isArray(innerBlocks) && innerBlocks.length > 0) {
+                                children = cloneBlockList(innerBlocks);
+                            } else {
+                                children = [
+                                    createBlock('core/paragraph', {
+                                        content: richTextToHtml(attributes && attributes.text),
+                                    }),
+                                ];
+                            }
+                            var quoteAttrs = {};
+                            var citationHtml = richTextToHtml(attributes && attributes.citation).trim();
+                            if (citationHtml) {
+                                quoteAttrs.citation = citationHtml;
+                            }
+                            if (attributes && attributes.anchor) {
+                                quoteAttrs.anchor = attributes.anchor;
+                            }
+                            return createBlock('core/quote', quoteAttrs, children);
+                        },
+                    },
+                    {
+                        type: 'block',
+                        blocks: ['core/group'],
+                        transform: function (attributes, innerBlocks) {
+                            var children =
+                                Array.isArray(innerBlocks) && innerBlocks.length > 0
+                                    ? cloneBlockList(innerBlocks)
+                                    : [
+                                          createBlock('core/paragraph', {
+                                              content: richTextToHtml(attributes && attributes.text),
+                                          }),
+                                      ];
+                            var citationHtml = richTextToHtml(attributes && attributes.citation).trim();
+                            if (citationHtml) {
+                                children.push(createBlock('core/paragraph', { content: citationHtml }));
+                            }
+                            return createBlock('core/group', {}, children);
                         },
                     },
                 ],
@@ -662,8 +1275,56 @@
             edit: function CalloutEdit(props) {
                 var attributes = props.attributes;
                 var setAttributes = props.setAttributes;
+                var isSelected = props.isSelected;
+                var clientId = props.clientId;
                 var tone = CALLOUT_TONES[attributes.tone] ? attributes.tone : 'info';
                 var icon = attributes.icon || CALLOUT_TONES[tone].defaultIcon;
+                var citation = richTextToHtml(attributes.citation);
+
+                var useSelect = wp.data && wp.data.useSelect;
+                var selectionInfo =
+                    typeof useSelect === 'function'
+                        ? useSelect(
+                              function (select) {
+                                  var store = select('core/block-editor');
+                                  return {
+                                      hasInnerBlocks: store ? store.getBlockCount(clientId) > 0 : false,
+                                      hasSelectedInnerBlock: store
+                                          ? store.hasSelectedInnerBlock(clientId, true)
+                                          : false,
+                                  };
+                              },
+                              [clientId],
+                          )
+                        : { hasInnerBlocks: false, hasSelectedInnerBlock: false };
+
+                // Migrate legacy self-closing {"text":"..."} callouts into InnerBlocks on load.
+                useEffect(
+                    function () {
+                        if (!attributes.text || selectionInfo.hasInnerBlocks || !clientId) {
+                            return;
+                        }
+                        var dispatch = wp.data && wp.data.dispatch && wp.data.dispatch('core/block-editor');
+                        if (!dispatch || typeof dispatch.replaceInnerBlocks !== 'function') {
+                            return;
+                        }
+                        var legacyText = richTextToHtml(attributes.text);
+                        var migrate = function () {
+                            setAttributes({ text: '' });
+                            dispatch.replaceInnerBlocks(
+                                clientId,
+                                [createBlock('core/paragraph', { content: legacyText })],
+                                false,
+                            );
+                        };
+                        if (wp.data && typeof wp.data.batch === 'function') {
+                            wp.data.batch(migrate);
+                        } else {
+                            migrate();
+                        }
+                    },
+                    [attributes.text, selectionInfo.hasInnerBlocks, clientId],
+                );
 
                 function handleToneChange(nextTone) {
                     var currentDefault = CALLOUT_TONES[tone].defaultIcon;
@@ -691,6 +1352,25 @@
                     };
                 });
 
+                var settingsPanel = el(
+                    PanelBody,
+                    { title: __('Callout settings', 'wp-mem'), initialOpen: true },
+                    el(SelectControl, {
+                        label: __('Tone', 'wp-mem'),
+                        value: tone,
+                        options: toneOptions,
+                        onChange: handleToneChange,
+                    }),
+                    el(SelectControl, {
+                        label: __('Icon', 'wp-mem'),
+                        value: icon,
+                        options: CALLOUT_ICONS,
+                        onChange: function (nextIcon) {
+                            setAttributes({ icon: nextIcon });
+                        },
+                    }),
+                );
+
                 var blockProps = useBlockProps({
                     className: 'wp-mem-callout wp-mem-callout--' + tone,
                     role: 'note',
@@ -698,6 +1378,20 @@
                     'data-tone': tone,
                     'data-icon': icon,
                 });
+
+                var innerBlocksProps = useInnerBlocksProps(
+                    { className: 'wp-mem-callout__inner' },
+                    {
+                        template: [
+                            [
+                                'core/paragraph',
+                                { placeholder: __('Write a callout note…', 'wp-mem') },
+                            ],
+                        ],
+                        templateLock: false,
+                        renderAppender: selectionInfo.hasInnerBlocks ? false : undefined,
+                    },
+                );
 
                 return el(
                     Fragment,
@@ -715,28 +1409,10 @@
                             }),
                         ),
                     ),
-                    el(
-                        InspectorControls,
-                        null,
-                        el(
-                            PanelBody,
-                            { title: __('Callout settings', 'wp-mem'), initialOpen: true },
-                            el(SelectControl, {
-                                label: __('Tone', 'wp-mem'),
-                                value: tone,
-                                options: toneOptions,
-                                onChange: handleToneChange,
-                            }),
-                            el(SelectControl, {
-                                label: __('Icon', 'wp-mem'),
-                                value: icon,
-                                options: CALLOUT_ICONS,
-                                onChange: function (nextIcon) {
-                                    setAttributes({ icon: nextIcon });
-                                },
-                            }),
-                        ),
-                    ),
+                    el(InspectorControls, null, settingsPanel),
+                    !isSelected && selectionInfo.hasSelectedInnerBlock && Fill
+                        ? el(Fill, { name: 'InspectorControls' }, settingsPanel)
+                        : null,
                     el(
                         'aside',
                         blockProps,
@@ -748,23 +1424,24 @@
                         el(
                             'div',
                             { className: 'wp-mem-callout__content' },
-                            el(RichText, {
-                                tagName: 'p',
-                                value: attributes.text,
-                                placeholder: __('Write a callout note…', 'wp-mem'),
-                                onChange: function (value) {
-                                    setAttributes({ text: value });
-                                },
-                            }),
+                            el('div', innerBlocksProps),
+                            citation
+                                ? el(RichText, {
+                                      tagName: 'cite',
+                                      className: 'wp-mem-callout__citation',
+                                      value: citation,
+                                      placeholder: __('Add citation…', 'wp-mem'),
+                                      onChange: function (value) {
+                                          setAttributes({ citation: value });
+                                      },
+                                  })
+                                : null,
                         ),
                     ),
                 );
             },
-            save: function CalloutSave(props) {
-                return el(RichText.Content, {
-                    tagName: 'p',
-                    value: props.attributes.text,
-                });
+            save: function CalloutSave() {
+                return el(InnerBlocks.Content, null);
             },
         });
     }

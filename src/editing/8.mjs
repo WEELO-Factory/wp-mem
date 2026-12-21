@@ -15,6 +15,25 @@ function matchMarkdownTransform(block) {
         };
     }
 
+    // Escaped task markers (e.g. \[] Task, \[ ] Task, \[x] Task, \- [ ] Task) never transform.
+    if (/^\\/.test(text)) {
+        return null;
+    }
+
+    const checklistMatch = text.match(/^(?:[-*+] )?\[([ xX]?)\] (.*)$/);
+    if (checklistMatch) {
+        return {
+            id: block.id,
+            type: 'checklist',
+            items: [
+                {
+                    text: checklistMatch[2],
+                    checked: checklistMatch[1].toLowerCase() === 'x',
+                },
+            ],
+        };
+    }
+
     const unorderedListMatch = text.match(/^[-*+] (.*)$/);
     if (unorderedListMatch) {
         return {
@@ -41,20 +60,6 @@ function matchMarkdownTransform(block) {
             id: block.id,
             type: 'quote',
             text: quoteMatch[1],
-        };
-    }
-
-    const checklistMatch = text.match(/^\[([ xX])\] (.*)$/);
-    if (checklistMatch) {
-        return {
-            id: block.id,
-            type: 'checklist',
-            items: [
-                {
-                    text: checklistMatch[2],
-                    checked: checklistMatch[1].toLowerCase() === 'x',
-                },
-            ],
         };
     }
 

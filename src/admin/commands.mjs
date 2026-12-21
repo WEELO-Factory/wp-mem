@@ -104,6 +104,74 @@ export function shortcut(event) {
 }
 
 /**
+ * Detect whether a DOM event target is a native form input or combobox/searchbox
+ * where keyboard shortcuts should not be hijacked (#17).
+ *
+ * Distinct from isEditableTarget(): Gutenberg contenteditable blocks inside the
+ * embedded editor canvas still allow the scoped workspace sidebar shortcut.
+ *
+ * @param {any} target DOM event target.
+ * @returns {boolean}
+ */
+export function isFormInputTarget(target) {
+    if (!target || typeof target !== 'object') {
+        return false;
+    }
+
+    const tag = typeof target.tagName === 'string' ? target.tagName.toUpperCase() : '';
+    if (EDITABLE_TAGS.has(tag)) {
+        return true;
+    }
+
+    if (typeof target.getAttribute === 'function') {
+        const role = target.getAttribute('role');
+        if (role && ['combobox', 'searchbox', 'spinbutton'].includes(role.toLowerCase())) {
+            return true;
+        }
+    }
+
+    if (typeof target.closest === 'function') {
+        if (target.closest('input, textarea, select, [role="combobox"], [role="searchbox"], [role="spinbutton"]')) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+/**
+ * Decide whether a keyboard event should trigger or bridge the workspace sidebar toggle
+ * (Ctrl/Cmd + \) without interfering with ordinary text input, IME composition,
+ * Gutenberg editing shortcuts, or open menus/dialogs (#17).
+ *
+ * @param {object} event Keyboard event or plain descriptor.
+ * @returns {boolean}
+ */
+export function shouldRouteSidebarToggle(event) {
+    if (!event || typeof event !== 'object') {
+        return false;
+    }
+    if (event.defaultPrevented || event.isComposing || event.key === 'Process' || event.keyCode === 229) {
+        return false;
+    }
+    const hasPrimary = Boolean(event.metaKey || event.ctrlKey);
+    if (!hasPrimary || event.altKey || event.shiftKey) {
+        return false;
+    }
+    const isBackslash = event.key === '\\' || event.code === 'Backslash';
+    if (!isBackslash) {
+        return false;
+    }
+    if (event.hasOpenOverlay || event.formInput) {
+        return false;
+    }
+    if (event.target && isFormInputTarget(event.target)) {
+        return false;
+    }
+    return true;
+}
+
+/**
  * Count unread inbox notifications on pages the current user is permitted to read.
  *
  * @param {{ items?: Array<{ pageId?: number|string, read?: boolean }>, visible?: Iterable<number|string> }} input
@@ -656,12 +724,17 @@ export function buildHelpTopics(options = {}) {
         id: 'shortcuts',
         title: 'Keyboard shortcuts',
         summary: 'Navigate quickly without stealing shortcuts while typing in an editor.',
-        keywords: ['keyboard', 'shortcut', 'hotkey', 'escape', 'keys'],
+        keywords: ['keyboard', 'shortcut', 'hotkey', 'escape', 'keys', 'sidebar', 'table'],
         shortcuts: [
             { keys: `${mod}K`, label: 'Open workspace search & command palette' },
+            { keys: `${mod}\\`, label: 'Toggle workspace sidebar (works in the embedded editor too)' },
             ...(canCreate ? [{ keys: `${shiftMod}K`, label: 'Open Quick capture (note or task)' }] : []),
             { keys: `${shiftMod}U`, label: 'Open Inbox' },
             { keys: '?', label: 'Open Workspace help' },
+            {
+                keys: 'Tab / Shift+Tab',
+                label: 'Move between Table cells (Tab past the last cell, Shift+Tab before the first cell, or Esc to leave the table)',
+            },
             { keys: '↑ / ↓', label: 'Move through search results' },
             { keys: 'Enter', label: 'Open selected result or run command' },
             { keys: 'Esc', label: 'Close open dialog and restore focus' },

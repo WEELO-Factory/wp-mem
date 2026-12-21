@@ -147,6 +147,16 @@ check(
     'const amp = &amp;\n  const tag = &lt;br&gt;',
 );
 
+check(
+    13,
+    'extractCodeFromBlock',
+    'Copying a Gutenberg-escaped code block with numeric entities, <br> line breaks, and long lines restores exact literal text without inserting extra breaks.',
+    {
+        html: '<pre class="wp-block-code"><code>const url = "https:&#47;&#47;example.test&#91;0&#93;";<br>  const longLine = "' + 'x'.repeat(160) + '";</code></pre>',
+    },
+    'const url = "https://example.test[0]";\n  const longLine = "' + 'x'.repeat(160) + '";',
+);
+
 // #14 – Simple tables inside documents
 check(
     14,
@@ -260,6 +270,62 @@ check(
         ],
         footer: ['Summary', '$37'],
     },
+);
+
+check(
+    14,
+    'tableCellOrder',
+    'Flattening table cells after inserting a row and removing a column preserves header, body, and footer traversal order.',
+    {
+        headers: ['Plan', 'Price'],
+        rows: [
+            ['Starter', '$0'],
+            ['Pro', '$18'],
+        ],
+        footer: ['Summary', '$18'],
+    },
+    [
+        { section: 'head', rowIndex: 0, columnIndex: 0, text: 'Plan' },
+        { section: 'head', rowIndex: 0, columnIndex: 1, text: 'Price' },
+        { section: 'body', rowIndex: 0, columnIndex: 0, text: 'Starter' },
+        { section: 'body', rowIndex: 0, columnIndex: 1, text: '$0' },
+        { section: 'body', rowIndex: 1, columnIndex: 0, text: 'Pro' },
+        { section: 'body', rowIndex: 1, columnIndex: 1, text: '$18' },
+        { section: 'foot', rowIndex: 0, columnIndex: 0, text: 'Summary' },
+        { section: 'foot', rowIndex: 0, columnIndex: 1, text: '$18' },
+    ],
+);
+
+check(
+    14,
+    'resolveTableTabNavigation',
+    'Pressing Tab in a header cell moves to the next cell in the same row.',
+    { cellCount: 8, currentIndex: 0, shiftKey: false },
+    { action: 'focus-cell', targetIndex: 1 },
+);
+
+check(
+    14,
+    'resolveTableTabNavigation',
+    'Pressing Tab on the last table cell exits forward cleanly without trapping focus.',
+    { cellCount: 8, currentIndex: 7, shiftKey: false },
+    { action: 'exit-after', targetIndex: null },
+);
+
+check(
+    14,
+    'resolveTableTabNavigation',
+    'Pressing Shift+Tab on the first table cell exits backward cleanly without trapping focus.',
+    { cellCount: 8, currentIndex: 0, shiftKey: true },
+    { action: 'exit-before', targetIndex: null },
+);
+
+check(
+    14,
+    'resolveTableTabNavigation',
+    'Pressing Tab while a popover or IME composition is open leaves focus untouched.',
+    { cellCount: 8, currentIndex: 2, shiftKey: false, hasOpenPopover: true },
+    { action: 'ignore', targetIndex: null },
 );
 
 // #15 – File attachments and downloads on pages
@@ -890,6 +956,48 @@ check(
         },
     },
     { passes: false, failingPairs: ['focusIndicator', 'menuBorder'] },
+);
+
+check(
+    18,
+    'resolveSelectedContrastPairs',
+    'Multi-selected blocks, nested list items, nested quotes, and links inside a selection all pair selection foreground with selection background.',
+    {
+        selectionText: '#ffffff',
+        selectionBackground: '#000000',
+    },
+    {
+        selectedBlock: ['#ffffff', '#000000'],
+        selectedNestedList: ['#ffffff', '#000000'],
+        selectedNestedQuote: ['#ffffff', '#000000'],
+        selectedLink: ['#ffffff', '#000000'],
+    },
+);
+
+check(
+    18,
+    'resolveContrastReturnUrl',
+    'Saving high contrast from an open reader or editor route preserves the active document hash instead of returning to Home.',
+    {
+        referer: 'https://example.test/',
+        returnHash: '#/edit/42',
+        fallbackUrl: 'https://example.test/',
+        origin: 'https://example.test',
+    },
+    'https://example.test/#/edit/42',
+);
+
+check(
+    18,
+    'resolveContrastReturnUrl',
+    'Saving high contrast rejects cross-origin referers and malformed or script hashes.',
+    {
+        referer: 'https://evil.invalid/phish',
+        returnHash: '#<script>alert(1)</script>',
+        fallbackUrl: 'https://example.test/',
+        origin: 'https://example.test',
+    },
+    'https://example.test/',
 );
 
 // #19 – Reusable page templates produce independent documents
@@ -1568,4 +1676,55 @@ checkMediaPhp(
         height: 600,
         reason: 'unvalidated_attachment',
     },
+);
+
+check(
+    19,
+    'validateTemplateFileBlock',
+    'A core PDF File block with its default inline preview backed by an accessible PDF attachment passes template validation.',
+    {
+        block: {
+            blockName: 'core/file',
+            attrs: { id: 12, href: 'https://example.test/uploads/spec.pdf', displayPreview: true },
+            innerHTML: '<div class="wp-block-file"><object class="wp-block-file__embed" data="https://example.test/uploads/spec.pdf" type="application/pdf" style="width:100%;height:600px" aria-label="Spec"></object><a href="https://example.test/uploads/spec.pdf">Spec</a></div>',
+        },
+        attachments: {
+            12: { accessible: true, mimeType: 'application/pdf', url: 'https://example.test/uploads/spec.pdf' },
+        },
+    },
+    { ok: true, error: null, displayPreview: true },
+);
+
+check(
+    19,
+    'validateTemplateFileBlock',
+    'A PDF File block referencing an unavailable or unauthorized attachment fails with media-forbidden.',
+    {
+        block: {
+            blockName: 'core/file',
+            attrs: { id: 99, href: 'https://example.test/uploads/secret.pdf', displayPreview: true },
+            innerHTML: '<div class="wp-block-file"><object class="wp-block-file__embed" data="https://example.test/uploads/secret.pdf" type="application/pdf"></object></div>',
+        },
+        attachments: {
+            99: { accessible: false, mimeType: 'application/pdf', url: 'https://example.test/uploads/secret.pdf' },
+        },
+    },
+    { ok: false, error: 'media-forbidden', displayPreview: false },
+);
+
+check(
+    19,
+    'validateTemplateFileBlock',
+    'An arbitrary object embed pointing to an external URL or inside a non-file block fails with unsafe-markup.',
+    {
+        block: {
+            blockName: 'core/file',
+            attrs: { id: 12, href: 'https://example.test/uploads/spec.pdf', displayPreview: true },
+            innerHTML: '<div class="wp-block-file"><object class="wp-block-file__embed" data="https://evil.invalid/payload.pdf" type="application/pdf"></object></div>',
+        },
+        attachments: {
+            12: { accessible: true, mimeType: 'application/pdf', url: 'https://example.test/uploads/spec.pdf' },
+        },
+    },
+    { ok: false, error: 'unsafe-markup', displayPreview: false },
 );

@@ -55,3 +55,75 @@ export function editTable({ table, action, index, cells, header = '', footerCell
 
     return hasFooter ? { headers, rows, footer } : { headers, rows };
 }
+
+/**
+ * Flatten a table structure into ordered keyboard traversal cell descriptors
+ * (header row, body rows, footer row) preserving row-major order (#14).
+ *
+ * @param {{ headers?: string[], rows?: string[][], footer?: string[] }} table
+ * @returns {Array<{ section: 'head'|'body'|'foot', rowIndex: number, columnIndex: number, text: string }>}
+ */
+export function tableCellOrder(table = {}) {
+    const ordered = [];
+    if (Array.isArray(table?.headers) && table.headers.length > 0) {
+        table.headers.forEach((cell, columnIndex) => {
+            ordered.push({ section: 'head', rowIndex: 0, columnIndex, text: String(cell ?? '') });
+        });
+    }
+    if (Array.isArray(table?.rows)) {
+        table.rows.forEach((row, rowIndex) => {
+            if (!Array.isArray(row)) {
+                return;
+            }
+            row.forEach((cell, columnIndex) => {
+                ordered.push({ section: 'body', rowIndex, columnIndex, text: String(cell ?? '') });
+            });
+        });
+    }
+    if (Array.isArray(table?.footer) && table.footer.length > 0) {
+        table.footer.forEach((cell, columnIndex) => {
+            ordered.push({ section: 'foot', rowIndex: 0, columnIndex, text: String(cell ?? '') });
+        });
+    }
+    return ordered;
+}
+
+/**
+ * Decide how Tab / Shift+Tab inside a core/table cell should move focus (#14).
+ *
+ * Moves between adjacent cells in row-major order without creating a keyboard trap:
+ * Shift+Tab on the first cell exits backward and Tab on the last cell exits forward.
+ *
+ * @param {{ cellCount?: number, currentIndex?: number, shiftKey?: boolean, isComposing?: boolean, hasModifier?: boolean, hasOpenPopover?: boolean }} input
+ * @returns {{ action: 'focus-cell'|'exit-before'|'exit-after'|'ignore', targetIndex: number|null }}
+ */
+export function resolveTableTabNavigation({
+    cellCount = 0,
+    currentIndex = -1,
+    shiftKey = false,
+    isComposing = false,
+    hasModifier = false,
+    hasOpenPopover = false,
+} = {}) {
+    if (
+        isComposing ||
+        hasModifier ||
+        hasOpenPopover ||
+        !Number.isInteger(cellCount) ||
+        cellCount <= 0 ||
+        !Number.isInteger(currentIndex) ||
+        currentIndex < 0 ||
+        currentIndex >= cellCount
+    ) {
+        return { action: 'ignore', targetIndex: null };
+    }
+
+    const nextIndex = shiftKey ? currentIndex - 1 : currentIndex + 1;
+    if (nextIndex < 0) {
+        return { action: 'exit-before', targetIndex: null };
+    }
+    if (nextIndex >= cellCount) {
+        return { action: 'exit-after', targetIndex: null };
+    }
+    return { action: 'focus-cell', targetIndex: nextIndex };
+}

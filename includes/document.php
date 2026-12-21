@@ -247,9 +247,374 @@ function wp_mem_document_safe_title( $post ) {
 }
 
 /**
+ * Return the allowlist of HTML tags permitted to retain sanitized foreground
+ * and background inline color declarations in workspace reading mode (#5, #6).
+ *
+ * @return string[]
+ */
+function wp_mem_document_color_style_tags() {
+	return array(
+		'mark',
+		'span',
+		'aside',
+		'p',
+		'h1',
+		'h2',
+		'h3',
+		'h4',
+		'h5',
+		'h6',
+		'blockquote',
+		'div',
+		'ul',
+		'ol',
+		'li',
+		'details',
+		'pre',
+		'figure',
+		'table',
+		'td',
+		'th',
+		'section',
+		'a',
+	);
+}
+
+/**
+ * Validate a single numeric RGB channel (0–255 or 0%–100%).
+ *
+ * @param string $token Raw channel token.
+ * @return bool
+ */
+function wp_mem_document_is_valid_rgb_channel( $token ) {
+	if ( preg_match( '/^(?:\d+(?:\.\d+)?|\.\d+)%$/', $token ) ) {
+		$num = (float) substr( $token, 0, -1 );
+		return $num >= 0.0 && $num <= 100.0;
+	}
+	if ( preg_match( '/^(?:\d+(?:\.\d+)?|\.\d+)$/', $token ) ) {
+		$num = (float) $token;
+		return $num >= 0.0 && $num <= 255.0;
+	}
+	return false;
+}
+
+/**
+ * Validate an optional CSS alpha channel (0–1 or 0%–100%).
+ *
+ * @param string $token Raw alpha token.
+ * @return bool
+ */
+function wp_mem_document_is_valid_alpha_channel( $token ) {
+	if ( preg_match( '/^(?:\d+(?:\.\d+)?|\.\d+)%$/', $token ) ) {
+		$num = (float) substr( $token, 0, -1 );
+		return $num >= 0.0 && $num <= 100.0;
+	}
+	if ( preg_match( '/^(?:\d+(?:\.\d+)?|\.\d+)$/', $token ) ) {
+		$num = (float) $token;
+		return $num >= 0.0 && $num <= 1.0;
+	}
+	return false;
+}
+
+/**
+ * Check whether a CSS value is a strictly safe foreground/background color value (#5, #6).
+ *
+ * Allows hex colors, bounded rgb()/rgba()/hsl()/hsla(), WordPress core/theme preset color
+ * variables (`var(--wp--preset--color--<slug>)`), and standard CSS named color keywords.
+ * Rejects arbitrary functions, URLs, `!important`, comments, escapes, and custom variables.
+ *
+ * @param string $value Candidate CSS color value.
+ * @return bool
+ */
+function wp_mem_document_is_safe_color_value( $value ) {
+	$value = trim( (string) $value );
+	if ( '' === $value || strlen( $value ) > 80 ) {
+		return false;
+	}
+	if ( preg_match( '/[\x00-\x1F\x7F;\\\\!{}\'"<>]|\/\*|\*\//', $value ) ) {
+		return false;
+	}
+
+	// Hex color (#rgb, #rgba, #rrggbb, #rrggbbaa).
+	if ( preg_match( '/^#(?:[0-9a-f]{3}|[0-9a-f]{4}|[0-9a-f]{6}|[0-9a-f]{8})$/i', $value ) ) {
+		return true;
+	}
+
+	// WordPress core/theme palette CSS custom property only (no fallback expressions).
+	if ( preg_match( '/^var\(\s*--wp--preset--color--[a-z0-9-]+\s*\)$/i', $value ) ) {
+		return true;
+	}
+
+	// Bounded rgb() / rgba() (comma-separated or CSS Color 4 space/slash form).
+	if ( preg_match( '/^rgba?\(\s*([^()]+?)\s*\)$/i', $value, $m ) ) {
+		$inner = trim( $m[1] );
+		if ( false !== strpos( $inner, ',' ) ) {
+			$parts = array_map( 'trim', explode( ',', $inner ) );
+			$count = count( $parts );
+			if ( 3 !== $count && 4 !== $count ) {
+				return false;
+			}
+			if ( ! wp_mem_document_is_valid_rgb_channel( $parts[0] )
+				|| ! wp_mem_document_is_valid_rgb_channel( $parts[1] )
+				|| ! wp_mem_document_is_valid_rgb_channel( $parts[2] ) ) {
+				return false;
+			}
+			return 3 === $count || wp_mem_document_is_valid_alpha_channel( $parts[3] );
+		}
+		if ( preg_match( '/^([^\s\/]+)\s+([^\s\/]+)\s+([^\s\/]+)(?:\s*\/\s*([^\s\/]+))?$/', $inner, $parts ) ) {
+			if ( ! wp_mem_document_is_valid_rgb_channel( $parts[1] )
+				|| ! wp_mem_document_is_valid_rgb_channel( $parts[2] )
+				|| ! wp_mem_document_is_valid_rgb_channel( $parts[3] ) ) {
+				return false;
+			}
+			return empty( $parts[4] ) || wp_mem_document_is_valid_alpha_channel( $parts[4] );
+		}
+		return false;
+	}
+
+	// Bounded hsl() / hsla() (comma-separated or CSS Color 4 space/slash form).
+	if ( preg_match( '/^hsla?\(\s*([^()]+?)\s*\)$/i', $value, $m ) ) {
+		$inner = trim( $m[1] );
+		$h     = '';
+		$s     = '';
+		$l     = '';
+		$a     = '';
+		if ( false !== strpos( $inner, ',' ) ) {
+			$parts = array_map( 'trim', explode( ',', $inner ) );
+			$count = count( $parts );
+			if ( 3 !== $count && 4 !== $count ) {
+				return false;
+			}
+			list( $h, $s, $l ) = array( $parts[0], $parts[1], $parts[2] );
+			$a                 = 4 === $count ? $parts[3] : '';
+		} elseif ( preg_match( '/^([^\s\/]+)\s+([^\s\/]+)\s+([^\s\/]+)(?:\s*\/\s*([^\s\/]+))?$/', $inner, $parts ) ) {
+			list( $h, $s, $l ) = array( $parts[1], $parts[2], $parts[3] );
+			$a                 = isset( $parts[4] ) ? $parts[4] : '';
+		} else {
+			return false;
+		}
+		if ( ! preg_match( '/^(?:\d+(?:\.\d+)?|\.\d+)(?:deg)?$/i', $h ) ) {
+			return false;
+		}
+		$hue = (float) preg_replace( '/deg$/i', '', $h );
+		if ( $hue < 0.0 || $hue > 360.0 ) {
+			return false;
+		}
+		foreach ( array( $s, $l ) as $pct ) {
+			if ( ! preg_match( '/^(?:\d+(?:\.\d+)?|\.\d+)%$/', $pct ) ) {
+				return false;
+			}
+			$num = (float) substr( $pct, 0, -1 );
+			if ( $num < 0.0 || $num > 100.0 ) {
+				return false;
+			}
+		}
+		return '' === $a || wp_mem_document_is_valid_alpha_channel( $a );
+	}
+
+	// Safe standard CSS named color keywords and transparent/currentcolor.
+	$lower = strtolower( $value );
+	if ( ! preg_match( '/^[a-z]+$/', $lower ) ) {
+		return false;
+	}
+	static $named = array(
+		'transparent'          => true,
+		'currentcolor'         => true,
+		'aliceblue'            => true,
+		'antiquewhite'         => true,
+		'aqua'                 => true,
+		'aquamarine'           => true,
+		'azure'                => true,
+		'beige'                => true,
+		'bisque'               => true,
+		'black'                => true,
+		'blanchedalmond'       => true,
+		'blue'                 => true,
+		'blueviolet'           => true,
+		'brown'                => true,
+		'burlywood'            => true,
+		'cadetblue'            => true,
+		'chartreuse'           => true,
+		'chocolate'            => true,
+		'coral'                => true,
+		'cornflowerblue'       => true,
+		'cornsilk'             => true,
+		'crimson'              => true,
+		'cyan'                 => true,
+		'darkblue'             => true,
+		'darkcyan'             => true,
+		'darkgoldenrod'        => true,
+		'darkgray'             => true,
+		'darkgreen'            => true,
+		'darkgrey'             => true,
+		'darkkhaki'            => true,
+		'darkmagenta'          => true,
+		'darkolivegreen'       => true,
+		'darkorange'           => true,
+		'darkorchid'           => true,
+		'darkred'              => true,
+		'darksalmon'           => true,
+		'darkseagreen'         => true,
+		'darkslateblue'        => true,
+		'darkslategray'        => true,
+		'darkslategrey'        => true,
+		'darkturquoise'        => true,
+		'darkviolet'           => true,
+		'deeppink'             => true,
+		'deepskyblue'          => true,
+		'dimgray'              => true,
+		'dimgrey'              => true,
+		'dodgerblue'           => true,
+		'firebrick'            => true,
+		'floralwhite'          => true,
+		'forestgreen'          => true,
+		'fuchsia'              => true,
+		'gainsboro'            => true,
+		'ghostwhite'           => true,
+		'gold'                 => true,
+		'goldenrod'            => true,
+		'gray'                 => true,
+		'green'                => true,
+		'greenyellow'          => true,
+		'grey'                 => true,
+		'honeydew'             => true,
+		'hotpink'              => true,
+		'indianred'            => true,
+		'indigo'               => true,
+		'ivory'                => true,
+		'khaki'                => true,
+		'lavender'             => true,
+		'lavenderblush'        => true,
+		'lawngreen'            => true,
+		'lemonchiffon'         => true,
+		'lightblue'            => true,
+		'lightcoral'           => true,
+		'lightcyan'            => true,
+		'lightgoldenrodyellow' => true,
+		'lightgray'            => true,
+		'lightgreen'           => true,
+		'lightgrey'            => true,
+		'lightpink'            => true,
+		'lightsalmon'          => true,
+		'lightseagreen'        => true,
+		'lightskyblue'         => true,
+		'lightslategray'       => true,
+		'lightslategrey'       => true,
+		'lightsteelblue'       => true,
+		'lightyellow'          => true,
+		'lime'                 => true,
+		'limegreen'            => true,
+		'linen'                => true,
+		'magenta'              => true,
+		'maroon'               => true,
+		'mediumaquamarine'     => true,
+		'mediumblue'           => true,
+		'mediumorchid'         => true,
+		'mediumpurple'         => true,
+		'mediumseagreen'       => true,
+		'mediumslateblue'      => true,
+		'mediumspringgreen'    => true,
+		'mediumturquoise'      => true,
+		'mediumvioletred'      => true,
+		'midnightblue'         => true,
+		'mintcream'            => true,
+		'mistyrose'            => true,
+		'moccasin'             => true,
+		'navajowhite'          => true,
+		'navy'                 => true,
+		'oldlace'              => true,
+		'olive'                => true,
+		'olivedrab'            => true,
+		'orange'               => true,
+		'orangered'            => true,
+		'orchid'               => true,
+		'palegoldenrod'        => true,
+		'palegreen'            => true,
+		'paleturquoise'        => true,
+		'palevioletred'        => true,
+		'papayawhip'           => true,
+		'peachpuff'            => true,
+		'peru'                 => true,
+		'pink'                 => true,
+		'plum'                 => true,
+		'powderblue'           => true,
+		'purple'               => true,
+		'rebeccapurple'        => true,
+		'red'                  => true,
+		'rosybrown'            => true,
+		'royalblue'            => true,
+		'saddlebrown'          => true,
+		'salmon'               => true,
+		'sandybrown'           => true,
+		'seagreen'             => true,
+		'seashell'             => true,
+		'sienna'               => true,
+		'silver'               => true,
+		'skyblue'              => true,
+		'slateblue'            => true,
+		'slategray'            => true,
+		'slategrey'            => true,
+		'snow'                 => true,
+		'springgreen'          => true,
+		'steelblue'            => true,
+		'tan'                  => true,
+		'teal'                 => true,
+		'thistle'              => true,
+		'tomato'               => true,
+		'turquoise'            => true,
+		'violet'               => true,
+		'wheat'                => true,
+		'white'                => true,
+		'whitesmoke'           => true,
+		'yellow'               => true,
+		'yellowgreen'          => true,
+	);
+
+	return isset( $named[ $lower ] );
+}
+
+/**
+ * Filter an inline CSS style string down to strictly validated `color` and
+ * `background-color` declarations (#5, #6).
+ *
+ * All other CSS properties, `!important`, URLs, comments, and invalid values are discarded.
+ *
+ * @param string $raw_style Raw style attribute value.
+ * @return string Safe normalized style string, or empty string if no safe color declarations exist.
+ */
+function wp_mem_document_sanitize_color_style( $raw_style ) {
+	$raw_style = trim( (string) $raw_style );
+	if ( '' === $raw_style ) {
+		return '';
+	}
+
+	$kept  = array();
+	$decls = explode( ';', $raw_style );
+	foreach ( $decls as $decl ) {
+		$decl = trim( $decl );
+		if ( '' === $decl || false === strpos( $decl, ':' ) ) {
+			continue;
+		}
+		list( $prop, $val ) = explode( ':', $decl, 2 );
+		$prop = strtolower( trim( $prop ) );
+		$val  = trim( $val );
+		if ( 'color' !== $prop && 'background-color' !== $prop ) {
+			continue;
+		}
+		if ( ! wp_mem_document_is_safe_color_value( $val ) ) {
+			continue;
+		}
+		$kept[ $prop ] = $prop . ':' . $val;
+	}
+
+	return implode( ';', array_values( $kept ) );
+}
+
+/**
  * Return strict allowed HTML tags and attributes for workspace document reading.
  *
  * Explicitly excludes script, style, iframe, object, embed, form controls, svg, and event handlers.
+ * Allows sanitized `color` and `background-color` inline styles only on text/container elements.
  *
  * @return array
  */
@@ -307,11 +672,25 @@ function wp_mem_document_allowed_html() {
 			'type' => array( 'values' => array( 'checkbox' ) ),
 			'class' => true, 'disabled' => true, 'checked' => true, 'aria-labelledby' => true,
 		),
+		'aside'      => array_merge(
+			$common_attrs,
+			array(
+				'data-tone' => true,
+				'data-icon' => true,
+			)
+		),
+		'span'       => array_merge(
+			$common_attrs,
+			array(
+				'aria-hidden' => true,
+			)
+		),
+		'cite'       => $common_attrs,
 		'details'    => array_merge( $common_attrs, array( 'open' => true ) ),
 		'summary'    => $common_attrs,
 		'figure'     => $common_attrs,
 		'figcaption' => $common_attrs,
-		'mark'       => $common_attrs,
+		'mark'       => array_merge( $common_attrs, array( 'data-color' => true ) ),
 		'kbd'        => $common_attrs,
 		'time'       => array_merge( $common_attrs, array( 'datetime' => true ) ),
 		'picture'    => $common_attrs,
@@ -351,12 +730,18 @@ function wp_mem_document_allowed_html() {
 			: $attrs;
 	}
 
-	// Strip inline style and any event-handler attributes across all allowed tags.
+	$color_tags = array_fill_keys( wp_mem_document_color_style_tags(), true );
+
+	// Strip event-handler attributes across all allowed tags; keep style only on safe color tags.
 	foreach ( $base as $tag => $attrs ) {
 		if ( ! is_array( $attrs ) ) {
 			continue;
 		}
-		unset( $attrs['style'] );
+		if ( isset( $color_tags[ $tag ] ) ) {
+			$attrs['style'] = true;
+		} else {
+			unset( $attrs['style'] );
+		}
 		foreach ( array_keys( $attrs ) as $attr_name ) {
 			if ( 0 === strpos( strtolower( $attr_name ), 'on' ) ) {
 				unset( $attrs[ $attr_name ] );
@@ -369,9 +754,10 @@ function wp_mem_document_allowed_html() {
 }
 
 /**
- * Sanitize rendered page HTML so no arbitrary scripts, embeds, or unsafe URLs survive.
+ * Sanitize rendered page HTML so no arbitrary scripts, embeds, unsafe URLs, or arbitrary CSS survive.
  *
- * Removes dangerous element subtrees before running strict wp_kses filtering.
+ * Removes dangerous element subtrees before running strict wp_kses filtering and
+ * restricts inline styles to validated foreground/background colors only (#5, #6).
  *
  * @param string $html Rendered HTML string.
  * @return string
@@ -402,8 +788,52 @@ function wp_mem_document_sanitize_html( $html ) {
 	$html    = (string) preg_replace( $pattern, '', $html );
 	$html    = (string) preg_replace( '#<(' . implode( '|', $strip_with_body ) . ')\b[^>]*/?>#is', '', $html );
 
-	$protocols = array( 'http', 'https', 'mailto', 'tel' );
-	$clean     = wp_kses( $html, wp_mem_document_allowed_html(), $protocols );
+	$protocols   = array( 'http', 'https', 'mailto', 'tel' );
+	$style_props = static function () {
+		return array( 'color', 'background-color' );
+	};
+	$style_allow = static function ( $allow_css, $css_test_string ) {
+		if ( $allow_css ) {
+			return true;
+		}
+		return '' !== wp_mem_document_sanitize_color_style( (string) $css_test_string );
+	};
+
+	$has_filters = function_exists( 'add_filter' ) && function_exists( 'remove_filter' );
+	if ( $has_filters ) {
+		add_filter( 'safe_style_css', $style_props, PHP_INT_MAX );
+		add_filter( 'safecss_filter_attr_allow_css', $style_allow, PHP_INT_MAX, 2 );
+	}
+	try {
+		$clean = wp_kses( $html, wp_mem_document_allowed_html(), $protocols );
+	} finally {
+		if ( $has_filters ) {
+			remove_filter( 'safe_style_css', $style_props, PHP_INT_MAX );
+			remove_filter( 'safecss_filter_attr_allow_css', $style_allow, PHP_INT_MAX );
+		}
+	}
+
+	// Post-process every remaining style attribute with the narrow color-only validator.
+	$color_tags = array_fill_keys( wp_mem_document_color_style_tags(), true );
+	if ( class_exists( 'WP_HTML_Tag_Processor' ) ) {
+		$processor = new WP_HTML_Tag_Processor( $clean );
+		while ( $processor->next_tag() ) {
+			$raw_style = $processor->get_attribute( 'style' );
+			if ( null === $raw_style ) {
+				continue;
+			}
+			$tag       = strtolower( (string) $processor->get_tag() );
+			$safe_css  = ( is_string( $raw_style ) && isset( $color_tags[ $tag ] ) )
+				? wp_mem_document_sanitize_color_style( $raw_style )
+				: '';
+			if ( '' !== $safe_css ) {
+				$processor->set_attribute( 'style', $safe_css );
+			} else {
+				$processor->remove_attribute( 'style' );
+			}
+		}
+		$clean = $processor->get_updated_html();
+	}
 
 	// Ensure external links opening in a new tab always include rel="noopener noreferrer".
 	$clean = (string) preg_replace_callback(

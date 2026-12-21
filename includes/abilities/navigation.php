@@ -1151,8 +1151,8 @@ function wp_mem_mcp_navigation_get_command_guide( array $input ): array {
 			'scope'                 => 'workspace',
 			'keys'                  => $mod . '\\',
 			'alternateKeys'         => array( 'Ctrl+\\', '⌘\\' ),
-			'description'           => 'Browse the personal and shared sidebar hierarchy, pinned favorites, and recents, or expand/collapse branches.',
-			'keywords'              => array( 'sidebar', 'tree', 'branch', 'expand', 'collapse', 'favorites', 'recents' ),
+			'description'           => 'Toggle the workspace sidebar from either the workspace shell or the embedded editor canvas, and browse personal/shared pages, favorites, and recents.',
+			'keywords'              => array( 'sidebar', 'tree', 'branch', 'expand', 'collapse', 'favorites', 'recents', 'embedded', 'editor' ),
 			'abilities'             => array( 'wp-mem/get-tree', 'wp-mem/set-tree-branch', 'wp-mem/pin-page' ),
 			'operationalEquivalent' => 'Call get-tree to inspect sidebar sections and state, set-tree-branch to expand/collapse, and pin-page for favorites.',
 			'allowed'               => true,
@@ -1289,6 +1289,19 @@ function wp_mem_mcp_navigation_get_command_guide( array $input ): array {
 			'keywords'              => array( 'region', 'focus', 'editor', 'gutenberg', 'navigate', 'backquote' ),
 			'abilities'             => array( 'wp-mem/get-document', 'wp-mem/get-document-blocks' ),
 			'operationalEquivalent' => 'Call get-document for page metadata and get-document-blocks for editable blocks.',
+			'allowed'               => $perms['canEditTarget'],
+		),
+		array(
+			'id'                    => 'table-cell-navigation',
+			'label'                 => 'Move across Table block cells and exit cleanly',
+			'category'              => 'navigation',
+			'scope'                 => 'editor',
+			'keys'                  => 'Tab / Shift+Tab',
+			'alternateKeys'         => array( 'Tab', 'Shift+Tab', 'Escape' ),
+			'description'           => 'Move forward or backward across header, body, and footer cells in a Table block. Tab past the last cell, Shift+Tab before the first cell, or press Escape to leave the table.',
+			'keywords'              => array( 'table', 'cell', 'grid', 'tab', 'exit', 'navigate' ),
+			'abilities'             => array( 'wp-mem/edit-table-block', 'wp-mem/get-document-blocks' ),
+			'operationalEquivalent' => 'Call get-document-blocks to inspect table sections and edit-table-block to update cells, rows, or columns.',
 			'allowed'               => $perms['canEditTarget'],
 		),
 		array(
@@ -1678,6 +1691,10 @@ function wp_mem_mcp_navigation_get_workspace_help( array $input ): array {
 			'keys'  => "{$mod}K",
 			'label' => 'Open workspace search & command palette',
 		),
+		array(
+			'keys'  => "{$mod}\\",
+			'label' => 'Toggle workspace sidebar (works in the embedded editor too)',
+		),
 	);
 	if ( $perms['canCreate'] ) {
 		$shortcuts[] = array(
@@ -1695,6 +1712,10 @@ function wp_mem_mcp_navigation_get_workspace_help( array $input ): array {
 			array(
 				'keys'  => '?',
 				'label' => 'Open Workspace help',
+			),
+			array(
+				'keys'  => 'Tab / Shift+Tab',
+				'label' => 'Move between Table cells (Tab past the last cell, Shift+Tab before the first cell, or Esc to leave the table)',
 			),
 			array(
 				'keys'  => '↑ / ↓',
@@ -1715,7 +1736,7 @@ function wp_mem_mcp_navigation_get_workspace_help( array $input ): array {
 		'id'         => 'shortcuts',
 		'title'      => 'Keyboard shortcuts',
 		'summary'    => 'Navigate quickly without stealing shortcuts while typing in an editor.',
-		'keywords'   => array( 'keyboard', 'shortcut', 'hotkey', 'escape', 'keys' ),
+		'keywords'   => array( 'keyboard', 'shortcut', 'hotkey', 'escape', 'keys', 'sidebar', 'table' ),
 		'steps'      => array(),
 		'shortcuts'  => $shortcuts,
 		'abilities'  => array( 'wp-mem/get-command-guide', 'wp-mem/search-workspace', 'wp-mem/jump-to-page' ),

@@ -62,8 +62,10 @@ WordPress core has no built-in second-factor authentication. wp-mem integrates w
 
 ## What changes for the user
 
-- The sidebar puts Search, Home, Inbox and creation above collapsible sections for posts, pages and databases. Use the sidebar button or Ctrl/⌘ + \ to collapse it.
+- The sidebar puts Search, Home, Inbox and creation above collapsible sections for posts, pages and databases. Use the sidebar button or Ctrl/⌘ + \ to collapse it (this also works inside the embedded block editor when no form field, IME composition or menu/dialog is active).
+- In the reader, Code blocks provide accessible Copy and Wrap lines controls while preserving literal whitespace, and core Table styles render visible cell borders and padding. In the block editor, `Tab` and `Shift+Tab` move between Table cells and exit cleanly at the first and last cells.
 - The top bar shows the path to the current page and contextual actions. The native block editor handles drafts, revisions and publishing.
+- In the block editor, type `## ` for headings, `- ` or `1. ` for lists, `[] `, `[ ] ` or `[x] ` for interactive checklists, and `> ` for quotes (WordPress keeps native `> ` for quotes; use `/toggle` or `/details` to insert a collapsible toggle).
 - Press Ctrl/⌘ + K to find posts and pages in the WordPress command palette. The sidebar’s **Search** action also supports type, person and date filters. It handles the shortcut on WordPress versions without the command palette.
 - On narrow screens the sidebar opens in a WordPress dialog. Escape closes it and returns focus to the opener.
 

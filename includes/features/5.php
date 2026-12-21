@@ -73,12 +73,14 @@ function wp_mem_feature_5_allowed_inline_html() {
 			'class' => true,
 			'style' => true,
 		),
+		'cite'   => array(),
 		'br'     => array(),
 	);
 }
 
 /**
- * Return an accessible decorative inline SVG for a callout icon key.
+ * Return an accessible decorative inline SVG matching WordPress @wordpress/icons
+ * for a known callout icon key (#5).
  *
  * @param string $icon Icon identifier.
  * @return string Safe SVG markup.
@@ -86,14 +88,14 @@ function wp_mem_feature_5_allowed_inline_html() {
 function wp_mem_feature_5_callout_svg( $icon ) {
 	switch ( $icon ) {
 		case 'alert':
-			return '<svg class="wp-mem-callout__svg" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"></path><line x1="12" y1="9" x2="12" y2="13"></line><line x1="12" y1="17" x2="12.01" y2="17"></line></svg>';
+			return '<svg class="wp-mem-callout__svg" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 8L12 13M12 14.5L12 16M4.75 12C4.75 7.99593 7.99594 4.75 12 4.75C16.0041 4.75 19.25 7.99594 19.25 12C19.25 16.0041 16.0041 19.25 12 19.25C7.99594 19.25 4.75 16.0041 4.75 12Z"></path></svg>';
 		case 'check':
-			return '<svg class="wp-mem-callout__svg" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="10"></circle><path d="m9 12 2 2 4-4"></path></svg>';
+			return '<svg class="wp-mem-callout__svg" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true" focusable="false"><path d="M7 12L10 15L17 8"></path></svg>';
 		case 'note':
-			return '<svg class="wp-mem-callout__svg" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="16" y1="13" x2="8" y2="13"></line><line x1="16" y1="17" x2="8" y2="17"></line></svg>';
+			return '<svg class="wp-mem-callout__svg" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true" focusable="false"><path d="M8.5 8.25H15.5M8.5 11.75H15.5M8.5 15.25H15.5M18.25 18V6C18.25 5.30964 17.6904 4.75 17 4.75H7C6.30964 4.75 5.75 5.30964 5.75 6L5.75 18C5.75 18.6904 6.30964 19.25 7 19.25H17C17.6904 19.25 18.25 18.6904 18.25 18Z"></path></svg>';
 		case 'info':
 		default:
-			return '<svg class="wp-mem-callout__svg" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="16" x2="12" y2="12"></line><line x1="12" y1="8" x2="12.01" y2="8"></line></svg>';
+			return '<svg class="wp-mem-callout__svg" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 16V11M12 9.5V8M19.25 12C19.25 16.0041 16.0041 19.25 12 19.25C7.99594 19.25 4.75 16.0041 4.75 12C4.75 7.99594 7.99594 4.75 12 4.75C16.0041 4.75 19.25 7.99594 19.25 12Z"></path></svg>';
 	}
 }
 
@@ -129,7 +131,7 @@ function wp_mem_feature_5_register_blocks() {
 	wp_register_script(
 		'wp-mem-feature-5-editor',
 		WP_MEM_URL . 'assets/features/5.js',
-		array( 'wp-blocks', 'wp-element', 'wp-block-editor', 'wp-components', 'wp-i18n' ),
+		array( 'wp-blocks', 'wp-element', 'wp-block-editor', 'wp-components', 'wp-i18n', 'wp-rich-text', 'wp-data' ),
 		wp_mem_feature_5_asset_version( 'assets/features/5.js' ),
 		true
 	);
@@ -152,7 +154,7 @@ function wp_mem_feature_5_register_blocks() {
 			'icon'            => 'yes-alt',
 			'keywords'        => array( 'checklist', 'tasks', 'todo', 'checkbox' ),
 			'attributes'      => array(
-				'items' => array(
+				'items'   => array(
 					'type'    => 'array',
 					'default' => array(
 						array(
@@ -161,6 +163,10 @@ function wp_mem_feature_5_register_blocks() {
 							'checked' => false,
 						),
 					),
+				),
+				'ordered' => array(
+					'type'    => 'boolean',
+					'default' => false,
 				),
 			),
 			'supports'        => array(
@@ -188,15 +194,19 @@ function wp_mem_feature_5_register_blocks() {
 			'icon'            => 'info-outline',
 			'keywords'        => array( 'callout', 'notice', 'alert', 'warning', 'info' ),
 			'attributes'      => array(
-				'tone' => array(
+				'tone'     => array(
 					'type'    => 'string',
 					'default' => 'info',
 				),
-				'icon' => array(
+				'icon'     => array(
 					'type'    => 'string',
 					'default' => 'info',
 				),
-				'text' => array(
+				'text'     => array(
+					'type'    => 'string',
+					'default' => '',
+				),
+				'citation' => array(
 					'type'    => 'string',
 					'default' => '',
 				),
@@ -287,38 +297,90 @@ function wp_mem_feature_5_render_checklist( $attributes, $content = '', $block =
 	);
 
 	$allowed_html = wp_mem_feature_5_allowed_inline_html();
-	$list_markup  = '';
+	$normalized   = array();
+	$prev_depth   = 0;
 
 	foreach ( $items as $index => $item ) {
 		if ( ! is_array( $item ) ) {
 			continue;
 		}
-		$item_id  = isset( $item['id'] ) && '' !== (string) $item['id']
+		$item_id = isset( $item['id'] ) && '' !== (string) $item['id']
 			? (string) $item['id']
 			: 'item-' . ( $index + 1 );
-		$checked  = ! empty( $item['checked'] );
-		$raw_text = isset( $item['text'] ) ? (string) $item['text'] : '';
-		$text     = wp_kses( $raw_text, $allowed_html );
+		$raw_depth = isset( $item['depth'] ) ? (int) $item['depth'] : 0;
+		$depth     = max( 0, min( 5, $raw_depth ) );
+		if ( empty( $normalized ) ) {
+			$depth = 0;
+		} elseif ( $depth > $prev_depth + 1 ) {
+			$depth = $prev_depth + 1;
+		}
+		$prev_depth = $depth;
 
-		$input_id   = wp_unique_id( 'wp-mem-checklist-cb-' );
-		$label_id   = wp_unique_id( 'wp-mem-checklist-text-' );
-		$item_class = 'wp-mem-checklist__item' . ( $checked ? ' is-checked' : '' );
-		$disabled   = $can_edit ? '' : ' disabled="disabled" aria-disabled="true"';
-
-		$list_markup .= sprintf(
-			'<li class="%1$s" data-item-id="%2$s">'
-			. '<input type="checkbox" id="%3$s" class="wp-mem-checklist__checkbox" aria-labelledby="%4$s"%5$s%6$s />'
-			. '<span id="%4$s" class="wp-mem-checklist__text">%7$s</span>'
-			. '</li>',
-			esc_attr( $item_class ),
-			esc_attr( $item_id ),
-			esc_attr( $input_id ),
-			esc_attr( $label_id ),
-			checked( $checked, true, false ),
-			$disabled,
-			$text
+		$normalized[] = array(
+			'id'       => $item_id,
+			'checked'  => ! empty( $item['checked'] ),
+			'text'     => wp_kses( isset( $item['text'] ) ? (string) $item['text'] : '', $allowed_html ),
+			'depth'    => $depth,
+			'children' => array(),
 		);
 	}
+
+	// Build a nested hierarchy tree from depth annotations (#10).
+	$tree  = array();
+	$stack = array();
+	foreach ( $normalized as $node ) {
+		$d = $node['depth'];
+		while ( count( $stack ) > $d ) {
+			array_pop( $stack );
+		}
+		if ( empty( $stack ) ) {
+			$tree[]  = $node;
+			$stack[] = &$tree[ count( $tree ) - 1 ];
+		} else {
+			$parent               = &$stack[ count( $stack ) - 1 ];
+			$parent['children'][] = $node;
+			$child_idx            = count( $parent['children'] ) - 1;
+			$stack[]              = &$parent['children'][ $child_idx ];
+			unset( $parent );
+		}
+	}
+	unset( $stack );
+
+	$render_nodes = null;
+	$render_nodes = static function ( array $nodes ) use ( &$render_nodes, $can_edit ): string {
+		$markup = '';
+		foreach ( $nodes as $node ) {
+			$input_id   = wp_unique_id( 'wp-mem-checklist-cb-' );
+			$label_id   = wp_unique_id( 'wp-mem-checklist-text-' );
+			$item_class = 'wp-mem-checklist__item' . ( $node['checked'] ? ' is-checked' : '' );
+			$disabled   = $can_edit ? '' : ' disabled="disabled" aria-disabled="true"';
+			$children   = ! empty( $node['children'] )
+				? '<ul class="wp-mem-checklist__list wp-mem-checklist__sublist" role="list">' . $render_nodes( $node['children'] ) . '</ul>'
+				: '';
+
+			$markup .= sprintf(
+				'<li class="%1$s" data-item-id="%2$s" data-depth="%3$d">'
+				. '<div class="wp-mem-checklist__row">'
+				. '<input type="checkbox" id="%4$s" class="wp-mem-checklist__checkbox" aria-labelledby="%5$s"%6$s%7$s />'
+				. '<span id="%5$s" class="wp-mem-checklist__text">%8$s</span>'
+				. '</div>'
+				. '%9$s'
+				. '</li>',
+				esc_attr( $item_class ),
+				esc_attr( $node['id'] ),
+				(int) $node['depth'],
+				esc_attr( $input_id ),
+				esc_attr( $label_id ),
+				checked( $node['checked'], true, false ),
+				$disabled,
+				$node['text'],
+				$children
+			);
+		}
+		return $markup;
+	};
+
+	$list_markup = $render_nodes( $tree );
 
 	return sprintf(
 		'<div %1$s><ul class="wp-mem-checklist__list" role="list">%2$s</ul><p class="wp-mem-sr-only" aria-live="polite" data-wp-mem-status></p></div>',
@@ -330,11 +392,15 @@ function wp_mem_feature_5_render_checklist( $attributes, $content = '', $block =
 /**
  * Render the wp-mem/callout block on the front end.
  *
+ * Supports nested InnerBlocks content as well as legacy single-paragraph and
+ * text-attribute callouts, plus optional quote attribution (#5, #10).
+ *
  * @param array<string, mixed> $attributes Block attributes.
- * @param string               $content    Saved inner HTML.
+ * @param string               $content    Saved or rendered inner HTML.
+ * @param WP_Block|null        $block      Block instance.
  * @return string
  */
-function wp_mem_feature_5_render_callout( $attributes, $content = '' ) {
+function wp_mem_feature_5_render_callout( $attributes, $content = '', $block = null ) {
 	$tones = wp_mem_feature_5_callout_tones();
 	$tone  = isset( $attributes['tone'] ) && is_string( $attributes['tone'] ) && isset( $tones[ $attributes['tone'] ] )
 		? $attributes['tone']
@@ -345,11 +411,19 @@ function wp_mem_feature_5_render_callout( $attributes, $content = '' ) {
 		? $attributes['icon']
 		: $tones[ $tone ]['icon'];
 
-	$body = trim( (string) $content );
+	$has_inner_blocks = is_object( $block ) && ! empty( $block->inner_blocks );
+	$body             = trim( (string) $content );
 	if ( '' === $body && isset( $attributes['text'] ) && '' !== (string) $attributes['text'] ) {
 		$body = '<p>' . wp_kses( (string) $attributes['text'], wp_mem_feature_5_allowed_inline_html() ) . '</p>';
-	} else {
+	} elseif ( ! $has_inner_blocks ) {
 		$body = wp_kses_post( $body );
+	}
+
+	if ( isset( $attributes['citation'] ) && is_string( $attributes['citation'] ) && '' !== trim( $attributes['citation'] ) ) {
+		$safe_citation = wp_kses( $attributes['citation'], wp_mem_feature_5_allowed_inline_html() );
+		if ( '' !== trim( $safe_citation ) ) {
+			$body .= '<cite class="wp-mem-callout__citation">' . $safe_citation . '</cite>';
+		}
 	}
 
 	$wrapper_attributes = get_block_wrapper_attributes(
