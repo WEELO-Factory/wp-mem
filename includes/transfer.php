@@ -4180,6 +4180,14 @@ function wp_mem_transfer_inspect_zip( $tmp_path, $include_contents = false ) {
 		$known_paths[ $a['path'] ] = 'asset';
 	}
 
+	// Shared by preview and import, in both the workspace and the Abilities API.
+	if ( $assets && function_exists( 'wp_mem_media_uses_wpcom_uploads' ) && wp_mem_media_uses_wpcom_uploads() && current_user_can( 'upload_files' ) ) {
+		$warnings[] = array(
+			'code'    => 'public_media_url',
+			'message' => wp_mem_media_upload_warning(),
+		);
+	}
+
 	if ( ! $include_contents ) {
 		$validate_links = function ( $source_path, $markdown ) use (
 			$known_paths,

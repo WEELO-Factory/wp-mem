@@ -18,6 +18,36 @@ function runMediaPhp(code, input = null) {
     return JSON.parse(out);
 }
 
+test('#15 only WordPress.com hosting enables the warning and standard upload exception', () => {
+    for (const [constants, expected] of [
+        [{}, false],
+        [{ IS_WPCOM: true }, true],
+        [{ IS_WPCOM: false, JETPACK__PLUGIN_DIR: '/plugins/jetpack' }, false],
+        [{ ATOMIC_SITE_ID: 1, ATOMIC_CLIENT_ID: 2 }, false],
+        [{ WPCOMSH__PLUGIN_FILE: '/mu-plugins/wpcomsh.php' }, false],
+        [{ ATOMIC_SITE_ID: 1, ATOMIC_CLIENT_ID: 2, WPCOMSH__PLUGIN_FILE: '/mu-plugins/wpcomsh.php' }, true],
+        [{ IS_WPCOM: true, WP_MEM_PRIVATE_MEDIA_DIR: '/configured/private' }, false],
+    ]) {
+        const hosted = runMediaPhp(`
+            foreach (json_decode(stream_get_contents(STDIN), true) as $key => $value) define($key, $value);
+            $_SERVER['HTTP_HOST'] = 'example.wpcomstaging.com';
+            echo json_encode(wp_mem_media_uses_wpcom_uploads());
+        `, constants);
+        assert.equal(hosted, expected, JSON.stringify(constants));
+    }
+});
+
+test('#15 a hosted upload can use ordinary storage but a required private restore never can', () => {
+    const policy = (extra) => runMediaPhp(
+        'echo json_encode(wp_mem_media_evaluate_policy(json_decode(stream_get_contents(STDIN), true)));',
+        { action: 'upload', parentId: 7, parentType: 'page', parentStatus: 'private', ...extra },
+    );
+    assert.equal(policy({}).status, 503);
+    assert.equal(policy({ protectedStorageAvailable: true }).storage, 'protected');
+    assert.equal(policy({ wpcomUploads: true }).storage, 'public');
+    assert.equal(policy({ wpcomUploads: true, explicitPrivate: true }).status, 503);
+});
+
 // #12 – Multi-block selection and editing
 const sectionBlocks = [
     { id: 1, type: 'paragraph', text: 'Intro' },

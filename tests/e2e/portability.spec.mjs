@@ -107,6 +107,27 @@ function parseCsvRfc4180(text) {
     return rows;
 }
 
+test('#70 warns about direct file URLs in WordPress.com import previews only when the ZIP includes media', async ({ page, site, server }) => {
+    server.emulateWordPressCom();
+    await site.open(page);
+    const dialog = await openImportDialog(page);
+    const preview = (entries) => chooseFile(page, dialog, {
+        name: 'workspace.zip', mimeType: 'application/zip', buffer: buildZip(entries),
+    });
+    const warning = dialog.getByText(/anyone with the file URL/i);
+    await preview([{ path: 'Text.md', content: '# Text' }]);
+    await expect(dialog.getByText('Text.md', { exact: true })).toBeVisible();
+    await expect(warning).toHaveCount(0);
+    await preview([
+        { path: 'Pictures.md', content: '![one](one.png) ![two](two.png)' },
+        { path: 'one.png', content: TINY_PNG },
+        { path: 'two.png', content: TINY_PNG },
+    ]);
+    await expect(warning).toBeVisible();
+    await expect(dialog.getByRole('button', { name: 'Import', exact: true })).toBeEnabled();
+    expect(await site.api('GET', '/wp/v2/media?search=one.png')).toHaveLength(0);
+});
+
 test('#70 imports a Notion ZIP archive with nested folders, database, attachment, and rewritten links', async ({
     page,
     site,

@@ -6,6 +6,14 @@ if ( ! $state || ! defined( 'ABSPATH' ) ) {
 }
 $table_prefix = 'wp_';
 define( 'DB_PATH', $state . '/site.sqlite' );
+// Each disposable site can emulate WordPress.com on Atomic without changing the host URL.
+if ( is_file( $state . '/wordpress.com' ) ) {
+    define( 'ATOMIC_SITE_ID', 1 );
+    define( 'ATOMIC_CLIENT_ID', 2 );
+    define( 'WPCOMSH__PLUGIN_FILE', '/mu-plugins/wpcomsh.php' );
+} else {
+    define( 'WP_MEM_PRIVATE_MEDIA_DIR', $state . '/protected-uploads' );
+}
 define( 'DB_NAME', 'wordpress' );
 define( 'DB_USER', 'wordpress' );
 define( 'DB_PASSWORD', '' );
