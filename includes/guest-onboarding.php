@@ -29,6 +29,85 @@ if ( ! defined( 'WP_MEM_GUEST_MIN_PASSWORD_LEN' ) ) {
 }
 
 /**
+ * Return workspace object post types supported by scoped guest invitations (#357).
+ *
+ * Shares the same supported object types as the per-object permission model
+ * (pages, posts, database records, and databases).
+ *
+ * @return string[]
+ */
+function wp_mem_guest_supported_object_types() {
+	if ( function_exists( 'wp_mem_permissions_object_types' ) ) {
+		return wp_mem_permissions_object_types();
+	}
+	$doc_types = ( defined( 'WP_MEM_DOCUMENT_TYPES' ) && is_array( WP_MEM_DOCUMENT_TYPES ) )
+		? WP_MEM_DOCUMENT_TYPES
+		: array( 'page', 'post', 'wp_mem_record' );
+	return array_values( array_unique( array_merge( $doc_types, array( 'wp_mem_db' ) ) ) );
+}
+
+/**
+ * Pure check for whether a candidate target post type and status are valid for
+ * issuing, inspecting, or redeeming a scoped guest invitation.
+ *
+ * @param mixed $post_type   WordPress post type.
+ * @param mixed $post_status WordPress post status.
+ * @return bool
+ */
+function wp_mem_guest_is_supported_target( $post_type, $post_status ) {
+	if ( ! is_string( $post_type ) || ! is_string( $post_status ) ) {
+		return false;
+	}
+	if ( ! in_array( $post_type, wp_mem_guest_supported_object_types(), true ) ) {
+		return false;
+	}
+	if ( in_array( $post_status, array( 'trash', 'auto-draft', 'inherit', '' ), true ) ) {
+		return false;
+	}
+	return true;
+}
+
+/**
+ * Return the workspace hash route for a redeemed invitation target.
+ *
+ * @param string $post_type Target object post type.
+ * @param int    $object_id Target object post ID.
+ * @return string
+ */
+function wp_mem_guest_target_route( $post_type, $object_id ) {
+	$object_id = abs( (int) $object_id );
+	return ( 'wp_mem_db' === (string) $post_type ? '#/database/' : '#/read/' ) . $object_id;
+}
+
+/**
+ * Shared, scoped object resolver for issuing, inspecting, and redeeming invitations
+ * across all supported workspace types (pages, posts, database records, and databases).
+ *
+ * @param int|WP_Post $object_or_id Candidate post object or ID.
+ * @return WP_Post|null
+ */
+function wp_mem_guest_resolve_target_object( $object_or_id ) {
+	if ( function_exists( 'wp_mem_permissions_get_object' ) ) {
+		return wp_mem_permissions_get_object( $object_or_id );
+	}
+	if ( ! function_exists( 'get_post' ) ) {
+		return null;
+	}
+	$id   = is_object( $object_or_id ) && isset( $object_or_id->ID ) ? abs( (int) $object_or_id->ID ) : abs( (int) $object_or_id );
+	$post = is_object( $object_or_id ) ? $object_or_id : get_post( $id );
+	if ( ! is_object( $post ) ) {
+		return null;
+	}
+	if ( class_exists( 'WP_Post' ) && ! ( $post instanceof WP_Post ) ) {
+		return null;
+	}
+	if ( isset( $post->post_type ) || isset( $post->post_status ) ) {
+		return wp_mem_guest_is_supported_target( (string) ( $post->post_type ?? '' ), (string) ( $post->post_status ?? '' ) ) ? $post : null;
+	}
+	return class_exists( 'WP_Post' ) ? null : $post;
+}
+
+/**
  * Normalize an email address for strict case-insensitive recipient binding.
  *
  * @param mixed $email Raw email string.
@@ -157,6 +236,11 @@ function wp_mem_guest_evaluate_invite( array $context ) {
 	$now         = isset( $context['now'] ) ? (int) $context['now'] : time();
 	$page_valid  = ! empty( $context['targetPageValid'] );
 	$target_page = isset( $context['targetPageId'] ) ? (int) $context['targetPageId'] : 0;
+	$target_type = isset( $context['targetPostType'] ) ? strtolower( trim( (string) $context['targetPostType'] ) ) : '';
+
+	if ( '' !== $target_type && ! in_array( $target_type, wp_mem_guest_supported_object_types(), true ) ) {
+		$page_valid = false;
+	}
 
 	if ( ! $page_valid || null === $invite ) {
 		return array(
@@ -231,6 +315,19 @@ function wp_mem_guest_evaluate_invite( array $context ) {
 			'level'   => '',
 		);
 	}
+	if ( 'wp_mem_db' === $target_type && 'comment' === $raw_level ) {
+		return array(
+			'allowed' => false,
+			'action'  => 'reject',
+			'code'    => 'wp_mem_invite_invalid',
+			'status'  => 403,
+			'message' => 'This database invitation has an unsupported access level.',
+			'level'   => '',
+		);
+	}
+
+	$comments_open   = ! array_key_exists( 'commentsOpen', $context ) || ! empty( $context['commentsOpen'] );
+	$effective_level = ( 'comment' === $raw_level && ! $comments_open ) ? 'view' : $raw_level;
 
 	$current_uid   = isset( $context['currentUserId'] ) ? (int) $context['currentUserId'] : 0;
 	$current_email = wp_mem_guest_normalize_email( $context['currentUserEmail'] ?? '' );
@@ -276,7 +373,7 @@ function wp_mem_guest_evaluate_invite( array $context ) {
 			'code'    => 'ok',
 			'status'  => 200,
 			'message' => '',
-			'level'   => $raw_level,
+			'level'   => $effective_level,
 		);
 	}
 
@@ -308,7 +405,7 @@ function wp_mem_guest_evaluate_invite( array $context ) {
 			'code'    => 'ok',
 			'status'  => 200,
 			'message' => '',
-			'level'   => $raw_level,
+			'level'   => $effective_level,
 		);
 	}
 
@@ -319,7 +416,7 @@ function wp_mem_guest_evaluate_invite( array $context ) {
 			'code'    => 'existing_account',
 			'status'  => 200,
 			'message' => 'An account already exists for this email address. Sign in to accept the invitation.',
-			'level'   => $raw_level,
+			'level'   => $effective_level,
 		);
 	}
 
@@ -329,7 +426,7 @@ function wp_mem_guest_evaluate_invite( array $context ) {
 		'code'    => 'new_guest',
 		'status'  => 200,
 		'message' => '',
-		'level'   => $raw_level,
+		'level'   => $effective_level,
 	);
 }
 
@@ -438,10 +535,6 @@ function wp_mem_guest_resource_allowed( array $context ) {
 		return false;
 	}
 
-	if ( in_array( $type, array( 'wp_mem_db', 'wp_mem_record' ), true ) ) {
-		return false;
-	}
-
 	$ranks = array(
 		'read'    => 1,
 		'view'    => 1,
@@ -452,11 +545,54 @@ function wp_mem_guest_resource_allowed( array $context ) {
 		return false;
 	}
 
+	if ( 'wp_mem_db' === $type ) {
+		if ( 'comment' === $action || $id <= 0 || ! isset( $grants[ $id ] ) ) {
+			return false;
+		}
+		$granted_level = strtolower( trim( (string) $grants[ $id ] ) );
+		if ( 'comment' === $granted_level ) {
+			$granted_level = 'view';
+		}
+		return isset( $ranks[ $granted_level ] ) && $ranks[ $granted_level ] >= $ranks[ $action ];
+	}
+
+	if ( 'wp_mem_record' === $type ) {
+		if ( $id <= 0 || $parent <= 0 || ! isset( $grants[ $parent ] ) ) {
+			return false;
+		}
+		$parent_level = strtolower( trim( (string) $grants[ $parent ] ) );
+		if ( ! isset( $ranks[ $parent_level ] ) || $ranks[ $parent_level ] < $ranks['read'] ) {
+			return false;
+		}
+		// Narrower object restrictions (private records or another user's draft) stay hidden unless directly granted.
+		if ( ! empty( $context['isRestricted'] ) ) {
+			if ( ! isset( $grants[ $id ] ) ) {
+				return false;
+			}
+			$direct_level = strtolower( trim( (string) $grants[ $id ] ) );
+			return isset( $ranks[ $direct_level ] ) && $ranks[ $direct_level ] >= $ranks[ $action ];
+		}
+		// Creator's own draft record requires edit permission on the parent database.
+		if ( ! empty( $context['isOwnDraft'] ) ) {
+			return 'edit' === $parent_level;
+		}
+		if ( 'edit' === $parent_level ) {
+			return true;
+		}
+		return 'read' === $action || 'view' === $action;
+	}
+
 	if ( 'attachment' === $type ) {
 		if ( 'read' !== $action && 'view' !== $action ) {
 			return false;
 		}
-		if ( $parent <= 0 || ! isset( $grants[ $parent ] ) ) {
+		if ( $parent <= 0 ) {
+			return false;
+		}
+		if ( ! empty( $context['parentReadable'] ) ) {
+			return true;
+		}
+		if ( ! isset( $grants[ $parent ] ) ) {
 			return false;
 		}
 		$parent_level = strtolower( trim( (string) $grants[ $parent ] ) );
@@ -476,7 +612,7 @@ function wp_mem_guest_resource_allowed( array $context ) {
 }
 
 /**
- * Determine whether a WordPress user is currently a page-scoped guest account on this site.
+ * Determine whether a WordPress user is currently a scoped guest account on this site.
  *
  * Returns false if the user is not flagged as a guest or if an administrator later
  * promoted them beyond the least-privilege `subscriber` role.
@@ -524,11 +660,11 @@ function wp_mem_guest_login_url( $page_id, $raw_token ) {
 }
 
 /**
- * Resolve an invitation record and page post from a raw opaque token.
+ * Resolve an invitation record and target workspace object from a raw opaque token.
  *
  * @param string $raw_token Raw invitation token.
- * @param int    $page_id   Optional target page ID.
- * @return array{pageId: int, post: WP_Post|null, invites: array, index: int, invite: array|null}
+ * @param int    $page_id   Optional target object ID.
+ * @return array{pageId: int, post: WP_Post|null, postType: string, invites: array, index: int, invite: array|null}
  */
 function wp_mem_guest_find_invite_by_token( $raw_token, $page_id = 0 ) {
 	$raw_token = trim( sanitize_text_field( (string) $raw_token ) );
@@ -536,11 +672,12 @@ function wp_mem_guest_find_invite_by_token( $raw_token, $page_id = 0 ) {
 
 	if ( '' === $raw_token || ! function_exists( 'wp_mem_sharing_hash_token' ) ) {
 		return array(
-			'pageId'  => 0,
-			'post'    => null,
-			'invites' => array(),
-			'index'   => -1,
-			'invite'  => null,
+			'pageId'   => 0,
+			'post'     => null,
+			'postType' => '',
+			'invites'  => array(),
+			'index'    => -1,
+			'invite'   => null,
 		);
 	}
 
@@ -550,14 +687,15 @@ function wp_mem_guest_find_invite_by_token( $raw_token, $page_id = 0 ) {
 		$page_id = is_array( $index ) && isset( $index[ $token_hash ] ) ? absint( $index[ $token_hash ] ) : 0;
 	}
 
-	$post = $page_id > 0 ? wp_mem_sharing_get_valid_page( $page_id ) : null;
+	$post = $page_id > 0 ? wp_mem_guest_resolve_target_object( $page_id ) : null;
 	if ( ! ( $post instanceof WP_Post ) ) {
 		return array(
-			'pageId'  => $page_id,
-			'post'    => null,
-			'invites' => array(),
-			'index'   => -1,
-			'invite'  => null,
+			'pageId'   => $page_id,
+			'post'     => null,
+			'postType' => '',
+			'invites'  => array(),
+			'index'    => -1,
+			'invite'   => null,
 		);
 	}
 
@@ -577,11 +715,12 @@ function wp_mem_guest_find_invite_by_token( $raw_token, $page_id = 0 ) {
 	}
 
 	return array(
-		'pageId'  => $page_id,
-		'post'    => $post,
-		'invites' => $invites,
-		'index'   => $idx,
-		'invite'  => $matched,
+		'pageId'   => $page_id,
+		'post'     => $post,
+		'postType' => (string) $post->post_type,
+		'invites'  => $invites,
+		'index'    => $idx,
+		'invite'   => $matched,
 	);
 }
 
@@ -656,16 +795,20 @@ function wp_mem_guest_complete_onboarding( $raw_token, $page_id, $display_name, 
 	$email = is_array( $found['invite'] ) ? wp_mem_guest_normalize_email( $found['invite']['email'] ?? '' ) : '';
 
 	$existing_user = '' !== $email ? get_user_by( 'email', $email ) : false;
+	$comments_open = ( $found['post'] instanceof WP_Post )
+		&& ( function_exists( 'wp_mem_sharing_comments_open' ) ? wp_mem_sharing_comments_open( $found['post'] ) : (bool) comments_open( $found['post']->ID ) );
 	$decision      = wp_mem_guest_evaluate_invite(
 		array(
-			'invite'          => $found['invite'],
-			'now'             => time(),
-			'targetPageId'    => absint( $page_id ),
-			'targetPageValid' => ( $found['post'] instanceof WP_Post ),
-			'existingUserId'  => ( $existing_user instanceof WP_User ) ? (int) $existing_user->ID : 0,
-			'currentUserId'   => 0,
+			'invite'           => $found['invite'],
+			'now'              => time(),
+			'targetPageId'     => absint( $page_id ),
+			'targetPageValid'  => ( $found['post'] instanceof WP_Post ),
+			'targetPostType'   => (string) ( $found['postType'] ?? '' ),
+			'commentsOpen'     => $comments_open,
+			'existingUserId'   => ( $existing_user instanceof WP_User ) ? (int) $existing_user->ID : 0,
+			'currentUserId'    => 0,
 			'currentUserEmail' => '',
-			'hasActiveGrant'  => false,
+			'hasActiveGrant'   => false,
 		)
 	);
 
@@ -736,6 +879,7 @@ function wp_mem_guest_complete_onboarding( $raw_token, $page_id, $display_name, 
 		'userLogin' => $user_login,
 		'email'     => $email,
 		'pageId'    => (int) $redeemed['pageId'],
+		'postType'  => (string) ( $redeemed['postType'] ?? $found['postType'] ?? 'page' ),
 		'level'     => (string) $redeemed['level'],
 		'access'    => $redeemed['access'],
 		'created'   => true,
@@ -745,10 +889,17 @@ function wp_mem_guest_complete_onboarding( $raw_token, $page_id, $display_name, 
 /**
  * Format a human-readable access level description for the guest onboarding form.
  *
- * @param string $level Access level ('view', 'comment', 'edit').
+ * @param string $level     Access level ('view', 'comment', 'edit').
+ * @param string $post_type Target object post type.
  * @return string
  */
-function wp_mem_guest_level_description( $level ) {
+function wp_mem_guest_level_description( $level, $post_type = 'page' ) {
+	if ( 'wp_mem_db' === (string) $post_type ) {
+		if ( 'edit' === $level ) {
+			return __( 'Edit one shared database', 'wp-mem' );
+		}
+		return __( 'View one shared database', 'wp-mem' );
+	}
 	if ( 'edit' === $level ) {
 		return __( 'Edit one shared page', 'wp-mem' );
 	}
@@ -795,12 +946,16 @@ function wp_mem_guest_handle_login_action() {
 	$found    = wp_mem_guest_find_invite_by_token( $raw_token, $page_id );
 	$email    = is_array( $found['invite'] ) ? wp_mem_guest_normalize_email( $found['invite']['email'] ?? '' ) : '';
 	$existing = '' !== $email ? get_user_by( 'email', $email ) : false;
+	$comments_open = ( $found['post'] instanceof WP_Post )
+		&& ( function_exists( 'wp_mem_sharing_comments_open' ) ? wp_mem_sharing_comments_open( $found['post'] ) : (bool) comments_open( $found['post']->ID ) );
 	$decision = wp_mem_guest_evaluate_invite(
 		array(
 			'invite'           => $found['invite'],
 			'now'              => time(),
 			'targetPageId'     => $page_id,
 			'targetPageValid'  => ( $found['post'] instanceof WP_Post ),
+			'targetPostType'   => (string) ( $found['postType'] ?? '' ),
+			'commentsOpen'     => $comments_open,
 			'existingUserId'   => ( $existing instanceof WP_User ) ? (int) $existing->ID : 0,
 			'currentUserId'    => 0,
 			'currentUserEmail' => '',
@@ -845,7 +1000,12 @@ function wp_mem_guest_handle_login_action() {
 				if ( $user_obj instanceof WP_User ) {
 					do_action( 'wp_login', $user_obj->user_login, $user_obj );
 				}
-				wp_safe_redirect( wp_mem_entry_workspace_url() . '#/read/' . (int) $result['pageId'] );
+				wp_safe_redirect(
+					wp_mem_entry_workspace_url() . wp_mem_guest_target_route(
+						(string) ( $result['postType'] ?? $found['postType'] ?? 'page' ),
+						(int) $result['pageId']
+					)
+				);
 				exit;
 			}
 		}
@@ -855,12 +1015,21 @@ function wp_mem_guest_handle_login_action() {
 		status_header( $http_status );
 	}
 
+	$is_db         = 'wp_mem_db' === (string) ( $found['postType'] ?? '' );
 	$can_show_form = $decision['allowed'] && 'onboard_new_guest' === $decision['action'];
 	$intro         = $can_show_form
-		? '<p class="message">' . esc_html__( 'Set up a guest account to accept this single-page invitation.', 'wp-mem' ) . '</p>'
+		? '<p class="message">' . esc_html(
+			$is_db
+				? __( 'Set up a guest account to accept this database invitation.', 'wp-mem' )
+				: __( 'Set up a guest account to accept this single-page invitation.', 'wp-mem' )
+		) . '</p>'
 		: '';
 
-	login_header( __( 'Accept page invitation', 'wp-mem' ), $intro, $errors );
+	login_header(
+		$is_db ? __( 'Accept database invitation', 'wp-mem' ) : __( 'Accept page invitation', 'wp-mem' ),
+		$intro,
+		$errors
+	);
 
 	if ( $can_show_form ) {
 		$form_action = add_query_arg( 'action', WP_MEM_GUEST_LOGIN_ACTION, site_url( 'wp-login.php', 'login' ) );
@@ -877,7 +1046,7 @@ function wp_mem_guest_handle_login_action() {
 					sprintf(
 						/* translators: %s: access level description */
 						__( 'Access scope: %s. Other private workspace pages and administration stay restricted.', 'wp-mem' ),
-						wp_mem_guest_level_description( $decision['level'] )
+						wp_mem_guest_level_description( $decision['level'], (string) ( $found['postType'] ?? 'page' ) )
 					)
 				);
 				?>
@@ -931,10 +1100,27 @@ function wp_mem_guest_login_message( $message ) {
 }
 
 /**
- * Limit page-scoped guest accounts via WordPress core map_meta_cap so they cannot
- * read unshared pages, posts, workspace databases, records, or unattached media.
+ * Check whether a scoped guest can read an attachment through the unified
+ * attachment permission model (falling back to parent grant lookup when loaded standalone).
  *
- * Explicit per-page grants in wp_mem_sharing_can() still grant exact requested access.
+ * @param WP_Post $attachment Attachment post object.
+ * @param int     $user_id    Guest user ID.
+ * @return bool
+ */
+function wp_mem_guest_can_access_attachment( WP_Post $attachment, $user_id ) {
+	if ( function_exists( 'wp_mem_permissions_can_access_attachment' ) ) {
+		return wp_mem_permissions_can_access_attachment( $attachment, (int) $user_id );
+	}
+	return $attachment->post_parent > 0
+		&& function_exists( 'wp_mem_sharing_active_grant_level' )
+		&& '' !== wp_mem_sharing_active_grant_level( (int) $attachment->post_parent, (int) $user_id );
+}
+
+/**
+ * Limit scoped guest accounts via WordPress core map_meta_cap so they cannot
+ * read unshared workspace objects or unauthorized media.
+ *
+ * Explicit per-object grants in wp_mem_sharing_can() still grant exact requested access.
  *
  * @param string[] $caps    Mapped primitive capabilities.
  * @param string   $cap     Capability being checked.
@@ -943,6 +1129,8 @@ function wp_mem_guest_login_message( $message ) {
  * @return string[]
  */
 function wp_mem_guest_map_meta_cap( $caps, $cap, $user_id, $args ) {
+	static $checking = array();
+
 	if ( ! in_array( $cap, array( 'read_post', 'read_page' ), true ) || empty( $args[0] ) ) {
 		return $caps;
 	}
@@ -950,23 +1138,31 @@ function wp_mem_guest_map_meta_cap( $caps, $cap, $user_id, $args ) {
 		return $caps;
 	}
 
-	$post = get_post( (int) $args[0] );
+	$post_id = (int) $args[0];
+	$post    = get_post( $post_id );
 	if ( ! ( $post instanceof WP_Post ) ) {
 		return $caps;
 	}
 
-	if ( in_array( $post->post_type, array( 'page', 'post', 'wp_mem_db', 'wp_mem_record' ), true ) ) {
+	if ( in_array( $post->post_type, wp_mem_guest_supported_object_types(), true ) ) {
 		return array( 'do_not_allow' );
 	}
 
 	if ( 'attachment' === $post->post_type ) {
-		$parent_id = (int) $post->post_parent;
-		if ( $parent_id <= 0 || ! function_exists( 'wp_mem_sharing_active_grant_level' ) ) {
+		if ( 'private' === $post->post_status ) {
 			return array( 'do_not_allow' );
 		}
-		if ( '' === wp_mem_sharing_active_grant_level( $parent_id, (int) $user_id ) ) {
+		$guard = $post_id . ':' . (int) $user_id;
+		if ( isset( $checking[ $guard ] ) ) {
 			return array( 'do_not_allow' );
 		}
+		$checking[ $guard ] = true;
+		try {
+			$allowed = wp_mem_guest_can_access_attachment( $post, (int) $user_id );
+		} finally {
+			unset( $checking[ $guard ] );
+		}
+		return $allowed ? array( 'read' ) : array( 'do_not_allow' );
 	}
 
 	return $caps;
@@ -1018,9 +1214,8 @@ function wp_mem_guest_rest_guard( $response, $handler, $request ) {
 		$media_id = isset( $match[1] ) ? absint( $match[1] ) : 0;
 		if ( $media_id > 0 ) {
 			$attachment = get_post( $media_id );
-			if ( $attachment instanceof WP_Post && 'attachment' === $attachment->post_type && $attachment->post_parent > 0
-				&& function_exists( 'wp_mem_sharing_active_grant_level' )
-				&& '' !== wp_mem_sharing_active_grant_level( (int) $attachment->post_parent, $user_id ) ) {
+			if ( $attachment instanceof WP_Post && 'attachment' === $attachment->post_type
+				&& wp_mem_guest_can_access_attachment( $attachment, $user_id ) ) {
 				return $response;
 			}
 		}
@@ -1042,7 +1237,7 @@ function wp_mem_guest_can_inspect_invite( int $page_id, int $user_id, string $in
 	if ( $page_id <= 0 || $user_id <= 0 || '' === $invite_id || ! wp_mem_sharing_can( $page_id, 'share', $user_id ) ) {
 		return false;
 	}
-	$post = get_post( $page_id );
+	$post = wp_mem_guest_resolve_target_object( $page_id );
 	if ( ! $post ) {
 		return false;
 	}
@@ -1058,7 +1253,7 @@ function wp_mem_guest_can_inspect_invite( int $page_id, int $user_id, string $in
 }
 
 /**
- * Inspect a single page invitation's lifecycle and onboarding state for an authorized owner.
+ * Inspect a single page or database invitation's lifecycle and onboarding state for an authorized owner.
  *
  * Never exposes raw tokens or stored token hashes.
  *
@@ -1070,7 +1265,8 @@ function wp_mem_guest_rest_inspect_invite( WP_REST_Request $request ) {
 	$invite_id = sanitize_text_field( (string) $request['invite_id'] );
 	$user_id   = get_current_user_id();
 
-	if ( ! wp_mem_guest_can_inspect_invite( $page_id, $user_id, $invite_id ) ) {
+	$post = wp_mem_guest_resolve_target_object( $page_id );
+	if ( ! $post || ! wp_mem_guest_can_inspect_invite( $page_id, $user_id, $invite_id ) ) {
 		return wp_mem_sharing_forbidden( __( 'You cannot inspect this invitation.', 'wp-mem' ) );
 	}
 
@@ -1116,6 +1312,7 @@ function wp_mem_guest_rest_inspect_invite( WP_REST_Request $request ) {
 			'invite' => array(
 				'id'             => (string) ( $matched['id'] ?? '' ),
 				'pageId'         => $page_id,
+				'postType'       => (string) $post->post_type,
 				'email'          => $email,
 				'level'          => wp_mem_sharing_normalize_level( $matched['level'] ?? 'view' ),
 				'status'         => $status,

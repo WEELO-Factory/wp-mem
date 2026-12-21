@@ -173,6 +173,7 @@ test('#353 enforces permissions on associated files, database views, search and 
         },
     });
     expect(uploadMain.ok(), 'Attach file to shared page').toBe(true);
+    const mainAtt = (await uploadMain.json()).attachment;
 
     const uploadSibling = await sessionRest(page, adminNonce, 'POST', '/wp-abilities/v1/abilities/wp-mem/attach-file/run', {
         input: {
@@ -223,6 +224,13 @@ test('#353 enforces permissions on associated files, database views, search and 
     await expect(reader.locator('.wm-doc-body')).toContainText('View353 Shared Task');
     await expect(reader.locator('.wm-doc-body')).not.toContainText('View353 Hidden Record');
 
+    // Reconciled WordPress media lookup succeeds for authorized reader while edit/delete and sibling fail 403.
+    const mainMediaRes = await sessionRest(reader, readerNonce, 'GET', `/wp/v2/media/${mainAtt.id}`);
+    expect(mainMediaRes.status()).toBe(200);
+    expect((await mainMediaRes.json()).id).toBe(mainAtt.id);
+    expect((await sessionRest(reader, readerNonce, 'GET', `/wp/v2/media/${mainAtt.id}`, { context: 'edit' })).status()).toBe(403);
+    expect((await sessionRest(reader, readerNonce, 'DELETE', `/wp/v2/media/${mainAtt.id}`)).status()).toBe(403);
+
     // Direct private view and private sibling file requests fail 403.
     expect((await sessionRest(reader, readerNonce, 'GET', `/wp-mem/v1/databases/${db.id}`, { viewId: privateView.id })).status()).toBe(403);
     expect((await sessionRest(reader, readerNonce, 'GET', `/wp/v2/media/${siblingAtt.id}`)).status()).toBe(403);
@@ -266,6 +274,7 @@ test('#353 enforces permissions on associated files, database views, search and 
 
     await site.open(reader, 'read/' + sharedPageId);
     await expect(reader.locator('#wm-content')).not.toContainText('Hub353 intro content.');
+    expect((await sessionRest(reader, readerNonce, 'GET', `/wp/v2/media/${mainAtt.id}`)).status()).toBe(403);
     expect((await sessionRest(reader, readerNonce, 'GET', `/wp-mem/v1/transfer/export/page/${sharedPageId}`, { format: 'markdown' })).status()).toBe(403);
     expect((await sessionRest(reader, readerNonce, 'GET', `/wp-mem/v1/transfer/export/database/${db.id}`)).status()).toBe(403);
     const searchAfter = await (await sessionRest(reader, readerNonce, 'GET', '/wp-mem/v1/search', { q: 'View353' })).json();
@@ -338,4 +347,175 @@ test('#353 enforces connected user permissions through WordPress Abilities REST 
     expect(revokeRes.ok()).toBe(true);
     expect((await sessionRest(reader, readerNonce, 'GET', '/wp-abilities/v1/abilities/wp-mem/get-document/run', { 'input[pageId]': String(pageId) })).status()).toBe(403);
     expect((await sessionRest(reader, readerNonce, 'GET', '/wp-abilities/v1/abilities/wp-mem/export-page/run', { 'input[pageId]': String(pageId), 'input[format]': 'markdown' })).status()).toBe(403);
+});
+
+test('#353 limited database collaborator creates, reopens, edits draft record and loses access on downgrade or revocation', async ({ page, site }) => {
+    const adminNonce = await getNonce(page);
+
+    // Create a private database with 1 workspace record (with an attached PDF) and 1 private record.
+    const { database: db } = await site.post('/wp-mem/v1/databases', {
+        title: 'DraftCollab353 Tracker',
+        visibility: 'private',
+    });
+    const { record: sharedRec } = await site.post(`/wp-mem/v1/databases/${db.id}/records`, {
+        title: 'DraftCollab353 Shared Row',
+        visibility: 'workspace',
+        fields: { status: 'To do', notes: 'Visible workspace row.' },
+    });
+    const { record: privateRec } = await site.post(`/wp-mem/v1/databases/${db.id}/records`, {
+        title: 'DraftCollab353 Private Row',
+        visibility: 'private',
+        fields: { status: 'Review', notes: 'Admin private secret.' },
+    });
+    const uploadRec = await sessionRest(page, adminNonce, 'POST', '/wp-abilities/v1/abilities/wp-mem/attach-file/run', {
+        input: {
+            pageId: sharedRec.id,
+            upload: {
+                filename: 'record-353-brief.pdf',
+                contentBase64: PDF_BYTES.toString('base64'),
+                title: 'DraftCollab353 Record Brief',
+            },
+            label: 'DraftCollab353 Record Brief',
+        },
+    });
+    expect(uploadRec.ok(), 'Attach file to readable workspace record').toBe(true);
+    const recAtt = (await uploadRec.json()).attachment;
+
+    // Create an unrelated subscriber with no grants to compare search, export, media, and Abilities REST.
+    await site.post('/wp/v2/users', {
+        username: 'outsider353',
+        email: 'outsider-353@example.test',
+        roles: ['subscriber'],
+        password: process.env.WP_MEM_E2E_PASSWORD,
+    });
+
+    // Owner grants limited collaborator (reader, who has no publish_pages) edit access on the private DB.
+    await site.open(page, 'database/' + db.id);
+    const dbShare = await openShareDialog(page, 'Share database');
+    await dbShare.getByLabel('Access', { exact: true }).selectOption('edit');
+    await dbShare.getByLabel('Email address').fill('reader@example.test');
+    await dbShare.getByRole('button', { name: 'Grant access', exact: true }).click();
+    await expect(dbShare).toContainText('reader · edit');
+
+    const reader = await site.login('reader');
+    const readerNonce = await getNonce(reader);
+    const outsider = await site.login('outsider353');
+    const outsiderNonce = await getNonce(outsider);
+
+    // Limited collaborator opens the private database, sees workspace row, never sees admin's private row.
+    await site.open(reader, 'database/' + db.id);
+    await expect(reader.getByRole('heading', { name: 'DraftCollab353 Tracker', level: 1 })).toBeVisible();
+    await expect(reader.locator('#wm-content')).toContainText('DraftCollab353 Shared Row');
+    await expect(reader.locator('#wm-content')).not.toContainText('DraftCollab353 Private Row');
+
+    // Create a new record via UI -> saved as draft because reader cannot publish pages.
+    await reader.getByRole('button', { name: 'New record' }).click();
+    const createDialog = reader.getByRole('dialog', { name: 'New record' });
+    await expect(createDialog).toBeVisible();
+    await expect(createDialog).toContainText('WordPress will save a draft');
+    await expect(createDialog.getByLabel('Visibility', { exact: true })).toHaveCount(0);
+    await createDialog.getByLabel('Title', { exact: true }).fill('DraftCollab353 Reader Draft');
+    const createResponsePromise = reader.waitForResponse((res) =>
+        res.request().method() === 'POST'
+        && decodeURIComponent(res.url()).includes(`/wp-mem/v1/databases/${db.id}/records`)
+    );
+    await createDialog.getByRole('button', { name: 'Create', exact: true }).click();
+    const createResponse = await createResponsePromise;
+    expect(createResponse.ok(), 'Collaborator draft record creation').toBe(true);
+    const draftRecord = (await createResponse.json()).record;
+    expect(draftRecord.postStatus).toBe('draft');
+    await expect(createDialog).toBeHidden();
+
+    // Draft record remains visible in the database view (even after reload) and can be reopened by its creator.
+    await expect(reader.locator('#wm-content')).toContainText('DraftCollab353 Reader Draft');
+    await site.open(reader, 'database/' + db.id);
+    await expect(reader.locator('#wm-content')).toContainText('DraftCollab353 Reader Draft');
+    await expect(reader.locator('#wm-content')).not.toContainText('DraftCollab353 Private Row');
+
+    await reader.locator('#wm-content').getByRole('button', { name: 'DraftCollab353 Reader Draft', exact: true }).click();
+    await expect(reader.locator('article h1')).toHaveText('DraftCollab353 Reader Draft');
+    await expect(reader.locator('#wm-page-actions .wm-access-level')).toHaveText('Edit');
+
+    // Collaborator edits record properties and body content, and both persist across reload.
+    await reader.getByRole('button', { name: 'Edit properties', exact: true }).click();
+    const editPropsDialog = reader.getByRole('dialog', { name: 'Edit properties' });
+    await expect(editPropsDialog).toBeVisible();
+    await editPropsDialog.getByLabel('Title', { exact: true }).fill('DraftCollab353 Updated Draft');
+    await editPropsDialog.getByRole('button', { name: 'Save', exact: true }).click();
+    await expect(editPropsDialog).toBeHidden();
+    await expect(reader.locator('article h1')).toHaveText('DraftCollab353 Updated Draft');
+
+    await reader.locator('#wm-page-actions').getByRole('button', { name: 'Edit', exact: true }).click();
+    await reader.getByLabel('Content').fill(BLOCK('DraftCollab353 updated draft body.'));
+    await reader.locator('#wm-page-actions').getByRole('button', { name: 'Save', exact: true }).click();
+    await expect(reader.locator('.wm-notifications')).toContainText('Page saved.');
+    await reader.locator('#wm-page-actions').getByRole('button', { name: 'Read', exact: true }).click();
+    await expect(reader.locator('.wm-doc-body')).toContainText('DraftCollab353 updated draft body.');
+    await reader.reload();
+    await expect(reader.locator('article h1')).toHaveText('DraftCollab353 Updated Draft');
+    await expect(reader.locator('.wm-doc-body')).toContainText('DraftCollab353 updated draft body.');
+
+    // Collaborator can read associated record media via /wp/v2/media/{id}, cannot access private record or edit context.
+    const recMediaRes = await sessionRest(reader, readerNonce, 'GET', `/wp/v2/media/${recAtt.id}`);
+    expect(recMediaRes.status()).toBe(200);
+    expect((await recMediaRes.json()).id).toBe(recAtt.id);
+    expect((await sessionRest(reader, readerNonce, 'GET', `/wp/v2/media/${recAtt.id}`, { context: 'edit' })).status()).toBe(403);
+    expect((await sessionRest(reader, readerNonce, 'GET', `/wp-mem/v1/databases/${db.id}/records/${privateRec.id}`)).status()).toBe(403);
+
+    // Search, CSV export, and Abilities REST include collaborator's draft + workspace row and exclude admin's private row.
+    const collabSearch = await (await sessionRest(reader, readerNonce, 'GET', '/wp-mem/v1/search', { q: 'DraftCollab353' })).json();
+    const collabSearchTitles = collabSearch.results.map((r) => r.title);
+    expect(collabSearchTitles).toContain('DraftCollab353 Updated Draft');
+    expect(collabSearchTitles).toContain('DraftCollab353 Shared Row');
+    expect(collabSearchTitles).not.toContain('DraftCollab353 Private Row');
+
+    const collabExport = await (await sessionRest(reader, readerNonce, 'GET', `/wp-mem/v1/transfer/export/database/${db.id}`)).json();
+    expect(collabExport.rowCount).toBe(2);
+    expect(collabExport.content).toContain('DraftCollab353 Updated Draft');
+    expect(collabExport.content).toContain('DraftCollab353 Shared Row');
+    expect(collabExport.content).not.toContain('DraftCollab353 Private Row');
+
+    const collabAbilityRec = await sessionRest(reader, readerNonce, 'GET', '/wp-abilities/v1/abilities/wp-mem/get-record/run', {
+        'input[databaseId]': String(db.id),
+        'input[recordId]': String(draftRecord.id),
+    });
+    expect(collabAbilityRec.ok()).toBe(true);
+    expect((await collabAbilityRec.json()).record.title).toBe('DraftCollab353 Updated Draft');
+
+    // Unrelated account is denied database, draft, record media, search, export, and Abilities REST.
+    expect((await sessionRest(outsider, outsiderNonce, 'GET', `/wp-mem/v1/databases/${db.id}`)).status()).toBe(403);
+    expect((await sessionRest(outsider, outsiderNonce, 'GET', `/wp-mem/v1/databases/${db.id}/records/${draftRecord.id}`)).status()).toBe(403);
+    expect((await sessionRest(outsider, outsiderNonce, 'GET', `/wp/v2/media/${recAtt.id}`)).status()).toBe(403);
+    expect((await sessionRest(outsider, outsiderNonce, 'GET', `/wp-mem/v1/transfer/export/database/${db.id}`)).status()).toBe(403);
+    expect((await sessionRest(outsider, outsiderNonce, 'GET', '/wp-abilities/v1/abilities/wp-mem/get-record/run', {
+        'input[databaseId]': String(db.id),
+        'input[recordId]': String(draftRecord.id),
+    })).status()).toBe(403);
+    const outsiderSearch = await (await sessionRest(outsider, outsiderNonce, 'GET', '/wp-mem/v1/search', { q: 'DraftCollab353' })).json();
+    expect(outsiderSearch.total).toBe(0);
+
+    // Owner downgrades reader to view -> unpublished draft disappears and edits are denied, while workspace row stays readable.
+    await dbShare.getByLabel('Access for reader').selectOption('view');
+    await expect(dbShare).toContainText('reader · view');
+
+    await site.open(reader, 'database/' + db.id);
+    await expect(reader.locator('#wm-content')).toContainText('DraftCollab353 Shared Row');
+    await expect(reader.locator('#wm-content')).not.toContainText('DraftCollab353 Updated Draft');
+    await expect(reader.getByRole('button', { name: 'New record' })).toHaveCount(0);
+    expect((await sessionRest(reader, readerNonce, 'GET', `/wp-mem/v1/databases/${db.id}/records/${draftRecord.id}`)).status()).toBe(403);
+    expect((await sessionRest(reader, readerNonce, 'GET', `/wp-mem/v1/document/${draftRecord.id}`)).status()).toBe(403);
+    expect((await sessionRest(reader, readerNonce, 'GET', `/wp/v2/media/${recAtt.id}`)).status()).toBe(200);
+
+    // Owner revokes database grant -> DB, records, associated media, search, and export are all immediately denied.
+    const grantRow = dbShare.locator('span', { hasText: 'reader · view' }).locator('..');
+    await grantRow.getByRole('button', { name: 'Revoke' }).click();
+    await expect(dbShare).not.toContainText('reader · view');
+
+    await site.open(reader, 'database/' + db.id);
+    await expect(reader.locator('#wm-content')).not.toContainText('DraftCollab353 Shared Row');
+    expect((await sessionRest(reader, readerNonce, 'GET', `/wp-mem/v1/databases/${db.id}`)).status()).toBe(403);
+    expect((await sessionRest(reader, readerNonce, 'GET', `/wp/v2/media/${recAtt.id}`)).status()).toBe(403);
+    expect((await sessionRest(reader, readerNonce, 'GET', `/wp-mem/v1/transfer/export/database/${db.id}`)).status()).toBe(403);
+    const searchAfter = await (await sessionRest(reader, readerNonce, 'GET', '/wp-mem/v1/search', { q: 'DraftCollab353' })).json();
+    expect(searchAfter.total).toBe(0);
 });

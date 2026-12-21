@@ -2236,7 +2236,10 @@ test('#39 aligns help with active page permissions, includes wiki guidance, filt
     await readerModal.getByRole('button', { name: 'Close' }).click();
 
     // Upgrade reader to comment access on that page -> Discuss now appears in page header and Help.
-    await site.api('PATCH', `/wp-mem/v1/sharing/pages/${viewOnlyId}/grants/${grantId}`, { level: 'comment' });
+    await site.api('PATCH', `/wp-mem/v1/sharing/pages/${viewOnlyId}/grants/${grantId}`, {
+        level: 'comment',
+        enableComments: true,
+    });
     await reloadWorkspace(readerPage);
     await expect(readerPage.locator('#wm-page-actions').getByRole('button', { name: /^Discuss/ })).toBeVisible();
     await readerPage.locator('#wm-sidebar [data-wm-action="help"]').click();

@@ -169,6 +169,124 @@ test('#59 revoking a share link removes edit access and rejects reuse', async ({
     await expect(reader.locator('#wm-content')).not.toContainText('Updated by external contractor.');
 });
 
+test('#59 fresh private page explains closed discussion, enforces every link level after enabling comments, and preserves independent access on revocation', async ({ page, site }) => {
+    const freshId = await site.createPage(
+        'Fresh Launch Brief 59',
+        BLOCK('Initial fresh private brief.'),
+        { status: 'private' }
+    );
+    const unrelatedId = await site.createPage(
+        'Unrelated Vault 59',
+        BLOCK('Secret unrelated private content.'),
+        { status: 'private' }
+    );
+
+    const adminNonce = await (await page.request.get('/wp-admin/admin-ajax.php?action=rest-nonce')).text();
+
+    // Direct REST & Abilities calls for a comment link fail 409 without silently opening comments.
+    const restDenied = await page.request.post('/', {
+        headers: { 'X-WP-Nonce': adminNonce },
+        params: { rest_route: `/wp-mem/v1/sharing/pages/${freshId}/links` },
+        data: { level: 'comment', label: 'Blocked closed link' },
+    });
+    expect(restDenied.status()).toBe(409);
+
+    const abilityDenied = await page.request.post('/', {
+        headers: { 'X-WP-Nonce': adminNonce },
+        params: { rest_route: '/wp-abilities/v1/abilities/wp-mem/create-share-link/run' },
+        data: { input: { pageId: freshId, level: 'comment' } },
+    });
+    expect(abilityDenied.status()).toBe(409);
+
+    // Owner opens Share on the fresh private page: sees closed-discussion warning, limited Access options, and explicit toggle.
+    await site.open(page, 'read/' + freshId);
+    const shareDialog = await openShareDialog(page);
+    await expect(shareDialog).toContainText(/Comments are closed on this page/i);
+    await expect(shareDialog.getByLabel('Access', { exact: true }).locator('option')).toHaveText(['Can view', 'Can edit']);
+
+    // Create a view link while comments are closed.
+    await shareDialog.getByLabel('Access', { exact: true }).selectOption('view');
+    await shareDialog.getByLabel('Link label (optional)').fill('Fresh view link');
+    await shareDialog.getByRole('button', { name: 'Create link', exact: true }).click();
+    const viewUrl = await shareDialog.getByLabel('Copy this link before closing').inputValue();
+
+    // Create an edit link while comments are closed.
+    await shareDialog.getByLabel('Access', { exact: true }).selectOption('edit');
+    await shareDialog.getByLabel('Link label (optional)').fill('Fresh edit link');
+    await shareDialog.getByRole('button', { name: 'Create link', exact: true }).click();
+    await expect(shareDialog.getByLabel('Copy this link before closing')).not.toHaveValue(viewUrl);
+    const editUrl = await shareDialog.getByLabel('Copy this link before closing').inputValue();
+
+    // Explicitly enable comments via the toggle in Share -> Can comment becomes available.
+    const enableToggle = shareDialog.getByRole('checkbox', { name: 'Allow comments on this page' });
+    await expect(enableToggle).toBeVisible();
+    await enableToggle.click();
+    await expect(page.locator('.wm-notifications')).toContainText('Comments enabled on this page.');
+    await expect(shareDialog.getByLabel('Access', { exact: true }).locator('option')).toHaveText(['Can view', 'Can comment', 'Can edit']);
+
+    await shareDialog.getByLabel('Access', { exact: true }).selectOption('comment');
+    await shareDialog.getByLabel('Link label (optional)').fill('Fresh comment link');
+    await shareDialog.getByRole('button', { name: 'Create link', exact: true }).click();
+    await expect(shareDialog.getByLabel('Copy this link before closing')).not.toHaveValue(editUrl);
+    const commentUrl = await shareDialog.getByLabel('Copy this link before closing').inputValue();
+
+    // Reader exercises view -> comment -> edit links in turn on the fresh page.
+    const reader = await site.login('reader');
+    const readerNonce = await (await reader.request.get('/wp-admin/admin-ajax.php?action=rest-nonce')).text();
+
+    await reader.goto(viewUrl);
+    await expect(reader.locator('#wm-page-actions .wm-access-level')).toHaveText('Read');
+    await expect(reader.locator('#wm-page-actions').getByRole('button', { name: /^Discuss/ })).toHaveCount(0);
+    await expect(reader.locator('#wm-page-actions').getByRole('button', { name: 'Edit', exact: true })).toHaveCount(0);
+
+    await reader.goto(commentUrl);
+    await expect(reader.locator('#wm-page-actions .wm-access-level')).toHaveText('Comment');
+    await expect(reader.locator('#wm-page-actions').getByRole('button', { name: /^Discuss/ })).toBeVisible();
+    await expect(reader.locator('#wm-page-actions').getByRole('button', { name: 'Edit', exact: true })).toHaveCount(0);
+
+    const discuss = await openDiscussDialog(reader);
+    await discuss.getByRole('textbox', { name: 'Post comment' }).fill('Comment works after explicit enable.');
+    await discuss.getByRole('button', { name: 'Post comment' }).click();
+    await expect(discuss).toContainText('Comment works after explicit enable.');
+    await discuss.getByRole('button', { name: 'Close' }).click();
+
+    // Closing comments immediately degrades effective rights to Read (no empty Discuss promised).
+    await site.post(`/wp-mem/v1/sharing/pages/${freshId}/discussion-settings`, { commentsOpen: false });
+    await reloadWorkspace(reader);
+    await expect(reader.locator('#wm-page-actions .wm-access-level')).toHaveText('Read');
+    await expect(reader.locator('#wm-page-actions').getByRole('button', { name: /^Discuss/ })).toHaveCount(0);
+    const blockedComment = await reader.request.post('/', {
+        headers: { 'X-WP-Nonce': readerNonce },
+        params: { rest_route: `/wp-mem/v1/sharing/pages/${freshId}/comments` },
+        data: { content: 'Should fail while closed' },
+    });
+    expect(blockedComment.status()).toBe(403);
+
+    // Edit link grants editing while keeping unrelated private page inaccessible.
+    await reader.goto(editUrl);
+    await expect(reader.locator('#wm-page-actions .wm-access-level')).toHaveText('Edit');
+    await expect(reader.locator('#wm-page-actions').getByRole('button', { name: 'Edit', exact: true })).toBeVisible();
+    await site.open(reader, 'read/' + unrelatedId);
+    await expect(reader.locator('#wm-content')).not.toContainText('Secret unrelated private content.');
+
+    // Grant independent direct view access, then revoke all 3 links: direct read survives while edit/reuse fail!
+    await site.post(`/wp-mem/v1/sharing/pages/${freshId}/grants`, { user_id: 3, level: 'view' });
+    await reloadWorkspace(page);
+    const revokeDialog = await openShareDialog(page);
+    for (const label of ['Fresh edit link · edit', 'Fresh comment link · comment', 'Fresh view link · view']) {
+        const row = revokeDialog.locator('span', { hasText: label }).locator('..');
+        await row.getByRole('button', { name: 'Revoke' }).click();
+        await expect(revokeDialog).not.toContainText(label);
+    }
+
+    await site.open(reader, 'read/' + freshId);
+    await expect(reader.locator('#wm-page-actions .wm-access-level')).toHaveText('Read');
+    await expect(reader.locator('.wm-doc-body')).toContainText('Initial fresh private brief.');
+    await expect(reader.locator('#wm-page-actions').getByRole('button', { name: 'Edit', exact: true })).toHaveCount(0);
+    await reader.goto(editUrl);
+    await expect(reader.locator('.wm-notifications')).toContainText(/revoked/i);
+});
+
 // #60 — Invite an outside collaborator to one page
 
 test('#60 inviting a collaborator grants access strictly to one page and binds to invited email', async ({ page, site }) => {
@@ -265,6 +383,96 @@ test('#60 changing and revoking an invited collaborator grant updates and remove
     await expect(reader.locator('#wm-content')).not.toContainText('Header layout draft for client sign-off.');
     await reader.goto(inviteUrl);
     await expect(reader.locator('.wm-notifications')).toContainText(/revoked/i);
+});
+
+test('#60 fresh private page requires enabling discussion for comment invitations, captures guest reply without edit rights, and revokes cleanly', async ({ page, site }) => {
+    const freshId = await site.createPage(
+        'Fresh Press Kit 60',
+        BLOCK('Embargoed press kit copy.'),
+        { status: 'private' }
+    );
+    const siblingId = await site.createPage(
+        'Private Sibling 60',
+        BLOCK('Hidden sibling budget.'),
+        { status: 'private' }
+    );
+
+    const guestEmail = 'outside-reviewer-60@example.test';
+    const adminNonce = await (await page.request.get('/wp-admin/admin-ajax.php?action=rest-nonce')).text();
+
+    // Direct comment invitation on fresh closed page is denied 409 without sending mail or opening comments.
+    const mailBefore = site.mail().length;
+    const deniedInvite = await page.request.post('/', {
+        headers: { 'X-WP-Nonce': adminNonce },
+        params: { rest_route: '/wp-abilities/v1/abilities/wp-mem/create-page-invite/run' },
+        data: { input: { pageId: freshId, email: guestEmail, level: 'comment' } },
+    });
+    expect(deniedInvite.status()).toBe(409);
+    expect(site.mail().length).toBe(mailBefore);
+
+    // Owner opens Share, sees closed-discussion warning, explicitly enables comments, and sends the Comment invitation.
+    await site.open(page, 'read/' + freshId);
+    const shareDialog = await openShareDialog(page);
+    await expect(shareDialog).toContainText(/Comments are closed on this page/i);
+    await expect(shareDialog.getByLabel('Access', { exact: true }).locator('option')).toHaveText(['Can view', 'Can edit']);
+
+    await shareDialog.getByRole('checkbox', { name: 'Allow comments on this page' }).click();
+    await expect(page.locator('.wm-notifications')).toContainText('Comments enabled on this page.');
+    await shareDialog.getByLabel('Access', { exact: true }).selectOption('comment');
+    await shareDialog.getByLabel('Email address').fill(guestEmail);
+    await shareDialog.getByRole('button', { name: 'Invite', exact: true }).click();
+    await expect(shareDialog).toContainText(guestEmail + ' · pending');
+
+    // Capture the invitation URL from mail (verifying private title redaction) and onboard as a fresh outside guest.
+    const inviteMail = site.mail().slice(mailBefore).find((m) => m.to === guestEmail);
+    expect(inviteMail, 'Captured guest invitation email').toBeTruthy();
+    expect(inviteMail.message).not.toContain('Fresh Press Kit 60');
+    const urlMatch = String(inviteMail.message).match(/https?:\/\/[^\s]+wp_mem_invite=[^\s]+/);
+    expect(urlMatch).toBeTruthy();
+    const inviteUrl = urlMatch[0];
+
+    const guest = await site.visitor();
+    await guest.goto(inviteUrl);
+    await expect(guest.locator('#wp-mem-guest-form')).toBeVisible();
+    await guest.getByLabel('Your name').fill('Nora Outside');
+    await guest.getByLabel('Choose a password').fill('NoraOutside!2026');
+    await guest.getByRole('button', { name: 'Create guest account' }).click();
+
+    // Guest lands on the single page with Comment rights, posts a reply, has no Edit/Share, and cannot read private sibling.
+    await expect(guest.locator('article h1')).toHaveText('Fresh Press Kit 60');
+    await expect(guest.locator('#wm-page-actions .wm-access-level')).toHaveText('Comment');
+    await expect(guest.locator('#wm-page-actions').getByRole('button', { name: 'Edit', exact: true })).toHaveCount(0);
+    await expect(guest.locator('#wm-page-actions').getByRole('button', { name: 'Share', exact: true })).toHaveCount(0);
+
+    const guestDiscuss = await openDiscussDialog(guest);
+    await expect(guestDiscuss.getByRole('tab', { name: 'Private notes' })).toHaveCount(0);
+    await guestDiscuss.getByRole('textbox', { name: 'Post comment' }).fill('Press quote looks accurate.');
+    await guestDiscuss.getByRole('button', { name: 'Post comment' }).click();
+    await expect(guestDiscuss).toContainText('Press quote looks accurate.');
+    await guestDiscuss.getByRole('button', { name: 'Close' }).click();
+
+    // Direct edit REST/ability attempt by guest fails 403 and sibling stays hidden.
+    const guestNonce = await (await guest.request.get('/wp-admin/admin-ajax.php?action=rest-nonce')).text();
+    const blockedEdit = await guest.request.post('/', {
+        headers: { 'X-WP-Nonce': guestNonce },
+        params: { rest_route: `/wp-mem/v1/document/${freshId}` },
+        data: { content: BLOCK('Unauthorized guest edit') },
+    });
+    expect(blockedEdit.status()).toBe(403);
+    await site.open(guest, 'read/' + siblingId);
+    await expect(guest.locator('#wm-content')).not.toContainText('Hidden sibling budget.');
+
+    // Owner revokes the invitation -> guest immediately loses access and cannot reuse the link.
+    await reloadWorkspace(page);
+    const refreshedShare = await openShareDialog(page);
+    const invRow = refreshedShare.locator('span', { hasText: guestEmail + ' · accepted' }).locator('..');
+    await invRow.getByRole('button', { name: 'Revoke' }).click();
+    await expect(refreshedShare).not.toContainText(guestEmail);
+
+    await site.open(guest, 'read/' + freshId);
+    await expect(guest.locator('#wm-content')).not.toContainText('Embargoed press kit copy.');
+    await guest.goto(inviteUrl);
+    await expect(guest.locator('.wm-notifications')).toContainText(/revoked/i);
 });
 
 // #61 — Edit the same page together in real time

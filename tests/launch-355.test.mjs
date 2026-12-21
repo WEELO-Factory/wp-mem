@@ -6,8 +6,12 @@ import {
     allowedGrantLevels,
     allowedGrantOptions,
     clampGrantLevel,
+    closedCommentsShareNotice,
     delegateLimitNotice,
+    formatShareItemSummary,
+    grantOptionsForShare,
     resharingStatusText,
+    shareItemActions,
 } from '../src/admin/resharing.mjs';
 
 const resharingPhp = fileURLToPath(new URL('../includes/resharing.php', import.meta.url));
@@ -436,4 +440,252 @@ test('#355 uses the workspace object resolver for database policies and rejects 
         ));
     `);
     assert.deepEqual(result, [true, true, false, false, false]);
+});
+
+test('#355 lowering or raising a delegate ceiling updates per-item actions and write authorization identically', () => {
+    const result = runPhpScenario(`
+        $errCode = static fn($v) => true === $v ? 'allow' : $v->get_error_code();
+
+        // Start with coreEditor (user 2) delegated up to edit.
+        wp_mem_resharing_update_policy(101, 1, array(
+            'mode' => 'delegates',
+            'delegates' => array(array('userId' => 2, 'maxLevel' => 'edit')),
+        ));
+
+        $grantView    = array('id' => 'grt_dv', 'page_id' => 101, 'user_id' => 6, 'granted_by' => 2, 'level' => 'view');
+        $grantComment = array('id' => 'grt_dc', 'page_id' => 101, 'user_id' => 4, 'granted_by' => 2, 'level' => 'comment');
+        $grantEdit    = array('id' => 'grt_de', 'page_id' => 101, 'user_id' => 3, 'granted_by' => 2, 'level' => 'edit');
+        $linkComment  = array('id' => 'lnk_dc', 'page_id' => 101, 'created_by' => 2, 'level' => 'comment');
+        $linkView     = array('id' => 'lnk_dv', 'page_id' => 101, 'created_by' => 2, 'level' => 'view');
+        $inviteComment = array('id' => 'inv_dc', 'page_id' => 101, 'invited_by' => 2, 'level' => 'comment');
+
+        $atEdit = array(
+            'grantEdit' => wp_mem_resharing_item_actions(101, 2, 'grant', $grantEdit),
+            'grantComment' => wp_mem_resharing_item_actions(101, 2, 'grant', $grantComment),
+        );
+
+        // Lower delegate ceiling from edit -> comment.
+        wp_mem_resharing_update_policy(101, 1, array(
+            'mode' => 'delegates',
+            'delegates' => array(array('userId' => 2, 'maxLevel' => 'comment')),
+        ));
+        $atComment = array(
+            'grantEdit' => wp_mem_resharing_item_actions(101, 2, 'grant', $grantEdit),
+            'grantComment' => wp_mem_resharing_item_actions(101, 2, 'grant', $grantComment),
+            'revokeEditWrite' => $errCode(wp_mem_resharing_authorize_mutation(101, 2, 'revoke_grant', array('record' => $grantEdit))),
+            'downgradeEditWrite' => $errCode(wp_mem_resharing_authorize_mutation(101, 2, 'update_grant', array('level' => 'comment', 'record' => $grantEdit))),
+            'revokeCommentWrite' => $errCode(wp_mem_resharing_authorize_mutation(101, 2, 'revoke_grant', array('record' => $grantComment))),
+        );
+
+        // Lower delegate ceiling from comment -> view.
+        wp_mem_resharing_update_policy(101, 1, array(
+            'mode' => 'delegates',
+            'delegates' => array(array('userId' => 2, 'maxLevel' => 'view')),
+        ));
+        $atView = array(
+            'grantComment' => wp_mem_resharing_item_actions(101, 2, 'grant', $grantComment),
+            'grantView' => wp_mem_resharing_item_actions(101, 2, 'grant', $grantView),
+            'linkComment' => wp_mem_resharing_item_actions(101, 2, 'link', $linkComment),
+            'linkView' => wp_mem_resharing_item_actions(101, 2, 'link', $linkView),
+            'inviteComment' => wp_mem_resharing_item_actions(101, 2, 'invite', $inviteComment),
+            'revokeCommentGrant' => $errCode(wp_mem_resharing_authorize_mutation(101, 2, 'revoke_grant', array('record' => $grantComment))),
+            'downgradeCommentGrant' => $errCode(wp_mem_resharing_authorize_mutation(101, 2, 'update_grant', array('level' => 'view', 'record' => $grantComment))),
+            'revokeCommentLink' => $errCode(wp_mem_resharing_authorize_mutation(101, 2, 'revoke_link', array('record' => $linkComment))),
+            'revokeCommentInvite' => $errCode(wp_mem_resharing_authorize_mutation(101, 2, 'revoke_invite', array('record' => $inviteComment))),
+            'revokeViewGrant' => $errCode(wp_mem_resharing_authorize_mutation(101, 2, 'revoke_grant', array('record' => $grantView))),
+            'revokeViewLink' => $errCode(wp_mem_resharing_authorize_mutation(101, 2, 'revoke_link', array('record' => $linkView))),
+            'ownerGrantComment' => wp_mem_resharing_item_actions(101, 1, 'grant', $grantComment),
+            'ownerRevokeComment' => $errCode(wp_mem_resharing_authorize_mutation(101, 1, 'revoke_grant', array('record' => $grantComment))),
+            'ownerDowngradeComment' => $errCode(wp_mem_resharing_authorize_mutation(101, 1, 'update_grant', array('level' => 'view', 'record' => $grantComment))),
+        );
+
+        // Raise delegate ceiling back to comment: pre-existing comment grant becomes manageable again.
+        wp_mem_resharing_update_policy(101, 1, array(
+            'mode' => 'delegates',
+            'delegates' => array(array('userId' => 2, 'maxLevel' => 'comment')),
+        ));
+        $raisedBack = array(
+            'grantComment' => wp_mem_resharing_item_actions(101, 2, 'grant', $grantComment),
+            'revokeCommentGrant' => $errCode(wp_mem_resharing_authorize_mutation(101, 2, 'revoke_grant', array('record' => $grantComment))),
+        );
+
+        // Switch mode to editors capped at view: same per-grant restriction applies immediately.
+        wp_mem_resharing_update_policy(101, 1, array('mode' => 'editors', 'editorMaxLevel' => 'view'));
+        $editorsView = array(
+            'grantComment' => wp_mem_resharing_item_actions(101, 2, 'grant', $grantComment),
+            'revokeCommentGrant' => $errCode(wp_mem_resharing_authorize_mutation(101, 2, 'revoke_grant', array('record' => $grantComment))),
+        );
+
+        echo json_encode(compact('atEdit', 'atComment', 'atView', 'raisedBack', 'editorsView'));
+    `);
+
+    assert.equal(result.atEdit.grantEdit.canRevoke, true);
+    assert.equal(result.atEdit.grantEdit.canUpdate, true);
+    assert.deepEqual(result.atEdit.grantEdit.allowedLevels, ['view', 'comment', 'edit']);
+
+    // Lowered edit -> comment: edit grant becomes owner-only while comment grant stays manageable.
+    assert.equal(result.atComment.grantEdit.canRevoke, false);
+    assert.equal(result.atComment.grantEdit.canUpdate, false);
+    assert.deepEqual(result.atComment.grantEdit.allowedLevels, []);
+    assert.equal(result.atComment.grantEdit.managedBy, 'owner');
+    assert.match(result.atComment.grantEdit.reason, /exceeds your current comment sharing limit/i);
+    assert.equal(result.atComment.revokeEditWrite, 'wp_mem_resharing_level_exceeded');
+    assert.equal(result.atComment.downgradeEditWrite, 'wp_mem_resharing_level_exceeded');
+    assert.equal(result.atComment.grantComment.canRevoke, true);
+    assert.equal(result.atComment.revokeCommentWrite, 'allow');
+
+    // Lowered comment -> view: comment grant/link/invite become owner-only; view items stay revocable; owner retains full control.
+    assert.equal(result.atView.grantComment.canRevoke, false);
+    assert.equal(result.atView.grantComment.canUpdate, false);
+    assert.deepEqual(result.atView.grantComment.allowedLevels, []);
+    assert.equal(result.atView.grantComment.managedBy, 'owner');
+    assert.match(result.atView.grantComment.reason, /page owner or a site administrator/i);
+    assert.equal(result.atView.linkComment.canRevoke, false);
+    assert.equal(result.atView.linkComment.managedBy, 'owner');
+    assert.equal(result.atView.inviteComment.canRevoke, false);
+    assert.equal(result.atView.inviteComment.managedBy, 'owner');
+    assert.equal(result.atView.revokeCommentGrant, 'wp_mem_resharing_level_exceeded');
+    assert.equal(result.atView.downgradeCommentGrant, 'wp_mem_resharing_level_exceeded');
+    assert.equal(result.atView.revokeCommentLink, 'wp_mem_resharing_level_exceeded');
+    assert.equal(result.atView.revokeCommentInvite, 'wp_mem_resharing_level_exceeded');
+
+    assert.equal(result.atView.grantView.canRevoke, true);
+    assert.equal(result.atView.grantView.managedBy, 'delegate');
+    assert.equal(result.atView.linkView.canRevoke, true);
+    assert.equal(result.atView.revokeViewGrant, 'allow');
+    assert.equal(result.atView.revokeViewLink, 'allow');
+
+    assert.equal(result.atView.ownerGrantComment.canRevoke, true);
+    assert.equal(result.atView.ownerGrantComment.canUpdate, true);
+    assert.equal(result.atView.ownerGrantComment.managedBy, 'manager');
+    assert.equal(result.atView.ownerRevokeComment, 'allow');
+    assert.equal(result.atView.ownerDowngradeComment, 'allow');
+
+    // Raised back to comment: delegate regains control over pre-existing comment grant.
+    assert.equal(result.raisedBack.grantComment.canRevoke, true);
+    assert.deepEqual(result.raisedBack.grantComment.allowedLevels, ['view', 'comment']);
+    assert.equal(result.raisedBack.revokeCommentGrant, 'allow');
+
+    // Editors mode capped at view enforces identical restriction.
+    assert.equal(result.editorsView.grantComment.canRevoke, false);
+    assert.equal(result.editorsView.revokeCommentGrant, 'wp_mem_resharing_level_exceeded');
+});
+
+test('#355 UI share row helpers hide unavailable controls, explain owner-only items, and respect closed comments', () => {
+    const ownerResharing = {
+        canShare: true,
+        canManagePolicy: true,
+        maxGrantLevel: 'edit',
+        allowedGrantLevels: ['view', 'edit'],
+    };
+    const delegateViewResharing = {
+        canShare: true,
+        canManagePolicy: false,
+        maxGrantLevel: 'view',
+        allowedGrantLevels: ['view'],
+    };
+    const delegateCommentResharing = {
+        canShare: true,
+        canManagePolicy: false,
+        maxGrantLevel: 'comment',
+        allowedGrantLevels: ['view'],
+    };
+
+    assert.deepEqual(
+        grantOptionsForShare({ resharing: ownerResharing, isDatabase: false, commentsOpen: false }),
+        [
+            { value: 'view', label: 'Can view' },
+            { value: 'edit', label: 'Can edit' },
+        ]
+    );
+    assert.match(
+        closedCommentsShareNotice({ resharing: ownerResharing, isDatabase: false, commentsOpen: false }),
+        /until you enable comments/
+    );
+    assert.match(
+        closedCommentsShareNotice({ resharing: delegateCommentResharing, isDatabase: false, commentsOpen: false }),
+        /page owner or site administrator enables comments/
+    );
+    assert.equal(
+        closedCommentsShareNotice({ resharing: delegateViewResharing, isDatabase: false, commentsOpen: false }),
+        ''
+    );
+    assert.equal(
+        closedCommentsShareNotice({ resharing: ownerResharing, isDatabase: true, commentsOpen: false }),
+        ''
+    );
+
+    // Restricted pre-existing comment grant for view-capped delegate hides Revoke & dropdown and surfaces reason.
+    const restrictedGrant = shareItemActions(
+        {
+            id: 'grt_1',
+            name: 'reader',
+            level: 'comment',
+            effectiveLevel: 'comment',
+            actions: {
+                canRevoke: false,
+                canUpdate: false,
+                allowedLevels: [],
+                managedBy: 'owner',
+                reason: 'This comment access exceeds your current view sharing limit. Contact the page owner or a site administrator to change or revoke it.',
+            },
+        },
+        { group: 'grants', resharing: delegateViewResharing, commentsOpen: true }
+    );
+    assert.equal(restrictedGrant.canRevoke, false);
+    assert.equal(restrictedGrant.showLevelSelect, false);
+    assert.match(restrictedGrant.reason, /page owner or a site administrator/);
+
+    // Within-limit view grant for view-capped delegate keeps Revoke and hides single-option no-op select.
+    const ownViewGrant = shareItemActions(
+        {
+            id: 'grt_2',
+            name: 'contractor',
+            level: 'view',
+            effectiveLevel: 'view',
+            actions: {
+                canRevoke: true,
+                canUpdate: true,
+                allowedLevels: ['view'],
+                managedBy: 'delegate',
+                reason: '',
+            },
+        },
+        { group: 'grants', resharing: delegateViewResharing, commentsOpen: true }
+    );
+    assert.equal(ownViewGrant.canRevoke, true);
+    assert.equal(ownViewGrant.showLevelSelect, false);
+    assert.equal(ownViewGrant.reason, '');
+
+    // Existing comment grant while comments are closed offers disabled current value + valid targets.
+    const closedCommentGrant = shareItemActions(
+        {
+            id: 'grt_3',
+            name: 'reader',
+            level: 'comment',
+            effectiveLevel: 'view',
+            actions: {
+                canRevoke: true,
+                canUpdate: true,
+                allowedLevels: ['view', 'edit'],
+                managedBy: 'manager',
+                reason: '',
+            },
+        },
+        { group: 'grants', resharing: ownerResharing, commentsOpen: false }
+    );
+    assert.equal(closedCommentGrant.showLevelSelect, true);
+    assert.deepEqual(closedCommentGrant.selectOptions, [
+        { value: 'comment', label: 'Can comment (comments closed)', disabled: true },
+        { value: 'view', label: 'Can view' },
+        { value: 'edit', label: 'Can edit' },
+    ]);
+    assert.equal(
+        formatShareItemSummary({ name: 'reader', level: 'comment', effectiveLevel: 'view' }),
+        'reader · comment (view only while comments are closed)'
+    );
+    assert.equal(
+        formatShareItemSummary({ name: 'reader', level: 'comment', effectiveLevel: 'comment' }),
+        'reader · comment'
+    );
 });

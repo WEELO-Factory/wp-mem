@@ -37,7 +37,13 @@ import {
 import { openLiveSession } from './sharing-live.mjs';
 import { describeAnchorAction, resolveQuoteAnchor } from '../collaboration/64.mjs';
 import { captureDomSelectionAnchor, collectDocumentText, selectAnchorInElement } from './sharing-anchor.mjs';
-import { allowedGrantOptions, clampGrantLevel } from './resharing.mjs';
+import {
+    clampGrantLevel,
+    closedCommentsShareNotice,
+    formatShareItemSummary,
+    grantOptionsForShare,
+    shareItemActions,
+} from './resharing.mjs';
 import { DelegateShareNotice, ResharingPolicyPanel } from './resharing.jsx';
 import { ParentInitialAccessPanel } from './initial-access.jsx';
 
@@ -72,7 +78,7 @@ export async function redeem(app) {
     try {
         const result = await post(app, '/sharing/redeem', { page_id, type: invite ? 'invite' : 'link', token });
         app.emit('pages-changed');
-        app.go('read', result.pageId);
+        app.go(result.postType === 'wp_mem_db' ? 'database' : 'read', result.pageId);
     } catch (e) {
         app.notice(e.message, 'error');
     }
@@ -542,25 +548,70 @@ export function SharingActions() {
 
 function Share() {
     const { app, close } = useWorkspace();
-    const { details, path, level: effectiveLevel, isDatabase } = useContext(Collaboration);
+    const { details, path, kind, level: effectiveLevel, isDatabase } = useContext(Collaboration);
     const resharing = details.data?.resharing;
-    const levels = allowedGrantOptions(resharing);
+    const commentsOpen = details.data?.page?.commentsOpen !== false;
+    const grantOptions = grantOptionsForShare({ resharing, isDatabase, commentsOpen });
+    const closedNotice = closedCommentsShareNotice({ resharing, isDatabase, commentsOpen });
+    const canEnableComments =
+        !isDatabase && !commentsOpen && Boolean(resharing?.canEnableComments ?? resharing?.canManagePolicy);
     const [url, show] = useState('');
     const [name, rename] = useState('');
     const [email, address] = useState('');
-    const [level, choose] = useState(() => clampGrantLevel('view', resharing));
+    const [level, choose] = useState(() => clampGrantLevel('view', resharing, { isDatabase, commentsOpen }));
     const { run, busy, error } = useSubmit();
     useEffect(() => {
-        choose((current) => clampGrantLevel(current, resharing));
-    }, [resharing?.maxGrantLevel]);
-    const grantOptions = isDatabase ? levels.filter(({ value }) => value !== 'comment') : levels;
+        if (!path) return;
+        let active = true;
+        app.api(path).then(
+            (fresh) => {
+                if (!active) return;
+                details.update(() => fresh);
+                if (!fresh?.access?.share && !fresh?.access?.manage) {
+                    close();
+                    app.notice('Your sharing permissions for this ' + kind + ' have changed.', 'error');
+                }
+            },
+            () => {}
+        );
+        return () => {
+            active = false;
+        };
+    }, [app, path, kind, close]);
+    useEffect(() => {
+        choose((current) => clampGrantLevel(current, resharing, { isDatabase, commentsOpen }));
+    }, [resharing?.maxGrantLevel, isDatabase, commentsOpen]);
     const change = (route, method, data) =>
         run(async () => {
-            const result = await app.api(path + '/' + route, { method, data });
-            details.update((previous) => ({ ...previous, ...result }));
-            show(result.url || '');
-            app.emit('pages-changed');
+            try {
+                const result = await app.api(path + '/' + route, { method, data });
+                details.update((previous) => ({ ...previous, ...result }));
+                show(result.url || '');
+                app.emit('pages-changed');
+            } catch (err) {
+                const status = err?.data?.status || err?.status;
+                if (status === 403 || status === 409) {
+                    app.api(path)
+                        .then((fresh) => {
+                            if (fresh?.access?.share || fresh?.access?.manage) {
+                                details.update(() => fresh);
+                            }
+                        })
+                        .catch(() => {});
+                }
+                throw err;
+            }
         });
+    const enableComments = (nextOpen) => {
+        if (!nextOpen) return;
+        run(async () => {
+            await post(app, path + '/discussion-settings', { commentsOpen: true });
+            const refreshed = await app.api(path);
+            details.update(() => refreshed);
+            app.emit('pages-changed');
+            app.notice('Comments enabled on this page.');
+        });
+    };
     const postType = details.data?.page?.postType;
     const title =
         postType === 'wp_mem_db' ? 'Share database' : postType === 'post' ? 'Share post' : 'Share page';
@@ -568,6 +619,21 @@ function Share() {
         <Modal title={title} onRequestClose={close} size="medium">
             <Flex direction="column" expanded={false} justify="flex-start" gap={4} align="stretch">
                 <DelegateShareNotice resharing={resharing} />
+                {closedNotice && (
+                    <Notice status="warning" isDismissible={false}>
+                        {closedNotice}
+                    </Notice>
+                )}
+                {canEnableComments && (
+                    <ToggleControl
+                        __nextHasNoMarginBottom
+                        label="Allow comments on this page"
+                        help="Enable WordPress comments on this page so you can issue comment links, invitations, or grants."
+                        checked={false}
+                        disabled={busy}
+                        onChange={enableComments}
+                    />
+                )}
                 <SelectControl {...sizes} label="Access" value={level} onChange={choose} options={grantOptions} />
                 <TextControl
                     {...sizes}
@@ -575,13 +641,19 @@ function Share() {
                     type="email"
                     value={email}
                     onChange={address}
-                    help="New email recipients can set up a guest account scoped to this page from their invitation link."
+                    help={
+                        isDatabase
+                            ? 'New email recipients can set up a guest account scoped to this database from their invitation link.'
+                            : 'New email recipients can set up a guest account scoped to this page from their invitation link.'
+                    }
                 />
                 <p>
                     Your access: <strong>{accessLevelLabel(effectiveLevel)}</strong>.{' '}
                     {isDatabase
                         ? 'Named grants give view or edit access without access management.'
-                        : 'Named grants give view, comment, or edit access without access management.'}
+                        : commentsOpen
+                          ? 'Named grants give view, comment, or edit access without access management.'
+                          : 'Named grants give view or edit access without access management while comments are closed.'}
                 </p>
                 <Flex justify="flex-start" wrap>
                     <Button
@@ -630,30 +702,52 @@ function Share() {
                 )}
                 <ResharingPolicyPanel details={details} path={path} busy={busy} run={run} />
                 {['grants', 'invites', 'links'].map((group) =>
-                    details.data[group]?.map((item) => (
-                        <Flex key={item.id} wrap>
-                            <span>
-                                {item.name || item.email || item.label || 'Link ' + item.tokenPrefix} ·{' '}
-                                {item.status || item.level}
-                            </span>
-                            {group === 'grants' && (
-                                <SelectControl
-                                    {...sizes}
-                                    label={'Access for ' + item.name}
-                                    options={grantOptions}
-                                    value={item.level}
-                                    onChange={(nextLevel) => change(group + '/' + item.id, 'PATCH', { level: nextLevel })}
-                                />
-                            )}
-                            <Button
-                                disabled={busy}
-                                isDestructive
-                                onClick={() => change(group + '/' + item.id, 'DELETE')}
+                    details.data[group]?.map((item) => {
+                        const rowActions = shareItemActions(item, {
+                            group,
+                            resharing,
+                            isDatabase,
+                            commentsOpen,
+                        });
+                        return (
+                            <Flex
+                                key={item.id}
+                                data-share-item={item.id}
+                                direction="column"
+                                expanded={false}
+                                gap={1}
+                                align="stretch"
                             >
-                                Revoke
-                            </Button>
-                        </Flex>
-                    ))
+                                <Flex wrap>
+                                    <span>{formatShareItemSummary(item)}</span>
+                                    {group === 'grants' && rowActions.showLevelSelect && (
+                                        <SelectControl
+                                            {...sizes}
+                                            label={'Access for ' + item.name}
+                                            options={rowActions.selectOptions}
+                                            value={item.level}
+                                            disabled={busy}
+                                            onChange={(nextLevel) =>
+                                                change(group + '/' + item.id, 'PATCH', { level: nextLevel })
+                                            }
+                                        />
+                                    )}
+                                    {rowActions.canRevoke && (
+                                        <Button
+                                            disabled={busy}
+                                            isDestructive
+                                            onClick={() => change(group + '/' + item.id, 'DELETE')}
+                                        >
+                                            Revoke
+                                        </Button>
+                                    )}
+                                </Flex>
+                                {rowActions.reason && (
+                                    <p className="wm-share-item-note">{rowActions.reason}</p>
+                                )}
+                            </Flex>
+                        );
+                    })
                 )}
                 {details.data.page.postType === 'page' && <ParentInitialAccessPanel pageId={details.data.page.id} />}
             </Flex>

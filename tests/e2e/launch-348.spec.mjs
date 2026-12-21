@@ -44,7 +44,7 @@ test('#348 preserves a scoped invitation across logged-out sign-in and failed re
     const pageId = await site.createPage(
         'Invitation launch brief',
         '<p>Scoped collaborator instructions 348</p>',
-        { status: 'private' }
+        { status: 'private', comment_status: 'open' }
     );
 
     const beforeMail = site.mail().length;

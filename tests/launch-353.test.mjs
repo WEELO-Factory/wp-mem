@@ -264,3 +264,106 @@ test('#353 core capabilities, parent database restrictions, password locks and t
 	assert.equal(cases.dbCommentDenied.level, 'read');
 	assert.equal(cases.dbCommentDenied.access.comment, false);
 });
+
+test('#353 scoped database draft creation, narrower object restrictions and associated media reconciliation', () => {
+	const cases = runPhp(`
+		echo json_encode([
+			'creatorDraftWithDbEdit' => wp_mem_permissions_evaluate_context([
+				'userId' => 3, 'postType' => 'wp_mem_record', 'postStatus' => 'draft',
+				'isRecord' => true, 'isAuthor' => true, 'parentReadable' => true, 'parentEditable' => true,
+				'coreEdit' => false, 'coreRead' => false,
+			]),
+			'creatorDraftAfterDowngradeToView' => wp_mem_permissions_evaluate_context([
+				'userId' => 3, 'postType' => 'wp_mem_record', 'postStatus' => 'draft',
+				'isRecord' => true, 'isAuthor' => true, 'parentReadable' => true, 'parentEditable' => false,
+				'parentGranted' => true, 'coreEdit' => false, 'coreRead' => false,
+			]),
+			'otherUsersDraftHiddenDespiteDbEdit' => wp_mem_permissions_evaluate_context([
+				'userId' => 4, 'postType' => 'wp_mem_record', 'postStatus' => 'draft',
+				'isRecord' => true, 'isAuthor' => false, 'parentReadable' => true, 'parentEditable' => true,
+				'coreEdit' => false, 'coreRead' => false,
+			]),
+			'privateRecordViewGrantNotEscalatedByDbEdit' => wp_mem_permissions_evaluate_context([
+				'userId' => 3, 'postType' => 'wp_mem_record', 'postStatus' => 'private',
+				'isRecord' => true, 'isAuthor' => false, 'parentReadable' => true, 'parentEditable' => true,
+				'grantLevel' => 'view', 'coreEdit' => false, 'coreRead' => false,
+			]),
+			'workspaceRecordForDbGuestView' => wp_mem_permissions_evaluate_context([
+				'userId' => 9, 'postType' => 'wp_mem_record', 'postStatus' => 'publish',
+				'isRecord' => true, 'parentReadable' => true, 'parentGranted' => true, 'parentEditable' => false,
+				'coreEdit' => false, 'coreRead' => false,
+			]),
+			'attPrivatePageAuthorizedReader' => wp_mem_permissions_attachment_cap_decision([
+				'cap' => 'read_post', 'postType' => 'attachment', 'postStatus' => 'inherit',
+				'parentId' => 10, 'parentType' => 'page', 'parentStatus' => 'private',
+				'userId' => 3, 'canAccessAttachment' => true,
+			]),
+			'attPrivatePageDeniedReader' => wp_mem_permissions_attachment_cap_decision([
+				'cap' => 'read_post', 'postType' => 'attachment', 'postStatus' => 'inherit',
+				'parentId' => 10, 'parentType' => 'page', 'parentStatus' => 'private',
+				'userId' => 3, 'canAccessAttachment' => false,
+			]),
+			'attPrivatePageEditCapPassthrough' => wp_mem_permissions_attachment_cap_decision([
+				'cap' => 'edit_post', 'postType' => 'attachment', 'postStatus' => 'inherit',
+				'parentId' => 10, 'parentType' => 'page', 'parentStatus' => 'private',
+				'userId' => 3, 'canAccessAttachment' => true,
+			]),
+			'attPrivateStatusPassthrough' => wp_mem_permissions_attachment_cap_decision([
+				'cap' => 'read_post', 'postType' => 'attachment', 'postStatus' => 'private',
+				'parentId' => 10, 'parentType' => 'page', 'parentStatus' => 'private',
+				'userId' => 3, 'canAccessAttachment' => true,
+			]),
+			'attPublicPageNormalUserPassthrough' => wp_mem_permissions_attachment_cap_decision([
+				'cap' => 'read_post', 'postType' => 'attachment', 'postStatus' => 'inherit',
+				'parentId' => 10, 'parentType' => 'page', 'parentStatus' => 'publish',
+				'userId' => 3, 'isScopedGuest' => false, 'canAccessAttachment' => true,
+			]),
+			'attPublicPageUnsharedScopedGuestDenied' => wp_mem_permissions_attachment_cap_decision([
+				'cap' => 'read_post', 'postType' => 'attachment', 'postStatus' => 'inherit',
+				'parentId' => 10, 'parentType' => 'page', 'parentStatus' => 'publish',
+				'userId' => 9, 'isScopedGuest' => true, 'canAccessAttachment' => false,
+			]),
+			'attRecordAuthorizedReader' => wp_mem_permissions_attachment_cap_decision([
+				'cap' => 'read_post', 'postType' => 'attachment', 'postStatus' => 'inherit',
+				'parentId' => 55, 'parentType' => 'wp_mem_record', 'parentStatus' => 'publish',
+				'userId' => 3, 'canAccessAttachment' => true,
+			]),
+			'attRecordUnauthorizedReaderDenied' => wp_mem_permissions_attachment_cap_decision([
+				'cap' => 'read_post', 'postType' => 'attachment', 'postStatus' => 'inherit',
+				'parentId' => 55, 'parentType' => 'wp_mem_record', 'parentStatus' => 'publish',
+				'userId' => 3, 'canAccessAttachment' => false,
+			]),
+		], JSON_THROW_ON_ERROR);
+	`);
+
+	assert.equal(cases.creatorDraftWithDbEdit.level, 'edit');
+	assert.equal(cases.creatorDraftWithDbEdit.access.read, true);
+	assert.equal(cases.creatorDraftWithDbEdit.access.edit, true);
+	assert.equal(cases.creatorDraftWithDbEdit.access.manage, false);
+	assert.equal(cases.creatorDraftWithDbEdit.access.share, false);
+
+	assert.equal(cases.creatorDraftAfterDowngradeToView.level, 'none');
+	assert.equal(cases.creatorDraftAfterDowngradeToView.access.read, false);
+	assert.equal(cases.creatorDraftAfterDowngradeToView.access.edit, false);
+
+	assert.equal(cases.otherUsersDraftHiddenDespiteDbEdit.level, 'none');
+	assert.equal(cases.otherUsersDraftHiddenDespiteDbEdit.access.read, false);
+
+	assert.equal(cases.privateRecordViewGrantNotEscalatedByDbEdit.level, 'read');
+	assert.equal(cases.privateRecordViewGrantNotEscalatedByDbEdit.access.read, true);
+	assert.equal(cases.privateRecordViewGrantNotEscalatedByDbEdit.access.edit, false);
+
+	assert.equal(cases.workspaceRecordForDbGuestView.level, 'read');
+	assert.equal(cases.workspaceRecordForDbGuestView.access.read, true);
+	assert.equal(cases.workspaceRecordForDbGuestView.access.edit, false);
+	assert.equal(cases.workspaceRecordForDbGuestView.access.comment, false);
+
+	assert.equal(cases.attPrivatePageAuthorizedReader, 'allow');
+	assert.equal(cases.attPrivatePageDeniedReader, 'deny');
+	assert.equal(cases.attPrivatePageEditCapPassthrough, 'passthrough');
+	assert.equal(cases.attPrivateStatusPassthrough, 'passthrough');
+	assert.equal(cases.attPublicPageNormalUserPassthrough, 'passthrough');
+	assert.equal(cases.attPublicPageUnsharedScopedGuestDenied, 'deny');
+	assert.equal(cases.attRecordAuthorizedReader, 'allow');
+	assert.equal(cases.attRecordUnauthorizedReaderDenied, 'deny');
+});

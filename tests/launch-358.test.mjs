@@ -3,10 +3,14 @@ import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 import {
+    accountScopeLabel,
     groupInventoryItems,
     guestSummaryLine,
+    itemRoute,
     levelLabel,
+    objectTypeLabel,
     revokeActionLabel,
+    revokeAllNotice,
     sourceLabel,
     stateLabel,
 } from '../src/admin/guests.mjs';
@@ -448,4 +452,149 @@ test('#358 UI helpers format lifecycle labels and group paginated items cleanly'
     assert.equal(grouped.length, 1);
     assert.equal(grouped[0].items.length, 2);
     assert.equal(guestSummaryLine(grouped[0].guest), 'Active · 1 active · 1 pending · Can edit');
+
+    assert.equal(objectTypeLabel('wp_mem_db'), 'Database');
+    assert.equal(objectTypeLabel('wp_mem_record'), 'Record');
+    assert.equal(objectTypeLabel('post'), 'Post');
+    assert.equal(objectTypeLabel('page'), 'Page');
+    assert.equal(itemRoute({ pageType: 'wp_mem_db' }), 'database');
+    assert.equal(itemRoute({ pageType: 'page' }), 'read');
+    assert.equal(accountScopeLabel({ accountScope: 'guest', isGuestAccount: true }), 'Guest account');
+    assert.equal(accountScopeLabel({ accountScope: 'member', isGuestAccount: false }), 'Site member');
+    assert.equal(accountScopeLabel({ accountScope: 'invited', isGuestAccount: false }), 'Invited guest');
+
+    const incompleteNotice = revokeAllNotice({ name: 'Casey' }, { complete: false, remainingCount: 1 });
+    assert.equal(incompleteNotice.type, 'error');
+    assert.match(incompleteNotice.message, /1 record remains/);
+    const completeNotice = revokeAllNotice({ name: 'Casey' }, { complete: true, revokedCount: 2, remainingCount: 0 });
+    assert.equal(completeNotice.type, 'success');
+    assert.match(completeNotice.message, /Removed remaining access/);
+});
+
+test('#358 inventory, single revoke, bulk revoke and verification cover mixed object types including databases', () => {
+    const pages = [
+        {
+            id: 50,
+            title: 'Project Brief',
+            postType: 'page',
+            status: 'private',
+            exists: true,
+            canManage: true,
+            invites: [],
+            grants: [
+                { id: 'grt_page_50', page_id: 50, user_id: 8, email: 'guest8@example.test', level: 'view', source: 'invite', granted_at: NOW - 300, revoked_at: 0 },
+            ],
+        },
+        {
+            id: 51,
+            title: 'Client Tracker DB',
+            postType: 'wp_mem_db',
+            status: 'private',
+            exists: true,
+            canManage: true,
+            invites: [
+                { id: 'inv_db_51_pending', page_id: 51, email: 'pending@example.test', token_hash: 'db_secret_hash', level: 'edit', status: 'pending', created_at: NOW - 100, expires_at: NOW + 3600 },
+            ],
+            grants: [
+                { id: 'grt_db_51', page_id: 51, user_id: 8, email: 'guest8@example.test', level: 'edit', source: 'invite', invite_id: 'inv_db_51_acc', granted_at: NOW - 200, revoked_at: 0 },
+            ],
+        },
+        {
+            id: 52,
+            title: 'Private Record Entry',
+            postType: 'wp_mem_record',
+            status: 'private',
+            exists: true,
+            canManage: true,
+            invites: [],
+            grants: [
+                { id: 'grt_rec_52', page_id: 52, user_id: 8, email: 'guest8@example.test', level: 'view', source: 'direct', granted_at: NOW - 150, revoked_at: 0 },
+            ],
+        },
+        {
+            id: 53,
+            title: 'Other Owner Database',
+            postType: 'wp_mem_db',
+            status: 'private',
+            exists: true,
+            canManage: false,
+            invites: [],
+            grants: [
+                { id: 'grt_db_53', page_id: 53, user_id: 8, email: 'guest8@example.test', level: 'view', source: 'direct', granted_at: NOW - 100, revoked_at: 0 },
+            ],
+        },
+    ];
+
+    const inventory = runPhp(
+        'echo json_encode(wp_mem_guests_build_inventory($input["pages"], $input["options"]), JSON_THROW_ON_ERROR);',
+        {
+            pages,
+            options: {
+                now: NOW,
+                users: {
+                    8: { id: 8, email: 'guest8@example.test', name: 'Guest Eight', isGuestAccount: true, accountScope: 'guest' },
+                },
+            },
+        }
+    );
+
+    assert.equal(JSON.stringify(inventory).includes('db_secret_hash'), false);
+    assert.equal(JSON.stringify(inventory).includes('Other Owner Database'), false);
+    assert.deepEqual(
+        inventory.items.map((i) => i.pageType).sort(),
+        ['page', 'wp_mem_db', 'wp_mem_db', 'wp_mem_record']
+    );
+    const guest8 = inventory.guests.find((g) => g.guestKey === 'user:8');
+    assert.equal(guest8.isGuestAccount, true);
+    assert.equal(guest8.accountScope, 'guest');
+    assert.equal(guest8.activeCount, 3);
+    const pendingGuest = inventory.guests.find((g) => g.guestKey === 'email:pending@example.test');
+    assert.equal(pendingGuest.isGuestAccount, false);
+    assert.equal(pendingGuest.accountScope, 'invited');
+
+    // Single revocation works on wp_mem_db and denies unmanageable wp_mem_db.
+    const singleDb = runPhp(
+        'echo json_encode(wp_mem_guests_revoke_single($input["page"], "grant", "grt_db_51", $input["now"]), JSON_THROW_ON_ERROR);',
+        { page: pages[1], now: NOW }
+    );
+    assert.equal(singleDb.ok, true);
+    assert.equal(singleDb.revoked, true);
+    assert.deepEqual(singleDb.removeSharedUsers, [8]);
+
+    const deniedDb = runPhp(
+        'echo json_encode(wp_mem_guests_revoke_single($input["page"], "grant", "grt_db_53", $input["now"]), JSON_THROW_ON_ERROR);',
+        { page: pages[3], now: NOW }
+    );
+    assert.equal(deniedDb.ok, false);
+    assert.equal(deniedDb.status, 403);
+
+    // Bulk revocation covers page + wp_mem_db + wp_mem_record and reports remaining access when verification finds any.
+    const verifiedIncomplete = runPhp(
+        `
+        $saved = [];
+        $res = wp_mem_guests_revoke_all(
+            $input["pages"],
+            ["userId" => 8],
+            static function ($pid, $change) use (&$saved) {
+                $saved[] = $pid;
+                return true;
+            },
+            [
+                "now" => $input["now"],
+                "users" => [8 => ["id" => 8, "email" => "guest8@example.test", "name" => "Guest Eight", "isGuestAccount" => true]],
+                "verify" => static fn() => [
+                    "remainingCount" => 1,
+                    "remainingPages" => [["pageId" => 51, "pageTitle" => "Client Tracker DB", "pageType" => "wp_mem_db", "recordCount" => 1]],
+                ],
+            ]
+        );
+        echo json_encode(["res" => $res, "saved" => $saved], JSON_THROW_ON_ERROR);
+        `,
+        { pages, now: NOW }
+    );
+    assert.deepEqual(verifiedIncomplete.saved, [50, 51, 52], 'Must persist page, database and record, never unmanageable 53');
+    assert.equal(verifiedIncomplete.res.complete, false, 'Must not confirm complete removal when verification reports remaining access');
+    assert.equal(verifiedIncomplete.res.remainingCount, 1);
+    assert.equal(verifiedIncomplete.res.remainingPages[0].pageId, 51);
+    assert.equal(verifiedIncomplete.res.remainingPages[0].pageType, 'wp_mem_db');
 });

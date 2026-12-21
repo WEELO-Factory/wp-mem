@@ -283,4 +283,149 @@ mcp_assert( $preserved_user instanceof WP_User && in_array( 'subscriber', $prese
 wp_set_current_user( $guest2_id );
 mcp_assert( in_array( $page_a, array_column( mcp_call( 'list-shared-pages' )['pages'], 'id' ), true ), 'Unrelated guest still unaffected after bulk revoke' );
 
+// =========================================================================
+// Mixed supported object types (page + post + wp_mem_db + wp_mem_record),
+// distinct guest vs member labels, failure reporting & complete verification
+// =========================================================================
+
+wp_set_current_user( 1 );
+$admin_db = mcp_call( 'create-database', array( 'title' => 'Client Tracker DB 358', 'visibility' => 'private' ) )['database'];
+$admin_db_ws = mcp_call( 'create-record', array( 'databaseId' => $admin_db['id'], 'title' => 'Tracker Row 358', 'visibility' => 'workspace' ) )['record'];
+$admin_db_pending = mcp_call( 'create-database', array( 'title' => 'Pending DB 358', 'visibility' => 'private' ) )['database'];
+$admin_post = wp_insert_post(
+	wp_slash(
+		array(
+			'post_type'   => 'post',
+			'post_title'  => 'Private Post 358',
+			'post_status' => 'private',
+			'post_author' => 1,
+		)
+	),
+	true
+);
+mcp_assert( is_int( $admin_post ) && $admin_post > 0, 'Created private post fixture for mixed-type inventory' );
+
+// Writer creates their own private database to verify cross-manager isolation on databases too.
+wp_set_current_user( $writer_id );
+$writer_db = mcp_call( 'create-database', array( 'title' => 'Writer DB 358', 'visibility' => 'private' ) )['database'];
+
+// Admin invites a fresh scoped guest to Page A, Post, Client Tracker DB (accepted), and Pending DB (pending),
+// plus grants unrelated guest2 access to Client Tracker DB.
+wp_set_current_user( 1 );
+$mixed_guest_email = 'mixed-guest-358@example.test';
+$mix_page_inv = mcp_call( 'create-page-invite', array( 'pageId' => $page_a, 'email' => $mixed_guest_email, 'level' => 'view' ) );
+$mix_db_inv   = mcp_call( 'create-page-invite', array( 'pageId' => $admin_db['id'], 'email' => $mixed_guest_email, 'level' => 'edit' ) );
+$mix_db2_inv  = mcp_call( 'create-page-invite', array( 'pageId' => $admin_db_pending['id'], 'email' => $mixed_guest_email, 'level' => 'view' ) );
+$mix_page_tok = $extract_token( $mix_page_inv['url'], 'wp_mem_invite' );
+$mix_db_tok   = $extract_token( $mix_db_inv['url'], 'wp_mem_invite' );
+$mix_db2_tok  = $extract_token( $mix_db2_inv['url'], 'wp_mem_invite' );
+mcp_call( 'grant-page-access', array( 'pageId' => $admin_db['id'], 'userId' => $guest2_id, 'level' => 'view' ) );
+
+// Fresh guest completes onboarding via Page A, then redeems Client Tracker DB.
+wp_set_current_user( 0 );
+$mixed_onboarded = wp_mem_guest_complete_onboarding( $mix_page_tok, $page_a, 'Mixed Guest 358', 'MixedGuestPass!358' );
+mcp_assert( is_array( $mixed_onboarded ) && ! empty( $mixed_onboarded['userId'] ), 'Onboarded fresh mixed-type guest' );
+$mixed_guest_id = (int) $mixed_onboarded['userId'];
+
+wp_set_current_user( $mixed_guest_id );
+mcp_call( 'redeem-share-token', array( 'type' => 'invite', 'token' => $mix_db_tok ) );
+mcp_assert( array( (int) $admin_db['id'] ) === array_column( mcp_call( 'list-databases' )['databases'], 'id' ), 'Mixed guest has active database access' );
+
+// Admin grants mixed guest direct access to the private post as well; writer grants mixed guest Writer DB.
+wp_set_current_user( 1 );
+mcp_call( 'grant-page-access', array( 'pageId' => $admin_post, 'userId' => $mixed_guest_id, 'level' => 'view' ) );
+wp_set_current_user( $writer_id );
+mcp_call( 'grant-page-access', array( 'pageId' => $writer_db['id'], 'userId' => $mixed_guest_id, 'level' => 'view' ) );
+
+// Other managers (editor & writer) cannot see or revoke Admin's database guest entries.
+wp_set_current_user( 2 );
+mcp_denied( 'list-guest-access', array( 'pageId' => $admin_db['id'] ), 403 );
+mcp_assert( empty( mcp_call( 'list-guest-access', array( 'guest' => $mixed_guest_email ) )['items'] ), 'Non-owner editor cannot see Admin database guest entries' );
+
+wp_set_current_user( $writer_id );
+$writer_mixed = mcp_call( 'list-guest-access', array( 'guest' => $mixed_guest_email ) );
+mcp_assert( array( (int) $writer_db['id'] ) === array_column( $writer_mixed['items'], 'pageId' ), 'Writer sees only own database in guest inventory' );
+mcp_denied( 'list-guest-access', array( 'pageId' => $admin_db['id'] ), 403 );
+
+// Admin inventory shows ALL manageable types (page, post, wp_mem_db active + pending) and distinguishes Guest vs Member.
+wp_set_current_user( 1 );
+$admin_mixed_inv = mcp_call( 'list-guest-access', array( 'guest' => $mixed_guest_email ) );
+$mixed_types     = array_values( array_unique( array_column( $admin_mixed_inv['items'], 'pageType' ) ) );
+sort( $mixed_types );
+mcp_assert( array( 'page', 'post', 'wp_mem_db' ) === $mixed_types, 'Owner inventory includes page, post and database entries' );
+mcp_assert( in_array( (int) $admin_db['id'], array_column( $admin_mixed_inv['items'], 'pageId' ), true ), 'Active database grant appears in owner inventory' );
+mcp_assert( in_array( (int) $admin_db_pending['id'], array_column( $admin_mixed_inv['items'], 'pageId' ), true ), 'Pending database invite appears in owner inventory' );
+$mixed_summary = $admin_mixed_inv['guests'][0] ?? array();
+mcp_assert( 'guest' === ( $mixed_summary['accountScope'] ?? '' ) && true === ( $mixed_summary['isGuestAccount'] ?? false ), 'Scoped guest summary carries distinct guest account label' );
+
+$member_inv_check = mcp_call( 'list-guest-access', array( 'guest' => 'reader@example.test' ) );
+$member_summary   = $member_inv_check['guests'][0] ?? array();
+mcp_assert( 'member' === ( $member_summary['accountScope'] ?? '' ) && false === ( $member_summary['isGuestAccount'] ?? true ), 'Existing member summary stays distinct from scoped guest' );
+
+// Single-item revoke on a database grant removes DB access while preserving page and post access.
+$db_grant_entry = array_values(
+	array_filter(
+		$admin_mixed_inv['items'],
+		static fn( $item ) => 'grant' === $item['recordKind'] && (int) $admin_db['id'] === (int) $item['pageId']
+	)
+)[0] ?? null;
+mcp_assert( is_array( $db_grant_entry ), 'Found active database grant entry in inventory' );
+
+$rev_single_db = mcp_call(
+	'revoke-guest-item',
+	array(
+		'pageId'     => $admin_db['id'],
+		'recordKind' => 'grant',
+		'recordId'   => $db_grant_entry['recordId'],
+	)
+);
+mcp_assert( true === $rev_single_db['revoked'] && 'ended' === $rev_single_db['state'], 'Single database revocation succeeded' );
+
+wp_set_current_user( $mixed_guest_id );
+mcp_denied( 'get-database', array( 'databaseId' => $admin_db['id'] ), 403 );
+mcp_denied( 'get-record', array( 'databaseId' => $admin_db['id'], 'recordId' => $admin_db_ws['id'] ), 403 );
+mcp_assert( ! in_array( (int) $admin_db['id'], (array) get_user_option( 'wp_mem_shared_pages', $mixed_guest_id ), true ), 'Revoked database removed from shared index immediately' );
+mcp_assert( in_array( $page_a, array_column( mcp_call( 'list-shared-pages' )['pages'], 'id' ), true ), 'Shared page remains usable after single database revoke' );
+
+// Re-grant Client Tracker DB, then simulate persistence failure on the DB during revoke-all:
+// MUST NOT confirm complete removal; must report remaining access instead!
+wp_set_current_user( 1 );
+mcp_call( 'grant-page-access', array( 'pageId' => $admin_db['id'], 'userId' => $mixed_guest_id, 'level' => 'view' ) );
+
+$fail_db_revoke = static function ( $result, $id, $key ) use ( $admin_db ) {
+	return (int) $admin_db['id'] === (int) $id && '_wp_mem_sharing_grants' === $key ? false : $result;
+};
+add_filter( 'update_post_metadata', $fail_db_revoke, 10, 3 );
+$partial_req = new WP_REST_Request( 'POST', '/wp-mem/v1/guests/revoke-all' );
+$partial_req->set_header( 'Content-Type', 'application/json' );
+$partial_req->set_body( wp_json_encode( array( 'email' => $mixed_guest_email ) ) );
+$partial_res = rest_do_request( $partial_req );
+remove_filter( 'update_post_metadata', $fail_db_revoke, 10 );
+mcp_assert( 500 === $partial_res->get_status(), 'Incomplete bulk revocation fails rather than confirming complete removal' );
+$partial_data = $partial_res->as_error()->get_error_data();
+mcp_assert( false === ( $partial_data['result']['complete'] ?? true ) && (int) ( $partial_data['result']['remainingCount'] ?? 0 ) >= 1, 'Incomplete bulk revocation reports remaining access count' );
+mcp_assert( in_array( (int) $admin_db['id'], array_column( $partial_data['result']['remainingPages'] ?? array(), 'pageId' ), true ), 'Incomplete bulk revocation identifies the remaining database' );
+
+// Retry revoke-all cleanly -> verifies 0 remaining access across all manageable types (including DB).
+$final_bulk = mcp_call( 'revoke-guest-access', array( 'email' => $mixed_guest_email ) );
+mcp_assert( true === $final_bulk['complete'] && 0 === (int) $final_bulk['remainingCount'] && empty( $final_bulk['remainingPages'] ), 'Retry revoke-all completes with zero verified remaining access' );
+mcp_assert( in_array( (int) $admin_db['id'], $final_bulk['revokedPages'], true ), 'Retry revoke-all revoked the remaining database grant' );
+
+// Fresh reads as mixed guest confirm Admin's page, post, active DB, and pending DB invite are all denied,
+// while WP account is preserved and Writer's DB was left untouched by Admin? (Admin has manage_options so Admin manages all!)
+wp_set_current_user( $mixed_guest_id );
+mcp_assert( empty( mcp_call( 'list-shared-pages' )['pages'] ), 'Mixed guest has zero remaining shared pages' );
+mcp_assert( empty( mcp_call( 'list-databases' )['databases'] ), 'Mixed guest has zero remaining shared databases' );
+mcp_assert( empty( wp_mem_sharing_get_shared_page_ids( $mixed_guest_id ) ), 'Mixed guest shared index is completely empty' );
+mcp_denied( 'get-document', array( 'pageId' => $page_a ), 403 );
+mcp_denied( 'get-document', array( 'pageId' => $admin_post ), 403 );
+mcp_denied( 'get-database', array( 'databaseId' => $admin_db['id'] ), 403 );
+mcp_denied( 'redeem-share-token', array( 'type' => 'invite', 'token' => $mix_db2_tok ), 403 );
+mcp_assert( get_userdata( $mixed_guest_id ) instanceof WP_User, 'Mixed guest WordPress account preserved' );
+
+// Unrelated guest2 still retains access to Admin's Client Tracker DB!
+wp_set_current_user( $guest2_id );
+mcp_assert( in_array( (int) $admin_db['id'], array_column( mcp_call( 'list-databases' )['databases'], 'id' ), true ), 'Unrelated guest retains database access after mixed guest removal' );
+
+wp_set_current_user( 1 );
 mcp_feature( 358 );
