@@ -1,20 +1,20 @@
 # wp-mem · Notion parity
 
-[wp-mem 0.0.8](https://github.com/WEELO-Factory/wp-mem/tree/c1bec4c19b029c8597c4da8019383954b0ba342f) · 2026-12-21 12:29 UTC · [Refresh runs](https://github.com/WEELO-Factory/wp-mem/actions/workflows/parity.yml) · [History](https://github.com/WEELO-Factory/wp-mem/commits/parity/) · [Download interactive dashboard](https://github.com/WEELO-Factory/wp-mem/raw/refs/heads/parity/index.html)
+[wp-mem 0.0.8](https://github.com/WEELO-Factory/wp-mem/tree/c1bec4c19b029c8597c4da8019383954b0ba342f) · 2026-12-21 12:30 UTC · [Refresh runs](https://github.com/WEELO-Factory/wp-mem/actions/workflows/parity.yml) · [History](https://github.com/WEELO-Factory/wp-mem/commits/parity/) · [Download interactive dashboard](https://github.com/WEELO-Factory/wp-mem/raw/refs/heads/parity/index.html)
 
-**24 of 326 verified** · 88 features tracked · 64 issues completed · 162/255 QA checks confirmed
+**25 of 326 verified** · 88 features tracked · 63 issues completed · 169/255 QA checks confirmed
 
 ![Parity status by scope, with exact counts in the following table](overview.svg)
 
 | Scope | Features | Verified | Needs QA | Open | Gap | Untracked |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| All features | 326 | **24** | 40 | 0 | 24 | 238 |
-| Launch | 88 | **24** | 40 | 0 | 24 | 0 |
+| All features | 326 | **25** | 38 | 1 | 24 | 238 |
+| Launch | 88 | **25** | 38 | 1 | 24 | 0 |
 | Must-have | 73 | **23** | 26 | 0 | 24 | 0 |
 | Nice-to-have | 185 | **0** | 0 | 0 | 0 | 185 |
-| Settings & admin | 68 | **1** | 14 | 0 | 0 | 53 |
+| Settings & admin | 68 | **2** | 12 | 1 | 0 | 53 |
 
-Launch combines must-haves and launch settings. It overlaps the other groups. **24/88 launch features verified.** [Browse launch settings](#launch-queue) · [Must-haves](#must-have--73) · [Full catalog](https://github.com/WEELO-Factory/wp-mem/blob/main/FEATURES.md)
+Launch combines must-haves and launch settings. It overlaps the other groups. **25/88 launch features verified.** [Browse launch settings](#launch-queue) · [Must-haves](#must-have--73) · [Full catalog](https://github.com/WEELO-Factory/wp-mem/blob/main/FEATURES.md)
 
 **Test run** · 496 passed · 0 failed · 0 skipped. Of those, 442 passing tests link directly to catalog issues. [See the tests](https://github.com/WEELO-Factory/wp-mem/tree/c1bec4c19b029c8597c4da8019383954b0ba342f/tests)
 
@@ -462,12 +462,12 @@ Every launch feature has an issue.
 ## Settings & admin · 68
 
 <details>
-<summary><strong>Accounts and personal preferences</strong> · 1/8 verified · 5 tracked</summary>
+<summary><strong>Accounts and personal preferences</strong> · 2/8 verified · 5 tracked</summary>
 
 | Notion | Feature | Status | WP core | Tests passed | QA checks | GitHub |
 | --- | --- | --- | --- | ---: | ---: | --- |
-| [001](https://www.notion.com/product/all-features#feature-Y7gn95MR3MmG6mBWaRzdS) | **Launch** · Personal account controls | Needs QA | [Yes](https://wordpress.org/documentation/article/users-your-profile-screen/) | 6/6 | 0/4 | [#347](https://github.com/WEELO-Factory/wp-mem/issues/347) |
-| [170](https://www.notion.com/product/all-features#feature-gdbdgNqlwutcBzlJKNDG3) | **Launch** · Sign-in options | Needs QA | [Partial](https://github.com/WordPress/WordPress/blob/7.2/wp-includes/default-filters.php#L530-L532) | 6/6 | 0/4 | [#348](https://github.com/WEELO-Factory/wp-mem/issues/348) |
+| [001](https://www.notion.com/product/all-features#feature-Y7gn95MR3MmG6mBWaRzdS) | **Launch** · Personal account controls | Verified | [Yes](https://wordpress.org/documentation/article/users-your-profile-screen/) | 6/6 | 4/4 | [#347](https://github.com/WEELO-Factory/wp-mem/issues/347) |
+| [170](https://www.notion.com/product/all-features#feature-gdbdgNqlwutcBzlJKNDG3) | **Launch** · Sign-in options | Open | [Partial](https://github.com/WordPress/WordPress/blob/7.2/wp-includes/default-filters.php#L530-L532) | 6/6 | 3/4 | [#348](https://github.com/WEELO-Factory/wp-mem/issues/348) |
 | [306](https://www.notion.com/product/all-features#feature-4QfFIv2EVfXEFs28gUr49H) | **Launch** · A second verification step at sign-in | Needs QA | [No](https://developer.wordpress.org/advanced-administration/security/hardening/) | 6/6 | 0/4 | [#349](https://github.com/WEELO-Factory/wp-mem/issues/349) |
 | [269](https://www.notion.com/product/all-features#feature-5xS10mpnSrCk6G8uUfBLgM) | **Launch** · Review devices and end sessions | Verified | [Partial](https://github.com/WordPress/WordPress/blob/7.2/wp-admin/user-edit.php#L784-L823) | 7/7 | 4/4 | [#350](https://github.com/WEELO-Factory/wp-mem/issues/350) |
 | [200](https://www.notion.com/product/all-features#feature-nLvouLepKVbfGkO6VDan5) | **Launch** · Choose notification channels and events | Needs QA | [Partial](https://wordpress.org/documentation/article/settings-discussion-screen/) | 5/5 | 0/4 | [#351](https://github.com/WEELO-Factory/wp-mem/issues/351) |
