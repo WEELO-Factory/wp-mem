@@ -491,8 +491,12 @@ test('#33 captures a task with due date into a chosen database without leaving t
     await expect(page.locator('#wm-content')).not.toContainText('Finalize DNS cutover');
 });
 
-test('#33 switching to Task by keyboard explains missing databases and preserves the draft', async ({ page, site }) => {
-    await site.open(page);
+test('#33 switching to Task by keyboard explains missing databases, sets up a task database or requests access, and preserves the draft (#386)', async ({
+    page,
+    site,
+}) => {
+    const planId = await site.createPage('Workshop Plan', '<p>Planning notes for upcoming sessions.</p>');
+    await site.open(page, `read/${planId}`);
     await page.locator('#wm-sidebar [data-wm-action="capture"]').click();
     const dialog = page.getByRole('dialog', { name: 'Quick capture' });
     const note = dialog.getByRole('radio', { name: 'Note' });
@@ -535,6 +539,220 @@ test('#33 switching to Task by keyboard explains missing databases and preserves
     await page.locator('#wm-sidebar [data-wm-action="capture"]').click();
     await expect(dialog).toContainText('Tasks need a database you can edit');
     await expect(save).toBeDisabled();
+    await dialog.getByRole('button', { name: 'Cancel' }).click();
+
+    // #386 path A: create a task database directly from Quick capture on a planning page without losing owner/due date.
+    await site.open(page, `read/${planId}`);
+    await page.locator('#wm-sidebar [data-wm-action="capture"]').click();
+    await dialog.getByRole('radio', { name: 'Task' }).check();
+    await expect(dialog).toContainText('Tasks need a database you can edit');
+    await expect(save).toBeDisabled();
+
+    await dialog.getByLabel('Title').fill('Confirm workshop handouts');
+    await dialog.getByLabel('Details').fill('Check print quantities for all sessions.');
+    await dialog.getByLabel('Owner (optional)').selectOption({ label: 'editor' });
+    await dialog.getByLabel('Due date').fill('2026-07-10');
+
+    await dialog.getByRole('button', { name: 'Create database', exact: true }).click();
+    await dialog.getByLabel('Database name', { exact: true }).fill('Workshop Prep');
+    await dialog.getByRole('button', { name: 'Create and select', exact: true }).click();
+
+    await expect(page).toHaveURL(new RegExp(`#/read/${planId}$`));
+    await expect(dialog.getByLabel('Title')).toHaveValue('Confirm workshop handouts');
+    await expect(dialog.getByLabel('Details')).toHaveValue('Check print quantities for all sessions.');
+    await expect(dialog.getByLabel('Due date')).toHaveValue('2026-07-10');
+    await expect(dialog.getByLabel('Database')).toBeVisible();
+    await expect(save).toBeEnabled();
+    await save.click();
+
+    await expect(dialog).toHaveCount(0);
+    await expect(page).toHaveURL(new RegExp(`#/read/${planId}$`));
+    await expect(page.locator('.wm-notifications')).toContainText('Saved “Confirm workshop handouts”.');
+
+    await sidebarPanel(page, 'Databases').getByRole('button', { name: 'Workshop Prep', exact: true }).click();
+    await expect(page.locator('#wm-content')).toContainText('Confirm workshop handouts');
+    await expect(page.locator('#wm-content')).toContainText('editor');
+    await expect(page.locator('#wm-content')).toContainText('2026-07-10');
+    const prepDbId = Number(page.url().match(/#\/database\/(\d+)/)[1]);
+
+    // #386 path B: request access to a read-only database without leaking private DBs, then resume after grant.
+    await site.post('/wp-mem/v1/databases', { title: 'Private Admin Tracker', visibility: 'private' });
+    const writer = await site.post('/wp/v2/users', {
+        username: 'planner',
+        email: 'planner@example.test',
+        password: process.env.WP_MEM_E2E_PASSWORD,
+        roles: ['page_writer'],
+    });
+
+    const writerPage = await site.login('planner');
+    await site.open(writerPage, `read/${planId}`);
+    await writerPage.locator('#wm-sidebar [data-wm-action="capture"]').click();
+    const writerDialog = writerPage.getByRole('dialog', { name: 'Quick capture' });
+    await writerDialog.getByRole('radio', { name: 'Task' }).check();
+    await writerDialog.getByLabel('Title').fill('Verify projector adapters');
+    await writerDialog.getByLabel('Details').fill('Pack spare USB-C adapters.');
+    await writerDialog.getByLabel('Owner (optional)').selectOption({ label: 'planner' });
+    await writerDialog.getByLabel('Due date').fill('2026-07-12');
+    await expect(writerDialog).not.toContainText('Private Admin Tracker');
+
+    await writerDialog.getByRole('button', { name: 'Request access', exact: true }).click();
+    await writerDialog.getByLabel('Choose collection', { exact: true }).selectOption(String(prepDbId));
+    await writerDialog.getByLabel('Request note (optional)').fill('Need to add workshop tasks.');
+    await writerDialog.getByRole('button', { name: 'Send request', exact: true }).click();
+
+    await expect(writerDialog).toContainText('Access request sent');
+    await expect(writerDialog.getByLabel('Title')).toHaveValue('Verify projector adapters');
+    await expect(writerDialog.getByLabel('Details')).toHaveValue('Pack spare USB-C adapters.');
+    await expect(writerDialog.getByLabel('Due date')).toHaveValue('2026-07-12');
+    expect(site.mail().some((m) => m.to === 'admin@example.test' && /access/i.test(m.subject))).toBe(true);
+
+    // Admin sees the request in Inbox and grants edit access.
+    await site.open(page, 'inbox');
+    await expect(page.locator('#wm-content')).toContainText('Workshop Prep');
+    await site.post(`/wp-mem/v1/sharing/pages/${prepDbId}/grants`, { user_id: writer.id, level: 'edit' });
+
+    // Writer checks access right in Quick capture and finishes saving without starting over.
+    await writerDialog.getByRole('button', { name: 'Check access', exact: true }).click();
+    await expect(writerDialog.getByLabel('Database')).toBeVisible();
+    await writerDialog.getByLabel('Database').selectOption(String(prepDbId));
+    await expect(writerDialog.getByLabel('Title')).toHaveValue('Verify projector adapters');
+    await expect(writerDialog.getByLabel('Details')).toHaveValue('Pack spare USB-C adapters.');
+    await writerDialog.getByRole('button', { name: 'Save', exact: true }).click();
+
+    await expect(writerDialog).toHaveCount(0);
+    await expect(writerPage).toHaveURL(new RegExp(`#/read/${planId}$`));
+    await expect(writerPage.locator('.wm-notifications')).toContainText('Saved “Verify projector adapters”.');
+});
+
+test('#33 surfaces accessible existing notes and updates one intentionally without overwriting (#381)', async ({
+    page,
+    site,
+}) => {
+    const planId = await site.createPage('Workshop Plan', '<p>Active planning document.</p>');
+    await site.createPage('Shared instructor brief overview', '<p>Shared reference for instructors.</p>');
+    await site.createPage('Confidential instructor brief budget', '<p>Admin private budget.</p>', { status: 'private' });
+
+    await site.open(page, `read/${planId}`);
+    await page.locator('#wm-sidebar [data-wm-action="capture"]').click();
+    const dialog = page.getByRole('dialog', { name: 'Quick capture' });
+
+    // First capture saves a follow-up draft note.
+    await dialog.getByLabel('Title').fill('Follow up on instructor brief for Sam');
+    await dialog.getByLabel('Details').fill('Confirm room setup and schedule with Sam.');
+    await dialog.getByRole('button', { name: 'Save', exact: true }).click();
+    await expect(dialog).toHaveCount(0);
+    await expect(page).toHaveURL(new RegExp(`#/read/${planId}$`));
+
+    // Later visit: capturing the same commitment with a shorter title surfaces the existing follow-up.
+    await reloadWorkspace(page);
+    await page.locator('#wm-sidebar [data-wm-action="capture"]').click();
+    const suggestions = page.waitForRequest(request =>
+        decodeURIComponent(request.url()).includes('/capture/matches')
+    );
+    await dialog.getByLabel('Title').fill('Instructor brief');
+    await dialog.getByLabel('Details').fill('Add slide deck link and arrival checklist.');
+    const request = await suggestions;
+    expect(request.method()).toBe('POST');
+    expect(request.url()).not.toMatch(/[?&](title|text)=/);
+    expect(request.postDataJSON().title).toBe('Instructor brief');
+
+    const matchesRegion = dialog.locator('[data-wm-capture-matches]');
+    await expect(matchesRegion).toBeVisible();
+    const existingRow = matchesRegion.locator('[data-wm-capture-match]').filter({
+        hasText: 'Follow up on instructor brief for Sam',
+    });
+    await expect(existingRow).toBeVisible();
+
+    // Selecting Update this preserves draft, toggles cleanly back and forth, and appends without overwriting.
+    await existingRow.getByRole('button', { name: 'Update this', exact: true }).click();
+    await expect(dialog).toContainText('Updating “Follow up on instructor brief for Sam”');
+    await expect(dialog.getByRole('button', { name: 'Update existing', exact: true })).toBeEnabled();
+    await dialog.getByRole('button', { name: 'Create new instead', exact: true }).click();
+    await expect(dialog.getByLabel('Title')).toHaveValue('Instructor brief');
+    await expect(dialog.getByLabel('Details')).toHaveValue('Add slide deck link and arrival checklist.');
+    await expect(dialog.getByRole('button', { name: 'Save', exact: true })).toBeEnabled();
+
+    await existingRow.getByRole('button', { name: 'Update this', exact: true }).click();
+    await dialog.getByRole('button', { name: 'Update existing', exact: true }).click();
+
+    await expect(dialog).toHaveCount(0);
+    await expect(page).toHaveURL(new RegExp(`#/read/${planId}$`));
+    await expect(page.locator('.wm-notifications')).toContainText('Updated “Follow up on instructor brief for Sam”.');
+
+    // Only one follow-up page appears in Personal, Home, and Search (no duplicate shorter-title page).
+    const followupMatches = sidebarPanel(page, 'Personal')
+        .locator('[data-wm-action="tree-open"]')
+        .filter({ hasText: /instructor brief/i });
+    await expect(followupMatches).toHaveText([
+        'Confidential instructor brief budget',
+        'Follow up on instructor brief for Sam',
+    ]);
+    await expect(
+        sidebarPanel(page, 'Personal').getByRole('button', { name: 'Instructor brief', exact: true })
+    ).toHaveCount(0);
+
+    await page.locator('#wm-sidebar [data-wm-action="home"]').click();
+    await expect(page.locator('#wm-content')).toContainText('Follow up on instructor brief for Sam');
+    await expect(
+        page.locator('#wm-content .components-menu-item__button').filter({ hasText: /^Instructor brief$/ })
+    ).toHaveCount(0);
+
+    await sidebarPanel(page, 'Personal')
+        .getByRole('button', { name: 'Follow up on instructor brief for Sam', exact: true })
+        .click();
+    const noteId = Number(page.url().match(/#\/read\/(\d+)/)[1]);
+    await expect(page.locator('#wm-content h1')).toHaveText('Follow up on instructor brief for Sam');
+    await expect(page.locator('.wm-doc-body')).toContainText('Confirm room setup and schedule with Sam.');
+    await expect(page.locator('.wm-doc-body')).toContainText('Add slide deck link and arrival checklist.');
+
+    // Concurrent edit conflict rejects stale update with 409, preserves draft, and lets user adopt latest version.
+    await site.open(page, `read/${planId}`);
+    await page.locator('#wm-sidebar [data-wm-action="capture"]').click();
+    await dialog.getByLabel('Title').fill('Instructor brief');
+    await dialog.getByLabel('Details').fill('Confirm microphone batteries.');
+    const conflictRow = dialog
+        .locator('[data-wm-capture-match]')
+        .filter({ hasText: 'Follow up on instructor brief for Sam' });
+    await expect(conflictRow).toBeVisible();
+    await conflictRow.getByRole('button', { name: 'Update this', exact: true }).click();
+
+    await site.post(`/wp-mem/v1/document/${noteId}`, {
+        content:
+            '<!-- wp:paragraph --><p>Confirm room setup and schedule with Sam.</p><!-- /wp:paragraph -->\n\n<!-- wp:paragraph --><p>Concurrent reviewer addition.</p><!-- /wp:paragraph -->',
+    });
+
+    await dialog.getByRole('button', { name: 'Update existing', exact: true }).click();
+    await expect(dialog).toBeVisible();
+    await expect(dialog).toContainText('changed while you were reviewing it');
+    await expect(dialog.getByLabel('Details')).toHaveValue('Confirm microphone batteries.');
+    await conflictRow.getByRole('button', { name: 'Use latest version', exact: true }).click();
+    await dialog.getByRole('button', { name: 'Update existing', exact: true }).click();
+    await expect(dialog).toHaveCount(0);
+
+    await site.open(page, `read/${noteId}`);
+    await expect(page.locator('.wm-doc-body')).toContainText('Concurrent reviewer addition.');
+    await expect(page.locator('.wm-doc-body')).toContainText('Confirm microphone batteries.');
+
+    // Permissions: a page_writer sees readable shared pages as read-only and never sees admin drafts or private pages.
+    await site.post('/wp/v2/users', {
+        username: 'collaborator',
+        email: 'collaborator@example.test',
+        password: process.env.WP_MEM_E2E_PASSWORD,
+        roles: ['page_writer'],
+    });
+    const writerPage = await site.login('collaborator');
+    await site.open(writerPage, `read/${planId}`);
+    await writerPage.locator('#wm-sidebar [data-wm-action="capture"]').click();
+    const writerDialog = writerPage.getByRole('dialog', { name: 'Quick capture' });
+    await writerDialog.getByLabel('Title').fill('Instructor brief');
+    const sharedRow = writerDialog
+        .locator('[data-wm-capture-match]')
+        .filter({ hasText: 'Shared instructor brief overview' });
+    await expect(sharedRow).toBeVisible();
+    await expect(sharedRow).toContainText('Read-only');
+    await expect(sharedRow.getByRole('button', { name: 'Update this' })).toHaveCount(0);
+    await expect(writerDialog).not.toContainText('Follow up on instructor brief for Sam');
+    await expect(writerDialog).not.toContainText('Confidential instructor brief budget');
 });
 
 test('#33 hides Quick capture from read-only users and ignores its keyboard shortcut', async ({ site }) => {

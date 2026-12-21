@@ -29,8 +29,9 @@ export function useRequest(app, path, refresh = 0, delay = 0, keepPrevious = fal
         }
         const controller = new AbortController();
         const { signal } = controller;
+        // A memoized loader lets read-only queries carry private inputs in a request body.
         const read = () =>
-            app.api(path, { signal }).then(
+            (typeof path === 'function' ? path(signal) : app.api(path, { signal })).then(
                 (data) => {
                     if (!signal.aborted) set({ path, refresh, serial, data });
                 },

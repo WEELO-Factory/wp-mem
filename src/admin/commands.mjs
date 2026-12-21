@@ -17,13 +17,40 @@ export const noteGuidance =
     'Your note will be saved as a draft page under Personal. You and anyone who can edit the draft can read it. To give others access, open the saved page and choose Share.';
 
 export const taskGuidance =
-    'Tasks need a database you can edit. Choose New database in the sidebar or ask a site administrator for edit access.';
+    'Tasks need a database you can edit. Choose New database in Quick capture or the sidebar, or request access from a site administrator.';
 
 export function canSaveCapture(draft, destinations) {
     if (destinations?.canCreate === false || (!draft.title.trim() && !draft.text.trim())) return false;
+    if (Number(draft.targetId) > 0) return draft.targetCanEdit !== false;
     if (draft.kind === 'note') return true;
     // A draft survives closing the dialog, but its selected database may no longer be writable.
     return Boolean(destinations?.databases.some((db) => db.id === Number(draft.databaseId)));
+}
+
+export function captureMatchQuery(draft) {
+    if (!draft || typeof draft !== 'object') return null;
+    const title = typeof draft.title === 'string' ? draft.title.trim() : '';
+    const text = typeof draft.text === 'string' ? draft.text.trim() : '';
+    if (title.length < 2 && text.length < 2) return null;
+    return {
+        title,
+        text,
+        kind: draft.kind === 'task' ? 'task' : 'note',
+        databaseId: draft.kind === 'task' ? Number(draft.databaseId) || 0 : 0,
+    };
+}
+
+export function captureSubmitLabel(draft) {
+    return Number(draft?.targetId) > 0 ? 'Update existing' : 'Save';
+}
+
+export function canCreateCaptureDatabase(destinations) {
+    if (!destinations || destinations.canCreate === false) return false;
+    return destinations.canCreateDatabase !== undefined ? Boolean(destinations.canCreateDatabase) : Boolean(destinations.canCreate);
+}
+
+export function canRequestCaptureAccess(destinations) {
+    return Boolean(destinations && destinations.canCreate !== false && destinations.canRequestAccess);
 }
 
 /**
@@ -137,6 +164,34 @@ export function inboxTarget(item) {
         return null;
     }
     return { scope, threadId };
+}
+
+/**
+ * Resolve workspace navigation for an inbox notification item (#67, #68, #386).
+ *
+ * @param {object|null|undefined} item
+ * @returns {{ view: 'database', id: number } | { view: 'databases' } | { view: 'read', id: number, options?: { scope: 'comment'|'note', threadId: string } } | null}
+ */
+export function inboxNavigation(item) {
+    if (!item || typeof item !== 'object') {
+        return null;
+    }
+    const route = item.route && typeof item.route === 'object' ? item.route : null;
+    if (route?.view === 'database') {
+        const dbId = Number(route.id ?? item.pageId);
+        if (Number.isSafeInteger(dbId) && dbId > 0) {
+            return { view: 'database', id: dbId };
+        }
+    }
+    if (route?.view === 'databases') {
+        return { view: 'databases' };
+    }
+    const pageId = Number(item.pageId ?? route?.id);
+    if (!Number.isSafeInteger(pageId) || pageId <= 0) {
+        return null;
+    }
+    const target = inboxTarget(item);
+    return target ? { view: 'read', id: pageId, options: target } : { view: 'read', id: pageId };
 }
 
 /**
@@ -310,8 +365,11 @@ export function buildHelpTopics(options = {}) {
             steps: canCreate
                 ? [
                       `Press ${shiftMod}K (or click Quick capture) to jot down a note or task without losing your current page.`,
+                      'Review matching existing notes shown while typing to append follow-up details intentionally without overwriting existing content.',
                       noteGuidance,
-                      ...(hasDatabases ? ['Choose Task and select a database to save a To do item.', taskGuidance] : []),
+                      ...(hasDatabases
+                          ? ['Choose Task and select a database, owner, and due date to save a To do item.', taskGuidance]
+                          : []),
                       `Press ${shiftMod}U (or click Inbox) to review permitted updates and mark them read.`,
                   ]
                 : [

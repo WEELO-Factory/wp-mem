@@ -5,8 +5,13 @@ import { test } from 'node:test';
 import { createWorkspace, normalizeDiscussionTarget, parseRoute } from '../src/admin/boot.mjs';
 import {
     buildHelpTopics,
+    canCreateCaptureDatabase,
+    canRequestCaptureAccess,
     canSaveCapture,
+    captureMatchQuery,
+    captureSubmitLabel,
     filterCommands,
+    inboxNavigation,
     inboxTarget,
     searchResultNavigation,
 } from '../src/admin/commands.mjs';
@@ -304,6 +309,192 @@ test('#33 tasks need a current, editable database while notes can be saved witho
     assert.equal(canSaveCapture(task, { canCreate: true, databases: [{ id: 18 }] }), false);
     assert.equal(canSaveCapture({ ...task, kind: 'note' }, { canCreate: true, databases: [] }), true);
     assert.equal(canSaveCapture({ ...task, kind: 'note' }, { canCreate: false, databases: [] }), false);
+});
+
+test('#33 capture draft helpers distinguish intentional updates from new captures (#381)', () => {
+    const destinations = { canCreate: true, databases: [] };
+    const base = { kind: 'note', title: 'Instructor brief', text: 'Add arrival checklist.', databaseId: 0 };
+    assert.deepEqual(captureMatchQuery(base), {
+        title: 'Instructor brief',
+        text: 'Add arrival checklist.',
+        kind: 'note',
+        databaseId: 0,
+    });
+    assert.equal(captureMatchQuery({ kind: 'note', title: ' ', text: 'a', databaseId: 0 }), null);
+    assert.equal(captureSubmitLabel(base), 'Save');
+    assert.equal(captureSubmitLabel({ ...base, targetId: 19 }), 'Update existing');
+    assert.equal(canSaveCapture({ ...base, kind: 'task', targetId: 19, targetCanEdit: true }, destinations), true);
+    assert.equal(canSaveCapture({ ...base, kind: 'note', targetId: 19, targetCanEdit: false }, destinations), false);
+    assert.equal(canSaveCapture({ ...base, title: ' ', text: ' ', targetId: 19, targetCanEdit: true }, destinations), false);
+    assert.equal(canSaveCapture({ ...base, targetId: 19, targetCanEdit: true }, { canCreate: false, databases: [] }), false);
+});
+
+test('#33 capture matching scores shorter titles and builds non-overwriting append blocks (#381)', () => {
+    const file = fileURLToPath(new URL('../includes/commands.php', import.meta.url));
+    const runPhp = (code, payload) =>
+        JSON.parse(
+            execFileSync(
+                'php',
+                [
+                    '-r',
+                    `
+                    define('ABSPATH', dirname($argv[1]) . '/');
+                    function esc_html($s) { return htmlspecialchars((string) $s, ENT_QUOTES, 'UTF-8'); }
+                    require $argv[1];
+                    $input = json_decode(stream_get_contents(STDIN), true, 512, JSON_THROW_ON_ERROR);
+                    ${code}
+                    `,
+                    file,
+                ],
+                { input: JSON.stringify(payload), encoding: 'utf8' }
+            )
+        );
+
+    const scores = runPhp(
+        `
+        if (!function_exists('wp_mem_commands_score_capture_match')) {
+            fwrite(STDERR, 'Missing wp_mem_commands_score_capture_match');
+            exit(2);
+        }
+        $out = array();
+        foreach ($input['cases'] as $name => $case) {
+            $out[$name] = wp_mem_commands_score_capture_match($case['draft'], $case['candidate']);
+        }
+        echo json_encode($out, JSON_THROW_ON_ERROR);
+        `,
+        {
+            cases: {
+                shorterTitle: {
+                    draft: {
+                        kind: 'note',
+                        title: 'Instructor brief',
+                        text: 'Add slide deck link for Sam.',
+                        databaseId: 0,
+                    },
+                    candidate: {
+                        type: 'page',
+                        title: 'Follow up on instructor brief for Sam',
+                        body: 'Confirm room setup and schedule.',
+                        fieldsText: '',
+                        context: 'Personal',
+                        databaseId: 0,
+                        captured: true,
+                    },
+                },
+                reorderedTokens: {
+                    draft: {
+                        kind: 'note',
+                        title: 'Sam brief workshop',
+                        text: 'Share checklist.',
+                        databaseId: 0,
+                    },
+                    candidate: {
+                        type: 'page',
+                        title: 'Workshop instructor brief for Sam',
+                        body: 'Room prep.',
+                        fieldsText: '',
+                        context: 'Personal',
+                        databaseId: 0,
+                        captured: false,
+                    },
+                },
+                stopWordsOnly: {
+                    draft: {
+                        kind: 'note',
+                        title: 'For the with',
+                        text: 'and to of',
+                        databaseId: 0,
+                    },
+                    candidate: {
+                        type: 'page',
+                        title: 'Follow up for the team with notes',
+                        body: 'Notes and details to share.',
+                        fieldsText: '',
+                        context: 'Personal',
+                        databaseId: 0,
+                        captured: false,
+                    },
+                },
+                unrelated: {
+                    draft: {
+                        kind: 'note',
+                        title: 'Instructor brief',
+                        text: 'Add slide deck link.',
+                        databaseId: 0,
+                    },
+                    candidate: {
+                        type: 'page',
+                        title: 'Quarterly invoice audit',
+                        body: 'Review catering receipts.',
+                        fieldsText: '',
+                        context: 'Shared',
+                        databaseId: 0,
+                        captured: false,
+                    },
+                },
+            },
+        }
+    );
+
+    assert.ok(scores.shorterTitle > 50, 'Shorter title + extra details must score strongly');
+    assert.ok(scores.reorderedTokens > 30, 'Reordered overlapping tokens must score strongly');
+    assert.equal(scores.stopWordsOnly, 0, 'Stopwords alone must not trigger matches');
+    assert.equal(scores.unrelated, 0, 'Unrelated pages must score 0');
+
+    const appended = runPhp(
+        `
+        if (!function_exists('wp_mem_commands_build_append_blocks')) {
+            fwrite(STDERR, 'Missing wp_mem_commands_build_append_blocks');
+            exit(2);
+        }
+        $out = array(
+            'shorterTitle' => wp_mem_commands_build_append_blocks(
+                'Follow up on instructor brief for Sam',
+                'Instructor brief',
+                'Add slide deck link.'
+            ),
+            'distinctTitle' => wp_mem_commands_build_append_blocks(
+                'Follow up on instructor brief for Sam',
+                'Arrival checklist',
+                'Confirm badge pickup.'
+            ),
+            'emptyUpdate' => wp_mem_commands_build_append_blocks(
+                'Follow up on instructor brief for Sam',
+                'Instructor brief',
+                ''
+            ),
+        );
+        echo json_encode($out, JSON_THROW_ON_ERROR);
+        `,
+        {}
+    );
+
+    assert.match(appended.shorterTitle, /Add slide deck link\./);
+    assert.doesNotMatch(appended.shorterTitle, /Instructor brief/);
+    assert.match(appended.distinctTitle, /<strong>Arrival checklist<\/strong>/);
+    assert.match(appended.distinctTitle, /Confirm badge pickup\./);
+    assert.equal(appended.emptyUpdate, '');
+});
+
+test('#33 capture destination helpers support direct setup, access requests, and inbox routing (#386)', () => {
+    assert.equal(canCreateCaptureDatabase({ canCreate: true, canCreateDatabase: true }), true);
+    assert.equal(canCreateCaptureDatabase({ canCreate: true, canCreateDatabase: false }), false);
+    assert.equal(canCreateCaptureDatabase({ canCreate: false, canCreateDatabase: false }), false);
+    assert.equal(canRequestCaptureAccess({ canCreate: true, canRequestAccess: true }), true);
+    assert.equal(canRequestCaptureAccess({ canCreate: false, canRequestAccess: false }), false);
+
+    assert.deepEqual(
+        inboxNavigation({ pageId: 14, route: { view: 'database', id: 14 } }),
+        { view: 'database', id: 14 }
+    );
+    assert.deepEqual(
+        inboxNavigation({ pageId: 0, route: { view: 'databases' } }),
+        { view: 'databases' }
+    );
+    assert.deepEqual(
+        inboxNavigation({ pageId: 10, scope: 'comment', threadId: '42' }),
+        { view: 'read', id: 10, options: { scope: 'comment', threadId: '42' } }
+    );
 });
 
 check(
