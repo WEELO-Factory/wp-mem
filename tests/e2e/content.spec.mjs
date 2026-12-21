@@ -1,5 +1,36 @@
+import { readFileSync } from 'node:fs';
 import { test, expect, saveEditor } from './fixtures.mjs';
 import { PNG_BYTES, PDF_BYTES, VIDEO_BYTES, WAV_BYTES } from './media.mjs';
+
+const abilityRoute = (slug) => '/wp-abilities/v1/abilities/wp-mem/' + slug + '/run';
+
+async function sessionNonce(page) {
+    const res = await page.request.get('/wp-admin/admin-ajax.php?action=rest-nonce');
+    expect(res.ok()).toBe(true);
+    return res.text();
+}
+
+async function sessionRest(page, nonce, method, route, data = undefined) {
+    const params = { rest_route: route };
+    if (method === 'GET' && data) {
+        for (const [k, v] of Object.entries(data)) params[k] = String(v);
+    }
+    return page.request.fetch('/', {
+        method,
+        headers: { 'X-WP-Nonce': nonce },
+        params,
+        ...(method !== 'GET' && data !== undefined ? { data } : {}),
+    });
+}
+
+async function captureDownload(page, trigger) {
+    const [download] = await Promise.all([page.waitForEvent('download'), trigger()]);
+    const filePath = await download.path();
+    return {
+        filename: download.suggestedFilename(),
+        bytes: readFileSync(filePath),
+    };
+}
 
 async function openListView(page) {
     const tree = page.getByRole('treegrid', { name: 'Block navigation structure' });
@@ -393,6 +424,213 @@ test('#15 attaches an existing Media Library file without duplicating the librar
     expect(afterItems.length).toBe(beforeCount);
 });
 
+test('#15 protects private page attachment bytes across separate sessions, sharing, and revocation', async ({ page, site }) => {
+    const id = await site.createPage('Confidential Attachment Page', '', { status: 'private' });
+    const canvas = await site.editor(page, id);
+
+    await insertBlockViaInserter(page, 'file', 'File');
+    const fileBlock = canvas.locator('.wp-block-file');
+    await expect(fileBlock).toBeVisible();
+
+    const uploadPromise = page.waitForResponse(
+        (res) =>
+            decodeURIComponent(res.url()).includes('/wp/v2/media') &&
+            res.request().method() === 'POST' &&
+            res.ok()
+    );
+    await fileBlock.locator('input[type="file"]').setInputFiles({
+        name: 'private-brief.pdf',
+        mimeType: 'application/pdf',
+        buffer: PDF_BYTES,
+    });
+    const uploadRes = await uploadPromise;
+    const uploadedMedia = await uploadRes.json();
+    expect(uploadedMedia.source_url).toContain(`wp_mem_media=${uploadedMedia.id}`);
+    expect(uploadedMedia.source_url).not.toContain('/wp-content/uploads/');
+
+    await expect(fileBlock.locator('.wp-block-file__button')).toBeVisible();
+    await saveEditor(page);
+
+    // Owner downloads exact bytes and expected filename via real browser download in workspace reader.
+    await site.open(page, `read/${id}`);
+    const ownerDownloadLink = page.locator('.wm-doc-body .wp-block-file a.wp-block-file__button');
+    await expect(ownerDownloadLink).toBeVisible();
+    const protectedHref = await ownerDownloadLink.getAttribute('href');
+    expect(protectedHref).toContain(`wp_mem_media=${uploadedMedia.id}`);
+
+    const ownerDl = await captureDownload(page, () => ownerDownloadLink.click());
+    expect(ownerDl.filename).toBe('private-brief.pdf');
+    expect(ownerDl.bytes.equals(PDF_BYTES)).toBe(true);
+
+    // Signed-out visitor is denied raw bytes (401) and media REST metadata, with no-store caching and no metadata leak.
+    const visitor = await site.visitor();
+    const anonBytesRes = await visitor.request.get(protectedHref);
+    expect(anonBytesRes.status()).toBe(401);
+    expect(anonBytesRes.headers()['cache-control'] || '').toContain('no-store');
+    const anonBody = await anonBytesRes.text();
+    expect(anonBody).not.toContain('%PDF-');
+    expect(anonBody).not.toContain('private-brief');
+
+    const anonMetaRes = await visitor.request.get(`/?rest_route=/wp/v2/media/${uploadedMedia.id}`);
+    expect([401, 403]).toContain(anonMetaRes.status());
+
+    // Unrelated signed-in reader is denied the private page, media metadata, and raw bytes (403).
+    const reader = await site.login('reader');
+    const readerNonce = await sessionNonce(reader);
+    await site.open(reader, `read/${id}`);
+    await expect(reader.locator('#wm-content .components-notice.is-error')).toBeVisible();
+
+    const deniedBytesRes = await reader.request.get(protectedHref);
+    expect(deniedBytesRes.status()).toBe(403);
+    const deniedBody = await deniedBytesRes.text();
+    expect(deniedBody).not.toContain('%PDF-');
+    expect(deniedBody).not.toContain('private-brief');
+    expect((await sessionRest(reader, readerNonce, 'GET', `/wp/v2/media/${uploadedMedia.id}`)).status()).toBe(403);
+    expect(
+        (
+            await sessionRest(reader, readerNonce, 'GET', abilityRoute('get-media'), {
+                'input[attachmentId]': uploadedMedia.id,
+                'input[includeContentBase64]': 1,
+            })
+        ).status()
+    ).toBe(403);
+
+    // Grant reader view access -> reader downloads exact bytes in browser and through Abilities REST.
+    const users = await site.api('GET', '/wp/v2/users?context=edit');
+    const readerUser = users.find((u) => u.username === 'reader');
+    expect(readerUser).toBeTruthy();
+    const grantRes = await site.post(abilityRoute('grant-page-access'), {
+        input: { pageId: id, userId: readerUser.id, level: 'view' },
+    });
+    const grantId = grantRes.grant?.id || grantRes.grants?.find((g) => g.userId === readerUser.id)?.id;
+    expect(grantId).toBeTruthy();
+
+    await site.open(reader, `read/${id}`);
+    const sharedDownloadLink = reader.locator('.wm-doc-body .wp-block-file a.wp-block-file__button');
+    await expect(sharedDownloadLink).toBeVisible();
+    const sharedDl = await captureDownload(reader, () => sharedDownloadLink.click());
+    expect(sharedDl.filename).toBe('private-brief.pdf');
+    expect(sharedDl.bytes.equals(PDF_BYTES)).toBe(true);
+
+    const sharedAbilityRes = await sessionRest(reader, readerNonce, 'GET', abilityRoute('get-media'), {
+        'input[attachmentId]': uploadedMedia.id,
+        'input[includeContentBase64]': 1,
+    });
+    expect(sharedAbilityRes.ok()).toBe(true);
+    const sharedAbilityJson = await sharedAbilityRes.json();
+    expect(sharedAbilityJson.storage).toBe('protected');
+    expect(sharedAbilityJson.isPrivate).toBe(true);
+    expect(Buffer.from(sharedAbilityJson.contentBase64, 'base64').equals(PDF_BYTES)).toBe(true);
+
+    // Revoke reader's grant -> previously working protected URL and Abilities REST fail 403 immediately.
+    await site.api(
+        'DELETE',
+        `${abilityRoute('revoke-page-grant')}?input[pageId]=${id}&input[grantId]=${encodeURIComponent(grantId)}`
+    );
+    const revokedBytesRes = await reader.request.get(protectedHref);
+    expect(revokedBytesRes.status()).toBe(403);
+    const revokedBody = await revokedBytesRes.text();
+    expect(revokedBody).not.toContain('%PDF-');
+    expect(revokedBody).not.toContain('private-brief');
+    expect(
+        (
+            await sessionRest(reader, readerNonce, 'GET', abilityRoute('get-media'), {
+                'input[attachmentId]': uploadedMedia.id,
+            })
+        ).status()
+    ).toBe(403);
+});
+
+test('#15 preserves public reuse and unrelated uploads while enforcing visibility transitions', async ({ page, site }) => {
+    // 1. Unrelated unattached Media Library upload stays untouched in standard public uploads.
+    const unrelated = await seedMedia(page, site, {
+        name: 'public-brochure.pdf',
+        mimeType: 'application/pdf',
+        buffer: PDF_BYTES,
+    });
+    expect(unrelated.source_url).toContain('/wp-content/uploads/');
+
+    const visitor = await site.visitor();
+    const unrelatedVisitorRes = await visitor.request.get(unrelated.source_url);
+    expect(unrelatedVisitorRes.status()).toBe(200);
+    expect((await unrelatedVisitorRes.body()).equals(PDF_BYTES)).toBe(true);
+
+    // 2. Public page upload starts in public uploads, migrates out of webroot when page becomes private,
+    // and enforces live visibility when toggled back to explicitly public and private again.
+    const pageId = await site.createPage('Visibility Transition Doc', '', { status: 'publish' });
+    const attached = await site.post(abilityRoute('attach-file'), {
+        input: {
+            pageId,
+            upload: {
+                filename: 'transition-plan.pdf',
+                contentBase64: PDF_BYTES.toString('base64'),
+                mimeType: 'application/pdf',
+                title: 'Transition Plan',
+            },
+        },
+    });
+    expect(attached.storage).toBe('public');
+    expect(attached.isPrivate).toBe(false);
+    const oldPublicUrl = attached.attachment.url;
+    expect(oldPublicUrl).toContain('/wp-content/uploads/');
+    expect((await visitor.request.get(oldPublicUrl)).status()).toBe(200);
+
+    // Core retains an unscaled original alongside the resized attachment.
+    const largeImage = await page.evaluate(async (post) => {
+        const canvas = document.createElement('canvas');
+        canvas.width = 2800;
+        canvas.height = 180;
+        const body = new FormData();
+        body.append('post', String(post));
+        body.append('file', await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg')), 'panorama.jpg');
+        return window.wp.apiFetch({ path: '/wp/v2/media', method: 'POST', body });
+    }, pageId);
+    expect(largeImage.media_details.original_image).toMatch(/\.jpg$/);
+    const original = new URL(largeImage.media_details.original_image, largeImage.source_url).href;
+    expect((await visitor.request.get(original)).status()).toBe(200);
+
+    // Flip page Public -> Private: old public uploads file is removed (404) and protected endpoint denies visitor (401).
+    await site.post(`/wp/v2/pages/${pageId}`, { status: 'private' });
+    expect((await visitor.request.get(oldPublicUrl)).status()).toBe(404);
+    expect((await visitor.request.get(largeImage.source_url)).status()).toBe(404);
+    expect((await visitor.request.get(original)).status()).toBe(404);
+
+    await site.open(page, `read/${pageId}`);
+    const migratedLink = page.locator('.wm-doc-body .wp-block-file a.wp-block-file__button');
+    await expect(migratedLink).toBeVisible();
+    const protectedUrl = await migratedLink.getAttribute('href');
+    expect(protectedUrl).toContain(`wp_mem_media=${attached.attachment.id}`);
+
+    const ownerFetched = await page.request.get(protectedUrl);
+    expect(ownerFetched.status()).toBe(200);
+    expect((await ownerFetched.body()).equals(PDF_BYTES)).toBe(true);
+    expect((await visitor.request.get(protectedUrl)).status()).toBe(401);
+
+    const reader = await site.login('reader');
+    expect((await reader.request.get(protectedUrl)).status()).toBe(403);
+
+    // Explicitly publish page Public -> signed-out visitor can now download bytes via protected URL.
+    await site.post(`/wp/v2/pages/${pageId}`, { status: 'publish', meta: { _wp_mem_explicit_public: true } });
+    const pubFetched = await visitor.request.get(protectedUrl);
+    expect(pubFetched.status()).toBe(200);
+    expect((await pubFetched.body()).equals(PDF_BYTES)).toBe(true);
+
+    // Flip back to Private -> signed-out visitor immediately denied (401).
+    await site.post(`/wp/v2/pages/${pageId}`, { status: 'private' });
+    expect((await visitor.request.get(protectedUrl)).status()).toBe(401);
+
+    // 3. Reusing the unrelated public Media Library item on the private page preserves its public bytes
+    // and clearly reports public storage so it is never confused with protected private bytes.
+    const reused = await site.post(abilityRoute('attach-file'), {
+        input: { pageId, attachmentId: unrelated.id, label: 'Reused Public Brochure' },
+    });
+    expect(reused.createdMedia).toBe(false);
+    expect(reused.storage).toBe('public');
+    expect(reused.isPrivate).toBe(false);
+    expect(reused.publiclyRetrievable).toBe(true);
+    expect((await visitor.request.get(unrelated.source_url)).status()).toBe(200);
+});
+
 // ---------------------------------------------------------------------------
 // #16 – Display images, files, audio and video in the page
 // ---------------------------------------------------------------------------
@@ -499,10 +737,11 @@ test('#16 renders usable audio controls in the public page and the workspace rea
     }
 });
 
-test('#16 embeds a PDF inline via the File block on frontend and keeps the download link in workspace reader', async ({ page, site }) => {
+test('#16 renders a safe PDF preview in both native frontend and workspace reader with download fallback', async ({ browser, page, site, baseURL }) => {
     const id = await site.createPage('Inline PDF Spec');
     const canvas = await site.editor(page, id);
 
+    // 1. Insert a PDF via Gutenberg File block with default inline preview enabled.
     await insertBlockViaInserter(page, 'file', 'File');
     const fileBlock = canvas.locator('.wp-block-file');
     const uploadResponse = page.waitForResponse(
@@ -516,27 +755,208 @@ test('#16 embeds a PDF inline via the File block on frontend and keeps the downl
         mimeType: 'application/pdf',
         buffer: PDF_BYTES,
     });
-    await uploadResponse;
+    const uploadedSpec = await (await uploadResponse).json();
 
-    // Gutenberg enables inline PDF embed for uploaded PDFs by default.
     await expect(fileBlock.locator('.wp-block-file__button')).toBeVisible();
     await expect(page.getByLabel('Show inline embed')).toBeChecked();
     await saveEditor(page);
 
-    // Verify inline PDF object and download button on the public WordPress frontend.
-    const frontPage = await visitPublicPage(site, id);
-    const pdfObject = frontPage.locator('.wp-block-file object.wp-block-file__embed[type="application/pdf"]');
-    await expect(pdfObject).toBeVisible();
-    expect(await pdfObject.getAttribute('data')).toMatch(/\.pdf$/i);
-    await expect(frontPage.locator('.wp-block-file a.wp-block-file__button')).toBeVisible();
+    // 2. Also attach a PDF with preview explicitly disabled and a plain text file (unsupported for PDF preview).
+    const disabledPdf = await site.post(abilityRoute('attach-file'), {
+        input: {
+            pageId: id,
+            upload: {
+                filename: 'download-only.pdf',
+                contentBase64: PDF_BYTES.toString('base64'),
+                mimeType: 'application/pdf',
+                title: 'Download Only PDF',
+            },
+            displayPreview: false,
+        },
+    });
+    const plainText = await site.post(abilityRoute('attach-file'), {
+        input: {
+            pageId: id,
+            upload: {
+                filename: 'readme.txt',
+                contentBase64: Buffer.from('Plain text attachment.\n').toString('base64'),
+                mimeType: 'text/plain',
+                title: 'Readme Text',
+            },
+        },
+    });
 
-    // Verify workspace reader safely strips <object> while keeping the PDF download link usable.
-    await site.open(page, `read/${id}`);
-    await expect(page.locator('.wm-doc-body object')).toHaveCount(0);
-    const readerDownload = page.locator('.wm-doc-body .wp-block-file a.wp-block-file__button');
-    await expect(readerDownload).toBeVisible();
-    const res = await page.request.get(await readerDownload.getAttribute('href'));
-    expect(res.ok()).toBe(true);
+    // 3. Compare native WordPress frontend and workspace reader: BOTH show exactly 1 PDF preview + all 3 download buttons.
+    const frontPage = await visitPublicPage(site, id);
+    const frontPdfObject = frontPage.locator('.wp-block-file object.wp-block-file__embed[type="application/pdf"]');
+    await expect(frontPdfObject).toHaveCount(1);
+    await expect(frontPdfObject).toBeVisible();
+    const frontPdfData = await frontPdfObject.getAttribute('data');
+    expect(frontPdfData).toMatch(/\.pdf$/i);
+    await expect(frontPage.locator('.wp-block-file a.wp-block-file__button')).toHaveCount(3);
+
+    const reader = await site.login('reader');
+    const readerNonce = await sessionNonce(reader);
+    await site.open(reader, `read/${id}`);
+    const readerPdfObject = reader.locator('.wm-doc-body .wp-block-file object.wp-block-file__embed[type="application/pdf"]');
+    await expect(readerPdfObject).toHaveCount(1);
+    await expect(readerPdfObject).toBeVisible();
+    expect(await readerPdfObject.getAttribute('data')).toBe(frontPdfData);
+
+    const readerButtons = reader.locator('.wm-doc-body .wp-block-file a.wp-block-file__button');
+    await expect(readerButtons).toHaveCount(3);
+    const specRes = await reader.request.get(await readerButtons.nth(0).getAttribute('href'));
+    expect(specRes.ok()).toBe(true);
+    expect((await specRes.body()).equals(PDF_BYTES)).toBe(true);
+
+    // 4. Verify REST/MCP list-page-media matches what the same reader account can open.
+    const mediaRes = await sessionRest(reader, readerNonce, 'GET', abilityRoute('list-page-media'), {
+        'input[pageId]': id,
+    });
+    expect(mediaRes.ok()).toBe(true);
+    const mediaList = (await mediaRes.json()).media;
+    expect(mediaList).toHaveLength(3);
+    expect(mediaList.find((m) => m.attachmentId === uploadedSpec.id)).toMatchObject({
+        display: 'inline-pdf',
+        displayPreview: true,
+    });
+    expect(mediaList.find((m) => m.attachmentId === disabledPdf.attachment.id)).toMatchObject({
+        display: 'download-link',
+        displayPreview: false,
+    });
+    expect(mediaList.find((m) => m.attachmentId === plainText.attachment.id)).toMatchObject({
+        display: 'download-link',
+        displayPreview: false,
+    });
+
+    // 5. Verify clean download fallback in a browser session where inline PDF viewing is unavailable (matching core's mobile check).
+    const noPdfCtx = await browser.newContext({
+        baseURL,
+        userAgent: 'Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Mobile Safari/537.36',
+    });
+    try {
+        await noPdfCtx.addInitScript(() => {
+            Object.defineProperty(Navigator.prototype, 'pdfViewerEnabled', {
+                get: () => false,
+                configurable: true,
+            });
+        });
+        const loginRes = await noPdfCtx.request.post('/wp-login.php', {
+            form: { log: 'reader', pwd: process.env.WP_MEM_E2E_PASSWORD },
+            maxRedirects: 0,
+        });
+        expect(loginRes.status()).toBe(302);
+        const noPdfPage = await noPdfCtx.newPage();
+        await site.open(noPdfPage, `read/${id}`);
+        await expect(noPdfPage.locator('.wm-doc-body object')).toHaveCount(0);
+        await expect(noPdfPage.locator('.wm-doc-body .wp-block-file a.wp-block-file__button')).toHaveCount(3);
+        const dlFallback = await captureDownload(noPdfPage, () =>
+            noPdfPage.locator('.wm-doc-body .wp-block-file a.wp-block-file__button').first().click()
+        );
+        expect(dlFallback.bytes.equals(PDF_BYTES)).toBe(true);
+    } finally {
+        await noPdfCtx.close();
+    }
+});
+
+test('#16 authorizes private PDF previews in workspace reader while stripping arbitrary embeds and denied attachments', async ({ page, site }) => {
+    const hubId = await site.createPage('Private PDF Hub', '', { status: 'private' });
+    const siblingId = await site.createPage('Private Sibling Vault', '', { status: 'private' });
+
+    const allowedPdf = await site.post(abilityRoute('attach-file'), {
+        input: {
+            pageId: hubId,
+            upload: {
+                filename: 'private-spec.pdf',
+                contentBase64: PDF_BYTES.toString('base64'),
+                mimeType: 'application/pdf',
+                title: 'Private Spec PDF',
+            },
+            displayPreview: true,
+        },
+    });
+    expect(allowedPdf.storage).toBe('protected');
+    expect(allowedPdf.isPrivate).toBe(true);
+    expect(allowedPdf.displayPreview).toBe(true);
+
+    const siblingPdf = await site.post(abilityRoute('attach-file'), {
+        input: {
+            pageId: siblingId,
+            upload: {
+                filename: 'hidden-sibling.pdf',
+                contentBase64: PDF_BYTES.toString('base64'),
+                mimeType: 'application/pdf',
+                title: 'Hidden Sibling PDF',
+            },
+            displayPreview: true,
+        },
+    });
+
+    // Inject raw arbitrary embeds, forged preview slot, external unvalidated File block, and denied sibling PDF block.
+    const currentHub = await site.api('GET', `/wp/v2/pages/${hubId}?context=edit`);
+    await site.post(`/wp/v2/pages/${hubId}`, {
+        content: [
+            currentHub.content.raw,
+            '<!-- wp:html --><object class="wp-block-file__embed" data="https://evil.example/raw.pdf" type="application/pdf"></object><iframe src="https://evil.example/embed"></iframe><div data-wp-mem-pdf-preview="pdf-999-deadbeef0000"></div><!-- /wp:html -->',
+            '<!-- wp:file {"id":0,"href":"https://evil.example/external.pdf","displayPreview":true} --><div class="wp-block-file"><object class="wp-block-file__embed" data="https://evil.example/external.pdf" type="application/pdf"></object><a href="https://evil.example/external.pdf">External Unvalidated PDF</a></div><!-- /wp:file -->',
+            `<!-- wp:file {"id":${siblingPdf.attachment.id},"href":"${siblingPdf.attachment.url}","displayPreview":true} --><div class="wp-block-file"><object class="wp-block-file__embed" data="${siblingPdf.attachment.url}" type="application/pdf"></object><a href="${siblingPdf.attachment.url}">Hidden Sibling PDF</a></div><!-- /wp:file -->`,
+        ].join('\n\n'),
+    });
+
+    // Share ONLY Private PDF Hub with reader.
+    const users = await site.api('GET', '/wp/v2/users?context=edit');
+    const readerUser = users.find((u) => u.username === 'reader');
+    const grantRes = await site.post(abilityRoute('grant-page-access'), {
+        input: { pageId: hubId, userId: readerUser.id, level: 'view' },
+    });
+    const grantId = grantRes.grant?.id || grantRes.grants?.find((g) => g.userId === readerUser.id)?.id;
+
+    const reader = await site.login('reader');
+    const readerNonce = await sessionNonce(reader);
+    await site.open(reader, `read/${hubId}`);
+
+    // Only the 1 validated authorized private PDF mounts an <object>; arbitrary embeds, forged slots, and sibling PDF are stripped.
+    const objects = reader.locator('.wm-doc-body object');
+    await expect(objects).toHaveCount(1);
+    await expect(objects.first()).toBeVisible();
+    await expect(objects.first()).toHaveAttribute('type', 'application/pdf');
+    const previewUrl = await objects.first().getAttribute('data');
+    expect(previewUrl).toContain(`wp_mem_media=${allowedPdf.attachment.id}`);
+    await expect(reader.locator('.wm-doc-body iframe')).toHaveCount(0);
+    await expect(reader.locator('.wm-doc-body [data-wp-mem-pdf-preview]')).toHaveCount(0);
+    await expect(reader.locator('.wm-doc-body')).not.toContainText('Hidden Sibling PDF');
+
+    // Authorized reader receives exact PDF bytes from the preview URL; signed-out visitor gets 401.
+    const readerPdfRes = await reader.request.get(previewUrl);
+    expect(readerPdfRes.status()).toBe(200);
+    expect((await readerPdfRes.body()).equals(PDF_BYTES)).toBe(true);
+
+    const visitor = await site.visitor();
+    const visitorPdfRes = await visitor.request.get(previewUrl);
+    expect(visitorPdfRes.status()).toBe(401);
+    expect(await visitorPdfRes.text()).not.toContain('%PDF-');
+
+    // REST/MCP list-page-media agrees 1-to-1 with what reader can preview.
+    const mediaRes = await sessionRest(reader, readerNonce, 'GET', abilityRoute('list-page-media'), {
+        'input[pageId]': hubId,
+    });
+    expect(mediaRes.ok()).toBe(true);
+    const items = (await mediaRes.json()).media;
+    expect(items.filter((m) => m.display === 'inline-pdf').map((m) => m.attachmentId)).toEqual([allowedPdf.attachment.id]);
+    expect(items.some((m) => m.attachmentId === siblingPdf.attachment.id)).toBe(false);
+    expect(items.find((m) => m.attachmentId === 0)).toMatchObject({ display: 'download-link', displayPreview: false });
+
+    // Revoke reader's grant -> reader loses page access and preview URL immediately returns 403.
+    await site.api(
+        'DELETE',
+        `${abilityRoute('revoke-page-grant')}?input[pageId]=${hubId}&input[grantId]=${encodeURIComponent(grantId)}`
+    );
+    await site.open(reader, `read/${hubId}`);
+    await expect(reader.locator('#wm-content .components-notice.is-error')).toBeVisible();
+    await expect(reader.locator('.wm-doc-body object')).toHaveCount(0);
+    const revokedPreviewRes = await reader.request.get(previewUrl);
+    expect(revokedPreviewRes.status()).toBe(403);
+    expect(await revokedPreviewRes.text()).not.toContain('%PDF-');
 });
 
 // ---------------------------------------------------------------------------

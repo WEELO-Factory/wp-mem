@@ -1714,6 +1714,24 @@ function wp_mem_mcp_pages_document_output_schema(): array {
 		'canNativeEdit'     => array( 'type' => 'boolean', 'description' => 'Whether the current user has native WordPress edit capability.' ),
 		'canDelete'         => array( 'type' => 'boolean', 'description' => 'Whether the current user can delete this document.' ),
 		'html'              => wp_mem_mcp_string( 'Sanitized rendered HTML visible to the current user.' ),
+		'pdfPreviews'       => wp_mem_mcp_list(
+			wp_mem_mcp_object(
+				array(
+					'slotId'              => wp_mem_mcp_string( 'Per-render placeholder slot ID in html.' ),
+					'attachmentId'        => wp_mem_mcp_id( 'Validated PDF attachment ID.' ),
+					'url'                 => wp_mem_mcp_string( 'Same-origin delivery URL for inline PDF preview.' ),
+					'downloadUrl'         => wp_mem_mcp_string( 'Download fallback URL.' ),
+					'filename'            => wp_mem_mcp_string( 'Sanitized PDF filename.' ),
+					'title'               => wp_mem_mcp_string( 'Accessible preview label.' ),
+					'mimeType'            => wp_mem_mcp_string( 'Validated MIME type.', array( 'application/pdf' ) ),
+					'height'              => array( 'type' => 'integer', 'minimum' => 100, 'maximum' => 2000 ),
+					'storage'             => wp_mem_mcp_string( 'Storage backend.', array( 'protected', 'public' ) ),
+					'isPrivate'           => array( 'type' => 'boolean' ),
+					'publiclyRetrievable' => array( 'type' => 'boolean' ),
+				),
+				array( 'slotId', 'attachmentId', 'url', 'downloadUrl', 'filename', 'title', 'mimeType', 'height', 'storage', 'isPrivate', 'publiclyRetrievable' )
+			)
+		),
 		'rawContent'        => wp_mem_mcp_string( 'Raw block/HTML source; included only for authorized editors.' ),
 		'excerpt'           => wp_mem_mcp_string( 'Document excerpt.' ),
 		'editUrl'           => wp_mem_mcp_string( 'Embedded workspace editor URL for native editors, otherwise empty.' ),

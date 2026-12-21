@@ -1,6 +1,22 @@
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
 import { casesFor } from './support/unit.mjs';
+import { phpCasesFor } from './support/admin-php.mjs';
 
 const check = casesFor('content');
+const checkMediaPhp = phpCasesFor('media');
+const mediaPhpFile = fileURLToPath(new URL('../includes/media.php', import.meta.url));
+
+function runMediaPhp(code, input = null) {
+    const out = execFileSync(
+        'php',
+        ['-r', `define('ABSPATH', dirname($argv[1]) . '/'); require $argv[1]; ${code}`, mediaPhpFile],
+        { input: input === null ? '' : JSON.stringify(input), encoding: 'utf8' },
+    );
+    return JSON.parse(out);
+}
 
 // #12 – Multi-block selection and editing
 const sectionBlocks = [
@@ -1066,5 +1082,460 @@ check(
                 ],
             },
         ],
+    },
+);
+
+// #15 – Protected private media storage, delivery, sharing, revocation, and public reuse policy (PHP)
+checkMediaPhp(
+    15,
+    'wp_mem_media_evaluate_policy',
+    'Uploading a file to a private page routes to protected storage outside the webroot when configured.',
+    {
+        action: 'upload',
+        parentId: 12,
+        parentType: 'page',
+        parentStatus: 'private',
+        protectedStorageAvailable: true,
+    },
+    {
+        allowed: true,
+        status: 200,
+        storage: 'protected',
+        requiresProtectedStorage: true,
+        isPrivate: true,
+        publiclyRetrievable: false,
+        errorCode: '',
+    },
+);
+
+checkMediaPhp(
+    15,
+    'wp_mem_media_evaluate_policy',
+    'Uploading a file to a private page fails closed with 503 when protected storage cannot be enforced.',
+    {
+        action: 'upload',
+        parentId: 12,
+        parentType: 'page',
+        parentStatus: 'private',
+        protectedStorageAvailable: false,
+    },
+    {
+        allowed: false,
+        status: 503,
+        storage: 'none',
+        requiresProtectedStorage: true,
+        isPrivate: false,
+        publiclyRetrievable: false,
+        errorCode: 'wp_mem_private_media_storage_unavailable',
+    },
+);
+
+checkMediaPhp(
+    15,
+    'wp_mem_media_evaluate_policy',
+    'Uploading a file to a workspace database or record requires protected storage even when workspace-shared.',
+    {
+        action: 'upload',
+        parentId: 40,
+        parentType: 'wp_mem_record',
+        parentStatus: 'publish',
+        protectedStorageAvailable: true,
+    },
+    {
+        allowed: true,
+        status: 200,
+        storage: 'protected',
+        requiresProtectedStorage: true,
+        isPrivate: true,
+        publiclyRetrievable: false,
+        errorCode: '',
+    },
+);
+
+checkMediaPhp(
+    15,
+    'wp_mem_media_evaluate_policy',
+    'Uploading to an explicitly public password-free page stays in standard public uploads to preserve public reuse.',
+    {
+        action: 'upload',
+        parentId: 15,
+        parentType: 'page',
+        parentStatus: 'publish',
+        parentPassword: '',
+        protectedStorageAvailable: false,
+    },
+    {
+        allowed: true,
+        status: 200,
+        storage: 'public',
+        requiresProtectedStorage: false,
+        isPrivate: false,
+        publiclyRetrievable: true,
+        errorCode: '',
+    },
+);
+
+checkMediaPhp(
+    15,
+    'wp_mem_media_evaluate_policy',
+    'Unrelated unattached Media Library uploads and non-workspace post types are left untouched in public uploads.',
+    {
+        action: 'upload',
+        parentId: 0,
+        parentType: '',
+        protectedStorageAvailable: true,
+    },
+    {
+        allowed: true,
+        status: 200,
+        storage: 'public',
+        requiresProtectedStorage: false,
+        isPrivate: false,
+        publiclyRetrievable: true,
+        errorCode: '',
+    },
+);
+
+checkMediaPhp(
+    15,
+    'wp_mem_media_evaluate_policy',
+    'Delivering a private page PDF to an authorized owner or shared reader succeeds with no-store caching and inline PDF disposition.',
+    {
+        action: 'deliver',
+        userId: 3,
+        attachmentStatus: 'inherit',
+        storedPrivately: true,
+        mimeType: 'application/pdf',
+        parentId: 12,
+        parentType: 'page',
+        parentStatus: 'private',
+        canAccessAttachment: true,
+    },
+    {
+        allowed: true,
+        status: 200,
+        storage: 'protected',
+        isPrivate: true,
+        publiclyRetrievable: false,
+        exposeMetadata: true,
+        disposition: 'inline',
+        cacheControl: 'private, no-store, no-cache, must-revalidate',
+        reason: 'authorized_member',
+    },
+);
+
+checkMediaPhp(
+    15,
+    'wp_mem_media_evaluate_policy',
+    'Delivering a private page file to a revoked or unrelated signed-in account is denied with 403 and no metadata.',
+    {
+        action: 'deliver',
+        userId: 4,
+        attachmentStatus: 'inherit',
+        storedPrivately: true,
+        mimeType: 'application/pdf',
+        parentId: 12,
+        parentType: 'page',
+        parentStatus: 'private',
+        canAccessAttachment: false,
+    },
+    {
+        allowed: false,
+        status: 403,
+        storage: 'protected',
+        isPrivate: true,
+        publiclyRetrievable: false,
+        exposeMetadata: false,
+        disposition: null,
+        cacheControl: 'private, no-store, no-cache, must-revalidate',
+        reason: 'forbidden',
+    },
+);
+
+checkMediaPhp(
+    15,
+    'wp_mem_media_evaluate_policy',
+    'Delivering a private page file to a signed-out visitor is denied with 401 and no metadata.',
+    {
+        action: 'deliver',
+        userId: 0,
+        attachmentStatus: 'inherit',
+        storedPrivately: true,
+        mimeType: 'application/pdf',
+        parentId: 12,
+        parentType: 'page',
+        parentStatus: 'private',
+        canAccessAttachment: false,
+    },
+    {
+        allowed: false,
+        status: 401,
+        storage: 'protected',
+        isPrivate: true,
+        publiclyRetrievable: false,
+        exposeMetadata: false,
+        disposition: null,
+        cacheControl: 'private, no-store, no-cache, must-revalidate',
+        reason: 'authentication_required',
+    },
+);
+
+checkMediaPhp(
+    15,
+    'wp_mem_media_evaluate_policy',
+    'Delivering a protected-storage attachment whose parent page was explicitly published public allows signed-out visitors with revalidating cache headers.',
+    {
+        action: 'deliver',
+        userId: 0,
+        attachmentStatus: 'inherit',
+        storedPrivately: true,
+        mimeType: 'application/pdf',
+        parentId: 12,
+        parentType: 'page',
+        parentStatus: 'publish',
+        parentPassword: '',
+        canAccessAttachment: false,
+    },
+    {
+        allowed: true,
+        status: 200,
+        storage: 'protected',
+        isPrivate: false,
+        publiclyRetrievable: true,
+        exposeMetadata: true,
+        disposition: 'inline',
+        cacheControl: 'private, no-cache, must-revalidate',
+        reason: 'public_document',
+    },
+);
+
+checkMediaPhp(
+    15,
+    'wp_mem_media_evaluate_policy',
+    'Delivering a password-protected page attachment to a signed-out visitor or unauthorized reader is denied.',
+    {
+        action: 'deliver',
+        userId: 0,
+        attachmentStatus: 'inherit',
+        storedPrivately: true,
+        mimeType: 'application/pdf',
+        parentId: 18,
+        parentType: 'page',
+        parentStatus: 'publish',
+        parentPassword: 'secret',
+        canAccessAttachment: false,
+    },
+    {
+        allowed: false,
+        status: 401,
+        storage: 'protected',
+        isPrivate: true,
+        publiclyRetrievable: false,
+        exposeMetadata: false,
+        disposition: null,
+        cacheControl: 'private, no-store, no-cache, must-revalidate',
+        reason: 'authentication_required',
+    },
+);
+
+checkMediaPhp(
+    15,
+    'wp_mem_media_evaluate_policy',
+    'Non-inlineable spreadsheets and forced downloads always use attachment Content-Disposition.',
+    {
+        action: 'deliver',
+        userId: 1,
+        attachmentStatus: 'inherit',
+        storedPrivately: true,
+        mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        parentId: 12,
+        parentType: 'page',
+        parentStatus: 'private',
+        canAccessAttachment: true,
+    },
+    {
+        allowed: true,
+        status: 200,
+        storage: 'protected',
+        isPrivate: true,
+        publiclyRetrievable: false,
+        exposeMetadata: true,
+        disposition: 'attachment',
+        cacheControl: 'private, no-store, no-cache, must-revalidate',
+        reason: 'authorized_member',
+    },
+);
+
+test('#15 includes core originals, image edit backups and thumbnails once and ignores non-local names', () => {
+    const files = runMediaPhp(`
+        echo json_encode(wp_mem_media_related_filenames(
+            array(
+                'original_image' => 'original.jpg',
+                'sizes' => array(
+                    array('file' => 'small.jpg'),
+                    array('file' => '../unrelated.jpg'),
+                    array('file' => 'other/path.jpg')
+                )
+            ),
+            array(array('file' => 'original.jpg'), array('file' => 'edited.jpg'))
+        ));
+    `);
+    assert.deepEqual(files.sort(), ['edited.jpg', 'original.jpg', 'small.jpg']);
+});
+
+test('#15 validates private relative paths, webroot isolation, HTTP byte ranges, and safe Content-Disposition headers', () => {
+    const result = runMediaPhp(`
+        echo json_encode([
+            'validRel'   => wp_mem_media_validate_relative_path('2026/12/a1b2c3d4/release-notes.pdf'),
+            'dotdot'     => wp_mem_media_validate_relative_path('../secret.pdf'),
+            'leadingSl'  => wp_mem_media_validate_relative_path('/etc/passwd'),
+            'backslash'  => wp_mem_media_validate_relative_path('2026\\\\secret.pdf'),
+            'outsideOk'  => wp_mem_media_is_outside_webroot('/srv/private/media', ['/srv/www/wordpress', '/srv/www/wordpress/wp-content']),
+            'insideBad'  => wp_mem_media_is_outside_webroot('/srv/www/wordpress/wp-content/uploads/private', ['/srv/www/wordpress']),
+            'sameBad'    => wp_mem_media_is_outside_webroot('/srv/www/wordpress', ['/srv/www/wordpress']),
+            'travBad'    => wp_mem_media_is_outside_webroot('/srv/www/wordpress/../private', ['/srv/www/wordpress']),
+            'rangeSlice' => wp_mem_media_parse_range_header('bytes=0-15', 100),
+            'rangeTail'  => wp_mem_media_parse_range_header('bytes=-10', 100),
+            'rangeOob'   => wp_mem_media_parse_range_header('bytes=200-250', 100),
+            'dispSafe'   => wp_mem_media_content_disposition("report\\r\\n\\"injected\\".pdf", 'attachment'),
+        ]);
+    `);
+
+    assert.equal(result.validRel, '2026/12/a1b2c3d4/release-notes.pdf');
+    assert.equal(result.dotdot, null);
+    assert.equal(result.leadingSl, null);
+    assert.equal(result.backslash, null);
+    assert.equal(result.outsideOk, true);
+    assert.equal(result.insideBad, false);
+    assert.equal(result.sameBad, false);
+    assert.equal(result.travBad, false);
+    assert.deepStrictEqual(result.rangeSlice, { unsatisfiable: false, start: 0, end: 15, length: 16 });
+    assert.deepStrictEqual(result.rangeTail, { unsatisfiable: false, start: 90, end: 99, length: 10 });
+    assert.deepStrictEqual(result.rangeOob, { unsatisfiable: true });
+    assert.equal(result.dispSafe.includes('\r'), false);
+    assert.equal(result.dispSafe.includes('\n'), false);
+    assert.match(result.dispSafe, /^attachment; filename="report_injected_\.pdf"; filename\*=UTF-8''/);
+});
+
+// #16 – Validated core File attachment PDF preview policy (PHP)
+checkMediaPhp(
+    16,
+    'wp_mem_media_evaluate_pdf_preview',
+    'Valid core File PDF attachment with preview enabled, verified signature, and same-origin URL allows safe inline PDF preview.',
+    {
+        blockName: 'core/file',
+        displayPreview: true,
+        hasNativeEmbed: true,
+        attachmentId: 42,
+        isAttachment: true,
+        canAccess: true,
+        mimeType: 'application/pdf',
+        fileExists: true,
+        validPdfSignature: true,
+        isSameOriginUrl: true,
+        previewHeight: 720,
+    },
+    {
+        allowed: true,
+        display: 'inline-pdf',
+        height: 720,
+        reason: 'validated_pdf_attachment',
+    },
+);
+
+checkMediaPhp(
+    16,
+    'wp_mem_media_evaluate_pdf_preview',
+    'Disabling displayPreview keeps the PDF as a download link without an inline preview.',
+    {
+        blockName: 'core/file',
+        displayPreview: false,
+        hasNativeEmbed: false,
+        attachmentId: 42,
+        isAttachment: true,
+        canAccess: true,
+        mimeType: 'application/pdf',
+        fileExists: true,
+        validPdfSignature: true,
+        isSameOriginUrl: true,
+        previewHeight: 600,
+    },
+    {
+        allowed: false,
+        display: 'download-link',
+        height: 600,
+        reason: 'preview_disabled',
+    },
+);
+
+checkMediaPhp(
+    16,
+    'wp_mem_media_evaluate_pdf_preview',
+    'Unsupported non-PDF attachments (such as ZIP archives) are never promoted to inline previews.',
+    {
+        blockName: 'core/file',
+        displayPreview: true,
+        hasNativeEmbed: true,
+        attachmentId: 43,
+        isAttachment: true,
+        canAccess: true,
+        mimeType: 'application/zip',
+        fileExists: true,
+        validPdfSignature: false,
+        isSameOriginUrl: true,
+    },
+    {
+        allowed: false,
+        display: 'download-link',
+        height: 600,
+        reason: 'unsupported_mime',
+    },
+);
+
+checkMediaPhp(
+    16,
+    'wp_mem_media_evaluate_pdf_preview',
+    'Denied private attachments are rejected from inline PDF preview.',
+    {
+        blockName: 'core/file',
+        displayPreview: true,
+        hasNativeEmbed: true,
+        attachmentId: 44,
+        isAttachment: true,
+        canAccess: false,
+        mimeType: 'application/pdf',
+        fileExists: true,
+        validPdfSignature: true,
+        isSameOriginUrl: true,
+    },
+    {
+        allowed: false,
+        display: 'download-link',
+        height: 600,
+        reason: 'attachment_forbidden',
+    },
+);
+
+checkMediaPhp(
+    16,
+    'wp_mem_media_evaluate_pdf_preview',
+    'Arbitrary raw embeds, unvalidated external File URLs, and spoofed PDF files are rejected from inline preview.',
+    {
+        blockName: 'core/file',
+        displayPreview: true,
+        hasNativeEmbed: true,
+        attachmentId: 0,
+        isAttachment: false,
+        canAccess: true,
+        mimeType: 'application/pdf',
+        fileExists: true,
+        validPdfSignature: true,
+        isSameOriginUrl: false,
+    },
+    {
+        allowed: false,
+        display: 'download-link',
+        height: 600,
+        reason: 'unvalidated_attachment',
     },
 );

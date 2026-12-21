@@ -5,6 +5,7 @@ import { useWorkspace, useResource, useEvent, Loading, FormDialog, post } from '
 import {
     documentRoute,
     sanitizeHtmlToFragment,
+    mountPdfPreviews,
     stepMatchIndex,
     isSafeSameOriginUrl,
     highlightMatches,
@@ -313,6 +314,11 @@ function Reader({ page }) {
             }
         }
         body.current.replaceChildren(fragment);
+        mountPdfPreviews(body.current, page.pdfPreviews, {
+            origin: location.origin,
+            navigator: window.navigator,
+            doc: document,
+        });
         const containers = Array.from(body.current.querySelectorAll('[data-wp-mem-embed-db]'));
         for (const target of containers) target.replaceChildren();
         setEmbeds(containers);

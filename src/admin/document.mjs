@@ -319,7 +319,7 @@ export function highlightMatches(root, query) {
 	const marks = [];
 	const walker = doc.createTreeWalker(root, SHOW_TEXT, {
 		acceptNode: (node) =>
-			node.parentElement?.closest?.('button, input, textarea, [data-wp-mem-embed-db]')
+			node.parentElement?.closest?.('button, input, textarea, object, [data-wp-mem-embed-db]')
 				? FILTER_REJECT
 				: FILTER_ACCEPT,
 	});
@@ -896,4 +896,126 @@ export function sanitizeHtmlToFragment(rawHtml, doc) {
 		fragment.appendChild(doc.adoptNode(body.firstChild));
 	}
 	return { fragment, html: safeHtml };
+}
+
+/**
+ * Determine whether the current browser supports inline PDF viewing,
+ * matching WordPress core's `core/file` view module (`blocks/file/view.js`).
+ *
+ * @param {Navigator|object|null} nav
+ * @returns {boolean}
+ */
+export function browserSupportsPdfPreview(nav = globalThis.navigator) {
+	if (!nav) {
+		return false;
+	}
+	if (nav.pdfViewerEnabled) {
+		return true;
+	}
+	const ua = String(nav.userAgent || '');
+	if (ua.includes('Mobi') || ua.includes('Android')) {
+		return false;
+	}
+	if (ua.includes('Macintosh') && Number(nav.maxTouchPoints) > 2) {
+		return false;
+	}
+	return true;
+}
+
+/**
+ * Validate a server-supplied core/file PDF preview descriptor before mounting (#16).
+ *
+ * Rejects missing slot IDs, non-PDF MIME types, missing attachment IDs, and
+ * cross-origin or non-HTTP(S) URLs.
+ *
+ * @param {object} entry
+ * @param {string} expectedOrigin
+ * @returns {{ slotId: string, attachmentId: number, url: string, height: number, ariaLabel: string }|null}
+ */
+export function resolveSafePdfPreview(entry, expectedOrigin) {
+	if (!entry || typeof entry !== 'object') {
+		return null;
+	}
+	const slotId = typeof entry.slotId === 'string' ? entry.slotId.trim() : '';
+	if (!/^pdf-\d+-[a-f0-9]{8,24}$/.test(slotId)) {
+		return null;
+	}
+	const attachmentId = Number(entry.attachmentId);
+	if (!Number.isInteger(attachmentId) || attachmentId <= 0) {
+		return null;
+	}
+	if (String(entry.mimeType || '').toLowerCase() !== 'application/pdf') {
+		return null;
+	}
+	if (!isSafeSameOriginUrl(entry.url, expectedOrigin)) {
+		return null;
+	}
+	const rawHeight = Number(entry.height);
+	const height =
+		Number.isFinite(rawHeight) && rawHeight >= 100 && rawHeight <= 2000
+			? Math.round(rawHeight)
+			: 600;
+	const labelBase = String(entry.title || entry.filename || '').trim();
+	const ariaLabel = labelBase ? `Embed of ${labelBase}.` : 'PDF embed';
+
+	return {
+		slotId,
+		attachmentId,
+		url: entry.url,
+		height,
+		ariaLabel,
+	};
+}
+
+/**
+ * Replace server-generated PDF preview placeholder slots with safe core File
+ * <object type="application/pdf"> elements when supported, removing unmatched
+ * slots or falling back to download links when inline PDF viewing is unavailable (#16).
+ *
+ * @param {Element|null} container
+ * @param {Array<object>|null|undefined} pdfPreviews
+ * @param {{ origin?: string, navigator?: object|null, doc?: Document }} options
+ * @returns {number} Number of mounted PDF previews.
+ */
+export function mountPdfPreviews(container, pdfPreviews = [], options = {}) {
+	if (!container || typeof container.querySelectorAll !== 'function') {
+		return 0;
+	}
+	const doc = options.doc || container.ownerDocument;
+	const origin = options.origin || doc?.defaultView?.location?.origin || '';
+	const nav = options.navigator !== undefined ? options.navigator : doc?.defaultView?.navigator || globalThis.navigator;
+	const supported = browserSupportsPdfPreview(nav);
+
+	const bySlot = new Map();
+	if (supported && Array.isArray(pdfPreviews)) {
+		for (const item of pdfPreviews) {
+			const safe = resolveSafePdfPreview(item, origin);
+			if (safe && !bySlot.has(safe.slotId)) {
+				bySlot.set(safe.slotId, safe);
+			}
+		}
+	}
+
+	let mounted = 0;
+	const slots = Array.from(container.querySelectorAll('[data-wp-mem-pdf-preview]'));
+	for (const slot of slots) {
+		const slotId = slot.getAttribute('data-wp-mem-pdf-preview') || '';
+		const safe = supported ? bySlot.get(slotId) : null;
+		if (!safe || !doc) {
+			slot.remove();
+			continue;
+		}
+		bySlot.delete(slotId);
+		const obj = doc.createElement('object');
+		obj.setAttribute('class', 'wp-block-file__embed');
+		obj.setAttribute('data', safe.url);
+		obj.setAttribute('type', 'application/pdf');
+		obj.setAttribute('aria-label', safe.ariaLabel);
+		obj.style.width = '100%';
+		obj.style.height = `${safe.height}px`;
+		slot.replaceWith(obj);
+		mounted += 1;
+	}
+
+	return mounted;
 }
