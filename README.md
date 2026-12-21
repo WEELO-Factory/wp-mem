@@ -1,16 +1,16 @@
 # wp-mem · Notion parity
 
-[wp-mem 0.0.8](https://github.com/WEELO-Factory/wp-mem/tree/c1bec4c19b029c8597c4da8019383954b0ba342f) · 2026-12-21 12:12 UTC · [Refresh runs](https://github.com/WEELO-Factory/wp-mem/actions/workflows/parity.yml) · [History](https://github.com/WEELO-Factory/wp-mem/commits/parity/) · [Download interactive dashboard](https://github.com/WEELO-Factory/wp-mem/raw/refs/heads/parity/index.html)
+[wp-mem 0.0.8](https://github.com/WEELO-Factory/wp-mem/tree/c1bec4c19b029c8597c4da8019383954b0ba342f) · 2026-12-21 12:13 UTC · [Refresh runs](https://github.com/WEELO-Factory/wp-mem/actions/workflows/parity.yml) · [History](https://github.com/WEELO-Factory/wp-mem/commits/parity/) · [Download interactive dashboard](https://github.com/WEELO-Factory/wp-mem/raw/refs/heads/parity/index.html)
 
-**13 of 326 verified** · 88 features tracked · 86 issues completed · 171/255 QA checks confirmed
+**13 of 326 verified** · 88 features tracked · 85 issues completed · 170/255 QA checks confirmed
 
 ![Parity status by scope, with exact counts in the following table](overview.svg)
 
 | Scope | Features | Verified | Needs QA | Open | Gap | Untracked |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| All features | 326 | **13** | 73 | 0 | 2 | 238 |
-| Launch | 88 | **13** | 73 | 0 | 2 | 0 |
-| Must-have | 73 | **13** | 58 | 0 | 2 | 0 |
+| All features | 326 | **13** | 72 | 0 | 3 | 238 |
+| Launch | 88 | **13** | 72 | 0 | 3 | 0 |
+| Must-have | 73 | **13** | 57 | 0 | 3 | 0 |
 | Nice-to-have | 185 | **0** | 0 | 0 | 0 | 185 |
 | Settings & admin | 68 | **0** | 15 | 0 | 0 | 53 |
 
@@ -24,6 +24,7 @@ A completed issue needs a passing test, completed QA checklist and `parity:verif
 
 | Notion | Feature | Status | WP core | Tests passed | QA checks | GitHub |
 | --- | --- | --- | --- | ---: | ---: | --- |
+| [041](https://www.notion.com/product/all-features#feature-70vWIKK86BS41uXw7MzyPC) | Headings, lists, checklists, toggles, quotes, dividers and callouts | Gap | [Partial](https://github.com/WordPress/WordPress/blob/7.2/wp-includes/blocks/blocks-json.php) | 4/4 | 2/3 | [#5](https://github.com/WEELO-Factory/wp-mem/issues/5) |
 | [316](https://www.notion.com/product/all-features#feature-7J4tUQdChQRCG1baJNM2Mt) | A shared wiki for team knowledge | Gap | [Partial](https://wordpress.org/documentation/article/create-pages/) | 4/4 | 2/3 | [#38](https://github.com/WEELO-Factory/wp-mem/issues/38) |
 | [326](https://www.notion.com/product/all-features#feature-1VETkqm7VIj88P7oVcc0fp) | Bring in a ZIP archive | Gap | [No](https://wordpress.org/documentation/article/tools-import-screen/) | 8/8 | 1/3 | [#70](https://github.com/WEELO-Factory/wp-mem/issues/70) |
 
@@ -39,7 +40,7 @@ Every launch feature has an issue.
 | Notion | Feature | Status | WP core | Tests passed | QA checks | GitHub |
 | --- | --- | --- | --- | ---: | ---: | --- |
 | [003](https://www.notion.com/product/all-features#feature-1cWivCe8yw2h9dtDMz5dju) | Create a page inside a collection | Needs QA | [Partial](https://wordpress.org/documentation/article/create-pages/) | 4/4 | 3/3 | [#4](https://github.com/WEELO-Factory/wp-mem/issues/4) |
-| [041](https://www.notion.com/product/all-features#feature-70vWIKK86BS41uXw7MzyPC) | Headings, lists, checklists, toggles, quotes, dividers and callouts | Needs QA | [Partial](https://github.com/WordPress/WordPress/blob/7.2/wp-includes/blocks/blocks-json.php) | 4/4 | 3/3 | [#5](https://github.com/WEELO-Factory/wp-mem/issues/5) |
+| [041](https://www.notion.com/product/all-features#feature-70vWIKK86BS41uXw7MzyPC) | Headings, lists, checklists, toggles, quotes, dividers and callouts | Gap | [Partial](https://github.com/WordPress/WordPress/blob/7.2/wp-includes/blocks/blocks-json.php) | 4/4 | 2/3 | [#5](https://github.com/WEELO-Factory/wp-mem/issues/5) |
 | [251](https://www.notion.com/product/all-features#feature-3gvcaeFxRkq0Rxt3r1HDf8) | Inline text styles, links and code | Needs QA | [Yes](https://wordpress.org/documentation/article/wordpress-block-editor/) | 3/3 | 2/3 | [#6](https://github.com/WEELO-Factory/wp-mem/issues/6) |
 | [281](https://www.notion.com/product/all-features#feature-4XVBRIYjxuD2TqYBnaRZbl) | Insert blocks with a slash menu | Verified | [Yes](https://wordpress.org/documentation/article/adding-a-new-block/) | 4/4 | 3/3 | [#7](https://github.com/WEELO-Factory/wp-mem/issues/7) |
 | [175](https://www.notion.com/product/all-features#feature-2Gr4SzDhf9dE4lvmwcKrWZ) | Type Markdown to format a block | Needs QA | [Yes](https://github.com/WordPress/WordPress/blob/7.2/wp-includes/js/dist/block-library.js#L52969-L52989) | 5/5 | 3/3 | [#8](https://github.com/WEELO-Factory/wp-mem/issues/8) |
