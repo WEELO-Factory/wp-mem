@@ -36,6 +36,7 @@ function wp_mem_mcp_workspace_export_can_export(): bool {
 function wp_mem_mcp_workspace_export_output_properties(): array {
 	return array(
 		'exportId'             => wp_mem_mcp_string( 'Opaque temporary export identifier owned by the connected user.' ),
+		'format'               => wp_mem_mcp_string( 'Portable archive format identifier (wp-mem-workspace-export).' ),
 		'filename'             => wp_mem_mcp_string( 'Suggested ZIP download filename (suffixed with -incomplete when missing files or limits occurred).' ),
 		'mimeType'             => wp_mem_mcp_string( 'Archive MIME type (application/zip).' ),
 		'sizeBytes'            => wp_mem_mcp_workspace_export_non_negative_int( 'Total compressed ZIP archive size in bytes.' ),

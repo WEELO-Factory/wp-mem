@@ -16,6 +16,9 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
+if ( ! defined( 'WP_MEM_WORKSPACE_EXPORT_FORMAT' ) ) {
+	define( 'WP_MEM_WORKSPACE_EXPORT_FORMAT', 'wp-mem-workspace-export' );
+}
 if ( ! defined( 'WP_MEM_WORKSPACE_EXPORT_SCHEMA_VERSION' ) ) {
 	define( 'WP_MEM_WORKSPACE_EXPORT_SCHEMA_VERSION', '1.0' );
 }
@@ -202,6 +205,57 @@ function wp_mem_workspace_export_paginate( callable $fetch_page, int $batch_size
 	}
 
 	return $all;
+}
+
+/**
+ * Return the canonical unfiltered stored title for export without WordPress
+ * visibility prefixes ("Private: ", "Protected: ") injected by get_the_title().
+ *
+ * @param object|array<string, mixed>|string $post_or_title Post object, associative array, or raw title string.
+ * @param string                             $fallback      Fallback title when stored title is blank.
+ * @return string
+ */
+function wp_mem_workspace_export_canonical_title( $post_or_title, string $fallback = 'Untitled' ): string {
+	if ( is_object( $post_or_title ) ) {
+		$raw = isset( $post_or_title->post_title ) ? (string) $post_or_title->post_title : '';
+	} elseif ( is_array( $post_or_title ) ) {
+		$raw = isset( $post_or_title['post_title'] )
+			? (string) $post_or_title['post_title']
+			: (string) ( $post_or_title['title'] ?? '' );
+	} else {
+		$raw = (string) $post_or_title;
+	}
+
+	$clean   = function_exists( 'wp_strip_all_tags' ) ? wp_strip_all_tags( $raw ) : strip_tags( $raw );
+	$decoded = html_entity_decode( $clean, ENT_QUOTES | ENT_HTML5, 'UTF-8' );
+	$trimmed = trim( $decoded );
+
+	return '' !== $trimmed ? $trimmed : $fallback;
+}
+
+/**
+ * Derive portable visibility metadata from stored WordPress status and password state
+ * so visibility is tracked as structured metadata instead of altering document titles.
+ *
+ * @param string $post_status  WordPress post_status (publish, private, draft, pending, future).
+ * @param bool   $has_password Whether the post has a non-empty post_password.
+ * @param string $post_type    WordPress post_type (page, post, wp_mem_db, wp_mem_record).
+ * @return string One of: public, workspace, private, protected, draft.
+ */
+function wp_mem_workspace_export_object_visibility( string $post_status, bool $has_password = false, string $post_type = 'page' ): string {
+	if ( $has_password ) {
+		return 'protected';
+	}
+	if ( 'private' === $post_status ) {
+		return 'private';
+	}
+	if ( in_array( $post_status, array( 'draft', 'pending', 'future' ), true ) ) {
+		return 'draft';
+	}
+	if ( in_array( $post_type, array( 'wp_mem_db', 'wp_mem_record' ), true ) ) {
+		return 'workspace';
+	}
+	return 'public';
 }
 
 /**
@@ -1279,20 +1333,29 @@ function wp_mem_workspace_export_resolve_attachment_file( int $att_id, string $u
 /**
  * Render a standalone offline HTML5 document matching wp-mem's page export conventions.
  *
- * @param string $title          Decoded document title.
- * @param string $body_html      Sanitized, link-rewritten HTML body.
- * @param string $meta_html      Optional header metadata/properties HTML.
- * @param string $extra_att_html Optional attachments section HTML.
- * @param string $index_href     Relative link back to archive index.html.
+ * @param string               $title          Decoded canonical document title.
+ * @param string               $body_html      Sanitized, link-rewritten HTML body.
+ * @param string               $meta_html      Optional header metadata/properties HTML.
+ * @param string               $extra_att_html Optional attachments section HTML.
+ * @param string               $index_href     Relative link back to archive index.html.
+ * @param array<string,string> $doc_meta       Optional document metadata (status, visibility).
  * @return string
  */
-function wp_mem_workspace_export_wrap_html( string $title, string $body_html, string $meta_html = '', string $extra_att_html = '', string $index_href = 'index.html' ): string {
-	$lang = function_exists( 'get_bloginfo' ) ? esc_attr( get_bloginfo( 'language' ) ) : 'en';
+function wp_mem_workspace_export_wrap_html( string $title, string $body_html, string $meta_html = '', string $extra_att_html = '', string $index_href = 'index.html', array $doc_meta = array() ): string {
+	$lang       = function_exists( 'get_bloginfo' ) ? esc_attr( get_bloginfo( 'language' ) ) : 'en';
+	$meta_tags  = '<meta name="wp-mem-format" content="' . esc_attr( WP_MEM_WORKSPACE_EXPORT_FORMAT ) . "\">\n";
+	if ( ! empty( $doc_meta['status'] ) ) {
+		$meta_tags .= '<meta name="wp-mem-status" content="' . esc_attr( (string) $doc_meta['status'] ) . "\">\n";
+	}
+	if ( ! empty( $doc_meta['visibility'] ) ) {
+		$meta_tags .= '<meta name="wp-mem-visibility" content="' . esc_attr( (string) $doc_meta['visibility'] ) . "\">\n";
+	}
 	return "<!DOCTYPE html>\n"
 		. "<html lang=\"{$lang}\">\n"
 		. "<head>\n"
 		. "<meta charset=\"UTF-8\">\n"
 		. "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n"
+		. $meta_tags
 		. '<title>' . esc_html( $title ) . "</title>\n"
 		. "<style>body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;line-height:1.65;color:#1f2328;max-width:780px;margin:2.5rem auto;padding:0 1.25rem}nav.wm-nav{font-size:.875rem;margin-bottom:1.5rem}nav.wm-nav a{color:#0969da;text-decoration:none}img,video,audio{max-width:100%;height:auto}pre{background:#f6f8fa;padding:1rem;border-radius:6px;overflow:auto}blockquote{border-left:3px solid #d0d7de;margin:1rem 0;padding:.25rem 1rem;color:#57606a}table.wm-props{border-collapse:collapse;width:100%;margin:1rem 0}table.wm-props th,table.wm-props td{border:1px solid #d0d7de;padding:.4rem .65rem;text-align:left}section.wm-notice{background:#fff8c5;border:1px solid #d4a72c;border-radius:6px;padding:.75rem 1rem;margin:1rem 0}</style>\n"
 		. "</head>\n"
@@ -1382,10 +1445,14 @@ function wp_mem_workspace_export_build_index_html( array $manifest ): string {
 		foreach ( $dbs as $db ) {
 			$csv    = wp_mem_workspace_export_encode_href( (string) $db['paths']['csv'] );
 			$json   = wp_mem_workspace_export_encode_href( (string) $db['paths']['schema'] );
+			$recs   = wp_mem_workspace_export_encode_href( (string) $db['paths']['records'] );
+			$vis    = (string) ( $db['visibility'] ?? $db['status'] ?? '' );
 			$items .= '<li><strong>' . esc_html( (string) $db['title'] ) . '</strong> '
-				. '(' . (int) $db['recordCount'] . ' records · '
-				. '<a href="' . esc_attr( $csv ) . '">CSV</a> · '
-				. '<a href="' . esc_attr( $json ) . '">Schema JSON</a>)</li>';
+				. '(' . (int) $db['recordCount'] . ' records'
+				. ( '' !== $vis ? ' · ' . esc_html( $vis ) : '' )
+				. ' · <a href="' . esc_attr( $csv ) . '">CSV</a>'
+				. ' · <a href="' . esc_attr( $json ) . '">Schema JSON</a>'
+				. ' · <a href="' . esc_attr( $recs ) . '">Records JSON</a>)</li>';
 		}
 		$dbs_html = '<section><h2>' . esc_html__( 'Databases', 'wp-mem' ) . '</h2><ul>' . $items . '</ul></section>';
 	}
@@ -1402,18 +1469,32 @@ function wp_mem_workspace_export_build_index_html( array $manifest ): string {
 		$atts_html = '<section><h2>' . esc_html__( 'Attachments', 'wp-mem' ) . '</h2><ul>' . $items . '</ul></section>';
 	}
 
+	$format_id  = (string) ( $manifest['format'] ?? WP_MEM_WORKSPACE_EXPORT_FORMAT );
+	$schema_ver = (string) ( $manifest['schemaVersion'] ?? WP_MEM_WORKSPACE_EXPORT_SCHEMA_VERSION );
+
 	return "<!DOCTYPE html>\n"
 		. "<html lang=\"{$lang}\">\n"
 		. "<head>\n"
 		. "<meta charset=\"UTF-8\">\n"
 		. "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n"
+		. '<meta name="wp-mem-format" content="' . esc_attr( $format_id ) . "\">\n"
 		. '<title>' . esc_html( $site_name . ' — Workspace Export' ) . "</title>\n"
-		. "<style>body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;line-height:1.6;color:#1f2328;max-width:860px;margin:2rem auto;padding:0 1.25rem}section.wm-warning{background:#ffebe9;border:2px solid #cf222e;border-radius:6px;padding:1rem;margin:1rem 0}ul{padding-left:1.5rem}small{color:#57606a}</style>\n"
+		. "<style>body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;line-height:1.6;color:#1f2328;max-width:860px;margin:2rem auto;padding:0 1.25rem}section.wm-warning{background:#ffebe9;border:2px solid #cf222e;border-radius:6px;padding:1rem;margin:1rem 0}p.wm-format{background:#f6f8fa;border:1px solid #d0d7de;border-radius:6px;padding:.65rem .85rem;font-size:.9rem;color:#57606a}ul{padding-left:1.5rem}small{color:#57606a}</style>\n"
 		. "</head>\n"
 		. "<body>\n"
 		. '<h1>' . esc_html( $site_name ) . " — Workspace Export</h1>\n"
 		. '<p>' . esc_html__( 'Generated:', 'wp-mem' ) . ' ' . esc_html( (string) $manifest['generatedAt'] )
 		. ' · <a href="manifest.json">manifest.json</a></p>'
+		. '<p class="wm-format">'
+		. esc_html(
+			sprintf(
+				/* translators: 1: archive format identifier, 2: schema version */
+				__( 'Archive format: %1$s (v%2$s) — portable offline workspace export. Separate from Notion ZIP archives and wp-mem recoverable snapshots.', 'wp-mem' ),
+				$format_id,
+				$schema_ver
+			)
+		)
+		. '</p>'
 		. $banner
 		. '<section><h2>' . esc_html__( 'Pages', 'wp-mem' ) . '</h2>' . $pages_html . '</section>'
 		. $posts_html
@@ -1696,8 +1777,8 @@ function wp_mem_workspace_export_generate( array $args = array() ) {
 			? $page_paths[ $parent_id ]['stem']
 			: 'pages';
 
-		$title = html_entity_decode( get_the_title( $post ), ENT_QUOTES | ENT_HTML5, 'UTF-8' );
-		$stem  = wp_mem_workspace_export_sanitize_segment( '' !== trim( $title ) ? $title : 'page-' . $pid, 'page-' . $pid );
+		$title = wp_mem_workspace_export_canonical_title( $post, 'page-' . $pid );
+		$stem  = wp_mem_workspace_export_sanitize_segment( $title, 'page-' . $pid );
 		$base  = wp_mem_workspace_export_unique_stem( $parent_dir, $stem, $pid, $used_page_stems );
 
 		$ancestors = array();
@@ -1722,8 +1803,8 @@ function wp_mem_workspace_export_generate( array $args = array() ) {
 	$used_post_stems = array();
 	$post_paths      = array();
 	foreach ( $allowed_posts as $pid => $post ) {
-		$title = html_entity_decode( get_the_title( $post ), ENT_QUOTES | ENT_HTML5, 'UTF-8' );
-		$stem  = wp_mem_workspace_export_sanitize_segment( '' !== trim( $title ) ? $title : 'post-' . $pid, 'post-' . $pid );
+		$title = wp_mem_workspace_export_canonical_title( $post, 'post-' . $pid );
+		$stem  = wp_mem_workspace_export_sanitize_segment( $title, 'post-' . $pid );
 		$base  = wp_mem_workspace_export_unique_stem( 'posts', $stem, $pid, $used_post_stems );
 
 		$post_paths[ $pid ] = array(
@@ -1738,8 +1819,8 @@ function wp_mem_workspace_export_generate( array $args = array() ) {
 	$db_paths     = array();
 	$record_paths = array();
 	foreach ( $allowed_dbs as $db_id => $db_post ) {
-		$db_title = html_entity_decode( get_the_title( $db_post ), ENT_QUOTES | ENT_HTML5, 'UTF-8' );
-		$db_stem  = wp_mem_workspace_export_sanitize_segment( '' !== trim( $db_title ) ? $db_title : 'database-' . $db_id, 'database-' . $db_id );
+		$db_title = wp_mem_workspace_export_canonical_title( $db_post, 'database-' . $db_id );
+		$db_stem  = wp_mem_workspace_export_sanitize_segment( $db_title, 'database-' . $db_id );
 		$db_dir   = wp_mem_workspace_export_unique_stem( 'databases', $db_stem, $db_id, $used_db_dirs );
 
 		$db_paths[ $db_id ] = array(
@@ -1751,8 +1832,8 @@ function wp_mem_workspace_export_generate( array $args = array() ) {
 
 		$used_rec_stems = array();
 		foreach ( $records_by_db[ $db_id ] as $rec_id => $rec_post ) {
-			$rec_title = html_entity_decode( get_the_title( $rec_post ), ENT_QUOTES | ENT_HTML5, 'UTF-8' );
-			$rec_stem  = wp_mem_workspace_export_sanitize_segment( '' !== trim( $rec_title ) ? $rec_title : 'record-' . $rec_id, 'record-' . $rec_id );
+			$rec_title = wp_mem_workspace_export_canonical_title( $rec_post, 'record-' . $rec_id );
+			$rec_stem  = wp_mem_workspace_export_sanitize_segment( $rec_title, 'record-' . $rec_id );
 			$rec_base  = wp_mem_workspace_export_unique_stem( $db_dir . '/records', $rec_stem, $rec_id, $used_rec_stems );
 
 			$record_paths[ $rec_id ] = array(
@@ -2078,7 +2159,8 @@ function wp_mem_workspace_export_generate( array $args = array() ) {
 			$missing_files,
 			&$page_links_map
 		): void {
-			$title      = html_entity_decode( get_the_title( $post ), ENT_QUOTES | ENT_HTML5, 'UTF-8' );
+			$title      = wp_mem_workspace_export_canonical_title( $post, 'Untitled' );
+			$visibility = wp_mem_workspace_export_object_visibility( (string) $post->post_status, '' !== (string) $post->post_password, (string) $post->post_type );
 			$raw_html   = function_exists( 'do_blocks' ) ? do_blocks( (string) $post->post_content ) : (string) $post->post_content;
 			$clean_html = wp_kses_post( $raw_html );
 
@@ -2162,7 +2244,17 @@ function wp_mem_workspace_export_generate( array $args = array() ) {
 					. esc_html__( 'Attachments', 'wp-mem' ) . '</h2><ul>' . implode( '', $extra_html_items ) . '</ul></section>';
 			}
 			$index_href = wp_mem_workspace_export_encode_href( wp_mem_workspace_export_relative_path( $html_path, 'index.html' ) );
-			$html_doc   = wp_mem_workspace_export_wrap_html( $title, $html_for_html, $meta_table_html, $att_section, $index_href );
+			$html_doc   = wp_mem_workspace_export_wrap_html(
+				$title,
+				$html_for_html,
+				$meta_table_html,
+				$att_section,
+				$index_href,
+				array(
+					'status'     => (string) $post->post_status,
+					'visibility' => $visibility,
+				)
+			);
 			$add_string_entry( $html_path, $html_doc );
 		};
 
@@ -2214,9 +2306,10 @@ function wp_mem_workspace_export_generate( array $args = array() ) {
 			$manifest_pages[] = array(
 				'id'          => $pid,
 				'postType'    => 'page',
-				'title'       => html_entity_decode( get_the_title( $post ), ENT_QUOTES | ENT_HTML5, 'UTF-8' ),
+				'title'       => wp_mem_workspace_export_canonical_title( $post, 'Untitled' ),
 				'slug'        => (string) $post->post_name,
 				'status'      => (string) $post->post_status,
+				'visibility'  => wp_mem_workspace_export_object_visibility( (string) $post->post_status, '' !== (string) $post->post_password, 'page' ),
 				'parentId'    => $pp['parentId'],
 				'ancestors'   => $pp['ancestors'],
 				'childrenIds' => $kids,
@@ -2241,9 +2334,10 @@ function wp_mem_workspace_export_generate( array $args = array() ) {
 			$manifest_posts[] = array(
 				'id'         => $pid,
 				'postType'   => 'post',
-				'title'      => html_entity_decode( get_the_title( $post ), ENT_QUOTES | ENT_HTML5, 'UTF-8' ),
+				'title'      => wp_mem_workspace_export_canonical_title( $post, 'Untitled' ),
 				'slug'       => (string) $post->post_name,
 				'status'     => (string) $post->post_status,
+				'visibility' => wp_mem_workspace_export_object_visibility( (string) $post->post_status, '' !== (string) $post->post_password, 'post' ),
 				'author'     => $author_summary( (int) $post->post_author ),
 				'createdAt'  => (string) $post->post_date_gmt,
 				'modifiedAt' => (string) $post->post_modified_gmt,
@@ -2266,7 +2360,7 @@ function wp_mem_workspace_export_generate( array $args = array() ) {
 				? wp_mem_databases_format_database( $db_post, false )
 				: array(
 					'id'            => $db_id,
-					'title'         => html_entity_decode( get_the_title( $db_post ), ENT_QUOTES | ENT_HTML5, 'UTF-8' ),
+					'title'         => wp_mem_workspace_export_canonical_title( $db_post, 'Untitled database' ),
 					'postStatus'    => (string) $db_post->post_status,
 					'slug'          => (string) $db_post->post_name,
 					'description'   => wp_strip_all_tags( (string) $db_post->post_content ),
@@ -2277,6 +2371,9 @@ function wp_mem_workspace_export_generate( array $args = array() ) {
 					'presets'       => array(),
 					'templates'     => array(),
 				);
+			$db_title_canonical = wp_mem_workspace_export_canonical_title( $db_post, 'Untitled database' );
+			$db_data['title']   = $db_title_canonical;
+			$db_visibility      = wp_mem_workspace_export_object_visibility( (string) $db_post->post_status, '' !== (string) $db_post->post_password, 'wp_mem_db' );
 			$schema       = is_array( $db_data['fields'] ?? null ) ? $db_data['fields'] : array();
 			$schema_by_id = array();
 			foreach ( $schema as $def ) {
@@ -2296,7 +2393,7 @@ function wp_mem_workspace_export_generate( array $args = array() ) {
 					: array(
 						'id'                => $rec_id,
 						'dbId'              => $db_id,
-						'title'             => html_entity_decode( get_the_title( $rec_post ), ENT_QUOTES | ENT_HTML5, 'UTF-8' ),
+						'title'             => wp_mem_workspace_export_canonical_title( $rec_post, 'Untitled' ),
 						'postStatus'        => (string) $rec_post->post_status,
 						'fields'            => array(),
 						'resolvedRelations' => array(),
@@ -2306,6 +2403,8 @@ function wp_mem_workspace_export_generate( array $args = array() ) {
 						'modifiedAt'        => (string) $rec_post->post_modified_gmt,
 						'revision'          => 1,
 					);
+				$rec['title']   = wp_mem_workspace_export_canonical_title( $rec_post, 'Untitled' );
+				$rec_visibility = wp_mem_workspace_export_object_visibility( (string) $rec_post->post_status, '' !== (string) $rec_post->post_password, 'wp_mem_record' );
 
 				// Augment resolved relations with target archive paths and collect manifest relations.
 				$augmented_relations = array();
@@ -2364,6 +2463,7 @@ function wp_mem_workspace_export_generate( array $args = array() ) {
 					'dbId'              => $db_id,
 					'title'             => (string) $rec['title'],
 					'status'            => (string) $rec['postStatus'],
+					'visibility'        => $rec_visibility,
 					'fields'            => $rec['fields'],
 					'resolvedRelations' => $augmented_relations,
 					'creator'           => $rec['creator'],
@@ -2385,6 +2485,7 @@ function wp_mem_workspace_export_generate( array $args = array() ) {
 				'title'         => (string) $db_data['title'],
 				'slug'          => (string) $db_data['slug'],
 				'status'        => (string) $db_data['postStatus'],
+				'visibility'    => $db_visibility,
 				'description'   => (string) $db_data['description'],
 				'titleColumn'   => $title_column,
 				'schemaVersion' => (int) ( $db_data['schemaVersion'] ?? 1 ),
@@ -2410,6 +2511,7 @@ function wp_mem_workspace_export_generate( array $args = array() ) {
 				'title'       => (string) $db_data['title'],
 				'slug'        => (string) $db_data['slug'],
 				'status'      => (string) $db_data['postStatus'],
+				'visibility'  => $db_visibility,
 				'recordCount' => count( $json_records ),
 				'viewCount'   => count( (array) ( $db_data['views'] ?? array() ) ),
 				'fieldCount'  => count( $schema ),
@@ -2462,8 +2564,9 @@ function wp_mem_workspace_export_generate( array $args = array() ) {
 		);
 
 		$manifest = array(
-			'format'        => 'wp-mem-workspace-export',
+			'format'        => WP_MEM_WORKSPACE_EXPORT_FORMAT,
 			'schemaVersion' => WP_MEM_WORKSPACE_EXPORT_SCHEMA_VERSION,
+			'formatNotice'  => 'Portable offline workspace export created by wp-mem for reading outside WordPress. Distinct from Notion ZIP archives and wp-mem recoverable snapshots (#360).',
 			'pluginVersion' => defined( 'WP_MEM_VERSION' ) ? WP_MEM_VERSION : '0.0.9',
 			'generatedAt'   => $generated_at,
 			'complete'      => $complete,
@@ -2528,6 +2631,7 @@ function wp_mem_workspace_export_generate( array $args = array() ) {
 
 		$result = array(
 			'exportId'    => $export_id,
+			'format'      => WP_MEM_WORKSPACE_EXPORT_FORMAT,
 			'filename'    => $filename,
 			'mimeType'    => 'application/zip',
 			'sizeBytes'   => $zip_size,

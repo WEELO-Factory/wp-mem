@@ -324,6 +324,27 @@ function BackupDialog({ close }) {
                                             Estimated impact ({preview.impact.duplicateHandling}): {preview.impact.wouldCreate}{' '}
                                             to create · {preview.impact.wouldUpdate} to update · {preview.impact.wouldSkip} to skip
                                         </p>
+                                        {preview.omittedState && (
+                                            <Notice status="info" isDismissible={false}>
+                                                Intentionally omitted state: authentication secrets, share links
+                                                {preview.omittedState.excludedShareLinks > 0
+                                                    ? ` (${preview.omittedState.excludedShareLinks})`
+                                                    : ''}
+                                                , pending invitations
+                                                {preview.omittedState.excludedShareInvites > 0
+                                                    ? ` (${preview.omittedState.excludedShareInvites})`
+                                                    : ''}
+                                                , post passwords
+                                                {preview.omittedState.downgradedPostPasswords > 0
+                                                    ? ` (${preview.omittedState.downgradedPostPasswords} downgraded to private)`
+                                                    : ''}
+                                                , host files and WordPress user accounts.
+                                                {(preview.omittedState.grantsForUnresolvedUsers > 0 ||
+                                                    preview.omittedState.privateViewsForUnresolvedUsers > 0 ||
+                                                    preview.omittedState.personFieldsForUnresolvedUsers > 0) &&
+                                                    ` Missing users will omit ${preview.omittedState.grantsForUnresolvedUsers || 0} grant(s), ${preview.omittedState.privateViewsForUnresolvedUsers || 0} private view(s) and ${preview.omittedState.personFieldsForUnresolvedUsers || 0} person field value(s).`}
+                                            </Notice>
+                                        )}
                                         {preview.unresolvedIdentities?.length > 0 && (
                                             <Notice status="warning" isDismissible={false}>
                                                 Unresolved users ({preview.unresolvedIdentities.length}):{' '}

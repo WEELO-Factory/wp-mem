@@ -138,6 +138,14 @@ function runTransferPhp(snippet, payload = {}) {
         }
         function update_post_meta($id, $key, $value) { $GLOBALS['wp_mem_test_meta'][(int) $id][$key] = $value; return true; }
         function get_post_meta($id, $key, $single = false) { return $GLOBALS['wp_mem_test_meta'][(int) $id][$key] ?? ''; }
+        function delete_post_meta($id, $key) { unset($GLOBALS['wp_mem_test_meta'][(int) $id][$key]); return true; }
+        function wp_check_invalid_utf8($s) { return (string) $s; }
+        function wp_json_encode($data) { return json_encode($data); }
+        function sanitize_title($title) {
+            $slug = strtolower(trim((string) $title));
+            $slug = preg_replace('/[^a-z0-9]+/', '-', $slug);
+            return trim((string) $slug, '-');
+        }
 
         function build_test_zip(array $entries): string {
             $tmp = tempnam(sys_get_temp_dir(), 'wpmem-zip-unit-');
@@ -1794,3 +1802,282 @@ check(
         error: 'Revision rev-9 does not belong to page page-20',
     },
 );
+
+test('#71 WordPress Markdown importer keeps intraword underscores literal, parses formatted links, combined emphasis, nested lists, checklists, GFM tables, and warns on unsupported content', () => {
+    const markdown = [
+        '# Mixed Spec',
+        '',
+        'Keep snake_case_identifier and foo__bar__baz literal with [**Bold Link**](https://example.org/docs), ***bold italic***, **bold *inner* text**, and ~~strike~~.',
+        '',
+        '- Parent bullet',
+        '  - Nested bullet',
+        '    1. Deep ordered item',
+        '',
+        '- [ ] Open task',
+        '- [x] Done **task** with snake_case_item',
+        '',
+        '| Name | Rule |',
+        '| :--- | ---: |',
+        '| Alpha | a \\| b |',
+        '',
+        '<div>raw block</div>',
+        '',
+        '$$',
+        'x + y',
+        '$$',
+        '',
+        '[^1]: Footnote body',
+        '',
+        '[Unsafe](javascript:alert(1))',
+    ].join('\n');
+
+    const out = runTransferPhp(
+        `
+        $body = wp_mem_transfer_strip_leading_md_title($payload['markdown']);
+        $title = wp_mem_transfer_extract_md_title($payload['markdown'], 'fallback.md');
+        $converted = wp_mem_transfer_markdown_to_blocks($body);
+        echo json_encode([
+            'title' => $title,
+            'blocks' => $converted['blocks'],
+            'blockCount' => $converted['blockCount'],
+            'warnings' => $converted['warnings'],
+        ]);
+        `,
+        { markdown },
+    );
+
+    assert.equal(out.title, 'Mixed Spec');
+    assert.ok(out.blocks.includes('snake_case_identifier'), 'Preserves snake_case_identifier literally');
+    assert.ok(out.blocks.includes('foo__bar__baz'), 'Preserves foo__bar__baz literally');
+    assert.ok(!out.blocks.includes('<em>case</em>'), 'Does not italicize intraword underscores');
+    assert.ok(out.blocks.includes('<a href="https://example.org/docs"><strong>Bold Link</strong></a>'), 'Preserves formatted link label');
+    assert.ok(
+        out.blocks.includes('<strong><em>bold italic</em></strong>') || out.blocks.includes('<em><strong>bold italic</strong></em>'),
+        'Preserves combined bold and italic',
+    );
+    assert.ok(out.blocks.includes('<strong>bold <em>inner</em> text</strong>'), 'Preserves nested italic inside bold');
+    assert.ok(out.blocks.includes('<s>strike</s>'), 'Preserves strikethrough');
+    assert.ok(out.blocks.includes('<!-- wp:list-item -->'), 'Uses core/list-item hierarchy for nested lists');
+    assert.ok(out.blocks.includes('<!-- wp:list {"ordered":true} -->'), 'Preserves nested ordered sublist');
+    assert.ok(out.blocks.includes('<!-- wp:wp-mem/checklist '), 'Creates wp-mem/checklist for task lists');
+    assert.ok(out.blocks.includes('"checked":false') && out.blocks.includes('"checked":true'), 'Preserves unchecked and checked task states');
+    assert.ok(out.blocks.includes('snake_case_item'), 'Preserves snake_case inside checklist item');
+    assert.ok(out.blocks.includes('<!-- wp:table -->') && out.blocks.includes('Pipe') === false && out.blocks.includes('a | b'), 'Creates core/table with unescaped pipe cell');
+    assert.ok(out.blocks.includes('&lt;div&gt;raw block&lt;/div&gt;'), 'Escapes unsupported raw HTML safely');
+    assert.ok(!out.blocks.includes('javascript:'), 'Strips unsafe URL scheme');
+    const codes = out.warnings.map((w) => w.code);
+    assert.ok(codes.includes('unsupported_markdown'), 'Warns on unsupported Markdown constructs');
+    assert.ok(codes.includes('unsafe_url'), 'Warns on unsafe URL');
+});
+
+test('#72 WordPress CSV importer keeps numeric first column unambiguous, preserves literal angle brackets and quoted newlines, and reports preservation warnings and full errors', () => {
+    const rows = [
+        'Code,Notes,Flag',
+        '"001","Line 1\n<v1> & ""quoted""\n日本語",yes',
+        '"1.50","Plain <b>tag</b>",no',
+    ];
+    for (let i = 1; i <= 12; i++) {
+        rows.push(`"bad-${i}","Bad row ${i}",true`);
+    }
+    const csv = rows.join('\n');
+
+    const out = runTransferPhp(
+        `
+        $parsed = wp_mem_transfer_parse_csv($payload['csv']);
+        $types = wp_mem_transfer_resolve_csv_column_types($parsed['headers'], $parsed['rows'], [
+            'Code' => 'number',
+            'Flag' => 'boolean',
+        ]);
+        $eval = wp_mem_transfer_evaluate_csv($parsed['headers'], $parsed['rows'], $types);
+        $created = wp_mem_transfer_create_csv_database('Codes DB', $parsed['headers'], $parsed['rows'], $types, 0, 'private');
+        $dbId = $created['database']['id'];
+        $schema = get_post_meta($dbId, '_wp_mem_db_schema', true);
+        $titleFieldId = get_post_meta($dbId, '_wp_mem_title_field_id', true);
+        $titleColumn = get_post_meta($dbId, '_wp_mem_title_column', true);
+        $records = [];
+        foreach ($created['records'] as $rec) {
+            $post = get_post($rec['id']);
+            $records[] = [
+                'id' => $rec['id'],
+                'title' => $post->post_title,
+                'fields' => get_post_meta($rec['id'], '_wp_mem_fields', true),
+                'resolvedRelations' => [],
+            ];
+        }
+        $exported = wp_mem_transfer_build_database_csv($schema, $records, [
+            'title_column' => $titleColumn,
+            'title_field_id' => $titleFieldId,
+        ]);
+        echo json_encode([
+            'eval' => $eval,
+            'created' => $created,
+            'titleFieldId' => $titleFieldId,
+            'exported' => $exported,
+        ]);
+        `,
+        { csv },
+    );
+
+    assert.equal(out.eval.errors.length, 12);
+    assert.equal(out.eval.errors[0].row, 4);
+    assert.equal(out.eval.errors[11].row, 15);
+    assert.ok(out.eval.warnings.length >= 4, 'Reports preservation warnings for 001, 1.50, yes, no');
+    assert.ok(out.eval.warnings.every((w) => w.code === 'value_not_preserved'));
+    assert.equal(out.created.importedCount, 2);
+    assert.equal(out.created.rejectedCount, 12);
+    assert.equal(out.created.errorCount, 12);
+    assert.ok(out.titleFieldId !== '', 'Records unambiguous titleFieldId for numeric first column');
+    assert.deepStrictEqual(out.exported.columns, ['Code', 'Notes', 'Flag'], 'Does not duplicate Code header on export');
+    assert.ok(out.exported.content.includes('"Line 1\n<v1> & ""quoted""\n日本語"'), 'Preserves multiline literal angle brackets, quotes, &, and Unicode');
+    assert.ok(out.exported.content.includes('Plain <b>tag</b>'), 'Preserves literal <b>tag</b>');
+});
+
+test('#73 WordPress page exporter uses canonical stored title without Private prefix and preserves nested list depth, GFM table delimiters, escaped pipes, and checklists', () => {
+    const out = runTransferPhp(
+        `
+        $post = new WP_Post([
+            'ID' => 42,
+            'post_type' => 'page',
+            'post_title' => 'Quarterly Plan & Review',
+            'post_status' => 'private',
+        ]);
+        $canonicalTitle = wp_mem_transfer_canonical_post_title($post);
+
+        $nestedListBlock = [
+            'blockName' => 'core/list',
+            'attrs' => [],
+            'innerHTML' => '<ul class="wp-block-list"></ul>',
+            'innerContent' => ['<ul class="wp-block-list">', null, '</ul>'],
+            'innerBlocks' => [
+                [
+                    'blockName' => 'core/list-item',
+                    'attrs' => [],
+                    'innerHTML' => '<li>[ ] Parent item</li>',
+                    'innerContent' => ['<li>[ ] Parent item', null, '</li>'],
+                    'innerBlocks' => [
+                        [
+                            'blockName' => 'core/list',
+                            'attrs' => ['ordered' => true],
+                            'innerHTML' => '<ol class="wp-block-list"></ol>',
+                            'innerContent' => ['<ol class="wp-block-list">', null, '</ol>'],
+                            'innerBlocks' => [
+                                [
+                                    'blockName' => 'core/list-item',
+                                    'attrs' => [],
+                                    'innerHTML' => '<li>Nested ordered child</li>',
+                                    'innerContent' => ['<li>Nested ordered child</li>'],
+                                    'innerBlocks' => [],
+                                ],
+                            ],
+                        ],
+                    ],
+                ],
+            ],
+        ];
+        $checklistBlock = [
+            'blockName' => 'wp-mem/checklist',
+            'attrs' => [
+                'items' => [
+                    ['id' => 't1', 'text' => 'Open task', 'checked' => false],
+                    ['id' => 't2', 'text' => 'Done <strong>task</strong>', 'checked' => true],
+                ],
+            ],
+            'innerHTML' => '',
+            'innerContent' => [],
+            'innerBlocks' => [],
+        ];
+        $tableBlock = [
+            'blockName' => 'core/table',
+            'attrs' => [],
+            'innerHTML' => '<figure class="wp-block-table"><table class="has-fixed-layout"><thead><tr><th class="has-text-align-left" data-align="left">Col A</th><th class="has-text-align-right" data-align="right">Col B</th></tr></thead><tbody><tr><td class="has-text-align-left" data-align="left">x | y</td><td class="has-text-align-right" data-align="right"><strong>bold</strong></td></tr></tbody></table></figure>',
+            'innerContent' => [],
+            'innerBlocks' => [],
+        ];
+
+        $mdParts = [
+            wp_mem_transfer_block_to_markdown($nestedListBlock),
+            wp_mem_transfer_block_to_markdown($checklistBlock),
+            wp_mem_transfer_block_to_markdown($tableBlock),
+        ];
+        $roundtripped = wp_mem_transfer_markdown_to_blocks(implode("\\n\\n", $mdParts));
+        echo json_encode([
+            'title' => $canonicalTitle,
+            'listMd' => $mdParts[0],
+            'checklistMd' => $mdParts[1],
+            'tableMd' => $mdParts[2],
+            'roundtripped' => $roundtripped['blocks'],
+        ]);
+        `,
+    );
+
+    assert.equal(out.title, 'Quarterly Plan & Review');
+    assert.ok(!out.title.startsWith('Private:'));
+    assert.equal(out.listMd, '- \\[ ] Parent item\n  1. Nested ordered child');
+    assert.ok(out.roundtripped.includes('[ ] Parent item'), 'Ordinary bullets must not turn into tasks');
+    assert.equal(out.checklistMd, '- [ ] Open task\n- [x] Done **task**');
+    assert.equal(out.tableMd, '| Col A | Col B |\n| :--- | ---: |\n| x \\| y | **bold** |');
+    assert.ok(out.roundtripped.includes('"checked":false') && out.roundtripped.includes('"checked":true'));
+    assert.ok(out.roundtripped.includes('x | y'));
+    assert.ok(out.roundtripped.includes('<!-- wp:list {"ordered":true} -->'));
+});
+
+test('#74 WordPress database CSV exporter formats person, permission-filtered relations, tags, empty booleans, multiline text, and unique headers cleanly', () => {
+    const out = runTransferPhp(
+        `
+        $built = wp_mem_transfer_build_database_csv($payload['schema'], $payload['records'], [
+            'title_column' => 'Item',
+            'person_resolver' => static fn($uid) => 7 === (int) $uid ? 'Nadia Patel' : null,
+        ]);
+        echo json_encode($built);
+        `,
+        {
+            schema: [
+                { id: 'owner', name: 'Owner', type: 'person' },
+                { id: 'rel', name: 'Related', type: 'relation' },
+                { id: 'tags', name: 'Tags', type: 'tags' },
+                { id: 'notes', name: 'Notes', type: 'text' },
+                { id: 'done', name: 'Done', type: 'boolean' },
+            ],
+            records: [
+                {
+                    id: 11,
+                    title: 'Alpha\n<v1>',
+                    fields: {
+                        owner: 7,
+                        rel: [101, 102],
+                        tags: ['api', 'urgent'],
+                        notes: 'Line 1\nLine 2 & "q"',
+                        done: null,
+                    },
+                    // Only record 101 is accessible to viewer; restricted 102 is already omitted by resolvedRelations.
+                    resolvedRelations: {
+                        rel: [{ id: 101, title: 'Public Target' }],
+                    },
+                },
+                {
+                    id: 12,
+                    title: 'Beta',
+                    fields: {
+                        owner: null,
+                        rel: [],
+                        tags: [],
+                        notes: 'Single line',
+                        done: true,
+                    },
+                    resolvedRelations: {},
+                },
+            ],
+        },
+    );
+
+    assert.deepStrictEqual(out.columns, ['Item', 'Owner', 'Related', 'Tags', 'Notes', 'Done']);
+    assert.equal(out.rowCount, 2);
+    assert.ok(out.content.includes('Nadia Patel'), 'Person exports readable display name');
+    assert.ok(out.content.includes('Public Target (#101)'), 'Accessible relation formats as Title (#ID)');
+    assert.ok(!out.content.includes('102'), 'Restricted relation target is excluded');
+    assert.ok(out.content.includes('"api, urgent"'), 'Tags export as comma-separated string, not JSON');
+    assert.ok(out.content.includes('"Alpha\n<v1>"'), 'Multiline literal title preserved in CSV');
+    assert.ok(out.content.includes('"Line 1\nLine 2 & ""q"""'), 'Multiline text with quotes preserved in CSV');
+    assert.ok(out.content.includes('"Line 1\nLine 2 & ""q""",\n'), 'Empty boolean stays empty rather than false');
+    assert.ok(out.content.includes('Beta,,,,Single line,true\n'), 'True boolean exports as true');
+});

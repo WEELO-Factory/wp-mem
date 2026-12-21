@@ -719,6 +719,78 @@ function wp_mem_databases_is_valid_date( $value ) {
 }
 
 /**
+ * Sanitize a plain-data text value for database records (titles and text properties)
+ * without stripping literal angle-bracket text, entities, quotes, Unicode, or line breaks.
+ *
+ * Output surfaces escape plain data on render.
+ *
+ * @param mixed $value             Raw scalar value.
+ * @param bool  $preserve_newlines Whether to preserve line breaks.
+ * @return string
+ */
+function wp_mem_databases_sanitize_text_value( $value, $preserve_newlines = true ) {
+	if ( ! is_scalar( $value ) ) {
+		return '';
+	}
+	$text = str_replace( array( "\r\n", "\r" ), "\n", (string) $value );
+	if ( function_exists( 'wp_check_invalid_utf8' ) ) {
+		$text = wp_check_invalid_utf8( $text );
+	}
+	if ( ! $preserve_newlines ) {
+		$text = preg_replace( '/\n+/', ' ', $text );
+	}
+	$text = preg_replace( '/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/', '', (string) $text );
+	return is_string( $text ) ? $text : '';
+}
+
+/**
+ * Insert or update a non-public wp_mem_record post while preserving literal plain-data titles
+ * (newlines, angle brackets, ampersands, quotes, backslashes, Unicode) regardless of unfiltered_html.
+ *
+ * Suspends only `title_save_pre` `wp_filter_kses` around the write and leaves `content_save_pre`
+ * untouched. All display and export surfaces escape titles on output.
+ *
+ * @param array<string, mixed> $postarr Unslashed post array.
+ * @param bool                 $update  Whether calling wp_update_post() (true) or wp_insert_post() (false).
+ * @return int|WP_Error
+ */
+function wp_mem_databases_save_record_post( array $postarr, $update = false ) {
+	$had_title_kses = function_exists( 'has_filter' ) && false !== has_filter( 'title_save_pre', 'wp_filter_kses' );
+	if ( $had_title_kses ) {
+		remove_filter( 'title_save_pre', 'wp_filter_kses' );
+	}
+	try {
+		$slashed = wp_slash( $postarr );
+		return $update ? wp_update_post( $slashed, true ) : wp_insert_post( $slashed, true );
+	} finally {
+		if ( $had_title_kses ) {
+			add_filter( 'title_save_pre', 'wp_filter_kses' );
+		}
+	}
+}
+
+/**
+ * Resolve the schema field ID mapped to a database's primary title column, if any
+ * (for CSV imports whose first column is typed as number, date, or boolean).
+ *
+ * @param int                              $db_id  Database ID.
+ * @param array<int, array<string, mixed>> $schema Database schema.
+ * @return string Schema field ID or empty string when title is stored only in post_title.
+ */
+function wp_mem_databases_resolve_title_field_id( $db_id, $schema ) {
+	$title_field_id = (string) get_post_meta( (int) $db_id, '_wp_mem_title_field_id', true );
+	$schema_map     = wp_mem_databases_schema_map( $schema );
+	if ( '' !== $title_field_id && isset( $schema_map[ $title_field_id ] ) ) {
+		return $title_field_id;
+	}
+	$title_column = (string) get_post_meta( (int) $db_id, '_wp_mem_title_column', true );
+	if ( '' !== $title_column && isset( $schema_map['csv_1'] ) && (string) ( $schema_map['csv_1']['name'] ?? '' ) === $title_column ) {
+		return 'csv_1';
+	}
+	return '';
+}
+
+/**
  * Validate and normalize a single field value against its schema definition.
  *
  * @param array<string, mixed> $field Field definition.
@@ -749,7 +821,7 @@ function wp_mem_databases_validate_field_value( $field, $value ) {
 			if ( ! is_scalar( $value ) ) {
 				return array( 'ok' => false, 'value' => null, 'error' => __( 'Expected text value.', 'wp-mem' ) );
 			}
-			return array( 'ok' => true, 'value' => sanitize_text_field( (string) $value ), 'error' => '' );
+			return array( 'ok' => true, 'value' => wp_mem_databases_sanitize_text_value( $value, true ), 'error' => '' );
 
 		case 'number':
 			if ( is_bool( $value ) || ! is_numeric( $value ) || ! is_finite( (float) $value ) ) {
@@ -1360,11 +1432,15 @@ function wp_mem_databases_format_database( $db_post, $with_counts = false ) {
 	}
 
 	// Normalize effective layout and workspace link on visible views.
-	$views = wp_mem_databases_format_views( $views, $db_post->ID, $schema );
+	$views          = wp_mem_databases_format_views( $views, $db_post->ID, $schema );
+	$title_column   = (string) get_post_meta( $db_post->ID, '_wp_mem_title_column', true );
+	$title_field_id = wp_mem_databases_resolve_title_field_id( $db_post->ID, $schema );
 
 	$data = array(
 		'id'              => (int) $db_post->ID,
 		'title'           => '' !== $db_post->post_title ? $db_post->post_title : __( 'Untitled database', 'wp-mem' ),
+		'titleColumn'     => '' !== $title_column ? $title_column : 'Title',
+		'titleFieldId'    => $title_field_id,
 		'postStatus'      => (string) $db_post->post_status,
 		'slug'            => (string) $db_post->post_name,
 		'description'     => wp_strip_all_tags( (string) $db_post->post_content ),
@@ -2722,12 +2798,13 @@ function wp_mem_databases_rest_create_record( WP_REST_Request $request ) {
 
 	$params = $request->get_json_params();
 	$params = is_array( $params ) ? $params : $request->get_params();
-	$title  = sanitize_text_field( (string) ( $params['title'] ?? '' ) );
+	$title  = wp_mem_databases_sanitize_text_value( (string) ( $params['title'] ?? '' ), true );
 	if ( '' === trim( $title ) ) {
 		return new WP_Error( 'invalid_title', __( 'Record title is required.', 'wp-mem' ), array( 'status' => 422 ) );
 	}
 
-	$schema = wp_mem_databases_get_schema( $db->ID );
+	$schema         = wp_mem_databases_get_schema( $db->ID );
+	$title_field_id = wp_mem_databases_resolve_title_field_id( $db->ID, $schema );
 
 	// Start with schema defaults.
 	$merged_fields = array();
@@ -2768,6 +2845,17 @@ function wp_mem_databases_rest_create_record( WP_REST_Request $request ) {
 		$merged_fields = array_merge( $merged_fields, $params['fields'] );
 	}
 
+	// Keep typed title source column aligned when omitted on creation.
+	if ( '' !== $title_field_id && ! array_key_exists( $title_field_id, $merged_fields ) ) {
+		$schema_map = wp_mem_databases_schema_map( $schema );
+		$probe      = isset( $schema_map[ $title_field_id ] )
+			? wp_mem_databases_validate_field_value( $schema_map[ $title_field_id ], $title )
+			: array( 'ok' => false );
+		if ( ! empty( $probe['ok'] ) ) {
+			$merged_fields[ $title_field_id ] = $probe['value'];
+		}
+	}
+
 	// Validate ALL fields before inserting page so failed validation never leaves an orphan!
 	$checked = wp_mem_databases_validate_fields_payload( $merged_fields, $schema );
 	if ( ! $checked['ok'] ) {
@@ -2788,7 +2876,7 @@ function wp_mem_databases_rest_create_record( WP_REST_Request $request ) {
 	}
 
 	$user_id = get_current_user_id();
-	$page_id = wp_insert_post(
+	$page_id = wp_mem_databases_save_record_post(
 		array(
 			'post_type'    => 'wp_mem_record',
 			'post_title'   => $title,
@@ -2796,7 +2884,7 @@ function wp_mem_databases_rest_create_record( WP_REST_Request $request ) {
 			'post_status'  => wp_mem_databases_creation_status( $request->get_param( 'visibility' ) ),
 			'post_author'  => $user_id,
 		),
-		true
+		false
 	);
 
 	if ( is_wp_error( $page_id ) ) {
@@ -2957,11 +3045,13 @@ function wp_mem_databases_rest_update_record( WP_REST_Request $request ) {
 		}
 	}
 
-	$post_update = array( 'ID' => $record_id );
-	$needs_post  = false;
+	$post_update    = array( 'ID' => $record_id );
+	$needs_post     = false;
+	$title_field_id = wp_mem_databases_resolve_title_field_id( $db->ID, $schema );
 
+	$title_changed = false;
 	if ( array_key_exists( 'title', $params ) ) {
-		$title = sanitize_text_field( (string) $params['title'] );
+		$title = wp_mem_databases_sanitize_text_value( (string) $params['title'], true );
 		if ( '' === trim( $title ) ) {
 			return new WP_Error(
 				'invalid_title',
@@ -2973,8 +3063,32 @@ function wp_mem_databases_rest_update_record( WP_REST_Request $request ) {
 				)
 			);
 		}
+		$title_changed             = ( $title !== (string) $post->post_title );
 		$post_update['post_title'] = $title;
 		$needs_post                = true;
+		if ( '' !== $title_field_id && $title_changed && ( ! array_key_exists( 'fields', $params ) || ! is_array( $params['fields'] ) || ! array_key_exists( $title_field_id, $params['fields'] ) ) ) {
+			$schema_map = wp_mem_databases_schema_map( $schema );
+			$probe      = isset( $schema_map[ $title_field_id ] )
+				? wp_mem_databases_validate_field_value( $schema_map[ $title_field_id ], $title )
+				: array( 'ok' => false );
+			if ( ! empty( $probe['ok'] ) ) {
+				$next_fields[ $title_field_id ] = $probe['value'];
+			}
+		}
+	}
+	if ( ! $title_changed && '' !== $title_field_id && array_key_exists( 'fields', $params ) && is_array( $params['fields'] ) && array_key_exists( $title_field_id, $params['fields'] ) ) {
+		$synced = $next_fields[ $title_field_id ] ?? null;
+		if ( is_bool( $synced ) ) {
+			$synced_title = $synced ? 'true' : 'false';
+		} elseif ( null !== $synced && '' !== (string) $synced ) {
+			$synced_title = wp_mem_databases_sanitize_text_value( (string) $synced, true );
+		} else {
+			$synced_title = '';
+		}
+		if ( '' !== trim( $synced_title ) ) {
+			$post_update['post_title'] = $synced_title;
+			$needs_post                = true;
+		}
 	}
 
 	if ( array_key_exists( 'content', $params ) ) {
@@ -2993,9 +3107,12 @@ function wp_mem_databases_rest_update_record( WP_REST_Request $request ) {
 		$post_update['post_author']   = (int) $post->post_author;
 		$post_update['post_date']     = $post->post_date;
 		$post_update['post_date_gmt'] = $post->post_date_gmt;
-		$updated                      = wp_update_post( $post_update, true );
+		$updated                      = wp_mem_databases_save_record_post( $post_update, true );
 		if ( is_wp_error( $updated ) ) {
 			return $updated;
+		}
+		if ( isset( $post_update['post_title'] ) && '' !== trim( (string) $post_update['post_title'] ) ) {
+			delete_post_meta( $record_id, '_wp_mem_title_is_empty' );
 		}
 	}
 

@@ -1,4 +1,8 @@
-import { readFileSync } from 'node:fs';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { copyFileSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { join } from 'node:path';
+import { createInterface } from 'node:readline';
 import { test, expect } from './fixtures.mjs';
 import { PNG_BYTES } from './media.mjs';
 
@@ -50,6 +54,9 @@ test('#360 backs up a populated workspace, simulates loss on the disposable inst
         status: 'private',
         parentId,
     });
+
+    const note = await callAbility(site, 'add-note', { pageId: sharedChildId, content: 'Private review rehearsal.' });
+    await callAbility(site, 'reply-note', { pageId: sharedChildId, noteId: note.noteId, content: 'Run the drill before lunch.' });
 
     const uploaded = await callAbility(site, 'upload-media', {
         pageId: parentId,
@@ -173,6 +180,13 @@ test('#360 backs up a populated workspace, simulates loss on the disposable inst
     expect(restoredPrivate.parent).toBe(restoredRoot.id);
     expect(restoredShared.parent).toBe(restoredRoot.id);
 
+    await site.open(page, 'read/' + restoredShared.id);
+    await page.locator('#wm-page-actions').getByRole('button', { name: /^Discuss/ }).click();
+    const discuss = page.getByRole('dialog', { name: 'Discuss' });
+    await discuss.getByRole('tab', { name: 'Private notes' }).click();
+    await expect(discuss).toContainText('Private review rehearsal.');
+    await expect(discuss).toContainText('Run the drill before lunch.');
+
     const reader = await site.login('reader');
     await site.open(reader, 'read/' + restoredPrivate.id);
     await expect(reader.locator('#wm-content .components-notice.is-error')).toBeVisible();
@@ -180,6 +194,8 @@ test('#360 backs up a populated workspace, simulates loss on the disposable inst
 
     await site.open(reader, 'read/' + restoredShared.id);
     await expect(reader.locator('#wm-content > article > h1')).toHaveText('Shared Checklist 360');
+    await expect(reader.locator('body')).not.toContainText('Private review rehearsal.');
+    await expect(reader.getByRole('tab', { name: 'Private notes' })).toHaveCount(0);
 });
 
 test('#360 rejects a corrupted archive with an actionable error without mutating existing data and keeps backups private from non-owners', async ({
@@ -297,4 +313,244 @@ test('#360 enforces explicit confirmation before restore and skips duplicates sa
         (p) => p.title === 'Retry Safety Page 360'
     ).length;
     expect(countAfterRetry).toBe(countAfterFirst);
+});
+
+async function startSecondFreshSite() {
+    const root = process.env.WP_MEM_E2E_ROOT;
+    const state = mkdtempSync(join(root, 'target-'));
+    copyFileSync(join(root, 'site.sqlite'), join(state, 'site.sqlite'));
+    const php = spawn('php', ['-d', 'sendmail_path=/usr/bin/false', '-S', '127.0.0.1:0', '-t', 'wordpress'], {
+        cwd: root,
+        env: { ...process.env, WP_MEM_E2E_STATE: state },
+        stdio: ['ignore', 'ignore', 'pipe'],
+    });
+    const closed = once(php, 'close');
+    const log = [];
+    const lines = createInterface({ input: php.stderr });
+    lines.on('line', (line) => log.push(line));
+    const [banner] = await Promise.race([once(lines, 'line'), closed]);
+    const url = String(banner).match(/http:\/\/127\.0\.0\.1:\d+/)?.[0];
+    if (!url) {
+        php.kill();
+        await closed;
+        rmSync(state, { recursive: true, force: true });
+        throw new Error('Second PHP server failed to start: ' + log.join('\n'));
+    }
+    return {
+        url,
+        state,
+        async stop() {
+            php.kill();
+            await closed;
+            rmSync(state, { recursive: true, force: true });
+        },
+    };
+}
+
+async function loginToSite(browser, baseURL, user) {
+    const ctx = await browser.newContext({ baseURL });
+    const res = await ctx.request.post('/wp-login.php', {
+        form: { log: user, pwd: process.env.WP_MEM_E2E_PASSWORD },
+        maxRedirects: 0,
+    });
+    expect(res.status(), `Login ${user} on ${baseURL}`).toBe(302);
+    return ctx;
+}
+
+test('#360 restores onto a second fresh site with remapped internal links, preserved external links, database grant, custom column label, and portable export format rejection', async ({
+    browser,
+    page,
+    server,
+    site,
+}) => {
+    // 1. Seed Site A with a private linked page, a CSV-imported database with custom first-column label
+    //    and a database grant for reader, an ungranted private database, and a hub page with internal + external links.
+    const users = await site.api('GET', '/wp/v2/users?context=edit');
+    const readerUser = users.find((u) => u.username === 'reader');
+    expect(readerUser, 'Fixture reader user').toBeTruthy();
+
+    const { id: runbookId } = await callAbility(site, 'create-document', {
+        title: 'Linked Runbook 360',
+        status: 'private',
+    });
+    await callAbility(site, 'grant-page-access', {
+        pageId: runbookId,
+        userId: readerUser.id,
+        level: 'view',
+    });
+
+    const importedDb = await callAbility(site, 'import-content', {
+        filename: 'components-360.csv',
+        title: 'Components 360',
+        content: 'Component,Priority\nAuth Proxy,1\n',
+        status: 'private',
+    });
+    const componentsDbId = importedDb.database.id;
+    const dbDetail = await site.api('GET', `/wp-mem/v1/databases/${componentsDbId}`);
+    const priorityField = dbDetail.database.fields.find((f) => f.name === 'Priority');
+    expect(priorityField, 'Imported Priority column').toBeTruthy();
+
+    await callAbility(site, 'create-record', {
+        databaseId: componentsDbId,
+        title: 'Primary Router',
+        visibility: 'workspace',
+        fields: { [priorityField.id]: 2 },
+    });
+    await callAbility(site, 'grant-page-access', {
+        pageId: componentsDbId,
+        userId: readerUser.id,
+        level: 'view',
+    });
+
+    const { database: restrictedDb } = await callAbility(site, 'create-database', {
+        title: 'Restricted Vault 360',
+        visibility: 'private',
+    });
+
+    const externalHref = `https://external.example.org/#/read/${runbookId}`;
+    const hubId = await site.createPage(
+        'Cross-Site Hub 360',
+        `<!-- wp:paragraph --><p>` +
+            `<a href="${server.url}/#/read/${runbookId}">Open Runbook 360</a> · ` +
+            `<a href="${server.url}/#/database/${componentsDbId}">Open Components DB</a> · ` +
+            `<a href="${externalHref}">External Docs</a>` +
+            `</p><!-- /wp:paragraph -->`,
+        { status: 'publish' }
+    );
+    expect(hubId).toBeGreaterThan(0);
+
+    // Create both a recoverable snapshot (#360) and a portable export (#361) on Site A.
+    await site.open(page);
+    const dialogA = await openBackupDialog(page);
+    const snapshot = await captureBinaryDownload(page, () =>
+        dialogA.getByRole('button', { name: 'Create & download snapshot' }).click()
+    );
+    await dialogA.getByRole('button', { name: 'Close' }).click();
+
+    const portableExport = await callAbility(site, 'export-workspace', {
+        includeDrafts: true,
+        includePrivate: true,
+        includeArchiveBase64: true,
+    });
+    const portableBuffer = Buffer.from(portableExport.archiveBase64, 'base64');
+    await site.api('DELETE', `/wp-mem/v1/workspace-export/${portableExport.exportId}`);
+
+    // 2. Boot a second, completely fresh disposable WordPress install on a different origin/port.
+    const siteB = await startSecondFreshSite();
+    expect(siteB.url).not.toBe(server.url);
+    const contexts = [];
+    try {
+        const adminCtxB = await loginToSite(browser, siteB.url, 'admin');
+        contexts.push(adminCtxB);
+        const adminNonceB = await (await adminCtxB.request.get('/wp-admin/admin-ajax.php?action=rest-nonce')).text();
+        const apiB = async (method, route, data = {}) => {
+            const res = await adminCtxB.request.fetch('/?rest_route=' + encodeURIComponent(route), {
+                method,
+                headers: { 'X-WP-Nonce': adminNonceB },
+                ...(method === 'GET' ? {} : { data }),
+            });
+            expect(res.ok(), `Site B ${method} ${route}: ${await res.text().catch(() => '')}`).toBe(true);
+            return res.json();
+        };
+
+        // Create filler pages on Site B so restored IDs are guaranteed to differ from Site A's IDs.
+        for (let i = 1; i <= 4; i++) {
+            await apiB('POST', '/wp/v2/pages', { title: `Site B Offset ${i}`, status: 'private' });
+        }
+
+        const pageB = await adminCtxB.newPage();
+        await pageB.goto('/wp-admin/admin.php?page=wp-mem#/home');
+        await expect(pageB.locator('#wm-sidebar')).toBeVisible();
+
+        // 3. Reject a portable export (#361) with a clear format-mismatch error before any writes.
+        const dialogB = await openBackupDialog(pageB);
+        await chooseSnapshotFile(pageB, dialogB, {
+            name: portableExport.filename,
+            mimeType: 'application/zip',
+            buffer: portableBuffer,
+        });
+        const formatErr = dialogB.locator('.components-notice.is-error');
+        await expect(formatErr).toBeVisible();
+        await expect(formatErr).toContainText(/wp-mem-workspace-export/i);
+        await expect(dialogB.getByRole('button', { name: 'Restore workspace' })).toHaveCount(0);
+
+        // 4. Validate, confirm and restore Site A's snapshot onto Site B.
+        await chooseSnapshotFile(pageB, dialogB, {
+            name: snapshot.filename,
+            mimeType: 'application/zip',
+            buffer: snapshot.buffer,
+        });
+        await expect(dialogB.getByText(/Integrity verified/i)).toBeVisible();
+        await expect(dialogB.getByText(/Intentionally omitted state:/i)).toBeVisible();
+
+        const phraseLabel = await dialogB.locator('label', { hasText: /Type RESTORE / }).textContent();
+        const phrase = phraseLabel.match(/RESTORE [A-F0-9]{8}/)?.[0];
+        expect(phrase).toBeTruthy();
+
+        await dialogB.getByRole('checkbox', { name: /I reviewed the impact preview/i }).check();
+        await dialogB.getByLabel(new RegExp(`Type ${phrase}`)).fill(phrase);
+        await dialogB.getByRole('button', { name: 'Restore workspace' }).click();
+        await expect(dialogB.getByText(/Restore completed:/i)).toBeVisible();
+        await dialogB.getByRole('button', { name: 'Close' }).click();
+
+        // 5. Inspect restored hub page on Site B: assert origin+ID remapping, external link preservation,
+        //    and real Chromium navigation to both the restored page and restored database.
+        await pageB.reload();
+        await expect(pageB.locator('#wm-sidebar')).toContainText('Cross-Site Hub 360');
+        await pageB.locator('#wm-sidebar button', { hasText: 'Cross-Site Hub 360' }).first().click();
+        await expect(pageB.locator('#wm-content > article > h1')).toHaveText('Cross-Site Hub 360');
+
+        const runbookLink = pageB.locator('.wm-doc-body a', { hasText: 'Open Runbook 360' });
+        const dbLink = pageB.locator('.wm-doc-body a', { hasText: 'Open Components DB' });
+        const extLink = pageB.locator('.wm-doc-body a', { hasText: 'External Docs' });
+
+        const remappedRunbookHref = await runbookLink.getAttribute('href');
+        const remappedDbHref = await dbLink.getAttribute('href');
+        expect(remappedRunbookHref).toMatch(new RegExp(`^${siteB.url.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}/#/read/\\d+$`));
+        expect(remappedRunbookHref).not.toContain(server.url);
+        expect(remappedRunbookHref).not.toBe(`${siteB.url}/#/read/${runbookId}`);
+
+        expect(remappedDbHref).toMatch(new RegExp(`^${siteB.url.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}/#/database/\\d+$`));
+        expect(remappedDbHref).not.toContain(server.url);
+        expect(await extLink.getAttribute('href')).toBe(externalHref);
+
+        // Click the remapped page link and verify navigation on Site B.
+        await runbookLink.click();
+        await expect(pageB.locator('#wm-content > article > h1')).toHaveText('Linked Runbook 360');
+        expect(pageB.url().startsWith(siteB.url)).toBe(true);
+
+        // Return to hub and click the remapped database link; verify column header, data, and custom first-column label.
+        await pageB.locator('#wm-sidebar button', { hasText: 'Cross-Site Hub 360' }).first().click();
+        await expect(pageB.locator('#wm-content > article > h1')).toHaveText('Cross-Site Hub 360');
+        await pageB.locator('.wm-doc-body a', { hasText: 'Open Components DB' }).click();
+        await expect(pageB.locator('#wm-content')).toContainText('Components 360');
+        await expect(pageB.locator('#wm-content')).toContainText('Priority');
+        await expect(pageB.locator('#wm-content')).toContainText('Primary Router');
+        expect(pageB.url().startsWith(siteB.url)).toBe(true);
+
+        const restoredDbId = Number(remappedDbHref.match(/#\/database\/(\d+)/)[1]);
+        const csvExport = await apiB('GET', `/wp-mem/v1/transfer/export/database/${restoredDbId}`);
+        expect(csvExport.content).toMatch(/^Component,Priority\r?\n/);
+
+        // 6. Verify database & page access reconstruction as reader on Site B (allowed vs denied).
+        const dbsOnB = await apiB('GET', '/wp-mem/v1/databases');
+        const restoredRestrictedDb = (dbsOnB.databases || []).find((d) => d.title === 'Restricted Vault 360');
+        expect(restoredRestrictedDb, 'Restored ungranted private database on Site B').toBeTruthy();
+        expect(restoredRestrictedDb.id).not.toBe(restrictedDb.id);
+
+        const readerCtxB = await loginToSite(browser, siteB.url, 'reader');
+        contexts.push(readerCtxB);
+        const readerPageB = await readerCtxB.newPage();
+
+        await readerPageB.goto(`/wp-admin/admin.php?page=wp-mem#/database/${restoredDbId}`);
+        await expect(readerPageB.locator('#wm-content')).toContainText('Components 360');
+        await expect(readerPageB.locator('#wm-content')).toContainText('Primary Router');
+
+        await readerPageB.goto(`/wp-admin/admin.php?page=wp-mem#/database/${restoredRestrictedDb.id}`);
+        await expect(readerPageB.locator('#wm-content .components-notice.is-error')).toBeVisible();
+        await expect(readerPageB.locator('#wm-content')).not.toContainText('Restricted Vault 360');
+    } finally {
+        await Promise.all(contexts.map((c) => c.close()));
+        await siteB.stop();
+    }
 });

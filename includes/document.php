@@ -241,7 +241,12 @@ function wp_mem_document_can_read( $post ) {
  * @return string
  */
 function wp_mem_document_safe_title( $post ) {
-	$raw   = isset( $post->post_title ) ? (string) $post->post_title : '';
+	$raw = isset( $post->post_title ) ? (string) $post->post_title : '';
+	if ( isset( $post->post_type ) && 'wp_mem_record' === $post->post_type ) {
+		return function_exists( 'wp_mem_databases_sanitize_text_value' )
+			? wp_mem_databases_sanitize_text_value( $raw, true )
+			: $raw;
+	}
 	$clean = wp_strip_all_tags( $raw );
 	return html_entity_decode( $clean, ENT_QUOTES, 'UTF-8' );
 }

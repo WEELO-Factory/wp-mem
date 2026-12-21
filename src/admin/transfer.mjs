@@ -305,6 +305,66 @@ export function validateCsvCells(headers, rows, columnTypes) {
 }
 
 /**
+ * Identify valid CSV values whose literal text formatting will change under a selected target type
+ * (e.g. leading zeros or trailing decimals mapped to number, yes/no/1/0 mapped to boolean).
+ *
+ * @param {string[]} headers
+ * @param {Record<string, string>[]} rows
+ * @param {Record<string, string>} columnTypes
+ * @returns {Array<{ row: number, column: string, value: string, expectedType: string, code: string, message: string }>}
+ */
+export function collectCsvPreservationWarnings(headers, rows, columnTypes) {
+	const warnings = [];
+
+	for (let r = 0; r < rows.length; r++) {
+		const rowNum = r + 2;
+		for (const col of headers) {
+			const raw = String(rows[r]?.[col] ?? '');
+			const trimmed = raw.trim();
+			if (trimmed === '') {
+				continue;
+			}
+			const type = columnTypes[col] || 'text';
+			if (type === 'number' && /^-?(?:\d+\.?\d*|\.\d+)$/.test(trimmed)) {
+				const num = Number(trimmed);
+				const normalized = String(num);
+				if (
+					/^-?0\d/.test(trimmed) ||
+					/\.\d*0$/.test(trimmed) ||
+					/^-?\./.test(trimmed) ||
+					/\.$/.test(trimmed) ||
+					normalized !== trimmed
+				) {
+					warnings.push({
+						row: rowNum,
+						column: col,
+						value: raw,
+						expectedType: 'number',
+						code: 'value_not_preserved',
+						message: `Value "${trimmed}" will be stored as ${normalized} under number. Choose text to preserve exact formatting.`,
+					});
+				}
+			} else if (type === 'boolean') {
+				const lower = trimmed.toLowerCase();
+				if (['true', 'false', 'yes', 'no', '1', '0'].includes(lower) && trimmed !== 'true' && trimmed !== 'false') {
+					const normalized = ['true', 'yes', '1'].includes(lower) ? 'true' : 'false';
+					warnings.push({
+						row: rowNum,
+						column: col,
+						value: raw,
+						expectedType: 'boolean',
+						code: 'value_not_preserved',
+						message: `Value "${trimmed}" will be stored as ${normalized} under boolean. Choose text to keep literal text.`,
+					});
+				}
+			}
+		}
+	}
+
+	return warnings;
+}
+
+/**
  * Format records as RFC 4180 UTF-8 CSV.
  *
  * @param {{ columns?: string[], records?: Array<{ title?: string, fields?: Record<string, unknown> }> }} input
@@ -365,8 +425,9 @@ export function sanitizePreviewFragment(html) {
 	const parsed = parser.parseFromString(`<div>${html}</div>`, 'text/html');
 	const allowedTags = new Set([
 		'P', 'BR', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6',
-		'UL', 'OL', 'LI', 'STRONG', 'B', 'EM', 'I', 'CODE',
+		'UL', 'OL', 'LI', 'STRONG', 'B', 'EM', 'I', 'S', 'DEL', 'CODE',
 		'PRE', 'BLOCKQUOTE', 'HR', 'A', 'IMG', 'FIGURE', 'FIGCAPTION', 'SPAN', 'DIV',
+		'TABLE', 'THEAD', 'TBODY', 'TFOOT', 'TR', 'TH', 'TD', 'INPUT',
 	]);
 
 	const walk = (sourceNode) => {
@@ -386,6 +447,19 @@ export function sanitizePreviewFragment(html) {
 				}
 				continue;
 			}
+			if (tag === 'INPUT') {
+				if ((child.getAttribute('type') || '').toLowerCase() !== 'checkbox') {
+					continue;
+				}
+				const checkbox = document.createElement('input');
+				checkbox.setAttribute('type', 'checkbox');
+				checkbox.setAttribute('disabled', 'disabled');
+				if (child.hasAttribute('checked')) {
+					checkbox.setAttribute('checked', 'checked');
+				}
+				out.appendChild(checkbox);
+				continue;
+			}
 			const clean = document.createElement(tag.toLowerCase());
 			if (tag === 'A') {
 				const href = (child.getAttribute('href') || '').trim();
@@ -400,6 +474,11 @@ export function sanitizePreviewFragment(html) {
 					clean.setAttribute('src', src);
 				}
 				clean.setAttribute('alt', child.getAttribute('alt') || '');
+			} else if (tag === 'TH' || tag === 'TD') {
+				const align = (child.getAttribute('data-align') || '').toLowerCase();
+				if (align === 'left' || align === 'center' || align === 'right') {
+					clean.setAttribute('data-align', align);
+				}
 			}
 			clean.appendChild(walk(child));
 			out.appendChild(clean);

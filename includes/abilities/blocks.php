@@ -2592,19 +2592,6 @@ function wp_mem_mcp_blocks_match_task_line( string $line ): ?array {
 }
 
 /**
- * Unescape Markdown backslash escapes on literal task markers so escaped input
- * (`\[] Literal`, `\[ ] Literal`, `- \[ ] Literal`, `\- [ ] Literal`) renders as literal text.
- *
- * @param string $line Raw Markdown line.
- * @return string
- */
-function wp_mem_mcp_blocks_unescape_task_marker( string $line ): string {
-	$line = (string) preg_replace( '/^([ \t]*)\\\\(\[[ xX]?\](?:[ \t]|$))/', '$1$2', $line );
-	$line = (string) preg_replace( '/^([ \t]*[-*+][ \t]+)\\\\(\[[ xX]?\](?:[ \t]|$))/', '$1$2', $line );
-	return $line;
-}
-
-/**
  * Convert Markdown shortcut input into modern Gutenberg block arrays, mapping
  * task-list syntax to wp-mem/checklist (#8) and reusing wp_mem_transfer_markdown_to_blocks
  * for headings, ordinary lists, quotes, dividers, code fences, and paragraphs.
@@ -2693,7 +2680,8 @@ function wp_mem_mcp_blocks_markdown_to_blocks( string $markdown ) {
 			continue;
 		}
 
-		$buffer[] = wp_mem_mcp_blocks_unescape_task_marker( $line );
+		// Let the importer identify the list type before removing escapes from literal task markers.
+		$buffer[] = $line;
 		++$i;
 	}
 

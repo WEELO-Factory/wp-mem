@@ -20,10 +20,13 @@ export function Records({ db, saved, layout, people, records, pagination, callba
             field: db.fields.some((f) => f.id === first.field) ? propertyId(first.field) : first.field,
             direction: first.direction,
         };
+        const visibleIds = (saved.visibleFields ?? db.fields.map((f) => f.id)).filter(
+            (id) => !db.titleFieldId || id !== db.titleFieldId
+        );
         return {
             type: custom ? 'table' : layout,
             titleField: 'title',
-            fields: (saved.visibleFields ?? db.fields.map((f) => f.id)).map(propertyId),
+            fields: visibleIds.map(propertyId),
             perPage: saved.pageSize || 25,
             filters: [],
             ...(sort && { sort }),
@@ -51,7 +54,7 @@ export function Records({ db, saved, layout, people, records, pagination, callba
         () => [
             {
                 id: 'title',
-                label: 'Title',
+                label: db.titleColumn || 'Title',
                 type: 'text',
                 enableHiding: false,
                 enableGlobalSearch: true,
@@ -169,6 +172,9 @@ export function RecordForm({ schema, record, people, loadOptions, changed }) {
         () =>
             schema.map((property) => {
                 const field = describeProperty(property, people);
+                if (property.type === 'text') {
+                    field.Edit = { control: 'textarea', rows: 2 };
+                }
                 if (property.type === 'relation') {
                     field.Edit = 'select';
                     field.getElements = async () => {
