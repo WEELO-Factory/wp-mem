@@ -510,11 +510,12 @@ function wp_mem_permissions_can_access_attachment( $attachment, $user_id = 0 ) {
 /**
  * Recursively remove Gutenberg media blocks referencing attachments the viewer cannot access.
  *
- * @param array<int, array<string, mixed>> $blocks  Parsed blocks.
- * @param int                              $user_id Optional user ID.
+ * @param array<int, array<string, mixed>> $blocks   Parsed blocks.
+ * @param int                              $user_id  Optional user ID.
+ * @param WP_Post|null                     $document Optional containing readable document.
  * @return array<int, array<string, mixed>>
  */
-function wp_mem_permissions_filter_parsed_blocks( array $blocks, $user_id = 0 ) {
+function wp_mem_permissions_filter_parsed_blocks( array $blocks, $user_id = 0, $document = null ) {
 	$media_blocks = array( 'core/file', 'core/image', 'core/audio', 'core/video' );
 	$filtered     = array();
 
@@ -528,14 +529,19 @@ function wp_mem_permissions_filter_parsed_blocks( array $blocks, $user_id = 0 ) 
 
 		if ( in_array( $name, $media_blocks, true ) && ! empty( $attrs['id'] ) ) {
 			$att_id = absint( $attrs['id'] );
-			if ( $att_id > 0 && ! wp_mem_permissions_can_access_attachment( $att_id, $user_id ) ) {
+			$allowed = $att_id > 0 && (
+				( $document instanceof WP_Post && function_exists( 'wp_mem_media_can_view_in_document' ) )
+					? wp_mem_media_can_view_in_document( $att_id, $document, (int) $user_id )
+					: wp_mem_permissions_can_access_attachment( $att_id, $user_id )
+			);
+			if ( $att_id > 0 && ! $allowed ) {
 				continue;
 			}
 		}
 
 		if ( ! empty( $block['innerBlocks'] ) && is_array( $block['innerBlocks'] ) ) {
 			$before_count         = count( $block['innerBlocks'] );
-			$block['innerBlocks'] = wp_mem_permissions_filter_parsed_blocks( $block['innerBlocks'], $user_id );
+			$block['innerBlocks'] = wp_mem_permissions_filter_parsed_blocks( $block['innerBlocks'], $user_id, $document );
 
 			if ( 'core/gallery' === $name && $before_count > 0 && empty( $block['innerBlocks'] ) ) {
 				continue;
@@ -570,18 +576,19 @@ function wp_mem_permissions_filter_parsed_blocks( array $blocks, $user_id = 0 ) 
  * Filter raw Gutenberg post content so blocks referencing inaccessible attachments are removed
  * before rendering, searching, or exporting.
  *
- * @param string $content Raw post content.
- * @param int    $user_id Optional user ID.
+ * @param string       $content  Raw post content.
+ * @param int          $user_id  Optional user ID.
+ * @param WP_Post|null $document Optional containing readable document.
  * @return string
  */
-function wp_mem_permissions_filter_blocks_for_viewer( $content, $user_id = 0 ) {
+function wp_mem_permissions_filter_blocks_for_viewer( $content, $user_id = 0, $document = null ) {
 	$content = (string) $content;
 	if ( '' === trim( $content ) || ! function_exists( 'has_blocks' ) || ! has_blocks( $content ) ) {
 		return $content;
 	}
 
 	$parsed   = parse_blocks( $content );
-	$filtered = wp_mem_permissions_filter_parsed_blocks( $parsed, $user_id );
+	$filtered = wp_mem_permissions_filter_parsed_blocks( $parsed, $user_id, $document );
 	return serialize_blocks( $filtered );
 }
 
@@ -750,13 +757,31 @@ function wp_mem_permissions_guard_media_rest( $response, $handler, $request ) {
 		return $response;
 	}
 
-	$parent_id = (int) $att->post_parent;
+	$is_private_stored = function_exists( 'wp_mem_media_is_private_stored' ) && wp_mem_media_is_private_stored( (int) $att->ID );
+	$parent_id         = (int) $att->post_parent;
 	if ( $parent_id <= 0 ) {
+		if ( ! $is_private_stored && 'private' !== $att->post_status ) {
+			return $response;
+		}
+		if ( ! is_user_logged_in() || ! wp_mem_permissions_can_access_attachment( $att ) ) {
+			return new WP_Error(
+				'wp_mem_media_forbidden',
+				__( 'You do not have permission to access this file.', 'wp-mem' ),
+				array( 'status' => is_user_logged_in() ? 403 : 401 )
+			);
+		}
 		return $response;
 	}
 
 	$parent = get_post( $parent_id );
 	if ( ! ( $parent instanceof WP_Post ) || ! in_array( $parent->post_type, wp_mem_permissions_object_types(), true ) ) {
+		if ( $is_private_stored && ( ! is_user_logged_in() || ! wp_mem_permissions_can_access_attachment( $att ) ) ) {
+			return new WP_Error(
+				'wp_mem_media_forbidden',
+				__( 'You do not have permission to access this file.', 'wp-mem' ),
+				array( 'status' => is_user_logged_in() ? 403 : 401 )
+			);
+		}
 		return $response;
 	}
 

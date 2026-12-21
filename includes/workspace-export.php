@@ -1121,6 +1121,14 @@ function wp_mem_workspace_export_find_post_attachment_ids( WP_Post $post, string
 		}
 	}
 
+	if ( '' !== $content && preg_match_all( '/\bwp_mem_media=(\d+)\b/', $content, $prot_matches ) ) {
+		foreach ( $prot_matches[1] as $pid ) {
+			if ( (int) $pid > 0 ) {
+				$ids[] = (int) $pid;
+			}
+		}
+	}
+
 	if ( '' !== $content && '' !== $uploads_baseurl && function_exists( 'attachment_url_to_postid' ) ) {
 		$quoted = preg_quote( untrailingslashit( $uploads_baseurl ), '#' );
 		if ( preg_match_all( '#' . $quoted . '/[^\s"\'<>)]+#i', $content, $url_matches ) ) {
@@ -1187,8 +1195,24 @@ function wp_mem_workspace_export_resolve_attachment_file( int $att_id, string $u
 	}
 
 	$real_file = realpath( $disk_path );
-	$real_base = '' !== $uploads_basedir ? realpath( $uploads_basedir ) : false;
-	if ( false === $real_file || false === $real_base ) {
+	$allowed_bases = array();
+	if ( '' !== $uploads_basedir ) {
+		$real_up = realpath( $uploads_basedir );
+		if ( false !== $real_up ) {
+			$allowed_bases[] = rtrim( str_replace( '\\', '/', $real_up ), '/' ) . '/';
+		}
+	}
+	if ( function_exists( 'wp_mem_media_is_private_stored' ) && wp_mem_media_is_private_stored( $att_id )
+		&& function_exists( 'wp_mem_media_private_storage_dir' ) ) {
+		$priv_storage = wp_mem_media_private_storage_dir();
+		if ( is_array( $priv_storage ) && ! empty( $priv_storage['dir'] ) ) {
+			$real_priv = realpath( (string) $priv_storage['dir'] );
+			if ( false !== $real_priv ) {
+				$allowed_bases[] = rtrim( str_replace( '\\', '/', $real_priv ), '/' ) . '/';
+			}
+		}
+	}
+	if ( false === $real_file || empty( $allowed_bases ) ) {
 		return array(
 			'ok'           => false,
 			'code'         => 'unreadable_attachment_file',
@@ -1198,12 +1222,18 @@ function wp_mem_workspace_export_resolve_attachment_file( int $att_id, string $u
 	}
 
 	$norm_file = str_replace( '\\', '/', $real_file );
-	$norm_base = rtrim( str_replace( '\\', '/', $real_base ), '/' ) . '/';
-	if ( ! str_starts_with( $norm_file, $norm_base ) ) {
+	$in_base   = false;
+	foreach ( $allowed_bases as $norm_base ) {
+		if ( str_starts_with( $norm_file, $norm_base ) ) {
+			$in_base = true;
+			break;
+		}
+	}
+	if ( ! $in_base ) {
 		return array(
 			'ok'           => false,
 			'code'         => 'unsafe_attachment_path',
-			'reason'       => 'Attachment path resolves outside the uploads directory.',
+			'reason'       => 'Attachment path resolves outside permitted media storage.',
 			'expectedPath' => $safe_rel,
 		);
 	}
