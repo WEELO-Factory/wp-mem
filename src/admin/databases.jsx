@@ -50,7 +50,7 @@ function valueLabel(record, field, people) {
     return value == null ? '' : String(value);
 }
 
-function PropertyInput({ field, people, value, onChange }) {
+function PropertyInput({ field, people, value, onChange, multiline = true }) {
     const relation = useResource(
         field.type === 'relation' ? '/databases/' + field.targetDb + '/relation-options' : null
     );
@@ -86,6 +86,9 @@ function PropertyInput({ field, people, value, onChange }) {
                 onChange={onChange}
             />
         );
+    if (field.type === 'text' && multiline) {
+        return <TextareaControl __nextHasNoMarginBottom rows={2} {...props} />;
+    }
     return (
         <TextControl {...sizes} {...props} type={field.type} step={field.type === 'number' ? 'any' : undefined} />
     );
@@ -473,7 +476,7 @@ function RecordsPane({ id, view, embedded, setView }) {
                         {['calendar', 'board'].includes(layout) ? (
                             callbacks.layout(fields)
                         ) : (
-                            <ClassicRecords {...{ records, fields, layout, callbacks, pagination, changed }} />
+                            <ClassicRecords {...{ db, records, fields, layout, callbacks, pagination, changed }} />
                         )}
                     </>
                 )}
@@ -482,7 +485,8 @@ function RecordsPane({ id, view, embedded, setView }) {
     );
 }
 
-function ClassicRecords({ records, fields, layout, callbacks, pagination, changed }) {
+function ClassicRecords({ db, records, fields, layout, callbacks, pagination, changed }) {
+    const visibleFields = db?.titleFieldId ? fields.filter((field) => field.id !== db.titleFieldId) : fields;
     const pager = <Pager info={pagination} change={(page) => changed({ page })} />;
     if (!records.length) return <p>No results</p>;
     if (layout === 'list' || layout === 'grid')
@@ -499,7 +503,7 @@ function ClassicRecords({ records, fields, layout, callbacks, pagination, change
                                     <Button onClick={() => callbacks.edit(record)}>Edit properties</Button>
                                 )}
                             </Flex>
-                            {fields.map((field) => (
+                            {visibleFields.map((field) => (
                                 <p key={field.id}>
                                     {field.name} · {callbacks.cell(record, field, false)}
                                 </p>
@@ -515,8 +519,8 @@ function ClassicRecords({ records, fields, layout, callbacks, pagination, change
             <table className="widefat striped">
                 <thead>
                     <tr>
-                        <th>Title</th>
-                        {fields.map((field) => (
+                        <th>{db?.titleColumn || 'Title'}</th>
+                        {visibleFields.map((field) => (
                             <th key={field.id}>{field.name}</th>
                         ))}
                         <th>Actions</th>
@@ -530,7 +534,7 @@ function ClassicRecords({ records, fields, layout, callbacks, pagination, change
                                     {record.title}
                                 </Button>
                             </th>
-                            {fields.map((field) => (
+                            {visibleFields.map((field) => (
                                 <td key={field.id}>{callbacks.cell(record, field, layout === 'table')}</td>
                             ))}
                             <td>
@@ -1096,6 +1100,7 @@ function Rules({ db, people, rules, onChange }) {
                         />
                         {!noValue && (
                             <PropertyInput
+                                multiline={false}
                                 field={{
                                     ...field,
                                     type: multiple

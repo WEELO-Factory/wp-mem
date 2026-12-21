@@ -200,6 +200,7 @@ remove_filter( 'wp_mem_workspace_export_batch_size', $batch_filter );
 remove_filter( 'wp_mem_workspace_export_can_read_object', $deny_filter, 10 );
 
 mcp_assert( true === ( $exported['complete'] ?? false ) && 'complete' === ( $exported['status'] ?? '' ), 'Expected a complete workspace export.' );
+mcp_assert( 'wp-mem-workspace-export' === ( $exported['format'] ?? '' ), 'Export response must identify wp-mem-workspace-export format.' );
 mcp_assert( ! str_contains( (string) $exported['filename'], '-incomplete' ), 'Complete export filename must not carry -incomplete suffix.' );
 mcp_assert( ! empty( $exported['exportId'] ) && ! empty( $exported['archiveBase64'] ), 'Export must return exportId and base64 ZIP.' );
 mcp_assert( (int) ( $exported['counts']['excluded']['pages'] ?? 0 ) >= 1, 'Per-object excluded page count must be recorded.' );
@@ -217,13 +218,16 @@ try {
 	mcp_assert( is_string( $manifest_raw ), 'ZIP must contain manifest.json.' );
 	$manifest = json_decode( $manifest_raw, true, 512, JSON_THROW_ON_ERROR );
 	mcp_assert( true === $manifest['complete'] && 'complete' === $manifest['status'], 'Manifest must report complete status.' );
+	mcp_assert( 'wp-mem-workspace-export' === ( $manifest['format'] ?? '' ) && ! empty( $manifest['formatNotice'] ), 'Manifest must clearly identify wp-mem-workspace-export format.' );
 	mcp_assert( $manifest['counts']['databases'] >= 2 && $manifest['counts']['records'] >= 2, 'Manifest must include both databases and records.' );
 	mcp_assert( $manifest['counts']['attachments'] >= 3, 'Manifest must include shared and duplicate-named attachments.' );
 
 	$index_html = $zip->getFromName( 'index.html' );
 	mcp_assert( is_string( $index_html ) && str_contains( $index_html, 'Engineering Handbook' ) && ! str_contains( $index_html, 'Incomplete archive' ), 'index.html must list content without incomplete warning.' );
+	mcp_assert( str_contains( $index_html, 'wp-mem-workspace-export' ), 'index.html must identify the portable export archive format.' );
+	mcp_assert( ! str_contains( $index_html, 'Private: 日本語 Architecture Spec' ), 'index.html must not inject WordPress Private: title prefix.' );
 
-	// Verify nested child page path, Unicode preservation, and relative offline attachment link.
+	// Verify nested child page path, canonical unfiltered title, visibility metadata, Unicode preservation, and relative offline links.
 	$pages_by_id = array();
 	foreach ( $manifest['pages'] as $p ) {
 		$pages_by_id[ (int) $p['id'] ] = $p;
@@ -231,22 +235,37 @@ try {
 	mcp_assert( isset( $pages_by_id[ $parent_id ], $pages_by_id[ $child_id ], $pages_by_id[ $draft_id ] ), 'Parent, nested private child, and draft pages must be exported.' );
 	mcp_assert( ! isset( $pages_by_id[ $trashed_id ] ) && ! isset( $pages_by_id[ $denied_obj_id ] ), 'Trashed and per-object denied pages must be excluded.' );
 	mcp_assert( (int) $pages_by_id[ $child_id ]['parentId'] === $parent_id, 'Child page hierarchy parentId must be preserved.' );
-	mcp_assert( str_contains( $pages_by_id[ $child_id ]['paths']['markdown'], 'Engineering Handbook/' ), 'Child page must be nested under its parent directory.' );
+	mcp_assert( '日本語 Architecture Spec' === $pages_by_id[ $child_id ]['title'], 'Private page manifest title must match unfiltered stored title without Private: prefix.' );
+	mcp_assert( 'private' === ( $pages_by_id[ $child_id ]['visibility'] ?? '' ), 'Private page visibility must be tracked as metadata.' );
+	mcp_assert( 'public' === ( $pages_by_id[ $parent_id ]['visibility'] ?? '' ), 'Public page visibility must be tracked as metadata.' );
+	mcp_assert( 'draft' === ( $pages_by_id[ $draft_id ]['visibility'] ?? '' ), 'Draft page visibility must be tracked as metadata.' );
+	mcp_assert( 'pages/Engineering Handbook/日本語 Architecture Spec.md' === $pages_by_id[ $child_id ]['paths']['markdown'], 'Private page path must not contain a Private- visibility prefix.' );
 
-	$child_md = $zip->getFromName( $pages_by_id[ $child_id ]['paths']['markdown'] );
+	// Compare exported canonical title directly with authorized get-document ability output.
+	$live_child = mcp_call( 'get-document', array( 'pageId' => $child_id ) );
+	mcp_assert( $pages_by_id[ $child_id ]['title'] === $live_child['title'], 'Exported private page title must match authorized get-document title.' );
+
+	$child_md   = $zip->getFromName( $pages_by_id[ $child_id ]['paths']['markdown'] );
+	$child_html = $zip->getFromName( $pages_by_id[ $child_id ]['paths']['html'] );
 	mcp_assert( is_string( $child_md ) && str_contains( $child_md, '../../attachments/' ), 'Nested child Markdown must use relative offline attachment links.' );
+	mcp_assert( str_starts_with( $child_md, "# 日本語 Architecture Spec\n" ), 'Nested private Markdown heading must use canonical unfiltered title.' );
+	mcp_assert( is_string( $child_html ) && str_contains( $child_html, '<h1>日本語 Architecture Spec</h1>' ) && ! str_contains( $child_html, 'Private: 日本語 Architecture Spec' ), 'Nested private HTML heading must use canonical unfiltered title.' );
+	mcp_assert( str_contains( $child_html, '<meta name="wp-mem-visibility" content="private">' ), 'Nested private HTML must record visibility in metadata.' );
 
-	// Verify database schema, views, typed CSV escaping, and relations.
+	// Verify database schema, views, canonical directory/title, typed CSV escaping, and relations.
 	$dbs_by_id = array();
 	foreach ( $manifest['databases'] as $d ) {
 		$dbs_by_id[ (int) $d['id'] ] = $d;
 	}
 	mcp_assert( isset( $dbs_by_id[ $projects_db_id ], $dbs_by_id[ $tasks_db_id ] ), 'Both databases must be in manifest.' );
+	mcp_assert( 'Launch Tasks' === $dbs_by_id[ $tasks_db_id ]['title'] && 'private' === ( $dbs_by_id[ $tasks_db_id ]['visibility'] ?? '' ), 'Private database manifest title must stay canonical with private visibility metadata.' );
+	mcp_assert( 'databases/Launch Tasks/records.csv' === $dbs_by_id[ $tasks_db_id ]['paths']['csv'], 'Private database archive directory must not contain a Private- prefix.' );
 	$tasks_csv    = $zip->getFromName( $dbs_by_id[ $tasks_db_id ]['paths']['csv'] );
 	$tasks_schema = json_decode( (string) $zip->getFromName( $dbs_by_id[ $tasks_db_id ]['paths']['schema'] ), true, 512, JSON_THROW_ON_ERROR );
 	$tasks_recs   = json_decode( (string) $zip->getFromName( $dbs_by_id[ $tasks_db_id ]['paths']['records'] ), true, 512, JSON_THROW_ON_ERROR );
 	mcp_assert( is_string( $tasks_csv ) && str_contains( $tasks_csv, '"Export ""ZIP"", with commas"' ) && str_contains( $tasks_csv, 'Portable Exit Program (#' . $proj_rec_id . ')' ), 'Tasks CSV must escape quotes/commas and resolve relation target.' );
 	mcp_assert( ! empty( $tasks_schema['views'] ) && ! empty( $tasks_schema['fields'] ), 'Database schema JSON must include fields and views.' );
+	mcp_assert( 'private' === ( $tasks_recs[0]['visibility'] ?? '' ) && ! str_contains( (string) $tasks_recs[0]['paths']['markdown'], 'Private-' ), 'Private record export must keep canonical filename and private visibility metadata.' );
 	mcp_assert( ! empty( $tasks_recs[0]['resolvedRelations']['project'][0]['htmlPath'] ), 'Records JSON must map relation target archive path.' );
 	mcp_assert( ! empty( $manifest['relationships']['databaseRelations'] ), 'Manifest must map cross-database relations.' );
 
@@ -280,6 +299,33 @@ try {
 		unlink( $tmp_zip );
 	}
 }
+
+// 2b. Guard against accidentally importing this wp-mem portable export through the Notion ZIP importer.
+$preview_err = mcp_denied(
+	'preview-import',
+	array(
+		'filename'      => (string) $exported['filename'],
+		'contentBase64' => (string) $exported['archiveBase64'],
+	),
+	400
+);
+mcp_assert(
+	'wp_mem_wrong_archive_format' === ( $preview_err['code'] ?? '' )
+	&& str_contains( (string) ( $preview_err['message'] ?? '' ), 'wp-mem-workspace-export' ),
+	'preview-import must reject wp-mem portable export archives with clear format guidance.'
+);
+$import_err = mcp_denied(
+	'import-content',
+	array(
+		'filename'      => (string) $exported['filename'],
+		'contentBase64' => (string) $exported['archiveBase64'],
+	),
+	400
+);
+mcp_assert(
+	'wp_mem_wrong_archive_format' === ( $import_err['code'] ?? '' ),
+	'import-content must reject wp-mem portable export archives without creating standalone pages.'
+);
 
 // 3. Owner retrieves staged export via get-workspace-export.
 $export_id = (string) $exported['exportId'];

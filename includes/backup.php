@@ -101,10 +101,12 @@ function wp_mem_backup_scope_descriptor(): array {
 			'pages_and_posts',
 			'hierarchy',
 			'databases_schema_views_presets_templates',
+			'database_and_record_metadata',
 			'database_records_and_relations',
 			'media_attachments_and_bytes',
 			'comments_and_discussions',
 			'access_rules_and_page_grants',
+			'database_and_record_grants',
 			'workspace_settings',
 		),
 		'excluded'          => array(
@@ -669,9 +671,9 @@ function wp_mem_backup_current_counts(): array {
 		)
 	);
 
-	$page_ids = get_posts(
+	$object_ids = get_posts(
 		array(
-			'post_type'      => array( 'page', 'post' ),
+			'post_type'      => array( 'page', 'post', 'wp_mem_db', 'wp_mem_record' ),
 			'post_status'    => $statuses,
 			'posts_per_page' => -1,
 			'fields'         => 'ids',
@@ -679,10 +681,25 @@ function wp_mem_backup_current_counts(): array {
 		)
 	);
 	$grant_count = 0;
-	foreach ( $page_ids as $pid ) {
-		$grants = get_post_meta( (int) $pid, '_wp_mem_sharing_grants', true );
-		if ( is_array( $grants ) ) {
-			$grant_count += count( $grants );
+	$now         = time();
+	foreach ( $object_ids as $oid ) {
+		$grants = get_post_meta( (int) $oid, '_wp_mem_sharing_grants', true );
+		if ( ! is_array( $grants ) ) {
+			continue;
+		}
+		foreach ( $grants as $grant ) {
+			if ( ! is_array( $grant ) || ! empty( $grant['revoked_at'] ) ) {
+				continue;
+			}
+			$expires_at = (int) ( $grant['expires_at'] ?? 0 );
+			if ( $expires_at > 0 && $expires_at <= $now ) {
+				continue;
+			}
+			$uid   = (int) ( $grant['user_id'] ?? $grant['userId'] ?? 0 );
+			$level = (string) ( $grant['level'] ?? 'view' );
+			if ( $uid > 0 && in_array( $level, array( 'view', 'comment', 'edit' ), true ) ) {
+				++$grant_count;
+			}
 		}
 	}
 
@@ -690,6 +707,8 @@ function wp_mem_backup_current_counts(): array {
 		array(
 			'post_type' => array( 'page', 'post', 'wp_mem_record' ),
 			'status'    => 'all',
+			'type'         => 'all',
+			'type__not_in' => array( 'reaction' ),
 			'count'     => true,
 		)
 	);
@@ -730,12 +749,13 @@ function wp_mem_backup_get_status(): array {
 }
 
 /**
- * Collect safe non-secret post metadata for a document.
+ * Collect safe non-secret post metadata for a workspace object (page, post, database or record).
  *
- * @param int $post_id Post ID.
+ * @param int      $post_id               Post ID.
+ * @param int|null $excluded_secret_count Optional counter incremented for each omitted secret-like meta key.
  * @return array<string,mixed>
  */
-function wp_mem_backup_collect_safe_post_meta( int $post_id ): array {
+function wp_mem_backup_collect_safe_post_meta( int $post_id, ?int &$excluded_secret_count = null ): array {
 	$all = get_post_meta( $post_id );
 	if ( ! is_array( $all ) ) {
 		return array();
@@ -748,6 +768,10 @@ function wp_mem_backup_collect_safe_post_meta( int $post_id ): array {
 		'_wp_mem_sharing_invites',
 		'_wp_mem_visibility',
 		'_wp_mem_allowed_user_ids',
+		'_wp_mem_resharing_policy',
+		'_wp_mem_initial_access_policy',
+		'_wp_mem_initial_access_applied',
+		'_wp_mem_initial_access_private',
 		'_wp_mem_db',
 		'_wp_mem_fields',
 		'_wp_mem_db_schema',
@@ -756,14 +780,18 @@ function wp_mem_backup_collect_safe_post_meta( int $post_id ): array {
 		'_wp_mem_db_default_view',
 		'_wp_mem_db_presets',
 		'_wp_mem_db_templates',
+		'_wp_mem_index_cursor',
 		'_wp_mem_record_rev',
 		'_wp_mem_last_editor',
 		'_wp_mem_modified_at',
 		'_wp_mem_outgoing_links',
 		'_wp_mem_backlink_sources',
 		'_wp_mem_collab_revision',
+		'_wp_mem_live_acks',
 		'_wp_mem_restore_source',
 		'_wp_old_slug',
+		'_wp_trash_meta_status',
+		'_wp_trash_meta_time',
 		'_wp_attached_file',
 		'_wp_attachment_metadata',
 		'_wp_attachment_image_alt',
@@ -774,7 +802,13 @@ function wp_mem_backup_collect_safe_post_meta( int $post_id ): array {
 	$safe = array();
 	foreach ( $all as $key => $values ) {
 		$key = (string) $key;
-		if ( in_array( $key, $dedicated, true ) || wp_mem_backup_is_secret_key( $key ) ) {
+		if ( in_array( $key, $dedicated, true ) ) {
+			continue;
+		}
+		if ( wp_mem_backup_is_secret_key( $key ) ) {
+			if ( null !== $excluded_secret_count ) {
+				++$excluded_secret_count;
+			}
 			continue;
 		}
 		if ( ! is_array( $values ) || empty( $values ) ) {
@@ -787,6 +821,267 @@ function wp_mem_backup_collect_safe_post_meta( int $post_id ): array {
 		$safe[ $key ] = $value;
 	}
 	return $safe;
+}
+
+/**
+ * Restore safe non-secret post metadata with conservative user and attachment remapping.
+ *
+ * @param int                 $new_id   Target post ID.
+ * @param array<string,mixed> $meta     Metadata map from snapshot.
+ * @param array<int,int>      $user_map Source user ID => target user ID map.
+ * @param array<int,int>      $att_map  Source attachment ID => target attachment ID map.
+ * @param int                 $operator Fallback operator user ID.
+ * @return void
+ */
+function wp_mem_backup_restore_safe_post_meta( int $new_id, array $meta, array $user_map, array $att_map, int $operator ): void {
+	static $disallowed = array(
+		'_wp_mem_explicit_public',
+		'_wp_mem_sharing_grants',
+		'_wp_mem_sharing_links',
+		'_wp_mem_sharing_invites',
+		'_wp_mem_visibility',
+		'_wp_mem_allowed_user_ids',
+		'_wp_mem_resharing_policy',
+		'_wp_mem_initial_access_policy',
+		'_wp_mem_initial_access_applied',
+		'_wp_mem_initial_access_private',
+		'_wp_mem_db',
+		'_wp_mem_fields',
+		'_wp_mem_db_schema',
+		'_wp_mem_db_schema_version',
+		'_wp_mem_db_views',
+		'_wp_mem_db_default_view',
+		'_wp_mem_db_presets',
+		'_wp_mem_db_templates',
+		'_wp_mem_index_cursor',
+		'_wp_mem_restore_source',
+		'_edit_lock',
+		'_edit_last',
+	);
+
+	foreach ( $meta as $mkey => $mval ) {
+		$mkey = (string) $mkey;
+		if ( in_array( $mkey, $disallowed, true ) || wp_mem_backup_is_secret_key( $mkey ) ) {
+			continue;
+		}
+		if ( '_thumbnail_id' === $mkey ) {
+			$old_thumb = is_numeric( $mval ) ? (int) $mval : 0;
+			if ( $old_thumb > 0 && isset( $att_map[ $old_thumb ] ) ) {
+				update_post_meta( $new_id, '_thumbnail_id', (int) $att_map[ $old_thumb ] );
+			} else {
+				delete_post_meta( $new_id, '_thumbnail_id' );
+			}
+			continue;
+		}
+		if ( in_array( $mkey, array( '_wp_mem_wiki_reviewed_by', '_wp_mem_wiki_verified_by' ), true ) && is_numeric( $mval ) ) {
+			$mval = $user_map[ (int) $mval ] ?? $operator;
+		} elseif ( '_wp_mem_editorial_notes' === $mkey && is_array( $mval ) ) {
+			foreach ( $mval as &$note ) {
+				if ( is_array( $note ) && isset( $note['authorId'] ) ) {
+					$note['authorId'] = $user_map[ (int) $note['authorId'] ] ?? $operator;
+				}
+			}
+			unset( $note );
+		} elseif ( '_wp_mem_title_column' === $mkey ) {
+			$clean_col = sanitize_text_field( (string) $mval );
+			if ( '' === $clean_col ) {
+				continue;
+			}
+			$mval = $clean_col;
+		}
+		update_post_meta( $new_id, $mkey, wp_slash( $mval ) );
+	}
+}
+
+/**
+ * Collect named access grants, visibility restrictions, resharing policy and
+ * initial-access policy for any workspace object (page, post, database or record),
+ * while recording excluded share-link/invite token counts as warnings.
+ *
+ * @param WP_Post              $post            Workspace object post.
+ * @param int[]                $referenced_uids Accumulated referenced user IDs.
+ * @param array<int,array>     $warnings        Snapshot creation warnings.
+ * @param array<string,int>    $omitted         Omitted-state counters.
+ * @param int                  $grant_count     Total active grants counter.
+ * @return array<string,mixed>|null Access rule entry, or null when none present.
+ */
+function wp_mem_backup_collect_object_access( WP_Post $post, array &$referenced_uids, array &$warnings, array &$omitted, int &$grant_count ): ?array {
+	$now        = time();
+	$raw_grants = get_post_meta( $post->ID, '_wp_mem_sharing_grants', true );
+	$grants     = array();
+	if ( is_array( $raw_grants ) ) {
+		foreach ( $raw_grants as $grant ) {
+			if ( ! is_array( $grant ) ) {
+				continue;
+			}
+			if ( ! empty( $grant['revoked_at'] ) ) {
+				continue;
+			}
+			$expires_at = (int) ( $grant['expires_at'] ?? 0 );
+			if ( $expires_at > 0 && $expires_at <= $now ) {
+				continue;
+			}
+			$uid   = (int) ( $grant['user_id'] ?? $grant['userId'] ?? 0 );
+			$level = (string) ( $grant['level'] ?? 'view' );
+			if ( $uid <= 0 || ! in_array( $level, array( 'view', 'comment', 'edit' ), true ) ) {
+				continue;
+			}
+			$granted_by        = (int) ( $grant['granted_by'] ?? $grant['grantedBy'] ?? 0 );
+			$referenced_uids[] = $uid;
+			if ( $granted_by > 0 ) {
+				$referenced_uids[] = $granted_by;
+			}
+			$grants[] = array(
+				'id'        => (string) ( $grant['id'] ?? '' ),
+				'userId'    => $uid,
+				'level'     => $level,
+				'source'    => sanitize_key( (string) ( $grant['source'] ?? 'direct' ) ),
+				'grantedBy' => $granted_by,
+				'grantedAt' => (int) ( $grant['granted_at'] ?? $now ),
+				'expiresAt' => $expires_at,
+			);
+			++$grant_count;
+		}
+	}
+
+	$visibility  = (string) get_post_meta( $post->ID, '_wp_mem_visibility', true );
+	$allowed_raw = get_post_meta( $post->ID, '_wp_mem_allowed_user_ids', true );
+	$allowed_ids = array();
+	if ( is_array( $allowed_raw ) ) {
+		foreach ( $allowed_raw as $aid ) {
+			$aid = (int) $aid;
+			if ( $aid > 0 ) {
+				$allowed_ids[]     = $aid;
+				$referenced_uids[] = $aid;
+			}
+		}
+	}
+
+	$resharing_policy = null;
+	$raw_resharing    = get_post_meta( $post->ID, '_wp_mem_resharing_policy', true );
+	if ( is_array( $raw_resharing ) ) {
+		$mode      = sanitize_key( (string) ( $raw_resharing['mode'] ?? '' ) );
+		$max_level = sanitize_key( (string) ( $raw_resharing['max_level'] ?? $raw_resharing['maxLevel'] ?? 'view' ) );
+		if ( in_array( $mode, array( 'owner_only', 'editors', 'delegates' ), true ) ) {
+			if ( ! in_array( $max_level, array( 'view', 'comment', 'edit' ), true ) ) {
+				$max_level = 'view';
+			}
+			$delegates = array();
+			if ( 'delegates' === $mode && is_array( $raw_resharing['delegates'] ?? null ) ) {
+				foreach ( $raw_resharing['delegates'] as $entry ) {
+					if ( ! is_array( $entry ) ) {
+						continue;
+					}
+					$duid = (int) ( $entry['user_id'] ?? $entry['userId'] ?? 0 );
+					$dcap = sanitize_key( (string) ( $entry['max_level'] ?? $entry['maxLevel'] ?? '' ) );
+					if ( $duid <= 0 || ! in_array( $dcap, array( 'view', 'comment', 'edit' ), true ) ) {
+						continue;
+					}
+					$dgrantor          = (int) ( $entry['granted_by'] ?? $entry['grantedBy'] ?? 0 );
+					$referenced_uids[] = $duid;
+					if ( $dgrantor > 0 ) {
+						$referenced_uids[] = $dgrantor;
+					}
+					$delegates[] = array(
+						'userId'    => $duid,
+						'maxLevel'  => $dcap,
+						'grantedBy' => $dgrantor,
+						'grantedAt' => (int) ( $entry['granted_at'] ?? $entry['grantedAt'] ?? 0 ),
+					);
+				}
+			}
+			$updated_by = (int) ( $raw_resharing['updated_by'] ?? $raw_resharing['updatedBy'] ?? 0 );
+			if ( $updated_by > 0 ) {
+				$referenced_uids[] = $updated_by;
+			}
+			$resharing_policy = array(
+				'mode'      => $mode,
+				'maxLevel'  => $max_level,
+				'delegates' => $delegates,
+				'updatedBy' => $updated_by,
+				'updatedAt' => (int) ( $raw_resharing['updated_at'] ?? $raw_resharing['updatedAt'] ?? 0 ),
+			);
+		}
+	}
+
+	$initial_policy = null;
+	$raw_initial    = get_post_meta( $post->ID, '_wp_mem_initial_access_policy', true );
+	if ( is_array( $raw_initial ) ) {
+		$audience = sanitize_key( (string) ( $raw_initial['audience'] ?? '' ) );
+		if ( in_array( $audience, array( 'private', 'members', 'parent_collaborators' ), true ) ) {
+			$default_level = sanitize_key( (string) ( $raw_initial['defaultLevel'] ?? 'match' ) );
+			if ( ! in_array( $default_level, array( 'match', 'view', 'comment', 'edit' ), true ) ) {
+				$default_level = 'match';
+			}
+			$policy_grants = array();
+			if ( is_array( $raw_initial['grants'] ?? null ) ) {
+				foreach ( $raw_initial['grants'] as $pg ) {
+					if ( ! is_array( $pg ) ) {
+						continue;
+					}
+					$puid   = (int) ( $pg['userId'] ?? $pg['user_id'] ?? 0 );
+					$plevel = sanitize_key( (string) ( $pg['level'] ?? 'view' ) );
+					if ( $puid <= 0 || ! in_array( $plevel, array( 'view', 'comment', 'edit' ), true ) ) {
+						continue;
+					}
+					$referenced_uids[] = $puid;
+					$policy_grants[]   = array(
+						'userId' => $puid,
+						'level'  => $plevel,
+					);
+				}
+			}
+			$p_updated_by = (int) ( $raw_initial['updatedBy'] ?? 0 );
+			if ( $p_updated_by > 0 ) {
+				$referenced_uids[] = $p_updated_by;
+			}
+			$initial_policy = array(
+				'audience'     => $audience,
+				'defaultLevel' => $default_level,
+				'grants'       => $policy_grants,
+				'updatedBy'    => $p_updated_by,
+				'updatedAt'    => (string) ( $raw_initial['updatedAt'] ?? '' ),
+			);
+		}
+	}
+
+	$links_raw   = get_post_meta( $post->ID, '_wp_mem_sharing_links', true );
+	$invites_raw = get_post_meta( $post->ID, '_wp_mem_sharing_invites', true );
+	if ( is_array( $links_raw ) && ! empty( $links_raw ) ) {
+		$omitted['shareLinks'] = (int) ( $omitted['shareLinks'] ?? 0 ) + count( $links_raw );
+		$warnings[]            = array(
+			'code'    => 'share_links_excluded',
+			'postId'  => (int) $post->ID,
+			'message' => sprintf( 'Excluded %d share link token(s) on "%s" (#%d); re-issue share links after restore.', count( $links_raw ), $post->post_title, $post->ID ),
+		);
+	}
+	if ( is_array( $invites_raw ) && ! empty( $invites_raw ) ) {
+		$omitted['shareInvites'] = (int) ( $omitted['shareInvites'] ?? 0 ) + count( $invites_raw );
+		$warnings[]              = array(
+			'code'    => 'share_invites_excluded',
+			'postId'  => (int) $post->ID,
+			'message' => sprintf( 'Excluded %d pending invitation token(s) on "%s" (#%d); re-send invitations after restore.', count( $invites_raw ), $post->post_title, $post->ID ),
+		);
+	}
+
+	if ( empty( $grants ) && '' === $visibility && empty( $allowed_ids ) && null === $resharing_policy && null === $initial_policy ) {
+		return null;
+	}
+
+	$entry = array(
+		'postId'         => (int) $post->ID,
+		'postType'       => (string) $post->post_type,
+		'grants'         => $grants,
+		'visibility'     => $visibility,
+		'allowedUserIds' => $allowed_ids,
+	);
+	if ( null !== $resharing_policy ) {
+		$entry['resharingPolicy'] = $resharing_policy;
+	}
+	if ( null !== $initial_policy ) {
+		$entry['initialAccessPolicy'] = $initial_policy;
+	}
+	return $entry;
 }
 
 /**
@@ -839,10 +1134,17 @@ function wp_mem_backup_create_snapshot( array $options = array() ) {
 		$label = substr( $label, 0, 120 );
 	}
 
-	$limits        = wp_mem_backup_limits();
-	$statuses      = array( 'publish', 'private', 'draft', 'pending', 'future', 'trash' );
+	$limits          = wp_mem_backup_limits();
+	$statuses        = array( 'publish', 'private', 'draft', 'pending', 'future', 'trash' );
 	$referenced_uids = array();
-	$warnings      = array();
+	$warnings        = array();
+	$omitted         = array(
+		'shareLinks'        => 0,
+		'shareInvites'      => 0,
+		'postPasswords'     => 0,
+		'mediaFiles'        => 0,
+		'secretMetaEntries' => 0,
+	);
 	$excluded_secrets = array(
 		'user_pass',
 		'user_activation_key',
@@ -900,6 +1202,7 @@ function wp_mem_backup_create_snapshot( array $options = array() ) {
 				$export_status = 'private';
 			}
 			$explicit_public = false;
+			++$omitted['postPasswords'];
 			$warnings[]      = array(
 				'code'    => 'post_password_excluded',
 				'postId'  => (int) $post->ID,
@@ -916,9 +1219,11 @@ function wp_mem_backup_create_snapshot( array $options = array() ) {
 			}
 		}
 
-		$reviewed_by = (int) get_post_meta( $post->ID, '_wp_mem_wiki_reviewed_by', true );
-		if ( $reviewed_by > 0 ) {
-			$referenced_uids[] = $reviewed_by;
+		foreach ( array( '_wp_mem_wiki_reviewed_by', '_wp_mem_wiki_verified_by' ) as $uid_meta_key ) {
+			$ref_uid = (int) get_post_meta( $post->ID, $uid_meta_key, true );
+			if ( $ref_uid > 0 ) {
+				$referenced_uids[] = $ref_uid;
+			}
 		}
 
 		$documents[] = array(
@@ -940,89 +1245,16 @@ function wp_mem_backup_create_snapshot( array $options = array() ) {
 			'permalink'      => (string) get_permalink( $post->ID ),
 			'trashStatus'    => 'trash' === $post->post_status ? (string) get_post_meta( $post->ID, '_wp_trash_meta_status', true ) : '',
 			'trashTime'      => 'trash' === $post->post_status ? (string) get_post_meta( $post->ID, '_wp_trash_meta_time', true ) : '',
-			'meta'           => wp_mem_backup_collect_safe_post_meta( (int) $post->ID ),
+			'meta'           => wp_mem_backup_collect_safe_post_meta( (int) $post->ID, $omitted['secretMetaEntries'] ),
 		);
 
-		// Per-page access rules (never include share link / invite token hashes).
-		$raw_grants = get_post_meta( $post->ID, '_wp_mem_sharing_grants', true );
-		$grants     = array();
-		$now        = time();
-		if ( is_array( $raw_grants ) ) {
-			foreach ( $raw_grants as $grant ) {
-				if ( ! is_array( $grant ) ) {
-					continue;
-				}
-				if ( ! empty( $grant['revoked_at'] ) ) {
-					continue;
-				}
-				$expires_at = (int) ( $grant['expires_at'] ?? 0 );
-				if ( $expires_at > 0 && $expires_at <= $now ) {
-					continue;
-				}
-				$uid   = (int) ( $grant['user_id'] ?? $grant['userId'] ?? 0 );
-				$level = (string) ( $grant['level'] ?? 'view' );
-				if ( $uid <= 0 || ! in_array( $level, array( 'view', 'comment', 'edit' ), true ) ) {
-					continue;
-				}
-				$granted_by = (int) ( $grant['granted_by'] ?? $grant['grantedBy'] ?? 0 );
-				$referenced_uids[] = $uid;
-				if ( $granted_by > 0 ) {
-					$referenced_uids[] = $granted_by;
-				}
-				$grants[] = array(
-					'id'        => (string) ( $grant['id'] ?? '' ),
-					'userId'    => $uid,
-					'level'     => $level,
-					'source'    => sanitize_key( (string) ( $grant['source'] ?? 'direct' ) ),
-					'grantedBy' => $granted_by,
-					'grantedAt' => (int) ( $grant['granted_at'] ?? $now ),
-					'expiresAt' => $expires_at,
-				);
-				++$grant_count;
-			}
-		}
-
-		$visibility = (string) get_post_meta( $post->ID, '_wp_mem_visibility', true );
-		$allowed_raw = get_post_meta( $post->ID, '_wp_mem_allowed_user_ids', true );
-		$allowed_ids = array();
-		if ( is_array( $allowed_raw ) ) {
-			foreach ( $allowed_raw as $aid ) {
-				$aid = (int) $aid;
-				if ( $aid > 0 ) {
-					$allowed_ids[]     = $aid;
-					$referenced_uids[] = $aid;
-				}
-			}
-		}
-
-		$links_raw   = get_post_meta( $post->ID, '_wp_mem_sharing_links', true );
-		$invites_raw = get_post_meta( $post->ID, '_wp_mem_sharing_invites', true );
-		if ( is_array( $links_raw ) && ! empty( $links_raw ) ) {
-			$warnings[] = array(
-				'code'    => 'share_links_excluded',
-				'postId'  => (int) $post->ID,
-				'message' => sprintf( 'Excluded %d share link token(s) on "%s" (#%d); re-issue share links after restore.', count( $links_raw ), $post->post_title, $post->ID ),
-			);
-		}
-		if ( is_array( $invites_raw ) && ! empty( $invites_raw ) ) {
-			$warnings[] = array(
-				'code'    => 'share_invites_excluded',
-				'postId'  => (int) $post->ID,
-				'message' => sprintf( 'Excluded %d pending invitation token(s) on "%s" (#%d); re-send invitations after restore.', count( $invites_raw ), $post->post_title, $post->ID ),
-			);
-		}
-
-		if ( ! empty( $grants ) || '' !== $visibility || ! empty( $allowed_ids ) ) {
-			$access_entries[] = array(
-				'postId'         => (int) $post->ID,
-				'grants'         => $grants,
-				'visibility'     => $visibility,
-				'allowedUserIds' => $allowed_ids,
-			);
+		$doc_access = wp_mem_backup_collect_object_access( $post, $referenced_uids, $warnings, $omitted, $grant_count );
+		if ( null !== $doc_access ) {
+			$access_entries[] = $doc_access;
 		}
 	}
 
-	// 2. Databases (schema, views, default view, presets, templates).
+	// 2. Databases (schema, views, default view, presets, templates, safe metadata and access rules).
 	$db_posts  = get_posts(
 		array(
 			'post_type'      => 'wp_mem_db',
@@ -1040,30 +1272,87 @@ function wp_mem_backup_create_snapshot( array $options = array() ) {
 		$all_post_ids[]    = (int) $db->ID;
 		$referenced_uids[] = (int) $db->post_author;
 		$schema            = get_post_meta( $db->ID, '_wp_mem_db_schema', true );
+		$schema            = is_array( $schema ) ? $schema : array();
 		$views             = get_post_meta( $db->ID, '_wp_mem_db_views', true );
+		$views             = is_array( $views ) ? $views : array();
 		$default_view      = (string) get_post_meta( $db->ID, '_wp_mem_db_default_view', true );
 		$presets           = get_post_meta( $db->ID, '_wp_mem_db_presets', true );
+		$presets           = is_array( $presets ) ? $presets : array();
 		$templates         = get_post_meta( $db->ID, '_wp_mem_db_templates', true );
+		$templates         = is_array( $templates ) ? $templates : array();
+		$title_column      = sanitize_text_field( (string) get_post_meta( $db->ID, '_wp_mem_title_column', true ) );
+
+		$person_fields = array();
+		foreach ( $schema as $field_def ) {
+			if ( is_array( $field_def ) && 'person' === ( $field_def['type'] ?? '' ) && ! empty( $field_def['id'] ) ) {
+				$person_fields[ (string) $field_def['id'] ] = true;
+			}
+		}
+		foreach ( $views as $view ) {
+			if ( ! is_array( $view ) ) {
+				continue;
+			}
+			if ( ! empty( $view['ownerId'] ) && is_numeric( $view['ownerId'] ) ) {
+				$referenced_uids[] = (int) $view['ownerId'];
+			}
+			foreach ( (array) ( $view['filters'] ?? array() ) as $rule ) {
+				if ( is_array( $rule ) && isset( $person_fields[ (string) ( $rule['field'] ?? '' ) ] ) && is_numeric( $rule['value'] ?? null ) && (int) $rule['value'] > 0 ) {
+					$referenced_uids[] = (int) $rule['value'];
+				}
+			}
+		}
+		foreach ( $presets as $preset ) {
+			if ( ! is_array( $preset ) ) {
+				continue;
+			}
+			foreach ( (array) ( $preset['filters'] ?? array() ) as $rule ) {
+				if ( is_array( $rule ) && isset( $person_fields[ (string) ( $rule['field'] ?? '' ) ] ) && is_numeric( $rule['value'] ?? null ) && (int) $rule['value'] > 0 ) {
+					$referenced_uids[] = (int) $rule['value'];
+				}
+			}
+		}
+
+		$db_status = (string) $db->post_status;
+		if ( '' !== (string) $db->post_password ) {
+			if ( in_array( $db_status, array( 'publish', 'future' ), true ) ) {
+				$db_status = 'private';
+			}
+			++$omitted['postPasswords'];
+			$warnings[] = array(
+				'code'    => 'post_password_excluded',
+				'postId'  => (int) $db->ID,
+				'message' => sprintf( 'Post password on database "%s" (#%d) was excluded as a secret; status is preserved conservatively as private.', $db->post_title, $db->ID ),
+			);
+		}
 
 		$databases[] = array(
 			'id'          => (int) $db->ID,
 			'title'       => (string) $db->post_title,
 			'slug'        => (string) $db->post_name,
 			'content'     => (string) $db->post_content,
-			'status'      => (string) $db->post_status,
+			'status'      => $db_status,
 			'parentId'    => (int) $db->post_parent,
 			'authorId'    => (int) $db->post_author,
 			'dateGmt'     => (string) $db->post_date_gmt,
 			'modifiedGmt' => (string) $db->post_modified_gmt,
-			'schema'      => is_array( $schema ) ? $schema : array(),
-			'views'       => is_array( $views ) ? $views : array(),
+			'titleColumn' => $title_column,
+			'schema'      => $schema,
+			'views'       => $views,
 			'defaultView' => $default_view,
-			'presets'     => is_array( $presets ) ? $presets : array(),
-			'templates'   => is_array( $templates ) ? $templates : array(),
+			'presets'     => $presets,
+			'templates'   => $templates,
+			'trashStatus' => 'trash' === $db->post_status ? (string) get_post_meta( $db->ID, '_wp_trash_meta_status', true ) : '',
+			'trashTime'   => 'trash' === $db->post_status ? (string) get_post_meta( $db->ID, '_wp_trash_meta_time', true ) : '',
+			'meta'        => wp_mem_backup_collect_safe_post_meta( (int) $db->ID, $omitted['secretMetaEntries'] ),
 		);
+
+		$db_access = wp_mem_backup_collect_object_access( $db, $referenced_uids, $warnings, $omitted, $grant_count );
+		if ( null !== $db_access ) {
+			$access_entries[] = $db_access;
+		}
 	}
 
-	// 3. Database records (fields, relations, metadata).
+	// 3. Database records (fields, relations, metadata and access rules).
 	$record_posts = get_posts(
 		array(
 			'post_type'      => 'wp_mem_record',
@@ -1106,24 +1395,60 @@ function wp_mem_backup_create_snapshot( array $options = array() ) {
 			}
 		}
 
+		$rec_editorial_notes = get_post_meta( $rec->ID, '_wp_mem_editorial_notes', true );
+		if ( is_array( $rec_editorial_notes ) ) {
+			foreach ( $rec_editorial_notes as $note ) {
+				if ( is_array( $note ) && ! empty( $note['authorId'] ) ) {
+					$referenced_uids[] = (int) $note['authorId'];
+				}
+			}
+		}
+		foreach ( array( '_wp_mem_wiki_reviewed_by', '_wp_mem_wiki_verified_by' ) as $uid_meta_key ) {
+			$ref_uid = (int) get_post_meta( $rec->ID, $uid_meta_key, true );
+			if ( $ref_uid > 0 ) {
+				$referenced_uids[] = $ref_uid;
+			}
+		}
+
+		$rec_status = (string) $rec->post_status;
+		if ( '' !== (string) $rec->post_password ) {
+			if ( in_array( $rec_status, array( 'publish', 'future' ), true ) ) {
+				$rec_status = 'private';
+			}
+			++$omitted['postPasswords'];
+			$warnings[] = array(
+				'code'    => 'post_password_excluded',
+				'postId'  => (int) $rec->ID,
+				'message' => sprintf( 'Post password on record "%s" (#%d) was excluded as a secret; status is preserved conservatively as private.', $rec->post_title, $rec->ID ),
+			);
+		}
+
 		$records[] = array(
 			'id'            => (int) $rec->ID,
 			'databaseId'    => $db_id,
 			'title'         => (string) $rec->post_title,
 			'slug'          => (string) $rec->post_name,
 			'content'       => (string) $rec->post_content,
-			'status'        => (string) $rec->post_status,
+			'status'        => $rec_status,
 			'parentId'      => (int) $rec->post_parent,
 			'authorId'      => (int) $rec->post_author,
 			'dateGmt'       => (string) $rec->post_date_gmt,
 			'modifiedGmt'   => (string) $rec->post_modified_gmt,
 			'commentStatus' => (string) $rec->comment_status,
+			'permalink'     => function_exists( 'get_permalink' ) ? (string) get_permalink( $rec->ID ) : '',
 			'fields'        => $fields,
 			'revision'      => max( 1, (int) get_post_meta( $rec->ID, '_wp_mem_record_rev', true ) ),
 			'lastEditorId'  => $last_editor,
 			'modifiedAt'    => (string) get_post_meta( $rec->ID, '_wp_mem_modified_at', true ),
-			'meta'          => wp_mem_backup_collect_safe_post_meta( (int) $rec->ID ),
+			'trashStatus'   => 'trash' === $rec->post_status ? (string) get_post_meta( $rec->ID, '_wp_trash_meta_status', true ) : '',
+			'trashTime'     => 'trash' === $rec->post_status ? (string) get_post_meta( $rec->ID, '_wp_trash_meta_time', true ) : '',
+			'meta'          => wp_mem_backup_collect_safe_post_meta( (int) $rec->ID, $omitted['secretMetaEntries'] ),
 		);
+
+		$rec_access = wp_mem_backup_collect_object_access( $rec, $referenced_uids, $warnings, $omitted, $grant_count );
+		if ( null !== $rec_access ) {
+			$access_entries[] = $rec_access;
+		}
 	}
 
 	// 4. Attachments and actual binary bytes.
@@ -1145,6 +1470,7 @@ function wp_mem_backup_create_snapshot( array $options = array() ) {
 		}
 		$file_path = get_attached_file( $att->ID );
 		if ( ! is_string( $file_path ) || '' === $file_path || ! is_file( $file_path ) || ! is_readable( $file_path ) ) {
+			++$omitted['mediaFiles'];
 			$warnings[] = array(
 				'code'         => 'missing_media_file',
 				'attachmentId' => (int) $att->ID,
@@ -1154,6 +1480,7 @@ function wp_mem_backup_create_snapshot( array $options = array() ) {
 		}
 		$bytes = file_get_contents( $file_path );
 		if ( false === $bytes || '' === $bytes ) {
+			++$omitted['mediaFiles'];
 			$warnings[] = array(
 				'code'         => 'unreadable_media_file',
 				'attachmentId' => (int) $att->ID,
@@ -1162,6 +1489,7 @@ function wp_mem_backup_create_snapshot( array $options = array() ) {
 			continue;
 		}
 		if ( strlen( $bytes ) > $limits['maxEntryBytes'] ) {
+			++$omitted['mediaFiles'];
 			$warnings[] = array(
 				'code'         => 'media_exceeds_limit',
 				'attachmentId' => (int) $att->ID,
@@ -1180,6 +1508,7 @@ function wp_mem_backup_create_snapshot( array $options = array() ) {
 
 		$verified_mime = wp_mem_backup_verify_media_bytes( $safe_name, $bytes );
 		if ( null === $verified_mime ) {
+			++$omitted['mediaFiles'];
 			$warnings[] = array(
 				'code'         => 'unsupported_media_type',
 				'attachmentId' => (int) $att->ID,
@@ -1216,6 +1545,8 @@ function wp_mem_backup_create_snapshot( array $options = array() ) {
 			array(
 				'post__in' => $all_post_ids,
 				'status'   => 'all',
+				'type'         => 'all',
+				'type__not_in' => array( 'reaction' ),
 				'orderby'  => 'comment_ID',
 				'order'    => 'ASC',
 			)
@@ -1229,7 +1560,7 @@ function wp_mem_backup_create_snapshot( array $options = array() ) {
 				$referenced_uids[] = $uid;
 			}
 			$mentions = get_comment_meta( (int) $comment->comment_ID, '_wp_mem_mentions', true );
-			$comments[] = array(
+			$entry    = array(
 				'id'          => (int) $comment->comment_ID,
 				'postId'      => (int) $comment->comment_post_ID,
 				'parentId'    => (int) $comment->comment_parent,
@@ -1243,6 +1574,17 @@ function wp_mem_backup_create_snapshot( array $options = array() ) {
 				'isPrivate'   => (bool) get_comment_meta( (int) $comment->comment_ID, '_wp_mem_private', true ),
 				'mentions'    => is_array( $mentions ) ? $mentions : array(),
 			);
+			if ( 'note' === $entry['type'] ) {
+				$status = get_comment_meta( $entry['id'], '_wp_note_status', true );
+				if ( in_array( $status, array( 'resolved', 'reopen' ), true ) ) {
+					$entry['noteStatus'] = $status;
+				}
+				$anchor = wp_mem_backup_note_anchor( get_comment_meta( $entry['id'], '_wp_mem_note_anchor', true ), $entry['id'] );
+				if ( $anchor ) {
+					$entry['noteAnchor'] = $anchor;
+				}
+			}
+			$comments[] = $entry;
 		}
 	}
 
@@ -1349,10 +1691,16 @@ function wp_mem_backup_create_snapshot( array $options = array() ) {
 		'pluginVersion' => defined( 'WP_MEM_VERSION' ) ? WP_MEM_VERSION : '0.0.0',
 		'wpVersion'     => function_exists( 'get_bloginfo' ) ? (string) get_bloginfo( 'version' ) : '',
 		'site'          => array(
-			'name' => function_exists( 'get_bloginfo' ) ? (string) get_bloginfo( 'name' ) : '',
-			'url'  => function_exists( 'home_url' ) ? (string) home_url( '/' ) : '',
+			'name'         => function_exists( 'get_bloginfo' ) ? (string) get_bloginfo( 'name' ) : '',
+			'url'          => function_exists( 'home_url' ) ? (string) home_url( '/' ) : '',
+			'siteUrl'      => function_exists( 'site_url' ) ? (string) site_url( '/' ) : '',
+			'workspaceUrl' => function_exists( 'wp_mem_entry_workspace_url' )
+				? (string) wp_mem_entry_workspace_url()
+				: ( function_exists( 'home_url' ) ? (string) home_url( '/' ) : '' ),
+			'adminUrl'     => function_exists( 'admin_url' ) ? (string) admin_url( '/' ) : '',
 		),
 		'scope'         => wp_mem_backup_scope_descriptor(),
+		'omitted'       => $omitted,
 		'counts'        => $counts,
 		'entries'       => $entries_meta,
 		'integrity'     => array(
@@ -1438,6 +1786,7 @@ function wp_mem_backup_create_snapshot( array $options = array() ) {
 		'entriesDigest'    => $entries_digest,
 		'counts'           => $counts,
 		'scope'            => wp_mem_backup_scope_descriptor(),
+		'omitted'          => $omitted,
 		'excludedSecrets'  => $excluded_secrets,
 		'warnings'         => $warnings,
 		'storedPrivate'    => $store_private,
@@ -1555,7 +1904,10 @@ function wp_mem_backup_inspect_archive_file( string $zip_path, bool $include_pay
 
 		$raw_entries        = array();
 		$total_uncompressed = 0;
+		$manifest_index     = -1;
+		$has_data_entries   = false;
 
+		// Pass 1: Enforce path-traversal and symlink security invariants across all entries first.
 		for ( $i = 0; $i < $num_files; $i++ ) {
 			$stat = $zip->statIndex( $i );
 			if ( ! is_array( $stat ) || ! isset( $stat['name'] ) ) {
@@ -1563,10 +1915,6 @@ function wp_mem_backup_inspect_archive_file( string $zip_path, bool $include_pay
 			}
 			$raw_name = (string) $stat['name'];
 
-			// Reject directory-only entries and symlinks explicitly.
-			if ( '/' === substr( $raw_name, -1 ) ) {
-				return wp_mem_backup_error( 'wp_mem_unsafe_archive_path', 'Snapshot archive must not contain bare directory entries: ' . $raw_name, 400 );
-			}
 			$opsys = 0;
 			$attr  = 0;
 			if ( method_exists( $zip, 'getExternalAttributesIndex' ) && $zip->getExternalAttributesIndex( $i, $opsys, $attr ) ) {
@@ -1575,12 +1923,132 @@ function wp_mem_backup_inspect_archive_file( string $zip_path, bool $include_pay
 				}
 			}
 
+			if ( '' === $raw_name ) {
+				return wp_mem_backup_error( 'wp_mem_unsafe_archive_path', 'Snapshot archive contains an empty entry path.', 400 );
+			}
+			if ( false !== strpos( $raw_name, "\0" ) || false !== strpos( $raw_name, '\\' ) ) {
+				return wp_mem_backup_error( 'wp_mem_unsafe_archive_path', 'Snapshot archive contains forbidden path characters.', 400 );
+			}
+			if ( '/' === $raw_name[0] || 1 === preg_match( '/^[A-Za-z]:/', $raw_name ) ) {
+				return wp_mem_backup_error( 'wp_mem_unsafe_archive_path', 'Snapshot archive contains an absolute path.', 400 );
+			}
+			$trimmed_dir = rtrim( $raw_name, '/' );
+			foreach ( explode( '/', $trimmed_dir ) as $seg ) {
+				if ( '' === $seg || '.' === $seg || '..' === $seg ) {
+					return wp_mem_backup_error( 'wp_mem_unsafe_archive_path', 'Snapshot archive contains a path traversal segment.', 400 );
+				}
+			}
+
+			if ( 'manifest.json' === $raw_name && -1 === $manifest_index ) {
+				$manifest_index = $i;
+			}
+			if ( 0 === strpos( $raw_name, 'data/' ) && '.json' === substr( $raw_name, -5 ) ) {
+				$has_data_entries = true;
+			}
+		}
+
+		// Pass 2: Check top-level manifest.json format BEFORE enforcing snapshot-only path allowlists
+		// so portable workspace exports (#361) and Notion ZIPs receive a clear format mismatch error.
+		if ( -1 === $manifest_index ) {
+			if ( $has_data_entries ) {
+				return wp_mem_backup_error( 'wp_mem_missing_manifest', 'Snapshot archive is missing manifest.json.', 400 );
+			}
+			return wp_mem_backup_error(
+				'wp_mem_unsupported_snapshot_format',
+				'This ZIP archive is not a wp-mem recoverable workspace snapshot (missing snapshot manifest.json). Notion ZIP archives and document imports use the Import flow instead; choose a recoverable snapshot created in Backup & restore.',
+				400
+			);
+		}
+
+		$manifest_stream = $zip->getStream( 'manifest.json' );
+		if ( false === $manifest_stream ) {
+			return wp_mem_backup_error( 'wp_mem_corrupt_archive', 'Could not read snapshot entry: manifest.json', 400 );
+		}
+		$manifest_bytes = '';
+		$manifest_len   = 0;
+		try {
+			while ( ! feof( $manifest_stream ) ) {
+				$chunk = fread( $manifest_stream, 65536 );
+				if ( false === $chunk ) {
+					return wp_mem_backup_error( 'wp_mem_corrupt_archive', 'Failed reading snapshot entry: manifest.json', 400 );
+				}
+				$manifest_len += strlen( $chunk );
+				if ( $manifest_len > $limits['maxEntryBytes'] ) {
+					return wp_mem_backup_error(
+						'wp_mem_entry_too_large',
+						sprintf( 'Archive entry "manifest.json" exceeds the maximum entry size limit of %d bytes.', $limits['maxEntryBytes'] ),
+						413
+					);
+				}
+				$manifest_bytes .= $chunk;
+			}
+		} finally {
+			fclose( $manifest_stream );
+		}
+
+		$manifest = json_decode( $manifest_bytes, true );
+		if ( ! is_array( $manifest ) ) {
+			return wp_mem_backup_error( 'wp_mem_corrupt_manifest', 'Snapshot manifest.json is not valid JSON.', 400 );
+		}
+
+		$detected_format = is_string( $manifest['format'] ?? null ) ? (string) $manifest['format'] : '';
+		if ( WP_MEM_BACKUP_FORMAT !== $detected_format ) {
+			if ( 'wp-mem-workspace-export' === $detected_format ) {
+				return wp_mem_backup_error(
+					'wp_mem_unsupported_snapshot_format',
+					'Format mismatch: this archive is a portable offline workspace export (wp-mem-workspace-export), not a recoverable workspace snapshot (wp-mem-workspace-snapshot). Portable exports are for offline reading and cannot be restored here; create and upload a recoverable snapshot in Backup & restore instead.',
+					400,
+					array(
+						'detectedFormat' => $detected_format,
+						'expectedFormat' => WP_MEM_BACKUP_FORMAT,
+					)
+				);
+			}
+			$format_label = '' !== $detected_format ? $detected_format : 'unknown';
+			return wp_mem_backup_error(
+				'wp_mem_unsupported_snapshot_format',
+				sprintf(
+					'Format mismatch: archive declares format "%s", expected recoverable workspace snapshot "%s". Portable exports (#361) are for offline reading and Notion ZIPs use the Import flow instead.',
+					$format_label,
+					WP_MEM_BACKUP_FORMAT
+				),
+				400,
+				array(
+					'detectedFormat' => $format_label,
+					'expectedFormat' => WP_MEM_BACKUP_FORMAT,
+				)
+			);
+		}
+
+		// Pass 3: Strictly validate snapshot entry paths and stream all entries within byte limits.
+		for ( $i = 0; $i < $num_files; $i++ ) {
+			$stat     = $zip->statIndex( $i );
+			$raw_name = (string) $stat['name'];
+
+			// Reject directory-only entries in snapshot archives.
+			if ( '/' === substr( $raw_name, -1 ) ) {
+				return wp_mem_backup_error( 'wp_mem_unsafe_archive_path', 'Snapshot archive must not contain bare directory entries: ' . $raw_name, 400 );
+			}
+
 			$validated_path = wp_mem_backup_validate_archive_path( $raw_name );
 			if ( wp_mem_backup_is_error( $validated_path ) ) {
 				return $validated_path;
 			}
 			if ( isset( $raw_entries[ $validated_path ] ) ) {
 				return wp_mem_backup_error( 'wp_mem_duplicate_archive_entry', 'Snapshot archive contains a duplicate entry: ' . $validated_path, 400 );
+			}
+
+			if ( 'manifest.json' === $validated_path ) {
+				$total_uncompressed += $manifest_len;
+				if ( $total_uncompressed > $limits['maxUncompressedBytes'] ) {
+					return wp_mem_backup_error(
+						'wp_mem_archive_uncompressed_too_large',
+						sprintf( 'Snapshot archive exceeds the maximum uncompressed limit of %d bytes.', $limits['maxUncompressedBytes'] ),
+						413
+					);
+				}
+				$raw_entries['manifest.json'] = $manifest_bytes;
+				continue;
 			}
 
 			// Stream in bounded chunks rather than trusting the ZIP header size.
@@ -1627,19 +2095,6 @@ function wp_mem_backup_inspect_archive_file( string $zip_path, bool $include_pay
 
 	if ( ! isset( $raw_entries['manifest.json'] ) ) {
 		return wp_mem_backup_error( 'wp_mem_missing_manifest', 'Snapshot archive is missing manifest.json.', 400 );
-	}
-
-	$manifest = json_decode( $raw_entries['manifest.json'], true );
-	if ( ! is_array( $manifest ) ) {
-		return wp_mem_backup_error( 'wp_mem_corrupt_manifest', 'Snapshot manifest.json is not valid JSON.', 400 );
-	}
-
-	if ( ( $manifest['format'] ?? '' ) !== WP_MEM_BACKUP_FORMAT ) {
-		return wp_mem_backup_error(
-			'wp_mem_unsupported_snapshot_format',
-			'This archive is not a wp-mem recoverable workspace snapshot. Portable exports (#361) and Notion ZIPs use the Import flow instead.',
-			400
-		);
 	}
 
 	$version = $manifest['schemaVersion'] ?? null;
@@ -2011,12 +2466,185 @@ function wp_mem_backup_validate_archive_file( string $zip_path, string $duplicat
 		}
 	}
 
+	$scope           = is_array( $manifest['scope'] ?? null ) ? $manifest['scope'] : wp_mem_backup_scope_descriptor();
+	$manifest_omitted = is_array( $manifest['omitted'] ?? null ) ? $manifest['omitted'] : array();
+	$user_map        = $user_res['map'];
+
+	$omitted_grants            = 0;
+	$omitted_allowed_users     = 0;
+	$omitted_resharing         = 0;
+	$omitted_initial_grants    = 0;
+	$omitted_private_views     = 0;
+	$omitted_person_values     = 0;
+	$author_fallbacks          = 0;
+
+	foreach ( $data['access'] as $rule ) {
+		if ( ! is_array( $rule ) ) {
+			continue;
+		}
+		foreach ( (array) ( $rule['grants'] ?? array() ) as $g ) {
+			$old_uid = is_array( $g ) ? (int) ( $g['userId'] ?? 0 ) : 0;
+			if ( $old_uid > 0 && ! isset( $user_map[ $old_uid ] ) ) {
+				++$omitted_grants;
+			}
+		}
+		foreach ( (array) ( $rule['allowedUserIds'] ?? array() ) as $old_uid ) {
+			$old_uid = (int) $old_uid;
+			if ( $old_uid > 0 && ! isset( $user_map[ $old_uid ] ) ) {
+				++$omitted_allowed_users;
+			}
+		}
+		if ( is_array( $rule['resharingPolicy'] ?? null ) && is_array( $rule['resharingPolicy']['delegates'] ?? null ) ) {
+			foreach ( $rule['resharingPolicy']['delegates'] as $del ) {
+				$old_uid = is_array( $del ) ? (int) ( $del['userId'] ?? 0 ) : 0;
+				if ( $old_uid > 0 && ! isset( $user_map[ $old_uid ] ) ) {
+					++$omitted_resharing;
+				}
+			}
+		}
+		if ( is_array( $rule['initialAccessPolicy'] ?? null ) && is_array( $rule['initialAccessPolicy']['grants'] ?? null ) ) {
+			foreach ( $rule['initialAccessPolicy']['grants'] as $pg ) {
+				$old_uid = is_array( $pg ) ? (int) ( $pg['userId'] ?? 0 ) : 0;
+				if ( $old_uid > 0 && ! isset( $user_map[ $old_uid ] ) ) {
+					++$omitted_initial_grants;
+				}
+			}
+		}
+	}
+
+	$person_fields_by_db = array();
+	foreach ( $data['databases'] as $db ) {
+		if ( ! is_array( $db ) ) {
+			continue;
+		}
+		$old_db_id = (int) ( $db['id'] ?? 0 );
+		$author_id = (int) ( $db['authorId'] ?? 0 );
+		if ( $author_id > 0 && ! isset( $user_map[ $author_id ] ) ) {
+			++$author_fallbacks;
+		}
+		foreach ( (array) ( $db['schema'] ?? array() ) as $fdef ) {
+			if ( is_array( $fdef ) && 'person' === ( $fdef['type'] ?? '' ) && ! empty( $fdef['id'] ) ) {
+				$person_fields_by_db[ $old_db_id ][ (string) $fdef['id'] ] = true;
+			}
+		}
+		foreach ( (array) ( $db['views'] ?? array() ) as $view ) {
+			if ( is_array( $view ) && 'private' === (string) ( $view['visibility'] ?? 'shared' ) ) {
+				$owner_id = (int) ( $view['ownerId'] ?? 0 );
+				if ( $owner_id > 0 && ! isset( $user_map[ $owner_id ] ) ) {
+					++$omitted_private_views;
+				}
+			}
+		}
+	}
+	foreach ( $data['documents'] as $doc ) {
+		$author_id = is_array( $doc ) ? (int) ( $doc['authorId'] ?? 0 ) : 0;
+		if ( $author_id > 0 && ! isset( $user_map[ $author_id ] ) ) {
+			++$author_fallbacks;
+		}
+	}
+	foreach ( $data['records'] as $rec ) {
+		if ( ! is_array( $rec ) ) {
+			continue;
+		}
+		$author_id = (int) ( $rec['authorId'] ?? 0 );
+		if ( $author_id > 0 && ! isset( $user_map[ $author_id ] ) ) {
+			++$author_fallbacks;
+		}
+		$rec_db_id = (int) ( $rec['databaseId'] ?? 0 );
+		$pfields   = $person_fields_by_db[ $rec_db_id ] ?? array();
+		foreach ( (array) ( $rec['fields'] ?? array() ) as $fid => $val ) {
+			if ( ! isset( $pfields[ (string) $fid ] ) ) {
+				continue;
+			}
+			foreach ( (array) $val as $puid ) {
+				$puid = is_numeric( $puid ) ? (int) $puid : 0;
+				if ( $puid > 0 && ! isset( $user_map[ $puid ] ) ) {
+					++$omitted_person_values;
+				}
+			}
+		}
+	}
+	foreach ( $data['attachments'] as $att ) {
+		$author_id = is_array( $att ) ? (int) ( $att['authorId'] ?? 0 ) : 0;
+		if ( $author_id > 0 && ! isset( $user_map[ $author_id ] ) ) {
+			++$author_fallbacks;
+		}
+	}
+
+	$excluded_links   = (int) ( $manifest_omitted['shareLinks'] ?? 0 );
+	$excluded_invites = (int) ( $manifest_omitted['shareInvites'] ?? 0 );
+	$excluded_pws     = (int) ( $manifest_omitted['postPasswords'] ?? 0 );
+	$omitted_media    = (int) ( $manifest_omitted['mediaFiles'] ?? 0 );
+	$excluded_secrets = (int) ( $manifest_omitted['secretMetaEntries'] ?? 0 );
+
+	$omitted_state = array(
+		'excludedShareLinks'                    => $excluded_links,
+		'excludedShareInvites'                  => $excluded_invites,
+		'downgradedPostPasswords'               => $excluded_pws,
+		'omittedMediaAtBackup'                  => $omitted_media,
+		'excludedSecretMeta'                    => $excluded_secrets,
+		'grantsForUnresolvedUsers'              => $omitted_grants,
+		'allowedUsersForUnresolvedUsers'        => $omitted_allowed_users,
+		'resharingDelegatesForUnresolvedUsers'  => $omitted_resharing,
+		'initialAccessGrantsForUnresolvedUsers' => $omitted_initial_grants,
+		'privateViewsForUnresolvedUsers'        => $omitted_private_views,
+		'personFieldsForUnresolvedUsers'        => $omitted_person_values,
+		'authorFallbacks'                       => $author_fallbacks,
+		'excludedCategories'                    => is_array( $scope['excluded'] ?? null ) ? $scope['excluded'] : wp_mem_backup_scope_descriptor()['excluded'],
+	);
+
+	if ( $excluded_links > 0 || $excluded_invites > 0 ) {
+		$warnings[] = array(
+			'code'    => 'omitted_share_tokens',
+			'message' => sprintf(
+				'Snapshot intentionally omits %d share link token(s) and %d pending invitation(s) as authentication secrets; re-issue them after restore.',
+				$excluded_links,
+				$excluded_invites
+			),
+		);
+	}
+	if ( $excluded_pws > 0 ) {
+		$warnings[] = array(
+			'code'    => 'omitted_post_passwords',
+			'message' => sprintf(
+				'Snapshot excluded post passwords on %d item(s); affected items will restore conservatively as private.',
+				$excluded_pws
+			),
+		);
+	}
+	if ( $omitted_media > 0 ) {
+		$warnings[] = array(
+			'code'    => 'omitted_media_files',
+			'message' => sprintf(
+				'%d attachment file(s) could not be packaged when the snapshot was created and are omitted from this archive.',
+				$omitted_media
+			),
+		);
+	}
 	if ( ! empty( $user_res['unresolved'] ) ) {
+		$detail_parts = array();
+		if ( $omitted_grants > 0 ) {
+			$detail_parts[] = sprintf( '%d grant(s)', $omitted_grants );
+		}
+		if ( $omitted_resharing > 0 ) {
+			$detail_parts[] = sprintf( '%d resharing delegate(s)', $omitted_resharing );
+		}
+		if ( $omitted_initial_grants > 0 ) {
+			$detail_parts[] = sprintf( '%d initial-access grant(s)', $omitted_initial_grants );
+		}
+		if ( $omitted_private_views > 0 ) {
+			$detail_parts[] = sprintf( '%d private view(s)', $omitted_private_views );
+		}
+		if ( $omitted_person_values > 0 ) {
+			$detail_parts[] = sprintf( '%d person field value(s)', $omitted_person_values );
+		}
+		$detail_suffix = ! empty( $detail_parts ) ? ' Omitted on restore: ' . implode( ', ', $detail_parts ) . '.' : '';
 		$warnings[] = array(
 			'code'    => 'unresolved_identities',
 			'message' => sprintf(
-				'%d user account(s) from the snapshot do not exist on this site. Authors will fall back to the restoring administrator; page grants and person values for missing users will be conservatively omitted.',
-				count( $user_res['unresolved'] )
+				'%d user account(s) from the snapshot do not exist on this site. Authors will fall back to the restoring administrator; access grants, private views and person values for missing users will be conservatively omitted.%s',
+				count( $user_res['unresolved'] ),
+				$detail_suffix
 			),
 		);
 	}
@@ -2063,7 +2691,8 @@ function wp_mem_backup_validate_archive_file( string $zip_path, string $duplicat
 		'entryCount'             => $inspected['entryCount'],
 		'counts'                 => $inspected['counts'],
 		'currentWorkspaceCounts' => $current_count,
-		'scope'                  => is_array( $manifest['scope'] ?? null ) ? $manifest['scope'] : wp_mem_backup_scope_descriptor(),
+		'scope'                  => $scope,
+		'omittedState'           => $omitted_state,
 		'resolvedUsers'          => $user_res['resolved'],
 		'unresolvedIdentities'   => $user_res['unresolved'],
 		'impact'                 => $impact,
@@ -2071,6 +2700,378 @@ function wp_mem_backup_validate_archive_file( string $zip_path, string $duplicat
 		'confirmationToken'      => $confirmation_token,
 		'confirmationPhrase'     => $phrase,
 	);
+}
+
+/**
+ * Parse and normalize an HTTP/HTTPS base URL for strict origin and path matching.
+ *
+ * @param string $url Candidate base URL.
+ * @return array{scheme:string,host:string,port:int,path:string}|null
+ */
+function wp_mem_backup_normalize_base_url( string $url ): ?array {
+	$trimmed = trim( $url );
+	if ( '' === $trimmed ) {
+		return null;
+	}
+	$parts = function_exists( 'wp_parse_url' ) ? wp_parse_url( $trimmed ) : parse_url( $trimmed );
+	if ( ! is_array( $parts ) || empty( $parts['scheme'] ) || empty( $parts['host'] ) ) {
+		return null;
+	}
+	$scheme = strtolower( (string) $parts['scheme'] );
+	if ( ! in_array( $scheme, array( 'http', 'https' ), true ) ) {
+		return null;
+	}
+	$host = strtolower( (string) $parts['host'] );
+	$port = isset( $parts['port'] ) ? (int) $parts['port'] : ( 'https' === $scheme ? 443 : 80 );
+	$path = isset( $parts['path'] ) && '' !== (string) $parts['path'] ? (string) $parts['path'] : '/';
+	$path = '/' . trim( $path, '/' );
+	if ( '/' !== $path ) {
+		$path .= '/';
+	}
+	return array(
+		'scheme' => $scheme,
+		'host'   => $host,
+		'port'   => $port,
+		'path'   => $path,
+	);
+}
+
+/**
+ * Check whether a parsed absolute URL belongs strictly to a recognized source base URL.
+ *
+ * Returns the path relative to the base (e.g. '', 'wp-admin/admin.php', 'slug/'),
+ * or null if scheme, host, port or base path prefix does not match.
+ *
+ * @param array<string,mixed> $parsed Parsed candidate URL.
+ * @param array{scheme:string,host:string,port:int,path:string} $base Normalized base URL.
+ * @return string|null
+ */
+function wp_mem_backup_url_matches_base( array $parsed, array $base ): ?string {
+	$scheme = strtolower( (string) ( $parsed['scheme'] ?? '' ) );
+	$host   = strtolower( (string) ( $parsed['host'] ?? '' ) );
+	if ( $scheme !== $base['scheme'] || $host !== $base['host'] ) {
+		return null;
+	}
+	$port = isset( $parsed['port'] ) ? (int) $parsed['port'] : ( 'https' === $scheme ? 443 : 80 );
+	if ( $port !== $base['port'] ) {
+		return null;
+	}
+	$path = isset( $parsed['path'] ) && '' !== (string) $parsed['path'] ? (string) $parsed['path'] : '/';
+	if ( '/' === $base['path'] ) {
+		return ltrim( $path, '/' );
+	}
+	$base_no_slash = rtrim( $base['path'], '/' );
+	if ( $path === $base_no_slash || $path === $base['path'] ) {
+		return '';
+	}
+	if ( 0 === strpos( $path, $base['path'] ) ) {
+		return substr( $path, strlen( $base['path'] ) );
+	}
+	return null;
+}
+
+/**
+ * Collect normalized source site base URLs from manifest metadata and fallback permalinks.
+ *
+ * @param array<string,mixed> $manifest Snapshot manifest.
+ * @param array<string,mixed> $data     Decoded snapshot payloads.
+ * @return array<int,array{scheme:string,host:string,port:int,path:string,kind:string}>
+ */
+function wp_mem_backup_collect_source_bases( array $manifest, array $data = array() ): array {
+	$site       = is_array( $manifest['site'] ?? null ) ? $manifest['site'] : array();
+	$candidates = array();
+	foreach ( array( 'workspaceUrl' => 'workspace', 'url' => 'home', 'siteUrl' => 'site', 'adminUrl' => 'admin' ) as $key => $kind ) {
+		if ( ! empty( $site[ $key ] ) && is_string( $site[ $key ] ) ) {
+			$candidates[] = array( 'url' => $site[ $key ], 'kind' => $kind );
+		}
+	}
+
+	// Fallback for minimal snapshots lacking site.url: derive origin from document permalinks or attachment URLs.
+	if ( empty( $candidates ) ) {
+		foreach ( (array) ( $data['documents'] ?? array() ) as $doc ) {
+			if ( is_array( $doc ) && ! empty( $doc['permalink'] ) && is_string( $doc['permalink'] ) ) {
+				$p = function_exists( 'wp_parse_url' ) ? wp_parse_url( $doc['permalink'] ) : parse_url( $doc['permalink'] );
+				if ( is_array( $p ) && ! empty( $p['scheme'] ) && ! empty( $p['host'] ) ) {
+					$origin       = $p['scheme'] . '://' . $p['host'] . ( isset( $p['port'] ) ? ':' . $p['port'] : '' ) . '/';
+					$candidates[] = array( 'url' => $origin, 'kind' => 'home' );
+					break;
+				}
+			}
+		}
+	}
+
+	$bases = array();
+	$seen  = array();
+	foreach ( $candidates as $cand ) {
+		$norm = wp_mem_backup_normalize_base_url( $cand['url'] );
+		if ( null === $norm ) {
+			continue;
+		}
+		$dedupe = $norm['scheme'] . '://' . $norm['host'] . ':' . $norm['port'] . $norm['path'] . '|' . $cand['kind'];
+		if ( isset( $seen[ $dedupe ] ) ) {
+			continue;
+		}
+		$seen[ $dedupe ] = true;
+		$norm['kind']    = $cand['kind'];
+		$bases[]         = $norm;
+	}
+
+	// Match more specific base paths (e.g. /wp-admin/ or /subsite/) before shorter prefixes.
+	usort(
+		$bases,
+		static fn( array $a, array $b ): int => strlen( $b['path'] ) <=> strlen( $a['path'] )
+	);
+
+	return $bases;
+}
+
+/**
+ * Remap a single URL or relative workspace reference to the target site while leaving
+ * unrecognized external URLs completely untouched.
+ *
+ * @param string              $raw_url Raw URL or relative reference.
+ * @param array<string,mixed> $maps    Remapping tables (posts, databases, attachments, urls, sourceBases, targetUrls).
+ * @return string
+ */
+function wp_mem_backup_remap_url( string $raw_url, array $maps ): string {
+	if ( '' === $raw_url ) {
+		return $raw_url;
+	}
+
+	$amp_entity = '';
+	if ( false !== strpos( $raw_url, '&#038;' ) ) {
+		$amp_entity = '&#038;';
+	} elseif ( false !== strpos( $raw_url, '&amp;' ) ) {
+		$amp_entity = '&amp;';
+	}
+	$url = '' !== $amp_entity ? str_replace( array( '&#038;', '&amp;' ), '&', $raw_url ) : $raw_url;
+
+	$finalize = static function ( string $next ) use ( $amp_entity ): string {
+		return '' !== $amp_entity ? str_replace( '&', $amp_entity, $next ) : $next;
+	};
+
+	$post_map     = $maps['posts'] ?? array();
+	$db_map       = $maps['databases'] ?? array();
+	$url_map      = $maps['urls'] ?? array();
+	$source_bases = $maps['sourceBases'] ?? array();
+	$target_urls  = $maps['targetUrls'] ?? array();
+
+	$target_home      = rtrim( (string) ( $target_urls['home'] ?? ( function_exists( 'home_url' ) ? home_url( '/' ) : '' ) ), '/' ) . '/';
+	$target_workspace = rtrim( (string) ( $target_urls['workspace'] ?? ( function_exists( 'wp_mem_entry_workspace_url' ) ? wp_mem_entry_workspace_url() : $target_home ) ), '/' ) . '/';
+	$target_admin     = rtrim( (string) ( $target_urls['admin'] ?? ( function_exists( 'admin_url' ) ? admin_url( '/' ) : ( '/' !== $target_home ? rtrim( $target_home, '/' ) . '/wp-admin/' : '/wp-admin/' ) ) ), '/' ) . '/';
+
+	// Helper to remap a workspace hash fragment (#/read/N, #/edit/N, #/database/N[/view]).
+	$remap_route_fragment = static function ( string $fragment ) use ( $post_map, $db_map ): ?string {
+		if ( 1 === preg_match( '~^/(read|edit)/(\d+)((?:[/?#].*)?)$~', $fragment, $m ) ) {
+			$old = (int) $m[2];
+			if ( isset( $post_map[ $old ] ) ) {
+				return '/' . $m[1] . '/' . (int) $post_map[ $old ] . ( $m[3] ?? '' );
+			}
+			return null;
+		}
+		if ( 1 === preg_match( '~^/database/(\d+)((?:/[a-zA-Z0-9_-]+)?(?:[?#].*)?)$~', $fragment, $m ) ) {
+			$old = (int) $m[1];
+			if ( isset( $db_map[ $old ] ) ) {
+				return '/database/' . (int) $db_map[ $old ] . ( $m[2] ?? '' );
+			}
+			return null;
+		}
+		return null;
+	};
+
+	// 1. Exact URL map lookup (attachment URLs and document permalinks), with optional non-route #fragment.
+	if ( ! empty( $url_map ) ) {
+		if ( isset( $url_map[ $url ] ) ) {
+			return $finalize( $url_map[ $url ] );
+		}
+		$hash_pos = strpos( $url, '#' );
+		$base_url = false !== $hash_pos ? substr( $url, 0, $hash_pos ) : $url;
+		$frag     = false !== $hash_pos ? substr( $url, $hash_pos ) : '';
+		if ( '' !== $frag && 0 !== strpos( $frag, '#/' ) ) {
+			if ( isset( $url_map[ $base_url ] ) ) {
+				return $finalize( $url_map[ $base_url ] . $frag );
+			}
+			$alt_base = '/' === substr( $base_url, -1 ) ? rtrim( $base_url, '/' ) : $base_url . '/';
+			if ( isset( $url_map[ $alt_base ] ) ) {
+				return $finalize( $url_map[ $alt_base ] . $frag );
+			}
+		} elseif ( '' === $frag ) {
+			$alt_base = '/' === substr( $url, -1 ) ? rtrim( $url, '/' ) : $url . '/';
+			if ( isset( $url_map[ $alt_base ] ) ) {
+				return $finalize( $url_map[ $alt_base ] );
+			}
+		}
+	}
+
+	// 2. Relative internal workspace references (no scheme/authority).
+	if ( 0 === strpos( $url, '#/' ) ) {
+		$remapped_frag = $remap_route_fragment( substr( $url, 1 ) );
+		return null !== $remapped_frag ? $finalize( '#' . $remapped_frag ) : $raw_url;
+	}
+	if ( 1 !== preg_match( '/^[a-zA-Z][a-zA-Z0-9+.-]*:/', $url ) && 0 !== strpos( $url, '//' ) ) {
+		$parsed_rel = function_exists( 'wp_parse_url' ) ? wp_parse_url( $url ) : parse_url( $url );
+		if ( is_array( $parsed_rel ) ) {
+			$rel_path = (string) ( $parsed_rel['path'] ?? '' );
+			$rel_q    = (string) ( $parsed_rel['query'] ?? '' );
+			$rel_frag = (string) ( $parsed_rel['fragment'] ?? '' );
+			if ( '' !== $rel_frag && 0 === strpos( $rel_frag, '/' ) ) {
+				$remapped_frag = $remap_route_fragment( $rel_frag );
+				if ( null !== $remapped_frag ) {
+					$out = $rel_path . ( '' !== $rel_q ? '?' . $rel_q : '' ) . '#' . $remapped_frag;
+					return $finalize( $out );
+				}
+			}
+			if ( '' !== $rel_q && in_array( ltrim( $rel_path, '/' ), array( '', 'index.php' ), true ) ) {
+				$changed = false;
+				$next_q  = (string) preg_replace_callback(
+					'/(^|&)(page_id|p)=(\d+)(?=&|$)/',
+					static function ( array $m ) use ( $post_map, &$changed ): string {
+						$old = (int) $m[3];
+						if ( isset( $post_map[ $old ] ) ) {
+							$changed = true;
+							return $m[1] . $m[2] . '=' . (int) $post_map[ $old ];
+						}
+						return $m[0];
+					},
+					$rel_q
+				);
+				if ( $changed ) {
+					$out = $rel_path . '?' . $next_q . ( '' !== $rel_frag ? '#' . $rel_frag : '' );
+					return $finalize( $out );
+				}
+			}
+		}
+		return $raw_url;
+	}
+
+	// 3. Absolute HTTP(S) URL: ONLY remap when matching a recognized source site base.
+	if ( empty( $source_bases ) ) {
+		return $raw_url;
+	}
+	$parsed = function_exists( 'wp_parse_url' ) ? wp_parse_url( $url ) : parse_url( $url );
+	if ( ! is_array( $parsed ) || empty( $parsed['scheme'] ) || empty( $parsed['host'] ) ) {
+		return $raw_url;
+	}
+
+	$matched_base = null;
+	$subpath      = null;
+	foreach ( $source_bases as $base ) {
+		$candidate_sub = wp_mem_backup_url_matches_base( $parsed, $base );
+		if ( null !== $candidate_sub ) {
+			$matched_base = $base;
+			$subpath      = $candidate_sub;
+			break;
+		}
+	}
+	if ( null === $matched_base || null === $subpath ) {
+		// External URL: preserve completely untouched.
+		return $raw_url;
+	}
+
+	$query    = (string) ( $parsed['query'] ?? '' );
+	$fragment = (string) ( $parsed['fragment'] ?? '' );
+
+	// 3a. Resized attachment variant on source origin (e.g. diagram-300x200.png -> target original URL).
+	if ( '' !== $subpath && ! empty( $url_map ) ) {
+		$no_qf     = (string) preg_replace( '/[?#].*$/', '', $url );
+		$unresized = preg_replace( '/-\d+x\d+(?=\.[a-zA-Z0-9]+$)/', '', $no_qf );
+		if ( is_string( $unresized ) && $unresized !== $no_qf && isset( $url_map[ $unresized ] ) ) {
+			return $finalize( $url_map[ $unresized ] );
+		}
+	}
+
+	// 3b. Workspace hash routes (#/read/N, #/edit/N, #/database/N[/view]) on source workspace or wp-admin.
+	if ( '' !== $fragment && 0 === strpos( $fragment, '/' ) ) {
+		$remapped_frag = $remap_route_fragment( $fragment );
+		if ( null !== $remapped_frag ) {
+			$is_admin_workspace = ( 'admin' === ( $matched_base['kind'] ?? '' ) && 'admin.php' === $subpath )
+				|| 'wp-admin/admin.php' === $subpath;
+			if ( $is_admin_workspace && '' !== $target_admin ) {
+				$rebuilt = $target_admin . 'admin.php' . ( '' !== $query ? '?' . $query : '' ) . '#' . $remapped_frag;
+				return $finalize( $rebuilt );
+			}
+			if ( in_array( $subpath, array( '', 'index.php' ), true ) && '/' !== $target_workspace ) {
+				$rebuilt = $target_workspace . ( '' !== $query ? '?' . $query : '' ) . '#' . $remapped_frag;
+				return $finalize( $rebuilt );
+			}
+		}
+	}
+
+	// 3c. Native WordPress editor link (wp-admin/post.php?post=N&action=edit).
+	$is_post_edit = ( 'admin' === ( $matched_base['kind'] ?? '' ) && 'post.php' === $subpath )
+		|| 'wp-admin/post.php' === $subpath;
+	if ( $is_post_edit && '' !== $query && '' !== $target_admin ) {
+		$changed = false;
+		$next_q  = (string) preg_replace_callback(
+			'/(^|&)(post)=(\d+)(?=&|$)/',
+			static function ( array $m ) use ( $post_map, &$changed ): string {
+				$old = (int) $m[3];
+				if ( isset( $post_map[ $old ] ) ) {
+					$changed = true;
+					return $m[1] . $m[2] . '=' . (int) $post_map[ $old ];
+				}
+				return $m[0];
+			},
+			$query
+		);
+		if ( $changed ) {
+			$rebuilt = $target_admin . 'post.php?' . $next_q . ( '' !== $fragment ? '#' . $fragment : '' );
+			return $finalize( $rebuilt );
+		}
+	}
+
+	// 3d. Query-string page/post link (?page_id=N or ?p=N) at source site root or index.php.
+	if ( in_array( $subpath, array( '', 'index.php' ), true ) && '' !== $query && '/' !== $target_home ) {
+		$changed = false;
+		$next_q  = (string) preg_replace_callback(
+			'/(^|&)(page_id|p)=(\d+)(?=&|$)/',
+			static function ( array $m ) use ( $post_map, &$changed ): string {
+				$old = (int) $m[3];
+				if ( isset( $post_map[ $old ] ) ) {
+					$changed = true;
+					return $m[1] . $m[2] . '=' . (int) $post_map[ $old ];
+				}
+				return $m[0];
+			},
+			$query
+		);
+		if ( $changed ) {
+			$prefix  = 'index.php' === $subpath ? $target_home . 'index.php' : $target_home;
+			$rebuilt = $prefix . '?' . $next_q . ( '' !== $fragment ? '#' . $fragment : '' );
+			return $finalize( $rebuilt );
+		}
+	}
+
+	return $raw_url;
+}
+
+/**
+ * Keep only core Note anchor fields understood by the editor. A restored anchor
+ * always belongs to its new comment, even when core has removed the live marker.
+ */
+function wp_mem_backup_note_anchor( $anchor, int $comment_id ): array {
+	if ( ! is_array( $anchor ) || ! is_string( $anchor['quote'] ?? null ) || '' === trim( $anchor['quote'] ) ) {
+		return array();
+	}
+	$clean = array(
+		'coreNoteId'            => $comment_id,
+		'quote'                 => sanitize_text_field( $anchor['quote'] ),
+		'reopenedWithoutMarker' => ! empty( $anchor['reopenedWithoutMarker'] ),
+	);
+	foreach ( array( 'blockId', 'blockPath', 'blockName', 'attributeKey' ) as $key ) {
+		if ( is_string( $anchor[ $key ] ?? null ) ) {
+			$clean[ $key ] = sanitize_text_field( $anchor[ $key ] );
+		}
+	}
+	if ( isset( $anchor['blockIndex'] ) && is_numeric( $anchor['blockIndex'] ) ) {
+		$clean['blockIndex'] = max( 0, (int) $anchor['blockIndex'] );
+	}
+	foreach ( array( 'prefix', 'suffix' ) as $side ) {
+		if ( is_string( $anchor[ $side ] ?? null ) ) {
+			$clean[ $side ] = wp_mem_core_notes_sanitize_context( $anchor[ $side ], $side );
+		}
+	}
+	return $clean;
 }
 
 /**
@@ -2084,7 +3085,6 @@ function wp_mem_backup_remap_blocks( array $blocks, array $maps ): array {
 	$att_map  = $maps['attachments'] ?? array();
 	$post_map = $maps['posts'] ?? array();
 	$db_map   = $maps['databases'] ?? array();
-	$url_map  = $maps['urls'] ?? array();
 
 	foreach ( $blocks as &$block ) {
 		if ( ! is_array( $block ) ) {
@@ -2093,12 +3093,27 @@ function wp_mem_backup_remap_blocks( array $blocks, array $maps ): array {
 		$name  = (string) ( $block['blockName'] ?? '' );
 		$attrs = isset( $block['attrs'] ) && is_array( $block['attrs'] ) ? $block['attrs'] : array();
 
-		if ( in_array( $name, array( 'core/image', 'core/file', 'core/audio', 'core/video' ), true ) ) {
+		$note_id = $attrs['metadata']['noteId'] ?? null;
+		if ( is_numeric( $note_id ) && isset( $maps['notes'][ (int) $note_id ] ) ) {
+			$attrs['metadata']['noteId'] = (int) $maps['notes'][ (int) $note_id ];
+		}
+
+		if ( in_array( $name, array( 'core/image', 'core/file', 'core/audio', 'core/video', 'core/cover' ), true ) ) {
 			if ( isset( $attrs['id'] ) && is_numeric( $attrs['id'] ) && isset( $att_map[ (int) $attrs['id'] ] ) ) {
 				$attrs['id'] = (int) $att_map[ (int) $attrs['id'] ];
 			}
-			if ( isset( $attrs['href'] ) && is_string( $attrs['href'] ) && isset( $url_map[ $attrs['href'] ] ) ) {
-				$attrs['href'] = $url_map[ $attrs['href'] ];
+			if ( isset( $attrs['href'] ) && is_string( $attrs['href'] ) ) {
+				$attrs['href'] = wp_mem_backup_remap_url( $attrs['href'], $maps );
+			}
+			if ( isset( $attrs['url'] ) && is_string( $attrs['url'] ) ) {
+				$attrs['url'] = wp_mem_backup_remap_url( $attrs['url'], $maps );
+			}
+		} elseif ( 'core/media-text' === $name ) {
+			if ( isset( $attrs['mediaId'] ) && is_numeric( $attrs['mediaId'] ) && isset( $att_map[ (int) $attrs['mediaId'] ] ) ) {
+				$attrs['mediaId'] = (int) $att_map[ (int) $attrs['mediaId'] ];
+			}
+			if ( isset( $attrs['mediaLink'] ) && is_string( $attrs['mediaLink'] ) ) {
+				$attrs['mediaLink'] = wp_mem_backup_remap_url( $attrs['mediaLink'], $maps );
 			}
 		} elseif ( 'core/gallery' === $name ) {
 			if ( isset( $attrs['ids'] ) && is_array( $attrs['ids'] ) ) {
@@ -2109,17 +3124,28 @@ function wp_mem_backup_remap_blocks( array $blocks, array $maps ): array {
 			}
 		} elseif ( 'core/navigation-link' === $name ) {
 			if ( isset( $attrs['id'] ) && is_numeric( $attrs['id'] ) && isset( $post_map[ (int) $attrs['id'] ] ) ) {
-				$new_id       = (int) $post_map[ (int) $attrs['id'] ];
-				$attrs['id']  = $new_id;
-				if ( function_exists( 'get_permalink' ) ) {
+				$new_id      = (int) $post_map[ (int) $attrs['id'] ];
+				$attrs['id'] = $new_id;
+				if ( isset( $attrs['url'] ) && is_string( $attrs['url'] ) && '' !== $attrs['url'] ) {
+					$remapped_url = wp_mem_backup_remap_url( $attrs['url'], $maps );
+					$attrs['url'] = ( $remapped_url !== $attrs['url'] )
+						? $remapped_url
+						: ( function_exists( 'get_permalink' ) ? (string) get_permalink( $new_id ) : $remapped_url );
+				} elseif ( function_exists( 'get_permalink' ) ) {
 					$attrs['url'] = (string) get_permalink( $new_id );
 				}
 			} elseif ( isset( $attrs['url'] ) && is_string( $attrs['url'] ) ) {
-				$attrs['url'] = wp_mem_backup_remap_string_references( $attrs['url'], $maps );
+				$attrs['url'] = wp_mem_backup_remap_url( $attrs['url'], $maps );
 			}
 		} elseif ( 'wp-mem/database' === $name ) {
 			if ( isset( $attrs['databaseId'] ) && is_numeric( $attrs['databaseId'] ) && isset( $db_map[ (int) $attrs['databaseId'] ] ) ) {
 				$attrs['databaseId'] = (int) $db_map[ (int) $attrs['databaseId'] ];
+			}
+		} else {
+			foreach ( array( 'url', 'href' ) as $url_attr ) {
+				if ( isset( $attrs[ $url_attr ] ) && is_string( $attrs[ $url_attr ] ) ) {
+					$attrs[ $url_attr ] = wp_mem_backup_remap_url( $attrs[ $url_attr ], $maps );
+				}
 			}
 		}
 
@@ -2145,7 +3171,8 @@ function wp_mem_backup_remap_blocks( array $blocks, array $maps ): array {
 }
 
 /**
- * Remap attachment URLs, page permalinks, hash routes and CSS attachment classes in HTML/text.
+ * Remap attachment URLs, recognized internal workspace/WordPress links and CSS attachment
+ * classes in HTML/text while preserving external URLs untouched.
  *
  * @param string              $content Content string.
  * @param array<string,mixed> $maps    Remapping tables.
@@ -2155,17 +3182,36 @@ function wp_mem_backup_remap_string_references( string $content, array $maps ): 
 	if ( '' === $content ) {
 		return $content;
 	}
-	$att_map  = $maps['attachments'] ?? array();
-	$post_map = $maps['posts'] ?? array();
-	$db_map   = $maps['databases'] ?? array();
-	$url_map  = $maps['urls'] ?? array();
+	$att_map = $maps['attachments'] ?? array();
 
-	// Replace exact URLs longest-first to avoid partial prefix collisions.
-	if ( ! empty( $url_map ) ) {
-		$sorted_urls = $url_map;
-		uksort( $sorted_urls, static fn( string $a, string $b ): int => strlen( $b ) <=> strlen( $a ) );
-		$content = strtr( $content, $sorted_urls );
+	if ( ! empty( $maps['notes'] ) && str_contains( $content, 'wp-note' ) ) {
+		$html = new WP_HTML_Tag_Processor( $content );
+		while ( $html->next_tag( array( 'tag_name' => 'MARK', 'class_name' => 'wp-note' ) ) ) {
+			$old_id = $html->get_attribute( 'data-id' );
+			if ( is_numeric( $old_id ) && isset( $maps['notes'][ (int) $old_id ] ) ) {
+				$html->set_attribute( 'data-id', (string) $maps['notes'][ (int) $old_id ] );
+			}
+		}
+		$content = $html->get_updated_html();
 	}
+
+	// Single-pass token scanner: absolute URLs are handled as complete tokens so external
+	// URLs containing ?page_id=N or #/read/N are NEVER partially rewritten.
+	$pattern = '/(?P<abs>https?:\/\/[^\s"\'<>()]+)|(?P<rel>(?:(?<=["\'(\s\[])|^)(?:\/wp-admin\/admin\.php\?[^\s"\'<>()]*#\/(?:read|edit|database)\/\d+[^\s"\'<>()]*|\/?(?:index\.php)?\?(?:[^\s"\'<>()#]*&)?(?:page_id|p)=\d+[^\s"\'<>()]*|#\/(?:read|edit|database)\/\d+(?:\/[a-zA-Z0-9_-]+)?))/';
+	$content = (string) preg_replace_callback(
+		$pattern,
+		static function ( array $m ) use ( $maps ): string {
+			$raw      = $m[0];
+			$trailing = '';
+			// Preserve trailing sentence punctuation in plain text (e.g. "See https://... .").
+			if ( 1 === preg_match( '/([.,;:!?]+)$/', $raw, $pm ) ) {
+				$trailing = $pm[1];
+				$raw      = substr( $raw, 0, -strlen( $trailing ) );
+			}
+			return wp_mem_backup_remap_url( $raw, $maps ) . $trailing;
+		},
+		$content
+	);
 
 	// Replace wp-image-<oldId> classes safely in a single pass.
 	if ( ! empty( $att_map ) ) {
@@ -2174,37 +3220,6 @@ function wp_mem_backup_remap_string_references( string $content, array $maps ): 
 			static function ( array $m ) use ( $att_map ): string {
 				$old = (int) $m[1];
 				return isset( $att_map[ $old ] ) ? 'wp-image-' . (int) $att_map[ $old ] : $m[0];
-			},
-			$content
-		);
-	}
-
-	// Replace query-string page/post links (?page_id=N, ?p=N) and workspace hash links (#/read/N, #/database/N).
-	if ( ! empty( $post_map ) ) {
-		$content = (string) preg_replace_callback(
-			'/([?&](?:page_id|p)=)(\d+)\b/',
-			static function ( array $m ) use ( $post_map ): string {
-				$old = (int) $m[2];
-				return isset( $post_map[ $old ] ) ? $m[1] . (int) $post_map[ $old ] : $m[0];
-			},
-			$content
-		);
-		$content = (string) preg_replace_callback(
-			'/(#\/(?:read|edit)\/)(\d+)\b/',
-			static function ( array $m ) use ( $post_map ): string {
-				$old = (int) $m[2];
-				return isset( $post_map[ $old ] ) ? $m[1] . (int) $post_map[ $old ] : $m[0];
-			},
-			$content
-		);
-	}
-
-	if ( ! empty( $db_map ) ) {
-		$content = (string) preg_replace_callback(
-			'/(#\/database\/)(\d+)\b/',
-			static function ( array $m ) use ( $db_map ): string {
-				$old = (int) $m[2];
-				return isset( $db_map[ $old ] ) ? $m[1] . (int) $db_map[ $old ] : $m[0];
 			},
 			$content
 		);
@@ -2584,23 +3599,7 @@ function wp_mem_backup_restore_archive_file( string $zip_path, array $options = 
 
 			// Restore safe non-secret custom metadata.
 			if ( is_array( $doc['meta'] ?? null ) ) {
-				foreach ( $doc['meta'] as $mkey => $mval ) {
-					$mkey = (string) $mkey;
-					if ( wp_mem_backup_is_secret_key( $mkey ) ) {
-						continue;
-					}
-					if ( '_wp_mem_wiki_reviewed_by' === $mkey && is_numeric( $mval ) ) {
-						$mval = $user_map[ (int) $mval ] ?? $operator;
-					} elseif ( '_wp_mem_editorial_notes' === $mkey && is_array( $mval ) ) {
-						foreach ( $mval as &$note ) {
-							if ( is_array( $note ) && isset( $note['authorId'] ) ) {
-								$note['authorId'] = $user_map[ (int) $note['authorId'] ] ?? $operator;
-							}
-						}
-						unset( $note );
-					}
-					update_post_meta( $new_id, $mkey, wp_slash( $mval ) );
-				}
+				wp_mem_backup_restore_safe_post_meta( $new_id, $doc['meta'], $user_map, $att_map, $operator );
 			}
 
 			$page_map[ $old_id ] = $new_id;
@@ -2676,6 +3675,10 @@ function wp_mem_backup_restore_archive_file( string $zip_path, array $options = 
 				'post_parent'  => $new_parent,
 				'post_author'  => $resolve_author( (int) ( $db['authorId'] ?? 0 ) ),
 			);
+			if ( ! empty( $db['dateGmt'] ) && '0000-00-00 00:00:00' !== $db['dateGmt'] ) {
+				$postarr['post_date_gmt'] = (string) $db['dateGmt'];
+				$postarr['post_date']     = get_date_from_gmt( (string) $db['dateGmt'] );
+			}
 
 			if ( $existing_id > 0 && 'update' === $duplicate_handling ) {
 				$postarr['ID'] = $existing_id;
@@ -2695,6 +3698,26 @@ function wp_mem_backup_restore_archive_file( string $zip_path, array $options = 
 			}
 			$new_id = (int) $new_id;
 			update_post_meta( $new_id, '_wp_mem_restore_source', $source_key );
+			if ( 'trash' === $status ) {
+				if ( ! empty( $db['trashStatus'] ) ) {
+					update_post_meta( $new_id, '_wp_trash_meta_status', sanitize_key( (string) $db['trashStatus'] ) );
+				}
+				if ( ! empty( $db['trashTime'] ) ) {
+					update_post_meta( $new_id, '_wp_trash_meta_time', (string) $db['trashTime'] );
+				}
+			}
+
+			// Restore safe non-secret database metadata (including custom first-column label _wp_mem_title_column).
+			if ( is_array( $db['meta'] ?? null ) ) {
+				wp_mem_backup_restore_safe_post_meta( $new_id, $db['meta'], $user_map, $att_map, $operator );
+			}
+			$title_col = sanitize_text_field( (string) ( $db['titleColumn'] ?? ( is_array( $db['meta'] ?? null ) ? ( $db['meta']['_wp_mem_title_column'] ?? '' ) : '' ) ) );
+			if ( '' !== $title_col ) {
+				update_post_meta( $new_id, '_wp_mem_title_column', wp_slash( $title_col ) );
+			} elseif ( $existing_id > 0 && 'update' === $duplicate_handling ) {
+				delete_post_meta( $new_id, '_wp_mem_title_column' );
+			}
+
 			$db_map[ $old_id ] = $new_id;
 
 			if ( $existing_id > 0 && 'update' === $duplicate_handling ) {
@@ -2704,32 +3727,105 @@ function wp_mem_backup_restore_archive_file( string $zip_path, array $options = 
 			}
 		}
 
-		// Pass 2: Persist remapped database schemas, views, presets and templates.
+		// Pass 2: Persist remapped database schemas, views (with user remapping), presets and templates.
 		foreach ( $data['databases'] as $db ) {
 			if ( ! is_array( $db ) || empty( $db['id'] ) || ! isset( $db_map[ (int) $db['id'] ] ) ) {
 				continue;
 			}
-			$new_db_id = (int) $db_map[ (int) $db['id'] ];
-			$schema    = is_array( $db['schema'] ?? null ) ? $db['schema'] : array();
+			$new_db_id     = (int) $db_map[ (int) $db['id'] ];
+			$schema        = is_array( $db['schema'] ?? null ) ? $db['schema'] : array();
+			$person_fields = array();
 			foreach ( $schema as &$field ) {
-				if ( is_array( $field ) && 'relation' === ( $field['type'] ?? '' ) && ! empty( $field['targetDb'] ) ) {
+				if ( ! is_array( $field ) ) {
+					continue;
+				}
+				if ( 'relation' === ( $field['type'] ?? '' ) && ! empty( $field['targetDb'] ) ) {
 					$old_target = (int) $field['targetDb'];
 					if ( isset( $db_map[ $old_target ] ) ) {
 						$field['targetDb'] = (int) $db_map[ $old_target ];
 					}
+				} elseif ( 'person' === ( $field['type'] ?? '' ) && ! empty( $field['id'] ) ) {
+					$person_fields[ (string) $field['id'] ] = true;
 				}
 			}
 			unset( $field );
 
+			$remap_filter_rules = static function ( array $rules ) use ( $person_fields, $user_map ): array {
+				$clean = array();
+				foreach ( $rules as $rule ) {
+					if ( ! is_array( $rule ) ) {
+						continue;
+					}
+					$fid = (string) ( $rule['field'] ?? '' );
+					if ( isset( $person_fields[ $fid ] ) && isset( $rule['value'] ) && is_numeric( $rule['value'] ) && (int) $rule['value'] > 0 ) {
+						$old_uid = (int) $rule['value'];
+						if ( isset( $user_map[ $old_uid ] ) ) {
+							$rule['value'] = (int) $user_map[ $old_uid ];
+						} else {
+							continue;
+						}
+					}
+					$clean[] = $rule;
+				}
+				return $clean;
+			};
+
 			update_post_meta( $new_db_id, '_wp_mem_db_schema', wp_slash( $schema ) );
+			$kept_view_ids = array();
 			if ( is_array( $db['views'] ?? null ) ) {
-				update_post_meta( $new_db_id, '_wp_mem_db_views', wp_slash( $db['views'] ) );
+				$restored_views = array();
+				foreach ( $db['views'] as $view ) {
+					if ( ! is_array( $view ) ) {
+						continue;
+					}
+					$vis       = (string) ( $view['visibility'] ?? 'shared' );
+					$old_owner = (int) ( $view['ownerId'] ?? 0 );
+					if ( 'private' === $vis ) {
+						if ( $old_owner > 0 && isset( $user_map[ $old_owner ] ) ) {
+							$view['ownerId'] = (int) $user_map[ $old_owner ];
+						} elseif ( $old_owner > 0 ) {
+							$warnings[] = array(
+								'code'         => 'private_view_skipped_unresolved_user',
+								'databaseId'   => $new_db_id,
+								'sourceUserId' => $old_owner,
+								'message'      => sprintf( 'Skipped private view "%s" on database #%d for unresolved owner #%d (fail-closed).', (string) ( $view['name'] ?? '' ), $new_db_id, $old_owner ),
+							);
+							continue;
+						} else {
+							$view['ownerId'] = $operator;
+						}
+					} elseif ( $old_owner > 0 ) {
+						$view['ownerId'] = isset( $user_map[ $old_owner ] ) ? (int) $user_map[ $old_owner ] : $operator;
+					}
+					if ( is_array( $view['filters'] ?? null ) ) {
+						$view['filters'] = $remap_filter_rules( $view['filters'] );
+					}
+					$restored_views[] = $view;
+					if ( ! empty( $view['id'] ) ) {
+						$kept_view_ids[] = (string) $view['id'];
+					}
+				}
+				update_post_meta( $new_db_id, '_wp_mem_db_views', wp_slash( $restored_views ) );
 			}
 			if ( isset( $db['defaultView'] ) && '' !== (string) $db['defaultView'] ) {
-				update_post_meta( $new_db_id, '_wp_mem_db_default_view', sanitize_text_field( (string) $db['defaultView'] ) );
+				$def_view = sanitize_text_field( (string) $db['defaultView'] );
+				if ( ! empty( $kept_view_ids ) && ! in_array( $def_view, $kept_view_ids, true ) ) {
+					$def_view = $kept_view_ids[0];
+				}
+				update_post_meta( $new_db_id, '_wp_mem_db_default_view', $def_view );
 			}
 			if ( is_array( $db['presets'] ?? null ) ) {
-				update_post_meta( $new_db_id, '_wp_mem_db_presets', wp_slash( $db['presets'] ) );
+				$restored_presets = array();
+				foreach ( $db['presets'] as $preset ) {
+					if ( ! is_array( $preset ) ) {
+						continue;
+					}
+					if ( is_array( $preset['filters'] ?? null ) ) {
+						$preset['filters'] = $remap_filter_rules( $preset['filters'] );
+					}
+					$restored_presets[] = $preset;
+				}
+				update_post_meta( $new_db_id, '_wp_mem_db_presets', wp_slash( $restored_presets ) );
 			}
 			if ( is_array( $db['templates'] ?? null ) ) {
 				update_post_meta( $new_db_id, '_wp_mem_db_templates', wp_slash( $db['templates'] ) );
@@ -2779,6 +3875,9 @@ function wp_mem_backup_restore_archive_file( string $zip_path, array $options = 
 
 			if ( $existing_id > 0 && 'skip' === $duplicate_handling ) {
 				$record_map[ $old_id ] = $existing_id;
+				if ( ! empty( $rec['permalink'] ) && function_exists( 'get_permalink' ) ) {
+					$url_map[ (string) $rec['permalink'] ] = (string) get_permalink( $existing_id );
+				}
 				++$skipped['records'];
 				continue;
 			}
@@ -2821,7 +3920,22 @@ function wp_mem_backup_restore_archive_file( string $zip_path, array $options = 
 			$new_id = (int) $new_id;
 			update_post_meta( $new_id, '_wp_mem_db', $new_db_id );
 			update_post_meta( $new_id, '_wp_mem_restore_source', $source_key );
+			if ( 'trash' === $status ) {
+				if ( ! empty( $rec['trashStatus'] ) ) {
+					update_post_meta( $new_id, '_wp_trash_meta_status', sanitize_key( (string) $rec['trashStatus'] ) );
+				}
+				if ( ! empty( $rec['trashTime'] ) ) {
+					update_post_meta( $new_id, '_wp_trash_meta_time', (string) $rec['trashTime'] );
+				}
+			}
+			// Restore safe non-secret record metadata.
+			if ( is_array( $rec['meta'] ?? null ) ) {
+				wp_mem_backup_restore_safe_post_meta( $new_id, $rec['meta'], $user_map, $att_map, $operator );
+			}
 			$record_map[ $old_id ] = $new_id;
+			if ( ! empty( $rec['permalink'] ) && function_exists( 'get_permalink' ) ) {
+				$url_map[ (string) $rec['permalink'] ] = (string) get_permalink( $new_id );
+			}
 
 			if ( $existing_id > 0 && 'update' === $duplicate_handling ) {
 				++$updated['records'];
@@ -2922,13 +4036,22 @@ function wp_mem_backup_restore_archive_file( string $zip_path, array $options = 
 		$records_indexed = 0;
 	}
 
-	// Phase 5: Remap attachment parents and internal content references across restored pages, posts and records.
-	$post_map = $page_map + $db_map + $record_map;
-	$maps     = array(
+	// Phase 5: Reconnect attachments and restore comments before remapping content.
+	$post_map     = $page_map + $db_map + $record_map;
+	$target_home  = function_exists( 'home_url' ) ? (string) home_url( '/' ) : '';
+	$target_ws    = function_exists( 'wp_mem_entry_workspace_url' ) ? (string) wp_mem_entry_workspace_url() : $target_home;
+	$target_admin = function_exists( 'admin_url' ) ? (string) admin_url( '/' ) : ( '' !== $target_home ? rtrim( $target_home, '/' ) . '/wp-admin/' : '/wp-admin/' );
+	$maps         = array(
 		'attachments' => $att_map,
 		'posts'       => $post_map,
 		'databases'   => $db_map,
 		'urls'        => $url_map,
+		'sourceBases' => wp_mem_backup_collect_source_bases( $manifest, $data ),
+		'targetUrls'  => array(
+			'home'      => $target_home,
+			'workspace' => $target_ws,
+			'admin'     => $target_admin,
+		),
 	);
 
 	foreach ( $data['attachments'] as $att ) {
@@ -2946,31 +4069,8 @@ function wp_mem_backup_restore_archive_file( string $zip_path, array $options = 
 		}
 	}
 
-	foreach ( array_merge( $data['documents'], $data['records'] ) as $item ) {
-		if ( ! is_array( $item ) || empty( $item['id'] ) ) {
-			continue;
-		}
-		$old_id = (int) $item['id'];
-		$new_id = isset( $item['databaseId'] ) ? ( $record_map[ $old_id ] ?? 0 ) : ( $page_map[ $old_id ] ?? 0 );
-		if ( $new_id <= 0 ) {
-			continue;
-		}
-		$current_post = get_post( $new_id );
-		if ( ! ( $current_post instanceof WP_Post ) ) {
-			continue;
-		}
-		$remapped_content = wp_mem_backup_remap_post_content( (string) $current_post->post_content, $maps );
-		if ( $remapped_content !== $current_post->post_content ) {
-			wp_update_post(
-				array(
-					'ID'           => $new_id,
-					'post_content' => wp_slash( $remapped_content ),
-				)
-			);
-		}
-	}
-
-	// Phase 6: Restore comments (ordered by ID so parents precede children).
+	// Restore comments in parent order. Scope the marker map to each document.
+	$note_maps = array();
 	if ( ! $interrupted ) {
 		foreach ( $data['comments'] as $comment ) {
 			if ( ! is_array( $comment ) || empty( $comment['id'] ) ) {
@@ -2989,12 +4089,18 @@ function wp_mem_backup_restore_archive_file( string $zip_path, array $options = 
 					'post_id'    => $new_pid,
 					'meta_key'   => '_wp_mem_restore_source',
 					'meta_value' => $digest . ':cmt:' . $old_cid,
+					'type'         => 'all',
+					'type__not_in' => array( 'reaction' ),
 					'number'     => 1,
 					'status'     => 'all',
 				)
 			);
 			if ( ! empty( $existing_comments ) && 'duplicate' !== $duplicate_handling ) {
-				$comment_map[ $old_cid ] = (int) $existing_comments[0]->comment_ID;
+				$existing                 = $existing_comments[0];
+				$comment_map[ $old_cid ] = (int) $existing->comment_ID;
+				if ( 'note' === $existing->comment_type && ! $existing->comment_parent ) {
+					$note_maps[ $new_pid ][ $old_cid ] = $comment_map[ $old_cid ];
+				}
 				continue;
 			}
 
@@ -3019,6 +4125,17 @@ function wp_mem_backup_restore_archive_file( string $zip_path, array $options = 
 			if ( is_int( $new_cid ) && $new_cid > 0 ) {
 				$comment_map[ $old_cid ] = $new_cid;
 				update_comment_meta( $new_cid, '_wp_mem_restore_source', $digest . ':cmt:' . $old_cid );
+				if ( 'note' === ( $comment['type'] ?? '' ) ) {
+					if ( ! $old_parent ) {
+						$note_maps[ $new_pid ][ $old_cid ] = $new_cid;
+						$anchor = wp_mem_backup_note_anchor( $comment['noteAnchor'] ?? null, $new_cid );
+						if ( $anchor ) {
+							update_comment_meta( $new_cid, '_wp_mem_note_anchor', wp_slash( $anchor ) );
+						}
+					} elseif ( in_array( $comment['noteStatus'] ?? null, array( 'resolved', 'reopen' ), true ) ) {
+						update_comment_meta( $new_cid, '_wp_note_status', $comment['noteStatus'] );
+					}
+				}
 				if ( ! empty( $comment['isPrivate'] ) ) {
 					update_comment_meta( $new_cid, '_wp_mem_private', '1' );
 				}
@@ -3050,7 +4167,118 @@ function wp_mem_backup_restore_archive_file( string $zip_path, array $options = 
 		}
 	}
 
-	// Phase 7: Restore access rules and page sharing grants conservatively (fail-closed for missing users).
+	// Phase 6: Remap content with only the Note IDs belonging to the current post.
+	foreach ( $data['documents'] as $item ) {
+		if ( ! is_array( $item ) || empty( $item['id'] ) ) {
+			continue;
+		}
+		$new_id = (int) ( $page_map[ (int) $item['id'] ] ?? 0 );
+		if ( $new_id <= 0 ) {
+			continue;
+		}
+		$current_post = get_post( $new_id );
+		if ( ! ( $current_post instanceof WP_Post ) ) {
+			continue;
+		}
+		$remapped_content = wp_mem_backup_remap_post_content( (string) $current_post->post_content, $maps + array( 'notes' => $note_maps[ $new_id ] ?? array() ) );
+		if ( $remapped_content !== $current_post->post_content ) {
+			wp_update_post(
+				array(
+					'ID'           => $new_id,
+					'post_content' => wp_slash( $remapped_content ),
+				)
+			);
+		}
+	}
+
+	foreach ( $data['databases'] as $db ) {
+		if ( ! is_array( $db ) || empty( $db['id'] ) ) {
+			continue;
+		}
+		$new_db_id = (int) ( $db_map[ (int) $db['id'] ] ?? 0 );
+		if ( $new_db_id <= 0 ) {
+			continue;
+		}
+		$current_db = get_post( $new_db_id );
+		if ( $current_db instanceof WP_Post ) {
+			$remapped_content = wp_mem_backup_remap_post_content( (string) $current_db->post_content, $maps );
+			if ( $remapped_content !== $current_db->post_content ) {
+				wp_update_post(
+					array(
+						'ID'           => $new_db_id,
+						'post_content' => wp_slash( $remapped_content ),
+					)
+				);
+			}
+		}
+		$stored_templates = get_post_meta( $new_db_id, '_wp_mem_db_templates', true );
+		if ( is_array( $stored_templates ) && ! empty( $stored_templates ) ) {
+			$tpl_changed = false;
+			foreach ( $stored_templates as &$tpl ) {
+				if ( is_array( $tpl ) && ! empty( $tpl['content'] ) && is_string( $tpl['content'] ) ) {
+					$next_tpl_content = wp_mem_backup_remap_post_content( $tpl['content'], $maps );
+					if ( $next_tpl_content !== $tpl['content'] ) {
+						$tpl['content'] = $next_tpl_content;
+						$tpl_changed    = true;
+					}
+				}
+			}
+			unset( $tpl );
+			if ( $tpl_changed ) {
+				update_post_meta( $new_db_id, '_wp_mem_db_templates', wp_slash( $stored_templates ) );
+			}
+		}
+	}
+
+	foreach ( $data['records'] as $item ) {
+		if ( ! is_array( $item ) || empty( $item['id'] ) ) {
+			continue;
+		}
+		$new_id = (int) ( $record_map[ (int) $item['id'] ] ?? 0 );
+		if ( $new_id <= 0 ) {
+			continue;
+		}
+		$current_post = get_post( $new_id );
+		if ( $current_post instanceof WP_Post ) {
+			$remapped_content = wp_mem_backup_remap_post_content( (string) $current_post->post_content, $maps + array( 'notes' => $note_maps[ $new_id ] ?? array() ) );
+			if ( $remapped_content !== $current_post->post_content ) {
+				wp_update_post(
+					array(
+						'ID'           => $new_id,
+						'post_content' => wp_slash( $remapped_content ),
+					)
+				);
+			}
+		}
+		// Remap internal workspace URLs stored inside record URL fields while preserving external URLs.
+		$new_db_id = (int) get_post_meta( $new_id, '_wp_mem_db', true );
+		$schema    = $schema_by_new_db[ $new_db_id ] ?? array();
+		$stored_f  = get_post_meta( $new_id, '_wp_mem_fields', true );
+		if ( is_array( $stored_f ) && ! empty( $schema ) ) {
+			$fields_changed = false;
+			foreach ( $schema as $fdef ) {
+				if ( ! is_array( $fdef ) || 'url' !== ( $fdef['type'] ?? '' ) || empty( $fdef['id'] ) ) {
+					continue;
+				}
+				$fid = (string) $fdef['id'];
+				if ( isset( $stored_f[ $fid ] ) && is_string( $stored_f[ $fid ] ) && '' !== $stored_f[ $fid ] ) {
+					$remapped_url = wp_mem_backup_remap_url( $stored_f[ $fid ], $maps );
+					if ( $remapped_url !== $stored_f[ $fid ] ) {
+						$stored_f[ $fid ] = $remapped_url;
+						$fields_changed   = true;
+					}
+				}
+			}
+			if ( $fields_changed ) {
+				update_post_meta( $new_id, '_wp_mem_fields', wp_slash( $stored_f ) );
+				if ( function_exists( 'wp_mem_index_record' ) && function_exists( 'wp_mem_index_installed' ) && wp_mem_index_installed() ) {
+					wp_mem_index_record( $new_id );
+				}
+			}
+		}
+	}
+
+	// Phase 7: Restore access rules and named object grants across pages, posts, databases and records (fail-closed for missing users).
 	$access_verified = 0;
 	if ( ! $interrupted ) {
 		foreach ( $data['access'] as $rule ) {
@@ -3058,12 +4286,12 @@ function wp_mem_backup_restore_archive_file( string $zip_path, array $options = 
 				continue;
 			}
 			$old_pid = (int) $rule['postId'];
-			if ( ! isset( $page_map[ $old_pid ] ) ) {
+			if ( ! isset( $post_map[ $old_pid ] ) ) {
 				continue;
 			}
-			$new_pid = (int) $page_map[ $old_pid ];
+			$new_pid = (int) $post_map[ $old_pid ];
 
-			if ( ! empty( $rule['grants'] ) && is_array( $rule['grants'] ) ) {
+			if ( array_key_exists( 'grants', $rule ) && is_array( $rule['grants'] ) && ! empty( $rule['grants'] ) ) {
 				$restored_grants = array();
 				foreach ( $rule['grants'] as $grant ) {
 					if ( ! is_array( $grant ) ) {
@@ -3079,7 +4307,7 @@ function wp_mem_backup_restore_archive_file( string $zip_path, array $options = 
 							'code'         => 'grant_skipped_unresolved_user',
 							'postId'       => $new_pid,
 							'sourceUserId' => $old_uid,
-							'message'      => sprintf( 'Skipped %s grant on page #%d for unresolved source user #%d (fail-closed).', $level, $new_pid, $old_uid ),
+							'message'      => sprintf( 'Skipped %s grant on object #%d for unresolved source user #%d (fail-closed).', $level, $new_pid, $old_uid ),
 						);
 						continue;
 					}
@@ -3117,10 +4345,121 @@ function wp_mem_backup_restore_archive_file( string $zip_path, array $options = 
 					$old_uid = (int) $old_uid;
 					if ( isset( $user_map[ $old_uid ] ) ) {
 						$allowed_mapped[] = (int) $user_map[ $old_uid ];
+					} elseif ( $old_uid > 0 ) {
+						$warnings[] = array(
+							'code'         => 'allowed_user_skipped_unresolved_user',
+							'postId'       => $new_pid,
+							'sourceUserId' => $old_uid,
+							'message'      => sprintf( 'Skipped allowed-user entry on object #%d for unresolved source user #%d (fail-closed).', $new_pid, $old_uid ),
+						);
 					}
 				}
 				update_post_meta( $new_pid, '_wp_mem_allowed_user_ids', array_values( array_unique( $allowed_mapped ) ) );
 				++$access_verified;
+			}
+
+			if ( is_array( $rule['resharingPolicy'] ?? null ) ) {
+				$rp        = $rule['resharingPolicy'];
+				$rp_mode   = sanitize_key( (string) ( $rp['mode'] ?? '' ) );
+				$rp_max    = sanitize_key( (string) ( $rp['maxLevel'] ?? 'view' ) );
+				if ( in_array( $rp_mode, array( 'owner_only', 'editors', 'delegates' ), true ) ) {
+					if ( ! in_array( $rp_max, array( 'view', 'comment', 'edit' ), true ) ) {
+						$rp_max = 'view';
+					}
+					$restored_delegates = array();
+					if ( 'delegates' === $rp_mode && is_array( $rp['delegates'] ?? null ) ) {
+						foreach ( $rp['delegates'] as $del ) {
+							if ( ! is_array( $del ) ) {
+								continue;
+							}
+							$old_duid = (int) ( $del['userId'] ?? 0 );
+							$dcap     = sanitize_key( (string) ( $del['maxLevel'] ?? '' ) );
+							if ( $old_duid <= 0 || ! in_array( $dcap, array( 'view', 'comment', 'edit' ), true ) ) {
+								continue;
+							}
+							if ( ! isset( $user_map[ $old_duid ] ) ) {
+								$warnings[] = array(
+									'code'         => 'resharing_delegate_skipped_unresolved_user',
+									'postId'       => $new_pid,
+									'sourceUserId' => $old_duid,
+									'message'      => sprintf( 'Skipped resharing delegate on object #%d for unresolved source user #%d (fail-closed).', $new_pid, $old_duid ),
+								);
+								continue;
+							}
+							$old_dgrantor         = (int) ( $del['grantedBy'] ?? 0 );
+							$restored_delegates[] = array(
+								'page_id'    => $new_pid,
+								'user_id'    => (int) $user_map[ $old_duid ],
+								'max_level'  => $dcap,
+								'granted_by' => isset( $user_map[ $old_dgrantor ] ) ? (int) $user_map[ $old_dgrantor ] : $operator,
+								'granted_at' => (int) ( $del['grantedAt'] ?? time() ),
+							);
+						}
+					}
+					$old_updater = (int) ( $rp['updatedBy'] ?? 0 );
+					update_post_meta(
+						$new_pid,
+						'_wp_mem_resharing_policy',
+						array(
+							'mode'       => $rp_mode,
+							'max_level'  => $rp_max,
+							'delegates'  => $restored_delegates,
+							'updated_by' => isset( $user_map[ $old_updater ] ) ? (int) $user_map[ $old_updater ] : $operator,
+							'updated_at' => (int) ( $rp['updatedAt'] ?? time() ),
+						)
+					);
+					++$access_verified;
+				}
+			}
+
+			if ( is_array( $rule['initialAccessPolicy'] ?? null ) ) {
+				$ip       = $rule['initialAccessPolicy'];
+				$audience = sanitize_key( (string) ( $ip['audience'] ?? '' ) );
+				if ( in_array( $audience, array( 'private', 'members', 'parent_collaborators' ), true ) ) {
+					$default_lvl = sanitize_key( (string) ( $ip['defaultLevel'] ?? 'match' ) );
+					if ( ! in_array( $default_lvl, array( 'match', 'view', 'comment', 'edit' ), true ) ) {
+						$default_lvl = 'match';
+					}
+					$restored_pg = array();
+					if ( is_array( $ip['grants'] ?? null ) ) {
+						foreach ( $ip['grants'] as $pg ) {
+							if ( ! is_array( $pg ) ) {
+								continue;
+							}
+							$old_puid = (int) ( $pg['userId'] ?? 0 );
+							$plvl     = sanitize_key( (string) ( $pg['level'] ?? 'view' ) );
+							if ( $old_puid <= 0 || ! in_array( $plvl, array( 'view', 'comment', 'edit' ), true ) ) {
+								continue;
+							}
+							if ( ! isset( $user_map[ $old_puid ] ) ) {
+								$warnings[] = array(
+									'code'         => 'initial_access_grant_skipped_unresolved_user',
+									'postId'       => $new_pid,
+									'sourceUserId' => $old_puid,
+									'message'      => sprintf( 'Skipped initial-access grant on object #%d for unresolved source user #%d (fail-closed).', $new_pid, $old_puid ),
+								);
+								continue;
+							}
+							$restored_pg[] = array(
+								'userId' => (int) $user_map[ $old_puid ],
+								'level'  => $plvl,
+							);
+						}
+					}
+					$old_updater = (int) ( $ip['updatedBy'] ?? 0 );
+					update_post_meta(
+						$new_pid,
+						'_wp_mem_initial_access_policy',
+						array(
+							'audience'     => $audience,
+							'defaultLevel' => $default_lvl,
+							'grants'       => $restored_pg,
+							'updatedBy'    => isset( $user_map[ $old_updater ] ) ? (int) $user_map[ $old_updater ] : $operator,
+							'updatedAt'    => sanitize_text_field( (string) ( $ip['updatedAt'] ?? gmdate( 'c' ) ) ),
+						)
+					);
+					++$access_verified;
+				}
 			}
 		}
 	}

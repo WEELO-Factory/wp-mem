@@ -94,9 +94,11 @@ function WorkspaceExportModal({ app, close }) {
 		>
 			<Flex direction="column" expanded={false} justify="flex-start" gap={4} align="stretch">
 				<p>
-					Download a portable offline ZIP archive of your readable pages, hierarchy, database schemas,
-					views, typed CSV and JSON records, relations, original attachments, and manifest. Site
-					credentials, tokens, and unrelated site settings are excluded.
+					Download a portable offline ZIP archive (<code>wp-mem-workspace-export</code>) of your readable
+					pages, hierarchy, database schemas, views, typed CSV and JSON records, relations, original
+					attachments, and manifest. Site credentials, tokens, and unrelated site settings are excluded.
+					This offline export format is distinct from Notion archives and from recoverable snapshots in
+					Backup &amp; restore.
 				</p>
 
 				<CheckboxControl

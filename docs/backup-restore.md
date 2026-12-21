@@ -16,11 +16,11 @@ A workspace snapshot captures wp-mem workspace data inside WordPress. It does **
 | Included in snapshot (`schemaVersion: 1`) | Explicitly excluded |
 | --- | --- |
 | Workspace pages and posts (`page`, `post`), statuses, `post_parent` hierarchy and non-secret metadata | User passwords (`user_pass`), activation keys, session tokens and application passwords |
-| Databases (`wp_mem_db`), typed schemas, relation targets, saved views, default view, presets and templates | WordPress salts/keys (`wp-config.php`), nonces and auth cookies |
-| Database records (`wp_mem_record`), typed field values, cross-database relation links and metadata | Post passwords (`post_password`); password-protected published pages are downgraded to `private` |
+| Databases (`wp_mem_db`), typed schemas, relation targets, custom first-column label (`_wp_mem_title_column`), safe metadata, saved views, default view, presets and templates | WordPress salts/keys (`wp-config.php`), nonces and auth cookies |
+| Database records (`wp_mem_record`), typed field values, cross-database relation links and safe metadata | Post passwords (`post_password`); password-protected published items are downgraded to `private` |
 | Media attachments (`attachment`) and original verified binary bytes | Opaque share link tokens (`_wp_mem_sharing_links`) and pending invitations (`_wp_mem_sharing_invites`) |
-| Threaded comments, private comment flags and mentions | WordPress user accounts, roles table, themes, plugins and core binaries |
-| Per-page sharing grants (`_wp_mem_sharing_grants`) and visibility restrictions | Transient edit locks (`_edit_lock`, `_edit_last`) |
+| Threaded comments, private comment flags, mentions and editor-only WordPress Notes with replies, quote anchors and resolution history | WordPress user accounts, roles table, themes, plugins and core binaries |
+| Named object access grants (`_wp_mem_sharing_grants`), visibility restrictions, resharing policies and initial-access policies across pages, posts, databases and records | Transient edit locks (`_edit_lock`, `_edit_last`) |
 | Supported workspace settings (`wp_mem_default_admin_mode`, wiki root page, static front page when restored, resolved user pins) | Unrelated third-party secrets matching credential key patterns |
 
 Private server-side snapshots are stored **outside `ABSPATH`** with `0700`/`0600` filesystem permissions and served only through authenticated `manage_options` REST routes with `Cache-Control: no-store, private`. No downloadable backup archive is written to `wp-content/uploads/` or any public web directory.
@@ -65,6 +65,7 @@ Administrators can run the equivalent workflow through the WordPress Abilities A
 
 ## Unresolved identities, retry and rollback
 
-- **Unresolved users (fail-closed):** if a snapshot references a user account absent on the target site, page sharing grants and `_wp_mem_allowed_user_ids` entries for that user are omitted, database `person` values for that user are cleared, and post authorship falls back to the restoring administrator. Every omission is listed in `unresolvedIdentities` and `warnings`.
+- **Cross-site link remapping:** recognized internal links pointing to the source site (permalinks, `?page_id=`/`?p=`, `#/read/`, `#/edit/`, `#/database/` and attachment URLs) are remapped to the target site's origin and new IDs; external URLs are left untouched.
+- **Unresolved users (fail-closed):** if a snapshot references a user account absent on the target site, sharing grants across pages, databases and records, `_wp_mem_allowed_user_ids`, resharing delegates, initial-access policy grants and private saved views for that user are omitted, database `person` values for that user are cleared, and post authorship falls back to the restoring administrator. Every omission is previewed in `omittedState`, `unresolvedIdentities` and `warnings` before confirmation.
 - **Interrupted or partial restore (safe retry):** every restored object records `_wp_mem_restore_source` keyed by the archive's `entriesDigest` and original ID. If a restore stops partway or reports `partialFailures`, fix the underlying condition, re-validate the same snapshot and run restore again with `duplicateHandling: "skip"`. Already-restored items are reused in the ID map without creating duplicates, and parent hierarchy, relations, references and record indexes are re-linked across all mapped items.
 - **Rollback:** because WordPress posts, metadata and uploaded files span multiple tables and filesystem writes, full site rollback uses your pre-restore host database and uploads backup. For targeted cleanup on a shared site, the restore response returns `idMap` (`pages`, `databases`, `records`, `attachments`, `comments`) identifying every restored object.

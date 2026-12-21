@@ -54,6 +54,17 @@ $share_link = mcp_call( 'create-share-link', array( 'pageId' => $shared_id, 'lev
 mcp_call( 'set-discussion-settings', array( 'pageId' => $parent_id, 'commentsOpen' => true ) );
 mcp_call( 'add-comment', array( 'pageId' => $parent_id, 'content' => 'Pre-backup operator note.' ) );
 
+// Core can remove a resolved Note's markup. Both the saved quote and open markers must survive a new comment ID.
+$resolved = wp_insert_comment( array( 'comment_post_ID' => $shared_id, 'comment_type' => 'note', 'comment_approved' => 0, 'user_id' => 1, 'comment_content' => 'Private review.' ) );
+$open     = wp_insert_comment( array( 'comment_post_ID' => $shared_id, 'comment_type' => 'note', 'comment_approved' => 0, 'user_id' => 1, 'comment_content' => 'Open discussion.' ) );
+$marked   = '<!-- wp:paragraph {"metadata":{"noteId":%1$d}} --><p>Meet at <mark class="wp-note" data-id="%1$d">Orchard</mark> on Monday.</p><!-- /wp:paragraph -->';
+wp_update_post( array( 'ID' => $shared_id, 'post_content' => wp_slash( sprintf( $marked, $resolved ) ) ) );
+$thread = array( 'pageId' => $shared_id, 'noteId' => wp_mem_core_notes_format_id( $resolved ) );
+mcp_call( 'reply-note', $thread + array( 'content' => 'Before lunch.' ) );
+mcp_call( 'set-note-status', $thread + array( 'status' => 'resolved' ) );
+$content = sprintf( '<!-- wp:paragraph --><p>Meet at Orchard on Monday. <mark data-id="%d">Unrelated</mark></p><!-- /wp:paragraph -->', $open );
+wp_update_post( array( 'ID' => $shared_id, 'post_content' => wp_slash( $content . sprintf( str_replace( 'Orchard', 'Garden', $marked ), $open ) ) ) );
+
 // Create two databases with a cross-database relation and linked records.
 $projects_db = mcp_call( 'create-database', array( 'title' => 'Initiatives 360', 'visibility' => 'workspace' ) );
 $proj_db_id  = (int) $projects_db['database']['id'];
@@ -69,6 +80,13 @@ $tasks_db    = mcp_call(
 	)
 );
 $task_db_id = (int) $tasks_db['database']['id'];
+// Preserve custom first-column label and a database grant for existing user reader, while keeping a second private DB ungranted.
+update_post_meta( $task_db_id, '_wp_mem_title_column', 'Runbook Item' );
+update_post_meta( $task_db_id, '_custom_db_tag_360', 'dr-tier-1' );
+mcp_call( 'grant-page-access', array( 'pageId' => $task_db_id, 'userId' => (int) $reader_user->ID, 'level' => 'view' ) );
+
+$restricted_db    = mcp_call( 'create-database', array( 'title' => 'Admin Only Secrets 360', 'visibility' => 'private' ) );
+$restricted_db_id = (int) $restricted_db['database']['id'];
 
 $proj_rec = mcp_call( 'create-record', array( 'databaseId' => $proj_db_id, 'title' => 'Disaster Recovery Drill', 'visibility' => 'workspace' ) );
 $task_rec = mcp_call(
@@ -76,11 +94,27 @@ $task_rec = mcp_call(
 	array(
 		'databaseId' => $task_db_id,
 		'title'      => 'Verify restored media bytes',
-		'visibility' => 'private',
+		'visibility' => 'workspace',
 		'fields'     => array(
 			'priority'   => 1,
 			'initiative' => array( (int) $proj_rec['record']['id'] ),
 		),
+	)
+);
+update_post_meta( (int) $task_rec['record']['id'], '_custom_rec_meta_360', 'checksum-ready' );
+
+// Embed internal workspace page + database links AND an external link on parent_id so cross-site remapping & external preservation are verified.
+$source_origin = home_url( '/' );
+$parent_post   = get_post( $parent_id );
+wp_update_post(
+	array(
+		'ID'           => $parent_id,
+		'post_content' => $parent_post->post_content
+			. "\n<!-- wp:paragraph -->\n<p>"
+			. '<a href="' . esc_url( $source_origin . '#/read/' . $shared_id ) . '">Workspace Shared Link</a> '
+			. '<a href="' . esc_url( $source_origin . '#/database/' . $task_db_id ) . '">Workspace DB Link</a> '
+			. '<a href="https://external.example.org/#/read/' . $shared_id . '">External Reference</a>'
+			. "</p>\n<!-- /wp:paragraph -->",
 	)
 );
 update_option( 'wp_mem_default_admin_mode', 'native' );
@@ -155,6 +189,27 @@ try {
 }
 mcp_denied( 'validate-workspace-backup', array( 'archiveBase64' => $bad_ver_b64 ), 400 );
 
+// Reject portable workspace export (#361) with explicit format mismatch guidance BEFORE writes.
+$portable_export = mcp_call(
+	'export-workspace',
+	array(
+		'includeDrafts'        => true,
+		'includePrivate'       => true,
+		'includeArchiveBase64' => true,
+	)
+);
+$portable_err = mcp_denied(
+	'validate-workspace-backup',
+	array( 'archiveBase64' => $portable_export['archiveBase64'] ),
+	400
+);
+mcp_assert(
+	'wp_mem_unsupported_snapshot_format' === ( $portable_err['code'] ?? '' )
+	&& str_contains( (string) ( $portable_err['message'] ?? '' ), 'wp-mem-workspace-export' ),
+	'Portable export rejected by Backup & restore must explain the format mismatch.'
+);
+mcp_call( 'delete-workspace-export', array( 'exportId' => (string) $portable_export['exportId'] ) );
+
 // Restore without valid confirmation token must be rejected before writes.
 mcp_denied(
 	'restore-workspace-backup',
@@ -167,7 +222,7 @@ mcp_denied(
 );
 
 // 4. Simulate catastrophic workspace loss on this disposable install.
-foreach ( array( $child_id, $shared_id, $parent_id, (int) $task_rec['record']['id'], (int) $proj_rec['record']['id'], $task_db_id, $proj_db_id ) as $del_id ) {
+foreach ( array( $child_id, $shared_id, $parent_id, (int) $task_rec['record']['id'], (int) $proj_rec['record']['id'], $task_db_id, $proj_db_id, $restricted_db_id ) as $del_id ) {
 	wp_delete_post( $del_id, true );
 }
 wp_delete_attachment( $att_id, true );
@@ -183,6 +238,7 @@ $preview = mcp_call(
 	)
 );
 mcp_assert( true === $preview['valid'] && ! empty( $preview['confirmationToken'] ), 'Validation must return confirmationToken.' );
+mcp_assert( (int) ( $preview['omittedState']['excludedShareLinks'] ?? 0 ) >= 1, 'Preview must report omitted share link tokens.' );
 mcp_assert( null === get_post( $parent_id ), 'Validation must not write any posts.' );
 
 $restored = mcp_call(
@@ -198,17 +254,43 @@ mcp_assert( 'completed' === $restored['status'], 'Restore must complete cleanly.
 mcp_assert( empty( $restored['partialFailures'] ), 'Restore must report zero partial failures.' );
 mcp_assert( $restored['verification']['attachmentsVerified'] >= 1, 'Restored attachment bytes must pass SHA-256 verification.' );
 
-$new_parent_id  = (int) $restored['idMap']['pages'][ $parent_id ];
-$new_child_id   = (int) $restored['idMap']['pages'][ $child_id ];
-$new_shared_id  = (int) $restored['idMap']['pages'][ $shared_id ];
-$new_proj_db_id = (int) $restored['idMap']['databases'][ $proj_db_id ];
-$new_task_db_id = (int) $restored['idMap']['databases'][ $task_db_id ];
-$new_proj_rec   = (int) $restored['idMap']['records'][ (int) $proj_rec['record']['id'] ];
-$new_att_id     = (int) $restored['idMap']['attachments'][ $att_id ];
+$new_parent_id        = (int) $restored['idMap']['pages'][ $parent_id ];
+$new_child_id         = (int) $restored['idMap']['pages'][ $child_id ];
+$new_shared_id        = (int) $restored['idMap']['pages'][ $shared_id ];
+$new_proj_db_id       = (int) $restored['idMap']['databases'][ $proj_db_id ];
+$new_task_db_id       = (int) $restored['idMap']['databases'][ $task_db_id ];
+$new_restricted_db_id = (int) $restored['idMap']['databases'][ $restricted_db_id ];
+$new_proj_rec         = (int) $restored['idMap']['records'][ (int) $proj_rec['record']['id'] ];
+$new_task_rec         = (int) $restored['idMap']['records'][ (int) $task_rec['record']['id'] ];
+$new_att_id           = (int) $restored['idMap']['attachments'][ $att_id ];
+
+$new_open     = (int) ( $restored['idMap']['comments'][ $open ] ?? 0 );
+$new_resolved = (int) ( $restored['idMap']['comments'][ $resolved ] ?? 0 );
+$restored_doc = get_post( $new_shared_id )->post_content;
+mcp_assert( $new_open > 0 && $new_open !== $open && $new_resolved > 0 && $new_resolved !== $resolved, 'Restore must allocate new WordPress Note IDs.' );
+mcp_assert( str_contains( $restored_doc, '"noteId":' . $new_open ) && str_contains( $restored_doc, 'class="wp-note" data-id="' . $new_open . '"' ), 'Core Notes must remap both block and inline references.' );
+mcp_assert( str_contains( $restored_doc, '<mark data-id="' . $open . '">Unrelated' ), 'Ordinary marks must keep their original data attributes.' );
+$discussions = mcp_call( 'get-discussions', array( 'pageId' => $new_shared_id ) );
+$notes       = array_column( $discussions['notes'], null, 'id' );
+$review      = $notes[ wp_mem_core_notes_format_id( $new_resolved ) ] ?? array();
+mcp_assert( 'resolved' === ( $review['status'] ?? '' ) && 'Orchard' === ( $review['anchor']['quote'] ?? '' ), 'Resolved private Notes keep their status and quoted text after core removes the marker.' );
+mcp_assert( 1 === count( $review['replies'] ?? array() ), 'A resolution entry must not become an extra empty reply.' );
 
 mcp_assert( (int) get_post( $new_child_id )->post_parent === $new_parent_id, 'Restored child page must link to remapped parent.' );
 mcp_assert( file_get_contents( get_attached_file( $new_att_id ) ) === $tiny_png, 'Restored attachment bytes on disk must match original PNG.' );
 mcp_assert( 'native' === get_option( 'wp_mem_default_admin_mode' ), 'Restored default admin mode setting must match snapshot.' );
+
+// Verify database metadata (_wp_mem_title_column + custom meta), record metadata and remapped internal vs external links.
+mcp_assert( 'Runbook Item' === get_post_meta( $new_task_db_id, '_wp_mem_title_column', true ), 'Custom first-column label must survive restore.' );
+mcp_assert( 'dr-tier-1' === get_post_meta( $new_task_db_id, '_custom_db_tag_360', true ), 'Database safe metadata must survive restore.' );
+mcp_assert( 'checksum-ready' === get_post_meta( $new_task_rec, '_custom_rec_meta_360', true ), 'Record safe metadata must survive restore.' );
+$csv_after = mcp_call( 'export-database', array( 'databaseId' => $new_task_db_id ) );
+mcp_assert( str_starts_with( (string) ( $csv_after['content'] ?? '' ), 'Runbook Item,' ), 'Exported CSV after restore must keep custom first-column label.' );
+
+$restored_parent_content = (string) get_post( $new_parent_id )->post_content;
+mcp_assert( str_contains( $restored_parent_content, home_url( '/' ) . '#/read/' . $new_shared_id ), 'Internal workspace page link must remap to target origin and ID.' );
+mcp_assert( str_contains( $restored_parent_content, home_url( '/' ) . '#/database/' . $new_task_db_id ), 'Internal workspace database link must remap to target origin and ID.' );
+mcp_assert( str_contains( $restored_parent_content, 'https://external.example.org/#/read/' . $shared_id ), 'External link must stay completely untouched on restore.' );
 
 // Verify restored database records and remapped relations are queryable through query-view.
 $view_res = mcp_call( 'query-view', array( 'databaseId' => $new_task_db_id ) );
@@ -234,12 +316,21 @@ $retry = mcp_call(
 	)
 );
 mcp_assert( 0 === (int) $retry['restored']['pages'] && 0 === (int) $retry['restored']['databases'], 'Safe retry with skip must not duplicate pages or databases.' );
+mcp_assert( 0 === (int) $retry['restored']['comments'], 'Retry must not duplicate comments or core Notes.' );
 
-// 6. Verify access rules after restore: restricted reader remains denied on private page, allowed on granted page.
+// 6. Verify access rules after restore: restricted reader remains denied on private page and ungranted private DB,
+//    while retaining restored grants on both the shared page and the shared private database.
 wp_set_current_user( (int) $reader_user->ID );
 mcp_denied( 'get-document', array( 'pageId' => $new_child_id ), 403 );
 $reader_shared = mcp_call( 'get-document', array( 'pageId' => $new_shared_id ) );
 mcp_assert( 'Shared Playbook 360' === $reader_shared['title'], 'Reader must keep restored view grant on shared page.' );
+$reader_disc = mcp_call( 'get-discussions', array( 'pageId' => $new_shared_id ) );
+mcp_assert( empty( $reader_disc['notes'] ) && ! str_contains( wp_json_encode( $reader_disc ), 'Private review.' ), 'A restored view grant must not expose editorial Notes.' );
+
+$reader_db = mcp_call( 'get-database', array( 'databaseId' => $new_task_db_id ) );
+mcp_assert( 'Runbook Tasks 360' === ( $reader_db['database']['title'] ?? '' ), 'Reader must keep restored view grant on private database.' );
+mcp_assert( 1 === count( (array) ( $reader_db['records'] ?? array() ) ), 'Reader must read accessible record in restored granted database.' );
+mcp_denied( 'get-database', array( 'databaseId' => $new_restricted_db_id ), 403 );
 
 // 7. Verify non-administrators (editor and reader) are denied on ALL 5 backup abilities through REST and MCP.
 foreach ( array( (int) $editor_user->ID, (int) $reader_user->ID ) as $non_admin_id ) {

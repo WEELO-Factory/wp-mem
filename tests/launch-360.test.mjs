@@ -107,6 +107,9 @@ function runBackupPhp(scenario, payload = {}) {
         function get_current_blog_id() { return 1; }
         function get_bloginfo($show = '') { return 'name' === $show ? $GLOBALS['state']['siteName'] : '7.2'; }
         function home_url($path = '/') { return rtrim($GLOBALS['state']['siteUrl'], '/') . $path; }
+        function site_url($path = '/') { return home_url($path); }
+        function admin_url($path = '/') { return rtrim($GLOBALS['state']['siteUrl'], '/') . '/wp-admin/' . ltrim($path, '/'); }
+        function wp_mem_entry_workspace_url() { return home_url('/'); }
         function wp_upload_dir() {
             return [
                 'basedir' => $GLOBALS['state']['uploadDir'],
@@ -221,6 +224,7 @@ function runBackupPhp(scenario, payload = {}) {
         function get_comments($args = []) {
             $out = [];
             foreach ($GLOBALS['state']['comments'] as $c) {
+                if ($c->comment_type === 'note' && !in_array($args['type'] ?? '', ['all', 'note'], true)) continue;
                 if (!empty($args['post__in']) && !in_array($c->comment_post_ID, $args['post__in'], true)) continue;
                 if (!empty($args['post_id']) && (int) $c->comment_post_ID !== (int) $args['post_id']) continue;
                 if (!empty($args['meta_key']) && (string) get_comment_meta($c->comment_ID, $args['meta_key'], true) !== (string) $args['meta_value']) continue;
@@ -323,6 +327,32 @@ function runBackupPhp(scenario, payload = {}) {
 
             $projectsDb = wp_insert_post(['post_type' => 'wp_mem_db', 'post_title' => 'Projects', 'post_status' => 'publish', 'post_author' => 1]);
             $tasksDb = wp_insert_post(['post_type' => 'wp_mem_db', 'post_title' => 'Tasks', 'post_status' => 'private', 'post_author' => 1]);
+            update_post_meta($tasksDb, '_wp_mem_title_column', 'Task Item');
+            update_post_meta($tasksDb, '_custom_db_flag', 'ops-tracker');
+            update_post_meta($tasksDb, '_wp_mem_sharing_grants', [
+                ['id' => 'grt_db_ed', 'page_id' => $tasksDb, 'user_id' => 2, 'email' => 'editor@example.test', 'level' => 'view', 'source' => 'direct', 'granted_by' => 1, 'granted_at' => time(), 'expires_at' => 0, 'revoked_at' => 0],
+                ['id' => 'grt_db_missing', 'page_id' => $tasksDb, 'user_id' => 3, 'email' => 'former@example.test', 'level' => 'edit', 'source' => 'direct', 'granted_by' => 1, 'granted_at' => time(), 'expires_at' => 0, 'revoked_at' => 0],
+            ]);
+            update_post_meta($parentId, '_wp_mem_resharing_policy', [
+                'mode' => 'delegates',
+                'max_level' => 'edit',
+                'delegates' => [
+                    ['page_id' => $parentId, 'user_id' => 2, 'max_level' => 'edit', 'granted_by' => 1, 'granted_at' => time()],
+                    ['page_id' => $parentId, 'user_id' => 3, 'max_level' => 'view', 'granted_by' => 1, 'granted_at' => time()],
+                ],
+                'updated_by' => 1,
+                'updated_at' => time(),
+            ]);
+            update_post_meta($parentId, '_wp_mem_initial_access_policy', [
+                'audience' => 'members',
+                'defaultLevel' => 'view',
+                'grants' => [
+                    ['userId' => 2, 'level' => 'edit'],
+                    ['userId' => 3, 'level' => 'view'],
+                ],
+                'updatedBy' => 1,
+                'updatedAt' => '2026-12-19T00:00:00Z',
+            ]);
 
             update_post_meta($projectsDb, '_wp_mem_db_schema', [
                 ['id' => 'owner', 'name' => 'Owner', 'type' => 'person'],
@@ -331,11 +361,23 @@ function runBackupPhp(scenario, payload = {}) {
                 ['id' => 'points', 'name' => 'Points', 'type' => 'number'],
                 ['id' => 'project', 'name' => 'Project', 'type' => 'relation', 'targetDb' => $projectsDb],
                 ['id' => 'assignee', 'name' => 'Assignee', 'type' => 'person'],
+                ['id' => 'runbookUrl', 'name' => 'Runbook URL', 'type' => 'url'],
             ]);
             update_post_meta($tasksDb, '_wp_mem_db_views', [
-                ['id' => 'view_board', 'name' => 'Board', 'layout' => 'board'],
+                ['id' => 'view_board', 'name' => 'Board', 'layout' => 'board', 'visibility' => 'shared', 'ownerId' => 2],
+                ['id' => 'view_ed_priv', 'name' => 'Editor Private', 'layout' => 'table', 'visibility' => 'private', 'ownerId' => 2],
+                ['id' => 'view_missing_priv', 'name' => 'Missing Private', 'layout' => 'table', 'visibility' => 'private', 'ownerId' => 3],
             ]);
             update_post_meta($tasksDb, '_wp_mem_db_default_view', 'view_board');
+
+            // Include cross-site workspace page, admin, database and external links on parentId.
+            $GLOBALS['state']['posts'][$parentId]->post_content .=
+                ' <a href="http://source.example.test/#/read/' . $childId . '">WS Child</a>' .
+                ' <a href="http://source.example.test/wp-admin/admin.php?page=wp-mem#/database/' . $tasksDb . '/view_board">WS DB Admin</a>' .
+                ' <a href="http://source.example.test/#/database/' . $tasksDb . '">WS DB</a>' .
+                ' <a href="https://external.example.org/#/read/' . $childId . '">Ext Hash</a>' .
+                ' <a href="https://external.example.org/?page_id=' . $childId . '">Ext Query</a>' .
+                ' <a href="http://source.example.test.evil.com/#/database/' . $tasksDb . '">Evil Subdomain</a>';
 
             $projRec = wp_insert_post(['post_type' => 'wp_mem_record', 'post_title' => 'Reliability Q4', 'post_status' => 'publish', 'post_author' => 1]);
             update_post_meta($projRec, '_wp_mem_db', $projectsDb);
@@ -343,16 +385,30 @@ function runBackupPhp(scenario, payload = {}) {
 
             $taskRec = wp_insert_post(['post_type' => 'wp_mem_record', 'post_title' => 'Verify restore', 'post_status' => 'private', 'post_author' => 1]);
             update_post_meta($taskRec, '_wp_mem_db', $tasksDb);
-            update_post_meta($taskRec, '_wp_mem_fields', ['points' => 8, 'project' => [$projRec], 'assignee' => 3]);
+            update_post_meta($taskRec, '_wp_mem_fields', [
+                'points' => 8,
+                'project' => [$projRec],
+                'assignee' => 3,
+                'runbookUrl' => 'http://source.example.test/#/read/' . $childId,
+            ]);
+            update_post_meta($taskRec, '_custom_rec_meta', 'verified-meta');
+            update_post_meta($taskRec, '_thumbnail_id', $attId);
+            update_post_meta($taskRec, '_wp_mem_sharing_grants', [
+                ['id' => 'grt_rec_ed', 'page_id' => $taskRec, 'user_id' => 2, 'email' => 'editor@example.test', 'level' => 'edit', 'source' => 'direct', 'granted_by' => 1, 'granted_at' => time(), 'expires_at' => 0, 'revoked_at' => 0],
+            ]);
 
             $cmt1 = wp_insert_comment(['comment_post_ID' => $childId, 'user_id' => 2, 'comment_author' => 'Editor', 'comment_content' => 'Reviewed runbook.']);
             wp_insert_comment(['comment_post_ID' => $childId, 'comment_parent' => $cmt1, 'user_id' => 3, 'comment_author' => 'Former Member', 'comment_content' => 'Follow up.']);
+            $noteId = wp_insert_comment(['comment_post_ID' => $childId, 'comment_type' => 'note', 'user_id' => 2, 'comment_content' => 'Check schedule.']);
+            update_comment_meta($noteId, '_wp_mem_note_anchor', ['coreNoteId' => $noteId, 'quote' => 'Orchard', 'other' => 'exclude']);
+            $auditId = wp_insert_comment(['comment_post_ID' => $childId, 'comment_type' => 'note', 'comment_parent' => $noteId, 'user_id' => 2, 'comment_content' => '']);
+            update_comment_meta($auditId, '_wp_note_status', 'resolved');
 
             update_option('wp_mem_default_admin_mode', 'native');
             update_option('wp_mem_wiki_root_page_id', $parentId);
             update_user_option(2, 'wp_mem_tree_pins', [$childId]);
 
-            return compact('attId', 'parentId', 'childId', 'pwPageId', 'projectsDb', 'tasksDb', 'projRec', 'taskRec');
+            return compact('attId', 'parentId', 'childId', 'pwPageId', 'projectsDb', 'tasksDb', 'projRec', 'taskRec', 'noteId', 'auditId');
         };
 
         $output = null;
@@ -393,10 +449,19 @@ function runBackupPhp(scenario, payload = {}) {
                 $newProjR  = $restored['idMap']['records'][$src['projRec']];
                 $newTaskR  = $restored['idMap']['records'][$src['taskRec']];
                 $newAtt    = $restored['idMap']['attachments'][$src['attId']];
+                $newNote   = $restored['idMap']['comments'][$src['noteId']] ?? 0;
+                $newAudit  = $restored['idMap']['comments'][$src['auditId']] ?? 0;
+                $anchor    = get_comment_meta($newNote, '_wp_mem_note_anchor', true);
 
                 $taskSchema = get_post_meta($newTaskDb, '_wp_mem_db_schema', true);
+                $taskViews  = get_post_meta($newTaskDb, '_wp_mem_db_views', true);
                 $taskFields = get_post_meta($newTaskR, '_wp_mem_fields', true);
                 $childGrants = get_post_meta($newChild, '_wp_mem_sharing_grants', true);
+                $taskDbGrants = get_post_meta($newTaskDb, '_wp_mem_sharing_grants', true);
+                $taskRecGrants = get_post_meta($newTaskR, '_wp_mem_sharing_grants', true);
+                $parentReshare = get_post_meta($newParent, '_wp_mem_resharing_policy', true);
+                $parentInitial = get_post_meta($newParent, '_wp_mem_initial_access_policy', true);
+                $parentContent = get_post($newParent)->post_content;
                 $attDiskBytes = file_get_contents(get_attached_file($newAtt));
                 $settingsRestored = get_option('wp_mem_default_admin_mode') === 'native' && (int) get_option('wp_mem_wiki_root_page_id') === $newParent;
                 $editorPinsRemapped = get_user_option('wp_mem_tree_pins', 20) === [$newChild];
@@ -425,24 +490,55 @@ function runBackupPhp(scenario, payload = {}) {
                     'storageProtected' => $created['storageProtected'],
                     'leakedSecrets' => $leaked,
                     'previewValid' => $preview['valid'],
+                    'previewOmitted' => $preview['omittedState'],
                     'unresolvedCount' => count($preview['unresolvedIdentities']),
                     'status' => $restored['status'],
                     'parentMatches' => get_post($newChild)->post_parent === $newParent,
+                    'noteRestored' => $newNote > 0 && $newNote !== $src['noteId'] && ($anchor['coreNoteId'] ?? null) === $newNote
+                        && $anchor['quote'] === 'Orchard' && !isset($anchor['other'])
+                        && get_comment_meta($newAudit, '_wp_note_status', true) === 'resolved'
+                        && $GLOBALS['state']['comments'][$newAudit]->comment_parent === $newNote,
                     'parentPublic' => get_post($newParent)->post_status === 'publish' && get_post_meta($newParent, '_wp_mem_explicit_public', true) === '1',
                     'pwPageDowngradedPrivate' => get_post($newPwPage)->post_status === 'private' && '' === get_post_meta($newPwPage, '_wp_mem_explicit_public', true),
                     'customMetaPreserved' => get_post_meta($newParent, '_custom_tag', true) === 'core-ops',
+                    'dbTitleColumnPreserved' => get_post_meta($newTaskDb, '_wp_mem_title_column', true) === 'Task Item',
+                    'dbCustomMetaPreserved' => get_post_meta($newTaskDb, '_custom_db_flag', true) === 'ops-tracker',
+                    'recCustomMetaPreserved' => get_post_meta($newTaskR, '_custom_rec_meta', true) === 'verified-meta',
+                    'recThumbRemapped' => (int) get_post_meta($newTaskR, '_thumbnail_id', true) === $newAtt,
                     'childAuthorFallbackToOperator' => (int) get_post($newChild)->post_author === 1,
                     'childContentLinkRemapped' => strpos(get_post($newChild)->post_content, '#/read/' . $newParent) !== false,
-                    'parentAttachmentRemapped' => strpos(get_post($newParent)->post_content, 'wp-image-' . $newAtt) !== false
-                        && strpos(get_post($newParent)->post_content, wp_get_attachment_url($newAtt)) !== false,
+                    'parentAttachmentRemapped' => strpos($parentContent, 'wp-image-' . $newAtt) !== false
+                        && strpos($parentContent, wp_get_attachment_url($newAtt)) !== false,
+                    'wsPageOriginRemapped' => strpos($parentContent, 'http://target.example.test/#/read/' . $newChild) !== false
+                        && strpos($parentContent, 'http://source.example.test/#/read/') === false,
+                    'wsDbOriginRemapped' => strpos($parentContent, 'http://target.example.test/#/database/' . $newTaskDb) !== false
+                        && strpos($parentContent, 'http://target.example.test/wp-admin/admin.php?page=wp-mem#/database/' . $newTaskDb . '/view_board') !== false
+                        && strpos($parentContent, 'http://source.example.test/#/database/') === false,
+                    'externalLinksPreserved' => strpos($parentContent, 'https://external.example.org/#/read/' . $src['childId']) !== false
+                        && strpos($parentContent, 'https://external.example.org/?page_id=' . $src['childId']) !== false
+                        && strpos($parentContent, 'http://source.example.test.evil.com/#/database/' . $src['tasksDb']) !== false,
+                    'recordUrlFieldRemapped' => ($taskFields['runbookUrl'] ?? '') === 'http://target.example.test/#/read/' . $newChild,
                     'mediaBytesExact' => $attDiskBytes === $pngBytes,
                     'mediaVerified' => $restored['verification']['attachmentsVerified'],
                     'schemaTargetDbRemapped' => (int) $taskSchema[1]['targetDb'] === $newProjDb,
+                    'viewsOwnerRemappedAndUnresolvedPrivateOmitted' => count($taskViews) === 2
+                        && (int) $taskViews[0]['ownerId'] === 20
+                        && (int) $taskViews[1]['ownerId'] === 20
+                        && $taskViews[1]['id'] === 'view_ed_priv',
                     'recordRelationRemapped' => $taskFields['project'] === [$newProjR],
                     'recordNumberPreserved' => $taskFields['points'] === 8,
                     'missingPersonCleared' => $taskFields['assignee'] === null,
                     'resolvedOwnerRemapped' => (int) get_post_meta($newProjR, '_wp_mem_fields', true)['owner'] === 20,
                     'grantsFailClosedOnlyEditor' => count($childGrants) === 1 && (int) $childGrants[0]['user_id'] === 20 && $childGrants[0]['level'] === 'edit',
+                    'dbGrantsFailClosedOnlyEditor' => count($taskDbGrants) === 1 && (int) $taskDbGrants[0]['user_id'] === 20 && (int) $taskDbGrants[0]['page_id'] === $newTaskDb && $taskDbGrants[0]['level'] === 'view',
+                    'recGrantsRestored' => count($taskRecGrants) === 1 && (int) $taskRecGrants[0]['user_id'] === 20 && (int) $taskRecGrants[0]['page_id'] === $newTaskR && $taskRecGrants[0]['level'] === 'edit',
+                    'resharingPolicyRemappedFailClosed' => is_array($parentReshare)
+                        && count($parentReshare['delegates']) === 1
+                        && (int) $parentReshare['delegates'][0]['user_id'] === 20
+                        && (int) $parentReshare['delegates'][0]['page_id'] === $newParent,
+                    'initialAccessPolicyRemappedFailClosed' => is_array($parentInitial)
+                        && count($parentInitial['grants']) === 1
+                        && (int) $parentInitial['grants'][0]['userId'] === 20,
                     'recordsIndexed' => !empty($GLOBALS['state']['indexed'][$newTaskR]) && !empty($GLOBALS['state']['indexed'][$newProjR]),
                     'settingsRestored' => $settingsRestored,
                     'editorPinsRemapped' => $editorPinsRemapped,
@@ -502,7 +598,32 @@ function runBackupPhp(scenario, payload = {}) {
                     $z->addFromString('data/extra.json', '{}');
                 });
 
-                // 7. Oversized input (via wp_mem_backup_limits filter).
+                // 7. Portable workspace export (#361) and Notion ZIP get explicit format mismatch errors.
+                $portableExportZip = $tmpRoot . '/portable-export.zip';
+                $zp = new ZipArchive();
+                $zp->open($portableExportZip, ZipArchive::OVERWRITE | ZipArchive::CREATE);
+                $zp->addFromString('attachments/diagram.png', $pngBytes);
+                $zp->addFromString('pages/Handbook.md', "# Handbook\n");
+                $zp->addFromString('databases/Tasks/records/Task 1.md', "# Task 1\n");
+                $zp->addFromString('manifest.json', json_encode(['format' => 'wp-mem-workspace-export', 'schemaVersion' => '1.0']));
+                $zp->close();
+
+                $notionZip = $tmpRoot . '/notion-export.zip';
+                $zn = new ZipArchive();
+                $zn->open($notionZip, ZipArchive::OVERWRITE | ZipArchive::CREATE);
+                $zn->addFromString('Handbook 0123456789abcdef0123456789abcdef.md', "# Handbook\n");
+                $zn->addFromString('Tasks 0123456789abcdef0123456789abcdef.csv', "Name,Status\nTask 1,Open\n");
+                $zn->close();
+
+                // Malicious portable-looking archive with path traversal MUST still fail with unsafe path error.
+                $evilPortableZip = $tmpRoot . '/evil-portable.zip';
+                $ze = new ZipArchive();
+                $ze->open($evilPortableZip, ZipArchive::OVERWRITE | ZipArchive::CREATE);
+                $ze->addFromString('../escape.txt', 'nope');
+                $ze->addFromString('manifest.json', json_encode(['format' => 'wp-mem-workspace-export', 'schemaVersion' => '1.0']));
+                $ze->close();
+
+                // 8. Oversized input (via wp_mem_backup_limits filter).
                 $resetTarget(false);
                 $beforeCount = count($GLOBALS['state']['posts']);
 
@@ -512,15 +633,18 @@ function runBackupPhp(scenario, payload = {}) {
                 $resUnsafe   = wp_mem_backup_validate_archive_file($unsafePath);
                 $resSymlink  = wp_mem_backup_validate_archive_file($symlinkZip);
                 $resUnlisted = wp_mem_backup_validate_archive_file($unlistedZip);
+                $resPortable = wp_mem_backup_validate_archive_file($portableExportZip);
+                $resNotion   = wp_mem_backup_validate_archive_file($notionZip);
+                $resEvilPort = wp_mem_backup_validate_archive_file($evilPortableZip);
 
                 add_filter('wp_mem_backup_limits', static fn($l) => array_merge($l, ['maxZipBytes' => 100]));
                 $resOversize = wp_mem_backup_validate_archive_file($goodZip);
                 $GLOBALS['state']['filters'] = [];
 
-                // 8. Missing confirmation rejected before mutation.
+                // 9. Missing confirmation rejected before mutation.
                 $resNoConfirm = wp_mem_backup_restore_archive_file($goodZip, ['confirm' => false, 'confirmationToken' => '']);
 
-                // 9. Denied callers (editor & anonymous).
+                // 10. Denied callers (editor & anonymous).
                 $GLOBALS['state']['currentUser'] = 20; // editor without manage_options
                 $resEditorPerm = wp_mem_backup_rest_permission();
                 $resEditorRestore = wp_mem_backup_restore_archive_file($goodZip, ['confirm' => true, 'confirmationToken' => 'cfm_fake']);
@@ -535,6 +659,11 @@ function runBackupPhp(scenario, payload = {}) {
                     'unsafePathCode'    => $resUnsafe->get_error_code(),
                     'symlinkCode'       => $resSymlink->get_error_code(),
                     'unlistedCode'      => $resUnlisted->get_error_code(),
+                    'portableCode'      => $resPortable->get_error_code(),
+                    'portableMessage'   => $resPortable->get_error_message(),
+                    'notionCode'        => $resNotion->get_error_code(),
+                    'notionMessage'     => $resNotion->get_error_message(),
+                    'evilPortableCode'  => $resEvilPort->get_error_code(),
                     'oversizeCode'      => $resOversize->get_error_code(),
                     'noConfirmCode'     => $resNoConfirm->get_error_code(),
                     'editorStatus'      => $resEditorPerm->get_error_data()['status'],
@@ -623,23 +752,45 @@ test('#360 round-trips nested documents, custom metadata, database schema, recor
     assert.equal(result.storageProtected, true);
     assert.deepEqual(result.leakedSecrets, []);
     assert.equal(result.previewValid, true);
+    assert.equal(result.previewOmitted.excludedShareLinks, 1);
+    assert.equal(result.previewOmitted.excludedShareInvites, 1);
+    assert.equal(result.previewOmitted.downgradedPostPasswords, 1);
+    assert.equal(result.previewOmitted.grantsForUnresolvedUsers, 2);
+    assert.equal(result.previewOmitted.resharingDelegatesForUnresolvedUsers, 1);
+    assert.equal(result.previewOmitted.initialAccessGrantsForUnresolvedUsers, 1);
+    assert.equal(result.previewOmitted.privateViewsForUnresolvedUsers, 1);
+    assert.equal(result.previewOmitted.personFieldsForUnresolvedUsers, 1);
     assert.equal(result.unresolvedCount, 1);
     assert.equal(result.status, 'completed');
     assert.equal(result.parentMatches, true);
+    assert.equal(result.noteRestored, true);
     assert.equal(result.parentPublic, true);
     assert.equal(result.pwPageDowngradedPrivate, true);
     assert.equal(result.customMetaPreserved, true);
+    assert.equal(result.dbTitleColumnPreserved, true);
+    assert.equal(result.dbCustomMetaPreserved, true);
+    assert.equal(result.recCustomMetaPreserved, true);
+    assert.equal(result.recThumbRemapped, true);
     assert.equal(result.childAuthorFallbackToOperator, true);
     assert.equal(result.childContentLinkRemapped, true);
     assert.equal(result.parentAttachmentRemapped, true);
+    assert.equal(result.wsPageOriginRemapped, true);
+    assert.equal(result.wsDbOriginRemapped, true);
+    assert.equal(result.externalLinksPreserved, true);
+    assert.equal(result.recordUrlFieldRemapped, true);
     assert.equal(result.mediaBytesExact, true);
     assert.equal(result.mediaVerified, 1);
     assert.equal(result.schemaTargetDbRemapped, true);
+    assert.equal(result.viewsOwnerRemappedAndUnresolvedPrivateOmitted, true);
     assert.equal(result.recordRelationRemapped, true);
     assert.equal(result.recordNumberPreserved, true);
     assert.equal(result.missingPersonCleared, true);
     assert.equal(result.resolvedOwnerRemapped, true);
     assert.equal(result.grantsFailClosedOnlyEditor, true);
+    assert.equal(result.dbGrantsFailClosedOnlyEditor, true);
+    assert.equal(result.recGrantsRestored, true);
+    assert.equal(result.resharingPolicyRemappedFailClosed, true);
+    assert.equal(result.initialAccessPolicyRemappedFailClosed, true);
     assert.equal(result.recordsIndexed, true);
     assert.equal(result.settingsRestored, true);
     assert.equal(result.editorPinsRemapped, true);
@@ -663,6 +814,12 @@ test('#360 rejects unsupported versions, corrupt or missing entries, unsafe path
     assert.equal(result.unsafePathCode, 'wp_mem_unsafe_archive_path');
     assert.equal(result.symlinkCode, 'wp_mem_unsafe_archive_path');
     assert.equal(result.unlistedCode, 'wp_mem_unlisted_entry');
+    assert.equal(result.portableCode, 'wp_mem_unsupported_snapshot_format');
+    assert.match(result.portableMessage, /wp-mem-workspace-export/i);
+    assert.match(result.portableMessage, /wp-mem-workspace-snapshot/i);
+    assert.equal(result.notionCode, 'wp_mem_unsupported_snapshot_format');
+    assert.match(result.notionMessage, /Import flow/i);
+    assert.equal(result.evilPortableCode, 'wp_mem_unsafe_archive_path');
     assert.equal(result.oversizeCode, 'wp_mem_archive_too_large');
     assert.equal(result.noConfirmCode, 'wp_mem_confirmation_required');
     assert.equal(result.editorStatus, 403);

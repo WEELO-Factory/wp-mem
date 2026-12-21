@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { summarizeExportResult } from '../src/admin/workspace-export.mjs';
 
 const phpModule = fileURLToPath(new URL('../includes/workspace-export.php', import.meta.url));
+const transferPhp = fileURLToPath(new URL('../includes/transfer.php', import.meta.url));
 
 function runPhp(snippet, args = []) {
 	const wrapper = `
@@ -345,4 +346,127 @@ test('#361 UI summary helper never marks an archive complete when missing files 
 	assert.equal(limited.complete, false);
 	assert.equal(limited.status, 'incomplete');
 	assert.deepEqual(limited.limitsReached, ['maxArchiveBytes']);
+});
+
+test('#361 uses canonical unfiltered stored titles, tracks visibility as metadata, and resolves same-title collisions safely', () => {
+	const result = runPhp(`
+		$privatePost = (object) [
+			'post_title'    => 'Q4 Board &amp; Ops Plan',
+			'post_status'   => 'private',
+			'post_password' => '',
+			'post_type'     => 'page',
+		];
+		$literalPrivateTitle = (object) [
+			'post_title'    => 'Private: Literal User Title',
+			'post_status'   => 'private',
+			'post_password' => '',
+			'post_type'     => 'page',
+		];
+		$protectedPost = (object) [
+			'post_title'    => 'Board Minutes',
+			'post_status'   => 'publish',
+			'post_password' => 'pw123',
+			'post_type'     => 'page',
+		];
+		$blankPost = (object) [
+			'post_title'    => '   ',
+			'post_status'   => 'draft',
+			'post_password' => '',
+			'post_type'     => 'page',
+		];
+		$usedStems = [];
+		$publicStem  = wp_mem_workspace_export_unique_stem('pages', wp_mem_workspace_export_sanitize_segment(wp_mem_workspace_export_canonical_title($privatePost), 'page-10'), 10, $usedStems);
+		$privateStem = wp_mem_workspace_export_unique_stem('pages', wp_mem_workspace_export_sanitize_segment(wp_mem_workspace_export_canonical_title($privatePost), 'page-20'), 20, $usedStems);
+		echo json_encode([
+			'canonical'    => wp_mem_workspace_export_canonical_title($privatePost),
+			'literal'      => wp_mem_workspace_export_canonical_title($literalPrivateTitle),
+			'blank'        => wp_mem_workspace_export_canonical_title($blankPost, 'page-99'),
+			'visPrivate'   => wp_mem_workspace_export_object_visibility('private', false, 'page'),
+			'visPublic'    => wp_mem_workspace_export_object_visibility('publish', false, 'page'),
+			'visProtected' => wp_mem_workspace_export_object_visibility('publish', true, 'page'),
+			'visDraft'     => wp_mem_workspace_export_object_visibility('draft', false, 'page'),
+			'visDb'        => wp_mem_workspace_export_object_visibility('publish', false, 'wp_mem_db'),
+			'publicStem'   => $publicStem,
+			'privateStem'  => $privateStem,
+		], JSON_UNESCAPED_UNICODE);
+	`);
+	assert.equal(result.canonical, 'Q4 Board & Ops Plan');
+	assert.equal(result.literal, 'Private: Literal User Title');
+	assert.equal(result.blank, 'page-99');
+	assert.equal(result.visPrivate, 'private');
+	assert.equal(result.visPublic, 'public');
+	assert.equal(result.visProtected, 'protected');
+	assert.equal(result.visDraft, 'draft');
+	assert.equal(result.visDb, 'workspace');
+	assert.equal(result.publicStem, 'pages/Q4 Board & Ops Plan');
+	assert.equal(result.privateStem, 'pages/Q4 Board & Ops Plan-20');
+});
+
+test('#361 guards the Notion ZIP importer against accidentally importing wp-mem portable exports or snapshots', () => {
+	const sandbox = mkdtempSync(join(tmpdir(), 'wpmem-361-guard-'));
+	try {
+		const wrapper = `
+			define('ABSPATH', dirname($argv[1]) . '/');
+			class WP_Error {
+				public $code; public $message; public $data;
+				public function __construct($c, $m, $d = []) { $this->code = $c; $this->message = $m; $this->data = $d; }
+				public function get_error_code() { return $this->code; }
+				public function get_error_message() { return $this->message; }
+				public function get_error_data() { return $this->data; }
+			}
+			function is_wp_error($v) { return $v instanceof WP_Error; }
+			function add_action() {}
+			function __($s) { return $s; }
+			function wp_basename($p) { return basename($p); }
+			function sanitize_text_field($s) { return trim(strip_tags((string) $s)); }
+			function wp_strip_all_tags($s) { return strip_tags((string) $s); }
+			function esc_html($s) { return htmlspecialchars((string) $s, ENT_QUOTES, 'UTF-8'); }
+			require $argv[1];
+
+			$dir = $argv[2];
+			$exportZip = $dir . '/portable-export.zip';
+			$z1 = new ZipArchive();
+			$z1->open($exportZip, ZipArchive::OVERWRITE | ZipArchive::CREATE);
+			$z1->addFromString('manifest.json', json_encode(['format' => 'wp-mem-workspace-export', 'schemaVersion' => '1.0']));
+			$z1->addFromString('pages/Handbook.md', "# Handbook\\n\\nHello\\n");
+			$z1->addFromString('databases/Tasks/records.csv', "Title,Status\\nRow 1,Open\\n");
+			$z1->addFromString('databases/Tasks/records/Row 1.md', "# Row 1\\n\\nRecord body\\n");
+			$z1->close();
+
+			$snapZip = $dir . '/snapshot.zip';
+			$z2 = new ZipArchive();
+			$z2->open($snapZip, ZipArchive::OVERWRITE | ZipArchive::CREATE);
+			$z2->addFromString('manifest.json', json_encode(['format' => 'wp-mem-workspace-snapshot', 'schemaVersion' => 1]));
+			$z2->addFromString('data/documents.json', '[]');
+			$z2->close();
+
+			$notionZip = $dir . '/notion.zip';
+			$z3 = new ZipArchive();
+			$z3->open($notionZip, ZipArchive::OVERWRITE | ZipArchive::CREATE);
+			$z3->addFromString('Team Wiki 0123456789abcdef0123456789abcdef.md', "# Team Wiki\\n\\nWelcome\\n");
+			$z3->close();
+
+			$r1 = wp_mem_transfer_inspect_zip($exportZip, false);
+			$r2 = wp_mem_transfer_inspect_zip($snapZip, false);
+			$r3 = wp_mem_transfer_inspect_zip($notionZip, false);
+			echo json_encode([
+				'exportCode'    => is_wp_error($r1) ? $r1->get_error_code() : null,
+				'exportMessage' => is_wp_error($r1) ? $r1->get_error_message() : null,
+				'exportStatus'  => is_wp_error($r1) ? ($r1->get_error_data()['status'] ?? null) : null,
+				'snapCode'      => is_wp_error($r2) ? $r2->get_error_code() : null,
+				'snapMessage'   => is_wp_error($r2) ? $r2->get_error_message() : null,
+				'notionPages'   => is_wp_error($r3) ? null : count($r3['pages']),
+			]);
+		`;
+		const out = JSON.parse(execFileSync('php', ['-r', wrapper, transferPhp, sandbox], { encoding: 'utf8' }));
+		assert.equal(out.exportCode, 'wp_mem_wrong_archive_format');
+		assert.equal(out.exportStatus, 400);
+		assert.match(out.exportMessage, /wp-mem-workspace-export/i);
+		assert.match(out.exportMessage, /Backup & restore/i);
+		assert.equal(out.snapCode, 'wp_mem_wrong_archive_format');
+		assert.match(out.snapMessage, /wp-mem-workspace-snapshot/i);
+		assert.equal(out.notionPages, 1);
+	} finally {
+		rmSync(sandbox, { recursive: true, force: true });
+	}
 });

@@ -1,7 +1,9 @@
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, unlinkSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, unlinkSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { test, expect } from './fixtures.mjs';
 import { PNG_BYTES } from './media.mjs';
 
@@ -298,4 +300,158 @@ test('#361 missing attachment file produces an explicitly incomplete archive war
 	expect(manifest.missingFiles[0].attachmentId).toBe(media.id);
 	expect(manifest.missingFiles[0].expectedPath).not.toContain(process.env.WP_MEM_E2E_ROOT);
 	expect(entries['index.html'].text).toContain('Incomplete archive');
+});
+
+function extractZipToDir(zipPath, destDir) {
+	const script = `
+		$zip = new ZipArchive();
+		if ($zip->open($argv[1]) !== true) {
+			fwrite(STDERR, "Failed to open ZIP");
+			exit(1);
+		}
+		if (!$zip->extractTo($argv[2])) {
+			fwrite(STDERR, "Failed to extract ZIP");
+			exit(1);
+		}
+		$zip->close();
+	`;
+	execFileSync('php', ['-r', script, zipPath, destDir], { encoding: 'utf8' });
+}
+
+test('#361 opens exported archive offline in Chromium with canonical private titles matching REST data and rejects Notion ZIP import', async ({
+	browser,
+	page,
+	site,
+}) => {
+	await site.open(page);
+
+	// Create colliding public and private pages with the exact same title, a nested private child
+	// with an inline image and link back to parent, plus a private database and record.
+	const publicRunbookId = await site.createPage(
+		'Runbook Guide 361',
+		'<!-- wp:paragraph --><p>Public overview handbook.</p><!-- /wp:paragraph -->',
+		{ status: 'publish' }
+	);
+	const privateRunbookId = await site.createPage(
+		'Runbook Guide 361',
+		'<!-- wp:paragraph --><p>Private companion notes sharing the same title.</p><!-- /wp:paragraph -->',
+		{ status: 'private' }
+	);
+
+	const diagram = await uploadMedia(page, {
+		name: 'offline-chart.png',
+		mimeType: 'image/png',
+		buffer: PNG_BYTES,
+		parentId: publicRunbookId,
+	});
+
+	const nestedPrivateId = await site.createPage(
+		'Private Ops Plan',
+		`<!-- wp:paragraph --><p>Return to <a href="/?page_id=${publicRunbookId}">Runbook Guide 361</a>.</p><!-- /wp:paragraph -->` +
+			`<!-- wp:image {"id":${diagram.id}} --><figure class="wp-block-image"><img src="${diagram.source_url}" alt="Offline chart" class="wp-image-${diagram.id}"/></figure><!-- /wp:image -->`,
+		{ status: 'private', parent: publicRunbookId }
+	);
+
+	const privDb = await site.post('/wp-mem/v1/databases', {
+		title: 'Private Ledger 361',
+		visibility: 'private',
+	});
+	const privDbId = privDb.database?.id ?? privDb.id;
+	await site.post(`/wp-mem/v1/databases/${privDbId}/records`, {
+		title: 'Quarterly Audit',
+		visibility: 'private',
+	});
+
+	// Read authorized REST title to compare directly against unpacked offline HTML & manifest.
+	const liveNestedDoc = await site.api('GET', `/wp-mem/v1/document/${nestedPrivateId}`);
+	expect(liveNestedDoc.title).toBe('Private Ops Plan');
+
+	// Generate and download portable export through the UI.
+	await page.locator('#wm-sidebar button[data-wm-action="workspace-export"]').click();
+	const exportDialog = page.getByRole('dialog', { name: 'Export workspace' });
+	await expect(exportDialog).toBeVisible();
+	await expect(exportDialog).toContainText('wp-mem-workspace-export');
+
+	await exportDialog.getByRole('button', { name: 'Generate export' }).click();
+	await expect(exportDialog.getByText(/Complete portable workspace archive ready/i)).toBeVisible();
+
+	const [download] = await Promise.all([
+		page.waitForEvent('download'),
+		exportDialog.getByRole('button', { name: 'Download archive' }).click(),
+	]);
+	await expect(exportDialog.getByText(/Temporary server archive files were removed after download/i)).toBeVisible();
+	await exportDialog.getByRole('button', { name: 'Close' }).first().click();
+
+	const zipPath = await download.path();
+	const zipBuffer = readFileSync(zipPath);
+	const zipName = download.suggestedFilename();
+
+	// Unpack the archive offline and inspect it directly in Chromium via file:// URLs.
+	const extractDir = mkdtempSync(join(tmpdir(), 'wpmem-361-offline-'));
+	const offlineCtx = await browser.newContext();
+	try {
+		extractZipToDir(zipPath, extractDir);
+		const manifest = JSON.parse(readFileSync(join(extractDir, 'manifest.json'), 'utf8'));
+		expect(manifest.format).toBe('wp-mem-workspace-export');
+		expect(manifest.formatNotice).toContain('wp-mem');
+
+		const pubEntry = manifest.pages.find((p) => p.id === publicRunbookId);
+		const privEntry = manifest.pages.find((p) => p.id === privateRunbookId);
+		const nestedEntry = manifest.pages.find((p) => p.id === nestedPrivateId);
+		expect(pubEntry.title).toBe('Runbook Guide 361');
+		expect(privEntry.title).toBe('Runbook Guide 361');
+		expect(pubEntry.visibility).toBe('public');
+		expect(privEntry.visibility).toBe('private');
+		expect(pubEntry.paths.html).not.toBe(privEntry.paths.html);
+		expect(nestedEntry.title).toBe(liveNestedDoc.title);
+		expect(nestedEntry.paths.html).toBe('pages/Runbook Guide 361/Private Ops Plan.html');
+
+		const offlinePage = await offlineCtx.newPage();
+		await offlinePage.goto(pathToFileURL(join(extractDir, 'index.html')).href);
+		await expect(offlinePage.locator('body')).toContainText('wp-mem-workspace-export');
+		await expect(offlinePage.locator('body')).toContainText('Private Ops Plan');
+		await expect(offlinePage.locator('body')).toContainText('Private Ledger 361');
+		await expect(offlinePage.locator('body')).not.toContainText('Private: Private Ops Plan');
+		await expect(offlinePage.locator('body')).not.toContainText('Private: Runbook Guide 361');
+
+		// Click the nested private page link offline and verify heading, metadata, image rendering, and internal navigation.
+		await offlinePage.locator('a', { hasText: 'Private Ops Plan' }).first().click();
+		await expect(offlinePage.locator('article h1')).toHaveText(liveNestedDoc.title);
+		expect(await offlinePage.locator('meta[name="wp-mem-visibility"]').getAttribute('content')).toBe('private');
+		expect(await offlinePage.locator('meta[name="wp-mem-format"]').getAttribute('content')).toBe(
+			'wp-mem-workspace-export'
+		);
+		const loadedImgWidth = await offlinePage.locator('article img').first().evaluate((el) => el.naturalWidth);
+		expect(loadedImgWidth).toBeGreaterThan(0);
+
+		await offlinePage.locator('article a', { hasText: 'Runbook Guide 361' }).first().click();
+		await expect(offlinePage.locator('article h1')).toHaveText('Runbook Guide 361');
+		await expect(offlinePage.locator('article')).toContainText('Public overview handbook.');
+	} finally {
+		await offlineCtx.close();
+		rmSync(extractDir, { recursive: true, force: true });
+	}
+
+	// Guard: uploading this portable export to the Notion ZIP importer must fail with format guidance and create no pages.
+	const pagesBefore = (await site.api('GET', '/wp-mem/v1/tree')).pages.length;
+	await page.locator('#wm-sidebar button[data-wm-action="import"]').click();
+	const importDialog = page.getByRole('dialog', { name: 'Import' });
+	await expect(importDialog).toBeVisible();
+	const [chooser] = await Promise.all([
+		page.waitForEvent('filechooser'),
+		importDialog.getByRole('button', { name: 'Choose file' }).click(),
+	]);
+	await chooser.setFiles({
+		name: zipName,
+		mimeType: 'application/zip',
+		buffer: zipBuffer,
+	});
+	const importErr = importDialog.locator('.components-notice.is-error');
+	await expect(importErr).toBeVisible();
+	await expect(importErr).toContainText(/wp-mem-workspace-export/i);
+	await expect(importErr).toContainText(/Backup & restore/i);
+	await importDialog.getByRole('button', { name: 'Cancel' }).click();
+
+	const pagesAfter = (await site.api('GET', '/wp-mem/v1/tree')).pages.length;
+	expect(pagesAfter).toBe(pagesBefore);
 });

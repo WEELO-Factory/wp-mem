@@ -34,7 +34,7 @@ function wp_mem_mcp_backup_counts_schema(): array {
 			'records'     => wp_mem_mcp_backup_count_schema( 'Database records.' ),
 			'attachments' => wp_mem_mcp_backup_count_schema( 'Media attachments.' ),
 			'comments'    => wp_mem_mcp_backup_count_schema( 'Comments and discussions.' ),
-			'grants'      => wp_mem_mcp_backup_count_schema( 'Page sharing grants.' ),
+			'grants'      => wp_mem_mcp_backup_count_schema( 'Object sharing grants across pages, posts, databases and records.' ),
 			'settings'    => wp_mem_mcp_backup_count_schema( 'Workspace settings entries.' ),
 		)
 	);
@@ -122,6 +122,7 @@ wp_mem_mcp_register(
 		'entriesDigest'    => wp_mem_mcp_string( 'SHA-256 digest of the canonical entry checksum table.' ),
 		'counts'           => wp_mem_mcp_backup_counts_schema(),
 		'scope'            => array( 'type' => 'object' ),
+		'omitted'          => array( 'type' => 'object', 'description' => 'Counts of intentionally omitted secrets, tokens or unreadable media excluded from the snapshot.' ),
 		'excludedSecrets'  => wp_mem_mcp_list( wp_mem_mcp_string() ),
 		'warnings'         => wp_mem_mcp_list( array( 'type' => 'object' ) ),
 		'storedPrivate'    => array( 'type' => 'boolean' ),
@@ -177,6 +178,7 @@ wp_mem_mcp_register(
 		'entryCount'             => wp_mem_mcp_backup_count_schema( 'Number of entries in archive.' ),
 		'counts'                 => wp_mem_mcp_backup_counts_schema(),
 		'currentWorkspaceCounts' => wp_mem_mcp_backup_counts_schema(),
+		'omittedState'           => array( 'type' => 'object', 'description' => 'Summary of intentionally excluded snapshot state and conservative unresolved-user omissions expected during restore.' ),
 		'resolvedUsers'          => wp_mem_mcp_list( array( 'type' => 'object' ) ),
 		'unresolvedIdentities'   => wp_mem_mcp_list( array( 'type' => 'object' ) ),
 		'impact'                 => array( 'type' => 'object' ),
