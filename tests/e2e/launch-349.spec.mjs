@@ -1,5 +1,5 @@
 import { createHmac } from 'node:crypto';
-import { test, expect } from './fixtures.mjs';
+import { test, expect, fillFreshLogin } from './fixtures.mjs';
 
 const BASE32 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
 const abilityRoute = slug => '/wp-abilities/v1/abilities/wp-mem/' + slug + '/run';
@@ -93,8 +93,7 @@ test('#349 enrolls with proof, blocks password-only sign-in, and lands at the or
     await expect(visitor).toHaveURL(/wp-login\.php/);
 
     // Submit password alone -> intercepted by Two-Factor challenge, no workspace access yet.
-    await visitor.locator('#user_login').fill('admin');
-    await visitor.locator('#user_pass').fill(process.env.WP_MEM_E2E_PASSWORD);
+    await fillFreshLogin(visitor, 'admin');
     await visitor.locator('#wp-submit').click();
     await expect(visitor.locator('form[name="validate_2fa_form"]')).toBeVisible();
 
@@ -147,8 +146,7 @@ test('#349 recovers access with single-use recovery and emailed codes while reje
     // 1. Recover access using recovery code #1.
     const recoverySession = await site.visitor();
     await recoverySession.goto('/');
-    await recoverySession.locator('#user_login').fill('admin');
-    await recoverySession.locator('#user_pass').fill(process.env.WP_MEM_E2E_PASSWORD);
+    await fillFreshLogin(recoverySession, 'admin');
     await recoverySession.locator('#wp-submit').click();
     await expect(recoverySession.locator('form[name="validate_2fa_form"]')).toBeVisible();
 
@@ -159,8 +157,7 @@ test('#349 recovers access with single-use recovery and emailed codes while reje
     // 2. Replaying the already-used recovery code #1 is rejected.
     const replaySession = await site.visitor();
     await replaySession.goto('/');
-    await replaySession.locator('#user_login').fill('admin');
-    await replaySession.locator('#user_pass').fill(process.env.WP_MEM_E2E_PASSWORD);
+    await fillFreshLogin(replaySession, 'admin');
     await replaySession.locator('#wp-submit').click();
     await replaySession.getByRole('link', { name: /Use a recovery code/i }).click();
     await submitChallenge(replaySession, recoveryCodes[0]);
@@ -182,8 +179,7 @@ test('#349 recovers access with single-use recovery and emailed codes while reje
     // 4. Replaying the already-consumed emailed code is rejected.
     const emailReplay = await site.visitor();
     await emailReplay.goto('/');
-    await emailReplay.locator('#user_login').fill('admin');
-    await emailReplay.locator('#user_pass').fill(process.env.WP_MEM_E2E_PASSWORD);
+    await fillFreshLogin(emailReplay, 'admin');
     await emailReplay.locator('#wp-submit').click();
     await emailReplay.getByRole('link', { name: /Send a code to your email/i }).click();
     await submitChallenge(emailReplay, emailCode, 'input[name="two-factor-email-code"]');
@@ -212,8 +208,7 @@ test('#349 requires fresh proof to disable protection and leaves unenrolled acco
     // A second, unenrolled user (editor) can still sign in with username + password alone.
     const editorPage = await site.visitor();
     await editorPage.goto('/');
-    await editorPage.locator('#user_login').fill('editor');
-    await editorPage.locator('#user_pass').fill(process.env.WP_MEM_E2E_PASSWORD);
+    await fillFreshLogin(editorPage, 'editor');
     await editorPage.locator('#wp-submit').click();
     await expect(editorPage.locator('#wm-sidebar')).toBeVisible();
 
@@ -231,8 +226,7 @@ test('#349 requires fresh proof to disable protection and leaves unenrolled acco
     // Subsequent sign-in as admin succeeds with password alone and no second-factor challenge.
     const afterDisable = await site.visitor();
     await afterDisable.goto('/');
-    await afterDisable.locator('#user_login').fill('admin');
-    await afterDisable.locator('#user_pass').fill(process.env.WP_MEM_E2E_PASSWORD);
+    await fillFreshLogin(afterDisable, 'admin');
     await afterDisable.locator('#wp-submit').click();
     await expect(afterDisable.locator('#wm-sidebar')).toBeVisible();
     await expect(afterDisable.locator('#wm-admin a[data-wm-two-factor-status="disabled"]')).toBeVisible();

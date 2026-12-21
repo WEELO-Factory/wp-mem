@@ -1,9 +1,8 @@
-import { test, expect } from './fixtures.mjs';
+import { test, expect, fillFreshLogin } from './fixtures.mjs';
 
 async function standaloneLogin(page, username) {
     await page.goto('/wp-login.php');
-    await page.fill('#user_login', username);
-    await page.fill('#user_pass', process.env.WP_MEM_E2E_PASSWORD);
+    await fillFreshLogin(page, username);
     await Promise.all([
         page.waitForNavigation({ waitUntil: 'domcontentloaded' }),
         page.click('#wp-submit'),
