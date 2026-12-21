@@ -1,11 +1,12 @@
-import { useEffect, useLayoutEffect, useRef, useState } from '@wordpress/element';
-import { Button, Flex, MenuItem, Notice, SearchControl, TextControl, TextareaControl } from '@wordpress/components';
-import { chevronDown, chevronUp, closeSmall, external, page as pageIcon, search } from '@wordpress/icons';
+import { createPortal, useEffect, useLayoutEffect, useRef, useState } from '@wordpress/element';
+import { Button, Flex, Icon, MenuItem, Notice, SearchControl, TextControl, TextareaControl } from '@wordpress/components';
+import { caution, check, chevronDown, chevronUp, closeSmall, copy, external, info, page as pageIcon, search } from '@wordpress/icons';
 import { useWorkspace, useResource, useEvent, Loading, FormDialog, post } from './ui.jsx';
 import {
     documentRoute,
     sanitizeHtmlToFragment,
     mountPdfPreviews,
+    resolveCalloutIcon,
     stepMatchIndex,
     isSafeSameOriginUrl,
     highlightMatches,
@@ -16,7 +17,26 @@ import {
     findAnchorTarget,
     parseWorkspaceReadLink,
     formatRelatedPageInfo,
+    extractCodeElementText,
+    copyCodeText,
 } from './document.mjs';
+
+const CALLOUT_ICONS = {
+    info,
+    alert: caution,
+    check,
+    note: pageIcon,
+};
+
+function CalloutIcons({ items }) {
+    return items.map((entry) =>
+        createPortal(
+            <Icon icon={CALLOUT_ICONS[entry.icon] || info} size={20} className="wp-mem-callout__svg" />,
+            entry.target,
+            entry.key
+        )
+    );
+}
 import { EmbeddedDatabases, RecordProperties } from './databases.jsx';
 import { useResharingSummary } from './sharing.jsx';
 import { ResharingStatus } from './resharing.jsx';
@@ -203,11 +223,83 @@ function WikiStatusBar({ page }) {
     );
 }
 
+function CodeBlockBar({ wrapper, code }) {
+    const [wrapped, setWrapped] = useState(true);
+    const [status, setStatus] = useState({ state: 'idle', message: '' });
+    const resetTimer = useRef(null);
+
+    useEffect(() => {
+        wrapper.classList.toggle('wm-code-block--nowrap', !wrapped);
+    }, [wrapper, wrapped]);
+
+    useEffect(() => () => {
+        if (resetTimer.current) clearTimeout(resetTimer.current);
+    }, []);
+
+    const handleCopy = async () => {
+        if (resetTimer.current) {
+            clearTimeout(resetTimer.current);
+            resetTimer.current = null;
+        }
+        const text = extractCodeElementText(code);
+        const result = await copyCodeText({
+            text,
+            codeElement: code,
+            nav: typeof navigator !== 'undefined' ? navigator : null,
+            doc: document,
+            win: window,
+        });
+        if (result.ok) {
+            setStatus({ state: 'copied', message: 'Code copied to clipboard.' });
+            resetTimer.current = setTimeout(() => {
+                setStatus({ state: 'idle', message: '' });
+                resetTimer.current = null;
+            }, 2500);
+        } else {
+            setStatus({
+                state: 'failed',
+                message: result.fallbackSelected
+                    ? 'Could not copy automatically. Code is selected — press Ctrl+C or ⌘C to copy.'
+                    : 'Could not copy automatically. Select the code and press Ctrl+C or ⌘C to copy.',
+            });
+        }
+    };
+
+    return (
+        <>
+            <span className="wm-code-block__status" role="status" aria-live="polite">
+                {status.message}
+            </span>
+            <Flex className="wm-code-block__toolbar" role="group" aria-label="Code snippet actions" expanded={false} gap={1}>
+                <Button
+                    size="small"
+                    variant="tertiary"
+                    aria-pressed={wrapped}
+                    onClick={() => setWrapped((prev) => !prev)}
+                >
+                    Wrap lines
+                </Button>
+                <Button
+                    size="small"
+                    variant="tertiary"
+                    icon={status.state === 'copied' ? check : copy}
+                    onClick={handleCopy}
+                >
+                    {status.state === 'copied' ? 'Copied' : 'Copy'}
+                </Button>
+            </Flex>
+        </>
+    );
+}
+
 function Reader({ page }) {
     const { app, route, setHeader } = useWorkspace();
     const resharing = useResharingSummary();
     const [find, showFind] = useState(false);
     const [embeds, setEmbeds] = useState([]);
+    const [calloutIcons, setCalloutIcons] = useState([]);
+    const [codeBlocks, setCodeBlocks] = useState([]);
+    const codeBlockGen = useRef(0);
     const article = useRef();
     const body = useRef();
     const scrolled = useRef('');
@@ -319,6 +411,35 @@ function Reader({ page }) {
             navigator: window.navigator,
             doc: document,
         });
+        const iconSlots = [];
+        let iconIdx = 0;
+        for (const callout of body.current.querySelectorAll('aside.wp-mem-callout')) {
+            const slot = callout.querySelector(':scope > .wp-mem-callout__icon');
+            if (!slot) continue;
+            slot.replaceChildren();
+            const icon = resolveCalloutIcon(callout.dataset.tone, callout.dataset.icon);
+            iconSlots.push({ target: slot, icon, key: `${page.id}:${iconIdx++}:${icon}` });
+        }
+        setCalloutIcons(iconSlots);
+        codeBlockGen.current += 1;
+        const mountedCodeBlocks = [];
+        for (const [index, pre] of Array.from(body.current.querySelectorAll('pre.wp-block-code')).entries()) {
+            const parent = pre.parentNode;
+            if (!parent) continue;
+            const wrapper = document.createElement('div');
+            wrapper.className = 'wm-code-block';
+            const bar = document.createElement('div');
+            bar.className = 'wm-code-block__bar';
+            parent.insertBefore(wrapper, pre);
+            wrapper.append(bar, pre);
+            mountedCodeBlocks.push({
+                key: `${page.id}-${codeBlockGen.current}-${index}`,
+                wrapper,
+                bar,
+                code: pre.querySelector('code') || pre,
+            });
+        }
+        setCodeBlocks(mountedCodeBlocks);
         const containers = Array.from(body.current.querySelectorAll('[data-wp-mem-embed-db]'));
         for (const target of containers) target.replaceChildren();
         setEmbeds(containers);
@@ -397,6 +518,10 @@ function Reader({ page }) {
                 }}
             />
             {!page.html && <p>This {page.postType === 'post' ? 'post' : 'page'} has no content yet.</p>}
+            <CalloutIcons items={calloutIcons} />
+            {codeBlocks.map((item) =>
+                createPortal(<CodeBlockBar wrapper={item.wrapper} code={item.code} />, item.bar, item.key)
+            )}
             <EmbeddedDatabases elements={embeds} />
             {page.children?.length > 0 && (
                 <section>
@@ -428,7 +553,7 @@ function Reader({ page }) {
 }
 
 function Editor({ initial }) {
-    const { app, setHeader } = useWorkspace();
+    const { app, setHeader, toggle } = useWorkspace();
     const isPost = initial.postType === 'post';
     const [page, setPage] = useState(initial);
     const [state, update] = useState({
@@ -508,6 +633,12 @@ function Editor({ initial }) {
                     app.emit('pages-changed');
                     app.notice('Page duplicated.', 'success');
                     app.go('edit', copyId);
+                }
+                return;
+            }
+            if (msg.event === 'command' && msg.command === 'toggle-sidebar') {
+                if (!document.querySelector('[role="dialog"]:not(.wm-sidebar-modal), [role="menu"]')) {
+                    toggle('toggle');
                 }
                 return;
             }

@@ -69,6 +69,29 @@
 #wm-content .wm-doc-body audio { max-width: 100%; }
 #wm-content .wm-doc-body .wp-block-file__embed { display: block; width: 100%; border: 0; margin-block-end: var(--wpds-dimension-gap-sm, 8px); }
 #wm-content .wm-doc-body pre, .wm-import-preview, .wm-revisions { overflow: auto; }
+#wm-content .wm-doc-body .wm-code-block { margin-block: 1em; }
+#wm-content .wm-doc-body .wm-code-block__bar {
+    display: flex;
+    justify-content: flex-end;
+    align-items: center;
+    gap: var(--wpds-dimension-gap-sm, 8px);
+    margin-block-end: var(--wpds-dimension-gap-xs, 4px);
+    user-select: none;
+}
+#wm-content .wm-doc-body .wm-code-block__status {
+    font-size: 12px;
+    margin-inline-end: auto;
+}
+#wm-content .wm-doc-body .wm-code-block pre.wp-block-code { margin-block-start: 0; }
+#wm-content .wm-doc-body pre.wp-block-code code {
+    background: transparent;
+    padding: 0;
+    margin: 0;
+}
+#wm-content .wm-doc-body .wm-code-block--nowrap pre.wp-block-code code {
+    white-space: pre;
+    overflow-wrap: normal;
+}
 #wm-content .wm-doc-body ul { list-style: disc; padding-inline-start: 1.5em; }
 #wm-content .wm-board {
     display: flex;

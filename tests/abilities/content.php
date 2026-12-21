@@ -865,6 +865,15 @@
 	mcp_assert( str_contains( $c_initial['systemModeInteraction'], 'prefers-contrast' ), 'Contrast explains prefers-contrast interaction' );
 	mcp_assert( str_contains( $c_initial['systemModeInteraction'], 'forced-colors' ), 'Contrast explains forced-colors interaction' );
 	mcp_assert( '#000000' === $c_initial['tokens']['text'] && '#ffffff' === $c_initial['tokens']['background'], 'WCAG AAA contrast tokens returned' );
+	mcp_assert( '#ffffff' === $c_initial['tokens']['selectionText'] && '#000000' === $c_initial['tokens']['selectionBackground'], '#18 contrast tokens pair selection foreground and background' );
+	mcp_assert(
+		home_url( '/' ) . '#/edit/' . $media_page_id === wp_mem_feature_18_resolve_redirect( home_url( '/' ), '#/edit/' . $media_page_id, home_url( '/' ) ),
+		'#18 contrast redirect helper preserves active editor route'
+	);
+	mcp_assert(
+		home_url( '/' ) === wp_mem_feature_18_resolve_redirect( 'https://evil.invalid/phish', '#/read/' . $media_page_id, home_url( '/' ) ),
+		'#18 contrast redirect helper rejects cross-origin referer'
+	);
 
 	$c_on = mcp_call( 'set-contrast', array( 'enabled' => true ) );
 	mcp_assert( true === $c_on['enabled'] && 'high-contrast' === $c_on['mode'], 'Admin enables high-contrast mode' );
@@ -1126,4 +1135,244 @@
 	);
 	mcp_assert( true === $editor_applied['created'] && 'draft' === $editor_applied['status'], 'Editor creates draft page from template' );
 	mcp_assert( 2 === (int) get_post( $editor_applied['pageId'] )->post_author, 'Created page authored by current user (editor)' );
+
+	// 19.8 Core PDF File blocks with default inline preview in reusable page templates (#19).
+	wp_set_current_user( 1 );
+	$pdf_template_source_id = wp_insert_post(
+		array(
+			'post_type'     => 'page',
+			'post_status'   => 'publish',
+			'post_title'    => 'PDF Brief Source',
+			'post_content'  => '<!-- wp:heading --><h2 class="wp-block-heading">Spec Overview</h2><!-- /wp:heading -->' . "\n\n" . '<!-- wp:paragraph --><p>Placeholder notes.</p><!-- /wp:paragraph -->',
+			'wp_mem_public' => true,
+		),
+		true
+	);
+	$pdf_tpl_attach = mcp_call(
+		'attach-file',
+		array(
+			'pageId'         => $pdf_template_source_id,
+			'attachmentId'   => $pdf_item['id'],
+			'label'          => 'Architecture Spec',
+			'displayPreview' => true,
+		)
+	);
+	mcp_assert( true === $pdf_tpl_attach['displayPreview'], '#19 source page contains core PDF File block with inline preview' );
+
+	// Creating a template from the page with a PDF File block must succeed and retain the checked PDF preview.
+	$pdf_tpl = mcp_call(
+		'create-page-template',
+		array(
+			'title'        => 'Spec Brief With PDF',
+			'sourcePageId' => $pdf_template_source_id,
+		)
+	);
+	mcp_assert( $pdf_tpl['id'] > 0 && false === $pdf_tpl['synced'], '#19 create-page-template accepts page with core PDF File block' );
+	mcp_assert( str_contains( $pdf_tpl['content'], '<object class="wp-block-file__embed"' ) && str_contains( $pdf_tpl['content'], $pdf_item['url'] ), '#19 template retains validated inline PDF preview' );
+
+	// Also accept a Gutenberg-created unsynced pattern wrapping a PDF File block inside a core/group.
+	$grouped_pdf_pattern_id = wp_insert_post(
+		wp_slash(
+			array(
+				'post_type'    => 'wp_block',
+				'post_status'  => 'publish',
+				'post_title'   => 'Grouped PDF Pattern',
+				'post_content' => '<!-- wp:group --><div class="wp-block-group"><!-- wp:paragraph --><p>Grouped intro.</p><!-- /wp:paragraph -->' . wp_mem_mcp_content_build_file_block( get_post( $pdf_item['id'] ), array( 'displayPreview' => true, 'label' => 'Grouped Spec' ) )['markup'] . '</div><!-- /wp:group -->',
+			)
+		),
+		true
+	);
+	update_post_meta( $grouped_pdf_pattern_id, 'wp_pattern_sync_status', 'unsynced' );
+
+	$pdf_copy_a = mcp_call(
+		'apply-page-template',
+		array(
+			'templateId' => $pdf_tpl['id'],
+			'title'      => 'PDF Brief Instance A',
+		)
+	);
+	$pdf_copy_b = mcp_call(
+		'apply-page-template',
+		array(
+			'templateId' => $pdf_tpl['id'],
+			'title'      => 'PDF Brief Instance B',
+		)
+	);
+	mcp_assert( $pdf_copy_a['pageId'] !== $pdf_copy_b['pageId'], '#19 applying PDF template twice creates distinct pages' );
+	mcp_assert( ! empty( $pdf_copy_a['blockIds'] ) && empty( array_intersect( $pdf_copy_a['blockIds'], $pdf_copy_b['blockIds'] ) ), '#19 PDF template instances receive fresh distinct block IDs' );
+	$pdf_content_a = get_post( $pdf_copy_a['pageId'] )->post_content;
+	$pdf_content_b = get_post( $pdf_copy_b['pageId'] )->post_content;
+	mcp_assert( str_contains( $pdf_content_a, '<object class="wp-block-file__embed"' ) && str_contains( $pdf_content_b, '<object class="wp-block-file__embed"' ), '#19 both applied PDF pages retain valid inline PDF block' );
+	preg_match( '/\bid="(wp-block-file--media-[^"]+)"/', $pdf_content_a, $fid_a );
+	preg_match( '/\bid="(wp-block-file--media-[^"]+)"/', $pdf_content_b, $fid_b );
+	mcp_assert( ! empty( $fid_a[1] ) && ! empty( $fid_b[1] ) && $fid_a[1] !== $fid_b[1], '#19 applied PDF File blocks get distinct element IDs' );
+
+	// Applying the grouped Gutenberg PDF pattern also succeeds cleanly.
+	$grouped_applied = mcp_call(
+		'apply-page-template',
+		array(
+			'templateId' => $grouped_pdf_pattern_id,
+			'title'      => 'Grouped PDF Page',
+		)
+	);
+	mcp_assert( true === $grouped_applied['created'] && str_contains( get_post( $grouped_applied['pageId'] )->post_content, 'Grouped Spec' ), '#19 applying grouped PDF unsynced pattern succeeds' );
+
+	// Author (without unfiltered_html) creating a template from the public PDF source gets the safe core/file download-link equivalent.
+	wp_set_current_user( $author_id );
+	$author_pdf_tpl = mcp_call(
+		'create-page-template',
+		array(
+			'title'        => 'Author PDF Brief',
+			'sourcePageId' => $pdf_template_source_id,
+		)
+	);
+	mcp_assert( $author_pdf_tpl['id'] > 0 && ! str_contains( $author_pdf_tpl['content'], '<object' ) && str_contains( $author_pdf_tpl['content'], $pdf_item['url'] ), '#19 user without unfiltered_html gets safe core/file download equivalent' );
+
+	// Subscriber is still denied creating or applying the PDF template.
+	wp_set_current_user( 3 );
+	mcp_denied( 'create-page-template', array( 'title' => 'Sub PDF', 'sourcePageId' => $pdf_template_source_id ), 403 );
+	mcp_denied( 'apply-page-template', array( 'templateId' => $pdf_tpl['id'], 'title' => 'Sub PDF Copy' ), 403 );
+
+	// Reject unavailable/trashed/unauthorized PDF attachments and all arbitrary/invalid object embeds.
+	wp_set_current_user( 1 );
+	$trashed_pdf = mcp_call(
+		'upload-media',
+		array(
+			'filename'      => 'retired-spec.pdf',
+			'contentBase64' => $pdf_b64,
+			'mimeType'      => 'application/pdf',
+			'pageId'        => $pdf_template_source_id,
+		)
+	);
+	wp_trash_post( $trashed_pdf['id'] );
+
+	// Trashed PDF attachment -> 403.
+	mcp_denied(
+		'create-page-template',
+		array(
+			'title'   => 'Trashed PDF Tpl',
+			'content' => sprintf(
+				'<!-- wp:file {"id":%1$d,"href":"%2$s","displayPreview":true} --><div class="wp-block-file"><object class="wp-block-file__embed" data="%2$s" type="application/pdf" style="width:100%%;height:600px" aria-label="Retired"></object><a href="%2$s">Retired</a></div><!-- /wp:file -->',
+				$trashed_pdf['id'],
+				esc_url( $trashed_pdf['url'] )
+			),
+		),
+		403
+	);
+
+	// Author referencing Admin's private PDF attachment -> 403.
+	wp_set_current_user( $author_id );
+	mcp_denied(
+		'create-page-template',
+		array(
+			'title'   => 'Private PDF Tpl',
+			'content' => sprintf(
+				'<!-- wp:file {"id":%1$d,"href":"%2$s","displayPreview":true} --><div class="wp-block-file"><object class="wp-block-file__embed" data="%2$s" type="application/pdf" style="width:100%%;height:600px" aria-label="Secret"></object><a href="%2$s">Secret</a></div><!-- /wp:file -->',
+				$secret_pdf['id'],
+				esc_url( $secret_pdf['url'] )
+			),
+		),
+		403
+	);
+
+	// Admin attempting invalid embeds must still be rejected (400).
+	wp_set_current_user( 1 );
+	// Missing attachment id on object embed.
+	mcp_denied(
+		'create-page-template',
+		array(
+			'title'   => 'Unreferenced Object',
+			'content' => sprintf(
+				'<!-- wp:file {"href":"%1$s","displayPreview":true} --><div class="wp-block-file"><object class="wp-block-file__embed" data="%1$s" type="application/pdf"></object></div><!-- /wp:file -->',
+				esc_url( $pdf_item['url'] )
+			),
+		),
+		400
+	);
+	// Non-PDF attachment (PNG) masquerading as PDF object.
+	mcp_denied(
+		'create-page-template',
+		array(
+			'title'   => 'Non-PDF Object',
+			'content' => sprintf(
+				'<!-- wp:file {"id":%1$d,"href":"%2$s","displayPreview":true} --><div class="wp-block-file"><object class="wp-block-file__embed" data="%2$s" type="application/pdf"></object></div><!-- /wp:file -->',
+				$img_main['id'],
+				esc_url( $img_main['url'] )
+			),
+		),
+		400
+	);
+	// External mismatched data URL with valid PDF id.
+	mcp_denied(
+		'create-page-template',
+		array(
+			'title'   => 'External Object URL',
+			'content' => sprintf(
+				'<!-- wp:file {"id":%1$d,"href":"%2$s","displayPreview":true} --><div class="wp-block-file"><object class="wp-block-file__embed" data="https://evil.invalid/exploit.pdf" type="application/pdf"></object></div><!-- /wp:file -->',
+				$pdf_item['id'],
+				esc_url( $pdf_item['url'] )
+			),
+		),
+		400
+	);
+	// Wrong MIME type / disallowed style / nested param / object inside paragraph / iframe / embed.
+	mcp_denied(
+		'create-page-template',
+		array(
+			'title'   => 'HTML Object Type',
+			'content' => sprintf(
+				'<!-- wp:file {"id":%1$d,"href":"%2$s","displayPreview":true} --><div class="wp-block-file"><object class="wp-block-file__embed" data="%2$s" type="text/html"></object></div><!-- /wp:file -->',
+				$pdf_item['id'],
+				esc_url( $pdf_item['url'] )
+			),
+		),
+		400
+	);
+	mcp_denied(
+		'create-page-template',
+		array(
+			'title'   => 'Nested Object Param',
+			'content' => sprintf(
+				'<!-- wp:file {"id":%1$d,"href":"%2$s","displayPreview":true} --><div class="wp-block-file"><object class="wp-block-file__embed" data="%2$s" type="application/pdf"><param name="x" value="1"></object></div><!-- /wp:file -->',
+				$pdf_item['id'],
+				esc_url( $pdf_item['url'] )
+			),
+		),
+		400
+	);
+	mcp_denied(
+		'create-page-template',
+		array(
+			'title'   => 'Unsafe Object Style',
+			'content' => sprintf(
+				'<!-- wp:file {"id":%1$d,"href":"%2$s","displayPreview":true} --><div class="wp-block-file"><object class="wp-block-file__embed" data="%2$s" type="application/pdf" style="position:fixed;inset:0"></object></div><!-- /wp:file -->',
+				$pdf_item['id'],
+				esc_url( $pdf_item['url'] )
+			),
+		),
+		400
+	);
+	mcp_denied(
+		'create-page-template',
+		array(
+			'title'   => 'Object In Paragraph',
+			'content' => sprintf(
+				'<!-- wp:paragraph --><p><object class="wp-block-file__embed" data="%1$s" type="application/pdf"></object></p><!-- /wp:paragraph -->',
+				esc_url( $pdf_item['url'] )
+			),
+		),
+		400
+	);
+	mcp_denied(
+		'create-page-template',
+		array(
+			'title'   => 'Iframe In File',
+			'content' => sprintf(
+				'<!-- wp:file {"id":%1$d,"href":"%2$s"} --><div class="wp-block-file"><iframe src="%2$s"></iframe></div><!-- /wp:file -->',
+				$pdf_item['id'],
+				esc_url( $pdf_item['url'] )
+			),
+		),
+		400
+	);
 } )();

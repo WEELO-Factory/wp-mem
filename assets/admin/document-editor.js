@@ -16,6 +16,153 @@
 	var allowUnload = false;
 	var appliedInitialParent = false;
 	var initialPrivate = false;
+	var shortcutBodies = new WeakSet();
+	var observedFrames = new WeakSet();
+
+	function isVisibleElement(el) {
+		if (!el) {
+			return false;
+		}
+		if (el.hidden || el.getAttribute('aria-hidden') === 'true') {
+			return false;
+		}
+		if (typeof el.closest === 'function' && el.closest('#wpadminbar')) {
+			return false;
+		}
+		var view = el.ownerDocument && el.ownerDocument.defaultView;
+		if (!view || typeof view.getComputedStyle !== 'function') {
+			return true;
+		}
+		var style = view.getComputedStyle(el);
+		if (style.display === 'none' || style.visibility === 'hidden') {
+			return false;
+		}
+		if (typeof el.getBoundingClientRect === 'function') {
+			var rect = el.getBoundingClientRect();
+			return rect.width > 0 && rect.height > 0;
+		}
+		return true;
+	}
+
+	function hasOpenInteractiveOverlay(doc) {
+		if (!doc || typeof doc.querySelectorAll !== 'function') {
+			return false;
+		}
+		var selector = [
+			'.components-modal__frame',
+			'.block-editor-inserter__menu',
+			'.block-editor-link-control',
+			'.components-autocomplete__results',
+			'.components-dropdown-menu__menu',
+			'.components-popover .components-dropdown__content',
+			'.components-popover [role="menu"]',
+			'.components-popover [role="listbox"]',
+			'.components-popover [role="dialog"]',
+		].join(', ');
+		var nodes = doc.querySelectorAll(selector);
+		for (var i = 0; i < nodes.length; i += 1) {
+			if (isVisibleElement(nodes[i])) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	function isFormInputTarget(target) {
+		if (!target || typeof target !== 'object') {
+			return false;
+		}
+		var tag = typeof target.tagName === 'string' ? target.tagName.toUpperCase() : '';
+		if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') {
+			return true;
+		}
+		if (typeof target.getAttribute === 'function') {
+			var role = target.getAttribute('role');
+			if (role && ['combobox', 'searchbox', 'spinbutton'].indexOf(role.toLowerCase()) !== -1) {
+				return true;
+			}
+		}
+		if (typeof target.closest === 'function') {
+			return Boolean(
+				target.closest('input, textarea, select, [role="combobox"], [role="searchbox"], [role="spinbutton"]')
+			);
+		}
+		return false;
+	}
+
+	function handleSidebarShortcut(event) {
+		if (
+			event.defaultPrevented ||
+			event.isComposing ||
+			event.key === 'Process' ||
+			event.keyCode === 229 ||
+			event.altKey ||
+			event.shiftKey ||
+			!(event.metaKey || event.ctrlKey)
+		) {
+			return;
+		}
+		if (event.key !== '\\' && event.code !== 'Backslash') {
+			return;
+		}
+		if (isFormInputTarget(event.target)) {
+			return;
+		}
+		var targetDoc = (event.target && event.target.ownerDocument) || document;
+		if (
+			hasOpenInteractiveOverlay(document) ||
+			(targetDoc !== document && hasOpenInteractiveOverlay(targetDoc))
+		) {
+			return;
+		}
+		event.preventDefault();
+		event.stopPropagation();
+		postToParent('command', { command: 'toggle-sidebar' });
+	}
+
+	function attachSidebarShortcutBridge(targetDoc) {
+		if (!targetDoc) {
+			return;
+		}
+		var body = targetDoc.body;
+		if (body && shortcutBodies.has(body)) {
+			return;
+		}
+		var targetWin = targetDoc.defaultView;
+		if (targetWin && typeof targetWin.addEventListener === 'function') {
+			targetWin.addEventListener('keydown', handleSidebarShortcut, true);
+		} else {
+			targetDoc.addEventListener('keydown', handleSidebarShortcut, true);
+		}
+		if (body) {
+			shortcutBodies.add(body);
+		}
+	}
+
+	function scanShortcutFrames() {
+		attachSidebarShortcutBridge(document);
+		var iframes = document.querySelectorAll('iframe[name="editor-canvas"]');
+		for (var i = 0; i < iframes.length; i += 1) {
+			var frame = iframes[i];
+			if (!observedFrames.has(frame)) {
+				observedFrames.add(frame);
+				frame.addEventListener('load', function (ev) {
+					try {
+						attachSidebarShortcutBridge(ev.currentTarget.contentDocument);
+					} catch (_err) {
+						// Ignore cross-origin iframes.
+					}
+				});
+			}
+			try {
+				if (frame.contentDocument) {
+					attachSidebarShortcutBridge(frame.contentDocument);
+				}
+			} catch (_err) {
+				// Ignore cross-origin iframes.
+			}
+		}
+	}
 
 	function postToParent(eventName, payload) {
 		try {
@@ -399,6 +546,13 @@
 	});
 
 	function boot() {
+		scanShortcutFrames();
+		if (typeof MutationObserver === 'function' && document.documentElement) {
+			var shortcutObserver = new MutationObserver(scanShortcutFrames);
+			shortcutObserver.observe(document.documentElement, { childList: true, subtree: true });
+		}
+		window.addEventListener('load', scanShortcutFrames);
+
 		if (setupBlockEditorBridge()) {
 			return;
 		}

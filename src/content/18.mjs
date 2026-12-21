@@ -90,3 +90,68 @@ export function auditContrastTokens({ minRatio = 7, pairs = {} } = {}) {
         failingPairs,
     };
 }
+
+/**
+ * Compute foreground/background pairs for multi-selected blocks and their nested
+ * descendants (paragraphs, list items, quote text, and links) under high contrast (#18).
+ *
+ * @param {object} tokens Contrast token map.
+ * @returns {Record<string, [string, string]>}
+ */
+export function resolveSelectedContrastPairs(tokens = HIGH_CONTRAST_TOKENS) {
+    const fg = tokens?.selectionText ?? HIGH_CONTRAST_TOKENS.selectionText;
+    const bg = tokens?.selectionBackground ?? HIGH_CONTRAST_TOKENS.selectionBackground;
+    return {
+        selectedBlock: [fg, bg],
+        selectedNestedList: [fg, bg],
+        selectedNestedQuote: [fg, bg],
+        selectedLink: [fg, bg],
+    };
+}
+
+const SAFE_WORKSPACE_HASH = /^#\/(?:database\/[1-9]\d*(?:\/[a-zA-Z0-9_-]{1,64})?|[a-z][a-z-]*(?:\/[1-9]\d*)?)$/;
+const SAFE_ANCHOR_HASH = /^#[A-Za-z0-9._:%-]{1,128}$/;
+
+/**
+ * Resolve the safe same-origin return URL when toggling the workspace high-contrast
+ * preference so active reader/editor routes survive the POST redirect (#18).
+ *
+ * @param {{ referer?: string, returnHash?: string, fallbackUrl?: string, origin?: string }} input
+ * @returns {string}
+ */
+export function resolveContrastReturnUrl({
+    referer = '',
+    returnHash = '',
+    fallbackUrl = 'https://example.test/',
+    origin = 'https://example.test',
+} = {}) {
+    const safeFallback = (() => {
+        try {
+            const parsed = new URL(fallbackUrl, origin);
+            return parsed.origin === origin ? parsed.href.split('#')[0] : origin + '/';
+        } catch {
+            return origin + '/';
+        }
+    })();
+
+    let base = safeFallback;
+    if (typeof referer === 'string' && referer.trim()) {
+        try {
+            const parsed = new URL(referer.trim(), origin);
+            if (parsed.origin !== origin || (parsed.protocol !== 'http:' && parsed.protocol !== 'https:')) {
+                return safeFallback;
+            }
+            base = parsed.href.split('#')[0];
+        } catch {
+            return safeFallback;
+        }
+    }
+
+    const candidate = typeof returnHash === 'string' ? returnHash.trim() : '';
+    const isSafeHash =
+        candidate.length > 0 &&
+        !/[\u0000-\u0020\u007F<>"'\\]/.test(candidate) &&
+        (SAFE_WORKSPACE_HASH.test(candidate) || SAFE_ANCHOR_HASH.test(candidate));
+
+    return isSafeHash ? base + candidate : base;
+}

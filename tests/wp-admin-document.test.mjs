@@ -1073,3 +1073,122 @@ test('#16 mountPdfPreviews mounts only server-validated PDF slots once, removes 
     assert.equal(unsupported.replaySlot.removed, true);
     assert.equal(unsupported.forgedSlot.removed, true);
 });
+
+test('#5 #6 reader color allowlist preserves safe palette/custom colors and rejects arbitrary CSS', () => {
+    assert.equal(typeof documentModule.isSafeColorValue, 'function');
+    assert.equal(typeof documentModule.sanitizeSafeColorStyle, 'function');
+    assert.equal(typeof documentModule.resolveCalloutIcon, 'function');
+
+    // Allowed safe color values: hex, bounded rgb/rgba, hsl/hsla, WP preset color vars, named colors.
+    assert.equal(documentModule.isSafeColorValue('#fcb900'), true);
+    assert.equal(documentModule.isSafeColorValue('#14532d'), true);
+    assert.equal(documentModule.isSafeColorValue('rgba(0, 0, 0, 0)'), true);
+    assert.equal(documentModule.isSafeColorValue('rgb(207, 46, 46)'), true);
+    assert.equal(documentModule.isSafeColorValue('hsl(120, 60%, 35%)'), true);
+    assert.equal(documentModule.isSafeColorValue('var(--wp--preset--color--vivid-red)'), true);
+    assert.equal(documentModule.isSafeColorValue('transparent'), true);
+    assert.equal(documentModule.isSafeColorValue('crimson'), true);
+
+    // Rejected unsafe CSS values and arbitrary properties.
+    assert.equal(documentModule.isSafeColorValue('url(https://evil.invalid/x.png)'), false);
+    assert.equal(documentModule.isSafeColorValue('expression(alert(1))'), false);
+    assert.equal(documentModule.isSafeColorValue('var(--custom-evil)'), false);
+    assert.equal(documentModule.isSafeColorValue('var(--wp--preset--color--red, url(x))'), false);
+    assert.equal(documentModule.isSafeColorValue('rgb(999, 0, 0)'), false);
+    assert.equal(documentModule.isSafeColorValue('#fcb900 !important'), false);
+
+    assert.equal(
+        documentModule.sanitizeSafeColorStyle(
+            'background-color: rgba(0, 0, 0, 0); color: #cf2e2e; position: fixed; background-image: url(https://evil.invalid); font-size: 99px',
+        ),
+        'background-color:rgba(0, 0, 0, 0);color:#cf2e2e',
+    );
+    assert.equal(
+        documentModule.sanitizeSafeColorStyle('position: fixed; z-index: 9999; background: url(x)'),
+        '',
+    );
+
+    // Trusted callout icon mapping rejects unknown/injected identifiers.
+    assert.equal(documentModule.resolveCalloutIcon('warning', 'alert'), 'alert');
+    assert.equal(documentModule.resolveCalloutIcon('warning', 'javascript:evil'), 'alert');
+    assert.equal(documentModule.resolveCalloutIcon('success', ''), 'check');
+    assert.equal(documentModule.resolveCalloutIcon('unknown', '<svg>'), 'info');
+});
+
+test('#13 extractCodeElementText and copyCodeText preserve literal code across highlights and fall back to selection on denied clipboard', async () => {
+    const { doc, win, selection } = createFakeDom();
+    const pre = doc.createElement('pre');
+    const code = doc.createElement('code');
+    const mark = doc.createElement('mark');
+    mark.append('a < b && c > 0');
+    const br = doc.createElement('br');
+    code.append('\tif (', mark, ') {\r\n', br, '\t\treturn "&amp;";\n\t}');
+    pre.append(code);
+    doc.body.append(pre);
+
+    const extracted = documentModule.extractCodeElementText(code);
+    assert.equal(extracted, '\tif (a < b && c > 0) {\n\n\t\treturn "&amp;";\n\t}');
+
+    // 1. Clipboard API success writes verbatim text.
+    let copied = '';
+    const okResult = await documentModule.copyCodeText({
+        text: extracted,
+        codeElement: code,
+        nav: { clipboard: { async writeText(v) { copied = v; } } },
+        doc,
+        win,
+    });
+    assert.deepEqual(okResult, { ok: true, method: 'clipboard', fallbackSelected: false, reason: null });
+    assert.equal(copied, extracted);
+
+    // 2. Denied clipboard access falls back to selecting the <code> contents.
+    doc.createRange = () => ({
+        startNode: null,
+        selectNodeContents(el) {
+            this.startNode = el;
+        },
+    });
+    let selectedElement = null;
+    selection.addRange = (range) => {
+        selectedElement = range.startNode;
+    };
+    const deniedResult = await documentModule.copyCodeText({
+        text: extracted,
+        codeElement: code,
+        nav: {
+            clipboard: {
+                async writeText() {
+                    throw new Error('NotAllowedError');
+                },
+            },
+        },
+        doc,
+        win,
+    });
+    assert.deepEqual(deniedResult, {
+        ok: false,
+        method: 'fallback',
+        fallbackSelected: true,
+        reason: 'clipboard-denied',
+    });
+    assert.equal(selectedElement, code);
+
+    // 3. Highlight walker ignores .wm-code-block__bar so Find never highlights toolbar labels.
+    const wrapper = doc.createElement('div');
+    wrapper.className = 'wm-code-block';
+    const bar = doc.createElement('div');
+    bar.className = 'wm-code-block__bar';
+    const status = doc.createElement('span');
+    status.append('Copy status');
+    bar.append(status);
+    const body = doc.createElement('div');
+    const p = doc.createElement('p');
+    p.append('Copy this line');
+    wrapper.append(bar);
+    body.append(wrapper, p);
+    doc.body.append(body);
+    const marks = documentModule.highlightMatches(body, 'Copy');
+    assert.equal(marks.length, 1);
+    assert.equal(marks[0].parentElement, p);
+    documentModule.clearHighlights(marks);
+});

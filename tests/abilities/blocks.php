@@ -118,6 +118,64 @@ $guest_toggle = mcp_call( 'set-checklist-item', array( 'pageId' => $p5, 'itemId'
 mcp_assert( true === $guest_toggle['checked'] && true === $guest_toggle['items'][0]['checked'], '#5 explicit sharing edit grant must allow checklist update' );
 wp_set_current_user( 1 );
 wp_mem_sharing_save_grants( $p5, array() );
+
+// Regression #5: colored multi-paragraph callout with citation, palette callout, and strict reader sanitization.
+$p5_callout = $blocks_make_page( 'Styled Callouts' );
+$c5_custom  = mcp_call(
+	'insert-block',
+	array(
+		'pageId'          => $p5_callout,
+		'type'            => 'callout',
+		'tone'            => 'warning',
+		'body'            => array( 'Freeze starts Thursday.', 'Escalate blockers in #release.' ),
+		'citation'        => 'Ops Handbook',
+		'backgroundColor' => '#e0f2fe',
+		'textColor'       => '#14532d',
+	)
+);
+$c5_palette = mcp_call(
+	'insert-block',
+	array(
+		'pageId'          => $p5_callout,
+		'type'            => 'callout',
+		'tone'            => 'info',
+		'text'            => 'Palette styled callout.',
+		'backgroundColor' => 'pale-pink',
+		'textColor'       => 'vivid-red',
+		'version'         => $c5_custom['version'],
+	)
+);
+mcp_denied(
+	'insert-block',
+	array(
+		'pageId'          => $p5_callout,
+		'type'            => 'callout',
+		'text'            => 'Bad color',
+		'backgroundColor' => 'red;position:fixed',
+	),
+	400
+);
+
+$r5_callout = mcp_call( 'get-document-blocks', array( 'pageId' => $p5_callout ) );
+mcp_assert( 2 === $r5_callout['blockCount'], '#5 both styled callouts persisted' );
+mcp_assert( 'warning' === $r5_callout['blocks'][0]['attrs']['tone'] && 'alert' === $r5_callout['blocks'][0]['attrs']['icon'], '#5 warning callout icon persisted' );
+mcp_assert( 'Ops Handbook' === $r5_callout['blocks'][0]['attrs']['citation'], '#5 callout citation persisted' );
+mcp_assert( '#e0f2fe' === $r5_callout['blocks'][0]['attrs']['backgroundColor'] && '#14532d' === $r5_callout['blocks'][0]['attrs']['textColor'], '#5 custom callout colors persisted' );
+mcp_assert( 2 === count( $r5_callout['blocks'][0]['innerBlocks'] ), '#5 multi-paragraph callout innerBlocks persisted' );
+mcp_assert( 'pale-pink' === $r5_callout['blocks'][1]['attrs']['backgroundColor'] && 'vivid-red' === $r5_callout['blocks'][1]['attrs']['textColor'], '#5 palette callout colors persisted' );
+
+$rendered5_callout = wp_mem_document_render_content( get_post( $p5_callout ) );
+mcp_assert( false !== strpos( $rendered5_callout, 'data-icon="alert"' ), '#5 reader output keeps data-icon for client icon portal' );
+mcp_assert( false !== strpos( $rendered5_callout, 'background-color:#e0f2fe' ) && false !== strpos( $rendered5_callout, 'color:#14532d' ), '#5 reader output preserves safe callout custom colors' );
+mcp_assert( false !== strpos( $rendered5_callout, 'has-pale-pink-background-color' ) && false !== strpos( $rendered5_callout, 'has-vivid-red-color' ), '#5 reader output preserves callout palette classes' );
+mcp_assert( false !== strpos( $rendered5_callout, 'Ops Handbook' ) && false !== strpos( $rendered5_callout, 'Escalate blockers in #release.' ), '#5 reader output preserves nested callout paragraphs and citation' );
+mcp_assert( false === strpos( $rendered5_callout, '<svg' ), '#5 server reader sanitizer keeps raw SVG disallowed' );
+
+$unsafe_probe = '<aside class="wp-mem-callout" data-tone="warning" data-icon="alert" style="position:fixed;background-image:url(https://evil.invalid);color:#14532d"><svg onload="alert(1)"><script>alert(1)</script></svg><p>Safe text</p></aside>';
+$clean_probe  = wp_mem_document_sanitize_html( $unsafe_probe );
+mcp_assert( false === strpos( $clean_probe, '<svg' ) && false === strpos( $clean_probe, 'position:fixed' ) && false === strpos( $clean_probe, 'background-image' ), '#5 reader sanitizer strips raw SVG and arbitrary CSS' );
+mcp_assert( false !== strpos( $clean_probe, 'color:#14532d' ) && false !== strpos( $clean_probe, 'data-icon="alert"' ), '#5 reader sanitizer keeps allowlisted color and icon metadata' );
+
 mcp_feature( 5 );
 
 // ============================================================================
@@ -170,6 +228,34 @@ $rm_mid = mcp_call( 'format-inline-text', array( 'pageId' => $p6_partial, 'block
 mcp_assert( false !== strpos( $rm_mid['block']['innerHtml'], '<strong>foo </strong>bar<strong> baz</strong>' ), '#6 partial bold removal keeps surrounding bold slices' );
 $add_after_br = mcp_call( 'format-inline-text', array( 'pageId' => $p6_partial, 'blockRef' => $b6p, 'action' => 'add', 'format' => 'italic', 'text' => 'second' ) );
 mcp_assert( false !== strpos( $add_after_br['block']['innerHtml'], '<em>second</em> line' ), '#6 inline formatting works accurately after <br />' );
+
+// Regression #6: distinct highlight background colors, text-color-only palette/custom marks, unsafe CSS rejection, and reader rendering.
+$p6_colors = $blocks_make_page( 'Inline Color Matrix', "<!-- wp:paragraph -->\n<p>Alpha beta gamma delta epsilon.</p>\n<!-- /wp:paragraph -->" );
+$r6c       = mcp_call( 'get-document-blocks', array( 'pageId' => $p6_colors ) );
+$b6c       = $r6c['blocks'][0]['blockRef'];
+
+$fc1 = mcp_call( 'format-inline-text', array( 'pageId' => $p6_colors, 'blockRef' => $b6c, 'action' => 'add', 'format' => 'highlight', 'text' => 'Alpha', 'backgroundColor' => '#fcb900', 'version' => $r6c['version'] ) );
+$fc2 = mcp_call( 'format-inline-text', array( 'pageId' => $p6_colors, 'blockRef' => $b6c, 'action' => 'add', 'format' => 'highlight', 'text' => 'beta', 'backgroundColor' => 'rgba(142, 209, 252, 0.8)', 'version' => $fc1['version'] ) );
+$fc3 = mcp_call( 'format-inline-text', array( 'pageId' => $p6_colors, 'blockRef' => $b6c, 'action' => 'add', 'format' => 'highlight', 'text' => 'gamma', 'textColor' => 'vivid-red', 'version' => $fc2['version'] ) );
+$fc4 = mcp_call( 'format-inline-text', array( 'pageId' => $p6_colors, 'blockRef' => $b6c, 'action' => 'add', 'format' => 'highlight', 'text' => 'delta', 'textColor' => '#cf2e2e', 'version' => $fc3['version'] ) );
+$fc5 = mcp_call( 'format-inline-text', array( 'pageId' => $p6_colors, 'blockRef' => $b6c, 'action' => 'add', 'format' => 'link', 'text' => 'epsilon', 'url' => 'https://docs.example.com/colors', 'version' => $fc4['version'] ) );
+
+$raw6_colors = get_post( $p6_colors )->post_content;
+mcp_denied( 'format-inline-text', array( 'pageId' => $p6_colors, 'blockRef' => $b6c, 'action' => 'add', 'format' => 'highlight', 'text' => 'Alpha', 'backgroundColor' => 'red;position:fixed' ), 400 );
+mcp_denied( 'format-inline-text', array( 'pageId' => $p6_colors, 'blockRef' => $b6c, 'action' => 'add', 'format' => 'highlight', 'text' => 'beta', 'textColor' => 'url(https://evil.invalid)' ), 400 );
+mcp_denied( 'format-inline-text', array( 'pageId' => $p6_colors, 'blockRef' => $b6c, 'action' => 'add', 'format' => 'highlight', 'text' => 'gamma', 'color' => '#fcb900', 'backgroundColor' => '#00d084' ), 400 );
+mcp_assert( get_post( $p6_colors )->post_content === $raw6_colors, '#6 invalid color values leave saved document untouched' );
+
+wp_set_current_user( 3 );
+mcp_denied( 'format-inline-text', array( 'pageId' => $p6_colors, 'blockRef' => $b6c, 'action' => 'add', 'format' => 'bold', 'text' => 'Alpha' ), 403 );
+wp_set_current_user( 1 );
+
+$rendered6_colors = wp_mem_document_render_content( get_post( $p6_colors ) );
+mcp_assert( false !== strpos( $rendered6_colors, 'background-color:#fcb900' ), '#6 reader preserves first highlight background color' );
+mcp_assert( false !== strpos( $rendered6_colors, 'background-color:rgba(142, 209, 252, 0.8)' ), '#6 reader preserves second distinct rgba highlight background color' );
+mcp_assert( false !== strpos( $rendered6_colors, 'background-color:rgba(0, 0, 0, 0)' ) && false !== strpos( $rendered6_colors, 'has-vivid-red-color' ), '#6 reader preserves text-color-only transparent mark and palette class' );
+mcp_assert( false !== strpos( $rendered6_colors, 'color:#cf2e2e' ), '#6 reader preserves custom text-color-only color' );
+mcp_assert( false !== strpos( $rendered6_colors, 'href="https://docs.example.com/colors"' ), '#6 reader preserves adjacent inline link' );
 mcp_feature( 6 );
 
 // ============================================================================
@@ -228,6 +314,68 @@ mcp_assert( 'core/list' === $r8['blocks'][2]['blockName'] && false === $r8['bloc
 mcp_assert( 'core/list' === $r8['blocks'][3]['blockName'] && true === $r8['blocks'][3]['attrs']['ordered'] && array( 'First step', 'Second step' ) === $r8['blocks'][3]['attrs']['items'], '#8 numbered list converted' );
 mcp_assert( 'core/quote' === $r8['blocks'][4]['blockName'] && 'Ship small increments.' === $r8['blocks'][4]['text'], '#8 quote converted' );
 mcp_assert( 'core/paragraph' === $r8['blocks'][5]['blockName'] && '##NoSpace' === $r8['blocks'][5]['text'], '#8 hash with no space stays literal paragraph' );
+
+// Regression #8: Markdown task-list items (- [ ], - [x], * [X], [] , [x] ), literal edge cases, fenced code, and read-only denial.
+$p8_tasks = $blocks_make_page( 'Markdown Task Lists' );
+$md_tasks = implode(
+	"\n\n",
+	array(
+		"- [ ] Open task\n- [x] Done task\n* [X] Shipped task\n- [ ] ",
+		"[] Shortcut open\n[x] Shortcut done",
+		'Keep [] inline',
+		'[]NoSpace',
+		'- [ ]NoSpace',
+		'\[] Escaped shortcut',
+		'- \[ ] Literal bullet',
+		'\- [ ] Literal dash',
+		"```\n- [ ] Code task\n```",
+		"- Plain bullet\n- Second bullet",
+		"1. Ordered item",
+		'> Native quote',
+	)
+);
+$md_task_res = mcp_call( 'insert-markdown-blocks', array( 'pageId' => $p8_tasks, 'markdown' => $md_tasks ) );
+mcp_assert( 12 === $md_task_res['insertedCount'], '#8 expected 12 blocks from task-list and edge-case Markdown' );
+
+$r8t = mcp_call( 'get-document-blocks', array( 'pageId' => $p8_tasks ) );
+mcp_assert( 'wp-mem/checklist' === $r8t['blocks'][0]['blockName'], '#8 GFM task list maps to wp-mem/checklist' );
+mcp_assert(
+	array(
+		array( 'text' => 'Open task', 'checked' => false ),
+		array( 'text' => 'Done task', 'checked' => true ),
+		array( 'text' => 'Shipped task', 'checked' => true ),
+		array( 'text' => '', 'checked' => false ),
+	) === array_map(
+		static fn( array $it ): array => array( 'text' => $it['text'], 'checked' => $it['checked'] ),
+		$r8t['blocks'][0]['attrs']['items']
+	),
+	'#8 GFM task items preserve checked states and empty task item'
+);
+mcp_assert( 'wp-mem/checklist' === $r8t['blocks'][1]['blockName'], '#8 standalone []/[x] lines map to wp-mem/checklist' );
+mcp_assert(
+	array(
+		array( 'text' => 'Shortcut open', 'checked' => false ),
+		array( 'text' => 'Shortcut done', 'checked' => true ),
+	) === array_map(
+		static fn( array $it ): array => array( 'text' => $it['text'], 'checked' => $it['checked'] ),
+		$r8t['blocks'][1]['attrs']['items']
+	),
+	'#8 standalone shortcut lines preserve checked states'
+);
+mcp_assert( 'core/paragraph' === $r8t['blocks'][2]['blockName'] && 'Keep [] inline' === $r8t['blocks'][2]['text'], '#8 inline [] stays literal paragraph' );
+mcp_assert( 'core/paragraph' === $r8t['blocks'][3]['blockName'] && '[]NoSpace' === $r8t['blocks'][3]['text'], '#8 []NoSpace stays literal paragraph' );
+mcp_assert( 'core/list' === $r8t['blocks'][4]['blockName'] && array( '[ ]NoSpace' ) === $r8t['blocks'][4]['attrs']['items'], '#8 - [ ]NoSpace stays ordinary list item' );
+mcp_assert( 'core/paragraph' === $r8t['blocks'][5]['blockName'] && '[] Escaped shortcut' === $r8t['blocks'][5]['text'], '#8 escaped shortcut stays literal paragraph' );
+mcp_assert( 'core/list' === $r8t['blocks'][6]['blockName'] && array( '[ ] Literal bullet' ) === $r8t['blocks'][6]['attrs']['items'], '#8 escaped task bullet stays ordinary list item' );
+mcp_assert( 'core/paragraph' === $r8t['blocks'][7]['blockName'] && '- [ ] Literal dash' === $r8t['blocks'][7]['text'], '#8 escaped leading dash stays literal paragraph' );
+mcp_assert( 'core/code' === $r8t['blocks'][8]['blockName'] && '- [ ] Code task' === $r8t['blocks'][8]['attrs']['code'], '#8 fenced code block keeps task syntax literal' );
+mcp_assert( 'core/list' === $r8t['blocks'][9]['blockName'] && false === $r8t['blocks'][9]['attrs']['ordered'], '#8 ordinary bullet list stays core/list' );
+mcp_assert( 'core/list' === $r8t['blocks'][10]['blockName'] && true === $r8t['blocks'][10]['attrs']['ordered'], '#8 ordered list stays ordered core/list' );
+mcp_assert( 'core/quote' === $r8t['blocks'][11]['blockName'] && 'Native quote' === $r8t['blocks'][11]['text'], '#8 > quote stays core/quote' );
+
+wp_set_current_user( 3 );
+mcp_denied( 'insert-markdown-blocks', array( 'pageId' => $p8_tasks, 'markdown' => '- [ ] Unauthorized' ), 403 );
+wp_set_current_user( 1 );
 mcp_feature( 8 );
 
 // ============================================================================
@@ -323,6 +471,52 @@ mcp_assert( 'wp-mem/callout' === $t3['toBlockName'] && 'Keep customer feedback v
 $raw10_before = get_post( $p10 )->post_content;
 mcp_denied( 'transform-block', array( 'pageId' => $p10, 'blockRef' => 'pos:3', 'targetType' => 'heading' ), 400 );
 mcp_assert( get_post( $p10 )->post_content === $raw10_before, '#10 incompatible separator conversion must not alter saved document' );
+
+// Regression #10: lossless Quote <-> Callout (multi-paragraph + link + emphasis + citation), ordered nested List <-> Checklist, lossy decline, and read-only denial.
+$p10_lossless_content = implode(
+	"\n\n",
+	array(
+		'<!-- wp:quote --><blockquote class="wp-block-quote"><!-- wp:paragraph --><p>Read <strong>core</strong> <a href="https://docs.example.com/guide">Guide</a>.</p><!-- /wp:paragraph --><!-- wp:paragraph --><p>Follow rollout steps.</p><!-- /wp:paragraph --><cite>Team Handbook</cite></blockquote><!-- /wp:quote -->',
+		'<!-- wp:list {"ordered":true} --><ol class="wp-block-list"><!-- wp:list-item --><li>Step one<!-- wp:list --><ul class="wp-block-list"><!-- wp:list-item --><li>Nested <em>check</em> with <a href="https://docs.example.com/sub">Spec</a></li><!-- /wp:list-item --></ul><!-- /wp:list --></li><!-- /wp:list-item --><!-- wp:list-item --><li>Step two</li><!-- /wp:list-item --></ol><!-- /wp:list -->',
+		'<!-- wp:wp-mem/callout {"tone":"info","icon":"info"} -->' . "\n" . '<!-- wp:paragraph --><p>Checklist container</p><!-- /wp:paragraph -->' . "\n" . '<!-- wp:wp-mem/checklist {"items":[{"id":"n1","text":"Nested item","checked":false}]} /-->' . "\n" . '<!-- /wp:wp-mem/callout -->',
+	)
+);
+$p10_ll = $blocks_make_page( 'Lossless Transforms', $p10_lossless_content );
+$r10_ll = mcp_call( 'get-document-blocks', array( 'pageId' => $p10_ll ) );
+
+// Quote -> Callout -> Quote preserves both paragraphs, link, emphasis, and citation.
+$q_to_c = mcp_call( 'transform-block', array( 'pageId' => $p10_ll, 'blockRef' => $r10_ll['blocks'][0]['blockRef'], 'targetType' => 'callout', 'version' => $r10_ll['version'] ) );
+mcp_assert( 'wp-mem/callout' === $q_to_c['toBlockName'], '#10 quote converted to callout' );
+mcp_assert( 'Team Handbook' === $q_to_c['block']['attrs']['citation'], '#10 quote citation preserved on quote->callout' );
+mcp_assert( 2 === count( $q_to_c['block']['innerBlocks'] ), '#10 multi-paragraph quote innerBlocks preserved on quote->callout' );
+mcp_assert( false !== strpos( $q_to_c['block']['innerBlocks'][0]['innerHtml'], '<strong>core</strong>' ) && false !== strpos( $q_to_c['block']['innerBlocks'][0]['innerHtml'], 'https://docs.example.com/guide' ), '#10 inline emphasis and link preserved on quote->callout' );
+
+$c_to_q = mcp_call( 'transform-block', array( 'pageId' => $p10_ll, 'blockRef' => $q_to_c['block']['blockRef'], 'targetType' => 'quote', 'version' => $q_to_c['version'] ) );
+mcp_assert( 'core/quote' === $c_to_q['toBlockName'] && 'Team Handbook' === $c_to_q['block']['attrs']['citation'], '#10 citation preserved on callout->quote round-trip' );
+mcp_assert( 2 === count( $c_to_q['block']['innerBlocks'] ) && 'Follow rollout steps.' === $c_to_q['block']['innerBlocks'][1]['text'], '#10 all paragraphs preserved on callout->quote round-trip' );
+mcp_assert( false !== strpos( $c_to_q['block']['innerBlocks'][0]['innerHtml'], 'https://docs.example.com/guide' ), '#10 link preserved on callout->quote round-trip' );
+
+// Ordered nested List -> Checklist -> List preserves ordered flag, nesting depth, and inline link/emphasis.
+$l_to_cl = mcp_call( 'transform-block', array( 'pageId' => $p10_ll, 'blockRef' => $r10_ll['blocks'][1]['blockRef'], 'targetType' => 'checklist', 'version' => $c_to_q['version'] ) );
+mcp_assert( 'wp-mem/checklist' === $l_to_cl['toBlockName'] && true === ( $l_to_cl['block']['attrs']['ordered'] ?? false ), '#10 ordered list flag preserved on list->checklist' );
+mcp_assert( 3 === count( $l_to_cl['block']['attrs']['items'] ), '#10 nested list flattened with depth on list->checklist' );
+mcp_assert( 1 === ( $l_to_cl['block']['attrs']['items'][1]['depth'] ?? 0 ), '#10 nested sublist item depth preserved on list->checklist' );
+mcp_assert( false !== strpos( $l_to_cl['block']['attrs']['items'][1]['html'], '<em>check</em>' ) && false !== strpos( $l_to_cl['block']['attrs']['items'][1]['html'], 'https://docs.example.com/sub' ), '#10 nested sublist emphasis and link preserved on list->checklist' );
+
+$cl_to_l = mcp_call( 'transform-block', array( 'pageId' => $p10_ll, 'blockRef' => $l_to_cl['block']['blockRef'], 'targetType' => 'list', 'version' => $l_to_cl['version'] ) );
+mcp_assert( 'core/list' === $cl_to_l['toBlockName'] && true === $cl_to_l['block']['attrs']['ordered'], '#10 checklist->list restores ordered list (<ol>)' );
+mcp_assert( 2 === count( $cl_to_l['block']['innerBlocks'] ) && 1 === count( $cl_to_l['block']['innerBlocks'][0]['innerBlocks'] ), '#10 checklist->list restores nested sublist block structure' );
+mcp_assert( 'core/list' === $cl_to_l['block']['innerBlocks'][0]['innerBlocks'][0]['blockName'], '#10 nested sublist restored as core/list' );
+mcp_assert( false !== strpos( $cl_to_l['block']['innerBlocks'][0]['innerBlocks'][0]['innerBlocks'][0]['innerHtml'], 'https://docs.example.com/sub' ), '#10 nested sublist link restored on checklist->list' );
+
+// Lossy callout (contains nested non-paragraph block) -> paragraph must be declined cleanly without altering post.
+$raw10_ll = get_post( $p10_ll )->post_content;
+mcp_denied( 'transform-block', array( 'pageId' => $p10_ll, 'blockRef' => $r10_ll['blocks'][2]['blockRef'], 'targetType' => 'paragraph', 'version' => $cl_to_l['version'] ), 400 );
+mcp_assert( get_post( $p10_ll )->post_content === $raw10_ll, '#10 lossy callout->paragraph rejected without altering saved content' );
+
+wp_set_current_user( 3 );
+mcp_denied( 'transform-block', array( 'pageId' => $p10_ll, 'blockRef' => $c_to_q['block']['blockRef'], 'targetType' => 'callout' ), 403 );
+wp_set_current_user( 1 );
 mcp_feature( 10 );
 
 // ============================================================================
@@ -502,6 +696,28 @@ $raw13      = get_post( $p13 )->post_content;
 $rendered13 = wp_mem_document_render_content( get_post( $p13 ) );
 mcp_assert( false === strpos( $raw13, '<script>' ) && false === strpos( $rendered13, '<script>' ), '#13 snippet must never become executable markup' );
 mcp_assert( false !== strpos( $raw13, '&amp;amp;' ), '#13 literal &amp; entity must be escaped in storage' );
+
+// Verify long line, Gutenberg numeric entities, and <br> line breaks round-trip verbatim through REST/MCP reads.
+$long_line_snippet = "const url = \"https://example.test/api[0]\";\n  const payload = \"" . str_repeat( 'a', 200 ) . "\";";
+$p13_long = $blocks_make_page(
+	'Long Code Snippet',
+	'<!-- wp:code --><pre class="wp-block-code"><code>const url = "https:&#47;&#47;example.test/api&#91;0&#93;";<br />  const payload = "' . str_repeat( 'a', 200 ) . '";</code></pre><!-- /wp:code -->'
+);
+$r13_long = mcp_call( 'get-document-blocks', array( 'pageId' => $p13_long ) );
+mcp_assert( $long_line_snippet === $r13_long['blocks'][0]['text'], '#13 long line with Gutenberg numeric entities and <br> extracts verbatim' );
+
+$p13_private = $blocks_make_page( 'Private Code', "<!-- wp:code --><pre class=\"wp-block-code\"><code>secret()</code></pre><!-- /wp:code -->", 'private' );
+wp_set_current_user( 3 );
+$reader_code_doc = mcp_call( 'get-document', array( 'pageId' => $p13 ) );
+mcp_assert(
+	str_contains( $reader_code_doc['html'], 'wp-block-code' )
+	&& str_contains( $reader_code_doc['html'], '<code>' )
+	&& str_contains( $reader_code_doc['html'], '&amp;amp;' ),
+	'#13 authorized reader gets literal code block through get-document'
+);
+mcp_denied( 'get-document-blocks', array( 'pageId' => $p13 ), 403 );
+mcp_denied( 'get-document', array( 'pageId' => $p13_private ), 403 );
+wp_set_current_user( 1 );
 mcp_feature( 13 );
 
 // ============================================================================
@@ -638,6 +854,21 @@ $tbl_del_row = mcp_call(
 mcp_assert( 2 === $tbl_del_row['table']['rowCount'], '#14 delete-row removes targeted body row' );
 
 mcp_denied( 'edit-table-block', array( 'pageId' => $p14, 'operation' => 'delete-column', 'blockRef' => $tbl_ref, 'columnIndex' => 99 ), 400 );
+
+// Verify rendered document retains thead/tbody/tfoot markup and enforces capability restrictions.
+$doc14 = mcp_call( 'get-document', array( 'pageId' => $p14 ) );
+mcp_assert(
+	str_contains( $doc14['html'], '<thead><tr><th>Plan</th><th>Price</th><th>SLA</th></tr></thead>' )
+	&& str_contains( $doc14['html'], '<tfoot><tr><td>Summary</td><td>$25</td><td>N/A</td></tr></tfoot>' ),
+	'#14 get-document preserves table header and footer markup'
+);
+$p14_private = $blocks_make_page( 'Private Table', get_post( $p14 )->post_content, 'private' );
+wp_set_current_user( 3 );
+$reader_doc14 = mcp_call( 'get-document', array( 'pageId' => $p14 ) );
+mcp_assert( str_contains( $reader_doc14['html'], 'wp-block-table' ) && str_contains( $reader_doc14['html'], '<td>Free</td>' ), '#14 authorized reader sees updated table cells through get-document' );
+mcp_denied( 'edit-table-block', array( 'pageId' => $p14, 'operation' => 'update-cell', 'blockRef' => $tbl_ref, 'section' => 'body', 'rowIndex' => 0, 'columnIndex' => 1, 'value' => 'Hacked' ), 403 );
+mcp_denied( 'get-document', array( 'pageId' => $p14_private ), 403 );
+wp_set_current_user( 1 );
 mcp_feature( 14 );
 
 // ============================================================================
