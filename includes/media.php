@@ -6,13 +6,14 @@
  * Keeps standard WordPress attachment posts and metadata intact:
  * - Unrelated Media Library uploads and uploads to explicitly public pages stay
  *   in WordPress's standard public uploads directory (preserving public reuse).
- * - Uploads to private, draft, pending, future, password-protected workspace
+ * - On self-hosted sites, uploads to private, draft, pending, future, password-protected workspace
  *   documents, databases, or records are written strictly to protected storage
  *   outside the webroot (WP_MEM_PRIVATE_MEDIA_DIR or outside-webroot SQLite
  *   state directory) and delivered only through the authenticated,
  *   per-object-authorized endpoint (`/?wp_mem_media=<id>`).
- * - When protected storage outside the webroot cannot be enforced, private
- *   uploads fail closed instead of silently writing bytes to public uploads.
+ * - WordPress.com uses standard uploads with a direct URL warning unless a
+ *   private directory is explicitly configured. Required protection, including
+ *   private backup restores, never falls back to public storage on failure.
  *
  * Loads safely in isolation under CLI unit tests without WordPress bootstrapped.
  *
@@ -336,7 +337,7 @@ function wp_mem_media_parse_range_header( string $header, int $total_size ): ?ar
  *
  * Supports two modes:
  * - action = 'upload': decides whether an upload must use protected private storage
- *   outside the webroot, stays in public uploads (unrelated or explicitly public page),
+ *   outside the webroot, stays in standard uploads (public page, WordPress.com or unrelated),
  *   or must fail closed when protected storage cannot be enforced.
  * - action = 'deliver': decides HTTP status (200/401/403), metadata exposure, caching,
  *   and Content-Disposition for private, shared, revoked, expired, password-locked,
@@ -366,7 +367,7 @@ function wp_mem_media_evaluate_policy( array $context ): array {
 		$storage_available = ! empty( $context['protectedStorageAvailable'] );
 
 		$is_workspace_parent = $parent_id > 0 && in_array( $parent_type, $workspace_types, true );
-		$requires_private    = $explicit_private || ( $is_workspace_parent && ! $is_public_parent );
+		$requires_private    = $explicit_private || ( $is_workspace_parent && ! $is_public_parent && empty( $context['wpcomUploads'] ) );
 
 		if ( ! $requires_private ) {
 			return array(
@@ -532,6 +533,64 @@ function wp_mem_media_evaluate_pdf_preview( array $context ): array {
 // =========================================================================
 
 /**
+ * Match Jetpack Status Host::is_wpcom_platform() without requiring Jetpack.
+ * A domain name, Jetpack connection or another Atomic host is insufficient.
+ */
+function wp_mem_media_is_wpcom_host(): bool {
+	return ( defined( 'IS_WPCOM' ) && true === IS_WPCOM )
+		|| ( defined( 'ATOMIC_SITE_ID' ) && ATOMIC_SITE_ID
+			&& defined( 'ATOMIC_CLIENT_ID' ) && ATOMIC_CLIENT_ID
+			&& defined( 'WPCOMSH__PLUGIN_FILE' ) && WPCOMSH__PLUGIN_FILE );
+}
+
+/** Respect explicit private storage even if it is currently unavailable. */
+function wp_mem_media_uses_wpcom_uploads(): bool {
+	if ( ! wp_mem_media_is_wpcom_host() || defined( 'WP_MEM_PRIVATE_MEDIA_DIR' ) ) {
+		return false;
+	}
+	return ! function_exists( 'apply_filters' ) || '' === apply_filters( 'wp_mem_private_media_dir', '' );
+}
+
+function wp_mem_media_upload_warning(): string {
+	return wp_mem_media_uses_wpcom_uploads()
+		? __( 'Anyone with the file URL can open it on a public site, even if the page is private. Avoid uploading confidential files.', 'wp-mem' )
+		: '';
+}
+
+/** Core uses this hook in both the Media Library dialog and the standalone uploader. */
+function wp_mem_media_render_upload_warning(): void {
+	$warning = wp_mem_media_upload_warning();
+	if ( '' !== $warning && current_user_can( 'upload_files' ) ) {
+		printf( '<div class="notice notice-warning inline" role="alert"><p>%s</p></div>', esc_html( $warning ) );
+	}
+}
+
+/** Files can be dropped on the Media Library grid without opening its upload panel. */
+function wp_mem_media_library_warning(): void {
+	if ( 'upload' === get_current_screen()->id ) {
+		wp_mem_media_render_upload_warning();
+		remove_action( 'pre-upload-ui', 'wp_mem_media_render_upload_warning' );
+	}
+}
+
+/** Direct editor uploads (including drops and pastes) skip the Media Library. */
+function wp_mem_media_enqueue_upload_warning(): void {
+	$warning = wp_mem_media_upload_warning();
+	if ( '' === $warning || ! current_user_can( 'upload_files' ) ) {
+		return;
+	}
+	$handle = 'wp-mem-media-warning';
+	wp_enqueue_script(
+		$handle,
+		WP_MEM_URL . 'assets/admin/media-warning.js',
+		array( 'wp-api-fetch', 'wp-components', 'wp-element', 'wp-i18n' ),
+		(string) filemtime( WP_MEM_DIR . 'assets/admin/media-warning.js' ),
+		true
+	);
+	wp_localize_script( $handle, 'wpMemMediaPrivacy', array( 'warning' => $warning ) );
+}
+
+/**
  * Inspect whether protected private media storage is configured and enforceable.
  *
  * Prefers WP_MEM_PRIVATE_MEDIA_DIR outside the webroot, falling back to a sibling
@@ -547,7 +606,7 @@ function wp_mem_media_private_storage_status(): array {
 	if ( defined( 'WP_MEM_PRIVATE_MEDIA_DIR' ) && is_string( WP_MEM_PRIVATE_MEDIA_DIR ) && '' !== trim( WP_MEM_PRIVATE_MEDIA_DIR ) ) {
 		$candidate = rtrim( WP_MEM_PRIVATE_MEDIA_DIR, '/\\' );
 		$source    = 'constant';
-	} elseif ( defined( 'DB_PATH' ) && is_string( DB_PATH ) && '' !== DB_PATH && wp_mem_media_is_outside_webroot( dirname( DB_PATH ) ) ) {
+	} elseif ( ! wp_mem_media_is_wpcom_host() && defined( 'DB_PATH' ) && is_string( DB_PATH ) && '' !== DB_PATH && wp_mem_media_is_outside_webroot( dirname( DB_PATH ) ) ) {
 		$candidate = rtrim( dirname( DB_PATH ), '/\\' ) . '/wp-mem-private-media';
 		$source    = 'sqlite_state';
 	}
@@ -698,7 +757,7 @@ function wp_mem_media_is_public_document( $post ): bool {
 }
 
 /**
- * Determine whether an upload attached to $parent_id must use protected private storage.
+ * Determine whether a workspace parent requires permission checks on its attachment metadata.
  *
  * Returns false for unattached Media Library uploads (parent_id = 0), unrelated post types,
  * and explicitly public password-free pages/posts.
@@ -706,7 +765,7 @@ function wp_mem_media_is_public_document( $post ): bool {
  * @param int $parent_id Candidate parent post ID.
  * @return bool
  */
-function wp_mem_media_parent_requires_private_storage( int $parent_id ): bool {
+function wp_mem_media_has_nonpublic_parent( int $parent_id ): bool {
 	if ( $parent_id <= 0 || ! function_exists( 'get_post' ) ) {
 		return false;
 	}
@@ -721,6 +780,10 @@ function wp_mem_media_parent_requires_private_storage( int $parent_id ): bool {
 		return false;
 	}
 	return ! wp_mem_media_is_public_document( $parent );
+}
+
+function wp_mem_media_parent_requires_private_storage( int $parent_id ): bool {
+	return wp_mem_media_has_nonpublic_parent( $parent_id ) && ! wp_mem_media_uses_wpcom_uploads();
 }
 
 /**
@@ -1241,7 +1304,7 @@ function wp_mem_media_rest_after_callbacks( $response, $handler, $request ) {
 		}
 		$must_guard = wp_mem_media_is_private_stored( (int) $att->ID )
 			|| 'private' === $att->post_status
-			|| wp_mem_media_parent_requires_private_storage( (int) $att->post_parent );
+			|| wp_mem_media_has_nonpublic_parent( (int) $att->post_parent );
 
 		if ( $must_guard && ! wp_mem_media_can_deliver_attachment( $att ) ) {
 			$changed = true;
@@ -1740,7 +1803,7 @@ function wp_mem_media_sync_document_visibility( $post_id, $post, $update, $befor
 		return;
 	}
 	// Only act when the document is now non-public and was previously public.
-	if ( wp_mem_media_is_public_document( $post ) ) {
+	if ( wp_mem_media_is_public_document( $post ) || wp_mem_media_uses_wpcom_uploads() ) {
 		return;
 	}
 	$was_public = ( $before instanceof WP_Post )
@@ -2095,7 +2158,7 @@ function wp_mem_media_guard_attachment_template(): void {
 	}
 	$must_guard = wp_mem_media_is_private_stored( (int) $att->ID )
 		|| 'private' === $att->post_status
-		|| wp_mem_media_parent_requires_private_storage( (int) $att->post_parent );
+		|| wp_mem_media_has_nonpublic_parent( (int) $att->post_parent );
 
 	if ( ! $must_guard || wp_mem_media_can_deliver_attachment( $att ) ) {
 		return;
@@ -2164,6 +2227,9 @@ function wp_mem_media_filter_rendered_block( string $block_content, array $block
 }
 
 if ( function_exists( 'add_action' ) ) {
+	add_action( 'pre-upload-ui', 'wp_mem_media_render_upload_warning' );
+	add_action( 'admin_notices', 'wp_mem_media_library_warning' );
+	add_action( 'enqueue_block_editor_assets', 'wp_mem_media_enqueue_upload_warning' );
 	add_action( 'parse_request', 'wp_mem_media_handle_request', 0 );
 	add_action( 'template_redirect', 'wp_mem_media_guard_attachment_template', 0 );
 	add_action( 'add_attachment', 'wp_mem_media_on_add_attachment', 1 );
