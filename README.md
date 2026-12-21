@@ -1,16 +1,16 @@
 # wp-mem · Notion parity
 
-[wp-mem 0.0.8](https://github.com/WEELO-Factory/wp-mem/tree/c1bec4c19b029c8597c4da8019383954b0ba342f) · 2026-12-21 07:20 UTC · [Refresh runs](https://github.com/WEELO-Factory/wp-mem/actions/workflows/parity.yml) · [History](https://github.com/WEELO-Factory/wp-mem/commits/parity/) · [Download interactive dashboard](https://github.com/WEELO-Factory/wp-mem/raw/refs/heads/parity/index.html)
+[wp-mem 0.0.8](https://github.com/WEELO-Factory/wp-mem/tree/c1bec4c19b029c8597c4da8019383954b0ba342f) · 2026-12-21 12:12 UTC · [Refresh runs](https://github.com/WEELO-Factory/wp-mem/actions/workflows/parity.yml) · [History](https://github.com/WEELO-Factory/wp-mem/commits/parity/) · [Download interactive dashboard](https://github.com/WEELO-Factory/wp-mem/raw/refs/heads/parity/index.html)
 
-**13 of 326 verified** · 88 features tracked · 87 issues completed · 172/255 QA checks confirmed
+**13 of 326 verified** · 88 features tracked · 86 issues completed · 171/255 QA checks confirmed
 
 ![Parity status by scope, with exact counts in the following table](overview.svg)
 
 | Scope | Features | Verified | Needs QA | Open | Gap | Untracked |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| All features | 326 | **13** | 74 | 0 | 1 | 238 |
-| Launch | 88 | **13** | 74 | 0 | 1 | 0 |
-| Must-have | 73 | **13** | 59 | 0 | 1 | 0 |
+| All features | 326 | **13** | 73 | 0 | 2 | 238 |
+| Launch | 88 | **13** | 73 | 0 | 2 | 0 |
+| Must-have | 73 | **13** | 58 | 0 | 2 | 0 |
 | Nice-to-have | 185 | **0** | 0 | 0 | 0 | 185 |
 | Settings & admin | 68 | **0** | 15 | 0 | 0 | 53 |
 
@@ -24,6 +24,7 @@ A completed issue needs a passing test, completed QA checklist and `parity:verif
 
 | Notion | Feature | Status | WP core | Tests passed | QA checks | GitHub |
 | --- | --- | --- | --- | ---: | ---: | --- |
+| [316](https://www.notion.com/product/all-features#feature-7J4tUQdChQRCG1baJNM2Mt) | A shared wiki for team knowledge | Gap | [Partial](https://wordpress.org/documentation/article/create-pages/) | 4/4 | 2/3 | [#38](https://github.com/WEELO-Factory/wp-mem/issues/38) |
 | [326](https://www.notion.com/product/all-features#feature-1VETkqm7VIj88P7oVcc0fp) | Bring in a ZIP archive | Gap | [No](https://wordpress.org/documentation/article/tools-import-screen/) | 8/8 | 1/3 | [#70](https://github.com/WEELO-Factory/wp-mem/issues/70) |
 
 ## Launch queue
@@ -79,7 +80,7 @@ Every launch feature has an issue.
 | [322](https://www.notion.com/product/all-features#feature-5m127cCsf2FLiLAy7sOjxB) | Search across the workspace | Verified | [Partial](https://developer.wordpress.org/rest-api/reference/search-results/) | 9/9 | 2/2 | [#35](https://github.com/WEELO-Factory/wp-mem/issues/35) |
 | [261](https://www.notion.com/product/all-features#feature-6Oq7rZYadocf6DP9q58op5) | Narrow search by person, date or content type | Needs QA | [Partial](https://wordpress.org/documentation/article/posts-screen/) | 5/5 | 2/2 | [#36](https://github.com/WEELO-Factory/wp-mem/issues/36) |
 | [240](https://www.notion.com/product/all-features#feature-jD24fZQecgSdhj6FcAOiM) | Jump to a page from the keyboard | Verified | [Yes](https://wordpress.org/documentation/article/site-editor-command-palette/) | 3/3 | 3/3 | [#37](https://github.com/WEELO-Factory/wp-mem/issues/37) |
-| [316](https://www.notion.com/product/all-features#feature-7J4tUQdChQRCG1baJNM2Mt) | A shared wiki for team knowledge | Needs QA | [Partial](https://wordpress.org/documentation/article/create-pages/) | 4/4 | 3/3 | [#38](https://github.com/WEELO-Factory/wp-mem/issues/38) |
+| [316](https://www.notion.com/product/all-features#feature-7J4tUQdChQRCG1baJNM2Mt) | A shared wiki for team knowledge | Gap | [Partial](https://wordpress.org/documentation/article/create-pages/) | 4/4 | 2/3 | [#38](https://github.com/WEELO-Factory/wp-mem/issues/38) |
 | [143](https://www.notion.com/product/all-features#feature-4ZRlyqZkohewCJtWkxE3E8) | In-product help and documentation | Needs QA | [Yes](https://wordpress.org/documentation/article/dashboard-screen/) | 5/5 | 2/3 | [#39](https://github.com/WEELO-Factory/wp-mem/issues/39) |
 
 </details>
