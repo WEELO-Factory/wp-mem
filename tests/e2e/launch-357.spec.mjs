@@ -1,4 +1,4 @@
-import { test, expect } from './fixtures.mjs';
+import { test, expect, fillFreshLogin } from './fixtures.mjs';
 import { PDF_BYTES } from './media.mjs';
 
 const BLOCK = (text) => `<!-- wp:paragraph --><p>${text}</p><!-- /wp:paragraph -->`;
@@ -76,8 +76,7 @@ test('#357 fresh email recipient completes guest onboarding from captured mail, 
     // Sign out and return later using the newly established guest credentials.
     await guest.locator('#wp-mem-switch').getByRole('link', { name: 'Log out' }).click();
     await expect(guest.locator('#loginform')).toBeVisible();
-    await guest.locator('#user_login').fill(guestEmail);
-    await guest.locator('#user_pass').fill(guestPass);
+    await fillFreshLogin(guest, guestEmail, guestPass);
     await guest.locator('#wp-submit').click();
 
     await expect(guest.locator('#wm-sidebar')).toBeVisible();
@@ -246,8 +245,7 @@ test('#357 existing account signs in without duplicate onboarding and revoked in
     await expect(readerBrowser.locator('#wp-mem-guest-form')).toHaveCount(0);
     await expect(readerBrowser.locator('.message')).toContainText(/already exists/i);
 
-    await readerBrowser.locator('#user_login').fill('reader');
-    await readerBrowser.locator('#user_pass').fill(process.env.WP_MEM_E2E_PASSWORD);
+    await fillFreshLogin(readerBrowser, 'reader');
     await readerBrowser.locator('#wp-submit').click();
 
     await expect(readerBrowser.locator('#wm-sidebar')).toBeVisible();
@@ -408,8 +406,7 @@ test('#357 database invitations and share links open the database route for new 
     await readerBrowser.goto(readerInviteUrl);
     await expect(readerBrowser.locator('#loginform')).toBeVisible();
     await expect(readerBrowser.locator('#wp-mem-guest-form')).toHaveCount(0);
-    await readerBrowser.locator('#user_login').fill('reader');
-    await readerBrowser.locator('#user_pass').fill(process.env.WP_MEM_E2E_PASSWORD);
+    await fillFreshLogin(readerBrowser, 'reader');
     await readerBrowser.locator('#wp-submit').click();
 
     await expect(readerBrowser.locator('#wm-sidebar')).toBeVisible();
