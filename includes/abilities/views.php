@@ -37,7 +37,7 @@ function wp_mem_mcp_views_filter_rule_schema(): array {
 		array(
 			'field' => wp_mem_mcp_string( 'Database schema field ID.' ),
 			'op'    => wp_mem_mcp_string(
-				'Typed operator: text(eq,neq,contains,not_contains,is_empty,is_not_empty); boolean(eq,neq,is_empty,is_not_empty); number(eq,neq,gt,gte,lt,lte,is_empty,is_not_empty); date(on,before,after,on_or_before,on_or_after,is_empty,is_not_empty); person(eq,neq,is_me,is_not_me,is_empty,is_not_empty); status(eq,neq,in,is_empty,is_not_empty); tags/relation(contains,not_contains,is_empty,is_not_empty).',
+				'Typed operator: text(eq,neq,contains,not_contains,is_empty,is_not_empty); boolean(eq,neq,is_empty,is_not_empty); number(eq,neq,gt,gte,lt,lte,is_empty,is_not_empty); date(on,before,after,on_or_before,on_or_after,is_empty,is_not_empty); person(eq,neq,is_me,is_not_me,is_empty,is_not_empty); status(eq,neq,in,not_in,is_empty,is_not_empty); tags/relation(contains,not_contains,is_empty,is_not_empty).',
 				array(
 					'eq',
 					'neq',
@@ -55,6 +55,7 @@ function wp_mem_mcp_views_filter_rule_schema(): array {
 					'is_me',
 					'is_not_me',
 					'in',
+					'not_in',
 					'is_empty',
 					'is_not_empty',
 				)
@@ -62,7 +63,7 @@ function wp_mem_mcp_views_filter_rule_schema(): array {
 			'value' => array(
 				'type'        => array( 'string', 'number', 'boolean', 'null', 'array' ),
 				'items'       => array( 'type' => array( 'string', 'number' ) ),
-				'description' => 'Filter comparison value. Omit or pass empty string for is_empty, is_not_empty, is_me and is_not_me. Pass an array of status strings for op "in".',
+				'description' => 'Filter comparison value. Omit or pass empty string for is_empty, is_not_empty, is_me and is_not_me. Pass an array of status strings for op "in" or "not_in".',
 			),
 		),
 		array( 'field', 'op' )
@@ -98,6 +99,7 @@ function wp_mem_mcp_views_field_schema(): array {
 			'name'              => wp_mem_mcp_string( 'Display label.' ),
 			'type'              => wp_mem_mcp_string( 'Field type.', wp_mem_databases_allowed_field_types() ),
 			'options'           => wp_mem_mcp_list( wp_mem_mcp_string() ),
+			'required'          => array( 'type' => 'boolean' ),
 			'default'           => array( 'type' => array( 'string', 'number', 'boolean', 'array', 'null' ) ),
 			'targetDb'          => array( 'type' => 'integer', 'minimum' => 0 ),
 			'reciprocalFieldId' => wp_mem_mcp_string(),
@@ -140,9 +142,11 @@ function wp_mem_mcp_views_view_schema(): array {
 function wp_mem_mcp_views_preset_schema(): array {
 	return wp_mem_mcp_object(
 		array(
-			'id'      => wp_mem_mcp_string( 'Preset identifier.' ),
-			'name'    => wp_mem_mcp_string( 'Preset display name.' ),
-			'filters' => wp_mem_mcp_list( wp_mem_mcp_views_filter_rule_schema() ),
+			'id'         => wp_mem_mcp_string( 'Preset identifier.' ),
+			'name'       => wp_mem_mcp_string( 'Preset display name.' ),
+			'visibility' => wp_mem_mcp_string( 'Visibility scope.', array( 'shared', 'private' ) ),
+			'ownerId'    => array( 'type' => 'integer', 'minimum' => 0 ),
+			'filters'    => wp_mem_mcp_list( wp_mem_mcp_views_filter_rule_schema() ),
 		),
 		array( 'id', 'name', 'filters' )
 	);
@@ -429,31 +433,44 @@ function wp_mem_mcp_views_find_view( array $all_views, string $view_id ): ?array
  * @return array<string, mixed>|WP_Error
  */
 function wp_mem_mcp_views_check_view_read( WP_Post $db, string $view_id ) {
-	if ( ! wp_mem_mcp_views_is_safe_id( $view_id ) ) {
+	$schema = wp_mem_databases_get_schema( $db->ID );
+	return wp_mem_databases_resolve_requested_view( (int) $db->ID, $schema, $view_id );
+}
+
+/**
+ * Strictly validate that a presetId exists on the given database and is visible to the current user (#51).
+ *
+ * @param WP_Post $db        Readable database post.
+ * @param string  $preset_id Non-empty preset ID.
+ * @return array<string, mixed>|WP_Error
+ */
+function wp_mem_mcp_views_check_preset_read( WP_Post $db, string $preset_id ) {
+	if ( ! wp_mem_mcp_views_is_safe_id( $preset_id ) ) {
 		return new WP_Error(
-			'invalid_view_id',
-			__( 'Invalid view identifier.', 'wp-mem' ),
+			'invalid_preset_id',
+			__( 'Invalid preset identifier.', 'wp-mem' ),
 			array( 'status' => 422 )
 		);
 	}
-	$schema    = wp_mem_databases_get_schema( $db->ID );
-	$all_views = wp_mem_databases_get_all_views( $db->ID, $schema );
-	$view      = wp_mem_mcp_views_find_view( $all_views, $view_id );
-	if ( null === $view ) {
-		return new WP_Error(
-			'wp_mem_view_not_found',
-			__( 'View not found in this database.', 'wp-mem' ),
-			array( 'status' => 404 )
-		);
+	$schema = wp_mem_databases_get_schema( $db->ID );
+	foreach ( wp_mem_databases_get_all_presets( $db->ID ) as $preset ) {
+		if ( ! is_array( $preset ) || (string) ( $preset['id'] ?? '' ) !== $preset_id ) {
+			continue;
+		}
+		if ( 'private' === (string) ( $preset['visibility'] ?? 'shared' ) && (int) ( $preset['ownerId'] ?? 0 ) !== get_current_user_id() ) {
+			return new WP_Error(
+				'wp_mem_preset_forbidden',
+				__( 'You do not have access to this private preset.', 'wp-mem' ),
+				array( 'status' => 403 )
+			);
+		}
+		return wp_mem_databases_format_preset( $preset, $schema );
 	}
-	if ( 'private' === (string) ( $view['visibility'] ?? 'shared' ) && (int) ( $view['ownerId'] ?? 0 ) !== get_current_user_id() ) {
-		return new WP_Error(
-			'wp_mem_view_forbidden',
-			__( 'You do not have access to this private view.', 'wp-mem' ),
-			array( 'status' => 403 )
-		);
-	}
-	return $view;
+	return new WP_Error(
+		'wp_mem_preset_not_found',
+		__( 'Quick filter preset not found in this database.', 'wp-mem' ),
+		array( 'status' => 404 )
+	);
 }
 
 /**
@@ -503,13 +520,13 @@ function wp_mem_mcp_views_validate_filters( array $raw_filters, array $schema ) 
 			continue;
 		}
 
-		if ( 'in' === $op ) {
+		if ( in_array( $op, array( 'in', 'not_in' ), true ) ) {
 			$list = is_array( $val ) ? $val : array_map( 'trim', explode( ',', (string) $val ) );
 			$list = array_values( array_filter( array_map( 'strval', $list ), static fn( $item ) => '' !== $item ) );
 			if ( empty( $list ) || count( $list ) > 50 ) {
 				return new WP_Error(
 					'invalid_filter_value',
-					__( 'Status "in" filter requires between 1 and 50 values.', 'wp-mem' ),
+					__( 'Status multi-value filter requires between 1 and 50 values.', 'wp-mem' ),
 					array( 'status' => 422 )
 				);
 			}
@@ -518,7 +535,7 @@ function wp_mem_mcp_views_validate_filters( array $raw_filters, array $schema ) 
 			continue;
 		}
 
-		$str_val = is_array( $val ) ? '' : (string) $val;
+		$str_val = is_array( $val ) ? '' : ( is_bool( $val ) ? ( $val ? 'true' : 'false' ) : (string) $val );
 		if ( mb_strlen( $str_val ) > 200 ) {
 			return new WP_Error(
 				'invalid_filter_value',
@@ -551,7 +568,7 @@ function wp_mem_mcp_views_validate_filters( array $raw_filters, array $schema ) 
 					array( 'status' => 422 )
 				);
 			}
-			$rule['value'] = in_array( strtolower( $str_val ), array( 'true', '1' ), true ) ? 'true' : 'false';
+			$rule['value'] = in_array( strtolower( $str_val ), array( 'true', '1' ), true );
 		} elseif ( 'person' === $type || 'relation' === $type ) {
 			if ( ! ctype_digit( $str_val ) || (int) $str_val <= 0 ) {
 				return new WP_Error(
@@ -765,8 +782,15 @@ function wp_mem_mcp_views_build_groups( array $records, string $group_by, array 
 		} elseif ( 'person' === $type ) {
 			$uid = is_numeric( $val ) ? (int) $val : 0;
 			if ( $uid > 0 ) {
-				$key   = (string) $uid;
-				$label = $people_map[ $uid ] ?? sprintf( __( 'User #%d', 'wp-mem' ), $uid );
+				$key = (string) $uid;
+				if ( isset( $people_map[ $uid ] ) && '' !== $people_map[ $uid ] ) {
+					$label = $people_map[ $uid ];
+				} else {
+					$user  = get_userdata( $uid );
+					$label = $user && '' !== (string) $user->display_name
+						? (string) $user->display_name
+						: sprintf( __( 'User #%d', 'wp-mem' ), $uid );
+				}
 			}
 		} elseif ( 'tags' === $type ) {
 			if ( is_array( $val ) && ! empty( $val ) ) {
@@ -936,11 +960,11 @@ function wp_mem_mcp_views_build_projection(
  * @return array<string, mixed>
  */
 function wp_mem_mcp_views_describe_embed( array $entry, bool $include_records ): array {
-	$attrs       = is_array( $entry['attrs'] ?? null ) ? $entry['attrs'] : array();
-	$db_id       = (int) ( $attrs['databaseId'] ?? 0 );
-	$view_id     = sanitize_text_field( (string) ( $attrs['viewId'] ?? '' ) );
-	$layout      = sanitize_key( (string) ( $attrs['layout'] ?? '' ) );
-	$per_page    = max( 1, min( 100, (int) ( $attrs['perPage'] ?? 25 ) ) );
+	$norm        = wp_mem_databases_normalize_embed_attributes( is_array( $entry['attrs'] ?? null ) ? $entry['attrs'] : array() );
+	$db_id       = $norm['databaseId'];
+	$view_id     = $norm['viewId'];
+	$layout      = $norm['layout'];
+	$per_page    = $norm['perPage'];
 	$embed_index = (int) ( $entry['embedIndex'] ?? 0 );
 	$block_index = (int) ( $entry['blockIndex'] ?? 0 );
 
@@ -1124,6 +1148,103 @@ function wp_mem_mcp_views_can_read_db( array $input ) {
 			return $checked;
 		}
 	}
+	$preset_id = (string) ( $input['presetId'] ?? '' );
+	if ( '' !== $preset_id && wp_mem_mcp_views_is_safe_id( $preset_id ) ) {
+		$checked_preset = wp_mem_mcp_views_check_preset_read( $db, $preset_id );
+		if ( is_wp_error( $checked_preset ) && 403 === (int) ( $checked_preset->get_error_data()['status'] ?? 0 ) ) {
+			return $checked_preset;
+		}
+	}
+	return true;
+}
+
+/**
+ * Permission callback for creating a quick filter preset (#51).
+ * Readers may create private presets; shared presets require edit access.
+ *
+ * @param array<string, mixed> $input Input parameters.
+ * @return bool|WP_Error
+ */
+function wp_mem_mcp_views_can_create_preset( array $input ) {
+	$db_id = (int) ( $input['databaseId'] ?? 0 );
+	if ( $db_id <= 0 ) {
+		return true;
+	}
+	$db = wp_mem_databases_load_db_or_error( $db_id, 'read' );
+	if ( is_wp_error( $db ) ) {
+		return 403 === (int) ( $db->get_error_data()['status'] ?? 0 ) ? $db : true;
+	}
+	$visibility = (string) ( $input['visibility'] ?? 'shared' );
+	if ( 'private' !== $visibility && ! wp_mem_databases_can_edit_post( $db ) ) {
+		return new WP_Error(
+			'wp_mem_preset_forbidden',
+			__( 'Only editors may create shared quick filters.', 'wp-mem' ),
+			array( 'status' => 403 )
+		);
+	}
+	return true;
+}
+
+/**
+ * Permission callback for updating or deleting a quick filter preset (#51).
+ *
+ * @param array<string, mixed> $input Input parameters.
+ * @return bool|WP_Error
+ */
+function wp_mem_mcp_views_can_mutate_preset( array $input ) {
+	$db_id = (int) ( $input['databaseId'] ?? 0 );
+	if ( $db_id <= 0 ) {
+		return true;
+	}
+	$db = wp_mem_databases_load_db_or_error( $db_id, 'read' );
+	if ( is_wp_error( $db ) ) {
+		return 403 === (int) ( $db->get_error_data()['status'] ?? 0 ) ? $db : true;
+	}
+	$preset_id = (string) ( $input['presetId'] ?? '' );
+	if ( '' === $preset_id || ! wp_mem_mcp_views_is_safe_id( $preset_id ) ) {
+		return true;
+	}
+	$preset = null;
+	foreach ( wp_mem_databases_get_all_presets( $db->ID ) as $candidate ) {
+		if ( is_array( $candidate ) && (string) ( $candidate['id'] ?? '' ) === $preset_id ) {
+			$preset = $candidate;
+			break;
+		}
+	}
+	if ( null === $preset ) {
+		return true;
+	}
+	$is_priv  = 'private' === (string) ( $preset['visibility'] ?? 'shared' );
+	$owner_id = (int) ( $preset['ownerId'] ?? 0 );
+	$uid      = get_current_user_id();
+	if ( $is_priv ) {
+		if ( $owner_id !== $uid ) {
+			return new WP_Error(
+				'wp_mem_preset_forbidden',
+				__( 'You do not have access to this private preset.', 'wp-mem' ),
+				array( 'status' => 403 )
+			);
+		}
+		if ( 'shared' === (string) ( $input['visibility'] ?? '' ) && ! wp_mem_databases_can_edit_post( $db ) ) {
+			return new WP_Error(
+				'wp_mem_preset_forbidden',
+				__( 'Only a database editor can share a preset.', 'wp-mem' ),
+				array( 'status' => 403 )
+			);
+		}
+	} elseif ( ! wp_mem_databases_can_edit_post( $db ) ) {
+		return new WP_Error(
+			'wp_mem_preset_forbidden',
+			__( 'You do not have permission to modify this shared preset.', 'wp-mem' ),
+			array( 'status' => 403 )
+		);
+	} elseif ( 'private' === (string) ( $input['visibility'] ?? '' ) && ( $owner_id <= 0 || $owner_id !== $uid ) ) {
+		return new WP_Error(
+			'wp_mem_preset_forbidden',
+			__( 'Only the owner can make this preset private.', 'wp-mem' ),
+			array( 'status' => 403 )
+		);
+	}
 	return true;
 }
 
@@ -1240,6 +1361,60 @@ function wp_mem_mcp_views_can_mutate_view( array $input ) {
 // -----------------------------------------------------------------------------
 
 /**
+ * Repair an unavailable view without removing its block. Resolve the old view
+ * server-side so callers never need the ID of an inaccessible saved view.
+ */
+function wp_mem_mcp_views_repair_embed( WP_Post $page, array $input, string $next_view_id ) {
+	if ( '' === $next_view_id || isset( $input['position'] ) || isset( $input['perPage'] ) || isset( $input['layout'] ) ) {
+		return new WP_Error( 'invalid_embed_repair', __( 'Select a replacement view and omit insertion settings.', 'wp-mem' ), array( 'status' => 422 ) );
+	}
+
+	$index = (int) $input['replaceEmbedIndex'];
+	$raw   = array();
+	wp_mem_mcp_views_collect_embeds( wp_mem_mcp_views_parse_blocks( $page->post_content ), $raw );
+	$entry = $raw[ $index ] ?? null;
+	$db_id = (int) $input['databaseId'];
+	if ( ! $entry || (int) ( $entry['attrs']['databaseId'] ?? 0 ) !== $db_id ) {
+		return new WP_Error( 'wp_mem_embed_not_found', __( 'Matching embedded database block not found on this page.', 'wp-mem' ), array( 'status' => 404 ) );
+	}
+	$current = wp_mem_mcp_views_describe_embed( $entry, false );
+	if ( 'view_unavailable' !== $current['reason'] ) {
+		return new WP_Error( 'wp_mem_embed_changed', __( 'This block no longer needs a replacement view. List the embedded databases again.', 'wp-mem' ), array( 'status' => 409 ) );
+	}
+
+	// The editor route counts only blocks with the same database and previous view.
+	$previous   = trim( (string) ( $entry['attrs']['viewId'] ?? '' ) );
+	$occurrence = 0;
+	foreach ( array_slice( $raw, 0, $index ) as $before ) {
+		if ( (int) ( $before['attrs']['databaseId'] ?? 0 ) === $db_id && trim( (string) ( $before['attrs']['viewId'] ?? '' ) ) === $previous ) {
+			++$occurrence;
+		}
+	}
+	$result = wp_mem_mcp_request(
+		'PATCH',
+		'/documents/' . $page->ID . '/embed',
+		array(
+			'databaseId'     => $db_id,
+			'previousViewId' => $previous,
+			'occurrence'     => $occurrence,
+			'viewId'         => $next_view_id,
+		)
+	);
+	if ( is_wp_error( $result ) ) {
+		return $result;
+	}
+	$list = wp_mem_mcp_views_exec_list_embedded_databases( array( 'pageId' => $page->ID, 'includeRecords' => false ) );
+	if ( is_wp_error( $list ) ) {
+		return $list;
+	}
+	return $list + array(
+		'blockIndex' => $entry['blockIndex'],
+		'embedIndex' => $index,
+		'embed'      => $list['embeds'][ $index ],
+	);
+}
+
+/**
  * Execute callback for embed-database (#43, #44).
  *
  * @param array<string, mixed> $input Validated input.
@@ -1263,6 +1438,10 @@ function wp_mem_mcp_views_exec_embed_database( array $input ) {
 		if ( is_wp_error( $checked_view ) ) {
 			return $checked_view;
 		}
+	}
+
+	if ( array_key_exists( 'replaceEmbedIndex', $input ) ) {
+		return wp_mem_mcp_views_repair_embed( $page, $input, $view_id );
 	}
 
 	$layout = strtolower( trim( (string) ( $input['layout'] ?? '' ) ) );
@@ -1514,18 +1693,9 @@ function wp_mem_mcp_views_exec_query_view( array $input ) {
 
 	$preset_id = trim( (string) ( $input['presetId'] ?? '' ) );
 	if ( '' !== $preset_id ) {
-		if ( ! wp_mem_mcp_views_is_safe_id( $preset_id ) ) {
-			return new WP_Error( 'invalid_preset_id', __( 'Invalid preset identifier.', 'wp-mem' ), array( 'status' => 422 ) );
-		}
-		$found_preset = false;
-		foreach ( wp_mem_databases_get_presets( $db->ID ) as $preset ) {
-			if ( (string) ( $preset['id'] ?? '' ) === $preset_id ) {
-				$found_preset = true;
-				break;
-			}
-		}
-		if ( ! $found_preset ) {
-			return new WP_Error( 'wp_mem_preset_not_found', __( 'Quick filter preset not found in this database.', 'wp-mem' ), array( 'status' => 404 ) );
+		$checked_preset = wp_mem_mcp_views_check_preset_read( $db, $preset_id );
+		if ( is_wp_error( $checked_preset ) ) {
+			return $checked_preset;
 		}
 	}
 
@@ -2005,9 +2175,17 @@ function wp_mem_mcp_views_exec_list_presets( array $input ) {
  */
 function wp_mem_mcp_views_exec_create_preset( array $input ) {
 	$db_id = (int) ( $input['databaseId'] ?? 0 );
-	$db    = wp_mem_databases_load_db_or_error( $db_id, 'edit' );
+	$db    = wp_mem_databases_load_db_or_error( $db_id, 'read' );
 	if ( is_wp_error( $db ) ) {
 		return $db;
+	}
+
+	$visibility = (string) ( $input['visibility'] ?? 'shared' );
+	if ( ! in_array( $visibility, array( 'shared', 'private' ), true ) ) {
+		return new WP_Error( 'invalid_visibility', __( 'Visibility must be shared or private.', 'wp-mem' ), array( 'status' => 422 ) );
+	}
+	if ( 'shared' === $visibility && ! wp_mem_databases_can_edit_post( $db ) ) {
+		return new WP_Error( 'wp_mem_preset_forbidden', __( 'Only editors may create shared quick filters.', 'wp-mem' ), array( 'status' => 403 ) );
 	}
 
 	$name = sanitize_text_field( (string) ( $input['name'] ?? '' ) );
@@ -2031,10 +2209,78 @@ function wp_mem_mcp_views_exec_create_preset( array $input ) {
 		'POST',
 		'/databases/' . $db_id . '/presets',
 		array(
-			'name'    => $name,
-			'filters' => $filters,
+			'name'       => $name,
+			'visibility' => $visibility,
+			'filters'    => $filters,
 		)
 	);
+	if ( is_wp_error( $res ) ) {
+		return $res;
+	}
+
+	return array(
+		'databaseId' => $db_id,
+		'preset'     => $res['preset'],
+		'presets'    => is_array( $res['presets'] ?? null ) ? array_values( $res['presets'] ) : array(),
+	);
+}
+
+/**
+ * Execute callback for update-preset (#51).
+ *
+ * @param array<string, mixed> $input Validated input.
+ * @return array<string, mixed>|WP_Error
+ */
+function wp_mem_mcp_views_exec_update_preset( array $input ) {
+	$db_id     = (int) ( $input['databaseId'] ?? 0 );
+	$preset_id = trim( (string) ( $input['presetId'] ?? '' ) );
+	if ( ! wp_mem_mcp_views_is_safe_id( $preset_id ) ) {
+		return new WP_Error( 'invalid_preset_id', __( 'Invalid preset identifier.', 'wp-mem' ), array( 'status' => 422 ) );
+	}
+
+	$db = wp_mem_databases_load_db_or_error( $db_id, 'read' );
+	if ( is_wp_error( $db ) ) {
+		return $db;
+	}
+
+	$schema = wp_mem_databases_get_schema( $db->ID );
+	$body   = array();
+
+	if ( array_key_exists( 'name', $input ) ) {
+		$name = sanitize_text_field( (string) $input['name'] );
+		if ( '' === trim( $name ) ) {
+			return new WP_Error( 'invalid_preset', __( 'Preset name is required.', 'wp-mem' ), array( 'status' => 422 ) );
+		}
+		if ( mb_strlen( $name ) > 120 ) {
+			return new WP_Error( 'invalid_preset', __( 'Preset name must be at most 120 characters.', 'wp-mem' ), array( 'status' => 422 ) );
+		}
+		$body['name'] = $name;
+	}
+
+	if ( array_key_exists( 'visibility', $input ) ) {
+		$vis = (string) $input['visibility'];
+		if ( ! in_array( $vis, array( 'shared', 'private' ), true ) ) {
+			return new WP_Error( 'invalid_visibility', __( 'Visibility must be shared or private.', 'wp-mem' ), array( 'status' => 422 ) );
+		}
+		$body['visibility'] = $vis;
+	}
+
+	if ( array_key_exists( 'filters', $input ) ) {
+		$filters = wp_mem_mcp_views_validate_filters( is_array( $input['filters'] ) ? $input['filters'] : array(), $schema );
+		if ( is_wp_error( $filters ) ) {
+			return $filters;
+		}
+		if ( empty( $filters ) ) {
+			return new WP_Error( 'invalid_preset', __( 'Add at least one filter rule before saving a preset.', 'wp-mem' ), array( 'status' => 422 ) );
+		}
+		$body['filters'] = $filters;
+	}
+
+	if ( empty( $body ) ) {
+		return new WP_Error( 'empty_update', __( 'Provide a preset name, visibility or filter rules to update.', 'wp-mem' ), array( 'status' => 422 ) );
+	}
+
+	$res = wp_mem_mcp_request( 'PATCH', '/databases/' . $db_id . '/presets/' . $preset_id, $body );
 	if ( is_wp_error( $res ) ) {
 		return $res;
 	}
@@ -2059,20 +2305,9 @@ function wp_mem_mcp_views_exec_delete_preset( array $input ) {
 		return new WP_Error( 'invalid_preset_id', __( 'Invalid preset identifier.', 'wp-mem' ), array( 'status' => 422 ) );
 	}
 
-	$db = wp_mem_databases_load_db_or_error( $db_id, 'edit' );
+	$db = wp_mem_databases_load_db_or_error( $db_id, 'read' );
 	if ( is_wp_error( $db ) ) {
 		return $db;
-	}
-
-	$exists = false;
-	foreach ( wp_mem_databases_get_presets( $db->ID ) as $preset ) {
-		if ( (string) ( $preset['id'] ?? '' ) === $preset_id ) {
-			$exists = true;
-			break;
-		}
-	}
-	if ( ! $exists ) {
-		return new WP_Error( 'wp_mem_preset_not_found', __( 'Quick filter preset not found in this database.', 'wp-mem' ), array( 'status' => 404 ) );
 	}
 
 	$res = wp_mem_mcp_request( 'DELETE', '/databases/' . $db_id . '/presets/' . $preset_id );
@@ -2095,16 +2330,17 @@ function wp_mem_mcp_views_exec_delete_preset( array $input ) {
 wp_mem_mcp_register(
 	'embed-database',
 	array( 43, 44 ),
-	'Embed a database view in a document',
-	'Insert a native wp-mem/database block linked to an accessible source database and optional visible saved view inside an editable document without copying records. Returns the inserted embed metadata and all embeds on the page.',
+	'Embed a database view or repair an unavailable view',
+	'Insert a linked database block in an editable document. To repair an unavailable view in place, pass replaceEmbedIndex from list-embedded-databases and a readable viewId. This preserves the layout, page size and surrounding blocks.',
 	'write',
 	array(
-		'pageId'     => wp_mem_mcp_id( 'Editable workspace document ID to insert the database block into.' ),
-		'databaseId' => wp_mem_mcp_id( 'Readable source database ID to link.' ),
-		'viewId'     => array( 'type' => 'string', 'maxLength' => 64, 'description' => 'Optional accessible saved view ID belonging to databaseId. Omit to use the database default view.' ),
-		'layout'     => wp_mem_mcp_string( 'Optional layout override for the embedded view.', wp_mem_mcp_views_layouts() ),
-		'perPage'    => array( 'type' => 'integer', 'minimum' => 1, 'maximum' => 100, 'description' => 'Optional rows per page (1-100, default 25).' ),
-		'position'   => array( 'type' => 'integer', 'minimum' => 0, 'description' => 'Optional 0-based top-level block insertion index; defaults to appending at the end.' ),
+		'pageId'            => wp_mem_mcp_id( 'Editable workspace document ID to insert the database block into.' ),
+		'databaseId'        => wp_mem_mcp_id( 'Readable source database ID to link.' ),
+		'viewId'            => array( 'type' => 'string', 'maxLength' => 64, 'description' => 'Optional accessible saved view ID belonging to databaseId. Omit to use the database default view.' ),
+		'layout'            => wp_mem_mcp_string( 'Optional layout override for the embedded view.', wp_mem_mcp_views_layouts() ),
+		'perPage'           => array( 'type' => 'integer', 'minimum' => 1, 'maximum' => 100, 'description' => 'Optional rows per page (1-100, default 25).' ),
+		'position'          => array( 'type' => 'integer', 'minimum' => 0, 'description' => 'Optional 0-based top-level block insertion index; defaults to appending at the end.' ),
+		'replaceEmbedIndex' => array( 'type' => 'integer', 'minimum' => 0, 'description' => 'Repair only this zero-based embedIndex with reason view_unavailable. Provide viewId and omit position, layout and perPage.' ),
 	),
 	array( 'pageId', 'databaseId' ),
 	'wp_mem_mcp_views_exec_embed_database',
@@ -2164,7 +2400,7 @@ wp_mem_mcp_register(
 	'query-view',
 	array( 45, 46, 47, 48, 50, 51, 52, 53, 58 ),
 	'Query a database view and layout projection',
-	'Query a readable database using an accessible saved view or layout (table, list, grid, board, calendar) with typed filters, viewer-relative quick presets, database-scoped search across titles/properties/bodies, multi-field sorting, grouping, bounded pagination (1-100 per page), and independent board lane cursors.',
+	'Query a readable database using an accessible saved view or layout (table, list, grid, board, calendar) with typed filters, viewer-relative quick presets, database-scoped search across titles/properties/visible relation and person labels/bodies, multi-field sorting, grouping, bounded pagination (1-100 per page), and independent board lane cursors.',
 	'read',
 	array(
 		'databaseId'     => wp_mem_mcp_id( 'Readable source database ID.' ),
@@ -2184,8 +2420,8 @@ wp_mem_mcp_register(
 			'items'       => wp_mem_mcp_views_sort_rule_schema(),
 			'description' => 'Optional ordered sort rules (at most 12). Ties break deterministically by record ID ascending.',
 		),
-		'groupBy'        => wp_mem_mcp_string( 'Optional schema field ID to group table/list/grid records by, or empty string to ungroup.' ),
-		'statusField'    => wp_mem_mcp_string( 'Optional status field ID for board layout lanes.' ),
+		'groupBy'        => wp_mem_mcp_string( 'Optional schema field ID to group table/list/grid records by, or empty string to ungroup. Board lanes group by a status field via statusField.' ),
+		'statusField'    => wp_mem_mcp_string( 'Optional status field ID for board layout lanes (must be a status field; optional status fields can be cleared to "" for Unassigned).' ),
 		'dateField'      => wp_mem_mcp_string( 'Optional date field ID for calendar layout plotting.' ),
 		'month'          => array( 'type' => 'string', 'pattern' => '^\d{4}-\d{2}$', 'description' => 'Optional calendar month in YYYY-MM format (defaults to current UTC month).' ),
 		'search'         => array( 'type' => 'string', 'maxLength' => 200, 'description' => 'Optional bounded search query matched across record titles, properties and page bodies within this database only.' ),
@@ -2407,11 +2643,12 @@ wp_mem_mcp_register(
 	'create-preset',
 	array( 51 ),
 	'Create a quick filter preset',
-	'Save a reusable named quick filter preset with validated typed filter rules on an editable database.',
+	'Save a reusable named quick filter preset with validated typed filter rules on a readable database. Readers may create private presets; database editors may create shared presets.',
 	'write',
 	array(
-		'databaseId' => wp_mem_mcp_id( 'Editable source database ID.' ),
+		'databaseId' => wp_mem_mcp_id( 'Readable source database ID.' ),
 		'name'       => array( 'type' => 'string', 'minLength' => 1, 'maxLength' => 120, 'description' => 'Display name for the quick filter preset.' ),
+		'visibility' => wp_mem_mcp_string( 'shared (editors only, default) or private (visible only to creator).', array( 'shared', 'private' ) ),
 		'filters'    => array(
 			'type'     => 'array',
 			'minItems' => 1,
@@ -2421,7 +2658,35 @@ wp_mem_mcp_register(
 	),
 	array( 'databaseId', 'name', 'filters' ),
 	'wp_mem_mcp_views_exec_create_preset',
-	'wp_mem_mcp_views_can_edit_db',
+	'wp_mem_mcp_views_can_create_preset',
+	array(
+		'databaseId' => wp_mem_mcp_id(),
+		'preset'     => wp_mem_mcp_views_preset_schema(),
+		'presets'    => wp_mem_mcp_list( wp_mem_mcp_views_preset_schema() ),
+	)
+);
+
+wp_mem_mcp_register(
+	'update-preset',
+	array( 51 ),
+	'Update a quick filter preset',
+	'Rename or modify filter rules and visibility of a saved quick filter preset without altering views, other presets or records. Private presets may only be changed by their owner; shared presets require database edit access.',
+	'set',
+	array(
+		'databaseId' => wp_mem_mcp_id( 'Source database ID.' ),
+		'presetId'   => array( 'type' => 'string', 'minLength' => 1, 'maxLength' => 64, 'description' => 'Saved preset ID to update.' ),
+		'name'       => array( 'type' => 'string', 'minLength' => 1, 'maxLength' => 120, 'description' => 'Updated display name for the quick filter preset.' ),
+		'visibility' => wp_mem_mcp_string( 'Visibility scope.', array( 'shared', 'private' ) ),
+		'filters'    => array(
+			'type'     => 'array',
+			'minItems' => 1,
+			'maxItems' => 25,
+			'items'    => wp_mem_mcp_views_filter_rule_schema(),
+		),
+	),
+	array( 'databaseId', 'presetId' ),
+	'wp_mem_mcp_views_exec_update_preset',
+	'wp_mem_mcp_views_can_mutate_preset',
 	array(
 		'databaseId' => wp_mem_mcp_id(),
 		'preset'     => wp_mem_mcp_views_preset_schema(),
@@ -2433,15 +2698,15 @@ wp_mem_mcp_register(
 	'delete-preset',
 	array( 51 ),
 	'Delete a quick filter preset',
-	'Delete a saved quick filter preset from an editable database without altering any records.',
+	'Delete a saved quick filter preset without altering views, other presets or records. Private presets may only be deleted by their owner; shared presets require database edit access.',
 	'delete',
 	array(
-		'databaseId' => wp_mem_mcp_id( 'Editable source database ID.' ),
+		'databaseId' => wp_mem_mcp_id( 'Source database ID.' ),
 		'presetId'   => array( 'type' => 'string', 'minLength' => 1, 'maxLength' => 64, 'description' => 'Saved preset ID to delete.' ),
 	),
 	array( 'databaseId', 'presetId' ),
 	'wp_mem_mcp_views_exec_delete_preset',
-	'wp_mem_mcp_views_can_edit_db',
+	'wp_mem_mcp_views_can_mutate_preset',
 	array(
 		'databaseId'      => wp_mem_mcp_id(),
 		'deleted'         => array( 'type' => 'boolean' ),

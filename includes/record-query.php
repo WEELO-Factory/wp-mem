@@ -99,15 +99,16 @@ function wp_mem_index_predicate( $rule, $type ) {
 	$op = $rule['op'];
 	$value = $rule['value'] ?? '';
 	$condition = $wpdb->prepare( 'v.db_id=m.db_id AND v.record_id=m.record_id AND v.field_key=%s', $rule['field'] );
-	$negative = in_array( $op, array( 'not_contains', 'is_not_me', 'is_empty' ), true );
+	$negative = in_array( $op, array( 'not_contains', 'not_in', 'is_not_me', 'is_empty' ), true );
 	if ( ! in_array( $op, array( 'is_empty', 'is_not_empty' ), true ) ) {
 		if ( in_array( $op, array( 'is_me', 'is_not_me' ), true ) ) {
 			$value = get_current_user_id();
 		}
-		if ( 'in' === $op ) {
-			$list = is_array( $value ) ? $value : array_map( 'trim', explode( ',', $value ) );
+		if ( 'in' === $op || 'not_in' === $op ) {
+			$list = is_array( $value ) ? $value : array_map( 'trim', explode( ',', (string) $value ) );
+			$list = array_values( array_filter( array_map( 'strval', $list ), static fn( $item ) => '' !== $item ) );
 			if ( ! $list ) {
-				return '0=1';
+				return 'in' === $op ? '0=1' : '1=1';
 			}
 			$condition .= $wpdb->prepare( ' AND v.text_value IN (' . implode( ',', array_fill( 0, count( $list ), '%s' ) ) . ')', $list );
 		} elseif ( 'text' === $type && in_array( $op, array( 'contains', 'not_contains' ), true ) ) {
@@ -123,7 +124,8 @@ function wp_mem_index_predicate( $rule, $type ) {
 				}
 			}
 			if ( 'boolean' === $type ) {
-				$value = in_array( $value, array( 'true', '1', true, 1 ), true ) ? 1 : 0;
+				$bool_val = is_string( $value ) ? strtolower( trim( $value ) ) : $value;
+				$value    = in_array( $bool_val, array( 'true', '1', true, 1 ), true ) ? 1 : 0;
 			}
 			if ( in_array( $type, array( 'number', 'boolean', 'person', 'relation' ), true ) ) {
 				$condition .= $wpdb->prepare( " AND v.num_value $operator %.17f", (float) $value );
@@ -178,9 +180,37 @@ function wp_mem_index_matches( $db_id, $schema, $filters, $sort, $search, $windo
 		}
 	}
 	if ( '' !== $search ) {
-		$like = '%' . $wpdb->esc_like( $search ) . '%';
-		$where[] = $wpdb->prepare( "(LOWER(p.post_title) LIKE LOWER(%s) OR LOWER(p.post_content) LIKE LOWER(%s) OR EXISTS
-			(SELECT 1 FROM $table v WHERE v.record_id=m.record_id AND LOWER(v.text_value) LIKE LOWER(%s)))", $like, $like, $like );
+		$like           = '%' . $wpdb->esc_like( $search ) . '%';
+		$search_clauses = array(
+			$wpdb->prepare( 'LOWER(p.post_title) LIKE LOWER(%s)', $like ),
+			$wpdb->prepare( 'LOWER(p.post_content) LIKE LOWER(%s)', $like ),
+			$wpdb->prepare( "EXISTS (SELECT 1 FROM $table v WHERE v.db_id=m.db_id AND v.record_id=m.record_id AND LOWER(v.text_value) LIKE LOWER(%s))", $like ),
+		);
+		$rel_fields    = array();
+		$person_fields = array();
+		foreach ( $schema as $field ) {
+			$ftype = (string) ( $field['type'] ?? '' );
+			if ( 'relation' === $ftype && ! empty( $field['id'] ) ) {
+				$rel_fields[] = (string) $field['id'];
+			} elseif ( 'person' === $ftype && ! empty( $field['id'] ) ) {
+				$person_fields[] = (string) $field['id'];
+			}
+		}
+		if ( ! empty( $rel_fields ) ) {
+			$rel_in           = implode( ',', array_fill( 0, count( $rel_fields ), '%s' ) );
+			$search_clauses[] = $wpdb->prepare(
+				"EXISTS (SELECT 1 FROM $table rv INNER JOIN $wpdb->posts rp ON rp.ID=rv.num_value WHERE rv.db_id=m.db_id AND rv.record_id=m.record_id AND rv.field_key IN ($rel_in) AND rv.num_value>0 AND rp.post_type IN ('wp_mem_record','page') AND rp.post_status IN ('publish','private','draft','pending','future') AND LOWER(rp.post_title) LIKE LOWER(%s))",
+				array_merge( $rel_fields, array( $like ) )
+			);
+		}
+		if ( ! empty( $person_fields ) ) {
+			$person_in        = implode( ',', array_fill( 0, count( $person_fields ), '%s' ) );
+			$search_clauses[] = $wpdb->prepare(
+				"EXISTS (SELECT 1 FROM $table pv INNER JOIN $wpdb->users pu ON pu.ID=pv.num_value WHERE pv.db_id=m.db_id AND pv.record_id=m.record_id AND pv.field_key IN ($person_in) AND pv.num_value>0 AND LOWER(pu.display_name) LIKE LOWER(%s))",
+				array_merge( $person_fields, array( $like ) )
+			);
+		}
+		$where[] = '(' . implode( ' OR ', $search_clauses ) . ')';
 	}
 	$core = array( 'title' => 'p.post_title', 'createdAt' => 'p.post_date_gmt', 'modifiedAt' => 'p.post_modified_gmt', 'id' => 'p.ID' );
 	foreach ( array_values( $sort ) as $i => $rule ) {

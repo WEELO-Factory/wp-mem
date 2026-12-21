@@ -295,7 +295,7 @@ function wp_mem_databases_operators_by_type() {
 		'number'   => array( 'eq', 'neq', 'gt', 'gte', 'lt', 'lte', 'is_empty', 'is_not_empty' ),
 		'date'     => array( 'on', 'before', 'after', 'on_or_before', 'on_or_after', 'is_empty', 'is_not_empty' ),
 		'person'   => array( 'eq', 'neq', 'is_me', 'is_not_me', 'is_empty', 'is_not_empty' ),
-		'status'   => array( 'eq', 'neq', 'in', 'is_empty', 'is_not_empty' ),
+		'status'   => array( 'eq', 'neq', 'in', 'not_in', 'is_empty', 'is_not_empty' ),
 		'tags'     => array( 'contains', 'not_contains', 'is_empty', 'is_not_empty' ),
 		'relation' => array( 'contains', 'not_contains', 'is_empty', 'is_not_empty' ),
 	);
@@ -466,18 +466,21 @@ function wp_mem_databases_default_views( $schema, $owner_id ) {
 /**
  * Default quick filter presets for a new database.
  *
- * @param array<int, array<string, mixed>> $schema Database schema.
+ * @param array<int, array<string, mixed>> $schema   Database schema.
+ * @param int                              $owner_id Creator user ID.
  * @return array<int, array<string, mixed>>
  */
-function wp_mem_databases_default_presets( $schema ) {
-	$by_id = wp_mem_databases_schema_map( $schema );
+function wp_mem_databases_default_presets( $schema, $owner_id = 0 ) {
+	$by_id   = wp_mem_databases_schema_map( $schema );
 	$presets = array();
 
 	if ( isset( $by_id['owner'], $by_id['status'] ) ) {
 		$presets[] = array(
-			'id'      => 'preset_my_open',
-			'name'    => __( 'My open items', 'wp-mem' ),
-			'filters' => array(
+			'id'         => 'preset_my_open',
+			'name'       => __( 'My open items', 'wp-mem' ),
+			'visibility' => 'shared',
+			'ownerId'    => max( 0, (int) $owner_id ),
+			'filters'    => array(
 				array(
 					'field' => 'owner',
 					'op'    => 'is_me',
@@ -531,6 +534,54 @@ function wp_mem_databases_view_link( $db_id, $view_id = '' ) {
 }
 
 /**
+ * Normalize stored filter rules against the current schema (prune stale fields
+ * and normalize boolean operands stored by earlier releases).
+ *
+ * @param array<int, mixed>                $filters Stored filter rules.
+ * @param array<int, array<string, mixed>> $schema  Database schema.
+ * @return array<int, array<string, mixed>>
+ */
+function wp_mem_databases_normalize_filter_rules( $filters, $schema ) {
+	if ( ! is_array( $filters ) ) {
+		return array();
+	}
+	$map   = wp_mem_databases_schema_map( $schema );
+	$unary = array( 'is_empty', 'is_not_empty', 'is_me', 'is_not_me' );
+	$clean = array();
+	foreach ( $filters as $rule ) {
+		if ( ! is_array( $rule ) ) {
+			continue;
+		}
+		$field_id = (string) ( $rule['field'] ?? '' );
+		$op       = (string) ( $rule['op'] ?? '' );
+		if ( '' === $field_id || ! isset( $map[ $field_id ] ) ) {
+			continue;
+		}
+		$type  = (string) ( $map[ $field_id ]['type'] ?? 'text' );
+		$value = $rule['value'] ?? '';
+		if ( in_array( $op, $unary, true ) ) {
+			$value = '';
+		} elseif ( 'boolean' === $type ) {
+			$checked = wp_mem_databases_validate_field_value( $map[ $field_id ], $value );
+			$value   = $checked['ok'] && is_bool( $checked['value'] ) ? $checked['value'] : false;
+		} elseif ( in_array( $op, array( 'in', 'not_in' ), true ) ) {
+			$list  = is_array( $value ) ? $value : array_map( 'trim', explode( ',', (string) $value ) );
+			$value = array_values( array_filter( array_map( 'strval', $list ), static fn( $item ) => '' !== $item ) );
+		} elseif ( is_bool( $value ) ) {
+			$value = $value ? 'true' : 'false';
+		} elseif ( ! is_array( $value ) ) {
+			$value = (string) $value;
+		}
+		$clean[] = array(
+			'field' => $field_id,
+			'op'    => $op,
+			'value' => $value,
+		);
+	}
+	return $clean;
+}
+
+/**
  * Attach derived presentation fields (effectiveLayout and workspace link) to a saved view.
  *
  * @param array<string, mixed>             $view   Saved view array.
@@ -539,6 +590,7 @@ function wp_mem_databases_view_link( $db_id, $view_id = '' ) {
  * @return array<string, mixed>
  */
 function wp_mem_databases_format_view( $view, $db_id, $schema ) {
+	$view['filters']         = wp_mem_databases_normalize_filter_rules( $view['filters'] ?? array(), $schema );
 	$view['effectiveLayout'] = wp_mem_databases_resolve_layout( $view['layout'] ?? 'table', $schema );
 	$view['link']            = wp_mem_databases_view_link( (int) $db_id, (string) ( $view['id'] ?? '' ) );
 	return $view;
@@ -642,7 +694,11 @@ function wp_mem_databases_validate_schema( $raw_fields ) {
 			'default' => $item['default'] ?? null,
 		);
 
-		if ( 'relation' === $type ) {
+	if ( array_key_exists( 'required', $item ) && ! empty( $item['required'] ) ) {
+		$field['required'] = true;
+	}
+
+	if ( 'relation' === $type ) {
 			$target_db = (int) ( $item['targetDb'] ?? 0 );
 			$target_post = $target_db > 0 ? get_post( $target_db ) : null;
 			if ( ! ( $target_post instanceof WP_Post ) || 'wp_mem_db' !== $target_post->post_type || ! wp_mem_databases_can_read_post( $target_post ) ) {
@@ -661,7 +717,7 @@ function wp_mem_databases_validate_schema( $raw_fields ) {
 			}
 		}
 
-		if ( null !== $field['default'] ) {
+		if ( null !== $field['default'] && '' !== $field['default'] ) {
 			$checked = wp_mem_databases_validate_field_value( $field, $field['default'] );
 			if ( ! $checked['ok'] ) {
 				return new WP_Error( 'invalid_field_default', $checked['error'], array( 'status' => 422 ) );
@@ -672,6 +728,99 @@ function wp_mem_databases_validate_schema( $raw_fields ) {
 	}
 
 	return $normalized;
+}
+
+/**
+ * Normalize a block layout override string to a supported layout key, or empty string when absent/unsupported (#43).
+ *
+ * @param mixed $layout Raw layout override.
+ * @return string '' | 'table' | 'list' | 'grid' | 'board' | 'calendar'
+ */
+function wp_mem_databases_normalize_embed_layout( $layout ) {
+	if ( ! is_scalar( $layout ) || is_bool( $layout ) ) {
+		return '';
+	}
+	$normalized = strtolower( trim( (string) $layout ) );
+	if ( 'gallery' === $normalized ) {
+		return 'grid';
+	}
+	return in_array( $normalized, array( 'table', 'list', 'grid', 'board', 'calendar' ), true ) ? $normalized : '';
+}
+
+/**
+ * Normalize an embedded database block's perPage value within safe numeric bounds (1–100) (#43).
+ *
+ * @param mixed $raw     Raw perPage attribute.
+ * @param int   $default Fallback page size when absent or non-numeric.
+ * @return int
+ */
+function wp_mem_databases_normalize_embed_per_page( $raw, $default = 25 ) {
+	$fallback = max( 1, min( 100, (int) $default ) );
+	if ( null === $raw || '' === $raw || is_bool( $raw ) || ! is_numeric( $raw ) ) {
+		return $fallback;
+	}
+	$value = (float) $raw;
+	if ( ! is_finite( $value ) ) {
+		return $fallback;
+	}
+	return max( 1, min( 100, (int) $value ) );
+}
+
+/**
+ * Normalize embedded wp-mem/database block attributes consistently across server rendering and MCP (#43, #44).
+ *
+ * @param array<string, mixed> $attributes Raw block attributes.
+ * @return array{databaseId: int, viewId: string, layout: string, perPage: int}
+ */
+function wp_mem_databases_normalize_embed_attributes( $attributes ) {
+	$attrs = is_array( $attributes ) ? $attributes : array();
+	return array(
+		'databaseId' => max( 0, (int) ( $attrs['databaseId'] ?? 0 ) ),
+		'viewId'     => trim( sanitize_text_field( (string) ( $attrs['viewId'] ?? '' ) ) ),
+		'layout'     => wp_mem_databases_normalize_embed_layout( $attrs['layout'] ?? '' ),
+		'perPage'    => wp_mem_databases_normalize_embed_per_page( $attrs['perPage'] ?? null, 25 ),
+	);
+}
+
+/**
+ * Validate a requested saved view ID against a database's views and current user visibility (#44, #48).
+ * Never falls back silently for unknown, deleted, invalid, or another user's private view IDs.
+ *
+ * @param int                              $db_id   Database post ID.
+ * @param array<int, array<string, mixed>> $schema  Database schema.
+ * @param string                           $view_id Requested view identifier (empty selects default).
+ * @return array<string, mixed>|null|WP_Error Null when empty, matched view array when accessible, or WP_Error.
+ */
+function wp_mem_databases_resolve_requested_view( $db_id, $schema, $view_id ) {
+	$view_id = trim( (string) $view_id );
+	if ( '' === $view_id ) {
+		return null;
+	}
+	if ( ! wp_mem_databases_is_safe_view_id( $view_id ) ) {
+		return new WP_Error(
+			'invalid_view_id',
+			__( 'Invalid view identifier.', 'wp-mem' ),
+			array( 'status' => 422 )
+		);
+	}
+	$all_views = wp_mem_databases_get_all_views( (int) $db_id, $schema );
+	foreach ( $all_views as $candidate ) {
+		if ( (string) ( $candidate['id'] ?? '' ) === $view_id ) {
+			if ( 'private' === (string) ( $candidate['visibility'] ?? 'shared' ) && (int) ( $candidate['ownerId'] ?? 0 ) !== get_current_user_id() ) {
+				return new WP_Error(
+					'wp_mem_view_forbidden',
+					__( 'You do not have access to this private view.', 'wp-mem' ),
+					array( 'status' => 403 )
+				);
+			}
+			return $candidate;
+		}
+	}
+	return new WP_Error(
+		'wp_mem_view_not_found',
+		__( 'View not found in this database.', 'wp-mem' ),
+		array( 'status' => 404 )
+	);
 }
 
 /**
@@ -800,7 +949,18 @@ function wp_mem_databases_resolve_title_field_id( $db_id, $schema ) {
 function wp_mem_databases_validate_field_value( $field, $value ) {
 	$type = (string) ( $field['type'] ?? 'text' );
 
-	if ( null === $value || '' === $value ) {
+	$is_empty = ( null === $value || '' === $value || ( in_array( $type, array( 'tags', 'relation' ), true ) && is_array( $value ) && empty( $value ) ) );
+	if ( $is_empty ) {
+		if ( ! empty( $field['required'] ) ) {
+			return array(
+				'ok'    => false,
+				'value' => null,
+				'error' => sprintf(
+					__( '%s is required and cannot be cleared.', 'wp-mem' ),
+					(string) ( $field['name'] ?? $field['id'] ?? __( 'This field', 'wp-mem' ) )
+				),
+			);
+		}
 		if ( 'tags' === $type || 'relation' === $type ) {
 			return array( 'ok' => true, 'value' => array(), 'error' => '' );
 		}
@@ -1011,26 +1171,59 @@ function wp_mem_databases_validate_filters( $raw_filters, $schema ) {
 			);
 		}
 
-		$value = $rule['value'] ?? '';
-		if ( ( ! is_scalar( $value ) && 'in' !== $op ) || ( is_array( $value ) && count( array_filter( $value, 'is_scalar' ) ) !== count( $value ) ) ) {
+		$value    = $rule['value'] ?? '';
+		$is_multi = in_array( $op, array( 'in', 'not_in' ), true );
+		$is_unary = in_array( $op, array( 'is_empty', 'is_not_empty', 'is_me', 'is_not_me' ), true );
+		if ( ! $is_unary && ( ( ! is_scalar( $value ) && ! $is_multi ) || ( is_array( $value ) && count( array_filter( $value, 'is_scalar' ) ) !== count( $value ) ) ) ) {
 			return new WP_Error( 'invalid_filter_value', __( 'Invalid filter value.', 'wp-mem' ), array( 'status' => 422 ) );
 		}
-		if ( is_bool( $value ) ) {
-			$value = $value ? 'true' : 'false';
-		}
-		if ( ! in_array( $op, array( 'is_empty', 'is_not_empty', 'is_me', 'is_not_me' ), true ) ) {
-			if ( 'date' === $type && '' !== (string) $value && ! wp_mem_databases_is_valid_date( (string) $value ) ) {
+
+		if ( $is_unary ) {
+			$normalized = '';
+		} elseif ( $is_multi ) {
+			$list = is_array( $value ) ? $value : array_map( 'trim', explode( ',', (string) $value ) );
+			$list = array_values( array_filter( array_map( static fn( $item ) => sanitize_text_field( (string) $item ), $list ), static fn( $item ) => '' !== $item ) );
+			if ( empty( $list ) ) {
+				return new WP_Error( 'invalid_filter_value', __( 'Select at least one status option.', 'wp-mem' ), array( 'status' => 422 ) );
+			}
+			$normalized = $list;
+		} elseif ( 'boolean' === $type ) {
+			$lower = is_bool( $value ) ? ( $value ? 'true' : 'false' ) : strtolower( trim( (string) $value ) );
+			if ( in_array( $lower, array( 'true', '1' ), true ) ) {
+				$normalized = true;
+			} elseif ( in_array( $lower, array( 'false', '0' ), true ) ) {
+				$normalized = false;
+			} else {
+				return new WP_Error( 'invalid_filter_value', __( 'Boolean filter requires true or false.', 'wp-mem' ), array( 'status' => 422 ) );
+			}
+		} else {
+			if ( is_bool( $value ) ) {
+				$value = $value ? 'true' : 'false';
+			}
+			$str_val = sanitize_text_field( (string) $value );
+			if ( 'date' === $type && '' !== $str_val && ! wp_mem_databases_is_valid_date( $str_val ) ) {
 				return new WP_Error( 'invalid_filter_value', __( 'Date filter requires a valid YYYY-MM-DD date.', 'wp-mem' ), array( 'status' => 422 ) );
 			}
-			if ( 'number' === $type && '' !== (string) $value && ! is_numeric( $value ) ) {
+			if ( 'number' === $type && '' !== $str_val && ! is_numeric( $str_val ) ) {
 				return new WP_Error( 'invalid_filter_value', __( 'Number filter requires a numeric value.', 'wp-mem' ), array( 'status' => 422 ) );
 			}
+			if ( in_array( $type, array( 'person', 'relation' ), true ) ) {
+				if ( ! ctype_digit( $str_val ) || (int) $str_val <= 0 ) {
+					return new WP_Error(
+						'invalid_filter_value',
+						sprintf( __( '%s filter requires a positive numeric ID.', 'wp-mem' ), ucfirst( $type ) ),
+						array( 'status' => 422 )
+					);
+				}
+				$str_val = (string) (int) $str_val;
+			}
+			$normalized = $str_val;
 		}
 
 		$clean[] = array(
 			'field' => $field_id,
 			'op'    => $op,
-			'value' => is_array( $value ) ? array_map( 'sanitize_text_field', $value ) : sanitize_text_field( (string) $value ),
+			'value' => $normalized,
 		);
 	}
 
@@ -1134,14 +1327,503 @@ function wp_mem_databases_save_views( $db_id, $views ) {
 }
 
 /**
- * Load presets for a database.
+ * Load all saved quick filter presets for a database (unfiltered by visibility).
+ *
+ * @param int $db_id Database ID.
+ * @return array<int, array<string, mixed>>
+ */
+function wp_mem_databases_get_all_presets( $db_id ) {
+	$presets = get_post_meta( (int) $db_id, '_wp_mem_db_presets', true );
+	return is_array( $presets ) ? array_values( $presets ) : array();
+}
+
+/**
+ * Filter presets to only those visible to the current user (#51).
+ *
+ * @param array<int, array<string, mixed>> $presets All presets.
+ * @return array<int, array<string, mixed>>
+ */
+function wp_mem_databases_visible_presets_for_user( $presets ) {
+	$uid     = get_current_user_id();
+	$visible = array();
+	foreach ( $presets as $preset ) {
+		if ( ! is_array( $preset ) ) {
+			continue;
+		}
+		$vis = (string) ( $preset['visibility'] ?? 'shared' );
+		if ( 'private' === $vis && (int) ( $preset['ownerId'] ?? 0 ) !== $uid ) {
+			continue;
+		}
+		$visible[] = $preset;
+	}
+	return $visible;
+}
+
+/**
+ * Normalize a saved preset for REST/MCP responses (#51).
+ *
+ * @param array<string, mixed>             $preset Raw preset array.
+ * @param array<int, array<string, mixed>> $schema Database schema.
+ * @return array<string, mixed>
+ */
+function wp_mem_databases_format_preset( $preset, $schema ) {
+	return array(
+		'id'         => (string) ( $preset['id'] ?? '' ),
+		'name'       => (string) ( $preset['name'] ?? '' ),
+		'visibility' => 'private' === (string) ( $preset['visibility'] ?? 'shared' ) ? 'private' : 'shared',
+		'ownerId'    => max( 0, (int) ( $preset['ownerId'] ?? 0 ) ),
+		'filters'    => wp_mem_databases_normalize_filter_rules( $preset['filters'] ?? array(), $schema ),
+	);
+}
+
+/**
+ * Check whether a target post ID is a readable record in the expected target database.
+ *
+ * @param int $target_id Candidate target record ID.
+ * @param int $target_db Expected target database ID (0 to allow any valid database record).
+ * @return bool
+ */
+function wp_mem_databases_is_readable_relation_target( $target_id, $target_db = 0 ) {
+	$tid   = (int) $target_id;
+	$tpost = $tid > 0 ? get_post( $tid ) : null;
+	if ( ! ( $tpost instanceof WP_Post ) || ! in_array( $tpost->post_type, array( 'page', 'wp_mem_record' ), true ) ) {
+		return false;
+	}
+	if ( $target_db > 0 && (int) get_post_meta( $tid, '_wp_mem_db', true ) !== (int) $target_db ) {
+		return false;
+	}
+	return wp_mem_databases_can_read_post( $tpost );
+}
+
+/**
+ * Filter a list of relation target IDs to those readable by the current user.
+ *
+ * @param mixed $raw_ids   Raw relation ID list.
+ * @param int   $target_db Target database ID.
+ * @return int[]
+ */
+function wp_mem_databases_filter_readable_relation_ids( $raw_ids, $target_db = 0 ) {
+	if ( ! is_array( $raw_ids ) ) {
+		return array();
+	}
+	$ids   = array_values( array_unique( array_filter( array_map( 'intval', $raw_ids ) ) ) );
+	$clean = array();
+	foreach ( $ids as $tid ) {
+		if ( wp_mem_databases_is_readable_relation_target( $tid, (int) $target_db ) ) {
+			$clean[] = $tid;
+		}
+	}
+	return $clean;
+}
+
+/**
+ * Merge a caller's submitted relation target IDs against their readable subset,
+ * preserving untouched existing links outside the caller's read scope (#54).
+ *
+ * @param mixed $existing_ids  Existing stored target record IDs.
+ * @param mixed $submitted_ids Validated target record IDs submitted by the current editor.
+ * @param int   $target_db     Target database ID.
+ * @return int[]
+ */
+function wp_mem_databases_merge_relation_ids( $existing_ids, $submitted_ids, $target_db = 0 ) {
+	$existing  = is_array( $existing_ids ) ? array_values( array_unique( array_filter( array_map( 'intval', $existing_ids ) ) ) ) : array();
+	$submitted = is_array( $submitted_ids ) ? array_values( array_unique( array_filter( array_map( 'intval', $submitted_ids ) ) ) ) : array();
+	$preserved = array();
+
+	foreach ( $existing as $tid ) {
+		if ( in_array( $tid, $submitted, true ) ) {
+			continue;
+		}
+		$tpost = get_post( $tid );
+		if ( ! ( $tpost instanceof WP_Post )
+			|| ! in_array( $tpost->post_type, array( 'page', 'wp_mem_record' ), true )
+			|| in_array( $tpost->post_status, array( 'auto-draft', 'inherit' ), true ) ) {
+			continue;
+		}
+		if ( $target_db > 0 && (int) get_post_meta( $tid, '_wp_mem_db', true ) !== (int) $target_db ) {
+			continue;
+		}
+		if ( ! wp_mem_databases_can_read_post( $tpost ) ) {
+			$preserved[] = $tid;
+		}
+	}
+
+	return array_values( array_unique( array_merge( $submitted, $preserved ) ) );
+}
+
+/**
+ * Reconcile template default field values against the current database schema (#56).
+ *
+ * Drops fields removed from the schema or values incompatible with current types/options.
+ * When $filter_access is true, also enforces object-level read access on relation defaults.
+ * When $filter_access is false (e.g., schema reconciliation on disk), preserves valid
+ * stored relation targets even if the current editor cannot read them.
+ *
+ * @param mixed                            $raw_fields    Stored template defaults map.
+ * @param array<int, array<string, mixed>> $schema        Current database schema.
+ * @param bool                             $filter_access Whether to filter relation targets for the current reader.
+ * @return array<string, mixed>
+ */
+function wp_mem_databases_reconcile_template_fields( $raw_fields, $schema, $filter_access = true ) {
+	if ( ! is_array( $raw_fields ) ) {
+		return array();
+	}
+	$schema_map = wp_mem_databases_schema_map( $schema );
+	$reconciled = array();
+
+	foreach ( $raw_fields as $field_id => $raw_val ) {
+		if ( ! isset( $schema_map[ $field_id ] ) ) {
+			continue;
+		}
+		$def  = $schema_map[ $field_id ];
+		$type = (string) ( $def['type'] ?? 'text' );
+
+		if ( 'relation' === $type ) {
+			if ( ! is_array( $raw_val ) ) {
+				continue;
+			}
+			$target_db = (int) ( $def['targetDb'] ?? 0 );
+			if ( $filter_access ) {
+				$reconciled[ $field_id ] = wp_mem_databases_filter_readable_relation_ids( $raw_val, $target_db );
+			} else {
+				$ids  = array_values( array_unique( array_filter( array_map( 'intval', $raw_val ) ) ) );
+				$kept = array();
+				foreach ( $ids as $tid ) {
+					$tpost = get_post( $tid );
+					if ( ! ( $tpost instanceof WP_Post )
+						|| ! in_array( $tpost->post_type, array( 'page', 'wp_mem_record' ), true )
+						|| in_array( $tpost->post_status, array( 'auto-draft', 'inherit' ), true ) ) {
+						continue;
+					}
+					if ( $target_db > 0 && (int) get_post_meta( $tid, '_wp_mem_db', true ) !== $target_db ) {
+						continue;
+					}
+					$kept[] = $tid;
+				}
+				$reconciled[ $field_id ] = $kept;
+			}
+			continue;
+		}
+
+		if ( 'tags' === $type ) {
+			if ( is_string( $raw_val ) ) {
+				$raw_tags = array_filter( array_map( 'trim', explode( ',', $raw_val ) ), 'strlen' );
+			} elseif ( is_array( $raw_val ) ) {
+				$raw_tags = $raw_val;
+			} else {
+				continue;
+			}
+			$options = is_array( $def['options'] ?? null ) ? $def['options'] : array();
+			$clean   = array();
+			foreach ( $raw_tags as $tag ) {
+				if ( ! is_scalar( $tag ) ) {
+					continue;
+				}
+				$tag_str = sanitize_text_field( (string) $tag );
+				if ( '' === $tag_str ) {
+					continue;
+				}
+				if ( ! empty( $options ) && ! in_array( $tag_str, $options, true ) ) {
+					continue;
+				}
+				if ( ! in_array( $tag_str, $clean, true ) ) {
+					$clean[] = $tag_str;
+				}
+			}
+			$reconciled[ $field_id ] = $clean;
+			continue;
+		}
+
+		$checked = wp_mem_databases_validate_field_value( $def, $raw_val );
+		if ( $checked['ok'] ) {
+			$reconciled[ $field_id ] = $checked['value'];
+		}
+	}
+
+	return $reconciled;
+}
+
+/**
+ * Format a single entry template for responses using schema reconciliation and object-level access filtering (#56).
+ *
+ * @param array<string, mixed>             $tpl    Raw template array.
+ * @param int                              $db_id  Database ID.
+ * @param array<int, array<string, mixed>> $schema Current database schema.
+ * @return array<string, mixed>
+ */
+function wp_mem_databases_format_template( $tpl, $db_id, $schema ) {
+	return array(
+		'id'          => (string) ( $tpl['id'] ?? '' ),
+		'dbId'        => (int) ( $tpl['dbId'] ?? $db_id ),
+		'name'        => (string) ( $tpl['name'] ?? '' ),
+		'description' => (string) ( $tpl['description'] ?? '' ),
+		'fields'      => wp_mem_databases_reconcile_template_fields( $tpl['fields'] ?? array(), $schema, true ),
+		'content'     => (string) ( $tpl['content'] ?? '' ),
+	);
+}
+
+/**
+ * Load visible, normalized presets for a database (#51).
  *
  * @param int $db_id Database ID.
  * @return array<int, array<string, mixed>>
  */
 function wp_mem_databases_get_presets( $db_id ) {
-	$presets = get_post_meta( (int) $db_id, '_wp_mem_db_presets', true );
-	return is_array( $presets ) ? array_values( $presets ) : array();
+	$schema  = wp_mem_databases_get_schema( (int) $db_id );
+	$visible = wp_mem_databases_visible_presets_for_user( wp_mem_databases_get_all_presets( $db_id ) );
+	return array_map(
+		static fn( $preset ) => wp_mem_databases_format_preset( $preset, $schema ),
+		$visible
+	);
+}
+
+/**
+ * Format all entry templates on a database for responses (#56).
+ *
+ * @param int                              $db_id     Database ID.
+ * @param array<int, array<string, mixed>> $templates Raw templates list.
+ * @param array<int, array<string, mixed>> $schema    Current database schema.
+ * @return array<int, array<string, mixed>>
+ */
+function wp_mem_databases_format_templates( $db_id, $templates, $schema ) {
+	$formatted = array();
+	foreach ( $templates as $tpl ) {
+		if ( is_array( $tpl ) ) {
+			$formatted[] = wp_mem_databases_format_template( $tpl, (int) $db_id, $schema );
+		}
+	}
+	return $formatted;
+}
+
+/**
+ * Filter any restricted relation default IDs out of schema definitions before returning to a reader.
+ *
+ * @param array<int, array<string, mixed>> $schema Raw schema.
+ * @return array<int, array<string, mixed>>
+ */
+function wp_mem_databases_format_schema_for_reader( $schema ) {
+	$formatted = array();
+	foreach ( $schema as $field ) {
+		if ( is_array( $field ) && 'relation' === ( $field['type'] ?? '' ) && is_array( $field['default'] ?? null ) ) {
+			$field['default'] = wp_mem_databases_filter_readable_relation_ids(
+				$field['default'],
+				(int) ( $field['targetDb'] ?? 0 )
+			);
+		}
+		$formatted[] = $field;
+	}
+	return $formatted;
+}
+
+/**
+ * Validate and plan two-way reciprocal relation schema changes across source and target databases (#55).
+ *
+ * Enforces edit capabilities on every target database whose schema must be modified BEFORE
+ * mutating either database so unauthorized requests are rejected cleanly without silently
+ * downgrading to a one-way relation.
+ *
+ * @param array<int, array<string, mixed>> $validated_schema Validated proposed source schema.
+ * @param int                              $source_db_id     Existing source database ID, or 0 on creation.
+ * @return array{schema: array<int, array<string, mixed>>, target_updates: array<int, array<string, mixed>>}|WP_Error
+ */
+function wp_mem_databases_plan_reciprocal_schema( $validated_schema, $source_db_id = 0 ) {
+	$planned_schema = $validated_schema;
+	$source_ids     = array_keys( wp_mem_databases_schema_map( $validated_schema ) );
+	$target_updates = array();
+
+	foreach ( $planned_schema as $idx => $field ) {
+		if ( 'relation' !== ( $field['type'] ?? '' ) ) {
+			continue;
+		}
+
+		$target_db   = (int) ( $field['targetDb'] ?? 0 );
+		$target_post = $target_db > 0 ? get_post( $target_db ) : null;
+		if ( ! ( $target_post instanceof WP_Post ) || 'wp_mem_db' !== $target_post->post_type || ! wp_mem_databases_can_read_post( $target_post ) ) {
+			return new WP_Error(
+				'invalid_relation_target',
+				sprintf( __( 'Relation field "%s" requires an accessible target database.', 'wp-mem' ), (string) ( $field['name'] ?? '' ) ),
+				array( 'status' => 422 )
+			);
+		}
+
+		$reciprocal_name = trim( (string) ( $field['reciprocalName'] ?? '' ) );
+		$reciprocal_id   = wp_mem_databases_sanitize_id( (string) ( $field['reciprocalFieldId'] ?? '' ) );
+
+		if ( '' !== $reciprocal_name && '' === $reciprocal_id ) {
+			if ( ! wp_mem_databases_can_edit_post( $target_post ) ) {
+				return new WP_Error(
+					'wp_mem_reciprocal_forbidden',
+					__( 'You need edit access to both databases to create a two-way relation.', 'wp-mem' ),
+					array( 'status' => 403 )
+				);
+			}
+
+			// Self-relation reciprocal pairing on the same database.
+			if ( $source_db_id > 0 && $target_db === $source_db_id ) {
+				$taken = array_fill_keys( $source_ids, true );
+				$rfid  = wp_mem_databases_sanitize_id( $reciprocal_name );
+				if ( '' === $rfid ) {
+					$rfid = 'rel_' . $source_db_id;
+				}
+				$base_rfid = $rfid;
+				$suffix    = 2;
+				while ( isset( $taken[ $rfid ] ) ) {
+					$rfid = $base_rfid . '_' . $suffix;
+					++$suffix;
+				}
+				$source_ids[]                               = $rfid;
+				$planned_schema[ $idx ]['reciprocalFieldId'] = $rfid;
+				unset( $planned_schema[ $idx ]['reciprocalName'] );
+				$planned_schema[] = array(
+					'id'                => $rfid,
+					'name'              => $reciprocal_name,
+					'type'              => 'relation',
+					'options'           => array(),
+					'default'           => array(),
+					'targetDb'          => $source_db_id,
+					'reciprocalFieldId' => $field['id'],
+				);
+				continue;
+			}
+
+			if ( ! isset( $target_updates[ $target_db ] ) ) {
+				$orig                         = wp_mem_databases_get_schema( $target_db );
+				$target_updates[ $target_db ] = array(
+					'original' => $orig,
+					'next'     => $orig,
+					'map'      => wp_mem_databases_schema_map( $orig ),
+				);
+			}
+
+			$rfid = wp_mem_databases_sanitize_id( $reciprocal_name );
+			if ( '' === $rfid ) {
+				$rfid = 'rel_' . ( $source_db_id > 0 ? $source_db_id : 'db' );
+			}
+			$base_rfid = $rfid;
+			$suffix    = 2;
+			while ( isset( $target_updates[ $target_db ]['map'][ $rfid ] ) ) {
+				$rfid = $base_rfid . '_' . $suffix;
+				++$suffix;
+			}
+
+			$new_target_field                               = array(
+				'id'                => $rfid,
+				'name'              => $reciprocal_name,
+				'type'              => 'relation',
+				'options'           => array(),
+				'default'           => array(),
+				'targetDb'          => (int) $source_db_id,
+				'reciprocalFieldId' => $field['id'],
+			);
+			$target_updates[ $target_db ]['next'][]         = $new_target_field;
+			$target_updates[ $target_db ]['map'][ $rfid ]   = $new_target_field;
+			$planned_schema[ $idx ]['reciprocalFieldId']    = $rfid;
+			unset( $planned_schema[ $idx ]['reciprocalName'] );
+			continue;
+		}
+
+		if ( '' !== $reciprocal_id ) {
+			$target_schema = isset( $target_updates[ $target_db ] )
+				? $target_updates[ $target_db ]['next']
+				: ( $source_db_id > 0 && $target_db === $source_db_id ? $planned_schema : wp_mem_databases_get_schema( $target_db ) );
+			$target_map    = wp_mem_databases_schema_map( $target_schema );
+
+			if ( ! isset( $target_map[ $reciprocal_id ] ) || 'relation' !== ( $target_map[ $reciprocal_id ]['type'] ?? '' ) ) {
+				return new WP_Error(
+					'invalid_reciprocal_field',
+					__( 'The specified reciprocal field does not exist on the target database.', 'wp-mem' ),
+					array( 'status' => 422 )
+				);
+			}
+			$existing_target_db    = (int) ( $target_map[ $reciprocal_id ]['targetDb'] ?? 0 );
+			$existing_target_recip = wp_mem_databases_sanitize_id( (string) ( $target_map[ $reciprocal_id ]['reciprocalFieldId'] ?? '' ) );
+			if ( $source_db_id > 0 && $existing_target_db !== $source_db_id ) {
+				return new WP_Error(
+					'invalid_reciprocal_field',
+					__( 'The specified reciprocal field points to a different database.', 'wp-mem' ),
+					array( 'status' => 422 )
+				);
+			}
+			if ( '' !== $existing_target_recip && $existing_target_recip !== $field['id'] ) {
+				return new WP_Error(
+					'invalid_reciprocal_field',
+					__( 'The specified reciprocal field is already paired with another relation.', 'wp-mem' ),
+					array( 'status' => 422 )
+				);
+			}
+			if ( '' === $existing_target_recip && ( $source_db_id <= 0 || $target_db !== $source_db_id ) ) {
+				if ( ! wp_mem_databases_can_edit_post( $target_post ) ) {
+					return new WP_Error(
+						'wp_mem_reciprocal_forbidden',
+						__( 'You need edit access to both databases to create a two-way relation.', 'wp-mem' ),
+						array( 'status' => 403 )
+					);
+				}
+				if ( ! isset( $target_updates[ $target_db ] ) ) {
+					$orig                         = wp_mem_databases_get_schema( $target_db );
+					$target_updates[ $target_db ] = array(
+						'original' => $orig,
+						'next'     => $orig,
+						'map'      => wp_mem_databases_schema_map( $orig ),
+					);
+				}
+				foreach ( $target_updates[ $target_db ]['next'] as &$tfield ) {
+					if ( (string) ( $tfield['id'] ?? '' ) === $reciprocal_id ) {
+						$tfield['reciprocalFieldId']                  = $field['id'];
+						$target_updates[ $target_db ]['map'][ $reciprocal_id ] = $tfield;
+						break;
+					}
+				}
+				unset( $tfield );
+			}
+		}
+
+		unset( $planned_schema[ $idx ]['reciprocalName'] );
+	}
+
+	return array(
+		'schema'         => $planned_schema,
+		'target_updates' => $target_updates,
+	);
+}
+
+/**
+ * Commit planned target database schema updates with rollback on failure (#55).
+ *
+ * @param array<int, array<string, mixed>> $target_updates Planned target schema mutations.
+ * @param int                              $source_db_id   Source database ID.
+ * @return true|WP_Error
+ */
+function wp_mem_databases_commit_reciprocal_schema( $target_updates, $source_db_id ) {
+	$committed = array();
+
+	foreach ( $target_updates as $target_db => $update ) {
+		$next_schema = $update['next'];
+		foreach ( $next_schema as &$tfield ) {
+			if ( 'relation' === ( $tfield['type'] ?? '' ) && 0 === (int) ( $tfield['targetDb'] ?? 0 ) ) {
+				$tfield['targetDb'] = (int) $source_db_id;
+			}
+		}
+		unset( $tfield );
+
+		if ( $next_schema === $update['original'] ) {
+			continue;
+		}
+		$saved = update_post_meta( (int) $target_db, '_wp_mem_db_schema', $next_schema );
+		if ( false === $saved ) {
+			foreach ( $committed as $rollback_db => $original_schema ) {
+				update_post_meta( (int) $rollback_db, '_wp_mem_db_schema', $original_schema );
+			}
+			return new WP_Error(
+				'wp_mem_reciprocal_save_failed',
+				__( 'Could not save the reciprocal relation on the target database. No changes were kept.', 'wp-mem' ),
+				array( 'status' => 500 )
+			);
+		}
+		$committed[ (int) $target_db ] = $update['original'];
+	}
+
+	return true;
 }
 
 /**
@@ -1261,6 +1943,10 @@ function wp_mem_databases_matches_filter( $record, $rule, $schema_map, $current_
 			if ( 'in' === $op ) {
 				$list = is_array( $target ) ? $target : array_map( 'trim', explode( ',', (string) $target ) );
 				return in_array( $sval, $list, true );
+			}
+			if ( 'not_in' === $op ) {
+				$list = is_array( $target ) ? $target : array_map( 'trim', explode( ',', (string) $target ) );
+				return ! in_array( $sval, $list, true );
 			}
 			return false;
 
@@ -1446,12 +2132,12 @@ function wp_mem_databases_format_database( $db_post, $with_counts = false ) {
 		'description'     => wp_strip_all_tags( (string) $db_post->post_content ),
 		'canEdit'         => wp_mem_databases_can_edit_post( $db_post ),
 		'canCreateRecord' => wp_mem_databases_can_create_record( $db_post ),
-		'fields'          => $schema,
+		'fields'          => wp_mem_databases_format_schema_for_reader( $schema ),
 		'schemaVersion'   => wp_mem_schema_version( $db_post->ID ),
 		'views'           => $views,
 		'defaultViewId'   => $default_view,
 		'presets'         => wp_mem_databases_get_presets( $db_post->ID ),
-		'templates'       => wp_mem_databases_get_templates( $db_post->ID ),
+		'templates'       => wp_mem_databases_format_templates( $db_post->ID, wp_mem_databases_get_templates( $db_post->ID ), $schema ),
 		'link'            => wp_mem_databases_view_link( $db_post->ID ),
 	);
 
@@ -1552,19 +2238,11 @@ function wp_mem_databases_list_people() {
 function wp_mem_databases_execute_view_query( $db_post, $args = array(), $export = false ) {
 	$schema     = wp_mem_databases_get_schema( $db_post->ID );
 	$all_views  = wp_mem_databases_get_all_views( $db_post->ID, $schema );
-	$view_id    = sanitize_text_field( (string) ( $args['viewId'] ?? '' ) );
+	$view_id    = trim( sanitize_text_field( (string) ( $args['viewId'] ?? '' ) ) );
 
-	$active_view = null;
-	if ( '' !== $view_id ) {
-		foreach ( $all_views as $candidate ) {
-			if ( (string) ( $candidate['id'] ?? '' ) === $view_id ) {
-				if ( 'private' === (string) ( $candidate['visibility'] ?? 'shared' ) && (int) ( $candidate['ownerId'] ?? 0 ) !== get_current_user_id() ) {
-					return new WP_Error( 'wp_mem_view_forbidden', __( 'You do not have access to this private view.', 'wp-mem' ), array( 'status' => 403 ) );
-				}
-				$active_view = $candidate;
-				break;
-			}
-		}
+	$active_view = wp_mem_databases_resolve_requested_view( $db_post->ID, $schema, $view_id );
+	if ( is_wp_error( $active_view ) ) {
+		return $active_view;
 	}
 
 	$visible_views = wp_mem_databases_visible_views_for_user( $all_views );
@@ -1597,10 +2275,16 @@ function wp_mem_databases_execute_view_query( $db_post, $args = array(), $export
 
 	$preset_id = sanitize_text_field( (string) ( $args['presetId'] ?? '' ) );
 	if ( '' !== $preset_id ) {
-		$presets = wp_mem_databases_get_presets( $db_post->ID );
-		foreach ( $presets as $preset ) {
-			if ( (string) ( $preset['id'] ?? '' ) === $preset_id && is_array( $preset['filters'] ?? null ) ) {
-				$filters = array_merge( $filters, $preset['filters'] );
+		$all_presets = wp_mem_databases_get_all_presets( $db_post->ID );
+		foreach ( $all_presets as $preset ) {
+			if ( (string) ( $preset['id'] ?? '' ) === $preset_id ) {
+				if ( 'private' === (string) ( $preset['visibility'] ?? 'shared' ) && (int) ( $preset['ownerId'] ?? 0 ) !== get_current_user_id() ) {
+					return new WP_Error( 'wp_mem_preset_forbidden', __( 'You do not have access to this private preset.', 'wp-mem' ), array( 'status' => 403 ) );
+				}
+				$formatted_preset = wp_mem_databases_format_preset( $preset, $schema );
+				if ( ! empty( $formatted_preset['filters'] ) ) {
+					$filters = array_merge( $filters, $formatted_preset['filters'] );
+				}
 				break;
 			}
 		}
@@ -1616,9 +2300,15 @@ function wp_mem_databases_execute_view_query( $db_post, $args = array(), $export
 	}
 
 	$search = trim( (string) ( $args['search'] ?? '' ) );
-	$window = wp_mem_record_window( $active_view, $schema, $args, $export );
+	$layout_override = wp_mem_databases_normalize_embed_layout( $args['layout'] ?? '' );
+	$query_args_for_window = $args;
+	$query_args_for_window['layout'] = $layout_override;
+	$window = wp_mem_record_window( $active_view, $schema, $query_args_for_window, $export );
 	if ( is_wp_error( $window ) ) {
 		return $window;
+	}
+	if ( ! $export && is_array( $active_view ) ) {
+		$active_view['effectiveLayout'] = $window['layout'];
 	}
 	if ( $window['field'] ) {
 		$active_view[ 'calendar' === $window['layout'] ? 'dateField' : 'statusField' ] = $window['field'];
@@ -1643,10 +2333,29 @@ function wp_mem_databases_execute_view_query( $db_post, $args = array(), $export
 function wp_mem_record_matches( $record, $filters, $schema_map, $search ) {
 	if ( '' !== $search ) {
 		$text = array( $record['title'], $record['searchText'] );
-		foreach ( $record['fields'] as $value ) {
-			$text[] = is_array( $value ) ? implode( ' ', $value ) : (string) $value;
+		foreach ( $record['fields'] as $fid => $value ) {
+			$type = (string) ( $schema_map[ $fid ]['type'] ?? '' );
+			if ( 'relation' === $type ) {
+				foreach ( ( $record['resolvedRelations'][ $fid ] ?? array() ) as $rel ) {
+					if ( is_array( $rel ) && ! empty( $rel['title'] ) ) {
+						$text[] = (string) $rel['title'];
+					}
+				}
+			} elseif ( 'person' === $type ) {
+				$uid = is_numeric( $value ) ? (int) $value : 0;
+				if ( $uid > 0 ) {
+					$user = get_userdata( $uid );
+					if ( $user && '' !== (string) $user->display_name ) {
+						$text[] = (string) $user->display_name;
+					}
+				}
+			} else {
+				$text[] = is_array( $value ) ? implode( ' ', $value ) : (string) $value;
+			}
 		}
-		if ( false === stripos( implode( "\n", $text ), $search ) ) {
+		$haystack = implode( "\n", $text );
+		$found    = function_exists( 'mb_stripos' ) ? mb_stripos( $haystack, $search ) : stripos( $haystack, $search );
+		if ( false === $found ) {
 			return false;
 		}
 	}
@@ -1919,6 +2628,11 @@ function wp_mem_databases_register_rest_routes() {
 		'/databases/(?P<id>\d+)/presets/(?P<presetId>[a-zA-Z0-9_-]+)',
 		array(
 			array(
+				'methods'             => WP_REST_Server::EDITABLE,
+				'callback'            => 'wp_mem_databases_rest_update_preset',
+				'permission_callback' => 'wp_mem_databases_rest_auth',
+			),
+			array(
 				'methods'             => WP_REST_Server::DELETABLE,
 				'callback'            => 'wp_mem_databases_rest_delete_preset',
 				'permission_callback' => 'wp_mem_databases_rest_auth',
@@ -1931,6 +2645,11 @@ function wp_mem_databases_register_rest_routes() {
 		'/databases/(?P<id>\d+)/templates',
 		array(
 			array(
+				'methods'             => WP_REST_Server::READABLE,
+				'callback'            => 'wp_mem_databases_rest_list_templates',
+				'permission_callback' => 'wp_mem_databases_rest_auth',
+			),
+			array(
 				'methods'             => WP_REST_Server::CREATABLE,
 				'callback'            => 'wp_mem_databases_rest_create_template',
 				'permission_callback' => 'wp_mem_databases_rest_auth',
@@ -1942,6 +2661,11 @@ function wp_mem_databases_register_rest_routes() {
 		$ns,
 		'/databases/(?P<id>\d+)/templates/(?P<templateId>[a-zA-Z0-9_-]+)',
 		array(
+			array(
+				'methods'             => WP_REST_Server::EDITABLE,
+				'callback'            => 'wp_mem_databases_rest_update_template',
+				'permission_callback' => 'wp_mem_databases_rest_auth',
+			),
 			array(
 				'methods'             => WP_REST_Server::DELETABLE,
 				'callback'            => 'wp_mem_databases_rest_delete_template',
@@ -1999,6 +2723,18 @@ function wp_mem_databases_register_rest_routes() {
 			array(
 				'methods'             => WP_REST_Server::READABLE,
 				'callback'            => 'wp_mem_databases_rest_record_context',
+				'permission_callback' => 'wp_mem_databases_rest_auth',
+			),
+		)
+	);
+
+	register_rest_route(
+		$ns,
+		'/documents/(?P<pageId>\d+)/embed',
+		array(
+			array(
+				'methods'             => WP_REST_Server::EDITABLE,
+				'callback'            => 'wp_mem_databases_rest_update_embed',
 				'permission_callback' => 'wp_mem_databases_rest_auth',
 			),
 		)
@@ -2088,6 +2824,13 @@ function wp_mem_databases_rest_create( WP_REST_Request $request ) {
 		$schema = wp_mem_databases_default_schema();
 	}
 
+	// Enforce two-sided reciprocal permissions BEFORE creating the source database (#55).
+	$plan = wp_mem_databases_plan_reciprocal_schema( $schema, 0 );
+	if ( is_wp_error( $plan ) ) {
+		return $plan;
+	}
+	$schema = $plan['schema'];
+
 	$post_id = wp_insert_post(
 		array(
 			'post_type'    => 'wp_mem_db',
@@ -2103,8 +2846,14 @@ function wp_mem_databases_rest_create( WP_REST_Request $request ) {
 		return $post_id;
 	}
 
+	$committed = wp_mem_databases_commit_reciprocal_schema( $plan['target_updates'], (int) $post_id );
+	if ( is_wp_error( $committed ) ) {
+		wp_delete_post( (int) $post_id, true );
+		return $committed;
+	}
+
 	$views   = wp_mem_databases_default_views( $schema, get_current_user_id() );
-	$presets = wp_mem_databases_default_presets( $schema );
+	$presets = wp_mem_databases_default_presets( $schema, get_current_user_id() );
 
 	$requested_layout = sanitize_key( (string) ( $params['layout'] ?? 'table' ) );
 	$default_view_id  = $views[0]['id'];
@@ -2252,6 +3001,7 @@ function wp_mem_databases_rest_update( WP_REST_Request $request ) {
 		$needs_post                  = true;
 	}
 
+	$schema_plan = null;
 	if ( array_key_exists( 'fields', $params ) ) {
 		if ( isset( $params['schemaVersion'] ) && (int) $params['schemaVersion'] !== wp_mem_schema_version( $db->ID ) ) {
 			return new WP_Error( 'stale_schema', __( 'The database properties have changed. Reload before saving.', 'wp-mem' ), array( 'status' => 409 ) );
@@ -2261,41 +3011,46 @@ function wp_mem_databases_rest_update( WP_REST_Request $request ) {
 			return $validated_schema;
 		}
 
-		// Auto-pair reciprocal relation fields on target databases when requested (#55).
+		// Preserve hidden relation target IDs in existing schema defaults when edited by a limited collaborator (#54).
+		$existing_map = wp_mem_databases_schema_map( wp_mem_databases_get_schema( $db->ID ) );
 		foreach ( $validated_schema as &$field ) {
-			if ( 'relation' === $field['type'] && ! empty( $field['reciprocalName'] ) && empty( $field['reciprocalFieldId'] ) ) {
-				$target_db   = (int) $field['targetDb'];
-				$target_post = get_post( $target_db );
-				if ( $target_post instanceof WP_Post && wp_mem_databases_can_edit_post( $target_post ) ) {
-					$target_schema = wp_mem_databases_get_schema( $target_db );
-					$target_map    = wp_mem_databases_schema_map( $target_schema );
-					$rfid          = wp_mem_databases_sanitize_id( $field['reciprocalName'] );
-					if ( '' === $rfid ) {
-						$rfid = 'rel_' . $db->ID;
-					}
-					$base_rfid = $rfid;
-					$suffix    = 2;
-					while ( isset( $target_map[ $rfid ] ) ) {
-						$rfid = $base_rfid . '_' . $suffix;
-						++$suffix;
-					}
-					$target_schema[] = array(
-						'id'                => $rfid,
-						'name'              => $field['reciprocalName'],
-						'type'              => 'relation',
-						'options'           => array(),
-						'default'           => array(),
-						'targetDb'          => (int) $db->ID,
-						'reciprocalFieldId' => $field['id'],
+			if ( 'relation' === ( $field['type'] ?? '' ) && is_array( $field['default'] ?? null ) ) {
+				$prior = $existing_map[ $field['id'] ] ?? null;
+				if ( is_array( $prior )
+					&& 'relation' === ( $prior['type'] ?? '' )
+					&& (int) ( $prior['targetDb'] ?? 0 ) === (int) ( $field['targetDb'] ?? 0 )
+					&& is_array( $prior['default'] ?? null ) ) {
+					$field['default'] = wp_mem_databases_merge_relation_ids(
+						$prior['default'],
+						$field['default'],
+						(int) $field['targetDb']
 					);
-					update_post_meta( $target_db, '_wp_mem_db_schema', $target_schema );
-					$field['reciprocalFieldId'] = $rfid;
 				}
-				unset( $field['reciprocalName'] );
 			}
 		}
 		unset( $field );
 
+		// Enforce two-sided reciprocal permissions BEFORE saving either database (#55).
+		$schema_plan = wp_mem_databases_plan_reciprocal_schema( $validated_schema, (int) $db->ID );
+		if ( is_wp_error( $schema_plan ) ) {
+			return $schema_plan;
+		}
+	}
+
+	if ( $needs_post ) {
+		$updated = wp_update_post( $post_update, true );
+		if ( is_wp_error( $updated ) ) {
+			return $updated;
+		}
+	}
+
+	if ( null !== $schema_plan ) {
+		$committed = wp_mem_databases_commit_reciprocal_schema( $schema_plan['target_updates'], (int) $db->ID );
+		if ( is_wp_error( $committed ) ) {
+			return $committed;
+		}
+
+		$validated_schema = $schema_plan['schema'];
 		update_post_meta( $db->ID, '_wp_mem_db_schema', $validated_schema );
 
 		// Prune removed field IDs from views' visibleFields so views stay valid.
@@ -2317,17 +3072,41 @@ function wp_mem_databases_rest_update( WP_REST_Request $request ) {
 		}
 		unset( $v );
 		update_post_meta( $db->ID, '_wp_mem_db_views', $views );
+
+		// Prune removed field IDs from quick filter presets while keeping private presets intact.
+		$presets = wp_mem_databases_get_all_presets( $db->ID );
+		if ( ! empty( $presets ) ) {
+			foreach ( $presets as &$p ) {
+				if ( is_array( $p['filters'] ?? null ) ) {
+					$p['filters'] = array_values(
+						array_filter(
+							$p['filters'],
+							static fn( $rule ) => is_array( $rule ) && in_array( (string) ( $rule['field'] ?? '' ), $valid_ids, true )
+						)
+					);
+				}
+			}
+			unset( $p );
+			update_post_meta( $db->ID, '_wp_mem_db_presets', $presets );
+		}
+
+		// Reconcile stored entry templates against the updated schema while preserving hidden relation defaults and body blocks (#56).
+		$templates = wp_mem_databases_get_templates( $db->ID );
+		if ( ! empty( $templates ) ) {
+			$reconciled_templates = array();
+			foreach ( $templates as $tpl ) {
+				if ( ! is_array( $tpl ) ) {
+					continue;
+				}
+				$tpl['fields']          = wp_mem_databases_reconcile_template_fields( $tpl['fields'] ?? array(), $validated_schema, false );
+				$reconciled_templates[] = $tpl;
+			}
+			update_post_meta( $db->ID, '_wp_mem_db_templates', $reconciled_templates );
+		}
 	}
 
 	if ( array_key_exists( 'defaultViewId', $params ) ) {
 		update_post_meta( $db->ID, '_wp_mem_db_default_view', sanitize_text_field( (string) $params['defaultViewId'] ) );
-	}
-
-	if ( $needs_post ) {
-		$updated = wp_update_post( $post_update, true );
-		if ( is_wp_error( $updated ) ) {
-			return $updated;
-		}
 	}
 
 	$fresh = get_post( $db->ID );
@@ -2630,16 +3409,25 @@ function wp_mem_databases_rest_delete_view( WP_REST_Request $request ) {
  * @return WP_REST_Response|WP_Error
  */
 function wp_mem_databases_rest_create_preset( WP_REST_Request $request ) {
-	$db = wp_mem_databases_load_db_or_error( (int) wp_mem_databases_route_param( $request, 'id' ), 'edit' );
+	$db = wp_mem_databases_load_db_or_error( (int) wp_mem_databases_route_param( $request, 'id' ), 'read' );
 	if ( is_wp_error( $db ) ) {
 		return $db;
 	}
 
-	$params = $request->get_json_params();
-	$params = is_array( $params ) ? $params : $request->get_params();
-	$name   = sanitize_text_field( (string) ( $params['name'] ?? '' ) );
+	$params     = $request->get_json_params();
+	$params     = is_array( $params ) ? $params : $request->get_params();
+	$visibility = 'private' === (string) ( $params['visibility'] ?? 'shared' ) ? 'private' : 'shared';
+
+	if ( 'shared' === $visibility && ! wp_mem_databases_can_edit_post( $db ) ) {
+		return new WP_Error( 'wp_mem_preset_forbidden', __( 'Only editors may create shared quick filters.', 'wp-mem' ), array( 'status' => 403 ) );
+	}
+
+	$name = sanitize_text_field( (string) ( $params['name'] ?? '' ) );
 	if ( '' === trim( $name ) ) {
 		return new WP_Error( 'invalid_preset', __( 'Preset name is required.', 'wp-mem' ), array( 'status' => 422 ) );
+	}
+	if ( mb_strlen( $name ) > 120 ) {
+		return new WP_Error( 'invalid_preset', __( 'Preset name must be at most 120 characters.', 'wp-mem' ), array( 'status' => 422 ) );
 	}
 
 	$schema  = wp_mem_databases_get_schema( $db->ID );
@@ -2652,48 +3440,194 @@ function wp_mem_databases_rest_create_preset( WP_REST_Request $request ) {
 	}
 
 	$preset = array(
-		'id'      => 'preset_' . wp_generate_password( 8, false, false ),
-		'name'    => $name,
-		'filters' => $filters,
+		'id'         => 'preset_' . wp_generate_password( 8, false, false ),
+		'name'       => $name,
+		'visibility' => $visibility,
+		'ownerId'    => get_current_user_id(),
+		'filters'    => $filters,
 	);
 
-	$presets   = wp_mem_databases_get_presets( $db->ID );
-	$presets[] = $preset;
-	update_post_meta( $db->ID, '_wp_mem_db_presets', $presets );
+	$all_presets   = wp_mem_databases_get_all_presets( $db->ID );
+	$all_presets[] = $preset;
+	update_post_meta( $db->ID, '_wp_mem_db_presets', $all_presets );
 
 	return new WP_REST_Response(
 		array(
-			'preset'  => $preset,
-			'presets' => $presets,
+			'preset'  => wp_mem_databases_format_preset( $preset, $schema ),
+			'presets' => wp_mem_databases_get_presets( $db->ID ),
 		),
 		201
 	);
 }
 
 /**
- * DELETE /databases/{id}/presets/{presetId} — Delete a quick filter preset.
+ * PATCH /databases/{id}/presets/{presetId} — Update a quick filter preset (#51).
+ *
+ * @param WP_REST_Request $request Request.
+ * @return WP_REST_Response|WP_Error
+ */
+function wp_mem_databases_rest_update_preset( WP_REST_Request $request ) {
+	$db = wp_mem_databases_load_db_or_error( (int) wp_mem_databases_route_param( $request, 'id' ), 'read' );
+	if ( is_wp_error( $db ) ) {
+		return $db;
+	}
+
+	$preset_id   = (string) wp_mem_databases_route_param( $request, 'presetId' );
+	$all_presets = wp_mem_databases_get_all_presets( $db->ID );
+	$index       = -1;
+
+	foreach ( $all_presets as $i => $p ) {
+		if ( is_array( $p ) && (string) ( $p['id'] ?? '' ) === $preset_id ) {
+			$index = $i;
+			break;
+		}
+	}
+
+	if ( $index < 0 ) {
+		return new WP_Error( 'wp_mem_preset_not_found', __( 'Quick filter preset not found.', 'wp-mem' ), array( 'status' => 404 ) );
+	}
+
+	$existing = $all_presets[ $index ];
+	$is_priv  = 'private' === (string) ( $existing['visibility'] ?? 'shared' );
+	$owner_id = (int) ( $existing['ownerId'] ?? 0 );
+	$uid      = get_current_user_id();
+
+	if ( $is_priv ) {
+		if ( $owner_id !== $uid ) {
+			return new WP_Error( 'wp_mem_preset_forbidden', __( 'You do not have access to this private preset.', 'wp-mem' ), array( 'status' => 403 ) );
+		}
+	} elseif ( ! wp_mem_databases_can_edit_post( $db ) ) {
+		return new WP_Error( 'wp_mem_preset_forbidden', __( 'You do not have permission to modify this shared preset.', 'wp-mem' ), array( 'status' => 403 ) );
+	}
+
+	$params  = $request->get_json_params();
+	$params  = is_array( $params ) ? $params : $request->get_params();
+	$schema  = wp_mem_databases_get_schema( $db->ID );
+	$updated = wp_mem_databases_format_preset( $existing, $schema );
+	$changed = false;
+
+	if ( array_key_exists( 'name', $params ) ) {
+		$name = sanitize_text_field( (string) $params['name'] );
+		if ( '' === trim( $name ) ) {
+			return new WP_Error( 'invalid_preset', __( 'Preset name is required.', 'wp-mem' ), array( 'status' => 422 ) );
+		}
+		if ( mb_strlen( $name ) > 120 ) {
+			return new WP_Error( 'invalid_preset', __( 'Preset name must be at most 120 characters.', 'wp-mem' ), array( 'status' => 422 ) );
+		}
+		$updated['name'] = $name;
+		$changed         = true;
+	}
+
+	if ( array_key_exists( 'visibility', $params ) ) {
+		$vis = (string) $params['visibility'];
+		if ( ! in_array( $vis, array( 'shared', 'private' ), true ) ) {
+			return new WP_Error( 'invalid_visibility', __( 'Visibility must be shared or private.', 'wp-mem' ), array( 'status' => 422 ) );
+		}
+		if ( $is_priv && 'shared' === $vis && ! wp_mem_databases_can_edit_post( $db ) ) {
+			return new WP_Error( 'wp_mem_preset_forbidden', __( 'Only a database editor can share a preset.', 'wp-mem' ), array( 'status' => 403 ) );
+		}
+		if ( ! $is_priv && 'private' === $vis && ( $owner_id <= 0 || $owner_id !== $uid ) ) {
+			return new WP_Error( 'wp_mem_preset_forbidden', __( 'Only the owner can make this preset private.', 'wp-mem' ), array( 'status' => 403 ) );
+		}
+		$updated['visibility'] = $vis;
+		$changed               = true;
+	}
+
+	if ( array_key_exists( 'filters', $params ) ) {
+		$filters = wp_mem_databases_validate_filters( $params['filters'], $schema );
+		if ( is_wp_error( $filters ) ) {
+			return $filters;
+		}
+		if ( empty( $filters ) ) {
+			return new WP_Error( 'invalid_preset', __( 'Add at least one filter rule before saving a preset.', 'wp-mem' ), array( 'status' => 422 ) );
+		}
+		$updated['filters'] = $filters;
+		$changed            = true;
+	}
+
+	if ( ! $changed ) {
+		return new WP_Error( 'empty_update', __( 'Provide a preset name, visibility or filter rules to update.', 'wp-mem' ), array( 'status' => 422 ) );
+	}
+
+	$all_presets[ $index ] = $updated;
+	update_post_meta( $db->ID, '_wp_mem_db_presets', $all_presets );
+
+	return rest_ensure_response(
+		array(
+			'preset'  => wp_mem_databases_format_preset( $updated, $schema ),
+			'presets' => wp_mem_databases_get_presets( $db->ID ),
+		)
+	);
+}
+
+/**
+ * DELETE /databases/{id}/presets/{presetId} — Delete a quick filter preset (#51).
  *
  * @param WP_REST_Request $request Request.
  * @return WP_REST_Response|WP_Error
  */
 function wp_mem_databases_rest_delete_preset( WP_REST_Request $request ) {
-	$db = wp_mem_databases_load_db_or_error( (int) wp_mem_databases_route_param( $request, 'id' ), 'edit' );
+	$db = wp_mem_databases_load_db_or_error( (int) wp_mem_databases_route_param( $request, 'id' ), 'read' );
 	if ( is_wp_error( $db ) ) {
 		return $db;
 	}
 
-	$preset_id = (string) wp_mem_databases_route_param( $request, 'presetId' );
-	$presets   = array_values(
-		array_filter(
-			wp_mem_databases_get_presets( $db->ID ),
-			function ( $p ) use ( $preset_id ) {
-				return (string) ( $p['id'] ?? '' ) !== $preset_id;
-			}
+	$preset_id   = (string) wp_mem_databases_route_param( $request, 'presetId' );
+	$all_presets = wp_mem_databases_get_all_presets( $db->ID );
+	$target      = null;
+	$next        = array();
+
+	foreach ( $all_presets as $p ) {
+		if ( is_array( $p ) && (string) ( $p['id'] ?? '' ) === $preset_id ) {
+			$target = $p;
+		} else {
+			$next[] = $p;
+		}
+	}
+
+	if ( null === $target ) {
+		return new WP_Error( 'wp_mem_preset_not_found', __( 'Quick filter preset not found.', 'wp-mem' ), array( 'status' => 404 ) );
+	}
+
+	$is_priv = 'private' === (string) ( $target['visibility'] ?? 'shared' );
+	if ( $is_priv ) {
+		if ( (int) ( $target['ownerId'] ?? 0 ) !== get_current_user_id() ) {
+			return new WP_Error( 'wp_mem_preset_forbidden', __( 'You do not have permission to delete this private preset.', 'wp-mem' ), array( 'status' => 403 ) );
+		}
+	} elseif ( ! wp_mem_databases_can_edit_post( $db ) ) {
+		return new WP_Error( 'wp_mem_preset_forbidden', __( 'You do not have permission to delete this shared preset.', 'wp-mem' ), array( 'status' => 403 ) );
+	}
+
+	update_post_meta( $db->ID, '_wp_mem_db_presets', $next );
+
+	return rest_ensure_response(
+		array(
+			'deleted' => true,
+			'presets' => wp_mem_databases_get_presets( $db->ID ),
 		)
 	);
-	update_post_meta( $db->ID, '_wp_mem_db_presets', $presets );
+}
 
-	return rest_ensure_response( array( 'presets' => $presets ) );
+/**
+ * GET /databases/{id}/templates — List reusable database entry templates with object-level filtering (#56).
+ *
+ * @param WP_REST_Request $request Request.
+ * @return WP_REST_Response|WP_Error
+ */
+function wp_mem_databases_rest_list_templates( WP_REST_Request $request ) {
+	$db = wp_mem_databases_load_db_or_error( (int) wp_mem_databases_route_param( $request, 'id' ), 'read' );
+	if ( is_wp_error( $db ) ) {
+		return $db;
+	}
+
+	$schema = wp_mem_databases_get_schema( $db->ID );
+	return rest_ensure_response(
+		array(
+			'databaseId' => (int) $db->ID,
+			'canEdit'    => wp_mem_databases_can_edit_post( $db ),
+			'templates'  => wp_mem_databases_format_templates( $db->ID, wp_mem_databases_get_templates( $db->ID ), $schema ),
+		)
+	);
 }
 
 /**
@@ -2748,10 +3682,133 @@ function wp_mem_databases_rest_create_template( WP_REST_Request $request ) {
 
 	return new WP_REST_Response(
 		array(
-			'template'  => $tpl,
-			'templates' => $templates,
+			'template'  => wp_mem_databases_format_template( $tpl, $db->ID, $schema ),
+			'templates' => wp_mem_databases_format_templates( $db->ID, $templates, $schema ),
 		),
 		201
+	);
+}
+
+/**
+ * PATCH /databases/{id}/templates/{templateId} — Edit or repair an existing database entry template (#56).
+ *
+ * Reconciles defaults against the current schema, preserves unaffected body blocks when
+ * content is omitted, and preserves hidden relation defaults outside the editor's read scope.
+ *
+ * @param WP_REST_Request $request Request.
+ * @return WP_REST_Response|WP_Error
+ */
+function wp_mem_databases_rest_update_template( WP_REST_Request $request ) {
+	$db = wp_mem_databases_load_db_or_error( (int) wp_mem_databases_route_param( $request, 'id' ), 'edit' );
+	if ( is_wp_error( $db ) ) {
+		return $db;
+	}
+
+	$tpl_id    = (string) wp_mem_databases_route_param( $request, 'templateId' );
+	$templates = wp_mem_databases_get_templates( $db->ID );
+	$index     = -1;
+
+	foreach ( $templates as $i => $item ) {
+		if ( is_array( $item ) && (string) ( $item['id'] ?? '' ) === $tpl_id ) {
+			$index = $i;
+			break;
+		}
+	}
+
+	if ( $index < 0 ) {
+		return new WP_Error( 'wp_mem_template_not_found', __( 'Template not found.', 'wp-mem' ), array( 'status' => 404 ) );
+	}
+
+	$params = $request->get_json_params();
+	$params = is_array( $params ) ? $params : $request->get_params();
+
+	if ( ! array_key_exists( 'name', $params )
+		&& ! array_key_exists( 'description', $params )
+		&& ! array_key_exists( 'fields', $params )
+		&& ! array_key_exists( 'content', $params ) ) {
+		return new WP_Error(
+			'empty_update',
+			__( 'Provide at least one of name, description, fields or content to update.', 'wp-mem' ),
+			array( 'status' => 422 )
+		);
+	}
+
+	$existing = $templates[ $index ];
+	$updated  = $existing;
+	$schema   = wp_mem_databases_get_schema( $db->ID );
+
+	if ( array_key_exists( 'name', $params ) ) {
+		$name = sanitize_text_field( (string) $params['name'] );
+		if ( '' === trim( $name ) ) {
+			return new WP_Error( 'invalid_template', __( 'Template name is required.', 'wp-mem' ), array( 'status' => 422 ) );
+		}
+		$updated['name'] = $name;
+	}
+
+	if ( array_key_exists( 'description', $params ) ) {
+		$updated['description'] = sanitize_text_field( (string) $params['description'] );
+	}
+
+	if ( array_key_exists( 'content', $params ) ) {
+		$updated['content'] = wp_kses_post( (string) $params['content'] );
+	}
+
+	// Reconcile existing stored defaults against current schema without dropping hidden relation targets.
+	$existing_reconciled = wp_mem_databases_reconcile_template_fields( $existing['fields'] ?? array(), $schema, false );
+
+	if ( array_key_exists( 'fields', $params ) ) {
+		if ( ! is_array( $params['fields'] ) ) {
+			return new WP_Error(
+				'validation_failed',
+				__( 'Template field defaults are invalid.', 'wp-mem' ),
+				array(
+					'status' => 422,
+					'errors' => array( '_fields' => __( 'Fields must be an associative map.', 'wp-mem' ) ),
+				)
+			);
+		}
+		$checked = wp_mem_databases_validate_fields_payload( $params['fields'], $schema );
+		if ( ! $checked['ok'] ) {
+			return new WP_Error(
+				'validation_failed',
+				__( 'Template field defaults are invalid.', 'wp-mem' ),
+				array(
+					'status' => 422,
+					'errors' => $checked['errors'],
+				)
+			);
+		}
+		$next_defaults = $checked['values'];
+		foreach ( $schema as $def ) {
+			if ( 'relation' !== ( $def['type'] ?? '' ) ) {
+				continue;
+			}
+			$fid       = $def['id'];
+			$target_db = (int) ( $def['targetDb'] ?? 0 );
+			$prior_ids = is_array( $existing_reconciled[ $fid ] ?? null ) ? $existing_reconciled[ $fid ] : array();
+			if ( array_key_exists( $fid, $next_defaults ) ) {
+				$next_defaults[ $fid ] = wp_mem_databases_merge_relation_ids( $prior_ids, $next_defaults[ $fid ], $target_db );
+			} elseif ( ! empty( $prior_ids ) ) {
+				$preserved = wp_mem_databases_merge_relation_ids( $prior_ids, array(), $target_db );
+				if ( ! empty( $preserved ) ) {
+					$next_defaults[ $fid ] = $preserved;
+				}
+			}
+		}
+		$updated['fields'] = $next_defaults;
+	} else {
+		$updated['fields'] = $existing_reconciled;
+	}
+
+	$updated['dbId']     = (int) $db->ID;
+	$templates[ $index ] = $updated;
+	update_post_meta( $db->ID, '_wp_mem_db_templates', $templates );
+
+	return rest_ensure_response(
+		array(
+			'template'  => wp_mem_databases_format_template( $updated, $db->ID, $schema ),
+			'templates' => wp_mem_databases_format_templates( $db->ID, $templates, $schema ),
+		)
 	);
 }
 
@@ -2778,7 +3835,12 @@ function wp_mem_databases_rest_delete_template( WP_REST_Request $request ) {
 	);
 	update_post_meta( $db->ID, '_wp_mem_db_templates', $templates );
 
-	return rest_ensure_response( array( 'templates' => $templates ) );
+	$schema = wp_mem_databases_get_schema( $db->ID );
+	return rest_ensure_response(
+		array(
+			'templates' => wp_mem_databases_format_templates( $db->ID, $templates, $schema ),
+		)
+	);
 }
 
 /**
@@ -2806,11 +3868,18 @@ function wp_mem_databases_rest_create_record( WP_REST_Request $request ) {
 	$schema         = wp_mem_databases_get_schema( $db->ID );
 	$title_field_id = wp_mem_databases_resolve_title_field_id( $db->ID, $schema );
 
-	// Start with schema defaults.
+	// Start with schema defaults (enforcing object-level read access on any relation defaults).
 	$merged_fields = array();
 	foreach ( $schema as $def ) {
 		if ( array_key_exists( 'default', $def ) && null !== $def['default'] ) {
-			$merged_fields[ $def['id'] ] = $def['default'];
+			if ( 'relation' === ( $def['type'] ?? '' ) ) {
+				$merged_fields[ $def['id'] ] = wp_mem_databases_filter_readable_relation_ids(
+					$def['default'],
+					(int) ( $def['targetDb'] ?? 0 )
+				);
+			} else {
+				$merged_fields[ $def['id'] ] = $def['default'];
+			}
 		}
 	}
 
@@ -2831,8 +3900,10 @@ function wp_mem_databases_rest_create_record( WP_REST_Request $request ) {
 				array( 'status' => 422 )
 			);
 		}
+		// Reconcile template defaults against current schema and caller object-level access (#56).
 		if ( is_array( $matched_tpl['fields'] ?? null ) ) {
-			$merged_fields = array_merge( $merged_fields, $matched_tpl['fields'] );
+			$reconciled_tpl_fields = wp_mem_databases_reconcile_template_fields( $matched_tpl['fields'], $schema, true );
+			$merged_fields         = array_merge( $merged_fields, $reconciled_tpl_fields );
 		}
 		$content = (string) ( $matched_tpl['content'] ?? '' );
 	}
@@ -2841,8 +3912,19 @@ function wp_mem_databases_rest_create_record( WP_REST_Request $request ) {
 		$content = wp_kses_post( (string) $params['content'] );
 	}
 
-	if ( ! empty( $params['fields'] ) && is_array( $params['fields'] ) ) {
-		$merged_fields = array_merge( $merged_fields, $params['fields'] );
+	if ( array_key_exists( 'fields', $params ) && ! empty( $params['fields'] ) ) {
+		$checked_explicit = wp_mem_databases_validate_fields_payload( $params['fields'], $schema );
+		if ( ! $checked_explicit['ok'] ) {
+			return new WP_Error(
+				'validation_failed',
+				__( 'One or more field values are invalid.', 'wp-mem' ),
+				array(
+					'status' => 422,
+					'errors' => $checked_explicit['errors'],
+				)
+			);
+		}
+		$merged_fields = array_merge( $merged_fields, $checked_explicit['values'] );
 	}
 
 	// Keep typed title source column aligned when omitted on creation.
@@ -2853,6 +3935,12 @@ function wp_mem_databases_rest_create_record( WP_REST_Request $request ) {
 			: array( 'ok' => false );
 		if ( ! empty( $probe['ok'] ) ) {
 			$merged_fields[ $title_field_id ] = $probe['value'];
+		}
+	}
+
+	foreach ( $schema as $def ) {
+		if ( ! empty( $def['required'] ) && ! array_key_exists( $def['id'], $merged_fields ) ) {
+			$merged_fields[ $def['id'] ] = '';
 		}
 	}
 
@@ -2920,6 +4008,15 @@ function wp_mem_databases_rest_create_record( WP_REST_Request $request ) {
 function wp_mem_databases_check_reciprocal_permissions( $old_fields, $new_fields, $schema ) {
 	foreach ( $schema as $field ) {
 		if ( 'relation' !== ( $field['type'] ?? '' ) || empty( $field['reciprocalFieldId'] ) ) {
+			continue;
+		}
+		$target_db     = (int) ( $field['targetDb'] ?? 0 );
+		$reciprocal_id = (string) $field['reciprocalFieldId'];
+		if ( $target_db <= 0 ) {
+			continue;
+		}
+		$target_schema = wp_mem_databases_schema_map( wp_mem_databases_get_schema( $target_db ) );
+		if ( ! isset( $target_schema[ $reciprocal_id ] ) || 'relation' !== ( $target_schema[ $reciprocal_id ]['type'] ?? '' ) ) {
 			continue;
 		}
 		$fid     = $field['id'];
@@ -3027,6 +4124,7 @@ function wp_mem_databases_rest_update_record( WP_REST_Request $request ) {
 	}
 	$next_fields = $old_fields;
 
+	$schema_map = wp_mem_databases_schema_map( $schema );
 	if ( array_key_exists( 'fields', $params ) ) {
 		$checked = wp_mem_databases_validate_fields_payload( $params['fields'], $schema );
 		if ( ! $checked['ok'] ) {
@@ -3041,7 +4139,16 @@ function wp_mem_databases_rest_update_record( WP_REST_Request $request ) {
 			);
 		}
 		foreach ( $checked['values'] as $k => $v ) {
-			$next_fields[ $k ] = $v;
+			if ( isset( $schema_map[ $k ] ) && 'relation' === ( $schema_map[ $k ]['type'] ?? '' ) ) {
+				$prior_val         = array_key_exists( $k, $old_fields ) ? $old_fields[ $k ] : ( $schema_map[ $k ]['default'] ?? array() );
+				$next_fields[ $k ] = wp_mem_databases_merge_relation_ids(
+					$prior_val,
+					$v,
+					(int) ( $schema_map[ $k ]['targetDb'] ?? 0 )
+				);
+			} else {
+				$next_fields[ $k ] = $v;
+			}
 		}
 	}
 
@@ -3195,6 +4302,140 @@ function wp_mem_databases_rest_record_context( WP_REST_Request $request ) {
 }
 
 /**
+ * Replace the saved viewId of one embedded wp-mem/database block recursively (#44).
+ *
+ * @param array<int, array<string, mixed>> $blocks           Parsed Gutenberg blocks.
+ * @param int                              $database_id      Target source database ID.
+ * @param string                           $previous_view_id Previously stored view ID on the block.
+ * @param int                              $occurrence       Zero-based matching occurrence to replace.
+ * @param string                           $next_view_id     Replacement view ID (or empty string for default view).
+ * @param int                              $seen             Running count of matching blocks seen.
+ * @param bool                             $replaced         Set to true once a block is updated.
+ * @return array<int, array<string, mixed>>
+ */
+function wp_mem_databases_replace_embed_view_blocks( array $blocks, int $database_id, string $previous_view_id, int $occurrence, string $next_view_id, int &$seen, bool &$replaced ): array {
+	foreach ( $blocks as &$block ) {
+		if ( ! is_array( $block ) ) {
+			continue;
+		}
+		if ( ! $replaced && 'wp-mem/database' === ( $block['blockName'] ?? null ) ) {
+			$attrs      = is_array( $block['attrs'] ?? null ) ? $block['attrs'] : array();
+			$block_db   = (int) ( $attrs['databaseId'] ?? 0 );
+			$block_view = trim( (string) ( $attrs['viewId'] ?? '' ) );
+			if ( $block_db === $database_id && $block_view === $previous_view_id ) {
+				if ( $seen === $occurrence ) {
+					if ( '' === $next_view_id ) {
+						unset( $attrs['viewId'] );
+					} else {
+						$attrs['viewId'] = $next_view_id;
+					}
+					$block['attrs'] = $attrs;
+					$replaced       = true;
+				}
+				++$seen;
+			}
+		}
+		if ( ! $replaced && ! empty( $block['innerBlocks'] ) && is_array( $block['innerBlocks'] ) ) {
+			$block['innerBlocks'] = wp_mem_databases_replace_embed_view_blocks(
+				$block['innerBlocks'],
+				$database_id,
+				$previous_view_id,
+				$occurrence,
+				$next_view_id,
+				$seen,
+				$replaced
+			);
+		}
+	}
+	unset( $block );
+	return $blocks;
+}
+
+/**
+ * PATCH /documents/{pageId}/embed — Update the saved view referenced by an embedded database block (#44).
+ *
+ * Requires edit access on the document, read access on the database, and a valid accessible replacement view.
+ * Leaves surrounding document content and all other embed settings untouched.
+ *
+ * @param WP_REST_Request $request Request.
+ * @return WP_REST_Response|WP_Error
+ */
+function wp_mem_databases_rest_update_embed( WP_REST_Request $request ) {
+	$page_id = (int) wp_mem_databases_route_param( $request, 'pageId' );
+	$page    = function_exists( 'wp_mem_document_get_page' ) ? wp_mem_document_get_page( $page_id ) : get_post( $page_id );
+	if ( ! ( $page instanceof WP_Post ) || ! function_exists( 'wp_mem_document_can_edit' ) || ! wp_mem_document_can_edit( $page ) ) {
+		return new WP_Error(
+			'wp_mem_document_forbidden',
+			__( 'You do not have permission to edit this page.', 'wp-mem' ),
+			array( 'status' => 403 )
+		);
+	}
+
+	$params           = $request->get_json_params();
+	$params           = is_array( $params ) ? $params : $request->get_params();
+	$db_id            = (int) ( $params['databaseId'] ?? 0 );
+	$previous_view_id = trim( sanitize_text_field( (string) ( $params['previousViewId'] ?? '' ) ) );
+	$next_view_id     = trim( sanitize_text_field( (string) ( $params['viewId'] ?? '' ) ) );
+	$occurrence       = max( 0, (int) ( $params['occurrence'] ?? 0 ) );
+
+	$db = wp_mem_databases_load_db_or_error( $db_id, 'read' );
+	if ( is_wp_error( $db ) ) {
+		return $db;
+	}
+
+	$schema = wp_mem_databases_get_schema( $db->ID );
+	if ( '' !== $next_view_id ) {
+		$checked = wp_mem_databases_resolve_requested_view( $db->ID, $schema, $next_view_id );
+		if ( is_wp_error( $checked ) ) {
+			return $checked;
+		}
+	}
+
+	$blocks   = parse_blocks( (string) $page->post_content );
+	$seen     = 0;
+	$replaced = false;
+	$updated  = wp_mem_databases_replace_embed_view_blocks(
+		$blocks,
+		$db->ID,
+		$previous_view_id,
+		$occurrence,
+		$next_view_id,
+		$seen,
+		$replaced
+	);
+	if ( ! $replaced ) {
+		return new WP_Error(
+			'wp_mem_embed_not_found',
+			__( 'Matching embedded database block not found on this page.', 'wp-mem' ),
+			array( 'status' => 404 )
+		);
+	}
+
+	$saved = wp_update_post(
+		array(
+			'ID'            => $page->ID,
+			'post_content'  => wp_slash( serialize_blocks( $updated ) ),
+			'post_author'   => (int) $page->post_author,
+			'post_date'     => $page->post_date,
+			'post_date_gmt' => $page->post_date_gmt,
+		),
+		true
+	);
+	if ( is_wp_error( $saved ) ) {
+		return $saved;
+	}
+
+	return rest_ensure_response(
+		array(
+			'ok'         => true,
+			'pageId'     => (int) $page->ID,
+			'databaseId' => (int) $db->ID,
+			'viewId'     => $next_view_id,
+		)
+	);
+}
+
+/**
  * Dynamic render callback for the wp-mem/database Gutenberg block (#43, #44).
  * Outputs escaped, permission-checked server HTML that hydrates in-place inside wp-mem.
  *
@@ -3207,10 +4448,11 @@ function wp_mem_databases_render_block( $attributes ) {
 		return '';
 	}
 
-	$db_id   = (int) ( $attributes['databaseId'] ?? 0 );
-	$view_id = sanitize_text_field( (string) ( $attributes['viewId'] ?? '' ) );
-	$layout  = sanitize_key( (string) ( $attributes['layout'] ?? '' ) );
-	$per_page = max( 1, min( 100, (int) ( $attributes['perPage'] ?? 25 ) ) );
+	$norm     = wp_mem_databases_normalize_embed_attributes( $attributes );
+	$db_id    = $norm['databaseId'];
+	$view_id  = $norm['viewId'];
+	$layout   = $norm['layout'];
+	$per_page = $norm['perPage'];
 
 	if ( $db_id <= 0 ) {
 		return '<div class="wm-db-embed wm-db-embed--restricted">' . esc_html__( 'Database unavailable.', 'wp-mem' ) . '</div>';
@@ -3221,7 +4463,8 @@ function wp_mem_databases_render_block( $attributes ) {
 		return '<div class="wm-db-embed wm-db-embed--restricted">' . esc_html__( 'Database unavailable.', 'wp-mem' ) . '</div>';
 	}
 
-	$query = wp_mem_databases_execute_view_query(
+	$schema = wp_mem_databases_get_schema( $db->ID );
+	$query  = wp_mem_databases_execute_view_query(
 		$db,
 		array(
 			'viewId'  => $view_id,
@@ -3231,24 +4474,47 @@ function wp_mem_databases_render_block( $attributes ) {
 		)
 	);
 	if ( is_wp_error( $query ) ) {
-		return '<div class="wm-db-embed wm-db-embed--restricted">' . esc_html__( 'Database view unavailable.', 'wp-mem' ) . '</div>';
+		global $post;
+		$can_edit_page = ( $post instanceof WP_Post )
+			&& function_exists( 'wp_mem_document_can_edit' )
+			&& wp_mem_document_can_edit( $post );
+		$layout_override = '' !== $layout ? wp_mem_databases_resolve_layout( $layout, $schema ) : '';
+
+		$html  = '<div class="wm-db-embed wm-db-embed--restricted" data-wp-mem-embed-db="1"';
+		$html .= ' data-embed-state="unavailable"';
+		$html .= ' data-embed-reason="view_unavailable"';
+		$html .= ' data-per-page="' . esc_attr( (string) $per_page ) . '"';
+		$html .= ' data-layout-override="' . esc_attr( $layout_override ) . '"';
+		if ( $can_edit_page ) {
+			$html .= ' data-db-id="' . esc_attr( (string) $db->ID ) . '"';
+			$html .= ' data-view-id="' . esc_attr( $view_id ) . '"';
+			$html .= ' data-requested-view-id="' . esc_attr( $view_id ) . '"';
+			$html .= ' data-can-edit-page="1"';
+		}
+		$html .= '>';
+		$html .= '<p class="wm-db-embed-unavailable">' . esc_html__( 'Database view unavailable.', 'wp-mem' ) . '</p>';
+		$html .= '</div>';
+		return $html;
 	}
 
-	$schema      = wp_mem_databases_get_schema( $db->ID );
 	$schema_map  = wp_mem_databases_schema_map( $schema );
 	$active_view = $query['activeView'];
 	$visible_ids = is_array( $active_view['visibleFields'] ?? null ) ? $active_view['visibleFields'] : array_keys( $schema_map );
 	$records     = $query['records'];
 	$can_edit    = wp_mem_databases_can_edit_post( $db );
 
-	$eff_layout = '' !== $layout
-		? wp_mem_databases_resolve_layout( $layout, $schema )
+	$layout_override = '' !== $layout ? wp_mem_databases_resolve_layout( $layout, $schema ) : '';
+	$eff_layout      = '' !== $layout_override
+		? $layout_override
 		: (string) ( $active_view['effectiveLayout'] ?? 'table' );
 
 	$html  = '<div class="wm-db-embed" data-wp-mem-embed-db="1"';
 	$html .= ' data-db-id="' . esc_attr( (string) $db->ID ) . '"';
 	$html .= ' data-view-id="' . esc_attr( (string) ( $active_view['id'] ?? $view_id ) ) . '"';
+	$html .= ' data-requested-view-id="' . esc_attr( $view_id ) . '"';
 	$html .= ' data-layout="' . esc_attr( $eff_layout ) . '"';
+	$html .= ' data-layout-override="' . esc_attr( $layout_override ) . '"';
+	$html .= ' data-per-page="' . esc_attr( (string) $per_page ) . '"';
 	$html .= ' data-can-edit="' . ( $can_edit ? '1' : '0' ) . '">';
 
 	$html .= '<div class="wm-db-embed-head">';
@@ -3279,11 +4545,16 @@ function wp_mem_databases_render_block( $attributes ) {
 				$fdef = $schema_map[ $fid ];
 				$val  = $rec['fields'][ $fid ] ?? '';
 				if ( 'relation' === $fdef['type'] ) {
-					$titles = array();
+					$links = array();
 					foreach ( ( $rec['resolvedRelations'][ $fid ] ?? array() ) as $rel ) {
-						$titles[] = (string) ( $rel['title'] ?? '' );
+						$rel_id    = (int) ( $rel['id'] ?? 0 );
+						$rel_title = (string) ( $rel['title'] ?? '' );
+						if ( $rel_id > 0 ) {
+							$links[] = '<a href="' . esc_url( wp_mem_entry_workspace_url() . '#/read/' . $rel_id ) . '">' . esc_html( $rel_title ) . '</a>';
+						}
 					}
-					$display = implode( ', ', $titles );
+					$html .= '<td>' . implode( ', ', $links ) . '</td>';
+					continue;
 				} elseif ( 'person' === $fdef['type'] && is_numeric( $val ) && (int) $val > 0 ) {
 					$u       = get_userdata( (int) $val );
 					$display = $u ? $u->display_name : '';

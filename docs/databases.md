@@ -20,6 +20,12 @@ Use **New record** or the row action **Edit properties** to open a DataForm gene
 
 Boards and calendars reuse DataViews search, filter and view controls. wp-mem supplies the lanes, date grid and drag targets. **Advanced filters** supports additional operations such as “is me”, empty values and links to records.
 
+- In a **table**, press Enter to save a text cell, Shift+Enter to insert a line break or Escape to cancel. Clearing an optional number removes its value.
+- In a **board**, choose **Edit view → Status field** to set the lanes. Move a card to **Unassigned** by dragging it or using **Move**. This clears an optional status. A required status must keep a value.
+- In a **table**, **list** or **gallery**, choose **Edit view → Group by** to group records by a property. A saved view can apply more than one sort rule.
+- In a **calendar**, choose **Date field** to position records. Returning from a record brings you back to the same month and saved view.
+- Each **Workspace Database** block has its own **Rows per page** and **Layout** settings. If a linked view disappears or becomes inaccessible, the block tells you it is unavailable. A document editor can select a replacement without exposing unfiltered records.
+
 On WordPress 6.2 through 7.1, wp-mem uses standard WordPress tables, cards and form controls for records. Board and calendar layouts are also available. Gallery and the DataViews layout controls require WordPress 7.2 or later.
 
 ## Why one SQL table

@@ -5,7 +5,7 @@ const fromId = (id) => id.startsWith('property_') ? id.slice(9) : id;
 
 const operators = {
     is: 'eq', isNot: 'neq', contains: 'contains', notContains: 'not_contains',
-    isAny: 'in', greaterThan: 'gt', greaterThanOrEqual: 'gte',
+    isAny: 'in', isNone: 'not_in', greaterThan: 'gt', greaterThanOrEqual: 'gte',
     lessThan: 'lt', lessThanOrEqual: 'lte', on: 'on', before: 'before',
     after: 'after', beforeInc: 'on_or_before', afterInc: 'on_or_after',
 };
@@ -13,11 +13,46 @@ const operators = {
 const byType = {
     text: ['contains', 'notContains', 'is', 'isNot'],
     number: ['is', 'isNot', 'greaterThan', 'greaterThanOrEqual', 'lessThan', 'lessThanOrEqual'],
-    status: ['is', 'isNot', 'isAny'],
+    status: ['isAny', 'isNone'],
     person: ['is', 'isNot'],
     date: ['on', 'before', 'after', 'beforeInc', 'afterInc'],
     boolean: ['is', 'isNot'],
 };
+
+export function normalizeBooleanOperand(value) {
+    if (value === true || value === 1) return true;
+    if (typeof value === 'string') {
+        const lower = value.trim().toLowerCase();
+        if (lower === 'true' || lower === '1') return true;
+        if (lower === 'false' || lower === '0') return false;
+    }
+    return false;
+}
+
+export function formatPropertyLabel(record, field, people = []) {
+    const value = record?.fields?.[field.id];
+    if (field.type === 'relation') {
+        return (record?.resolvedRelations?.[field.id] || [])
+            .map((item) => item?.title)
+            .filter(Boolean)
+            .join(', ');
+    }
+    if (field.type === 'person') {
+        if (value === null || value === undefined || value === '') return '';
+        const uid = Number(value);
+        if (!Number.isInteger(uid) || uid <= 0) return '';
+        const match = people.find((person) => Number(person.id) === uid);
+        return match?.name || `User #${uid}`;
+    }
+    if (Array.isArray(value)) return value.join(', ');
+    if (typeof value === 'boolean') return value ? 'Yes' : 'No';
+    return value == null ? '' : String(value);
+}
+
+export function formatGroupLabel(record, field, people = []) {
+    const label = formatPropertyLabel(record, field, people);
+    return label === '' ? 'Unassigned' : label;
+}
 
 export function describeProperty(property, people = []) {
     const { id, name, type, options = [] } = property;
@@ -26,33 +61,56 @@ export function describeProperty(property, people = []) {
         label: name,
         type: ({ tags: 'array', relation: 'array', status: 'text', person: 'integer' })[type] || type,
         enableSorting: !['tags', 'relation'].includes(type),
-        enableGlobalSearch: type === 'text',
+        enableGlobalSearch: ['text', 'person', 'relation', 'status', 'tags'].includes(type),
         filterBy: byType[type] ? { operators: byType[type] } : false,
     };
     if (type === 'status' || type === 'tags') {
         field.elements = options.map((value) => ({ label: value, value }));
     }
     if (type === 'person') field.elements = people.map(({ id, name }) => ({ label: name, value: id }));
+    if (property.required) field.isValid = { ...(field.isValid || {}), required: true };
     return field;
+}
+
+export function normalizeClearedPropertyValue(field, value) {
+    if (value !== undefined && value !== null && value !== '') {
+        return value;
+    }
+    const type = field?.type || 'text';
+    if (type === 'number' || type === 'person' || type === 'boolean') return null;
+    if (type === 'tags' || type === 'relation') return [];
+    return '';
 }
 
 export function asItem(record, schema) {
     const item = { id: record.id, title: record.title, record };
+    const recordFields =
+        record.fields && typeof record.fields === 'object' && !Array.isArray(record.fields) ? record.fields : {};
     for (const field of schema) {
-        item[propertyId(field.id)] = Object.hasOwn(record.fields, field.id)
-            ? record.fields[field.id] : field.default;
+        const raw = Object.hasOwn(recordFields, field.id) ? recordFields[field.id] : field.default;
+        item[propertyId(field.id)] =
+            field.type === 'relation' && Array.isArray(raw) ? raw.map(String) : raw;
     }
     return item;
 }
 
 export function changedProperties(changes, schema) {
-    return Object.fromEntries(schema.filter(({ id }) => Object.hasOwn(changes, propertyId(id)))
-        .map(({ id }) => [id, changes[propertyId(id)]]));
+    return Object.fromEntries(
+        schema
+            .filter(({ id }) => Object.hasOwn(changes, propertyId(id)))
+            .map((field) => [field.id, normalizeClearedPropertyValue(field, changes[propertyId(field.id)])])
+    );
 }
 
 export function viewQuery(view) {
     const filters = (view.filters || [])
-        .filter((rule) => rule.operator in operators && rule.value != null && rule.value !== '')
+        .filter(
+            (rule) =>
+                rule.operator in operators &&
+                rule.value != null &&
+                rule.value !== '' &&
+                (!Array.isArray(rule.value) || rule.value.length > 0)
+        )
         .map(({ field, operator, value }) => ({ field: fromId(field), op: operators[operator], value }));
     return {
         filters,
@@ -130,7 +188,17 @@ export function validateRecordValues(schema = [], values = {}) {
     for (const field of schema) {
         if (!field?.id || !Object.hasOwn(values, field.id)) continue;
         const value = values[field.id];
-        if (value === null || value === undefined || value === '') continue;
+        const isEmpty =
+            value === null ||
+            value === undefined ||
+            value === '' ||
+            ((field.type === 'tags' || field.type === 'relation') && Array.isArray(value) && value.length === 0);
+        if (isEmpty) {
+            if (field.required) {
+                errors[field.id] = `${field.name || field.id} is required and cannot be cleared.`;
+            }
+            continue;
+        }
         switch (field.type) {
             case 'tags': {
                 const checked = validateTagsValue(value, field.options);

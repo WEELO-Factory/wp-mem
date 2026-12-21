@@ -872,6 +872,141 @@ check(
     { ok: false, error: 'invalid_target_record' },
 );
 
+check(
+    54,
+    'updateRelatedRecords',
+    'Updating visible relations as a limited collaborator replaces only accessible task links while preserving untouched hidden links for the owner.',
+    {
+        records: [
+            {
+                id: 'proj-1',
+                databaseId: 'db-projects',
+                allowedViewerIds: ['user-owner', 'user-collab'],
+                fields: { title: 'Website Relaunch', taskIds: ['task-101', 'task-secret'] },
+            },
+            {
+                id: 'task-101',
+                databaseId: 'db-tasks',
+                allowedViewerIds: ['user-owner', 'user-collab'],
+                fields: { title: 'Build header nav' },
+            },
+            {
+                id: 'task-102',
+                databaseId: 'db-tasks',
+                allowedViewerIds: ['user-owner', 'user-collab'],
+                fields: { title: 'QA checkout flow' },
+            },
+            {
+                id: 'task-secret',
+                databaseId: 'db-tasks',
+                allowedViewerIds: ['user-owner'],
+                fields: { title: 'Confidential audit' },
+            },
+        ],
+        sourceRecordId: 'proj-1',
+        relationField: 'taskIds',
+        targetDatabaseId: 'db-tasks',
+        visibleTargetRecordIds: ['task-102'],
+        viewerId: 'user-collab',
+    },
+    {
+        ok: true,
+        records: [
+            {
+                id: 'proj-1',
+                databaseId: 'db-projects',
+                allowedViewerIds: ['user-owner', 'user-collab'],
+                fields: { title: 'Website Relaunch', taskIds: ['task-102', 'task-secret'] },
+            },
+            {
+                id: 'task-101',
+                databaseId: 'db-tasks',
+                allowedViewerIds: ['user-owner', 'user-collab'],
+                fields: { title: 'Build header nav' },
+            },
+            {
+                id: 'task-102',
+                databaseId: 'db-tasks',
+                allowedViewerIds: ['user-owner', 'user-collab'],
+                fields: { title: 'QA checkout flow' },
+            },
+            {
+                id: 'task-secret',
+                databaseId: 'db-tasks',
+                allowedViewerIds: ['user-owner'],
+                fields: { title: 'Confidential audit' },
+            },
+        ],
+    },
+);
+
+check(
+    54,
+    'resolveRelatedRecords',
+    'Resolving project relations for a limited collaborator after renaming a visible task reflects the updated title by stable ID while omitting inaccessible targets.',
+    {
+        records: [
+            {
+                id: 'proj-1',
+                databaseId: 'db-projects',
+                allowedViewerIds: ['user-owner', 'user-collab'],
+                fields: { title: 'Website Relaunch', taskIds: ['task-102', 'task-secret'] },
+            },
+            {
+                id: 'task-102',
+                databaseId: 'db-tasks',
+                allowedViewerIds: ['user-owner', 'user-collab'],
+                fields: { title: 'Ship Checkout QA' },
+            },
+            {
+                id: 'task-secret',
+                databaseId: 'db-tasks',
+                allowedViewerIds: ['user-owner'],
+                fields: { title: 'Confidential audit' },
+            },
+        ],
+        sourceRecordId: 'proj-1',
+        relationField: 'taskIds',
+        targetDatabaseId: 'db-tasks',
+        viewerId: 'user-collab',
+    },
+    [{ id: 'task-102', databaseId: 'db-tasks', title: 'Ship Checkout QA' }],
+);
+
+check(
+    54,
+    'updateRelatedRecords',
+    'Submitting an inaccessible target record ID during a relation update is rejected with forbidden.',
+    {
+        records: [
+            {
+                id: 'proj-1',
+                databaseId: 'db-projects',
+                allowedViewerIds: ['user-owner', 'user-collab'],
+                fields: { title: 'Website Relaunch', taskIds: ['task-101'] },
+            },
+            {
+                id: 'task-101',
+                databaseId: 'db-tasks',
+                allowedViewerIds: ['user-owner', 'user-collab'],
+                fields: { title: 'Build header nav' },
+            },
+            {
+                id: 'task-secret',
+                databaseId: 'db-tasks',
+                allowedViewerIds: ['user-owner'],
+                fields: { title: 'Confidential audit' },
+            },
+        ],
+        sourceRecordId: 'proj-1',
+        relationField: 'taskIds',
+        targetDatabaseId: 'db-tasks',
+        visibleTargetRecordIds: ['task-secret'],
+        viewerId: 'user-collab',
+    },
+    { ok: false, error: 'forbidden' },
+);
+
 // #55 – Reciprocal links between related records
 check(
     55,
@@ -1063,6 +1198,193 @@ check(
     },
 );
 
+check(
+    55,
+    'configureReciprocalRelationSchema',
+    'Configuring a two-way relation when the editor can edit both source and target databases pairs both schemas cleanly.',
+    {
+        databases: [
+            {
+                id: 'db-tasks',
+                editableBy: ['user-maya'],
+                readableBy: ['user-maya', 'user-leo'],
+                fields: [{ id: 'status', name: 'Status', type: 'status' }],
+            },
+            {
+                id: 'db-projects',
+                editableBy: ['user-maya'],
+                readableBy: ['user-maya', 'user-leo'],
+                fields: [{ id: 'status', name: 'Status', type: 'status' }],
+            },
+        ],
+        sourceDatabaseId: 'db-tasks',
+        editorId: 'user-maya',
+        fields: [
+            { id: 'status', name: 'Status', type: 'status' },
+            {
+                id: 'project',
+                name: 'Project',
+                type: 'relation',
+                targetDb: 'db-projects',
+                reciprocalName: 'Linked Tasks',
+            },
+        ],
+    },
+    {
+        ok: true,
+        databases: [
+            {
+                id: 'db-tasks',
+                editableBy: ['user-maya'],
+                readableBy: ['user-maya', 'user-leo'],
+                fields: [
+                    { id: 'status', name: 'Status', type: 'status' },
+                    {
+                        id: 'project',
+                        name: 'Project',
+                        type: 'relation',
+                        targetDb: 'db-projects',
+                        reciprocalFieldId: 'linked_tasks',
+                    },
+                ],
+            },
+            {
+                id: 'db-projects',
+                editableBy: ['user-maya'],
+                readableBy: ['user-maya', 'user-leo'],
+                fields: [
+                    { id: 'status', name: 'Status', type: 'status' },
+                    {
+                        id: 'linked_tasks',
+                        name: 'Linked Tasks',
+                        type: 'relation',
+                        targetDb: 'db-tasks',
+                        reciprocalFieldId: 'project',
+                    },
+                ],
+            },
+        ],
+    },
+);
+
+check(
+    55,
+    'configureReciprocalRelationSchema',
+    'Requesting a two-way relation to a readable-only target database is refused with forbidden without silently creating a one-way field.',
+    {
+        databases: [
+            {
+                id: 'db-tasks',
+                editableBy: ['user-maya', 'user-leo'],
+                readableBy: ['user-maya', 'user-leo'],
+                fields: [{ id: 'status', name: 'Status', type: 'status' }],
+            },
+            {
+                id: 'db-projects',
+                editableBy: ['user-maya'],
+                readableBy: ['user-maya', 'user-leo'],
+                fields: [{ id: 'status', name: 'Status', type: 'status' }],
+            },
+        ],
+        sourceDatabaseId: 'db-tasks',
+        editorId: 'user-leo',
+        fields: [
+            { id: 'status', name: 'Status', type: 'status' },
+            {
+                id: 'project',
+                name: 'Project',
+                type: 'relation',
+                targetDb: 'db-projects',
+                reciprocalName: 'Linked Tasks',
+            },
+        ],
+    },
+    { ok: false, error: 'forbidden' },
+);
+
+check(
+    55,
+    'configureReciprocalRelationSchema',
+    'Requesting a multi-field schema update where a second reciprocal target is read-only rejects the entire update without modifying the first editable target.',
+    {
+        databases: [
+            {
+                id: 'db-tasks',
+                editableBy: ['user-leo'],
+                readableBy: ['user-leo'],
+                fields: [{ id: 'status', name: 'Status', type: 'status' }],
+            },
+            {
+                id: 'db-editable',
+                editableBy: ['user-leo'],
+                readableBy: ['user-leo'],
+                fields: [{ id: 'status', name: 'Status', type: 'status' }],
+            },
+            {
+                id: 'db-readonly',
+                editableBy: ['user-maya'],
+                readableBy: ['user-maya', 'user-leo'],
+                fields: [{ id: 'status', name: 'Status', type: 'status' }],
+            },
+        ],
+        sourceDatabaseId: 'db-tasks',
+        editorId: 'user-leo',
+        fields: [
+            { id: 'status', name: 'Status', type: 'status' },
+            {
+                id: 'first_link',
+                name: 'First Link',
+                type: 'relation',
+                targetDb: 'db-editable',
+                reciprocalName: 'Back First',
+            },
+            {
+                id: 'second_link',
+                name: 'Second Link',
+                type: 'relation',
+                targetDb: 'db-readonly',
+                reciprocalName: 'Back Second',
+            },
+        ],
+    },
+    { ok: false, error: 'forbidden' },
+);
+
+check(
+    55,
+    'configureReciprocalRelationSchema',
+    'Requesting a reciprocal schema edit when the caller cannot edit the source database is refused with forbidden even if the target database is editable.',
+    {
+        databases: [
+            {
+                id: 'db-tasks',
+                editableBy: ['user-maya'],
+                readableBy: ['user-maya', 'user-leo'],
+                fields: [{ id: 'status', name: 'Status', type: 'status' }],
+            },
+            {
+                id: 'db-projects',
+                editableBy: ['user-leo'],
+                readableBy: ['user-leo'],
+                fields: [{ id: 'status', name: 'Status', type: 'status' }],
+            },
+        ],
+        sourceDatabaseId: 'db-tasks',
+        editorId: 'user-leo',
+        fields: [
+            { id: 'status', name: 'Status', type: 'status' },
+            {
+                id: 'project',
+                name: 'Project',
+                type: 'relation',
+                targetDb: 'db-projects',
+                reciprocalName: 'Linked Tasks',
+            },
+        ],
+    },
+    { ok: false, error: 'forbidden' },
+);
+
 // #56 – Reusable database entry templates with field defaults
 check(
     56,
@@ -1251,6 +1573,183 @@ check(
         overrides: { title: 'Wrong database target' },
     },
     { ok: false, error: 'template_not_in_database' },
+);
+
+check(
+    56,
+    'createRecordFromTemplate',
+    'Creating a record from a template after a referenced property is removed reconciles away stale defaults, filters inaccessible relation targets and preserves unaffected body blocks.',
+    {
+        databaseId: 'db-issues',
+        schema: {
+            title: { type: 'text' },
+            status: { type: 'status', options: ['Open', 'Closed'] },
+            project: { type: 'relation', targetDb: 'db-projects' },
+        },
+        records: [
+            {
+                id: 'proj-pub',
+                databaseId: 'db-projects',
+                allowedViewerIds: ['user-owner', 'user-reader'],
+                fields: { title: 'Public Project' },
+            },
+            {
+                id: 'proj-secret',
+                databaseId: 'db-projects',
+                allowedViewerIds: ['user-owner'],
+                fields: { title: 'Secret Project' },
+            },
+        ],
+        viewerId: 'user-reader',
+        templates: [
+            {
+                id: 'tpl-bug',
+                databaseId: 'db-issues',
+                name: 'Bug Report',
+                defaultFields: {
+                    status: 'Open',
+                    severity: 'High',
+                    project: ['proj-pub', 'proj-secret'],
+                },
+                body: [
+                    { type: 'heading', text: 'Steps to Reproduce' },
+                    { type: 'checklist', text: 'Attach logs', checked: false },
+                ],
+            },
+        ],
+        templateId: 'tpl-bug',
+        recordId: 'issue-205',
+        overrides: { title: 'Login timeout' },
+    },
+    {
+        ok: true,
+        record: {
+            id: 'issue-205',
+            databaseId: 'db-issues',
+            templateId: 'tpl-bug',
+            fields: {
+                title: 'Login timeout',
+                status: 'Open',
+                project: ['proj-pub'],
+            },
+            body: [
+                { type: 'heading', text: 'Steps to Reproduce' },
+                { type: 'checklist', text: 'Attach logs', checked: false },
+            ],
+        },
+    },
+);
+
+check(
+    56,
+    'projectEntryTemplate',
+    'Projecting a template with stale properties and restricted relation defaults filters out unavailable relation IDs and removed properties consistently for limited readers.',
+    {
+        schema: {
+            status: { type: 'status', options: ['Open', 'Closed'] },
+            project: { type: 'relation', targetDb: 'db-projects' },
+        },
+        records: [
+            {
+                id: 'proj-pub',
+                databaseId: 'db-projects',
+                allowedViewerIds: ['user-owner', 'user-reader'],
+                fields: { title: 'Public Project' },
+            },
+            {
+                id: 'proj-secret',
+                databaseId: 'db-projects',
+                allowedViewerIds: ['user-owner'],
+                fields: { title: 'Secret Project' },
+            },
+        ],
+        viewerId: 'user-reader',
+        template: {
+            id: 'tpl-bug',
+            databaseId: 'db-issues',
+            name: 'Bug Report',
+            defaultFields: {
+                status: 'Open',
+                removedProp: 'Stale',
+                project: ['proj-pub', 'proj-secret'],
+            },
+            body: [{ type: 'heading', text: 'Steps to Reproduce' }],
+        },
+    },
+    {
+        id: 'tpl-bug',
+        databaseId: 'db-issues',
+        name: 'Bug Report',
+        defaultFields: {
+            status: 'Open',
+            project: ['proj-pub'],
+        },
+        body: [{ type: 'heading', text: 'Steps to Reproduce' }],
+    },
+);
+
+check(
+    56,
+    'saveEntryTemplate',
+    'Repairing an existing template updates valid defaults while preserving unaffected body blocks and hidden relation defaults outside the editor scope.',
+    {
+        schema: {
+            status: { type: 'status', options: ['Open', 'In Progress', 'Closed'] },
+            project: { type: 'relation', targetDb: 'db-projects' },
+        },
+        records: [
+            {
+                id: 'proj-pub',
+                databaseId: 'db-projects',
+                allowedViewerIds: ['user-owner', 'user-collab'],
+                fields: { title: 'Public Project' },
+            },
+            {
+                id: 'proj-secret',
+                databaseId: 'db-projects',
+                allowedViewerIds: ['user-owner'],
+                fields: { title: 'Secret Project' },
+            },
+        ],
+        viewerId: 'user-collab',
+        templates: [
+            {
+                id: 'tpl-bug',
+                databaseId: 'db-issues',
+                name: 'Bug Report',
+                defaultFields: {
+                    status: 'Open',
+                    removedProp: 'Stale',
+                    project: ['proj-pub', 'proj-secret'],
+                },
+                body: [{ type: 'heading', text: 'Steps to Reproduce' }],
+            },
+        ],
+        template: {
+            id: 'tpl-bug',
+            databaseId: 'db-issues',
+            name: 'Bug Report v2',
+            defaultFields: {
+                status: 'In Progress',
+                project: [],
+            },
+        },
+    },
+    {
+        ok: true,
+        templates: [
+            {
+                id: 'tpl-bug',
+                databaseId: 'db-issues',
+                name: 'Bug Report v2',
+                defaultFields: {
+                    status: 'In Progress',
+                    project: ['proj-secret'],
+                },
+                body: [{ type: 'heading', text: 'Steps to Reproduce' }],
+            },
+        ],
+    },
 );
 
 // #57 – Template picker for creating a record page
@@ -1523,4 +2022,394 @@ check(
         nextOffset: 3,
         hasMore: true,
     },
+);
+
+// #49 Regression checks: person group labels, multi-sort order & direction changes, and ownership
+check(
+    49,
+    'renderDatabaseView',
+    'Grouping tasks by person ID resolves core display names and Unassigned labels while applying multi-sort order.',
+    {
+        views: [
+            {
+                id: 'view-multi',
+                databaseId: 'db-tasks',
+                name: 'Owner Queue',
+                layout: 'table',
+                sort: [
+                    { field: 'status', direction: 'asc' },
+                    { field: 'priority', direction: 'desc' },
+                ],
+                groupBy: 'ownerId',
+                shared: true,
+                ownerId: 'user-maya',
+            },
+        ],
+        viewId: 'view-multi',
+        records: [
+            { id: 't1', databaseId: 'db-tasks', fields: { title: 'Low', status: 'In Progress', priority: 1, ownerId: 'user-maya' } },
+            { id: 't2', databaseId: 'db-tasks', fields: { title: 'High', status: 'In Progress', priority: 9, ownerId: 'user-maya' } },
+            { id: 't3', databaseId: 'db-tasks', fields: { title: 'Queued', status: 'Todo', priority: 5, ownerId: 'user-maya' } },
+            { id: 't4', databaseId: 'db-tasks', fields: { title: 'Orphan', status: 'Todo', priority: 2, ownerId: null } },
+        ],
+        viewerId: 'user-maya',
+        people: { 'user-maya': 'Maya Chen' },
+    },
+    {
+        ok: true,
+        view: {
+            id: 'view-multi',
+            name: 'Owner Queue',
+            layout: 'table',
+            sort: [
+                { field: 'status', direction: 'asc' },
+                { field: 'priority', direction: 'desc' },
+            ],
+            groupBy: 'ownerId',
+        },
+        groups: [
+            {
+                key: 'user-maya',
+                label: 'Maya Chen',
+                records: [
+                    { id: 't2', databaseId: 'db-tasks', fields: { title: 'High', status: 'In Progress', priority: 9, ownerId: 'user-maya' } },
+                    { id: 't1', databaseId: 'db-tasks', fields: { title: 'Low', status: 'In Progress', priority: 1, ownerId: 'user-maya' } },
+                    { id: 't3', databaseId: 'db-tasks', fields: { title: 'Queued', status: 'Todo', priority: 5, ownerId: 'user-maya' } },
+                ],
+            },
+            {
+                key: null,
+                label: 'Unassigned',
+                records: [
+                    { id: 't4', databaseId: 'db-tasks', fields: { title: 'Orphan', status: 'Todo', priority: 2, ownerId: null } },
+                ],
+            },
+        ],
+    },
+);
+
+check(
+    49,
+    'saveDatabaseView',
+    'Non-owner teammate Leo attempting to switch Maya’s shared view to private is rejected as forbidden.',
+    {
+        views: savedViews,
+        view: {
+            id: 'view-board',
+            databaseId: 'db-tasks',
+            name: 'Sprint Board',
+            layout: 'board',
+            sort: [
+                { field: 'status', direction: 'desc' },
+                { field: 'priority', direction: 'desc' },
+            ],
+            groupBy: 'status',
+            shared: false,
+            ownerId: 'user-maya',
+        },
+        viewerId: 'user-leo',
+    },
+    { ok: false, error: 'forbidden' },
+);
+
+// #50 Regression checks: true, false, multi-value status, missing data and denied relation targets
+const BOOL_REL_SCHEMA = Object.freeze({
+    approved: 'boolean',
+    status: 'status',
+    project: 'relation',
+});
+
+const BOOL_REL_PROJECTS = Object.freeze([
+    Object.freeze({ id: 'proj-pub', databaseId: 'db-projects', allowedViewerIds: null, fields: Object.freeze({ title: 'Sailing' }) }),
+    Object.freeze({ id: 'proj-secret', databaseId: 'db-projects', allowedViewerIds: Object.freeze(['user-maya']), fields: Object.freeze({ title: 'Vault' }) }),
+]);
+
+const BOOL_REL_RECORDS = Object.freeze([
+    Object.freeze({ id: 'br-1', databaseId: 'db-tasks', fields: Object.freeze({ title: 'Unapproved Ready', approved: false, status: 'Ready', project: ['proj-pub'] }) }),
+    Object.freeze({ id: 'br-2', databaseId: 'db-tasks', fields: Object.freeze({ title: 'Approved Queue', approved: true, status: 'Queue', project: ['proj-secret'] }) }),
+    Object.freeze({ id: 'br-3', databaseId: 'db-tasks', fields: Object.freeze({ title: 'Missing Flags', approved: null, status: null, project: [] }) }),
+]);
+
+check(
+    50,
+    'filterDatabaseRecords',
+    'Filtering boolean fields for false matches only explicit false records and excludes true and missing values.',
+    {
+        schema: BOOL_REL_SCHEMA,
+        records: BOOL_REL_RECORDS,
+        filters: [{ field: 'approved', operator: 'is', value: false }],
+        viewerId: 'user-maya',
+    },
+    { ok: true, records: [BOOL_REL_RECORDS[0]] },
+);
+
+check(
+    50,
+    'filterDatabaseRecords',
+    'Filtering boolean fields for true matches only explicit true records and excludes false and missing values.',
+    {
+        schema: BOOL_REL_SCHEMA,
+        records: BOOL_REL_RECORDS,
+        filters: [{ field: 'approved', operator: 'is', value: true }],
+        viewerId: 'user-maya',
+    },
+    { ok: true, records: [BOOL_REL_RECORDS[1]] },
+);
+
+check(
+    50,
+    'filterDatabaseRecords',
+    'Filtering status with multiple values matches every listed option while excluding missing values.',
+    {
+        schema: BOOL_REL_SCHEMA,
+        records: BOOL_REL_RECORDS,
+        filters: [{ field: 'status', operator: 'is', value: ['Ready', 'Queue'] }],
+        viewerId: 'user-maya',
+    },
+    { ok: true, records: [BOOL_REL_RECORDS[0], BOOL_REL_RECORDS[1]] },
+);
+
+check(
+    50,
+    'filterDatabaseRecords',
+    'Filtering a relation by a denied target record returns zero matches for an unauthorized viewer without leaking linkage.',
+    {
+        schema: BOOL_REL_SCHEMA,
+        records: BOOL_REL_RECORDS,
+        relatedRecords: BOOL_REL_PROJECTS,
+        filters: [{ field: 'project', operator: 'contains', value: 'proj-secret' }],
+        viewerId: 'user-leo',
+    },
+    { ok: true, records: [] },
+);
+
+// #51 Regression checks: ownership enforcement, deletion preserving private presets, and stale fields
+check(
+    51,
+    'saveQuickFilterPreset',
+    'Non-owner Leo attempting to modify Maya’s private quick filter preset is denied as forbidden.',
+    {
+        presets: [
+            {
+                id: 'preset-maya-priv',
+                databaseId: 'db-tasks',
+                name: 'Maya Personal',
+                shared: false,
+                ownerId: 'user-maya',
+                filters: [{ field: 'points', operator: 'gte', value: 5 }],
+            },
+        ],
+        preset: {
+            id: 'preset-maya-priv',
+            databaseId: 'db-tasks',
+            name: 'Hijacked',
+            shared: false,
+            ownerId: 'user-maya',
+            filters: [{ field: 'points', operator: 'gte', value: 1 }],
+        },
+        schema: FILTER_SCHEMA,
+        viewerId: 'user-leo',
+        canEditDatabase: true,
+    },
+    { ok: false, error: 'forbidden' },
+);
+
+check(
+    51,
+    'saveQuickFilterPreset',
+    'Saving a preset that references a stale removed field is rejected with unknown_field.',
+    {
+        presets: [],
+        preset: {
+            id: 'preset-stale',
+            databaseId: 'db-tasks',
+            name: 'Stale Field Preset',
+            shared: true,
+            ownerId: 'user-maya',
+            filters: [{ field: 'deleted_column', operator: 'is', value: 'Open' }],
+        },
+        schema: FILTER_SCHEMA,
+        viewerId: 'user-maya',
+        canEditDatabase: true,
+    },
+    { ok: false, error: 'unknown_field' },
+);
+
+check(
+    51,
+    'deleteQuickFilterPreset',
+    'Deleting a shared preset preserves unrelated presets and another user’s private preset.',
+    {
+        presets: [
+            {
+                id: 'preset-shared',
+                databaseId: 'db-tasks',
+                name: 'High Priority',
+                shared: true,
+                ownerId: 'user-maya',
+                filters: [{ field: 'points', operator: 'gte', value: 5 }],
+            },
+            {
+                id: 'preset-leo-priv',
+                databaseId: 'db-tasks',
+                name: 'Leo Private',
+                shared: false,
+                ownerId: 'user-leo',
+                filters: [{ field: 'status', operator: 'is', value: 'Todo' }],
+            },
+        ],
+        presetId: 'preset-shared',
+        viewerId: 'user-maya',
+        canEditDatabase: true,
+    },
+    {
+        ok: true,
+        presets: [
+            {
+                id: 'preset-leo-priv',
+                databaseId: 'db-tasks',
+                name: 'Leo Private',
+                shared: false,
+                ownerId: 'user-leo',
+                filters: [{ field: 'status', operator: 'is', value: 'Todo' }],
+            },
+        ],
+    },
+);
+
+check(
+    51,
+    'applyQuickFilterPreset',
+    'Applying a stored preset that contains a stale field ignores the removed rule and still applies valid base and preset rules.',
+    {
+        schema: FILTER_SCHEMA,
+        baseFilters: [{ field: 'lifecycle', operator: 'isNot', value: 'Archived' }],
+        presets: [
+            {
+                id: 'preset-mixed-stale',
+                databaseId: 'db-tasks',
+                name: 'Legacy Preset',
+                shared: true,
+                ownerId: 'user-maya',
+                filters: [
+                    { field: 'removed_field', operator: 'is', value: 'Old' },
+                    { field: 'ownerId', operator: 'isCurrentUser', value: null },
+                ],
+            },
+        ],
+        activePresetId: 'preset-mixed-stale',
+        records: PRESET_RECORDS,
+        viewerId: 'user-leo',
+    },
+    { activePresetId: 'preset-mixed-stale', records: [PRESET_RECORDS[2]] },
+);
+
+// #53 Regression checks: visible relation & person labels, renamed related records, and revoked access
+const LABEL_SEARCH_SCHEMA = Object.freeze({
+    title: 'text',
+    project: 'relation',
+    ownerId: 'person',
+});
+
+const LABEL_SEARCH_PEOPLE = Object.freeze([
+    Object.freeze({ id: 'user-maya', name: 'Maya Chen' }),
+    Object.freeze({ id: 'user-leo', name: 'Leo Patel' }),
+]);
+
+const LABEL_SEARCH_ITEMS = Object.freeze([
+    Object.freeze({
+        id: 'proj-sailing',
+        kind: 'record',
+        databaseId: 'db-projects',
+        allowedViewerIds: null,
+        fields: Object.freeze({ title: 'Sailing' }),
+    }),
+    Object.freeze({
+        id: 'proj-secret',
+        kind: 'record',
+        databaseId: 'db-projects',
+        allowedViewerIds: Object.freeze(['user-maya']),
+        fields: Object.freeze({ title: 'TopSecretDock' }),
+    }),
+    Object.freeze({
+        id: 'task-aster',
+        kind: 'record',
+        databaseId: 'db-tasks',
+        allowedViewerIds: null,
+        fields: Object.freeze({ title: 'Aster', project: ['proj-sailing'], ownerId: 'user-maya' }),
+        body: 'Prepare hull notes.',
+    }),
+    Object.freeze({
+        id: 'task-bay',
+        kind: 'record',
+        databaseId: 'db-tasks',
+        allowedViewerIds: null,
+        fields: Object.freeze({ title: 'Bay', project: ['proj-sailing', 'proj-secret'], ownerId: 'user-leo' }),
+        body: 'Check mooring lines.',
+    }),
+]);
+
+check(
+    53,
+    'searchDatabaseRecords',
+    'Searching by a visible related project title returns the linked records even when the title is absent from source title and body.',
+    {
+        databaseId: 'db-tasks',
+        query: 'Sailing',
+        viewerId: 'user-leo',
+        schema: LABEL_SEARCH_SCHEMA,
+        people: LABEL_SEARCH_PEOPLE,
+        items: LABEL_SEARCH_ITEMS,
+    },
+    { query: 'Sailing', records: [LABEL_SEARCH_ITEMS[2], LABEL_SEARCH_ITEMS[3]] },
+);
+
+check(
+    53,
+    'searchDatabaseRecords',
+    'Searching by an assigned person display name returns matching records for that assignee.',
+    {
+        databaseId: 'db-tasks',
+        query: 'Maya Chen',
+        viewerId: 'user-leo',
+        schema: LABEL_SEARCH_SCHEMA,
+        people: LABEL_SEARCH_PEOPLE,
+        items: LABEL_SEARCH_ITEMS,
+    },
+    { query: 'Maya Chen', records: [LABEL_SEARCH_ITEMS[2]] },
+);
+
+check(
+    53,
+    'searchDatabaseRecords',
+    'Renaming a related project updates database search immediately so the new title matches and the old title does not.',
+    {
+        databaseId: 'db-tasks',
+        query: 'Harbor',
+        viewerId: 'user-leo',
+        schema: LABEL_SEARCH_SCHEMA,
+        people: LABEL_SEARCH_PEOPLE,
+        items: [
+            { ...LABEL_SEARCH_ITEMS[0], fields: { title: 'Harbor' } },
+            LABEL_SEARCH_ITEMS[1],
+            LABEL_SEARCH_ITEMS[2],
+            LABEL_SEARCH_ITEMS[3],
+        ],
+    },
+    { query: 'Harbor', records: [LABEL_SEARCH_ITEMS[2], LABEL_SEARCH_ITEMS[3]] },
+);
+
+check(
+    53,
+    'searchDatabaseRecords',
+    'Revoking access to a related project prevents an unauthorized viewer from matching its title in database search.',
+    {
+        databaseId: 'db-tasks',
+        query: 'TopSecretDock',
+        viewerId: 'user-leo',
+        schema: LABEL_SEARCH_SCHEMA,
+        people: LABEL_SEARCH_PEOPLE,
+        items: LABEL_SEARCH_ITEMS,
+    },
+    { query: 'TopSecretDock', records: [] },
 );

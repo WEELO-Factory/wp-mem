@@ -111,6 +111,12 @@
     overflow-wrap: anywhere;
 }
 .wm-property { padding: var(--wpds-dimension-gap-lg, 16px); min-width: min(260px, 75vw); }
+.wm-relation-cell, .wm-relation-links {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--wpds-dimension-gap-xs, 4px);
+}
 .wm-tags-field .components-form-token-field__token.is-error :is(.components-form-token-field__token-text, .components-form-token-field__remove-token.components-button, .components-form-token-field__remove-token.components-button:hover) {
     color: var(--wpds-color-foreground-content-neutral-inverted, #fff);
 }

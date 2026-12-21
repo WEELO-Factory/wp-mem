@@ -86,13 +86,51 @@
                 }),
             );
 
-            var viewOptions = [{ label: 'Default saved view', value: '' }].concat(
+            var selectedView =
                 selectedDb && Array.isArray(selectedDb.views)
-                    ? selectedDb.views.map(function (v) {
-                          return { label: v.name + ' (' + (v.effectiveLayout || v.layout) + ')', value: v.id };
+                    ? selectedDb.views.find(function (v) {
+                          return v.id === attributes.viewId;
                       })
-                    : [],
-            );
+                    : null;
+            var viewUnavailable = Boolean(selectedDb && attributes.viewId && !selectedView);
+
+            var viewOptions = (
+                viewUnavailable
+                    ? [{ label: '— Saved view unavailable —', value: attributes.viewId, disabled: true }]
+                    : []
+            )
+                .concat([{ label: 'Default saved view', value: '' }])
+                .concat(
+                    selectedDb && Array.isArray(selectedDb.views)
+                        ? selectedDb.views.map(function (v) {
+                              return {
+                                  label: v.name + ' (' + (v.effectiveLayout || v.layout) + ')',
+                                  value: v.id,
+                              };
+                          })
+                        : [],
+                );
+
+            var fieldTypes =
+                selectedDb && Array.isArray(selectedDb.fields)
+                    ? selectedDb.fields.map(function (f) {
+                          return f && f.type;
+                      })
+                    : [];
+            var layoutOptions = [
+                { label: 'Use saved view layout', value: '' },
+                { label: 'Table', value: 'table' },
+                { label: 'List', value: 'list' },
+                { label: 'Gallery', value: 'grid' },
+            ];
+            if (fieldTypes.indexOf('status') !== -1) {
+                layoutOptions.push({ label: 'Board', value: 'board' });
+            }
+            if (fieldTypes.indexOf('date') !== -1) {
+                layoutOptions.push({ label: 'Calendar', value: 'calendar' });
+            }
+
+            var normalizedPerPage = Math.min(100, Math.max(1, parseInt(attributes.perPage, 10) || 25));
 
             var inspector = el(
                 InspectorControls,
@@ -108,6 +146,7 @@
                             setAttributes({
                                 databaseId: parseInt(val, 10) || 0,
                                 viewId: '',
+                                layout: '',
                             });
                         },
                     }),
@@ -116,29 +155,38 @@
                               label: 'Saved view',
                               value: attributes.viewId || '',
                               options: viewOptions,
+                              help: viewUnavailable
+                                  ? 'The previously linked saved view is unavailable. Choose a replacement saved view.'
+                                  : undefined,
                               onChange: function (val) {
                                   setAttributes({ viewId: val || '' });
                               },
                           })
                         : null,
+                    selectedDb
+                        ? el(SelectControl, {
+                              label: 'Layout',
+                              value: attributes.layout || '',
+                              options: layoutOptions,
+                              onChange: function (val) {
+                                  setAttributes({ layout: val || '' });
+                              },
+                          })
+                        : null,
                     el(RangeControl, {
                         label: 'Rows per page',
-                        value: attributes.perPage || 25,
-                        min: 5,
+                        value: normalizedPerPage,
+                        min: 1,
                         max: 100,
                         onChange: function (val) {
-                            setAttributes({ perPage: val || 25 });
+                            var parsed = parseInt(val, 10);
+                            setAttributes({
+                                perPage: Number.isFinite(parsed) ? Math.min(100, Math.max(1, parsed)) : 25,
+                            });
                         },
                     }),
                 ),
             );
-
-            var selectedView =
-                selectedDb && Array.isArray(selectedDb.views)
-                    ? selectedDb.views.find(function (v) {
-                          return v.id === attributes.viewId;
-                      })
-                    : null;
 
             var body;
             if (loading) {
@@ -158,7 +206,7 @@
                         value: String(attributes.databaseId || 0),
                         options: dbOptions,
                         onChange: function (val) {
-                            setAttributes({ databaseId: parseInt(val, 10) || 0, viewId: '' });
+                            setAttributes({ databaseId: parseInt(val, 10) || 0, viewId: '', layout: '' });
                         },
                     }),
                 );
@@ -168,12 +216,16 @@
                     {
                         icon: 'database',
                         label: selectedDb.title,
-                        instructions:
-                            'Linked view: ' +
-                            (selectedView ? selectedView.name : 'Default view') +
-                            ' (' +
-                            (selectedDb.recordCount || 0) +
-                            ' accessible records). Removing this block leaves the source database intact.',
+                        instructions: viewUnavailable
+                            ? 'Saved view unavailable. Choose a replacement saved view to restore this linked embed.'
+                            : 'Linked view: ' +
+                              (selectedView ? selectedView.name : 'Default view') +
+                              (attributes.layout ? ' · Layout: ' + attributes.layout : '') +
+                              ' · ' +
+                              normalizedPerPage +
+                              ' per page (' +
+                              (selectedDb.recordCount || 0) +
+                              ' accessible records). Removing this block leaves the source database intact.',
                     },
                     el(SelectControl, {
                         label: 'Saved view',
