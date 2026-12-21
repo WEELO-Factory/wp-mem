@@ -1,4 +1,4 @@
-import { test, expect } from './fixtures.mjs';
+import { test, expect, fillFreshLogin } from './fixtures.mjs';
 
 const abilityRoute = (slug) => '/wp-abilities/v1/abilities/wp-mem/' + slug + '/run';
 
@@ -11,16 +11,14 @@ test('#348 signs in to the private workspace by username and by email after a fa
     await expect(visitor.locator('#loginform input[name="redirect_to"]')).toHaveValue(/127\.0\.0\.1/);
 
     // Invalid credentials grant no access and allow retry on the same form.
-    await visitor.fill('#user_login', 'reader');
-    await visitor.fill('#user_pass', 'wrong-password-348');
+    await fillFreshLogin(visitor, 'reader', 'wrong-password-348');
     await visitor.click('#wp-submit');
     await expect(visitor.locator('#login_error')).toBeVisible();
     await visitor.goto('/');
     await expect(visitor).toHaveURL(/\/wp-login\.php/);
 
     // Retry with valid username reaches the workspace and shows the discoverable recovery link.
-    await visitor.fill('#user_login', 'reader');
-    await visitor.fill('#user_pass', process.env.WP_MEM_E2E_PASSWORD);
+    await fillFreshLogin(visitor, 'reader');
     await visitor.click('#wp-submit');
     await expect(visitor.locator('#wm-sidebar')).toBeVisible();
     await expect(visitor.locator('#wm-admin a', { hasText: 'Reset password' })).toHaveAttribute('href', /action=lostpassword/);
@@ -33,8 +31,7 @@ test('#348 signs in to the private workspace by username and by email after a fa
     // Off-site redirect_to must be ignored on the login form and never leave the site.
     await visitor.goto('/wp-login.php?redirect_to=' + encodeURIComponent('https://evil.example/phish'));
     await expect(visitor.locator('#loginform input[name="redirect_to"]')).toHaveValue('');
-    await visitor.fill('#user_login', 'editor@example.test');
-    await visitor.fill('#user_pass', process.env.WP_MEM_E2E_PASSWORD);
+    await fillFreshLogin(visitor, 'editor@example.test');
     await visitor.click('#wp-submit');
     await expect(visitor.locator('#wm-sidebar')).toBeVisible();
     expect(new URL(visitor.url()).hostname).toBe('127.0.0.1');
@@ -67,8 +64,7 @@ test('#348 preserves a scoped invitation across logged-out sign-in and failed re
     await expect(visitor.locator('#loginform input[name="redirect_to"]')).toHaveValue(/wp_mem_invite=/);
 
     // Failed sign-in attempt keeps the scoped invitation context for retry.
-    await visitor.fill('#user_login', 'reader@example.test');
-    await visitor.fill('#user_pass', 'bad-invite-pass');
+    await fillFreshLogin(visitor, 'reader@example.test', 'bad-invite-pass');
     await visitor.click('#wp-submit');
     await expect(visitor.locator('#login_error')).toBeVisible();
     await expect(visitor.locator('#loginform input[name="redirect_to"]')).toHaveValue(/wp_mem_invite=/);
@@ -128,8 +124,7 @@ test('#348 recovers access through WordPress mail, invalidates the previous pass
     await expect(visitor).toHaveURL(/\/wp-login\.php/);
 
     // Verify the previous password no longer works.
-    await visitor.fill('#user_login', 'reader');
-    await visitor.fill('#user_pass', process.env.WP_MEM_E2E_PASSWORD);
+    await fillFreshLogin(visitor, 'reader');
     await visitor.click('#wp-submit');
     await expect(visitor.locator('#login_error')).toBeVisible();
     // Wait for WordPress core's wp_attempt_focus() to finish clearing and focusing #user_pass.
