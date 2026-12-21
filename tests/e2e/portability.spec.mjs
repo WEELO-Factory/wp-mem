@@ -119,7 +119,18 @@ test('#70 imports a Notion ZIP archive with nested folders, database, attachment
 
     const diagram = page.locator('.wm-doc-body img[alt="System diagram"]');
     await expect(diagram).toBeVisible();
-    await expect(diagram).toHaveAttribute('src', /\/wp-content\/uploads\/.*diagram-70/);
+    // Imported drafts use protected media. Verify the actual imported file,
+    // including the denial at the same URL outside the signed-in workspace.
+    await expect(diagram).toHaveAttribute('src', /[?&]wp_mem_media=\d+/);
+    const diagramUrl = await diagram.getAttribute('src');
+    const authorized = await page.request.get(diagramUrl);
+    expect(authorized.status()).toBe(200);
+    expect(await authorized.body()).toEqual(TINY_PNG);
+    const anonymous = await site.visitor();
+    const denied = await anonymous.request.get(diagramUrl);
+    expect(denied.status()).toBe(401);
+    expect(denied.headers()['cache-control']).toContain('no-store');
+    expect(await denied.body()).not.toEqual(TINY_PNG);
     await expect
         .poll(() => diagram.evaluate((img) => img.complete && img.naturalWidth > 0))
         .toBe(true);
