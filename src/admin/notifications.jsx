@@ -1,16 +1,18 @@
 import { useEffect, useState } from '@wordpress/element';
 import { Card, CardBody, CardHeader, Flex, Notice, ToggleControl } from '@wordpress/components';
 import { FormDialog, Loading, post, useResource, useWorkspace } from './ui.jsx';
-import { setNotificationChannel } from './notifications.mjs';
+import { normalizePageOwnerPreferences, setNotificationChannel } from './notifications.mjs';
 
 export function NotificationSettings() {
     const { app, close } = useWorkspace();
     const resource = useResource('/notifications/preferences');
     const [draft, setDraft] = useState(null);
+    const [pageOwner, setPageOwner] = useState(null);
 
     useEffect(() => {
         if (resource.data?.preferences) {
             setDraft(resource.data.preferences);
+            setPageOwner(normalizePageOwnerPreferences(resource.data.pageOwner));
         }
     }, [resource.data]);
 
@@ -18,9 +20,15 @@ export function NotificationSettings() {
         setDraft((current) => setNotificationChannel(current, event, channel, value));
     };
 
+    const togglePageOwner = (channel) => (value) => {
+        setPageOwner((current) => ({ ...normalizePageOwnerPreferences(current), [channel]: Boolean(value) }));
+    };
+
     const site = resource.data?.site;
     const emailBlocked = Boolean(site && (!site.emailEnabled || site.emailSuppressed));
     const replyEmailBlocked = Boolean(site && !emailBlocked && !site.replyEmailsEnabled);
+    const commentsNotifyBlocked = Boolean(site && !emailBlocked && site.commentsNotify === false);
+    const notesNotifyBlocked = Boolean(site && !emailBlocked && site.notesNotify === false);
 
     return (
         <FormDialog
@@ -30,7 +38,8 @@ export function NotificationSettings() {
             submit="Save preferences"
             disabled={!draft}
             save={async () => {
-                const updated = await post(app, '/notifications/preferences', draft);
+                const payload = pageOwner ? { ...draft, pageOwner } : draft;
+                const updated = await post(app, '/notifications/preferences', payload);
                 resource.update(() => updated);
                 close();
                 app.notice('Notification preferences saved.', 'success');
@@ -51,6 +60,15 @@ export function NotificationSettings() {
                         <Notice status="info" isDismissible={false}>
                             Reply emails are currently disabled by site settings. Your reply email choice is saved for
                             if reply emails are re-enabled.
+                        </Notice>
+                    )}
+                    {(commentsNotifyBlocked || notesNotifyBlocked) && (
+                        <Notice status="info" isDismissible={false}>
+                            {commentsNotifyBlocked && notesNotifyBlocked
+                                ? 'WordPress Discussion settings currently disable comment and note emails on this site. Your choices remain saved.'
+                                : commentsNotifyBlocked
+                                  ? 'WordPress Discussion settings currently disable comment emails on this site. Your choices remain saved.'
+                                  : 'WordPress Discussion settings currently disable note emails on this site. Your choices remain saved.'}
                         </Notice>
                     )}
                     <Card>
@@ -99,6 +117,31 @@ export function NotificationSettings() {
                             </Flex>
                         </CardBody>
                     </Card>
+                    {pageOwner && (
+                        <Card>
+                            <CardHeader>
+                                <strong>Pages you authored</strong>
+                            </CardHeader>
+                            <CardBody>
+                                <Flex direction="column" expanded={false} justify="flex-start" gap={3} align="stretch">
+                                    <ToggleControl
+                                        __nextHasNoMarginBottom
+                                        label="New activity on authored pages in inbox"
+                                        help="Show an alert in your workspace inbox for unmentioned comments or notes on pages you authored."
+                                        checked={Boolean(pageOwner.inbox)}
+                                        onChange={togglePageOwner('inbox')}
+                                    />
+                                    <ToggleControl
+                                        __nextHasNoMarginBottom
+                                        label="New activity on authored pages by email"
+                                        help="Send an email alert for unmentioned comments or notes on pages you authored."
+                                        checked={Boolean(pageOwner.email)}
+                                        onChange={togglePageOwner('email')}
+                                    />
+                                </Flex>
+                            </CardBody>
+                        </Card>
+                    )}
                     <p>Page collaboration invitations are always sent by email when site email is enabled.</p>
                 </Flex>
             )}

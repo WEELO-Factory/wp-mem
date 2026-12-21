@@ -267,9 +267,11 @@ function wp_mem_entry_frontend() {
 			'method'     => $_SERVER['REQUEST_METHOD'] ?? 'GET',
 			'home'       => $home,
 			'publicHome' => $public_home,
-			'invitation' => function_exists( 'wp_mem_login_invitation_params' )
+			'invitation' => ( function_exists( 'wp_mem_login_invitation_params' )
 				? ! empty( wp_mem_login_invitation_params( wp_unslash( $_GET ) ) )
-				: ( isset( $_GET['wp_mem_invite'] ) || isset( $_GET['wp_mem_share'] ) ),
+				: ( isset( $_GET['wp_mem_invite'] ) || isset( $_GET['wp_mem_share'] ) ) )
+				|| ( function_exists( 'wp_mem_login_discussion_params' )
+					&& ! empty( wp_mem_login_discussion_params( wp_unslash( $_GET ) ) ) ),
 			'loggedIn'   => is_user_logged_in(),
 			'canRead'    => current_user_can( 'read' ),
 			'document'   => $is_document,

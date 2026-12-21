@@ -574,7 +574,7 @@ function Shell({ app, ready }) {
     const current = header.page?.id || (['read', 'edit'].includes(route.view) ? route.id : 0);
     const tree = useResource('/tree', revision);
     const collections = useResource('/databases', revision);
-    const inbox = useResource('/inbox', revision);
+    const inbox = useResource(route.view === 'inbox' ? '/inbox' : '/inbox?summary=1', revision);
     const unread = inbox.data?.unread || 0;
     const View = destinations[route.view] || Home;
 

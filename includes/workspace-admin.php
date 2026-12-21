@@ -261,7 +261,17 @@ function wp_mem_admin_validate_settings_update( array $input, array $context ): 
 		);
 	}
 
-	$allowed_keys = array( 'defaultMode', 'siteTitle', 'siteTagline', 'defaultRole', 'membershipOpen' );
+	$allowed_keys = array(
+		'defaultMode',
+		'siteTitle',
+		'siteTagline',
+		'defaultRole',
+		'membershipOpen',
+		'workspaceEmailsEnabled',
+		'workspaceReplyEmailsEnabled',
+		'commentsNotify',
+		'notesNotify',
+	);
 	$unknown      = array_diff( array_keys( $input ), $allowed_keys );
 	if ( ! empty( $unknown ) ) {
 		return array(
@@ -371,6 +381,27 @@ function wp_mem_admin_validate_settings_update( array $input, array $context ): 
 			);
 		}
 		$changes['membershipOpen'] = $input['membershipOpen'];
+	}
+
+	foreach (
+		array(
+			'workspaceEmailsEnabled'      => array( 'wp_mem_invalid_workspace_emails', 'Workspace email delivery must be true or false.' ),
+			'workspaceReplyEmailsEnabled' => array( 'wp_mem_invalid_workspace_reply_emails', 'Workspace reply emails must be true or false.' ),
+			'commentsNotify'              => array( 'wp_mem_invalid_comments_notify', 'Comment email notifications must be true or false.' ),
+			'notesNotify'                 => array( 'wp_mem_invalid_notes_notify', 'Note email notifications must be true or false.' ),
+		) as $bool_key => $meta
+	) {
+		if ( array_key_exists( $bool_key, $input ) ) {
+			if ( ! is_bool( $input[ $bool_key ] ) ) {
+				return array(
+					'ok'      => false,
+					'status'  => 400,
+					'code'    => $meta[0],
+					'message' => $meta[1],
+				);
+			}
+			$changes[ $bool_key ] = $input[ $bool_key ];
+		}
 	}
 
 	return array(
@@ -821,10 +852,11 @@ function wp_mem_admin_editable_default_roles(): array {
  */
 function wp_mem_admin_core_urls(): array {
 	return array(
-		'generalSettings' => esc_url_raw( admin_url( 'options-general.php' ) ),
-		'wpMemSettings'   => esc_url_raw( admin_url( 'options-general.php?page=wp-mem-settings' ) ),
-		'users'           => esc_url_raw( admin_url( 'users.php' ) ),
-		'addUser'         => esc_url_raw( admin_url( 'user-new.php' ) ),
+		'generalSettings'    => esc_url_raw( admin_url( 'options-general.php' ) ),
+		'discussionSettings' => esc_url_raw( admin_url( 'options-discussion.php' ) ),
+		'wpMemSettings'      => esc_url_raw( admin_url( 'options-general.php?page=wp-mem-settings' ) ),
+		'users'              => esc_url_raw( admin_url( 'users.php' ) ),
+		'addUser'            => esc_url_raw( admin_url( 'user-new.php' ) ),
 	);
 }
 
@@ -846,15 +878,19 @@ function wp_mem_admin_get_settings_payload(): array {
 	}
 
 	return array(
-		'siteId'         => (int) get_current_blog_id(),
-		'siteTitle'      => $site_title,
-		'siteTagline'    => $tagline,
-		'defaultMode'    => $default_mode,
-		'defaultRole'    => (string) get_option( 'default_role', 'subscriber' ),
-		'membershipOpen' => (bool) get_option( 'users_can_register', false ),
-		'isMultisite'    => is_multisite(),
-		'editableRoles'  => wp_mem_admin_editable_default_roles(),
-		'urls'           => wp_mem_admin_core_urls(),
+		'siteId'                      => (int) get_current_blog_id(),
+		'siteTitle'                   => $site_title,
+		'siteTagline'                 => $tagline,
+		'defaultMode'                 => $default_mode,
+		'defaultRole'                 => (string) get_option( 'default_role', 'subscriber' ),
+		'membershipOpen'              => (bool) get_option( 'users_can_register', false ),
+		'workspaceEmailsEnabled'      => (bool) get_option( 'wp_mem_sharing_email_enabled', true ),
+		'workspaceReplyEmailsEnabled' => (bool) get_option( 'wp_mem_sharing_reply_emails', true ),
+		'commentsNotify'              => (bool) get_option( 'comments_notify', true ),
+		'notesNotify'                 => (bool) get_option( 'wp_notes_notify', true ),
+		'isMultisite'                 => is_multisite(),
+		'editableRoles'               => wp_mem_admin_editable_default_roles(),
+		'urls'                        => wp_mem_admin_core_urls(),
 	);
 }
 
@@ -1093,6 +1129,22 @@ function wp_mem_admin_rest_update_settings( WP_REST_Request $request ) {
 	if ( array_key_exists( 'membershipOpen', $changes ) ) {
 		update_option( 'users_can_register', $changes['membershipOpen'] ? '1' : '0' );
 		$updated[] = 'membershipOpen';
+	}
+	if ( array_key_exists( 'workspaceEmailsEnabled', $changes ) ) {
+		update_option( 'wp_mem_sharing_email_enabled', $changes['workspaceEmailsEnabled'] ? '1' : '0' );
+		$updated[] = 'workspaceEmailsEnabled';
+	}
+	if ( array_key_exists( 'workspaceReplyEmailsEnabled', $changes ) ) {
+		update_option( 'wp_mem_sharing_reply_emails', $changes['workspaceReplyEmailsEnabled'] ? '1' : '0' );
+		$updated[] = 'workspaceReplyEmailsEnabled';
+	}
+	if ( array_key_exists( 'commentsNotify', $changes ) ) {
+		update_option( 'comments_notify', $changes['commentsNotify'] ? '1' : '' );
+		$updated[] = 'commentsNotify';
+	}
+	if ( array_key_exists( 'notesNotify', $changes ) ) {
+		update_option( 'wp_notes_notify', $changes['notesNotify'] ? '1' : '0' );
+		$updated[] = 'notesNotify';
 	}
 
 	$payload            = wp_mem_admin_get_settings_payload();

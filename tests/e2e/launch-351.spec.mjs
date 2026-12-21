@@ -304,3 +304,133 @@ test('#351 revoked recipient receives no private inbox or email alert and prefer
     });
     expect(selfOnlyStatus).toBe(400);
 });
+
+test('#351 top-level mention of page author honors mention email opt-out separately from threaded replies and rejects account selectors', async ({
+    page,
+    site,
+}) => {
+    // Editor owns the page so we can distinguish top-level mentions from real thread replies.
+    const pageId = await site.createPage('Author Channel Classification 351', BLOCK('Authored by editor.'), {
+        comment_status: 'open',
+        author: 2,
+    });
+
+    const editor = await site.login('editor');
+    await site.open(editor, 'inbox');
+    await saveNotificationPreferences(editor, {
+        mentions: { inbox: true, email: false },
+        replies: { inbox: false, email: true },
+    });
+
+    // 1. Collaborator posts a new TOP-LEVEL comment mentioning the page author (no parent comment).
+    const mailBeforeTop = site.mail().length;
+    await site.open(page, 'read/' + pageId);
+    const adminDiscuss = await openDiscussDialog(page);
+    await typeComposerMention(adminDiscuss, 'Post comment', 'Top-level mention for ', 'editor', 'editor');
+    await adminDiscuss.getByRole('button', { name: 'Post comment' }).click();
+    await expect(adminDiscuss.locator('p', { hasText: 'Top-level mention for @editor' })).toBeVisible();
+
+    // Editor gets 1 mention alert in inbox, and ZERO emails (never misclassified as "New reply").
+    await site.open(editor, 'inbox');
+    const topCards = editor.locator('#wm-content .components-card');
+    await expect(topCards).toHaveCount(1);
+    await expect(topCards.first()).toContainText('admin mentioned you: Top-level mention for @editor');
+    const topMails = site
+        .mail()
+        .slice(mailBeforeTop)
+        .filter((m) => m.to === 'editor@example.test');
+    expect(topMails).toHaveLength(0);
+
+    // 2. Editor starts a genuine thread, then collaborator replies mentioning editor ->
+    // inbox gets mention (mentions.inbox=true), email gets reply (replies.email=true).
+    await site.open(editor, 'read/' + pageId);
+    const editorDiscuss = await openDiscussDialog(editor);
+    await editorDiscuss.getByRole('textbox', { name: 'Post comment' }).fill('Editor real thread root.');
+    await editorDiscuss.getByRole('button', { name: 'Post comment' }).click();
+    await expect(editorDiscuss.locator('p', { hasText: 'Editor real thread root.' })).toBeVisible();
+
+    const mailBeforeReply = site.mail().length;
+    await site.open(page, 'read/' + pageId);
+    const adminDiscussReply = await openDiscussDialog(page);
+    const rootBlock = adminDiscussReply.locator('p', { hasText: 'Editor real thread root.' }).locator('..');
+    await rootBlock.getByRole('button', { name: 'Reply', exact: true }).click();
+    await typeComposerMention(adminDiscussReply, 'Send reply', 'Threaded reply for ', 'editor', 'editor');
+    await adminDiscussReply.getByRole('button', { name: 'Send reply' }).click();
+    await expect(adminDiscussReply.locator('blockquote')).toContainText('Threaded reply for @editor');
+
+    await site.open(editor, 'inbox');
+    await expect(editor.locator('#wm-content .components-card')).toHaveCount(2);
+    await expect(editor.locator('#wm-content .components-card').first()).toContainText(
+        'admin mentioned you: Threaded reply for @editor'
+    );
+    const replyMails = site
+        .mail()
+        .slice(mailBeforeReply)
+        .filter((m) => m.to === 'editor@example.test');
+    expect(replyMails).toHaveLength(1);
+    expect(replyMails[0].subject).toMatch(/New reply/);
+    expect(replyMails[0].message).toContain('wp_mem_scope=comment');
+
+    // 3. Explicit page-owner opt-out in Notification settings takes effect immediately for unmentioned comments.
+    const prefsDialog = await openNotificationSettings(editor);
+    await setToggle(prefsDialog, 'New activity on authored pages by email', false);
+    await prefsDialog.getByRole('button', { name: 'Save preferences' }).click();
+    await expect(prefsDialog).toBeHidden();
+
+    const mailBeforeUnmentioned = site.mail().length;
+    await site.post('/wp-mem/v1/sharing/pages/' + pageId + '/comments', {
+        content: 'Unmentioned comment after pageOwner email opt-out.',
+    });
+    const unmentionedMails = site
+        .mail()
+        .slice(mailBeforeUnmentioned)
+        .filter((m) => m.to === 'editor@example.test');
+    expect(unmentionedMails).toHaveLength(0);
+
+    // 4. Direct REST rejects unsupported account selectors on BOTH POST preferences and GET account,
+    // and rejects string booleans while Abilities REST normalizes string booleans via core schema.
+    const restChecks = await editor.evaluate(async () => {
+        const headers = {
+            'Content-Type': 'application/json',
+            'X-WP-Nonce': window.wpMemConfig?.nonce || '',
+        };
+        const postSelector = await fetch('/?rest_route=/wp-mem/v1/notifications/preferences&userId=1', {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers,
+            body: JSON.stringify({ mentions: { email: false } }),
+        });
+        const getAccountSelector = await fetch('/?rest_route=/wp-mem/v1/account&userId=1', {
+            credentials: 'same-origin',
+            headers,
+        });
+        const directBoolString = await fetch('/?rest_route=/wp-mem/v1/notifications/preferences', {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers,
+            body: JSON.stringify({ mentions: { email: 'false' } }),
+        });
+        const abilityBoolString = await fetch(
+            '/?rest_route=/wp-abilities/v1/abilities/wp-mem/set-notification-preferences/run',
+            {
+                method: 'POST',
+                credentials: 'same-origin',
+                headers,
+                body: JSON.stringify({ input: { mentions: { email: 'false' } } }),
+            }
+        );
+        const abilityData = await abilityBoolString.json();
+        return {
+            postSelector: postSelector.status,
+            getAccountSelector: getAccountSelector.status,
+            directBoolString: directBoolString.status,
+            abilityBoolString: abilityBoolString.status,
+            normalizedEmail: abilityData?.preferences?.mentions?.email,
+        };
+    });
+    expect(restChecks.postSelector).toBe(400);
+    expect(restChecks.getAccountSelector).toBe(400);
+    expect(restChecks.directBoolString).toBe(400);
+    expect(restChecks.abilityBoolString).toBe(200);
+    expect(restChecks.normalizedEmail).toBe(false);
+});

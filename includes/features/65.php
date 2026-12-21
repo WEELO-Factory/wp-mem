@@ -631,7 +631,7 @@ if ( ! function_exists( 'wp_mem_core_notes_reply' ) ) {
 			return new WP_Error( 'wp_mem_not_found', __( 'Editorial note not found.', 'wp-mem' ), array( 'status' => 404 ) );
 		}
 
-		$participants = array( absint( $post->post_author ), absint( $root->user_id ) );
+		$participants = array( absint( $root->user_id ) );
 		$siblings     = get_comments(
 			array(
 				'post_id' => (int) $post->ID,

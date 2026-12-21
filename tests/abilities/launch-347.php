@@ -152,6 +152,11 @@ defined( 'ABSPATH' ) || exit;
 
 	// 6. Denied updates via BOTH Abilities REST and MCP: invalid names, invalid preferences,
 	// caller-supplied userId, role escalation, sensitive fields, and atomic rollback.
+	$rest_account_selector = new WP_REST_Request( 'GET', '/wp-mem/v1/account' );
+	$rest_account_selector->set_query_params( array( 'userId' => 1 ) );
+	mcp_assert( 400 === rest_do_request( $rest_account_selector )->get_status(), 'Direct REST GET /account must reject userId selector' );
+	mcp_denied( 'get-account', array( 'userId' => 1 ), 400 );
+
 	$reader_pass_hash = (string) get_userdata( 3 )->user_pass;
 	foreach (
 		array(

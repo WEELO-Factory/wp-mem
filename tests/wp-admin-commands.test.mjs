@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
-import { createWorkspace, normalizeDiscussionTarget, parseRoute } from '../src/admin/boot.mjs';
+import { createWorkspace, normalizeDiscussionTarget, parseDiscussionLinkParams, parseRoute } from '../src/admin/boot.mjs';
 import {
     activeSearchFilters,
     buildHelpTopics,
@@ -15,6 +15,8 @@ import {
     filterCommands,
     inboxNavigation,
     filterHelpTopics,
+    formatFollowUpMeta,
+    inboxFollowUpTarget,
     inboxTarget,
     normalizeSearchFilters,
     searchDateRangeError,
@@ -25,14 +27,19 @@ import { casesFor } from './support/unit.mjs';
 
 const check = casesFor('admin/commands');
 
-function createMockWindow(initialHash = '') {
+function createMockWindow(initialHash = '', initialSearch = '') {
     let hash = initialHash;
-    let href = 'https://example.test/workspace/' + initialHash;
+    let search = initialSearch;
+    let href = 'https://example.test/workspace/' + initialSearch + initialHash;
     const listeners = new Map();
     const historyCalls = [];
     const win = {
         location: {
             origin: 'https://example.test',
+            pathname: '/workspace/',
+            get search() {
+                return search;
+            },
             get hash() {
                 return hash;
             },
@@ -45,12 +52,14 @@ function createMockWindow(initialHash = '') {
                 historyCalls.push({ method: 'pushState', url });
                 const parsed = new URL(url, href);
                 href = parsed.href;
+                search = parsed.search;
                 hash = parsed.hash;
             },
             replaceState(_state, _title, url) {
                 historyCalls.push({ method: 'replaceState', url });
                 const parsed = new URL(url, href);
                 href = parsed.href;
+                search = parsed.search;
                 hash = parsed.hash;
             },
         },
@@ -63,7 +72,15 @@ function createMockWindow(initialHash = '') {
         },
     };
     const root = { ownerDocument: { defaultView: win } };
-    return { root, win, historyCalls, setHash(nextHash) { hash = nextHash; href = 'https://example.test/workspace/' + nextHash; } };
+    return {
+        root,
+        win,
+        historyCalls,
+        setHash(nextHash) {
+            hash = nextHash;
+            href = 'https://example.test/workspace/' + search + nextHash;
+        },
+    };
 }
 
 test('#35 searchResultNavigation targets Discuss for comments and replies while keeping pages and records plain', () => {
@@ -212,6 +229,111 @@ test('#67 inboxTarget builds read-route discussion targets only for valid scope 
     assert.equal(inboxTarget({ pageId: 10, scope: 'comment', threadId: '' }), null);
     assert.equal(inboxTarget({ pageId: 10, scope: 'invite', threadId: 'inv_1' }), null);
     assert.equal(inboxTarget(null), null);
+});
+
+test('#69 discussion email links resolve ephemeral thread target and clean transient query params on boot', async () => {
+    assert.deepEqual(
+        parseDiscussionLinkParams('?wp_mem_page=42&wp_mem_scope=note&wp_mem_thread=note_abc&wp_mem_message=rep_2'),
+        {
+            pageId: 42,
+            discussion: { scope: 'note', threadId: 'note_abc', messageId: 'rep_2' },
+        },
+    );
+    assert.equal(parseDiscussionLinkParams('?wp_mem_page=42&wp_mem_scope=evil&wp_mem_thread=1'), null);
+
+    // Direct email link with hash and query params cleans URL to #/read/42 while preserving route.discussion once.
+    const direct = createMockWindow('#/read/42', '?wp_mem_page=42&wp_mem_scope=comment&wp_mem_thread=15');
+    const directApp = createWorkspace(direct.root, {}, async () => ({}));
+    for (const view of ['home', 'read']) directApp.register(view, () => {});
+    await directApp.start();
+    assert.deepEqual(directApp.route, {
+        view: 'read',
+        id: 42,
+        discussion: { scope: 'comment', threadId: '15' },
+    });
+    assert.equal(direct.win.location.search, '');
+    assert.equal(direct.win.location.hash, '#/read/42');
+
+    // Post-login redirect where browser dropped the hash still lands on page 42 focused on the note reply.
+    const postLogin = createMockWindow('', '?wp_mem_page=42&wp_mem_scope=note&wp_mem_thread=note_9&wp_mem_message=rep_7');
+    const postLoginApp = createWorkspace(postLogin.root, {}, async () => ({}));
+    for (const view of ['home', 'read']) postLoginApp.register(view, () => {});
+    await postLoginApp.start();
+    assert.deepEqual(postLoginApp.route, {
+        view: 'read',
+        id: 42,
+        discussion: { scope: 'note', threadId: 'note_9', messageId: 'rep_7' },
+    });
+    assert.equal(postLogin.win.location.search, '');
+    assert.equal(postLogin.win.location.hash, '#/read/42');
+});
+
+test('#68 empty inbox follow-up targets and metadata format tasks, notes, and checklists (#397)', () => {
+    assert.deepEqual(
+        inboxFollowUpTarget({ kind: 'task', pageId: 44, databaseId: 9 }),
+        { view: 'read', id: 44 },
+    );
+    assert.deepEqual(
+        inboxFollowUpTarget({ kind: 'note', pageId: 55, scope: 'note', threadId: 'note_77' }),
+        { view: 'read', id: 55, options: { scope: 'note', threadId: 'note_77' } },
+    );
+    assert.equal(inboxFollowUpTarget({ kind: 'task', pageId: 0 }), null);
+
+    assert.equal(
+        formatFollowUpMeta({
+            kind: 'task',
+            overdue: true,
+            dueDate: '2026-12-01',
+            status: 'In progress',
+            databaseName: 'Support tasks',
+            assignedToMe: true,
+        }),
+        'Overdue · Due 2026-12-01 · In progress · Support tasks · Assigned to you',
+    );
+    assert.equal(
+        formatFollowUpMeta({ kind: 'note', openCount: 2 }),
+        '2 open notes',
+    );
+    assert.equal(
+        formatFollowUpMeta({ kind: 'checklist', openCount: 1 }),
+        '1 open checklist item',
+    );
+
+    const file = fileURLToPath(new URL('../includes/commands.php', import.meta.url));
+    const phpCheck = JSON.parse(
+        execFileSync(
+            'php',
+            [
+                '-r',
+                `
+                define('ABSPATH', dirname($argv[1]) . '/');
+                function wp_strip_all_tags($s) { return strip_tags((string) $s); }
+                require $argv[1];
+                echo json_encode([
+                    'done' => wp_mem_commands_is_completed_status('Done'),
+                    'resolved' => wp_mem_commands_is_completed_status(' resolved '),
+                    'open' => wp_mem_commands_is_completed_status('In progress'),
+                    'checks' => wp_mem_commands_count_open_checklist_blocks([
+                        [
+                            'blockName' => 'wp-mem/checklist',
+                            'attrs' => [
+                                'checklistItems' => [
+                                    ['text' => 'Already sent', 'checked' => true],
+                                    ['text' => 'Follow up with participant', 'checked' => false],
+                                    ['text' => 'Confirm room booking', 'checked' => false],
+                                ],
+                            ],
+                            'innerBlocks' => [],
+                        ],
+                    ]),
+                ], JSON_THROW_ON_ERROR);
+                `,
+                file,
+            ],
+            { encoding: 'utf8' }
+        )
+    );
+    assert.deepEqual(phpCheck, { done: true, resolved: true, open: false, checks: 2 });
 });
 
 test('#67 inbox target parsing normalizes comment, private note and legacy inbox entries', () => {

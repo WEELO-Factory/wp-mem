@@ -351,3 +351,55 @@ test('#348 login_redirect and lostpassword_redirect hooks preserve safe targets 
     assert.equal(results.lostOffsite, '');
     assert.equal(results.lostOffsiteCheckemail, '');
 });
+
+test('#69 safe discussion link parameters survive login redirects while malformed values are dropped', () => {
+    const results = runPhp(
+        `echo json_encode([
+            'validComment' => wp_mem_login_discussion_params([
+                'wp_mem_page' => '42',
+                'wp_mem_scope' => 'comment',
+                'wp_mem_thread' => 'comment-15',
+                'wp_mem_message' => '19',
+                'extra' => 'dropped',
+            ]),
+            'validNote' => wp_mem_login_workspace_destination([
+                'wp_mem_page' => '42',
+                'wp_mem_scope' => 'note',
+                'wp_mem_thread' => 'note_abc123',
+                'wp_mem_message' => 'rep_456',
+            ], 'https://workspace.example/'),
+            'resolvedRedirect' => wp_mem_login_resolve_destination($input['base'] + [
+                'redirect' => 'https://workspace.example/?wp_mem_page=42&wp_mem_scope=note&wp_mem_thread=note_abc123&evil=1',
+            ]),
+            'malformedScope' => wp_mem_login_discussion_params([
+                'wp_mem_page' => '42',
+                'wp_mem_scope' => 'admin',
+                'wp_mem_thread' => 'note_abc123',
+            ]),
+            'malformedThread' => wp_mem_login_discussion_params([
+                'wp_mem_page' => '42',
+                'wp_mem_scope' => 'note',
+                'wp_mem_thread' => '../bad',
+            ]),
+        ], JSON_THROW_ON_ERROR);`,
+        { base: baseSite }
+    );
+
+    assert.deepEqual(results.validComment, {
+        wp_mem_page: '42',
+        wp_mem_scope: 'comment',
+        wp_mem_thread: '15',
+        wp_mem_message: '19',
+    });
+    assert.equal(
+        results.validNote,
+        'https://workspace.example/?wp_mem_page=42&wp_mem_scope=note&wp_mem_thread=note_abc123&wp_mem_message=rep_456'
+    );
+    assert.equal(results.resolvedRedirect.valid, true);
+    assert.equal(
+        results.resolvedRedirect.url,
+        'https://workspace.example/?wp_mem_page=42&wp_mem_scope=note&wp_mem_thread=note_abc123'
+    );
+    assert.deepEqual(results.malformedScope, []);
+    assert.deepEqual(results.malformedThread, []);
+});

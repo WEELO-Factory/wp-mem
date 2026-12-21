@@ -48,6 +48,12 @@ function wp_mem_mcp_notifications_matrix_schema(): array {
 /**
  * Shared output schema properties for notification preference abilities.
  *
+ * Note on core schema conversion: WordPress Abilities REST validates and sanitizes
+ * schema-typed boolean inputs with `rest_is_boolean()` / `rest_sanitize_boolean()`,
+ * which normalizes boolean strings (`"true"`, `"false"`, `"1"`, `"0"`) to PHP booleans
+ * before `execute_callback` runs. The direct `/wp-mem/v1/notifications/preferences` JSON
+ * endpoint validates raw JSON types strictly and rejects string booleans with HTTP 400.
+ *
  * @return array<string, mixed>
  */
 function wp_mem_mcp_notifications_output_properties(): array {
@@ -56,15 +62,43 @@ function wp_mem_mcp_notifications_output_properties(): array {
 		'siteId'      => wp_mem_mcp_id( 'WordPress site (blog) ID where these preferences apply.' ),
 		'preferences' => wp_mem_mcp_notifications_matrix_schema(),
 		'effective'   => wp_mem_mcp_notifications_matrix_schema(),
+		'pageOwner'   => wp_mem_mcp_object(
+			array(
+				'inbox'     => array(
+					'type'        => 'boolean',
+					'description' => 'Whether unmentioned discussion activity on pages you authored appears in your workspace inbox.',
+				),
+				'email'     => array(
+					'type'        => 'boolean',
+					'description' => 'Whether unmentioned discussion activity on pages you authored sends an email alert.',
+				),
+				'effective' => wp_mem_mcp_object(
+					array(
+						'inbox'        => array( 'type' => 'boolean' ),
+						'email'        => array( 'type' => 'boolean' ),
+						'commentEmail' => array( 'type' => 'boolean' ),
+						'noteEmail'    => array( 'type' => 'boolean' ),
+					)
+				),
+			)
+		),
 		'site'        => wp_mem_mcp_object(
 			array(
 				'emailEnabled'       => array(
 					'type'        => 'boolean',
-					'description' => 'Whether site-wide sharing and discussion emails are enabled.',
+					'description' => 'Whether site-wide workspace sharing and discussion emails are enabled.',
 				),
 				'replyEmailsEnabled' => array(
 					'type'        => 'boolean',
 					'description' => 'Whether site-wide reply emails are enabled.',
+				),
+				'commentsNotify'     => array(
+					'type'        => 'boolean',
+					'description' => 'WordPress core Settings -> Discussion comments_notify switch for comment emails.',
+				),
+				'notesNotify'        => array(
+					'type'        => 'boolean',
+					'description' => 'WordPress core Settings -> Discussion wp_notes_notify switch for editorial note emails.',
 				),
 				'emailSuppressed'    => array(
 					'type'        => 'boolean',
@@ -75,12 +109,12 @@ function wp_mem_mcp_notifications_output_properties(): array {
 	);
 }
 
-// 1. Read the signed-in user's notification preferences (#351).
+// 1. Read the signed-in user's notification preferences (#69, #351).
 wp_mem_mcp_register(
 	'get-notification-preferences',
-	array( 351 ),
+	array( 69, 351 ),
 	'Get notification preferences',
-	'Read the signed-in user’s per-site workspace inbox and email notification preferences for mentions and replies, along with effective delivery under current site email settings. Self-only; never reads another account or modifies any setting.',
+	'Read the signed-in user’s per-site workspace inbox and email notification preferences for mentions, replies, and explicit page-owner alerts, along with effective delivery under workspace and WordPress Discussion email settings. Self-only; rejects account selectors and never reads another account or modifies any setting.',
 	'read',
 	array(),
 	array(),
@@ -93,15 +127,15 @@ wp_mem_mcp_register(
 	wp_mem_mcp_notifications_output_properties()
 );
 
-// 2. Update the signed-in user's notification preferences (#351).
+// 2. Update the signed-in user's notification preferences (#69, #351).
 wp_mem_mcp_register(
 	'set-notification-preferences',
-	array( 351 ),
+	array( 69, 351 ),
 	'Set notification preferences',
-	'Update the signed-in user’s per-site workspace inbox and email notification preferences for mentions and replies. Supports partial updates for either event or channel while preserving unspecified choices and prior opt-outs. Self-only; never changes another account, site delivery switches, page permissions, or collaboration invitation emails.',
+	'Update the signed-in user’s per-site workspace inbox and email notification preferences for mentions, replies, and explicit page-owner alerts (pageOwner). Supports partial updates while preserving unspecified choices and prior opt-outs. Core WordPress Abilities schema validation normalizes boolean strings ("true"/"false") on the Abilities REST transport; the direct /wp-mem/v1/notifications/preferences JSON route requires native JSON booleans. Self-only; rejects account selectors and never changes another account, site delivery switches, page permissions, or collaboration invitation emails.',
 	'set',
 	array(
-		'mentions' => wp_mem_mcp_object(
+		'mentions'  => wp_mem_mcp_object(
 			array(
 				'inbox' => array(
 					'type'        => 'boolean',
@@ -109,19 +143,31 @@ wp_mem_mcp_register(
 				),
 				'email' => array(
 					'type'        => 'boolean',
-					'description' => 'Deliver mention alerts by email when site email delivery is enabled.',
+					'description' => 'Deliver mention alerts by email when workspace and WordPress Discussion email switches are enabled.',
 				),
 			)
 		),
-		'replies'  => wp_mem_mcp_object(
+		'replies'   => wp_mem_mcp_object(
 			array(
 				'inbox' => array(
 					'type'        => 'boolean',
-					'description' => 'Deliver reply alerts to the workspace inbox.',
+					'description' => 'Deliver thread reply alerts to the workspace inbox.',
 				),
 				'email' => array(
 					'type'        => 'boolean',
-					'description' => 'Deliver reply alerts by email when site email and reply email delivery are enabled.',
+					'description' => 'Deliver thread reply alerts by email when workspace, reply, and WordPress Discussion email switches are enabled.',
+				),
+			)
+		),
+		'pageOwner' => wp_mem_mcp_object(
+			array(
+				'inbox' => array(
+					'type'        => 'boolean',
+					'description' => 'Deliver alerts to the workspace inbox for unmentioned discussion activity on pages you authored.',
+				),
+				'email' => array(
+					'type'        => 'boolean',
+					'description' => 'Deliver email alerts for unmentioned discussion activity on pages you authored when workspace and WordPress Discussion email switches are enabled.',
 				),
 			)
 		),

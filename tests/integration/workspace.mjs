@@ -342,9 +342,12 @@ try {
     await settle();
     assert.equal(document.querySelector('.components-modal__frame'), null);
     await settle();
+    assert(requests.some((path) => path.endsWith('/inbox?summary=1')), 'Sidebar requests the unread count only');
+    assert(!requests.some((path) => path.endsWith('/inbox')), 'Follow-ups wait until Inbox opens');
     await app.go('inbox');
     await settle();
     assert.equal(app.route.view, 'inbox');
+    assert.equal(requests.filter((path) => path.endsWith('/inbox')).length, 1, 'Opening Inbox fetches follow-ups once');
     // Clicking a comment search result opens Discuss and focuses the exact reply once.
     await app.go('read', 9, { scope: 'comment', threadId: '44' });
     for (let i = 0; i < 6 && !document.querySelector('[data-wm-discussion-item="comment:44"]'); i += 1) {

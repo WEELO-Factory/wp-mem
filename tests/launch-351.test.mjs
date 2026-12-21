@@ -78,6 +78,13 @@ function runPhpScenario(scenario) {
         function wp_specialchars_decode($s) { return html_entity_decode((string) $s, ENT_QUOTES); }
         function __($s) { return $s; }
         function add_action() {}
+        class WP_Comment {
+            public $comment_post_ID;
+            public $comment_type;
+            public $comment_parent = 0;
+        }
+        function get_comment($id) { return $GLOBALS['__comments'][$id] ?? null; }
+        function doing_action($name) { return $GLOBALS['__current_action'] === $name; }
         function add_filter() {}
         function apply_filters($tag, $value) { return $value; }
         function do_action($tag, ...$args) {
@@ -136,6 +143,14 @@ function runPhpScenario(scenario) {
             $GLOBALS['__posts'][(int) $p['ID']] = new WP_Post($p);
         }
         $GLOBALS['__grants'] = $input['grants'] ?? [];
+        foreach ($input['authorChecks'] ?? [] as $check) {
+            $comment = new WP_Comment();
+            $comment->comment_post_ID = $check['post'];
+            $comment->comment_type = $check['type'];
+            $GLOBALS['__comments'][81] = $comment;
+            $GLOBALS['__current_action'] = $check['hook'];
+            $out['authorChecks'][] = wp_mem_sharing_filter_core_notify_post_author($check['enabled'] ?? true, 81);
+        }
         if (!empty($input['updates'])) {
             foreach ($input['updates'] as $upd) {
                 $res = wp_mem_notifications_update_preferences((int) $upd['user'], $upd['patch']);
@@ -151,6 +166,10 @@ function runPhpScenario(scenario) {
         }
         foreach ($input['events'] ?? [] as $ev) {
             $post = $GLOBALS['__posts'][(int) $ev['pageId']];
+            $opts = [];
+            if (array_key_exists('isReply', $ev)) { $opts['isReply'] = (bool) $ev['isReply']; }
+            if (array_key_exists('pageAuthorId', $ev)) { $opts['pageAuthorId'] = (int) $ev['pageAuthorId']; }
+            if (array_key_exists('messageId', $ev)) { $opts['messageId'] = (string) $ev['messageId']; }
             wp_mem_sharing_notify_discussion(
                 $post,
                 (int) $ev['actorId'],
@@ -160,7 +179,8 @@ function runPhpScenario(scenario) {
                 (string) ($ev['content'] ?? ''),
                 $ev['mentionedIds'] ?? [],
                 $ev['participantIds'] ?? [],
-                []
+                [],
+                $opts
             );
         }
         foreach ($input['invites'] ?? [] as $inv) {
@@ -189,6 +209,22 @@ function runPhpScenario(scenario) {
     });
     return JSON.parse(raw);
 }
+
+test('#69 workspace Notes have a single dispatcher while native comments and other post types keep their mail settings', () => {
+    const result = runPhpScenario({
+        posts: [{ ID: 201, post_type: 'page' }, { ID: 202, post_type: 'book' }],
+        users: [{ id: 1, name: 'Author', email: 'author@example.test' }],
+        grants: { 201: { 1: ['read', 'edit'] } },
+        authorChecks: [
+            { post: 201, type: 'note', hook: 'wp_set_comment_status' },
+            { post: 201, type: 'note', hook: 'rest_insert_comment' },
+            { post: 201, type: 'comment', hook: 'wp_set_comment_status' },
+            { post: 202, type: 'note', hook: 'rest_insert_comment' },
+            { post: 202, type: 'note', hook: 'rest_insert_comment', enabled: false },
+        ],
+    });
+    assert.deepEqual(result.authorChecks, [false, false, true, true, false]);
+});
 
 test('#351 channel and event matrix, missing defaults, and legacy reply settings resolve accurately', () => {
     assert.deepEqual(defaultNotificationPreferences(), {
@@ -537,4 +573,214 @@ test('#351 PHP dispatcher enforces per-user matrix, overlap, site suppression, l
     assert.equal(suppressed.payloads['2'].preferences.mentions.email, true);
     assert.equal(suppressed.inbox['2'].length, 1);
     assert.equal(suppressed.mails.length, 0);
+});
+
+test('#351 top-level mention of page author never falls back to reply, while threaded replies and explicit pageOwner resolve independently', () => {
+    const users = [
+        { id: 1, email: 'admin@example.test' },
+        {
+            id: 2,
+            email: 'author@example.test',
+            preferences: { mentions: { inbox: true, email: false }, replies: { inbox: false, email: true } },
+            pageOwner: { inbox: true, email: true },
+        },
+        {
+            id: 3,
+            email: 'starter@example.test',
+            preferences: { mentions: { inbox: true, email: false }, replies: { inbox: false, email: true } },
+        },
+    ];
+
+    // 1. Top-level comment mentioning page author (id=2): must NOT emit a reply email or page_author fallback.
+    const topLevelMention = planDiscussionDelivery({
+        page: { id: 50, status: 'publish', allowedUserIds: [1, 2, 3], editorUserIds: [1, 2] },
+        scope: 'comment',
+        actorId: 1,
+        actorName: 'Admin',
+        eventId: 'c-top-1',
+        content: 'Top-level mention for @author',
+        mentionedIds: [2],
+        participantIds: [],
+        isReply: false,
+        pageAuthorId: 2,
+        users,
+    });
+    assert.deepEqual(
+        topLevelMention.inbox.map((i) => [i.recipientId, i.kind]),
+        [[2, 'mention']]
+    );
+    assert.equal(topLevelMention.email.length, 0, 'Opted-out top-level mention must not fall back to reply or page_author email');
+
+    // 2. Top-level comment WITHOUT mentioning page author: explicit pageOwner subscription emits page_author.
+    const topLevelUnmentioned = planDiscussionDelivery({
+        page: { id: 50, status: 'publish', allowedUserIds: [1, 2, 3], editorUserIds: [1, 2] },
+        scope: 'comment',
+        actorId: 1,
+        actorName: 'Admin',
+        eventId: 'c-top-2',
+        content: 'General comment on author page',
+        mentionedIds: [],
+        participantIds: [],
+        isReply: false,
+        pageAuthorId: 2,
+        users,
+    });
+    assert.deepEqual(
+        topLevelUnmentioned.inbox.map((i) => [i.recipientId, i.kind]),
+        [[2, 'page_author']]
+    );
+    assert.deepEqual(
+        topLevelUnmentioned.email.map((e) => [e.recipientId, e.kind]),
+        [[2, 'page_author']]
+    );
+
+    // 3. Threaded reply to starter (id=3) on author's (id=2) page mentioning starter:
+    // starter qualifies for BOTH mention and reply -> inbox gets mention, email gets reply; author gets page_author.
+    const threadedOverlap = planDiscussionDelivery({
+        page: { id: 50, status: 'publish', allowedUserIds: [1, 2, 3], editorUserIds: [1, 2] },
+        scope: 'comment',
+        actorId: 1,
+        actorName: 'Admin',
+        eventId: 'c-rep-1',
+        content: 'Following up with @starter',
+        mentionedIds: [3],
+        participantIds: [3],
+        isReply: true,
+        pageAuthorId: 2,
+        users,
+    });
+    assert.deepEqual(
+        threadedOverlap.inbox.map((i) => [i.recipientId, i.kind]),
+        [
+            [3, 'mention'],
+            [2, 'page_author'],
+        ]
+    );
+    assert.deepEqual(
+        threadedOverlap.email.map((e) => [e.recipientId, e.kind]),
+        [
+            [3, 'reply'],
+            [2, 'page_author'],
+        ]
+    );
+
+    // 4. PHP dispatcher mirrors exact top-level vs reply classification, explicit pageOwner opt-out,
+    // and WordPress Discussion comments_notify / wp_notes_notify switches (#69, #351).
+    const phpCheck = runPhpScenario({
+        users: [
+            { id: 1, name: 'Admin', email: 'admin@example.test' },
+            { id: 2, name: 'Author', email: 'author@example.test' },
+            { id: 3, name: 'Starter', email: 'starter@example.test' },
+        ],
+        posts: [{ ID: 200, post_status: 'private', post_title: 'Private Spec', post_author: 2 }],
+        grants: { 200: { 1: ['read', 'edit'], 2: ['read', 'edit'], 3: ['read', 'edit'] } },
+        updates: [
+            {
+                user: 2,
+                patch: {
+                    mentions: { inbox: true, email: false },
+                    replies: { inbox: false, email: true },
+                    pageOwner: { inbox: true, email: true },
+                },
+            },
+        ],
+        readUsers: [2],
+        events: [
+            // Top-level comment mentioning page author -> 1 mention in inbox, 0 emails.
+            {
+                pageId: 200,
+                scope: 'comment',
+                actorId: 1,
+                threadId: 'comment-10',
+                eventId: 'c-10',
+                messageId: '10',
+                content: 'SecretTopLevelMention',
+                mentionedIds: [2],
+                participantIds: [],
+                isReply: false,
+                pageAuthorId: 2,
+            },
+            // Threaded private note reply where Starter started the note on Author's page (no mention).
+            {
+                pageId: 200,
+                scope: 'note',
+                actorId: 1,
+                threadId: 'note_abc',
+                eventId: 'nr-1',
+                messageId: 'rep_1',
+                content: 'SecretNoteReplyBody',
+                mentionedIds: [],
+                participantIds: [3],
+                isReply: true,
+                pageAuthorId: 2,
+            },
+        ],
+    });
+
+    assert.equal(phpCheck.payloads['2'].pageOwner.email, true);
+    const authorMails = phpCheck.mails.filter((m) => m.to === 'author@example.test');
+    const starterMails = phpCheck.mails.filter((m) => m.to === 'starter@example.test');
+    assert.equal(authorMails.length, 1, 'Author gets only the unmentioned private note page_author email, never the opted-out top-level mention');
+    assert.match(authorMails[0].subject, /New note/);
+    assert.doesNotMatch(authorMails[0].subject, /New reply/);
+    assert.doesNotMatch(authorMails[0].body, /SecretNoteReplyBody/);
+    assert.match(authorMails[0].body, /wp_mem_scope=note&wp_mem_thread=note_abc&wp_mem_message=rep_1#\/read\/200/);
+
+    assert.equal(starterMails.length, 1, 'Thread starter receives redacted reply email without re-mention');
+    assert.match(starterMails[0].subject, /New reply/);
+    assert.doesNotMatch(starterMails[0].body, /SecretNoteReplyBody/);
+    assert.match(starterMails[0].body, /wp_mem_scope=note&wp_mem_thread=note_abc&wp_mem_message=rep_1#\/read\/200/);
+
+    // Disabling WordPress core comments_notify blocks comment emails while allowing notes and invitations (#69).
+    const coreDiscussionGate = runPhpScenario({
+        options: { comments_notify: '', wp_notes_notify: '1' },
+        users: [
+            { id: 1, name: 'Admin', email: 'admin@example.test' },
+            { id: 2, name: 'Editor', email: 'editor@example.test' },
+        ],
+        posts: [{ ID: 201, post_status: 'publish', post_title: 'Open Doc', post_author: 1 }],
+        grants: { 201: { 1: ['read', 'edit'], 2: ['read', 'edit'] } },
+        readUsers: [2],
+        events: [
+            {
+                pageId: 201,
+                scope: 'comment',
+                actorId: 1,
+                threadId: 'comment-21',
+                eventId: 'c-21',
+                content: 'Comment blocked by comments_notify',
+                mentionedIds: [2],
+                participantIds: [],
+                isReply: false,
+            },
+            {
+                pageId: 201,
+                scope: 'note',
+                actorId: 1,
+                threadId: 'note_21',
+                eventId: 'n-21',
+                content: 'Note still allowed by wp_notes_notify',
+                mentionedIds: [2],
+                participantIds: [],
+                isReply: false,
+            },
+        ],
+        invites: [
+            {
+                recipientId: 2,
+                email: 'editor@example.test',
+                pageId: 201,
+                subject: 'Invite unaffected by Discussion switches',
+                preview: 'Invited.',
+                url: 'https://workspace.test/?wp_mem_invite=tok2',
+            },
+        ],
+    });
+    assert.equal(coreDiscussionGate.payloads['2'].site.commentsNotify, false);
+    assert.equal(coreDiscussionGate.payloads['2'].site.notesNotify, true);
+    assert.equal(coreDiscussionGate.inbox['2'].length, 2, 'Inbox alerts continue even when core Discussion email switch is off');
+    assert.equal(coreDiscussionGate.mails.length, 2, 'Comment email blocked; note email and invitation still delivered');
+    assert.match(coreDiscussionGate.mails[0].subject, /mentioned you/);
+    assert.match(coreDiscussionGate.mails[0].body, /wp_mem_scope=note&wp_mem_thread=note_21#\/read\/201/);
+    assert.equal(coreDiscussionGate.mails[1].subject, 'Invite unaffected by Discussion switches');
 });

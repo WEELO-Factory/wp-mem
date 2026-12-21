@@ -298,4 +298,45 @@ test('#352 UI helpers gate administration access and compute minimal settings di
     assert.equal(validateMemberDraft({ login: 'alice', email: 'alice@example.test' }).valid, true);
     assert.equal(validateMemberDraft({ login: '', email: 'alice@example.test' }).valid, false);
     assert.equal(validateMemberDraft({ login: 'alice', email: 'bad' }).valid, false);
+
+    // #69 workspace and WordPress Discussion email delivery switches validate strictly and diff cleanly.
+    const emailValid = callPhp(
+        'wp_mem_admin_validate_settings_update',
+        {
+            workspaceEmailsEnabled: false,
+            workspaceReplyEmailsEnabled: false,
+            commentsNotify: false,
+            notesNotify: true,
+        },
+        {
+            canManageSettings: true,
+            nonceValid: true,
+            method: 'POST',
+            siteId: 1,
+            isMultisite: false,
+            allowedDefaultRoles: ['subscriber', 'editor'],
+        }
+    );
+    assert.deepStrictEqual(emailValid, {
+        ok: true,
+        siteId: 1,
+        changes: {
+            workspaceEmailsEnabled: false,
+            workspaceReplyEmailsEnabled: false,
+            commentsNotify: false,
+            notesNotify: true,
+        },
+    });
+    assert.equal(
+        callPhp(
+            'wp_mem_admin_validate_settings_update',
+            { commentsNotify: 'no' },
+            { canManageSettings: true, nonceValid: true, method: 'POST', siteId: 1, isMultisite: false, allowedDefaultRoles: ['subscriber'] }
+        ).status,
+        400
+    );
+    assert.deepStrictEqual(
+        settingsChanges(initial, { ...initial, workspaceEmailsEnabled: false, notesNotify: false }),
+        { workspaceEmailsEnabled: false, notesNotify: false }
+    );
 });

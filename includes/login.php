@@ -77,6 +77,75 @@ function wp_mem_login_invitation_params( array $input ) {
 }
 
 /**
+ * Validate and normalize safe, non-secret discussion link parameters so away recipients
+ * following an email link land directly on the authorized source thread after sign-in (#69).
+ *
+ * Requires valid positive integer `wp_mem_page`, `wp_mem_scope` ('comment' or 'note'),
+ * and `wp_mem_thread` (plus optional `wp_mem_message`). Drops unknown or malformed values.
+ *
+ * @param array $input Raw query/input parameters.
+ * @return array<string, string>
+ */
+function wp_mem_login_discussion_params( array $input ) {
+	$raw_page = $input['wp_mem_page'] ?? '';
+	if ( is_int( $raw_page ) ) {
+		$raw_page = (string) $raw_page;
+	}
+	if ( ! is_string( $raw_page ) || ! preg_match( '/^[1-9][0-9]*$/D', trim( $raw_page ) ) ) {
+		return array();
+	}
+
+	$raw_scope = $input['wp_mem_scope'] ?? '';
+	if ( ! is_string( $raw_scope ) ) {
+		return array();
+	}
+	$scope = strtolower( trim( $raw_scope ) );
+	if ( ! in_array( $scope, array( 'comment', 'note' ), true ) ) {
+		return array();
+	}
+
+	$raw_thread = $input['wp_mem_thread'] ?? '';
+	if ( is_int( $raw_thread ) ) {
+		$raw_thread = (string) $raw_thread;
+	}
+	if ( ! is_string( $raw_thread ) ) {
+		return array();
+	}
+	$thread = trim( $raw_thread );
+	if ( 'comment' === $scope ) {
+		if ( ! preg_match( '/^(?:comment-|c-)?([1-9][0-9]*)$/D', $thread, $m ) ) {
+			return array();
+		}
+		$thread = $m[1];
+	} elseif ( ! preg_match( '/^[A-Za-z0-9_-]{1,64}$/D', $thread ) ) {
+		return array();
+	}
+
+	$params = array(
+		'wp_mem_page'   => trim( $raw_page ),
+		'wp_mem_scope'  => $scope,
+		'wp_mem_thread' => $thread,
+	);
+
+	$raw_message = $input['wp_mem_message'] ?? '';
+	if ( is_int( $raw_message ) ) {
+		$raw_message = (string) $raw_message;
+	}
+	if ( is_string( $raw_message ) ) {
+		$message = trim( $raw_message );
+		if ( '' !== $message ) {
+			if ( 'comment' === $scope && preg_match( '/^(?:comment-|c-)?([1-9][0-9]*)$/D', $message, $m ) ) {
+				$params['wp_mem_message'] = $m[1];
+			} elseif ( 'note' === $scope && preg_match( '/^[A-Za-z0-9_-]{1,64}$/D', $message ) ) {
+				$params['wp_mem_message'] = $message;
+			}
+		}
+	}
+
+	return $params;
+}
+
+/**
  * Append query arguments to a URL without depending on WordPress bootstrap.
  *
  * @param array<string, string> $args Query parameters.
@@ -142,7 +211,7 @@ function wp_mem_login_workspace_destination( array $params = array(), $home_url 
 	}
 
 	$clean = array();
-	foreach ( array( 'wp_mem_page', 'wp_mem_invite', 'wp_mem_share' ) as $key ) {
+	foreach ( array( 'wp_mem_page', 'wp_mem_invite', 'wp_mem_share', 'wp_mem_scope', 'wp_mem_thread', 'wp_mem_message' ) as $key ) {
 		if ( isset( $params[ $key ] ) && ( is_string( $params[ $key ] ) || is_int( $params[ $key ] ) ) ) {
 			$value         = is_string( $params[ $key ] ) && function_exists( 'wp_unslash' )
 				? wp_unslash( $params[ $key ] )
@@ -152,6 +221,9 @@ function wp_mem_login_workspace_destination( array $params = array(), $home_url 
 	}
 
 	$allowed = wp_mem_login_invitation_params( $clean );
+	if ( empty( $allowed ) ) {
+		$allowed = wp_mem_login_discussion_params( $clean );
+	}
 	return empty( $allowed ) ? (string) $home_url : wp_mem_login_add_query_args( $allowed, $home_url );
 }
 
@@ -457,21 +529,28 @@ function wp_mem_login_resolve_destination( array $context = array() ) {
 
 		if ( 'workspace' === $surface ) {
 			$is_workspace_root = rtrim( $path, '/' ) . '/' === $home_base['path'];
-			$has_invite_keys   = isset( $query['wp_mem_invite'] ) || isset( $query['wp_mem_share'] ) || isset( $query['wp_mem_page'] );
+			$has_invite_keys   = isset( $query['wp_mem_invite'] ) || isset( $query['wp_mem_share'] ) || isset( $query['wp_mem_page'] )
+				|| isset( $query['wp_mem_scope'] ) || isset( $query['wp_mem_thread'] ) || isset( $query['wp_mem_message'] );
 			if ( $is_workspace_root && $has_invite_keys ) {
 				$invitation = $allow_invitation ? wp_mem_login_invitation_params( $query ) : array();
-				$query      = $invitation;
-				if ( isset( $invitation['wp_mem_invite'] ) ) {
-					$invitation_type = 'invite';
-				} elseif ( isset( $invitation['wp_mem_share'] ) ) {
-					$invitation_type = 'share';
+				if ( ! empty( $invitation ) ) {
+					$query = $invitation;
+					if ( isset( $invitation['wp_mem_invite'] ) ) {
+						$invitation_type = 'invite';
+					} elseif ( isset( $invitation['wp_mem_share'] ) ) {
+						$invitation_type = 'share';
+					}
+					$page_id = isset( $invitation['wp_mem_page'] ) ? (int) $invitation['wp_mem_page'] : 0;
+				} else {
+					$discussion = wp_mem_login_discussion_params( $query );
+					$query      = $discussion;
+					$page_id    = isset( $discussion['wp_mem_page'] ) ? (int) $discussion['wp_mem_page'] : 0;
 				}
-				$page_id = isset( $invitation['wp_mem_page'] ) ? (int) $invitation['wp_mem_page'] : 0;
 			} elseif ( $has_invite_keys ) {
-				unset( $query['wp_mem_invite'], $query['wp_mem_share'], $query['wp_mem_page'] );
+				unset( $query['wp_mem_invite'], $query['wp_mem_share'], $query['wp_mem_page'], $query['wp_mem_scope'], $query['wp_mem_thread'], $query['wp_mem_message'] );
 			}
 		} else {
-			unset( $query['wp_mem_invite'], $query['wp_mem_share'], $query['wp_mem_page'] );
+			unset( $query['wp_mem_invite'], $query['wp_mem_share'], $query['wp_mem_page'], $query['wp_mem_scope'], $query['wp_mem_thread'], $query['wp_mem_message'] );
 		}
 
 		// Preserve scheme if explicitly upgraded to https on the same host/port, else use site base origin.

@@ -2453,6 +2453,100 @@ test('#68 inbox removes notifications immediately when access to a private page 
     await expect(reader.locator('#wm-content')).not.toContainText('Board Strategy');
 });
 
+test('#68 empty inbox distinguishes notification activity from outstanding follow-ups and opens them directly (#397)', async ({
+    site,
+}) => {
+    // Seed a shared database with an overdue open task assigned to editor, a completed Done task,
+    // and a private task that non-editors cannot see.
+    const dbRes = await site.post('/wp-mem/v1/databases', {
+        title: 'Follow-up Tracker',
+        visibility: 'workspace',
+    });
+    const dbId = dbRes.database.id;
+
+    const overdueRes = await site.post(`/wp-mem/v1/databases/${dbId}/records`, {
+        title: 'Confirm attendee accessibility notes',
+        visibility: 'workspace',
+        fields: { status: 'In progress', due_date: '2026-01-10', owner: 2 },
+    });
+    const overdueId = overdueRes.record.id;
+
+    await site.post(`/wp-mem/v1/databases/${dbId}/records`, {
+        title: 'Archived finished task',
+        visibility: 'workspace',
+        fields: { status: 'Done', owner: 2 },
+    });
+
+    await site.post(`/wp-mem/v1/databases/${dbId}/records`, {
+        title: 'Private manager escalation',
+        visibility: 'private',
+        fields: { status: 'To do' },
+    });
+
+    // Seed an open editorial note on a page and an unrelated ordinary draft.
+    const notePageId = await site.createPage('Session Handoff Notes', BLOCK('Open editorial checklist.'), {
+        comment_status: 'open',
+    });
+    const noteRes = await site.post(`/wp-mem/v1/sharing/pages/${notePageId}/notes`, {
+        content: 'Verify slide deck links before opening registration.',
+    });
+    expect(noteRes.noteId).toBeTruthy();
+
+    await site.createPage('Unrelated Scratch Draft', BLOCK('Temporary scratchpad.'), {
+        status: 'draft',
+        author: 2,
+    });
+
+    // Editor opens empty Inbox: distinguishes notification activity from outstanding work and shows real follow-ups.
+    const editor = await site.login('editor');
+    await site.open(editor, 'inbox');
+    await expect(editor.locator('#wm-content')).toContainText('No updates yet.');
+    await expect(editor.locator('#wm-content')).toContainText(
+        'Inbox shows mentions and replies, separate from outstanding work'
+    );
+
+    const followUps = editor.getByRole('region', { name: 'Outstanding follow-ups' });
+    await expect(followUps).toBeVisible();
+    await expect(followUps).toContainText('Confirm attendee accessibility notes');
+    await expect(followUps).toContainText('Overdue');
+    await expect(followUps).toContainText('Follow-up Tracker');
+    await expect(followUps).toContainText('Assigned to you');
+    await expect(followUps).toContainText('Session Handoff Notes');
+    await expect(followUps).not.toContainText('Archived finished task');
+    await expect(followUps).not.toContainText('Unrelated Scratch Draft');
+
+    // Clicking the open editorial note follow-up opens the page directly in Discuss -> Private notes focused on that note.
+    await followUps.locator(`[data-wm-followup-kind="note"]`).getByRole('button', { name: 'Open note' }).click();
+    await expect(editor.locator('article h1')).toHaveText('Session Handoff Notes');
+    const discuss = editor.getByRole('dialog', { name: 'Discuss' });
+    await expect(discuss).toBeVisible();
+    await expect(discuss.getByRole('tab', { name: 'Private notes', selected: true })).toBeVisible();
+    const targetNote = discuss.locator(`[data-wm-discussion-scope="note"][data-wm-thread-id="${noteRes.noteId}"]`);
+    await expect(targetNote).toContainText('Verify slide deck links');
+    await expect(targetNote).toBeFocused();
+    await discuss.getByRole('button', { name: 'Close' }).click();
+
+    // Returning to Inbox lets editor open the overdue task record or its parent database directly.
+    await site.open(editor, 'inbox');
+    const overdueRow = editor.locator(`[data-wm-followup-id="task-${overdueId}"]`);
+    await expect(overdueRow).toBeVisible();
+    await overdueRow.getByRole('button', { name: 'Review' }).click();
+    await expect(editor.locator('article h1')).toHaveText('Confirm attendee accessibility notes');
+
+    await site.open(editor, 'inbox');
+    await editor.locator(`[data-wm-followup-id="task-${overdueId}"]`).getByRole('button', { name: 'Open database' }).click();
+    await expect(editor.locator('#wm-content')).toContainText('Follow-up Tracker');
+
+    // Reader (subscriber) opens empty Inbox: sees shared workspace task, NEVER private task or editor-only private note.
+    const reader = await site.login('reader');
+    await site.open(reader, 'inbox');
+    const readerFollowUps = reader.getByRole('region', { name: 'Outstanding follow-ups' });
+    await expect(readerFollowUps).toBeVisible();
+    await expect(readerFollowUps).toContainText('Confirm attendee accessibility notes');
+    await expect(readerFollowUps).not.toContainText('Private manager escalation');
+    await expect(readerFollowUps).not.toContainText('Session Handoff Notes');
+});
+
 // #69 — Deliver important alerts by email
 
 test('#69 mentions, replies and collaborator invitations deliver email alerts with workspace links', async ({ page, site }) => {
@@ -2549,4 +2643,203 @@ test('#69 restricted private notes redact sensitive text in email and never emai
     // Reader lacks edit permission for private notes -> receives NO email at all.
     const readerMail = mails.find((m) => m.to === 'reader@example.test');
     expect(readerMail).toBeUndefined();
+});
+
+test('#69 a native Note mentioning the page author sends one redacted email that opens the authorized thread', async ({ site }) => {
+    const id = await site.createPage('Editorial review', BLOCK('Review the budget.'), { status: 'private', author: 2 });
+    const before = site.mail().length;
+    const note = await site.post('/wp/v2/comments', {
+        post: id,
+        type: 'note',
+        status: 'hold',
+        content: 'Private native note <span class="wp-note-mention user-2">@editor</span>',
+    });
+    const delivered = site.mail().slice(before);
+    expect(delivered.map((mail) => mail.to)).toEqual(['editor@example.test']);
+    expect(delivered[0].message).not.toContain('Private native note');
+    const url = delivered[0].message.match(/https?:\/\/\S+/)[0];
+    expect(new URL(url).searchParams.get('wp_mem_thread')).toBe('note_core_' + note.id);
+    const editor = await site.login('editor');
+    await editor.goto(url);
+    const target = editor.locator('[data-wm-discussion-scope="note"][aria-current="true"]');
+    await expect(target).toContainText('Private native note');
+    await expect(target).toBeFocused();
+    const reader = await site.login('reader');
+    await reader.goto(url);
+    await expect(reader.locator('#wm-content')).toContainText(/not available|permission|failed/i);
+    await expect(reader.locator('body')).not.toContainText('Private native note');
+    await expect(reader.getByRole('dialog', { name: 'Discuss' })).toHaveCount(0);
+});
+
+test('#69 private editorial threads respect core Discussion switches, workspace email toggles, redaction and authorized thread links', async ({
+    page,
+    site,
+}) => {
+    const extractUrl = (text) => {
+        const match = String(text || '').match(/https?:\/\/\S+/);
+        return match ? match[0] : '';
+    };
+
+    // Private page authored by admin (1), shared with reader (3, comment) and editable by editor (2).
+    const privateId = await site.createPage('Private Launch Strategy 69', BLOCK('Confidential executive roadmap.'), {
+        status: 'private',
+        comment_status: 'open',
+    });
+    const grantRes = await site.post(`/wp-mem/v1/sharing/pages/${privateId}/grants`, {
+        user_id: 3,
+        level: 'comment',
+    });
+    const readerGrantId = grantRes.grants.find((g) => g.userId === 3)?.id;
+    expect(readerGrantId).toBeTruthy();
+
+    // 1. Editor (different from page author admin) starts a private editorial note without mentioning admin.
+    const mailBeforeNote = site.mail().length;
+    const editor = await site.login('editor');
+    await site.open(editor, 'read/' + privateId);
+    const editorDiscuss = await openDiscussDialog(editor);
+    await editorDiscuss.getByRole('tab', { name: 'Private notes' }).click();
+    await editorDiscuss.getByRole('textbox', { name: 'Add note' }).fill('PrivateStarterToken69 checking dates.');
+    await editorDiscuss.getByRole('button', { name: 'Add note' }).click();
+    await expect(editorDiscuss.locator('p', { hasText: 'PrivateStarterToken69' })).toBeVisible();
+    await editorDiscuss.getByRole('button', { name: 'Close' }).click();
+
+    const mailsAfterNote = site.mail().slice(mailBeforeNote);
+    const adminNoteMails = mailsAfterNote.filter((m) => m.to === 'admin@example.test');
+    expect(adminNoteMails).toHaveLength(1);
+    expect(adminNoteMails[0].subject).toMatch(/New note/);
+    expect(adminNoteMails[0].message).toContain('Open the workspace to view this update.');
+    expect(adminNoteMails[0].message).not.toContain('PrivateStarterToken69');
+    expect(adminNoteMails[0].message).toContain('wp_mem_scope=note');
+    expect(mailsAfterNote.filter((m) => m.to === 'reader@example.test')).toHaveLength(0);
+
+    // 2. Admin (page author) follows the email link and replies WITHOUT another mention ->
+    // thread starter (editor) receives exactly 1 redacted reply email linking directly to that note reply.
+    const adminNoteUrl = extractUrl(adminNoteMails[0].message);
+    expect(adminNoteUrl).toContain(`#/read/${privateId}`);
+    await page.goto(adminNoteUrl);
+    await expect(page.locator('article h1')).toHaveText('Private Launch Strategy 69');
+    const adminNoteDialog = page.getByRole('dialog', { name: 'Discuss' });
+    await expect(adminNoteDialog).toBeVisible();
+    await expect(adminNoteDialog.getByRole('tab', { name: 'Private notes', selected: true })).toBeVisible();
+    await expect(adminNoteDialog).toContainText('PrivateStarterToken69');
+
+    const mailBeforeNoteReply = site.mail().length;
+    await adminNoteDialog.getByRole('button', { name: 'Reply', exact: true }).click();
+    await adminNoteDialog.getByRole('textbox', { name: 'Send reply' }).fill('PrivateReplyToken69 approved.');
+    await adminNoteDialog.getByRole('button', { name: 'Send reply' }).click();
+    await expect(adminNoteDialog.locator('blockquote')).toContainText('PrivateReplyToken69 approved.');
+    await adminNoteDialog.getByRole('button', { name: 'Close' }).click();
+
+    const mailsAfterNoteReply = site.mail().slice(mailBeforeNoteReply);
+    const editorReplyMails = mailsAfterNoteReply.filter((m) => m.to === 'editor@example.test');
+    expect(editorReplyMails).toHaveLength(1);
+    expect(editorReplyMails[0].subject).toMatch(/New reply/);
+    expect(editorReplyMails[0].message).toContain('Open the workspace to view this update.');
+    expect(editorReplyMails[0].message).not.toContain('PrivateReplyToken69');
+    expect(editorReplyMails[0].message).toContain('wp_mem_scope=note');
+    expect(mailsAfterNoteReply.filter((m) => m.to === 'reader@example.test')).toHaveLength(0);
+
+    // 3. Away (logged-out) editor follows the exact intercepted note-reply email URL, signs in,
+    // lands directly on Discuss -> Private notes focused on the reply, and reloading keeps Discuss closed.
+    const editorReplyUrl = extractUrl(editorReplyMails[0].message);
+    const awayEditor = await site.visitor();
+    await awayEditor.goto(editorReplyUrl);
+    await expect(awayEditor).toHaveURL(/wp-login\.php/);
+    await expect(awayEditor.locator('#user_login')).toBeFocused();
+    await awayEditor.fill('#user_login', 'editor');
+    await awayEditor.fill('#user_pass', process.env.WP_MEM_E2E_PASSWORD);
+    await Promise.all([
+        awayEditor.waitForNavigation({ waitUntil: 'domcontentloaded' }),
+        awayEditor.click('#wp-submit'),
+    ]);
+    await expect(awayEditor.locator('article h1')).toHaveText('Private Launch Strategy 69');
+    const awayDiscuss = awayEditor.getByRole('dialog', { name: 'Discuss' });
+    await expect(awayDiscuss).toBeVisible();
+    await expect(awayDiscuss.getByRole('tab', { name: 'Private notes', selected: true })).toBeVisible();
+    const focusedReply = awayDiscuss.locator('[data-wm-discussion-scope="note"][aria-current="true"]');
+    await expect(focusedReply).toContainText('PrivateReplyToken69 approved.');
+    await expect(focusedReply).toBeFocused();
+    expect(awayEditor.url()).not.toContain('wp_mem_thread=');
+
+    await awayDiscuss.getByRole('button', { name: 'Close' }).click();
+    await reloadWorkspace(awayEditor);
+    await expect(awayEditor.getByRole('dialog', { name: 'Discuss' })).toHaveCount(0);
+
+    // 4. Commenter (reader) starts a comment thread and admin replies -> reader follows the intercepted
+    // reply email link directly to Discuss -> Comments focused on the reply.
+    const reader = await site.login('reader');
+    await site.open(reader, 'read/' + privateId);
+    const readerDiscuss = await openDiscussDialog(reader);
+    await readerDiscuss.getByRole('textbox', { name: 'Post comment' }).fill('PrivateCommentQuestion69');
+    await readerDiscuss.getByRole('button', { name: 'Post comment' }).click();
+    await expect(readerDiscuss).toContainText('PrivateCommentQuestion69');
+    await readerDiscuss.getByRole('button', { name: 'Close' }).click();
+
+    const mailBeforeCommentReply = site.mail().length;
+    await site.open(page, 'read/' + privateId);
+    const adminCommentDialog = await openDiscussDialog(page);
+    const commentBlock = adminCommentDialog.locator('p', { hasText: 'PrivateCommentQuestion69' }).locator('..');
+    await commentBlock.getByRole('button', { name: 'Reply', exact: true }).click();
+    await adminCommentDialog.getByRole('textbox', { name: 'Send reply' }).fill('PrivateCommentAnswer69');
+    await adminCommentDialog.getByRole('button', { name: 'Send reply' }).click();
+    await expect(adminCommentDialog.locator('blockquote')).toContainText('PrivateCommentAnswer69');
+    await adminCommentDialog.getByRole('button', { name: 'Close' }).click();
+
+    const readerReplyMails = site
+        .mail()
+        .slice(mailBeforeCommentReply)
+        .filter((m) => m.to === 'reader@example.test');
+    expect(readerReplyMails).toHaveLength(1);
+    expect(readerReplyMails[0].message).toContain('Open the workspace to view this update.');
+    expect(readerReplyMails[0].message).not.toContain('PrivateCommentAnswer69');
+    const readerReplyUrl = extractUrl(readerReplyMails[0].message);
+    expect(readerReplyUrl).toContain('wp_mem_scope=comment');
+
+    await reader.goto(readerReplyUrl);
+    await expect(reader.locator('article h1')).toHaveText('Private Launch Strategy 69');
+    const readerFocusedDiscuss = reader.getByRole('dialog', { name: 'Discuss' });
+    await expect(readerFocusedDiscuss).toBeVisible();
+    await expect(readerFocusedDiscuss.locator('[data-wm-discussion-scope="comment"][aria-current="true"]')).toContainText(
+        'PrivateCommentAnswer69'
+    );
+    await readerFocusedDiscuss.getByRole('button', { name: 'Close' }).click();
+
+    // 5. Revoke reader's access: following the old email link fails closed and future mentions send 0 emails.
+    await site.api('DELETE', `/wp-mem/v1/sharing/pages/${privateId}/grants/${readerGrantId}`);
+    await reader.goto(readerReplyUrl);
+    await expect(reader.locator('#wm-content .components-notice.is-error')).toBeVisible();
+    await expect(reader.getByRole('dialog', { name: 'Discuss' })).toHaveCount(0);
+    await expect(reader.locator('#wm-content')).not.toContainText('Confidential executive roadmap.');
+
+    // 6. Disabling WordPress core Discussion switches in Workspace administration suppresses workspace comment & note emails.
+    await site.open(page, 'admin');
+    await expect(page.getByRole('link', { name: 'Settings → Discussion' })).toBeVisible();
+    await page.getByLabel('Email when anyone posts a comment').uncheck();
+    await page.getByLabel('Email when anyone posts a note').uncheck();
+    await page.getByRole('button', { name: 'Save defaults' }).click();
+    await expect(page.locator('.wm-notifications')).toContainText('Saved workspace defaults.');
+
+    const mailWhileSwitchesOff = site.mail().length;
+    await site.post(`/wp-mem/v1/sharing/pages/${privateId}/comments`, {
+        content: 'Suppressed comment @editor while comments_notify is off.',
+        mentions: [{ type: 'person', id: 2, label: 'editor' }],
+    });
+    await site.post(`/wp-mem/v1/sharing/pages/${privateId}/notes`, {
+        content: 'Suppressed note @editor while wp_notes_notify is off.',
+        mentions: [{ type: 'person', id: 2, label: 'editor' }],
+    });
+    expect(site.mail().slice(mailWhileSwitchesOff)).toHaveLength(0);
+
+    // Re-enabling comments_notify and disabling the independent workspace email switch also suppresses emails.
+    await page.getByLabel('Email when anyone posts a comment').check();
+    await page.getByLabel('Send workspace discussion and invitation emails').uncheck();
+    await page.getByRole('button', { name: 'Save defaults' }).click();
+    await expect(page.locator('.wm-notifications')).toContainText('Saved workspace defaults.');
+
+    const mailWhileWorkspaceOff = site.mail().length;
+    await site.post(`/wp-mem/v1/sharing/pages/${privateId}/comments`, {
+        content: 'Suppressed comment @editor while workspace email switch is off.',
+        mentions: [{ type: 'person', id: 2, label: 'editor' }],
+    });
+    expect(site.mail().slice(mailWhileWorkspaceOff)).toHaveLength(0);
 });

@@ -163,6 +163,28 @@ function wp_mem_mcp_discussions_inbox_output_properties(): array {
 		),
 		'unread'         => array( 'type' => 'integer', 'description' => 'Count of unread accessible inbox notifications.' ),
 		'visiblePageIds' => wp_mem_mcp_list( wp_mem_mcp_id() ),
+		'followUps'      => wp_mem_mcp_list(
+			array(
+				'type'       => 'object',
+				'properties' => array(
+					'id'           => wp_mem_mcp_string(),
+					'kind'         => wp_mem_mcp_string( 'Unresolved follow-up kind.', array( 'task', 'note', 'checklist', 'pending' ) ),
+					'pageId'       => array( 'type' => 'integer' ),
+					'title'        => wp_mem_mcp_string(),
+					'status'       => wp_mem_mcp_string(),
+					'dueDate'      => wp_mem_mcp_string( 'YYYY-MM-DD due date when set, otherwise empty.' ),
+					'overdue'      => array( 'type' => 'boolean' ),
+					'assignedToMe' => array( 'type' => 'boolean' ),
+					'openCount'    => array( 'type' => 'integer' ),
+					'databaseId'   => array( 'type' => 'integer' ),
+					'databaseName' => wp_mem_mcp_string(),
+					'scope'        => wp_mem_mcp_string( 'Discussion scope when opening an unresolved note thread.', array( 'note' ) ),
+					'threadId'     => wp_mem_mcp_string( 'Note identifier when opening an unresolved editorial note thread.' ),
+					'updated'      => wp_mem_mcp_string(),
+				),
+			)
+		),
+		'followUpCount'  => array( 'type' => 'integer', 'description' => 'Total count of accessible unresolved workspace follow-ups.' ),
 	);
 }
 
@@ -632,8 +654,32 @@ function wp_mem_mcp_discussions_disallowed_note_inbox_ids( int $user_id ): array
  * @return array<string, mixed>
  */
 function wp_mem_mcp_discussions_filter_inbox( array $inbox, int $user_id ): array {
+	$follow_ups = array();
+	foreach ( (array) ( $inbox['followUps'] ?? array() ) as $entry ) {
+		if ( ! is_array( $entry ) ) {
+			continue;
+		}
+		$pid = absint( $entry['pageId'] ?? 0 );
+		if ( $pid <= 0 ) {
+			continue;
+		}
+		if ( 'note' === (string) ( $entry['kind'] ?? '' ) && ! wp_mem_sharing_can( $pid, 'edit', $user_id ) ) {
+			continue;
+		}
+		if ( ! wp_mem_sharing_can( $pid, 'read', $user_id ) ) {
+			continue;
+		}
+		$follow_ups[] = $entry;
+	}
+	$follow_up_count = isset( $inbox['followUpCount'] ) ? max( count( $follow_ups ), absint( $inbox['followUpCount'] ) ) : count( $follow_ups );
+	if ( count( $follow_ups ) < count( (array) ( $inbox['followUps'] ?? array() ) ) ) {
+		$follow_up_count = count( $follow_ups );
+	}
+
 	$disallowed = wp_mem_mcp_discussions_disallowed_note_inbox_ids( $user_id );
 	if ( ! $disallowed || ! isset( $inbox['items'] ) || ! is_array( $inbox['items'] ) ) {
+		$inbox['followUps']     = $follow_ups;
+		$inbox['followUpCount'] = $follow_up_count;
 		return $inbox;
 	}
 
@@ -663,6 +709,8 @@ function wp_mem_mcp_discussions_filter_inbox( array $inbox, int $user_id ): arra
 		'items'          => $items,
 		'unread'         => $unread,
 		'visiblePageIds' => array_values( $visible_map ),
+		'followUps'      => $follow_ups,
+		'followUpCount'  => $follow_up_count,
 	);
 }
 
@@ -1454,7 +1502,7 @@ wp_mem_mcp_register(
 	'get-inbox',
 	array( 67, 68 ),
 	'Get workspace inbox',
-	'Read the authenticated user’s workspace notification inbox (ordered newest first), unread count, and visible page IDs. Includes permitted discussion target metadata (scope and threadId matching get-discussions) when the target comment or private note still exists. Automatically removes notifications for pages whose access was revoked (or private notes if edit access was lost) and masks inaccessible mentioned page titles.',
+	'Read the authenticated user’s workspace notification inbox (ordered newest first), unread count, visible page IDs, and permission-checked unresolved workspace follow-ups (open/overdue database tasks, editor-only open notes, unchecked checklists, and pending review pages) so outstanding work remains reviewable even when notification activity is empty. Includes permitted discussion target metadata (scope and threadId matching get-discussions) when the target comment or private note still exists. Automatically removes items for pages whose access was revoked (or private notes if edit access was lost) and masks inaccessible mentioned page titles.',
 	'read',
 	array(
 		'unreadOnly' => array(
