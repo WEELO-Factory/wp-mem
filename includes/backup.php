@@ -1202,6 +1202,7 @@ function wp_mem_backup_create_snapshot( array $options = array() ) {
 			'filename'    => $safe_name,
 			'archivePath' => $archive_path,
 			'originalUrl' => (string) wp_get_attachment_url( $att->ID ),
+			'isPrivate'   => function_exists( 'wp_mem_media_is_private_stored' ) && wp_mem_media_is_private_stored( (int) $att->ID ),
 			'bytes'       => strlen( $bytes ),
 			'sha256'      => hash( 'sha256', $bytes ),
 			'dateGmt'     => (string) $att->post_date_gmt,
@@ -2426,43 +2427,56 @@ function wp_mem_backup_restore_archive_file( string $zip_path, array $options = 
 			continue;
 		}
 
-		$uploaded = wp_upload_bits( $fname, null, $bytes );
-		if ( ! is_array( $uploaded ) || ! empty( $uploaded['error'] ) || empty( $uploaded['file'] ) ) {
+		$restore_private = ! empty( $att['isPrivate'] ) && function_exists( 'wp_mem_media_with_private_upload' );
+		$do_restore_att  = static function () use ( $fname, $bytes, $mime, $att, $resolve_author ) {
+			$uploaded = wp_upload_bits( $fname, null, $bytes );
+			if ( ! is_array( $uploaded ) || ! empty( $uploaded['error'] ) || empty( $uploaded['file'] ) ) {
+				return new WP_Error(
+					'wp_mem_media_write_failed',
+					(string) ( $uploaded['error'] ?? 'Could not write restored attachment file.' )
+				);
+			}
+
+			$new_att_id = wp_insert_attachment(
+				array(
+					'post_mime_type' => $mime,
+					'post_title'     => wp_slash( (string) ( $att['title'] ?? $fname ) ),
+					'post_excerpt'   => wp_slash( (string) ( $att['caption'] ?? '' ) ),
+					'post_content'   => wp_slash( (string) ( $att['description'] ?? '' ) ),
+					'post_status'    => 'inherit',
+					'post_author'    => $resolve_author( (int) ( $att['authorId'] ?? 0 ) ),
+				),
+				$uploaded['file'],
+				0,
+				true
+			);
+			if ( is_wp_error( $new_att_id ) ) {
+				@unlink( $uploaded['file'] );
+				return $new_att_id;
+			}
+
+			return array(
+				'id'   => (int) $new_att_id,
+				'file' => (string) $uploaded['file'],
+			);
+		};
+
+		$restored_att = $restore_private
+			? wp_mem_media_with_private_upload( 0, $do_restore_att, true )
+			: $do_restore_att();
+
+		if ( is_wp_error( $restored_att ) ) {
 			$partial_errors[] = array(
 				'phase'    => 'attachments',
 				'sourceId' => $old_id,
-				'code'     => 'wp_mem_media_write_failed',
-				'message'  => (string) ( $uploaded['error'] ?? 'Could not write restored attachment file.' ),
+				'code'     => $restored_att->get_error_code(),
+				'message'  => $restored_att->get_error_message(),
 			);
 			continue;
 		}
 
-		$new_att_id = wp_insert_attachment(
-			array(
-				'post_mime_type' => $mime,
-				'post_title'     => wp_slash( (string) ( $att['title'] ?? $fname ) ),
-				'post_excerpt'   => wp_slash( (string) ( $att['caption'] ?? '' ) ),
-				'post_content'   => wp_slash( (string) ( $att['description'] ?? '' ) ),
-				'post_status'    => 'inherit',
-				'post_author'    => $resolve_author( (int) ( $att['authorId'] ?? 0 ) ),
-			),
-			$uploaded['file'],
-			0,
-			true
-		);
-		if ( is_wp_error( $new_att_id ) ) {
-			@unlink( $uploaded['file'] );
-			$partial_errors[] = array(
-				'phase'    => 'attachments',
-				'sourceId' => $old_id,
-				'code'     => $new_att_id->get_error_code(),
-				'message'  => $new_att_id->get_error_message(),
-			);
-			continue;
-		}
-
-		$new_att_id = (int) $new_att_id;
-		$meta       = wp_generate_attachment_metadata( $new_att_id, $uploaded['file'] );
+		$new_att_id = (int) $restored_att['id'];
+		$meta       = wp_generate_attachment_metadata( $new_att_id, (string) $restored_att['file'] );
 		if ( is_array( $meta ) && ! empty( $meta ) ) {
 			wp_update_attachment_metadata( $new_att_id, $meta );
 		}

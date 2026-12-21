@@ -2393,6 +2393,14 @@ function wp_mem_transfer_inspect_zip( $tmp_path, $include_contents = false ) {
 		$known_paths[ $a['path'] ] = 'asset';
 	}
 
+	// Shared by preview and import, in both the workspace and the Abilities API.
+	if ( $assets && function_exists( 'wp_mem_media_uses_wpcom_uploads' ) && wp_mem_media_uses_wpcom_uploads() && current_user_can( 'upload_files' ) ) {
+		$warnings[] = array(
+			'code'    => 'public_media_url',
+			'message' => wp_mem_media_upload_warning(),
+		);
+	}
+
 	if ( ! $include_contents ) {
 		$validate_links = function ( $source_path, $markdown ) use (
 			$known_paths,
@@ -2524,7 +2532,12 @@ function wp_mem_transfer_sideload_asset( $asset, $parent_id = 0 ) {
 			'size'     => strlen( $asset['bytes'] ),
 		);
 
-		$att_id = media_handle_sideload( $file_array, $parent_id );
+		$att_id = function_exists( 'wp_mem_media_with_private_upload' )
+			? wp_mem_media_with_private_upload(
+				$parent_id,
+				static fn() => media_handle_sideload( $file_array, $parent_id )
+			)
+			: media_handle_sideload( $file_array, $parent_id );
 		if ( is_wp_error( $att_id ) ) {
 			return $att_id;
 		}
@@ -3103,9 +3116,11 @@ function wp_mem_transfer_page_attachments( $page_id ) {
 		if ( ! $url ) {
 			continue;
 		}
+		$disk_file = get_attached_file( $att->ID );
+		$fallback  = is_string( $disk_file ) && '' !== $disk_file ? wp_basename( $disk_file ) : wp_basename( $url );
 		$list[] = array(
 			'id'       => (int) $att->ID,
-			'title'    => '' !== trim( $att->post_title ) ? $att->post_title : wp_basename( $url ),
+			'title'    => '' !== trim( $att->post_title ) ? $att->post_title : $fallback,
 			'url'      => $url,
 			'mimeType' => (string) $att->post_mime_type,
 		);

@@ -43,6 +43,7 @@ add_filter( 'mcp_adapter_default_server_config', static function ( $config ) {
     for (const name of selected.length ? selected : suites) {
         const state = mkdtempSync(join(root, 'ability-'));
         copyFileSync(join(root, 'site.sqlite'), join(state, 'site.sqlite'));
+        if (name === 'hosted-media') writeFileSync(join(state, 'wordpress.com'), '');
         execFileSync('php', ['-d', 'sendmail_path=/usr/bin/false', join(here, 'runner.php'), name], {
             cwd: root, env: { ...process.env, WP_MEM_E2E_STATE: state, WP_MEM_TEST_MCP: adapter ? '1' : '' }, stdio: 'inherit',
         });

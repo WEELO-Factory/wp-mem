@@ -16,8 +16,34 @@ Deactivation restores the theme at the site root. The status changes persist in 
 - If you disable pre-publish checks or use the Classic Editor, use **Make public on first publish** to opt in.
 - To make an existing private item public, change its visibility in the WordPress editor. Moving a public item back to draft clears the previous public choice.
 - WordPress normally lets authors read their own private work. Editors and Administrators can read other authors’ private posts and pages. Signing in as a Subscriber opens the workspace without granting access to everyone’s private work. Existing document-specific sharing grants still apply in wp-mem.
-- Public links use WordPress permalinks. Private post status protects the document. Direct URLs to uploads retain the media access rules of your WordPress installation.
+- Public links use WordPress permalinks. Private post status protects the document. Check storage separately before sharing a file.
 - In the WordPress REST API, set `meta._wp_mem_explicit_public` to `true` with the first `publish` or `future` request to opt in. WordPress checks the user’s publishing and editing capabilities.
+
+## Protect private files
+
+### Self-hosted WordPress
+
+Set `WP_MEM_PRIVATE_MEDIA_DIR` in `wp-config.php` to a persistent directory outside the web server’s document root, WordPress installation, content directory and public uploads. For a site served from `/srv/example/public`, a suitable configuration could be
+
+```php
+define( 'WP_MEM_PRIVATE_MEDIA_DIR', '/srv/example/wp-mem-private' );
+```
+
+Give PHP read and write access (for example, mode `0700` for the PHP account). Include the directory in backups and keep it out of static hosting and CDN rules. The plugin refuses new private uploads if it cannot establish protected storage. Local SQLite sites with a `DB_PATH` outside the web root can use a directory alongside the database.
+
+Uploads to a nonpublic page, post, database or record use a WordPress attachment and a permission-checked URL (`/?wp_mem_media=<id>`). On a change from public to private, wp-mem tries to move exclusive child files, including thumbnails, original images and image-edit backups. If migration fails, the old URL may still work. Files used by other public pages, existing Media Library uploads and previously downloaded copies may remain public.
+
+### WordPress.com
+
+WordPress.com uses standard Media Library storage by default. **On a public site, anyone with the file URL can open it, even when the page is private.** Making a page private or revoking a collaborator’s access does not revoke the file URL. Keep confidential files out of these uploads. The upload form, block editor and ZIP import preview warn about this before uploading media. Site-wide privacy rules may further restrict access.
+
+An explicitly configured protected directory takes precedence. If it is unavailable, the upload fails. Restoring a backup that requires private storage also requires a protected directory.
+
+### Check an existing file
+
+Check `storage` and `publiclyRetrievable` with `wp-mem/get-media` before treating an existing file as confidential.
+
+The workspace reader previews a PDF when the core File block has preview enabled and the reader has access to the matching attachment. A download link remains available when the browser cannot preview the file. The reader strips arbitrary embedded objects and frames.
 
 ## Choose the default dashboard
 

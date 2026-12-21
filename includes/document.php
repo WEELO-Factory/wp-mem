@@ -300,6 +300,8 @@ function wp_mem_document_allowed_html() {
 	);
 
 	$extra_tags = array(
+		// Benign placeholder populated strictly from server-validated page.pdfPreviews (#16).
+		'div'        => array_merge( $common_attrs, array( 'data-wp-mem-pdf-preview' => true ) ),
 		// The client keeps only checkboxes belonging to this page's checklist block.
 		'input'      => array(
 			'type' => array( 'values' => array( 'checkbox' ) ),
@@ -428,21 +430,75 @@ function wp_mem_document_sanitize_html( $html ) {
 }
 
 /**
- * Render and sanitize a WordPress page's block/post content safely.
+ * Render and sanitize a WordPress page's block/post content safely, collecting
+ * server-validated core File attachment PDF previews separately from raw HTML (#16).
+ *
+ * Raw <object>, <iframe>, and <embed> tags remain unconditionally stripped by
+ * wp_mem_document_sanitize_html(). Only validated, authorized core/file PDF blocks
+ * receive a per-render random placeholder slot paired with a structured descriptor.
  *
  * @param WP_Post $post Page post object.
- * @return string
+ * @return array{html: string, pdfPreviews: array<int, array<string, mixed>>}
  */
-function wp_mem_document_render_content( $post ) {
+function wp_mem_document_render_with_previews( $post ) {
 	$raw_content = isset( $post->post_content ) ? (string) $post->post_content : '';
 	if ( '' !== trim( $raw_content ) && function_exists( 'wp_mem_permissions_filter_blocks_for_viewer' ) ) {
-		$raw_content = wp_mem_permissions_filter_blocks_for_viewer( $raw_content );
+		$raw_content = wp_mem_permissions_filter_blocks_for_viewer( $raw_content, 0, $post );
 	}
-	$rendered    = '';
+	$rendered     = '';
+	$pdf_previews = array();
+
+	$preview_filter = function ( $block_content, $block ) use ( $post, &$pdf_previews ) {
+		if ( ! is_array( $block ) || 'core/file' !== ( $block['blockName'] ?? '' ) ) {
+			return $block_content;
+		}
+		if ( ! function_exists( 'wp_mem_media_validate_file_preview' ) ) {
+			return $block_content;
+		}
+		$validated = wp_mem_media_validate_file_preview( $block, $post );
+		if ( empty( $validated['allowed'] ) ) {
+			return $block_content;
+		}
+
+		try {
+			$token = bin2hex( random_bytes( 6 ) );
+		} catch ( Exception $e ) {
+			$token = substr( hash( 'sha256', uniqid( 'pdf', true ) ), 0, 12 );
+		}
+		$slot_id = 'pdf-' . (int) $validated['attachmentId'] . '-' . $token;
+
+		$pdf_previews[] = array(
+			'slotId'              => $slot_id,
+			'attachmentId'        => (int) $validated['attachmentId'],
+			'url'                 => (string) $validated['url'],
+			'downloadUrl'         => (string) $validated['downloadUrl'],
+			'filename'            => (string) $validated['filename'],
+			'title'               => (string) $validated['title'],
+			'mimeType'            => 'application/pdf',
+			'height'              => (int) $validated['height'],
+			'storage'             => (string) $validated['storage'],
+			'isPrivate'           => ! empty( $validated['isPrivate'] ),
+			'publiclyRetrievable' => ! empty( $validated['publiclyRetrievable'] ),
+		);
+
+		$slot_markup = sprintf(
+			'<div class="wp-mem-pdf-preview-slot" data-wp-mem-pdf-preview="%s"></div>',
+			esc_attr( $slot_id )
+		);
+
+		if ( preg_match( '/<div\b[^>]*>/i', (string) $block_content, $m, PREG_OFFSET_CAPTURE ) ) {
+			$insert_at = $m[0][1] + strlen( $m[0][0] );
+			return substr( (string) $block_content, 0, $insert_at ) . $slot_markup . substr( (string) $block_content, $insert_at );
+		}
+		return $slot_markup . (string) $block_content;
+	};
 
 	if ( '' !== trim( $raw_content ) ) {
 		$previous_post = isset( $GLOBALS['post'] ) ? $GLOBALS['post'] : null;
 
+		if ( function_exists( 'add_filter' ) ) {
+			add_filter( 'render_block', $preview_filter, 50, 2 );
+		}
 		try {
 			$GLOBALS['post'] = $post;
 			if ( function_exists( 'setup_postdata' ) ) {
@@ -451,6 +507,9 @@ function wp_mem_document_render_content( $post ) {
 
 			$rendered = (string) apply_filters( 'the_content', $raw_content );
 		} finally {
+			if ( function_exists( 'remove_filter' ) ) {
+				remove_filter( 'render_block', $preview_filter, 50 );
+			}
 			$GLOBALS['post'] = $previous_post;
 			if ( $previous_post instanceof WP_Post && function_exists( 'setup_postdata' ) ) {
 				setup_postdata( $previous_post );
@@ -464,7 +523,21 @@ function wp_mem_document_render_content( $post ) {
 		$rendered = wp_mem_feature_26_maybe_append_backlinks( $rendered, $post );
 	}
 
-	return wp_mem_document_sanitize_html( $rendered );
+	return array(
+		'html'        => wp_mem_document_sanitize_html( $rendered ),
+		'pdfPreviews' => $pdf_previews,
+	);
+}
+
+/**
+ * Render and sanitize a WordPress page's block/post content safely.
+ *
+ * @param WP_Post $post Page post object.
+ * @return string
+ */
+function wp_mem_document_render_content( $post ) {
+	$result = wp_mem_document_render_with_previews( $post );
+	return $result['html'];
 }
 
 /**
@@ -762,6 +835,7 @@ function wp_mem_document_build_payload( $post ) {
 	$wiki_context  = 'page' === $post->post_type && class_exists( 'WP_Mem_Feature_38_Wiki' )
 		? WP_Mem_Feature_38_Wiki::get_page_review_context( $post )
 		: null;
+	$rendered_doc = wp_mem_document_render_with_previews( $post );
 
 	$payload = array(
 		'id'                => (int) $post->ID,
@@ -770,7 +844,8 @@ function wp_mem_document_build_payload( $post ) {
 		'canEdit'           => $can_edit,
 		'canNativeEdit'     => $can_native_edit,
 		'canDelete'         => current_user_can( 'delete_post', $post->ID ),
-		'html'              => wp_mem_document_render_content( $post ),
+		'html'              => $rendered_doc['html'],
+		'pdfPreviews'       => $rendered_doc['pdfPreviews'],
 		'editUrl'           => $edit_url,
 		'nativeEditUrl'     => $native_edit_url,
 		'permalink'         => $permalink,

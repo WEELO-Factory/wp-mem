@@ -912,3 +912,164 @@ test('#25 parseWorkspaceReadLink and formatRelatedPageInfo support contextual pl
         'Links here'
     );
 });
+test('#16 browserSupportsPdfPreview and resolveSafePdfPreview enforce browser capability, same-origin PDFs, and height bounds', () => {
+    assert.equal(documentModule.browserSupportsPdfPreview({ pdfViewerEnabled: true }), true);
+    assert.equal(
+        documentModule.browserSupportsPdfPreview({ pdfViewerEnabled: false, userAgent: 'Mozilla/5.0 (Linux; Android 14; Mobile)' }),
+        false
+    );
+    assert.equal(
+        documentModule.browserSupportsPdfPreview({ pdfViewerEnabled: false, userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X)', maxTouchPoints: 5 }),
+        false
+    );
+    assert.equal(
+        documentModule.browserSupportsPdfPreview({ pdfViewerEnabled: false, userAgent: 'Mozilla/5.0 (X11; Linux x86_64)' }),
+        true
+    );
+    assert.equal(documentModule.browserSupportsPdfPreview(null), false);
+
+    const origin = 'https://workspace.example';
+    assert.deepStrictEqual(
+        documentModule.resolveSafePdfPreview(
+            {
+                slotId: 'pdf-42-a1b2c3d4e5f6',
+                attachmentId: 42,
+                url: 'https://workspace.example/?wp_mem_media=42',
+                mimeType: 'application/pdf',
+                title: 'Release Spec',
+                height: 750,
+            },
+            origin
+        ),
+        {
+            slotId: 'pdf-42-a1b2c3d4e5f6',
+            attachmentId: 42,
+            url: 'https://workspace.example/?wp_mem_media=42',
+            height: 750,
+            ariaLabel: 'Embed of Release Spec.',
+        }
+    );
+
+    // Reject cross-origin, scriptable URLs, non-PDF MIME, invalid slot IDs, and missing attachment IDs.
+    assert.equal(
+        documentModule.resolveSafePdfPreview(
+            { slotId: 'pdf-42-a1b2c3d4e5f6', attachmentId: 42, url: 'https://evil.example/spec.pdf', mimeType: 'application/pdf' },
+            origin
+        ),
+        null
+    );
+    assert.equal(
+        documentModule.resolveSafePdfPreview(
+            { slotId: 'pdf-42-a1b2c3d4e5f6', attachmentId: 42, url: 'javascript:alert(1)', mimeType: 'application/pdf' },
+            origin
+        ),
+        null
+    );
+    assert.equal(
+        documentModule.resolveSafePdfPreview(
+            { slotId: 'pdf-42-a1b2c3d4e5f6', attachmentId: 42, url: 'https://workspace.example/?wp_mem_media=42', mimeType: 'text/html' },
+            origin
+        ),
+        null
+    );
+    assert.equal(
+        documentModule.resolveSafePdfPreview(
+            { slotId: 'forged-slot', attachmentId: 42, url: 'https://workspace.example/?wp_mem_media=42', mimeType: 'application/pdf' },
+            origin
+        ),
+        null
+    );
+    assert.equal(
+        documentModule.resolveSafePdfPreview(
+            { slotId: 'pdf-0-a1b2c3d4e5f6', attachmentId: 0, url: 'https://workspace.example/spec.pdf', mimeType: 'application/pdf' },
+            origin
+        ),
+        null
+    );
+});
+
+test('#16 mountPdfPreviews mounts only server-validated PDF slots once, removes forged slots, and falls back when preview is unsupported', () => {
+    const createSlotContainer = () => {
+        const createdObjects = [];
+        const makeEl = (tag, attrs = {}) => {
+            const el = {
+                tagName: tag.toUpperCase(),
+                attrs: { ...attrs },
+                style: {},
+                removed: false,
+                replacedWith: null,
+                getAttribute(name) {
+                    return Object.prototype.hasOwnProperty.call(this.attrs, name) ? this.attrs[name] : null;
+                },
+                setAttribute(name, val) {
+                    this.attrs[name] = String(val);
+                },
+                remove() {
+                    this.removed = true;
+                },
+                replaceWith(other) {
+                    this.replacedWith = other;
+                },
+            };
+            return el;
+        };
+        const validSlot = makeEl('div', { 'data-wp-mem-pdf-preview': 'pdf-42-a1b2c3d4e5f6' });
+        const replaySlot = makeEl('div', { 'data-wp-mem-pdf-preview': 'pdf-42-a1b2c3d4e5f6' });
+        const forgedSlot = makeEl('div', { 'data-wp-mem-pdf-preview': 'pdf-99-deadbeef0000' });
+        const doc = {
+            createElement(tag) {
+                const el = makeEl(tag);
+                createdObjects.push(el);
+                return el;
+            },
+        };
+        const container = {
+            ownerDocument: doc,
+            querySelectorAll(sel) {
+                return sel === '[data-wp-mem-pdf-preview]' ? [validSlot, replaySlot, forgedSlot] : [];
+            },
+        };
+        return { container, doc, validSlot, replaySlot, forgedSlot, createdObjects };
+    };
+
+    const previewEntry = {
+        slotId: 'pdf-42-a1b2c3d4e5f6',
+        attachmentId: 42,
+        url: 'https://workspace.example/?wp_mem_media=42',
+        mimeType: 'application/pdf',
+        title: 'Protected Brief',
+        height: 640,
+    };
+
+    // Supported browser mounts ONLY the first matching server slot and removes forged & replayed slots.
+    const supported = createSlotContainer();
+    const count = documentModule.mountPdfPreviews(supported.container, [previewEntry], {
+        origin: 'https://workspace.example',
+        navigator: { pdfViewerEnabled: true },
+        doc: supported.doc,
+    });
+    assert.equal(count, 1);
+    assert.equal(supported.createdObjects.length, 1);
+    assert.equal(supported.validSlot.replacedWith, supported.createdObjects[0]);
+    assert.equal(supported.createdObjects[0].tagName, 'OBJECT');
+    assert.equal(supported.createdObjects[0].attrs.class, 'wp-block-file__embed');
+    assert.equal(supported.createdObjects[0].attrs.type, 'application/pdf');
+    assert.equal(supported.createdObjects[0].attrs.data, 'https://workspace.example/?wp_mem_media=42');
+    assert.equal(supported.createdObjects[0].attrs['aria-label'], 'Embed of Protected Brief.');
+    assert.equal(supported.createdObjects[0].style.height, '640px');
+    assert.equal(supported.replaySlot.removed, true);
+    assert.equal(supported.forgedSlot.removed, true);
+
+    // Unsupported browser (e.g. mobile without PDF viewer) removes all preview slots cleanly, leaving download links intact.
+    const unsupported = createSlotContainer();
+    const fallbackCount = documentModule.mountPdfPreviews(unsupported.container, [previewEntry], {
+        origin: 'https://workspace.example',
+        navigator: { pdfViewerEnabled: false, userAgent: 'Mozilla/5.0 (Linux; Android 14; Mobile)' },
+        doc: unsupported.doc,
+    });
+    assert.equal(fallbackCount, 0);
+    assert.equal(unsupported.createdObjects.length, 0);
+    assert.equal(unsupported.validSlot.removed, true);
+    assert.equal(unsupported.replaySlot.removed, true);
+    assert.equal(unsupported.forgedSlot.removed, true);
+});
