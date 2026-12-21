@@ -381,9 +381,18 @@ if ( ! function_exists( 'wp_mem_feature_27_find_page_id_from_href' ) ) {
 		if ( $page_id <= 0 ) {
 			$path = wp_parse_url( $url, PHP_URL_PATH );
 			if ( is_string( $path ) ) {
-				$page = get_page_by_path( trim( $path, '/' ), OBJECT, 'page' );
+				$trimmed_path = trim( $path, '/' );
+				$page         = get_page_by_path( $trimmed_path, OBJECT, 'page' );
 				if ( $page instanceof WP_Post ) {
 					$page_id = (int) $page->ID;
+				} elseif ( function_exists( 'wp_mem_feature_22_resolve_old_path' ) ) {
+					$rel_path = function_exists( 'wp_mem_feature_22_extract_request_path' )
+						? wp_mem_feature_22_extract_request_path( $url )
+						: $trimmed_path;
+					$resolved = wp_mem_feature_22_resolve_old_path( $rel_path );
+					if ( 'unique' === $resolved['status'] && $resolved['page_id'] > 0 ) {
+						$page_id = (int) $resolved['page_id'];
+					}
 				}
 			}
 		}

@@ -2112,6 +2112,186 @@ test('#38 excludes restricted wiki pages and hides review controls for read-only
     await expect(readerRoot).not.toContainText('Compensation Policy');
 });
 
+test('#38 surfaces Team Wiki and document review badges in the workspace with labeled notes and keyboard focus recovery', async ({
+    page,
+    site,
+}) => {
+    const rootId = await site.createPage('Engineering Wiki');
+    const guideId = await site.createPage('Deployment Guide', '<p>Deploy checklist.</p>', {
+        parent: rootId,
+        meta: { _wp_mem_wiki_category: 'guide' },
+    });
+    await site.post('/wp-mem/v1/wiki/root', { root_page_id: rootId });
+
+    // Open Team Wiki directly from workspace navigation.
+    await site.open(page, 'home');
+    await page.locator('#wm-sidebar [data-wm-action="wiki"]').click();
+    await expect(page).toHaveURL(/#\/wiki$/);
+    const wikiView = page.locator('[data-wp-mem-wiki-index]');
+    await expect(wikiView.getByRole('heading', { name: 'Team Wiki', level: 1 })).toBeVisible();
+
+    const guideRow = wikiView.locator(`[data-wp-mem-wiki-row="${guideId}"]`);
+    const noteInput = guideRow.getByLabel(/Review note for Deployment Guide/);
+    await expect(noteInput).toBeVisible();
+    await noteInput.fill('Verified for Q3');
+
+    const verifyBtn = guideRow.locator('[data-wp-mem-wiki-action="verified"]');
+    await verifyBtn.focus();
+    await verifyBtn.press('Enter');
+    await expect(guideRow.locator('[data-wp-mem-wiki-status-badge]')).toHaveText('Verified');
+    await expect(wikiView.locator('[data-wp-mem-wiki-verified]')).toHaveText('1');
+    await expect(verifyBtn).toBeFocused();
+
+    // Open the guide in the workspace reader and verify document review badge + keyboard review update.
+    await guideRow.getByRole('button', { name: 'Deployment Guide', exact: true }).click();
+    await expect(page).toHaveURL(new RegExp(`#/read/${guideId}$`));
+    const docWiki = page.locator('[data-wp-mem-doc-wiki]');
+    await expect(docWiki).toBeVisible();
+    await expect(docWiki.locator('[data-wp-mem-wiki-status-badge]')).toHaveText('Verified');
+    await expect(docWiki).toContainText('Verified for Q3');
+    await expect(docWiki.getByRole('button', { name: 'Team Wiki', exact: true })).toBeVisible();
+
+    const docNoteInput = docWiki.getByLabel(/Review note for Deployment Guide/);
+    await docNoteInput.fill('Needs rollback check');
+    const docNeedsReviewBtn = docWiki.locator('[data-wp-mem-wiki-action="needs_review"]');
+    await docNeedsReviewBtn.focus();
+    await docNeedsReviewBtn.press('Enter');
+    await expect(docWiki.locator('[data-wp-mem-wiki-status-badge]')).toHaveText('Needs review');
+    await expect(docNeedsReviewBtn).toBeFocused();
+
+    // Also verify persistent label and keyboard focus recovery on the wp-admin Team Wiki screen.
+    await page.goto('/wp-admin/edit.php?post_type=page&page=wp-mem-wiki');
+    const adminRow = page.locator(`[data-wp-mem-wiki-row="${guideId}"]`);
+    await expect(adminRow.locator(`label[for="wp-mem-wiki-note-${guideId}"]`)).toBeVisible();
+    const adminNote = adminRow.getByRole('textbox', { name: 'Review note for Deployment Guide' });
+    await expect(adminNote).toBeVisible();
+    await adminNote.fill('Re-verified in admin');
+    const adminVerifyBtn = adminRow.locator('[data-wp-mem-wiki-action="verified"]');
+    await adminVerifyBtn.focus();
+    await adminVerifyBtn.press('Enter');
+    await expect(adminRow.locator('[data-wp-mem-wiki-status-badge]')).toHaveText('Verified');
+    await expect(adminVerifyBtn).toBeFocused();
+});
+
+test('#38 aligns wiki visibility and counts across page grants, password-protected pages, and restricted roots', async ({
+    page,
+    site,
+}) => {
+    const rootId = await site.createPage('Team Wiki');
+    const securityId = await site.createPage('Security Policy', '<p>Public security rules.</p>', {
+        parent: rootId,
+        meta: { _wp_mem_wiki_category: 'policy' },
+    });
+    const compId = await site.createPage('Compensation Policy', '<p>Private compensation bands.</p>', {
+        parent: rootId,
+        status: 'private',
+        meta: { _wp_mem_wiki_category: 'policy' },
+    });
+    await site.createPage('Secret Runbook', '<p>Password locked runbook.</p>', {
+        parent: rootId,
+        password: 'wiki-secret-pass',
+        meta: { _wp_mem_wiki_category: 'guide' },
+    });
+    await site.post('/wp-mem/v1/wiki/root', { root_page_id: rootId });
+    await site.post(`/wp-mem/v1/wiki/pages/${securityId}/review`, { status: 'needs_review', note: 'Refresh MFA' });
+    await site.post(`/wp-mem/v1/wiki/pages/${compId}/review`, { status: 'verified', note: 'Approved' });
+
+    const users = await site.api('GET', '/wp/v2/users?search=reader&context=edit');
+    const readerUser = users.find((u) => u.slug === 'reader' || u.username === 'reader');
+    expect(readerUser).toBeTruthy();
+
+    const restAsReader = async (readerPage, route, method = 'GET', data = null) =>
+        readerPage.evaluate(
+            async ({ apiRoute, apiMethod, apiData }) => {
+                const nonce = window.wpMemConfig?.nonce || window.wpApiSettings?.nonce || '';
+                const headers = nonce ? { 'X-WP-Nonce': nonce } : {};
+                const init = { method: apiMethod, credentials: 'same-origin', headers };
+                if (apiData !== null) {
+                    headers['Content-Type'] = 'application/json';
+                    init.body = JSON.stringify(apiData);
+                }
+                const res = await fetch('/index.php?rest_route=' + encodeURIComponent(apiRoute), init);
+                return { status: res.status, body: await res.json().catch(() => null) };
+            },
+            { apiRoute: route, apiMethod: method, apiData: data }
+        );
+
+    // Owner sees all 3 wiki pages in workspace Team Wiki.
+    await site.open(page, 'wiki');
+    await expect(page.locator('[data-wp-mem-wiki-total]')).toHaveText('3');
+    await expect(page.locator('[data-wp-mem-wiki-verified]')).toHaveText('1');
+    await expect(page.locator('[data-wp-mem-wiki-needs-review]')).toHaveText('1');
+
+    // Before grant: reader sees only Security Policy; Compensation Policy and password-protected Secret Runbook are hidden.
+    const readerPage = await site.login('reader');
+    await site.open(readerPage, 'wiki');
+    const readerWiki = readerPage.locator('[data-wp-mem-wiki-index]');
+    await expect(readerWiki.locator('[data-wp-mem-wiki-total]')).toHaveText('1');
+    await expect(readerWiki.locator('[data-wp-mem-wiki-verified]')).toHaveText('0');
+    await expect(readerWiki.locator('[data-wp-mem-wiki-needs-review]')).toHaveText('1');
+    await expect(readerWiki).toContainText('Security Policy');
+    await expect(readerWiki).not.toContainText('Compensation Policy');
+    await expect(readerWiki).not.toContainText('Secret Runbook');
+
+    // Reader cannot write review status via REST.
+    const deniedWrite = await restAsReader(readerPage, `/wp-mem/v1/wiki/pages/${securityId}/review`, 'POST', {
+        status: 'verified',
+    });
+    expect(deniedWrite.status).toBe(403);
+
+    // Granting named page access exposes Compensation Policy in workspace wiki, document badge, and REST.
+    const grantRes = await site.post(`/wp-mem/v1/sharing/pages/${compId}/grants`, {
+        user_id: readerUser.id,
+        level: 'view',
+    });
+    const grantId = (grantRes.grants || []).find((g) => g.userId === readerUser.id)?.id;
+    expect(grantId).toBeTruthy();
+
+    await site.open(readerPage, 'wiki');
+    await expect(readerWiki.locator('[data-wp-mem-wiki-total]')).toHaveText('2');
+    await expect(readerWiki.locator('[data-wp-mem-wiki-verified]')).toHaveText('1');
+    await expect(readerWiki.locator('[data-wp-mem-wiki-needs-review]')).toHaveText('1');
+    await expect(readerWiki).toContainText('Compensation Policy');
+    await expect(readerWiki).not.toContainText('Secret Runbook');
+
+    const grantedRest = await restAsReader(readerPage, '/wp-mem/v1/wiki/index');
+    expect(grantedRest.status).toBe(200);
+    expect(grantedRest.body.totalPages).toBe(2);
+    expect(grantedRest.body.countsByStatus).toEqual({ verified: 1, needs_review: 1 });
+
+    await site.open(readerPage, `read/${compId}`);
+    const grantedBadge = readerPage.locator('[data-wp-mem-doc-wiki]');
+    await expect(grantedBadge.locator('[data-wp-mem-wiki-status-badge]')).toHaveText('Verified');
+    await expect(grantedBadge.locator('[data-wp-mem-wiki-action]')).toHaveCount(0);
+
+    // Revoking grant hides Compensation Policy again across workspace wiki and REST.
+    await site.api('DELETE', `/wp-mem/v1/sharing/pages/${compId}/grants/${grantId}`);
+    await site.open(readerPage, 'wiki');
+    await expect(readerWiki.locator('[data-wp-mem-wiki-total]')).toHaveText('1');
+    await expect(readerWiki.locator('[data-wp-mem-wiki-verified]')).toHaveText('0');
+    await expect(readerWiki).not.toContainText('Compensation Policy');
+
+    // Password-protected wiki root hides rootPageId, title, and child entries from reader.
+    const lockedRootId = await site.createPage('Locked Wiki Root', '<p>Protected root.</p>', {
+        password: 'root-secret-pass',
+    });
+    await site.createPage('Child Under Locked Root', '<p>Child guide.</p>', {
+        parent: lockedRootId,
+        meta: { _wp_mem_wiki_category: 'guide' },
+    });
+    await site.post('/wp-mem/v1/wiki/root', { root_page_id: lockedRootId });
+
+    await site.open(readerPage, 'wiki');
+    await expect(readerWiki.locator('[data-wp-mem-wiki-total]')).toHaveText('0');
+    await expect(readerWiki).not.toContainText('Locked Wiki Root');
+    await expect(readerWiki).not.toContainText('Child Under Locked Root');
+    const lockedRest = await restAsReader(readerPage, '/wp-mem/v1/wiki/index');
+    expect(lockedRest.status).toBe(200);
+    expect(lockedRest.body.rootPageId).toBe(0);
+    expect(lockedRest.body.rootTitle).toBeNull();
+    expect(lockedRest.body.totalPages).toBe(0);
+});
+
 // #39 — In-product help and documentation
 
 test('#39 opens Workspace help from sidebar and keyboard, filters topics, and matches real controls', async ({

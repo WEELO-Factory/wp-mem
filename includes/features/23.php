@@ -27,7 +27,11 @@ if ( ! function_exists( 'wp_mem_feature_23_can_read_source_page' ) ) {
 			return false;
 		}
 
-		if ( 'trash' === $post->post_status || 'auto-draft' === $post->post_status ) {
+		if ( in_array( $post->post_status, array( 'trash', 'auto-draft', 'inherit' ), true ) ) {
+			return false;
+		}
+
+		if ( function_exists( 'wp_mem_tree_is_record' ) && wp_mem_tree_is_record( (int) $post->ID ) ) {
 			return false;
 		}
 
@@ -36,11 +40,19 @@ if ( ! function_exists( 'wp_mem_feature_23_can_read_source_page' ) ) {
 			return false;
 		}
 
-		if ( ! user_can( $user_id, 'read_post', $post->ID ) ) {
+		if ( ! empty( $post->post_password ) && ! user_can( $user_id, 'edit_post', $post->ID ) ) {
+			if ( $user_id !== (int) get_current_user_id() || ! function_exists( 'post_password_required' ) || post_password_required( $post ) ) {
+				return false;
+			}
+		}
+
+		$is_author   = (int) $post->post_author === $user_id;
+		$shared_read = function_exists( 'wp_mem_sharing_can' ) && wp_mem_sharing_can( $post->ID, 'read', $user_id );
+
+		if ( ! $shared_read && ! user_can( $user_id, 'read_post', $post->ID ) ) {
 			return false;
 		}
 
-		$is_author  = (int) $post->post_author === $user_id;
 		$visibility = get_post_meta( $post->ID, '_wp_mem_visibility', true );
 		$is_private = ( 'private' === $post->post_status ) || ( 'private' === $visibility );
 
@@ -48,16 +60,16 @@ if ( ! function_exists( 'wp_mem_feature_23_can_read_source_page' ) ) {
 			$allowed_users = get_post_meta( $post->ID, '_wp_mem_allowed_user_ids', true );
 			if ( is_array( $allowed_users ) && ! empty( $allowed_users ) ) {
 				$allowed_ids = array_map( 'absint', $allowed_users );
-				if ( ! $is_author && ! in_array( $user_id, $allowed_ids, true ) ) {
+				if ( ! $is_author && ! $shared_read && ! in_array( $user_id, $allowed_ids, true ) ) {
 					return false;
 				}
-			} elseif ( ! $is_author && ! user_can( $user_id, 'read_private_pages' ) ) {
+			} elseif ( ! $is_author && ! $shared_read && ! user_can( $user_id, 'read_private_pages' ) ) {
 				return false;
 			}
 		}
 
 		if ( ! in_array( $post->post_status, array( 'publish', 'private' ), true ) ) {
-			if ( ! user_can( $user_id, 'edit_post', $post->ID ) ) {
+			if ( ! $shared_read && ! user_can( $user_id, 'edit_post', $post->ID ) ) {
 				return false;
 			}
 		}
@@ -152,6 +164,51 @@ if ( ! function_exists( 'wp_mem_feature_23_clone_blocks_with_fresh_ids' ) ) {
 	}
 }
 
+if ( ! function_exists( 'wp_mem_feature_23_allowed_meta_keys' ) ) {
+	/**
+	 * Return the strict allowlist of page settings and content metadata eligible for duplication.
+	 *
+	 * Collaboration, sharing grants/links/invites, editorial notes, live sync state,
+	 * resharing policy, mentions, wiki review history, backlink indexes, redirect history,
+	 * and explicit-public opt-ins are intentionally excluded so every copy starts clean.
+	 *
+	 * @return string[]
+	 */
+	function wp_mem_feature_23_allowed_meta_keys() {
+		return array(
+			'_wp_page_template',
+			'_thumbnail_id',
+			'footnotes',
+			'_wp_mem_icon',
+			'_wp_mem_visibility',
+			'_wp_mem_allowed_user_ids',
+		);
+	}
+}
+
+if ( ! function_exists( 'wp_mem_feature_23_filter_duplicate_meta' ) ) {
+	/**
+	 * Filter a source page's metadata map to only allowlisted eligible keys.
+	 *
+	 * @param array<string, mixed> $source_meta Raw get_post_meta() map.
+	 * @param string[]|null        $allowlist   Optional explicit allowlist.
+	 * @return array<string, mixed>
+	 */
+	function wp_mem_feature_23_filter_duplicate_meta( array $source_meta, ?array $allowlist = null ) {
+		$allowed  = null === $allowlist ? wp_mem_feature_23_allowed_meta_keys() : $allowlist;
+		$filtered = array();
+
+		foreach ( $source_meta as $meta_key => $meta_values ) {
+			if ( ! is_string( $meta_key ) || ! in_array( $meta_key, $allowed, true ) ) {
+				continue;
+			}
+			$filtered[ $meta_key ] = $meta_values;
+		}
+
+		return $filtered;
+	}
+}
+
 if ( ! function_exists( 'wp_mem_feature_23_duplicate_page' ) ) {
 	/**
 	 * Duplicate a page into a new independent draft with preserved settings and access restrictions.
@@ -220,28 +277,30 @@ if ( ! function_exists( 'wp_mem_feature_23_duplicate_page' ) ) {
 			return $new_post_id;
 		}
 
-		// Copy allowed layout, media, and access control metadata while skipping internal/index meta.
-		$excluded_meta_keys = array(
-			'_edit_lock',
-			'_edit_last',
-			'_wp_old_slug',
-			'_wp_old_date',
-			'_wp_trash_meta_status',
-			'_wp_trash_meta_time',
-			'_wp_desired_post_slug',
-			'_wp_mem_outgoing_links',
-			'_wp_mem_backlink_sources',
-			'_wp_mem_initial_access_policy',
-			'_wp_mem_initial_access_applied',
-			'_wp_mem_initial_access_private',
-		);
+		// Copy only allowlisted eligible page settings and content metadata.
+		// Sharing grants/invites/links, discussions/notes, live collab state, resharing policy,
+		// wiki review status, backlink/redirect indexes, and explicit-public flags stay isolated.
+		$allowed_meta_keys = wp_mem_feature_23_allowed_meta_keys();
+		if ( function_exists( 'apply_filters' ) ) {
+			/**
+			 * Filter the allowlist of post meta keys copied when duplicating a page.
+			 *
+			 * @param string[] $allowed_meta_keys Allowlisted meta keys.
+			 * @param int      $source_id         Original page ID.
+			 * @param int      $new_post_id       Newly created draft page ID.
+			 */
+			$allowed_meta_keys = (array) apply_filters(
+				'wp_mem_duplicate_page_allowed_meta_keys',
+				$allowed_meta_keys,
+				$source->ID,
+				$new_post_id
+			);
+		}
 
 		$source_meta = get_post_meta( $source->ID );
 		if ( is_array( $source_meta ) ) {
-			foreach ( $source_meta as $meta_key => $meta_values ) {
-				if ( in_array( $meta_key, $excluded_meta_keys, true ) ) {
-					continue;
-				}
+			$eligible_meta = wp_mem_feature_23_filter_duplicate_meta( $source_meta, $allowed_meta_keys );
+			foreach ( $eligible_meta as $meta_key => $meta_values ) {
 				if ( ! is_array( $meta_values ) ) {
 					continue;
 				}
@@ -429,18 +488,80 @@ if ( ! function_exists( 'wp_mem_feature_23_rest_duplicate_page' ) ) {
 			return $new_post_id;
 		}
 
-		$new_post = get_post( $new_post_id );
+		$new_post           = get_post( $new_post_id );
+		$edit_url           = (string) get_edit_post_link( $new_post_id, 'raw' );
+		$embed_edit_url     = '' !== $edit_url ? add_query_arg( 'wp_mem_embed', '1', $edit_url ) : '';
+		$workspace_base     = function_exists( 'wp_mem_entry_workspace_url' ) ? wp_mem_entry_workspace_url() : home_url( '/' );
+		$workspace_edit_url = $workspace_base . '#/edit/' . $new_post_id;
 
 		return new WP_REST_Response(
 			array(
-				'id'       => $new_post_id,
-				'title'    => $new_post ? $new_post->post_title : '',
-				'slug'     => $new_post ? $new_post->post_name : '',
-				'status'   => $new_post ? $new_post->post_status : 'draft',
-				'parentId' => $new_post ? (int) $new_post->post_parent : 0,
-				'editUrl'  => get_edit_post_link( $new_post_id, 'raw' ),
+				'id'               => $new_post_id,
+				'title'            => $new_post ? $new_post->post_title : '',
+				'slug'             => $new_post ? $new_post->post_name : '',
+				'status'           => $new_post ? $new_post->post_status : 'draft',
+				'parentId'         => $new_post ? (int) $new_post->post_parent : 0,
+				'editUrl'          => $edit_url,
+				'embedEditUrl'     => $embed_edit_url,
+				'workspaceEditUrl' => $workspace_edit_url,
 			),
 			201
+		);
+	}
+}
+
+if ( ! function_exists( 'wp_mem_feature_23_register_script_module' ) ) {
+	/**
+	 * Register the ES script module backing the WordPress 7.2 Page Actions menu item.
+	 *
+	 * @return void
+	 */
+	function wp_mem_feature_23_register_script_module() {
+		if ( ! function_exists( 'wp_register_script_module' ) || ! defined( 'WP_MEM_URL' ) || ! defined( 'WP_MEM_DIR' ) ) {
+			return;
+		}
+
+		$module_path = WP_MEM_DIR . 'assets/features/23-action.mjs';
+		if ( ! file_exists( $module_path ) ) {
+			return;
+		}
+
+		wp_register_script_module(
+			'@wp-mem/duplicate-page',
+			WP_MEM_URL . 'assets/features/23-action.mjs',
+			array(),
+			(string) filemtime( $module_path )
+		);
+	}
+}
+
+if ( ! function_exists( 'wp_mem_feature_23_register_entity_actions' ) ) {
+	/**
+	 * Register Duplicate page in WordPress 7.2's native Page Actions menu via the Entity Actions API.
+	 *
+	 * @return void
+	 */
+	function wp_mem_feature_23_register_entity_actions() {
+		if ( ! function_exists( 'wp_register_entity_actions' ) ) {
+			return;
+		}
+
+		$page_type = get_post_type_object( 'page' );
+		if ( ! $page_type || empty( $page_type->cap->create_posts ) || ! current_user_can( $page_type->cap->create_posts ) ) {
+			return;
+		}
+
+		wp_register_entity_actions(
+			'wp-mem',
+			'postType',
+			'page',
+			array(
+				array(
+					'id'    => 'wp-mem-duplicate-page',
+					'label' => __( 'Duplicate page', 'wp-mem' ),
+				),
+			),
+			'@wp-mem/duplicate-page'
 		);
 	}
 }
@@ -453,6 +574,11 @@ if ( ! function_exists( 'wp_mem_feature_23_enqueue_editor_assets' ) ) {
 	 */
 	function wp_mem_feature_23_enqueue_editor_assets() {
 		if ( ! defined( 'WP_MEM_URL' ) || ! defined( 'WP_MEM_DIR' ) ) {
+			return;
+		}
+
+		$page_type = get_post_type_object( 'page' );
+		if ( ! $page_type || empty( $page_type->cap->create_posts ) || ! current_user_can( $page_type->cap->create_posts ) ) {
 			return;
 		}
 
@@ -473,7 +599,11 @@ if ( ! function_exists( 'wp_mem_feature_23_enqueue_editor_assets' ) ) {
 	}
 }
 
-add_filter( 'page_row_actions', 'wp_mem_feature_23_page_row_actions', 10, 2 );
-add_action( 'admin_action_wp_mem_duplicate_page', 'wp_mem_feature_23_handle_admin_duplicate' );
-add_action( 'rest_api_init', 'wp_mem_feature_23_register_rest_routes' );
-add_action( 'enqueue_block_editor_assets', 'wp_mem_feature_23_enqueue_editor_assets' );
+if ( function_exists( 'add_action' ) ) {
+	add_action( 'init', 'wp_mem_feature_23_register_script_module' );
+	add_action( 'wp_entity_actions_api_init', 'wp_mem_feature_23_register_entity_actions' );
+	add_filter( 'page_row_actions', 'wp_mem_feature_23_page_row_actions', 10, 2 );
+	add_action( 'admin_action_wp_mem_duplicate_page', 'wp_mem_feature_23_handle_admin_duplicate' );
+	add_action( 'rest_api_init', 'wp_mem_feature_23_register_rest_routes' );
+	add_action( 'enqueue_block_editor_assets', 'wp_mem_feature_23_enqueue_editor_assets' );
+}

@@ -13,11 +13,14 @@ import {
     restoreFindContext,
     parseDocumentAnchor,
     findAnchorTarget,
+    parseWorkspaceReadLink,
+    formatRelatedPageInfo,
 } from './document.mjs';
 import { EmbeddedDatabases, RecordProperties } from './databases.jsx';
 import { useResharingSummary } from './sharing.jsx';
 import { ResharingStatus } from './resharing.jsx';
 import { NewPageAudienceBar } from './initial-access.jsx';
+import { wikiNoteLabel, wikiReviewedSummary, wikiStatusLabel } from './wiki.mjs';
 
 function Find({ target, inputRef, contentVersion, close }) {
     const [q, set] = useState('');
@@ -71,6 +74,131 @@ function Find({ target, inputRef, contentVersion, close }) {
             <Button label="Next match" icon={chevronDown} onClick={() => step('next')} />
             <Button label="Close find" icon={closeSmall} onClick={close} />
         </Flex>
+    );
+}
+
+function WikiStatusBar({ page }) {
+    const { app } = useWorkspace();
+    const [wiki, setWiki] = useState(page.wiki);
+    const [note, setNote] = useState(page.wiki?.reviewNote || '');
+    const [busy, setBusy] = useState('');
+    const [feedback, setFeedback] = useState('');
+    const barRef = useRef();
+    const pendingFocusRef = useRef('');
+
+    useEffect(() => {
+        setWiki(page.wiki);
+        setNote(page.wiki?.reviewNote || '');
+        setFeedback('');
+    }, [page.id, page.wiki]);
+
+    useLayoutEffect(() => {
+        if (!pendingFocusRef.current || busy || !barRef.current) return;
+        const action = pendingFocusRef.current;
+        pendingFocusRef.current = '';
+        const btn = barRef.current.querySelector(`[data-wp-mem-wiki-action="${action}"]`);
+        if (btn && typeof btn.focus === 'function') {
+            btn.focus({ preventScroll: true });
+        }
+    }, [wiki, busy]);
+
+    if (!wiki) {
+        return null;
+    }
+
+    const showReview = Boolean(wiki.inWiki || wiki.category || wiki.reviewStatus);
+    const submitReview = async (status) => {
+        setBusy(status);
+        setFeedback('');
+        pendingFocusRef.current = status;
+        try {
+            const result = await post(app, `/wiki/pages/${page.id}/review`, {
+                status,
+                note,
+                root_page_id: Number(wiki.rootPageId || 0),
+            });
+            if (result?.page) {
+                setWiki((prev) => ({
+                    ...prev,
+                    reviewStatus: result.page.reviewStatus,
+                    reviewStatusLabel: wikiStatusLabel(result.page.reviewStatus),
+                    reviewedBy: result.page.reviewedBy,
+                    reviewedByName: result.page.reviewedByName,
+                    reviewedAt: result.page.reviewedAt,
+                    reviewNote: result.page.reviewNote,
+                }));
+                setNote(result.page.reviewNote || '');
+            }
+            setFeedback('Review status updated.');
+        } catch (error) {
+            setFeedback(error.message || 'Could not update wiki review status.');
+        } finally {
+            setBusy('');
+        }
+    };
+
+    return (
+        <section className="wm-wiki-bar" aria-label="Wiki review status" ref={barRef} data-wp-mem-doc-wiki="">
+            <Flex direction="column" expanded={false} gap={2} align="stretch">
+                <Flex justify="flex-start" wrap gap={3} align="center">
+                    {showReview && (
+                        <span>
+                            <strong>Wiki status:</strong>{' '}
+                            <span data-wp-mem-wiki-status-badge="">
+                                {wiki.reviewStatusLabel || wikiStatusLabel(wiki.reviewStatus)}
+                            </span>
+                        </span>
+                    )}
+                    {showReview && (
+                        <span>
+                            {wikiReviewedSummary(wiki)}
+                            {wiki.reviewNote ? ` · ${wiki.reviewNote}` : ''}
+                        </span>
+                    )}
+                    {(wiki.rootPageId > 0 || wiki.isRoot || wiki.inWiki) && (
+                        <Button variant="link" onClick={() => app.go('wiki')}>
+                            Team Wiki
+                        </Button>
+                    )}
+                </Flex>
+                {showReview && wiki.canReview && (
+                    <Flex justify="flex-start" align="flex-end" wrap gap={2}>
+                        <TextControl
+                            label={wikiNoteLabel(page.title)}
+                            value={note}
+                            onChange={setNote}
+                            placeholder="Optional note"
+                            disabled={Boolean(busy)}
+                            __next40pxDefaultSize
+                            __nextHasNoMarginBottom
+                        />
+                        <Button
+                            variant="secondary"
+                            disabled={Boolean(busy)}
+                            data-wp-mem-wiki-action="verified"
+                            data-page-id={String(page.id)}
+                            onClick={() => submitReview('verified')}
+                        >
+                            Mark verified
+                        </Button>
+                        <Button
+                            variant="tertiary"
+                            disabled={Boolean(busy)}
+                            data-wp-mem-wiki-action="needs_review"
+                            data-page-id={String(page.id)}
+                            onClick={() => submitReview('needs_review')}
+                        >
+                            Needs review
+                        </Button>
+                    </Flex>
+                )}
+                {feedback && (
+                    <p role="status" aria-live="polite" data-wp-mem-wiki-feedback="">
+                        {feedback}
+                    </p>
+                )}
+            </Flex>
+        </section>
     );
 }
 
@@ -243,12 +371,19 @@ function Reader({ page }) {
                     .join(' · ')}
             </p>
             <ResharingStatus resharing={resharing} />
+            <WikiStatusBar page={page} />
             {page.postType !== 'post' && <RecordProperties page={page} />}
             <div
                 className="wm-doc-body wp-mem-reading-content"
                 ref={body}
                 onClick={(event) => {
                     const href = event.target.closest('a')?.getAttribute('href');
+                    const workspacePageId = parseWorkspaceReadLink(href, location.origin);
+                    if (workspacePageId) {
+                        event.preventDefault();
+                        app.go('read', workspacePageId);
+                        return;
+                    }
                     const anchor = parseDocumentAnchor(href);
                     if (!anchor) return;
                     event.preventDefault();
@@ -263,6 +398,21 @@ function Reader({ page }) {
                     {page.children.map((child) => (
                         <MenuItem key={child.id} icon={pageIcon} onClick={() => app.go('read', child.id)}>
                             {child.title || '(Untitled)'}
+                        </MenuItem>
+                    ))}
+                </section>
+            )}
+            {page.relatedPages?.length > 0 && (
+                <section aria-label="Related pages" data-wp-mem-related-pages="">
+                    <h2>Related pages</h2>
+                    {page.relatedPages.map((item) => (
+                        <MenuItem
+                            key={item.id}
+                            icon={pageIcon}
+                            info={formatRelatedPageInfo(item)}
+                            onClick={() => app.go('read', item.id)}
+                        >
+                            {item.title || '(Untitled)'}
                         </MenuItem>
                     ))}
                 </section>
@@ -346,6 +496,15 @@ function Editor({ initial }) {
                 return;
             const msg = event.data;
             if (msg?.type !== 'wp-mem:editor') return;
+            if (msg.event === 'duplicated') {
+                const copyId = Number(msg.postId || 0);
+                if (copyId > 0) {
+                    app.emit('pages-changed');
+                    app.notice('Page duplicated.', 'success');
+                    app.go('edit', copyId);
+                }
+                return;
+            }
             if (msg.event === 'ready' && keepPrivateRef.current) {
                 send('set-initial-private', { value: true });
             }

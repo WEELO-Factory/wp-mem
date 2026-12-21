@@ -62,10 +62,12 @@ import { adminCapabilities } from './workspace-admin.mjs';
 import { Roles } from './roles.jsx';
 import { WorkspaceExport } from './workspace-export.jsx';
 import { Backup } from './backup.jsx';
+import { Wiki } from './wiki.jsx';
 
 const destinations = {
     home: Home,
     inbox: Inbox,
+    wiki: Wiki,
     guests: Guests,
     read: Document,
     edit: Document,
@@ -229,6 +231,7 @@ function Navigation({ dismiss }) {
                     {row('search', 'Search', search, () => open('search'))}
                     {row('home', 'Home', home)}
                     {row('inbox', unread ? 'Inbox (' + unread + ')' : 'Inbox', inbox)}
+                    {row('wiki', 'Team Wiki', page)}
                     {showNew && row('new', 'New page', plus)}
                     {app.config.canCreatePost && row('new-post', 'New post', postContent)}
                     {showNew && row('capture', 'Quick capture', pencil, () => open('capture'))}
@@ -601,6 +604,7 @@ function Shell({ app, ready }) {
                     title: {
                         home: 'Home',
                         inbox: 'Inbox',
+                        wiki: 'Team Wiki',
                         guests: 'Guests',
                         new: 'New page',
                         'new-post': 'New post',

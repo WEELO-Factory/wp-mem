@@ -538,6 +538,150 @@ function wp_mem_document_get_children( $post ) {
 }
 
 /**
+ * Build permission-filtered contextual related pages for a readable page (#379).
+ *
+ * Combines incoming backlinks (#26), outgoing page references (#25/#24),
+ * readable sibling pages under the same readable parent, and co-referenced pages
+ * from readable citing pages so readers can review related planning pages without
+ * repeatedly returning to Home. Never discloses inaccessible pages or parents.
+ *
+ * @param WP_Post $post     Readable page post object.
+ * @param array   $children Direct children already listed in the Subpages section.
+ * @return array<int, array{id: int, title: string, status: string, statusLabel: string, relation: string, relationLabel: string, workspaceUrl: string}>
+ */
+function wp_mem_document_get_related_pages( $post, array $children = array() ) {
+	if ( ! ( $post instanceof WP_Post ) || 'page' !== $post->post_type ) {
+		return array();
+	}
+	if ( function_exists( 'wp_mem_tree_is_record' ) && wp_mem_tree_is_record( (int) $post->ID ) ) {
+		return array();
+	}
+
+	$self_id   = (int) $post->ID;
+	$child_ids = array();
+	foreach ( $children as $child ) {
+		if ( ! empty( $child['id'] ) ) {
+			$child_ids[ (int) $child['id'] ] = true;
+		}
+	}
+
+	$workspace_base = function_exists( 'wp_mem_entry_workspace_url' )
+		? wp_mem_entry_workspace_url()
+		: home_url( '/' );
+
+	$seen    = array( $self_id => true );
+	$related = array();
+	$limit   = 20;
+
+	$append = static function ( $candidate_post, $relation, $relation_label ) use ( &$seen, &$related, $child_ids, $workspace_base, $limit ) {
+		if ( count( $related ) >= $limit ) {
+			return;
+		}
+		if ( ! ( $candidate_post instanceof WP_Post ) || 'page' !== $candidate_post->post_type ) {
+			return;
+		}
+		$cid = (int) $candidate_post->ID;
+		if ( $cid <= 0 || isset( $seen[ $cid ] ) || isset( $child_ids[ $cid ] ) ) {
+			return;
+		}
+		if ( function_exists( 'wp_mem_tree_is_record' ) && wp_mem_tree_is_record( $cid ) ) {
+			return;
+		}
+		if ( ! wp_mem_document_can_read( $candidate_post ) ) {
+			return;
+		}
+
+		$seen[ $cid ] = true;
+		$related[]    = array(
+			'id'            => $cid,
+			'title'         => wp_mem_document_safe_title( $candidate_post ),
+			'status'        => (string) $candidate_post->post_status,
+			'statusLabel'   => wp_mem_document_status_label( (string) $candidate_post->post_status ),
+			'relation'      => $relation,
+			'relationLabel' => $relation_label,
+			'workspaceUrl'  => $workspace_base . '#/read/' . $cid,
+		);
+	};
+
+	// 1. Incoming backlinks (pages that cite this page).
+	$readable_hubs = array();
+	if ( function_exists( 'wp_mem_feature_26_get_visible_backlinks' ) ) {
+		foreach ( wp_mem_feature_26_get_visible_backlinks( $self_id ) as $bl ) {
+			$source = wp_mem_document_get_page( (int) ( $bl['id'] ?? 0 ) );
+			if ( $source instanceof WP_Post && 'page' === $source->post_type && wp_mem_document_can_read( $source ) ) {
+				$readable_hubs[] = $source;
+				$append( $source, 'linked_from', __( 'Links here', 'wp-mem' ) );
+			}
+		}
+	}
+
+	// 2. Outgoing page references from this page.
+	$outgoing = get_post_meta( $self_id, '_wp_mem_outgoing_links', true );
+	if ( ( ! is_array( $outgoing ) || empty( $outgoing ) ) && function_exists( 'wp_mem_feature_26_extract_target_page_ids' ) ) {
+		$outgoing = wp_mem_feature_26_extract_target_page_ids( (string) $post->post_content, $self_id );
+	}
+	if ( is_array( $outgoing ) ) {
+		foreach ( $outgoing as $target_id ) {
+			$target = wp_mem_document_get_page( absint( $target_id ) );
+			if ( $target instanceof WP_Post ) {
+				$append( $target, 'links_to', __( 'Referenced', 'wp-mem' ) );
+			}
+		}
+	}
+
+	// 3. Readable sibling pages under the same readable parent.
+	if ( (int) $post->post_parent > 0 ) {
+		$parent = wp_mem_document_get_page( (int) $post->post_parent );
+		if ( $parent instanceof WP_Post && 'page' === $parent->post_type && wp_mem_document_can_read( $parent ) ) {
+			$parent_label = sprintf(
+				/* translators: %s: Readable parent page title. */
+				__( 'Under %s', 'wp-mem' ),
+				wp_mem_document_safe_title( $parent )
+			);
+			$siblings = get_posts(
+				array(
+					'post_type'              => 'page',
+					'post_parent'            => (int) $parent->ID,
+					'post_status'            => array( 'publish', 'private', 'draft', 'pending', 'future' ),
+					'posts_per_page'         => 30,
+					'orderby'                => array(
+						'menu_order' => 'ASC',
+						'title'      => 'ASC',
+						'ID'         => 'ASC',
+					),
+					'no_found_rows'          => true,
+					'update_post_term_cache' => false,
+				)
+			);
+			foreach ( (array) $siblings as $sibling ) {
+				$append( $sibling, 'sibling', $parent_label );
+			}
+		}
+	}
+
+	// 4. Co-referenced pages linked alongside this page in a readable citing hub.
+	foreach ( $readable_hubs as $hub ) {
+		$hub_targets = get_post_meta( (int) $hub->ID, '_wp_mem_outgoing_links', true );
+		if ( ! is_array( $hub_targets ) || empty( $hub_targets ) ) {
+			continue;
+		}
+		$hub_label = sprintf(
+			/* translators: %s: Readable citing page title. */
+			__( 'Also in %s', 'wp-mem' ),
+			wp_mem_document_safe_title( $hub )
+		);
+		foreach ( $hub_targets as $peer_id ) {
+			$peer = wp_mem_document_get_page( absint( $peer_id ) );
+			if ( $peer instanceof WP_Post ) {
+				$append( $peer, 'also_linked', $hub_label );
+			}
+		}
+	}
+
+	return $related;
+}
+
+/**
  * Format human-readable status label for a page status.
  *
  * @param string $status WordPress post status.
@@ -613,6 +757,12 @@ function wp_mem_document_build_payload( $post ) {
 		$permalink = (string) get_permalink( $post );
 	}
 
+	$children      = wp_mem_document_get_children( $post );
+	$related_pages = wp_mem_document_get_related_pages( $post, $children );
+	$wiki_context  = 'page' === $post->post_type && class_exists( 'WP_Mem_Feature_38_Wiki' )
+		? WP_Mem_Feature_38_Wiki::get_page_review_context( $post )
+		: null;
+
 	$payload = array(
 		'id'                => (int) $post->ID,
 		'postType'          => $post->post_type,
@@ -625,7 +775,9 @@ function wp_mem_document_build_payload( $post ) {
 		'nativeEditUrl'     => $native_edit_url,
 		'permalink'         => $permalink,
 		'ancestors'         => wp_mem_document_get_ancestors( $post ),
-		'children'          => wp_mem_document_get_children( $post ),
+		'children'          => $children,
+		'relatedPages'      => $related_pages,
+		'wiki'              => $wiki_context,
 		'parentId'          => $parent_id,
 		'status'            => (string) $post->post_status,
 		'statusLabel'       => wp_mem_document_status_label( (string) $post->post_status ),

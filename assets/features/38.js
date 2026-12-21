@@ -61,7 +61,7 @@
         const td = document.createElement('td');
         if (!item.canReview) {
             const span = document.createElement('span');
-            span.textContent = 'Read only';
+            span.textContent = i18n.readOnly || 'Read only';
             td.appendChild(span);
             return td;
         }
@@ -71,11 +71,22 @@
         wrapper.style.gap = '6px';
         wrapper.style.alignItems = 'center';
 
+        const noteId = 'wp-mem-wiki-note-' + String(item.id);
+        const noteLabel = document.createElement('label');
+        noteLabel.htmlFor = noteId;
+        noteLabel.appendChild(document.createTextNode(i18n.reviewNote || 'Review note'));
+        const srContext = document.createElement('span');
+        srContext.className = 'screen-reader-text';
+        srContext.textContent = ' ' + (i18n.reviewNoteFor || 'for %s').replace('%s', item.title || '');
+        noteLabel.appendChild(srContext);
+        wrapper.appendChild(noteLabel);
+
         const noteInput = document.createElement('input');
+        noteInput.id = noteId;
         noteInput.type = 'text';
         noteInput.name = 'note';
         noteInput.value = item.reviewNote || '';
-        noteInput.placeholder = 'Optional note';
+        noteInput.placeholder = i18n.optionalNote || 'Optional note';
         noteInput.className = 'regular-text';
         noteInput.style.maxWidth = '160px';
         wrapper.appendChild(noteInput);
@@ -282,6 +293,7 @@
         }
 
         button.disabled = true;
+        let restoredFocus = false;
         try {
             const result = await postJson(config.restBase + '/pages/' + pageId + '/review', payload);
             if (metaBox && result && result.page) {
@@ -289,12 +301,24 @@
             }
             if (indexRoot && result && result.index) {
                 updateIndexView(indexRoot, result.index);
+                const nextButton =
+                    indexRoot.querySelector(
+                        '[data-wp-mem-wiki-row="' + pageId + '"] [data-wp-mem-wiki-action="' + status + '"]'
+                    ) ||
+                    indexRoot.querySelector('[data-wp-mem-wiki-row="' + pageId + '"] button, [data-wp-mem-wiki-row="' + pageId + '"] a');
+                if (nextButton && typeof nextButton.focus === 'function') {
+                    nextButton.focus();
+                    restoredFocus = true;
+                }
             }
             setFeedback(container, i18n.updated || 'Review status updated.');
         } catch (err) {
             setFeedback(container, err.message || i18n.error || 'Could not update wiki review status.');
         } finally {
             button.disabled = false;
+            if (!restoredFocus && button.isConnected && typeof button.focus === 'function') {
+                button.focus();
+            }
         }
     });
 

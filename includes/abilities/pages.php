@@ -1722,6 +1722,24 @@ function wp_mem_mcp_pages_document_output_schema(): array {
 		'workspaceUrl'      => wp_mem_mcp_string( 'Workspace destination URL.' ),
 		'ancestors'         => wp_mem_mcp_list( wp_mem_mcp_pages_ancestor_schema() ),
 		'children'          => wp_mem_mcp_list( wp_mem_mcp_pages_child_schema() ),
+		'relatedPages'      => wp_mem_mcp_list(
+			wp_mem_mcp_object(
+				array(
+					'id'            => wp_mem_mcp_id( 'Related page ID.' ),
+					'title'         => wp_mem_mcp_string( 'Safe plain-text related page title.' ),
+					'status'        => wp_mem_mcp_string( 'WordPress post status.' ),
+					'statusLabel'   => wp_mem_mcp_string( 'Human-readable status label.' ),
+					'relation'      => wp_mem_mcp_string( 'Contextual relationship type.', array( 'linked_from', 'links_to', 'sibling', 'also_linked' ) ),
+					'relationLabel' => wp_mem_mcp_string( 'Human-readable relationship label.' ),
+					'workspaceUrl'  => wp_mem_mcp_string( 'Workspace destination URL for the related page.' ),
+				),
+				array( 'id', 'title', 'status', 'statusLabel', 'relation', 'relationLabel', 'workspaceUrl' )
+			)
+		),
+		'wiki'              => array(
+			'type'        => array( 'object', 'null' ),
+			'description' => 'Wiki membership and review metadata when the page belongs to a readable wiki or carries review status, otherwise null.',
+		),
 		'parentId'          => array( 'type' => 'integer', 'minimum' => 0, 'description' => 'Readable immediate parent page ID, or 0.' ),
 		'menuOrder'         => array( 'type' => 'integer', 'description' => 'Sibling ordering index.' ),
 		'status'            => wp_mem_mcp_string( 'WordPress post status.' ),
