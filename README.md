@@ -1,16 +1,16 @@
 # wp-mem · Notion parity
 
-[wp-mem 0.0.8](https://github.com/WEELO-Factory/wp-mem/tree/c1bec4c19b029c8597c4da8019383954b0ba342f) · 2026-12-21 12:21 UTC · [Refresh runs](https://github.com/WEELO-Factory/wp-mem/actions/workflows/parity.yml) · [History](https://github.com/WEELO-Factory/wp-mem/commits/parity/) · [Download interactive dashboard](https://github.com/WEELO-Factory/wp-mem/raw/refs/heads/parity/index.html)
+[wp-mem 0.0.8](https://github.com/WEELO-Factory/wp-mem/tree/c1bec4c19b029c8597c4da8019383954b0ba342f) · 2026-12-21 12:23 UTC · [Refresh runs](https://github.com/WEELO-Factory/wp-mem/actions/workflows/parity.yml) · [History](https://github.com/WEELO-Factory/wp-mem/commits/parity/) · [Download interactive dashboard](https://github.com/WEELO-Factory/wp-mem/raw/refs/heads/parity/index.html)
 
-**17 of 326 verified** · 88 features tracked · 76 issues completed · 165/255 QA checks confirmed
+**17 of 326 verified** · 88 features tracked · 73 issues completed · 163/255 QA checks confirmed
 
 ![Parity status by scope, with exact counts in the following table](overview.svg)
 
 | Scope | Features | Verified | Needs QA | Open | Gap | Untracked |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| All features | 326 | **17** | 59 | 0 | 12 | 238 |
-| Launch | 88 | **17** | 59 | 0 | 12 | 0 |
-| Must-have | 73 | **17** | 44 | 0 | 12 | 0 |
+| All features | 326 | **17** | 56 | 0 | 15 | 238 |
+| Launch | 88 | **17** | 56 | 0 | 15 | 0 |
+| Must-have | 73 | **17** | 41 | 0 | 15 | 0 |
 | Nice-to-have | 185 | **0** | 0 | 0 | 0 | 185 |
 | Settings & admin | 68 | **0** | 15 | 0 | 0 | 53 |
 
@@ -35,6 +35,9 @@ A completed issue needs a passing test, completed QA checklist and `parity:verif
 | [261](https://www.notion.com/product/all-features#feature-6Oq7rZYadocf6DP9q58op5) | Narrow search by person, date or content type | Gap | [Partial](https://wordpress.org/documentation/article/posts-screen/) | 5/5 | 0/2 | [#36](https://github.com/WEELO-Factory/wp-mem/issues/36) |
 | [316](https://www.notion.com/product/all-features#feature-7J4tUQdChQRCG1baJNM2Mt) | A shared wiki for team knowledge | Gap | [Partial](https://wordpress.org/documentation/article/create-pages/) | 4/4 | 2/3 | [#38](https://github.com/WEELO-Factory/wp-mem/issues/38) |
 | [143](https://www.notion.com/product/all-features#feature-4ZRlyqZkohewCJtWkxE3E8) | In-product help and documentation | Gap | [Yes](https://wordpress.org/documentation/article/dashboard-screen/) | 5/5 | 2/3 | [#39](https://github.com/WEELO-Factory/wp-mem/issues/39) |
+| [244](https://www.notion.com/product/all-features#feature-6MoXJ1U9BzE5yyQrR8aHDq) | Link records across databases | Gap | [No](https://wordpress.org/documentation/article/assign-custom-fields/) | 4/4 | 2/3 | [#54](https://github.com/WEELO-Factory/wp-mem/issues/54) |
+| [307](https://www.notion.com/product/all-features#feature-3lmWAHYr6EwFPUhLlbDSuL) | Show a relationship from both ends | Gap | [No](https://wordpress.org/documentation/article/assign-custom-fields/) | 4/4 | 1/2 | [#55](https://github.com/WEELO-Factory/wp-mem/issues/55) |
+| [096](https://www.notion.com/product/all-features#feature-2pkyiwGir7BPJJtvbfuSPS) | Templates for recurring database entries | Gap | [No](https://wordpress.org/documentation/article/block-pattern/) | 4/4 | 1/2 | [#56](https://github.com/WEELO-Factory/wp-mem/issues/56) |
 | [326](https://www.notion.com/product/all-features#feature-1VETkqm7VIj88P7oVcc0fp) | Bring in a ZIP archive | Gap | [No](https://wordpress.org/documentation/article/tools-import-screen/) | 8/8 | 1/3 | [#70](https://github.com/WEELO-Factory/wp-mem/issues/70) |
 
 ## Launch queue
@@ -114,9 +117,9 @@ Every launch feature has an issue.
 | [239](https://www.notion.com/product/all-features#feature-1xCb9CoS8zllTaDl2hLXco) | Apply common filters in one click | Needs QA | [Partial](https://github.com/WordPress/WordPress/blob/7.2/wp-includes/view-config.php#L213-L344) | 4/4 | 2/2 | [#51](https://github.com/WEELO-Factory/wp-mem/issues/51) |
 | [234](https://www.notion.com/product/all-features#feature-mLLimXQJ57cNz4oH66Ttt) | Choose the fields shown in each view | Needs QA | [Partial](https://developer.wordpress.org/block-editor/reference-guides/view-config-reference/) | 4/4 | 2/2 | [#52](https://github.com/WEELO-Factory/wp-mem/issues/52) |
 | [093](https://www.notion.com/product/all-features#feature-6NIci3yU4Pj52I668UwBJG) | Find a record within one database | Needs QA | [Partial](https://wordpress.org/documentation/article/pages-screen/) | 4/4 | 2/2 | [#53](https://github.com/WEELO-Factory/wp-mem/issues/53) |
-| [244](https://www.notion.com/product/all-features#feature-6MoXJ1U9BzE5yyQrR8aHDq) | Link records across databases | Needs QA | [No](https://wordpress.org/documentation/article/assign-custom-fields/) | 4/4 | 2/3 | [#54](https://github.com/WEELO-Factory/wp-mem/issues/54) |
-| [307](https://www.notion.com/product/all-features#feature-3lmWAHYr6EwFPUhLlbDSuL) | Show a relationship from both ends | Needs QA | [No](https://wordpress.org/documentation/article/assign-custom-fields/) | 4/4 | 2/2 | [#55](https://github.com/WEELO-Factory/wp-mem/issues/55) |
-| [096](https://www.notion.com/product/all-features#feature-2pkyiwGir7BPJJtvbfuSPS) | Templates for recurring database entries | Needs QA | [No](https://wordpress.org/documentation/article/block-pattern/) | 4/4 | 2/2 | [#56](https://github.com/WEELO-Factory/wp-mem/issues/56) |
+| [244](https://www.notion.com/product/all-features#feature-6MoXJ1U9BzE5yyQrR8aHDq) | Link records across databases | Gap | [No](https://wordpress.org/documentation/article/assign-custom-fields/) | 4/4 | 2/3 | [#54](https://github.com/WEELO-Factory/wp-mem/issues/54) |
+| [307](https://www.notion.com/product/all-features#feature-3lmWAHYr6EwFPUhLlbDSuL) | Show a relationship from both ends | Gap | [No](https://wordpress.org/documentation/article/assign-custom-fields/) | 4/4 | 1/2 | [#55](https://github.com/WEELO-Factory/wp-mem/issues/55) |
+| [096](https://www.notion.com/product/all-features#feature-2pkyiwGir7BPJJtvbfuSPS) | Templates for recurring database entries | Gap | [No](https://wordpress.org/documentation/article/block-pattern/) | 4/4 | 1/2 | [#56](https://github.com/WEELO-Factory/wp-mem/issues/56) |
 | [254](https://www.notion.com/product/all-features#feature-5CeJfzDtZmZx2PuUo8g6Xd) | Use a template for a new record’s page | Needs QA | [No](https://wordpress.org/documentation/article/block-pattern/) | 4/4 | 2/2 | [#57](https://github.com/WEELO-Factory/wp-mem/issues/57) |
 | [091](https://www.notion.com/product/all-features#feature-3RJsO27J7JisjDjFDL26Jr) | Optimize loading for large database views | Needs QA | [Partial](https://github.com/WordPress/WordPress/blob/7.2/wp-includes/view-config.php#L213-L344) | 5/5 | 3/3 | [#58](https://github.com/WEELO-Factory/wp-mem/issues/58) |
 
