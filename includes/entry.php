@@ -355,7 +355,26 @@ function wp_mem_entry_enqueue_assets() {
 	if ( ! is_file( $workspace ) ) {
 		return;
 	}
-	wp_enqueue_style( 'wp-mem-frame', $url . 'assets/admin/frame.css', array( 'common', 'forms', 'buttons', 'wp-components', 'wp-block-library' ), (string) filemtime( $dir . 'assets/admin/frame.css' ) );
+	$style_deps = array( 'common', 'forms', 'buttons', 'wp-components', 'wp-block-library' );
+	$core_block_styles = array( 'wp-block-table', 'wp-block-table-theme', 'wp-block-code', 'wp-block-code-theme' );
+	$has_separate_block_styles = false;
+	foreach ( $core_block_styles as $core_block_style ) {
+		if ( wp_style_is( $core_block_style, 'registered' ) ) {
+			$style_deps[] = $core_block_style;
+			$has_separate_block_styles = true;
+		}
+	}
+	if ( ! $has_separate_block_styles && wp_style_is( 'wp-block-library-theme', 'registered' ) ) {
+		$style_deps[] = 'wp-block-library-theme';
+	}
+	wp_enqueue_style( 'wp-mem-frame', $url . 'assets/admin/frame.css', $style_deps, (string) filemtime( $dir . 'assets/admin/frame.css' ) );
+	// Load core/theme color palette custom properties and preset utility classes (never theme chrome/body rules) for #5/#6.
+	if ( function_exists( 'wp_get_global_stylesheet' ) ) {
+		$presets_css = wp_get_global_stylesheet( array( 'variables', 'presets' ) );
+		if ( is_string( $presets_css ) && '' !== trim( $presets_css ) ) {
+			wp_add_inline_style( 'wp-mem-frame', $presets_css );
+		}
+	}
 	$dependencies = array( 'wp-api-fetch', 'react', 'react-dom', 'wp-components', 'wp-element', 'wp-primitives', 'wp-i18n' );
 	if ( wp_script_is( 'wp-commands', 'registered' ) ) {
 		wp_enqueue_style( 'wp-commands' );

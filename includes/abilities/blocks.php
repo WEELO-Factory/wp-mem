@@ -94,7 +94,7 @@ function wp_mem_mcp_blocks_catalog(): array {
 			'type'              => 'details',
 			'name'              => 'core/details',
 			'title'             => 'Details (Toggle)',
-			'description'       => 'Collapsible toggle section with a summary heading and nested blocks.',
+			'description'       => 'Collapsible toggle section with a summary heading and nested blocks (use /toggle or /details; > starts a Quote in WordPress).',
 			'category'          => 'text',
 			'command'           => '/details',
 			'aliases'           => array( 'details', 'toggle', 'accordion', 'collapsible' ),
@@ -106,7 +106,7 @@ function wp_mem_mcp_blocks_catalog(): array {
 			'type'              => 'quote',
 			'name'              => 'core/quote',
 			'title'             => 'Quote',
-			'description'       => 'Quoted passage with optional citation.',
+			'description'       => 'Quoted passage with optional citation (triggered by > Space in the editor).',
 			'category'          => 'text',
 			'command'           => '/quote',
 			'aliases'           => array( 'quote', 'blockquote', 'citation' ),
@@ -130,13 +130,13 @@ function wp_mem_mcp_blocks_catalog(): array {
 			'type'              => 'callout',
 			'name'              => 'wp-mem/callout',
 			'title'             => 'Callout',
-			'description'       => 'Highlighted wp-mem callout box with tone (info, warning, success, danger, neutral) and icon.',
+			'description'       => 'Highlighted wp-mem callout box with nested blocks, tone (info, warning, success, danger, neutral), trusted WordPress icon, core color supports, and optional citation.',
 			'category'          => 'design',
 			'command'           => '/callout',
 			'aliases'           => array( 'callout', 'notice', 'alert', 'info', 'warning', 'success', 'danger', 'note', 'tip' ),
 			'supportsInline'    => true,
 			'convertibleTo'     => array( 'quote', 'paragraph' ),
-			'attributesSummary' => 'text, tone, icon, anchor',
+			'attributesSummary' => 'text or body, tone, icon, citation, backgroundColor, textColor, anchor',
 		),
 		array(
 			'type'              => 'code',
@@ -791,13 +791,49 @@ function wp_mem_mcp_blocks_allowed_inline_html(): array {
 }
 
 /**
- * Sanitize inline HTML to the workspace's safe inline subset and safe URL protocols.
+ * Sanitize inline HTML to the workspace's safe inline subset, safe URL protocols,
+ * and narrow foreground/background color style allowlist (#5, #6).
  *
  * @param string $html Inline HTML fragment.
  * @return string
  */
 function wp_mem_mcp_blocks_sanitize_inline_html( string $html ): string {
-	return wp_kses( $html, wp_mem_mcp_blocks_allowed_inline_html(), array( 'http', 'https', 'mailto', 'tel' ) );
+	$style_props = static fn(): array => array( 'color', 'background-color' );
+	$style_allow = static function ( $allow_css, $css_test_string ): bool {
+		if ( $allow_css ) {
+			return true;
+		}
+		return function_exists( 'wp_mem_document_sanitize_color_style' )
+			&& '' !== wp_mem_document_sanitize_color_style( (string) $css_test_string );
+	};
+
+	add_filter( 'safe_style_css', $style_props, PHP_INT_MAX );
+	add_filter( 'safecss_filter_attr_allow_css', $style_allow, PHP_INT_MAX, 2 );
+	try {
+		$clean = wp_kses( $html, wp_mem_mcp_blocks_allowed_inline_html(), array( 'http', 'https', 'mailto', 'tel' ) );
+	} finally {
+		remove_filter( 'safe_style_css', $style_props, PHP_INT_MAX );
+		remove_filter( 'safecss_filter_attr_allow_css', $style_allow, PHP_INT_MAX );
+	}
+
+	if ( class_exists( 'WP_HTML_Tag_Processor' ) && function_exists( 'wp_mem_document_sanitize_color_style' ) ) {
+		$processor = new WP_HTML_Tag_Processor( $clean );
+		while ( $processor->next_tag() ) {
+			$raw_style = $processor->get_attribute( 'style' );
+			if ( null === $raw_style ) {
+				continue;
+			}
+			$safe_css = is_string( $raw_style ) ? wp_mem_document_sanitize_color_style( $raw_style ) : '';
+			if ( '' !== $safe_css ) {
+				$processor->set_attribute( 'style', $safe_css );
+			} else {
+				$processor->remove_attribute( 'style' );
+			}
+		}
+		$clean = $processor->get_updated_html();
+	}
+
+	return $clean;
 }
 
 /**
@@ -852,6 +888,81 @@ function wp_mem_mcp_blocks_validate_url( string $raw_url ) {
 }
 
 /**
+ * Return the map of active WordPress core/theme/user color palette slugs to CSS color values.
+ *
+ * @return array<string, string>
+ */
+function wp_mem_mcp_blocks_palette_map(): array {
+	$map = array();
+	if ( ! function_exists( 'wp_get_global_settings' ) ) {
+		return $map;
+	}
+	$palette = wp_get_global_settings( array( 'color', 'palette' ) );
+	if ( ! is_array( $palette ) ) {
+		return $map;
+	}
+	$collect = static function ( array $entries ) use ( &$map ): void {
+		foreach ( $entries as $entry ) {
+			if ( is_array( $entry ) && ! empty( $entry['slug'] ) && is_string( $entry['slug'] ) && ! empty( $entry['color'] ) && is_string( $entry['color'] ) ) {
+				$slug = sanitize_html_class( strtolower( trim( $entry['slug'] ) ) );
+				if ( '' !== $slug ) {
+					$map[ $slug ] = trim( $entry['color'] );
+				}
+			}
+		}
+	};
+	foreach ( array( 'default', 'theme', 'custom' ) as $origin ) {
+		if ( isset( $palette[ $origin ] ) && is_array( $palette[ $origin ] ) ) {
+			$collect( $palette[ $origin ] );
+		}
+	}
+	if ( empty( $map ) ) {
+		$collect( $palette );
+	}
+	return $map;
+}
+
+/**
+ * Resolve a color input to either a known WordPress palette slug or a strictly validated CSS color.
+ *
+ * @param string $raw Candidate palette slug or CSS color value.
+ * @return array{slug?:string,color:string}|WP_Error
+ */
+function wp_mem_mcp_blocks_resolve_color_input( string $raw ) {
+	$value = trim( $raw );
+	if ( '' === $value ) {
+		return new WP_Error(
+			'wp_mem_invalid_color',
+			__( 'Color cannot be empty.', 'wp-mem' ),
+			array( 'status' => 400 )
+		);
+	}
+
+	$palette = wp_mem_mcp_blocks_palette_map();
+	$slug    = strtolower( $value );
+	if ( isset( $palette[ $slug ] ) ) {
+		return array(
+			'slug'  => $slug,
+			'color' => $palette[ $slug ],
+		);
+	}
+
+	$safe = function_exists( 'wp_mem_document_is_safe_color_value' )
+		? wp_mem_document_is_safe_color_value( $value )
+		: (bool) preg_match( '/^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/', $value );
+
+	if ( $safe ) {
+		return array( 'color' => $value );
+	}
+
+	return new WP_Error(
+		'wp_mem_invalid_color',
+		__( 'Color must be a known WordPress palette slug or a valid hex, rgb/rgba, hsl/hsla, preset variable, or named CSS color.', 'wp-mem' ),
+		array( 'status' => 400 )
+	);
+}
+
+/**
  * Validate a CSS highlight color value.
  *
  * @param string $color Candidate color value.
@@ -862,20 +973,70 @@ function wp_mem_mcp_blocks_validate_color( string $color ) {
 	if ( '' === $color ) {
 		return '#fff3a3';
 	}
-	$named = array( 'yellow', 'pink', 'blue', 'green', 'orange', 'purple', 'gray', 'red', 'cyan', 'transparent' );
-	if ( in_array( strtolower( $color ), $named, true ) ) {
-		return strtolower( $color );
+	$resolved = wp_mem_mcp_blocks_resolve_color_input( $color );
+	if ( is_wp_error( $resolved ) ) {
+		return $resolved;
 	}
-	if ( preg_match( '/^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/', $color ) ) {
-		return $color;
+	return isset( $resolved['slug'] ) ? $resolved['color'] : $resolved['color'];
+}
+
+/**
+ * Resolve highlight background and foreground styling matching Gutenberg's core/text-color format (#6).
+ *
+ * @param array<string, mixed> $input Ability input.
+ * @return array{class:string,style:string,dataColor:?string}|WP_Error
+ */
+function wp_mem_mcp_blocks_resolve_highlight_attrs( array $input ) {
+	$has_color = isset( $input['color'] ) && '' !== trim( (string) $input['color'] );
+	$has_bg    = isset( $input['backgroundColor'] ) && '' !== trim( (string) $input['backgroundColor'] );
+	$has_text  = isset( $input['textColor'] ) && '' !== trim( (string) $input['textColor'] );
+
+	if ( $has_color && $has_bg && trim( (string) $input['color'] ) !== trim( (string) $input['backgroundColor'] ) ) {
+		return new WP_Error(
+			'wp_mem_conflicting_color',
+			__( 'Provide either color or backgroundColor, not conflicting values for both.', 'wp-mem' ),
+			array( 'status' => 400 )
+		);
 	}
-	if ( preg_match( '/^rgba?\(\s*\d{1,3}\s*,\s*\d{1,3}\s*,\s*\d{1,3}(?:\s*,\s*(?:0|1|0?\.\d+))?\s*\)$/', $color ) ) {
-		return $color;
+
+	$raw_bg = $has_bg ? trim( (string) $input['backgroundColor'] ) : ( $has_color ? trim( (string) $input['color'] ) : '' );
+	if ( '' === $raw_bg && ! $has_text ) {
+		$raw_bg = '#fff3a3';
 	}
-	return new WP_Error(
-		'wp_mem_invalid_color',
-		__( 'Highlight color must be a valid hex, rgb/rgba, or named CSS color.', 'wp-mem' ),
-		array( 'status' => 400 )
+
+	$classes    = array( 'has-inline-color' );
+	$styles     = array();
+	$data_color = null;
+
+	if ( '' !== $raw_bg ) {
+		$resolved_bg = wp_mem_mcp_blocks_resolve_color_input( $raw_bg );
+		if ( is_wp_error( $resolved_bg ) ) {
+			return $resolved_bg;
+		}
+		$bg_css     = $resolved_bg['color'];
+		$styles[]   = 'background-color:' . $bg_css;
+		$data_color = $bg_css;
+	} else {
+		// Gutenberg core/text-color sets transparent background when applying text color only.
+		$styles[] = 'background-color:rgba(0, 0, 0, 0)';
+	}
+
+	if ( $has_text ) {
+		$resolved_fg = wp_mem_mcp_blocks_resolve_color_input( (string) $input['textColor'] );
+		if ( is_wp_error( $resolved_fg ) ) {
+			return $resolved_fg;
+		}
+		if ( ! empty( $resolved_fg['slug'] ) ) {
+			$classes[] = 'has-' . $resolved_fg['slug'] . '-color';
+		} else {
+			$styles[] = 'color:' . $resolved_fg['color'];
+		}
+	}
+
+	return array(
+		'class'     => implode( ' ', $classes ),
+		'style'     => implode( ';', $styles ),
+		'dataColor' => $data_color,
 	);
 }
 
@@ -888,10 +1049,14 @@ function wp_mem_mcp_blocks_validate_color( string $color ) {
 function wp_mem_mcp_blocks_extract_code_text( array $block ): string {
 	$html = isset( $block['innerHTML'] ) ? (string) $block['innerHTML'] : '';
 	if ( preg_match( '/<code\b[^>]*>(.*?)<\/code>/is', $html, $m ) ) {
-		return html_entity_decode( $m[1], ENT_QUOTES | ENT_HTML5, 'UTF-8' );
+		$raw = (string) preg_replace( '/<br\s*\/?>/i', "\n", $m[1] );
+		$raw = str_replace( array( "\r\n", "\r" ), "\n", $raw );
+		return html_entity_decode( $raw, ENT_QUOTES | ENT_HTML5, 'UTF-8' );
 	}
 	if ( preg_match( '/<pre\b[^>]*>(.*?)<\/pre>/is', $html, $m ) ) {
-		return html_entity_decode( wp_strip_all_tags( $m[1] ), ENT_QUOTES | ENT_HTML5, 'UTF-8' );
+		$raw = (string) preg_replace( '/<br\s*\/?>/i', "\n", $m[1] );
+		$raw = str_replace( array( "\r\n", "\r" ), "\n", $raw );
+		return html_entity_decode( wp_strip_all_tags( $raw ), ENT_QUOTES | ENT_HTML5, 'UTF-8' );
 	}
 	return '';
 }
@@ -1042,11 +1207,34 @@ function wp_mem_mcp_blocks_extract_text( array $block ): string {
 	}
 
 	if ( 'wp-mem/callout' === $name ) {
-		$raw = trim( (string) ( $block['innerHTML'] ?? '' ) );
-		if ( '' === $raw && isset( $attrs['text'] ) ) {
-			$raw = (string) $attrs['text'];
+		$parts = array();
+		if ( ! empty( $block['innerBlocks'] ) && is_array( $block['innerBlocks'] ) ) {
+			foreach ( $block['innerBlocks'] as $child ) {
+				if ( is_array( $child ) ) {
+					$child_text = wp_mem_mcp_blocks_extract_text( $child );
+					if ( '' !== $child_text ) {
+						$parts[] = $child_text;
+					}
+				}
+			}
 		}
-		return trim( html_entity_decode( wp_strip_all_tags( $raw ), ENT_QUOTES | ENT_HTML5, 'UTF-8' ) );
+		if ( empty( $parts ) ) {
+			$raw = trim( (string) ( $block['innerHTML'] ?? '' ) );
+			if ( '' === $raw && isset( $attrs['text'] ) ) {
+				$raw = (string) $attrs['text'];
+			}
+			$legacy = trim( html_entity_decode( wp_strip_all_tags( $raw ), ENT_QUOTES | ENT_HTML5, 'UTF-8' ) );
+			if ( '' !== $legacy ) {
+				$parts[] = $legacy;
+			}
+		}
+		if ( isset( $attrs['citation'] ) && is_string( $attrs['citation'] ) && '' !== trim( $attrs['citation'] ) ) {
+			$cite = trim( html_entity_decode( wp_strip_all_tags( $attrs['citation'] ), ENT_QUOTES | ENT_HTML5, 'UTF-8' ) );
+			if ( '' !== $cite ) {
+				$parts[] = $cite;
+			}
+		}
+		return implode( "\n", $parts );
 	}
 
 	if ( 'core/navigation-link' === $name ) {
@@ -1120,14 +1308,25 @@ function wp_mem_mcp_blocks_structured_attrs( array $block ): array {
 				}
 				$item_id  = isset( $item['id'] ) && '' !== (string) $item['id'] ? (string) $item['id'] : 'item-' . ( $idx + 1 );
 				$raw_html = isset( $item['text'] ) ? (string) $item['text'] : '';
-				$items[]  = array(
+				$entry    = array(
 					'id'      => $item_id,
 					'text'    => html_entity_decode( wp_strip_all_tags( $raw_html ), ENT_QUOTES | ENT_HTML5, 'UTF-8' ),
 					'html'    => wp_mem_mcp_blocks_sanitize_inline_html( $raw_html ),
 					'checked' => ! empty( $item['checked'] ),
 				);
+				$depth = isset( $item['depth'] ) ? max( 0, min( 5, (int) $item['depth'] ) ) : 0;
+				if ( $depth > 0 ) {
+					$entry['depth'] = $depth;
+					if ( ! empty( $item['listOrdered'] ) ) {
+						$entry['listOrdered'] = true;
+					}
+				}
+				$items[] = $entry;
 			}
 			$out['items'] = $items;
+			if ( ! empty( $attrs['ordered'] ) ) {
+				$out['ordered'] = true;
+			}
 			break;
 
 		case 'wp-mem/callout':
@@ -1136,6 +1335,20 @@ function wp_mem_mcp_blocks_structured_attrs( array $block ): array {
 			$icon        = isset( $attrs['icon'] ) && is_string( $attrs['icon'] ) && '' !== $attrs['icon'] ? $attrs['icon'] : ( $tones[ $tone ]['icon'] ?? 'info' );
 			$out['tone'] = $tone;
 			$out['icon'] = $icon;
+			if ( isset( $attrs['citation'] ) && is_string( $attrs['citation'] ) && '' !== trim( $attrs['citation'] ) ) {
+				$out['citation']     = trim( html_entity_decode( wp_strip_all_tags( $attrs['citation'] ), ENT_QUOTES | ENT_HTML5, 'UTF-8' ) );
+				$out['citationHtml'] = wp_mem_mcp_blocks_sanitize_inline_html( $attrs['citation'] );
+			}
+			if ( ! empty( $attrs['backgroundColor'] ) && is_string( $attrs['backgroundColor'] ) ) {
+				$out['backgroundColor'] = $attrs['backgroundColor'];
+			} elseif ( ! empty( $attrs['style']['color']['background'] ) && is_string( $attrs['style']['color']['background'] ) ) {
+				$out['backgroundColor'] = $attrs['style']['color']['background'];
+			}
+			if ( ! empty( $attrs['textColor'] ) && is_string( $attrs['textColor'] ) ) {
+				$out['textColor'] = $attrs['textColor'];
+			} elseif ( ! empty( $attrs['style']['color']['text'] ) && is_string( $attrs['style']['color']['text'] ) ) {
+				$out['textColor'] = $attrs['style']['color']['text'];
+			}
 			break;
 
 		case 'core/details':
@@ -1294,40 +1507,126 @@ function wp_mem_mcp_blocks_extract_list_items_text( array $block ): array {
 }
 
 /**
+ * Recursively extract structured list entries (HTML text, nesting depth, and sublist ordered flag)
+ * from modern nested core/list blocks or legacy nested <ul>/<ol> HTML (#10).
+ *
+ * @param array<string, mixed> $block          Parsed core/list block.
+ * @param int                  $depth          Current nesting depth.
+ * @param bool|null            $parent_ordered Whether the enclosing list is ordered.
+ * @return array<int, array{text:string,depth:int,listOrdered:bool}>
+ */
+function wp_mem_mcp_blocks_extract_list_entries( array $block, int $depth = 0, ?bool $parent_ordered = null ): array {
+	$attrs   = isset( $block['attrs'] ) && is_array( $block['attrs'] ) ? $block['attrs'] : array();
+	$ordered = null !== $parent_ordered
+		? $parent_ordered
+		: ( ! empty( $attrs['ordered'] ) || false !== stripos( (string) ( $block['innerHTML'] ?? '' ), '<ol' ) );
+	$entries = array();
+	$depth   = max( 0, min( 5, $depth ) );
+
+	if ( ! empty( $block['innerBlocks'] ) && is_array( $block['innerBlocks'] ) ) {
+		foreach ( $block['innerBlocks'] as $child ) {
+			if ( ! is_array( $child ) ) {
+				continue;
+			}
+			$child_name = (string) ( $child['blockName'] ?? '' );
+			if ( 'core/list-item' === $child_name ) {
+				$raw  = (string) ( $child['innerHTML'] ?? '' );
+				$html = preg_match( '/<li\b[^>]*>(.*)<\/li>/is', $raw, $m )
+					? wp_mem_mcp_blocks_sanitize_inline_html( $m[1] )
+					: wp_mem_mcp_blocks_sanitize_inline_html( $raw );
+				$entries[] = array(
+					'text'        => $html,
+					'depth'       => $depth,
+					'listOrdered' => $depth > 0 && $ordered,
+				);
+				if ( ! empty( $child['innerBlocks'] ) && is_array( $child['innerBlocks'] ) ) {
+					foreach ( $child['innerBlocks'] as $nested ) {
+						if ( is_array( $nested ) && 'core/list' === ( $nested['blockName'] ?? '' ) ) {
+							$nested_ordered = ! empty( $nested['attrs']['ordered'] )
+								|| false !== stripos( (string) ( $nested['innerHTML'] ?? '' ), '<ol' );
+							$entries        = array_merge(
+								$entries,
+								wp_mem_mcp_blocks_extract_list_entries( $nested, $depth + 1, $nested_ordered )
+							);
+						}
+					}
+				}
+			} elseif ( 'core/list' === $child_name ) {
+				$nested_ordered = ! empty( $child['attrs']['ordered'] )
+					|| false !== stripos( (string) ( $child['innerHTML'] ?? '' ), '<ol' );
+				$entries        = array_merge(
+					$entries,
+					wp_mem_mcp_blocks_extract_list_entries( $child, $depth, $nested_ordered )
+				);
+			}
+		}
+		if ( ! empty( $entries ) ) {
+			return $entries;
+		}
+	}
+
+	// Legacy HTML list fallback (including nested <ul>/<ol>).
+	$raw_html = (string) ( $block['innerHTML'] ?? '' );
+	$loaded   = wp_mem_mcp_blocks_load_dom( $raw_html );
+	if ( $loaded ) {
+		$dom       = $loaded['dom'];
+		$walk_list = null;
+		$walk_list = static function ( DOMElement $list_el, int $cur_depth, bool $cur_ordered ) use ( &$walk_list, &$entries, $dom ): void {
+			$cur_depth = max( 0, min( 5, $cur_depth ) );
+			foreach ( $list_el->childNodes as $li ) {
+				if ( ! ( $li instanceof DOMElement ) || 'li' !== strtolower( $li->tagName ) ) {
+					continue;
+				}
+				$own_html     = '';
+				$nested_lists = array();
+				foreach ( $li->childNodes as $part ) {
+					if ( $part instanceof DOMElement && in_array( strtolower( $part->tagName ), array( 'ul', 'ol' ), true ) ) {
+						$nested_lists[] = $part;
+					} else {
+						$own_html .= $dom->saveHTML( $part );
+					}
+				}
+				$entries[] = array(
+					'text'        => wp_mem_mcp_blocks_sanitize_inline_html( trim( $own_html ) ),
+					'depth'       => $cur_depth,
+					'listOrdered' => $cur_depth > 0 && $cur_ordered,
+				);
+				foreach ( $nested_lists as $sub ) {
+					$walk_list( $sub, $cur_depth + 1, 'ol' === strtolower( $sub->tagName ) );
+				}
+			}
+		};
+		foreach ( $loaded['root']->childNodes as $child_node ) {
+			if ( $child_node instanceof DOMElement && in_array( strtolower( $child_node->tagName ), array( 'ul', 'ol' ), true ) ) {
+				$walk_list( $child_node, $depth, 'ol' === strtolower( $child_node->tagName ) );
+			}
+		}
+		if ( ! empty( $entries ) ) {
+			return $entries;
+		}
+	}
+
+	if ( preg_match_all( '/<li\b[^>]*>(.*?)<\/li>/is', $raw_html, $matches ) ) {
+		foreach ( $matches[1] as $li_inner ) {
+			$entries[] = array(
+				'text'        => wp_mem_mcp_blocks_sanitize_inline_html( $li_inner ),
+				'depth'       => $depth,
+				'listOrdered' => $depth > 0 && $ordered,
+			);
+		}
+	}
+
+	return $entries;
+}
+
+/**
  * Extract inner HTML strings for each list item inside a core/list block.
  *
  * @param array<string, mixed> $block Parsed core/list block.
  * @return array<int, string>
  */
 function wp_mem_mcp_blocks_extract_list_items_html( array $block ): array {
-	$items = array();
-	if ( ! empty( $block['innerBlocks'] ) && is_array( $block['innerBlocks'] ) ) {
-		foreach ( $block['innerBlocks'] as $child ) {
-			if ( ! is_array( $child ) ) {
-				continue;
-			}
-			if ( 'core/list-item' === ( $child['blockName'] ?? '' ) ) {
-				$raw = (string) ( $child['innerHTML'] ?? '' );
-				if ( preg_match( '/<li\b[^>]*>(.*)<\/li>/is', $raw, $m ) ) {
-					$items[] = wp_mem_mcp_blocks_sanitize_inline_html( $m[1] );
-				} else {
-					$items[] = wp_mem_mcp_blocks_sanitize_inline_html( $raw );
-				}
-			}
-		}
-		if ( ! empty( $items ) ) {
-			return $items;
-		}
-	}
-
-	$raw_html = (string) ( $block['innerHTML'] ?? '' );
-	if ( preg_match_all( '/<li\b[^>]*>(.*?)<\/li>/is', $raw_html, $matches ) ) {
-		foreach ( $matches[1] as $li_inner ) {
-			$items[] = wp_mem_mcp_blocks_sanitize_inline_html( $li_inner );
-		}
-	}
-
-	return $items;
+	return array_column( wp_mem_mcp_blocks_extract_list_entries( $block ), 'text' );
 }
 
 /**
@@ -1522,16 +1821,118 @@ function wp_mem_mcp_blocks_build_list( array $items_html, bool $ordered = false,
 }
 
 /**
+ * Build a Gutenberg core/list block tree from depth-annotated entries, preserving
+ * nested sublists, per-level ordered flags, and safe inline HTML (#10).
+ *
+ * @param array<int, array{text:string,depth?:int,listOrdered?:bool}> $entries      List entries.
+ * @param bool                                                        $root_ordered Whether root list is ordered.
+ * @param array<string, mixed>                                        $attrs        Optional root block attributes.
+ * @return array<string, mixed>
+ */
+function wp_mem_mcp_blocks_build_list_from_entries( array $entries, bool $root_ordered = false, array $attrs = array() ): array {
+	if ( empty( $entries ) ) {
+		return wp_mem_mcp_blocks_build_list( array( '' ), $root_ordered, $attrs );
+	}
+
+	// Build a tree of nodes clamped to valid nesting depths.
+	$roots      = array();
+	$stack      = array();
+	$prev_depth = 0;
+
+	foreach ( $entries as $idx => $entry ) {
+		$raw_depth = isset( $entry['depth'] ) ? (int) $entry['depth'] : 0;
+		$depth     = max( 0, min( 5, $raw_depth ) );
+		if ( 0 === $idx ) {
+			$depth = 0;
+		} elseif ( $depth > $prev_depth + 1 ) {
+			$depth = $prev_depth + 1;
+		}
+		$prev_depth = $depth;
+
+		$node = array(
+			'text'        => wp_mem_mcp_blocks_sanitize_inline_html( (string) ( $entry['text'] ?? '' ) ),
+			'listOrdered' => ! empty( $entry['listOrdered'] ),
+			'children'    => array(),
+		);
+
+		while ( count( $stack ) > $depth ) {
+			array_pop( $stack );
+		}
+		if ( empty( $stack ) ) {
+			$roots[] = $node;
+			$stack[] = &$roots[ count( $roots ) - 1 ];
+		} else {
+			$parent               = &$stack[ count( $stack ) - 1 ];
+			$parent['children'][] = $node;
+			$child_idx            = count( $parent['children'] ) - 1;
+			$stack[]              = &$parent['children'][ $child_idx ];
+			unset( $parent );
+		}
+	}
+	unset( $stack );
+
+	$build_list = null;
+	$build_list = static function ( array $nodes, bool $ordered, array $list_attrs ) use ( &$build_list ): array {
+		if ( $ordered ) {
+			$list_attrs['ordered'] = true;
+		} else {
+			unset( $list_attrs['ordered'] );
+		}
+		$tag           = $ordered ? 'ol' : 'ul';
+		$open          = '<' . $tag . ' class="wp-block-list"' . wp_mem_mcp_blocks_id_attr( $list_attrs ) . '>';
+		$close         = '</' . $tag . '>';
+		$inner_blocks  = array();
+		$inner_content = array( $open );
+
+		foreach ( $nodes as $node ) {
+			if ( ! empty( $node['children'] ) ) {
+				$child_ordered = ! empty( $node['children'][0]['listOrdered'] );
+				$sub_list      = $build_list( $node['children'], $child_ordered, array() );
+				$inner_blocks[] = array(
+					'blockName'    => 'core/list-item',
+					'attrs'        => array(),
+					'innerBlocks'  => array( $sub_list ),
+					'innerHTML'    => '<li>' . $node['text'] . '</li>',
+					'innerContent' => array( '<li>' . $node['text'], null, '</li>' ),
+				);
+			} else {
+				$li             = '<li>' . $node['text'] . '</li>';
+				$inner_blocks[] = array(
+					'blockName'    => 'core/list-item',
+					'attrs'        => array(),
+					'innerBlocks'  => array(),
+					'innerHTML'    => $li,
+					'innerContent' => array( $li ),
+				);
+			}
+			$inner_content[] = null;
+		}
+		$inner_content[] = $close;
+
+		return array(
+			'blockName'    => 'core/list',
+			'attrs'        => $list_attrs,
+			'innerBlocks'  => $inner_blocks,
+			'innerHTML'    => $open . $close,
+			'innerContent' => $inner_content,
+		);
+	};
+
+	return $build_list( $roots, $root_ordered, $attrs );
+}
+
+/**
  * Build a wp-mem/checklist dynamic block array.
  *
- * @param array<int, array{id?:string,text:string,checked?:bool}> $items Checklist items (text already safe HTML).
- * @param array<string, mixed>                                   $attrs Optional block attributes.
+ * @param array<int, array{id?:string,text:string,checked?:bool,depth?:int,listOrdered?:bool}> $items Checklist items (text already safe HTML).
+ * @param array<string, mixed>                                                                 $attrs Optional block attributes.
  * @return array<string, mixed>
  */
 function wp_mem_mcp_blocks_build_checklist( array $items, array $attrs = array() ): array {
 	$normalized = array();
 	$used_ids   = array();
 	$counter    = 1;
+	$prev_depth = 0;
 
 	foreach ( $items as $item ) {
 		$candidate = isset( $item['id'] ) && is_string( $item['id'] ) ? sanitize_key( $item['id'] ) : '';
@@ -1543,11 +1944,27 @@ function wp_mem_mcp_blocks_build_checklist( array $items, array $attrs = array()
 		}
 		$used_ids[ $candidate ] = true;
 
-		$normalized[] = array(
+		$raw_depth = isset( $item['depth'] ) ? (int) $item['depth'] : 0;
+		$depth     = max( 0, min( 5, $raw_depth ) );
+		if ( empty( $normalized ) ) {
+			$depth = 0;
+		} elseif ( $depth > $prev_depth + 1 ) {
+			$depth = $prev_depth + 1;
+		}
+		$prev_depth = $depth;
+
+		$entry = array(
 			'id'      => $candidate,
 			'text'    => wp_mem_mcp_blocks_sanitize_inline_html( (string) ( $item['text'] ?? '' ) ),
 			'checked' => ! empty( $item['checked'] ),
 		);
+		if ( $depth > 0 ) {
+			$entry['depth'] = $depth;
+			if ( ! empty( $item['listOrdered'] ) ) {
+				$entry['listOrdered'] = true;
+			}
+		}
+		$normalized[] = $entry;
 	}
 
 	if ( empty( $normalized ) ) {
@@ -1559,6 +1976,11 @@ function wp_mem_mcp_blocks_build_checklist( array $items, array $attrs = array()
 	}
 
 	$attrs['items'] = $normalized;
+	if ( empty( $attrs['ordered'] ) ) {
+		unset( $attrs['ordered'] );
+	} else {
+		$attrs['ordered'] = true;
+	}
 	return array(
 		'blockName'    => 'wp-mem/checklist',
 		'attrs'        => $attrs,
@@ -1609,25 +2031,33 @@ function wp_mem_mcp_blocks_build_details( string $summary, array $body_paragraph
 }
 
 /**
- * Build a Gutenberg core/quote block with inner paragraph blocks and optional citation.
+ * Build a Gutenberg core/quote block with inner blocks and optional citation.
  *
- * @param array<int, string>   $paragraphs_html Sanitized inline HTML paragraphs.
- * @param string               $citation        Optional plain citation text.
- * @param array<string, mixed> $attrs           Optional block attributes.
+ * @param array<int, string|array<string, mixed>> $paragraphs_or_blocks Sanitized inline HTML paragraphs or parsed blocks.
+ * @param string                                  $citation             Optional citation text (escaped unless $citation_is_html is true).
+ * @param array<string, mixed>                    $attrs                Optional block attributes.
+ * @param bool                                    $citation_is_html     Whether $citation is already sanitized inline HTML.
  * @return array<string, mixed>
  */
-function wp_mem_mcp_blocks_build_quote( array $paragraphs_html, string $citation = '', array $attrs = array() ): array {
-	if ( empty( $paragraphs_html ) ) {
-		$paragraphs_html = array( '' );
+function wp_mem_mcp_blocks_build_quote( array $paragraphs_or_blocks, string $citation = '', array $attrs = array(), bool $citation_is_html = false ): array {
+	if ( empty( $paragraphs_or_blocks ) ) {
+		$paragraphs_or_blocks = array( '' );
 	}
 
+	$safe_cite     = '' !== trim( $citation )
+		? ( $citation_is_html ? wp_mem_mcp_blocks_sanitize_inline_html( $citation ) : esc_html( $citation ) )
+		: '';
 	$open_tag      = '<blockquote class="wp-block-quote"' . wp_mem_mcp_blocks_id_attr( $attrs ) . '>';
-	$close_tag     = ( '' !== trim( $citation ) ? '<cite>' . esc_html( $citation ) . '</cite>' : '' ) . '</blockquote>';
+	$close_tag     = ( '' !== trim( $safe_cite ) ? '<cite>' . $safe_cite . '</cite>' : '' ) . '</blockquote>';
 	$inner_blocks  = array();
 	$inner_content = array( $open_tag );
 
-	foreach ( $paragraphs_html as $para_html ) {
-		$inner_blocks[]  = wp_mem_mcp_blocks_build_paragraph( $para_html );
+	foreach ( $paragraphs_or_blocks as $entry ) {
+		if ( is_array( $entry ) && isset( $entry['blockName'] ) ) {
+			$inner_blocks[] = $entry;
+		} else {
+			$inner_blocks[] = wp_mem_mcp_blocks_build_paragraph( (string) $entry );
+		}
 		$inner_content[] = null;
 	}
 	$inner_content[] = $close_tag;
@@ -1659,15 +2089,17 @@ function wp_mem_mcp_blocks_build_separator( array $attrs = array() ): array {
 }
 
 /**
- * Build a wp-mem/callout block using the plugin's tone and icon attributes.
+ * Build an InnerBlocks-backed wp-mem/callout block using the plugin's tone, icon,
+ * core color supports, and optional citation attributes (#5, #10).
  *
- * @param string               $inner_html Sanitized inline HTML body.
- * @param string               $tone       Callout tone key.
- * @param string               $icon       Optional callout icon key.
- * @param array<string, mixed> $attrs      Optional extra block attributes.
+ * @param string|array<int, array<string, mixed>> $body_or_blocks Sanitized inline HTML body or nested inner blocks.
+ * @param string                                  $tone           Callout tone key.
+ * @param string                                  $icon           Optional callout icon key.
+ * @param array<string, mixed>                    $attrs          Optional extra block attributes.
+ * @param string                                  $citation_html  Optional sanitized inline HTML citation.
  * @return array<string, mixed>|WP_Error
  */
-function wp_mem_mcp_blocks_build_callout( string $inner_html, string $tone = 'info', string $icon = '', array $attrs = array() ) {
+function wp_mem_mcp_blocks_build_callout( $body_or_blocks, string $tone = 'info', string $icon = '', array $attrs = array(), string $citation_html = '' ) {
 	$tones = function_exists( 'wp_mem_feature_5_callout_tones' )
 		? wp_mem_feature_5_callout_tones()
 		: array(
@@ -1701,13 +2133,41 @@ function wp_mem_mcp_blocks_build_callout( string $inner_html, string $tone = 'in
 	$attrs['icon'] = $icon;
 	unset( $attrs['text'] );
 
-	$html = '<p>' . wp_mem_mcp_blocks_sanitize_inline_html( $inner_html ) . '</p>';
+	if ( '' !== trim( $citation_html ) ) {
+		$attrs['citation'] = wp_mem_mcp_blocks_sanitize_inline_html( $citation_html );
+	} else {
+		unset( $attrs['citation'] );
+	}
+
+	$inner_blocks = array();
+	if ( is_array( $body_or_blocks ) ) {
+		foreach ( $body_or_blocks as $child ) {
+			if ( is_array( $child ) && isset( $child['blockName'] ) ) {
+				$inner_blocks[] = $child;
+			} elseif ( is_string( $child ) ) {
+				$inner_blocks[] = wp_mem_mcp_blocks_build_paragraph( wp_mem_mcp_blocks_sanitize_inline_html( $child ) );
+			}
+		}
+	} else {
+		$inner_blocks[] = wp_mem_mcp_blocks_build_paragraph( wp_mem_mcp_blocks_sanitize_inline_html( (string) $body_or_blocks ) );
+	}
+
+	if ( empty( $inner_blocks ) ) {
+		$inner_blocks[] = wp_mem_mcp_blocks_build_paragraph( '' );
+	}
+
+	$inner_content = array( "\n" );
+	foreach ( $inner_blocks as $_unused ) {
+		$inner_content[] = null;
+		$inner_content[] = "\n";
+	}
+
 	return array(
 		'blockName'    => 'wp-mem/callout',
 		'attrs'        => $attrs,
-		'innerBlocks'  => array(),
-		'innerHTML'    => $html,
-		'innerContent' => array( $html ),
+		'innerBlocks'  => $inner_blocks,
+		'innerHTML'    => '',
+		'innerContent' => $inner_content,
 	);
 }
 
@@ -1938,11 +2398,18 @@ function wp_mem_mcp_blocks_build_from_input( array $input ) {
 			if ( isset( $input['checklistItems'] ) && is_array( $input['checklistItems'] ) ) {
 				foreach ( $input['checklistItems'] as $item ) {
 					if ( is_array( $item ) ) {
-						$items[] = array(
+						$entry = array(
 							'id'      => isset( $item['id'] ) ? (string) $item['id'] : '',
 							'text'    => esc_html( (string) ( $item['text'] ?? '' ) ),
 							'checked' => ! empty( $item['checked'] ),
 						);
+						if ( isset( $item['depth'] ) ) {
+							$entry['depth'] = max( 0, min( 5, (int) $item['depth'] ) );
+						}
+						if ( ! empty( $item['listOrdered'] ) ) {
+							$entry['listOrdered'] = true;
+						}
+						$items[] = $entry;
 					}
 				}
 			} elseif ( isset( $input['items'] ) && is_array( $input['items'] ) ) {
@@ -1957,6 +2424,9 @@ function wp_mem_mcp_blocks_build_from_input( array $input ) {
 					'text'    => esc_html( $text ),
 					'checked' => false,
 				);
+			}
+			if ( ! empty( $input['ordered'] ) ) {
+				$attrs['ordered'] = true;
 			}
 			return wp_mem_mcp_blocks_build_checklist( $items, $attrs );
 
@@ -1991,7 +2461,42 @@ function wp_mem_mcp_blocks_build_from_input( array $input ) {
 		case 'callout':
 			$tone = isset( $input['tone'] ) && '' !== (string) $input['tone'] ? (string) $input['tone'] : (string) ( $defaults['tone'] ?? 'info' );
 			$icon = isset( $input['icon'] ) ? (string) $input['icon'] : '';
-			return wp_mem_mcp_blocks_build_callout( esc_html( $text ), $tone, $icon, $attrs );
+			if ( isset( $input['backgroundColor'] ) && '' !== trim( (string) $input['backgroundColor'] ) ) {
+				$bg_color = wp_mem_mcp_blocks_resolve_color_input( (string) $input['backgroundColor'] );
+				if ( is_wp_error( $bg_color ) ) {
+					return $bg_color;
+				}
+				if ( ! empty( $bg_color['slug'] ) ) {
+					$attrs['backgroundColor'] = $bg_color['slug'];
+				} else {
+					$attrs['style']['color']['background'] = $bg_color['color'];
+				}
+			}
+			if ( isset( $input['textColor'] ) && '' !== trim( (string) $input['textColor'] ) ) {
+				$fg_color = wp_mem_mcp_blocks_resolve_color_input( (string) $input['textColor'] );
+				if ( is_wp_error( $fg_color ) ) {
+					return $fg_color;
+				}
+				if ( ! empty( $fg_color['slug'] ) ) {
+					$attrs['textColor'] = $fg_color['slug'];
+				} else {
+					$attrs['style']['color']['text'] = $fg_color['color'];
+				}
+			}
+			$callout_body = array();
+			if ( isset( $input['body'] ) && is_array( $input['body'] ) && ! empty( $input['body'] ) ) {
+				foreach ( $input['body'] as $para ) {
+					$callout_body[] = esc_html( (string) $para );
+				}
+			} elseif ( isset( $input['body'] ) && is_string( $input['body'] ) && '' !== $input['body'] ) {
+				$callout_body[] = esc_html( $input['body'] );
+			} else {
+				$callout_body[] = esc_html( $text );
+			}
+			$callout_citation = isset( $input['citation'] ) && '' !== trim( (string) $input['citation'] )
+				? esc_html( (string) $input['citation'] )
+				: '';
+			return wp_mem_mcp_blocks_build_callout( $callout_body, $tone, $icon, $attrs, $callout_citation );
 
 		case 'code':
 			$code_text = array_key_exists( 'code', $input ) ? (string) $input['code'] : $text;
@@ -2007,35 +2512,22 @@ function wp_mem_mcp_blocks_build_from_input( array $input ) {
 }
 
 /**
- * Convert Markdown shortcut input into modern Gutenberg block arrays, reusing
- * wp_mem_transfer_markdown_to_blocks when available.
+ * Convert a non-task Markdown chunk into modernized Gutenberg block arrays.
  *
- * @param string $markdown Markdown text.
- * @return array<int, array<string, mixed>>|WP_Error
+ * @param string $chunk Markdown text chunk without unescaped task-list blocks.
+ * @return array<int, array<string, mixed>>
  */
-function wp_mem_mcp_blocks_markdown_to_blocks( string $markdown ) {
-	if ( '' === trim( $markdown ) ) {
-		return new WP_Error(
-			'wp_mem_empty_markdown',
-			__( 'Markdown input cannot be empty.', 'wp-mem' ),
-			array( 'status' => 400 )
-		);
+function wp_mem_mcp_blocks_convert_markdown_chunk( string $chunk ): array {
+	if ( '' === trim( $chunk ) ) {
+		return array();
 	}
 
 	if ( function_exists( 'wp_mem_transfer_markdown_to_blocks' ) ) {
-		$converted = wp_mem_transfer_markdown_to_blocks( $markdown );
+		$converted = wp_mem_transfer_markdown_to_blocks( $chunk );
 		$raw       = isset( $converted['blocks'] ) ? (string) $converted['blocks'] : '';
 		$parsed    = wp_mem_mcp_blocks_parse_top_level( $raw );
 	} else {
-		$parsed = array( wp_mem_mcp_blocks_build_paragraph( esc_html( trim( $markdown ) ) ) );
-	}
-
-	if ( empty( $parsed ) ) {
-		return new WP_Error(
-			'wp_mem_empty_markdown',
-			__( 'Markdown input did not produce any blocks.', 'wp-mem' ),
-			array( 'status' => 400 )
-		);
+		$parsed = array( wp_mem_mcp_blocks_build_paragraph( esc_html( trim( $chunk ) ) ) );
 	}
 
 	// Upgrade legacy list/quote markup from the importer to modern Gutenberg nested blocks.
@@ -2045,8 +2537,8 @@ function wp_mem_mcp_blocks_markdown_to_blocks( string $markdown ) {
 		$attrs = isset( $block['attrs'] ) && is_array( $block['attrs'] ) ? $block['attrs'] : array();
 
 		if ( 'core/list' === $name && empty( $block['innerBlocks'] ) ) {
-			$ordered    = ! empty( $attrs['ordered'] ) || false !== stripos( (string) ( $block['innerHTML'] ?? '' ), '<ol' );
-			$items_html = wp_mem_mcp_blocks_extract_list_items_html( $block );
+			$ordered      = ! empty( $attrs['ordered'] ) || false !== stripos( (string) ( $block['innerHTML'] ?? '' ), '<ol' );
+			$items_html   = wp_mem_mcp_blocks_extract_list_items_html( $block );
 			$modernized[] = wp_mem_mcp_blocks_build_list( $items_html, $ordered, $attrs );
 			continue;
 		}
@@ -2070,6 +2562,152 @@ function wp_mem_mcp_blocks_markdown_to_blocks( string $markdown ) {
 	}
 
 	return $modernized;
+}
+
+/**
+ * Match a Markdown task-list item line (outside fenced code blocks) for #8.
+ *
+ * Recognizes GFM task items (`- [ ] Open`, `- [x] Done`, `* [X] Done`, `- [ ]`) and
+ * standalone task shortcuts (`[] Task`, `[ ] Task`, `[x] Task`, `[X] Task`, `[] `).
+ * Leaves inline markers, no-space markers (`[]NoSpace`, `- [ ]NoSpace`), and escaped
+ * markers (`\[] Task`, `- \[ ] Open`) untouched.
+ *
+ * @param string $line Single raw line.
+ * @return array{checked:bool,label:string}|null
+ */
+function wp_mem_mcp_blocks_match_task_line( string $line ): ?array {
+	if ( preg_match( '/^[ \t]*[-*+][ \t]+\[([ xX]?)\](?:[ \t]+(.*)|[ \t]*)$/', $line, $m ) ) {
+		return array(
+			'checked' => 'x' === strtolower( $m[1] ),
+			'label'   => isset( $m[2] ) ? trim( $m[2] ) : '',
+		);
+	}
+	if ( preg_match( '/^[ \t]*\[([ xX]?)\][ \t]+(.*)$/', $line, $m ) ) {
+		return array(
+			'checked' => 'x' === strtolower( $m[1] ),
+			'label'   => trim( $m[2] ),
+		);
+	}
+	return null;
+}
+
+/**
+ * Unescape Markdown backslash escapes on literal task markers so escaped input
+ * (`\[] Literal`, `\[ ] Literal`, `- \[ ] Literal`, `\- [ ] Literal`) renders as literal text.
+ *
+ * @param string $line Raw Markdown line.
+ * @return string
+ */
+function wp_mem_mcp_blocks_unescape_task_marker( string $line ): string {
+	$line = (string) preg_replace( '/^([ \t]*)\\\\(\[[ xX]?\](?:[ \t]|$))/', '$1$2', $line );
+	$line = (string) preg_replace( '/^([ \t]*[-*+][ \t]+)\\\\(\[[ xX]?\](?:[ \t]|$))/', '$1$2', $line );
+	return $line;
+}
+
+/**
+ * Convert Markdown shortcut input into modern Gutenberg block arrays, mapping
+ * task-list syntax to wp-mem/checklist (#8) and reusing wp_mem_transfer_markdown_to_blocks
+ * for headings, ordinary lists, quotes, dividers, code fences, and paragraphs.
+ *
+ * @param string $markdown Markdown text.
+ * @return array<int, array<string, mixed>>|WP_Error
+ */
+function wp_mem_mcp_blocks_markdown_to_blocks( string $markdown ) {
+	if ( '' === trim( $markdown ) ) {
+		return new WP_Error(
+			'wp_mem_empty_markdown',
+			__( 'Markdown input cannot be empty.', 'wp-mem' ),
+			array( 'status' => 400 )
+		);
+	}
+
+	$normalized   = str_replace( array( "\r\n", "\r" ), "\n", $markdown );
+	$lines        = explode( "\n", $normalized );
+	$total        = count( $lines );
+	$blocks       = array();
+	$buffer       = array();
+	$in_fence     = false;
+	$i            = 0;
+
+	$flush_buffer = static function () use ( &$buffer, &$blocks ): void {
+		if ( empty( $buffer ) ) {
+			return;
+		}
+		$chunk_blocks = wp_mem_mcp_blocks_convert_markdown_chunk( implode( "\n", $buffer ) );
+		foreach ( $chunk_blocks as $cb ) {
+			$blocks[] = $cb;
+		}
+		$buffer = array();
+	};
+
+	while ( $i < $total ) {
+		$line    = $lines[ $i ];
+		$trimmed = trim( $line );
+
+		if ( preg_match( '/^```/', $trimmed ) ) {
+			$in_fence = ! $in_fence;
+			$buffer[] = $line;
+			++$i;
+			continue;
+		}
+
+		if ( $in_fence ) {
+			$buffer[] = $line;
+			++$i;
+			continue;
+		}
+
+		// Handle backslash-escaped leading dash `\- [ ] ...` directly as a literal paragraph.
+		if ( preg_match( '/^[ \t]*\\\\([-*+][ \t]+\[[ xX]?\].*)$/', $line, $esc_dash ) ) {
+			$flush_buffer();
+			$literal  = function_exists( 'wp_mem_transfer_markdown_inline' )
+				? wp_mem_transfer_markdown_inline( $esc_dash[1] )
+				: esc_html( $esc_dash[1] );
+			$blocks[] = wp_mem_mcp_blocks_build_paragraph( wp_mem_mcp_blocks_sanitize_inline_html( $literal ) );
+			++$i;
+			continue;
+		}
+
+		$task = wp_mem_mcp_blocks_match_task_line( $line );
+		if ( null !== $task ) {
+			$flush_buffer();
+			$task_items = array();
+			while ( $i < $total ) {
+				$cur_task = wp_mem_mcp_blocks_match_task_line( $lines[ $i ] );
+				if ( null === $cur_task ) {
+					break;
+				}
+				$label_html   = '' !== $cur_task['label']
+					? ( function_exists( 'wp_mem_transfer_markdown_inline' )
+						? wp_mem_transfer_markdown_inline( $cur_task['label'] )
+						: esc_html( $cur_task['label'] ) )
+					: '';
+				$task_items[] = array(
+					'id'      => 't' . ( count( $task_items ) + 1 ),
+					'text'    => wp_mem_mcp_blocks_sanitize_inline_html( $label_html ),
+					'checked' => $cur_task['checked'],
+				);
+				++$i;
+			}
+			$blocks[] = wp_mem_mcp_blocks_build_checklist( $task_items );
+			continue;
+		}
+
+		$buffer[] = wp_mem_mcp_blocks_unescape_task_marker( $line );
+		++$i;
+	}
+
+	$flush_buffer();
+
+	if ( empty( $blocks ) ) {
+		return new WP_Error(
+			'wp_mem_empty_markdown',
+			__( 'Markdown input did not produce any blocks.', 'wp-mem' ),
+			array( 'status' => 400 )
+		);
+	}
+
+	return $blocks;
 }
 
 /**
@@ -2404,13 +3042,17 @@ function wp_mem_mcp_blocks_edit_inline_html( string $html, array $input, ?string
 					}
 				}
 			} elseif ( 'highlight' === $format ) {
-				$color = wp_mem_mcp_blocks_validate_color( (string) ( $input['color'] ?? '#fff3a3' ) );
-				if ( is_wp_error( $color ) ) {
-					return $color;
+				$hl_attrs = wp_mem_mcp_blocks_resolve_highlight_attrs( $input );
+				if ( is_wp_error( $hl_attrs ) ) {
+					return $hl_attrs;
 				}
-				$el->setAttribute( 'class', 'has-inline-color' );
-				$el->setAttribute( 'style', 'background-color:' . $color );
-				$el->setAttribute( 'data-color', $color );
+				$el->setAttribute( 'class', $hl_attrs['class'] );
+				$el->setAttribute( 'style', $hl_attrs['style'] );
+				if ( null !== $hl_attrs['dataColor'] ) {
+					$el->setAttribute( 'data-color', $hl_attrs['dataColor'] );
+				} else {
+					$el->removeAttribute( 'data-color' );
+				}
 			}
 		}
 
@@ -2436,13 +3078,13 @@ function wp_mem_mcp_blocks_edit_inline_html( string $html, array $input, ?string
 
 	// Action === 'add'.
 	$primary_tag = $matching_tags[0];
-	$color       = '#fff3a3';
+	$hl_attrs    = null;
 	if ( 'highlight' === $format ) {
-		$validated_color = wp_mem_mcp_blocks_validate_color( (string) ( $input['color'] ?? '#fff3a3' ) );
-		if ( is_wp_error( $validated_color ) ) {
-			return $validated_color;
+		$resolved_hl = wp_mem_mcp_blocks_resolve_highlight_attrs( $input );
+		if ( is_wp_error( $resolved_hl ) ) {
+			return $resolved_hl;
 		}
-		$color = $validated_color;
+		$hl_attrs = $resolved_hl;
 	}
 
 	if ( 'link' === $format ) {
@@ -2457,7 +3099,7 @@ function wp_mem_mcp_blocks_edit_inline_html( string $html, array $input, ?string
 		}
 	}
 
-	$make_wrapper = static function () use ( $dom, $primary_tag, $format, $resolved_url, $input, $color ): DOMElement {
+	$make_wrapper = static function () use ( $dom, $primary_tag, $format, $resolved_url, $input, $hl_attrs ): DOMElement {
 		$el = $dom->createElement( $primary_tag );
 		if ( 'link' === $format ) {
 			$el->setAttribute( 'href', (string) $resolved_url );
@@ -2465,10 +3107,12 @@ function wp_mem_mcp_blocks_edit_inline_html( string $html, array $input, ?string
 				$el->setAttribute( 'target', '_blank' );
 				$el->setAttribute( 'rel', 'noopener noreferrer' );
 			}
-		} elseif ( 'highlight' === $format ) {
-			$el->setAttribute( 'class', 'has-inline-color' );
-			$el->setAttribute( 'style', 'background-color:' . $color );
-			$el->setAttribute( 'data-color', $color );
+		} elseif ( 'highlight' === $format && is_array( $hl_attrs ) ) {
+			$el->setAttribute( 'class', $hl_attrs['class'] );
+			$el->setAttribute( 'style', $hl_attrs['style'] );
+			if ( null !== $hl_attrs['dataColor'] ) {
+				$el->setAttribute( 'data-color', $hl_attrs['dataColor'] );
+			}
 		}
 		return $el;
 	};
@@ -2558,6 +3202,13 @@ function wp_mem_mcp_blocks_apply_inline_to_block( array &$block, array $input, ?
 	}
 
 	if ( 'wp-mem/callout' === $name ) {
+		if ( ! empty( $block['innerBlocks'] ) && is_array( $block['innerBlocks'] ) ) {
+			$item_index = isset( $input['itemIndex'] ) ? (int) $input['itemIndex'] : 0;
+			if ( isset( $block['innerBlocks'][ $item_index ] ) ) {
+				return wp_mem_mcp_blocks_apply_inline_to_block( $block['innerBlocks'][ $item_index ], $input, $resolved_url );
+			}
+			return new WP_Error( 'wp_mem_block_not_found', __( 'Target nested block inside callout was not found.', 'wp-mem' ), array( 'status' => 404 ) );
+		}
 		$raw = trim( (string) ( $block['innerHTML'] ?? '' ) );
 		if ( '' !== $raw && preg_match( '~^(\s*<(p)(?:\s[^>]*)?>)(.*)(</\2>\s*)$~isD', $raw ) ) {
 			return $edit_wrapped_tag( $block, '~^(\s*<(p)(?:\s[^>]*)?>)(.*)(</\2>\s*)$~isD' );
@@ -2568,9 +3219,10 @@ function wp_mem_mcp_blocks_apply_inline_to_block( array &$block, array $input, ?
 			return $edited;
 		}
 		unset( $block['attrs']['text'] );
-		$rebuilt               = '<p>' . $edited . '</p>';
-		$block['innerHTML']    = $rebuilt;
-		$block['innerContent'] = array( $rebuilt );
+		$para                  = wp_mem_mcp_blocks_build_paragraph( $edited );
+		$block['innerBlocks']  = array( $para );
+		$block['innerHTML']    = '';
+		$block['innerContent'] = array( "\n", null, "\n" );
 		return true;
 	}
 
@@ -2628,6 +3280,53 @@ function wp_mem_mcp_blocks_apply_inline_to_block( array &$block, array $input, ?
 }
 
 /**
+ * Extract the sanitized inline HTML citation from a core/quote or wp-mem/callout block (#10).
+ *
+ * @param array<string, mixed> $block Parsed block.
+ * @return string
+ */
+function wp_mem_mcp_blocks_extract_citation_html( array $block ): string {
+	$name = (string) ( $block['blockName'] ?? '' );
+	if ( 'core/quote' === $name ) {
+		$raw = (string) ( $block['innerHTML'] ?? '' );
+		if ( preg_match( '/<cite\b[^>]*>(.*?)<\/cite>/is', $raw, $m ) ) {
+			return trim( wp_mem_mcp_blocks_sanitize_inline_html( $m[1] ) );
+		}
+		return '';
+	}
+	if ( 'wp-mem/callout' === $name && isset( $block['attrs']['citation'] ) && is_string( $block['attrs']['citation'] ) ) {
+		return trim( wp_mem_mcp_blocks_sanitize_inline_html( $block['attrs']['citation'] ) );
+	}
+	return '';
+}
+
+/**
+ * Extract child inner blocks from a quote or callout, upgrading legacy HTML paragraphs when needed (#10).
+ *
+ * @param array<string, mixed> $block Parsed quote or callout block.
+ * @return array<int, array<string, mixed>>
+ */
+function wp_mem_mcp_blocks_extract_container_children( array $block ): array {
+	if ( ! empty( $block['innerBlocks'] ) && is_array( $block['innerBlocks'] ) ) {
+		return array_values( $block['innerBlocks'] );
+	}
+	$raw   = (string) ( $block['innerHTML'] ?? '' );
+	$paras = array();
+	if ( preg_match_all( '/<p\b[^>]*>(.*?)<\/p>/is', $raw, $matches ) ) {
+		foreach ( $matches[1] as $p_html ) {
+			$paras[] = wp_mem_mcp_blocks_build_paragraph( wp_mem_mcp_blocks_sanitize_inline_html( $p_html ) );
+		}
+	}
+	if ( empty( $paras ) && isset( $block['attrs']['text'] ) && is_string( $block['attrs']['text'] ) && '' !== $block['attrs']['text'] ) {
+		$paras[] = wp_mem_mcp_blocks_build_paragraph( wp_mem_mcp_blocks_sanitize_inline_html( $block['attrs']['text'] ) );
+	}
+	if ( empty( $paras ) ) {
+		$paras[] = wp_mem_mcp_blocks_build_paragraph( '' );
+	}
+	return $paras;
+}
+
+/**
  * Extract the inner inline HTML from a paragraph, heading, quote, or callout block for transforms.
  *
  * @param array<string, mixed> $block Parsed block.
@@ -2643,16 +3342,7 @@ function wp_mem_mcp_blocks_extract_rich_inner_html( array $block ): string {
 	if ( 'core/heading' === $name && preg_match( '/<h[1-6]\b[^>]*>(.*)<\/h[1-6]>/is', $raw, $m ) ) {
 		return wp_mem_mcp_blocks_sanitize_inline_html( $m[1] );
 	}
-	if ( 'wp-mem/callout' === $name ) {
-		if ( preg_match( '/<p\b[^>]*>(.*)<\/p>/is', $raw, $m ) ) {
-			return wp_mem_mcp_blocks_sanitize_inline_html( $m[1] );
-		}
-		if ( isset( $block['attrs']['text'] ) ) {
-			return wp_mem_mcp_blocks_sanitize_inline_html( (string) $block['attrs']['text'] );
-		}
-		return '';
-	}
-	if ( 'core/quote' === $name ) {
+	if ( 'wp-mem/callout' === $name || 'core/quote' === $name ) {
 		$parts = array();
 		if ( ! empty( $block['innerBlocks'] ) && is_array( $block['innerBlocks'] ) ) {
 			foreach ( $block['innerBlocks'] as $child ) {
@@ -2669,6 +3359,13 @@ function wp_mem_mcp_blocks_extract_rich_inner_html( array $block ): string {
 				$parts[] = wp_mem_mcp_blocks_sanitize_inline_html( $p );
 			}
 		}
+		if ( empty( $parts ) && isset( $block['attrs']['text'] ) && is_string( $block['attrs']['text'] ) ) {
+			$parts[] = wp_mem_mcp_blocks_sanitize_inline_html( $block['attrs']['text'] );
+		}
+		$cite = wp_mem_mcp_blocks_extract_citation_html( $block );
+		if ( '' !== $cite ) {
+			$parts[] = '<cite>' . $cite . '</cite>';
+		}
 		return implode( '<br />', $parts );
 	}
 
@@ -2676,7 +3373,8 @@ function wp_mem_mcp_blocks_extract_rich_inner_html( array $block ): string {
 }
 
 /**
- * Transform one block to a compatible target type, retaining safe inline HTML and applicable stable IDs.
+ * Transform one block to a compatible target type, retaining safe inline HTML, citations,
+ * nested list hierarchy, ordered flags, and applicable stable IDs (#10).
  *
  * @param array<string, mixed> $block       Source block.
  * @param string               $target_type Target shorthand type.
@@ -2740,6 +3438,17 @@ function wp_mem_mcp_blocks_transform_single( array $block, string $target_type, 
 			return wp_mem_mcp_blocks_build_heading( wp_mem_mcp_blocks_extract_rich_inner_html( $block ), $level, $preserved );
 
 		case 'paragraph':
+			if ( in_array( $from, array( 'wp-mem/callout', 'core/quote' ), true ) && ! empty( $block['innerBlocks'] ) && is_array( $block['innerBlocks'] ) ) {
+				foreach ( $block['innerBlocks'] as $child ) {
+					if ( is_array( $child ) && 'core/paragraph' !== ( $child['blockName'] ?? '' ) ) {
+						return new WP_Error(
+							'wp_mem_lossy_transform',
+							__( 'Cannot convert a block with nested non-paragraph content into a single paragraph without losing structure.', 'wp-mem' ),
+							array( 'status' => 400 )
+						);
+					}
+				}
+			}
 			if ( 'core/list' === $from ) {
 				$inner = implode( '<br />', wp_mem_mcp_blocks_extract_list_items_html( $block ) );
 			} else {
@@ -2750,13 +3459,25 @@ function wp_mem_mcp_blocks_transform_single( array $block, string $target_type, 
 		case 'checklist':
 			$items = array();
 			if ( 'core/list' === $from ) {
-				$list_html = wp_mem_mcp_blocks_extract_list_items_html( $block );
-				foreach ( $list_html as $idx => $li_html ) {
-					$items[] = array(
+				$root_ordered = ! empty( $src_attrs['ordered'] )
+					|| false !== stripos( (string) ( $block['innerHTML'] ?? '' ), '<ol' );
+				$entries      = wp_mem_mcp_blocks_extract_list_entries( $block, 0, $root_ordered );
+				foreach ( $entries as $idx => $entry ) {
+					$item = array(
 						'id'      => 't' . ( $idx + 1 ),
-						'text'    => $li_html,
+						'text'    => $entry['text'],
 						'checked' => false,
 					);
+					if ( $entry['depth'] > 0 ) {
+						$item['depth'] = $entry['depth'];
+						if ( ! empty( $entry['listOrdered'] ) ) {
+							$item['listOrdered'] = true;
+						}
+					}
+					$items[] = $item;
+				}
+				if ( $root_ordered ) {
+					$preserved['ordered'] = true;
 				}
 			} else {
 				$items[] = array(
@@ -2768,30 +3489,56 @@ function wp_mem_mcp_blocks_transform_single( array $block, string $target_type, 
 			return wp_mem_mcp_blocks_build_checklist( $items, $preserved );
 
 		case 'list':
-			$ordered = isset( $options['ordered'] ) ? (bool) $options['ordered'] : false;
 			if ( 'wp-mem/checklist' === $from ) {
-				$raw_items  = isset( $src_attrs['items'] ) && is_array( $src_attrs['items'] ) ? $src_attrs['items'] : array();
-				$items_html = array();
+				$ordered   = array_key_exists( 'ordered', $options )
+					? (bool) $options['ordered']
+					: ! empty( $src_attrs['ordered'] );
+				$raw_items = isset( $src_attrs['items'] ) && is_array( $src_attrs['items'] ) ? $src_attrs['items'] : array();
+				$entries   = array();
 				foreach ( $raw_items as $item ) {
 					if ( is_array( $item ) ) {
-						$items_html[] = wp_mem_mcp_blocks_sanitize_inline_html( (string) ( $item['text'] ?? '' ) );
+						$entries[] = array(
+							'text'        => wp_mem_mcp_blocks_sanitize_inline_html( (string) ( $item['text'] ?? '' ) ),
+							'depth'       => isset( $item['depth'] ) ? (int) $item['depth'] : 0,
+							'listOrdered' => ! empty( $item['listOrdered'] ),
+						);
 					}
 				}
-				return wp_mem_mcp_blocks_build_list( $items_html, $ordered, $preserved );
+				return wp_mem_mcp_blocks_build_list_from_entries( $entries, $ordered, $preserved );
 			}
 			if ( 'core/list' === $from ) {
-				$items_html = wp_mem_mcp_blocks_extract_list_items_html( $block );
-				return wp_mem_mcp_blocks_build_list( $items_html, $ordered, $preserved );
+				$ordered = isset( $options['ordered'] ) ? (bool) $options['ordered'] : false;
+				$entries = wp_mem_mcp_blocks_extract_list_entries( $block );
+				return wp_mem_mcp_blocks_build_list_from_entries( $entries, $ordered, $preserved );
 			}
+			$ordered = isset( $options['ordered'] ) ? (bool) $options['ordered'] : false;
 			return wp_mem_mcp_blocks_build_list( array( wp_mem_mcp_blocks_extract_rich_inner_html( $block ) ), $ordered, $preserved );
 
 		case 'callout':
 			$default_tone = 'core/quote' === $from ? 'neutral' : 'info';
 			$tone         = isset( $options['tone'] ) && '' !== (string) $options['tone'] ? (string) $options['tone'] : $default_tone;
 			$icon         = isset( $options['icon'] ) ? (string) $options['icon'] : '';
+			foreach ( array( 'backgroundColor', 'textColor' ) as $color_key ) {
+				if ( ! empty( $src_attrs[ $color_key ] ) && is_string( $src_attrs[ $color_key ] ) ) {
+					$preserved[ $color_key ] = $src_attrs[ $color_key ];
+				}
+			}
+			if ( ! empty( $src_attrs['style']['color'] ) && is_array( $src_attrs['style']['color'] ) ) {
+				$preserved['style']['color'] = $src_attrs['style']['color'];
+			}
+			if ( 'core/quote' === $from ) {
+				$children = wp_mem_mcp_blocks_extract_container_children( $block );
+				$citation = wp_mem_mcp_blocks_extract_citation_html( $block );
+				return wp_mem_mcp_blocks_build_callout( $children, $tone, $icon, $preserved, $citation );
+			}
 			return wp_mem_mcp_blocks_build_callout( wp_mem_mcp_blocks_extract_rich_inner_html( $block ), $tone, $icon, $preserved );
 
 		case 'quote':
+			if ( 'wp-mem/callout' === $from ) {
+				$children = wp_mem_mcp_blocks_extract_container_children( $block );
+				$citation = wp_mem_mcp_blocks_extract_citation_html( $block );
+				return wp_mem_mcp_blocks_build_quote( $children, $citation, $preserved, true );
+			}
 			return wp_mem_mcp_blocks_build_quote( array( wp_mem_mcp_blocks_extract_rich_inner_html( $block ) ), '', $preserved );
 	}
 
@@ -3308,11 +4055,22 @@ function wp_mem_mcp_blocks_exec_format_inline( array $input ) {
 
 	$has_url    = isset( $input['url'] ) && '' !== trim( (string) $input['url'] );
 	$has_target = isset( $input['targetPageId'] ) && absint( $input['targetPageId'] ) > 0;
+	$has_colors = ( isset( $input['color'] ) && '' !== trim( (string) $input['color'] ) )
+		|| ( isset( $input['backgroundColor'] ) && '' !== trim( (string) $input['backgroundColor'] ) )
+		|| ( isset( $input['textColor'] ) && '' !== trim( (string) $input['textColor'] ) );
 
 	if ( 'link' !== $format && ( $has_url || $has_target ) ) {
 		return new WP_Error(
 			'wp_mem_unexpected_link_target',
 			__( 'url and targetPageId may only be provided when format is "link".', 'wp-mem' ),
+			array( 'status' => 400 )
+		);
+	}
+
+	if ( 'highlight' !== $format && $has_colors ) {
+		return new WP_Error(
+			'wp_mem_unexpected_color',
+			__( 'color, backgroundColor, and textColor may only be provided when format is "highlight".', 'wp-mem' ),
 			array( 'status' => 400 )
 		);
 	}
@@ -4133,23 +4891,27 @@ wp_mem_mcp_register(
 		'level'          => array( 'type' => 'integer', 'minimum' => 1, 'maximum' => 6, 'description' => 'Heading level 1-6 (defaults to 2 or slash alias level).' ),
 		'ordered'        => array( 'type' => 'boolean', 'description' => 'Ordered list flag for list blocks.' ),
 		'items'          => wp_mem_mcp_list( wp_mem_mcp_string( 'Plain-text item for list or unchecked checklist item.' ) ),
-		'checklistItems' => wp_mem_mcp_list(
+		'checklistItems'  => wp_mem_mcp_list(
 			wp_mem_mcp_object(
 				array(
-					'id'      => wp_mem_mcp_string( 'Optional stable item ID such as t1.' ),
-					'text'    => wp_mem_mcp_string( 'Task label text.' ),
-					'checked' => array( 'type' => 'boolean', 'description' => 'Initial completion state.' ),
+					'id'          => wp_mem_mcp_string( 'Optional stable item ID such as t1.' ),
+					'text'        => wp_mem_mcp_string( 'Task label text.' ),
+					'checked'     => array( 'type' => 'boolean', 'description' => 'Initial completion state.' ),
+					'depth'       => array( 'type' => 'integer', 'minimum' => 0, 'maximum' => 5, 'description' => 'Optional nesting depth (0-5).' ),
+					'listOrdered' => array( 'type' => 'boolean', 'description' => 'Whether a nested sublist originated from an ordered list.' ),
 				),
 				array( 'text' )
 			)
 		),
-		'summary'        => wp_mem_mcp_string( 'Toggle summary text for details blocks.' ),
-		'body'           => wp_mem_mcp_list( wp_mem_mcp_string( 'Inner paragraph text lines for details or quote blocks.' ) ),
-		'open'           => array( 'type' => 'boolean', 'description' => 'Whether a details toggle starts open.' ),
-		'citation'       => wp_mem_mcp_string( 'Optional citation text for quote blocks.' ),
-		'tone'           => wp_mem_mcp_string( 'Callout tone.', array( 'info', 'warning', 'success', 'danger', 'neutral' ) ),
-		'icon'           => wp_mem_mcp_string( 'Callout icon.', array( 'info', 'alert', 'check', 'note' ) ),
-		'code'           => wp_mem_mcp_string( 'Literal code text for code blocks; whitespace, angle brackets and entities are preserved verbatim.' ),
+		'summary'         => wp_mem_mcp_string( 'Toggle summary text for details blocks.' ),
+		'body'            => wp_mem_mcp_list( wp_mem_mcp_string( 'Inner paragraph text lines for details, quote, or callout blocks.' ) ),
+		'open'            => array( 'type' => 'boolean', 'description' => 'Whether a details toggle starts open.' ),
+		'citation'        => wp_mem_mcp_string( 'Optional citation text for quote or callout blocks.' ),
+		'tone'            => wp_mem_mcp_string( 'Callout tone.', array( 'info', 'warning', 'success', 'danger', 'neutral' ) ),
+		'icon'            => wp_mem_mcp_string( 'Callout icon.', array( 'info', 'alert', 'check', 'note' ) ),
+		'backgroundColor' => wp_mem_mcp_string( 'Optional WordPress palette slug or safe CSS color for callout background.' ),
+		'textColor'       => wp_mem_mcp_string( 'Optional WordPress palette slug or safe CSS color for callout text.' ),
+		'code'            => wp_mem_mcp_string( 'Literal code text for code blocks; whitespace, angle brackets and entities are preserved verbatim.' ),
 	),
 	array( 'pageId' ),
 	'wp_mem_mcp_blocks_exec_insert_block',
@@ -4190,10 +4952,12 @@ wp_mem_mcp_register(
 		'items'          => wp_mem_mcp_list(
 			wp_mem_mcp_object(
 				array(
-					'id'      => wp_mem_mcp_string(),
-					'text'    => wp_mem_mcp_string(),
-					'html'    => wp_mem_mcp_string(),
-					'checked' => array( 'type' => 'boolean' ),
+					'id'          => wp_mem_mcp_string(),
+					'text'        => wp_mem_mcp_string(),
+					'html'        => wp_mem_mcp_string(),
+					'checked'     => array( 'type' => 'boolean' ),
+					'depth'       => array( 'type' => 'integer', 'minimum' => 0, 'maximum' => 5 ),
+					'listOrdered' => array( 'type' => 'boolean' ),
 				)
 			)
 		),
@@ -4204,7 +4968,7 @@ wp_mem_mcp_register(
 	'insert-markdown-blocks',
 	array( 8 ),
 	'Insert blocks from Markdown shortcuts',
-	'Convert Markdown prefixes (# headings, - bullet lists, 1. numbered lists, > quotes) into editable Gutenberg blocks at a requested position while keeping non-markers (such as ##NoSpace) literal and preserving existing blocks.',
+	'Convert Markdown prefixes (# headings, - bullet lists, 1. numbered lists, - [ ] / - [x] / [] / [x] task checklists, > quotes) into editable Gutenberg blocks at a requested position while keeping non-markers (such as ##NoSpace, inline [] markers, or escaped \\[] markers) literal and preserving existing blocks. Note: > creates a Quote in WordPress; use insert-block with /toggle or type "details" for collapsible toggles.',
 	'write',
 	array(
 		'pageId'   => wp_mem_mcp_id( 'Editable document ID.' ),
@@ -4243,7 +5007,9 @@ wp_mem_mcp_register(
 		'url'          => wp_mem_mcp_string( 'Safe destination URL (http, https, mailto, tel, or relative path) when adding or updating an external link.' ),
 		'targetPageId' => wp_mem_mcp_id( 'Readable workspace page ID when adding or retargeting an internal page link.' ),
 		'newTab'       => array( 'type' => 'boolean', 'description' => 'Optional flag to open a link in a new tab with rel="noopener noreferrer".' ),
-		'color'        => wp_mem_mcp_string( 'Optional CSS highlight color (hex, rgb/rgba, or named color) for highlight format.' ),
+		'color'           => wp_mem_mcp_string( 'Optional CSS highlight background color or WordPress palette slug for highlight format.' ),
+		'backgroundColor' => wp_mem_mcp_string( 'Optional CSS highlight background color or WordPress palette slug for highlight format.' ),
+		'textColor'       => wp_mem_mcp_string( 'Optional foreground text color (WordPress palette slug or safe CSS color) for highlight format; omit color/backgroundColor for text-color-only marks.' ),
 		'itemIndex'    => array( 'type' => 'integer', 'minimum' => 0, 'description' => 'Optional 0-based inner item index for list, quote, or checklist blocks.' ),
 		'itemId'       => wp_mem_mcp_string( 'Optional checklist item ID when targeting a wp-mem/checklist block.' ),
 		'version'      => wp_mem_mcp_string( 'Optional content version token for stale-change detection.' ),
@@ -4351,7 +5117,7 @@ wp_mem_mcp_register(
 	'transform-block',
 	array( 10 ),
 	'Convert a block to a compatible workspace type',
-	'Transform a single block into a compatible type (paragraph <-> heading, list <-> checklist, quote <-> callout, and related text conversions) while retaining safe inline links, text, and applicable stable IDs. Rejects incompatible conversions such as separator without saving.',
+	'Transform a single block into a compatible type (paragraph <-> heading, list <-> checklist preserving nesting and ordered state, quote <-> callout preserving nested paragraphs and citations, and related text conversions) while retaining safe inline links, emphasis, text, and applicable stable IDs. Rejects incompatible or lossy conversions (such as separator or callouts with non-paragraph children to paragraph) without saving.',
 	'write',
 	array(
 		'pageId'     => wp_mem_mcp_id( 'Editable document ID.' ),

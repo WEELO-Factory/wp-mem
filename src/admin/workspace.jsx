@@ -40,7 +40,7 @@ import {
     upload,
 } from '@wordpress/icons';
 import { frameState, isWorkspaceEmpty } from './frame.mjs';
-import { databaseAccessGuidance, sharedPageGuidance } from './commands.mjs';
+import { databaseAccessGuidance, sharedPageGuidance, shouldRouteSidebarToggle } from './commands.mjs';
 import {
     disclosureKeyAction,
     favoriteRows,
@@ -172,10 +172,27 @@ function Navigation({ dismiss }) {
         const node = document.getElementById('wp-mem-switch');
         if (!node) return;
         native.current.append(node);
+        const syncReturnHash = () => {
+            const hash = window.location.hash || '';
+            for (const input of node.querySelectorAll('input[name="wp_mem_return_hash"]')) {
+                input.value = hash;
+            }
+        };
+        syncReturnHash();
+        node.addEventListener('submit', syncReturnHash, true);
         return () => {
+            node.removeEventListener('submit', syncReturnHash, true);
             app.root.after(node);
         };
     }, [app]);
+    useEffect(() => {
+        const node = document.getElementById('wp-mem-switch');
+        if (!node) return;
+        const hash = window.location.hash || '';
+        for (const input of node.querySelectorAll('input[name="wp_mem_return_hash"]')) {
+            input.value = hash;
+        }
+    }, [route]);
     const pages = tree.data?.pages || [];
     const sections = partitionPages(pages);
     const favorites = favoriteRows({ pinItems: tree.data?.pinItems, current });
@@ -664,9 +681,21 @@ function Shell({ app, ready }) {
     useEffect(() => {
         const keydown = (event) => {
             if (
-                event.key === '\\' &&
-                (event.metaKey || event.ctrlKey) &&
-                !event.target.matches?.('input, textarea, [contenteditable]')
+                shouldRouteSidebarToggle({
+                    defaultPrevented: event.defaultPrevented,
+                    isComposing: event.isComposing,
+                    key: event.key,
+                    code: event.code,
+                    keyCode: event.keyCode,
+                    metaKey: event.metaKey,
+                    ctrlKey: event.ctrlKey,
+                    altKey: event.altKey,
+                    shiftKey: event.shiftKey,
+                    target: event.target,
+                    hasOpenOverlay: Boolean(
+                        document.querySelector('[role="dialog"]:not(.wm-sidebar-modal), [role="menu"]')
+                    ),
+                })
             ) {
                 event.preventDefault();
                 toggle('toggle');
@@ -704,7 +733,7 @@ function Shell({ app, ready }) {
         <Workspace.Provider value={context}>
             {compact
                 ? drawer.open && (
-                      <Modal title="Workspace" onRequestClose={() => toggle('close')}>
+                      <Modal className="wm-sidebar-modal" title="Workspace" onRequestClose={() => toggle('close')}>
                           <Navigation dismiss={() => toggle('close')} />
                       </Modal>
                   )

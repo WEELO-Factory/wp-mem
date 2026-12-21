@@ -30,6 +30,15 @@ function normalizeListItemForChecklist(item) {
     if (Array.isArray(item.links)) {
         result.links = structuredClone(item.links);
     }
+    if (Number.isInteger(item.depth) && item.depth > 0) {
+        result.depth = item.depth;
+    }
+    if (item.listOrdered) {
+        result.listOrdered = true;
+    }
+    if (Array.isArray(item.children) && item.children.length > 0) {
+        result.children = item.children.map((child) => normalizeListItemForChecklist(child));
+    }
     result.checked = Boolean(item.checked);
     return result;
 }
@@ -44,6 +53,15 @@ function normalizeChecklistItemForList(item) {
     if (Array.isArray(item.links)) {
         result.links = structuredClone(item.links);
     }
+    if (Number.isInteger(item.depth) && item.depth > 0) {
+        result.depth = item.depth;
+    }
+    if (item.listOrdered) {
+        result.listOrdered = true;
+    }
+    if (Array.isArray(item.children) && item.children.length > 0) {
+        result.children = item.children.map((child) => normalizeChecklistItemForList(child));
+    }
     return result;
 }
 
@@ -56,15 +74,22 @@ function buildTextTarget(source, targetType, options) {
     if (targetType === 'heading') {
         base.level = clampHeadingLevel(options.level ?? source.level ?? 2);
     } else if (targetType === 'callout') {
-        const tone = options.tone ?? source.tone ?? 'info';
+        const tone = options.tone ?? source.tone ?? (source.type === 'quote' ? 'neutral' : 'info');
         base.tone = tone;
         base.icon = options.icon ?? source.icon ?? DEFAULT_CALLOUT_ICONS[tone] ?? 'info';
     }
 
     base.text = source.text ?? '';
 
-    if (targetType === 'quote' && (options.citation !== undefined || source.citation !== undefined)) {
+    if (
+        (targetType === 'quote' || targetType === 'callout') &&
+        (options.citation !== undefined || source.citation !== undefined)
+    ) {
         base.citation = options.citation ?? source.citation;
+    }
+
+    if (Array.isArray(source.paragraphs) && (targetType === 'callout' || targetType === 'quote')) {
+        base.paragraphs = structuredClone(source.paragraphs);
     }
 
     if (Array.isArray(source.links)) {
@@ -182,14 +207,18 @@ export function convertBlock({ block, targetType, options = {} } = {}) {
         const items = Array.isArray(original.items)
             ? original.items.map((item) => normalizeListItemForChecklist(item))
             : [];
+        const converted = {
+            id: original.id,
+            type: 'checklist',
+            items,
+        };
+        if (original.ordered) {
+            converted.ordered = true;
+        }
         return {
             ok: true,
             error: null,
-            block: {
-                id: original.id,
-                type: 'checklist',
-                items,
-            },
+            block: converted,
         };
     }
 
@@ -197,13 +226,15 @@ export function convertBlock({ block, targetType, options = {} } = {}) {
         const items = Array.isArray(original.items)
             ? original.items.map((item) => normalizeChecklistItemForList(item))
             : [];
+        const ordered =
+            options.ordered !== undefined ? Boolean(options.ordered) : Boolean(original.ordered);
         return {
             ok: true,
             error: null,
             block: {
                 id: original.id,
                 type: 'list',
-                ordered: Boolean(options.ordered),
+                ordered,
                 items,
             },
         };

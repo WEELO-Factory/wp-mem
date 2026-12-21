@@ -19,6 +19,7 @@ import {
     normalizeSearchFilters,
     searchDateRangeError,
     searchResultNavigation,
+    shouldRouteSidebarToggle,
 } from '../src/admin/commands.mjs';
 import { casesFor } from './support/unit.mjs';
 
@@ -510,6 +511,102 @@ test('#39 readers can find page and database access instructions by searching he
     const [topic] = filterCommands(buildHelpTopics({ canCreate: false }), 'shared');
     assert.equal(topic?.id, 'sharing');
     assert.match(topic.steps.join(' '), /under Shared in the sidebar.*Ask the page owner.*site administrator/);
+});
+
+test('#17 shouldRouteSidebarToggle routes Ctrl/Cmd+\\ from canvas while ignoring inputs, composition, open menus, and editor shortcuts', () => {
+    assert.equal(shouldRouteSidebarToggle({ key: '\\', ctrlKey: true }), true);
+    assert.equal(shouldRouteSidebarToggle({ key: '\\', metaKey: true }), true);
+    assert.equal(
+        shouldRouteSidebarToggle({
+            key: '\\',
+            ctrlKey: true,
+            target: { tagName: 'P', isContentEditable: true, getAttribute: () => null, closest: () => null },
+        }),
+        true,
+    );
+    // Ordinary text input & form controls must not be hijacked.
+    assert.equal(shouldRouteSidebarToggle({ key: '\\' }), false);
+    assert.equal(shouldRouteSidebarToggle({ key: '|', ctrlKey: true, shiftKey: true }), false);
+    assert.equal(shouldRouteSidebarToggle({ key: '\\', ctrlKey: true, altKey: true }), false);
+    assert.equal(shouldRouteSidebarToggle({ key: 'k', ctrlKey: true }), false);
+    assert.equal(shouldRouteSidebarToggle({ key: 'z', ctrlKey: true }), false);
+    assert.equal(shouldRouteSidebarToggle({ key: 's', ctrlKey: true }), false);
+    assert.equal(shouldRouteSidebarToggle({ key: 'Escape' }), false);
+    assert.equal(
+        shouldRouteSidebarToggle({ key: '\\', ctrlKey: true, target: { tagName: 'INPUT' } }),
+        false,
+    );
+    assert.equal(
+        shouldRouteSidebarToggle({ key: '\\', ctrlKey: true, target: { tagName: 'TEXTAREA' } }),
+        false,
+    );
+    assert.equal(
+        shouldRouteSidebarToggle({
+            key: '\\',
+            ctrlKey: true,
+            target: { tagName: 'DIV', getAttribute: () => 'combobox' },
+        }),
+        false,
+    );
+    // IME composition and open menus/dialogs block routing.
+    assert.equal(shouldRouteSidebarToggle({ key: '\\', ctrlKey: true, isComposing: true }), false);
+    assert.equal(shouldRouteSidebarToggle({ key: 'Process', ctrlKey: true, keyCode: 229 }), false);
+    assert.equal(shouldRouteSidebarToggle({ key: '\\', ctrlKey: true, hasOpenOverlay: true }), false);
+    assert.equal(shouldRouteSidebarToggle({ key: '\\', ctrlKey: true, defaultPrevented: true }), false);
+
+    // Help documents both sidebar toggle (embedded editor) and table cell navigation/exit.
+    const shortcuts = buildHelpTopics({ canCreate: true, isMac: false }).find(({ id }) => id === 'shortcuts');
+    assert.ok(shortcuts.shortcuts.some((s) => s.keys === 'Ctrl+\\' && /embedded editor/i.test(s.label)));
+    assert.ok(shortcuts.shortcuts.some((s) => s.keys === 'Tab / Shift+Tab' && /leave the table/i.test(s.label)));
+});
+
+test('#18 PHP high-contrast redirect helper preserves active workspace routes and rejects unsafe targets', () => {
+    const file = fileURLToPath(new URL('../includes/features/18.php', import.meta.url));
+    const run = (payload) =>
+        JSON.parse(
+            execFileSync(
+                'php',
+                [
+                    '-r',
+                    `
+                    define('ABSPATH', dirname($argv[1], 3) . '/');
+                    require $argv[1];
+                    $input = json_decode(stream_get_contents(STDIN), true, 512, JSON_THROW_ON_ERROR);
+                    echo json_encode([
+                        'hash' => wp_mem_feature_18_sanitize_return_hash($input['hash'] ?? ''),
+                        'redirect' => wp_mem_feature_18_resolve_redirect($input['referer'] ?? '', $input['hash'] ?? '', $input['fallback'] ?? 'https://example.test/'),
+                    ], JSON_THROW_ON_ERROR);
+                    `,
+                    file,
+                ],
+                { input: JSON.stringify(payload), encoding: 'utf8' }
+            )
+        );
+
+    assert.deepEqual(run({ referer: 'https://example.test/', hash: '#/read/42' }), {
+        hash: '#/read/42',
+        redirect: 'https://example.test/#/read/42',
+    });
+    assert.deepEqual(run({ referer: 'https://example.test/page/#old', hash: '#/edit/42' }), {
+        hash: '#/edit/42',
+        redirect: 'https://example.test/page/#/edit/42',
+    });
+    assert.deepEqual(run({ referer: 'https://example.test/', hash: '#/database/17/board' }), {
+        hash: '#/database/17/board',
+        redirect: 'https://example.test/#/database/17/board',
+    });
+    assert.deepEqual(run({ referer: 'https://example.test/', hash: '#section-2' }), {
+        hash: '#section-2',
+        redirect: 'https://example.test/#section-2',
+    });
+    assert.deepEqual(run({ referer: 'https://example.test/', hash: '#/read/42\r\nLocation: https://evil.test' }), {
+        hash: '',
+        redirect: 'https://example.test/',
+    });
+    assert.deepEqual(run({ referer: 'https://example.test/', hash: '#<script>' }), {
+        hash: '',
+        redirect: 'https://example.test/',
+    });
 });
 
 test('#33 capture help explains the draft destination and access only to people who can capture', () => {

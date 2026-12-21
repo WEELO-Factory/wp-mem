@@ -1282,9 +1282,13 @@ $editor_cmd_ids = array_column( $editor_cmds['commands'], 'id' );
 mcp_assert( in_array( 'search', $editor_cmd_ids, true ), '#17 editor sees search shortcut' );
 mcp_assert( in_array( 'quick-capture', $editor_cmd_ids, true ), '#17 editor sees quick-capture shortcut' );
 mcp_assert( in_array( 'insert-block', $editor_cmd_ids, true ), '#17 editor sees insert-block shortcut' );
+mcp_assert( in_array( 'table-cell-navigation', $editor_cmd_ids, true ), '#14/#17 editor sees table cell navigation and exit shortcut' );
 mcp_assert( in_array( 'format-bold', $editor_cmd_ids, true ), '#17 editor sees format-bold shortcut' );
 mcp_assert( in_array( 'save-page', $editor_cmd_ids, true ), '#17 editor sees save-page shortcut' );
 mcp_assert( in_array( 'undo', $editor_cmd_ids, true ), '#17 editor sees undo shortcut' );
+
+$sidebar_lookup = mcp_call( 'get-command-guide', array( 'query' => 'sidebar' ) );
+mcp_assert( 1 === $sidebar_lookup['total'] && 'toggle-sidebar' === $sidebar_lookup['commands'][0]['id'] && str_contains( $sidebar_lookup['commands'][0]['description'], 'embedded editor' ), '#17 toggle-sidebar command documents embedded editor routing' );
 
 // Look up a shortcut by query ("Ctrl+S" / "undo") and verify operational equivalents.
 $undo_lookup = mcp_call( 'get-command-guide', array( 'query' => 'undo' ) );
@@ -1304,6 +1308,7 @@ mcp_assert( in_array( 'jump-to-page', $reader_cmd_ids, true ), '#17 reader sees 
 mcp_assert( ! in_array( 'quick-capture', $reader_cmd_ids, true ), '#17 reader excluded from quick-capture command' );
 mcp_assert( ! in_array( 'new-page', $reader_cmd_ids, true ), '#17 reader excluded from new-page command' );
 mcp_assert( ! in_array( 'insert-block', $reader_cmd_ids, true ), '#17 reader excluded from insert-block command' );
+mcp_assert( ! in_array( 'table-cell-navigation', $reader_cmd_ids, true ), '#14/#17 reader excluded from table cell editing command' );
 mcp_assert( ! in_array( 'format-bold', $reader_cmd_ids, true ), '#17 reader excluded from format-bold command' );
 mcp_assert( ! in_array( 'save-page', $reader_cmd_ids, true ), '#17 reader excluded from save-page command' );
 mcp_assert( ! in_array( 'undo', $reader_cmd_ids, true ), '#17 reader excluded from undo command' );
@@ -1376,6 +1381,7 @@ mcp_assert( ! in_array( 'wp-mem/create-database', $reader_help_cap['topics'][0][
 $reader_help_keys = mcp_call( 'get-workspace-help', array( 'topic' => 'shortcuts', 'platform' => 'mac' ) );
 $reader_key_labels = array_column( $reader_help_keys['topics'][0]['shortcuts'], 'label' );
 mcp_assert( ! in_array( 'Open Quick capture (note or task)', $reader_key_labels, true ), '#39 reader shortcuts omit Quick capture' );
+mcp_assert( in_array( 'Toggle workspace sidebar (works in the embedded editor too)', $reader_key_labels, true ), '#17 workspace help documents embedded editor sidebar shortcut' );
 mcp_assert( in_array( 'wp-mem/get-command-guide', $reader_help_keys['topics'][0]['registeredAbilities'], true ), '#39 shortcuts topic references live get-command-guide ability' );
 
 // Reader on a view-only page omits Import, Share, and Discuss instructions, and is denied private pageId.
