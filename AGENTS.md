@@ -9,6 +9,15 @@ Use the **Status** field on the [WEELO-Factory project](https://github.com/orgs/
 - **Todo** is the queue for agents. Pick up issues only from **Todo**. If the queue is empty, leave the backlog alone.
 - **In Progress** is for active work. Before starting, move the issue from **Todo** to **In Progress** and verify the new status on the board. Keep it there while you work on it.
 
+## Update the roadmap at each handoff
+
+Read the live project **Status** before editing a card. Record one concrete **Next step** and verify the saved fields. The hourly T3 check catches missed updates, but the person or agent doing the work owns the handoff.
+
+- **Pause** — Return approved, unfinished work to **Todo** with the blocker or next action. Keep active reviews in **In Progress**.
+- **Merge** — For work awaiting QA, put `Covers #12, #34` on its own line in the PR body. Once the full change reaches `main`, move each covered issue to **Needs QA** with the PR number and a specific check. Leave the issue open.
+- **QA** — Move an assigned check to **In Progress** while testing. Return paused checks to **Needs QA** and failed checks to **Todo** with a reproduction. Record the evidence and follow the [parity sign-off steps](README.md#update-parity) where applicable. Close accepted work as completed, then verify **Done**. Moving an open card to **Done** can close the issue.
+- **Partial delivery** — When a distinct part passes, keep the evidence on the original issue and file the remaining work separately. Link both ways, retain the Notion feature link where applicable and keep the gap label on the unresolved issue. Verify **Backlog** first. Paolo has approved returning the remaining scope of an existing **Todo** item to **Todo**. Leave any new scope in **Backlog**. Close only the tested part.
+
 ## Build on WordPress core
 
 Use core primitives and components wherever possible. Start with posts, metadata, revisions, capabilities and the block editor. For UI, compose WordPress components, icons, DataViews and DataForm using their existing props and styles.
