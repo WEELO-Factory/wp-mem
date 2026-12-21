@@ -756,7 +756,7 @@ wp_mem_mcp_register(
 	'import-content',
 	array( 70, 71, 72 ),
 	'Import a file or Notion ZIP into the workspace',
-	'Import a Notion ZIP archive (preserving page hierarchy, CSV databases, verified attachments and rewritten internal links), Markdown file, plain-text file, or typed CSV database. New pages default to draft (or private for publishers), never public. Returns created IDs, accepted/rejected CSV rows, errors and warnings.',
+	trim( 'Import a Notion ZIP archive (preserving page hierarchy, CSV databases, verified attachments and rewritten internal links), Markdown file, plain-text file, or typed CSV database. New pages default to draft (or private for publishers), never public. Returns created IDs, accepted/rejected CSV rows, errors and warnings. ' . wp_mem_media_upload_warning() ),
 	'write',
 	array(
 		'filename'      => wp_mem_mcp_string( 'Plain filename with supported extension (.zip, .md, .markdown, .txt, .text, .csv). Path separators and URLs are rejected.' ),
