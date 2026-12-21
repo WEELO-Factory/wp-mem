@@ -1,20 +1,20 @@
 # wp-mem · Notion parity
 
-[wp-mem 0.0.8](https://github.com/WEELO-Factory/wp-mem/tree/c1bec4c19b029c8597c4da8019383954b0ba342f) · 2026-12-21 12:24 UTC · [Refresh runs](https://github.com/WEELO-Factory/wp-mem/actions/workflows/parity.yml) · [History](https://github.com/WEELO-Factory/wp-mem/commits/parity/) · [Download interactive dashboard](https://github.com/WEELO-Factory/wp-mem/raw/refs/heads/parity/index.html)
+[wp-mem 0.0.8](https://github.com/WEELO-Factory/wp-mem/tree/c1bec4c19b029c8597c4da8019383954b0ba342f) · 2026-12-21 12:25 UTC · [Refresh runs](https://github.com/WEELO-Factory/wp-mem/actions/workflows/parity.yml) · [History](https://github.com/WEELO-Factory/wp-mem/commits/parity/) · [Download interactive dashboard](https://github.com/WEELO-Factory/wp-mem/raw/refs/heads/parity/index.html)
 
-**21 of 326 verified** · 88 features tracked · 70 issues completed · 162/255 QA checks confirmed
+**22 of 326 verified** · 88 features tracked · 67 issues completed · 159/255 QA checks confirmed
 
 ![Parity status by scope, with exact counts in the following table](overview.svg)
 
 | Scope | Features | Verified | Needs QA | Open | Gap | Untracked |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| All features | 326 | **21** | 49 | 0 | 18 | 238 |
-| Launch | 88 | **21** | 49 | 0 | 18 | 0 |
-| Must-have | 73 | **21** | 34 | 0 | 18 | 0 |
+| All features | 326 | **22** | 45 | 0 | 21 | 238 |
+| Launch | 88 | **22** | 45 | 0 | 21 | 0 |
+| Must-have | 73 | **22** | 30 | 0 | 21 | 0 |
 | Nice-to-have | 185 | **0** | 0 | 0 | 0 | 185 |
 | Settings & admin | 68 | **0** | 15 | 0 | 0 | 53 |
 
-Launch combines must-haves and launch settings. It overlaps the other groups. **21/88 launch features verified.** [Browse launch settings](#launch-queue) · [Must-haves](#must-have--73) · [Full catalog](https://github.com/WEELO-Factory/wp-mem/blob/main/FEATURES.md)
+Launch combines must-haves and launch settings. It overlaps the other groups. **22/88 launch features verified.** [Browse launch settings](#launch-queue) · [Must-haves](#must-have--73) · [Full catalog](https://github.com/WEELO-Factory/wp-mem/blob/main/FEATURES.md)
 
 **Test run** · 496 passed · 0 failed · 0 skipped. Of those, 442 passing tests link directly to catalog issues. [See the tests](https://github.com/WEELO-Factory/wp-mem/tree/c1bec4c19b029c8597c4da8019383954b0ba342f/tests)
 
@@ -37,6 +37,9 @@ A completed issue needs a passing test, completed QA checklist and `parity:verif
 | [143](https://www.notion.com/product/all-features#feature-4ZRlyqZkohewCJtWkxE3E8) | In-product help and documentation | Gap | [Yes](https://wordpress.org/documentation/article/dashboard-screen/) | 5/5 | 2/3 | [#39](https://github.com/WEELO-Factory/wp-mem/issues/39) |
 | [151](https://www.notion.com/product/all-features#feature-3AlBZ5WaDsArCI3LCFaguq) | Place a database inside a document | Gap | [Partial](https://wordpress.org/documentation/article/query-loop-block/) | 4/4 | 3/3 | [#43](https://github.com/WEELO-Factory/wp-mem/issues/43) |
 | [163](https://www.notion.com/product/all-features#feature-1pg82mH8kfyyvoOvxGFAvf) | Show a linked view of an existing database | Gap | [Partial](https://wordpress.org/documentation/article/query-loop-block/) | 4/4 | 3/3 | [#44](https://github.com/WEELO-Factory/wp-mem/issues/44) |
+| [293](https://www.notion.com/product/all-features#feature-2Cby2QuB3vDokxHd3IHQW0) | View records in an editable table | Gap | [Partial](https://github.com/WordPress/WordPress/blob/7.2/wp-includes/view-config.php#L213-L344) | 4/4 | 0/2 | [#45](https://github.com/WEELO-Factory/wp-mem/issues/45) |
+| [045](https://www.notion.com/product/all-features#feature-017hIBOxTFwqatcDOYMcc3) | Kanban board grouped by status | Gap | [No](https://github.com/WordPress/WordPress/blob/7.2/wp-includes/view-config.php#L213-L344) | 4/4 | 2/3 | [#47](https://github.com/WEELO-Factory/wp-mem/issues/47) |
+| [056](https://www.notion.com/product/all-features#feature-183OdrCvuL5bqbd1km9B6d) | Plot dated records on a calendar | Gap | [No](https://wordpress.org/documentation/article/calendar-block/) | 4/4 | 3/3 | [#48](https://github.com/WEELO-Factory/wp-mem/issues/48) |
 | [093](https://www.notion.com/product/all-features#feature-6NIci3yU4Pj52I668UwBJG) | Find a record within one database | Gap | [Partial](https://wordpress.org/documentation/article/pages-screen/) | 4/4 | 1/2 | [#53](https://github.com/WEELO-Factory/wp-mem/issues/53) |
 | [244](https://www.notion.com/product/all-features#feature-6MoXJ1U9BzE5yyQrR8aHDq) | Link records across databases | Gap | [No](https://wordpress.org/documentation/article/assign-custom-fields/) | 4/4 | 2/3 | [#54](https://github.com/WEELO-Factory/wp-mem/issues/54) |
 | [307](https://www.notion.com/product/all-features#feature-3lmWAHYr6EwFPUhLlbDSuL) | Show a relationship from both ends | Gap | [No](https://wordpress.org/documentation/article/assign-custom-fields/) | 4/4 | 1/2 | [#55](https://github.com/WEELO-Factory/wp-mem/issues/55) |
@@ -102,7 +105,7 @@ Every launch feature has an issue.
 </details>
 
 <details>
-<summary><strong>Databases and project tracking</strong> · 5/19 verified · 19 tracked</summary>
+<summary><strong>Databases and project tracking</strong> · 6/19 verified · 19 tracked</summary>
 
 | Notion | Feature | Status | WP core | Tests passed | QA checks | GitHub |
 | --- | --- | --- | --- | ---: | ---: | --- |
@@ -111,10 +114,10 @@ Every launch feature has an issue.
 | [134](https://www.notion.com/product/all-features#feature-4pROzSHB7S4Dt6Ojcfncf) | Open a database as its own page | Verified | [No](https://github.com/WordPress/WordPress/blob/7.2/wp-includes/view-config.php#L213-L344) | 8/8 | 3/3 | [#42](https://github.com/WEELO-Factory/wp-mem/issues/42) |
 | [151](https://www.notion.com/product/all-features#feature-3AlBZ5WaDsArCI3LCFaguq) | Place a database inside a document | Gap | [Partial](https://wordpress.org/documentation/article/query-loop-block/) | 4/4 | 3/3 | [#43](https://github.com/WEELO-Factory/wp-mem/issues/43) |
 | [163](https://www.notion.com/product/all-features#feature-1pg82mH8kfyyvoOvxGFAvf) | Show a linked view of an existing database | Gap | [Partial](https://wordpress.org/documentation/article/query-loop-block/) | 4/4 | 3/3 | [#44](https://github.com/WEELO-Factory/wp-mem/issues/44) |
-| [293](https://www.notion.com/product/all-features#feature-2Cby2QuB3vDokxHd3IHQW0) | View records in an editable table | Needs QA | [Partial](https://github.com/WordPress/WordPress/blob/7.2/wp-includes/view-config.php#L213-L344) | 4/4 | 2/2 | [#45](https://github.com/WEELO-Factory/wp-mem/issues/45) |
-| [164](https://www.notion.com/product/all-features#feature-4e3oX9QoMsf4lrgxFlRrll) | Compact list of records | Needs QA | [Partial](https://github.com/WordPress/WordPress/blob/7.2/wp-includes/view-config.php#L213-L344) | 3/3 | 2/2 | [#46](https://github.com/WEELO-Factory/wp-mem/issues/46) |
-| [045](https://www.notion.com/product/all-features#feature-017hIBOxTFwqatcDOYMcc3) | Kanban board grouped by status | Needs QA | [No](https://github.com/WordPress/WordPress/blob/7.2/wp-includes/view-config.php#L213-L344) | 4/4 | 3/3 | [#47](https://github.com/WEELO-Factory/wp-mem/issues/47) |
-| [056](https://www.notion.com/product/all-features#feature-183OdrCvuL5bqbd1km9B6d) | Plot dated records on a calendar | Needs QA | [No](https://wordpress.org/documentation/article/calendar-block/) | 4/4 | 3/3 | [#48](https://github.com/WEELO-Factory/wp-mem/issues/48) |
+| [293](https://www.notion.com/product/all-features#feature-2Cby2QuB3vDokxHd3IHQW0) | View records in an editable table | Gap | [Partial](https://github.com/WordPress/WordPress/blob/7.2/wp-includes/view-config.php#L213-L344) | 4/4 | 0/2 | [#45](https://github.com/WEELO-Factory/wp-mem/issues/45) |
+| [164](https://www.notion.com/product/all-features#feature-4e3oX9QoMsf4lrgxFlRrll) | Compact list of records | Verified | [Partial](https://github.com/WordPress/WordPress/blob/7.2/wp-includes/view-config.php#L213-L344) | 3/3 | 2/2 | [#46](https://github.com/WEELO-Factory/wp-mem/issues/46) |
+| [045](https://www.notion.com/product/all-features#feature-017hIBOxTFwqatcDOYMcc3) | Kanban board grouped by status | Gap | [No](https://github.com/WordPress/WordPress/blob/7.2/wp-includes/view-config.php#L213-L344) | 4/4 | 2/3 | [#47](https://github.com/WEELO-Factory/wp-mem/issues/47) |
+| [056](https://www.notion.com/product/all-features#feature-183OdrCvuL5bqbd1km9B6d) | Plot dated records on a calendar | Gap | [No](https://wordpress.org/documentation/article/calendar-block/) | 4/4 | 3/3 | [#48](https://github.com/WEELO-Factory/wp-mem/issues/48) |
 | [312](https://www.notion.com/product/all-features#feature-11A6t8jv7Eaiu9szzij3WX) | Save view layouts, sorting and grouping | Needs QA | [Partial](https://github.com/WordPress/WordPress/blob/7.2/wp-includes/view-config.php#L213-L344) | 6/6 | 3/3 | [#49](https://github.com/WEELO-Factory/wp-mem/issues/49) |
 | [097](https://www.notion.com/product/all-features#feature-4XNLlNjfcwtQPS9pRMlJjq) | Filter operators for database fields | Needs QA | [Partial](https://github.com/WordPress/WordPress/blob/7.2/wp-includes/view-config.php#L213-L344) | 6/6 | 2/2 | [#50](https://github.com/WEELO-Factory/wp-mem/issues/50) |
 | [239](https://www.notion.com/product/all-features#feature-1xCb9CoS8zllTaDl2hLXco) | Apply common filters in one click | Needs QA | [Partial](https://github.com/WordPress/WordPress/blob/7.2/wp-includes/view-config.php#L213-L344) | 4/4 | 2/2 | [#51](https://github.com/WEELO-Factory/wp-mem/issues/51) |
