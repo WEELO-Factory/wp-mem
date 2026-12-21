@@ -1,7 +1,7 @@
 import { test as base, expect } from '@playwright/test';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 
@@ -44,7 +44,7 @@ async function serve({}, use, info) {
         const [banner] = await Promise.race([once(lines, 'line'), closed]);
         const url = String(banner).match(/http:\/\/127\.0\.0\.1:\d+/)?.[0];
         if (!url) throw new Error('PHP server failed to start: ' + log.join('\n'));
-        await use({ url, state });
+        await use({ url, state, emulateWordPressCom: () => writeFileSync(join(state, 'wordpress.com'), '') });
     } finally {
         php.kill();
         await closed;
