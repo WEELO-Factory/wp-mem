@@ -15,6 +15,41 @@ function wp_mem_default_admin_mode() {
 	return 'native' === get_option( WP_MEM_DEFAULT_MODE_OPTION, 'workspace' ) ? 'native' : 'workspace';
 }
 
+/**
+ * Persist the site-scoped default post-login opening mode without altering any
+ * user's explicit personal opening preference (#352).
+ *
+ * Shared by Settings → wp-mem and Workspace Administration.
+ *
+ * @param mixed $mode Requested site default ('workspace' or 'native').
+ * @return array{ok:bool,mode?:string,status?:int,code?:string,message?:string}
+ */
+function wp_mem_settings_update_default_mode( $mode ): array {
+	if ( ! is_string( $mode ) || ! in_array( $mode, array( 'native', 'workspace' ), true ) ) {
+		return array(
+			'ok'      => false,
+			'status'  => 400,
+			'code'    => 'wp_mem_invalid_default_mode',
+			'message' => __( 'Choose wp-mem or wp-admin.', 'wp-mem' ),
+		);
+	}
+
+	update_option( WP_MEM_DEFAULT_MODE_OPTION, $mode );
+	if ( $mode !== get_option( WP_MEM_DEFAULT_MODE_OPTION ) ) {
+		return array(
+			'ok'      => false,
+			'status'  => 500,
+			'code'    => 'wp_mem_default_mode_save_failed',
+			'message' => __( 'The default dashboard could not be saved.', 'wp-mem' ),
+		);
+	}
+
+	return array(
+		'ok'   => true,
+		'mode' => $mode,
+	);
+}
+
 function wp_mem_settings_menu() {
 	$hook = add_options_page(
 		__( 'wp-mem Settings', 'wp-mem' ),
@@ -54,7 +89,7 @@ function wp_mem_settings_render() {
 							<?php esc_html_e( 'Open wp-mem after login', 'wp-mem' ); ?>
 						</label>
 						<p class="description" id="wp-mem-default-help">
-							<?php esc_html_e( 'Choose the default destination for sign-ins without a return link. The site homepage always opens wp-mem for signed-in users. Direct wp-admin links always open WordPress.', 'wp-mem' ); ?>
+							<?php esc_html_e( 'Choose the default destination for sign-ins without a return link. Existing personal preferences remain unchanged. The site homepage always opens wp-mem for signed-in users. Direct wp-admin links always open WordPress.', 'wp-mem' ); ?>
 						</p>
 					</td>
 				</tr>
@@ -88,13 +123,17 @@ function wp_mem_settings_render() {
 					</td>
 				</tr>
 			</table>
+			<p class="description">
+				<?php esc_html_e( 'To change your own opening preference or follow the site default, update your personal setting in', 'wp-mem' ); ?>
+				<a href="<?php echo esc_url( admin_url( 'profile.php#wp-mem-account-profile' ) ); ?>"><?php esc_html_e( 'Profile', 'wp-mem' ); ?></a>.
+			</p>
 			<?php submit_button(); ?>
 		</form>
 	</div>
 	<?php
 }
 
-/** Save both the site default and the administrator's return to that default. */
+/** Save only the site default opening mode, preserving explicit personal user preferences. */
 function wp_mem_settings_save() {
 	if ( 'POST' !== ( $_SERVER['REQUEST_METHOD'] ?? '' ) ) {
 		wp_die( esc_html__( 'This action requires a POST request.', 'wp-mem' ), '', array( 'response' => 405 ) );
@@ -103,11 +142,6 @@ function wp_mem_settings_save() {
 		wp_die( esc_html__( 'You cannot change settings for this site.', 'wp-mem' ), '', array( 'response' => 403 ) );
 	}
 	check_admin_referer( 'wp_mem_save_settings' );
-	$mode = wp_unslash( $_POST['default_mode'] ?? '' );
-	if ( ! in_array( $mode, array( 'native', 'workspace' ), true ) ) {
-		wp_die( esc_html__( 'Choose wp-mem or wp-admin.', 'wp-mem' ), '', array( 'response' => 400 ) );
-	}
-
 	$has_email_switch = array_key_exists( 'workspace_email_enabled', $_POST );
 	$email_switch     = $has_email_switch ? wp_unslash( $_POST['workspace_email_enabled'] ) : null;
 	if ( $has_email_switch && ! in_array( $email_switch, array( '0', '1' ), true ) ) {
@@ -120,9 +154,10 @@ function wp_mem_settings_save() {
 		wp_die( esc_html__( 'Choose an enabled or disabled reply email setting.', 'wp-mem' ), '', array( 'response' => 400 ) );
 	}
 
-	update_option( WP_MEM_DEFAULT_MODE_OPTION, $mode );
-	if ( $mode !== get_option( WP_MEM_DEFAULT_MODE_OPTION ) ) {
-		wp_die( esc_html__( 'The default dashboard could not be saved.', 'wp-mem' ), '', array( 'response' => 500 ) );
+	$mode   = wp_unslash( $_POST['default_mode'] ?? '' );
+	$result = wp_mem_settings_update_default_mode( $mode );
+	if ( empty( $result['ok'] ) ) {
+		wp_die( esc_html( (string) $result['message'] ), '', array( 'response' => (int) ( $result['status'] ?? 400 ) ) );
 	}
 
 	if ( $has_email_switch ) {
@@ -132,8 +167,6 @@ function wp_mem_settings_save() {
 		update_option( 'wp_mem_sharing_reply_emails', '1' === $reply_switch ? '1' : '0' );
 	}
 
-	// Reaching Settings via the sidebar switch may have just saved a native override.
-	delete_user_option( get_current_user_id(), WP_MEM_MODE_OPTION, false );
 	wp_safe_redirect( admin_url( 'options-general.php?page=wp-mem-settings&updated=1' ) );
 	exit;
 }

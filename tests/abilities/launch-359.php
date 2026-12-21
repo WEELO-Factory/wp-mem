@@ -308,6 +308,9 @@ mcp_assert( 1 === (int) $preview['counts']['records'], 'Preview counted 1 record
 mcp_assert( 1 === (int) $preview['counts']['media'], 'Preview counted 1 associated attachment' );
 mcp_assert( 1 === (int) $preview['excluded']['unassociatedMedia'], 'Preview excluded unassociated attachment' );
 mcp_assert( 1 === (int) $preview['excluded']['unrelatedTypes'], 'Preview excluded unrelated CPT item' );
+mcp_assert( 2 === (int) $preview['removalBlockers']['total'], 'Preview removalBlockers surfaced both non-workspace blockers' );
+mcp_assert( 1 === (int) $preview['removalBlockers']['unassociatedMedia'] && 1 === (int) $preview['removalBlockers']['unrelatedTypes'], 'Preview removalBlockers broke down unassociated media and unrelated CPT' );
+mcp_assert( false === $preview['removalBlockers']['canRemoveDirectly'] && true === $preview['removalBlockers']['requiresCoreReassignment'], 'Preview removalBlockers flagged core reassignment requirement' );
 mcp_assert( true === $preview['canConfirm'], 'Preview allows confirmation' );
 mcp_assert( is_string( $preview['previewToken'] ) && '' !== $preview['previewToken'], 'Preview returned token' );
 
@@ -414,6 +417,42 @@ mcp_assert( 1 === (int) $retried['transferredCount'], 'Retry moved only the 1 re
 mcp_assert( array( $child_page_id ) === array_map( 'intval', $retried['transferredIds'] ), 'Retry moved child page' );
 mcp_assert( 0 === (int) $retried['failedCount'], 'Retry had zero failures' );
 mcp_assert( 0 === (int) $retried['remainingCount'], 'Zero items remain after retry' );
+mcp_assert(
+	0 === (int) $retried['removalBlockers']['workspaceCount']
+		&& 1 === (int) $retried['removalBlockers']['unassociatedMedia']
+		&& 1 === (int) $retried['removalBlockers']['unrelatedTypes']
+		&& 2 === (int) $retried['removalBlockers']['total']
+		&& true === $retried['removalBlockers']['requiresCoreReassignment'],
+	'Completed transfer reported exact remaining non-workspace blockers'
+);
+
+// Repeat preview after transfer has nothing left to move and reports identical blockers.
+$repeat_preview = mcp_call(
+	'preview-ownership-transfer',
+	array(
+		'fromUserId' => $departing_id,
+		'toUserId'   => $successor_id,
+	)
+);
+mcp_assert( 0 === (int) $repeat_preview['total'] && false === $repeat_preview['canConfirm'], 'Repeat preview has nothing left to move' );
+mcp_assert( $repeat_preview['removalBlockers'] === $retried['removalBlockers'], 'Repeat preview and completed transfer agree on exact removal blockers' );
+
+// #352 remove-workspace-member surfaces the exact same blockers (409) instead of claiming workspace content remains.
+$remove_blocked_res  = mcp_response( 'remove-workspace-member', array( 'userId' => $departing_id ) );
+$remove_blocked_data = $remove_blocked_res->get_data();
+mcp_assert( 409 === $remove_blocked_res->get_status(), 'remove-workspace-member must still block while unassociated media/unrelated CPT remain' );
+mcp_assert(
+	isset( $remove_blocked_data['data']['blockers'] )
+		&& $remove_blocked_data['data']['blockers'] === $retried['removalBlockers'],
+	'REST remove-workspace-member must surface the exact same reconciled blockers as #359'
+);
+mcp_assert( false !== stripos( (string) ( $remove_blocked_data['message'] ?? '' ), 'Attribute all content to' ), 'Blocked removal message points to WordPress core reassignment' );
+mcp_denied( 'remove-workspace-member', array( 'userId' => $departing_id ), 409 );
+
+// Non-owner is denied remove-workspace-member too.
+wp_set_current_user( 2 );
+mcp_denied( 'remove-workspace-member', array( 'userId' => $departing_id ), 403 );
+wp_set_current_user( 1 );
 
 // -------------------------------------------------------------------------
 // 6. Verify preserved state, unaffected content, successor management,
@@ -449,18 +488,51 @@ mcp_assert( current_user_can( 'edit_post', $record_id ), 'Successor can edit tra
 mcp_assert( current_user_can( 'edit_post', $attached_media_id ), 'Successor can edit transferred associated attachment' );
 mcp_assert( wp_mem_sharing_can( $parent_page_id, 'share', $successor_id ), 'Successor can manage sharing on transferred page' );
 
-// Remove departing member via core wp_delete_user() without reassignment; transferred workspace items remain intact.
+// Remove departing member via core wp_delete_user() WITH core reassignment for the remaining unassociated upload & unrelated CPT.
 wp_set_current_user( 1 );
 require_once ABSPATH . 'wp-admin/includes/user.php';
-mcp_assert( true === wp_delete_user( $departing_id ), 'Removed departing fixture user via core wp_delete_user()' );
+mcp_assert( true === wp_delete_user( $departing_id, $successor_id ), 'Removed departing fixture user via core wp_delete_user() with reassignment' );
 mcp_assert( false === get_userdata( $departing_id ), 'Departing fixture user removed' );
 
 wp_set_current_user( $successor_id );
-foreach ( array( $parent_page_id, $child_page_id, $db_id, $record_id, $attached_media_id ) as $kept_id ) {
+foreach ( array( $parent_page_id, $child_page_id, $db_id, $record_id, $attached_media_id, $unassociated_media_id, $unrelated_cpt_id ) as $kept_id ) {
 	$post = get_post( $kept_id );
-	mcp_assert( $post instanceof WP_Post && (int) $post->post_author === $successor_id, "Transferred item #$kept_id survived core user deletion" );
+	mcp_assert( $post instanceof WP_Post && (int) $post->post_author === $successor_id, "Item #$kept_id survived core user deletion with reassignment" );
 }
 mcp_assert( get_post( $other_page_id ) instanceof WP_Post && (int) get_post_field( 'post_author', $other_page_id ) === $other_author_id, 'Other author page survived core user deletion' );
+
+// Verify a departing member with ONLY workspace items (no unassociated uploads) can be removed directly via #352 after transfer.
+wp_set_current_user( 1 );
+$clean_departing_id = wp_insert_user(
+	array(
+		'user_login'   => 'cleandeparting359',
+		'user_email'   => 'cleandeparting359@example.test',
+		'user_pass'    => $password,
+		'display_name' => 'Clean Departing 359',
+		'role'         => 'editor',
+	)
+);
+mcp_assert( is_int( $clean_departing_id ) && $clean_departing_id > 0, 'Created clean departing user' );
+$clean_page_id = wp_insert_post(
+	wp_slash(
+		array(
+			'post_type'    => 'page',
+			'post_title'   => '359 Clean Workspace Page',
+			'post_content' => '<!-- wp:paragraph --><p>Workspace only.</p><!-- /wp:paragraph -->',
+			'post_status'  => 'private',
+			'post_author'  => $clean_departing_id,
+		)
+	),
+	true
+);
+mcp_assert( is_int( $clean_page_id ) && $clean_page_id > 0, 'Created clean departing page' );
+$clean_preview = mcp_call( 'preview-ownership-transfer', array( 'fromUserId' => $clean_departing_id, 'toUserId' => $successor_id ) );
+mcp_assert( true === $clean_preview['removalBlockers']['canRemoveDirectly'] && 0 === (int) $clean_preview['removalBlockers']['total'], 'Clean transfer projects zero remaining blockers' );
+$clean_done = mcp_call( 'transfer-ownership', array( 'fromUserId' => $clean_departing_id, 'toUserId' => $successor_id, 'previewToken' => $clean_preview['previewToken'], 'confirm' => true ) );
+mcp_assert( true === $clean_done['completed'] && true === $clean_done['removalBlockers']['canRemoveDirectly'], 'Clean transfer leaves zero blockers' );
+$clean_removed = mcp_call( 'remove-workspace-member', array( 'userId' => $clean_departing_id ) );
+mcp_assert( true === $clean_removed['removed'] && false === get_userdata( $clean_departing_id ), 'Clean departing user removed directly via #352 after transfer' );
+mcp_assert( (int) get_post_field( 'post_author', $clean_page_id ) === $successor_id, 'Clean page preserved under successor' );
 
 wp_set_current_user( 1 );
 mcp_feature( 359 );

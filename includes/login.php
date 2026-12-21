@@ -709,6 +709,22 @@ function wp_mem_login_build_actions( array $context = array() ) {
 }
 
 /**
+ * Resolve a user's effective post-login surface ('workspace' or 'native') from
+ * their personal opening preference ('default', 'workspace', 'native') and the
+ * site default dashboard mode.
+ *
+ * @param mixed  $personal_preference Stored user preference ('default', 'workspace', 'native', or empty).
+ * @param string $site_default        Site default mode ('workspace' or 'native').
+ * @return string 'workspace' or 'native'.
+ */
+function wp_mem_login_resolve_user_mode( $personal_preference, $site_default = 'workspace' ) {
+	if ( 'workspace' === $personal_preference || 'native' === $personal_preference ) {
+		return $personal_preference;
+	}
+	return 'native' === $site_default ? 'native' : 'workspace';
+}
+
+/**
  * Pure helper for the `login_redirect` filter.
  *
  * Keeps existing standalone login behavior (empty hidden field on GET; user's
@@ -716,14 +732,16 @@ function wp_mem_login_build_actions( array $context = array() ) {
  * `redirect_to` against local workspace and wp-admin URLs.
  *
  * @param array $args {
- *     @type string $destination    Current filtered destination.
- *     @type string $requested      Raw requested redirect_to.
- *     @type bool   $authenticated  Whether `$user` is an authenticated WP_User.
- *     @type bool   $canRead        Whether the authenticated user can read.
- *     @type string $userMode       User's effective mode ('workspace' or 'native').
- *     @type string $homeUrl        Workspace root URL.
- *     @type string $adminUrl       Native admin URL.
- *     @type string $siteUrl        Site URL.
+ *     @type string $destination        Current filtered destination.
+ *     @type string $requested          Raw requested redirect_to.
+ *     @type bool   $authenticated      Whether `$user` is an authenticated WP_User.
+ *     @type bool   $canRead            Whether the authenticated user can read.
+ *     @type string $userMode           User's effective mode ('workspace' or 'native').
+ *     @type string $personalPreference Optional personal opening preference ('default', 'workspace', 'native').
+ *     @type string $siteDefault        Optional site default mode ('workspace' or 'native').
+ *     @type string $homeUrl            Workspace root URL.
+ *     @type string $adminUrl           Native admin URL.
+ *     @type string $siteUrl            Site URL.
  * }
  * @return string
  */
@@ -732,13 +750,28 @@ function wp_mem_login_resolve_login_redirect( array $args ) {
 	$requested     = isset( $args['requested'] ) && is_string( $args['requested'] ) ? $args['requested'] : '';
 	$authenticated = ! empty( $args['authenticated'] );
 	$can_read      = ! empty( $args['canRead'] );
-	$user_mode     = ( isset( $args['userMode'] ) && 'native' === $args['userMode'] ) ? 'native' : 'workspace';
+	if ( isset( $args['userMode'] ) && is_string( $args['userMode'] ) && '' !== $args['userMode'] ) {
+		$user_mode = 'native' === $args['userMode'] ? 'native' : 'workspace';
+	} else {
+		$user_mode = wp_mem_login_resolve_user_mode(
+			$args['personalPreference'] ?? 'default',
+			isset( $args['siteDefault'] ) && is_string( $args['siteDefault'] ) ? $args['siteDefault'] : 'workspace'
+		);
+	}
 	$home_url      = isset( $args['homeUrl'] ) && is_string( $args['homeUrl'] ) ? $args['homeUrl'] : '/';
 	$admin_url     = isset( $args['adminUrl'] ) && is_string( $args['adminUrl'] ) ? $args['adminUrl'] : '/wp-admin/';
 	$site_url      = isset( $args['siteUrl'] ) && is_string( $args['siteUrl'] ) ? $args['siteUrl'] : $home_url;
 
 	if ( '' === trim( $requested ) ) {
-		return $destination;
+		if ( '' !== $destination ) {
+			return $destination;
+		}
+		if ( ! $authenticated ) {
+			return '';
+		}
+		return ( $can_read && 'workspace' === $user_mode )
+			? rtrim( $home_url, '/' ) . '/'
+			: rtrim( $admin_url, '/' ) . '/index.php';
 	}
 
 	$fallback = ( $authenticated && $can_read && 'workspace' === $user_mode ) ? 'workspace' : 'native';
@@ -763,6 +796,59 @@ function wp_mem_login_resolve_login_redirect( array $args ) {
 	}
 
 	return $resolved['url'];
+}
+
+/**
+ * Pure helper for the `login_url` filter on recovery/reset confirmation screens.
+ *
+ * Preserves a valid explicit local return destination (including scoped
+ * invitation context). When no explicit return destination is present, leaves
+ * the core login URL untouched so signing in uses the same destination
+ * resolution as ordinary sign-in (honoring Site default, wp-mem workspace, and
+ * WordPress admin opening preferences).
+ *
+ * @param array $args {
+ *     @type string $loginUrl          Filtered base login URL.
+ *     @type string $redirect          Redirect argument passed directly to wp_login_url().
+ *     @type string $requestedRedirect Optional explicit redirect_to carried by the current screen.
+ *     @type string $homeUrl           Workspace root URL.
+ *     @type string $adminUrl          Native admin URL.
+ *     @type string $siteUrl           Site URL.
+ * }
+ * @return string
+ */
+function wp_mem_login_resolve_screen_login_url( array $args ) {
+	$login_url = isset( $args['loginUrl'] ) && is_string( $args['loginUrl'] ) ? $args['loginUrl'] : '';
+	$redirect  = isset( $args['redirect'] ) && is_string( $args['redirect'] ) ? $args['redirect'] : '';
+	if ( '' === $login_url || '' !== trim( $redirect ) ) {
+		return $login_url;
+	}
+
+	$requested = isset( $args['requestedRedirect'] ) && is_string( $args['requestedRedirect'] )
+		? trim( $args['requestedRedirect'] )
+		: '';
+	if ( '' === $requested ) {
+		return $login_url;
+	}
+
+	$home_url  = isset( $args['homeUrl'] ) && is_string( $args['homeUrl'] ) ? $args['homeUrl'] : '/';
+	$admin_url = isset( $args['adminUrl'] ) && is_string( $args['adminUrl'] ) ? $args['adminUrl'] : '/wp-admin/';
+	$site_url  = isset( $args['siteUrl'] ) && is_string( $args['siteUrl'] ) ? $args['siteUrl'] : $home_url;
+
+	$resolved = wp_mem_login_resolve_destination(
+		array(
+			'redirect'        => $requested,
+			'homeUrl'         => $home_url,
+			'adminUrl'        => $admin_url,
+			'siteUrl'         => $site_url,
+			'allowInvitation' => true,
+		)
+	);
+	if ( ! $resolved['valid'] ) {
+		return $login_url;
+	}
+
+	return wp_mem_login_add_query_args( array( 'redirect_to' => $resolved['url'] ), $login_url );
 }
 
 /**
@@ -985,8 +1071,12 @@ function wp_mem_login_record_password_reset( $user ) {
 }
 
 /**
- * Carry a safe local workspace destination on the core "Log in" link rendered on
- * password-reset confirmation, checkemail, and lostpassword screens.
+ * Carry an explicit safe local return destination on the core "Log in" link
+ * rendered on password-reset confirmation, checkemail, and lostpassword screens.
+ *
+ * When no explicit return destination is present, leaves the login URL without
+ * a forced redirect_to so signing in follows the user's ordinary opening
+ * preference (Site default, wp-mem workspace, or WordPress admin).
  *
  * @param string $login_url    Filtered login URL.
  * @param string $redirect     Requested redirect argument passed to wp_login_url().
@@ -999,46 +1089,32 @@ function wp_mem_login_filter_login_url( $login_url, $redirect, $force_reauth ) {
 		return $login_url;
 	}
 
-	$target = '';
+	$requested = '';
 	if ( ! empty( $GLOBALS['wp_mem_login_reset_user_id'] ) ) {
-		$reset_user = get_userdata( (int) $GLOBALS['wp_mem_login_reset_user_id'] );
-		if ( $reset_user instanceof WP_User && user_can( $reset_user, 'read' ) ) {
-			$target = function_exists( 'wp_mem_entry_workspace_url' ) ? wp_mem_entry_workspace_url() : home_url( '/' );
+		if ( isset( $_REQUEST['redirect_to'] ) && is_string( $_REQUEST['redirect_to'] ) ) {
+			$requested = wp_unslash( $_REQUEST['redirect_to'] );
 		}
 	} elseif ( isset( $_GET['checkemail'] ) && 'confirm' === $_GET['checkemail'] && isset( $_GET['redirect_to'] ) && is_string( $_GET['redirect_to'] ) ) {
-		$resolved = wp_mem_login_resolve_destination(
-			array(
-				'redirect'        => wp_unslash( $_GET['redirect_to'] ),
-				'homeUrl'         => function_exists( 'wp_mem_entry_workspace_url' ) ? wp_mem_entry_workspace_url() : home_url( '/' ),
-				'adminUrl'        => admin_url(),
-				'siteUrl'         => site_url( '/' ),
-				'allowInvitation' => true,
-			)
-		);
-		if ( $resolved['valid'] ) {
-			$target = $resolved['url'];
-		}
+		$requested = wp_unslash( $_GET['redirect_to'] );
 	} elseif ( isset( $_GET['action'] ) && in_array( $_GET['action'], array( 'lostpassword', 'retrievepassword' ), true ) && isset( $_GET['redirect_to'] ) && is_string( $_GET['redirect_to'] ) ) {
-		$resolved = wp_mem_login_resolve_destination(
-			array(
-				'redirect'        => wp_unslash( $_GET['redirect_to'] ),
-				'homeUrl'         => function_exists( 'wp_mem_entry_workspace_url' ) ? wp_mem_entry_workspace_url() : home_url( '/' ),
-				'adminUrl'        => admin_url(),
-				'siteUrl'         => site_url( '/' ),
-				'allowInvitation' => true,
-			)
-		);
-		if ( $resolved['valid'] ) {
-			$target = $resolved['url'];
-		}
+		$requested = wp_unslash( $_GET['redirect_to'] );
 	}
 
-	if ( '' === $target ) {
+	if ( '' === trim( $requested ) ) {
 		return $login_url;
 	}
 
 	$guard = true;
-	$url   = add_query_arg( 'redirect_to', rawurlencode( $target ), $login_url );
+	$url   = wp_mem_login_resolve_screen_login_url(
+		array(
+			'loginUrl'          => (string) $login_url,
+			'redirect'          => (string) $redirect,
+			'requestedRedirect' => $requested,
+			'homeUrl'           => function_exists( 'wp_mem_entry_workspace_url' ) ? wp_mem_entry_workspace_url() : home_url( '/' ),
+			'adminUrl'          => admin_url(),
+			'siteUrl'           => site_url( '/' ),
+		)
+	);
 	$guard = false;
 	return $url;
 }

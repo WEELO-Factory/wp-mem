@@ -84,7 +84,7 @@ Use `wp-mem/get-tree` with `{"section":"shared"}` for shared pages (including pa
 Optional second-factor authentication ([#349](https://github.com/WEELO-Factory/wp-mem/issues/349)) integrates with the maintained official [Two Factor](https://wordpress.org/plugins/two-factor/) WordPress plugin (tested against `0.17.0` in the disposable test fixture; never bundled inside wp-mem).
 
 - Call `wp-mem/get-two-factor-status` with `{}` to inspect only the connected account’s protection status, provider availability, remaining recovery code count and whether fresh browser proof is required.
-- Call `wp-mem/start-two-factor-flow` with `{"action":"enroll"}`, `{"action":"manage"}`, `{"action":"recovery"}`, `{"action":"revalidate"}` or `{"action":"disable"}` to obtain the safe local WordPress handoff URL and steps for the user to finish in their browser.
+- Call `wp-mem/start-two-factor-flow` with `{"action":"enroll"}`, `{"action":"manage"}`, `{"action":"recovery"}`, `{"action":"revalidate"}` or `{"action":"disable"}` to obtain the safe local WordPress handoff URL and steps for the user to finish in their browser. When enrolling from a password-only session, Two-Factor requires revalidating with a fresh second-factor code before generating recovery codes (follow the returned `recoveryRevalidateUrl` or call `start-two-factor-flow` with `{"action":"recovery"}` after Verify succeeds).
 - Agents never receive TOTP secrets, `otpauth://` URIs, verification codes, recovery codes or login nonces, cannot inspect another user, and cannot enroll or disable protection without interactive browser proof.
 
 ## Verify the integration

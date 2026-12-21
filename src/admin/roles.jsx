@@ -1,4 +1,4 @@
-import { useEffect, useState } from '@wordpress/element';
+import { useEffect, useMemo, useState } from '@wordpress/element';
 import {
     Button,
     Card,
@@ -11,10 +11,20 @@ import {
     SearchControl,
     SelectControl,
 } from '@wordpress/components';
-import { Loading, post, useResource, useSubmit, useWorkspace } from './ui.jsx';
-import { canSubmitRoleChange, capabilityGroups, editableRoleOptions, filterMembers, roleLabels } from './roles.mjs';
+import { Loading, post, query, useResource, useSubmit, useWorkspace } from './ui.jsx';
+import {
+    canSubmitRoleChange,
+    capabilityGroups,
+    DEFAULT_MEMBER_ROLES_VIEW,
+    editableRoleOptions,
+    memberRolesQueryParams,
+    nextMemberRolesView,
+    roleFilterFromView,
+    roleLabels,
+} from './roles.mjs';
 
 const sizes = { __nextHasNoMarginBottom: true, __next40pxDefaultSize: true };
+const listLayouts = { list: {} };
 
 function CapabilityList({ capabilities, catalog }) {
     const groups = capabilityGroups(capabilities, catalog);
@@ -79,6 +89,7 @@ function MemberRow({ member, editableRoles, canManageRoles, catalog, onSaved }) 
             </CardHeader>
             <CardBody>
                 <Flex direction="column" expanded={false} justify="flex-start" align="stretch" gap={3}>
+                    {member.isGuest && <p>{member.roleDescription}</p>}
                     {member.isLastOwner && (
                         <Notice status="warning" isDismissible={false}>
                             Last workspace owner — promote another member to an owner role before demoting this account.
@@ -126,12 +137,164 @@ function MemberRow({ member, editableRoles, canManageRoles, catalog, onSaved }) 
     );
 }
 
+function MemberRolesList({ membersResource, view, onChangeView, roleDefinitions, catalog, onSaved }) {
+    const DataViews = window.wpMemDataViews?.DataViews;
+    const data = membersResource.data;
+    const items = data?.members || [];
+    const total = Number(data?.total || 0);
+    const totalPages = Number(data?.totalPages || 1);
+    const roleFilter = roleFilterFromView(view);
+
+    const fields = useMemo(
+        () => [
+            {
+                id: 'displayName',
+                label: 'Member',
+                type: 'text',
+                enableGlobalSearch: true,
+                enableSorting: false,
+                filterBy: false,
+            },
+            {
+                id: 'role',
+                label: 'Role',
+                type: 'text',
+                enableSorting: false,
+                elements: (roleDefinitions || []).map((role) => ({
+                    value: role.slug,
+                    label: role.name,
+                })),
+                filterBy: { operators: ['is'] },
+                getValue: ({ item }) => item.primaryRole || '',
+            },
+            {
+                id: 'tier',
+                label: 'Access tier',
+                type: 'text',
+                enableSorting: false,
+                filterBy: false,
+                getValue: ({ item }) => item.tierLabel || '',
+            },
+        ],
+        [roleDefinitions]
+    );
+
+    const listBody =
+        items.length === 0 ? (
+            <p>No site members match this filter.</p>
+        ) : (
+            <Flex direction="column" expanded={false} justify="flex-start" align="stretch" gap={3}>
+                {items.map((member) => (
+                    <MemberRow
+                        key={member.id}
+                        member={member}
+                        editableRoles={data.editableRoles}
+                        canManageRoles={data.canManageRoles}
+                        catalog={catalog}
+                        onSaved={onSaved}
+                    />
+                ))}
+            </Flex>
+        );
+
+    if (DataViews) {
+        return (
+            <DataViews
+                data={items}
+                fields={fields}
+                view={view}
+                defaultLayouts={listLayouts}
+                config={{ perPageSizes: [10, 20, 50, 100] }}
+                getItemId={(item) => String(item.id)}
+                isLoading={membersResource.pending}
+                paginationInfo={{ totalItems: total, totalPages }}
+                onChangeView={onChangeView}
+            >
+                <Flex direction="column" expanded={false} justify="flex-start" align="stretch" gap={3}>
+                    <Flex wrap justify="space-between" align="center" gap={2}>
+                        <Flex expanded={false} wrap align="center" gap={2}>
+                            <DataViews.Search label="Filter members" />
+                            <DataViews.FiltersToggle />
+                        </Flex>
+                        <DataViews.ViewConfig />
+                    </Flex>
+                    <DataViews.FiltersToggled />
+                    {membersResource.error && (
+                        <Notice status="error" isDismissible={false}>
+                            {membersResource.error.message || 'Could not load site members.'}
+                        </Notice>
+                    )}
+                    {listBody}
+                    <DataViews.Footer />
+                </Flex>
+            </DataViews>
+        );
+    }
+
+    const roleOptions = [
+        { label: 'All roles', value: '' },
+        ...(roleDefinitions || []).map((role) => ({ label: role.name, value: role.slug })),
+    ];
+
+    return (
+        <Flex direction="column" expanded={false} justify="flex-start" align="stretch" gap={3}>
+            <Flex wrap gap={3} align="flex-end">
+                <FlexItem isBlock>
+                    <SearchControl
+                        {...sizes}
+                        label="Filter members"
+                        value={view.search || ''}
+                        onChange={(search) => onChangeView({ ...view, search })}
+                    />
+                </FlexItem>
+                <SelectControl
+                    {...sizes}
+                    label="Role"
+                    value={roleFilter}
+                    options={roleOptions}
+                    onChange={(slug) =>
+                        onChangeView({
+                            ...view,
+                            filters: slug ? [{ field: 'role', operator: 'is', value: slug }] : [],
+                        })
+                    }
+                />
+            </Flex>
+            {listBody}
+            <Flex justify="space-between" align="center" wrap>
+                <span>
+                    {total} {total === 1 ? 'member' : 'members'} · Page {view.page} of {totalPages}
+                </span>
+                <Flex expanded={false} gap={2}>
+                    <Button
+                        variant="secondary"
+                        size="small"
+                        disabled={view.page <= 1}
+                        onClick={() => onChangeView({ ...view, page: Math.max(1, view.page - 1) })}
+                    >
+                        Previous
+                    </Button>
+                    <Button
+                        variant="secondary"
+                        size="small"
+                        disabled={view.page >= totalPages}
+                        onClick={() => onChangeView({ ...view, page: Math.min(totalPages, view.page + 1) })}
+                    >
+                        Next
+                    </Button>
+                </Flex>
+            </Flex>
+        </Flex>
+    );
+}
+
 export function Roles() {
     const [serial, setSerial] = useState(0);
-    const [search, setSearch] = useState('');
+    const [view, setView] = useState(DEFAULT_MEMBER_ROLES_VIEW);
     const me = useResource('/roles/me', serial);
     const canReview = Boolean(me.data?.permissions?.canReviewMembers);
-    const members = useResource(canReview ? '/roles/members' : null, serial);
+    const membersPath = canReview ? query('/roles/members', memberRolesQueryParams(view)) : null;
+    const members = useResource(membersPath, serial, 0, true);
 
     if (!me.data) {
         return (
@@ -142,8 +305,8 @@ export function Roles() {
     }
 
     const { user, roleDefinitions, capabilityCatalog, pageGrantsNote } = me.data;
-    const visibleMembers = filterMembers(members.data?.members || [], search);
     const reloadAll = () => setSerial((n) => n + 1);
+    const handleViewChange = (next) => setView((current) => nextMemberRolesView(current, next));
 
     return (
         <Flex
@@ -168,9 +331,16 @@ export function Roles() {
                 <CardBody>
                     <Flex direction="column" expanded={false} justify="flex-start" align="stretch" gap={3}>
                         <p>
-                            Signed in as <strong>{user.displayName}</strong>. Workspace ownership is determined by
-                            effective WordPress capabilities (<code>manage_options</code> and{' '}
-                            <code>promote_users</code>), not by role names alone.
+                            Signed in as <strong>{user.displayName}</strong>.{' '}
+                            {user.isGuest ? (
+                                user.roleDescription
+                            ) : (
+                                <>
+                                    Workspace ownership is determined by effective WordPress capabilities (
+                                    <code>manage_options</code> and <code>promote_users</code>), not by role names
+                                    alone.
+                                </>
+                            )}
                         </p>
                         <CapabilityList capabilities={user.capabilities} catalog={capabilityCatalog} />
                     </Flex>
@@ -192,28 +362,14 @@ export function Roles() {
                         {!members.data ? (
                             <Loading resource={members} />
                         ) : (
-                            <>
-                                <SearchControl
-                                    {...sizes}
-                                    label="Filter members"
-                                    value={search}
-                                    onChange={setSearch}
-                                />
-                                {visibleMembers.length === 0 ? (
-                                    <p>No site members match this filter.</p>
-                                ) : (
-                                    visibleMembers.map((member) => (
-                                        <MemberRow
-                                            key={member.id}
-                                            member={member}
-                                            editableRoles={members.data.editableRoles}
-                                            canManageRoles={members.data.canManageRoles}
-                                            catalog={capabilityCatalog}
-                                            onSaved={reloadAll}
-                                        />
-                                    ))
-                                )}
-                            </>
+                            <MemberRolesList
+                                membersResource={members}
+                                view={view}
+                                onChangeView={handleViewChange}
+                                roleDefinitions={roleDefinitions}
+                                catalog={capabilityCatalog}
+                                onSaved={reloadAll}
+                            />
                         )}
                     </Flex>
                 </section>

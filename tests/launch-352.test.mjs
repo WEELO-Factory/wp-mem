@@ -5,12 +5,14 @@ import { test } from 'node:test';
 import { frameState } from '../src/admin/frame.mjs';
 import {
     adminCapabilities,
+    adminPanels,
     settingsChanges,
     settingsDraftFromData,
     validateMemberDraft,
 } from '../src/admin/workspace-admin.mjs';
 
 const adminPhp = fileURLToPath(new URL('../includes/workspace-admin.php', import.meta.url));
+const settingsPhp = fileURLToPath(new URL('../includes/settings.php', import.meta.url));
 
 function callPhp(fn, ...args) {
     const output = execFileSync(
@@ -220,6 +222,56 @@ test('#352 preserves personal override precedence and enforces site isolation', 
     assert.equal(callPhp('wp_mem_admin_resolve_opening_mode', { ...state, siteId: 2, userId: 10 }), 'workspace');
     assert.equal(callPhp('wp_mem_admin_resolve_opening_mode', { ...state, siteId: 2, userId: 11 }), 'native');
     assert.equal(callPhp('wp_mem_admin_resolve_opening_mode', { ...state, siteId: 3, userId: 10 }), 'workspace');
+
+    // Saving a new or identical site default must preserve BOTH the saving owner's and another user's explicit options.
+    const withOwnerOverride = {
+        siteDefaults: { 1: 'workspace', 2: 'workspace' },
+        userOverrides: {
+            1: { 1: 'workspace', 10: 'workspace' },
+            2: { 1: 'native' },
+        },
+    };
+    const afterChange = callPhp('wp_mem_admin_apply_site_default', withOwnerOverride, 1, 1, 'native');
+    assert.equal(callPhp('wp_mem_admin_resolve_opening_mode', { ...afterChange, siteId: 1, userId: 1 }), 'workspace');
+    assert.equal(callPhp('wp_mem_admin_resolve_opening_mode', { ...afterChange, siteId: 1, userId: 10 }), 'workspace');
+    assert.equal(callPhp('wp_mem_admin_resolve_opening_mode', { ...afterChange, siteId: 1, userId: 11 }), 'native');
+    assert.equal(callPhp('wp_mem_admin_resolve_opening_mode', { ...afterChange, siteId: 2, userId: 1 }), 'native');
+
+    const afterSameSave = callPhp('wp_mem_admin_apply_site_default', afterChange, 1, 1, 'native');
+    assert.deepStrictEqual(afterSameSave.userOverrides, withOwnerOverride.userOverrides);
+    assert.equal(callPhp('wp_mem_admin_resolve_opening_mode', { ...afterSameSave, siteId: 1, userId: 1 }), 'workspace');
+
+    // Verify wp_mem_settings_update_default_mode updates only the site option and rejects invalid values.
+    const settingsResult = JSON.parse(execFileSync('php', ['-r', `
+        define('ABSPATH', dirname($argv[1]) . '/');
+        $GLOBALS['opts'] = [];
+        $GLOBALS['user_opts'] = [1 => ['wp_mem_admin_mode' => 'workspace'], 2 => ['wp_mem_admin_mode' => 'workspace']];
+        function __($s) { return $s; }
+        function get_option($k, $d = false) { return $GLOBALS['opts'][$k] ?? $d; }
+        function update_option($k, $v) {
+            if (($GLOBALS['opts'][$k] ?? null) === $v) return false;
+            $GLOBALS['opts'][$k] = $v;
+            return true;
+        }
+        function add_action() {}
+        require $argv[1];
+        echo json_encode([
+            'setNative'   => wp_mem_settings_update_default_mode('native'),
+            'resaveNative'=> wp_mem_settings_update_default_mode('native'),
+            'setWorkspace'=> wp_mem_settings_update_default_mode('workspace'),
+            'invalid'     => wp_mem_settings_update_default_mode('bogus'),
+            'userOpts'    => $GLOBALS['user_opts'],
+        ], JSON_THROW_ON_ERROR);
+    `, settingsPhp], { encoding: 'utf8' }));
+    assert.equal(settingsResult.setNative.ok, true);
+    assert.equal(settingsResult.resaveNative.ok, true);
+    assert.equal(settingsResult.setWorkspace.ok, true);
+    assert.equal(settingsResult.invalid.ok, false);
+    assert.equal(settingsResult.invalid.status, 400);
+    assert.deepStrictEqual(settingsResult.userOpts, {
+        1: { wp_mem_admin_mode: 'workspace' },
+        2: { wp_mem_admin_mode: 'workspace' },
+    });
 });
 
 test('#352 validates member creation with default role and enforces safe removal guards', () => {
@@ -339,4 +391,27 @@ test('#352 UI helpers gate administration access and compute minimal settings di
         settingsChanges(initial, { ...initial, workspaceEmailsEnabled: false, notesNotify: false }),
         { workspaceEmailsEnabled: false, notesNotify: false }
     );
+    // Narrow custom roles: every role with canAccess gets a real panel without granting additional access.
+    const removeOnlyCaps = adminCapabilities({ admin: { canRemoveUsers: true } });
+    assert.equal(removeOnlyCaps.canAccess, true);
+    assert.deepStrictEqual(adminPanels(removeOnlyCaps), {
+        showSettings: false,
+        showMemberDirectory: false,
+        showAddMember: false,
+        showRemoveOnlyGuidance: true,
+        showMembersCard: true,
+        hasPanel: true,
+    });
+    assert.deepStrictEqual(
+        callPhp('wp_mem_admin_visible_panels', { manageSettings: false, listUsers: false, createUsers: false, removeUsers: true }),
+        {
+            showSettings: false,
+            showMemberDirectory: false,
+            showAddMember: false,
+            showRemoveGuidance: true,
+            showMembersCard: true,
+            hasPanel: true,
+        }
+    );
+    assert.equal(adminPanels(adminCapabilities({})).hasPanel, false);
 });

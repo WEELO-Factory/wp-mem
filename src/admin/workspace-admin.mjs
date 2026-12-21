@@ -20,6 +20,23 @@ export function adminCapabilities(config) {
     };
 }
 
+export function adminPanels(caps) {
+    const showSettings = Boolean(caps?.canManageSettings);
+    const showMemberDirectory = Boolean(caps?.canListUsers);
+    const showAddMember = Boolean(caps?.canCreateUsers);
+    const canRemoveUsers = Boolean(caps?.canRemoveUsers);
+    const showMembersCard = showMemberDirectory || showAddMember || canRemoveUsers;
+    const showRemoveOnlyGuidance = canRemoveUsers && !showMemberDirectory && !showAddMember;
+    return {
+        showSettings,
+        showMemberDirectory,
+        showAddMember,
+        showRemoveOnlyGuidance,
+        showMembersCard,
+        hasPanel: showSettings || showMembersCard,
+    };
+}
+
 export function settingsDraftFromData(data) {
     return {
         defaultMode: data?.defaultMode === 'native' ? 'native' : 'workspace',

@@ -50,7 +50,8 @@ $role_slugs = array_column( $initial['editableRoles'], 'slug' );
 mcp_assert( ! in_array( 'administrator', $role_slugs, true ), 'editableRoles must exclude administrator for default_role' );
 mcp_assert( in_array( 'subscriber', $role_slugs, true ), 'editableRoles must include subscriber' );
 
-// Give editor (user 2) a personal workspace override; leave reader (user 3) without one.
+// Give owner (user 1) and editor (user 2) explicit personal workspace overrides; leave reader (user 3) without one.
+wp_mem_switch_set_mode( 1, 'workspace' );
 wp_mem_switch_set_mode( 2, 'workspace' );
 delete_user_option( 3, WP_MEM_MODE_OPTION, false );
 
@@ -69,8 +70,16 @@ mcp_assert( 'Team Admin Hub' === $updated['siteTitle'] && 'Team Admin Hub' === g
 mcp_assert( 'Shared team defaults' === $updated['siteTagline'], 'siteTagline did not persist' );
 mcp_assert( 'contributor' === $updated['defaultRole'] && 'contributor' === get_option( 'default_role' ), 'defaultRole did not persist' );
 mcp_assert( true === $updated['membershipOpen'] && '1' === (string) get_option( 'users_can_register' ), 'membershipOpen did not persist' );
+mcp_assert( 'workspace' === get_user_option( WP_MEM_MODE_OPTION, 1 ) && 'workspace' === wp_mem_switch_get_mode( 1 ), 'Saving owner must keep explicit personal workspace override' );
 mcp_assert( 'workspace' === wp_mem_switch_get_mode( 2 ), 'Personal workspace override must win after site default change' );
 mcp_assert( 'native' === wp_mem_switch_get_mode( 3 ), 'User without override must follow updated site default' );
+
+// Resaving the same default through both update-workspace-settings and Settings → wp-mem helper must preserve owner and user overrides.
+$resaved = mcp_call( 'update-workspace-settings', array( 'defaultMode' => 'native' ) );
+mcp_assert( 'native' === $resaved['defaultMode'], 'Resaving unchanged defaultMode must succeed' );
+mcp_assert( 'workspace' === get_user_option( WP_MEM_MODE_OPTION, 1 ) && 'workspace' === get_user_option( WP_MEM_MODE_OPTION, 2 ), 'Resaving defaultMode via ability must preserve all explicit personal overrides' );
+$shared_save = wp_mem_settings_update_default_mode( 'native' );
+mcp_assert( ! empty( $shared_save['ok'] ) && 'workspace' === get_user_option( WP_MEM_MODE_OPTION, 1 ) && 'workspace' === get_user_option( WP_MEM_MODE_OPTION, 2 ), 'Settings → wp-mem save helper must preserve owner and other personal overrides' );
 
 // Reject invalid setting values without mutating stored options.
 mcp_denied( 'update-workspace-settings', array(), 400 );
@@ -148,9 +157,10 @@ $removed = mcp_call( 'remove-workspace-member', array( 'userId' => $fixture_id )
 mcp_assert( true === $removed['removed'] && $fixture_id === $removed['userId'], 'Fixture member removal failed' );
 mcp_assert( false === get_userdata( $fixture_id ), 'Removed member still exists' );
 
-// 5. Granular capability separation: settings-only vs list-users-only custom roles.
+// 5. Granular capability separation: settings-only, list-users-only, and remove-only custom roles.
 add_role( 'wp_mem_settings_only', 'Settings only', array( 'read' => true, 'manage_options' => true ) );
 add_role( 'wp_mem_list_only', 'List only', array( 'read' => true, 'list_users' => true ) );
+add_role( 'wp_mem_remove_only', 'Remove only', array( 'read' => true, 'delete_users' => true ) );
 $settings_user_id = wp_insert_user(
 	array(
 		'user_login' => 'settingsonly352',
@@ -167,7 +177,26 @@ $list_user_id = wp_insert_user(
 		'role'       => 'wp_mem_list_only',
 	)
 );
-mcp_assert( is_int( $settings_user_id ) && is_int( $list_user_id ), 'Failed to seed granular capability users' );
+$remove_user_id = wp_insert_user(
+	array(
+		'user_login' => 'removeonly352',
+		'user_email' => 'removeonly352@example.test',
+		'user_pass'  => 'SecretPass352!',
+		'role'       => 'wp_mem_remove_only',
+	)
+);
+mcp_assert( is_int( $settings_user_id ) && is_int( $list_user_id ) && is_int( $remove_user_id ), 'Failed to seed granular capability users' );
+
+wp_set_current_user( $remove_user_id );
+$remove_only_cfg = wp_mem_entry_build_config()['admin'];
+mcp_assert( true === $remove_only_cfg['canRemoveUsers'] && false === $remove_only_cfg['canListUsers'] && false === $remove_only_cfg['canManageSettings'] && false === $remove_only_cfg['canCreateUsers'], 'Remove-only role flags must remain narrowly scoped' );
+mcp_denied( 'get-workspace-settings', array(), 403 );
+mcp_denied( 'update-workspace-settings', array( 'defaultMode' => 'native' ), 403 );
+mcp_denied( 'list-workspace-members', array(), 403 );
+mcp_denied( 'add-workspace-member', array( 'login' => 'nope3', 'email' => 'nope3@example.test' ), 403 );
+// Remove-only role still cannot delete a user with authored content (409) or self (400).
+mcp_denied( 'remove-workspace-member', array( 'userId' => $remove_user_id ), 400 );
+mcp_denied( 'remove-workspace-member', array( 'userId' => $author_id ), 409 );
 
 wp_set_current_user( $settings_user_id );
 mcp_assert( 'native' === mcp_call( 'get-workspace-settings' )['defaultMode'], 'manage_options user must read settings' );

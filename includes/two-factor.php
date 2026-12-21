@@ -649,7 +649,9 @@ function wp_mem_two_factor_plan_handoff( array $status, string $action, array $u
 	$revalidate_profile_url = isset( $urls['revalidateProfileUrl'] ) && is_string( $urls['revalidateProfileUrl'] ) ? $urls['revalidateProfileUrl'] : $profile_url;
 	$revalidate_backup_url  = isset( $urls['revalidateBackupCodesUrl'] ) && is_string( $urls['revalidateBackupCodesUrl'] ) ? $urls['revalidateBackupCodesUrl'] : $revalidate_profile_url;
 
-	$needs_fresh_proof = ( 'revalidate' === $action ) || ( $is_enabled && ! empty( $status['revalidationRequired'] ) );
+	$needs_fresh_proof     = ( 'revalidate' === $action ) || ( $is_enabled && ! empty( $status['revalidationRequired'] ) );
+	$supports_backup_codes = in_array( 'Two_Factor_Backup_Codes', $supported_keys, true );
+	$recovery_reval_url    = $supports_backup_codes ? $revalidate_backup_url : '';
 
 	if ( 'recovery' === $action ) {
 		$destination = $backup_url;
@@ -657,14 +659,20 @@ function wp_mem_two_factor_plan_handoff( array $status, string $action, array $u
 		$steps       = $needs_fresh_proof
 			? array(
 				'Open the revalidation link in your browser and enter a fresh second-factor code.',
-				'Generate new single-use recovery codes under Two-Factor Options and store them offline.',
-				'Enable Recovery Codes and save your profile.',
+				'After returning to Recovery Codes under Two-Factor Options, click Generate new recovery codes and store them offline.',
+				'Check Recovery Codes to enable them and save your profile.',
 			)
-			: array(
-				'Open your WordPress profile under Two-Factor Options.',
-				'Generate single-use recovery codes and store them offline.',
-				'Enable Recovery Codes and save your profile.',
-			);
+			: ( $is_enabled
+				? array(
+					'Open Recovery Codes under Two-Factor Options in your WordPress profile.',
+					'Click Generate new recovery codes and store them offline.',
+					'Check Recovery Codes to enable them and save your profile.',
+				)
+				: array(
+					'Open your WordPress profile under Two-Factor Options.',
+					'Generate single-use recovery codes and store them offline. If you enroll another second-factor method first from a password-only session, revalidate with a fresh second-factor code before generating recovery codes.',
+					'Check Recovery Codes to enable them and save your profile.',
+				) );
 	} elseif ( 'disable' === $action ) {
 		$destination = $profile_url;
 		$handoff     = $needs_fresh_proof ? $revalidate_profile_url : $profile_url;
@@ -692,7 +700,8 @@ function wp_mem_two_factor_plan_handoff( array $status, string $action, array $u
 			: array(
 				'Open Two-Factor Options in your WordPress profile.',
 				'Scan the authenticator QR code or enter the setup key in your authenticator app.',
-				'Enter a live 6-digit verification code and click Verify to complete enrollment, then generate recovery codes.',
+				'Enter a live 6-digit verification code and click Verify to enable your second factor.',
+				'Because this session started with a password only, revalidate your session with a fresh second-factor code before generating recovery codes (follow the Revalidate link shown in WordPress or start the recovery flow), then generate single-use recovery codes, enable Recovery Codes, and save your profile.',
 			);
 	} else {
 		$destination = $profile_url;
@@ -712,18 +721,108 @@ function wp_mem_two_factor_plan_handoff( array $status, string $action, array $u
 		'status' => 200,
 		'data'   => wp_mem_two_factor_sanitize_output(
 			array(
-				'action'               => $action,
-				'userId'               => (int) ( $status['userId'] ?? 0 ),
-				'status'               => $state,
-				'completed'            => false,
-				'requiresBrowserProof' => true,
-				'requiresFreshProof'   => $needs_fresh_proof,
-				'handoffUrl'           => $handoff,
-				'destinationUrl'       => $destination,
-				'steps'                => $steps,
-				'note'                 => 'Agents cannot view verification secrets, generate codes, or bypass proof of possession. Complete this step directly in WordPress.',
+				'action'                => $action,
+				'userId'                => (int) ( $status['userId'] ?? 0 ),
+				'status'                => $state,
+				'completed'             => false,
+				'requiresBrowserProof'  => true,
+				'requiresFreshProof'    => $needs_fresh_proof,
+				'handoffUrl'            => $handoff,
+				'destinationUrl'        => $destination,
+				'recoveryRevalidateUrl' => $recovery_reval_url,
+				'steps'                 => $steps,
+				'note'                  => 'Agents cannot view verification secrets, generate codes, or bypass proof of possession. Complete this step directly in WordPress.',
 			)
 		),
+	);
+}
+
+/**
+ * Map a Two-Factor recovery-code generation failure to an actionable,
+ * secret-free UI error object.
+ *
+ * Pure helper shared by unit tests and the WordPress profile companion script.
+ *
+ * @param array  $error          Raw REST/network failure details (`code`, `status`, `message`).
+ * @param string $revalidate_url Safe local WordPress revalidation URL targeting backup codes.
+ * @return array{code: string, requiresRevalidation: bool, message: string, actionLabel: string, actionUrl: string}
+ */
+function wp_mem_two_factor_map_generation_error( array $error, string $revalidate_url = '' ): array {
+	$raw_code = isset( $error['code'] ) && is_string( $error['code'] ) ? strtolower( trim( $error['code'] ) ) : '';
+	$status   = isset( $error['status'] ) ? (int) $error['status'] : 0;
+	$raw_msg  = isset( $error['message'] ) && is_string( $error['message'] ) ? trim( $error['message'] ) : '';
+
+	$safe_url = '';
+	if ( '' !== trim( $revalidate_url ) ) {
+		$parsed = parse_url( trim( $revalidate_url ) );
+		if ( is_array( $parsed ) && ( empty( $parsed['scheme'] ) || in_array( strtolower( $parsed['scheme'] ), array( 'http', 'https' ), true ) ) ) {
+			$safe_url = trim( $revalidate_url );
+		}
+	}
+
+	$is_revalidation = ( 'revalidation_required' === $raw_code )
+		|| ( 403 === $status && false !== stripos( $raw_msg, 'revalidat' ) );
+
+	if ( $is_revalidation ) {
+		return wp_mem_two_factor_sanitize_output(
+			array(
+				'code'                 => 'revalidation_required',
+				'requiresRevalidation' => true,
+				'message'              => 'Revalidate your session with a fresh second-factor verification code before generating recovery codes.',
+				'actionLabel'          => '' !== $safe_url ? 'Revalidate now' : '',
+				'actionUrl'            => $safe_url,
+			)
+		);
+	}
+
+	if ( 'rest_cookie_invalid_nonce' === $raw_code || 401 === $status ) {
+		return wp_mem_two_factor_sanitize_output(
+			array(
+				'code'                 => 'session_expired',
+				'requiresRevalidation' => false,
+				'message'              => 'Your WordPress session or security token expired. Reload this page and sign in again before generating recovery codes.',
+				'actionLabel'          => '',
+				'actionUrl'            => '',
+			)
+		);
+	}
+
+	if ( 403 === $status || 'rest_forbidden' === $raw_code ) {
+		return wp_mem_two_factor_sanitize_output(
+			array(
+				'code'                 => 'forbidden',
+				'requiresRevalidation' => false,
+				'message'              => 'You do not have permission to generate recovery codes for this account.',
+				'actionLabel'          => '',
+				'actionUrl'            => '',
+			)
+		);
+	}
+
+	if ( 0 === $status || 'network_error' === $raw_code ) {
+		return wp_mem_two_factor_sanitize_output(
+			array(
+				'code'                 => 'network_error',
+				'requiresRevalidation' => false,
+				'message'              => 'Could not reach WordPress to generate recovery codes. Check your connection and try again.',
+				'actionLabel'          => '',
+				'actionUrl'            => '',
+			)
+		);
+	}
+
+	$mapped_code = ( '' !== $raw_code && preg_match( '/^[a-z0-9_-]{1,64}$/D', $raw_code ) )
+		? $raw_code
+		: 'generation_failed';
+
+	return wp_mem_two_factor_sanitize_output(
+		array(
+			'code'                 => $mapped_code,
+			'requiresRevalidation' => false,
+			'message'              => 'Could not generate recovery codes right now. Reload the page and try again.',
+			'actionLabel'          => '',
+			'actionUrl'            => '',
+		)
 	);
 }
 
@@ -1128,10 +1227,94 @@ function wp_mem_two_factor_register_rest_routes(): void {
 	);
 }
 
+/**
+ * Enqueue the lightweight profile companion script on profile.php so Two-Factor
+ * recovery-code generation failures surface an actionable error and password-only
+ * enrollment guides the user through required session revalidation.
+ *
+ * Keeps all verification secrets strictly inside the Two-Factor provider UI.
+ *
+ * @param string $hook_suffix Current wp-admin screen hook.
+ * @return void
+ */
+function wp_mem_two_factor_enqueue_profile_assets( string $hook_suffix ): void {
+	if ( 'profile.php' !== $hook_suffix ) {
+		return;
+	}
+	if ( ! wp_mem_two_factor_is_plugin_active() || ! is_user_logged_in() || ! current_user_can( 'read' ) ) {
+		return;
+	}
+
+	$dir    = function_exists( 'wp_mem_entry_plugin_dir' ) ? wp_mem_entry_plugin_dir() : rtrim( dirname( __DIR__ ), '/\\' ) . '/';
+	$url    = function_exists( 'wp_mem_entry_plugin_url' ) ? wp_mem_entry_plugin_url() : '';
+	$script = $dir . 'assets/admin/two-factor-profile.js';
+	if ( '' === $url || ! is_file( $script ) ) {
+		return;
+	}
+
+	$urls            = wp_mem_two_factor_self_service_urls();
+	$session_val     = Two_Factor_Core::is_current_user_session_two_factor();
+	$session_2fa_ok  = is_int( $session_val ) && $session_val > 0;
+	$reval_backup    = $urls['revalidateBackupCodesUrl'];
+
+	wp_enqueue_script(
+		'wp-mem-two-factor-profile',
+		$url . 'assets/admin/two-factor-profile.js',
+		array( 'jquery', 'wp-api-request' ),
+		(string) filemtime( $script ),
+		true
+	);
+
+	$config = wp_mem_two_factor_sanitize_output(
+		array(
+			'sessionVerified'          => $session_2fa_ok,
+			'revalidateBackupCodesUrl' => $reval_backup,
+			'revalidateProfileUrl'     => $urls['revalidateProfileUrl'],
+			'generatePath'             => 'two-factor/1.0/generate-backup-codes',
+			'totpPath'                 => 'two-factor/1.0/totp',
+			'postVerifyNotice'         => array(
+				'message'     => __( 'Two-factor sign-in is now active. Because this session started with a password only, revalidate your session with a fresh verification code before generating recovery codes.', 'wp-mem' ),
+				'actionLabel' => __( 'Revalidate to generate recovery codes', 'wp-mem' ),
+				'actionUrl'   => $reval_backup,
+			),
+			'errors'                   => array(
+				'revalidationRequired' => wp_mem_two_factor_map_generation_error(
+					array( 'code' => 'revalidation_required', 'status' => 403 ),
+					$reval_backup
+				),
+				'sessionExpired'       => wp_mem_two_factor_map_generation_error(
+					array( 'code' => 'rest_cookie_invalid_nonce', 'status' => 403 ),
+					$reval_backup
+				),
+				'forbidden'            => wp_mem_two_factor_map_generation_error(
+					array( 'code' => 'rest_forbidden', 'status' => 403 ),
+					$reval_backup
+				),
+				'networkError'         => wp_mem_two_factor_map_generation_error(
+					array( 'code' => 'network_error', 'status' => 0 ),
+					$reval_backup
+				),
+				'generic'              => wp_mem_two_factor_map_generation_error(
+					array( 'code' => 'generation_failed', 'status' => 500 ),
+					$reval_backup
+				),
+			),
+		)
+	);
+
+	$json = wp_json_encode( $config, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT );
+	wp_add_inline_script(
+		'wp-mem-two-factor-profile',
+		'window.wpMemTwoFactorProfile = ' . ( $json ?: '{}' ) . ';',
+		'before'
+	);
+}
+
 if ( function_exists( 'add_action' ) ) {
 	add_action( 'application_password_did_authenticate', 'wp_mem_two_factor_track_app_password_auth', 10, 1 );
 	add_filter( 'authenticate', 'wp_mem_two_factor_fail_closed_authenticate', 31 );
 	add_filter( 'two_factor_rest_api_can_edit_user', 'wp_mem_two_factor_guard_rest_disable', 10, 2 );
 	add_action( 'wp_mem_entry_switch_controls', 'wp_mem_two_factor_render_workspace_control', 20 );
+	add_action( 'admin_enqueue_scripts', 'wp_mem_two_factor_enqueue_profile_assets', 20, 1 );
 	add_action( 'rest_api_init', 'wp_mem_two_factor_register_rest_routes' );
 }

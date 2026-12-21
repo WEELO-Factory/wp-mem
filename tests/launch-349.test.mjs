@@ -383,3 +383,117 @@ test('#349 user isolation and fail-closed handling when a configured provider is
         supportedProviders: [{ key: 'Two_Factor_Totp', label: 'Authenticator App' }],
     });
 });
+
+test('#349 handoff sequence makes post-enrollment revalidation explicit and maps generation failures safely', () => {
+    const urls = {
+        profileUrl: 'http://example.test/wp-admin/profile.php#two-factor-options',
+        backupCodesUrl: 'http://example.test/wp-admin/profile.php#two-factor-backup-codes',
+        revalidateProfileUrl: 'http://example.test/wp-login.php?action=revalidate_2fa&redirect_to=http%3A%2F%2Fexample.test%2Fwp-admin%2Fprofile.php%23two-factor-options',
+        revalidateBackupCodesUrl: 'http://example.test/wp-login.php?action=revalidate_2fa&redirect_to=http%3A%2F%2Fexample.test%2Fwp-admin%2Fprofile.php%23two-factor-backup-codes',
+    };
+
+    const disabledStatus = callPhp('wp_mem_two_factor_resolve_status', {
+        userId: 7,
+        pluginActive: true,
+        pluginVersion: '0.17.0',
+        storedProviders: [],
+        availableProviders: [],
+        supportedProviders: [
+            { key: 'Two_Factor_Totp', label: 'Authenticator App', configured: false, enabled: false },
+            { key: 'Two_Factor_Backup_Codes', label: 'Recovery Codes', configured: false, enabled: false },
+        ],
+        sessionTwoFactorAt: 0,
+        now: 1000,
+        profileUrl: urls.profileUrl,
+    });
+
+    // Enrolling from a password-only session must tell the caller to revalidate before generating recovery codes.
+    const enrollPlan = callPhp('wp_mem_two_factor_plan_handoff', disabledStatus, 'enroll', urls);
+    assert.equal(enrollPlan.ok, true);
+    assert.equal(enrollPlan.data.handoffUrl, urls.profileUrl);
+    assert.equal(enrollPlan.data.recoveryRevalidateUrl, urls.revalidateBackupCodesUrl);
+    assert.equal(enrollPlan.data.requiresFreshProof, false);
+    assert.match(enrollPlan.data.steps.join(' '), /Verify/i);
+    assert.match(enrollPlan.data.steps.join(' '), /revalidate.*recovery codes/i);
+
+    // After TOTP Verify succeeds in a password-only session, recovery handoff MUST route through revalidate_2fa first.
+    const enrolledUnverifiedStatus = callPhp('wp_mem_two_factor_resolve_status', {
+        userId: 7,
+        pluginActive: true,
+        pluginVersion: '0.17.0',
+        storedProviders: ['Two_Factor_Totp'],
+        availableProviders: ['Two_Factor_Totp'],
+        primaryProvider: 'Two_Factor_Totp',
+        supportedProviders: [
+            { key: 'Two_Factor_Totp', label: 'Authenticator App', configured: true, enabled: true },
+            { key: 'Two_Factor_Backup_Codes', label: 'Recovery Codes', configured: false, enabled: false },
+        ],
+        sessionTwoFactorAt: 0,
+        now: 1000,
+        profileUrl: urls.profileUrl,
+    });
+    const recoveryAfterEnroll = callPhp('wp_mem_two_factor_plan_handoff', enrolledUnverifiedStatus, 'recovery', urls);
+    assert.equal(recoveryAfterEnroll.ok, true);
+    assert.equal(recoveryAfterEnroll.data.requiresFreshProof, true);
+    assert.equal(recoveryAfterEnroll.data.handoffUrl, urls.revalidateBackupCodesUrl);
+    assert.equal(recoveryAfterEnroll.data.destinationUrl, urls.backupCodesUrl);
+    assert.match(recoveryAfterEnroll.data.steps[0], /revalidation link/i);
+
+    // Once freshly revalidated, recovery handoff targets backup codes directly.
+    const enrolledFreshStatus = callPhp('wp_mem_two_factor_resolve_status', {
+        userId: 7,
+        pluginActive: true,
+        pluginVersion: '0.17.0',
+        storedProviders: ['Two_Factor_Totp'],
+        availableProviders: ['Two_Factor_Totp'],
+        primaryProvider: 'Two_Factor_Totp',
+        supportedProviders: [
+            { key: 'Two_Factor_Totp', label: 'Authenticator App', configured: true, enabled: true },
+            { key: 'Two_Factor_Backup_Codes', label: 'Recovery Codes', configured: false, enabled: false },
+        ],
+        sessionTwoFactorAt: 950,
+        now: 1000,
+        profileUrl: urls.profileUrl,
+    });
+    const recoveryFresh = callPhp('wp_mem_two_factor_plan_handoff', enrolledFreshStatus, 'recovery', urls);
+    assert.equal(recoveryFresh.ok, true);
+    assert.equal(recoveryFresh.data.requiresFreshProof, false);
+    assert.equal(recoveryFresh.data.handoffUrl, urls.backupCodesUrl);
+
+    // Error mapping covers revalidation_required, nonce expiry, forbidden, network failure, db_error, and unsafe URLs.
+    const revalErr = callPhp('wp_mem_two_factor_map_generation_error', {
+        code: 'revalidation_required',
+        status: 403,
+        message: 'Two Factor Revalidation required.',
+    }, urls.revalidateBackupCodesUrl);
+    assert.equal(revalErr.code, 'revalidation_required');
+    assert.equal(revalErr.requiresRevalidation, true);
+    assert.equal(revalErr.actionLabel, 'Revalidate now');
+    assert.equal(revalErr.actionUrl, urls.revalidateBackupCodesUrl);
+
+    const revalByMsg = callPhp('wp_mem_two_factor_map_generation_error', {
+        code: '',
+        status: 403,
+        message: 'Session revalidation needed',
+    }, 'javascript:alert(1)');
+    assert.equal(revalByMsg.requiresRevalidation, true);
+    assert.equal(revalByMsg.actionUrl, '');
+    assert.equal(revalByMsg.actionLabel, '');
+
+    assert.equal(
+        callPhp('wp_mem_two_factor_map_generation_error', { code: 'rest_cookie_invalid_nonce', status: 403 }, urls.revalidateBackupCodesUrl).code,
+        'session_expired'
+    );
+    assert.equal(
+        callPhp('wp_mem_two_factor_map_generation_error', { code: 'rest_forbidden', status: 403 }, urls.revalidateBackupCodesUrl).code,
+        'forbidden'
+    );
+    assert.equal(
+        callPhp('wp_mem_two_factor_map_generation_error', { code: '', status: 0 }, urls.revalidateBackupCodesUrl).code,
+        'network_error'
+    );
+    const dbErr = callPhp('wp_mem_two_factor_map_generation_error', { code: 'db_error', status: 500, message: 'secret leak?' }, urls.revalidateBackupCodesUrl);
+    assert.equal(dbErr.code, 'db_error');
+    assert.equal(dbErr.requiresRevalidation, false);
+    assert.doesNotMatch(dbErr.message, /secret leak/);
+});

@@ -451,6 +451,61 @@ function wp_mem_admin_resolve_opening_mode( array $state ): string {
 }
 
 /**
+ * Model saving the site default opening mode for a site without modifying any
+ * user's explicit personal opening override (including the saving owner's).
+ *
+ * Pure helper shared by unit tests to verify parity between Settings → wp-mem
+ * and Workspace Administration.
+ *
+ * @param array  $state       { siteDefaults: array, userOverrides: array }
+ * @param int    $site_id     Target site ID.
+ * @param int    $actor_id    Saving administrator user ID.
+ * @param string $new_default New site default ('workspace' or 'native').
+ * @return array{siteDefaults:array,userOverrides:array}
+ */
+function wp_mem_admin_apply_site_default( array $state, int $site_id, int $actor_id, string $new_default ): array {
+	$defaults  = isset( $state['siteDefaults'] ) && is_array( $state['siteDefaults'] ) ? $state['siteDefaults'] : array();
+	$overrides = isset( $state['userOverrides'] ) && is_array( $state['userOverrides'] ) ? $state['userOverrides'] : array();
+
+	if ( $site_id > 0 && in_array( $new_default, array( 'workspace', 'native' ), true ) ) {
+		$defaults[ $site_id ] = $new_default;
+	}
+
+	// Explicitly preserve all user overrides on every site (including $actor_id).
+	return array(
+		'siteDefaults'  => $defaults,
+		'userOverrides' => $overrides,
+	);
+}
+
+/**
+ * Determine which workspace administration panels are available for a permission set.
+ *
+ * Ensures every role that receives an Administration entry gets at least one
+ * informative panel without granting additional capabilities.
+ *
+ * @param array $perms Output of wp_mem_admin_evaluate_permissions().
+ * @return array{showSettings:bool,showMemberDirectory:bool,showAddMember:bool,showRemoveGuidance:bool,showMembersCard:bool,hasPanel:bool}
+ */
+function wp_mem_admin_visible_panels( array $perms ): array {
+	$settings   = ! empty( $perms['manageSettings'] );
+	$directory  = ! empty( $perms['listUsers'] );
+	$add_member = ! empty( $perms['createUsers'] );
+	$remove     = ! empty( $perms['removeUsers'] );
+	$guidance   = $remove && ! $directory && ! $add_member;
+	$members    = $directory || $add_member || $remove;
+
+	return array(
+		'showSettings'        => $settings,
+		'showMemberDirectory' => $directory,
+		'showAddMember'       => $add_member,
+		'showRemoveGuidance'  => $guidance,
+		'showMembersCard'     => $members,
+		'hasPanel'            => $settings || $members,
+	);
+}
+
+/**
  * Validate creation of a new workspace member using the site's default role.
  *
  * Caller-supplied role or credential fields are rejected (role transitions
@@ -691,13 +746,27 @@ function wp_mem_admin_validate_member_removal( array $context ): array {
 		);
 	}
 
-	if ( empty( $context['isMultisite'] ) && (int) ( $context['authoredContentCount'] ?? 0 ) > 0 ) {
-		return array(
+	$blockers = isset( $context['blockers'] ) && is_array( $context['blockers'] ) ? $context['blockers'] : null;
+	$authored = max(
+		(int) ( $context['authoredContentCount'] ?? 0 ),
+		is_array( $blockers ) ? (int) ( $blockers['total'] ?? 0 ) : 0
+	);
+
+	if ( empty( $context['isMultisite'] ) && $authored > 0 ) {
+		$message = is_array( $blockers ) && ! empty( $blockers['guidance'] ) && is_string( $blockers['guidance'] )
+			? $blockers['guidance']
+			: 'This member owns authored content on this site. Transfer workspace content or reassign all content in WordPress Users (“Attribute all content to”) before deleting the account.';
+
+		$result = array(
 			'ok'      => false,
 			'status'  => 409,
 			'code'    => 'wp_mem_member_has_content',
-			'message' => 'This member owns workspace content. Reassign their content in WordPress Users before deleting the account.',
+			'message' => $message,
 		);
+		if ( null !== $blockers ) {
+			$result['blockers'] = $blockers;
+		}
+		return $result;
 	}
 
 	return array( 'ok' => true );
@@ -1111,7 +1180,18 @@ function wp_mem_admin_rest_update_settings( WP_REST_Request $request ) {
 	$updated = array();
 
 	if ( array_key_exists( 'defaultMode', $changes ) ) {
-		update_option( WP_MEM_DEFAULT_MODE_OPTION, $changes['defaultMode'] );
+		if ( function_exists( 'wp_mem_settings_update_default_mode' ) ) {
+			$saved = wp_mem_settings_update_default_mode( $changes['defaultMode'] );
+			if ( empty( $saved['ok'] ) ) {
+				return wp_mem_admin_rest_error(
+					(string) ( $saved['code'] ?? 'wp_mem_default_mode_save_failed' ),
+					(string) ( $saved['message'] ?? __( 'The default dashboard could not be saved.', 'wp-mem' ) ),
+					(int) ( $saved['status'] ?? 500 )
+				);
+			}
+		} else {
+			update_option( WP_MEM_DEFAULT_MODE_OPTION, $changes['defaultMode'] );
+		}
 		$updated[] = 'defaultMode';
 	}
 	if ( array_key_exists( 'siteTitle', $changes ) ) {
@@ -1312,7 +1392,16 @@ function wp_mem_admin_rest_remove_member( WP_REST_Request $request ) {
 	$can_target   = $exists && current_user_can( $multisite ? 'remove_user' : 'delete_user', $target_id );
 	$target_admin = $same_site && user_can( $target_id, 'manage_options' );
 	$admin_count  = $target_admin ? wp_mem_admin_count_administrators( $site_id ) : 0;
-	$content      = ( $same_site && ! $multisite ) ? wp_mem_admin_count_authored_content( $target_id ) : 0;
+	$blockers     = null;
+	$content      = 0;
+	if ( $same_site && ! $multisite ) {
+		if ( function_exists( 'wp_mem_ownership_get_removal_blockers' ) ) {
+			$blockers = wp_mem_ownership_get_removal_blockers( $target_id, $actor_id );
+			$content  = (int) ( $blockers['total'] ?? 0 );
+		} else {
+			$content = wp_mem_admin_count_authored_content( $target_id );
+		}
+	}
 
 	$validated = wp_mem_admin_validate_member_removal(
 		array(
@@ -1326,14 +1415,19 @@ function wp_mem_admin_rest_remove_member( WP_REST_Request $request ) {
 			'adminCount'           => $admin_count,
 			'isMultisite'          => $multisite,
 			'authoredContentCount' => $content,
+			'blockers'             => $blockers,
 		)
 	);
 
 	if ( empty( $validated['ok'] ) ) {
-		return wp_mem_admin_rest_error(
+		$error_data = array( 'status' => (int) $validated['status'] );
+		if ( ! empty( $validated['blockers'] ) && is_array( $validated['blockers'] ) ) {
+			$error_data['blockers'] = $validated['blockers'];
+		}
+		return new WP_Error(
 			(string) $validated['code'],
 			(string) $validated['message'],
-			(int) $validated['status']
+			$error_data
 		);
 	}
 

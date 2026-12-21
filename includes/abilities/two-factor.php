@@ -91,9 +91,10 @@ wp_mem_mcp_register(
 		'completed'            => array( 'type' => 'boolean', 'description' => 'Always false; changes require direct browser proof of possession.' ),
 		'requiresBrowserProof' => array( 'type' => 'boolean', 'description' => 'Always true; agents cannot complete enrollment or disablement.' ),
 		'requiresFreshProof'   => array( 'type' => 'boolean', 'description' => 'True when the user must revalidate with a fresh second-factor code before making changes.' ),
-		'handoffUrl'           => wp_mem_mcp_string( 'Safe local WordPress URL to open in the browser.' ),
-		'destinationUrl'       => wp_mem_mcp_string( 'Final local WordPress settings URL after any required revalidation.' ),
-		'steps'                => wp_mem_mcp_list( wp_mem_mcp_string( 'User-facing instruction step.' ) ),
+		'handoffUrl'            => wp_mem_mcp_string( 'Safe local WordPress URL to open in the browser.' ),
+		'destinationUrl'        => wp_mem_mcp_string( 'Final local WordPress settings URL after any required revalidation.' ),
+		'recoveryRevalidateUrl' => wp_mem_mcp_string( 'Safe local WordPress revalidation URL targeting recovery codes when Recovery Codes are supported, or empty string otherwise.' ),
+		'steps'                 => wp_mem_mcp_list( wp_mem_mcp_string( 'User-facing instruction step.' ) ),
 		'note'                 => wp_mem_mcp_string( 'Security boundary explanation.' ),
 	)
 );

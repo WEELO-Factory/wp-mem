@@ -561,25 +561,25 @@ function wp_mem_ownership_validate_users( $actor_id, $from_user_id, $to_user_id 
 }
 
 /**
- * Build a read-only ownership transfer preview showing exact scope, counts,
- * item details, exclusions, core removal guidance, and a change-detection token.
+ * Scan a departing user's complete authored inventory on the current site into
+ * transferable workspace items and excluded/non-workspace items.
  *
- * @param int $from_user_id Departing member ID.
- * @param int $to_user_id   Successor member ID.
- * @param int $actor_id     Optional acting user ID (defaults to current user).
- * @return array<string, mixed>|WP_Error
+ * Shared by preview, post-transfer verification, member listing, and #352
+ * member-removal blocker checks so every surface agrees on exact scope.
+ *
+ * @param int $from_user_id Author user ID.
+ * @param int $actor_id     Acting user ID for per-object edit checks.
+ * @return array{
+ *     items: array<int, array<string, mixed>>,
+ *     counts: array{documents:int,databases:int,records:int,media:int},
+ *     excluded: array{unrelatedTypes:int,unassociatedMedia:int,unauthorizedObjects:int,internal:int,total:int},
+ *     excludedItems: array<int, array<string, mixed>>
+ * }
  */
-function wp_mem_ownership_preview_transfer( $from_user_id, $to_user_id, $actor_id = 0 ) {
-	$actor_id = $actor_id > 0 ? absint( $actor_id ) : ( function_exists( 'get_current_user_id' ) ? (int) get_current_user_id() : 0 );
-	$checked  = wp_mem_ownership_validate_users( $actor_id, $from_user_id, $to_user_id );
-	if ( is_wp_error( $checked ) ) {
-		return $checked;
-	}
-
-	$site_id   = $checked['siteId'];
-	$from_user = $checked['fromUser'];
-	$to_user   = $checked['toUser'];
-	$queried   = wp_mem_ownership_query_author_posts( (int) $from_user->ID );
+function wp_mem_ownership_scan_author_inventory( $from_user_id, $actor_id = 0 ) {
+	$from_user_id = absint( $from_user_id );
+	$actor_id     = $actor_id > 0 ? absint( $actor_id ) : ( function_exists( 'get_current_user_id' ) ? (int) get_current_user_id() : 0 );
+	$queried      = wp_mem_ownership_query_author_posts( $from_user_id );
 
 	$items          = array();
 	$excluded_items = array();
@@ -612,7 +612,7 @@ function wp_mem_ownership_preview_transfer( $from_user_id, $to_user_id, $actor_i
 		}
 		$active_workspace_posts[] = $post;
 
-		if ( ! user_can( $actor_id, 'edit_post', (int) $post->ID ) ) {
+		if ( $actor_id > 0 && ! user_can( $actor_id, 'edit_post', (int) $post->ID ) ) {
 			++$excluded['unauthorizedObjects'];
 			$excluded_items[] = array(
 				'id'       => (int) $post->ID,
@@ -659,7 +659,7 @@ function wp_mem_ownership_preview_transfer( $from_user_id, $to_user_id, $actor_i
 			continue;
 		}
 
-		if ( ! user_can( $actor_id, 'edit_post', (int) $att->ID ) ) {
+		if ( $actor_id > 0 && ! user_can( $actor_id, 'edit_post', (int) $att->ID ) ) {
 			++$excluded['unauthorizedObjects'];
 			$excluded_items[] = array(
 				'id'       => (int) $att->ID,
@@ -704,6 +704,185 @@ function wp_mem_ownership_preview_transfer( $from_user_id, $to_user_id, $actor_i
 
 	$excluded['total'] = $excluded['unrelatedTypes'] + $excluded['unassociatedMedia'] + $excluded['unauthorizedObjects'] + $excluded['internal'];
 
+	usort(
+		$items,
+		static function ( $a, $b ) {
+			$cmp = wp_mem_ownership_category_order( $a['category'] ) <=> wp_mem_ownership_category_order( $b['category'] );
+			return 0 !== $cmp ? $cmp : ( $a['id'] <=> $b['id'] );
+		}
+	);
+
+	return array(
+		'items'         => $items,
+		'counts'        => $counts,
+		'excluded'      => $excluded,
+		'excludedItems' => $excluded_items,
+	);
+}
+
+/**
+ * Build a reconciled member-removal blocker report shared between #359
+ * ownership transfer preview/confirm and #352 member removal.
+ *
+ * Clearly distinguishes transferable workspace content from excluded
+ * non-workspace items (unassociated media, unrelated post types, inaccessible
+ * items) so WordPress never silently deletes unrelated media and owners always
+ * know when core WordPress Users reassignment ("Attribute all content to") is needed.
+ *
+ * @param int   $from_user_id   Departing member ID.
+ * @param array $inventory      Output from wp_mem_ownership_scan_author_inventory().
+ * @param bool  $after_transfer True when projecting remaining blockers after the previewed workspace items transfer.
+ * @return array<string, mixed>
+ */
+function wp_mem_ownership_build_removal_blockers( $from_user_id, array $inventory, bool $after_transfer = false ) {
+	$from_user_id = absint( $from_user_id );
+	$is_multisite = function_exists( 'is_multisite' ) && (bool) is_multisite();
+	$core_removal = wp_mem_ownership_core_removal_info( $from_user_id );
+	$counts       = isset( $inventory['counts'] ) && is_array( $inventory['counts'] ) ? $inventory['counts'] : array();
+	$excluded     = isset( $inventory['excluded'] ) && is_array( $inventory['excluded'] ) ? $inventory['excluded'] : array();
+
+	$workspace_count = $after_transfer
+		? 0
+		: ( (int) ( $counts['documents'] ?? 0 ) + (int) ( $counts['databases'] ?? 0 ) + (int) ( $counts['records'] ?? 0 ) + (int) ( $counts['media'] ?? 0 ) );
+
+	$unassociated_media   = (int) ( $excluded['unassociatedMedia'] ?? 0 );
+	$unrelated_types      = (int) ( $excluded['unrelatedTypes'] ?? 0 );
+	$unauthorized_objects = (int) ( $excluded['unauthorizedObjects'] ?? 0 );
+	$non_workspace_total  = $unassociated_media + $unrelated_types + $unauthorized_objects;
+	$total                = $workspace_count + $non_workspace_total;
+
+	$can_remove_directly        = $is_multisite || 0 === $total;
+	$requires_core_reassignment = ! $is_multisite && $non_workspace_total > 0;
+
+	$blocking_items = array();
+	if ( ! $after_transfer && isset( $inventory['items'] ) && is_array( $inventory['items'] ) ) {
+		foreach ( $inventory['items'] as $item ) {
+			$blocking_items[] = array(
+				'id'       => (int) $item['id'],
+				'title'    => (string) $item['title'],
+				'postType' => (string) $item['postType'],
+				'category' => (string) $item['category'],
+				'status'   => (string) $item['status'],
+				'reason'   => 'workspace_content',
+			);
+		}
+	}
+	if ( isset( $inventory['excludedItems'] ) && is_array( $inventory['excludedItems'] ) ) {
+		foreach ( $inventory['excludedItems'] as $item ) {
+			$blocking_items[] = array(
+				'id'       => (int) $item['id'],
+				'title'    => (string) $item['title'],
+				'postType' => (string) $item['postType'],
+				'category' => (string) $item['category'],
+				'status'   => (string) $item['status'],
+				'reason'   => (string) $item['reason'],
+			);
+		}
+	}
+
+	$non_workspace_parts = array();
+	if ( $unassociated_media > 0 ) {
+		$non_workspace_parts[] = $unassociated_media . ' ' . __( 'unassociated media', 'wp-mem' );
+	}
+	if ( $unrelated_types > 0 ) {
+		$non_workspace_parts[] = $unrelated_types . ' ' . __( 'unrelated post type(s)', 'wp-mem' );
+	}
+	if ( $unauthorized_objects > 0 ) {
+		$non_workspace_parts[] = $unauthorized_objects . ' ' . __( 'inaccessible item(s)', 'wp-mem' );
+	}
+	$non_workspace_summary = implode( ', ', $non_workspace_parts );
+
+	if ( $is_multisite ) {
+		$guidance = __( 'On multisite, removing this member from this site in WordPress Users leaves their account and non-workspace uploads intact.', 'wp-mem' );
+	} elseif ( 0 === $total ) {
+		$guidance = $after_transfer
+			? __( 'No remaining authored items will block account removal after this transfer completes.', 'wp-mem' )
+			: __( 'This member has no remaining authored items blocking removal.', 'wp-mem' );
+	} elseif ( 0 === $workspace_count && $non_workspace_total > 0 ) {
+		$guidance = sprintf(
+			/* translators: %s: breakdown of remaining non-workspace items */
+			__( 'No transferable workspace content remains, but %s still belong to this account and are intentionally left untouched by workspace transfer. To remove the account without deleting those files, open WordPress Users and choose “Attribute all content to” another member.', 'wp-mem' ),
+			$non_workspace_summary
+		);
+	} elseif ( $workspace_count > 0 && $non_workspace_total > 0 ) {
+		$guidance = sprintf(
+			/* translators: 1: workspace item count, 2: breakdown of non-workspace items */
+			__( 'This member still owns %1$d workspace item(s) and %2$s. Transfer workspace ownership first, then use WordPress Users (“Attribute all content to”) to reassign the remaining non-workspace items before deleting the account.', 'wp-mem' ),
+			$workspace_count,
+			$non_workspace_summary
+		);
+	} else {
+		$guidance = sprintf(
+			/* translators: %d: workspace item count */
+			__( 'This member still owns %d workspace item(s). Transfer workspace ownership first, or reassign their content in WordPress Users before deleting the account.', 'wp-mem' ),
+			$workspace_count
+		);
+	}
+
+	$transfer_url = function_exists( 'admin_url' )
+		? admin_url( 'users.php?page=wp-mem-ownership-transfer' )
+		: '/wp-admin/users.php?page=wp-mem-ownership-transfer';
+	if ( $from_user_id > 0 && function_exists( 'add_query_arg' ) ) {
+		$transfer_url = add_query_arg( 'from_user', $from_user_id, $transfer_url );
+	}
+
+	return array(
+		'total'                    => $total,
+		'workspaceCount'           => $workspace_count,
+		'unassociatedMedia'        => $unassociated_media,
+		'unrelatedTypes'           => $unrelated_types,
+		'unauthorizedObjects'      => $unauthorized_objects,
+		'nonWorkspaceTotal'        => $non_workspace_total,
+		'canRemoveDirectly'        => $can_remove_directly,
+		'requiresCoreReassignment' => $requires_core_reassignment,
+		'items'                    => array_values( $blocking_items ),
+		'transferUrl'              => $transfer_url,
+		'coreReassignmentUrl'      => (string) $core_removal['userRemoveUrl'],
+		'guidance'                 => $guidance,
+	);
+}
+
+/**
+ * Inspect live member-removal blockers for a user on the current site.
+ *
+ * Called by #352 member removal and #359 post-transfer verification so both
+ * workflows surface identical remaining items and core reassignment guidance.
+ *
+ * @param int $user_id  Target member user ID.
+ * @param int $actor_id Acting user ID.
+ * @return array<string, mixed>
+ */
+function wp_mem_ownership_get_removal_blockers( $user_id, $actor_id = 0 ) {
+	$inventory = wp_mem_ownership_scan_author_inventory( $user_id, $actor_id );
+	return wp_mem_ownership_build_removal_blockers( $user_id, $inventory, false );
+}
+
+/**
+ * Build a read-only ownership transfer preview showing exact scope, counts,
+ * item details, exclusions, reconciled removal blockers, core removal guidance,
+ * and a change-detection token.
+ *
+ * @param int $from_user_id Departing member ID.
+ * @param int $to_user_id   Successor member ID.
+ * @param int $actor_id     Optional acting user ID (defaults to current user).
+ * @return array<string, mixed>|WP_Error
+ */
+function wp_mem_ownership_preview_transfer( $from_user_id, $to_user_id, $actor_id = 0 ) {
+	$actor_id = $actor_id > 0 ? absint( $actor_id ) : ( function_exists( 'get_current_user_id' ) ? (int) get_current_user_id() : 0 );
+	$checked  = wp_mem_ownership_validate_users( $actor_id, $from_user_id, $to_user_id );
+	if ( is_wp_error( $checked ) ) {
+		return $checked;
+	}
+
+	$site_id        = $checked['siteId'];
+	$from_user      = $checked['fromUser'];
+	$to_user        = $checked['toUser'];
+	$inventory      = wp_mem_ownership_scan_author_inventory( (int) $from_user->ID, $actor_id );
+	$items          = $inventory['items'];
+	$counts         = $inventory['counts'];
+	$excluded       = $inventory['excluded'];
+	$excluded_items = $inventory['excludedItems'];
+
 	// Verify the successor can manage the exact private/type scope selected.
 	$required_caps = wp_mem_ownership_required_successor_caps( $items );
 	if ( ! wp_mem_ownership_is_eligible_successor( (int) $to_user->ID, $required_caps ) ) {
@@ -714,29 +893,22 @@ function wp_mem_ownership_preview_transfer( $from_user_id, $to_user_id, $actor_i
 		);
 	}
 
-	usort(
-		$items,
-		static function ( $a, $b ) {
-			$cmp = wp_mem_ownership_category_order( $a['category'] ) <=> wp_mem_ownership_category_order( $b['category'] );
-			return 0 !== $cmp ? $cmp : ( $a['id'] <=> $b['id'] );
-		}
-	);
-
 	$total         = count( $items );
 	$preview_token = wp_mem_ownership_preview_fingerprint( $site_id, (int) $from_user->ID, (int) $to_user->ID, $items );
 
 	return array(
-		'siteId'        => $site_id,
-		'fromUser'      => wp_mem_ownership_format_user( $from_user ),
-		'toUser'        => wp_mem_ownership_format_user( $to_user ),
-		'counts'        => $counts,
-		'total'         => $total,
-		'items'         => $items,
-		'excluded'      => $excluded,
-		'excludedItems' => $excluded_items,
-		'canConfirm'    => $total > 0,
-		'previewToken'  => $preview_token,
-		'coreRemoval'   => wp_mem_ownership_core_removal_info( (int) $from_user->ID ),
+		'siteId'          => $site_id,
+		'fromUser'        => wp_mem_ownership_format_user( $from_user ),
+		'toUser'          => wp_mem_ownership_format_user( $to_user ),
+		'counts'          => $counts,
+		'total'           => $total,
+		'items'           => $items,
+		'excluded'        => $excluded,
+		'excludedItems'   => $excluded_items,
+		'removalBlockers' => wp_mem_ownership_build_removal_blockers( (int) $from_user->ID, $inventory, true ),
+		'canConfirm'      => $total > 0,
+		'previewToken'    => $preview_token,
+		'coreRemoval'     => wp_mem_ownership_core_removal_info( (int) $from_user->ID ),
 	);
 }
 
@@ -944,8 +1116,9 @@ function wp_mem_ownership_confirm_transfer( $from_user_id, $to_user_id, $preview
 	$completed         = 0 === $failed_count;
 	$status            = $completed ? 'completed' : ( $transferred_count > 0 ? 'partial' : 'failed' );
 
-	$retry_token     = '';
-	$remaining_count = 0;
+	$retry_token      = '';
+	$remaining_count  = 0;
+	$removal_blockers = wp_mem_ownership_get_removal_blockers( $from_id, $actor_id );
 	if ( ! $completed ) {
 		$next_preview = wp_mem_ownership_preview_transfer( $from_id, $to_id, $actor_id );
 		if ( ! is_wp_error( $next_preview ) ) {
@@ -968,6 +1141,7 @@ function wp_mem_ownership_confirm_transfer( $from_user_id, $to_user_id, $preview
 		'failed'            => $failed,
 		'remainingCount'    => $remaining_count,
 		'retryPreviewToken' => $retry_token,
+		'removalBlockers'   => $removal_blockers,
 		'coreRemoval'       => wp_mem_ownership_core_removal_info( $from_id ),
 	);
 
@@ -1012,43 +1186,11 @@ function wp_mem_ownership_list_members( $actor_id = 0 ) {
 			continue;
 		}
 		$entry     = wp_mem_ownership_format_user( $user );
-		$queried   = wp_mem_ownership_query_author_posts( (int) $user->ID );
-		$active_ws = array();
-		$doc_count = 0;
-		$db_count  = 0;
-		$rec_count = 0;
-		$med_count = 0;
-
-		foreach ( $queried['workspace'] as $post ) {
-			if ( ! in_array( (string) $post->post_status, WP_MEM_OWNERSHIP_ACTIVE_STATUSES, true ) ) {
-				continue;
-			}
-			$cat = wp_mem_ownership_classify_post( $post );
-			if ( '' === $cat ) {
-				continue;
-			}
-			$active_ws[] = $post;
-			if ( ! user_can( $actor_id, 'edit_post', (int) $post->ID ) ) {
-				continue;
-			}
-			if ( 'documents' === $cat ) {
-				++$doc_count;
-			} elseif ( 'databases' === $cat ) {
-				++$db_count;
-			} elseif ( 'records' === $cat ) {
-				++$rec_count;
-			}
-		}
-
-		foreach ( $queried['attachments'] as $att ) {
-			if ( ! in_array( (string) $att->post_status, WP_MEM_OWNERSHIP_MEDIA_STATUSES, true ) ) {
-				continue;
-			}
-			$assoc = wp_mem_ownership_attachment_association( $att, $active_ws );
-			if ( $assoc['associated'] && user_can( $actor_id, 'edit_post', (int) $att->ID ) ) {
-				++$med_count;
-			}
-		}
+		$inventory = wp_mem_ownership_scan_author_inventory( (int) $user->ID, $actor_id );
+		$doc_count = (int) $inventory['counts']['documents'];
+		$db_count  = (int) $inventory['counts']['databases'];
+		$rec_count = (int) $inventory['counts']['records'];
+		$med_count = (int) $inventory['counts']['media'];
 
 		$entry['counts'] = array(
 			'documents' => $doc_count,
@@ -1056,6 +1198,11 @@ function wp_mem_ownership_list_members( $actor_id = 0 ) {
 			'records'   => $rec_count,
 			'media'     => $med_count,
 			'total'     => $doc_count + $db_count + $rec_count + $med_count,
+		);
+		$entry['nonWorkspaceCount'] = (int) (
+			$inventory['excluded']['unassociatedMedia']
+			+ $inventory['excluded']['unrelatedTypes']
+			+ $inventory['excluded']['unauthorizedObjects']
 		);
 		$entry['canTransferFrom'] = wp_mem_ownership_actor_can_transfer( $actor_id, (int) $user->ID );
 

@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 const modulePath = fileURLToPath(new URL('../includes/ownership-transfer.php', import.meta.url));
+const adminModulePath = fileURLToPath(new URL('../includes/workspace-admin.php', import.meta.url));
 
 /**
  * Execute real includes/ownership-transfer.php functions in PHP CLI against an
@@ -240,6 +241,8 @@ function runPhpScenario(scenario) {
             } elseif ($op === 'clearFailures') {
                 $STATE['fail_post_ids'] = [];
                 $results[] = ['isError' => false, 'value' => 'cleared'];
+            } elseif ($op === 'blockers') {
+                $results[] = ['isError' => false, 'value' => wp_mem_ownership_get_removal_blockers($step['user'], $step['actorId'] ?? 0)];
             }
         }
 
@@ -544,4 +547,110 @@ test('#359 lists only current-site members with accurate counts, supports remove
     assert.equal(out.results[1].value.canConfirm, false);
     assert.equal(out.results[2].isError, true);
     assert.equal(out.results[2].code, 'wp_mem_ownership_nothing_to_transfer');
+});
+
+test('#359 reconciles mixed inventory removal blockers across preview, partial failure, retry, and #352 member removal', () => {
+    const out = runPhpScenario({
+        siteId: 1,
+        actorId: 1,
+        users: baseUsers(),
+        posts: [
+            { ID: 70, post_author: 2, post_type: 'page', post_status: 'private', post_title: 'Mixed Page', post_parent: 0 },
+            { ID: 71, post_author: 2, post_type: 'attachment', post_status: 'inherit', post_title: 'Attached Asset', post_parent: 70 },
+            { ID: 72, post_author: 2, post_type: 'attachment', post_status: 'inherit', post_title: 'Unattached Upload', post_parent: 0 },
+            { ID: 73, post_author: 2, post_type: 'custom_widget', post_status: 'publish', post_title: 'Unrelated Widget', post_parent: 0 },
+        ],
+        failPostIds: [71],
+        steps: [
+            { op: 'preview', from: 2, to: 3 },
+            { op: 'confirm', from: 2, to: 3, token: '@lastPreview', confirm: true },
+            { op: 'clearFailures' },
+            { op: 'confirm', from: 2, to: 3, token: '@lastRetry', confirm: true },
+            { op: 'preview', from: 2, to: 3 },
+            { op: 'blockers', user: 2 },
+        ],
+    });
+
+    // 1. Initial preview projects the 2 non-workspace blockers that will remain after transfer.
+    const initialPreview = out.results[0].value;
+    assert.equal(initialPreview.total, 2);
+    assert.equal(initialPreview.removalBlockers.total, 2);
+    assert.equal(initialPreview.removalBlockers.workspaceCount, 0);
+    assert.equal(initialPreview.removalBlockers.unassociatedMedia, 1);
+    assert.equal(initialPreview.removalBlockers.unrelatedTypes, 1);
+    assert.equal(initialPreview.removalBlockers.canRemoveDirectly, false);
+    assert.equal(initialPreview.removalBlockers.requiresCoreReassignment, true);
+    assert.deepEqual(initialPreview.removalBlockers.items.map((item) => item.id), [72, 73]);
+    assert.match(initialPreview.removalBlockers.guidance, /Attribute all content to/i);
+
+    // 2. Partial failure reports the 1 failed workspace item PLUS the 2 non-workspace items.
+    const partial = out.results[1].value;
+    assert.equal(partial.status, 'partial');
+    assert.equal(partial.removalBlockers.workspaceCount, 1);
+    assert.equal(partial.removalBlockers.nonWorkspaceTotal, 2);
+    assert.equal(partial.removalBlockers.total, 3);
+
+    // 3. Retry finishes the workspace item; unattached upload and unrelated CPT stay untouched and surfaced.
+    const retried = out.results[3].value;
+    assert.equal(retried.completed, true);
+    assert.equal(retried.transferredCount, 1);
+    assert.equal(retried.removalBlockers.workspaceCount, 0);
+    assert.equal(retried.removalBlockers.unassociatedMedia, 1);
+    assert.equal(retried.removalBlockers.unrelatedTypes, 1);
+    assert.equal(retried.removalBlockers.total, 2);
+    assert.equal(retried.removalBlockers.canRemoveDirectly, false);
+    assert.equal(retried.removalBlockers.requiresCoreReassignment, true);
+    assert.equal(out.posts[70].post_author, 3);
+    assert.equal(out.posts[71].post_author, 3);
+    assert.equal(out.posts[72].post_author, 2);
+    assert.equal(out.posts[73].post_author, 2);
+
+    // 4. Repeat preview and live blocker scan agree 100% with post-retry blockers.
+    const repeatPreview = out.results[4].value;
+    const liveBlockers = out.results[5].value;
+    assert.equal(repeatPreview.total, 0);
+    assert.equal(repeatPreview.canConfirm, false);
+    assert.deepEqual(repeatPreview.removalBlockers, liveBlockers);
+    assert.deepEqual(retried.removalBlockers, liveBlockers);
+
+    // 5. #352 member removal validation surfaces the exact reconciled blockers and guidance.
+    const adminRemovalCheck = JSON.parse(execFileSync('php', ['-r', `
+        define('ABSPATH', dirname($argv[1]) . '/');
+        require $argv[1];
+        $blockers = json_decode($argv[2], true, 512, JSON_THROW_ON_ERROR);
+        echo json_encode([
+            'blocked' => wp_mem_admin_validate_member_removal([
+                'canRemoveUsers' => true,
+                'canRemoveTarget' => true,
+                'actorId' => 1,
+                'targetId' => 2,
+                'targetExists' => true,
+                'sameSite' => true,
+                'targetIsAdmin' => false,
+                'adminCount' => 1,
+                'isMultisite' => false,
+                'authoredContentCount' => $blockers['total'],
+                'blockers' => $blockers,
+            ]),
+            'clean' => wp_mem_admin_validate_member_removal([
+                'canRemoveUsers' => true,
+                'canRemoveTarget' => true,
+                'actorId' => 1,
+                'targetId' => 2,
+                'targetExists' => true,
+                'sameSite' => true,
+                'targetIsAdmin' => false,
+                'adminCount' => 1,
+                'isMultisite' => false,
+                'authoredContentCount' => 0,
+                'blockers' => ['total' => 0, 'workspaceCount' => 0, 'nonWorkspaceTotal' => 0, 'canRemoveDirectly' => true],
+            ]),
+        ], JSON_THROW_ON_ERROR);
+    `, adminModulePath, JSON.stringify(liveBlockers)], { encoding: 'utf8' }));
+
+    assert.equal(adminRemovalCheck.blocked.ok, false);
+    assert.equal(adminRemovalCheck.blocked.status, 409);
+    assert.equal(adminRemovalCheck.blocked.message, liveBlockers.guidance);
+    assert.deepEqual(adminRemovalCheck.blocked.blockers, liveBlockers);
+    assert.deepEqual(adminRemovalCheck.clean, { ok: true });
 });

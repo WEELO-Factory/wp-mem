@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { test, expect, fillFreshLogin } from './fixtures.mjs';
 
 async function standaloneLogin(page, username) {
@@ -141,4 +142,145 @@ test('#352 ordinary member cannot see admin controls or invoke admin REST and ab
     await site.open(page, 'admin');
     await expect(page.getByLabel('Open wp-mem after login')).toBeChecked();
     await expect(page.getByLabel('Site title')).toHaveValue('Test workspace');
+});
+
+test('#352 Settings → wp-mem and workspace administration both preserve explicit owner and member preferences', async ({ site, page }) => {
+    // Give both owner (admin) and editor explicit personal workspace preferences in Profile (#347).
+    await page.goto('/wp-admin/profile.php#wp-mem-account-profile');
+    await page.locator('input[name="wp_mem_opening_preference"][value="workspace"]').check();
+    await page.locator('#submit').click();
+    await expect(page.locator('#message')).toBeVisible();
+
+    const editorPage = await site.login('editor');
+    await editorPage.goto('/wp-admin/profile.php#wp-mem-account-profile');
+    await editorPage.locator('input[name="wp_mem_opening_preference"][value="workspace"]').check();
+    await editorPage.locator('#submit').click();
+    await expect(editorPage.locator('#message')).toBeVisible();
+
+    // 1. Change site default to WordPress admin via Workspace Administration -> both explicit workspace choices remain.
+    await site.open(page, 'admin');
+    await page.getByLabel('Open wp-mem after login').uncheck();
+    await page.getByRole('button', { name: 'Save defaults' }).click();
+    await expect(page.locator('.wm-notifications')).toContainText('Saved workspace defaults.');
+
+    await page.goto('/wp-admin/profile.php#wp-mem-account-profile');
+    await expect(page.locator('input[name="wp_mem_opening_preference"][value="workspace"]')).toBeChecked();
+
+    // 2. Re-save the SAME default (WordPress admin) under Settings → wp-mem -> owner & editor choices MUST stay workspace!
+    await page.goto('/wp-admin/options-general.php?page=wp-mem-settings');
+    const wpAdminToggle = page.getByLabel('Open wp-mem after login');
+    await expect(wpAdminToggle).not.toBeChecked();
+    await page.getByRole('button', { name: 'Save Changes' }).click();
+    await expect(page.locator('.notice-success, #message')).toContainText('Settings saved.');
+
+    await page.goto('/wp-admin/profile.php#wp-mem-account-profile');
+    await expect(page.locator('input[name="wp_mem_opening_preference"][value="workspace"]')).toBeChecked();
+    await editorPage.goto('/wp-admin/profile.php#wp-mem-account-profile');
+    await expect(editorPage.locator('input[name="wp_mem_opening_preference"][value="workspace"]')).toBeChecked();
+
+    // Ordinary sign-in confirms admin & editor still open workspace, while reader (Site default) opens wp-admin.
+    const adminVisitor1 = await site.visitor();
+    await standaloneLogin(adminVisitor1, 'admin');
+    await expect(adminVisitor1.locator('#wm-sidebar')).toBeVisible();
+
+    const editorVisitor1 = await site.visitor();
+    await standaloneLogin(editorVisitor1, 'editor');
+    await expect(editorVisitor1.locator('#wm-sidebar')).toBeVisible();
+
+    const readerVisitor1 = await site.visitor();
+    await standaloneLogin(readerVisitor1, 'reader');
+    await expect(readerVisitor1).toHaveURL(/\/wp-admin\//);
+
+    // 3. Switch owner personal preference to WordPress admin, then save a NEW site default (workspace) under Settings → wp-mem.
+    await page.goto('/wp-admin/profile.php#wp-mem-account-profile');
+    await page.locator('input[name="wp_mem_opening_preference"][value="native"]').check();
+    await page.locator('#submit').click();
+    await expect(page.locator('#message')).toBeVisible();
+
+    await page.goto('/wp-admin/options-general.php?page=wp-mem-settings');
+    await page.getByLabel('Open wp-mem after login').check();
+    await page.getByRole('button', { name: 'Save Changes' }).click();
+    await expect(page.locator('.notice-success, #message')).toContainText('Settings saved.');
+
+    // Owner's explicit WordPress admin preference survives; reader (Site default) now opens workspace.
+    await page.goto('/wp-admin/profile.php#wp-mem-account-profile');
+    await expect(page.locator('input[name="wp_mem_opening_preference"][value="native"]')).toBeChecked();
+
+    const adminVisitor2 = await site.visitor();
+    await standaloneLogin(adminVisitor2, 'admin');
+    await expect(adminVisitor2).toHaveURL(/\/wp-admin\//);
+
+    const readerVisitor2 = await site.visitor();
+    await standaloneLogin(readerVisitor2, 'reader');
+    await expect(readerVisitor2.locator('#wm-sidebar')).toBeVisible();
+});
+
+test('#352 narrow custom roles see useful administration destinations without extra access', async ({ site, server }) => {
+    const seedScript = `
+        $_SERVER['HTTP_HOST'] = '127.0.0.1';
+        $_SERVER['SERVER_PORT'] = 80;
+        $_SERVER['REQUEST_URI'] = '/';
+        require getcwd() . '/wordpress/wp-load.php';
+        $pass = getenv('WP_MEM_E2E_PASSWORD');
+        add_role('remove_only_352', 'Remove only 352', ['read' => true, 'delete_users' => true]);
+        add_role('settings_only_352', 'Settings only 352', ['read' => true, 'manage_options' => true]);
+        add_role('list_only_352', 'List only 352', ['read' => true, 'list_users' => true]);
+        foreach ([
+            ['removeonly352', 'remove_only_352'],
+            ['settingsonly352', 'settings_only_352'],
+            ['listonly352', 'list_only_352'],
+        ] as [$login, $role]) {
+            $id = wp_insert_user([
+                'user_login' => $login,
+                'user_email' => $login . '@example.test',
+                'user_pass'  => $pass,
+                'role'       => $role,
+            ]);
+            if (is_wp_error($id)) {
+                fwrite(STDERR, $id->get_error_message());
+                exit(1);
+            }
+        }
+    `;
+    execFileSync('php', ['-r', seedScript], {
+        cwd: process.env.WP_MEM_E2E_ROOT,
+        env: { ...process.env, WP_MEM_E2E_STATE: server.state },
+        stdio: 'pipe',
+    });
+
+    // 1. Remove-only role: Administration opens an explanatory panel (never heading-only) with zero extra access.
+    const removeOnly = await site.login('removeonly352');
+    await site.open(removeOnly, 'home');
+    const adminNav = removeOnly.locator('#wm-sidebar [data-wm-action="admin"]');
+    await expect(adminNav).toBeVisible();
+    await adminNav.click();
+    await expect(removeOnly.locator('#wm-content h1')).toHaveText('Workspace administration');
+    const guidance = removeOnly.locator('[data-wm-admin-panel="remove-only-guidance"]');
+    await expect(guidance).toBeVisible();
+    await expect(guidance).toContainText('list_users');
+    await expect(removeOnly.getByLabel('Open wp-mem after login')).toHaveCount(0);
+    await expect(removeOnly.getByPlaceholder('Search by name, username or email')).toHaveCount(0);
+    await expect(removeOnly.getByRole('button', { name: 'Add member' })).toHaveCount(0);
+    // Its Review roles & access link leads to a working screen.
+    await guidance.getByRole('button', { name: /Review roles & access/i }).click();
+    await expect(removeOnly.locator('#wm-content h1')).toHaveText('Roles & access');
+
+    // Direct admin settings & member list endpoints stay forbidden (403).
+    const rNonce = await (await removeOnly.request.get('/wp-admin/admin-ajax.php?action=rest-nonce')).text();
+    expect((await removeOnly.request.get('/?rest_route=/wp-mem/v1/admin/settings', { headers: { 'X-WP-Nonce': rNonce } })).status()).toBe(403);
+    expect((await removeOnly.request.get('/?rest_route=/wp-mem/v1/admin/members', { headers: { 'X-WP-Nonce': rNonce } })).status()).toBe(403);
+
+    // 2. Settings-only role: sees Site defaults only, no Members card.
+    const settingsOnly = await site.login('settingsonly352');
+    await site.open(settingsOnly, 'admin');
+    await expect(settingsOnly.getByLabel('Open wp-mem after login')).toBeVisible();
+    await expect(settingsOnly.getByPlaceholder('Search by name, username or email')).toHaveCount(0);
+
+    // 3. List-only role: sees Members directory only, no Site defaults and no Add/Remove buttons.
+    const listOnly = await site.login('listonly352');
+    await site.open(listOnly, 'admin');
+    await expect(listOnly.getByPlaceholder('Search by name, username or email')).toBeVisible();
+    await expect(listOnly.getByLabel('Open wp-mem after login')).toHaveCount(0);
+    await expect(listOnly.getByRole('button', { name: 'Add member' })).toHaveCount(0);
+    await expect(listOnly.getByRole('button', { name: 'Remove' })).toHaveCount(0);
 });

@@ -201,3 +201,84 @@ test('#348 discovers and runs sign-in and recovery abilities over Abilities REST
     });
     expect(anonRun.status()).toBe(401);
 });
+
+test('#348 password reset login honors saved personal opening preferences (WordPress admin, workspace, and site default)', async ({ site, page }) => {
+    async function completeResetAndSignIn(username, email, nextPassword) {
+        const visitor = await site.visitor();
+        await visitor.goto('/wp-login.php?action=lostpassword');
+
+        const beforeMail = site.mail().length;
+        await visitor.fill('#user_login', email);
+        await visitor.click('#wp-submit');
+        await expect(visitor).toHaveURL(/checkemail=confirm/);
+
+        const resetMail = site.mail().slice(beforeMail).find((m) => m.to === email);
+        expect(resetMail, 'Reset email must be captured for ' + email).toBeTruthy();
+        const linkMatch = resetMail.message.match(/http:\/\/127\.0\.0\.1:\d+\/wp-login\.php\?[^\s>]+/);
+        expect(linkMatch, 'Reset link must be present').toBeTruthy();
+
+        await visitor.goto(linkMatch[0]);
+        await expect(visitor.locator('#resetpassform')).toBeVisible();
+        await expect(visitor.locator('#pass1')).toHaveAttribute('type', 'text');
+        await expect(visitor.locator('#pass1')).not.toHaveValue('');
+        await visitor.locator('#pass1').fill(nextPassword);
+        await expect(visitor.locator('#pass1')).toHaveValue(nextPassword);
+        if (await visitor.locator('#pass2').isVisible()) {
+            await visitor.locator('#pass2').fill(nextPassword);
+        }
+        await visitor.click('#wp-submit');
+        await expect(visitor.locator('.message.reset-pass')).toContainText(/password has been reset/i);
+
+        // Confirmation Log in link must not force workspace redirect_to when no explicit return target exists.
+        const loginLink = visitor.locator('.message.reset-pass a', { hasText: 'Log in' });
+        await expect(loginLink).not.toHaveAttribute('href', /redirect_to=/);
+        await loginLink.click();
+        await expect(visitor).toHaveURL(/\/wp-login\.php$/);
+
+        await fillFreshLogin(visitor, username, nextPassword);
+        await Promise.all([
+            visitor.waitForNavigation({ waitUntil: 'domcontentloaded' }),
+            visitor.click('#wp-submit'),
+        ]);
+        return visitor;
+    }
+
+    // 1. Save WordPress admin as personal preference for editor (#347) -> post-reset Log in opens wp-admin.
+    const editorSession = await site.login('editor');
+    const editorNonce = await (await editorSession.request.get('/wp-admin/admin-ajax.php?action=rest-nonce')).text();
+    const setNative = await editorSession.request.post('/?rest_route=/wp-mem/v1/account', {
+        headers: { 'X-WP-Nonce': editorNonce },
+        data: { openingPreference: 'native' },
+    });
+    expect(setNative.status()).toBe(200);
+
+    const afterNative = await completeResetAndSignIn('editor', 'editor@example.test', 'Reset-Native-Choice-348!');
+    await expect(afterNative).toHaveURL(/\/wp-admin\//);
+    const prefStillNative = await (await afterNative.request.get('/?rest_route=/wp-mem/v1/account', {
+        headers: { 'X-WP-Nonce': await (await afterNative.request.get('/wp-admin/admin-ajax.php?action=rest-nonce')).text() },
+    })).json();
+    expect(prefStillNative.openingPreference).toBe('native');
+
+    // 2. Set site default to native, but save explicit wp-mem workspace personal preference -> post-reset Log in opens workspace.
+    await site.post('/wp-mem/v1/admin/settings', { defaultMode: 'native' });
+    const afterNativeNonce = await (await afterNative.request.get('/wp-admin/admin-ajax.php?action=rest-nonce')).text();
+    const setWorkspace = await afterNative.request.post('/?rest_route=/wp-mem/v1/account', {
+        headers: { 'X-WP-Nonce': afterNativeNonce },
+        data: { openingPreference: 'workspace' },
+    });
+    expect(setWorkspace.status()).toBe(200);
+
+    const afterWorkspace = await completeResetAndSignIn('editor', 'editor@example.test', 'Reset-Workspace-Choice-348!');
+    await expect(afterWorkspace.locator('#wm-sidebar')).toBeVisible();
+
+    // 3. Switch personal preference to Site default (while site default is native) -> post-reset Log in opens wp-admin.
+    const afterWsNonce = await (await afterWorkspace.request.get('/wp-admin/admin-ajax.php?action=rest-nonce')).text();
+    const setDefault = await afterWorkspace.request.post('/?rest_route=/wp-mem/v1/account', {
+        headers: { 'X-WP-Nonce': afterWsNonce },
+        data: { openingPreference: 'default' },
+    });
+    expect(setDefault.status()).toBe(200);
+
+    const afterSiteDefault = await completeResetAndSignIn('editor', 'editor@example.test', 'Reset-Default-Choice-348!');
+    await expect(afterSiteDefault).toHaveURL(/\/wp-admin\//);
+});
