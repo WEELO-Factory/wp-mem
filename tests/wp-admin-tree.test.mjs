@@ -1,6 +1,368 @@
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { test } from 'node:test';
+import { createWorkspace } from '../src/admin/boot.mjs';
+import {
+    classifySidebarSection,
+    disclosureKeyAction,
+    favoriteRows,
+    hasEffectiveSharing,
+    personalSectionNote,
+    reconcileRecents,
+    recordRecentVisit,
+    setPinState,
+    sidebarRows,
+    toggleBranchState,
+} from '../src/admin/tree.mjs';
+import { listRecentPages, recordPageVisit } from '../src/navigation/32.mjs';
 import { casesFor } from './support/unit.mjs';
 
 const check = casesFor('admin/tree');
+
+function runPhp(relativePath, code, payload) {
+    const file = fileURLToPath(new URL(relativePath, import.meta.url));
+    return JSON.parse(
+        execFileSync(
+            'php',
+            [
+                '-r',
+                `
+                define('ABSPATH', dirname($argv[1]) . '/');
+                function absint($v) { return abs((int) $v); }
+                function __($t) { return $t; }
+                function add_action() {}
+                function add_filter() {}
+                require $argv[1];
+                $input = json_decode(stream_get_contents(STDIN), true, 512, JSON_THROW_ON_ERROR);
+                ${code}
+                `,
+                file,
+            ],
+            { input: JSON.stringify(payload), encoding: 'utf8' }
+        )
+    );
+}
+
+test('#29 disclosureKeyAction coordinates Right/Left keys in LTR and RTL without firing on leaves or modified keys', () => {
+    assert.equal(disclosureKeyAction({ key: 'ArrowRight', hasChildren: true, expanded: false }), 'expand');
+    assert.equal(disclosureKeyAction({ key: 'ArrowRight', hasChildren: true, expanded: true }), null);
+    assert.equal(disclosureKeyAction({ key: 'ArrowLeft', hasChildren: true, expanded: true }), 'collapse');
+    assert.equal(disclosureKeyAction({ key: 'ArrowLeft', hasChildren: true, expanded: false }), null);
+    assert.equal(disclosureKeyAction({ key: 'ArrowRight', hasChildren: false, expanded: false }), null);
+    assert.equal(disclosureKeyAction({ key: 'ArrowRight', hasChildren: true, expanded: false, altKey: true }), null);
+    assert.equal(disclosureKeyAction({ key: 'ArrowLeft', hasChildren: true, expanded: true, ctrlKey: true }), null);
+    assert.equal(disclosureKeyAction({ key: 'ArrowLeft', hasChildren: true, expanded: false, dir: 'rtl' }), 'expand');
+    assert.equal(disclosureKeyAction({ key: 'ArrowRight', hasChildren: true, expanded: true, dir: 'rtl' }), 'collapse');
+});
+
+test('#29 collapsing an auto-expanded parent hides its active child without saving the opposite preference', () => {
+    const pages = [
+        { id: 1, title: 'Engineering', parent: 0 },
+        { id: 2, title: 'API Guide', parent: 1 },
+    ];
+
+    // Direct navigation auto-expands parent 1 even when saved expanded is empty.
+    const autoExpanded = sidebarRows({ pages, current: 2, expanded: [] });
+    assert.deepEqual(autoExpanded, [
+        { id: 1, depth: 0, active: false, expanded: true },
+        { id: 2, depth: 1, active: true, expanded: false },
+    ]);
+
+    // User clicks Collapse on auto-expanded parent 1 -> must NOT save [1] and must collapse immediately.
+    const afterCollapse = toggleBranchState({ expanded: [], collapsed: [], pageId: 1, isOpen: true });
+    assert.deepEqual(afterCollapse, { expanded: [], collapsed: [1], open: false });
+
+    const collapsedRows = sidebarRows({
+        pages,
+        current: 2,
+        expanded: afterCollapse.expanded,
+        collapsed: afterCollapse.collapsed,
+    });
+    assert.deepEqual(collapsedRows, [{ id: 1, depth: 0, active: false, expanded: false }]);
+
+    // Re-expanding removes override and saves [1].
+    const afterExpand = toggleBranchState({
+        expanded: afterCollapse.expanded,
+        collapsed: afterCollapse.collapsed,
+        pageId: 1,
+        isOpen: false,
+    });
+    assert.deepEqual(afterExpand, { expanded: [1], collapsed: [], open: true });
+    assert.deepEqual(
+        sidebarRows({ pages, current: 2, expanded: afterExpand.expanded, collapsed: afterExpand.collapsed }),
+        [
+            { id: 1, depth: 0, active: false, expanded: true },
+            { id: 2, depth: 1, active: true, expanded: false },
+        ]
+    );
+});
+
+test('#29 first save of a new subpage updates shell route to the saved page ID without remounting', async () => {
+    let hash = '#/new/10';
+    let href = 'https://example.test/workspace/' + hash;
+    const historyCalls = [];
+    const win = {
+        location: {
+            origin: 'https://example.test',
+            get hash() {
+                return hash;
+            },
+            get href() {
+                return href;
+            },
+        },
+        history: {
+            pushState(_s, _t, url) {
+                historyCalls.push({ method: 'pushState', url });
+                const parsed = new URL(url, href);
+                href = parsed.href;
+                hash = parsed.hash;
+            },
+            replaceState(_s, _t, url) {
+                historyCalls.push({ method: 'replaceState', url });
+                const parsed = new URL(url, href);
+                href = parsed.href;
+                hash = parsed.hash;
+            },
+        },
+        addEventListener() {},
+    };
+    const root = { ownerDocument: { defaultView: win } };
+    const app = createWorkspace(root, {}, async () => ({}));
+    let mountCount = 0;
+    app.register('new', () => {
+        mountCount += 1;
+    });
+    app.register('edit', () => {
+        mountCount += 1;
+    });
+    await app.start();
+    assert.deepEqual(app.route, { view: 'new', id: 10 });
+    assert.equal(mountCount, 1);
+
+    const savedEvents = [];
+    const routeEvents = [];
+    app.on('saved', (next) => savedEvents.push(next));
+    app.on('route', (next) => routeEvents.push(next));
+
+    app.saved(11);
+    assert.deepEqual(app.route, { view: 'edit', id: 11 });
+    assert.equal(win.location.hash, '#/edit/11');
+    assert.deepEqual(savedEvents, [{ view: 'edit', id: 11 }]);
+    assert.deepEqual(routeEvents, [{ view: 'edit', id: 11 }]);
+    assert.equal(mountCount, 1, 'First save must update route without remounting the editor view');
+});
+
+test('#30 effective sharing counts active links, drops expired/revoked links, preserves independent grants, and explains Personal role access', () => {
+    const now = 1_700_000_000;
+    const draft = { id: 42, status: 'draft', authorId: 1 };
+
+    assert.match(personalSectionNote, /Administrators and Editors.*WordPress role/i);
+    assert.equal(classifySidebarSection({ page: draft, viewerId: 1, grants: [], links: [], now }), 'personal');
+
+    const activeLink = { id: 'lnk_1', page_id: 42, level: 'view', expires_at: now + 3600, revoked_at: 0 };
+    const expiredLink = { id: 'lnk_2', page_id: 42, level: 'view', expires_at: now - 10, revoked_at: 0 };
+    const revokedLink = { id: 'lnk_3', page_id: 42, level: 'view', expires_at: 0, revoked_at: now - 5 };
+    const redeemedGrant = {
+        id: 'grt_1',
+        page_id: 42,
+        user_id: 3,
+        level: 'view',
+        link_id: 'lnk_1',
+        expires_at: now + 3600,
+        revoked_at: 0,
+    };
+    const independentGrant = {
+        id: 'grt_2',
+        page_id: 42,
+        user_id: 4,
+        level: 'view',
+        source: 'direct',
+        expires_at: 0,
+        revoked_at: 0,
+    };
+
+    // Active unredeemed link moves page to Shared immediately.
+    assert.equal(hasEffectiveSharing({ grants: [], links: [activeLink], ownerId: 1, pageId: 42, now }), true);
+    assert.equal(classifySidebarSection({ page: draft, viewerId: 1, grants: [], links: [activeLink], now }), 'shared');
+
+    // Expired or revoked link alone keeps page Personal.
+    assert.equal(classifySidebarSection({ page: draft, viewerId: 1, grants: [], links: [expiredLink], now }), 'personal');
+    assert.equal(classifySidebarSection({ page: draft, viewerId: 1, grants: [], links: [revokedLink], now }), 'personal');
+
+    // Redeemed link (grant + active link) is Shared; revoking recipient grant while link remains live stays Shared.
+    assert.equal(
+        classifySidebarSection({ page: draft, viewerId: 1, grants: [redeemedGrant], links: [activeLink], now }),
+        'shared'
+    );
+    assert.equal(
+        classifySidebarSection({
+            page: draft,
+            viewerId: 1,
+            grants: [{ ...redeemedGrant, revoked_at: now }],
+            links: [activeLink],
+            now,
+        }),
+        'shared'
+    );
+
+    // Revoking link and its link-sourced grant returns to Personal when no independent grant exists.
+    assert.equal(
+        classifySidebarSection({
+            page: draft,
+            viewerId: 1,
+            grants: [{ ...redeemedGrant, revoked_at: now }],
+            links: [{ ...activeLink, revoked_at: now }],
+            now,
+        }),
+        'personal'
+    );
+
+    // Independent direct grant keeps page Shared even after link revocation/expiry.
+    assert.equal(
+        classifySidebarSection({
+            page: draft,
+            viewerId: 1,
+            grants: [{ ...redeemedGrant, revoked_at: now }, independentGrant],
+            links: [{ ...activeLink, revoked_at: now }, expiredLink],
+            now,
+        }),
+        'shared'
+    );
+
+    // Verify the exact same transitions in the real PHP wp_mem_sharing_has_active_distribution() helper.
+    const phpCases = runPhp(
+        '../includes/sharing.php',
+        `
+        $out = [];
+        foreach ($input as $name => $case) {
+            $out[$name] = wp_mem_sharing_has_active_distribution(
+                $case['grants'],
+                $case['links'],
+                $case['pageId'],
+                $case['ownerId'],
+                $case['now']
+            );
+        }
+        echo json_encode($out, JSON_THROW_ON_ERROR);
+        `,
+        {
+            none: { grants: [], links: [], pageId: 42, ownerId: 1, now },
+            activeLink: { grants: [], links: [activeLink], pageId: 42, ownerId: 1, now },
+            expiredLink: { grants: [], links: [expiredLink], pageId: 42, ownerId: 1, now },
+            revokedLink: { grants: [], links: [revokedLink], pageId: 42, ownerId: 1, now },
+            redeemedLink: { grants: [redeemedGrant], links: [activeLink], pageId: 42, ownerId: 1, now },
+            revokedLinkAndGrant: {
+                grants: [{ ...redeemedGrant, revoked_at: now }],
+                links: [{ ...activeLink, revoked_at: now }],
+                pageId: 42,
+                ownerId: 1,
+                now,
+            },
+            revokedLinkWithIndependentGrant: {
+                grants: [{ ...redeemedGrant, revoked_at: now }, independentGrant],
+                links: [{ ...activeLink, revoked_at: now }],
+                pageId: 42,
+                ownerId: 1,
+                now,
+            },
+        }
+    );
+    assert.deepEqual(phpCases, {
+        none: false,
+        activeLink: true,
+        expiredLink: false,
+        revokedLink: false,
+        redeemedLink: true,
+        revokedLinkAndGrant: false,
+        revokedLinkWithIndependentGrant: true,
+    });
+});
+
+test('#31 favoriteRows tracks active selection and setPinState handles idempotent unpinning', () => {
+    const pinItems = [
+        { id: 10, title: 'Index' },
+        { id: 11, title: 'Child' },
+    ];
+    assert.deepEqual(favoriteRows({ pinItems, current: 10 }), [
+        { id: 10, title: 'Index', active: true },
+        { id: 11, title: 'Child', active: false },
+    ]);
+    assert.deepEqual(favoriteRows({ pinItems, current: 0 }), [
+        { id: 10, title: 'Index', active: false },
+        { id: 11, title: 'Child', active: false },
+    ]);
+
+    const visible = [10, 11, 12];
+    const pinnedOnce = setPinState([10], 11, true, visible);
+    assert.deepEqual(pinnedOnce, [10, 11]);
+    assert.deepEqual(setPinState(pinnedOnce, 11, true, visible), [10, 11]);
+    assert.deepEqual(setPinState(pinnedOnce, 99, true, visible), [10, 11]);
+
+    const unpinnedOnce = setPinState(pinnedOnce, 10, false, visible);
+    assert.deepEqual(unpinnedOnce, [11]);
+    // Idempotent second unpin keeps remaining order untouched.
+    assert.deepEqual(setPinState(unpinnedOnce, 10, false, visible), [11]);
+});
+
+test('#32 frozen-time A, B, A visits preserve A, B order across PHP tree helper and JS recent helpers', () => {
+    const frozenUnix = 1_700_000_000;
+    const frozenIso = '2026-04-10T10:00:00Z';
+
+    // Real PHP wp_mem_tree_record_visit_entries() where B has higher ID (11 > 10).
+    const phpResult = runPhp(
+        '../includes/tree.php',
+        `
+        $recents = [];
+        $recents = wp_mem_tree_record_visit_entries($recents, $input['a'], $input['now'], 15);
+        $recents = wp_mem_tree_record_visit_entries($recents, $input['b'], $input['now'], 15);
+        $recents = wp_mem_tree_record_visit_entries($recents, $input['a'], $input['now'], 15);
+        $reloaded = wp_mem_tree_normalize_recents($recents, 15);
+        echo json_encode([
+            'afterVisits' => array_column($recents, 'id'),
+            'afterReload' => array_column($reloaded, 'id'),
+        ], JSON_THROW_ON_ERROR);
+        `,
+        { a: 10, b: 11, now: frozenUnix }
+    );
+    assert.deepEqual(phpResult, {
+        afterVisits: [10, 11],
+        afterReload: [10, 11],
+    });
+
+    // Admin JS helpers with frozen timestamps and higher ID on B.
+    let jsRecents = [];
+    jsRecents = recordRecentVisit(jsRecents, { id: 10, title: 'Page A', visitedAt: frozenUnix }, 15);
+    jsRecents = recordRecentVisit(jsRecents, { id: 11, title: 'Page B', visitedAt: frozenUnix }, 15);
+    jsRecents = recordRecentVisit(jsRecents, { id: 10, title: 'Page A', visitedAt: frozenUnix }, 15);
+    assert.deepEqual(
+        jsRecents.map((item) => item.id),
+        [10, 11]
+    );
+    assert.deepEqual(
+        reconcileRecents(jsRecents, [10, 11], 15).map((item) => item.id),
+        [10, 11]
+    );
+
+    // Roadmap #32 module with identical ISO timestamps.
+    let history = {};
+    history = recordPageVisit({ viewerId: 'alice', pageId: 'a', visitedAt: frozenIso, historyByUser: history });
+    history = recordPageVisit({ viewerId: 'alice', pageId: 'b', visitedAt: frozenIso, historyByUser: history });
+    history = recordPageVisit({ viewerId: 'alice', pageId: 'a', visitedAt: frozenIso, historyByUser: history });
+    const listed = listRecentPages({
+        viewerId: 'alice',
+        pages: [
+            { id: 'a', title: 'Page A', readers: ['alice'] },
+            { id: 'b', title: 'Page B', readers: ['alice'] },
+        ],
+        historyByUser: history,
+    });
+    assert.deepEqual(
+        listed.map((item) => item.id),
+        ['a', 'b']
+    );
+});
 
 check(
     81,

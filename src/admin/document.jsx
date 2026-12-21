@@ -475,19 +475,21 @@ function Editor({ initial }) {
 
 export function Document() {
     const { app, route } = useWorkspace();
-    const creating = route.view === 'new' || route.view === 'new-post';
-    const createQuery = route.view === 'new-post' ? '?postType=post' : route.id ? '?parent=' + route.id : '';
-    const result = useResource('/document/' + (creating ? 'new' + createQuery : route.id));
+    const [initialRoute] = useState(route);
+    const creating = initialRoute.view === 'new' || initialRoute.view === 'new-post';
+    const createQuery =
+        initialRoute.view === 'new-post' ? '?postType=post' : initialRoute.id ? '?parent=' + initialRoute.id : '';
+    const result = useResource('/document/' + (creating ? 'new' + createQuery : initialRoute.id));
     useEvent('document-changed', result.retry);
     const data = result.data;
     const mode = documentRoute({
         pageId: data?.id,
         canRead: Boolean(data?.id),
         canEdit: data?.canEdit,
-        mode: route.view,
+        mode: initialRoute.view,
     });
     useEffect(() => {
-        if (route.view === 'edit' && mode.view === 'read') app.go('read', route.id);
+        if (initialRoute.view === 'edit' && mode.view === 'read') app.go('read', initialRoute.id);
     }, [mode.view]);
     if (!data) return <Loading resource={result} />;
     if (!creating && mode.view === 'read') return <Reader page={data} />;

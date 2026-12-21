@@ -195,11 +195,11 @@ function wp_mem_tree_page_has_other_grants( $post, $user_id ) {
 	$is_shared = false;
 
 	if ( function_exists( 'wp_mem_sharing_is_shared' ) ) {
-		$is_shared = (bool) wp_mem_sharing_is_shared( $post->ID );
+		$is_shared = (bool) wp_mem_sharing_is_shared( $post->ID, (int) $user_id );
 	} elseif ( function_exists( 'wp_mem_sharing_get_grants' ) ) {
+		$now    = time();
 		$grants = wp_mem_sharing_get_grants( $post->ID );
 		if ( is_array( $grants ) ) {
-			$now = time();
 			foreach ( $grants as $key => $grant ) {
 				// Sharing retains revoked and expired grants for its history.
 				if ( is_array( $grant ) && ( ! empty( $grant['revoked_at'] ) ||
@@ -212,6 +212,24 @@ function wp_mem_tree_page_has_other_grants( $post, $user_id ) {
 				if ( $target_id > 0 && $target_id !== (int) $user_id ) {
 					$is_shared = true;
 					break;
+				}
+			}
+		}
+		if ( ! $is_shared && function_exists( 'wp_mem_sharing_get_links' ) ) {
+			$links = wp_mem_sharing_get_links( $post->ID );
+			if ( is_array( $links ) ) {
+				foreach ( $links as $link ) {
+					if ( ! is_array( $link ) || ! empty( $link['revoked_at'] ) ) {
+						continue;
+					}
+					if ( ! empty( $link['expires_at'] ) && (int) $link['expires_at'] <= $now ) {
+						continue;
+					}
+					$level = isset( $link['level'] ) ? (string) $link['level'] : '';
+					if ( '' !== $level && 'none' !== $level ) {
+						$is_shared = true;
+						break;
+					}
 				}
 			}
 		}
@@ -392,7 +410,19 @@ function wp_mem_tree_normalize_id_list( $raw, $limit = 500 ) {
 }
 
 /**
+ * Explain role-based WordPress access next to the Personal sidebar section (#30).
+ *
+ * @return string
+ */
+function wp_mem_tree_personal_section_note() {
+	return __( 'Unshared drafts and private items. Site Administrators and Editors can still access them through their WordPress role.', 'wp-mem' );
+}
+
+/**
  * Normalize stored recent visit records into newest-first, duplicate-free entries.
+ *
+ * Stored recents are ordered most-recent-first so equal timestamps preserve the
+ * latest visit order rather than falling back to page ID order (#32).
  *
  * @param mixed $raw   Raw user option value.
  * @param int   $limit Maximum entries.
@@ -404,6 +434,7 @@ function wp_mem_tree_normalize_recents( $raw, $limit = 15 ) {
 	}
 
 	$by_id = array();
+	$order = 0;
 	foreach ( $raw as $entry ) {
 		if ( is_array( $entry ) ) {
 			$id = isset( $entry['id'] ) ? (int) $entry['id'] : 0;
@@ -421,8 +452,10 @@ function wp_mem_tree_normalize_recents( $raw, $limit = 15 ) {
 			$by_id[ $id ] = array(
 				'id'        => $id,
 				'visitedAt' => $ts,
+				'_order'    => $order,
 			);
 		}
+		++$order;
 	}
 
 	$list = array_values( $by_id );
@@ -432,11 +465,55 @@ function wp_mem_tree_normalize_recents( $raw, $limit = 15 ) {
 			if ( $b['visitedAt'] !== $a['visitedAt'] ) {
 				return $b['visitedAt'] <=> $a['visitedAt'];
 			}
-			return $b['id'] <=> $a['id'];
+			return $a['_order'] <=> $b['_order'];
 		}
 	);
 
-	return array_slice( $list, 0, $limit );
+	$trimmed = array_slice( $list, 0, $limit );
+	foreach ( $trimmed as &$item ) {
+		unset( $item['_order'] );
+	}
+	unset( $item );
+
+	return $trimmed;
+}
+
+/**
+ * Record a page visit at the front of the deduplicated recent history (#32).
+ *
+ * Shared pure helper used by both REST and MCP visits so equal timestamps
+ * always keep the most recent visit first.
+ *
+ * @param mixed $stored  Existing stored recent entries.
+ * @param int   $page_id Visited page ID.
+ * @param int   $now     Optional Unix timestamp (defaults to time()).
+ * @param int   $limit   Maximum entries.
+ * @return array<int, array{id: int, visitedAt: int}>
+ */
+function wp_mem_tree_record_visit_entries( $stored, $page_id, $now = 0, $limit = 15 ) {
+	$page_id = (int) $page_id;
+	$now     = $now > 0 ? (int) $now : time();
+	$current = wp_mem_tree_normalize_recents( $stored, $limit );
+
+	if ( $page_id <= 0 ) {
+		return $current;
+	}
+
+	$updated = array(
+		array(
+			'id'        => $page_id,
+			'visitedAt' => $now,
+		),
+	);
+
+	foreach ( $current as $entry ) {
+		if ( (int) $entry['id'] === $page_id ) {
+			continue;
+		}
+		$updated[] = $entry;
+	}
+
+	return wp_mem_tree_normalize_recents( $updated, $limit );
 }
 
 /**
@@ -620,12 +697,15 @@ function wp_mem_tree_rest_get() {
 
 	return rest_ensure_response(
 		array(
-			'pages'      => wp_mem_tree_serialize_pages( $documents, $document_ids, $user_id ),
-			'expanded'   => $expanded,
-			'pins'       => $pins,
-			'pinItems'   => wp_mem_tree_resolve_pin_items( $pins, $readable, $user_id ),
-			'recents'    => $resolved['items'],
-			'lastPageId' => $last_page_id,
+			'pages'        => wp_mem_tree_serialize_pages( $documents, $document_ids, $user_id ),
+			'expanded'     => $expanded,
+			'pins'         => $pins,
+			'pinItems'     => wp_mem_tree_resolve_pin_items( $pins, $readable, $user_id ),
+			'recents'      => $resolved['items'],
+			'lastPageId'   => $last_page_id,
+			'sectionNotes' => array(
+				'personal' => wp_mem_tree_personal_section_note(),
+			),
 		)
 	);
 }
@@ -778,24 +858,12 @@ function wp_mem_tree_rest_record_visit( WP_REST_Request $request ) {
 		);
 	}
 
-	$stored = wp_mem_tree_normalize_recents( get_user_option( WP_MEM_TREE_OPT_RECENTS, $user_id ), 15 );
-	$now    = time();
-
-	$updated = array(
-		array(
-			'id'        => $page_id,
-			'visitedAt' => $now,
-		),
+	$updated  = wp_mem_tree_record_visit_entries(
+		get_user_option( WP_MEM_TREE_OPT_RECENTS, $user_id ),
+		$page_id,
+		time(),
+		15
 	);
-
-	foreach ( $stored as $entry ) {
-		if ( (int) $entry['id'] === $page_id ) {
-			continue;
-		}
-		$updated[] = $entry;
-	}
-
-	$updated  = wp_mem_tree_normalize_recents( $updated, 15 );
 	$readable = array();
 	foreach ( $updated as $entry ) {
 		$id = (int) $entry['id'];

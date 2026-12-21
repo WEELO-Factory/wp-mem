@@ -165,6 +165,7 @@ function wp_mem_entry_build_config() {
 		'siteId'          => get_current_blog_id(),
 		'canCreate'       => current_user_can( get_post_type_object( 'page' )->cap->create_posts ),
 		'canCreatePost'   => current_user_can( get_post_type_object( 'post' )->cap->create_posts ),
+		'canEditPages'    => current_user_can( 'edit_pages' ),
 		'canPublishPages' => current_user_can( 'publish_pages' ),
 		'initialId'       => (int) ( $GLOBALS['wp_mem_initial_document'] ?? 0 ),
 		'restRoot'        => $rest_root,

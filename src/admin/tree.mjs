@@ -4,6 +4,42 @@
  * Pure state helpers are safe to import in Node without any DOM or window globals.
  */
 
+export const personalSectionNote =
+    'Unshared drafts and private items. Site Administrators and Editors can still access them through their WordPress role.';
+
+/**
+ * Determine whether a keyboard event on a tree parent should expand or collapse its branch (#29).
+ *
+ * Coordinates with WordPress NavigableMenu without moving focus unexpectedly.
+ *
+ * @param {{ key?: string, hasChildren?: boolean, expanded?: boolean, dir?: string, altKey?: boolean, ctrlKey?: boolean, metaKey?: boolean, shiftKey?: boolean }} input
+ * @returns {'expand'|'collapse'|null}
+ */
+export function disclosureKeyAction({
+    key = '',
+    hasChildren = false,
+    expanded = false,
+    dir = 'ltr',
+    altKey = false,
+    ctrlKey = false,
+    metaKey = false,
+    shiftKey = false,
+} = {}) {
+    if (!hasChildren || altKey || ctrlKey || metaKey || shiftKey) {
+        return null;
+    }
+    const isRtl = String(dir).toLowerCase() === 'rtl';
+    const expandKey = isRtl ? 'ArrowLeft' : 'ArrowRight';
+    const collapseKey = isRtl ? 'ArrowRight' : 'ArrowLeft';
+    if (key === expandKey && !expanded) {
+        return 'expand';
+    }
+    if (key === collapseKey && expanded) {
+        return 'collapse';
+    }
+    return null;
+}
+
 /**
  * Resolve valid parent pointers for a page list, promoting orphaned or cyclical
  * nodes to root (0) so every accessible page remains reachable.
@@ -90,22 +126,23 @@ export function ancestorIds(pages, pageId) {
 
 /**
  * Build flattened visible tree rows for the sidebar from accessible pages,
- * active page ID, and expanded branch IDs.
+ * active page ID, saved expanded branch IDs, and explicitly collapsed ancestors.
  *
- * - Automatically expands all ancestors of `current` so deep links stay visible.
+ * - Automatically expands ancestors of `current` unless explicitly collapsed in `collapsed`.
  * - Keeps readable pages whose parent is missing at depth 0.
  * - Hides descendants of collapsed branches.
  *
- * @param {{ pages?: Array<object>, current?: number|string|null, expanded?: Array<number|string> }} input
+ * @param {{ pages?: Array<object>, current?: number|string|null, expanded?: Array<number|string>, collapsed?: Array<number|string> }} input
  * @returns {Array<{ id: number|string, depth: number, active: boolean, expanded: boolean }>}
  */
-export function sidebarRows({ pages = [], current = null, expanded = [] } = {}) {
+export function sidebarRows({ pages = [], current = null, expanded = [], collapsed = [] } = {}) {
     const { byId, parentOf, childrenByParent } = indexPages(pages);
+    const collapsedSet = new Set(Array.isArray(collapsed) ? collapsed : []);
 
     const expandedSet = new Set();
     if (Array.isArray(expanded)) {
         for (const id of expanded) {
-            if (byId.has(id)) {
+            if (byId.has(id) && !collapsedSet.has(id)) {
                 expandedSet.add(id);
             }
         }
@@ -116,7 +153,9 @@ export function sidebarRows({ pages = [], current = null, expanded = [] } = {}) 
         let cursor = parentOf.get(current);
         while (cursor !== 0 && cursor !== undefined && !seen.has(cursor)) {
             seen.add(cursor);
-            expandedSet.add(cursor);
+            if (!collapsedSet.has(cursor)) {
+                expandedSet.add(cursor);
+            }
             cursor = parentOf.get(cursor);
         }
     }
@@ -233,6 +272,8 @@ export function reconcileRecents(recents = [], visibleIds = [], limit = 15) {
 /**
  * Move or insert a visited page at the top of a recent visits list without duplicates.
  *
+ * Keeps the newly visited entry first when timestamps are equal (#32).
+ *
  * @param {Array<object>} recents
  * @param {object} entry
  * @param {number} limit
@@ -242,7 +283,11 @@ export function recordRecentVisit(recents = [], entry, limit = 15) {
     if (!entry || !entry.id) {
         return Array.isArray(recents) ? [...recents] : [];
     }
-    const next = [{ ...entry, visitedAt: Number(entry.visitedAt) || Math.floor(Date.now() / 1000) }];
+    const visitedAt =
+        entry.visitedAt !== undefined && entry.visitedAt !== null
+            ? Number(entry.visitedAt) || 0
+            : Math.floor(Date.now() / 1000);
+    const next = [{ ...entry, visitedAt }];
     if (Array.isArray(recents)) {
         for (const item of recents) {
             if (item && item.id !== entry.id) {
@@ -250,7 +295,144 @@ export function recordRecentVisit(recents = [], entry, limit = 15) {
             }
         }
     }
-    return next.slice(0, limit);
+    return next
+        .sort((a, b) => (Number(b.visitedAt) || 0) - (Number(a.visitedAt) || 0))
+        .slice(0, limit);
+}
+
+/**
+ * Compute updated saved expanded IDs and session-collapsed ancestor overrides
+ * from the branch's currently displayed open state (#29).
+ *
+ * Prevents collapsing an auto-expanded ancestor from saving the opposite preference.
+ *
+ * @param {{ expanded?: Array<number>, collapsed?: Array<number>, pageId: number, isOpen: boolean }} input
+ * @returns {{ expanded: Array<number>, collapsed: Array<number>, open: boolean }}
+ */
+export function toggleBranchState({ expanded = [], collapsed = [], pageId, isOpen }) {
+    const open = !isOpen;
+    const savedList = Array.isArray(expanded) ? expanded.filter((id) => id !== pageId) : [];
+    const collapsedList = Array.isArray(collapsed) ? collapsed.filter((id) => id !== pageId) : [];
+
+    if (open) {
+        if (pageId > 0) {
+            savedList.push(pageId);
+        }
+    } else if (pageId > 0) {
+        collapsedList.push(pageId);
+    }
+
+    return { expanded: savedList, collapsed: collapsedList, open };
+}
+
+/**
+ * Build favorite sidebar rows with active state linked to the current route (#31).
+ *
+ * @param {{ pinItems?: Array<object>, current?: number|string|null }} input
+ * @returns {Array<object>}
+ */
+export function favoriteRows({ pinItems = [], current = null } = {}) {
+    if (!Array.isArray(pinItems)) {
+        return [];
+    }
+    return pinItems
+        .filter((item) => item && item.id !== undefined && item.id !== null)
+        .map((item) => ({
+            ...item,
+            active: current !== null && current !== undefined && current !== 0 && item.id === current,
+        }));
+}
+
+/**
+ * Idempotently set pinned state for a single visible page ID without disturbing pin order (#31).
+ *
+ * @param {Array<number>} pins
+ * @param {number} pageId
+ * @param {boolean} pinned
+ * @param {Array<number>} visible
+ * @returns {Array<number>}
+ */
+export function setPinState(pins = [], pageId, pinned, visible = []) {
+    const cleaned = visiblePins({ pins, visible });
+    if (!pinned) {
+        return cleaned.filter((id) => id !== pageId);
+    }
+    if (cleaned.includes(pageId)) {
+        return cleaned;
+    }
+    if (visible.includes(pageId)) {
+        return [...cleaned, pageId];
+    }
+    return cleaned;
+}
+
+/**
+ * Evaluate effective sharing state across grants and live share links (#30).
+ *
+ * @param {{ grants?: Array<object>, links?: Array<object>, ownerId?: number|string, pageId?: number|string, now?: number }} input
+ * @returns {boolean}
+ */
+export function hasEffectiveSharing({
+    grants = [],
+    links = [],
+    ownerId = 0,
+    pageId = 0,
+    now = Math.floor(Date.now() / 1000),
+} = {}) {
+    const validLevel = (level) => {
+        const normalized = String(level || '').trim().toLowerCase();
+        return normalized === 'read' || normalized === 'view' || normalized === 'comment' || normalized === 'edit';
+    };
+
+    if (Array.isArray(grants)) {
+        for (const grant of grants) {
+            if (!grant || typeof grant !== 'object') continue;
+            if (pageId && grant.page_id !== undefined && grant.page_id !== pageId) continue;
+            if (grant.revoked_at || grant.revokedAt) continue;
+            const expires = Number(grant.expires_at ?? grant.expiresAt ?? 0);
+            if (expires > 0 && expires <= now) continue;
+            if (!validLevel(grant.level ?? grant.role)) continue;
+            const targetId = grant.userId ?? grant.user_id ?? 0;
+            if (targetId && targetId !== ownerId) {
+                return true;
+            }
+        }
+    }
+
+    if (Array.isArray(links)) {
+        for (const link of links) {
+            if (!link || typeof link !== 'object') continue;
+            if (pageId && link.page_id !== undefined && link.page_id !== pageId) continue;
+            if (link.revoked_at || link.revokedAt) continue;
+            const expires = Number(link.expires_at ?? link.expiresAt ?? 0);
+            if (expires > 0 && expires <= now) continue;
+            if (validLevel(link.level)) {
+                return true;
+            }
+        }
+    }
+
+    return false;
+}
+
+/**
+ * Classify a readable page into 'personal' or 'shared' using effective sharing state (#30).
+ *
+ * @param {{ page: object, viewerId: number|string, grants?: Array<object>, links?: Array<object>, now?: number }} input
+ * @returns {'personal'|'shared'}
+ */
+export function classifySidebarSection({ page, viewerId, grants = [], links = [], now } = {}) {
+    if (!page || page.status === 'publish') {
+        return 'shared';
+    }
+    const ownerId = page.authorId ?? page.ownerId ?? 0;
+    if (ownerId !== viewerId) {
+        return 'shared';
+    }
+    if (hasEffectiveSharing({ grants, links, ownerId, pageId: page.id, now })) {
+        return 'shared';
+    }
+    return 'personal';
 }
 
 /**

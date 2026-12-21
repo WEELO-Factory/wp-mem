@@ -48,6 +48,15 @@ export function useResharingSummary() {
     const ctx = useContext(Collaboration);
     return ctx?.details?.data?.resharing || null;
 }
+
+export function usePageAccess() {
+    const ctx = useContext(Collaboration);
+    return {
+        hasPage: Boolean(ctx?.id),
+        isDatabase: Boolean(ctx?.isDatabase),
+        controls: ctx?.controls || null,
+    };
+}
 import { accessLevelLabel, effectiveAccessLevel } from './permissions.mjs';
 
 

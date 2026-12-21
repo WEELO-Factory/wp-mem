@@ -55,6 +55,11 @@ function wp_mem_commands_register_routes() {
 					'default'           => 25,
 					'sanitize_callback' => 'absint',
 				),
+				'offset' => array(
+					'type'              => 'integer',
+					'default'           => 0,
+					'sanitize_callback' => 'absint',
+				),
 			),
 		)
 	);
@@ -581,18 +586,196 @@ function wp_mem_commands_search_comments() {
 }
 
 /**
+ * Validate and normalize an inclusive YYYY-MM-DD date range without silently swapping (#36).
+ *
+ * Pure helper safe to invoke in CLI unit tests.
+ *
+ * @param string $raw_from Raw lower bound.
+ * @param string $raw_to   Raw upper bound.
+ * @return array{from: string, to: string, error: string, code: string}
+ */
+function wp_mem_commands_validate_date_range( $raw_from, $raw_to ) {
+	$raw_from = trim( (string) $raw_from );
+	$raw_to   = trim( (string) $raw_to );
+	$from     = '' !== $raw_from ? wp_mem_commands_normalize_date( $raw_from ) : '';
+	$to       = '' !== $raw_to ? wp_mem_commands_normalize_date( $raw_to ) : '';
+
+	if ( '' !== $raw_from && '' === $from ) {
+		return array(
+			'from'  => '',
+			'to'    => '',
+			'code'  => 'wp_mem_invalid_date',
+			'error' => 'Filter "from" must be a valid calendar date in YYYY-MM-DD format.',
+		);
+	}
+
+	if ( '' !== $raw_to && '' === $to ) {
+		return array(
+			'from'  => '',
+			'to'    => '',
+			'code'  => 'wp_mem_invalid_date',
+			'error' => 'Filter "to" must be a valid calendar date in YYYY-MM-DD format.',
+		);
+	}
+
+	if ( '' !== $from && '' !== $to && $from > $to ) {
+		return array(
+			'from'  => $from,
+			'to'    => $to,
+			'code'  => 'wp_mem_invalid_date_range',
+			'error' => 'The From date must be on or before the To date.',
+		);
+	}
+
+	return array(
+		'from'  => $from,
+		'to'    => $to,
+		'code'  => '',
+		'error' => '',
+	);
+}
+
+/**
+ * Build permission-safe empty-search recovery guidance and actions (#385).
+ *
+ * Never reveals restricted counts or titles; only reflects items accessible to the viewer.
+ *
+ * @param array<string, mixed> $context Viewer context and applied filters.
+ * @return array<string, mixed>
+ */
+function wp_mem_commands_build_search_recovery( array $context ) {
+	$query            = trim( (string) ( $context['query'] ?? '' ) );
+	$type             = (string) ( $context['type'] ?? 'all' );
+	$author           = absint( $context['author'] ?? 0 );
+	$from             = (string) ( $context['from'] ?? '' );
+	$to               = (string) ( $context['to'] ?? '' );
+	$accessible_docs  = max( 0, (int) ( $context['accessibleDocs'] ?? 0 ) );
+	$accessible_dbs   = max( 0, (int) ( $context['accessibleDbs'] ?? 0 ) );
+	$can_create_page  = ! empty( $context['canCreatePage'] );
+	$has_filters      = ( 'all' !== $type ) || $author > 0 || '' !== $from || '' !== $to;
+	$accessible_count = $accessible_docs + $accessible_dbs;
+
+	if ( 0 === $accessible_count ) {
+		$reason  = 'workspace_empty';
+		$message = 'No accessible pages or databases match. Pages shared with you appear under Shared in the sidebar; ask a page owner to invite you or a site administrator for database access.';
+	} elseif ( $has_filters ) {
+		$reason  = 'filters_active';
+		$message = 'No matching results with the current filters. Clear filters or broaden your search terms, or browse accessible pages and databases.';
+	} else {
+		$reason  = 'query_no_match';
+		$message = 'No matching results in content you can access. Try broader terms, browse accessible pages or the team wiki, or ask the owner to share missing material.';
+	}
+
+	$suggestions = array();
+	if ( $has_filters ) {
+		$suggestions[] = array(
+			'id'      => 'clear-filters',
+			'label'   => 'Search without filters',
+			'ability' => 'wp-mem/search-workspace',
+		);
+	}
+	if ( '' !== $query ) {
+		$suggestions[] = array(
+			'id'      => 'clear-query',
+			'label'   => 'Show all accessible items',
+			'ability' => 'wp-mem/search-workspace',
+		);
+	}
+	if ( $accessible_docs > 0 ) {
+		$suggestions[] = array(
+			'id'      => 'browse-pages',
+			'label'   => 'Browse accessible pages',
+			'ability' => 'wp-mem/get-tree',
+		);
+	}
+	if ( $accessible_dbs > 0 ) {
+		$suggestions[] = array(
+			'id'      => 'browse-databases',
+			'label'   => 'Browse accessible databases',
+			'ability' => 'wp-mem/list-databases',
+		);
+	}
+	$suggestions[] = array(
+		'id'      => 'browse-wiki',
+		'label'   => 'Check the team wiki',
+		'ability' => 'wp-mem/get-wiki-index',
+	);
+	if ( $can_create_page ) {
+		$suggestions[] = array(
+			'id'      => 'create-page',
+			'label'   => 'Start a new page',
+			'ability' => 'wp-mem/create-document',
+		);
+	}
+	$suggestions[] = array(
+		'id'      => 'help',
+		'label'   => 'Open Workspace help',
+		'ability' => 'wp-mem/get-workspace-help',
+	);
+
+	return array(
+		'reason'          => $reason,
+		'accessibleCount' => $accessible_count,
+		'message'         => $message,
+		'suggestions'     => $suggestions,
+	);
+}
+
+/**
+ * Count workspace databases readable by the current signed-in user.
+ *
+ * @return int
+ */
+function wp_mem_commands_count_readable_dbs() {
+	if ( ! post_type_exists( 'wp_mem_db' ) ) {
+		return 0;
+	}
+	$count = 0;
+	foreach (
+		wp_mem_workspace_posts(
+			array(
+				'post_type'              => 'wp_mem_db',
+				'post_status'            => array( 'publish', 'private', 'draft' ),
+				'suppress_filters'       => false,
+				'orderby'                => array( 'ID' => 'ASC' ),
+				'no_found_rows'          => true,
+				'update_post_term_cache' => false,
+			)
+		) as $db
+	) {
+		if ( $db instanceof WP_Post && wp_mem_commands_can_read_db( $db ) ) {
+			++$count;
+		}
+	}
+	return $count;
+}
+
+/**
  * Unified permission-checked workspace search across pages, posts, comments, and records.
  *
  * @param WP_REST_Request $request REST request.
- * @return WP_REST_Response
+ * @return WP_REST_Response|WP_Error
  */
 function wp_mem_commands_rest_search( WP_REST_Request $request ) {
 	$query  = trim( (string) $request->get_param( 'q' ) );
 	$type   = (string) $request->get_param( 'type' );
 	$author = absint( $request->get_param( 'author' ) );
-	$from   = wp_mem_commands_normalize_date( (string) $request->get_param( 'from' ) );
-	$to     = wp_mem_commands_normalize_date( (string) $request->get_param( 'to' ) );
 	$limit  = absint( $request->get_param( 'limit' ) );
+	$offset = absint( $request->get_param( 'offset' ) );
+
+	$date_check = wp_mem_commands_validate_date_range(
+		(string) $request->get_param( 'from' ),
+		(string) $request->get_param( 'to' )
+	);
+	if ( '' !== $date_check['error'] ) {
+		return new WP_Error(
+			$date_check['code'],
+			$date_check['error'],
+			array( 'status' => 400 )
+		);
+	}
+	$from = $date_check['from'];
+	$to   = $date_check['to'];
 
 	if ( ! in_array( $type, array( 'all', 'page', 'post', 'comment', 'record' ), true ) ) {
 		$type = 'all';
@@ -603,23 +786,19 @@ function wp_mem_commands_rest_search( WP_REST_Request $request ) {
 		$limit = 50;
 	}
 
-	if ( '' !== $from && '' !== $to && $from > $to ) {
-		$swap = $from;
-		$from = $to;
-		$to   = $swap;
-	}
+	$results         = array();
+	$authors         = array();
+	$page_cache      = array();
+	$db_cache        = array();
+	$accessible_docs = 0;
 
-	$results    = array();
-	$authors    = array();
-	$page_cache = array();
-	$db_cache   = array();
+	$include_comments         = ( 'all' === $type || 'comment' === $type );
+	$collect_comment_results  = $include_comments && ( '' !== $query || 'comment' === $type || $author > 0 || '' !== $from || '' !== $to );
 
-	$include_comments = ( 'all' === $type || 'comment' === $type );
-
-	// Scope post-only searches at the query as well as when classifying hits.
+	// Always scan all readable workspace document types so authorized authors remain discoverable across type filters (#36).
 	$page_query = wp_mem_workspace_posts(
 		array(
-			'post_type'              => 'post' === $type ? 'post' : WP_MEM_DOCUMENT_TYPES,
+			'post_type'              => WP_MEM_DOCUMENT_TYPES,
 			'post_status'            => array( 'publish', 'private', 'draft', 'pending', 'future' ),
 			'suppress_filters'       => false,
 			'orderby'                => array( 'modified' => 'DESC', 'ID' => 'DESC' ),
@@ -634,6 +813,7 @@ function wp_mem_commands_rest_search( WP_REST_Request $request ) {
 			continue;
 		}
 
+		++$accessible_docs;
 		$page_cache[ $post->ID ] = $post;
 
 		$author_id   = absint( $post->post_author );
@@ -769,88 +949,91 @@ function wp_mem_commands_rest_search( WP_REST_Request $request ) {
 		}
 	}
 
-	// Search approved comments on readable pages (never leaking private editorial notes or restricted pages).
-	if ( $include_comments && ( '' !== $query || 'comment' === $type || $author > 0 || '' !== $from || '' !== $to ) ) {
-		foreach ( wp_mem_commands_search_comments() as $comment ) {
-			if ( ! ( $comment instanceof WP_Comment ) ) {
-				continue;
-			}
+	// Scan approved comments on readable pages so comment-only authors stay discoverable
+	// on initial search and across type switches, while never leaking restricted notes/pages (#36).
+	foreach ( wp_mem_commands_search_comments() as $comment ) {
+		if ( ! ( $comment instanceof WP_Comment ) ) {
+			continue;
+		}
 
-			$post_id = absint( $comment->comment_post_ID );
-			$post    = isset( $page_cache[ $post_id ] ) ? $page_cache[ $post_id ] : get_post( $post_id );
-			if ( ! ( $post instanceof WP_Post ) || ! wp_mem_commands_can_read_page( $post ) ) {
-				continue;
-			}
+		$post_id = absint( $comment->comment_post_ID );
+		$post    = isset( $page_cache[ $post_id ] ) ? $page_cache[ $post_id ] : get_post( $post_id );
+		if ( ! ( $post instanceof WP_Post ) || ! wp_mem_commands_can_read_page( $post ) ) {
+			continue;
+		}
 
-			// Keep editorial/private notes restricted to page editors (#86 boundary).
-			$is_private = wp_mem_sharing_comment_is_private( $comment );
-			if ( $is_private && ! wp_mem_commands_can_edit_page( $post ) ) {
-				continue;
-			}
+		// Keep editorial/private notes restricted to page editors (#86 boundary).
+		$is_private = wp_mem_sharing_comment_is_private( $comment );
+		if ( $is_private && ! wp_mem_commands_can_edit_page( $post ) ) {
+			continue;
+		}
 
-			$comment_author_id   = absint( $comment->user_id );
-			$comment_author_name = wp_mem_commands_author_name( $comment_author_id, (string) $comment->comment_author );
-			if ( $comment_author_id > 0 && ! isset( $authors[ $comment_author_id ] ) ) {
-				$authors[ $comment_author_id ] = array(
-					'id'   => $comment_author_id,
-					'name' => $comment_author_name,
-				);
-			}
-
-			$dates = wp_mem_commands_format_dates( $comment->comment_date_gmt, $comment->comment_date );
-			if ( ! wp_mem_commands_date_in_range( $dates['ymd'], $from, $to ) ) {
-				continue;
-			}
-			if ( $author > 0 && $comment_author_id !== $author ) {
-				continue;
-			}
-
-			$page_title = wp_mem_commands_safe_title( $post );
-			// Match and excerpt the same permission-filtered text that the reader sees.
-			$plain_text = wp_mem_commands_plain_text( get_comment_text( $comment ) );
-
-			if ( '' !== $query ) {
-				$matches = (
-					false !== wp_mem_commands_stripos( $plain_text, $query ) ||
-					false !== wp_mem_commands_stripos( $page_title, $query )
-				);
-				if ( ! $matches ) {
-					continue;
-				}
-			}
-
-			$route = array(
-				'view' => 'read',
-				'id'   => (int) $post->ID,
-			);
-			if ( ! $is_private ) {
-				$route['discussion'] = array(
-					'scope'    => 'comment',
-					'threadId' => (string) (int) $comment->comment_ID,
-				);
-			}
-
-			$results[] = array(
-				'id'        => 'comment:' . $comment->comment_ID,
-				'objectId'  => (int) $comment->comment_ID,
-				'commentId' => (int) $comment->comment_ID,
-				'pageId'    => (int) $post->ID,
-				'type'      => 'comment',
-				'title'     => $page_title,
-				'snippet'   => wp_mem_commands_make_snippet( $plain_text, $query ),
-				'authorId'  => $comment_author_id,
-				'author'    => $comment_author_name,
-				'updatedAt' => $dates['iso'],
-				'date'      => $dates['ymd'],
-				'context'   => sprintf(
-					/* translators: %s: page title */
-					__( 'Comment on %s', 'wp-mem' ),
-					$page_title
-				),
-				'route'     => $route,
-				'_ts'       => $dates['ts'],
+		$comment_author_id   = absint( $comment->user_id );
+		$comment_author_name = wp_mem_commands_author_name( $comment_author_id, (string) $comment->comment_author );
+		if ( $comment_author_id > 0 && ! isset( $authors[ $comment_author_id ] ) ) {
+			$authors[ $comment_author_id ] = array(
+				'id'   => $comment_author_id,
+				'name' => $comment_author_name,
 			);
 		}
+
+		if ( ! $collect_comment_results ) {
+			continue;
+		}
+
+		$dates = wp_mem_commands_format_dates( $comment->comment_date_gmt, $comment->comment_date );
+		if ( ! wp_mem_commands_date_in_range( $dates['ymd'], $from, $to ) ) {
+			continue;
+		}
+		if ( $author > 0 && $comment_author_id !== $author ) {
+			continue;
+		}
+
+		$page_title = wp_mem_commands_safe_title( $post );
+		// Match and excerpt the same permission-filtered text that the reader sees.
+		$plain_text = wp_mem_commands_plain_text( get_comment_text( $comment ) );
+
+		if ( '' !== $query ) {
+			$matches = (
+				false !== wp_mem_commands_stripos( $plain_text, $query ) ||
+				false !== wp_mem_commands_stripos( $page_title, $query )
+			);
+			if ( ! $matches ) {
+				continue;
+			}
+		}
+
+		$route = array(
+			'view' => 'read',
+			'id'   => (int) $post->ID,
+		);
+		if ( ! $is_private ) {
+			$route['discussion'] = array(
+				'scope'    => 'comment',
+				'threadId' => (string) (int) $comment->comment_ID,
+			);
+		}
+
+		$results[] = array(
+			'id'        => 'comment:' . $comment->comment_ID,
+			'objectId'  => (int) $comment->comment_ID,
+			'commentId' => (int) $comment->comment_ID,
+			'pageId'    => (int) $post->ID,
+			'type'      => 'comment',
+			'title'     => $page_title,
+			'snippet'   => wp_mem_commands_make_snippet( $plain_text, $query ),
+			'authorId'  => $comment_author_id,
+			'author'    => $comment_author_name,
+			'updatedAt' => $dates['iso'],
+			'date'      => $dates['ymd'],
+			'context'   => sprintf(
+				/* translators: %s: page title */
+				__( 'Comment on %s', 'wp-mem' ),
+				$page_title
+			),
+			'route'     => $route,
+			'_ts'       => $dates['ts'],
+		);
 	}
 
 	usort(
@@ -863,8 +1046,9 @@ function wp_mem_commands_rest_search( WP_REST_Request $request ) {
 		}
 	);
 
-	$total   = count( $results );
-	$trimmed = array_slice( $results, 0, $limit );
+	$total    = count( $results );
+	$trimmed  = array_slice( $results, $offset, $limit );
+	$has_more = ( $offset + count( $trimmed ) ) < $total;
 	foreach ( $trimmed as &$item ) {
 		unset( $item['_ts'] );
 	}
@@ -878,20 +1062,42 @@ function wp_mem_commands_rest_search( WP_REST_Request $request ) {
 		}
 	);
 
-	return rest_ensure_response(
-		array(
-			'query'   => $query,
-			'filters' => array(
-				'type'   => $type,
-				'author' => $author,
-				'from'   => $from,
-				'to'     => $to,
-			),
-			'total'   => $total,
-			'results' => $trimmed,
-			'authors' => $author_list,
-		)
+	$payload = array(
+		'query'   => $query,
+		'filters' => array(
+			'type'   => $type,
+			'author' => $author,
+			'from'   => $from,
+			'to'     => $to,
+		),
+		'total'   => $total,
+		'limit'   => $limit,
+		'offset'  => $offset,
+		'hasMore' => $has_more,
+		'results' => $trimmed,
+		'authors' => $author_list,
 	);
+
+	if ( 0 === $total ) {
+		$page_type         = get_post_type_object( 'page' );
+		$can_create_page   = $page_type && ! empty( $page_type->cap->create_posts )
+			? current_user_can( $page_type->cap->create_posts )
+			: current_user_can( 'edit_pages' );
+		$payload['recovery'] = wp_mem_commands_build_search_recovery(
+			array(
+				'query'          => $query,
+				'type'           => $type,
+				'author'         => $author,
+				'from'           => $from,
+				'to'             => $to,
+				'accessibleDocs' => $accessible_docs,
+				'accessibleDbs'  => wp_mem_commands_count_readable_dbs(),
+				'canCreatePage'  => $can_create_page,
+			)
+		);
+	}
+
+	return rest_ensure_response( $payload );
 }
 
 /**

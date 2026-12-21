@@ -155,8 +155,12 @@ export function createWorkspace(root, config, apiFetch) {
         },
         // Saving a new document assigns an ID without remounting Gutenberg.
         saved(id) {
-            active = { view: 'edit', id };
+            const nextId = Number(id);
+            if (!Number.isSafeInteger(nextId) || nextId <= 0) return;
+            active = { view: 'edit', id: nextId };
             win.history.replaceState(null, '', fragment(active));
+            emit('saved', active);
+            emit('route', active);
         },
         guard(handler) {
             guards.add(handler);

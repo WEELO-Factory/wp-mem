@@ -17,23 +17,32 @@ import {
     TextControl,
     TextareaControl,
 } from '@wordpress/components';
+import { closeSmall } from '@wordpress/icons';
 import {
+    activeSearchFilters,
     buildHelpTopics,
     canCreateCaptureDatabase,
     canRequestCaptureAccess,
+    buildSearchRecovery,
     canSaveCapture,
     captureMatchQuery,
     captureSubmitLabel,
     filterCommands,
     inboxNavigation,
+    filterHelpTopics,
     isEditableTarget,
     normalizeSearchFilters,
     noteGuidance,
+    searchDateRangeError,
     searchResultNavigation,
-    sharedPageGuidance,
     shortcut,
     taskGuidance,
 } from './commands.mjs';
+import { usePageAccess } from './sharing.jsx';
+
+import { FormDialog, Loading, post, query, useRequest, useResource, useWorkspace } from './ui.jsx';
+import { adminCapabilities } from './workspace-admin.mjs';
+import { NotificationSettings } from './notifications.jsx';
 
 function openSearchResult(app, item) {
     const target = searchResultNavigation(item);
@@ -41,9 +50,6 @@ function openSearchResult(app, item) {
     if (target.options) app.go(target.view, target.id, target.options);
     else app.go(target.view, target.id);
 }
-import { FormDialog, Loading, post, query, useRequest, useResource, useWorkspace } from './ui.jsx';
-import { adminCapabilities } from './workspace-admin.mjs';
-import { NotificationSettings } from './notifications.jsx';
 
 const sizes = { __nextHasNoMarginBottom: true, __next40pxDefaultSize: true };
 const freshDraft = () => ({
@@ -664,22 +670,79 @@ function CaptureDestination({ app, draft, setDraft, change, destinations, updati
 }
 
 function Search() {
-    const { app, close, open, workspaceEmpty } = useWorkspace();
-    const [q, search] = useState('');
+    const { app, close, open, tree, collections, workspaceEmpty } = useWorkspace();
+    const [q, setQuery] = useState('');
     const [filters, set] = useState({});
-    const change = (key) => (value) => set((previous) => ({ ...previous, [key]: value }));
+    const [filtersOpen, setFiltersOpen] = useState(false);
+    const [offset, setOffset] = useState(0);
+    const [loaded, setLoaded] = useState([]);
+    const [total, setTotal] = useState(0);
+    const [hasMore, setHasMore] = useState(false);
+    const search = (value) => {
+        setOffset(0);
+        setLoaded([]);
+        setQuery(value);
+    };
+    const change = (key) => (value) => {
+        setOffset(0);
+        setLoaded([]);
+        set((previous) => ({ ...previous, [key]: value }));
+    };
+    const removeFilter = (key) => {
+        setOffset(0);
+        setLoaded([]);
+        set((previous) => {
+            const next = { ...previous };
+            delete next[key];
+            return next;
+        });
+    };
+    const clearFilters = () => {
+        setOffset(0);
+        setLoaded([]);
+        set({});
+    };
     const params = normalizeSearchFilters({ q, ...filters });
-    const path = query('/search', {
-        ...params,
-        type: params.type === 'all' ? '' : params.type,
-        author: params.author || '',
-    });
-    const results = useResource(path, 0, 200);
+    const dateError = searchDateRangeError(params);
+    const path = dateError
+        ? null
+        : query('/search', {
+              ...params,
+              type: params.type === 'all' ? '' : params.type,
+              author: params.author || '',
+              offset: offset || '',
+          });
+    const results = useResource(path, 0, offset > 0 ? 0 : 200);
     const list = useRef();
     const [authors, setAuthors] = useState([]);
     useEffect(() => {
-        if (results.data?.authors && !params.author) setAuthors(results.data.authors);
-    }, [results.data, params.author]);
+        if (!results.data) return;
+        if (results.data.authors) setAuthors(results.data.authors);
+        const batch = results.data.results || [];
+        const batchOffset = Number(results.data.offset ?? offset);
+        setTotal(results.data.total ?? batch.length);
+        setHasMore(Boolean(results.data.hasMore));
+        if (batchOffset === 0) {
+            setLoaded(batch);
+        } else {
+            setLoaded((previous) => {
+                const seen = new Set(previous.map((item) => item.type + '-' + item.id));
+                const next = [...previous];
+                for (const item of batch) {
+                    const key = item.type + '-' + item.id;
+                    if (!seen.has(key)) {
+                        seen.add(key);
+                        next.push(item);
+                    }
+                }
+                return next;
+            });
+        }
+    }, [results.data, offset]);
+    const activeFilters = activeSearchFilters(params, authors);
+    const items = offset === 0 ? results.data?.results || [] : loaded;
+    const totalCount = results.data ? (results.data.total ?? items.length) : total;
+    const canLoadMore = results.data ? Boolean(results.data.hasMore) : hasMore;
     const commands = filterCommands(
         [
             { id: 'home', title: 'Home' },
@@ -701,6 +764,19 @@ function Search() {
         ],
         q
     );
+    const commandIds = new Set(commands.map((command) => command.id));
+    const showEmpty = !dateError && Boolean(results.data) && items.length === 0;
+    const recovery = showEmpty
+        ? buildSearchRecovery({
+              query: params.q,
+              filters: params,
+              accessiblePages: tree.data?.pages || [],
+              accessibleDatabases: collections.data?.databases || [],
+              canCreate: Boolean(app.config.canCreate),
+              workspaceEmpty,
+          })
+        : null;
+    const recoveryActions = recovery ? recovery.actions.filter((action) => !commandIds.has(action.id)) : [];
     const run = (name) => (['capture', 'help', 'notification-settings'].includes(name) ? open(name) : app.go(name));
     return (
         <Modal title="Search workspace" focusOnMount="firstContentElement" onRequestClose={close} size="medium">
@@ -719,7 +795,7 @@ function Search() {
                 >
                     <SearchControl {...sizes} label="Search" value={q} onChange={search} />
                 </div>
-                <PanelBody title="Filters" initialOpen={false}>
+                <PanelBody title="Filters" opened={filtersOpen} onToggle={setFiltersOpen}>
                     <Flex wrap>
                         <SelectControl
                             {...sizes}
@@ -751,32 +827,113 @@ function Search() {
                                 onChange={change(key)}
                             />
                         ))}
-                        <Button variant="tertiary" onClick={() => set({})}>
+                        <Button variant="tertiary" onClick={clearFilters}>
                             Clear filters
                         </Button>
                     </Flex>
                 </PanelBody>
+                {activeFilters.length > 0 && (
+                    <Flex
+                        className="wm-active-filters"
+                        wrap
+                        justify="flex-start"
+                        gap={2}
+                        role="region"
+                        aria-label="Active filters"
+                    >
+                        {activeFilters.map((chip) => (
+                            <Button
+                                key={chip.key}
+                                variant="secondary"
+                                size="small"
+                                icon={closeSmall}
+                                iconPosition="right"
+                                onClick={() => removeFilter(chip.key)}
+                            >
+                                <span className="screen-reader-text">Remove </span>
+                                {chip.label}
+                            </Button>
+                        ))}
+                        {!filtersOpen && (
+                            <Button variant="tertiary" size="small" onClick={clearFilters}>
+                                Clear filters
+                            </Button>
+                        )}
+                    </Flex>
+                )}
+                {dateError && (
+                    <Notice status="error" isDismissible={false}>
+                        {dateError}
+                    </Notice>
+                )}
+                {!dateError && items.length > 0 && (
+                    <p role="status">
+                        Showing {items.length} of {totalCount} {totalCount === 1 ? 'result' : 'results'}
+                    </p>
+                )}
                 <div ref={list}>
                     <NavigableMenu orientation="vertical" aria-label="Results and actions">
-                        {!results.data && <Loading resource={results} />}
-                        {results.data?.results.map((item) => (
-                            <MenuItem
-                                key={item.type + '-' + item.id}
-                                info={item.snippet}
-                                onClick={() => openSearchResult(app, item)}
-                            >
-                                {item.title}
-                            </MenuItem>
-                        ))}
-                        {results.data?.results.length === 0 && (
-                            <p role="status">No matching results. {workspaceEmpty && sharedPageGuidance}</p>
+                        {!dateError && (results.error || (!results.data && offset === 0)) && (
+                            <Loading resource={results} />
                         )}
+                        {!dateError &&
+                            items.map((item) => (
+                                <MenuItem
+                                    key={item.type + '-' + item.id}
+                                    info={item.snippet}
+                                    onClick={() => openSearchResult(app, item)}
+                                >
+                                    {item.title}
+                                </MenuItem>
+                            ))}
+                        {showEmpty && (
+                            <p role="status">
+                                No matching results. {recovery.message}
+                            </p>
+                        )}
+                        {showEmpty &&
+                            recoveryActions.map((action) => (
+                                <MenuItem
+                                    key={'recovery-' + action.id}
+                                    onClick={() => {
+                                        if (action.id === 'clear-filters') clearFilters();
+                                        else if (action.id === 'clear-query') {
+                                            setOffset(0);
+                                            setLoaded([]);
+                                            setQuery('');
+                                            set({});
+                                        } else run(action.id);
+                                    }}
+                                >
+                                    {action.label}
+                                </MenuItem>
+                            ))}
+                        {showEmpty &&
+                            recovery.suggestedPages.map((suggested) => (
+                                <MenuItem
+                                    key={'suggested-' + suggested.id}
+                                    info="Accessible page"
+                                    onClick={() => app.go('read', suggested.id)}
+                                >
+                                    {suggested.title || '(Untitled)'}
+                                </MenuItem>
+                            ))}
                         {commands.map((command) => (
                             <MenuItem key={command.id} onClick={() => run(command.id)}>
                                 {command.title}
                             </MenuItem>
                         ))}
                     </NavigableMenu>
+                    {!dateError && canLoadMore && (
+                        <Button
+                            variant="secondary"
+                            disabled={results.pending}
+                            isBusy={results.pending}
+                            onClick={() => setOffset(items.length)}
+                        >
+                            Show more results
+                        </Button>
+                    )}
                 </div>
             </Flex>
         </Modal>
@@ -785,28 +942,65 @@ function Search() {
 
 function Help() {
     const { app, close } = useWorkspace();
+    const pageAccess = usePageAccess();
     const [q, set] = useState('');
-    const topics = buildHelpTopics({ ...app.config, isMac: /Mac/.test(navigator.platform) });
+    const topics = buildHelpTopics({
+        ...app.config,
+        isMac: /Mac/.test(navigator.platform),
+        pageContext: pageAccess.hasPage
+            ? {
+                  isDatabase: pageAccess.isDatabase,
+                  canEdit: Boolean(pageAccess.controls?.edit),
+                  canDiscuss: Boolean(pageAccess.controls?.discuss),
+                  canShare: Boolean(pageAccess.controls?.share),
+              }
+            : null,
+    });
+    const trimmed = q.trim();
+    const matched = filterHelpTopics(topics, q);
     return (
         <Modal title="Workspace help" onRequestClose={close} size="medium">
-            <SearchControl {...sizes} value={q} onChange={set} label="Filter help" />
-            {filterCommands(topics, q).map((topic) => (
-                <PanelBody key={topic.id} title={topic.title} initialOpen={Boolean(q)}>
-                    <p>{topic.summary}</p>
-                    {topic.steps && (
-                        <ol>
-                            {topic.steps.map((step) => (
-                                <li key={step}>{step}</li>
-                            ))}
-                        </ol>
-                    )}
-                    {topic.shortcuts?.map(({ keys, label }) => (
-                        <p key={keys}>
-                            <kbd>{keys}</kbd> {label}
+            <Flex direction="column" expanded={false} justify="flex-start" gap={3} align="stretch">
+                <SearchControl {...sizes} value={q} onChange={set} label="Filter help" />
+                {trimmed && matched.length > 0 && (
+                    <p role="status">
+                        {matched.length === 1 ? '1 matching help topic.' : matched.length + ' matching help topics.'}
+                    </p>
+                )}
+                {matched.length === 0 && (
+                    <div role="status">
+                        <p>
+                            No help topics match “{trimmed}”. Try another term or clear the filter to browse all topics.
                         </p>
+                        <Button variant="secondary" onClick={() => set('')}>
+                            Clear search
+                        </Button>
+                    </div>
+                )}
+                <div>
+                    {matched.map((topic) => (
+                        <PanelBody
+                            key={topic.id + ':' + (trimmed ? 'filtered' : 'all')}
+                            title={topic.title}
+                            initialOpen={Boolean(trimmed)}
+                        >
+                            <p>{topic.summary}</p>
+                            {topic.steps && (
+                                <ol>
+                                    {topic.steps.map((step) => (
+                                        <li key={step}>{step}</li>
+                                    ))}
+                                </ol>
+                            )}
+                            {topic.shortcuts?.map(({ keys, label }) => (
+                                <p key={keys}>
+                                    <kbd>{keys}</kbd> {label}
+                                </p>
+                            ))}
+                        </PanelBody>
                     ))}
-                </PanelBody>
-            ))}
+                </div>
+            </Flex>
         </Modal>
     );
 }

@@ -41,7 +41,13 @@ import {
 } from '@wordpress/icons';
 import { frameState, isWorkspaceEmpty } from './frame.mjs';
 import { databaseAccessGuidance, sharedPageGuidance } from './commands.mjs';
-import { partitionPages, sidebarRows, toggleExpandedList } from './tree.mjs';
+import {
+    disclosureKeyAction,
+    favoriteRows,
+    partitionPages,
+    personalSectionNote,
+    sidebarRows,
+} from './tree.mjs';
 import { COMPACT_BREAKPOINT, drawerState, preferenceKey } from './responsive.mjs';
 import { Workspace, useWorkspace, useResource, Loading, post } from './ui.jsx';
 import { Commands, Inbox, CoreCommands } from './commands.jsx';
@@ -76,66 +82,59 @@ function titleOf(item) {
 }
 
 function PageTree({ pages, tree, current }) {
-    const { app, route } = useWorkspace();
+    const { app, collapsedBranches, toggleBranch, setPin, treeBusy } = useWorkspace();
     const { expanded = [], pins = [] } = tree.data;
     const parents = new Set(pages.map((item) => item.parent ?? item.parentId));
     const byId = new Map(pages.map((item) => [item.id, item]));
-    const [saving, setSaving] = useState(false);
-    const save = async (path, data) => {
-        setSaving(true);
-        try {
-            const response = await post(app, '/tree/' + path, data);
-            tree.update((previous) => ({ ...previous, ...response }));
-        } catch (error) {
-            app.notice(error.message, 'error');
-        } finally {
-            setSaving(false);
-        }
-    };
-    return sidebarRows({ pages, expanded, current }).map(({ id, depth, expanded: open }) => {
-        const title = titleOf(byId.get(id));
-        const pinned = pins.includes(id);
-        const toggle = () => save('expanded', { expanded: toggleExpandedList(expanded, id) });
-        return (
-            <Flex key={id} gap={0} style={{ paddingInlineStart: Math.min(depth, 5) * 12 }}>
-                {parents.has(id) && (
+    return sidebarRows({ pages, expanded, current, collapsed: collapsedBranches }).map(
+        ({ id, depth, active, expanded: open }) => {
+            const title = titleOf(byId.get(id));
+            const pinned = pins.includes(id);
+            const hasChildren = parents.has(id);
+            const toggle = () => toggleBranch(id, !open);
+            return (
+                <Flex key={id} gap={0} style={{ paddingInlineStart: Math.min(depth, 5) * 12 }}>
+                    {hasChildren && (
+                        <Button
+                            icon={open ? chevronDown : chevronRight}
+                            size="small"
+                            data-wm-action="tree-toggle"
+                            data-wm-branch-id={id}
+                            data-wm-branch-open={open ? 'true' : 'false'}
+                            label={(open ? 'Collapse ' : 'Expand ') + title}
+                            aria-expanded={open}
+                            disabled={treeBusy}
+                            onClick={toggle}
+                        />
+                    )}
                     <Button
-                        icon={open ? chevronDown : chevronRight}
+                        className="wm-page-name"
+                        icon={hasChildren ? undefined : byId.get(id).postType === 'post' ? postContent : page}
+                        data-wm-action="tree-open"
+                        data-id={id}
+                        data-wm-branch-id={hasChildren ? id : undefined}
+                        data-wm-branch-open={hasChildren ? (open ? 'true' : 'false') : undefined}
+                        title={title}
+                        isPressed={active}
+                        onClick={() => app.go('read', id)}
+                    >
+                        <span>{title}</span>
+                    </Button>
+                    <Button
+                        icon={pinned ? starFilled : starEmpty}
                         size="small"
-                        label={(open ? 'Collapse ' : 'Expand ') + title}
-                        aria-expanded={open}
-                        disabled={saving}
-                        onClick={toggle}
+                        disabled={treeBusy}
+                        label={(pinned ? 'Remove from favorites' : 'Add to favorites') + ' — ' + title}
+                        onClick={() => setPin(id, !pinned)}
                     />
-                )}
-                <Button
-                    className="wm-page-name"
-                    icon={parents.has(id) ? undefined : byId.get(id).postType === 'post' ? postContent : page}
-                    data-wm-action="tree-open"
-                    data-id={id}
-                    title={title}
-                    isPressed={route.id === id && !!current}
-                    onClick={() => app.go('read', id)}
-                    onKeyDown={(event) => {
-                        if (parents.has(id) && event.key === (open ? 'ArrowLeft' : 'ArrowRight')) toggle();
-                    }}
-                >
-                    <span>{title}</span>
-                </Button>
-                <Button
-                    icon={pinned ? starFilled : starEmpty}
-                    size="small"
-                    disabled={saving}
-                    label={(pinned ? 'Remove from favorites' : 'Add to favorites') + ' — ' + title}
-                    onClick={() => save('pin', { pageId: id, pinned: !pinned })}
-                />
-            </Flex>
-        );
-    });
+                </Flex>
+            );
+        }
+    );
 }
 
 function Navigation({ dismiss }) {
-    const { app, route, tree, collections, unread, open, current } = useWorkspace();
+    const { app, route, tree, collections, unread, open, current, toggleBranch, setPin, treeBusy } = useWorkspace();
     const admin = adminCapabilities(app.config);
     const { active, showNew } = frameState({
         active: route.view,
@@ -145,6 +144,28 @@ function Navigation({ dismiss }) {
     });
     const native = useRef();
     const touch = useRef();
+    const disclosureRef = useRef(null);
+    disclosureRef.current = (event) => {
+        if (treeBusy) return;
+        const trigger = event.target?.closest?.('[data-wm-action="tree-open"], [data-wm-action="tree-toggle"]');
+        const branchId = Number(trigger?.dataset?.wmBranchId || 0);
+        if (!branchId) return;
+        const isOpen = trigger.dataset.wmBranchOpen === 'true';
+        const action = disclosureKeyAction({
+            key: event.key,
+            hasChildren: true,
+            expanded: isOpen,
+            dir: document.dir,
+            altKey: event.altKey,
+            ctrlKey: event.ctrlKey,
+            metaKey: event.metaKey,
+            shiftKey: event.shiftKey,
+        });
+        if (!action) return;
+        event.preventDefault();
+        toggleBranch(branchId, action === 'expand');
+    };
+    const handleNavKeyDown = useRef((event) => disclosureRef.current?.(event)).current;
     useLayoutEffect(() => {
         const node = document.getElementById('wp-mem-switch');
         if (!node) return;
@@ -155,11 +176,13 @@ function Navigation({ dismiss }) {
     }, [app]);
     const pages = tree.data?.pages || [];
     const sections = partitionPages(pages);
-    const row = (name, label, icon, handle, key = name) => (
+    const favorites = favoriteRows({ pinItems: tree.data?.pinItems, current });
+    const recents = tree.data?.recents || [];
+    const row = (name, label, icon, handle, key = name, pressed = active === name) => (
         <Button
             key={key}
             icon={icon}
-            isPressed={active === name}
+            isPressed={pressed}
             data-wm-action={name}
             onClick={() => {
                 dismiss?.();
@@ -188,7 +211,12 @@ function Navigation({ dismiss }) {
                     dismiss?.();
             }}
         >
-            <NavigableMenu role="presentation" orientation="vertical" className="wm-destinations">
+            <NavigableMenu
+                role="presentation"
+                orientation="vertical"
+                className="wm-destinations"
+                onKeyDown={handleNavKeyDown}
+            >
                 <Flex
                     direction="column"
                     expanded={false}
@@ -206,32 +234,75 @@ function Navigation({ dismiss }) {
                     {showNew && row('capture', 'Quick capture', pencil, () => open('capture'))}
                 </Flex>
                 {!tree.data && <Loading resource={tree} />}
-                {[
-                    ['Favorites', tree.data?.pinItems],
-                    ['Recent', tree.data?.recents],
-                ].map(
-                    ([label, items]) =>
-                        items?.length > 0 && (
-                            <PanelBody key={label} title={label}>
-                                <Flex
-                                    direction="column"
-                                    expanded={false}
-                                    justify="flex-start"
-                                    align="stretch"
-                                    gap={0}
-                                >
-                                    {items.map((item) =>
-                                        row('read-' + item.id, titleOf(item), page, () => app.go('read', item.id))
-                                    )}
+                {favorites.length > 0 && (
+                    <PanelBody key="Favorites" title="Favorites">
+                        <Flex
+                            direction="column"
+                            expanded={false}
+                            justify="flex-start"
+                            align="stretch"
+                            gap={0}
+                        >
+                            {favorites.map((item) => (
+                                <Flex key={item.id} gap={0}>
+                                    <Button
+                                        className="wm-page-name"
+                                        icon={item.postType === 'post' ? postContent : page}
+                                        isPressed={item.active}
+                                        data-wm-action={'read-' + item.id}
+                                        data-id={item.id}
+                                        title={titleOf(item)}
+                                        onClick={() => {
+                                            dismiss?.();
+                                            app.go('read', item.id);
+                                        }}
+                                    >
+                                        <span>{titleOf(item)}</span>
+                                    </Button>
+                                    <Button
+                                        icon={starFilled}
+                                        size="small"
+                                        disabled={treeBusy}
+                                        label={'Unpin ' + titleOf(item)}
+                                        onClick={() => setPin(item.id, false)}
+                                    />
                                 </Flex>
-                            </PanelBody>
-                        )
+                            ))}
+                        </Flex>
+                    </PanelBody>
+                )}
+                {recents.length > 0 && (
+                    <PanelBody key="Recent" title="Recent">
+                        <Flex
+                            direction="column"
+                            expanded={false}
+                            justify="flex-start"
+                            align="stretch"
+                            gap={0}
+                        >
+                            {recents.map((item) =>
+                                row(
+                                    'read-' + item.id,
+                                    titleOf(item),
+                                    item.postType === 'post' ? postContent : page,
+                                    () => app.go('read', item.id),
+                                    'read-' + item.id,
+                                    Boolean(current) && current === item.id
+                                )
+                            )}
+                        </Flex>
+                    </PanelBody>
                 )}
                 <div id="wm-tree">
                     {['personal', 'shared'].map(
                         (name) =>
                             sections[name].length > 0 && (
                                 <PanelBody key={name} title={name === 'personal' ? 'Personal' : 'Shared'}>
+                                    {name === 'personal' && (
+                                        <p className="components-base-control__help wm-section-note">
+                                            {tree.data?.sectionNotes?.personal || personalSectionNote}
+                                        </p>
+                                    )}
                                     <PageTree pages={sections[name]} tree={tree} current={current} />
                                 </PanelBody>
                             )
@@ -388,10 +459,20 @@ function Home() {
 }
 
 function Toolbar() {
-    const { app, header, compact, toggle, route, drawer } = useWorkspace();
+    const { app, header, compact, toggle, route, drawer, tree, setPin, treeBusy } = useWorkspace();
     const { title, ancestors, actions, page, database } = header;
+    const isPinned = Boolean(page?.id && tree.data?.pins?.includes(page.id));
     const controls = (
         <>
+            {page?.id && (
+                <Button
+                    icon={isPinned ? starFilled : starEmpty}
+                    isPressed={isPinned}
+                    disabled={treeBusy}
+                    label={isPinned ? 'Unpin from favorites' : 'Pin to favorites'}
+                    onClick={() => setPin(page.id, !isPinned)}
+                />
+            )}
             {actions}
             {(page || database) && <SharingActions />}
             {(page || database) && <TransferActions />}
@@ -458,6 +539,8 @@ function Shell({ app, ready }) {
     const [dialog, open] = useState(null);
     const [notices, setNotices] = useState([]);
     const [revision, refresh] = useState(0);
+    const [collapsedBranches, setCollapsedBranches] = useState([]);
+    const [treeBusy, setTreeBusy] = useState(false);
     const [mq] = useState(() => matchMedia('(max-width: ' + COMPACT_BREAKPOINT + 'px)'));
     const [compact, setCompact] = useState(mq.matches);
     const [drawer, setDrawer] = useState(() => {
@@ -474,6 +557,41 @@ function Shell({ app, ready }) {
     const inbox = useResource('/inbox', revision);
     const unread = inbox.data?.unread || 0;
     const View = destinations[route.view] || Home;
+
+    const toggleBranch = async (pageId, nextOpen) => {
+        setTreeBusy(true);
+        try {
+            const response = await post(app, '/tree/expanded', { pageId, expanded: nextOpen });
+            setCollapsedBranches((previous) =>
+                nextOpen
+                    ? previous.filter((item) => item !== pageId)
+                    : previous.includes(pageId)
+                      ? previous
+                      : [...previous, pageId]
+            );
+            tree.update((previous) => ({ ...previous, ...response }));
+        } catch (error) {
+            app.notice(error.message, 'error');
+        } finally {
+            setTreeBusy(false);
+        }
+    };
+
+    const setPin = async (pageId, pinned) => {
+        setTreeBusy(true);
+        try {
+            const response = await post(app, '/tree/pin', { pageId, pinned });
+            tree.update((previous) => ({ ...previous, ...response }));
+        } catch (error) {
+            app.notice(error.message, 'error');
+        } finally {
+            setTreeBusy(false);
+        }
+    };
+
+    useEffect(() => {
+        setCollapsedBranches([]);
+    }, [route.generation, current]);
 
     useLayoutEffect(() => {
         for (const name of Object.keys(destinations))
@@ -499,6 +617,11 @@ function Shell({ app, ready }) {
             const item = { id: String(++id), content: message, actions, status: type };
             setNotices((items) => [...items.slice(-2), item]);
         });
+        const saved = app.on('saved', (next) => {
+            setRoute((previous) =>
+                previous.view === next.view && previous.id === next.id ? previous : { ...previous, ...next }
+            );
+        });
         const changed = app.on('pages-changed', () => refresh((n) => n + 1));
         const resize = () => {
             setCompact(mq.matches);
@@ -510,6 +633,7 @@ function Shell({ app, ready }) {
         redeem(app);
         return () => {
             off();
+            saved();
             changed();
             mq.removeEventListener('change', resize);
         };
@@ -555,6 +679,10 @@ function Shell({ app, ready }) {
         setHeader,
         current,
         tree,
+        collapsedBranches,
+        toggleBranch,
+        setPin,
+        treeBusy,
         collections,
         workspaceEmpty: isWorkspaceEmpty(tree.data, collections.data),
         inbox,
