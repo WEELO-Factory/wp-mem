@@ -1,16 +1,16 @@
 # wp-mem · Notion parity
 
-[wp-mem 0.0.8](https://github.com/WEELO-Factory/wp-mem/tree/c1bec4c19b029c8597c4da8019383954b0ba342f) · 2026-12-21 12:46 UTC · [Refresh runs](https://github.com/WEELO-Factory/wp-mem/actions/workflows/parity.yml) · [History](https://github.com/WEELO-Factory/wp-mem/commits/parity/) · [Download interactive dashboard](https://github.com/WEELO-Factory/wp-mem/raw/refs/heads/parity/index.html)
+[wp-mem 0.0.8](https://github.com/WEELO-Factory/wp-mem/tree/c1bec4c19b029c8597c4da8019383954b0ba342f) · 2026-12-21 12:47 UTC · [Refresh runs](https://github.com/WEELO-Factory/wp-mem/actions/workflows/parity.yml) · [History](https://github.com/WEELO-Factory/wp-mem/commits/parity/) · [Download interactive dashboard](https://github.com/WEELO-Factory/wp-mem/raw/refs/heads/parity/index.html)
 
-**29 of 326 verified** · 88 features tracked · 40 issues completed · 208/255 QA checks confirmed
+**29 of 326 verified** · 88 features tracked · 38 issues completed · 204/255 QA checks confirmed
 
 ![Parity status by scope, with exact counts in the following table](overview.svg)
 
 | Scope | Features | Verified | Needs QA | Open | Gap | Untracked |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| All features | 326 | **29** | 11 | 0 | 48 | 238 |
-| Launch | 88 | **29** | 11 | 0 | 48 | 0 |
-| Must-have | 73 | **26** | 11 | 0 | 36 | 0 |
+| All features | 326 | **29** | 9 | 0 | 50 | 238 |
+| Launch | 88 | **29** | 9 | 0 | 50 | 0 |
+| Must-have | 73 | **26** | 9 | 0 | 38 | 0 |
 | Nice-to-have | 185 | **0** | 0 | 0 | 0 | 185 |
 | Settings & admin | 68 | **3** | 0 | 0 | 12 | 53 |
 
@@ -60,6 +60,8 @@ A completed issue needs a passing test, completed QA checklist and `parity:verif
 | [096](https://www.notion.com/product/all-features#feature-2pkyiwGir7BPJJtvbfuSPS) | Templates for recurring database entries | Gap | [No](https://wordpress.org/documentation/article/block-pattern/) | 4/4 | 1/2 | [#56](https://github.com/WEELO-Factory/wp-mem/issues/56) |
 | [326](https://www.notion.com/product/all-features#feature-1VETkqm7VIj88P7oVcc0fp) | Bring in a ZIP archive | Gap | [No](https://wordpress.org/documentation/article/tools-import-screen/) | 8/8 | 1/3 | [#70](https://github.com/WEELO-Factory/wp-mem/issues/70) |
 | [174](https://www.notion.com/product/all-features#feature-4euiq7xQtLHRDEJzd0il6y) | Read Markdown and plain-text files | Gap | [Partial](https://github.com/WordPress/WordPress/blob/7.2/wp-includes/js/dist/blocks.js#L8140-L8168) | 3/3 | 1/2 | [#71](https://github.com/WEELO-Factory/wp-mem/issues/71) |
+| [077](https://www.notion.com/product/all-features#feature-5bHzqhze97H9pbTXnt5HuJ) | Turn CSV files into databases | Gap | [No](https://wordpress.org/documentation/article/tools-import-screen/) | 3/3 | 1/3 | [#72](https://github.com/WEELO-Factory/wp-mem/issues/72) |
+| [090](https://www.notion.com/product/all-features#feature-fz4DbsjcMg7zdjmnbAI5d) | Download a database or view as CSV | Gap | [No](https://wordpress.org/documentation/article/tools-export-screen/) | 4/4 | 1/3 | [#74](https://github.com/WEELO-Factory/wp-mem/issues/74) |
 | [170](https://www.notion.com/product/all-features#feature-gdbdgNqlwutcBzlJKNDG3) | **Launch** · Sign-in options | Gap | [Partial](https://github.com/WordPress/WordPress/blob/7.2/wp-includes/default-filters.php#L530-L532) | 6/6 | 3/4 | [#348](https://github.com/WEELO-Factory/wp-mem/issues/348) |
 | [306](https://www.notion.com/product/all-features#feature-4QfFIv2EVfXEFs28gUr49H) | **Launch** · A second verification step at sign-in | Gap | [No](https://developer.wordpress.org/advanced-administration/security/hardening/) | 6/6 | 3/4 | [#349](https://github.com/WEELO-Factory/wp-mem/issues/349) |
 | [200](https://www.notion.com/product/all-features#feature-nLvouLepKVbfGkO6VDan5) | **Launch** · Choose notification channels and events | Gap | [Partial](https://wordpress.org/documentation/article/settings-discussion-screen/) | 5/5 | 3/4 | [#351](https://github.com/WEELO-Factory/wp-mem/issues/351) |
@@ -184,9 +186,9 @@ Every launch feature has an issue.
 | --- | --- | --- | --- | ---: | ---: | --- |
 | [326](https://www.notion.com/product/all-features#feature-1VETkqm7VIj88P7oVcc0fp) | Bring in a ZIP archive | Gap | [No](https://wordpress.org/documentation/article/tools-import-screen/) | 8/8 | 1/3 | [#70](https://github.com/WEELO-Factory/wp-mem/issues/70) |
 | [174](https://www.notion.com/product/all-features#feature-4euiq7xQtLHRDEJzd0il6y) | Read Markdown and plain-text files | Gap | [Partial](https://github.com/WordPress/WordPress/blob/7.2/wp-includes/js/dist/blocks.js#L8140-L8168) | 3/3 | 1/2 | [#71](https://github.com/WEELO-Factory/wp-mem/issues/71) |
-| [077](https://www.notion.com/product/all-features#feature-5bHzqhze97H9pbTXnt5HuJ) | Turn CSV files into databases | Needs QA | [No](https://wordpress.org/documentation/article/tools-import-screen/) | 3/3 | 3/3 | [#72](https://github.com/WEELO-Factory/wp-mem/issues/72) |
+| [077](https://www.notion.com/product/all-features#feature-5bHzqhze97H9pbTXnt5HuJ) | Turn CSV files into databases | Gap | [No](https://wordpress.org/documentation/article/tools-import-screen/) | 3/3 | 1/3 | [#72](https://github.com/WEELO-Factory/wp-mem/issues/72) |
 | [218](https://www.notion.com/product/all-features#feature-7LHRIeZkRmagos1tIBkFwY) | Download individual pages in usable formats | Needs QA | [No](https://wordpress.org/documentation/article/tools-export-screen/) | 3/3 | 2/2 | [#73](https://github.com/WEELO-Factory/wp-mem/issues/73) |
-| [090](https://www.notion.com/product/all-features#feature-fz4DbsjcMg7zdjmnbAI5d) | Download a database or view as CSV | Needs QA | [No](https://wordpress.org/documentation/article/tools-export-screen/) | 4/4 | 3/3 | [#74](https://github.com/WEELO-Factory/wp-mem/issues/74) |
+| [090](https://www.notion.com/product/all-features#feature-fz4DbsjcMg7zdjmnbAI5d) | Download a database or view as CSV | Gap | [No](https://wordpress.org/documentation/article/tools-export-screen/) | 4/4 | 1/3 | [#74](https://github.com/WEELO-Factory/wp-mem/issues/74) |
 | [303](https://www.notion.com/product/all-features#feature-5UK2CIYovMuSZ1Pf5M2qKl) | Recover deleted pages from the trash | Verified | [Yes](https://wordpress.org/documentation/article/pages-screen/) | 4/4 | 3/3 | [#75](https://github.com/WEELO-Factory/wp-mem/issues/75) |
 | [310](https://www.notion.com/product/all-features#feature-63naTkSV4e2MxGJoooUmxj) | Inspect and restore earlier page revisions | Verified | [Yes](https://wordpress.org/documentation/article/revisions/) | 4/4 | 3/3 | [#76](https://github.com/WEELO-Factory/wp-mem/issues/76) |
 
