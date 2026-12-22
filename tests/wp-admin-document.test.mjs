@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 import { casesFor } from './support/unit.mjs';
@@ -886,6 +887,78 @@ test('#38 workspace wiki helpers format status badges, reviewer metadata, and ac
         'Last reviewed by Alice on 2026-04-12T10:00:00Z'
     );
     assert.equal(wikiModule.wikiReviewedSummary({}), 'Not yet reviewed.');
+});
+
+test('#38 workspace wiki root control visibility follows canEditPages across all creation and editing combinations (#415)', () => {
+    assert.equal(typeof wikiModule.canConfigureWikiRoot, 'function', 'Missing export canConfigureWikiRoot()');
+
+    const matrix = [
+        { canCreate: true, canEditPages: true, expected: true },
+        { canCreate: false, canEditPages: true, expected: true },
+        { canCreate: true, canEditPages: false, expected: false },
+        { canCreate: false, canEditPages: false, expected: false },
+    ];
+    for (const { canCreate, canEditPages, expected } of matrix) {
+        assert.equal(
+            wikiModule.canConfigureWikiRoot({ canCreate, canEditPages }),
+            expected,
+            `Expected canConfigureWikiRoot({ canCreate: ${canCreate}, canEditPages: ${canEditPages} }) === ${expected}`
+        );
+    }
+
+    assert.equal(wikiModule.canConfigureWikiRoot({}), false);
+    assert.equal(wikiModule.canConfigureWikiRoot(null), false);
+    assert.equal(wikiModule.canConfigureWikiRoot(undefined), false);
+});
+
+test('#415 Save wiki root delegates to canConfigureWikiRoot using entry config canEditPages rather than canCreate', () => {
+    assert.equal(typeof wikiModule.canConfigureWikiRoot, 'function', 'Missing export canConfigureWikiRoot()');
+
+    const wikiViewSource = readFileSync(new URL('../src/admin/wiki.jsx', import.meta.url), 'utf8');
+    assert.match(wikiViewSource, /\bcanConfigureWikiRoot\(\s*app\.config\s*\)/);
+    assert.doesNotMatch(wikiViewSource, /\bcanCreate\b/);
+
+    const entryFile = fileURLToPath(new URL('../includes/entry.php', import.meta.url));
+    const phpScript = `
+        define('ABSPATH', dirname($argv[1]) . '/');
+        $GLOBALS['__caps'] = [];
+        function get_current_blog_id() { return 1; }
+        function get_post_type_object($type) {
+            return (object) ['cap' => (object) ['create_posts' => 'page' === $type ? 'wp_mem_test_create_pages' : 'edit_posts']];
+        }
+        function current_user_can($cap) { return !empty($GLOBALS['__caps'][$cap]); }
+        function home_url($path = '') { return 'https://demo.invalid' . $path; }
+        function admin_url($path = '') { return 'https://demo.invalid/wp-admin/' . $path; }
+        require $argv[1];
+        $results = [];
+        foreach ([
+            ['create' => true,  'edit' => true],
+            ['create' => false, 'edit' => true],
+            ['create' => true,  'edit' => false],
+            ['create' => false, 'edit' => false],
+        ] as $case) {
+            $GLOBALS['__caps'] = [
+                'wp_mem_test_create_pages' => $case['create'],
+                'edit_pages' => $case['edit'],
+                'publish_pages' => false,
+                'edit_posts' => false,
+            ];
+            $cfg = wp_mem_entry_build_config();
+            $results[] = [
+                'expectedCreate' => $case['create'],
+                'expectedEdit'   => $case['edit'],
+                'config'         => ['canCreate' => $cfg['canCreate'], 'canEditPages' => $cfg['canEditPages']],
+            ];
+        }
+        echo json_encode($results, JSON_THROW_ON_ERROR);
+    `;
+    const configs = JSON.parse(execFileSync('php', ['-r', phpScript, entryFile], { encoding: 'utf8' }));
+    assert.equal(configs.length, 4);
+    for (const row of configs) {
+        assert.equal(row.config.canCreate, row.expectedCreate);
+        assert.equal(row.config.canEditPages, row.expectedEdit);
+        assert.equal(wikiModule.canConfigureWikiRoot(row.config), row.expectedEdit);
+    }
 });
 
 test('#25 parseWorkspaceReadLink and formatRelatedPageInfo support contextual planning navigation (#379)', () => {
