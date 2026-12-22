@@ -340,6 +340,139 @@ $atlas_records = array_column( $atlas_db_read['records'], 'title' );
 sort( $atlas_records );
 mcp_assert( array( 'Check permissions', 'Verify links' ) === $atlas_records, 'Atlas Tasks contains both task records.' );
 
+// #412: Child page nested under a database record reports path-specific unsupported_parent
+// consistently in preview-import and import-content, rewrites the link from the record,
+// preserves supported grandchild page nesting, isolates _all.csv aliases and missing row parents,
+// and denies unauthorized accounts and record parentId destinations.
+$row_child_path      = 'Private & Shared/WMQA19 Atlas/Atlas Tasks/Verify links/Instructions.md';
+$row_grandchild_path = 'Private & Shared/WMQA19 Atlas/Atlas Tasks/Verify links/Instructions/Checklist.md';
+$missing_row_child   = 'Private & Shared/WMQA19 Atlas/Atlas Tasks/Deleted row/Orphan.md';
+$atlas_row_child_b64 = $build_zip_b64(
+	array(
+		array(
+			'path'    => 'Private & Shared/WMQA19 Atlas feed0000000000000000000000000003.md',
+			'content' => "# WMQA19 Atlas\n\nProject briefing.\n\n[Atlas Tasks](WMQA19%20Atlas/Atlas%20Tasks%20feed0000000000000000000000000006.csv)\n\n[WMQA19 Review](WMQA19%20Atlas/WMQA19%20Review%20feed0000000000000000000000000004.md)",
+		),
+		array(
+			'path'    => 'Private & Shared/WMQA19 Atlas/Atlas Tasks feed0000000000000000000000000006.csv',
+			'content' => "\xEF\xBB\xBFName,Status,Status 1\r\nCheck permissions,Not started,Not started",
+		),
+		array(
+			'path'    => 'Private & Shared/WMQA19 Atlas/Atlas Tasks feed0000000000000000000000000006_all.csv',
+			'content' => "\xEF\xBB\xBFName,Status,Status 1\r\nCheck permissions,Not started,Not started\r\nVerify links,Not started,Not started",
+		),
+		array(
+			'path'    => 'Private & Shared/WMQA19 Atlas/WMQA19 Review feed0000000000000000000000000004.md',
+			'content' => "# WMQA19 Review\n\nReview notes.\n",
+		),
+		array(
+			'path'    => 'Private & Shared/WMQA19 Atlas/Atlas Tasks/Verify links feed0000000000000000000000000001.md',
+			'content' => "# Verify links\n\nStatus: Not started\nStatus 1: Not started\n\nFollow [Instructions](Verify%20links/Instructions.md) before marking complete.\n",
+		),
+		array(
+			'path'    => $row_child_path,
+			'content' => "# Instructions\n\nConfirm every internal link opens in the workspace.\n\nSee [Checklist](Instructions/Checklist.md) and [All Tasks](../../Atlas%20Tasks%20feed0000000000000000000000000006_all.csv).\n",
+		),
+		array(
+			'path'    => $row_grandchild_path,
+			'content' => "# Checklist\n\nVerify links across pages.\n",
+		),
+		array(
+			'path'    => $missing_row_child,
+			'content' => "# Orphan\n\nParent row does not exist in CSV.\n",
+		),
+		array(
+			'path'    => 'Private & Shared/WMQA19 Atlas/Atlas Tasks/Check permissions feed0000000000000000000000000002.md',
+			'content' => "# Check permissions\n\nStatus: Not started\nStatus 1: Not started",
+		),
+	)
+);
+
+$rc_preview = mcp_call(
+	'preview-import',
+	array(
+		'filename'      => 'atlas-row-child.zip',
+		'contentBase64' => $atlas_row_child_b64,
+	)
+);
+mcp_assert( 5 === count( $rc_preview['pages'] ), '#412 preview lists 5 standalone pages without duplicating task rows.' );
+mcp_assert( 1 === count( $rc_preview['databases'] ), '#412 preview deduplicates _all.csv into 1 database.' );
+$rc_preview_by_path = array_column( $rc_preview['pages'], null, 'path' );
+mcp_assert( null === $rc_preview_by_path[ $row_child_path ]['parentPath'], '#412 row child parentPath is null in preview.' );
+mcp_assert( $row_child_path === $rc_preview_by_path[ $row_grandchild_path ]['parentPath'], '#412 supported grandchild keeps parentPath to Instructions.' );
+mcp_assert( null === $rc_preview_by_path[ $missing_row_child ]['parentPath'], '#412 missing-parent child parentPath is null.' );
+
+$rc_preview_warnings_by_path = array_column( $rc_preview['warnings'], null, 'path' );
+mcp_assert( 2 === count( $rc_preview['warnings'] ), '#412 preview reports exactly 2 hierarchy warnings (unsupported_parent + missing_parent).' );
+mcp_assert(
+	'unsupported_parent' === ( $rc_preview_warnings_by_path[ $row_child_path ]['code'] ?? '' )
+	&& str_contains( (string) ( $rc_preview_warnings_by_path[ $row_child_path ]['message'] ?? '' ), 'Verify links' )
+	&& str_contains( (string) ( $rc_preview_warnings_by_path[ $row_child_path ]['message'] ?? '' ), 'Atlas Tasks' ),
+	'#412 preview reports unsupported_parent with source path, record title, and database title.'
+);
+mcp_assert(
+	'missing_parent' === ( $rc_preview_warnings_by_path[ $missing_row_child ]['code'] ?? '' ),
+	'#412 preview reports missing_parent for missing row folder.'
+);
+
+$rc_import = mcp_call(
+	'import-content',
+	array(
+		'filename'      => 'atlas-row-child.zip',
+		'contentBase64' => $atlas_row_child_b64,
+	)
+);
+mcp_assert( $rc_preview['warnings'] === $rc_import['warnings'], '#412 import-content warnings match preview-import identically.' );
+mcp_assert( 5 === count( $rc_import['pages'] ), '#412 import-content creates 5 pages without duplicating rows.' );
+
+$rc_pages_by_path = array_column( $rc_import['pages'], null, 'path' );
+$rc_atlas_id      = (int) $rc_pages_by_path['Private & Shared/WMQA19 Atlas feed0000000000000000000000000003.md']['id'];
+$rc_review_id     = (int) $rc_pages_by_path['Private & Shared/WMQA19 Atlas/WMQA19 Review feed0000000000000000000000000004.md']['id'];
+$rc_inst_id       = (int) $rc_pages_by_path[ $row_child_path ]['id'];
+$rc_check_id      = (int) $rc_pages_by_path[ $row_grandchild_path ]['id'];
+$rc_orphan_id     = (int) $rc_pages_by_path[ $missing_row_child ]['id'];
+$rc_db_id         = (int) $rc_import['databases'][0]['id'];
+
+mcp_assert( 0 === (int) get_post( $rc_atlas_id )->post_parent, '#412 Atlas root stays top-level.' );
+mcp_assert( $rc_atlas_id === (int) get_post( $rc_review_id )->post_parent, '#412 Review nests under Atlas.' );
+mcp_assert( 0 === (int) get_post( $rc_inst_id )->post_parent, '#412 row child Instructions stays top-level instead of attaching to non-page record.' );
+mcp_assert( $rc_inst_id === (int) get_post( $rc_check_id )->post_parent, '#412 grandchild Checklist preserves its real parent Instructions.' );
+mcp_assert( 0 === (int) get_post( $rc_orphan_id )->post_parent, '#412 missing-parent Orphan stays top-level.' );
+
+$rc_db_read     = mcp_call( 'get-database', array( 'databaseId' => $rc_db_id ) );
+$rc_verify_recs = array_values( array_filter( $rc_db_read['records'], static fn( $r ) => 'Verify links' === ( $r['title'] ?? '' ) ) );
+mcp_assert( 1 === count( $rc_verify_recs ), '#412 Verify links record imported once from _all.csv.' );
+$rc_verify_id = (int) $rc_verify_recs[0]['id'];
+$rc_verify_doc = mcp_call( 'get-document', array( 'pageId' => $rc_verify_id ) );
+mcp_assert( str_contains( (string) $rc_verify_doc['html'], '#/read/' . $rc_inst_id ), '#412 Verify links record opens Instructions via rewritten workspace link.' );
+
+$rc_inst_doc = mcp_call( 'get-document', array( 'pageId' => $rc_inst_id ) );
+mcp_assert( 0 === (int) $rc_inst_doc['parentId'], '#412 get-document reports parentId 0 for Instructions.' );
+mcp_assert( str_contains( (string) $rc_inst_doc['html'], '#/read/' . $rc_check_id ), '#412 Instructions links to Checklist.' );
+mcp_assert( str_contains( (string) $rc_inst_doc['html'], '#/database/' . $rc_db_id ), '#412 Instructions links to _all.csv database.' );
+$rc_check_doc = mcp_call( 'get-document', array( 'pageId' => $rc_check_id ) );
+mcp_assert( $rc_inst_id === (int) $rc_check_doc['parentId'], '#412 get-document reports Instructions as parent of Checklist.' );
+
+// Passing a wp_mem_record ID as parentId is rejected with 403.
+mcp_denied(
+	'import-content',
+	array(
+		'filename'      => 'atlas-row-child.zip',
+		'contentBase64' => $atlas_row_child_b64,
+		'parentId'      => $rc_verify_id,
+	),
+	403
+);
+
+// Unauthorized subscriber cannot preview or import the row-child ZIP and creates zero posts.
+$posts_before_denied_412 = count( get_posts( array( 'post_type' => array( 'page', 'wp_mem_db', 'wp_mem_record' ), 'post_status' => 'any', 'numberposts' => -1 ) ) );
+wp_set_current_user( 3 );
+mcp_denied( 'preview-import', array( 'filename' => 'atlas-row-child.zip', 'contentBase64' => $atlas_row_child_b64 ), 403 );
+mcp_denied( 'import-content', array( 'filename' => 'atlas-row-child.zip', 'contentBase64' => $atlas_row_child_b64 ), 403 );
+wp_set_current_user( 1 );
+$posts_after_denied_412 = count( get_posts( array( 'post_type' => array( 'page', 'wp_mem_db', 'wp_mem_record' ), 'post_status' => 'any', 'numberposts' => -1 ) ) );
+mcp_assert( $posts_before_denied_412 === $posts_after_denied_412, '#412 denied subscriber import creates zero posts.' );
+
 // Same-name sibling pages keep distinct IDs and links while preserving external URLs.
 $siblings_zip_b64 = $build_zip_b64(
 	array(
