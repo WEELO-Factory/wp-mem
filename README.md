@@ -2,19 +2,19 @@
 
 [wp-mem 0.0.9](https://github.com/WEELO-Factory/wp-mem/tree/3c771bb5b118aa1655ddd1c14e0b986dc17bc399) · 2026-12-22 01:37 UTC · [Refresh runs](https://github.com/WEELO-Factory/wp-mem/actions/workflows/parity.yml) · [History](https://github.com/WEELO-Factory/wp-mem/commits/parity/) · [Download interactive dashboard](https://github.com/WEELO-Factory/wp-mem/raw/refs/heads/parity/index.html)
 
-**82 of 326 verified** · 88 features tracked · 95 issues completed · 269/269 QA checks confirmed
+**88 of 326 verified** · 88 features tracked · 95 issues completed · 269/269 QA checks confirmed
 
 ![Parity status by scope, with exact counts in the following table](overview.svg)
 
 | Scope | Features | Verified | Needs QA | Open | Gap | Untracked |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| All features | 326 | **82** | 6 | 0 | 0 | 238 |
-| Launch | 88 | **82** | 6 | 0 | 0 | 0 |
-| Must-have | 73 | **69** | 4 | 0 | 0 | 0 |
+| All features | 326 | **88** | 0 | 0 | 0 | 238 |
+| Launch | 88 | **88** | 0 | 0 | 0 | 0 |
+| Must-have | 73 | **73** | 0 | 0 | 0 | 0 |
 | Nice-to-have | 185 | **0** | 0 | 0 | 0 | 185 |
-| Settings & admin | 68 | **13** | 2 | 0 | 0 | 53 |
+| Settings & admin | 68 | **15** | 0 | 0 | 0 | 53 |
 
-Launch combines must-haves and launch settings. It overlaps the other groups. **82/88 launch features verified.** [Browse launch settings](#launch-queue) · [Must-haves](#must-have--73) · [Full catalog](https://github.com/WEELO-Factory/wp-mem/blob/main/FEATURES.md)
+Launch combines must-haves and launch settings. It overlaps the other groups. **88/88 launch features verified.** [Browse launch settings](#launch-queue) · [Must-haves](#must-have--73) · [Full catalog](https://github.com/WEELO-Factory/wp-mem/blob/main/FEATURES.md)
 
 **Test run** · 692 passed · 0 failed · 0 skipped. Of those, 634 passing tests link directly to catalog issues. [See the tests](https://github.com/WEELO-Factory/wp-mem/tree/3c771bb5b118aa1655ddd1c14e0b986dc17bc399/tests)
 
@@ -27,7 +27,7 @@ Every launch feature has an issue.
 ## Must-have · 73
 
 <details>
-<summary><strong>Writing and editing</strong> · 15/16 verified · 16 tracked</summary>
+<summary><strong>Writing and editing</strong> · 16/16 verified · 16 tracked</summary>
 
 | Notion | Feature | Status | WP core | Tests passed | QA checks | GitHub |
 | --- | --- | --- | --- | ---: | ---: | --- |
@@ -45,13 +45,13 @@ Every launch feature has an issue.
 | [124](https://www.notion.com/product/all-features#feature-26wR4pMCqoPdhXmZMKyFdy) | Attach files to pages | Verified | [Yes](https://wordpress.org/documentation/article/file-block/) | 19/19 | 3/3 | [#15](https://github.com/WEELO-Factory/wp-mem/issues/15) |
 | [178](https://www.notion.com/product/all-features#feature-dwSyV7DzJSAFjCYZLoewl) | Display images, files, audio and video in the page | Verified | [Yes](https://developer.wordpress.org/block-editor/reference-guides/core-blocks/) | 10/10 | 3/3 | [#16](https://github.com/WEELO-Factory/wp-mem/issues/16) |
 | [157](https://www.notion.com/product/all-features#feature-5SMagZZwiKlA1X9664oM89) | Keyboard navigation and editing commands | Verified | [Yes](https://wordpress.org/documentation/article/keyboard-shortcuts-block-editor/) | 5/5 | 3/3 | [#17](https://github.com/WEELO-Factory/wp-mem/issues/17) |
-| [073](https://www.notion.com/product/all-features#feature-21xJ1krZncDc1SUo5jD3QR) | High-contrast reading and editing | Needs QA | [Partial](https://github.com/WordPress/WordPress/blob/7.2/wp-includes/css/dist/block-editor/style.css#L1288-L1301) | 14/14 | 5/5 | [#18](https://github.com/WEELO-Factory/wp-mem/issues/18), [#413](https://github.com/WEELO-Factory/wp-mem/issues/413) |
+| [073](https://www.notion.com/product/all-features#feature-21xJ1krZncDc1SUo5jD3QR) | High-contrast reading and editing | Verified | [Partial](https://github.com/WordPress/WordPress/blob/7.2/wp-includes/css/dist/block-editor/style.css#L1288-L1301) | 14/14 | 5/5 | [#18](https://github.com/WEELO-Factory/wp-mem/issues/18), [#413](https://github.com/WEELO-Factory/wp-mem/issues/413) |
 | [299](https://www.notion.com/product/all-features#feature-292gTpWLpfMaIB4C8HxnpR) | Reusable page templates | Verified | [Yes](https://wordpress.org/documentation/article/block-pattern/) | 7/7 | 3/3 | [#19](https://github.com/WEELO-Factory/wp-mem/issues/19) |
 
 </details>
 
 <details>
-<summary><strong>Pages, navigation and search</strong> · 17/20 verified · 20 tracked</summary>
+<summary><strong>Pages, navigation and search</strong> · 20/20 verified · 20 tracked</summary>
 
 | Notion | Feature | Status | WP core | Tests passed | QA checks | GitHub |
 | --- | --- | --- | --- | ---: | ---: | --- |
@@ -66,15 +66,15 @@ Every launch feature has an issue.
 | [047](https://www.notion.com/product/all-features#feature-2AESpSFm2z8vdwSX6SMJrX) | Show the path to parent pages | Verified | [Yes](https://wordpress.org/documentation/article/breadcrumbs-block/) | 4/4 | 3/3 | [#28](https://github.com/WEELO-Factory/wp-mem/issues/28) |
 | [274](https://www.notion.com/product/all-features#feature-7M74DoGkNYfa8BuK7jdj2t) | A sidebar for browsing pages | Verified | [Partial](https://wordpress.org/documentation/article/site-editor-pages/) | 6/6 | 3/3 | [#29](https://github.com/WEELO-Factory/wp-mem/issues/29) |
 | [276](https://www.notion.com/product/all-features#feature-5wA3RHJh2J6wttzPbYVaDp) | Separate personal and shared areas in the sidebar | Verified | [No](https://wordpress.org/documentation/article/site-editor-pages/) | 6/6 | 2/2 | [#30](https://github.com/WEELO-Factory/wp-mem/issues/30) |
-| [120](https://www.notion.com/product/all-features#feature-3ftPibBro5hufG1A3PcJRZ) | Pin frequently used pages | Needs QA | [No](https://wordpress.org/documentation/article/site-editor-pages/) | 9/9 | 4/4 | [#31](https://github.com/WEELO-Factory/wp-mem/issues/31), [#414](https://github.com/WEELO-Factory/wp-mem/issues/414) |
+| [120](https://www.notion.com/product/all-features#feature-3ftPibBro5hufG1A3PcJRZ) | Pin frequently used pages | Verified | [No](https://wordpress.org/documentation/article/site-editor-pages/) | 9/9 | 4/4 | [#31](https://github.com/WEELO-Factory/wp-mem/issues/31), [#414](https://github.com/WEELO-Factory/wp-mem/issues/414) |
 | [242](https://www.notion.com/product/all-features#feature-1yhVjEw88dSFSc6kywdFuv) | Reopen recently visited pages | Verified | [No](https://wordpress.org/documentation/article/site-editor-command-palette/) | 4/4 | 2/2 | [#32](https://github.com/WEELO-Factory/wp-mem/issues/32) |
 | [238](https://www.notion.com/product/all-features#feature-1qHom5aYYK3wk9TvhKrWID) | Capture a note or task immediately | Verified | [Partial](https://wordpress.org/documentation/article/dashboard-screen/) | 9/9 | 2/2 | [#33](https://github.com/WEELO-Factory/wp-mem/issues/33) |
 | [125](https://www.notion.com/product/all-features#feature-4BS91KP87E0vR32tDned5U) | Find text in the current document | Verified | [No](https://wordpress.org/documentation/article/wordpress-block-editor/) | 9/9 | 2/2 | [#34](https://github.com/WEELO-Factory/wp-mem/issues/34) |
 | [322](https://www.notion.com/product/all-features#feature-5m127cCsf2FLiLAy7sOjxB) | Search across the workspace | Verified | [Partial](https://developer.wordpress.org/rest-api/reference/search-results/) | 11/11 | 2/2 | [#35](https://github.com/WEELO-Factory/wp-mem/issues/35) |
 | [261](https://www.notion.com/product/all-features#feature-6Oq7rZYadocf6DP9q58op5) | Narrow search by person, date or content type | Verified | [Partial](https://wordpress.org/documentation/article/posts-screen/) | 6/6 | 2/2 | [#36](https://github.com/WEELO-Factory/wp-mem/issues/36) |
 | [240](https://www.notion.com/product/all-features#feature-jD24fZQecgSdhj6FcAOiM) | Jump to a page from the keyboard | Verified | [Yes](https://wordpress.org/documentation/article/site-editor-command-palette/) | 3/3 | 3/3 | [#37](https://github.com/WEELO-Factory/wp-mem/issues/37) |
-| [316](https://www.notion.com/product/all-features#feature-7J4tUQdChQRCG1baJNM2Mt) | A shared wiki for team knowledge | Needs QA | [Partial](https://wordpress.org/documentation/article/create-pages/) | 9/9 | 5/5 | [#38](https://github.com/WEELO-Factory/wp-mem/issues/38), [#415](https://github.com/WEELO-Factory/wp-mem/issues/415) |
-| [143](https://www.notion.com/product/all-features#feature-4ZRlyqZkohewCJtWkxE3E8) | In-product help and documentation | Needs QA | [Yes](https://wordpress.org/documentation/article/dashboard-screen/) | 8/8 | 5/5 | [#39](https://github.com/WEELO-Factory/wp-mem/issues/39), [#416](https://github.com/WEELO-Factory/wp-mem/issues/416) |
+| [316](https://www.notion.com/product/all-features#feature-7J4tUQdChQRCG1baJNM2Mt) | A shared wiki for team knowledge | Verified | [Partial](https://wordpress.org/documentation/article/create-pages/) | 9/9 | 5/5 | [#38](https://github.com/WEELO-Factory/wp-mem/issues/38), [#415](https://github.com/WEELO-Factory/wp-mem/issues/415) |
+| [143](https://www.notion.com/product/all-features#feature-4ZRlyqZkohewCJtWkxE3E8) | In-product help and documentation | Verified | [Yes](https://wordpress.org/documentation/article/dashboard-screen/) | 8/8 | 5/5 | [#39](https://github.com/WEELO-Factory/wp-mem/issues/39), [#416](https://github.com/WEELO-Factory/wp-mem/issues/416) |
 
 </details>
 
@@ -433,7 +433,7 @@ Every launch feature has an issue.
 ## Settings & admin · 68
 
 <details>
-<summary><strong>Accounts and personal preferences</strong> · 4/8 verified · 5 tracked</summary>
+<summary><strong>Accounts and personal preferences</strong> · 5/8 verified · 5 tracked</summary>
 
 | Notion | Feature | Status | WP core | Tests passed | QA checks | GitHub |
 | --- | --- | --- | --- | ---: | ---: | --- |
@@ -441,7 +441,7 @@ Every launch feature has an issue.
 | [170](https://www.notion.com/product/all-features#feature-gdbdgNqlwutcBzlJKNDG3) | **Launch** · Sign-in options | Verified | [Partial](https://github.com/WordPress/WordPress/blob/7.2/wp-includes/default-filters.php#L530-L532) | 7/7 | 4/4 | [#348](https://github.com/WEELO-Factory/wp-mem/issues/348) |
 | [306](https://www.notion.com/product/all-features#feature-4QfFIv2EVfXEFs28gUr49H) | **Launch** · A second verification step at sign-in | Verified | [No](https://developer.wordpress.org/advanced-administration/security/hardening/) | 7/7 | 4/4 | [#349](https://github.com/WEELO-Factory/wp-mem/issues/349) |
 | [269](https://www.notion.com/product/all-features#feature-5xS10mpnSrCk6G8uUfBLgM) | **Launch** · Review devices and end sessions | Verified | [Partial](https://github.com/WordPress/WordPress/blob/7.2/wp-admin/user-edit.php#L784-L823) | 7/7 | 4/4 | [#350](https://github.com/WEELO-Factory/wp-mem/issues/350) |
-| [200](https://www.notion.com/product/all-features#feature-nLvouLepKVbfGkO6VDan5) | **Launch** · Choose notification channels and events | Needs QA | [Partial](https://wordpress.org/documentation/article/settings-discussion-screen/) | 8/8 | 6/6 | [#351](https://github.com/WEELO-Factory/wp-mem/issues/351), [#419](https://github.com/WEELO-Factory/wp-mem/issues/419) |
+| [200](https://www.notion.com/product/all-features#feature-nLvouLepKVbfGkO6VDan5) | **Launch** · Choose notification channels and events | Verified | [Partial](https://wordpress.org/documentation/article/settings-discussion-screen/) | 8/8 | 6/6 | [#351](https://github.com/WEELO-Factory/wp-mem/issues/351), [#419](https://github.com/WEELO-Factory/wp-mem/issues/419) |
 | [082](https://www.notion.com/product/all-features#feature-14mGXBvTHLAHVOhlXIHQM2) | Light, dark and system appearance | Untracked | [Partial](https://wordpress.org/documentation/article/users-your-profile-screen/) | — | — | [Create issue](https://github.com/WEELO-Factory/wp-mem/issues/new?title=Extend+Light%2C+dark+and+system+appearance&body=%5BNotion+082+%E2%80%94+Light%2C+dark+and+system+appearance%5D%28https%3A%2F%2Fwww.notion.com%2Fproduct%2Fall-features%23feature-14mGXBvTHLAHVOhlXIHQM2%29%0A%0AA+personal+display+preference+independent+of+the+content.%0A%0A%23%23+Acceptance+criteria%0A%0A-+%5B+%5D+Light%2C+dark+and+system+appearance%0A-+%5B+%5D+Compare+with+Notion+and+record+any+differences+in+a+comment.) |
 | [167](https://www.notion.com/product/all-features#feature-1G6AaKExPjmWmm3UmHtZvi) | Interface languages and locale | Untracked | [Yes](https://wordpress.org/documentation/article/users-your-profile-screen/) | — | — | [Create issue](https://github.com/WEELO-Factory/wp-mem/issues/new?title=Verify+Interface+languages+and+locale&body=%5BNotion+167+%E2%80%94+Interface+languages+and+locale%5D%28https%3A%2F%2Fwww.notion.com%2Fproduct%2Fall-features%23feature-1G6AaKExPjmWmm3UmHtZvi%29%0A%0ALet+people+choose+their+interface+language+as+translations+become+available.%0A%0A%23%23+Acceptance+criteria%0A%0A-+%5B+%5D+Interface+languages+and+locale%0A-+%5B+%5D+Compare+with+Notion+and+record+any+differences+in+a+comment.) |
 | [103](https://www.notion.com/product/all-features#feature-2qM6laG4yWnr67k2teoQnr) | Enable developer tools | Untracked | [Partial](https://developer.wordpress.org/reference/functions/wp_is_development_mode/) | — | — | [Create issue](https://github.com/WEELO-Factory/wp-mem/issues/new?title=Extend+Enable+developer+tools&body=%5BNotion+103+%E2%80%94+Enable+developer+tools%5D%28https%3A%2F%2Fwww.notion.com%2Fproduct%2Fall-features%23feature-2qM6laG4yWnr67k2teoQnr%29%0A%0AExpose+debugging+options+to+people+working+on+extensions.%0A%0A%23%23+Acceptance+criteria%0A%0A-+%5B+%5D+Enable+developer+tools%0A-+%5B+%5D+Compare+with+Notion+and+record+any+differences+in+a+comment.) |
@@ -449,11 +449,11 @@ Every launch feature has an issue.
 </details>
 
 <details>
-<summary><strong>Workspace members and access</strong> · 7/14 verified · 8 tracked</summary>
+<summary><strong>Workspace members and access</strong> · 8/14 verified · 8 tracked</summary>
 
 | Notion | Feature | Status | WP core | Tests passed | QA checks | GitHub |
 | --- | --- | --- | --- | ---: | ---: | --- |
-| [323](https://www.notion.com/product/all-features#feature-5z8PIDGX3A4U14xhiWNXS7) | **Launch** · Workspace administration | Needs QA | [Yes](https://wordpress.org/documentation/article/settings-general-screen/) | 8/8 | 6/6 | [#352](https://github.com/WEELO-Factory/wp-mem/issues/352), [#417](https://github.com/WEELO-Factory/wp-mem/issues/417) |
+| [323](https://www.notion.com/product/all-features#feature-5z8PIDGX3A4U14xhiWNXS7) | **Launch** · Workspace administration | Verified | [Yes](https://wordpress.org/documentation/article/settings-general-screen/) | 8/8 | 6/6 | [#352](https://github.com/WEELO-Factory/wp-mem/issues/352), [#417](https://github.com/WEELO-Factory/wp-mem/issues/417) |
 | [227](https://www.notion.com/product/all-features#feature-2e4fuAqnlwGMc9i5pLq2p8) | **Launch** · Access to read, comment, edit or manage content | Verified | [Partial](https://wordpress.org/documentation/article/roles-and-capabilities/) | 4/4 | 4/4 | [#353](https://github.com/WEELO-Factory/wp-mem/issues/353) |
 | [224](https://www.notion.com/product/all-features#feature-kBzKevMHfaCITEUWQZBX6) | **Launch** · Initial access for new pages | Verified | [Partial](https://wordpress.org/documentation/article/page-post-settings-sidebar/) | 8/8 | 4/4 | [#354](https://github.com/WEELO-Factory/wp-mem/issues/354) |
 | [272](https://www.notion.com/product/all-features#feature-hN0HRo3x6I8ReZmsRhWeB) | **Launch** · Who can share content with others | Verified | [Partial](https://wordpress.org/documentation/article/roles-and-capabilities/) | 7/7 | 4/4 | [#355](https://github.com/WEELO-Factory/wp-mem/issues/355) |
