@@ -3894,14 +3894,25 @@ function wp_mem_transfer_inspect_zip( $tmp_path, $include_contents = false ) {
 	$exact_db_folders    = array();
 	$stripped_db_folders = array();
 	foreach ( $databases as $db_idx => $d ) {
-		$exact_db_folders[ $d['exactFolderKey'] ][]       = $db_idx;
+		$exact_keys = array( $d['exactFolderKey'] );
+		foreach ( $d['aliasPaths'] as $alias_path ) {
+			$alias_folder = preg_replace( '/\.csv$/i', '', (string) $alias_path );
+			if ( is_string( $alias_folder ) && '' !== $alias_folder && ! in_array( $alias_folder, $exact_keys, true ) ) {
+				$exact_keys[] = $alias_folder;
+			}
+		}
+		foreach ( $exact_keys as $ek ) {
+			$exact_db_folders[ $ek ][] = $db_idx;
+		}
 		$stripped_db_folders[ $d['strippedFolderKey'] ][] = $db_idx;
 	}
 
 	// Pass 3: Separate Notion database row Markdown files from standalone pages.
-	$pages             = array();
-	$record_pages      = array();
-	$consumed_db_rows  = array();
+	$pages                 = array();
+	$record_pages          = array();
+	$consumed_db_rows      = array();
+	$ambiguous_row_folders = array();
+	$unmatched_row_folders = array();
 
 	foreach ( $raw_pages as $raw_idx => $raw_page ) {
 		$dir               = $raw_page['parentDir'];
@@ -3990,6 +4001,8 @@ function wp_mem_transfer_inspect_zip( $tmp_path, $include_contents = false ) {
 							$raw_page['path']
 						),
 					);
+					$ambiguous_row_folders[ $raw_page['folderKey'] ]         = true;
+					$ambiguous_row_folders[ $raw_page['strippedFolderKey'] ] = true;
 					continue;
 				}
 
@@ -4017,6 +4030,8 @@ function wp_mem_transfer_inspect_zip( $tmp_path, $include_contents = false ) {
 							$db_label
 						),
 					);
+					$unmatched_row_folders[ $raw_page['folderKey'] ]         = true;
+					$unmatched_row_folders[ $raw_page['strippedFolderKey'] ] = true;
 					continue;
 				}
 			}
@@ -4044,15 +4059,40 @@ function wp_mem_transfer_inspect_zip( $tmp_path, $include_contents = false ) {
 
 	$exact_folder_to_record    = array();
 	$stripped_folder_to_record = array();
+	$record_by_path            = array();
+	$record_links_by_path      = array();
+	$claimed_record_notion_ids = array();
 	foreach ( $record_pages as $rp ) {
-		$exact_folder_to_record[ $rp['folderKey'] ]             = $rp['path'];
+		$exact_folder_to_record[ $rp['folderKey'] ][]          = $rp['path'];
 		$stripped_folder_to_record[ $rp['strippedFolderKey'] ][] = $rp['path'];
+		$record_by_path[ $rp['path'] ]                         = $rp;
+		if ( null !== $rp['notionId'] ) {
+			$claimed_record_notion_ids[ $rp['dbIndex'] ][ $rp['rowIndex'] ] = $rp['notionId'];
+		}
+		$linked = array();
+		foreach ( wp_mem_transfer_extract_markdown_targets( $rp['bodyMarkdown'] ) as $raw_target ) {
+			$resolved = wp_mem_transfer_resolve_archive_target( $rp['path'], $raw_target );
+			if ( null !== $resolved ) {
+				$linked[ $resolved ] = true;
+			}
+		}
+		$record_links_by_path[ $rp['path'] ] = $linked;
 	}
 
-	$resolve_owner_page = function ( $item_path, $dir, $warn_on_ambiguous ) use (
+	$resolve_owner_page = function ( $item_path, $dir, $warn_on_unresolved ) use (
 		$exact_folder_to_page,
 		$stripped_folder_to_page,
 		$page_links_by_path,
+		$exact_folder_to_record,
+		$stripped_folder_to_record,
+		$record_by_path,
+		$record_links_by_path,
+		$claimed_record_notion_ids,
+		$exact_db_folders,
+		$stripped_db_folders,
+		$ambiguous_row_folders,
+		$unmatched_row_folders,
+		$databases,
 		&$warnings
 	) {
 		if ( '' === $dir ) {
@@ -4075,7 +4115,7 @@ function wp_mem_transfer_inspect_zip( $tmp_path, $include_contents = false ) {
 			if ( 1 === count( $linking ) ) {
 				return $linking[0];
 			}
-			if ( $warn_on_ambiguous ) {
+			if ( $warn_on_unresolved ) {
 				$warnings[] = array(
 					'code'    => 'ambiguous_parent',
 					'path'    => $item_path,
@@ -4087,6 +4127,242 @@ function wp_mem_transfer_inspect_zip( $tmp_path, $include_contents = false ) {
 					),
 				);
 			}
+			return null;
+		}
+
+		if ( ! $warn_on_unresolved ) {
+			return null;
+		}
+
+		// WordPress's `page` hierarchy only supports `page` parents (non-hierarchical
+		// `wp_mem_record` and `wp_mem_db` posts cannot be a page's `post_parent`).
+		// Detect children placed under database records, databases, or missing/ambiguous
+		// folders so preview and import report the exact affected source path consistently.
+		$record_candidates = array();
+		if ( isset( $exact_folder_to_record[ $dir ] ) ) {
+			$record_candidates = $exact_folder_to_record[ $dir ];
+		} elseif ( isset( $stripped_folder_to_record[ $dir ] ) ) {
+			$record_candidates = $stripped_folder_to_record[ $dir ];
+		}
+
+		if ( ! empty( $record_candidates ) ) {
+			$matched_record_path = null;
+			if ( 1 === count( $record_candidates ) ) {
+				$matched_record_path = $record_candidates[0];
+			} else {
+				$linking_records = array();
+				foreach ( $record_candidates as $rec_path ) {
+					if ( isset( $record_links_by_path[ $rec_path ][ $item_path ] ) ) {
+						$linking_records[] = $rec_path;
+					}
+				}
+				if ( 1 === count( $linking_records ) ) {
+					$matched_record_path = $linking_records[0];
+				}
+			}
+
+			if ( null !== $matched_record_path ) {
+				$rec      = $record_by_path[ $matched_record_path ];
+				$db_title = $databases[ $rec['dbIndex'] ]['title'];
+				$warnings[] = array(
+					'code'    => 'unsupported_parent',
+					'path'    => $item_path,
+					'message' => sprintf(
+						/* translators: 1: child archive path, 2: database record title, 3: database title */
+						__( 'Imported %1$s at top level because WordPress pages cannot nest under database record "%2$s" in "%3$s".', 'wp-mem' ),
+						$item_path,
+						$rec['title'],
+						$db_title
+					),
+				);
+			} else {
+				$warnings[] = array(
+					'code'    => 'ambiguous_parent',
+					'path'    => $item_path,
+					'message' => sprintf(
+						/* translators: 1: child archive path, 2: ambiguous record folder path */
+						__( 'Imported %1$s at top level because multiple database records share folder "%2$s".', 'wp-mem' ),
+						$item_path,
+						$dir
+					),
+				);
+			}
+			return null;
+		}
+
+		$parent_of_dir = ( '.' === dirname( $dir ) ) ? '' : dirname( $dir );
+		$parent_dbs    = array();
+		if ( '' !== $parent_of_dir && isset( $exact_db_folders[ $parent_of_dir ] ) ) {
+			$parent_dbs = $exact_db_folders[ $parent_of_dir ];
+		} elseif ( '' !== $parent_of_dir && isset( $stripped_db_folders[ $parent_of_dir ] ) ) {
+			$parent_dbs = $stripped_db_folders[ $parent_of_dir ];
+		}
+
+		if ( ! empty( $parent_dbs ) ) {
+			if ( isset( $ambiguous_row_folders[ $dir ] ) ) {
+				$warnings[] = array(
+					'code'    => 'ambiguous_parent',
+					'path'    => $item_path,
+					'message' => sprintf(
+						/* translators: 1: child archive path, 2: ambiguous record folder path */
+						__( 'Imported %1$s at top level because multiple database records share folder "%2$s".', 'wp-mem' ),
+						$item_path,
+						$dir
+					),
+				);
+				return null;
+			}
+
+			if ( isset( $unmatched_row_folders[ $dir ] ) ) {
+				$warnings[] = array(
+					'code'    => 'missing_parent',
+					'path'    => $item_path,
+					'message' => sprintf(
+						/* translators: 1: child archive path, 2: missing parent folder path */
+						__( 'Imported %1$s at top level because parent folder "%2$s" has no matching page or database record in the archive.', 'wp-mem' ),
+						$item_path,
+						$dir
+					),
+				);
+				return null;
+			}
+
+			$dir_base        = wp_basename( $dir );
+			$parsed_dir_base = wp_mem_transfer_parse_notion_stem( $dir_base, false );
+			$dir_title_key   = wp_mem_transfer_normalize_match_title( $parsed_dir_base['base'] );
+			$dir_clean_key   = wp_mem_transfer_normalize_match_title( wp_mem_transfer_clean_title( $dir_base ) );
+			$csv_row_matches = array();
+
+			foreach ( $parent_dbs as $db_idx ) {
+				$db = $databases[ $db_idx ];
+				if ( empty( $db['columns'] ) || empty( $db['rows'] ) ) {
+					continue;
+				}
+				$title_col = $db['columns'][0];
+				foreach ( $db['rows'] as $row_idx => $row ) {
+					if (
+						null !== $parsed_dir_base['notionId'] &&
+						isset( $claimed_record_notion_ids[ $db_idx ][ $row_idx ] ) &&
+						$claimed_record_notion_ids[ $db_idx ][ $row_idx ] !== $parsed_dir_base['notionId']
+					) {
+						continue;
+					}
+					$raw_row_title = trim( (string) ( $row[ $title_col ] ?? '' ) );
+					$row_title_key = wp_mem_transfer_normalize_match_title( $raw_row_title );
+					$matched       = ( '' === $raw_row_title && 'untitled' === $dir_title_key )
+						|| ( '' !== $raw_row_title && ( $row_title_key === $dir_title_key || $row_title_key === $dir_clean_key ) );
+					if ( $matched ) {
+						$csv_row_matches[] = array(
+							'dbIndex' => $db_idx,
+							'title'   => '' !== $raw_row_title ? $raw_row_title : __( 'Untitled', 'wp-mem' ),
+						);
+					}
+				}
+			}
+
+			if ( 1 === count( $csv_row_matches ) ) {
+				$match_row  = $csv_row_matches[0];
+				$warnings[] = array(
+					'code'    => 'unsupported_parent',
+					'path'    => $item_path,
+					'message' => sprintf(
+						/* translators: 1: child archive path, 2: database record title, 3: database title */
+						__( 'Imported %1$s at top level because WordPress pages cannot nest under database record "%2$s" in "%3$s".', 'wp-mem' ),
+						$item_path,
+						$match_row['title'],
+						$databases[ $match_row['dbIndex'] ]['title']
+					),
+				);
+			} elseif ( count( $csv_row_matches ) > 1 ) {
+				$warnings[] = array(
+					'code'    => 'ambiguous_parent',
+					'path'    => $item_path,
+					'message' => sprintf(
+						/* translators: 1: child archive path, 2: ambiguous record folder path */
+						__( 'Imported %1$s at top level because multiple database records share folder "%2$s".', 'wp-mem' ),
+						$item_path,
+						$dir
+					),
+				);
+			} else {
+				$warnings[] = array(
+					'code'    => 'missing_parent',
+					'path'    => $item_path,
+					'message' => sprintf(
+						/* translators: 1: child archive path, 2: missing parent folder path */
+						__( 'Imported %1$s at top level because parent folder "%2$s" has no matching page or database record in the archive.', 'wp-mem' ),
+						$item_path,
+						$dir
+					),
+				);
+			}
+			return null;
+		}
+
+		$direct_dbs = array();
+		if ( isset( $exact_db_folders[ $dir ] ) ) {
+			$direct_dbs = $exact_db_folders[ $dir ];
+		} elseif ( isset( $stripped_db_folders[ $dir ] ) ) {
+			$direct_dbs = $stripped_db_folders[ $dir ];
+		}
+
+		if ( ! empty( $direct_dbs ) ) {
+			if ( 1 === count( $direct_dbs ) ) {
+				$warnings[] = array(
+					'code'    => 'unsupported_parent',
+					'path'    => $item_path,
+					'message' => sprintf(
+						/* translators: 1: child archive path, 2: database title */
+						__( 'Imported %1$s at top level because WordPress pages cannot nest under database "%2$s".', 'wp-mem' ),
+						$item_path,
+						$databases[ $direct_dbs[0] ]['title']
+					),
+				);
+			} else {
+				$warnings[] = array(
+					'code'    => 'ambiguous_parent',
+					'path'    => $item_path,
+					'message' => sprintf(
+						/* translators: 1: child archive path, 2: ambiguous database folder path */
+						__( 'Imported %1$s at top level because multiple databases share folder "%2$s".', 'wp-mem' ),
+						$item_path,
+						$dir
+					),
+				);
+			}
+			return null;
+		}
+
+		$has_known_ancestor = false;
+		$cursor             = $parent_of_dir;
+		while ( '' !== $cursor ) {
+			if (
+				isset( $exact_folder_to_page[ $cursor ] ) ||
+				isset( $stripped_folder_to_page[ $cursor ] ) ||
+				isset( $exact_folder_to_record[ $cursor ] ) ||
+				isset( $stripped_folder_to_record[ $cursor ] ) ||
+				isset( $exact_db_folders[ $cursor ] ) ||
+				isset( $stripped_db_folders[ $cursor ] )
+			) {
+				$has_known_ancestor = true;
+				break;
+			}
+			$slash  = strrpos( $cursor, '/' );
+			$cursor = ( false === $slash ) ? '' : substr( $cursor, 0, $slash );
+		}
+
+		$dir_has_notion_id = null !== wp_mem_transfer_parse_notion_stem( wp_basename( $dir ), false )['notionId'];
+		if ( $has_known_ancestor || $dir_has_notion_id ) {
+			$warnings[] = array(
+				'code'    => 'missing_parent',
+				'path'    => $item_path,
+				'message' => sprintf(
+					/* translators: 1: child archive path, 2: missing parent folder path */
+					__( 'Imported %1$s at top level because parent folder "%2$s" has no matching page or database record in the archive.', 'wp-mem' ),
+					$item_path,
+					$dir
+				),
+			);
 		}
 		return null;
 	};
@@ -4111,12 +4387,26 @@ function wp_mem_transfer_inspect_zip( $tmp_path, $include_contents = false ) {
 			if ( null !== $owner_page ) {
 				break;
 			}
+			$record_matches = array();
 			if ( isset( $exact_folder_to_record[ $cursor ] ) ) {
-				$owner_record = $exact_folder_to_record[ $cursor ];
-				break;
+				$record_matches = $exact_folder_to_record[ $cursor ];
+			} elseif ( isset( $stripped_folder_to_record[ $cursor ] ) ) {
+				$record_matches = $stripped_folder_to_record[ $cursor ];
 			}
-			if ( isset( $stripped_folder_to_record[ $cursor ] ) && 1 === count( $stripped_folder_to_record[ $cursor ] ) ) {
-				$owner_record = $stripped_folder_to_record[ $cursor ][0];
+			if ( ! empty( $record_matches ) ) {
+				if ( 1 === count( $record_matches ) ) {
+					$owner_record = $record_matches[0];
+				} else {
+					$linking_records = array();
+					foreach ( $record_matches as $rec_path ) {
+						if ( isset( $record_links_by_path[ $rec_path ][ $asset['path'] ] ) ) {
+							$linking_records[] = $rec_path;
+						}
+					}
+					if ( 1 === count( $linking_records ) ) {
+						$owner_record = $linking_records[0];
+					}
+				}
 				break;
 			}
 			$slash  = strrpos( $cursor, '/' );
@@ -4462,6 +4752,7 @@ function wp_mem_transfer_rest_import( WP_REST_Request $request ) {
 		if (
 			! ( $parent_post instanceof WP_Post ) ||
 			'page' !== $parent_post->post_type ||
+			(int) get_post_meta( $parent_post->ID, '_wp_mem_db', true ) > 0 ||
 			in_array( $parent_post->post_status, array( 'trash', 'auto-draft', 'inherit' ), true ) ||
 			! current_user_can( 'edit_post', $parent_post->ID )
 		) {
