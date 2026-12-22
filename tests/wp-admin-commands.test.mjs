@@ -5,6 +5,8 @@ import { test } from 'node:test';
 import { createWorkspace, normalizeDiscussionTarget, parseDiscussionLinkParams, parseRoute } from '../src/admin/boot.mjs';
 import {
     activeSearchFilters,
+    applyPendingTaskDraft,
+    buildCaptureDraftPayload,
     buildHelpTopics,
     canCreateCaptureDatabase,
     canRequestCaptureAccess,
@@ -13,6 +15,7 @@ import {
     captureMatchQuery,
     captureSubmitLabel,
     filterCommands,
+    hasTaskDraftContent,
     inboxNavigation,
     filterHelpTopics,
     formatFollowUpMeta,
@@ -936,6 +939,364 @@ test('#33 capture destination helpers support direct setup, access requests, and
         inboxNavigation({ pageId: 10, scope: 'comment', threadId: '42' }),
         { view: 'read', id: 10, options: { scope: 'comment', threadId: '42' } }
     );
+});
+
+test('#33 pending quick capture task draft helpers resume, preserve fields, and gate save state (#420)', () => {
+    const empty = {
+        kind: 'note',
+        title: '',
+        text: '',
+        ownerId: 0,
+        dueDate: '',
+        databaseId: 0,
+        targetId: 0,
+        targetTitle: '',
+        targetCanEdit: false,
+        baseVersion: '',
+    };
+    assert.equal(hasTaskDraftContent(empty), false);
+    assert.equal(buildCaptureDraftPayload(empty, 42), null);
+
+    const filled = {
+        ...empty,
+        kind: 'task',
+        title: ' Review equipment ',
+        text: ' Check adapters ',
+        ownerId: '5',
+        dueDate: '2027-02-15',
+    };
+    assert.equal(hasTaskDraftContent(filled), true);
+    assert.deepEqual(buildCaptureDraftPayload(filled, 42), {
+        title: 'Review equipment',
+        text: 'Check adapters',
+        ownerId: 5,
+        dueDate: '2027-02-15',
+        databaseId: 42,
+    });
+
+    const resumed = applyPendingTaskDraft(empty, {
+        title: 'Review equipment',
+        text: 'Check adapters',
+        ownerId: 5,
+        dueDate: '2027-02-15',
+        databaseId: 42,
+        updatedAt: '2027-02-01T10:00:00+00:00',
+    });
+    assert.equal(resumed.kind, 'task');
+    assert.equal(resumed.title, 'Review equipment');
+    assert.equal(resumed.text, 'Check adapters');
+    assert.equal(resumed.ownerId, 5);
+    assert.equal(resumed.dueDate, '2027-02-15');
+    assert.equal(resumed.databaseId, 42);
+
+    // Waiting or revoked: save stays disabled until the database is editable.
+    assert.equal(canSaveCapture(resumed, { canCreate: true, databases: [] }), false);
+    // Granted: save becomes enabled without losing resumed fields.
+    assert.equal(canSaveCapture(resumed, { canCreate: true, databases: [{ id: 42, title: 'Workshop Prep' }] }), true);
+    // Revoked again: save is disabled again.
+    assert.equal(canSaveCapture(resumed, { canCreate: true, databases: [] }), false);
+});
+
+test('#420 private task draft persists per site and account, reloads, discards, and isolates users and sites', () => {
+    const file = fileURLToPath(new URL('../includes/commands.php', import.meta.url));
+    const result = JSON.parse(
+        execFileSync(
+            'php',
+            [
+                '-r',
+                `
+                define('ABSPATH', dirname($argv[1]) . '/');
+                class WP_Error {
+                    public $code;
+                    public $message;
+                    public $data;
+                    public function __construct($code, $message = '', $data = array()) {
+                        $this->code = $code;
+                        $this->message = $message;
+                        $this->data = $data;
+                    }
+                }
+                function is_wp_error($v) { return $v instanceof WP_Error; }
+                function __($s) { return $s; }
+                function absint($v) { return abs((int) $v); }
+                function sanitize_text_field($s) { return trim(strip_tags((string) $s)); }
+                function sanitize_textarea_field($s) { return trim(strip_tags((string) $s)); }
+                $GLOBALS['__blog_id'] = 1;
+                $GLOBALS['__user_opts'] = array();
+                $GLOBALS['__user_opt_globals'] = array();
+                function get_current_blog_id() { return $GLOBALS['__blog_id']; }
+                function get_user_option($key, $uid = 0) {
+                    $k = $GLOBALS['__blog_id'] . ':' . (int) $uid . ':' . $key;
+                    return array_key_exists($k, $GLOBALS['__user_opts']) ? $GLOBALS['__user_opts'][$k] : false;
+                }
+                function update_user_option($uid, $key, $val, $global = false) {
+                    $k = $GLOBALS['__blog_id'] . ':' . (int) $uid . ':' . $key;
+                    $GLOBALS['__user_opts'][$k] = $val;
+                    $GLOBALS['__user_opt_globals'][$k] = (bool) $global;
+                    return true;
+                }
+                function delete_user_option($uid, $key, $global = false) {
+                    $k = $GLOBALS['__blog_id'] . ':' . (int) $uid . ':' . $key;
+                    unset($GLOBALS['__user_opts'][$k]);
+                    return true;
+                }
+                require $argv[1];
+
+                $validators = array(
+                    'isValidOwner' => static fn($id) => in_array((int) $id, array(1, 5), true),
+                    'canReadDb'    => static fn($id) => in_array((int) $id, array(42, 77), true),
+                    'now'          => '2027-02-01T10:00:00+00:00',
+                );
+
+                // Save on site 1 for author 5.
+                $saved = wp_mem_commands_save_capture_draft(5, array(
+                    'title'      => 'Review equipment',
+                    'text'       => 'Check adapters',
+                    'ownerId'    => 5,
+                    'dueDate'    => '2027-02-15',
+                    'databaseId' => 42,
+                ), $validators);
+
+                // Reload on site 1 for author 5.
+                $reloaded = wp_mem_commands_get_capture_draft(5, $validators);
+                // Other user / manager (user 1) on site 1 cannot read author 5 draft.
+                $otherUser = wp_mem_commands_get_capture_draft(1, $validators);
+
+                // Site 2 isolation for the same user 5.
+                $GLOBALS['__blog_id'] = 2;
+                $otherSiteBefore = wp_mem_commands_get_capture_draft(5, $validators);
+                $savedSite2 = wp_mem_commands_save_capture_draft(5, array(
+                    'title'      => 'Site 2 task',
+                    'text'       => 'Separate site note',
+                    'ownerId'    => 1,
+                    'dueDate'    => '2027-03-01',
+                    'databaseId' => 77,
+                ), $validators);
+                $site2Reload = wp_mem_commands_get_capture_draft(5, $validators);
+
+                // Switch back to site 1: site 1 draft is untouched.
+                $GLOBALS['__blog_id'] = 1;
+                $site1StillIntact = wp_mem_commands_get_capture_draft(5, $validators);
+
+                // Degraded read hides revoked databaseId and removed ownerId.
+                $revokedRead = wp_mem_commands_get_capture_draft(5, array(
+                    'isValidOwner' => static fn($id) => false,
+                    'canReadDb'    => static fn($id) => false,
+                ));
+
+                // Validation errors on invalid save inputs.
+                $errEmpty = wp_mem_commands_save_capture_draft(5, array('title' => ' ', 'text' => ''), $validators);
+                $errOwner = wp_mem_commands_save_capture_draft(5, array('title' => 'Task', 'ownerId' => 999), $validators);
+                $errDate  = wp_mem_commands_save_capture_draft(5, array('title' => 'Task', 'dueDate' => '2027-02-30'), $validators);
+                $errDb    = wp_mem_commands_save_capture_draft(5, array('title' => 'Task', 'databaseId' => 999), $validators);
+
+                // Discard on site 1 clears site 1 only and leaves site 2 intact.
+                $discarded1 = wp_mem_commands_delete_capture_draft(5);
+                $afterDiscard1 = wp_mem_commands_get_capture_draft(5, $validators);
+                $discardedAgain = wp_mem_commands_delete_capture_draft(5);
+                $GLOBALS['__blog_id'] = 2;
+                $site2AfterSite1Discard = wp_mem_commands_get_capture_draft(5, $validators);
+
+                // Defense-in-depth: mismatched stored userId/blogId never leaks.
+                $GLOBALS['__user_opts']['2:5:' . WP_MEM_CAPTURE_TASK_DRAFT_OPTION]['blogId'] = 99;
+                $tamperedBlog = wp_mem_commands_get_capture_draft(5, $validators);
+                $GLOBALS['__user_opts']['2:5:' . WP_MEM_CAPTURE_TASK_DRAFT_OPTION]['blogId'] = 2;
+                $GLOBALS['__user_opts']['2:5:' . WP_MEM_CAPTURE_TASK_DRAFT_OPTION]['userId'] = 88;
+                $tamperedUser = wp_mem_commands_get_capture_draft(5, $validators);
+
+                echo json_encode(array(
+                    'saved' => $saved,
+                    'reloaded' => $reloaded,
+                    'otherUser' => $otherUser,
+                    'otherSiteBefore' => $otherSiteBefore,
+                    'savedSite2' => $savedSite2,
+                    'site2Reload' => $site2Reload,
+                    'site1StillIntact' => $site1StillIntact,
+                    'revokedRead' => $revokedRead,
+                    'isGlobalSite1' => $GLOBALS['__user_opt_globals']['1:5:' . WP_MEM_CAPTURE_TASK_DRAFT_OPTION],
+                    'isGlobalSite2' => $GLOBALS['__user_opt_globals']['2:5:' . WP_MEM_CAPTURE_TASK_DRAFT_OPTION],
+                    'errEmpty' => is_wp_error($errEmpty) ? $errEmpty->code : null,
+                    'errOwner' => is_wp_error($errOwner) ? $errOwner->code : null,
+                    'errDate'  => is_wp_error($errDate) ? $errDate->code : null,
+                    'errDb'    => is_wp_error($errDb) ? $errDb->code : null,
+                    'discarded1' => $discarded1,
+                    'afterDiscard1' => $afterDiscard1,
+                    'discardedAgain' => $discardedAgain,
+                    'site2AfterSite1Discard' => $site2AfterSite1Discard,
+                    'tamperedBlog' => $tamperedBlog,
+                    'tamperedUser' => $tamperedUser,
+                ), JSON_THROW_ON_ERROR);
+                `,
+                file,
+            ],
+            { encoding: 'utf8' }
+        )
+    );
+
+    assert.equal(result.isGlobalSite1, false, 'Draft user option must be site-scoped (is_global = false)');
+    assert.equal(result.isGlobalSite2, false, 'Site 2 draft user option must be site-scoped');
+    assert.deepEqual(result.reloaded, {
+        title: 'Review equipment',
+        text: 'Check adapters',
+        ownerId: 5,
+        dueDate: '2027-02-15',
+        databaseId: 42,
+        updatedAt: '2027-02-01T10:00:00+00:00',
+    });
+    assert.equal(result.otherUser, null, 'Another user / manager cannot read author draft');
+    assert.equal(result.otherSiteBefore, null, 'Another site cannot read site 1 draft');
+    assert.equal(result.site2Reload.title, 'Site 2 task');
+    assert.equal(result.site1StillIntact.title, 'Review equipment');
+    assert.equal(result.revokedRead.databaseId, 0, 'Unreadable database ID is scrubbed on read');
+    assert.equal(result.revokedRead.ownerId, 0, 'Removed owner ID is scrubbed on read');
+    assert.equal(result.errEmpty, 'wp_mem_capture_draft_empty');
+    assert.equal(result.errOwner, 'wp_mem_invalid_owner');
+    assert.equal(result.errDate, 'wp_mem_invalid_due_date');
+    assert.equal(result.errDb, 'wp_mem_destination_forbidden');
+    assert.equal(result.discarded1, true);
+    assert.equal(result.afterDiscard1, null);
+    assert.equal(result.discardedAgain, false);
+    assert.equal(result.site2AfterSite1Discard.title, 'Site 2 task');
+    assert.equal(result.tamperedBlog, null);
+    assert.equal(result.tamperedUser, null);
+});
+
+test('#420 access request lifecycle deduplicates only live requests, finishes on grant, and allows a fresh request after revocation', () => {
+    const file = fileURLToPath(new URL('../includes/commands.php', import.meta.url));
+    const result = JSON.parse(
+        execFileSync(
+            'php',
+            [
+                '-r',
+                `
+                define('ABSPATH', dirname($argv[1]) . '/');
+                class WP_Post {
+                    public $ID;
+                    public $post_type;
+                    public $post_status;
+                    public $post_password = '';
+                    public function __construct($data) {
+                        foreach ($data as $k => $v) { $this->$k = $v; }
+                    }
+                }
+                function absint($v) { return abs((int) $v); }
+                function post_type_exists($t) { return 'wp_mem_db' === $t; }
+                $GLOBALS['__posts'] = array(
+                    42 => new WP_Post(array('ID' => 42, 'post_type' => 'wp_mem_db', 'post_status' => 'publish')),
+                    99 => new WP_Post(array('ID' => 99, 'post_type' => 'wp_mem_db', 'post_status' => 'publish')),
+                );
+                $GLOBALS['__opts'] = array();
+                $GLOBALS['__can_edit'] = array();
+                function get_post($id) { return $GLOBALS['__posts'][(int) $id] ?? null; }
+                function get_post_type($id) { return isset($GLOBALS['__posts'][(int) $id]) ? $GLOBALS['__posts'][(int) $id]->post_type : false; }
+                function get_option($name, $default = false) {
+                    return array_key_exists($name, $GLOBALS['__opts']) ? $GLOBALS['__opts'][$name] : $default;
+                }
+                function update_option($name, $value, $autoload = null) {
+                    $GLOBALS['__opts'][$name] = $value;
+                    return true;
+                }
+                function user_can($uid, $cap, ...$args) {
+                    if ('edit_pages' === $cap || 'read' === $cap) { return true; }
+                    if ('edit_post' === $cap) {
+                        $pid = (int) ($args[0] ?? 0);
+                        return !empty($GLOBALS['__can_edit'][(int) $uid][$pid]);
+                    }
+                    return false;
+                }
+                require $argv[1];
+
+                // Initial pending requests: user 5 -> db 42, user 6 -> db 42, user 5 -> db 99.
+                $GLOBALS['__opts']['wp_mem_capture_access_requests'] = array(
+                    array('id' => 'car_u5_42_1', 'requesterId' => 5, 'databaseId' => 42, 'status' => 'pending', 'createdAt' => '2027-02-01T10:00:00Z'),
+                    array('id' => 'car_u6_42_1', 'requesterId' => 6, 'databaseId' => 42, 'status' => 'pending', 'createdAt' => '2027-02-01T10:01:00Z'),
+                    array('id' => 'car_u5_99_1', 'requesterId' => 5, 'databaseId' => 99, 'status' => 'pending', 'createdAt' => '2027-02-01T10:02:00Z'),
+                );
+
+                // Duplicate while still live pending.
+                $liveBeforeGrant = wp_mem_commands_find_live_pending_access_request(
+                    $GLOBALS['__opts']['wp_mem_capture_access_requests'], 5, 42
+                );
+
+                // View-only grant (still cannot edit) does NOT finish the request.
+                wp_mem_commands_on_sharing_grants_updated(42, array(array('user_id' => 5, 'level' => 'view')));
+                $liveAfterViewGrant = wp_mem_commands_find_live_pending_access_request(
+                    $GLOBALS['__opts']['wp_mem_capture_access_requests'], 5, 42
+                );
+
+                // Edit grant for user 5 on db 42 finishes user 5 request on db 42 immediately.
+                $GLOBALS['__can_edit'][5][42] = true;
+                wp_mem_commands_on_sharing_grants_updated(42, array(array('user_id' => 5, 'level' => 'edit')));
+                $afterGrant = $GLOBALS['__opts']['wp_mem_capture_access_requests'];
+
+                // Revoke edit grant for user 5 on db 42.
+                $GLOBALS['__can_edit'][5][42] = false;
+                wp_mem_commands_on_sharing_grants_updated(42, array(array('user_id' => 5, 'level' => 'edit', 'revoked_at' => 1700000000)));
+                $liveAfterRevoke = wp_mem_commands_find_live_pending_access_request(
+                    $GLOBALS['__opts']['wp_mem_capture_access_requests'], 5, 42
+                );
+                // Other user (6 on db 42) and other DB (5 on db 99) stay live pending.
+                $otherUserStillLive = wp_mem_commands_find_live_pending_access_request(
+                    $GLOBALS['__opts']['wp_mem_capture_access_requests'], 6, 42
+                );
+                $otherDbStillLive = wp_mem_commands_find_live_pending_access_request(
+                    $GLOBALS['__opts']['wp_mem_capture_access_requests'], 5, 99
+                );
+
+                // Second request after revocation is live and deduplicates its own retry.
+                array_unshift($GLOBALS['__opts']['wp_mem_capture_access_requests'], array(
+                    'id' => 'car_u5_42_2', 'requesterId' => 5, 'databaseId' => 42, 'status' => 'pending', 'createdAt' => '2027-02-01T10:10:00Z'
+                ));
+                $liveSecond = wp_mem_commands_find_live_pending_access_request(
+                    $GLOBALS['__opts']['wp_mem_capture_access_requests'], 5, 42
+                );
+
+                // Removing DB 99 closes pending request for DB 99.
+                wp_mem_commands_on_database_removed(99);
+                $liveAfterDbRemoved = wp_mem_commands_find_live_pending_access_request(
+                    $GLOBALS['__opts']['wp_mem_capture_access_requests'], 5, 99
+                );
+
+                // Trimming history >100 keeps live pending entries.
+                $many = array();
+                for ($i = 0; $i < 105; $i++) {
+                    $many[] = array('id' => 'old_' . $i, 'requesterId' => 9, 'databaseId' => 42, 'status' => 'fulfilled');
+                }
+                $many[] = array('id' => 'live_tail', 'requesterId' => 5, 'databaseId' => 42, 'status' => 'pending');
+                $trimmed = wp_mem_commands_trim_access_requests($many, 100);
+                $trimmedHasLive = null !== wp_mem_commands_find_live_pending_access_request($trimmed, 5, 42);
+
+                echo json_encode(array(
+                    'liveBeforeGrant' => $liveBeforeGrant['id'] ?? null,
+                    'liveAfterViewGrant' => $liveAfterViewGrant['id'] ?? null,
+                    'statusAfterGrant' => $afterGrant[0]['status'] ?? null,
+                    'hasResolvedAt' => !empty($afterGrant[0]['resolvedAt']),
+                    'liveAfterRevoke' => $liveAfterRevoke,
+                    'otherUserStillLive' => $otherUserStillLive['id'] ?? null,
+                    'otherDbStillLive' => $otherDbStillLive['id'] ?? null,
+                    'liveSecond' => $liveSecond['id'] ?? null,
+                    'liveAfterDbRemoved' => $liveAfterDbRemoved,
+                    'trimmedCount' => count($trimmed),
+                    'trimmedHasLive' => $trimmedHasLive,
+                ), JSON_THROW_ON_ERROR);
+                `,
+                file,
+            ],
+            { encoding: 'utf8' }
+        )
+    );
+
+    assert.equal(result.liveBeforeGrant, 'car_u5_42_1');
+    assert.equal(result.liveAfterViewGrant, 'car_u5_42_1', 'View-only grant must not prematurely finish edit request');
+    assert.equal(result.statusAfterGrant, 'fulfilled');
+    assert.equal(result.hasResolvedAt, true);
+    assert.equal(result.liveAfterRevoke, null, 'Revoking granted access must not resurrect the completed request');
+    assert.equal(result.otherUserStillLive, 'car_u6_42_1', 'Other users pending requests stay live');
+    assert.equal(result.otherDbStillLive, 'car_u5_99_1', 'Requests for other databases stay live');
+    assert.equal(result.liveSecond, 'car_u5_42_2', 'Second request becomes the sole live pending request');
+    assert.equal(result.liveAfterDbRemoved, null, 'Trashing/deleting a database closes its pending requests');
+    assert.equal(result.trimmedCount, 100);
+    assert.equal(result.trimmedHasLive, true, 'History trimming must retain live pending requests');
 });
 
 check(

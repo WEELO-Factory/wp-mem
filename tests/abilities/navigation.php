@@ -440,6 +440,9 @@ mcp_denied( 'get-document', array( 'pageId' => $cap_note['id'] ), 403 );
 mcp_denied( 'quick-capture', array( 'kind' => 'note', 'title' => 'Unauthorized Note' ), 403 );
 mcp_denied( 'quick-capture', array( 'kind' => 'task', 'title' => 'Unauthorized Task', 'databaseId' => $launch_db_id ), 403 );
 mcp_denied( 'request-capture-access', array( 'databaseId' => $launch_db_id ), 403 );
+mcp_denied( 'save-capture-draft', array( 'title' => 'Unauthorized Draft' ), 403 );
+mcp_denied( 'discard-capture-draft', array(), 403 );
+mcp_assert( array_key_exists( 'pendingDraft', $dests_reader ) && null === $dests_reader['pendingDraft'], '#33 (#420) reader sees null pendingDraft' );
 
 // ---------------------------------------------------------------------------
 // #33 (#381) — Surface accessible matches & update intentionally without overwrites
@@ -796,6 +799,186 @@ $writer_db_res = mcp_call( 'create-database', array( 'title' => 'Writer Prep Tas
 $writer_db_id  = (int) $writer_db_res['database']['id'];
 $dests_writer_new_db = mcp_call( 'list-capture-destinations' );
 mcp_assert( in_array( $writer_db_id, $nav_ids( $dests_writer_new_db['databases'] ), true ), '#33 (#386) newly created database immediately available for task capture' );
+
+// ---------------------------------------------------------------------------
+// #33 (#420) — Private pending task draft resume/discard + fresh access request after grant/revoke
+// ---------------------------------------------------------------------------
+wp_set_current_user( 1 );
+$prep_420_res = mcp_call( 'create-database', array( 'title' => 'Equipment Prep 420', 'visibility' => 'workspace' ) );
+$prep_420_id  = (int) $prep_420_res['database']['id'];
+mcp_assert( $prep_420_id > 0, '#33 (#420) created workspace database for grant/revoke cycle' );
+
+// Writer validates and saves a private pending task draft, checks isolation, and verifies discard.
+wp_set_current_user( $writer_id );
+mcp_denied( 'save-capture-draft', array( 'title' => '   ', 'text' => '' ), 400 );
+mcp_denied( 'save-capture-draft', array( 'title' => 'Bad owner', 'ownerId' => 999999 ), 400 );
+mcp_denied( 'save-capture-draft', array( 'title' => 'Bad date', 'dueDate' => '2027-02-30' ), 400 );
+mcp_denied( 'save-capture-draft', array( 'title' => 'Private DB', 'databaseId' => $private_db_id ), 403 );
+mcp_denied( 'save-capture-draft', array( 'title' => 'Scope override', 'userId' => 1 ), 400 );
+$rest_scope_err = wp_mem_mcp_request( 'POST', '/capture/draft', array( 'title' => 'Scope override', 'userId' => 1 ) );
+mcp_assert( is_wp_error( $rest_scope_err ) && 400 === (int) ( $rest_scope_err->get_error_data()['status'] ?? 0 ), '#33 (#420) direct REST rejects userId override on /capture/draft' );
+$rest_blog_err = wp_mem_mcp_request( 'DELETE', '/capture/draft', array( 'blogId' => 2 ) );
+mcp_assert( is_wp_error( $rest_blog_err ) && 400 === (int) ( $rest_blog_err->get_error_data()['status'] ?? 0 ), '#33 (#420) direct REST rejects blogId override on DELETE /capture/draft' );
+
+$saved_draft_1 = mcp_call(
+	'save-capture-draft',
+	array(
+		'title'      => 'Inspect AV cables',
+		'text'       => 'Check spare HDMI and power adapters.',
+		'ownerId'    => $writer_id,
+		'dueDate'    => '2027-02-15',
+		'databaseId' => $prep_420_id,
+	)
+);
+mcp_assert( true === ( $saved_draft_1['ok'] ?? false ) && 'Inspect AV cables' === ( $saved_draft_1['draft']['title'] ?? '' ), '#33 (#420) save-capture-draft persists private task draft' );
+
+$dests_420_draft = mcp_call( 'list-capture-destinations' );
+mcp_assert(
+	'Inspect AV cables' === ( $dests_420_draft['pendingDraft']['title'] ?? '' )
+	&& 'Check spare HDMI and power adapters.' === ( $dests_420_draft['pendingDraft']['text'] ?? '' )
+	&& $writer_id === (int) ( $dests_420_draft['pendingDraft']['ownerId'] ?? 0 )
+	&& '2027-02-15' === ( $dests_420_draft['pendingDraft']['dueDate'] ?? '' )
+	&& $prep_420_id === (int) ( $dests_420_draft['pendingDraft']['databaseId'] ?? 0 ),
+	'#33 (#420) list-capture-destinations returns author private pendingDraft'
+);
+
+// Other accounts (admin manager and reader) cannot read writer private draft.
+wp_set_current_user( 1 );
+$admin_dests_420 = mcp_call( 'list-capture-destinations' );
+mcp_assert( array_key_exists( 'pendingDraft', $admin_dests_420 ) && null === $admin_dests_420['pendingDraft'], '#33 (#420) manager cannot read requester private pendingDraft' );
+wp_set_current_user( 3 );
+$reader_dests_420 = mcp_call( 'list-capture-destinations' );
+mcp_assert( array_key_exists( 'pendingDraft', $reader_dests_420 ) && null === $reader_dests_420['pendingDraft'], '#33 (#420) reader cannot read requester private pendingDraft' );
+
+// Discard clears the private draft idempotently.
+wp_set_current_user( $writer_id );
+$discard_1 = mcp_call( 'discard-capture-draft' );
+mcp_assert( true === ( $discard_1['ok'] ?? false ) && true === ( $discard_1['discarded'] ?? false ), '#33 (#420) discard-capture-draft removes saved draft' );
+$dests_after_discard = mcp_call( 'list-capture-destinations' );
+mcp_assert( array_key_exists( 'pendingDraft', $dests_after_discard ) && null === $dests_after_discard['pendingDraft'], '#33 (#420) list-capture-destinations shows null pendingDraft after discard' );
+$discard_2 = mcp_call( 'discard-capture-draft' );
+mcp_assert( true === ( $discard_2['ok'] ?? false ) && false === ( $discard_2['discarded'] ?? true ), '#33 (#420) second discard-capture-draft is idempotent' );
+
+// Save draft again, request access, verify no leak and duplicate suppression while live pending.
+mcp_call(
+	'save-capture-draft',
+	array(
+		'title'      => 'Inspect AV cables',
+		'text'       => 'Check spare HDMI and power adapters.',
+		'ownerId'    => $writer_id,
+		'dueDate'    => '2027-02-15',
+		'databaseId' => $prep_420_id,
+	)
+);
+$mail_before_420 = is_file( $mailbox_path ) ? count( file( $mailbox_path, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES ) ) : 0;
+$req_420_first   = mcp_call(
+	'request-capture-access',
+	array(
+		'databaseId' => $prep_420_id,
+		'note'       => 'Need access to log AV tasks.',
+	)
+);
+mcp_assert( false === ( $req_420_first['duplicate'] ?? true ) && 1 === (int) ( $req_420_first['notifiedCount'] ?? 0 ), '#33 (#420) first access request notifies manager once' );
+$mail_after_req1_420 = is_file( $mailbox_path ) ? file( $mailbox_path, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES ) : array();
+mcp_assert( count( $mail_after_req1_420 ) === $mail_before_420 + 1, '#33 (#420) first request sends exactly one manager email' );
+mcp_assert( false === strpos( implode( "\n", $mail_after_req1_420 ), 'Inspect AV cables' ), '#33 (#420) access request email never leaks private draft title' );
+mcp_assert( false === strpos( wp_json_encode( get_option( 'wp_mem_capture_access_requests', array() ) ), 'Inspect AV cables' ), '#33 (#420) access request option stays separate from private draft' );
+
+$req_420_dup = mcp_call( 'request-capture-access', array( 'databaseId' => $prep_420_id, 'note' => 'Retry while live.' ) );
+mcp_assert( true === ( $req_420_dup['duplicate'] ?? false ) && 0 === (int) ( $req_420_dup['notifiedCount'] ?? -1 ), '#33 (#420) retry of live pending request sends no duplicate' );
+$mail_after_dup_420 = is_file( $mailbox_path ) ? count( file( $mailbox_path, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES ) ) : 0;
+mcp_assert( $mail_after_dup_420 === $mail_before_420 + 1, '#33 (#420) duplicate retry sends no extra email' );
+
+wp_set_current_user( 1 );
+$admin_inbox_420_1 = mcp_call( 'get-inbox' );
+$inbox_420_count_1 = count(
+	array_filter(
+		$admin_inbox_420_1['items'],
+		static fn( $item ) => (int) ( $item['pageId'] ?? 0 ) === $prep_420_id
+	)
+);
+mcp_assert( 1 === $inbox_420_count_1, '#33 (#420) manager inbox receives exactly one notification for first request' );
+mcp_assert( false === strpos( wp_json_encode( $admin_inbox_420_1 ), 'Inspect AV cables' ), '#33 (#420) manager inbox never leaks private task draft' );
+
+// Grant edit access then immediately revoke it without writer polling in between.
+$grant_420_1 = $nav_grant( $prep_420_id, $writer_id, 'edit' );
+$nav_revoke( $prep_420_id, $grant_420_1 );
+
+// After revocation: task capture is denied (403), no stale pending request resurfaces, and private draft survives.
+wp_set_current_user( $writer_id );
+mcp_denied(
+	'quick-capture',
+	array(
+		'kind'       => 'task',
+		'title'      => 'Inspect AV cables',
+		'databaseId' => $prep_420_id,
+	),
+	403
+);
+$dests_after_revoke_420 = mcp_call( 'list-capture-destinations' );
+$stale_420_pending      = array_filter(
+	$dests_after_revoke_420['pendingRequests'] ?? array(),
+	static fn( $r ) => (int) ( $r['databaseId'] ?? 0 ) === $prep_420_id
+);
+mcp_assert( empty( $stale_420_pending ), '#33 (#420) revoked grant does not resurrect fulfilled request as pending' );
+mcp_assert( 'Inspect AV cables' === ( $dests_after_revoke_420['pendingDraft']['title'] ?? '' ), '#33 (#420) failed save after revocation preserves private pendingDraft' );
+
+// Fresh access request after revocation is NOT treated as duplicate and notifies manager once.
+$req_420_second = mcp_call(
+	'request-capture-access',
+	array(
+		'databaseId' => $prep_420_id,
+		'note'       => 'Need access restored for AV prep.',
+	)
+);
+mcp_assert( false === ( $req_420_second['duplicate'] ?? true ) && 1 === (int) ( $req_420_second['notifiedCount'] ?? 0 ), '#33 (#420) request after grant and revocation is treated as fresh' );
+mcp_assert( ( $req_420_second['request']['id'] ?? '' ) !== ( $req_420_first['request']['id'] ?? '' ), '#33 (#420) fresh request gets a distinct request ID' );
+$mail_after_req2_420 = is_file( $mailbox_path ) ? count( file( $mailbox_path, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES ) ) : 0;
+mcp_assert( $mail_after_req2_420 === $mail_before_420 + 2, '#33 (#420) fresh request sends one new manager email' );
+
+$req_420_second_dup = mcp_call( 'request-capture-access', array( 'databaseId' => $prep_420_id, 'note' => 'Retry second.' ) );
+mcp_assert( true === ( $req_420_second_dup['duplicate'] ?? false ) && 0 === (int) ( $req_420_second_dup['notifiedCount'] ?? -1 ), '#33 (#420) retrying second live request deduplicates again' );
+
+wp_set_current_user( 1 );
+$admin_inbox_420_2 = mcp_call( 'get-inbox' );
+$inbox_420_count_2 = count(
+	array_filter(
+		$admin_inbox_420_2['items'],
+		static fn( $item ) => (int) ( $item['pageId'] ?? 0 ) === $prep_420_id
+	)
+);
+mcp_assert( 2 === $inbox_420_count_2, '#33 (#420) manager inbox receives exactly one new notification for fresh request' );
+
+// Second grant allows resuming pendingDraft, saving one task with all fields, and clearing pendingDraft.
+$grant_420_2 = $nav_grant( $prep_420_id, $writer_id, 'edit' );
+wp_set_current_user( $writer_id );
+$dests_before_save_420 = mcp_call( 'list-capture-destinations' );
+mcp_assert( in_array( $prep_420_id, $nav_ids( $dests_before_save_420['databases'] ), true ), '#33 (#420) re-granted database is editable' );
+$resumed_420 = $dests_before_save_420['pendingDraft'];
+mcp_assert( is_array( $resumed_420 ) && 'Inspect AV cables' === $resumed_420['title'], '#33 (#420) private pendingDraft remains ready to resume after second grant' );
+
+$saved_task_420 = mcp_call(
+	'quick-capture',
+	array(
+		'kind'       => 'task',
+		'title'      => $resumed_420['title'],
+		'text'       => $resumed_420['text'],
+		'databaseId' => $prep_420_id,
+		'ownerId'    => $resumed_420['ownerId'],
+		'dueDate'    => $resumed_420['dueDate'],
+	)
+);
+mcp_assert( $saved_task_420['databaseId'] === $prep_420_id && $writer_id === (int) $saved_task_420['ownerId'], '#33 (#420) resumed draft saves into re-granted database' );
+$saved_rec_420 = mcp_call( 'get-record', array( 'databaseId' => $prep_420_id, 'recordId' => $saved_task_420['id'] ) );
+mcp_assert(
+	'Inspect AV cables' === ( $saved_rec_420['record']['title'] ?? '' )
+	&& $writer_id === (int) ( $saved_rec_420['record']['fields']['owner'] ?? 0 )
+	&& '2027-02-15' === ( $saved_rec_420['record']['fields']['due_date'] ?? '' ),
+	'#33 (#420) saved task record preserves title, owner, and due date'
+);
+$dests_after_save_420 = mcp_call( 'list-capture-destinations' );
+mcp_assert( array_key_exists( 'pendingDraft', $dests_after_save_420 ) && null === $dests_after_save_420['pendingDraft'], '#33 (#420) saving task clears private pendingDraft automatically' );
+$nav_revoke( $prep_420_id, $grant_420_2 );
 
 wp_set_current_user( 1 );
 mcp_feature( 33 );

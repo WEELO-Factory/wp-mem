@@ -202,6 +202,19 @@ function wp_mem_mcp_navigation_schema( string $kind ): array {
 				),
 				array( 'rootPageId', 'rootTitle', 'totalPages', 'countsByStatus', 'sections' )
 			);
+
+		case 'capture_draft':
+			return wp_mem_mcp_object(
+				array(
+					'title'      => wp_mem_mcp_string( 'Pending task title.' ),
+					'text'       => wp_mem_mcp_string( 'Pending task details.' ),
+					'ownerId'    => array( 'type' => 'integer', 'minimum' => 0, 'description' => 'Optional task owner WordPress user ID, or 0.' ),
+					'dueDate'    => wp_mem_mcp_string( 'Optional due date in YYYY-MM-DD format, or empty string.' ),
+					'databaseId' => array( 'type' => 'integer', 'minimum' => 0, 'description' => 'Optional readable target database ID, or 0.' ),
+					'updatedAt'  => wp_mem_mcp_string( 'UTC ISO 8601 timestamp when the draft was saved.' ),
+				),
+				array( 'title', 'text', 'ownerId', 'dueDate', 'databaseId', 'updatedAt' )
+			);
 	}
 
 	return array( 'type' => 'object' );
@@ -483,6 +496,79 @@ function wp_mem_mcp_navigation_find_capture_matches( array $input ) {
 	}
 
 	return wp_mem_mcp_request( 'POST', '/capture/matches', $params );
+}
+
+/**
+ * Permission callback for save-capture-draft (#33, #420).
+ *
+ * @param array<string, mixed> $input Validated input.
+ * @return bool|WP_Error
+ */
+function wp_mem_mcp_navigation_can_save_capture_draft( array $input ) {
+	if ( ! current_user_can( 'edit_pages' ) ) {
+		return new WP_Error(
+			'wp_mem_capture_forbidden',
+			__( 'You do not have permission to create notes or tasks in this workspace.', 'wp-mem' ),
+			array( 'status' => 403 )
+		);
+	}
+
+	$database_id = isset( $input['databaseId'] ) ? (int) $input['databaseId'] : 0;
+	if ( $database_id > 0 && ! wp_mem_commands_can_read_db( $database_id ) ) {
+		return new WP_Error(
+			'wp_mem_destination_forbidden',
+			__( 'You do not have access to the selected database.', 'wp-mem' ),
+			array( 'status' => 403 )
+		);
+	}
+
+	return true;
+}
+
+/**
+ * Permission callback for discard-capture-draft (#33, #420).
+ *
+ * @param array<string, mixed> $input Validated input.
+ * @return bool|WP_Error
+ */
+function wp_mem_mcp_navigation_can_discard_capture_draft( array $input ) {
+	unset( $input );
+	if ( ! current_user_can( 'edit_pages' ) ) {
+		return new WP_Error(
+			'wp_mem_capture_forbidden',
+			__( 'You do not have permission to create notes or tasks in this workspace.', 'wp-mem' ),
+			array( 'status' => 403 )
+		);
+	}
+
+	return true;
+}
+
+/**
+ * Execute save-capture-draft: persist the current user's private per-site pending task draft (#33, #420).
+ *
+ * @param array<string, mixed> $input Validated input.
+ * @return array<string, mixed>|WP_Error
+ */
+function wp_mem_mcp_navigation_save_capture_draft( array $input ) {
+	$payload = array();
+	if ( isset( $input['title'] ) ) {
+		$payload['title'] = (string) $input['title'];
+	}
+	if ( isset( $input['text'] ) ) {
+		$payload['text'] = (string) $input['text'];
+	}
+	if ( isset( $input['ownerId'] ) ) {
+		$payload['ownerId'] = (int) $input['ownerId'];
+	}
+	if ( isset( $input['dueDate'] ) ) {
+		$payload['dueDate'] = (string) $input['dueDate'];
+	}
+	if ( isset( $input['databaseId'] ) ) {
+		$payload['databaseId'] = (int) $input['databaseId'];
+	}
+
+	return wp_mem_mcp_request( 'POST', '/capture/draft', $payload );
 }
 
 /**
@@ -1246,8 +1332,8 @@ function wp_mem_mcp_navigation_get_command_guide( array $input ): array {
 			'alternateKeys'         => array( 'Ctrl+Shift+K', '⌘⇧K' ),
 			'description'           => 'Capture a personal draft note or a task inside a permitted database without leaving the current page, review matching existing notes, or set up a task destination.',
 			'keywords'              => array( 'capture', 'note', 'task', 'todo', 'quick', 'create', 'update', 'duplicate' ),
-			'abilities'             => array( 'wp-mem/list-capture-destinations', 'wp-mem/find-capture-matches', 'wp-mem/quick-capture', 'wp-mem/request-capture-access' ),
-			'operationalEquivalent' => 'Call list-capture-destinations to inspect destinations, find-capture-matches to check for existing accessible notes, create-database or request-capture-access if a task database is missing, then quick-capture to create or intentionally append.',
+			'abilities'             => array( 'wp-mem/list-capture-destinations', 'wp-mem/find-capture-matches', 'wp-mem/quick-capture', 'wp-mem/request-capture-access', 'wp-mem/save-capture-draft', 'wp-mem/discard-capture-draft' ),
+			'operationalEquivalent' => 'Call list-capture-destinations to inspect destinations and any private pending task draft, find-capture-matches to check for existing accessible notes, save-capture-draft or discard-capture-draft to manage a private pending task draft, create-database or request-capture-access if a task database is missing, then quick-capture to create or intentionally append.',
 			'allowed'               => $perms['canCreate'],
 		),
 		array(
@@ -1540,6 +1626,8 @@ function wp_mem_mcp_navigation_get_workspace_help( array $input ): array {
 			$capture_steps[]     = 'Tasks need a database you can edit. Choose New database in Quick capture or the sidebar, or request access from a site administrator.';
 			$capture_abilities[] = 'wp-mem/create-database';
 			$capture_abilities[] = 'wp-mem/request-capture-access';
+			$capture_abilities[] = 'wp-mem/save-capture-draft';
+			$capture_abilities[] = 'wp-mem/discard-capture-draft';
 		}
 		$capture_steps[] = "Press {$shift}U (or click Inbox) to review permitted updates and mark them read.";
 	} else {
@@ -1923,7 +2011,7 @@ wp_mem_mcp_register(
 	'list-capture-destinations',
 	array( 33 ),
 	'List quick capture destinations',
-	'Return whether the current user can create notes, tasks, or task databases via Quick Capture, along with editable task databases, readable read-only databases eligible for edit-access requests, workspace people for task ownership, and the user’s pending access requests.',
+	'Return whether the current user can create notes, tasks, or task databases via Quick Capture, along with editable task databases, readable read-only databases eligible for edit-access requests, workspace people for task ownership, the user’s live pending access requests, and their private per-site pending task draft if any.',
 	'read',
 	array(),
 	array(),
@@ -1974,6 +2062,66 @@ wp_mem_mcp_register(
 				array( 'id', 'databaseId', 'databaseTitle', 'note', 'status', 'createdAt' )
 			)
 		),
+		'pendingDraft'      => array(
+			'type'                 => array( 'object', 'null' ),
+			'additionalProperties' => false,
+			'description'          => 'Current user’s private per-site pending task draft, or null when none is saved.',
+			'properties'           => wp_mem_mcp_navigation_schema( 'capture_draft' )['properties'],
+		),
+	)
+);
+
+wp_mem_mcp_register(
+	'save-capture-draft',
+	array( 33 ),
+	'Save private quick capture task draft',
+	'Save or update the current user’s private per-site pending Quick Capture task draft (title, details, ownerId, dueDate, and optional readable databaseId) so it can be resumed across reloads or while awaiting access. Stored strictly per site and account and never shared with other users or access-request recipients.',
+	'set',
+	array(
+		'title'      => array(
+			'type'        => 'string',
+			'maxLength'   => 250,
+			'description' => 'Pending task title.',
+		),
+		'text'       => array(
+			'type'        => 'string',
+			'maxLength'   => 10000,
+			'description' => 'Pending task details.',
+		),
+		'ownerId'    => array(
+			'type'        => 'integer',
+			'minimum'     => 0,
+			'description' => 'Optional task owner WordPress user ID, or 0.',
+		),
+		'dueDate'    => wp_mem_mcp_string( 'Optional task due date in YYYY-MM-DD format, or empty string.' ),
+		'databaseId' => array(
+			'type'        => 'integer',
+			'minimum'     => 0,
+			'description' => 'Optional readable target database ID, or 0.',
+		),
+	),
+	array(),
+	'wp_mem_mcp_navigation_save_capture_draft',
+	'wp_mem_mcp_navigation_can_save_capture_draft',
+	array(
+		'ok'    => array( 'type' => 'boolean' ),
+		'draft' => wp_mem_mcp_navigation_schema( 'capture_draft' ),
+	)
+);
+
+wp_mem_mcp_register(
+	'discard-capture-draft',
+	array( 33 ),
+	'Discard private quick capture task draft',
+	'Discard the current user’s private per-site pending Quick Capture task draft without creating a task.',
+	'delete',
+	array(),
+	array(),
+	static fn() => wp_mem_mcp_request( 'DELETE', '/capture/draft' ),
+	'wp_mem_mcp_navigation_can_discard_capture_draft',
+	array(
+		'ok'        => array( 'type' => 'boolean' ),
+		'discarded' => array( 'type' => 'boolean', 'description' => 'True when a saved pending task draft existed and was removed.' ),
 	)
 );
 
@@ -2034,7 +2182,7 @@ wp_mem_mcp_register(
 	'request-capture-access',
 	array( 33 ),
 	'Request task database access from quick capture',
-	'Request edit access to a readable workspace database (by passing databaseId from readableDatabases) or request a new task database from site administrators (by omitting databaseId). Persists the request, deduplicates repeats, and notifies authorized database managers/administrators without disclosing restricted databases.',
+	'Request edit access to a readable workspace database (by passing databaseId from readableDatabases) or request a new task database from site administrators (by omitting databaseId). Persists the request separately from any private task draft, deduplicates only live pending requests (allowing a fresh request after grant and revocation), and notifies authorized database managers/administrators without disclosing restricted databases or draft contents.',
 	'write',
 	array(
 		'databaseId' => wp_mem_mcp_id( 'Optional readable read-only database ID to request edit access to. Omit to request a new task database.' ),

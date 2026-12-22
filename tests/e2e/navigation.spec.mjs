@@ -718,7 +718,7 @@ test('#33 captures a task with due date into a chosen database without leaving t
     await expect(page.locator('#wm-content')).not.toContainText('Finalize DNS cutover');
 });
 
-test('#33 switching to Task by keyboard explains missing databases, sets up a task database or requests access, and preserves the draft (#386)', async ({
+test('#33 switching to Task by keyboard explains missing databases, sets up a task database or requests access, and preserves the draft (#386, #420)', async ({
     page,
     site,
 }) => {
@@ -802,7 +802,8 @@ test('#33 switching to Task by keyboard explains missing databases, sets up a ta
     await expect(page.locator('#wm-content')).toContainText('2026-07-10');
     const prepDbId = Number(page.url().match(/#\/database\/(\d+)/)[1]);
 
-    // #386 path B: request access to a read-only database without leaking private DBs, then resume after grant.
+    // #386 / #420 path B: requester and manager in separate Chromium sessions.
+    // Reload while waiting, verify privacy, grant and revoke access, request again, save once, and verify discard.
     await site.post('/wp-mem/v1/databases', { title: 'Private Admin Tracker', visibility: 'private' });
     const writer = await site.post('/wp/v2/users', {
         username: 'planner',
@@ -813,9 +814,18 @@ test('#33 switching to Task by keyboard explains missing databases, sets up a ta
 
     const writerPage = await site.login('planner');
     await site.open(writerPage, `read/${planId}`);
-    await writerPage.locator('#wm-sidebar [data-wm-action="capture"]').click();
     const writerDialog = writerPage.getByRole('dialog', { name: 'Quick capture' });
-    await writerDialog.getByRole('radio', { name: 'Task' }).check();
+    const openWriterTaskCapture = async () => {
+        await writerPage.locator('#wm-sidebar [data-wm-action="capture"]').click();
+        await expect(writerDialog).toBeVisible();
+        await writerDialog.getByRole('radio', { name: 'Task' }).check();
+    };
+
+    const mailCountForAdmin = () =>
+        site.mail().filter((m) => m.to === 'admin@example.test' && /access/i.test(m.subject)).length;
+    const mailBeforeReq1 = mailCountForAdmin();
+
+    await openWriterTaskCapture();
     await writerDialog.getByLabel('Title').fill('Verify projector adapters');
     await writerDialog.getByLabel('Details').fill('Pack spare USB-C adapters.');
     await writerDialog.getByLabel('Owner (optional)').selectOption({ label: 'planner' });
@@ -830,25 +840,153 @@ test('#33 switching to Task by keyboard explains missing databases, sets up a ta
     await expect(writerDialog).toContainText('Access request sent');
     await expect(writerDialog.getByLabel('Title')).toHaveValue('Verify projector adapters');
     await expect(writerDialog.getByLabel('Details')).toHaveValue('Pack spare USB-C adapters.');
+    await expect(writerDialog.getByLabel('Owner (optional)')).toHaveValue(String(writer.id));
     await expect(writerDialog.getByLabel('Due date')).toHaveValue('2026-07-12');
-    expect(site.mail().some((m) => m.to === 'admin@example.test' && /access/i.test(m.subject))).toBe(true);
+    expect(mailCountForAdmin()).toBe(mailBeforeReq1 + 1);
 
-    // Admin sees the request in Inbox and grants edit access.
+    // Private draft contents must never leak into email or the manager's Inbox or Quick capture.
+    const adminMailsAfterReq1 = site.mail().filter((m) => m.to === 'admin@example.test');
+    expect(JSON.stringify(adminMailsAfterReq1)).not.toContain('Verify projector adapters');
+    expect(JSON.stringify(adminMailsAfterReq1)).not.toContain('Pack spare USB-C adapters.');
+
+    // Retrying the same live pending request deduplicates with no extra manager email or inbox item.
+    await writerDialog.getByRole('button', { name: 'Request access', exact: true }).click();
+    await writerDialog.getByLabel('Choose collection', { exact: true }).selectOption(String(prepDbId));
+    await writerDialog.getByRole('button', { name: 'Send request', exact: true }).click();
+    await expect(writerDialog).toContainText('already pending');
+    expect(mailCountForAdmin()).toBe(mailBeforeReq1 + 1);
+
+    // Manager checks Inbox in their own Chromium session: 1 request notification, no private draft leak.
     await site.open(page, 'inbox');
+    const adminInboxAfterReq1 = await site.api('GET', '/wp-mem/v1/inbox');
+    const prepInboxReq1 = adminInboxAfterReq1.items.filter(
+        (item) => item.pageId === prepDbId && /requested edit access/i.test(item.message)
+    );
+    expect(prepInboxReq1).toHaveLength(1);
+    expect(JSON.stringify(adminInboxAfterReq1)).not.toContain('Verify projector adapters');
+    expect(JSON.stringify(adminInboxAfterReq1)).not.toContain('Pack spare USB-C adapters.');
     await expect(page.locator('#wm-content')).toContainText('Workshop Prep');
-    await site.post(`/wp-mem/v1/sharing/pages/${prepDbId}/grants`, { user_id: writer.id, level: 'edit' });
+    await expect(page.locator('#wm-content')).not.toContainText('Verify projector adapters');
 
-    // Writer checks access right in Quick capture and finishes saving without starting over.
+    // Manager's own Quick capture must not read planner's private task draft.
+    await page.locator('#wm-sidebar [data-wm-action="capture"]').click();
+    const adminDialog = page.getByRole('dialog', { name: 'Quick capture' });
+    await adminDialog.getByRole('radio', { name: 'Task' }).check();
+    await expect(adminDialog.getByLabel('Title')).toHaveValue('');
+    await expect(adminDialog.getByLabel('Details')).toHaveValue('');
+    await adminDialog.getByRole('button', { name: 'Cancel' }).click();
+
+    // Requester reloads while waiting and resumes all four private draft fields.
+    await reloadWorkspace(writerPage);
+    await openWriterTaskCapture();
+    await expect(writerDialog).toContainText('Access requested');
+    await expect(writerDialog.getByLabel('Title')).toHaveValue('Verify projector adapters');
+    await expect(writerDialog.getByLabel('Details')).toHaveValue('Pack spare USB-C adapters.');
+    await expect(writerDialog.getByLabel('Owner (optional)')).toHaveValue(String(writer.id));
+    await expect(writerDialog.getByLabel('Due date')).toHaveValue('2026-07-12');
+
+    // Manager grants edit access and then revokes it.
+    const firstGrantRes = await site.post(`/wp-mem/v1/sharing/pages/${prepDbId}/grants`, {
+        user_id: writer.id,
+        level: 'edit',
+    });
+    const firstGrantId = firstGrantRes.grants.find((g) => g.userId === writer.id)?.id;
+    expect(firstGrantId).toBeTruthy();
+    await site.api('DELETE', `/wp-mem/v1/sharing/pages/${prepDbId}/grants/${firstGrantId}`);
+
+    // After revocation, requester reloads: no stale pending request, private draft still intact, fresh request reaches manager once.
+    await reloadWorkspace(writerPage);
+    await openWriterTaskCapture();
+    await expect(writerDialog).not.toContainText('Access requested');
+    await expect(writerDialog).toContainText('Resumed your saved private task draft');
+    await expect(writerDialog.getByLabel('Title')).toHaveValue('Verify projector adapters');
+    await expect(writerDialog.getByLabel('Details')).toHaveValue('Pack spare USB-C adapters.');
+    await expect(writerDialog.getByLabel('Owner (optional)')).toHaveValue(String(writer.id));
+    await expect(writerDialog.getByLabel('Due date')).toHaveValue('2026-07-12');
+
+    await writerDialog.getByRole('button', { name: 'Request access', exact: true }).click();
+    await writerDialog.getByLabel('Choose collection', { exact: true }).selectOption(String(prepDbId));
+    await writerDialog.getByLabel('Request note (optional)').fill('Need access restored to save workshop task.');
+    await writerDialog.getByRole('button', { name: 'Send request', exact: true }).click();
+
+    await expect(writerDialog).toContainText('Access request sent');
+    expect(mailCountForAdmin()).toBe(mailBeforeReq1 + 2);
+
+    // Manager reloads Inbox in their session and sees the second request (exactly one new notification).
+    await reloadWorkspace(page);
+    const adminInboxAfterReq2 = await site.api('GET', '/wp-mem/v1/inbox');
+    const prepInboxReq2 = adminInboxAfterReq2.items.filter(
+        (item) => item.pageId === prepDbId && /requested edit access/i.test(item.message)
+    );
+    expect(prepInboxReq2).toHaveLength(2);
+    expect(JSON.stringify(adminInboxAfterReq2)).not.toContain('Verify projector adapters');
+
+    // Manager grants edit access a second time; requester resumes, saves one task, and verifies all fields + cleared draft.
+    const secondGrantRes = await site.post(`/wp-mem/v1/sharing/pages/${prepDbId}/grants`, {
+        user_id: writer.id,
+        level: 'edit',
+    });
+    const secondGrantId = secondGrantRes.grants.find((g) => g.userId === writer.id)?.id;
+    expect(secondGrantId).toBeTruthy();
+
     await writerDialog.getByRole('button', { name: 'Check access', exact: true }).click();
     await expect(writerDialog.getByLabel('Database')).toBeVisible();
     await writerDialog.getByLabel('Database').selectOption(String(prepDbId));
     await expect(writerDialog.getByLabel('Title')).toHaveValue('Verify projector adapters');
     await expect(writerDialog.getByLabel('Details')).toHaveValue('Pack spare USB-C adapters.');
+    await expect(writerDialog.getByLabel('Owner (optional)')).toHaveValue(String(writer.id));
+    await expect(writerDialog.getByLabel('Due date')).toHaveValue('2026-07-12');
     await writerDialog.getByRole('button', { name: 'Save', exact: true }).click();
 
     await expect(writerDialog).toHaveCount(0);
     await expect(writerPage).toHaveURL(new RegExp(`#/read/${planId}$`));
     await expect(writerPage.locator('.wm-notifications')).toContainText('Saved “Verify projector adapters”.');
+
+    // Verify all four fields and single saved task in the database.
+    const prepRecords = await site.api('GET', `/wp-mem/v1/databases/${prepDbId}`);
+    const savedTasks = (prepRecords.records || []).filter((r) => r.title === 'Verify projector adapters');
+    expect(savedTasks).toHaveLength(1);
+    expect(Number(savedTasks[0].fields?.owner)).toBe(writer.id);
+    expect(savedTasks[0].fields?.due_date).toBe('2026-07-12');
+    const savedDoc = await site.api('GET', `/wp-mem/v1/document/${savedTasks[0].id}`);
+    expect(savedDoc.html).toContain('Pack spare USB-C adapters.');
+
+    // Saving cleared the pending task draft across reload.
+    await reloadWorkspace(writerPage);
+    await openWriterTaskCapture();
+    await expect(writerDialog.getByLabel('Title')).toHaveValue('');
+    await expect(writerDialog.getByLabel('Details')).toHaveValue('');
+    await expect(writerDialog.getByLabel('Owner (optional)')).toHaveValue('');
+    await expect(writerDialog.getByLabel('Due date')).toHaveValue('');
+    await writerDialog.getByRole('button', { name: 'Cancel' }).click();
+
+    // Discard path: revoke access, save a new pending draft via request, reload, resume, discard, and reload blank.
+    await site.api('DELETE', `/wp-mem/v1/sharing/pages/${prepDbId}/grants/${secondGrantId}`);
+    await reloadWorkspace(writerPage);
+    await openWriterTaskCapture();
+    await writerDialog.getByLabel('Title').fill('Disposable backup task');
+    await writerDialog.getByLabel('Details').fill('Discard after reload.');
+    await writerDialog.getByLabel('Owner (optional)').selectOption({ label: 'planner' });
+    await writerDialog.getByLabel('Due date').fill('2026-07-20');
+    await writerDialog.getByRole('button', { name: 'Request access', exact: true }).click();
+    await writerDialog.getByLabel('Choose collection', { exact: true }).selectOption(String(prepDbId));
+    await writerDialog.getByRole('button', { name: 'Send request', exact: true }).click();
+    await expect(writerDialog).toContainText('Access request sent');
+
+    await reloadWorkspace(writerPage);
+    await openWriterTaskCapture();
+    await expect(writerDialog.getByLabel('Title')).toHaveValue('Disposable backup task');
+    await writerDialog.getByRole('button', { name: 'Discard draft', exact: true }).click();
+    await expect(writerDialog).toContainText('Pending task draft discarded');
+    await expect(writerDialog.getByLabel('Title')).toHaveValue('');
+    await expect(writerDialog.getByLabel('Details')).toHaveValue('');
+    await expect(writerDialog.getByLabel('Owner (optional)')).toHaveValue('');
+    await expect(writerDialog.getByLabel('Due date')).toHaveValue('');
+
+    await reloadWorkspace(writerPage);
+    await openWriterTaskCapture();
+    await expect(writerDialog.getByLabel('Title')).toHaveValue('');
+    await expect(writerDialog.getByLabel('Details')).toHaveValue('');
 });
 
 test('#33 surfaces accessible existing notes and updates one intentionally without overwriting (#381)', async ({

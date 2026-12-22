@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from '@wordpress/element';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from '@wordpress/element';
 import {
     Button,
     Card,
@@ -20,6 +20,8 @@ import {
 import { closeSmall } from '@wordpress/icons';
 import {
     activeSearchFilters,
+    applyPendingTaskDraft,
+    buildCaptureDraftPayload,
     buildHelpTopics,
     canCreateCaptureDatabase,
     canRequestCaptureAccess,
@@ -28,6 +30,7 @@ import {
     captureMatchQuery,
     captureSubmitLabel,
     filterCommands,
+    hasTaskDraftContent,
     inboxNavigation,
     filterHelpTopics,
     formatFollowUpMeta,
@@ -161,12 +164,109 @@ function Capture({ draft, setDraft }) {
     const { app, close } = useWorkspace();
     const destinations = useResource('/capture/destinations');
     const [matchRefresh, setMatchRefresh] = useState(0);
+    const hydratedDraftRef = useRef('');
+    const userEditedRef = useRef(false);
+    const lastSyncedRef = useRef('');
+    const syncTimerRef = useRef(null);
+    const syncAbortRef = useRef(null);
+    const pendingDraft = destinations.data?.pendingDraft || null;
+    const pendingDraftKey = pendingDraft
+        ? JSON.stringify([
+              pendingDraft.updatedAt || '',
+              pendingDraft.title || '',
+              pendingDraft.text || '',
+              Number(pendingDraft.ownerId) || 0,
+              pendingDraft.dueDate || '',
+              Number(pendingDraft.databaseId) || 0,
+          ])
+        : '';
+
+    const cancelDraftSync = () => {
+        if (syncTimerRef.current) {
+            clearTimeout(syncTimerRef.current);
+            syncTimerRef.current = null;
+        }
+        if (syncAbortRef.current) {
+            syncAbortRef.current.abort();
+            syncAbortRef.current = null;
+        }
+    };
+
+    const markDraftSynced = (saved) => {
+        if (!saved) {
+            hydratedDraftRef.current = '';
+            lastSyncedRef.current = '';
+            return;
+        }
+        hydratedDraftRef.current = JSON.stringify([
+            saved.updatedAt || '',
+            saved.title || '',
+            saved.text || '',
+            Number(saved.ownerId) || 0,
+            saved.dueDate || '',
+            Number(saved.databaseId) || 0,
+        ]);
+        const normalized = buildCaptureDraftPayload(saved);
+        lastSyncedRef.current = normalized ? JSON.stringify(normalized) : '';
+    };
+
+    const resetDraftState = () => {
+        cancelDraftSync();
+        userEditedRef.current = false;
+        markDraftSynced(null);
+    };
+
+    useLayoutEffect(() => {
+        if (!pendingDraft || !pendingDraftKey) return;
+        if (hydratedDraftRef.current === pendingDraftKey) return;
+        if (userEditedRef.current || hasTaskDraftContent(draft)) {
+            hydratedDraftRef.current = pendingDraftKey;
+            return;
+        }
+        markDraftSynced(pendingDraft);
+        setDraft((prev) => applyPendingTaskDraft(prev, pendingDraft));
+    }, [pendingDraftKey]);
+
+    useEffect(() => () => cancelDraftSync(), []);
+
+    useEffect(() => {
+        if (!pendingDraft || draft.kind !== 'task' || !userEditedRef.current) return;
+        const payload = buildCaptureDraftPayload(draft);
+        if (!payload) return;
+        const serialized = JSON.stringify(payload);
+        if (serialized === lastSyncedRef.current) return;
+        cancelDraftSync();
+        syncTimerRef.current = setTimeout(() => {
+            const controller = new AbortController();
+            syncAbortRef.current = controller;
+            app.api('/capture/draft', { method: 'POST', data: payload, signal: controller.signal }).then(
+                (result) => {
+                    if (controller.signal.aborted || !result?.draft) return;
+                    markDraftSynced(result.draft);
+                    destinations.update((prev) => (prev ? { ...prev, pendingDraft: result.draft } : prev));
+                },
+                () => {}
+            );
+        }, 250);
+        return () => cancelDraftSync();
+    }, [
+        app,
+        Boolean(pendingDraft),
+        draft.kind,
+        draft.title,
+        draft.text,
+        draft.ownerId,
+        draft.dueDate,
+        draft.databaseId,
+    ]);
+
     const findMatches = useMemo(() => {
         const data = captureMatchQuery(draft);
         return data ? (signal) => app.api('/capture/matches', { method: 'POST', data, signal }) : null;
     }, [app, draft.title, draft.text, draft.kind, draft.databaseId]);
     const matches = useResource(findMatches, matchRefresh, 180, true);
-    const change = (field) => (value) =>
+    const change = (field) => (value) => {
+        if (field !== 'kind') userEditedRef.current = true;
         setDraft((prev) =>
             field === 'kind'
                 ? {
@@ -179,6 +279,7 @@ function Capture({ draft, setDraft }) {
                   }
                 : { ...prev, [field]: value }
         );
+    };
     const selectTarget = (match) =>
         setDraft((prev) => ({
             ...prev,
@@ -198,6 +299,7 @@ function Capture({ draft, setDraft }) {
     const task = draft.kind === 'task';
     const updating = Number(draft.targetId) > 0;
     const save = async () => {
+        cancelDraftSync();
         const payload = {
             kind: draft.kind,
             title: draft.title,
@@ -216,6 +318,7 @@ function Capture({ draft, setDraft }) {
         }
         try {
             const result = await post(app, '/capture', payload);
+            resetDraftState();
             setDraft(freshDraft());
             close();
             app.emit('pages-changed');
@@ -232,6 +335,8 @@ function Capture({ draft, setDraft }) {
         } catch (error) {
             if (error?.code === 'wp_mem_capture_conflict' || error?.data?.status === 409) {
                 setMatchRefresh((n) => n + 1);
+            } else if (error?.code === 'wp_mem_destination_forbidden' || error?.data?.status === 403) {
+                destinations.retry();
             }
             throw error;
         }
@@ -261,6 +366,9 @@ function Capture({ draft, setDraft }) {
                 change={change}
                 destinations={destinations}
                 updating={updating}
+                cancelDraftSync={cancelDraftSync}
+                markDraftSynced={markDraftSynced}
+                resetDraftState={resetDraftState}
             />
             <TextControl {...sizes} label="Title" value={draft.title} onChange={change('title')} />
             <TextareaControl __nextHasNoMarginBottom label="Details" value={draft.text} onChange={change('text')} />
@@ -365,7 +473,17 @@ function CaptureMatches({ app, draft, matches, selectTarget, clearTarget }) {
     );
 }
 
-function CaptureDestination({ app, draft, setDraft, change, destinations, updating }) {
+function CaptureDestination({
+    app,
+    draft,
+    setDraft,
+    change,
+    destinations,
+    updating,
+    cancelDraftSync,
+    markDraftSynced,
+    resetDraftState,
+}) {
     const { data } = destinations;
     const [setupMode, setSetupMode] = useState('');
     const [setupBusy, setSetupBusy] = useState(false);
@@ -377,10 +495,18 @@ function CaptureDestination({ app, draft, setDraft, change, destinations, updati
     const [reqNote, setReqNote] = useState('');
 
     useEffect(() => {
-        if (data?.readableDatabases?.length && !reqDbId) {
-            setReqDbId(String(data.readableDatabases[0].id));
+        const readableList = data?.readableDatabases || [];
+        if (!readableList.length) {
+            if (reqDbId) setReqDbId('');
+            return;
         }
-    }, [data?.readableDatabases]);
+        if (reqDbId && readableList.some((db) => String(db.id) === String(reqDbId))) return;
+        const preferred =
+            Number(draft.databaseId) > 0 && readableList.some((db) => db.id === Number(draft.databaseId))
+                ? String(draft.databaseId)
+                : String(readableList[0].id);
+        setReqDbId(preferred);
+    }, [data?.readableDatabases, draft.databaseId]);
 
     if (data?.canCreate === false) return <p role="status">Quick capture requires page creation permissions.</p>;
     if (draft.kind === 'note') return updating ? null : <p role="status">{noteGuidance}</p>;
@@ -390,6 +516,10 @@ function CaptureDestination({ app, draft, setDraft, change, destinations, updati
     const canRequest = canRequestCaptureAccess(data);
     const readable = data.readableDatabases || [];
     const pendingRequests = data.pendingRequests || [];
+    const pendingDraft = data.pendingDraft || null;
+    const selectedDatabaseValue = data.databases.some((db) => db.id === Number(draft.databaseId))
+        ? draft.databaseId
+        : '';
 
     const toggleSetup = (mode) => {
         setSetupError('');
@@ -432,7 +562,20 @@ function CaptureDestination({ app, draft, setDraft, change, destinations, updati
         setSetupBusy(true);
         setSetupError('');
         setSetupNotice('');
+        cancelDraftSync();
         try {
+            let savedDraft = pendingDraft;
+            const draftPayload = buildCaptureDraftPayload(draft, reqDbId ? Number(reqDbId) : 0);
+            if (draftPayload) {
+                const draftResult = await post(app, '/capture/draft', draftPayload);
+                savedDraft = draftResult?.draft || savedDraft;
+                if (savedDraft) {
+                    markDraftSynced(savedDraft);
+                    if (Number(savedDraft.databaseId) > 0 && Number(draft.databaseId) !== Number(savedDraft.databaseId)) {
+                        setDraft((prev) => ({ ...prev, databaseId: Number(savedDraft.databaseId) }));
+                    }
+                }
+            }
             const payload = { note: reqNote.trim() };
             if (reqDbId) payload.databaseId = Number(reqDbId);
             const result = await post(app, '/capture/access-request', payload);
@@ -440,20 +583,39 @@ function CaptureDestination({ app, draft, setDraft, change, destinations, updati
             setReqNote('');
             setSetupNotice(
                 result.duplicate
-                    ? 'Access request is already pending. Your task draft is preserved.'
-                    : 'Access request sent. Your task draft is preserved until access is granted.'
+                    ? 'Access request is already pending. Your private task draft is saved for your account.'
+                    : 'Access request sent. Your private task draft is saved for your account until access is granted.'
             );
             destinations.update((prev) => {
-                if (!prev || !result.request) return prev;
+                if (!prev) return prev;
                 const existing = prev.pendingRequests || [];
-                const already = existing.some((item) => item.id === result.request.id);
+                const already = result.request ? existing.some((item) => item.id === result.request.id) : true;
                 return {
                     ...prev,
-                    pendingRequests: already ? existing : [result.request, ...existing],
+                    pendingDraft: savedDraft,
+                    pendingRequests: result.request && !already ? [result.request, ...existing] : existing,
                 };
             });
         } catch (error) {
             setSetupError(error?.message || 'Could not send the access request.');
+        } finally {
+            setSetupBusy(false);
+        }
+    };
+
+    const discardDraft = async () => {
+        if (setupBusy) return;
+        setSetupBusy(true);
+        setSetupError('');
+        setSetupNotice('');
+        resetDraftState();
+        try {
+            await app.api('/capture/draft', { method: 'DELETE' });
+            setDraft((prev) => ({ ...freshDraft(), kind: prev.kind }));
+            destinations.update((prev) => (prev ? { ...prev, pendingDraft: null } : prev));
+            setSetupNotice('Pending task draft discarded.');
+        } catch (error) {
+            setSetupError(error?.message || 'Could not discard the task draft.');
         } finally {
             setSetupBusy(false);
         }
@@ -490,7 +652,7 @@ function CaptureDestination({ app, draft, setDraft, change, destinations, updati
                                 {...sizes}
                                 label="Database"
                                 required
-                                value={draft.databaseId || ''}
+                                value={selectedDatabaseValue}
                                 onChange={change('databaseId')}
                                 options={[
                                     { label: 'Choose a database', value: '' },
@@ -514,19 +676,78 @@ function CaptureDestination({ app, draft, setDraft, change, destinations, updati
                         </Flex>
                     )}
 
+                    {!setupMode && setupError && (
+                        <Notice status="error" isDismissible={false}>
+                            {setupError}
+                        </Notice>
+                    )}
+
                     {setupNotice && (
                         <Notice status="success" isDismissible={false}>
-                            {setupNotice}
+                            <Flex direction="column" expanded={false} gap={2} align="stretch">
+                                <span>{setupNotice}</span>
+                                {pendingDraft && (
+                                    <Flex justify="flex-start" expanded={false}>
+                                        <Button
+                                            variant="secondary"
+                                            size="small"
+                                            disabled={setupBusy}
+                                            isBusy={setupBusy}
+                                            onClick={discardDraft}
+                                        >
+                                            Discard draft
+                                        </Button>
+                                    </Flex>
+                                )}
+                            </Flex>
                         </Notice>
                     )}
 
                     {!setupNotice && !data.databases.length && pendingRequests.length > 0 && (
                         <Notice status="info" isDismissible={false}>
-                            {pendingRequests[0].databaseTitle
-                                ? 'Access requested for “' +
-                                  pendingRequests[0].databaseTitle +
-                                  '”. Your task draft stays saved here until access is granted.'
-                                : 'Access requested for a task database. Your task draft stays saved here until access is granted.'}
+                            <Flex direction="column" expanded={false} gap={2} align="stretch">
+                                <span>
+                                    {pendingRequests[0].databaseTitle
+                                        ? 'Access requested for “' +
+                                          pendingRequests[0].databaseTitle +
+                                          '”. Your private task draft is saved for your account until access is granted.'
+                                        : 'Access requested for a task database. Your private task draft is saved for your account until access is granted.'}
+                                </span>
+                                {pendingDraft && (
+                                    <Flex justify="flex-start" expanded={false}>
+                                        <Button
+                                            variant="secondary"
+                                            size="small"
+                                            disabled={setupBusy}
+                                            isBusy={setupBusy}
+                                            onClick={discardDraft}
+                                        >
+                                            Discard draft
+                                        </Button>
+                                    </Flex>
+                                )}
+                            </Flex>
+                        </Notice>
+                    )}
+
+                    {!setupNotice && pendingDraft && (data.databases.length > 0 || !pendingRequests.length) && (
+                        <Notice status="info" isDismissible={false}>
+                            <Flex direction="column" expanded={false} gap={2} align="stretch">
+                                <span>
+                                    Resumed your saved private task draft. Save it or discard it when you’re done.
+                                </span>
+                                <Flex justify="flex-start" expanded={false}>
+                                    <Button
+                                        variant="secondary"
+                                        size="small"
+                                        disabled={setupBusy}
+                                        isBusy={setupBusy}
+                                        onClick={discardDraft}
+                                    >
+                                        Discard draft
+                                    </Button>
+                                </Flex>
+                            </Flex>
                         </Notice>
                     )}
 

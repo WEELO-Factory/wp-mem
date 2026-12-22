@@ -53,6 +53,46 @@ export function canRequestCaptureAccess(destinations) {
     return Boolean(destinations && destinations.canCreate !== false && destinations.canRequestAccess);
 }
 
+export function hasTaskDraftContent(draft) {
+    if (!draft || typeof draft !== 'object') return false;
+    const title = typeof draft.title === 'string' ? draft.title.trim() : '';
+    const text = typeof draft.text === 'string' ? draft.text.trim() : '';
+    const ownerId = Number(draft.ownerId) || 0;
+    const dueDate = typeof draft.dueDate === 'string' ? draft.dueDate.trim() : '';
+    return Boolean(title || text || ownerId > 0 || dueDate);
+}
+
+export function buildCaptureDraftPayload(draft, requestedDatabaseId = 0) {
+    if (!hasTaskDraftContent(draft)) return null;
+    const dbId = Number(requestedDatabaseId) > 0 ? Number(requestedDatabaseId) : Number(draft.databaseId) || 0;
+    return {
+        title: typeof draft.title === 'string' ? draft.title.trim() : '',
+        text: typeof draft.text === 'string' ? draft.text.trim() : '',
+        ownerId: Number(draft.ownerId) > 0 ? Number(draft.ownerId) : 0,
+        dueDate: typeof draft.dueDate === 'string' ? draft.dueDate.trim() : '',
+        databaseId: dbId > 0 ? dbId : 0,
+    };
+}
+
+export function applyPendingTaskDraft(currentDraft, pendingDraft) {
+    if (!pendingDraft || typeof pendingDraft !== 'object' || !hasTaskDraftContent(pendingDraft)) {
+        return currentDraft;
+    }
+    return {
+        ...currentDraft,
+        kind: 'task',
+        title: typeof pendingDraft.title === 'string' ? pendingDraft.title : '',
+        text: typeof pendingDraft.text === 'string' ? pendingDraft.text : '',
+        ownerId: Number(pendingDraft.ownerId) > 0 ? Number(pendingDraft.ownerId) : 0,
+        dueDate: typeof pendingDraft.dueDate === 'string' ? pendingDraft.dueDate : '',
+        databaseId: Number(pendingDraft.databaseId) > 0 ? Number(pendingDraft.databaseId) : 0,
+        targetId: 0,
+        targetTitle: '',
+        targetCanEdit: false,
+        baseVersion: '',
+    };
+}
+
 /**
  * Resolve a keyboard event descriptor to a workspace command action, or null.
  *
