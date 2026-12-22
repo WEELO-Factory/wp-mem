@@ -109,12 +109,36 @@ export function resolveSelectedContrastPairs(tokens = HIGH_CONTRAST_TOKENS) {
     };
 }
 
-const SAFE_WORKSPACE_HASH = /^#\/(?:database\/[1-9]\d*(?:\/[a-zA-Z0-9_-]{1,64})?|[a-z][a-z-]*(?:\/[1-9]\d*)?)$/;
+const SAFE_WORKSPACE_HASH =
+    /^#\/(?:database\/[1-9]\d*(?:\/[a-zA-Z0-9_-]{1,64})?(?:\?month=(?!0000)\d{4}-(?:0[1-9]|1[0-2]))?|[a-z][a-z-]*(?:\/[1-9]\d*)?)$/;
 const SAFE_ANCHOR_HASH = /^#[A-Za-z0-9._:%-]{1,128}$/;
 
 /**
+ * Validate a workspace route or document anchor hash returned across a contrast toggle POST.
+ *
+ * Mirrors wp_mem_feature_18_sanitize_return_hash() and the routes emitted by src/admin/boot.mjs.
+ *
+ * @param {unknown} rawHash
+ * @returns {string}
+ */
+export function sanitizeContrastReturnHash(rawHash = '') {
+    if (typeof rawHash !== 'string' || /[\u0000-\u001F\u007F]/.test(rawHash)) {
+        return '';
+    }
+    const candidate = rawHash.trim();
+    if (!candidate || candidate[0] !== '#' || /[\u0000-\u0020\u007F<>"'\\]/.test(candidate)) {
+        return '';
+    }
+    if (SAFE_WORKSPACE_HASH.test(candidate) || SAFE_ANCHOR_HASH.test(candidate)) {
+        return candidate;
+    }
+    return '';
+}
+
+/**
  * Resolve the safe same-origin return URL when toggling the workspace high-contrast
- * preference so active reader/editor routes survive the POST redirect (#18).
+ * preference so active reader, editor, anchor and database calendar routes survive
+ * the POST redirect (#18, #413).
  *
  * @param {{ referer?: string, returnHash?: string, fallbackUrl?: string, origin?: string }} input
  * @returns {string}
@@ -128,7 +152,9 @@ export function resolveContrastReturnUrl({
     const safeFallback = (() => {
         try {
             const parsed = new URL(fallbackUrl, origin);
-            return parsed.origin === origin ? parsed.href.split('#')[0] : origin + '/';
+            return parsed.origin === origin && !parsed.username && !parsed.password
+                ? parsed.href.split('#')[0]
+                : origin + '/';
         } catch {
             return origin + '/';
         }
@@ -136,9 +162,18 @@ export function resolveContrastReturnUrl({
 
     let base = safeFallback;
     if (typeof referer === 'string' && referer.trim()) {
+        const rawReferer = referer.trim();
+        if (/[\u0000-\u0020\u007F\\]/.test(rawReferer)) {
+            return safeFallback;
+        }
         try {
-            const parsed = new URL(referer.trim(), origin);
-            if (parsed.origin !== origin || (parsed.protocol !== 'http:' && parsed.protocol !== 'https:')) {
+            const parsed = new URL(rawReferer, origin);
+            if (
+                parsed.origin !== origin ||
+                (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') ||
+                parsed.username ||
+                parsed.password
+            ) {
                 return safeFallback;
             }
             base = parsed.href.split('#')[0];
@@ -147,11 +182,6 @@ export function resolveContrastReturnUrl({
         }
     }
 
-    const candidate = typeof returnHash === 'string' ? returnHash.trim() : '';
-    const isSafeHash =
-        candidate.length > 0 &&
-        !/[\u0000-\u0020\u007F<>"'\\]/.test(candidate) &&
-        (SAFE_WORKSPACE_HASH.test(candidate) || SAFE_ANCHOR_HASH.test(candidate));
-
-    return isSafeHash ? base + candidate : base;
+    const safeHash = sanitizeContrastReturnHash(returnHash);
+    return safeHash ? base + safeHash : base;
 }

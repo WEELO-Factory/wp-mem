@@ -765,8 +765,15 @@ export function importNotionZip(input) {
     const strippedDbFolders = new Map();
     for (let dbIdx = 0; dbIdx < parsedCsvEntries.length; dbIdx += 1) {
         const db = parsedCsvEntries[dbIdx];
-        if (!exactDbFolders.has(db.exactFolderKey)) exactDbFolders.set(db.exactFolderKey, []);
-        exactDbFolders.get(db.exactFolderKey).push(dbIdx);
+        const exactKeys = new Set([db.exactFolderKey]);
+        for (const aliasPath of db.aliasPaths) {
+            const aliasFolder = stripExtension(aliasPath);
+            if (aliasFolder) exactKeys.add(aliasFolder);
+        }
+        for (const key of exactKeys) {
+            if (!exactDbFolders.has(key)) exactDbFolders.set(key, []);
+            exactDbFolders.get(key).push(dbIdx);
+        }
         if (!strippedDbFolders.has(db.strippedFolderKey)) strippedDbFolders.set(db.strippedFolderKey, []);
         strippedDbFolders.get(db.strippedFolderKey).push(dbIdx);
     }

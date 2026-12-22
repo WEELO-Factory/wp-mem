@@ -1000,6 +1000,45 @@ check(
     'https://example.test/',
 );
 
+check(
+    18,
+    'resolveContrastReturnUrl',
+    'Saving high contrast from a saved database calendar month keeps the database, saved view and month (#413).',
+    {
+        referer: 'https://example.test/',
+        returnHash: '#/database/4/view_calendar?month=2027-01',
+        fallbackUrl: 'https://example.test/',
+        origin: 'https://example.test',
+    },
+    'https://example.test/#/database/4/view_calendar?month=2027-01',
+);
+
+check(
+    18,
+    'resolveContrastReturnUrl',
+    'Saving high contrast rejects malformed calendar months instead of echoing invalid query state (#413).',
+    {
+        referer: 'https://example.test/',
+        returnHash: '#/database/4/view_calendar?month=2027-13',
+        fallbackUrl: 'https://example.test/',
+        origin: 'https://example.test',
+    },
+    'https://example.test/',
+);
+
+check(
+    413,
+    'resolveContrastReturnUrl',
+    'Saving high contrast preserves a noncurrent saved calendar month on the local workspace URL.',
+    {
+        referer: 'https://example.test/wp-admin/admin.php?page=wp-mem',
+        returnHash: '#/database/4/view_calendar?month=2027-01',
+        fallbackUrl: 'https://example.test/',
+        origin: 'https://example.test',
+    },
+    'https://example.test/wp-admin/admin.php?page=wp-mem#/database/4/view_calendar?month=2027-01',
+);
+
 // #19 – Reusable page templates produce independent documents
 check(
     19,

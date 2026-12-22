@@ -901,6 +901,363 @@ test('#70 WordPress importer enforces preview/import warning consistency, path a
     assert.deepStrictEqual(sizeOut.twoErr, ['wp_mem_zip_uncompressed_limit', 413]);
 });
 
+test('#70 (#412) WordPress importer reports unsupported database record parents consistently across preview and import while preserving links, grandchild pages, and _all.csv aliases', () => {
+    const instructionsPath = 'Private & Shared/WMQA19 Atlas/Atlas Tasks/Verify links/Instructions.md';
+    const checklistPath = 'Private & Shared/WMQA19 Atlas/Atlas Tasks/Verify links/Instructions/Checklist.md';
+    const aliasChildPath =
+        'Private & Shared/WMQA19 Atlas/Alias Tasks feed0000000000000000000000000008_all/Follow up/Alias Steps.md';
+    const entries = [
+        {
+            path: 'Private & Shared/WMQA19 Atlas feed0000000000000000000000000003.md',
+            content:
+                '# WMQA19 Atlas\n\nProject briefing.\n\n[Atlas Tasks](WMQA19%20Atlas/Atlas%20Tasks%20feed0000000000000000000000000006.csv)\n\n[WMQA19 Review](WMQA19%20Atlas/WMQA19%20Review%20feed0000000000000000000000000004.md)\n',
+        },
+        {
+            path: 'Private & Shared/WMQA19 Atlas/Atlas Tasks feed0000000000000000000000000006.csv',
+            content: '\uFEFFName,Status\r\nCheck permissions,Not started',
+        },
+        {
+            path: 'Private & Shared/WMQA19 Atlas/Atlas Tasks feed0000000000000000000000000006_all.csv',
+            content: '\uFEFFName,Status\r\nCheck permissions,Not started\r\nVerify links,Not started',
+        },
+        {
+            path: 'Private & Shared/WMQA19 Atlas/Atlas Tasks/Verify links feed0000000000000000000000000001.md',
+            content:
+                '# Verify links\n\nStatus: Not started\n\nFollow [Instructions](Verify%20links/Instructions.md) before launch.\n',
+        },
+        {
+            path: instructionsPath,
+            content:
+                '# Instructions\n\nBack to [Verify links](../Verify%20links%20feed0000000000000000000000000001.md) and [All Tasks](../../Atlas%20Tasks%20feed0000000000000000000000000006_all.csv).\n\nSee [Checklist](Instructions/Checklist.md).\n',
+        },
+        {
+            path: checklistPath,
+            content: '# Checklist\n\nVerify every rewritten workspace link.\n',
+        },
+        {
+            path: 'Private & Shared/WMQA19 Atlas/Atlas Tasks/Check permissions feed0000000000000000000000000002.md',
+            content: '# Check permissions\n\nStatus: Not started\n',
+        },
+        {
+            path: 'Private & Shared/WMQA19 Atlas/Alias Tasks feed0000000000000000000000000008_all.csv',
+            content: '\uFEFFName,Status\r\nFollow up,Open',
+        },
+        {
+            path: 'Private & Shared/WMQA19 Atlas/Alias Tasks feed0000000000000000000000000008_all/Follow up feed0000000000000000000000000009.md',
+            content: '# Follow up\n\nStatus: Open\n\nRead [Alias Steps](Follow%20up/Alias%20Steps.md).\n',
+        },
+        {
+            path: aliasChildPath,
+            content: '# Alias Steps\n\nStored beneath an _all companion folder.\n',
+        },
+        {
+            path: 'Private & Shared/WMQA19 Atlas/WMQA19 Review feed0000000000000000000000000004.md',
+            content:
+                '# WMQA19 Review\n\nReview notes.\n\n[WMQA19 Schedule](WMQA19%20Review/WMQA19%20Schedule%20feed0000000000000000000000000005.md)\n',
+        },
+        {
+            path: 'Private & Shared/WMQA19 Atlas/WMQA19 Review/WMQA19 Schedule feed0000000000000000000000000005.md',
+            content: '# WMQA19 Schedule\n\n![atlas.png](WMQA19%20Schedule/atlas.png)\n',
+        },
+        {
+            path: 'Private & Shared/WMQA19 Atlas/WMQA19 Review/WMQA19 Schedule/atlas.png',
+            base64: UNIT_PNG_B64,
+        },
+    ];
+
+    const out = runTransferPhp(
+        `
+        $zip = build_test_zip($payload['entries']);
+        try {
+            $req = new WP_REST_Request([], ['file' => ['name' => 'atlas-412.zip', 'tmp_name' => $zip, 'error' => UPLOAD_ERR_OK]]);
+            $preview = wp_mem_transfer_rest_preview($req);
+            $imported = wp_mem_transfer_rest_import($req);
+            $posts = [];
+            foreach ($GLOBALS['wp_mem_test_posts'] as $id => $post) {
+                $posts[$id] = [
+                    'id' => $post->ID,
+                    'type' => $post->post_type,
+                    'title' => $post->post_title,
+                    'parent' => (int) $post->post_parent,
+                    'content' => $post->post_content,
+                    'db' => (int) get_post_meta($id, '_wp_mem_db', true),
+                ];
+            }
+            echo json_encode([
+                'preview' => $preview,
+                'imported' => $imported,
+                'posts' => $posts,
+                'attachments' => $GLOBALS['wp_mem_test_attachments'],
+            ]);
+        } finally {
+            if (file_exists($zip)) unlink($zip);
+        }
+        `,
+        { entries },
+    );
+
+    assert.equal(out.preview.pages.length, 6);
+    assert.equal(out.imported.pages.length, 6);
+    assert.equal(out.preview.databases.length, 2);
+    assert.equal(out.imported.databases.length, 2);
+    assert.equal(out.preview.assets.length, 1);
+    assert.equal(out.imported.assets.length, 1);
+
+    assert.deepStrictEqual(out.imported.warnings, out.preview.warnings);
+    assert.deepStrictEqual(
+        out.preview.warnings.map((w) => [w.code, w.path]),
+        [
+            ['unsupported_parent', aliasChildPath],
+            ['unsupported_parent', instructionsPath],
+        ],
+    );
+    assert.match(out.preview.warnings[0].message, /Follow up/);
+    assert.match(out.preview.warnings[0].message, /Alias Tasks/);
+    assert.match(out.preview.warnings[1].message, /Verify links/);
+    assert.match(out.preview.warnings[1].message, /Atlas Tasks/);
+
+    const previewByPath = Object.fromEntries(out.preview.pages.map((p) => [p.path, p]));
+    assert.equal(previewByPath[instructionsPath].parentPath, null);
+    assert.equal(previewByPath[checklistPath].parentPath, instructionsPath);
+    assert.equal(previewByPath[aliasChildPath].parentPath, null);
+
+    const byPath = Object.fromEntries(out.imported.pages.map((p) => [p.path, p]));
+    const atlasId = byPath['Private & Shared/WMQA19 Atlas feed0000000000000000000000000003.md'].id;
+    const reviewId = byPath['Private & Shared/WMQA19 Atlas/WMQA19 Review feed0000000000000000000000000004.md'].id;
+    const scheduleId =
+        byPath['Private & Shared/WMQA19 Atlas/WMQA19 Review/WMQA19 Schedule feed0000000000000000000000000005.md'].id;
+    const instructionsId = byPath[instructionsPath].id;
+    const checklistId = byPath[checklistPath].id;
+    const aliasStepsId = byPath[aliasChildPath].id;
+
+    assert.equal(out.posts[atlasId].parent, 0);
+    assert.equal(out.posts[reviewId].parent, atlasId);
+    assert.equal(out.posts[scheduleId].parent, reviewId);
+    assert.equal(out.posts[instructionsId].parent, 0);
+    assert.equal(out.posts[checklistId].parent, instructionsId);
+    assert.equal(out.posts[aliasStepsId].parent, 0);
+
+    const atlasDb = out.imported.databases.find((d) => d.title === 'Atlas Tasks');
+    const aliasDb = out.imported.databases.find((d) => d.title === 'Alias Tasks');
+    const verifyRecord = Object.values(out.posts).find(
+        (p) => p.type === 'wp_mem_record' && p.db === atlasDb.id && p.title === 'Verify links',
+    );
+    const followUpRecord = Object.values(out.posts).find(
+        (p) => p.type === 'wp_mem_record' && p.db === aliasDb.id && p.title === 'Follow up',
+    );
+    assert.ok(verifyRecord, 'Verify links row from _all.csv must be imported as a record');
+    assert.ok(followUpRecord, 'Follow up row from _all folder must be imported as a record, not duplicated as a page');
+    assert.ok(verifyRecord.content.includes('#/read/' + instructionsId), 'Verify links record links to Instructions');
+    assert.ok(followUpRecord.content.includes('#/read/' + aliasStepsId), 'Follow up record links to Alias Steps');
+    assert.ok(out.posts[instructionsId].content.includes('#/read/' + verifyRecord.id), 'Instructions links back to Verify links');
+    assert.ok(out.posts[instructionsId].content.includes('#/database/' + atlasDb.id), 'Instructions links to _all.csv alias');
+    assert.ok(out.posts[instructionsId].content.includes('#/read/' + checklistId), 'Instructions links to Checklist');
+    assert.deepStrictEqual(Object.values(out.attachments).map((a) => a.parent), [scheduleId]);
+});
+
+test('#412 WordPress importer isolates identically named rows across databases, reports missing and ambiguous record parents, and rejects record parentId destinations', () => {
+    const alphaChild = 'Alpha Tasks/Verify links/Alpha Steps.md';
+    const betaChild = 'Beta Tasks/Verify links/Beta Steps.md';
+    const csvOnlyChild = 'Beta Tasks/Check permissions/Csv Only.md';
+    const directDbChild = 'Beta Tasks/Loose Note.md';
+    const wrongIdChild = 'Alpha Tasks/Verify links 99999999999999999999999999999999/Wrong Id.md';
+    const ghostRowChild = 'Alpha Tasks/Ghost Row/Orphan.md';
+    const unmatchedRow = 'Alpha Tasks/Extra Row eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee.md';
+    const unmatchedRowChild = 'Alpha Tasks/Extra Row/Skipped Child.md';
+    const missingSubChild = 'Alpha Tasks/Verify links/Missing Sub/Deep Orphan.md';
+    const ghostTopChild = 'Ghost Hub ffff0000000000000000000000000000/Top Orphan.md';
+    const sameDbLinkedChild = 'Shared Tasks/Verify links/Linked Open.md';
+    const sameDbUnlinkedChild = 'Shared Tasks/Verify links/Unlinked Ambiguous.md';
+    const sameDbAmbigAsset = 'Shared Tasks/Verify links/ambig.png';
+    const dupDbChild = 'Dup/Verify links/Cross Db.md';
+
+    const entries = [
+        {
+            path: 'Alpha Tasks 11111111111111111111111111111111.csv',
+            content: 'Name,Status\nVerify links,Open\n',
+        },
+        {
+            path: 'Alpha Tasks/Verify links aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.md',
+            content: '# Verify links\n\nStatus: Open\n\nSee [Alpha Steps](Verify%20links/Alpha%20Steps.md).\n',
+        },
+        {
+            path: alphaChild,
+            content: '# Alpha Steps\n\nOnly for Alpha Tasks.\n',
+        },
+        {
+            path: wrongIdChild,
+            content: '# Wrong Id\n\nMismatched Notion ID folder.\n',
+        },
+        {
+            path: ghostRowChild,
+            content: '# Orphan\n\nNo matching row in Alpha Tasks.\n',
+        },
+        {
+            path: unmatchedRow,
+            content: '# Extra Row\n\nStatus: Archived\n',
+        },
+        {
+            path: unmatchedRowChild,
+            content: '# Skipped Child\n\nChild of unmatched row.\n',
+        },
+        {
+            path: missingSubChild,
+            content: '# Deep Orphan\n\nMissing intermediate folder.\n',
+        },
+        {
+            path: ghostTopChild,
+            content: '# Top Orphan\n\nMissing top-level Notion page.\n',
+        },
+        {
+            path: 'Beta Tasks 22222222222222222222222222222222.csv',
+            content: 'Name,Status\nVerify links,Done\nCheck permissions,Open\n',
+        },
+        {
+            path: 'Beta Tasks/Verify links bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.md',
+            content: '# Verify links\n\nStatus: Done\n\nSee [Beta Steps](Verify%20links/Beta%20Steps.md).\n',
+        },
+        {
+            path: betaChild,
+            content: '# Beta Steps\n\nOnly for Beta Tasks.\n',
+        },
+        {
+            path: csvOnlyChild,
+            content: '# Csv Only\n\nParent row exists only in CSV.\n',
+        },
+        {
+            path: directDbChild,
+            content: '# Loose Note\n\nDirectly inside Beta Tasks folder.\n',
+        },
+        {
+            path: 'Shared Tasks 33333333333333333333333333333333.csv',
+            content: 'Name,Status\nVerify links,Open\nVerify links,Done\n',
+        },
+        {
+            path: 'Shared Tasks/Verify links cccccccccccccccccccccccccccccccc.md',
+            content: '# Verify links\n\nStatus: Open\n\nSee [Linked Open](Verify%20links/Linked%20Open.md).\n',
+        },
+        {
+            path: 'Shared Tasks/Verify links dddddddddddddddddddddddddddddddd.md',
+            content: '# Verify links\n\nStatus: Done\n',
+        },
+        {
+            path: sameDbLinkedChild,
+            content: '# Linked Open\n\nLinked from Open row.\n',
+        },
+        {
+            path: sameDbUnlinkedChild,
+            content: '# Unlinked Ambiguous\n\nLinked from neither row.\n',
+        },
+        {
+            path: sameDbAmbigAsset,
+            base64: UNIT_PNG_B64,
+        },
+        {
+            path: 'Dup 44444444444444444444444444444444.csv',
+            content: 'Name,Status\nVerify links,Open\n',
+        },
+        {
+            path: 'Dup 55555555555555555555555555555555.csv',
+            content: 'Name,Status\nVerify links,Done\n',
+        },
+        {
+            path: dupDbChild,
+            content: '# Cross Db\n\nAmbiguous stripped database folder.\n',
+        },
+    ];
+
+    const out = runTransferPhp(
+        `
+        $zip = build_test_zip($payload['entries']);
+        try {
+            $req = new WP_REST_Request([], ['file' => ['name' => 'edge-412.zip', 'tmp_name' => $zip, 'error' => UPLOAD_ERR_OK]]);
+            $preview = wp_mem_transfer_rest_preview($req);
+            $imported = wp_mem_transfer_rest_import($req);
+            $posts = [];
+            $record_id = 0;
+            foreach ($GLOBALS['wp_mem_test_posts'] as $id => $post) {
+                $posts[$id] = [
+                    'id' => $post->ID,
+                    'type' => $post->post_type,
+                    'title' => $post->post_title,
+                    'parent' => (int) $post->post_parent,
+                    'content' => $post->post_content,
+                    'db' => (int) get_post_meta($id, '_wp_mem_db', true),
+                ];
+                if ($post->post_type === 'wp_mem_record' && $record_id === 0) {
+                    $record_id = $id;
+                }
+            }
+            $legacy_rec = wp_insert_post(['post_type' => 'page', 'post_title' => 'Legacy Record', 'post_status' => 'private']);
+            update_post_meta($legacy_rec, '_wp_mem_db', 999);
+            $rec_parent_err = wp_mem_transfer_rest_import(new WP_REST_Request(['parentId' => $record_id], ['file' => ['name' => 'edge-412.zip', 'tmp_name' => $zip, 'error' => UPLOAD_ERR_OK]]));
+            $legacy_parent_err = wp_mem_transfer_rest_import(new WP_REST_Request(['parentId' => $legacy_rec], ['file' => ['name' => 'edge-412.zip', 'tmp_name' => $zip, 'error' => UPLOAD_ERR_OK]]));
+            echo json_encode([
+                'preview' => $preview,
+                'imported' => $imported,
+                'posts' => $posts,
+                'attachments' => $GLOBALS['wp_mem_test_attachments'],
+                'recParentErr' => is_wp_error($rec_parent_err) ? [$rec_parent_err->get_error_code(), $rec_parent_err->get_error_data()['status'] ?? null] : null,
+                'legacyParentErr' => is_wp_error($legacy_parent_err) ? [$legacy_parent_err->get_error_code(), $legacy_parent_err->get_error_data()['status'] ?? null] : null,
+            ]);
+        } finally {
+            if (file_exists($zip)) unlink($zip);
+        }
+        `,
+        { entries },
+    );
+
+    assert.deepStrictEqual(out.imported.warnings, out.preview.warnings);
+
+    const warnMap = new Map(out.preview.warnings.map((w) => [w.path, w]));
+    assert.equal(warnMap.get(alphaChild)?.code, 'unsupported_parent');
+    assert.match(warnMap.get(alphaChild)?.message ?? '', /Alpha Tasks/);
+    assert.equal(warnMap.get(betaChild)?.code, 'unsupported_parent');
+    assert.match(warnMap.get(betaChild)?.message ?? '', /Beta Tasks/);
+    assert.equal(warnMap.get(csvOnlyChild)?.code, 'unsupported_parent');
+    assert.match(warnMap.get(csvOnlyChild)?.message ?? '', /Check permissions.*Beta Tasks/);
+    assert.equal(warnMap.get(directDbChild)?.code, 'unsupported_parent');
+    assert.match(warnMap.get(directDbChild)?.message ?? '', /database "Beta Tasks"/);
+    assert.equal(warnMap.get(wrongIdChild)?.code, 'missing_parent');
+    assert.equal(warnMap.get(ghostRowChild)?.code, 'missing_parent');
+    assert.equal(warnMap.get(unmatchedRow)?.code, 'unmatched_database_row');
+    assert.equal(warnMap.get(unmatchedRowChild)?.code, 'missing_parent');
+    assert.equal(warnMap.get(missingSubChild)?.code, 'missing_parent');
+    assert.equal(warnMap.get(ghostTopChild)?.code, 'missing_parent');
+    assert.equal(warnMap.get(sameDbLinkedChild)?.code, 'unsupported_parent');
+    assert.match(warnMap.get(sameDbLinkedChild)?.message ?? '', /Shared Tasks/);
+    assert.equal(warnMap.get(sameDbUnlinkedChild)?.code, 'ambiguous_parent');
+    assert.equal(warnMap.get(dupDbChild)?.code, 'ambiguous_parent');
+
+    // Every unsupported/missing/ambiguous child stays cleanly at post_parent = 0 and never attaches to an unrelated record.
+    for (const p of out.imported.pages) {
+        assert.equal(p.parentId, 0, `${p.path} must remain top-level`);
+        assert.equal(out.posts[p.id].parent, 0, `${p.path} saved post_parent must be 0`);
+    }
+
+    // Identically named rows in Alpha Tasks and Beta Tasks each link only to their own child page.
+    const byPath = Object.fromEntries(out.imported.pages.map((p) => [p.path, p]));
+    const alphaDb = out.imported.databases.find((d) => d.title === 'Alpha Tasks');
+    const betaDb = out.imported.databases.find((d) => d.title === 'Beta Tasks');
+    const alphaVerify = Object.values(out.posts).find(
+        (p) => p.type === 'wp_mem_record' && p.db === alphaDb.id && p.title === 'Verify links',
+    );
+    const betaVerify = Object.values(out.posts).find(
+        (p) => p.type === 'wp_mem_record' && p.db === betaDb.id && p.title === 'Verify links',
+    );
+    assert.ok(alphaVerify.content.includes('#/read/' + byPath[alphaChild].id));
+    assert.ok(!alphaVerify.content.includes('#/read/' + byPath[betaChild].id));
+    assert.ok(betaVerify.content.includes('#/read/' + byPath[betaChild].id));
+    assert.ok(!betaVerify.content.includes('#/read/' + byPath[alphaChild].id));
+
+    // Ambiguous record asset must not attach to an unrelated record.
+    assert.deepStrictEqual(Object.values(out.attachments).map((a) => a.parent), [0]);
+
+    // Explicit parentId pointing to a wp_mem_record or legacy record page is rejected with 403.
+    assert.deepStrictEqual(out.recParentErr, ['wp_mem_invalid_parent', 403]);
+    assert.deepStrictEqual(out.legacyParentErr, ['wp_mem_invalid_parent', 403]);
+});
+
 // #71 – Markdown and plain-text file import
 check(
     71,
