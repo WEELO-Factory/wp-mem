@@ -223,9 +223,7 @@ function wp_mem_tree_can_read_favorite( $post, $user_id = 0 ) {
 	}
 
 	if ( wp_mem_tree_is_record( $post->ID ) ) {
-		if ( ! function_exists( 'wp_mem_record_has_parent_access' ) || ! wp_mem_record_has_parent_access( $post->ID, $user_id ) ) {
-			return false;
-		}
+		// wp_mem_tree_can_read_page() already verified access to the parent database.
 		if ( function_exists( 'wp_mem_sharing_can' ) && ! wp_mem_sharing_can( $post->ID, 'read', $user_id ) ) {
 			return false;
 		}

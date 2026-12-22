@@ -306,7 +306,7 @@ test('#31 favoriteRows tracks active selection and setPinState handles idempoten
     assert.deepEqual(setPinState(unpinnedOnce, 10, false, visible), [11]);
 });
 
-test('#31 (#414) database records resolve in Favorites outside the page tree and drop on deletion, record revocation, or database revocation', () => {
+test('#414 (#31) database records resolve in Favorites outside the page tree and drop on deletion, record revocation, or database revocation', () => {
     const phpResult = runPhp(
         '../includes/tree.php',
         `
@@ -329,7 +329,16 @@ test('#31 (#414) database records resolve in Favorites outside the page tree and
         function wp_strip_all_tags($s) { return strip_tags((string) $s); }
         function get_post_meta($id, $key, $single = false) { return ''; }
         function apply_filters($tag, $value) { return $value; }
-        function user_can() { return false; }
+        function get_current_user_id() { return $GLOBALS['input']['viewerId']; }
+        function get_post($id) { return $GLOBALS['posts'][$id] ?? null; }
+        function wp_mem_permissions_record_db_id($id) { return $GLOBALS['recordDbMap'][$id] ?? 0; }
+        function wp_mem_record_has_parent_access($id, $viewer) {
+            return isset($GLOBALS['allowedDbs'][wp_mem_permissions_record_db_id($id)]);
+        }
+        function user_can($viewer, $cap, $id) {
+            return $viewer === get_current_user_id() && $cap === 'read_post'
+                && (!wp_mem_permissions_record_db_id($id) || isset($GLOBALS['allowedRecords'][$id]));
+        }
 
         $posts = [];
         foreach ($input['posts'] as $entry) {
@@ -339,27 +348,8 @@ test('#31 (#414) database records resolve in Favorites outside the page tree and
         $allowedDbs = array_flip($input['allowedDbIds']);
         $recordDbMap = $input['recordDbMap'];
 
-        $reconciled = wp_mem_tree_reconcile_pins(
-            $input['rawPins'],
-            static function ($id) use ($posts, $allowedRecords, $allowedDbs, $recordDbMap) {
-                if (!isset($posts[$id])) {
-                    return null;
-                }
-                $post = $posts[$id];
-                if ($post->post_status === 'trash') {
-                    return null;
-                }
-                if ($post->post_type === 'wp_mem_record') {
-                    $dbId = (int) ($recordDbMap[$id] ?? 0);
-                    if ($dbId <= 0 || !isset($allowedDbs[$dbId]) || !isset($allowedRecords[$id])) {
-                        return null;
-                    }
-                }
-                return $post;
-            },
-            100
-        );
-        $items = wp_mem_tree_resolve_pin_items($reconciled['pins'], $reconciled['resolved'], $input['viewerId']);
+        $reconciled = wp_mem_tree_resolve_pins_for_user($input['rawPins'], $input['viewerId']);
+        $items = $reconciled['pinItems'];
         $documents = array_values(array_filter($posts, static fn($p) => $p->post_type !== 'wp_mem_record' && $p->post_status !== 'trash'));
         $docIds = [];
         foreach ($documents as $doc) {
