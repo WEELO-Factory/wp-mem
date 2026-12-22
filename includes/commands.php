@@ -655,6 +655,7 @@ function wp_mem_commands_build_search_recovery( array $context ) {
 	$accessible_docs  = max( 0, (int) ( $context['accessibleDocs'] ?? 0 ) );
 	$accessible_dbs   = max( 0, (int) ( $context['accessibleDbs'] ?? 0 ) );
 	$can_create_page  = ! empty( $context['canCreatePage'] );
+	$can_browse_wiki  = array_key_exists( 'canBrowseWiki', $context ) ? ! empty( $context['canBrowseWiki'] ) : true;
 	$has_filters      = ( 'all' !== $type ) || $author > 0 || '' !== $from || '' !== $to;
 	$accessible_count = $accessible_docs + $accessible_dbs;
 
@@ -666,7 +667,9 @@ function wp_mem_commands_build_search_recovery( array $context ) {
 		$message = 'No matching results with the current filters. Clear filters or broaden your search terms, or browse accessible pages and databases.';
 	} else {
 		$reason  = 'query_no_match';
-		$message = 'No matching results in content you can access. Try broader terms, browse accessible pages or the team wiki, or ask the owner to share missing material.';
+		$message = $can_browse_wiki
+			? 'No matching results in content you can access. Try broader terms, browse accessible pages or the team wiki, or ask the owner to share missing material.'
+			: 'No matching results in content you can access. Try broader terms, browse accessible pages, or ask the owner to share missing material.';
 	}
 
 	$suggestions = array();
@@ -698,11 +701,13 @@ function wp_mem_commands_build_search_recovery( array $context ) {
 			'ability' => 'wp-mem/list-databases',
 		);
 	}
-	$suggestions[] = array(
-		'id'      => 'browse-wiki',
-		'label'   => 'Check the team wiki',
-		'ability' => 'wp-mem/get-wiki-index',
-	);
+	if ( $can_browse_wiki ) {
+		$suggestions[] = array(
+			'id'      => 'browse-wiki',
+			'label'   => 'Check the team wiki',
+			'ability' => 'wp-mem/get-wiki-index',
+		);
+	}
 	if ( $can_create_page ) {
 		$suggestions[] = array(
 			'id'      => 'create-page',
@@ -1096,6 +1101,7 @@ function wp_mem_commands_rest_search( WP_REST_Request $request ) {
 				'accessibleDocs' => $accessible_docs,
 				'accessibleDbs'  => wp_mem_commands_count_readable_dbs(),
 				'canCreatePage'  => $can_create_page,
+				'canBrowseWiki'  => class_exists( 'WP_Mem_Feature_38_Wiki' ) && current_user_can( 'read' ),
 			)
 		);
 	}

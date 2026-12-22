@@ -491,12 +491,57 @@ export function activeSearchFilters(params = {}, authors = []) {
 }
 
 /**
- * Build permission-safe empty-search recovery options for workspace search (#385).
+ * Map one server search-recovery suggestion to a valid, permission-checked workspace action (#385, #418).
  *
- * Offers broadening, browsing accessible knowledge, and obtaining missing material
- * without disclosing restricted titles or altering Quick capture / notifications.
+ * Returns null for unrecognized or disallowed destinations so Search never renders unavailable actions.
  *
- * @param {{ query?: string, filters?: object, accessiblePages?: Array<object>, accessibleDatabases?: Array<object>, canCreate?: boolean, workspaceEmpty?: boolean }} input
+ * @param {object|null|undefined} suggestion
+ * @param {{ hasFilters?: boolean, hasQuery?: boolean, canCreate?: boolean, canBrowseDatabases?: boolean, canBrowseWiki?: boolean }} options
+ * @returns {{ id: string, label: string } | null}
+ */
+export function mapSearchRecoverySuggestion(
+    suggestion,
+    {
+        hasFilters = false,
+        hasQuery = false,
+        canCreate = false,
+        canBrowseDatabases = true,
+        canBrowseWiki = true,
+    } = {}
+) {
+    if (!suggestion || typeof suggestion !== 'object') {
+        return null;
+    }
+
+    const id = typeof suggestion.id === 'string' ? suggestion.id.trim() : '';
+    switch (id) {
+        case 'clear-filters':
+            return hasFilters ? { id: 'clear-filters', label: 'Search without filters' } : null;
+        case 'clear-query':
+            return hasQuery ? { id: 'clear-query', label: 'Show all accessible items' } : null;
+        case 'browse-pages':
+            return { id: 'home', label: 'Browse Home' };
+        case 'browse-databases':
+            return canBrowseDatabases ? { id: 'databases', label: 'Browse databases' } : null;
+        case 'browse-wiki':
+            return canBrowseWiki ? { id: 'wiki', label: 'Browse Team Wiki' } : null;
+        case 'create-page':
+            return canCreate ? { id: 'new', label: 'Start a new page' } : null;
+        case 'help':
+            return { id: 'help', label: 'Open Workspace help' };
+        default:
+            return null;
+    }
+}
+
+/**
+ * Build permission-safe empty-search recovery options for workspace search (#385, #418).
+ *
+ * Uses permission-filtered server recovery suggestions when available, maps them to safe
+ * workspace destinations without duplicates, and preserves local recovery when the server
+ * payload is unavailable. Never discloses restricted titles or alters Quick capture / notifications.
+ *
+ * @param {{ query?: string, filters?: object, accessiblePages?: Array<object>, accessibleDatabases?: Array<object>, canCreate?: boolean, canBrowseDatabases?: boolean, canBrowseWiki?: boolean, workspaceEmpty?: boolean, serverRecovery?: object|null, existingActionIds?: Iterable<string> }} input
  * @returns {{ reason: 'workspace_empty'|'filters_active'|'query_no_match', message: string, actions: Array<{ id: string, label: string }>, suggestedPages: Array<object> }}
  */
 export function buildSearchRecovery({
@@ -505,7 +550,11 @@ export function buildSearchRecovery({
     accessiblePages = [],
     accessibleDatabases = [],
     canCreate = false,
+    canBrowseDatabases = true,
+    canBrowseWiki = true,
     workspaceEmpty = false,
+    serverRecovery = null,
+    existingActionIds = [],
 } = {}) {
     const normalizedQuery = typeof query === 'string' ? query.trim() : '';
     const hasFilters = Boolean(
@@ -516,35 +565,74 @@ export function buildSearchRecovery({
     );
     const pages = Array.isArray(accessiblePages) ? accessiblePages.filter((p) => p && p.id) : [];
     const databases = Array.isArray(accessibleDatabases) ? accessibleDatabases.filter((d) => d && d.id) : [];
-    const empty = Boolean(workspaceEmpty) || (pages.length === 0 && databases.length === 0);
+    const hasServerRecovery = Boolean(
+        serverRecovery && typeof serverRecovery === 'object' && Array.isArray(serverRecovery.suggestions)
+    );
+    const serverEmpty = hasServerRecovery && serverRecovery.reason === 'workspace_empty';
+    const empty =
+        Boolean(workspaceEmpty) ||
+        serverEmpty ||
+        (!hasServerRecovery && pages.length === 0 && databases.length === 0);
 
+    const seen = new Set();
+    if (existingActionIds && typeof existingActionIds[Symbol.iterator] === 'function') {
+        for (const id of existingActionIds) {
+            if (typeof id === 'string' && id.trim()) {
+                seen.add(id.trim());
+            }
+        }
+    }
+
+    const actions = [];
+    const pushUnique = (action) => {
+        if (!action || !action.id || seen.has(action.id)) {
+            return;
+        }
+        seen.add(action.id);
+        actions.push(action);
+    };
+
+    if (hasServerRecovery) {
+        const options = {
+            hasFilters,
+            hasQuery: Boolean(normalizedQuery),
+            canCreate: Boolean(canCreate),
+            canBrowseDatabases: Boolean(canBrowseDatabases),
+            canBrowseWiki: Boolean(canBrowseWiki),
+        };
+        for (const suggestion of serverRecovery.suggestions) {
+            pushUnique(mapSearchRecoverySuggestion(suggestion, options));
+        }
+    } else {
+        if (hasFilters) {
+            pushUnique({ id: 'clear-filters', label: 'Search without filters' });
+        }
+        if (normalizedQuery) {
+            pushUnique({ id: 'clear-query', label: 'Show all accessible items' });
+        }
+        pushUnique({ id: 'home', label: 'Browse Home' });
+        if (canBrowseDatabases && databases.length > 0) {
+            pushUnique({ id: 'databases', label: 'Browse databases' });
+        }
+        if (canCreate) {
+            pushUnique({ id: 'new', label: 'Start a new page' });
+        }
+        pushUnique({ id: 'help', label: 'Open Workspace help' });
+    }
+
+    const hasWikiAction = actions.some((action) => action.id === 'wiki');
     let reason = 'query_no_match';
-    let message =
-        'Try broader terms, browse accessible pages, or ask the page owner or a site administrator if material has not been shared with you yet.';
+    let message = hasWikiAction
+        ? 'Try broader terms, browse accessible pages or Team Wiki, or ask the page owner or a site administrator if material has not been shared with you yet.'
+        : 'Try broader terms, browse accessible pages, or ask the page owner or a site administrator if material has not been shared with you yet.';
 
     if (empty) {
         reason = 'workspace_empty';
         message = sharedPageGuidance + ' ' + databaseAccessGuidance;
-    } else if (hasFilters) {
+    } else if (hasFilters || (hasServerRecovery && serverRecovery.reason === 'filters_active')) {
         reason = 'filters_active';
         message = 'Active filters may be hiding matches. Broaden the search or browse accessible pages below.';
     }
-
-    const actions = [];
-    if (hasFilters) {
-        actions.push({ id: 'clear-filters', label: 'Search without filters' });
-    }
-    if (normalizedQuery) {
-        actions.push({ id: 'clear-query', label: 'Show all accessible items' });
-    }
-    actions.push({ id: 'home', label: 'Browse Home' });
-    if (databases.length > 0) {
-        actions.push({ id: 'databases', label: 'Browse databases' });
-    }
-    if (canCreate) {
-        actions.push({ id: 'new', label: 'Start a new page' });
-    }
-    actions.push({ id: 'help', label: 'Open Workspace help' });
 
     const suggestedPages = normalizedQuery || hasFilters ? pages.slice(0, 3) : [];
 

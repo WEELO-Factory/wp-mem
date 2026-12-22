@@ -768,6 +768,7 @@ function Search() {
         q
     );
     const commandIds = new Set(commands.map((command) => command.id));
+    const modules = Array.isArray(app.config.modules) ? app.config.modules : [];
     const showEmpty = !dateError && Boolean(results.data) && items.length === 0;
     const recovery = showEmpty
         ? buildSearchRecovery({
@@ -776,10 +777,14 @@ function Search() {
               accessiblePages: tree.data?.pages || [],
               accessibleDatabases: collections.data?.databases || [],
               canCreate: Boolean(app.config.canCreate),
+              canBrowseDatabases: modules.length === 0 || modules.includes('databases'),
+              canBrowseWiki: app.config.canBrowseWiki !== false,
               workspaceEmpty,
+              serverRecovery: results.data?.recovery,
+              existingActionIds: commandIds,
           })
         : null;
-    const recoveryActions = recovery ? recovery.actions.filter((action) => !commandIds.has(action.id)) : [];
+    const recoveryActions = recovery ? recovery.actions : [];
     const run = (name) => (['capture', 'help', 'notification-settings'].includes(name) ? open(name) : app.go(name));
     return (
         <Modal title="Search workspace" focusOnMount="firstContentElement" onRequestClose={close} size="medium">

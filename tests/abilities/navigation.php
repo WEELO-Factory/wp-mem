@@ -1065,6 +1065,72 @@ $editor_empty_filtered = mcp_call( 'search-workspace', array( 'q' => 'workshop38
 mcp_assert( 0 === $editor_empty_filtered['total'] && 'filters_active' === ( $editor_empty_filtered['recovery']['reason'] ?? '' ), '#35 filtered empty search identifies active filters (#385)' );
 $editor_recovery_ids = array_column( $editor_empty_filtered['recovery']['suggestions'], 'id' );
 mcp_assert( in_array( 'clear-filters', $editor_recovery_ids, true ) && in_array( 'create-page', $editor_recovery_ids, true ) && in_array( 'browse-wiki', $editor_recovery_ids, true ), '#35 editor empty-search recovery offers broadening, wiki, and create-page (#385)' );
+
+// #418 Unmatched wiki query: compare MCP search-workspace, direct REST /search, and follow-up get-wiki-index across roles and denied callers.
+$admin_wiki_mcp  = mcp_call( 'search-workspace', array( 'q' => 'wiki' ) );
+$admin_wiki_rest = wp_mem_mcp_request( 'GET', '/search', array( 'q' => 'wiki' ) );
+mcp_assert( 0 === $admin_wiki_mcp['total'] && $admin_wiki_mcp['recovery'] === $admin_wiki_rest['recovery'], '#35 (#418) admin unmatched wiki recovery matches between MCP and direct REST' );
+$admin_wiki_ids = array_column( $admin_wiki_mcp['recovery']['suggestions'], 'id' );
+mcp_assert( 1 === count( array_keys( $admin_wiki_ids, 'browse-wiki', true ) ), '#35 (#418) admin unmatched wiki recovery offers browse-wiki exactly once' );
+mcp_assert( in_array( 'create-page', $admin_wiki_ids, true ) && in_array( 'help', $admin_wiki_ids, true ), '#35 (#418) admin unmatched wiki recovery retains create-page and help' );
+$admin_wiki_index_followup = mcp_call( 'get-wiki-index' );
+mcp_assert( is_array( $admin_wiki_index_followup['sections'] ?? null ), '#35 (#418) admin can follow browse-wiki suggestion via get-wiki-index' );
+
+wp_set_current_user( 3 );
+$reader_wiki_mcp  = mcp_call( 'search-workspace', array( 'q' => 'wiki' ) );
+$reader_wiki_rest = wp_mem_mcp_request( 'GET', '/search', array( 'q' => 'wiki' ) );
+mcp_assert( 0 === $reader_wiki_mcp['total'] && $reader_wiki_mcp['recovery'] === $reader_wiki_rest['recovery'], '#35 (#418) reader unmatched wiki recovery matches between MCP and direct REST' );
+$reader_wiki_ids = array_column( $reader_wiki_mcp['recovery']['suggestions'], 'id' );
+mcp_assert( 1 === count( array_keys( $reader_wiki_ids, 'browse-wiki', true ) ), '#35 (#418) reader unmatched wiki recovery offers browse-wiki exactly once' );
+mcp_assert( ! in_array( 'create-page', $reader_wiki_ids, true ) && in_array( 'help', $reader_wiki_ids, true ), '#35 (#418) reader unmatched wiki recovery omits create-page and keeps help' );
+mcp_assert( ! str_contains( wp_json_encode( $reader_wiki_mcp ), 'Executive Migration Plan' ) && ! str_contains( wp_json_encode( $reader_wiki_rest ), 'Batch36 Private Item' ), '#35 (#418) reader unmatched wiki recovery never discloses restricted titles' );
+$reader_wiki_index_followup = mcp_call( 'get-wiki-index' );
+mcp_assert( ! str_contains( wp_json_encode( $reader_wiki_index_followup ), 'Executive Migration Plan' ), '#35 (#418) reader follow-up get-wiki-index never discloses restricted titles' );
+
+// Denied access checks: unauthenticated caller and account without read capability are denied on search-workspace and get-wiki-index.
+wp_set_current_user( 0 );
+mcp_denied( 'search-workspace', array( 'q' => 'wiki' ) );
+mcp_denied( 'get-wiki-index' );
+
+wp_set_current_user( 1 );
+$no_read_uid = wp_insert_user(
+	array(
+		'user_login' => 'noread418',
+		'user_pass'  => wp_generate_password( 16, true ),
+		'user_email' => 'noread418@example.test',
+		'role'       => '',
+	)
+);
+mcp_assert( ! is_wp_error( $no_read_uid ) && $no_read_uid > 0, '#35 (#418) created user without read capability' );
+wp_set_current_user( (int) $no_read_uid );
+mcp_assert( 403 === mcp_response( 'search-workspace', array( 'q' => 'wiki' ) )->get_status(), '#35 (#418) account without read capability is denied search-workspace via Abilities REST' );
+mcp_assert( 403 === mcp_response( 'get-wiki-index', array() )->get_status(), '#35 (#418) account without read capability is denied get-wiki-index via Abilities REST' );
+$no_read_direct_rest = wp_mem_mcp_request( 'GET', '/search', array( 'q' => 'wiki' ) );
+mcp_assert( is_wp_error( $no_read_direct_rest ) && 403 === (int) ( $no_read_direct_rest->get_error_data()['status'] ?? 0 ), '#35 (#418) account without read capability is denied direct REST /search' );
+if ( function_exists( 'mcp_adapter_execute' ) ) {
+	$no_read_mcp_req = new WP_REST_Request( 'POST', '/mcp/mcp-adapter-default-server' );
+	$no_read_mcp_req->set_header( 'Content-Type', 'application/json' );
+	$no_read_mcp_req->set_body( wp_json_encode( array( 'jsonrpc' => '2.0', 'id' => 1, 'method' => 'initialize', 'params' => (object) array() ) ) );
+	mcp_assert( 403 === rest_do_request( $no_read_mcp_req )->get_status(), '#35 (#418) account without read capability is denied MCP adapter session initialization' );
+}
+
+// Reader cannot act on excluded creation or private document destinations via Abilities REST or MCP.
+wp_set_current_user( 3 );
+mcp_denied( 'create-document', array( 'title' => 'Unauthorized from empty wiki search' ), 403 );
+mcp_denied( 'get-document', array( 'pageId' => $priv_mig_id ), 403 );
+
+wp_set_current_user( 1 );
+$no_wiki_recovery = wp_mem_commands_build_search_recovery(
+	array(
+		'query'          => 'wiki',
+		'type'           => 'all',
+		'accessibleDocs' => 1,
+		'accessibleDbs'  => 0,
+		'canCreatePage'  => false,
+		'canBrowseWiki'  => false,
+	)
+);
+mcp_assert( ! in_array( 'browse-wiki', array_column( $no_wiki_recovery['suggestions'], 'id' ), true ), '#35 (#418) recovery helper omits browse-wiki when wiki destination is unavailable' );
 mcp_feature( 36 );
 
 // ---------------------------------------------------------------------------

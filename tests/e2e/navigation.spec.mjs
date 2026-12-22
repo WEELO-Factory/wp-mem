@@ -1335,7 +1335,7 @@ test('#35 searches across pages, comments, and database records and opens a matc
     await expect(page.locator('#wm-content h1')).toHaveText('Cutover Runbook');
 });
 
-test('#35 enforces permissions in workspace search and offers safe empty-search recovery (#385)', async ({
+test('#35 enforces permissions in workspace search and offers safe empty-search recovery (#385, #418)', async ({
     page,
     site,
 }) => {
@@ -1348,6 +1348,15 @@ test('#35 enforces permissions in workspace search and offers safe empty-search 
         content: 'Secret migration approval details.',
     });
     await site.createPage('Payroll Schedule', '<p>Annual payroll numbers.</p>', { status: 'private' });
+    const privateWikiRootId = await site.createPage('Restricted Handbook Root', '<p>Private root.</p>', {
+        status: 'private',
+    });
+    await site.createPage('Confidential HR Policy', '<p>Private policy details.</p>', {
+        status: 'private',
+        parent: privateWikiRootId,
+        meta: { _wp_mem_wiki_category: 'policy' },
+    });
+    await site.post('/wp-mem/v1/wiki/root', { root_page_id: privateWikiRootId });
     const createdDb = await site.post('/wp-mem/v1/databases', { title: 'Ops Tracker' });
     const dbId = createdDb.database?.id ?? createdDb.id;
     await site.post('/wp-mem/v1/capture', {
@@ -1356,6 +1365,22 @@ test('#35 enforces permissions in workspace search and offers safe empty-search 
         text: 'Internal migration task details.',
         databaseId: dbId,
     });
+
+    async function focusRecoveryItemByKeyboard(searchInput, menu, targetItem) {
+        await searchInput.focus();
+        await searchInput.press('ArrowDown');
+        const count = await menu.getByRole('menuitem').count();
+        for (let step = 0; step < count; step += 1) {
+            if (await targetItem.evaluate((node) => node === document.activeElement)) {
+                return;
+            }
+            await searchInput.page().keyboard.press('ArrowDown');
+        }
+    }
+
+    const adminWikiRest = await site.api('GET', '/wp-mem/v1/search?q=wiki');
+    expect(adminWikiRest.total).toBe(0);
+    expect(adminWikiRest.recovery?.suggestions?.filter((item) => item.id === 'browse-wiki')).toHaveLength(1);
 
     await site.open(page, 'home');
     await page.locator('#wm-sidebar [data-wm-action="search"]').click();
@@ -1367,11 +1392,31 @@ test('#35 enforces permissions in workspace search and offers safe empty-search 
     await expect(adminResults).toContainText('Executive Migration Plan');
     await expect(adminResults).toContainText('Private Migration Task');
 
-    // #385 Empty search for an editor offers broadening, accessible browsing, and starting a new page.
+    // #418 Unmatched wiki query surfaces Team Wiki exactly once and opens #/wiki via keyboard activation.
+    await adminSearch.fill('wiki');
+    await expect(adminResults).toContainText('No matching results.');
+    const adminWikiItems = adminResults.getByRole('menuitem', { name: /wiki/i });
+    await expect(adminWikiItems).toHaveCount(1);
+    await expect(adminWikiItems.first()).toContainText('Team Wiki');
+    await expect(adminResults.getByRole('menuitem', { name: 'Show all accessible items' })).toBeVisible();
+    await expect(adminResults.getByRole('menuitem', { name: 'Start a new page' })).toBeVisible();
+    await expect(adminResults.getByRole('menuitem', { name: 'Open Workspace help' })).toBeVisible();
+    await focusRecoveryItemByKeyboard(adminSearch, adminResults, adminWikiItems.first());
+    await expect(adminWikiItems.first()).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(adminModal).toHaveCount(0);
+    await expect(page).toHaveURL(/#\/wiki$/);
+    await expect(page.locator('[data-wp-mem-wiki-index] h1')).toHaveText('Team Wiki');
+    await expect(page.locator('[data-wp-mem-wiki-index]')).toContainText('Confidential HR Policy');
+
+    // #385/#418 Non-wiki unmatched query offers broadening, accessible browsing (including Team Wiki once), and page creation.
+    await page.locator('#wm-sidebar [data-wm-action="search"]').click();
+    await expect(adminModal).toBeVisible();
     await adminSearch.fill('workshop385transfer');
     await expect(adminResults).toContainText('No matching results.');
     await expect(adminResults.getByRole('menuitem', { name: 'Show all accessible items' })).toBeVisible();
     await expect(adminResults.getByRole('menuitem', { name: 'Browse databases' })).toBeVisible();
+    await expect(adminResults.getByRole('menuitem', { name: /wiki/i })).toHaveCount(1);
     await expect(adminResults.getByRole('menuitem', { name: 'Start a new page' })).toBeVisible();
     await expect(adminResults.getByRole('menuitem', { name: 'Open Workspace help' })).toBeVisible();
     await adminResults.getByRole('menuitem', { name: 'Show all accessible items' }).click();
@@ -1379,6 +1424,19 @@ test('#35 enforces permissions in workspace search and offers safe empty-search 
     await expect(adminResults).toContainText('Public Migration Guide');
 
     const readerPage = await site.login('reader');
+    const readerNonce = await (await readerPage.request.get('/wp-admin/admin-ajax.php?action=rest-nonce')).text();
+    const readerWikiRestResponse = await readerPage.request.fetch('/', {
+        method: 'GET',
+        params: { rest_route: '/wp-mem/v1/search', q: 'wiki' },
+        headers: { 'X-WP-Nonce': readerNonce },
+    });
+    expect(readerWikiRestResponse.status()).toBe(200);
+    const readerWikiRest = await readerWikiRestResponse.json();
+    expect(readerWikiRest.total).toBe(0);
+    expect(readerWikiRest.recovery?.suggestions?.filter((item) => item.id === 'browse-wiki')).toHaveLength(1);
+    expect(readerWikiRest.recovery?.suggestions?.some((item) => item.id === 'create-page')).toBe(false);
+    expect(JSON.stringify(readerWikiRest)).not.toMatch(/Restricted Handbook Root|Confidential HR Policy|Payroll Schedule|Executive Migration Plan/);
+
     await site.open(readerPage, 'home');
     await readerPage.locator('#wm-sidebar [data-wm-action="search"]').click();
     const readerModal = readerPage.getByRole('dialog', { name: 'Search workspace' });
@@ -1391,16 +1449,78 @@ test('#35 enforces permissions in workspace search and offers safe empty-search 
     await expect(readerResults).not.toContainText('Secret migration approval');
     await expect(readerResults).not.toContainText('Private Migration Task');
 
-    // #385 Empty search for a reader offers safe recovery without leaking private pages or creation actions.
+    // #418 Unmatched wiki query for restricted reader shows Team Wiki once, hides create/restricted titles, and opens filtered #/wiki by keyboard.
+    await readerSearch.fill('wiki');
+    await expect(readerResults).toContainText('No matching results.');
+    await expect(readerResults).not.toContainText('Restricted Handbook Root');
+    await expect(readerResults).not.toContainText('Confidential HR Policy');
+    await expect(readerResults).not.toContainText('Executive Migration Plan');
+    await expect(readerResults.getByRole('menuitem', { name: 'Start a new page' })).toHaveCount(0);
+    const readerWikiItems = readerResults.getByRole('menuitem', { name: /wiki/i });
+    await expect(readerWikiItems).toHaveCount(1);
+    await focusRecoveryItemByKeyboard(readerSearch, readerResults, readerWikiItems.first());
+    await expect(readerWikiItems.first()).toBeFocused();
+    await readerPage.keyboard.press('Enter');
+    await expect(readerModal).toHaveCount(0);
+    await expect(readerPage).toHaveURL(/#\/wiki$/);
+    const readerWiki = readerPage.locator('[data-wp-mem-wiki-index]');
+    await expect(readerWiki.locator('h1')).toHaveText('Team Wiki');
+    await expect(readerWiki.locator('[data-wp-mem-wiki-total]')).toHaveText('0');
+    await expect(readerWiki).toContainText('No accessible wiki root page is configured.');
+    await expect(readerWiki).not.toContainText('Restricted Handbook Root');
+    await expect(readerWiki).not.toContainText('Confidential HR Policy');
+
+    // #385/#418 Non-wiki unmatched query for reader offers safe recovery without leaking private pages or creation actions.
+    await readerPage.locator('#wm-sidebar [data-wm-action="search"]').click();
+    await expect(readerModal).toBeVisible();
     await readerSearch.fill('payroll');
     await expect(readerResults).toContainText('No matching results.');
     await expect(readerResults).not.toContainText('Payroll Schedule');
     await expect(readerResults).not.toContainText('Executive Migration Plan');
     await expect(readerResults.getByRole('menuitem', { name: 'Show all accessible items' })).toBeVisible();
+    await expect(readerResults.getByRole('menuitem', { name: /wiki/i })).toHaveCount(1);
     await expect(readerResults.getByRole('menuitem', { name: 'Start a new page' })).toHaveCount(0);
     await expect(readerResults.getByRole('menuitem', { name: /Public Migration Guide/ })).toBeVisible();
     await readerResults.getByRole('menuitem', { name: 'Show all accessible items' }).click();
     await expect(readerResults).toContainText('Public Migration Guide');
+
+    // #418 When the server omits Team Wiki or returns an unavailable suggestion, Search hides unavailable actions.
+    const routePattern = (url) => decodeURIComponent(url.href).includes('/wp-mem/v1/search') && decodeURIComponent(url.href).includes('unavailablewiki418');
+    await readerPage.route(routePattern, async (route) => {
+        await route.fulfill({
+            status: 200,
+            contentType: 'application/json',
+            body: JSON.stringify({
+                query: 'unavailablewiki418',
+                filters: { type: 'all', author: 0, from: '', to: '' },
+                total: 0,
+                limit: 25,
+                offset: 0,
+                hasMore: false,
+                results: [],
+                authors: [],
+                recovery: {
+                    reason: 'query_no_match',
+                    accessibleCount: 1,
+                    message: 'No matching results in content you can access.',
+                    suggestions: [
+                        { id: 'clear-query', label: 'Show all accessible items', ability: 'wp-mem/search-workspace' },
+                        { id: 'unknown-destination', label: 'Unavailable tool', ability: 'wp-mem/unknown' },
+                        { id: 'create-page', label: 'Start a new page', ability: 'wp-mem/create-document' },
+                        { id: 'help', label: 'Open Workspace help', ability: 'wp-mem/get-workspace-help' },
+                    ],
+                },
+            }),
+        });
+    });
+    await readerSearch.fill('unavailablewiki418');
+    await expect(readerResults).toContainText('No matching results.');
+    await expect(readerResults.getByRole('menuitem', { name: /wiki/i })).toHaveCount(0);
+    await expect(readerResults.getByRole('menuitem', { name: /Unavailable tool/i })).toHaveCount(0);
+    await expect(readerResults.getByRole('menuitem', { name: 'Start a new page' })).toHaveCount(0);
+    await expect(readerResults.getByRole('menuitem', { name: 'Show all accessible items' })).toBeVisible();
+    await expect(readerResults.getByRole('menuitem', { name: 'Open Workspace help' })).toBeVisible();
+    await readerPage.unroute(routePattern);
 });
 
 test('#35 opens Discuss focused on the matching comment while pages and records keep Discuss closed', async ({
