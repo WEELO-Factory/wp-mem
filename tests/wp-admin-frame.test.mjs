@@ -1,9 +1,19 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { isWorkspaceEmpty } from '../src/admin/frame.mjs';
+import { creationActions, isWorkspaceEmpty } from '../src/admin/frame.mjs';
 import { casesFor } from './support/unit.mjs';
 
 const check = casesFor('admin/frame');
+
+test('#29 Create keeps page, post and database access independent and capture tied to pages', () => {
+    assert.deepEqual(creationActions({}), []);
+    assert.deepEqual(creationActions({ canCreatePost: true }), ['new-post']);
+    assert.deepEqual(creationActions({}, true), ['new-database']);
+    assert.deepEqual(creationActions({ canCreate: true }), ['new', 'capture']);
+    assert.deepEqual(creationActions({ canCreate: true, canCreatePost: true }, true), [
+        'new', 'new-post', 'new-database', 'capture',
+    ]);
+});
 
 test('#30 an empty workspace requires both permission-filtered lists to have loaded successfully', () => {
     const tree = { pages: [] };

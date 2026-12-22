@@ -1874,7 +1874,7 @@ function wp_mem_mcp_navigation_get_workspace_help( array $input ): array {
 	}
 
 	$wiki_steps     = array(
-		'Open WordPress admin at the bottom of the sidebar, then choose Pages → Team Wiki to browse readable guides, policies, and decisions.',
+		'Choose Team Wiki above Databases in the sidebar to browse guides, policies, and decisions you can read.',
 		'Each wiki entry shows its readable path and current verification status (Verified or Needs review).',
 	);
 	$wiki_abilities = array( 'wp-mem/get-wiki-index' );
@@ -1902,7 +1902,7 @@ function wp_mem_mcp_navigation_get_workspace_help( array $input ): array {
 				'summary'    => 'Bring existing content into the workspace, export pages, or recover trash.',
 				'keywords'   => array( 'import', 'export', 'upload', 'markdown', 'html', 'csv', 'zip', 'trash', 'recover', 'tools' ),
 				'steps'      => array(
-					'Choose Import or Trash from the sidebar.',
+					'Choose Import from the menu under your name. Find Trash below Databases in the sidebar.',
 					'Import accepts Markdown (.md), plain text (.txt), CSV files (into databases with column type mapping), and Notion ZIP archives.',
 					'Use the page header actions to export an individual page or database view.',
 					'Use WordPress admin at the bottom of the sidebar whenever you need native wp-admin tools.',

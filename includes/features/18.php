@@ -611,7 +611,7 @@ if ( function_exists( 'add_action' ) ) {
 function wp_mem_feature_18_control() {
 	$active = wp_mem_feature_18_is_high_contrast_enabled();
 	?>
-	<form action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" method="post">
+	<form id="wp-mem-contrast-form" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" method="post">
 		<input type="hidden" name="action" value="wp_mem_set_high_contrast">
 		<input type="hidden" name="wp_mem_contrast" value="<?php echo $active ? 'standard' : 'high'; ?>">
 		<input type="hidden" name="wp_mem_return_hash" value="">

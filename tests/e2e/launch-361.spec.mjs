@@ -4,7 +4,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, unlinkSync } from 'node:
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { test, expect } from './fixtures.mjs';
+import { test, expect, openAccountMenu } from './fixtures.mjs';
 import { PNG_BYTES } from './media.mjs';
 
 // Distinct second valid 1x1 PNG so two same-named uploads can be verified byte-for-byte.
@@ -125,7 +125,7 @@ test('#361 owner downloads a complete offline workspace archive with nested page
 	const taskRecId = taskRec.record?.id ?? taskRec.id;
 
 	// Trigger portable export through the workspace sidebar UI.
-	const exportBtn = page.locator('#wm-sidebar button[data-wm-action="workspace-export"]');
+	const exportBtn = (await openAccountMenu(page)).getByRole('menuitem', { name: 'Export workspace', exact: true });
 	await expect(exportBtn).toBeVisible();
 	await exportBtn.click();
 
@@ -211,7 +211,7 @@ test('#361 non-owner member cannot see export controls, initiate an export, or r
 		for (const memberRole of ['editor', 'reader']) {
 			const memberPage = await site.login(memberRole);
 			await site.open(memberPage);
-			await expect(memberPage.locator('#wm-sidebar button[data-wm-action="workspace-export"]')).toHaveCount(0);
+			await expect((await openAccountMenu(memberPage)).getByRole('menuitem', { name: 'Export workspace', exact: true })).toHaveCount(0);
 
 			const statuses = await memberPage.evaluate(async (id) => {
 				const nonce = window.wpMemConfig?.nonce || '';
@@ -276,7 +276,7 @@ test('#361 missing attachment file produces an explicitly incomplete archive war
 	expect(existsSync(diskPath)).toBe(true);
 	unlinkSync(diskPath);
 
-	await page.locator('#wm-sidebar button[data-wm-action="workspace-export"]').click();
+	await (await openAccountMenu(page)).getByRole('menuitem', { name: 'Export workspace', exact: true }).click();
 	const dialog = page.getByRole('dialog', { name: 'Export workspace' });
 	await expect(dialog).toBeVisible();
 	await dialog.getByRole('button', { name: 'Generate export' }).click();
@@ -367,7 +367,7 @@ test('#361 opens exported archive offline in Chromium with canonical private tit
 	expect(liveNestedDoc.title).toBe('Private Ops Plan');
 
 	// Generate and download portable export through the UI.
-	await page.locator('#wm-sidebar button[data-wm-action="workspace-export"]').click();
+	await (await openAccountMenu(page)).getByRole('menuitem', { name: 'Export workspace', exact: true }).click();
 	const exportDialog = page.getByRole('dialog', { name: 'Export workspace' });
 	await expect(exportDialog).toBeVisible();
 	await expect(exportDialog).toContainText('wp-mem-workspace-export');
@@ -434,7 +434,7 @@ test('#361 opens exported archive offline in Chromium with canonical private tit
 
 	// Guard: uploading this portable export to the Notion ZIP importer must fail with format guidance and create no pages.
 	const pagesBefore = (await site.api('GET', '/wp-mem/v1/tree')).pages.length;
-	await page.locator('#wm-sidebar button[data-wm-action="import"]').click();
+	await (await openAccountMenu(page)).getByRole('menuitem', { name: 'Import', exact: true }).click();
 	const importDialog = page.getByRole('dialog', { name: 'Import' });
 	await expect(importDialog).toBeVisible();
 	const [chooser] = await Promise.all([

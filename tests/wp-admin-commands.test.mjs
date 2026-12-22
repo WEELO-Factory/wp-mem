@@ -1300,8 +1300,8 @@ test('#39 help role and topic matrix aligns visible controls, includes wiki guid
         editorTopics.map((t) => t.id),
         ['editing', 'search', 'capture', 'sharing', 'wiki', 'imports', 'shortcuts']
     );
-    assert.match(editorTopics.find((t) => t.id === 'imports').steps.join(' '), /Choose Import.*CSV.*Notion ZIP/);
-    assert.match(editorTopics.find((t) => t.id === 'wiki').steps.join(' '), /Team Wiki.*Verified.*Needs review/);
+    assert.match(editorTopics.find((t) => t.id === 'imports').steps.join(' '), /Import from the menu under your name.*Trash below Databases.*CSV.*Notion ZIP/);
+    assert.match(editorTopics.find((t) => t.id === 'wiki').steps.join(' '), /Team Wiki above Databases.*Verified.*Needs review/);
     assert.equal(
         editorTopics.find((t) => t.id === 'shortcuts').shortcuts.some((s) => s.label.includes('Quick capture')),
         true

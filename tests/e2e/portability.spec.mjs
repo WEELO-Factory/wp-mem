@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
-import { saveEditor, test, expect } from './fixtures.mjs';
+import { saveEditor, test, expect, openAccountMenu } from './fixtures.mjs';
 import { PDF_BYTES, PNG_BYTES } from './media.mjs';
 
 const TINY_PNG = Buffer.from(
@@ -34,7 +34,7 @@ function buildZip(entries) {
 }
 
 async function openImportDialog(page) {
-    await page.locator('#wm-sidebar button[data-wm-action="import"]').click();
+    await (await openAccountMenu(page)).getByRole('menuitem', { name: 'Import', exact: true }).click();
     const dialog = page.getByRole('dialog', { name: 'Import' });
     await expect(dialog).toBeVisible();
     return dialog;
@@ -558,7 +558,7 @@ test('#70 preserves same-name sibling pages, reports ambiguous folders, and enfo
     // Read-only subscriber sees no Import control and is rejected by the REST importer endpoints.
     const readerPage = await site.login('reader');
     await site.open(readerPage);
-    await expect(readerPage.locator('#wm-sidebar button[data-wm-action="import"]')).toHaveCount(0);
+    await expect((await openAccountMenu(readerPage)).getByRole('menuitem', { name: 'Import', exact: true })).toHaveCount(0);
 
     const readerStatus = await readerPage.evaluate(async (bytes) => {
         const results = {};

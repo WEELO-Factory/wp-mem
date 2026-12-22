@@ -7,6 +7,21 @@ import { createInterface } from 'node:readline';
 
 export { expect };
 
+export async function openAccountMenu(page) {
+    await page.locator('#wm-sidebar #wp-mem-account-control').click();
+    const menu = page.getByRole('menu', { name: 'Account menu' });
+    await expect(menu).toBeVisible();
+    return menu;
+}
+
+export async function openAccountDialog(page) {
+    const menu = await openAccountMenu(page);
+    await menu.getByRole('menuitem', { name: 'Account', exact: true }).click();
+    const dialog = page.getByRole('dialog', { name: 'Account' });
+    await expect(dialog).toBeVisible();
+    return dialog;
+}
+
 // Core delays focus and preselects the password field after a password
 // reset. Wait for the correct field before Playwright types.
 export async function fillFreshLogin(page, username, password = process.env.WP_MEM_E2E_PASSWORD) {

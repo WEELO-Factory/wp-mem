@@ -1121,7 +1121,7 @@ function wp_mem_login_filter_login_url( $login_url, $redirect, $force_reauth ) {
 
 /**
  * Render a discoverable password recovery action inside the workspace's
- * server-rendered `#wp-mem-switch` footer (moved into `#wm-admin` by the shell).
+ * server-rendered footer and the account menu.
  *
  * @return void
  */
@@ -1133,7 +1133,7 @@ function wp_mem_login_render_recovery_link() {
 	if ( '' === $url ) {
 		return;
 	}
-	echo '<p class="wp-mem-recovery-action"><a href="' . esc_url( $url ) . '">'
+	echo '<p class="wp-mem-recovery-action"><a data-wm-account-link="password" href="' . esc_url( $url ) . '">'
 		. esc_html__( 'Reset password', 'wp-mem' )
 		. '</a></p>';
 }

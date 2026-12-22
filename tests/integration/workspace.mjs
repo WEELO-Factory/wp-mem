@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs';
 import { setImmediate } from 'node:timers/promises';
 // Mount the same modules as the plugin. Only REST and platform APIs absent from jsdom are simulated.
 const dom = new JSDOM(
-    '<!doctype html><html><body class="wp-mem-workspace wp-core-ui"><div id="wp-mem-root"></div><div id="wp-mem-switch"><form method="post"><button>WordPress admin</button></form></div></body></html>',
+    '<!doctype html><html><body class="wp-mem-workspace wp-core-ui"><div id="wp-mem-root"></div><div id="wp-mem-switch"><form id="wp-mem-native-form" method="post"><button>WordPress admin</button></form></div></body></html>',
     { url: 'https://demo.invalid/notes/review/', pretendToBeVisual: true }
 );
 const w = dom.window;
@@ -248,7 +248,7 @@ try {
     await settle();
     assert.equal(location.href, 'https://demo.invalid/notes/#/home');
     assert(document.body.classList.contains('wp-mem-ready'));
-    assert(q('#wm-admin #wp-mem-switch form button'));
+    assert.equal(q('#wm-admin [data-wm-switch="native"]').form, document.querySelector('#wp-mem-switch form'));
     assert(q('#wm-content').textContent.includes('Test'));
     assert(q('#wm-sidebar .components-button'));
     assert(q('#wm-content .components-card'));

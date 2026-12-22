@@ -1,4 +1,4 @@
-import { test, expect } from './fixtures.mjs';
+import { test, expect, openAccountMenu } from './fixtures.mjs';
 
 const UA_MAC_CHROME =
     'Mozilla/5.0 (Macintosh; Intel Mac OS X 14_5) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36';
@@ -22,7 +22,7 @@ async function openDeviceContext(browser, baseURL, user, userAgent) {
 
 async function openSessionsDialog(site, page) {
     await site.open(page, 'home');
-    await page.locator('#wm-sidebar [data-wm-action="sessions"]').click();
+    await (await openAccountMenu(page)).getByRole('menuitem', { name: 'Devices & sessions', exact: true }).click();
     const dialog = page.getByRole('dialog', { name: 'Devices & sessions' });
     await expect(dialog).toBeVisible();
     await expect(dialog.locator('[data-wm-session]').first()).toBeVisible();

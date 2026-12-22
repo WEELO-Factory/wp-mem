@@ -215,13 +215,13 @@ function wp_mem_switch_render_to_native_form() {
 
 	$action_url = function_exists( 'admin_url' ) ? admin_url( 'admin-post.php' ) : 'admin-post.php';
 
-	echo '<form method="post" action="' . esc_url( $action_url ) . '" class="wp-mem-switch-form">';
+	echo '<form id="wp-mem-native-form" method="post" action="' . esc_url( $action_url ) . '" class="wp-mem-switch-form">';
 	echo '<input type="hidden" name="action" value="' . esc_attr( WP_MEM_SWITCH_ACTION ) . '" />';
 	echo '<input type="hidden" name="target" value="native" />';
 	if ( function_exists( 'wp_nonce_field' ) ) {
 		wp_nonce_field( WP_MEM_SWITCH_NONCE_ACTION, '_wpnonce', false, true );
 	}
-	echo '<button type="submit" class="button button-secondary wp-mem-switch-button" data-wm-switch="native">'
+	echo '<button type="submit" class="button button-secondary wp-mem-switch-button">'
 		. esc_html__( 'WordPress admin', 'wp-mem' )
 		. '</button>';
 	echo '</form>';

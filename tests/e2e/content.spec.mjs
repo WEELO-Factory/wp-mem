@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { test, expect, saveEditor } from './fixtures.mjs';
+import { test, expect, saveEditor, openAccountDialog } from './fixtures.mjs';
 import { PNG_BYTES, PDF_BYTES, VIDEO_BYTES, WAV_BYTES } from './media.mjs';
 
 const abilityRoute = (slug) => '/wp-abilities/v1/abilities/wp-mem/' + slug + '/run';
@@ -1337,6 +1337,25 @@ test('#17 toggles the workspace sidebar via Ctrl or Cmd backslash from inside th
 // #18 – High-contrast reading and editing
 // ---------------------------------------------------------------------------
 
+async function toggleContrast(page, key) {
+    const account = await openAccountDialog(page);
+    const button = account.getByRole('button', { name: 'High contrast', exact: true });
+    if (key) {
+        await button.focus();
+        await expect(button).toBeFocused();
+    }
+    await Promise.all([page.waitForNavigation(), key ? page.keyboard.press(key) : button.click()]);
+}
+
+async function checkContrastSetting(page, enabled) {
+    const account = await openAccountDialog(page);
+    const button = account.getByRole('button', { name: 'High contrast', exact: true });
+    await expect(button).toBeVisible();
+    await expect(button).toHaveAttribute('aria-pressed', String(enabled));
+    await page.keyboard.press('Escape');
+    await expect(account).toBeHidden();
+}
+
 test('#18 toggles high-contrast mode across workspace reading and embedded editing without altering page content', async ({ page, site }) => {
     const rawContent = [
         '<!-- wp:paragraph --><p>Check service logs and <a href="https://example.test/runbook">open runbook</a>.</p><!-- /wp:paragraph -->',
@@ -1347,15 +1366,12 @@ test('#18 toggles high-contrast mode across workspace reading and embedded editi
 
     await site.open(page, `read/${id}`);
     await expect(page.locator('.wp-mem-reading-content a')).toBeVisible();
-    const contrastBtn = page
-        .locator('#wm-sidebar')
-        .getByRole('button', { name: 'High contrast', exact: true });
-    await expect(contrastBtn).toHaveAttribute('aria-pressed', 'false');
+    await checkContrastSetting(page, false);
 
-    // Enable explicit high-contrast mode via the workspace sidebar control.
-    await Promise.all([page.waitForNavigation(), contrastBtn.click()]);
+    // Enable explicit high-contrast mode from Account.
+    await toggleContrast(page);
     await expect(page.locator('#wm-sidebar')).toBeVisible();
-    await expect(contrastBtn).toHaveAttribute('aria-pressed', 'true');
+    await checkContrastSetting(page, true);
     await expect(page.locator('body')).toHaveClass(/wp-mem-high-contrast/);
 
     // Verify reading view tokens match WCAG AAA palette (#000 on #fff, #00c underlined links).
@@ -1400,9 +1416,9 @@ test('#18 toggles high-contrast mode across workspace reading and embedded editi
     expect(editorStyles.linkDecoration).toContain('underline');
 
     // Disable high-contrast mode and verify saved page content was never modified.
-    await Promise.all([page.waitForNavigation(), contrastBtn.click()]);
+    await toggleContrast(page);
     await expect(page.locator('#wm-sidebar')).toBeVisible();
-    await expect(contrastBtn).toHaveAttribute('aria-pressed', 'false');
+    await checkContrastSetting(page, false);
     await expect(page.locator('body')).not.toHaveClass(/wp-mem-high-contrast/);
 
     const afterPage = await site.api('GET', `/wp/v2/pages/${id}?context=edit`);
@@ -1417,10 +1433,7 @@ test('#18 responds to system prefers-contrast and forced-colors media preference
 
     await site.open(page, `read/${id}`);
     await expect(page.locator('.wp-mem-reading-content a')).toBeVisible();
-    const contrastBtn = page
-        .locator('#wm-sidebar')
-        .getByRole('button', { name: 'High contrast', exact: true });
-    await expect(contrastBtn).toHaveAttribute('aria-pressed', 'false');
+    await checkContrastSetting(page, false);
 
     // Emulate system prefers-contrast: more without turning on the explicit toggle.
     await page.emulateMedia({ contrast: 'more' });
@@ -1434,7 +1447,7 @@ test('#18 responds to system prefers-contrast and forced-colors media preference
     // Emulate system forced-colors: active and verify structural link underline and visible toggle.
     await page.emulateMedia({ contrast: 'no-preference', forcedColors: 'active' });
     await expect(readingLink).toHaveCSS('text-decoration-line', /underline/);
-    await expect(contrastBtn).toBeVisible();
+    await checkContrastSetting(page, false);
 });
 
 test('#18 stores high-contrast preference per user without affecting other accounts', async ({ page, site }) => {
@@ -1444,19 +1457,13 @@ test('#18 stores high-contrast preference per user without affecting other accou
     );
 
     await site.open(page, `read/${id}`);
-    const adminBtn = page
-        .locator('#wm-sidebar')
-        .getByRole('button', { name: 'High contrast', exact: true });
-    await Promise.all([page.waitForNavigation(), adminBtn.click()]);
-    await expect(adminBtn).toHaveAttribute('aria-pressed', 'true');
+    await toggleContrast(page);
+    await checkContrastSetting(page, true);
 
     // Editor signs in separately and should still see standard mode by default.
     const editorPage = await site.login('editor');
     await site.open(editorPage, `read/${id}`);
-    const editorBtn = editorPage
-        .locator('#wm-sidebar')
-        .getByRole('button', { name: 'High contrast', exact: true });
-    await expect(editorBtn).toHaveAttribute('aria-pressed', 'false');
+    await checkContrastSetting(editorPage, false);
     await expect(editorPage.locator('body')).not.toHaveClass(/wp-mem-high-contrast/);
 });
 
@@ -1469,8 +1476,7 @@ test('#18 preserves readable high-contrast colors on multi-selected nested block
     const id = await site.createPage('Nested Multi-Select Contrast', content);
 
     await site.open(page, `read/${id}`);
-    const contrastBtn = page.locator('#wm-sidebar').getByRole('button', { name: 'High contrast', exact: true });
-    await Promise.all([page.waitForNavigation(), contrastBtn.click()]);
+    await toggleContrast(page);
     await expect(page.locator('body')).toHaveClass(/wp-mem-high-contrast/);
 
     // Verify workspace toolbar and dialog meet >= 7:1 contrast in explicit high-contrast mode.
@@ -1586,9 +1592,8 @@ test('#18 keeps the active reader, embedded editor, document anchor and calendar
     // Toggle High contrast ON from reader -> stays on #/read/<id> instead of returning to Home.
     await site.open(page, `read/${id}`);
     await expect(page.locator('#wm-content h1')).toHaveText('Contrast Route Persistence');
-    const contrastBtn = page.locator('#wm-sidebar').getByRole('button', { name: 'High contrast', exact: true });
 
-    await Promise.all([page.waitForNavigation(), contrastBtn.click()]);
+    await toggleContrast(page);
     await expect(page.locator('#wm-sidebar')).toBeVisible();
     await expect(page).toHaveURL(new RegExp(`#/read/${id}$`));
     await expect(page.locator('#wm-content h1')).toHaveText('Contrast Route Persistence');
@@ -1600,7 +1605,7 @@ test('#18 keeps the active reader, embedded editor, document anchor and calendar
     const embedFrame = page.frameLocator('iframe.wm-editor');
     await expect(embedFrame.frameLocator('iframe[name="editor-canvas"]').getByText('Route persistence document.')).toBeVisible();
 
-    await Promise.all([page.waitForNavigation(), contrastBtn.click()]);
+    await toggleContrast(page);
     await expect(page.locator('#wm-sidebar')).toBeVisible();
     await expect(page).toHaveURL(new RegExp(`#/edit/${id}$`));
     await expect(page.locator('body')).not.toHaveClass(/wp-mem-high-contrast/);
@@ -1612,10 +1617,10 @@ test('#18 keeps the active reader, embedded editor, document anchor and calendar
     await page.goto(`/?page_id=${id}#section-anchor`);
     await expect(page.locator('#wm-sidebar')).toBeVisible();
     await expect(page.locator('#section-anchor')).toBeVisible();
-    await Promise.all([page.waitForNavigation(), contrastBtn.click()]);
+    await toggleContrast(page);
     await expect(page).toHaveURL(new RegExp(`page_id=${id}#section-anchor$`));
     await expect(page.locator('body')).toHaveClass(/wp-mem-high-contrast/);
-    await Promise.all([page.waitForNavigation(), contrastBtn.click()]);
+    await toggleContrast(page);
     await expect(page).toHaveURL(new RegExp(`page_id=${id}#section-anchor$`));
     await expect(page.locator('body')).not.toHaveClass(/wp-mem-high-contrast/);
 
@@ -1683,13 +1688,11 @@ test('#18 keeps the active reader, embedded editor, document anchor and calendar
     await expect(calendar).not.toContainText('December sync');
 
     // Toggle High contrast ON using the keyboard (Enter).
-    await contrastBtn.focus();
-    await expect(contrastBtn).toBeFocused();
-    await Promise.all([page.waitForNavigation(), page.keyboard.press('Enter')]);
+    await toggleContrast(page, 'Enter');
 
     await expect(page.locator('#wm-sidebar')).toBeVisible();
     await expect(page).toHaveURL(expectedCalendarUrl);
-    await expect(contrastBtn).toHaveAttribute('aria-pressed', 'true');
+    await checkContrastSetting(page, true);
     await expect(page.locator('body')).toHaveClass(/wp-mem-high-contrast/);
     await expect(page.locator('#wm-content h1')).toHaveText('Release Calendar');
     await expect(janHeading).toBeVisible();
@@ -1708,7 +1711,7 @@ test('#18 keeps the active reader, embedded editor, document anchor and calendar
     await page.reload();
     await expect(page.locator('#wm-sidebar')).toBeVisible();
     await expect(page).toHaveURL(expectedCalendarUrl);
-    await expect(contrastBtn).toHaveAttribute('aria-pressed', 'true');
+    await checkContrastSetting(page, true);
     await expect(page.locator('body')).toHaveClass(/wp-mem-high-contrast/);
     await expect(page.locator('#wm-content h1')).toHaveText('Release Calendar');
     await expect(janHeading).toBeVisible();
@@ -1730,13 +1733,11 @@ test('#18 keeps the active reader, embedded editor, document anchor and calendar
     expect(focusInfo.outlineWidth).toBeGreaterThanOrEqual(3);
 
     // Toggle High contrast OFF using the keyboard (Space).
-    await contrastBtn.focus();
-    await expect(contrastBtn).toBeFocused();
-    await Promise.all([page.waitForNavigation(), page.keyboard.press('Space')]);
+    await toggleContrast(page, 'Space');
 
     await expect(page.locator('#wm-sidebar')).toBeVisible();
     await expect(page).toHaveURL(expectedCalendarUrl);
-    await expect(contrastBtn).toHaveAttribute('aria-pressed', 'false');
+    await checkContrastSetting(page, false);
     await expect(page.locator('body')).not.toHaveClass(/wp-mem-high-contrast/);
     await expect(page.locator('#wm-content h1')).toHaveText('Release Calendar');
     await expect(janHeading).toBeVisible();
@@ -1755,7 +1756,7 @@ test('#18 keeps the active reader, embedded editor, document anchor and calendar
     expect(apiOn.enabled).toBe(true);
     await page.reload();
     await expect(page).toHaveURL(expectedCalendarUrl);
-    await expect(contrastBtn).toHaveAttribute('aria-pressed', 'true');
+    await checkContrastSetting(page, true);
     await expect(page.locator('body')).toHaveClass(/wp-mem-high-contrast/);
     await expect(janHeading).toBeVisible();
     await expect(jan10).toContainText('January kickoff');
@@ -1767,7 +1768,7 @@ test('#18 keeps the active reader, embedded editor, document anchor and calendar
     expect(apiOff.enabled).toBe(false);
     await page.reload();
     await expect(page).toHaveURL(expectedCalendarUrl);
-    await expect(contrastBtn).toHaveAttribute('aria-pressed', 'false');
+    await checkContrastSetting(page, false);
     await expect(page.locator('body')).not.toHaveClass(/wp-mem-high-contrast/);
 
     // Open the January record via keyboard and confirm browser Back returns to January 2027.

@@ -533,30 +533,16 @@
         );
     }
 
-    function WorkspaceLauncher() {
-        const [open, setOpen] = useState(false);
+    function WorkspaceDialog({ onClose }) {
         return el(
-            wp.element.Fragment,
-            null,
-            el(
-                Button,
-                {
-                    variant: 'secondary',
-                    'data-wm-action': 'ownership-transfer',
-                    onClick: function () { setOpen(true); },
-                },
-                __('Transfer ownership', 'wp-mem')
-            ),
-            open && el(
-                Modal,
-                {
-                    title: __('Transfer workspace ownership', 'wp-mem'),
-                    size: 'medium',
-                    shouldCloseOnClickOutside: false,
-                    onRequestClose: function () { setOpen(false); },
-                },
-                el(OwnershipTransferFlow, { onClose: function () { setOpen(false); } })
-            )
+            Modal,
+            {
+                title: __('Transfer workspace ownership', 'wp-mem'),
+                size: 'medium',
+                shouldCloseOnClickOutside: false,
+                onRequestClose: onClose,
+            },
+            el(OwnershipTransferFlow, { onClose })
         );
     }
 
@@ -578,50 +564,13 @@
         );
     }
 
-    function mountWorkspace() {
-        let mountedHost = null;
-        let activeRoot = null;
-
-        const attach = function () {
-            let host = document.getElementById('wp-mem-ownership-trigger');
-            if (!host) {
-                const target = document.getElementById('wm-admin');
-                if (!target) {
-                    return;
-                }
-                host = document.createElement('div');
-                host.id = 'wp-mem-ownership-trigger';
-                host.style.marginTop = '8px';
-                target.append(host);
-            }
-            if (mountedHost === host) {
-                return;
-            }
-            if (activeRoot) {
-                try { activeRoot.unmount(); } catch (_err) {}
-                activeRoot = null;
-            }
-            mountedHost = host;
-            activeRoot = createRoot(host);
-            activeRoot.render(el(WorkspaceLauncher, null));
-        };
-
-        attach();
-        const observer = new MutationObserver(attach);
-        observer.observe(document.body, { childList: true, subtree: true });
-    }
-
-    const start = function () {
-        if (config.surface === 'admin') {
-            mountAdmin();
+    if (config.surface === 'workspace') {
+        config.Dialog = WorkspaceDialog;
+    } else if (config.surface === 'admin') {
+        if (document.readyState === 'loading') {
+            document.addEventListener('DOMContentLoaded', mountAdmin, { once: true });
         } else {
-            mountWorkspace();
+            mountAdmin();
         }
-    };
-
-    if (document.readyState === 'loading') {
-        document.addEventListener('DOMContentLoaded', start);
-    } else {
-        start();
     }
 })(window.wp);

@@ -5,7 +5,7 @@
         return;
     }
 
-    const { createElement, createRoot, useEffect, useRef, useState } = wp.element;
+    const { createElement, useEffect, useRef, useState } = wp.element;
     const { Button, Flex, Modal, Notice, RadioControl, TextControl } = wp.components;
     const apiFetch = wp.apiFetch;
     let latestAccount = window.wpMemAccountConfig && window.wpMemAccountConfig.initial;
@@ -18,30 +18,7 @@
         return mode === 'native' ? 'WordPress admin' : 'wp-mem workspace';
     }
 
-    function syncWorkspaceIdentity(account) {
-        if (!account || !account.displayName) {
-            return;
-        }
-
-        document.querySelectorAll('[data-wp-mem-account-display-name]').forEach((node) => {
-            node.textContent = account.displayName;
-        });
-
-        if (window.wpMemConfig) {
-            window.wpMemConfig.userName = account.displayName;
-        }
-
-        const heading = document.querySelector('#wm-content > .wm-screen > h1');
-        if (heading) {
-            const match = heading.textContent.match(/^(Good (?:morning|afternoon|evening))/);
-            const firstWord = account.displayName.trim().split(/\s+/)[0];
-            if (match && firstWord) {
-                heading.textContent = match[1] + ', ' + firstWord;
-            }
-        }
-    }
-
-    function AccountDialog({ open, onClose }) {
+    function AccountDialog({ onClose, onNameChange }) {
         const [account, setAccount] = useState(latestAccount);
         const [displayName, setDisplayName] = useState(latestAccount.displayName || '');
         const [openingPreference, setOpeningPreference] = useState(latestAccount.openingPreference || 'default');
@@ -52,9 +29,6 @@
         const fetchControllerRef = useRef(null);
 
         useEffect(() => {
-            if (!open) {
-                return;
-            }
             dirtyRef.current = false;
             setAccount(latestAccount);
             setDisplayName(latestAccount.displayName || '');
@@ -72,7 +46,7 @@
                     }
                     latestAccount = fresh;
                     setAccount(fresh);
-                    syncWorkspaceIdentity(fresh);
+                    onNameChange(fresh.displayName);
                     if (!dirtyRef.current) {
                         setDisplayName(fresh.displayName || '');
                         setOpeningPreference(fresh.openingPreference || 'default');
@@ -90,11 +64,7 @@
                     fetchControllerRef.current = null;
                 }
             };
-        }, [open]);
-
-        if (!open) {
-            return null;
-        }
+        }, [onNameChange]);
 
         const updateDisplayName = (value) => {
             dirtyRef.current = true;
@@ -139,7 +109,7 @@
                     setAccount(updated);
                     setDisplayName(updated.displayName || '');
                     setOpeningPreference(updated.openingPreference || 'default');
-                    syncWorkspaceIdentity(updated);
+                    onNameChange(updated.displayName);
                     setStatus('Account settings saved.');
                 })
                 .catch((err) => {
@@ -152,6 +122,9 @@
 
         const handoff = account.handoff || {};
         const siteDefaultText = modeLabel(account.siteDefaultMode);
+        const contrastForm = document.getElementById('wp-mem-contrast-form');
+        const hasChanges = displayName !== account.displayName ||
+            openingPreference !== (account.openingPreference || 'default');
 
         return createElement(
             Modal,
@@ -263,6 +236,18 @@
                         )
                     )
                 ),
+                contrastForm && createElement(
+                    Button,
+                    {
+                        variant: 'secondary',
+                        type: 'submit',
+                        form: contrastForm.id,
+                        'aria-pressed': document.body.classList.contains('wp-mem-high-contrast'),
+                        disabled: saving || hasChanges,
+                        onClick: () => { contrastForm.elements.wp_mem_return_hash.value = window.location.hash; },
+                    },
+                    'High contrast'
+                ),
                 createElement(
                     'section',
                     {
@@ -314,61 +299,6 @@
         );
     }
 
-    let openDialog = null;
-
-    function AccountApp() {
-        const [open, setOpen] = useState(false);
-
-        useEffect(() => {
-            openDialog = () => setOpen(true);
-            return () => {
-                openDialog = null;
-            };
-        }, []);
-
-        return createElement(AccountDialog, {
-            open,
-            onClose: () => setOpen(false),
-        });
-    }
-
-    function upgradeTrigger() {
-        const link = document.querySelector('#wp-mem-account-control [data-wp-mem-account-open]');
-        if (!link || link.tagName === 'BUTTON') {
-            return;
-        }
-        const button = document.createElement('button');
-        button.type = 'button';
-        button.className = link.className;
-        button.textContent = link.textContent;
-        button.setAttribute('data-wp-mem-account-open', '');
-        button.setAttribute('data-wm-action', 'account');
-        button.setAttribute('aria-haspopup', 'dialog');
-        link.replaceWith(button);
-    }
-
-    function mount() {
-        upgradeTrigger();
-        const host = document.createElement('div');
-        host.id = 'wp-mem-account-modal-root';
-        document.body.appendChild(host);
-        createRoot(host).render(createElement(AccountApp));
-
-        document.addEventListener('click', (event) => {
-            const trigger = event.target && event.target.closest('[data-wp-mem-account-open]');
-            if (!trigger) {
-                return;
-            }
-            event.preventDefault();
-            if (typeof openDialog === 'function') {
-                openDialog();
-            }
-        });
-    }
-
-    if (document.readyState === 'loading') {
-        document.addEventListener('DOMContentLoaded', mount, { once: true });
-    } else {
-        mount();
-    }
+    // The workspace owns the dialog so closing the menu or drawer cannot unmount it.
+    window.wpMemAccountConfig.Dialog = AccountDialog;
 })(window.wp);

@@ -1,4 +1,4 @@
-import { test, expect, fillFreshLogin } from './fixtures.mjs';
+import { test, expect, fillFreshLogin, openAccountMenu } from './fixtures.mjs';
 import { PDF_BYTES } from './media.mjs';
 
 const BLOCK = (text) => `<!-- wp:paragraph --><p>${text}</p><!-- /wp:paragraph -->`;
@@ -74,7 +74,7 @@ test('#357 fresh email recipient completes guest onboarding from captured mail, 
     await discuss.getByRole('button', { name: 'Close' }).click();
 
     // Sign out and return later using the newly established guest credentials.
-    await guest.locator('#wp-mem-switch').getByRole('link', { name: 'Log out' }).click();
+    await (await openAccountMenu(guest)).getByRole('menuitem', { name: 'Log out' }).click();
     await expect(guest.locator('#loginform')).toBeVisible();
     await fillFreshLogin(guest, guestEmail, guestPass);
     await guest.locator('#wp-submit').click();

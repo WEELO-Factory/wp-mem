@@ -1429,9 +1429,7 @@ function wp_mem_ownership_workspace_control() {
 		return;
 	}
 	$url = admin_url( 'users.php?page=wp-mem-ownership-transfer' );
-	echo '<div id="wp-mem-ownership-trigger" style="margin-top:8px;">';
-	echo '<a class="button button-secondary" href="' . esc_url( $url ) . '">' . esc_html__( 'Transfer ownership', 'wp-mem' ) . '</a>';
-	echo '</div>';
+	echo '<p><a data-wm-account-link="ownership-transfer" href="' . esc_url( $url ) . '">' . esc_html__( 'Transfer ownership', 'wp-mem' ) . '</a></p>';
 }
 
 /**

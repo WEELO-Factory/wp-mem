@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { test, expect } from './fixtures.mjs';
+import { test, expect, openAccountMenu } from './fixtures.mjs';
 
 const abilityRoute = (slug) => '/wp-abilities/v1/abilities/wp-mem/' + slug + '/run';
 
@@ -44,7 +44,7 @@ test('#356 administrator reviews a member, changes their role in the UI, and dem
 
     // Administrator reviews members in the UI and promotes reader from Subscriber to Editor.
     await site.open(page, 'home');
-    await page.locator('#wm-sidebar [data-wm-action="roles"]').click();
+    await (await openAccountMenu(page)).getByRole('menuitem', { name: 'Roles & access', exact: true }).click();
     await expect(page.locator('[data-wm-section="my-role"]')).toContainText('Owner (Administrator)');
     await expect(page.locator('[data-wm-section="member-roles"]')).toContainText('Workspace owners on this site: 1');
 

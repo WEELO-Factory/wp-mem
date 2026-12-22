@@ -1694,9 +1694,12 @@ mcp_assert( 1 === $share_search['total'] && 'sharing' === $share_search['topics'
 
 $import_search = mcp_call( 'get-workspace-help', array( 'query' => 'import' ) );
 mcp_assert( 1 === $import_search['total'] && 'imports' === $import_search['topics'][0]['id'], '#39 search for import finds imports topic' );
+$import_steps = implode( ' ', $import_search['topics'][0]['steps'] );
+mcp_assert( str_contains( $import_steps, 'Import from the menu under your name' ) && str_contains( $import_steps, 'Trash below Databases' ), '#39 help locates Import and Trash in the workspace' );
 
 $wiki_search = mcp_call( 'get-workspace-help', array( 'query' => 'wiki' ) );
 mcp_assert( 1 === $wiki_search['total'] && 'wiki' === $wiki_search['topics'][0]['id'], '#39 search for wiki finds team wiki topic' );
+mcp_assert( str_contains( implode( ' ', $wiki_search['topics'][0]['steps'] ), 'Team Wiki above Databases' ), '#39 help points directly to Team Wiki in the sidebar' );
 mcp_assert( in_array( 'wp-mem/review-wiki-page', $wiki_search['topics'][0]['registeredAbilities'], true ), '#39 editor wiki help includes review-wiki-page ability' );
 
 $step_search = mcp_call( 'get-workspace-help', array( 'query' => 'column type mapping' ) );
