@@ -1,6 +1,13 @@
-import { test, expect, openAccountDialog } from './fixtures.mjs';
+import { test, expect, openAccountDialog, openAccountMenu } from './fixtures.mjs';
 
 const abilityRoute = (slug) => '/wp-abilities/v1/abilities/wp-mem/' + slug + '/run';
+
+async function checkIdentity(page, identity) {
+    const menu = await openAccountMenu(page);
+    await expect(menu.getByText(identity, { exact: true })).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(menu).toBeHidden();
+}
 
 async function signInViaForm(page, username) {
     await page.goto('/wp-login.php');
@@ -21,7 +28,7 @@ test('#347 saves display name and opening preference from the workspace and sync
     site,
 }) => {
     await site.open(page, 'home');
-    await expect(page.locator('#wp-mem-account-control')).toContainText('admin');
+    await checkIdentity(page, 'admin - @admin');
 
     const dialog = await openAccountDialog(page);
     await expect(dialog.locator('[data-wp-mem-account-modal-username]')).toHaveText('admin');
@@ -35,18 +42,23 @@ test('#347 saves display name and opening preference from the workspace and sync
     await expect(contrast).toBeEnabled();
     await dialog.getByLabel('Display name').fill('  Alex Rivera  ');
     await dialog.getByRole('radio', { name: 'WordPress admin', exact: true }).check();
-    await dialog.getByRole('button', { name: 'Save changes', exact: true }).click();
+    const save = dialog.getByRole('button', { name: 'Save changes', exact: true });
+    await save.press('Enter');
 
     await expect(dialog).toContainText('Account settings saved.');
     await expect(dialog.getByLabel('Display name')).toHaveValue('Alex Rivera');
     await expect(contrast).toBeEnabled();
-    await expect(page.locator('#wp-mem-account-control')).toHaveText('Alex Rivera • @admin');
+    await expect(save).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(dialog).toBeHidden();
+    await expect(page.getByRole('button', { name: 'Account menu' })).toBeFocused();
+    await checkIdentity(page, 'Alex Rivera - @admin');
     await expect(page.locator('#wm-content h1')).toContainText('Alex');
 
     await page.reload();
     await expect(page.locator('#wm-sidebar')).toBeVisible();
     await expect(page.locator('#wm-content h1')).toContainText('Alex');
-    await expect(page.locator('#wp-mem-account-control [data-wp-mem-account-display-name]')).toHaveText('Alex Rivera');
+    await checkIdentity(page, 'Alex Rivera - @admin');
 
     const reopened = await openAccountDialog(page);
     await expect(reopened.getByLabel('Display name')).toHaveValue('Alex Rivera');
@@ -112,8 +124,7 @@ test('#347 isolates personal account settings per user and shows actionable erro
     // A second account (subscriber) sees only their own identity and site default preference.
     const readerPage = await site.login('reader');
     await site.open(readerPage, 'home');
-    await expect(readerPage.locator('#wp-mem-account-control')).toContainText('reader');
-    await expect(readerPage.locator('#wp-mem-account-control')).not.toContainText('Admin Lead');
+    await checkIdentity(readerPage, 'reader - @reader');
 
     const readerDialog = await openAccountDialog(readerPage);
     await expect(readerDialog.locator('[data-wp-mem-account-modal-username]')).toHaveText('reader');
@@ -138,13 +149,11 @@ test('#347 isolates personal account settings per user and shows actionable erro
     );
 
     await readerPage.reload();
-    await expect(readerPage.locator('#wp-mem-account-control [data-wp-mem-account-display-name]')).toHaveText(
-        'Reader One'
-    );
+    await checkIdentity(readerPage, 'Reader One - @reader');
 
     // Admin's settings stay intact and isolated from reader's edits.
     await page.reload();
-    await expect(page.locator('#wp-mem-account-control [data-wp-mem-account-display-name]')).toHaveText('Admin Lead');
+    await checkIdentity(page, 'Admin Lead - @admin');
     const adminRecheck = await openAccountDialog(page);
     await expect(adminRecheck.getByRole('radio', { name: 'WordPress admin', exact: true })).toBeChecked();
 });
@@ -258,7 +267,5 @@ test('#347 discovers and runs personal account abilities over REST with least pr
 
     // Workspace reflects the ability-persisted profile change on load.
     await site.open(readerPage, 'home');
-    await expect(readerPage.locator('#wp-mem-account-control [data-wp-mem-account-display-name]')).toHaveText(
-        'Reader Via Ability'
-    );
+    await checkIdentity(readerPage, 'Reader Via Ability - @reader');
 });

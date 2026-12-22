@@ -1902,10 +1902,10 @@ function wp_mem_mcp_navigation_get_workspace_help( array $input ): array {
 				'summary'    => 'Bring existing content into the workspace, export pages, or recover trash.',
 				'keywords'   => array( 'import', 'export', 'upload', 'markdown', 'html', 'csv', 'zip', 'trash', 'recover', 'tools' ),
 				'steps'      => array(
-					'Choose Import from the menu under your name. Find Trash below Databases in the sidebar.',
+					'Open the account menu using the profile icon and choose Import. Find Trash below Databases in the sidebar.',
 					'Import accepts Markdown (.md), plain text (.txt), CSV files (into databases with column type mapping), and Notion ZIP archives.',
 					'Use the page header actions to export an individual page or database view.',
-					'Use WordPress admin at the bottom of the sidebar whenever you need native wp-admin tools.',
+					'Choose wp-admin at the bottom of the sidebar to open the WordPress dashboard.',
 				),
 				'shortcuts'  => array(),
 				'abilities'  => array( 'wp-mem/preview-import', 'wp-mem/import-content', 'wp-mem/export-page', 'wp-mem/export-database', 'wp-mem/list-trash', 'wp-mem/restore-trashed-page' ),
@@ -1919,7 +1919,7 @@ function wp_mem_mcp_navigation_get_workspace_help( array $input ): array {
 				'steps'      => array(
 					'Use Export and history in the page header (or Export on a database) to download readable pages or database views.',
 					'Choose Trash in the sidebar to view recoverable items you have permission to see.',
-					'Use WordPress admin at the bottom of the sidebar whenever you need native wp-admin tools.',
+					'Choose wp-admin at the bottom of the sidebar to open the WordPress dashboard.',
 				),
 				'shortcuts'  => array(),
 				'abilities'  => array( 'wp-mem/export-page', 'wp-mem/export-database', 'wp-mem/list-trash' ),

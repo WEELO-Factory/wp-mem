@@ -229,6 +229,7 @@
                                     type: 'submit',
                                     variant: 'primary',
                                     disabled: saving,
+                                    accessibleWhenDisabled: true,
                                     isBusy: saving,
                                 },
                                 'Save changes'

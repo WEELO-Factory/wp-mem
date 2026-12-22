@@ -55,8 +55,8 @@ The workspace reader previews a PDF when the core File block has preview enabled
 
 After a standalone sign-in, WordPress uses your personal opening preference. If you choose **Site default**, it follows the administrator’s current setting. Saving a new site default keeps everyone’s explicit preferences, including the administrator’s.
 
-- **Change the site default.** Administrators with `manage_options` can set **Open wp-mem after login** under **Settings → wp-mem → After login** and select **Save Changes**. In the workspace, open the menu under your name, choose **Administration → Site defaults** and select **Save defaults**.
-- **Change your own preference.** Choose **Account → After sign-in** from the menu under your name or open **Users → Profile → wp-mem Workspace** in WordPress. Select **Site default**, **wp-mem workspace** or **WordPress admin**. Select **Save changes** in Account or **Update Profile** in WordPress. The **WordPress admin** and **Open wp-mem** switches also save your personal choice for this site.
+- **Change the site default.** Administrators with `manage_options` can set **Open wp-mem after login** under **Settings → wp-mem → After login** and select **Save Changes**. In the workspace, select the profile icon at the bottom of the sidebar, choose **Administration → Site defaults** and select **Save defaults**.
+- **Change your own preference.** Choose **Account → After sign-in** from the account menu or open **Users → Profile → wp-mem Workspace** in WordPress. Select **Site default**, **wp-mem workspace** or **WordPress admin**. Select **Save changes** in Account or **Update Profile** in WordPress. The **wp-admin** and **Open wp-mem** switches also save your personal choice for this site.
 
 A valid local return link takes precedence, including an invitation or discussion link. A signed-in reader can visit the site root for the workspace or `/wp-admin/` for WordPress directly.
 
@@ -66,7 +66,7 @@ Through WordPress.com MCP, use `wp-mem/get-workspace-settings` and `wp-mem/updat
 
 WordPress core has no built-in second-factor authentication. wp-mem integrates with the maintained official [Two Factor](https://wordpress.org/plugins/two-factor/) WordPress feature plugin (tested against `two-factor` 0.17.0, GPL-2.0-or-later) rather than bundling its own cryptography or login override.
 
-- Install and activate **Two Factor** alongside wp-mem to offer Authenticator App (TOTP), single-use Recovery Codes and Email verification codes from **Users → Profile → Two-Factor Options** (linked from **Two-factor sign-in** in the menu under your name).
+- Install and activate **Two Factor** alongside wp-mem to offer Authenticator App (TOTP), single-use Recovery Codes and Email verification codes from **Users → Profile → Two-Factor Options** (linked from **Two-factor sign-in** in the account menu).
 - Authenticator App enrollment requires verifying a live 6-digit code before enabling. After enrollment, password-only sign-in cannot create a browser session, original workspace destinations are preserved across the challenge, and disabling or modifying protection requires fresh session revalidation (`wp-login.php?action=revalidate_2fa`).
 - Unenrolled accounts continue signing in normally. Non-interactive WordPress integrations keep working with WordPress Application Passwords.
 - If a user has enrolled providers stored and their provider or the Two Factor plugin becomes unavailable, wp-mem fails closed rather than silently downgrading the account to password-only sign-in.
@@ -75,7 +75,7 @@ WordPress core has no built-in second-factor authentication. wp-mem integrates w
 
 - **Home**, **Search** and **Inbox** come first. **Create** groups **New page**, **New post**, **New database** and **Quick capture**. If your role allows just one action, it appears directly below Inbox. If you have no creation permissions, this section stays hidden.
 - **Favorites**, **Recent**, **Personal** and **Shared** appear when they have content. Recent starts collapsed. **Team Wiki**, **Databases** and **Trash** follow the page lists.
-- **Help**, **WordPress admin** and your name stay at the bottom. Open your name to find account and security settings, import, workspace export, backup, administration, roles, guests, ownership transfer and sign-out. WordPress permissions determine which commands you see. **High contrast** is available inside **Account**.
+- The bottom row has a circled **?** for Help on the left, **wp-admin** in the middle and a profile icon on the right. Select the profile icon to open the account menu. Your display name and @username appear at the top, followed by account and security settings, import, workspace export, backup, administration, roles, guests, ownership transfer and sign-out. WordPress permissions determine which commands you see. **High contrast** is available inside **Account**.
 - Use the sidebar button or Ctrl/⌘ + \ to collapse the sidebar (this also works inside the embedded block editor when no form field, IME composition or menu/dialog is active).
 - In the reader, Code blocks provide accessible Copy and Wrap lines controls while preserving literal whitespace, and core Table styles render visible cell borders and padding. In the block editor, `Tab` and `Shift+Tab` move between Table cells and exit cleanly at the first and last cells.
 - The top bar shows the path to the current page and contextual actions. The native block editor handles drafts, revisions and publishing.

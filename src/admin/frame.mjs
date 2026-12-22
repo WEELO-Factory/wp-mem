@@ -14,6 +14,11 @@ const VALID_DESTINATIONS = new Set([
     'roles',
 ]);
 
+export function accountIdentity(displayName, login) {
+    if (!login) return displayName || 'Account';
+    return displayName ? `${displayName} - @${login}` : `@${login}`;
+}
+
 // Database creation is reported by the directory, independently of page and post access.
 export function creationActions({ canCreate, canCreatePost }, canCreateDatabase) {
     return [
