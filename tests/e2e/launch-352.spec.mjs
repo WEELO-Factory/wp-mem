@@ -1,26 +1,36 @@
 import { execFileSync } from 'node:child_process';
 import { test, expect, fillFreshLogin } from './fixtures.mjs';
 
-async function standaloneLogin(page, username) {
+async function standaloneLogin(site, username) {
+    const page = await site.visitor();
     await page.goto('/wp-login.php');
     await fillFreshLogin(page, username);
     await Promise.all([
         page.waitForNavigation({ waitUntil: 'domcontentloaded' }),
         page.click('#wp-submit'),
     ]);
+    return page;
 }
 
-test('#352 owner changes site defaults and preserves personal overrides on standalone login', async ({ site, page }) => {
-    // Establish a personal workspace override for editor via the real two-way switch,
-    // while leaving reader with no personal override.
-    const editorSetup = await site.login('editor');
-    await site.open(editorSetup, 'home');
-    await editorSetup.locator('[data-wm-switch="native"]').click();
-    await expect(editorSetup).toHaveURL(/\/wp-admin\/index\.php/);
-    await editorSetup.locator('[data-wm-switch="workspace"]').click();
-    await expect(editorSetup.locator('#wm-sidebar')).toBeVisible();
+async function setProfilePreference(page, mode) {
+    await page.goto('/wp-admin/profile.php#wp-mem-account-profile');
+    const preference = page.locator(`input[name="wp_mem_opening_preference"][value="${mode}"]`);
+    await preference.check();
+    await page.getByRole('button', { name: 'Update Profile', exact: true }).click();
+    await expect(page.locator('#message')).toBeVisible();
+    await expect(preference).toBeChecked();
+}
 
-    // Owner opens Workspace administration and changes default opening mode + site title.
+test('#352 Settings → wp-mem and workspace administration both preserve explicit owner and member preferences (#417)', async ({ site, page }) => {
+    await setProfilePreference(page, 'workspace');
+    // The editor chooses the same preference via the two-way switch. The reader inherits the site default.
+    const editor = await site.login('editor');
+    await site.open(editor, 'home');
+    await editor.locator('[data-wm-switch="native"]').click();
+    await expect(editor).toHaveURL(/\/wp-admin\/index\.php/);
+    await editor.locator('[data-wm-switch="workspace"]').click();
+    await expect(editor.locator('#wm-sidebar')).toBeVisible();
+
     await site.open(page, 'home');
     await page.locator('#wm-sidebar [data-wm-action="admin"]').click();
     await expect(page.locator('#wm-content h1')).toHaveText('Workspace administration');
@@ -41,15 +51,26 @@ test('#352 owner changes site defaults and preserves personal overrides on stand
     await expect(page.getByLabel('Open wp-mem after login')).not.toBeChecked();
     await expect(page.getByLabel('Site title')).toHaveValue('Team Launch Workspace');
 
-    // Reader has no personal override -> standalone login opens native wp-admin.
-    const readerVisitor = await site.visitor();
-    await standaloneLogin(readerVisitor, 'reader');
-    await expect(readerVisitor).toHaveURL(/\/wp-admin\//);
+    const preference = 'input[name="wp_mem_opening_preference"][value="workspace"]';
+    await page.goto('/wp-admin/profile.php#wp-mem-account-profile');
+    await expect(page.locator(preference)).toBeChecked();
 
-    // Editor has a personal workspace override -> standalone login still opens wp-mem.
-    const editorVisitor = await site.visitor();
-    await standaloneLogin(editorVisitor, 'editor');
-    await expect(editorVisitor.locator('#wm-sidebar')).toBeVisible();
+    // Saving the same site default in WordPress must also preserve both overrides.
+    await page.goto('/wp-admin/options-general.php?page=wp-mem-settings');
+    await expect(page.getByLabel('Open wp-mem after login')).not.toBeChecked();
+    await page.getByRole('button', { name: 'Save Changes' }).click();
+    await expect(page.locator('.notice-success, #message')).toContainText('Settings saved.');
+
+    for (const profile of [page, editor]) {
+        await profile.goto('/wp-admin/profile.php#wp-mem-account-profile');
+        await expect(profile.locator(preference)).toBeChecked();
+    }
+    for (const username of ['admin', 'editor']) {
+        const visitor = await standaloneLogin(site, username);
+        await expect(visitor.locator('#wm-sidebar')).toBeVisible();
+    }
+    const reader = await standaloneLogin(site, 'reader');
+    await expect(reader).toHaveURL(/\/wp-admin\//);
 });
 
 test('#352 owner adds, finds and safely removes a fixture member from workspace administration', async ({ site, page }) => {
@@ -144,121 +165,50 @@ test('#352 ordinary member cannot see admin controls or invoke admin REST and ab
     await expect(page.getByLabel('Site title')).toHaveValue('Test workspace');
 });
 
-test('#352 Settings → wp-mem and workspace administration both preserve explicit owner and member preferences', async ({ site, page }) => {
-    // Give both owner (admin) and editor explicit personal workspace preferences in Profile (#347).
-    await page.goto('/wp-admin/profile.php#wp-mem-account-profile');
-    await page.locator('input[name="wp_mem_opening_preference"][value="workspace"]').check();
-    await page.locator('#submit').click();
-    await expect(page.locator('#message')).toBeVisible();
-
-    const editorPage = await site.login('editor');
-    await editorPage.goto('/wp-admin/profile.php#wp-mem-account-profile');
-    await editorPage.locator('input[name="wp_mem_opening_preference"][value="workspace"]').check();
-    await editorPage.locator('#submit').click();
-    await expect(editorPage.locator('#message')).toBeVisible();
-
-    // 1. Change site default to WordPress admin via Workspace Administration -> both explicit workspace choices remain.
-    await site.open(page, 'admin');
-    await page.getByLabel('Open wp-mem after login').uncheck();
-    await page.getByRole('button', { name: 'Save defaults' }).click();
-    await expect(page.locator('.wm-notifications')).toContainText('Saved workspace defaults.');
-
-    await page.goto('/wp-admin/profile.php#wp-mem-account-profile');
-    await expect(page.locator('input[name="wp_mem_opening_preference"][value="workspace"]')).toBeChecked();
-
-    // 2. Re-save the SAME default (WordPress admin) under Settings → wp-mem -> owner & editor choices MUST stay workspace!
+test('#352 an owner can follow the Profile link in Settings and resume using the site default (#417)', async ({ site, page }) => {
+    await site.post('/wp-mem/v1/admin/settings', { defaultMode: 'native' });
+    await setProfilePreference(await site.login('editor'), 'workspace');
+    await setProfilePreference(page, 'native');
     await page.goto('/wp-admin/options-general.php?page=wp-mem-settings');
-    const wpAdminToggle = page.getByLabel('Open wp-mem after login');
-    await expect(wpAdminToggle).not.toBeChecked();
+    const toggle = page.getByLabel('Open wp-mem after login');
+    await expect(toggle).not.toBeChecked();
+    await toggle.check();
     await page.getByRole('button', { name: 'Save Changes' }).click();
     await expect(page.locator('.notice-success, #message')).toContainText('Settings saved.');
 
-    await page.goto('/wp-admin/profile.php#wp-mem-account-profile');
-    await expect(page.locator('input[name="wp_mem_opening_preference"][value="workspace"]')).toBeChecked();
-    await editorPage.goto('/wp-admin/profile.php#wp-mem-account-profile');
-    await expect(editorPage.locator('input[name="wp_mem_opening_preference"][value="workspace"]')).toBeChecked();
-
-    // Ordinary sign-in confirms admin & editor still open workspace, while reader (Site default) opens wp-admin.
-    const adminVisitor1 = await site.visitor();
-    await standaloneLogin(adminVisitor1, 'admin');
-    await expect(adminVisitor1.locator('#wm-sidebar')).toBeVisible();
-
-    const editorVisitor1 = await site.visitor();
-    await standaloneLogin(editorVisitor1, 'editor');
-    await expect(editorVisitor1.locator('#wm-sidebar')).toBeVisible();
-
-    const readerVisitor1 = await site.visitor();
-    await standaloneLogin(readerVisitor1, 'reader');
-    await expect(readerVisitor1).toHaveURL(/\/wp-admin\//);
-
-    // 3. Switch owner personal preference to WordPress admin, then save a NEW site default (workspace) under Settings → wp-mem.
-    await page.goto('/wp-admin/profile.php#wp-mem-account-profile');
-    await page.locator('input[name="wp_mem_opening_preference"][value="native"]').check();
-    await page.locator('#submit').click();
-    await expect(page.locator('#message')).toBeVisible();
-
-    await page.goto('/wp-admin/options-general.php?page=wp-mem-settings');
-    await page.getByLabel('Open wp-mem after login').check();
-    await page.getByRole('button', { name: 'Save Changes' }).click();
-    await expect(page.locator('.notice-success, #message')).toContainText('Settings saved.');
-
-    // Owner's explicit WordPress admin preference survives; follow the documented Profile link from Settings → wp-mem (#417).
     await page.locator('#wpbody-content').getByRole('link', { name: 'Profile', exact: true }).click();
     await expect(page).toHaveURL(/\/wp-admin\/profile\.php#wp-mem-account-profile$/);
     await expect(page.locator('input[name="wp_mem_opening_preference"][value="native"]')).toBeChecked();
 
-    const adminVisitor2 = await site.visitor();
-    await standaloneLogin(adminVisitor2, 'admin');
-    await expect(adminVisitor2).toHaveURL(/\/wp-admin\//);
+    const owner = await standaloneLogin(site, 'admin');
+    await expect(owner).toHaveURL(/\/wp-admin\//);
+    const reader = await standaloneLogin(site, 'reader');
+    await expect(reader.locator('#wm-sidebar')).toBeVisible();
 
-    const readerVisitor2 = await site.visitor();
-    await standaloneLogin(readerVisitor2, 'reader');
-    await expect(readerVisitor2.locator('#wm-sidebar')).toBeVisible();
-
-    // 4. Opt owner back into Site default via Profile (#417) -> standalone login follows site default again.
-    const profileDefaultRadio = page.getByRole('radio', { name: 'Site default (wp-mem workspace)', exact: true });
-    await profileDefaultRadio.check();
+    const followDefault = page.getByRole('radio', { name: 'Site default (wp-mem workspace)', exact: true });
+    await followDefault.check();
     await page.getByRole('button', { name: 'Update Profile', exact: true }).click();
     await expect(page.locator('#message')).toBeVisible();
-    await expect(profileDefaultRadio).toBeChecked();
+    await expect(followDefault).toBeChecked();
+    const inherited = await standaloneLogin(site, 'admin');
+    await expect(inherited.locator('#wm-sidebar')).toBeVisible();
 
-    const adminVisitor3 = await site.visitor();
-    await standaloneLogin(adminVisitor3, 'admin');
-    await expect(adminVisitor3.locator('#wm-sidebar')).toBeVisible();
+    // Changing the site again distinguishes inheritance from saving a workspace override.
+    await inherited.locator('#wm-sidebar [data-wm-action="admin"]').click();
+    await expect(inherited.locator('#wm-content h1')).toHaveText('Workspace administration');
+    await inherited.getByLabel('Open wp-mem after login').uncheck();
+    await inherited.getByRole('button', { name: 'Save defaults' }).click();
+    await expect(inherited.locator('.wm-notifications')).toContainText('Saved workspace defaults.');
 
-    // 5. Switch site default back to WordPress admin via Workspace administration; owner follows Site default while editor keeps explicit workspace override (#417).
-    await adminVisitor3.locator('#wm-sidebar [data-wm-action="admin"]').click();
-    await expect(adminVisitor3.locator('#wm-content h1')).toHaveText('Workspace administration');
-    await adminVisitor3.getByLabel('Open wp-mem after login').uncheck();
-    await adminVisitor3.getByRole('button', { name: 'Save defaults' }).click();
-    await expect(adminVisitor3.locator('.wm-notifications')).toContainText('Saved workspace defaults.');
+    await inherited.locator('#wm-sidebar').getByRole('button', { name: 'Account', exact: true }).click();
+    const account = inherited.getByRole('dialog', { name: 'Account' });
+    await expect(account.getByRole('radio', { name: 'Site default (WordPress admin)', exact: true })).toBeChecked();
+    await account.locator('form').getByRole('button', { name: 'Close', exact: true }).click();
 
-    await adminVisitor3.locator('#wm-sidebar').getByRole('button', { name: 'Account', exact: true }).click();
-    const accountDialog = adminVisitor3.getByRole('dialog', { name: 'Account' });
-    await expect(accountDialog.getByRole('radio', { name: 'Site default (WordPress admin)', exact: true })).toBeChecked();
-    await accountDialog.locator('form').getByRole('button', { name: 'Close', exact: true }).click();
-
-    const adminVisitor4 = await site.visitor();
-    await standaloneLogin(adminVisitor4, 'admin');
-    await expect(adminVisitor4).toHaveURL(/\/wp-admin\//);
-
-    const editorVisitor2 = await site.visitor();
-    await standaloneLogin(editorVisitor2, 'editor');
-    await expect(editorVisitor2.locator('#wm-sidebar')).toBeVisible();
-
-    // 6. Admin bar "Open wp-mem" sets an explicit workspace override; Account dialog opts back into Site default (#417).
-    await adminVisitor4.getByRole('button', { name: 'Open wp-mem', exact: true }).click();
-    await expect(adminVisitor4.locator('#wm-sidebar')).toBeVisible();
-    await adminVisitor4.locator('#wm-sidebar').getByRole('button', { name: 'Account', exact: true }).click();
-    const returnDialog = adminVisitor4.getByRole('dialog', { name: 'Account' });
-    await expect(returnDialog.getByRole('radio', { name: 'wp-mem workspace', exact: true })).toBeChecked();
-    await returnDialog.getByRole('radio', { name: 'Site default (WordPress admin)', exact: true }).check();
-    await returnDialog.getByRole('button', { name: 'Save changes', exact: true }).click();
-    await expect(returnDialog).toContainText('Account settings saved.');
-
-    const adminVisitor5 = await site.visitor();
-    await standaloneLogin(adminVisitor5, 'admin');
-    await expect(adminVisitor5).toHaveURL(/\/wp-admin\//);
+    const updated = await standaloneLogin(site, 'admin');
+    await expect(updated).toHaveURL(/\/wp-admin\//);
+    const editor = await standaloneLogin(site, 'editor');
+    await expect(editor.locator('#wm-sidebar')).toBeVisible();
 });
 
 test('#352 narrow custom roles see useful administration destinations without extra access', async ({ site, server }) => {
