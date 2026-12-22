@@ -1,20 +1,20 @@
 # wp-mem · Notion parity
 
-[wp-mem 0.0.9](https://github.com/WEELO-Factory/wp-mem/tree/0df1433a27b1dd9e1f8004e7d15f8b397f71192a) · 2026-12-22 00:30 UTC · [Refresh runs](https://github.com/WEELO-Factory/wp-mem/actions/workflows/parity.yml) · [History](https://github.com/WEELO-Factory/wp-mem/commits/parity/) · [Download interactive dashboard](https://github.com/WEELO-Factory/wp-mem/raw/refs/heads/parity/index.html)
+[wp-mem 0.0.9](https://github.com/WEELO-Factory/wp-mem/tree/0df1433a27b1dd9e1f8004e7d15f8b397f71192a) · 2026-12-22 00:31 UTC · [Refresh runs](https://github.com/WEELO-Factory/wp-mem/actions/workflows/parity.yml) · [History](https://github.com/WEELO-Factory/wp-mem/commits/parity/) · [Download interactive dashboard](https://github.com/WEELO-Factory/wp-mem/raw/refs/heads/parity/index.html)
 
-**76 of 326 verified** · 88 features tracked · 83 issues completed · 250/269 QA checks confirmed
+**79 of 326 verified** · 88 features tracked · 86 issues completed · 253/269 QA checks confirmed
 
 ![Parity status by scope, with exact counts in the following table](overview.svg)
 
 | Scope | Features | Verified | Needs QA | Open | Gap | Untracked |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| All features | 326 | **76** | 0 | 0 | 12 | 238 |
-| Launch | 88 | **76** | 0 | 0 | 12 | 0 |
+| All features | 326 | **79** | 0 | 0 | 9 | 238 |
+| Launch | 88 | **79** | 0 | 0 | 9 | 0 |
 | Must-have | 73 | **66** | 0 | 0 | 7 | 0 |
 | Nice-to-have | 185 | **0** | 0 | 0 | 0 | 185 |
-| Settings & admin | 68 | **10** | 0 | 0 | 5 | 53 |
+| Settings & admin | 68 | **13** | 0 | 0 | 2 | 53 |
 
-Launch combines must-haves and launch settings. It overlaps the other groups. **76/88 launch features verified.** [Browse launch settings](#launch-queue) · [Must-haves](#must-have--73) · [Full catalog](https://github.com/WEELO-Factory/wp-mem/blob/main/FEATURES.md)
+Launch combines must-haves and launch settings. It overlaps the other groups. **79/88 launch features verified.** [Browse launch settings](#launch-queue) · [Must-haves](#must-have--73) · [Full catalog](https://github.com/WEELO-Factory/wp-mem/blob/main/FEATURES.md)
 
 **Test run** · 666 passed · 0 failed · 0 skipped. Of those, 612 passing tests link directly to catalog issues. [See the tests](https://github.com/WEELO-Factory/wp-mem/tree/0df1433a27b1dd9e1f8004e7d15f8b397f71192a/tests)
 
@@ -33,9 +33,6 @@ A completed issue needs a passing test, completed QA checklist and `parity:verif
 | [326](https://www.notion.com/product/all-features#feature-1VETkqm7VIj88P7oVcc0fp) | Bring in a ZIP archive | Gap | [No](https://wordpress.org/documentation/article/tools-import-screen/) | 8/8 | 3/5 | [#70](https://github.com/WEELO-Factory/wp-mem/issues/70), [#412](https://github.com/WEELO-Factory/wp-mem/issues/412) |
 | [200](https://www.notion.com/product/all-features#feature-nLvouLepKVbfGkO6VDan5) | **Launch** · Choose notification channels and events | Gap | [Partial](https://wordpress.org/documentation/article/settings-discussion-screen/) | 6/6 | 4/6 | [#351](https://github.com/WEELO-Factory/wp-mem/issues/351), [#419](https://github.com/WEELO-Factory/wp-mem/issues/419) |
 | [323](https://www.notion.com/product/all-features#feature-5z8PIDGX3A4U14xhiWNXS7) | **Launch** · Workspace administration | Gap | [Yes](https://wordpress.org/documentation/article/settings-general-screen/) | 7/7 | 4/6 | [#352](https://github.com/WEELO-Factory/wp-mem/issues/352), [#417](https://github.com/WEELO-Factory/wp-mem/issues/417) |
-| [072](https://www.notion.com/product/all-features#feature-5cVP6PJ1UevzcfZF3hOB3t) | **Launch** · Transfer ownership when a member leaves | Gap | [Yes](https://developer.wordpress.org/reference/functions/wp_delete_user/) | 6/6 | 3/4 | [#359](https://github.com/WEELO-Factory/wp-mem/issues/359) |
-| [039](https://www.notion.com/product/all-features#feature-4jjwgBvAQ298tlyaNOV2Pu) | **Launch** · Back up the workspace and recover from failure | Gap | [No](https://developer.wordpress.org/advanced-administration/security/backup/) | 4/4 | 3/4 | [#360](https://github.com/WEELO-Factory/wp-mem/issues/360) |
-| [321](https://www.notion.com/product/all-features#feature-4ZbMPxgAhtv19IPcLsglG3) | **Launch** · Export the complete workspace | Gap | [Partial](https://wordpress.org/documentation/article/tools-export-screen/) | 10/10 | 3/4 | [#361](https://github.com/WEELO-Factory/wp-mem/issues/361) |
 
 ## Launch queue
 
@@ -466,7 +463,7 @@ Every launch feature has an issue.
 </details>
 
 <details>
-<summary><strong>Workspace members and access</strong> · 6/14 verified · 8 tracked</summary>
+<summary><strong>Workspace members and access</strong> · 7/14 verified · 8 tracked</summary>
 
 | Notion | Feature | Status | WP core | Tests passed | QA checks | GitHub |
 | --- | --- | --- | --- | ---: | ---: | --- |
@@ -477,7 +474,7 @@ Every launch feature has an issue.
 | [252](https://www.notion.com/product/all-features#feature-32I9zLeRGRZ1tlUFINE46W) | **Launch** · Roles and their capabilities | Verified | [Yes](https://wordpress.org/documentation/article/roles-and-capabilities/) | 8/8 | 4/4 | [#356](https://github.com/WEELO-Factory/wp-mem/issues/356) |
 | [140](https://www.notion.com/product/all-features#feature-4RKZFV5YoL1pz7gAPrmuHt) | **Launch** · Guest accounts scoped to individual pages | Verified | [No](https://wordpress.org/documentation/article/users-screen/) | 11/11 | 4/4 | [#357](https://github.com/WEELO-Factory/wp-mem/issues/357) |
 | [142](https://www.notion.com/product/all-features#feature-67Ip09LeNBKovh3V8tK1ab) | **Launch** · Review and revoke guest access | Verified | [No](https://wordpress.org/documentation/article/users-screen/) | 7/7 | 4/4 | [#358](https://github.com/WEELO-Factory/wp-mem/issues/358) |
-| [072](https://www.notion.com/product/all-features#feature-5cVP6PJ1UevzcfZF3hOB3t) | **Launch** · Transfer ownership when a member leaves | Gap | [Yes](https://developer.wordpress.org/reference/functions/wp_delete_user/) | 6/6 | 3/4 | [#359](https://github.com/WEELO-Factory/wp-mem/issues/359) |
+| [072](https://www.notion.com/product/all-features#feature-5cVP6PJ1UevzcfZF3hOB3t) | **Launch** · Transfer ownership when a member leaves | Verified | [Yes](https://developer.wordpress.org/reference/functions/wp_delete_user/) | 6/6 | 4/4 | [#359](https://github.com/WEELO-Factory/wp-mem/issues/359) |
 | [309](https://www.notion.com/product/all-features#feature-5BaEfeuNQXCYF3jCEmCe6i) | Manage groups for mentions and access | Untracked | [No](https://wordpress.org/documentation/article/roles-and-capabilities/) | — | — | [Create issue](https://github.com/WEELO-Factory/wp-mem/issues/new?title=Add+Manage+groups+for+mentions+and+access&body=%5BNotion+309+%E2%80%94+Manage+groups+for+mentions+and+access%5D%28https%3A%2F%2Fwww.notion.com%2Fproduct%2Fall-features%23feature-5BaEfeuNQXCYF3jCEmCe6i%29%0A%0AUseful+once+assigning+rights+person+by+person+becomes+impractical.%0A%0A%23%23+Acceptance+criteria%0A%0A-+%5B+%5D+Manage+groups+for+mentions+and+access%0A-+%5B+%5D+Compare+with+Notion+and+record+any+differences+in+a+comment.) |
 | [250](https://www.notion.com/product/all-features#feature-42Af11xvZwHiGzemd3O6NX) | Members with access only by explicit grant | Untracked | [No](https://wordpress.org/documentation/article/roles-and-capabilities/) | — | — | [Create issue](https://github.com/WEELO-Factory/wp-mem/issues/new?title=Add+Members+with+access+only+by+explicit+grant&body=%5BNotion+250+%E2%80%94+Members+with+access+only+by+explicit+grant%5D%28https%3A%2F%2Fwww.notion.com%2Fproduct%2Fall-features%23feature-42Af11xvZwHiGzemd3O6NX%29%0A%0AAdd+a+distinct+restricted+role+if+ordinary+guest+and+member+roles+prove+insufficient.%0A%0A%23%23+Acceptance+criteria%0A%0A-+%5B+%5D+Members+with+access+only+by+explicit+grant%0A-+%5B+%5D+Compare+with+Notion+and+record+any+differences+in+a+comment.) |
 | [119](https://www.notion.com/product/all-features#feature-20A9Y5Lo785UsoJdsVLkOt) | Rules for who may export content | Untracked | [Partial](https://wordpress.org/documentation/article/roles-and-capabilities/) | — | — | [Create issue](https://github.com/WEELO-Factory/wp-mem/issues/new?title=Extend+Rules+for+who+may+export+content&body=%5BNotion+119+%E2%80%94+Rules+for+who+may+export+content%5D%28https%3A%2F%2Fwww.notion.com%2Fproduct%2Fall-features%23feature-20A9Y5Lo785UsoJdsVLkOt%29%0A%0AAdd+organizational+restrictions+for+workspaces+with+formal+data+policies.%0A%0A%23%23+Acceptance+criteria%0A%0A-+%5B+%5D+Rules+for+who+may+export+content%0A-+%5B+%5D+Compare+with+Notion+and+record+any+differences+in+a+comment.) |
@@ -506,12 +503,12 @@ Every launch feature has an issue.
 </details>
 
 <details>
-<summary><strong>Data stewardship, security and operations</strong> · 0/18 verified · 2 tracked</summary>
+<summary><strong>Data stewardship, security and operations</strong> · 2/18 verified · 2 tracked</summary>
 
 | Notion | Feature | Status | WP core | Tests passed | QA checks | GitHub |
 | --- | --- | --- | --- | ---: | ---: | --- |
-| [039](https://www.notion.com/product/all-features#feature-4jjwgBvAQ298tlyaNOV2Pu) | **Launch** · Back up the workspace and recover from failure | Gap | [No](https://developer.wordpress.org/advanced-administration/security/backup/) | 4/4 | 3/4 | [#360](https://github.com/WEELO-Factory/wp-mem/issues/360) |
-| [321](https://www.notion.com/product/all-features#feature-4ZbMPxgAhtv19IPcLsglG3) | **Launch** · Export the complete workspace | Gap | [Partial](https://wordpress.org/documentation/article/tools-export-screen/) | 10/10 | 3/4 | [#361](https://github.com/WEELO-Factory/wp-mem/issues/361) |
+| [039](https://www.notion.com/product/all-features#feature-4jjwgBvAQ298tlyaNOV2Pu) | **Launch** · Back up the workspace and recover from failure | Verified | [No](https://developer.wordpress.org/advanced-administration/security/backup/) | 4/4 | 4/4 | [#360](https://github.com/WEELO-Factory/wp-mem/issues/360) |
+| [321](https://www.notion.com/product/all-features#feature-4ZbMPxgAhtv19IPcLsglG3) | **Launch** · Export the complete workspace | Verified | [Partial](https://wordpress.org/documentation/article/tools-export-screen/) | 10/10 | 4/4 | [#361](https://github.com/WEELO-Factory/wp-mem/issues/361) |
 | [035](https://www.notion.com/product/all-features#feature-2jI5gO1uh6ygCftHMMzhO1) | Administrative audit trail | Untracked | [No](https://wordpress.org/documentation/article/revisions/) | — | — | [Create issue](https://github.com/WEELO-Factory/wp-mem/issues/new?title=Add+Administrative+audit+trail&body=%5BNotion+035+%E2%80%94+Administrative+audit+trail%5D%28https%3A%2F%2Fwww.notion.com%2Fproduct%2Fall-features%23feature-2jI5gO1uh6ygCftHMMzhO1%29%0A%0AMake+sensitive+changes+traceable+when+oversight+requirements+grow.%0A%0A%23%23+Acceptance+criteria%0A%0A-+%5B+%5D+Administrative+audit+trail%0A-+%5B+%5D+Compare+with+Notion+and+record+any+differences+in+a+comment.) |
 | [185](https://www.notion.com/product/all-features#feature-29BDxrl59Vme8YEqs6apoB) | Require multifactor authentication across an organization | Untracked | [No](https://developer.wordpress.org/advanced-administration/security/hardening/) | — | — | [Create issue](https://github.com/WEELO-Factory/wp-mem/issues/new?title=Add+Require+multifactor+authentication+across+an+organization&body=%5BNotion+185+%E2%80%94+Require+multifactor+authentication+across+an+organization%5D%28https%3A%2F%2Fwww.notion.com%2Fproduct%2Fall-features%23feature-29BDxrl59Vme8YEqs6apoB%29%0A%0AAdd+central+enforcement+for+organizations+with+a+sign-in+policy.%0A%0A%23%23+Acceptance+criteria%0A%0A-+%5B+%5D+Require+multifactor+authentication+across+an+organization%0A-+%5B+%5D+Compare+with+Notion+and+record+any+differences+in+a+comment.) |
 | [255](https://www.notion.com/product/all-features#feature-7q0feiv5BVSxMexWwoRaeH) | Single sign-on through SAML | Untracked | [No](https://developer.wordpress.org/rest-api/using-the-rest-api/authentication/) | — | — | [Create issue](https://github.com/WEELO-Factory/wp-mem/issues/new?title=Add+Single+sign-on+through+SAML&body=%5BNotion+255+%E2%80%94+Single+sign-on+through+SAML%5D%28https%3A%2F%2Fwww.notion.com%2Fproduct%2Fall-features%23feature-7q0feiv5BVSxMexWwoRaeH%29%0A%0ASupport+organizations+that+rely+on+a+central+identity+provider.%0A%0A%23%23+Acceptance+criteria%0A%0A-+%5B+%5D+Single+sign-on+through+SAML%0A-+%5B+%5D+Compare+with+Notion+and+record+any+differences+in+a+comment.) |
