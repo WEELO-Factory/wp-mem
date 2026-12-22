@@ -67,6 +67,8 @@ export function usePageAccess() {
     return {
         hasPage: Boolean(ctx?.id),
         isDatabase: Boolean(ctx?.isDatabase),
+        isRecord: Boolean(ctx?.isRecord),
+        loaded: Boolean(ctx?.details?.data?.access),
         controls: ctx?.controls || null,
     };
 }
@@ -101,6 +103,7 @@ function send(type, data) {
 export function Sharing({ children }) {
     const { app, header, dialog, open, close, route } = useWorkspace();
     const isDatabase = Boolean(!header.page && header.database);
+    const isRecord = Boolean(!isDatabase && (header.page?.isRecord || header.page?.postType === 'wp_mem_record'));
     const id = header.page?.id || header.database?.id;
     const kind = isDatabase ? 'database' : header.page?.postType === 'post' ? 'post' : 'page';
     const path = id ? '/sharing/pages/' + id : null;
@@ -477,6 +480,7 @@ export function Sharing({ children }) {
         id,
         kind,
         isDatabase,
+        isRecord,
         path,
         details,
         level,

@@ -1,5 +1,18 @@
-function isReadableFavoriteCandidate(page, viewerId) {
-    return Boolean(page) && !page.deleted && Array.isArray(page.readers) && page.readers.includes(viewerId);
+function isReadableEntity(entity, viewerId) {
+    return Boolean(entity) && !entity.deleted && Array.isArray(entity.readers) && entity.readers.includes(viewerId);
+}
+
+function isReadableFavoriteCandidate(item, viewerId, databaseById) {
+    if (!isReadableEntity(item, viewerId)) {
+        return false;
+    }
+    if (item.databaseId !== undefined && item.databaseId !== null) {
+        const database = databaseById.get(item.databaseId);
+        if (!isReadableEntity(database, viewerId)) {
+            return false;
+        }
+    }
+    return true;
 }
 
 function dedupeIds(ids) {
@@ -17,29 +30,48 @@ function dedupeIds(ids) {
     return result;
 }
 
-/**
- * List accessible favorite pages for a viewer in pinned order.
- *
- * @param {object} input
- * @param {string} input.viewerId
- * @param {Array<{id: string, title: string, readers?: string[], deleted?: boolean}>} [input.pages]
- * @param {Record<string, string[]>} [input.favoritesByUser]
- */
-export function listFavoritePages({ viewerId, pages = [], favoritesByUser = {} } = {}) {
-    const pageById = new Map();
-    for (const page of pages) {
-        if (page) {
-            pageById.set(page.id, page);
+function indexFavoriteCandidates({ pages = [], records = [], databases = [] } = {}) {
+    const databaseById = new Map();
+    for (const database of databases ?? []) {
+        if (database) {
+            databaseById.set(database.id, database);
         }
     }
 
+    const itemById = new Map();
+    for (const page of pages ?? []) {
+        if (page) {
+            itemById.set(page.id, page);
+        }
+    }
+    for (const record of records ?? []) {
+        if (record) {
+            itemById.set(record.id, record);
+        }
+    }
+
+    return { itemById, databaseById };
+}
+
+/**
+ * List accessible favorite pages and database records for a viewer in pinned order (#31, #414).
+ *
+ * @param {object} input
+ * @param {string} input.viewerId
+ * @param {Array<{id: string, title: string, readers?: string[], deleted?: boolean, databaseId?: string}>} [input.pages]
+ * @param {Array<{id: string, title: string, databaseId: string, readers?: string[], deleted?: boolean}>} [input.records]
+ * @param {Array<{id: string, title?: string, readers?: string[], deleted?: boolean}>} [input.databases]
+ * @param {Record<string, string[]>} [input.favoritesByUser]
+ */
+export function listFavoritePages({ viewerId, pages = [], records = [], databases = [], favoritesByUser = {} } = {}) {
+    const { itemById, databaseById } = indexFavoriteCandidates({ pages, records, databases });
     const pinnedIds = dedupeIds(favoritesByUser?.[viewerId]);
     const resolved = [];
 
     for (const pageId of pinnedIds) {
-        const page = pageById.get(pageId);
-        if (isReadableFavoriteCandidate(page, viewerId)) {
-            resolved.push({ id: page.id, title: page.title });
+        const item = itemById.get(pageId);
+        if (isReadableFavoriteCandidate(item, viewerId, databaseById)) {
+            resolved.push({ id: item.id, title: item.title });
         }
     }
 
@@ -47,26 +79,37 @@ export function listFavoritePages({ viewerId, pages = [], favoritesByUser = {} }
 }
 
 /**
- * Pin or unpin a page in a single user's personal favorites without affecting other users.
+ * Pin or unpin a page or database record in a single user's personal favorites without affecting other users (#31, #414).
  *
  * @param {object} input
  * @param {string} input.viewerId
  * @param {string} input.pageId
  * @param {boolean} input.pinned
- * @param {Array<{id: string, title: string, readers?: string[], deleted?: boolean}>} [input.pages]
+ * @param {Array<{id: string, title: string, readers?: string[], deleted?: boolean, databaseId?: string}>} [input.pages]
+ * @param {Array<{id: string, title: string, databaseId: string, readers?: string[], deleted?: boolean}>} [input.records]
+ * @param {Array<{id: string, title?: string, readers?: string[], deleted?: boolean}>} [input.databases]
  * @param {Record<string, string[]>} [input.favoritesByUser]
  */
-export function setPageFavorite({ viewerId, pageId, pinned, pages = [], favoritesByUser = {} } = {}) {
+export function setPageFavorite({
+    viewerId,
+    pageId,
+    pinned,
+    pages = [],
+    records = [],
+    databases = [],
+    favoritesByUser = {},
+} = {}) {
+    const { itemById, databaseById } = indexFavoriteCandidates({ pages, records, databases });
     const nextFavoritesByUser = {};
     for (const [userId, ids] of Object.entries(favoritesByUser ?? {})) {
         nextFavoritesByUser[userId] = dedupeIds(ids);
     }
 
     const currentIds = nextFavoritesByUser[viewerId] ?? [];
-    const targetPage = pages.find((page) => page?.id === pageId);
+    const targetItem = itemById.get(pageId);
 
     if (pinned) {
-        if (isReadableFavoriteCandidate(targetPage, viewerId) && !currentIds.includes(pageId)) {
+        if (isReadableFavoriteCandidate(targetItem, viewerId, databaseById) && !currentIds.includes(pageId)) {
             nextFavoritesByUser[viewerId] = [...currentIds, pageId];
         } else {
             nextFavoritesByUser[viewerId] = [...currentIds];
@@ -80,6 +123,8 @@ export function setPageFavorite({ viewerId, pageId, pinned, pages = [], favorite
         viewerFavorites: listFavoritePages({
             viewerId,
             pages,
+            records,
+            databases,
             favoritesByUser: nextFavoritesByUser,
         }),
     };
