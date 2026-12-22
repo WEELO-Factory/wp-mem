@@ -262,8 +262,9 @@ function wp_mem_notifications_get_preferences( $user_id ) {
  * Resolve a user's explicit page-owner notification subscription (new comments/notes on
  * pages they authored when they are not mentioned and not replying in the thread).
  *
- * Preserves legacy site-wide and per-user email opt-outs while keeping the core 2x2
- * mentions/replies preference matrix separate.
+ * Preserves legacy site-wide and per-user email opt-outs and inherits each saved 0.0.9
+ * reply channel when an older stored option lacks that explicit pageOwner channel (#419),
+ * while keeping fresh-account defaults and the core 2x2 mentions/replies matrix separate.
  *
  * @param int $user_id WordPress user ID.
  * @return array{inbox: bool, email: bool}
@@ -286,11 +287,25 @@ function wp_mem_notifications_get_page_owner_preferences( $user_id ) {
 		$prefs['email'] = false;
 	}
 
+	$legacy_reply = wp_mem_notifications_parse_legacy_option(
+		get_user_option( WP_MEM_LEGACY_REPLY_EMAILS_OPTION, $user_id )
+	);
+	if ( false === $legacy_reply ) {
+		$prefs['email'] = false;
+	}
+
 	$raw = get_user_option( WP_MEM_NOTIFICATION_PREFS_OPTION, $user_id );
 	if ( is_array( $raw ) ) {
-		foreach ( array( 'emailOptIn', 'email_opt_in' ) as $legacy_key ) {
+		foreach ( array( 'emailOptIn', 'email_opt_in', 'replyEmails', 'reply_emails' ) as $legacy_key ) {
 			if ( array_key_exists( $legacy_key, $raw ) && is_bool( $raw[ $legacy_key ] ) && false === $raw[ $legacy_key ] ) {
 				$prefs['email'] = false;
+			}
+		}
+		if ( isset( $raw['replies'] ) && is_array( $raw['replies'] ) ) {
+			foreach ( wp_mem_notifications_channels() as $channel ) {
+				if ( array_key_exists( $channel, $raw['replies'] ) && is_bool( $raw['replies'][ $channel ] ) ) {
+					$prefs[ $channel ] = $raw['replies'][ $channel ];
+				}
 			}
 		}
 		if ( isset( $raw['pageOwner'] ) && is_array( $raw['pageOwner'] ) ) {

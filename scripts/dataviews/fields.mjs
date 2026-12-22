@@ -72,6 +72,73 @@ export function describeProperty(property, people = []) {
     return field;
 }
 
+/**
+ * Compute a structural key for DataForm field definitions so unchanged background
+ * database refreshes keep stable `fields` and `form` references (#45).
+ */
+export function formFieldsSignature(schema = [], people = [], record = null) {
+    return JSON.stringify({
+        recordId: record?.id ?? null,
+        schema: (Array.isArray(schema) ? schema : []).map((property) => ({
+            id: property.id,
+            name: property.name,
+            type: property.type,
+            required: Boolean(property.required),
+            targetDb: property.targetDb ?? null,
+            options: Array.isArray(property.options) ? property.options : [],
+            hasRequiredValue:
+                Boolean(property.required) &&
+                (property.type === 'status' || property.type === 'person') &&
+                record?.fields?.[property.id] !== null &&
+                record?.fields?.[property.id] !== undefined &&
+                record?.fields?.[property.id] !== '',
+        })),
+        people: Array.isArray(people) ? people.map((person) => [person?.id ?? null, person?.name ?? '']) : [],
+    });
+}
+
+/**
+ * Build DataForm field descriptors using static control names or component
+ * references (never object control configs, which DataForm wraps in a fresh
+ * anonymous component per normalization and remounts focused controls) (#45).
+ */
+export function describeFormFields({
+    schema = [],
+    record = null,
+    people = [],
+    loadOptions = null,
+    tagsEdit = null,
+} = {}) {
+    return (Array.isArray(schema) ? schema : []).map((property) => {
+        const field = describeProperty(property, people);
+        if (property.type === 'text') {
+            field.Edit = 'textarea';
+        }
+        if (property.type === 'relation') {
+            field.Edit = 'select';
+            if (loadOptions) {
+                field.getElements = async () => {
+                    const { options } = await loadOptions(property.targetDb);
+                    return options.map(({ id, title }) => ({ label: title, value: String(id) }));
+                };
+            }
+        }
+        if (property.type === 'status' || property.type === 'person') {
+            field.Edit = 'select';
+            const currentValue = record?.fields?.[property.id];
+            const hasValue = currentValue !== null && currentValue !== undefined && currentValue !== '';
+            if (!property.required || !hasValue) {
+                field.elements = [{ label: 'Unassigned', value: '' }, ...(field.elements || [])];
+            }
+        }
+        if (property.type === 'tags' && property.options?.length && tagsEdit) {
+            field.isValid = { ...(field.isValid || {}), elements: true };
+            field.Edit = tagsEdit;
+        }
+        return field;
+    });
+}
+
 export function normalizeClearedPropertyValue(field, value) {
     if (value !== undefined && value !== null && value !== '') {
         return value;
