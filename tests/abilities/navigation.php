@@ -824,7 +824,7 @@ $saved_draft_1 = mcp_call(
 	'save-capture-draft',
 	array(
 		'title'      => 'Inspect AV cables',
-		'text'       => 'Check spare HDMI and power adapters.',
+		'text'       => 'Check AV\HDMI and power adapters.',
 		'ownerId'    => $writer_id,
 		'dueDate'    => '2027-02-15',
 		'databaseId' => $prep_420_id,
@@ -835,7 +835,7 @@ mcp_assert( true === ( $saved_draft_1['ok'] ?? false ) && 'Inspect AV cables' ==
 $dests_420_draft = mcp_call( 'list-capture-destinations' );
 mcp_assert(
 	'Inspect AV cables' === ( $dests_420_draft['pendingDraft']['title'] ?? '' )
-	&& 'Check spare HDMI and power adapters.' === ( $dests_420_draft['pendingDraft']['text'] ?? '' )
+	&& 'Check AV\HDMI and power adapters.' === ( $dests_420_draft['pendingDraft']['text'] ?? '' )
 	&& $writer_id === (int) ( $dests_420_draft['pendingDraft']['ownerId'] ?? 0 )
 	&& '2027-02-15' === ( $dests_420_draft['pendingDraft']['dueDate'] ?? '' )
 	&& $prep_420_id === (int) ( $dests_420_draft['pendingDraft']['databaseId'] ?? 0 ),
@@ -864,7 +864,7 @@ mcp_call(
 	'save-capture-draft',
 	array(
 		'title'      => 'Inspect AV cables',
-		'text'       => 'Check spare HDMI and power adapters.',
+		'text'       => 'Check AV\HDMI and power adapters.',
 		'ownerId'    => $writer_id,
 		'dueDate'    => '2027-02-15',
 		'databaseId' => $prep_420_id,

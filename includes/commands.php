@@ -1659,8 +1659,14 @@ function wp_mem_commands_save_capture_draft( $user_id, array $input, array $opti
 		'updatedAt'  => $updated_at,
 	);
 
-	if ( function_exists( 'update_user_option' ) ) {
-		update_user_option( $user_id, WP_MEM_CAPTURE_TASK_DRAFT_OPTION, $record, false );
+	// User metadata strips slashes before storage. Preserve literal paths in task details.
+	$saved = update_user_option( $user_id, WP_MEM_CAPTURE_TASK_DRAFT_OPTION, wp_slash( $record ), false );
+	if ( false === $saved && get_user_option( WP_MEM_CAPTURE_TASK_DRAFT_OPTION, $user_id ) !== $record ) {
+		return new WP_Error(
+			'wp_mem_capture_draft_failed',
+			__( 'Could not save your task draft. Please try again.', 'wp-mem' ),
+			array( 'status' => 500 )
+		);
 	}
 
 	return array(

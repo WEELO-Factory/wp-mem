@@ -827,7 +827,7 @@ test('#33 switching to Task by keyboard explains missing databases, sets up a ta
 
     await openWriterTaskCapture();
     await writerDialog.getByLabel('Title').fill('Verify projector adapters');
-    await writerDialog.getByLabel('Details').fill('Pack spare USB-C adapters.');
+    await writerDialog.getByLabel('Details').fill('Pack spare AV\\USB-C adapters.');
     await writerDialog.getByLabel('Owner (optional)').selectOption({ label: 'planner' });
     await writerDialog.getByLabel('Due date').fill('2026-07-12');
     await expect(writerDialog).not.toContainText('Private Admin Tracker');
@@ -839,7 +839,7 @@ test('#33 switching to Task by keyboard explains missing databases, sets up a ta
 
     await expect(writerDialog).toContainText('Access request sent');
     await expect(writerDialog.getByLabel('Title')).toHaveValue('Verify projector adapters');
-    await expect(writerDialog.getByLabel('Details')).toHaveValue('Pack spare USB-C adapters.');
+    await expect(writerDialog.getByLabel('Details')).toHaveValue('Pack spare AV\\USB-C adapters.');
     await expect(writerDialog.getByLabel('Owner (optional)')).toHaveValue(String(writer.id));
     await expect(writerDialog.getByLabel('Due date')).toHaveValue('2026-07-12');
     expect(mailCountForAdmin()).toBe(mailBeforeReq1 + 1);
@@ -847,7 +847,7 @@ test('#33 switching to Task by keyboard explains missing databases, sets up a ta
     // Private draft contents must never leak into email or the manager's Inbox or Quick capture.
     const adminMailsAfterReq1 = site.mail().filter((m) => m.to === 'admin@example.test');
     expect(JSON.stringify(adminMailsAfterReq1)).not.toContain('Verify projector adapters');
-    expect(JSON.stringify(adminMailsAfterReq1)).not.toContain('Pack spare USB-C adapters.');
+    expect(JSON.stringify(adminMailsAfterReq1)).not.toContain('Pack spare AV');
 
     // Retrying the same live pending request deduplicates with no extra manager email or inbox item.
     await writerDialog.getByRole('button', { name: 'Request access', exact: true }).click();
@@ -864,7 +864,7 @@ test('#33 switching to Task by keyboard explains missing databases, sets up a ta
     );
     expect(prepInboxReq1).toHaveLength(1);
     expect(JSON.stringify(adminInboxAfterReq1)).not.toContain('Verify projector adapters');
-    expect(JSON.stringify(adminInboxAfterReq1)).not.toContain('Pack spare USB-C adapters.');
+    expect(JSON.stringify(adminInboxAfterReq1)).not.toContain('Pack spare AV');
     await expect(page.locator('#wm-content')).toContainText('Workshop Prep');
     await expect(page.locator('#wm-content')).not.toContainText('Verify projector adapters');
 
@@ -881,7 +881,7 @@ test('#33 switching to Task by keyboard explains missing databases, sets up a ta
     await openWriterTaskCapture();
     await expect(writerDialog).toContainText('Access requested');
     await expect(writerDialog.getByLabel('Title')).toHaveValue('Verify projector adapters');
-    await expect(writerDialog.getByLabel('Details')).toHaveValue('Pack spare USB-C adapters.');
+    await expect(writerDialog.getByLabel('Details')).toHaveValue('Pack spare AV\\USB-C adapters.');
     await expect(writerDialog.getByLabel('Owner (optional)')).toHaveValue(String(writer.id));
     await expect(writerDialog.getByLabel('Due date')).toHaveValue('2026-07-12');
 
@@ -900,7 +900,7 @@ test('#33 switching to Task by keyboard explains missing databases, sets up a ta
     await expect(writerDialog).not.toContainText('Access requested');
     await expect(writerDialog).toContainText('Resumed your saved private task draft');
     await expect(writerDialog.getByLabel('Title')).toHaveValue('Verify projector adapters');
-    await expect(writerDialog.getByLabel('Details')).toHaveValue('Pack spare USB-C adapters.');
+    await expect(writerDialog.getByLabel('Details')).toHaveValue('Pack spare AV\\USB-C adapters.');
     await expect(writerDialog.getByLabel('Owner (optional)')).toHaveValue(String(writer.id));
     await expect(writerDialog.getByLabel('Due date')).toHaveValue('2026-07-12');
 
@@ -933,7 +933,7 @@ test('#33 switching to Task by keyboard explains missing databases, sets up a ta
     await expect(writerDialog.getByLabel('Database')).toBeVisible();
     await writerDialog.getByLabel('Database').selectOption(String(prepDbId));
     await expect(writerDialog.getByLabel('Title')).toHaveValue('Verify projector adapters');
-    await expect(writerDialog.getByLabel('Details')).toHaveValue('Pack spare USB-C adapters.');
+    await expect(writerDialog.getByLabel('Details')).toHaveValue('Pack spare AV\\USB-C adapters.');
     await expect(writerDialog.getByLabel('Owner (optional)')).toHaveValue(String(writer.id));
     await expect(writerDialog.getByLabel('Due date')).toHaveValue('2026-07-12');
     await writerDialog.getByRole('button', { name: 'Save', exact: true }).click();
@@ -949,7 +949,7 @@ test('#33 switching to Task by keyboard explains missing databases, sets up a ta
     expect(Number(savedTasks[0].fields?.owner)).toBe(writer.id);
     expect(savedTasks[0].fields?.due_date).toBe('2026-07-12');
     const savedDoc = await site.api('GET', `/wp-mem/v1/document/${savedTasks[0].id}`);
-    expect(savedDoc.html).toContain('Pack spare USB-C adapters.');
+    expect(savedDoc.html).toContain('Pack spare AV\\USB-C adapters.');
 
     // Saving cleared the pending task draft across reload.
     await reloadWorkspace(writerPage);

@@ -1029,9 +1029,12 @@ test('#420 private task draft persists per site and account, reloads, discards, 
                     $k = $GLOBALS['__blog_id'] . ':' . (int) $uid . ':' . $key;
                     return array_key_exists($k, $GLOBALS['__user_opts']) ? $GLOBALS['__user_opts'][$k] : false;
                 }
+                function wp_slash($value) {
+                    return array_map(static fn($v) => is_string($v) ? addslashes($v) : $v, $value);
+                }
                 function update_user_option($uid, $key, $val, $global = false) {
                     $k = $GLOBALS['__blog_id'] . ':' . (int) $uid . ':' . $key;
-                    $GLOBALS['__user_opts'][$k] = $val;
+                    $GLOBALS['__user_opts'][$k] = array_map(static fn($v) => is_string($v) ? stripslashes($v) : $v, $val);
                     $GLOBALS['__user_opt_globals'][$k] = (bool) $global;
                     return true;
                 }
@@ -1051,7 +1054,7 @@ test('#420 private task draft persists per site and account, reloads, discards, 
                 // Save on site 1 for author 5.
                 $saved = wp_mem_commands_save_capture_draft(5, array(
                     'title'      => 'Review equipment',
-                    'text'       => 'Check adapters',
+                    'text'       => 'Check AV\\adapters',
                     'ownerId'    => 5,
                     'dueDate'    => '2027-02-15',
                     'databaseId' => 42,
@@ -1137,7 +1140,7 @@ test('#420 private task draft persists per site and account, reloads, discards, 
     assert.equal(result.isGlobalSite2, false, 'Site 2 draft user option must be site-scoped');
     assert.deepEqual(result.reloaded, {
         title: 'Review equipment',
-        text: 'Check adapters',
+        text: 'Check AV\\adapters',
         ownerId: 5,
         dueDate: '2027-02-15',
         databaseId: 42,
