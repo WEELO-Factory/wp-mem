@@ -1,6 +1,6 @@
 # wp-mem · Notion parity
 
-[wp-mem 0.0.9](https://github.com/WEELO-Factory/wp-mem/tree/0df1433a27b1dd9e1f8004e7d15f8b397f71192a) · 2026-12-22 00:32 UTC · [Refresh runs](https://github.com/WEELO-Factory/wp-mem/actions/workflows/parity.yml) · [History](https://github.com/WEELO-Factory/wp-mem/commits/parity/) · [Download interactive dashboard](https://github.com/WEELO-Factory/wp-mem/raw/refs/heads/parity/index.html)
+[wp-mem 0.0.9](https://github.com/WEELO-Factory/wp-mem/tree/71f2ceaa625e9772fa5c22802dff66777b238560) · 2026-12-22 00:46 UTC · [Refresh runs](https://github.com/WEELO-Factory/wp-mem/actions/workflows/parity.yml) · [History](https://github.com/WEELO-Factory/wp-mem/commits/parity/) · [Download interactive dashboard](https://github.com/WEELO-Factory/wp-mem/raw/refs/heads/parity/index.html)
 
 **79 of 326 verified** · 88 features tracked · 86 issues completed · 253/269 QA checks confirmed
 
@@ -16,7 +16,7 @@
 
 Launch combines must-haves and launch settings. It overlaps the other groups. **79/88 launch features verified.** [Browse launch settings](#launch-queue) · [Must-haves](#must-have--73) · [Full catalog](https://github.com/WEELO-Factory/wp-mem/blob/main/FEATURES.md)
 
-**Test run** · 666 passed · 0 failed · 0 skipped. Of those, 612 passing tests link directly to catalog issues. [See the tests](https://github.com/WEELO-Factory/wp-mem/tree/0df1433a27b1dd9e1f8004e7d15f8b397f71192a/tests)
+**Test run** · 668 passed · 0 failed · 0 skipped. Of those, 614 passing tests link directly to catalog issues. [See the tests](https://github.com/WEELO-Factory/wp-mem/tree/71f2ceaa625e9772fa5c22802dff66777b238560/tests)
 
 A completed issue needs a passing test, completed QA checklist and `parity:verified` sign-off to count as verified. A failed linked test or `parity:gap` flags a gap. WP core shows the original WordPress 7.2 assessment. [How to update a feature](https://github.com/WEELO-Factory/wp-mem/blob/main/README.md#update-parity)
 
@@ -30,7 +30,7 @@ A completed issue needs a passing test, completed QA checklist and `parity:verif
 | [316](https://www.notion.com/product/all-features#feature-7J4tUQdChQRCG1baJNM2Mt) | A shared wiki for team knowledge | Gap | [Partial](https://wordpress.org/documentation/article/create-pages/) | 7/7 | 3/5 | [#38](https://github.com/WEELO-Factory/wp-mem/issues/38), [#415](https://github.com/WEELO-Factory/wp-mem/issues/415) |
 | [143](https://www.notion.com/product/all-features#feature-4ZRlyqZkohewCJtWkxE3E8) | In-product help and documentation | Gap | [Yes](https://wordpress.org/documentation/article/dashboard-screen/) | 6/6 | 3/5 | [#39](https://github.com/WEELO-Factory/wp-mem/issues/39), [#416](https://github.com/WEELO-Factory/wp-mem/issues/416) |
 | [293](https://www.notion.com/product/all-features#feature-2Cby2QuB3vDokxHd3IHQW0) | View records in an editable table | Gap | [Partial](https://github.com/WordPress/WordPress/blob/7.2/wp-includes/view-config.php#L213-L344) | 7/7 | 0/2 | [#45](https://github.com/WEELO-Factory/wp-mem/issues/45) |
-| [326](https://www.notion.com/product/all-features#feature-1VETkqm7VIj88P7oVcc0fp) | Bring in a ZIP archive | Gap | [No](https://wordpress.org/documentation/article/tools-import-screen/) | 8/8 | 3/5 | [#70](https://github.com/WEELO-Factory/wp-mem/issues/70), [#412](https://github.com/WEELO-Factory/wp-mem/issues/412) |
+| [326](https://www.notion.com/product/all-features#feature-1VETkqm7VIj88P7oVcc0fp) | Bring in a ZIP archive | Gap | [No](https://wordpress.org/documentation/article/tools-import-screen/) | 10/10 | 3/5 | [#70](https://github.com/WEELO-Factory/wp-mem/issues/70), [#412](https://github.com/WEELO-Factory/wp-mem/issues/412) |
 | [200](https://www.notion.com/product/all-features#feature-nLvouLepKVbfGkO6VDan5) | **Launch** · Choose notification channels and events | Gap | [Partial](https://wordpress.org/documentation/article/settings-discussion-screen/) | 6/6 | 4/6 | [#351](https://github.com/WEELO-Factory/wp-mem/issues/351), [#419](https://github.com/WEELO-Factory/wp-mem/issues/419) |
 | [323](https://www.notion.com/product/all-features#feature-5z8PIDGX3A4U14xhiWNXS7) | **Launch** · Workspace administration | Gap | [Yes](https://wordpress.org/documentation/article/settings-general-screen/) | 7/7 | 4/6 | [#352](https://github.com/WEELO-Factory/wp-mem/issues/352), [#417](https://github.com/WEELO-Factory/wp-mem/issues/417) |
 
@@ -143,7 +143,7 @@ Every launch feature has an issue.
 
 | Notion | Feature | Status | WP core | Tests passed | QA checks | GitHub |
 | --- | --- | --- | --- | ---: | ---: | --- |
-| [326](https://www.notion.com/product/all-features#feature-1VETkqm7VIj88P7oVcc0fp) | Bring in a ZIP archive | Gap | [No](https://wordpress.org/documentation/article/tools-import-screen/) | 8/8 | 3/5 | [#70](https://github.com/WEELO-Factory/wp-mem/issues/70), [#412](https://github.com/WEELO-Factory/wp-mem/issues/412) |
+| [326](https://www.notion.com/product/all-features#feature-1VETkqm7VIj88P7oVcc0fp) | Bring in a ZIP archive | Gap | [No](https://wordpress.org/documentation/article/tools-import-screen/) | 10/10 | 3/5 | [#70](https://github.com/WEELO-Factory/wp-mem/issues/70), [#412](https://github.com/WEELO-Factory/wp-mem/issues/412) |
 | [174](https://www.notion.com/product/all-features#feature-4euiq7xQtLHRDEJzd0il6y) | Read Markdown and plain-text files | Verified | [Partial](https://github.com/WordPress/WordPress/blob/7.2/wp-includes/js/dist/blocks.js#L8140-L8168) | 4/4 | 2/2 | [#71](https://github.com/WEELO-Factory/wp-mem/issues/71) |
 | [077](https://www.notion.com/product/all-features#feature-5bHzqhze97H9pbTXnt5HuJ) | Turn CSV files into databases | Verified | [No](https://wordpress.org/documentation/article/tools-import-screen/) | 5/5 | 3/3 | [#72](https://github.com/WEELO-Factory/wp-mem/issues/72) |
 | [218](https://www.notion.com/product/all-features#feature-7LHRIeZkRmagos1tIBkFwY) | Download individual pages in usable formats | Verified | [No](https://wordpress.org/documentation/article/tools-export-screen/) | 4/4 | 2/2 | [#73](https://github.com/WEELO-Factory/wp-mem/issues/73) |
