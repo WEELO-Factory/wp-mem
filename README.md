@@ -2,19 +2,19 @@
 
 [wp-mem 0.0.9](https://github.com/WEELO-Factory/wp-mem/tree/0df1433a27b1dd9e1f8004e7d15f8b397f71192a) · 2026-12-22 00:29 UTC · [Refresh runs](https://github.com/WEELO-Factory/wp-mem/actions/workflows/parity.yml) · [History](https://github.com/WEELO-Factory/wp-mem/commits/parity/) · [Download interactive dashboard](https://github.com/WEELO-Factory/wp-mem/raw/refs/heads/parity/index.html)
 
-**66 of 326 verified** · 88 features tracked · 73 issues completed · 236/269 QA checks confirmed
+**71 of 326 verified** · 88 features tracked · 78 issues completed · 243/269 QA checks confirmed
 
 ![Parity status by scope, with exact counts in the following table](overview.svg)
 
 | Scope | Features | Verified | Needs QA | Open | Gap | Untracked |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| All features | 326 | **66** | 0 | 0 | 22 | 238 |
-| Launch | 88 | **66** | 0 | 0 | 22 | 0 |
-| Must-have | 73 | **63** | 0 | 0 | 10 | 0 |
+| All features | 326 | **71** | 0 | 0 | 17 | 238 |
+| Launch | 88 | **71** | 0 | 0 | 17 | 0 |
+| Must-have | 73 | **66** | 0 | 0 | 7 | 0 |
 | Nice-to-have | 185 | **0** | 0 | 0 | 0 | 185 |
-| Settings & admin | 68 | **3** | 0 | 0 | 12 | 53 |
+| Settings & admin | 68 | **5** | 0 | 0 | 10 | 53 |
 
-Launch combines must-haves and launch settings. It overlaps the other groups. **66/88 launch features verified.** [Browse launch settings](#launch-queue) · [Must-haves](#must-have--73) · [Full catalog](https://github.com/WEELO-Factory/wp-mem/blob/main/FEATURES.md)
+Launch combines must-haves and launch settings. It overlaps the other groups. **71/88 launch features verified.** [Browse launch settings](#launch-queue) · [Must-haves](#must-have--73) · [Full catalog](https://github.com/WEELO-Factory/wp-mem/blob/main/FEATURES.md)
 
 **Test run** · 666 passed · 0 failed · 0 skipped. Of those, 612 passing tests link directly to catalog issues. [See the tests](https://github.com/WEELO-Factory/wp-mem/tree/0df1433a27b1dd9e1f8004e7d15f8b397f71192a/tests)
 
@@ -31,11 +31,6 @@ A completed issue needs a passing test, completed QA checklist and `parity:verif
 | [143](https://www.notion.com/product/all-features#feature-4ZRlyqZkohewCJtWkxE3E8) | In-product help and documentation | Gap | [Yes](https://wordpress.org/documentation/article/dashboard-screen/) | 6/6 | 3/5 | [#39](https://github.com/WEELO-Factory/wp-mem/issues/39), [#416](https://github.com/WEELO-Factory/wp-mem/issues/416) |
 | [293](https://www.notion.com/product/all-features#feature-2Cby2QuB3vDokxHd3IHQW0) | View records in an editable table | Gap | [Partial](https://github.com/WordPress/WordPress/blob/7.2/wp-includes/view-config.php#L213-L344) | 7/7 | 0/2 | [#45](https://github.com/WEELO-Factory/wp-mem/issues/45) |
 | [326](https://www.notion.com/product/all-features#feature-1VETkqm7VIj88P7oVcc0fp) | Bring in a ZIP archive | Gap | [No](https://wordpress.org/documentation/article/tools-import-screen/) | 8/8 | 3/5 | [#70](https://github.com/WEELO-Factory/wp-mem/issues/70), [#412](https://github.com/WEELO-Factory/wp-mem/issues/412) |
-| [077](https://www.notion.com/product/all-features#feature-5bHzqhze97H9pbTXnt5HuJ) | Turn CSV files into databases | Gap | [No](https://wordpress.org/documentation/article/tools-import-screen/) | 5/5 | 1/3 | [#72](https://github.com/WEELO-Factory/wp-mem/issues/72) |
-| [218](https://www.notion.com/product/all-features#feature-7LHRIeZkRmagos1tIBkFwY) | Download individual pages in usable formats | Gap | [No](https://wordpress.org/documentation/article/tools-export-screen/) | 4/4 | 1/2 | [#73](https://github.com/WEELO-Factory/wp-mem/issues/73) |
-| [090](https://www.notion.com/product/all-features#feature-fz4DbsjcMg7zdjmnbAI5d) | Download a database or view as CSV | Gap | [No](https://wordpress.org/documentation/article/tools-export-screen/) | 5/5 | 1/3 | [#74](https://github.com/WEELO-Factory/wp-mem/issues/74) |
-| [170](https://www.notion.com/product/all-features#feature-gdbdgNqlwutcBzlJKNDG3) | **Launch** · Sign-in options | Gap | [Partial](https://github.com/WordPress/WordPress/blob/7.2/wp-includes/default-filters.php#L530-L532) | 7/7 | 3/4 | [#348](https://github.com/WEELO-Factory/wp-mem/issues/348) |
-| [306](https://www.notion.com/product/all-features#feature-4QfFIv2EVfXEFs28gUr49H) | **Launch** · A second verification step at sign-in | Gap | [No](https://developer.wordpress.org/advanced-administration/security/hardening/) | 7/7 | 3/4 | [#349](https://github.com/WEELO-Factory/wp-mem/issues/349) |
 | [200](https://www.notion.com/product/all-features#feature-nLvouLepKVbfGkO6VDan5) | **Launch** · Choose notification channels and events | Gap | [Partial](https://wordpress.org/documentation/article/settings-discussion-screen/) | 6/6 | 4/6 | [#351](https://github.com/WEELO-Factory/wp-mem/issues/351), [#419](https://github.com/WEELO-Factory/wp-mem/issues/419) |
 | [323](https://www.notion.com/product/all-features#feature-5z8PIDGX3A4U14xhiWNXS7) | **Launch** · Workspace administration | Gap | [Yes](https://wordpress.org/documentation/article/settings-general-screen/) | 7/7 | 4/6 | [#352](https://github.com/WEELO-Factory/wp-mem/issues/352), [#417](https://github.com/WEELO-Factory/wp-mem/issues/417) |
 | [227](https://www.notion.com/product/all-features#feature-2e4fuAqnlwGMc9i5pLq2p8) | **Launch** · Access to read, comment, edit or manage content | Gap | [Partial](https://wordpress.org/documentation/article/roles-and-capabilities/) | 4/4 | 2/4 | [#353](https://github.com/WEELO-Factory/wp-mem/issues/353) |
@@ -152,15 +147,15 @@ Every launch feature has an issue.
 </details>
 
 <details>
-<summary><strong>Portability and recovery</strong> · 3/7 verified · 7 tracked</summary>
+<summary><strong>Portability and recovery</strong> · 6/7 verified · 7 tracked</summary>
 
 | Notion | Feature | Status | WP core | Tests passed | QA checks | GitHub |
 | --- | --- | --- | --- | ---: | ---: | --- |
 | [326](https://www.notion.com/product/all-features#feature-1VETkqm7VIj88P7oVcc0fp) | Bring in a ZIP archive | Gap | [No](https://wordpress.org/documentation/article/tools-import-screen/) | 8/8 | 3/5 | [#70](https://github.com/WEELO-Factory/wp-mem/issues/70), [#412](https://github.com/WEELO-Factory/wp-mem/issues/412) |
 | [174](https://www.notion.com/product/all-features#feature-4euiq7xQtLHRDEJzd0il6y) | Read Markdown and plain-text files | Verified | [Partial](https://github.com/WordPress/WordPress/blob/7.2/wp-includes/js/dist/blocks.js#L8140-L8168) | 4/4 | 2/2 | [#71](https://github.com/WEELO-Factory/wp-mem/issues/71) |
-| [077](https://www.notion.com/product/all-features#feature-5bHzqhze97H9pbTXnt5HuJ) | Turn CSV files into databases | Gap | [No](https://wordpress.org/documentation/article/tools-import-screen/) | 5/5 | 1/3 | [#72](https://github.com/WEELO-Factory/wp-mem/issues/72) |
-| [218](https://www.notion.com/product/all-features#feature-7LHRIeZkRmagos1tIBkFwY) | Download individual pages in usable formats | Gap | [No](https://wordpress.org/documentation/article/tools-export-screen/) | 4/4 | 1/2 | [#73](https://github.com/WEELO-Factory/wp-mem/issues/73) |
-| [090](https://www.notion.com/product/all-features#feature-fz4DbsjcMg7zdjmnbAI5d) | Download a database or view as CSV | Gap | [No](https://wordpress.org/documentation/article/tools-export-screen/) | 5/5 | 1/3 | [#74](https://github.com/WEELO-Factory/wp-mem/issues/74) |
+| [077](https://www.notion.com/product/all-features#feature-5bHzqhze97H9pbTXnt5HuJ) | Turn CSV files into databases | Verified | [No](https://wordpress.org/documentation/article/tools-import-screen/) | 5/5 | 3/3 | [#72](https://github.com/WEELO-Factory/wp-mem/issues/72) |
+| [218](https://www.notion.com/product/all-features#feature-7LHRIeZkRmagos1tIBkFwY) | Download individual pages in usable formats | Verified | [No](https://wordpress.org/documentation/article/tools-export-screen/) | 4/4 | 2/2 | [#73](https://github.com/WEELO-Factory/wp-mem/issues/73) |
+| [090](https://www.notion.com/product/all-features#feature-fz4DbsjcMg7zdjmnbAI5d) | Download a database or view as CSV | Verified | [No](https://wordpress.org/documentation/article/tools-export-screen/) | 5/5 | 3/3 | [#74](https://github.com/WEELO-Factory/wp-mem/issues/74) |
 | [303](https://www.notion.com/product/all-features#feature-5UK2CIYovMuSZ1Pf5M2qKl) | Recover deleted pages from the trash | Verified | [Yes](https://wordpress.org/documentation/article/pages-screen/) | 4/4 | 3/3 | [#75](https://github.com/WEELO-Factory/wp-mem/issues/75) |
 | [310](https://www.notion.com/product/all-features#feature-63naTkSV4e2MxGJoooUmxj) | Inspect and restore earlier page revisions | Verified | [Yes](https://wordpress.org/documentation/article/revisions/) | 4/4 | 3/3 | [#76](https://github.com/WEELO-Factory/wp-mem/issues/76) |
 
@@ -460,13 +455,13 @@ Every launch feature has an issue.
 ## Settings & admin · 68
 
 <details>
-<summary><strong>Accounts and personal preferences</strong> · 2/8 verified · 5 tracked</summary>
+<summary><strong>Accounts and personal preferences</strong> · 4/8 verified · 5 tracked</summary>
 
 | Notion | Feature | Status | WP core | Tests passed | QA checks | GitHub |
 | --- | --- | --- | --- | ---: | ---: | --- |
 | [001](https://www.notion.com/product/all-features#feature-Y7gn95MR3MmG6mBWaRzdS) | **Launch** · Personal account controls | Verified | [Yes](https://wordpress.org/documentation/article/users-your-profile-screen/) | 6/6 | 4/4 | [#347](https://github.com/WEELO-Factory/wp-mem/issues/347) |
-| [170](https://www.notion.com/product/all-features#feature-gdbdgNqlwutcBzlJKNDG3) | **Launch** · Sign-in options | Gap | [Partial](https://github.com/WordPress/WordPress/blob/7.2/wp-includes/default-filters.php#L530-L532) | 7/7 | 3/4 | [#348](https://github.com/WEELO-Factory/wp-mem/issues/348) |
-| [306](https://www.notion.com/product/all-features#feature-4QfFIv2EVfXEFs28gUr49H) | **Launch** · A second verification step at sign-in | Gap | [No](https://developer.wordpress.org/advanced-administration/security/hardening/) | 7/7 | 3/4 | [#349](https://github.com/WEELO-Factory/wp-mem/issues/349) |
+| [170](https://www.notion.com/product/all-features#feature-gdbdgNqlwutcBzlJKNDG3) | **Launch** · Sign-in options | Verified | [Partial](https://github.com/WordPress/WordPress/blob/7.2/wp-includes/default-filters.php#L530-L532) | 7/7 | 4/4 | [#348](https://github.com/WEELO-Factory/wp-mem/issues/348) |
+| [306](https://www.notion.com/product/all-features#feature-4QfFIv2EVfXEFs28gUr49H) | **Launch** · A second verification step at sign-in | Verified | [No](https://developer.wordpress.org/advanced-administration/security/hardening/) | 7/7 | 4/4 | [#349](https://github.com/WEELO-Factory/wp-mem/issues/349) |
 | [269](https://www.notion.com/product/all-features#feature-5xS10mpnSrCk6G8uUfBLgM) | **Launch** · Review devices and end sessions | Verified | [Partial](https://github.com/WordPress/WordPress/blob/7.2/wp-admin/user-edit.php#L784-L823) | 7/7 | 4/4 | [#350](https://github.com/WEELO-Factory/wp-mem/issues/350) |
 | [200](https://www.notion.com/product/all-features#feature-nLvouLepKVbfGkO6VDan5) | **Launch** · Choose notification channels and events | Gap | [Partial](https://wordpress.org/documentation/article/settings-discussion-screen/) | 6/6 | 4/6 | [#351](https://github.com/WEELO-Factory/wp-mem/issues/351), [#419](https://github.com/WEELO-Factory/wp-mem/issues/419) |
 | [082](https://www.notion.com/product/all-features#feature-14mGXBvTHLAHVOhlXIHQM2) | Light, dark and system appearance | Untracked | [Partial](https://wordpress.org/documentation/article/users-your-profile-screen/) | — | — | [Create issue](https://github.com/WEELO-Factory/wp-mem/issues/new?title=Extend+Light%2C+dark+and+system+appearance&body=%5BNotion+082+%E2%80%94+Light%2C+dark+and+system+appearance%5D%28https%3A%2F%2Fwww.notion.com%2Fproduct%2Fall-features%23feature-14mGXBvTHLAHVOhlXIHQM2%29%0A%0AA+personal+display+preference+independent+of+the+content.%0A%0A%23%23+Acceptance+criteria%0A%0A-+%5B+%5D+Light%2C+dark+and+system+appearance%0A-+%5B+%5D+Compare+with+Notion+and+record+any+differences+in+a+comment.) |
