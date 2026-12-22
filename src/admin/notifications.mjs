@@ -22,10 +22,11 @@ export function defaultPageOwnerPreferences() {
 }
 
 /**
- * Resolve stored page-owner preferences while honoring prior legacy email opt-outs.
+ * Resolve stored page-owner preferences while honoring prior legacy opt-outs and
+ * inheriting each saved 0.0.9 reply channel when an explicit pageOwner channel is absent (#419).
  *
  * @param {object|null|undefined} raw
- * @param {{ emailOptIn?: unknown }} [legacy]
+ * @param {{ emailOptIn?: unknown, replyEmails?: unknown }} [legacy]
  * @returns {{ inbox: boolean, email: boolean }}
  */
 export function normalizePageOwnerPreferences(raw, legacy = {}) {
@@ -34,10 +35,24 @@ export function normalizePageOwnerPreferences(raw, legacy = {}) {
     if (legacyEmail === false) {
         prefs.email = false;
     }
+    const legacyReply = parseLegacyBoolean(legacy?.replyEmails);
+    if (legacyReply === false) {
+        prefs.email = false;
+    }
     if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
-        const source = raw.pageOwner && typeof raw.pageOwner === 'object' && !Array.isArray(raw.pageOwner)
-            ? raw.pageOwner
-            : raw;
+        for (const key of ['emailOptIn', 'email_opt_in', 'replyEmails', 'reply_emails']) {
+            if (typeof raw[key] === 'boolean' && raw[key] === false) {
+                prefs.email = false;
+            }
+        }
+        if (raw.replies && typeof raw.replies === 'object' && !Array.isArray(raw.replies)) {
+            if (typeof raw.replies.inbox === 'boolean') prefs.inbox = raw.replies.inbox;
+            if (typeof raw.replies.email === 'boolean') prefs.email = raw.replies.email;
+        }
+        const source =
+            raw.pageOwner && typeof raw.pageOwner === 'object' && !Array.isArray(raw.pageOwner)
+                ? raw.pageOwner
+                : raw;
         if (typeof source.inbox === 'boolean') prefs.inbox = source.inbox;
         if (typeof source.email === 'boolean') prefs.email = source.email;
     }
@@ -185,6 +200,12 @@ export function applyNotificationUpdate(current, update) {
         throw new TypeError(check.error);
     }
     const base = normalizeNotificationPreferences(current);
+    const hasPageOwner =
+        Boolean(check.patch.pageOwner) ||
+        Boolean(current && typeof current === 'object' && !Array.isArray(current) && current.pageOwner);
+    if (hasPageOwner) {
+        base.pageOwner = normalizePageOwnerPreferences(current);
+    }
     for (const [event, channels] of Object.entries(check.patch)) {
         for (const [channel, enabled] of Object.entries(channels)) {
             base[event][channel] = enabled;
@@ -323,7 +344,14 @@ export function planDiscussionDelivery(input) {
             normalizeNotificationPreferences(user.preferences, site, user.legacy),
             site
         );
-        const pageOwnerPrefs = normalizePageOwnerPreferences(user.pageOwner ?? user.preferences?.pageOwner, user.legacy);
+        const pageOwnerBase = normalizePageOwnerPreferences(user.preferences, user.legacy);
+        const pageOwnerPrefs =
+            user.pageOwner && typeof user.pageOwner === 'object' && !Array.isArray(user.pageOwner)
+                ? {
+                      inbox: typeof user.pageOwner.inbox === 'boolean' ? user.pageOwner.inbox : pageOwnerBase.inbox,
+                      email: typeof user.pageOwner.email === 'boolean' ? user.pageOwner.email : pageOwnerBase.email,
+                  }
+                : pageOwnerBase;
 
         const isMention = mentionSet.has(uid);
         const isReplyParticipant = replySet.has(uid);

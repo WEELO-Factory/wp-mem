@@ -7,6 +7,7 @@ import {
     defaultNotificationPreferences,
     effectiveNotificationPreferences,
     normalizeNotificationPreferences,
+    normalizePageOwnerPreferences,
     planDiscussionDelivery,
     setNotificationChannel,
     validateNotificationUpdate,
@@ -147,22 +148,35 @@ function runPhpScenario(scenario) {
             $comment = new WP_Comment();
             $comment->comment_post_ID = $check['post'];
             $comment->comment_type = $check['type'];
+            $comment->comment_parent = (int) ($check['parent'] ?? 0);
             $GLOBALS['__comments'][81] = $comment;
             $GLOBALS['__current_action'] = $check['hook'];
             $out['authorChecks'][] = wp_mem_sharing_filter_core_notify_post_author($check['enabled'] ?? true, 81);
         }
+        $default_blog = $GLOBALS['__blog_id'];
         if (!empty($input['updates'])) {
             foreach ($input['updates'] as $upd) {
+                $GLOBALS['__blog_id'] = (int) ($upd['blog'] ?? $default_blog);
                 $res = wp_mem_notifications_update_preferences((int) $upd['user'], $upd['patch']);
                 $out['updates'][] = is_wp_error($res)
                     ? ['error' => $res->get_error_code(), 'status' => $res->get_error_data()['status'] ?? 0]
                     : $res;
             }
+            $GLOBALS['__blog_id'] = $default_blog;
         }
         if (!empty($input['readUsers'])) {
             foreach ($input['readUsers'] as $uid) {
                 $out['payloads'][(string) $uid] = wp_mem_notifications_payload((int) $uid);
             }
+        }
+        if (!empty($input['readSiteUsers'])) {
+            foreach ($input['readSiteUsers'] as $entry) {
+                $blog = (int) ($entry['blog'] ?? $default_blog);
+                $uid = (int) $entry['user'];
+                $GLOBALS['__blog_id'] = $blog;
+                $out['sitePayloads'][$blog . ':' . $uid] = wp_mem_notifications_payload($uid);
+            }
+            $GLOBALS['__blog_id'] = $default_blog;
         }
         foreach ($input['events'] ?? [] as $ev) {
             $post = $GLOBALS['__posts'][(int) $ev['pageId']];
@@ -783,4 +797,340 @@ test('#351 top-level mention of page author never falls back to reply, while thr
     assert.match(coreDiscussionGate.mails[0].subject, /mentioned you/);
     assert.match(coreDiscussionGate.mails[0].body, /wp_mem_scope=note&wp_mem_thread=note_21#\/read\/201/);
     assert.equal(coreDiscussionGate.mails[1].subject, 'Invite unaffected by Discussion switches');
+});
+
+test('#351 (#419) 0.0.9 saved reply channels inherit into pageOwner across partial saves, explicit overrides, fresh accounts, two sites, and revocation', () => {
+    const combinations = [
+        { inbox: false, email: false },
+        { inbox: false, email: true },
+        { inbox: true, email: false },
+        { inbox: true, email: true },
+    ];
+
+    // 1. JS normalization, partial pageOwner updates, explicit overrides, fresh defaults, and delivery planning.
+    assert.deepEqual(normalizePageOwnerPreferences(null), { inbox: true, email: true });
+    assert.deepEqual(normalizePageOwnerPreferences(undefined), { inbox: true, email: true });
+
+    for (const replies of combinations) {
+        const legacy009 = {
+            mentions: { inbox: false, email: false },
+            replies: { ...replies },
+        };
+        assert.deepEqual(normalizePageOwnerPreferences(legacy009), replies);
+
+        for (const status of ['publish', 'private']) {
+            const planned = planDiscussionDelivery({
+                page: { id: 419, status, allowedUserIds: [1, 2], editorUserIds: [1, 2] },
+                scope: 'comment',
+                actorId: 1,
+                actorName: 'Admin',
+                eventId: `c-${status}-${replies.inbox ? 1 : 0}${replies.email ? 1 : 0}`,
+                content: 'PrivateSecret419Body',
+                mentionedIds: [],
+                participantIds: [],
+                isReply: false,
+                pageAuthorId: 2,
+                users: [
+                    { id: 1, email: 'admin@example.test' },
+                    { id: 2, email: 'author@example.test', preferences: legacy009 },
+                ],
+            });
+            assert.equal(planned.inbox.length, replies.inbox ? 1 : 0);
+            assert.equal(planned.email.length, replies.email ? 1 : 0);
+            if (replies.inbox) assert.equal(planned.inbox[0].kind, 'page_author');
+            if (replies.email) {
+                assert.equal(planned.email[0].kind, 'page_author');
+                if (status === 'private') {
+                    assert.doesNotMatch(planned.email[0].preview, /PrivateSecret419Body/);
+                }
+            }
+        }
+    }
+
+    // Per-channel inheritance when pageOwner only overrides one channel, plus explicit full override.
+    assert.deepEqual(
+        normalizePageOwnerPreferences({
+            mentions: { inbox: false, email: false },
+            replies: { inbox: false, email: false },
+            pageOwner: { email: true },
+        }),
+        { inbox: false, email: true }
+    );
+    assert.deepEqual(
+        normalizePageOwnerPreferences({
+            mentions: { inbox: false, email: false },
+            replies: { inbox: false, email: false },
+            pageOwner: { inbox: true, email: true },
+        }),
+        { inbox: true, email: true }
+    );
+    assert.deepEqual(
+        applyNotificationUpdate(
+            { mentions: { inbox: false, email: false }, replies: { inbox: false, email: true } },
+            { pageOwner: { email: false } }
+        ),
+        {
+            mentions: { inbox: false, email: false },
+            replies: { inbox: false, email: true },
+            pageOwner: { inbox: false, email: false },
+        }
+    );
+
+    // 2. PHP replay of all four 0.0.9 combinations across two sites, published & private pages, and partial saves.
+    for (const replies of combinations) {
+        const legacy009 = {
+            mentions: { inbox: false, email: false },
+            replies: { ...replies },
+        };
+        const oppositeSite2 = {
+            mentions: { inbox: true, email: true },
+            replies: { inbox: !replies.inbox, email: !replies.email },
+        };
+
+        // A) Read & deliver before any new save.
+        const beforeSave = runPhpScenario({
+            blogId: 1,
+            users: [
+                { id: 1, name: 'Admin', email: 'admin@example.test' },
+                { id: 2, name: 'Author', email: 'author@example.test' },
+                { id: 3, name: 'Fresh', email: 'fresh@example.test' },
+            ],
+            posts: [
+                { ID: 4191, post_status: 'publish', post_title: 'Public 419', post_author: 2 },
+                { ID: 4192, post_status: 'private', post_title: 'Private 419', post_author: 2 },
+            ],
+            grants: {
+                4191: { 1: ['read', 'edit'], 2: ['read', 'edit'], 3: ['read'] },
+                4192: { 1: ['read', 'edit'], 2: ['read', 'edit'] },
+            },
+            userOptions: [
+                { blog: 1, user: 2, key: 'wp_mem_notification_preferences', value: legacy009 },
+                { blog: 2, user: 2, key: 'wp_mem_notification_preferences', value: oppositeSite2 },
+            ],
+            readSiteUsers: [
+                { blog: 1, user: 2 },
+                { blog: 2, user: 2 },
+                { blog: 1, user: 3 },
+            ],
+            authorChecks: [{ post: 4191, type: 'comment', hook: 'comment_post', parent: 0 }],
+            events: [
+                {
+                    pageId: 4191,
+                    scope: 'comment',
+                    actorId: 1,
+                    threadId: 'comment-4191',
+                    eventId: 'c-4191',
+                    content: 'PublicOwnerComment419',
+                    mentionedIds: [],
+                    participantIds: [],
+                    isReply: false,
+                    pageAuthorId: 2,
+                },
+                {
+                    pageId: 4192,
+                    scope: 'comment',
+                    actorId: 1,
+                    threadId: 'comment-4192',
+                    eventId: 'c-4192',
+                    content: 'PrivateOwnerSecret419',
+                    mentionedIds: [],
+                    participantIds: [],
+                    isReply: false,
+                    pageAuthorId: 2,
+                },
+            ],
+        });
+
+        assert.equal(beforeSave.sitePayloads['1:2'].pageOwner.inbox, replies.inbox);
+        assert.equal(beforeSave.sitePayloads['1:2'].pageOwner.email, replies.email);
+        assert.equal(beforeSave.sitePayloads['2:2'].pageOwner.inbox, !replies.inbox);
+        assert.equal(beforeSave.sitePayloads['2:2'].pageOwner.email, !replies.email);
+        assert.equal(beforeSave.sitePayloads['1:3'].pageOwner.inbox, true);
+        assert.equal(beforeSave.sitePayloads['1:3'].pageOwner.email, true);
+        assert.equal(beforeSave.authorChecks[0], replies.email);
+
+        assert.equal(beforeSave.inbox['2'].length, replies.inbox ? 2 : 0);
+        const authorMails = beforeSave.mails.filter((m) => m.to === 'author@example.test');
+        assert.equal(authorMails.length, replies.email ? 2 : 0);
+        if (replies.email) {
+            assert.match(authorMails[0].body, /PublicOwnerComment419/);
+            assert.doesNotMatch(authorMails[1].body, /PrivateOwnerSecret419/);
+        }
+
+        // B) Unrelated partial update on Site 1 persists inherited pageOwner without leaking to Site 2.
+        const afterUnrelated = runPhpScenario({
+            blogId: 1,
+            users: [
+                { id: 1, name: 'Admin', email: 'admin@example.test' },
+                { id: 2, name: 'Author', email: 'author@example.test' },
+            ],
+            posts: [{ ID: 4193, post_status: 'publish', post_title: 'After Partial 419', post_author: 2 }],
+            grants: { 4193: { 1: ['read', 'edit'], 2: ['read', 'edit'] } },
+            userOptions: [
+                { blog: 1, user: 2, key: 'wp_mem_notification_preferences', value: legacy009 },
+                { blog: 2, user: 2, key: 'wp_mem_notification_preferences', value: oppositeSite2 },
+            ],
+            updates: [{ blog: 1, user: 2, patch: { mentions: { inbox: true } } }],
+            readSiteUsers: [
+                { blog: 1, user: 2 },
+                { blog: 2, user: 2 },
+            ],
+            events: [
+                {
+                    pageId: 4193,
+                    scope: 'comment',
+                    actorId: 1,
+                    threadId: 'comment-4193',
+                    eventId: 'c-4193',
+                    content: 'PostPartialComment419',
+                    mentionedIds: [],
+                    participantIds: [],
+                    isReply: false,
+                    pageAuthorId: 2,
+                },
+            ],
+        });
+
+        assert.equal(afterUnrelated.siteScoped['1:2:wp_mem_notification_preferences'], false);
+        assert.equal(afterUnrelated.sitePayloads['1:2'].preferences.mentions.inbox, true);
+        assert.equal(afterUnrelated.sitePayloads['1:2'].pageOwner.inbox, replies.inbox);
+        assert.equal(afterUnrelated.sitePayloads['1:2'].pageOwner.email, replies.email);
+        assert.equal(afterUnrelated.sitePayloads['2:2'].pageOwner.inbox, !replies.inbox);
+        assert.equal(afterUnrelated.sitePayloads['2:2'].pageOwner.email, !replies.email);
+        assert.equal(afterUnrelated.inbox['2'].length, replies.inbox ? 1 : 0);
+        assert.equal(
+            afterUnrelated.mails.filter((m) => m.to === 'author@example.test').length,
+            replies.email ? 1 : 0
+        );
+    }
+
+    // 3. Re-enabling replies on a 0.0.9 opt-out never silently turns pageOwner on;
+    //    explicit per-channel and full overrides win; fresh accounts keep defaults across sites and site switches.
+    const edgeCases = runPhpScenario({
+        blogId: 1,
+        options: { wp_mem_sharing_reply_emails: '0' },
+        users: [
+            { id: 1, name: 'Admin', email: 'admin@example.test' },
+            { id: 2, name: 'OptOutReplies', email: 'optout@example.test' },
+            { id: 3, name: 'PartialOverride', email: 'partial@example.test' },
+            { id: 4, name: 'ExplicitWin', email: 'explicit@example.test' },
+            { id: 5, name: 'FreshAccount', email: 'fresh5@example.test' },
+            { id: 6, name: 'RevokedAuthor', email: 'revoked6@example.test' },
+        ],
+        posts: [
+            { ID: 4201, post_status: 'private', post_title: 'Revoked Private 419', post_author: 6 },
+            { ID: 4202, post_status: 'publish', post_title: 'Overlap 419', post_author: 3 },
+        ],
+        grants: {
+            // User 6 has NO grant on private page 4201 (revoked access).
+            4201: { 1: ['read', 'edit'] },
+            4202: { 1: ['read', 'edit'], 3: ['read', 'edit'] },
+        },
+        userOptions: [
+            // User 2: 0.0.9 option with both reply channels disabled.
+            {
+                blog: 1,
+                user: 2,
+                key: 'wp_mem_notification_preferences',
+                value: { mentions: { inbox: false, email: false }, replies: { inbox: false, email: false } },
+            },
+            // User 3: 0.0.9 option with mentions inbox-only, replies email-only; will explicitly override only pageOwner.inbox.
+            {
+                blog: 1,
+                user: 3,
+                key: 'wp_mem_notification_preferences',
+                value: { mentions: { inbox: true, email: false }, replies: { inbox: false, email: true } },
+            },
+            // User 4: stored partial pageOwner (only email=true) over replies={false, false}.
+            {
+                blog: 1,
+                user: 4,
+                key: 'wp_mem_notification_preferences',
+                value: {
+                    mentions: { inbox: false, email: false },
+                    replies: { inbox: false, email: false },
+                    pageOwner: { email: true },
+                },
+            },
+            // User 6: explicitly enabled pageOwner, but revoked from private page 4201.
+            {
+                blog: 1,
+                user: 6,
+                key: 'wp_mem_notification_preferences',
+                value: {
+                    mentions: { inbox: true, email: true },
+                    replies: { inbox: true, email: true },
+                    pageOwner: { inbox: true, email: true },
+                },
+            },
+        ],
+        updates: [
+            // Re-enabling replies on user 2 must NOT silently turn on inherited pageOwner opt-outs.
+            { blog: 1, user: 2, patch: { replies: { inbox: true, email: true } } },
+            // User 3 updates only pageOwner.inbox -> keeps inherited pageOwner.email=true.
+            { blog: 1, user: 3, patch: { pageOwner: { inbox: true } } },
+            // Fresh user 5 saves replies=false on a site with replyEmailsEnabled=false -> keeps fresh pageOwner defaults.
+            { blog: 1, user: 5, patch: { replies: { inbox: false, email: false } } },
+        ],
+        readSiteUsers: [
+            { blog: 1, user: 2 },
+            { blog: 2, user: 2 },
+            { blog: 1, user: 3 },
+            { blog: 1, user: 4 },
+            { blog: 1, user: 5 },
+        ],
+        events: [
+            // Revoked author receives nothing on private page even with pageOwner enabled.
+            {
+                pageId: 4201,
+                scope: 'comment',
+                actorId: 1,
+                threadId: 'comment-revoked-419',
+                eventId: 'c-revoked-419',
+                content: 'RevokedAuthorSecret419',
+                mentionedIds: [6],
+                participantIds: [6],
+                isReply: true,
+                pageAuthorId: 6,
+            },
+            // User 3 has mentions={inbox:true,email:false}, replies={inbox:false,email:true} (site replyEmails=0),
+            // pageOwner={inbox:true,email:true}. Real top-level mention produces 1 mention inbox and 0 emails.
+            {
+                pageId: 4202,
+                scope: 'comment',
+                actorId: 1,
+                threadId: 'comment-top-419',
+                eventId: 'c-top-419',
+                content: 'TopMentionNoFallback419',
+                mentionedIds: [3],
+                participantIds: [],
+                isReply: false,
+                pageAuthorId: 3,
+            },
+        ],
+    });
+
+    assert.equal(edgeCases.sitePayloads['1:2'].preferences.replies.inbox, true);
+    assert.equal(edgeCases.sitePayloads['1:2'].preferences.replies.email, true);
+    assert.equal(edgeCases.sitePayloads['1:2'].pageOwner.inbox, false);
+    assert.equal(edgeCases.sitePayloads['1:2'].pageOwner.email, false);
+    // Blog 2 for user 2 remains a fresh account.
+    assert.equal(edgeCases.sitePayloads['2:2'].pageOwner.inbox, true);
+    assert.equal(edgeCases.sitePayloads['2:2'].pageOwner.email, true);
+    // User 3 explicit pageOwner.inbox=true kept inherited pageOwner.email=true.
+    assert.equal(edgeCases.sitePayloads['1:3'].pageOwner.inbox, true);
+    assert.equal(edgeCases.sitePayloads['1:3'].pageOwner.email, true);
+    // User 4 partial stored pageOwner inherited missing inbox=false while keeping explicit email=true.
+    assert.equal(edgeCases.sitePayloads['1:4'].pageOwner.inbox, false);
+    assert.equal(edgeCases.sitePayloads['1:4'].pageOwner.email, true);
+    // Fresh user 5 kept fresh pageOwner defaults despite saving replies=false on a replyEmails=0 site.
+    assert.equal(edgeCases.sitePayloads['1:5'].pageOwner.inbox, true);
+    assert.equal(edgeCases.sitePayloads['1:5'].pageOwner.email, true);
+    // Revoked user 6 received zero inbox alerts and zero emails.
+    assert.equal(edgeCases.inbox['6'].length, 0);
+    assert.equal(edgeCases.mails.filter((m) => m.to === 'revoked6@example.test').length, 0);
+    // User 3 top-level mention delivered 1 mention inbox and 0 emails (no pageOwner/reply fallback).
+    assert.equal(edgeCases.inbox['3'].length, 1);
+    assert.equal(edgeCases.inbox['3'][0].kind, 'mention');
+    assert.equal(edgeCases.mails.filter((m) => m.to === 'partial@example.test').length, 0);
 });
