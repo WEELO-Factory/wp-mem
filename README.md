@@ -1,20 +1,20 @@
 # wp-mem · Notion parity
 
-[wp-mem 0.0.9](https://github.com/WEELO-Factory/wp-mem/tree/3c771bb5b118aa1655ddd1c14e0b986dc17bc399) · 2026-12-22 01:28 UTC · [Refresh runs](https://github.com/WEELO-Factory/wp-mem/actions/workflows/parity.yml) · [History](https://github.com/WEELO-Factory/wp-mem/commits/parity/) · [Download interactive dashboard](https://github.com/WEELO-Factory/wp-mem/raw/refs/heads/parity/index.html)
+[wp-mem 0.0.9](https://github.com/WEELO-Factory/wp-mem/tree/3c771bb5b118aa1655ddd1c14e0b986dc17bc399) · 2026-12-22 01:36 UTC · [Refresh runs](https://github.com/WEELO-Factory/wp-mem/actions/workflows/parity.yml) · [History](https://github.com/WEELO-Factory/wp-mem/commits/parity/) · [Download interactive dashboard](https://github.com/WEELO-Factory/wp-mem/raw/refs/heads/parity/index.html)
 
-**80 of 326 verified** · 88 features tracked · 87 issues completed · 255/269 QA checks confirmed
+**81 of 326 verified** · 88 features tracked · 90 issues completed · 261/269 QA checks confirmed
 
 ![Parity status by scope, with exact counts in the following table](overview.svg)
 
 | Scope | Features | Verified | Needs QA | Open | Gap | Untracked |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| All features | 326 | **80** | 0 | 0 | 8 | 238 |
-| Launch | 88 | **80** | 0 | 0 | 8 | 0 |
-| Must-have | 73 | **67** | 0 | 0 | 6 | 0 |
+| All features | 326 | **81** | 2 | 0 | 5 | 238 |
+| Launch | 88 | **81** | 2 | 0 | 5 | 0 |
+| Must-have | 73 | **68** | 1 | 0 | 4 | 0 |
 | Nice-to-have | 185 | **0** | 0 | 0 | 0 | 185 |
-| Settings & admin | 68 | **13** | 0 | 0 | 2 | 53 |
+| Settings & admin | 68 | **13** | 1 | 0 | 1 | 53 |
 
-Launch combines must-haves and launch settings. It overlaps the other groups. **80/88 launch features verified.** [Browse launch settings](#launch-queue) · [Must-haves](#must-have--73) · [Full catalog](https://github.com/WEELO-Factory/wp-mem/blob/main/FEATURES.md)
+Launch combines must-haves and launch settings. It overlaps the other groups. **81/88 launch features verified.** [Browse launch settings](#launch-queue) · [Must-haves](#must-have--73) · [Full catalog](https://github.com/WEELO-Factory/wp-mem/blob/main/FEATURES.md)
 
 **Test run** · 692 passed · 0 failed · 0 skipped. Of those, 634 passing tests link directly to catalog issues. [See the tests](https://github.com/WEELO-Factory/wp-mem/tree/3c771bb5b118aa1655ddd1c14e0b986dc17bc399/tests)
 
@@ -25,13 +25,10 @@ A completed issue needs a passing test, completed QA checklist and `parity:verif
 | Notion | Feature | Status | WP core | Tests passed | QA checks | GitHub |
 | --- | --- | --- | --- | ---: | ---: | --- |
 | [157](https://www.notion.com/product/all-features#feature-5SMagZZwiKlA1X9664oM89) | Keyboard navigation and editing commands | Gap | [Yes](https://wordpress.org/documentation/article/keyboard-shortcuts-block-editor/) | 5/5 | 3/3 | [#17](https://github.com/WEELO-Factory/wp-mem/issues/17) |
-| [073](https://www.notion.com/product/all-features#feature-21xJ1krZncDc1SUo5jD3QR) | High-contrast reading and editing | Gap | [Partial](https://github.com/WordPress/WordPress/blob/7.2/wp-includes/css/dist/block-editor/style.css#L1288-L1301) | 14/14 | 3/5 | [#18](https://github.com/WEELO-Factory/wp-mem/issues/18), [#413](https://github.com/WEELO-Factory/wp-mem/issues/413) |
 | [120](https://www.notion.com/product/all-features#feature-3ftPibBro5hufG1A3PcJRZ) | Pin frequently used pages | Gap | [No](https://wordpress.org/documentation/article/site-editor-pages/) | 9/9 | 2/4 | [#31](https://github.com/WEELO-Factory/wp-mem/issues/31), [#414](https://github.com/WEELO-Factory/wp-mem/issues/414) |
 | [316](https://www.notion.com/product/all-features#feature-7J4tUQdChQRCG1baJNM2Mt) | A shared wiki for team knowledge | Gap | [Partial](https://wordpress.org/documentation/article/create-pages/) | 9/9 | 3/5 | [#38](https://github.com/WEELO-Factory/wp-mem/issues/38), [#415](https://github.com/WEELO-Factory/wp-mem/issues/415) |
 | [143](https://www.notion.com/product/all-features#feature-4ZRlyqZkohewCJtWkxE3E8) | In-product help and documentation | Gap | [Yes](https://wordpress.org/documentation/article/dashboard-screen/) | 8/8 | 3/5 | [#39](https://github.com/WEELO-Factory/wp-mem/issues/39), [#416](https://github.com/WEELO-Factory/wp-mem/issues/416) |
-| [293](https://www.notion.com/product/all-features#feature-2Cby2QuB3vDokxHd3IHQW0) | View records in an editable table | Gap | [Partial](https://github.com/WordPress/WordPress/blob/7.2/wp-includes/view-config.php#L213-L344) | 8/8 | 0/2 | [#45](https://github.com/WEELO-Factory/wp-mem/issues/45) |
 | [200](https://www.notion.com/product/all-features#feature-nLvouLepKVbfGkO6VDan5) | **Launch** · Choose notification channels and events | Gap | [Partial](https://wordpress.org/documentation/article/settings-discussion-screen/) | 8/8 | 4/6 | [#351](https://github.com/WEELO-Factory/wp-mem/issues/351), [#419](https://github.com/WEELO-Factory/wp-mem/issues/419) |
-| [323](https://www.notion.com/product/all-features#feature-5z8PIDGX3A4U14xhiWNXS7) | **Launch** · Workspace administration | Gap | [Yes](https://wordpress.org/documentation/article/settings-general-screen/) | 8/8 | 4/6 | [#352](https://github.com/WEELO-Factory/wp-mem/issues/352), [#417](https://github.com/WEELO-Factory/wp-mem/issues/417) |
 
 ## Launch queue
 
@@ -58,7 +55,7 @@ Every launch feature has an issue.
 | [124](https://www.notion.com/product/all-features#feature-26wR4pMCqoPdhXmZMKyFdy) | Attach files to pages | Verified | [Yes](https://wordpress.org/documentation/article/file-block/) | 19/19 | 3/3 | [#15](https://github.com/WEELO-Factory/wp-mem/issues/15) |
 | [178](https://www.notion.com/product/all-features#feature-dwSyV7DzJSAFjCYZLoewl) | Display images, files, audio and video in the page | Verified | [Yes](https://developer.wordpress.org/block-editor/reference-guides/core-blocks/) | 10/10 | 3/3 | [#16](https://github.com/WEELO-Factory/wp-mem/issues/16) |
 | [157](https://www.notion.com/product/all-features#feature-5SMagZZwiKlA1X9664oM89) | Keyboard navigation and editing commands | Gap | [Yes](https://wordpress.org/documentation/article/keyboard-shortcuts-block-editor/) | 5/5 | 3/3 | [#17](https://github.com/WEELO-Factory/wp-mem/issues/17) |
-| [073](https://www.notion.com/product/all-features#feature-21xJ1krZncDc1SUo5jD3QR) | High-contrast reading and editing | Gap | [Partial](https://github.com/WordPress/WordPress/blob/7.2/wp-includes/css/dist/block-editor/style.css#L1288-L1301) | 14/14 | 3/5 | [#18](https://github.com/WEELO-Factory/wp-mem/issues/18), [#413](https://github.com/WEELO-Factory/wp-mem/issues/413) |
+| [073](https://www.notion.com/product/all-features#feature-21xJ1krZncDc1SUo5jD3QR) | High-contrast reading and editing | Needs QA | [Partial](https://github.com/WordPress/WordPress/blob/7.2/wp-includes/css/dist/block-editor/style.css#L1288-L1301) | 14/14 | 5/5 | [#18](https://github.com/WEELO-Factory/wp-mem/issues/18), [#413](https://github.com/WEELO-Factory/wp-mem/issues/413) |
 | [299](https://www.notion.com/product/all-features#feature-292gTpWLpfMaIB4C8HxnpR) | Reusable page templates | Verified | [Yes](https://wordpress.org/documentation/article/block-pattern/) | 7/7 | 3/3 | [#19](https://github.com/WEELO-Factory/wp-mem/issues/19) |
 
 </details>
@@ -92,7 +89,7 @@ Every launch feature has an issue.
 </details>
 
 <details>
-<summary><strong>Databases and project tracking</strong> · 18/19 verified · 19 tracked</summary>
+<summary><strong>Databases and project tracking</strong> · 19/19 verified · 19 tracked</summary>
 
 | Notion | Feature | Status | WP core | Tests passed | QA checks | GitHub |
 | --- | --- | --- | --- | ---: | ---: | --- |
@@ -101,7 +98,7 @@ Every launch feature has an issue.
 | [134](https://www.notion.com/product/all-features#feature-4pROzSHB7S4Dt6Ojcfncf) | Open a database as its own page | Verified | [No](https://github.com/WordPress/WordPress/blob/7.2/wp-includes/view-config.php#L213-L344) | 8/8 | 3/3 | [#42](https://github.com/WEELO-Factory/wp-mem/issues/42) |
 | [151](https://www.notion.com/product/all-features#feature-3AlBZ5WaDsArCI3LCFaguq) | Place a database inside a document | Verified | [Partial](https://wordpress.org/documentation/article/query-loop-block/) | 5/5 | 3/3 | [#43](https://github.com/WEELO-Factory/wp-mem/issues/43) |
 | [163](https://www.notion.com/product/all-features#feature-1pg82mH8kfyyvoOvxGFAvf) | Show a linked view of an existing database | Verified | [Partial](https://wordpress.org/documentation/article/query-loop-block/) | 6/6 | 3/3 | [#44](https://github.com/WEELO-Factory/wp-mem/issues/44) |
-| [293](https://www.notion.com/product/all-features#feature-2Cby2QuB3vDokxHd3IHQW0) | View records in an editable table | Gap | [Partial](https://github.com/WordPress/WordPress/blob/7.2/wp-includes/view-config.php#L213-L344) | 8/8 | 0/2 | [#45](https://github.com/WEELO-Factory/wp-mem/issues/45) |
+| [293](https://www.notion.com/product/all-features#feature-2Cby2QuB3vDokxHd3IHQW0) | View records in an editable table | Verified | [Partial](https://github.com/WordPress/WordPress/blob/7.2/wp-includes/view-config.php#L213-L344) | 8/8 | 2/2 | [#45](https://github.com/WEELO-Factory/wp-mem/issues/45) |
 | [164](https://www.notion.com/product/all-features#feature-4e3oX9QoMsf4lrgxFlRrll) | Compact list of records | Verified | [Partial](https://github.com/WordPress/WordPress/blob/7.2/wp-includes/view-config.php#L213-L344) | 3/3 | 2/2 | [#46](https://github.com/WEELO-Factory/wp-mem/issues/46) |
 | [045](https://www.notion.com/product/all-features#feature-017hIBOxTFwqatcDOYMcc3) | Kanban board grouped by status | Verified | [No](https://github.com/WordPress/WordPress/blob/7.2/wp-includes/view-config.php#L213-L344) | 6/6 | 3/3 | [#47](https://github.com/WEELO-Factory/wp-mem/issues/47) |
 | [056](https://www.notion.com/product/all-features#feature-183OdrCvuL5bqbd1km9B6d) | Plot dated records on a calendar | Verified | [No](https://wordpress.org/documentation/article/calendar-block/) | 5/5 | 3/3 | [#48](https://github.com/WEELO-Factory/wp-mem/issues/48) |
@@ -466,7 +463,7 @@ Every launch feature has an issue.
 
 | Notion | Feature | Status | WP core | Tests passed | QA checks | GitHub |
 | --- | --- | --- | --- | ---: | ---: | --- |
-| [323](https://www.notion.com/product/all-features#feature-5z8PIDGX3A4U14xhiWNXS7) | **Launch** · Workspace administration | Gap | [Yes](https://wordpress.org/documentation/article/settings-general-screen/) | 8/8 | 4/6 | [#352](https://github.com/WEELO-Factory/wp-mem/issues/352), [#417](https://github.com/WEELO-Factory/wp-mem/issues/417) |
+| [323](https://www.notion.com/product/all-features#feature-5z8PIDGX3A4U14xhiWNXS7) | **Launch** · Workspace administration | Needs QA | [Yes](https://wordpress.org/documentation/article/settings-general-screen/) | 8/8 | 6/6 | [#352](https://github.com/WEELO-Factory/wp-mem/issues/352), [#417](https://github.com/WEELO-Factory/wp-mem/issues/417) |
 | [227](https://www.notion.com/product/all-features#feature-2e4fuAqnlwGMc9i5pLq2p8) | **Launch** · Access to read, comment, edit or manage content | Verified | [Partial](https://wordpress.org/documentation/article/roles-and-capabilities/) | 4/4 | 4/4 | [#353](https://github.com/WEELO-Factory/wp-mem/issues/353) |
 | [224](https://www.notion.com/product/all-features#feature-kBzKevMHfaCITEUWQZBX6) | **Launch** · Initial access for new pages | Verified | [Partial](https://wordpress.org/documentation/article/page-post-settings-sidebar/) | 8/8 | 4/4 | [#354](https://github.com/WEELO-Factory/wp-mem/issues/354) |
 | [272](https://www.notion.com/product/all-features#feature-hN0HRo3x6I8ReZmsRhWeB) | **Launch** · Who can share content with others | Verified | [Partial](https://wordpress.org/documentation/article/roles-and-capabilities/) | 7/7 | 4/4 | [#355](https://github.com/WEELO-Factory/wp-mem/issues/355) |
