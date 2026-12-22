@@ -569,7 +569,7 @@ test('#35 empty-search recovery offers broadening, accessible browsing, and perm
     );
 });
 
-test('#35 empty-search recovery maps server browse-wiki, enforces permissions, avoids duplicates, and falls back when unavailable (#418)', () => {
+test('#418 allowed server suggestions map only to available workspace actions (#35)', () => {
     assert.deepEqual(mapSearchRecoverySuggestion({ id: 'browse-wiki' }, { canBrowseWiki: true }), {
         id: 'wiki',
         label: 'Browse Team Wiki',
@@ -585,7 +585,9 @@ test('#35 empty-search recovery maps server browse-wiki, enforces permissions, a
     assert.equal(mapSearchRecoverySuggestion({ id: 'clear-query' }, { hasQuery: false }), null);
     assert.equal(mapSearchRecoverySuggestion({ id: 'unknown-action' }, {}), null);
     assert.equal(mapSearchRecoverySuggestion(null, {}), null);
+});
 
+test('#35 empty-search recovery avoids duplicate actions and falls back when unavailable (#418)', () => {
     const serverSuggestions = [
         { id: 'clear-query', label: 'Show all accessible items', ability: 'wp-mem/search-workspace' },
         { id: 'browse-pages', label: 'Browse accessible pages', ability: 'wp-mem/get-tree' },
