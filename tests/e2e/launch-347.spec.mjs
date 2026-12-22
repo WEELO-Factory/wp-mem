@@ -78,6 +78,28 @@ test('#347 saves display name and opening preference from the workspace and sync
     await expect(finalDialog.getByRole('radio', { name: /Site default \(wp-mem workspace\)/ })).toBeChecked();
 });
 
+test('#347 Account can clear the personal workspace override set by the admin bar (#417)', async ({ site }) => {
+    await site.post('/wp-mem/v1/admin/settings', { defaultMode: 'native' });
+    const owner = await site.visitor();
+    await signInViaForm(owner, 'admin');
+    await expect(owner).toHaveURL(/\/wp-admin\//);
+    await owner.getByRole('button', { name: 'Open wp-mem', exact: true }).click();
+    await expect(owner.locator('#wm-sidebar')).toBeVisible();
+
+    const fresh = await site.visitor();
+    await signInViaForm(fresh, 'admin');
+    await expect(fresh.locator('#wm-sidebar')).toBeVisible();
+    const dialog = await openAccountDialog(fresh);
+    await expect(dialog.getByRole('radio', { name: 'wp-mem workspace', exact: true })).toBeChecked();
+    await dialog.getByRole('radio', { name: 'Site default (WordPress admin)', exact: true }).check();
+    await dialog.getByRole('button', { name: 'Save changes', exact: true }).click();
+    await expect(dialog).toContainText('Account settings saved.');
+
+    const inherited = await site.visitor();
+    await signInViaForm(inherited, 'admin');
+    await expect(inherited).toHaveURL(/\/wp-admin\//);
+});
+
 test('#347 isolates personal account settings per user and shows actionable errors on invalid edits', async ({
     page,
     site,
