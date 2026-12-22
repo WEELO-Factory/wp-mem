@@ -275,10 +275,12 @@ test('#70 skips unsafe archive entries and reports unresolved references while i
     await expect(page.locator('#wm-tree')).not.toContainText('Escaped Page');
 });
 
-test('#70 imports a real Notion export with stripped companion folders, _all CSV deduplication, task rows, single headings, and assets', async ({
+test('#70 imports a real Notion export with stripped companion folders, _all CSV deduplication, task rows, row child warnings, single headings, and assets', async ({
     page,
     site,
 }) => {
+    const instructionsPath = 'Private & Shared/WMQA19 Atlas/Atlas Tasks/Verify links/Instructions.md';
+    const checklistPath = 'Private & Shared/WMQA19 Atlas/Atlas Tasks/Verify links/Instructions/Checklist.md';
     const zipBuffer = buildZip([
         {
             path: 'Private & Shared/WMQA19 Atlas feed0000000000000000000000000003.md',
@@ -316,7 +318,22 @@ test('#70 imports a real Notion export with stripped companion folders, _all CSV
         },
         {
             path: 'Private & Shared/WMQA19 Atlas/Atlas Tasks/Verify links feed0000000000000000000000000001.md',
-            content: '# Verify links\n\nStatus: Not started\nStatus 1: Not started',
+            content: [
+                '# Verify links',
+                '',
+                'Status: Not started',
+                'Status 1: Not started',
+                '',
+                'Follow [Instructions](Verify%20links/Instructions.md) before marking complete.',
+            ].join('\n'),
+        },
+        {
+            path: instructionsPath,
+            content: '# Instructions\n\nConfirm every internal link opens in the workspace.\n',
+        },
+        {
+            path: checklistPath,
+            content: '# Checklist\n\nVerify links on both desktop and mobile views.\n',
         },
         {
             path: 'Private & Shared/WMQA19 Atlas/Atlas Tasks/Check permissions feed0000000000000000000000000002.md',
@@ -346,14 +363,36 @@ test('#70 imports a real Notion export with stripped companion folders, _all CSV
 
     await site.open(page);
     const dialog = await openImportDialog(page);
-    await chooseFile(page, dialog, {
-        name: 'atlas.zip',
-        mimeType: 'application/zip',
-        buffer: zipBuffer,
-    });
+    const [previewResp] = await Promise.all([
+        page.waitForResponse((r) => decodeURIComponent(r.url()).includes('/transfer/preview')),
+        chooseFile(page, dialog, {
+            name: 'atlas.zip',
+            mimeType: 'application/zip',
+            buffer: zipBuffer,
+        }),
+    ]);
+    expect(previewResp.ok()).toBe(true);
+    const preview = await previewResp.json();
 
-    await expect(dialog.getByText('3 pages · 1 databases · 2 attachments')).toBeVisible();
-    await expect(dialog.locator('.components-notice.is-warning')).toHaveCount(0);
+    await expect(dialog.getByText('5 pages · 1 databases · 2 attachments')).toBeVisible();
+    await expect(dialog.locator('.components-notice.is-warning')).toHaveCount(1);
+    await expect(dialog.locator('.components-notice.is-warning')).toContainText(instructionsPath);
+    await expect(dialog.locator('.components-notice.is-warning')).toContainText('Verify links');
+
+    expect(preview.warnings).toHaveLength(1);
+    expect(preview.warnings[0]).toMatchObject({
+        code: 'unsupported_parent',
+        path: instructionsPath,
+    });
+    expect(preview.pages.find((p) => p.path === instructionsPath)?.parentPath).toBeNull();
+    expect(preview.pages.find((p) => p.path === checklistPath)?.parentPath).toBe(instructionsPath);
+
+    // Compare UI preview with Abilities preview-import on the exact same ZIP fixture.
+    const abilityPreview = await site.post('/wp-abilities/v1/abilities/wp-mem/preview-import/run', {
+        input: { filename: 'atlas.zip', contentBase64: zipBuffer.toString('base64') },
+    });
+    expect(abilityPreview.pages).toEqual(preview.pages);
+    expect(abilityPreview.warnings).toEqual(preview.warnings);
 
     const [importResp] = await Promise.all([
         page.waitForResponse((r) => decodeURIComponent(r.url()).includes('/transfer/import')),
@@ -364,20 +403,22 @@ test('#70 imports a real Notion export with stripped companion folders, _all CSV
 
     const complete = page.getByRole('dialog', { name: 'Import complete' });
     await expect(complete).toBeVisible();
-    await expect(complete.locator('.components-notice.is-warning')).toHaveCount(0);
+    await expect(complete.locator('.components-notice.is-warning')).toHaveCount(1);
+    await expect(complete.locator('.components-notice.is-warning')).toContainText(instructionsPath);
+    await expect(complete.locator('.components-notice.is-warning')).toContainText('Verify links');
 
-    expect(imported.pages).toHaveLength(3);
+    expect(imported.pages).toHaveLength(5);
     expect(imported.databases).toHaveLength(1);
     expect(imported.assets).toHaveLength(2);
-    expect(imported.warnings).toHaveLength(0);
+    expect(imported.warnings).toEqual(preview.warnings);
 
-    const ids = ['WMQA19 Atlas', 'WMQA19 Review', 'WMQA19 Schedule'].map(
+    const ids = ['WMQA19 Atlas', 'WMQA19 Review', 'WMQA19 Schedule', 'Instructions', 'Checklist'].map(
         (name) => imported.pages.find((x) => x.title === name)?.id
     );
     expect(ids.every((id) => Number.isInteger(id) && id > 0)).toBe(true);
 
     const docs = await Promise.all(ids.map((id) => site.api('GET', `/wp/v2/pages/${id}?context=edit`)));
-    expect(docs.map((d) => d.parent)).toEqual([0, ids[0], ids[1]]);
+    expect(docs.map((d) => d.parent)).toEqual([0, ids[0], ids[1], 0, ids[3]]);
 
     const db = imported.databases[0];
     const dbData = await site.api('GET', `/wp-mem/v1/databases/${db.id}`);
@@ -423,6 +464,21 @@ test('#70 imports a real Notion export with stripped companion folders, _all CSV
     await expect(page.locator('#wm-content .wm-database h1')).toHaveText('Atlas Tasks');
     await expect(page.locator('#wm-content')).toContainText('Check permissions');
     await expect(page.locator('#wm-content')).toContainText('Verify links');
+
+    // Open the Verify links record, follow its rewritten link to Instructions, and verify Checklist nests under Instructions.
+    await page.locator('#wm-content').getByRole('button', { name: 'Verify links' }).first().click();
+    await expect(page.locator('#wm-content > article > h1')).toHaveText('Verify links');
+    const instructionsLink = page.locator('.wm-doc-body a', { hasText: 'Instructions' }).first();
+    await expect(instructionsLink).toHaveAttribute('href', new RegExp(`/read/${ids[3]}$`));
+    await instructionsLink.click();
+
+    await expect(page.locator('#wm-content > article > h1')).toHaveText('Instructions');
+    await expect(page.getByRole('heading', { name: 'Instructions', exact: true })).toHaveCount(1);
+    await expect(page.locator('.wm-doc-body')).toContainText('Confirm every internal link opens in the workspace.');
+    await expect(page.locator('#wm-content').getByRole('menuitem', { name: 'Checklist' })).toBeVisible();
+    await page.locator('#wm-content').getByRole('menuitem', { name: 'Checklist' }).click();
+    await expect(page.locator('#wm-content > article > h1')).toHaveText('Checklist');
+    await expect(page.locator('#wm-breadcrumbs')).toContainText('Instructions');
 });
 
 test('#70 preserves same-name sibling pages, reports ambiguous folders, and enforces import permissions', async ({
