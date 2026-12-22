@@ -24,7 +24,7 @@ function wp_mem_mcp_transfer_non_negative_int( string $description ): array {
 function wp_mem_mcp_transfer_warning_schema(): array {
 	return wp_mem_mcp_object(
 		array(
-			'code'         => wp_mem_mcp_string( 'Machine-readable warning code (e.g. unsafe_path, unsupported_file, missing_target, upload_permission_denied, unsupported_markdown, unsafe_url, value_not_preserved).' ),
+			'code'         => wp_mem_mcp_string( 'Machine-readable warning code (e.g. unsafe_path, unsupported_file, missing_target, ambiguous_parent, unsupported_parent, missing_parent, ambiguous_database_row, unmatched_database_row, upload_permission_denied, unsupported_markdown, unsafe_url, value_not_preserved).' ),
 			'path'         => wp_mem_mcp_string( 'Archive entry path associated with the warning.' ),
 			'row'          => wp_mem_mcp_id( '1-based CSV row number when warning applies to a CSV cell.' ),
 			'column'       => wp_mem_mcp_string( 'CSV column header name when warning applies to a CSV cell.' ),
@@ -406,6 +406,7 @@ function wp_mem_mcp_transfer_can_import_target( array $input ): bool {
 		if (
 			! ( $parent instanceof WP_Post ) ||
 			'page' !== $parent->post_type ||
+			(int) get_post_meta( $parent->ID, '_wp_mem_db', true ) > 0 ||
 			in_array( $parent->post_status, array( 'trash', 'auto-draft', 'inherit' ), true ) ||
 			! current_user_can( 'edit_post', $parent->ID )
 		) {
