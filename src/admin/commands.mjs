@@ -599,9 +599,79 @@ export function filterHelpTopics(topics, query) {
 }
 
 /**
- * Build in-product help topics accurately describing visible workspace controls (#39).
+ * Derive screen- and permission-aware Help context from the active workspace
+ * route, header object, and loaded sharing controls (#39, #416).
  *
- * @param {{ canCreate?: boolean, canCreatePost?: boolean, canEditPages?: boolean, modules?: string[], isMac?: boolean, pageContext?: { isDatabase?: boolean, canEdit?: boolean, canDiscuss?: boolean, canShare?: boolean } | null }} options
+ * @param {{ route?: { view?: string } | null, header?: { page?: object | null, database?: object | null } | null, pageAccess?: { hasPage?: boolean, isDatabase?: boolean, isRecord?: boolean, loaded?: boolean, controls?: { edit?: boolean, discuss?: boolean, share?: boolean } | null } | null }} state
+ */
+export function buildHelpPageContext({ route = null, header = null, pageAccess = null } = {}) {
+    const view = typeof route?.view === 'string' ? route.view : '';
+    const page = header?.page && typeof header.page === 'object' ? header.page : null;
+    const database = !page && header?.database && typeof header.database === 'object' ? header.database : null;
+    const accessLoaded = Boolean(pageAccess?.loaded);
+    const controls = pageAccess?.controls || null;
+
+    if (view === 'database' || database || pageAccess?.isDatabase) {
+        const canEdit =
+            accessLoaded && controls
+                ? Boolean(controls.edit) && (database ? Boolean(database.canEdit) : true)
+                : Boolean(database?.canEdit ?? controls?.edit);
+        const canCreateRecord =
+            database && database.canCreateRecord !== undefined ? Boolean(database.canCreateRecord) && canEdit : canEdit;
+        return {
+            objectType: 'database',
+            isDatabase: true,
+            isRecord: false,
+            mode: 'view',
+            canEdit,
+            canCreateRecord,
+            canDiscuss: false,
+            canShare: Boolean(controls?.share),
+        };
+    }
+
+    if (view === 'new' || view === 'new-post') {
+        return {
+            objectType: view === 'new-post' ? 'post' : 'page',
+            isDatabase: false,
+            isRecord: false,
+            mode: 'create',
+            canEdit: true,
+            canCreateRecord: false,
+            canDiscuss: false,
+            canShare: false,
+        };
+    }
+
+    if (page || pageAccess?.hasPage) {
+        const isRecord = Boolean(page?.isRecord || page?.postType === 'wp_mem_record' || pageAccess?.isRecord);
+        const objectType = isRecord ? 'record' : page?.postType === 'post' ? 'post' : 'page';
+        const mode = view === 'edit' ? 'edit' : 'read';
+        const canEdit =
+            mode === 'edit'
+                ? true
+                : accessLoaded && controls
+                  ? Boolean(controls.edit) && page?.canEdit !== false
+                  : Boolean(page?.canEdit ?? controls?.edit);
+        return {
+            objectType,
+            isDatabase: false,
+            isRecord,
+            mode,
+            canEdit,
+            canCreateRecord: false,
+            canDiscuss: Boolean(controls?.discuss),
+            canShare: Boolean(controls?.share),
+        };
+    }
+
+    return null;
+}
+
+/**
+ * Build in-product help topics accurately describing visible workspace controls (#39, #416).
+ *
+ * @param {{ canCreate?: boolean, canCreatePost?: boolean, canEditPages?: boolean, modules?: string[], isMac?: boolean, pageContext?: { objectType?: 'page'|'post'|'record'|'database', isDatabase?: boolean, isRecord?: boolean, mode?: 'read'|'edit'|'create'|'view', canEdit?: boolean, canCreateRecord?: boolean, canDiscuss?: boolean, canShare?: boolean } | null }} options
  */
 export function buildHelpTopics(options = {}) {
     const canCreate = Boolean(options.canCreate);
@@ -612,25 +682,93 @@ export function buildHelpTopics(options = {}) {
     const shiftMod = options.isMac ? '⌘⇧' : 'Ctrl+Shift+';
     const pageContext = options.pageContext && typeof options.pageContext === 'object' ? options.pageContext : null;
 
+    const isDatabase = Boolean(pageContext && (pageContext.isDatabase || pageContext.objectType === 'database'));
+    const isRecord = Boolean(pageContext && !isDatabase && (pageContext.isRecord || pageContext.objectType === 'record'));
+    const objectType = pageContext
+        ? isDatabase
+            ? 'database'
+            : isRecord
+              ? 'record'
+              : pageContext.objectType === 'post'
+                ? 'post'
+                : 'page'
+        : null;
+    const mode = pageContext
+        ? pageContext.mode === 'edit' || pageContext.mode === 'create'
+            ? pageContext.mode
+            : isDatabase
+              ? 'view'
+              : 'read'
+        : null;
+
     const canEditCurrent = pageContext ? Boolean(pageContext.canEdit) : canEditPages;
-    const canDiscussCurrent = pageContext ? Boolean(pageContext.canDiscuss) : canEditPages;
+    const canCreateRecordCurrent = isDatabase
+        ? pageContext.canCreateRecord !== undefined
+            ? Boolean(pageContext.canCreateRecord)
+            : canEditCurrent
+        : false;
+    const canDiscussCurrent = pageContext ? !isDatabase && Boolean(pageContext.canDiscuss) : canEditPages;
     const canShareCurrent = pageContext ? Boolean(pageContext.canShare) : canEditPages;
 
     const hasDatabases = modules.length === 0 || modules.includes('databases');
     const hasSharing = modules.length === 0 || modules.includes('sharing');
     const hasTransfer = modules.length === 0 || modules.includes('transfer');
 
+    const screenEditingSteps = [];
+    if (pageContext) {
+        if (isDatabase) {
+            if (canEditCurrent) {
+                screenEditingSteps.push(
+                    'To edit content from a database, open an editable record first—the record header includes Edit for the block editor, and Edit properties updates its fields.'
+                );
+                if (canCreateRecordCurrent) {
+                    screenEditingSteps.push(
+                        'Use New record on this database to add a row, or open Database options for settings and templates.'
+                    );
+                }
+            } else {
+                screenEditingSteps.push(
+                    'This database is view-only for your account. Open a record to read it; when you have permission to change a record, its header includes Edit.'
+                );
+            }
+        } else if (mode === 'create') {
+            screenEditingSteps.push(
+                `You are creating a new ${objectType === 'post' ? 'post' : 'page'} in the block editor. Choose Save in the page header when you are ready to save it.`
+            );
+        } else if (mode === 'edit') {
+            screenEditingSteps.push(
+                `You are editing this ${objectType} in the block editor. Choose Save in the page header to save your changes, or Read to return to reading view.`
+            );
+        } else if (canEditCurrent) {
+            if (isRecord) {
+                screenEditingSteps.push(
+                    'Choose Edit in the page header to update this record in the block editor, or Edit properties to change its database fields.'
+                );
+            } else {
+                screenEditingSteps.push(
+                    `Choose Edit in the page header to update this ${objectType} in the block editor.`
+                );
+            }
+        } else {
+            screenEditingSteps.push(
+                `This ${objectType} is view-only for your account. When you have permission to change an item, its page header includes Edit.`
+            );
+        }
+    } else if (canEditPages) {
+        screenEditingSteps.push(
+            'Open a page, post, or database record to work on it. When you have permission to change an item, its page header includes Edit.'
+        );
+    } else {
+        screenEditingSteps.push(
+            'You have read-only access by default. When you have permission to change an item, its page header includes Edit.'
+        );
+    }
+
     const editingSteps = [
         'Open a page or post from the sidebar, Favorites, Recent, or Search.',
         ...(canCreate ? ['Choose New page to start a page in the block editor.'] : []),
         ...(canCreatePost ? ['Choose New post to start a post in the block editor.'] : []),
-        pageContext
-            ? canEditCurrent
-                ? 'Choose Edit in the page header to update this item in the block editor.'
-                : 'This item is view-only for your account. When you have permission to change an item, its toolbar includes Edit.'
-            : canEditPages
-              ? 'When you have permission to change an item, its toolbar includes Edit.'
-              : 'You have read-only access by default. When you have permission to change an item, its toolbar includes Edit.',
+        ...screenEditingSteps,
         ...(canCreate || canCreatePost || canEditPages
             ? [
                   'New posts and pages publish privately. Choose Public in the WordPress visibility settings to let visitors read them.',
@@ -642,11 +780,27 @@ export function buildHelpTopics(options = {}) {
         {
             id: 'editing',
             title: 'Editing pages and posts',
-            summary:
-                canCreate || canCreatePost || canEditCurrent
-                    ? 'Work with pages and posts without leaving the workspace.'
-                    : 'Read accessible pages and posts in the workspace.',
-            keywords: ['edit', 'write', 'draft', 'publish', 'block', 'page', 'post', 'create', 'new', 'read'],
+            summary: isDatabase
+                ? canEditCurrent
+                    ? 'Work with database records, pages, and posts without leaving the workspace.'
+                    : 'Read accessible databases, records, pages, and posts in the workspace.'
+                : canCreate || canCreatePost || canEditCurrent
+                  ? 'Work with pages and posts without leaving the workspace.'
+                  : 'Read accessible pages and posts in the workspace.',
+            keywords: [
+                'edit',
+                'write',
+                'draft',
+                'publish',
+                'block',
+                'page',
+                'post',
+                'record',
+                'database',
+                'create',
+                'new',
+                'read',
+            ],
             steps: editingSteps,
         },
         {
@@ -704,7 +858,9 @@ export function buildHelpTopics(options = {}) {
             id: 'sharing',
             title: 'Sharing and discussions',
             summary: canShareCurrent
-                ? 'Manage page access, guest links, and page discussions.'
+                ? isDatabase
+                    ? 'Manage database access and guest links.'
+                    : 'Manage page access, guest links, and page discussions.'
                 : canDiscussCurrent
                   ? 'Find pages sent to you and join page discussions.'
                   : 'Find pages and databases you can access and review updates in Inbox.',

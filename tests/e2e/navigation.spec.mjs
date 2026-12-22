@@ -2387,6 +2387,9 @@ test('#39 aligns help with active page permissions, includes wiki guidance, filt
 
     await readerPage.locator('#wm-sidebar [data-wm-action="help"]').click();
     const readerModal = readerPage.getByRole('dialog', { name: 'Workspace help' });
+    await readerModal.getByRole('button', { name: 'Editing pages and posts', exact: true }).click();
+    await expect(readerModal).toContainText('This page is view-only for your account.');
+    await expect(readerModal).not.toContainText('Choose Edit in the page header');
     await expect(readerModal.getByRole('button', { name: 'Exports and recovery', exact: true })).toBeVisible();
     await readerModal.getByRole('button', { name: 'Exports and recovery', exact: true }).click();
     await expect(readerModal).not.toContainText('Choose Import');
@@ -2436,4 +2439,184 @@ test('#39 aligns help with active page permissions, includes wiki guidance, filt
     await expect(editorModal).toContainText('1 matching help topic.');
     await expect(editorModal.getByRole('button', { name: 'Imports, exports, and recovery', exact: true })).toBeVisible();
     await expect(editorModal).toContainText('Notion ZIP archives');
+});
+
+test('#39 matches editing guidance to database, record, page, post, editor, and read-only screens (#416)', async ({
+    page,
+    site,
+}) => {
+    const { database } = await site.post('/wp-mem/v1/databases', {
+        title: 'Editorial Queue',
+        visibility: 'workspace',
+    });
+    const { record } = await site.post(`/wp-mem/v1/databases/${database.id}/records`, {
+        title: 'Draft Release Checklist',
+        visibility: 'workspace',
+        fields: { status: 'To do' },
+    });
+    const pageId = await site.createPage('Team Handbook', '<p>Handbook body.</p>', {
+        comment_status: 'closed',
+    });
+    const post = await site.post('/wp/v2/posts', {
+        title: 'Quarterly Update',
+        content: '<p>Update body.</p>',
+        status: 'publish',
+        comment_status: 'closed',
+        meta: { _wp_mem_explicit_public: true },
+    });
+
+    // 0. Database owner (admin) sees Share (without Discuss or header Edit), and Help matches both editing and sharing controls.
+    await site.open(page, `database/${database.id}`);
+    await expect(page.getByLabel('Saved view', { exact: true })).toBeVisible();
+    await expect(page.locator('#wm-page-actions').getByRole('button', { name: 'Edit', exact: true })).toHaveCount(0);
+    await expect(page.locator('#wm-page-actions').getByRole('button', { name: 'Share', exact: true })).toBeVisible();
+    await expect(page.locator('#wm-page-actions').getByRole('button', { name: /^Discuss/ })).toHaveCount(0);
+    await page.locator('#wm-sidebar [data-wm-action="help"]').click();
+    const adminModal = page.getByRole('dialog', { name: 'Workspace help' });
+    await adminModal.getByRole('searchbox', { name: 'Filter help' }).fill('Sharing and discussions');
+    await expect(adminModal).toContainText('Manage database access and guest links.');
+    await expect(adminModal).toContainText('Use Share in the header');
+    await expect(adminModal).not.toContainText('Discuss');
+    await adminModal.getByRole('searchbox', { name: 'Filter help' }).press('Escape');
+
+    // 1. Editor on admin's database: no header Edit, Share, or Discuss buttons; Help explains opening an editable record first,
+    // supports keyboard open/close and empty-search recovery, and updates as the user enters the record and editor.
+    const editorPage = await site.login('editor');
+    await site.open(editorPage, `database/${database.id}`);
+    await expect(editorPage.getByLabel('Saved view', { exact: true })).toBeVisible();
+    await expect(editorPage.locator('#wm-page-actions').getByRole('button', { name: 'Edit', exact: true })).toHaveCount(
+        0
+    );
+    await expect(editorPage.locator('#wm-page-actions').getByRole('button', { name: 'Share', exact: true })).toHaveCount(
+        0
+    );
+    await expect(editorPage.locator('#wm-page-actions').getByRole('button', { name: /^Discuss/ })).toHaveCount(0);
+    await expect(editorPage.getByRole('button', { name: 'New record', exact: true })).toBeVisible();
+
+    await editorPage.locator('#wm-content h1').click();
+    await editorPage.keyboard.press('?');
+    const editorModal = editorPage.getByRole('dialog', { name: 'Workspace help' });
+    await expect(editorModal).toBeVisible();
+
+    const editorFilter = editorModal.getByRole('searchbox', { name: 'Filter help' });
+    await editorFilter.fill('Editing pages and posts');
+    await expect(editorModal).toContainText('Open a page or post');
+    await expect(editorModal).toContainText('open an editable record first');
+    await expect(editorModal).toContainText('New record');
+    await expect(editorModal).toContainText('Database options');
+    await expect(editorModal).not.toContainText('Choose Edit in the page header');
+
+    await editorFilter.fill('Sharing and discussions');
+    await expect(editorModal).not.toContainText('Use Share in the header');
+    await expect(editorModal).not.toContainText('Discuss');
+
+    // Empty search recovery restores focus to the search input cleanly.
+    await editorFilter.fill('zz-missing-help-topic');
+    await expect(editorModal).toContainText('No help topics match “zz-missing-help-topic”');
+    await editorModal.getByRole('button', { name: 'Clear search', exact: true }).click();
+    await expect(editorFilter).toHaveValue('');
+    await expect(editorFilter).toBeFocused();
+    await editorFilter.press('Escape');
+    await expect(editorModal).toHaveCount(0);
+
+    // Follow Help instructions from the database into the record.
+    await editorPage.locator('#wm-content').getByText('Draft Release Checklist', { exact: true }).first().click();
+    await expect(editorPage).toHaveURL(new RegExp(`#/read/${record.id}`));
+    await expect(editorPage.locator('#wm-page-actions').getByRole('button', { name: 'Edit', exact: true })).toBeVisible();
+    await expect(editorPage.getByRole('button', { name: 'Edit properties', exact: true })).toBeVisible();
+
+    await editorPage.locator('#wm-content article h1').click();
+    await editorPage.keyboard.press('?');
+    await expect(editorModal).toBeVisible();
+    await editorModal.getByRole('searchbox', { name: 'Filter help' }).fill('Edit properties');
+    await expect(editorModal).toContainText('1 matching help topic.');
+    await expect(editorModal).toContainText(
+        'Choose Edit in the page header to update this record in the block editor, or Edit properties to change its database fields.'
+    );
+    await editorModal.getByRole('searchbox', { name: 'Filter help' }).press('Escape');
+    await expect(editorModal).toHaveCount(0);
+
+    // Follow Edit into the block editor: Edit button disappears, Help guides Save/Read instead.
+    await editorPage.locator('#wm-page-actions').getByRole('button', { name: 'Edit', exact: true }).click();
+    await expect(editorPage).toHaveURL(new RegExp(`#/edit/${record.id}$`));
+    await expect(editorPage.locator('#wm-page-actions').getByRole('button', { name: 'Edit', exact: true })).toHaveCount(
+        0
+    );
+    await expect(editorPage.locator('#wm-page-actions').getByRole('button', { name: 'Save', exact: true })).toBeVisible();
+    await editorPage.locator('#wm-sidebar [data-wm-action="help"]').click();
+    await editorModal.getByRole('searchbox', { name: 'Filter help' }).fill('Editing pages and posts');
+    await expect(editorModal).toContainText(
+        'You are editing this record in the block editor. Choose Save in the page header'
+    );
+    await expect(editorModal).not.toContainText('Choose Edit in the page header');
+    await editorModal.getByRole('searchbox', { name: 'Filter help' }).press('Escape');
+
+    // Editable page and post screens both match their real Edit header action.
+    await site.open(editorPage, `read/${pageId}`);
+    await expect(editorPage.locator('#wm-page-actions').getByRole('button', { name: 'Edit', exact: true })).toBeVisible();
+    await editorPage.locator('#wm-sidebar [data-wm-action="help"]').click();
+    await editorModal.getByRole('searchbox', { name: 'Filter help' }).fill('Editing pages and posts');
+    await expect(editorModal).toContainText('Choose Edit in the page header to update this page in the block editor.');
+    await editorModal.getByRole('searchbox', { name: 'Filter help' }).press('Escape');
+
+    await site.open(editorPage, `read/${post.id}`);
+    await expect(editorPage.locator('#wm-page-actions').getByRole('button', { name: 'Edit', exact: true })).toBeVisible();
+    await editorPage.locator('#wm-sidebar [data-wm-action="help"]').click();
+    await editorModal.getByRole('searchbox', { name: 'Filter help' }).fill('Editing pages and posts');
+    await expect(editorModal).toContainText('Choose Edit in the page header to update this post in the block editor.');
+    await editorModal.getByRole('searchbox', { name: 'Filter help' }).press('Escape');
+
+    // 2. Reader on the same database, record, and post: view-only guidance with no absent controls.
+    const readerPage = await site.login('reader');
+    await site.open(readerPage, `database/${database.id}`);
+    await expect(readerPage.getByLabel('Saved view', { exact: true })).toBeVisible();
+    await expect(readerPage.locator('#wm-page-actions').getByRole('button', { name: 'Edit', exact: true })).toHaveCount(
+        0
+    );
+    await expect(readerPage.getByRole('button', { name: 'New record', exact: true })).toHaveCount(0);
+
+    await readerPage.locator('#wm-content h1').click();
+    await readerPage.keyboard.press('?');
+    const readerModal = readerPage.getByRole('dialog', { name: 'Workspace help' });
+    await expect(readerModal).toBeVisible();
+    const readerFilter = readerModal.getByRole('searchbox', { name: 'Filter help' });
+    await readerFilter.fill('Editing pages and posts');
+    await expect(readerModal).toContainText('This database is view-only for your account. Open a record to read it');
+    await expect(readerModal).not.toContainText('Choose Edit in the page header');
+    await expect(readerModal).not.toContainText('New record');
+    await expect(readerModal).not.toContainText('Edit properties');
+    await expect(readerModal).not.toContainText('New page');
+
+    await readerFilter.fill('zz-reader-empty');
+    await expect(readerModal).toContainText('No help topics match “zz-reader-empty”');
+    await readerModal.getByRole('button', { name: 'Clear search', exact: true }).click();
+    await expect(readerFilter).toHaveValue('');
+    await expect(readerFilter).toBeFocused();
+    await readerFilter.press('Escape');
+    await expect(readerModal).toHaveCount(0);
+
+    // Reader opens the record from the database -> view-only record guidance.
+    await readerPage.locator('#wm-content').getByText('Draft Release Checklist', { exact: true }).first().click();
+    await expect(readerPage).toHaveURL(new RegExp(`#/read/${record.id}`));
+    await expect(readerPage.locator('#wm-page-actions').getByRole('button', { name: 'Edit', exact: true })).toHaveCount(
+        0
+    );
+    await expect(readerPage.getByRole('button', { name: 'Edit properties', exact: true })).toHaveCount(0);
+    await readerPage.locator('#wm-content article h1').click();
+    await readerPage.keyboard.press('?');
+    await readerModal.getByRole('searchbox', { name: 'Filter help' }).fill('view-only');
+    await expect(readerModal).toContainText('This record is view-only for your account.');
+    await expect(readerModal).not.toContainText('Choose Edit in the page header');
+    await expect(readerModal).not.toContainText('Edit properties');
+    await readerModal.getByRole('searchbox', { name: 'Filter help' }).press('Escape');
+
+    // Reader on the published post -> view-only post guidance.
+    await site.open(readerPage, `read/${post.id}`);
+    await expect(readerPage.locator('#wm-page-actions').getByRole('button', { name: 'Edit', exact: true })).toHaveCount(
+        0
+    );
+    await readerPage.locator('#wm-sidebar [data-wm-action="help"]').click();
+    await readerModal.getByRole('searchbox', { name: 'Filter help' }).fill('Editing pages and posts');
+    await expect(readerModal).toContainText('This post is view-only for your account.');
+    await expect(readerModal).not.toContainText('Choose Edit in the page header');
 });

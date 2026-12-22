@@ -1408,4 +1408,107 @@ $commenter_help = mcp_call( 'get-workspace-help', array( 'pageId' => $view_only_
 mcp_assert( true === $commenter_help['permissions']['canDiscussCurrent'] && false === $commenter_help['permissions']['canShareCurrent'], '#39 comment grant enables Discuss in page-scoped help' );
 mcp_assert( str_contains( implode( ' ', $commenter_help['topics'][0]['steps'] ), 'Discuss' ) && ! str_contains( implode( ' ', $commenter_help['topics'][0]['steps'] ), 'use Share' ), '#39 commenter sees Discuss guidance without Share' );
 $nav_revoke( $view_only_page_id, $comment_grant_39 );
+
+// #416 — Screen- and permission-aware editing guidance across database, record, post, page, and read-only contexts.
+wp_set_current_user( 1 );
+$help_ws_db      = mcp_call( 'create-database', array( 'title' => 'Help Workspace DB', 'visibility' => 'workspace' ) );
+$help_ws_db_id   = (int) $help_ws_db['database']['id'];
+$help_ws_rec     = mcp_call( 'create-record', array( 'databaseId' => $help_ws_db_id, 'title' => 'Help Shared Record', 'visibility' => 'workspace' ) );
+$help_ws_rec_id  = (int) $help_ws_rec['record']['id'];
+$help_priv_db    = mcp_call( 'create-database', array( 'title' => 'Help Private DB', 'visibility' => 'private' ) );
+$help_priv_db_id = (int) $help_priv_db['database']['id'];
+$help_priv_rec   = mcp_call( 'create-record', array( 'databaseId' => $help_priv_db_id, 'title' => 'Help Private Record', 'visibility' => 'private' ) );
+$help_priv_rec_id = (int) $help_priv_rec['record']['id'];
+$help_post_id    = $nav_page( 'Help Public Post', '<p>Post body.</p>', array( 'post_type' => 'post', 'comment_status' => 'closed' ) );
+
+// Owner (admin) on editable database: Share allowed without Discuss or header Edit.
+$admin_db_help   = mcp_call( 'get-workspace-help', array( 'pageId' => $help_ws_db_id ) );
+$admin_db_topics = array_column( $admin_db_help['topics'], null, 'id' );
+mcp_assert( 'database' === $admin_db_help['objectType'] && true === $admin_db_help['permissions']['canEditCurrent'] && false === $admin_db_help['permissions']['canDiscussCurrent'] && true === $admin_db_help['permissions']['canShareCurrent'], '#416 owner database permissions match visible Share/edit controls without Discuss' );
+mcp_assert( 'Manage database access and guest links.' === $admin_db_topics['sharing']['summary'] && str_contains( implode( ' ', $admin_db_topics['sharing']['steps'] ), 'Use Share in the header' ) && in_array( 'wp-mem/get-page-sharing', $admin_db_topics['sharing']['abilities'], true ) && ! in_array( 'wp-mem/get-discussions', $admin_db_topics['sharing']['abilities'], true ), '#416 owner database sharing help matches Share control without discussions' );
+
+// Non-owner editor on admin's database: editable database guidance, no header Edit, no Discuss, and no Share under owner-only resharing policy.
+wp_set_current_user( 2 );
+$editor_db_help   = mcp_call( 'get-workspace-help', array( 'pageId' => $help_ws_db_id ) );
+$editor_db_topics = array_column( $editor_db_help['topics'], null, 'id' );
+$editor_db_edit   = implode( ' ', $editor_db_topics['editing']['steps'] );
+mcp_assert( 'database' === $editor_db_help['objectType'], '#416 database pageId resolves objectType=database' );
+mcp_assert( true === $editor_db_help['permissions']['canEditCurrent'] && false === $editor_db_help['permissions']['canDiscussCurrent'] && false === $editor_db_help['permissions']['canShareCurrent'], '#416 non-owner editor database permissions reflect editable access without absent Share or Discuss' );
+mcp_assert( ! str_contains( $editor_db_edit, 'Choose Edit in the page header' ), '#416 editor database help omits absent page-header Edit instruction' );
+mcp_assert( str_contains( $editor_db_edit, 'open an editable record first' ) && str_contains( $editor_db_edit, 'New record' ) && str_contains( $editor_db_edit, 'Database options' ), '#416 editor database help guides opening an editable record, New record, and Database options' );
+mcp_assert( ! array_diff( array( 'wp-mem/get-database', 'wp-mem/query-view', 'wp-mem/create-record', 'wp-mem/update-record', 'wp-mem/update-database' ), $editor_db_topics['editing']['registeredAbilities'] ), '#416 editor database help includes registered database editing abilities' );
+mcp_assert( $editor_db_topics['editing']['abilities'] === $editor_db_topics['editing']['registeredAbilities'], '#416 editor database editing abilities are all registered' );
+mcp_assert( ! in_array( 'wp-mem/update-document', $editor_db_topics['editing']['abilities'], true ) && ! in_array( 'wp-mem/insert-block', $editor_db_topics['editing']['abilities'], true ), '#416 database help excludes page block-editor write abilities' );
+mcp_assert( ! in_array( 'wp-mem/get-page-sharing', $editor_db_topics['sharing']['abilities'], true ) && ! in_array( 'wp-mem/get-discussions', $editor_db_topics['sharing']['abilities'], true ), '#416 non-owner database sharing excludes restricted Share and absent discussions' );
+
+// Searching database editing steps via query matches editing topic.
+$db_step_search = mcp_call( 'get-workspace-help', array( 'pageId' => $help_ws_db_id, 'query' => 'open an editable record' ) );
+mcp_assert( 1 === $db_step_search['total'] && 'editing' === $db_step_search['topics'][0]['id'], '#416 searching database editing step phrase returns editing topic' );
+
+// Editor on editable record, post, and page.
+$editor_rec_help  = mcp_call( 'get-workspace-help', array( 'pageId' => $help_ws_rec_id, 'topic' => 'editing' ) );
+$editor_rec_steps = implode( ' ', $editor_rec_help['topics'][0]['steps'] );
+mcp_assert( 'record' === $editor_rec_help['objectType'] && true === $editor_rec_help['permissions']['canEditCurrent'], '#416 record pageId resolves editable record context' );
+mcp_assert( str_contains( $editor_rec_steps, 'Choose Edit in the page header to update this record in the block editor, or Edit properties to change its database fields.' ), '#416 editable record help includes both Edit and Edit properties' );
+mcp_assert( in_array( 'wp-mem/update-record', $editor_rec_help['topics'][0]['registeredAbilities'], true ) && in_array( 'wp-mem/update-document', $editor_rec_help['topics'][0]['registeredAbilities'], true ) && in_array( 'wp-mem/restore-revision', $editor_rec_help['topics'][0]['registeredAbilities'], true ), '#416 editor record help includes record, document, and revision abilities' );
+
+$editor_post_help = mcp_call( 'get-workspace-help', array( 'pageId' => $help_post_id, 'topic' => 'editing' ) );
+mcp_assert( 'post' === $editor_post_help['objectType'] && str_contains( implode( ' ', $editor_post_help['topics'][0]['steps'] ), 'Choose Edit in the page header to update this post in the block editor.' ), '#416 editable post help matches post Edit header button' );
+
+$editor_page_help = mcp_call( 'get-workspace-help', array( 'pageId' => $view_only_page_id, 'topic' => 'editing' ) );
+mcp_assert( 'page' === $editor_page_help['objectType'] && str_contains( implode( ' ', $editor_page_help['topics'][0]['steps'] ), 'Choose Edit in the page header to update this page in the block editor.' ), '#416 editable page help matches page Edit header button' );
+
+// Reader on read-only database, record, and post: view-only guidance, no restricted write abilities, private DB/record denied.
+wp_set_current_user( 3 );
+$reader_db_help   = mcp_call( 'get-workspace-help', array( 'pageId' => $help_ws_db_id ) );
+$reader_db_topics = array_column( $reader_db_help['topics'], null, 'id' );
+$reader_db_edit   = implode( ' ', $reader_db_topics['editing']['steps'] );
+mcp_assert( 'database' === $reader_db_help['objectType'] && false === $reader_db_help['permissions']['canEditCurrent'] && false === $reader_db_help['permissions']['canDiscussCurrent'] && false === $reader_db_help['permissions']['canShareCurrent'], '#416 reader database help reports view-only permissions' );
+mcp_assert( str_contains( $reader_db_edit, 'This database is view-only for your account. Open a record to read it' ), '#416 reader database help describes view-only database' );
+mcp_assert( ! str_contains( $reader_db_edit, 'Choose Edit in the page header' ) && ! str_contains( $reader_db_edit, 'New record' ) && ! str_contains( $reader_db_edit, 'Edit properties' ) && ! str_contains( $reader_db_edit, 'New page' ), '#416 reader database help omits absent edit and creation actions' );
+mcp_assert( ! array_intersect( array( 'wp-mem/create-record', 'wp-mem/update-record', 'wp-mem/update-database', 'wp-mem/update-document', 'wp-mem/create-document', 'wp-mem/restore-revision' ), $reader_db_topics['editing']['abilities'] ), '#416 reader database help excludes all write abilities' );
+mcp_assert( ! in_array( 'wp-mem/get-page-sharing', $reader_db_topics['sharing']['abilities'], true ) && ! in_array( 'wp-mem/get-discussions', $reader_db_topics['sharing']['abilities'], true ), '#416 reader database sharing excludes restricted share and discussion abilities' );
+
+$reader_rec_help  = mcp_call( 'get-workspace-help', array( 'pageId' => $help_ws_rec_id, 'topic' => 'editing' ) );
+$reader_rec_steps = implode( ' ', $reader_rec_help['topics'][0]['steps'] );
+mcp_assert( 'record' === $reader_rec_help['objectType'] && false === $reader_rec_help['permissions']['canEditCurrent'], '#416 reader record help reports view-only record' );
+mcp_assert( str_contains( $reader_rec_steps, 'This record is view-only for your account.' ) && ! str_contains( $reader_rec_steps, 'Choose Edit in the page header' ) && ! str_contains( $reader_rec_steps, 'Edit properties' ), '#416 reader record help omits Edit and Edit properties' );
+mcp_assert( ! array_intersect( array( 'wp-mem/update-record', 'wp-mem/update-document', 'wp-mem/insert-block', 'wp-mem/restore-revision' ), $reader_rec_help['topics'][0]['abilities'] ), '#416 reader record help excludes write abilities' );
+
+$reader_post_help  = mcp_call( 'get-workspace-help', array( 'pageId' => $help_post_id, 'topic' => 'editing' ) );
+$reader_post_steps = implode( ' ', $reader_post_help['topics'][0]['steps'] );
+mcp_assert( 'post' === $reader_post_help['objectType'] && str_contains( $reader_post_steps, 'This post is view-only for your account.' ) && ! str_contains( $reader_post_steps, 'Choose Edit in the page header' ), '#416 reader post help describes view-only post' );
+mcp_assert( ! in_array( 'wp-mem/update-document', $reader_post_help['topics'][0]['abilities'], true ), '#416 reader post help excludes update-document' );
+
+// Denied private database and private record contexts fail closed with 403.
+mcp_denied( 'get-workspace-help', array( 'pageId' => $help_priv_db_id ), 403 );
+mcp_denied( 'get-workspace-help', array( 'pageId' => $help_priv_rec_id ), 403 );
+
+// Scoped database edit grant unlocks database/record editing guidance for reader without exposing Share, New page, or restore-revision.
+$db_edit_grant = $nav_grant( $help_ws_db_id, 3, 'edit' );
+$scoped_db_help  = mcp_call( 'get-workspace-help', array( 'pageId' => $help_ws_db_id, 'topic' => 'editing' ) );
+$scoped_db_steps = implode( ' ', $scoped_db_help['topics'][0]['steps'] );
+mcp_assert( true === $scoped_db_help['permissions']['canEditCurrent'] && false === $scoped_db_help['permissions']['canShareCurrent'] && false === $scoped_db_help['permissions']['canDiscussCurrent'], '#416 scoped database edit grant sets canEditCurrent without Share or Discuss' );
+mcp_assert( str_contains( $scoped_db_steps, 'open an editable record first' ) && str_contains( $scoped_db_steps, 'New record' ) && ! str_contains( $scoped_db_steps, 'Choose Edit in the page header' ) && ! str_contains( $scoped_db_steps, 'New page' ), '#416 scoped database editor help matches database controls without page creation' );
+mcp_assert( in_array( 'wp-mem/create-record', $scoped_db_help['topics'][0]['registeredAbilities'], true ) && ! in_array( 'wp-mem/create-document', $scoped_db_help['topics'][0]['abilities'], true ) && ! in_array( 'wp-mem/update-document', $scoped_db_help['topics'][0]['abilities'], true ), '#416 scoped database editor help limits abilities to database record writes' );
+
+$scoped_rec_help  = mcp_call( 'get-workspace-help', array( 'pageId' => $help_ws_rec_id, 'topic' => 'editing' ) );
+$scoped_rec_steps = implode( ' ', $scoped_rec_help['topics'][0]['steps'] );
+mcp_assert( true === $scoped_rec_help['permissions']['canEditCurrent'] && str_contains( $scoped_rec_steps, 'Choose Edit in the page header to update this record in the block editor, or Edit properties to change its database fields.' ), '#416 scoped database editor sees Edit and Edit properties on editable record' );
+mcp_assert( in_array( 'wp-mem/update-record', $scoped_rec_help['topics'][0]['registeredAbilities'], true ) && in_array( 'wp-mem/update-document', $scoped_rec_help['topics'][0]['registeredAbilities'], true ) && ! in_array( 'wp-mem/restore-revision', $scoped_rec_help['topics'][0]['abilities'], true ), '#416 scoped record editor omits core-only restore-revision ability' );
+
+$nav_revoke( $help_ws_db_id, $db_edit_grant );
+$revoked_db_help = mcp_call( 'get-workspace-help', array( 'pageId' => $help_ws_db_id, 'topic' => 'editing' ) );
+mcp_assert( false === $revoked_db_help['permissions']['canEditCurrent'] && str_contains( implode( ' ', $revoked_db_help['topics'][0]['steps'] ), 'This database is view-only for your account.' ), '#416 revoking scoped database grant restores view-only help guidance' );
+
+// Writer with site-wide edit_pages viewing another owner's read-only page and database gets view-only current-screen guidance without write abilities for the target.
+wp_set_current_user( $writer_id );
+$writer_ro_page  = mcp_call( 'get-workspace-help', array( 'pageId' => $eng_id, 'topic' => 'editing' ) );
+$writer_ro_steps = implode( ' ', $writer_ro_page['topics'][0]['steps'] );
+mcp_assert( true === $writer_ro_page['permissions']['canEditPages'] && false === $writer_ro_page['permissions']['canEditCurrent'], '#416 page_writer on another owner page has canEditPages=true and canEditCurrent=false' );
+mcp_assert( str_contains( $writer_ro_steps, 'This page is view-only for your account.' ) && ! str_contains( $writer_ro_steps, 'Choose Edit in the page header' ), '#416 page_writer on view-only page sees view-only step without absent Edit instruction' );
+mcp_assert( in_array( 'wp-mem/create-document', $writer_ro_page['topics'][0]['registeredAbilities'], true ) && ! array_intersect( array( 'wp-mem/update-document', 'wp-mem/insert-block', 'wp-mem/format-inline-text', 'wp-mem/restore-revision' ), $writer_ro_page['topics'][0]['abilities'] ), '#416 page_writer on view-only page keeps create-document while omitting restricted edit abilities' );
+
+$writer_ro_db = mcp_call( 'get-workspace-help', array( 'pageId' => $help_ws_db_id, 'topic' => 'editing' ) );
+mcp_assert( false === $writer_ro_db['permissions']['canEditCurrent'] && str_contains( implode( ' ', $writer_ro_db['topics'][0]['steps'] ), 'This database is view-only for your account.' ) && ! in_array( 'wp-mem/create-record', $writer_ro_db['topics'][0]['abilities'], true ), '#416 page_writer on read-only workspace database sees view-only database guidance without create-record' );
 mcp_feature( 39 );

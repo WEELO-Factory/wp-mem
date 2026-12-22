@@ -5,6 +5,7 @@ import { test } from 'node:test';
 import { createWorkspace, normalizeDiscussionTarget, parseDiscussionLinkParams, parseRoute } from '../src/admin/boot.mjs';
 import {
     activeSearchFilters,
+    buildHelpPageContext,
     buildHelpTopics,
     canCreateCaptureDatabase,
     canRequestCaptureAccess,
@@ -627,6 +628,312 @@ test('#39 help role and topic matrix aligns visible controls, includes wiki guid
         ['wiki']
     );
     assert.deepEqual(filterHelpTopics(editorTopics, 'billing'), []);
+});
+
+test('#39 editing help matches active page, post, database, record, editor, and read-only contexts (#416)', () => {
+    const editingOf = (options) => buildHelpTopics(options).find((t) => t.id === 'editing');
+    const sharingOf = (options) => buildHelpTopics(options).find((t) => t.id === 'sharing');
+
+    // Editable database: never suggests an absent page-header Edit button; explains opening an editable record first.
+    const editableDbOptions = {
+        canCreate: true,
+        canCreatePost: true,
+        canEditPages: true,
+        pageContext: {
+            objectType: 'database',
+            isDatabase: true,
+            canEdit: true,
+            canCreateRecord: true,
+            canDiscuss: true, // Forced off for databases even if passed truthy.
+            canShare: true,
+        },
+    };
+    const editableDbSteps = editingOf(editableDbOptions).steps.join(' ');
+    assert.equal(editableDbSteps.includes('Choose Edit in the page header'), false);
+    assert.match(editableDbSteps, /Open a page or post/);
+    assert.match(editableDbSteps, /open an editable record first/i);
+    assert.match(editableDbSteps, /Edit properties/);
+    assert.match(editableDbSteps, /New record/);
+    assert.match(editableDbSteps, /Database options/);
+    assert.equal(sharingOf(editableDbOptions).summary, 'Manage database access and guest links.');
+    assert.match(sharingOf(editableDbOptions).steps.join(' '), /Use Share in the header/);
+    assert.doesNotMatch(sharingOf(editableDbOptions).steps.join(' '), /\bDiscuss\b/);
+
+    // Scoped database collaborator without site-wide page creation rights.
+    const scopedDbSteps = editingOf({
+        canCreate: false,
+        canCreatePost: false,
+        canEditPages: false,
+        pageContext: {
+            objectType: 'database',
+            isDatabase: true,
+            canEdit: true,
+            canCreateRecord: true,
+            canDiscuss: false,
+            canShare: false,
+        },
+    }).steps.join(' ');
+    assert.equal(scopedDbSteps.includes('Choose Edit in the page header'), false);
+    assert.match(scopedDbSteps, /open an editable record first/i);
+    assert.match(scopedDbSteps, /New record/);
+    assert.doesNotMatch(scopedDbSteps, /New page/);
+
+    // Read-only database for a reader: no Edit, New record, Database options, or Edit properties.
+    const readOnlyDbSteps = editingOf({
+        canCreate: false,
+        canCreatePost: false,
+        canEditPages: false,
+        pageContext: {
+            objectType: 'database',
+            isDatabase: true,
+            canEdit: false,
+            canCreateRecord: false,
+            canDiscuss: false,
+            canShare: false,
+        },
+    }).steps.join(' ');
+    assert.equal(readOnlyDbSteps.includes('Choose Edit in the page header'), false);
+    assert.match(readOnlyDbSteps, /This database is view-only for your account\./);
+    assert.match(readOnlyDbSteps, /Open a record to read it/);
+    assert.doesNotMatch(readOnlyDbSteps, /New record|Database options|Edit properties|New page/);
+
+    // Editable vs read-only record.
+    const editableRecordSteps = editingOf({
+        canCreate: true,
+        canEditPages: true,
+        pageContext: { objectType: 'record', isRecord: true, canEdit: true, canDiscuss: true, canShare: true },
+    }).steps.join(' ');
+    assert.match(
+        editableRecordSteps,
+        /Choose Edit in the page header to update this record in the block editor, or Edit properties to change its database fields\./
+    );
+
+    const readOnlyRecordSteps = editingOf({
+        canCreate: false,
+        canEditPages: false,
+        pageContext: { objectType: 'record', isRecord: true, canEdit: false, canDiscuss: false, canShare: false },
+    }).steps.join(' ');
+    assert.equal(readOnlyRecordSteps.includes('Choose Edit in the page header'), false);
+    assert.match(readOnlyRecordSteps, /This record is view-only for your account\./);
+    assert.doesNotMatch(readOnlyRecordSteps, /Edit properties/);
+
+    // Editable vs read-only page and post (including an editor/writer viewing another user's view-only page).
+    const editablePageSteps = editingOf({
+        canCreate: true,
+        canEditPages: true,
+        pageContext: { objectType: 'page', canEdit: true, canDiscuss: true, canShare: true },
+    }).steps.join(' ');
+    assert.match(editablePageSteps, /Choose Edit in the page header to update this page in the block editor\./);
+
+    const viewOnlyPageForWriterSteps = editingOf({
+        canCreate: true,
+        canEditPages: true,
+        pageContext: { objectType: 'page', canEdit: false, canDiscuss: false, canShare: false },
+    }).steps.join(' ');
+    assert.equal(viewOnlyPageForWriterSteps.includes('Choose Edit in the page header'), false);
+    assert.match(viewOnlyPageForWriterSteps, /This page is view-only for your account\./);
+
+    const editablePostSteps = editingOf({
+        canCreate: true,
+        canCreatePost: true,
+        canEditPages: true,
+        pageContext: { objectType: 'post', canEdit: true, canDiscuss: true, canShare: true },
+    }).steps.join(' ');
+    assert.match(editablePostSteps, /Choose Edit in the page header to update this post in the block editor\./);
+
+    const readOnlyPostSteps = editingOf({
+        canCreate: false,
+        canCreatePost: false,
+        canEditPages: false,
+        pageContext: { objectType: 'post', canEdit: false, canDiscuss: false, canShare: false },
+    }).steps.join(' ');
+    assert.equal(readOnlyPostSteps.includes('Choose Edit in the page header'), false);
+    assert.match(readOnlyPostSteps, /This post is view-only for your account\./);
+
+    // Active block editor routes (edit, new, new-post) never suggest an absent Edit button.
+    const activeEditRecord = editingOf({
+        canCreate: true,
+        canEditPages: true,
+        pageContext: { objectType: 'record', isRecord: true, mode: 'edit', canEdit: true, canDiscuss: true, canShare: true },
+    }).steps.join(' ');
+    assert.equal(activeEditRecord.includes('Choose Edit in the page header'), false);
+    assert.match(activeEditRecord, /You are editing this record in the block editor\. Choose Save in the page header/);
+
+    const activeCreatePost = editingOf({
+        canCreate: true,
+        canCreatePost: true,
+        canEditPages: true,
+        pageContext: { objectType: 'post', mode: 'create', canEdit: true, canDiscuss: false, canShare: false },
+    }).steps.join(' ');
+    assert.equal(activeCreatePost.includes('Choose Edit in the page header'), false);
+    assert.match(activeCreatePost, /You are creating a new post in the block editor\. Choose Save in the page header/);
+
+    // Searching step text finds database and record editing guidance accurately.
+    const dbTopics = buildHelpTopics(editableDbOptions);
+    assert.deepEqual(
+        filterHelpTopics(dbTopics, 'open an editable record').map((t) => t.id),
+        ['editing']
+    );
+    assert.deepEqual(
+        filterHelpTopics(dbTopics, 'Database options').map((t) => t.id),
+        ['editing']
+    );
+    assert.deepEqual(filterHelpTopics(dbTopics, 'nonexistent-help-term'), []);
+});
+
+test('#416 buildHelpPageContext derives accurate screen type, mode, and fail-closed permissions across workspace routes', () => {
+    // Database route: editable, read-only, loading fallback, and fail-closed revocation.
+    assert.deepEqual(
+        buildHelpPageContext({
+            route: { view: 'database', id: 12 },
+            header: { database: { id: 12, canEdit: true, canCreateRecord: true } },
+            pageAccess: {
+                hasPage: true,
+                isDatabase: true,
+                loaded: true,
+                controls: { edit: true, discuss: false, share: true },
+            },
+        }),
+        {
+            objectType: 'database',
+            isDatabase: true,
+            isRecord: false,
+            mode: 'view',
+            canEdit: true,
+            canCreateRecord: true,
+            canDiscuss: false,
+            canShare: true,
+        }
+    );
+    assert.deepEqual(
+        buildHelpPageContext({
+            route: { view: 'database', id: 12 },
+            header: { database: { id: 12, canEdit: true, canCreateRecord: true } },
+            pageAccess: {
+                hasPage: true,
+                isDatabase: true,
+                loaded: true,
+                controls: { edit: false, discuss: false, share: false },
+            },
+        }),
+        {
+            objectType: 'database',
+            isDatabase: true,
+            isRecord: false,
+            mode: 'view',
+            canEdit: false,
+            canCreateRecord: false,
+            canDiscuss: false,
+            canShare: false,
+        }
+    );
+    assert.deepEqual(
+        buildHelpPageContext({
+            route: { view: 'database', id: 12 },
+            header: { title: 'Database' },
+            pageAccess: { hasPage: false, isDatabase: false, loaded: false, controls: null },
+        }),
+        {
+            objectType: 'database',
+            isDatabase: true,
+            isRecord: false,
+            mode: 'view',
+            canEdit: false,
+            canCreateRecord: false,
+            canDiscuss: false,
+            canShare: false,
+        }
+    );
+
+    // Record, page, and post reading routes + fail-closed access checks.
+    assert.deepEqual(
+        buildHelpPageContext({
+            route: { view: 'read', id: 44 },
+            header: { page: { id: 44, postType: 'wp_mem_record', canEdit: true } },
+            pageAccess: {
+                hasPage: true,
+                isDatabase: false,
+                isRecord: true,
+                loaded: true,
+                controls: { edit: true, discuss: true, share: false },
+            },
+        }),
+        {
+            objectType: 'record',
+            isDatabase: false,
+            isRecord: true,
+            mode: 'read',
+            canEdit: true,
+            canCreateRecord: false,
+            canDiscuss: true,
+            canShare: false,
+        }
+    );
+    assert.deepEqual(
+        buildHelpPageContext({
+            route: { view: 'read', id: 45 },
+            header: { page: { id: 45, postType: 'post', canEdit: false } },
+            pageAccess: {
+                hasPage: true,
+                isDatabase: false,
+                isRecord: false,
+                loaded: true,
+                controls: { edit: false, discuss: false, share: false },
+            },
+        }),
+        {
+            objectType: 'post',
+            isDatabase: false,
+            isRecord: false,
+            mode: 'read',
+            canEdit: false,
+            canCreateRecord: false,
+            canDiscuss: false,
+            canShare: false,
+        }
+    );
+
+    // Editor and creation routes.
+    assert.deepEqual(
+        buildHelpPageContext({
+            route: { view: 'edit', id: 44 },
+            header: { page: { id: 44, postType: 'page', canEdit: true } },
+            pageAccess: {
+                hasPage: true,
+                isDatabase: false,
+                isRecord: false,
+                loaded: true,
+                controls: { edit: true, discuss: true, share: true },
+            },
+        }),
+        {
+            objectType: 'page',
+            isDatabase: false,
+            isRecord: false,
+            mode: 'edit',
+            canEdit: true,
+            canCreateRecord: false,
+            canDiscuss: true,
+            canShare: true,
+        }
+    );
+    assert.deepEqual(
+        buildHelpPageContext({ route: { view: 'new-post' }, header: { title: 'New post' } }),
+        {
+            objectType: 'post',
+            isDatabase: false,
+            isRecord: false,
+            mode: 'create',
+            canEdit: true,
+            canCreateRecord: false,
+            canDiscuss: false,
+            canShare: false,
+        }
+    );
+
+    // Non-item workspace screens return null.
+    assert.equal(buildHelpPageContext({ route: { view: 'home' }, header: { title: 'Home' } }), null);
+    assert.equal(buildHelpPageContext({ route: { view: 'databases' }, header: { title: 'Databases' } }), null);
 });
 
 test('#39 readers can find page and database access instructions by searching help for shared material', () => {
