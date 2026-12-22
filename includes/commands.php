@@ -139,7 +139,20 @@ function wp_mem_commands_register_routes() {
 			'callback'            => 'wp_mem_commands_rest_inbox',
 			'permission_callback' => 'wp_mem_commands_rest_can_read',
 			'args'                => array(
-				'summary' => array( 'type' => 'boolean', 'default' => false ),
+				'summary'         => array( 'type' => 'boolean', 'default' => false ),
+				'followUpPage'    => array(
+					'type'              => 'integer',
+					'default'           => 1,
+					'minimum'           => 1,
+					'sanitize_callback' => 'absint',
+				),
+				'followUpPerPage' => array(
+					'type'              => 'integer',
+					'default'           => 12,
+					'minimum'           => 1,
+					'maximum'           => 25,
+					'sanitize_callback' => 'absint',
+				),
 			),
 		)
 	);
@@ -2691,25 +2704,211 @@ function wp_mem_commands_db_followup_fields( $db_id ) {
 }
 
 /**
- * Collect permission-checked unresolved workspace follow-ups for Inbox review (#397, #68).
+ * Determine whether a non-database page represents a standalone task using existing task storage (#421).
  *
- * Surfaces actionable outstanding work — open/overdue database task records, open
- * editorial note threads (strictly for verified page editors), pages with unchecked
- * checklist items, and pending-review pages — while excluding completed work, revoked
- * items, and unrelated ordinary drafts.
+ * Pure helper (safe in CLI unit tests without WordPress bootstrapped).
+ *
+ * @param string               $captured_kind Value of `_wp_mem_captured` meta (e.g. 'task', 'note', '').
+ * @param array<string, mixed> $fields        Value of `_wp_mem_fields` meta.
+ * @return bool
+ */
+function wp_mem_commands_is_standalone_task( $captured_kind, array $fields ) {
+	$kind = strtolower( trim( (string) $captured_kind ) );
+	if ( 'task' === $kind ) {
+		return true;
+	}
+	return array_key_exists( 'status', $fields )
+		|| array_key_exists( 'due_date', $fields )
+		|| array_key_exists( 'owner', $fields );
+}
+
+/**
+ * Evaluate a database record or standalone task page against due-date, completion, and ownership rules (#397, #421).
+ *
+ * Pure helper (safe in CLI unit tests without WordPress bootstrapped).
+ * Returns null when the item is completed or not an actionable task.
+ *
+ * @param array<string, mixed> $task    Task descriptor: pageId, title, fields, fieldMap, databaseId, databaseName, capturedKind, updated, ts.
+ * @param int                  $user_id Viewing WordPress user ID.
+ * @param string               $today   Current YYYY-MM-DD calendar date.
+ * @return array<string, mixed>|null
+ */
+function wp_mem_commands_build_task_followup( array $task, $user_id, $today ) {
+	$user_id   = (int) abs( (int) $user_id );
+	$page_id   = (int) abs( (int) ( $task['pageId'] ?? 0 ) );
+	$db_id     = (int) abs( (int) ( $task['databaseId'] ?? 0 ) );
+	$db_name   = $db_id > 0 ? (string) ( $task['databaseName'] ?? '' ) : '';
+	$raw_vals  = isset( $task['fields'] ) && is_array( $task['fields'] ) ? $task['fields'] : array();
+	$field_map = isset( $task['fieldMap'] ) && is_array( $task['fieldMap'] ) ? $task['fieldMap'] : array();
+
+	if ( $page_id <= 0 ) {
+		return null;
+	}
+
+	if ( $db_id <= 0 && ! wp_mem_commands_is_standalone_task( (string) ( $task['capturedKind'] ?? '' ), $raw_vals ) ) {
+		return null;
+	}
+
+	$status_key = ! empty( $field_map['statusId'] ) ? (string) $field_map['statusId'] : 'status';
+	$date_key   = ! empty( $field_map['dateId'] ) ? (string) $field_map['dateId'] : 'due_date';
+	$person_key = ! empty( $field_map['personId'] ) ? (string) $field_map['personId'] : 'owner';
+
+	$raw_status = isset( $raw_vals[ $status_key ] ) && is_scalar( $raw_vals[ $status_key ] )
+		? (string) $raw_vals[ $status_key ]
+		: '';
+	$status_val = function_exists( 'sanitize_text_field' ) ? sanitize_text_field( $raw_status ) : trim( $raw_status );
+	$due_raw    = isset( $raw_vals[ $date_key ] ) && is_scalar( $raw_vals[ $date_key ] )
+		? (string) $raw_vals[ $date_key ]
+		: '';
+	$due_date   = wp_mem_commands_normalize_date( $due_raw );
+
+	$assigned_to_me = false;
+	if ( $user_id > 0 && array_key_exists( $person_key, $raw_vals ) ) {
+		$owner_val = $raw_vals[ $person_key ];
+		if ( is_numeric( $owner_val ) ) {
+			$assigned_to_me = (int) abs( (int) $owner_val ) === $user_id;
+		} elseif ( is_array( $owner_val ) ) {
+			foreach ( $owner_val as $member ) {
+				if ( is_numeric( $member ) && (int) abs( (int) $member ) === $user_id ) {
+					$assigned_to_me = true;
+					break;
+				}
+			}
+		}
+	}
+
+	$is_done = '' !== $status_val && wp_mem_commands_is_completed_status( $status_val );
+	$is_open = ! $is_done && ( '' !== $status_val || '' !== $due_date || $assigned_to_me );
+	if ( ! $is_open ) {
+		return null;
+	}
+
+	$today_norm = wp_mem_commands_normalize_date( (string) $today );
+	$overdue    = '' !== $due_date && '' !== $today_norm && $due_date < $today_norm;
+	$open_label = function_exists( '__' ) ? __( 'Open', 'wp-mem' ) : 'Open';
+
+	return array(
+		'id'           => 'task-' . $page_id,
+		'kind'         => 'task',
+		'pageId'       => $page_id,
+		'title'        => (string) ( $task['title'] ?? '' ),
+		'status'       => '' !== $status_val ? $status_val : $open_label,
+		'dueDate'      => $due_date,
+		'overdue'      => $overdue,
+		'assignedToMe' => $assigned_to_me,
+		'openCount'    => 1,
+		'databaseId'   => $db_id,
+		'databaseName' => $db_name,
+		'updated'      => (string) ( $task['updated'] ?? '' ),
+		'_priority'    => $overdue ? ( $assigned_to_me ? 0 : 1 ) : ( $assigned_to_me ? 2 : 4 ),
+		'_ts'          => (int) ( $task['ts'] ?? 0 ),
+	);
+}
+
+/**
+ * Sort accessible follow-up items with a stable total-order tie-breaker and slice one page (#68, #421).
+ *
+ * Pure helper (safe in CLI unit tests without WordPress bootstrapped).
+ * Out-of-range pages clamp to totalPages so shrinking access sets never strand callers on an empty page.
+ *
+ * @param array<int, array<string, mixed>> $items    Accessible follow-up entries.
+ * @param int                              $page     Requested 1-based page number.
+ * @param int                              $per_page Page size (1..25).
+ * @return array{items: array<int, array<string, mixed>>, count: int, pagination: array{page: int, perPage: int, total: int, totalPages: int, hasMore: bool}}
+ */
+function wp_mem_commands_sort_and_paginate_follow_ups( array $items, $page = 1, $per_page = 12 ) {
+	$per_page = max( 1, min( 25, (int) $per_page ) );
+
+	usort(
+		$items,
+		static function ( $a, $b ) {
+			$ap = (int) ( $a['_priority'] ?? 99 );
+			$bp = (int) ( $b['_priority'] ?? 99 );
+			if ( $ap !== $bp ) {
+				return $ap <=> $bp;
+			}
+			$a_due = (string) ( $a['dueDate'] ?? '' );
+			$b_due = (string) ( $b['dueDate'] ?? '' );
+			if ( '' !== $a_due && '' !== $b_due && $a_due !== $b_due ) {
+				return strcmp( $a_due, $b_due );
+			}
+			if ( '' !== $a_due && '' === $b_due ) {
+				return -1;
+			}
+			if ( '' === $a_due && '' !== $b_due ) {
+				return 1;
+			}
+			$at = (int) ( $a['_ts'] ?? 0 );
+			$bt = (int) ( $b['_ts'] ?? 0 );
+			if ( $at !== $bt ) {
+				return $bt <=> $at;
+			}
+			$a_page = (int) ( $a['pageId'] ?? 0 );
+			$b_page = (int) ( $b['pageId'] ?? 0 );
+			if ( $a_page !== $b_page ) {
+				return $b_page <=> $a_page;
+			}
+			$a_id = (string) ( $a['id'] ?? '' );
+			$b_id = (string) ( $b['id'] ?? '' );
+			if ( $a_id !== $b_id ) {
+				return strcmp( $a_id, $b_id );
+			}
+			return strcmp( (string) ( $a['kind'] ?? '' ), (string) ( $b['kind'] ?? '' ) );
+		}
+	);
+
+	$total       = count( $items );
+	$total_pages = max( 1, (int) ceil( $total / $per_page ) );
+	$page        = min( max( 1, (int) $page ), $total_pages );
+	$offset      = ( $page - 1 ) * $per_page;
+	$trimmed     = array_slice( $items, $offset, $per_page );
+	foreach ( $trimmed as &$entry ) {
+		unset( $entry['_priority'], $entry['_ts'] );
+	}
+	unset( $entry );
+
+	return array(
+		'items'      => array_values( $trimmed ),
+		'count'      => $total,
+		'pagination' => array(
+			'page'       => $page,
+			'perPage'    => $per_page,
+			'total'      => $total,
+			'totalPages' => $total_pages,
+			'hasMore'    => $page < $total_pages,
+		),
+	);
+}
+
+/**
+ * Collect permission-checked unresolved workspace follow-ups for Inbox review (#397, #68, #421).
+ *
+ * Surfaces actionable outstanding work — open/overdue database task records and standalone
+ * tasks, open editorial note threads (strictly for verified page editors), pages with
+ * unchecked checklist items, and pending-review pages — while excluding completed work,
+ * revoked items, and unrelated ordinary drafts. Access is checked fresh before counting or paging.
  *
  * @param int $user_id WordPress user ID.
- * @param int $limit   Maximum number of follow-up items to return.
- * @return array{items: array<int, array<string, mixed>>, count: int}
+ * @param int $limit   Maximum number of follow-up items to return per page (1..25).
+ * @param int $page    1-based page number to return.
+ * @return array{items: array<int, array<string, mixed>>, count: int, pagination: array{page: int, perPage: int, total: int, totalPages: int, hasMore: bool}}
  */
-function wp_mem_commands_get_follow_ups( $user_id, $limit = 12 ) {
+function wp_mem_commands_get_follow_ups( $user_id, $limit = 12, $page = 1 ) {
 	$user_id = absint( $user_id );
 	$limit   = max( 1, min( 25, absint( $limit ) ) );
+	$page    = max( 1, absint( $page ) );
 
 	if ( $user_id <= 0 || ! function_exists( 'wp_mem_workspace_posts' ) ) {
 		return array(
-			'items' => array(),
-			'count' => 0,
+			'items'      => array(),
+			'count'      => 0,
+			'pagination' => array(
+				'page'       => 1,
+				'perPage'    => $limit,
+				'total'      => 0,
+				'totalPages' => 1,
+				'hasMore'    => false,
+			),
 		);
 	}
 
@@ -2732,6 +2931,9 @@ function wp_mem_commands_get_follow_ups( $user_id, $limit = 12 ) {
 		if ( ! ( $post instanceof WP_Post ) || ! wp_mem_commands_can_read_page( $post ) ) {
 			continue;
 		}
+		if ( function_exists( 'wp_mem_sharing_can' ) && ! wp_mem_sharing_can( $post->ID, 'read', $user_id ) ) {
+			continue;
+		}
 
 		$page_id  = (int) $post->ID;
 		$title    = wp_mem_commands_safe_title( $post );
@@ -2740,6 +2942,7 @@ function wp_mem_commands_get_follow_ups( $user_id, $limit = 12 ) {
 		$can_edit = wp_mem_commands_can_edit_page( $post )
 			&& ( ! function_exists( 'wp_mem_sharing_can' ) || wp_mem_sharing_can( $page_id, 'edit', $user_id ) );
 
+		$is_standalone_task = false;
 		if ( $db_id > 0 ) {
 			if ( ! isset( $db_cache[ $db_id ] ) ) {
 				$db_post            = get_post( $db_id );
@@ -2749,52 +2952,48 @@ function wp_mem_commands_get_follow_ups( $user_id, $limit = 12 ) {
 				);
 			}
 			$db_meta   = $db_cache[ $db_id ];
-			$field_map = $db_meta['fields'];
 			$raw_vals  = get_post_meta( $page_id, '_wp_mem_fields', true );
 			$raw_vals  = is_array( $raw_vals ) ? $raw_vals : array();
-
-			$status_key = '' !== $field_map['statusId'] ? $field_map['statusId'] : 'status';
-			$date_key   = '' !== $field_map['dateId'] ? $field_map['dateId'] : 'due_date';
-			$person_key = '' !== $field_map['personId'] ? $field_map['personId'] : 'owner';
-
-			$status_val = isset( $raw_vals[ $status_key ] ) && is_scalar( $raw_vals[ $status_key ] )
-				? sanitize_text_field( (string) $raw_vals[ $status_key ] )
-				: '';
-			$due_raw    = isset( $raw_vals[ $date_key ] ) && is_scalar( $raw_vals[ $date_key ] )
-				? (string) $raw_vals[ $date_key ]
-				: '';
-			$due_date   = wp_mem_commands_normalize_date( $due_raw );
-
-			$assigned_to_me = false;
-			if ( array_key_exists( $person_key, $raw_vals ) ) {
-				$owner_val = $raw_vals[ $person_key ];
-				if ( is_numeric( $owner_val ) ) {
-					$assigned_to_me = absint( $owner_val ) === $user_id;
-				} elseif ( is_array( $owner_val ) ) {
-					$assigned_to_me = in_array( $user_id, array_map( 'absint', $owner_val ), true );
-				}
-			}
-
-			$is_done = '' !== $status_val && wp_mem_commands_is_completed_status( $status_val );
-			$is_open = ! $is_done && ( '' !== $status_val || '' !== $due_date || $assigned_to_me );
-			if ( $is_open ) {
-				$overdue = '' !== $due_date && $due_date < $today;
-				$items[] = array(
-					'id'           => 'task-' . $page_id,
-					'kind'         => 'task',
+			$task_item = wp_mem_commands_build_task_followup(
+				array(
 					'pageId'       => $page_id,
 					'title'        => $title,
-					'status'       => '' !== $status_val ? $status_val : __( 'Open', 'wp-mem' ),
-					'dueDate'      => $due_date,
-					'overdue'      => $overdue,
-					'assignedToMe' => $assigned_to_me,
-					'openCount'    => 1,
+					'fields'       => $raw_vals,
+					'fieldMap'     => $db_meta['fields'],
 					'databaseId'   => $db_id,
 					'databaseName' => $db_meta['title'],
 					'updated'      => $dates['iso'],
-					'_priority'    => $overdue ? ( $assigned_to_me ? 0 : 1 ) : ( $assigned_to_me ? 2 : 4 ),
-					'_ts'          => $dates['ts'],
+					'ts'           => $dates['ts'],
+				),
+				$user_id,
+				$today
+			);
+			if ( null !== $task_item ) {
+				$items[] = $task_item;
+			}
+		} else {
+			$captured_kind      = sanitize_key( (string) get_post_meta( $page_id, '_wp_mem_captured', true ) );
+			$raw_vals           = get_post_meta( $page_id, '_wp_mem_fields', true );
+			$raw_vals           = is_array( $raw_vals ) ? $raw_vals : array();
+			$is_standalone_task = wp_mem_commands_is_standalone_task( $captured_kind, $raw_vals );
+			if ( $is_standalone_task ) {
+				$task_item = wp_mem_commands_build_task_followup(
+					array(
+						'pageId'       => $page_id,
+						'title'        => $title,
+						'fields'       => $raw_vals,
+						'databaseId'   => 0,
+						'databaseName' => '',
+						'capturedKind' => $captured_kind,
+						'updated'      => $dates['iso'],
+						'ts'           => $dates['ts'],
+					),
+					$user_id,
+					$today
 				);
+				if ( null !== $task_item ) {
+					$items[] = $task_item;
+				}
 			}
 		}
 
@@ -2813,7 +3012,10 @@ function wp_mem_commands_get_follow_ups( $user_id, $limit = 12 ) {
 					static function ( $a, $b ) {
 						$at = (int) ( $a['updated_at'] ?? $a['created_at'] ?? 0 );
 						$bt = (int) ( $b['updated_at'] ?? $b['created_at'] ?? 0 );
-						return $bt <=> $at;
+						if ( $at !== $bt ) {
+							return $bt <=> $at;
+						}
+						return strcmp( (string) ( $b['id'] ?? '' ), (string) ( $a['id'] ?? '' ) );
 					}
 				);
 				$latest    = $open_notes[0];
@@ -2838,7 +3040,7 @@ function wp_mem_commands_get_follow_ups( $user_id, $limit = 12 ) {
 			}
 		}
 
-		if ( $db_id <= 0 ) {
+		if ( $db_id <= 0 && ! $is_standalone_task ) {
 			$raw_content = function_exists( 'wp_mem_permissions_filter_blocks_for_viewer' )
 				? wp_mem_permissions_filter_blocks_for_viewer( (string) $post->post_content )
 				: (string) $post->post_content;
@@ -2880,62 +3082,42 @@ function wp_mem_commands_get_follow_ups( $user_id, $limit = 12 ) {
 		}
 	}
 
-	usort(
-		$items,
-		static function ( $a, $b ) {
-			if ( $a['_priority'] !== $b['_priority'] ) {
-				return $a['_priority'] <=> $b['_priority'];
-			}
-			$a_due = (string) ( $a['dueDate'] ?? '' );
-			$b_due = (string) ( $b['dueDate'] ?? '' );
-			if ( '' !== $a_due && '' !== $b_due && $a_due !== $b_due ) {
-				return strcmp( $a_due, $b_due );
-			}
-			if ( '' !== $a_due && '' === $b_due ) {
-				return -1;
-			}
-			if ( '' === $a_due && '' !== $b_due ) {
-				return 1;
-			}
-			if ( $a['_ts'] !== $b['_ts'] ) {
-				return $b['_ts'] <=> $a['_ts'];
-			}
-			return $b['pageId'] <=> $a['pageId'];
-		}
-	);
-
-	$total   = count( $items );
-	$trimmed = array_slice( $items, 0, $limit );
-	foreach ( $trimmed as &$entry ) {
-		unset( $entry['_priority'], $entry['_ts'] );
-	}
-	unset( $entry );
-
-	return array(
-		'items' => $trimmed,
-		'count' => $total,
-	);
+	return wp_mem_commands_sort_and_paginate_follow_ups( $items, $page, $limit );
 }
 
 /**
- * Load and filter the current user's site-scoped inbox, rechecking page permissions (#83, #86, #67, #68, #397).
+ * Load and filter the current user's site-scoped inbox, rechecking page permissions (#83, #86, #67, #68, #397, #421).
  *
- * @param int $user_id WordPress user ID.
+ * @param int  $user_id            WordPress user ID.
  * @param bool $include_follow_ups Scan documents for open work only in the full Inbox.
- * @return array{items: array<int, array<string, mixed>>, unread: int, visiblePageIds: array<int, int>, followUps: array<int, array<string, mixed>>, followUpCount: int}
+ * @param int  $follow_up_page     1-based page number for follow-ups.
+ * @param int  $follow_up_per_page Page size for follow-ups (1..25).
+ * @return array{items: array<int, array<string, mixed>>, unread: int, visiblePageIds: array<int, int>, followUps: array<int, array<string, mixed>>, followUpCount: int, followUpPagination: array{page: int, perPage: int, total: int, totalPages: int, hasMore: bool}}
  */
-function wp_mem_commands_get_permitted_inbox( $user_id, $include_follow_ups = true ) {
+function wp_mem_commands_get_permitted_inbox( $user_id, $include_follow_ups = true, $follow_up_page = 1, $follow_up_per_page = 12 ) {
+	$per_page   = max( 1, min( 25, absint( $follow_up_per_page ) ?: 12 ) );
 	$follow_ups = $include_follow_ups
-		? wp_mem_commands_get_follow_ups( $user_id )
-		: array( 'items' => array(), 'count' => 0 );
+		? wp_mem_commands_get_follow_ups( $user_id, $per_page, $follow_up_page )
+		: array(
+			'items'      => array(),
+			'count'      => 0,
+			'pagination' => array(
+				'page'       => 1,
+				'perPage'    => $per_page,
+				'total'      => 0,
+				'totalPages' => 1,
+				'hasMore'    => false,
+			),
+		);
 	$raw        = get_user_option( 'wp_mem_inbox', $user_id );
 	if ( ! is_array( $raw ) ) {
 		return array(
-			'items'          => array(),
-			'unread'         => 0,
-			'visiblePageIds' => array(),
-			'followUps'      => $follow_ups['items'],
-			'followUpCount'  => $follow_ups['count'],
+			'items'              => array(),
+			'unread'             => 0,
+			'visiblePageIds'     => array(),
+			'followUps'          => $follow_ups['items'],
+			'followUpCount'      => $follow_ups['count'],
+			'followUpPagination' => $follow_ups['pagination'],
 		);
 	}
 
@@ -3048,23 +3230,26 @@ function wp_mem_commands_get_permitted_inbox( $user_id, $include_follow_ups = tr
 	}
 
 	return array(
-		'items'          => $items,
-		'unread'         => $unread_count,
-		'visiblePageIds' => array_values( $visible_map ),
-		'followUps'      => $follow_ups['items'],
-		'followUpCount'  => $follow_ups['count'],
+		'items'              => $items,
+		'unread'             => $unread_count,
+		'visiblePageIds'     => array_values( $visible_map ),
+		'followUps'          => $follow_ups['items'],
+		'followUpCount'      => $follow_ups['count'],
+		'followUpPagination' => $follow_ups['pagination'],
 	);
 }
 
 /**
- * Return permitted inbox updates for the signed-in user (#83).
+ * Return permitted inbox updates for the signed-in user (#83, #421).
  *
  * @param WP_REST_Request $request REST request.
  * @return WP_REST_Response
  */
 function wp_mem_commands_rest_inbox( WP_REST_Request $request ) {
-	$summary = (bool) $request->get_param( 'summary' );
-	$inbox   = wp_mem_commands_get_permitted_inbox( get_current_user_id(), ! $summary );
+	$summary  = (bool) $request->get_param( 'summary' );
+	$page     = absint( $request->get_param( 'followUpPage' ) ?: 1 );
+	$per_page = absint( $request->get_param( 'followUpPerPage' ) ?: 12 );
+	$inbox    = wp_mem_commands_get_permitted_inbox( get_current_user_id(), ! $summary, $page, $per_page );
 	return rest_ensure_response( $summary ? array( 'unread' => $inbox['unread'] ) : $inbox );
 }
 
@@ -3138,5 +3323,8 @@ function wp_mem_commands_rest_inbox_read( WP_REST_Request $request ) {
 
 	update_user_option( $user_id, 'wp_mem_inbox', array_values( $raw ), false );
 
-	return rest_ensure_response( wp_mem_commands_get_permitted_inbox( $user_id ) );
+	$page     = max( 1, absint( $request->get_param( 'followUpPage' ) ?: 1 ) );
+	$per_page = max( 1, min( 25, absint( $request->get_param( 'followUpPerPage' ) ?: 12 ) ) );
+
+	return rest_ensure_response( wp_mem_commands_get_permitted_inbox( $user_id, true, $page, $per_page ) );
 }

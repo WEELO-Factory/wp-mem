@@ -324,6 +324,33 @@ export function formatFollowUpMeta(item) {
 }
 
 /**
+ * Normalize follow-up pagination metadata from an Inbox response (#68, #421).
+ *
+ * Keeps page bounds, total count, visible item range, and Previous/Next availability
+ * consistent even when an older response omits followUpPagination or access shrinks.
+ *
+ * @param {{ followUps?: Array<object>, followUpCount?: number, followUpPagination?: object } | null | undefined} data
+ * @returns {{ page: number, perPage: number, total: number, totalPages: number, hasMore: boolean, hasPrevious: boolean, start: number, end: number }}
+ */
+export function followUpPaginationState(data) {
+    const items = Array.isArray(data?.followUps) ? data.followUps : [];
+    const raw =
+        data?.followUpPagination && typeof data.followUpPagination === 'object' ? data.followUpPagination : null;
+    const perPageRaw = Number(raw?.perPage);
+    const perPage = Number.isInteger(perPageRaw) && perPageRaw >= 1 ? Math.min(25, perPageRaw) : 12;
+    const totalRaw = Number(raw?.total ?? data?.followUpCount ?? items.length);
+    const total = Number.isFinite(totalRaw) && totalRaw >= 0 ? Math.max(items.length, Math.trunc(totalRaw)) : items.length;
+    const totalPages = Math.max(1, Math.ceil(total / perPage));
+    const pageRaw = Number(raw?.page);
+    const page = Number.isInteger(pageRaw) && pageRaw >= 1 ? Math.min(pageRaw, totalPages) : 1;
+    const hasMore = typeof raw?.hasMore === 'boolean' ? raw.hasMore && page < totalPages : page < totalPages;
+    const hasPrevious = page > 1;
+    const start = items.length > 0 ? (page - 1) * perPage + 1 : 0;
+    const end = items.length > 0 ? start + items.length - 1 : 0;
+    return { page, perPage, total, totalPages, hasMore, hasPrevious, start, end };
+}
+
+/**
  * Detect whether a DOM event target is an editable control or editor writing area.
  *
  * @param {any} target DOM event target.

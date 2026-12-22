@@ -30,6 +30,7 @@ import {
     filterCommands,
     inboxNavigation,
     filterHelpTopics,
+    followUpPaginationState,
     formatFollowUpMeta,
     inboxFollowUpTarget,
     isEditableTarget,
@@ -1008,7 +1009,23 @@ function Help() {
     );
 }
 
-function FollowUpList({ followUps, followUpCount, app }) {
+function FollowUpList({ followUps, pagination, busy, error, onPageChange, app }) {
+    const listRef = useRef();
+    const headingRef = useRef();
+    const pendingFocus = useRef(false);
+    const [activeDir, setActiveDir] = useState('');
+
+    useEffect(() => {
+        if (busy) return;
+        setActiveDir('');
+        if (!pendingFocus.current) return;
+        pendingFocus.current = false;
+        if (error) return;
+        const firstButton = listRef.current?.querySelector('button');
+        if (firstButton) firstButton.focus();
+        else headingRef.current?.focus();
+    }, [busy, error, pagination.page, followUps]);
+
     const openFollowUp = (item) => {
         const target = inboxFollowUpTarget(item);
         if (!target) return;
@@ -1016,18 +1033,29 @@ function FollowUpList({ followUps, followUpCount, app }) {
         else app.go(target.view, target.id);
     };
 
+    const goToPage = (nextPage, dir) => {
+        pendingFocus.current = true;
+        setActiveDir(dir);
+        onPageChange(nextPage);
+    };
+
     return (
         <section aria-label="Outstanding follow-ups">
             <Flex direction="column" expanded={false} justify="flex-start" gap={2} align="stretch">
                 <Flex wrap justify="space-between" align="center">
-                    <h2>
-                        Outstanding follow-ups{followUpCount > 0 ? ` (${followUpCount})` : ''}
+                    <h2 ref={headingRef} tabIndex={-1}>
+                        Outstanding follow-ups{pagination.total > 0 ? ` (${pagination.total})` : ''}
                     </h2>
                     <Button variant="link" onClick={() => app.go('databases')}>
                         All databases
                     </Button>
                 </Flex>
-                <div role="list" aria-label="Unresolved work">
+                {error && (
+                    <Notice status="error" isDismissible={false}>
+                        {error}
+                    </Notice>
+                )}
+                <div ref={listRef} role="list" aria-label="Unresolved work">
                     {followUps.map((item) => {
                         const meta = formatFollowUpMeta(item);
                         return (
@@ -1065,6 +1093,41 @@ function FollowUpList({ followUps, followUpCount, app }) {
                         );
                     })}
                 </div>
+                {pagination.totalPages > 1 && (
+                    <Flex
+                        as="nav"
+                        aria-label="Follow-up pages"
+                        wrap
+                        justify="space-between"
+                        align="center"
+                        gap={2}
+                    >
+                        <span role="status">
+                            Showing {pagination.start}–{pagination.end} of {pagination.total} · Page {pagination.page}{' '}
+                            of {pagination.totalPages}
+                        </span>
+                        <Flex expanded={false} gap={2}>
+                            <Button
+                                variant="secondary"
+                                size="small"
+                                disabled={busy || !pagination.hasPrevious}
+                                isBusy={busy && activeDir === 'prev'}
+                                onClick={() => goToPage(pagination.page - 1, 'prev')}
+                            >
+                                Previous page
+                            </Button>
+                            <Button
+                                variant="secondary"
+                                size="small"
+                                disabled={busy || !pagination.hasMore}
+                                isBusy={busy && activeDir === 'next'}
+                                onClick={() => goToPage(pagination.page + 1, 'next')}
+                            >
+                                Next page
+                            </Button>
+                        </Flex>
+                    </Flex>
+                )}
             </Flex>
         </section>
     );
@@ -1073,13 +1136,62 @@ function FollowUpList({ followUps, followUpCount, app }) {
 export function Inbox() {
     const { app, inbox, open } = useWorkspace();
     const [showFollowUps, setShowFollowUps] = useState(false);
+    const [paging, setPaging] = useState(false);
+    const [pageError, setPageError] = useState('');
+    const pageRequest = useRef(null);
+    const headingRef = useRef(null);
+    const pendingEmptyFocus = useRef(false);
+
+    useEffect(
+        () => () => {
+            pageRequest.current?.abort();
+        },
+        []
+    );
+
+    useEffect(() => {
+        if (!pendingEmptyFocus.current || paging) return;
+        pendingEmptyFocus.current = false;
+        const items = Array.isArray(inbox.data?.followUps) ? inbox.data.followUps : [];
+        if (items.length === 0) {
+            headingRef.current?.focus();
+        }
+    }, [paging, inbox.data]);
+
     if (!inbox.data) return <Loading resource={inbox} />;
     const followUps = Array.isArray(inbox.data.followUps) ? inbox.data.followUps : [];
-    const followUpCount = Number(inbox.data.followUpCount ?? followUps.length) || 0;
+    const pagination = followUpPaginationState(inbox.data);
+    const followUpCount = pagination.total;
     const isEmpty = !inbox.data.items.length;
+
+    const loadFollowUpPage = async (nextPage) => {
+        const targetPage = Math.max(1, Number(nextPage) || 1);
+        pageRequest.current?.abort();
+        const controller = new AbortController();
+        pageRequest.current = controller;
+        setPaging(true);
+        setPageError('');
+        pendingEmptyFocus.current = true;
+        try {
+            const path = targetPage > 1 ? query('/inbox', { followUpPage: targetPage }) : '/inbox';
+            const response = await app.api(path, { signal: controller.signal });
+            if (controller.signal.aborted) return;
+            inbox.update(() => response);
+        } catch (e) {
+            if (controller.signal.aborted) return;
+            pendingEmptyFocus.current = false;
+            setPageError(e?.message || 'Could not load follow-ups.');
+        } finally {
+            if (pageRequest.current === controller) {
+                setPaging(false);
+            }
+        }
+    };
+
     const mark = async (data) => {
         try {
-            const response = await post(app, '/inbox/read', data);
+            const payload = pagination.page > 1 ? { ...data, followUpPage: pagination.page } : data;
+            const response = await post(app, '/inbox/read', payload);
             inbox.update(() => response);
         } catch (e) {
             app.notice(e.message, 'error');
@@ -1095,7 +1207,9 @@ export function Inbox() {
             align="stretch"
         >
             <Flex wrap>
-                <h1>Inbox</h1>
+                <h1 ref={headingRef} tabIndex={-1}>
+                    Inbox
+                </h1>
                 <Flex gap={2} justify="flex-end" expanded={false} wrap>
                     {!isEmpty && followUpCount > 0 && (
                         <Button
@@ -1142,10 +1256,24 @@ export function Inbox() {
                 </Card>
             )}
             {isEmpty && followUps.length > 0 && (
-                <FollowUpList followUps={followUps} followUpCount={followUpCount} app={app} />
+                <FollowUpList
+                    followUps={followUps}
+                    pagination={pagination}
+                    busy={paging}
+                    error={pageError}
+                    onPageChange={loadFollowUpPage}
+                    app={app}
+                />
             )}
             {!isEmpty && showFollowUps && followUps.length > 0 && (
-                <FollowUpList followUps={followUps} followUpCount={followUpCount} app={app} />
+                <FollowUpList
+                    followUps={followUps}
+                    pagination={pagination}
+                    busy={paging}
+                    error={pageError}
+                    onPageChange={loadFollowUpPage}
+                    app={app}
+                />
             )}
             {inbox.data.items.map((item) => (
                 <Card key={item.id}>

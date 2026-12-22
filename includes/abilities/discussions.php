@@ -184,7 +184,17 @@ function wp_mem_mcp_discussions_inbox_output_properties(): array {
 				),
 			)
 		),
-		'followUpCount'  => array( 'type' => 'integer', 'description' => 'Total count of accessible unresolved workspace follow-ups.' ),
+		'followUpCount'      => array( 'type' => 'integer', 'description' => 'Total count of accessible unresolved workspace follow-ups.' ),
+		'followUpPagination' => wp_mem_mcp_object(
+			array(
+				'page'       => array( 'type' => 'integer', 'minimum' => 1, 'description' => 'Current 1-based follow-up page number (clamped to totalPages).' ),
+				'perPage'    => array( 'type' => 'integer', 'minimum' => 1, 'maximum' => 25, 'description' => 'Maximum follow-ups returned per page.' ),
+				'total'      => array( 'type' => 'integer', 'minimum' => 0, 'description' => 'Total accessible unresolved follow-ups across all pages.' ),
+				'totalPages' => array( 'type' => 'integer', 'minimum' => 1, 'description' => 'Total follow-up pages available.' ),
+				'hasMore'    => array( 'type' => 'boolean', 'description' => 'True when another page of follow-ups follows this page.' ),
+			),
+			array( 'page', 'perPage', 'total', 'totalPages', 'hasMore' )
+		),
 	);
 }
 
@@ -654,8 +664,9 @@ function wp_mem_mcp_discussions_disallowed_note_inbox_ids( int $user_id ): array
  * @return array<string, mixed>
  */
 function wp_mem_mcp_discussions_filter_inbox( array $inbox, int $user_id ): array {
-	$follow_ups = array();
-	foreach ( (array) ( $inbox['followUps'] ?? array() ) as $entry ) {
+	$raw_follow_ups = (array) ( $inbox['followUps'] ?? array() );
+	$follow_ups     = array();
+	foreach ( $raw_follow_ups as $entry ) {
 		if ( ! is_array( $entry ) ) {
 			continue;
 		}
@@ -671,15 +682,28 @@ function wp_mem_mcp_discussions_filter_inbox( array $inbox, int $user_id ): arra
 		}
 		$follow_ups[] = $entry;
 	}
-	$follow_up_count = isset( $inbox['followUpCount'] ) ? max( count( $follow_ups ), absint( $inbox['followUpCount'] ) ) : count( $follow_ups );
-	if ( count( $follow_ups ) < count( (array) ( $inbox['followUps'] ?? array() ) ) ) {
-		$follow_up_count = count( $follow_ups );
-	}
+
+	$removed         = max( 0, count( $raw_follow_ups ) - count( $follow_ups ) );
+	$raw_pagination  = is_array( $inbox['followUpPagination'] ?? null ) ? $inbox['followUpPagination'] : array();
+	$per_page        = max( 1, min( 25, absint( $raw_pagination['perPage'] ?? 12 ) ?: 12 ) );
+	$follow_up_count = isset( $inbox['followUpCount'] )
+		? max( count( $follow_ups ), absint( $inbox['followUpCount'] ) - $removed )
+		: count( $follow_ups );
+	$total_pages     = max( 1, (int) ceil( $follow_up_count / $per_page ) );
+	$page            = min( max( 1, absint( $raw_pagination['page'] ?? 1 ) ?: 1 ), $total_pages );
+	$pagination      = array(
+		'page'       => $page,
+		'perPage'    => $per_page,
+		'total'      => $follow_up_count,
+		'totalPages' => $total_pages,
+		'hasMore'    => $page < $total_pages,
+	);
 
 	$disallowed = wp_mem_mcp_discussions_disallowed_note_inbox_ids( $user_id );
 	if ( ! $disallowed || ! isset( $inbox['items'] ) || ! is_array( $inbox['items'] ) ) {
-		$inbox['followUps']     = $follow_ups;
-		$inbox['followUpCount'] = $follow_up_count;
+		$inbox['followUps']          = $follow_ups;
+		$inbox['followUpCount']      = $follow_up_count;
+		$inbox['followUpPagination'] = $pagination;
 		return $inbox;
 	}
 
@@ -706,11 +730,12 @@ function wp_mem_mcp_discussions_filter_inbox( array $inbox, int $user_id ): arra
 	}
 
 	return array(
-		'items'          => $items,
-		'unread'         => $unread,
-		'visiblePageIds' => array_values( $visible_map ),
-		'followUps'      => $follow_ups,
-		'followUpCount'  => $follow_up_count,
+		'items'              => $items,
+		'unread'             => $unread,
+		'visiblePageIds'     => array_values( $visible_map ),
+		'followUps'          => $follow_ups,
+		'followUpCount'      => $follow_up_count,
+		'followUpPagination' => $pagination,
 	);
 }
 
@@ -1502,18 +1527,39 @@ wp_mem_mcp_register(
 	'get-inbox',
 	array( 67, 68 ),
 	'Get workspace inbox',
-	'Read the authenticated user’s workspace notification inbox (ordered newest first), unread count, visible page IDs, and permission-checked unresolved workspace follow-ups (open/overdue database tasks, editor-only open notes, unchecked checklists, and pending review pages) so outstanding work remains reviewable even when notification activity is empty. Includes permitted discussion target metadata (scope and threadId matching get-discussions) when the target comment or private note still exists. Automatically removes items for pages whose access was revoked (or private notes if edit access was lost) and masks inaccessible mentioned page titles.',
+	'Read the authenticated user’s workspace notification inbox (ordered newest first), unread count, visible page IDs, and paginated permission-checked unresolved workspace follow-ups (open/overdue database tasks and standalone tasks without a database, editor-only open notes, unchecked checklists, and pending review pages) so all outstanding work remains reachable even when notification activity is empty. Pass followUpPage (1-based) and followUpPerPage (1-25, default 12) and inspect followUpPagination while hasMore is true. Includes permitted discussion target metadata (scope and threadId matching get-discussions) when the target comment or private note still exists. Automatically removes items for pages whose access was revoked (or private notes if edit access was lost) and masks inaccessible mentioned page titles.',
 	'read',
 	array(
-		'unreadOnly' => array(
+		'unreadOnly'      => array(
 			'type'        => 'boolean',
 			'default'     => false,
 			'description' => 'When true, return only unread notifications in items while keeping accurate unread count.',
 		),
+		'followUpPage'    => array(
+			'type'        => 'integer',
+			'minimum'     => 1,
+			'default'     => 1,
+			'description' => '1-based follow-up page number (default 1). Clamps to totalPages if the accessible set shrinks.',
+		),
+		'followUpPerPage' => array(
+			'type'        => 'integer',
+			'minimum'     => 1,
+			'maximum'     => 25,
+			'default'     => 12,
+			'description' => 'Maximum follow-up items returned per page (1 to 25, default 12).',
+		),
 	),
 	array(),
 	static function ( array $input ) {
-		$inbox = wp_mem_mcp_request( 'GET', '/inbox' );
+		$params = array();
+		if ( isset( $input['followUpPage'] ) ) {
+			$params['followUpPage'] = (int) $input['followUpPage'];
+		}
+		if ( isset( $input['followUpPerPage'] ) ) {
+			$params['followUpPerPage'] = (int) $input['followUpPerPage'];
+		}
+
+		$inbox = wp_mem_mcp_request( 'GET', '/inbox', $params );
 		if ( is_wp_error( $inbox ) ) {
 			return $inbox;
 		}

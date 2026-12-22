@@ -15,6 +15,7 @@ import {
     filterCommands,
     inboxNavigation,
     filterHelpTopics,
+    followUpPaginationState,
     formatFollowUpMeta,
     inboxFollowUpTarget,
     inboxTarget,
@@ -334,6 +335,456 @@ test('#68 empty inbox follow-up targets and metadata format tasks, notes, and ch
         )
     );
     assert.deepEqual(phpCheck, { done: true, resolved: true, open: false, checks: 2 });
+});
+
+test('#68 inbox follow-up pagination, stable tie-breakers, and standalone tasks (#421)', () => {
+    // JS pagination normalization: empty, exact 12, 13 across 2 pages, clamping, and legacy fallback.
+    assert.deepEqual(followUpPaginationState({ followUps: [], followUpCount: 0 }), {
+        page: 1,
+        perPage: 12,
+        total: 0,
+        totalPages: 1,
+        hasMore: false,
+        hasPrevious: false,
+        start: 0,
+        end: 0,
+    });
+
+    const twelve = Array.from({ length: 12 }, (_, idx) => ({ id: `note-${idx + 1}`, pageId: idx + 1 }));
+    assert.deepEqual(
+        followUpPaginationState({
+            followUps: twelve,
+            followUpCount: 12,
+            followUpPagination: { page: 1, perPage: 12, total: 12, totalPages: 1, hasMore: false },
+        }),
+        {
+            page: 1,
+            perPage: 12,
+            total: 12,
+            totalPages: 1,
+            hasMore: false,
+            hasPrevious: false,
+            start: 1,
+            end: 12,
+        },
+    );
+
+    assert.deepEqual(
+        followUpPaginationState({
+            followUps: twelve,
+            followUpCount: 13,
+            followUpPagination: { page: 1, perPage: 12, total: 13, totalPages: 2, hasMore: true },
+        }),
+        {
+            page: 1,
+            perPage: 12,
+            total: 13,
+            totalPages: 2,
+            hasMore: true,
+            hasPrevious: false,
+            start: 1,
+            end: 12,
+        },
+    );
+
+    assert.deepEqual(
+        followUpPaginationState({
+            followUps: [{ id: 'note-13', pageId: 13 }],
+            followUpCount: 13,
+            followUpPagination: { page: 2, perPage: 12, total: 13, totalPages: 2, hasMore: false },
+        }),
+        {
+            page: 2,
+            perPage: 12,
+            total: 13,
+            totalPages: 2,
+            hasMore: false,
+            hasPrevious: true,
+            start: 13,
+            end: 13,
+        },
+    );
+
+    // Out-of-range page clamps when access shrinks; standalone task metadata omits database name.
+    assert.deepEqual(
+        followUpPaginationState({
+            followUps: twelve,
+            followUpCount: 12,
+            followUpPagination: { page: 3, perPage: 12, total: 12, totalPages: 1, hasMore: false },
+        }),
+        {
+            page: 1,
+            perPage: 12,
+            total: 12,
+            totalPages: 1,
+            hasMore: false,
+            hasPrevious: false,
+            start: 1,
+            end: 12,
+        },
+    );
+    assert.equal(
+        formatFollowUpMeta({
+            kind: 'task',
+            overdue: true,
+            dueDate: '2025-01-01',
+            status: 'To do',
+            databaseId: 0,
+            databaseName: '',
+            assignedToMe: false,
+        }),
+        'Overdue · Due 2025-01-01 · To do',
+    );
+    assert.equal(
+        formatFollowUpMeta({
+            kind: 'task',
+            overdue: true,
+            dueDate: '2025-01-01',
+            status: 'To do',
+            databaseId: 0,
+            databaseName: '',
+            assignedToMe: true,
+        }),
+        'Overdue · Due 2025-01-01 · To do · Assigned to you',
+    );
+    assert.deepEqual(
+        inboxFollowUpTarget({ kind: 'task', pageId: 91, databaseId: 0 }),
+        { view: 'read', id: 91 },
+    );
+
+    // PHP sort + pagination across empty, 12, 13 items and tied sort keys.
+    const file = fileURLToPath(new URL('../includes/commands.php', import.meta.url));
+    const phpPaging = JSON.parse(
+        execFileSync(
+            'php',
+            [
+                '-r',
+                `
+                define('ABSPATH', dirname($argv[1]) . '/');
+                require $argv[1];
+
+                $makeNote = static fn(int $id, int $ts = 1700000000): array => [
+                    'id' => 'note-' . $id . '-n1',
+                    'kind' => 'note',
+                    'pageId' => $id,
+                    'title' => 'Handoff ' . $id,
+                    'status' => 'Open note',
+                    'dueDate' => '',
+                    'overdue' => false,
+                    'assignedToMe' => false,
+                    'openCount' => 1,
+                    'scope' => 'note',
+                    'threadId' => 'n1',
+                    'updated' => gmdate('c', $ts),
+                    '_priority' => 3,
+                    '_ts' => $ts,
+                ];
+
+                $empty = wp_mem_commands_sort_and_paginate_follow_ups([], 1, 12);
+                $twelve = array_map(static fn($i) => $makeNote($i), range(1, 12));
+                $page1Of12 = wp_mem_commands_sort_and_paginate_follow_ups($twelve, 1, 12);
+                $clampedOf12 = wp_mem_commands_sort_and_paginate_follow_ups($twelve, 2, 12);
+
+                $thirteen = array_map(static fn($i) => $makeNote($i), range(1, 13));
+                $page1Of13 = wp_mem_commands_sort_and_paginate_follow_ups($thirteen, 1, 12);
+                $page2Of13 = wp_mem_commands_sort_and_paginate_follow_ups($thirteen, 2, 12);
+
+                // Tied sort keys including identical priority, dueDate, timestamp, and pageId in two input orders.
+                $tiedA = [
+                    ['id' => 'b-item', 'kind' => 'note', 'pageId' => 50, 'dueDate' => '', '_priority' => 3, '_ts' => 1700000000],
+                    ['id' => 'a-item', 'kind' => 'note', 'pageId' => 50, 'dueDate' => '', '_priority' => 3, '_ts' => 1700000000],
+                    ['id' => 'c-item', 'kind' => 'note', 'pageId' => 51, 'dueDate' => '', '_priority' => 3, '_ts' => 1700000000],
+                ];
+                $tiedB = array_reverse($tiedA);
+                $sortedA = array_column(wp_mem_commands_sort_and_paginate_follow_ups($tiedA, 1, 12)['items'], 'id');
+                $sortedB = array_column(wp_mem_commands_sort_and_paginate_follow_ups($tiedB, 1, 12)['items'], 'id');
+
+                echo json_encode([
+                    'empty' => $empty,
+                    'page1Of12' => [
+                        'count' => $page1Of12['count'],
+                        'len' => count($page1Of12['items']),
+                        'pagination' => $page1Of12['pagination'],
+                    ],
+                    'clampedOf12' => [
+                        'count' => $clampedOf12['count'],
+                        'len' => count($clampedOf12['items']),
+                        'pagination' => $clampedOf12['pagination'],
+                    ],
+                    'page1Of13' => [
+                        'count' => $page1Of13['count'],
+                        'ids' => array_column($page1Of13['items'], 'pageId'),
+                        'pagination' => $page1Of13['pagination'],
+                    ],
+                    'page2Of13' => [
+                        'count' => $page2Of13['count'],
+                        'ids' => array_column($page2Of13['items'], 'pageId'),
+                        'pagination' => $page2Of13['pagination'],
+                    ],
+                    'sortedA' => $sortedA,
+                    'sortedB' => $sortedB,
+                ], JSON_THROW_ON_ERROR);
+                `,
+                file,
+            ],
+            { encoding: 'utf8' }
+        )
+    );
+
+    assert.deepEqual(phpPaging.empty, {
+        items: [],
+        count: 0,
+        pagination: { page: 1, perPage: 12, total: 0, totalPages: 1, hasMore: false },
+    });
+    assert.deepEqual(phpPaging.page1Of12, {
+        count: 12,
+        len: 12,
+        pagination: { page: 1, perPage: 12, total: 12, totalPages: 1, hasMore: false },
+    });
+    assert.deepEqual(phpPaging.clampedOf12, {
+        count: 12,
+        len: 12,
+        pagination: { page: 1, perPage: 12, total: 12, totalPages: 1, hasMore: false },
+    });
+    assert.deepEqual(phpPaging.page1Of13, {
+        count: 13,
+        ids: [13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2],
+        pagination: { page: 1, perPage: 12, total: 13, totalPages: 2, hasMore: true },
+    });
+    assert.deepEqual(phpPaging.page2Of13, {
+        count: 13,
+        ids: [1],
+        pagination: { page: 2, perPage: 12, total: 13, totalPages: 2, hasMore: false },
+    });
+    const combined = [...phpPaging.page1Of13.ids, ...phpPaging.page2Of13.ids];
+    assert.equal(combined.length, 13);
+    assert.equal(new Set(combined).size, 13, 'All 13 follow-ups reachable without omissions or duplicates');
+    assert.deepEqual(phpPaging.sortedA, ['c-item', 'a-item', 'b-item']);
+    assert.deepEqual(phpPaging.sortedB, ['c-item', 'a-item', 'b-item']);
+});
+
+test('#421 standalone task follow-ups apply due-date, ownership, completion, and mid-pagination access rules', () => {
+    const file = fileURLToPath(new URL('../includes/commands.php', import.meta.url));
+    const result = JSON.parse(
+        execFileSync(
+            'php',
+            [
+                '-r',
+                `
+                define('ABSPATH', dirname($argv[1]) . '/');
+                require $argv[1];
+
+                $today = '2026-12-22';
+                $viewer = 2;
+
+                $candidates = [
+                    // Overdue unassigned standalone task (existing quick-capture storage).
+                    [
+                        'pageId' => 101,
+                        'title' => 'Collect invoices',
+                        'capturedKind' => 'task',
+                        'databaseId' => 0,
+                        'databaseName' => '',
+                        'fields' => ['status' => 'To do', 'due_date' => '2025-01-01'],
+                        'updated' => '2026-12-21T10:00:00+00:00',
+                        'ts' => 1797847200,
+                    ],
+                    // Overdue assigned standalone task for viewer.
+                    [
+                        'pageId' => 102,
+                        'title' => 'Confirm speaker badges',
+                        'capturedKind' => 'task',
+                        'databaseId' => 0,
+                        'databaseName' => '',
+                        'fields' => ['status' => 'In progress', 'due_date' => '2025-01-05', 'owner' => 2],
+                        'updated' => '2026-12-21T09:00:00+00:00',
+                        'ts' => 1797843600,
+                    ],
+                    // Overdue standalone task assigned to another user (still open if readable, lower priority than mine).
+                    [
+                        'pageId' => 103,
+                        'title' => 'Review catering quote',
+                        'capturedKind' => 'task',
+                        'databaseId' => 0,
+                        'databaseName' => '',
+                        'fields' => ['status' => 'To do', 'due_date' => '2025-01-03', 'owner' => 1],
+                        'updated' => '2026-12-21T08:00:00+00:00',
+                        'ts' => 1797840000,
+                    ],
+                    // Upcoming standalone task assigned to viewer via array owner.
+                    [
+                        'pageId' => 104,
+                        'title' => 'Prepare welcome slides',
+                        'capturedKind' => 'task',
+                        'databaseId' => 0,
+                        'databaseName' => '',
+                        'fields' => ['status' => 'To do', 'due_date' => '2027-02-01', 'owner' => [1, 2]],
+                        'updated' => '2026-12-21T07:00:00+00:00',
+                        'ts' => 1797836400,
+                    ],
+                    // Due today (not overdue) unassigned standalone task.
+                    [
+                        'pageId' => 105,
+                        'title' => 'Send day-of reminder',
+                        'capturedKind' => 'task',
+                        'databaseId' => 0,
+                        'databaseName' => '',
+                        'fields' => ['status' => 'To do', 'due_date' => '2026-12-22'],
+                        'updated' => '2026-12-21T06:00:00+00:00',
+                        'ts' => 1797832800,
+                    ],
+                    // Completed overdue assigned standalone task (must be excluded).
+                    [
+                        'pageId' => 106,
+                        'title' => 'Completed overdue task',
+                        'capturedKind' => 'task',
+                        'databaseId' => 0,
+                        'databaseName' => '',
+                        'fields' => ['status' => 'Done', 'due_date' => '2025-01-01', 'owner' => 2],
+                        'updated' => '2026-12-21T11:00:00+00:00',
+                        'ts' => 1797850800,
+                    ],
+                    // Archived standalone task (must be excluded).
+                    [
+                        'pageId' => 107,
+                        'title' => 'Archived standalone task',
+                        'capturedKind' => 'task',
+                        'databaseId' => 0,
+                        'databaseName' => '',
+                        'fields' => ['status' => 'Archived', 'due_date' => '2025-01-01'],
+                        'updated' => '2026-12-21T11:00:00+00:00',
+                        'ts' => 1797850800,
+                    ],
+                    // Ordinary draft note without task storage (must be excluded).
+                    [
+                        'pageId' => 108,
+                        'title' => 'Scratch note',
+                        'capturedKind' => 'note',
+                        'databaseId' => 0,
+                        'databaseName' => '',
+                        'fields' => [],
+                        'updated' => '2026-12-21T11:00:00+00:00',
+                        'ts' => 1797850800,
+                    ],
+                    // Standalone task with empty fields and another owner only (irrelevant to viewer).
+                    [
+                        'pageId' => 109,
+                        'title' => 'Blank task for other owner',
+                        'capturedKind' => 'task',
+                        'databaseId' => 0,
+                        'databaseName' => '',
+                        'fields' => ['status' => '', 'due_date' => '', 'owner' => 99],
+                        'updated' => '2026-12-21T11:00:00+00:00',
+                        'ts' => 1797850800,
+                    ],
+                    // Database task alongside standalone tasks (overdue, assigned to viewer, earlier due date).
+                    [
+                        'pageId' => 110,
+                        'title' => 'DB overdue task',
+                        'capturedKind' => '',
+                        'databaseId' => 50,
+                        'databaseName' => 'Tracker',
+                        'fields' => ['status' => 'To do', 'due_date' => '2025-01-02', 'owner' => 2],
+                        'updated' => '2026-12-21T05:00:00+00:00',
+                        'ts' => 1797829200,
+                    ],
+                ];
+
+                $built = [];
+                foreach ($candidates as $cand) {
+                    $item = wp_mem_commands_build_task_followup($cand, $viewer, $today);
+                    if (null !== $item) {
+                        $built[] = $item;
+                    }
+                }
+                $ordered = wp_mem_commands_sort_and_paginate_follow_ups($built, 1, 12);
+
+                // Access revocation between pages: 13 accessible -> 12 after revoking 1 item -> page 2 clamps to page 1.
+                $beforeRevoke = [];
+                for ($i = 1; $i <= 13; $i++) {
+                    $beforeRevoke[] = wp_mem_commands_build_task_followup([
+                        'pageId' => 200 + $i,
+                        'title' => 'Task ' . $i,
+                        'capturedKind' => 'task',
+                        'databaseId' => 0,
+                        'fields' => ['status' => 'To do', 'due_date' => '2025-01-01'],
+                        'updated' => '2026-12-21T10:00:00+00:00',
+                        'ts' => 1797847200,
+                    ], $viewer, $today);
+                }
+                $p1 = wp_mem_commands_sort_and_paginate_follow_ups($beforeRevoke, 1, 12);
+                $afterRevoke = array_values(array_filter($beforeRevoke, static fn($row) => 213 !== $row['pageId']));
+                $p2AfterRevoke = wp_mem_commands_sort_and_paginate_follow_ups($afterRevoke, 2, 12);
+
+                echo json_encode([
+                    'isStandaloneTask' => [
+                        'capturedTask' => wp_mem_commands_is_standalone_task('task', []),
+                        'noteWithDue' => wp_mem_commands_is_standalone_task('note', ['due_date' => '2025-01-01']),
+                        'plainNote' => wp_mem_commands_is_standalone_task('note', []),
+                        'plainDraft' => wp_mem_commands_is_standalone_task('', []),
+                    ],
+                    'ordered' => $ordered,
+                    'beforeRevoke' => [
+                        'count' => $p1['count'],
+                        'pagination' => $p1['pagination'],
+                    ],
+                    'afterRevoke' => [
+                        'count' => $p2AfterRevoke['count'],
+                        'ids' => array_column($p2AfterRevoke['items'], 'pageId'),
+                        'pagination' => $p2AfterRevoke['pagination'],
+                    ],
+                ], JSON_THROW_ON_ERROR);
+                `,
+                file,
+            ],
+            { encoding: 'utf8' }
+        )
+    );
+
+    assert.deepEqual(result.isStandaloneTask, {
+        capturedTask: true,
+        noteWithDue: true,
+        plainNote: false,
+        plainDraft: false,
+    });
+
+    // Order: overdue+mine (DB 110 due 01-02 before standalone 102 due 01-05),
+    // then overdue+not-mine (101 due 01-01 before 103 due 01-03),
+    // then upcoming+mine (104), then upcoming+not-mine (105 due today).
+    // Excluded: 106 (Done), 107 (Archived), 108 (note), 109 (empty/other).
+    assert.deepEqual(
+        result.ordered.items.map((item) => ({
+            pageId: item.pageId,
+            overdue: item.overdue,
+            assignedToMe: item.assignedToMe,
+            databaseId: item.databaseId,
+            databaseName: item.databaseName,
+        })),
+        [
+            { pageId: 110, overdue: true, assignedToMe: true, databaseId: 50, databaseName: 'Tracker' },
+            { pageId: 102, overdue: true, assignedToMe: true, databaseId: 0, databaseName: '' },
+            { pageId: 101, overdue: true, assignedToMe: false, databaseId: 0, databaseName: '' },
+            { pageId: 103, overdue: true, assignedToMe: false, databaseId: 0, databaseName: '' },
+            { pageId: 104, overdue: false, assignedToMe: true, databaseId: 0, databaseName: '' },
+            { pageId: 105, overdue: false, assignedToMe: false, databaseId: 0, databaseName: '' },
+        ],
+    );
+    assert.equal(result.ordered.count, 6);
+
+    assert.deepEqual(result.beforeRevoke, {
+        count: 13,
+        pagination: { page: 1, perPage: 12, total: 13, totalPages: 2, hasMore: true },
+    });
+    assert.equal(result.afterRevoke.count, 12);
+    assert.deepEqual(result.afterRevoke.pagination, {
+        page: 1,
+        perPage: 12,
+        total: 12,
+        totalPages: 1,
+        hasMore: false,
+    });
+    assert.equal(result.afterRevoke.ids.includes(213), false, 'Revoked item stays hidden after access change');
+    assert.equal(result.afterRevoke.ids.includes(201), true, 'Former 13th item remains reachable after revocation');
 });
 
 test('#67 inbox target parsing normalizes comment, private note and legacy inbox entries', () => {
