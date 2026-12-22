@@ -53,9 +53,18 @@ The workspace reader previews a PDF when the core File block has preview enabled
 
 ## Choose the default dashboard
 
-Under **Settings → wp-mem**, an administrator can use **Open wp-mem after login** to choose where a standalone login goes. Sign-ins with a return URL go to the requested destination. A direct visit to the site root opens the workspace for a signed-in reader, and a direct visit to `/wp-admin/` opens WordPress.
+The site default and each user’s personal opening preference are separate per-site settings for standalone sign-ins (sign-ins at `/wp-login.php` with no explicit return link, including signing in after a password reset when no return target was carried).
 
-The **WordPress admin** switch and the return control in the admin bar remember a preference for this account on this site. Saving the site default clears your own previous choice. Other accounts keep theirs.
+- **Change the site default (administrators with `manage_options`):** Use **Open wp-mem after login** in either of two screens:
+  - In wp-admin: **Settings → wp-mem**, under **After login**, then **Save Changes**.
+  - In the workspace: open **Administration** in the sidebar (**Workspace administration**), go to the **Site defaults** card, then **Save defaults**.
+  - Through WordPress.com MCP: read and update `defaultMode` (`"workspace"` or `"native"`) with `wp-mem/get-workspace-settings` and `wp-mem/update-workspace-settings`. Ordinary members without `manage_options` cannot view or change site defaults in either screen or through these abilities.
+  - Saving the site default from either screen or via MCP updates only the current site’s default for accounts set to follow it. It never clears or overwrites your own explicit personal preference or any other member’s preference.
+- **Set a personal preference or opt back into the site default (per account, per site):**
+  - Clicking **WordPress admin** in the workspace sidebar saves an explicit **WordPress admin** preference for your account on this site and opens `/wp-admin/index.php`. Clicking **Open wp-mem** in the WordPress admin bar on native single-site `/wp-admin/` screens saves an explicit **wp-mem workspace** preference and opens the workspace.
+  - To choose an explicit preference or opt back into the site default, open **Account** in the workspace sidebar (then **Save changes**) or **Users → Profile → wp-mem Workspace** (linked as **Profile** on **Settings → wp-mem** and **Open WordPress Profile** in the **Account** dialog, then **Update Profile**). Under **After sign-in**, choose **Site default (wp-mem workspace)** or **Site default (WordPress admin)**, **wp-mem workspace**, or **WordPress admin**.
+  - Selecting the **Site default** option clears only your own per-site personal override so future standalone sign-ins follow the current site default again. Other accounts and other sites keep their own preferences. Through WordPress.com MCP, a signed-in user can inspect or update their own choice with `wp-mem/get-account` and `wp-mem/update-account` (`openingPreference`: `"default"`, `"workspace"`, or `"native"`).
+- **Direct visits and scoped return links:** A direct visit to the site root (`/`) opens the workspace for a signed-in reader, and a direct visit to `/wp-admin/` opens WordPress. Sign-ins with a valid local return link on the current site (within its install path on subdirectory installs) override both the site default and any personal preference — including `/wp-admin/` URLs, local document links, and scoped workspace invitation/share (`wp_mem_invite` or `wp_mem_share`, with optional `wp_mem_page`) or discussion (`wp_mem_page`, `wp_mem_scope`, `wp_mem_thread`, and optional `wp_mem_message`) links, dropping unknown query parameters on scoped workspace root links. Off-site, malformed, credential-bearing, login-loop, or outside-install-path return URLs are rejected and fall back to the account’s resolved local destination (accounts without `read` remain in WordPress admin).
 
 ## Second-factor sign-in
 

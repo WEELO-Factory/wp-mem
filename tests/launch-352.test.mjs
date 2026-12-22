@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 import { frameState } from '../src/admin/frame.mjs';
@@ -13,6 +14,10 @@ import {
 
 const adminPhp = fileURLToPath(new URL('../includes/workspace-admin.php', import.meta.url));
 const settingsPhp = fileURLToPath(new URL('../includes/settings.php', import.meta.url));
+const switchPhp = fileURLToPath(new URL('../includes/switch.php', import.meta.url));
+const accountPhp = fileURLToPath(new URL('../includes/features/347.php', import.meta.url));
+const loginPhp = fileURLToPath(new URL('../includes/login.php', import.meta.url));
+const wpAdminDoc = fileURLToPath(new URL('../docs/wp-admin.md', import.meta.url));
 
 function callPhp(fn, ...args) {
     const output = execFileSync(
@@ -414,4 +419,272 @@ test('#352 UI helpers gate administration access and compute minimal settings di
         }
     );
     assert.equal(adminPanels(adminCapabilities({})).hasPanel, false);
+});
+
+test('#352 site default saves preserve personal overrides, opting back into Site default restores inheritance, and dashboard guide controls match runtime (#417)', () => {
+    const lifecycle = JSON.parse(
+        execFileSync(
+            'php',
+            [
+                '-r',
+                `
+                    define('ABSPATH', dirname($argv[1]) . '/');
+                    class TestRedirect extends RuntimeException {}
+                    class WP_User {
+                        public function __construct(public int $ID) {}
+                    }
+                    $GLOBALS['site_id'] = 1;
+                    $GLOBALS['current_user'] = 1;
+                    $GLOBALS['caps'] = [
+                        1 => ['read' => true, 'manage_options' => true],
+                        2 => ['read' => true],
+                        3 => ['read' => true],
+                        4 => [],
+                    ];
+                    $GLOBALS['site_opts'] = [1 => [], 2 => []];
+                    $GLOBALS['user_opts'] = [1 => [], 2 => []];
+                    $GLOBALS['deleted_user_opts'] = [];
+
+                    function __($s) { return $s; }
+                    function esc_html($s) { return $s; }
+                    function esc_html__($s) { return $s; }
+                    function esc_html_e($s) { echo $s; }
+                    function add_action() {}
+                    function add_filter() {}
+                    function wp_unslash($v) { return $v; }
+                    function get_current_blog_id() { return $GLOBALS['site_id']; }
+                    function get_current_user_id() { return $GLOBALS['current_user']; }
+                    function is_user_logged_in() { return $GLOBALS['current_user'] > 0; }
+                    function user_can($user, $cap) {
+                        $id = is_object($user) ? (int) $user->ID : (int) $user;
+                        return !empty($GLOBALS['caps'][$id][$cap]);
+                    }
+                    function current_user_can($cap) { return user_can($GLOBALS['current_user'], $cap); }
+                    function get_option($k, $d = false) { return $GLOBALS['site_opts'][$GLOBALS['site_id']][$k] ?? $d; }
+                    function update_option($k, $v) {
+                        if (($GLOBALS['site_opts'][$GLOBALS['site_id']][$k] ?? null) === $v) return false;
+                        $GLOBALS['site_opts'][$GLOBALS['site_id']][$k] = $v;
+                        return true;
+                    }
+                    function get_user_option($k, $uid = 0) {
+                        $id = $uid ?: $GLOBALS['current_user'];
+                        return $GLOBALS['user_opts'][$GLOBALS['site_id']][$id][$k] ?? false;
+                    }
+                    function update_user_option($uid, $k, $v, $global = false) {
+                        if ($global) throw new RuntimeException('Unexpected global user option write');
+                        $GLOBALS['user_opts'][$GLOBALS['site_id']][$uid][$k] = $v;
+                        return true;
+                    }
+                    function delete_user_option($uid, $k, $global = false) {
+                        if ($global) throw new RuntimeException('Unexpected global user option delete');
+                        $GLOBALS['deleted_user_opts'][] = ['site' => $GLOBALS['site_id'], 'user' => $uid, 'key' => $k, 'global' => $global];
+                        unset($GLOBALS['user_opts'][$GLOBALS['site_id']][$uid][$k]);
+                        return true;
+                    }
+                    function check_admin_referer($action) {
+                        if ('wp_mem_save_settings' !== $action || 'valid' !== ($_POST['_wpnonce'] ?? '')) {
+                            throw new RuntimeException('Invalid nonce', 403);
+                        }
+                    }
+                    function wp_die($msg, $title = '', $args = []) {
+                        throw new RuntimeException($msg, (int) ($args['response'] ?? 500));
+                    }
+                    function wp_safe_redirect($url) { throw new TestRedirect($url); }
+                    function home_url($path = '') { return 'https://workspace.example/notes/' . ltrim($path, '/'); }
+                    function site_url($path = '') { return 'https://workspace.example/notes/' . ltrim($path, '/'); }
+                    function admin_url($path = '') { return 'https://workspace.example/notes/wp-admin/' . ltrim($path, '/'); }
+                    function wp_mem_entry_workspace_url() { return home_url('/'); }
+
+                    require $argv[1];
+                    require $argv[2];
+                    require $argv[3];
+                    require $argv[4];
+
+                    $resolve_login = static function (int $uid, string $requested = ''): string {
+                        $dest = '' !== $requested ? $requested : admin_url();
+                        $user = new WP_User($uid);
+                        $step1 = wp_mem_switch_login_redirect($dest, $requested, $user);
+                        return wp_mem_login_filter_redirect($step1, $requested, $user);
+                    };
+
+                    $save_wp_admin_settings = static function (string $mode): string {
+                        $_SERVER['REQUEST_METHOD'] = 'POST';
+                        $_POST = ['_wpnonce' => 'valid', 'default_mode' => $mode];
+                        try {
+                            wp_mem_settings_save();
+                            return '';
+                        } catch (TestRedirect $redirect) {
+                            return $redirect->getMessage();
+                        } finally {
+                            $_SERVER['REQUEST_METHOD'] = 'GET';
+                            $_POST = [];
+                        }
+                    };
+
+                    // Establish explicit per-site personal preferences for owner (1) and member (2); leave reader (3) on Site default.
+                    wp_mem_account_persist_preference(1, 'workspace');
+                    wp_mem_account_persist_preference(2, 'workspace');
+                    $GLOBALS['site_id'] = 2;
+                    wp_mem_account_persist_preference(1, 'native');
+                    $GLOBALS['site_id'] = 1;
+
+                    // 1. Save native site default via Settings -> wp-mem POST handler; personal overrides must survive.
+                    $settings_redirect = $save_wp_admin_settings('native');
+                    $after_settings_save = [
+                        'redirect'         => $settings_redirect,
+                        'deletes'          => $GLOBALS['deleted_user_opts'],
+                        'ownerState'       => wp_mem_account_get_preference_state(1),
+                        'memberState'      => wp_mem_account_get_preference_state(2),
+                        'readerState'      => wp_mem_account_get_preference_state(3),
+                        'ownerLogin'       => $resolve_login(1),
+                        'memberLogin'      => $resolve_login(2),
+                        'readerLogin'      => $resolve_login(3),
+                        'noReadLogin'      => $resolve_login(4),
+                    ];
+
+                    // 2. Re-save via shared Workspace administration helper; personal overrides still survive.
+                    $shared_resave = wp_mem_settings_update_default_mode('native');
+                    $deletes_after_resave = $GLOBALS['deleted_user_opts'];
+
+                    // 3. Opt owner (1) back into Site default on site 1 only; other member and site 2 stay intact.
+                    wp_mem_account_persist_preference(1, 'default');
+                    $after_opt_in = [
+                        'deletes'          => $GLOBALS['deleted_user_opts'],
+                        'ownerState'       => wp_mem_account_get_preference_state(1),
+                        'memberState'      => wp_mem_account_get_preference_state(2),
+                        'ownerLogin'       => $resolve_login(1),
+                        'memberLogin'      => $resolve_login(2),
+                    ];
+                    $GLOBALS['site_id'] = 2;
+                    $site2_owner = wp_mem_account_get_preference_state(1);
+                    $GLOBALS['site_id'] = 1;
+
+                    // 4. Changing site default back to workspace moves owner (on Site default) back to workspace.
+                    $save_wp_admin_settings('workspace');
+                    $after_restore_workspace = [
+                        'ownerState'       => wp_mem_account_get_preference_state(1),
+                        'ownerLogin'       => $resolve_login(1),
+                        'readerLogin'      => $resolve_login(3),
+                    ];
+
+                    // 5. Scoped return links and local wp-admin URLs override personal/site defaults; off-site falls back locally.
+                    wp_mem_account_persist_preference(1, 'native');
+                    $return_links = [
+                        'inviteOverridesNative' => $resolve_login(1, 'https://workspace.example/notes/?wp_mem_page=42&wp_mem_invite=valid_invite_417&extra=drop'),
+                        'discussionOverridesNative' => $resolve_login(1, 'https://workspace.example/notes/?wp_mem_page=42&wp_mem_scope=note&wp_mem_thread=note_417&extra=drop'),
+                        'adminOverridesWorkspace' => $resolve_login(2, 'https://workspace.example/notes/wp-admin/plugins.php'),
+                        'offsiteFallsBackOwner' => $resolve_login(1, 'https://evil.example/phish'),
+                        'offsiteFallsBackMember' => $resolve_login(2, 'https://evil.example/phish'),
+                    ];
+
+                    echo json_encode([
+                        'afterSettingsSave'     => $after_settings_save,
+                        'sharedResave'          => $shared_resave,
+                        'deletesAfterResave'    => $deletes_after_resave,
+                        'afterOptIn'            => $after_opt_in,
+                        'site2Owner'            => $site2_owner,
+                        'afterRestoreWorkspace' => $after_restore_workspace,
+                        'returnLinks'           => $return_links,
+                    ], JSON_THROW_ON_ERROR);
+                `,
+                settingsPhp,
+                switchPhp,
+                accountPhp,
+                loginPhp,
+            ],
+            { encoding: 'utf8' }
+        )
+    );
+
+    assert.equal(lifecycle.afterSettingsSave.redirect, 'https://workspace.example/notes/wp-admin/options-general.php?page=wp-mem-settings&updated=1');
+    assert.deepStrictEqual(lifecycle.afterSettingsSave.deletes, []);
+    assert.deepStrictEqual(lifecycle.afterSettingsSave.ownerState, {
+        openingPreference: 'workspace',
+        effectiveMode: 'workspace',
+        siteDefaultMode: 'native',
+        usesSiteDefault: false,
+    });
+    assert.deepStrictEqual(lifecycle.afterSettingsSave.memberState, {
+        openingPreference: 'workspace',
+        effectiveMode: 'workspace',
+        siteDefaultMode: 'native',
+        usesSiteDefault: false,
+    });
+    assert.deepStrictEqual(lifecycle.afterSettingsSave.readerState, {
+        openingPreference: 'default',
+        effectiveMode: 'native',
+        siteDefaultMode: 'native',
+        usesSiteDefault: true,
+    });
+    assert.equal(lifecycle.afterSettingsSave.ownerLogin, 'https://workspace.example/notes/');
+    assert.equal(lifecycle.afterSettingsSave.memberLogin, 'https://workspace.example/notes/');
+    assert.equal(lifecycle.afterSettingsSave.readerLogin, 'https://workspace.example/notes/wp-admin/');
+    assert.equal(lifecycle.afterSettingsSave.noReadLogin, 'https://workspace.example/notes/wp-admin/');
+
+    assert.equal(lifecycle.sharedResave.ok, true);
+    assert.deepStrictEqual(lifecycle.deletesAfterResave, []);
+
+    assert.deepStrictEqual(lifecycle.afterOptIn.deletes, [
+        { site: 1, user: 1, key: 'wp_mem_admin_mode', global: false },
+    ]);
+    assert.deepStrictEqual(lifecycle.afterOptIn.ownerState, {
+        openingPreference: 'default',
+        effectiveMode: 'native',
+        siteDefaultMode: 'native',
+        usesSiteDefault: true,
+    });
+    assert.equal(lifecycle.afterOptIn.ownerLogin, 'https://workspace.example/notes/wp-admin/');
+    assert.equal(lifecycle.afterOptIn.memberState.openingPreference, 'workspace');
+    assert.equal(lifecycle.afterOptIn.memberLogin, 'https://workspace.example/notes/');
+    assert.deepStrictEqual(lifecycle.site2Owner, {
+        openingPreference: 'native',
+        effectiveMode: 'native',
+        siteDefaultMode: 'workspace',
+        usesSiteDefault: false,
+    });
+
+    assert.equal(lifecycle.afterRestoreWorkspace.ownerState.effectiveMode, 'workspace');
+    assert.equal(lifecycle.afterRestoreWorkspace.ownerLogin, 'https://workspace.example/notes/');
+    assert.equal(lifecycle.afterRestoreWorkspace.readerLogin, 'https://workspace.example/notes/');
+
+    assert.equal(
+        lifecycle.returnLinks.inviteOverridesNative,
+        'https://workspace.example/notes/?wp_mem_page=42&wp_mem_invite=valid_invite_417'
+    );
+    assert.equal(
+        lifecycle.returnLinks.discussionOverridesNative,
+        'https://workspace.example/notes/?wp_mem_page=42&wp_mem_scope=note&wp_mem_thread=note_417'
+    );
+    assert.equal(
+        lifecycle.returnLinks.adminOverridesWorkspace,
+        'https://workspace.example/notes/wp-admin/plugins.php'
+    );
+    assert.equal(lifecycle.returnLinks.offsiteFallsBackOwner, 'https://workspace.example/notes/wp-admin/index.php');
+    assert.equal(lifecycle.returnLinks.offsiteFallsBackMember, 'https://workspace.example/notes/');
+
+    // Verify docs/wp-admin.md#choose-the-default-dashboard names the actual runtime controls and MCP abilities.
+    const doc = readFileSync(wpAdminDoc, 'utf8');
+    const section = doc.split(/^## /m).find((block) => block.startsWith('Choose the default dashboard\n'));
+    assert.ok(section, 'docs/wp-admin.md must contain ## Choose the default dashboard');
+    for (const identifier of [
+        'Settings → wp-mem',
+        'Workspace administration',
+        'Site defaults',
+        'Open wp-mem after login',
+        'Save Changes',
+        'Save defaults',
+        'WordPress admin',
+        'Open wp-mem',
+        'Account',
+        'Users → Profile',
+        'wp-mem Workspace',
+        'After sign-in',
+        'Site default',
+        'wp-mem/get-workspace-settings',
+        'wp-mem/update-workspace-settings',
+        'wp-mem/get-account',
+        'wp-mem/update-account',
+    ]) {
+        assert.ok(section.includes(identifier), `Dashboard guide should reference control or ability "${identifier}"`);
+    }
 });
