@@ -1516,6 +1516,8 @@ test('#18 preserves readable high-contrast colors on multi-selected nested block
     }));
     expect(measureRatio(dialogColors.color, dialogColors.bg)).toBeGreaterThanOrEqual(7);
     expect(dialogColors.borderWidth).toBeGreaterThanOrEqual(2);
+    // The core modal becomes visible before it moves focus into the search field.
+    await expect(searchDialog.getByRole('searchbox', { name: 'Search' })).toBeFocused();
     await page.keyboard.press('Escape');
     await expect(searchDialog).toBeHidden();
 
