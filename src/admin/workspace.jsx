@@ -393,8 +393,8 @@ function Home() {
     const groups = [
         ['Recently visited', tree.data?.recents],
         ['Favorites', tree.data?.pinItems],
-        ['Pages', tree.data?.pages.filter((item) => item.postType !== 'post')],
-        ['Posts', tree.data?.pages.filter((item) => item.postType === 'post')],
+        ['Pages', tree.data?.pages?.filter((item) => item.postType !== 'post')],
+        ['Posts', tree.data?.pages?.filter((item) => item.postType === 'post')],
         ['Databases', collections.data?.databases],
     ];
     return (
@@ -481,10 +481,11 @@ function Home() {
 function Toolbar() {
     const { app, header, compact, toggle, route, drawer, tree, setPin, treeBusy } = useWorkspace();
     const { title, ancestors, actions, page, database } = header;
-    const isPinned = Boolean(page?.id && tree.data?.pins?.includes(page.id));
+    const pinsReady = Array.isArray(tree.data?.pins);
+    const isPinned = Boolean(page?.id && pinsReady && tree.data.pins.includes(page.id));
     const controls = (
         <>
-            {page?.id && (
+            {page?.id && pinsReady && (
                 <Button
                     icon={isPinned ? starFilled : starEmpty}
                     isPressed={isPinned}

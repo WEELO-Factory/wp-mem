@@ -611,6 +611,230 @@ $thread_reply_mails = array_values(
 mcp_assert( 1 === count( $thread_reply_mails ) && false !== strpos( (string) $thread_reply_mails[0]['subject'], 'New reply' ), '#351 real threaded reply still delivers New reply email via enabled replies.email.' );
 mcp_assert( false !== strpos( (string) $thread_reply_mails[0]['message'], 'wp_mem_scope=comment' ), '#351/#69 reply email links to authorized comment thread.' );
 
+// Restore editor defaults before #419 replay checks.
+wp_set_current_user( 2 );
+mcp_call(
+	'set-notification-preferences',
+	array(
+		'mentions'  => array( 'inbox' => true, 'email' => true ),
+		'replies'   => array( 'inbox' => true, 'email' => true ),
+		'pageOwner' => array( 'inbox' => true, 'email' => true ),
+	)
+);
+
+// =========================================================================
+// 7. Existing 0.0.9 options without pageOwner inherit each saved reply channel
+//    across partial saves, overrides, fresh defaults, isolation, and revocation (#419)
+// =========================================================================
+$fresh419_uid = wp_insert_user(
+	array(
+		'user_login' => 'fresh419',
+		'user_email' => 'fresh419@example.test',
+		'user_pass'  => 'TestPass419!@#',
+		'role'       => 'subscriber',
+	)
+);
+mcp_assert( ! is_wp_error( $fresh419_uid ) && $fresh419_uid > 0, '#419 fresh subscriber fixture created.' );
+
+wp_set_current_user( $fresh419_uid );
+$fresh419_initial = mcp_call( 'get-notification-preferences' );
+mcp_assert(
+	true === ( $fresh419_initial['pageOwner']['inbox'] ?? null )
+		&& true === ( $fresh419_initial['pageOwner']['email'] ?? null ),
+	'#419 fresh account defaults both pageOwner channels to enabled.'
+);
+// Partial update of replies on a fresh account must retain fresh pageOwner defaults.
+$fresh419_after_replies = mcp_call(
+	'set-notification-preferences',
+	array(
+		'replies' => array( 'inbox' => false, 'email' => false ),
+	)
+);
+mcp_assert(
+	true === ( $fresh419_after_replies['pageOwner']['inbox'] ?? null )
+		&& true === ( $fresh419_after_replies['pageOwner']['email'] ?? null ),
+	'#419 fresh account retains pageOwner defaults after disabling replies.'
+);
+// Cross-account write is rejected and leaves editor untouched.
+mcp_denied( 'set-notification-preferences', array( 'userId' => 2, 'pageOwner' => array( 'email' => false ) ), 400 );
+
+foreach (
+	array(
+		'00' => array( 'inbox' => false, 'email' => false ),
+		'01' => array( 'inbox' => false, 'email' => true ),
+		'10' => array( 'inbox' => true, 'email' => false ),
+		'11' => array( 'inbox' => true, 'email' => true ),
+	) as $combo => $legacy_replies
+) {
+	$legacy_009 = array(
+		'mentions' => array( 'inbox' => false, 'email' => false ),
+		'replies'  => $legacy_replies,
+	);
+	update_user_option( 2, 'wp_mem_notification_preferences', $legacy_009, false );
+
+	wp_set_current_user( 2 );
+	$read_009 = mcp_call( 'get-notification-preferences' );
+	mcp_assert(
+		$legacy_replies['inbox'] === ( $read_009['pageOwner']['inbox'] ?? null )
+			&& $legacy_replies['email'] === ( $read_009['pageOwner']['email'] ?? null ),
+		"#419 0.0.9 option {$combo} inherits saved reply channels into pageOwner on read."
+	);
+
+	foreach ( array( 'publish', 'private' ) as $page_status ) {
+		wp_set_current_user( 1 );
+		$legacy_page = $create_page(
+			"Legacy 009 {$combo} {$page_status} 419",
+			'Authored by editor for #419.',
+			array(
+				'post_status' => $page_status,
+				'post_author' => 2,
+			)
+		);
+		delete_user_option( 2, 'wp_mem_inbox' );
+		$mail_cursor = count( $read_mail() );
+		$marker      = "Legacy419Marker{$combo}{$page_status}";
+		mcp_call(
+			'add-comment',
+			array(
+				'pageId'  => $legacy_page,
+				'content' => $marker,
+			)
+		);
+		wp_set_current_user( 2 );
+		$inbox_009 = mcp_call( 'get-inbox' );
+		$mails_009 = array_values(
+			array_filter( array_slice( $read_mail(), $mail_cursor ), static fn( $m ) => 'editor@example.test' === ( $m['to'] ?? '' ) )
+		);
+		mcp_assert(
+			( $legacy_replies['inbox'] ? 1 : 0 ) === count( $inbox_009['items'] ?? array() ),
+			"#419 0.0.9 {$combo} ({$page_status}) honors inherited pageOwner.inbox."
+		);
+		mcp_assert(
+			( $legacy_replies['email'] ? 1 : 0 ) === count( $mails_009 ),
+			"#419 0.0.9 {$combo} ({$page_status}) honors inherited pageOwner.email."
+		);
+		if ( 'private' === $page_status && ! empty( $mails_009 ) ) {
+			mcp_assert(
+				false === strpos( (string) $mails_009[0]['message'], $marker ),
+				"#419 0.0.9 {$combo} private email redacts comment body."
+			);
+		}
+	}
+
+	// Unrelated partial save preserves inherited pageOwner channels on write and readback.
+	wp_set_current_user( 2 );
+	$partial_009 = mcp_call( 'set-notification-preferences', array( 'mentions' => array( 'inbox' => true ) ) );
+	$reload_009  = mcp_call( 'get-notification-preferences' );
+	mcp_assert(
+		$legacy_replies['inbox'] === ( $partial_009['pageOwner']['inbox'] ?? null )
+			&& $legacy_replies['email'] === ( $partial_009['pageOwner']['email'] ?? null )
+			&& $legacy_replies['inbox'] === ( $reload_009['pageOwner']['inbox'] ?? null )
+			&& $legacy_replies['email'] === ( $reload_009['pageOwner']['email'] ?? null ),
+		"#419 0.0.9 {$combo} preserves inherited pageOwner across unrelated partial save and reload."
+	);
+}
+
+// Re-enabling replies on a 0.0.9 00 opt-out never silently turns pageOwner on, while explicit overrides win per channel.
+update_user_option(
+	2,
+	'wp_mem_notification_preferences',
+	array(
+		'mentions' => array( 'inbox' => false, 'email' => false ),
+		'replies'  => array( 'inbox' => false, 'email' => false ),
+	),
+	false
+);
+wp_set_current_user( 2 );
+$after_replies_on = mcp_call( 'set-notification-preferences', array( 'replies' => array( 'inbox' => true, 'email' => true ) ) );
+mcp_assert(
+	false === ( $after_replies_on['pageOwner']['inbox'] ?? null )
+		&& false === ( $after_replies_on['pageOwner']['email'] ?? null ),
+	'#419 re-enabling replies on a 0.0.9 opt-out never silently enables pageOwner.'
+);
+
+// Single-channel explicit override on a 0.0.9 00 option updates only that channel.
+update_user_option(
+	2,
+	'wp_mem_notification_preferences',
+	array(
+		'mentions' => array( 'inbox' => true, 'email' => false ),
+		'replies'  => array( 'inbox' => false, 'email' => false ),
+	),
+	false
+);
+$single_override = mcp_call( 'set-notification-preferences', array( 'pageOwner' => array( 'email' => true ) ) );
+mcp_assert(
+	false === ( $single_override['pageOwner']['inbox'] ?? null )
+		&& true === ( $single_override['pageOwner']['email'] ?? null ),
+	'#419 explicit single-channel pageOwner override wins while preserving inherited opt-out on the other channel.'
+);
+
+// Explicit pageOwner override governs delivery without affecting another account (fresh419).
+$override_page = $create_page( 'Explicit Override 419', 'Override check.', array( 'post_author' => 2 ) );
+delete_user_option( 2, 'wp_mem_inbox' );
+$mail_cursor = count( $read_mail() );
+wp_set_current_user( 1 );
+mcp_call( 'add-comment', array( 'pageId' => $override_page, 'content' => 'OverrideUnmentioned419' ) );
+wp_set_current_user( 2 );
+$override_inbox = mcp_call( 'get-inbox' );
+$override_mails = array_values(
+	array_filter( array_slice( $read_mail(), $mail_cursor ), static fn( $m ) => 'editor@example.test' === ( $m['to'] ?? '' ) )
+);
+mcp_assert( 0 === count( $override_inbox['items'] ?? array() ) && 1 === count( $override_mails ), '#419 explicit pageOwner override delivers only email and skips inbox.' );
+
+wp_set_current_user( $fresh419_uid );
+$fresh419_isolated = mcp_call( 'get-notification-preferences' );
+mcp_assert(
+	true === ( $fresh419_isolated['pageOwner']['inbox'] ?? null )
+		&& true === ( $fresh419_isolated['pageOwner']['email'] ?? null ),
+	'#419 second account preferences stay isolated from editor updates.'
+);
+
+// Revocation on a private page suppresses both inbox and email for pageOwner/mention/reply.
+$revoked_author_uid = wp_insert_user(
+	array(
+		'user_login' => 'revokedauthor419',
+		'user_email' => 'revokedauthor419@example.test',
+		'user_pass'  => 'TestPass419!@#',
+		'role'       => 'author',
+	)
+);
+mcp_assert( ! is_wp_error( $revoked_author_uid ) && $revoked_author_uid > 0, '#419 author fixture created.' );
+wp_set_current_user( 1 );
+$revoked_private_page = $create_page(
+	'Revoked Author Private 419',
+	'Restricted body.',
+	array(
+		'post_status' => 'private',
+		'post_author' => $revoked_author_uid,
+	)
+);
+$revoked_author_obj = get_user_by( 'id', $revoked_author_uid );
+$revoked_author_obj->set_role( '' );
+delete_user_option( $revoked_author_uid, 'wp_mem_inbox' );
+$mail_cursor = count( $read_mail() );
+mcp_call(
+	'add-comment',
+	array(
+		'pageId'   => $revoked_private_page,
+		'content'  => 'RevokedAuthorPrivateSecret419',
+		'mentions' => array( array( 'type' => 'person', 'id' => $revoked_author_uid ) ),
+	)
+);
+mcp_call(
+	'add-comment',
+	array(
+		'pageId'  => $revoked_private_page,
+		'content' => 'RevokedAuthorUnmentioned419',
+	)
+);
+$revoked_author_mails = array_values(
+	array_filter( array_slice( $read_mail(), $mail_cursor ), static fn( $m ) => 'revokedauthor419@example.test' === ( $m['to'] ?? '' ) )
+);
+mcp_assert( 0 === count( $revoked_author_mails ), '#419 revoked private page author receives zero emails.' );
+$revoked_author_inbox = get_user_option( 'wp_mem_inbox', $revoked_author_uid );
+mcp_assert( empty( $revoked_author_inbox ), '#419 revoked private page author receives zero inbox items.' );
+
 // Restore editor defaults for remaining negative tests.
 wp_set_current_user( 2 );
 mcp_call(

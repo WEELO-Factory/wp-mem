@@ -48,3 +48,16 @@ export function wikiNoteLabel(title) {
 	const clean = String(title || '').trim() || '(Untitled)';
 	return `Review note for ${clean}`;
 }
+
+/**
+ * Determine whether the signed-in workspace user can configure the team wiki root (#38, #415).
+ *
+ * Uses the existing `canEditPages` value so the workspace control matches server `edit_pages`
+ * authorization even when page creation (`canCreate`) is controlled by a separate capability.
+ *
+ * @param {{ canEditPages?: boolean, canCreate?: boolean }|null|undefined} config
+ * @returns {boolean}
+ */
+export function canConfigureWikiRoot(config) {
+	return Boolean(config?.canEditPages);
+}

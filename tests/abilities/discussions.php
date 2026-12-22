@@ -1228,6 +1228,235 @@ mcp_assert( ! in_array( $private_task_id, $reader_followup_ids, true ), '#68 (#3
 mcp_assert( ! in_array( 'note', array_column( $reader_follow_ups, 'kind' ), true ), '#68 (#397) non-editor never sees private editorial notes in followUps.' );
 mcp_assert( false === strpos( $reader_followup_json, 'Private editor-only task 397' ), '#68 (#397) private record title never leaks in reader followUps.' );
 
+// #68 (#421) — Standalone tasks via quick-capture, paginated get-inbox traversal over 13+ Notes,
+// REST/MCP parity, invalid pagination rejection, and mid-pagination revocation.
+wp_set_current_user( 1 );
+$standalone_unassigned = mcp_call(
+	'quick-capture',
+	array(
+		'kind'    => 'task',
+		'title'   => 'Collect invoices 421',
+		'dueDate' => '2025-01-01',
+	)
+);
+$standalone_unassigned_id = (int) ( $standalone_unassigned['id'] ?? 0 );
+mcp_assert( $standalone_unassigned_id > 0 && 0 === (int) ( $standalone_unassigned['databaseId'] ?? -1 ), '#68 (#421) quick-capture created unassigned overdue standalone task without database.' );
+
+$standalone_assigned = mcp_call(
+	'quick-capture',
+	array(
+		'kind'    => 'task',
+		'title'   => 'Confirm speaker badges 421',
+		'dueDate' => '2025-01-02',
+		'ownerId' => 2,
+	)
+);
+$standalone_assigned_id = (int) ( $standalone_assigned['id'] ?? 0 );
+mcp_assert( $standalone_assigned_id > 0 && 2 === (int) ( $standalone_assigned['ownerId'] ?? 0 ), '#68 (#421) quick-capture created assigned overdue standalone task.' );
+
+$standalone_done = mcp_call(
+	'quick-capture',
+	array(
+		'kind'    => 'task',
+		'title'   => 'Completed standalone task 421',
+		'dueDate' => '2025-01-01',
+		'ownerId' => 2,
+	)
+);
+$standalone_done_id = (int) ( $standalone_done['id'] ?? 0 );
+update_post_meta(
+	$standalone_done_id,
+	'_wp_mem_fields',
+	array(
+		'status'   => 'Done',
+		'due_date' => '2025-01-01',
+		'owner'    => 2,
+	)
+);
+
+// Allowed user (editor) sees assigned overdue standalone task ranked ahead of unassigned overdue standalone task,
+// with databaseId 0, while completed standalone task stays hidden.
+wp_set_current_user( 2 );
+$editor_standalone_inbox = mcp_call( 'get-inbox' );
+$editor_standalone_items = $editor_standalone_inbox['followUps'] ?? array();
+$assigned_idx            = -1;
+$unassigned_idx          = -1;
+$done_found              = false;
+foreach ( $editor_standalone_items as $idx => $entry ) {
+	$pid = (int) ( $entry['pageId'] ?? 0 );
+	if ( $pid === $standalone_assigned_id ) {
+		$assigned_idx = $idx;
+		mcp_assert(
+			'task' === ( $entry['kind'] ?? '' )
+				&& true === ( $entry['overdue'] ?? false )
+				&& true === ( $entry['assignedToMe'] ?? false )
+				&& 0 === (int) ( $entry['databaseId'] ?? -1 )
+				&& '' === (string) ( $entry['databaseName'] ?? 'x' ),
+			'#68 (#421) assigned overdue standalone task reports accurate flags and zero databaseId.'
+		);
+	} elseif ( $pid === $standalone_unassigned_id ) {
+		$unassigned_idx = $idx;
+		mcp_assert(
+			'task' === ( $entry['kind'] ?? '' )
+				&& true === ( $entry['overdue'] ?? false )
+				&& false === ( $entry['assignedToMe'] ?? true )
+				&& 0 === (int) ( $entry['databaseId'] ?? -1 ),
+			'#68 (#421) unassigned overdue standalone task reports overdue=true and assignedToMe=false.'
+		);
+	} elseif ( $pid === $standalone_done_id ) {
+		$done_found = true;
+	}
+}
+mcp_assert( $assigned_idx >= 0 && $unassigned_idx >= 0 && $assigned_idx < $unassigned_idx, '#68 (#421) assigned overdue standalone task ranks ahead of unassigned overdue standalone task.' );
+mcp_assert( ! $done_found, '#68 (#421) completed standalone task stays hidden from get-inbox.' );
+
+// Restricted user (reader) cannot see draft standalone tasks or learn their titles until granted access.
+wp_set_current_user( 3 );
+$reader_before_421       = mcp_call( 'get-inbox' );
+$reader_before_421_count = (int) ( $reader_before_421['followUpCount'] ?? -1 );
+$reader_before_421_json  = wp_json_encode( $reader_before_421 );
+mcp_assert( false === strpos( $reader_before_421_json, 'Collect invoices 421' ), '#68 (#421) draft standalone task title never leaks to restricted reader.' );
+mcp_assert( false === strpos( $reader_before_421_json, 'Confirm speaker badges 421' ), '#68 (#421) assigned draft standalone task title never leaks to restricted reader.' );
+
+// Granting reader access to the unassigned standalone task surfaces it in get-inbox; revoking removes it immediately.
+wp_set_current_user( 1 );
+$standalone_grant = mcp_call(
+	'grant-page-access',
+	array(
+		'pageId' => $standalone_unassigned_id,
+		'userId' => 3,
+		'level'  => 'view',
+	)
+);
+$standalone_grant_id = (string) ( $standalone_grant['grants'][0]['id'] ?? '' );
+wp_set_current_user( 3 );
+$reader_with_task = mcp_call( 'get-inbox' );
+mcp_assert( ( $reader_before_421_count + 1 ) === (int) ( $reader_with_task['followUpCount'] ?? -1 ), '#68 (#421) granting read access adds standalone task to reader followUpCount.' );
+mcp_assert( in_array( $standalone_unassigned_id, array_column( $reader_with_task['followUps'] ?? array(), 'pageId' ), true ), '#68 (#421) reader sees granted standalone task in get-inbox.' );
+
+wp_set_current_user( 1 );
+mcp_call(
+	'revoke-page-grant',
+	array(
+		'pageId'  => $standalone_unassigned_id,
+		'grantId' => $standalone_grant_id,
+	)
+);
+wp_set_current_user( 3 );
+$reader_after_task_revoke = mcp_call( 'get-inbox' );
+mcp_assert( $reader_before_421_count === (int) ( $reader_after_task_revoke['followUpCount'] ?? -1 ), '#68 (#421) revoking standalone task grant drops reader followUpCount.' );
+mcp_assert( false === strpos( wp_json_encode( $reader_after_task_revoke ), 'Collect invoices 421' ), '#68 (#421) revoked standalone task title stays hidden.' );
+
+// Create 13 private pages with open Notes and grant reader edit access to traverse all pages and test revocation between pages.
+wp_set_current_user( 1 );
+$note_pages_421 = array();
+$note_grants_421 = array();
+for ( $i = 1; $i <= 13; $i++ ) {
+	$p = $create_page(
+		'Handoff Note 421 #' . sprintf( '%02d', $i ),
+		'Private handoff checklist ' . $i,
+		array( 'post_status' => 'private' )
+	);
+	$added = mcp_call(
+		'add-note',
+		array(
+			'pageId'  => $p,
+			'content' => 'Review handoff #' . $i,
+		)
+	);
+	mcp_assert( '' !== (string) ( $added['noteId'] ?? '' ), '#68 (#421) seeded open note on page ' . $i );
+	$grant = mcp_call(
+		'grant-page-access',
+		array(
+			'pageId' => $p,
+			'userId' => 3,
+			'level'  => 'edit',
+		)
+	);
+	$note_pages_421[ $i ]  = $p;
+	$note_grants_421[ $i ] = (string) ( $grant['grants'][0]['id'] ?? '' );
+}
+
+// Validate input bounds on get-inbox pagination.
+wp_set_current_user( 3 );
+mcp_denied( 'get-inbox', array( 'followUpPage' => 0 ), 400 );
+mcp_denied( 'get-inbox', array( 'followUpPerPage' => 26 ), 400 );
+
+// Traverse every follow-up page via get-inbox and confirm exact parity with direct REST /wp-mem/v1/inbox.
+$expected_reader_total = $reader_before_421_count + 13;
+$seen_followup_ids     = array();
+$seen_note_pages       = array();
+$current_page          = 1;
+do {
+	$mcp_page = mcp_call(
+		'get-inbox',
+		array(
+			'followUpPage'    => $current_page,
+			'followUpPerPage' => 12,
+		)
+	);
+	$rest_req = new WP_REST_Request( 'GET', '/wp-mem/v1/inbox' );
+	$rest_req->set_param( 'followUpPage', $current_page );
+	$rest_req->set_param( 'followUpPerPage', 12 );
+	$rest_res  = rest_do_request( $rest_req );
+	$rest_data = $rest_res->get_data();
+
+	mcp_assert( 200 === $rest_res->get_status(), '#68 (#421) direct REST /inbox page ' . $current_page . ' returns 200.' );
+	mcp_assert( $expected_reader_total === (int) ( $mcp_page['followUpCount'] ?? -1 ), '#68 (#421) get-inbox followUpCount matches accessible total on page ' . $current_page );
+	mcp_assert(
+		( $mcp_page['followUpPagination'] ?? null ) === ( $rest_data['followUpPagination'] ?? null ),
+		'#68 (#421) get-inbox and REST /inbox return identical followUpPagination on page ' . $current_page
+	);
+	mcp_assert(
+		array_column( $mcp_page['followUps'] ?? array(), 'id' ) === array_column( $rest_data['followUps'] ?? array(), 'id' ),
+		'#68 (#421) get-inbox and REST /inbox return identical follow-up order on page ' . $current_page
+	);
+
+	foreach ( $mcp_page['followUps'] ?? array() as $entry ) {
+		$fid = (string) ( $entry['id'] ?? '' );
+		mcp_assert( ! isset( $seen_followup_ids[ $fid ] ), '#68 (#421) no duplicate follow-up across pages: ' . $fid );
+		$seen_followup_ids[ $fid ] = true;
+		if ( 'note' === ( $entry['kind'] ?? '' ) ) {
+			$seen_note_pages[ (int) ( $entry['pageId'] ?? 0 ) ] = true;
+		}
+	}
+	$has_more = ! empty( $mcp_page['followUpPagination']['hasMore'] );
+	++$current_page;
+} while ( $has_more && $current_page <= 5 );
+
+mcp_assert( $expected_reader_total === count( $seen_followup_ids ), '#68 (#421) paginating get-inbox reaches every accessible follow-up without omissions.' );
+foreach ( $note_pages_421 as $i => $pid ) {
+	mcp_assert( isset( $seen_note_pages[ $pid ] ), '#68 (#421) all 13 open Notes reachable via get-inbox pagination (missing #' . $i . ').' );
+}
+
+// Revoke 2 private pages (one on page 1, one on page 2) and downgrade 1 from edit to view between page 1 and page 2.
+wp_set_current_user( 1 );
+mcp_call( 'revoke-page-grant', array( 'pageId' => $note_pages_421[13], 'grantId' => $note_grants_421[13] ) );
+mcp_call( 'revoke-page-grant', array( 'pageId' => $note_pages_421[1], 'grantId' => $note_grants_421[1] ) );
+mcp_call(
+	'update-page-grant',
+	array(
+		'pageId'  => $note_pages_421[2],
+		'grantId' => $note_grants_421[2],
+		'level'   => 'view',
+	)
+);
+
+wp_set_current_user( 3 );
+$after_mid_revoke       = mcp_call( 'get-inbox', array( 'followUpPage' => 2, 'followUpPerPage' => 12 ) );
+$expected_after_revoke  = $reader_before_421_count + 10;
+$after_mid_revoke_json  = wp_json_encode( $after_mid_revoke );
+mcp_assert( $expected_after_revoke === (int) ( $after_mid_revoke['followUpCount'] ?? -1 ), '#68 (#421) revocation and edit-downgrade between pages refresh followUpCount immediately.' );
+mcp_assert( 1 === (int) ( $after_mid_revoke['followUpPagination']['page'] ?? 0 ) && false === ( $after_mid_revoke['followUpPagination']['hasMore'] ?? true ), '#68 (#421) out-of-range page clamps back to page 1 when accessible set shrinks to <= 12.' );
+mcp_assert( false === strpos( $after_mid_revoke_json, 'Handoff Note 421 #13' ), '#68 (#421) revoked page #13 private title stays hidden.' );
+mcp_assert( false === strpos( $after_mid_revoke_json, 'Handoff Note 421 #01' ), '#68 (#421) revoked page #01 private title stays hidden.' );
+mcp_assert( false === strpos( $after_mid_revoke_json, 'Handoff Note 421 #02' ), '#68 (#421) downgraded view-only page #02 open editorial note stays hidden.' );
+
+// Verify unauthenticated caller is denied get-inbox.
+wp_set_current_user( 0 );
+mcp_denied( 'get-inbox', array(), 401 );
+wp_set_current_user( 1 );
+
 mcp_feature( 68 );
 
 // =========================================================================
