@@ -3,6 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 import { createWorkspace, normalizeDiscussionTarget, parseDiscussionLinkParams, parseRoute } from '../src/admin/boot.mjs';
+import { resolveContrastReturnUrl } from '../src/content/18.mjs';
 import {
     activeSearchFilters,
     buildHelpPageContext,
@@ -1751,6 +1752,327 @@ test('#18 PHP high-contrast redirect helper preserves active workspace routes an
     assert.deepEqual(run({ referer: 'https://example.test/', hash: '#<script>' }), {
         hash: '',
         redirect: 'https://example.test/',
+    });
+});
+
+function runPhpContrastRedirectCases(cases, useHostCheck = false) {
+    const file = fileURLToPath(new URL('../includes/features/18.php', import.meta.url));
+    return JSON.parse(
+        execFileSync(
+            'php',
+            [
+                '-r',
+                `
+                define('ABSPATH', dirname($argv[1], 3) . '/');
+                require $argv[1];
+                // A host allowlist alone permits a different port or scheme.
+                if ($argv[2] === 'host') {
+                    function wp_validate_redirect($url, $fallback) {
+                        return parse_url($url, PHP_URL_HOST) === 'example.test' ? $url : $fallback;
+                    }
+                }
+                $cases = json_decode(stream_get_contents(STDIN), true, 512, JSON_THROW_ON_ERROR);
+                $results = [];
+                foreach ($cases as $item) {
+                    $results[] = [
+                        'hash' => wp_mem_feature_18_sanitize_return_hash($item['hash'] ?? ''),
+                        'redirect' => wp_mem_feature_18_resolve_redirect(
+                            $item['referer'] ?? '',
+                            $item['hash'] ?? '',
+                            $item['fallback'] ?? 'https://example.test/'
+                        ),
+                    ];
+                }
+                echo json_encode($results, JSON_THROW_ON_ERROR);
+                `,
+                file,
+                useHostCheck ? 'host' : 'standalone',
+            ],
+            { input: JSON.stringify(cases), encoding: 'utf8' }
+        )
+    );
+}
+
+const contrastReturnParityCases = [
+    // Valid saved database calendar and view routes
+    {
+        label: 'saved calendar view with noncurrent month',
+        referer: 'https://example.test/',
+        hash: '#/database/4/view_calendar?month=2027-01',
+        expectedHash: '#/database/4/view_calendar?month=2027-01',
+        expectedRedirect: 'https://example.test/#/database/4/view_calendar?month=2027-01',
+        parsed: { view: 'database', id: 4, savedView: 'view_calendar', month: '2027-01' },
+    },
+    {
+        label: 'custom saved calendar view on wp-admin workspace URL',
+        referer: 'https://example.test/wp-admin/admin.php?page=wp-mem',
+        hash: '#/database/12/q1_release-cal?month=2026-12',
+        expectedHash: '#/database/12/q1_release-cal?month=2026-12',
+        expectedRedirect: 'https://example.test/wp-admin/admin.php?page=wp-mem#/database/12/q1_release-cal?month=2026-12',
+        parsed: { view: 'database', id: 12, savedView: 'q1_release-cal', month: '2026-12' },
+    },
+    {
+        label: 'default database view with calendar month',
+        referer: 'https://example.test/',
+        hash: '#/database/4?month=2027-01',
+        expectedHash: '#/database/4?month=2027-01',
+        expectedRedirect: 'https://example.test/#/database/4?month=2027-01',
+        parsed: { view: 'database', id: 4, month: '2027-01' },
+    },
+    {
+        label: 'referer stale fragment is replaced by validated calendar hash',
+        referer: 'https://example.test/wp-admin/admin.php?page=wp-mem#/home',
+        hash: '#/database/4/view_calendar?month=2027-01',
+        expectedHash: '#/database/4/view_calendar?month=2027-01',
+        expectedRedirect: 'https://example.test/wp-admin/admin.php?page=wp-mem#/database/4/view_calendar?month=2027-01',
+        parsed: { view: 'database', id: 4, savedView: 'view_calendar', month: '2027-01' },
+    },
+    {
+        label: 'saved database view without month',
+        referer: 'https://example.test/',
+        hash: '#/database/17/view_board',
+        expectedHash: '#/database/17/view_board',
+        expectedRedirect: 'https://example.test/#/database/17/view_board',
+        parsed: { view: 'database', id: 17, savedView: 'view_board' },
+    },
+    // Valid document, editor and anchor routes
+    {
+        label: 'reader document route',
+        referer: 'https://example.test/',
+        hash: '#/read/42',
+        expectedHash: '#/read/42',
+        expectedRedirect: 'https://example.test/#/read/42',
+        parsed: { view: 'read', id: 42 },
+    },
+    {
+        label: 'editor document route',
+        referer: 'https://example.test/',
+        hash: '#/edit/42',
+        expectedHash: '#/edit/42',
+        expectedRedirect: 'https://example.test/#/edit/42',
+        parsed: { view: 'edit', id: 42 },
+    },
+    {
+        label: 'document anchor on permalink',
+        referer: 'https://example.test/sample-page/',
+        hash: '#section-2',
+        expectedHash: '#section-2',
+        expectedRedirect: 'https://example.test/sample-page/#section-2',
+    },
+    // Invalid / malformed calendar months and query strings
+    {
+        label: 'month 13 rejected',
+        referer: 'https://example.test/',
+        hash: '#/database/4/view_calendar?month=2027-13',
+        expectedHash: '',
+        expectedRedirect: 'https://example.test/',
+    },
+    {
+        label: 'month 00 rejected',
+        referer: 'https://example.test/',
+        hash: '#/database/4/view_calendar?month=2027-00',
+        expectedHash: '',
+        expectedRedirect: 'https://example.test/',
+    },
+    {
+        label: 'year 0000 rejected',
+        referer: 'https://example.test/',
+        hash: '#/database/4/view_calendar?month=0000-01',
+        expectedHash: '',
+        expectedRedirect: 'https://example.test/',
+    },
+    {
+        label: 'single-digit month rejected',
+        referer: 'https://example.test/',
+        hash: '#/database/4/view_calendar?month=2027-1',
+        expectedHash: '',
+        expectedRedirect: 'https://example.test/',
+    },
+    {
+        label: 'full ISO date rejected as month',
+        referer: 'https://example.test/',
+        hash: '#/database/4/view_calendar?month=2027-01-10',
+        expectedHash: '',
+        expectedRedirect: 'https://example.test/',
+    },
+    {
+        label: 'empty month value rejected',
+        referer: 'https://example.test/',
+        hash: '#/database/4/view_calendar?month=',
+        expectedHash: '',
+        expectedRedirect: 'https://example.test/',
+    },
+    {
+        label: 'extra query parameter rejected',
+        referer: 'https://example.test/',
+        hash: '#/database/4/view_calendar?month=2027-01&next=https://evil.invalid',
+        expectedHash: '',
+        expectedRedirect: 'https://example.test/',
+    },
+    {
+        label: 'duplicate month parameter rejected',
+        referer: 'https://example.test/',
+        hash: '#/database/4/view_calendar?month=2027-01&month=2027-02',
+        expectedHash: '',
+        expectedRedirect: 'https://example.test/',
+    },
+    {
+        label: 'uppercase MONTH parameter rejected',
+        referer: 'https://example.test/',
+        hash: '#/database/4/view_calendar?MONTH=2027-01',
+        expectedHash: '',
+        expectedRedirect: 'https://example.test/',
+    },
+    {
+        label: 'nested hash after calendar month rejected',
+        referer: 'https://example.test/',
+        hash: '#/database/4/view_calendar?month=2027-01#extra',
+        expectedHash: '',
+        expectedRedirect: 'https://example.test/',
+    },
+    {
+        label: 'trailing newline on calendar month rejected',
+        referer: 'https://example.test/',
+        hash: '#/database/4/view_calendar?month=2027-01\n',
+        expectedHash: '',
+        expectedRedirect: 'https://example.test/',
+    },
+    {
+        label: 'CRLF injection after calendar month rejected',
+        referer: 'https://example.test/',
+        hash: '#/database/4/view_calendar?month=2027-01\r\nLocation: https://evil.invalid',
+        expectedHash: '',
+        expectedRedirect: 'https://example.test/',
+    },
+    // Month parameter outside database routes or with invalid database/view segments
+    {
+        label: 'month parameter on reader route rejected',
+        referer: 'https://example.test/',
+        hash: '#/read/42?month=2027-01',
+        expectedHash: '',
+        expectedRedirect: 'https://example.test/',
+    },
+    {
+        label: 'month parameter on editor route rejected',
+        referer: 'https://example.test/',
+        hash: '#/edit/42?month=2027-01',
+        expectedHash: '',
+        expectedRedirect: 'https://example.test/',
+    },
+    {
+        label: 'month parameter on database route without id rejected',
+        referer: 'https://example.test/',
+        hash: '#/database?month=2027-01',
+        expectedHash: '',
+        expectedRedirect: 'https://example.test/',
+    },
+    {
+        label: 'month parameter on zero database id rejected',
+        referer: 'https://example.test/',
+        hash: '#/database/0/view_calendar?month=2027-01',
+        expectedHash: '',
+        expectedRedirect: 'https://example.test/',
+    },
+    {
+        label: 'invalid saved view segment rejected',
+        referer: 'https://example.test/',
+        hash: '#/database/4/bad.view?month=2027-01',
+        expectedHash: '',
+        expectedRedirect: 'https://example.test/',
+    },
+    {
+        label: 'overlong saved view segment rejected',
+        referer: 'https://example.test/',
+        hash: `#/database/4/${'v'.repeat(65)}?month=2027-01`,
+        expectedHash: '',
+        expectedRedirect: 'https://example.test/',
+    },
+    {
+        label: 'month query on document anchor rejected',
+        referer: 'https://example.test/sample-page/',
+        hash: '#section-2?month=2027-01',
+        expectedHash: '',
+        expectedRedirect: 'https://example.test/sample-page/',
+    },
+    // External referers and unsafe URLs rejected even when hash is valid
+    {
+        label: 'cross-origin referer rejected with valid calendar hash',
+        referer: 'https://evil.invalid/phish',
+        hash: '#/database/4/view_calendar?month=2027-01',
+        expectedHash: '#/database/4/view_calendar?month=2027-01',
+        expectedRedirect: 'https://example.test/',
+    },
+    {
+        label: 'protocol-relative referer rejected',
+        referer: '//evil.invalid/phish',
+        hash: '#/database/4/view_calendar?month=2027-01',
+        expectedHash: '#/database/4/view_calendar?month=2027-01',
+        expectedRedirect: 'https://example.test/',
+    },
+    {
+        label: 'javascript referer rejected',
+        referer: 'javascript:alert(1)',
+        hash: '#/database/4/view_calendar?month=2027-01',
+        expectedHash: '#/database/4/view_calendar?month=2027-01',
+        expectedRedirect: 'https://example.test/',
+    },
+    {
+        label: 'different port referer rejected',
+        referer: 'https://example.test:8443/wp-admin/admin.php?page=wp-mem',
+        hash: '#/database/4/view_calendar?month=2027-01',
+        expectedHash: '#/database/4/view_calendar?month=2027-01',
+        expectedRedirect: 'https://example.test/',
+    },
+    {
+        label: 'userinfo referer rejected',
+        referer: 'https://user@example.test/',
+        hash: '#/database/4/view_calendar?month=2027-01',
+        expectedHash: '#/database/4/view_calendar?month=2027-01',
+        expectedRedirect: 'https://example.test/',
+    },
+    {
+        label: 'external URL passed as hash rejected',
+        referer: 'https://example.test/',
+        hash: 'https://evil.invalid/phish',
+        expectedHash: '',
+        expectedRedirect: 'https://example.test/',
+    },
+];
+
+test('#18 PHP and JS high-contrast return validators agree on calendar, saved-view, document and external routes (#413)', () => {
+    const phpResults = runPhpContrastRedirectCases(contrastReturnParityCases);
+    contrastReturnParityCases.forEach((item, index) => {
+        const jsRedirect = resolveContrastReturnUrl({
+            referer: item.referer,
+            returnHash: item.hash,
+            fallbackUrl: 'https://example.test/',
+            origin: 'https://example.test',
+        });
+        assert.equal(phpResults[index].hash, item.expectedHash, `PHP hash mismatch for ${item.label}`);
+        assert.equal(phpResults[index].redirect, item.expectedRedirect, `PHP redirect mismatch for ${item.label}`);
+        assert.equal(jsRedirect, item.expectedRedirect, `JS redirect mismatch for ${item.label}`);
+        assert.equal(phpResults[index].redirect, jsRedirect, `PHP/JS divergence for ${item.label}`);
+        if (item.parsed) {
+            assert.deepEqual(parseRoute(item.hash), item.parsed, `Router parse mismatch for ${item.label}`);
+        }
+    });
+});
+
+test('#413 PHP and JS high-contrast return validators keep selected calendar months and reject malformed months and external destinations', () => {
+    const focused = contrastReturnParityCases.filter(
+        (item) => item.hash.includes('month=') || item.referer !== 'https://example.test/'
+    );
+    const phpResults = runPhpContrastRedirectCases(focused, true);
+    focused.forEach((item, index) => {
+        const jsRedirect = resolveContrastReturnUrl({
+            referer: item.referer,
+            returnHash: item.hash,
+            fallbackUrl: 'https://example.test/',
+            origin: 'https://example.test',
+        });
+        assert.equal(phpResults[index].hash, item.expectedHash, `PHP hash mismatch for ${item.label}`);
+        assert.equal(phpResults[index].redirect, item.expectedRedirect, `PHP redirect mismatch for ${item.label}`);
+        assert.equal(jsRedirect, item.expectedRedirect, `JS redirect mismatch for ${item.label}`);
     });
 });
 

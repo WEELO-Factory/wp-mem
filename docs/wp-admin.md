@@ -53,9 +53,14 @@ The workspace reader previews a PDF when the core File block has preview enabled
 
 ## Choose the default dashboard
 
-Under **Settings → wp-mem**, an administrator can use **Open wp-mem after login** to choose where a standalone login goes. Sign-ins with a return URL go to the requested destination. A direct visit to the site root opens the workspace for a signed-in reader, and a direct visit to `/wp-admin/` opens WordPress.
+After a standalone sign-in, WordPress uses your personal opening preference. If you choose **Site default**, it follows the administrator’s current setting. Saving a new site default keeps everyone’s explicit preferences, including the administrator’s.
 
-The **WordPress admin** switch and the return control in the admin bar remember a preference for this account on this site. Saving the site default clears your own previous choice. Other accounts keep theirs.
+- **Change the site default.** Administrators with `manage_options` can set **Open wp-mem after login** under **Settings → wp-mem → After login** and select **Save Changes**. In the workspace, use **Administration → Site defaults** and select **Save defaults**.
+- **Change your own preference.** Open **Account → After sign-in** in the workspace or **Users → Profile → wp-mem Workspace** in WordPress. Select **Site default**, **wp-mem workspace** or **WordPress admin**. Select **Save changes** in Account or **Update Profile** in WordPress. The **WordPress admin** and **Open wp-mem** switches also save your personal choice for this site.
+
+A valid local return link takes precedence, including an invitation or discussion link. A signed-in reader can visit the site root for the workspace or `/wp-admin/` for WordPress directly.
+
+Through WordPress.com MCP, use `wp-mem/get-workspace-settings` and `wp-mem/update-workspace-settings` for the site’s `defaultMode`. Use `wp-mem/get-account` and `wp-mem/update-account` for your own `openingPreference`. Set it to `default` to follow the site again.
 
 ## Second-factor sign-in
 
