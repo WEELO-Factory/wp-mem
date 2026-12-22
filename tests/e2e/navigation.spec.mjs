@@ -2115,6 +2115,7 @@ test('#38 excludes restricted wiki pages and hides review controls for read-only
 test('#38 surfaces Team Wiki and document review badges in the workspace with labeled notes and keyboard focus recovery', async ({
     page,
     site,
+    server,
 }) => {
     const rootId = await site.createPage('Engineering Wiki');
     const guideId = await site.createPage('Deployment Guide', '<p>Deploy checklist.</p>', {
@@ -2171,6 +2172,200 @@ test('#38 surfaces Team Wiki and document review badges in the workspace with la
     await adminVerifyBtn.press('Enter');
     await expect(adminRow.locator('[data-wp-mem-wiki-status-badge]')).toHaveText('Verified');
     await expect(adminVerifyBtn).toBeFocused();
+
+    // #415 — Split page creation from edit_pages across two separate WordPress role fixtures:
+    // Save wiki root follows canEditPages (edit_pages), not canCreate, and inaccessible roots stay excluded.
+    const altRootId = await site.createPage('Product Wiki');
+    const runbookId = await site.createPage('Release Runbook', '<p>Release steps.</p>', {
+        parent: altRootId,
+        meta: { _wp_mem_wiki_category: 'guide' },
+    });
+    const privateRootId = await site.createPage('Private Exec Wiki', '<p>Restricted root.</p>', {
+        status: 'private',
+    });
+    const lockedRootId = await site.createPage('Locked Team Wiki', '<p>Password root.</p>', {
+        password: 'wiki-root-secret',
+    });
+
+    server.splitPageCreateCapability();
+    const seedRolesScript = `
+        $_SERVER['HTTP_HOST'] = '127.0.0.1';
+        $_SERVER['SERVER_PORT'] = 80;
+        $_SERVER['REQUEST_URI'] = '/';
+        require 'wordpress/wp-load.php';
+        $pass = getenv('WP_MEM_E2E_PASSWORD');
+        $admin_role = get_role('administrator');
+        if ($admin_role) {
+            $admin_role->add_cap('wp_mem_test_create_pages');
+        }
+        add_role('wiki_editor_no_create', 'Wiki editor (no create)', ['read' => true, 'edit_pages' => true]);
+        add_role('wiki_creator_no_edit', 'Wiki creator (no edit)', ['read' => true, 'wp_mem_test_create_pages' => true]);
+        foreach ([
+            ['wikieditor415', 'wiki_editor_no_create'],
+            ['wikicreator415', 'wiki_creator_no_edit'],
+        ] as [$login, $role]) {
+            $id = wp_insert_user([
+                'user_login' => $login,
+                'user_email' => $login . '@example.test',
+                'user_pass'  => $pass,
+                'role'       => $role,
+            ]);
+            if (is_wp_error($id)) {
+                fwrite(STDERR, $id->get_error_message());
+                exit(1);
+            }
+        }
+    `;
+    execFileSync('php', ['-r', seedRolesScript], {
+        cwd: process.env.WP_MEM_E2E_ROOT,
+        env: { ...process.env, WP_MEM_E2E_STATE: server.state },
+        stdio: 'pipe',
+    });
+
+    const restCall = async (actorPage, method, restRoute, data = null) => {
+        const nonce = await (await actorPage.request.get('/wp-admin/admin-ajax.php?action=rest-nonce')).text();
+        const res = await actorPage.request.fetch('/', {
+            method,
+            params: { rest_route: restRoute },
+            headers: { 'X-WP-Nonce': nonce },
+            ...(data !== null ? { data } : {}),
+        });
+        return { status: res.status(), body: await res.json().catch(() => null) };
+    };
+
+    // 1. Editor without creation rights sees Save wiki root, saves a readable root, sees it after reload,
+    //    and cannot select or write inaccessible roots.
+    const editorOnly = await site.login('wikieditor415');
+    await site.open(editorOnly, 'wiki');
+    const editorWiki = editorOnly.locator('[data-wp-mem-wiki-index]');
+    await expect(editorWiki.locator('[data-wp-mem-wiki-total]')).toBeVisible();
+
+    const editorCaps = await editorOnly.evaluate(() => ({
+        canCreate: window.wpMemConfig.canCreate,
+        canEditPages: window.wpMemConfig.canEditPages,
+    }));
+    expect(editorCaps).toEqual({ canCreate: false, canEditPages: true });
+
+    const editorSaveBtn = editorWiki.getByRole('button', { name: 'Save wiki root', exact: true });
+    await expect(editorSaveBtn).toBeVisible();
+    const editorSelect = editorWiki.getByLabel('Wiki root page');
+    await expect(editorSelect.locator(`option[value="${altRootId}"]`)).toHaveCount(1);
+    await expect(editorSelect.locator(`option[value="${privateRootId}"]`)).toHaveCount(0);
+    await expect(editorSelect.locator(`option[value="${lockedRootId}"]`)).toHaveCount(0);
+
+    await editorSelect.selectOption(String(altRootId));
+    await editorSaveBtn.click();
+    await expect(editorWiki.locator('[data-wp-mem-wiki-feedback]')).toHaveText('Wiki root updated.');
+    await expect(editorWiki).toHaveAttribute('data-root-page-id', String(altRootId));
+    await expect(editorWiki.locator(`[data-wp-mem-wiki-row="${runbookId}"]`)).toContainText('Release Runbook');
+
+    await reloadWorkspace(editorOnly);
+    await expect(editorWiki).toHaveAttribute('data-root-page-id', String(altRootId));
+    await expect(editorWiki.locator(`[data-wp-mem-wiki-row="${runbookId}"]`)).toContainText('Release Runbook');
+
+    // Direct REST and Abilities REST allow readable root updates and reject inaccessible roots without mutating state.
+    const editorDirectOk = await restCall(editorOnly, 'POST', '/wp-mem/v1/wiki/root', { root_page_id: rootId });
+    expect(editorDirectOk.status).toBe(200);
+    expect(editorDirectOk.body?.index?.rootPageId).toBe(rootId);
+
+    const editorAbilityOk = await restCall(
+        editorOnly,
+        'POST',
+        '/wp-abilities/v1/abilities/wp-mem/set-wiki-root/run',
+        { input: { rootPageId: altRootId } }
+    );
+    expect(editorAbilityOk.status).toBe(200);
+    expect(editorAbilityOk.body?.index?.rootPageId).toBe(altRootId);
+
+    for (const forbiddenRoot of [privateRootId, lockedRootId]) {
+        expect(
+            (await restCall(editorOnly, 'POST', '/wp-mem/v1/wiki/root', { root_page_id: forbiddenRoot })).status
+        ).toBe(403);
+        expect(
+            (
+                await restCall(editorOnly, 'POST', '/wp-abilities/v1/abilities/wp-mem/set-wiki-root/run', {
+                    input: { rootPageId: forbiddenRoot },
+                })
+            ).status
+        ).toBe(403);
+    }
+    const editorIndexAfterDenied = await restCall(
+        editorOnly,
+        'GET',
+        '/wp-abilities/v1/abilities/wp-mem/get-wiki-index/run'
+    );
+    expect(editorIndexAfterDenied.status).toBe(200);
+    expect(editorIndexAfterDenied.body?.rootPageId).toBe(altRootId);
+
+    // 2. Creator without edit_pages never sees Save wiki root and is denied on both REST paths,
+    //    leaving the persisted root intact.
+    const creatorOnly = await site.login('wikicreator415');
+    await site.open(creatorOnly, 'wiki');
+    const creatorWiki = creatorOnly.locator('[data-wp-mem-wiki-index]');
+    await expect(creatorWiki.locator('[data-wp-mem-wiki-total]')).toBeVisible();
+
+    const creatorCaps = await creatorOnly.evaluate(() => ({
+        canCreate: window.wpMemConfig.canCreate,
+        canEditPages: window.wpMemConfig.canEditPages,
+    }));
+    expect(creatorCaps).toEqual({ canCreate: true, canEditPages: false });
+
+    await expect(creatorWiki.locator('[data-wp-mem-wiki-root-form]')).toHaveCount(0);
+    await expect(creatorWiki.getByRole('button', { name: 'Save wiki root', exact: true })).toHaveCount(0);
+    await expect(creatorWiki).toHaveAttribute('data-root-page-id', String(altRootId));
+    await expect(creatorWiki.locator(`[data-wp-mem-wiki-row="${runbookId}"]`)).toContainText('Release Runbook');
+
+    // Direct REST and Abilities REST both deny writes and preserve the existing wiki root.
+    for (const attemptRoot of [rootId, 0, privateRootId]) {
+        expect(
+            (await restCall(creatorOnly, 'POST', '/wp-mem/v1/wiki/root', { root_page_id: attemptRoot })).status
+        ).toBe(403);
+        expect(
+            (
+                await restCall(creatorOnly, 'POST', '/wp-abilities/v1/abilities/wp-mem/set-wiki-root/run', {
+                    input: { rootPageId: attemptRoot },
+                })
+            ).status
+        ).toBe(403);
+    }
+    const creatorDirectIndex = await restCall(creatorOnly, 'GET', '/wp-mem/v1/wiki/index');
+    expect(creatorDirectIndex.status).toBe(200);
+    expect(creatorDirectIndex.body?.rootPageId).toBe(altRootId);
+    const creatorAbilityIndex = await restCall(
+        creatorOnly,
+        'GET',
+        '/wp-abilities/v1/abilities/wp-mem/get-wiki-index/run'
+    );
+    expect(creatorAbilityIndex.status).toBe(200);
+    expect(creatorAbilityIndex.body?.rootPageId).toBe(altRootId);
+
+    // 3. When admin configures an inaccessible private root, both split roles see it excluded across UI and REST.
+    await site.post('/wp-mem/v1/wiki/root', { root_page_id: privateRootId });
+    for (const [actorPage, expectSaveControl] of [
+        [editorOnly, true],
+        [creatorOnly, false],
+    ]) {
+        await site.open(actorPage, 'wiki');
+        const view = actorPage.locator('[data-wp-mem-wiki-index]');
+        await expect(view).toHaveAttribute('data-root-page-id', '0');
+        await expect(view.locator('[data-wp-mem-wiki-total]')).toHaveText('0');
+        await expect(view).not.toContainText('Private Exec Wiki');
+        await expect(view.getByRole('button', { name: 'Save wiki root', exact: true })).toHaveCount(
+            expectSaveControl ? 1 : 0
+        );
+        const directIdx = await restCall(actorPage, 'GET', '/wp-mem/v1/wiki/index');
+        expect(directIdx.status).toBe(200);
+        expect(directIdx.body?.rootPageId).toBe(0);
+        expect(directIdx.body?.rootTitle).toBeNull();
+        const abilityIdx = await restCall(
+            actorPage,
+            'GET',
+            '/wp-abilities/v1/abilities/wp-mem/get-wiki-index/run'
+        );
+        expect(abilityIdx.status).toBe(200);
+        expect(abilityIdx.body?.rootPageId).toBe(0);
+        expect(abilityIdx.body?.rootTitle).toBeNull();
+    }
 });
 
 test('#38 aligns wiki visibility and counts across page grants, password-protected pages, and restricted roots', async ({

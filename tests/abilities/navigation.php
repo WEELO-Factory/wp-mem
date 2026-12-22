@@ -1271,6 +1271,104 @@ mcp_assert( 0 === $mcp_pw_root['rootPageId'] && null === $mcp_pw_root['rootTitle
 
 wp_set_current_user( 1 );
 mcp_call( 'set-wiki-root', array( 'rootPageId' => $wiki_root_id ) );
+
+// #38/#415 — Split page creation and edit_pages roles: set-wiki-root and get-wiki-index align with
+// the direct REST routes and workspace config, deny writes without edit_pages (or to inaccessible roots),
+// and leave the previous root intact on every rejected request.
+$wiki_alt_root_id = $nav_page( 'Product Wiki', '<p>Product knowledge base.</p>' );
+$wiki_alt_guide   = $nav_page( 'Release Runbook', '<p>Release steps.</p>', array( 'post_parent' => $wiki_alt_root_id ) );
+update_post_meta( $wiki_alt_guide, '_wp_mem_wiki_category', 'guide' );
+
+$page_post_type       = get_post_type_object( 'page' );
+$orig_create_page_cap = $page_post_type->cap->create_posts;
+$page_post_type->cap->create_posts = 'wp_mem_test_create_pages';
+
+add_role( 'wiki_editor_no_create', 'Wiki editor (no create)', array( 'read' => true, 'edit_pages' => true ) );
+add_role( 'wiki_creator_no_edit', 'Wiki creator (no edit)', array( 'read' => true, 'wp_mem_test_create_pages' => true ) );
+
+$wiki_editor_only_id = wp_insert_user(
+	array(
+		'user_login' => 'wikieditor415',
+		'user_email' => 'wikieditor415@example.test',
+		'user_pass'  => 'WikiEditor415!Pass',
+		'role'       => 'wiki_editor_no_create',
+	)
+);
+$wiki_creator_only_id = wp_insert_user(
+	array(
+		'user_login' => 'wikicreator415',
+		'user_email' => 'wikicreator415@example.test',
+		'user_pass'  => 'WikiCreator415!Pass',
+		'role'       => 'wiki_creator_no_edit',
+	)
+);
+mcp_assert( is_int( $wiki_editor_only_id ) && $wiki_editor_only_id > 0, '#38/#415 created editor-without-create user' );
+mcp_assert( is_int( $wiki_creator_only_id ) && $wiki_creator_only_id > 0, '#38/#415 created creator-without-edit user' );
+
+try {
+	// 1. Editor without creation rights: entry config exposes canEditPages=true, canCreate=false.
+	wp_set_current_user( $wiki_editor_only_id );
+	$editor_entry_cfg = wp_mem_entry_build_config();
+	mcp_assert( true === $editor_entry_cfg['canEditPages'] && false === $editor_entry_cfg['canCreate'], '#38/#415 entry config splits canEditPages=true and canCreate=false for editor-only role' );
+
+	// Ability set-wiki-root succeeds for a readable root and matches get-wiki-index and direct GET /wiki/index.
+	$editor_set_ability = mcp_call( 'set-wiki-root', array( 'rootPageId' => $wiki_alt_root_id ) );
+	mcp_assert( true === $editor_set_ability['ok'] && $wiki_alt_root_id === $editor_set_ability['index']['rootPageId'], '#38/#415 editor-only role saves readable wiki root via set-wiki-root' );
+	$editor_get_ability = mcp_call( 'get-wiki-index' );
+	$editor_get_direct  = wp_mem_mcp_request( 'GET', '/wiki/index' );
+	mcp_assert( $wiki_alt_root_id === $editor_get_ability['rootPageId'] && 1 === $editor_get_ability['totalPages'], '#38/#415 get-wiki-index reflects root saved by editor-only role' );
+	mcp_assert( is_array( $editor_get_direct ) && $wiki_alt_root_id === (int) $editor_get_direct['rootPageId'] && 1 === (int) $editor_get_direct['totalPages'], '#38/#415 direct GET /wiki/index matches get-wiki-index for editor-only role' );
+
+	// Direct POST /wiki/root also succeeds for a readable root, then switch back to alt root via ability.
+	$editor_set_direct = wp_mem_mcp_request( 'POST', '/wiki/root', array( 'root_page_id' => $wiki_root_id ) );
+	mcp_assert( is_array( $editor_set_direct ) && true === ( $editor_set_direct['ok'] ?? false ) && $wiki_root_id === (int) ( $editor_set_direct['index']['rootPageId'] ?? 0 ), '#38/#415 editor-only role saves readable wiki root via direct POST /wiki/root' );
+	mcp_call( 'set-wiki-root', array( 'rootPageId' => $wiki_alt_root_id ) );
+
+	// Editor-only role is denied setting an inaccessible private or password-protected root; previous root stays intact.
+	foreach ( array( $priv_root_id, $pw_root_id ) as $inaccessible_root_id ) {
+		mcp_denied( 'set-wiki-root', array( 'rootPageId' => $inaccessible_root_id ), 403 );
+		$direct_denied = wp_mem_mcp_request( 'POST', '/wiki/root', array( 'root_page_id' => $inaccessible_root_id ) );
+		mcp_assert( is_wp_error( $direct_denied ) && 403 === (int) ( $direct_denied->get_error_data()['status'] ?? 0 ), '#38/#415 direct POST /wiki/root denies inaccessible root for editor-only role' );
+		mcp_assert( $wiki_alt_root_id === (int) get_option( 'wp_mem_wiki_root_page_id', 0 ), '#38/#415 denied editor-only root update leaves previous root intact' );
+	}
+
+	// 2. Creator without edit_pages: entry config exposes canCreate=true, canEditPages=false.
+	wp_set_current_user( $wiki_creator_only_id );
+	$creator_entry_cfg = wp_mem_entry_build_config();
+	mcp_assert( false === $creator_entry_cfg['canEditPages'] && true === $creator_entry_cfg['canCreate'], '#38/#415 entry config splits canEditPages=false and canCreate=true for creator-only role' );
+
+	// Denied on set-wiki-root and direct POST /wiki/root for readable root, clear (0), and inaccessible root.
+	foreach ( array( $wiki_root_id, 0, $priv_root_id, $pw_root_id ) as $attempted_root_id ) {
+		mcp_denied( 'set-wiki-root', array( 'rootPageId' => $attempted_root_id ), 403 );
+		$direct_creator_denied = wp_mem_mcp_request( 'POST', '/wiki/root', array( 'root_page_id' => $attempted_root_id ) );
+		mcp_assert( is_wp_error( $direct_creator_denied ) && 403 === (int) ( $direct_creator_denied->get_error_data()['status'] ?? 0 ), '#38/#415 direct POST /wiki/root denies creator-only role' );
+		mcp_assert( $wiki_alt_root_id === (int) get_option( 'wp_mem_wiki_root_page_id', 0 ), '#38/#415 rejected creator-only request leaves previous wiki root intact' );
+	}
+	$creator_get_ability = mcp_call( 'get-wiki-index' );
+	$creator_get_direct  = wp_mem_mcp_request( 'GET', '/wiki/index' );
+	mcp_assert( $wiki_alt_root_id === $creator_get_ability['rootPageId'] && 1 === $creator_get_ability['totalPages'], '#38/#415 get-wiki-index shows intact wiki root for creator-only role' );
+	mcp_assert( is_array( $creator_get_direct ) && $wiki_alt_root_id === (int) $creator_get_direct['rootPageId'] && 1 === (int) $creator_get_direct['totalPages'], '#38/#415 direct GET /wiki/index matches get-wiki-index for creator-only role' );
+
+	// 3. Admin sets an inaccessible private or password-protected root; both split roles have it excluded
+	//    across get-wiki-index and direct GET /wiki/index.
+	foreach ( array( $priv_root_id, $pw_root_id ) as $hidden_root_id ) {
+		wp_set_current_user( 1 );
+		mcp_call( 'set-wiki-root', array( 'rootPageId' => $hidden_root_id ) );
+		foreach ( array( $wiki_editor_only_id, $wiki_creator_only_id ) as $split_user_id ) {
+			wp_set_current_user( $split_user_id );
+			$hidden_ability = mcp_call( 'get-wiki-index' );
+			$hidden_direct  = wp_mem_mcp_request( 'GET', '/wiki/index' );
+			mcp_assert( 0 === $hidden_ability['rootPageId'] && null === $hidden_ability['rootTitle'] && 0 === $hidden_ability['totalPages'], '#38/#415 get-wiki-index excludes inaccessible root for split role' );
+			mcp_assert( is_array( $hidden_direct ) && 0 === (int) ( $hidden_direct['rootPageId'] ?? -1 ) && array_key_exists( 'rootTitle', $hidden_direct ) && null === $hidden_direct['rootTitle'] && 0 === (int) ( $hidden_direct['totalPages'] ?? -1 ), '#38/#415 direct GET /wiki/index excludes inaccessible root for split role' );
+		}
+	}
+} finally {
+	$page_post_type->cap->create_posts = $orig_create_page_cap;
+	remove_role( 'wiki_editor_no_create' );
+	remove_role( 'wiki_creator_no_edit' );
+	wp_set_current_user( 1 );
+	mcp_call( 'set-wiki-root', array( 'rootPageId' => $wiki_root_id ) );
+}
 mcp_feature( 38 );
 
 // ---------------------------------------------------------------------------
