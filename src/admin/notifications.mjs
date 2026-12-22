@@ -200,10 +200,11 @@ export function applyNotificationUpdate(current, update) {
         throw new TypeError(check.error);
     }
     const base = normalizeNotificationPreferences(current);
-    const hasPageOwner =
-        Boolean(check.patch.pageOwner) ||
+    // Capture inherited channels before a change to replies can change their fallback.
+    const preserveOwner =
+        Boolean(check.patch.replies || check.patch.pageOwner) ||
         Boolean(current && typeof current === 'object' && !Array.isArray(current) && current.pageOwner);
-    if (hasPageOwner) {
+    if (preserveOwner) {
         base.pageOwner = normalizePageOwnerPreferences(current);
     }
     for (const [event, channels] of Object.entries(check.patch)) {

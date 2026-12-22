@@ -1134,3 +1134,12 @@ test('#351 (#419) 0.0.9 saved reply channels inherit into pageOwner across parti
     assert.equal(edgeCases.inbox['3'][0].kind, 'mention');
     assert.equal(edgeCases.mails.filter((m) => m.to === 'partial@example.test').length, 0);
 });
+
+test('#419 changing replies after upgrade leaves the inherited page-owner channels unchanged', () => {
+    const current = { replies: { inbox: false, email: false } };
+    const next = applyNotificationUpdate(current, { replies: { email: true } });
+    assert.deepEqual(next.replies, { inbox: false, email: true });
+    assert.deepEqual(normalizePageOwnerPreferences(next), current.replies);
+    const fresh = applyNotificationUpdate({}, { replies: { inbox: false } });
+    assert.deepEqual(normalizePageOwnerPreferences(fresh), { email: true, inbox: true });
+});
