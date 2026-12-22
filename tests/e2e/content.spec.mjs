@@ -1575,8 +1575,11 @@ test('#18 preserves readable high-contrast colors on multi-selected nested block
     expect(forcedLinkDecoration).toContain('underline');
 });
 
-test('#18 keeps the active reader or embedded editor document open when toggling high contrast', async ({ page, site }) => {
-    const rawContent = '<!-- wp:paragraph --><p>Route persistence document.</p><!-- /wp:paragraph -->';
+test('#18 keeps the active reader, embedded editor, document anchor and calendar month open when toggling high contrast', async ({ page, site }) => {
+    const rawContent = [
+        '<!-- wp:heading {"anchor":"section-anchor"} --><h2 id="section-anchor">Anchored section</h2><!-- /wp:heading -->',
+        '<!-- wp:paragraph --><p>Route persistence document.</p><!-- /wp:paragraph -->',
+    ].join('\n');
     const id = await site.createPage('Contrast Route Persistence', rawContent);
     const beforePage = await site.api('GET', `/wp/v2/pages/${id}?context=edit`);
 
@@ -1605,8 +1608,181 @@ test('#18 keeps the active reader or embedded editor document open when toggling
         page.frameLocator('iframe.wm-editor').frameLocator('iframe[name="editor-canvas"]').getByText('Route persistence document.')
     ).toBeVisible();
 
+    // Document anchor on permalink survives high-contrast toggles both ways.
+    await page.goto(`/?page_id=${id}#section-anchor`);
+    await expect(page.locator('#wm-sidebar')).toBeVisible();
+    await expect(page.locator('#section-anchor')).toBeVisible();
+    await Promise.all([page.waitForNavigation(), contrastBtn.click()]);
+    await expect(page).toHaveURL(new RegExp(`page_id=${id}#section-anchor$`));
+    await expect(page.locator('body')).toHaveClass(/wp-mem-high-contrast/);
+    await Promise.all([page.waitForNavigation(), contrastBtn.click()]);
+    await expect(page).toHaveURL(new RegExp(`page_id=${id}#section-anchor$`));
+    await expect(page.locator('body')).not.toHaveClass(/wp-mem-high-contrast/);
+
     const afterPage = await site.api('GET', `/wp/v2/pages/${id}?context=edit`);
     expect(afterPage.content.raw).toBe(beforePage.content.raw);
+
+    // #413: Toggle high contrast on and off via keyboard from a noncurrent saved calendar month.
+    await page.clock.setFixedTime(new Date('2026-12-05T12:00:00Z'));
+    const { database: db } = await site.post('/wp-mem/v1/databases', {
+        title: 'Release Calendar',
+        visibility: 'workspace',
+    });
+    const { record: janRecord } = await site.post(`/wp-mem/v1/databases/${db.id}/records`, {
+        title: 'January kickoff',
+        visibility: 'workspace',
+        fields: { status: 'To do', due_date: '2027-01-10' },
+    });
+    await site.post(`/wp-mem/v1/databases/${db.id}/records`, {
+        title: 'December sync',
+        visibility: 'workspace',
+        fields: { status: 'In progress', due_date: '2026-12-15' },
+    });
+
+    // Compare stored per-account preference via Abilities REST before toggling, confirm second account isolation and unauthorized denial.
+    const adminBefore = await site.api('GET', abilityRoute('get-contrast'));
+    expect(adminBefore.enabled).toBe(false);
+    expect(adminBefore.mode).toBe('standard');
+
+    const editorPage = await site.login('editor');
+    const editorNonce = await sessionNonce(editorPage);
+    const editorBeforeRes = await sessionRest(editorPage, editorNonce, 'GET', abilityRoute('get-contrast'));
+    expect(editorBeforeRes.ok()).toBe(true);
+    expect((await editorBeforeRes.json()).enabled).toBe(false);
+
+    const visitorPage = await site.visitor();
+    const anonWrite = await visitorPage.request.fetch('/', {
+        method: 'POST',
+        params: { rest_route: abilityRoute('set-contrast') },
+        data: { input: { enabled: true } },
+    });
+    expect([401, 403]).toContain(anonWrite.status());
+
+    const crossUserWrite = await sessionRest(editorPage, editorNonce, 'POST', abilityRoute('set-contrast'), {
+        input: { enabled: true, userId: 1 },
+    });
+    expect(crossUserWrite.status()).toBe(400);
+
+    // Open the database, switch to the saved calendar view, and advance to January 2027 via keyboard.
+    await site.open(page, `database/${db.id}`);
+    await page.getByLabel('Saved view', { exact: true }).selectOption('view_calendar');
+    await expect(page.locator('#wm-content').getByRole('heading', { level: 2, name: 'December 2026', exact: true })).toBeVisible();
+    const nextMonthBtn = page.getByRole('button', { name: 'Next month', exact: true });
+    await nextMonthBtn.focus();
+    await expect(nextMonthBtn).toBeFocused();
+    await page.keyboard.press('Enter');
+
+    const expectedCalendarUrl = new RegExp(`#/database/${db.id}/view_calendar\\?month=2027-01$`);
+    const calendar = page.locator('.wm-calendar');
+    const janHeading = page.locator('#wm-content').getByRole('heading', { level: 2, name: 'January 2027', exact: true });
+    const jan10 = calendar.locator('> div', { has: page.locator('time[datetime="2027-01-10"]') });
+    await expect(page).toHaveURL(expectedCalendarUrl);
+    await expect(page.locator('#wm-content h1')).toHaveText('Release Calendar');
+    await expect(janHeading).toBeVisible();
+    await expect(jan10).toContainText('January kickoff');
+    await expect(calendar).not.toContainText('December sync');
+
+    // Toggle High contrast ON using the keyboard (Enter).
+    await contrastBtn.focus();
+    await expect(contrastBtn).toBeFocused();
+    await Promise.all([page.waitForNavigation(), page.keyboard.press('Enter')]);
+
+    await expect(page.locator('#wm-sidebar')).toBeVisible();
+    await expect(page).toHaveURL(expectedCalendarUrl);
+    await expect(contrastBtn).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.locator('body')).toHaveClass(/wp-mem-high-contrast/);
+    await expect(page.locator('#wm-content h1')).toHaveText('Release Calendar');
+    await expect(janHeading).toBeVisible();
+    await expect(jan10).toContainText('January kickoff');
+    await expect(calendar).not.toContainText('December sync');
+
+    // Stored preference reflects high-contrast for admin while leaving editor unaffected.
+    const adminOn = await site.api('GET', abilityRoute('get-contrast'));
+    expect(adminOn.enabled).toBe(true);
+    expect(adminOn.mode).toBe('high-contrast');
+    const editorDuringRes = await sessionRest(editorPage, editorNonce, 'GET', abilityRoute('get-contrast'));
+    expect(editorDuringRes.ok()).toBe(true);
+    expect((await editorDuringRes.json()).enabled).toBe(false);
+
+    // Reloading keeps the same database, saved view, month and high-contrast state.
+    await page.reload();
+    await expect(page.locator('#wm-sidebar')).toBeVisible();
+    await expect(page).toHaveURL(expectedCalendarUrl);
+    await expect(contrastBtn).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.locator('body')).toHaveClass(/wp-mem-high-contrast/);
+    await expect(page.locator('#wm-content h1')).toHaveText('Release Calendar');
+    await expect(janHeading).toBeVisible();
+    await expect(jan10).toContainText('January kickoff');
+
+    // Keyboard focus remains usable with a visible high-contrast focus indicator after reload.
+    await page.keyboard.press('Tab');
+    const focusInfo = await page.evaluate(() => {
+        const el = document.activeElement;
+        const style = el ? getComputedStyle(el) : null;
+        return {
+            tag: el?.tagName || '',
+            inWorkspace: Boolean(el?.closest('#wp-mem-root')),
+            outlineWidth: style ? parseFloat(style.outlineWidth) || 0 : 0,
+        };
+    });
+    expect(['BUTTON', 'A', 'INPUT', 'SELECT']).toContain(focusInfo.tag);
+    expect(focusInfo.inWorkspace).toBe(true);
+    expect(focusInfo.outlineWidth).toBeGreaterThanOrEqual(3);
+
+    // Toggle High contrast OFF using the keyboard (Space).
+    await contrastBtn.focus();
+    await expect(contrastBtn).toBeFocused();
+    await Promise.all([page.waitForNavigation(), page.keyboard.press('Space')]);
+
+    await expect(page.locator('#wm-sidebar')).toBeVisible();
+    await expect(page).toHaveURL(expectedCalendarUrl);
+    await expect(contrastBtn).toHaveAttribute('aria-pressed', 'false');
+    await expect(page.locator('body')).not.toHaveClass(/wp-mem-high-contrast/);
+    await expect(page.locator('#wm-content h1')).toHaveText('Release Calendar');
+    await expect(janHeading).toBeVisible();
+    await expect(jan10).toContainText('January kickoff');
+    await expect(calendar).not.toContainText('December sync');
+
+    const adminOff = await site.api('GET', abilityRoute('get-contrast'));
+    expect(adminOff.enabled).toBe(false);
+    expect(adminOff.mode).toBe('standard');
+    const editorAfterRes = await sessionRest(editorPage, editorNonce, 'GET', abilityRoute('get-contrast'));
+    expect(editorAfterRes.ok()).toBe(true);
+    expect((await editorAfterRes.json()).enabled).toBe(false);
+
+    // Confirm Abilities REST set-contrast shares the same per-account preference without affecting editor or route.
+    const apiOn = await site.post(abilityRoute('set-contrast'), { input: { enabled: true } });
+    expect(apiOn.enabled).toBe(true);
+    await page.reload();
+    await expect(page).toHaveURL(expectedCalendarUrl);
+    await expect(contrastBtn).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.locator('body')).toHaveClass(/wp-mem-high-contrast/);
+    await expect(janHeading).toBeVisible();
+    await expect(jan10).toContainText('January kickoff');
+    const editorAfterApiOn = await sessionRest(editorPage, editorNonce, 'GET', abilityRoute('get-contrast'));
+    expect(editorAfterApiOn.ok()).toBe(true);
+    expect((await editorAfterApiOn.json()).enabled).toBe(false);
+
+    const apiOff = await site.post(abilityRoute('set-contrast'), { input: { enabled: false } });
+    expect(apiOff.enabled).toBe(false);
+    await page.reload();
+    await expect(page).toHaveURL(expectedCalendarUrl);
+    await expect(contrastBtn).toHaveAttribute('aria-pressed', 'false');
+    await expect(page.locator('body')).not.toHaveClass(/wp-mem-high-contrast/);
+
+    // Open the January record via keyboard and confirm browser Back returns to January 2027.
+    const kickoffBtn = jan10.getByRole('button', { name: 'January kickoff', exact: true });
+    await kickoffBtn.focus();
+    await expect(kickoffBtn).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(page).toHaveURL(new RegExp(`#/read/${janRecord.id}$`));
+    await expect(page.locator('#wm-content h1')).toHaveText('January kickoff');
+
+    await page.goBack();
+    await expect(page).toHaveURL(expectedCalendarUrl);
+    await expect(page.locator('#wm-content h1')).toHaveText('Release Calendar');
+    await expect(janHeading).toBeVisible();
+    await expect(jan10).toContainText('January kickoff');
 });
 
 // ---------------------------------------------------------------------------

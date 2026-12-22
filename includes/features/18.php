@@ -448,11 +448,14 @@ if ( ! function_exists( 'wp_mem_feature_18_sanitize_return_hash' ) ) {
 	/**
 	 * Validate a workspace route or document anchor hash returned across a contrast toggle POST.
 	 *
-	 * @param mixed $raw_hash Candidate hash fragment (e.g. #/read/42, #/edit/42, #section-1).
+	 * Mirrors the routes emitted by src/admin/boot.mjs, allowing an optional valid
+	 * YYYY-MM calendar month query strictly on local database views.
+	 *
+	 * @param mixed $raw_hash Candidate hash fragment (e.g. #/read/42, #/database/4/view_calendar?month=2027-01, #section-1).
 	 * @return string Safe fragment including leading '#', or empty string if invalid.
 	 */
 	function wp_mem_feature_18_sanitize_return_hash( $raw_hash ) {
-		if ( ! is_string( $raw_hash ) ) {
+		if ( ! is_string( $raw_hash ) || preg_match( '/[\x00-\x1F\x7F]/', $raw_hash ) ) {
 			return '';
 		}
 		$hash = trim( $raw_hash );
@@ -462,20 +465,67 @@ if ( ! function_exists( 'wp_mem_feature_18_sanitize_return_hash' ) ) {
 		if ( preg_match( '/[\x00-\x20\x7F<>"\'\\\\]/', $hash ) ) {
 			return '';
 		}
-		if ( preg_match( '/^#\/(?:database\/[1-9]\d*(?:\/[a-zA-Z0-9_-]{1,64})?|[a-z][a-z-]*(?:\/[1-9]\d*)?)$/', $hash ) ) {
+		if ( preg_match( '/^#\/(?:database\/[1-9]\d*(?:\/[a-zA-Z0-9_-]{1,64})?(?:\?month=(?!0000)\d{4}-(?:0[1-9]|1[0-2]))?|[a-z][a-z-]*(?:\/[1-9]\d*)?)$/D', $hash ) ) {
 			return $hash;
 		}
-		if ( preg_match( '/^#[A-Za-z0-9._:%-]{1,128}$/', $hash ) ) {
+		if ( preg_match( '/^#[A-Za-z0-9._:%-]{1,128}$/D', $hash ) ) {
 			return $hash;
 		}
 		return '';
 	}
 }
 
+if ( ! function_exists( 'wp_mem_feature_18_is_same_origin_url' ) ) {
+	/**
+	 * Keep route fragments on the workspace origin even when core allows additional redirect hosts.
+	 *
+	 * @param string $candidate Candidate referer URL.
+	 * @param string $fallback  Local fallback URL defining the expected origin.
+	 * @return bool
+	 */
+	function wp_mem_feature_18_is_same_origin_url( $candidate, $fallback ) {
+		if ( ! is_string( $candidate ) || '' === $candidate ) {
+			return false;
+		}
+		if ( preg_match( '/[\x00-\x20\x7F\\\\]/', $candidate ) || str_starts_with( $candidate, '//' ) ) {
+			return false;
+		}
+
+		$parse  = static fn( $url ) => function_exists( 'wp_parse_url' ) ? wp_parse_url( $url ) : parse_url( $url );
+		$parsed = $parse( $candidate );
+		if ( ! is_array( $parsed ) || isset( $parsed['user'] ) || isset( $parsed['pass'] ) ) {
+			return false;
+		}
+
+		if ( ! isset( $parsed['scheme'] ) && ! isset( $parsed['host'] ) ) {
+			return str_starts_with( $candidate, '/' );
+		}
+
+		$scheme = isset( $parsed['scheme'] ) ? strtolower( (string) $parsed['scheme'] ) : '';
+		$host   = isset( $parsed['host'] ) ? strtolower( (string) $parsed['host'] ) : '';
+		if ( ! in_array( $scheme, array( 'http', 'https' ), true ) || '' === $host ) {
+			return false;
+		}
+
+		$fallback_parts = $parse( $fallback );
+		if ( ! is_array( $fallback_parts ) || empty( $fallback_parts['scheme'] ) || empty( $fallback_parts['host'] ) ) {
+			return false;
+		}
+
+		$fallback_scheme = strtolower( (string) $fallback_parts['scheme'] );
+		$fallback_host   = strtolower( (string) $fallback_parts['host'] );
+		$default_port    = static fn( $proto ) => 'https' === $proto ? 443 : 80;
+		$candidate_port  = isset( $parsed['port'] ) ? (int) $parsed['port'] : $default_port( $scheme );
+		$fallback_port   = isset( $fallback_parts['port'] ) ? (int) $fallback_parts['port'] : $default_port( $fallback_scheme );
+
+		return $scheme === $fallback_scheme && $host === $fallback_host && $candidate_port === $fallback_port;
+	}
+}
+
 if ( ! function_exists( 'wp_mem_feature_18_resolve_redirect' ) ) {
 	/**
 	 * Resolve a safe same-origin redirect destination after saving the high-contrast preference,
-	 * preserving the active workspace document or editor route fragment.
+	 * preserving the active workspace document, database calendar or editor route fragment.
 	 *
 	 * @param string $referer     HTTP referer URL from wp_get_referer().
 	 * @param string $return_hash Optional workspace route hash posted from the toggle form.
@@ -487,15 +537,21 @@ if ( ! function_exists( 'wp_mem_feature_18_resolve_redirect' ) ) {
 			? $fallback
 			: ( function_exists( 'wp_mem_entry_workspace_url' ) ? wp_mem_entry_workspace_url() : '/' );
 
+		$fallback_hash = strpos( $fallback, '#' );
+		if ( false !== $fallback_hash ) {
+			$fallback = substr( $fallback, 0, $fallback_hash );
+		}
+
 		$base = is_string( $referer ) ? trim( $referer ) : '';
 		if ( '' === $base ) {
 			$base = $fallback;
+		} elseif ( ! wp_mem_feature_18_is_same_origin_url( $base, $fallback ) ) {
+			return $fallback;
 		} elseif ( function_exists( 'wp_validate_redirect' ) ) {
-			$validated = wp_validate_redirect( $base, '' );
-			if ( '' === $validated ) {
+			$base = wp_validate_redirect( $base, '' );
+			if ( '' === $base ) {
 				return $fallback;
 			}
-			$base = $validated;
 		}
 
 		// Strip any stale fragment before appending the validated return hash.
@@ -516,7 +572,7 @@ if ( ! function_exists( 'wp_mem_feature_18_handle_contrast_post' ) ) {
 	 * @return void
 	 */
 	function wp_mem_feature_18_handle_contrast_post() {
-		if ( ! is_user_logged_in() ) {
+		if ( ! is_user_logged_in() || ( function_exists( 'current_user_can' ) && ! current_user_can( 'read' ) ) ) {
 			wp_die( esc_html__( 'You must be signed in to update display preferences.', 'wp-mem' ), 403 );
 		}
 
