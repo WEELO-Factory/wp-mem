@@ -2,7 +2,13 @@ import { useEffect, useLayoutEffect, useRef, useState } from '@wordpress/element
 import { Button, Card, CardBody, CardHeader, Flex, Notice, SelectControl, TextControl } from '@wordpress/components';
 import { page as pageIcon } from '@wordpress/icons';
 import { Loading, post, useResource, useWorkspace } from './ui.jsx';
-import { WIKI_SECTIONS, wikiNoteLabel, wikiReviewedSummary, wikiStatusLabel } from './wiki.mjs';
+import {
+    WIKI_SECTIONS,
+    canConfigureWikiRoot,
+    wikiNoteLabel,
+    wikiReviewedSummary,
+    wikiStatusLabel,
+} from './wiki.mjs';
 
 function WikiRow({ item, busy, note, onNoteChange, onReview, onOpen }) {
     return (
@@ -70,7 +76,7 @@ export function Wiki() {
     const pendingFocusRef = useRef(null);
 
     const data = index.data;
-    const canConfigureRoot = Boolean(app.config.canCreate);
+    const canConfigureRoot = canConfigureWikiRoot(app.config);
 
     useEffect(() => {
         if (!data) return;

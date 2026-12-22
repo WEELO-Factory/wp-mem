@@ -20,6 +20,7 @@ import {
 import { closeSmall } from '@wordpress/icons';
 import {
     activeSearchFilters,
+    buildHelpPageContext,
     buildHelpTopics,
     canCreateCaptureDatabase,
     canRequestCaptureAccess,
@@ -769,6 +770,7 @@ function Search() {
         q
     );
     const commandIds = new Set(commands.map((command) => command.id));
+    const modules = Array.isArray(app.config.modules) ? app.config.modules : [];
     const showEmpty = !dateError && Boolean(results.data) && items.length === 0;
     const recovery = showEmpty
         ? buildSearchRecovery({
@@ -777,10 +779,14 @@ function Search() {
               accessiblePages: tree.data?.pages || [],
               accessibleDatabases: collections.data?.databases || [],
               canCreate: Boolean(app.config.canCreate),
+              canBrowseDatabases: modules.length === 0 || modules.includes('databases'),
+              canBrowseWiki: app.config.canBrowseWiki !== false,
               workspaceEmpty,
+              serverRecovery: results.data?.recovery,
+              existingActionIds: commandIds,
           })
         : null;
-    const recoveryActions = recovery ? recovery.actions.filter((action) => !commandIds.has(action.id)) : [];
+    const recoveryActions = recovery ? recovery.actions : [];
     const run = (name) => (['capture', 'help', 'notification-settings'].includes(name) ? open(name) : app.go(name));
     return (
         <Modal title="Search workspace" focusOnMount="firstContentElement" onRequestClose={close} size="medium">
@@ -945,27 +951,27 @@ function Search() {
 }
 
 function Help() {
-    const { app, close } = useWorkspace();
+    const { app, close, header, route } = useWorkspace();
     const pageAccess = usePageAccess();
     const [q, set] = useState('');
+    const searchRef = useRef();
     const topics = buildHelpTopics({
         ...app.config,
         isMac: /Mac/.test(navigator.platform),
-        pageContext: pageAccess.hasPage
-            ? {
-                  isDatabase: pageAccess.isDatabase,
-                  canEdit: Boolean(pageAccess.controls?.edit),
-                  canDiscuss: Boolean(pageAccess.controls?.discuss),
-                  canShare: Boolean(pageAccess.controls?.share),
-              }
-            : null,
+        pageContext: buildHelpPageContext({ route, header, pageAccess }),
     });
     const trimmed = q.trim();
     const matched = filterHelpTopics(topics, q);
+    const clearSearch = () => {
+        set('');
+        const el = searchRef.current;
+        const input = el && typeof el.focus === 'function' ? el : el?.querySelector?.('input');
+        input?.focus?.();
+    };
     return (
         <Modal title="Workspace help" onRequestClose={close} size="medium">
             <Flex direction="column" expanded={false} justify="flex-start" gap={3} align="stretch">
-                <SearchControl {...sizes} value={q} onChange={set} label="Filter help" />
+                <SearchControl ref={searchRef} {...sizes} value={q} onChange={set} label="Filter help" />
                 {trimmed && matched.length > 0 && (
                     <p role="status">
                         {matched.length === 1 ? '1 matching help topic.' : matched.length + ' matching help topics.'}
@@ -976,7 +982,7 @@ function Help() {
                         <p>
                             No help topics match “{trimmed}”. Try another term or clear the filter to browse all topics.
                         </p>
-                        <Button variant="secondary" onClick={() => set('')}>
+                        <Button variant="secondary" onClick={clearSearch}>
                             Clear search
                         </Button>
                     </div>

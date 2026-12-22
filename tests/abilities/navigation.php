@@ -1065,6 +1065,72 @@ $editor_empty_filtered = mcp_call( 'search-workspace', array( 'q' => 'workshop38
 mcp_assert( 0 === $editor_empty_filtered['total'] && 'filters_active' === ( $editor_empty_filtered['recovery']['reason'] ?? '' ), '#35 filtered empty search identifies active filters (#385)' );
 $editor_recovery_ids = array_column( $editor_empty_filtered['recovery']['suggestions'], 'id' );
 mcp_assert( in_array( 'clear-filters', $editor_recovery_ids, true ) && in_array( 'create-page', $editor_recovery_ids, true ) && in_array( 'browse-wiki', $editor_recovery_ids, true ), '#35 editor empty-search recovery offers broadening, wiki, and create-page (#385)' );
+
+// #418 Unmatched wiki query: compare MCP search-workspace, direct REST /search, and follow-up get-wiki-index across roles and denied callers.
+$admin_wiki_mcp  = mcp_call( 'search-workspace', array( 'q' => 'wiki' ) );
+$admin_wiki_rest = wp_mem_mcp_request( 'GET', '/search', array( 'q' => 'wiki' ) );
+mcp_assert( 0 === $admin_wiki_mcp['total'] && $admin_wiki_mcp['recovery'] === $admin_wiki_rest['recovery'], '#35 (#418) admin unmatched wiki recovery matches between MCP and direct REST' );
+$admin_wiki_ids = array_column( $admin_wiki_mcp['recovery']['suggestions'], 'id' );
+mcp_assert( 1 === count( array_keys( $admin_wiki_ids, 'browse-wiki', true ) ), '#35 (#418) admin unmatched wiki recovery offers browse-wiki exactly once' );
+mcp_assert( in_array( 'create-page', $admin_wiki_ids, true ) && in_array( 'help', $admin_wiki_ids, true ), '#35 (#418) admin unmatched wiki recovery retains create-page and help' );
+$admin_wiki_index_followup = mcp_call( 'get-wiki-index' );
+mcp_assert( is_array( $admin_wiki_index_followup['sections'] ?? null ), '#35 (#418) admin can follow browse-wiki suggestion via get-wiki-index' );
+
+wp_set_current_user( 3 );
+$reader_wiki_mcp  = mcp_call( 'search-workspace', array( 'q' => 'wiki' ) );
+$reader_wiki_rest = wp_mem_mcp_request( 'GET', '/search', array( 'q' => 'wiki' ) );
+mcp_assert( 0 === $reader_wiki_mcp['total'] && $reader_wiki_mcp['recovery'] === $reader_wiki_rest['recovery'], '#35 (#418) reader unmatched wiki recovery matches between MCP and direct REST' );
+$reader_wiki_ids = array_column( $reader_wiki_mcp['recovery']['suggestions'], 'id' );
+mcp_assert( 1 === count( array_keys( $reader_wiki_ids, 'browse-wiki', true ) ), '#35 (#418) reader unmatched wiki recovery offers browse-wiki exactly once' );
+mcp_assert( ! in_array( 'create-page', $reader_wiki_ids, true ) && in_array( 'help', $reader_wiki_ids, true ), '#35 (#418) reader unmatched wiki recovery omits create-page and keeps help' );
+mcp_assert( ! str_contains( wp_json_encode( $reader_wiki_mcp ), 'Executive Migration Plan' ) && ! str_contains( wp_json_encode( $reader_wiki_rest ), 'Batch36 Private Item' ), '#35 (#418) reader unmatched wiki recovery never discloses restricted titles' );
+$reader_wiki_index_followup = mcp_call( 'get-wiki-index' );
+mcp_assert( ! str_contains( wp_json_encode( $reader_wiki_index_followup ), 'Executive Migration Plan' ), '#35 (#418) reader follow-up get-wiki-index never discloses restricted titles' );
+
+// Denied access checks: unauthenticated caller and account without read capability are denied on search-workspace and get-wiki-index.
+wp_set_current_user( 0 );
+mcp_denied( 'search-workspace', array( 'q' => 'wiki' ) );
+mcp_denied( 'get-wiki-index' );
+
+wp_set_current_user( 1 );
+$no_read_uid = wp_insert_user(
+	array(
+		'user_login' => 'noread418',
+		'user_pass'  => wp_generate_password( 16, true ),
+		'user_email' => 'noread418@example.test',
+		'role'       => '',
+	)
+);
+mcp_assert( ! is_wp_error( $no_read_uid ) && $no_read_uid > 0, '#35 (#418) created user without read capability' );
+wp_set_current_user( (int) $no_read_uid );
+mcp_assert( 403 === mcp_response( 'search-workspace', array( 'q' => 'wiki' ) )->get_status(), '#35 (#418) account without read capability is denied search-workspace via Abilities REST' );
+mcp_assert( 403 === mcp_response( 'get-wiki-index', array() )->get_status(), '#35 (#418) account without read capability is denied get-wiki-index via Abilities REST' );
+$no_read_direct_rest = wp_mem_mcp_request( 'GET', '/search', array( 'q' => 'wiki' ) );
+mcp_assert( is_wp_error( $no_read_direct_rest ) && 403 === (int) ( $no_read_direct_rest->get_error_data()['status'] ?? 0 ), '#35 (#418) account without read capability is denied direct REST /search' );
+if ( function_exists( 'mcp_adapter_execute' ) ) {
+	$no_read_mcp_req = new WP_REST_Request( 'POST', '/mcp/mcp-adapter-default-server' );
+	$no_read_mcp_req->set_header( 'Content-Type', 'application/json' );
+	$no_read_mcp_req->set_body( wp_json_encode( array( 'jsonrpc' => '2.0', 'id' => 1, 'method' => 'initialize', 'params' => (object) array() ) ) );
+	mcp_assert( 403 === rest_do_request( $no_read_mcp_req )->get_status(), '#35 (#418) account without read capability is denied MCP adapter session initialization' );
+}
+
+// Reader cannot act on excluded creation or private document destinations via Abilities REST or MCP.
+wp_set_current_user( 3 );
+mcp_denied( 'create-document', array( 'title' => 'Unauthorized from empty wiki search' ), 403 );
+mcp_denied( 'get-document', array( 'pageId' => $priv_mig_id ), 403 );
+
+wp_set_current_user( 1 );
+$no_wiki_recovery = wp_mem_commands_build_search_recovery(
+	array(
+		'query'          => 'wiki',
+		'type'           => 'all',
+		'accessibleDocs' => 1,
+		'accessibleDbs'  => 0,
+		'canCreatePage'  => false,
+		'canBrowseWiki'  => false,
+	)
+);
+mcp_assert( ! in_array( 'browse-wiki', array_column( $no_wiki_recovery['suggestions'], 'id' ), true ), '#35 (#418) recovery helper omits browse-wiki when wiki destination is unavailable' );
 mcp_feature( 36 );
 
 // ---------------------------------------------------------------------------
@@ -1271,6 +1337,104 @@ mcp_assert( 0 === $mcp_pw_root['rootPageId'] && null === $mcp_pw_root['rootTitle
 
 wp_set_current_user( 1 );
 mcp_call( 'set-wiki-root', array( 'rootPageId' => $wiki_root_id ) );
+
+// #38/#415 — Split page creation and edit_pages roles: set-wiki-root and get-wiki-index align with
+// the direct REST routes and workspace config, deny writes without edit_pages (or to inaccessible roots),
+// and leave the previous root intact on every rejected request.
+$wiki_alt_root_id = $nav_page( 'Product Wiki', '<p>Product knowledge base.</p>' );
+$wiki_alt_guide   = $nav_page( 'Release Runbook', '<p>Release steps.</p>', array( 'post_parent' => $wiki_alt_root_id ) );
+update_post_meta( $wiki_alt_guide, '_wp_mem_wiki_category', 'guide' );
+
+$page_post_type       = get_post_type_object( 'page' );
+$orig_create_page_cap = $page_post_type->cap->create_posts;
+$page_post_type->cap->create_posts = 'wp_mem_test_create_pages';
+
+add_role( 'wiki_editor_no_create', 'Wiki editor (no create)', array( 'read' => true, 'edit_pages' => true ) );
+add_role( 'wiki_creator_no_edit', 'Wiki creator (no edit)', array( 'read' => true, 'wp_mem_test_create_pages' => true ) );
+
+$wiki_editor_only_id = wp_insert_user(
+	array(
+		'user_login' => 'wikieditor415',
+		'user_email' => 'wikieditor415@example.test',
+		'user_pass'  => 'WikiEditor415!Pass',
+		'role'       => 'wiki_editor_no_create',
+	)
+);
+$wiki_creator_only_id = wp_insert_user(
+	array(
+		'user_login' => 'wikicreator415',
+		'user_email' => 'wikicreator415@example.test',
+		'user_pass'  => 'WikiCreator415!Pass',
+		'role'       => 'wiki_creator_no_edit',
+	)
+);
+mcp_assert( is_int( $wiki_editor_only_id ) && $wiki_editor_only_id > 0, '#38/#415 created editor-without-create user' );
+mcp_assert( is_int( $wiki_creator_only_id ) && $wiki_creator_only_id > 0, '#38/#415 created creator-without-edit user' );
+
+try {
+	// 1. Editor without creation rights: entry config exposes canEditPages=true, canCreate=false.
+	wp_set_current_user( $wiki_editor_only_id );
+	$editor_entry_cfg = wp_mem_entry_build_config();
+	mcp_assert( true === $editor_entry_cfg['canEditPages'] && false === $editor_entry_cfg['canCreate'], '#38/#415 entry config splits canEditPages=true and canCreate=false for editor-only role' );
+
+	// Ability set-wiki-root succeeds for a readable root and matches get-wiki-index and direct GET /wiki/index.
+	$editor_set_ability = mcp_call( 'set-wiki-root', array( 'rootPageId' => $wiki_alt_root_id ) );
+	mcp_assert( true === $editor_set_ability['ok'] && $wiki_alt_root_id === $editor_set_ability['index']['rootPageId'], '#38/#415 editor-only role saves readable wiki root via set-wiki-root' );
+	$editor_get_ability = mcp_call( 'get-wiki-index' );
+	$editor_get_direct  = wp_mem_mcp_request( 'GET', '/wiki/index' );
+	mcp_assert( $wiki_alt_root_id === $editor_get_ability['rootPageId'] && 1 === $editor_get_ability['totalPages'], '#38/#415 get-wiki-index reflects root saved by editor-only role' );
+	mcp_assert( is_array( $editor_get_direct ) && $wiki_alt_root_id === (int) $editor_get_direct['rootPageId'] && 1 === (int) $editor_get_direct['totalPages'], '#38/#415 direct GET /wiki/index matches get-wiki-index for editor-only role' );
+
+	// Direct POST /wiki/root also succeeds for a readable root, then switch back to alt root via ability.
+	$editor_set_direct = wp_mem_mcp_request( 'POST', '/wiki/root', array( 'root_page_id' => $wiki_root_id ) );
+	mcp_assert( is_array( $editor_set_direct ) && true === ( $editor_set_direct['ok'] ?? false ) && $wiki_root_id === (int) ( $editor_set_direct['index']['rootPageId'] ?? 0 ), '#38/#415 editor-only role saves readable wiki root via direct POST /wiki/root' );
+	mcp_call( 'set-wiki-root', array( 'rootPageId' => $wiki_alt_root_id ) );
+
+	// Editor-only role is denied setting an inaccessible private or password-protected root; previous root stays intact.
+	foreach ( array( $priv_root_id, $pw_root_id ) as $inaccessible_root_id ) {
+		mcp_denied( 'set-wiki-root', array( 'rootPageId' => $inaccessible_root_id ), 403 );
+		$direct_denied = wp_mem_mcp_request( 'POST', '/wiki/root', array( 'root_page_id' => $inaccessible_root_id ) );
+		mcp_assert( is_wp_error( $direct_denied ) && 403 === (int) ( $direct_denied->get_error_data()['status'] ?? 0 ), '#38/#415 direct POST /wiki/root denies inaccessible root for editor-only role' );
+		mcp_assert( $wiki_alt_root_id === (int) get_option( 'wp_mem_wiki_root_page_id', 0 ), '#38/#415 denied editor-only root update leaves previous root intact' );
+	}
+
+	// 2. Creator without edit_pages: entry config exposes canCreate=true, canEditPages=false.
+	wp_set_current_user( $wiki_creator_only_id );
+	$creator_entry_cfg = wp_mem_entry_build_config();
+	mcp_assert( false === $creator_entry_cfg['canEditPages'] && true === $creator_entry_cfg['canCreate'], '#38/#415 entry config splits canEditPages=false and canCreate=true for creator-only role' );
+
+	// Denied on set-wiki-root and direct POST /wiki/root for readable root, clear (0), and inaccessible root.
+	foreach ( array( $wiki_root_id, 0, $priv_root_id, $pw_root_id ) as $attempted_root_id ) {
+		mcp_denied( 'set-wiki-root', array( 'rootPageId' => $attempted_root_id ), 403 );
+		$direct_creator_denied = wp_mem_mcp_request( 'POST', '/wiki/root', array( 'root_page_id' => $attempted_root_id ) );
+		mcp_assert( is_wp_error( $direct_creator_denied ) && 403 === (int) ( $direct_creator_denied->get_error_data()['status'] ?? 0 ), '#38/#415 direct POST /wiki/root denies creator-only role' );
+		mcp_assert( $wiki_alt_root_id === (int) get_option( 'wp_mem_wiki_root_page_id', 0 ), '#38/#415 rejected creator-only request leaves previous wiki root intact' );
+	}
+	$creator_get_ability = mcp_call( 'get-wiki-index' );
+	$creator_get_direct  = wp_mem_mcp_request( 'GET', '/wiki/index' );
+	mcp_assert( $wiki_alt_root_id === $creator_get_ability['rootPageId'] && 1 === $creator_get_ability['totalPages'], '#38/#415 get-wiki-index shows intact wiki root for creator-only role' );
+	mcp_assert( is_array( $creator_get_direct ) && $wiki_alt_root_id === (int) $creator_get_direct['rootPageId'] && 1 === (int) $creator_get_direct['totalPages'], '#38/#415 direct GET /wiki/index matches get-wiki-index for creator-only role' );
+
+	// 3. Admin sets an inaccessible private or password-protected root; both split roles have it excluded
+	//    across get-wiki-index and direct GET /wiki/index.
+	foreach ( array( $priv_root_id, $pw_root_id ) as $hidden_root_id ) {
+		wp_set_current_user( 1 );
+		mcp_call( 'set-wiki-root', array( 'rootPageId' => $hidden_root_id ) );
+		foreach ( array( $wiki_editor_only_id, $wiki_creator_only_id ) as $split_user_id ) {
+			wp_set_current_user( $split_user_id );
+			$hidden_ability = mcp_call( 'get-wiki-index' );
+			$hidden_direct  = wp_mem_mcp_request( 'GET', '/wiki/index' );
+			mcp_assert( 0 === $hidden_ability['rootPageId'] && null === $hidden_ability['rootTitle'] && 0 === $hidden_ability['totalPages'], '#38/#415 get-wiki-index excludes inaccessible root for split role' );
+			mcp_assert( is_array( $hidden_direct ) && 0 === (int) ( $hidden_direct['rootPageId'] ?? -1 ) && array_key_exists( 'rootTitle', $hidden_direct ) && null === $hidden_direct['rootTitle'] && 0 === (int) ( $hidden_direct['totalPages'] ?? -1 ), '#38/#415 direct GET /wiki/index excludes inaccessible root for split role' );
+		}
+	}
+} finally {
+	$page_post_type->cap->create_posts = $orig_create_page_cap;
+	remove_role( 'wiki_editor_no_create' );
+	remove_role( 'wiki_creator_no_edit' );
+	wp_set_current_user( 1 );
+	mcp_call( 'set-wiki-root', array( 'rootPageId' => $wiki_root_id ) );
+}
 mcp_feature( 38 );
 
 // ---------------------------------------------------------------------------
@@ -1408,4 +1572,303 @@ $commenter_help = mcp_call( 'get-workspace-help', array( 'pageId' => $view_only_
 mcp_assert( true === $commenter_help['permissions']['canDiscussCurrent'] && false === $commenter_help['permissions']['canShareCurrent'], '#39 comment grant enables Discuss in page-scoped help' );
 mcp_assert( str_contains( implode( ' ', $commenter_help['topics'][0]['steps'] ), 'Discuss' ) && ! str_contains( implode( ' ', $commenter_help['topics'][0]['steps'] ), 'use Share' ), '#39 commenter sees Discuss guidance without Share' );
 $nav_revoke( $view_only_page_id, $comment_grant_39 );
+
+// #416 — Screen- and permission-aware editing guidance across database, record, post, page, and read-only contexts.
+wp_set_current_user( 1 );
+$help_ws_db      = mcp_call( 'create-database', array( 'title' => 'Help Workspace DB', 'visibility' => 'workspace' ) );
+$help_ws_db_id   = (int) $help_ws_db['database']['id'];
+$help_ws_rec     = mcp_call( 'create-record', array( 'databaseId' => $help_ws_db_id, 'title' => 'Help Shared Record', 'visibility' => 'workspace' ) );
+$help_ws_rec_id  = (int) $help_ws_rec['record']['id'];
+$help_priv_db    = mcp_call( 'create-database', array( 'title' => 'Help Private DB', 'visibility' => 'private' ) );
+$help_priv_db_id = (int) $help_priv_db['database']['id'];
+$help_priv_rec   = mcp_call( 'create-record', array( 'databaseId' => $help_priv_db_id, 'title' => 'Help Private Record', 'visibility' => 'private' ) );
+$help_priv_rec_id = (int) $help_priv_rec['record']['id'];
+$help_post_id    = $nav_page( 'Help Public Post', '<p>Post body.</p>', array( 'post_type' => 'post', 'comment_status' => 'closed' ) );
+
+// Owner (admin) on editable database: Share allowed without Discuss or header Edit.
+$admin_db_help   = mcp_call( 'get-workspace-help', array( 'pageId' => $help_ws_db_id ) );
+$admin_db_topics = array_column( $admin_db_help['topics'], null, 'id' );
+mcp_assert( 'database' === $admin_db_help['objectType'] && true === $admin_db_help['permissions']['canEditCurrent'] && false === $admin_db_help['permissions']['canDiscussCurrent'] && true === $admin_db_help['permissions']['canShareCurrent'], '#416 owner database permissions match visible Share/edit controls without Discuss' );
+mcp_assert( 'Manage database access and guest links.' === $admin_db_topics['sharing']['summary'] && str_contains( implode( ' ', $admin_db_topics['sharing']['steps'] ), 'Use Share in the header' ) && in_array( 'wp-mem/get-page-sharing', $admin_db_topics['sharing']['abilities'], true ) && ! in_array( 'wp-mem/get-discussions', $admin_db_topics['sharing']['abilities'], true ), '#416 owner database sharing help matches Share control without discussions' );
+
+// Non-owner editor on admin's database: editable database guidance, no header Edit, no Discuss, and no Share under owner-only resharing policy.
+wp_set_current_user( 2 );
+$editor_db_help   = mcp_call( 'get-workspace-help', array( 'pageId' => $help_ws_db_id ) );
+$editor_db_topics = array_column( $editor_db_help['topics'], null, 'id' );
+$editor_db_edit   = implode( ' ', $editor_db_topics['editing']['steps'] );
+mcp_assert( 'database' === $editor_db_help['objectType'], '#416 database pageId resolves objectType=database' );
+mcp_assert( true === $editor_db_help['permissions']['canEditCurrent'] && false === $editor_db_help['permissions']['canDiscussCurrent'] && false === $editor_db_help['permissions']['canShareCurrent'], '#416 non-owner editor database permissions reflect editable access without absent Share or Discuss' );
+mcp_assert( ! str_contains( $editor_db_edit, 'Choose Edit in the page header' ), '#416 editor database help omits absent page-header Edit instruction' );
+mcp_assert( str_contains( $editor_db_edit, 'open an editable record first' ) && str_contains( $editor_db_edit, 'New record' ) && str_contains( $editor_db_edit, 'Database options' ), '#416 editor database help guides opening an editable record, New record, and Database options' );
+mcp_assert( ! array_diff( array( 'wp-mem/get-database', 'wp-mem/query-view', 'wp-mem/create-record', 'wp-mem/update-record', 'wp-mem/update-database' ), $editor_db_topics['editing']['registeredAbilities'] ), '#416 editor database help includes registered database editing abilities' );
+mcp_assert( $editor_db_topics['editing']['abilities'] === $editor_db_topics['editing']['registeredAbilities'], '#416 editor database editing abilities are all registered' );
+mcp_assert( ! in_array( 'wp-mem/update-document', $editor_db_topics['editing']['abilities'], true ) && ! in_array( 'wp-mem/insert-block', $editor_db_topics['editing']['abilities'], true ), '#416 database help excludes page block-editor write abilities' );
+mcp_assert( ! in_array( 'wp-mem/get-page-sharing', $editor_db_topics['sharing']['abilities'], true ) && ! in_array( 'wp-mem/get-discussions', $editor_db_topics['sharing']['abilities'], true ), '#416 non-owner database sharing excludes restricted Share and absent discussions' );
+
+// Searching database editing steps via query matches editing topic.
+$db_step_search = mcp_call( 'get-workspace-help', array( 'pageId' => $help_ws_db_id, 'query' => 'open an editable record' ) );
+mcp_assert( 1 === $db_step_search['total'] && 'editing' === $db_step_search['topics'][0]['id'], '#416 searching database editing step phrase returns editing topic' );
+
+// Editor on editable record, post, and page.
+$editor_rec_help  = mcp_call( 'get-workspace-help', array( 'pageId' => $help_ws_rec_id, 'topic' => 'editing' ) );
+$editor_rec_steps = implode( ' ', $editor_rec_help['topics'][0]['steps'] );
+mcp_assert( 'record' === $editor_rec_help['objectType'] && true === $editor_rec_help['permissions']['canEditCurrent'], '#416 record pageId resolves editable record context' );
+mcp_assert( str_contains( $editor_rec_steps, 'Choose Edit in the page header to update this record in the block editor, or Edit properties to change its database fields.' ), '#416 editable record help includes both Edit and Edit properties' );
+mcp_assert( in_array( 'wp-mem/update-record', $editor_rec_help['topics'][0]['registeredAbilities'], true ) && in_array( 'wp-mem/update-document', $editor_rec_help['topics'][0]['registeredAbilities'], true ) && in_array( 'wp-mem/restore-revision', $editor_rec_help['topics'][0]['registeredAbilities'], true ), '#416 editor record help includes record, document, and revision abilities' );
+
+$editor_post_help = mcp_call( 'get-workspace-help', array( 'pageId' => $help_post_id, 'topic' => 'editing' ) );
+mcp_assert( 'post' === $editor_post_help['objectType'] && str_contains( implode( ' ', $editor_post_help['topics'][0]['steps'] ), 'Choose Edit in the page header to update this post in the block editor.' ), '#416 editable post help matches post Edit header button' );
+
+$editor_page_help = mcp_call( 'get-workspace-help', array( 'pageId' => $view_only_page_id, 'topic' => 'editing' ) );
+mcp_assert( 'page' === $editor_page_help['objectType'] && str_contains( implode( ' ', $editor_page_help['topics'][0]['steps'] ), 'Choose Edit in the page header to update this page in the block editor.' ), '#416 editable page help matches page Edit header button' );
+
+// Reader on read-only database, record, and post: view-only guidance, no restricted write abilities, private DB/record denied.
+wp_set_current_user( 3 );
+$reader_db_help   = mcp_call( 'get-workspace-help', array( 'pageId' => $help_ws_db_id ) );
+$reader_db_topics = array_column( $reader_db_help['topics'], null, 'id' );
+$reader_db_edit   = implode( ' ', $reader_db_topics['editing']['steps'] );
+mcp_assert( 'database' === $reader_db_help['objectType'] && false === $reader_db_help['permissions']['canEditCurrent'] && false === $reader_db_help['permissions']['canDiscussCurrent'] && false === $reader_db_help['permissions']['canShareCurrent'], '#416 reader database help reports view-only permissions' );
+mcp_assert( str_contains( $reader_db_edit, 'This database is view-only for your account. Open a record to read it' ), '#416 reader database help describes view-only database' );
+mcp_assert( ! str_contains( $reader_db_edit, 'Choose Edit in the page header' ) && ! str_contains( $reader_db_edit, 'New record' ) && ! str_contains( $reader_db_edit, 'Edit properties' ) && ! str_contains( $reader_db_edit, 'New page' ), '#416 reader database help omits absent edit and creation actions' );
+mcp_assert( ! array_intersect( array( 'wp-mem/create-record', 'wp-mem/update-record', 'wp-mem/update-database', 'wp-mem/update-document', 'wp-mem/create-document', 'wp-mem/restore-revision' ), $reader_db_topics['editing']['abilities'] ), '#416 reader database help excludes all write abilities' );
+mcp_assert( ! in_array( 'wp-mem/get-page-sharing', $reader_db_topics['sharing']['abilities'], true ) && ! in_array( 'wp-mem/get-discussions', $reader_db_topics['sharing']['abilities'], true ), '#416 reader database sharing excludes restricted share and discussion abilities' );
+
+$reader_rec_help  = mcp_call( 'get-workspace-help', array( 'pageId' => $help_ws_rec_id, 'topic' => 'editing' ) );
+$reader_rec_steps = implode( ' ', $reader_rec_help['topics'][0]['steps'] );
+mcp_assert( 'record' === $reader_rec_help['objectType'] && false === $reader_rec_help['permissions']['canEditCurrent'], '#416 reader record help reports view-only record' );
+mcp_assert( str_contains( $reader_rec_steps, 'This record is view-only for your account.' ) && ! str_contains( $reader_rec_steps, 'Choose Edit in the page header' ) && ! str_contains( $reader_rec_steps, 'Edit properties' ), '#416 reader record help omits Edit and Edit properties' );
+mcp_assert( ! array_intersect( array( 'wp-mem/update-record', 'wp-mem/update-document', 'wp-mem/insert-block', 'wp-mem/restore-revision' ), $reader_rec_help['topics'][0]['abilities'] ), '#416 reader record help excludes write abilities' );
+
+$reader_post_help  = mcp_call( 'get-workspace-help', array( 'pageId' => $help_post_id, 'topic' => 'editing' ) );
+$reader_post_steps = implode( ' ', $reader_post_help['topics'][0]['steps'] );
+mcp_assert( 'post' === $reader_post_help['objectType'] && str_contains( $reader_post_steps, 'This post is view-only for your account.' ) && ! str_contains( $reader_post_steps, 'Choose Edit in the page header' ), '#416 reader post help describes view-only post' );
+mcp_assert( ! in_array( 'wp-mem/update-document', $reader_post_help['topics'][0]['abilities'], true ), '#416 reader post help excludes update-document' );
+
+// Denied private database and private record contexts fail closed with 403.
+mcp_denied( 'get-workspace-help', array( 'pageId' => $help_priv_db_id ), 403 );
+mcp_denied( 'get-workspace-help', array( 'pageId' => $help_priv_rec_id ), 403 );
+
+// Scoped database edit grant unlocks database/record editing guidance for reader without exposing Share, New page, or restore-revision.
+$db_edit_grant = $nav_grant( $help_ws_db_id, 3, 'edit' );
+$scoped_db_help  = mcp_call( 'get-workspace-help', array( 'pageId' => $help_ws_db_id, 'topic' => 'editing' ) );
+$scoped_db_steps = implode( ' ', $scoped_db_help['topics'][0]['steps'] );
+mcp_assert( true === $scoped_db_help['permissions']['canEditCurrent'] && false === $scoped_db_help['permissions']['canShareCurrent'] && false === $scoped_db_help['permissions']['canDiscussCurrent'], '#416 scoped database edit grant sets canEditCurrent without Share or Discuss' );
+mcp_assert( str_contains( $scoped_db_steps, 'open an editable record first' ) && str_contains( $scoped_db_steps, 'New record' ) && ! str_contains( $scoped_db_steps, 'Choose Edit in the page header' ) && ! str_contains( $scoped_db_steps, 'New page' ), '#416 scoped database editor help matches database controls without page creation' );
+mcp_assert( in_array( 'wp-mem/create-record', $scoped_db_help['topics'][0]['registeredAbilities'], true ) && ! in_array( 'wp-mem/create-document', $scoped_db_help['topics'][0]['abilities'], true ) && ! in_array( 'wp-mem/update-document', $scoped_db_help['topics'][0]['abilities'], true ), '#416 scoped database editor help limits abilities to database record writes' );
+
+$scoped_rec_help  = mcp_call( 'get-workspace-help', array( 'pageId' => $help_ws_rec_id, 'topic' => 'editing' ) );
+$scoped_rec_steps = implode( ' ', $scoped_rec_help['topics'][0]['steps'] );
+mcp_assert( true === $scoped_rec_help['permissions']['canEditCurrent'] && str_contains( $scoped_rec_steps, 'Choose Edit in the page header to update this record in the block editor, or Edit properties to change its database fields.' ), '#416 scoped database editor sees Edit and Edit properties on editable record' );
+mcp_assert( in_array( 'wp-mem/update-record', $scoped_rec_help['topics'][0]['registeredAbilities'], true ) && in_array( 'wp-mem/update-document', $scoped_rec_help['topics'][0]['registeredAbilities'], true ) && ! in_array( 'wp-mem/restore-revision', $scoped_rec_help['topics'][0]['abilities'], true ), '#416 scoped record editor omits core-only restore-revision ability' );
+
+$nav_revoke( $help_ws_db_id, $db_edit_grant );
+$revoked_db_help = mcp_call( 'get-workspace-help', array( 'pageId' => $help_ws_db_id, 'topic' => 'editing' ) );
+mcp_assert( false === $revoked_db_help['permissions']['canEditCurrent'] && str_contains( implode( ' ', $revoked_db_help['topics'][0]['steps'] ), 'This database is view-only for your account.' ), '#416 revoking scoped database grant restores view-only help guidance' );
+
+// Writer with site-wide edit_pages viewing another owner's read-only page and database gets view-only current-screen guidance without write abilities for the target.
+wp_set_current_user( $writer_id );
+$writer_ro_page  = mcp_call( 'get-workspace-help', array( 'pageId' => $eng_id, 'topic' => 'editing' ) );
+$writer_ro_steps = implode( ' ', $writer_ro_page['topics'][0]['steps'] );
+mcp_assert( true === $writer_ro_page['permissions']['canEditPages'] && false === $writer_ro_page['permissions']['canEditCurrent'], '#416 page_writer on another owner page has canEditPages=true and canEditCurrent=false' );
+mcp_assert( str_contains( $writer_ro_steps, 'This page is view-only for your account.' ) && ! str_contains( $writer_ro_steps, 'Choose Edit in the page header' ), '#416 page_writer on view-only page sees view-only step without absent Edit instruction' );
+mcp_assert( in_array( 'wp-mem/create-document', $writer_ro_page['topics'][0]['registeredAbilities'], true ) && ! array_intersect( array( 'wp-mem/update-document', 'wp-mem/insert-block', 'wp-mem/format-inline-text', 'wp-mem/restore-revision' ), $writer_ro_page['topics'][0]['abilities'] ), '#416 page_writer on view-only page keeps create-document while omitting restricted edit abilities' );
+
+$writer_ro_db = mcp_call( 'get-workspace-help', array( 'pageId' => $help_ws_db_id, 'topic' => 'editing' ) );
+mcp_assert( false === $writer_ro_db['permissions']['canEditCurrent'] && str_contains( implode( ' ', $writer_ro_db['topics'][0]['steps'] ), 'This database is view-only for your account.' ) && ! in_array( 'wp-mem/create-record', $writer_ro_db['topics'][0]['abilities'], true ), '#416 page_writer on read-only workspace database sees view-only database guidance without create-record' );
 mcp_feature( 39 );
+
+// ---------------------------------------------------------------------------
+// #31 (#414) — Pinned database records persist outside the page tree and
+// enforce both record and database permissions across REST and MCP
+// ---------------------------------------------------------------------------
+wp_set_current_user( 1 );
+$fav_page_414 = $nav_page( 'Favorite Guide 414', '<p>Ordinary page pinned alongside records.</p>' );
+$fav_db_res   = mcp_call( 'create-database', array( 'title' => 'Ops Queue 414', 'visibility' => 'private' ) );
+$fav_db_id    = (int) $fav_db_res['database']['id'];
+mcp_assert( $fav_db_id > 0, '#31 (#414) private database fixture created' );
+
+$fav_priv_rec_res = mcp_call(
+	'create-record',
+	array(
+		'databaseId' => $fav_db_id,
+		'title'      => 'Private Escalation 414',
+		'visibility' => 'private',
+	)
+);
+$fav_priv_rec_id = (int) $fav_priv_rec_res['record']['id'];
+
+$fav_shared_rec_res = mcp_call(
+	'create-record',
+	array(
+		'databaseId' => $fav_db_id,
+		'title'      => 'Shared Triage 414',
+		'visibility' => 'workspace',
+	)
+);
+$fav_shared_rec_id = (int) $fav_shared_rec_res['record']['id'];
+
+$fav_trash_rec_res = mcp_call(
+	'create-record',
+	array(
+		'databaseId' => $fav_db_id,
+		'title'      => 'Disposable Row 414',
+		'visibility' => 'workspace',
+	)
+);
+$fav_trash_rec_id = (int) $fav_trash_rec_res['record']['id'];
+
+mcp_assert(
+	$fav_priv_rec_id > 0 && $fav_shared_rec_id > 0 && $fav_trash_rec_id > 0,
+	'#31 (#414) database record fixtures created'
+);
+
+// Databases themselves are not document favorites.
+mcp_denied( 'pin-page', array( 'pageId' => $fav_db_id, 'pinned' => true ), 403 );
+
+// Admin pins ordinary page then private record; duplicate pin preserves order.
+$admin_pin_page = mcp_call( 'pin-page', array( 'pageId' => $fav_page_414, 'pinned' => true ) );
+$admin_pin_rec  = mcp_call( 'pin-page', array( 'pageId' => $fav_priv_rec_id, 'pinned' => true ) );
+$admin_pin_dup  = mcp_call( 'pin-page', array( 'pageId' => $fav_priv_rec_id, 'pinned' => true ) );
+mcp_assert( $admin_pin_dup['pins'] === $admin_pin_rec['pins'], '#31 (#414) duplicate record pin is idempotent' );
+
+$admin_tree_mcp  = mcp_call( 'get-tree' );
+$admin_tree_rest = wp_mem_mcp_request( 'GET', '/tree' );
+mcp_assert( ! is_wp_error( $admin_tree_rest ), '#31 (#414) direct REST /tree succeeds for admin' );
+mcp_assert( $admin_tree_mcp['pins'] === $admin_tree_rest['pins'], '#31 (#414) admin MCP and REST tree pins agree' );
+mcp_assert( $admin_tree_mcp['pinItems'] === $admin_tree_rest['pinItems'], '#31 (#414) admin MCP and REST pinItems agree' );
+mcp_assert(
+	in_array( $fav_priv_rec_id, $admin_tree_mcp['pins'], true )
+	&& array_search( $fav_page_414, $admin_tree_mcp['pins'], true ) < array_search( $fav_priv_rec_id, $admin_tree_mcp['pins'], true ),
+	'#31 (#414) pinned database record stays in Favorites in chosen order on fresh get-tree'
+);
+$admin_pin_by_id = array_column( $admin_tree_mcp['pinItems'], null, 'id' );
+mcp_assert(
+	isset( $admin_pin_by_id[ $fav_priv_rec_id ] )
+	&& 'wp_mem_record' === ( $admin_pin_by_id[ $fav_priv_rec_id ]['postType'] ?? '' )
+	&& 'Private Escalation 414' === ( $admin_pin_by_id[ $fav_priv_rec_id ]['title'] ?? '' ),
+	'#31 (#414) pinned database record resolves hydrated pinItem metadata'
+);
+mcp_assert(
+	! in_array( $fav_priv_rec_id, $nav_ids( $admin_tree_mcp['pages'] ), true )
+	&& ! in_array( $fav_priv_rec_id, $nav_ids( $admin_tree_mcp['sections']['personal'] ), true )
+	&& ! in_array( $fav_priv_rec_id, $nav_ids( $admin_tree_mcp['sections']['shared'] ), true ),
+	'#31 (#414) pinned database records stay out of the page tree'
+);
+
+// Reader denied writes when missing database access, record access, or both.
+wp_set_current_user( 3 );
+mcp_denied( 'pin-page', array( 'pageId' => $fav_priv_rec_id, 'pinned' => true ), 403 );
+mcp_denied( 'pin-page', array( 'pageId' => $fav_shared_rec_id, 'pinned' => true ), 403 );
+
+// Grant database only -> private record still denied, workspace record becomes readable.
+$reader_db_grant_414 = $nav_grant( $fav_db_id, 3, 'view' );
+wp_set_current_user( 3 );
+mcp_denied( 'pin-page', array( 'pageId' => $fav_priv_rec_id, 'pinned' => true ), 403 );
+
+// Revoke database, grant private record only -> record still denied without parent database access.
+$nav_revoke( $fav_db_id, $reader_db_grant_414 );
+$reader_rec_grant_414 = $nav_grant( $fav_priv_rec_id, 3, 'view' );
+wp_set_current_user( 3 );
+mcp_denied( 'pin-page', array( 'pageId' => $fav_priv_rec_id, 'pinned' => true ), 403 );
+
+// Restore database grant so Reader has both database and record access.
+$reader_db_grant_414 = $nav_grant( $fav_db_id, 3, 'view' );
+wp_set_current_user( 3 );
+mcp_call( 'pin-page', array( 'pageId' => $fav_page_414, 'pinned' => true ) );
+mcp_call( 'pin-page', array( 'pageId' => $fav_priv_rec_id, 'pinned' => true ) );
+mcp_call( 'pin-page', array( 'pageId' => $fav_shared_rec_id, 'pinned' => true ) );
+mcp_call( 'pin-page', array( 'pageId' => $fav_trash_rec_id, 'pinned' => true ) );
+
+$reader_tree_before_mcp  = mcp_call( 'get-tree' );
+$reader_tree_before_rest = wp_mem_mcp_request( 'GET', '/tree' );
+mcp_assert( ! is_wp_error( $reader_tree_before_rest ), '#31 (#414) direct REST /tree succeeds for reader' );
+mcp_assert( $reader_tree_before_mcp['pins'] === $reader_tree_before_rest['pins'], '#31 (#414) reader MCP and REST tree pins agree' );
+mcp_assert( $reader_tree_before_mcp['pinItems'] === $reader_tree_before_rest['pinItems'], '#31 (#414) reader MCP and REST pinItems agree' );
+$reader_tail = array_slice( $reader_tree_before_mcp['pins'], -4 );
+mcp_assert(
+	$reader_tail === array( $fav_page_414, $fav_priv_rec_id, $fav_shared_rec_id, $fav_trash_rec_id ),
+	'#31 (#414) reader mixed page and record favorites persist in chosen order'
+);
+mcp_assert(
+	! in_array( $fav_priv_rec_id, $nav_ids( $reader_tree_before_mcp['pages'] ), true )
+	&& ! in_array( $fav_shared_rec_id, $nav_ids( $reader_tree_before_mcp['pages'] ), true ),
+	'#31 (#414) reader records stay out of page tree'
+);
+
+// Trashing a pinned record removes it without affecting remaining pins.
+wp_set_current_user( 1 );
+wp_trash_post( $fav_trash_rec_id );
+wp_set_current_user( 3 );
+$reader_after_trash = mcp_call( 'get-tree' );
+mcp_assert( ! in_array( $fav_trash_rec_id, $reader_after_trash['pins'], true ), '#31 (#414) trashed record disappears from favorites' );
+mcp_assert( ! str_contains( wp_json_encode( $reader_after_trash ), 'Disposable Row 414' ), '#31 (#414) trashed record title never leaks' );
+
+// Revocation path 1: revoke record grant only (keep database grant).
+$nav_revoke( $fav_priv_rec_id, $reader_rec_grant_414 );
+wp_set_current_user( 3 );
+$reader_after_rec_revoke_mcp  = mcp_call( 'get-tree' );
+$reader_after_rec_revoke_rest = wp_mem_mcp_request( 'GET', '/tree' );
+mcp_assert( $reader_after_rec_revoke_mcp['pins'] === $reader_after_rec_revoke_rest['pins'], '#31 (#414) MCP and REST agree after record revocation' );
+mcp_assert( ! in_array( $fav_priv_rec_id, $reader_after_rec_revoke_mcp['pins'], true ), '#31 (#414) record revocation removes record pin' );
+mcp_assert( ! str_contains( wp_json_encode( $reader_after_rec_revoke_mcp ), 'Private Escalation 414' ), '#31 (#414) revoked record title never leaks in MCP' );
+mcp_assert( ! str_contains( wp_json_encode( $reader_after_rec_revoke_rest ), 'Private Escalation 414' ), '#31 (#414) revoked record title never leaks in REST' );
+mcp_assert(
+	in_array( $fav_page_414, $reader_after_rec_revoke_mcp['pins'], true )
+	&& in_array( $fav_shared_rec_id, $reader_after_rec_revoke_mcp['pins'], true ),
+	'#31 (#414) record revocation preserves remaining accessible pins'
+);
+mcp_denied( 'pin-page', array( 'pageId' => $fav_priv_rec_id, 'pinned' => true ), 403 );
+
+// Admin's pinned record remains untouched; restoring reader's record grant does not expose admin's pins or resurrect the revoked pin.
+wp_set_current_user( 1 );
+mcp_assert( in_array( $fav_priv_rec_id, mcp_call( 'get-tree' )['pins'], true ), '#31 (#414) admin pin isolated from reader record revocation' );
+$reader_rec_grant_414 = $nav_grant( $fav_priv_rec_id, 3, 'view' );
+wp_set_current_user( 3 );
+$reader_after_rec_restore = mcp_call( 'get-tree' );
+mcp_assert( ! in_array( $fav_priv_rec_id, $reader_after_rec_restore['pins'], true ), '#31 (#414) restored record grant does not resurrect removed pin or expose admin pin' );
+mcp_call( 'pin-page', array( 'pageId' => $fav_priv_rec_id, 'pinned' => true ) );
+mcp_assert( in_array( $fav_priv_rec_id, mcp_call( 'get-tree' )['pins'], true ), '#31 (#414) reader can re-pin record after grant restoration' );
+
+// Revocation path 2: revoke database grant only (keep direct record grant).
+$nav_revoke( $fav_db_id, $reader_db_grant_414 );
+wp_set_current_user( 3 );
+$reader_after_db_revoke_mcp  = mcp_call( 'get-tree' );
+$reader_after_db_revoke_rest = wp_mem_mcp_request( 'GET', '/tree' );
+mcp_assert( $reader_after_db_revoke_mcp['pins'] === $reader_after_db_revoke_rest['pins'], '#31 (#414) MCP and REST agree after database revocation' );
+mcp_assert(
+	! in_array( $fav_priv_rec_id, $reader_after_db_revoke_mcp['pins'], true )
+	&& ! in_array( $fav_shared_rec_id, $reader_after_db_revoke_mcp['pins'], true ),
+	'#31 (#414) database revocation removes all pinned records from that database'
+);
+mcp_assert(
+	! str_contains( wp_json_encode( $reader_after_db_revoke_mcp ), 'Private Escalation 414' )
+	&& ! str_contains( wp_json_encode( $reader_after_db_revoke_mcp ), 'Shared Triage 414' )
+	&& ! str_contains( wp_json_encode( $reader_after_db_revoke_rest ), 'Private Escalation 414' )
+	&& ! str_contains( wp_json_encode( $reader_after_db_revoke_rest ), 'Shared Triage 414' ),
+	'#31 (#414) revoked database record titles never leak'
+);
+mcp_assert( in_array( $fav_page_414, $reader_after_db_revoke_mcp['pins'], true ), '#31 (#414) database revocation keeps ordinary page pin' );
+mcp_denied( 'pin-page', array( 'pageId' => $fav_priv_rec_id, 'pinned' => true ), 403 );
+mcp_denied( 'pin-page', array( 'pageId' => $fav_shared_rec_id, 'pinned' => true ), 403 );
+
+// Admin's pin remains intact; restoring database grant does not expose admin's pins.
+wp_set_current_user( 1 );
+mcp_assert( in_array( $fav_priv_rec_id, mcp_call( 'get-tree' )['pins'], true ), '#31 (#414) admin pin isolated from reader database revocation' );
+$reader_db_grant_414 = $nav_grant( $fav_db_id, 3, 'view' );
+wp_set_current_user( 3 );
+$reader_after_db_restore = mcp_call( 'get-tree' );
+mcp_assert(
+	! in_array( $fav_priv_rec_id, $reader_after_db_restore['pins'], true )
+	&& ! in_array( $fav_shared_rec_id, $reader_after_db_restore['pins'], true ),
+	'#31 (#414) restored database grant does not expose admin pins or resurrect removed pins'
+);
+
+// Unpinning a record removes only the actor's pin and leaves the underlying record intact.
+wp_set_current_user( 1 );
+$admin_unpin = mcp_call( 'pin-page', array( 'pageId' => $fav_priv_rec_id, 'pinned' => false ) );
+mcp_assert( ! in_array( $fav_priv_rec_id, $admin_unpin['pins'], true ), '#31 (#414) admin unpin removes record from pin-page response' );
+mcp_assert( ! in_array( $fav_priv_rec_id, mcp_call( 'get-tree' )['pins'], true ), '#31 (#414) admin unpin persists across get-tree' );
+$intact_record = mcp_call( 'get-record', array( 'databaseId' => $fav_db_id, 'recordId' => $fav_priv_rec_id ) );
+mcp_assert( 'Private Escalation 414' === ( $intact_record['record']['title'] ?? '' ), '#31 (#414) unpinning leaves underlying record intact' );
+$nav_revoke( $fav_priv_rec_id, $reader_rec_grant_414 );
+$nav_revoke( $fav_db_id, $reader_db_grant_414 );

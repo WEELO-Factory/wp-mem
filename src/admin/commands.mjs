@@ -518,12 +518,57 @@ export function activeSearchFilters(params = {}, authors = []) {
 }
 
 /**
- * Build permission-safe empty-search recovery options for workspace search (#385).
+ * Map one server search-recovery suggestion to a valid, permission-checked workspace action (#385, #418).
  *
- * Offers broadening, browsing accessible knowledge, and obtaining missing material
- * without disclosing restricted titles or altering Quick capture / notifications.
+ * Returns null for unrecognized or disallowed destinations so Search never renders unavailable actions.
  *
- * @param {{ query?: string, filters?: object, accessiblePages?: Array<object>, accessibleDatabases?: Array<object>, canCreate?: boolean, workspaceEmpty?: boolean }} input
+ * @param {object|null|undefined} suggestion
+ * @param {{ hasFilters?: boolean, hasQuery?: boolean, canCreate?: boolean, canBrowseDatabases?: boolean, canBrowseWiki?: boolean }} options
+ * @returns {{ id: string, label: string } | null}
+ */
+export function mapSearchRecoverySuggestion(
+    suggestion,
+    {
+        hasFilters = false,
+        hasQuery = false,
+        canCreate = false,
+        canBrowseDatabases = true,
+        canBrowseWiki = true,
+    } = {}
+) {
+    if (!suggestion || typeof suggestion !== 'object') {
+        return null;
+    }
+
+    const id = typeof suggestion.id === 'string' ? suggestion.id.trim() : '';
+    switch (id) {
+        case 'clear-filters':
+            return hasFilters ? { id: 'clear-filters', label: 'Search without filters' } : null;
+        case 'clear-query':
+            return hasQuery ? { id: 'clear-query', label: 'Show all accessible items' } : null;
+        case 'browse-pages':
+            return { id: 'home', label: 'Browse Home' };
+        case 'browse-databases':
+            return canBrowseDatabases ? { id: 'databases', label: 'Browse databases' } : null;
+        case 'browse-wiki':
+            return canBrowseWiki ? { id: 'wiki', label: 'Browse Team Wiki' } : null;
+        case 'create-page':
+            return canCreate ? { id: 'new', label: 'Start a new page' } : null;
+        case 'help':
+            return { id: 'help', label: 'Open Workspace help' };
+        default:
+            return null;
+    }
+}
+
+/**
+ * Build permission-safe empty-search recovery options for workspace search (#385, #418).
+ *
+ * Uses permission-filtered server recovery suggestions when available, maps them to safe
+ * workspace destinations without duplicates, and preserves local recovery when the server
+ * payload is unavailable. Never discloses restricted titles or alters Quick capture / notifications.
+ *
+ * @param {{ query?: string, filters?: object, accessiblePages?: Array<object>, accessibleDatabases?: Array<object>, canCreate?: boolean, canBrowseDatabases?: boolean, canBrowseWiki?: boolean, workspaceEmpty?: boolean, serverRecovery?: object|null, existingActionIds?: Iterable<string> }} input
  * @returns {{ reason: 'workspace_empty'|'filters_active'|'query_no_match', message: string, actions: Array<{ id: string, label: string }>, suggestedPages: Array<object> }}
  */
 export function buildSearchRecovery({
@@ -532,7 +577,11 @@ export function buildSearchRecovery({
     accessiblePages = [],
     accessibleDatabases = [],
     canCreate = false,
+    canBrowseDatabases = true,
+    canBrowseWiki = true,
     workspaceEmpty = false,
+    serverRecovery = null,
+    existingActionIds = [],
 } = {}) {
     const normalizedQuery = typeof query === 'string' ? query.trim() : '';
     const hasFilters = Boolean(
@@ -543,35 +592,74 @@ export function buildSearchRecovery({
     );
     const pages = Array.isArray(accessiblePages) ? accessiblePages.filter((p) => p && p.id) : [];
     const databases = Array.isArray(accessibleDatabases) ? accessibleDatabases.filter((d) => d && d.id) : [];
-    const empty = Boolean(workspaceEmpty) || (pages.length === 0 && databases.length === 0);
+    const hasServerRecovery = Boolean(
+        serverRecovery && typeof serverRecovery === 'object' && Array.isArray(serverRecovery.suggestions)
+    );
+    const serverEmpty = hasServerRecovery && serverRecovery.reason === 'workspace_empty';
+    const empty =
+        Boolean(workspaceEmpty) ||
+        serverEmpty ||
+        (!hasServerRecovery && pages.length === 0 && databases.length === 0);
 
+    const seen = new Set();
+    if (existingActionIds && typeof existingActionIds[Symbol.iterator] === 'function') {
+        for (const id of existingActionIds) {
+            if (typeof id === 'string' && id.trim()) {
+                seen.add(id.trim());
+            }
+        }
+    }
+
+    const actions = [];
+    const pushUnique = (action) => {
+        if (!action || !action.id || seen.has(action.id)) {
+            return;
+        }
+        seen.add(action.id);
+        actions.push(action);
+    };
+
+    if (hasServerRecovery) {
+        const options = {
+            hasFilters,
+            hasQuery: Boolean(normalizedQuery),
+            canCreate: Boolean(canCreate),
+            canBrowseDatabases: Boolean(canBrowseDatabases),
+            canBrowseWiki: Boolean(canBrowseWiki),
+        };
+        for (const suggestion of serverRecovery.suggestions) {
+            pushUnique(mapSearchRecoverySuggestion(suggestion, options));
+        }
+    } else {
+        if (hasFilters) {
+            pushUnique({ id: 'clear-filters', label: 'Search without filters' });
+        }
+        if (normalizedQuery) {
+            pushUnique({ id: 'clear-query', label: 'Show all accessible items' });
+        }
+        pushUnique({ id: 'home', label: 'Browse Home' });
+        if (canBrowseDatabases && databases.length > 0) {
+            pushUnique({ id: 'databases', label: 'Browse databases' });
+        }
+        if (canCreate) {
+            pushUnique({ id: 'new', label: 'Start a new page' });
+        }
+        pushUnique({ id: 'help', label: 'Open Workspace help' });
+    }
+
+    const hasWikiAction = actions.some((action) => action.id === 'wiki');
     let reason = 'query_no_match';
-    let message =
-        'Try broader terms, browse accessible pages, or ask the page owner or a site administrator if material has not been shared with you yet.';
+    let message = hasWikiAction
+        ? 'Try broader terms, browse accessible pages or Team Wiki, or ask the page owner or a site administrator if material has not been shared with you yet.'
+        : 'Try broader terms, browse accessible pages, or ask the page owner or a site administrator if material has not been shared with you yet.';
 
     if (empty) {
         reason = 'workspace_empty';
         message = sharedPageGuidance + ' ' + databaseAccessGuidance;
-    } else if (hasFilters) {
+    } else if (hasFilters || (hasServerRecovery && serverRecovery.reason === 'filters_active')) {
         reason = 'filters_active';
         message = 'Active filters may be hiding matches. Broaden the search or browse accessible pages below.';
     }
-
-    const actions = [];
-    if (hasFilters) {
-        actions.push({ id: 'clear-filters', label: 'Search without filters' });
-    }
-    if (normalizedQuery) {
-        actions.push({ id: 'clear-query', label: 'Show all accessible items' });
-    }
-    actions.push({ id: 'home', label: 'Browse Home' });
-    if (databases.length > 0) {
-        actions.push({ id: 'databases', label: 'Browse databases' });
-    }
-    if (canCreate) {
-        actions.push({ id: 'new', label: 'Start a new page' });
-    }
-    actions.push({ id: 'help', label: 'Open Workspace help' });
 
     const suggestedPages = normalizedQuery || hasFilters ? pages.slice(0, 3) : [];
 
@@ -626,9 +714,79 @@ export function filterHelpTopics(topics, query) {
 }
 
 /**
- * Build in-product help topics accurately describing visible workspace controls (#39).
+ * Derive screen- and permission-aware Help context from the active workspace
+ * route, header object, and loaded sharing controls (#39, #416).
  *
- * @param {{ canCreate?: boolean, canCreatePost?: boolean, canEditPages?: boolean, modules?: string[], isMac?: boolean, pageContext?: { isDatabase?: boolean, canEdit?: boolean, canDiscuss?: boolean, canShare?: boolean } | null }} options
+ * @param {{ route?: { view?: string } | null, header?: { page?: object | null, database?: object | null } | null, pageAccess?: { hasPage?: boolean, isDatabase?: boolean, isRecord?: boolean, loaded?: boolean, controls?: { edit?: boolean, discuss?: boolean, share?: boolean } | null } | null }} state
+ */
+export function buildHelpPageContext({ route = null, header = null, pageAccess = null } = {}) {
+    const view = typeof route?.view === 'string' ? route.view : '';
+    const page = header?.page && typeof header.page === 'object' ? header.page : null;
+    const database = !page && header?.database && typeof header.database === 'object' ? header.database : null;
+    const accessLoaded = Boolean(pageAccess?.loaded);
+    const controls = pageAccess?.controls || null;
+
+    if (view === 'database' || database || pageAccess?.isDatabase) {
+        const canEdit =
+            accessLoaded && controls
+                ? Boolean(controls.edit) && (database ? Boolean(database.canEdit) : true)
+                : Boolean(database?.canEdit ?? controls?.edit);
+        const canCreateRecord =
+            database && database.canCreateRecord !== undefined ? Boolean(database.canCreateRecord) && canEdit : canEdit;
+        return {
+            objectType: 'database',
+            isDatabase: true,
+            isRecord: false,
+            mode: 'view',
+            canEdit,
+            canCreateRecord,
+            canDiscuss: false,
+            canShare: Boolean(controls?.share),
+        };
+    }
+
+    if (view === 'new' || view === 'new-post') {
+        return {
+            objectType: view === 'new-post' ? 'post' : 'page',
+            isDatabase: false,
+            isRecord: false,
+            mode: 'create',
+            canEdit: true,
+            canCreateRecord: false,
+            canDiscuss: false,
+            canShare: false,
+        };
+    }
+
+    if (page || pageAccess?.hasPage) {
+        const isRecord = Boolean(page?.isRecord || page?.postType === 'wp_mem_record' || pageAccess?.isRecord);
+        const objectType = isRecord ? 'record' : page?.postType === 'post' ? 'post' : 'page';
+        const mode = view === 'edit' ? 'edit' : 'read';
+        const canEdit =
+            mode === 'edit'
+                ? true
+                : accessLoaded && controls
+                  ? Boolean(controls.edit) && page?.canEdit !== false
+                  : Boolean(page?.canEdit ?? controls?.edit);
+        return {
+            objectType,
+            isDatabase: false,
+            isRecord,
+            mode,
+            canEdit,
+            canCreateRecord: false,
+            canDiscuss: Boolean(controls?.discuss),
+            canShare: Boolean(controls?.share),
+        };
+    }
+
+    return null;
+}
+
+/**
+ * Build in-product help topics accurately describing visible workspace controls (#39, #416).
+ *
+ * @param {{ canCreate?: boolean, canCreatePost?: boolean, canEditPages?: boolean, modules?: string[], isMac?: boolean, pageContext?: { objectType?: 'page'|'post'|'record'|'database', isDatabase?: boolean, isRecord?: boolean, mode?: 'read'|'edit'|'create'|'view', canEdit?: boolean, canCreateRecord?: boolean, canDiscuss?: boolean, canShare?: boolean } | null }} options
  */
 export function buildHelpTopics(options = {}) {
     const canCreate = Boolean(options.canCreate);
@@ -639,25 +797,93 @@ export function buildHelpTopics(options = {}) {
     const shiftMod = options.isMac ? '⌘⇧' : 'Ctrl+Shift+';
     const pageContext = options.pageContext && typeof options.pageContext === 'object' ? options.pageContext : null;
 
+    const isDatabase = Boolean(pageContext && (pageContext.isDatabase || pageContext.objectType === 'database'));
+    const isRecord = Boolean(pageContext && !isDatabase && (pageContext.isRecord || pageContext.objectType === 'record'));
+    const objectType = pageContext
+        ? isDatabase
+            ? 'database'
+            : isRecord
+              ? 'record'
+              : pageContext.objectType === 'post'
+                ? 'post'
+                : 'page'
+        : null;
+    const mode = pageContext
+        ? pageContext.mode === 'edit' || pageContext.mode === 'create'
+            ? pageContext.mode
+            : isDatabase
+              ? 'view'
+              : 'read'
+        : null;
+
     const canEditCurrent = pageContext ? Boolean(pageContext.canEdit) : canEditPages;
-    const canDiscussCurrent = pageContext ? Boolean(pageContext.canDiscuss) : canEditPages;
+    const canCreateRecordCurrent = isDatabase
+        ? pageContext.canCreateRecord !== undefined
+            ? Boolean(pageContext.canCreateRecord)
+            : canEditCurrent
+        : false;
+    const canDiscussCurrent = pageContext ? !isDatabase && Boolean(pageContext.canDiscuss) : canEditPages;
     const canShareCurrent = pageContext ? Boolean(pageContext.canShare) : canEditPages;
 
     const hasDatabases = modules.length === 0 || modules.includes('databases');
     const hasSharing = modules.length === 0 || modules.includes('sharing');
     const hasTransfer = modules.length === 0 || modules.includes('transfer');
 
+    const screenEditingSteps = [];
+    if (pageContext) {
+        if (isDatabase) {
+            if (canEditCurrent) {
+                screenEditingSteps.push(
+                    'To edit content from a database, open an editable record first—the record header includes Edit for the block editor, and Edit properties updates its fields.'
+                );
+                if (canCreateRecordCurrent) {
+                    screenEditingSteps.push(
+                        'Use New record on this database to add a row, or open Database options for settings and templates.'
+                    );
+                }
+            } else {
+                screenEditingSteps.push(
+                    'This database is view-only for your account. Open a record to read it; when you have permission to change a record, its header includes Edit.'
+                );
+            }
+        } else if (mode === 'create') {
+            screenEditingSteps.push(
+                `You are creating a new ${objectType === 'post' ? 'post' : 'page'} in the block editor. Choose Save in the page header when you are ready to save it.`
+            );
+        } else if (mode === 'edit') {
+            screenEditingSteps.push(
+                `You are editing this ${objectType} in the block editor. Choose Save in the page header to save your changes, or Read to return to reading view.`
+            );
+        } else if (canEditCurrent) {
+            if (isRecord) {
+                screenEditingSteps.push(
+                    'Choose Edit in the page header to update this record in the block editor, or Edit properties to change its database fields.'
+                );
+            } else {
+                screenEditingSteps.push(
+                    `Choose Edit in the page header to update this ${objectType} in the block editor.`
+                );
+            }
+        } else {
+            screenEditingSteps.push(
+                `This ${objectType} is view-only for your account. When you have permission to change an item, its page header includes Edit.`
+            );
+        }
+    } else if (canEditPages) {
+        screenEditingSteps.push(
+            'Open a page, post, or database record to work on it. When you have permission to change an item, its page header includes Edit.'
+        );
+    } else {
+        screenEditingSteps.push(
+            'You have read-only access by default. When you have permission to change an item, its page header includes Edit.'
+        );
+    }
+
     const editingSteps = [
         'Open a page or post from the sidebar, Favorites, Recent, or Search.',
         ...(canCreate ? ['Choose New page to start a page in the block editor.'] : []),
         ...(canCreatePost ? ['Choose New post to start a post in the block editor.'] : []),
-        pageContext
-            ? canEditCurrent
-                ? 'Choose Edit in the page header to update this item in the block editor.'
-                : 'This item is view-only for your account. When you have permission to change an item, its toolbar includes Edit.'
-            : canEditPages
-              ? 'When you have permission to change an item, its toolbar includes Edit.'
-              : 'You have read-only access by default. When you have permission to change an item, its toolbar includes Edit.',
+        ...screenEditingSteps,
         ...(canCreate || canCreatePost || canEditPages
             ? [
                   'New posts and pages publish privately. Choose Public in the WordPress visibility settings to let visitors read them.',
@@ -669,11 +895,27 @@ export function buildHelpTopics(options = {}) {
         {
             id: 'editing',
             title: 'Editing pages and posts',
-            summary:
-                canCreate || canCreatePost || canEditCurrent
-                    ? 'Work with pages and posts without leaving the workspace.'
-                    : 'Read accessible pages and posts in the workspace.',
-            keywords: ['edit', 'write', 'draft', 'publish', 'block', 'page', 'post', 'create', 'new', 'read'],
+            summary: isDatabase
+                ? canEditCurrent
+                    ? 'Work with database records, pages, and posts without leaving the workspace.'
+                    : 'Read accessible databases, records, pages, and posts in the workspace.'
+                : canCreate || canCreatePost || canEditCurrent
+                  ? 'Work with pages and posts without leaving the workspace.'
+                  : 'Read accessible pages and posts in the workspace.',
+            keywords: [
+                'edit',
+                'write',
+                'draft',
+                'publish',
+                'block',
+                'page',
+                'post',
+                'record',
+                'database',
+                'create',
+                'new',
+                'read',
+            ],
             steps: editingSteps,
         },
         {
@@ -731,7 +973,9 @@ export function buildHelpTopics(options = {}) {
             id: 'sharing',
             title: 'Sharing and discussions',
             summary: canShareCurrent
-                ? 'Manage page access, guest links, and page discussions.'
+                ? isDatabase
+                    ? 'Manage database access and guest links.'
+                    : 'Manage page access, guest links, and page discussions.'
                 : canDiscussCurrent
                   ? 'Find pages sent to you and join page discussions.'
                   : 'Find pages and databases you can access and review updates in Inbox.',
