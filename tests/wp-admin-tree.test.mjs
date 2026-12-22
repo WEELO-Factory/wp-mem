@@ -306,6 +306,123 @@ test('#31 favoriteRows tracks active selection and setPinState handles idempoten
     assert.deepEqual(setPinState(unpinnedOnce, 10, false, visible), [11]);
 });
 
+test('#31 (#414) database records resolve in Favorites outside the page tree and drop on deletion, record revocation, or database revocation', () => {
+    const phpResult = runPhp(
+        '../includes/tree.php',
+        `
+        class WP_Post {
+            public $ID;
+            public $post_type;
+            public $post_title;
+            public $post_status;
+            public $post_author;
+            public $post_password = '';
+            public $post_parent = 0;
+            public $menu_order = 0;
+            public function __construct(array $props) {
+                foreach ($props as $k => $v) {
+                    $this->$k = $v;
+                }
+            }
+        }
+        define('WP_MEM_DOCUMENT_TYPES', ['page', 'post', 'wp_mem_record']);
+        function wp_strip_all_tags($s) { return strip_tags((string) $s); }
+        function get_post_meta($id, $key, $single = false) { return ''; }
+        function apply_filters($tag, $value) { return $value; }
+        function user_can() { return false; }
+
+        $posts = [];
+        foreach ($input['posts'] as $entry) {
+            $posts[$entry['ID']] = new WP_Post($entry);
+        }
+        $allowedRecords = array_flip($input['allowedRecordIds']);
+        $allowedDbs = array_flip($input['allowedDbIds']);
+        $recordDbMap = $input['recordDbMap'];
+
+        $reconciled = wp_mem_tree_reconcile_pins(
+            $input['rawPins'],
+            static function ($id) use ($posts, $allowedRecords, $allowedDbs, $recordDbMap) {
+                if (!isset($posts[$id])) {
+                    return null;
+                }
+                $post = $posts[$id];
+                if ($post->post_status === 'trash') {
+                    return null;
+                }
+                if ($post->post_type === 'wp_mem_record') {
+                    $dbId = (int) ($recordDbMap[$id] ?? 0);
+                    if ($dbId <= 0 || !isset($allowedDbs[$dbId]) || !isset($allowedRecords[$id])) {
+                        return null;
+                    }
+                }
+                return $post;
+            },
+            100
+        );
+        $items = wp_mem_tree_resolve_pin_items($reconciled['pins'], $reconciled['resolved'], $input['viewerId']);
+        $documents = array_values(array_filter($posts, static fn($p) => $p->post_type !== 'wp_mem_record' && $p->post_status !== 'trash'));
+        $docIds = [];
+        foreach ($documents as $doc) {
+            if ($doc->post_type === 'page') {
+                $docIds[$doc->ID] = true;
+            }
+        }
+        $treePages = wp_mem_tree_serialize_pages($documents, $docIds, $input['viewerId']);
+        echo json_encode([
+            'pins' => $reconciled['pins'],
+            'pinItems' => $items,
+            'treePageIds' => array_column($treePages, 'id'),
+        ], JSON_THROW_ON_ERROR);
+        `,
+        {
+            viewerId: 3,
+            rawPins: [10, 201, 201, 202, 203, 204, 11],
+            allowedDbIds: [500],
+            allowedRecordIds: [201, 203, 204],
+            recordDbMap: { 201: 500, 202: 500, 203: 501, 204: 500 },
+            posts: [
+                { ID: 10, post_type: 'page', post_title: 'Team Handbook', post_status: 'publish', post_author: 1 },
+                { ID: 11, post_type: 'page', post_title: 'Q2 Roadmap', post_status: 'publish', post_author: 1 },
+                { ID: 201, post_type: 'wp_mem_record', post_title: 'Queue Row <A & B>', post_status: 'publish', post_author: 1 },
+                { ID: 202, post_type: 'wp_mem_record', post_title: 'Revoked Record Title', post_status: 'private', post_author: 1 },
+                { ID: 203, post_type: 'wp_mem_record', post_title: 'Revoked DB Record Title', post_status: 'private', post_author: 1 },
+                { ID: 204, post_type: 'wp_mem_record', post_title: 'Trashed Record Title', post_status: 'trash', post_author: 1 },
+            ],
+        }
+    );
+
+    assert.deepEqual(phpResult.pins, [10, 201, 11]);
+    assert.deepEqual(phpResult.treePageIds, [10, 11]);
+    assert.deepEqual(
+        phpResult.pinItems.map((item) => ({ id: item.id, postType: item.postType, title: item.title })),
+        [
+            { id: 10, postType: 'page', title: 'Team Handbook' },
+            { id: 201, postType: 'wp_mem_record', title: 'Queue Row <A & B>' },
+            { id: 11, postType: 'page', title: 'Q2 Roadmap' },
+        ]
+    );
+    const serialized = JSON.stringify(phpResult);
+    assert.equal(serialized.includes('Revoked Record Title'), false);
+    assert.equal(serialized.includes('Revoked DB Record Title'), false);
+    assert.equal(serialized.includes('Trashed Record Title'), false);
+
+    // Client helpers resolve favorite rows directly from pinItems independent of the page tree.
+    const rows = favoriteRows({
+        pinItems: [
+            { id: 10, postType: 'page', title: 'Team Handbook' },
+            { id: 201, postType: 'wp_mem_record', title: 'Queue Row <A & B>' },
+            { id: 201, postType: 'wp_mem_record', title: 'Queue Row <A & B>' },
+        ],
+        current: 201,
+    });
+    assert.deepEqual(rows, [
+        { id: 10, postType: 'page', title: 'Team Handbook', active: false },
+        { id: 201, postType: 'wp_mem_record', title: 'Queue Row <A & B>', active: true },
+    ]);
+    assert.deepEqual(setPinState([10], 201, true, [10, 201, 11]), [10, 201]);
+    assert.deepEqual(setPinState([10, 201], 201, false, [10, 201, 11]), [10]);
+});
+
 test('#32 frozen-time A, B, A visits preserve A, B order across PHP tree helper and JS recent helpers', () => {
     const frozenUnix = 1_700_000_000;
     const frozenIso = '2026-04-10T10:00:00Z';

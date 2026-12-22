@@ -25,7 +25,7 @@ function wp_mem_mcp_navigation_can_read_document( int $page_id, int $user_id = 0
 		return false;
 	}
 
-	if ( ! wp_mem_tree_can_read_page( $page_id, $user_id ) ) {
+	if ( ! wp_mem_tree_can_read_favorite( $page_id, $user_id ) ) {
 		return false;
 	}
 

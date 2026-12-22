@@ -1409,3 +1409,199 @@ mcp_assert( true === $commenter_help['permissions']['canDiscussCurrent'] && fals
 mcp_assert( str_contains( implode( ' ', $commenter_help['topics'][0]['steps'] ), 'Discuss' ) && ! str_contains( implode( ' ', $commenter_help['topics'][0]['steps'] ), 'use Share' ), '#39 commenter sees Discuss guidance without Share' );
 $nav_revoke( $view_only_page_id, $comment_grant_39 );
 mcp_feature( 39 );
+
+// ---------------------------------------------------------------------------
+// #31 (#414) — Pinned database records persist outside the page tree and
+// enforce both record and database permissions across REST and MCP
+// ---------------------------------------------------------------------------
+wp_set_current_user( 1 );
+$fav_page_414 = $nav_page( 'Favorite Guide 414', '<p>Ordinary page pinned alongside records.</p>' );
+$fav_db_res   = mcp_call( 'create-database', array( 'title' => 'Ops Queue 414', 'visibility' => 'private' ) );
+$fav_db_id    = (int) $fav_db_res['database']['id'];
+mcp_assert( $fav_db_id > 0, '#31 (#414) private database fixture created' );
+
+$fav_priv_rec_res = mcp_call(
+	'create-record',
+	array(
+		'databaseId' => $fav_db_id,
+		'title'      => 'Private Escalation 414',
+		'visibility' => 'private',
+	)
+);
+$fav_priv_rec_id = (int) $fav_priv_rec_res['record']['id'];
+
+$fav_shared_rec_res = mcp_call(
+	'create-record',
+	array(
+		'databaseId' => $fav_db_id,
+		'title'      => 'Shared Triage 414',
+		'visibility' => 'workspace',
+	)
+);
+$fav_shared_rec_id = (int) $fav_shared_rec_res['record']['id'];
+
+$fav_trash_rec_res = mcp_call(
+	'create-record',
+	array(
+		'databaseId' => $fav_db_id,
+		'title'      => 'Disposable Row 414',
+		'visibility' => 'workspace',
+	)
+);
+$fav_trash_rec_id = (int) $fav_trash_rec_res['record']['id'];
+
+mcp_assert(
+	$fav_priv_rec_id > 0 && $fav_shared_rec_id > 0 && $fav_trash_rec_id > 0,
+	'#31 (#414) database record fixtures created'
+);
+
+// Databases themselves are not document favorites.
+mcp_denied( 'pin-page', array( 'pageId' => $fav_db_id, 'pinned' => true ), 403 );
+
+// Admin pins ordinary page then private record; duplicate pin preserves order.
+$admin_pin_page = mcp_call( 'pin-page', array( 'pageId' => $fav_page_414, 'pinned' => true ) );
+$admin_pin_rec  = mcp_call( 'pin-page', array( 'pageId' => $fav_priv_rec_id, 'pinned' => true ) );
+$admin_pin_dup  = mcp_call( 'pin-page', array( 'pageId' => $fav_priv_rec_id, 'pinned' => true ) );
+mcp_assert( $admin_pin_dup['pins'] === $admin_pin_rec['pins'], '#31 (#414) duplicate record pin is idempotent' );
+
+$admin_tree_mcp  = mcp_call( 'get-tree' );
+$admin_tree_rest = wp_mem_mcp_request( 'GET', '/tree' );
+mcp_assert( ! is_wp_error( $admin_tree_rest ), '#31 (#414) direct REST /tree succeeds for admin' );
+mcp_assert( $admin_tree_mcp['pins'] === $admin_tree_rest['pins'], '#31 (#414) admin MCP and REST tree pins agree' );
+mcp_assert( $admin_tree_mcp['pinItems'] === $admin_tree_rest['pinItems'], '#31 (#414) admin MCP and REST pinItems agree' );
+mcp_assert(
+	in_array( $fav_priv_rec_id, $admin_tree_mcp['pins'], true )
+	&& array_search( $fav_page_414, $admin_tree_mcp['pins'], true ) < array_search( $fav_priv_rec_id, $admin_tree_mcp['pins'], true ),
+	'#31 (#414) pinned database record stays in Favorites in chosen order on fresh get-tree'
+);
+$admin_pin_by_id = array_column( $admin_tree_mcp['pinItems'], null, 'id' );
+mcp_assert(
+	isset( $admin_pin_by_id[ $fav_priv_rec_id ] )
+	&& 'wp_mem_record' === ( $admin_pin_by_id[ $fav_priv_rec_id ]['postType'] ?? '' )
+	&& 'Private Escalation 414' === ( $admin_pin_by_id[ $fav_priv_rec_id ]['title'] ?? '' ),
+	'#31 (#414) pinned database record resolves hydrated pinItem metadata'
+);
+mcp_assert(
+	! in_array( $fav_priv_rec_id, $nav_ids( $admin_tree_mcp['pages'] ), true )
+	&& ! in_array( $fav_priv_rec_id, $nav_ids( $admin_tree_mcp['sections']['personal'] ), true )
+	&& ! in_array( $fav_priv_rec_id, $nav_ids( $admin_tree_mcp['sections']['shared'] ), true ),
+	'#31 (#414) pinned database records stay out of the page tree'
+);
+
+// Reader denied writes when missing database access, record access, or both.
+wp_set_current_user( 3 );
+mcp_denied( 'pin-page', array( 'pageId' => $fav_priv_rec_id, 'pinned' => true ), 403 );
+mcp_denied( 'pin-page', array( 'pageId' => $fav_shared_rec_id, 'pinned' => true ), 403 );
+
+// Grant database only -> private record still denied, workspace record becomes readable.
+$reader_db_grant_414 = $nav_grant( $fav_db_id, 3, 'view' );
+wp_set_current_user( 3 );
+mcp_denied( 'pin-page', array( 'pageId' => $fav_priv_rec_id, 'pinned' => true ), 403 );
+
+// Revoke database, grant private record only -> record still denied without parent database access.
+$nav_revoke( $fav_db_id, $reader_db_grant_414 );
+$reader_rec_grant_414 = $nav_grant( $fav_priv_rec_id, 3, 'view' );
+wp_set_current_user( 3 );
+mcp_denied( 'pin-page', array( 'pageId' => $fav_priv_rec_id, 'pinned' => true ), 403 );
+
+// Restore database grant so Reader has both database and record access.
+$reader_db_grant_414 = $nav_grant( $fav_db_id, 3, 'view' );
+wp_set_current_user( 3 );
+mcp_call( 'pin-page', array( 'pageId' => $fav_page_414, 'pinned' => true ) );
+mcp_call( 'pin-page', array( 'pageId' => $fav_priv_rec_id, 'pinned' => true ) );
+mcp_call( 'pin-page', array( 'pageId' => $fav_shared_rec_id, 'pinned' => true ) );
+mcp_call( 'pin-page', array( 'pageId' => $fav_trash_rec_id, 'pinned' => true ) );
+
+$reader_tree_before_mcp  = mcp_call( 'get-tree' );
+$reader_tree_before_rest = wp_mem_mcp_request( 'GET', '/tree' );
+mcp_assert( ! is_wp_error( $reader_tree_before_rest ), '#31 (#414) direct REST /tree succeeds for reader' );
+mcp_assert( $reader_tree_before_mcp['pins'] === $reader_tree_before_rest['pins'], '#31 (#414) reader MCP and REST tree pins agree' );
+mcp_assert( $reader_tree_before_mcp['pinItems'] === $reader_tree_before_rest['pinItems'], '#31 (#414) reader MCP and REST pinItems agree' );
+$reader_tail = array_slice( $reader_tree_before_mcp['pins'], -4 );
+mcp_assert(
+	$reader_tail === array( $fav_page_414, $fav_priv_rec_id, $fav_shared_rec_id, $fav_trash_rec_id ),
+	'#31 (#414) reader mixed page and record favorites persist in chosen order'
+);
+mcp_assert(
+	! in_array( $fav_priv_rec_id, $nav_ids( $reader_tree_before_mcp['pages'] ), true )
+	&& ! in_array( $fav_shared_rec_id, $nav_ids( $reader_tree_before_mcp['pages'] ), true ),
+	'#31 (#414) reader records stay out of page tree'
+);
+
+// Trashing a pinned record removes it without affecting remaining pins.
+wp_set_current_user( 1 );
+wp_trash_post( $fav_trash_rec_id );
+wp_set_current_user( 3 );
+$reader_after_trash = mcp_call( 'get-tree' );
+mcp_assert( ! in_array( $fav_trash_rec_id, $reader_after_trash['pins'], true ), '#31 (#414) trashed record disappears from favorites' );
+mcp_assert( ! str_contains( wp_json_encode( $reader_after_trash ), 'Disposable Row 414' ), '#31 (#414) trashed record title never leaks' );
+
+// Revocation path 1: revoke record grant only (keep database grant).
+$nav_revoke( $fav_priv_rec_id, $reader_rec_grant_414 );
+wp_set_current_user( 3 );
+$reader_after_rec_revoke_mcp  = mcp_call( 'get-tree' );
+$reader_after_rec_revoke_rest = wp_mem_mcp_request( 'GET', '/tree' );
+mcp_assert( $reader_after_rec_revoke_mcp['pins'] === $reader_after_rec_revoke_rest['pins'], '#31 (#414) MCP and REST agree after record revocation' );
+mcp_assert( ! in_array( $fav_priv_rec_id, $reader_after_rec_revoke_mcp['pins'], true ), '#31 (#414) record revocation removes record pin' );
+mcp_assert( ! str_contains( wp_json_encode( $reader_after_rec_revoke_mcp ), 'Private Escalation 414' ), '#31 (#414) revoked record title never leaks in MCP' );
+mcp_assert( ! str_contains( wp_json_encode( $reader_after_rec_revoke_rest ), 'Private Escalation 414' ), '#31 (#414) revoked record title never leaks in REST' );
+mcp_assert(
+	in_array( $fav_page_414, $reader_after_rec_revoke_mcp['pins'], true )
+	&& in_array( $fav_shared_rec_id, $reader_after_rec_revoke_mcp['pins'], true ),
+	'#31 (#414) record revocation preserves remaining accessible pins'
+);
+mcp_denied( 'pin-page', array( 'pageId' => $fav_priv_rec_id, 'pinned' => true ), 403 );
+
+// Admin's pinned record remains untouched; restoring reader's record grant does not expose admin's pins or resurrect the revoked pin.
+wp_set_current_user( 1 );
+mcp_assert( in_array( $fav_priv_rec_id, mcp_call( 'get-tree' )['pins'], true ), '#31 (#414) admin pin isolated from reader record revocation' );
+$reader_rec_grant_414 = $nav_grant( $fav_priv_rec_id, 3, 'view' );
+wp_set_current_user( 3 );
+$reader_after_rec_restore = mcp_call( 'get-tree' );
+mcp_assert( ! in_array( $fav_priv_rec_id, $reader_after_rec_restore['pins'], true ), '#31 (#414) restored record grant does not resurrect removed pin or expose admin pin' );
+mcp_call( 'pin-page', array( 'pageId' => $fav_priv_rec_id, 'pinned' => true ) );
+mcp_assert( in_array( $fav_priv_rec_id, mcp_call( 'get-tree' )['pins'], true ), '#31 (#414) reader can re-pin record after grant restoration' );
+
+// Revocation path 2: revoke database grant only (keep direct record grant).
+$nav_revoke( $fav_db_id, $reader_db_grant_414 );
+wp_set_current_user( 3 );
+$reader_after_db_revoke_mcp  = mcp_call( 'get-tree' );
+$reader_after_db_revoke_rest = wp_mem_mcp_request( 'GET', '/tree' );
+mcp_assert( $reader_after_db_revoke_mcp['pins'] === $reader_after_db_revoke_rest['pins'], '#31 (#414) MCP and REST agree after database revocation' );
+mcp_assert(
+	! in_array( $fav_priv_rec_id, $reader_after_db_revoke_mcp['pins'], true )
+	&& ! in_array( $fav_shared_rec_id, $reader_after_db_revoke_mcp['pins'], true ),
+	'#31 (#414) database revocation removes all pinned records from that database'
+);
+mcp_assert(
+	! str_contains( wp_json_encode( $reader_after_db_revoke_mcp ), 'Private Escalation 414' )
+	&& ! str_contains( wp_json_encode( $reader_after_db_revoke_mcp ), 'Shared Triage 414' )
+	&& ! str_contains( wp_json_encode( $reader_after_db_revoke_rest ), 'Private Escalation 414' )
+	&& ! str_contains( wp_json_encode( $reader_after_db_revoke_rest ), 'Shared Triage 414' ),
+	'#31 (#414) revoked database record titles never leak'
+);
+mcp_assert( in_array( $fav_page_414, $reader_after_db_revoke_mcp['pins'], true ), '#31 (#414) database revocation keeps ordinary page pin' );
+mcp_denied( 'pin-page', array( 'pageId' => $fav_priv_rec_id, 'pinned' => true ), 403 );
+mcp_denied( 'pin-page', array( 'pageId' => $fav_shared_rec_id, 'pinned' => true ), 403 );
+
+// Admin's pin remains intact; restoring database grant does not expose admin's pins.
+wp_set_current_user( 1 );
+mcp_assert( in_array( $fav_priv_rec_id, mcp_call( 'get-tree' )['pins'], true ), '#31 (#414) admin pin isolated from reader database revocation' );
+$reader_db_grant_414 = $nav_grant( $fav_db_id, 3, 'view' );
+wp_set_current_user( 3 );
+$reader_after_db_restore = mcp_call( 'get-tree' );
+mcp_assert(
+	! in_array( $fav_priv_rec_id, $reader_after_db_restore['pins'], true )
+	&& ! in_array( $fav_shared_rec_id, $reader_after_db_restore['pins'], true ),
+	'#31 (#414) restored database grant does not expose admin pins or resurrect removed pins'
+);
+
+// Unpinning a record removes only the actor's pin and leaves the underlying record intact.
+wp_set_current_user( 1 );
+$admin_unpin = mcp_call( 'pin-page', array( 'pageId' => $fav_priv_rec_id, 'pinned' => false ) );
+mcp_assert( ! in_array( $fav_priv_rec_id, $admin_unpin['pins'], true ), '#31 (#414) admin unpin removes record from pin-page response' );
+mcp_assert( ! in_array( $fav_priv_rec_id, mcp_call( 'get-tree' )['pins'], true ), '#31 (#414) admin unpin persists across get-tree' );
+$intact_record = mcp_call( 'get-record', array( 'databaseId' => $fav_db_id, 'recordId' => $fav_priv_rec_id ) );
+mcp_assert( 'Private Escalation 414' === ( $intact_record['record']['title'] ?? '' ), '#31 (#414) unpinning leaves underlying record intact' );
+$nav_revoke( $fav_priv_rec_id, $reader_rec_grant_414 );
+$nav_revoke( $fav_db_id, $reader_db_grant_414 );

@@ -518,6 +518,179 @@ test('#31 shows active state in Favorites and unpins from header and Favorites r
     await expect(page.locator('#wm-content h1')).toHaveText('Nested SOP');
 });
 
+test('#31 pins database records in Favorites across reloads, unpins by keyboard, and revokes record and database access independently (#414)', async ({
+    page,
+    site,
+}) => {
+    const handbookId = await site.createPage('Ops Handbook', '<p>Operating guide.</p>');
+    const { database } = await site.post('/wp-mem/v1/databases', {
+        title: 'Incident Queue',
+        visibility: 'private',
+    });
+    const { record: privateRecord } = await site.post(`/wp-mem/v1/databases/${database.id}/records`, {
+        title: 'Escalation Alpha',
+        visibility: 'private',
+        fields: { status: 'To do' },
+    });
+    const { record: sharedRecord } = await site.post(`/wp-mem/v1/databases/${database.id}/records`, {
+        title: 'Shared Triage',
+        visibility: 'workspace',
+        fields: { status: 'To do' },
+    });
+
+    // Pin an ordinary page, then star a database record from the reader header.
+    await site.open(page, 'home');
+    await page.getByRole('button', { name: 'Add to favorites — Ops Handbook' }).click();
+    await site.open(page, `read/${privateRecord.id}`);
+    await expect(page.locator('#wm-content article h1')).toHaveText('Escalation Alpha');
+    await expect(treeRow(page, 'Escalation Alpha')).toHaveCount(0);
+
+    const headerPin = page.locator('#wm-page-actions').getByRole('button', { name: 'Pin to favorites' });
+    const headerUnpin = page.locator('#wm-page-actions').getByRole('button', { name: 'Unpin from favorites' });
+    await expect(headerPin).toBeVisible();
+    await headerPin.click();
+    await expect(headerUnpin).toBeVisible();
+    await expect(headerUnpin).toHaveAttribute('aria-pressed', 'true');
+
+    const favPanel = sidebarPanel(page, 'Favorites');
+    await expect(favPanel.locator('[data-wm-action^="read-"]')).toHaveText(['Ops Handbook', 'Escalation Alpha']);
+    await expect(favPanel.getByRole('button', { name: 'Escalation Alpha', exact: true })).toHaveAttribute(
+        'aria-pressed',
+        'true'
+    );
+
+    // Reloading the workspace keeps the pinned record in Favorites in order and keeps it out of the page tree.
+    await reloadWorkspace(page);
+    await expect(page.locator('#wm-content article h1')).toHaveText('Escalation Alpha');
+    await expect(sidebarPanel(page, 'Favorites').locator('[data-wm-action^="read-"]')).toHaveText([
+        'Ops Handbook',
+        'Escalation Alpha',
+    ]);
+    await expect(sidebarPanel(page, 'Favorites').getByRole('button', { name: 'Escalation Alpha', exact: true })).toHaveAttribute(
+        'aria-pressed',
+        'true'
+    );
+    await expect(headerUnpin).toBeVisible();
+    await expect(headerPin).toHaveCount(0);
+    await expect(treeRow(page, 'Escalation Alpha')).toHaveCount(0);
+
+    // Navigate elsewhere, reopen the record from Favorites, then unpin by keyboard without affecting the record.
+    await site.open(page, `read/${handbookId}`);
+    await sidebarPanel(page, 'Favorites').getByRole('button', { name: 'Escalation Alpha', exact: true }).click();
+    await expect(page).toHaveURL(new RegExp(`#/read/${privateRecord.id}$`));
+    await expect(page.locator('#wm-content article h1')).toHaveText('Escalation Alpha');
+
+    const favUnpin = sidebarPanel(page, 'Favorites').getByRole('button', { name: 'Unpin Escalation Alpha' });
+    await favUnpin.focus();
+    await page.keyboard.press('Enter');
+    await expect(sidebarPanel(page, 'Favorites').locator('[data-wm-action^="read-"]')).toHaveText(['Ops Handbook']);
+    await reloadWorkspace(page);
+    await expect(sidebarPanel(page, 'Favorites').locator('[data-wm-action^="read-"]')).toHaveText(['Ops Handbook']);
+    await expect(page.locator('#wm-content article h1')).toHaveText('Escalation Alpha');
+
+    // Re-pin Escalation Alpha for admin to confirm account isolation across reader revocations and restorations.
+    await headerPin.click();
+    await expect(sidebarPanel(page, 'Favorites').locator('[data-wm-action^="read-"]')).toHaveText([
+        'Ops Handbook',
+        'Escalation Alpha',
+    ]);
+
+    // Second account (reader): grant both database and private record read access.
+    const grantFor = async (objectId) => {
+        const res = await site.post(`/wp-mem/v1/sharing/pages/${objectId}/grants`, { user_id: 3, level: 'view' });
+        return res.grants.find((g) => g.userId === 3 && !g.revokedAt).id;
+    };
+    let dbGrantId = await grantFor(database.id);
+    let recGrantId = await grantFor(privateRecord.id);
+
+    const readerPage = await site.login('reader');
+    const readerTree = async () => {
+        const nonce = await (await readerPage.request.get('/wp-admin/admin-ajax.php?action=rest-nonce')).text();
+        const r = await readerPage.request.fetch('/', {
+            method: 'GET',
+            params: { rest_route: '/wp-mem/v1/tree' },
+            headers: { 'X-WP-Nonce': nonce },
+        });
+        expect(r.status()).toBe(200);
+        return r.json();
+    };
+
+    await site.open(readerPage, 'home');
+    await readerPage.getByRole('button', { name: 'Add to favorites — Ops Handbook' }).click();
+    await site.open(readerPage, `read/${privateRecord.id}`);
+    await readerPage.locator('#wm-page-actions').getByRole('button', { name: 'Pin to favorites' }).click();
+    await site.open(readerPage, `read/${sharedRecord.id}`);
+    await readerPage.locator('#wm-page-actions').getByRole('button', { name: 'Pin to favorites' }).click();
+
+    await reloadWorkspace(readerPage);
+    await expect(sidebarPanel(readerPage, 'Favorites').locator('[data-wm-action^="read-"]')).toHaveText([
+        'Ops Handbook',
+        'Escalation Alpha',
+        'Shared Triage',
+    ]);
+    await expect(treeRow(readerPage, 'Escalation Alpha')).toHaveCount(0);
+    await expect(treeRow(readerPage, 'Shared Triage')).toHaveCount(0);
+
+    // Path 1: revoke record access only (database access remains).
+    await site.api('DELETE', `/wp-mem/v1/sharing/pages/${privateRecord.id}/grants/${recGrantId}`);
+    await site.open(readerPage, 'home');
+    await reloadWorkspace(readerPage);
+    await expect(sidebarPanel(readerPage, 'Favorites').locator('[data-wm-action^="read-"]')).toHaveText([
+        'Ops Handbook',
+        'Shared Triage',
+    ]);
+    await expect(readerPage.locator('#wm-sidebar')).not.toContainText('Escalation Alpha');
+    expect(JSON.stringify(await readerTree())).not.toContain('Escalation Alpha');
+
+    // Admin's Favorites stay untouched; restoring reader's record grant does not expose admin's pins.
+    await reloadWorkspace(page);
+    await expect(sidebarPanel(page, 'Favorites').locator('[data-wm-action^="read-"]')).toHaveText([
+        'Ops Handbook',
+        'Escalation Alpha',
+    ]);
+    recGrantId = await grantFor(privateRecord.id);
+    await reloadWorkspace(readerPage);
+    await expect(sidebarPanel(readerPage, 'Favorites').locator('[data-wm-action^="read-"]')).toHaveText([
+        'Ops Handbook',
+        'Shared Triage',
+    ]);
+
+    // Reader re-pins the record after restoration, then loses database access while record grant stays active.
+    await site.open(readerPage, `read/${privateRecord.id}`);
+    await readerPage.locator('#wm-page-actions').getByRole('button', { name: 'Pin to favorites' }).click();
+    await reloadWorkspace(readerPage);
+    await expect(sidebarPanel(readerPage, 'Favorites').locator('[data-wm-action^="read-"]')).toHaveText([
+        'Ops Handbook',
+        'Shared Triage',
+        'Escalation Alpha',
+    ]);
+
+    // Path 2: revoke database access only (direct record grant remains active).
+    await site.api('DELETE', `/wp-mem/v1/sharing/pages/${database.id}/grants/${dbGrantId}`);
+    await site.open(readerPage, 'home');
+    await reloadWorkspace(readerPage);
+    await expect(sidebarPanel(readerPage, 'Favorites').locator('[data-wm-action^="read-"]')).toHaveText([
+        'Ops Handbook',
+    ]);
+    await expect(readerPage.locator('#wm-sidebar')).not.toContainText('Escalation Alpha');
+    await expect(readerPage.locator('#wm-sidebar')).not.toContainText('Shared Triage');
+    const afterDbRevokeJson = JSON.stringify(await readerTree());
+    expect(afterDbRevokeJson).not.toContain('Escalation Alpha');
+    expect(afterDbRevokeJson).not.toContain('Shared Triage');
+
+    // Restoring database access does not expose admin's pins; admin's pin remains intact.
+    dbGrantId = await grantFor(database.id);
+    await reloadWorkspace(readerPage);
+    await expect(sidebarPanel(readerPage, 'Favorites').locator('[data-wm-action^="read-"]')).toHaveText([
+        'Ops Handbook',
+    ]);
+    await reloadWorkspace(page);
+    await expect(sidebarPanel(page, 'Favorites').locator('[data-wm-action^="read-"]')).toHaveText([
+        'Ops Handbook',
+        'Escalation Alpha',
+    ]);
+});
+
 // #32 — Reopen recently visited pages
 
 test('#32 tracks visited pages in Recent without duplicates, reopens them, persists, and isolates per user', async ({
