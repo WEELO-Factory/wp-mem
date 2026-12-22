@@ -1299,6 +1299,9 @@ test('#17 toggles the workspace sidebar via Ctrl or Cmd backslash from inside th
     await page.keyboard.press('ControlOrMeta+k');
     const linkControl = embedFrame.locator('.block-editor-link-control');
     await expect(linkControl).toBeVisible();
+    // Core Popover focuses LinkControl asynchronously via useFocusOnMount();
+    // wait for focus before Escape so Escape dismisses the popover rather than canvas edit mode.
+    await expect(linkControl.getByRole('combobox', { name: 'Search or type URL' })).toBeFocused();
     await page.keyboard.press('Escape');
     await expect(linkControl).toBeHidden();
 

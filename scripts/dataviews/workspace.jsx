@@ -2,7 +2,16 @@ import { createContext, useContext, useEffect, useMemo, useRef, useState } from 
 import { Button, Flex } from '@wordpress/components';
 import { DataViews, DataForm } from '@wordpress/dataviews';
 import { useView } from '@wordpress/views';
-import { asItem, changedProperties, describeProperty, formatGroupLabel, propertyId, viewQuery } from './fields.mjs';
+import {
+    asItem,
+    changedProperties,
+    describeFormFields,
+    describeProperty,
+    formFieldsSignature,
+    formatGroupLabel,
+    propertyId,
+    viewQuery,
+} from './fields.mjs';
 import { ValidatedTagsField } from '../../src/admin/tags-field.jsx';
 
 export { DataViews };
@@ -241,41 +250,17 @@ function TagsEdit({ data, field, onChange, hideLabelFromVision }) {
 // async options and array control, so keyboard and validation behavior match core.
 export function RecordForm({ schema, record, people, loadOptions, changed }) {
     const [data, setData] = useState(() => asItem(record, schema));
+    const fieldsSignature = formFieldsSignature(schema, people, record);
     const fields = useMemo(
-        () =>
-            schema.map((property) => {
-                const field = describeProperty(property, people);
-                if (property.type === 'text') {
-                    field.Edit = { control: 'textarea', rows: 2 };
-                }
-                if (property.type === 'relation') {
-                    field.Edit = 'select';
-                    field.getElements = async () => {
-                        const { options } = await loadOptions(property.targetDb);
-                        return options.map(({ id, title }) => ({ label: title, value: String(id) }));
-                    };
-                }
-                if (property.type === 'status' || property.type === 'person') {
-                    field.Edit = 'select';
-                    const currentValue = record?.fields?.[property.id];
-                    const hasValue = currentValue !== null && currentValue !== undefined && currentValue !== '';
-                    if (!property.required || !hasValue) {
-                        field.elements = [{ label: 'Unassigned', value: '' }, ...(field.elements || [])];
-                    }
-                }
-                if (property.type === 'tags' && property.options?.length) {
-                    field.isValid = { ...(field.isValid || {}), elements: true };
-                    field.Edit = TagsEdit;
-                }
-                return field;
-            }),
-        [schema, people, loadOptions, record?.id]
+        () => describeFormFields({ schema, record, people, loadOptions, tagsEdit: TagsEdit }),
+        [fieldsSignature, loadOptions]
     );
+    const form = useMemo(() => ({ fields: fields.map(({ id }) => id) }), [fields]);
     return (
         <DataForm
             fields={fields}
             data={data}
-            form={{ fields: fields.map(({ id }) => id) }}
+            form={form}
             onChange={(patch) => {
                 setData((previous) => ({ ...previous, ...patch }));
                 changed(changedProperties(patch, schema));
