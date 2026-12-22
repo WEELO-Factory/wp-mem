@@ -477,7 +477,7 @@ if ( ! function_exists( 'wp_mem_feature_18_sanitize_return_hash' ) ) {
 
 if ( ! function_exists( 'wp_mem_feature_18_is_same_origin_url' ) ) {
 	/**
-	 * Fallback same-origin URL check when WordPress's wp_validate_redirect() is unavailable.
+	 * Keep route fragments on the workspace origin even when core allows additional redirect hosts.
 	 *
 	 * @param string $candidate Candidate referer URL.
 	 * @param string $fallback  Local fallback URL defining the expected origin.
@@ -545,20 +545,11 @@ if ( ! function_exists( 'wp_mem_feature_18_resolve_redirect' ) ) {
 		$base = is_string( $referer ) ? trim( $referer ) : '';
 		if ( '' === $base ) {
 			$base = $fallback;
-		} elseif ( preg_match( '/[\x00-\x20\x7F\\\\]/', $base ) ) {
+		} elseif ( ! wp_mem_feature_18_is_same_origin_url( $base, $fallback ) ) {
 			return $fallback;
-		} else {
-			$parsed_base = function_exists( 'wp_parse_url' ) ? wp_parse_url( $base ) : parse_url( $base );
-			if ( ! is_array( $parsed_base ) || isset( $parsed_base['user'] ) || isset( $parsed_base['pass'] ) ) {
-				return $fallback;
-			}
-			if ( function_exists( 'wp_validate_redirect' ) ) {
-				$validated = wp_validate_redirect( $base, '' );
-				if ( '' === $validated ) {
-					return $fallback;
-				}
-				$base = $validated;
-			} elseif ( ! wp_mem_feature_18_is_same_origin_url( $base, $fallback ) ) {
+		} elseif ( function_exists( 'wp_validate_redirect' ) ) {
+			$base = wp_validate_redirect( $base, '' );
+			if ( '' === $base ) {
 				return $fallback;
 			}
 		}

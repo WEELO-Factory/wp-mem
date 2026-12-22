@@ -732,7 +732,7 @@ test('#18 PHP high-contrast redirect helper preserves active workspace routes an
     });
 });
 
-function runPhpContrastRedirectCases(cases) {
+function runPhpContrastRedirectCases(cases, useHostCheck = false) {
     const file = fileURLToPath(new URL('../includes/features/18.php', import.meta.url));
     return JSON.parse(
         execFileSync(
@@ -742,6 +742,12 @@ function runPhpContrastRedirectCases(cases) {
                 `
                 define('ABSPATH', dirname($argv[1], 3) . '/');
                 require $argv[1];
+                // A host allowlist alone permits a different port or scheme.
+                if ($argv[2] === 'host') {
+                    function wp_validate_redirect($url, $fallback) {
+                        return parse_url($url, PHP_URL_HOST) === 'example.test' ? $url : $fallback;
+                    }
+                }
                 $cases = json_decode(stream_get_contents(STDIN), true, 512, JSON_THROW_ON_ERROR);
                 $results = [];
                 foreach ($cases as $item) {
@@ -757,6 +763,7 @@ function runPhpContrastRedirectCases(cases) {
                 echo json_encode($results, JSON_THROW_ON_ERROR);
                 `,
                 file,
+                useHostCheck ? 'host' : 'standalone',
             ],
             { input: JSON.stringify(cases), encoding: 'utf8' }
         )
@@ -1032,7 +1039,7 @@ test('#413 PHP and JS high-contrast return validators keep selected calendar mon
     const focused = contrastReturnParityCases.filter(
         (item) => item.hash.includes('month=') || item.referer !== 'https://example.test/'
     );
-    const phpResults = runPhpContrastRedirectCases(focused);
+    const phpResults = runPhpContrastRedirectCases(focused, true);
     focused.forEach((item, index) => {
         const jsRedirect = resolveContrastReturnUrl({
             referer: item.referer,
