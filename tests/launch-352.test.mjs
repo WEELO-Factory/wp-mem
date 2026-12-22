@@ -415,3 +415,35 @@ test('#352 UI helpers gate administration access and compute minimal settings di
     );
     assert.equal(adminPanels(adminCapabilities({})).hasPanel, false);
 });
+
+test('#417 choosing Site default clears just the current override and follows subsequent site changes', () => {
+    const accountPhp = fileURLToPath(new URL('../includes/features/347.php', import.meta.url));
+    const states = JSON.parse(execFileSync('php', ['-r', `
+        define('ABSPATH', dirname($argv[1]) . '/');
+        function add_action() {}
+        function __($s) { return $s; }
+        $site = 'workspace';
+        $choices = [1 => 'workspace', 2 => 'workspace'];
+        function get_option($key, $fallback = false) { return $GLOBALS['site']; }
+        function update_option($key, $mode) { $GLOBALS['site'] = $mode; return true; }
+        function get_user_option($key, $id) { return $GLOBALS['choices'][$id] ?? false; }
+        function delete_user_option($id, $key, $global) {
+            if ($global || $key !== WP_MEM_MODE_OPTION) throw new RuntimeException('Unexpected option scope');
+            unset($GLOBALS['choices'][$id]);
+            return true;
+        }
+        require $argv[1];
+        require $argv[2];
+        function modes() {
+            return array_map(static fn($id) => wp_mem_account_get_preference_state($id)['effectiveMode'], [1, 2]);
+        }
+        wp_mem_settings_update_default_mode('native');
+        $states = [modes()];
+        wp_mem_account_persist_preference(1, 'default');
+        $states[] = modes();
+        wp_mem_settings_update_default_mode('workspace');
+        $states[] = modes();
+        echo json_encode($states, JSON_THROW_ON_ERROR);
+    `, settingsPhp, accountPhp], { encoding: 'utf8' }));
+    assert.deepEqual(states, [['workspace', 'workspace'], ['native', 'workspace'], ['workspace', 'workspace']]);
+});

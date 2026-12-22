@@ -871,6 +871,34 @@
 		'#18 contrast redirect helper preserves active editor route'
 	);
 	mcp_assert(
+		home_url( '/' ) . '#/database/4/view_calendar?month=2027-01' === wp_mem_feature_18_resolve_redirect( home_url( '/' ), '#/database/4/view_calendar?month=2027-01', home_url( '/' ) ),
+		'#413 contrast redirect helper preserves saved database calendar month'
+	);
+	mcp_assert(
+		home_url( '/' ) . '#/database/4?month=2027-01' === wp_mem_feature_18_resolve_redirect( home_url( '/' ), '#/database/4?month=2027-01', home_url( '/' ) ),
+		'#413 contrast redirect helper preserves default database calendar month'
+	);
+	mcp_assert(
+		home_url( '/?page_id=' . $media_page_id ) . '#section-2' === wp_mem_feature_18_resolve_redirect( home_url( '/?page_id=' . $media_page_id ), '#section-2', home_url( '/' ) ),
+		'#413 contrast redirect helper preserves document anchor'
+	);
+	mcp_assert(
+		home_url( '/' ) === wp_mem_feature_18_resolve_redirect( home_url( '/' ), '#/database/4/view_calendar?month=2027-13', home_url( '/' ) ),
+		'#413 contrast redirect helper rejects malformed calendar month'
+	);
+	mcp_assert(
+		home_url( '/' ) === wp_mem_feature_18_resolve_redirect( home_url( '/' ), '#/database/4/view_calendar?month=0000-01', home_url( '/' ) ),
+		'#413 contrast redirect helper rejects zero year calendar month'
+	);
+	mcp_assert(
+		home_url( '/' ) === wp_mem_feature_18_resolve_redirect( home_url( '/' ), '#/read/' . $media_page_id . '?month=2027-01', home_url( '/' ) ),
+		'#413 contrast redirect helper rejects calendar month on non-database route'
+	);
+	mcp_assert(
+		home_url( '/' ) === wp_mem_feature_18_resolve_redirect( 'https://evil.invalid/phish', '#/database/4/view_calendar?month=2027-01', home_url( '/' ) ),
+		'#413 contrast redirect helper rejects cross-origin referer even with valid calendar route'
+	);
+	mcp_assert(
 		home_url( '/' ) === wp_mem_feature_18_resolve_redirect( 'https://evil.invalid/phish', '#/read/' . $media_page_id, home_url( '/' ) ),
 		'#18 contrast redirect helper rejects cross-origin referer'
 	);
