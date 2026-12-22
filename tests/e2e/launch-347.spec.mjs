@@ -1,15 +1,6 @@
-import { test, expect } from './fixtures.mjs';
+import { test, expect, openAccountDialog } from './fixtures.mjs';
 
 const abilityRoute = (slug) => '/wp-abilities/v1/abilities/wp-mem/' + slug + '/run';
-
-async function openAccountDialog(page) {
-    const trigger = page.locator('#wm-sidebar').getByRole('button', { name: 'Account', exact: true });
-    await expect(trigger).toBeVisible();
-    await trigger.click();
-    const dialog = page.getByRole('dialog', { name: 'Account' });
-    await expect(dialog).toBeVisible();
-    return dialog;
-}
 
 async function signInViaForm(page, username) {
     await page.goto('/wp-login.php');
@@ -37,13 +28,20 @@ test('#347 saves display name and opening preference from the workspace and sync
     await expect(dialog.locator('[data-wp-mem-account-modal-email]')).toHaveText('admin@example.test');
     await expect(dialog.getByRole('radio', { name: /Site default \(wp-mem workspace\)/ })).toBeChecked();
 
+    const contrast = dialog.getByRole('button', { name: 'High contrast' });
+    await dialog.getByLabel('Display name').fill('New name');
+    await expect(contrast).toBeDisabled();
+    await dialog.getByLabel('Display name').fill('admin');
+    await expect(contrast).toBeEnabled();
     await dialog.getByLabel('Display name').fill('  Alex Rivera  ');
     await dialog.getByRole('radio', { name: 'WordPress admin', exact: true }).check();
     await dialog.getByRole('button', { name: 'Save changes', exact: true }).click();
 
     await expect(dialog).toContainText('Account settings saved.');
     await expect(dialog.getByLabel('Display name')).toHaveValue('Alex Rivera');
-    await expect(page.locator('#wp-mem-account-control [data-wp-mem-account-display-name]')).toHaveText('Alex Rivera');
+    await expect(contrast).toBeEnabled();
+    await expect(page.locator('#wp-mem-account-control')).toHaveText('Alex Rivera • @admin');
+    await expect(page.locator('#wm-content h1')).toContainText('Alex');
 
     await page.reload();
     await expect(page.locator('#wm-sidebar')).toBeVisible();

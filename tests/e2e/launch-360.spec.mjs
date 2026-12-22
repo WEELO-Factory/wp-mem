@@ -3,14 +3,14 @@ import { once } from 'node:events';
 import { copyFileSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
-import { test, expect } from './fixtures.mjs';
+import { test, expect, openAccountMenu } from './fixtures.mjs';
 import { PNG_BYTES } from './media.mjs';
 
 const abilityRoute = (slug) => '/wp-abilities/v1/abilities/wp-mem/' + slug + '/run';
 const callAbility = (site, slug, input = {}) => site.post(abilityRoute(slug), { input });
 
 async function openBackupDialog(page) {
-    await page.locator('#wm-sidebar button[data-wm-action="backup"]').click();
+    await (await openAccountMenu(page)).getByRole('menuitem', { name: 'Backup & restore', exact: true }).click();
     const dialog = page.getByRole('dialog', { name: 'Backup & restore' });
     await expect(dialog).toBeVisible();
     await expect(dialog.getByRole('button', { name: 'Create & download snapshot' })).toBeVisible();
@@ -232,7 +232,7 @@ test('#360 rejects a corrupted archive with an actionable error without mutating
     // Non-owner (editor) must not see Backup & restore and must be denied via REST.
     const editor = await site.login('editor');
     await site.open(editor);
-    await expect(editor.locator('#wm-sidebar button[data-wm-action="backup"]')).toHaveCount(0);
+    await expect((await openAccountMenu(editor)).getByRole('menuitem', { name: 'Backup & restore', exact: true })).toHaveCount(0);
     const editorNonce = await (await editor.request.get('/wp-admin/admin-ajax.php?action=rest-nonce')).text();
     for (const [method, route] of [
         ['GET', '/wp-mem/v1/backup/status'],

@@ -14,6 +14,16 @@ const VALID_DESTINATIONS = new Set([
     'roles',
 ]);
 
+// Database creation is reported by the directory, independently of page and post access.
+export function creationActions({ canCreate, canCreatePost }, canCreateDatabase) {
+    return [
+        canCreate && 'new',
+        canCreatePost && 'new-post',
+        canCreateDatabase && 'new-database',
+        canCreate && 'capture',
+    ].filter(Boolean);
+}
+
 // Missing data may still be loading or have failed to load.
 export function isWorkspaceEmpty(tree, directory) {
     return tree?.pages?.length === 0 && directory?.databases?.length === 0;

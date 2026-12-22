@@ -1041,7 +1041,7 @@ export function buildHelpTopics(options = {}) {
         summary: 'Browse verified guides, policies, and decisions organized under your team wiki.',
         keywords: ['wiki', 'knowledge', 'handbook', 'guide', 'policy', 'decision', 'verified', 'review'],
         steps: [
-            'Open WordPress admin at the bottom of the sidebar, then choose Pages → Team Wiki to browse readable guides, policies, and decisions.',
+            'Choose Team Wiki above Databases in the sidebar to browse guides, policies, and decisions you can read.',
             'Each wiki entry shows its readable path and current verification status (Verified or Needs review).',
             ...(canEditPages
                 ? [
@@ -1072,7 +1072,7 @@ export function buildHelpTopics(options = {}) {
                           'tools',
                       ],
                       steps: [
-                          'Choose Import or Trash from the sidebar.',
+                          'Choose Import from the menu under your name. Find Trash below Databases in the sidebar.',
                           'Import accepts Markdown (.md), plain text (.txt), CSV files (into databases with column type mapping), and Notion ZIP archives.',
                           'Use the page header actions to export an individual page or database view.',
                           'Use WordPress admin at the bottom of the sidebar whenever you need native wp-admin tools.',

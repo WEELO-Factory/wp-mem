@@ -161,6 +161,7 @@ function wp_mem_entry_build_config() {
 	$config = array(
 		'siteName'        => $site_name,
 		'userName'        => $user_name,
+		'userLogin'       => (string) ( $user->user_login ?? '' ),
 		'userId'          => $user_id,
 		'siteId'          => get_current_blog_id(),
 		'canCreate'       => current_user_can( get_post_type_object( 'page' )->cap->create_posts ),
@@ -340,7 +341,7 @@ function wp_mem_entry_render_page() {
 	} else {
 		wp_mem_entry_render_fallback_switch();
 	}
-	echo '<p><a href="' . esc_url( wp_logout_url( wp_mem_entry_workspace_url() ) ) . '">' . esc_html__( 'Log out', 'wp-mem' ) . '</a></p>';
+	echo '<p><a data-wm-account-link="logout" href="' . esc_url( wp_logout_url( wp_mem_entry_workspace_url() ) ) . '">' . esc_html__( 'Log out', 'wp-mem' ) . '</a></p>';
 	echo '</div>';
 }
 

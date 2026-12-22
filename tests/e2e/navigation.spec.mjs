@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { test, expect } from './fixtures.mjs';
+import { test, expect, openAccountMenu } from './fixtures.mjs';
 
 function sidebarPanel(page, title) {
     return page
@@ -17,6 +17,99 @@ async function reloadWorkspace(page) {
 }
 
 // #29 — A sidebar for browsing pages
+
+test('#29 orders workspace navigation and keeps a single permission-aware account menu', async ({ page, site }) => {
+    const id = await site.createPage('Shared handbook');
+    await site.createPage('Private notes', '', { status: 'draft' });
+    await site.post('/wp-mem/v1/tree/pin', { pageId: id, pinned: true });
+    await site.post('/wp-mem/v1/tree/visit', { pageId: id });
+    await site.open(page);
+    const nav = page.locator('#wm-sidebar');
+    await expect(nav.locator('strong').first()).toHaveText('Test workspace');
+    await expect(nav.locator('.wm-nav > button, .components-panel__body-title button')).toHaveText([
+        'Home', 'Search', 'Inbox', 'Create', 'Favorites', 'Recent', 'Personal', 'Shared', 'Team Wiki', 'Databases', 'Trash',
+    ]);
+    await expect(sidebarPanel(page, 'Create').locator('[data-wm-action]')).toHaveText([
+        'New page', 'New post', 'New database', 'Quick capture',
+    ]);
+    await expect(nav.locator('[data-wm-action="new-database"]')).toHaveCount(1);
+    const createToggle = nav.getByRole('button', { name: 'Create', exact: true });
+    await createToggle.click();
+    await expect(nav.locator('[data-wm-action="new-database"]')).toBeHidden();
+    await expect(sidebarPanel(page, 'Databases').getByText('All databases')).toBeVisible();
+    await createToggle.click();
+    await expect(nav.locator('[data-wm-action="new-database"]')).toBeVisible();
+    await expect(nav.getByText('High contrast')).toHaveCount(0);
+    await expect(nav.locator('#wm-admin button')).toHaveText(['Help', 'WordPress admin', 'admin • @admin']);
+    const toggle = nav.locator('#wp-mem-account-control');
+    await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    const menu = await openAccountMenu(page);
+    await expect(menu.getByRole('menuitem')).toHaveText([
+        'Account', 'Devices & sessions', 'Two-factor sign-in (Off)', 'Reset password', 'Import', 'Export workspace',
+        'Backup & restore', 'Administration', 'Roles & access', 'Guests', 'Transfer ownership', 'Log out',
+    ]);
+    await page.keyboard.press('Escape');
+    await expect(menu).toBeHidden();
+    await expect(toggle).toBeFocused();
+    await (await openAccountMenu(page)).getByRole('menuitem', { name: 'Account', exact: true }).click();
+    await expect(page.getByRole('dialog', { name: 'Account' })).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(toggle).toBeFocused();
+
+    const reader = await site.login('reader');
+    await site.open(reader);
+    await expect(sidebarPanel(reader, 'Create')).toHaveCount(0);
+    await expect((await openAccountMenu(reader)).getByRole('menuitem')).toHaveText([
+        'Account', 'Devices & sessions', 'Two-factor sign-in (Off)', 'Reset password', 'Roles & access', 'Log out',
+    ]);
+
+    await site.post('/wp/v2/users', {
+        username: 'writer', email: 'writer@example.test',
+        password: process.env.WP_MEM_E2E_PASSWORD, roles: ['author'],
+    });
+    const author = await site.login('writer');
+    await author.goto('/');
+    const writerNav = author.locator('#wm-sidebar');
+    await expect(writerNav.getByText('All databases', { exact: true })).toBeVisible();
+    await expect(sidebarPanel(author, 'Create')).toHaveCount(0);
+    await expect(writerNav.locator('.wm-nav > button')).toHaveText([
+        'Home', 'Search', 'Inbox', 'New post', 'Team Wiki', 'Trash',
+    ]);
+    await writerNav.getByRole('button', { name: 'New post', exact: true }).click();
+    await expect(author).toHaveURL(/#\/new-post/);
+});
+
+test('#17 opens the account menu and returns from a dialog with the keyboard on a narrow screen', async ({ page, site }) => {
+    await site.open(page);
+    // A previous desktop popover must not leave the drawer menu in an aria-hidden portal.
+    await openAccountMenu(page);
+    await page.keyboard.press('Escape');
+    await page.setViewportSize({ width: 375, height: 600 });
+    const opener = page.locator('#wm-toggle');
+    await expect(opener).toHaveAttribute('aria-expanded', 'false');
+    await opener.click();
+    const trigger = page.locator('#wm-sidebar #wp-mem-account-control');
+    await expect(trigger).toBeInViewport({ ratio: 1 });
+    await trigger.press('Enter');
+    const menu = page.getByRole('dialog', { name: 'Workspace' }).getByRole('menu', { name: 'Account menu' });
+    await expect(menu.getByRole('menuitem').first()).toBeFocused();
+    await page.keyboard.press('ArrowDown');
+    await expect(menu.getByRole('menuitem', { name: 'Devices & sessions' })).toBeFocused();
+    await page.keyboard.press('Enter');
+    const dialog = page.getByRole('dialog', { name: 'Devices & sessions' });
+    await expect(dialog).toBeVisible();
+    await expect(page.locator('#wm-sidebar')).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    await expect(dialog).toBeHidden();
+    await expect(opener).toBeFocused();
+    await page.setViewportSize({ width: 667, height: 320 });
+    await opener.click();
+    await expect(page.locator('#wm-sidebar [data-wm-action="home"]')).toBeInViewport({ ratio: 1 });
+    await expect(trigger).toBeInViewport({ ratio: 1 });
+    await trigger.click();
+    await menu.getByRole('menuitem', { name: 'Log out' }).scrollIntoViewIfNeeded();
+    await expect(menu.getByRole('menuitem', { name: 'Log out' })).toBeInViewport({ ratio: 1 });
+});
 
 test('#29 expands and collapses sidebar branches and persists state across reloads', async ({ page, site }) => {
     const engId = await site.createPage('Engineering');
@@ -693,6 +786,12 @@ test('#31 pins database records in Favorites across reloads, unpins by keyboard,
 
 // #32 — Reopen recently visited pages
 
+async function expandRecent(page) {
+    const toggle = sidebarPanel(page, 'Recent').getByRole('button', { name: 'Recent', exact: true });
+    await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    await toggle.click();
+}
+
 test('#32 tracks visited pages in Recent without duplicates, reopens them, persists, and isolates per user', async ({
     page,
     site,
@@ -705,6 +804,7 @@ test('#32 tracks visited pages in Recent without duplicates, reopens them, persi
 
     await treeRow(page, 'Team Handbook').click();
     await expect(page.locator('#wm-content h1')).toHaveText('Team Handbook');
+    await expandRecent(page);
     const recentPanel = sidebarPanel(page, 'Recent');
     await expect(recentPanel.locator('[data-wm-action^="read-"]')).toHaveText(['Team Handbook']);
 
@@ -720,6 +820,7 @@ test('#32 tracks visited pages in Recent without duplicates, reopens them, persi
     await page.locator('#wm-sidebar [data-wm-action="home"]').click();
     await expect(page.locator('#wm-content')).toContainText('Recently visited');
     await reloadWorkspace(page);
+    await expandRecent(page);
     await expect(sidebarPanel(page, 'Recent').locator('[data-wm-action^="read-"]')).toHaveCount(2);
     await expect(sidebarPanel(page, 'Recent')).toContainText('Team Handbook');
     await expect(sidebarPanel(page, 'Recent')).toContainText('Q2 Roadmap');
@@ -729,6 +830,7 @@ test('#32 tracks visited pages in Recent without duplicates, reopens them, persi
     await expect(sidebarPanel(editorPage, 'Recent')).toHaveCount(0);
 
     await site.open(editorPage, `read/${roadmapId}`);
+    await expandRecent(editorPage);
     await expect(sidebarPanel(editorPage, 'Recent').locator('[data-wm-action^="read-"]')).toHaveText(['Q2 Roadmap']);
 });
 
@@ -741,6 +843,7 @@ test('#32 removes trashed and revoked pages from Recent on reload while keeping 
 
     const readerPage = await site.login('reader');
     await site.open(readerPage, `read/${handbookId}`);
+    await expandRecent(readerPage);
     await expect(sidebarPanel(readerPage, 'Recent')).toContainText('Team Handbook');
 
     await treeRow(readerPage, 'Draft Spec').click();
@@ -755,6 +858,7 @@ test('#32 removes trashed and revoked pages from Recent on reload while keeping 
 
     await site.open(readerPage, 'home');
     await reloadWorkspace(readerPage);
+    await expandRecent(readerPage);
     await expect(sidebarPanel(readerPage, 'Recent').locator('[data-wm-action^="read-"]')).toHaveText([
         'Team Handbook',
     ]);
@@ -775,6 +879,7 @@ test('#32 keeps latest visit first across sidebar and Home when A, B, A occur wi
     expect(third.recents.map((item) => item.id)).toEqual([pageA, pageB]);
 
     await site.open(page, 'home');
+    await expandRecent(page);
     await expect(sidebarPanel(page, 'Recent').locator('[data-wm-action^="read-"]')).toHaveText([
         'Page Alpha',
         'Page Beta',
@@ -783,6 +888,7 @@ test('#32 keeps latest visit first across sidebar and Home when A, B, A occur wi
     await expect(homeRecentCard.locator('.components-menu-item__button')).toHaveText(['Page Alpha', 'Page Beta']);
 
     await reloadWorkspace(page);
+    await expandRecent(page);
     await expect(sidebarPanel(page, 'Recent').locator('[data-wm-action^="read-"]')).toHaveText([
         'Page Alpha',
         'Page Beta',
@@ -2953,7 +3059,7 @@ test('#39 opens Workspace help from sidebar and keyboard, filters topics, and ma
     if ((await importPanelToggle.getAttribute('aria-expanded')) !== 'true') {
         await importPanelToggle.click();
     }
-    await expect(modal).toContainText('Choose Import or Trash from the sidebar.');
+    await expect(modal).toContainText('Choose Import from the menu under your name. Find Trash below Databases');
 
     await filterInput.fill('billing');
     await expect(modal.locator('.components-panel__body')).toHaveCount(0);
@@ -3009,7 +3115,8 @@ test('#39 aligns help with active page permissions, includes wiki guidance, filt
     await site.open(readerPage, `read/${viewOnlyId}`);
     await expect(readerPage.locator('#wm-page-actions').getByRole('button', { name: 'Share', exact: true })).toHaveCount(0);
     await expect(readerPage.locator('#wm-page-actions').getByRole('button', { name: /^Discuss/ })).toHaveCount(0);
-    await expect(readerPage.locator('#wm-sidebar [data-wm-action="import"]')).toHaveCount(0);
+    await expect((await openAccountMenu(readerPage)).getByRole('menuitem', { name: 'Import', exact: true })).toHaveCount(0);
+    await readerPage.keyboard.press('Escape');
 
     await readerPage.locator('#wm-sidebar [data-wm-action="help"]').click();
     const readerModal = readerPage.getByRole('dialog', { name: 'Workspace help' });
@@ -3031,7 +3138,7 @@ test('#39 aligns help with active page permissions, includes wiki guidance, filt
     const readerFilter = readerModal.getByRole('searchbox', { name: 'Filter help' });
     await readerFilter.fill('wiki');
     await expect(readerModal).toContainText('1 matching help topic.');
-    await expect(readerModal).toContainText('Pages → Team Wiki');
+    await expect(readerModal).toContainText('Choose Team Wiki above Databases in the sidebar');
 
     await readerFilter.fill('verification status');
     await expect(readerModal).toContainText('1 matching help topic.');

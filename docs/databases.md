@@ -1,6 +1,6 @@
 # Databases in wp-mem
 
-In the workspace sidebar, choose **Databases → New database**. Select a saved view from the menu next to a database name or the **Saved view** selector above its records. Each row, card and calendar entry opens the same WordPress record.
+In the workspace sidebar, choose **Create → New database**. To reopen a database, find it under **Databases**. Select a saved view from the menu next to a database name or the **Saved view** selector above its records. Each row, card and calendar entry opens the same WordPress record.
 
 ## Who can read a new database or record?
 

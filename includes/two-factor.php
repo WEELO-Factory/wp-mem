@@ -1135,10 +1135,8 @@ function wp_mem_two_factor_start_flow( int $user_id, string $action ) {
 }
 
 /**
- * Render a discoverable self-service two-factor link inside the workspace sidebar footer.
- *
- * Hooked to `wp_mem_entry_switch_controls` so the entry module and workspace
- * bundle require no changes.
+ * Share the two-factor status and optional Profile link with the account menu
+ * and the server-rendered fallback.
  *
  * @return void
  */
@@ -1167,11 +1165,11 @@ function wp_mem_two_factor_render_workspace_control(): void {
 
 	echo '<p class="wp-mem-two-factor-control">';
 	if ( is_string( $url ) && '' !== $url ) {
-		echo '<a href="' . esc_url( $url ) . '" data-wm-two-factor-status="' . esc_attr( $state ) . '">'
+		echo '<a data-wm-account-link="two-factor" href="' . esc_url( $url ) . '" data-wm-two-factor-status="' . esc_attr( $state ) . '">'
 			. esc_html( $label )
 			. '</a>';
 	} else {
-		echo '<span data-wm-two-factor-status="' . esc_attr( $state ) . '">'
+		echo '<span data-wm-account-link="two-factor" data-wm-two-factor-status="' . esc_attr( $state ) . '">'
 			. esc_html( $label )
 			. '</span>';
 	}

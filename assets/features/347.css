@@ -1,27 +1,4 @@
 /* Scoped layout for Launch #347 personal account controls. WordPress supplies component styles. */
-.wp-mem-account-control {
-    display: flex;
-    flex-direction: column;
-    gap: var(--wpds-dimension-gap-xs, 4px);
-    margin-block-end: var(--wpds-dimension-gap-sm, 8px);
-    padding-block-end: var(--wpds-dimension-gap-sm, 8px);
-    border-block-end: 1px solid var(--wpds-color-stroke-surface-neutral, ButtonBorder);
-}
-.wp-mem-account-identity {
-    display: flex;
-    flex-direction: column;
-    min-width: 0;
-}
-.wp-mem-account-name,
-.wp-mem-account-login {
-    overflow: hidden;
-    white-space: nowrap;
-    text-overflow: ellipsis;
-}
-.wp-mem-account-login {
-    font-size: 12px;
-    opacity: 0.78;
-}
 .wp-mem-account-identity-list {
     margin: 0;
     display: grid;

@@ -721,7 +721,7 @@ function wp_mem_account_rest_update( WP_REST_Request $request ) {
 }
 
 /**
- * Render the signed-in identity and Account trigger inside the workspace sidebar footer.
+ * Render the signed-in identity and the fallback Profile link for the account menu.
  *
  * Progressive enhancement: links directly to WordPress Profile without JavaScript,
  * and opens the in-workspace Account dialog when assets/features/347.js is loaded.
@@ -738,15 +738,10 @@ function wp_mem_account_render_workspace_control() {
 		return;
 	}
 
-	echo '<div id="wp-mem-account-control" class="wp-mem-account-control" data-wp-mem-account-control>';
-	echo '<div class="wp-mem-account-identity">';
-	echo '<strong class="wp-mem-account-name" data-wp-mem-account-display-name>' . esc_html( $account['displayName'] ) . '</strong>';
-	echo '<span class="wp-mem-account-login" data-wp-mem-account-login>@' . esc_html( $account['username'] ) . '</span>';
-	echo '</div>';
-	echo '<a href="' . esc_url( $account['handoff']['profileUrl'] ) . '" class="button button-secondary wp-mem-account-open" data-wp-mem-account-open>'
+	echo '<p><strong>' . esc_html( $account['displayName'] ) . '</strong> • @' . esc_html( $account['username'] ) . '</p>';
+	echo '<p><a data-wm-account-link="account" href="' . esc_url( $account['handoff']['profileUrl'] ) . '">'
 		. esc_html__( 'Account', 'wp-mem' )
-		. '</a>';
-	echo '</div>';
+		. '</a></p>';
 }
 
 /**

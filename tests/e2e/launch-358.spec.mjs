@@ -1,4 +1,4 @@
-import { test, expect } from './fixtures.mjs';
+import { test, expect, openAccountMenu } from './fixtures.mjs';
 
 const BLOCK = (text) => `<!-- wp:paragraph --><p>${text}</p><!-- /wp:paragraph -->`;
 const abilityRoute = (slug) => '/wp-abilities/v1/abilities/wp-mem/' + slug + '/run';
@@ -10,7 +10,7 @@ function sidebarPanel(page, title) {
 }
 
 async function openGuests(page) {
-    await page.locator('#wm-sidebar [data-wm-action="guests"]').click();
+    await (await openAccountMenu(page)).getByRole('menuitem', { name: 'Guests', exact: true }).click();
     await expect(page.locator('[data-wm-view="guests"]')).toBeVisible();
     await expect(page.locator('[data-wm-view="guests"] h1')).toHaveText('Guest access');
 }
@@ -163,7 +163,7 @@ test('#358 non-owner cannot list or revoke guest access while authorized owner a
 
     const reader = await site.login('reader');
     await site.open(reader, 'home');
-    await expect(reader.locator('#wm-sidebar [data-wm-action="guests"]')).toHaveCount(0);
+    await expect((await openAccountMenu(reader)).getByRole('menuitem', { name: 'Guests', exact: true })).toHaveCount(0);
 
     // Direct navigation to #/guests fails closed for reader.
     await site.open(reader, 'guests');

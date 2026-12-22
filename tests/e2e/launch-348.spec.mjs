@@ -1,4 +1,4 @@
-import { test, expect, fillFreshLogin } from './fixtures.mjs';
+import { test, expect, fillFreshLogin, openAccountMenu } from './fixtures.mjs';
 
 const abilityRoute = (slug) => '/wp-abilities/v1/abilities/wp-mem/' + slug + '/run';
 
@@ -21,11 +21,12 @@ test('#348 signs in to the private workspace by username and by email after a fa
     await fillFreshLogin(visitor, 'reader');
     await visitor.click('#wp-submit');
     await expect(visitor.locator('#wm-sidebar')).toBeVisible();
-    await expect(visitor.locator('#wm-admin a', { hasText: 'Reset password' })).toHaveAttribute('href', /action=lostpassword/);
+    const menu = await openAccountMenu(visitor);
+    await expect(menu.getByRole('menuitem', { name: 'Reset password' })).toHaveAttribute('href', /action=lostpassword/);
     await expect(visitor.locator('#wm-tree')).not.toContainText('Admin only brief');
 
     // Log out and sign in by email address.
-    await visitor.locator('#wm-admin a', { hasText: 'Log out' }).click();
+    await menu.getByRole('menuitem', { name: 'Log out' }).click();
     await expect(visitor).toHaveURL(/\/wp-login\.php/);
 
     // Off-site redirect_to must be ignored on the login form and never leave the site.

@@ -1,4 +1,4 @@
-import { test, expect, saveEditor } from './fixtures.mjs';
+import { test, expect, saveEditor, openAccountMenu } from './fixtures.mjs';
 import { PNG_BYTES } from './media.mjs';
 
 const abilityRoute = (slug) => '/wp-abilities/v1/abilities/wp-mem/' + slug + '/run';
@@ -99,7 +99,7 @@ test('#359 previews, cancels, then confirms ownership transfer in the workspace 
     });
 
     await site.open(page);
-    const launcher = page.locator('[data-wm-action="ownership-transfer"]');
+    const launcher = (await openAccountMenu(page)).getByRole('menuitem', { name: 'Transfer ownership' });
     await expect(launcher).toBeVisible();
     await launcher.click();
 
@@ -124,6 +124,7 @@ test('#359 previews, cancels, then confirms ownership transfer in the workspace 
     expect(stillDeparting.author).toBe(departing.id);
 
     // Reopen, preview, confirm transfer.
+    await openAccountMenu(page);
     await launcher.click();
     await expect(modal).toBeVisible();
     await modal.getByLabel('Departing member').selectOption(String(departing.id));
@@ -203,7 +204,7 @@ test('#359 removes the departing member through core WordPress Users after trans
     // Non-owner (editor) sees no ownership transfer button and is denied REST + wp-admin access.
     const editorPage = await site.login('editor');
     await site.open(editorPage);
-    await expect(editorPage.locator('[data-wm-action="ownership-transfer"]')).toHaveCount(0);
+    await expect((await openAccountMenu(editorPage)).getByRole('menuitem', { name: 'Transfer ownership' })).toHaveCount(0);
     const editorApi = await restClient(editorPage);
     const deniedPreview = await editorApi.raw('GET', '/wp-mem/v1/ownership-transfer/preview', {
         fromUserId: String(departing.id),
@@ -385,7 +386,7 @@ test('#359 reconciles transfer and member removal with attached and unattached u
 
     // 1. Transfer workspace content in the UI: preview and result both surface the unattached upload blocker.
     await site.open(page);
-    await page.locator('[data-wm-action="ownership-transfer"]').click();
+    await (await openAccountMenu(page)).getByRole('menuitem', { name: 'Transfer ownership' }).click();
     const modal = page.getByRole('dialog', { name: 'Transfer workspace ownership' });
     await modal.getByLabel('Departing member').selectOption(String(departing.id));
     await modal.getByLabel('New owner (successor)').selectOption(String(successor.id));

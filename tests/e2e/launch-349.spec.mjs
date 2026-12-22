@@ -1,5 +1,5 @@
 import { createHmac } from 'node:crypto';
-import { test, expect, fillFreshLogin } from './fixtures.mjs';
+import { test, expect, fillFreshLogin, openAccountMenu } from './fixtures.mjs';
 
 const BASE32 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
 const abilityRoute = slug => '/wp-abilities/v1/abilities/wp-mem/' + slug + '/run';
@@ -62,7 +62,7 @@ test('#349 enrolls with proof, blocks password-only sign-in, and lands at the or
 
     // Reach Two-Factor settings from the workspace sidebar footer.
     await site.open(page, 'home');
-    const control = page.locator('#wm-admin a[data-wm-two-factor-status="disabled"]');
+    const control = (await openAccountMenu(page)).locator('a[data-wm-two-factor-status="disabled"]');
     await expect(control).toContainText('Two-factor sign-in (Off)');
     await control.click();
     await expect(page).toHaveURL(/profile\.php#two-factor-options/);
@@ -82,7 +82,7 @@ test('#349 enrolls with proof, blocks password-only sign-in, and lands at the or
 
     // Workspace reflects active protection.
     await site.open(page, 'home');
-    await expect(page.locator('#wm-admin a[data-wm-two-factor-status="enabled"]')).toContainText('Two-factor sign-in (On)');
+    await expect((await openAccountMenu(page)).locator('a[data-wm-two-factor-status="enabled"]')).toContainText('Two-factor sign-in (On)');
 
     // Fresh logged-out browser attempts to open a scoped workspace destination link for the private page.
     const { url: targetUrl } = await site.post(abilityRoute('create-share-link'), {
@@ -229,7 +229,7 @@ test('#349 requires fresh proof to disable protection and leaves unenrolled acco
     await fillFreshLogin(afterDisable, 'admin');
     await afterDisable.locator('#wp-submit').click();
     await expect(afterDisable.locator('#wm-sidebar')).toBeVisible();
-    await expect(afterDisable.locator('#wm-admin a[data-wm-two-factor-status="disabled"]')).toBeVisible();
+    await expect((await openAccountMenu(afterDisable)).locator('a[data-wm-two-factor-status="disabled"]')).toBeVisible();
 });
 
 test('#349 exposes safe status and protected self-service handoff through Abilities REST', async ({ site, page }) => {

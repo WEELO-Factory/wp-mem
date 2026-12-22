@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { test, expect, fillFreshLogin } from './fixtures.mjs';
+import { test, expect, fillFreshLogin, openAccountMenu, openAccountDialog } from './fixtures.mjs';
 
 async function standaloneLogin(site, username) {
     const page = await site.visitor();
@@ -32,7 +32,7 @@ test('#352 Settings → wp-mem and workspace administration both preserve explic
     await expect(editor.locator('#wm-sidebar')).toBeVisible();
 
     await site.open(page, 'home');
-    await page.locator('#wm-sidebar [data-wm-action="admin"]').click();
+    await (await openAccountMenu(page)).getByRole('menuitem', { name: 'Administration', exact: true }).click();
     await expect(page.locator('#wm-content h1')).toHaveText('Workspace administration');
 
     const toggle = page.getByLabel('Open wp-mem after login');
@@ -116,7 +116,7 @@ test('#352 owner adds, finds and safely removes a fixture member from workspace 
 test('#352 ordinary member cannot see admin controls or invoke admin REST and ability endpoints', async ({ site, page }) => {
     const reader = await site.login('reader');
     await site.open(reader, 'home');
-    await expect(reader.locator('#wm-sidebar [data-wm-action="admin"]')).toHaveCount(0);
+    await expect((await openAccountMenu(reader)).getByRole('menuitem', { name: 'Administration', exact: true })).toHaveCount(0);
 
     // Direct navigation to #/admin shows permission error and no admin controls.
     await site.open(reader, 'admin');
@@ -194,14 +194,13 @@ test('#352 an owner can follow the Profile link in Settings and resume using the
     await expect(inherited.locator('#wm-sidebar')).toBeVisible();
 
     // Changing the site again distinguishes inheritance from saving a workspace override.
-    await inherited.locator('#wm-sidebar [data-wm-action="admin"]').click();
+    await (await openAccountMenu(inherited)).getByRole('menuitem', { name: 'Administration', exact: true }).click();
     await expect(inherited.locator('#wm-content h1')).toHaveText('Workspace administration');
     await inherited.getByLabel('Open wp-mem after login').uncheck();
     await inherited.getByRole('button', { name: 'Save defaults' }).click();
     await expect(inherited.locator('.wm-notifications')).toContainText('Saved workspace defaults.');
 
-    await inherited.locator('#wm-sidebar').getByRole('button', { name: 'Account', exact: true }).click();
-    const account = inherited.getByRole('dialog', { name: 'Account' });
+    const account = await openAccountDialog(inherited);
     await expect(account.getByRole('radio', { name: 'Site default (WordPress admin)', exact: true })).toBeChecked();
     await account.locator('form').getByRole('button', { name: 'Close', exact: true }).click();
 
@@ -247,7 +246,7 @@ test('#352 narrow custom roles see useful administration destinations without ex
     // 1. Remove-only role: Administration opens an explanatory panel (never heading-only) with zero extra access.
     const removeOnly = await site.login('removeonly352');
     await site.open(removeOnly, 'home');
-    const adminNav = removeOnly.locator('#wm-sidebar [data-wm-action="admin"]');
+    const adminNav = (await openAccountMenu(removeOnly)).getByRole('menuitem', { name: 'Administration', exact: true });
     await expect(adminNav).toBeVisible();
     await adminNav.click();
     await expect(removeOnly.locator('#wm-content h1')).toHaveText('Workspace administration');
