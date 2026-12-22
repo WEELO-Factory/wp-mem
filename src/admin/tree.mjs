@@ -326,7 +326,10 @@ export function toggleBranchState({ expanded = [], collapsed = [], pageId, isOpe
 }
 
 /**
- * Build favorite sidebar rows with active state linked to the current route (#31).
+ * Build favorite sidebar rows with active state linked to the current route (#31, #414).
+ *
+ * Resolves directly from API-provided pinItems outside the ordinary page tree and
+ * removes duplicate IDs while preserving order.
  *
  * @param {{ pinItems?: Array<object>, current?: number|string|null }} input
  * @returns {Array<object>}
@@ -335,12 +338,19 @@ export function favoriteRows({ pinItems = [], current = null } = {}) {
     if (!Array.isArray(pinItems)) {
         return [];
     }
-    return pinItems
-        .filter((item) => item && item.id !== undefined && item.id !== null)
-        .map((item) => ({
+    const seen = new Set();
+    const rows = [];
+    for (const item of pinItems) {
+        if (!item || item.id === undefined || item.id === null || seen.has(item.id)) {
+            continue;
+        }
+        seen.add(item.id);
+        rows.push({
             ...item,
             active: current !== null && current !== undefined && current !== 0 && item.id === current,
-        }));
+        });
+    }
+    return rows;
 }
 
 /**

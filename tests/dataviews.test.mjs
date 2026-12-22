@@ -3,7 +3,9 @@ import assert from 'node:assert/strict';
 import {
     asItem,
     changedProperties,
+    describeFormFields,
     describeProperty,
+    formFieldsSignature,
     formatGroupLabel,
     formatPropertyLabel,
     normalizeBooleanOperand,
@@ -436,6 +438,53 @@ test('#45 clearing a numeric or typed property serializes null explicitly while 
         tags: [],
     });
     assert.equal(normalizeClearedPropertyValue({ type: 'number' }, 5), 5);
+});
+
+test('#45 RecordForm field descriptors keep static Edit controls and stable signatures across unchanged refreshes', () => {
+    const schema = [
+        { id: 'notes', name: 'Notes', type: 'text' },
+        { id: 'status', name: 'Status', type: 'status', options: ['To do', 'Review'] },
+        { id: 'owner', name: 'Owner', type: 'person' },
+        { id: 'priority', name: 'Priority', type: 'number' },
+        { id: 'tags', name: 'Tags', type: 'tags', options: ['Docs'] },
+        { id: 'parent', name: 'Parent', type: 'relation', targetDb: 12 },
+    ];
+    const people = [{ id: 1, name: 'admin' }];
+    const record = { id: 5, fields: { status: 'To do', notes: 'Draft' } };
+    const tagsEdit = () => null;
+    const loadOptions = async () => ({ options: [] });
+
+    const fields = describeFormFields({ schema, record, people, loadOptions, tagsEdit });
+    for (const field of fields) {
+        assert.notEqual(
+            typeof field.Edit,
+            'object',
+            `Field ${field.id} must not use an object Edit config that DataForm wraps into a fresh component per refresh`
+        );
+    }
+    assert.equal(fields.find((f) => f.id === 'property_notes')?.Edit, 'textarea');
+    assert.equal(fields.find((f) => f.id === 'property_status')?.Edit, 'select');
+    assert.equal(fields.find((f) => f.id === 'property_owner')?.Edit, 'select');
+    assert.equal(fields.find((f) => f.id === 'property_parent')?.Edit, 'select');
+    assert.equal(fields.find((f) => f.id === 'property_tags')?.Edit, tagsEdit);
+
+    // Fresh object/array references from a background GET refresh must keep the exact same signature.
+    const refreshedSignature = formFieldsSignature(
+        structuredClone(schema),
+        structuredClone(people),
+        { id: 5, fields: { status: 'Review', notes: 'Draft' } }
+    );
+    assert.equal(formFieldsSignature(schema, people, record), refreshedSignature);
+
+    // Actual schema, people, or record changes must invalidate the signature.
+    assert.notEqual(
+        formFieldsSignature(schema, people, record),
+        formFieldsSignature(schema, [...people, { id: 2, name: 'editor' }], record)
+    );
+    assert.notEqual(
+        formFieldsSignature(schema, people, record),
+        formFieldsSignature(schema, people, { ...record, id: 6 })
+    );
 });
 
 test('#47 required status fields fail client validation when cleared while optional status fields allow empty values', () => {

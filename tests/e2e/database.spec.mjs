@@ -1148,13 +1148,37 @@ test('#45 cancels inline table edits cleanly, supports row actions, and renders 
     await expect(readerRow.getByRole('button', { name: /Edit Notes for/i })).toHaveCount(0);
 });
 
+function createRequestBarrier() {
+    let markReached;
+    let releaseGate;
+    let released = false;
+    const reached = new Promise((resolve) => {
+        markReached = resolve;
+    });
+    const gate = new Promise((resolve) => {
+        releaseGate = resolve;
+    });
+    return {
+        reached,
+        release() {
+            if (released) return;
+            released = true;
+            releaseGate();
+        },
+        async hold(req) {
+            markReached(req);
+            await gate;
+        },
+    };
+}
+
 test('#45 clears numeric cells explicitly, commits on Enter, preserves Escape, and keeps consecutive edits intact under delayed responses', async ({ page, site }) => {
     const db = await createDatabase(site, { title: 'Triage Grid' });
     const alpha = await createRecord(site, db.id, {
         title: 'Alpha ticket',
         fields: { status: 'To do', priority: 5, notes: 'Initial note' },
     });
-    await createRecord(site, db.id, {
+    const beta = await createRecord(site, db.id, {
         title: 'Beta ticket',
         fields: { status: 'To do', priority: 2, notes: 'Second row' },
     });
@@ -1165,16 +1189,23 @@ test('#45 clears numeric cells explicitly, commits on Enter, preserves Escape, a
     // Clear Priority 5 and confirm the PATCH explicitly sends null and persists across reload.
     const isPatch = (req) =>
         req.method() === 'PATCH' || (req.headers()['x-http-method-override'] || '').toUpperCase() === 'PATCH';
+    const isRecordPatch = (req, recordId) =>
+        isPatch(req) && decodeURIComponent(req.url()).includes(`/records/${recordId}`);
+    const databaseGetPattern = new RegExp(`/wp-mem/v1/databases/${db.id}(?:$|[?&])`);
+    const isDatabaseGet = (req) => req.method() === 'GET' && databaseGetPattern.test(decodeURIComponent(req.url()));
+    const databaseRoute = new RegExp(
+        `(?:/|%2F)wp-mem(?:/|%2F)v1(?:/|%2F)databases(?:/|%2F)${db.id}(?:$|[/?&#]|%2F)`,
+        'i'
+    );
+
     await page.getByRole('button', { name: 'Edit Priority for Alpha ticket' }).click();
     let popover = page.locator('.wm-property');
-    const clearRequest = page.waitForResponse((res) => {
-        const req = res.request();
-        return isPatch(req) && decodeURIComponent(res.url()).includes(`/records/${alpha.id}`);
-    });
+    const clearRequest = page.waitForResponse((res) => isRecordPatch(res.request(), alpha.id));
     const priorityInput = popover.getByLabel('Priority', { exact: true });
     await priorityInput.fill('');
     await priorityInput.press('Enter');
     const clearResponse = await clearRequest;
+    expect(clearResponse.status()).toBe(200);
     expect(clearResponse.request().postDataJSON().fields).toEqual({ priority: null });
     await expect(popover).toBeHidden();
     await expect(page.getByRole('button', { name: 'Edit Priority for Alpha ticket' })).toHaveText('—');
@@ -1187,6 +1218,12 @@ test('#45 clears numeric cells explicitly, commits on Enter, preserves Escape, a
     await notesInput.press('Shift+Enter');
     await notesInput.pressSequentially('Second line');
     await expect(notesInput).toHaveValue('Committed via Enter\nSecond line');
+    const priorRefresh = page.waitForResponse(async (res) => {
+        if (!isDatabaseGet(res.request()) || res.status() !== 200) return false;
+        const body = await res.json();
+        const row = body.records?.find((item) => Number(item.id) === Number(alpha.id));
+        return row?.fields?.notes === 'Committed via Enter\nSecond line';
+    });
     await notesInput.press('Enter');
     await expect(popover).toBeHidden();
     const saved = await site.api('GET', `/wp-mem/v1/databases/${db.id}/records/${alpha.id}`);
@@ -1199,66 +1236,150 @@ test('#45 clears numeric cells explicitly, commits on Enter, preserves Escape, a
     await page.keyboard.press('Escape');
     await expect(popover).toBeHidden();
     await expect(page.getByRole('button', { name: 'Edit Notes for Alpha ticket' })).toHaveText('Committed via Enter Second line');
+    await priorRefresh;
 
-    // Delay the next PATCH and GET refresh while saving one cell and immediately editing the next cell on the same row.
-    let delayFirstPatch = true;
-    const handler = async (route) => {
-        const req = route.request();
-        const url = decodeURIComponent(req.url());
-        if (isPatch(req) && url.includes(`/records/${alpha.id}`) && delayFirstPatch) {
-            delayFirstPatch = false;
-            await new Promise((r) => setTimeout(r, 350));
-        } else if (req.method() === 'GET' && url.includes(`/wp-mem/v1/databases/${db.id}`)) {
-            await new Promise((r) => setTimeout(r, 300));
-        }
-        await route.continue();
+    // Hold specific database requests with explicit deferred barriers and drain all handlers before reload.
+    const barriers = [];
+    const activeHandlers = new Set();
+    let disarmed = false;
+    let drained = false;
+    const holdOnce = (predicate) => {
+        const barrier = createRequestBarrier();
+        barriers.push({ predicate, barrier, matched: false });
+        return barrier;
     };
-    await page.route('**/*', handler);
+    const handler = async (route) => {
+        const pending = (async () => {
+            const req = route.request();
+            const entry = !disarmed
+                ? barriers.find((item) => !item.matched && item.predicate(req))
+                : null;
+            if (entry) {
+                entry.matched = true;
+                await entry.barrier.hold(req);
+            }
+            await route.continue();
+        })();
+        activeHandlers.add(pending);
+        try {
+            await pending;
+        } finally {
+            activeHandlers.delete(pending);
+        }
+    };
+    const drainAndUnroute = async () => {
+        if (drained) return;
+        drained = true;
+        disarmed = true;
+        for (const item of barriers) {
+            item.barrier.release();
+        }
+        if (!page.isClosed()) {
+            await page.unrouteAll({ behavior: 'wait' });
+        }
+        await Promise.all([...activeHandlers]);
+    };
 
-    // Trigger Save 1 (Status -> In progress) on Alpha ticket.
-    await page.getByRole('button', { name: 'Edit Status for Alpha ticket' }).click();
-    popover = page.locator('.wm-property');
-    await popover.getByLabel('Status', { exact: true }).selectOption('In progress');
-    const patch1Done = page.waitForResponse(
-        (res) =>
-            isPatch(res.request()) &&
-            decodeURIComponent(res.url()).includes(`/records/${alpha.id}`) &&
-            res.request().postDataJSON()?.fields?.status === 'In progress'
-    );
-    await popover.getByRole('button', { name: 'Save', exact: true }).click();
+    await page.route(databaseRoute, handler);
+    try {
+        // Hold Save 1 (Status -> Review) on Alpha ticket while opening and drafting Notes on the SAME row.
+        const statusPopover = page.locator('.wm-property').filter({ has: page.getByLabel('Status', { exact: true }) });
+        const notesPopover = page.locator('.wm-property').filter({ has: page.getByLabel('Notes', { exact: true }) });
+        const patch1Barrier = holdOnce(
+            (req) => isRecordPatch(req, alpha.id) && req.postDataJSON()?.fields?.status === 'Review'
+        );
+        await page.getByRole('button', { name: 'Edit Status for Alpha ticket' }).click();
+        await statusPopover.getByLabel('Status', { exact: true }).selectOption('Review');
+        const patch1Done = page.waitForResponse(
+            (res) => isRecordPatch(res.request(), alpha.id) && res.request().postDataJSON()?.fields?.status === 'Review'
+        );
+        await statusPopover.getByRole('button', { name: 'Save', exact: true }).click();
+        await patch1Barrier.reached;
 
-    // Immediately open Notes on the SAME row and type a draft while Save 1 and its GET refresh are still in flight.
-    await page.getByRole('button', { name: 'Edit Notes for Alpha ticket' }).click();
-    popover = page.locator('.wm-property');
-    const draftInput = popover.getByLabel('Notes', { exact: true });
-    await draftInput.fill('Chained same-row note');
+        // Open Notes on the SAME row and type a draft strictly while Save 1 is still in flight.
+        await page.getByRole('button', { name: 'Edit Notes for Alpha ticket' }).click();
+        const draftInput = notesPopover.getByLabel('Notes', { exact: true });
+        await draftInput.fill('Chained same-row');
+        await expect(draftInput).toBeFocused();
 
-    // Wait for Save 1 to complete and verify the second DataForm editor stayed mounted with its draft intact.
-    await patch1Done;
-    await page.waitForTimeout(450);
-    await expect(popover).toBeVisible();
-    await expect(draftInput).toHaveValue('Chained same-row note');
+        // Arm the delayed GET refresh barrier before releasing Save 1 so both updates are observed deterministically.
+        const refresh1Barrier = holdOnce((req) => isDatabaseGet(req));
+        const refresh1Done = page.waitForResponse((res) => isDatabaseGet(res.request()));
+        patch1Barrier.release();
+        expect((await patch1Done).status()).toBe(200);
 
-    // Save the second cell on the SAME row (must chain revision cleanly without self-conflict).
-    const patch2Done = page.waitForResponse(
-        (res) =>
-            isPatch(res.request()) &&
-            decodeURIComponent(res.url()).includes(`/records/${alpha.id}`) &&
-            res.request().postDataJSON()?.fields?.notes === 'Chained same-row note'
-    );
-    await draftInput.press('Enter');
-    expect((await patch2Done).status()).toBe(200);
-    await expect(popover).toBeHidden();
+        // Verify the open Notes DataForm editor stayed mounted and focused across Save 1 and its GET refresh.
+        await expect(statusPopover).toBeHidden();
+        await expect(notesPopover).toBeVisible();
+        await expect(draftInput).toHaveValue('Chained same-row');
+        await expect(draftInput).toBeFocused();
+        await expect(page.getByRole('button', { name: 'Edit Status for Alpha ticket' })).toHaveText('Review');
 
-    // Also edit a second row (Beta ticket) immediately.
-    await page.getByRole('button', { name: 'Edit Priority for Beta ticket' }).click();
-    popover = page.locator('.wm-property');
-    const betaPriority = popover.getByLabel('Priority', { exact: true });
-    await betaPriority.fill('8');
-    await betaPriority.press('Enter');
-    await expect(popover).toBeHidden();
+        await refresh1Barrier.reached;
+        await expect(notesPopover).toBeVisible();
+        await expect(draftInput).toHaveValue('Chained same-row');
+        await expect(draftInput).toBeFocused();
+        refresh1Barrier.release();
+        const refresh1Response = await refresh1Done;
+        expect(refresh1Response.status()).toBe(200);
+        const refresh1Body = await refresh1Response.json();
+        expect(refresh1Body.records?.find((item) => Number(item.id) === Number(alpha.id))?.fields?.status).toBe(
+            'Review'
+        );
+        await expect(notesPopover).toBeVisible();
+        await expect(draftInput).toBeFocused();
+        // Continue typing and commit via keyboard without re-focusing, proving the textarea never remounted on refresh.
+        await page.keyboard.type(' note');
+        await expect(draftInput).toHaveValue('Chained same-row note');
 
-    await page.unroute('**/*', handler);
+        // Hold Save 2 (Notes) in flight and immediately queue Save 3 (Status -> In progress) on the SAME row
+        // from the prior revision; the client must serialize and chain the new server revision without a 409.
+        const patch2Barrier = holdOnce(
+            (req) => isRecordPatch(req, alpha.id) && req.postDataJSON()?.fields?.notes === 'Chained same-row note'
+        );
+        const patch2Done = page.waitForResponse(
+            (res) =>
+                isRecordPatch(res.request(), alpha.id) &&
+                res.request().postDataJSON()?.fields?.notes === 'Chained same-row note'
+        );
+        await page.keyboard.press('Enter');
+        await patch2Barrier.reached;
+
+        await page.getByRole('button', { name: 'Edit Status for Alpha ticket' }).click();
+        await statusPopover.getByLabel('Status', { exact: true }).selectOption('In progress');
+        const statusSave = statusPopover.getByRole('button', { name: 'Save', exact: true });
+        const patch3Done = page.waitForResponse(
+            (res) =>
+                isRecordPatch(res.request(), alpha.id) &&
+                res.request().postDataJSON()?.fields?.status === 'In progress'
+        );
+        await statusSave.click();
+        await expect(statusSave).toBeDisabled();
+
+        patch2Barrier.release();
+        const patch2Response = await patch2Done;
+        expect(patch2Response.status()).toBe(200);
+        const patch2Body = await patch2Response.json();
+        const patch3Response = await patch3Done;
+        expect(patch3Response.status()).toBe(200);
+        expect(patch3Response.request().postDataJSON().revision).toBe(patch2Body.record.revision);
+        await expect(notesPopover).toBeHidden();
+        await expect(statusPopover).toBeHidden();
+
+        // Also edit a second row (Beta ticket) immediately while debounced refreshes may be in flight.
+        await page.getByRole('button', { name: 'Edit Priority for Beta ticket' }).click();
+        popover = page.locator('.wm-property');
+        const betaPatchDone = page.waitForResponse((res) => isRecordPatch(res.request(), beta.id));
+        const betaPriority = popover.getByLabel('Priority', { exact: true });
+        await betaPriority.fill('8');
+        await betaPriority.press('Enter');
+        const betaPatchResponse = await betaPatchDone;
+        expect(betaPatchResponse.status()).toBe(200);
+        expect(Number(betaPatchResponse.request().postDataJSON().fields.priority)).toBe(8);
+        await expect(popover).toBeHidden();
+    } finally {
+        await drainAndUnroute();
+    }
 
     // Reload and verify every saved edit (including explicit numeric clear) persisted.
     await page.reload();
@@ -1276,7 +1397,13 @@ test('#45 clears numeric cells explicitly, commits on Enter, preserves Escape, a
     await page.getByRole('button', { name: 'Edit Notes for Alpha ticket' }).click();
     popover = page.locator('.wm-property');
     await popover.getByLabel('Notes', { exact: true }).fill('Stale browser edit');
+    const conflictDone = page.waitForResponse(
+        (res) =>
+            isRecordPatch(res.request(), alpha.id) &&
+            res.request().postDataJSON()?.fields?.notes === 'Stale browser edit'
+    );
     await popover.getByRole('button', { name: 'Save', exact: true }).click();
+    expect((await conflictDone).status()).toBe(409);
     await expect(popover.locator('.components-notice.is-error')).toContainText(/updated by someone else/i);
     await popover.getByRole('button', { name: 'Cancel', exact: true }).click();
     await expect(page.getByRole('button', { name: 'Edit Notes for Alpha ticket' })).toHaveText(

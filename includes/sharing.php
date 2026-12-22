@@ -194,7 +194,12 @@ function wp_mem_sharing_get_grants( $page_id ) {
  * @return void
  */
 function wp_mem_sharing_save_grants( $page_id, $grants ) {
-	update_post_meta( absint( $page_id ), '_wp_mem_sharing_grants', array_values( $grants ) );
+	$page_id    = absint( $page_id );
+	$normalized = array_values( $grants );
+	update_post_meta( $page_id, '_wp_mem_sharing_grants', $normalized );
+	if ( function_exists( 'do_action' ) ) {
+		do_action( 'wp_mem_sharing_grants_updated', $page_id, $normalized );
+	}
 }
 
 /**

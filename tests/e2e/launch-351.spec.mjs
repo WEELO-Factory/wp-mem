@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { test, expect } from './fixtures.mjs';
 
 const BLOCK = (text) => `<!-- wp:paragraph --><p>${text}</p><!-- /wp:paragraph -->`;
@@ -433,4 +434,241 @@ test('#351 top-level mention of page author honors mention email opt-out separat
     expect(restChecks.directBoolString).toBe(400);
     expect(restChecks.abilityBoolString).toBe(200);
     expect(restChecks.normalizedEmail).toBe(false);
+});
+
+test('#351 (#419) 0.0.9 preferences without pageOwner inherit reply channels across partial saves, overrides, published and private pages, and revocation', async ({
+    page,
+    site,
+    server,
+}) => {
+    // Seed a 0.0.9-shaped per-site option (no pageOwner) for editor: replies inbox OFF, email ON.
+    const seedLegacy = `
+        $_SERVER['HTTP_HOST'] = '127.0.0.1';
+        $_SERVER['SERVER_PORT'] = 80;
+        $_SERVER['REQUEST_URI'] = '/';
+        require getcwd() . '/wordpress/wp-load.php';
+        update_user_option(
+            2,
+            'wp_mem_notification_preferences',
+            array(
+                'mentions' => array( 'inbox' => false, 'email' => false ),
+                'replies'  => array( 'inbox' => false, 'email' => true ),
+            ),
+            false
+        );
+    `;
+    execFileSync('php', ['-r', seedLegacy], {
+        cwd: process.env.WP_MEM_E2E_ROOT,
+        env: { ...process.env, WP_MEM_E2E_STATE: server.state },
+        stdio: 'pipe',
+    });
+
+    const publicId = await site.createPage('Legacy 009 Public 419', BLOCK('Published page authored by editor.'), {
+        comment_status: 'open',
+        author: 2,
+    });
+    const privateId = await site.createPage('Legacy 009 Private 419', BLOCK('Private page authored by editor.'), {
+        status: 'private',
+        comment_status: 'open',
+        author: 2,
+    });
+
+    // 1. Fresh second account (reader) retains fresh-account defaults and stays isolated.
+    const reader = await site.login('reader');
+    await site.open(reader, 'inbox');
+    const readerDialog = await openNotificationSettings(reader);
+    await expect(readerDialog.getByLabel('New activity on authored pages in inbox')).toBeChecked();
+    await expect(readerDialog.getByLabel('New activity on authored pages by email')).toBeChecked();
+    await readerDialog.getByRole('button', { name: 'Cancel' }).click();
+    await expect(readerDialog).toBeHidden();
+
+    // 2. Editor inherits 0.0.9 saved reply channels per channel (inbox OFF, email ON),
+    //    and preserves them across an unrelated partial save and reload.
+    const editor = await site.login('editor');
+    await site.open(editor, 'inbox');
+    const initialDialog = await openNotificationSettings(editor);
+    await expect(initialDialog.getByLabel('New activity on authored pages in inbox')).not.toBeChecked();
+    await expect(initialDialog.getByLabel('New activity on authored pages by email')).toBeChecked();
+    await initialDialog.getByRole('button', { name: 'Cancel' }).click();
+    await expect(initialDialog).toBeHidden();
+
+    const partialResult = await editor.evaluate(async () => {
+        const headers = {
+            'Content-Type': 'application/json',
+            'X-WP-Nonce': window.wpMemConfig?.nonce || '',
+        };
+        const res = await fetch('/?rest_route=/wp-mem/v1/notifications/preferences', {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers,
+            body: JSON.stringify({ mentions: { inbox: true } }),
+        });
+        const crossAccount = await fetch('/?rest_route=/wp-mem/v1/notifications/preferences&userId=3', {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers,
+            body: JSON.stringify({ pageOwner: { inbox: false, email: false } }),
+        });
+        return { status: res.status, body: await res.json(), crossAccountStatus: crossAccount.status };
+    });
+    expect(partialResult.status).toBe(200);
+    expect(partialResult.crossAccountStatus).toBe(400);
+    expect(partialResult.body.pageOwner.inbox).toBe(false);
+    expect(partialResult.body.pageOwner.email).toBe(true);
+
+    await editor.reload();
+    await expect(editor.locator('#wm-sidebar')).toBeVisible();
+    const afterPartialDialog = await openNotificationSettings(editor);
+    await expect(afterPartialDialog.getByLabel('Mentions in inbox')).toBeChecked();
+    await expect(afterPartialDialog.getByLabel('New activity on authored pages in inbox')).not.toBeChecked();
+    await expect(afterPartialDialog.getByLabel('New activity on authored pages by email')).toBeChecked();
+    await afterPartialDialog.getByRole('button', { name: 'Cancel' }).click();
+    await expect(afterPartialDialog).toBeHidden();
+
+    // 3. Published page: unmentioned top-level comment (0 inbox, 1 mail), mention (1 inbox, 0 mail),
+    //    and real threaded reply with mention overlap (1 inbox, 1 mail).
+    const mailBeforePublic = site.mail().length;
+    await site.post('/wp-mem/v1/sharing/pages/' + publicId + '/comments', {
+        content: 'UnmentionedPublic419',
+    });
+    await site.open(editor, 'inbox');
+    await expect(editor.locator('#wm-content')).toContainText('No updates yet.');
+    const publicOwnerMails = site
+        .mail()
+        .slice(mailBeforePublic)
+        .filter((m) => m.to === 'editor@example.test');
+    expect(publicOwnerMails).toHaveLength(1);
+    expect(publicOwnerMails[0].subject).toMatch(/New comment/);
+    expect(publicOwnerMails[0].message).toContain('UnmentionedPublic419');
+
+    const mailBeforeMention = site.mail().length;
+    await site.post('/wp-mem/v1/sharing/pages/' + publicId + '/comments', {
+        content: 'TopMention419 @editor',
+        mentions: [{ type: 'person', id: 2, label: 'editor' }],
+    });
+    await site.open(editor, 'inbox');
+    await expect(editor.locator('#wm-content .components-card')).toHaveCount(1);
+    await expect(editor.locator('#wm-content .components-card').first()).toContainText('mentioned you: TopMention419');
+    expect(
+        site
+            .mail()
+            .slice(mailBeforeMention)
+            .filter((m) => m.to === 'editor@example.test')
+    ).toHaveLength(0);
+
+    await site.open(editor, 'read/' + publicId);
+    const editorDiscuss = await openDiscussDialog(editor);
+    await editorDiscuss.getByRole('textbox', { name: 'Post comment' }).fill('Editor thread root 419.');
+    await editorDiscuss.getByRole('button', { name: 'Post comment' }).click();
+    await expect(editorDiscuss.locator('p', { hasText: 'Editor thread root 419.' })).toBeVisible();
+
+    const mailBeforeReply = site.mail().length;
+    await site.open(page, 'read/' + publicId);
+    const adminDiscuss = await openDiscussDialog(page);
+    const rootBlock = adminDiscuss.locator('p', { hasText: 'Editor thread root 419.' }).locator('..');
+    await rootBlock.getByRole('button', { name: 'Reply', exact: true }).click();
+    await typeComposerMention(adminDiscuss, 'Send reply', 'ThreadedOverlap419 ', 'editor', 'editor');
+    await adminDiscuss.getByRole('button', { name: 'Send reply' }).click();
+    await expect(adminDiscuss.locator('blockquote')).toContainText('ThreadedOverlap419 @editor');
+
+    await site.open(editor, 'inbox');
+    await expect(editor.locator('#wm-content .components-card')).toHaveCount(2);
+    const overlapMails = site
+        .mail()
+        .slice(mailBeforeReply)
+        .filter((m) => m.to === 'editor@example.test');
+    expect(overlapMails).toHaveLength(1);
+    expect(overlapMails[0].subject).toMatch(/New reply/);
+
+    // 4. Private page: unmentioned top-level comment inherits inbox=false, email=true (redacted).
+    const mailBeforePrivate = site.mail().length;
+    await site.post('/wp-mem/v1/sharing/pages/' + privateId + '/comments', {
+        content: 'PrivateOwnerSecret419',
+    });
+    await site.open(editor, 'inbox');
+    await expect(editor.locator('#wm-content .components-card')).toHaveCount(2);
+    const privateOwnerMails = site
+        .mail()
+        .slice(mailBeforePrivate)
+        .filter((m) => m.to === 'editor@example.test');
+    expect(privateOwnerMails).toHaveLength(1);
+    expect(privateOwnerMails[0].subject).toMatch(/New comment/);
+    expect(privateOwnerMails[0].message).toContain('Open the workspace to view this update.');
+    expect(privateOwnerMails[0].message).not.toContain('PrivateOwnerSecret419');
+
+    // 5. Explicit pageOwner override in UI wins on both channels and survives reload.
+    const overrideDialog = await openNotificationSettings(editor);
+    await setToggle(overrideDialog, 'New activity on authored pages in inbox', true);
+    await setToggle(overrideDialog, 'New activity on authored pages by email', false);
+    await overrideDialog.getByRole('button', { name: 'Save preferences' }).click();
+    await expect(overrideDialog).toBeHidden();
+
+    await editor.reload();
+    await expect(editor.locator('#wm-sidebar')).toBeVisible();
+    const verifyOverrideDialog = await openNotificationSettings(editor);
+    await expect(verifyOverrideDialog.getByLabel('New activity on authored pages in inbox')).toBeChecked();
+    await expect(verifyOverrideDialog.getByLabel('New activity on authored pages by email')).not.toBeChecked();
+    await verifyOverrideDialog.getByRole('button', { name: 'Cancel' }).click();
+    await expect(verifyOverrideDialog).toBeHidden();
+
+    const mailBeforeOverride = site.mail().length;
+    await site.post('/wp-mem/v1/sharing/pages/' + publicId + '/comments', {
+        content: 'AfterExplicitOverride419',
+    });
+    await site.open(editor, 'inbox');
+    await expect(editor.locator('#wm-content .components-card')).toHaveCount(3);
+    await expect(editor.locator('#wm-content .components-card').first()).toContainText(
+        'admin commented: AfterExplicitOverride419'
+    );
+    expect(
+        site
+            .mail()
+            .slice(mailBeforeOverride)
+            .filter((m) => m.to === 'editor@example.test')
+    ).toHaveLength(0);
+
+    // 6. Account isolation & revocation on a private page: revoked reader receives 0 inbox and 0 mail.
+    const adminPrivateId = await site.createPage('Revocation Target 419', BLOCK('Restricted body.'), {
+        status: 'private',
+        comment_status: 'open',
+    });
+    const grantRes = await site.post('/wp-mem/v1/sharing/pages/' + adminPrivateId + '/grants', {
+        user_id: 3,
+        level: 'comment',
+    });
+    const grantId = grantRes.grants.find((g) => g.userId === 3)?.id;
+    expect(grantId).toBeTruthy();
+
+    await site.open(reader, 'read/' + adminPrivateId);
+    const readerDiscuss = await openDiscussDialog(reader);
+    await readerDiscuss.getByRole('textbox', { name: 'Post comment' }).fill('Reader private thread 419.');
+    await readerDiscuss.getByRole('button', { name: 'Post comment' }).click();
+    await expect(readerDiscuss.locator('p', { hasText: 'Reader private thread 419.' })).toBeVisible();
+
+    const readerThreadRoot = await site.api('GET', '/wp-mem/v1/sharing/pages/' + adminPrivateId + '/discussions');
+    const readerRootId = readerThreadRoot.comments?.[0]?.id;
+    expect(readerRootId).toBeTruthy();
+
+    await site.api('DELETE', '/wp-mem/v1/sharing/pages/' + adminPrivateId + '/grants/' + grantId);
+    const mailBeforeRevoke = site.mail().length;
+    await site.post('/wp-mem/v1/sharing/pages/' + adminPrivateId + '/comments', {
+        content: 'PostRevokeTop419',
+    });
+    await site.post('/wp-mem/v1/sharing/pages/' + adminPrivateId + '/comments', {
+        content: 'PostRevokeMention419 @reader',
+        mentions: [{ type: 'person', id: 3, label: 'reader' }],
+    });
+    await site.post('/wp-mem/v1/sharing/pages/' + adminPrivateId + '/comments', {
+        parentId: readerRootId,
+        content: 'PostRevokeReply419',
+    });
+
+    await site.open(reader, 'inbox');
+    await expect(reader.locator('#wm-content')).toContainText('No updates yet.');
+    expect(
+        site
+            .mail()
+            .slice(mailBeforeRevoke)
+            .filter((m) => m.to === 'reader@example.test')
+    ).toHaveLength(0);
 });

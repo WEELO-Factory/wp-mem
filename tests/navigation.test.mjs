@@ -335,6 +335,148 @@ check(
     ],
 );
 
+check(
+    31,
+    'setPageFavorite',
+    'Pinning readable database record Queue Row outside the page hierarchy for Alice preserves mixed favorite order, deduplicates repeats, and leaves Ben unchanged (#414).',
+    {
+        viewerId: 'alice',
+        pageId: 'record-queue-1',
+        pinned: true,
+        pages: [{ id: 'page-handbook', title: 'Team Handbook', readers: ['alice', 'ben'], deleted: false }],
+        databases: [{ id: 'db-queue', title: 'Queue', readers: ['alice', 'ben'], deleted: false }],
+        records: [
+            {
+                id: 'record-queue-1',
+                title: 'Queue Row',
+                databaseId: 'db-queue',
+                readers: ['alice', 'ben'],
+                deleted: false,
+            },
+        ],
+        favoritesByUser: {
+            alice: ['page-handbook', 'page-handbook'],
+            ben: ['record-queue-1'],
+        },
+    },
+    {
+        favoritesByUser: {
+            alice: ['page-handbook', 'record-queue-1'],
+            ben: ['record-queue-1'],
+        },
+        viewerFavorites: [
+            { id: 'page-handbook', title: 'Team Handbook' },
+            { id: 'record-queue-1', title: 'Queue Row' },
+        ],
+    },
+);
+
+check(
+    31,
+    'setPageFavorite',
+    'Attempting to pin a database record when parent database access is denied leaves Alice favorites unchanged (#414).',
+    {
+        viewerId: 'alice',
+        pageId: 'record-db-denied',
+        pinned: true,
+        pages: [{ id: 'page-handbook', title: 'Team Handbook', readers: ['alice', 'ben'], deleted: false }],
+        databases: [{ id: 'db-private', title: 'Private Queue', readers: ['ben'], deleted: false }],
+        records: [
+            {
+                id: 'record-db-denied',
+                title: 'Restricted DB Row',
+                databaseId: 'db-private',
+                readers: ['alice', 'ben'],
+                deleted: false,
+            },
+        ],
+        favoritesByUser: {
+            alice: ['page-handbook'],
+            ben: ['record-db-denied'],
+        },
+    },
+    {
+        favoritesByUser: {
+            alice: ['page-handbook'],
+            ben: ['record-db-denied'],
+        },
+        viewerFavorites: [{ id: 'page-handbook', title: 'Team Handbook' }],
+    },
+);
+
+check(
+    31,
+    'listFavoritePages',
+    'Reopening the workspace for Alice resolves mixed pages and database records in pinned order while omitting duplicates, deleted records, record revocations, and database revocations (#414).',
+    {
+        viewerId: 'alice',
+        pages: [
+            { id: 'page-handbook', title: 'Team Handbook', readers: ['alice', 'ben'], deleted: false },
+            { id: 'page-roadmap', title: 'Q2 Roadmap', readers: ['alice', 'ben'], deleted: false },
+        ],
+        databases: [
+            { id: 'db-open', title: 'Shared Queue', readers: ['alice', 'ben'], deleted: false },
+            { id: 'db-revoked', title: 'Revoked Queue', readers: ['ben'], deleted: false },
+            { id: 'db-deleted', title: 'Deleted Queue', readers: ['alice', 'ben'], deleted: true },
+        ],
+        records: [
+            {
+                id: 'rec-ok',
+                title: 'Open Ticket',
+                databaseId: 'db-open',
+                readers: ['alice', 'ben'],
+                deleted: false,
+            },
+            {
+                id: 'rec-revoked',
+                title: 'Revoked Record Secret',
+                databaseId: 'db-open',
+                readers: ['ben'],
+                deleted: false,
+            },
+            {
+                id: 'rec-db-revoked',
+                title: 'Revoked Database Secret',
+                databaseId: 'db-revoked',
+                readers: ['alice', 'ben'],
+                deleted: false,
+            },
+            {
+                id: 'rec-deleted',
+                title: 'Deleted Ticket',
+                databaseId: 'db-open',
+                readers: ['alice', 'ben'],
+                deleted: true,
+            },
+            {
+                id: 'rec-db-deleted',
+                title: 'Deleted Database Ticket',
+                databaseId: 'db-deleted',
+                readers: ['alice', 'ben'],
+                deleted: false,
+            },
+        ],
+        favoritesByUser: {
+            alice: [
+                'page-handbook',
+                'rec-ok',
+                'rec-ok',
+                'rec-revoked',
+                'rec-db-revoked',
+                'rec-deleted',
+                'rec-db-deleted',
+                'page-roadmap',
+            ],
+            ben: ['rec-revoked', 'rec-db-revoked'],
+        },
+    },
+    [
+        { id: 'page-handbook', title: 'Team Handbook' },
+        { id: 'rec-ok', title: 'Open Ticket' },
+        { id: 'page-roadmap', title: 'Q2 Roadmap' },
+    ],
+);
+
 // #32 – Personal list of recently visited pages
 check(
     32,

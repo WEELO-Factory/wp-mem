@@ -3,8 +3,12 @@ import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 import { createWorkspace, normalizeDiscussionTarget, parseDiscussionLinkParams, parseRoute } from '../src/admin/boot.mjs';
+import { resolveContrastReturnUrl } from '../src/content/18.mjs';
 import {
     activeSearchFilters,
+    applyPendingTaskDraft,
+    buildCaptureDraftPayload,
+    buildHelpPageContext,
     buildHelpTopics,
     canCreateCaptureDatabase,
     canRequestCaptureAccess,
@@ -13,11 +17,14 @@ import {
     captureMatchQuery,
     captureSubmitLabel,
     filterCommands,
+    hasTaskDraftContent,
     inboxNavigation,
     filterHelpTopics,
+    followUpPaginationState,
     formatFollowUpMeta,
     inboxFollowUpTarget,
     inboxTarget,
+    mapSearchRecoverySuggestion,
     normalizeSearchFilters,
     searchDateRangeError,
     searchResultNavigation,
@@ -336,6 +343,456 @@ test('#68 empty inbox follow-up targets and metadata format tasks, notes, and ch
     assert.deepEqual(phpCheck, { done: true, resolved: true, open: false, checks: 2 });
 });
 
+test('#68 inbox follow-up pagination, stable tie-breakers, and standalone tasks (#421)', () => {
+    // JS pagination normalization: empty, exact 12, 13 across 2 pages, clamping, and legacy fallback.
+    assert.deepEqual(followUpPaginationState({ followUps: [], followUpCount: 0 }), {
+        page: 1,
+        perPage: 12,
+        total: 0,
+        totalPages: 1,
+        hasMore: false,
+        hasPrevious: false,
+        start: 0,
+        end: 0,
+    });
+
+    const twelve = Array.from({ length: 12 }, (_, idx) => ({ id: `note-${idx + 1}`, pageId: idx + 1 }));
+    assert.deepEqual(
+        followUpPaginationState({
+            followUps: twelve,
+            followUpCount: 12,
+            followUpPagination: { page: 1, perPage: 12, total: 12, totalPages: 1, hasMore: false },
+        }),
+        {
+            page: 1,
+            perPage: 12,
+            total: 12,
+            totalPages: 1,
+            hasMore: false,
+            hasPrevious: false,
+            start: 1,
+            end: 12,
+        },
+    );
+
+    assert.deepEqual(
+        followUpPaginationState({
+            followUps: twelve,
+            followUpCount: 13,
+            followUpPagination: { page: 1, perPage: 12, total: 13, totalPages: 2, hasMore: true },
+        }),
+        {
+            page: 1,
+            perPage: 12,
+            total: 13,
+            totalPages: 2,
+            hasMore: true,
+            hasPrevious: false,
+            start: 1,
+            end: 12,
+        },
+    );
+
+    assert.deepEqual(
+        followUpPaginationState({
+            followUps: [{ id: 'note-13', pageId: 13 }],
+            followUpCount: 13,
+            followUpPagination: { page: 2, perPage: 12, total: 13, totalPages: 2, hasMore: false },
+        }),
+        {
+            page: 2,
+            perPage: 12,
+            total: 13,
+            totalPages: 2,
+            hasMore: false,
+            hasPrevious: true,
+            start: 13,
+            end: 13,
+        },
+    );
+
+    // Out-of-range page clamps when access shrinks; standalone task metadata omits database name.
+    assert.deepEqual(
+        followUpPaginationState({
+            followUps: twelve,
+            followUpCount: 12,
+            followUpPagination: { page: 3, perPage: 12, total: 12, totalPages: 1, hasMore: false },
+        }),
+        {
+            page: 1,
+            perPage: 12,
+            total: 12,
+            totalPages: 1,
+            hasMore: false,
+            hasPrevious: false,
+            start: 1,
+            end: 12,
+        },
+    );
+    assert.equal(
+        formatFollowUpMeta({
+            kind: 'task',
+            overdue: true,
+            dueDate: '2025-01-01',
+            status: 'To do',
+            databaseId: 0,
+            databaseName: '',
+            assignedToMe: false,
+        }),
+        'Overdue · Due 2025-01-01 · To do',
+    );
+    assert.equal(
+        formatFollowUpMeta({
+            kind: 'task',
+            overdue: true,
+            dueDate: '2025-01-01',
+            status: 'To do',
+            databaseId: 0,
+            databaseName: '',
+            assignedToMe: true,
+        }),
+        'Overdue · Due 2025-01-01 · To do · Assigned to you',
+    );
+    assert.deepEqual(
+        inboxFollowUpTarget({ kind: 'task', pageId: 91, databaseId: 0 }),
+        { view: 'read', id: 91 },
+    );
+
+    // PHP sort + pagination across empty, 12, 13 items and tied sort keys.
+    const file = fileURLToPath(new URL('../includes/commands.php', import.meta.url));
+    const phpPaging = JSON.parse(
+        execFileSync(
+            'php',
+            [
+                '-r',
+                `
+                define('ABSPATH', dirname($argv[1]) . '/');
+                require $argv[1];
+
+                $makeNote = static fn(int $id, int $ts = 1700000000): array => [
+                    'id' => 'note-' . $id . '-n1',
+                    'kind' => 'note',
+                    'pageId' => $id,
+                    'title' => 'Handoff ' . $id,
+                    'status' => 'Open note',
+                    'dueDate' => '',
+                    'overdue' => false,
+                    'assignedToMe' => false,
+                    'openCount' => 1,
+                    'scope' => 'note',
+                    'threadId' => 'n1',
+                    'updated' => gmdate('c', $ts),
+                    '_priority' => 3,
+                    '_ts' => $ts,
+                ];
+
+                $empty = wp_mem_commands_sort_and_paginate_follow_ups([], 1, 12);
+                $twelve = array_map(static fn($i) => $makeNote($i), range(1, 12));
+                $page1Of12 = wp_mem_commands_sort_and_paginate_follow_ups($twelve, 1, 12);
+                $clampedOf12 = wp_mem_commands_sort_and_paginate_follow_ups($twelve, 2, 12);
+
+                $thirteen = array_map(static fn($i) => $makeNote($i), range(1, 13));
+                $page1Of13 = wp_mem_commands_sort_and_paginate_follow_ups($thirteen, 1, 12);
+                $page2Of13 = wp_mem_commands_sort_and_paginate_follow_ups($thirteen, 2, 12);
+
+                // Tied sort keys including identical priority, dueDate, timestamp, and pageId in two input orders.
+                $tiedA = [
+                    ['id' => 'b-item', 'kind' => 'note', 'pageId' => 50, 'dueDate' => '', '_priority' => 3, '_ts' => 1700000000],
+                    ['id' => 'a-item', 'kind' => 'note', 'pageId' => 50, 'dueDate' => '', '_priority' => 3, '_ts' => 1700000000],
+                    ['id' => 'c-item', 'kind' => 'note', 'pageId' => 51, 'dueDate' => '', '_priority' => 3, '_ts' => 1700000000],
+                ];
+                $tiedB = array_reverse($tiedA);
+                $sortedA = array_column(wp_mem_commands_sort_and_paginate_follow_ups($tiedA, 1, 12)['items'], 'id');
+                $sortedB = array_column(wp_mem_commands_sort_and_paginate_follow_ups($tiedB, 1, 12)['items'], 'id');
+
+                echo json_encode([
+                    'empty' => $empty,
+                    'page1Of12' => [
+                        'count' => $page1Of12['count'],
+                        'len' => count($page1Of12['items']),
+                        'pagination' => $page1Of12['pagination'],
+                    ],
+                    'clampedOf12' => [
+                        'count' => $clampedOf12['count'],
+                        'len' => count($clampedOf12['items']),
+                        'pagination' => $clampedOf12['pagination'],
+                    ],
+                    'page1Of13' => [
+                        'count' => $page1Of13['count'],
+                        'ids' => array_column($page1Of13['items'], 'pageId'),
+                        'pagination' => $page1Of13['pagination'],
+                    ],
+                    'page2Of13' => [
+                        'count' => $page2Of13['count'],
+                        'ids' => array_column($page2Of13['items'], 'pageId'),
+                        'pagination' => $page2Of13['pagination'],
+                    ],
+                    'sortedA' => $sortedA,
+                    'sortedB' => $sortedB,
+                ], JSON_THROW_ON_ERROR);
+                `,
+                file,
+            ],
+            { encoding: 'utf8' }
+        )
+    );
+
+    assert.deepEqual(phpPaging.empty, {
+        items: [],
+        count: 0,
+        pagination: { page: 1, perPage: 12, total: 0, totalPages: 1, hasMore: false },
+    });
+    assert.deepEqual(phpPaging.page1Of12, {
+        count: 12,
+        len: 12,
+        pagination: { page: 1, perPage: 12, total: 12, totalPages: 1, hasMore: false },
+    });
+    assert.deepEqual(phpPaging.clampedOf12, {
+        count: 12,
+        len: 12,
+        pagination: { page: 1, perPage: 12, total: 12, totalPages: 1, hasMore: false },
+    });
+    assert.deepEqual(phpPaging.page1Of13, {
+        count: 13,
+        ids: [13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2],
+        pagination: { page: 1, perPage: 12, total: 13, totalPages: 2, hasMore: true },
+    });
+    assert.deepEqual(phpPaging.page2Of13, {
+        count: 13,
+        ids: [1],
+        pagination: { page: 2, perPage: 12, total: 13, totalPages: 2, hasMore: false },
+    });
+    const combined = [...phpPaging.page1Of13.ids, ...phpPaging.page2Of13.ids];
+    assert.equal(combined.length, 13);
+    assert.equal(new Set(combined).size, 13, 'All 13 follow-ups reachable without omissions or duplicates');
+    assert.deepEqual(phpPaging.sortedA, ['c-item', 'a-item', 'b-item']);
+    assert.deepEqual(phpPaging.sortedB, ['c-item', 'a-item', 'b-item']);
+});
+
+test('#421 standalone task follow-ups apply due-date, ownership, completion, and mid-pagination access rules', () => {
+    const file = fileURLToPath(new URL('../includes/commands.php', import.meta.url));
+    const result = JSON.parse(
+        execFileSync(
+            'php',
+            [
+                '-r',
+                `
+                define('ABSPATH', dirname($argv[1]) . '/');
+                require $argv[1];
+
+                $today = '2026-12-22';
+                $viewer = 2;
+
+                $candidates = [
+                    // Overdue unassigned standalone task (existing quick-capture storage).
+                    [
+                        'pageId' => 101,
+                        'title' => 'Collect invoices',
+                        'capturedKind' => 'task',
+                        'databaseId' => 0,
+                        'databaseName' => '',
+                        'fields' => ['status' => 'To do', 'due_date' => '2025-01-01'],
+                        'updated' => '2026-12-21T10:00:00+00:00',
+                        'ts' => 1797847200,
+                    ],
+                    // Overdue assigned standalone task for viewer.
+                    [
+                        'pageId' => 102,
+                        'title' => 'Confirm speaker badges',
+                        'capturedKind' => 'task',
+                        'databaseId' => 0,
+                        'databaseName' => '',
+                        'fields' => ['status' => 'In progress', 'due_date' => '2025-01-05', 'owner' => 2],
+                        'updated' => '2026-12-21T09:00:00+00:00',
+                        'ts' => 1797843600,
+                    ],
+                    // Overdue standalone task assigned to another user (still open if readable, lower priority than mine).
+                    [
+                        'pageId' => 103,
+                        'title' => 'Review catering quote',
+                        'capturedKind' => 'task',
+                        'databaseId' => 0,
+                        'databaseName' => '',
+                        'fields' => ['status' => 'To do', 'due_date' => '2025-01-03', 'owner' => 1],
+                        'updated' => '2026-12-21T08:00:00+00:00',
+                        'ts' => 1797840000,
+                    ],
+                    // Upcoming standalone task assigned to viewer via array owner.
+                    [
+                        'pageId' => 104,
+                        'title' => 'Prepare welcome slides',
+                        'capturedKind' => 'task',
+                        'databaseId' => 0,
+                        'databaseName' => '',
+                        'fields' => ['status' => 'To do', 'due_date' => '2027-02-01', 'owner' => [1, 2]],
+                        'updated' => '2026-12-21T07:00:00+00:00',
+                        'ts' => 1797836400,
+                    ],
+                    // Due today (not overdue) unassigned standalone task.
+                    [
+                        'pageId' => 105,
+                        'title' => 'Send day-of reminder',
+                        'capturedKind' => 'task',
+                        'databaseId' => 0,
+                        'databaseName' => '',
+                        'fields' => ['status' => 'To do', 'due_date' => '2026-12-22'],
+                        'updated' => '2026-12-21T06:00:00+00:00',
+                        'ts' => 1797832800,
+                    ],
+                    // Completed overdue assigned standalone task (must be excluded).
+                    [
+                        'pageId' => 106,
+                        'title' => 'Completed overdue task',
+                        'capturedKind' => 'task',
+                        'databaseId' => 0,
+                        'databaseName' => '',
+                        'fields' => ['status' => 'Done', 'due_date' => '2025-01-01', 'owner' => 2],
+                        'updated' => '2026-12-21T11:00:00+00:00',
+                        'ts' => 1797850800,
+                    ],
+                    // Archived standalone task (must be excluded).
+                    [
+                        'pageId' => 107,
+                        'title' => 'Archived standalone task',
+                        'capturedKind' => 'task',
+                        'databaseId' => 0,
+                        'databaseName' => '',
+                        'fields' => ['status' => 'Archived', 'due_date' => '2025-01-01'],
+                        'updated' => '2026-12-21T11:00:00+00:00',
+                        'ts' => 1797850800,
+                    ],
+                    // Ordinary draft note without task storage (must be excluded).
+                    [
+                        'pageId' => 108,
+                        'title' => 'Scratch note',
+                        'capturedKind' => 'note',
+                        'databaseId' => 0,
+                        'databaseName' => '',
+                        'fields' => [],
+                        'updated' => '2026-12-21T11:00:00+00:00',
+                        'ts' => 1797850800,
+                    ],
+                    // Standalone task with empty fields and another owner only (irrelevant to viewer).
+                    [
+                        'pageId' => 109,
+                        'title' => 'Blank task for other owner',
+                        'capturedKind' => 'task',
+                        'databaseId' => 0,
+                        'databaseName' => '',
+                        'fields' => ['status' => '', 'due_date' => '', 'owner' => 99],
+                        'updated' => '2026-12-21T11:00:00+00:00',
+                        'ts' => 1797850800,
+                    ],
+                    // Database task alongside standalone tasks (overdue, assigned to viewer, earlier due date).
+                    [
+                        'pageId' => 110,
+                        'title' => 'DB overdue task',
+                        'capturedKind' => '',
+                        'databaseId' => 50,
+                        'databaseName' => 'Tracker',
+                        'fields' => ['status' => 'To do', 'due_date' => '2025-01-02', 'owner' => 2],
+                        'updated' => '2026-12-21T05:00:00+00:00',
+                        'ts' => 1797829200,
+                    ],
+                ];
+
+                $built = [];
+                foreach ($candidates as $cand) {
+                    $item = wp_mem_commands_build_task_followup($cand, $viewer, $today);
+                    if (null !== $item) {
+                        $built[] = $item;
+                    }
+                }
+                $ordered = wp_mem_commands_sort_and_paginate_follow_ups($built, 1, 12);
+
+                // Access revocation between pages: 13 accessible -> 12 after revoking 1 item -> page 2 clamps to page 1.
+                $beforeRevoke = [];
+                for ($i = 1; $i <= 13; $i++) {
+                    $beforeRevoke[] = wp_mem_commands_build_task_followup([
+                        'pageId' => 200 + $i,
+                        'title' => 'Task ' . $i,
+                        'capturedKind' => 'task',
+                        'databaseId' => 0,
+                        'fields' => ['status' => 'To do', 'due_date' => '2025-01-01'],
+                        'updated' => '2026-12-21T10:00:00+00:00',
+                        'ts' => 1797847200,
+                    ], $viewer, $today);
+                }
+                $p1 = wp_mem_commands_sort_and_paginate_follow_ups($beforeRevoke, 1, 12);
+                $afterRevoke = array_values(array_filter($beforeRevoke, static fn($row) => 213 !== $row['pageId']));
+                $p2AfterRevoke = wp_mem_commands_sort_and_paginate_follow_ups($afterRevoke, 2, 12);
+
+                echo json_encode([
+                    'isStandaloneTask' => [
+                        'capturedTask' => wp_mem_commands_is_standalone_task('task', []),
+                        'noteWithDue' => wp_mem_commands_is_standalone_task('note', ['due_date' => '2025-01-01']),
+                        'plainNote' => wp_mem_commands_is_standalone_task('note', []),
+                        'plainDraft' => wp_mem_commands_is_standalone_task('', []),
+                    ],
+                    'ordered' => $ordered,
+                    'beforeRevoke' => [
+                        'count' => $p1['count'],
+                        'pagination' => $p1['pagination'],
+                    ],
+                    'afterRevoke' => [
+                        'count' => $p2AfterRevoke['count'],
+                        'ids' => array_column($p2AfterRevoke['items'], 'pageId'),
+                        'pagination' => $p2AfterRevoke['pagination'],
+                    ],
+                ], JSON_THROW_ON_ERROR);
+                `,
+                file,
+            ],
+            { encoding: 'utf8' }
+        )
+    );
+
+    assert.deepEqual(result.isStandaloneTask, {
+        capturedTask: true,
+        noteWithDue: true,
+        plainNote: false,
+        plainDraft: false,
+    });
+
+    // Order: overdue+mine (DB 110 due 01-02 before standalone 102 due 01-05),
+    // then overdue+not-mine (101 due 01-01 before 103 due 01-03),
+    // then upcoming+mine (104), then upcoming+not-mine (105 due today).
+    // Excluded: 106 (Done), 107 (Archived), 108 (note), 109 (empty/other).
+    assert.deepEqual(
+        result.ordered.items.map((item) => ({
+            pageId: item.pageId,
+            overdue: item.overdue,
+            assignedToMe: item.assignedToMe,
+            databaseId: item.databaseId,
+            databaseName: item.databaseName,
+        })),
+        [
+            { pageId: 110, overdue: true, assignedToMe: true, databaseId: 50, databaseName: 'Tracker' },
+            { pageId: 102, overdue: true, assignedToMe: true, databaseId: 0, databaseName: '' },
+            { pageId: 101, overdue: true, assignedToMe: false, databaseId: 0, databaseName: '' },
+            { pageId: 103, overdue: true, assignedToMe: false, databaseId: 0, databaseName: '' },
+            { pageId: 104, overdue: false, assignedToMe: true, databaseId: 0, databaseName: '' },
+            { pageId: 105, overdue: false, assignedToMe: false, databaseId: 0, databaseName: '' },
+        ],
+    );
+    assert.equal(result.ordered.count, 6);
+
+    assert.deepEqual(result.beforeRevoke, {
+        count: 13,
+        pagination: { page: 1, perPage: 12, total: 13, totalPages: 2, hasMore: true },
+    });
+    assert.equal(result.afterRevoke.count, 12);
+    assert.deepEqual(result.afterRevoke.pagination, {
+        page: 1,
+        perPage: 12,
+        total: 12,
+        totalPages: 1,
+        hasMore: false,
+    });
+    assert.equal(result.afterRevoke.ids.includes(213), false, 'Revoked item stays hidden after access change');
+    assert.equal(result.afterRevoke.ids.includes(201), true, 'Former 13th item remains reachable after revocation');
+});
+
 test('#67 inbox target parsing normalizes comment, private note and legacy inbox entries', () => {
     const file = fileURLToPath(new URL('../includes/commands.php', import.meta.url));
     const parse = (entry) =>
@@ -568,6 +1025,270 @@ test('#35 empty-search recovery offers broadening, accessible browsing, and perm
     );
 });
 
+test('#418 allowed server suggestions map only to available workspace actions (#35)', () => {
+    assert.deepEqual(mapSearchRecoverySuggestion({ id: 'browse-wiki' }, { canBrowseWiki: true }), {
+        id: 'wiki',
+        label: 'Browse Team Wiki',
+    });
+    assert.equal(mapSearchRecoverySuggestion({ id: 'browse-wiki' }, { canBrowseWiki: false }), null);
+    assert.equal(mapSearchRecoverySuggestion({ id: 'create-page' }, { canCreate: false }), null);
+    assert.deepEqual(mapSearchRecoverySuggestion({ id: 'create-page' }, { canCreate: true }), {
+        id: 'new',
+        label: 'Start a new page',
+    });
+    assert.equal(mapSearchRecoverySuggestion({ id: 'browse-databases' }, { canBrowseDatabases: false }), null);
+    assert.equal(mapSearchRecoverySuggestion({ id: 'clear-filters' }, { hasFilters: false }), null);
+    assert.equal(mapSearchRecoverySuggestion({ id: 'clear-query' }, { hasQuery: false }), null);
+    assert.equal(mapSearchRecoverySuggestion({ id: 'unknown-action' }, {}), null);
+    assert.equal(mapSearchRecoverySuggestion(null, {}), null);
+});
+
+test('#35 empty-search recovery avoids duplicate actions and falls back when unavailable (#418)', () => {
+    const serverSuggestions = [
+        { id: 'clear-query', label: 'Show all accessible items', ability: 'wp-mem/search-workspace' },
+        { id: 'browse-pages', label: 'Browse accessible pages', ability: 'wp-mem/get-tree' },
+        { id: 'browse-databases', label: 'Browse accessible databases', ability: 'wp-mem/list-databases' },
+        { id: 'browse-wiki', label: 'Check the team wiki', ability: 'wp-mem/get-wiki-index' },
+        { id: 'create-page', label: 'Start a new page', ability: 'wp-mem/create-document' },
+        { id: 'help', label: 'Open Workspace help', ability: 'wp-mem/get-workspace-help' },
+    ];
+
+    // Unmatched wiki query maps server browse-wiki to workspace destination 'wiki' exactly once.
+    const wikiRecovery = buildSearchRecovery({
+        query: 'wiki',
+        filters: { type: 'all' },
+        accessiblePages: [{ id: 10, title: 'Public Guide' }],
+        accessibleDatabases: [{ id: 20, title: 'Ops Tracker' }],
+        canCreate: true,
+        canBrowseDatabases: true,
+        canBrowseWiki: true,
+        workspaceEmpty: false,
+        serverRecovery: {
+            reason: 'query_no_match',
+            accessibleCount: 2,
+            message: 'No matching results.',
+            suggestions: serverSuggestions,
+        },
+    });
+    assert.equal(wikiRecovery.reason, 'query_no_match');
+    assert.deepEqual(
+        wikiRecovery.actions.map((a) => a.id),
+        ['clear-query', 'home', 'databases', 'wiki', 'new', 'help']
+    );
+    assert.equal(wikiRecovery.actions.filter((a) => a.id === 'wiki').length, 1);
+    assert.match(wikiRecovery.actions.find((a) => a.id === 'wiki').label, /Team Wiki/);
+
+    // Generic (non-wiki) unmatched query with filters maps browse-wiki and clear-filters cleanly.
+    const genericRecovery = buildSearchRecovery({
+        query: 'workshop385transfer',
+        filters: { type: 'record' },
+        accessiblePages: [{ id: 10, title: 'Public Guide' }],
+        accessibleDatabases: [{ id: 20, title: 'Ops Tracker' }],
+        canCreate: true,
+        canBrowseDatabases: true,
+        canBrowseWiki: true,
+        workspaceEmpty: false,
+        serverRecovery: {
+            reason: 'filters_active',
+            accessibleCount: 2,
+            message: 'No matching results with current filters.',
+            suggestions: [
+                { id: 'clear-filters', label: 'Search without filters', ability: 'wp-mem/search-workspace' },
+                ...serverSuggestions,
+            ],
+        },
+    });
+    assert.equal(genericRecovery.reason, 'filters_active');
+    assert.deepEqual(
+        genericRecovery.actions.map((a) => a.id),
+        ['clear-filters', 'clear-query', 'home', 'databases', 'wiki', 'new', 'help']
+    );
+
+    // Duplicate server suggestions and overlap with already-rendered commands never produce duplicates.
+    const deduped = buildSearchRecovery({
+        query: 'wiki',
+        filters: { type: 'all' },
+        accessiblePages: [{ id: 10, title: 'Public Guide' }],
+        accessibleDatabases: [{ id: 20, title: 'Ops Tracker' }],
+        canCreate: true,
+        canBrowseDatabases: true,
+        canBrowseWiki: true,
+        serverRecovery: {
+            reason: 'query_no_match',
+            accessibleCount: 2,
+            suggestions: [
+                { id: 'browse-wiki', label: 'Check the team wiki', ability: 'wp-mem/get-wiki-index' },
+                { id: 'browse-wiki', label: 'Duplicate wiki', ability: 'wp-mem/get-wiki-index' },
+                { id: 'help', label: 'Open Workspace help', ability: 'wp-mem/get-workspace-help' },
+                { id: 'help', label: 'Duplicate help', ability: 'wp-mem/get-workspace-help' },
+            ],
+        },
+        existingActionIds: ['help'],
+    });
+    assert.deepEqual(
+        deduped.actions.map((a) => a.id),
+        ['wiki']
+    );
+
+    const wikiAlreadyInCommands = buildSearchRecovery({
+        query: 'wiki',
+        filters: { type: 'all' },
+        canCreate: false,
+        canBrowseWiki: true,
+        serverRecovery: {
+            reason: 'query_no_match',
+            accessibleCount: 1,
+            suggestions: [
+                { id: 'clear-query', label: 'Show all accessible items', ability: 'wp-mem/search-workspace' },
+                { id: 'browse-wiki', label: 'Check the team wiki', ability: 'wp-mem/get-wiki-index' },
+                { id: 'help', label: 'Open Workspace help', ability: 'wp-mem/get-workspace-help' },
+            ],
+        },
+        existingActionIds: new Set(['wiki']),
+    });
+    assert.deepEqual(
+        wikiAlreadyInCommands.actions.map((a) => a.id),
+        ['clear-query', 'help']
+    );
+
+    // Restricted reader and users without valid destinations see no unavailable, unauthorized, or unknown actions.
+    const restrictedReader = buildSearchRecovery({
+        query: 'payroll',
+        filters: { type: 'all' },
+        accessiblePages: [{ id: 10, title: 'Public Guide' }],
+        accessibleDatabases: [],
+        canCreate: false,
+        canBrowseDatabases: true,
+        canBrowseWiki: true,
+        serverRecovery: {
+            reason: 'query_no_match',
+            accessibleCount: 1,
+            suggestions: [
+                { id: 'clear-query', label: 'Show all accessible items', ability: 'wp-mem/search-workspace' },
+                { id: 'browse-pages', label: 'Browse accessible pages', ability: 'wp-mem/get-tree' },
+                { id: 'browse-wiki', label: 'Check the team wiki', ability: 'wp-mem/get-wiki-index' },
+                { id: 'create-page', label: 'Start a new page', ability: 'wp-mem/create-document' },
+                { id: 'unknown-destination', label: 'Secret admin tool', ability: 'wp-mem/unknown' },
+                { id: 'help', label: 'Open Workspace help', ability: 'wp-mem/get-workspace-help' },
+            ],
+        },
+    });
+    assert.deepEqual(
+        restrictedReader.actions.map((a) => a.id),
+        ['clear-query', 'home', 'wiki', 'help']
+    );
+
+    // When server omits browse-wiki or client cannot browse wiki/databases, those destinations stay absent.
+    const noWikiDestination = buildSearchRecovery({
+        query: 'wiki',
+        filters: { type: 'all' },
+        accessiblePages: [],
+        accessibleDatabases: [],
+        canCreate: false,
+        canBrowseDatabases: false,
+        canBrowseWiki: false,
+        workspaceEmpty: true,
+        serverRecovery: {
+            reason: 'workspace_empty',
+            accessibleCount: 0,
+            suggestions: [
+                { id: 'clear-query', label: 'Show all accessible items', ability: 'wp-mem/search-workspace' },
+                { id: 'browse-databases', label: 'Browse accessible databases', ability: 'wp-mem/list-databases' },
+                { id: 'browse-wiki', label: 'Check the team wiki', ability: 'wp-mem/get-wiki-index' },
+                { id: 'help', label: 'Open Workspace help', ability: 'wp-mem/get-workspace-help' },
+            ],
+        },
+    });
+    assert.equal(noWikiDestination.reason, 'workspace_empty');
+    assert.match(noWikiDestination.message, /Ask the page owner.*site administrator/);
+    assert.deepEqual(
+        noWikiDestination.actions.map((a) => a.id),
+        ['clear-query', 'help']
+    );
+
+    const serverOmittedWiki = buildSearchRecovery({
+        query: 'wiki',
+        filters: { type: 'all' },
+        accessiblePages: [{ id: 10, title: 'Public Guide' }],
+        canCreate: false,
+        canBrowseWiki: true,
+        serverRecovery: {
+            reason: 'query_no_match',
+            accessibleCount: 1,
+            suggestions: [
+                { id: 'clear-query', label: 'Show all accessible items', ability: 'wp-mem/search-workspace' },
+                { id: 'help', label: 'Open Workspace help', ability: 'wp-mem/get-workspace-help' },
+            ],
+        },
+    });
+    assert.deepEqual(
+        serverOmittedWiki.actions.map((a) => a.id),
+        ['clear-query', 'help']
+    );
+
+    // Unavailable response (missing/malformed server recovery) preserves permission-checked local recovery.
+    const unavailableFallback = buildSearchRecovery({
+        query: 'wiki',
+        filters: { type: 'all' },
+        accessiblePages: [{ id: 10, title: 'Public Guide' }],
+        accessibleDatabases: [{ id: 20, title: 'Ops Tracker' }],
+        canCreate: false,
+        canBrowseDatabases: true,
+        canBrowseWiki: true,
+        serverRecovery: null,
+        existingActionIds: ['home'],
+    });
+    assert.deepEqual(
+        unavailableFallback.actions.map((a) => a.id),
+        ['clear-query', 'databases', 'help']
+    );
+
+    // Verify PHP recovery helper gates browse-wiki when wiki browsing is unavailable.
+    const file = fileURLToPath(new URL('../includes/commands.php', import.meta.url));
+    const phpWikiRecovery = JSON.parse(
+        execFileSync(
+            'php',
+            [
+                '-r',
+                `
+                define('ABSPATH', dirname($argv[1]) . '/');
+                function absint($v) { return abs((int) $v); }
+                require $argv[1];
+                echo json_encode([
+                    'allowed' => wp_mem_commands_build_search_recovery([
+                        'query' => 'wiki',
+                        'type' => 'all',
+                        'accessibleDocs' => 1,
+                        'accessibleDbs' => 0,
+                        'canCreatePage' => false,
+                        'canBrowseWiki' => true,
+                    ]),
+                    'disallowed' => wp_mem_commands_build_search_recovery([
+                        'query' => 'wiki',
+                        'type' => 'all',
+                        'accessibleDocs' => 1,
+                        'accessibleDbs' => 0,
+                        'canCreatePage' => false,
+                        'canBrowseWiki' => false,
+                    ]),
+                ], JSON_THROW_ON_ERROR);
+                `,
+                file,
+            ],
+            { encoding: 'utf8' }
+        )
+    );
+    assert.equal(
+        phpWikiRecovery.allowed.suggestions.filter((s) => s.id === 'browse-wiki').length,
+        1
+    );
+    assert.equal(
+        phpWikiRecovery.disallowed.suggestions.some((s) => s.id === 'browse-wiki'),
+        false
+    );
+    assert.doesNotMatch(phpWikiRecovery.disallowed.message, /team wiki/i);
+});
+
 test('#39 help role and topic matrix aligns visible controls, includes wiki guidance, and searches step text', () => {
     const editorTopics = buildHelpTopics({
         canCreate: true,
@@ -627,6 +1348,312 @@ test('#39 help role and topic matrix aligns visible controls, includes wiki guid
         ['wiki']
     );
     assert.deepEqual(filterHelpTopics(editorTopics, 'billing'), []);
+});
+
+test('#39 editing help matches active page, post, database, record, editor, and read-only contexts (#416)', () => {
+    const editingOf = (options) => buildHelpTopics(options).find((t) => t.id === 'editing');
+    const sharingOf = (options) => buildHelpTopics(options).find((t) => t.id === 'sharing');
+
+    // Editable database: never suggests an absent page-header Edit button; explains opening an editable record first.
+    const editableDbOptions = {
+        canCreate: true,
+        canCreatePost: true,
+        canEditPages: true,
+        pageContext: {
+            objectType: 'database',
+            isDatabase: true,
+            canEdit: true,
+            canCreateRecord: true,
+            canDiscuss: true, // Forced off for databases even if passed truthy.
+            canShare: true,
+        },
+    };
+    const editableDbSteps = editingOf(editableDbOptions).steps.join(' ');
+    assert.equal(editableDbSteps.includes('Choose Edit in the page header'), false);
+    assert.match(editableDbSteps, /Open a page or post/);
+    assert.match(editableDbSteps, /open an editable record first/i);
+    assert.match(editableDbSteps, /Edit properties/);
+    assert.match(editableDbSteps, /New record/);
+    assert.match(editableDbSteps, /Database options/);
+    assert.equal(sharingOf(editableDbOptions).summary, 'Manage database access and guest links.');
+    assert.match(sharingOf(editableDbOptions).steps.join(' '), /Use Share in the header/);
+    assert.doesNotMatch(sharingOf(editableDbOptions).steps.join(' '), /\bDiscuss\b/);
+
+    // Scoped database collaborator without site-wide page creation rights.
+    const scopedDbSteps = editingOf({
+        canCreate: false,
+        canCreatePost: false,
+        canEditPages: false,
+        pageContext: {
+            objectType: 'database',
+            isDatabase: true,
+            canEdit: true,
+            canCreateRecord: true,
+            canDiscuss: false,
+            canShare: false,
+        },
+    }).steps.join(' ');
+    assert.equal(scopedDbSteps.includes('Choose Edit in the page header'), false);
+    assert.match(scopedDbSteps, /open an editable record first/i);
+    assert.match(scopedDbSteps, /New record/);
+    assert.doesNotMatch(scopedDbSteps, /New page/);
+
+    // Read-only database for a reader: no Edit, New record, Database options, or Edit properties.
+    const readOnlyDbSteps = editingOf({
+        canCreate: false,
+        canCreatePost: false,
+        canEditPages: false,
+        pageContext: {
+            objectType: 'database',
+            isDatabase: true,
+            canEdit: false,
+            canCreateRecord: false,
+            canDiscuss: false,
+            canShare: false,
+        },
+    }).steps.join(' ');
+    assert.equal(readOnlyDbSteps.includes('Choose Edit in the page header'), false);
+    assert.match(readOnlyDbSteps, /This database is view-only for your account\./);
+    assert.match(readOnlyDbSteps, /Open a record to read it/);
+    assert.doesNotMatch(readOnlyDbSteps, /New record|Database options|Edit properties|New page/);
+
+    // Editable vs read-only record.
+    const editableRecordSteps = editingOf({
+        canCreate: true,
+        canEditPages: true,
+        pageContext: { objectType: 'record', isRecord: true, canEdit: true, canDiscuss: true, canShare: true },
+    }).steps.join(' ');
+    assert.match(
+        editableRecordSteps,
+        /Choose Edit in the page header to update this record in the block editor, or Edit properties to change its database fields\./
+    );
+
+    const readOnlyRecordSteps = editingOf({
+        canCreate: false,
+        canEditPages: false,
+        pageContext: { objectType: 'record', isRecord: true, canEdit: false, canDiscuss: false, canShare: false },
+    }).steps.join(' ');
+    assert.equal(readOnlyRecordSteps.includes('Choose Edit in the page header'), false);
+    assert.match(readOnlyRecordSteps, /This record is view-only for your account\./);
+    assert.doesNotMatch(readOnlyRecordSteps, /Edit properties/);
+
+    // Editable vs read-only page and post (including an editor/writer viewing another user's view-only page).
+    const editablePageSteps = editingOf({
+        canCreate: true,
+        canEditPages: true,
+        pageContext: { objectType: 'page', canEdit: true, canDiscuss: true, canShare: true },
+    }).steps.join(' ');
+    assert.match(editablePageSteps, /Choose Edit in the page header to update this page in the block editor\./);
+
+    const viewOnlyPageForWriterSteps = editingOf({
+        canCreate: true,
+        canEditPages: true,
+        pageContext: { objectType: 'page', canEdit: false, canDiscuss: false, canShare: false },
+    }).steps.join(' ');
+    assert.equal(viewOnlyPageForWriterSteps.includes('Choose Edit in the page header'), false);
+    assert.match(viewOnlyPageForWriterSteps, /This page is view-only for your account\./);
+
+    const editablePostSteps = editingOf({
+        canCreate: true,
+        canCreatePost: true,
+        canEditPages: true,
+        pageContext: { objectType: 'post', canEdit: true, canDiscuss: true, canShare: true },
+    }).steps.join(' ');
+    assert.match(editablePostSteps, /Choose Edit in the page header to update this post in the block editor\./);
+
+    const readOnlyPostSteps = editingOf({
+        canCreate: false,
+        canCreatePost: false,
+        canEditPages: false,
+        pageContext: { objectType: 'post', canEdit: false, canDiscuss: false, canShare: false },
+    }).steps.join(' ');
+    assert.equal(readOnlyPostSteps.includes('Choose Edit in the page header'), false);
+    assert.match(readOnlyPostSteps, /This post is view-only for your account\./);
+
+    // Active block editor routes (edit, new, new-post) never suggest an absent Edit button.
+    const activeEditRecord = editingOf({
+        canCreate: true,
+        canEditPages: true,
+        pageContext: { objectType: 'record', isRecord: true, mode: 'edit', canEdit: true, canDiscuss: true, canShare: true },
+    }).steps.join(' ');
+    assert.equal(activeEditRecord.includes('Choose Edit in the page header'), false);
+    assert.match(activeEditRecord, /You are editing this record in the block editor\. Choose Save in the page header/);
+
+    const activeCreatePost = editingOf({
+        canCreate: true,
+        canCreatePost: true,
+        canEditPages: true,
+        pageContext: { objectType: 'post', mode: 'create', canEdit: true, canDiscuss: false, canShare: false },
+    }).steps.join(' ');
+    assert.equal(activeCreatePost.includes('Choose Edit in the page header'), false);
+    assert.match(activeCreatePost, /You are creating a new post in the block editor\. Choose Save in the page header/);
+
+    // Searching step text finds database and record editing guidance accurately.
+    const dbTopics = buildHelpTopics(editableDbOptions);
+    assert.deepEqual(
+        filterHelpTopics(dbTopics, 'open an editable record').map((t) => t.id),
+        ['editing']
+    );
+    assert.deepEqual(
+        filterHelpTopics(dbTopics, 'Database options').map((t) => t.id),
+        ['editing']
+    );
+    assert.deepEqual(filterHelpTopics(dbTopics, 'nonexistent-help-term'), []);
+});
+
+test('#416 buildHelpPageContext derives accurate screen type, mode, and fail-closed permissions across workspace routes', () => {
+    // Database route: editable, read-only, loading fallback, and fail-closed revocation.
+    assert.deepEqual(
+        buildHelpPageContext({
+            route: { view: 'database', id: 12 },
+            header: { database: { id: 12, canEdit: true, canCreateRecord: true } },
+            pageAccess: {
+                hasPage: true,
+                isDatabase: true,
+                loaded: true,
+                controls: { edit: true, discuss: false, share: true },
+            },
+        }),
+        {
+            objectType: 'database',
+            isDatabase: true,
+            isRecord: false,
+            mode: 'view',
+            canEdit: true,
+            canCreateRecord: true,
+            canDiscuss: false,
+            canShare: true,
+        }
+    );
+    assert.deepEqual(
+        buildHelpPageContext({
+            route: { view: 'database', id: 12 },
+            header: { database: { id: 12, canEdit: true, canCreateRecord: true } },
+            pageAccess: {
+                hasPage: true,
+                isDatabase: true,
+                loaded: true,
+                controls: { edit: false, discuss: false, share: false },
+            },
+        }),
+        {
+            objectType: 'database',
+            isDatabase: true,
+            isRecord: false,
+            mode: 'view',
+            canEdit: false,
+            canCreateRecord: false,
+            canDiscuss: false,
+            canShare: false,
+        }
+    );
+    assert.deepEqual(
+        buildHelpPageContext({
+            route: { view: 'database', id: 12 },
+            header: { title: 'Database' },
+            pageAccess: { hasPage: false, isDatabase: false, loaded: false, controls: null },
+        }),
+        {
+            objectType: 'database',
+            isDatabase: true,
+            isRecord: false,
+            mode: 'view',
+            canEdit: false,
+            canCreateRecord: false,
+            canDiscuss: false,
+            canShare: false,
+        }
+    );
+
+    // Record, page, and post reading routes + fail-closed access checks.
+    assert.deepEqual(
+        buildHelpPageContext({
+            route: { view: 'read', id: 44 },
+            header: { page: { id: 44, postType: 'wp_mem_record', canEdit: true } },
+            pageAccess: {
+                hasPage: true,
+                isDatabase: false,
+                isRecord: true,
+                loaded: true,
+                controls: { edit: true, discuss: true, share: false },
+            },
+        }),
+        {
+            objectType: 'record',
+            isDatabase: false,
+            isRecord: true,
+            mode: 'read',
+            canEdit: true,
+            canCreateRecord: false,
+            canDiscuss: true,
+            canShare: false,
+        }
+    );
+    assert.deepEqual(
+        buildHelpPageContext({
+            route: { view: 'read', id: 45 },
+            header: { page: { id: 45, postType: 'post', canEdit: false } },
+            pageAccess: {
+                hasPage: true,
+                isDatabase: false,
+                isRecord: false,
+                loaded: true,
+                controls: { edit: false, discuss: false, share: false },
+            },
+        }),
+        {
+            objectType: 'post',
+            isDatabase: false,
+            isRecord: false,
+            mode: 'read',
+            canEdit: false,
+            canCreateRecord: false,
+            canDiscuss: false,
+            canShare: false,
+        }
+    );
+
+    // Editor and creation routes.
+    assert.deepEqual(
+        buildHelpPageContext({
+            route: { view: 'edit', id: 44 },
+            header: { page: { id: 44, postType: 'page', canEdit: true } },
+            pageAccess: {
+                hasPage: true,
+                isDatabase: false,
+                isRecord: false,
+                loaded: true,
+                controls: { edit: true, discuss: true, share: true },
+            },
+        }),
+        {
+            objectType: 'page',
+            isDatabase: false,
+            isRecord: false,
+            mode: 'edit',
+            canEdit: true,
+            canCreateRecord: false,
+            canDiscuss: true,
+            canShare: true,
+        }
+    );
+    assert.deepEqual(
+        buildHelpPageContext({ route: { view: 'new-post' }, header: { title: 'New post' } }),
+        {
+            objectType: 'post',
+            isDatabase: false,
+            isRecord: false,
+            mode: 'create',
+            canEdit: true,
+            canCreateRecord: false,
+            canDiscuss: false,
+            canShare: false,
+        }
+    );
+
+    // Non-item workspace screens return null.
+    assert.equal(buildHelpPageContext({ route: { view: 'home' }, header: { title: 'Home' } }), null);
+    assert.equal(buildHelpPageContext({ route: { view: 'databases' }, header: { title: 'Databases' } }), null);
 });
 
 test('#39 readers can find page and database access instructions by searching help for shared material', () => {
@@ -728,6 +1755,327 @@ test('#18 PHP high-contrast redirect helper preserves active workspace routes an
     assert.deepEqual(run({ referer: 'https://example.test/', hash: '#<script>' }), {
         hash: '',
         redirect: 'https://example.test/',
+    });
+});
+
+function runPhpContrastRedirectCases(cases, useHostCheck = false) {
+    const file = fileURLToPath(new URL('../includes/features/18.php', import.meta.url));
+    return JSON.parse(
+        execFileSync(
+            'php',
+            [
+                '-r',
+                `
+                define('ABSPATH', dirname($argv[1], 3) . '/');
+                require $argv[1];
+                // A host allowlist alone permits a different port or scheme.
+                if ($argv[2] === 'host') {
+                    function wp_validate_redirect($url, $fallback) {
+                        return parse_url($url, PHP_URL_HOST) === 'example.test' ? $url : $fallback;
+                    }
+                }
+                $cases = json_decode(stream_get_contents(STDIN), true, 512, JSON_THROW_ON_ERROR);
+                $results = [];
+                foreach ($cases as $item) {
+                    $results[] = [
+                        'hash' => wp_mem_feature_18_sanitize_return_hash($item['hash'] ?? ''),
+                        'redirect' => wp_mem_feature_18_resolve_redirect(
+                            $item['referer'] ?? '',
+                            $item['hash'] ?? '',
+                            $item['fallback'] ?? 'https://example.test/'
+                        ),
+                    ];
+                }
+                echo json_encode($results, JSON_THROW_ON_ERROR);
+                `,
+                file,
+                useHostCheck ? 'host' : 'standalone',
+            ],
+            { input: JSON.stringify(cases), encoding: 'utf8' }
+        )
+    );
+}
+
+const contrastReturnParityCases = [
+    // Valid saved database calendar and view routes
+    {
+        label: 'saved calendar view with noncurrent month',
+        referer: 'https://example.test/',
+        hash: '#/database/4/view_calendar?month=2027-01',
+        expectedHash: '#/database/4/view_calendar?month=2027-01',
+        expectedRedirect: 'https://example.test/#/database/4/view_calendar?month=2027-01',
+        parsed: { view: 'database', id: 4, savedView: 'view_calendar', month: '2027-01' },
+    },
+    {
+        label: 'custom saved calendar view on wp-admin workspace URL',
+        referer: 'https://example.test/wp-admin/admin.php?page=wp-mem',
+        hash: '#/database/12/q1_release-cal?month=2026-12',
+        expectedHash: '#/database/12/q1_release-cal?month=2026-12',
+        expectedRedirect: 'https://example.test/wp-admin/admin.php?page=wp-mem#/database/12/q1_release-cal?month=2026-12',
+        parsed: { view: 'database', id: 12, savedView: 'q1_release-cal', month: '2026-12' },
+    },
+    {
+        label: 'default database view with calendar month',
+        referer: 'https://example.test/',
+        hash: '#/database/4?month=2027-01',
+        expectedHash: '#/database/4?month=2027-01',
+        expectedRedirect: 'https://example.test/#/database/4?month=2027-01',
+        parsed: { view: 'database', id: 4, month: '2027-01' },
+    },
+    {
+        label: 'referer stale fragment is replaced by validated calendar hash',
+        referer: 'https://example.test/wp-admin/admin.php?page=wp-mem#/home',
+        hash: '#/database/4/view_calendar?month=2027-01',
+        expectedHash: '#/database/4/view_calendar?month=2027-01',
+        expectedRedirect: 'https://example.test/wp-admin/admin.php?page=wp-mem#/database/4/view_calendar?month=2027-01',
+        parsed: { view: 'database', id: 4, savedView: 'view_calendar', month: '2027-01' },
+    },
+    {
+        label: 'saved database view without month',
+        referer: 'https://example.test/',
+        hash: '#/database/17/view_board',
+        expectedHash: '#/database/17/view_board',
+        expectedRedirect: 'https://example.test/#/database/17/view_board',
+        parsed: { view: 'database', id: 17, savedView: 'view_board' },
+    },
+    // Valid document, editor and anchor routes
+    {
+        label: 'reader document route',
+        referer: 'https://example.test/',
+        hash: '#/read/42',
+        expectedHash: '#/read/42',
+        expectedRedirect: 'https://example.test/#/read/42',
+        parsed: { view: 'read', id: 42 },
+    },
+    {
+        label: 'editor document route',
+        referer: 'https://example.test/',
+        hash: '#/edit/42',
+        expectedHash: '#/edit/42',
+        expectedRedirect: 'https://example.test/#/edit/42',
+        parsed: { view: 'edit', id: 42 },
+    },
+    {
+        label: 'document anchor on permalink',
+        referer: 'https://example.test/sample-page/',
+        hash: '#section-2',
+        expectedHash: '#section-2',
+        expectedRedirect: 'https://example.test/sample-page/#section-2',
+    },
+    // Invalid / malformed calendar months and query strings
+    {
+        label: 'month 13 rejected',
+        referer: 'https://example.test/',
+        hash: '#/database/4/view_calendar?month=2027-13',
+        expectedHash: '',
+        expectedRedirect: 'https://example.test/',
+    },
+    {
+        label: 'month 00 rejected',
+        referer: 'https://example.test/',
+        hash: '#/database/4/view_calendar?month=2027-00',
+        expectedHash: '',
+        expectedRedirect: 'https://example.test/',
+    },
+    {
+        label: 'year 0000 rejected',
+        referer: 'https://example.test/',
+        hash: '#/database/4/view_calendar?month=0000-01',
+        expectedHash: '',
+        expectedRedirect: 'https://example.test/',
+    },
+    {
+        label: 'single-digit month rejected',
+        referer: 'https://example.test/',
+        hash: '#/database/4/view_calendar?month=2027-1',
+        expectedHash: '',
+        expectedRedirect: 'https://example.test/',
+    },
+    {
+        label: 'full ISO date rejected as month',
+        referer: 'https://example.test/',
+        hash: '#/database/4/view_calendar?month=2027-01-10',
+        expectedHash: '',
+        expectedRedirect: 'https://example.test/',
+    },
+    {
+        label: 'empty month value rejected',
+        referer: 'https://example.test/',
+        hash: '#/database/4/view_calendar?month=',
+        expectedHash: '',
+        expectedRedirect: 'https://example.test/',
+    },
+    {
+        label: 'extra query parameter rejected',
+        referer: 'https://example.test/',
+        hash: '#/database/4/view_calendar?month=2027-01&next=https://evil.invalid',
+        expectedHash: '',
+        expectedRedirect: 'https://example.test/',
+    },
+    {
+        label: 'duplicate month parameter rejected',
+        referer: 'https://example.test/',
+        hash: '#/database/4/view_calendar?month=2027-01&month=2027-02',
+        expectedHash: '',
+        expectedRedirect: 'https://example.test/',
+    },
+    {
+        label: 'uppercase MONTH parameter rejected',
+        referer: 'https://example.test/',
+        hash: '#/database/4/view_calendar?MONTH=2027-01',
+        expectedHash: '',
+        expectedRedirect: 'https://example.test/',
+    },
+    {
+        label: 'nested hash after calendar month rejected',
+        referer: 'https://example.test/',
+        hash: '#/database/4/view_calendar?month=2027-01#extra',
+        expectedHash: '',
+        expectedRedirect: 'https://example.test/',
+    },
+    {
+        label: 'trailing newline on calendar month rejected',
+        referer: 'https://example.test/',
+        hash: '#/database/4/view_calendar?month=2027-01\n',
+        expectedHash: '',
+        expectedRedirect: 'https://example.test/',
+    },
+    {
+        label: 'CRLF injection after calendar month rejected',
+        referer: 'https://example.test/',
+        hash: '#/database/4/view_calendar?month=2027-01\r\nLocation: https://evil.invalid',
+        expectedHash: '',
+        expectedRedirect: 'https://example.test/',
+    },
+    // Month parameter outside database routes or with invalid database/view segments
+    {
+        label: 'month parameter on reader route rejected',
+        referer: 'https://example.test/',
+        hash: '#/read/42?month=2027-01',
+        expectedHash: '',
+        expectedRedirect: 'https://example.test/',
+    },
+    {
+        label: 'month parameter on editor route rejected',
+        referer: 'https://example.test/',
+        hash: '#/edit/42?month=2027-01',
+        expectedHash: '',
+        expectedRedirect: 'https://example.test/',
+    },
+    {
+        label: 'month parameter on database route without id rejected',
+        referer: 'https://example.test/',
+        hash: '#/database?month=2027-01',
+        expectedHash: '',
+        expectedRedirect: 'https://example.test/',
+    },
+    {
+        label: 'month parameter on zero database id rejected',
+        referer: 'https://example.test/',
+        hash: '#/database/0/view_calendar?month=2027-01',
+        expectedHash: '',
+        expectedRedirect: 'https://example.test/',
+    },
+    {
+        label: 'invalid saved view segment rejected',
+        referer: 'https://example.test/',
+        hash: '#/database/4/bad.view?month=2027-01',
+        expectedHash: '',
+        expectedRedirect: 'https://example.test/',
+    },
+    {
+        label: 'overlong saved view segment rejected',
+        referer: 'https://example.test/',
+        hash: `#/database/4/${'v'.repeat(65)}?month=2027-01`,
+        expectedHash: '',
+        expectedRedirect: 'https://example.test/',
+    },
+    {
+        label: 'month query on document anchor rejected',
+        referer: 'https://example.test/sample-page/',
+        hash: '#section-2?month=2027-01',
+        expectedHash: '',
+        expectedRedirect: 'https://example.test/sample-page/',
+    },
+    // External referers and unsafe URLs rejected even when hash is valid
+    {
+        label: 'cross-origin referer rejected with valid calendar hash',
+        referer: 'https://evil.invalid/phish',
+        hash: '#/database/4/view_calendar?month=2027-01',
+        expectedHash: '#/database/4/view_calendar?month=2027-01',
+        expectedRedirect: 'https://example.test/',
+    },
+    {
+        label: 'protocol-relative referer rejected',
+        referer: '//evil.invalid/phish',
+        hash: '#/database/4/view_calendar?month=2027-01',
+        expectedHash: '#/database/4/view_calendar?month=2027-01',
+        expectedRedirect: 'https://example.test/',
+    },
+    {
+        label: 'javascript referer rejected',
+        referer: 'javascript:alert(1)',
+        hash: '#/database/4/view_calendar?month=2027-01',
+        expectedHash: '#/database/4/view_calendar?month=2027-01',
+        expectedRedirect: 'https://example.test/',
+    },
+    {
+        label: 'different port referer rejected',
+        referer: 'https://example.test:8443/wp-admin/admin.php?page=wp-mem',
+        hash: '#/database/4/view_calendar?month=2027-01',
+        expectedHash: '#/database/4/view_calendar?month=2027-01',
+        expectedRedirect: 'https://example.test/',
+    },
+    {
+        label: 'userinfo referer rejected',
+        referer: 'https://user@example.test/',
+        hash: '#/database/4/view_calendar?month=2027-01',
+        expectedHash: '#/database/4/view_calendar?month=2027-01',
+        expectedRedirect: 'https://example.test/',
+    },
+    {
+        label: 'external URL passed as hash rejected',
+        referer: 'https://example.test/',
+        hash: 'https://evil.invalid/phish',
+        expectedHash: '',
+        expectedRedirect: 'https://example.test/',
+    },
+];
+
+test('#18 PHP and JS high-contrast return validators agree on calendar, saved-view, document and external routes (#413)', () => {
+    const phpResults = runPhpContrastRedirectCases(contrastReturnParityCases);
+    contrastReturnParityCases.forEach((item, index) => {
+        const jsRedirect = resolveContrastReturnUrl({
+            referer: item.referer,
+            returnHash: item.hash,
+            fallbackUrl: 'https://example.test/',
+            origin: 'https://example.test',
+        });
+        assert.equal(phpResults[index].hash, item.expectedHash, `PHP hash mismatch for ${item.label}`);
+        assert.equal(phpResults[index].redirect, item.expectedRedirect, `PHP redirect mismatch for ${item.label}`);
+        assert.equal(jsRedirect, item.expectedRedirect, `JS redirect mismatch for ${item.label}`);
+        assert.equal(phpResults[index].redirect, jsRedirect, `PHP/JS divergence for ${item.label}`);
+        if (item.parsed) {
+            assert.deepEqual(parseRoute(item.hash), item.parsed, `Router parse mismatch for ${item.label}`);
+        }
+    });
+});
+
+test('#413 PHP and JS high-contrast return validators keep selected calendar months and reject malformed months and external destinations', () => {
+    const focused = contrastReturnParityCases.filter(
+        (item) => item.hash.includes('month=') || item.referer !== 'https://example.test/'
+    );
+    const phpResults = runPhpContrastRedirectCases(focused, true);
+    focused.forEach((item, index) => {
+        const jsRedirect = resolveContrastReturnUrl({
+            referer: item.referer,
+            returnHash: item.hash,
+            fallbackUrl: 'https://example.test/',
+            origin: 'https://example.test',
+        });
+        assert.equal(phpResults[index].hash, item.expectedHash, `PHP hash mismatch for ${item.label}`);
+        assert.equal(phpResults[index].redirect, item.expectedRedirect, `PHP redirect mismatch for ${item.label}`);
+        assert.equal(jsRedirect, item.expectedRedirect, `JS redirect mismatch for ${item.label}`);
     });
 });
 
@@ -936,6 +2284,367 @@ test('#33 capture destination helpers support direct setup, access requests, and
         inboxNavigation({ pageId: 10, scope: 'comment', threadId: '42' }),
         { view: 'read', id: 10, options: { scope: 'comment', threadId: '42' } }
     );
+});
+
+test('#33 pending quick capture task draft helpers resume, preserve fields, and gate save state (#420)', () => {
+    const empty = {
+        kind: 'note',
+        title: '',
+        text: '',
+        ownerId: 0,
+        dueDate: '',
+        databaseId: 0,
+        targetId: 0,
+        targetTitle: '',
+        targetCanEdit: false,
+        baseVersion: '',
+    };
+    assert.equal(hasTaskDraftContent(empty), false);
+    assert.equal(buildCaptureDraftPayload(empty, 42), null);
+
+    const filled = {
+        ...empty,
+        kind: 'task',
+        title: ' Review equipment ',
+        text: ' Check adapters ',
+        ownerId: '5',
+        dueDate: '2027-02-15',
+    };
+    assert.equal(hasTaskDraftContent(filled), true);
+    assert.deepEqual(buildCaptureDraftPayload(filled, 42), {
+        title: 'Review equipment',
+        text: 'Check adapters',
+        ownerId: 5,
+        dueDate: '2027-02-15',
+        databaseId: 42,
+    });
+
+    const resumed = applyPendingTaskDraft(empty, {
+        title: 'Review equipment',
+        text: 'Check adapters',
+        ownerId: 5,
+        dueDate: '2027-02-15',
+        databaseId: 42,
+        updatedAt: '2027-02-01T10:00:00+00:00',
+    });
+    assert.equal(resumed.kind, 'task');
+    assert.equal(resumed.title, 'Review equipment');
+    assert.equal(resumed.text, 'Check adapters');
+    assert.equal(resumed.ownerId, 5);
+    assert.equal(resumed.dueDate, '2027-02-15');
+    assert.equal(resumed.databaseId, 42);
+
+    // Waiting or revoked: save stays disabled until the database is editable.
+    assert.equal(canSaveCapture(resumed, { canCreate: true, databases: [] }), false);
+    // Granted: save becomes enabled without losing resumed fields.
+    assert.equal(canSaveCapture(resumed, { canCreate: true, databases: [{ id: 42, title: 'Workshop Prep' }] }), true);
+    // Revoked again: save is disabled again.
+    assert.equal(canSaveCapture(resumed, { canCreate: true, databases: [] }), false);
+});
+
+test('#420 private task draft persists per site and account, reloads, discards, and isolates users and sites', () => {
+    const file = fileURLToPath(new URL('../includes/commands.php', import.meta.url));
+    const result = JSON.parse(
+        execFileSync(
+            'php',
+            [
+                '-r',
+                `
+                define('ABSPATH', dirname($argv[1]) . '/');
+                class WP_Error {
+                    public $code;
+                    public $message;
+                    public $data;
+                    public function __construct($code, $message = '', $data = array()) {
+                        $this->code = $code;
+                        $this->message = $message;
+                        $this->data = $data;
+                    }
+                }
+                function is_wp_error($v) { return $v instanceof WP_Error; }
+                function __($s) { return $s; }
+                function absint($v) { return abs((int) $v); }
+                function sanitize_text_field($s) { return trim(strip_tags((string) $s)); }
+                function sanitize_textarea_field($s) { return trim(strip_tags((string) $s)); }
+                $GLOBALS['__blog_id'] = 1;
+                $GLOBALS['__user_opts'] = array();
+                $GLOBALS['__user_opt_globals'] = array();
+                function get_current_blog_id() { return $GLOBALS['__blog_id']; }
+                function get_user_option($key, $uid = 0) {
+                    $k = $GLOBALS['__blog_id'] . ':' . (int) $uid . ':' . $key;
+                    return array_key_exists($k, $GLOBALS['__user_opts']) ? $GLOBALS['__user_opts'][$k] : false;
+                }
+                function wp_slash($value) {
+                    return array_map(static fn($v) => is_string($v) ? addslashes($v) : $v, $value);
+                }
+                function update_user_option($uid, $key, $val, $global = false) {
+                    $k = $GLOBALS['__blog_id'] . ':' . (int) $uid . ':' . $key;
+                    $GLOBALS['__user_opts'][$k] = array_map(static fn($v) => is_string($v) ? stripslashes($v) : $v, $val);
+                    $GLOBALS['__user_opt_globals'][$k] = (bool) $global;
+                    return true;
+                }
+                function delete_user_option($uid, $key, $global = false) {
+                    $k = $GLOBALS['__blog_id'] . ':' . (int) $uid . ':' . $key;
+                    unset($GLOBALS['__user_opts'][$k]);
+                    return true;
+                }
+                require $argv[1];
+
+                $validators = array(
+                    'isValidOwner' => static fn($id) => in_array((int) $id, array(1, 5), true),
+                    'canReadDb'    => static fn($id) => in_array((int) $id, array(42, 77), true),
+                    'now'          => '2027-02-01T10:00:00+00:00',
+                );
+
+                // Save on site 1 for author 5.
+                $saved = wp_mem_commands_save_capture_draft(5, array(
+                    'title'      => 'Review equipment',
+                    'text'       => 'Check AV\\adapters',
+                    'ownerId'    => 5,
+                    'dueDate'    => '2027-02-15',
+                    'databaseId' => 42,
+                ), $validators);
+
+                // Reload on site 1 for author 5.
+                $reloaded = wp_mem_commands_get_capture_draft(5, $validators);
+                // Other user / manager (user 1) on site 1 cannot read author 5 draft.
+                $otherUser = wp_mem_commands_get_capture_draft(1, $validators);
+
+                // Site 2 isolation for the same user 5.
+                $GLOBALS['__blog_id'] = 2;
+                $otherSiteBefore = wp_mem_commands_get_capture_draft(5, $validators);
+                $savedSite2 = wp_mem_commands_save_capture_draft(5, array(
+                    'title'      => 'Site 2 task',
+                    'text'       => 'Separate site note',
+                    'ownerId'    => 1,
+                    'dueDate'    => '2027-03-01',
+                    'databaseId' => 77,
+                ), $validators);
+                $site2Reload = wp_mem_commands_get_capture_draft(5, $validators);
+
+                // Switch back to site 1: site 1 draft is untouched.
+                $GLOBALS['__blog_id'] = 1;
+                $site1StillIntact = wp_mem_commands_get_capture_draft(5, $validators);
+
+                // Degraded read hides revoked databaseId and removed ownerId.
+                $revokedRead = wp_mem_commands_get_capture_draft(5, array(
+                    'isValidOwner' => static fn($id) => false,
+                    'canReadDb'    => static fn($id) => false,
+                ));
+
+                // Validation errors on invalid save inputs.
+                $errEmpty = wp_mem_commands_save_capture_draft(5, array('title' => ' ', 'text' => ''), $validators);
+                $errOwner = wp_mem_commands_save_capture_draft(5, array('title' => 'Task', 'ownerId' => 999), $validators);
+                $errDate  = wp_mem_commands_save_capture_draft(5, array('title' => 'Task', 'dueDate' => '2027-02-30'), $validators);
+                $errDb    = wp_mem_commands_save_capture_draft(5, array('title' => 'Task', 'databaseId' => 999), $validators);
+
+                // Discard on site 1 clears site 1 only and leaves site 2 intact.
+                $discarded1 = wp_mem_commands_delete_capture_draft(5);
+                $afterDiscard1 = wp_mem_commands_get_capture_draft(5, $validators);
+                $discardedAgain = wp_mem_commands_delete_capture_draft(5);
+                $GLOBALS['__blog_id'] = 2;
+                $site2AfterSite1Discard = wp_mem_commands_get_capture_draft(5, $validators);
+
+                // Defense-in-depth: mismatched stored userId/blogId never leaks.
+                $GLOBALS['__user_opts']['2:5:' . WP_MEM_CAPTURE_TASK_DRAFT_OPTION]['blogId'] = 99;
+                $tamperedBlog = wp_mem_commands_get_capture_draft(5, $validators);
+                $GLOBALS['__user_opts']['2:5:' . WP_MEM_CAPTURE_TASK_DRAFT_OPTION]['blogId'] = 2;
+                $GLOBALS['__user_opts']['2:5:' . WP_MEM_CAPTURE_TASK_DRAFT_OPTION]['userId'] = 88;
+                $tamperedUser = wp_mem_commands_get_capture_draft(5, $validators);
+
+                echo json_encode(array(
+                    'saved' => $saved,
+                    'reloaded' => $reloaded,
+                    'otherUser' => $otherUser,
+                    'otherSiteBefore' => $otherSiteBefore,
+                    'savedSite2' => $savedSite2,
+                    'site2Reload' => $site2Reload,
+                    'site1StillIntact' => $site1StillIntact,
+                    'revokedRead' => $revokedRead,
+                    'isGlobalSite1' => $GLOBALS['__user_opt_globals']['1:5:' . WP_MEM_CAPTURE_TASK_DRAFT_OPTION],
+                    'isGlobalSite2' => $GLOBALS['__user_opt_globals']['2:5:' . WP_MEM_CAPTURE_TASK_DRAFT_OPTION],
+                    'errEmpty' => is_wp_error($errEmpty) ? $errEmpty->code : null,
+                    'errOwner' => is_wp_error($errOwner) ? $errOwner->code : null,
+                    'errDate'  => is_wp_error($errDate) ? $errDate->code : null,
+                    'errDb'    => is_wp_error($errDb) ? $errDb->code : null,
+                    'discarded1' => $discarded1,
+                    'afterDiscard1' => $afterDiscard1,
+                    'discardedAgain' => $discardedAgain,
+                    'site2AfterSite1Discard' => $site2AfterSite1Discard,
+                    'tamperedBlog' => $tamperedBlog,
+                    'tamperedUser' => $tamperedUser,
+                ), JSON_THROW_ON_ERROR);
+                `,
+                file,
+            ],
+            { encoding: 'utf8' }
+        )
+    );
+
+    assert.equal(result.isGlobalSite1, false, 'Draft user option must be site-scoped (is_global = false)');
+    assert.equal(result.isGlobalSite2, false, 'Site 2 draft user option must be site-scoped');
+    assert.deepEqual(result.reloaded, {
+        title: 'Review equipment',
+        text: 'Check AV\\adapters',
+        ownerId: 5,
+        dueDate: '2027-02-15',
+        databaseId: 42,
+        updatedAt: '2027-02-01T10:00:00+00:00',
+    });
+    assert.equal(result.otherUser, null, 'Another user / manager cannot read author draft');
+    assert.equal(result.otherSiteBefore, null, 'Another site cannot read site 1 draft');
+    assert.equal(result.site2Reload.title, 'Site 2 task');
+    assert.equal(result.site1StillIntact.title, 'Review equipment');
+    assert.equal(result.revokedRead.databaseId, 0, 'Unreadable database ID is scrubbed on read');
+    assert.equal(result.revokedRead.ownerId, 0, 'Removed owner ID is scrubbed on read');
+    assert.equal(result.errEmpty, 'wp_mem_capture_draft_empty');
+    assert.equal(result.errOwner, 'wp_mem_invalid_owner');
+    assert.equal(result.errDate, 'wp_mem_invalid_due_date');
+    assert.equal(result.errDb, 'wp_mem_destination_forbidden');
+    assert.equal(result.discarded1, true);
+    assert.equal(result.afterDiscard1, null);
+    assert.equal(result.discardedAgain, false);
+    assert.equal(result.site2AfterSite1Discard.title, 'Site 2 task');
+    assert.equal(result.tamperedBlog, null);
+    assert.equal(result.tamperedUser, null);
+});
+
+test('#420 access request lifecycle deduplicates only live requests, finishes on grant, and allows a fresh request after revocation', () => {
+    const file = fileURLToPath(new URL('../includes/commands.php', import.meta.url));
+    const result = JSON.parse(
+        execFileSync(
+            'php',
+            [
+                '-r',
+                `
+                define('ABSPATH', dirname($argv[1]) . '/');
+                class WP_Post {
+                    public $ID;
+                    public $post_type;
+                    public $post_status;
+                    public $post_password = '';
+                    public function __construct($data) {
+                        foreach ($data as $k => $v) { $this->$k = $v; }
+                    }
+                }
+                function absint($v) { return abs((int) $v); }
+                function post_type_exists($t) { return 'wp_mem_db' === $t; }
+                $GLOBALS['__posts'] = array(
+                    42 => new WP_Post(array('ID' => 42, 'post_type' => 'wp_mem_db', 'post_status' => 'publish')),
+                    99 => new WP_Post(array('ID' => 99, 'post_type' => 'wp_mem_db', 'post_status' => 'publish')),
+                );
+                $GLOBALS['__opts'] = array();
+                $GLOBALS['__can_edit'] = array();
+                function get_post($id) { return $GLOBALS['__posts'][(int) $id] ?? null; }
+                function get_post_type($id) { return isset($GLOBALS['__posts'][(int) $id]) ? $GLOBALS['__posts'][(int) $id]->post_type : false; }
+                function get_option($name, $default = false) {
+                    return array_key_exists($name, $GLOBALS['__opts']) ? $GLOBALS['__opts'][$name] : $default;
+                }
+                function update_option($name, $value, $autoload = null) {
+                    $GLOBALS['__opts'][$name] = $value;
+                    return true;
+                }
+                function user_can($uid, $cap, ...$args) {
+                    if ('edit_pages' === $cap || 'read' === $cap) { return true; }
+                    if ('edit_post' === $cap) {
+                        $pid = (int) ($args[0] ?? 0);
+                        return !empty($GLOBALS['__can_edit'][(int) $uid][$pid]);
+                    }
+                    return false;
+                }
+                require $argv[1];
+
+                // Initial pending requests: user 5 -> db 42, user 6 -> db 42, user 5 -> db 99.
+                $GLOBALS['__opts']['wp_mem_capture_access_requests'] = array(
+                    array('id' => 'car_u5_42_1', 'requesterId' => 5, 'databaseId' => 42, 'status' => 'pending', 'createdAt' => '2027-02-01T10:00:00Z'),
+                    array('id' => 'car_u6_42_1', 'requesterId' => 6, 'databaseId' => 42, 'status' => 'pending', 'createdAt' => '2027-02-01T10:01:00Z'),
+                    array('id' => 'car_u5_99_1', 'requesterId' => 5, 'databaseId' => 99, 'status' => 'pending', 'createdAt' => '2027-02-01T10:02:00Z'),
+                );
+
+                // Duplicate while still live pending.
+                $liveBeforeGrant = wp_mem_commands_find_live_pending_access_request(
+                    $GLOBALS['__opts']['wp_mem_capture_access_requests'], 5, 42
+                );
+
+                // View-only grant (still cannot edit) does NOT finish the request.
+                wp_mem_commands_on_sharing_grants_updated(42, array(array('user_id' => 5, 'level' => 'view')));
+                $liveAfterViewGrant = wp_mem_commands_find_live_pending_access_request(
+                    $GLOBALS['__opts']['wp_mem_capture_access_requests'], 5, 42
+                );
+
+                // Edit grant for user 5 on db 42 finishes user 5 request on db 42 immediately.
+                $GLOBALS['__can_edit'][5][42] = true;
+                wp_mem_commands_on_sharing_grants_updated(42, array(array('user_id' => 5, 'level' => 'edit')));
+                $afterGrant = $GLOBALS['__opts']['wp_mem_capture_access_requests'];
+
+                // Revoke edit grant for user 5 on db 42.
+                $GLOBALS['__can_edit'][5][42] = false;
+                wp_mem_commands_on_sharing_grants_updated(42, array(array('user_id' => 5, 'level' => 'edit', 'revoked_at' => 1700000000)));
+                $liveAfterRevoke = wp_mem_commands_find_live_pending_access_request(
+                    $GLOBALS['__opts']['wp_mem_capture_access_requests'], 5, 42
+                );
+                // Other user (6 on db 42) and other DB (5 on db 99) stay live pending.
+                $otherUserStillLive = wp_mem_commands_find_live_pending_access_request(
+                    $GLOBALS['__opts']['wp_mem_capture_access_requests'], 6, 42
+                );
+                $otherDbStillLive = wp_mem_commands_find_live_pending_access_request(
+                    $GLOBALS['__opts']['wp_mem_capture_access_requests'], 5, 99
+                );
+
+                // Second request after revocation is live and deduplicates its own retry.
+                array_unshift($GLOBALS['__opts']['wp_mem_capture_access_requests'], array(
+                    'id' => 'car_u5_42_2', 'requesterId' => 5, 'databaseId' => 42, 'status' => 'pending', 'createdAt' => '2027-02-01T10:10:00Z'
+                ));
+                $liveSecond = wp_mem_commands_find_live_pending_access_request(
+                    $GLOBALS['__opts']['wp_mem_capture_access_requests'], 5, 42
+                );
+
+                // Removing DB 99 closes pending request for DB 99.
+                wp_mem_commands_on_database_removed(99);
+                $liveAfterDbRemoved = wp_mem_commands_find_live_pending_access_request(
+                    $GLOBALS['__opts']['wp_mem_capture_access_requests'], 5, 99
+                );
+
+                // Trimming history >100 keeps live pending entries.
+                $many = array();
+                for ($i = 0; $i < 105; $i++) {
+                    $many[] = array('id' => 'old_' . $i, 'requesterId' => 9, 'databaseId' => 42, 'status' => 'fulfilled');
+                }
+                $many[] = array('id' => 'live_tail', 'requesterId' => 5, 'databaseId' => 42, 'status' => 'pending');
+                $trimmed = wp_mem_commands_trim_access_requests($many, 100);
+                $trimmedHasLive = null !== wp_mem_commands_find_live_pending_access_request($trimmed, 5, 42);
+
+                echo json_encode(array(
+                    'liveBeforeGrant' => $liveBeforeGrant['id'] ?? null,
+                    'liveAfterViewGrant' => $liveAfterViewGrant['id'] ?? null,
+                    'statusAfterGrant' => $afterGrant[0]['status'] ?? null,
+                    'hasResolvedAt' => !empty($afterGrant[0]['resolvedAt']),
+                    'liveAfterRevoke' => $liveAfterRevoke,
+                    'otherUserStillLive' => $otherUserStillLive['id'] ?? null,
+                    'otherDbStillLive' => $otherDbStillLive['id'] ?? null,
+                    'liveSecond' => $liveSecond['id'] ?? null,
+                    'liveAfterDbRemoved' => $liveAfterDbRemoved,
+                    'trimmedCount' => count($trimmed),
+                    'trimmedHasLive' => $trimmedHasLive,
+                ), JSON_THROW_ON_ERROR);
+                `,
+                file,
+            ],
+            { encoding: 'utf8' }
+        )
+    );
+
+    assert.equal(result.liveBeforeGrant, 'car_u5_42_1');
+    assert.equal(result.liveAfterViewGrant, 'car_u5_42_1', 'View-only grant must not prematurely finish edit request');
+    assert.equal(result.statusAfterGrant, 'fulfilled');
+    assert.equal(result.hasResolvedAt, true);
+    assert.equal(result.liveAfterRevoke, null, 'Revoking granted access must not resurrect the completed request');
+    assert.equal(result.otherUserStillLive, 'car_u6_42_1', 'Other users pending requests stay live');
+    assert.equal(result.otherDbStillLive, 'car_u5_99_1', 'Requests for other databases stay live');
+    assert.equal(result.liveSecond, 'car_u5_42_2', 'Second request becomes the sole live pending request');
+    assert.equal(result.liveAfterDbRemoved, null, 'Trashing/deleting a database closes its pending requests');
+    assert.equal(result.trimmedCount, 100);
+    assert.equal(result.trimmedHasLive, true, 'History trimming must retain live pending requests');
 });
 
 check(

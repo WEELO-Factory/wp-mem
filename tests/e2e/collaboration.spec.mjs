@@ -2547,6 +2547,163 @@ test('#68 empty inbox distinguishes notification activity from outstanding follo
     await expect(readerFollowUps).not.toContainText('Session Handoff Notes');
 });
 
+test('#68 inbox paginates 13 follow-ups via keyboard, opens overdue standalone tasks, and refreshes counts after revocation (#421)', async ({
+    page,
+    site,
+}) => {
+    // 1. Seed 13 readable pages with open Notes plus an overdue unassigned standalone task (no database),
+    // an overdue assigned standalone task, and an unrelated draft.
+    const notePages = [];
+    for (let i = 1; i <= 13; i++) {
+        const label = 'Handoff ' + String(i).padStart(2, '0');
+        const id = await site.createPage(label, BLOCK('Review checklist for ' + label), {
+            comment_status: 'open',
+        });
+        const note = await site.post(`/wp-mem/v1/sharing/pages/${id}/notes`, {
+            content: 'Follow up on ' + label,
+        });
+        notePages.push({ id, label, noteId: note.noteId });
+    }
+
+    const overdueStandalone = await site.post('/wp-abilities/v1/abilities/wp-mem/quick-capture/run', {
+        input: { kind: 'task', title: 'Collect overdue invoices', dueDate: '2025-01-01' },
+    });
+    expect(overdueStandalone.id).toBeTruthy();
+    expect(overdueStandalone.databaseId).toBe(0);
+
+    const assignedStandalone = await site.post('/wp-abilities/v1/abilities/wp-mem/quick-capture/run', {
+        input: { kind: 'task', title: 'Confirm presenter contracts', dueDate: '2025-01-02', ownerId: 1 },
+    });
+    expect(assignedStandalone.id).toBeTruthy();
+
+    await site.createPage('Ordinary Scratchpad Draft', BLOCK('Not a follow-up.'), { status: 'draft' });
+
+    // Open Inbox as admin: 15 accessible follow-ups (2 standalone tasks + 13 open Notes).
+    await site.open(page, 'inbox');
+    const region = page.getByRole('region', { name: 'Outstanding follow-ups' });
+    await expect(region).toBeVisible();
+    await expect(region.getByRole('heading', { name: 'Outstanding follow-ups (15)' })).toBeVisible();
+    await expect(region).not.toContainText('Ordinary Scratchpad Draft');
+
+    const page1Ids = await region
+        .locator('[data-wm-followup-id]')
+        .evaluateAll((nodes) => nodes.map((n) => n.getAttribute('data-wm-followup-id')));
+    expect(page1Ids).toHaveLength(12);
+
+    // Assigned overdue standalone task ranks first, unassigned overdue standalone task second; neither shows Open database.
+    expect(page1Ids[0]).toBe(`task-${assignedStandalone.id}`);
+    expect(page1Ids[1]).toBe(`task-${overdueStandalone.id}`);
+    const unassignedRow = region.locator(`[data-wm-followup-id="task-${overdueStandalone.id}"]`);
+    await expect(unassignedRow).toContainText('Overdue · Due 2025-01-01 · To do');
+    await expect(unassignedRow).not.toContainText('Assigned to you');
+    await expect(unassignedRow.getByRole('button', { name: 'Open database' })).toHaveCount(0);
+
+    const assignedRow = region.locator(`[data-wm-followup-id="task-${assignedStandalone.id}"]`);
+    await expect(assignedRow).toContainText('Overdue · Due 2025-01-02 · To do · Assigned to you');
+
+    // Open the overdue standalone task directly from Inbox.
+    await unassignedRow.getByRole('button', { name: 'Review' }).click();
+    await expect(page.locator('#wm-content article h1')).toHaveText('Collect overdue invoices');
+
+    // Return to Inbox and traverse to Page 2 using the keyboard only.
+    await site.open(page, 'inbox');
+    await expect(region.getByRole('heading', { name: 'Outstanding follow-ups (15)' })).toBeVisible();
+    const pager = region.getByRole('navigation', { name: 'Follow-up pages' });
+    await expect(pager).toContainText('Showing 1–12 of 15 · Page 1 of 2');
+    await expect(pager.getByRole('button', { name: 'Previous page' })).toBeDisabled();
+    const nextButton = pager.getByRole('button', { name: 'Next page' });
+    await expect(nextButton).toBeEnabled();
+
+    // Tab from the last item on Page 1 to Next page and activate it with Enter.
+    const lastPage1Action = region.locator('[data-wm-followup-id]').last().getByRole('button', { name: 'Open note' });
+    await lastPage1Action.focus();
+    await page.keyboard.press('Tab');
+    await expect(nextButton).toBeFocused();
+    await page.keyboard.press('Enter');
+
+    await expect(pager).toContainText('Showing 13–15 of 15 · Page 2 of 2');
+    const page2Ids = await region
+        .locator('[data-wm-followup-id]')
+        .evaluateAll((nodes) => nodes.map((n) => n.getAttribute('data-wm-followup-id')));
+    expect(page2Ids).toHaveLength(3);
+    const allIds = [...page1Ids, ...page2Ids];
+    expect(new Set(allIds).size).toBe(15);
+
+    // Focus landed cleanly inside Page 2's follow-up list; navigate with keyboard to the last Note (15th item) and open it.
+    const firstPage2Title = region.locator('[data-wm-followup-id]').first().getByRole('button').first();
+    await expect(firstPage2Title).toBeFocused();
+    const lastPage2Id = page2Ids[page2Ids.length - 1];
+    const lastNote = notePages.find((item) => `note-${item.id}-${item.noteId}` === lastPage2Id);
+    expect(lastNote).toBeTruthy();
+
+    // Tab forward to the last item's Open note button and activate via Enter.
+    const lastNoteButton = region.locator(`[data-wm-followup-id="${lastPage2Id}"]`).getByRole('button', {
+        name: 'Open note',
+    });
+    for (let step = 0; step < 12; step++) {
+        if (await lastNoteButton.evaluate((el) => el === document.activeElement)) break;
+        await page.keyboard.press('Tab');
+    }
+    await expect(lastNoteButton).toBeFocused();
+    await page.keyboard.press('Enter');
+
+    await expect(page.locator('#wm-content article h1')).toHaveText(lastNote.label);
+    const discuss = page.getByRole('dialog', { name: 'Discuss' });
+    await expect(discuss).toBeVisible();
+    await expect(discuss.getByRole('tab', { name: 'Private notes', selected: true })).toBeVisible();
+    await expect(
+        discuss.locator(`[data-wm-discussion-scope="note"][data-wm-thread-id="${lastNote.noteId}"]`)
+    ).toBeFocused();
+    await discuss.getByRole('button', { name: 'Close' }).click();
+
+    // 2. Revoke access between pages for a restricted account (reader) and verify refreshed counts and hidden private titles.
+    const privateNotes = [];
+    for (let i = 1; i <= 13; i++) {
+        const label = 'Confidential Brief ' + String(i).padStart(2, '0');
+        const id = await site.createPage(label, BLOCK('Restricted plan ' + i), {
+            status: 'private',
+            comment_status: 'open',
+        });
+        await site.post(`/wp-mem/v1/sharing/pages/${id}/notes`, { content: 'Private review ' + i });
+        const granted = await site.post(`/wp-mem/v1/sharing/pages/${id}/grants`, {
+            user_id: 3,
+            level: 'edit',
+        });
+        const grantId = granted.grants.find((g) => g.userId === 3)?.id;
+        expect(grantId).toBeTruthy();
+        privateNotes.push({ id, label, grantId });
+    }
+
+    const reader = await site.login('reader');
+    await site.open(reader, 'inbox');
+    const readerRegion = reader.getByRole('region', { name: 'Outstanding follow-ups' });
+    await expect(readerRegion.getByRole('heading', { name: 'Outstanding follow-ups (13)' })).toBeVisible();
+    // Unshared draft standalone tasks and public-page editor-only notes remain strictly hidden from reader.
+    await expect(readerRegion).not.toContainText('Collect overdue invoices');
+    await expect(readerRegion).not.toContainText('Confirm presenter contracts');
+    await expect(readerRegion).not.toContainText('Handoff 01');
+
+    const readerPager = readerRegion.getByRole('navigation', { name: 'Follow-up pages' });
+    await expect(readerPager).toContainText('Showing 1–12 of 13 · Page 1 of 2');
+    const readerNext = readerPager.getByRole('button', { name: 'Next page' });
+    await expect(readerNext).toBeEnabled();
+
+    // Admin revokes reader's access to 2 private pages (one on page 1 and the 13th on page 2) before reader advances.
+    await site.api('DELETE', `/wp-mem/v1/sharing/pages/${privateNotes[12].id}/grants/${privateNotes[12].grantId}`);
+    await site.api('DELETE', `/wp-mem/v1/sharing/pages/${privateNotes[0].id}/grants/${privateNotes[0].grantId}`);
+
+    await readerNext.focus();
+    await reader.keyboard.press('Enter');
+
+    // Fresh access check shrinks total from 13 to 11, clamps back to Page 1 of 1, hides pager, and removes both revoked titles.
+    await expect(readerRegion.getByRole('heading', { name: 'Outstanding follow-ups (11)' })).toBeVisible();
+    await expect(readerRegion.locator('[data-wm-followup-id]')).toHaveCount(11);
+    await expect(readerRegion.getByRole('navigation', { name: 'Follow-up pages' })).toHaveCount(0);
+    await expect(reader.locator('#wm-content')).not.toContainText(privateNotes[12].label);
+    await expect(reader.locator('#wm-content')).not.toContainText(privateNotes[0].label);
+    await expect(reader.locator('#wm-content')).not.toContainText('Collect overdue invoices');
+});
+
 // #69 — Deliver important alerts by email
 
 test('#69 mentions, replies and collaborator invitations deliver email alerts with workspace links', async ({ page, site }) => {
