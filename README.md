@@ -1,20 +1,20 @@
 # wp-mem · Notion parity
 
-[wp-mem 0.0.9](https://github.com/WEELO-Factory/wp-mem/tree/71f2ceaa625e9772fa5c22802dff66777b238560) · 2026-12-22 00:48 UTC · [Refresh runs](https://github.com/WEELO-Factory/wp-mem/actions/workflows/parity.yml) · [History](https://github.com/WEELO-Factory/wp-mem/commits/parity/) · [Download interactive dashboard](https://github.com/WEELO-Factory/wp-mem/raw/refs/heads/parity/index.html)
+[wp-mem 0.0.9](https://github.com/WEELO-Factory/wp-mem/tree/71f2ceaa625e9772fa5c22802dff66777b238560) · 2026-12-22 00:50 UTC · [Refresh runs](https://github.com/WEELO-Factory/wp-mem/actions/workflows/parity.yml) · [History](https://github.com/WEELO-Factory/wp-mem/commits/parity/) · [Download interactive dashboard](https://github.com/WEELO-Factory/wp-mem/raw/refs/heads/parity/index.html)
 
-**79 of 326 verified** · 88 features tracked · 87 issues completed · 255/269 QA checks confirmed
+**80 of 326 verified** · 88 features tracked · 87 issues completed · 255/269 QA checks confirmed
 
 ![Parity status by scope, with exact counts in the following table](overview.svg)
 
 | Scope | Features | Verified | Needs QA | Open | Gap | Untracked |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| All features | 326 | **79** | 1 | 0 | 8 | 238 |
-| Launch | 88 | **79** | 1 | 0 | 8 | 0 |
-| Must-have | 73 | **66** | 1 | 0 | 6 | 0 |
+| All features | 326 | **80** | 0 | 0 | 8 | 238 |
+| Launch | 88 | **80** | 0 | 0 | 8 | 0 |
+| Must-have | 73 | **67** | 0 | 0 | 6 | 0 |
 | Nice-to-have | 185 | **0** | 0 | 0 | 0 | 185 |
 | Settings & admin | 68 | **13** | 0 | 0 | 2 | 53 |
 
-Launch combines must-haves and launch settings. It overlaps the other groups. **79/88 launch features verified.** [Browse launch settings](#launch-queue) · [Must-haves](#must-have--73) · [Full catalog](https://github.com/WEELO-Factory/wp-mem/blob/main/FEATURES.md)
+Launch combines must-haves and launch settings. It overlaps the other groups. **80/88 launch features verified.** [Browse launch settings](#launch-queue) · [Must-haves](#must-have--73) · [Full catalog](https://github.com/WEELO-Factory/wp-mem/blob/main/FEATURES.md)
 
 **Test run** · 668 passed · 0 failed · 0 skipped. Of those, 614 passing tests link directly to catalog issues. [See the tests](https://github.com/WEELO-Factory/wp-mem/tree/71f2ceaa625e9772fa5c22802dff66777b238560/tests)
 
@@ -138,11 +138,11 @@ Every launch feature has an issue.
 </details>
 
 <details>
-<summary><strong>Portability and recovery</strong> · 6/7 verified · 7 tracked</summary>
+<summary><strong>Portability and recovery</strong> · 7/7 verified · 7 tracked</summary>
 
 | Notion | Feature | Status | WP core | Tests passed | QA checks | GitHub |
 | --- | --- | --- | --- | ---: | ---: | --- |
-| [326](https://www.notion.com/product/all-features#feature-1VETkqm7VIj88P7oVcc0fp) | Bring in a ZIP archive | Needs QA | [No](https://wordpress.org/documentation/article/tools-import-screen/) | 10/10 | 5/5 | [#70](https://github.com/WEELO-Factory/wp-mem/issues/70), [#412](https://github.com/WEELO-Factory/wp-mem/issues/412) |
+| [326](https://www.notion.com/product/all-features#feature-1VETkqm7VIj88P7oVcc0fp) | Bring in a ZIP archive | Verified | [No](https://wordpress.org/documentation/article/tools-import-screen/) | 10/10 | 5/5 | [#70](https://github.com/WEELO-Factory/wp-mem/issues/70), [#412](https://github.com/WEELO-Factory/wp-mem/issues/412) |
 | [174](https://www.notion.com/product/all-features#feature-4euiq7xQtLHRDEJzd0il6y) | Read Markdown and plain-text files | Verified | [Partial](https://github.com/WordPress/WordPress/blob/7.2/wp-includes/js/dist/blocks.js#L8140-L8168) | 4/4 | 2/2 | [#71](https://github.com/WEELO-Factory/wp-mem/issues/71) |
 | [077](https://www.notion.com/product/all-features#feature-5bHzqhze97H9pbTXnt5HuJ) | Turn CSV files into databases | Verified | [No](https://wordpress.org/documentation/article/tools-import-screen/) | 5/5 | 3/3 | [#72](https://github.com/WEELO-Factory/wp-mem/issues/72) |
 | [218](https://www.notion.com/product/all-features#feature-7LHRIeZkRmagos1tIBkFwY) | Download individual pages in usable formats | Verified | [No](https://wordpress.org/documentation/article/tools-export-screen/) | 4/4 | 2/2 | [#73](https://github.com/WEELO-Factory/wp-mem/issues/73) |
