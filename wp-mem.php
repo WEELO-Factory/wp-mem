@@ -2,7 +2,7 @@
 /**
  * Plugin Name: wp-mem
  * Description: A private writing workspace on the front end of WordPress with deliberate public publishing.
- * Version: 0.0.9
+ * Version: 0.0.10
  * Requires at least: 6.2
  * Requires PHP: 8.1
  * License: GPL-2.0-or-later
@@ -16,7 +16,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 }
 
 if ( ! defined( 'WP_MEM_VERSION' ) ) {
-	define( 'WP_MEM_VERSION', '0.0.9' );
+	define( 'WP_MEM_VERSION', '0.0.10' );
 }
 
 if ( ! defined( 'WP_MEM_FILE' ) ) {
