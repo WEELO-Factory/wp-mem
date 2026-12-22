@@ -518,6 +518,179 @@ test('#31 shows active state in Favorites and unpins from header and Favorites r
     await expect(page.locator('#wm-content h1')).toHaveText('Nested SOP');
 });
 
+test('#31 pins database records in Favorites across reloads, unpins by keyboard, and revokes record and database access independently (#414)', async ({
+    page,
+    site,
+}) => {
+    const handbookId = await site.createPage('Ops Handbook', '<p>Operating guide.</p>');
+    const { database } = await site.post('/wp-mem/v1/databases', {
+        title: 'Incident Queue',
+        visibility: 'private',
+    });
+    const { record: privateRecord } = await site.post(`/wp-mem/v1/databases/${database.id}/records`, {
+        title: 'Escalation Alpha',
+        visibility: 'private',
+        fields: { status: 'To do' },
+    });
+    const { record: sharedRecord } = await site.post(`/wp-mem/v1/databases/${database.id}/records`, {
+        title: 'Shared Triage',
+        visibility: 'workspace',
+        fields: { status: 'To do' },
+    });
+
+    // Pin an ordinary page, then star a database record from the reader header.
+    await site.open(page, 'home');
+    await page.getByRole('button', { name: 'Add to favorites — Ops Handbook' }).click();
+    await site.open(page, `read/${privateRecord.id}`);
+    await expect(page.locator('#wm-content article h1')).toHaveText('Escalation Alpha');
+    await expect(treeRow(page, 'Escalation Alpha')).toHaveCount(0);
+
+    const headerPin = page.locator('#wm-page-actions').getByRole('button', { name: 'Pin to favorites' });
+    const headerUnpin = page.locator('#wm-page-actions').getByRole('button', { name: 'Unpin from favorites' });
+    await expect(headerPin).toBeVisible();
+    await headerPin.click();
+    await expect(headerUnpin).toBeVisible();
+    await expect(headerUnpin).toHaveAttribute('aria-pressed', 'true');
+
+    const favPanel = sidebarPanel(page, 'Favorites');
+    await expect(favPanel.locator('[data-wm-action^="read-"]')).toHaveText(['Ops Handbook', 'Escalation Alpha']);
+    await expect(favPanel.getByRole('button', { name: 'Escalation Alpha', exact: true })).toHaveAttribute(
+        'aria-pressed',
+        'true'
+    );
+
+    // Reloading the workspace keeps the pinned record in Favorites in order and keeps it out of the page tree.
+    await reloadWorkspace(page);
+    await expect(page.locator('#wm-content article h1')).toHaveText('Escalation Alpha');
+    await expect(sidebarPanel(page, 'Favorites').locator('[data-wm-action^="read-"]')).toHaveText([
+        'Ops Handbook',
+        'Escalation Alpha',
+    ]);
+    await expect(sidebarPanel(page, 'Favorites').getByRole('button', { name: 'Escalation Alpha', exact: true })).toHaveAttribute(
+        'aria-pressed',
+        'true'
+    );
+    await expect(headerUnpin).toBeVisible();
+    await expect(headerPin).toHaveCount(0);
+    await expect(treeRow(page, 'Escalation Alpha')).toHaveCount(0);
+
+    // Navigate elsewhere, reopen the record from Favorites, then unpin by keyboard without affecting the record.
+    await site.open(page, `read/${handbookId}`);
+    await sidebarPanel(page, 'Favorites').getByRole('button', { name: 'Escalation Alpha', exact: true }).click();
+    await expect(page).toHaveURL(new RegExp(`#/read/${privateRecord.id}$`));
+    await expect(page.locator('#wm-content article h1')).toHaveText('Escalation Alpha');
+
+    const favUnpin = sidebarPanel(page, 'Favorites').getByRole('button', { name: 'Unpin Escalation Alpha' });
+    await favUnpin.focus();
+    await page.keyboard.press('Enter');
+    await expect(sidebarPanel(page, 'Favorites').locator('[data-wm-action^="read-"]')).toHaveText(['Ops Handbook']);
+    await reloadWorkspace(page);
+    await expect(sidebarPanel(page, 'Favorites').locator('[data-wm-action^="read-"]')).toHaveText(['Ops Handbook']);
+    await expect(page.locator('#wm-content article h1')).toHaveText('Escalation Alpha');
+
+    // Re-pin Escalation Alpha for admin to confirm account isolation across reader revocations and restorations.
+    await headerPin.click();
+    await expect(sidebarPanel(page, 'Favorites').locator('[data-wm-action^="read-"]')).toHaveText([
+        'Ops Handbook',
+        'Escalation Alpha',
+    ]);
+
+    // Second account (reader): grant both database and private record read access.
+    const grantFor = async (objectId) => {
+        const res = await site.post(`/wp-mem/v1/sharing/pages/${objectId}/grants`, { user_id: 3, level: 'view' });
+        return res.grants.find((g) => g.userId === 3 && !g.revokedAt).id;
+    };
+    let dbGrantId = await grantFor(database.id);
+    let recGrantId = await grantFor(privateRecord.id);
+
+    const readerPage = await site.login('reader');
+    const readerTree = async () => {
+        const nonce = await (await readerPage.request.get('/wp-admin/admin-ajax.php?action=rest-nonce')).text();
+        const r = await readerPage.request.fetch('/', {
+            method: 'GET',
+            params: { rest_route: '/wp-mem/v1/tree' },
+            headers: { 'X-WP-Nonce': nonce },
+        });
+        expect(r.status()).toBe(200);
+        return r.json();
+    };
+
+    await site.open(readerPage, 'home');
+    await readerPage.getByRole('button', { name: 'Add to favorites — Ops Handbook' }).click();
+    await site.open(readerPage, `read/${privateRecord.id}`);
+    await readerPage.locator('#wm-page-actions').getByRole('button', { name: 'Pin to favorites' }).click();
+    await site.open(readerPage, `read/${sharedRecord.id}`);
+    await readerPage.locator('#wm-page-actions').getByRole('button', { name: 'Pin to favorites' }).click();
+
+    await reloadWorkspace(readerPage);
+    await expect(sidebarPanel(readerPage, 'Favorites').locator('[data-wm-action^="read-"]')).toHaveText([
+        'Ops Handbook',
+        'Escalation Alpha',
+        'Shared Triage',
+    ]);
+    await expect(treeRow(readerPage, 'Escalation Alpha')).toHaveCount(0);
+    await expect(treeRow(readerPage, 'Shared Triage')).toHaveCount(0);
+
+    // Path 1: revoke record access only (database access remains).
+    await site.api('DELETE', `/wp-mem/v1/sharing/pages/${privateRecord.id}/grants/${recGrantId}`);
+    await site.open(readerPage, 'home');
+    await reloadWorkspace(readerPage);
+    await expect(sidebarPanel(readerPage, 'Favorites').locator('[data-wm-action^="read-"]')).toHaveText([
+        'Ops Handbook',
+        'Shared Triage',
+    ]);
+    await expect(readerPage.locator('#wm-sidebar')).not.toContainText('Escalation Alpha');
+    expect(JSON.stringify(await readerTree())).not.toContain('Escalation Alpha');
+
+    // Admin's Favorites stay untouched; restoring reader's record grant does not expose admin's pins.
+    await reloadWorkspace(page);
+    await expect(sidebarPanel(page, 'Favorites').locator('[data-wm-action^="read-"]')).toHaveText([
+        'Ops Handbook',
+        'Escalation Alpha',
+    ]);
+    recGrantId = await grantFor(privateRecord.id);
+    await reloadWorkspace(readerPage);
+    await expect(sidebarPanel(readerPage, 'Favorites').locator('[data-wm-action^="read-"]')).toHaveText([
+        'Ops Handbook',
+        'Shared Triage',
+    ]);
+
+    // Reader re-pins the record after restoration, then loses database access while record grant stays active.
+    await site.open(readerPage, `read/${privateRecord.id}`);
+    await readerPage.locator('#wm-page-actions').getByRole('button', { name: 'Pin to favorites' }).click();
+    await reloadWorkspace(readerPage);
+    await expect(sidebarPanel(readerPage, 'Favorites').locator('[data-wm-action^="read-"]')).toHaveText([
+        'Ops Handbook',
+        'Shared Triage',
+        'Escalation Alpha',
+    ]);
+
+    // Path 2: revoke database access only (direct record grant remains active).
+    await site.api('DELETE', `/wp-mem/v1/sharing/pages/${database.id}/grants/${dbGrantId}`);
+    await site.open(readerPage, 'home');
+    await reloadWorkspace(readerPage);
+    await expect(sidebarPanel(readerPage, 'Favorites').locator('[data-wm-action^="read-"]')).toHaveText([
+        'Ops Handbook',
+    ]);
+    await expect(readerPage.locator('#wm-sidebar')).not.toContainText('Escalation Alpha');
+    await expect(readerPage.locator('#wm-sidebar')).not.toContainText('Shared Triage');
+    const afterDbRevokeJson = JSON.stringify(await readerTree());
+    expect(afterDbRevokeJson).not.toContain('Escalation Alpha');
+    expect(afterDbRevokeJson).not.toContain('Shared Triage');
+
+    // Restoring database access does not expose admin's pins; admin's pin remains intact.
+    dbGrantId = await grantFor(database.id);
+    await reloadWorkspace(readerPage);
+    await expect(sidebarPanel(readerPage, 'Favorites').locator('[data-wm-action^="read-"]')).toHaveText([
+        'Ops Handbook',
+    ]);
+    await reloadWorkspace(page);
+    await expect(sidebarPanel(page, 'Favorites').locator('[data-wm-action^="read-"]')).toHaveText([
+        'Ops Handbook',
+        'Escalation Alpha',
+    ]);
+});
+
 // #32 — Reopen recently visited pages
 
 test('#32 tracks visited pages in Recent without duplicates, reopens them, persists, and isolates per user', async ({
@@ -2115,6 +2288,7 @@ test('#38 excludes restricted wiki pages and hides review controls for read-only
 test('#38 surfaces Team Wiki and document review badges in the workspace with labeled notes and keyboard focus recovery', async ({
     page,
     site,
+    server,
 }) => {
     const rootId = await site.createPage('Engineering Wiki');
     const guideId = await site.createPage('Deployment Guide', '<p>Deploy checklist.</p>', {
@@ -2171,6 +2345,200 @@ test('#38 surfaces Team Wiki and document review badges in the workspace with la
     await adminVerifyBtn.press('Enter');
     await expect(adminRow.locator('[data-wp-mem-wiki-status-badge]')).toHaveText('Verified');
     await expect(adminVerifyBtn).toBeFocused();
+
+    // #415 — Split page creation from edit_pages across two separate WordPress role fixtures:
+    // Save wiki root follows canEditPages (edit_pages), not canCreate, and inaccessible roots stay excluded.
+    const altRootId = await site.createPage('Product Wiki');
+    const runbookId = await site.createPage('Release Runbook', '<p>Release steps.</p>', {
+        parent: altRootId,
+        meta: { _wp_mem_wiki_category: 'guide' },
+    });
+    const privateRootId = await site.createPage('Private Exec Wiki', '<p>Restricted root.</p>', {
+        status: 'private',
+    });
+    const lockedRootId = await site.createPage('Locked Team Wiki', '<p>Password root.</p>', {
+        password: 'wiki-root-secret',
+    });
+
+    server.splitPageCreateCapability();
+    const seedRolesScript = `
+        $_SERVER['HTTP_HOST'] = '127.0.0.1';
+        $_SERVER['SERVER_PORT'] = 80;
+        $_SERVER['REQUEST_URI'] = '/';
+        require 'wordpress/wp-load.php';
+        $pass = getenv('WP_MEM_E2E_PASSWORD');
+        $admin_role = get_role('administrator');
+        if ($admin_role) {
+            $admin_role->add_cap('wp_mem_test_create_pages');
+        }
+        add_role('wiki_editor_no_create', 'Wiki editor (no create)', ['read' => true, 'edit_pages' => true]);
+        add_role('wiki_creator_no_edit', 'Wiki creator (no edit)', ['read' => true, 'wp_mem_test_create_pages' => true]);
+        foreach ([
+            ['wikieditor415', 'wiki_editor_no_create'],
+            ['wikicreator415', 'wiki_creator_no_edit'],
+        ] as [$login, $role]) {
+            $id = wp_insert_user([
+                'user_login' => $login,
+                'user_email' => $login . '@example.test',
+                'user_pass'  => $pass,
+                'role'       => $role,
+            ]);
+            if (is_wp_error($id)) {
+                fwrite(STDERR, $id->get_error_message());
+                exit(1);
+            }
+        }
+    `;
+    execFileSync('php', ['-r', seedRolesScript], {
+        cwd: process.env.WP_MEM_E2E_ROOT,
+        env: { ...process.env, WP_MEM_E2E_STATE: server.state },
+        stdio: 'pipe',
+    });
+
+    const restCall = async (actorPage, method, restRoute, data = null) => {
+        const nonce = await (await actorPage.request.get('/wp-admin/admin-ajax.php?action=rest-nonce')).text();
+        const res = await actorPage.request.fetch('/', {
+            method,
+            params: { rest_route: restRoute },
+            headers: { 'X-WP-Nonce': nonce },
+            ...(data !== null ? { data } : {}),
+        });
+        return { status: res.status(), body: await res.json().catch(() => null) };
+    };
+
+    // 1. Editor without creation rights sees Save wiki root, saves a readable root, sees it after reload,
+    //    and cannot select or write inaccessible roots.
+    const editorOnly = await site.login('wikieditor415');
+    await site.open(editorOnly, 'wiki');
+    const editorWiki = editorOnly.locator('[data-wp-mem-wiki-index]');
+    await expect(editorWiki.locator('[data-wp-mem-wiki-total]')).toBeVisible();
+
+    const editorCaps = await editorOnly.evaluate(() => ({
+        canCreate: window.wpMemConfig.canCreate,
+        canEditPages: window.wpMemConfig.canEditPages,
+    }));
+    expect(editorCaps).toEqual({ canCreate: false, canEditPages: true });
+
+    const editorSaveBtn = editorWiki.getByRole('button', { name: 'Save wiki root', exact: true });
+    await expect(editorSaveBtn).toBeVisible();
+    const editorSelect = editorWiki.getByLabel('Wiki root page');
+    await expect(editorSelect.locator(`option[value="${altRootId}"]`)).toHaveCount(1);
+    await expect(editorSelect.locator(`option[value="${privateRootId}"]`)).toHaveCount(0);
+    await expect(editorSelect.locator(`option[value="${lockedRootId}"]`)).toHaveCount(0);
+
+    await editorSelect.selectOption(String(altRootId));
+    await editorSaveBtn.click();
+    await expect(editorWiki.locator('[data-wp-mem-wiki-feedback]')).toHaveText('Wiki root updated.');
+    await expect(editorWiki).toHaveAttribute('data-root-page-id', String(altRootId));
+    await expect(editorWiki.locator(`[data-wp-mem-wiki-row="${runbookId}"]`)).toContainText('Release Runbook');
+
+    await reloadWorkspace(editorOnly);
+    await expect(editorWiki).toHaveAttribute('data-root-page-id', String(altRootId));
+    await expect(editorWiki.locator(`[data-wp-mem-wiki-row="${runbookId}"]`)).toContainText('Release Runbook');
+
+    // Direct REST and Abilities REST allow readable root updates and reject inaccessible roots without mutating state.
+    const editorDirectOk = await restCall(editorOnly, 'POST', '/wp-mem/v1/wiki/root', { root_page_id: rootId });
+    expect(editorDirectOk.status).toBe(200);
+    expect(editorDirectOk.body?.index?.rootPageId).toBe(rootId);
+
+    const editorAbilityOk = await restCall(
+        editorOnly,
+        'POST',
+        '/wp-abilities/v1/abilities/wp-mem/set-wiki-root/run',
+        { input: { rootPageId: altRootId } }
+    );
+    expect(editorAbilityOk.status).toBe(200);
+    expect(editorAbilityOk.body?.index?.rootPageId).toBe(altRootId);
+
+    for (const forbiddenRoot of [privateRootId, lockedRootId]) {
+        expect(
+            (await restCall(editorOnly, 'POST', '/wp-mem/v1/wiki/root', { root_page_id: forbiddenRoot })).status
+        ).toBe(403);
+        expect(
+            (
+                await restCall(editorOnly, 'POST', '/wp-abilities/v1/abilities/wp-mem/set-wiki-root/run', {
+                    input: { rootPageId: forbiddenRoot },
+                })
+            ).status
+        ).toBe(403);
+    }
+    const editorIndexAfterDenied = await restCall(
+        editorOnly,
+        'GET',
+        '/wp-abilities/v1/abilities/wp-mem/get-wiki-index/run'
+    );
+    expect(editorIndexAfterDenied.status).toBe(200);
+    expect(editorIndexAfterDenied.body?.rootPageId).toBe(altRootId);
+
+    // 2. Creator without edit_pages never sees Save wiki root and is denied on both REST paths,
+    //    leaving the persisted root intact.
+    const creatorOnly = await site.login('wikicreator415');
+    await site.open(creatorOnly, 'wiki');
+    const creatorWiki = creatorOnly.locator('[data-wp-mem-wiki-index]');
+    await expect(creatorWiki.locator('[data-wp-mem-wiki-total]')).toBeVisible();
+
+    const creatorCaps = await creatorOnly.evaluate(() => ({
+        canCreate: window.wpMemConfig.canCreate,
+        canEditPages: window.wpMemConfig.canEditPages,
+    }));
+    expect(creatorCaps).toEqual({ canCreate: true, canEditPages: false });
+
+    await expect(creatorWiki.locator('[data-wp-mem-wiki-root-form]')).toHaveCount(0);
+    await expect(creatorWiki.getByRole('button', { name: 'Save wiki root', exact: true })).toHaveCount(0);
+    await expect(creatorWiki).toHaveAttribute('data-root-page-id', String(altRootId));
+    await expect(creatorWiki.locator(`[data-wp-mem-wiki-row="${runbookId}"]`)).toContainText('Release Runbook');
+
+    // Direct REST and Abilities REST both deny writes and preserve the existing wiki root.
+    for (const attemptRoot of [rootId, 0, privateRootId]) {
+        expect(
+            (await restCall(creatorOnly, 'POST', '/wp-mem/v1/wiki/root', { root_page_id: attemptRoot })).status
+        ).toBe(403);
+        expect(
+            (
+                await restCall(creatorOnly, 'POST', '/wp-abilities/v1/abilities/wp-mem/set-wiki-root/run', {
+                    input: { rootPageId: attemptRoot },
+                })
+            ).status
+        ).toBe(403);
+    }
+    const creatorDirectIndex = await restCall(creatorOnly, 'GET', '/wp-mem/v1/wiki/index');
+    expect(creatorDirectIndex.status).toBe(200);
+    expect(creatorDirectIndex.body?.rootPageId).toBe(altRootId);
+    const creatorAbilityIndex = await restCall(
+        creatorOnly,
+        'GET',
+        '/wp-abilities/v1/abilities/wp-mem/get-wiki-index/run'
+    );
+    expect(creatorAbilityIndex.status).toBe(200);
+    expect(creatorAbilityIndex.body?.rootPageId).toBe(altRootId);
+
+    // 3. When admin configures an inaccessible private root, both split roles see it excluded across UI and REST.
+    await site.post('/wp-mem/v1/wiki/root', { root_page_id: privateRootId });
+    for (const [actorPage, expectSaveControl] of [
+        [editorOnly, true],
+        [creatorOnly, false],
+    ]) {
+        await site.open(actorPage, 'wiki');
+        const view = actorPage.locator('[data-wp-mem-wiki-index]');
+        await expect(view).toHaveAttribute('data-root-page-id', '0');
+        await expect(view.locator('[data-wp-mem-wiki-total]')).toHaveText('0');
+        await expect(view).not.toContainText('Private Exec Wiki');
+        await expect(view.getByRole('button', { name: 'Save wiki root', exact: true })).toHaveCount(
+            expectSaveControl ? 1 : 0
+        );
+        const directIdx = await restCall(actorPage, 'GET', '/wp-mem/v1/wiki/index');
+        expect(directIdx.status).toBe(200);
+        expect(directIdx.body?.rootPageId).toBe(0);
+        expect(directIdx.body?.rootTitle).toBeNull();
+        const abilityIdx = await restCall(
+            actorPage,
+            'GET',
+            '/wp-abilities/v1/abilities/wp-mem/get-wiki-index/run'
+        );
+        expect(abilityIdx.status).toBe(200);
+        expect(abilityIdx.body?.rootPageId).toBe(0);
+        expect(abilityIdx.body?.rootTitle).toBeNull();
+    }
 });
 
 test('#38 aligns wiki visibility and counts across page grants, password-protected pages, and restricted roots', async ({

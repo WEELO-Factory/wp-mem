@@ -44,7 +44,12 @@ async function serve({}, use, info) {
         const [banner] = await Promise.race([once(lines, 'line'), closed]);
         const url = String(banner).match(/http:\/\/127\.0\.0\.1:\d+/)?.[0];
         if (!url) throw new Error('PHP server failed to start: ' + log.join('\n'));
-        await use({ url, state, emulateWordPressCom: () => writeFileSync(join(state, 'wordpress.com'), '') });
+        await use({
+            url,
+            state,
+            emulateWordPressCom: () => writeFileSync(join(state, 'wordpress.com'), ''),
+            splitPageCreateCapability: () => writeFileSync(join(state, 'split-page-create'), ''),
+        });
     } finally {
         php.kill();
         await closed;
