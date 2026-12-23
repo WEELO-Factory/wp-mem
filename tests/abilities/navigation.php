@@ -1695,7 +1695,8 @@ mcp_assert( 1 === $share_search['total'] && 'sharing' === $share_search['topics'
 $import_search = mcp_call( 'get-workspace-help', array( 'query' => 'import' ) );
 mcp_assert( 1 === $import_search['total'] && 'imports' === $import_search['topics'][0]['id'], '#39 search for import finds imports topic' );
 $import_steps = implode( ' ', $import_search['topics'][0]['steps'] );
-mcp_assert( str_contains( $import_steps, 'Import from the menu under your name' ) && str_contains( $import_steps, 'Trash below Databases' ), '#39 help locates Import and Trash in the workspace' );
+mcp_assert( str_contains( $import_steps, 'profile icon and choose Import' ) && str_contains( $import_steps, 'Trash below Databases' ), '#39 help locates Import and Trash in the workspace' );
+mcp_assert( str_contains( $import_steps, 'Choose wp-admin at the bottom of the sidebar' ), '#39 help names the wp-admin switch' );
 
 $wiki_search = mcp_call( 'get-workspace-help', array( 'query' => 'wiki' ) );
 mcp_assert( 1 === $wiki_search['total'] && 'wiki' === $wiki_search['topics'][0]['id'], '#39 search for wiki finds team wiki topic' );

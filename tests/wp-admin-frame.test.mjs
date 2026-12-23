@@ -1,9 +1,16 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { creationActions, isWorkspaceEmpty } from '../src/admin/frame.mjs';
+import { accountIdentity, creationActions, isWorkspaceEmpty } from '../src/admin/frame.mjs';
 import { casesFor } from './support/unit.mjs';
 
 const check = casesFor('admin/frame');
+
+test('#438 the account menu identifies the signed-in user without empty separators or handles', () => {
+    assert.equal(accountIdentity('Alex Rivera', 'alexR'), 'Alex Rivera - @alexR');
+    assert.equal(accountIdentity('Alex Rivera', ''), 'Alex Rivera');
+    assert.equal(accountIdentity('', 'alexR'), '@alexR');
+    assert.equal(accountIdentity(), 'Account');
+});
 
 test('#29 Create keeps page, post and database access independent and capture tied to pages', () => {
     assert.deepEqual(creationActions({}), []);

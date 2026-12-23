@@ -46,7 +46,7 @@ Before **any** database or upload write occurs, validation rejects:
 
 ### In the workspace UI
 
-1. Sign in as a WordPress **Administrator** (`manage_options`), open the menu under your name at the bottom of the sidebar and choose **Backup & restore**.
+1. Sign in as a WordPress **Administrator** (`manage_options`), select the profile icon at the bottom of the sidebar and choose **Backup & restore**.
 2. **Create a snapshot:** optionally enter a label and choose **Create & download snapshot**. Store the downloaded `.zip` archive in private off-site storage.
 3. **Prepare the target site:** provision a clean (or disposable) WordPress installation with `wp-mem` active and create any matching user accounts you want linked.
 4. **Validate and preview:** upload the `.zip` archive (or select a stored private snapshot) and choose a duplicate strategy (`skip`, `update` or `duplicate`). Review the verified digest, item counts, unresolved identities and warnings. No writes occur during validation.

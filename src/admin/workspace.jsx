@@ -9,6 +9,7 @@ import {
     DropdownMenu,
     Flex,
     FlexItem,
+    MenuGroup,
     MenuItem,
     Modal,
     NavigableMenu,
@@ -19,8 +20,8 @@ import {
     backup,
     chevronDown,
     chevronRight,
-    chevronUp,
     cog,
+    commentAuthorAvatar,
     database,
     desktop,
     download,
@@ -40,7 +41,7 @@ import {
     trash,
     upload,
 } from '@wordpress/icons';
-import { creationActions, frameState, isWorkspaceEmpty } from './frame.mjs';
+import { accountIdentity, creationActions, frameState, isWorkspaceEmpty } from './frame.mjs';
 import { databaseAccessGuidance, sharedPageGuidance, shouldRouteSidebarToggle } from './commands.mjs';
 import {
     disclosureKeyAction,
@@ -139,24 +140,13 @@ function PageTree({ pages, tree, current }) {
 function AccountMenu({ dismiss, canAdmin }) {
     const { app, displayName, open } = useWorkspace();
     const { config, accountLinks } = app;
-    const identity = config.userLogin ? displayName + ' • @' + config.userLogin : displayName || 'Account';
+    const identity = accountIdentity(displayName, config.userLogin);
     return (
         <DropdownMenu
-            label={identity}
-            icon={chevronUp}
-            toggleProps={{
-                id: 'wp-mem-account-control',
-                showTooltip: false,
-                iconPosition: 'right',
-                children: (
-                    <span className="wm-identity">
-                        <span data-wp-mem-account-display-name>{displayName || 'Account'}</span>
-                        {config.userLogin && ' • @' + config.userLogin}
-                    </span>
-                ),
-            }}
-            menuProps={{ 'aria-label': 'Account menu' }}
-            popoverProps={{ placement: 'top-start', offset: 4, inline: !!dismiss }}
+            label="Account menu"
+            icon={commentAuthorAvatar}
+            toggleProps={{ id: 'wp-mem-account-control' }}
+            popoverProps={{ placement: 'top-end', offset: 4, inline: !!dismiss }}
         >
             {({ onClose }) => {
                 const action = (id, label, icon, navigate = false) => (
@@ -193,7 +183,7 @@ function AccountMenu({ dismiss, canAdmin }) {
                     );
                 };
                 return (
-                    <>
+                    <MenuGroup label={<span className="wm-identity">{identity}</span>}>
                         {link('account', window.wpMemAccountConfig?.Dialog)}
                         {action('sessions', 'Devices & sessions', desktop)}
                         {link('two-factor')}
@@ -206,7 +196,7 @@ function AccountMenu({ dismiss, canAdmin }) {
                         {config.canManageGuests && action('guests', 'Guests', people, true)}
                         {link('ownership-transfer', window.wpMemOwnershipConfig?.Dialog)}
                         {link('logout')}
-                    </>
+                    </MenuGroup>
                 );
             }}
         </DropdownMenu>
@@ -425,14 +415,22 @@ function Navigation({ dismiss }) {
                 </PanelBody>
                 <div className="wm-nav">{row('trash', 'Trash', trash, () => open('trash'))}</div>
             </NavigableMenu>
-            <Flex id="wm-admin" direction="column" expanded={false} align="stretch" gap={1}>
-                {row('help', 'Help', help, () => open('help'))}
+            <Flex id="wm-admin" expanded={false} align="center" justify="space-between" gap={1}>
+                <Button
+                    icon={help}
+                    label="Help"
+                    data-wm-action="help"
+                    onClick={() => {
+                        dismiss?.();
+                        open('help');
+                    }}
+                />
                 {app.nativeForm ? (
                     <Button type="submit" form={app.nativeForm} data-wm-switch="native">
-                        WordPress admin
+                        wp-admin
                     </Button>
                 ) : (
-                    <Button href={app.config.nativeUrl}>WordPress admin</Button>
+                    <Button href={app.config.nativeUrl}>wp-admin</Button>
                 )}
                 <AccountMenu dismiss={dismiss} canAdmin={admin.canAccess} />
             </Flex>

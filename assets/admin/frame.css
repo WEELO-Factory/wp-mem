@@ -49,14 +49,12 @@
     margin-block-start: auto;
     border-block-start: 1px solid var(--wpds-color-stroke-surface-neutral, ButtonBorder);
 }
-#wp-mem-account-control {
-    width: 100%;
-    justify-content: space-between;
-}
-#wp-mem-account-control .wm-identity {
-    overflow: hidden;
-    white-space: nowrap;
-    text-overflow: ellipsis;
+/* Keep the account's original casing and wrap long names inside the core menu label. */
+.wm-identity {
+    max-inline-size: min(240px, 70vw);
+    overflow-wrap: anywhere;
+    white-space: normal;
+    text-transform: none;
 }
 #wp-mem-root .wm-toolbar {
     padding: var(--wpds-dimension-gap-sm, 8px) var(--wpds-dimension-gap-lg, 16px);

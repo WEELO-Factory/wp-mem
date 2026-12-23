@@ -16,6 +16,25 @@ async function reloadWorkspace(page) {
     await expect(page.locator('#wm-sidebar')).toBeVisible();
 }
 
+async function checkSidebarFooter(page) {
+    const footer = page.locator('#wm-admin');
+    const buttons = footer.getByRole('button');
+    await expect(buttons).toHaveText(['', 'wp-admin', '']);
+    await expect(buttons.first()).toHaveAccessibleName('Help');
+    await expect(buttons.last()).toHaveAccessibleName('Account menu');
+    await expect(footer.locator('button svg')).toHaveCount(2);
+    const [left, middle, right] = await buttons.evaluateAll((items) => items.map((item) => {
+        const { x, y, width, height } = item.getBoundingClientRect();
+        return { x: x + width / 2, y: y + height / 2 };
+    }));
+    const box = await footer.boundingBox();
+    expect(left.x).toBeLessThan(middle.x);
+    expect(middle.x).toBeLessThan(right.x);
+    expect(Math.abs(middle.x - (box.x + box.width / 2))).toBeLessThan(2);
+    expect(Math.abs(left.y - middle.y)).toBeLessThan(2);
+    expect(Math.abs(right.y - middle.y)).toBeLessThan(2);
+}
+
 // #29 — A sidebar for browsing pages
 
 test('#29 orders workspace navigation and keeps a single permission-aware account menu', async ({ page, site }) => {
@@ -40,10 +59,12 @@ test('#29 orders workspace navigation and keeps a single permission-aware accoun
     await createToggle.click();
     await expect(nav.locator('[data-wm-action="new-database"]')).toBeVisible();
     await expect(nav.getByText('High contrast')).toHaveCount(0);
-    await expect(nav.locator('#wm-admin button')).toHaveText(['Help', 'WordPress admin', 'admin • @admin']);
+    await checkSidebarFooter(page);
     const toggle = nav.locator('#wp-mem-account-control');
     await expect(toggle).toHaveAttribute('aria-expanded', 'false');
     const menu = await openAccountMenu(page);
+    await expect(menu.getByRole('group', { name: 'admin - @admin' })).toBeVisible();
+    await expect(menu.getByText('admin - @admin', { exact: true })).toBeVisible();
     await expect(menu.getByRole('menuitem')).toHaveText([
         'Account', 'Devices & sessions', 'Two-factor sign-in (Off)', 'Reset password', 'Import', 'Export workspace',
         'Backup & restore', 'Administration', 'Roles & access', 'Guests', 'Transfer ownership', 'Log out',
@@ -90,9 +111,11 @@ test('#17 opens the account menu and returns from a dialog with the keyboard on 
     await opener.click();
     const trigger = page.locator('#wm-sidebar #wp-mem-account-control');
     await expect(trigger).toBeInViewport({ ratio: 1 });
+    await checkSidebarFooter(page);
     await trigger.press('Enter');
     const menu = page.getByRole('dialog', { name: 'Workspace' }).getByRole('menu', { name: 'Account menu' });
     await expect(menu.getByRole('menuitem').first()).toBeFocused();
+    await expect(menu.getByText('admin - @admin', { exact: true })).toBeInViewport();
     await page.keyboard.press('ArrowDown');
     await expect(menu.getByRole('menuitem', { name: 'Devices & sessions' })).toBeFocused();
     await page.keyboard.press('Enter');
@@ -3059,7 +3082,8 @@ test('#39 opens Workspace help from sidebar and keyboard, filters topics, and ma
     if ((await importPanelToggle.getAttribute('aria-expanded')) !== 'true') {
         await importPanelToggle.click();
     }
-    await expect(modal).toContainText('Choose Import from the menu under your name. Find Trash below Databases');
+    await expect(modal).toContainText('Open the account menu using the profile icon and choose Import. Find Trash below Databases');
+    await expect(modal).toContainText('Choose wp-admin at the bottom of the sidebar');
 
     await filterInput.fill('billing');
     await expect(modal.locator('.components-panel__body')).toHaveCount(0);

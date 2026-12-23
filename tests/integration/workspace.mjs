@@ -480,6 +480,35 @@ try {
     await settle();
     assert.equal(mode(), 'workspace');
 
+    // Keep Save focusable but prevent another submission while Account is saving.
+    const account = { initial: { displayName: 'Test Person', openingPreference: 'default' } };
+    const pending = Promise.withResolvers();
+    let saves = 0;
+    const apiFetch = async ({ method }) => {
+        if (method !== 'POST') return account.initial;
+        saves++;
+        return pending.promise;
+    };
+    new Function('window', readFileSync(new URL('../../assets/features/347.js', import.meta.url), 'utf8'))({
+        wp: { ...w.wp, apiFetch }, wpMemAccountConfig: account,
+    });
+    const accountRoot = w.wp.element.createRoot(document.createElement('div'));
+    accountRoot.render(w.React.createElement(account.Dialog, { onClose() {}, onNameChange() {} }));
+    await settle();
+    const save = document.querySelector('[role="dialog"] form button[type="submit"]');
+    save.focus();
+    save.click();
+    await settle();
+    assert.equal(save.getAttribute('aria-disabled'), 'true');
+    assert.equal(save.disabled, false);
+    save.click();
+    assert.equal(saves, 1);
+    pending.resolve(account.initial);
+    await settle();
+    assert.equal(save.hasAttribute('aria-disabled'), false);
+    assert.equal(document.activeElement, save);
+    accountRoot.unmount();
+
     // Use real React effects with a small stand-in for the editor data store.
     // Gutenberg's Public radio changes the temporary Private status to Draft.
     const key = '_wp_mem_explicit_public';
