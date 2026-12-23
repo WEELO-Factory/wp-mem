@@ -29,6 +29,7 @@ import {
     help,
     home,
     inbox,
+    info,
     moreVertical,
     page,
     pencil,
@@ -203,6 +204,29 @@ function AccountMenu({ dismiss, canAdmin }) {
     );
 }
 
+function PersonalInfo({ note, inline }) {
+    return (
+        <Dropdown
+            className="wm-personal-info"
+            focusOnMount
+            popoverProps={{ placement: 'top-start', shift: true, offset: 4, inline, constrainTabbing: false }}
+            renderToggle={({ isOpen, onToggle }) => (
+                <Button
+                    icon={info}
+                    size="small"
+                    aria-label="Who can access Personal items?"
+                    label={note}
+                    showTooltip={!isOpen}
+                    tooltipPosition="top right"
+                    aria-expanded={isOpen}
+                    onClick={onToggle}
+                />
+            )}
+            renderContent={() => <div className="wm-personal-note">{note}</div>}
+        />
+    );
+}
+
 function Navigation({ dismiss }) {
     const { app, route, tree, collections, unread, open, current, toggleBranch, setPin, treeBusy } = useWorkspace();
     const admin = adminCapabilities(app.config);
@@ -368,18 +392,23 @@ function Navigation({ dismiss }) {
                     </PanelBody>
                 )}
                 <div id="wm-tree">
-                    {['personal', 'shared'].map(
-                        (name) =>
-                            sections[name].length > 0 && (
-                                <PanelBody key={name} title={name === 'personal' ? 'Personal' : 'Shared'}>
-                                    {name === 'personal' && (
-                                        <p className="components-base-control__help wm-section-note">
-                                            {tree.data?.sectionNotes?.personal || personalSectionNote}
-                                        </p>
-                                    )}
-                                    <PageTree pages={sections[name]} tree={tree} current={current} />
-                                </PanelBody>
-                            )
+                    {sections.personal.length > 0 && (
+                        <PanelBody className="wm-personal" title={<span className="wm-personal-label">Personal</span>}>
+                            {({ opened }) => (
+                                <>
+                                    <PersonalInfo
+                                        note={tree.data.sectionNotes?.personal || personalSectionNote}
+                                        inline={!!dismiss}
+                                    />
+                                    {opened && <PageTree pages={sections.personal} tree={tree} current={current} />}
+                                </>
+                            )}
+                        </PanelBody>
+                    )}
+                    {sections.shared.length > 0 && (
+                        <PanelBody title="Shared">
+                            <PageTree pages={sections.shared} tree={tree} current={current} />
+                        </PanelBody>
                     )}
                 </div>
                 <div className="wm-nav">{row('wiki', 'Team Wiki', page)}</div>

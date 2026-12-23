@@ -74,7 +74,7 @@ WordPress core has no built-in second-factor authentication. wp-mem integrates w
 ## What changes for the user
 
 - **Home**, **Search** and **Inbox** come first. **Create** groups **New page**, **New post**, **New database** and **Quick capture**. If your role allows just one action, it appears directly below Inbox. If you have no creation permissions, this section stays hidden.
-- **Favorites**, **Recent**, **Personal** and **Shared** appear when they have content. Recent starts collapsed. **Team Wiki**, **Databases** and **Trash** follow the page lists.
+- **Favorites**, **Recent**, **Personal** and **Shared** appear when they have content. Recent starts collapsed. Hover over, focus or tap the circled **i** beside **Personal** to see who can access those items. **Team Wiki**, **Databases** and **Trash** follow the page lists.
 - The bottom row has a circled **?** for Help on the left, **wp-admin** in the middle and a profile icon on the right. Select the profile icon to open the account menu. Your display name and @username appear at the top, followed by account and security settings, import, workspace export, backup, administration, roles, guests, ownership transfer and sign-out. WordPress permissions determine which commands you see. **High contrast** is available inside **Account**.
 - Use the sidebar button or Ctrl/⌘ + \ to collapse the sidebar (this also works inside the embedded block editor when no form field, IME composition or menu/dialog is active).
 - In the reader, Code blocks provide accessible Copy and Wrap lines controls while preserving literal whitespace, and core Table styles render visible cell borders and padding. In the block editor, `Tab` and `Shift+Tab` move between Table cells and exit cleanly at the first and last cells.

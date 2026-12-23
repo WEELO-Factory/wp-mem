@@ -154,11 +154,16 @@ test('#29 first save of a new subpage updates shell route to the saved page ID w
     assert.equal(mountCount, 1, 'First save must update route without remounting the editor view');
 });
 
-test('#30 effective sharing counts active links, drops expired/revoked links, preserves independent grants, and explains Personal role access', () => {
+test('#30 the Personal tooltip fallback matches the role guidance provided by WordPress', () => {
+    const note = runPhp('../includes/tree.php', 'echo json_encode(wp_mem_tree_personal_section_note());', {});
+    assert.equal(personalSectionNote, note);
+    assert.match(note, /Unshared drafts and private items.*Administrators and Editors.*WordPress role/i);
+});
+
+test('#30 effective sharing counts active links, drops expired/revoked links and preserves independent grants', () => {
     const now = 1_700_000_000;
     const draft = { id: 42, status: 'draft', authorId: 1 };
 
-    assert.match(personalSectionNote, /Administrators and Editors.*WordPress role/i);
     assert.equal(classifySidebarSection({ page: draft, viewerId: 1, grants: [], links: [], now }), 'personal');
 
     const activeLink = { id: 'lnk_1', page_id: 42, level: 'view', expires_at: now + 3600, revoked_at: 0 };

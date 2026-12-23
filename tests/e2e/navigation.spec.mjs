@@ -281,6 +281,31 @@ test('#29 handles keyboard disclosure, collapsing an active ancestor without rev
 
 // #30 — Separate personal and shared areas in the sidebar
 
+const personalNote = 'Unshared drafts and private items. Site Administrators and Editors can still access them through their WordPress role.';
+
+test.describe('Personal section on touch screens', () => {
+    test.use({ hasTouch: true, viewport: { width: 320, height: 640 } });
+
+    test('#30 shows the access note on tap without expanding Personal or closing the drawer', async ({ page, site }) => {
+        await site.createPage('My draft', '', { status: 'draft' });
+        await site.createPage('Shared handbook');
+        await page.goto('/');
+        await page.locator('#wm-toggle').tap();
+        const panel = sidebarPanel(page, 'Personal');
+        const toggle = panel.getByRole('button', { name: 'Personal', exact: true });
+        const info = panel.getByRole('button', { name: 'Who can access Personal items?' });
+        await toggle.tap();
+        await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+        await info.tap();
+        const note = page.getByText(personalNote, { exact: true });
+        await expect(note).toBeInViewport({ ratio: 1 });
+        await note.tap({ trial: true });
+        await info.tap();
+        await expect(note).toBeHidden();
+        await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    });
+});
+
 test('#30 guides a reader from an empty workspace to shared pages without revealing private material', async ({ site }) => {
     const handoff = await site.createPage('Instructor handoff', 'Unpublished outline', { status: 'draft' });
     await site.post('/wp-mem/v1/databases', { title: 'Private roster', visibility: 'private' });
@@ -430,7 +455,27 @@ test('#30 moves Personal pages to Shared on live share links, honors independent
 
     await site.open(page, 'home');
     const adminPersonal = sidebarPanel(page, 'Personal');
-    await expect(adminPersonal).toContainText(/Administrators and Editors.*WordPress role/i);
+    const info = adminPersonal.getByRole('button', { name: 'Who can access Personal items?' });
+    const tooltip = page.getByRole('tooltip').filter({ hasText: personalNote });
+    await expect(adminPersonal.getByText(personalNote)).toBeHidden();
+    await info.hover();
+    await expect(tooltip).toBeVisible();
+    await expect(tooltip).toBeInViewport({ ratio: 1 });
+    const toggle = adminPersonal.getByRole('button', { name: 'Personal', exact: true });
+    await toggle.hover();
+    await expect(tooltip).toBeHidden();
+    await toggle.press('Tab');
+    await expect(info).toBeFocused();
+    await expect(tooltip).toBeVisible();
+    await expect(info).toHaveAccessibleDescription(personalNote);
+    await page.keyboard.press('Escape');
+    await expect(tooltip).toBeHidden();
+    await info.click();
+    await expect(page.getByText(personalNote, { exact: true })).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(page.getByText(personalNote, { exact: true })).toBeHidden();
+    await expect(info).toBeFocused();
+    await expect(toggle).toHaveAttribute('aria-expanded', 'true');
     await expect(adminPersonal.getByRole('button', { name: 'Owner Private Note', exact: true })).toBeVisible();
 
     // Editor can access owner's Personal private/draft pages through WordPress role under Shared; reader sees neither.

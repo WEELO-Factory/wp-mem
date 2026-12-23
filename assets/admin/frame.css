@@ -38,7 +38,29 @@
     padding: var(--wpds-dimension-gap-sm, 8px) var(--wpds-dimension-gap-lg, 16px);
 }
 #wm-sidebar .wm-nav > button { width: 100%; }
-#wm-sidebar .wm-section-note { margin: 0 0 var(--wpds-dimension-gap-sm, 8px); }
+/* PanelBody wraps its entire title in a toggle. Keep the info button a sibling. */
+#wm-sidebar .wm-personal { position: relative; }
+#wm-sidebar .wm-personal-label { anchor-name: --wm-personal-label; }
+#wm-sidebar .wm-personal-info {
+    position: absolute;
+    z-index: 1; /* Keep the drawer popover above the next panel's toggle. */
+    display: flex;
+    margin-inline-start: var(--wpds-dimension-gap-xs, 4px);
+    inset-inline-start: calc(16px + 8.5ch);
+    top: 25px;
+    position-anchor: --wm-personal-label;
+    inset-inline-start: anchor(end);
+    top: anchor(center);
+    transform: translateY(-50%);
+}
+/* Older core tooltips render inside the button and force a single line. */
+#wm-sidebar .wm-personal-info .components-tooltip .components-popover__content,
+.wp-mem-ready:has(.wm-personal-info button[aria-describedby]) .components-tooltip,
+.wm-personal-note {
+    inline-size: min(32ch, 70vw);
+    white-space: normal;
+    text-align: start;
+}
 #wm-sidebar .wm-page-name { min-width: 0; flex: 1; }
 #wm-sidebar .wm-page-name span, #wm-breadcrumbs span {
     overflow: hidden;
