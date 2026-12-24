@@ -922,6 +922,47 @@ test('#32 distinguishes unshared drafts from shared handoffs in Recent and Home 
     await expect(page.locator('article h1')).toHaveText('Planning copy');
 });
 
+test('#32 contains long titles in Home and Recent without hiding draft sharing (#447, #448)', async ({ page, site }) => {
+    await page.setViewportSize({ width: 1180, height: 840 });
+    const title = 'Workshop decisions and instructor notes for the upcoming session on participant questions ' +
+        'and operations follow-up before publication';
+    const draft = await site.createPage(title, '', { status: 'draft' });
+    const unbroken = 'Workshop'.repeat(22);
+    const guide = await site.createPage(unbroken);
+    for (const pageId of [guide, draft]) await site.post('/wp-mem/v1/tree/visit', { pageId });
+    await site.open(page);
+    await expandRecent(page);
+    const card = name => page.locator('#wm-content .components-card').filter({ has: page.getByText(name, { exact: true }) });
+    const recent = sidebarPanel(page, 'Recent');
+    const sidebarDraft = recent.locator(`[data-wm-action="read-${draft}"]`);
+    const homeDraft = card('Recently visited').locator(`[data-id="${draft}"]`);
+    const rows = [
+        [card('Pages').locator(`[data-id="${guide}"]`), unbroken],
+        [homeDraft, title + ' · Not shared'],
+        [sidebarDraft, title + ' · Not shared'],
+        [recent.locator(`[data-wm-action="read-${guide}"]`), unbroken],
+    ];
+    for (const [row, label] of rows) {
+        await expect(row).toHaveAccessibleName(label);
+        const overflow = await row.evaluate(el => ({
+            right: el.scrollWidth - el.clientWidth,
+            bottom: el.scrollHeight - el.clientHeight,
+        }));
+        expect.soft(overflow, String(row)).toEqual({ right: 0, bottom: 0 });
+    }
+    for (const row of [homeDraft, sidebarDraft]) {
+        const status = row.getByText('· Not shared', { exact: true });
+        await expect(status).toBeVisible();
+        expect(await status.evaluate(el => el.clientWidth > 0 && el.scrollWidth <= el.clientWidth)).toBe(true);
+        const name = row.getByText(title, { exact: true });
+        await expect(name).toHaveAttribute('title', title);
+        await expect(name).toHaveCSS('text-overflow', 'ellipsis');
+        expect(await name.evaluate(el => el.clientWidth > 0 && el.scrollWidth > el.clientWidth)).toBe(true);
+    }
+    await sidebarDraft.click();
+    await expect(page.locator('article h1')).toHaveText(title);
+});
+
 test('#32 removes trashed and revoked pages from Recent on reload while keeping readable pages', async ({ site }) => {
     const handbookId = await site.createPage('Team Handbook', '<p>Handbook overview.</p>');
     const draftSpecId = await site.createPage('Draft Spec', '<p>Spec overview.</p>');

@@ -8,6 +8,7 @@ import {
     disclosureKeyAction,
     favoriteRows,
     hasEffectiveSharing,
+    pageRowParts,
     personalSectionNote,
     recentPageControls,
     recentPageLabel,
@@ -22,6 +23,17 @@ import { listRecentPages, recordPageVisit } from '../src/navigation/32.mjs';
 import { casesFor } from './support/unit.mjs';
 
 const check = casesFor('admin/tree');
+
+test('#32 Home and Recent keep the full title separate from the sharing suffix (#447, #448)', () => {
+    const title = 'Workshop · ' + 'September'.repeat(20) + ' · Shared';
+    const item = { title, status: 'draft', hasShares: false };
+    assert.deepEqual(pageRowParts(item), { title, suffix: '' });
+    assert.deepEqual(pageRowParts(item, { recent: true }), { title, suffix: ' · Not shared' });
+    assert.equal(recentPageLabel(item), title + ' · Not shared');
+    assert.deepEqual(pageRowParts({ title: '', status: 'publish' }, { recent: true }), {
+        title: '(Untitled)', suffix: '',
+    });
+});
 
 test('#32 draft sharing reflects active grants and links independently of the viewer’s sidebar section (#444, #445)', () => {
     const draft = { id: 1, title: 'Plan', status: 'draft', section: 'shared' };
