@@ -9,6 +9,16 @@ export const WIKI_SECTIONS = Object.freeze([
 	{ key: 'decisions', label: 'Decisions' },
 ]);
 
+export function wikiEmptyNotice(index, open) {
+	if (index.totalPages > 0) return null;
+	return {
+		message: index.rootPageId
+			? 'No accessible pages are listed in this wiki yet.'
+			: 'No accessible wiki root page is configured.',
+		actions: [{ label: 'Search workspace', onClick: () => open('search') }],
+	};
+}
+
 /**
  * Return a human-readable review status badge label.
  *

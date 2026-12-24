@@ -889,6 +889,18 @@ test('#38 workspace wiki helpers format status badges, reviewer metadata, and ac
     assert.equal(wikiModule.wikiReviewedSummary({}), 'Not yet reviewed.');
 });
 
+test('#38 empty wiki offers search without requiring a root or a configuration change (#437)', () => {
+    const dialogs = [];
+    const open = name => dialogs.push(name);
+    const notice = wikiModule.wikiEmptyNotice({ rootPageId: 0, rootTitle: null, totalPages: 0 }, open);
+    assert.equal(notice.actions[0].label, 'Search workspace');
+    assert.deepEqual(dialogs, []);
+    notice.actions[0].onClick();
+    assert.deepEqual(dialogs, ['search']);
+    assert.equal(wikiModule.wikiEmptyNotice({ rootPageId: 12, totalPages: 2 }, open), null);
+    assert.doesNotMatch(wikiModule.wikiEmptyNotice({ rootPageId: 12, totalPages: 0 }, open).message, /no accessible wiki root/i);
+});
+
 test('#38 workspace wiki root control visibility follows canEditPages across all creation and editing combinations (#415)', () => {
     assert.equal(typeof wikiModule.canConfigureWikiRoot, 'function', 'Missing export canConfigureWikiRoot()');
 

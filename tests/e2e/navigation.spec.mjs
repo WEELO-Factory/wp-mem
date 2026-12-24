@@ -902,6 +902,26 @@ test('#32 tracks visited pages in Recent without duplicates, reopens them, persi
     await expect(sidebarPanel(editorPage, 'Recent').locator('[data-wm-action^="read-"]')).toHaveText(['Q2 Roadmap']);
 });
 
+test('#32 distinguishes unshared drafts from shared handoffs in Recent and Home (#444)', async ({ page, site }) => {
+    const mine = await site.createPage('Planning copy', '', { status: 'draft' });
+    const handoff = await site.createPage('Planning handoff', '', { status: 'draft' });
+    const grant = await site.post(`/wp-mem/v1/sharing/pages/${handoff}/grants`, { user_id: 3, level: 'view' });
+    await site.post('/wp-mem/v1/tree/visit', { pageId: mine });
+    await site.post('/wp-mem/v1/tree/visit', { pageId: handoff });
+    await site.open(page);
+    await expandRecent(page);
+    const sidebar = sidebarPanel(page, 'Recent').locator('[data-wm-action^="read-"]');
+    const home = page.locator('#wm-content .components-card').filter({ hasText: 'Recently visited' });
+    const labels = ['Planning handoff · Shared', 'Planning copy · Not shared'];
+    await expect(sidebar).toHaveText(labels);
+    await expect(home.locator('[data-id]')).toHaveText(labels);
+    await site.api('DELETE', `/wp-mem/v1/sharing/pages/${handoff}/grants/${grant.grants[0].id}`);
+    await reloadWorkspace(page);
+    await expect(home.locator(`[data-id="${handoff}"]`)).toHaveText('Planning handoff · Not shared');
+    await home.locator(`[data-id="${mine}"]`).click();
+    await expect(page.locator('article h1')).toHaveText('Planning copy');
+});
+
 test('#32 removes trashed and revoked pages from Recent on reload while keeping readable pages', async ({ site }) => {
     const handbookId = await site.createPage('Team Handbook', '<p>Handbook overview.</p>');
     const draftSpecId = await site.createPage('Draft Spec', '<p>Spec overview.</p>');
@@ -1783,7 +1803,10 @@ test('#34 restores toolbar trigger focus, steps cleanly via button keyboard acti
 
 // #35 — Search across the workspace
 
-test('#35 searches across pages, comments, and database records and opens a matching item', async ({ page, site }) => {
+test('#35 searches across pages, drafts, comments, and database records and opens a matching item (#446)', async ({ page, site }) => {
+    await site.createPage('Migration proposal A', '', { status: 'draft' });
+    await site.createPage('Migration proposal B', '<p>Working instructions</p>', { status: 'draft' });
+    await site.createPage('Migration diagram', '<img src="/diagram.png" alt="Plan">', { status: 'draft' });
     await site.createPage('Storage Migration Guide', '<p>Step-by-step migration checklist.</p>', {
         comment_status: 'open',
     });
@@ -1810,6 +1833,9 @@ test('#35 searches across pages, comments, and database records and opens a matc
 
     const results = modal.getByRole('menu', { name: 'Results and actions' });
     await expect(results).toContainText('Storage Migration Guide');
+    await expect(results.getByRole('menuitem', { name: /Migration proposal A/ })).toContainText('Empty draft');
+    await expect(results.getByRole('menuitem', { name: /Migration proposal B/ })).toContainText('Working instructions');
+    await expect(results.getByRole('menuitem', { name: /Migration diagram/ })).not.toContainText('Empty draft');
     await expect(results).toContainText('Architecture Notes');
     await expect(results).toContainText('rollback plan for the migration window');
     await expect(results).toContainText('Cutover Runbook');
@@ -2506,6 +2532,7 @@ test('#37 opens the command palette from the keyboard, jumps to a page by title,
     site,
 }) => {
     const handbookId = await site.createPage('Team Handbook', '<p>Handbook guide.</p>');
+    await site.createPage('Unfinished proposal', '<!-- wp:paragraph --><p></p><!-- /wp:paragraph -->', { status: 'draft' });
 
     await site.open(page, 'home');
     await page.locator('#wm-content h1').click();
@@ -2516,6 +2543,8 @@ test('#37 opens the command palette from the keyboard, jumps to a page by title,
     const input = dialog.locator('input[type="search"], input[role="combobox"], input[type="text"]').first();
     await expect(input).toBeFocused();
 
+    await input.fill('Unfinished proposal');
+    await expect(dialog).toContainText('Unfinished proposal · Empty draft');
     await input.fill('handbook');
     await expect(dialog).toContainText('Team Handbook');
     await input.press('Enter');
@@ -2973,7 +3002,7 @@ test('#38 surfaces Team Wiki and document review badges in the workspace with la
     }
 });
 
-test('#38 aligns wiki visibility and counts across page grants, password-protected pages, and restricted roots', async ({
+test('#38 aligns wiki visibility and offers search without changing an inaccessible root (#437)', async ({
     page,
     site,
 }) => {
@@ -3032,6 +3061,7 @@ test('#38 aligns wiki visibility and counts across page grants, password-protect
     await expect(readerWiki).toContainText('Security Policy');
     await expect(readerWiki).not.toContainText('Compensation Policy');
     await expect(readerWiki).not.toContainText('Secret Runbook');
+    await expect(readerWiki.getByRole('button', { name: 'Search workspace' })).toHaveCount(0);
 
     // Reader cannot write review status via REST.
     const deniedWrite = await restAsReader(readerPage, `/wp-mem/v1/wiki/pages/${securityId}/review`, 'POST', {
@@ -3090,6 +3120,14 @@ test('#38 aligns wiki visibility and counts across page grants, password-protect
     expect(lockedRest.body.rootPageId).toBe(0);
     expect(lockedRest.body.rootTitle).toBeNull();
     expect(lockedRest.body.totalPages).toBe(0);
+    await readerWiki.getByRole('button', { name: 'Search workspace' }).click();
+    const search = readerPage.getByRole('dialog', { name: 'Search workspace' });
+    await search.getByRole('searchbox').fill('Policy');
+    await expect(search.getByRole('menuitem', { name: /Security Policy/ })).toBeVisible();
+    await expect(search).not.toContainText('Compensation Policy');
+    await search.getByRole('menuitem', { name: /Security Policy/ }).click();
+    await expect(readerPage.locator('article h1')).toHaveText('Security Policy');
+    expect((await site.api('GET', '/wp-mem/v1/wiki/index')).rootPageId).toBe(lockedRootId);
 });
 
 // #39 — In-product help and documentation
