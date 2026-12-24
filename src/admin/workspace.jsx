@@ -15,6 +15,7 @@ import {
     NavigableMenu,
     PanelBody,
     SnackbarList,
+    __experimentalTruncate as Truncate,
 } from '@wordpress/components';
 import {
     backup,
@@ -47,10 +48,11 @@ import { databaseAccessGuidance, sharedPageGuidance, shouldRouteSidebarToggle } 
 import {
     disclosureKeyAction,
     favoriteRows,
+    pageRowParts,
     partitionPages,
     personalSectionNote,
-    recentPageLabel,
     sidebarRows,
+    titleOf,
 } from './tree.mjs';
 import { COMPACT_BREAKPOINT, drawerState, preferenceKey } from './responsive.mjs';
 import { Workspace, useWorkspace, useResource, Loading, post } from './ui.jsx';
@@ -83,8 +85,14 @@ const destinations = {
     roles: Roles,
 };
 
-function titleOf(item) {
-    return item.title || '(Untitled)';
+function PageRowLabel({ item, recent }) {
+    const { title, suffix } = pageRowParts(item, { recent });
+    return (
+        <>
+            <Truncate title={title}>{title}</Truncate>
+            {suffix && <span style={{ whiteSpace: 'pre' }}>{suffix}</span>}
+        </>
+    );
 }
 
 function PageTree({ pages, tree, current }) {
@@ -382,7 +390,7 @@ function Navigation({ dismiss }) {
                             {recents.map((item) =>
                                 row(
                                     'read-' + item.id,
-                                    recentPageLabel(item),
+                                    <PageRowLabel item={item} recent />,
                                     item.postType === 'post' ? postContent : page,
                                     () => app.go('read', item.id),
                                     'read-' + item.id,
@@ -475,7 +483,7 @@ function Home() {
         hour >= 5 && hour < 12 ? 'Good morning' : hour >= 12 && hour < 18 ? 'Good afternoon' : 'Good evening';
     const name = displayName?.trim().split(/\s+/)[0];
     const groups = [
-        ['Recently visited', tree.data?.recents, recentPageLabel],
+        ['Recently visited', tree.data?.recents, true],
         ['Favorites', tree.data?.pinItems],
         ['Pages', tree.data?.pages?.filter((item) => item.postType !== 'post')],
         ['Posts', tree.data?.pages?.filter((item) => item.postType === 'post')],
@@ -530,7 +538,7 @@ function Home() {
                     </CardBody>
                 </Card>
             )}
-            {groups.map(([label, items, itemLabel = titleOf]) => {
+            {groups.map(([label, items, recent]) => {
                 const db = label === 'Databases';
                 if (!items?.length) return null;
                 return (
@@ -551,7 +559,7 @@ function Home() {
                                     data-id={item.id}
                                     onClick={() => app.go(db ? 'database' : 'read', item.id)}
                                 >
-                                    {itemLabel(item)}
+                                    <PageRowLabel item={item} recent={recent} />
                                 </MenuItem>
                             ))}
                         </CardBody>

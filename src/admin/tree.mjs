@@ -18,8 +18,18 @@ export function sharingLabel(item, { detail = false } = {}) {
     return item.hasShares ? 'Shared' : 'Not shared';
 }
 
+export function titleOf(item) {
+    return item.title || '(Untitled)';
+}
+
+export function pageRowParts(item, { recent = false } = {}) {
+    const status = recent && sharingLabel(item);
+    return { title: titleOf(item), suffix: status ? ' · ' + status : '' };
+}
+
 export function recentPageLabel(item) {
-    return [item.title || '(Untitled)', sharingLabel(item)].filter(Boolean).join(' · ');
+    const { title, suffix } = pageRowParts(item, { recent: true });
+    return title + suffix;
 }
 
 export function recentPageControls(recents = [], onOpen) {

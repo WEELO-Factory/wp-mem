@@ -296,8 +296,9 @@ mcp_feature( 31 );
 // ---------------------------------------------------------------------------
 // #32 — Recently visited pages: order, deduplication, isolation, trash/revoke
 // ---------------------------------------------------------------------------
-$board_id = $nav_page( 'Board Deck', '<p>Board notes.</p>', array( 'post_status' => 'draft' ) );
-$temp_id  = $nav_page( 'Temporary Spec', '<p>Will be trashed.</p>' );
+$board_title = 'Board Deck for the workshop on instructor questions, participant communications and operations follow-up before publication';
+$board_id    = $nav_page( $board_title, '<p>Board notes.</p>', array( 'post_status' => 'draft' ) );
+$temp_id     = $nav_page( 'Temporary Spec', '<p>Will be trashed.</p>' );
 
 $v1 = mcp_call( 'record-page-visit', array( 'pageId' => $handbook_id ) );
 mcp_assert( $v1['lastPageId'] === $handbook_id, '#32 lastPageId updates on first visit' );
@@ -345,6 +346,7 @@ $rv = mcp_call( 'record-page-visit', array( 'pageId' => $board_id ) );
 mcp_assert( $nav_ids( $rv['recents'] ) === array( $board_id, $temp_id, $handbook_id ), '#32 reader recents ordered newest-first' );
 mcp_assert( empty( mcp_call( 'get-inbox' )['items'] ), '#442 reader has an empty Inbox' );
 $recent = mcp_call( 'get-tree' )['recents'][0];
+mcp_assert( $rv['recents'][0]['title'] === $board_title && $recent['title'] === $board_title, '#447/#448 visits and tree retain the full title independently of sharing' );
 $resumed = mcp_call( 'get-document', array( 'pageId' => $recent['id'] ) );
 mcp_assert( $board_id === $resumed['id'] && $recent['hasShares'] && $resumed['hasShares'] && ! $resumed['canEdit'], '#442/#443/#445 resume the shared draft with read-only access' );
 $visible_drafts = mcp_call( 'search-workspace', array( 'q' => 'Board Deck' ) );
