@@ -72,10 +72,16 @@ w.wp = Object.fromEntries(
 );
 const bundle = readFileSync(new URL('../../assets/admin/workspace.js', import.meta.url), 'utf8');
 w.wpMemWorkspace = new Function(bundle + '\nreturn wpMemWorkspace;')();
+const recentPage = {
+    id: 12,
+    title: 'Release checklist for the international customer support and operations teams',
+    status: 'draft', hasShares: true,
+    parentId: 0, section: 'shared', canEdit: false,
+};
 const pages = [
     { id: 2, title: 'Plans', status: 'draft', parentId: 0, section: 'personal', canEdit: true },
     { id: 9, title: 'Review', parentId: 2, section: 'personal', canEdit: true },
-    { id: 12, title: 'Public', parentId: 0, section: 'shared', canEdit: false },
+    recentPage,
 ];
 const requests = [],
     failed = [],
@@ -108,8 +114,8 @@ let nativeCollabActive = false;
 const fetch = async ({ path, method = 'GET', data }) => {
     requests.push(path);
     const route = path.split('?')[0].replace(/^\/wp-mem\/v1/, '');
-    if (route === '/tree') return { pages, expanded: [2], pins: [], pinItems: [], recents: [], lastPageId: 0 };
-    if (route === '/tree/visit') return { recents: [{ id: 9, title: 'Review' }] };
+    if (route === '/tree') return { pages, expanded: [2], pins: [], pinItems: [], recents: [recentPage], lastPageId: 0 };
+    if (route === '/tree/visit') return { recents: [{ id: 9, title: 'Review' }, recentPage] };
     if (route === '/tree/expanded') return { expanded: [2] };
     if (route === '/tree/pin') return { pins: [9], pinItems: [pages[1]] };
     if (route === '/inbox') return { items: [], unread: 0 };
@@ -249,9 +255,29 @@ try {
     assert.equal(location.href, 'https://demo.invalid/notes/#/home');
     assert(document.body.classList.contains('wp-mem-ready'));
     assert.equal(q('#wm-admin [data-wm-switch="native"]').form, document.querySelector('#wp-mem-switch form'));
+    assert.equal(q('#wm-sidebar > .wm-site strong').textContent, config.siteName);
+    assert(q('#wm-admin [data-wm-switch="native"] svg'));
+    assert(q('#wm-admin [data-wm-action="trash"] .dashicons-trash'));
     assert(q('#wm-content').textContent.includes('Test'));
     assert(q('#wm-sidebar .components-button'));
     assert(q('#wm-content .components-card'));
+    // Older WordPress versions supply the menu font without the SVG registry.
+    assert(q('#wm-sidebar [data-wm-action="new"] .dashicons-admin-page[aria-hidden="true"]'));
+    assert(q('#wm-sidebar [data-wm-action="new-post"] .dashicons-admin-post[aria-hidden="true"]'));
+    // #32 The full title stays in both the tooltip and the label that CSS truncates.
+    const recentToggle = [...root.querySelectorAll('#wm-sidebar .components-panel__body-toggle')].find(
+        (button) => button.textContent === 'Recent'
+    );
+    recentToggle.click();
+    await settle();
+    const recentRow = q(`#wm-sidebar [data-wm-action="read-${recentPage.id}"]`);
+    assert(recentRow.classList.contains('has-text'), 'Core should align the title as a labeled button');
+    const homeRecent = q(`#wm-content .wm-home-item[data-id="${recentPage.id}"]`);
+    for (const row of [recentRow, homeRecent]) {
+        assert.equal(row.title, recentPage.title);
+        assert.equal(row.querySelector('.wm-item-title').textContent, recentPage.title);
+        assert.equal(row.textContent, recentPage.title + ' · Shared');
+    }
     const homeTitle = (id) => q(`#wm-content .components-menu-item__button[data-id="${id}"]`).textContent;
     assert.equal(homeTitle(2), 'Plans', 'Draft badges stay out of Home titles');
     assert.equal(homeTitle(17), 'Projects', 'Record counts stay out of Home titles');

@@ -19,6 +19,17 @@ export function accountIdentity(displayName, login) {
     return displayName ? `${displayName} - @${login}` : `@${login}`;
 }
 
+// Dashicon slugs from the WordPress Posts and Pages menus. The two
+// workspace types have no admin menu of their own.
+export function itemIconName(postType) {
+    switch (postType) {
+        case 'post': return 'admin-post';
+        case 'wp_mem_db': return 'database';
+        case 'wp_mem_record': return 'editor-table';
+        default: return 'admin-page';
+    }
+}
+
 // Database creation is reported by the directory, independently of page and post access.
 export function creationActions({ canCreate, canCreatePost }, canCreateDatabase) {
     return [

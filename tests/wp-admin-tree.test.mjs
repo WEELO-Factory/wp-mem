@@ -482,6 +482,15 @@ test('#414 (#31) database records resolve in Favorites outside the page tree and
     assert.deepEqual(setPinState([10, 201], 201, false, [10, 201, 11]), [10]);
 });
 
+test('#32 Recent keeps the full titles of readable pages that start with the same words', () => {
+    const prefix = 'Quarterly planning notes for the engineering and customer support teams';
+    const first = { id: 1, title: prefix + ' in Europe', visitedAt: 1 };
+    const second = { id: 2, title: prefix + ' in Asia', visitedAt: 2 };
+    const revoked = { id: 3, title: prefix + ' in Australia', visitedAt: 3 };
+    const visits = recordRecentVisit([second, first], revoked);
+    assert.deepEqual(reconcileRecents(visits, [1, 2]), [second, first]);
+});
+
 test('#32 frozen-time A, B, A visits preserve A, B order across PHP tree helper and JS recent helpers', () => {
     const frozenUnix = 1_700_000_000;
     const frozenIso = '2026-04-10T10:00:00Z';

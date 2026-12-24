@@ -1719,8 +1719,8 @@ mcp_assert( 1 === $share_search['total'] && 'sharing' === $share_search['topics'
 $import_search = mcp_call( 'get-workspace-help', array( 'query' => 'import' ) );
 mcp_assert( 1 === $import_search['total'] && 'imports' === $import_search['topics'][0]['id'], '#39 search for import finds imports topic' );
 $import_steps = implode( ' ', $import_search['topics'][0]['steps'] );
-mcp_assert( str_contains( $import_steps, 'profile icon and choose Import' ) && str_contains( $import_steps, 'Trash below Databases' ), '#39 help locates Import and Trash in the workspace' );
-mcp_assert( str_contains( $import_steps, 'Choose wp-admin at the bottom of the sidebar' ), '#39 help names the wp-admin switch' );
+mcp_assert( str_contains( $import_steps, 'profile icon and choose Import' ) && str_contains( $import_steps, 'Trash next to Help at the bottom of the sidebar' ), '#39 help locates Import and Trash in the workspace' );
+mcp_assert( str_contains( $import_steps, 'WordPress logo next to the profile icon' ) && str_contains( $import_steps, 'wp-admin' ), '#39 help names the wp-admin switch' );
 
 $wiki_search = mcp_call( 'get-workspace-help', array( 'query' => 'wiki' ) );
 mcp_assert( 1 === $wiki_search['total'] && 'wiki' === $wiki_search['topics'][0]['id'], '#39 search for wiki finds team wiki topic' );
@@ -1742,6 +1742,10 @@ $shared_steps = implode( ' ', $shared_topic['steps'] );
 mcp_assert( str_contains( $shared_steps, 'under Shared in the sidebar' ) && str_contains( $shared_steps, 'Ask the page owner' ) && str_contains( $shared_steps, 'site administrator' ), '#39 reader help describes finding and requesting access to pages and databases' );
 mcp_assert( ! array_diff( array( 'wp-mem/get-tree', 'wp-mem/list-databases' ), $shared_topic['registeredAbilities'] ), '#39 shared material guidance links to filtered listings' );
 mcp_assert( ! str_contains( wp_json_encode( $shared_help ), 'Executive Plan' ), '#39 help does not reveal restricted titles' );
+
+$reader_recovery = mcp_call( 'get-workspace-help', array( 'query' => 'WordPress logo' ) );
+$reader_steps    = implode( ' ', $reader_recovery['topics'][0]['steps'] );
+mcp_assert( str_contains( $reader_steps, 'Trash next to Help' ) && ! str_contains( $reader_steps, 'choose Import' ), '#39 readers can find footer controls without Import instructions' );
 
 $reader_help_edit = mcp_call( 'get-workspace-help', array( 'topic' => 'editing' ) );
 $reader_edit_text = implode( ' ', $reader_help_edit['topics'][0]['steps'] );

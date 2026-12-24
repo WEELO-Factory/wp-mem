@@ -11,28 +11,57 @@ function treeRow(page, title) {
     return page.locator('#wm-tree [data-wm-action="tree-open"]').filter({ hasText: new RegExp(`^${title}$`) });
 }
 
+function adminIcon(slug) {
+    return `svg[aria-hidden="true"] use[href="#wp-mem-icon-${slug}"]`;
+}
+
 async function reloadWorkspace(page) {
     await page.reload();
     await expect(page.locator('#wm-sidebar')).toBeVisible();
 }
 
+async function checkSidebarHeader(page) {
+    const header = page.locator('#wm-sidebar > .wm-site');
+    await expect(header).toBeVisible();
+    const toolbar = await page.locator('.wm-toolbar').boundingBox();
+    const band = await header.boundingBox();
+    const name = await header.locator('strong').boundingBox();
+    expect(band.y).toBe(toolbar.y);
+    expect(band.height).toBe(toolbar.height);
+    expect(Math.abs(name.y + name.height / 2 - (band.y + band.height / 2))).toBeLessThan(1);
+    await expect(header).toHaveCSS('border-bottom-width', '0px');
+    const home = await page.locator('#wm-sidebar [data-wm-action="home"]').boundingBox();
+    expect(home.y).toBeGreaterThanOrEqual(band.y + band.height);
+}
+
 async function checkSidebarFooter(page) {
     const footer = page.locator('#wm-admin');
     const buttons = footer.getByRole('button');
-    await expect(buttons).toHaveText(['', 'wp-admin', '']);
-    await expect(buttons.first()).toHaveAccessibleName('Help');
-    await expect(buttons.last()).toHaveAccessibleName('Account menu');
-    await expect(footer.locator('button svg')).toHaveCount(2);
-    const [left, middle, right] = await buttons.evaluateAll((items) => items.map((item) => {
+    const names = ['Account menu', 'wp-admin', 'Help', 'Trash'];
+    await expect(buttons).toHaveText(['', '', '', '']);
+    for (const [i, name] of names.entries()) {
+        await expect(buttons.nth(i)).toHaveAccessibleName(name);
+        await expect(buttons.nth(i).locator('svg')).toBeVisible();
+    }
+    await expect(page.locator('#wm-sidebar [data-wm-action="trash"]')).toHaveCount(1);
+    await expect(footer.locator('[data-wm-action="trash"]').locator(adminIcon('trash'))).toBeVisible();
+    // The solid WordPress mark should fit the other icons' 16px outlines, including in the drawer.
+    const diameter = await buttons.nth(1).locator('svg').evaluate((svg) => svg.getBBox().width * svg.getScreenCTM().a);
+    expect(diameter).toBeLessThanOrEqual(16);
+    const [profile, logo, help, trash] = await buttons.evaluateAll((items) => items.map((item) => {
         const { x, y, width, height } = item.getBoundingClientRect();
-        return { x: x + width / 2, y: y + height / 2 };
+        return { x, right: x + width, width, height, center: y + height / 2 };
     }));
     const box = await footer.boundingBox();
-    expect(left.x).toBeLessThan(middle.x);
-    expect(middle.x).toBeLessThan(right.x);
-    expect(Math.abs(middle.x - (box.x + box.width / 2))).toBeLessThan(2);
-    expect(Math.abs(left.y - middle.y)).toBeLessThan(2);
-    expect(Math.abs(right.y - middle.y)).toBeLessThan(2);
+    expect(profile.right).toBeLessThanOrEqual(logo.x);
+    expect(logo.right).toBeLessThan(box.x + box.width / 2);
+    expect(help.x).toBeGreaterThan(box.x + box.width / 2);
+    expect(help.right).toBeLessThanOrEqual(trash.x);
+    expect(help.x - logo.right).toBeGreaterThan(logo.x - profile.right);
+    for (const button of [profile, logo, help, trash]) {
+        expect([button.width, button.height]).toEqual([profile.width, profile.height]);
+        expect(Math.abs(button.center - (box.y + box.height / 2))).toBeLessThan(2);
+    }
 }
 
 // #29 — A sidebar for browsing pages
@@ -45,8 +74,9 @@ test('#29 orders workspace navigation and keeps a single permission-aware accoun
     await site.open(page);
     const nav = page.locator('#wm-sidebar');
     await expect(nav.locator('strong').first()).toHaveText('Test workspace');
+    await checkSidebarHeader(page);
     await expect(nav.locator('.wm-nav > button, .components-panel__body-title button')).toHaveText([
-        'Home', 'Search', 'Inbox', 'Create', 'Favorites', 'Recent', 'Personal', 'Shared', 'Team Wiki', 'Databases', 'Trash',
+        'Home', 'Search', 'Inbox', 'Create', 'Favorites', 'Recent', 'Personal', 'Shared', 'Team Wiki', 'Databases',
     ]);
     await expect(sidebarPanel(page, 'Create').locator('[data-wm-action]')).toHaveText([
         'New page', 'New post', 'New database', 'Quick capture',
@@ -63,6 +93,8 @@ test('#29 orders workspace navigation and keeps a single permission-aware accoun
     const toggle = nav.locator('#wp-mem-account-control');
     await expect(toggle).toHaveAttribute('aria-expanded', 'false');
     const menu = await openAccountMenu(page);
+    await expect(menu.locator('[data-wm-action="admin"]').locator(adminIcon('admin-settings'))).toBeVisible();
+    await expect(menu.locator('[data-wm-action="roles"]').locator(adminIcon('admin-users'))).toBeVisible();
     await expect(menu.getByRole('group', { name: 'admin - @admin' })).toBeVisible();
     await expect(menu.getByText('admin - @admin', { exact: true })).toBeVisible();
     await expect(menu.getByRole('menuitem')).toHaveText([
@@ -79,6 +111,7 @@ test('#29 orders workspace navigation and keeps a single permission-aware accoun
 
     const reader = await site.login('reader');
     await site.open(reader);
+    await checkSidebarFooter(reader);
     await expect(sidebarPanel(reader, 'Create')).toHaveCount(0);
     await expect((await openAccountMenu(reader)).getByRole('menuitem')).toHaveText([
         'Account', 'Devices & sessions', 'Two-factor sign-in (Off)', 'Reset password', 'Roles & access', 'Log out',
@@ -94,7 +127,7 @@ test('#29 orders workspace navigation and keeps a single permission-aware accoun
     await expect(writerNav.getByText('All databases', { exact: true })).toBeVisible();
     await expect(sidebarPanel(author, 'Create')).toHaveCount(0);
     await expect(writerNav.locator('.wm-nav > button')).toHaveText([
-        'Home', 'Search', 'Inbox', 'New post', 'Team Wiki', 'Trash',
+        'Home', 'Search', 'Inbox', 'New post', 'Team Wiki',
     ]);
     await writerNav.getByRole('button', { name: 'New post', exact: true }).click();
     await expect(author).toHaveURL(/#\/new-post/);
@@ -112,6 +145,12 @@ test('#17 opens the account menu and returns from a dialog with the keyboard on 
     const trigger = page.locator('#wm-sidebar #wp-mem-account-control');
     await expect(trigger).toBeInViewport({ ratio: 1 });
     await checkSidebarFooter(page);
+    await page.locator('#wm-admin').getByRole('button', { name: 'Trash', exact: true }).press('Enter');
+    await expect(page.getByRole('dialog', { name: 'Trash' })).toBeVisible();
+    await expect(page.locator('#wm-sidebar')).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    await expect(opener).toBeFocused();
+    await opener.click();
     await trigger.press('Enter');
     const menu = page.getByRole('dialog', { name: 'Workspace' }).getByRole('menu', { name: 'Account menu' });
     await expect(menu.getByRole('menuitem').first()).toBeFocused();
@@ -171,6 +210,8 @@ test('#29 expands and collapses sidebar branches and persists state across reloa
 });
 
 test('#29 auto-expands collapsed ancestors when opening a deeply nested page', async ({ page, site }) => {
+    const siteName = 'Engineering and design projects for the international operations team';
+    await site.post('/wp/v2/settings', { title: siteName });
     const engId = await site.createPage('Engineering');
     const q2Id = await site.createPage('Q2 Launch', '', { parent: engId });
     const rolloutId = await site.createPage('Rollout Checklist', '<p>Final steps.</p>', { parent: q2Id });
@@ -186,6 +227,22 @@ test('#29 auto-expands collapsed ancestors when opening a deeply nested page', a
     await expect(page.getByRole('button', { name: 'Collapse Q2 Launch' })).toHaveAttribute('aria-expanded', 'true');
     await expect(treeRow(page, 'Rollout Checklist')).toBeVisible();
     await expect(treeRow(page, 'Rollout Checklist')).toHaveAttribute('aria-pressed', 'true');
+
+    await page.setViewportSize({ width: 1024, height: 640 });
+    await expect(page.locator('#wm-breadcrumbs button')).toHaveCount(2);
+    await checkSidebarHeader(page);
+    const name = page.locator('#wm-sidebar .wm-site strong');
+    await expect(name).toHaveAttribute('title', siteName);
+    await expect(name).toHaveCSS('text-overflow', 'ellipsis');
+    expect(await name.evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true);
+    for (const selector of ['#wm-breadcrumbs', '#wm-sidebar .wm-destinations']) {
+        expect(await page.locator(selector).evaluate((el) => el.scrollWidth <= el.clientWidth), selector).toBe(true);
+    }
+    const destinations = page.locator('#wm-sidebar .wm-destinations');
+    await destinations.evaluate((el) => { el.scrollTop = el.scrollHeight; });
+    expect(await destinations.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
+    await expect(name).toBeInViewport({ ratio: 1 });
+    await expect(page.locator('#wm-admin')).toBeInViewport({ ratio: 1 });
 });
 
 test('#29 keeps sidebar branch state per user and hides restricted pages from readers', async ({ page, site }) => {
@@ -544,6 +601,53 @@ test('#30 moves Personal pages to Shared on live share links, honors independent
 
 // #31 — Pin frequently used pages
 
+test('#31 pinned pages and posts keep their wp-admin icons in every sidebar list and on Home', async ({ page, site }) => {
+    const pageId = await site.createPage('Planning guide');
+    await site.createPage('Milestones', '', { parent: pageId });
+    const { id: postId } = await site.post('/wp/v2/posts', { title: 'Release notes', status: 'draft' });
+    for (const id of [pageId, postId]) {
+        await site.post('/wp-mem/v1/tree/pin', { pageId: id, pinned: true });
+        await site.post('/wp-mem/v1/tree/visit', { pageId: id });
+    }
+    await site.post('/wp-mem/v1/databases', { title: 'Publishing plan', visibility: 'workspace' });
+    await site.open(page);
+    const nav = page.locator('#wm-sidebar');
+    const home = page.locator('#wm-content');
+    await expandRecent(page);
+    for (const [title, type, icon] of [
+        ['Planning guide', 'page', 'admin-page'],
+        ['Release notes', 'post', 'admin-post'],
+    ]) {
+        const glyph = adminIcon(icon);
+        await expect(nav.getByRole('button', { name: 'New ' + type, exact: true }).locator(glyph)).toBeVisible();
+        // Only the recent copy of the draft includes its sharing status.
+        const names = type === 'post' ? [[title, 2], [title + ' · Not shared', 1]] : [[title, 3]];
+        for (const [name, count] of names) {
+            await expect(nav.getByRole('button', { name, exact: true }).locator(glyph)).toHaveCount(count);
+            await expect(home.getByRole('menuitem', { name, exact: true }).locator(glyph)).toHaveCount(count);
+        }
+    }
+    for (const title of ['New database', 'All databases', 'Publishing plan']) {
+        await expect(nav.getByRole('button', { name: title, exact: true }).locator(adminIcon('database'))).toBeVisible();
+    }
+
+    // Compare the actual artwork. WordPress 7.2 maps legacy names to SVGs when rendering wp-admin.
+    const paths = (selector) => page.locator(selector + ' svg path').evaluateAll(
+        (nodes) => nodes.map((node) => node.getAttribute('d'))
+    );
+    const menus = { pages: 'admin-page', posts: 'admin-post', users: 'admin-users', settings: 'admin-settings' };
+    const icons = {};
+    for (const [menu, slug] of Object.entries(menus)) {
+        icons[menu] = await paths('#wp-mem-icon-' + slug);
+        expect(icons[menu].length).toBeGreaterThan(0);
+    }
+    await nav.locator('[data-wm-switch="native"]').click();
+    await expect(page.locator('#adminmenu')).toBeVisible();
+    for (const menu of Object.keys(menus)) {
+        expect(await paths('#menu-' + menu + ' .wp-menu-image')).toEqual(icons[menu]);
+    }
+});
+
 test('#31 pins and unpins favorites in order, opens from Favorites, and isolates pins per user', async ({
     page,
     site,
@@ -715,10 +819,9 @@ test('#31 pins database records in Favorites across reloads, unpins by keyboard,
 
     const favPanel = sidebarPanel(page, 'Favorites');
     await expect(favPanel.locator('[data-wm-action^="read-"]')).toHaveText(['Ops Handbook', 'Escalation Alpha']);
-    await expect(favPanel.getByRole('button', { name: 'Escalation Alpha', exact: true })).toHaveAttribute(
-        'aria-pressed',
-        'true'
-    );
+    const pinnedRecord = favPanel.getByRole('button', { name: 'Escalation Alpha', exact: true });
+    await expect(pinnedRecord.locator(adminIcon('editor-table'))).toBeVisible();
+    await expect(pinnedRecord).toHaveAttribute('aria-pressed', 'true');
 
     // Reloading the workspace keeps the pinned record in Favorites in order and keeps it out of the page tree.
     await reloadWorkspace(page);
@@ -860,6 +963,106 @@ async function expandRecent(page) {
     await toggle.click();
 }
 
+test('#32 contains long titles in Home and Recent without hiding draft sharing (#447, #448)', async ({ context, site }) => {
+    const unbroken = 'InternationalProductDevelopmentAndOperationsTeamWeeklyHandoff'.repeat(3);
+    const draft = 'Release readiness review and communications plan for the upcoming launch, including escalation paths, ' +
+        'contacts for every region and a checklist for handling customer requests during the rollout';
+    const titles = [
+        'Quarterly planning notes for the engineering and customer support teams',
+        'Partner onboarding checklist and follow-up questions for the next workshop',
+        'Roadmap',
+        unbroken,
+        'Customer research interviews and recommendations for next quarter',
+        draft,
+    ];
+    const ids = [];
+    for (const title of titles) {
+        ids.push(await site.createPage(title, '', title === draft ? { status: 'draft' } : {}));
+    }
+    await site.post('/wp-mem/v1/tree/pin', { pageId: ids[0], pinned: true });
+    const database = 'Editorial calendar and assignments across all regional publications';
+    await site.post('/wp-mem/v1/databases', { title: database, visibility: 'workspace' });
+    const draftLabel = draft + ' · Not shared';
+
+    async function checkDraft(row) {
+        await expect(row).toHaveAccessibleName(draftLabel);
+        await expect(row).toHaveAttribute('title', draft);
+        const status = row.getByText('· Not shared', { exact: true });
+        await expect(status).toBeVisible();
+        expect(await status.evaluate(el => el.clientWidth > 0 && el.scrollWidth <= el.clientWidth)).toBe(true);
+        const name = row.getByText(draft, { exact: true });
+        await expect(name).toHaveAttribute('title', draft);
+        await expect(name).toHaveCSS('text-overflow', 'ellipsis');
+        expect(await name.evaluate(el => el.clientWidth > 0 && el.scrollWidth > el.clientWidth)).toBe(true);
+    }
+
+    async function checkLayout(compact) {
+        // Each keyboard navigation changes the visit order. Start both layouts with the draft last.
+        for (const pageId of ids.toReversed()) await site.post('/wp-mem/v1/tree/visit', { pageId });
+        const page = await context.newPage();
+        await page.setViewportSize({ width: 1180, height: 840 });
+        await site.open(page);
+        if (compact) await page.setViewportSize({ width: 320, height: 640 });
+        const home = page.locator('#wm-content');
+        const card = name => home.locator('.components-card').filter({ has: page.getByText(name, { exact: true }) });
+        const visited = card('Recently visited').getByRole('menuitem', { name: draftLabel, exact: true });
+        const guide = card('Pages').getByRole('menuitem', { name: unbroken, exact: true });
+        await checkDraft(visited);
+        for (const row of [visited, guide]) {
+            await expect(row).toBeVisible();
+            expect(await row.evaluate(el => el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight)).toBe(true);
+        }
+        expect(await home.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+        if (compact) await page.locator('#wm-toggle').click();
+        await expandRecent(page);
+        const recent = sidebarPanel(page, 'Recent');
+        const rows = recent.locator('[data-wm-action^="read-"]');
+        await expect(rows).toHaveText([...titles.slice(0, -1), draftLabel]);
+        await checkDraft(rows.last());
+        const sharedHeight = await treeRow(page, titles[0]).evaluate((button) => button.offsetHeight);
+        const sizes = await rows.evaluateAll((buttons) => buttons.map((button) => ({
+            height: button.offsetHeight,
+            overflow: button.scrollHeight > button.clientHeight || button.scrollWidth > button.clientWidth,
+        })));
+        expect(sizes).toEqual(titles.map(() => ({ height: sharedHeight, overflow: false })));
+        const labelStarts = await rows.locator('.wm-item-title').evaluateAll((labels) =>
+            labels.map((label) => label.getBoundingClientRect().left)
+        );
+        expect(labelStarts).toEqual(titles.map(() => labelStarts[0]));
+        const last = await rows.last().boundingBox();
+        const personal = await sidebarPanel(page, 'Personal').boundingBox();
+        expect(last.y + last.height).toBeLessThanOrEqual(personal.y);
+
+        for (const [section, title] of [
+            ['Recent', titles[0]], ['Recent', unbroken], ['Favorites', titles[0]], ['Shared', titles[0]],
+            ['Personal', draft], ['Databases', database],
+        ]) {
+            const button = sidebarPanel(page, section).getByRole('button', { name: title, exact: true });
+            await expect(button).toHaveAttribute('title', title);
+            const label = button.getByText(title, { exact: true });
+            await expect(label).toHaveCSS('white-space', 'nowrap');
+            await expect(label).toHaveCSS('text-overflow', 'ellipsis');
+            expect(await label.evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true);
+        }
+        const second = recent.getByRole('button', { name: titles[1], exact: true });
+        await rows.first().press('ArrowDown');
+        await expect(second).toBeFocused();
+        await page.keyboard.press('Enter');
+        await expect(page.locator('#wm-content h1')).toHaveText(titles[1]);
+        if (compact) {
+            await expect(page.locator('#wm-sidebar')).toHaveCount(0);
+        } else {
+            await expect(second).toHaveAttribute('aria-pressed', 'true');
+            await recent.getByRole('button', { name: draftLabel, exact: true }).click();
+            await expect(page.locator('article h1')).toHaveText(draft);
+        }
+        await page.close();
+    }
+
+    await test.step('Desktop sidebar', () => checkLayout(false));
+    await test.step('Compact drawer', () => checkLayout(true));
+});
+
 test('#32 tracks visited pages in Recent without duplicates, reopens them, persists, and isolates per user', async ({
     page,
     site,
@@ -920,47 +1123,6 @@ test('#32 distinguishes unshared drafts from shared handoffs in Recent and Home 
     await expect(home.locator(`[data-id="${handoff}"]`)).toHaveText('Planning handoff · Not shared');
     await home.locator(`[data-id="${mine}"]`).click();
     await expect(page.locator('article h1')).toHaveText('Planning copy');
-});
-
-test('#32 contains long titles in Home and Recent without hiding draft sharing (#447, #448)', async ({ page, site }) => {
-    await page.setViewportSize({ width: 1180, height: 840 });
-    const title = 'Workshop decisions and instructor notes for the upcoming session on participant questions ' +
-        'and operations follow-up before publication';
-    const draft = await site.createPage(title, '', { status: 'draft' });
-    const unbroken = 'Workshop'.repeat(22);
-    const guide = await site.createPage(unbroken);
-    for (const pageId of [guide, draft]) await site.post('/wp-mem/v1/tree/visit', { pageId });
-    await site.open(page);
-    await expandRecent(page);
-    const card = name => page.locator('#wm-content .components-card').filter({ has: page.getByText(name, { exact: true }) });
-    const recent = sidebarPanel(page, 'Recent');
-    const sidebarDraft = recent.locator(`[data-wm-action="read-${draft}"]`);
-    const homeDraft = card('Recently visited').locator(`[data-id="${draft}"]`);
-    const rows = [
-        [card('Pages').locator(`[data-id="${guide}"]`), unbroken],
-        [homeDraft, title + ' · Not shared'],
-        [sidebarDraft, title + ' · Not shared'],
-        [recent.locator(`[data-wm-action="read-${guide}"]`), unbroken],
-    ];
-    for (const [row, label] of rows) {
-        await expect(row).toHaveAccessibleName(label);
-        const overflow = await row.evaluate(el => ({
-            right: el.scrollWidth - el.clientWidth,
-            bottom: el.scrollHeight - el.clientHeight,
-        }));
-        expect.soft(overflow, String(row)).toEqual({ right: 0, bottom: 0 });
-    }
-    for (const row of [homeDraft, sidebarDraft]) {
-        const status = row.getByText('· Not shared', { exact: true });
-        await expect(status).toBeVisible();
-        expect(await status.evaluate(el => el.clientWidth > 0 && el.scrollWidth <= el.clientWidth)).toBe(true);
-        const name = row.getByText(title, { exact: true });
-        await expect(name).toHaveAttribute('title', title);
-        await expect(name).toHaveCSS('text-overflow', 'ellipsis');
-        expect(await name.evaluate(el => el.clientWidth > 0 && el.scrollWidth > el.clientWidth)).toBe(true);
-    }
-    await sidebarDraft.click();
-    await expect(page.locator('article h1')).toHaveText(title);
 });
 
 test('#32 removes trashed and revoked pages from Recent on reload while keeping readable pages', async ({ site }) => {
@@ -3206,8 +3368,8 @@ test('#39 opens Workspace help from sidebar and keyboard, filters topics, and ma
     if ((await importPanelToggle.getAttribute('aria-expanded')) !== 'true') {
         await importPanelToggle.click();
     }
-    await expect(modal).toContainText('Open the account menu using the profile icon and choose Import. Find Trash below Databases');
-    await expect(modal).toContainText('Choose wp-admin at the bottom of the sidebar');
+    await expect(modal).toContainText('Trash next to Help at the bottom of the sidebar');
+    await expect(modal).toContainText('WordPress logo next to the profile icon');
 
     await filterInput.fill('billing');
     await expect(modal.locator('.components-panel__body')).toHaveCount(0);
