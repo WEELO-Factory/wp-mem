@@ -86,9 +86,9 @@
 }
 #wm-sidebar .wm-page-name { min-width: 0; flex: 1; }
 #wm-sidebar .wm-page-name .dashicons { flex-shrink: 0; }
-/* Core MenuItem uses inline-flex and a 160px minimum. Let Home labels fit beside their icons. */
-.wm-home-item .components-menu-item__item { display: block; min-width: 0; }
-#wm-sidebar .wm-site strong, #wm-sidebar .wm-item-title, .wm-home-item .components-menu-item__item,
+/* Let the title shrink between the icon and the sharing status in core MenuItem. */
+.wm-home-item .components-menu-item__item { display: inline-flex; min-width: 0; }
+#wm-sidebar .wm-site strong,
 #wm-breadcrumbs span, #wm-breadcrumbs button {
     overflow: hidden;
     white-space: nowrap;

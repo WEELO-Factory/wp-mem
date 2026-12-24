@@ -17,6 +17,7 @@ import {
     NavigableMenu,
     PanelBody,
     SnackbarList,
+    __experimentalTruncate as Truncate,
 } from '@wordpress/components';
 import {
     backup,
@@ -41,9 +42,11 @@ import { databaseAccessGuidance, sharedPageGuidance, shouldRouteSidebarToggle } 
 import {
     disclosureKeyAction,
     favoriteRows,
+    pageRowParts,
     partitionPages,
     personalSectionNote,
     sidebarRows,
+    titleOf,
 } from './tree.mjs';
 import { COMPACT_BREAKPOINT, drawerState, preferenceKey } from './responsive.mjs';
 import { Workspace, useWorkspace, useResource, Loading, post } from './ui.jsx';
@@ -76,8 +79,14 @@ const destinations = {
     roles: Roles,
 };
 
-function titleOf(item) {
-    return item.title || '(Untitled)';
+function PageRowLabel({ item, recent }) {
+    const { title, suffix } = pageRowParts(item, { recent });
+    return (
+        <>
+            <Truncate className="wm-item-title" title={title}>{title}</Truncate>
+            {suffix && <span style={{ whiteSpace: 'pre' }}>{suffix}</span>}
+        </>
+    );
 }
 
 const adminIcons = document.getElementById('wp-mem-admin-icons');
@@ -92,12 +101,11 @@ function itemIcon(postType) {
     return adminIcon(itemIconName(postType));
 }
 
-function SidebarItem({ item, postType = item.postType, ...props }) {
-    const title = titleOf(item);
-    // Through WordPress 7.1, Button treats a single span as an icon-only button.
+function SidebarItem({ item, postType = item.postType, recent, ...props }) {
+    // Through WordPress 7.1, Button treats a single element as an icon-only button.
     return (
-        <Button className="wm-page-name has-text" icon={itemIcon(postType)} title={title} {...props}>
-            <span className="wm-item-title">{title}</span>
+        <Button className="wm-page-name has-text" icon={itemIcon(postType)} title={titleOf(item)} {...props}>
+            <PageRowLabel item={item} recent={recent} />
         </Button>
     );
 }
@@ -283,10 +291,11 @@ function Navigation({ dismiss }) {
         dismiss?.();
         open(name);
     };
-    const readItem = (item, pressed) => (
+    const readItem = (item, { recent = false } = {}) => (
         <SidebarItem
             item={item}
-            isPressed={pressed}
+            recent={recent}
+            isPressed={recent ? current === item.id : item.active}
             data-wm-action={'read-' + item.id}
             data-id={item.id}
             onClick={() => {
@@ -377,7 +386,7 @@ function Navigation({ dismiss }) {
                         >
                             {favorites.map((item) => (
                                 <Flex key={item.id} gap={0}>
-                                    {readItem(item, item.active)}
+                                    {readItem(item)}
                                     <Button
                                         icon={starFilled}
                                         size="small"
@@ -394,7 +403,7 @@ function Navigation({ dismiss }) {
                     <PanelBody key="Recent" title="Recent" initialOpen={false}>
                         {recents.map((item) => (
                             <Flex key={item.id} gap={0}>
-                                {readItem(item, current === item.id)}
+                                {readItem(item, { recent: true })}
                             </Flex>
                         ))}
                     </PanelBody>
@@ -469,7 +478,7 @@ function Home() {
         hour >= 5 && hour < 12 ? 'Good morning' : hour >= 12 && hour < 18 ? 'Good afternoon' : 'Good evening';
     const name = displayName?.trim().split(/\s+/)[0];
     const groups = [
-        ['Recently visited', tree.data?.recents],
+        ['Recently visited', tree.data?.recents, true],
         ['Favorites', tree.data?.pinItems],
         ['Pages', tree.data?.pages?.filter((item) => item.postType !== 'post')],
         ['Posts', tree.data?.pages?.filter((item) => item.postType === 'post')],
@@ -524,7 +533,7 @@ function Home() {
                     </CardBody>
                 </Card>
             )}
-            {groups.map(([label, items]) => {
+            {groups.map(([label, items, recent]) => {
                 const db = label === 'Databases';
                 if (!items?.length) return null;
                 return (
@@ -547,7 +556,7 @@ function Home() {
                                     data-id={item.id}
                                     onClick={() => app.go(db ? 'database' : 'read', item.id)}
                                 >
-                                    {titleOf(item)}
+                                    <PageRowLabel item={item} recent={recent} />
                                 </MenuItem>
                             ))}
                         </CardBody>
@@ -700,6 +709,8 @@ function Shell({ app, ready }) {
     useLayoutEffect(() => {
         for (const name of Object.keys(destinations))
             app.register(name, (next) => {
+                // A grant may have been revoked since the previous visit in this tab.
+                if (name === 'inbox') tree.retry();
                 setRoute((previous) => ({ ...next, generation: (previous.generation || 0) + 1 }));
                 setHeader({
                     title: {

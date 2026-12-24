@@ -4,6 +4,7 @@ import {
     Card,
     CardBody,
     CardHeader,
+    DropdownMenu,
     Flex,
     FlexItem,
     MenuItem,
@@ -17,7 +18,8 @@ import {
     TextControl,
     TextareaControl,
 } from '@wordpress/components';
-import { closeSmall } from '@wordpress/icons';
+import { chevronDown, closeSmall } from '@wordpress/icons';
+import { recentPageControls } from './tree.mjs';
 import {
     activeSearchFilters,
     applyPendingTaskDraft,
@@ -118,7 +120,7 @@ export function CoreCommands() {
                     isLoading: !!term && request.pending,
                     commands: (request.data?.results || []).map((result) => ({
                         name: 'wp-mem/' + result.id,
-                        label: result.title + ' · ' + result.type,
+                        label: result.title + ' · ' + (result.isEmptyDraft ? 'Empty draft' : result.type),
                         keywords: [term],
                         category: 'view',
                         callback({ close }) {
@@ -1111,7 +1113,7 @@ function Search() {
                             items.map((item) => (
                                 <MenuItem
                                     key={item.type + '-' + item.id}
-                                    info={item.snippet}
+                                    info={item.isEmptyDraft ? 'Empty draft' : item.snippet}
                                     onClick={() => openSearchResult(app, item)}
                                 >
                                     {item.title}
@@ -1361,7 +1363,7 @@ function FollowUpList({ followUps, pagination, busy, error, onPageChange, app })
 }
 
 export function Inbox() {
-    const { app, inbox, open } = useWorkspace();
+    const { app, inbox, open, tree } = useWorkspace();
     const [showFollowUps, setShowFollowUps] = useState(false);
     const [paging, setPaging] = useState(false);
     const [pageError, setPageError] = useState('');
@@ -1471,6 +1473,13 @@ export function Inbox() {
                                 databases.
                             </p>
                             <Flex justify="flex-start" gap={2} wrap>
+                                <DropdownMenu
+                                    label="Recently visited"
+                                    text="Recently visited"
+                                    icon={chevronDown}
+                                    toggleProps={{ variant: 'secondary', iconPosition: 'right', showTooltip: false }}
+                                    controls={recentPageControls(tree.data?.recents, (id) => app.go('read', id))}
+                                />
                                 <Button variant="secondary" onClick={() => app.go('databases')}>
                                     Browse databases
                                 </Button>

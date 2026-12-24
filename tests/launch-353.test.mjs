@@ -43,7 +43,7 @@ test('#353 JS and PHP four-level action matrix enforces read, comment, edit and 
 	assert.equal(accessLevelLabel('none'), 'No access');
 	assert.equal(accessLevelLabel('read'), 'Read');
 	assert.equal(accessLevelLabel('comment'), 'Comment');
-	assert.equal(accessLevelLabel('edit'), 'Edit');
+	assert.equal(accessLevelLabel('edit'), 'Can edit', 'Distinguish the permission from the Edit action (#443)');
 	assert.equal(accessLevelLabel('manage'), 'Manage');
 
 	// Content grants can never normalize to manage or share.

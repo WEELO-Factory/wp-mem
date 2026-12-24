@@ -8,10 +8,14 @@ import {
     disclosureKeyAction,
     favoriteRows,
     hasEffectiveSharing,
+    pageRowParts,
     personalSectionNote,
+    recentPageControls,
+    recentPageLabel,
     reconcileRecents,
     recordRecentVisit,
     setPinState,
+    sharingLabel,
     sidebarRows,
     toggleBranchState,
 } from '../src/admin/tree.mjs';
@@ -19,6 +23,66 @@ import { listRecentPages, recordPageVisit } from '../src/navigation/32.mjs';
 import { casesFor } from './support/unit.mjs';
 
 const check = casesFor('admin/tree');
+
+test('#32 Home and Recent keep the full title separate from the sharing suffix (#447, #448)', () => {
+    const title = 'Workshop · ' + 'September'.repeat(20) + ' · Shared';
+    const item = { title, status: 'draft', hasShares: false };
+    assert.deepEqual(pageRowParts(item), { title, suffix: '' });
+    assert.deepEqual(pageRowParts(item, { recent: true }), { title, suffix: ' · Not shared' });
+    assert.equal(recentPageLabel(item), title + ' · Not shared');
+    assert.deepEqual(pageRowParts({ title: '', status: 'publish' }, { recent: true }), {
+        title: '(Untitled)', suffix: '',
+    });
+});
+
+test('#32 draft sharing reflects active grants and links independently of the viewer’s sidebar section (#444, #445)', () => {
+    const draft = { id: 1, title: 'Plan', status: 'draft', section: 'shared' };
+    assert.equal(recentPageLabel({ ...draft, hasShares: false }), 'Plan · Not shared');
+    assert.equal(recentPageLabel({ ...draft, hasShares: true }), 'Plan · Shared');
+    assert.match(sharingLabel({ ...draft, hasShares: false }, { detail: true }), /owner and workspace editors/);
+    assert.match(sharingLabel({ ...draft, hasShares: true }, { detail: true }), /directly or by link/);
+    assert.equal(recentPageLabel({ ...draft, status: 'private', hasShares: false }), 'Plan · Not shared');
+    assert.equal(recentPageLabel({ ...draft, status: 'publish', hasShares: false }), 'Plan');
+    assert.equal(recentPageLabel(draft), 'Plan');
+    assert.equal(sharingLabel({ ...draft, postType: 'wp_mem_record', hasShares: false }), '');
+});
+
+test('#32 Recent checks grants against the author and drops inaccessible visits before returning any status (#444)', () => {
+    const result = runPhp('../includes/tree.php', `
+        function wp_strip_all_tags($text) { return strip_tags($text); }
+        function apply_filters($name, $value) { return $value; }
+        function wp_mem_sharing_get_grants($id) {
+            return $id === 8 ? [['user_id' => 3, 'level' => 'view']] : [];
+        }
+        $readable = [];
+        foreach ([7, 8] as $id) {
+            $readable[$id] = (object) [
+                'ID' => $id, 'post_author' => 1, 'post_status' => 'draft',
+                'post_type' => 'page', 'post_title' => 'Plan ' . $id,
+            ];
+        }
+        echo json_encode(wp_mem_tree_resolve_recents($input, $readable, 3));
+    `, [{ id: 9, visitedAt: 3 }, { id: 8, visitedAt: 2 }, { id: 7, visitedAt: 1 }]);
+    assert.deepEqual(result.stored, [{ id: 8, visitedAt: 2 }, { id: 7, visitedAt: 1 }]);
+    assert.deepEqual(result.items.map(item => [item.id, item.section, item.hasShares]), [
+        [8, 'shared', true],
+        [7, 'shared', false],
+    ]);
+});
+
+test('#68 empty Inbox menu opens only the supplied readable visits in server order (#442)', () => {
+    const opened = [];
+    const open = id => opened.push(id);
+    assert.deepEqual(recentPageControls(undefined, open), []);
+    assert.deepEqual(recentPageControls([], open), []);
+    const controls = recentPageControls([
+        { id: 13, title: 'Handoff', status: 'draft', hasShares: true },
+        { id: 6, title: 'Guide', status: 'publish' },
+    ], open);
+    assert.deepEqual(controls.map(item => item.title), ['Handoff · Shared', 'Guide']);
+    controls[1].onClick();
+    assert.deepEqual(opened, [6]);
+});
 
 function runPhp(relativePath, code, payload) {
     const file = fileURLToPath(new URL(relativePath, import.meta.url));

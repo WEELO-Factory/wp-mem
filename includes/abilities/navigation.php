@@ -150,8 +150,9 @@ function wp_mem_mcp_navigation_schema( string $kind ): array {
 					'section'   => wp_mem_mcp_string( 'Sidebar section for this viewer.', array( 'personal', 'shared' ) ),
 					'protected' => array( 'type' => 'boolean', 'description' => 'Whether the document has a post password.' ),
 					'visitedAt' => array( 'type' => 'integer', 'minimum' => 0, 'description' => 'Unix timestamp of the last visit.' ),
+					'hasShares' => array( 'type' => 'boolean', 'description' => 'Active sharing grants or links, independent of WordPress roles, publication and resharing policy.' ),
 				),
-				array( 'id', 'postType', 'title', 'status', 'section', 'protected', 'visitedAt' )
+				array( 'id', 'postType', 'title', 'status', 'section', 'protected', 'visitedAt', 'hasShares' )
 			);
 
 		case 'route':
@@ -2468,6 +2469,7 @@ wp_mem_mcp_register(
 					'type'          => wp_mem_mcp_string( 'Result kind.', array( 'page', 'post', 'comment', 'record' ) ),
 					'title'         => wp_mem_mcp_string( 'Plain-text title.' ),
 					'snippet'       => wp_mem_mcp_string( 'Permission-filtered plain-text excerpt.' ),
+					'isEmptyDraft'  => array( 'type' => 'boolean', 'description' => 'For pages and posts, whether this is a draft with no visible body content.' ),
 					'fields'        => array(
 						'type'                 => 'object',
 						'additionalProperties' => array( 'type' => 'string' ),

@@ -34,6 +34,27 @@ import { casesFor } from './support/unit.mjs';
 
 const check = casesFor('admin/commands');
 
+test('#35 marks empty drafts without mistaking media, embeds or dynamic blocks for blank content (#446)', () => {
+    const cases = [
+        ['draft', '', true],
+        ['draft', '  \n\t', true],
+        ['draft', '<!-- wp:paragraph --><p>&nbsp;<br></p><!-- /wp:paragraph -->', true],
+        ['draft', '<p>0</p>', false],
+        ['draft', '<img src="/photo.jpg" alt="">', false],
+        ['draft', '<!-- wp:wp-mem/database {"id":5} /-->', false],
+        ['draft', '[gallery ids="7,8"]', false],
+        ['private', '', false],
+        ['publish', '<p></p>', false],
+    ];
+    const result = execFileSync('php', ['-r', `
+        define('ABSPATH', __DIR__ . '/');
+        require $argv[1];
+        $cases = json_decode(stream_get_contents(STDIN), true);
+        echo json_encode(array_map(fn($case) => wp_mem_commands_is_empty_draft($case[0], $case[1]), $cases));
+    `, fileURLToPath(new URL('../includes/commands.php', import.meta.url))], { input: JSON.stringify(cases) });
+    assert.deepEqual(JSON.parse(result), cases.map(([, , empty]) => empty));
+});
+
 function createMockWindow(initialHash = '', initialSearch = '') {
     let hash = initialHash;
     let search = initialSearch;

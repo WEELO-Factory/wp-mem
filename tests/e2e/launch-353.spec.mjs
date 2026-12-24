@@ -99,7 +99,7 @@ test('#353 owner assigns, upgrades, downgrades and revokes named access with UI 
     await expect(shareDialog).toContainText('reader · edit');
 
     await site.open(reader, 'read/' + targetId);
-    await expect(reader.locator('#wm-page-actions .wm-access-level')).toHaveText('Edit');
+    await expect(reader.locator('#wm-page-actions .wm-access-level')).toHaveText('Can edit');
     await expect(reader.locator('#wm-page-actions').getByRole('button', { name: 'Share', exact: true })).toHaveCount(0);
     await reader.locator('#wm-page-actions').getByRole('button', { name: 'Edit', exact: true }).click();
     await reader.getByLabel('Content').fill(BLOCK('Edited353 by granted editor.'));
@@ -434,7 +434,7 @@ test('#353 limited database collaborator creates, reopens, edits draft record an
 
     await reader.locator('#wm-content').getByRole('button', { name: 'DraftCollab353 Reader Draft', exact: true }).click();
     await expect(reader.locator('article h1')).toHaveText('DraftCollab353 Reader Draft');
-    await expect(reader.locator('#wm-page-actions .wm-access-level')).toHaveText('Edit');
+    await expect(reader.locator('#wm-page-actions .wm-access-level')).toHaveText('Can edit');
 
     // Collaborator edits record properties and body content, and both persist across reload.
     await reader.getByRole('button', { name: 'Edit properties', exact: true }).click();

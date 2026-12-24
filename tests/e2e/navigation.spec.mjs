@@ -620,8 +620,12 @@ test('#31 pinned pages and posts keep their wp-admin icons in every sidebar list
     ]) {
         const glyph = adminIcon(icon);
         await expect(nav.getByRole('button', { name: 'New ' + type, exact: true }).locator(glyph)).toBeVisible();
-        await expect(nav.getByRole('button', { name: title, exact: true }).locator(glyph)).toHaveCount(3);
-        await expect(home.getByRole('menuitem', { name: title, exact: true }).locator(glyph)).toHaveCount(3);
+        // Only the recent copy of the draft includes its sharing status.
+        const names = type === 'post' ? [[title, 2], [title + ' · Not shared', 1]] : [[title, 3]];
+        for (const [name, count] of names) {
+            await expect(nav.getByRole('button', { name, exact: true }).locator(glyph)).toHaveCount(count);
+            await expect(home.getByRole('menuitem', { name, exact: true }).locator(glyph)).toHaveCount(count);
+        }
     }
     for (const title of ['New database', 'All databases', 'Publishing plan']) {
         await expect(nav.getByRole('button', { name: title, exact: true }).locator(adminIcon('database'))).toBeVisible();
@@ -959,39 +963,62 @@ async function expandRecent(page) {
     await toggle.click();
 }
 
-for (const compact of [false, true]) {
-    const layout = compact ? 'compact drawer' : 'desktop sidebar';
-    test(`#32 long Recent titles stay within their rows in the ${layout}`, async ({ page, site }) => {
-        const titles = [
-            'Quarterly planning notes for the engineering and customer support teams',
-            'Partner onboarding checklist and follow-up questions for the next workshop',
-            'Roadmap',
-            'InternationalProductDevelopmentAndOperationsTeamWeeklyHandoff',
-            'Customer research interviews and recommendations for next quarter',
-            'Release readiness review and communications plan for the upcoming launch, including escalation paths, ' +
-                'contacts for every region and a checklist for handling customer requests during the rollout',
-        ];
-        for (const title of titles.toReversed()) {
-            const pageId = await site.createPage(title, '', title === titles.at(-1) ? { status: 'draft' } : {});
-            await site.post('/wp-mem/v1/tree/visit', { pageId });
-            if (title === titles[0]) await site.post('/wp-mem/v1/tree/pin', { pageId, pinned: true });
-        }
-        const database = 'Editorial calendar and assignments across all regional publications';
-        await site.post('/wp-mem/v1/databases', { title: database, visibility: 'workspace' });
+test('#32 contains long titles in Home and Recent without hiding draft sharing (#447, #448)', async ({ context, site }) => {
+    const unbroken = 'InternationalProductDevelopmentAndOperationsTeamWeeklyHandoff'.repeat(3);
+    const draft = 'Release readiness review and communications plan for the upcoming launch, including escalation paths, ' +
+        'contacts for every region and a checklist for handling customer requests during the rollout';
+    const titles = [
+        'Quarterly planning notes for the engineering and customer support teams',
+        'Partner onboarding checklist and follow-up questions for the next workshop',
+        'Roadmap',
+        unbroken,
+        'Customer research interviews and recommendations for next quarter',
+        draft,
+    ];
+    const ids = [];
+    for (const title of titles) {
+        ids.push(await site.createPage(title, '', title === draft ? { status: 'draft' } : {}));
+    }
+    await site.post('/wp-mem/v1/tree/pin', { pageId: ids[0], pinned: true });
+    const database = 'Editorial calendar and assignments across all regional publications';
+    await site.post('/wp-mem/v1/databases', { title: database, visibility: 'workspace' });
+    const draftLabel = draft + ' · Not shared';
+
+    async function checkDraft(row) {
+        await expect(row).toHaveAccessibleName(draftLabel);
+        await expect(row).toHaveAttribute('title', draft);
+        const status = row.getByText('· Not shared', { exact: true });
+        await expect(status).toBeVisible();
+        expect(await status.evaluate(el => el.clientWidth > 0 && el.scrollWidth <= el.clientWidth)).toBe(true);
+        const name = row.getByText(draft, { exact: true });
+        await expect(name).toHaveAttribute('title', draft);
+        await expect(name).toHaveCSS('text-overflow', 'ellipsis');
+        expect(await name.evaluate(el => el.clientWidth > 0 && el.scrollWidth > el.clientWidth)).toBe(true);
+    }
+
+    async function checkLayout(compact) {
+        // Each keyboard navigation changes the visit order. Start both layouts with the draft last.
+        for (const pageId of ids.toReversed()) await site.post('/wp-mem/v1/tree/visit', { pageId });
+        const page = await context.newPage();
+        await page.setViewportSize({ width: 1180, height: 840 });
         await site.open(page);
         if (compact) await page.setViewportSize({ width: 320, height: 640 });
         const home = page.locator('#wm-content');
-        const lastTitle = titles.at(-1);
-        const visited = home.getByRole('menuitem', { name: lastTitle, exact: true }).first();
-        await expect(visited).toBeVisible();
+        const card = name => home.locator('.components-card').filter({ has: page.getByText(name, { exact: true }) });
+        const visited = card('Recently visited').getByRole('menuitem', { name: draftLabel, exact: true });
+        const guide = card('Pages').getByRole('menuitem', { name: unbroken, exact: true });
+        await checkDraft(visited);
+        for (const row of [visited, guide]) {
+            await expect(row).toBeVisible();
+            expect(await row.evaluate(el => el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight)).toBe(true);
+        }
         expect(await home.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
-        await expect(visited).toHaveAttribute('title', lastTitle);
-        await expect(visited.getByText(lastTitle, { exact: true })).toHaveCSS('text-overflow', 'ellipsis');
         if (compact) await page.locator('#wm-toggle').click();
         await expandRecent(page);
         const recent = sidebarPanel(page, 'Recent');
         const rows = recent.locator('[data-wm-action^="read-"]');
-        await expect(rows).toHaveText(titles);
+        await expect(rows).toHaveText([...titles.slice(0, -1), draftLabel]);
+        await checkDraft(rows.last());
         const sharedHeight = await treeRow(page, titles[0]).evaluate((button) => button.offsetHeight);
         const sizes = await rows.evaluateAll((buttons) => buttons.map((button) => ({
             height: button.offsetHeight,
@@ -1007,8 +1034,8 @@ for (const compact of [false, true]) {
         expect(last.y + last.height).toBeLessThanOrEqual(personal.y);
 
         for (const [section, title] of [
-            ['Recent', titles[0]], ['Favorites', titles[0]], ['Shared', titles[0]],
-            ['Personal', titles.at(-1)], ['Databases', database],
+            ['Recent', titles[0]], ['Recent', unbroken], ['Favorites', titles[0]], ['Shared', titles[0]],
+            ['Personal', draft], ['Databases', database],
         ]) {
             const button = sidebarPanel(page, section).getByRole('button', { name: title, exact: true });
             await expect(button).toHaveAttribute('title', title);
@@ -1022,10 +1049,19 @@ for (const compact of [false, true]) {
         await expect(second).toBeFocused();
         await page.keyboard.press('Enter');
         await expect(page.locator('#wm-content h1')).toHaveText(titles[1]);
-        if (compact) await expect(page.locator('#wm-sidebar')).toHaveCount(0);
-        else await expect(second).toHaveAttribute('aria-pressed', 'true');
-    });
-}
+        if (compact) {
+            await expect(page.locator('#wm-sidebar')).toHaveCount(0);
+        } else {
+            await expect(second).toHaveAttribute('aria-pressed', 'true');
+            await recent.getByRole('button', { name: draftLabel, exact: true }).click();
+            await expect(page.locator('article h1')).toHaveText(draft);
+        }
+        await page.close();
+    }
+
+    await test.step('Desktop sidebar', () => checkLayout(false));
+    await test.step('Compact drawer', () => checkLayout(true));
+});
 
 test('#32 tracks visited pages in Recent without duplicates, reopens them, persists, and isolates per user', async ({
     page,
@@ -1067,6 +1103,26 @@ test('#32 tracks visited pages in Recent without duplicates, reopens them, persi
     await site.open(editorPage, `read/${roadmapId}`);
     await expandRecent(editorPage);
     await expect(sidebarPanel(editorPage, 'Recent').locator('[data-wm-action^="read-"]')).toHaveText(['Q2 Roadmap']);
+});
+
+test('#32 distinguishes unshared drafts from shared handoffs in Recent and Home (#444)', async ({ page, site }) => {
+    const mine = await site.createPage('Planning copy', '', { status: 'draft' });
+    const handoff = await site.createPage('Planning handoff', '', { status: 'draft' });
+    const grant = await site.post(`/wp-mem/v1/sharing/pages/${handoff}/grants`, { user_id: 3, level: 'view' });
+    await site.post('/wp-mem/v1/tree/visit', { pageId: mine });
+    await site.post('/wp-mem/v1/tree/visit', { pageId: handoff });
+    await site.open(page);
+    await expandRecent(page);
+    const sidebar = sidebarPanel(page, 'Recent').locator('[data-wm-action^="read-"]');
+    const home = page.locator('#wm-content .components-card').filter({ hasText: 'Recently visited' });
+    const labels = ['Planning handoff · Shared', 'Planning copy · Not shared'];
+    await expect(sidebar).toHaveText(labels);
+    await expect(home.locator('[data-id]')).toHaveText(labels);
+    await site.api('DELETE', `/wp-mem/v1/sharing/pages/${handoff}/grants/${grant.grants[0].id}`);
+    await reloadWorkspace(page);
+    await expect(home.locator(`[data-id="${handoff}"]`)).toHaveText('Planning handoff · Not shared');
+    await home.locator(`[data-id="${mine}"]`).click();
+    await expect(page.locator('article h1')).toHaveText('Planning copy');
 });
 
 test('#32 removes trashed and revoked pages from Recent on reload while keeping readable pages', async ({ site }) => {
@@ -1950,7 +2006,10 @@ test('#34 restores toolbar trigger focus, steps cleanly via button keyboard acti
 
 // #35 — Search across the workspace
 
-test('#35 searches across pages, comments, and database records and opens a matching item', async ({ page, site }) => {
+test('#35 searches across pages, drafts, comments, and database records and opens a matching item (#446)', async ({ page, site }) => {
+    await site.createPage('Migration proposal A', '', { status: 'draft' });
+    await site.createPage('Migration proposal B', '<p>Working instructions</p>', { status: 'draft' });
+    await site.createPage('Migration diagram', '<img src="/diagram.png" alt="Plan">', { status: 'draft' });
     await site.createPage('Storage Migration Guide', '<p>Step-by-step migration checklist.</p>', {
         comment_status: 'open',
     });
@@ -1977,6 +2036,9 @@ test('#35 searches across pages, comments, and database records and opens a matc
 
     const results = modal.getByRole('menu', { name: 'Results and actions' });
     await expect(results).toContainText('Storage Migration Guide');
+    await expect(results.getByRole('menuitem', { name: /Migration proposal A/ })).toContainText('Empty draft');
+    await expect(results.getByRole('menuitem', { name: /Migration proposal B/ })).toContainText('Working instructions');
+    await expect(results.getByRole('menuitem', { name: /Migration diagram/ })).not.toContainText('Empty draft');
     await expect(results).toContainText('Architecture Notes');
     await expect(results).toContainText('rollback plan for the migration window');
     await expect(results).toContainText('Cutover Runbook');
@@ -2673,6 +2735,7 @@ test('#37 opens the command palette from the keyboard, jumps to a page by title,
     site,
 }) => {
     const handbookId = await site.createPage('Team Handbook', '<p>Handbook guide.</p>');
+    await site.createPage('Unfinished proposal', '<!-- wp:paragraph --><p></p><!-- /wp:paragraph -->', { status: 'draft' });
 
     await site.open(page, 'home');
     await page.locator('#wm-content h1').click();
@@ -2683,6 +2746,8 @@ test('#37 opens the command palette from the keyboard, jumps to a page by title,
     const input = dialog.locator('input[type="search"], input[role="combobox"], input[type="text"]').first();
     await expect(input).toBeFocused();
 
+    await input.fill('Unfinished proposal');
+    await expect(dialog).toContainText('Unfinished proposal · Empty draft');
     await input.fill('handbook');
     await expect(dialog).toContainText('Team Handbook');
     await input.press('Enter');
@@ -3140,7 +3205,7 @@ test('#38 surfaces Team Wiki and document review badges in the workspace with la
     }
 });
 
-test('#38 aligns wiki visibility and counts across page grants, password-protected pages, and restricted roots', async ({
+test('#38 aligns wiki visibility and offers search without changing an inaccessible root (#437)', async ({
     page,
     site,
 }) => {
@@ -3199,6 +3264,7 @@ test('#38 aligns wiki visibility and counts across page grants, password-protect
     await expect(readerWiki).toContainText('Security Policy');
     await expect(readerWiki).not.toContainText('Compensation Policy');
     await expect(readerWiki).not.toContainText('Secret Runbook');
+    await expect(readerWiki.getByRole('button', { name: 'Search workspace' })).toHaveCount(0);
 
     // Reader cannot write review status via REST.
     const deniedWrite = await restAsReader(readerPage, `/wp-mem/v1/wiki/pages/${securityId}/review`, 'POST', {
@@ -3257,6 +3323,14 @@ test('#38 aligns wiki visibility and counts across page grants, password-protect
     expect(lockedRest.body.rootPageId).toBe(0);
     expect(lockedRest.body.rootTitle).toBeNull();
     expect(lockedRest.body.totalPages).toBe(0);
+    await readerWiki.getByRole('button', { name: 'Search workspace' }).click();
+    const search = readerPage.getByRole('dialog', { name: 'Search workspace' });
+    await search.getByRole('searchbox').fill('Policy');
+    await expect(search.getByRole('menuitem', { name: /Security Policy/ })).toBeVisible();
+    await expect(search).not.toContainText('Compensation Policy');
+    await search.getByRole('menuitem', { name: /Security Policy/ }).click();
+    await expect(readerPage.locator('article h1')).toHaveText('Security Policy');
+    expect((await site.api('GET', '/wp-mem/v1/wiki/index')).rootPageId).toBe(lockedRootId);
 });
 
 // #39 — In-product help and documentation

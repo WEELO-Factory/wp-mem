@@ -5,6 +5,7 @@ import { Loading, post, useResource, useWorkspace } from './ui.jsx';
 import {
     WIKI_SECTIONS,
     canConfigureWikiRoot,
+    wikiEmptyNotice,
     wikiNoteLabel,
     wikiReviewedSummary,
     wikiStatusLabel,
@@ -66,7 +67,7 @@ function WikiRow({ item, busy, note, onNoteChange, onReview, onOpen }) {
 }
 
 export function Wiki() {
-    const { app, tree, revision } = useWorkspace();
+    const { app, tree, revision, open } = useWorkspace();
     const index = useResource('/wiki/index', revision);
     const [notes, setNotes] = useState({});
     const [selectedRoot, setSelectedRoot] = useState('0');
@@ -116,6 +117,7 @@ export function Wiki() {
         return <Loading resource={index} />;
     }
 
+    const empty = wikiEmptyNotice(data, open);
     const pages = (tree.data?.pages || []).filter((item) => item.postType !== 'post');
     const rootOptions = [
         { label: '— Select root page —', value: '0' },
@@ -225,9 +227,9 @@ export function Wiki() {
                     </span>
                 </Flex>
 
-                {!data.rootTitle && (
-                    <Notice status="info" isDismissible={false}>
-                        No accessible wiki root page is configured.
+                {empty && (
+                    <Notice status="info" isDismissible={false} actions={empty.actions}>
+                        {empty.message}
                     </Notice>
                 )}
 

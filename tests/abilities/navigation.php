@@ -193,6 +193,7 @@ $share_link_id = (string) ( $created_link['link']['id'] ?? '' );
 mcp_assert( '' !== $share_token && '' !== $share_link_id, '#30 created live share link token and ID' );
 
 $after_link_create = mcp_call( 'get-tree' );
+mcp_assert( true === mcp_call( 'get-document', array( 'pageId' => $link_draft_id ) )['hasShares'], '#445 live link counts before redemption' );
 mcp_assert( in_array( $link_draft_id, $nav_ids( $after_link_create['sections']['shared'] ), true ), '#30 live share link moves page to owner Shared before redemption' );
 mcp_assert( ! in_array( $link_draft_id, $nav_ids( $after_link_create['sections']['personal'] ), true ), '#30 live share link removes page from owner Personal before redemption' );
 
@@ -237,6 +238,7 @@ foreach ( $stored_links as &$sl ) {
 unset( $sl );
 wp_mem_sharing_save_links( $link_draft_id, $stored_links );
 $after_expiry = mcp_call( 'get-tree' );
+mcp_assert( false === mcp_call( 'get-document', array( 'pageId' => $link_draft_id ) )['hasShares'], '#445 expired link does not imply active sharing' );
 mcp_assert( in_array( $link_draft_id, $nav_ids( $after_expiry['sections']['personal'] ), true ), '#30 expired share link returns page to owner Personal' );
 mcp_feature( 30 );
 
@@ -294,8 +296,9 @@ mcp_feature( 31 );
 // ---------------------------------------------------------------------------
 // #32 — Recently visited pages: order, deduplication, isolation, trash/revoke
 // ---------------------------------------------------------------------------
-$board_id = $nav_page( 'Board Deck', '<p>Board notes.</p>', array( 'post_status' => 'draft' ) );
-$temp_id  = $nav_page( 'Temporary Spec', '<p>Will be trashed.</p>' );
+$board_title = 'Board Deck for the workshop on instructor questions, participant communications and operations follow-up before publication';
+$board_id    = $nav_page( $board_title, '<p>Board notes.</p>', array( 'post_status' => 'draft' ) );
+$temp_id     = $nav_page( 'Temporary Spec', '<p>Will be trashed.</p>' );
 
 $v1 = mcp_call( 'record-page-visit', array( 'pageId' => $handbook_id ) );
 mcp_assert( $v1['lastPageId'] === $handbook_id, '#32 lastPageId updates on first visit' );
@@ -322,7 +325,16 @@ $tree_after_tie = mcp_call( 'get-tree' );
 mcp_assert( array_slice( $nav_ids( $tree_after_tie['recents'] ), 0, 2 ) === array( $tie_a, $tie_b ), '#32 get-tree preserves A, B tie order across reload' );
 
 // Reader isolation + denial on inaccessible page + trash/revoke cleanup.
+$owner_visit = mcp_call( 'record-page-visit', array( 'pageId' => $board_id ) );
+mcp_assert( false === $owner_visit['recents'][0]['hasShares'], '#444 owner sees unshared draft before opening it' );
+mcp_assert( false === mcp_call( 'get-document', array( 'pageId' => $board_id ) )['hasShares'], '#445 initial draft response reports no shares' );
+$empty_draft = $nav_page( 'Board Deck alternative', '<!-- wp:paragraph --><p></p><!-- /wp:paragraph -->', array( 'post_status' => 'draft' ) );
+$drafts = mcp_call( 'search-workspace', array( 'q' => 'Board Deck' ) );
+$empty_flags = array_column( $drafts['results'], 'isEmptyDraft', 'pageId' );
+mcp_assert( $empty_flags[ $empty_draft ] && false === $empty_flags[ $board_id ], '#446 distinguish blank and populated drafts from search results' );
+
 $board_grant = $nav_grant( $board_id, 3, 'view' );
+mcp_assert( true === mcp_call( 'get-tree' )['recents'][0]['hasShares'], '#444 recent status reflects a new grant without another visit' );
 wp_set_current_user( 3 );
 mcp_denied( 'record-page-visit', array( 'pageId' => $secret_id ), 403 );
 $reader_empty_recents = mcp_call( 'get-tree' );
@@ -332,9 +344,18 @@ mcp_call( 'record-page-visit', array( 'pageId' => $handbook_id ) );
 mcp_call( 'record-page-visit', array( 'pageId' => $temp_id ) );
 $rv = mcp_call( 'record-page-visit', array( 'pageId' => $board_id ) );
 mcp_assert( $nav_ids( $rv['recents'] ) === array( $board_id, $temp_id, $handbook_id ), '#32 reader recents ordered newest-first' );
+mcp_assert( empty( mcp_call( 'get-inbox' )['items'] ), '#442 reader has an empty Inbox' );
+$recent = mcp_call( 'get-tree' )['recents'][0];
+mcp_assert( $rv['recents'][0]['title'] === $board_title && $recent['title'] === $board_title, '#447/#448 visits and tree retain the full title independently of sharing' );
+$resumed = mcp_call( 'get-document', array( 'pageId' => $recent['id'] ) );
+mcp_assert( $board_id === $resumed['id'] && $recent['hasShares'] && $resumed['hasShares'] && ! $resumed['canEdit'], '#442/#443/#445 resume the shared draft with read-only access' );
+$visible_drafts = mcp_call( 'search-workspace', array( 'q' => 'Board Deck' ) );
+mcp_assert( array( $board_id ) === $nav_ids( $visible_drafts['results'], 'pageId' ), '#446 inaccessible empty draft omitted' );
 
 $nav_revoke( $board_id, $board_grant );
+mcp_denied( 'get-document', array( 'pageId' => $board_id ), 403 );
 wp_set_current_user( 1 );
+mcp_assert( false === mcp_call( 'get-tree' )['recents'][0]['hasShares'], '#444 last revoked grant returns draft to unshared' );
 wp_trash_post( $temp_id );
 
 wp_set_current_user( 3 );
@@ -1453,9 +1474,12 @@ mcp_call( 'set-wiki-root', array( 'rootPageId' => $priv_root_id ) );
 wp_set_current_user( 3 );
 $wiki_hidden_root = mcp_call( 'get-wiki-index' );
 mcp_assert( 0 === $wiki_hidden_root['rootPageId'] && null === $wiki_hidden_root['rootTitle'] && 0 === $wiki_hidden_root['totalPages'], '#38 private wiki root not disclosed to reader' );
+$handbooks = mcp_call( 'search-workspace', array( 'q' => 'Team Handbook' ) );
+mcp_assert( in_array( $handbook_id, $nav_ids( $handbooks['results'], 'pageId' ), true ), '#437 reader can search beyond the empty wiki' );
 
 // Restore public wiki root, then verify password-protected wiki page exclusion for reader.
 wp_set_current_user( 1 );
+mcp_assert( $priv_root_id === mcp_call( 'get-wiki-index' )['rootPageId'], '#437 discovery leaves the saved root intact' );
 mcp_call( 'set-wiki-root', array( 'rootPageId' => $wiki_root_id ) );
 $wiki_pw_id = $nav_page( 'Protected Wiki Decision', '<p>Secret decision.</p>', array( 'post_parent' => $wiki_root_id, 'post_password' => 'wikisecret' ) );
 $rev_pw = mcp_call(

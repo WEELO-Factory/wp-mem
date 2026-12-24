@@ -264,7 +264,7 @@ test('#59 fresh private page explains closed discussion, enforces every link lev
 
     // Edit link grants editing while keeping unrelated private page inaccessible.
     await reader.goto(editUrl);
-    await expect(reader.locator('#wm-page-actions .wm-access-level')).toHaveText('Edit');
+    await expect(reader.locator('#wm-page-actions .wm-access-level')).toHaveText('Can edit');
     await expect(reader.locator('#wm-page-actions').getByRole('button', { name: 'Edit', exact: true })).toBeVisible();
     await site.open(reader, 'read/' + unrelatedId);
     await expect(reader.locator('#wm-content')).not.toContainText('Secret unrelated private content.');
@@ -2452,6 +2452,36 @@ test('#68 inbox removes notifications immediately when access to a private page 
     await expect(reader.locator('#wm-sidebar [data-wm-action="inbox"]')).toHaveText('Inbox');
     await expect(reader.locator('#wm-content')).toContainText('No updates yet.');
     await expect(reader.locator('#wm-content')).not.toContainText('Board Strategy');
+});
+
+test('#68 resumes accessible recently visited pages from the empty Inbox and drops revoked visits (#442)', async ({ site }) => {
+    const id = await site.createPage('Support handoff', BLOCK('Next steps'), { status: 'draft' });
+    const grants = `/wp-mem/v1/sharing/pages/${id}/grants`;
+    const grant = await site.post(grants, { user_id: 3, level: 'view' });
+    const reader = await site.login('reader');
+    await site.open(reader, 'inbox');
+    const content = reader.locator('#wm-content');
+    const recent = content.getByRole('button', { name: 'Recently visited' });
+    await expect(content).toContainText('No updates yet.');
+    await expect(recent).toHaveCount(0);
+    await site.open(reader, 'read/' + id);
+    await expect(reader.locator('#wm-sidebar').getByRole('button', { name: 'Recent', exact: true })).toBeVisible();
+    await reader.locator('#wm-sidebar [data-wm-action="home"]').click();
+    await reader.locator('#wm-sidebar [data-wm-action="inbox"]').click();
+    await expect(content.getByRole('button', { name: 'Browse databases' })).toBeVisible();
+    await expect(content.getByRole('button', { name: 'Search workspace' })).toBeVisible();
+    await recent.press('Enter');
+    const visit = reader.waitForResponse(response => decodeURIComponent(response.url()).includes('/wp-mem/v1/tree/visit'));
+    await reader.getByRole('menuitem', { name: /Support handoff/ }).press('Enter');
+    await expect(reader.locator('article h1')).toHaveText('Support handoff');
+    await visit;
+    await site.api('DELETE', grants + '/' + grant.grants[0].id);
+    const refreshed = reader.waitForResponse(response => /\/wp-mem\/v1\/tree(?:[?&]|$)/.test(decodeURIComponent(response.url())));
+    await reader.locator('#wm-sidebar [data-wm-action="inbox"]').click();
+    expect((await (await refreshed).json()).recents).toEqual([]);
+    await expect(content).toContainText('No updates yet.');
+    await expect(recent).toHaveCount(0);
+    await expect(reader.locator('#wm-sidebar')).not.toContainText('Support handoff');
 });
 
 test('#68 empty inbox distinguishes notification activity from outstanding follow-ups and opens them directly (#397)', async ({

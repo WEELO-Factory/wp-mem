@@ -75,6 +75,7 @@ w.wpMemWorkspace = new Function(bundle + '\nreturn wpMemWorkspace;')();
 const recentPage = {
     id: 12,
     title: 'Release checklist for the international customer support and operations teams',
+    status: 'draft', hasShares: true,
     parentId: 0, section: 'shared', canEdit: false,
 };
 const pages = [
@@ -271,9 +272,12 @@ try {
     await settle();
     const recentRow = q(`#wm-sidebar [data-wm-action="read-${recentPage.id}"]`);
     assert(recentRow.classList.contains('has-text'), 'Core should align the title as a labeled button');
-    assert.equal(recentRow.title, recentPage.title);
-    assert.equal(recentRow.querySelector('.wm-item-title').textContent, recentPage.title);
-    assert.equal(q(`#wm-content .wm-home-item[data-id="${recentPage.id}"]`).title, recentPage.title);
+    const homeRecent = q(`#wm-content .wm-home-item[data-id="${recentPage.id}"]`);
+    for (const row of [recentRow, homeRecent]) {
+        assert.equal(row.title, recentPage.title);
+        assert.equal(row.querySelector('.wm-item-title').textContent, recentPage.title);
+        assert.equal(row.textContent, recentPage.title + ' · Shared');
+    }
     const homeTitle = (id) => q(`#wm-content .components-menu-item__button[data-id="${id}"]`).textContent;
     assert.equal(homeTitle(2), 'Plans', 'Draft badges stay out of Home titles');
     assert.equal(homeTitle(17), 'Projects', 'Record counts stay out of Home titles');

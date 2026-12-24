@@ -1297,6 +1297,11 @@ function wp_mem_document_build_payload( $post ) {
 		'authorName'        => $author_name,
 	);
 
+	// A missing optional tree module cannot establish that the draft is unshared.
+	if ( function_exists( 'wp_mem_tree_page_has_other_grants' ) ) {
+		$payload['hasShares'] = wp_mem_tree_page_has_other_grants( $post, (int) $post->post_author );
+	}
+
 	// Provide raw plain/block source only to authorized editors who need fallback editing.
 	if ( $can_edit && ! $can_native_edit ) {
 		$payload['rawContent'] = (string) $post->post_content;
