@@ -975,9 +975,9 @@ test('#62 idle presence expires after silent disconnect and on stale offline sna
     const roster = page.getByRole('dialog', { name: 'Active collaborators' });
     await expect(roster).toContainText('editor · editing · Block 1', { timeout: 15_000 });
 
-    // Disconnect editor silently without sending /presence/leave.
+    // Keep the offline tab open until fixture teardown. Closing it fires pagehide
+    // and can deliver /presence/leave before the observer samples the roster.
     await editor.context().setOffline(true);
-    await editor.close();
 
     // Verify controlled-clock client expiry when an observer loses connectivity past the 30s TTL.
     const offlineObserver = await site.login('admin');
@@ -985,7 +985,7 @@ test('#62 idle presence expires after silent disconnect and on stale offline sna
     // Hold a real response past expiry. Opening the roster queues another refresh,
     // which fails offline after the first response has been processed.
     const release = Promise.withResolvers();
-    let captured = false;
+    let captured;
     await offlineObserver.route(
         (url) => {
             const decoded = decodeURIComponent(url.href);
@@ -993,10 +993,9 @@ test('#62 idle presence expires after silent disconnect and on stale offline sna
         },
         async (route) => {
             if (captured) return route.abort('internetdisconnected');
-            const response = await route.fetch();
-            captured = true;
+            captured = await route.fetch();
             await release.promise;
-            await route.fulfill({ response });
+            await route.fulfill({ response: captured });
         }
     );
 
@@ -1004,7 +1003,9 @@ test('#62 idle presence expires after silent disconnect and on stale offline sna
     const offlineRoster = offlineObserver.getByRole('dialog', { name: 'Active collaborators' });
     try {
         await site.open(offlineObserver, 'read/' + pageId);
-        await expect.poll(() => captured).toBe(true);
+        await expect.poll(() => captured?.ok()).toBe(true);
+        const { participants } = await captured.json();
+        expect(participants.find((peer) => peer.name === 'editor')?.mode).toBe('editing');
         await actions.getByRole('button', { name: 'Active collaborators' }).click();
         await expect(offlineRoster).toContainText('editor · editing · Block 1');
         await offlineObserver.clock.fastForward(35_000);
