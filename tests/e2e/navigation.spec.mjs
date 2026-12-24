@@ -20,23 +20,48 @@ async function reloadWorkspace(page) {
     await expect(page.locator('#wm-sidebar')).toBeVisible();
 }
 
+async function checkSidebarHeader(page) {
+    const header = page.locator('#wm-sidebar > .wm-site');
+    await expect(header).toBeVisible();
+    const toolbar = await page.locator('.wm-toolbar').boundingBox();
+    const band = await header.boundingBox();
+    const name = await header.locator('strong').boundingBox();
+    expect(band.y).toBe(toolbar.y);
+    expect(band.height).toBe(toolbar.height);
+    expect(Math.abs(name.y + name.height / 2 - (band.y + band.height / 2))).toBeLessThan(1);
+    await expect(header).toHaveCSS('border-bottom-width', '0px');
+    const home = await page.locator('#wm-sidebar [data-wm-action="home"]').boundingBox();
+    expect(home.y).toBeGreaterThanOrEqual(band.y + band.height);
+}
+
 async function checkSidebarFooter(page) {
     const footer = page.locator('#wm-admin');
     const buttons = footer.getByRole('button');
-    await expect(buttons).toHaveText(['', 'wp-admin', '']);
-    await expect(buttons.first()).toHaveAccessibleName('Help');
-    await expect(buttons.last()).toHaveAccessibleName('Account menu');
-    await expect(footer.locator('button svg')).toHaveCount(2);
-    const [left, middle, right] = await buttons.evaluateAll((items) => items.map((item) => {
+    const names = ['Account menu', 'wp-admin', 'Help', 'Trash'];
+    await expect(buttons).toHaveText(['', '', '', '']);
+    for (const [i, name] of names.entries()) {
+        await expect(buttons.nth(i)).toHaveAccessibleName(name);
+        await expect(buttons.nth(i).locator('svg')).toBeVisible();
+    }
+    await expect(page.locator('#wm-sidebar [data-wm-action="trash"]')).toHaveCount(1);
+    await expect(footer.locator('[data-wm-action="trash"]').locator(adminIcon('trash'))).toBeVisible();
+    // The solid WordPress mark should fit the other icons' 16px outlines, including in the drawer.
+    const diameter = await buttons.nth(1).locator('svg').evaluate((svg) => svg.getBBox().width * svg.getScreenCTM().a);
+    expect(diameter).toBeLessThanOrEqual(16);
+    const [profile, logo, help, trash] = await buttons.evaluateAll((items) => items.map((item) => {
         const { x, y, width, height } = item.getBoundingClientRect();
-        return { x: x + width / 2, y: y + height / 2 };
+        return { x, right: x + width, width, height, center: y + height / 2 };
     }));
     const box = await footer.boundingBox();
-    expect(left.x).toBeLessThan(middle.x);
-    expect(middle.x).toBeLessThan(right.x);
-    expect(Math.abs(middle.x - (box.x + box.width / 2))).toBeLessThan(2);
-    expect(Math.abs(left.y - middle.y)).toBeLessThan(2);
-    expect(Math.abs(right.y - middle.y)).toBeLessThan(2);
+    expect(profile.right).toBeLessThanOrEqual(logo.x);
+    expect(logo.right).toBeLessThan(box.x + box.width / 2);
+    expect(help.x).toBeGreaterThan(box.x + box.width / 2);
+    expect(help.right).toBeLessThanOrEqual(trash.x);
+    expect(help.x - logo.right).toBeGreaterThan(logo.x - profile.right);
+    for (const button of [profile, logo, help, trash]) {
+        expect([button.width, button.height]).toEqual([profile.width, profile.height]);
+        expect(Math.abs(button.center - (box.y + box.height / 2))).toBeLessThan(2);
+    }
 }
 
 // #29 — A sidebar for browsing pages
@@ -49,8 +74,9 @@ test('#29 orders workspace navigation and keeps a single permission-aware accoun
     await site.open(page);
     const nav = page.locator('#wm-sidebar');
     await expect(nav.locator('strong').first()).toHaveText('Test workspace');
+    await checkSidebarHeader(page);
     await expect(nav.locator('.wm-nav > button, .components-panel__body-title button')).toHaveText([
-        'Home', 'Search', 'Inbox', 'Create', 'Favorites', 'Recent', 'Personal', 'Shared', 'Team Wiki', 'Databases', 'Trash',
+        'Home', 'Search', 'Inbox', 'Create', 'Favorites', 'Recent', 'Personal', 'Shared', 'Team Wiki', 'Databases',
     ]);
     await expect(sidebarPanel(page, 'Create').locator('[data-wm-action]')).toHaveText([
         'New page', 'New post', 'New database', 'Quick capture',
@@ -85,6 +111,7 @@ test('#29 orders workspace navigation and keeps a single permission-aware accoun
 
     const reader = await site.login('reader');
     await site.open(reader);
+    await checkSidebarFooter(reader);
     await expect(sidebarPanel(reader, 'Create')).toHaveCount(0);
     await expect((await openAccountMenu(reader)).getByRole('menuitem')).toHaveText([
         'Account', 'Devices & sessions', 'Two-factor sign-in (Off)', 'Reset password', 'Roles & access', 'Log out',
@@ -100,7 +127,7 @@ test('#29 orders workspace navigation and keeps a single permission-aware accoun
     await expect(writerNav.getByText('All databases', { exact: true })).toBeVisible();
     await expect(sidebarPanel(author, 'Create')).toHaveCount(0);
     await expect(writerNav.locator('.wm-nav > button')).toHaveText([
-        'Home', 'Search', 'Inbox', 'New post', 'Team Wiki', 'Trash',
+        'Home', 'Search', 'Inbox', 'New post', 'Team Wiki',
     ]);
     await writerNav.getByRole('button', { name: 'New post', exact: true }).click();
     await expect(author).toHaveURL(/#\/new-post/);
@@ -118,6 +145,12 @@ test('#17 opens the account menu and returns from a dialog with the keyboard on 
     const trigger = page.locator('#wm-sidebar #wp-mem-account-control');
     await expect(trigger).toBeInViewport({ ratio: 1 });
     await checkSidebarFooter(page);
+    await page.locator('#wm-admin').getByRole('button', { name: 'Trash', exact: true }).press('Enter');
+    await expect(page.getByRole('dialog', { name: 'Trash' })).toBeVisible();
+    await expect(page.locator('#wm-sidebar')).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    await expect(opener).toBeFocused();
+    await opener.click();
     await trigger.press('Enter');
     const menu = page.getByRole('dialog', { name: 'Workspace' }).getByRole('menu', { name: 'Account menu' });
     await expect(menu.getByRole('menuitem').first()).toBeFocused();
@@ -177,6 +210,8 @@ test('#29 expands and collapses sidebar branches and persists state across reloa
 });
 
 test('#29 auto-expands collapsed ancestors when opening a deeply nested page', async ({ page, site }) => {
+    const siteName = 'Engineering and design projects for the international operations team';
+    await site.post('/wp/v2/settings', { title: siteName });
     const engId = await site.createPage('Engineering');
     const q2Id = await site.createPage('Q2 Launch', '', { parent: engId });
     const rolloutId = await site.createPage('Rollout Checklist', '<p>Final steps.</p>', { parent: q2Id });
@@ -192,6 +227,22 @@ test('#29 auto-expands collapsed ancestors when opening a deeply nested page', a
     await expect(page.getByRole('button', { name: 'Collapse Q2 Launch' })).toHaveAttribute('aria-expanded', 'true');
     await expect(treeRow(page, 'Rollout Checklist')).toBeVisible();
     await expect(treeRow(page, 'Rollout Checklist')).toHaveAttribute('aria-pressed', 'true');
+
+    await page.setViewportSize({ width: 1024, height: 640 });
+    await expect(page.locator('#wm-breadcrumbs button')).toHaveCount(2);
+    await checkSidebarHeader(page);
+    const name = page.locator('#wm-sidebar .wm-site strong');
+    await expect(name).toHaveAttribute('title', siteName);
+    await expect(name).toHaveCSS('text-overflow', 'ellipsis');
+    expect(await name.evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true);
+    for (const selector of ['#wm-breadcrumbs', '#wm-sidebar .wm-destinations']) {
+        expect(await page.locator(selector).evaluate((el) => el.scrollWidth <= el.clientWidth), selector).toBe(true);
+    }
+    const destinations = page.locator('#wm-sidebar .wm-destinations');
+    await destinations.evaluate((el) => { el.scrollTop = el.scrollHeight; });
+    expect(await destinations.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
+    await expect(name).toBeInViewport({ ratio: 1 });
+    await expect(page.locator('#wm-admin')).toBeInViewport({ ratio: 1 });
 });
 
 test('#29 keeps sidebar branch state per user and hides restricted pages from readers', async ({ page, site }) => {
@@ -3243,8 +3294,8 @@ test('#39 opens Workspace help from sidebar and keyboard, filters topics, and ma
     if ((await importPanelToggle.getAttribute('aria-expanded')) !== 'true') {
         await importPanelToggle.click();
     }
-    await expect(modal).toContainText('Open the account menu using the profile icon and choose Import. Find Trash below Databases');
-    await expect(modal).toContainText('Choose wp-admin at the bottom of the sidebar');
+    await expect(modal).toContainText('Trash next to Help at the bottom of the sidebar');
+    await expect(modal).toContainText('WordPress logo next to the profile icon');
 
     await filterInput.fill('billing');
     await expect(modal.locator('.components-panel__body')).toHaveCount(0);

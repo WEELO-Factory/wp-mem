@@ -34,6 +34,7 @@ import {
     starEmpty,
     starFilled,
     upload,
+    wordpress,
 } from '@wordpress/icons';
 import { accountIdentity, creationActions, frameState, isWorkspaceEmpty, itemIconName } from './frame.mjs';
 import { databaseAccessGuidance, sharedPageGuidance, shouldRouteSidebarToggle } from './commands.mjs';
@@ -114,7 +115,7 @@ function PageTree({ pages, tree, current }) {
             const hasChildren = parents.has(id);
             const toggle = () => toggleBranch(id, !open);
             return (
-                <Flex key={id} gap={0} style={{ paddingInlineStart: Math.min(depth, 5) * 12 }}>
+                <Flex key={id} expanded={false} gap={0} style={{ paddingInlineStart: Math.min(depth, 5) * 12 }}>
                     {hasChildren && (
                         <Button
                             icon={open ? chevronDown : chevronRight}
@@ -159,7 +160,7 @@ function AccountMenu({ dismiss, canAdmin }) {
             label="Account menu"
             icon={commentAuthorAvatar}
             toggleProps={{ id: 'wp-mem-account-control' }}
-            popoverProps={{ placement: 'top-end', offset: 4, inline: !!dismiss }}
+            popoverProps={{ placement: 'top-start', offset: 4, inline: !!dismiss }}
         >
             {({ onClose }) => {
                 const action = (id, label, icon, navigate = false) => (
@@ -275,6 +276,13 @@ function Navigation({ dismiss }) {
     const sections = partitionPages(pages);
     const favorites = favoriteRows({ pinItems: tree.data?.pinItems, current });
     const recents = tree.data?.recents || [];
+    const adminSwitch = app.nativeForm
+        ? { type: 'submit', form: app.nativeForm, 'data-wm-switch': 'native' }
+        : { href: app.config.nativeUrl };
+    const showDialog = (name) => {
+        dismiss?.();
+        open(name);
+    };
     const readItem = (item, pressed) => (
         <SidebarItem
             item={item}
@@ -328,6 +336,9 @@ function Navigation({ dismiss }) {
                     dismiss?.();
             }}
         >
+            <div className="wm-site">
+                <strong title={app.config.siteName}>{app.config.siteName}</strong>
+            </div>
             <NavigableMenu
                 role="presentation"
                 orientation="vertical"
@@ -342,7 +353,6 @@ function Navigation({ dismiss }) {
                     align="stretch"
                     className="wm-nav"
                 >
-                    <strong>{app.config.siteName}</strong>
                     {row('home', 'Home', adminIcon('admin-home'))}
                     {row('search', 'Search', adminIcon('search'), () => open('search'))}
                     {row('inbox', unread ? 'Inbox (' + unread + ')' : 'Inbox', inbox)}
@@ -437,26 +447,16 @@ function Navigation({ dismiss }) {
                         ))}
                     </Flex>
                 </PanelBody>
-                <div className="wm-nav">{row('trash', 'Trash', adminIcon('trash'), () => open('trash'))}</div>
             </NavigableMenu>
             <Flex id="wm-admin" expanded={false} align="center" justify="space-between" gap={1}>
-                <Button
-                    icon={help}
-                    label="Help"
-                    data-wm-action="help"
-                    onClick={() => {
-                        dismiss?.();
-                        open('help');
-                    }}
-                />
-                {app.nativeForm ? (
-                    <Button type="submit" form={app.nativeForm} data-wm-switch="native">
-                        wp-admin
-                    </Button>
-                ) : (
-                    <Button href={app.config.nativeUrl}>wp-admin</Button>
-                )}
-                <AccountMenu dismiss={dismiss} canAdmin={admin.canAccess} />
+                <Flex expanded={false} gap={1}>
+                    <AccountMenu dismiss={dismiss} canAdmin={admin.canAccess} />
+                    <Button icon={wordpress} iconSize={18} label="wp-admin" {...adminSwitch} />
+                </Flex>
+                <Flex expanded={false} gap={1}>
+                    <Button icon={help} label="Help" data-wm-action="help" onClick={() => showDialog('help')} />
+                    <Button icon={adminIcon('trash')} label="Trash" data-wm-action="trash" onClick={() => showDialog('trash')} />
+                </Flex>
             </Flex>
         </nav>
     );
@@ -590,11 +590,11 @@ function Toolbar() {
             />
             <Flex id="wm-breadcrumbs" justify="flex-start" wrap>
                 {ancestors?.map((a) => (
-                    <Button variant="link" key={a.id} onClick={() => app.go('read', a.id)}>
+                    <Button variant="link" key={a.id} title={titleOf(a)} onClick={() => app.go('read', a.id)}>
                         {titleOf(a)}
                     </Button>
                 ))}
-                <span>{title || route.view}</span>
+                <span title={title || route.view}>{title || route.view}</span>
             </Flex>
             {compact && !actions && !page && !database ? null : compact ? (
                 <Dropdown

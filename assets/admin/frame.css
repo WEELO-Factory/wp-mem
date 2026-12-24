@@ -14,7 +14,7 @@
     flex-direction: column;
 }
 #wm-sidebar {
-    width: min(280px, 100%);
+    width: 280px;
     display: flex;
     flex-direction: column;
     overflow-wrap: anywhere;
@@ -22,6 +22,29 @@
 #wp-mem-root > #wm-sidebar {
     background: var(--wpds-color-background-surface-neutral, Canvas);
     border-inline-end: 1px solid var(--wpds-color-stroke-surface-neutral, ButtonBorder);
+}
+/* Share the toolbar's row even when breadcrumbs wrap. Its divider stays in the main column. */
+@supports (grid-template-rows: subgrid) and selector(:has(*)) {
+    .wp-mem-ready #wp-mem-root:has(> #wm-sidebar) {
+        display: grid;
+        grid-template-columns: auto minmax(0, 1fr);
+        grid-template-rows: auto minmax(0, 1fr) auto;
+    }
+    #wp-mem-root > #wm-sidebar, #wm-sidebar + #wm-main {
+        display: grid;
+        grid-row: 1 / -1;
+        grid-template-columns: minmax(0, 1fr);
+        grid-template-rows: subgrid;
+    }
+    #wm-content { grid-row: 2 / -1; }
+}
+#wm-sidebar .wm-site {
+    display: flex;
+    align-items: center;
+    flex-shrink: 0;
+    /* The compact drawer has no adjacent toolbar. Match its button, padding and divider. */
+    min-height: calc(36px + 2 * var(--wpds-dimension-gap-sm, 8px) + 1px);
+    box-sizing: border-box;
 }
 /* Keep the account controls visible while the destinations scroll in the drawer. */
 .wm-sidebar-modal .components-modal__content,
@@ -34,7 +57,7 @@
     .wm-sidebar-modal .wm-destinations { min-height: 80px; }
 }
 #wm-sidebar .wm-destinations { overflow: auto; }
-#wm-sidebar .wm-nav, #wm-admin {
+#wm-sidebar .wm-site, #wm-sidebar .wm-nav, #wm-admin {
     padding: var(--wpds-dimension-gap-sm, 8px) var(--wpds-dimension-gap-lg, 16px);
 }
 #wm-sidebar .wm-nav > button { width: 100%; }
@@ -65,7 +88,8 @@
 #wm-sidebar .wm-page-name .dashicons { flex-shrink: 0; }
 /* Core MenuItem uses inline-flex and a 160px minimum. Let Home labels fit beside their icons. */
 .wm-home-item .components-menu-item__item { display: block; min-width: 0; }
-#wm-sidebar .wm-item-title, .wm-home-item .components-menu-item__item, #wm-breadcrumbs span {
+#wm-sidebar .wm-site strong, #wm-sidebar .wm-item-title, .wm-home-item .components-menu-item__item,
+#wm-breadcrumbs span, #wm-breadcrumbs button {
     overflow: hidden;
     white-space: nowrap;
     text-overflow: ellipsis;
@@ -86,7 +110,9 @@
     border-block-end: 1px solid var(--wpds-color-stroke-surface-neutral, ButtonBorder);
     box-sizing: border-box;
 }
-#wm-breadcrumbs { flex: 1; min-width: 0; }
+/* Leave a readable path when the toolbar actions need to wrap. */
+#wm-breadcrumbs { flex: 1; min-width: min(25%, 16rem); }
+#wm-breadcrumbs button { display: block; min-width: 0; }
 #wm-content { flex: 1; overflow: auto; }
 #wm-content .wm-screen, #wm-content .wm-database {
     box-sizing: border-box;

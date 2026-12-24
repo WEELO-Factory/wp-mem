@@ -1053,6 +1053,10 @@ export function buildHelpTopics(options = {}) {
     });
 
     if (hasTransfer) {
+        const footerSteps = [
+            'Choose Trash next to Help at the bottom of the sidebar to see deleted items you can access.',
+            'Choose the WordPress logo next to the profile icon to open the dashboard (wp-admin).',
+        ];
         topics.push(
             canCreate
                 ? {
@@ -1072,10 +1076,10 @@ export function buildHelpTopics(options = {}) {
                           'tools',
                       ],
                       steps: [
-                          'Open the account menu using the profile icon and choose Import. Find Trash below Databases in the sidebar.',
+                          'Open the account menu using the profile icon and choose Import.',
                           'Import accepts Markdown (.md), plain text (.txt), CSV files (into databases with column type mapping), and Notion ZIP archives.',
                           'Use the page header actions to export an individual page or database view.',
-                          'Choose wp-admin at the bottom of the sidebar to open the WordPress dashboard.',
+                          ...footerSteps,
                       ],
                   }
                 : {
@@ -1085,8 +1089,7 @@ export function buildHelpTopics(options = {}) {
                       keywords: ['export', 'download', 'markdown', 'html', 'csv', 'trash', 'recover', 'tools'],
                       steps: [
                           'Use Export and history in the page header (or Export on a database) to download readable pages or database views.',
-                          'Choose Trash in the sidebar to view recoverable items you have permission to see.',
-                          'Choose wp-admin at the bottom of the sidebar to open the WordPress dashboard.',
+                          ...footerSteps,
                       ],
                   }
         );

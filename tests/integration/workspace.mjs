@@ -254,6 +254,9 @@ try {
     assert.equal(location.href, 'https://demo.invalid/notes/#/home');
     assert(document.body.classList.contains('wp-mem-ready'));
     assert.equal(q('#wm-admin [data-wm-switch="native"]').form, document.querySelector('#wp-mem-switch form'));
+    assert.equal(q('#wm-sidebar > .wm-site strong').textContent, config.siteName);
+    assert(q('#wm-admin [data-wm-switch="native"] svg'));
+    assert(q('#wm-admin [data-wm-action="trash"] .dashicons-trash'));
     assert(q('#wm-content').textContent.includes('Test'));
     assert(q('#wm-sidebar .components-button'));
     assert(q('#wm-content .components-card'));
