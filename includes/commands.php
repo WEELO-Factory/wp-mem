@@ -444,6 +444,19 @@ function wp_mem_commands_plain_text( $html ) {
 }
 
 /**
+ * Ignore empty editor paragraphs in the viewer's filtered body. An empty
+ * text excerpt alone could also mean media, a shortcode or a dynamic block.
+ */
+function wp_mem_commands_is_empty_draft( $status, $content ) {
+	if ( 'draft' !== $status ) {
+		return false;
+	}
+
+	$body = preg_replace( '~<!--\s*/?wp:paragraph\b.*?-->|</?(?:p|br)\b[^>]*>~is', '', $content );
+	return null !== $body && 1 === preg_match( '/^[\s\x{200B}\x{FEFF}]*$/u', html_entity_decode( $body, ENT_QUOTES | ENT_HTML5, 'UTF-8' ) );
+}
+
+/**
  * Case-insensitive substring check with multibyte fallback.
  *
  * @param string $haystack Text to search.
@@ -1034,23 +1047,24 @@ function wp_mem_commands_rest_search( WP_REST_Request $request ) {
 			}
 
 			$results[] = array(
-				'id'        => $kind . ':' . $post->ID,
-				'objectId'  => (int) $post->ID,
-				'pageId'    => (int) $post->ID,
-				'type'      => $kind,
-				'title'     => $title,
-				'snippet'   => wp_mem_commands_make_snippet( $plain_body, $query ),
-				'authorId'  => $author_id,
-				'author'    => $author_name,
-				'updatedAt' => $dates['iso'],
-				'date'      => $dates['ymd'],
-				'status'    => $post->post_status,
-				'context'   => $parent_context,
-				'route'     => array(
+				'id'           => $kind . ':' . $post->ID,
+				'objectId'     => (int) $post->ID,
+				'pageId'       => (int) $post->ID,
+				'type'         => $kind,
+				'title'        => $title,
+				'snippet'      => wp_mem_commands_make_snippet( $plain_body, $query ),
+				'isEmptyDraft' => wp_mem_commands_is_empty_draft( $post->post_status, $raw_body ),
+				'authorId'     => $author_id,
+				'author'       => $author_name,
+				'updatedAt'    => $dates['iso'],
+				'date'         => $dates['ymd'],
+				'status'       => $post->post_status,
+				'context'      => $parent_context,
+				'route'        => array(
 					'view' => 'read',
 					'id'   => (int) $post->ID,
 				),
-				'_ts'       => $dates['ts'],
+				'_ts'          => $dates['ts'],
 			);
 		}
 	}

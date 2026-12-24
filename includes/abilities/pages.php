@@ -1711,6 +1711,7 @@ function wp_mem_mcp_pages_document_output_schema(): array {
 		'title'             => wp_mem_mcp_string( 'Safe plain-text document title.' ),
 		'slug'              => wp_mem_mcp_string( 'URL slug (post_name).' ),
 		'canEdit'           => array( 'type' => 'boolean', 'description' => 'Whether the current user can edit this document.' ),
+		'hasShares'         => array( 'type' => 'boolean', 'description' => 'Active sharing grants or links, independent of WordPress roles, publication and resharing policy.' ),
 		'canNativeEdit'     => array( 'type' => 'boolean', 'description' => 'Whether the current user has native WordPress edit capability.' ),
 		'canDelete'         => array( 'type' => 'boolean', 'description' => 'Whether the current user can delete this document.' ),
 		'html'              => wp_mem_mcp_string( 'Sanitized rendered HTML visible to the current user.' ),

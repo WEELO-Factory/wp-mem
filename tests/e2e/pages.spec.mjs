@@ -231,6 +231,41 @@ test('#20 searches pages, publishes a draft via Quick Edit, and trashes and rest
     await expect(page.locator('#wm-tree [data-wm-action="tree-open"]', { hasText: 'Launch Draft' })).toBeVisible();
 });
 
+test('#20 shows draft sharing before collaboration loads and distinguishes edit access from Edit (#443, #445)', async ({ page, site }) => {
+    const id = await site.createPage('Handoff for review', paragraphBlock('Check the guide.'), { status: 'draft' });
+    const sharing = `/wp-mem/v1/sharing/pages/${id}`;
+    const gate = Promise.withResolvers();
+    await page.route(url => decodeURIComponent(url.href).includes(sharing), async route => {
+        await gate.promise;
+        await route.continue();
+    });
+    try {
+        await site.open(page, 'read/' + id);
+        await expect(page.locator('article')).toContainText('Draft · Not shared (visible to the owner and workspace editors)');
+        await expect(page.locator('.wm-access-level')).toHaveCount(0);
+    } finally {
+        gate.resolve();
+    }
+    await expect(page.locator('.wm-resharing-status')).toContainText('Resharing: Owner only');
+    await page.locator('#wm-page-actions').getByRole('button', { name: 'Share', exact: true }).click();
+    const dialog = page.getByRole('dialog', { name: 'Share page' });
+    await dialog.getByLabel('Access', { exact: true }).selectOption('edit');
+    await dialog.getByLabel('Email address').fill('reader@example.test');
+    await dialog.getByRole('button', { name: 'Grant access' }).click();
+    await expect(dialog).toContainText('reader · edit');
+    await dialog.getByRole('button', { name: 'Close', exact: true }).click();
+    await expect(page.locator('article')).toContainText('Draft · Shared');
+    await expect(page.locator('.wm-resharing-status')).toContainText('Resharing: Owner only');
+    const collaborator = await site.login('reader');
+    await site.open(collaborator, 'read/' + id);
+    const actions = collaborator.locator('#wm-page-actions');
+    await expect(actions.locator('.wm-access-level')).toHaveText('Can edit');
+    await expect(actions.getByText('Edit', { exact: true })).toHaveCount(1);
+    await expect(collaborator.locator('article')).toContainText('Draft · Shared');
+    await actions.getByRole('button', { name: 'Edit', exact: true }).click();
+    await expect(collaborator.getByLabel('Content', { exact: true })).toBeEditable();
+});
+
 test('#20 hides draft, private, and trashed pages from readers in workspace and frontend', async ({
     site,
 }) => {

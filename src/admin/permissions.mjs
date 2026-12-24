@@ -20,7 +20,7 @@ const LABELS = Object.freeze({
 	none: 'No access',
 	read: 'Read',
 	comment: 'Comment',
-	edit: 'Edit',
+	edit: 'Can edit',
 	manage: 'Manage',
 });
 

@@ -172,15 +172,15 @@ export function resharingStatusText(resharing) {
         return 'You can share up to ' + grantLevelLabel(resharing.maxGrantLevel || 'view');
     }
     if (resharing.mode === 'editors') {
-        return 'Sharing: Page editors (up to ' + grantLevelLabel(resharing.editorMaxLevel || 'view') + ')';
+        return 'Resharing: Page editors (up to ' + grantLevelLabel(resharing.editorMaxLevel || 'view') + ')';
     }
     if (resharing.mode === 'delegates') {
         const count = Array.isArray(resharing.delegates) ? resharing.delegates.length : 0;
         return count > 0
-            ? 'Sharing: Selected editors (' + count + ')'
-            : 'Sharing: Selected editors (none allowed)';
+            ? 'Resharing: Selected editors (' + count + ')'
+            : 'Resharing: Selected editors (none allowed)';
     }
-    return 'Sharing: Owner only';
+    return 'Resharing: Owner only';
 }
 
 export function delegateLimitNotice(resharing) {

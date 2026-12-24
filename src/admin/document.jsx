@@ -2,6 +2,7 @@ import { createPortal, useEffect, useLayoutEffect, useRef, useState } from '@wor
 import { Button, Flex, Icon, MenuItem, Notice, SearchControl, TextControl, TextareaControl } from '@wordpress/components';
 import { caution, check, chevronDown, chevronUp, closeSmall, copy, external, info, page as pageIcon, search } from '@wordpress/icons';
 import { useWorkspace, useResource, useEvent, Loading, FormDialog, post } from './ui.jsx';
+import { sharingLabel } from './tree.mjs';
 import {
     documentRoute,
     sanitizeHtmlToFragment,
@@ -493,7 +494,13 @@ function Reader({ page }) {
             {find && <Find target={body} inputRef={findInput} contentVersion={embeds} close={closeFind} />}
             <h1>{page.title || '(Untitled)'}</h1>
             <p>
-                {[page.postType === 'post' && 'Post', page.statusLabel, page.authorName, page.modifiedFormatted]
+                {[
+                    page.postType === 'post' && 'Post',
+                    page.statusLabel,
+                    sharingLabel(page, { detail: true }),
+                    page.authorName,
+                    page.modifiedFormatted,
+                ]
                     .filter(Boolean)
                     .join(' · ')}
             </p>
@@ -770,12 +777,15 @@ function Editor({ initial }) {
 }
 
 export function Document() {
-    const { app, route } = useWorkspace();
+    const { app, route, revision } = useWorkspace();
     const [initialRoute] = useState(route);
     const creating = initialRoute.view === 'new' || initialRoute.view === 'new-post';
     const createQuery =
         initialRoute.view === 'new-post' ? '?postType=post' : initialRoute.id ? '?parent=' + initialRoute.id : '';
-    const result = useResource('/document/' + (creating ? 'new' + createQuery : initialRoute.id));
+    const result = useResource(
+        '/document/' + (creating ? 'new' + createQuery : initialRoute.id),
+        initialRoute.view === 'read' ? revision : 0
+    );
     useEvent('document-changed', result.retry);
     const data = result.data;
     const mode = documentRoute({

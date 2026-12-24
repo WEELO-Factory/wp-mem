@@ -416,7 +416,7 @@ test('#355 UI resharing helpers clamp allowed grant levels and surface clear sta
     );
     assert.equal(
         resharingStatusText({ canShare: true, canManagePolicy: true, mode: 'editors', editorMaxLevel: 'view' }),
-        'Sharing: Page editors (up to Can view)'
+        'Resharing: Page editors (up to Can view)'
     );
     assert.match(
         delegateLimitNotice({ canShare: true, canManagePolicy: false, maxGrantLevel: 'view' }),

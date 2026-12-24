@@ -75,7 +75,7 @@ test('#355 allowing and withdrawing resharing enforces grant limits across open 
     // Owner delegates resharing on page A to editor (up to Can view) via Share dialog UI,
     // and allows editors on page B independently.
     await site.open(page, 'read/' + pageA);
-    await expect(page.locator('.wm-resharing-status')).toContainText('Sharing: Owner only');
+    await expect(page.locator('.wm-resharing-status')).toContainText('Resharing: Owner only');
     const ownerDialog = await openShareDialog(page);
     await ownerDialog.getByLabel('Who can reshare').selectOption('delegates');
     await ownerDialog.getByLabel('Eligible editor').selectOption('2');

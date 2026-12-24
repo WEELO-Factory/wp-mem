@@ -330,11 +330,12 @@ function wp_mem_tree_page_has_other_grants( $post, $user_id ) {
  * Published pages and pages authored by someone else go under 'shared'.
  * Owner-only private/draft/pending/future pages go under 'personal' until shared.
  *
- * @param WP_Post $post    Page post object.
- * @param int     $user_id Current user ID.
+ * @param WP_Post   $post       Page post object.
+ * @param int       $user_id    Current user ID.
+ * @param bool|null $has_shares Active grants or links, when already checked for Recent.
  * @return string 'personal'|'shared'
  */
-function wp_mem_tree_classify_section( $post, $user_id ) {
+function wp_mem_tree_classify_section( $post, $user_id, $has_shares = null ) {
 	if ( 'publish' === $post->post_status ) {
 		return 'shared';
 	}
@@ -343,7 +344,7 @@ function wp_mem_tree_classify_section( $post, $user_id ) {
 		return 'shared';
 	}
 
-	if ( wp_mem_tree_page_has_other_grants( $post, $user_id ) ) {
+	if ( $has_shares ?? wp_mem_tree_page_has_other_grants( $post, $user_id ) ) {
 		return 'shared';
 	}
 
@@ -615,17 +616,19 @@ function wp_mem_tree_resolve_recents( $recents, $readable, $user_id ) {
 			continue;
 		}
 
-		$post     = $readable[ $id ];
-		$stored[] = array(
+		$post       = $readable[ $id ];
+		$has_shares = wp_mem_tree_page_has_other_grants( $post, (int) $post->post_author );
+		$stored[]   = array(
 			'id'        => $id,
 			'visitedAt' => (int) $entry['visitedAt'],
 		);
-		$items[]  = array(
+		$items[]    = array(
 			'id'        => $id,
 			'postType'  => $post->post_type,
 			'title'     => wp_mem_tree_page_title( $post ),
 			'status'    => (string) $post->post_status,
-			'section'   => wp_mem_tree_classify_section( $post, $user_id ),
+			'section'   => wp_mem_tree_classify_section( $post, $user_id, $has_shares ),
+			'hasShares' => $has_shares,
 			'protected' => ! empty( $post->post_password ),
 			'visitedAt' => (int) $entry['visitedAt'],
 		);

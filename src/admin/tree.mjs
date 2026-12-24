@@ -7,6 +7,25 @@
 export const personalSectionNote =
     'Unshared drafts and private items. Site Administrators and Editors can still access them through their WordPress role.';
 
+// The Shared section also includes other authors' drafts visible through a WordPress role.
+export function sharingLabel(item, { detail = false } = {}) {
+    if (item.status === 'publish' || item.postType === 'wp_mem_record' || typeof item.hasShares !== 'boolean') return '';
+    if (detail && item.status === 'draft') {
+        return item.hasShares
+            ? 'Shared with others directly or by link'
+            : 'Not shared (visible to the owner and workspace editors)';
+    }
+    return item.hasShares ? 'Shared' : 'Not shared';
+}
+
+export function recentPageLabel(item) {
+    return [item.title || '(Untitled)', sharingLabel(item)].filter(Boolean).join(' · ');
+}
+
+export function recentPageControls(recents = [], onOpen) {
+    return recents.map((item) => ({ title: recentPageLabel(item), onClick: () => onOpen(item.id) }));
+}
+
 /**
  * Determine whether a keyboard event on a tree parent should expand or collapse its branch (#29).
  *
