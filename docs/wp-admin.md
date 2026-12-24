@@ -75,6 +75,7 @@ WordPress core has no built-in second-factor authentication. wp-mem integrates w
 
 - **Home**, **Search** and **Inbox** come first. **Create** groups **New page**, **New post**, **New database** and **Quick capture**. If your role allows just one action, it appears directly below Inbox. If you have no creation permissions, this section stays hidden.
 - **Favorites**, **Recent**, **Personal** and **Shared** appear when they have content. Recent starts collapsed. Hover over, focus or tap the circled **i** beside **Personal** to see who can access those items. **Team Wiki**, **Databases** and **Trash** follow the page lists.
+- Pages and posts use the same icons as in wp-admin. Long titles in the sidebar and on **Home** fit on one line. Hover over a shortened title to see it in full. Screen readers always get the full title.
 - The bottom row has a circled **?** for Help on the left, **wp-admin** in the middle and a profile icon on the right. Select the profile icon to open the account menu. Your display name and @username appear at the top, followed by account and security settings, import, workspace export, backup, administration, roles, guests, ownership transfer and sign-out. WordPress permissions determine which commands you see. **High contrast** is available inside **Account**.
 - Use the sidebar button or Ctrl/⌘ + \ to collapse the sidebar (this also works inside the embedded block editor when no form field, IME composition or menu/dialog is active).
 - In the reader, Code blocks provide accessible Copy and Wrap lines controls while preserving literal whitespace, and core Table styles render visible cell borders and padding. In the block editor, `Tab` and `Shift+Tab` move between Table cells and exit cleanly at the first and last cells.
@@ -88,6 +89,8 @@ WordPress core has no built-in second-factor authentication. wp-mem integrates w
 Use WordPress core components as shipped. Reach for `@wordpress/components` and `@wordpress/icons` first, and let WordPress supply the theme, sizing, interaction states and accessibility behavior. Use core props and composition before adding CSS or a new control. When a workflow needs a custom layout, document the gap and keep the controls inside it native.
 
 The workspace uses the host’s `wp.element` and `wp.components`. The settings toggle uses `ToggleControl` with a standard checkbox fallback. The dashboard switch uses a signed WordPress form so users can always reach the native dashboard, even if scripts fail.
+
+WordPress 7.2 maps legacy menu icon names to SVGs when it renders wp-admin. The workspace uses the same registry and renders each SVG once for reuse across rows. Earlier versions use the corresponding Dashicons. Home cards let the core `MenuItem` label shrink below its default minimum width so the title leaves room for the icon.
 
 The page hierarchy, embedded editor, board lanes and calendar grid need their own layout. Keep those rules in `assets/admin/frame.css` and use WordPress design tokens where available. See [Databases](databases.md) for DataViews, DataForm and support for earlier WordPress releases.
 

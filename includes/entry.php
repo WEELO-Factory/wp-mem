@@ -316,6 +316,29 @@ function wp_mem_entry_render_fallback_switch() {
 }
 
 /**
+ * Share the host's actual menu SVGs across rows. The menu keeps Dashicon
+ * names even when WordPress replaces them at render time (since 7.2).
+ */
+function wp_mem_entry_render_admin_icons() {
+	if ( ! method_exists( 'WP_Icons_Registry', 'get_admin_icon_name_for_dashicon' ) ) {
+		return;
+	}
+
+	$registry = WP_Icons_Registry::get_instance();
+	$icons    = array( 'admin-page', 'admin-post', 'admin-users', 'admin-settings', 'admin-home', 'search', 'trash', 'database', 'editor-table' );
+	echo '<svg id="wp-mem-admin-icons" width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false"><defs>';
+	foreach ( $icons as $slug ) {
+		$name = $registry->get_admin_icon_name_for_dashicon( 'dashicons-' . $slug );
+		$svg  = $name ? wp_get_icon( $name ) : '';
+		if ( '' !== $svg ) {
+			// phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Core renders the registered SVG, as in wp-admin/menu-header.php.
+			echo '<g id="wp-mem-icon-' . esc_attr( $slug ) . '">' . $svg . '</g>';
+		}
+	}
+	echo '</defs></svg>';
+}
+
+/**
  * Render the wp-mem workspace screen markup.
  *
  * Provide a server-rendered way to reach wp-admin even if scripts fail.
@@ -334,6 +357,7 @@ function wp_mem_entry_render_page() {
 		return;
 	}
 
+	wp_mem_entry_render_admin_icons();
 	echo '<div id="wp-mem-root"></div>';
 	echo '<div id="wp-mem-switch">';
 	if ( function_exists( 'has_action' ) && has_action( 'wp_mem_entry_switch_controls', 'wp_mem_switch_render_to_native_form' ) ) {
@@ -358,7 +382,7 @@ function wp_mem_entry_enqueue_assets() {
 	if ( ! is_file( $workspace ) ) {
 		return;
 	}
-	$style_deps = array( 'common', 'forms', 'buttons', 'wp-components', 'wp-block-library' );
+	$style_deps = array( 'dashicons', 'common', 'forms', 'buttons', 'wp-components', 'wp-block-library' );
 	$core_block_styles = array( 'wp-block-table', 'wp-block-table-theme', 'wp-block-code', 'wp-block-code-theme' );
 	$has_separate_block_styles = false;
 	foreach ( $core_block_styles as $core_block_style ) {

@@ -1,10 +1,12 @@
 import { createWorkspace } from './boot.mjs';
 import { Component, createRoot, useEffect, useLayoutEffect, useRef, useState } from '@wordpress/element';
+import { SVG } from '@wordpress/primitives';
 import {
     Button,
     Card,
     CardBody,
     CardHeader,
+    Dashicon,
     Dropdown,
     DropdownMenu,
     Flex,
@@ -20,29 +22,20 @@ import {
     backup,
     chevronDown,
     chevronRight,
-    cog,
     commentAuthorAvatar,
-    database,
     desktop,
     download,
     drawerLeft,
     help,
-    home,
     inbox,
     info,
     moreVertical,
-    page,
     pencil,
-    people,
-    postContent,
-    plus,
-    search,
     starEmpty,
     starFilled,
-    trash,
     upload,
 } from '@wordpress/icons';
-import { accountIdentity, creationActions, frameState, isWorkspaceEmpty } from './frame.mjs';
+import { accountIdentity, creationActions, frameState, isWorkspaceEmpty, itemIconName } from './frame.mjs';
 import { databaseAccessGuidance, sharedPageGuidance, shouldRouteSidebarToggle } from './commands.mjs';
 import {
     disclosureKeyAction,
@@ -86,6 +79,28 @@ function titleOf(item) {
     return item.title || '(Untitled)';
 }
 
+const adminIcons = document.getElementById('wp-mem-admin-icons');
+
+function adminIcon(name) {
+    const id = 'wp-mem-icon-' + name;
+    if (!adminIcons?.getElementById(id)) return <Dashicon icon={name} aria-hidden="true" />;
+    return <SVG viewBox="0 0 24 24"><use href={'#' + id} /></SVG>;
+}
+
+function itemIcon(postType) {
+    return adminIcon(itemIconName(postType));
+}
+
+function SidebarItem({ item, postType = item.postType, ...props }) {
+    const title = titleOf(item);
+    // Through WordPress 7.1, Button treats a single span as an icon-only button.
+    return (
+        <Button className="wm-page-name has-text" icon={itemIcon(postType)} title={title} {...props}>
+            <span className="wm-item-title">{title}</span>
+        </Button>
+    );
+}
+
 function PageTree({ pages, tree, current }) {
     const { app, collapsedBranches, toggleBranch, setPin, treeBusy } = useWorkspace();
     const { expanded = [], pins = [] } = tree.data;
@@ -93,7 +108,8 @@ function PageTree({ pages, tree, current }) {
     const byId = new Map(pages.map((item) => [item.id, item]));
     return sidebarRows({ pages, expanded, current, collapsed: collapsedBranches }).map(
         ({ id, depth, active, expanded: open }) => {
-            const title = titleOf(byId.get(id));
+            const item = byId.get(id);
+            const title = titleOf(item);
             const pinned = pins.includes(id);
             const hasChildren = parents.has(id);
             const toggle = () => toggleBranch(id, !open);
@@ -112,19 +128,15 @@ function PageTree({ pages, tree, current }) {
                             onClick={toggle}
                         />
                     )}
-                    <Button
-                        className="wm-page-name"
-                        icon={hasChildren ? undefined : byId.get(id).postType === 'post' ? postContent : page}
+                    <SidebarItem
+                        item={item}
                         data-wm-action="tree-open"
                         data-id={id}
                         data-wm-branch-id={hasChildren ? id : undefined}
                         data-wm-branch-open={hasChildren ? (open ? 'true' : 'false') : undefined}
-                        title={title}
                         isPressed={active}
                         onClick={() => app.go('read', id)}
-                    >
-                        <span>{title}</span>
-                    </Button>
+                    />
                     <Button
                         icon={pinned ? starFilled : starEmpty}
                         size="small"
@@ -192,9 +204,9 @@ function AccountMenu({ dismiss, canAdmin }) {
                         {config.canCreate && action('import', 'Import', upload)}
                         {config.canExportWorkspace && action('workspace-export', 'Export workspace', download)}
                         {config.canManageBackups && action('backup', 'Backup & restore', backup)}
-                        {canAdmin && action('admin', 'Administration', cog, true)}
-                        {action('roles', 'Roles & access', people, true)}
-                        {config.canManageGuests && action('guests', 'Guests', people, true)}
+                        {canAdmin && action('admin', 'Administration', adminIcon('admin-settings'), true)}
+                        {action('roles', 'Roles & access', adminIcon('admin-users'), true)}
+                        {config.canManageGuests && action('guests', 'Guests', adminIcon('admin-users'), true)}
                         {link('ownership-transfer', window.wpMemOwnershipConfig?.Dialog)}
                         {link('logout')}
                     </MenuGroup>
@@ -263,11 +275,23 @@ function Navigation({ dismiss }) {
     const sections = partitionPages(pages);
     const favorites = favoriteRows({ pinItems: tree.data?.pinItems, current });
     const recents = tree.data?.recents || [];
-    const row = (name, label, icon, handle, key = name, pressed = active === name) => (
-        <Button
-            key={key}
-            icon={icon}
+    const readItem = (item, pressed) => (
+        <SidebarItem
+            item={item}
             isPressed={pressed}
+            data-wm-action={'read-' + item.id}
+            data-id={item.id}
+            onClick={() => {
+                dismiss?.();
+                app.go('read', item.id);
+            }}
+        />
+    );
+    const row = (name, label, icon, handle) => (
+        <Button
+            key={name}
+            icon={icon}
+            isPressed={active === name}
             data-wm-action={name}
             onClick={() => {
                 dismiss?.();
@@ -279,9 +303,9 @@ function Navigation({ dismiss }) {
     );
     const create = creationActions(app.config, collections.data?.canCreate).map((id) => {
         switch (id) {
-            case 'new': return row(id, 'New page', plus);
-            case 'new-post': return row(id, 'New post', postContent);
-            case 'new-database': return row(id, 'New database', plus, () => open(id));
+            case 'new': return row(id, 'New page', itemIcon('page'));
+            case 'new-post': return row(id, 'New post', itemIcon('post'));
+            case 'new-database': return row(id, 'New database', itemIcon('wp_mem_db'), () => open(id));
             case 'capture': return row(id, 'Quick capture', pencil, () => open(id));
         }
     });
@@ -319,8 +343,8 @@ function Navigation({ dismiss }) {
                     className="wm-nav"
                 >
                     <strong>{app.config.siteName}</strong>
-                    {row('home', 'Home', home)}
-                    {row('search', 'Search', search, () => open('search'))}
+                    {row('home', 'Home', adminIcon('admin-home'))}
+                    {row('search', 'Search', adminIcon('search'), () => open('search'))}
                     {row('inbox', unread ? 'Inbox (' + unread + ')' : 'Inbox', inbox)}
                     {create.length === 1 && create[0]}
                 </Flex>
@@ -343,20 +367,7 @@ function Navigation({ dismiss }) {
                         >
                             {favorites.map((item) => (
                                 <Flex key={item.id} gap={0}>
-                                    <Button
-                                        className="wm-page-name"
-                                        icon={item.postType === 'post' ? postContent : page}
-                                        isPressed={item.active}
-                                        data-wm-action={'read-' + item.id}
-                                        data-id={item.id}
-                                        title={titleOf(item)}
-                                        onClick={() => {
-                                            dismiss?.();
-                                            app.go('read', item.id);
-                                        }}
-                                    >
-                                        <span>{titleOf(item)}</span>
-                                    </Button>
+                                    {readItem(item, item.active)}
                                     <Button
                                         icon={starFilled}
                                         size="small"
@@ -371,24 +382,11 @@ function Navigation({ dismiss }) {
                 )}
                 {recents.length > 0 && (
                     <PanelBody key="Recent" title="Recent" initialOpen={false}>
-                        <Flex
-                            direction="column"
-                            expanded={false}
-                            justify="flex-start"
-                            align="stretch"
-                            gap={0}
-                        >
-                            {recents.map((item) =>
-                                row(
-                                    'read-' + item.id,
-                                    titleOf(item),
-                                    item.postType === 'post' ? postContent : page,
-                                    () => app.go('read', item.id),
-                                    'read-' + item.id,
-                                    Boolean(current) && current === item.id
-                                )
-                            )}
-                        </Flex>
+                        {recents.map((item) => (
+                            <Flex key={item.id} gap={0}>
+                                {readItem(item, current === item.id)}
+                            </Flex>
+                        ))}
                     </PanelBody>
                 )}
                 <div id="wm-tree">
@@ -411,22 +409,19 @@ function Navigation({ dismiss }) {
                         </PanelBody>
                     )}
                 </div>
-                <div className="wm-nav">{row('wiki', 'Team Wiki', page)}</div>
+                <div className="wm-nav">{row('wiki', 'Team Wiki', itemIcon('page'))}</div>
                 <PanelBody title="Databases">
                     <Flex direction="column" expanded={false} justify="flex-start" align="stretch" gap={0}>
-                        {row('databases', 'All databases', database)}
+                        {row('databases', 'All databases', itemIcon('wp_mem_db'))}
                         {!collections.data && <Loading resource={collections} />}
                         {collections.data?.databases.map((db) => (
                             <Flex key={db.id} gap={0}>
-                                <Button
-                                    icon={database}
-                                    className="wm-page-name"
-                                    title={titleOf(db)}
+                                <SidebarItem
+                                    item={db}
+                                    postType="wp_mem_db"
                                     isPressed={active === 'database' && db.id === route.id}
                                     onClick={() => app.go('database', db.id)}
-                                >
-                                    <span>{titleOf(db)}</span>
-                                </Button>
+                                />
                                 {!!db.views?.length && (
                                     <DropdownMenu
                                         icon={moreVertical}
@@ -442,7 +437,7 @@ function Navigation({ dismiss }) {
                         ))}
                     </Flex>
                 </PanelBody>
-                <div className="wm-nav">{row('trash', 'Trash', trash, () => open('trash'))}</div>
+                <div className="wm-nav">{row('trash', 'Trash', adminIcon('trash'), () => open('trash'))}</div>
             </NavigableMenu>
             <Flex id="wm-admin" expanded={false} align="center" justify="space-between" gap={1}>
                 <Button
@@ -495,20 +490,20 @@ function Home() {
             </h1>
             <Flex justify="flex-start" wrap>
                 {app.config.canCreate && (
-                    <Button variant="primary" icon={plus} onClick={() => app.go('new')}>
+                    <Button variant="primary" icon={itemIcon('page')} onClick={() => app.go('new')}>
                         New page
                     </Button>
                 )}
                 {app.config.canCreatePost && (
                     <Button
                         variant={app.config.canCreate ? 'secondary' : 'primary'}
-                        icon={postContent}
+                        icon={itemIcon('post')}
                         onClick={() => app.go('new-post')}
                     >
                         New post
                     </Button>
                 )}
-                <Button variant="secondary" icon={search} onClick={() => open('search')}>
+                <Button variant="secondary" icon={adminIcon('search')} onClick={() => open('search')}>
                     Search workspace
                 </Button>
             </Flex>
@@ -546,7 +541,9 @@ function Home() {
                             {items.slice(0, 6).map((item) => (
                                 <MenuItem
                                     key={item.id}
-                                    icon={db ? database : page}
+                                    className="wm-home-item"
+                                    title={titleOf(item)}
+                                    icon={itemIcon(db ? 'wp_mem_db' : item.postType)}
                                     data-id={item.id}
                                     onClick={() => app.go(db ? 'database' : 'read', item.id)}
                                 >

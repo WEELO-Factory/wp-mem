@@ -11,6 +11,10 @@ function treeRow(page, title) {
     return page.locator('#wm-tree [data-wm-action="tree-open"]').filter({ hasText: new RegExp(`^${title}$`) });
 }
 
+function adminIcon(slug) {
+    return `svg[aria-hidden="true"] use[href="#wp-mem-icon-${slug}"]`;
+}
+
 async function reloadWorkspace(page) {
     await page.reload();
     await expect(page.locator('#wm-sidebar')).toBeVisible();
@@ -63,6 +67,8 @@ test('#29 orders workspace navigation and keeps a single permission-aware accoun
     const toggle = nav.locator('#wp-mem-account-control');
     await expect(toggle).toHaveAttribute('aria-expanded', 'false');
     const menu = await openAccountMenu(page);
+    await expect(menu.locator('[data-wm-action="admin"]').locator(adminIcon('admin-settings'))).toBeVisible();
+    await expect(menu.locator('[data-wm-action="roles"]').locator(adminIcon('admin-users'))).toBeVisible();
     await expect(menu.getByRole('group', { name: 'admin - @admin' })).toBeVisible();
     await expect(menu.getByText('admin - @admin', { exact: true })).toBeVisible();
     await expect(menu.getByRole('menuitem')).toHaveText([
@@ -544,6 +550,49 @@ test('#30 moves Personal pages to Shared on live share links, honors independent
 
 // #31 — Pin frequently used pages
 
+test('#31 pinned pages and posts keep their wp-admin icons in every sidebar list and on Home', async ({ page, site }) => {
+    const pageId = await site.createPage('Planning guide');
+    await site.createPage('Milestones', '', { parent: pageId });
+    const { id: postId } = await site.post('/wp/v2/posts', { title: 'Release notes', status: 'draft' });
+    for (const id of [pageId, postId]) {
+        await site.post('/wp-mem/v1/tree/pin', { pageId: id, pinned: true });
+        await site.post('/wp-mem/v1/tree/visit', { pageId: id });
+    }
+    await site.post('/wp-mem/v1/databases', { title: 'Publishing plan', visibility: 'workspace' });
+    await site.open(page);
+    const nav = page.locator('#wm-sidebar');
+    const home = page.locator('#wm-content');
+    await expandRecent(page);
+    for (const [title, type, icon] of [
+        ['Planning guide', 'page', 'admin-page'],
+        ['Release notes', 'post', 'admin-post'],
+    ]) {
+        const glyph = adminIcon(icon);
+        await expect(nav.getByRole('button', { name: 'New ' + type, exact: true }).locator(glyph)).toBeVisible();
+        await expect(nav.getByRole('button', { name: title, exact: true }).locator(glyph)).toHaveCount(3);
+        await expect(home.getByRole('menuitem', { name: title, exact: true }).locator(glyph)).toHaveCount(3);
+    }
+    for (const title of ['New database', 'All databases', 'Publishing plan']) {
+        await expect(nav.getByRole('button', { name: title, exact: true }).locator(adminIcon('database'))).toBeVisible();
+    }
+
+    // Compare the actual artwork. WordPress 7.2 maps legacy names to SVGs when rendering wp-admin.
+    const paths = (selector) => page.locator(selector + ' svg path').evaluateAll(
+        (nodes) => nodes.map((node) => node.getAttribute('d'))
+    );
+    const menus = { pages: 'admin-page', posts: 'admin-post', users: 'admin-users', settings: 'admin-settings' };
+    const icons = {};
+    for (const [menu, slug] of Object.entries(menus)) {
+        icons[menu] = await paths('#wp-mem-icon-' + slug);
+        expect(icons[menu].length).toBeGreaterThan(0);
+    }
+    await nav.locator('[data-wm-switch="native"]').click();
+    await expect(page.locator('#adminmenu')).toBeVisible();
+    for (const menu of Object.keys(menus)) {
+        expect(await paths('#menu-' + menu + ' .wp-menu-image')).toEqual(icons[menu]);
+    }
+});
+
 test('#31 pins and unpins favorites in order, opens from Favorites, and isolates pins per user', async ({
     page,
     site,
@@ -715,10 +764,9 @@ test('#31 pins database records in Favorites across reloads, unpins by keyboard,
 
     const favPanel = sidebarPanel(page, 'Favorites');
     await expect(favPanel.locator('[data-wm-action^="read-"]')).toHaveText(['Ops Handbook', 'Escalation Alpha']);
-    await expect(favPanel.getByRole('button', { name: 'Escalation Alpha', exact: true })).toHaveAttribute(
-        'aria-pressed',
-        'true'
-    );
+    const pinnedRecord = favPanel.getByRole('button', { name: 'Escalation Alpha', exact: true });
+    await expect(pinnedRecord.locator(adminIcon('editor-table'))).toBeVisible();
+    await expect(pinnedRecord).toHaveAttribute('aria-pressed', 'true');
 
     // Reloading the workspace keeps the pinned record in Favorites in order and keeps it out of the page tree.
     await reloadWorkspace(page);
@@ -858,6 +906,74 @@ async function expandRecent(page) {
     const toggle = sidebarPanel(page, 'Recent').getByRole('button', { name: 'Recent', exact: true });
     await expect(toggle).toHaveAttribute('aria-expanded', 'false');
     await toggle.click();
+}
+
+for (const compact of [false, true]) {
+    const layout = compact ? 'compact drawer' : 'desktop sidebar';
+    test(`#32 long Recent titles stay within their rows in the ${layout}`, async ({ page, site }) => {
+        const titles = [
+            'Quarterly planning notes for the engineering and customer support teams',
+            'Partner onboarding checklist and follow-up questions for the next workshop',
+            'Roadmap',
+            'InternationalProductDevelopmentAndOperationsTeamWeeklyHandoff',
+            'Customer research interviews and recommendations for next quarter',
+            'Release readiness review and communications plan for the upcoming launch, including escalation paths, ' +
+                'contacts for every region and a checklist for handling customer requests during the rollout',
+        ];
+        for (const title of titles.toReversed()) {
+            const pageId = await site.createPage(title, '', title === titles.at(-1) ? { status: 'draft' } : {});
+            await site.post('/wp-mem/v1/tree/visit', { pageId });
+            if (title === titles[0]) await site.post('/wp-mem/v1/tree/pin', { pageId, pinned: true });
+        }
+        const database = 'Editorial calendar and assignments across all regional publications';
+        await site.post('/wp-mem/v1/databases', { title: database, visibility: 'workspace' });
+        await site.open(page);
+        if (compact) await page.setViewportSize({ width: 320, height: 640 });
+        const home = page.locator('#wm-content');
+        const lastTitle = titles.at(-1);
+        const visited = home.getByRole('menuitem', { name: lastTitle, exact: true }).first();
+        await expect(visited).toBeVisible();
+        expect(await home.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+        await expect(visited).toHaveAttribute('title', lastTitle);
+        await expect(visited.getByText(lastTitle, { exact: true })).toHaveCSS('text-overflow', 'ellipsis');
+        if (compact) await page.locator('#wm-toggle').click();
+        await expandRecent(page);
+        const recent = sidebarPanel(page, 'Recent');
+        const rows = recent.locator('[data-wm-action^="read-"]');
+        await expect(rows).toHaveText(titles);
+        const sharedHeight = await treeRow(page, titles[0]).evaluate((button) => button.offsetHeight);
+        const sizes = await rows.evaluateAll((buttons) => buttons.map((button) => ({
+            height: button.offsetHeight,
+            overflow: button.scrollHeight > button.clientHeight || button.scrollWidth > button.clientWidth,
+        })));
+        expect(sizes).toEqual(titles.map(() => ({ height: sharedHeight, overflow: false })));
+        const labelStarts = await rows.locator('.wm-item-title').evaluateAll((labels) =>
+            labels.map((label) => label.getBoundingClientRect().left)
+        );
+        expect(labelStarts).toEqual(titles.map(() => labelStarts[0]));
+        const last = await rows.last().boundingBox();
+        const personal = await sidebarPanel(page, 'Personal').boundingBox();
+        expect(last.y + last.height).toBeLessThanOrEqual(personal.y);
+
+        for (const [section, title] of [
+            ['Recent', titles[0]], ['Favorites', titles[0]], ['Shared', titles[0]],
+            ['Personal', titles.at(-1)], ['Databases', database],
+        ]) {
+            const button = sidebarPanel(page, section).getByRole('button', { name: title, exact: true });
+            await expect(button).toHaveAttribute('title', title);
+            const label = button.getByText(title, { exact: true });
+            await expect(label).toHaveCSS('white-space', 'nowrap');
+            await expect(label).toHaveCSS('text-overflow', 'ellipsis');
+            expect(await label.evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true);
+        }
+        const second = recent.getByRole('button', { name: titles[1], exact: true });
+        await rows.first().press('ArrowDown');
+        await expect(second).toBeFocused();
+        await page.keyboard.press('Enter');
+        await expect(page.locator('#wm-content h1')).toHaveText(titles[1]);
+        if (compact) await expect(page.locator('#wm-sidebar')).toHaveCount(0);
+        else await expect(second).toHaveAttribute('aria-pressed', 'true');
+    });
 }
 
 test('#32 tracks visited pages in Recent without duplicates, reopens them, persists, and isolates per user', async ({

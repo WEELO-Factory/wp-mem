@@ -149,6 +149,7 @@ foreach ( array( '6.2', '7.2' ) as $version ) {
 	wp_mem_entry_enqueue_assets();
 	$deps = $GLOBALS['scripts']['wp-mem-workspace'];
 	$styles = $GLOBALS['style_deps']['wp-mem-frame'];
+	expect( in_array( 'dashicons', $styles, true ), 'The frontend workspace needs the admin icon font' );
 	foreach ( array( 'wp-block-code', 'wp-block-table' ) as $handle ) {
 		expect( ( '7.2' === $version ) === in_array( $handle, $styles, true ), 'Use separate block styles only when registered' );
 	}

@@ -62,7 +62,10 @@
     text-align: start;
 }
 #wm-sidebar .wm-page-name { min-width: 0; flex: 1; }
-#wm-sidebar .wm-page-name span, #wm-breadcrumbs span {
+#wm-sidebar .wm-page-name .dashicons { flex-shrink: 0; }
+/* Core MenuItem uses inline-flex and a 160px minimum. Let Home labels fit beside their icons. */
+.wm-home-item .components-menu-item__item { display: block; min-width: 0; }
+#wm-sidebar .wm-item-title, .wm-home-item .components-menu-item__item, #wm-breadcrumbs span {
     overflow: hidden;
     white-space: nowrap;
     text-overflow: ellipsis;
