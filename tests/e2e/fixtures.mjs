@@ -64,6 +64,7 @@ async function serve({}, use, info) {
             state,
             emulateWordPressCom: () => writeFileSync(join(state, 'wordpress.com'), ''),
             splitPageCreateCapability: () => writeFileSync(join(state, 'split-page-create'), ''),
+            denySelfEdit: () => writeFileSync(join(state, 'deny-self-edit'), ''),
         });
     } finally {
         php.kill();

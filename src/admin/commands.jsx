@@ -1174,12 +1174,13 @@ function Search() {
 }
 
 function Help() {
-    const { app, close, header, route } = useWorkspace();
+    const { app, appearance, close, header, route } = useWorkspace();
     const pageAccess = usePageAccess();
     const [q, set] = useState('');
     const searchRef = useRef();
     const topics = buildHelpTopics({
         ...app.config,
+        canSetAppearance: Boolean(appearance),
         isMac: /Mac/.test(navigator.platform),
         pageContext: buildHelpPageContext({ route, header, pageAccess }),
     });

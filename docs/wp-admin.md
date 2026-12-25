@@ -62,6 +62,14 @@ A valid local return link takes precedence, including an invitation or discussio
 
 Through WordPress.com MCP, use `wp-mem/get-workspace-settings` and `wp-mem/update-workspace-settings` for the site’s `defaultMode`. Use `wp-mem/get-account` and `wp-mem/update-account` for your own `openingPreference`. Set it to `default` to follow the site again.
 
+## Choose the workspace appearance
+
+Open **Appearance** in the center of the sidebar footer. **System** follows your device, including changes while you work. Choose **Light** or **Dark** to keep one appearance. WordPress saves the choice for your account on this site.
+
+The setting applies to the workspace and its embedded editor. Changing it keeps your draft open and leaves the published page, media and standalone WordPress dashboard unchanged. **High contrast** in Account, increased system contrast and forced colors take priority. Your chosen appearance returns when you turn those settings off.
+
+Through WordPress.com MCP, read `appearance` with `wp-mem/get-account` and pass `{"appearance":"dark"}`, `{"appearance":"light"}` or `{"appearance":"system"}` to `wp-mem/update-account`.
+
 ## Second-factor sign-in
 
 WordPress core has no built-in second-factor authentication. wp-mem integrates with the maintained official [Two Factor](https://wordpress.org/plugins/two-factor/) WordPress feature plugin (tested against `two-factor` 0.17.0, GPL-2.0-or-later) rather than bundling its own cryptography or login override.
@@ -76,7 +84,7 @@ WordPress core has no built-in second-factor authentication. wp-mem integrates w
 - **Home**, **Search** and **Inbox** come first. **Create** groups **New page**, **New post**, **New database** and **Quick capture**. If your role allows just one action, it appears directly below Inbox. If you have no creation permissions, this section stays hidden.
 - **Favorites**, **Recent**, **Personal** and **Shared** appear when they have content. Recent starts collapsed. Hover over, focus or tap the circled **i** beside **Personal** to see who can access those items. **Team Wiki** and **Databases** follow the page lists.
 - Pages and posts use the same icons as in wp-admin. Long titles in the sidebar and on **Home** fit on one line. Hover over a shortened title to see it in full. Screen readers always get the full title.
-- The site name stays at the top as you scroll. At the bottom, the profile icon and WordPress logo are on the left, with **Help** and **Trash** on the right. Select the WordPress logo to open **wp-admin**.
+- The site name stays at the top as you scroll. At the bottom, the profile icon and WordPress logo are on the left, **Appearance** is in the center, and **Help** and **Trash** are on the right. Select the WordPress logo to open **wp-admin**.
 - Select the profile icon to open the account menu. Your display name and @username appear at the top, followed by account and security settings, import, workspace export, backup, administration, roles, guests, ownership transfer and sign-out. WordPress permissions determine which commands you see. **High contrast** is available inside **Account**.
 - Use the sidebar button or Ctrl/⌘ + \ to collapse the sidebar (this also works inside the embedded block editor when no form field, IME composition or menu/dialog is active).
 - In the reader, Code blocks provide accessible Copy and Wrap lines controls while preserving literal whitespace, and core Table styles render visible cell borders and padding. In the block editor, `Tab` and `Shift+Tab` move between Table cells and exit cleanly at the first and last cells.

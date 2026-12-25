@@ -17,6 +17,10 @@ if ( ! defined( 'WP_MEM_MODE_OPTION' ) ) {
 	define( 'WP_MEM_MODE_OPTION', 'wp_mem_admin_mode' );
 }
 
+if ( ! defined( 'WP_MEM_APPEARANCE_OPTION' ) ) {
+	define( 'WP_MEM_APPEARANCE_OPTION', 'wp_mem_appearance' );
+}
+
 if ( ! defined( 'WP_MEM_ACCOUNT_DISPLAY_NAME_MAX_LENGTH' ) ) {
 	define( 'WP_MEM_ACCOUNT_DISPLAY_NAME_MAX_LENGTH', 250 );
 }
@@ -28,6 +32,15 @@ if ( ! defined( 'WP_MEM_ACCOUNT_DISPLAY_NAME_MAX_LENGTH' ) ) {
  */
 function wp_mem_account_supported_preferences() {
 	return array( 'default', 'workspace', 'native' );
+}
+
+/**
+ * Return the supported personal workspace appearance values.
+ *
+ * @return string[]
+ */
+function wp_mem_account_supported_appearances() {
+	return array( 'light', 'dark', 'system' );
 }
 
 /**
@@ -167,6 +180,11 @@ function wp_mem_account_resolve_preference( $stored, $site_default = 'workspace'
 	);
 }
 
+/** Treat missing and unrecognized stored values as the device default. */
+function wp_mem_account_resolve_appearance( $stored ) {
+	return in_array( $stored, wp_mem_account_supported_appearances(), true ) ? $stored : 'system';
+}
+
 /**
  * Classify any disallowed input field on a personal account update.
  *
@@ -176,7 +194,7 @@ function wp_mem_account_resolve_preference( $stored, $site_default = 'workspace'
  * @return array{code: string, message: string, status: int}|null Null when allowed.
  */
 function wp_mem_account_disallowed_field_error( $key ) {
-	if ( 'displayName' === $key || 'openingPreference' === $key ) {
+	if ( 'displayName' === $key || 'openingPreference' === $key || 'appearance' === $key ) {
 		return null;
 	}
 
@@ -243,17 +261,18 @@ function wp_mem_account_disallowed_field_error( $key ) {
  * leaves the original account state completely intact.
  *
  * @param array $current Current account snapshot:
- *     { userId: int, canRead: bool, displayName: string, storedPreference: mixed, siteDefault: string }
+ *     { userId: int, canRead: bool, displayName: string, storedPreference: mixed, storedAppearance?: mixed, siteDefault: string }
  * @param array $input   Caller-supplied update fields.
- * @return array{ok: bool, status?: int, code?: string, message?: string, changed?: array{displayName: bool, openingPreference: bool}, account: array}
+ * @return array{ok: bool, status?: int, code?: string, message?: string, changed?: array{displayName: bool, openingPreference: bool, appearance: bool}, account: array}
  */
 function wp_mem_account_apply_update( array $current, array $input ) {
-	$user_id      = isset( $current['userId'] ) ? (int) $current['userId'] : 0;
-	$can_read     = ! empty( $current['canRead'] );
-	$orig_name    = isset( $current['displayName'] ) && is_string( $current['displayName'] ) ? $current['displayName'] : '';
-	$orig_stored  = array_key_exists( 'storedPreference', $current ) ? $current['storedPreference'] : '';
-	$site_default = isset( $current['siteDefault'] ) && 'native' === $current['siteDefault'] ? 'native' : 'workspace';
-	$orig_pref    = wp_mem_account_resolve_preference( $orig_stored, $site_default );
+	$user_id         = isset( $current['userId'] ) ? (int) $current['userId'] : 0;
+	$can_read        = ! empty( $current['canRead'] );
+	$orig_name       = isset( $current['displayName'] ) && is_string( $current['displayName'] ) ? $current['displayName'] : '';
+	$orig_stored     = array_key_exists( 'storedPreference', $current ) ? $current['storedPreference'] : '';
+	$orig_appearance = wp_mem_account_resolve_appearance( $current['storedAppearance'] ?? null );
+	$site_default    = isset( $current['siteDefault'] ) && 'native' === $current['siteDefault'] ? 'native' : 'workspace';
+	$orig_pref       = wp_mem_account_resolve_preference( $orig_stored, $site_default );
 
 	$original = array(
 		'userId'            => $user_id,
@@ -262,6 +281,7 @@ function wp_mem_account_apply_update( array $current, array $input ) {
 		'effectiveMode'     => $orig_pref['effectiveMode'],
 		'siteDefaultMode'   => $orig_pref['siteDefaultMode'],
 		'usesSiteDefault'   => $orig_pref['usesSiteDefault'],
+		'appearance'        => $orig_appearance,
 	);
 
 	if ( $user_id <= 0 || ! $can_read ) {
@@ -287,14 +307,15 @@ function wp_mem_account_apply_update( array $current, array $input ) {
 		}
 	}
 
-	$has_name = array_key_exists( 'displayName', $input );
-	$has_pref = array_key_exists( 'openingPreference', $input );
-	if ( ! $has_name && ! $has_pref ) {
+	$has_name       = array_key_exists( 'displayName', $input );
+	$has_pref       = array_key_exists( 'openingPreference', $input );
+	$has_appearance = array_key_exists( 'appearance', $input );
+	if ( ! $has_name && ! $has_pref && ! $has_appearance ) {
 		return array(
 			'ok'      => false,
 			'status'  => 400,
 			'code'    => 'wp_mem_account_empty_update',
-			'message' => 'Provide displayName or openingPreference to update.',
+			'message' => 'Provide displayName, openingPreference, or appearance to update.',
 			'account' => $original,
 		);
 	}
@@ -329,6 +350,17 @@ function wp_mem_account_apply_update( array $current, array $input ) {
 		$next_stored = 'default' === $validated_pref['value'] ? '' : $validated_pref['value'];
 	}
 
+	if ( $has_appearance && ! in_array( $input['appearance'], wp_mem_account_supported_appearances(), true ) ) {
+		return array(
+			'ok'      => false,
+			'code'    => 'wp_mem_account_invalid_appearance',
+			'message' => 'Appearance must be light, dark, or system.',
+			'status'  => 400,
+			'account' => $original,
+		);
+	}
+	$next_appearance = $input['appearance'] ?? $orig_appearance;
+
 	$resolved_next = wp_mem_account_resolve_preference( $next_stored, $site_default );
 
 	return array(
@@ -336,6 +368,7 @@ function wp_mem_account_apply_update( array $current, array $input ) {
 		'changed' => array(
 			'displayName'       => $has_name && $next_name !== $orig_name,
 			'openingPreference' => $has_pref && $resolved_next['openingPreference'] !== $orig_pref['openingPreference'],
+			'appearance'        => $has_appearance && $next_appearance !== $orig_appearance,
 		),
 		'account' => array(
 			'userId'            => $user_id,
@@ -344,6 +377,7 @@ function wp_mem_account_apply_update( array $current, array $input ) {
 			'effectiveMode'     => $resolved_next['effectiveMode'],
 			'siteDefaultMode'   => $resolved_next['siteDefaultMode'],
 			'usesSiteDefault'   => $resolved_next['usesSiteDefault'],
+			'appearance'        => $next_appearance,
 		),
 	);
 }
@@ -370,6 +404,13 @@ function wp_mem_account_evaluate_preference( array $args ) {
 	$stored       = array_key_exists( 'stored', $args ) ? $args['stored'] : null;
 	$site_default = isset( $args['siteDefault'] ) && is_string( $args['siteDefault'] ) ? $args['siteDefault'] : 'workspace';
 	return wp_mem_account_resolve_preference( $stored, $site_default );
+}
+
+/** Read only the site-prefixed option. get_user_option() would fall back to a network value. */
+function wp_mem_account_get_appearance( $user_id ) {
+	global $wpdb;
+	$stored = $user_id > 0 ? get_user_meta( $user_id, $wpdb->get_blog_prefix() . WP_MEM_APPEARANCE_OPTION, true ) : '';
+	return wp_mem_account_resolve_appearance( $stored );
 }
 
 /**
@@ -473,6 +514,7 @@ function wp_mem_account_format_payload( WP_User $user ) {
 		'effectiveMode'     => $pref_state['effectiveMode'],
 		'siteDefaultMode'   => $pref_state['siteDefaultMode'],
 		'usesSiteDefault'   => $pref_state['usesSiteDefault'],
+		'appearance'        => wp_mem_account_get_appearance( (int) $user->ID ),
 		'scope'             => 'self-site',
 		'handoff'           => array(
 			'profileUrl'                => $profile_url,
@@ -538,7 +580,7 @@ function wp_mem_account_get_for_current_user() {
  *
  * Shared by both the workspace REST endpoint and the WordPress.com MCP ability.
  *
- * @param array $input Caller-supplied fields (only displayName and/or openingPreference).
+ * @param array $input Caller-supplied fields (only displayName, openingPreference, and/or appearance).
  * @return array<string, mixed>|WP_Error
  */
 function wp_mem_account_update_for_current_user( array $input ) {
@@ -566,6 +608,7 @@ function wp_mem_account_update_for_current_user( array $input ) {
 			'canRead'          => true,
 			'displayName'      => (string) $user->display_name,
 			'storedPreference' => $stored,
+			'storedAppearance' => wp_mem_account_get_appearance( $user_id ),
 			'siteDefault'      => $site_default,
 		),
 		$input
@@ -601,6 +644,18 @@ function wp_mem_account_update_for_current_user( array $input ) {
 
 	if ( array_key_exists( 'openingPreference', $input ) ) {
 		wp_mem_account_persist_preference( $user_id, $next_account['openingPreference'] );
+	}
+
+	if ( $evaluation['changed']['appearance'] ) {
+		$appearance = $next_account['appearance'];
+		// WordPress also returns false when another request already saved this choice.
+		if ( ! update_user_option( $user_id, WP_MEM_APPEARANCE_OPTION, $appearance, false ) && wp_mem_account_get_appearance( $user_id ) !== $appearance ) {
+			return new WP_Error(
+				'wp_mem_account_appearance_update_failed',
+				__( 'Could not save appearance preference.', 'wp-mem' ),
+				array( 'status' => 500 )
+			);
+		}
 	}
 
 	$refreshed = get_userdata( $user_id );
