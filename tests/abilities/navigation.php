@@ -1724,7 +1724,7 @@ mcp_assert( str_contains( $import_steps, 'WordPress logo next to the profile ico
 
 $wiki_search = mcp_call( 'get-workspace-help', array( 'query' => 'wiki' ) );
 mcp_assert( 1 === $wiki_search['total'] && 'wiki' === $wiki_search['topics'][0]['id'], '#39 search for wiki finds team wiki topic' );
-mcp_assert( str_contains( implode( ' ', $wiki_search['topics'][0]['steps'] ), 'Team Wiki above Databases' ), '#39 help points directly to Team Wiki in the sidebar' );
+mcp_assert( str_contains( implode( ' ', $wiki_search['topics'][0]['steps'] ), 'Team Wiki below Inbox' ), '#39 help points directly to Team Wiki in the sidebar' );
 mcp_assert( in_array( 'wp-mem/review-wiki-page', $wiki_search['topics'][0]['registeredAbilities'], true ), '#39 editor wiki help includes review-wiki-page ability' );
 
 $step_search = mcp_call( 'get-workspace-help', array( 'query' => 'column type mapping' ) );

@@ -82,6 +82,109 @@ mcp_assert( 'private' === get_post_status( $draft_id ), '#20 private status must
 wp_set_current_user( 3 );
 mcp_denied( 'get-document', array( 'pageId' => $draft_id ), 403 );
 
+// #20 A site-wide audience never grants editing, bypasses guests, or exposes public REST.
+wp_set_current_user( 1 );
+foreach ( array( 'create-document', 'update-document' ) as $operation ) {
+	$schema = wp_get_ability( 'wp-mem/' . $operation )->get_input_schema();
+	mcp_assert( array( 'private', 'internal', 'public' ) === ( $schema['properties']['visibility']['enum'] ?? null ), 'Discover all three document audiences.' );
+}
+$team_page = mcp_call( 'create-document', array( 'title' => 'BranchRoster20', 'visibility' => 'internal' ) );
+$team_id   = $team_page['id'];
+$team_ref  = array( 'pageId' => $team_id );
+mcp_assert( 'draft' === $team_page['status'] && 'internal' === $team_page['visibility'] && ! $team_page['isPublic'], 'Selecting Internal must leave the draft unpublished.' );
+wp_set_current_user( 3 );
+mcp_denied( 'get-document', $team_ref, 403 );
+wp_set_current_user( 1 );
+$team_page = mcp_call( 'update-document', $team_ref + array( 'status' => 'publish' ) );
+mcp_assert( 'internal' === $team_page['visibility'] && ! $team_page['isPublic'] && 'private' === get_post_status( $team_id ), 'Internal needs a non-public WordPress backing status.' );
+$bad_visibility = new WP_REST_Request( 'POST', '/wp/v2/pages/' . $team_id );
+$bad_visibility->set_body_params( array( 'status' => 'publish', 'meta' => array( '_wp_mem_audience' => 'unknown' ) ) );
+mcp_assert( 400 === rest_do_request( $bad_visibility )->get_status() && wp_mem_is_internal_document( get_post( $team_id ) ), 'Invalid REST visibility cannot change the status before validation.' );
+mcp_assert( 'shared' === wp_mem_tree_classify_section( get_post( $team_id ), 1 ), 'An internal document belongs in Shared for its owner.' );
+mcp_denied( 'update-document', $team_ref + array( 'visibility' => 'internal', 'public' => true ), 400 );
+mcp_denied( 'create-document', array( 'visibility' => 'internal', 'initialAccess' => 'private' ), 400 );
+wp_set_current_user( 3 );
+$member_page = mcp_call( 'get-document', $team_ref );
+mcp_assert( ! $member_page['canEdit'] && 'internal' === $member_page['visibility'], 'Subscriber must receive only read access.' );
+mcp_assert( in_array( $team_id, array_column( mcp_call( 'get-tree' )['pages'], 'id' ), true ), 'Subscriber must see the page in navigation.' );
+$team_search = mcp_call( 'search-workspace', array( 'q' => 'BranchRoster20' ) );
+mcp_assert( array( $team_id ) === array_column( $team_search['results'], 'pageId' ), 'Internal page must be searchable by site members.' );
+mcp_denied( 'update-document', $team_ref + array( 'visibility' => 'public' ), 403 );
+mcp_denied( 'get-document', array( 'pageId' => $draft_id ), 403 );
+update_user_option( 3, WP_MEM_GUEST_ACCOUNT_OPTION, 1 );
+mcp_assert( wp_mem_guest_is_scoped_guest( 3 ), 'Guest fixture must be page-scoped.' );
+mcp_denied( 'get-document', $team_ref, 403 );
+mcp_assert( 0 === mcp_call( 'search-workspace', array( 'q' => 'BranchRoster20' ) )['total'], 'Scoped guests must not find Internal pages.' );
+wp_set_current_user( 1 );
+$team_grant = mcp_call( 'grant-page-access', $team_ref + array( 'userId' => 3, 'level' => 'edit' ) );
+wp_set_current_user( 3 );
+mcp_assert( mcp_call( 'get-document', $team_ref )['canEdit'], 'A direct guest grant still applies.' );
+mcp_denied( 'update-document', $team_ref + array( 'visibility' => 'public' ), 403 );
+wp_set_current_user( 1 );
+mcp_call( 'revoke-page-grant', $team_ref + array( 'grantId' => $team_grant['grants'][0]['id'] ) );
+wp_set_current_user( 3 );
+mcp_denied( 'get-document', $team_ref, 403 );
+delete_user_option( 3, WP_MEM_GUEST_ACCOUNT_OPTION );
+wp_set_current_user( 0 );
+mcp_assert( 401 === rest_do_request( new WP_REST_Request( 'GET', '/wp/v2/pages/' . $team_id ) )->get_status(), 'Anonymous REST must reject internal content.' );
+wp_set_current_user( 1 );
+$team_public = mcp_call( 'update-document', $team_ref + array( 'visibility' => 'public' ) );
+mcp_assert( 'publish' === $team_public['status'] && 'public' === $team_public['visibility'] && $team_public['isPublic'], 'Public must use native publication.' );
+wp_set_current_user( 0 );
+mcp_assert( 200 === rest_do_request( new WP_REST_Request( 'GET', '/wp/v2/pages/' . $team_id ) )->get_status(), 'Public REST must serve public pages.' );
+wp_set_current_user( 1 );
+$team_private = mcp_call( 'update-document', $team_ref + array( 'visibility' => 'private' ) );
+mcp_assert( 'private' === $team_private['visibility'] && ! $team_private['isPublic'], 'Changing the audience must undo public access.' );
+
+// #20 Exercise the editor's actual REST write and cron callback, including changes while scheduled.
+$save_schedule = static function ( $id, array $fields ) {
+	$request = new WP_REST_Request( 'POST', '/wp/v2/posts' . ( $id ? "/$id" : '' ) );
+	$request->set_body_params( $fields );
+	$response = rest_do_request( $request );
+	mcp_assert( ( $id ? 200 : 201 ) === $response->get_status(), 'Native schedule save failed.' );
+	return $response->get_data()['id'];
+};
+$tomorrow = time() + DAY_IN_SECONDS;
+$later    = $tomorrow + HOUR_IN_SECONDS;
+$planned  = $save_schedule( 0, array(
+	'title'    => 'Scheduled post for members',
+	'content'  => '<!-- wp:html --><iframe title="Training" src="https://example.test/"></iframe><!-- /wp:html -->',
+	'date_gmt' => gmdate( 'Y-m-d\TH:i:s', $tomorrow ),
+	'status'   => 'future',
+	'meta'     => array( '_wp_mem_audience' => 'internal' ),
+) );
+$schedule_args = array( $planned );
+$restricted    = 'wp_mem_publish_restricted';
+mcp_assert( 'future' === get_post_status( $planned ) && $tomorrow === wp_next_scheduled( $restricted, $schedule_args ), 'Keep native schedule and requested date for Internal.' );
+mcp_assert( ! wp_next_scheduled( 'publish_future_post', $schedule_args ), 'No public event for Internal.' );
+mcp_assert( ! user_can( 3, 'read_post', $planned ), 'Subscribers cannot read a scheduled document early.' );
+do_action( $restricted, $planned );
+mcp_assert( 'future' === get_post_status( $planned ), 'An early cron callback must respect the publication date.' );
+wp_clear_scheduled_hook( $restricted, $schedule_args );
+mcp_assert( wp_mem_privacy_migrate_site() && 'future' === get_post_status( $planned ), 'Reactivation cannot publish an Internal post early.' );
+mcp_assert( $tomorrow === wp_next_scheduled( $restricted, $schedule_args ), 'Reactivation restores a missed restricted event at the original date.' );
+$save_schedule( $planned, array( 'meta' => array( '_wp_mem_audience' => 'public' ) ) );
+mcp_assert( $tomorrow === wp_next_scheduled( 'publish_future_post', $schedule_args ) && ! wp_next_scheduled( $restricted, $schedule_args ), 'Public uses WordPress scheduling and cancels the previous restricted event.' );
+mcp_assert( ! user_can( 3, 'read_post', $planned ), 'Choosing Public must not publish immediately.' );
+$save_schedule( $planned, array( 'meta' => array( '_wp_mem_audience' => 'internal' ), 'date_gmt' => gmdate( 'Y-m-d\TH:i:s', $later ) ) );
+mcp_assert( $later === wp_next_scheduled( $restricted, $schedule_args ) && ! wp_next_scheduled( 'publish_future_post', $schedule_args ), 'Rescheduling as Internal cancels the earlier public event.' );
+$save_schedule( $planned, array( 'title' => 'Updated scheduled post' ) );
+mcp_assert( $later === wp_next_scheduled( $restricted, $schedule_args ), 'Ordinary edits keep the chosen schedule.' );
+
+// Advance this isolated fixture to the due time without sleeping or running other cron jobs.
+$past_gmt = gmdate( 'Y-m-d H:i:s', time() - MINUTE_IN_SECONDS );
+$GLOBALS['wpdb']->update( $GLOBALS['wpdb']->posts, array( 'post_date_gmt' => $past_gmt, 'post_date' => get_date_from_gmt( $past_gmt ) ), array( 'ID' => $planned ) );
+clean_post_cache( $planned );
+$approved_body = get_post( $planned )->post_content;
+wp_set_current_user( 0 );
+do_action( $restricted, $planned );
+mcp_assert( $approved_body === get_post( $planned )->post_content, 'Cron must not refilter the approved content as an anonymous visitor.' );
+mcp_assert( wp_mem_is_internal_document( get_post( $planned ) ) && user_can( 3, 'read_post', $planned ), 'A due Internal post is available to Subscribers.' );
+mcp_assert( ! current_user_can( 'read_post', $planned ) && ! wp_next_scheduled( $restricted, $schedule_args ), 'Publication never exposes Internal to visitors or leaves duplicate events.' );
+wp_set_current_user( 1 );
+$save_schedule( $planned, array( 'status' => 'draft' ) );
+mcp_assert( ! user_can( 3, 'read_post', $planned ) && 'private' === wp_mem_document_visibility( get_post( $planned ) ), 'Unpublishing revokes internal access and resets the default.' );
+
 // Contradictory visibility choices fail cleanly without mutating.
 wp_set_current_user( 1 );
 mcp_denied( 'create-document', array( 'title' => 'Bad Combo', 'status' => 'draft', 'public' => true ), 400 );

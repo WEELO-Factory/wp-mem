@@ -182,6 +182,67 @@ test('#20 creates a page from workspace, publishes it, and shows it in sidebar a
     await expect(visitor.getByText('Welcome to the team handbook.')).toBeVisible();
 });
 
+test('#20 publishes Internal for site members, then switches to Public and back to Private', async ({ page, site }) => {
+    const title = 'Staff handbook visibility';
+    const body = 'Site members can read this handbook.';
+    const id = await site.createPage(title, paragraphBlock(body), { status: 'draft' });
+    await site.open(page, 'edit/' + id);
+    const editor = page.frameLocator('iframe.wm-editor');
+    await ensurePageSidebarOpen(editor);
+    const visibility = editor.getByRole('combobox', { name: 'Visibility', exact: true });
+    await expect(visibility).toHaveValue('private');
+    await visibility.selectOption('internal');
+    await saveEditor(editor);
+    const reader = await site.login('reader');
+    await site.open(reader, 'home');
+    await expect(reader.locator('#wm-tree')).not.toContainText(title);
+    await editor.locator('button.editor-post-publish-panel__toggle').click();
+    const panel = editor.locator('.editor-post-publish-panel');
+    await expect(panel.getByRole('combobox', { name: 'Visibility at publication' })).toHaveValue('internal');
+    await panel.locator('button.editor-post-publish-button').click();
+    await expect.poll(async () => (await site.api('GET', '/wp/v2/pages/' + id + '?context=edit')).status).toBe('private');
+    const visitor = await site.visitor();
+    const url = '/?page_id=' + id;
+    await visitor.goto(url);
+    await expect(visitor.locator('body')).not.toContainText(body);
+    await reader.goto(url);
+    await expect(reader.locator('.wm-doc-body')).toContainText(body);
+    await expect(reader.locator('article')).toContainText('Published · Internal');
+    await expect(reader.getByRole('button', { name: 'Edit', exact: true })).toHaveCount(0);
+
+    let previous = 'internal';
+    for (const audience of ['public', 'internal', 'private']) {
+        await site.open(page, 'edit/' + id);
+        await ensurePageSidebarOpen(editor);
+        await expect(visibility).toHaveValue(previous);
+        await visibility.selectOption(audience);
+        await saveEditor(editor);
+        await visitor.goto(url);
+        if (audience === 'public') await expect(visitor.locator('body')).toContainText(body);
+        else await expect(visitor.locator('body')).not.toContainText(body);
+        await reader.goto(url);
+        if (audience === 'private') await expect(reader.locator('body')).not.toContainText(body);
+        else await expect(reader.locator('body')).toContainText(body);
+        previous = audience;
+    }
+
+    // Exercise Gutenberg's actual Schedule button with a saved audience.
+    const planned = await site.createPage('Next handbook', paragraphBlock(body), { status: 'draft' });
+    await site.open(page, 'edit/' + planned);
+    await ensurePageSidebarOpen(editor);
+    await visibility.selectOption('internal');
+    await saveEditor(editor);
+    const tomorrow = new Date(Date.now() + 86400000).toISOString().slice(0, 19);
+    await editor.locator('body').evaluate((_, date) => window.wp.data.dispatch('core/editor').editPost({ date }), tomorrow);
+    await editor.locator('button.editor-post-publish-panel__toggle').click();
+    await panel.getByRole('button', { name: 'Schedule', exact: true }).click();
+    const scheduled = () => site.api('GET', '/wp/v2/pages/' + planned + '?context=edit');
+    await expect.poll(async () => (await scheduled()).status).toBe('future');
+    expect(await scheduled()).toMatchObject({ date: tomorrow, meta: { _wp_mem_audience: 'internal' } });
+    await reader.goto('/?page_id=' + planned);
+    await expect(reader.locator('body')).not.toContainText(body);
+});
+
 test('#20 searches pages, publishes a draft via Quick Edit, and trashes and restores in workspace', async ({ page, site }) => {
     await site.createPage('Launch Checklist', paragraphBlock('Verify release steps.'));
     const draftId = await site.createPage('Launch Draft', paragraphBlock('Draft release notes.'), { status: 'draft' });

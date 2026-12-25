@@ -9,6 +9,8 @@ export const personalSectionNote =
 
 // The Shared section also includes other authors' drafts visible through a WordPress role.
 export function sharingLabel(item, { detail = false } = {}) {
+    if (item.status === 'private' && item.visibility === 'internal') return 'Internal';
+    if (detail && item.status === 'publish' && item.visibility === 'public' && !item.passwordProtected) return 'Public';
     if (item.status === 'publish' || item.postType === 'wp_mem_record' || typeof item.hasShares !== 'boolean') return '';
     if (detail && item.status === 'draft') {
         return item.hasShares

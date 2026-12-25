@@ -65,7 +65,7 @@ if ( ! function_exists( 'wp_mem_feature_26_user_can_view_page' ) ) {
 		$shared_read        = function_exists( 'wp_mem_sharing_can' ) && (bool) wp_mem_sharing_can( $page->ID, 'read', $user_id );
 		$has_explicit_grant = function_exists( 'wp_mem_sharing_active_grant_level' ) && '' !== wp_mem_sharing_active_grant_level( $page->ID, $user_id );
 
-		if ( $is_private ) {
+		if ( $is_private && ! ( function_exists( 'wp_mem_is_internal_document' ) && wp_mem_is_internal_document( $page ) ) ) {
 			$allowed_users = get_post_meta( $page->ID, '_wp_mem_allowed_user_ids', true );
 			if ( is_array( $allowed_users ) && ! empty( $allowed_users ) ) {
 				$allowed_ids = array_map( 'absint', $allowed_users );
