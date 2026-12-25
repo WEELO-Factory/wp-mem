@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs';
 import { setImmediate } from 'node:timers/promises';
 // Mount the same modules as the plugin. Only REST and platform APIs absent from jsdom are simulated.
 const dom = new JSDOM(
-    '<!doctype html><html><body class="wp-mem-workspace wp-core-ui"><div id="wp-mem-root"></div><div id="wp-mem-switch"><form id="wp-mem-native-form" method="post"><button>WordPress admin</button></form></div></body></html>',
+    '<!doctype html><html data-wp-mem-appearance="system"><body class="wp-mem-workspace wp-core-ui"><div id="wp-mem-root"></div><div id="wp-mem-switch"><form id="wp-mem-native-form" method="post"><button>WordPress admin</button></form></div></body></html>',
     { url: 'https://demo.invalid/notes/review/', pretendToBeVisual: true }
 );
 const w = dom.window;
@@ -13,6 +13,7 @@ const mq = Object.assign(new w.EventTarget(), { matches: false, addListener() {}
 w.matchMedia = () => mq;
 w.HTMLElement.prototype.scrollIntoView = function () {};
 w.HTMLElement.prototype.scrollTo = function () {};
+w.scrollTo = function () {};
 w.HTMLDialogElement.prototype.showModal = function () {
     this.open = true;
 };
@@ -111,9 +112,16 @@ const config = {
 config.modules = ['frame', 'tree', 'document', 'commands', 'responsive', 'databases', 'sharing', 'transfer'];
 let templateSaved = false;
 let nativeCollabActive = false;
+let accountHandler = null;
+const accountPayloads = [];
 const fetch = async ({ path, method = 'GET', data }) => {
     requests.push(path);
     const route = path.split('?')[0].replace(/^\/wp-mem\/v1/, '');
+    if (route === '/account' && method === 'POST') {
+        accountPayloads.push(data);
+        if (accountHandler) return accountHandler(data);
+        return { appearance: data?.appearance || 'system' };
+    }
     if (route === '/tree') return { pages, expanded: [2], pins: [], pinItems: [], recents: [recentPage], lastPageId: 0 };
     if (route === '/tree/visit') return { recents: [{ id: 9, title: 'Review' }, recentPage] };
     if (route === '/tree/expanded') return { expanded: [2] };
@@ -257,6 +265,10 @@ try {
     assert.equal(q('#wm-admin [data-wm-switch="native"]').form, document.querySelector('#wp-mem-switch form'));
     assert.equal(q('#wm-sidebar > .wm-site strong').textContent, config.siteName);
     assert(q('#wm-admin [data-wm-switch="native"] svg'));
+    assert(q('#wm-admin [data-wm-action="appearance"] svg'));
+    assert.equal(q('#wm-admin #wp-mem-appearance-control').textContent, '');
+    assert.equal(q('#wm-admin #wp-mem-appearance-control').getAttribute('aria-label'), 'Appearance: System');
+    assert.equal(document.documentElement.dataset.wpMemScheme, undefined);
     assert(q('#wm-admin [data-wm-action="trash"] .dashicons-trash'));
     assert(q('#wm-content').textContent.includes('Test'));
     assert(q('#wm-sidebar .components-button'));
@@ -321,6 +333,54 @@ try {
     assert.equal(readerPara.textContent, 'Working document.');
     assert.equal(w.getSelection().toString(), 'document', 'Escape must restore the reader selection after highlights');
     assert.equal(q('#wm-content').scrollTop, 180, 'Escape must restore the reader scroll position');
+    // #452 Appearance picker updates data-wp-mem-appearance, posts only {appearance}, stays focusable while busy,
+    // preserves selection across sidebar unmount and active route, and rolls back cleanly on save failure.
+    const appearanceControl = () => q('#wm-admin #wp-mem-appearance-control');
+    const pendingAppearance = Promise.withResolvers();
+    accountHandler = () => pendingAppearance.promise;
+    appearanceControl().focus();
+    appearanceControl().click();
+    await settle();
+    const appearanceMenu = document.querySelector('[role="menu"][aria-label="Appearance"]');
+    assert(appearanceMenu, 'Appearance menu must open');
+    const appearanceChoices = [...appearanceMenu.querySelectorAll('[role="menuitemradio"]')];
+    assert.deepEqual(
+        appearanceChoices.map((item) => item.textContent.trim()),
+        ['Light', 'Dark', 'System']
+    );
+    assert.equal(appearanceChoices[2].getAttribute('aria-checked'), 'true');
+    appearanceChoices[1].click();
+    await settle();
+    assert.equal(location.hash, '#/read/9', 'Changing appearance must preserve the active route');
+    assert.deepEqual(accountPayloads, [{ appearance: 'dark' }]);
+    assert.deepEqual(Object.keys(accountPayloads[0]), ['appearance']);
+    assert.equal(document.documentElement.dataset.wpMemAppearance, 'dark');
+    assert.equal(document.documentElement.dataset.wpMemScheme, undefined);
+    assert.equal(appearanceControl().getAttribute('aria-disabled'), 'true');
+    assert.equal(appearanceControl().disabled, false);
+    assert.equal(document.activeElement, appearanceControl());
+    appearanceControl().click();
+    await settle();
+    assert.equal(document.querySelector('[role="menu"][aria-label="Appearance"]'), null, 'Busy control must not reopen');
+    assert.equal(accountPayloads.length, 1);
+    pendingAppearance.resolve({ appearance: 'dark' });
+    await settle();
+    assert.equal(appearanceControl().hasAttribute('aria-disabled'), false);
+    assert.equal(appearanceControl().getAttribute('aria-label'), 'Appearance: Dark');
+    assert.equal(document.activeElement, appearanceControl());
+    // Save failure rolls back both React state and data-wp-mem-appearance and surfaces an error notice.
+    accountHandler = () => Promise.reject(new Error('Could not save appearance.'));
+    appearanceControl().click();
+    await settle();
+    document.querySelector('[role="menu"][aria-label="Appearance"] [data-wm-appearance-option="light"]').click();
+    await settle();
+    assert.deepEqual(accountPayloads[1], { appearance: 'light' });
+    assert.equal(document.documentElement.dataset.wpMemAppearance, 'dark');
+    assert.equal(document.documentElement.dataset.wpMemScheme, undefined);
+    assert.equal(appearanceControl().getAttribute('aria-label'), 'Appearance: Dark');
+    assert.equal(appearanceControl().hasAttribute('aria-disabled'), false);
+    assert.match(q('.wm-notifications').textContent, /Could not save appearance/);
+    accountHandler = null;
     q('#wm-toggle').focus();
     q('#wm-toggle').click();
     await settle();
@@ -328,6 +388,7 @@ try {
     q('#wm-toggle').focus();
     q('#wm-toggle').click();
     await settle();
+    assert.equal(appearanceControl().getAttribute('aria-label'), 'Appearance: Dark', 'Collapsing the sidebar preserves appearance');
     mq.matches = true;
     mq.dispatchEvent(new Event('change'));
     await settle();
@@ -348,6 +409,11 @@ try {
     q('#wm-toggle').click();
     await settle();
     assert(root.classList.contains('wm-drawer-open'));
+    assert.equal(
+        document.querySelector('#wm-admin #wp-mem-appearance-control')?.getAttribute('aria-label'),
+        'Appearance: Dark',
+        'Compact drawer preserves appearance'
+    );
     document.activeElement.dispatchEvent(
         new KeyboardEvent('keydown', { key: 'Escape', keyCode: 27, bubbles: true })
     );

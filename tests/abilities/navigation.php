@@ -1748,6 +1748,8 @@ $reader_steps    = implode( ' ', $reader_recovery['topics'][0]['steps'] );
 mcp_assert( str_contains( $reader_steps, 'Trash next to Help' ) && ! str_contains( $reader_steps, 'choose Import' ), '#39 readers can find footer controls without Import instructions' );
 
 $reader_help_edit = mcp_call( 'get-workspace-help', array( 'topic' => 'editing' ) );
+$appearance_help = mcp_call( 'get-workspace-help', array( 'query' => 'dark' ) );
+mcp_assert( in_array( 'wp-mem/update-account', $appearance_help['topics'][0]['abilities'], true ), '#452 a reader can discover how to change appearance' );
 $reader_edit_text = implode( ' ', $reader_help_edit['topics'][0]['steps'] );
 mcp_assert( ! str_contains( $reader_edit_text, 'New page' ), '#39 reader editing help omits New page' );
 mcp_assert( ! in_array( 'wp-mem/create-document', $reader_help_edit['topics'][0]['abilities'], true ), '#39 reader editing abilities exclude create-document' );

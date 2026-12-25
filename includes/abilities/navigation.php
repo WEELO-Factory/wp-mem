@@ -1664,9 +1664,13 @@ function wp_mem_mcp_navigation_get_workspace_help( array $input ): array {
 		}
 	}
 
-	$editing_steps = array(
+	$can_set_appearance = function_exists( 'wp_mem_account_check_current_user' ) && true === wp_mem_account_check_current_user();
+	$editing_steps      = array(
 		'Open a page or post from the sidebar, Favorites, Recent, or Search.',
 	);
+	if ( $can_set_appearance ) {
+		$editing_steps[] = 'Choose Appearance in the center of the sidebar footer to switch between Light, Dark, and System.';
+	}
 	if ( $perms['canCreate'] ) {
 		$editing_steps[] = 'Choose New page to start a page in the block editor.';
 	}
@@ -1763,6 +1767,11 @@ function wp_mem_mcp_navigation_get_workspace_help( array $input ): array {
 		}
 	}
 
+	if ( $can_set_appearance ) {
+		$editing_abilities[] = 'wp-mem/get-account';
+		$editing_abilities[] = 'wp-mem/update-account';
+	}
+
 	if ( $perms['canCreate'] ) {
 		$capture_steps = array(
 			"Press {$shift}K (or click Quick capture) to jot down a note or task without losing your current page.",
@@ -1800,7 +1809,10 @@ function wp_mem_mcp_navigation_get_workspace_help( array $input ): array {
 				: ( $perms['canCreate'] || $perms['canCreatePost'] || $can_edit_current
 					? 'Work with pages and posts without leaving the workspace.'
 					: 'Read accessible pages and posts in the workspace.' ),
-			'keywords'   => array( 'edit', 'write', 'draft', 'publish', 'block', 'page', 'post', 'record', 'database', 'create', 'new', 'read' ),
+			'keywords'   => array_merge(
+				array( 'edit', 'write', 'draft', 'publish', 'block', 'page', 'post', 'record', 'database', 'create', 'new', 'read' ),
+				$can_set_appearance ? array( 'appearance', 'theme', 'dark', 'light' ) : array()
+			),
 			'steps'      => $editing_steps,
 			'shortcuts'  => array(),
 			'abilities'  => $editing_abilities,
