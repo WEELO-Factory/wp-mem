@@ -2978,7 +2978,7 @@ function wp_mem_sharing_rest_get_page( WP_REST_Request $request ) {
 				'postType'          => $post->post_type,
 				'title'             => '' !== trim( $post->post_title ) ? $post->post_title : __( 'Untitled page', 'wp-mem' ),
 				'status'            => (string) $post->post_status,
-				'liveEditing'       => ! $is_db && $access['edit'] && is_file( WP_MEM_DIR . 'src/collaboration/61.mjs' ),
+				'liveEditing'       => ! $is_db && $access['edit'] && function_exists( 'wp_mem_live_session' ),
 				'commentsOpen'      => ! $is_db && (bool) comments_open( $post->ID ),
 				'revision'          => wp_mem_sharing_get_revision( $post->ID ),
 				'updatedAt'         => gmdate( 'c', strtotime( $post->post_modified_gmt . ' UTC' ) ?: time() ),

@@ -51,10 +51,7 @@ if ( ! defined( 'WP_MEM_URL' ) ) {
 }
 
 /**
- * Load all installed wp-mem PHP modules from includes/ and includes/features/.
- *
- * Each file is optional so #78 can run independently even before sibling
- * feature modules are installed.
+ * Load all wp-mem PHP modules from includes/ and includes/features/.
  *
  * @return void
  */
