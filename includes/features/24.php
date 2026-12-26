@@ -585,10 +585,17 @@ if ( ! function_exists( 'wp_mem_feature_24_attribute_has_label' ) ) {
 	 * @return bool
 	 */
 	function wp_mem_feature_24_attribute_has_label( $value, $labels ) {
-		$value = wp_mem_feature_24_label_text( rawurldecode( $value ) );
+		// Query strings can encode spaces with either '+' or '%20'. Keep
+		// literal plus signs available for titles such as "C++" as well.
+		$decoded = wp_mem_feature_24_label_text( rawurldecode( $value ) );
+		$query   = str_contains( $value, '+' ) ? wp_mem_feature_24_label_text( urldecode( $value ) ) : $decoded;
 		foreach ( $labels as $label ) {
-			$label = trim( wp_mem_feature_24_label_text( $label ) );
-			if ( '' !== $label && preg_match( '~(?<![\p{L}\p{N}])' . preg_quote( $label, '~' ) . '(?![\p{L}\p{N}])~iu', $value ) ) {
+			$label = trim( wp_mem_feature_24_label_text( rawurldecode( $label ) ) );
+			if ( '' === $label ) {
+				continue;
+			}
+			$pattern = '~(?<![\p{L}\p{N}])' . preg_quote( $label, '~' ) . '(?![\p{L}\p{N}])~iu';
+			if ( preg_match( $pattern, $decoded ) || ( $query !== $decoded && preg_match( $pattern, $query ) ) ) {
 				return true;
 			}
 		}
@@ -612,10 +619,26 @@ if ( ! function_exists( 'wp_mem_feature_24_protect_link_attributes' ) ) {
 		$processor = new WP_HTML_Tag_Processor( $html );
 		$labels    = wp_mem_feature_24_generated_labels( $target );
 		while ( $processor->next_tag() ) {
-			foreach ( array( 'title', 'alt', 'aria-label', 'aria-description', 'data-title', 'data-label' ) as $name ) {
+			foreach ( $processor->get_attribute_names_with_prefix( '' ) ?? array() as $name ) {
 				$value = $processor->get_attribute( $name );
 				if ( ! is_string( $value ) || ! wp_mem_feature_24_attribute_has_label( $value, $labels ) ) {
 					continue;
+				}
+				// A numeric title or a page called "Page" must not break the
+				// editor's link identity. Keep only the canonical values.
+				if ( 'A' === $processor->get_tag() && $target instanceof WP_Post ) {
+					if ( ( 'data-type' === $name && 'page' === strtolower( $value ) ) || ( 'data-id' === $name && (string) $target->ID === $value ) ) {
+						continue;
+					}
+					if ( 'href' === $name ) {
+						$href     = add_query_arg( 'page_id', (int) $target->ID, home_url( '/' ) );
+						$fragment = wp_mem_feature_24_extract_fragment( $value );
+						if ( '' !== $fragment && ! wp_mem_feature_24_attribute_has_label( $fragment, $labels ) ) {
+							$href .= $fragment;
+						}
+						$processor->set_attribute( 'href', $href );
+						continue;
+					}
 				}
 				if ( 'alt' === $name ) {
 					$processor->set_attribute( 'alt', '' );
@@ -655,7 +678,29 @@ if ( ! function_exists( 'wp_mem_feature_24_recovered_image' ) ) {
 		if ( ! is_string( $src ) || '' === trim( $src ) || wp_mem_feature_24_attribute_has_label( $src, $labels ) || wp_mem_feature_24_is_target_url( $src, $target_id ) ) {
 			return '';
 		}
-		if ( function_exists( 'wp_kses_bad_protocol' ) && wp_kses_bad_protocol( $src, array( 'http', 'https' ) ) !== $src ) {
+		$src = trim( $src );
+		if ( preg_match( '/[\x00-\x1f\x7f]/', $src ) ) {
+			return '';
+		}
+		if ( str_contains( $src, ':' ) && ! preg_match( '~^https?://~i', $src ) ) {
+			// A colon before the first path, query or fragment delimiter
+			// introduces a scheme. Never turn a blocked scheme into a path.
+			if ( preg_match( '~^[^/?#]*:~', $src ) ) {
+				return '';
+			}
+			// KSES would truncate e.g. "/image?size=16:9" to "9" when
+			// rendering the document. Escape data colons, never a host port.
+			if ( str_starts_with( $src, '//' ) ) {
+				$src = function_exists( 'set_url_scheme' ) ? set_url_scheme( $src ) : $src;
+			} else {
+				$src = str_replace( ':', '%3A', $src );
+				if ( ! preg_match( '~^(?:[/?#]|\.\.?/)~', $src ) ) {
+					$src = './' . $src;
+				}
+			}
+		}
+		// Still let core reject encoded or otherwise disguised protocols.
+		if ( function_exists( 'wp_kses_bad_protocol' ) && 0 !== strcasecmp( $src, wp_kses_bad_protocol( $src, array( 'http', 'https' ) ) ) ) {
 			return '';
 		}
 
@@ -692,10 +737,19 @@ if ( ! function_exists( 'wp_mem_feature_24_unclosed_anchor' ) ) {
 		foreach ( $tags as list( $start, $end, $tag, $closing ) ) {
 			// Both tag scanners skip comments. Ignore inline comments but stop
 			// at Gutenberg delimiters, including those between freeform blocks.
-			// Tokenize bytes first. A single invalid sequence must not prevent
-			// recovery of the rest of the text node or shift its offsets.
-			$text  = substr( $html, $cursor, $start - $cursor );
-			$parts = preg_split( '/(<!--.*?-->|\s+|\xc2\xa0|&(?:nbsp|#160|#xa0);|[.,!?;:]+(?=\s|$))/is', $text, -1, PREG_SPLIT_DELIM_CAPTURE | PREG_SPLIT_OFFSET_CAPTURE | PREG_SPLIT_NO_EMPTY );
+			// Map Unicode spaces and whitespace entities to the same number
+			// of ASCII bytes in the scan copy. One malformed byte must not
+			// disable Unicode matching or shift offsets in the original HTML.
+			$text = substr( $html, $cursor, $start - $cursor );
+			$text = preg_replace_callback(
+				'/[\xc2-\xdf][\x80-\xbf]|[\xe0-\xef][\x80-\xbf]{2}|&(?:#\d+|#x[\da-f]+|[a-z][a-z\d]+);/i',
+				static function ( $match ) {
+					$char = html_entity_decode( $match[0], ENT_QUOTES | ENT_HTML5, 'UTF-8' );
+					return 1 === preg_match( '/^\s+$/u', $char ) ? str_repeat( ' ', strlen( $match[0] ) ) : $match[0];
+				},
+				$text
+			) ?? $text;
+			$parts = preg_split( '/(<!--.*?-->|\s+|[.,!?;:]+(?=\s|$))/s', $text, -1, PREG_SPLIT_DELIM_CAPTURE | PREG_SPLIT_OFFSET_CAPTURE | PREG_SPLIT_NO_EMPTY );
 			if ( false === $parts ) {
 				$parts = array( array( $text, 0 ) );
 			}
@@ -1077,12 +1131,12 @@ if ( ! function_exists( 'wp_mem_feature_24_is_generated_label' ) ) {
 	 * @return bool
 	 */
 	function wp_mem_feature_24_is_generated_label( $plain_label, $target, $target_id ) {
-		$plain_label = trim( (string) $plain_label );
+		$plain_label = trim( wp_mem_feature_24_label_text( (string) $plain_label ) );
 		if ( '' === $plain_label ) {
 			return true;
 		}
 		foreach ( wp_mem_feature_24_generated_labels( $target ) as $label ) {
-			if ( 0 === strcasecmp( $plain_label, $label ) ) {
+			if ( 0 === strcasecmp( $plain_label, trim( wp_mem_feature_24_label_text( $label ) ) ) ) {
 				return true;
 			}
 		}

@@ -2269,6 +2269,43 @@ test('#24 malformed UTF-8 cannot bypass restricted label recovery or shift later
     assert.ok(rendered.endsWith('<p>Café</p>'));
 });
 
+test('#24 Unicode spaces delimit private titles without changing the following bytes (#491)', () => {
+    const open = '<a data-type="page" data-id="7">';
+    for (const space of ['\u2003', '\u202f', '\u3000', '\u00a0', '&emsp;', '&#x2003;']) {
+        const tail = ',' + space + 'résumé</p>';
+        const rendered = renderPrivateLinkAsVisitor(open + 'Budget' + space + 'plan' + tail);
+        assert.ok(rendered.endsWith('Restricted page</span>' + tail), rendered);
+    }
+    const mixed = Buffer.concat([Buffer.from(open + 'Bud'), Buffer.from([0xff]), Buffer.from('get\u202fplan\u2003more')]);
+    assert.ok(renderPrivateLinkAsVisitor(mixed).endsWith('Restricted page</span>\u2003more'));
+    assert.ok(renderPrivateLinkAsVisitor(open + 'Budget\u3000plan</a>').endsWith('Restricted page</span>'));
+});
+
+test('#24 recovered images distinguish relative paths and queries from unsafe schemes (#491)', () => {
+    const render = src => renderPrivateLinkAsVisitor('<a data-type="page" data-id="7"><img src="' + src + '">Budget plan');
+    for (const src of ['icons/chart:small.png', '/trend.jpg?time=10:45', '../chart:small.png', '//cdn.example:8080/a.jpg', 'HTTPS://example.org/a.jpg']) {
+        const output = render(src);
+        assert.ok(output.includes('Restricted page</span><img'), output);
+        const actual = output.match(/src="([^"]+)"/)[1];
+        const resolved = value => decodeURIComponent(new URL(value, 'https://example.org/wiki/').href);
+        assert.equal(resolved(actual), resolved(src));
+    }
+    for (const src of ['javascript:alert(1)', 'data:text/html,test', 'java&#x09;script&colon;alert(1)', '/budget-491.png']) {
+        assert.doesNotMatch(render(src), /<img/i, src);
+    }
+});
+
+test('#24 private attribute matching checks encoded slugs and query text inside URLs (#491)', () => {
+    const matches = execFileSync('php', ['-r', [
+        "define('ABSPATH', __DIR__ . '/');",
+        "require 'includes/features/24.php';",
+        "$labels = array('Budget plan', 'caf%c3%a9');",
+        "$values = array('chart.jpg 1x, /Budget%20plan.jpg 2x', '/?title=Budget+plan', '/caf%C3%A9.jpg', 'budget planner');",
+        'echo json_encode(array_map(fn($v) => wp_mem_feature_24_attribute_has_label($v, $labels), $values));',
+    ].join('\n')], { encoding: 'utf8' });
+    assert.deepEqual(JSON.parse(matches), [true, true, true, false]);
+});
+
 test('#24 a bare target slug is masked while custom prose mentioning it stays readable (#491)', () => {
     const open = '<a data-type="page" data-id="7">';
     const rendered = renderPrivateLinkAsVisitor(`${open}BUDGET-491</a> ${open}Compare /budget-491 options</a>`);
