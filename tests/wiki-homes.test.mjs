@@ -544,6 +544,44 @@ test('#38 a nested home is a member of its parent but owns its own descendants (
     assert.deepEqual(result, { assigned: [true, true], outer: [31], inner: [32], origins: [30, 31] });
 });
 
+test('#38 legacy Home keeps directly shared curated pages without exposing their section (#497)', () => {
+    const result = runPhpWikiScenario(`
+        add_page(710, 'Handbook');
+        update_option('wp_mem_wiki_root_page_id', 710);
+        add_page(711, 'Private folder', ['post_parent' => 710, 'post_status' => 'private']);
+        foreach ([712 => 'Shared page', 713 => 'Unassigned', 714 => 'Removed section'] as $id => $title) {
+            add_page($id, $title, ['post_parent' => 711, 'post_status' => 'private']);
+            $GLOBALS['test_grants'][$id][3] = 'read';
+        }
+        update_post_meta(712, '_wp_mem_wiki_category', 'guide');
+        update_post_meta(714, '_wp_mem_wiki_category', 'retired');
+        $home = WP_Mem_Feature_38_Wiki::build_index(710, 3);
+        $guides = WP_Mem_Feature_38_Wiki::build_index(710, 3, ['section' => 'guides']);
+        $inventory = WP_Mem_Feature_38_Wiki::build_index(710, 3, ['view' => 'all_pages']);
+        $admin = WP_Mem_Feature_38_Wiki::build_index(710, 1);
+        unset($GLOBALS['test_grants'][712][3]);
+        $revoked = WP_Mem_Feature_38_Wiki::build_index(710, 3);
+        echo json_encode([$home, $guides['totalPages'], $inventory['totalPages'], $admin['sections']['guides'], $revoked['totalPages']]);
+    `);
+    const [home, guides, inventory, adminGuides, revoked] = result;
+    assert.equal(home.includeUncategorized, false);
+    assert.equal(home.totalPages, 1);
+    assert.deepEqual(home.sections.uncategorized.map(({ id }) => id), [712]);
+    const [shared] = home.sections.uncategorized;
+    assert.deepEqual(shared.path, ['Handbook', 'Shared page']);
+    assert.equal(shared.section, null);
+    assert.equal(shared.sectionLabel, null);
+    assert.equal(shared.wikiCategory, null);
+    assert.equal(shared.canAssignSection, false);
+    assert.equal(home.items[0].section, 'uncategorized');
+    assert.equal(home.items[0].sectionLabel, 'Uncategorized');
+    assert.equal(home.availableSections.find(({ key }) => key === 'guides').count, 0);
+    assert.equal(guides, 0);
+    assert.equal(inventory, 0);
+    assert.deepEqual(adminGuides.map(({ id }) => id), [712]);
+    assert.equal(revoked, 0);
+});
+
 test('#38 PHP nested wiki homes, restricted homes/ancestors, and legacy curated compatibility', () => {
     const result = runPhpWikiScenario(`
         // Legacy curated root (not opted into _wp_mem_wiki_home).

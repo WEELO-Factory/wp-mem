@@ -107,6 +107,22 @@ $legacy_member = mcp_call( 'get-document', array( 'pageId' => $legacy_uncat_id )
 mcp_assert( $legacy_root_id === $legacy_member['wiki']['rootPageId'] && ! $legacy_member['wiki']['canReview'], '#38 (#497) opening an inventory-only page preserves its readable root and reader permissions' );
 wp_set_current_user( 1 );
 
+$legacy_folder = $wh_page( 'Confidential folder', '', array( 'post_parent' => $legacy_root_id, 'post_status' => 'private' ) );
+$legacy_shared = $wh_page( 'Shared checklist', '', array( 'post_parent' => $legacy_folder, 'post_status' => 'private' ) );
+update_post_meta( $legacy_shared, '_wp_mem_wiki_category', 'policy' );
+$legacy_grant = $wh_grant( $legacy_shared, 3, 'view' );
+wp_set_current_user( 3 );
+$shared_home = mcp_call( 'get-wiki-index', array( 'rootPageId' => $legacy_root_id ) );
+$shared_row  = $shared_home['sections']['uncategorized'][0] ?? array();
+mcp_assert( 2 === $shared_home['totalPages'] && $legacy_shared === ( $shared_row['id'] ?? 0 ), '#38 (#497) curated Home keeps the shared link and excludes unassigned pages' );
+mcp_assert( null === $shared_row['section'] && null === $shared_row['sectionLabel'] && null === $shared_row['wikiCategory'] && ! $shared_row['canAssignSection'] && empty( $shared_home['sections']['policies'] ), '#38 (#497) a grant on the page does not reveal the section' );
+$shared_inventory = mcp_call( 'get-wiki-index', array( 'rootPageId' => $legacy_root_id, 'view' => 'all_pages' ) );
+mcp_assert( ! in_array( $legacy_shared, array_column( $shared_inventory['items'], 'id' ), true ), '#38 (#497) inventory still requires a readable path' );
+$wh_revoke( $legacy_shared, $legacy_grant );
+$revoked_home = mcp_call( 'get-wiki-index', array( 'rootPageId' => $legacy_root_id ) );
+mcp_assert( 1 === $revoked_home['totalPages'] && empty( $revoked_home['sections']['uncategorized'] ), '#38 (#497) revocation removes the curated link' );
+wp_set_current_user( 1 );
+
 // ---------------------------------------------------------------------------
 // 3. Turn an ordinary page into a wiki home (preserve ID, URL, blocks, hierarchy, revisions, ownership, permissions)
 // ---------------------------------------------------------------------------

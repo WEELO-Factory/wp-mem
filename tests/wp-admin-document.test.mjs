@@ -1636,6 +1636,7 @@ test('#497 register_meta keeps internal section fields out of REST and filter_re
                 private $params;
                 public function __construct($params = []) { $this->params = $params; }
                 public function get_param($key) { return $this->params[$key] ?? null; }
+                public function set_param($key, $value) { $this->params[$key] = $value; }
             }
             class WP_Error {
                 public $code;
@@ -1665,7 +1666,9 @@ test('#497 register_meta keeps internal section fields out of REST and filter_re
             $GLOBALS['readable'] = [10 => true, 11 => true, 12 => false, 13 => true, 20 => false, 21 => true];
             $GLOBALS['editable'] = [11 => true, 13 => true, 21 => true];
             function add_action() {}
-            function add_filter() {}
+            function add_filter($tag, $callback, $priority = 10) {
+                if ($tag === 'rest_pre_insert_page') $GLOBALS['page_filters'][$priority][] = $callback;
+            }
             function apply_filters($tag, $val) { return $val; }
             function absint($v) { return abs((int) $v); }
             function get_option($k, $d = 0) { return $d; }
@@ -1695,14 +1698,16 @@ test('#497 register_meta keeps internal section fields out of REST and filter_re
                 return $resp->get_data()['meta'];
             };
 
-            $guard = static function($post_id, $meta) {
-                $prepared = (object) ['ID' => $post_id];
-                $res = WP_Mem_Feature_38_Wiki::guard_rest_page_section_meta(
-                    $prepared,
-                    new WP_REST_Request($meta === null ? [] : ['meta' => $meta])
-                );
-                return is_wp_error($res) ? ($res->data['status'] ?? 0) : 200;
+            ksort($GLOBALS['page_filters']);
+            $save = static function($post, $meta) {
+                $request = new WP_REST_Request(['meta' => $meta]);
+                $prepared = (object) $post;
+                foreach ($GLOBALS['page_filters'] as $callbacks) {
+                    foreach ($callbacks as $callback) $prepared = $callback($prepared, $request);
+                }
+                return is_wp_error($prepared) ? $prepared->data['status'] : $request->get_param('meta');
             };
+            $category = ['_wp_mem_wiki_category' => 'policy'];
 
             echo json_encode([
                 'sections_rest' => $GLOBALS['registered_meta']['_wp_mem_wiki_sections']['show_in_rest'],
@@ -1711,10 +1716,13 @@ test('#497 register_meta keeps internal section fields out of REST and filter_re
                 'auth_public_child' => (bool) $cat_auth(true, '_wp_mem_wiki_category', 11),
                 'auth_hidden_home_child' => (bool) $cat_auth(true, '_wp_mem_wiki_category', 21),
                 'auth_restricted_ancestor_child' => (bool) $cat_auth(true, '_wp_mem_wiki_category', 13),
-                'guard_public_write' => $guard(11, ['_wp_mem_wiki_category' => 'policy']),
-                'guard_hidden_title_only' => $guard(21, null),
-                'guard_hidden_probe_same' => $guard(21, ['_wp_mem_wiki_category' => 'secret_ops']),
-                'guard_ancestor_probe_same' => $guard(13, ['_wp_mem_wiki_category' => 'troubleshooting']),
+                'guard_public_write' => $save(['ID' => 11], $category),
+                'guard_hidden_title_only' => $save(['ID' => 21, 'post_title' => 'Edited'], null),
+                'guard_hidden_probe_same' => $save(['ID' => 21], ['_wp_mem_wiki_category' => 'secret_ops']),
+                'guard_ancestor_probe_same' => $save(['ID' => 13], ['_wp_mem_wiki_category' => 'troubleshooting']),
+                'guard_hidden_create' => $save(['post_parent' => 12, 'post_title' => 'New'], $category),
+                'guard_move' => $save(['ID' => 11, 'post_parent' => 12], $category + ['other' => 'keep']),
+                'guard_content' => $save(['ID' => 13, 'post_content' => 'Changed'], $category),
                 'meta_public_child' => $filter(11, [
                     '_wp_mem_wiki_category' => 'policy',
                     '_wp_mem_wiki_section_home' => 10,
@@ -1746,10 +1754,13 @@ test('#497 register_meta keeps internal section fields out of REST and filter_re
     assert.equal(parsed.auth_public_child, true);
     assert.equal(parsed.auth_hidden_home_child, false);
     assert.equal(parsed.auth_restricted_ancestor_child, false);
-    assert.equal(parsed.guard_public_write, 200);
-    assert.equal(parsed.guard_hidden_title_only, 200);
+    assert.deepEqual(parsed.guard_public_write, { _wp_mem_wiki_category: 'policy' });
+    assert.equal(parsed.guard_hidden_title_only, null);
     assert.equal(parsed.guard_hidden_probe_same, 403);
     assert.equal(parsed.guard_ancestor_probe_same, 403);
+    assert.equal(parsed.guard_hidden_create, 403);
+    assert.deepEqual(parsed.guard_move, { other: 'keep' });
+    assert.deepEqual(parsed.guard_content, []);
     assert.deepEqual(parsed.meta_public_child, { _wp_mem_wiki_category: 'policy', _other_meta: 'keep' });
     assert.deepEqual(parsed.meta_hidden_home_child, { _other_meta: 'keep' });
     assert.deepEqual(parsed.meta_restricted_ancestor_child, { _other_meta: 'keep' });

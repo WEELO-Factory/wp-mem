@@ -281,6 +281,25 @@ export async function runWikiInventoryScenario({ page, site, server, readerUser,
         .poll(() => clampedPage.evaluate(() => window.history.state?.wpMemWikiState?.page))
         .toBe(1);
 
+    // A grant on a curated child keeps the Home link without disclosing its private parent or section.
+    const sharedChild = await site.createPage('Shared checklist', '', {
+        parent: soloPrivateId,
+        status: 'private',
+        meta: { _wp_mem_wiki_category: 'guide' },
+    });
+    const grantPath = `/wp-mem/v1/sharing/pages/${sharedChild}/grants`;
+    const sharedGrant = await site.post(grantPath, { user_id: readerUser.id, level: 'view' });
+    const sharedGrantId = sharedGrant.grants.find((g) => g.userId === readerUser.id).id;
+    await clampedWiki.getByRole('tab', { name: 'Home', exact: true }).click();
+    await expect(clampedWiki.locator('[data-wp-mem-wiki-section="uncategorized"]')).toContainText('Shared checklist');
+    await expect(clampedWiki.locator('[data-wp-mem-wiki-section="guides"]')).not.toContainText('Shared checklist');
+    await expect(clampedWiki).not.toContainText('Delta Solo Secret');
+    await expect(clampedWiki).not.toContainText('Alpha Onboarding Notes');
+    await site.api('DELETE', `${grantPath}/${sharedGrantId}`);
+    await reloadWorkspace(clampedPage);
+    await expect(clampedWiki).toContainText('Beta Runbook');
+    await expect(clampedWiki).not.toContainText('Shared checklist');
+
     // Single readable explicit home fallback when configured site root is hidden.
     const hiddenRoot497 = await site.createPage('Hidden Root 497', '<p>Private site root.</p>', {
         status: 'private',
@@ -468,7 +487,7 @@ export async function runWikiInventoryScenario({ page, site, server, readerUser,
         if (is_wp_error($mid_child_id)) { fwrite(STDERR, $mid_child_id->get_error_message()); exit(1); }
         update_post_meta((int) $mid_child_id, '_wp_mem_wiki_category', 'troubleshooting');
         update_post_meta((int) $mid_child_id, '_wp_mem_wiki_section_home', ${singleHome497});
-        echo json_encode(['childId' => (int) $child_id, 'midChildId' => (int) $mid_child_id]);
+        echo json_encode(['userId' => (int) $uid, 'childId' => (int) $child_id, 'midChildId' => (int) $mid_child_id]);
     `;
     const scopedE2e = JSON.parse(
         execFileSync('php', ['-r', scopedSeedScript], {
@@ -481,6 +500,30 @@ export async function runWikiInventoryScenario({ page, site, server, readerUser,
     const scopedNonceRes = await scopedPage.request.get('/wp-admin/admin-ajax.php?action=rest-nonce');
     await expect(scopedNonceRes).toBeOK();
     const scopedNonce = await scopedNonceRes.text();
+
+    // Gutenberg can echo an old assignment during a move and again after the destination hides it.
+    const movedId = await site.createPage('Movable FAQ', '', {
+        parent: singleHome497,
+        author: scopedE2e.userId,
+        meta: { _wp_mem_wiki_category: 'faqs' },
+    });
+    const moveRoute = `/wp/v2/pages/${movedId}`;
+    const headers = { 'X-WP-Nonce': scopedNonce };
+    const initial = await scopedPage.request.get('/', { headers, params: { rest_route: moveRoute, context: 'edit' } });
+    await expect(initial).toBeOK();
+    const { meta } = await initial.json();
+    expect(meta._wp_mem_wiki_category).toBe('faqs');
+    for (const edit of [{ parent: scopedE2e.midChildId }, { content: '<p>Updated after move.</p>' }]) {
+        const saved = await scopedPage.request.post('/', {
+            headers, params: { rest_route: moveRoute }, data: { ...edit, meta },
+        });
+        await expect(saved).toBeOK();
+        expect((await saved.json()).meta).not.toHaveProperty('_wp_mem_wiki_category');
+    }
+    const moved = await site.api('GET', moveRoute, { context: 'edit' });
+    expect(moved.parent).toBe(scopedE2e.midChildId);
+    expect(moved.content.raw).toContain('Updated after move.');
+    expect(moved.meta._wp_mem_wiki_category).toBe('faqs');
 
     // Core GET /wp/v2/pages/{id}?context=edit withholds _wp_mem_wiki_category and _wp_mem_wiki_section_home
     // for both hidden-home and restricted-intermediate-ancestor fixtures, and core REST meta writes are 403.

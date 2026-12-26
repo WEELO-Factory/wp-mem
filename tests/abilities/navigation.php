@@ -2635,10 +2635,11 @@ try {
 		mcp_assert( ! array_key_exists( '_wp_mem_wiki_category', $core_get_meta ) && ! array_key_exists( '_wp_mem_wiki_section_home', $core_get_meta ) && ! array_key_exists( '_wp_mem_wiki_sections', $core_get_meta ), '#38/#497 core GET ?context=edit withholds _wp_mem_wiki_category, _wp_mem_wiki_section_home, and _wp_mem_wiki_sections behind restricted home or ancestor' );
 		mcp_assert( false === stripos( wp_json_encode( $core_get_meta ), $blocked_case['probe'] ), '#38/#497 core GET ?context=edit meta never leaks raw hidden section key' );
 
-		// Ordinary core REST title save persists the new title, preserves hidden section meta, and still withholds both keys.
+		// A stale editor snapshot accompanying an ordinary title edit must neither block the save nor alter hidden data.
 		$updated_title = get_post( $bid )->post_title . ' Saved';
 		$core_put_req  = new WP_REST_Request( 'POST', '/wp/v2/pages/' . $bid );
 		$core_put_req->set_param( 'title', $updated_title );
+		$core_put_req->set_param( 'meta', array( '_wp_mem_wiki_category' => 'guide' ) );
 		$core_put_res  = rest_do_request( $core_put_req );
 		$core_put_meta = is_array( $core_put_res->get_data()['meta'] ?? null ) ? $core_put_res->get_data()['meta'] : array();
 		mcp_assert( 200 === $core_put_res->get_status() && $updated_title === get_post( $bid )->post_title, '#38/#497 scoped editor ordinary core REST title save persists' );

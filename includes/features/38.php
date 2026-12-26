@@ -66,8 +66,9 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 			add_action( 'init', array( __CLASS__, 'register_shortcode' ) );
 			add_action( 'rest_api_init', array( __CLASS__, 'register_rest_routes' ) );
 			add_filter( 'rest_prepare_page', array( __CLASS__, 'filter_rest_page_meta' ), 20, 2 );
-			add_filter( 'rest_pre_insert_page', array( __CLASS__, 'guard_rest_page_section_meta' ), 9, 2 );
-			add_filter( 'rest_pre_insert_page', array( __CLASS__, 'skip_unchanged_section_meta' ), 10, 2 );
+			// Discard editor snapshots before checking permissions for explicit assignments.
+			add_filter( 'rest_pre_insert_page', array( __CLASS__, 'skip_unchanged_section_meta' ), 9, 2 );
+			add_filter( 'rest_pre_insert_page', array( __CLASS__, 'guard_rest_page_section_meta' ), 10, 2 );
 			add_filter( 'page_attributes_dropdown_pages_args', array( __CLASS__, 'include_current_parent_choice' ), 10, 2 );
 			add_filter( 'wp_insert_post_parent', array( __CLASS__, 'resolve_current_parent_choice' ), 5, 3 );
 			add_action( 'add_meta_boxes', array( __CLASS__, 'register_meta_box' ) );
@@ -1713,7 +1714,12 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 
 				$entry = self::format_page_entry( $page, $readable_chain, $resolved_user_id, $resolved_root_id, $hidden_parent ? array() : $definitions );
 				if ( ! $include_uncategorized && null === $entry['section'] ) {
-					continue;
+					// Legacy Home requires a valid assignment. A private parent hides
+					// that assignment from filters and counts, but the link can remain.
+					if ( ! $hidden_parent || null === self::resolve_page_section_for_home( $page->ID, $resolved_root_id, $definitions ) ) {
+						continue;
+					}
+					$section_labels[ self::SECTION_UNCATEGORIZED ] = __( 'Uncategorized', 'wp-mem' );
 				}
 				$entry['canAssignSection'] = $entry['canReview'] && ! $hidden_parent;
 
