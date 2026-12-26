@@ -476,7 +476,7 @@ function wp_mem_transfer_extract_upload( WP_REST_Request $request ) {
 			);
 		}
 
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Reads local PHP upload temp file directly.
 		$raw = file_get_contents( $tmp_path );
 		if ( false === $raw ) {
 			return new WP_Error( 'wp_mem_read_failed', __( 'Could not read the uploaded file.', 'wp-mem' ), array( 'status' => 400 ) );
@@ -3606,7 +3606,7 @@ function wp_mem_transfer_inspect_zip( $tmp_path, $include_contents = false ) {
 				$m_size     = 0;
 				$m_exceeded = false;
 				while ( ! feof( $m_stream ) ) {
-					// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fread
+					// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fread -- Reads bounded chunks from ZipArchive::getStream() resource.
 					$m_chunk = fread( $m_stream, 8192 );
 					if ( false === $m_chunk ) {
 						break;
@@ -3618,7 +3618,7 @@ function wp_mem_transfer_inspect_zip( $tmp_path, $include_contents = false ) {
 					}
 					$m_bytes .= $m_chunk;
 				}
-				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Closes ZipArchive::getStream() resource.
 				fclose( $m_stream );
 				if ( ! $m_exceeded ) {
 					$format_err = wp_mem_transfer_detect_wpmem_archive_manifest( $m_bytes );
@@ -3714,7 +3714,7 @@ function wp_mem_transfer_inspect_zip( $tmp_path, $include_contents = false ) {
 		$entry_size = 0;
 		$exceeded   = false;
 		while ( ! feof( $stream ) ) {
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fread
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fread -- Reads bounded chunks from ZipArchive::getStream() resource.
 			$chunk = fread( $stream, 8192 );
 			if ( false === $chunk ) {
 				break;
@@ -3733,7 +3733,7 @@ function wp_mem_transfer_inspect_zip( $tmp_path, $include_contents = false ) {
 			}
 			$bytes .= $chunk;
 		}
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Closes ZipArchive::getStream() resource.
 		fclose( $stream );
 
 		if ( 'total' === $exceeded ) {
@@ -4595,7 +4595,7 @@ function wp_mem_transfer_sideload_asset( $asset, $parent_id = 0 ) {
 	}
 
 	try {
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Writes extracted media bytes to a wp_tempnam() local temp file for sideloading.
 		$written = file_put_contents( $tmp, $asset['bytes'] );
 		if ( false === $written ) {
 			return new WP_Error( 'wp_mem_temp_write_failed', __( 'Could not write media bytes to temporary file.', 'wp-mem' ) );

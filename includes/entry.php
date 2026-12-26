@@ -91,13 +91,15 @@ function wp_mem_entry_native_url() {
 
 /** Only allow the existing, scoped invitation parameters to survive a login. */
 function wp_mem_entry_link_url() {
+	// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only allowlisted query parameter extraction for login redirect.
+	$query = $_GET;
 	if ( function_exists( 'wp_mem_login_workspace_destination' ) ) {
-		return wp_mem_login_workspace_destination( $_GET, wp_mem_entry_workspace_url() );
+		return wp_mem_login_workspace_destination( $query, wp_mem_entry_workspace_url() );
 	}
 	$args = array();
 	foreach ( array( 'wp_mem_page', 'wp_mem_invite', 'wp_mem_share' ) as $key ) {
-		if ( isset( $_GET[ $key ] ) && is_string( $_GET[ $key ] ) ) {
-			$args[ $key ] = rawurlencode( sanitize_text_field( wp_unslash( $_GET[ $key ] ) ) );
+		if ( isset( $query[ $key ] ) && is_string( $query[ $key ] ) ) {
+			$args[ $key ] = rawurlencode( sanitize_text_field( wp_unslash( $query[ $key ] ) ) );
 		}
 	}
 	return $args ? add_query_arg( $args, wp_mem_entry_workspace_url() ) : wp_mem_entry_workspace_url();
@@ -207,9 +209,12 @@ function wp_mem_entry_is_home() {
 	if ( ! is_404() || 'page' !== get_option( 'show_on_front' ) ) {
 		return false;
 	}
+	// phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Parsed via wp_parse_url() for path comparison only.
 	$path = wp_parse_url( wp_unslash( $_SERVER['REQUEST_URI'] ?? '/' ), PHP_URL_PATH );
+	// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only query key check for home route detection.
+	$query_keys = array_keys( $_GET );
 	return untrailingslashit( $path ) === untrailingslashit( wp_parse_url( home_url( '/' ), PHP_URL_PATH ) )
-		&& ! array_intersect( array_keys( $_GET ), array( 'p', 'name', 'page_id', 'pagename', 's', 'attachment_id' ) );
+		&& ! array_intersect( $query_keys, array( 'p', 'name', 'page_id', 'pagename', 's', 'attachment_id' ) );
 }
 
 function wp_mem_is_workspace_request() {
@@ -225,17 +230,17 @@ function wp_mem_entry_frontend() {
 	$home        = wp_mem_entry_is_home();
 	$post        = get_queried_object();
 	$is_document = is_singular( array( 'post', 'page' ) ) && $post instanceof WP_Post && ! post_password_required( $post );
+	// phpcs:ignore WordPress.Security.NonceVerification.Recommended, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Read-only frontend routing parameters; each key is validated or sanitized below.
+	$query       = wp_unslash( $_GET );
 
 	// Allow signed-in readers with a page-scoped grant to open a shared page directly by permalink or page_id.
 	if ( ! $home && ! $is_document && is_404() && is_user_logged_in() && current_user_can( 'read' )
 		&& function_exists( 'wp_mem_document_get_page' ) && function_exists( 'wp_mem_document_can_read' ) ) {
 		$shared_candidate = null;
-		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only document lookup gated by wp_mem_document_can_read().
-		if ( isset( $_GET['page_id'] ) && is_numeric( $_GET['page_id'] ) ) {
-			$shared_candidate = wp_mem_document_get_page( absint( $_GET['page_id'] ) );
-		} elseif ( isset( $_GET['p'] ) && is_numeric( $_GET['p'] ) ) {
-			// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only document lookup gated by wp_mem_document_can_read().
-			$shared_candidate = wp_mem_document_get_page( absint( $_GET['p'] ) );
+		if ( isset( $query['page_id'] ) && is_numeric( $query['page_id'] ) ) {
+			$shared_candidate = wp_mem_document_get_page( absint( $query['page_id'] ) );
+		} elseif ( isset( $query['p'] ) && is_numeric( $query['p'] ) ) {
+			$shared_candidate = wp_mem_document_get_page( absint( $query['p'] ) );
 		} elseif ( function_exists( 'wp_mem_feature_22_extract_request_path' ) ) {
 			$rel_path = wp_mem_feature_22_extract_request_path();
 			if ( '' !== $rel_path ) {
@@ -253,7 +258,7 @@ function wp_mem_entry_frontend() {
 			$is_document = true;
 			// Prevent core's 404 permalink guesser from redirecting a resolved shared page.
 			if ( isset( $GLOBALS['wp_query'] ) && $GLOBALS['wp_query'] instanceof WP_Query
-				&& ! isset( $_GET['page_id'] ) && ! isset( $_GET['p'] ) ) {
+				&& ! isset( $query['page_id'] ) && ! isset( $query['p'] ) ) {
 				$GLOBALS['wp_query']->is_404 = false;
 			}
 		}
@@ -263,16 +268,18 @@ function wp_mem_entry_frontend() {
 		&& 'page' === $post->post_type && (int) get_option( 'page_on_front' ) === $post->ID
 		&& 'publish' === $post->post_status && '' === $post->post_password;
 
+	$method = isset( $_SERVER['REQUEST_METHOD'] ) ? sanitize_text_field( wp_unslash( $_SERVER['REQUEST_METHOD'] ) ) : 'GET';
+
 	$route = wp_mem_home_route(
 		array(
-			'method'     => $_SERVER['REQUEST_METHOD'] ?? 'GET',
+			'method'     => $method,
 			'home'       => $home,
 			'publicHome' => $public_home,
 			'invitation' => ( function_exists( 'wp_mem_login_invitation_params' )
-				? ! empty( wp_mem_login_invitation_params( wp_unslash( $_GET ) ) )
-				: ( isset( $_GET['wp_mem_invite'] ) || isset( $_GET['wp_mem_share'] ) ) )
+				? ! empty( wp_mem_login_invitation_params( $query ) )
+				: ( isset( $query['wp_mem_invite'] ) || isset( $query['wp_mem_share'] ) ) )
 				|| ( function_exists( 'wp_mem_login_discussion_params' )
-					&& ! empty( wp_mem_login_discussion_params( wp_unslash( $_GET ) ) ) ),
+					&& ! empty( wp_mem_login_discussion_params( $query ) ) ),
 			'loggedIn'   => is_user_logged_in(),
 			'canRead'    => current_user_can( 'read' ),
 			'document'   => $is_document,
@@ -283,10 +290,9 @@ function wp_mem_entry_frontend() {
 	}
 	nocache_headers();
 	if ( 'login' === $route ) {
-		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Token validated on wp-login.php action.
-		if ( isset( $_GET['wp_mem_invite'] ) && is_string( $_GET['wp_mem_invite'] ) && function_exists( 'wp_mem_guest_login_url' ) ) {
-			$invite_token = sanitize_text_field( wp_unslash( $_GET['wp_mem_invite'] ) );
-			$invite_page  = isset( $_GET['wp_mem_page'] ) ? absint( wp_unslash( $_GET['wp_mem_page'] ) ) : 0;
+		if ( isset( $query['wp_mem_invite'] ) && is_string( $query['wp_mem_invite'] ) && function_exists( 'wp_mem_guest_login_url' ) ) {
+			$invite_token = sanitize_text_field( $query['wp_mem_invite'] );
+			$invite_page  = isset( $query['wp_mem_page'] ) ? absint( $query['wp_mem_page'] ) : 0;
 			wp_safe_redirect( wp_mem_guest_login_url( $invite_page, $invite_token ) );
 			exit;
 		}

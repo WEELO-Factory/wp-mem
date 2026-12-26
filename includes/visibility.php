@@ -312,7 +312,12 @@ function wp_mem_classic_audience( $id ) {
 		return null;
 	}
 	// Also accept the checkbox from Classic Editor tabs opened before the upgrade.
-	$choice = $_POST['wp_mem_visibility'] ?? ( '1' === ( $_POST['wp_mem_public'] ?? '' ) ? 'public' : 'private' );
+	if ( isset( $_POST['wp_mem_visibility'] ) ) {
+		$choice = sanitize_key( wp_unslash( $_POST['wp_mem_visibility'] ) );
+	} else {
+		$public_flag = isset( $_POST['wp_mem_public'] ) ? sanitize_text_field( wp_unslash( $_POST['wp_mem_public'] ) ) : '';
+		$choice      = '1' === $public_flag ? 'public' : 'private';
+	}
 	return in_array( $choice, WP_MEM_DOCUMENT_VISIBILITIES, true ) ? $choice : 'private';
 }
 
