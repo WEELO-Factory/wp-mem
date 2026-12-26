@@ -367,6 +367,7 @@ function Navigation({ dismiss }) {
             case 'new-post': return row(id, 'New post', itemIcon('post'));
             case 'new-database': return row(id, 'New database', itemIcon('wp_mem_db'), () => open(id));
             case 'capture': return row(id, 'Quick capture', pencil, () => open(id));
+            default: return null;
         }
     });
     return (
@@ -957,12 +958,12 @@ class WorkspaceBoundary extends Component {
 
 export async function boot(root, config, apiFetch) {
     const app = createWorkspace(root, config, apiFetch);
-    const escape = document.getElementById('wp-mem-switch');
+    const switchEl = document.getElementById('wp-mem-switch');
     // Keep signed forms and the no-script fallback in place. Use only the links
     // WordPress rendered for this account, including a non-clickable 2FA status.
-    app.nativeForm = escape?.querySelector('#wp-mem-native-form')?.id;
+    app.nativeForm = switchEl?.querySelector('#wp-mem-native-form')?.id;
     app.accountLinks = Object.fromEntries(
-        Array.from(escape?.querySelectorAll('[data-wm-account-link]') || [], (item) => [
+        Array.from(switchEl?.querySelectorAll('[data-wm-account-link]') || [], (item) => [
             item.dataset.wmAccountLink,
             { label: item.textContent, href: item.href, status: item.dataset.wmTwoFactorStatus },
         ])

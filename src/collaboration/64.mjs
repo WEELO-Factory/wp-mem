@@ -382,6 +382,7 @@ export function captureQuoteAnchor(input) {
  * @returns {{ status: 'anchored' | 'ambiguous' | 'orphaned', start: number | null, end: number | null, selectedText: string | null, matchCount: number, orphaned: boolean, ambiguous: boolean }}
  */
 export function resolveQuoteAnchor(input) {
+    /** @type {{ status: 'anchored' | 'ambiguous' | 'orphaned', start: number | null, end: number | null, selectedText: string | null, matchCount: number, orphaned: boolean, ambiguous: boolean }} */
     const empty = {
         status: 'orphaned',
         start: null,

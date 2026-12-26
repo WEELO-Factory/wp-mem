@@ -151,10 +151,11 @@ export function captureDomPoint(node, offset, root) {
 	}
 
 	if (node.nodeType === TEXT_NODE) {
-		const parent = node.parentNode;
-		if (!parent || parent.nodeType !== ELEMENT_NODE || !root.contains(parent)) {
+		const rawParent = node.parentNode;
+		if (!rawParent || rawParent.nodeType !== ELEMENT_NODE || !root.contains(rawParent)) {
 			return null;
 		}
+		const parent = /** @type {Element} */ (rawParent);
 		const path = elementPath(parent, root);
 		if (!path) {
 			return null;
@@ -171,13 +172,13 @@ export function captureDomPoint(node, offset, root) {
 				slot += 1;
 				textOffset = 0;
 			} else if (child.nodeType === TEXT_NODE) {
-				textOffset += child.data.length;
+				textOffset += /** @type {Text} */ (child).data.length;
 			}
 		}
 		if (!found) {
 			return null;
 		}
-		const clamped = Math.max(0, Math.min(Number(offset) || 0, node.data.length));
+		const clamped = Math.max(0, Math.min(Number(offset) || 0, /** @type {Text} */ (node).data.length));
 		return {
 			kind: 'text',
 			element: parent,
@@ -188,7 +189,7 @@ export function captureDomPoint(node, offset, root) {
 	}
 
 	if (node.nodeType === ELEMENT_NODE) {
-		const parent = node;
+		const parent = /** @type {Element} */ (node);
 		const path = elementPath(parent, root);
 		if (!path) {
 			return null;
@@ -204,7 +205,7 @@ export function captureDomPoint(node, offset, root) {
 				textOffset = 0;
 				sawText = false;
 			} else if (child.nodeType === TEXT_NODE) {
-				textOffset += child.data.length;
+				textOffset += /** @type {Text} */ (child).data.length;
 				sawText = true;
 			}
 		}
@@ -516,8 +517,8 @@ export function captureFindContext(options = {}) {
  *
  * Never carries selection, focus, or scroll across pages or detached DOM.
  *
- * @param {object|null} snapshot
- * @param {{ root?: Element|null, scope?: Element|null, doc?: Document, win?: Window, pageId?: number }} options
+ * @param {Record<string, any> | null} snapshot
+ * @param {{ root?: Element|null, scope?: Element|null, doc?: Document, win?: Window, pageId?: number }} [options]
  * @returns {boolean}
  */
 export function restoreFindContext(snapshot, options = {}) {
@@ -885,7 +886,7 @@ const KNOWN_CALLOUT_ICONS = new Set(['info', 'alert', 'check', 'note']);
 export function resolveCalloutIcon(tone = '', icon = '') {
 	const candidate = String(icon || '').trim().toLowerCase();
 	if (KNOWN_CALLOUT_ICONS.has(candidate)) {
-		return candidate;
+		return /** @type {'info'|'alert'|'check'|'note'} */ (candidate);
 	}
 	const toneKey = String(tone || '').trim().toLowerCase();
 	return CALLOUT_TONE_ICONS[toneKey] || 'info';
@@ -926,6 +927,7 @@ export function isSafeColorValue(rawValue) {
 	if (!value || value.length > 80) {
 		return false;
 	}
+	// biome-ignore lint/suspicious/noControlCharactersInRegex: reject ASCII control characters in CSS color values
 	if (/[\u0000-\u001F\u007F;\\!{}'"<>]|\/\*|\*\//.test(value)) {
 		return false;
 	}
@@ -1033,6 +1035,7 @@ function isSafeLinkUrl(rawValue) {
 		return !value.startsWith('//');
 	}
 	// Strip ASCII control characters and whitespace before inspecting scheme.
+	// biome-ignore lint/suspicious/noControlCharactersInRegex: strip ASCII control characters before URL scheme check
 	const normalized = value.replace(/[\u0000-\u0020]+/g, '').toLowerCase();
 	return (
 		normalized.startsWith('http:') ||
@@ -1121,7 +1124,7 @@ export function sanitizeHtmlToFragment(rawHtml, doc) {
  * Determine whether the current browser supports inline PDF viewing,
  * matching WordPress core's `core/file` view module (`blocks/file/view.js`).
  *
- * @param {Navigator|object|null} nav
+ * @param {{ pdfViewerEnabled?: boolean, userAgent?: string, maxTouchPoints?: number } | Navigator | null} [nav]
  * @returns {boolean}
  */
 export function browserSupportsPdfPreview(nav = globalThis.navigator) {
@@ -1147,7 +1150,7 @@ export function browserSupportsPdfPreview(nav = globalThis.navigator) {
  * Rejects missing slot IDs, non-PDF MIME types, missing attachment IDs, and
  * cross-origin or non-HTTP(S) URLs.
  *
- * @param {object} entry
+ * @param {{ slotId?: string, attachmentId?: number | string, mimeType?: string, url?: string, height?: number | string, title?: string, filename?: string } | null | undefined} entry
  * @param {string} expectedOrigin
  * @returns {{ slotId: string, attachmentId: number, url: string, height: number, ariaLabel: string }|null}
  */

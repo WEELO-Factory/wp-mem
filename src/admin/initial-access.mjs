@@ -104,9 +104,9 @@ export function buildPolicyPayload(draft) {
  * Compute the effective creation-time audience preview when the creator toggles
  * the explicit private override before saving a new page.
  *
- * @param {object | null | undefined} preview Server preview payload.
+ * @param {{ applied?: boolean, canOverridePrivate?: boolean, parentTitle?: string, effectiveAudience?: string, grants?: Array<Record<string, any>>, summary?: string } | null | undefined} preview Server preview payload.
  * @param {boolean} keepPrivate Whether the creator selected a private exception.
- * @returns {{ effectiveAudience: string, applied: boolean, canOverridePrivate: boolean, grants: Array<object>, summary: string }}
+ * @returns {{ effectiveAudience: string, applied: boolean, canOverridePrivate: boolean, grants: Array<Record<string, any>>, summary: string }}
  */
 export function effectiveCreationPreview(preview, keepPrivate = false) {
     const fallback = {

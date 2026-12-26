@@ -48,6 +48,8 @@ export function isWorkspaceEmpty(tree, directory) {
 /**
  * Computes normalized frame navigation state from route, capabilities and unread count.
  * Pure and Node-safe.
+ *
+ * @param {{ active?: string, canCreate?: boolean, canCreatePost?: boolean, canAdmin?: boolean, unread?: number }} [input]
  */
 export function frameState(input = {}) {
     const data = input && typeof input === 'object' ? input : {};
