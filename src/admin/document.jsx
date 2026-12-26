@@ -47,6 +47,7 @@ import { shouldShowWikiStatusBar } from './wiki-home.mjs';
 import { WikiHomeIndex, WikiHomeToggle } from './wiki-home.jsx';
 import { WikiSectionPicker } from './wiki-sections.jsx';
 import { wikiOwnerLabel, wikiReturnLabel } from './wiki-inventory.mjs';
+import { wikiExpiryLabel, wikiExpirySummary, wikiInitialExpiryInput, wikiReviewPayload } from './wiki-expiry.mjs';
 
 function Find({ target, inputRef, contentVersion, close }) {
     const [q, set] = useState('');
@@ -107,6 +108,7 @@ function WikiStatusBar({ page }) {
     const { app, route, syncWikiShortcuts } = useWorkspace();
     const [wiki, setWiki] = useState(page.wiki || {});
     const [note, setNote] = useState(page.wiki?.reviewNote || '');
+    const [expiresAt, setExpiresAt] = useState(wikiInitialExpiryInput(page.wiki));
     const [busy, setBusy] = useState('');
     const [feedback, setFeedback] = useState('');
     const barRef = useRef();
@@ -115,6 +117,7 @@ function WikiStatusBar({ page }) {
     useEffect(() => {
         setWiki(page.wiki || {});
         setNote(page.wiki?.reviewNote || '');
+        setExpiresAt(wikiInitialExpiryInput(page.wiki));
         setFeedback('');
     }, [page.id, page.wiki]);
 
@@ -168,14 +171,14 @@ function WikiStatusBar({ page }) {
         }
     };
 
+    const expirySummary = wikiExpirySummary(wiki);
     const submitReview = async (status) => {
         setBusy(status);
         setFeedback('');
         pendingFocusRef.current = status;
         try {
             const result = await post(app, `/wiki/pages/${page.id}/review`, {
-                status,
-                note,
+                ...wikiReviewPayload(wiki, status, { note, expiresAt }),
                 root_page_id: Number(wiki.rootPageId || 0),
             });
             if (result?.page) {
@@ -187,8 +190,15 @@ function WikiStatusBar({ page }) {
                     reviewedByName: result.page.reviewedByName,
                     reviewedAt: result.page.reviewedAt,
                     reviewNote: result.page.reviewNote,
+                    reviewExpiresAt: result.page.reviewExpiresAt ?? null,
+                    reviewExpiresAtLocal: result.page.reviewExpiresAtLocal ?? null,
+                    reviewExpiresAtInput: result.page.reviewExpiresAtInput ?? null,
+                    reviewExpired: Boolean(result.page.reviewExpired),
+                    reviewStatusReason: result.page.reviewStatusReason ?? null,
+                    siteTimezone: result.page.siteTimezone || prev.siteTimezone || 'UTC',
                 }));
                 setNote(result.page.reviewNote || '');
+                setExpiresAt(wikiInitialExpiryInput(result.page));
             }
             app.emit('pages-changed');
             setFeedback('Review status updated.');
@@ -228,6 +238,7 @@ function WikiStatusBar({ page }) {
                             {wiki.reviewNote ? ` · ${wiki.reviewNote}` : ''}
                         </span>
                     )}
+                    {showReview && expirySummary && <span data-wp-mem-wiki-expiry="">{expirySummary}</span>}
                     {wiki.rootPageId > 0 && !wiki.isRoot && wiki.rootTitle && (
                         <Button variant="link" onClick={() => app.go('read', wiki.rootPageId)}>
                             {wiki.rootTitle}
@@ -298,6 +309,26 @@ function WikiStatusBar({ page }) {
                             __next40pxDefaultSize
                             __nextHasNoMarginBottom
                         />
+                        <TextControl
+                            type="datetime-local"
+                            label={wikiExpiryLabel(page.title, wiki.siteTimezone)}
+                            value={expiresAt}
+                            onChange={setExpiresAt}
+                            disabled={Boolean(busy)}
+                            data-wp-mem-wiki-expiry-input=""
+                            __next40pxDefaultSize
+                            __nextHasNoMarginBottom
+                        />
+                        {expiresAt && (
+                            <Button
+                                variant="link"
+                                disabled={Boolean(busy)}
+                                data-wp-mem-wiki-clear-expiry=""
+                                onClick={() => setExpiresAt('')}
+                            >
+                                No expiry
+                            </Button>
+                        )}
                         <Button
                             variant="secondary"
                             disabled={Boolean(busy)}

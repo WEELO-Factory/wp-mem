@@ -169,26 +169,32 @@ function wp_mem_mcp_navigation_schema( string $kind ): array {
 		case 'wiki_entry':
 			return wp_mem_mcp_object(
 				array(
-					'id'             => wp_mem_mcp_id( 'Wiki page ID.' ),
-					'title'          => wp_mem_mcp_string( 'Page title.' ),
-					'url'            => wp_mem_mcp_string( 'Permalink URL.' ),
-					'editUrl'        => array( 'type' => array( 'string', 'null' ), 'description' => 'Admin edit URL when caller can review, else null.' ),
-					'path'           => wp_mem_mcp_list( wp_mem_mcp_string( 'Readable ancestor title.' ) ),
-					'ownerId'        => array( 'type' => 'integer', 'minimum' => 0, 'description' => 'Credited WordPress post_author user ID (sole page owner), or 0.' ),
-					'ownerName'      => array( 'type' => array( 'string', 'null' ), 'description' => 'Owner display name, distinct from reviewer, or null.' ),
-					'modifiedAt'     => array( 'type' => array( 'string', 'null' ), 'description' => 'UTC ISO 8601 last-modified timestamp, or null.' ),
-					'wikiCategory'   => array( 'type' => array( 'string', 'null' ), 'description' => 'Legacy category alias (guide, policy, decision) or custom section key, or null when uncategorized.' ),
-					'section'        => array( 'type' => array( 'string', 'null' ), 'description' => 'Stable section key within the owning handbook, or null when uncategorized.' ),
-					'sectionLabel'   => array( 'type' => array( 'string', 'null' ), 'description' => 'Display name of the assigned section, or null when uncategorized.' ),
-					'reviewStatus'   => array( 'type' => array( 'string', 'null' ), 'enum' => array( 'verified', 'needs_review', null ) ),
-					'reviewedBy'     => array( 'type' => array( 'integer', 'null' ), 'description' => 'Reviewer user ID, or null if unreviewed.' ),
-					'reviewedByName' => array( 'type' => array( 'string', 'null' ), 'description' => 'Reviewer display name, or null.' ),
-					'reviewedAt'     => array( 'type' => array( 'string', 'null' ), 'description' => 'UTC ISO 8601 review timestamp, or null.' ),
-					'reviewNote'     => array( 'type' => array( 'string', 'null' ), 'description' => 'Review note, or null.' ),
-					'canReview'      => array( 'type' => 'boolean', 'description' => 'Whether the current user can update review status.' ),
-					'canAssignSection' => array( 'type' => 'boolean', 'description' => 'Whether a wiki index row allows section changes.' ),
+					'id'                   => wp_mem_mcp_id( 'Wiki page ID.' ),
+					'title'                => wp_mem_mcp_string( 'Page title.' ),
+					'url'                  => wp_mem_mcp_string( 'Permalink URL.' ),
+					'editUrl'              => array( 'type' => array( 'string', 'null' ), 'description' => 'Admin edit URL when caller can review, else null.' ),
+					'path'                 => wp_mem_mcp_list( wp_mem_mcp_string( 'Readable ancestor title.' ) ),
+					'ownerId'              => array( 'type' => 'integer', 'minimum' => 0, 'description' => 'Credited WordPress post_author user ID (sole page owner), or 0.' ),
+					'ownerName'            => array( 'type' => array( 'string', 'null' ), 'description' => 'Owner display name, distinct from reviewer, or null.' ),
+					'modifiedAt'           => array( 'type' => array( 'string', 'null' ), 'description' => 'UTC ISO 8601 last-modified timestamp, or null.' ),
+					'wikiCategory'         => array( 'type' => array( 'string', 'null' ), 'description' => 'Legacy category alias (guide, policy, decision) or custom section key, or null when uncategorized.' ),
+					'section'              => array( 'type' => array( 'string', 'null' ), 'description' => 'Stable section key within the owning handbook, or null when uncategorized.' ),
+					'sectionLabel'         => array( 'type' => array( 'string', 'null' ), 'description' => 'Display name of the assigned section, or null when uncategorized.' ),
+					'reviewStatus'         => array( 'type' => array( 'string', 'null' ), 'enum' => array( 'verified', 'needs_review', null ) ),
+					'reviewedBy'           => array( 'type' => array( 'integer', 'null' ), 'description' => 'Reviewer user ID, or null if unreviewed.' ),
+					'reviewedByName'       => array( 'type' => array( 'string', 'null' ), 'description' => 'Reviewer display name, or null.' ),
+					'reviewedAt'           => array( 'type' => array( 'string', 'null' ), 'description' => 'UTC ISO 8601 review timestamp, or null.' ),
+					'reviewNote'           => array( 'type' => array( 'string', 'null' ), 'description' => 'Review note, or null.' ),
+					'reviewExpiresAt'      => array( 'type' => array( 'string', 'null' ), 'description' => 'Canonical UTC ISO 8601 verification expiry deadline, or null when indefinite or not verified.' ),
+					'reviewExpiresAtLocal' => array( 'type' => array( 'string', 'null' ), 'description' => 'Verification expiry deadline formatted in the site time zone, or null.' ),
+					'reviewExpiresAtInput' => array( 'type' => array( 'string', 'null' ), 'description' => 'Site-local YYYY-MM-DDTHH:MM value for datetime-local inputs, or null.' ),
+					'reviewExpired'        => array( 'type' => 'boolean', 'description' => 'True when a verification deadline has passed and triggered Needs review.' ),
+					'reviewStatusReason'   => array( 'type' => array( 'string', 'null' ), 'enum' => array( 'expired', null ), 'description' => 'Machine-readable reason for automatic Needs review, or null.' ),
+					'siteTimezone'         => wp_mem_mcp_string( 'WordPress site time zone label used for local expiry formatting.' ),
+					'canReview'            => array( 'type' => 'boolean', 'description' => 'Whether the current user can update review status.' ),
+					'canAssignSection'     => array( 'type' => 'boolean', 'description' => 'Whether a wiki index row allows section changes.' ),
 				),
-				array( 'id', 'title', 'url', 'editUrl', 'path', 'ownerId', 'ownerName', 'modifiedAt', 'wikiCategory', 'section', 'sectionLabel', 'reviewStatus', 'reviewedBy', 'reviewedByName', 'reviewedAt', 'reviewNote', 'canReview' )
+				array( 'id', 'title', 'url', 'editUrl', 'path', 'ownerId', 'ownerName', 'modifiedAt', 'wikiCategory', 'section', 'sectionLabel', 'reviewStatus', 'reviewedBy', 'reviewedByName', 'reviewedAt', 'reviewNote', 'reviewExpiresAt', 'reviewExpiresAtLocal', 'reviewExpiresAtInput', 'reviewExpired', 'reviewStatusReason', 'siteTimezone', 'canReview' )
 			);
 
 		case 'wiki_section_definition':
@@ -1179,6 +1185,9 @@ function wp_mem_mcp_navigation_review_wiki_page( array $input ) {
 		$body['section'] = (string) $input['section'];
 	} elseif ( array_key_exists( 'category', $input ) ) {
 		$body['category'] = (string) $input['category'];
+	}
+	if ( array_key_exists( 'expiresAt', $input ) ) {
+		$body['expires_at'] = $input['expiresAt'];
 	}
 	if ( isset( $input['rootPageId'] ) ) {
 		$body['root_page_id'] = (int) $input['rootPageId'];
@@ -2498,7 +2507,7 @@ wp_mem_mcp_register(
 	'get-wiki-index',
 	array( 38 ),
 	'Get shared team wiki index',
-	'Return the capability-filtered team wiki index and paginated inventory (Home, All pages, and Pages I own) with readable ancestor paths, credited post_author owners, section keys, distinct reviewer metadata, permission-filtered owner/section facets, counts, sorting, pagination, and populated wikiHomes shortcuts without disclosing inaccessible pages or homes.',
+	'Return the capability-filtered team wiki index and paginated inventory (Home, All pages, and Pages I own) with readable ancestor paths, credited post_author owners, section keys, reviewer metadata, effective status and deadlines in the site time zone, permission-filtered owner/section facets, counts, sorting, pagination, and populated wikiHomes shortcuts without disclosing inaccessible pages or homes. Expired verifications count as needs_review.',
 	'read',
 	array(
 		'rootPageId'           => wp_mem_mcp_id( 'Optional readable wiki root or home page ID to inspect without changing the saved root.' ),
@@ -2556,7 +2565,7 @@ wp_mem_mcp_register(
 	'review-wiki-page',
 	array( 38 ),
 	'Update wiki page review status',
-	'Mark an editable wiki page as verified or needs_review with an optional review note and optional wiki section/category (legacy guide/policy/decision, custom section key, or empty string to clear). Records the current user as reviewer and returns the updated page entry and refreshed wiki index.',
+	'Mark an editable wiki page as verified (optionally with a future expiresAt deadline) or needs_review with an optional review note and optional wiki section/category (legacy guide/policy/decision, custom section key, or empty string to clear). Re-verifying replaces any deadline and resolves outstanding expiry reminders. Records the current user as reviewer and returns the updated page entry and refreshed wiki index.',
 	'set',
 	array(
 		'pageId'     => wp_mem_mcp_id( 'Editable WordPress page ID to review.' ),
@@ -2565,6 +2574,10 @@ wp_mem_mcp_register(
 		'category'   => wp_mem_mcp_string( 'Optional wiki category or section key (or empty string to clear).' ),
 		'section'    => wp_mem_mcp_string( 'Optional wiki section key (or empty string to clear).' ),
 		'rootPageId' => wp_mem_mcp_id( 'Optional wiki root/home page ID for the refreshed index in the response.' ),
+		'expiresAt'  => array(
+			'type'        => array( 'string', 'null' ),
+			'description' => 'Optional future verification expiry for verified status. Use an ISO 8601 timestamp with UTC or offset, a site-local time (YYYY-MM-DDTHH:MM), or a site-local date (YYYY-MM-DD at midnight). Omit or pass an empty string or null for indefinite verification.',
+		),
 	),
 	array( 'pageId', 'status' ),
 	'wp_mem_mcp_navigation_review_wiki_page',

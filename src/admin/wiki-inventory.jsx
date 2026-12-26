@@ -11,6 +11,7 @@ import {
 } from '@wordpress/components';
 import { page as pageIcon } from '@wordpress/icons';
 import { wikiStatusLabel } from './wiki.mjs';
+import { wikiExpirySummary } from './wiki-expiry.mjs';
 import {
     WIKI_DEFAULT_FIELDS,
     WIKI_REVIEW_STATUS_OPTIONS,
@@ -56,7 +57,13 @@ function WikiInventorySectionCell({ item }) {
 }
 
 function WikiInventoryStatusCell({ item }) {
-    return <strong data-wp-mem-wiki-status-badge="">{wikiStatusLabel(item.reviewStatus)}</strong>;
+    const expiry = wikiExpirySummary(item);
+    return (
+        <span>
+            <strong data-wp-mem-wiki-status-badge="">{wikiStatusLabel(item.reviewStatus)}</strong>
+            {expiry && <span data-wp-mem-wiki-expiry=""> · {expiry}</span>}
+        </span>
+    );
 }
 
 function WikiInventoryReviewerCell({ item }) {
@@ -206,9 +213,7 @@ function WikiInventoryFallback({
                                                     >
                                                         {item.title || '(Untitled)'}
                                                     </Button>
-                                                    <strong data-wp-mem-wiki-status-badge="">
-                                                        {wikiStatusLabel(item.reviewStatus)}
-                                                    </strong>
+                                                    <WikiInventoryStatusCell item={item} />
                                                 </Flex>
                                                 <div data-wp-mem-wiki-cell="path">{wikiPathLabel(item)}</div>
                                                 <Flex wrap gap={3}>
@@ -243,7 +248,7 @@ function WikiInventoryFallback({
                                                             disabled={rowBusy}
                                                             data-wp-mem-wiki-action="verified"
                                                             data-page-id={String(item.id)}
-                                                            onClick={() => onReview(item.id, 'verified')}
+                                                            onClick={() => onReview(item, 'verified')}
                                                         >
                                                             Mark verified
                                                         </Button>
@@ -253,7 +258,7 @@ function WikiInventoryFallback({
                                                             disabled={rowBusy}
                                                             data-wp-mem-wiki-action="needs_review"
                                                             data-page-id={String(item.id)}
-                                                            onClick={() => onReview(item.id, 'needs_review')}
+                                                            onClick={() => onReview(item, 'needs_review')}
                                                         >
                                                             Needs review
                                                         </Button>
@@ -302,9 +307,7 @@ function WikiInventoryFallback({
                                                 {item.sectionLabel || 'Uncategorized'}
                                             </td>
                                             <td>
-                                                <strong data-wp-mem-wiki-status-badge="">
-                                                    {wikiStatusLabel(item.reviewStatus)}
-                                                </strong>
+                                                <WikiInventoryStatusCell item={item} />
                                             </td>
                                             <td data-wp-mem-wiki-cell="reviewer">{wikiReviewerLabel(item)}</td>
                                             <td data-wp-mem-wiki-cell="reviewedAt">
@@ -320,7 +323,7 @@ function WikiInventoryFallback({
                                                                 disabled={rowBusy}
                                                                 data-wp-mem-wiki-action="verified"
                                                                 data-page-id={String(item.id)}
-                                                                onClick={() => onReview(item.id, 'verified')}
+                                                                onClick={() => onReview(item, 'verified')}
                                                             >
                                                                 Mark verified
                                                             </Button>
@@ -330,7 +333,7 @@ function WikiInventoryFallback({
                                                                 disabled={rowBusy}
                                                                 data-wp-mem-wiki-action="needs_review"
                                                                 data-page-id={String(item.id)}
-                                                                onClick={() => onReview(item.id, 'needs_review')}
+                                                                onClick={() => onReview(item, 'needs_review')}
                                                             >
                                                                 Needs review
                                                             </Button>
@@ -507,7 +510,7 @@ export function WikiInventory({
                 label: 'Mark verified',
                 isEligible: (item) => Boolean(item?.canReview),
                 callback: ([item]) => {
-                    if (item?.id) onReview(item.id, 'verified');
+                    if (item?.id) onReview(item, 'verified');
                 },
             },
             {
@@ -515,7 +518,7 @@ export function WikiInventory({
                 label: 'Needs review',
                 isEligible: (item) => Boolean(item?.canReview),
                 callback: ([item]) => {
-                    if (item?.id) onReview(item.id, 'needs_review');
+                    if (item?.id) onReview(item, 'needs_review');
                 },
             },
         ],
