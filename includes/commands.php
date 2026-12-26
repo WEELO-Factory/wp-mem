@@ -4074,6 +4074,13 @@ function wp_mem_commands_get_permitted_inbox( $user_id, $include_follow_ups = tr
 			continue;
 		}
 
+		if ( 'verification_expired' === $kind
+			&& function_exists( 'wp_mem_wiki_expiry_is_inbox_reminder_active' )
+			&& ! wp_mem_wiki_expiry_is_inbox_reminder_active( $entry, $page_id )
+		) {
+			continue;
+		}
+
 		$post = get_post( $page_id );
 		if ( ! ( $post instanceof WP_Post ) ) {
 			continue;
@@ -4187,6 +4194,13 @@ function wp_mem_commands_rest_inbox_read( WP_REST_Request $request ) {
 
 		$page_id = isset( $entry['pageId'] ) ? absint( $entry['pageId'] ) : 0;
 		if ( $page_id <= 0 || ! wp_mem_commands_can_read_page( $page_id ) ) {
+			continue;
+		}
+
+		if ( 'verification_expired' === $kind
+			&& function_exists( 'wp_mem_wiki_expiry_is_inbox_reminder_active' )
+			&& ! wp_mem_wiki_expiry_is_inbox_reminder_active( $entry, $page_id )
+		) {
 			continue;
 		}
 
