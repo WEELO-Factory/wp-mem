@@ -104,7 +104,7 @@ function Find({ target, inputRef, contentVersion, close }) {
 }
 
 function WikiStatusBar({ page }) {
-    const { app, route } = useWorkspace();
+    const { app, route, syncWikiShortcuts } = useWorkspace();
     const [wiki, setWiki] = useState(page.wiki || {});
     const [note, setNote] = useState(page.wiki?.reviewNote || '');
     const [busy, setBusy] = useState('');
@@ -159,6 +159,7 @@ function WikiStatusBar({ page }) {
                     sectionLabel: result.page.sectionLabel,
                 }));
             }
+            syncWikiShortcuts(result?.index);
             setFeedback('Page section updated.');
         } catch (error) {
             setFeedback(error.message || 'Could not update page section.');

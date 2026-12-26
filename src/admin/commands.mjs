@@ -7,6 +7,7 @@
 import { isFormInputTarget } from './dom-guards.mjs';
 import { HELP_GUIDANCE, buildSharedHelpTopics, platformMods } from './shared.mjs';
 import { sharingLabel, titleOf } from './tree.mjs';
+import { visibleWikiShortcuts } from './wiki.mjs';
 
 export { isFormInputTarget, platformMods };
 
@@ -866,6 +867,11 @@ export function buildSearchRecovery({
 
     let wikiAvailable = false;
     if (hasServerRecovery) {
+        // A fresh search can add or revoke access independently of the cached sidebar.
+        // When the server lists destinations, use its current IDs and titles.
+        const currentHomes = Array.isArray(serverRecovery.wikiHomes)
+            ? new Map(visibleWikiShortcuts({ wikiHomes: serverRecovery.wikiHomes }).map((home) => [home.key, home]))
+            : null;
         const options = {
             hasFilters,
             hasQuery: Boolean(normalizedQuery),
@@ -876,6 +882,11 @@ export function buildSearchRecovery({
         for (const suggestion of serverRecovery.suggestions) {
             const action = mapSearchRecoverySuggestion(suggestion, options);
             if (action?.id === 'wiki' || action?.view === 'read') {
+                if (currentHomes) {
+                    const home = currentHomes.get(action.id);
+                    if (!home) continue;
+                    if (home.kind === 'home') action.label = `Open ${home.title}`;
+                }
                 wikiAvailable = true;
                 if (action.pageId) {
                     wikiActionPageIds.add(Number(action.pageId));
@@ -894,18 +905,14 @@ export function buildSearchRecovery({
         if (canBrowseDatabases && databases.length > 0) {
             pushUnique({ id: 'databases', label: 'Browse databases' });
         }
-        if (canBrowseWiki && !empty && Array.isArray(wikiHomes) && wikiHomes.length > 0) {
-            for (const home of wikiHomes) {
-                const hid = Number(home?.id);
-                if (!Number.isSafeInteger(hid) || hid <= 0) continue;
-                if (home?.kind === 'legacy') {
-                    wikiAvailable = true;
+        if (canBrowseWiki && !empty) {
+            for (const home of visibleWikiShortcuts({ wikiHomes })) {
+                wikiAvailable = true;
+                if (home.kind === 'legacy') {
                     pushUnique({ id: 'wiki', label: 'Browse Team Wiki' });
                 } else {
-                    const title = typeof home?.title === 'string' && home.title.trim() ? home.title.trim() : '(Untitled)';
-                    wikiAvailable = true;
-                    wikiActionPageIds.add(hid);
-                    pushUnique({ id: `read:${hid}`, view: 'read', pageId: hid, label: `Open ${title}` });
+                    wikiActionPageIds.add(home.id);
+                    pushUnique({ id: home.key, view: 'read', pageId: home.id, label: `Open ${home.title}` });
                 }
             }
         }

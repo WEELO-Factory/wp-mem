@@ -4576,6 +4576,26 @@ test('#37 omits empty wiki shortcuts across navigation, command palette, Help, a
     await expect(readerWiki.locator('[data-wp-mem-wiki-root-form]')).toHaveCount(0);
     await readerWiki.getByRole('button', { name: 'Browse Home' }).click();
     await expect(readerPage).toHaveURL(/#\/home$/);
+
+    await test.step('Assigning and clearing the first section updates the curated wiki shortcut (#38, #496)', async () => {
+        await site.post(`/wp/v2/pages/${sourceId}`, { parent: targetId });
+        await site.post('/wp-mem/v1/wiki/root', { root_page_id: targetId });
+        await site.open(page, 'wiki');
+        const shortcut = page.locator('#wm-sidebar [data-wm-action="wiki"]');
+        await page.getByRole('tab', { name: 'All pages', exact: true }).click();
+        await page.locator(`[data-wp-mem-wiki-open="${sourceId}"]`).click();
+        const bar = page.locator('[data-wp-mem-doc-wiki]');
+        const section = bar.locator('[data-wp-mem-wiki-section-select]');
+        await expect(section).toBeVisible();
+        await expect(shortcut).toHaveCount(0);
+        await bar.getByRole('textbox').fill('Review pending');
+        await section.selectOption('guides');
+        await expect(shortcut).toBeVisible();
+        await expect(bar.getByRole('textbox')).toHaveValue('Review pending');
+        await section.selectOption('');
+        await expect(shortcut).toHaveCount(0);
+        await expect(bar.getByRole('textbox')).toHaveValue('Review pending');
+    });
 });
 
 test('#39 shows readable handbook shortcuts for one and two homes, integrates Favorites pins, lifecycle updates, keyboard focus recovery, and revocation (#29, #38, #496)', async ({
@@ -4603,16 +4623,9 @@ test('#39 shows readable handbook shortcuts for one and two homes, integrates Fa
             }
         );
 
-    const setWikiHomeMeta = (id, enabled) =>
-        runSitePhp(
-            enabled
-                ? `update_post_meta(${Number(id)}, '_wp_mem_wiki_home', true);`
-                : `delete_post_meta(${Number(id)}, '_wp_mem_wiki_home');`
-        );
-
     // 1. Blank explicit home with no readable children is omitted (distinguished from an authored home).
     const blankHomeId = await site.createPage('Blank Handbook 496', '');
-    setWikiHomeMeta(blankHomeId, true);
+    await site.post(`/wp-mem/v1/wiki/pages/${blankHomeId}/home`, { enabled: true });
 
     await site.open(page, 'home');
     await expect(page.locator('#wm-sidebar [data-wm-action="wiki-home"]')).toHaveCount(0);
@@ -4621,12 +4634,13 @@ test('#39 shows readable handbook shortcuts for one and two homes, integrates Fa
     //    and integrates with Favorites pins without duplicates.
     const engHomeId = await site.createPage('Engineering Handbook', '<p>Welcome to the engineering handbook.</p>');
     const dailyNotesId = await site.createPage('Daily Notes', '<p>Ordinary personal/shared notes.</p>');
-    setWikiHomeMeta(engHomeId, true);
-
-    await site.open(page, 'home');
+    await site.open(page, `read/${engHomeId}`);
+    await page.locator('#wm-page-actions [data-wp-mem-wiki-home-toggle="enable"]').click();
     const engShortcut = page.locator(`#wm-sidebar [data-wm-action="wiki-home"][data-wiki-home-id="${engHomeId}"]`);
     await expect(engShortcut).toBeVisible();
     await expect(engShortcut).toContainText('Engineering Handbook');
+    await page.locator('#wm-sidebar [data-wm-action="home"]').click();
+    await expect(page).toHaveURL(/#\/home$/);
     await engShortcut.click();
     await expect(page).toHaveURL(new RegExp(`#/read/${engHomeId}$`));
     await expect(page.locator('#wm-content article h1')).toHaveText('Engineering Handbook');
@@ -4713,7 +4727,7 @@ test('#39 shows readable handbook shortcuts for one and two homes, integrates Fa
     const secHomeId = await site.createPage('Security Handbook', '<p>Private security handbook.</p>', {
         status: 'private',
     });
-    setWikiHomeMeta(secHomeId, true);
+    await site.post(`/wp-mem/v1/wiki/pages/${secHomeId}/home`, { enabled: true });
 
     await site.open(page, 'home');
     const wikisPanel = sidebarPanel(page, 'Wikis');
@@ -4790,8 +4804,10 @@ test('#39 shows readable handbook shortcuts for one and two homes, integrates Fa
     await expect(readerMenu.getByRole('menuitem', { name: 'Open Platform Handbook' })).toHaveCount(1);
     await expect(readerMenu).not.toContainText('Security Handbook');
 
-    // Undo Platform Handbook as well -> reader now has zero handbooks; stale server recovery on empty workspace stays suppressed.
-    setWikiHomeMeta(engHomeId, false);
+    // Undo the last shared handbook. The reader still has ordinary pages available.
+    await site.open(page, `read/${engHomeId}`);
+    await page.locator('#wm-page-actions [data-wp-mem-wiki-home-toggle="disable"]').click();
+    await expect(engShortcut).toHaveCount(0);
     await site.open(readerPage, 'home');
     await expect(readerPage.locator('#wm-sidebar [data-wm-action="wiki-home"]')).toHaveCount(0);
     await readerPage.route(
@@ -4810,9 +4826,9 @@ test('#39 shows readable handbook shortcuts for one and two homes, integrates Fa
                     results: [],
                     authors: [],
                     recovery: {
-                        reason: 'workspace_empty',
-                        accessibleCount: 0,
-                        message: 'No accessible pages or databases match.',
+                        reason: 'query_no_match',
+                        accessibleCount: 2,
+                        message: 'No matching pages.',
                         wikiHomes: [],
                         suggestions: [
                             { id: `browse-wiki-home:${secHomeId}`, pageId: secHomeId, label: 'Open Security Handbook', ability: 'wp-mem/get-document' },
@@ -4826,6 +4842,6 @@ test('#39 shows readable handbook shortcuts for one and two homes, integrates Fa
     );
     await readerPage.locator('#wm-sidebar [data-wm-action="search"]').click();
     await readerSearch.getByRole('searchbox', { name: 'Search' }).fill('stale496');
-    await expect(readerMenu.getByRole('menuitem', { name: /Security Handbook/i })).toHaveCount(0);
     await expect(readerMenu.getByRole('menuitem', { name: 'Open Workspace help' })).toBeVisible();
+    await expect(readerMenu.getByRole('menuitem', { name: /Security Handbook/i })).toHaveCount(0);
 });

@@ -223,46 +223,12 @@ export function wikiShortcutFocusTarget(nav, key) {
  * @returns {Array<{ name: string, label: string, view: 'read'|'wiki', id: number }>}
  */
 export function wikiCommandItems(wikiHomes = []) {
-	if (!Array.isArray(wikiHomes) || wikiHomes.length === 0) {
-		return [];
-	}
-
-	const seen = new Set();
-	const items = [];
-	for (const raw of wikiHomes) {
-		if (!raw || typeof raw !== 'object') {
-			continue;
-		}
-		const id = Number(raw.id);
-		if (!Number.isSafeInteger(id) || id <= 0) {
-			continue;
-		}
-		const kind = raw.kind === 'legacy' ? 'legacy' : 'home';
-		const key = kind === 'legacy' ? 'wiki' : `read:${id}`;
-		if (seen.has(key)) {
-			continue;
-		}
-		seen.add(key);
-
-		const title = typeof raw.title === 'string' && raw.title.trim() ? raw.title.trim() : '(Untitled)';
-		if (kind === 'legacy') {
-			items.push({
-				name: 'wp-mem/wiki',
-				label: 'wp-mem · Team Wiki',
-				view: 'wiki',
-				id: 0,
-			});
-		} else {
-			items.push({
-				name: `wp-mem/wiki-home-${id}`,
-				label: `wp-mem · ${title}`,
-				view: 'read',
-				id,
-			});
-		}
-	}
-
-	return items;
+	return visibleWikiShortcuts({ wikiHomes }).map(({ id, kind, label, route }) => ({
+		name: kind === 'legacy' ? 'wp-mem/wiki' : `wp-mem/wiki-home-${id}`,
+		label: `wp-mem · ${label}`,
+		view: route.view,
+		id: route.id,
+	}));
 }
 
 /**

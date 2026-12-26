@@ -1017,6 +1017,9 @@ test('#29 #38 shortcuts follow live wiki discovery, visibility, section rules an
                 $undone = array_column($shortcuts(), 'id');
                 $GLOBALS['test_posts'][21]->post_status = 'private';
                 $revoked = array_column($shortcuts(), 'id');
+                unset($GLOBALS['test_meta'][51]['_wp_mem_wiki_category']);
+                $cleared = array_column($shortcuts(), 'id');
+                $GLOBALS['test_meta'][51]['_wp_mem_wiki_category'] = 'guide';
                 $GLOBALS['test_posts'][50]->post_status = 'trash';
                 echo json_encode([
                     'withoutLegacyEntries' => $without_legacy_entries,
@@ -1024,6 +1027,7 @@ test('#29 #38 shortcuts follow live wiki discovery, visibility, section rules an
                     'renamed' => $renamed,
                     'undone' => $undone,
                     'revoked' => $revoked,
+                    'cleared' => $cleared,
                     'trashed' => array_column($shortcuts(), 'id'),
                 ], JSON_THROW_ON_ERROR);
                 `,
@@ -1056,5 +1060,6 @@ test('#29 #38 shortcuts follow live wiki discovery, visibility, section rules an
     assert.deepEqual(viaSharedInterface.renamed, ['Legacy Root', 'Engineering v2', 'Product Handbook']);
     assert.deepEqual(viaSharedInterface.undone, [50, 20]);
     assert.deepEqual(viaSharedInterface.revoked, [50]);
+    assert.deepEqual(viaSharedInterface.cleared, []);
     assert.deepEqual(viaSharedInterface.trashed, []);
 });

@@ -104,7 +104,7 @@ function initialStateFromRoute(route) {
 }
 
 export function Wiki() {
-    const { app, route, tree, revision, open, compact } = useWorkspace();
+    const { app, route, tree, revision, open, compact, syncWikiShortcuts } = useWorkspace();
     const [wikiState, setWikiState] = useState(() => initialStateFromRoute(route));
     const [localRefresh, setLocalRefresh] = useState(0);
     const [notes, setNotes] = useState({});
@@ -303,7 +303,7 @@ export function Wiki() {
                 section: '',
                 page: 1,
             });
-            app.emit('pages-changed');
+            syncWikiShortcuts(result?.index);
             setFeedback('Wiki root updated.');
         } catch (error) {
             setFeedback(error.message || 'Could not update wiki root.');
@@ -324,7 +324,7 @@ export function Wiki() {
             if (result?.index) {
                 index.update(() => result.index);
             }
-            app.emit('pages-changed');
+            syncWikiShortcuts(result?.index);
             setFeedback('Page section updated.');
         } catch (error) {
             setFeedback(error.message || 'Could not update page section.');
@@ -499,7 +499,7 @@ export function Wiki() {
                                     index={data}
                                     onUpdated={(nextIndex) => {
                                         index.update(() => nextIndex);
-                                        app.emit('pages-changed');
+                                        syncWikiShortcuts(nextIndex);
                                     }}
                                     onFeedback={setFeedback}
                                 />

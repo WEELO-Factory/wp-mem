@@ -1977,6 +1977,25 @@ test('#35 omits Team Wiki browsing from empty search when no wiki pages are acce
     assert.match(phpResult.dbOnlyNoDocs.message, /Team Wiki is unavailable/i);
 });
 
+test('#38 recovery discards stale suggestions when another handbook remains readable (#496)', () => {
+    const recovery = buildSearchRecovery({
+        query: 'notes',
+        serverRecovery: {
+            reason: 'query_no_match',
+            wikiHomes: [{ id: 11, kind: 'home', title: 'Public notes' }],
+            suggestions: [
+                { id: 'browse-wiki', label: 'Check the team wiki' },
+                { id: 'browse-wiki-home:10', pageId: 10, label: 'Open Restricted' },
+                { id: 'browse-wiki-home:11', pageId: 11, label: 'Open Old title' },
+                { id: 'help', label: 'Open Workspace help' },
+            ],
+        },
+    });
+    assert.deepEqual(recovery.actions.map(({ id }) => id), ['read:11', 'help']);
+    assert.equal(recovery.actions[0].label, 'Open Public notes');
+    assert.doesNotMatch(JSON.stringify(recovery), /Old title|Restricted/);
+});
+
 test('#38 empty-search recovery surfaces explicit readable handbook homes without duplicates and suppresses stale wiki actions (#496)', () => {
     assert.deepEqual(
         mapSearchRecoverySuggestion(

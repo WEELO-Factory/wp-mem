@@ -801,6 +801,14 @@ function Shell({ app, ready }) {
         }
     };
 
+    // Section and root changes can make the curated index appear or disappear.
+    // Apply just the new destinations so an open document keeps its review draft.
+    const syncWikiShortcuts = (index) => {
+        if (Array.isArray(index?.wikiHomes)) {
+            tree.update((previous) => previous && { ...previous, wikiHomes: index.wikiHomes });
+        }
+    };
+
     const setPin = async (pageId, pinned) => {
         setTreeBusy(true);
         try {
@@ -941,6 +949,7 @@ function Shell({ app, ready }) {
         collapsedBranches,
         toggleBranch,
         setPin,
+        syncWikiShortcuts,
         treeBusy,
         appearance,
         appearanceBusy,
