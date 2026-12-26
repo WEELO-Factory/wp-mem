@@ -2585,6 +2585,247 @@ test('#35 opens Discuss focused on the matching comment while pages and records 
     await expect(page).toHaveURL(new RegExp(`#/read/${archId}$`));
     await expect(discuss).toBeVisible();
     await expect(discuss.locator(`[data-wm-discussion-item="comment:${commentId}"]`)).toBeFocused();
+    await discuss.getByRole('button', { name: 'Close' }).click();
+
+    // #455 Controlled network delivery: immediate accessible loading feedback on open/reopen,
+    // debouncing, stale-response rejection, clear, empty state, failure + Retry, and permission boundary.
+    await site.createPage('Restricted Search Secret 455', '<p>Private executive notes.</p>', { status: 'private' });
+    await page.locator('#wm-sidebar [data-wm-action="home"]').click();
+    await expect(page).toHaveURL(/#\/home$/);
+
+    const searchParam = (url, key) => {
+        const direct = url.searchParams.get(key);
+        if (direct !== null) return direct;
+        const restRoute = url.searchParams.get('rest_route') || '';
+        const idx = restRoute.indexOf('?');
+        return idx >= 0 ? new URLSearchParams(restRoute.slice(idx + 1)).get(key) || '' : '';
+    };
+    const isSearchUrl = (url) => decodeURIComponent(url.href).includes('/wp-mem/v1/search');
+    const deferred = () => {
+        let resolve;
+        const promise = new Promise((res) => {
+            resolve = res;
+        });
+        return { promise, resolve };
+    };
+
+    const heldRequests = [];
+    const seenQueries = [];
+    let nextGate = null;
+    const waitForRequest = () => {
+        const gate = deferred();
+        nextGate = gate;
+        return gate.promise;
+    };
+    await page.route(isSearchUrl, async (route) => {
+        const url = new URL(route.request().url());
+        const q = searchParam(url, 'q');
+        seenQueries.push(q);
+        const entry = { route, q, gate: deferred() };
+        heldRequests.push(entry);
+        if (nextGate) {
+            const notify = nextGate;
+            nextGate = null;
+            notify.resolve(entry);
+        }
+        const action = await entry.gate.promise;
+        if (action.kind === 'real') {
+            const response = await route.fetch();
+            await route.fulfill({ response }).catch(() => {});
+        } else {
+            await route.fulfill(action.response).catch(() => {});
+        }
+    });
+
+    // 1. Opening from Home shows immediate accessible loading feedback until real results arrive.
+    const firstReqPromise = waitForRequest();
+    await page.locator('#wm-content').getByRole('button', { name: 'Search workspace' }).click();
+    const firstReq = await firstReqPromise;
+    await expect(searchModal).toBeVisible();
+    await expect(searchBox).toBeFocused();
+    await expect(searchModal.getByRole('status')).toHaveText('Loading accessible results…');
+    await expect(searchModal.locator('.components-spinner')).toBeVisible();
+    await expect(searchModal.locator('[aria-busy="true"]')).toHaveCount(1);
+    await expect(searchModal).not.toContainText('No matching results.');
+
+    firstReq.gate.resolve({ kind: 'real' });
+    await expect(searchModal.getByRole('status')).toContainText(/Showing \d+ of \d+ results?/);
+    await expect(searchModal.locator('.components-spinner')).toHaveCount(0);
+    await expect(searchModal.locator('[aria-busy="false"]')).toHaveCount(1);
+    await expect(results).toContainText('Storage Migration Guide');
+
+    // 2. Closing while pending and reopening shows immediate loading feedback and discards stale response.
+    await searchBox.press('Escape');
+    await expect(searchModal).toHaveCount(0);
+
+    const closedReqPromise = waitForRequest();
+    await page.locator('#wm-sidebar [data-wm-action="search"]').click();
+    const closedReq = await closedReqPromise;
+    await expect(searchModal.getByRole('status')).toHaveText('Loading accessible results…');
+    await expect(searchModal.locator('[aria-busy="true"]')).toHaveCount(1);
+    await searchBox.press('Escape');
+    await expect(searchModal).toHaveCount(0);
+
+    const reopenReqPromise = waitForRequest();
+    await page.locator('#wm-content').getByRole('button', { name: 'Search workspace' }).click();
+    const reopenReq = await reopenReqPromise;
+    await expect(searchModal.getByRole('status')).toHaveText('Loading accessible results…');
+    await expect(searchModal.locator('.components-spinner')).toBeVisible();
+    await expect(searchModal.locator('[aria-busy="true"]')).toHaveCount(1);
+
+    // Release the closed modal's stale request first with a sentinel title.
+    closedReq.gate.resolve({
+        kind: 'custom',
+        response: {
+            status: 200,
+            contentType: 'application/json',
+            body: JSON.stringify({
+                results: [{ id: 'page:999999', type: 'page', title: 'Stale Closed Result 455' }],
+                total: 1,
+                offset: 0,
+                hasMore: false,
+                authors: [],
+            }),
+        },
+    });
+    await expect(searchModal.getByRole('status')).toHaveText('Loading accessible results…');
+    await expect(results).not.toContainText('Stale Closed Result 455');
+
+    reopenReq.gate.resolve({ kind: 'real' });
+    await expect(searchModal.getByRole('status')).toContainText(/Showing \d+ of \d+ results?/);
+    await expect(results).toContainText('Storage Migration Guide');
+    await expect(results).not.toContainText('Stale Closed Result 455');
+
+    // 3. Debouncing coalesces rapid typing into one request and rejects stale earlier query responses.
+    const migReqPromise = waitForRequest();
+    await searchBox.fill('mig');
+    await expect(searchModal.getByRole('status')).toHaveText('Searching accessible results…');
+    await expect(searchModal.locator('[aria-busy="true"]')).toHaveCount(1);
+    const migReq = await migReqPromise;
+
+    seenQueries.length = 0;
+    const cutoverReqPromise = waitForRequest();
+    await searchBox.evaluate(async (input) => {
+        const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+        const tick = () =>
+            new Promise((resolve) => {
+                const channel = new MessageChannel();
+                channel.port1.onmessage = () => resolve();
+                channel.port2.postMessage(null);
+            });
+        for (const value of ['cut', 'cuto', 'cutover']) {
+            set.call(input, value);
+            input.dispatchEvent(new Event('input', { bubbles: true }));
+            await tick();
+        }
+    });
+    const cutoverReq = await cutoverReqPromise;
+    expect(seenQueries).toEqual(['cutover']);
+    await expect(searchModal.getByRole('status')).toHaveText('Searching accessible results…');
+
+    // Deliver newer cutover response first, then stale mig response.
+    cutoverReq.gate.resolve({ kind: 'real' });
+    await expect(results).toContainText('Cutover Runbook');
+    await expect(searchModal.locator('[aria-busy="false"]')).toHaveCount(1);
+
+    migReq.gate.resolve({
+        kind: 'custom',
+        response: {
+            status: 200,
+            contentType: 'application/json',
+            body: JSON.stringify({
+                results: [{ id: 'page:888888', type: 'page', title: 'Stale Mig Result 455' }],
+                total: 1,
+                offset: 0,
+                hasMore: false,
+                authors: [],
+            }),
+        },
+    });
+    await expect(results).toContainText('Cutover Runbook');
+    await expect(results).not.toContainText('Stale Mig Result 455');
+
+    // 4. Clearing search immediately enters loading feedback without keeping stale filtered results.
+    const clearReqPromise = waitForRequest();
+    await searchModal.getByRole('button', { name: 'Reset search' }).click();
+    const clearReq = await clearReqPromise;
+    expect(clearReq.q).toBe('');
+    await expect(searchModal.getByRole('status')).toHaveText('Loading accessible results…');
+    await expect(searchModal.locator('[aria-busy="true"]')).toHaveCount(1);
+    await expect(results).not.toContainText('Cutover Runbook');
+    clearReq.gate.resolve({ kind: 'real' });
+    await expect(results).toContainText('Storage Migration Guide');
+    await expect(searchModal.locator('[aria-busy="false"]')).toHaveCount(1);
+
+    // 5. Empty state transitions cleanly from loading feedback to No matching results.
+    const emptyReqPromise = waitForRequest();
+    await searchBox.fill('nomatch455sentinel');
+    await expect(searchModal.getByRole('status')).toHaveText('Searching accessible results…');
+    await expect(searchModal).not.toContainText('No matching results.');
+    const emptyReq = await emptyReqPromise;
+    emptyReq.gate.resolve({ kind: 'real' });
+    await expect(searchModal.locator('.components-spinner')).toHaveCount(0);
+    await expect(searchModal.locator('[aria-busy="false"]')).toHaveCount(1);
+    await expect(results).toContainText('No matching results.');
+
+    // 6. Failure clears loading feedback, surfaces Retry (never empty state), and Retry recovers cleanly.
+    const failReqPromise = waitForRequest();
+    await searchBox.fill('storage');
+    await expect(searchModal.getByRole('status')).toHaveText('Searching accessible results…');
+    const failReq = await failReqPromise;
+    failReq.gate.resolve({
+        kind: 'custom',
+        response: {
+            status: 500,
+            contentType: 'application/json',
+            body: JSON.stringify({ code: 'wp_mem_search_failed', message: 'Temporary search outage 455.' }),
+        },
+    });
+    await expect(searchModal.locator('.components-spinner')).toHaveCount(0);
+    await expect(searchModal.locator('[aria-busy="false"]')).toHaveCount(1);
+    const errorNotice = searchModal.locator('.components-notice.is-error');
+    await expect(errorNotice).toContainText('Temporary search outage 455.');
+    await expect(searchModal).not.toContainText('No matching results.');
+
+    const retryReqPromise = waitForRequest();
+    await errorNotice.getByRole('button', { name: 'Retry', exact: true }).click();
+    const retryReq = await retryReqPromise;
+    await expect(errorNotice).toHaveCount(0);
+    await expect(searchBox).toBeFocused();
+    await expect(searchModal.getByRole('status')).toHaveText('Searching accessible results…');
+    await expect(searchModal.locator('.components-spinner')).toBeVisible();
+    await expect(searchModal.locator('[aria-busy="true"]')).toHaveCount(1);
+    retryReq.gate.resolve({ kind: 'real' });
+    await expect(searchModal.locator('.components-spinner')).toHaveCount(0);
+    await expect(searchModal.locator('[aria-busy="false"]')).toHaveCount(1);
+    await expect(results).toContainText('Storage Migration Guide');
+
+    await page.unroute(isSearchUrl);
+
+    // 7. Permission boundary: reader sees loading feedback then only accessible results (private pages stay hidden).
+    const readerPage = await site.login('reader');
+    await site.open(readerPage, 'home');
+    let releaseReaderSearch;
+    const readerReqSeen = deferred();
+    await readerPage.route(isSearchUrl, async (route) => {
+        const wait = deferred();
+        releaseReaderSearch = wait.resolve;
+        readerReqSeen.resolve();
+        await wait.promise;
+        const response = await route.fetch();
+        await route.fulfill({ response }).catch(() => {});
+    });
+    await readerPage.locator('#wm-content').getByRole('button', { name: 'Search workspace' }).click();
+    await readerReqSeen.promise;
+    const readerModal = readerPage.getByRole('dialog', { name: 'Search workspace' });
+    await expect(readerModal.getByRole('status')).toHaveText('Loading accessible results…');
+    await expect(readerModal.locator('[aria-busy="true"]')).toHaveCount(1);
+    await expect(readerModal).not.toContainText('Restricted Search Secret 455');
+    releaseReaderSearch();
+    await expect(readerModal.locator('[aria-busy="false"]')).toHaveCount(1);
+    await expect(readerModal.getByRole('menu', { name: 'Results and actions' })).toContainText('Storage Migration Guide');
+    await expect(readerModal).not.toContainText('Restricted Search Secret 455');
+    await readerPage.unroute(isSearchUrl);
 });
 
 test('#35 scrolls and focuses a nested reply inside a crowded discussion and supports same-page comment jumps', async ({
@@ -2995,11 +3236,71 @@ test('#36 shows search totals and loads further pages to reach the 28th match', 
 
     const loadMore = modal.getByRole('button', { name: 'Show more results', exact: true });
     await expect(loadMore).toBeVisible();
-    await loadMore.click();
 
+    // #455 Show more results gives accessible loading feedback, preserves loaded rows on failure, and retries cleanly.
+    const isPage2 = (url) => {
+        const href = decodeURIComponent(url.href);
+        return href.includes('/wp-mem/v1/search') && href.includes('offset=25');
+    };
+    let page2Attempt = 0;
+    let releasePage2 = null;
+    let page2Seen = null;
+    const awaitPage2 = () =>
+        new Promise((resolve) => {
+            page2Seen = resolve;
+        });
+    await page.route(isPage2, async (route) => {
+        page2Attempt += 1;
+        const attempt = page2Attempt;
+        const gate = new Promise((resolve) => {
+            releasePage2 = resolve;
+        });
+        if (page2Seen) {
+            const done = page2Seen;
+            page2Seen = null;
+            done();
+        }
+        await gate;
+        if (attempt === 1) {
+            await route.fulfill({
+                status: 500,
+                contentType: 'application/json',
+                body: JSON.stringify({ code: 'wp_mem_search_failed', message: 'Could not load more results.' }),
+            });
+            return;
+        }
+        const response = await route.fetch();
+        await route.fulfill({ response });
+    });
+
+    const firstPage2Seen = awaitPage2();
+    await loadMore.click();
+    await firstPage2Seen;
+    await expect(modal.getByRole('status')).toHaveText('Showing 25 of 28 results · Loading more results…');
+    await expect(modal.locator('.components-spinner')).toBeVisible();
+    await expect(modal.locator('[aria-busy="true"]')).toHaveCount(1);
+    await expect(loadMore).toBeDisabled();
+    await expect(results.getByRole('menuitem', { name: /Paginated Match/ })).toHaveCount(25);
+
+    releasePage2();
+    const page2Error = modal.locator('.components-notice.is-error');
+    await expect(page2Error).toContainText('Could not load more results.');
+    await expect(modal.locator('[aria-busy="false"]')).toHaveCount(1);
+    await expect(results.getByRole('menuitem', { name: /Paginated Match/ })).toHaveCount(25);
+
+    const retryPage2Seen = awaitPage2();
+    await page2Error.getByRole('button', { name: 'Retry', exact: true }).click();
+    await retryPage2Seen;
+    await expect(page2Error).toHaveCount(0);
+    await expect(modal.getByRole('status')).toHaveText('Showing 25 of 28 results · Loading more results…');
+    await expect(modal.locator('[aria-busy="true"]')).toHaveCount(1);
+
+    releasePage2();
     await expect(modal).toContainText('Showing 28 of 28 results');
+    await expect(modal.locator('[aria-busy="false"]')).toHaveCount(1);
     await expect(loadMore).toHaveCount(0);
     await expect(results.getByRole('menuitem', { name: /Paginated Match/ })).toHaveCount(28);
+    await page.unroute(isPage2);
 
     // Open the 28th (oldest) result directly from the second page.
     await results.getByRole('menuitem', { name: /Paginated Match 01/ }).click();

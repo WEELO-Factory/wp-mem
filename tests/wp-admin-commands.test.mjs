@@ -14,10 +14,12 @@ import {
     canCreateCaptureDatabase,
     canRequestCaptureAccess,
     buildSearchRecovery,
+    buildSearchRequestPath,
     canSaveCapture,
     captureMatchQuery,
     captureSubmitLabel,
     commandPaletteResultLabel,
+    createWorkspaceSearchState,
     filterCommands,
     hasTaskDraftContent,
     inboxNavigation,
@@ -28,10 +30,13 @@ import {
     inboxTarget,
     mapSearchRecoverySuggestion,
     normalizeSearchFilters,
+    reduceWorkspaceSearch,
+    SEARCH_DEBOUNCE_MS,
     searchDateRangeError,
     searchResultNavigation,
     searchResultRowParts,
     searchResultSharingLabel,
+    searchStatusMessage,
     shouldRouteSidebarToggle,
 } from '../src/admin/commands.mjs';
 import { casesFor } from './support/unit.mjs';
@@ -455,6 +460,213 @@ test('#35 searchResultNavigation targets Discuss for comments and replies while 
 
     assert.equal(searchResultNavigation({ id: 'comment:99', type: 'comment' }), null);
     assert.equal(searchResultNavigation(null), null);
+});
+
+test('#35 workspace search loading lifecycle handles immediate open, debounce, clear, stale responses, pagination, and failures (#455)', () => {
+    // 1. Opening (or reopening) starts immediately in loading state with zero debounce delay.
+    const initial = createWorkspaceSearchState();
+    assert.equal(initial.status, 'loading');
+    assert.equal(initial.path, '/search');
+    assert.equal(initial.delay, 0);
+    assert.equal(initial.requestId, 1);
+    assert.equal(initial.loadingMore, false);
+    assert.deepEqual(initial.items, []);
+    assert.equal(searchStatusMessage(initial), 'Loading accessible results…');
+
+    // 2. Matching response transitions cleanly to ready and formats singular/plural counts.
+    const oneResult = reduceWorkspaceSearch(initial, {
+        type: 'succeed',
+        requestId: 1,
+        data: {
+            results: [{ id: 'page:10', type: 'page', title: 'Handbook' }],
+            total: 1,
+            hasMore: false,
+            authors: [{ id: 1, name: 'admin' }],
+        },
+    });
+    assert.equal(oneResult.status, 'ready');
+    assert.equal(oneResult.items.length, 1);
+    assert.equal(oneResult.authors.length, 1);
+    assert.equal(searchStatusMessage(oneResult), 'Showing 1 of 1 result');
+
+    // 3. Typing a non-empty query enters debounced loading immediately and clears prior results.
+    const typingA = reduceWorkspaceSearch(oneResult, { type: 'set-query', value: 'mig' });
+    assert.equal(typingA.status, 'loading');
+    assert.equal(typingA.delay, SEARCH_DEBOUNCE_MS);
+    assert.equal(typingA.path, '/search?q=mig');
+    assert.equal(typingA.requestId, 2);
+    assert.deepEqual(typingA.items, []);
+    assert.equal(searchStatusMessage(typingA), 'Searching accessible results…');
+
+    // Trailing whitespace does not cancel or restart the active query.
+    const typingSpace = reduceWorkspaceSearch(typingA, { type: 'set-query', value: 'mig ' });
+    assert.equal(typingSpace.requestId, 2);
+    assert.equal(typingSpace.q, 'mig ');
+    assert.equal(typingSpace.status, 'loading');
+
+    // Typing another character advances requestId and stays debounced.
+    const typingB = reduceWorkspaceSearch(typingSpace, { type: 'set-query', value: 'migration' });
+    assert.equal(typingB.requestId, 3);
+    assert.equal(typingB.delay, SEARCH_DEBOUNCE_MS);
+    assert.equal(typingB.path, '/search?q=migration');
+
+    // Stale success or failure from earlier requests is completely ignored.
+    assert.equal(
+        reduceWorkspaceSearch(typingB, {
+            type: 'succeed',
+            requestId: 2,
+            data: { results: [{ id: 'page:99', type: 'page', title: 'Stale' }], total: 1 },
+        }),
+        typingB
+    );
+    assert.equal(
+        reduceWorkspaceSearch(typingB, {
+            type: 'fail',
+            requestId: 1,
+            error: new Error('Stale outage'),
+        }),
+        typingB
+    );
+
+    // 4. Clearing the query while pending fires immediately (delay 0) with a new requestId.
+    const cleared = reduceWorkspaceSearch(typingB, { type: 'set-query', value: '' });
+    assert.equal(cleared.requestId, 4);
+    assert.equal(cleared.path, '/search');
+    assert.equal(cleared.delay, 0);
+    assert.equal(cleared.status, 'loading');
+    assert.equal(searchStatusMessage(cleared), 'Loading accessible results…');
+    assert.equal(cleared.authors.length, 1, 'Discovered authors persist across queries');
+
+    // 5. Empty response transitions cleanly from loading to empty state.
+    const empty = reduceWorkspaceSearch(cleared, {
+        type: 'succeed',
+        requestId: 4,
+        data: { results: [], total: 0, hasMore: false, recovery: { reason: 'workspace_empty', suggestions: [] } },
+    });
+    assert.equal(empty.status, 'empty');
+    assert.equal(searchStatusMessage(empty), '');
+    assert.deepEqual(empty.recovery, { reason: 'workspace_empty', suggestions: [] });
+
+    // 6. Failure clears loading, records readable message, and Retry re-enters immediate loading.
+    const filterLoading = reduceWorkspaceSearch(empty, { type: 'set-filter', key: 'type', value: 'page' });
+    assert.equal(filterLoading.delay, 0);
+    assert.equal(filterLoading.status, 'loading');
+    assert.equal(filterLoading.path, '/search?type=page');
+    assert.equal(searchStatusMessage(filterLoading), 'Searching accessible results…');
+
+    const failed = reduceWorkspaceSearch(filterLoading, {
+        type: 'fail',
+        requestId: filterLoading.requestId,
+        error: { message: 'Temporary search outage.' },
+    });
+    assert.equal(failed.status, 'error');
+    assert.equal(failed.error, 'Temporary search outage.');
+    assert.equal(searchStatusMessage(failed), '');
+
+    const fallbackFailed = reduceWorkspaceSearch(filterLoading, {
+        type: 'fail',
+        requestId: filterLoading.requestId,
+        error: null,
+    });
+    assert.equal(fallbackFailed.error, 'Could not load search results.');
+
+    const retrying = reduceWorkspaceSearch(failed, { type: 'retry' });
+    assert.equal(retrying.requestId, failed.requestId + 1);
+    assert.equal(retrying.delay, 0);
+    assert.equal(retrying.status, 'loading');
+    assert.equal(retrying.error, '');
+    assert.equal(searchStatusMessage(retrying), 'Searching accessible results…');
+
+    // 7. Reversed dates cancel loading, invalidate active requestId, and recover cleanly on clear-filters.
+    const withFrom = reduceWorkspaceSearch(retrying, { type: 'set-filter', key: 'from', value: '2026-04-20' });
+    const invalidDates = reduceWorkspaceSearch(withFrom, { type: 'set-filter', key: 'to', value: '2026-04-05' });
+    assert.equal(invalidDates.status, 'invalid');
+    assert.equal(invalidDates.path, null);
+    assert.equal(buildSearchRequestPath(invalidDates.params), null);
+    assert.match(invalidDates.dateError, /From date.*To date/i);
+    assert.equal(searchStatusMessage(invalidDates), '');
+    assert.equal(invalidDates.requestId, withFrom.requestId + 1);
+    // Late response for the pre-invalid request is ignored.
+    assert.equal(
+        reduceWorkspaceSearch(invalidDates, {
+            type: 'succeed',
+            requestId: withFrom.requestId,
+            data: { results: [{ id: 'page:10', type: 'page', title: 'Stale' }], total: 1 },
+        }),
+        invalidDates
+    );
+
+    const recoveredFromDates = reduceWorkspaceSearch(invalidDates, { type: 'clear-filters' });
+    assert.equal(recoveredFromDates.status, 'loading');
+    assert.equal(recoveredFromDates.path, '/search');
+    assert.equal(recoveredFromDates.delay, 0);
+    assert.equal(recoveredFromDates.dateError, '');
+
+    // 8. Pagination (Show more results) preserves loaded items, deduplicates, handles failure, and retries cleanly.
+    const page1 = reduceWorkspaceSearch(recoveredFromDates, {
+        type: 'succeed',
+        requestId: recoveredFromDates.requestId,
+        data: {
+            results: [
+                { id: 'page:1', type: 'page', title: 'Alpha' },
+                { id: 'page:2', type: 'page', title: 'Beta' },
+            ],
+            total: 3,
+            offset: 0,
+            hasMore: true,
+        },
+    });
+    assert.equal(searchStatusMessage(page1), 'Showing 2 of 3 results');
+
+    const loadingMore = reduceWorkspaceSearch(page1, { type: 'load-more' });
+    assert.equal(loadingMore.status, 'ready');
+    assert.equal(loadingMore.loadingMore, true);
+    assert.equal(loadingMore.offset, 2);
+    assert.equal(loadingMore.delay, 0);
+    assert.equal(loadingMore.path, '/search?offset=2');
+    assert.equal(loadingMore.items.length, 2);
+    assert.equal(searchStatusMessage(loadingMore), 'Showing 2 of 3 results · Loading more results…');
+    // Duplicate load-more while busy is ignored.
+    assert.equal(reduceWorkspaceSearch(loadingMore, { type: 'load-more' }), loadingMore);
+
+    const loadMoreFailed = reduceWorkspaceSearch(loadingMore, {
+        type: 'fail',
+        requestId: loadingMore.requestId,
+        error: new Error('Page 2 failed'),
+    });
+    assert.equal(loadMoreFailed.status, 'ready');
+    assert.equal(loadMoreFailed.loadingMore, false);
+    assert.equal(loadMoreFailed.items.length, 2, 'Already-loaded items stay visible on load-more failure');
+    assert.equal(loadMoreFailed.error, 'Page 2 failed');
+
+    const retryingMore = reduceWorkspaceSearch(loadMoreFailed, { type: 'retry' });
+    assert.equal(retryingMore.status, 'ready');
+    assert.equal(retryingMore.loadingMore, true);
+    assert.equal(retryingMore.offset, 2);
+    assert.equal(retryingMore.error, '');
+    assert.equal(retryingMore.items.length, 2);
+
+    const page2 = reduceWorkspaceSearch(retryingMore, {
+        type: 'succeed',
+        requestId: retryingMore.requestId,
+        data: {
+            results: [
+                { id: 'page:2', type: 'page', title: 'Beta' },
+                { id: 'page:3', type: 'page', title: 'Gamma' },
+            ],
+            total: 3,
+            offset: 2,
+            hasMore: false,
+        },
+    });
+    assert.equal(page2.status, 'ready');
+    assert.equal(page2.loadingMore, false);
+    assert.equal(page2.hasMore, false);
+    assert.deepEqual(
+        page2.items.map((item) => item.id),
+        ['page:1', 'page:2', 'page:3']
+    );
+    assert.equal(searchStatusMessage(page2), 'Showing 3 of 3 results');
 });
 
 test('#35 read route carries ephemeral route.discussion while preserving #/read/<id>, savedView, and cancelled navigation', async () => {

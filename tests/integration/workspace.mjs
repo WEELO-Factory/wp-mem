@@ -120,8 +120,63 @@ config.modules = ['frame', 'tree', 'document', 'commands', 'responsive', 'databa
 let templateSaved = false;
 let nativeCollabActive = false;
 let accountHandler = null;
+const searchPayload = {
+    results: [
+        {
+            id: 'page:12',
+            objectId: 12,
+            pageId: 12,
+            type: 'page',
+            title: recentPage.title,
+            snippet: 'Verify handoff access with support.',
+            isEmptyDraft: false,
+            status: 'draft',
+            visibility: 'private',
+            hasShares: true,
+            route: { view: 'read', id: 12 },
+        },
+        {
+            id: 'page:2',
+            objectId: 2,
+            pageId: 2,
+            type: 'page',
+            title: 'Plans',
+            snippet: '',
+            isEmptyDraft: true,
+            status: 'draft',
+            visibility: 'private',
+            hasShares: false,
+            route: { view: 'read', id: 2 },
+        },
+        {
+            id: 'page:15',
+            objectId: 15,
+            pageId: 15,
+            type: 'page',
+            title: 'Team guide',
+            snippet: 'Internal publication.',
+            isEmptyDraft: false,
+            status: 'private',
+            visibility: 'internal',
+            hasShares: false,
+            route: { view: 'read', id: 15 },
+        },
+        {
+            id: 'comment:44',
+            objectId: 44,
+            commentId: 44,
+            pageId: 9,
+            type: 'comment',
+            title: 'Review',
+            snippet: 'Confirm rollback plan in Discuss.',
+            route: { view: 'read', id: 9, discussion: { scope: 'comment', threadId: '44' } },
+        },
+    ],
+    authors: [],
+};
+let searchHandler = null;
 const accountPayloads = [];
-const fetch = async ({ path, method = 'GET', data }) => {
+const fetch = async ({ path, method = 'GET', data, signal }) => {
     requests.push(path);
     const route = path.split('?')[0].replace(/^\/wp-mem\/v1/, '');
     if (route === '/account' && method === 'POST') {
@@ -135,60 +190,8 @@ const fetch = async ({ path, method = 'GET', data }) => {
     if (route === '/tree/pin') return { pins: [9], pinItems: [pages[1]] };
     if (route === '/inbox') return { items: [], unread: 0 };
     if (route === '/search') {
-        return {
-            results: [
-                {
-                    id: 'page:12',
-                    objectId: 12,
-                    pageId: 12,
-                    type: 'page',
-                    title: recentPage.title,
-                    snippet: 'Verify handoff access with support.',
-                    isEmptyDraft: false,
-                    status: 'draft',
-                    visibility: 'private',
-                    hasShares: true,
-                    route: { view: 'read', id: 12 },
-                },
-                {
-                    id: 'page:2',
-                    objectId: 2,
-                    pageId: 2,
-                    type: 'page',
-                    title: 'Plans',
-                    snippet: '',
-                    isEmptyDraft: true,
-                    status: 'draft',
-                    visibility: 'private',
-                    hasShares: false,
-                    route: { view: 'read', id: 2 },
-                },
-                {
-                    id: 'page:15',
-                    objectId: 15,
-                    pageId: 15,
-                    type: 'page',
-                    title: 'Team guide',
-                    snippet: 'Internal publication.',
-                    isEmptyDraft: false,
-                    status: 'private',
-                    visibility: 'internal',
-                    hasShares: false,
-                    route: { view: 'read', id: 15 },
-                },
-                {
-                    id: 'comment:44',
-                    objectId: 44,
-                    commentId: 44,
-                    pageId: 9,
-                    type: 'comment',
-                    title: 'Review',
-                    snippet: 'Confirm rollback plan in Discuss.',
-                    route: { view: 'read', id: 9, discussion: { scope: 'comment', threadId: '44' } },
-                },
-            ],
-            authors: [],
-        };
+        if (searchHandler) return searchHandler({ path, signal });
+        return searchPayload;
     }
     if (route === '/document/9')
         return {
@@ -491,14 +494,69 @@ try {
     mq.matches = false;
     mq.dispatchEvent(new Event('change'));
     await settle();
+    // #455 Workspace search shows immediate accessible loading feedback on open and reopen,
+    // aborts/ignores stale responses on close, and recovers cleanly from failures via Retry.
+    const firstSearch = Promise.withResolvers();
+    let firstSearchSignal = null;
+    searchHandler = ({ signal }) => {
+        firstSearchSignal = signal;
+        return firstSearch.promise;
+    };
     q('[data-wm-action="search"]').click();
     await settle();
-    assert(document.querySelector('.components-modal__frame .components-search-control input'));
-    // Wait for the debounced search request to populate result rows (#454).
-    for (let i = 0; i < 20 && !document.querySelector('.components-modal__frame .wm-search-item'); i += 1) {
-        await new Promise((resolve) => setTimeout(resolve, 25));
-        await settle();
-    }
+    const initialSearchDialog = document.querySelector('.components-modal__frame');
+    assert(initialSearchDialog.querySelector('.components-search-control input'));
+    assert.equal(initialSearchDialog.querySelector('[role="status"]')?.textContent, 'Loading accessible results…');
+    assert(initialSearchDialog.querySelector('.components-spinner'));
+    assert(initialSearchDialog.querySelector('[aria-busy="true"]'));
+    assert.doesNotMatch(initialSearchDialog.textContent, /No matching results/);
+
+    initialSearchDialog.querySelector('input').focus();
+    document.activeElement.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', keyCode: 27, bubbles: true })
+    );
+    await settle();
+    assert.equal(document.querySelector('.components-modal__frame'), null);
+    assert.equal(firstSearchSignal?.aborted, true, 'Closing search must abort in-flight request');
+    // Resolving a stale response after closing must not throw or leave stray state.
+    firstSearch.resolve({ results: [{ id: 'page:99', type: 'page', title: 'Stale after close' }], authors: [] });
+    await settle();
+
+    // Reopen search: shows immediate loading feedback again, handles failure, and recovers on Retry.
+    const reopenFail = Promise.withResolvers();
+    searchHandler = () => reopenFail.promise;
+    q('[data-wm-action="search"]').click();
+    await settle();
+    const reopenedDialog = document.querySelector('.components-modal__frame');
+    assert.equal(reopenedDialog.querySelector('[role="status"]')?.textContent, 'Loading accessible results…');
+    assert(reopenedDialog.querySelector('[aria-busy="true"]'));
+    reopenFail.reject(new Error('Search temporarily unavailable.'));
+    await settle();
+    assert.equal(reopenedDialog.querySelector('.components-spinner'), null);
+    assert(reopenedDialog.querySelector('[aria-busy="false"]'));
+    assert.match(reopenedDialog.querySelector('.components-notice.is-error')?.textContent || '', /Search temporarily unavailable/);
+    assert.doesNotMatch(reopenedDialog.textContent, /No matching results/);
+
+    const retrySearch = Promise.withResolvers();
+    searchHandler = () => retrySearch.promise;
+    const retryButton = [...reopenedDialog.querySelectorAll('.components-notice.is-error button')].find(
+        (btn) => btn.textContent.trim() === 'Retry'
+    );
+    assert(retryButton, 'Search failure notice must expose Retry');
+    retryButton.click();
+    await settle();
+    assert.equal(reopenedDialog.querySelector('.components-notice.is-error'), null);
+    assert.equal(reopenedDialog.querySelector('[role="status"]')?.textContent, 'Loading accessible results…');
+    assert(reopenedDialog.querySelector('[aria-busy="true"]'));
+    assert.equal(document.activeElement, reopenedDialog.querySelector('.components-search-control input'));
+
+    retrySearch.resolve(searchPayload);
+    await settle();
+    assert.equal(reopenedDialog.querySelector('[role="status"]')?.textContent, 'Showing 4 of 4 results');
+    assert.equal(reopenedDialog.querySelector('.components-spinner'), null);
+    assert(reopenedDialog.querySelector('[aria-busy="false"]'));
+    assert.match(reopenedDialog.textContent, /Confirm rollback plan in Discuss/);
+
     const searchRows = [...document.querySelectorAll('.components-modal__frame .wm-search-item')];
     assert.equal(searchRows.length, 4);
     assert.equal(searchRows[0].title, recentPage.title);
@@ -522,7 +580,8 @@ try {
         'Review'
     );
 
-    document.querySelector('.components-modal__frame input').focus();
+    searchHandler = null;
+    reopenedDialog.querySelector('input').focus();
     document.activeElement.dispatchEvent(
         new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', keyCode: 27, bubbles: true })
     );
