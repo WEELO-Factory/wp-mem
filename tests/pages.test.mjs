@@ -2295,15 +2295,58 @@ test('#24 recovered images distinguish relative paths and queries from unsafe sc
     }
 });
 
-test('#24 private attribute matching checks encoded slugs and query text inside URLs (#491)', () => {
+function matchingPrivateAttributes(labels, values) {
     const matches = execFileSync('php', ['-r', [
         "define('ABSPATH', __DIR__ . '/');",
         "require 'includes/features/24.php';",
-        "$labels = array('Budget plan', 'caf%c3%a9');",
-        "$values = array('chart.jpg 1x, /Budget%20plan.jpg 2x', '/?title=Budget+plan', '/caf%C3%A9.jpg', 'budget planner');",
+        '[$labels, $values] = json_decode(stream_get_contents(STDIN), true);',
         'echo json_encode(array_map(fn($v) => wp_mem_feature_24_attribute_has_label($v, $labels), $values));',
-    ].join('\n')], { encoding: 'utf8' });
-    assert.deepEqual(JSON.parse(matches), [true, true, true, false]);
+    ].join('\n')], { input: JSON.stringify([labels, values]), encoding: 'utf8' });
+    return JSON.parse(matches);
+}
+
+test('#24 private attribute matching checks encoded slugs and query text inside URLs (#491)', () => {
+    const values = ['chart.jpg 1x, /Budget%20plan.jpg 2x', '/?title=Budget+plan', '/caf%C3%A9.jpg', 'budget planner'];
+    assert.deepEqual(matchingPrivateAttributes(['Budget plan', 'caf%c3%a9'], values), [true, true, true, false]);
+});
+
+test('#24 literal percent escapes in titles survive URL encoding when matching attributes (#491)', () => {
+    const labels = ['Ops%2Fplan', 'Q1%20notes', 'C++', 'Budget report'];
+    const values = ['Ops%2Fplan', '/Ops%252Fplan.jpg', '/?q=Q1%2520notes', 'C%2B%2B', 'Budget+report', 'Ops%252Fplanner', 'ordinary.jpg'];
+    assert.deepEqual(matchingPrivateAttributes(labels, values), [true, true, true, true, true, false, false]);
+    assert.deepEqual(matchingPrivateAttributes(['%2F'], ['https://example.org/a.jpg', '/%252F.jpg']), [false, true]);
+});
+
+test('#24 only the saved outer link can retain a private page destination (#491)', () => {
+    // Supply tag attributes directly. The Abilities tests exercise core's HTML parser.
+    const result = execFileSync('php', ['-r', `
+        define('ABSPATH', __DIR__ . '/');
+        class WP_Post {
+            public $ID = 7, $post_name = 'budget-491', $post_title = 'Budget plan';
+        }
+        function wp_strip_all_tags($text) { return strip_tags($text); }
+        class WP_HTML_Tag_Processor {
+            private $index = -1;
+            private $tags = [
+                ['href' => '/?page_id=7'],
+                ['href' => '/files/Budget%20plan.pdf'],
+                ['href' => '/guide/'],
+            ];
+            function next_tag() { return isset($this->tags[++$this->index]); }
+            function get_tag() { return 'A'; }
+            function get_attribute($name) { return $this->tags[$this->index][$name] ?? null; }
+            function get_attribute_names_with_prefix($prefix) { return array_keys($this->tags[$this->index]); }
+            function remove_attribute($name) { unset($this->tags[$this->index][$name]); }
+            function get_updated_html() { return array_column($this->tags, 'href'); }
+        }
+        require 'includes/features/24.php';
+        $target = new WP_Post();
+        echo json_encode([
+            wp_mem_feature_24_protect_link_attributes('<a>', $target, true),
+            wp_mem_feature_24_protect_link_attributes('<a>', $target),
+        ]);
+    `], { encoding: 'utf8' });
+    assert.deepEqual(JSON.parse(result), [['/?page_id=7', '/guide/'], ['/guide/']]);
 });
 
 test('#24 a bare target slug is masked while custom prose mentioning it stays readable (#491)', () => {

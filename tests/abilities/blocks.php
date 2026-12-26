@@ -1357,8 +1357,9 @@ $identity_491 = clone get_post( $attr_target );
 $identity_491->post_title = 'Page';
 $identity_491->post_name = (string) $attr_target;
 $identity_html_491 = wp_mem_feature_24_protect_link_attributes(
-	sprintf( '<a data-type="page" data-id="%1$d" href="/%1$d/#block-notes" data-note="Page">custom</a>', $attr_target ),
-	$identity_491
+	sprintf( '<a data-type="page" data-id="%1$d" href="/?page_id=%1$d#block-notes" data-note="Page">custom</a>', $attr_target ),
+	$identity_491,
+	true
 );
 mcp_assert( str_contains( $identity_html_491, 'data-type="page"' ) && str_contains( $identity_html_491, 'data-id="' . $attr_target . '"' ) && str_contains( $identity_html_491, '?page_id=' . $attr_target . '#block-notes' ) && ! str_contains( $identity_html_491, 'data-note' ), '#491 a matching title and slug preserve the WordPress page identity and unrelated link fragment' );
 mcp_assert( '' === wp_mem_feature_24_recovered_image( '<img src="javascript&amp;#58;alert(1)">', array(), $attr_target ), '#491 image recovery keeps WordPress protocol protection for encoded schemes' );
@@ -1369,8 +1370,35 @@ mcp_assert( str_ends_with( wp_unslash( $invalid_save_491['post_content'] ), 'Res
 $split_admin_491 = mcp_call( 'get-document', array( 'pageId' => $split_src_491 ) );
 mcp_assert( count( $split_labels_491 ) === substr_count( $split_admin_491['html'], 'Budget 491 Secret' ), '#491 authorized reader sees each recovered title exactly once' );
 
+// Backlinks markup is skipped by the outer scanner but can still occur in a
+// retained custom label. Scrubbing it must never manufacture a destination.
+$inner_491 = sprintf( '<aside class="wp-mem-backlinks"><a href="/icons/budget-491.png">nested pointer</a><a href="/?page_id=%1$d">old pointer</a><a href="#/read/%1$d" data-type="page" data-id="%1$d">entity pointer</a><a href="/guide/">safe pointer</a></aside>', $attr_target );
+$inner_only_491 = wp_mem_feature_24_protect_link_attributes( $inner_491, get_post( $attr_target ) );
+mcp_assert( 1 === substr_count( $inner_only_491, 'href=' ) && str_contains( $inner_only_491, 'href="/guide/"' ) && str_contains( $inner_only_491, 'nested pointer' ), '#491 scrubbing inner markup removes the sensitive destination without retargeting it or unrelated links' );
+$nested_491 = str_replace( '/budget-491/', '/budget-491/#block-notes', $open_491 ) . 'outer pointer' . $inner_491 . '</a>';
+$nested_src_491 = $blocks_make_page( 'Retained nested link', '<!-- wp:html -->' . $nested_491 . '<!-- /wp:html -->' );
+$nested_saved_491 = get_post( $nested_src_491 )->post_content;
+mcp_assert( 1 === substr_count( $nested_saved_491, '?page_id=' . $attr_target ) && str_contains( $nested_saved_491, '#block-notes' ) && ! str_contains( $nested_saved_491, 'budget-491' ) && str_contains( $nested_saved_491, 'href="/guide/"' ), '#491 only the saved outer page link receives an ID-based destination and keeps its safe fragment' );
+mcp_assert( str_contains( wp_mem_feature_24_resolve_inline_links_html( $nested_491, 1 ), '/icons/budget-491.png' ), '#491 the original inner destination is unchanged for an authorized reader' );
+
+$percent_target_491 = $blocks_make_page( 'Ops%2Fplan', '', 'private' );
+update_post_meta( $percent_target_491, WP_MEM_PREVIOUS_TITLES_META, array( 'Q1%20notes' ) );
+$percent_491 = '<a data-type="page" data-id="' . $percent_target_491 . '" href="/?page_id=' . $percent_target_491 . '#Ops%252Fplan" title="Ops%252Fplan"><img src="/Ops%252Fplan.jpg" srcset="/Q1%2520notes.jpg 2x" alt="Overview"><span data-tooltip="Q1%2520notes">team pointer</span></a>';
+$percent_src_491 = $blocks_make_page( 'Link with percent escapes', '<!-- wp:html -->' . $percent_491 . '<!-- /wp:html -->' );
+$percent_saved_491 = get_post( $percent_src_491 )->post_content;
+mcp_assert( ! preg_match( '/Ops|notes/i', $percent_saved_491 ) && str_contains( $percent_saved_491, 'alt="Overview"' ) && str_contains( $percent_saved_491, '?page_id=' . $percent_target_491 ), '#491 wider saves mask URL-encoded literal escapes in current and previous titles, including fragments' );
+mcp_assert( str_contains( wp_mem_feature_24_resolve_inline_links_html( $percent_491, 1 ), 'src="/Ops%252Fplan.jpg"' ), '#491 authorized reads keep the original image with literal percent escapes' );
+
 wp_set_current_user( 3 );
 // Direct rendering also covers older content saved before the visibility change.
+$nested_doc_491 = mcp_call( 'get-document', array( 'pageId' => $nested_src_491 ) );
+foreach ( array( wp_mem_feature_24_resolve_inline_links_html( $nested_491, 3 ), $nested_doc_491['html'] ) as $html_491 ) {
+	mcp_assert( ! preg_match( '/page_id=|budget-491/i', $html_491 ) && str_contains( $html_491, 'nested pointer' ) && str_contains( $html_491, '/guide/' ), '#491 denied readers get no restricted destination through nested links' );
+}
+$percent_doc_491 = mcp_call( 'get-document', array( 'pageId' => $percent_src_491 ) );
+foreach ( array( wp_mem_feature_24_resolve_inline_links_html( $percent_491, 3 ), $percent_doc_491['html'] ) as $html_491 ) {
+	mcp_assert( ! preg_match( '/Ops|notes|href=/i', $html_491 ) && str_contains( $html_491, 'team pointer' ) && str_contains( $html_491, 'Overview' ), '#491 denied reads remove encoded copies of literal titles while retaining custom text' );
+}
 $denied_491 = wp_mem_feature_24_resolve_inline_links_html( $raw_491, 3 );
 mcp_assert( ! str_contains( $denied_491, 'budget-491' ) && ! str_contains( $denied_491, 'Budget 491 Secret' ) && 2 === substr_count( $denied_491, 'Restricted page</span>' ), '#491 render independently masks unclosed title and later bare slug' );
 $formatted_491 = wp_mem_feature_24_resolve_inline_links_html( $open_491 . '<strong title="a > b">budget-491</strong></p><hr>', 3 );

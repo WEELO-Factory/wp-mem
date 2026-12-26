@@ -578,25 +578,27 @@ if ( ! function_exists( 'wp_mem_feature_24_label_text' ) ) {
 
 if ( ! function_exists( 'wp_mem_feature_24_attribute_has_label' ) ) {
 	/**
-	 * Check decoded attribute text for a title, slug or previous title.
+	 * Check literal and URL-encoded attribute text for a title, slug or previous title.
 	 *
 	 * @param string   $value  Attribute value.
 	 * @param string[] $labels Known target labels.
 	 * @return bool
 	 */
 	function wp_mem_feature_24_attribute_has_label( $value, $labels ) {
-		// Query strings can encode spaces with either '+' or '%20'. Keep
-		// literal plus signs available for titles such as "C++" as well.
-		$decoded = wp_mem_feature_24_label_text( rawurldecode( $value ) );
-		$query   = str_contains( $value, '+' ) ? wp_mem_feature_24_label_text( urldecode( $value ) ) : $decoded;
+		// Decode the attribute, never the title. For example, a title
+		// containing a literal "%2F" appears as "%252F" in an image URL.
+		$values = array_unique( array( $value, rawurldecode( $value ), urldecode( $value ) ) );
+		$values = array_map( 'wp_mem_feature_24_label_text', $values );
 		foreach ( $labels as $label ) {
-			$label = trim( wp_mem_feature_24_label_text( rawurldecode( $label ) ) );
+			$label = trim( wp_mem_feature_24_label_text( $label ) );
 			if ( '' === $label ) {
 				continue;
 			}
 			$pattern = '~(?<![\p{L}\p{N}])' . preg_quote( $label, '~' ) . '(?![\p{L}\p{N}])~iu';
-			if ( preg_match( $pattern, $decoded ) || ( $query !== $decoded && preg_match( $pattern, $query ) ) ) {
-				return true;
+			foreach ( $values as $candidate ) {
+				if ( preg_match( $pattern, $candidate ) ) {
+					return true;
+				}
 			}
 		}
 		return false;
@@ -608,37 +610,49 @@ if ( ! function_exists( 'wp_mem_feature_24_protect_link_attributes' ) ) {
 	 * Remove private labels from attributes of a retained link or its custom
 	 * text, without removing unrelated image descriptions or WordPress IDs.
 	 *
-	 * @param string       $html   Markup retained for a wider audience.
-	 * @param WP_Post|null $target Linked page.
+	 * @param string       $html       Markup retained for a wider audience.
+	 * @param WP_Post|null $target     Linked page.
+	 * @param bool         $saved_link Whether the first tag is the saved page link with an already safe href.
 	 * @return string
 	 */
-	function wp_mem_feature_24_protect_link_attributes( $html, $target ) {
+	function wp_mem_feature_24_protect_link_attributes( $html, $target, $saved_link = false ) {
 		if ( ! class_exists( 'WP_HTML_Tag_Processor' ) || ! str_contains( $html, '<' ) ) {
 			return $html;
 		}
 		$processor = new WP_HTML_Tag_Processor( $html );
 		$labels    = wp_mem_feature_24_generated_labels( $target );
 		while ( $processor->next_tag() ) {
+			$anchor     = 'A' === $processor->get_tag() && $target instanceof WP_Post;
+			$outer      = $saved_link && $anchor;
+			$saved_link = false;
+
+			// Old markup can already contain an ID-based link inside the
+			// custom label. It must not restore the denied destination.
+			if ( $anchor && ! $outer ) {
+				$href = trim( (string) $processor->get_attribute( 'href' ) );
+				$type = strtolower( trim( (string) $processor->get_attribute( 'data-type' ) ) );
+				$id   = $processor->get_attribute( 'data-id' );
+				if ( 'page' === $type && is_numeric( $id ) && (int) $target->ID === absint( $id ) ) {
+					$processor->remove_attribute( 'data-type' );
+					$processor->remove_attribute( 'data-id' );
+					$processor->remove_attribute( 'href' );
+				} elseif ( wp_mem_feature_24_is_target_url( $href, (int) $target->ID ) ) {
+					$processor->remove_attribute( 'href' );
+				}
+			}
 			foreach ( $processor->get_attribute_names_with_prefix( '' ) ?? array() as $name ) {
 				$value = $processor->get_attribute( $name );
-				if ( ! is_string( $value ) || ! wp_mem_feature_24_attribute_has_label( $value, $labels ) ) {
+				// A numeric title or a page called "Page" must not break the
+				// saved link's canonical WordPress identity.
+				if ( $outer && (
+					'href' === $name ||
+					( 'data-type' === $name && 'page' === strtolower( (string) $value ) ) ||
+					( 'data-id' === $name && (string) $target->ID === $value )
+				) ) {
 					continue;
 				}
-				// A numeric title or a page called "Page" must not break the
-				// editor's link identity. Keep only the canonical values.
-				if ( 'A' === $processor->get_tag() && $target instanceof WP_Post ) {
-					if ( ( 'data-type' === $name && 'page' === strtolower( $value ) ) || ( 'data-id' === $name && (string) $target->ID === $value ) ) {
-						continue;
-					}
-					if ( 'href' === $name ) {
-						$href     = add_query_arg( 'page_id', (int) $target->ID, home_url( '/' ) );
-						$fragment = wp_mem_feature_24_extract_fragment( $value );
-						if ( '' !== $fragment && ! wp_mem_feature_24_attribute_has_label( $fragment, $labels ) ) {
-							$href .= $fragment;
-						}
-						$processor->set_attribute( 'href', $href );
-						continue;
-					}
+				if ( ! is_string( $value ) || ! wp_mem_feature_24_attribute_has_label( $value, $labels ) ) {
+					continue;
 				}
 				if ( 'alt' === $name ) {
 					$processor->set_attribute( 'alt', '' );
@@ -1104,7 +1118,12 @@ if ( ! function_exists( 'wp_mem_feature_24_generated_labels' ) ) {
 			$labels[] = __( 'Restricted page', 'wp-mem' );
 		}
 		if ( $target instanceof WP_Post ) {
-			$labels[] = trim( (string) $target->post_name );
+			// WordPress stores non-ASCII slugs in percent-encoded form.
+			$slug     = trim( (string) $target->post_name );
+			$labels[] = $slug;
+			if ( str_contains( $slug, '%' ) ) {
+				$labels[] = rawurldecode( $slug );
+			}
 			$labels[] = function_exists( 'wp_mem_feature_25_clean_title' )
 				? wp_mem_feature_25_clean_title( (string) $target->post_title )
 				: trim( wp_strip_all_tags( (string) $target->post_title ) );
@@ -1400,9 +1419,16 @@ if ( ! function_exists( 'wp_mem_feature_24_protect_saved_links' ) ) {
 				$updated_open = $open_tag;
 				$changed      = false;
 
-				// Never persist a restricted target's pretty slug path; use ID-based URL.
-				if ( ! wp_mem_feature_24_is_workspace_hash_route( $href ) ) {
-					$fragment = wp_mem_feature_24_extract_fragment( $href );
+				// Only the saved outer link can receive a page destination.
+				$wider     = wp_mem_feature_24_source_has_wider_audience( $source_snapshot, $target, $audience_override );
+				$workspace = wp_mem_feature_24_is_workspace_hash_route( $href );
+				$fragment  = wp_mem_feature_24_extract_fragment( $href );
+				$retained  = $workspace ? $href : $fragment;
+				if ( $wider && '' !== $retained && wp_mem_feature_24_attribute_has_label( $retained, wp_mem_feature_24_generated_labels( $target ) ) ) {
+					$workspace = false;
+					$fragment  = '';
+				}
+				if ( ! $workspace ) {
 					$safe_url = add_query_arg( 'page_id', (int) $target->ID, home_url( '/' ) ) . $fragment;
 					if ( $href !== $safe_url ) {
 						$updated_open = wp_mem_feature_24_replace_anchor_href( $updated_open, $safe_url );
@@ -1412,7 +1438,6 @@ if ( ! function_exists( 'wp_mem_feature_24_protect_saved_links' ) ) {
 
 				$next_inner = $inner_html;
 				$after      = '';
-				$wider      = wp_mem_feature_24_source_has_wider_audience( $source_snapshot, $target, $audience_override );
 				if ( $wider ) {
 					$plain_label = function_exists( 'wp_mem_feature_25_clean_title' )
 						? wp_mem_feature_25_clean_title( $inner_html )
@@ -1428,7 +1453,7 @@ if ( ! function_exists( 'wp_mem_feature_24_protect_saved_links' ) ) {
 				}
 
 				$result = $changed ? ( $updated_open . $next_inner . '</a>' . $after ) : $full_match;
-				return $wider ? wp_mem_feature_24_protect_link_attributes( $result, $target ) : $result;
+				return $wider ? wp_mem_feature_24_protect_link_attributes( $result, $target, true ) : $result;
 			}
 		);
 

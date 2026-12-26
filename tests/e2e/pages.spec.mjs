@@ -1358,12 +1358,14 @@ test('#24 enforces workspace read checks, wider-audience label/path protection, 
     }
 });
 
-test('#24 an unclosed private link preserves the next block and masks bare slugs for readers (#491)', async ({ site, page }) => {
+test('#24 private links protect generated labels and retained markup without losing later blocks (#491)', async ({ site, page }) => {
     const target = await site.createPage('Confidential figures', paragraphBlock('Private notes'), {
         status: 'private',
         slug: 'figures-491',
     });
     const open = `<a href="/figures-491/" data-type="page" data-id="${target}">`;
+    const percentTarget = await site.createPage('Ops%2Fplan', '', { status: 'private', slug: 'internal-code-491' });
+    const percentOpen = `<a href="/internal-code-491/#Ops%252Fplan" data-type="page" data-id="${percentTarget}">`;
     const middle = paragraphBlock('<strong>Keep this paragraph</strong>');
     const source = await site.createPage('Public figures index', [
         paragraphBlock(`${open}Confidential figures`),
@@ -1374,6 +1376,7 @@ test('#24 an unclosed private link preserves the next block and masks bare slugs
         paragraphBlock(`${open}Confidential\u2003figures\u202flater`),
         paragraphBlock(`${open}<img src="/wp-includes/images/blank.gif?size=16:9" alt="Confidential figures" title="figures-491">Confidential <em aria-label="Confidential figures">figures, more</em>`),
         paragraphBlock(`${open}figures-491</a> and ${open}<span data-tooltip="Confidential figures">custom pointer</span><img src="/figures-491.jpg" srcset="/Confidential%20figures.jpg 2x" alt=""></a>`),
+        `<!-- wp:html --><div>${percentOpen}<span title="Ops%252Fplan">team pointer</span><img src="/Ops%252Fplan.jpg" alt=""><aside class="wp-mem-backlinks"><a href="/icons/internal-code-491.png">nested pointer</a></aside></a></div><!-- /wp:html -->`,
     ].join('\n'));
 
     const saved = await site.api('GET', `/wp/v2/pages/${source}?context=edit`);
@@ -1382,11 +1385,14 @@ test('#24 an unclosed private link preserves the next block and masks bare slugs
     expect(saved.content.raw).toContain('Restricted page</a>\u202flater');
     expect(saved.content.raw).toContain('blank.gif?size=16%3A9');
     expect(saved.content.raw).not.toMatch(/Confidential|figures-/i);
+    expect(saved.content.raw).not.toMatch(/Ops%|internal-code-491/i);
+    expect(saved.content.raw.split(`?page_id=${percentTarget}"`)).toHaveLength(2);
 
     await site.open(page, `read/${source}`);
     const adminBody = page.locator('.wm-doc-body');
     await expect(adminBody.getByRole('link', { name: 'Confidential figures' })).toHaveCount(7);
     await expect(adminBody.getByRole('link', { name: 'custom pointer' })).toBeVisible();
+    await expect(adminBody.getByRole('link', { name: 'team pointer' })).toBeVisible();
     await expect(adminBody.locator('p > strong')).toHaveText('Keep this paragraph');
 
     const reader = await site.login('reader');
@@ -1400,6 +1406,8 @@ test('#24 an unclosed private link preserves the next block and masks bare slugs
     await expect(image).toHaveAttribute('src', /blank\.gif\?size=16%3A9$/);
     await expect.poll(() => image.evaluate(node => node.naturalWidth)).toBeGreaterThan(0);
     expect(await body.innerHTML()).not.toMatch(/Confidential|figures-/i);
+    await expect(body).toContainText('nested pointer');
+    expect(await body.innerHTML()).not.toMatch(/Ops%|internal-code-491|page_id=/i);
     await expect(body.getByRole('link')).toHaveCount(0);
 });
 
