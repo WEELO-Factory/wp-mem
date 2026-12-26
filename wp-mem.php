@@ -19,6 +19,19 @@ if ( ! defined( 'WP_MEM_VERSION' ) ) {
 	define( 'WP_MEM_VERSION', '0.0.16' );
 }
 
+if ( ! function_exists( 'wp_mem_version' ) ) {
+	/**
+	 * Return the active wp-mem plugin version.
+	 *
+	 * Centralizes the single fallback so callers never hardcode semver strings.
+	 *
+	 * @return string
+	 */
+	function wp_mem_version() {
+		return defined( 'WP_MEM_VERSION' ) ? (string) WP_MEM_VERSION : '0.0.0-dev';
+	}
+}
+
 if ( ! defined( 'WP_MEM_FILE' ) ) {
 	define( 'WP_MEM_FILE', __FILE__ );
 }

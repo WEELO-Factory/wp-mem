@@ -160,13 +160,13 @@ Each linked issue records its own automated checks. The browser and WordPress in
 
 ## Delivery order
 
-- [#78 · Open the wp-mem workspace from the dashboard](https://github.com/p3ob7o/wp-mem/issues/78) · 11 tests
-- [#79 · Switch between the workspace and native WordPress](https://github.com/p3ob7o/wp-mem/issues/79) · 5 tests
-- [#80 · Build a Notion-style workspace frame and sidebar](https://github.com/p3ob7o/wp-mem/issues/80) · 3 tests
-- [#81 · Connect sidebar navigation to accessible WordPress pages](https://github.com/p3ob7o/wp-mem/issues/81) · 4 tests
-- [#82 · Read, create and edit pages inside the workspace](https://github.com/p3ob7o/wp-mem/issues/82) · 5 tests
-- [#83 · Connect search, quick capture and inbox to the sidebar](https://github.com/p3ob7o/wp-mem/issues/83) · 5 tests
-- [#84 · Support narrow screens, keyboard navigation and high contrast](https://github.com/p3ob7o/wp-mem/issues/84) · 4 tests
-- [#85 · Open databases and task views from the workspace](https://github.com/p3ob7o/wp-mem/issues/85) · 5 tests
-- [#86 · Bring sharing, discussions and live presence into the page header](https://github.com/p3ob7o/wp-mem/issues/86) · 4 tests
-- [#87 · Expose import, export and recovery in workspace menus](https://github.com/p3ob7o/wp-mem/issues/87) · 5 tests
+- [#78 · Open the wp-mem workspace from the dashboard](https://github.com/WEELO-Factory/wp-mem/issues/78) · 11 tests
+- [#79 · Switch between the workspace and native WordPress](https://github.com/WEELO-Factory/wp-mem/issues/79) · 5 tests
+- [#80 · Build a Notion-style workspace frame and sidebar](https://github.com/WEELO-Factory/wp-mem/issues/80) · 3 tests
+- [#81 · Connect sidebar navigation to accessible WordPress pages](https://github.com/WEELO-Factory/wp-mem/issues/81) · 4 tests
+- [#82 · Read, create and edit pages inside the workspace](https://github.com/WEELO-Factory/wp-mem/issues/82) · 5 tests
+- [#83 · Connect search, quick capture and inbox to the sidebar](https://github.com/WEELO-Factory/wp-mem/issues/83) · 5 tests
+- [#84 · Support narrow screens, keyboard navigation and high contrast](https://github.com/WEELO-Factory/wp-mem/issues/84) · 4 tests
+- [#85 · Open databases and task views from the workspace](https://github.com/WEELO-Factory/wp-mem/issues/85) · 5 tests
+- [#86 · Bring sharing, discussions and live presence into the page header](https://github.com/WEELO-Factory/wp-mem/issues/86) · 4 tests
+- [#87 · Expose import, export and recovery in workspace menus](https://github.com/WEELO-Factory/wp-mem/issues/87) · 5 tests
