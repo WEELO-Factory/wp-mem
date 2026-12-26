@@ -1,5 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { test, expect, openAccountDialog, openAccountMenu, openAndFocusDialog } from './fixtures.mjs';
+import { runWikiHomesScenario } from './wiki-homes-492.mjs';
 
 function sidebarPanel(page, title) {
     return page
@@ -3934,6 +3935,9 @@ test('#38 aligns wiki visibility and offers search without changing an inaccessi
     await search.getByRole('menuitem', { name: /Security Policy/ }).click();
     await expect(readerPage.locator('article h1')).toHaveText('Security Policy');
     expect((await site.api('GET', '/wp-mem/v1/wiki/index')).rootPageId).toBe(lockedRootId);
+
+    // #492 — Reversible independent wiki homes, moves, undo, locked home isolation, revoked grants, and shortcode compatibility.
+    await runWikiHomesScenario({ page, site, readerPage, readerUser, restAsReader });
 });
 
 // #39 — In-product help and documentation

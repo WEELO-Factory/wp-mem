@@ -2070,7 +2070,7 @@ $view_only_by_id = array_column( $view_only_help['topics'], null, 'id' );
 mcp_assert( false === $view_only_help['permissions']['canShareCurrent'] && false === $view_only_help['permissions']['canDiscussCurrent'], '#39 view-only page reports no share/discuss controls for reader' );
 mcp_assert( 'Exports and recovery' === $view_only_by_id['imports']['title'] && ! str_contains( implode( ' ', $view_only_by_id['imports']['steps'] ), 'Import' ), '#39 reader imports topic omits Import instructions' );
 mcp_assert( ! str_contains( implode( ' ', $view_only_by_id['sharing']['steps'] ), 'Discuss' ) && ! str_contains( implode( ' ', $view_only_by_id['sharing']['steps'] ), 'use Share' ), '#39 view-only sharing topic omits absent Share and Discuss actions' );
-mcp_assert( array( 'wp-mem/get-wiki-index' ) === $view_only_by_id['wiki']['abilities'], '#39 reader wiki topic lists only read ability' );
+mcp_assert( array( 'wp-mem/list-wiki-homes', 'wp-mem/get-wiki-index' ) === $view_only_by_id['wiki']['abilities'], '#39 reader wiki topic lists only read abilities' );
 mcp_denied( 'get-workspace-help', array( 'pageId' => $secret_id ), 403 );
 $nav_revoke( $view_only_page_id, $view_only_grant );
 
