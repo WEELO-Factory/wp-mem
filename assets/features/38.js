@@ -108,7 +108,7 @@
         needsBtn.textContent = i18n.markNeedsReview || 'Needs review';
         wrapper.appendChild(needsBtn);
 
-        if (Array.isArray(sectionDefinitions) && sectionDefinitions.length > 0) {
+        if (item.canAssignSection !== false && Array.isArray(sectionDefinitions) && sectionDefinitions.length > 0) {
             const secId = 'wp-mem-wiki-section-' + String(item.id);
             const secLabel = document.createElement('label');
             secLabel.className = 'screen-reader-text';

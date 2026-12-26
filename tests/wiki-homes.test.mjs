@@ -80,6 +80,7 @@ function apply_filters($tag, $value) { return $value; }
 function __($text) { return $text; }
 function absint($val) { return abs((int) $val); }
 function sanitize_key($val) { return preg_replace('/[^a-z0-9_\\-]/', '', strtolower((string) $val)); }
+function wp_strip_all_tags($val) { return strip_tags((string) $val); }
 function sanitize_text_field($val) { return trim(strip_tags((string) $val)); }
 function sanitize_textarea_field($val) { return trim(strip_tags((string) $val)); }
 function is_wp_error($thing) { return $thing instanceof WP_Error; }
@@ -543,6 +544,44 @@ test('#38 a nested home is a member of its parent but owns its own descendants (
     assert.deepEqual(result, { assigned: [true, true], outer: [31], inner: [32], origins: [30, 31] });
 });
 
+test('#38 legacy Home keeps directly shared curated pages without exposing their section (#497)', () => {
+    const result = runPhpWikiScenario(`
+        add_page(710, 'Handbook');
+        update_option('wp_mem_wiki_root_page_id', 710);
+        add_page(711, 'Private folder', ['post_parent' => 710, 'post_status' => 'private']);
+        foreach ([712 => 'Shared page', 713 => 'Unassigned', 714 => 'Removed section'] as $id => $title) {
+            add_page($id, $title, ['post_parent' => 711, 'post_status' => 'private']);
+            $GLOBALS['test_grants'][$id][3] = 'read';
+        }
+        update_post_meta(712, '_wp_mem_wiki_category', 'guide');
+        update_post_meta(714, '_wp_mem_wiki_category', 'retired');
+        $home = WP_Mem_Feature_38_Wiki::build_index(710, 3);
+        $guides = WP_Mem_Feature_38_Wiki::build_index(710, 3, ['section' => 'guides']);
+        $inventory = WP_Mem_Feature_38_Wiki::build_index(710, 3, ['view' => 'all_pages']);
+        $admin = WP_Mem_Feature_38_Wiki::build_index(710, 1);
+        unset($GLOBALS['test_grants'][712][3]);
+        $revoked = WP_Mem_Feature_38_Wiki::build_index(710, 3);
+        echo json_encode([$home, $guides['totalPages'], $inventory['totalPages'], $admin['sections']['guides'], $revoked['totalPages']]);
+    `);
+    const [home, guides, inventory, adminGuides, revoked] = result;
+    assert.equal(home.includeUncategorized, false);
+    assert.equal(home.totalPages, 1);
+    assert.deepEqual(home.sections.uncategorized.map(({ id }) => id), [712]);
+    const [shared] = home.sections.uncategorized;
+    assert.deepEqual(shared.path, ['Handbook', 'Shared page']);
+    assert.equal(shared.section, null);
+    assert.equal(shared.sectionLabel, null);
+    assert.equal(shared.wikiCategory, null);
+    assert.equal(shared.canAssignSection, false);
+    assert.equal(home.items[0].section, 'uncategorized');
+    assert.equal(home.items[0].sectionLabel, 'Uncategorized');
+    assert.equal(home.availableSections.find(({ key }) => key === 'guides').count, 0);
+    assert.equal(guides, 0);
+    assert.equal(inventory, 0);
+    assert.deepEqual(adminGuides.map(({ id }) => id), [712]);
+    assert.equal(revoked, 0);
+});
+
 test('#38 PHP nested wiki homes, restricted homes/ancestors, and legacy curated compatibility', () => {
     const result = runPhpWikiScenario(`
         // Legacy curated root (not opted into _wp_mem_wiki_home).
@@ -582,6 +621,7 @@ test('#38 PHP nested wiki homes, restricted homes/ancestors, and legacy curated 
         update_post_meta(400, '_wp_mem_wiki_home', 1);
 
         $legacy_idx = WP_Mem_Feature_38_Wiki::build_index(100, 3);
+        $filtered = WP_Mem_Feature_38_Wiki::build_index(100, 3, ['view' => 'all_pages', 'query' => 'Uncategorized Legacy']);
         $reader_homes = WP_Mem_Feature_38_Wiki::get_readable_homes(3);
         $company_for_reader = WP_Mem_Feature_38_Wiki::build_index(200, 3);
         $sub_for_reader = WP_Mem_Feature_38_Wiki::build_index(202, 3);
@@ -602,6 +642,9 @@ test('#38 PHP nested wiki homes, restricted homes/ancestors, and legacy curated 
         echo json_encode([
             'legacyIncludeUncat' => $legacy_idx['includeUncategorized'],
             'legacyTotal' => $legacy_idx['totalPages'],
+            'filteredGuides' => $filtered['sectionDefinitions'][0]['count'],
+            'availableGuides' => $filtered['availableSections'][0]['count'],
+            'legacyMember' => WP_Mem_Feature_38_Wiki::get_page_review_context($GLOBALS['test_posts'][102], 3),
             'legacyGuideIds' => array_column($legacy_idx['sections']['guides'], 'id'),
             'readerHomeIds' => array_column($reader_homes, 'id'),
             'companyReaderEntryIds' => array_column($company_for_reader['sections']['uncategorized'], 'id'),
@@ -635,6 +678,14 @@ test('#38 PHP nested wiki homes, restricted homes/ancestors, and legacy curated 
     // Legacy curated root excludes uncategorized child.
     assert.equal(result.legacyIncludeUncat, false);
     assert.equal(result.legacyTotal, 1);
+    assert.equal(result.filteredGuides, 0);
+    assert.equal(result.availableGuides, 1);
+    assert.equal(result.legacyMember.rootPageId, 100);
+    assert.equal(result.legacyMember.canReview, false);
+    assert.equal(shouldShowWikiStatusBar(result.legacyMember), false);
+    assert.equal(shouldShowWikiStatusBar(result.legacyMember, { rootPageId: 100, tab: 'all_pages' }), true);
+    assert.equal(shouldShowWikiStatusBar(result.legacyMember, { rootPageId: 100, tab: 'owned' }), true);
+    assert.equal(shouldShowWikiStatusBar(result.legacyMember, { rootPageId: 300, tab: 'owned' }), false);
     assert.deepEqual(result.legacyGuideIds, [101]);
 
     // Reader discovers readable legacy + readable explicit homes (sorted by menu_order, title, ID), never locked/private homes.

@@ -83,20 +83,11 @@ function wp_mem_mcp_wiki_homes_set_home( array $input ) {
 	$page_id = (int) $input['pageId'];
 	$enabled = (bool) $input['enabled'];
 
-	$result = wp_mem_mcp_request(
+	return wp_mem_mcp_request(
 		'POST',
 		'/wiki/pages/' . $page_id . '/home',
 		array( 'enabled' => $enabled )
 	);
-	if ( is_wp_error( $result ) ) {
-		return $result;
-	}
-
-	if ( isset( $result['index'] ) && is_array( $result['index'] ) && function_exists( 'wp_mem_mcp_navigation_filter_wiki_index' ) ) {
-		$result['index'] = wp_mem_mcp_navigation_filter_wiki_index( $result['index'] );
-	}
-
-	return $result;
 }
 
 wp_mem_mcp_register(

@@ -1,5 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { test, expect, openAccountDialog, openAccountMenu, openAndFocusDialog } from './fixtures.mjs';
+import { runWikiInventoryScenario } from './wiki-inventory-497.mjs';
 import { runWikiHomesScenario } from './wiki-homes-492.mjs';
 import { checkClassicIndexSections, checkPrivateSectionSave, checkSectionMoves } from './wiki-sections-498.mjs';
 
@@ -3493,14 +3494,15 @@ test('#38 configures a wiki root and displays categorized pages by section with 
     await homePicker.selectOption(String(handbook));
     await expect(root).toHaveAttribute('data-root-page-id', String(handbook));
     await expect(rootPicker).toHaveValue(String(rootId));
-    await site.open(page, 'wiki');
+    await site.open(page, `wiki/${rootId}`);
     await rootPicker.selectOption('0');
     await root.getByRole('button', { name: 'Save wiki root' }).click();
     await expect(root.locator('[data-wp-mem-wiki-feedback]')).toHaveText('Wiki root updated.');
     await expect(root).toHaveAttribute('data-root-page-id', String(handbook));
     await expect(rootPicker).toHaveValue('0');
     await expect(unclassified.locator(`[data-wp-mem-wiki-row="${notes}"]`)).toHaveText(/Design notes/);
-    await site.open(page, 'wiki');
+    await expect(page).toHaveURL(/#\/wiki$/);
+    await reloadWorkspace(page);
     await expect(root).toHaveAttribute('data-root-page-id', String(handbook));
     await expect(rootPicker).toHaveValue('0');
 
@@ -4018,7 +4020,9 @@ test('#38 surfaces Team Wiki and document review badges in the workspace with la
 test('#38 aligns wiki visibility and offers search without changing an inaccessible root (#437)', async ({
     page,
     site,
+    server,
 }) => {
+    test.slow(); // Includes the multi-account inventory and multi-home workflows.
     const rootId = await site.createPage('Team Wiki');
     const securityId = await site.createPage('Security Policy', '<p>Public security rules.</p>', {
         parent: rootId,
@@ -4042,9 +4046,9 @@ test('#38 aligns wiki visibility and offers search without changing an inaccessi
     const readerUser = users.find((u) => u.slug === 'reader' || u.username === 'reader');
     expect(readerUser).toBeTruthy();
 
-    const restAsReader = async (readerPage, route, method = 'GET', data = null) =>
+    const restAsReader = async (readerPage, route, method = 'GET', data = null, query = '') =>
         readerPage.evaluate(
-            async ({ apiRoute, apiMethod, apiData }) => {
+            async ({ apiRoute, apiMethod, apiData, apiQuery }) => {
                 const nonce = window.wpMemConfig?.nonce || window.wpApiSettings?.nonce || '';
                 const headers = nonce ? { 'X-WP-Nonce': nonce } : {};
                 const init = { method: apiMethod, credentials: 'same-origin', headers };
@@ -4052,10 +4056,11 @@ test('#38 aligns wiki visibility and offers search without changing an inaccessi
                     headers['Content-Type'] = 'application/json';
                     init.body = JSON.stringify(apiData);
                 }
-                const res = await fetch('/index.php?rest_route=' + encodeURIComponent(apiRoute), init);
+                const suffix = apiQuery ? '&' + apiQuery : '';
+                const res = await fetch('/index.php?rest_route=' + encodeURIComponent(apiRoute) + suffix, init);
                 return { status: res.status, body: await res.json().catch(() => null) };
             },
-            { apiRoute: route, apiMethod: method, apiData: data }
+            { apiRoute: route, apiMethod: method, apiData: data, apiQuery: query }
         );
 
     // Owner sees all 3 wiki pages in workspace Team Wiki.
@@ -4148,6 +4153,9 @@ test('#38 aligns wiki visibility and offers search without changing an inaccessi
     await search.getByRole('menuitem', { name: /Security Policy/ }).click();
     await expect(readerPage.locator('article h1')).toHaveText('Security Policy');
     expect((await site.api('GET', '/wp-mem/v1/wiki/index')).rootPageId).toBe(lockedRootId);
+
+    await test.step('Browse and review a wiki inventory as its owners and a reader (#497)', () =>
+        runWikiInventoryScenario({ page, site, server, readerUser, readerPage, readerWiki, restAsReader, reloadWorkspace }));
 
     // #492 — Reversible independent wiki homes, moves, undo, locked home isolation, revoked grants, and shortcode compatibility.
     await runWikiHomesScenario({ page, site, readerPage, readerUser, restAsReader });
