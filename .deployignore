@@ -11,3 +11,9 @@
 /.github
 /.github/**
 /.deployignore
+/.gitignore
+/composer.json
+/composer.lock
+/phpcs.xml.dist
+/vendor
+/vendor/**
