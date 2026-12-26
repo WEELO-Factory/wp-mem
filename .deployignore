@@ -1,4 +1,6 @@
-# Keep src/ in the deployment. The live editor loads its collaboration modules from there.
+# Compiled workspace scripts ship in assets/; exclude development sources and tooling.
+/src
+/src/**
 /tests
 /tests/**
 /scripts

@@ -43,7 +43,7 @@ Send us a **pull request or a prompt**. Keep it small, solve one problem well, a
 
 Publishing a stable GitHub release or promoting a pre-release advances `deploy` to the tagged commit. Pushes to `main`, tags alone, drafts and pre-releases leave it unchanged. The [release workflow](.github/workflows/deploy.yml) only allows fast-forward updates.
 
-The first stable release creates `deploy`. In [WordPress.com GitHub Deployments](https://wordpress.com/support/github-deployments/), select that branch, choose **Simple** mode, enable **Automatic deployments** and set the destination to `/wp-content/plugins/wp-mem`. Trigger the first deployment manually if the release is already on the branch. [`.deployignore`](.deployignore) excludes development files and keeps the live editor's modules in `src/`.
+The first stable release creates `deploy`. In [WordPress.com GitHub Deployments](https://wordpress.com/support/github-deployments/), select that branch, choose **Simple** mode, enable **Automatic deployments** and set the destination to `/wp-content/plugins/wp-mem`. Trigger the first deployment manually if the release is already on the branch. [`.deployignore`](.deployignore) excludes development files and `src/` sources, shipping the compiled bundles under `assets/`.
 
 ## Notion parity
 
