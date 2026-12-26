@@ -389,11 +389,13 @@ test('#472 PHP live writer lock uses atomic CAS on expired locks, verifies owner
             $first = wp_mem_live_acquire_lock($lock, 1000, 60);
             $contenderFresh = wp_mem_live_acquire_lock($lock, 1030, 60);
 
-            // 2. Expired lock is stolen atomically via CAS; stale holder loses ownership and cannot delete winner lock.
+            // 2. Active owner can atomically renew its lease; stolen holder cannot renew or release winner lock.
+            $renewedFirst = wp_mem_live_renew_lock($lock, $first, 1000);
             $winner = wp_mem_live_acquire_lock($lock, 1061, 60);
-            $firstStillOwns = wp_mem_live_owns_lock($lock, $first);
+            $firstStillOwns = wp_mem_live_owns_lock($lock, $renewedFirst);
+            $firstRenewAfterSteal = wp_mem_live_renew_lock($lock, $renewedFirst, 1062);
             $winnerOwns = wp_mem_live_owns_lock($lock, $winner);
-            wp_mem_live_release_lock($lock, $first); // Must be a no-op!
+            wp_mem_live_release_lock($lock, $renewedFirst); // Must be a no-op!
             $winnerOwnsAfterStaleRelease = wp_mem_live_owns_lock($lock, $winner);
             wp_mem_live_release_lock($lock, $winner);
             $emptyAfterWinnerRelease = wp_mem_live_read_lock_value($lock);
@@ -417,9 +419,11 @@ test('#472 PHP live writer lock uses atomic CAS on expired locks, verifies owner
 
             echo json_encode([
                 'firstAcquired' => is_string($first) && str_starts_with($first, '1000:'),
+                'renewedSameSecond' => is_string($renewedFirst) && str_starts_with($renewedFirst, '1000:') && $renewedFirst !== $first,
                 'contenderFreshBlocked' => $contenderFresh === false,
-                'winnerStoleExpired' => is_string($winner) && str_starts_with($winner, '1061:') && $winner !== $first,
+                'winnerStoleExpired' => is_string($winner) && str_starts_with($winner, '1061:') && $winner !== $renewedFirst,
                 'firstLostOwnership' => $firstStillOwns === false,
+                'firstRenewAfterStealBlocked' => $firstRenewAfterSteal === false,
                 'winnerOwns' => $winnerOwns === true,
                 'winnerSurvivesStaleRelease' => $winnerOwnsAfterStaleRelease === true,
                 'emptyAfterWinnerRelease' => $emptyAfterWinnerRelease === '',
@@ -435,9 +439,11 @@ test('#472 PHP live writer lock uses atomic CAS on expired locks, verifies owner
 
     const r = JSON.parse(output);
     assert.equal(r.firstAcquired, true);
+    assert.equal(r.renewedSameSecond, true);
     assert.equal(r.contenderFreshBlocked, true);
     assert.equal(r.winnerStoleExpired, true);
     assert.equal(r.firstLostOwnership, true);
+    assert.equal(r.firstRenewAfterStealBlocked, true);
     assert.equal(r.winnerOwns, true);
     assert.equal(r.winnerSurvivesStaleRelease, true);
     assert.equal(r.emptyAfterWinnerRelease, true);

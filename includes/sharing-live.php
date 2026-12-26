@@ -1523,6 +1523,46 @@ function wp_mem_live_owns_lock( $lock, $expected_value ) {
 }
 
 /**
+ * Verify ownership and atomically renew the per-page writer lock for a fresh TTL window.
+ *
+ * Uses a fresh random token so MySQL reports 1 affected row even when renewed within
+ * the same Unix second. Returns the new lock value on success or false if the lock
+ * was already stolen by another writer.
+ *
+ * @param string $lock           Lock option name.
+ * @param string $expected_value Lock value returned by wp_mem_live_acquire_lock().
+ * @param int    $now            Current Unix timestamp.
+ * @return string|false Renewed lock value or false if ownership was lost.
+ */
+function wp_mem_live_renew_lock( $lock, $expected_value, $now ) {
+	global $wpdb;
+	if ( '' === $expected_value ) {
+		return false;
+	}
+	$next_value = $now . ':' . bin2hex( random_bytes( 16 ) );
+	if ( is_object( $wpdb ) && ! empty( $wpdb->options ) && method_exists( $wpdb, 'prepare' ) && method_exists( $wpdb, 'query' ) ) {
+		$updated = $wpdb->query(
+			$wpdb->prepare(
+				"UPDATE {$wpdb->options} SET option_value = %s WHERE option_name = %s AND option_value = %s",
+				$next_value,
+				$lock,
+				$expected_value
+			)
+		);
+		if ( function_exists( 'wp_cache_delete' ) ) {
+			wp_cache_delete( $lock, 'options' );
+			wp_cache_delete( 'notoptions', 'options' );
+		}
+		return 1 === (int) $updated ? $next_value : false;
+	}
+	if ( wp_mem_live_read_lock_value( $lock ) !== $expected_value ) {
+		return false;
+	}
+	delete_option( $lock );
+	return add_option( $lock, $next_value, '', false ) ? $next_value : false;
+}
+
+/**
  * Release the per-page writer lock only if this request still owns it.
  *
  * @param string $lock           Lock option name.
@@ -1600,11 +1640,13 @@ function wp_mem_live_session( $request ) {
 		if ( is_wp_error( $next ) ) {
 			return $next;
 		}
-		// Re-verify lock ownership immediately before committing so a slow writer
-		// whose lock expired cannot overwrite a newer revision or erase its ack.
-		if ( ! wp_mem_live_owns_lock( $lock, $lock_value ) ) {
+		// Atomically verify ownership and renew the 60s lease immediately before committing
+		// so a slow writer whose lock expired aborts without overwriting a newer revision.
+		$renewed_lock = wp_mem_live_renew_lock( $lock, $lock_value, time() );
+		if ( false === $renewed_lock ) {
 			return new WP_Error( 'wp_mem_busy', __( 'Another edit is saving. Retry shortly.', 'wp-mem' ), array( 'status' => 503 ) );
 		}
+		$lock_value = $renewed_lock;
 		// Client values are strictly entity- and shortcode-escaped; only existing
 		// server-saved block wrappers remain. Keep KSES from stripping untouched
 		// structured blocks when a page-scoped guest editor saves text.
@@ -1625,7 +1667,14 @@ function wp_mem_live_session( $request ) {
 		if ( is_wp_error( $saved ) ) {
 			return $saved;
 		}
-		$seen[] = $ack;
+		if ( function_exists( 'wp_cache_delete' ) ) {
+			wp_cache_delete( $id, 'post_meta' );
+		}
+		$fresh_seen = get_post_meta( $id, '_wp_mem_live_acks', true );
+		$seen       = is_array( $fresh_seen ) ? $fresh_seen : array();
+		if ( ! in_array( $ack, $seen, true ) ) {
+			$seen[] = $ack;
+		}
 		update_post_meta( $id, '_wp_mem_live_acks', array_slice( $seen, -100 ) );
 		update_post_meta( $id, '_edit_last', get_current_user_id() );
 		clean_post_cache( $id );
