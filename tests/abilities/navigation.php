@@ -1832,6 +1832,7 @@ wp_set_current_user( 3 );
 $rest_pw_root = wp_mem_mcp_request( 'GET', '/wiki/index' );
 mcp_assert( is_array( $rest_pw_root ) && 0 === (int) ( $rest_pw_root['rootPageId'] ?? -1 ) && array_key_exists( 'rootTitle', $rest_pw_root ) && null === $rest_pw_root['rootTitle'] && 0 === (int) ( $rest_pw_root['totalPages'] ?? -1 ), '#38 REST wiki index hides password-protected root ID and entries from reader' );
 $mcp_pw_root = mcp_call( 'get-wiki-index' );
+mcp_assert( 0 === $mcp_pw_root['configuredRootPageId'], '#38 the saved wiki root ID stays hidden when password locked' );
 mcp_assert( 0 === $mcp_pw_root['rootPageId'] && null === $mcp_pw_root['rootTitle'] && 0 === $mcp_pw_root['totalPages'], '#38 MCP wiki index hides password-protected root ID and entries from reader' );
 $pw_root_empty_search = mcp_call( 'search-workspace', array( 'q' => 'unmatched457pw' ) );
 mcp_assert( ! in_array( 'browse-wiki', array_column( $pw_root_empty_search['recovery']['suggestions'], 'id' ), true ), '#457 empty search omits browse-wiki when wiki root is password-protected' );

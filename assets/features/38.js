@@ -214,10 +214,31 @@
             needsEl.textContent = String((indexData.countsByStatus && indexData.countsByStatus.needs_review) || 0);
         }
 
+        const nestedSection = indexRoot.querySelector('[data-wp-mem-wiki-nested-homes]');
+        if (nestedSection) {
+            const homes = indexData.nestedHomes || [];
+            const list = nestedSection.querySelector('ul');
+            list.replaceChildren();
+            for (const home of homes) {
+                const item = document.createElement('li');
+                item.setAttribute('data-wp-mem-wiki-nested-home', String(home.id));
+                const link = document.createElement('a');
+                link.href = home.url || '#';
+                const title = document.createElement('strong');
+                title.textContent = home.title;
+                link.appendChild(title);
+                item.appendChild(link);
+                list.appendChild(item);
+            }
+            nestedSection.hidden = homes.length === 0;
+        }
+
         ['guides', 'policies', 'decisions', 'uncategorized'].forEach(function (sectionKey) {
             const sectionEl = indexRoot.querySelector('[data-wp-mem-wiki-section="' + sectionKey + '"]');
             if (sectionEl && indexData.sections) {
-                renderSectionItems(sectionEl, indexData.sections[sectionKey] || []);
+                const items = indexData.sections[sectionKey] || [];
+                sectionEl.hidden = sectionKey === 'uncategorized' && !indexData.includeUncategorized && !items.length;
+                renderSectionItems(sectionEl, items);
             }
         });
 

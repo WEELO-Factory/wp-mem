@@ -210,6 +210,7 @@ function wp_mem_mcp_navigation_schema( string $kind ): array {
 			return wp_mem_mcp_object(
 				array(
 					'rootPageId'           => array( 'type' => 'integer', 'minimum' => 0, 'description' => 'Accessible wiki home/root page ID, or 0 if unset or inaccessible.' ),
+					'configuredRootPageId' => array( 'type' => 'integer', 'minimum' => 0, 'description' => 'Saved site root, or 0 if unset or inaccessible. Browsing another home leaves this setting unchanged.' ),
 					'rootTitle'            => array( 'type' => array( 'string', 'null' ), 'description' => 'Accessible wiki home/root title, or null.' ),
 					'isExplicitHome'       => array( 'type' => 'boolean', 'description' => 'True when this home is explicitly enabled via _wp_mem_wiki_home.' ),
 					'includeUncategorized' => array( 'type' => 'boolean', 'description' => 'True when readable uncategorized descendants are automatically included.' ),
@@ -978,6 +979,11 @@ function wp_mem_mcp_navigation_filter_wiki_index( array $index, array $filters =
 		);
 	}
 
+	$configured_id = (int) ( $index['configuredRootPageId'] ?? 0 );
+	if ( ! in_array( $configured_id, array_column( $safe_homes, 'id' ), true ) ) {
+		$configured_id = 0;
+	}
+
 	// Do not disclose the ID of an inaccessible configured root or wiki home page.
 	$root_id    = isset( $index['rootPageId'] ) ? (int) $index['rootPageId'] : 0;
 	$root_title = $index['rootTitle'] ?? null;
@@ -988,6 +994,7 @@ function wp_mem_mcp_navigation_filter_wiki_index( array $index, array $filters =
 		if ( ! ( $root_post instanceof WP_Post ) || ( ! empty( $root_post->post_password ) && ! wp_mem_tree_can_read_page( $root_post, $user_id ) ) ) {
 			return array(
 				'rootPageId'           => 0,
+				'configuredRootPageId' => $configured_id,
 				'rootTitle'            => null,
 				'isExplicitHome'       => false,
 				'includeUncategorized' => false,
@@ -1122,6 +1129,7 @@ function wp_mem_mcp_navigation_filter_wiki_index( array $index, array $filters =
 
 	return array(
 		'rootPageId'           => $root_id,
+		'configuredRootPageId' => $configured_id,
 		'rootTitle'            => $root_title,
 		'isExplicitHome'       => $root_id > 0 && ! empty( $index['isExplicitHome'] ),
 		'includeUncategorized' => $root_id > 0 && ! empty( $index['includeUncategorized'] ),
