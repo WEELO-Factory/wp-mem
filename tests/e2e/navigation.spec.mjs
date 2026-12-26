@@ -18,6 +18,23 @@ function isTreeRequest(url) {
     return (url.searchParams.get('rest_route') || url.pathname).endsWith('/wp-mem/v1/tree');
 }
 
+function isPinRequest(url) {
+    return (url.searchParams.get('rest_route') || url.pathname).endsWith('/wp-mem/v1/tree/pin');
+}
+
+// Take the real WordPress response now and deliver it after an intervening change.
+async function holdNextTreeResponse(page, matches = isTreeRequest) {
+    const captured = Promise.withResolvers();
+    const release = Promise.withResolvers();
+    await page.route(matches, async (route) => {
+        const response = await route.fetch();
+        captured.resolve();
+        await release.promise;
+        await route.fulfill({ response });
+    }, { times: 1 });
+    return { captured: captured.promise, release: release.resolve };
+}
+
 function adminIcon(slug) {
     return `svg[aria-hidden="true"] use[href="#wp-mem-icon-${slug}"]`;
 }
@@ -823,6 +840,7 @@ test('#31 omits revoked and trashed pages from Favorites on reload while preserv
 }) => {
     await site.createPage('Team Handbook');
     await site.createPage('Q2 Roadmap');
+    await site.createPage('Release Notes');
     const oldSpecId = await site.createPage('Old Spec');
     const budgetId = await site.createPage('Budget 2026', '<p>Restricted budget.</p>', { status: 'draft' });
     const granted = await site.post(`/wp-mem/v1/sharing/pages/${budgetId}/grants`, { user_id: 3, level: 'view' });
@@ -843,14 +861,25 @@ test('#31 omits revoked and trashed pages from Favorites on reload while preserv
         'Q2 Roadmap',
     ]);
 
-    await site.api('DELETE', `/wp-mem/v1/sharing/pages/${budgetId}/grants/${grantId}`);
-    await site.api('DELETE', `/wp/v2/pages/${oldSpecId}`);
+    // The pin response still includes the two titles that the later read removes.
+    const latePin = await holdNextTreeResponse(readerPage, isPinRequest);
+    await readerPage.getByRole('button', { name: 'Add to favorites — Release Notes' }).click();
+    await latePin.captured;
+    const remaining = ['Team Handbook', 'Q2 Roadmap', 'Release Notes'];
+    const favorites = sidebarPanel(readerPage, 'Favorites');
+    try {
+        await site.api('DELETE', `/wp-mem/v1/sharing/pages/${budgetId}/grants/${grantId}`);
+        await site.api('DELETE', `/wp/v2/pages/${oldSpecId}`);
+        await readerPage.evaluate(() => { window.location.hash = '#/wiki'; });
+        await expect(favorites.locator('[data-wm-action^="read-"]')).toHaveText(remaining);
+    } finally {
+        latePin.release();
+    }
+    await expect(favorites.getByRole('button', { name: 'Unpin Release Notes' })).toBeEnabled();
+    await expect(favorites.locator('[data-wm-action^="read-"]')).toHaveText(remaining);
 
     await reloadWorkspace(readerPage);
-    await expect(sidebarPanel(readerPage, 'Favorites').locator('[data-wm-action^="read-"]')).toHaveText([
-        'Team Handbook',
-        'Q2 Roadmap',
-    ]);
+    await expect(favorites.locator('[data-wm-action^="read-"]')).toHaveText(remaining);
 });
 
 test('#31 shows active state in Favorites and unpins from header and Favorites row by keyboard while original branch is collapsed', async ({
@@ -903,6 +932,26 @@ test('#31 shows active state in Favorites and unpins from header and Favorites r
     await expect(sidebarPanel(page, 'Favorites')).toHaveCount(0);
     await site.open(page, `read/${childId}`);
     await expect(page.locator('#wm-content h1')).toHaveText('Nested SOP');
+
+    await test.step('A pin saved after a wiki conversion refresh appears in Favorites (#496)', async () => {
+        const started = Promise.withResolvers();
+        const save = Promise.withResolvers();
+        await page.route(isPinRequest, async (route) => {
+            started.resolve();
+            await save.promise;
+            await route.continue();
+        }, { times: 1 });
+        await page.getByRole('button', { name: 'Add to favorites — Other Page' }).click();
+        await started.promise;
+        try {
+            await page.locator('#wm-page-actions [data-wp-mem-wiki-home-toggle="enable"]').click();
+            await expect(page.locator(`#wm-sidebar [data-wiki-home-id="${childId}"]`)).toBeVisible();
+        } finally {
+            save.resolve();
+        }
+        await expect(favPanel.getByRole('button', { name: 'Other Page', exact: true })).toBeVisible();
+        await expect(page.locator(`#wm-sidebar [data-wiki-home-id="${childId}"]`)).toBeVisible();
+    });
 });
 
 test('#31 pins database records in Favorites across reloads, unpins by keyboard, and revokes record and database access independently (#414)', async ({
@@ -3809,27 +3858,20 @@ test('#38 surfaces Team Wiki and document review badges in the workspace with la
     await wikiShortcut.focus();
     // Hold the real server snapshot until the user has expanded and pinned a page.
     await site.createPage('New since opening Home');
-    const captured = Promise.withResolvers();
-    const release = Promise.withResolvers();
-    await page.route(isTreeRequest, async (route) => {
-        const response = await route.fetch();
-        captured.resolve();
-        await release.promise;
-        await route.fulfill({ response });
-    }, { times: 1 });
+    const delayedTree = await holdNextTreeResponse(page);
     await page.keyboard.press('Enter');
     await expect(page).toHaveURL(/#\/wiki$/);
     const wikiView = page.locator('[data-wp-mem-wiki-index]');
     await expect(wikiView.getByRole('heading', { name: 'Team Wiki', level: 1 })).toBeVisible();
     await expect(wikiShortcut).toBeFocused();
-    await captured.promise;
+    await delayedTree.captured;
     const favorite = sidebarPanel(page, 'Favorites').locator(`[data-wm-action="read-${guideId}"]`);
     try {
         await page.getByRole('button', { name: 'Expand Engineering Wiki' }).click();
         await page.getByRole('button', { name: 'Add to favorites — Deployment Guide' }).click();
         await expect(favorite).toBeVisible();
     } finally {
-        release.resolve();
+        delayedTree.release();
     }
     // The new page proves the delayed response was applied before checking the newer changes.
     await expect(treeRow(page, 'New since opening Home')).toBeVisible();
@@ -4689,9 +4731,24 @@ test('#39 shows readable handbook shortcuts for one and two homes, integrates Fa
     const engHomeId = await site.createPage('Engineering Handbook', '<p>Welcome to the engineering handbook.</p>');
     const dailyNotesId = await site.createPage('Daily Notes', '<p>Ordinary personal/shared notes.</p>');
     await site.open(page, `read/${engHomeId}`);
-    await page.locator('#wm-page-actions [data-wp-mem-wiki-home-toggle="enable"]').click();
     const engShortcut = page.locator(`#wm-sidebar [data-wm-action="wiki-home"][data-wiki-home-id="${engHomeId}"]`);
-    await expect(engShortcut).toBeVisible();
+    await test.step('A pin saved during a wiki conversion survives the older tree response (#496)', async () => {
+        await expect(treeRow(page, 'Daily Notes')).toBeVisible();
+        const delayedTree = await holdNextTreeResponse(page);
+        await page.locator('#wm-page-actions [data-wp-mem-wiki-home-toggle="enable"]').click();
+        await delayedTree.captured;
+        const favorite = sidebarPanel(page, 'Favorites').locator(`[data-wm-action="read-${dailyNotesId}"]`);
+        try {
+            await page.getByRole('button', { name: 'Add to favorites — Daily Notes' }).click();
+            await expect(favorite).toBeVisible();
+        } finally {
+            delayedTree.release();
+        }
+        await expect(engShortcut).toBeVisible();
+        await expect(favorite).toBeVisible();
+        await sidebarPanel(page, 'Favorites').getByRole('button', { name: 'Unpin Daily Notes' }).click();
+        await expect(favorite).toHaveCount(0);
+    });
     await expect(engShortcut).toContainText('Engineering Handbook');
     await page.locator('#wm-sidebar [data-wm-action="home"]').click();
     await expect(page).toHaveURL(/#\/home$/);

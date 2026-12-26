@@ -1,5 +1,5 @@
 import { createWorkspace } from './boot.mjs';
-import { Component, createRef, createRoot, useEffect, useLayoutEffect, useRef, useState } from '@wordpress/element';
+import { Component, createRef, createRoot, useEffect, useLayoutEffect, useReducer, useRef, useState } from '@wordpress/element';
 import { SVG } from '@wordpress/primitives';
 import {
     Button,
@@ -47,7 +47,7 @@ import {
     pageRowParts,
     partitionPages,
     personalSectionNote,
-    reconcileTreeRefresh,
+    reduceSidebarTree,
     sidebarRows,
     titleOf,
     treeAccessDenied,
@@ -753,6 +753,43 @@ function Toolbar() {
     );
 }
 
+function useSidebarTree(app, revision, route) {
+    const [tree, dispatch] = useReducer(reduceSidebarTree, { epoch: 0, retryId: 0 });
+    const { epoch } = tree;
+    const snapshot = tree.data ?? tree.pendingFields;
+    const read = () => {
+        const controller = new AbortController();
+        const { signal } = controller;
+        app.api('/tree', { signal }).then(
+            (data) => {
+                if (!signal.aborted) dispatch({ type: 'loaded', epoch, revision, snapshot, data });
+            },
+            (error) => {
+                if (signal.aborted) return;
+                dispatch({ type: 'failed', epoch, revision, error });
+                if (tree.data && !treeAccessDenied(error)) {
+                    app.notice(error?.message || 'Could not refresh the sidebar.', 'error');
+                }
+            }
+        );
+        return () => controller.abort();
+    };
+
+    // Load on startup, page changes and explicit retries. A wiki visit also
+    // rechecks grants if a full read isn't already underway for this revision.
+    useEffect(read, [app, revision, tree.retryId]);
+    useEffect(() => {
+        if (route.view === 'wiki' && tree.data && tree.revision === revision) return read();
+    }, [app, route.view, route.generation, revision]);
+
+    return {
+        data: tree.data,
+        error: tree.error,
+        retry: () => dispatch({ type: 'retry' }),
+        patch: (fields) => dispatch({ type: 'patch', epoch, snapshot, fields }),
+    };
+}
+
 function Shell({ app, ready }) {
     const [route, setRoute] = useState({ view: 'home', id: 0 });
     const [header, setHeader] = useState({});
@@ -777,33 +814,11 @@ function Shell({ app, ready }) {
     });
     const toggle = (event) => setDrawer((previous) => drawerState({ ...previous, event, compact: mq.matches }));
     const current = header.page?.id || (['read', 'edit'].includes(route.view) ? route.id : 0);
-    const tree = useResource('/tree', revision);
-    const patchTree = (fields) => tree.updateLoaded((previous) => ({ data: { ...previous, ...fields } }));
+    const tree = useSidebarTree(app, revision, route);
     const collections = useResource('/databases', revision);
     const inbox = useResource(route.view === 'inbox' ? '/inbox' : '/inbox?summary=1', revision);
     const unread = inbox.data?.unread || 0;
     const View = destinations[route.view] || Home;
-
-    // Recheck grants on a wiki visit without unmounting the focused shortcut.
-    // Initial loads, explicit retries and page changes already request the tree.
-    useEffect(() => {
-        if (route.view !== 'wiki' || tree.pending || !tree.data) return;
-        const snapshot = tree.data;
-        const controller = new AbortController();
-        const { signal } = controller;
-        app.api('/tree', { signal }).then(
-            (response) => {
-                if (signal.aborted) return;
-                tree.updateLoaded((current) => ({ data: reconcileTreeRefresh(snapshot, current, response) }));
-            },
-            (error) => {
-                if (signal.aborted) return;
-                if (treeAccessDenied(error)) tree.updateLoaded(() => ({ error }));
-                else app.notice(error?.message || 'Could not refresh the sidebar.', 'error');
-            }
-        );
-        return () => controller.abort();
-    }, [app, route.view, route.generation, revision]);
 
     const toggleBranch = async (pageId, nextOpen) => {
         setTreeBusy(true);
@@ -816,7 +831,7 @@ function Shell({ app, ready }) {
                       ? previous
                       : [...previous, pageId]
             );
-            patchTree(response);
+            tree.patch(response);
         } catch (error) {
             app.notice(error.message, 'error');
         } finally {
@@ -828,7 +843,7 @@ function Shell({ app, ready }) {
     // Apply just the new destinations so an open document keeps its review draft.
     const syncWikiShortcuts = (index) => {
         if (Array.isArray(index?.wikiHomes)) {
-            patchTree({ wikiHomes: index.wikiHomes });
+            tree.patch({ wikiHomes: index.wikiHomes });
         }
     };
 
@@ -836,7 +851,7 @@ function Shell({ app, ready }) {
         setTreeBusy(true);
         try {
             const response = await post(app, '/tree/pin', { pageId, pinned });
-            patchTree(response);
+            tree.patch(response);
         } catch (error) {
             app.notice(error.message, 'error');
         } finally {
@@ -928,7 +943,7 @@ function Shell({ app, ready }) {
         let active = true;
         post(app, '/tree/visit', { pageId: current })
             .then((result) => {
-                if (active) patchTree({ recents: result.recents });
+                if (active) tree.patch(result);
             })
             .catch((e) => app.notice(e.message, 'error'));
         return () => {

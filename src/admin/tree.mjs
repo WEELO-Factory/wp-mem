@@ -7,19 +7,71 @@
 export const personalSectionNote =
     'Unshared drafts and private items. Site Administrators and Editors can still access them through their WordPress role.';
 
-// Each successful sidebar write replaces only its own arrays. Compare their
-// identities with the start of the read so an older response cannot undo it.
-export function reconcileTreeRefresh(snapshot, current, response) {
-    const refreshed = { ...response };
-    for (const field of ['expanded', 'pins', 'pinItems', 'recents', 'wikiHomes']) {
-        if (current[field] !== snapshot[field]) refreshed[field] = current[field];
+// A pin or visit response can include other items that have since been
+// revoked. Records can be visible in Favorites or Recent outside the page tree.
+function mergeTreeFields(snapshot, tree, fields) {
+    const merged = { ...tree, ...fields };
+    if (!snapshot?.pages || snapshot.pages === tree.pages) return merged;
+
+    const removed = new Set();
+    const lists = ['pages', 'pinItems', 'recents', 'wikiHomes'];
+    for (const key of lists) {
+        for (const item of snapshot[key] || []) removed.add(item.id);
     }
-    return refreshed;
+    for (const key of lists) {
+        for (const item of tree[key] || []) removed.delete(item.id);
+    }
+    if (!removed.size) return merged;
+
+    for (const key of ['pins', 'expanded', 'pinItems', 'recents', 'wikiHomes']) {
+        if (fields[key]) merged[key] = fields[key].filter((item) => !removed.has(item.id ?? item));
+    }
+    if (removed.has(fields.lastPageId)) merged.lastPageId = tree.lastPageId || 0;
+    return merged;
+}
+
+// Each successful sidebar write replaces only its own fields. Compare them
+// with the start of the read so an older response cannot undo the write.
+export function reconcileTreeRefresh(snapshot = {}, current = {}, response) {
+    if (current === snapshot) return response;
+    const fields = {};
+    for (const field of ['expanded', 'pins', 'pinItems', 'recents', 'lastPageId', 'wikiHomes']) {
+        if (current[field] !== snapshot[field]) fields[field] = current[field];
+    }
+    return mergeTreeFields(snapshot, response, fields);
 }
 
 export function treeAccessDenied(error) {
     const status = Number(error?.data?.status ?? error?.status);
     return status === 401 || status === 403;
+}
+
+// Ordinary page changes advance the revision of the last full read. Only a
+// reset that clears the tree invalidates outstanding writes from that epoch.
+export function reduceSidebarTree(state, action) {
+    const { epoch, retryId } = state;
+    if (action.type === 'retry') return { epoch: epoch + 1, retryId: retryId + 1 };
+    if (action.epoch !== epoch) return state;
+
+    switch (action.type) {
+        case 'patch':
+            if (state.error) return state;
+            // A visit can be recorded before the initial page list arrives.
+            if (!state.data) return { ...state, pendingFields: { ...state.pendingFields, ...action.fields } };
+            return { ...state, data: mergeTreeFields(action.snapshot, state.data, action.fields) };
+        case 'loaded':
+            return {
+                epoch,
+                retryId,
+                revision: action.revision,
+                data: reconcileTreeRefresh(action.snapshot, state.data ?? state.pendingFields, action.data),
+            };
+        case 'failed':
+            if (state.data && !treeAccessDenied(action.error)) return { ...state, revision: action.revision };
+            return { epoch: epoch + 1, retryId, error: action.error };
+        default:
+            return state;
+    }
 }
 
 // The Shared section also includes other authors' drafts visible through a WordPress role.

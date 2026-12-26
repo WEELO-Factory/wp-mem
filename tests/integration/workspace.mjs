@@ -419,6 +419,37 @@ try {
     const plansRow = '#wm-tree [data-wm-action="tree-open"][data-id="2"]';
     assert(q(plansRow), 'A response from a previous wiki visit must not remove pages');
 
+    // Keep an acknowledged favorite across a page refresh, then let an unpin
+    // started before the next refresh finish against the newly loaded tree.
+    const closedTree = { pages, expanded: [], pins: [], pinItems: [], recents: [], wikiHomes: [] };
+    const delayedRead = Promise.withResolvers();
+    treeHandler = () => delayedRead.promise;
+    app.emit('pages-changed');
+    await settle();
+    q('#wm-tree [aria-label="Add to favorites — Plans"]').click();
+    await settle();
+    const favorite = '#wm-sidebar [aria-label="Unpin Plans"]';
+    assert(q(favorite), 'A saved pin must appear while the tree is still refreshing');
+    delayedRead.resolve(closedTree);
+    await settle();
+    assert(q(favorite), 'The delayed tree must not undo the pin');
+    assert.equal(q('#wm-tree [data-wm-action="tree-open"][data-id="9"]'), null, 'The tree still updates untouched branches');
+
+    const delayedUnpin = Promise.withResolvers();
+    pinHandler = () => delayedUnpin.promise;
+    q(favorite).click();
+    await settle();
+    treeHandler = null;
+    app.emit('pages-changed');
+    await settle();
+    assert(q('#wm-tree [data-wm-action="tree-open"][data-id="9"]'));
+    assert(q(favorite));
+    pinsState = [];
+    pinItemsState = [];
+    delayedUnpin.resolve({ pins: pinsState, pinItems: pinItemsState });
+    await settle();
+    assert.equal(q(favorite), null, 'The saved unpin must apply to the refreshed sidebar');
+
     // A pin acknowledged after access was denied must not recreate the sidebar.
     const deniedTree = Promise.withResolvers();
     const latePin = Promise.withResolvers();

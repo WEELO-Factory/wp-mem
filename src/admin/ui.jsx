@@ -55,18 +55,6 @@ export function useRequest(app, path, refresh = 0, delay = 0, keepPrevious = fal
             reload((n) => n + 1);
         },
         update: (change) => set((previous) => ({ path, refresh, serial, data: change(previous.data) })),
-        // Partial responses can only amend the loaded resource they started from.
-        // A retry or access denial invalidates outstanding writes to that snapshot.
-        updateLoaded: (change) =>
-            set((previous) => {
-                if (
-                    previous.path !== path ||
-                    previous.refresh !== refresh ||
-                    previous.serial !== serial ||
-                    previous.data === undefined
-                ) return previous;
-                return { path, refresh, serial, ...change(previous.data) };
-            }),
     };
 }
 

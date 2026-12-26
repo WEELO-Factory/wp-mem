@@ -16,6 +16,7 @@ import {
     reconcileRecents,
     recordRecentVisit,
     reconcileTreeRefresh,
+    reduceSidebarTree,
     setPinState,
     sharingLabel,
     sidebarRows,
@@ -838,6 +839,82 @@ test('#29 temporary tree failures keep navigation available, revoked access clea
     assert.equal(treeAccessDenied({ data: { status: 503 } }), false);
     assert.equal(treeAccessDenied({ data: { status: 403 } }), true);
     assert.equal(treeAccessDenied({ status: 401 }), true);
+});
+
+test('#29 sidebar writes survive both completion orders of an ordinary pages-changed read (#496)', () => {
+    const snapshot = { pages: [{ id: 8 }], pins: [], pinItems: [], expanded: [], recents: [], wikiHomes: [] };
+    const initial = { data: snapshot, revision: 1, epoch: 0, retryId: 0 };
+    const data = { ...snapshot, pages: [{ id: 8 }, { id: 9 }] };
+    const read = { type: 'loaded', epoch: 0, revision: 2, snapshot, data };
+    const fields = {
+        pins: [8], pinItems: [{ id: 8 }], expanded: [8], recents: [{ id: 8 }], lastPageId: 8, wikiHomes: [{ id: 8 }],
+    };
+    const saved = { type: 'patch', epoch: 0, snapshot, fields };
+    const during = reduceSidebarTree(initial, saved);
+    assert.equal(during.revision, 1, 'A partial write cannot mark the new read as finished');
+    assert.deepEqual(during.data, { ...snapshot, ...fields });
+    for (const actions of [[saved, read], [read, saved]]) {
+        const result = actions.reduce(reduceSidebarTree, initial);
+        assert.deepEqual(result.data, { ...data, ...fields });
+        assert.equal(result.revision, 2);
+    }
+    // A subsequent read that started after the writes must still be able to remove them.
+    const current = reduceSidebarTree(during, read);
+    assert.deepEqual(reduceSidebarTree(current, { ...read, revision: 3, snapshot: current.data }).data, data);
+});
+
+test('#29 early visits wait for the full initial tree and expire with the next read (#496)', () => {
+    const initial = { epoch: 0, retryId: 0 };
+    const fields = { recents: [{ id: 8 }], lastPageId: 8 };
+    const pending = reduceSidebarTree(initial, { type: 'patch', epoch: 0, fields });
+    assert.equal(pending.data, undefined, 'A partial response cannot stand in for the page list');
+    const data = { pages: [{ id: 8 }], recents: [], lastPageId: 0 };
+    const read = { type: 'loaded', revision: 1, epoch: 0, data };
+    const loaded = reduceSidebarTree(pending, read);
+    assert.deepEqual(loaded.data, { ...data, ...fields });
+    const temporary = { type: 'failed', revision: 2, epoch: 0, error: { data: { status: 503 } } };
+    assert.equal(reduceSidebarTree(loaded, temporary).data, loaded.data);
+    // A replacement request started after the visit is authoritative.
+    assert.deepEqual(reduceSidebarTree(pending, { ...read, snapshot: pending.pendingFields }).data, data);
+});
+
+test('#29 removed pages stay hidden when saved sidebar fields overlap a permission refresh (#496)', () => {
+    const hidden = { id: 8, title: 'Private' };
+    const visible = { id: 9, title: 'Guide' };
+    // Pinned records are resolved separately and are never ordinary pages.
+    const record = { id: 10, title: 'Record', postType: 'wp_mem_record' };
+    const snapshot = { pages: [hidden, visible], pins: [8], pinItems: [hidden] };
+    const initial = { data: snapshot, revision: 1, epoch: 0, retryId: 0 };
+    const data = { pages: [visible], pins: [], pinItems: [], recents: [], wikiHomes: [], expanded: [], lastPageId: 0 };
+    const read = { type: 'loaded', epoch: 0, revision: 2, snapshot, data };
+    const fields = {
+        pins: [8, 9, 10], pinItems: [hidden, visible, record], expanded: [8, 9],
+        recents: [hidden, visible], lastPageId: 8, wikiHomes: [hidden, visible],
+    };
+    const write = { type: 'patch', epoch: 0, snapshot, fields };
+    for (const actions of [[read, write], [write, read]]) {
+        assert.deepEqual(actions.reduce(reduceSidebarTree, initial).data, {
+            ...data, pins: [9, 10], pinItems: [visible, record],
+            expanded: [9], recents: [visible], wikiHomes: [visible],
+        });
+    }
+});
+
+test('#29 retries and access denials invalidate both older tree reads and writes (#496)', () => {
+    const data = { pages: [{ id: 8 }] };
+    const initial = { data, revision: 1, epoch: 0, retryId: 0 };
+    const read = { type: 'loaded', epoch: 0, revision: 2, snapshot: data, data };
+    const write = { type: 'patch', epoch: 0, fields: { pinItems: [{ id: 8 }] } };
+    const denied = { type: 'failed', epoch: 0, revision: 2, error: { data: { status: 403 } } };
+    for (const action of [{ type: 'retry' }, denied]) {
+        const cleared = reduceSidebarTree(initial, action);
+        assert.equal(cleared.data, undefined);
+        assert.equal(reduceSidebarTree(cleared, read), cleared);
+        assert.equal(reduceSidebarTree(cleared, write), cleared);
+        const recovered = reduceSidebarTree(cleared, { ...read, epoch: cleared.epoch, snapshot: undefined, data: { pages: [] } });
+        assert.deepEqual(recovered.data, { pages: [] });
+        assert.equal(reduceSidebarTree(recovered, write), recovered);
+    }
 });
 
 test('#29 regrouping a focused handbook preserves its identity and respects focus outside the sidebar (#496)', () => {
