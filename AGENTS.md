@@ -2,7 +2,7 @@
 
 ## Choose work from Todo
 
-Use the **Status** field on the [WEELO-Factory project](https://github.com/orgs/WEELO-Factory/projects/1). Leave issues labeled `samwise` to Samwise in **Backlog**, **Todo** and **In Progress**.
+Use the **Status** field on the [WEELO-Factory project](https://github.com/orgs/WEELO-Factory/projects/1). Leave implementation of issues labeled `samwise` to Samwise in **Backlog**, **Todo** and **In Progress**.
 
 1. **Paolo moves an issue to Todo.** At the next roadmap check, review the whole **Todo** column, including previously seen cards. Start approved work without waiting for another request. Avoid duplicating active work or an existing PR. Leave unrequested **Backlog** items alone.
 2. **Paolo requests specific work.** You may create any issues needed for that request and move all issues in scope between lanes, including from **Backlog** to **Todo**, without further approval. If Paolo only asks you to file an issue, leave it in **Backlog**.
@@ -12,11 +12,15 @@ For both routes, implement and test the change, push the branch and open a PR ag
 Read back each board change and keep **Next step** current during implementation and review.
 
 - **Backlog** is where every new issue starts. Check for duplicates, file the issue in `WEELO-Factory/wp-mem`, add it to the project and verify its status is **Backlog**.
-- **In Progress** is for active work. Before starting, move the issue from **Todo** to **In Progress** and verify the new status on the board. Keep it there while you work on it.
+- **In Progress** is for active work. Before starting implementation, move the issue from **Todo** to **In Progress** and verify the new status on the board. Keep it there while you work on it.
 
 ## Run QA
 
-Include every issue in **Needs QA**, even if it has the `samwise` label. Claim the check by moving the card to **In Progress** for testing. Keep the label and record the results on the issue.
+Include every issue in **Needs QA**, even if it has the `samwise` label. Keep the label. To claim a check, write `QA in progress` with the PR and specific check in **Next step**, then move the card to **In Progress** and verify the move. The tester still owns the check after the move.
+
+On each QA pass, also look for **In Progress** cards marked `QA in progress`. Resume interrupted checks, including those labeled `samwise`. Skip checks another tester is running. If you pause, return the card to **Needs QA** and record the remaining check in **Next step**.
+
+Record the result on the issue. Replace the QA marker in **Next step** once the card leaves **In Progress**.
 
 - If it passes, close the issue as completed, then verify **Done** on the board.
 - If it needs work, keep it open and include reproduction steps. Return `samwise` issues to **Backlog** for Samwise to fix. Return other issues to **Todo**.
