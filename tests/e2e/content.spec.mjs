@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { test, expect, saveEditor, openAccountDialog } from './fixtures.mjs';
+import { test, expect, saveEditor, openAccountDialog, openAndFocusDialog } from './fixtures.mjs';
 import { PNG_BYTES, PDF_BYTES, VIDEO_BYTES, WAV_BYTES } from './media.mjs';
 
 const abilityRoute = (slug) => '/wp-abilities/v1/abilities/wp-mem/' + slug + '/run';
@@ -1253,9 +1253,7 @@ test('#17 navigates Gutenberg regions and workspace controls via keyboard and di
     await page.keyboard.press('ControlOrMeta+\\');
     await expect(page.locator('#wm-sidebar')).toBeVisible();
 
-    await page.keyboard.press('ControlOrMeta+k');
-    const dialog = page.getByRole('dialog');
-    await expect(dialog).toBeVisible();
+    const dialog = await openAndFocusDialog(page, () => page.keyboard.press('ControlOrMeta+k'));
     await page.keyboard.press('Escape');
     await expect(dialog).toBeHidden();
 });
@@ -1506,9 +1504,11 @@ test('#18 preserves readable high-contrast colors on multi-selected nested block
     expect(measureRatio(toolbarColors.barColor, toolbarColors.barBg)).toBeGreaterThanOrEqual(7);
     expect(measureRatio(toolbarColors.btnColor, toolbarColors.btnBg)).toBeGreaterThanOrEqual(7);
 
-    await page.locator('#wm-sidebar').getByRole('button', { name: 'Search', exact: true }).click();
-    const searchDialog = page.getByRole('dialog', { name: 'Search workspace' });
-    await expect(searchDialog).toBeVisible();
+    const searchDialog = await openAndFocusDialog(
+        page,
+        () => page.locator('#wm-sidebar').getByRole('button', { name: 'Search', exact: true }).click(),
+        { name: 'Search workspace', focus: (dialog) => dialog.getByRole('searchbox', { name: 'Search' }) }
+    );
     const dialogColors = await searchDialog.evaluate((el) => ({
         color: getComputedStyle(el).color,
         bg: getComputedStyle(el).backgroundColor,
@@ -1516,8 +1516,6 @@ test('#18 preserves readable high-contrast colors on multi-selected nested block
     }));
     expect(measureRatio(dialogColors.color, dialogColors.bg)).toBeGreaterThanOrEqual(7);
     expect(dialogColors.borderWidth).toBeGreaterThanOrEqual(2);
-    // The core modal becomes visible before it moves focus into the search field.
-    await expect(searchDialog.getByRole('searchbox', { name: 'Search' })).toBeFocused();
     await page.keyboard.press('Escape');
     await expect(searchDialog).toBeHidden();
 
