@@ -154,7 +154,7 @@ if ( ! function_exists( 'wp_mem_feature_18_asset_info' ) ) {
 			: plugin_dir_path( dirname( __DIR__ ) . '/wp-mem.php' );
 
 		$css_path = $base_dir . 'assets/features/18.css';
-		$version  = file_exists( $css_path ) ? (string) filemtime( $css_path ) : '1.0.0';
+		$version  = file_exists( $css_path ) ? (string) filemtime( $css_path ) : wp_mem_version();
 
 		return array(
 			'url'     => $base_url . 'assets/features/18.css',

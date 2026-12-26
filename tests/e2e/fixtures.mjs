@@ -7,6 +7,21 @@ import { createInterface } from 'node:readline';
 
 export { expect };
 
+// Core Modal and Command Palette can become visible a frame before
+// useFocusOnMount() moves focus inside the dialog. Wait for focus to enter
+// before returning so immediate keyboard input or Escape is deterministic.
+export async function openAndFocusDialog(page, trigger, { name, exact, focus } = {}) {
+    await trigger();
+    const dialog = name === undefined ? page.getByRole('dialog') : page.getByRole('dialog', { name, exact });
+    await expect(dialog).toBeVisible();
+    if (focus) {
+        await expect(typeof focus === 'function' ? focus(dialog) : focus).toBeFocused();
+    } else {
+        await expect(dialog.and(page.locator(':focus-within'))).toBeVisible();
+    }
+    return dialog;
+}
+
 export async function openAccountMenu(page) {
     await page.locator('#wm-sidebar #wp-mem-account-control').click();
     const menu = page.getByRole('menu', { name: 'Account menu' });
@@ -16,20 +31,30 @@ export async function openAccountMenu(page) {
 
 export async function openAccountDialog(page) {
     const menu = await openAccountMenu(page);
-    await menu.getByRole('menuitem', { name: 'Account', exact: true }).click();
-    const dialog = page.getByRole('dialog', { name: 'Account' });
-    await expect(dialog).toBeVisible();
-    return dialog;
+    return openAndFocusDialog(
+        page,
+        () => menu.getByRole('menuitem', { name: 'Account', exact: true }).click(),
+        { name: 'Account' }
+    );
 }
 
-// Core delays focus and preselects the password field after a password
-// reset. Wait for the correct field before Playwright types.
+// Core delays wp_attempt_focus() and focuses #user_pass (clearing it) whenever
+// #user_login is already populated (failed retries and post-reset screens).
+// Wait for the active target field before Playwright types.
 export async function fillFreshLogin(page, username, password = process.env.WP_MEM_E2E_PASSWORD) {
     const field = page.locator('#user_login');
     const secret = page.locator('#user_pass');
     await expect((await field.inputValue()) ? secret : field).toBeFocused();
     await field.fill(username);
     await secret.fill(password);
+}
+
+// Core also delays wp_attempt_focus() on wp-login.php?action=lostpassword,
+// which renders #user_login without a password field.
+export async function fillLostPassword(page, login) {
+    const field = page.locator('#user_login');
+    await expect(field).toBeFocused();
+    await field.fill(login);
 }
 
 // Wait for Gutenberg to confirm a successful write before leaving the editor.

@@ -1,4 +1,4 @@
-import { test, expect, fillFreshLogin, openAccountMenu } from './fixtures.mjs';
+import { test, expect, fillFreshLogin, fillLostPassword, openAccountMenu } from './fixtures.mjs';
 
 const abilityRoute = (slug) => '/wp-abilities/v1/abilities/wp-mem/' + slug + '/run';
 
@@ -69,12 +69,9 @@ test('#348 preserves a scoped invitation across logged-out sign-in and failed re
     await visitor.click('#wp-submit');
     await expect(visitor.locator('#login_error')).toBeVisible();
     await expect(visitor.locator('#loginform input[name="redirect_to"]')).toHaveValue(/wp_mem_invite=/);
-    // WordPress core's wp_attempt_focus() clears and focuses #user_pass 200ms after a failed login.
-    await expect(visitor.locator('#user_pass')).toBeFocused();
 
     // Retry with valid email credentials lands in the workspace and redeems the scoped page.
-    await visitor.fill('#user_login', 'reader@example.test');
-    await visitor.fill('#user_pass', process.env.WP_MEM_E2E_PASSWORD);
+    await fillFreshLogin(visitor, 'reader@example.test');
     await visitor.click('#wp-submit');
     await expect(visitor.locator('#wm-sidebar')).toBeVisible();
     await expect(visitor.locator('#wm-content')).toContainText('Invitation launch brief');
@@ -93,7 +90,7 @@ test('#348 recovers access through WordPress mail, invalidates the previous pass
     await expect(visitor).toHaveURL(/action=lostpassword/);
 
     const beforeMail = site.mail().length;
-    await visitor.fill('#user_login', 'reader@example.test');
+    await fillLostPassword(visitor, 'reader@example.test');
     await visitor.click('#wp-submit');
     await expect(visitor).toHaveURL(/checkemail=confirm/);
     await expect(visitor.locator('.message')).toContainText(/check your email/i);
@@ -128,12 +125,9 @@ test('#348 recovers access through WordPress mail, invalidates the previous pass
     await fillFreshLogin(visitor, 'reader');
     await visitor.click('#wp-submit');
     await expect(visitor.locator('#login_error')).toBeVisible();
-    // Wait for WordPress core's wp_attempt_focus() to finish clearing and focusing #user_pass.
-    await expect(visitor.locator('#user_pass')).toBeFocused();
 
     // Sign in with the new password and return to the workspace.
-    await visitor.fill('#user_login', 'reader');
-    await visitor.fill('#user_pass', newPassword);
+    await fillFreshLogin(visitor, 'reader', newPassword);
     await visitor.click('#wp-submit');
     await expect(visitor.locator('#wm-sidebar')).toBeVisible();
 
@@ -209,7 +203,7 @@ test('#348 password reset login honors saved personal opening preferences (WordP
         await visitor.goto('/wp-login.php?action=lostpassword');
 
         const beforeMail = site.mail().length;
-        await visitor.fill('#user_login', email);
+        await fillLostPassword(visitor, email);
         await visitor.click('#wp-submit');
         await expect(visitor).toHaveURL(/checkemail=confirm/);
 

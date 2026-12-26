@@ -110,7 +110,7 @@ function wp_mem_feature_5_asset_version( $relative_path ) {
 	if ( file_exists( $full_path ) ) {
 		return (string) filemtime( $full_path );
 	}
-	return '1.0.0';
+	return wp_mem_version();
 }
 
 /**

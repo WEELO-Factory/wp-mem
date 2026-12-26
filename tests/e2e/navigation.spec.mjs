@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { test, expect, openAccountMenu } from './fixtures.mjs';
+import { test, expect, openAccountDialog, openAccountMenu, openAndFocusDialog } from './fixtures.mjs';
 
 function sidebarPanel(page, title) {
     return page
@@ -143,8 +143,7 @@ test('#29 orders workspace navigation and keeps a single permission-aware accoun
     await page.keyboard.press('Escape');
     await expect(menu).toBeHidden();
     await expect(toggle).toBeFocused();
-    await (await openAccountMenu(page)).getByRole('menuitem', { name: 'Account', exact: true }).click();
-    await expect(page.getByRole('dialog', { name: 'Account' })).toBeVisible();
+    await openAccountDialog(page);
     await page.keyboard.press('Escape');
     await expect(toggle).toBeFocused();
 
@@ -194,8 +193,11 @@ test('#17 opens the account menu and returns from a dialog with the keyboard on 
     await checkSidebarFooter(page);
     const drawerDialog = page.getByRole('dialog', { name: 'Workspace' });
     await chooseDarkWithKeyboard(page, drawerDialog);
-    await page.locator('#wm-admin').getByRole('button', { name: 'Trash', exact: true }).press('Enter');
-    await expect(page.getByRole('dialog', { name: 'Trash' })).toBeVisible();
+    await openAndFocusDialog(
+        page,
+        () => page.locator('#wm-admin').getByRole('button', { name: 'Trash', exact: true }).press('Enter'),
+        { name: 'Trash' }
+    );
     await expect(page.locator('#wm-sidebar')).toHaveCount(0);
     await page.keyboard.press('Escape');
     await expect(opener).toBeFocused();
@@ -207,9 +209,11 @@ test('#17 opens the account menu and returns from a dialog with the keyboard on 
     await expect(menu.getByText('admin - @admin', { exact: true })).toBeInViewport();
     await page.keyboard.press('ArrowDown');
     await expect(menu.getByRole('menuitem', { name: 'Devices & sessions' })).toBeFocused();
-    await page.keyboard.press('Enter');
-    const dialog = page.getByRole('dialog', { name: 'Devices & sessions' });
-    await expect(dialog).toBeVisible();
+    const dialog = await openAndFocusDialog(
+        page,
+        () => page.keyboard.press('Enter'),
+        { name: 'Devices & sessions' }
+    );
     await expect(page.locator('#wm-sidebar')).toHaveCount(0);
     await page.keyboard.press('Escape');
     await expect(dialog).toBeHidden();

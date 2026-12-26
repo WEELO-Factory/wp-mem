@@ -1,4 +1,4 @@
-import { test, expect, openAccountDialog } from './fixtures.mjs';
+import { test, expect, openAccountDialog, openAndFocusDialog } from './fixtures.mjs';
 
 const picker = page => page.locator('#wm-admin').getByRole('button', { name: /Appearance/i });
 const accountRequest = url => (url.searchParams.get('rest_route') || url.pathname).endsWith('/wp-mem/v1/account');
@@ -162,8 +162,11 @@ test('#452 keeps reader text, menus, forms and database rows legible and respect
     await expect(palette).toBeHidden();
     await site.open(page, 'database/' + database.id);
     await readableOnDark(page.getByRole('button', { name: 'Plan trip', exact: true }));
-    await page.getByRole('button', { name: 'New record' }).click();
-    const form = page.getByRole('dialog', { name: 'New record' });
+    const form = await openAndFocusDialog(
+        page,
+        () => page.getByRole('button', { name: 'New record' }).click(),
+        { name: 'New record' }
+    );
     await readableOnDark(form.getByLabel('Title', { exact: true }));
     await readableOnDark(form.getByRole('heading', { name: 'New record' }));
     await page.keyboard.press('Escape');

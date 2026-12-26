@@ -8,6 +8,7 @@
   "scripts": {
     "check": "tsc --noEmit",
     "test": "node --test *.test.ts",
+    "formal": "node ../../tests/formal/blue-finch.mts",
     "doctor": "node cli.ts doctor"
   },
   "dependencies": {
