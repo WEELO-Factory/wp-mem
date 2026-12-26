@@ -161,7 +161,9 @@ function wp_mem_switch_handle_post() {
 
 	$redirect = '';
 	if ( isset( $_POST['redirect'] ) && is_scalar( $_POST['redirect'] ) ) {
-		$redirect = esc_url_raw( wp_unslash( (string) $_POST['redirect'] ) );
+		$redirect = function_exists( 'esc_url_raw' )
+			? esc_url_raw( wp_unslash( (string) $_POST['redirect'] ) )
+			: sanitize_text_field( wp_unslash( (string) $_POST['redirect'] ) );
 	}
 
 	$can_read    = function_exists( 'is_user_logged_in' ) && is_user_logged_in() && current_user_can( 'read' );

@@ -135,7 +135,7 @@ function wp_mem_settings_render() {
 
 /** Save only the site default opening mode, preserving explicit personal user preferences. */
 function wp_mem_settings_save() {
-	$method = isset( $_SERVER['REQUEST_METHOD'] ) ? strtoupper( sanitize_text_field( wp_unslash( $_SERVER['REQUEST_METHOD'] ) ) ) : '';
+	$method = ( isset( $_SERVER['REQUEST_METHOD'] ) && is_string( $_SERVER['REQUEST_METHOD'] ) ) ? strtoupper( sanitize_text_field( wp_unslash( $_SERVER['REQUEST_METHOD'] ) ) ) : '';
 	if ( 'POST' !== $method ) {
 		wp_die( esc_html__( 'This action requires a POST request.', 'wp-mem' ), '', array( 'response' => 405 ) );
 	}
@@ -144,18 +144,18 @@ function wp_mem_settings_save() {
 	}
 	check_admin_referer( 'wp_mem_save_settings' );
 	$has_email_switch = array_key_exists( 'workspace_email_enabled', $_POST );
-	$email_switch     = $has_email_switch ? sanitize_text_field( wp_unslash( $_POST['workspace_email_enabled'] ) ) : null;
+	$email_switch     = ( $has_email_switch && is_string( $_POST['workspace_email_enabled'] ) ) ? sanitize_text_field( wp_unslash( $_POST['workspace_email_enabled'] ) ) : null;
 	if ( $has_email_switch && ! in_array( $email_switch, array( '0', '1' ), true ) ) {
 		wp_die( esc_html__( 'Choose an enabled or disabled email alert setting.', 'wp-mem' ), '', array( 'response' => 400 ) );
 	}
 
 	$has_reply_switch = array_key_exists( 'workspace_reply_emails', $_POST );
-	$reply_switch     = $has_reply_switch ? sanitize_text_field( wp_unslash( $_POST['workspace_reply_emails'] ) ) : null;
+	$reply_switch     = ( $has_reply_switch && is_string( $_POST['workspace_reply_emails'] ) ) ? sanitize_text_field( wp_unslash( $_POST['workspace_reply_emails'] ) ) : null;
 	if ( $has_reply_switch && ! in_array( $reply_switch, array( '0', '1' ), true ) ) {
 		wp_die( esc_html__( 'Choose an enabled or disabled reply email setting.', 'wp-mem' ), '', array( 'response' => 400 ) );
 	}
 
-	$mode   = isset( $_POST['default_mode'] ) ? sanitize_text_field( wp_unslash( $_POST['default_mode'] ) ) : '';
+	$mode   = ( isset( $_POST['default_mode'] ) && is_string( $_POST['default_mode'] ) ) ? sanitize_text_field( wp_unslash( $_POST['default_mode'] ) ) : '';
 	$result = wp_mem_settings_update_default_mode( $mode );
 	if ( empty( $result['ok'] ) ) {
 		wp_die( esc_html( (string) $result['message'] ), '', array( 'response' => (int) ( $result['status'] ?? 400 ) ) );
