@@ -241,6 +241,14 @@ html[data-wp-mem-scheme="dark"] {
 }
 
 /* Gutenberg still paints several parts of the embedded editor with fixed light colors. */
+html[data-wp-mem-scheme="dark"] .wp-mem-embed .editor-start-page-options__modal__actions {
+    background-color: var(--wm-raised);
+    border-color: var(--wm-border);
+    color: var(--wm-text);
+
+    /* Core uses a white tick even on the light accent of the dark palette. */
+    & .components-checkbox-control__checked { color: var(--wm-canvas); }
+}
 html[data-wp-mem-scheme="dark"] .wp-mem-embed :is(
     .edit-post-header, .editor-header, .editor-sidebar__panel, .interface-complementary-area,
     .interface-interface-skeleton__sidebar, .interface-interface-skeleton__secondary-sidebar,

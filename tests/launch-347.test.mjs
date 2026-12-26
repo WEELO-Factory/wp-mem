@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 
@@ -190,6 +191,16 @@ test('#347 denies unauthenticated or non-reading callers without mutating accoun
         assert.equal(res.account.displayName, 'Original Name');
         assert.equal(res.account.appearance, 'system');
     }
+});
+
+test('#452 scopes the starter pattern footer palette to the embedded dark editor (#463)', () => {
+    const css = readFileSync(new URL('../assets/admin/appearance.css', import.meta.url), 'utf8');
+    const footer = /^html\[data-wp-mem-scheme="dark"\] \.wp-mem-embed \.editor-start-page-options__modal__actions\s*\{([^{}]+)/m;
+    const styles = css.match(footer)?.[1];
+    assert.ok(styles, 'Target the action bar only in the embedded editor with resolved dark appearance');
+    assert.match(styles, /background-color:\s*var\(--wm-raised\)/);
+    assert.match(styles, /border-color:\s*var\(--wm-border\)/);
+    assert.match(styles, /color:\s*var\(--wm-text\)/);
 });
 
 test('#452 resolves supported appearance values and defaults to system for unset or bad stored data', () => {
