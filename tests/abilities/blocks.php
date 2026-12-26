@@ -1406,16 +1406,34 @@ $routes_491 = array(
 	admin_url( 'admin.php?page=wp-mem' ) . '#/edit/' . $route_target_491,
 	'#/read/' . $number_target_491,
 );
+$admin_base_491 = admin_url( 'admin.php?page=wp-mem' );
+foreach ( array( 'Admin', 'Page', 'wp-mem' ) as $admin_label_491 ) {
+	$admin_target_491 = $blocks_make_page( $admin_label_491, '', 'private' );
+	$routes_491[] = $admin_base_491 . '#/read/' . $admin_target_491;
+	$routes_491[] = wp_make_link_relative( $admin_base_491 ) . '#/edit/' . $admin_target_491;
+}
 $route_html_491 = '';
 foreach ( $routes_491 as $route_491 ) {
 	$route_html_491 .= '<a href="' . esc_attr( $route_491 ) . '">route pointer</a> ';
 }
 $route_html_491 .= '<a href="index.php?page_id=' . $attr_target . '#notes">plain pointer</a>';
+$route_html_491 .= '<a href="' . esc_attr( $admin_base_491 . '&tab=summary&caption=budget-491#/read/' . $attr_target . '?title=Budget%20491%20Secret' ) . '">filtered pointer</a>';
+$amp_target_491 = $blocks_make_page( 'R&D', '', 'private' );
+$route_html_491 .= '<a href="' . esc_attr( $admin_base_491 . '&caption=R&D#/read/' . $amp_target_491 ) . '">research pointer</a>';
 $route_src_491 = $blocks_make_page( 'Workspace action links', '<!-- wp:html -->' . $route_html_491 . '<!-- /wp:html -->' );
 $route_saved_491 = get_post( $route_src_491 )->post_content;
+$route_repeat_491 = wp_mem_feature_24_protect_saved_links( array( 'post_type' => 'page', 'post_status' => 'publish', 'post_content' => wp_slash( $route_saved_491 ) ), array( 'ID' => $route_src_491 ) );
+mcp_assert( wp_unslash( $route_repeat_491['post_content'] ) === $route_saved_491, '#491 saving protected workspace links again keeps their exact addresses' );
 $route_admin_491 = mcp_call( 'get-document', array( 'pageId' => $route_src_491 ) );
 foreach ( $routes_491 as $route_491 ) {
-	mcp_assert( str_contains( $route_saved_491, $route_491 ) && str_contains( $route_admin_491['html'], $route_491 ), '#491 wider saves keep the workspace action and page ID for authorized readers' );
+	$expected_href_491 = 'href="' . $route_491 . '"';
+	mcp_assert( str_contains( $route_saved_491, $expected_href_491 ) && str_contains( $route_admin_491['html'], $expected_href_491 ), '#491 wider saves keep the full workspace address, action and ID for authorized readers' );
+}
+mcp_assert( ! preg_match( '/budget|secret/i', $route_saved_491 ), '#491 wider saves keep private labels out of the admin path, query and fragment' );
+$filtered_href_491 = 'href="' . $admin_base_491 . '&tab=summary#/read/' . $attr_target . '"';
+foreach ( array( $route_saved_491, $route_admin_491['html'] ) as $html_491 ) {
+	mcp_assert( str_contains( html_entity_decode( $html_491 ), $filtered_href_491 ), '#491 private parameters are removed without dropping the safe admin destination or other parameters' );
+	mcp_assert( str_contains( $html_491, 'href="' . $admin_base_491 . '#/read/' . $amp_target_491 . '"' ), '#491 a private title spanning query separators cannot survive in the retained address' );
 }
 mcp_assert( ! str_contains( $route_saved_491, 'index.php?' ) && str_contains( $route_saved_491, '?page_id=' . $attr_target . '#notes' ), '#491 an ordinary relative page link uses its canonical ID and keeps a safe fragment' );
 foreach ( array( 'index.php?page_id=' . $attr_target . '0', 'https://other.example/index.php?page_id=' . $attr_target, '//other.example/?page_id=' . $attr_target, 'index.php?other=' . $attr_target ) as $unrelated_491 ) {
@@ -1426,7 +1444,7 @@ wp_set_current_user( 3 );
 // Direct rendering also covers older content saved before the visibility change.
 $route_doc_491 = mcp_call( 'get-document', array( 'pageId' => $route_src_491 ) );
 foreach ( array( wp_mem_feature_24_resolve_inline_links_html( $route_html_491, 3 ), $route_doc_491['html'] ) as $html_491 ) {
-	mcp_assert( ! str_contains( $html_491, 'href=' ) && 3 === substr_count( $html_491, 'route pointer' ) && str_contains( $html_491, 'plain pointer' ), '#491 denied readers receive the custom text without the workspace or relative destinations' );
+	mcp_assert( ! str_contains( $html_491, 'href=' ) && count( $routes_491 ) === substr_count( $html_491, 'route pointer' ) && str_contains( $html_491, 'plain pointer' ) && str_contains( $html_491, 'filtered pointer' ), '#491 denied readers receive the custom text without the workspace or relative destinations' );
 }
 $nested_doc_491 = mcp_call( 'get-document', array( 'pageId' => $nested_src_491 ) );
 foreach ( array( wp_mem_feature_24_resolve_inline_links_html( $nested_491, 3 ), $nested_doc_491['html'] ) as $html_491 ) {

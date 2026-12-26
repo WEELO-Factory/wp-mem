@@ -1068,6 +1068,52 @@ if ( ! function_exists( 'wp_mem_feature_24_workspace_route_parts' ) ) {
 	}
 }
 
+if ( ! function_exists( 'wp_mem_feature_24_protect_workspace_base' ) ) {
+	/**
+	 * Keep the configured workspace address when a label matches its host,
+	 * installation path or admin screen selector. Extra parameters can still
+	 * contain private text. Never trust a path just because it ends in admin.php.
+	 *
+	 * @param string   $base   URL before the workspace hash.
+	 * @param string[] $labels Known target labels.
+	 * @return string
+	 */
+	function wp_mem_feature_24_protect_workspace_base( $base, $labels ) {
+		if ( '' === $base || ! wp_mem_feature_24_attribute_has_label( $base, $labels ) ) {
+			return $base;
+		}
+
+		$parts      = explode( '?', $base, 2 );
+		$path       = $parts[0];
+		$params     = isset( $parts[1] ) ? explode( '&', $parts[1] ) : array();
+		$workspace  = function_exists( 'wp_mem_entry_workspace_url' ) ? wp_mem_entry_workspace_url() : home_url( '/' );
+		$admin      = admin_url( 'admin.php' );
+		$admin_path = wp_make_link_relative( $admin );
+		$is_admin   = in_array( 'page=wp-mem', $params, true ) && in_array(
+			$path,
+			array( $admin, $admin_path, ltrim( $admin_path, '/' ), 'admin.php', './admin.php', '' ),
+			true
+		);
+		if ( ! $is_admin && ! in_array( $path, array( $workspace, wp_make_link_relative( $workspace ) ), true ) ) {
+			return '';
+		}
+
+		$kept = array();
+		foreach ( $params as $param ) {
+			if ( ( $is_admin && 'page=wp-mem' === $param ) || ! wp_mem_feature_24_attribute_has_label( $param, $labels ) ) {
+				$kept[] = $param;
+			}
+		}
+		// An unescaped ampersand in a title such as "R&D" can split it
+		// across parameters. If still present, keep only the workspace URL.
+		$extras = $is_admin ? array_diff( $kept, array( 'page=wp-mem' ) ) : $kept;
+		if ( count( $extras ) > 1 && wp_mem_feature_24_attribute_has_label( implode( '&', $extras ), $labels ) ) {
+			return $path . ( $is_admin ? '?page=wp-mem' : '' );
+		}
+		return $path . ( $kept ? '?' . implode( '&', $kept ) : '' );
+	}
+}
+
 if ( ! function_exists( 'wp_mem_feature_24_page_reference_url' ) ) {
 	/**
 	 * The page resolver accepts query-only and hash-only references. Give it
@@ -1473,11 +1519,10 @@ if ( ! function_exists( 'wp_mem_feature_24_protect_saved_links' ) ) {
 					'suffix' => wp_mem_feature_24_extract_fragment( $href ),
 				);
 				if ( $wider && ( '' !== $route['base'] || '' !== $route['suffix'] ) ) {
-					$labels = wp_mem_feature_24_generated_labels( $target );
-					foreach ( array( 'base', 'suffix' ) as $part ) {
-						if ( '' !== $route[ $part ] && wp_mem_feature_24_attribute_has_label( $route[ $part ], $labels ) ) {
-							$route[ $part ] = '';
-						}
+					$labels        = wp_mem_feature_24_generated_labels( $target );
+					$route['base'] = wp_mem_feature_24_protect_workspace_base( $route['base'], $labels );
+					if ( '' !== $route['suffix'] && wp_mem_feature_24_attribute_has_label( $route['suffix'], $labels ) ) {
+						$route['suffix'] = '';
 					}
 				}
 				$safe_url = $route['base'] . $route['route'] . $route['suffix'];

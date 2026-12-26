@@ -2317,32 +2317,58 @@ test('#24 literal percent escapes in titles survive URL encoding when matching a
     assert.deepEqual(matchingPrivateAttributes(['%2F'], ['https://example.org/a.jpg', '/%252F.jpg']), [false, true]);
 });
 
-test('#24 saving a restricted page link separates workspace route syntax from its private text (#491)', () => {
+function savePrivateLinkUrls(hrefs, title = 'Read', slug = 'edit') {
+    const markup = hrefs.map(href => `<a data-type="page" data-id="7" href="${href}">pointer</a>`).join(' ');
     const saved = execFileSync('php', ['-r', `
         define('ABSPATH', __DIR__ . '/');
         class WP_Post {
             public $ID = 7, $post_type = 'page', $post_status = 'private', $post_author = 1, $post_password = '';
-            public $post_title = 'Read', $post_name = 'edit';
+            public $post_title, $post_name;
         }
-        function get_post($id) { return 7 === $id ? new WP_Post() : null; }
+        $target = new WP_Post();
+        [$target->post_title, $target->post_name, $markup] = json_decode(stream_get_contents(STDIN), true);
+        function get_post($id) { global $target; return 7 === $id ? $target : null; }
         function wp_mem_feature_24_source_has_wider_audience() { return true; }
         function wp_parse_url($url, $component = -1) { return parse_url($url, $component); }
         function home_url($path) { return 'https://example.org' . $path; }
+        function admin_url($path) { return 'https://example.org/team/wp-admin/' . $path; }
+        function wp_make_link_relative($url) { return substr($url, strlen('https://example.org')); }
         function add_query_arg($key, $id, $url) { return $url . '?' . $key . '=' . $id; }
         function wp_strip_all_tags($text) { return strip_tags($text); }
         function absint($value) { return abs((int) $value); }
         function esc_url($url) { return $url; }
         require 'includes/features/24.php';
-        $data = ['post_type' => 'page', 'post_status' => 'publish', 'post_content' => stream_get_contents(STDIN)];
+        $data = ['post_type' => 'page', 'post_status' => 'publish', 'post_content' => $markup];
         echo wp_mem_feature_24_protect_saved_links($data, [])['post_content'];
-    `], {
-        input: ['#/read/7', '/wp-admin/admin.php?page=wp-mem#/edit/7', '/edit/#/read/7', '#/edit/7?title=Read', '/edit/#notes']
-            .map(href => `<a data-type="page" data-id="7" href="${href}">pointer</a>`).join(' '),
-        encoding: 'utf8',
-    });
-    assert.deepEqual([...saved.matchAll(/href="([^"]+)"/g)].map(match => match[1]), [
+    `], { input: JSON.stringify([title, slug, markup]), encoding: 'utf8' });
+    return [...saved.matchAll(/href="([^"]+)"/g)].map(match => match[1]);
+}
+
+test('#24 saving a restricted page link separates workspace route syntax from its private text (#491)', () => {
+    const urls = ['#/read/7', '/wp-admin/admin.php?page=wp-mem#/edit/7', '/edit/#/read/7', '#/edit/7?title=Read', '/edit/#notes'];
+    assert.deepEqual(savePrivateLinkUrls(urls), [
         '#/read/7', '/wp-admin/admin.php?page=wp-mem#/edit/7', '#/read/7', '#/edit/7', 'https://example.org/?page_id=7#notes',
     ]);
+});
+
+test('#24 the configured workspace address survives title collisions in a subdirectory install (#491)', () => {
+    const relative = '/team/wp-admin/admin.php?page=wp-mem';
+    const absolute = 'https://example.org' + relative;
+    const links = [absolute + '#/read/7', relative + '#/edit/7', 'admin.php?page=wp-mem#/read/7'];
+    for (const [title, slug] of [['Page', 'other'], ['Admin', 'other'], ['Notes', 'wp-mem'], ['Team', 'team']]) {
+        assert.deepEqual(savePrivateLinkUrls(links, title, slug), links);
+    }
+    assert.deepEqual(savePrivateLinkUrls([
+        absolute + '&tab=summary&caption=Admin#/read/7?title=Admin',
+        '/private/wp-admin/admin.php?page=wp-mem#/edit/7',
+        'https://example.org/#/read/7',
+    ], 'Admin', 'example'), [
+        absolute + '&tab=summary#/read/7', '#/edit/7', 'https://example.org/#/read/7',
+    ]);
+    assert.deepEqual(savePrivateLinkUrls([
+        relative + '&caption=R&D#/read/7',
+        relative + '&caption=R%26D#/read/7',
+    ], 'R&D', 'research'), [relative + '#/read/7', relative + '#/read/7']);
 });
 
 test('#24 only the saved outer link can retain a private page destination (#491)', () => {

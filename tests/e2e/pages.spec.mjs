@@ -1369,6 +1369,10 @@ test('#24 private links protect generated labels and retained markup without los
     const routeTarget = await site.createPage('Read', paragraphBlock('Authorized route destination'), { status: 'private', slug: 'edit' });
     const readRoute = `#/read/${routeTarget}`;
     const editRoute = `#/edit/${routeTarget}`;
+    const adminTarget = await site.createPage('R&D', paragraphBlock('Admin route destination'), { status: 'private', slug: 'wp-mem' });
+    await site.post(`/wp/v2/pages/${adminTarget}`, { title: 'Admin' });
+    const adminRoute = `/wp-admin/admin.php?page=wp-mem#/read/${adminTarget}`;
+    const oldCaption = `/wp-admin/admin.php?page=wp-mem&amp;caption=R&amp;D#/read/${adminTarget}`;
     const middle = paragraphBlock('<strong>Keep this paragraph</strong>');
     const source = await site.createPage('Public figures index', [
         paragraphBlock(`${open}Confidential figures`),
@@ -1381,6 +1385,7 @@ test('#24 private links protect generated labels and retained markup without los
         paragraphBlock(`${open}figures-491</a> and ${open}<span data-tooltip="Confidential figures">custom pointer</span><img src="/figures-491.jpg" srcset="/Confidential%20figures.jpg 2x" alt=""></a>`),
         `<!-- wp:html --><div>${percentOpen}<span title="Ops%252Fplan">team pointer</span><img src="/Ops%252Fplan.jpg" alt=""><aside class="wp-mem-backlinks"><a href="/icons/internal-code-491.png">nested pointer</a><a href="index.php?page_id=${percentTarget}">relative pointer</a></aside></a></div><!-- /wp:html -->`,
         paragraphBlock(`<a href="${readRoute}">Open notes</a> and <a href="${editRoute}">Change notes</a>`),
+        paragraphBlock(`<a href="${oldCaption}">Open dashboard</a>`),
     ].join('\n'));
 
     const saved = await site.api('GET', `/wp/v2/pages/${source}?context=edit`);
@@ -1392,6 +1397,8 @@ test('#24 private links protect generated labels and retained markup without los
     expect(saved.content.raw).not.toMatch(/Ops%|internal-code-491/i);
     expect(saved.content.raw).toContain(`href="${readRoute}"`);
     expect(saved.content.raw).toContain(`href="${editRoute}"`);
+    expect(saved.content.raw).toContain(`href="${adminRoute}"`);
+    expect(saved.content.raw).not.toContain('caption=');
     expect(saved.content.raw).not.toContain('index.php?page_id=');
     expect(saved.content.raw.split(`?page_id=${percentTarget}"`)).toHaveLength(2);
 
@@ -1402,9 +1409,13 @@ test('#24 private links protect generated labels and retained markup without los
     await expect(adminBody.getByRole('link', { name: 'team pointer' })).toBeVisible();
     await expect(adminBody.locator('p > strong')).toHaveText('Keep this paragraph');
     await expect(adminBody.getByRole('link', { name: 'Change notes' })).toHaveAttribute('href', editRoute);
+    const dashboard = await adminBody.getByRole('link', { name: 'Open dashboard' }).getAttribute('href');
+    expect(dashboard).toBe(adminRoute);
     await adminBody.getByRole('link', { name: 'Open notes' }).click();
     await expect(page).toHaveURL(new RegExp(readRoute + '$'));
     await expect(adminBody).toContainText('Authorized route destination');
+    await page.goto(dashboard);
+    await expect(adminBody).toContainText('Admin route destination');
 
     const reader = await site.login('reader');
     await site.open(reader, `read/${source}`);
@@ -1412,7 +1423,7 @@ test('#24 private links protect generated labels and retained markup without los
     await expect(body.locator('p')).toHaveText([
         'Restricted page', 'Keep this paragraph', 'Restricted page', 'Restricted page', 'Restricted page',
         'Restricted page\u202flater', 'Restricted page, more', 'Restricted page and custom pointer',
-        'Open notes and Change notes',
+        'Open notes and Change notes', 'Open dashboard',
     ]);
     const image = body.locator('img[src]');
     await expect(image).toHaveAttribute('src', /blank\.gif\?size=16%3A9$/);
