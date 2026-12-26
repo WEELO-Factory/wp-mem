@@ -17,9 +17,9 @@ async function choose(page, label) {
 }
 
 // Composite inherited and translucent surface colors in the document under test.
-async function contrast(locator) {
+async function contrast(locator, foreground) {
     await expect(locator).toBeVisible();
-    return locator.evaluate(element => {
+    return locator.evaluate((element, foreground) => {
         const ctx = document.createElement('canvas').getContext('2d');
         function paint(color) {
             ctx.fillStyle = color;
@@ -37,10 +37,10 @@ async function contrast(locator) {
         paint('white');
         layers.forEach(paint);
         const surface = luminance();
-        paint(getComputedStyle(element).color);
+        paint(foreground ?? getComputedStyle(element).color);
         const ink = luminance();
         return { surface, ratio: (Math.max(ink, surface) + 0.05) / (Math.min(ink, surface) + 0.05) };
-    });
+    }, foreground);
 }
 
 async function readableOnDark(locator, minimum = 4.5) {
@@ -185,7 +185,57 @@ test('#452 keeps reader text, menus, forms and database rows legible and respect
     await readableOnDark(body.locator('p').first(), 7);
 });
 
+async function checkStarterPatternFooter(page, site) {
+    // The test install normally suppresses this dialog. Opt in only for this user.
+    const preferences = async () => (await site.api('GET', '/wp/v2/users/me?context=edit')).meta.persisted_preferences;
+    const saved = await preferences();
+    saved.core.enableChoosePatternModal = true;
+    await site.post('/wp/v2/users/me', { meta: { persisted_preferences: saved } });
+    await page.emulateMedia({ colorScheme: 'light' });
+    await site.open(page);
+    await choose(page, 'Dark');
+    const dialog = await openAndFocusDialog(
+        page.frameLocator('iframe.wm-editor'),
+        () => page.locator('#wm-sidebar').getByText('New page', { exact: true }).click(),
+        { name: 'Choose a pattern' }
+    );
+    const footer = dialog.locator('.editor-start-page-options__modal__actions');
+    const name = 'Always show starter patterns for new pages';
+    const label = footer.getByText(name);
+    const checkbox = footer.getByRole('checkbox', { name });
+    const headerColor = await dialog.locator('.components-modal__header').evaluate(node => getComputedStyle(node).backgroundColor);
+    await expect(footer).toHaveCSS('background-color', headerColor);
+    await readableOnDark(label);
+    await expect(checkbox).toBeChecked();
+    // Core draws the checkmark over the input using a sibling SVG.
+    const tick = footer.locator('.components-checkbox-control__checked');
+    const ink = await tick.evaluate(node => getComputedStyle(node).stroke);
+    expect((await contrast(checkbox, ink)).ratio).toBeGreaterThanOrEqual(3);
+    await checkbox.press('Space');
+    await expect(checkbox).not.toBeChecked();
+    await expect(checkbox).toBeFocused();
+    await expect(checkbox).toHaveCSS('outline-style', 'solid');
+    const ring = await checkbox.evaluate(node => getComputedStyle(node).outlineColor);
+    expect((await contrast(footer, ring)).ratio).toBeGreaterThanOrEqual(3);
+    await checkbox.press('Space');
+
+    await choose(page, 'System');
+    await expect(footer).toHaveCSS('background-color', 'rgb(255, 255, 255)');
+    await page.emulateMedia({ colorScheme: 'dark' });
+    await expect(footer).toHaveCSS('background-color', headerColor);
+    await readableOnDark(label);
+    await choose(page, 'Light');
+    await expect(footer).toHaveCSS('background-color', 'rgb(255, 255, 255)');
+    expect((await contrast(label)).ratio).toBeGreaterThanOrEqual(4.5);
+    await expect(checkbox).toBeChecked();
+    await dialog.getByRole('button', { name: 'Close', exact: true }).click();
+    await expect(dialog).toBeHidden();
+    expect((await preferences()).core.enableChoosePatternModal).toBe(true);
+}
+
 test('#452 switches the embedded editor in place without touching authored content or standalone WordPress', async ({ page, site }) => {
+    await test.step('#463 keeps the starter pattern footer readable on a new page', () => checkStarterPatternFooter(page, site));
+
     const content = '<!-- wp:quote --><blockquote class="wp-block-quote"><!-- wp:paragraph --><p>Expedition journal</p><!-- /wp:paragraph --></blockquote><!-- /wp:quote -->';
     const id = await site.createPage('Itinerary', content + '\n' + colorBlocks);
     const stored = await site.api('GET', '/wp/v2/pages/' + id + '?context=edit');

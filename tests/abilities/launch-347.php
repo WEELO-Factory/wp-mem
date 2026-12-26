@@ -84,6 +84,7 @@ defined( 'ABSPATH' ) || exit;
 	// 3. Authorized update for admin: trim display name (preserving apostrophe) and set native opening preference.
 	$admin_dark = mcp_call( 'update-account', array( 'appearance' => 'dark' ) );
 	mcp_assert( 'dark' === $admin_dark['appearance'], 'Admin appearance did not save as dark' );
+	mcp_assert( 'dark' === mcp_call( 'get-account' )['appearance'], 'get-account did not return the saved dark appearance' );
 	mcp_assert( 'dark' === wp_mem_account_get_appearance( 1 ), 'Early template helper did not read saved dark appearance' );
 	mcp_assert( 'default' === $admin_dark['openingPreference'], 'Updating appearance must not reset openingPreference' );
 	mcp_assert( (string) $admin_before->display_name === $admin_dark['displayName'], 'Updating appearance must not reset displayName' );
@@ -128,6 +129,7 @@ defined( 'ABSPATH' ) || exit;
 
 	$admin_system = mcp_call( 'update-account', array( 'appearance' => 'system' ) );
 	mcp_assert( 'system' === $admin_system['appearance'], 'Admin appearance did not return to system' );
+	mcp_assert( 'system' === mcp_call( 'get-account' )['appearance'], 'get-account did not return the restored system appearance' );
 	mcp_assert( 'system' === wp_mem_account_get_appearance( 1 ), 'Helper did not reflect system appearance' );
 
 	// 4. Subscriber (reader = 3) has least-privilege self-only access and stays isolated from admin (1),
