@@ -2170,6 +2170,144 @@ update_post_meta( $w497_foreign_page, '_wp_mem_wiki_section_home', $wiki_497_hom
 $w497_foreign_idx = mcp_call( 'get-wiki-index', array( 'rootPageId' => $w497_support_home, 'view' => 'all_pages', 'section' => 'uncategorized' ) );
 mcp_assert( in_array( $w497_foreign_page, array_column( $w497_foreign_idx['items'], 'id' ), true ), '#38/#497 page with foreign _wp_mem_wiki_section_home falls back to uncategorized' );
 
+// Regression #497 meta box & viewer-aware section protection:
+// 1. Authorized editor with readable handbook sees custom sections selected, preserves custom section on
+//    unrelated/missing-field save and ordinary save, and can intentionally clear it.
+ob_start();
+WP_Mem_Feature_38_Wiki::render_meta_box( get_post( $w497_support_page ) );
+$admin_mb_html = (string) ob_get_clean();
+mcp_assert( str_contains( $admin_mb_html, 'value="troubleshooting"' ) && str_contains( $admin_mb_html, 'Troubleshooting' ) && str_contains( $admin_mb_html, 'value="faqs"' ), '#38/#497 meta box renders custom handbook sections' );
+mcp_assert( 1 === preg_match( '/<option\s+value="troubleshooting"[^>]*selected/i', $admin_mb_html ), '#38/#497 meta box selects active custom section' );
+
+$saved_post = $_POST;
+try {
+	// Missing wp_mem_wiki_category field on an unrelated save preserves existing custom section.
+	$_POST = array(
+		'wp_mem_wiki_meta_box_nonce' => wp_create_nonce( 'wp_mem_wiki_meta_box' ),
+	);
+	WP_Mem_Feature_38_Wiki::save_meta_box( $w497_support_page, get_post( $w497_support_page ) );
+	mcp_assert( 'troubleshooting' === get_post_meta( $w497_support_page, '_wp_mem_wiki_category', true ) && $w497_support_home === (int) get_post_meta( $w497_support_page, '_wp_mem_wiki_section_home', true ), '#38/#497 missing-field meta box save preserves custom section' );
+
+	// Intentional clearing when allowed removes section assignment.
+	$_POST = array(
+		'wp_mem_wiki_meta_box_nonce' => wp_create_nonce( 'wp_mem_wiki_meta_box' ),
+		'wp_mem_wiki_category'       => '',
+	);
+	WP_Mem_Feature_38_Wiki::save_meta_box( $w497_support_page, get_post( $w497_support_page ) );
+	mcp_assert( '' === get_post_meta( $w497_support_page, '_wp_mem_wiki_category', true ) && 0 === (int) get_post_meta( $w497_support_page, '_wp_mem_wiki_section_home', true ) && ! metadata_exists( 'post', $w497_support_page, '_wp_mem_wiki_section_home' ), '#38/#497 intentional meta box clear removes section assignment' );
+
+	// Re-assign custom section via meta box save.
+	$_POST = array(
+		'wp_mem_wiki_meta_box_nonce' => wp_create_nonce( 'wp_mem_wiki_meta_box' ),
+		'wp_mem_wiki_category'       => 'troubleshooting',
+	);
+	WP_Mem_Feature_38_Wiki::save_meta_box( $w497_support_page, get_post( $w497_support_page ) );
+	mcp_assert( 'troubleshooting' === get_post_meta( $w497_support_page, '_wp_mem_wiki_category', true ) && $w497_support_home === (int) get_post_meta( $w497_support_page, '_wp_mem_wiki_section_home', true ), '#38/#497 meta box save persists valid custom section' );
+} finally {
+	$_POST = $saved_post;
+}
+
+// 2. Page editor who can edit a page under a hidden handbook OR behind a restricted intermediate ancestor
+//    never receives hidden section keys/labels in review responses, meta box, or list column,
+//    cannot probe or clear hidden sections (403), and preserves the hidden section on review-only or page saves.
+add_role(
+	'wiki_scoped_author_497',
+	'Wiki scoped author 497',
+	array(
+		'read'                 => true,
+		'edit_pages'           => true,
+		'edit_published_pages' => true,
+		'publish_pages'        => true,
+	)
+);
+$w497_scoped_editor_id = wp_insert_user(
+	array(
+		'user_login'   => 'wikiscoped497',
+		'display_name' => 'Scoped Page Editor',
+		'user_email'   => 'wikiscoped497@example.test',
+		'user_pass'    => 'WikiScoped497!Pass',
+		'role'         => 'wiki_scoped_author_497',
+	)
+);
+mcp_assert( is_int( $w497_scoped_editor_id ) && $w497_scoped_editor_id > 0, '#38/#497 created scoped page editor without read_private_pages' );
+
+$w497_hidden_sec_home = $nav_page( 'Secret Ops Wiki 497', '<p>Hidden handbook.</p>', array( 'post_status' => 'private' ) );
+update_post_meta( $w497_hidden_sec_home, '_wp_mem_wiki_home', '1' );
+update_post_meta(
+	$w497_hidden_sec_home,
+	'_wp_mem_wiki_sections',
+	array( array( 'key' => 'secret_ops', 'label' => 'Secret Ops' ) )
+);
+$w497_page_under_hidden_home = $nav_page(
+	'Editable Under Hidden Home 497',
+	'<p>Authored by scoped editor.</p>',
+	array( 'post_parent' => $w497_hidden_sec_home, 'post_author' => $w497_scoped_editor_id )
+);
+update_post_meta( $w497_page_under_hidden_home, '_wp_mem_wiki_category', 'secret_ops' );
+update_post_meta( $w497_page_under_hidden_home, '_wp_mem_wiki_section_home', $w497_hidden_sec_home );
+
+$w497_restricted_mid_folder = $nav_page( 'Private Mid Folder 497', '<p>Restricted ancestor.</p>', array( 'post_parent' => $w497_support_home, 'post_status' => 'private' ) );
+$w497_page_under_mid_folder = $nav_page(
+	'Editable Behind Restricted Folder 497',
+	'<p>Authored by scoped editor.</p>',
+	array( 'post_parent' => $w497_restricted_mid_folder, 'post_author' => $w497_scoped_editor_id )
+);
+update_post_meta( $w497_page_under_mid_folder, '_wp_mem_wiki_category', 'troubleshooting' );
+update_post_meta( $w497_page_under_mid_folder, '_wp_mem_wiki_section_home', $w497_support_home );
+
+try {
+	wp_set_current_user( $w497_scoped_editor_id );
+	foreach ( array(
+		array( 'id' => $w497_page_under_hidden_home, 'expected_meta' => 'secret_ops', 'expected_home' => $w497_hidden_sec_home, 'secret_label' => 'Secret Ops', 'probe' => 'secret_ops' ),
+		array( 'id' => $w497_page_under_mid_folder, 'expected_meta' => 'troubleshooting', 'expected_home' => $w497_support_home, 'secret_label' => 'Troubleshooting', 'probe' => 'troubleshooting' ),
+	) as $blocked_case ) {
+		$bid = $blocked_case['id'];
+
+		// Review-only update via Abilities REST / local MCP succeeds, preserves hidden meta, and withholds section key/label.
+		$rev_only = mcp_call( 'review-wiki-page', array( 'pageId' => $bid, 'status' => 'verified', 'note' => 'Checked copy' ) );
+		mcp_assert( 'verified' === $rev_only['page']['reviewStatus'] && 'uncategorized' === $rev_only['page']['section'] && 'Uncategorized' === $rev_only['page']['sectionLabel'] && null === $rev_only['page']['wikiCategory'], '#38/#497 review-only response withholds hidden section key and label' );
+		mcp_assert( false === stripos( wp_json_encode( $rev_only['page'] ), $blocked_case['probe'] ) && false === stripos( wp_json_encode( $rev_only['page'] ), $blocked_case['secret_label'] ), '#38/#497 review response never leaks hidden handbook section identifiers or labels' );
+		mcp_assert( $blocked_case['expected_meta'] === get_post_meta( $bid, '_wp_mem_wiki_category', true ) && $blocked_case['expected_home'] === (int) get_post_meta( $bid, '_wp_mem_wiki_section_home', true ), '#38/#497 review-only update preserves hidden section meta' );
+
+		// Attempting to clear or change section via Abilities REST/MCP is denied (403).
+		mcp_denied( 'review-wiki-page', array( 'pageId' => $bid, 'status' => 'verified', 'category' => '' ), 403 );
+		mcp_denied( 'review-wiki-page', array( 'pageId' => $bid, 'status' => 'verified', 'category' => 'guide' ), 403 );
+
+		// Probing actual hidden section key vs bogus key via direct REST both return 403 (no probing oracle).
+		foreach ( array( $blocked_case['probe'], 'bogus_probe', '' ) as $attempt_cat ) {
+			$probe_res = wp_mem_mcp_request( 'POST', '/wiki/pages/' . $bid . '/review', array( 'status' => 'verified', 'category' => $attempt_cat ) );
+			mcp_assert( is_wp_error( $probe_res ) && 403 === (int) ( $probe_res->get_error_data()['status'] ?? 0 ), '#38/#497 direct REST denies probing or clearing hidden section with 403' );
+		}
+		mcp_assert( $blocked_case['expected_meta'] === get_post_meta( $bid, '_wp_mem_wiki_category', true ), '#38/#497 denied section changes leave hidden section intact' );
+
+		// Meta box omits section selector, never leaks hidden labels, and forged/ordinary saves preserve hidden meta.
+		ob_start();
+		WP_Mem_Feature_38_Wiki::render_meta_box( get_post( $bid ) );
+		$blocked_mb_html = (string) ob_get_clean();
+		mcp_assert( ! str_contains( $blocked_mb_html, 'wp_mem_wiki_category' ) && false === stripos( $blocked_mb_html, $blocked_case['secret_label'] ) && false === stripos( $blocked_mb_html, $blocked_case['probe'] ), '#38/#497 meta box hides section selector and hidden labels behind restricted home/ancestor' );
+
+		$_POST = array(
+			'wp_mem_wiki_meta_box_nonce' => wp_create_nonce( 'wp_mem_wiki_meta_box' ),
+			'wp_mem_wiki_category'       => '',
+		);
+		WP_Mem_Feature_38_Wiki::save_meta_box( $bid, get_post( $bid ) );
+		mcp_assert( $blocked_case['expected_meta'] === get_post_meta( $bid, '_wp_mem_wiki_category', true ) && $blocked_case['expected_home'] === (int) get_post_meta( $bid, '_wp_mem_wiki_section_home', true ), '#38/#497 blocked editor cannot clear hidden section via meta box POST' );
+
+		// Pages list column withholds hidden section label behind restricted home or restricted intermediate ancestor.
+		ob_start();
+		WP_Mem_Feature_38_Wiki::render_pages_column( 'wp_mem_wiki_review', $bid );
+		$col_out = (string) ob_get_clean();
+		mcp_assert( false === stripos( $col_out, $blocked_case['secret_label'] ) && false === stripos( $col_out, $blocked_case['probe'] ), '#38/#497 Pages list column withholds hidden section behind restricted home or intermediate ancestor' );
+	}
+} finally {
+	$_POST = $saved_post;
+	wp_set_current_user( 1 );
+	remove_role( 'wiki_scoped_author_497' );
+	foreach ( array( $w497_page_under_mid_folder, $w497_restricted_mid_folder, $w497_page_under_hidden_home, $w497_hidden_sec_home ) as $tmp_id ) {
+		wp_trash_post( $tmp_id );
+	}
+}
+
 // Regression #497 thread 2: nested home visibility & restricted ancestors.
 // Outer wiki includes a readable nested home itself, keeps its descendants scoped to that nested home,
 // and NEVER crosses a restricted ancestor or hidden nested home into the outer inventory or document context.

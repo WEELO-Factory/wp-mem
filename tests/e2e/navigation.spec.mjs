@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { test, expect, openAccountDialog, openAccountMenu, openAndFocusDialog } from './fixtures.mjs';
+import { test, expect, saveEditor, openAccountDialog, openAccountMenu, openAndFocusDialog } from './fixtures.mjs';
 
 function sidebarPanel(page, title) {
     return page
@@ -4220,7 +4220,10 @@ test('#38 aligns wiki visibility and offers search without changing an inaccessi
         $_SERVER['REQUEST_URI'] = '/';
         require 'wordpress/wp-load.php';
         update_post_meta(${singleHome497}, '_wp_mem_wiki_home', '1');
-        update_post_meta(${singleHome497}, '_wp_mem_wiki_sections', [['key' => 'faqs', 'label' => 'FAQs']]);
+        update_post_meta(${singleHome497}, '_wp_mem_wiki_sections', [
+            ['key' => 'faqs', 'label' => 'FAQs'],
+            ['key' => 'troubleshooting', 'label' => 'Troubleshooting'],
+        ]);
         update_post_meta(${supportDoc497}, '_wp_mem_wiki_category', 'faqs');
         update_post_meta(${supportDoc497}, '_wp_mem_wiki_section_home', ${singleHome497});
     `;
@@ -4243,6 +4246,118 @@ test('#38 aligns wiki visibility and offers search without changing an inaccessi
     await expect(clampedWiki.getByLabel('Switch wiki')).toBeVisible();
     await clampedWiki.getByLabel('Switch wiki').selectOption(String(singleHome497));
     await expect(clampedWiki).toHaveAttribute('data-root-page-id', String(singleHome497));
+
+    // 6. Regression #497 meta box persistence in real WordPress page editor:
+    //    opening and saving a page with a custom handbook section preserves the custom section,
+    //    allows intentional clearing, and hides/preserves hidden-handbook sections for a scoped page editor.
+    const saveWithMetaBoxes = async (targetPage) => {
+        const metaBoxResponse = targetPage.waitForResponse(
+            (res) =>
+                res.request().method() === 'POST' &&
+                res.url().includes('meta-box-loader=1') &&
+                res.status() >= 200 &&
+                res.status() < 400
+        );
+        await saveEditor(targetPage);
+        await metaBoxResponse;
+    };
+
+    const supportCanvas = await site.editor(page, supportDoc497);
+    const supportMetaBox = page.locator('[data-wp-mem-wiki-metabox]');
+    await expect(supportMetaBox).toBeVisible();
+    const sectionSelect = supportMetaBox.locator('#wp-mem-wiki-category');
+    await expect(sectionSelect).toHaveValue('faqs');
+    await expect(sectionSelect.locator('option[value="troubleshooting"]')).toHaveText('Troubleshooting');
+
+    // Ordinary page edit & save without touching Wiki section preserves 'faqs'.
+    await supportCanvas.getByRole('textbox', { name: 'Add title' }).fill('Support FAQ 497 Edited');
+    await saveWithMetaBoxes(page);
+    await site.editor(page, supportDoc497);
+    await expect(page.locator('[data-wp-mem-wiki-metabox] #wp-mem-wiki-category')).toHaveValue('faqs');
+    const faqAfterSave = await site.api(
+        'GET',
+        '/wp-abilities/v1/abilities/wp-mem/get-wiki-index/run',
+        { 'input[rootPageId]': String(singleHome497), 'input[view]': 'all_pages', 'input[section]': 'faqs' }
+    );
+    expect(faqAfterSave.totalPages).toBe(1);
+    expect(faqAfterSave.items[0].id).toBe(supportDoc497);
+
+    // Intentional clear removes the section assignment cleanly.
+    await page.locator('[data-wp-mem-wiki-metabox] #wp-mem-wiki-category').selectOption('');
+    await saveWithMetaBoxes(page);
+    const faqAfterClear = await site.api(
+        'GET',
+        '/wp-abilities/v1/abilities/wp-mem/get-wiki-index/run',
+        { 'input[rootPageId]': String(singleHome497), 'input[view]': 'all_pages', 'input[section]': 'uncategorized' }
+    );
+    expect(faqAfterClear.items.some((item) => item.id === supportDoc497)).toBe(true);
+
+    // Scoped page editor without read_private_pages editing a page under a hidden handbook does not see
+    // hidden section options/labels and saving the page preserves the hidden custom section intact.
+    const scopedSeedScript = `
+        $_SERVER['HTTP_HOST'] = '127.0.0.1';
+        $_SERVER['SERVER_PORT'] = 80;
+        $_SERVER['REQUEST_URI'] = '/';
+        require 'wordpress/wp-load.php';
+        $pass = getenv('WP_MEM_E2E_PASSWORD');
+        add_role('wiki_scoped_e2e_497', 'Wiki scoped e2e 497', [
+            'read' => true,
+            'edit_pages' => true,
+            'edit_published_pages' => true,
+            'publish_pages' => true,
+        ]);
+        $uid = wp_insert_user([
+            'user_login' => 'wikiscopede2e497',
+            'display_name' => 'Scoped E2E Editor',
+            'user_email' => 'wikiscopede2e497@example.test',
+            'user_pass' => $pass,
+            'role' => 'wiki_scoped_e2e_497',
+        ]);
+        if (is_wp_error($uid)) { fwrite(STDERR, $uid->get_error_message()); exit(1); }
+        update_user_meta((int) $uid, 'wp_persisted_preferences', [
+            'core/edit-post' => ['welcomeGuide' => false],
+            'core' => ['enableChoosePatternModal' => false],
+        ]);
+        update_post_meta(${hiddenRoot497}, '_wp_mem_wiki_home', '1');
+        update_post_meta(${hiddenRoot497}, '_wp_mem_wiki_sections', [['key' => 'secret_ops', 'label' => 'Secret Ops']]);
+        $child_id = wp_insert_post([
+            'post_type' => 'page',
+            'post_status' => 'publish',
+            'post_title' => 'Scoped Editable Page 497',
+            'post_content' => '<p>Initial body.</p>',
+            'post_parent' => ${hiddenRoot497},
+            'post_author' => (int) $uid,
+            'meta_input' => ['_wp_mem_explicit_public' => '1'],
+        ], true);
+        if (is_wp_error($child_id)) { fwrite(STDERR, $child_id->get_error_message()); exit(1); }
+        update_post_meta((int) $child_id, '_wp_mem_wiki_category', 'secret_ops');
+        update_post_meta((int) $child_id, '_wp_mem_wiki_section_home', ${hiddenRoot497});
+        echo json_encode(['childId' => (int) $child_id]);
+    `;
+    const scopedE2e = JSON.parse(
+        execFileSync('php', ['-r', scopedSeedScript], {
+            cwd: process.env.WP_MEM_E2E_ROOT,
+            env: { ...process.env, WP_MEM_E2E_STATE: server.state },
+            encoding: 'utf8',
+        })
+    );
+    const scopedPage = await site.login('wikiscopede2e497');
+    const scopedCanvas = await site.editor(scopedPage, scopedE2e.childId);
+    const scopedMetaBox = scopedPage.locator('[data-wp-mem-wiki-metabox]');
+    await expect(scopedMetaBox).toBeVisible();
+    await expect(scopedMetaBox.locator('#wp-mem-wiki-category')).toHaveCount(0);
+    await expect(scopedMetaBox).not.toContainText('Secret Ops');
+    await scopedCanvas.getByRole('textbox', { name: 'Add title' }).fill('Scoped Editable Page 497 Edited');
+    await saveWithMetaBoxes(scopedPage);
+
+    // Admin verifies hidden custom section survived the scoped editor's ordinary page save.
+    const adminHiddenCheck = await site.api(
+        'GET',
+        '/wp-abilities/v1/abilities/wp-mem/get-wiki-index/run',
+        { 'input[rootPageId]': String(hiddenRoot497), 'input[view]': 'all_pages', 'input[section]': 'secret_ops' }
+    );
+    expect(adminHiddenCheck.totalPages).toBe(1);
+    expect(adminHiddenCheck.items[0].id).toBe(scopedE2e.childId);
 });
 
 // #39 — In-product help and documentation
