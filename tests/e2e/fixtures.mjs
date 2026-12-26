@@ -57,6 +57,33 @@ export async function fillLostPassword(page, login) {
     await field.fill(login);
 }
 
+// On wp-login.php?action=rp/resetpass, core's user-profile.js invokes
+// generatePassword() twice on DOM ready (from bindPass1() via data-reveal="1"
+// and from the synthetic .wp-generate-pw click), spawning two 50ms polling
+// loops while zxcvbn loads asynchronously and fetching a second password via
+// admin-ajax.php (action=generate-password). Because .wp-pwd keeps .is-open,
+// the second loop unconditionally overwrites #pass1 even after Playwright
+// fills it. Wait for zxcvbn, the AJAX request, and any pending 50ms timer to
+// finish before filling #pass1.
+export async function fillResetPassword(page, password) {
+    const form = page.locator('#resetpassform');
+    const pass1 = form.locator('#pass1');
+    const pass2 = form.locator('#pass2');
+    await expect(form).toBeVisible();
+    await expect(form.locator('.wp-pwd.is-open')).toBeVisible();
+    await expect(pass1).toHaveAttribute('type', 'text');
+    await expect(pass1).not.toHaveValue('');
+    await page.waitForFunction(
+        () => typeof window.zxcvbn === 'function' && (!window.jQuery || window.jQuery.active === 0)
+    );
+    await page.evaluate(() => new Promise((resolve) => setTimeout(resolve, 75)));
+    await pass1.fill(password);
+    await expect(pass1).toHaveValue(password);
+    if (await pass2.isVisible()) {
+        await pass2.fill(password);
+    }
+}
+
 // Wait for Gutenberg to confirm a successful write before leaving the editor.
 // A disabled Save button alone also occurs while WordPress is still saving.
 export async function saveEditor(page) {

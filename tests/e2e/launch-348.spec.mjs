@@ -1,4 +1,4 @@
-import { test, expect, fillFreshLogin, fillLostPassword, openAccountMenu } from './fixtures.mjs';
+import { test, expect, fillFreshLogin, fillLostPassword, fillResetPassword, openAccountMenu } from './fixtures.mjs';
 
 const abilityRoute = (slug) => '/wp-abilities/v1/abilities/wp-mem/' + slug + '/run';
 
@@ -106,20 +106,13 @@ test('#348 recovers access through WordPress mail, invalidates the previous pass
     // Complete password reset with a new strong password once WordPress finishes initializing #pass1.
     const newPassword = 'Recovered-Workspace-Pass-348!#';
     await visitor.goto(resetLink);
-    await expect(visitor.locator('#resetpassform')).toBeVisible();
-    await expect(visitor.locator('#pass1')).toHaveAttribute('type', 'text');
-    await expect(visitor.locator('#pass1')).not.toHaveValue('');
-    await visitor.locator('#pass1').fill(newPassword);
-    await expect(visitor.locator('#pass1')).toHaveValue(newPassword);
-    if (await visitor.locator('#pass2').isVisible()) {
-        await visitor.locator('#pass2').fill(newPassword);
-    }
+    await fillResetPassword(visitor, newPassword);
     await visitor.click('#wp-submit');
     await expect(visitor.locator('.message.reset-pass')).toContainText(/password has been reset/i);
 
     // Follow the post-reset Log in link.
     await visitor.locator('.message.reset-pass a', { hasText: 'Log in' }).click();
-    await expect(visitor).toHaveURL(/\/wp-login\.php/);
+    await expect(visitor).toHaveURL(/\/wp-login\.php$/);
 
     // Verify the previous password no longer works.
     await fillFreshLogin(visitor, 'reader');
@@ -213,14 +206,7 @@ test('#348 password reset login honors saved personal opening preferences (WordP
         expect(linkMatch, 'Reset link must be present').toBeTruthy();
 
         await visitor.goto(linkMatch[0]);
-        await expect(visitor.locator('#resetpassform')).toBeVisible();
-        await expect(visitor.locator('#pass1')).toHaveAttribute('type', 'text');
-        await expect(visitor.locator('#pass1')).not.toHaveValue('');
-        await visitor.locator('#pass1').fill(nextPassword);
-        await expect(visitor.locator('#pass1')).toHaveValue(nextPassword);
-        if (await visitor.locator('#pass2').isVisible()) {
-            await visitor.locator('#pass2').fill(nextPassword);
-        }
+        await fillResetPassword(visitor, nextPassword);
         await visitor.click('#wp-submit');
         await expect(visitor.locator('.message.reset-pass')).toContainText(/password has been reset/i);
 
