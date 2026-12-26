@@ -65,6 +65,7 @@ import { Roles } from './roles.jsx';
 import { WorkspaceExport } from './workspace-export.jsx';
 import { Backup } from './backup.jsx';
 import { Wiki } from './wiki.jsx';
+import { visibleWikiShortcuts, wikiShortcutFocusTarget } from './wiki.mjs';
 
 const destinations = {
     home: Home,
@@ -291,6 +292,44 @@ function PersonalInfo({ note, inline }) {
     );
 }
 
+function WikiShortcut({ item, dismiss, removedFocus }) {
+    const { app } = useWorkspace();
+    const buttonRef = useRef(null);
+    // Capture focus just before React removes the button. A shortcut can be
+    // remounted under a new parent when the number of handbooks changes.
+    useLayoutEffect(() => {
+        const button = buttonRef.current;
+        return () => {
+            if (button && button.ownerDocument.activeElement === button) removedFocus.current = item.key;
+        };
+    }, [item.key, removedFocus]);
+    return (
+        <Button
+            ref={buttonRef}
+            className={item.kind === 'home' ? 'wm-page-name has-text' : undefined}
+            icon={itemIcon('page')}
+            isPressed={item.active}
+            data-wm-action={item.action}
+            data-wm-wiki-key={item.key}
+            data-wiki-home-id={item.kind === 'home' ? String(item.id) : undefined}
+            title={item.label}
+            onClick={() => {
+                dismiss?.();
+                if (item.kind === 'home') app.go('read', item.id);
+                else app.go('wiki');
+            }}
+        >
+            {item.kind === 'home' ? (
+                <Truncate className="wm-item-title" title={item.label}>
+                    {item.label}
+                </Truncate>
+            ) : (
+                item.label
+            )}
+        </Button>
+    );
+}
+
 function Navigation({ dismiss }) {
     const { app, route, tree, collections, unread, open, current, toggleBranch, setPin, treeBusy } = useWorkspace();
     const admin = adminCapabilities(app.config);
@@ -301,6 +340,8 @@ function Navigation({ dismiss }) {
         canAdmin: admin.canAccess,
     });
     const touch = useRef();
+    const navRef = useRef(null);
+    const removedWikiFocus = useRef(null);
     const disclosureRef = useRef(null);
     disclosureRef.current = (event) => {
         if (treeBusy) return;
@@ -327,6 +368,21 @@ function Navigation({ dismiss }) {
     const sections = partitionPages(pages);
     const favorites = favoriteRows({ pinItems: tree.data?.pinItems, current });
     const recents = tree.data?.recents || [];
+    const wikiShortcuts = visibleWikiShortcuts({
+        wikiHomes: tree.data?.wikiHomes,
+        pins: tree.data?.pins,
+        current,
+        active,
+    });
+    useLayoutEffect(() => {
+        const key = removedWikiFocus.current;
+        if (!key) return;
+        removedWikiFocus.current = null;
+        wikiShortcutFocusTarget(navRef.current, key)?.focus({ preventScroll: true });
+    });
+    const renderWikiShortcut = (item) => (
+        <WikiShortcut key={item.key} item={item} dismiss={dismiss} removedFocus={removedWikiFocus} />
+    );
     const adminSwitch = app.nativeForm
         ? { type: 'submit', form: app.nativeForm, 'data-wm-switch': 'native' }
         : { href: app.config.nativeUrl };
@@ -373,6 +429,7 @@ function Navigation({ dismiss }) {
     return (
         <nav
             id="wm-sidebar"
+            ref={navRef}
             aria-label="Workspace"
             onTouchStart={(e) => {
                 touch.current = e.touches[0];
@@ -409,9 +466,16 @@ function Navigation({ dismiss }) {
                     {row('home', 'Home', adminIcon('admin-home'))}
                     {row('search', 'Search', adminIcon('search'), () => open('search'))}
                     {row('inbox', unread ? 'Inbox (' + unread + ')' : 'Inbox', inbox)}
-                    {row('wiki', 'Team Wiki', itemIcon('page'))}
+                    {wikiShortcuts.length === 1 && renderWikiShortcut(wikiShortcuts[0])}
                     {create.length === 1 && create[0]}
                 </Flex>
+                {wikiShortcuts.length > 1 && (
+                    <PanelBody title="Wikis">
+                        <Flex direction="column" expanded={false} justify="flex-start" align="stretch" gap={0}>
+                            {wikiShortcuts.map(renderWikiShortcut)}
+                        </Flex>
+                    </PanelBody>
+                )}
                 {create.length > 1 && (
                     <PanelBody title="Create">
                         <Flex direction="column" expanded={false} justify="flex-start" align="stretch" gap={0}>

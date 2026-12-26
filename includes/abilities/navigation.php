@@ -185,12 +185,34 @@ function wp_mem_mcp_navigation_schema( string $kind ): array {
 				array( 'id', 'title', 'url', 'editUrl', 'path', 'wikiCategory', 'reviewStatus', 'reviewedBy', 'reviewedByName', 'reviewedAt', 'reviewNote', 'canReview' )
 			);
 
+		case 'wiki_home':
+			return wp_mem_mcp_object(
+				array(
+					'id'    => wp_mem_mcp_id( 'Readable wiki home page ID.' ),
+					'title' => wp_mem_mcp_string( 'Plain-text wiki home title.' ),
+					'kind'  => wp_mem_mcp_string( 'Destination kind: home (authored page home) or legacy (configured Team Wiki index).', array( 'home', 'legacy' ) ),
+					'route' => wp_mem_mcp_object(
+						array(
+							'view' => wp_mem_mcp_string( 'Workspace view identifier.', array( 'read', 'wiki' ) ),
+							'id'   => array(
+								'type'        => 'integer',
+								'minimum'     => 0,
+								'description' => 'Target wiki home page ID, or 0 for the legacy wiki index route.',
+							),
+						),
+						array( 'view', 'id' )
+					),
+				),
+				array( 'id', 'title', 'kind', 'route' )
+			);
+
 		case 'wiki_index':
 			$entry = wp_mem_mcp_navigation_schema( 'wiki_entry' );
 			return wp_mem_mcp_object(
 				array(
 					'rootPageId'     => array( 'type' => 'integer', 'minimum' => 0, 'description' => 'Accessible wiki root page ID, or 0 if unset or inaccessible.' ),
 					'rootTitle'      => array( 'type' => array( 'string', 'null' ), 'description' => 'Accessible wiki root title, or null.' ),
+					'homes'          => wp_mem_mcp_list( wp_mem_mcp_navigation_schema( 'wiki_home' ) ),
 					'totalPages'     => array( 'type' => 'integer', 'minimum' => 0, 'description' => 'Count of readable categorized pages matching the query.' ),
 					'countsByStatus' => wp_mem_mcp_object(
 						array(
@@ -208,7 +230,7 @@ function wp_mem_mcp_navigation_schema( string $kind ): array {
 						array( 'guides', 'policies', 'decisions' )
 					),
 				),
-				array( 'rootPageId', 'rootTitle', 'totalPages', 'countsByStatus', 'sections' )
+				array( 'rootPageId', 'rootTitle', 'homes', 'totalPages', 'countsByStatus', 'sections' )
 			);
 
 		case 'capture_draft':
@@ -291,6 +313,13 @@ function wp_mem_mcp_navigation_get_tree( array $input ) {
 		$last_page_id = 0;
 	}
 
+	$wiki_homes = array();
+	foreach ( ( isset( $data['wikiHomes'] ) && is_array( $data['wikiHomes'] ) ? $data['wikiHomes'] : array() ) as $home ) {
+		if ( is_array( $home ) && isset( $home['id'] ) && wp_mem_mcp_navigation_can_read_document( (int) $home['id'] ) ) {
+			$wiki_homes[] = $home;
+		}
+	}
+
 	return array(
 		'section'      => $section,
 		'pages'        => array_values( $pages ),
@@ -306,6 +335,7 @@ function wp_mem_mcp_navigation_get_tree( array $input ) {
 		'pinItems'     => array_values( $pin_items ),
 		'recents'      => array_values( $recents ),
 		'lastPageId'   => $last_page_id,
+		'wikiHomes'    => array_values( $wiki_homes ),
 	);
 }
 
@@ -933,6 +963,10 @@ function wp_mem_mcp_navigation_filter_wiki_index( array $index, array $filters =
 	$category      = isset( $filters['category'] ) ? (string) $filters['category'] : 'all';
 	$review_status = isset( $filters['reviewStatus'] ) ? (string) $filters['reviewStatus'] : 'all';
 
+	$homes = function_exists( 'wp_mem_tree_resolve_wiki_homes' )
+		? wp_mem_tree_resolve_wiki_homes( $user_id )
+		: array();
+
 	// Do not disclose the ID of an inaccessible configured root page.
 	$root_id    = isset( $index['rootPageId'] ) ? (int) $index['rootPageId'] : 0;
 	$root_title = $index['rootTitle'] ?? null;
@@ -944,6 +978,7 @@ function wp_mem_mcp_navigation_filter_wiki_index( array $index, array $filters =
 			return array(
 				'rootPageId'     => 0,
 				'rootTitle'      => null,
+				'homes'          => array_values( $homes ),
 				'totalPages'     => 0,
 				'countsByStatus' => array(
 					'verified'     => 0,
@@ -1039,6 +1074,7 @@ function wp_mem_mcp_navigation_filter_wiki_index( array $index, array $filters =
 	return array(
 		'rootPageId'     => $root_id,
 		'rootTitle'      => $root_title,
+		'homes'          => array_values( $homes ),
 		'totalPages'     => $total,
 		'countsByStatus' => $counts,
 		'sections'       => $out_sections,
@@ -1656,7 +1692,11 @@ function wp_mem_mcp_navigation_get_workspace_help( array $input ): array {
 		}
 	}
 
-	$can_set_appearance = function_exists( 'wp_mem_account_check_current_user' ) && true === wp_mem_account_check_current_user();
+	$can_set_appearance  = function_exists( 'wp_mem_account_check_current_user' ) && true === wp_mem_account_check_current_user();
+	$wiki_homes          = function_exists( 'wp_mem_tree_resolve_wiki_homes' )
+		? wp_mem_tree_resolve_wiki_homes( $user_id )
+		: array();
+	$has_accessible_wiki = ! empty( $wiki_homes );
 
 	$page_context = $has_page_context
 		? array(
@@ -1673,13 +1713,14 @@ function wp_mem_mcp_navigation_get_workspace_help( array $input ): array {
 
 	$shared_topics = wp_mem_shared_build_help_topics(
 		array(
-			'canCreate'        => $perms['canCreate'],
-			'canCreatePost'    => $perms['canCreatePost'],
-			'canEditPages'     => $perms['canEditPages'],
-			'canSetAppearance' => $can_set_appearance,
-			'modules'          => $modules,
-			'platform'         => $platform,
-			'pageContext'      => $page_context,
+			'canCreate'         => $perms['canCreate'],
+			'canCreatePost'     => $perms['canCreatePost'],
+			'canEditPages'      => $perms['canEditPages'],
+			'canSetAppearance'  => $can_set_appearance,
+			'hasAccessibleWiki' => $has_accessible_wiki,
+			'modules'           => $modules,
+			'platform'          => $platform,
+			'pageContext'       => $page_context,
 		)
 	);
 
@@ -1773,14 +1814,23 @@ function wp_mem_mcp_navigation_get_workspace_help( array $input ): array {
 	$sharing_abilities[] = 'wp-mem/get-inbox';
 
 	$wiki_abilities = array( 'wp-mem/get-wiki-index' );
+	if ( $has_accessible_wiki ) {
+		$wiki_abilities[] = 'wp-mem/get-tree';
+		$wiki_abilities[] = 'wp-mem/pin-page';
+	}
 	if ( $perms['canEditPages'] ) {
 		$wiki_abilities[] = 'wp-mem/set-wiki-root';
 		$wiki_abilities[] = 'wp-mem/review-wiki-page';
 	}
 
+	$search_abilities = array( 'wp-mem/search-workspace', 'wp-mem/jump-to-page', 'wp-mem/find-in-document' );
+	if ( $has_accessible_wiki ) {
+		$search_abilities[] = 'wp-mem/get-wiki-index';
+	}
+
 	$abilities_by_topic = array(
 		'editing'   => $editing_abilities,
-		'search'    => array( 'wp-mem/search-workspace', 'wp-mem/jump-to-page', 'wp-mem/find-in-document', 'wp-mem/get-wiki-index' ),
+		'search'    => $search_abilities,
 		'capture'   => $capture_abilities,
 		'sharing'   => $sharing_abilities,
 		'wiki'      => $wiki_abilities,
@@ -1871,7 +1921,9 @@ function wp_mem_mcp_navigation_get_workspace_help( array $input ): array {
 			'canEditCurrent'    => $can_edit_current,
 			'canDiscussCurrent' => $can_discuss_current,
 			'canShareCurrent'   => $can_share_current,
+			'hasAccessibleWiki' => $has_accessible_wiki,
 		),
+		'wikiHomes'   => array_values( $wiki_homes ),
 		'total'       => count( $filtered ),
 		'topics'      => array_values( $filtered ),
 	);
@@ -1885,7 +1937,7 @@ wp_mem_mcp_register(
 	'get-tree',
 	array( 29, 30, 31, 32 ),
 	'Get workspace navigation tree',
-	'Read the current user’s accessible workspace page hierarchy split into personal and shared sections, along with persisted expanded branch IDs, pinned favorites, recent visits, and lastPageId. Includes isEmptyDraft on pages, posts, and recent visits so agents can distinguish empty drafts from populated or media-only work before opening them. Reconciles and omits inaccessible or trashed pages.',
+	'Read the current user’s accessible workspace page hierarchy split into personal and shared sections, along with persisted expanded branch IDs, pinned favorites, recent visits, lastPageId, and readable wikiHomes destinations (supporting both explicit handbook homes and the legacy Team Wiki root). Includes isEmptyDraft on pages, posts, and recent visits so agents can distinguish empty drafts from populated or media-only work before opening them. Reconciles and omits inaccessible or trashed pages.',
 	'read',
 	array(
 		'section' => wp_mem_mcp_string( 'Optional sidebar section filter: all, personal, or shared.', array( 'all', 'personal', 'shared' ) ),
@@ -1914,6 +1966,7 @@ wp_mem_mcp_register(
 		'pinItems'     => wp_mem_mcp_list( wp_mem_mcp_navigation_schema( 'pin_item' ) ),
 		'recents'      => wp_mem_mcp_list( wp_mem_mcp_navigation_schema( 'recent_item' ) ),
 		'lastPageId'   => array( 'type' => 'integer', 'minimum' => 0, 'description' => 'Most recently visited readable page ID, or 0.' ),
+		'wikiHomes'    => wp_mem_mcp_list( wp_mem_mcp_navigation_schema( 'wiki_home' ) ),
 	)
 );
 
@@ -2235,7 +2288,7 @@ wp_mem_mcp_register(
 	'search-workspace',
 	array( 35, 36 ),
 	'Search across the workspace',
-	'Search permitted pages, posts, comments and database records. Combine filters for type, author ID and date (from/to YYYY-MM-DD) with limit (1-50) and offset. Page and post results include isEmptyDraft, hasShares and visibility without collaborator identities. Private editorial notes are excluded for non-editors. Empty searches suggest browse-wiki only when the viewer can read an entry.',
+	'Search permitted pages, posts, comments and database records. Combine filters for type, author ID and date (from/to YYYY-MM-DD) with limit (1-50) and offset. Page and post results include isEmptyDraft, hasShares and visibility without collaborator identities. Private editorial notes are excluded for non-editors. Empty searches suggest readable wiki homes or browse-wiki only when the viewer can open a handbook.',
 	'read',
 	array(
 		'q'      => wp_mem_mcp_string( 'Optional search phrase matched against titles, bodies, comments, and record fields.' ),
@@ -2327,18 +2380,20 @@ wp_mem_mcp_register(
 						array( 'id', 'title' )
 					)
 				),
+				'wikiHomes'       => wp_mem_mcp_list( wp_mem_mcp_navigation_schema( 'wiki_home' ) ),
 				'suggestions'     => wp_mem_mcp_list(
 					wp_mem_mcp_object(
 						array(
 							'id'      => wp_mem_mcp_string( 'Recovery action identifier.' ),
 							'label'   => wp_mem_mcp_string( 'Human-readable recovery label.' ),
 							'ability' => wp_mem_mcp_string( 'Suggested MCP ability name.' ),
+							'pageId'  => wp_mem_mcp_id( 'Optional readable wiki home page ID when opening a specific handbook home.' ),
 						),
 						array( 'id', 'label', 'ability' )
 					)
 				),
 			),
-			array( 'reason', 'accessibleCount', 'message', 'suggestions' )
+			array( 'reason', 'accessibleCount', 'message', 'wikiHomes', 'suggestions' )
 		),
 	)
 );
@@ -2392,7 +2447,7 @@ wp_mem_mcp_register(
 	'get-wiki-index',
 	array( 38 ),
 	'Get shared team wiki index',
-	'Return the capability-filtered team wiki index grouped into guides, policies, and decisions with readable ancestor paths, review metadata, and counts. Supports optional search query, category, reviewStatus, and rootPageId preview without disclosing inaccessible pages.',
+	'Return the capability-filtered team wiki index grouped into guides, policies, and decisions with readable ancestor paths, review metadata, counts, and readable handbook homes. Supports optional search query, category, reviewStatus, and rootPageId preview without disclosing inaccessible pages.',
 	'read',
 	array(
 		'rootPageId'   => wp_mem_mcp_id( 'Optional readable wiki root page ID to inspect without changing the saved root.' ),
@@ -2506,7 +2561,7 @@ wp_mem_mcp_register(
 	'get-workspace-help',
 	array( 39 ),
 	'Get in-product workspace help topics',
-	'Query the role-aware workspace help documentation aligned with buildHelpTopics(), returning structured topics with steps, shortcuts, and permitted operational MCP actions tailored to the signed-in user and optional workspace object pageId (page, post, record, or database).',
+	'Query the role-aware workspace help documentation aligned with buildHelpTopics(), returning structured topics with steps, shortcuts, readable wikiHomes destinations, and permitted operational MCP actions tailored to the signed-in user and optional workspace object pageId (page, post, record, or database).',
 	'read',
 	array(
 		'query'    => wp_mem_mcp_string( 'Optional search phrase matching topic titles, summaries, keywords, steps, or shortcuts (e.g. editing, sharing, wiki, import, shortcut).' ),
@@ -2531,9 +2586,11 @@ wp_mem_mcp_register(
 				'canEditCurrent'    => array( 'type' => 'boolean' ),
 				'canDiscussCurrent' => array( 'type' => 'boolean' ),
 				'canShareCurrent'   => array( 'type' => 'boolean' ),
+				'hasAccessibleWiki' => array( 'type' => 'boolean' ),
 			),
-			array( 'canCreate', 'canCreatePost', 'canEditPages', 'canEditCurrent', 'canDiscussCurrent', 'canShareCurrent' )
+			array( 'canCreate', 'canCreatePost', 'canEditPages', 'canEditCurrent', 'canDiscussCurrent', 'canShareCurrent', 'hasAccessibleWiki' )
 		),
+		'wikiHomes'   => wp_mem_mcp_list( wp_mem_mcp_navigation_schema( 'wiki_home' ) ),
 		'total'       => array( 'type' => 'integer', 'minimum' => 0 ),
 		'topics'      => wp_mem_mcp_list(
 			wp_mem_mcp_object(

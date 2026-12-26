@@ -175,6 +175,9 @@ const searchPayload = {
     authors: [],
 };
 let searchHandler = null;
+let wikiHomesState = [];
+let pinsState = [];
+let pinItemsState = [];
 const accountPayloads = [];
 const fetch = async ({ path, method = 'GET', data, signal }) => {
     requests.push(path);
@@ -184,10 +187,31 @@ const fetch = async ({ path, method = 'GET', data, signal }) => {
         if (accountHandler) return accountHandler(data);
         return { appearance: data?.appearance || 'system' };
     }
-    if (route === '/tree') return { pages, expanded: [2], pins: [], pinItems: [], recents: [recentPage, emptyDraftPage], lastPageId: 0 };
+    if (route === '/tree')
+        return {
+            pages,
+            expanded: [2],
+            pins: pinsState,
+            pinItems: pinItemsState,
+            recents: [recentPage, emptyDraftPage],
+            lastPageId: 0,
+            wikiHomes: wikiHomesState,
+        };
     if (route === '/tree/visit') return { recents: [{ id: 9, title: 'Review', isEmptyDraft: false }, recentPage, emptyDraftPage] };
     if (route === '/tree/expanded') return { expanded: [2] };
-    if (route === '/tree/pin') return { pins: [9], pinItems: [pages[1]] };
+    if (route === '/tree/pin') {
+        const pageId = Number(data?.pageId || 0);
+        const pinned = Boolean(data?.pinned);
+        if (pageId > 0) {
+            pinsState = pinned
+                ? pinsState.includes(pageId)
+                    ? pinsState
+                    : [...pinsState, pageId]
+                : pinsState.filter((id) => id !== pageId);
+            pinItemsState = pinsState.map((id) => pages.find((p) => p.id === id)).filter(Boolean);
+        }
+        return { pins: pinsState, pinItems: pinItemsState };
+    }
     if (route === '/inbox') return { items: [], unread: 0 };
     if (route === '/search') {
         if (searchHandler) return searchHandler({ path, signal });
@@ -313,6 +337,52 @@ try {
     assert(document.body.classList.contains('wp-mem-ready'));
     assert.equal(q('#wm-admin [data-wm-switch="native"]').form, document.querySelector('#wp-mem-switch form'));
     assert.equal(q('#wm-sidebar > .wm-site strong').textContent, config.siteName);
+    // #496 With no configured or accessible wiki, sidebar omits empty wiki shortcuts.
+    assert.equal(q('#wm-sidebar [data-wm-action="wiki"]'), null);
+    assert.equal(q('#wm-sidebar [data-wm-action="wiki-home"]'), null);
+    // Single explicit handbook appears below Inbox; when it disappears while focused, focus recovers to Inbox.
+    wikiHomesState = [{ id: 9, title: 'Review Handbook', kind: 'home', route: { view: 'read', id: 9 } }];
+    app.emit('pages-changed');
+    await settle();
+    const singleWikiBtn = q('#wm-sidebar [data-wm-action="wiki-home"][data-wiki-home-id="9"]');
+    assert(singleWikiBtn, 'Single readable handbook must appear in sidebar');
+    singleWikiBtn.focus();
+    assert.equal(document.activeElement, singleWikiBtn);
+    wikiHomesState = [];
+    app.emit('pages-changed');
+    await settle();
+    assert.equal(q('#wm-sidebar [data-wm-action="wiki-home"]'), null);
+    assert.equal(
+        document.activeElement,
+        q('#wm-sidebar [data-wm-action="inbox"]'),
+        'Focus must move to a usable sidebar control when a focused wiki shortcut disappears'
+    );
+    // Two readable handbooks group under Wikis; pinning one moves it to Favorites without duplicating the shortcut.
+    wikiHomesState = [
+        { id: 2, title: 'Plans', kind: 'home', route: { view: 'read', id: 2 } },
+        { id: 9, title: 'Review', kind: 'home', route: { view: 'read', id: 9 } },
+    ];
+    app.emit('pages-changed');
+    await settle();
+    assert.equal(root.querySelectorAll('#wm-sidebar [data-wm-action="wiki-home"]').length, 2);
+    const handbook = () => q('#wm-sidebar [data-wm-action="wiki-home"][data-wiki-home-id="9"]');
+    handbook().focus();
+    pinsState = [2];
+    pinItemsState = [pages[0]];
+    app.emit('pages-changed');
+    await settle();
+    assert.equal(root.querySelectorAll('#wm-sidebar [data-wm-action="wiki-home"]').length, 1);
+    assert.ok(document.activeElement === handbook(), 'Focus follows the handbook out of the Wikis panel');
+    pinsState = [];
+    pinItemsState = [];
+    app.emit('pages-changed');
+    await settle();
+    assert.ok(document.activeElement === handbook(), 'Focus follows the handbook back into the Wikis panel');
+    q('#wm-toggle').focus();
+    wikiHomesState = [];
+    app.emit('pages-changed');
+    await settle();
+    assert.ok(document.activeElement === q('#wm-toggle'), 'Tree updates leave toolbar focus alone');
     assert(q('#wm-admin [data-wm-switch="native"] svg'));
     assert(q('#wm-admin [data-wm-action="appearance"] svg'));
     assert.equal(q('#wm-admin #wp-mem-appearance-control').textContent, '');

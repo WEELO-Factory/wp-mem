@@ -783,27 +783,57 @@ function wp_mem_commands_validate_date_range( $raw_from, $raw_to ) {
 }
 
 /**
- * Check whether the Team Wiki currently exposes at least one readable page to the signed-in user (#457).
+ * Return readable, usable wiki handbook destinations for the signed-in user (#457, #496).
  *
- * Reuses the permission-filtered Team Wiki index so empty-search recovery never directs
- * a viewer to an unconfigured, restricted, or empty wiki.
+ * Uses the shared server visibility resolver in tree.php when available, with a safe
+ * fallback to WP_Mem_Feature_38_Wiki::build_index() for isolated unit tests.
+ *
+ * @return array<int, array{id: int, title: string, kind: string, route: array{view: string, id: int}}>
+ */
+function wp_mem_commands_get_accessible_wiki_homes() {
+	if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) || ! function_exists( 'current_user_can' ) || ! current_user_can( 'read' ) ) {
+		return array();
+	}
+
+	if ( function_exists( 'wp_mem_tree_resolve_wiki_homes' ) ) {
+		return wp_mem_tree_resolve_wiki_homes();
+	}
+
+	$index = WP_Mem_Feature_38_Wiki::build_index();
+	if ( ! is_array( $index ) || empty( $index['totalPages'] ) || empty( $index['rootPageId'] ) ) {
+		return array();
+	}
+
+	return array(
+		array(
+			'id'    => (int) $index['rootPageId'],
+			'title' => (string) ( $index['rootTitle'] ?? 'Team Wiki' ),
+			'kind'  => 'legacy',
+			'route' => array(
+				'view' => 'wiki',
+				'id'   => 0,
+			),
+		),
+	);
+}
+
+/**
+ * Check whether the Team Wiki currently exposes at least one readable handbook to the signed-in user (#457, #496).
+ *
+ * Reuses the permission-filtered wiki destination resolver so empty-search recovery never
+ * directs a viewer to an unconfigured, restricted, or blank wiki.
  *
  * @return bool
  */
 function wp_mem_commands_has_accessible_wiki() {
-	if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) || ! function_exists( 'current_user_can' ) || ! current_user_can( 'read' ) ) {
-		return false;
-	}
-
-	$index = WP_Mem_Feature_38_Wiki::build_index();
-	return is_array( $index ) && ! empty( $index['totalPages'] );
+	return ! empty( wp_mem_commands_get_accessible_wiki_homes() );
 }
 
 /**
- * Build permission-safe empty-search recovery guidance and actions (#385, #418, #457).
+ * Build permission-safe empty-search recovery guidance and actions (#385, #418, #457, #496).
  *
  * Never reveals restricted counts or titles; only reflects items accessible to the viewer,
- * and offers Team Wiki browsing only when wiki content is actually accessible.
+ * and offers readable handbook destinations only when wiki content is actually accessible.
  *
  * @param array<string, mixed> $context Viewer context and applied filters.
  * @return array<string, mixed>
@@ -817,7 +847,40 @@ function wp_mem_commands_build_search_recovery( array $context ) {
 	$accessible_docs  = max( 0, (int) ( $context['accessibleDocs'] ?? 0 ) );
 	$accessible_dbs   = max( 0, (int) ( $context['accessibleDbs'] ?? 0 ) );
 	$can_create_page  = ! empty( $context['canCreatePage'] );
-	$can_browse_wiki  = $accessible_docs > 0 && ! empty( $context['canBrowseWiki'] );
+	$has_wiki_homes   = array_key_exists( 'wikiHomes', $context ) && is_array( $context['wikiHomes'] );
+	$raw_wiki_homes   = $has_wiki_homes ? $context['wikiHomes'] : array();
+	$wiki_homes       = array();
+	if ( $accessible_docs > 0 && $has_wiki_homes ) {
+		if ( function_exists( 'wp_mem_tree_normalize_wiki_homes' ) ) {
+			$wiki_homes = wp_mem_tree_normalize_wiki_homes( $raw_wiki_homes );
+		} else {
+			$seen_home_ids = array();
+			foreach ( $raw_wiki_homes as $home ) {
+				if ( ! is_array( $home ) ) {
+					continue;
+				}
+				$hid = isset( $home['id'] ) ? (int) $home['id'] : 0;
+				if ( $hid <= 0 || isset( $seen_home_ids[ $hid ] ) ) {
+					continue;
+				}
+				$seen_home_ids[ $hid ] = true;
+				$kind                  = 'legacy' === (string) ( $home['kind'] ?? '' ) ? 'legacy' : 'home';
+				$wiki_homes[]          = array(
+					'id'    => $hid,
+					'title' => trim( (string) ( $home['title'] ?? '' ) ) ?: 'Untitled',
+					'kind'  => $kind,
+					'route' => 'legacy' === $kind
+						? array( 'view' => 'wiki', 'id' => 0 )
+						: array( 'view' => 'read', 'id' => $hid ),
+				);
+			}
+		}
+	}
+	$can_browse_wiki  = $accessible_docs > 0 && (
+		$has_wiki_homes
+			? ! empty( $wiki_homes )
+			: ! empty( $context['canBrowseWiki'] )
+	);
 	$has_filters      = ( 'all' !== $type ) || $author > 0 || '' !== $from || '' !== $to;
 	$accessible_count = $accessible_docs + $accessible_dbs;
 
@@ -867,11 +930,34 @@ function wp_mem_commands_build_search_recovery( array $context ) {
 		);
 	}
 	if ( $can_browse_wiki ) {
-		$suggestions[] = array(
-			'id'      => 'browse-wiki',
-			'label'   => 'Check the team wiki',
-			'ability' => 'wp-mem/get-wiki-index',
-		);
+		if ( ! empty( $wiki_homes ) ) {
+			$offered_legacy = false;
+			foreach ( $wiki_homes as $home ) {
+				if ( 'legacy' === $home['kind'] ) {
+					if ( ! $offered_legacy ) {
+						$offered_legacy = true;
+						$suggestions[]  = array(
+							'id'      => 'browse-wiki',
+							'label'   => 'Check the team wiki',
+							'ability' => 'wp-mem/get-wiki-index',
+						);
+					}
+				} else {
+					$suggestions[] = array(
+						'id'      => 'browse-wiki-home:' . $home['id'],
+						'pageId'  => $home['id'],
+						'label'   => 'Open ' . $home['title'],
+						'ability' => 'wp-mem/get-document',
+					);
+				}
+			}
+		} else {
+			$suggestions[] = array(
+				'id'      => 'browse-wiki',
+				'label'   => 'Check the team wiki',
+				'ability' => 'wp-mem/get-wiki-index',
+			);
+		}
 	}
 	if ( $can_create_page ) {
 		$suggestions[] = array(
@@ -890,6 +976,7 @@ function wp_mem_commands_build_search_recovery( array $context ) {
 		'reason'          => $reason,
 		'accessibleCount' => $accessible_count,
 		'message'         => $message,
+		'wikiHomes'       => $wiki_homes,
 		'suggestions'     => $suggestions,
 	);
 }
@@ -1261,6 +1348,7 @@ function wp_mem_commands_rest_search( WP_REST_Request $request ) {
 		$can_create_page   = $page_type && ! empty( $page_type->cap->create_posts )
 			? current_user_can( $page_type->cap->create_posts )
 			: current_user_can( 'edit_pages' );
+		$wiki_homes          = $accessible_docs > 0 ? wp_mem_commands_get_accessible_wiki_homes() : array();
 		$payload['recovery'] = wp_mem_commands_build_search_recovery(
 			array(
 				'query'          => $query,
@@ -1271,14 +1359,25 @@ function wp_mem_commands_rest_search( WP_REST_Request $request ) {
 				'accessibleDocs' => $accessible_docs,
 				'accessibleDbs'  => wp_mem_commands_count_readable_dbs(),
 				'canCreatePage'  => $can_create_page,
-				'canBrowseWiki'  => $accessible_docs > 0 && wp_mem_commands_has_accessible_wiki(),
+				'canBrowseWiki'  => ! empty( $wiki_homes ),
+				'wikiHomes'      => $wiki_homes,
 			)
 		);
+
+		$suggested_wiki_ids = array();
+		foreach ( $wiki_homes as $wiki_home ) {
+			if ( 'home' === ( $wiki_home['kind'] ?? '' ) && ! empty( $wiki_home['id'] ) ) {
+				$suggested_wiki_ids[ (int) $wiki_home['id'] ] = true;
+			}
+		}
 
 		// A grant may have changed since the sidebar loaded. Use this request's readable documents.
 		$suggested = array();
 		foreach ( $page_cache as $page ) {
 			if ( ! in_array( $page->post_type, array( 'page', 'post' ), true ) || get_post_meta( $page->ID, '_wp_mem_db', true ) ) {
+				continue;
+			}
+			if ( isset( $suggested_wiki_ids[ (int) $page->ID ] ) ) {
 				continue;
 			}
 			// Don't recommend descendants of a locked wiki or another inaccessible branch.

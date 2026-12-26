@@ -271,8 +271,9 @@ if ( ! function_exists( 'wp_mem_shared_build_help_topics' ) ) {
 	function wp_mem_shared_build_help_topics( array $options = array() ): array {
 		$can_create         = ! empty( $options['canCreate'] );
 		$can_create_post    = ! empty( $options['canCreatePost'] );
-		$can_edit_pages     = array_key_exists( 'canEditPages', $options ) ? (bool) $options['canEditPages'] : $can_create;
-		$can_set_appearance = ! empty( $options['canSetAppearance'] );
+		$can_edit_pages      = array_key_exists( 'canEditPages', $options ) ? (bool) $options['canEditPages'] : $can_create;
+		$can_set_appearance  = ! empty( $options['canSetAppearance'] );
+		$has_accessible_wiki = ! empty( $options['hasAccessibleWiki'] );
 		$modules            = is_array( $options['modules'] ?? null ) ? $options['modules'] : array();
 		$platform           = array_key_exists( 'platform', $options )
 			? ( 'mac' === (string) $options['platform'] ? 'mac' : 'standard' )
@@ -309,6 +310,7 @@ if ( ! function_exists( 'wp_mem_shared_build_help_topics' ) ) {
 			'canCreatePost'          => $can_create_post,
 			'canEditPages'           => $can_edit_pages,
 			'canSetAppearance'       => $can_set_appearance,
+			'hasAccessibleWiki'      => $has_accessible_wiki,
 			'hasDatabases'           => empty( $modules ) || in_array( 'databases', $modules, true ),
 			'hasSharing'             => empty( $modules ) || in_array( 'sharing', $modules, true ),
 			'hasTransfer'            => empty( $modules ) || in_array( 'transfer', $modules, true ),

@@ -94,6 +94,29 @@ test('#471 help topics match identically between PHP get-workspace-help and JS b
             canCreatePost: true,
             canEditPages: true,
             canSetAppearance: true,
+            hasAccessibleWiki: true,
+            modules: [],
+            page: null,
+        },
+        {
+            label: 'editor without accessible wiki (standard)',
+            platform: 'standard',
+            canCreate: true,
+            canCreatePost: true,
+            canEditPages: true,
+            canSetAppearance: true,
+            hasAccessibleWiki: false,
+            modules: [],
+            page: null,
+        },
+        {
+            label: 'reader with accessible wiki (standard)',
+            platform: 'standard',
+            canCreate: false,
+            canCreatePost: false,
+            canEditPages: false,
+            canSetAppearance: true,
+            hasAccessibleWiki: true,
             modules: [],
             page: null,
         },
@@ -369,6 +392,14 @@ test('#471 help topics match identically between PHP get-workspace-help and JS b
         function wp_mem_account_check_current_user() {
             return !empty($GLOBALS['parity_case']['canSetAppearance']);
         }
+        function wp_mem_tree_resolve_wiki_homes($user_id = 0) {
+            if (empty($GLOBALS['parity_case']['hasAccessibleWiki'])) {
+                return [];
+            }
+            return [
+                ['id' => 900, 'title' => 'Engineering Handbook', 'kind' => 'home', 'route' => ['view' => 'read', 'id' => 900]],
+            ];
+        }
         function wp_mem_databases_can_edit_post($post) {
             return !empty($GLOBALS['parity_case']['page']['canEdit']);
         }
@@ -424,6 +455,7 @@ test('#471 help topics match identically between PHP get-workspace-help and JS b
             canCreatePost: c.canCreatePost,
             canEditPages: c.canEditPages,
             canSetAppearance: c.canSetAppearance,
+            hasAccessibleWiki: Boolean(c.hasAccessibleWiki),
             modules: c.modules,
             isMac: c.platform === 'mac',
             pageContext: page
