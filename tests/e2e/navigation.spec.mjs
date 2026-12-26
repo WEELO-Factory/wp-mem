@@ -452,6 +452,12 @@ test('#30 guides a reader from an empty workspace to shared pages without reveal
     await expect(dialog).toContainText('Team Wiki is unavailable');
     await expect(dialog).toContainText('Ask the page owner');
     await expect(results.getByRole('menuitem', { name: /wiki/i })).toHaveCount(0);
+
+    // The first grant arrives while Search is open and the sidebar is still empty.
+    await site.post(`/wp-mem/v1/sharing/pages/${handoff}/grants`, { user_id: 3, level: 'view' });
+    await search.fill('unmatched457');
+    await expect(results.getByRole('menuitem', { name: /Instructor handoff/ })).toBeVisible();
+    await expect(dialog).not.toContainText('Private Instructor Wiki');
     await search.press('Escape');
 
     await content.getByRole('button', { name: 'All databases' }).click();
@@ -459,7 +465,6 @@ test('#30 guides a reader from an empty workspace to shared pages without reveal
     await expect(content).not.toContainText(restricted);
     await expect(content.getByRole('button', { name: 'New database' })).toHaveCount(0);
 
-    await site.post(`/wp-mem/v1/sharing/pages/${handoff}/grants`, { user_id: 3, level: 'view' });
     await site.open(reader);
     await reloadWorkspace(reader);
     await expect(sidebarPanel(reader, 'Shared')).toContainText('Instructor handoff');

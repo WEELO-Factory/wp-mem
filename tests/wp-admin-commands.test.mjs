@@ -1514,6 +1514,10 @@ test('#35 empty-search recovery offers broadening, accessible browsing, and perm
     const fresh = [{ id: 12, title: 'Still readable' }];
     afterRevoke.serverRecovery.suggestedPages = fresh;
     assert.deepEqual(buildSearchRecovery(afterRevoke).suggestedPages, fresh);
+    // The first grant can arrive after the sidebar reported an empty workspace.
+    const firstGrant = buildSearchRecovery({ ...afterRevoke, workspaceEmpty: true });
+    assert.equal(firstGrant.reason, 'query_no_match');
+    assert.deepEqual(firstGrant.suggestedPages, fresh);
 
     // Verify PHP recovery helper matches permission boundaries.
     const file = fileURLToPath(new URL('../includes/commands.php', import.meta.url));
