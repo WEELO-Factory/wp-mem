@@ -551,6 +551,7 @@ test('#470 PHP enqueues register wp-mem-helpers and declare it as a dependency f
 	function wp_add_inline_style() {}
 	function wp_json_encode($v) { return json_encode($v); }
 	function wp_date($f) { return '2026-12-26'; }
+	function wp_mem_version() { return '0.0.16'; }
 	function is_admin() { return true; }
 	function is_user_logged_in() { return true; }
 	function current_user_can() { return true; }
