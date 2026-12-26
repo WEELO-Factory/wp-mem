@@ -46,11 +46,17 @@ export function shouldRenderWikiHomeIndex(page) {
  * Ordinary pages that only carry `canManageHome` (so editors see Turn into wiki)
  * do not render an empty review status bar.
  *
- * @param {{ isRoot?: boolean, inWiki?: boolean, category?: string|null, reviewStatus?: string|null }|null|undefined} wiki
+ * @param {{ isRoot?: boolean, inWiki?: boolean, rootPageId?: number, category?: string|null, section?: string|null, reviewStatus?: string|null }|null|undefined} wiki
+ * @param {{ rootPageId?: number, tab?: string }|null} [origin] Inventory from which the reader opened the page.
  * @returns {boolean}
  */
-export function shouldShowWikiStatusBar(wiki) {
-	return Boolean(wiki && (wiki.isRoot || wiki.inWiki || wiki.category || wiki.reviewStatus));
+export function shouldShowWikiStatusBar(wiki, origin) {
+	if (!wiki) return false;
+	if (wiki.isRoot || wiki.inWiki || wiki.category || wiki.section || wiki.reviewStatus) return true;
+	// Legacy Home omits uncategorized pages. Their inventory rows still open
+	// the original document, where editors can make the first review.
+	return Boolean(wiki.rootPageId && wiki.rootPageId === origin?.rootPageId &&
+		(origin.tab === 'all_pages' || origin.tab === 'owned'));
 }
 
 /**

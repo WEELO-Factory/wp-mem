@@ -80,6 +80,7 @@ function apply_filters($tag, $value) { return $value; }
 function __($text) { return $text; }
 function absint($val) { return abs((int) $val); }
 function sanitize_key($val) { return preg_replace('/[^a-z0-9_\\-]/', '', strtolower((string) $val)); }
+function wp_strip_all_tags($val) { return strip_tags((string) $val); }
 function sanitize_text_field($val) { return trim(strip_tags((string) $val)); }
 function sanitize_textarea_field($val) { return trim(strip_tags((string) $val)); }
 function is_wp_error($thing) { return $thing instanceof WP_Error; }
@@ -582,6 +583,7 @@ test('#38 PHP nested wiki homes, restricted homes/ancestors, and legacy curated 
         update_post_meta(400, '_wp_mem_wiki_home', 1);
 
         $legacy_idx = WP_Mem_Feature_38_Wiki::build_index(100, 3);
+        $filtered = WP_Mem_Feature_38_Wiki::build_index(100, 3, ['view' => 'all_pages', 'query' => 'Uncategorized Legacy']);
         $reader_homes = WP_Mem_Feature_38_Wiki::get_readable_homes(3);
         $company_for_reader = WP_Mem_Feature_38_Wiki::build_index(200, 3);
         $sub_for_reader = WP_Mem_Feature_38_Wiki::build_index(202, 3);
@@ -602,6 +604,9 @@ test('#38 PHP nested wiki homes, restricted homes/ancestors, and legacy curated 
         echo json_encode([
             'legacyIncludeUncat' => $legacy_idx['includeUncategorized'],
             'legacyTotal' => $legacy_idx['totalPages'],
+            'filteredGuides' => $filtered['sectionDefinitions'][0]['count'],
+            'availableGuides' => $filtered['availableSections'][0]['count'],
+            'legacyMember' => WP_Mem_Feature_38_Wiki::get_page_review_context($GLOBALS['test_posts'][102], 3),
             'legacyGuideIds' => array_column($legacy_idx['sections']['guides'], 'id'),
             'readerHomeIds' => array_column($reader_homes, 'id'),
             'companyReaderEntryIds' => array_column($company_for_reader['sections']['uncategorized'], 'id'),
@@ -635,6 +640,14 @@ test('#38 PHP nested wiki homes, restricted homes/ancestors, and legacy curated 
     // Legacy curated root excludes uncategorized child.
     assert.equal(result.legacyIncludeUncat, false);
     assert.equal(result.legacyTotal, 1);
+    assert.equal(result.filteredGuides, 0);
+    assert.equal(result.availableGuides, 1);
+    assert.equal(result.legacyMember.rootPageId, 100);
+    assert.equal(result.legacyMember.canReview, false);
+    assert.equal(shouldShowWikiStatusBar(result.legacyMember), false);
+    assert.equal(shouldShowWikiStatusBar(result.legacyMember, { rootPageId: 100, tab: 'all_pages' }), true);
+    assert.equal(shouldShowWikiStatusBar(result.legacyMember, { rootPageId: 100, tab: 'owned' }), true);
+    assert.equal(shouldShowWikiStatusBar(result.legacyMember, { rootPageId: 300, tab: 'owned' }), false);
     assert.deepEqual(result.legacyGuideIds, [101]);
 
     // Reader discovers readable legacy + readable explicit homes (sorted by menu_order, title, ID), never locked/private homes.

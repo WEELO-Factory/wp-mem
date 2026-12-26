@@ -100,6 +100,12 @@ mcp_call( 'set-wiki-root', array( 'rootPageId' => $legacy_root_id ) );
 $legacy_index = mcp_call( 'get-wiki-index', array( 'rootPageId' => $legacy_root_id ) );
 mcp_assert( false === $legacy_index['includeUncategorized'] && 1 === $legacy_index['totalPages'], '#38 (#492) legacy configured root keeps curated index until opted in' );
 mcp_assert( empty( $legacy_index['sections']['uncategorized'] ), '#38 (#492) legacy curated root excludes uncategorized descendants' );
+$legacy_inventory = mcp_call( 'get-wiki-index', array( 'rootPageId' => $legacy_root_id, 'view' => 'all_pages' ) );
+mcp_assert( in_array( $legacy_uncat_id, array_column( $legacy_inventory['items'], 'id' ), true ), '#38 (#497) inventory includes uncategorized pages on a curated root' );
+wp_set_current_user( 3 );
+$legacy_member = mcp_call( 'get-document', array( 'pageId' => $legacy_uncat_id ) );
+mcp_assert( $legacy_root_id === $legacy_member['wiki']['rootPageId'] && ! $legacy_member['wiki']['canReview'], '#38 (#497) opening an inventory-only page preserves its readable root and reader permissions' );
+wp_set_current_user( 1 );
 
 // ---------------------------------------------------------------------------
 // 3. Turn an ordinary page into a wiki home (preserve ID, URL, blocks, hierarchy, revisions, ownership, permissions)
