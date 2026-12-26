@@ -1372,7 +1372,14 @@ mcp_assert( count( $split_labels_491 ) === substr_count( $split_admin_491['html'
 
 // Backlinks markup is skipped by the outer scanner but can still occur in a
 // retained custom label. Scrubbing it must never manufacture a destination.
-$inner_491 = sprintf( '<aside class="wp-mem-backlinks"><a href="/icons/budget-491.png">nested pointer</a><a href="/?page_id=%1$d">old pointer</a><a href="#/read/%1$d" data-type="page" data-id="%1$d">entity pointer</a><a href="/guide/">safe pointer</a></aside>', $attr_target );
+$inner_491 = sprintf(
+	'<aside class="wp-mem-backlinks"><a href="/icons/budget-491.png">nested pointer</a><a href="/?page_id=%1$d">old pointer</a>'
+	. '<a href="#/read/%1$d" data-type="page" data-id="%1$d">entity pointer</a>'
+	. '<a href="index.php?page_id=%1$d">relative pointer</a><a href="./index.php?tab=1&amp;page_id=%1$d#notes">query pointer</a>'
+	. '<a href="index.php?filter=two words&amp;page_id=%1$d">filter pointer</a><a href="admin.php?page=wp-mem#/read/%1$d">relative route</a>'
+	. '<a href="../index.php?wp_mem_page=%1$d">workspace pointer</a><a href="/guide/">safe pointer</a></aside>',
+	$attr_target
+);
 $inner_only_491 = wp_mem_feature_24_protect_link_attributes( $inner_491, get_post( $attr_target ) );
 mcp_assert( 1 === substr_count( $inner_only_491, 'href=' ) && str_contains( $inner_only_491, 'href="/guide/"' ) && str_contains( $inner_only_491, 'nested pointer' ), '#491 scrubbing inner markup removes the sensitive destination without retargeting it or unrelated links' );
 $nested_491 = str_replace( '/budget-491/', '/budget-491/#block-notes', $open_491 ) . 'outer pointer' . $inner_491 . '</a>';
@@ -1389,8 +1396,38 @@ $percent_saved_491 = get_post( $percent_src_491 )->post_content;
 mcp_assert( ! preg_match( '/Ops|notes/i', $percent_saved_491 ) && str_contains( $percent_saved_491, 'alt="Overview"' ) && str_contains( $percent_saved_491, '?page_id=' . $percent_target_491 ), '#491 wider saves mask URL-encoded literal escapes in current and previous titles, including fragments' );
 mcp_assert( str_contains( wp_mem_feature_24_resolve_inline_links_html( $percent_491, 1 ), 'src="/Ops%252Fplan.jpg"' ), '#491 authorized reads keep the original image with literal percent escapes' );
 
+// Route actions and page IDs are structural even if they coincide with a title or slug.
+$route_target_491 = $blocks_make_page( 'Read', '', 'private' );
+wp_update_post( array( 'ID' => $route_target_491, 'post_name' => 'edit' ) );
+$number_target_491 = $blocks_make_page( 'Numeric route', '', 'private' );
+wp_update_post( array( 'ID' => $number_target_491, 'post_title' => (string) $number_target_491 ) );
+$routes_491 = array(
+	'#/read/' . $route_target_491,
+	admin_url( 'admin.php?page=wp-mem' ) . '#/edit/' . $route_target_491,
+	'#/read/' . $number_target_491,
+);
+$route_html_491 = '';
+foreach ( $routes_491 as $route_491 ) {
+	$route_html_491 .= '<a href="' . esc_attr( $route_491 ) . '">route pointer</a> ';
+}
+$route_html_491 .= '<a href="index.php?page_id=' . $attr_target . '#notes">plain pointer</a>';
+$route_src_491 = $blocks_make_page( 'Workspace action links', '<!-- wp:html -->' . $route_html_491 . '<!-- /wp:html -->' );
+$route_saved_491 = get_post( $route_src_491 )->post_content;
+$route_admin_491 = mcp_call( 'get-document', array( 'pageId' => $route_src_491 ) );
+foreach ( $routes_491 as $route_491 ) {
+	mcp_assert( str_contains( $route_saved_491, $route_491 ) && str_contains( $route_admin_491['html'], $route_491 ), '#491 wider saves keep the workspace action and page ID for authorized readers' );
+}
+mcp_assert( ! str_contains( $route_saved_491, 'index.php?' ) && str_contains( $route_saved_491, '?page_id=' . $attr_target . '#notes' ), '#491 an ordinary relative page link uses its canonical ID and keeps a safe fragment' );
+foreach ( array( 'index.php?page_id=' . $attr_target . '0', 'https://other.example/index.php?page_id=' . $attr_target, '//other.example/?page_id=' . $attr_target, 'index.php?other=' . $attr_target ) as $unrelated_491 ) {
+	mcp_assert( ! wp_mem_feature_24_is_target_url( $unrelated_491, $attr_target ), '#491 similar IDs, unrelated parameters and other origins are not the private page' );
+}
+
 wp_set_current_user( 3 );
 // Direct rendering also covers older content saved before the visibility change.
+$route_doc_491 = mcp_call( 'get-document', array( 'pageId' => $route_src_491 ) );
+foreach ( array( wp_mem_feature_24_resolve_inline_links_html( $route_html_491, 3 ), $route_doc_491['html'] ) as $html_491 ) {
+	mcp_assert( ! str_contains( $html_491, 'href=' ) && 3 === substr_count( $html_491, 'route pointer' ) && str_contains( $html_491, 'plain pointer' ), '#491 denied readers receive the custom text without the workspace or relative destinations' );
+}
 $nested_doc_491 = mcp_call( 'get-document', array( 'pageId' => $nested_src_491 ) );
 foreach ( array( wp_mem_feature_24_resolve_inline_links_html( $nested_491, 3 ), $nested_doc_491['html'] ) as $html_491 ) {
 	mcp_assert( ! preg_match( '/page_id=|budget-491/i', $html_491 ) && str_contains( $html_491, 'nested pointer' ) && str_contains( $html_491, '/guide/' ), '#491 denied readers get no restricted destination through nested links' );

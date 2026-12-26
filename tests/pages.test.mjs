@@ -2317,6 +2317,34 @@ test('#24 literal percent escapes in titles survive URL encoding when matching a
     assert.deepEqual(matchingPrivateAttributes(['%2F'], ['https://example.org/a.jpg', '/%252F.jpg']), [false, true]);
 });
 
+test('#24 saving a restricted page link separates workspace route syntax from its private text (#491)', () => {
+    const saved = execFileSync('php', ['-r', `
+        define('ABSPATH', __DIR__ . '/');
+        class WP_Post {
+            public $ID = 7, $post_type = 'page', $post_status = 'private', $post_author = 1, $post_password = '';
+            public $post_title = 'Read', $post_name = 'edit';
+        }
+        function get_post($id) { return 7 === $id ? new WP_Post() : null; }
+        function wp_mem_feature_24_source_has_wider_audience() { return true; }
+        function wp_parse_url($url, $component = -1) { return parse_url($url, $component); }
+        function home_url($path) { return 'https://example.org' . $path; }
+        function add_query_arg($key, $id, $url) { return $url . '?' . $key . '=' . $id; }
+        function wp_strip_all_tags($text) { return strip_tags($text); }
+        function absint($value) { return abs((int) $value); }
+        function esc_url($url) { return $url; }
+        require 'includes/features/24.php';
+        $data = ['post_type' => 'page', 'post_status' => 'publish', 'post_content' => stream_get_contents(STDIN)];
+        echo wp_mem_feature_24_protect_saved_links($data, [])['post_content'];
+    `], {
+        input: ['#/read/7', '/wp-admin/admin.php?page=wp-mem#/edit/7', '/edit/#/read/7', '#/edit/7?title=Read', '/edit/#notes']
+            .map(href => `<a data-type="page" data-id="7" href="${href}">pointer</a>`).join(' '),
+        encoding: 'utf8',
+    });
+    assert.deepEqual([...saved.matchAll(/href="([^"]+)"/g)].map(match => match[1]), [
+        '#/read/7', '/wp-admin/admin.php?page=wp-mem#/edit/7', '#/read/7', '#/edit/7', 'https://example.org/?page_id=7#notes',
+    ]);
+});
+
 test('#24 only the saved outer link can retain a private page destination (#491)', () => {
     // Supply tag attributes directly. The Abilities tests exercise core's HTML parser.
     const result = execFileSync('php', ['-r', `
@@ -2330,6 +2358,13 @@ test('#24 only the saved outer link can retain a private page destination (#491)
             private $tags = [
                 ['href' => '/?page_id=7'],
                 ['href' => '/files/Budget%20plan.pdf'],
+                ['href' => 'index.php?page_id=7'],
+                ['href' => './index.php?view=full&page_id=7#notes'],
+                ['href' => '../index.php?wp_mem_page=7'],
+                ['href' => 'index.php?filter=two words&page_id=7'],
+                ['href' => 'admin.php?page=wp-mem#/read/7'],
+                ['href' => 'index.php?page_id=71'],
+                ['href' => 'https://elsewhere.example/index.php?page_id=7'],
                 ['href' => '/guide/'],
             ];
             function next_tag() { return isset($this->tags[++$this->index]); }
@@ -2346,13 +2381,16 @@ test('#24 only the saved outer link can retain a private page destination (#491)
             wp_mem_feature_24_protect_link_attributes('<a>', $target),
         ]);
     `], { encoding: 'utf8' });
-    assert.deepEqual(JSON.parse(result), [['/?page_id=7', '/guide/'], ['/guide/']]);
+    const safe = ['index.php?page_id=71', 'https://elsewhere.example/index.php?page_id=7', '/guide/'];
+    assert.deepEqual(JSON.parse(result), [['/?page_id=7', ...safe], safe]);
 });
 
 test('#24 a bare target slug is masked while custom prose mentioning it stays readable (#491)', () => {
     const open = '<a data-type="page" data-id="7">';
     const rendered = renderPrivateLinkAsVisitor(`${open}BUDGET-491</a> ${open}Compare /budget-491 options</a>`);
     assert.equal(rendered.replace(/<[^>]+>/g, ''), 'Restricted page Compare /budget-491 options');
+    assert.match(renderPrivateLinkAsVisitor(open + 'Compare index.php?page_id=7 options</a>'), /Compare index\.php\?page_id=7 options/);
+    assert.match(renderPrivateLinkAsVisitor(open + 'index.php?page_id=7</a>'), /Restricted page/);
 });
 
 test('#24 an unclosed private link masks the entire label across inline markup (#491)', () => {

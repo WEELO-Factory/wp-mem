@@ -1047,20 +1047,55 @@ if ( ! function_exists( 'wp_mem_feature_24_extract_fragment' ) ) {
 	}
 }
 
-if ( ! function_exists( 'wp_mem_feature_24_is_workspace_hash_route' ) ) {
+if ( ! function_exists( 'wp_mem_feature_24_workspace_route_parts' ) ) {
 	/**
-	 * Check whether an href is an explicit workspace reader hash route (`#/read/{id}`).
+	 * Separate the workspace action and ID from the surrounding URL text.
 	 *
-	 * @param string $href Candidate href string.
-	 * @return bool
+	 * @param string $href      Candidate link.
+	 * @param int    $target_id Expected page ID.
+	 * @return array{base:string,route:string,suffix:string}|null
 	 */
-	function wp_mem_feature_24_is_workspace_hash_route( $href ) {
-		$href = trim( (string) $href );
-		if ( 1 === preg_match( '~^#/(?:read|edit)/[1-9]\d*(?:$|[/?#])~', $href ) ) {
-			return true;
+	function wp_mem_feature_24_workspace_route_parts( $href, $target_id ) {
+		$href = trim( $href );
+		if ( ! preg_match( '~^([^#]*)(#/(?:read|edit)/([1-9]\d*))(?=$|[/?#])~', $href, $match ) || (int) $match[3] !== (int) $target_id ) {
+			return null;
 		}
-		$fragment = function_exists( 'wp_parse_url' ) ? wp_parse_url( $href, PHP_URL_FRAGMENT ) : null;
-		return is_string( $fragment ) && 1 === preg_match( '~^/(?:read|edit)/[1-9]\d*(?:$|[/?#])~', $fragment );
+		return array(
+			'base'   => $match[1],
+			'route'  => $match[2],
+			'suffix' => substr( $href, strlen( $match[0] ) ),
+		);
+	}
+}
+
+if ( ! function_exists( 'wp_mem_feature_24_page_reference_url' ) ) {
+	/**
+	 * The page resolver accepts query-only and hash-only references. Give it
+	 * those same references for document-relative URLs like index.php?page_id=7.
+	 * Keep absolute and network-path URLs intact for its origin checks.
+	 *
+	 * @param string $href Link, URL label or image source.
+	 * @return string
+	 */
+	function wp_mem_feature_24_page_reference_url( $href ) {
+		$href = trim( $href );
+		if ( '' === $href || '/' === $href[0] || false === strpbrk( $href, '?#' ) || str_contains( $href, '\\' ) ) {
+			return $href;
+		}
+		$parts = function_exists( 'wp_parse_url' ) ? wp_parse_url( $href ) : parse_url( $href );
+		if ( ! isset( $parts['path'] ) || isset( $parts['scheme'] ) || isset( $parts['host'] ) ) {
+			return $href;
+		}
+		if ( isset( $parts['fragment'] ) && preg_match( '~^/(?:read|edit)/[1-9]\d*(?:$|[/?#])~', $parts['fragment'] ) ) {
+			return '#' . $parts['fragment'];
+		}
+		if ( isset( $parts['query'] ) ) {
+			parse_str( $parts['query'], $query );
+			if ( isset( $query['page_id'] ) || isset( $query['wp_mem_page'] ) ) {
+				return '?' . $parts['query'];
+			}
+		}
+		return $href;
 	}
 }
 
@@ -1098,7 +1133,7 @@ if ( ! function_exists( 'wp_mem_feature_24_resolve_anchor_target' ) ) {
 		}
 
 		if ( '' !== $href && function_exists( 'wp_mem_feature_25_resolve_url_to_page_info' ) ) {
-			return wp_mem_feature_25_resolve_url_to_page_info( $href );
+			return wp_mem_feature_25_resolve_url_to_page_info( wp_mem_feature_24_page_reference_url( $href ) );
 		}
 
 		return $not_page;
@@ -1160,7 +1195,9 @@ if ( ! function_exists( 'wp_mem_feature_24_is_generated_label' ) ) {
 			}
 		}
 
-		return wp_mem_feature_24_is_target_url( $plain_label, $target_id );
+		// A phrase mentioning a URL is custom prose. Actual href and src
+		// attributes can contain spaces in a path or a query value.
+		return ! preg_match( '/\s/u', $plain_label ) && wp_mem_feature_24_is_target_url( $plain_label, $target_id );
 	}
 }
 
@@ -1168,20 +1205,28 @@ if ( ! function_exists( 'wp_mem_feature_24_is_target_url' ) ) {
 	/**
 	 * Check a stand-alone URL or path against the linked page.
 	 *
-	 * @param string $plain_label Possible URL.
-	 * @param int    $target_id   Target page ID.
+	 * @param string $url       Possible URL.
+	 * @param int    $target_id Target page ID.
 	 * @return bool
 	 */
-	function wp_mem_feature_24_is_target_url( $plain_label, $target_id ) {
-		if ( $target_id > 0 && 1 === preg_match( '~^(?:https?://|/|(?:\?|#/(?:read|edit)/))\S+$~i', $plain_label ) ) {
-			if ( function_exists( 'wp_mem_feature_25_resolve_url_to_page_info' ) ) {
-				$resolved = wp_mem_feature_25_resolve_url_to_page_info( $plain_label );
-				return $resolved['is_internal_page'] && (int) $resolved['page_id'] === (int) $target_id;
-			}
-			return false !== stripos( $plain_label, 'page_id=' . $target_id );
+	function wp_mem_feature_24_is_target_url( $url, $target_id ) {
+		$url = wp_mem_feature_24_page_reference_url( $url );
+		if ( $target_id <= 0 || ! preg_match( '~^(?:https?://|/|\?|#/(?:read|edit)/)~i', $url ) ) {
+			return false;
+		}
+		if ( function_exists( 'wp_mem_feature_25_resolve_url_to_page_info' ) ) {
+			$resolved = wp_mem_feature_25_resolve_url_to_page_info( $url );
+			return $resolved['is_internal_page'] && (int) $resolved['page_id'] === (int) $target_id;
 		}
 
-		return false;
+		// In standalone CLI tests there is no site origin or permalink resolver.
+		$parts = parse_url( $url );
+		if ( ! is_array( $parts ) || isset( $parts['host'] ) || isset( $parts['scheme'] ) ) {
+			return false;
+		}
+		parse_str( $parts['query'] ?? '', $query );
+		$id = $query['wp_mem_page'] ?? $query['page_id'] ?? null;
+		return ( is_numeric( $id ) && (int) $id === (int) $target_id ) || null !== wp_mem_feature_24_workspace_route_parts( $url, $target_id );
 	}
 }
 
@@ -1260,7 +1305,7 @@ if ( ! function_exists( 'wp_mem_feature_24_resolve_inline_links_html' ) ) {
 					$updated_open = $open_tag;
 
 					// Keep explicit workspace hash links as-is; refresh other internal URLs to survive moves.
-					if ( ! wp_mem_feature_24_is_workspace_hash_route( $href ) ) {
+					if ( null === wp_mem_feature_24_workspace_route_parts( $href, $target_id ) ) {
 						$fragment   = wp_mem_feature_24_extract_fragment( $href );
 						$target_url = (string) get_permalink( $readable ) . $fragment;
 						if ( '' !== $target_url ) {
@@ -1419,21 +1464,26 @@ if ( ! function_exists( 'wp_mem_feature_24_protect_saved_links' ) ) {
 				$updated_open = $open_tag;
 				$changed      = false;
 
-				// Only the saved outer link can receive a page destination.
-				$wider     = wp_mem_feature_24_source_has_wider_audience( $source_snapshot, $target, $audience_override );
-				$workspace = wp_mem_feature_24_is_workspace_hash_route( $href );
-				$fragment  = wp_mem_feature_24_extract_fragment( $href );
-				$retained  = $workspace ? $href : $fragment;
-				if ( $wider && '' !== $retained && wp_mem_feature_24_attribute_has_label( $retained, wp_mem_feature_24_generated_labels( $target ) ) ) {
-					$workspace = false;
-					$fragment  = '';
-				}
-				if ( ! $workspace ) {
-					$safe_url = add_query_arg( 'page_id', (int) $target->ID, home_url( '/' ) ) . $fragment;
-					if ( $href !== $safe_url ) {
-						$updated_open = wp_mem_feature_24_replace_anchor_href( $updated_open, $safe_url );
-						$changed      = true;
+				// Keep the canonical destination separate from text that may
+				// contain private labels. A title can itself be "Read" or the ID.
+				$wider = wp_mem_feature_24_source_has_wider_audience( $source_snapshot, $target, $audience_override );
+				$route = wp_mem_feature_24_workspace_route_parts( $href, $target->ID ) ?? array(
+					'base'   => '',
+					'route'  => add_query_arg( 'page_id', (int) $target->ID, home_url( '/' ) ),
+					'suffix' => wp_mem_feature_24_extract_fragment( $href ),
+				);
+				if ( $wider && ( '' !== $route['base'] || '' !== $route['suffix'] ) ) {
+					$labels = wp_mem_feature_24_generated_labels( $target );
+					foreach ( array( 'base', 'suffix' ) as $part ) {
+						if ( '' !== $route[ $part ] && wp_mem_feature_24_attribute_has_label( $route[ $part ], $labels ) ) {
+							$route[ $part ] = '';
+						}
 					}
+				}
+				$safe_url = $route['base'] . $route['route'] . $route['suffix'];
+				if ( $href !== $safe_url ) {
+					$updated_open = wp_mem_feature_24_replace_anchor_href( $updated_open, $safe_url );
+					$changed      = true;
 				}
 
 				$next_inner = $inner_html;
