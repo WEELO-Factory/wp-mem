@@ -1,15 +1,26 @@
-import { useEffect, useLayoutEffect, useRef, useState } from '@wordpress/element';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from '@wordpress/element';
 import { Button, Card, CardBody, CardHeader, Flex, Notice, SelectControl, TextControl } from '@wordpress/components';
 import { page as pageIcon } from '@wordpress/icons';
-import { Loading, post, useResource, useWorkspace } from './ui.jsx';
+import { Loading, post, query, useResource, useWorkspace } from './ui.jsx';
 import {
-    WIKI_SECTIONS,
     canConfigureWikiRoot,
     wikiEmptyNotice,
     wikiNoteLabel,
     wikiReviewedSummary,
     wikiStatusLabel,
 } from './wiki.mjs';
+import {
+    DEFAULT_WIKI_STATE,
+    WIKI_TABS,
+    nextWikiTabForKey,
+    normalizeWikiState,
+    reconcileWikiPagination,
+    wikiHomeChoices,
+    wikiInventoryQueryParams,
+    wikiOwnerLabel,
+    wikiSectionChoices,
+} from './wiki-inventory.mjs';
+import { WikiInventory } from './wiki-inventory.jsx';
 
 function WikiRow({ item, busy, note, onNoteChange, onReview, onOpen }) {
     return (
@@ -25,6 +36,10 @@ function WikiRow({ item, busy, note, onNoteChange, onReview, onOpen }) {
                     <span>{Array.isArray(item.path) ? item.path.join(' / ') : ''}</span>
                 </Flex>
                 <p>
+                    <span>
+                        <strong>Owner:</strong> {wikiOwnerLabel(item)}
+                    </span>
+                    {' · '}
                     {wikiReviewedSummary(item)}
                     {item.reviewNote ? ` · ${item.reviewNote}` : ''}
                 </p>
@@ -66,26 +81,63 @@ function WikiRow({ item, busy, note, onNoteChange, onReview, onOpen }) {
     );
 }
 
+function initialStateFromRoute(route) {
+    if (route?.wikiState) {
+        return normalizeWikiState(route.wikiState);
+    }
+    const routeRoot = Number(route?.id || 0);
+    return normalizeWikiState({
+        ...DEFAULT_WIKI_STATE,
+        ...(routeRoot > 0 ? { rootPageId: routeRoot } : {}),
+    });
+}
+
 export function Wiki() {
-    const { app, tree, revision, open } = useWorkspace();
-    const index = useResource('/wiki/index', revision);
+    const { app, route, tree, revision, open, compact } = useWorkspace();
+    const [wikiState, setWikiState] = useState(() => initialStateFromRoute(route));
+    const [localRefresh, setLocalRefresh] = useState(0);
     const [notes, setNotes] = useState({});
-    const [selectedRoot, setSelectedRoot] = useState('0');
+    const [rootDraft, setRootDraft] = useState(null);
     const [busyKey, setBusyKey] = useState('');
     const [feedback, setFeedback] = useState('');
     const containerRef = useRef();
+    const tabRefs = useRef({});
     const pendingFocusRef = useRef(null);
 
+    // Re-hydrate view state when navigating back to Wiki or switching to a specific wiki route.
+    useEffect(() => {
+        setWikiState(initialStateFromRoute(route));
+        setLocalRefresh((n) => n + 1);
+    }, [route.generation]);
+
+    const indexPath = useMemo(() => {
+        if (wikiState.tab === 'home') {
+            return wikiState.rootPageId > 0
+                ? query('/wiki/index', { root_page_id: wikiState.rootPageId })
+                : '/wiki/index';
+        }
+        return query('/wiki/index', wikiInventoryQueryParams(wikiState));
+    }, [wikiState]);
+
+    const index = useResource(indexPath, revision + localRefresh, 0, true);
     const data = index.data;
     const canConfigureRoot = canConfigureWikiRoot(app.config);
 
+    const updateWikiState = useCallback(
+        (nextRaw) => {
+            const normalized = normalizeWikiState(nextRaw);
+            setWikiState(normalized);
+            app.syncWikiState?.(normalized);
+        },
+        [app]
+    );
+
     useEffect(() => {
         if (!data) return;
-        setSelectedRoot(String(data.rootPageId || 0));
         setNotes((prev) => {
             const next = { ...prev };
-            for (const { key } of WIKI_SECTIONS) {
-                for (const item of data.sections?.[key] || []) {
+            for (const sectionEntries of Object.values(data.sections || {})) {
+                for (const item of sectionEntries || []) {
                     if (!(item.id in next)) {
                         next[item.id] = item.reviewNote || '';
                     }
@@ -94,6 +146,15 @@ export function Wiki() {
             return next;
         });
     }, [data]);
+
+    // Reconcile server-clamped pagination back into React state and persisted browser history (#497).
+    useEffect(() => {
+        if (index.pending || !data || wikiState.tab === 'home') return;
+        const reconciled = reconcileWikiPagination(wikiState, data);
+        if (reconciled !== wikiState) {
+            updateWikiState(reconciled);
+        }
+    }, [index.pending, data, wikiState, updateWikiState]);
 
     useLayoutEffect(() => {
         const target = pendingFocusRef.current;
@@ -113,11 +174,59 @@ export function Wiki() {
         }
     }, [data, busyKey]);
 
+    const openWikiPage = useCallback(
+        (pageId) => {
+            const reconciled = reconcileWikiPagination(wikiState, data);
+            const effectiveOrigin = normalizeWikiState({
+                ...reconciled,
+                rootPageId: reconciled.rootPageId || Number(data?.rootPageId || 0),
+            });
+            app.syncWikiState?.(effectiveOrigin);
+            app.go('read', pageId, { wikiOrigin: effectiveOrigin });
+        },
+        [app, wikiState, data]
+    );
+
+    const submitReview = useCallback(
+        async (pageId, status) => {
+            setBusyKey(`${pageId}:${status}`);
+            setFeedback('');
+            pendingFocusRef.current = { kind: 'review', pageId, status };
+            try {
+                const result = await post(app, `/wiki/pages/${pageId}/review`, {
+                    status,
+                    note: notes[pageId] ?? '',
+                    root_page_id: Number(data?.rootPageId || wikiState.rootPageId || 0),
+                });
+                if (wikiState.tab === 'home' && result?.index) {
+                    index.update(() => result.index);
+                    const nextNotes = { ...notes };
+                    for (const sectionEntries of Object.values(result.index.sections || {})) {
+                        for (const entry of sectionEntries || []) {
+                            if (entry.id === pageId) {
+                                nextNotes[pageId] = entry.reviewNote || '';
+                            }
+                        }
+                    }
+                    setNotes(nextNotes);
+                } else {
+                    setLocalRefresh((n) => n + 1);
+                }
+                setFeedback('Review status updated.');
+            } catch (error) {
+                setFeedback(error.message || 'Could not update wiki review status.');
+            } finally {
+                setBusyKey('');
+            }
+        },
+        [app, data?.rootPageId, index, notes, wikiState.rootPageId, wikiState.tab]
+    );
+
     if (!data) {
         return <Loading resource={index} />;
     }
 
-    const empty = wikiEmptyNotice(data, open);
+    const empty = wikiState.tab === 'home' ? wikiEmptyNotice(data, open) : null;
     const pages = (tree.data?.pages || []).filter((item) => item.postType !== 'post');
     const rootOptions = [
         { label: '— Select root page —', value: '0' },
@@ -127,15 +236,37 @@ export function Wiki() {
         })),
     ];
 
+    const readableHomes = wikiHomeChoices(data);
+    const homeSections = wikiSectionChoices(data);
+    const activeRootId = Number(data.rootPageId || 0);
+    const selectedRoot = rootDraft ?? String(data.configuredRootPageId || 0);
+    const showHomeSwitcher = readableHomes.length > 1 || (activeRootId === 0 && readableHomes.length > 0);
+    const homeSwitcherOptions = [
+        ...(activeRootId === 0 ? [{ label: '— Choose a wiki —', value: '0' }] : []),
+        ...readableHomes.map((home) => ({
+            label: home.title,
+            value: String(home.id),
+        })),
+    ];
+
     const saveRoot = async () => {
         setBusyKey('root');
         setFeedback('');
         pendingFocusRef.current = { kind: 'root' };
         try {
-            const result = await post(app, '/wiki/root', { root_page_id: Number(selectedRoot || 0) });
-            if (result?.index) {
+            const nextRootId = Number(selectedRoot || 0);
+            const result = await post(app, '/wiki/root', { root_page_id: nextRootId });
+            setRootDraft(null);
+            if (wikiState.tab === 'home' && result?.index) {
                 index.update(() => result.index);
+            } else {
+                setLocalRefresh((n) => n + 1);
             }
+            updateWikiState({
+                ...wikiState,
+                rootPageId: 0,
+                page: 1,
+            });
             setFeedback('Wiki root updated.');
         } catch (error) {
             setFeedback(error.message || 'Could not update wiki root.');
@@ -144,34 +275,21 @@ export function Wiki() {
         }
     };
 
-    const submitReview = async (pageId, status) => {
-        setBusyKey(`${pageId}:${status}`);
-        setFeedback('');
-        pendingFocusRef.current = { kind: 'review', pageId, status };
-        try {
-            const result = await post(app, `/wiki/pages/${pageId}/review`, {
-                status,
-                note: notes[pageId] ?? '',
-                root_page_id: Number(data.rootPageId || 0),
-            });
-            if (result?.index) {
-                index.update(() => result.index);
-                const nextNotes = { ...notes };
-                for (const { key } of WIKI_SECTIONS) {
-                    for (const entry of result.index.sections?.[key] || []) {
-                        if (entry.id === pageId) {
-                            nextNotes[pageId] = entry.reviewNote || '';
-                        }
-                    }
-                }
-                setNotes(nextNotes);
-            }
-            setFeedback('Review status updated.');
-        } catch (error) {
-            setFeedback(error.message || 'Could not update wiki review status.');
-        } finally {
-            setBusyKey('');
-        }
+    const selectTab = (nextTab) => {
+        updateWikiState({
+            ...wikiState,
+            tab: nextTab,
+            owner: nextTab === 'owned' ? 0 : wikiState.owner,
+            page: 1,
+        });
+    };
+
+    const handleTabKeyDown = (event, currentTab) => {
+        const nextTab = nextWikiTabForKey(currentTab, event.key, document.dir || 'ltr');
+        if (!nextTab) return;
+        event.preventDefault();
+        selectTab(nextTab);
+        tabRefs.current[nextTab]?.focus?.();
     };
 
     return (
@@ -179,36 +297,67 @@ export function Wiki() {
             ref={containerRef}
             className="wm-screen"
             data-wp-mem-wiki-index=""
-            data-root-page-id={String(data.rootPageId || 0)}
+            data-root-page-id={String(activeRootId)}
+            data-wiki-tab={wikiState.tab}
         >
             <Flex direction="column" expanded={false} justify="flex-start" gap={4} align="stretch">
-                <h1>Team Wiki</h1>
-                <p role="status" aria-live="polite" data-wp-mem-wiki-feedback="">
-                    {feedback}
-                </p>
-
-                {canConfigureRoot && (
-                    <Flex justify="flex-start" align="flex-end" wrap gap={2} data-wp-mem-wiki-root-form="">
+                <Flex justify="space-between" align="center" wrap gap={2}>
+                    <h1>{data.rootTitle && readableHomes.length > 1 ? data.rootTitle : 'Team Wiki'}</h1>
+                    {showHomeSwitcher && (
                         <SelectControl
-                            label="Wiki root page"
-                            value={selectedRoot}
-                            options={rootOptions}
-                            onChange={setSelectedRoot}
-                            disabled={busyKey === 'root'}
+                            label="Switch wiki"
+                            value={String(activeRootId)}
+                            options={homeSwitcherOptions}
+                            onChange={(value) =>
+                                updateWikiState({
+                                    ...wikiState,
+                                    rootPageId: Number(value || 0),
+                                    owner: 0,
+                                    section: '',
+                                    page: 1,
+                                })
+                            }
                             __next40pxDefaultSize
                             __nextHasNoMarginBottom
                         />
-                        <Button
-                            variant="secondary"
-                            disabled={busyKey === 'root'}
-                            isBusy={busyKey === 'root'}
-                            data-wp-mem-wiki-root-submit=""
-                            onClick={saveRoot}
-                        >
-                            Save wiki root
-                        </Button>
-                    </Flex>
-                )}
+                    )}
+                </Flex>
+
+                <Flex
+                    role="tablist"
+                    aria-label="Wiki views"
+                    justify="flex-start"
+                    wrap
+                    gap={2}
+                    data-wp-mem-wiki-tabs=""
+                >
+                    {WIKI_TABS.map((tab) => {
+                        const selected = wikiState.tab === tab.id;
+                        return (
+                            <Button
+                                key={tab.id}
+                                ref={(el) => {
+                                    tabRefs.current[tab.id] = el;
+                                }}
+                                role="tab"
+                                id={`wp-mem-wiki-tab-${tab.id}`}
+                                aria-selected={selected}
+                                aria-controls={`wp-mem-wiki-panel-${tab.id}`}
+                                tabIndex={selected ? 0 : -1}
+                                variant={selected ? 'primary' : 'secondary'}
+                                data-wp-mem-wiki-tab={tab.id}
+                                onKeyDown={(event) => handleTabKeyDown(event, tab.id)}
+                                onClick={() => selectTab(tab.id)}
+                            >
+                                {tab.label}
+                            </Button>
+                        );
+                    })}
+                </Flex>
+
+                <p role="status" aria-live="polite" data-wp-mem-wiki-feedback="">
+                    {feedback}
+                </p>
 
                 <Flex justify="flex-start" wrap gap={4} className="wp-mem-wiki-summary">
                     <span>
@@ -227,41 +376,142 @@ export function Wiki() {
                     </span>
                 </Flex>
 
-                {empty && (
-                    <Notice status="info" isDismissible={false} actions={empty.actions}>
-                        {empty.message}
-                    </Notice>
-                )}
+                {wikiState.tab === 'home' ? (
+                    <div
+                        role="tabpanel"
+                        id="wp-mem-wiki-panel-home"
+                        aria-labelledby="wp-mem-wiki-tab-home"
+                    >
+                        <Flex direction="column" expanded={false} justify="flex-start" gap={4} align="stretch">
+                            {canConfigureRoot && (
+                                <Flex
+                                    justify="flex-start"
+                                    align="flex-end"
+                                    wrap
+                                    gap={2}
+                                    data-wp-mem-wiki-root-form=""
+                                >
+                                    <SelectControl
+                                        label="Wiki root page"
+                                        value={selectedRoot}
+                                        options={rootOptions}
+                                        onChange={setRootDraft}
+                                        disabled={busyKey === 'root'}
+                                        __next40pxDefaultSize
+                                        __nextHasNoMarginBottom
+                                    />
+                                    <Button
+                                        variant="secondary"
+                                        disabled={busyKey === 'root'}
+                                        isBusy={busyKey === 'root'}
+                                        data-wp-mem-wiki-root-submit=""
+                                        onClick={saveRoot}
+                                    >
+                                        Save wiki root
+                                    </Button>
+                                </Flex>
+                            )}
 
-                {WIKI_SECTIONS.map(({ key, label }) => {
-                    const items = data.sections?.[key] || [];
-                    return (
-                        <Card key={key} data-wp-mem-wiki-section={key}>
-                            <CardHeader>
-                                <h2>{label}</h2>
-                            </CardHeader>
-                            <CardBody>
-                                {items.length === 0 ? (
-                                    <p data-wp-mem-wiki-empty="">No accessible pages in this section.</p>
-                                ) : (
-                                    items.map((item) => (
-                                        <WikiRow
-                                            key={item.id}
-                                            item={item}
-                                            busy={busyKey.startsWith(`${item.id}:`)}
-                                            note={notes[item.id] ?? item.reviewNote ?? ''}
-                                            onNoteChange={(value) =>
-                                                setNotes((prev) => ({ ...prev, [item.id]: value }))
-                                            }
-                                            onReview={submitReview}
-                                            onOpen={(id) => app.go('read', id)}
-                                        />
-                                    ))
-                                )}
-                            </CardBody>
-                        </Card>
-                    );
-                })}
+                            {activeRootId > 0 && data.rootTitle && (
+                                <Card data-wp-mem-wiki-home-card="">
+                                    <CardHeader>
+                                        <Flex justify="space-between" align="center" wrap gap={2}>
+                                            <strong>{data.rootTitle}</strong>
+                                            <Button
+                                                variant="link"
+                                                icon={pageIcon}
+                                                onClick={() => openWikiPage(activeRootId)}
+                                            >
+                                                Open wiki home page
+                                            </Button>
+                                        </Flex>
+                                    </CardHeader>
+                                </Card>
+                            )}
+
+                            {empty && (
+                                <Notice status="info" isDismissible={false} actions={empty.actions}>
+                                    {empty.message}
+                                </Notice>
+                            )}
+
+                            {homeSections.map(({ key, label }) => {
+                                const items = data.sections?.[key] || [];
+                                return (
+                                    <Card key={key} data-wp-mem-wiki-section={key}>
+                                        <CardHeader>
+                                            <h2>{label}</h2>
+                                        </CardHeader>
+                                        <CardBody>
+                                            {items.length === 0 ? (
+                                                <p data-wp-mem-wiki-empty="">
+                                                    No accessible pages in this section.
+                                                </p>
+                                            ) : (
+                                                items.map((item) => (
+                                                    <WikiRow
+                                                        key={item.id}
+                                                        item={item}
+                                                        busy={busyKey.startsWith(`${item.id}:`)}
+                                                        note={notes[item.id] ?? item.reviewNote ?? ''}
+                                                        onNoteChange={(value) =>
+                                                            setNotes((prev) => ({ ...prev, [item.id]: value }))
+                                                        }
+                                                        onReview={submitReview}
+                                                        onOpen={openWikiPage}
+                                                    />
+                                                ))
+                                            )}
+                                        </CardBody>
+                                    </Card>
+                                );
+                            })}
+                        </Flex>
+                    </div>
+                ) : (
+                    <div
+                        role="tabpanel"
+                        id={`wp-mem-wiki-panel-${wikiState.tab}`}
+                        aria-labelledby={`wp-mem-wiki-tab-${wikiState.tab}`}
+                    >
+                        {activeRootId === 0 ? (
+                            <Notice
+                                status="info"
+                                isDismissible={false}
+                                actions={[
+                                    ...(readableHomes.length > 0
+                                        ? [
+                                              {
+                                                  label: `Open ${readableHomes[0].title}`,
+                                                  onClick: () =>
+                                                      updateWikiState({
+                                                          ...wikiState,
+                                                          rootPageId: readableHomes[0].id,
+                                                          owner: 0,
+                                                          section: '',
+                                                          page: 1,
+                                                      }),
+                                              },
+                                          ]
+                                        : []),
+                                    { label: 'Search workspace', onClick: () => open('search') },
+                                ]}
+                            >
+                                No accessible wiki root page is configured.
+                            </Notice>
+                        ) : (
+                            <WikiInventory
+                                state={wikiState}
+                                resource={index}
+                                compact={compact}
+                                busyKey={busyKey}
+                                onStateChange={updateWikiState}
+                                onOpen={openWikiPage}
+                                onReview={submitReview}
+                            />
+                        )}
+                    </div>
+                )}
             </Flex>
         </div>
     );

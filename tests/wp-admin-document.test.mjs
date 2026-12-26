@@ -7,6 +7,7 @@ import { casesFor } from './support/unit.mjs';
 import { createWorkspace } from '../src/admin/boot.mjs';
 import * as documentModule from '../src/admin/document.mjs';
 import * as wikiModule from '../src/admin/wiki.mjs';
+import * as wikiInventoryModule from '../src/admin/wiki-inventory.mjs';
 
 const check = casesFor('admin/document');
 
@@ -889,6 +890,186 @@ test('#38 workspace wiki helpers format status badges, reviewer metadata, and ac
     assert.equal(wikiModule.wikiReviewedSummary({}), 'Not yet reviewed.');
 });
 
+test('#38 wiki inventory state, query params, DataViews mapping, dynamic sections, and keyboard tab helpers (#497)', () => {
+    const normalized = wikiInventoryModule.normalizeWikiState({
+        rootPageId: 42,
+        tab: 'owned',
+        owner: 9,
+        section: 'Troubleshooting',
+        reviewStatus: 'needs_review',
+        sortBy: 'reviewedAt',
+        sortDirection: 'desc',
+        page: 2,
+        perPage: 10,
+    });
+    assert.deepEqual(normalized, {
+        rootPageId: 42,
+        tab: 'owned',
+        search: '',
+        owner: 0, // owned tab clears conflicting explicit owner filter
+        section: 'troubleshooting',
+        reviewStatus: 'needs_review',
+        sortBy: 'reviewedAt',
+        sortDirection: 'desc',
+        page: 2,
+        perPage: 10,
+        layout: '',
+    });
+
+    const params = wikiInventoryModule.wikiInventoryQueryParams(normalized);
+    assert.deepEqual(params, {
+        view: 'owned',
+        page: 2,
+        per_page: 10,
+        root_page_id: 42,
+        include_uncategorized: '1',
+        sort_by: 'reviewedAt',
+        sort_direction: 'desc',
+        owned_by_me: '1',
+        section: 'troubleshooting',
+        review_status: 'needs_review',
+    });
+
+    // DataViews view uses list layout on narrow screens and table on desktop unless overridden.
+    const compactView = wikiInventoryModule.wikiInventoryViewFromState(
+        { tab: 'all_pages', owner: 5, reviewStatus: 'needs_review' },
+        { compact: true }
+    );
+    assert.equal(compactView.type, 'list');
+    assert.deepEqual(compactView.filters, [
+        { field: 'owner', operator: 'is', value: '5' },
+        { field: 'reviewStatus', operator: 'is', value: 'needs_review' },
+    ]);
+
+    // Changing search, filter, sort, or perPage resets page to 1.
+    const next = wikiInventoryModule.nextWikiInventoryState(
+        { tab: 'all_pages', page: 3, perPage: 20, sortBy: 'title', sortDirection: 'asc' },
+        { search: 'deploy', page: 3, perPage: 20, sort: { field: 'owner', direction: 'desc' }, filters: [] }
+    );
+    assert.equal(next.page, 1);
+    assert.equal(next.search, 'deploy');
+    assert.equal(next.sortBy, 'owner');
+    assert.equal(next.sortDirection, 'desc');
+
+    // Consumes dynamic section definitions (#498) via availableSections or sectionDefinitions and readable homes (#492).
+    assert.deepEqual(
+        wikiInventoryModule.wikiSectionChoices({
+            availableSections: [
+                { key: 'troubleshooting', label: 'Troubleshooting', count: 3 },
+                { key: 'uncategorized', label: 'Uncategorized', count: 2 },
+            ],
+        }),
+        [
+            { key: 'troubleshooting', label: 'Troubleshooting', count: 3 },
+            { key: 'uncategorized', label: 'Uncategorized', count: 2 },
+        ]
+    );
+    assert.deepEqual(
+        wikiInventoryModule.wikiSectionChoices({
+            sectionDefinitions: [
+                { key: 'faqs', label: 'FAQs', count: 4, legacyCategory: null },
+            ],
+            sections: {
+                faqs: [],
+                uncategorized: [{ id: 1 }],
+            },
+        }),
+        [
+            { key: 'faqs', label: 'FAQs', count: 4 },
+            { key: 'uncategorized', label: 'Uncategorized', count: 1 },
+        ]
+    );
+
+    // Clamped pagination reconciles client wikiState.page to server pagination.page without mutating Home tab.
+    const staleState = wikiInventoryModule.normalizeWikiState({ tab: 'all_pages', page: 3, perPage: 10 });
+    const reconciled = wikiInventoryModule.reconcileWikiPagination(staleState, { pagination: { page: 1, totalPages: 1 } });
+    assert.equal(reconciled.page, 1);
+    assert.equal(wikiInventoryModule.reconcileWikiPagination(reconciled, { pagination: { page: 1 } }), reconciled);
+    const homeState = wikiInventoryModule.normalizeWikiState({ tab: 'home', page: 2 });
+    assert.equal(wikiInventoryModule.reconcileWikiPagination(homeState, { pagination: { page: 1 } }), homeState);
+    assert.deepEqual(
+        wikiInventoryModule.wikiHomeChoices({
+            homes: [{ id: 10, title: 'Support Wiki' }, { id: 0, title: 'Invalid' }],
+        }),
+        [{ id: 10, title: 'Support Wiki' }]
+    );
+
+    // Owner and reviewer formatting stay distinct.
+    assert.equal(wikiInventoryModule.wikiOwnerLabel({ ownerName: 'Maya' }), 'Maya');
+    assert.equal(wikiInventoryModule.wikiOwnerLabel({ ownerName: null, reviewedByName: 'Bob' }), 'Unassigned');
+    assert.equal(wikiInventoryModule.wikiReviewerLabel({ ownerName: 'Maya', reviewedByName: null }), '—');
+    assert.equal(wikiInventoryModule.wikiReviewedDateLabel({ reviewedAt: '2026-04-12T10:00:00Z' }), '2026-04-12');
+    assert.equal(
+        wikiInventoryModule.wikiReturnLabel({ tab: 'owned', reviewStatus: 'needs_review' }),
+        'Back to Pages I own (Needs review)'
+    );
+
+    // Keyboard tab navigation supports LTR and RTL.
+    assert.equal(wikiInventoryModule.nextWikiTabForKey('home', 'ArrowRight', 'ltr'), 'all_pages');
+    assert.equal(wikiInventoryModule.nextWikiTabForKey('home', 'ArrowLeft', 'ltr'), 'owned');
+    assert.equal(wikiInventoryModule.nextWikiTabForKey('home', 'ArrowRight', 'rtl'), 'owned');
+    assert.equal(wikiInventoryModule.nextWikiTabForKey('all_pages', 'End', 'ltr'), 'owned');
+    assert.equal(wikiInventoryModule.nextWikiTabForKey('owned', 'Home', 'ltr'), 'home');
+});
+
+test('#38 workspace router preserves wiki view state and origin across read and browser back navigation (#497)', async () => {
+    const historyStack = [{ state: null, url: 'https://demo.invalid/#/wiki' }];
+    let historyIndex = 0;
+    const listeners = new Map();
+    const win = {
+        location: new URL('https://demo.invalid/#/wiki'),
+        history: {
+            get state() {
+                return historyStack[historyIndex].state;
+            },
+            replaceState(state, _title, url) {
+                const resolved = new URL(url, win.location.href);
+                win.location = resolved;
+                historyStack[historyIndex] = { state, url: resolved.href };
+            },
+            pushState(state, _title, url) {
+                const resolved = new URL(url, win.location.href);
+                win.location = resolved;
+                historyStack.splice(historyIndex + 1);
+                historyStack.push({ state, url: resolved.href });
+                historyIndex = historyStack.length - 1;
+            },
+        },
+        addEventListener(type, fn) {
+            listeners.set(type, fn);
+        },
+    };
+    const root = { ownerDocument: { defaultView: win } };
+    const app = createWorkspace(root, { workspaceUrl: 'https://demo.invalid/' }, async () => ({}));
+    const seen = [];
+    app.register('wiki', (route) => seen.push(route));
+    app.register('read', (route) => seen.push(route));
+    app.register('edit', (route) => seen.push(route));
+
+    await app.start();
+    const ownedNeedsReview = { rootPageId: 12, tab: 'owned', reviewStatus: 'needs_review', page: 2, perPage: 10 };
+    app.syncWikiState(ownedNeedsReview);
+    await app.go('read', 77, { wikiOrigin: ownedNeedsReview });
+    assert.equal(seen.at(-1).view, 'read');
+    assert.equal(seen.at(-1).wikiOrigin.tab, 'owned');
+    assert.equal(seen.at(-1).wikiOrigin.reviewStatus, 'needs_review');
+
+    // Editing the same page carries wikiOrigin forward.
+    await app.go('edit', 77);
+    assert.equal(seen.at(-1).view, 'edit');
+    assert.equal(seen.at(-1).wikiOrigin.tab, 'owned');
+
+    // Browser back from read returns to #/wiki with the saved wikiState intact.
+    historyIndex = 0;
+    win.location = new URL(historyStack[0].url);
+    listeners.get('popstate')();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    assert.equal(seen.at(-1).view, 'wiki');
+    assert.equal(seen.at(-1).wikiState.tab, 'owned');
+    assert.equal(seen.at(-1).wikiState.reviewStatus, 'needs_review');
+    assert.equal(seen.at(-1).wikiState.page, 2);
+});
+
 test('#38 empty wiki offers search without requiring a root or a configuration change (#437)', () => {
     const dialogs = [];
     const open = name => dialogs.push(name);
@@ -1276,4 +1457,151 @@ test('#13 extractCodeElementText and copyCodeText preserve literal code across h
     assert.equal(marks.length, 1);
     assert.equal(marks[0].parentElement, p);
     documentModule.clearHighlights(marks);
+});
+
+test('#497 register_meta keeps internal section fields out of REST and filter_rest_page_meta withholds blocked section keys', () => {
+    const featurePath = fileURLToPath(new URL('../includes/features/38.php', import.meta.url));
+    const result = execFileSync(
+        'php',
+        [
+            '-r',
+            `
+            define('ABSPATH', dirname($argv[1]) . '/');
+            class WP_Post {
+                public $ID = 0;
+                public $post_type = 'page';
+                public $post_status = 'publish';
+                public $post_parent = 0;
+                public $post_title = '';
+                public function __construct($props = []) {
+                    foreach ($props as $k => $v) { $this->$k = $v; }
+                }
+            }
+            class WP_REST_Response {
+                private $data;
+                public function __construct($data) { $this->data = $data; }
+                public function get_data() { return $this->data; }
+                public function set_data($data) { $this->data = $data; }
+            }
+            class WP_REST_Request {
+                private $params;
+                public function __construct($params = []) { $this->params = $params; }
+                public function get_param($key) { return $this->params[$key] ?? null; }
+            }
+            class WP_Error {
+                public $code;
+                public $message;
+                public $data;
+                public function __construct($code, $message = '', $data = []) {
+                    $this->code = $code;
+                    $this->message = $message;
+                    $this->data = $data;
+                }
+            }
+            function is_wp_error($v) { return $v instanceof WP_Error; }
+            function __($text) { return $text; }
+            $GLOBALS['registered_meta'] = [];
+            $GLOBALS['posts'] = [
+                10 => new WP_Post(['ID' => 10, 'post_status' => 'publish', 'post_title' => 'Public Wiki']),
+                11 => new WP_Post(['ID' => 11, 'post_status' => 'publish', 'post_parent' => 10, 'post_title' => 'Public Child']),
+                12 => new WP_Post(['ID' => 12, 'post_status' => 'private', 'post_parent' => 10, 'post_title' => 'Private Folder']),
+                13 => new WP_Post(['ID' => 13, 'post_status' => 'publish', 'post_parent' => 12, 'post_title' => 'Behind Private Folder']),
+                20 => new WP_Post(['ID' => 20, 'post_status' => 'private', 'post_title' => 'Hidden Wiki']),
+                21 => new WP_Post(['ID' => 21, 'post_status' => 'publish', 'post_parent' => 20, 'post_title' => 'Under Hidden Wiki']),
+            ];
+            $GLOBALS['meta'] = [
+                10 => ['_wp_mem_wiki_home' => '1'],
+                20 => ['_wp_mem_wiki_home' => '1'],
+            ];
+            $GLOBALS['readable'] = [10 => true, 11 => true, 12 => false, 13 => true, 20 => false, 21 => true];
+            $GLOBALS['editable'] = [11 => true, 13 => true, 21 => true];
+            function add_action() {}
+            function add_filter() {}
+            function apply_filters($tag, $val) { return $val; }
+            function absint($v) { return abs((int) $v); }
+            function get_option($k, $d = 0) { return $d; }
+            function get_current_user_id() { return 7; }
+            function get_post($id) { return $GLOBALS['posts'][(int) $id] ?? null; }
+            function get_post_meta($id, $key, $single = false) { return $GLOBALS['meta'][(int) $id][$key] ?? ''; }
+            function get_the_title($post) { return is_object($post) ? $post->post_title : ''; }
+            function wp_strip_all_tags($s) { return strip_tags((string) $s); }
+            function user_can($uid, $cap, $post_id = 0) {
+                if ($cap === 'read') { return true; }
+                if ($cap === 'read_post') { return !empty($GLOBALS['readable'][(int) $post_id]); }
+                if ($cap === 'edit_post') { return !empty($GLOBALS['editable'][(int) $post_id]); }
+                return false;
+            }
+            function current_user_can($cap, $post_id = 0) { return user_can(7, $cap, $post_id); }
+            function register_post_meta($type, $key, $args) { $GLOBALS['registered_meta'][$key] = $args; }
+            require $argv[1];
+
+            WP_Mem_Feature_38_Wiki::register_meta();
+            $cat_auth = $GLOBALS['registered_meta']['_wp_mem_wiki_category']['auth_callback'];
+
+            $filter = static function($post_id, $meta) {
+                $resp = WP_Mem_Feature_38_Wiki::filter_rest_page_meta(
+                    new WP_REST_Response(['id' => $post_id, 'meta' => $meta]),
+                    get_post($post_id)
+                );
+                return $resp->get_data()['meta'];
+            };
+
+            $guard = static function($post_id, $meta) {
+                $prepared = (object) ['ID' => $post_id];
+                $res = WP_Mem_Feature_38_Wiki::guard_rest_page_section_meta(
+                    $prepared,
+                    new WP_REST_Request($meta === null ? [] : ['meta' => $meta])
+                );
+                return is_wp_error($res) ? ($res->data['status'] ?? 0) : 200;
+            };
+
+            echo json_encode([
+                'sections_rest' => $GLOBALS['registered_meta']['_wp_mem_wiki_sections']['show_in_rest'],
+                'section_home_rest' => $GLOBALS['registered_meta']['_wp_mem_wiki_section_home']['show_in_rest'],
+                'category_rest_context' => $GLOBALS['registered_meta']['_wp_mem_wiki_category']['show_in_rest']['schema']['context'],
+                'auth_public_child' => (bool) $cat_auth(true, '_wp_mem_wiki_category', 11),
+                'auth_hidden_home_child' => (bool) $cat_auth(true, '_wp_mem_wiki_category', 21),
+                'auth_restricted_ancestor_child' => (bool) $cat_auth(true, '_wp_mem_wiki_category', 13),
+                'guard_public_write' => $guard(11, ['_wp_mem_wiki_category' => 'policy']),
+                'guard_hidden_title_only' => $guard(21, null),
+                'guard_hidden_probe_same' => $guard(21, ['_wp_mem_wiki_category' => 'secret_ops']),
+                'guard_ancestor_probe_same' => $guard(13, ['_wp_mem_wiki_category' => 'troubleshooting']),
+                'meta_public_child' => $filter(11, [
+                    '_wp_mem_wiki_category' => 'policy',
+                    '_wp_mem_wiki_section_home' => 10,
+                    '_wp_mem_wiki_sections' => [],
+                    '_other_meta' => 'keep',
+                ]),
+                'meta_hidden_home_child' => $filter(21, [
+                    '_wp_mem_wiki_category' => 'secret_ops',
+                    '_wp_mem_wiki_section_home' => 20,
+                    '_wp_mem_wiki_sections' => [],
+                    '_other_meta' => 'keep',
+                ]),
+                'meta_restricted_ancestor_child' => $filter(13, [
+                    '_wp_mem_wiki_category' => 'troubleshooting',
+                    '_wp_mem_wiki_section_home' => 10,
+                    '_wp_mem_wiki_sections' => [],
+                    '_other_meta' => 'keep',
+                ]),
+            ]);
+            `,
+            featurePath,
+        ],
+        { encoding: 'utf8' }
+    );
+    const parsed = JSON.parse(result);
+    assert.equal(parsed.sections_rest, false);
+    assert.equal(parsed.section_home_rest, false);
+    assert.deepEqual(parsed.category_rest_context, ['edit']);
+    assert.equal(parsed.auth_public_child, true);
+    assert.equal(parsed.auth_hidden_home_child, false);
+    assert.equal(parsed.auth_restricted_ancestor_child, false);
+    assert.equal(parsed.guard_public_write, 200);
+    assert.equal(parsed.guard_hidden_title_only, 200);
+    assert.equal(parsed.guard_hidden_probe_same, 403);
+    assert.equal(parsed.guard_ancestor_probe_same, 403);
+    assert.deepEqual(parsed.meta_public_child, { _wp_mem_wiki_category: 'policy', _other_meta: 'keep' });
+    assert.deepEqual(parsed.meta_hidden_home_child, { _other_meta: 'keep' });
+    assert.deepEqual(parsed.meta_restricted_ancestor_child, { _other_meta: 'keep' });
 });

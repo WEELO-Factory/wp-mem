@@ -1937,6 +1937,483 @@ try {
 	wp_set_current_user( 1 );
 	mcp_call( 'set-wiki-root', array( 'rootPageId' => $wiki_root_id ) );
 }
+
+// #38/#497 — All pages & Pages I own inventory: uncategorized/unreviewed inclusion, credited post_author
+// ownership distinct from reviewer, shared _wp_mem_wiki_home / get_readable_homes() discovery, sorting,
+// owner/section/reviewStatus filters, pagination, reassignment, and active-filter revocation parity.
+wp_set_current_user( 1 );
+$wiki_497_home_id    = $nav_page( 'Handbook 497', '<p>Shared team handbook home.</p>' );
+$wiki_497_priv_home  = $nav_page( 'Private Handbook 497', '<p>Restricted home.</p>', array( 'post_status' => 'private' ) );
+update_post_meta( $wiki_497_home_id, '_wp_mem_wiki_home', '1' );
+update_post_meta( $wiki_497_priv_home, '_wp_mem_wiki_home', '1' );
+
+$wiki_497_author_id = wp_insert_user(
+	array(
+		'user_login'   => 'wikiauthor497',
+		'display_name' => 'Maya Author',
+		'user_email'   => 'wikiauthor497@example.test',
+		'user_pass'    => 'WikiAuthor497!Pass',
+		'role'         => 'editor',
+	)
+);
+mcp_assert( is_int( $wiki_497_author_id ) && $wiki_497_author_id > 0, '#38/#497 created second author account' );
+
+$w497_uncat_id = $nav_page( 'Alpha Uncategorized', '<p>Unreviewed uncategorized member.</p>', array( 'post_parent' => $wiki_497_home_id, 'post_author' => $wiki_497_author_id ) );
+$w497_guide_id = $nav_page( 'Beta Operations Guide', '<p>Needs review by Maya.</p>', array( 'post_parent' => $wiki_497_home_id, 'post_author' => $wiki_497_author_id ) );
+$w497_admin_id = $nav_page( 'Gamma Admin Policy', '<p>Owned by admin.</p>', array( 'post_parent' => $wiki_497_home_id, 'post_author' => 1 ) );
+$w497_priv_id  = $nav_page( 'Delta Restricted Note', '<p>Private Maya note.</p>', array( 'post_parent' => $wiki_497_home_id, 'post_author' => $wiki_497_author_id, 'post_status' => 'private' ) );
+update_post_meta( $w497_guide_id, '_wp_mem_wiki_category', 'guide' );
+update_post_meta( $w497_admin_id, '_wp_mem_wiki_category', 'policy' );
+
+// Admin reviews Maya's guide so owner (Maya) and reviewer (admin) are distinct.
+mcp_call(
+	'review-wiki-page',
+	array(
+		'pageId'     => $w497_guide_id,
+		'status'     => 'needs_review',
+		'note'       => 'Confirm escalation contact',
+		'rootPageId' => $wiki_497_home_id,
+	)
+);
+mcp_call(
+	'review-wiki-page',
+	array(
+		'pageId'     => $w497_admin_id,
+		'status'     => 'verified',
+		'note'       => 'Checked Q2',
+		'rootPageId' => $wiki_497_home_id,
+	)
+);
+
+// Shared interface WP_Mem_Feature_38_Wiki::get_readable_homes() returns only readable homes.
+$admin_homes = WP_Mem_Feature_38_Wiki::get_readable_homes( 1 );
+$admin_home_ids = array_column( $admin_homes, 'id' );
+mcp_assert( in_array( $wiki_497_home_id, $admin_home_ids, true ) && in_array( $wiki_497_priv_home, $admin_home_ids, true ), '#38/#497 admin get_readable_homes() includes readable explicit homes' );
+$reader_homes = WP_Mem_Feature_38_Wiki::get_readable_homes( 3 );
+$reader_home_ids = array_column( $reader_homes, 'id' );
+mcp_assert( in_array( $wiki_497_home_id, $reader_home_ids, true ) && ! in_array( $wiki_497_priv_home, $reader_home_ids, true ), '#38/#497 reader get_readable_homes() excludes private wiki home' );
+
+// Opted-in home includes uncategorized section and all 4 readable members for admin, matching direct REST.
+$w497_all_mcp  = mcp_call(
+	'get-wiki-index',
+	array(
+		'rootPageId'    => $wiki_497_home_id,
+		'view'          => 'all_pages',
+		'sortBy'        => 'title',
+		'sortDirection' => 'asc',
+		'page'          => 1,
+		'perPage'       => 2,
+	)
+);
+$w497_all_rest = wp_mem_mcp_request(
+	'GET',
+	'/wiki/index',
+	array(
+		'root_page_id'          => $wiki_497_home_id,
+		'view'                  => 'all_pages',
+		'include_uncategorized' => true,
+		'sort_by'               => 'title',
+		'sort_direction'        => 'asc',
+		'page'                  => 1,
+		'per_page'              => 2,
+	)
+);
+mcp_assert( true === $w497_all_mcp['isWikiHome'] && 4 === $w497_all_mcp['totalPages'] && 2 === $w497_all_mcp['unreviewedCount'], '#38/#497 All pages includes uncategorized and unreviewed members on opted-in home' );
+mcp_assert( isset( $w497_all_mcp['sections']['uncategorized'] ) && 2 === count( $w497_all_mcp['sections']['uncategorized'] ), '#38/#497 opted-in home sections includes uncategorized bucket' );
+mcp_assert( 2 === count( $w497_all_mcp['items'] ) && 2 === $w497_all_mcp['pagination']['totalPages'] && true === $w497_all_mcp['pagination']['hasMore'], '#38/#497 pagination slices page 1 of 2 deterministically' );
+mcp_assert( $w497_all_mcp['items'][0]['id'] === $w497_uncat_id && $w497_all_mcp['items'][1]['id'] === $w497_guide_id, '#38/#497 title ASC ordering matches expected IDs' );
+mcp_assert( $w497_all_mcp['items'][1]['ownerId'] === $wiki_497_author_id && 'Maya Author' === $w497_all_mcp['items'][1]['ownerName'] && 1 === $w497_all_mcp['items'][1]['reviewedBy'], '#38/#497 owner (post_author) and reviewer stay distinct' );
+mcp_assert( array_column( $w497_all_mcp['items'], 'id' ) === array_column( $w497_all_rest['items'], 'id' ) && $w497_all_mcp['pagination'] === $w497_all_rest['pagination'], '#38/#497 Abilities/MCP and direct REST return identical paged items' );
+
+// Page 2 and descending sort.
+$w497_page2 = mcp_call(
+	'get-wiki-index',
+	array(
+		'rootPageId'    => $wiki_497_home_id,
+		'view'          => 'all_pages',
+		'sortBy'        => 'title',
+		'sortDirection' => 'asc',
+		'page'          => 2,
+		'perPage'       => 2,
+	)
+);
+mcp_assert( 2 === $w497_page2['pagination']['page'] && false === $w497_page2['pagination']['hasMore'] && array_column( $w497_page2['items'], 'id' ) === array( $w497_priv_id, $w497_admin_id ), '#38/#497 page 2 returns remaining sorted items' );
+
+// Second author (Maya) combines Pages I own + Needs review, reviews it, and sees it clear;
+// then explicit post_author reassignment moves Alpha Uncategorized from Maya to admin.
+wp_set_current_user( $wiki_497_author_id );
+$maya_owned_needs = mcp_call(
+	'get-wiki-index',
+	array(
+		'rootPageId'   => $wiki_497_home_id,
+		'view'         => 'owned',
+		'ownedByMe'    => true,
+		'reviewStatus' => 'needs_review',
+	)
+);
+mcp_assert( 1 === $maya_owned_needs['totalPages'] && $maya_owned_needs['items'][0]['id'] === $w497_guide_id, '#38/#497 Pages I own + Needs review isolates Maya owned guide needing review' );
+
+$maya_owned_all = mcp_call(
+	'get-wiki-index',
+	array(
+		'rootPageId' => $wiki_497_home_id,
+		'ownedByMe'  => true,
+		'section'    => 'uncategorized',
+	)
+);
+mcp_assert( 2 === $maya_owned_all['totalPages'], '#38/#497 ownedByMe + section=uncategorized finds Maya uncategorized pages' );
+
+// Explicit post_author reassignment moves Alpha Uncategorized to admin without copying or altering reviewer metadata.
+wp_set_current_user( 1 );
+wp_update_post( array( 'ID' => $w497_uncat_id, 'post_author' => 1 ) );
+clean_post_cache( $w497_uncat_id );
+$admin_owned_after = mcp_call(
+	'get-wiki-index',
+	array(
+		'rootPageId' => $wiki_497_home_id,
+		'view'       => 'owned',
+		'sortBy'     => 'title',
+	)
+);
+mcp_assert( array_column( $admin_owned_after['items'], 'id' ) === array( $w497_uncat_id, $w497_admin_id ), '#38/#497 reassigned page immediately appears in new owner Pages I own with same ID' );
+wp_set_current_user( $wiki_497_author_id );
+$maya_owned_after = mcp_call( 'get-wiki-index', array( 'rootPageId' => $wiki_497_home_id, 'view' => 'owned' ) );
+mcp_assert( ! in_array( $w497_uncat_id, array_column( $maya_owned_after['items'], 'id' ), true ), '#38/#497 reassigned page leaves previous owner Pages I own' );
+
+// Reader permissions: private page excluded from rows, owner counts, totals, and pagination;
+// granting then revoking private page while filtering by owner removes it everywhere; review denied.
+wp_set_current_user( 3 );
+$reader_before_grant = mcp_call( 'get-wiki-index', array( 'rootPageId' => $wiki_497_home_id, 'view' => 'all_pages', 'ownerId' => $wiki_497_author_id ) );
+mcp_assert( 1 === $reader_before_grant['totalPages'] && array_column( $reader_before_grant['items'], 'id' ) === array( $w497_guide_id ), '#38/#497 reader filtered by owner excludes private page' );
+mcp_assert( false === $reader_before_grant['items'][0]['canReview'], '#38/#497 reader inventory rows have canReview=false' );
+mcp_denied( 'review-wiki-page', array( 'pageId' => $w497_guide_id, 'status' => 'verified' ), 403 );
+// Private home scoped by rootPageId returns empty index without leaking title or pages.
+$reader_priv_home = mcp_call( 'get-wiki-index', array( 'rootPageId' => $wiki_497_priv_home, 'view' => 'all_pages' ) );
+mcp_assert( 0 === $reader_priv_home['rootPageId'] && null === $reader_priv_home['rootTitle'] && 0 === $reader_priv_home['totalPages'], '#38/#497 private wiki home hidden from reader even when queried by rootPageId' );
+
+wp_set_current_user( 1 );
+$w497_grant_id = $nav_grant( $w497_priv_id, 3, 'view' );
+wp_set_current_user( 3 );
+$reader_granted = mcp_call( 'get-wiki-index', array( 'rootPageId' => $wiki_497_home_id, 'view' => 'all_pages', 'ownerId' => $wiki_497_author_id ) );
+mcp_assert( 2 === $reader_granted['totalPages'] && in_array( $w497_priv_id, array_column( $reader_granted['items'], 'id' ), true ), '#38/#497 granted private page appears under active owner filter' );
+
+wp_set_current_user( 1 );
+$nav_revoke( $w497_priv_id, $w497_grant_id );
+wp_set_current_user( 3 );
+$reader_revoked = mcp_call( 'get-wiki-index', array( 'rootPageId' => $wiki_497_home_id, 'view' => 'all_pages', 'ownerId' => $wiki_497_author_id ) );
+mcp_assert( 1 === $reader_revoked['totalPages'] && ! in_array( $w497_priv_id, array_column( $reader_revoked['items'], 'id' ), true ), '#38/#497 revoked page disappears from rows, totals, and pagination under active filter' );
+
+// Verify restricted-only owner disappears completely from reader's owners facet list.
+wp_set_current_user( 1 );
+$wiki_497_solo_owner = wp_insert_user(
+	array(
+		'user_login'   => 'wikisolo497',
+		'display_name' => 'Solo Hidden Owner',
+		'user_email'   => 'wikisolo497@example.test',
+		'user_pass'    => 'WikiSolo497!Pass',
+		'role'         => 'editor',
+	)
+);
+$w497_solo_priv = $nav_page( 'Solo Secret Page', '<p>Only private.</p>', array( 'post_parent' => $wiki_497_home_id, 'post_author' => $wiki_497_solo_owner, 'post_status' => 'private' ) );
+wp_set_current_user( 3 );
+$reader_owners_check = mcp_call( 'get-wiki-index', array( 'rootPageId' => $wiki_497_home_id, 'view' => 'all_pages' ) );
+mcp_assert( ! in_array( $wiki_497_solo_owner, array_column( $reader_owners_check['owners'], 'id' ), true ), '#38/#497 owner with only unreadable pages is excluded from reader owner choices' );
+mcp_assert( false === stripos( wp_json_encode( $reader_owners_check ), 'Solo Hidden Owner' ), '#38/#497 hidden owner display name is never leaked to reader' );
+
+// Regression #497 thread 1: custom section keys (_wp_mem_wiki_sections / _wp_mem_wiki_section_home / _wp_mem_wiki_category)
+// persist through real WP update_post_meta(), surface in sectionDefinitions and section filters, and reject invalid/foreign assignments.
+wp_set_current_user( 1 );
+$w497_support_home = $nav_page( 'Support Handbook 497', '<p>Support wiki.</p>' );
+update_post_meta( $w497_support_home, '_wp_mem_wiki_home', '1' );
+update_post_meta(
+	$w497_support_home,
+	'_wp_mem_wiki_sections',
+	array(
+		array( 'key' => 'troubleshooting', 'label' => 'Troubleshooting' ),
+		array( 'key' => 'faqs', 'label' => 'FAQs' ),
+	)
+);
+$w497_support_page = $nav_page( 'Resetting Two-Factor Auth', '<p>Recovery steps.</p>', array( 'post_parent' => $w497_support_home, 'post_author' => $wiki_497_author_id ) );
+update_post_meta( $w497_support_page, '_wp_mem_wiki_category', 'troubleshooting' );
+update_post_meta( $w497_support_page, '_wp_mem_wiki_section_home', $w497_support_home );
+mcp_assert( 'troubleshooting' === get_post_meta( $w497_support_page, '_wp_mem_wiki_category', true ), '#38/#497 custom section key persists through real WordPress meta sanitization' );
+
+$w497_support_idx = mcp_call( 'get-wiki-index', array( 'rootPageId' => $w497_support_home, 'view' => 'all_pages', 'section' => 'troubleshooting' ) );
+mcp_assert( 1 === $w497_support_idx['totalPages'] && $w497_support_idx['items'][0]['id'] === $w497_support_page, '#38/#497 custom section key resolves and filters in get-wiki-index' );
+mcp_assert( 'troubleshooting' === $w497_support_idx['items'][0]['section'] && 'Troubleshooting' === $w497_support_idx['items'][0]['sectionLabel'] && null === $w497_support_idx['items'][0]['wikiCategory'], '#38/#497 custom section exposes key, label, and null legacy wikiCategory' );
+mcp_assert( array_column( $w497_support_idx['sectionDefinitions'], 'key' ) === array( 'troubleshooting', 'faqs' ), '#38/#497 sectionDefinitions reflects #498 _wp_mem_wiki_sections data model' );
+
+// Reject invalid or foreign section assignment in direct REST review endpoint while preserving valid custom/legacy writes.
+$invalid_sec_res = wp_mem_mcp_request(
+	'POST',
+	'/wiki/pages/' . $w497_support_page . '/review',
+	array(
+		'status'   => 'verified',
+		'category' => 'nonexistent_section',
+	)
+);
+mcp_assert( is_wp_error( $invalid_sec_res ) && 400 === (int) ( $invalid_sec_res->get_error_data()['status'] ?? 0 ), '#38/#497 invalid section assignment rejected with HTTP 400' );
+$foreign_sec_res = wp_mem_mcp_request(
+	'POST',
+	'/wiki/pages/' . $w497_support_page . '/review',
+	array(
+		'status'   => 'verified',
+		'category' => 'guide',
+	)
+);
+mcp_assert( is_wp_error( $foreign_sec_res ) && 400 === (int) ( $foreign_sec_res->get_error_data()['status'] ?? 0 ), '#38/#497 foreign legacy section not defined in custom handbook rejected with HTTP 400' );
+
+// Foreign _wp_mem_wiki_section_home from another handbook does not silently apply across handbooks.
+$w497_foreign_page = $nav_page( 'Moved From Handbook', '<p>Moved page.</p>', array( 'post_parent' => $w497_support_home ) );
+update_post_meta( $w497_foreign_page, '_wp_mem_wiki_category', 'troubleshooting' );
+update_post_meta( $w497_foreign_page, '_wp_mem_wiki_section_home', $wiki_497_home_id );
+$w497_foreign_idx = mcp_call( 'get-wiki-index', array( 'rootPageId' => $w497_support_home, 'view' => 'all_pages', 'section' => 'uncategorized' ) );
+mcp_assert( in_array( $w497_foreign_page, array_column( $w497_foreign_idx['items'], 'id' ), true ), '#38/#497 page with foreign _wp_mem_wiki_section_home falls back to uncategorized' );
+
+// Regression #497 meta box & viewer-aware section protection:
+// 1. Authorized editor with readable handbook sees custom sections selected, preserves custom section on
+//    unrelated/missing-field save and ordinary save, and can intentionally clear it.
+ob_start();
+WP_Mem_Feature_38_Wiki::render_meta_box( get_post( $w497_support_page ) );
+$admin_mb_html = (string) ob_get_clean();
+mcp_assert( str_contains( $admin_mb_html, 'value="troubleshooting"' ) && str_contains( $admin_mb_html, 'Troubleshooting' ) && str_contains( $admin_mb_html, 'value="faqs"' ), '#38/#497 meta box renders custom handbook sections' );
+mcp_assert( 1 === preg_match( '/<option\s+value="troubleshooting"[^>]*selected/i', $admin_mb_html ), '#38/#497 meta box selects active custom section' );
+
+$saved_post = $_POST;
+try {
+	// Missing wp_mem_wiki_category field on an unrelated save preserves existing custom section.
+	$_POST = array(
+		'wp_mem_wiki_meta_box_nonce' => wp_create_nonce( 'wp_mem_wiki_meta_box' ),
+	);
+	WP_Mem_Feature_38_Wiki::save_meta_box( $w497_support_page, get_post( $w497_support_page ) );
+	mcp_assert( 'troubleshooting' === get_post_meta( $w497_support_page, '_wp_mem_wiki_category', true ) && $w497_support_home === (int) get_post_meta( $w497_support_page, '_wp_mem_wiki_section_home', true ), '#38/#497 missing-field meta box save preserves custom section' );
+
+	// Intentional clearing when allowed removes section assignment.
+	$_POST = array(
+		'wp_mem_wiki_meta_box_nonce' => wp_create_nonce( 'wp_mem_wiki_meta_box' ),
+		'wp_mem_wiki_category'       => '',
+	);
+	WP_Mem_Feature_38_Wiki::save_meta_box( $w497_support_page, get_post( $w497_support_page ) );
+	mcp_assert( '' === get_post_meta( $w497_support_page, '_wp_mem_wiki_category', true ) && 0 === (int) get_post_meta( $w497_support_page, '_wp_mem_wiki_section_home', true ) && ! metadata_exists( 'post', $w497_support_page, '_wp_mem_wiki_section_home' ), '#38/#497 intentional meta box clear removes section assignment' );
+
+	// Re-assign custom section via meta box save.
+	$_POST = array(
+		'wp_mem_wiki_meta_box_nonce' => wp_create_nonce( 'wp_mem_wiki_meta_box' ),
+		'wp_mem_wiki_category'       => 'troubleshooting',
+	);
+	WP_Mem_Feature_38_Wiki::save_meta_box( $w497_support_page, get_post( $w497_support_page ) );
+	mcp_assert( 'troubleshooting' === get_post_meta( $w497_support_page, '_wp_mem_wiki_category', true ) && $w497_support_home === (int) get_post_meta( $w497_support_page, '_wp_mem_wiki_section_home', true ), '#38/#497 meta box save persists valid custom section' );
+} finally {
+	$_POST = $saved_post;
+}
+
+// Permitted editor GET /wp/v2/pages/{id}?context=edit preserves readable _wp_mem_wiki_category
+// while withholding internal _wp_mem_wiki_section_home and _wp_mem_wiki_sections fields.
+$admin_edit_req = new WP_REST_Request( 'GET', '/wp/v2/pages/' . $w497_support_page );
+$admin_edit_req->set_param( 'context', 'edit' );
+$admin_edit_res  = rest_do_request( $admin_edit_req );
+$admin_edit_meta = is_array( $admin_edit_res->get_data()['meta'] ?? null ) ? $admin_edit_res->get_data()['meta'] : array();
+mcp_assert( 200 === $admin_edit_res->get_status() && 'troubleshooting' === ( $admin_edit_meta['_wp_mem_wiki_category'] ?? null ), '#38/#497 permitted editor keeps readable _wp_mem_wiki_category on core edit endpoint' );
+mcp_assert( ! array_key_exists( '_wp_mem_wiki_section_home', $admin_edit_meta ) && ! array_key_exists( '_wp_mem_wiki_sections', $admin_edit_meta ), '#38/#497 internal section meta fields are not exposed on /wp/v2/pages edit responses' );
+
+// Ordinary core REST title save on a default-sections wiki home never creates empty _wp_mem_wiki_sections meta
+// or overrides default Guides/Policies/Decisions.
+$default_home_orig_title = get_post( $wiki_497_home_id )->post_title;
+$default_home_edit_req   = new WP_REST_Request( 'POST', '/wp/v2/pages/' . $wiki_497_home_id );
+$default_home_edit_req->set_param( 'title', $default_home_orig_title . ' Updated' );
+$default_home_edit_res  = rest_do_request( $default_home_edit_req );
+$default_home_edit_meta = is_array( $default_home_edit_res->get_data()['meta'] ?? null ) ? $default_home_edit_res->get_data()['meta'] : array();
+mcp_assert( 200 === $default_home_edit_res->get_status() && ! array_key_exists( '_wp_mem_wiki_sections', $default_home_edit_meta ), '#38/#497 wiki home edit response omits _wp_mem_wiki_sections' );
+mcp_assert( ! metadata_exists( 'post', $wiki_497_home_id, '_wp_mem_wiki_sections' ), '#38/#497 ordinary wiki home save does not create empty _wp_mem_wiki_sections meta' );
+mcp_assert( array_column( WP_Mem_Feature_38_Wiki::get_sections_for_home( $wiki_497_home_id ), 'key' ) === array( 'guides', 'policies', 'decisions' ), '#38/#497 default Guides/Policies/Decisions survive ordinary wiki home save' );
+wp_update_post( array( 'ID' => $wiki_497_home_id, 'post_title' => $default_home_orig_title ) );
+
+// 2. Page editor who can edit a page under a hidden handbook OR behind a restricted intermediate ancestor
+//    never receives hidden section keys/labels in review responses, meta box, or list column,
+//    cannot probe or clear hidden sections (403), and preserves the hidden section on review-only or page saves.
+add_role(
+	'wiki_scoped_author_497',
+	'Wiki scoped author 497',
+	array(
+		'read'                 => true,
+		'edit_pages'           => true,
+		'edit_published_pages' => true,
+		'publish_pages'        => true,
+	)
+);
+$w497_scoped_editor_id = wp_insert_user(
+	array(
+		'user_login'   => 'wikiscoped497',
+		'display_name' => 'Scoped Page Editor',
+		'user_email'   => 'wikiscoped497@example.test',
+		'user_pass'    => 'WikiScoped497!Pass',
+		'role'         => 'wiki_scoped_author_497',
+	)
+);
+mcp_assert( is_int( $w497_scoped_editor_id ) && $w497_scoped_editor_id > 0, '#38/#497 created scoped page editor without read_private_pages' );
+
+$w497_hidden_sec_home = $nav_page( 'Secret Ops Wiki 497', '<p>Hidden handbook.</p>', array( 'post_status' => 'private' ) );
+update_post_meta( $w497_hidden_sec_home, '_wp_mem_wiki_home', '1' );
+update_post_meta(
+	$w497_hidden_sec_home,
+	'_wp_mem_wiki_sections',
+	array( array( 'key' => 'secret_ops', 'label' => 'Secret Ops' ) )
+);
+$w497_page_under_hidden_home = $nav_page(
+	'Editable Under Hidden Home 497',
+	'<p>Authored by scoped editor.</p>',
+	array( 'post_parent' => $w497_hidden_sec_home, 'post_author' => $w497_scoped_editor_id )
+);
+update_post_meta( $w497_page_under_hidden_home, '_wp_mem_wiki_category', 'secret_ops' );
+update_post_meta( $w497_page_under_hidden_home, '_wp_mem_wiki_section_home', $w497_hidden_sec_home );
+
+$w497_restricted_mid_folder = $nav_page( 'Private Mid Folder 497', '<p>Restricted ancestor.</p>', array( 'post_parent' => $w497_support_home, 'post_status' => 'private' ) );
+$w497_page_under_mid_folder = $nav_page(
+	'Editable Behind Restricted Folder 497',
+	'<p>Authored by scoped editor.</p>',
+	array( 'post_parent' => $w497_restricted_mid_folder, 'post_author' => $w497_scoped_editor_id )
+);
+update_post_meta( $w497_page_under_mid_folder, '_wp_mem_wiki_category', 'troubleshooting' );
+update_post_meta( $w497_page_under_mid_folder, '_wp_mem_wiki_section_home', $w497_support_home );
+
+try {
+	wp_set_current_user( $w497_scoped_editor_id );
+	foreach ( array(
+		array( 'id' => $w497_page_under_hidden_home, 'expected_meta' => 'secret_ops', 'expected_home' => $w497_hidden_sec_home, 'secret_label' => 'Secret Ops', 'probe' => 'secret_ops' ),
+		array( 'id' => $w497_page_under_mid_folder, 'expected_meta' => 'troubleshooting', 'expected_home' => $w497_support_home, 'secret_label' => 'Troubleshooting', 'probe' => 'troubleshooting' ),
+	) as $blocked_case ) {
+		$bid = $blocked_case['id'];
+
+		// Review-only update via Abilities REST / local MCP succeeds, preserves hidden meta, and withholds section key/label.
+		$rev_only = mcp_call( 'review-wiki-page', array( 'pageId' => $bid, 'status' => 'verified', 'note' => 'Checked copy' ) );
+		mcp_assert( 'verified' === $rev_only['page']['reviewStatus'] && 'uncategorized' === $rev_only['page']['section'] && 'Uncategorized' === $rev_only['page']['sectionLabel'] && null === $rev_only['page']['wikiCategory'], '#38/#497 review-only response withholds hidden section key and label' );
+		mcp_assert( false === stripos( wp_json_encode( $rev_only['page'] ), $blocked_case['probe'] ) && false === stripos( wp_json_encode( $rev_only['page'] ), $blocked_case['secret_label'] ), '#38/#497 review response never leaks hidden handbook section identifiers or labels' );
+		mcp_assert( $blocked_case['expected_meta'] === get_post_meta( $bid, '_wp_mem_wiki_category', true ) && $blocked_case['expected_home'] === (int) get_post_meta( $bid, '_wp_mem_wiki_section_home', true ), '#38/#497 review-only update preserves hidden section meta' );
+
+		// Attempting to clear or change section via Abilities REST/MCP is denied (403).
+		mcp_denied( 'review-wiki-page', array( 'pageId' => $bid, 'status' => 'verified', 'category' => '' ), 403 );
+		mcp_denied( 'review-wiki-page', array( 'pageId' => $bid, 'status' => 'verified', 'category' => 'guide' ), 403 );
+
+		// Probing actual hidden section key vs bogus key via direct REST both return 403 (no probing oracle).
+		foreach ( array( $blocked_case['probe'], 'bogus_probe', '' ) as $attempt_cat ) {
+			$probe_res = wp_mem_mcp_request( 'POST', '/wiki/pages/' . $bid . '/review', array( 'status' => 'verified', 'category' => $attempt_cat ) );
+			mcp_assert( is_wp_error( $probe_res ) && 403 === (int) ( $probe_res->get_error_data()['status'] ?? 0 ), '#38/#497 direct REST denies probing or clearing hidden section with 403' );
+		}
+		mcp_assert( $blocked_case['expected_meta'] === get_post_meta( $bid, '_wp_mem_wiki_category', true ), '#38/#497 denied section changes leave hidden section intact' );
+
+		// Meta box omits section selector, never leaks hidden labels, and forged/ordinary saves preserve hidden meta.
+		ob_start();
+		WP_Mem_Feature_38_Wiki::render_meta_box( get_post( $bid ) );
+		$blocked_mb_html = (string) ob_get_clean();
+		mcp_assert( ! str_contains( $blocked_mb_html, 'wp_mem_wiki_category' ) && false === stripos( $blocked_mb_html, $blocked_case['secret_label'] ) && false === stripos( $blocked_mb_html, $blocked_case['probe'] ), '#38/#497 meta box hides section selector and hidden labels behind restricted home/ancestor' );
+
+		$_POST = array(
+			'wp_mem_wiki_meta_box_nonce' => wp_create_nonce( 'wp_mem_wiki_meta_box' ),
+			'wp_mem_wiki_category'       => '',
+		);
+		WP_Mem_Feature_38_Wiki::save_meta_box( $bid, get_post( $bid ) );
+		mcp_assert( $blocked_case['expected_meta'] === get_post_meta( $bid, '_wp_mem_wiki_category', true ) && $blocked_case['expected_home'] === (int) get_post_meta( $bid, '_wp_mem_wiki_section_home', true ), '#38/#497 blocked editor cannot clear hidden section via meta box POST' );
+
+		// Pages list column withholds hidden section label behind restricted home or restricted intermediate ancestor.
+		ob_start();
+		WP_Mem_Feature_38_Wiki::render_pages_column( 'wp_mem_wiki_review', $bid );
+		$col_out = (string) ob_get_clean();
+		mcp_assert( false === stripos( $col_out, $blocked_case['secret_label'] ) && false === stripos( $col_out, $blocked_case['probe'] ), '#38/#497 Pages list column withholds hidden section behind restricted home or intermediate ancestor' );
+
+		// Core GET /wp/v2/pages/{id}?context=edit withholds raw _wp_mem_wiki_category and _wp_mem_wiki_section_home.
+		$core_get_req = new WP_REST_Request( 'GET', '/wp/v2/pages/' . $bid );
+		$core_get_req->set_param( 'context', 'edit' );
+		$core_get_res  = rest_do_request( $core_get_req );
+		$core_get_meta = is_array( $core_get_res->get_data()['meta'] ?? null ) ? $core_get_res->get_data()['meta'] : array();
+		mcp_assert( 200 === $core_get_res->get_status(), '#38/#497 scoped editor can fetch own page in core edit context' );
+		mcp_assert( ! array_key_exists( '_wp_mem_wiki_category', $core_get_meta ) && ! array_key_exists( '_wp_mem_wiki_section_home', $core_get_meta ) && ! array_key_exists( '_wp_mem_wiki_sections', $core_get_meta ), '#38/#497 core GET ?context=edit withholds _wp_mem_wiki_category, _wp_mem_wiki_section_home, and _wp_mem_wiki_sections behind restricted home or ancestor' );
+		mcp_assert( false === stripos( wp_json_encode( $core_get_meta ), $blocked_case['probe'] ), '#38/#497 core GET ?context=edit meta never leaks raw hidden section key' );
+
+		// Ordinary core REST title save persists the new title, preserves hidden section meta, and still withholds both keys.
+		$updated_title = get_post( $bid )->post_title . ' Saved';
+		$core_put_req  = new WP_REST_Request( 'POST', '/wp/v2/pages/' . $bid );
+		$core_put_req->set_param( 'title', $updated_title );
+		$core_put_res  = rest_do_request( $core_put_req );
+		$core_put_meta = is_array( $core_put_res->get_data()['meta'] ?? null ) ? $core_put_res->get_data()['meta'] : array();
+		mcp_assert( 200 === $core_put_res->get_status() && $updated_title === get_post( $bid )->post_title, '#38/#497 scoped editor ordinary core REST title save persists' );
+		mcp_assert( ! array_key_exists( '_wp_mem_wiki_category', $core_put_meta ) && ! array_key_exists( '_wp_mem_wiki_section_home', $core_put_meta ), '#38/#497 core REST update response still withholds hidden section meta' );
+		mcp_assert( $blocked_case['expected_meta'] === get_post_meta( $bid, '_wp_mem_wiki_category', true ) && $blocked_case['expected_home'] === (int) get_post_meta( $bid, '_wp_mem_wiki_section_home', true ), '#38/#497 ordinary core REST title save preserves hidden section assignment' );
+
+		// Direct core REST meta writes to _wp_mem_wiki_category remain forbidden (403) behind restricted home/ancestor.
+		foreach ( array( '', 'guide', $blocked_case['probe'] ) as $meta_attempt ) {
+			$meta_write_req = new WP_REST_Request( 'POST', '/wp/v2/pages/' . $bid );
+			$meta_write_req->set_param( 'meta', array( '_wp_mem_wiki_category' => $meta_attempt ) );
+			$meta_write_res = rest_do_request( $meta_write_req );
+			mcp_assert( 403 === $meta_write_res->get_status(), '#38/#497 core REST meta write to _wp_mem_wiki_category returns 403 when blocked' );
+		}
+		mcp_assert( $blocked_case['expected_meta'] === get_post_meta( $bid, '_wp_mem_wiki_category', true ) && $blocked_case['expected_home'] === (int) get_post_meta( $bid, '_wp_mem_wiki_section_home', true ), '#38/#497 forbidden core REST meta writes leave hidden section intact' );
+	}
+} finally {
+	$_POST = $saved_post;
+	wp_set_current_user( 1 );
+	remove_role( 'wiki_scoped_author_497' );
+	foreach ( array( $w497_page_under_mid_folder, $w497_restricted_mid_folder, $w497_page_under_hidden_home, $w497_hidden_sec_home ) as $tmp_id ) {
+		wp_trash_post( $tmp_id );
+	}
+}
+
+// Regression #497 thread 2: nested home visibility & restricted ancestors.
+// Outer wiki includes a readable nested home itself, keeps its descendants scoped to that nested home,
+// and NEVER crosses a restricted ancestor or hidden nested home into the outer inventory or document context.
+$w497_nested_home        = $nav_page( 'Nested Public Wiki 497', '<p>Public nested wiki.</p>', array( 'post_parent' => $wiki_497_home_id ) );
+update_post_meta( $w497_nested_home, '_wp_mem_wiki_home', '1' );
+$w497_nested_child       = $nav_page( 'Nested Child Guide 497', '<p>Scoped to nested wiki.</p>', array( 'post_parent' => $w497_nested_home ) );
+$w497_hidden_nested_home = $nav_page( 'Hidden Nested Wiki 497', '<p>Private nested wiki.</p>', array( 'post_parent' => $wiki_497_home_id, 'post_status' => 'private', 'post_author' => $wiki_497_solo_owner ) );
+update_post_meta( $w497_hidden_nested_home, '_wp_mem_wiki_home', '1' );
+$w497_granted_under_hidden = $nav_page( 'Granted Under Hidden Home 497', '<p>Directly granted child.</p>', array( 'post_parent' => $w497_hidden_nested_home, 'post_status' => 'private', 'post_author' => $wiki_497_solo_owner ) );
+$w497_hidden_folder      = $nav_page( 'Hidden Folder 497', '<p>Private non-home folder.</p>', array( 'post_parent' => $wiki_497_home_id, 'post_status' => 'private', 'post_author' => $wiki_497_solo_owner ) );
+$w497_granted_under_folder = $nav_page( 'Granted Under Hidden Folder 497', '<p>Directly granted leaf.</p>', array( 'post_parent' => $w497_hidden_folder, 'post_status' => 'private', 'post_author' => $wiki_497_solo_owner ) );
+$g_hidden_home_child     = $nav_grant( $w497_granted_under_hidden, 3, 'view' );
+$g_hidden_folder_child   = $nav_grant( $w497_granted_under_folder, 3, 'view' );
+
+wp_set_current_user( 3 );
+$reader_outer = mcp_call( 'get-wiki-index', array( 'rootPageId' => $wiki_497_home_id, 'view' => 'all_pages' ) );
+$reader_outer_ids = array_column( $reader_outer['items'], 'id' );
+mcp_assert( in_array( $w497_nested_home, $reader_outer_ids, true ), '#38/#497 readable nested home itself appears in outer wiki inventory' );
+mcp_assert( ! in_array( $w497_nested_child, $reader_outer_ids, true ), '#38/#497 descendants of readable nested home stay scoped to nested home' );
+mcp_assert( ! in_array( $w497_hidden_nested_home, $reader_outer_ids, true ) && ! in_array( $w497_granted_under_hidden, $reader_outer_ids, true ), '#38/#497 hidden nested home and its granted descendant never appear in outer wiki' );
+mcp_assert( ! in_array( $w497_hidden_folder, $reader_outer_ids, true ) && ! in_array( $w497_granted_under_folder, $reader_outer_ids, true ), '#38/#497 restricted non-home ancestor blocks its granted descendant from outer wiki' );
+mcp_assert( ! in_array( $wiki_497_solo_owner, array_column( $reader_outer['owners'], 'id' ), true ), '#38/#497 owners behind restricted ancestors or nested homes never leak into outer owner choices' );
+
+$reader_nested = mcp_call( 'get-wiki-index', array( 'rootPageId' => $w497_nested_home, 'view' => 'all_pages' ) );
+mcp_assert( array_column( $reader_nested['items'], 'id' ) === array( $w497_nested_child ), '#38/#497 nested home index scopes its own descendants' );
+
+$doc_under_hidden_home = mcp_call( 'get-document', array( 'pageId' => $w497_granted_under_hidden ) );
+mcp_assert( null === $doc_under_hidden_home['wiki'] || ( false === ( $doc_under_hidden_home['wiki']['inWiki'] ?? true ) && 0 === (int) ( $doc_under_hidden_home['wiki']['rootPageId'] ?? -1 ) ), '#38/#497 document context does not cross hidden nested home into outer wiki' );
+$doc_under_hidden_folder = mcp_call( 'get-document', array( 'pageId' => $w497_granted_under_folder ) );
+mcp_assert( null === $doc_under_hidden_folder['wiki'] || ( false === ( $doc_under_hidden_folder['wiki']['inWiki'] ?? true ) && 0 === (int) ( $doc_under_hidden_folder['wiki']['rootPageId'] ?? -1 ) ), '#38/#497 document context does not cross restricted ancestor into outer wiki' );
+
+// Regression #497 thread 3: fallback to a single readable home when configured root is hidden,
+// while protecting explicit inaccessible rootPageId requests and preserving independent configuredRootPageId.
+wp_set_current_user( 1 );
+$nav_revoke( $w497_granted_under_hidden, $g_hidden_home_child );
+$nav_revoke( $w497_granted_under_folder, $g_hidden_folder_child );
+// Temporarily leave only Support Handbook 497 as the single readable explicit home while setting site root to private.
+delete_post_meta( $wiki_497_home_id, '_wp_mem_wiki_home' );
+delete_post_meta( $w497_nested_home, '_wp_mem_wiki_home' );
+mcp_call( 'set-wiki-root', array( 'rootPageId' => $wiki_497_priv_home ) );
+
+wp_set_current_user( 3 );
+$reader_fallback = mcp_call( 'get-wiki-index' );
+mcp_assert( $w497_support_home === $reader_fallback['rootPageId'] && 0 === $reader_fallback['configuredRootPageId'], '#38/#497 reader falls back to single readable explicit home when configured root is hidden' );
+$reader_explicit_hidden = mcp_call( 'get-wiki-index', array( 'rootPageId' => $wiki_497_priv_home ) );
+mcp_assert( 0 === $reader_explicit_hidden['rootPageId'] && null === $reader_explicit_hidden['rootTitle'] && 0 === $reader_explicit_hidden['totalPages'], '#38/#497 explicit inaccessible rootPageId still returns empty index without falling back' );
+
+wp_set_current_user( 1 );
+$admin_switched = mcp_call( 'get-wiki-index', array( 'rootPageId' => $w497_support_home ) );
+mcp_assert( $w497_support_home === $admin_switched['rootPageId'] && $wiki_497_priv_home === $admin_switched['configuredRootPageId'], '#38/#497 viewing another home keeps configuredRootPageId independent' );
+
+// Clean up #497 wiki homes so subsequent tests keep the legacy root state.
+wp_set_current_user( 1 );
+foreach ( array( $w497_granted_under_folder, $w497_hidden_folder, $w497_granted_under_hidden, $w497_hidden_nested_home, $w497_nested_child, $w497_nested_home, $w497_foreign_page, $w497_support_page, $w497_support_home, $w497_solo_priv, $w497_priv_id, $w497_admin_id, $w497_guide_id, $w497_uncat_id, $wiki_497_priv_home, $wiki_497_home_id ) as $cleanup_id ) {
+	wp_trash_post( $cleanup_id );
+}
+mcp_call( 'set-wiki-root', array( 'rootPageId' => $wiki_root_id ) );
 mcp_feature( 38 );
 
 // ---------------------------------------------------------------------------

@@ -43,6 +43,7 @@ import { useResharingSummary } from './sharing.jsx';
 import { ResharingStatus } from './resharing.jsx';
 import { NewPageAudienceBar } from './initial-access.jsx';
 import { wikiNoteLabel, wikiReviewedSummary, wikiStatusLabel } from './wiki.mjs';
+import { wikiOwnerLabel, wikiReturnLabel } from './wiki-inventory.mjs';
 
 function Find({ target, inputRef, contentVersion, close }) {
     const [q, set] = useState('');
@@ -100,7 +101,7 @@ function Find({ target, inputRef, contentVersion, close }) {
 }
 
 function WikiStatusBar({ page }) {
-    const { app } = useWorkspace();
+    const { app, route } = useWorkspace();
     const [wiki, setWiki] = useState(page.wiki);
     const [note, setNote] = useState(page.wiki?.reviewNote || '');
     const [busy, setBusy] = useState('');
@@ -129,6 +130,7 @@ function WikiStatusBar({ page }) {
     }
 
     const showReview = Boolean(wiki.inWiki || wiki.category || wiki.reviewStatus);
+    const wikiOrigin = route?.wikiOrigin || null;
     const submitReview = async (status) => {
         setBusy(status);
         setFeedback('');
@@ -151,6 +153,7 @@ function WikiStatusBar({ page }) {
                 }));
                 setNote(result.page.reviewNote || '');
             }
+            app.emit('pages-changed');
             setFeedback('Review status updated.');
         } catch (error) {
             setFeedback(error.message || 'Could not update wiki review status.');
@@ -171,11 +174,54 @@ function WikiStatusBar({ page }) {
                             </span>
                         </span>
                     )}
+                    {showReview && wiki.ownerName && (
+                        <span data-wp-mem-wiki-owner="">
+                            <strong>Owner:</strong> {wikiOwnerLabel(wiki)}
+                        </span>
+                    )}
                     {showReview && (
                         <span>
                             {wikiReviewedSummary(wiki)}
                             {wiki.reviewNote ? ` · ${wiki.reviewNote}` : ''}
                         </span>
+                    )}
+                    {wikiOrigin && (
+                        <Button
+                            variant="secondary"
+                            size="small"
+                            data-wp-mem-wiki-return=""
+                            onClick={() =>
+                                app.go('wiki', wikiOrigin.rootPageId || 0, { wikiState: wikiOrigin })
+                            }
+                        >
+                            {wikiReturnLabel(wikiOrigin)}
+                        </Button>
+                    )}
+                    {wiki.isRoot && wiki.rootPageId > 0 && (
+                        <>
+                            <Button
+                                variant="secondary"
+                                size="small"
+                                onClick={() =>
+                                    app.go('wiki', wiki.rootPageId, {
+                                        wikiState: { rootPageId: wiki.rootPageId, tab: 'all_pages' },
+                                    })
+                                }
+                            >
+                                All pages
+                            </Button>
+                            <Button
+                                variant="secondary"
+                                size="small"
+                                onClick={() =>
+                                    app.go('wiki', wiki.rootPageId, {
+                                        wikiState: { rootPageId: wiki.rootPageId, tab: 'owned' },
+                                    })
+                                }
+                            >
+                                Pages I own
+                            </Button>
+                        </>
                     )}
                     {(wiki.rootPageId > 0 || wiki.isRoot || wiki.inWiki) && (
                         <Button variant="link" onClick={() => app.go('wiki')}>
