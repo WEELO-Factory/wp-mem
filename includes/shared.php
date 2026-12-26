@@ -1,0 +1,385 @@
+<?php
+/**
+ * Shared declarative definitions loaded from includes/workspace-manifest.json (#471).
+ *
+ * Single source of truth consumed by PHP and bundled into JS by esbuild so
+ * platform modifier keys, route patterns, layout selection rules, and help
+ * topics stay in lockstep across runtimes.
+ *
+ * @package wp-mem
+ */
+
+if ( ! defined( 'ABSPATH' ) ) {
+	exit;
+}
+
+if ( ! function_exists( 'wp_mem_shared_manifest' ) ) {
+	/**
+	 * Load and cache the declarative PHP/JS workspace manifest.
+	 *
+	 * @return array<string, mixed>
+	 */
+	function wp_mem_shared_manifest(): array {
+		static $manifest = null;
+
+		if ( null === $manifest ) {
+			$raw      = file_get_contents( __DIR__ . '/workspace-manifest.json' );
+			$decoded  = is_string( $raw ) ? json_decode( $raw, true, 512, JSON_THROW_ON_ERROR ) : array();
+			$manifest = is_array( $decoded ) ? $decoded : array();
+		}
+
+		return $manifest;
+	}
+}
+
+if ( ! function_exists( 'wp_mem_shared_platform_mods' ) ) {
+	/**
+	 * Return platform modifier prefixes from the shared manifest.
+	 *
+	 * @param string $platform 'mac' or 'standard'.
+	 * @return array{mod: string, shiftMod: string}
+	 */
+	function wp_mem_shared_platform_mods( string $platform = 'standard' ): array {
+		$manifest = wp_mem_shared_manifest();
+		$mods     = $manifest['platformMods'] ?? array();
+		$key      = 'mac' === $platform ? 'mac' : 'standard';
+		$entry    = is_array( $mods[ $key ] ?? null ) ? $mods[ $key ] : array();
+
+		return array(
+			'mod'      => (string) ( $entry['mod'] ?? 'Ctrl+' ),
+			'shiftMod' => (string) ( $entry['shiftMod'] ?? 'Ctrl+Shift+' ),
+		);
+	}
+}
+
+if ( ! function_exists( 'wp_mem_shared_route_pattern' ) ) {
+	/**
+	 * Resolve a named route regex pattern from the shared manifest.
+	 *
+	 * @param string $name Pattern key in routes.patterns.
+	 * @return string Raw regex pattern body without delimiters.
+	 */
+	function wp_mem_shared_route_pattern( string $name ): string {
+		static $cache = array();
+
+		if ( isset( $cache[ $name ] ) ) {
+			return $cache[ $name ];
+		}
+
+		$manifest = wp_mem_shared_manifest();
+		$routes   = $manifest['routes'] ?? array();
+		$tokens   = is_array( $routes['tokens'] ?? null ) ? $routes['tokens'] : array();
+		$patterns = is_array( $routes['patterns'] ?? null ) ? $routes['patterns'] : array();
+		$template = (string) ( $patterns[ $name ] ?? '' );
+
+		if ( '' === $template ) {
+			return '';
+		}
+
+		$replacements = array();
+		foreach ( $tokens as $token => $value ) {
+			$replacements[ '{' . $token . '}' ] = (string) $value;
+		}
+
+		$cache[ $name ] = strtr( $template, $replacements );
+		return $cache[ $name ];
+	}
+}
+
+if ( ! function_exists( 'wp_mem_shared_route_regex' ) ) {
+	/**
+	 * Compile a named shared route pattern into a PCRE regex matching JS end-of-string semantics (/D).
+	 *
+	 * @param string $name Pattern key in routes.patterns.
+	 * @return string Delimited PCRE regex.
+	 */
+	function wp_mem_shared_route_regex( string $name ): string {
+		$pattern = wp_mem_shared_route_pattern( $name );
+		return '~' . str_replace( '~', '\\~', $pattern ) . '~D';
+	}
+}
+
+if ( ! function_exists( 'wp_mem_shared_normalize_layout' ) ) {
+	/**
+	 * Normalize a raw layout identifier against the shared layout rules, returning '' when unsupported.
+	 *
+	 * @param mixed $layout Raw layout value.
+	 * @return string
+	 */
+	function wp_mem_shared_normalize_layout( $layout ): string {
+		if ( ! is_string( $layout ) ) {
+			return '';
+		}
+
+		$manifest  = wp_mem_shared_manifest();
+		$rules     = is_array( $manifest['layouts'] ?? null ) ? $manifest['layouts'] : array();
+		$aliases   = is_array( $rules['aliases'] ?? null ) ? $rules['aliases'] : array();
+		$supported = is_array( $rules['supported'] ?? null ) ? $rules['supported'] : array();
+
+		$normalized = strtolower( trim( $layout ) );
+		if ( isset( $aliases[ $normalized ] ) ) {
+			$normalized = (string) $aliases[ $normalized ];
+		}
+
+		return in_array( $normalized, $supported, true ) ? $normalized : '';
+	}
+}
+
+if ( ! function_exists( 'wp_mem_shared_resolve_layout' ) ) {
+	/**
+	 * Resolve an effective database layout against available schema field types using shared rules.
+	 *
+	 * @param mixed               $layout Requested layout.
+	 * @param array<int, mixed>   $types  List of schema field type strings.
+	 * @return string
+	 */
+	function wp_mem_shared_resolve_layout( $layout, array $types = array() ): string {
+		$manifest = wp_mem_shared_manifest();
+		$rules    = is_array( $manifest['layouts'] ?? null ) ? $manifest['layouts'] : array();
+		$default  = (string) ( $rules['default'] ?? 'table' );
+		$requires = is_array( $rules['requiresFieldType'] ?? null ) ? $rules['requiresFieldType'] : array();
+
+		$normalized = wp_mem_shared_normalize_layout( $layout );
+		if ( '' === $normalized ) {
+			return $default;
+		}
+
+		if ( isset( $requires[ $normalized ] ) ) {
+			$required_type = strtolower( trim( (string) $requires[ $normalized ] ) );
+			$normalized_types = array();
+			foreach ( $types as $type ) {
+				if ( is_string( $type ) ) {
+					$normalized_types[] = strtolower( trim( $type ) );
+				}
+			}
+
+			if ( ! in_array( $required_type, $normalized_types, true ) ) {
+				return $default;
+			}
+		}
+
+		return $normalized;
+	}
+}
+
+if ( ! function_exists( 'wp_mem_shared_help_matches_condition' ) ) {
+	/**
+	 * Evaluate a declarative help manifest condition against resolved boolean flags.
+	 *
+	 * @param mixed               $when  Condition string ("flag" or "!flag"), list of conditions, or null.
+	 * @param array<string, bool> $flags Resolved boolean flag map.
+	 * @return bool
+	 */
+	function wp_mem_shared_help_matches_condition( $when, array $flags ): bool {
+		if ( null === $when || '' === $when ) {
+			return true;
+		}
+
+		$conditions = is_array( $when ) ? $when : array( $when );
+		foreach ( $conditions as $condition ) {
+			if ( ! is_string( $condition ) || '' === $condition ) {
+				continue;
+			}
+			$negated = '!' === $condition[0];
+			$key     = $negated ? substr( $condition, 1 ) : $condition;
+			$value   = ! empty( $flags[ $key ] );
+			if ( $negated ? $value : ! $value ) {
+				return false;
+			}
+		}
+
+		return true;
+	}
+}
+
+if ( ! function_exists( 'wp_mem_shared_help_resolve_string' ) ) {
+	/**
+	 * Resolve a declarative string or choose-block from the help manifest.
+	 *
+	 * @param mixed                 $spec         Raw string or choose spec.
+	 * @param array<string, bool>   $flags        Resolved boolean flags.
+	 * @param array<string, string> $replacements Template placeholder map.
+	 * @return string
+	 */
+	function wp_mem_shared_help_resolve_string( $spec, array $flags, array $replacements ): string {
+		if ( is_string( $spec ) ) {
+			return strtr( $spec, $replacements );
+		}
+
+		if ( is_array( $spec ) && is_array( $spec['choose'] ?? null ) ) {
+			foreach ( $spec['choose'] as $branch ) {
+				if ( is_array( $branch ) && wp_mem_shared_help_matches_condition( $branch['when'] ?? null, $flags ) ) {
+					return strtr( (string) ( $branch['value'] ?? '' ), $replacements );
+				}
+			}
+		}
+
+		return '';
+	}
+}
+
+if ( ! function_exists( 'wp_mem_shared_help_resolve_list' ) ) {
+	/**
+	 * Resolve a declarative list of string entries or choose-blocks from the help manifest.
+	 *
+	 * @param array<int, mixed>     $entries      Declarative list entries.
+	 * @param array<string, bool>   $flags        Resolved boolean flags.
+	 * @param array<string, string> $replacements Template placeholder map.
+	 * @return array<int, string>
+	 */
+	function wp_mem_shared_help_resolve_list( array $entries, array $flags, array $replacements ): array {
+		$resolved = array();
+
+		foreach ( $entries as $entry ) {
+			if ( ! is_array( $entry ) ) {
+				continue;
+			}
+			if ( ! wp_mem_shared_help_matches_condition( $entry['when'] ?? null, $flags ) ) {
+				continue;
+			}
+
+			if ( is_array( $entry['choose'] ?? null ) ) {
+				foreach ( $entry['choose'] as $branch ) {
+					if ( is_array( $branch ) && wp_mem_shared_help_matches_condition( $branch['when'] ?? null, $flags ) ) {
+						foreach ( (array) ( $branch['items'] ?? array() ) as $item ) {
+							$resolved[] = strtr( (string) $item, $replacements );
+						}
+						break;
+					}
+				}
+				continue;
+			}
+
+			foreach ( (array) ( $entry['items'] ?? array() ) as $item ) {
+				$resolved[] = strtr( (string) $item, $replacements );
+			}
+		}
+
+		return $resolved;
+	}
+}
+
+if ( ! function_exists( 'wp_mem_shared_build_help_topics' ) ) {
+	/**
+	 * Build role- and screen-aware workspace help topics from the shared manifest (#39, #416, #471).
+	 *
+	 * Mirrors buildHelpTopics() in src/admin/commands.mjs.
+	 *
+	 * @param array<string, mixed> $options Context options matching buildHelpTopics().
+	 * @return array<int, array<string, mixed>>
+	 */
+	function wp_mem_shared_build_help_topics( array $options = array() ): array {
+		$can_create         = ! empty( $options['canCreate'] );
+		$can_create_post    = ! empty( $options['canCreatePost'] );
+		$can_edit_pages     = array_key_exists( 'canEditPages', $options ) ? (bool) $options['canEditPages'] : $can_create;
+		$can_set_appearance = ! empty( $options['canSetAppearance'] );
+		$modules            = is_array( $options['modules'] ?? null ) ? $options['modules'] : array();
+		$platform           = array_key_exists( 'platform', $options )
+			? ( 'mac' === (string) $options['platform'] ? 'mac' : 'standard' )
+			: ( ! empty( $options['isMac'] ) ? 'mac' : 'standard' );
+		$mods               = wp_mem_shared_platform_mods( $platform );
+		$page_context       = is_array( $options['pageContext'] ?? null ) ? $options['pageContext'] : null;
+
+		$has_page_context = null !== $page_context;
+		$is_database      = $has_page_context && ( ! empty( $page_context['isDatabase'] ) || 'database' === ( $page_context['objectType'] ?? '' ) );
+		$is_record        = $has_page_context && ! $is_database && ( ! empty( $page_context['isRecord'] ) || 'record' === ( $page_context['objectType'] ?? '' ) );
+		$object_type      = ! $has_page_context
+			? ''
+			: ( $is_database
+				? 'database'
+				: ( $is_record
+					? 'record'
+					: ( 'post' === ( $page_context['objectType'] ?? '' ) ? 'post' : 'page' ) ) );
+		$raw_mode         = $has_page_context ? (string) ( $page_context['mode'] ?? '' ) : '';
+		$mode             = ! $has_page_context
+			? ''
+			: ( ( 'edit' === $raw_mode || 'create' === $raw_mode )
+				? $raw_mode
+				: ( $is_database ? 'view' : 'read' ) );
+
+		$can_edit_current          = $has_page_context ? ! empty( $page_context['canEdit'] ) : $can_edit_pages;
+		$can_create_record_current = $is_database
+			? ( array_key_exists( 'canCreateRecord', $page_context ) ? (bool) $page_context['canCreateRecord'] : $can_edit_current )
+			: false;
+		$can_discuss_current       = $has_page_context ? ( ! $is_database && ! empty( $page_context['canDiscuss'] ) ) : $can_edit_pages;
+		$can_share_current         = $has_page_context ? ! empty( $page_context['canShare'] ) : $can_edit_pages;
+
+		$flags = array(
+			'canCreate'              => $can_create,
+			'canCreatePost'          => $can_create_post,
+			'canEditPages'           => $can_edit_pages,
+			'canSetAppearance'       => $can_set_appearance,
+			'hasDatabases'           => empty( $modules ) || in_array( 'databases', $modules, true ),
+			'hasSharing'             => empty( $modules ) || in_array( 'sharing', $modules, true ),
+			'hasTransfer'            => empty( $modules ) || in_array( 'transfer', $modules, true ),
+			'hasPageContext'         => $has_page_context,
+			'isDatabase'             => $is_database,
+			'isRecord'               => $is_record,
+			'isCreateMode'           => 'create' === $mode,
+			'isEditMode'             => 'edit' === $mode,
+			'canEditCurrent'         => $can_edit_current,
+			'canCreateRecordCurrent' => $can_create_record_current,
+			'canDiscussCurrent'      => $can_discuss_current,
+			'canShareCurrent'        => $can_share_current,
+			'canWorkWithPages'       => $can_create || $can_create_post || $can_edit_current,
+			'canPublish'             => $can_create || $can_create_post || $can_edit_pages,
+		);
+
+		$manifest = wp_mem_shared_manifest();
+		$help     = is_array( $manifest['help'] ?? null ) ? $manifest['help'] : array();
+		$guidance = is_array( $help['guidance'] ?? null ) ? $help['guidance'] : array();
+
+		$replacements = array(
+			'{mod}'                    => $mods['mod'],
+			'{shiftMod}'               => $mods['shiftMod'],
+			'{objectType}'             => $object_type,
+			'{createObjectType}'       => 'post' === $object_type ? 'post' : 'page',
+			'{sharedPageGuidance}'     => (string) ( $guidance['sharedPage'] ?? '' ),
+			'{databaseAccessGuidance}' => (string) ( $guidance['databaseAccess'] ?? '' ),
+			'{noteGuidance}'           => (string) ( $guidance['note'] ?? '' ),
+			'{taskGuidance}'           => (string) ( $guidance['task'] ?? '' ),
+		);
+
+		$topics = array();
+		foreach ( (array) ( $help['topics'] ?? array() ) as $def ) {
+			if ( ! is_array( $def ) ) {
+				continue;
+			}
+			if ( ! wp_mem_shared_help_matches_condition( $def['when'] ?? null, $flags ) ) {
+				continue;
+			}
+
+			$topic = array(
+				'id'       => (string) ( $def['id'] ?? '' ),
+				'title'    => wp_mem_shared_help_resolve_string( $def['title'] ?? '', $flags, $replacements ),
+				'summary'  => wp_mem_shared_help_resolve_string( $def['summary'] ?? '', $flags, $replacements ),
+				'keywords' => wp_mem_shared_help_resolve_list( (array) ( $def['keywords'] ?? array() ), $flags, $replacements ),
+			);
+
+			if ( isset( $def['steps'] ) && is_array( $def['steps'] ) ) {
+				$topic['steps'] = wp_mem_shared_help_resolve_list( $def['steps'], $flags, $replacements );
+			}
+
+			if ( isset( $def['shortcuts'] ) && is_array( $def['shortcuts'] ) ) {
+				$shortcuts = array();
+				foreach ( $def['shortcuts'] as $shortcut ) {
+					if ( ! is_array( $shortcut ) ) {
+						continue;
+					}
+					if ( ! wp_mem_shared_help_matches_condition( $shortcut['when'] ?? null, $flags ) ) {
+						continue;
+					}
+					$shortcuts[] = array(
+						'keys'  => strtr( (string) ( $shortcut['keys'] ?? '' ), $replacements ),
+						'label' => strtr( (string) ( $shortcut['label'] ?? '' ), $replacements ),
+					);
+				}
+				$topic['shortcuts'] = $shortcuts;
+			}
+
+			$topics[] = $topic;
+		}
+
+		return $topics;
+	}
+}

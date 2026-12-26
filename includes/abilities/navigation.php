@@ -10,6 +10,8 @@
 
 defined( 'ABSPATH' ) || exit;
 
+require_once dirname( __DIR__ ) . '/shared.php';
+
 /**
  * Strict readability check for workspace documents (pages, posts, and records).
  *
@@ -80,23 +82,13 @@ function wp_mem_mcp_navigation_user_permissions( int $page_id = 0 ): array {
 }
 
 /**
- * Return platform modifier prefixes matching src/admin/commands.mjs.
+ * Return platform modifier prefixes from includes/workspace-manifest.json (#471).
  *
  * @param string $platform 'mac' or 'standard'.
  * @return array{mod: string, shiftMod: string}
  */
 function wp_mem_mcp_navigation_platform_mods( string $platform ): array {
-	if ( 'mac' === $platform ) {
-		return array(
-			'mod'      => '⌘',
-			'shiftMod' => '⌘⇧',
-		);
-	}
-
-	return array(
-		'mod'      => 'Ctrl+',
-		'shiftMod' => 'Ctrl+Shift+',
-	);
+	return wp_mem_shared_platform_mods( $platform );
 }
 
 /**
@@ -1598,7 +1590,10 @@ function wp_mem_mcp_navigation_can_get_workspace_help( array $input ) {
 }
 
 /**
- * Build searchable, role-aware help topics aligned with buildHelpTopics() in src/admin/commands.mjs (#39, #416).
+ * Build searchable, role-aware help topics from includes/workspace-manifest.json (#39, #416, #471).
+ *
+ * Shares topic definitions with buildHelpTopics() in src/admin/commands.mjs and attaches
+ * permitted MCP ability recommendations per topic.
  *
  * @param array<string, mixed> $input Validated input.
  * @return array<string, mixed>
@@ -1609,16 +1604,10 @@ function wp_mem_mcp_navigation_get_workspace_help( array $input ): array {
 	$platform = isset( $input['platform'] ) ? (string) $input['platform'] : 'standard';
 	$page_id  = isset( $input['pageId'] ) ? (int) $input['pageId'] : 0;
 
-	$perms = wp_mem_mcp_navigation_user_permissions( $page_id );
-	$mods  = wp_mem_mcp_navigation_platform_mods( $platform );
-	$mod   = $mods['mod'];
-	$shift = $mods['shiftMod'];
-
+	$perms         = wp_mem_mcp_navigation_user_permissions( $page_id );
 	$user_id       = (int) get_current_user_id();
 	$modules       = function_exists( 'wp_mem_entry_module_order' ) ? wp_mem_entry_module_order() : array();
 	$has_databases = empty( $modules ) || in_array( 'databases', $modules, true );
-	$has_sharing   = empty( $modules ) || in_array( 'sharing', $modules, true );
-	$has_transfer  = empty( $modules ) || in_array( 'transfer', $modules, true );
 
 	$target_post               = $page_id > 0 ? get_post( $page_id ) : null;
 	$has_page_context          = $target_post instanceof WP_Post;
@@ -1668,45 +1657,31 @@ function wp_mem_mcp_navigation_get_workspace_help( array $input ): array {
 	}
 
 	$can_set_appearance = function_exists( 'wp_mem_account_check_current_user' ) && true === wp_mem_account_check_current_user();
-	$editing_steps      = array(
-		'Open a page or post from the sidebar, Favorites, Recent, or Search.',
+
+	$page_context = $has_page_context
+		? array(
+			'objectType'      => $object_type,
+			'isDatabase'      => $is_database,
+			'isRecord'        => $is_record,
+			'mode'            => $is_database ? 'view' : 'read',
+			'canEdit'         => $can_edit_current,
+			'canCreateRecord' => $can_create_record_current,
+			'canDiscuss'      => $can_discuss_current,
+			'canShare'        => $can_share_current,
+		)
+		: null;
+
+	$shared_topics = wp_mem_shared_build_help_topics(
+		array(
+			'canCreate'        => $perms['canCreate'],
+			'canCreatePost'    => $perms['canCreatePost'],
+			'canEditPages'     => $perms['canEditPages'],
+			'canSetAppearance' => $can_set_appearance,
+			'modules'          => $modules,
+			'platform'         => $platform,
+			'pageContext'      => $page_context,
+		)
 	);
-	if ( $can_set_appearance ) {
-		$editing_steps[] = 'Choose Appearance in the center of the sidebar footer to switch between Light, Dark, and System.';
-	}
-	if ( $perms['canCreate'] ) {
-		$editing_steps[] = 'Choose New page to start a page in the block editor.';
-	}
-	if ( $perms['canCreatePost'] ) {
-		$editing_steps[] = 'Choose New post to start a post in the block editor.';
-	}
-	if ( $has_page_context ) {
-		if ( $is_database ) {
-			if ( $can_edit_current ) {
-				$editing_steps[] = 'To edit content from a database, open an editable record first—the record header includes Edit for the block editor, and Edit properties updates its fields.';
-				if ( $can_create_record_current ) {
-					$editing_steps[] = 'Use New record on this database to add a row, or open Database options for settings and templates.';
-				}
-			} else {
-				$editing_steps[] = 'This database is view-only for your account. Open a record to read it; when you have permission to change a record, its header includes Edit.';
-			}
-		} elseif ( $can_edit_current ) {
-			if ( $is_record ) {
-				$editing_steps[] = 'Choose Edit in the page header to update this record in the block editor, or Edit properties to change its database fields.';
-			} else {
-				$editing_steps[] = "Choose Edit in the page header to update this {$object_type} in the block editor.";
-			}
-		} else {
-			$editing_steps[] = "This {$object_type} is view-only for your account. When you have permission to change an item, its page header includes Edit.";
-		}
-	} elseif ( $perms['canEditPages'] ) {
-		$editing_steps[] = 'Open a page, post, or database record to work on it. When you have permission to change an item, its page header includes Edit.';
-	} else {
-		$editing_steps[] = 'You have read-only access by default. When you have permission to change an item, its page header includes Edit.';
-	}
-	if ( $perms['canCreate'] || $perms['canCreatePost'] || $perms['canEditPages'] ) {
-		$editing_steps[] = 'New posts and pages publish privately. Choose Public in the WordPress visibility settings to let visitors read them.';
-	}
 
 	if ( $is_database ) {
 		$editing_abilities = array(
@@ -1775,233 +1750,59 @@ function wp_mem_mcp_navigation_get_workspace_help( array $input ): array {
 		$editing_abilities[] = 'wp-mem/update-account';
 	}
 
+	$capture_abilities = array();
 	if ( $perms['canCreate'] ) {
-		$capture_steps = array(
-			"Press {$shift}K (or click Quick capture) to jot down a note or task without losing your current page.",
-			'Review matching existing notes shown while typing to append follow-up details intentionally without overwriting existing content.',
-			'Your note will be saved as a draft page under Personal. You and anyone who can edit the draft can read it. To give others access, open the saved page and choose Share.',
-		);
 		$capture_abilities = array( 'wp-mem/list-capture-destinations', 'wp-mem/find-capture-matches', 'wp-mem/quick-capture' );
 		if ( $has_databases ) {
-			$capture_steps[]     = 'Choose Task and select a database, owner, and due date to save a To do item.';
-			$capture_steps[]     = 'Tasks need a database you can edit. Choose New database in Quick capture or the sidebar, or request access from a site administrator.';
 			$capture_abilities[] = 'wp-mem/create-database';
 			$capture_abilities[] = 'wp-mem/request-capture-access';
 			$capture_abilities[] = 'wp-mem/save-capture-draft';
 			$capture_abilities[] = 'wp-mem/discard-capture-draft';
 		}
-		$capture_steps[] = "Press {$shift}U (or click Inbox) to review permitted updates and mark them read.";
-	} else {
-		$capture_steps = array(
-			"Press {$shift}U (or click Inbox) to review updates on pages you can read and mark them read.",
-			'Quick capture requires page creation permissions.',
-		);
-		$capture_abilities = array();
 	}
 	$capture_abilities[] = 'wp-mem/get-inbox';
 	$capture_abilities[] = 'wp-mem/mark-inbox-read';
 
-	$topics = array(
-		array(
-			'id'         => 'editing',
-			'title'      => 'Editing pages and posts',
-			'summary'    => $is_database
-				? ( $can_edit_current
-					? 'Work with database records, pages, and posts without leaving the workspace.'
-					: 'Read accessible databases, records, pages, and posts in the workspace.' )
-				: ( $perms['canCreate'] || $perms['canCreatePost'] || $can_edit_current
-					? 'Work with pages and posts without leaving the workspace.'
-					: 'Read accessible pages and posts in the workspace.' ),
-			'keywords'   => array_merge(
-				array( 'edit', 'write', 'draft', 'publish', 'block', 'page', 'post', 'record', 'database', 'create', 'new', 'read' ),
-				$can_set_appearance ? array( 'appearance', 'theme', 'dark', 'light' ) : array()
-			),
-			'steps'      => $editing_steps,
-			'shortcuts'  => array(),
-			'abilities'  => $editing_abilities,
-		),
-		array(
-			'id'         => 'search',
-			'title'      => 'Search and filters',
-			'summary'    => 'Jump straight to pages, posts, comments, and database records.',
-			'keywords'   => array( 'search', 'find', 'filter', 'author', 'person', 'date', 'comment', 'record', 'palette' ),
-			'steps'      => array(
-				"Press {$mod}K to open the command palette, or choose Search in the sidebar for filters.",
-				'Type a title or phrase to search permitted pages, posts, comments, and records.',
-				'Narrow matches by content type, person, or date range, then press ↑ / ↓ and Enter to open.',
-			),
-			'shortcuts'  => array(),
-			'abilities'  => array( 'wp-mem/search-workspace', 'wp-mem/jump-to-page', 'wp-mem/find-in-document', 'wp-mem/get-wiki-index' ),
-		),
-		array(
-			'id'         => 'capture',
-			'title'      => 'Quick capture and Inbox',
-			'summary'    => $perms['canCreate']
-				? 'Save notes or tasks in place and track updates on pages you can read.'
-				: 'Track updates on pages you can read in Inbox.',
-			'keywords'   => array( 'capture', 'note', 'task', 'todo', 'inbox', 'unread', 'notifications' ),
-			'steps'      => $capture_steps,
-			'shortcuts'  => array(),
-			'abilities'  => $capture_abilities,
-		),
-	);
-
-	if ( $has_sharing ) {
-		$sharing_steps = array(
-			'Pages shared with you appear under Shared in the sidebar. Ask the page owner to invite you using the email address for this account, then open the invitation link.',
-		);
-		if ( $has_databases ) {
-			$sharing_steps[] = 'Check All databases in the sidebar. If you’re missing a database, ask a site administrator for access.';
-		}
-		if ( $can_share_current && $can_discuss_current ) {
-			$sharing_steps[] = 'Open a page and use the header actions to open Share or Discuss.';
-			$sharing_steps[] = 'If you manage the page, use Share to grant or revoke access.';
-		} elseif ( $can_share_current ) {
-			$sharing_steps[] = 'Use Share in the header to grant or revoke access.';
-		} elseif ( $can_discuss_current ) {
-			$sharing_steps[] = 'Use Discuss in the page header to read and post comments on this page.';
-		}
-		$sharing_steps[] = 'Mentions and page updates appear in Inbox for users with access to that page.';
-
-		$sharing_abilities = array( 'wp-mem/get-tree', 'wp-mem/list-databases' );
-		if ( $can_share_current ) {
-			$sharing_abilities[] = 'wp-mem/get-page-sharing';
-		}
-		if ( $can_discuss_current || ! $has_page_context ) {
-			$sharing_abilities[] = 'wp-mem/get-discussions';
-		}
-		$sharing_abilities[] = 'wp-mem/get-inbox';
-
-		$topics[] = array(
-			'id'         => 'sharing',
-			'title'      => 'Sharing and discussions',
-			'summary'    => $can_share_current
-				? ( $is_database
-					? 'Manage database access and guest links.'
-					: 'Manage page access, guest links, and page discussions.' )
-				: ( $can_discuss_current
-					? 'Find pages sent to you and join page discussions.'
-					: 'Find pages and databases you can access and review updates in Inbox.' ),
-			'keywords'   => array( 'share', 'shared', 'sharing', 'permissions', 'access', 'invite', 'guest', 'discussion', 'mention', 'collaborate' ),
-			'steps'      => $sharing_steps,
-			'shortcuts'  => array(),
-			'abilities'  => $sharing_abilities,
-		);
+	$sharing_abilities = array( 'wp-mem/get-tree', 'wp-mem/list-databases' );
+	if ( $can_share_current ) {
+		$sharing_abilities[] = 'wp-mem/get-page-sharing';
 	}
+	if ( $can_discuss_current || ! $has_page_context ) {
+		$sharing_abilities[] = 'wp-mem/get-discussions';
+	}
+	$sharing_abilities[] = 'wp-mem/get-inbox';
 
-	$wiki_steps     = array(
-		'Choose Team Wiki below Inbox in the sidebar to browse guides, policies, and decisions you can read.',
-		'Each entry shows its path and verification status (Unreviewed, Verified, or Needs review).',
-	);
 	$wiki_abilities = array( 'wp-mem/get-wiki-index' );
 	if ( $perms['canEditPages'] ) {
-		$wiki_steps[]     = 'Choose a wiki root page on Team Wiki to scope the index to that page hierarchy.';
-		$wiki_steps[]     = 'Mark editable wiki pages as Verified or Needs review with an optional review note from Team Wiki or the page editor.';
 		$wiki_abilities[] = 'wp-mem/set-wiki-root';
 		$wiki_abilities[] = 'wp-mem/review-wiki-page';
 	}
-	$topics[] = array(
-		'id'         => 'wiki',
-		'title'      => 'Team wiki',
-		'summary'    => 'Check when your team last reviewed a guide, policy, or decision.',
-		'keywords'   => array( 'wiki', 'knowledge', 'handbook', 'guide', 'policy', 'decision', 'verified', 'review' ),
-		'steps'      => $wiki_steps,
-		'shortcuts'  => array(),
-		'abilities'  => $wiki_abilities,
+
+	$abilities_by_topic = array(
+		'editing'   => $editing_abilities,
+		'search'    => array( 'wp-mem/search-workspace', 'wp-mem/jump-to-page', 'wp-mem/find-in-document', 'wp-mem/get-wiki-index' ),
+		'capture'   => $capture_abilities,
+		'sharing'   => $sharing_abilities,
+		'wiki'      => $wiki_abilities,
+		'imports'   => $perms['canCreate']
+			? array( 'wp-mem/preview-import', 'wp-mem/import-content', 'wp-mem/export-page', 'wp-mem/export-database', 'wp-mem/list-trash', 'wp-mem/restore-trashed-page' )
+			: array( 'wp-mem/export-page', 'wp-mem/export-database', 'wp-mem/list-trash' ),
+		'shortcuts' => array( 'wp-mem/get-command-guide', 'wp-mem/search-workspace', 'wp-mem/jump-to-page' ),
 	);
 
-	if ( $has_transfer ) {
-		$footer_steps = array(
-			'Choose Trash next to Help at the bottom of the sidebar to see deleted items you can access.',
-			'Choose the WordPress logo next to the profile icon to open the dashboard (wp-admin).',
-		);
-		if ( $perms['canCreate'] ) {
-			$transfer_topic = array(
-				'id'         => 'imports',
-				'title'      => 'Imports, exports, and recovery',
-				'summary'    => 'Bring existing content into the workspace, export pages, or recover trash.',
-				'keywords'   => array( 'import', 'export', 'upload', 'markdown', 'html', 'csv', 'zip', 'trash', 'recover', 'tools' ),
-				'steps'      => array(
-					'Open the account menu using the profile icon and choose Import.',
-					'Import accepts Markdown (.md), plain text (.txt), CSV files (into databases with column type mapping), and Notion ZIP archives.',
-					'Use the page header actions to export an individual page or database view.',
-					...$footer_steps,
-				),
-				'shortcuts'  => array(),
-				'abilities'  => array( 'wp-mem/preview-import', 'wp-mem/import-content', 'wp-mem/export-page', 'wp-mem/export-database', 'wp-mem/list-trash', 'wp-mem/restore-trashed-page' ),
-			);
-		} else {
-			$transfer_topic = array(
-				'id'         => 'imports',
-				'title'      => 'Exports and recovery',
-				'summary'    => 'Download readable pages or databases and open native WordPress tools.',
-				'keywords'   => array( 'export', 'download', 'markdown', 'html', 'csv', 'trash', 'recover', 'tools' ),
-				'steps'      => array(
-					'Use Export and history in the page header (or Export on a database) to download readable pages or database views.',
-					...$footer_steps,
-				),
-				'shortcuts'  => array(),
-				'abilities'  => array( 'wp-mem/export-page', 'wp-mem/export-database', 'wp-mem/list-trash' ),
-			);
-		}
-		$topics[] = $transfer_topic;
-	}
-
-	$shortcuts = array(
-		array(
-			'keys'  => "{$mod}K",
-			'label' => 'Open workspace search & command palette',
-		),
-		array(
-			'keys'  => "{$mod}\\",
-			'label' => 'Toggle workspace sidebar (works in the embedded editor too)',
-		),
-	);
-	if ( $perms['canCreate'] ) {
-		$shortcuts[] = array(
-			'keys'  => "{$shift}K",
-			'label' => 'Open Quick capture (note or task)',
+	$topics = array();
+	foreach ( $shared_topics as $topic ) {
+		$id       = (string) ( $topic['id'] ?? '' );
+		$topics[] = array(
+			'id'        => $id,
+			'title'     => (string) ( $topic['title'] ?? '' ),
+			'summary'   => (string) ( $topic['summary'] ?? '' ),
+			'keywords'  => is_array( $topic['keywords'] ?? null ) ? $topic['keywords'] : array(),
+			'steps'     => is_array( $topic['steps'] ?? null ) ? $topic['steps'] : array(),
+			'shortcuts' => is_array( $topic['shortcuts'] ?? null ) ? $topic['shortcuts'] : array(),
+			'abilities' => $abilities_by_topic[ $id ] ?? array(),
 		);
 	}
-	$shortcuts = array_merge(
-		$shortcuts,
-		array(
-			array(
-				'keys'  => "{$shift}U",
-				'label' => 'Open Inbox',
-			),
-			array(
-				'keys'  => '?',
-				'label' => 'Open Workspace help',
-			),
-			array(
-				'keys'  => 'Tab / Shift+Tab',
-				'label' => 'Move between Table cells (Tab past the last cell, Shift+Tab before the first cell, or Esc to leave the table)',
-			),
-			array(
-				'keys'  => '↑ / ↓',
-				'label' => 'Move through search results',
-			),
-			array(
-				'keys'  => 'Enter',
-				'label' => 'Open selected result or run command',
-			),
-			array(
-				'keys'  => 'Esc',
-				'label' => 'Close open dialog and restore focus',
-			),
-		)
-	);
-
-	$topics[] = array(
-		'id'         => 'shortcuts',
-		'title'      => 'Keyboard shortcuts',
-		'summary'    => 'Navigate quickly without stealing shortcuts while typing in an editor.',
-		'keywords'   => array( 'keyboard', 'shortcut', 'hotkey', 'escape', 'keys', 'sidebar', 'table' ),
-		'steps'      => array(),
-		'shortcuts'  => $shortcuts,
-		'abilities'  => array( 'wp-mem/get-command-guide', 'wp-mem/search-workspace', 'wp-mem/jump-to-page' ),
-	);
 
 	$filtered = array();
 	foreach ( $topics as $topic ) {

@@ -1,3 +1,5 @@
+import { routeRegex } from '../admin/shared.mjs';
+
 export const HIGH_CONTRAST_TOKENS = Object.freeze({
     text: '#000000',
     background: '#ffffff',
@@ -109,9 +111,8 @@ export function resolveSelectedContrastPairs(tokens = HIGH_CONTRAST_TOKENS) {
     };
 }
 
-const SAFE_WORKSPACE_HASH =
-    /^#\/(?:database\/[1-9]\d*(?:\/[a-zA-Z0-9_-]{1,64})?(?:\?month=(?!0000)\d{4}-(?:0[1-9]|1[0-2]))?|[a-z][a-z-]*(?:\/[1-9]\d*)?)$/;
-const SAFE_ANCHOR_HASH = /^#[A-Za-z0-9._:%-]{1,128}$/;
+const SAFE_WORKSPACE_HASH = routeRegex('safeWorkspaceHash');
+const SAFE_ANCHOR_HASH = routeRegex('safeAnchorHash');
 
 /**
  * Validate a workspace route or document anchor hash returned across a contrast toggle POST.

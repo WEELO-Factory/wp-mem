@@ -1,0 +1,538 @@
+{
+  "platformMods": {
+    "mac": {
+      "mod": "⌘",
+      "shiftMod": "⌘⇧"
+    },
+    "standard": {
+      "mod": "Ctrl+",
+      "shiftMod": "Ctrl+Shift+"
+    }
+  },
+  "routes": {
+    "tokens": {
+      "positiveId": "[1-9]\\d*",
+      "viewSlug": "[a-z][a-z-]*",
+      "savedViewId": "[a-zA-Z0-9_-]{1,64}",
+      "calendarMonth": "(?!0000)\\d{4}-(?:0[1-9]|1[0-2])",
+      "anchor": "[A-Za-z0-9._:%-]{1,128}"
+    },
+    "patterns": {
+      "savedView": "^{savedViewId}$",
+      "calendarMonth": "^{calendarMonth}$",
+      "databaseSavedView": "^#/database/({positiveId})/({savedViewId})$",
+      "workspaceRoute": "^#/({viewSlug})(?:/({positiveId}))?$",
+      "safeWorkspaceHash": "^#/(?:database/{positiveId}(?:/{savedViewId})?(?:\\?month={calendarMonth})?|{viewSlug}(?:/{positiveId})?)$",
+      "safeAnchorHash": "^#{anchor}$"
+    }
+  },
+  "layouts": {
+    "default": "table",
+    "supported": [
+      "table",
+      "list",
+      "grid",
+      "board",
+      "calendar"
+    ],
+    "aliases": {
+      "gallery": "grid"
+    },
+    "requiresFieldType": {
+      "board": "status",
+      "calendar": "date"
+    }
+  },
+  "help": {
+    "guidance": {
+      "sharedPage": "Pages shared with you appear under Shared in the sidebar. Ask the page owner to invite you using the email address for this account, then open the invitation link.",
+      "databaseAccess": "If you’re missing a database, ask a site administrator for access.",
+      "note": "Your note will be saved as a draft page under Personal. You and anyone who can edit the draft can read it. To give others access, open the saved page and choose Share.",
+      "task": "Tasks need a database you can edit. Choose New database in Quick capture or the sidebar, or request access from a site administrator."
+    },
+    "topics": [
+      {
+        "id": "editing",
+        "title": "Editing pages and posts",
+        "summary": {
+          "choose": [
+            {
+              "when": ["isDatabase", "canEditCurrent"],
+              "value": "Work with database records, pages, and posts without leaving the workspace."
+            },
+            {
+              "when": "isDatabase",
+              "value": "Read accessible databases, records, pages, and posts in the workspace."
+            },
+            {
+              "when": "canWorkWithPages",
+              "value": "Work with pages and posts without leaving the workspace."
+            },
+            {
+              "value": "Read accessible pages and posts in the workspace."
+            }
+          ]
+        },
+        "keywords": [
+          {
+            "items": [
+              "edit",
+              "write",
+              "draft",
+              "publish",
+              "block",
+              "page",
+              "post",
+              "record",
+              "database",
+              "create",
+              "new",
+              "read"
+            ]
+          },
+          {
+            "when": "canSetAppearance",
+            "items": ["appearance", "theme", "dark", "light"]
+          }
+        ],
+        "steps": [
+          {
+            "items": [
+              "Open a page or post from the sidebar, Favorites, Recent, or Search."
+            ]
+          },
+          {
+            "when": "canSetAppearance",
+            "items": [
+              "Choose Appearance in the center of the sidebar footer to switch between Light, Dark, and System."
+            ]
+          },
+          {
+            "when": "canCreate",
+            "items": [
+              "Choose New page to start a page in the block editor."
+            ]
+          },
+          {
+            "when": "canCreatePost",
+            "items": [
+              "Choose New post to start a post in the block editor."
+            ]
+          },
+          {
+            "choose": [
+              {
+                "when": ["hasPageContext", "isDatabase", "canEditCurrent", "canCreateRecordCurrent"],
+                "items": [
+                  "To edit content from a database, open an editable record first—the record header includes Edit for the block editor, and Edit properties updates its fields.",
+                  "Use New record on this database to add a row, or open Database options for settings and templates."
+                ]
+              },
+              {
+                "when": ["hasPageContext", "isDatabase", "canEditCurrent"],
+                "items": [
+                  "To edit content from a database, open an editable record first—the record header includes Edit for the block editor, and Edit properties updates its fields."
+                ]
+              },
+              {
+                "when": ["hasPageContext", "isDatabase"],
+                "items": [
+                  "This database is view-only for your account. Open a record to read it; when you have permission to change a record, its header includes Edit."
+                ]
+              },
+              {
+                "when": ["hasPageContext", "isCreateMode"],
+                "items": [
+                  "You are creating a new {createObjectType} in the block editor. Choose Save in the page header when you are ready to save it."
+                ]
+              },
+              {
+                "when": ["hasPageContext", "isEditMode"],
+                "items": [
+                  "You are editing this {objectType} in the block editor. Choose Save in the page header to save your changes, or Read to return to reading view."
+                ]
+              },
+              {
+                "when": ["hasPageContext", "canEditCurrent", "isRecord"],
+                "items": [
+                  "Choose Edit in the page header to update this record in the block editor, or Edit properties to change its database fields."
+                ]
+              },
+              {
+                "when": ["hasPageContext", "canEditCurrent"],
+                "items": [
+                  "Choose Edit in the page header to update this {objectType} in the block editor."
+                ]
+              },
+              {
+                "when": "hasPageContext",
+                "items": [
+                  "This {objectType} is view-only for your account. When you have permission to change an item, its page header includes Edit."
+                ]
+              },
+              {
+                "when": "canEditPages",
+                "items": [
+                  "Open a page, post, or database record to work on it. When you have permission to change an item, its page header includes Edit."
+                ]
+              },
+              {
+                "items": [
+                  "You have read-only access by default. When you have permission to change an item, its page header includes Edit."
+                ]
+              }
+            ]
+          },
+          {
+            "when": "canPublish",
+            "items": [
+              "New posts and pages publish privately. Choose Public in the WordPress visibility settings to let visitors read them."
+            ]
+          }
+        ]
+      },
+      {
+        "id": "search",
+        "title": "Search and filters",
+        "summary": "Jump straight to pages, posts, comments, and database records.",
+        "keywords": [
+          {
+            "items": [
+              "search",
+              "find",
+              "filter",
+              "author",
+              "person",
+              "date",
+              "comment",
+              "record",
+              "palette"
+            ]
+          }
+        ],
+        "steps": [
+          {
+            "items": [
+              "Press {mod}K to open the command palette, or choose Search in the sidebar for filters.",
+              "Type a title or phrase to search permitted pages, posts, comments, and records.",
+              "Narrow matches by content type, person, or date range, then press ↑ / ↓ and Enter to open."
+            ]
+          }
+        ]
+      },
+      {
+        "id": "capture",
+        "title": "Quick capture and Inbox",
+        "summary": {
+          "choose": [
+            {
+              "when": "canCreate",
+              "value": "Save notes or tasks in place and track updates on pages you can read."
+            },
+            {
+              "value": "Track updates on pages you can read in Inbox."
+            }
+          ]
+        },
+        "keywords": [
+          {
+            "items": [
+              "capture",
+              "note",
+              "task",
+              "todo",
+              "inbox",
+              "unread",
+              "notifications"
+            ]
+          }
+        ],
+        "steps": [
+          {
+            "when": "canCreate",
+            "items": [
+              "Press {shiftMod}K (or click Quick capture) to jot down a note or task without losing your current page.",
+              "Review matching existing notes shown while typing to append follow-up details intentionally without overwriting existing content.",
+              "{noteGuidance}"
+            ]
+          },
+          {
+            "when": ["canCreate", "hasDatabases"],
+            "items": [
+              "Choose Task and select a database, owner, and due date to save a To do item.",
+              "{taskGuidance}"
+            ]
+          },
+          {
+            "when": "canCreate",
+            "items": [
+              "Press {shiftMod}U (or click Inbox) to review permitted updates and mark them read."
+            ]
+          },
+          {
+            "when": "!canCreate",
+            "items": [
+              "Press {shiftMod}U (or click Inbox) to review updates on pages you can read and mark them read.",
+              "Quick capture requires page creation permissions."
+            ]
+          }
+        ]
+      },
+      {
+        "id": "sharing",
+        "when": "hasSharing",
+        "title": "Sharing and discussions",
+        "summary": {
+          "choose": [
+            {
+              "when": ["canShareCurrent", "isDatabase"],
+              "value": "Manage database access and guest links."
+            },
+            {
+              "when": "canShareCurrent",
+              "value": "Manage page access, guest links, and page discussions."
+            },
+            {
+              "when": "canDiscussCurrent",
+              "value": "Find pages sent to you and join page discussions."
+            },
+            {
+              "value": "Find pages and databases you can access and review updates in Inbox."
+            }
+          ]
+        },
+        "keywords": [
+          {
+            "items": [
+              "share",
+              "shared",
+              "sharing",
+              "permissions",
+              "access",
+              "invite",
+              "guest",
+              "discussion",
+              "mention",
+              "collaborate"
+            ]
+          }
+        ],
+        "steps": [
+          {
+            "items": ["{sharedPageGuidance}"]
+          },
+          {
+            "when": "hasDatabases",
+            "items": ["Check All databases in the sidebar. {databaseAccessGuidance}"]
+          },
+          {
+            "choose": [
+              {
+                "when": ["canShareCurrent", "canDiscussCurrent"],
+                "items": [
+                  "Open a page and use the header actions to open Share or Discuss.",
+                  "If you manage the page, use Share to grant or revoke access."
+                ]
+              },
+              {
+                "when": "canShareCurrent",
+                "items": [
+                  "Use Share in the header to grant or revoke access."
+                ]
+              },
+              {
+                "when": "canDiscussCurrent",
+                "items": [
+                  "Use Discuss in the page header to read and post comments on this page."
+                ]
+              },
+              {
+                "items": []
+              }
+            ]
+          },
+          {
+            "items": [
+              "Mentions and page updates appear in Inbox for users with access to that page."
+            ]
+          }
+        ]
+      },
+      {
+        "id": "wiki",
+        "title": "Team wiki",
+        "summary": "Check when your team last reviewed a guide, policy, or decision.",
+        "keywords": [
+          {
+            "items": [
+              "wiki",
+              "knowledge",
+              "handbook",
+              "guide",
+              "policy",
+              "decision",
+              "verified",
+              "review"
+            ]
+          }
+        ],
+        "steps": [
+          {
+            "items": [
+              "Choose Team Wiki below Inbox in the sidebar to browse guides, policies, and decisions you can read.",
+              "Each entry shows its path and verification status (Unreviewed, Verified, or Needs review)."
+            ]
+          },
+          {
+            "when": "canEditPages",
+            "items": [
+              "Choose a wiki root page on Team Wiki to scope the index to that page hierarchy.",
+              "Mark editable wiki pages as Verified or Needs review with an optional review note from Team Wiki or the page editor."
+            ]
+          }
+        ]
+      },
+      {
+        "id": "imports",
+        "when": "hasTransfer",
+        "title": {
+          "choose": [
+            {
+              "when": "canCreate",
+              "value": "Imports, exports, and recovery"
+            },
+            {
+              "value": "Exports and recovery"
+            }
+          ]
+        },
+        "summary": {
+          "choose": [
+            {
+              "when": "canCreate",
+              "value": "Bring existing content into the workspace, export pages, or recover trash."
+            },
+            {
+              "value": "Download readable pages or databases and open native WordPress tools."
+            }
+          ]
+        },
+        "keywords": [
+          {
+            "choose": [
+              {
+                "when": "canCreate",
+                "items": [
+                  "import",
+                  "export",
+                  "upload",
+                  "markdown",
+                  "html",
+                  "csv",
+                  "zip",
+                  "trash",
+                  "recover",
+                  "tools"
+                ]
+              },
+              {
+                "items": [
+                  "export",
+                  "download",
+                  "markdown",
+                  "html",
+                  "csv",
+                  "trash",
+                  "recover",
+                  "tools"
+                ]
+              }
+            ]
+          }
+        ],
+        "steps": [
+          {
+            "choose": [
+              {
+                "when": "canCreate",
+                "items": [
+                  "Open the account menu using the profile icon and choose Import.",
+                  "Import accepts Markdown (.md), plain text (.txt), CSV files (into databases with column type mapping), and Notion ZIP archives.",
+                  "Use the page header actions to export an individual page or database view."
+                ]
+              },
+              {
+                "items": [
+                  "Use Export and history in the page header (or Export on a database) to download readable pages or database views."
+                ]
+              }
+            ]
+          },
+          {
+            "items": [
+              "Choose Trash next to Help at the bottom of the sidebar to see deleted items you can access.",
+              "Choose the WordPress logo next to the profile icon to open the dashboard (wp-admin)."
+            ]
+          }
+        ]
+      },
+      {
+        "id": "shortcuts",
+        "title": "Keyboard shortcuts",
+        "summary": "Navigate quickly without stealing shortcuts while typing in an editor.",
+        "keywords": [
+          {
+            "items": [
+              "keyboard",
+              "shortcut",
+              "hotkey",
+              "escape",
+              "keys",
+              "sidebar",
+              "table"
+            ]
+          }
+        ],
+        "shortcuts": [
+          {
+            "keys": "{mod}K",
+            "label": "Open workspace search & command palette"
+          },
+          {
+            "keys": "{mod}\\",
+            "label": "Toggle workspace sidebar (works in the embedded editor too)"
+          },
+          {
+            "when": "canCreate",
+            "keys": "{shiftMod}K",
+            "label": "Open Quick capture (note or task)"
+          },
+          {
+            "keys": "{shiftMod}U",
+            "label": "Open Inbox"
+          },
+          {
+            "keys": "?",
+            "label": "Open Workspace help"
+          },
+          {
+            "keys": "Tab / Shift+Tab",
+            "label": "Move between Table cells (Tab past the last cell, Shift+Tab before the first cell, or Esc to leave the table)"
+          },
+          {
+            "keys": "↑ / ↓",
+            "label": "Move through search results"
+          },
+          {
+            "keys": "Enter",
+            "label": "Open selected result or run command"
+          },
+          {
+            "keys": "Esc",
+            "label": "Close open dialog and restore focus"
+          }
+        ]
+      }
+    ]
+  }
+}

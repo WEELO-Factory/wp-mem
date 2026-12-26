@@ -4,7 +4,9 @@
  * Node-safe: no top-level DOM or window reads.
  */
 
-export const CALENDAR_MONTH_PATTERN = /^(\d{4})-(0[1-9]|1[0-2])$/;
+import { routeRegex } from './shared.mjs';
+
+export const CALENDAR_MONTH_PATTERN = routeRegex('calendarMonth');
 
 /**
  * Normalize a calendar month key (YYYY-MM), returning empty string if invalid (#48).
@@ -17,11 +19,7 @@ export function normalizeCalendarMonth(raw) {
 		return '';
 	}
 	const trimmed = raw.trim();
-	const match = CALENDAR_MONTH_PATTERN.exec(trimmed);
-	if (!match || Number(match[1]) < 1) {
-		return '';
-	}
-	return trimmed;
+	return CALENDAR_MONTH_PATTERN.test(trimmed) ? trimmed : '';
 }
 
 export const SUPPORTED_SPACED_DATE_PHRASES = Object.freeze([

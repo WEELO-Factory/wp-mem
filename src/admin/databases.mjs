@@ -5,6 +5,7 @@
  */
 
 import { normalizeCalendarMonth } from './calendar.mjs';
+import { normalizeLayout, resolveLayout, routeRegex } from './shared.mjs';
 
 export { normalizeCalendarMonth };
 
@@ -43,22 +44,16 @@ export const OPERATOR_LABELS = {
 
 export const FIELD_TYPES = ['text', 'number', 'date', 'boolean', 'person', 'status', 'tags', 'relation'];
 
-const SUPPORTED_EMBED_LAYOUTS = new Set(['table', 'list', 'grid', 'board', 'calendar']);
-const SAFE_VIEW_ID = /^[a-zA-Z0-9_-]{1,64}$/;
+const SAFE_VIEW_ID = routeRegex('savedView');
 
 /**
- * Normalize an embedded database block layout attribute (#43).
+ * Normalize an embedded database block layout attribute (#43, #471).
  *
  * @param {any} layout
  * @returns {'' | 'table' | 'list' | 'grid' | 'board' | 'calendar'}
  */
 export function normalizeEmbedLayout(layout) {
-    if (typeof layout !== 'string') return '';
-    const value = layout.trim().toLowerCase();
-    if (value === 'gallery') return 'grid';
-    return SUPPORTED_EMBED_LAYOUTS.has(value)
-        ? /** @type {'table' | 'list' | 'grid' | 'board' | 'calendar'} */ (value)
-        : '';
+    return normalizeLayout(layout);
 }
 
 /**
@@ -345,27 +340,7 @@ export function resolveRecordReturnRoute(origin, db) {
  * @returns {'table' | 'list' | 'grid' | 'board' | 'calendar'}
  */
 export function chooseLayout({ layout, types = [] } = {}) {
-    const normalizedLayout = typeof layout === 'string' ? layout.trim().toLowerCase() : '';
-    const typeSet = new Set(
-        Array.isArray(types)
-            ? types.filter((item) => typeof item === 'string').map((item) => item.trim().toLowerCase())
-            : [],
-    );
-
-    if (normalizedLayout === 'table') {
-        return 'table';
-    }
-    if (normalizedLayout === 'grid' || normalizedLayout === 'gallery') return 'grid';
-    if (normalizedLayout === 'list') {
-        return 'list';
-    }
-    if (normalizedLayout === 'board') {
-        return typeSet.has('status') ? 'board' : 'table';
-    }
-    if (normalizedLayout === 'calendar') {
-        return typeSet.has('date') ? 'calendar' : 'table';
-    }
-    return 'table';
+    return resolveLayout(layout, types);
 }
 
 /**
