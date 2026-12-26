@@ -1268,9 +1268,25 @@ wp_set_current_user( 1 );
 $editor_empty_filtered = mcp_call( 'search-workspace', array( 'q' => 'workshop385transfer', 'type' => 'record' ) );
 mcp_assert( 0 === $editor_empty_filtered['total'] && 'filters_active' === ( $editor_empty_filtered['recovery']['reason'] ?? '' ), '#35 filtered empty search identifies active filters (#385)' );
 $editor_recovery_ids = array_column( $editor_empty_filtered['recovery']['suggestions'], 'id' );
-mcp_assert( in_array( 'clear-filters', $editor_recovery_ids, true ) && in_array( 'create-page', $editor_recovery_ids, true ) && in_array( 'browse-wiki', $editor_recovery_ids, true ), '#35 editor empty-search recovery offers broadening, wiki, and create-page (#385)' );
+mcp_assert( in_array( 'clear-filters', $editor_recovery_ids, true ) && in_array( 'create-page', $editor_recovery_ids, true ) && ! in_array( 'browse-wiki', $editor_recovery_ids, true ), '#35 (#457) filtered empty search omits browse-wiki when no wiki pages are accessible' );
 
-// #418 Unmatched wiki query: compare MCP search-workspace, direct REST /search, and follow-up get-wiki-index across roles and denied callers.
+// #418/#457 Unmatched wiki query when no wiki root is configured yet: omit browse-wiki and explain unavailability.
+$unconfigured_admin_mcp  = mcp_call( 'search-workspace', array( 'q' => 'wiki' ) );
+$unconfigured_admin_rest = wp_mem_mcp_request( 'GET', '/search', array( 'q' => 'wiki' ) );
+mcp_assert( 0 === $unconfigured_admin_mcp['total'] && $unconfigured_admin_mcp['recovery'] === $unconfigured_admin_rest['recovery'], '#35 (#457) unconfigured wiki recovery matches between MCP and direct REST' );
+mcp_assert( ! in_array( 'browse-wiki', array_column( $unconfigured_admin_mcp['recovery']['suggestions'], 'id' ), true ), '#35 (#457) unconfigured wiki omits browse-wiki for admin' );
+mcp_assert( str_contains( $unconfigured_admin_mcp['recovery']['message'], 'Team Wiki is unavailable' ), '#35 (#457) unconfigured wiki explains unavailability' );
+
+// #418/#457 Configure a private wiki with one categorized policy: accessible to admin, hidden from reader until granted.
+$wiki_457_root_id   = $nav_page( 'Private Handbook Hub 457', '<p>Private hub.</p>', array( 'post_status' => 'private' ) );
+$wiki_457_policy_id = $nav_page( 'Private Policy 457', '<p>Private policy rules.</p>', array( 'post_status' => 'private', 'post_parent' => $wiki_457_root_id ) );
+update_post_meta( $wiki_457_policy_id, '_wp_mem_wiki_category', 'policy' );
+mcp_call( 'set-wiki-root', array( 'rootPageId' => $wiki_457_root_id ) );
+
+$editor_empty_with_wiki = mcp_call( 'search-workspace', array( 'q' => 'workshop385transfer', 'type' => 'record' ) );
+$editor_with_wiki_ids   = array_column( $editor_empty_with_wiki['recovery']['suggestions'], 'id' );
+mcp_assert( in_array( 'clear-filters', $editor_with_wiki_ids, true ) && in_array( 'create-page', $editor_with_wiki_ids, true ) && in_array( 'browse-wiki', $editor_with_wiki_ids, true ), '#35 (#457) editor empty-search recovery offers broadening, wiki, and create-page when wiki is accessible' );
+
 $admin_wiki_mcp  = mcp_call( 'search-workspace', array( 'q' => 'wiki' ) );
 $admin_wiki_rest = wp_mem_mcp_request( 'GET', '/search', array( 'q' => 'wiki' ) );
 mcp_assert( 0 === $admin_wiki_mcp['total'] && $admin_wiki_mcp['recovery'] === $admin_wiki_rest['recovery'], '#35 (#418) admin unmatched wiki recovery matches between MCP and direct REST' );
@@ -1278,18 +1294,76 @@ $admin_wiki_ids = array_column( $admin_wiki_mcp['recovery']['suggestions'], 'id'
 mcp_assert( 1 === count( array_keys( $admin_wiki_ids, 'browse-wiki', true ) ), '#35 (#418) admin unmatched wiki recovery offers browse-wiki exactly once' );
 mcp_assert( in_array( 'create-page', $admin_wiki_ids, true ) && in_array( 'help', $admin_wiki_ids, true ), '#35 (#418) admin unmatched wiki recovery retains create-page and help' );
 $admin_wiki_index_followup = mcp_call( 'get-wiki-index' );
-mcp_assert( is_array( $admin_wiki_index_followup['sections'] ?? null ), '#35 (#418) admin can follow browse-wiki suggestion via get-wiki-index' );
+mcp_assert( is_array( $admin_wiki_index_followup['sections'] ?? null ) && 1 === (int) ( $admin_wiki_index_followup['totalPages'] ?? 0 ), '#35 (#418) admin can follow browse-wiki suggestion via get-wiki-index' );
 
+// Reader has accessible pages elsewhere, but the private wiki root and policy are inaccessible -> omit browse-wiki without leaking private data.
 wp_set_current_user( 3 );
 $reader_wiki_mcp  = mcp_call( 'search-workspace', array( 'q' => 'wiki' ) );
 $reader_wiki_rest = wp_mem_mcp_request( 'GET', '/search', array( 'q' => 'wiki' ) );
-mcp_assert( 0 === $reader_wiki_mcp['total'] && $reader_wiki_mcp['recovery'] === $reader_wiki_rest['recovery'], '#35 (#418) reader unmatched wiki recovery matches between MCP and direct REST' );
+mcp_assert( 0 === $reader_wiki_mcp['total'] && $reader_wiki_mcp['recovery'] === $reader_wiki_rest['recovery'], '#35 (#457) reader unmatched wiki recovery matches between MCP and direct REST' );
 $reader_wiki_ids = array_column( $reader_wiki_mcp['recovery']['suggestions'], 'id' );
-mcp_assert( 1 === count( array_keys( $reader_wiki_ids, 'browse-wiki', true ) ), '#35 (#418) reader unmatched wiki recovery offers browse-wiki exactly once' );
-mcp_assert( ! in_array( 'create-page', $reader_wiki_ids, true ) && in_array( 'help', $reader_wiki_ids, true ), '#35 (#418) reader unmatched wiki recovery omits create-page and keeps help' );
-mcp_assert( ! str_contains( wp_json_encode( $reader_wiki_mcp ), 'Executive Migration Plan' ) && ! str_contains( wp_json_encode( $reader_wiki_rest ), 'Batch36 Private Item' ), '#35 (#418) reader unmatched wiki recovery never discloses restricted titles' );
+mcp_assert( ! in_array( 'browse-wiki', $reader_wiki_ids, true ), '#35 (#457) reader omits browse-wiki when wiki root is inaccessible' );
+mcp_assert( in_array( 'browse-pages', $reader_wiki_ids, true ) && ! in_array( 'create-page', $reader_wiki_ids, true ) && in_array( 'help', $reader_wiki_ids, true ), '#35 (#457) reader keeps accessible browsing and help without create-page' );
+mcp_assert( str_contains( $reader_wiki_mcp['recovery']['message'], 'Team Wiki is unavailable' ), '#35 (#457) reader unmatched wiki recovery explains wiki unavailability' );
+mcp_assert( ! str_contains( wp_json_encode( $reader_wiki_mcp ), 'Private Handbook Hub 457' ) && ! str_contains( wp_json_encode( $reader_wiki_mcp ), 'Private Policy 457' ) && ! str_contains( wp_json_encode( $reader_wiki_mcp ), 'Executive Migration Plan' ) && ! str_contains( wp_json_encode( $reader_wiki_rest ), 'Batch36 Private Item' ), '#35 (#457) reader unmatched wiki recovery never discloses restricted wiki or page titles' );
+
+// Readable wiki root with zero readable categorized pages still omits browse-wiki.
+wp_set_current_user( 1 );
+$wiki_457_root_grant = $nav_grant( $wiki_457_root_id, 3, 'view' );
+wp_set_current_user( 3 );
+$reader_empty_root_search = mcp_call( 'search-workspace', array( 'q' => 'wiki' ) );
+mcp_assert( ! in_array( 'browse-wiki', array_column( $reader_empty_root_search['recovery']['suggestions'], 'id' ), true ), '#35 (#457) readable wiki root with zero readable categorized pages still omits browse-wiki' );
+mcp_assert( ! str_contains( wp_json_encode( $reader_empty_root_search ), 'Private Policy 457' ), '#35 (#457) readable root empty search never discloses ungranted child wiki title' );
+
+// Granting access to a categorized wiki page exposes browse-wiki once and allows get-wiki-index follow-up.
+wp_set_current_user( 1 );
+$wiki_457_policy_grant = $nav_grant( $wiki_457_policy_id, 3, 'view' );
+wp_set_current_user( 3 );
+$reader_granted_wiki_mcp  = mcp_call( 'search-workspace', array( 'q' => 'wiki' ) );
+$reader_granted_wiki_rest = wp_mem_mcp_request( 'GET', '/search', array( 'q' => 'wiki' ) );
+mcp_assert( 0 === $reader_granted_wiki_mcp['total'] && $reader_granted_wiki_mcp['recovery'] === $reader_granted_wiki_rest['recovery'], '#35 (#418/#457) granted reader wiki recovery matches between MCP and direct REST' );
+$reader_granted_wiki_ids = array_column( $reader_granted_wiki_mcp['recovery']['suggestions'], 'id' );
+mcp_assert( 1 === count( array_keys( $reader_granted_wiki_ids, 'browse-wiki', true ) ), '#35 (#418/#457) reader receives browse-wiki once when a wiki page is accessible' );
+mcp_assert( ! str_contains( $reader_granted_wiki_mcp['recovery']['message'], 'Team Wiki is unavailable' ), '#35 (#457) accessible wiki recovery does not claim unavailability' );
 $reader_wiki_index_followup = mcp_call( 'get-wiki-index' );
-mcp_assert( ! str_contains( wp_json_encode( $reader_wiki_index_followup ), 'Executive Migration Plan' ), '#35 (#418) reader follow-up get-wiki-index never discloses restricted titles' );
+mcp_assert( 1 === (int) ( $reader_wiki_index_followup['totalPages'] ?? 0 ) && ! str_contains( wp_json_encode( $reader_wiki_index_followup ), 'Executive Migration Plan' ), '#35 (#418/#457) reader follow-up get-wiki-index returns accessible wiki page without disclosing restricted titles' );
+
+// Revoking the page grant hides browse-wiki again while keeping the saved wiki root intact.
+wp_set_current_user( 1 );
+$nav_revoke( $wiki_457_policy_id, $wiki_457_policy_grant );
+wp_set_current_user( 3 );
+$reader_revoked_wiki_search = mcp_call( 'search-workspace', array( 'q' => 'wiki' ) );
+mcp_assert( ! in_array( 'browse-wiki', array_column( $reader_revoked_wiki_search['recovery']['suggestions'], 'id' ), true ), '#35 (#457) revoking wiki page grant removes browse-wiki from empty search recovery' );
+
+// Empty-workspace scoped guest with zero accessible pages or databases sees workspace_empty, no browse-wiki, unavailability explanation, and access guidance.
+wp_set_current_user( 1 );
+$empty_guest_uid = wp_insert_user(
+	array(
+		'user_login' => 'emptyguest457',
+		'user_pass'  => wp_generate_password( 16, true ),
+		'user_email' => 'emptyguest457@example.test',
+		'role'       => 'subscriber',
+	)
+);
+mcp_assert( ! is_wp_error( $empty_guest_uid ) && $empty_guest_uid > 0, '#35 (#457) created empty-workspace scoped guest' );
+update_user_option( (int) $empty_guest_uid, WP_MEM_GUEST_ACCOUNT_OPTION, '1' );
+wp_set_current_user( (int) $empty_guest_uid );
+$guest_empty_mcp  = mcp_call( 'search-workspace', array() );
+$guest_empty_rest = wp_mem_mcp_request( 'GET', '/search', array() );
+mcp_assert( 0 === $guest_empty_mcp['total'] && $guest_empty_mcp['recovery'] === $guest_empty_rest['recovery'], '#35 (#457) empty-workspace guest recovery matches between MCP and direct REST' );
+mcp_assert( 'workspace_empty' === ( $guest_empty_mcp['recovery']['reason'] ?? '' ) && 0 === (int) ( $guest_empty_mcp['recovery']['accessibleCount'] ?? -1 ), '#35 (#457) empty-workspace guest gets workspace_empty recovery' );
+$guest_empty_ids = array_column( $guest_empty_mcp['recovery']['suggestions'], 'id' );
+mcp_assert( ! in_array( 'browse-wiki', $guest_empty_ids, true ) && ! in_array( 'browse-pages', $guest_empty_ids, true ) && ! in_array( 'browse-databases', $guest_empty_ids, true ) && in_array( 'help', $guest_empty_ids, true ), '#35 (#457) empty-workspace guest omits unavailable wiki/pages/databases and keeps help' );
+mcp_assert( str_contains( $guest_empty_mcp['recovery']['message'], 'Team Wiki is unavailable' ) && str_contains( $guest_empty_mcp['recovery']['message'], 'Shared in the sidebar' ), '#35 (#457) empty-workspace guest explains wiki unavailability and retains access guidance' );
+mcp_assert( ! str_contains( wp_json_encode( $guest_empty_mcp ), 'Private Handbook Hub 457' ) && ! str_contains( wp_json_encode( $guest_empty_mcp ), 'Public Migration Guide' ), '#35 (#457) empty-workspace guest never discloses restricted or ungranted titles' );
+
+// Restore unconfigured wiki state before #37/#38 suites.
+wp_set_current_user( 1 );
+mcp_assert( $wiki_457_root_id === mcp_call( 'get-wiki-index' )['rootPageId'], '#35 (#457) empty-search checks leave saved wiki root intact' );
+$nav_revoke( $wiki_457_root_id, $wiki_457_root_grant );
+mcp_call( 'set-wiki-root', array( 'rootPageId' => 0 ) );
+wp_trash_post( $wiki_457_policy_id );
+wp_trash_post( $wiki_457_root_id );
 
 // Denied access checks: unauthenticated caller and account without read capability are denied on search-workspace and get-wiki-index.
 wp_set_current_user( 0 );
@@ -1474,6 +1548,8 @@ mcp_call( 'set-wiki-root', array( 'rootPageId' => $priv_root_id ) );
 wp_set_current_user( 3 );
 $wiki_hidden_root = mcp_call( 'get-wiki-index' );
 mcp_assert( 0 === $wiki_hidden_root['rootPageId'] && null === $wiki_hidden_root['rootTitle'] && 0 === $wiki_hidden_root['totalPages'], '#38 private wiki root not disclosed to reader' );
+$hidden_root_empty_search = mcp_call( 'search-workspace', array( 'q' => 'unmatched457term' ) );
+mcp_assert( ! in_array( 'browse-wiki', array_column( $hidden_root_empty_search['recovery']['suggestions'], 'id' ), true ), '#457 empty search omits browse-wiki while wiki root is private' );
 $handbooks = mcp_call( 'search-workspace', array( 'q' => 'Team Handbook' ) );
 mcp_assert( in_array( $handbook_id, $nav_ids( $handbooks['results'], 'pageId' ), true ), '#437 reader can search beyond the empty wiki' );
 
@@ -1541,6 +1617,9 @@ $rest_pw_root = wp_mem_mcp_request( 'GET', '/wiki/index' );
 mcp_assert( is_array( $rest_pw_root ) && 0 === (int) ( $rest_pw_root['rootPageId'] ?? -1 ) && array_key_exists( 'rootTitle', $rest_pw_root ) && null === $rest_pw_root['rootTitle'] && 0 === (int) ( $rest_pw_root['totalPages'] ?? -1 ), '#38 REST wiki index hides password-protected root ID and entries from reader' );
 $mcp_pw_root = mcp_call( 'get-wiki-index' );
 mcp_assert( 0 === $mcp_pw_root['rootPageId'] && null === $mcp_pw_root['rootTitle'] && 0 === $mcp_pw_root['totalPages'], '#38 MCP wiki index hides password-protected root ID and entries from reader' );
+$pw_root_empty_search = mcp_call( 'search-workspace', array( 'q' => 'unmatched457pw' ) );
+mcp_assert( ! in_array( 'browse-wiki', array_column( $pw_root_empty_search['recovery']['suggestions'], 'id' ), true ), '#457 empty search omits browse-wiki when wiki root is password-protected' );
+mcp_assert( ! str_contains( wp_json_encode( $pw_root_empty_search ), 'Protected Wiki Root' ) && ! str_contains( wp_json_encode( $pw_root_empty_search ), 'Guide Under Locked Root' ), '#457 empty search never discloses locked wiki root or child titles' );
 
 wp_set_current_user( 1 );
 mcp_call( 'set-wiki-root', array( 'rootPageId' => $wiki_root_id ) );

@@ -29,6 +29,7 @@ import {
     searchDateRangeError,
     searchResultNavigation,
     shouldRouteSidebarToggle,
+    wikiUnavailableGuidance,
 } from '../src/admin/commands.mjs';
 import { casesFor } from './support/unit.mjs';
 
@@ -989,6 +990,7 @@ test('#35 empty-search recovery offers broadening, accessible browsing, and perm
         workspaceEmpty: true,
     });
     assert.equal(readerEmpty.reason, 'workspace_empty');
+    assert.match(readerEmpty.message, /Team Wiki is unavailable/i);
     assert.match(readerEmpty.message, /Ask the page owner.*site administrator/);
     assert.deepEqual(
         readerEmpty.actions.map((a) => a.id),
@@ -1035,6 +1037,11 @@ test('#35 empty-search recovery offers broadening, accessible browsing, and perm
         phpRecovery.reader.suggestions.some((s) => s.id === 'create-page'),
         false
     );
+    assert.equal(
+        phpRecovery.reader.suggestions.some((s) => s.id === 'browse-wiki'),
+        false
+    );
+    assert.match(phpRecovery.reader.message, /Team Wiki is unavailable/i);
     assert.equal(phpRecovery.editor.reason, 'filters_active');
     assert.equal(
         phpRecovery.editor.suggestions.some((s) => s.id === 'clear-filters'),
@@ -1098,6 +1105,7 @@ test('#35 empty-search recovery avoids duplicate actions and falls back when una
     );
     assert.equal(wikiRecovery.actions.filter((a) => a.id === 'wiki').length, 1);
     assert.match(wikiRecovery.actions.find((a) => a.id === 'wiki').label, /Team Wiki/);
+    assert.doesNotMatch(wikiRecovery.message, /unavailable/i);
 
     // Generic (non-wiki) unmatched query with filters maps browse-wiki and clear-filters cleanly.
     const genericRecovery = buildSearchRecovery({
@@ -1171,6 +1179,7 @@ test('#35 empty-search recovery avoids duplicate actions and falls back when una
         wikiAlreadyInCommands.actions.map((a) => a.id),
         ['clear-query', 'help']
     );
+    assert.doesNotMatch(wikiAlreadyInCommands.message, /unavailable/i);
 
     // Restricted reader and users without valid destinations see no unavailable, unauthorized, or unknown actions.
     const restrictedReader = buildSearchRecovery({
@@ -1221,6 +1230,7 @@ test('#35 empty-search recovery avoids duplicate actions and falls back when una
         },
     });
     assert.equal(noWikiDestination.reason, 'workspace_empty');
+    assert.match(noWikiDestination.message, /Team Wiki is unavailable/i);
     assert.match(noWikiDestination.message, /Ask the page owner.*site administrator/);
     assert.deepEqual(
         noWikiDestination.actions.map((a) => a.id),
@@ -1246,6 +1256,8 @@ test('#35 empty-search recovery avoids duplicate actions and falls back when una
         serverOmittedWiki.actions.map((a) => a.id),
         ['clear-query', 'help']
     );
+    assert.match(serverOmittedWiki.message, /Team Wiki is unavailable/i);
+    assert.match(serverOmittedWiki.message, /browse accessible pages/i);
 
     // Unavailable response (missing/malformed server recovery) preserves permission-checked local recovery.
     const unavailableFallback = buildSearchRecovery({
@@ -1303,11 +1315,138 @@ test('#35 empty-search recovery avoids duplicate actions and falls back when una
         phpWikiRecovery.allowed.suggestions.filter((s) => s.id === 'browse-wiki').length,
         1
     );
+    assert.doesNotMatch(phpWikiRecovery.allowed.message, /unavailable/i);
     assert.equal(
         phpWikiRecovery.disallowed.suggestions.some((s) => s.id === 'browse-wiki'),
         false
     );
-    assert.doesNotMatch(phpWikiRecovery.disallowed.message, /team wiki/i);
+    assert.doesNotMatch(phpWikiRecovery.disallowed.message, /browse [^.]*team wiki/i);
+    assert.match(phpWikiRecovery.disallowed.message, /Team Wiki is unavailable/i);
+});
+
+test('#35 omits Team Wiki browsing from empty search when no wiki pages are accessible (#457)', () => {
+    // Empty workspace never offers Browse Team Wiki even if canBrowseWiki is true or server payload is stale.
+    const emptyWorkspace = buildSearchRecovery({
+        query: '',
+        filters: { type: 'all' },
+        accessiblePages: [],
+        accessibleDatabases: [],
+        canCreate: false,
+        canBrowseDatabases: true,
+        canBrowseWiki: true,
+        workspaceEmpty: true,
+        serverRecovery: {
+            reason: 'workspace_empty',
+            accessibleCount: 0,
+            suggestions: [
+                { id: 'browse-wiki', label: 'Check the team wiki', ability: 'wp-mem/get-wiki-index' },
+                { id: 'help', label: 'Open Workspace help', ability: 'wp-mem/get-workspace-help' },
+            ],
+        },
+    });
+    assert.equal(emptyWorkspace.reason, 'workspace_empty');
+    assert.equal(emptyWorkspace.actions.some((a) => a.id === 'wiki'), false);
+    assert.deepEqual(
+        emptyWorkspace.actions.map((a) => a.id),
+        ['help']
+    );
+    assert.equal(emptyWorkspace.message.includes(wikiUnavailableGuidance), true);
+    assert.match(emptyWorkspace.message, /under Shared in the sidebar/);
+    assert.match(emptyWorkspace.message, /Ask the page owner/);
+    assert.match(emptyWorkspace.message, /site administrator/);
+
+    // Non-empty workspace without accessible wiki omits wiki action, keeps accessible browsing, and explains unavailability.
+    const noAccessibleWiki = buildSearchRecovery({
+        query: 'handbook',
+        filters: { type: 'all' },
+        accessiblePages: [{ id: 10, title: 'Shared Brief' }],
+        accessibleDatabases: [],
+        canCreate: false,
+        canBrowseWiki: true,
+        workspaceEmpty: false,
+        serverRecovery: {
+            reason: 'query_no_match',
+            accessibleCount: 1,
+            suggestions: [
+                { id: 'clear-query', label: 'Show all accessible items', ability: 'wp-mem/search-workspace' },
+                { id: 'browse-pages', label: 'Browse accessible pages', ability: 'wp-mem/get-tree' },
+                { id: 'help', label: 'Open Workspace help', ability: 'wp-mem/get-workspace-help' },
+            ],
+        },
+    });
+    assert.equal(noAccessibleWiki.reason, 'query_no_match');
+    assert.equal(noAccessibleWiki.actions.some((a) => a.id === 'wiki'), false);
+    assert.deepEqual(
+        noAccessibleWiki.actions.map((a) => a.id),
+        ['clear-query', 'home', 'help']
+    );
+    assert.equal(noAccessibleWiki.message.includes(wikiUnavailableGuidance), true);
+    assert.match(noAccessibleWiki.message, /browse accessible pages/);
+
+    // Verify PHP availability helper and recovery builder enforce accessible docs and wiki totalPages.
+    const file = fileURLToPath(new URL('../includes/commands.php', import.meta.url));
+    const phpResult = JSON.parse(
+        execFileSync(
+            'php',
+            [
+                '-r',
+                `
+                define('ABSPATH', dirname($argv[1]) . '/');
+                function absint($v) { return abs((int) $v); }
+                $GLOBALS['test_can_read'] = true;
+                $GLOBALS['test_wiki_total'] = 0;
+                function current_user_can($cap) { return 'read' === $cap && ! empty($GLOBALS['test_can_read']); }
+                class WP_Mem_Feature_38_Wiki {
+                    public static function build_index() {
+                        return [
+                            'rootPageId' => $GLOBALS['test_wiki_total'] > 0 ? 42 : 0,
+                            'totalPages' => $GLOBALS['test_wiki_total'],
+                        ];
+                    }
+                }
+                require $argv[1];
+                $empty_wiki = wp_mem_commands_has_accessible_wiki();
+                $GLOBALS['test_wiki_total'] = 2;
+                $accessible_wiki = wp_mem_commands_has_accessible_wiki();
+                $GLOBALS['test_can_read'] = false;
+                $denied_wiki = wp_mem_commands_has_accessible_wiki();
+                echo json_encode([
+                    'emptyWiki' => $empty_wiki,
+                    'accessibleWiki' => $accessible_wiki,
+                    'deniedWiki' => $denied_wiki,
+                    'workspaceEmpty' => wp_mem_commands_build_search_recovery([
+                        'query' => '',
+                        'type' => 'all',
+                        'accessibleDocs' => 0,
+                        'accessibleDbs' => 0,
+                        'canCreatePage' => false,
+                        'canBrowseWiki' => true,
+                    ]),
+                    'dbOnlyNoDocs' => wp_mem_commands_build_search_recovery([
+                        'query' => 'wiki',
+                        'type' => 'all',
+                        'accessibleDocs' => 0,
+                        'accessibleDbs' => 1,
+                        'canCreatePage' => false,
+                        'canBrowseWiki' => true,
+                    ]),
+                ], JSON_THROW_ON_ERROR);
+                `,
+                file,
+            ],
+            { encoding: 'utf8' }
+        )
+    );
+    assert.equal(phpResult.emptyWiki, false);
+    assert.equal(phpResult.accessibleWiki, true);
+    assert.equal(phpResult.deniedWiki, false);
+    assert.equal(phpResult.workspaceEmpty.reason, 'workspace_empty');
+    assert.equal(phpResult.workspaceEmpty.suggestions.some((s) => s.id === 'browse-wiki'), false);
+    assert.match(phpResult.workspaceEmpty.message, /Team Wiki is unavailable/i);
+    assert.match(phpResult.workspaceEmpty.message, /Shared in the sidebar.*page owner.*site administrator/i);
+    assert.equal(phpResult.dbOnlyNoDocs.suggestions.some((s) => s.id === 'browse-wiki'), false);
+    assert.equal(phpResult.dbOnlyNoDocs.suggestions.some((s) => s.id === 'browse-databases'), true);
+    assert.match(phpResult.dbOnlyNoDocs.message, /Team Wiki is unavailable/i);
 });
 
 test('#39 help role and topic matrix aligns visible controls, includes wiki guidance, and searches step text', () => {

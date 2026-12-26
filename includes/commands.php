@@ -750,9 +750,27 @@ function wp_mem_commands_validate_date_range( $raw_from, $raw_to ) {
 }
 
 /**
- * Build permission-safe empty-search recovery guidance and actions (#385).
+ * Check whether the Team Wiki currently exposes at least one readable page to the signed-in user (#457).
  *
- * Never reveals restricted counts or titles; only reflects items accessible to the viewer.
+ * Reuses the permission-filtered Team Wiki index so empty-search recovery never directs
+ * a viewer to an unconfigured, restricted, or empty wiki.
+ *
+ * @return bool
+ */
+function wp_mem_commands_has_accessible_wiki() {
+	if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) || ! function_exists( 'current_user_can' ) || ! current_user_can( 'read' ) ) {
+		return false;
+	}
+
+	$index = WP_Mem_Feature_38_Wiki::build_index();
+	return is_array( $index ) && ! empty( $index['totalPages'] );
+}
+
+/**
+ * Build permission-safe empty-search recovery guidance and actions (#385, #418, #457).
+ *
+ * Never reveals restricted counts or titles; only reflects items accessible to the viewer,
+ * and offers Team Wiki browsing only when wiki content is actually accessible.
  *
  * @param array<string, mixed> $context Viewer context and applied filters.
  * @return array<string, mixed>
@@ -766,13 +784,13 @@ function wp_mem_commands_build_search_recovery( array $context ) {
 	$accessible_docs  = max( 0, (int) ( $context['accessibleDocs'] ?? 0 ) );
 	$accessible_dbs   = max( 0, (int) ( $context['accessibleDbs'] ?? 0 ) );
 	$can_create_page  = ! empty( $context['canCreatePage'] );
-	$can_browse_wiki  = array_key_exists( 'canBrowseWiki', $context ) ? ! empty( $context['canBrowseWiki'] ) : true;
+	$can_browse_wiki  = $accessible_docs > 0 && ! empty( $context['canBrowseWiki'] );
 	$has_filters      = ( 'all' !== $type ) || $author > 0 || '' !== $from || '' !== $to;
 	$accessible_count = $accessible_docs + $accessible_dbs;
 
 	if ( 0 === $accessible_count ) {
 		$reason  = 'workspace_empty';
-		$message = 'No accessible pages or databases match. Pages shared with you appear under Shared in the sidebar; ask a page owner to invite you or a site administrator for database access.';
+		$message = 'No accessible pages or databases match. Team Wiki is unavailable because no wiki pages are accessible to your account. Pages shared with you appear under Shared in the sidebar; ask a page owner to invite you or a site administrator for database access.';
 	} elseif ( $has_filters ) {
 		$reason  = 'filters_active';
 		$message = 'No matching results with the current filters. Clear filters or broaden your search terms, or browse accessible pages and databases.';
@@ -780,7 +798,7 @@ function wp_mem_commands_build_search_recovery( array $context ) {
 		$reason  = 'query_no_match';
 		$message = $can_browse_wiki
 			? 'No matching results in content you can access. Try broader terms, browse accessible pages or the team wiki, or ask the owner to share missing material.'
-			: 'No matching results in content you can access. Try broader terms, browse accessible pages, or ask the owner to share missing material.';
+			: 'No matching results in content you can access. Try broader terms, browse accessible pages, or ask the owner to share missing material. Team Wiki is unavailable because no wiki pages are accessible to your account.';
 	}
 
 	$suggestions = array();
@@ -1213,7 +1231,7 @@ function wp_mem_commands_rest_search( WP_REST_Request $request ) {
 				'accessibleDocs' => $accessible_docs,
 				'accessibleDbs'  => wp_mem_commands_count_readable_dbs(),
 				'canCreatePage'  => $can_create_page,
-				'canBrowseWiki'  => class_exists( 'WP_Mem_Feature_38_Wiki' ) && current_user_can( 'read' ),
+				'canBrowseWiki'  => $accessible_docs > 0 && wp_mem_commands_has_accessible_wiki(),
 			)
 		);
 	}

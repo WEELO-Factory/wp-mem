@@ -416,10 +416,17 @@ test.describe('Personal section on touch screens', () => {
 test('#30 guides a reader from an empty workspace to shared pages without revealing private material', async ({ site }) => {
     const handoff = await site.createPage('Instructor handoff', 'Unpublished outline', { status: 'draft' });
     await site.post('/wp-mem/v1/databases', { title: 'Private roster', visibility: 'private' });
+    const privateWikiRoot = await site.createPage('Private Instructor Wiki', '<p>Staff only hub.</p>', { status: 'private' });
+    await site.createPage('Private Teaching Policy', '<p>Internal rules.</p>', {
+        status: 'private',
+        parent: privateWikiRoot,
+        meta: { _wp_mem_wiki_category: 'policy' },
+    });
+    await site.post('/wp-mem/v1/wiki/root', { root_page_id: privateWikiRoot });
     const reader = await site.login('reader');
     await site.open(reader);
     const content = reader.locator('#wm-content');
-    const restricted = /Instructor handoff|Unpublished outline|Private roster/;
+    const restricted = /Instructor handoff|Unpublished outline|Private roster|Private Instructor Wiki|Private Teaching Policy/;
     await expect(content).toContainText('under Shared in the sidebar');
     await expect(content).toContainText('Ask the page owner');
     await expect(content.getByRole('button', { name: 'All databases' })).toBeVisible();
@@ -428,12 +435,23 @@ test('#30 guides a reader from an empty workspace to shared pages without reveal
     await content.getByRole('button', { name: 'Search workspace' }).click();
     const dialog = reader.getByRole('dialog', { name: 'Search workspace' });
     const search = dialog.getByRole('searchbox');
+    const results = dialog.getByRole('menu', { name: 'Results and actions' });
+    // #457 Empty workspace search omits Browse Team Wiki, explains unavailability, and retains access guidance.
+    await expect(dialog).toContainText('No matching results.');
+    await expect(dialog).toContainText('Team Wiki is unavailable');
+    await expect(dialog).toContainText('Ask the page owner');
+    await expect(results.getByRole('menuitem', { name: /wiki/i })).toHaveCount(0);
+    await expect(dialog).not.toContainText(restricted);
     await search.fill('instructor');
     await expect(dialog).toContainText('No matching results.');
+    await expect(dialog).toContainText('Team Wiki is unavailable');
     await expect(dialog).toContainText('Ask the page owner');
+    await expect(results.getByRole('menuitem', { name: /wiki/i })).toHaveCount(0);
     await expect(dialog).not.toContainText(restricted);
     await search.clear();
+    await expect(dialog).toContainText('Team Wiki is unavailable');
     await expect(dialog).toContainText('Ask the page owner');
+    await expect(results.getByRole('menuitem', { name: /wiki/i })).toHaveCount(0);
     await search.press('Escape');
 
     await content.getByRole('button', { name: 'All databases' }).click();
@@ -2099,7 +2117,7 @@ test('#35 searches across pages, drafts, comments, and database records and open
     await expect(page.locator('#wm-content h1')).toHaveText('Cutover Runbook');
 });
 
-test('#35 enforces permissions in workspace search and offers safe empty-search recovery (#385, #418)', async ({
+test('#35 enforces permissions in workspace search and offers safe empty-search recovery (#385, #418, #457)', async ({
     page,
     site,
 }) => {
@@ -2115,7 +2133,7 @@ test('#35 enforces permissions in workspace search and offers safe empty-search 
     const privateWikiRootId = await site.createPage('Restricted Handbook Root', '<p>Private root.</p>', {
         status: 'private',
     });
-    await site.createPage('Confidential HR Policy', '<p>Private policy details.</p>', {
+    const privateWikiPolicyId = await site.createPage('Confidential HR Policy', '<p>Private policy details.</p>', {
         status: 'private',
         parent: privateWikiRootId,
         meta: { _wp_mem_wiki_category: 'policy' },
@@ -2197,7 +2215,8 @@ test('#35 enforces permissions in workspace search and offers safe empty-search 
     expect(readerWikiRestResponse.status()).toBe(200);
     const readerWikiRest = await readerWikiRestResponse.json();
     expect(readerWikiRest.total).toBe(0);
-    expect(readerWikiRest.recovery?.suggestions?.filter((item) => item.id === 'browse-wiki')).toHaveLength(1);
+    expect(readerWikiRest.recovery?.suggestions?.some((item) => item.id === 'browse-wiki')).toBe(false);
+    expect(readerWikiRest.recovery?.message).toMatch(/Team Wiki is unavailable/i);
     expect(readerWikiRest.recovery?.suggestions?.some((item) => item.id === 'create-page')).toBe(false);
     expect(JSON.stringify(readerWikiRest)).not.toMatch(/Restricted Handbook Root|Confidential HR Policy|Payroll Schedule|Executive Migration Plan/);
 
@@ -2213,13 +2232,56 @@ test('#35 enforces permissions in workspace search and offers safe empty-search 
     await expect(readerResults).not.toContainText('Secret migration approval');
     await expect(readerResults).not.toContainText('Private Migration Task');
 
-    // #418 Unmatched wiki query for restricted reader shows Team Wiki once, hides create/restricted titles, and opens filtered #/wiki by keyboard.
+    // #457 Unmatched wiki query for reader with no accessible wiki omits Browse Team Wiki, explains unavailability, and keeps accessible recovery.
     await readerSearch.fill('wiki');
     await expect(readerResults).toContainText('No matching results.');
+    await expect(readerResults).toContainText('Team Wiki is unavailable');
     await expect(readerResults).not.toContainText('Restricted Handbook Root');
     await expect(readerResults).not.toContainText('Confidential HR Policy');
     await expect(readerResults).not.toContainText('Executive Migration Plan');
     await expect(readerResults.getByRole('menuitem', { name: 'Start a new page' })).toHaveCount(0);
+    await expect(readerResults.getByRole('menuitem', { name: /wiki/i })).toHaveCount(0);
+    await expect(readerResults.getByRole('menuitem', { name: 'Show all accessible items' })).toBeVisible();
+    await expect(readerResults.getByRole('menuitem', { name: 'Browse Home' })).toBeVisible();
+    await expect(readerResults.getByRole('menuitem', { name: /Public Migration Guide/ })).toBeVisible();
+    await expect(readerResults.getByRole('menuitem', { name: 'Open Workspace help' })).toBeVisible();
+
+    // #385/#457 Non-wiki unmatched query for reader offers safe recovery without unavailable wiki or creation actions.
+    await readerSearch.fill('payroll');
+    await expect(readerResults).toContainText('No matching results.');
+    await expect(readerResults).toContainText('Team Wiki is unavailable');
+    await expect(readerResults).not.toContainText('Payroll Schedule');
+    await expect(readerResults).not.toContainText('Executive Migration Plan');
+    await expect(readerResults.getByRole('menuitem', { name: 'Show all accessible items' })).toBeVisible();
+    await expect(readerResults.getByRole('menuitem', { name: /wiki/i })).toHaveCount(0);
+    await expect(readerResults.getByRole('menuitem', { name: 'Start a new page' })).toHaveCount(0);
+    await expect(readerResults.getByRole('menuitem', { name: /Public Migration Guide/ })).toBeVisible();
+    await readerResults.getByRole('menuitem', { name: 'Show all accessible items' }).click();
+    await expect(readerResults).toContainText('Public Migration Guide');
+
+    // #457 Granting only the wiki root (with zero readable categorized pages) still omits Browse Team Wiki;
+    // granting a categorized wiki page exposes Browse Team Wiki once and opens #/wiki by keyboard.
+    const users = await site.api('GET', '/wp/v2/users?search=reader&context=edit');
+    const readerUser = users.find((u) => u.slug === 'reader' || u.username === 'reader');
+    expect(readerUser).toBeTruthy();
+    await site.post(`/wp-mem/v1/sharing/pages/${privateWikiRootId}/grants`, {
+        user_id: readerUser.id,
+        level: 'view',
+    });
+    await readerSearch.fill('wiki');
+    await expect(readerResults).toContainText('No matching results.');
+    await expect(readerResults).toContainText('Team Wiki is unavailable');
+    await expect(readerResults.getByRole('menuitem', { name: /wiki/i })).toHaveCount(0);
+
+    const policyGrantRes = await site.post(`/wp-mem/v1/sharing/pages/${privateWikiPolicyId}/grants`, {
+        user_id: readerUser.id,
+        level: 'view',
+    });
+    const policyGrantId = (policyGrantRes.grants || []).find((g) => g.userId === readerUser.id)?.id;
+    expect(policyGrantId).toBeTruthy();
+    await readerSearch.fill('unmatchedwiki457');
+    await expect(readerResults).toContainText('No matching results.');
+    await expect(readerResults).not.toContainText('Team Wiki is unavailable');
     const readerWikiItems = readerResults.getByRole('menuitem', { name: /wiki/i });
     await expect(readerWikiItems).toHaveCount(1);
     await focusRecoveryItemByKeyboard(readerSearch, readerResults, readerWikiItems.first());
@@ -2229,24 +2291,18 @@ test('#35 enforces permissions in workspace search and offers safe empty-search 
     await expect(readerPage).toHaveURL(/#\/wiki$/);
     const readerWiki = readerPage.locator('[data-wp-mem-wiki-index]');
     await expect(readerWiki.locator('h1')).toHaveText('Team Wiki');
-    await expect(readerWiki.locator('[data-wp-mem-wiki-total]')).toHaveText('0');
-    await expect(readerWiki).toContainText('No accessible wiki root page is configured.');
-    await expect(readerWiki).not.toContainText('Restricted Handbook Root');
-    await expect(readerWiki).not.toContainText('Confidential HR Policy');
+    await expect(readerWiki.locator('[data-wp-mem-wiki-total]')).toHaveText('1');
+    await expect(readerWiki).toContainText('Confidential HR Policy');
 
-    // #385/#418 Non-wiki unmatched query for reader offers safe recovery without leaking private pages or creation actions.
+    // Revoking the categorized page grant removes Browse Team Wiki again while leaving the saved wiki root intact.
+    await site.api('DELETE', `/wp-mem/v1/sharing/pages/${privateWikiPolicyId}/grants/${policyGrantId}`);
     await readerPage.locator('#wm-sidebar [data-wm-action="search"]').click();
     await expect(readerModal).toBeVisible();
-    await readerSearch.fill('payroll');
+    await readerSearch.fill('unmatchedwiki457');
     await expect(readerResults).toContainText('No matching results.');
-    await expect(readerResults).not.toContainText('Payroll Schedule');
-    await expect(readerResults).not.toContainText('Executive Migration Plan');
-    await expect(readerResults.getByRole('menuitem', { name: 'Show all accessible items' })).toBeVisible();
-    await expect(readerResults.getByRole('menuitem', { name: /wiki/i })).toHaveCount(1);
-    await expect(readerResults.getByRole('menuitem', { name: 'Start a new page' })).toHaveCount(0);
-    await expect(readerResults.getByRole('menuitem', { name: /Public Migration Guide/ })).toBeVisible();
-    await readerResults.getByRole('menuitem', { name: 'Show all accessible items' }).click();
-    await expect(readerResults).toContainText('Public Migration Guide');
+    await expect(readerResults).toContainText('Team Wiki is unavailable');
+    await expect(readerResults.getByRole('menuitem', { name: /wiki/i })).toHaveCount(0);
+    expect((await site.api('GET', '/wp-mem/v1/wiki/index')).rootPageId).toBe(privateWikiRootId);
 
     // #418 When the server omits Team Wiki or returns an unavailable suggestion, Search hides unavailable actions.
     const routePattern = (url) => decodeURIComponent(url.href).includes('/wp-mem/v1/search') && decodeURIComponent(url.href).includes('unavailablewiki418');
@@ -3375,7 +3431,13 @@ test('#38 aligns wiki visibility and offers search without changing an inaccessi
     expect(lockedRest.body.totalPages).toBe(0);
     await readerWiki.getByRole('button', { name: 'Search workspace' }).click();
     const search = readerPage.getByRole('dialog', { name: 'Search workspace' });
-    await search.getByRole('searchbox').fill('Policy');
+    const searchBox = search.getByRole('searchbox');
+    const searchMenu = search.getByRole('menu', { name: 'Results and actions' });
+    await searchBox.fill('unmatched457locked');
+    await expect(searchMenu).toContainText('No matching results.');
+    await expect(searchMenu).toContainText('Team Wiki is unavailable');
+    await expect(searchMenu.getByRole('menuitem', { name: 'Browse Team Wiki' })).toHaveCount(0);
+    await searchBox.fill('Policy');
     await expect(search.getByRole('menuitem', { name: /Security Policy/ })).toBeVisible();
     await expect(search).not.toContainText('Compensation Policy');
     await search.getByRole('menuitem', { name: /Security Policy/ }).click();

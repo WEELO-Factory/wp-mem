@@ -13,6 +13,9 @@ export const sharedPageGuidance =
 
 export const databaseAccessGuidance = 'If you’re missing a database, ask a site administrator for access.';
 
+export const wikiUnavailableGuidance =
+    'Team Wiki is unavailable because no wiki pages are accessible to your account.';
+
 export const noteGuidance =
     'Your note will be saved as a draft page under Personal. You and anyone who can edit the draft can read it. To give others access, open the saved page and choose Share.';
 
@@ -602,11 +605,12 @@ export function mapSearchRecoverySuggestion(
 }
 
 /**
- * Build permission-safe empty-search recovery options for workspace search (#385, #418).
+ * Build permission-safe empty-search recovery options for workspace search (#385, #418, #457).
  *
  * Uses permission-filtered server recovery suggestions when available, maps them to safe
- * workspace destinations without duplicates, and preserves local recovery when the server
- * payload is unavailable. Never discloses restricted titles or alters Quick capture / notifications.
+ * workspace destinations without duplicates, omits Team Wiki browsing when no wiki pages
+ * are accessible, and preserves local recovery when the server payload is unavailable.
+ * Never discloses restricted titles or alters Quick capture / notifications.
  *
  * @param {{ query?: string, filters?: object, accessiblePages?: Array<object>, accessibleDatabases?: Array<object>, canCreate?: boolean, canBrowseDatabases?: boolean, canBrowseWiki?: boolean, workspaceEmpty?: boolean, serverRecovery?: object|null, existingActionIds?: Iterable<string> }} input
  * @returns {{ reason: 'workspace_empty'|'filters_active'|'query_no_match', message: string, actions: Array<{ id: string, label: string }>, suggestedPages: Array<object> }}
@@ -659,13 +663,17 @@ export function buildSearchRecovery({
         actions.push(action);
     };
 
+    const serverOffersWiki =
+        hasServerRecovery && serverRecovery.suggestions.some((suggestion) => suggestion?.id === 'browse-wiki');
+    const wikiAvailable = Boolean(canBrowseWiki) && !empty && serverOffersWiki;
+
     if (hasServerRecovery) {
         const options = {
             hasFilters,
             hasQuery: Boolean(normalizedQuery),
             canCreate: Boolean(canCreate),
             canBrowseDatabases: Boolean(canBrowseDatabases),
-            canBrowseWiki: Boolean(canBrowseWiki),
+            canBrowseWiki: Boolean(canBrowseWiki) && !empty,
         };
         for (const suggestion of serverRecovery.suggestions) {
             pushUnique(mapSearchRecoverySuggestion(suggestion, options));
@@ -687,15 +695,17 @@ export function buildSearchRecovery({
         pushUnique({ id: 'help', label: 'Open Workspace help' });
     }
 
-    const hasWikiAction = actions.some((action) => action.id === 'wiki');
     let reason = 'query_no_match';
-    let message = hasWikiAction
+    let message = wikiAvailable
         ? 'Try broader terms, browse accessible pages or Team Wiki, or ask the page owner or a site administrator if material has not been shared with you yet.'
-        : 'Try broader terms, browse accessible pages, or ask the page owner or a site administrator if material has not been shared with you yet.';
+        : hasServerRecovery || !canBrowseWiki
+          ? 'Try broader terms, browse accessible pages, or ask the page owner or a site administrator if material has not been shared with you yet. ' +
+            wikiUnavailableGuidance
+          : 'Try broader terms, browse accessible pages, or ask the page owner or a site administrator if material has not been shared with you yet.';
 
     if (empty) {
         reason = 'workspace_empty';
-        message = sharedPageGuidance + ' ' + databaseAccessGuidance;
+        message = wikiUnavailableGuidance + ' ' + sharedPageGuidance + ' ' + databaseAccessGuidance;
     } else if (hasFilters || (hasServerRecovery && serverRecovery.reason === 'filters_active')) {
         reason = 'filters_active';
         message = 'Active filters may be hiding matches. Broaden the search or browse accessible pages below.';

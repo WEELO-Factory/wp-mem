@@ -2432,7 +2432,7 @@ wp_mem_mcp_register(
 	'search-workspace',
 	array( 35, 36 ),
 	'Search across the workspace',
-	'Search permitted pages, posts, comments, and database records across the workspace with optional combined filters for type, author ID, date range (from/to YYYY-MM-DD), limit (1-50), and offset pagination. Excludes inaccessible items and private editorial notes for non-editors, and returns permission-safe recovery options when no items match.',
+	'Search permitted pages, posts, comments, and database records across the workspace with optional combined filters for type, author ID, date range (from/to YYYY-MM-DD), limit (1-50), and offset pagination. Excludes inaccessible items and private editorial notes for non-editors, and returns permission-safe recovery options when no items match (offering browse-wiki only when Team Wiki has accessible pages for the signed-in user).',
 	'read',
 	array(
 		'q'      => wp_mem_mcp_string( 'Optional search phrase matched against titles, bodies, comments, and record fields.' ),
