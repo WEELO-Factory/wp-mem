@@ -408,6 +408,7 @@ function Navigation({ dismiss }) {
                     {row('home', 'Home', adminIcon('admin-home'))}
                     {row('search', 'Search', adminIcon('search'), () => open('search'))}
                     {row('inbox', unread ? 'Inbox (' + unread + ')' : 'Inbox', inbox)}
+                    {row('wiki', 'Team Wiki', itemIcon('page'))}
                     {create.length === 1 && create[0]}
                 </Flex>
                 {create.length > 1 && (
@@ -471,7 +472,6 @@ function Navigation({ dismiss }) {
                         </PanelBody>
                     )}
                 </div>
-                <div className="wm-nav">{row('wiki', 'Team Wiki', itemIcon('page'))}</div>
                 <PanelBody title="Databases">
                     <Flex direction="column" expanded={false} justify="flex-start" align="stretch" gap={0}>
                         {row('databases', 'All databases', itemIcon('wp_mem_db'))}

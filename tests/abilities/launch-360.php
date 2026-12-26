@@ -34,6 +34,7 @@ $child_doc  = mcp_call( 'create-document', array( 'title' => 'Private Runbook 36
 $child_id   = (int) $child_doc['id'];
 $shared_doc = mcp_call( 'create-document', array( 'title' => 'Shared Playbook 360', 'status' => 'private', 'parentId' => $parent_id ) );
 $shared_id  = (int) $shared_doc['id'];
+$internal   = mcp_call( 'create-document', array( 'title' => 'Member Guide 360', 'status' => 'publish', 'visibility' => 'internal' ) );
 
 $media = mcp_call(
 	'upload-media',
@@ -222,7 +223,7 @@ mcp_denied(
 );
 
 // 4. Simulate catastrophic workspace loss on this disposable install.
-foreach ( array( $child_id, $shared_id, $parent_id, (int) $task_rec['record']['id'], (int) $proj_rec['record']['id'], $task_db_id, $proj_db_id, $restricted_db_id ) as $del_id ) {
+foreach ( array( $child_id, $shared_id, $internal['id'], $parent_id, (int) $task_rec['record']['id'], (int) $proj_rec['record']['id'], $task_db_id, $proj_db_id, $restricted_db_id ) as $del_id ) {
 	wp_delete_post( $del_id, true );
 }
 wp_delete_attachment( $att_id, true );
@@ -322,6 +323,8 @@ mcp_assert( 0 === (int) $retry['restored']['comments'], 'Retry must not duplicat
 //    while retaining restored grants on both the shared page and the shared private database.
 wp_set_current_user( (int) $reader_user->ID );
 mcp_denied( 'get-document', array( 'pageId' => $new_child_id ), 403 );
+$member_guide = mcp_call( 'get-document', array( 'pageId' => $restored['idMap']['pages'][ $internal['id'] ] ) );
+mcp_assert( 'internal' === $member_guide['visibility'] && ! $member_guide['isPublic'], 'Restored Internal pages remain available only to members.' );
 $reader_shared = mcp_call( 'get-document', array( 'pageId' => $new_shared_id ) );
 mcp_assert( 'Shared Playbook 360' === $reader_shared['title'], 'Reader must keep restored view grant on shared page.' );
 $reader_disc = mcp_call( 'get-discussions', array( 'pageId' => $new_shared_id ) );

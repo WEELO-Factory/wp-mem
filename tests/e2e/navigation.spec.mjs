@@ -49,24 +49,24 @@ async function checkSidebarFooter(page) {
     // The solid WordPress mark should fit the other icons' 16px outlines, including in the drawer.
     const diameter = await buttons.nth(1).locator('svg').evaluate((svg) => svg.getBBox().width * svg.getScreenCTM().a);
     expect(diameter).toBeLessThanOrEqual(16);
-    const [profile, logo, appearance, help, trash] = await buttons.evaluateAll((items) => items.map((item) => {
-        const { x, y, width, height } = item.getBoundingClientRect();
-        return { x, right: x + width, width, height, centerX: x + width / 2, centerY: y + height / 2 };
-    }));
-    const box = await footer.boundingBox();
-    const footerCenterX = box.x + box.width / 2;
-    const footerCenterY = box.y + box.height / 2;
+    // Measure the drawer and its buttons in the same frame, even while the drawer slides in.
+    const [box, profile, logo, appearance, help, trash] = await buttons.evaluateAll((items) =>
+        [items[0].closest('#wm-admin'), ...items].map((item) => {
+            const { x, y, width, height } = item.getBoundingClientRect();
+            return { x, right: x + width, width, height, centerX: x + width / 2, centerY: y + height / 2 };
+        })
+    );
     expect(profile.right).toBeLessThanOrEqual(logo.x);
     expect(logo.right).toBeLessThan(appearance.x);
     expect(appearance.right).toBeLessThan(help.x);
     expect(help.right).toBeLessThanOrEqual(trash.x);
-    expect(Math.abs(appearance.centerX - footerCenterX)).toBeLessThan(1.5);
+    expect(Math.abs(appearance.centerX - box.centerX)).toBeLessThan(1.5);
     expect(Math.abs((appearance.x - logo.right) - (help.x - appearance.right))).toBeLessThan(1.5);
     expect(appearance.x - logo.right).toBeGreaterThan(logo.x - profile.right);
     expect(help.x - appearance.right).toBeGreaterThan(trash.x - help.right);
     for (const button of [profile, logo, appearance, help, trash]) {
         expect([button.width, button.height]).toEqual([profile.width, profile.height]);
-        expect(Math.abs(button.centerY - footerCenterY)).toBeLessThan(2);
+        expect(Math.abs(button.centerY - box.centerY)).toBeLessThan(2);
     }
 }
 
@@ -106,8 +106,10 @@ test('#29 orders workspace navigation and keeps a single permission-aware accoun
     const nav = page.locator('#wm-sidebar');
     await expect(nav.locator('strong').first()).toHaveText('Test workspace');
     await checkSidebarHeader(page);
+    const destinations = ['Home', 'Search', 'Inbox', 'Team Wiki'];
+    await expect(nav.locator('.wm-nav')).toHaveCount(1);
     await expect(nav.locator('.wm-nav > button, .components-panel__body-title button')).toHaveText([
-        'Home', 'Search', 'Inbox', 'Create', 'Favorites', 'Recent', 'Personal', 'Shared', 'Team Wiki', 'Databases',
+        ...destinations, 'Create', 'Favorites', 'Recent', 'Personal', 'Shared', 'Databases',
     ]);
     await expect(sidebarPanel(page, 'Create').locator('[data-wm-action]')).toHaveText([
         'New page', 'New post', 'New database', 'Quick capture',
@@ -153,6 +155,16 @@ test('#29 orders workspace navigation and keeps a single permission-aware accoun
     await expect((await openAccountMenu(reader)).getByRole('menuitem')).toHaveText([
         'Account', 'Devices & sessions', 'Two-factor sign-in (Off)', 'Reset password', 'Roles & access', 'Log out',
     ]);
+    await reader.keyboard.press('Escape');
+    await reader.setViewportSize({ width: 375, height: 600 });
+    await reader.locator('#wm-toggle').click();
+    const drawer = reader.getByRole('dialog', { name: 'Workspace', exact: true });
+    await expect(drawer.locator('.wm-nav > button')).toHaveText(destinations);
+    await drawer.getByRole('button', { name: 'Inbox', exact: true }).press('ArrowDown');
+    await expect(drawer.getByRole('button', { name: 'Team Wiki', exact: true })).toBeFocused();
+    await reader.keyboard.press('Enter');
+    await expect(drawer).toBeHidden();
+    await expect(reader.getByRole('heading', { name: 'Team Wiki', level: 1 })).toBeVisible();
 
     await site.post('/wp/v2/users', {
         username: 'writer', email: 'writer@example.test',
@@ -163,9 +175,7 @@ test('#29 orders workspace navigation and keeps a single permission-aware accoun
     const writerNav = author.locator('#wm-sidebar');
     await expect(writerNav.getByText('All databases', { exact: true })).toBeVisible();
     await expect(sidebarPanel(author, 'Create')).toHaveCount(0);
-    await expect(writerNav.locator('.wm-nav > button')).toHaveText([
-        'Home', 'Search', 'Inbox', 'New post', 'Team Wiki',
-    ]);
+    await expect(writerNav.locator('.wm-nav > button')).toHaveText([...destinations, 'New post']);
     await writerNav.getByRole('button', { name: 'New post', exact: true }).click();
     await expect(author).toHaveURL(/#\/new-post/);
 });
@@ -3488,7 +3498,7 @@ test('#39 aligns help with active page permissions, includes wiki guidance, filt
     const readerFilter = readerModal.getByRole('searchbox', { name: 'Filter help' });
     await readerFilter.fill('wiki');
     await expect(readerModal).toContainText('1 matching help topic.');
-    await expect(readerModal).toContainText('Choose Team Wiki above Databases in the sidebar');
+    await expect(readerModal).toContainText('Choose Team Wiki below Inbox in the sidebar');
 
     await readerFilter.fill('verification status');
     await expect(readerModal).toContainText('1 matching help topic.');

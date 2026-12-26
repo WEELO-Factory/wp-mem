@@ -1325,7 +1325,7 @@ test('#39 help role and topic matrix aligns visible controls, includes wiki guid
     assert.match(importSteps, /profile icon and choose Import.*CSV.*Notion ZIP/);
     assert.match(importSteps, /Trash next to Help at the bottom of the sidebar/);
     assert.match(importSteps, /WordPress logo next to the profile icon.*wp-admin/);
-    assert.match(editorTopics.find((t) => t.id === 'wiki').steps.join(' '), /Team Wiki above Databases.*Verified.*Needs review/);
+    assert.match(editorTopics.find((t) => t.id === 'wiki').steps.join(' '), /Team Wiki below Inbox.*Verified.*Needs review/);
     assert.equal(
         editorTopics.find((t) => t.id === 'shortcuts').shortcuts.some((s) => s.label.includes('Quick capture')),
         true

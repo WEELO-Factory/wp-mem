@@ -151,6 +151,7 @@ function wp_mem_mcp_navigation_schema( string $kind ): array {
 					'protected' => array( 'type' => 'boolean', 'description' => 'Whether the document has a post password.' ),
 					'visitedAt' => array( 'type' => 'integer', 'minimum' => 0, 'description' => 'Unix timestamp of the last visit.' ),
 					'hasShares' => array( 'type' => 'boolean', 'description' => 'Active sharing grants or links, independent of WordPress roles, publication and resharing policy.' ),
+					'visibility' => wp_mem_mcp_string( 'Selected audience at publication.', array( 'private', 'internal', 'public' ) ),
 				),
 				array( 'id', 'postType', 'title', 'status', 'section', 'protected', 'visitedAt', 'hasShares' )
 			);
@@ -1887,8 +1888,8 @@ function wp_mem_mcp_navigation_get_workspace_help( array $input ): array {
 	}
 
 	$wiki_steps     = array(
-		'Choose Team Wiki above Databases in the sidebar to browse guides, policies, and decisions you can read.',
-		'Each wiki entry shows its readable path and current verification status (Verified or Needs review).',
+		'Choose Team Wiki below Inbox in the sidebar to browse guides, policies, and decisions you can read.',
+		'Each entry shows its path and verification status (Unreviewed, Verified, or Needs review).',
 	);
 	$wiki_abilities = array( 'wp-mem/get-wiki-index' );
 	if ( $perms['canEditPages'] ) {
@@ -1900,7 +1901,7 @@ function wp_mem_mcp_navigation_get_workspace_help( array $input ): array {
 	$topics[] = array(
 		'id'         => 'wiki',
 		'title'      => 'Team wiki',
-		'summary'    => 'Browse verified guides, policies, and decisions organized under your team wiki.',
+		'summary'    => 'Check when your team last reviewed a guide, policy, or decision.',
 		'keywords'   => array( 'wiki', 'knowledge', 'handbook', 'guide', 'policy', 'decision', 'verified', 'review' ),
 		'steps'      => $wiki_steps,
 		'shortcuts'  => array(),

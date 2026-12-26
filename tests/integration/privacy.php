@@ -75,6 +75,8 @@ function wp_mem_verify_privacy() {
 		$id = $private['id'];
 		wp_mem_privacy_assert( 'private' === $private['status'] && 'private' === get_post_status( $id ), "$type was public on first publish." );
 		wp_mem_privacy_assert( current_user_can( 'read_post', $id ), "Creator cannot read own private $type." );
+		wp_mem_privacy_request( "$route/$id", array( 'meta' => array( '_wp_mem_audience' => 'unknown' ) ), 400 );
+		wp_mem_privacy_assert( 'private' === get_post_status( $id ), 'An invalid audience changed a private document before REST rejected it.' );
 		$public = wp_mem_privacy_request(
 			$route,
 			array( 'title' => 'Open orange', 'status' => 'publish', 'meta' => array( $key => true ) ),
@@ -90,6 +92,8 @@ function wp_mem_verify_privacy() {
 		wp_mem_privacy_assert( ! current_user_can( 'read_post', $id ), "Subscriber can read another user's private $type." );
 		wp_mem_privacy_request( "$route/$id", null, 403 );
 		wp_mem_privacy_request( "$route/$id", array( 'status' => 'publish', 'meta' => array( $key => true ) ), 403 );
+		wp_mem_privacy_request( "$route/$id", array( 'meta' => array( '_wp_mem_audience' => 'internal' ) ), 403 );
+		wp_mem_privacy_assert( 'private' === wp_mem_document_visibility( get_post( $id ) ), 'Unauthorized audience change.' );
 		wp_set_current_user( $editor );
 		wp_mem_privacy_assert( current_user_can( 'read_post', $id ), "Native editor cannot read private $type." );
 		wp_mem_privacy_request( "$route/$id" );
@@ -122,12 +126,30 @@ function wp_mem_verify_privacy() {
 		wp_update_post( array( 'ID' => $draft, 'post_status' => 'publish' ) );
 		unset( $_POST['wp_mem_public_nonce'], $_POST['wp_mem_public'] );
 		wp_mem_privacy_assert( 'publish' === get_post_status( $draft ), 'Valid Classic Editor opt-in ignored.' );
+		$_POST['wp_mem_visibility']   = 'internal';
+		$_POST['wp_mem_public_nonce'] = wp_create_nonce( 'wp_mem_publish_' . $draft );
+		wp_update_post( array( 'ID' => $draft, 'post_status' => 'publish' ) );
+		wp_mem_privacy_assert( wp_mem_is_internal_document( get_post( $draft ) ) && user_can( $subscriber, 'read_post', $draft ), 'Classic Editor Internal was ignored.' );
+		$_POST['wp_mem_visibility'] = 'public';
+		wp_update_post( array( 'ID' => $draft, 'post_status' => 'private' ) );
+		wp_mem_privacy_assert( 'publish' === get_post_status( $draft ), 'Classic Editor could not switch Internal to Public.' );
+		unset( $_POST['wp_mem_visibility'], $_POST['wp_mem_public_nonce'] );
 
 		$future = wp_insert_post( array(
 			'post_type' => $type, 'post_status' => 'future', 'post_title' => 'Tomorrow',
 			'post_date' => gmdate( 'Y-m-d H:i:s', time() + DAY_IN_SECONDS ),
 		) );
-		wp_mem_privacy_assert( 'private' === get_post_status( $future ) && ! wp_next_scheduled( 'publish_future_post', array( $future ) ), 'Scheduling silently opted into publication.' );
+		wp_mem_privacy_assert( 'future' === get_post_status( $future ) && wp_next_scheduled( 'wp_mem_publish_restricted', array( $future ) )
+			&& ! wp_next_scheduled( 'publish_future_post', array( $future ) ), 'A schedule must retain its date without opting into public access.' );
+		wp_update_post( array( 'ID' => $future, 'post_status' => 'draft' ) );
+		wp_mem_privacy_assert( ! wp_next_scheduled( 'wp_mem_publish_restricted', array( $future ) ), 'Cancelling a schedule must remove its event.' );
+		$future = wp_mem_privacy_request( $route, array(
+			'title'    => 'Explicitly scheduled for the web',
+			'date_gmt' => gmdate( 'Y-m-d\TH:i:s', time() + DAY_IN_SECONDS ),
+			'status'   => 'future',
+			'meta'     => array( $key => true ),
+		), 201 )['id'];
+		wp_mem_privacy_assert( 'future' === get_post_status( $future ) && wp_next_scheduled( 'publish_future_post', array( $future ) ), 'Public schedule did not use the core event.' );
 	}
 	echo "Passed first publication, visibility and native access checks.\n";
 }

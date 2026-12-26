@@ -1104,7 +1104,7 @@ function wp_mem_document_get_related_pages( $post, array $children = array() ) {
 			'id'            => $cid,
 			'title'         => wp_mem_document_safe_title( $candidate_post ),
 			'status'        => (string) $candidate_post->post_status,
-			'statusLabel'   => wp_mem_document_status_label( (string) $candidate_post->post_status ),
+			'statusLabel'   => wp_mem_document_status_label( (string) $candidate_post->post_status, $candidate_post ),
 			'relation'      => $relation,
 			'relationLabel' => $relation_label,
 			'workspaceUrl'  => $workspace_base . '#/read/' . $cid,
@@ -1193,9 +1193,13 @@ function wp_mem_document_get_related_pages( $post, array $children = array() ) {
  * Format human-readable status label for a page status.
  *
  * @param string $status WordPress post status.
+ * @param WP_Post|null $post Document for distinguishing Internal from Private.
  * @return string
  */
-function wp_mem_document_status_label( $status ) {
+function wp_mem_document_status_label( $status, $post = null ) {
+	if ( $post && function_exists( 'wp_mem_is_internal_document' ) && wp_mem_is_internal_document( $post ) ) {
+		return __( 'Published', 'wp-mem' );
+	}
 	$map = array(
 		'publish' => __( 'Published', 'wp-mem' ),
 		'draft'   => __( 'Draft', 'wp-mem' ),
@@ -1290,12 +1294,16 @@ function wp_mem_document_build_payload( $post ) {
 		'wiki'              => $wiki_context,
 		'parentId'          => $parent_id,
 		'status'            => (string) $post->post_status,
-		'statusLabel'       => wp_mem_document_status_label( (string) $post->post_status ),
+		'statusLabel'       => wp_mem_document_status_label( (string) $post->post_status, $post ),
 		'passwordProtected' => ! empty( $post->post_password ),
 		'modified'          => $modified_gmt ? (string) $modified_gmt : '',
 		'modifiedFormatted' => $modified_formatted,
 		'authorName'        => $author_name,
 	);
+
+	if ( function_exists( 'wp_mem_document_visibility' ) && in_array( $post->post_type, array( 'page', 'post' ), true ) && ! wp_mem_permissions_record_db_id( $post ) ) {
+		$payload['visibility'] = wp_mem_document_visibility( $post );
+	}
 
 	// A missing optional tree module cannot establish that the draft is unshared.
 	if ( function_exists( 'wp_mem_tree_page_has_other_grants' ) ) {

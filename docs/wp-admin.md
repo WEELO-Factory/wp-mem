@@ -6,18 +6,25 @@ Visitors who are signed out see the WordPress login screen at the site root. To 
 
 ## Before activating or upgrading
 
-**Back up the database first.** Activation and the first upgrade from an earlier version change existing published and scheduled posts and pages to WordPress **Private**. This cancels scheduled publication. A published, password-free static homepage selected in Reading stays public. So do items deliberately made public with wp-mem active. Reactivation also checks content added while the plugin was off. Drafts, pending reviews and trash keep their status.
+**Back up the database first.** Activation and the first upgrade from an earlier version change existing published and scheduled posts and pages to WordPress **Private**. This cancels legacy scheduled publication. A published, password-free static homepage selected in Reading stays public. So do items deliberately made public with wp-mem active. Reactivation also checks content added while the plugin was off and preserves schedules set in wp-mem. Drafts, pending reviews and trash keep their status.
 
 Deactivation restores the theme at the site root. The status changes persist in WordPress. To restore the exact previous publication and scheduling choices, use the backup. See the [workspace backup and restore guide](backup-restore.md) for recoverable snapshots, host prerequisites and operator restore steps.
 
 ## Publishing and access
 
-- Use **New post** or **New page** when your WordPress account has the corresponding capability. Drafts and pending reviews still work. On first publication, the WordPress visibility control starts at **Private**. Choose **Public** to let visitors read the document. The same choice applies when scheduling.
-- If you disable pre-publish checks or use the Classic Editor, use **Make public on first publish** to opt in.
-- To make an existing private item public, change its visibility in the WordPress editor. Moving a public item back to draft clears the previous public choice.
-- WordPress normally lets authors read their own private work. Editors and Administrators can read other authors’ private posts and pages. Signing in as a Subscriber opens the workspace without granting access to everyone’s private work. Existing document-specific sharing grants still apply in wp-mem.
-- Public links use WordPress permalinks. Private post status protects the document. Check storage separately before sharing a file.
-- In the WordPress REST API, set `meta._wp_mem_explicit_public` to `true` with the first `publish` or `future` request to opt in. WordPress checks the user’s publishing and editing capabilities.
+Choose **Visibility** in the Page or Post settings, or **Visibility at publication** in the publish panel. You need permission to edit and publish that document. Use WordPress's usual status and date controls to save a draft, request review, publish now or schedule publication. Choosing an audience on a draft, pending review or scheduled item gives that audience access only when the item is published.
+
+| Visibility | Who can read the published page or post |
+| --- | --- |
+| **Private** (default) | The author, people with access through sharing, and users with WordPress access to private content, normally Editors and Administrators. |
+| **Internal** | All members of this site, including Subscribers. Page-only guests still need access to the specific document. |
+| **Public** | Anyone with the WordPress permalink, including signed-out visitors on a public site. Site privacy and password protection still apply. |
+
+Changing the audience on a published item takes effect when you save. Existing grants remain in place. Returning an item to draft resets its audience to Private. Check [file storage](#protect-private-files) separately before sharing media.
+
+WordPress has no site-members-only publication status. For **Internal**, wp-mem stores the document as WordPress **Private** and checks site membership for that document on each read. This is why WordPress can show **Private** while the workspace shows **Published · Internal**. The document appears in **Shared**, and membership grants no editing rights. Public items use native WordPress publication. Restricted schedules use the same WordPress date, Scheduled status and WP-Cron timing with a private publication callback. If wp-mem is disabled, they wait for reactivation.
+
+In the WordPress REST API, use `meta._wp_mem_audience` with `private`, `internal` or `public`. The original `meta._wp_mem_explicit_public` opt-in remains available to older clients. See the [MCP examples](wordpress-com-mcp.md) for the corresponding document abilities.
 
 ## Protect private files
 
@@ -81,8 +88,9 @@ WordPress core has no built-in second-factor authentication. wp-mem integrates w
 
 ## What changes for the user
 
-- **Home**, **Search** and **Inbox** come first. **Create** groups **New page**, **New post**, **New database** and **Quick capture**. If your role allows just one action, it appears directly below Inbox. If you have no creation permissions, this section stays hidden.
-- **Favorites**, **Recent**, **Personal** and **Shared** appear when they have content. Recent starts collapsed. Hover over, focus or tap the circled **i** beside **Personal** to see who can access those items. **Team Wiki** and **Databases** follow the page lists.
+- **Home**, **Search**, **Inbox** and **Team Wiki** come first. Team Wiki groups existing pages under **Guides**, **Policies** and **Decisions** and shows who last reviewed each page and when. You only see pages you can read.
+- **Create** groups **New page**, **New post**, **New database** and **Quick capture**. If your role allows just one action, it appears directly below Team Wiki. If you have no creation permissions, this section stays hidden.
+- **Favorites**, **Recent**, **Personal** and **Shared** appear when they have content. Recent starts collapsed. Hover over, focus or tap the circled **i** beside **Personal** to see who can access those items. The **Databases** section follows the page lists.
 - Pages and posts use the same icons as in wp-admin. Long titles in the sidebar and on **Home** fit on one line. Hover over a shortened title to see it in full. Screen readers always get the full title.
 - The site name stays at the top as you scroll. At the bottom, the profile icon and WordPress logo are on the left, **Appearance** is in the center, and **Help** and **Trash** are on the right. Select the WordPress logo to open **wp-admin**.
 - Select the profile icon to open the account menu. Your display name and @username appear at the top, followed by account and security settings, import, workspace export, backup, administration, roles, guests, ownership transfer and sign-out. WordPress permissions determine which commands you see. **High contrast** is available inside **Account**.

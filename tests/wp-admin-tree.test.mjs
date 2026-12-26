@@ -42,6 +42,7 @@ test('#32 draft sharing reflects active grants and links independently of the vi
     assert.match(sharingLabel({ ...draft, hasShares: false }, { detail: true }), /owner and workspace editors/);
     assert.match(sharingLabel({ ...draft, hasShares: true }, { detail: true }), /directly or by link/);
     assert.equal(recentPageLabel({ ...draft, status: 'private', hasShares: false }), 'Plan · Not shared');
+    assert.equal(recentPageLabel({ ...draft, status: 'private', visibility: 'internal', hasShares: false }), 'Plan · Internal');
     assert.equal(recentPageLabel({ ...draft, status: 'publish', hasShares: false }), 'Plan');
     assert.equal(recentPageLabel(draft), 'Plan');
     assert.equal(sharingLabel({ ...draft, postType: 'wp_mem_record', hasShares: false }), '');

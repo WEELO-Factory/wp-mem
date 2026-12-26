@@ -33,13 +33,35 @@ function wp_mem_privacy_migrate_site() {
 			WHERE post_id = $wpdb->posts.ID AND meta_key = '_wp_mem_explicit_public' AND meta_value = '1'
 		)";
 
+	$last_id = 0;
 	do {
-		$rows = $wpdb->get_results( "SELECT ID, post_status FROM $wpdb->posts WHERE $scope ORDER BY ID LIMIT 100" );
+		$rows = $wpdb->get_results( "SELECT ID, post_status FROM $wpdb->posts WHERE $scope AND ID > $last_id ORDER BY ID LIMIT 100" );
 		if ( $wpdb->last_error ) {
 			return false;
 		}
 		if ( ! $rows ) {
 			break;
+		}
+		$last_id = (int) end( $rows )->ID;
+
+		// A restricted schedule is already safe. Preserve the date and restore
+		// its event if WP-Cron ran while the plugin was inactive.
+		foreach ( $rows as $index => $row ) {
+			if ( 'future' === $row->post_status && in_array( get_post_meta( $row->ID, '_wp_mem_audience', true ), array( 'private', 'internal' ), true ) ) {
+				$post = get_post( $row->ID );
+				$args = array( $post->ID );
+				if ( false === wp_clear_scheduled_hook( 'publish_future_post', $args ) ) {
+					return false;
+				}
+				if ( ! wp_next_scheduled( 'wp_mem_publish_restricted', $args )
+					&& ! wp_schedule_single_event( strtotime( $post->post_date_gmt . ' GMT' ), 'wp_mem_publish_restricted', $args ) ) {
+					return false;
+				}
+				unset( $rows[ $index ] );
+			}
+		}
+		if ( ! $rows ) {
+			continue;
 		}
 
 		// Limit the write to the status column. A full wp_update_post() on an
@@ -58,7 +80,7 @@ function wp_mem_privacy_migrate_site() {
 				wp_transition_post_status( 'private', $row->post_status, $post );
 			}
 		}
-	} while ( count( $rows ) === 100 );
+	} while ( true );
 
 	update_option( 'wp_mem_privacy_version', 1, true );
 	return 1 === (int) get_option( 'wp_mem_privacy_version' );

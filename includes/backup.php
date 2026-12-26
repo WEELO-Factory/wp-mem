@@ -763,6 +763,7 @@ function wp_mem_backup_collect_safe_post_meta( int $post_id, ?int &$excluded_sec
 	// Keys managed explicitly by dedicated snapshot sections or internal transient state.
 	$dedicated = array(
 		'_wp_mem_explicit_public',
+		'_wp_mem_audience',
 		'_wp_mem_sharing_grants',
 		'_wp_mem_sharing_links',
 		'_wp_mem_sharing_invites',
@@ -836,6 +837,7 @@ function wp_mem_backup_collect_safe_post_meta( int $post_id, ?int &$excluded_sec
 function wp_mem_backup_restore_safe_post_meta( int $new_id, array $meta, array $user_map, array $att_map, int $operator ): void {
 	static $disallowed = array(
 		'_wp_mem_explicit_public',
+		'_wp_mem_audience',
 		'_wp_mem_sharing_grants',
 		'_wp_mem_sharing_links',
 		'_wp_mem_sharing_invites',
@@ -1235,6 +1237,7 @@ function wp_mem_backup_create_snapshot( array $options = array() ) {
 			'excerpt'        => (string) $post->post_excerpt,
 			'status'         => $export_status,
 			'explicitPublic' => $explicit_public,
+			'internal'       => ! $had_password && 'internal' === get_post_meta( $post->ID, '_wp_mem_audience', true ),
 			'parentId'       => (int) $post->post_parent,
 			'menuOrder'      => (int) $post->menu_order,
 			'authorId'       => (int) $post->post_author,
@@ -3560,6 +3563,9 @@ function wp_mem_backup_restore_archive_file( string $zip_path, array $options = 
 				'ping_status'    => in_array( (string) ( $doc['pingStatus'] ?? 'closed' ), array( 'open', 'closed' ), true ) ? (string) $doc['pingStatus'] : 'closed',
 				'wp_mem_public'  => $explicit_public,
 			);
+			// Restore access before core schedules a post. Old snapshots and
+			// overwritten documents must never inherit an existing member grant.
+			$postarr['meta_input']['_wp_mem_audience'] = $explicit_public ? 'public' : ( true === ( $doc['internal'] ?? false ) ? 'internal' : 'private' );
 			if ( ! empty( $doc['dateGmt'] ) && '0000-00-00 00:00:00' !== $doc['dateGmt'] ) {
 				$postarr['post_date_gmt'] = (string) $doc['dateGmt'];
 				$postarr['post_date']     = get_date_from_gmt( (string) $doc['dateGmt'] );

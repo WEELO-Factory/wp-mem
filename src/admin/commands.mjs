@@ -1040,11 +1040,11 @@ export function buildHelpTopics(options = {}) {
     topics.push({
         id: 'wiki',
         title: 'Team wiki',
-        summary: 'Browse verified guides, policies, and decisions organized under your team wiki.',
+        summary: 'Check when your team last reviewed a guide, policy, or decision.',
         keywords: ['wiki', 'knowledge', 'handbook', 'guide', 'policy', 'decision', 'verified', 'review'],
         steps: [
-            'Choose Team Wiki above Databases in the sidebar to browse guides, policies, and decisions you can read.',
-            'Each wiki entry shows its readable path and current verification status (Verified or Needs review).',
+            'Choose Team Wiki below Inbox in the sidebar to browse guides, policies, and decisions you can read.',
+            'Each entry shows its path and verification status (Unreviewed, Verified, or Needs review).',
             ...(canEditPages
                 ? [
                       'Choose a wiki root page on Team Wiki to scope the index to that page hierarchy.',
