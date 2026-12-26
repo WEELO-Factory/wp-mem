@@ -361,11 +361,14 @@
       {
         "id": "wiki",
         "title": "Team wiki",
-        "summary": "Check when your team last reviewed a guide, policy, or decision.",
+        "summary": "Turn ordinary pages into reversible wiki homes and check when your team last reviewed a page.",
         "keywords": [
           {
             "items": [
               "wiki",
+              "wiki home",
+              "turn into wiki",
+              "undo wiki",
               "knowledge",
               "handbook",
               "guide",
@@ -379,15 +382,16 @@
         "steps": [
           {
             "items": [
-              "Choose Team Wiki below Inbox in the sidebar to browse guides, policies, and decisions you can read.",
-              "Each entry shows its path and verification status (Unreviewed, Verified, or Needs review)."
+              "Choose Team Wiki below Inbox in the sidebar to browse readable wiki homes, guides, policies, decisions, and listed subpages.",
+              "Opening a wiki home displays its authored content alongside a permission-filtered index of readable subpages with optional verification status (Unreviewed, Verified, or Needs review)."
             ]
           },
           {
             "when": "canEditPages",
             "items": [
-              "Choose a wiki root page on Team Wiki to scope the index to that page hierarchy.",
-              "Mark editable wiki pages as Verified or Needs review with an optional review note from Team Wiki or the page editor."
+              "Open an eligible editable page and choose Turn into wiki to list its readable subpages alongside the page content, or choose Undo wiki to remove the generated view without changing the page, children, links, or review metadata.",
+              "Choose a wiki root page on Team Wiki to scope the legacy curated index to that page hierarchy.",
+              "Mark editable wiki pages as Verified or Needs review with an optional review note from Team Wiki, a wiki home, or the page editor."
             ]
           }
         ]

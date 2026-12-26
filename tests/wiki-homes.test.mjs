@@ -1,0 +1,464 @@
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+import {
+    shouldRenderWikiHomeIndex,
+    shouldShowWikiStatusBar,
+    visibleWikiSections,
+    wikiHomeOptions,
+    wikiHomeToggleSpec,
+} from '../src/admin/wiki-home.mjs';
+
+const phpFeature38Path = fileURLToPath(new URL('../includes/features/38.php', import.meta.url));
+
+function runPhpWikiScenario(scenarioBody) {
+    const harness = `
+define('ABSPATH', dirname($argv[1]) . '/');
+
+class WP_Post {
+    public $ID;
+    public $post_type = 'page';
+    public $post_status = 'publish';
+    public $post_title = '';
+    public $post_content = '';
+    public $post_parent = 0;
+    public $post_author = 1;
+    public $post_password = '';
+    public $menu_order = 0;
+    public function __construct(array $props = []) {
+        foreach ($props as $k => $v) {
+            $this->$k = $v;
+        }
+    }
+}
+
+class WP_User {
+    public $ID;
+    public $display_name;
+    public function __construct($id, $name) {
+        $this->ID = $id;
+        $this->display_name = $name;
+    }
+}
+
+class WP_Error {
+    private $code;
+    private $message;
+    private $data;
+    public function __construct($code, $message = '', $data = []) {
+        $this->code = $code;
+        $this->message = $message;
+        $this->data = $data;
+    }
+    public function get_error_code() { return $this->code; }
+    public function get_error_message() { return $this->message; }
+    public function get_error_data() { return $this->data; }
+}
+
+$GLOBALS['test_posts'] = [];
+$GLOBALS['test_meta'] = [];
+$GLOBALS['test_options'] = [];
+$GLOBALS['test_users'] = [
+    1 => ['name' => 'Admin', 'caps' => ['read' => true, 'edit_pages' => true, 'edit_others_pages' => true, 'read_private_pages' => true]],
+    2 => ['name' => 'Editor', 'caps' => ['read' => true, 'edit_pages' => true]],
+    3 => ['name' => 'Reader', 'caps' => ['read' => true]],
+    4 => ['name' => 'CreatorOnly', 'caps' => ['read' => true, 'create_pages' => true]],
+];
+$GLOBALS['test_grants'] = [];
+$GLOBALS['test_current_user'] = 1;
+$GLOBALS['test_actions'] = [];
+$GLOBALS['test_meta_regs'] = [];
+
+function add_action() {}
+function add_filter() {}
+function add_shortcode() {}
+function do_action($tag, ...$args) { $GLOBALS['test_actions'][] = [$tag, $args]; }
+function apply_filters($tag, $value) { return $value; }
+function __($text) { return $text; }
+function absint($val) { return abs((int) $val); }
+function sanitize_key($val) { return preg_replace('/[^a-z0-9_\\-]/', '', strtolower((string) $val)); }
+function sanitize_text_field($val) { return trim(strip_tags((string) $val)); }
+function sanitize_textarea_field($val) { return trim(strip_tags((string) $val)); }
+function is_wp_error($thing) { return $thing instanceof WP_Error; }
+function is_user_logged_in() { return $GLOBALS['test_current_user'] > 0; }
+function get_current_user_id() { return $GLOBALS['test_current_user']; }
+function wp_set_current_user($id) { $GLOBALS['test_current_user'] = (int) $id; }
+function get_userdata($id) {
+    return isset($GLOBALS['test_users'][$id]) ? new WP_User($id, $GLOBALS['test_users'][$id]['name']) : false;
+}
+function get_option($key, $default = false) { return array_key_exists($key, $GLOBALS['test_options']) ? $GLOBALS['test_options'][$key] : $default; }
+function update_option($key, $val) { $GLOBALS['test_options'][$key] = $val; return true; }
+function register_post_meta($type, $key, $args) { $GLOBALS['test_meta_regs'][$key] = $args; }
+function get_post($id = null) {
+    if ($id instanceof WP_Post) return $id;
+    $id = (int) $id;
+    return $GLOBALS['test_posts'][$id] ?? null;
+}
+function get_the_title($post) {
+    $p = get_post($post);
+    return $p ? $p->post_title : '';
+}
+function get_permalink($post) {
+    $p = get_post($post);
+    return $p ? 'https://example.test/?page_id=' . $p->ID : '';
+}
+function get_edit_post_link($id) { return 'https://example.test/wp-admin/post.php?post=' . (int) $id . '&action=edit'; }
+function post_password_required($post) { return !empty($post->post_password); }
+function has_shortcode($content, $tag) { return str_contains((string) $content, '[' . $tag); }
+function metadata_exists($type, $id, $key) { return array_key_exists($key, $GLOBALS['test_meta'][$id] ?? []); }
+function get_post_meta($id, $key = '', $single = false) {
+    if ($key === '') return $GLOBALS['test_meta'][$id] ?? [];
+    if (!isset($GLOBALS['test_meta'][$id]) || !array_key_exists($key, $GLOBALS['test_meta'][$id])) {
+        return $single ? '' : [];
+    }
+    return $single ? $GLOBALS['test_meta'][$id][$key] : [$GLOBALS['test_meta'][$id][$key]];
+}
+function update_post_meta($id, $key, $val) {
+    $GLOBALS['test_meta'][$id][$key] = $val;
+    return true;
+}
+function delete_post_meta($id, $key) {
+    unset($GLOBALS['test_meta'][$id][$key]);
+    return true;
+}
+function wp_mem_tree_is_record($id) {
+    return (int) get_post_meta($id, '_wp_mem_db', true) > 0;
+}
+function wp_mem_sharing_can($post_id, $level, $user_id = 0) {
+    $uid = $user_id > 0 ? (int) $user_id : get_current_user_id();
+    $post = get_post($post_id);
+    if (!$post) return false;
+    $grant = $GLOBALS['test_grants'][$post->ID][$uid] ?? null;
+    if ($level === 'edit') {
+        return user_can($uid, 'edit_post', $post->ID) || $grant === 'edit';
+    }
+    if ($grant !== null) return true;
+    if ($post->post_status === 'publish') return user_can($uid, 'read');
+    if ($post->post_status === 'private') return user_can($uid, 'read_private_pages') || (int) $post->post_author === $uid;
+    return user_can($uid, 'edit_post', $post->ID);
+}
+function user_can($uid, $cap, ...$args) {
+    $caps = $GLOBALS['test_users'][$uid]['caps'] ?? [];
+    if ($cap === 'edit_post') {
+        $post = get_post($args[0] ?? 0);
+        if (!$post) return false;
+        if (!empty($caps['edit_others_pages'])) return true;
+        return !empty($caps['edit_pages']) && (int) $post->post_author === (int) $uid;
+    }
+    if ($cap === 'read_post') {
+        $post = get_post($args[0] ?? 0);
+        if (!$post) return false;
+        if ($post->post_status === 'publish') return !empty($caps['read']);
+        return !empty($caps['read_private_pages']) || (int) $post->post_author === (int) $uid;
+    }
+    return !empty($caps[$cap]);
+}
+function current_user_can($cap, ...$args) { return user_can(get_current_user_id(), $cap, ...$args); }
+function get_posts($args = []) {
+    $statuses = (array) ($args['post_status'] ?? ['publish']);
+    $meta_key = $args['meta_key'] ?? '';
+    $result = [];
+    foreach ($GLOBALS['test_posts'] as $post) {
+        if (($args['post_type'] ?? 'page') !== $post->post_type) continue;
+        if (!in_array($post->post_status, $statuses, true)) continue;
+        if ($meta_key !== '' && !metadata_exists('post', $post->ID, $meta_key)) continue;
+        $result[] = $post;
+    }
+    usort($result, static function ($a, $b) {
+        if ($a->menu_order !== $b->menu_order) return $a->menu_order <=> $b->menu_order;
+        $t = strcasecmp($a->post_title, $b->post_title);
+        return $t !== 0 ? $t : ($a->ID <=> $b->ID);
+    });
+    return $result;
+}
+function add_page($id, $title, array $extra = []) {
+    $p = new WP_Post(array_merge(['ID' => $id, 'post_title' => $title], $extra));
+    $GLOBALS['test_posts'][$id] = $p;
+    return $p;
+}
+
+require $argv[1];
+WP_Mem_Feature_38_Wiki::register_meta();
+${scenarioBody}
+`;
+    const out = execFileSync('php', ['-r', harness, phpFeature38Path], { encoding: 'utf8' });
+    return JSON.parse(out);
+}
+
+test('#38 visibleWikiSections preserves legacy curated sections and appends Pages for opted-in homes', () => {
+    const legacy = visibleWikiSections({
+        includeUncategorized: false,
+        sections: { guides: [], policies: [], decisions: [], uncategorized: [] },
+    });
+    assert.deepEqual(
+        legacy.map((s) => s.key),
+        ['guides', 'policies', 'decisions']
+    );
+
+    const optedIn = visibleWikiSections({
+        includeUncategorized: true,
+        sections: { guides: [], policies: [], decisions: [], uncategorized: [] },
+    });
+    assert.deepEqual(
+        optedIn.map((s) => s.key),
+        ['guides', 'policies', 'decisions', 'uncategorized']
+    );
+});
+
+test('#38 wikiHomeToggleSpec offers Turn into wiki and Undo wiki only for eligible pages with manage permission', () => {
+    assert.deepEqual(
+        wikiHomeToggleSpec({ postType: 'page', wiki: { canManageHome: true, isHome: false } }),
+        { visible: true, enabled: false, label: 'Turn into wiki', action: 'enable' }
+    );
+    assert.deepEqual(
+        wikiHomeToggleSpec({ postType: 'page', wiki: { canManageHome: true, isHome: true } }),
+        { visible: true, enabled: true, label: 'Undo wiki', action: 'disable' }
+    );
+    assert.equal(wikiHomeToggleSpec({ postType: 'post', wiki: { canManageHome: true, isHome: false } }).visible, false);
+    assert.equal(wikiHomeToggleSpec({ postType: 'page', wiki: { canManageHome: false, isHome: false } }).visible, false);
+});
+
+test('#38 shouldRenderWikiHomeIndex prevents double rendering when [wp_mem_wiki_index] is embedded', () => {
+    assert.equal(shouldRenderWikiHomeIndex({ postType: 'page', wiki: { isHome: true, hasEmbeddedIndex: false } }), true);
+    assert.equal(shouldRenderWikiHomeIndex({ postType: 'page', wiki: { isHome: true, hasEmbeddedIndex: true } }), false);
+    assert.equal(shouldRenderWikiHomeIndex({ postType: 'page', wiki: { isHome: false, hasEmbeddedIndex: false } }), false);
+    assert.equal(shouldRenderWikiHomeIndex({ postType: 'post', wiki: { isHome: true, hasEmbeddedIndex: false } }), false);
+});
+
+test('#38 shouldShowWikiStatusBar hides empty review bar on ordinary editable pages', () => {
+    assert.equal(shouldShowWikiStatusBar({ canManageHome: true, isRoot: false, inWiki: false, category: null, reviewStatus: null }), false);
+    assert.equal(shouldShowWikiStatusBar({ canManageHome: true, isRoot: true, inWiki: false, category: null, reviewStatus: null }), true);
+    assert.equal(shouldShowWikiStatusBar({ canManageHome: false, isRoot: false, inWiki: true, category: null, reviewStatus: null }), true);
+    assert.equal(shouldShowWikiStatusBar(null), false);
+});
+
+test('#38 wikiHomeOptions formats readable homes for selection', () => {
+    assert.deepEqual(
+        wikiHomeOptions([
+            { id: 10, title: 'Engineering Wiki' },
+            { id: 20, title: '' },
+            { id: 0, title: 'Invalid' },
+        ]),
+        [
+            { label: 'Engineering Wiki', value: '10' },
+            { label: '(Untitled)', value: '20' },
+        ]
+    );
+});
+
+test('#38 PHP multi-home storage, automatic membership, repeated actions, and metadata preservation', () => {
+    const result = runPhpWikiScenario(`
+        add_page(10, 'Alpha Handbook', ['post_content' => '<!-- wp:paragraph --><p>Intro</p><!-- /wp:paragraph -->', 'post_author' => 2]);
+        add_page(11, 'Uncategorized Note', ['post_parent' => 10]);
+        add_page(12, 'Deploy Guide', ['post_parent' => 10]);
+        update_post_meta(12, '_wp_mem_wiki_category', 'guide');
+        update_post_meta(12, '_wp_mem_wiki_review_status', 'verified');
+        add_page(20, 'Beta Playbook', ['post_content' => '<p>Beta intro</p>']);
+        add_page(21, 'Beta Checklist', ['post_parent' => 20]);
+
+        $enable1 = WP_Mem_Feature_38_Wiki::set_wiki_home(10, true, 1);
+        $enable1_repeat = WP_Mem_Feature_38_Wiki::set_wiki_home(10, true, 1);
+        $enable2 = WP_Mem_Feature_38_Wiki::set_wiki_home(20, true, 1);
+
+        $homes = WP_Mem_Feature_38_Wiki::get_readable_homes(1);
+        $alpha_idx = WP_Mem_Feature_38_Wiki::build_index(10, 1);
+        $beta_idx = WP_Mem_Feature_38_Wiki::build_index(20, 1);
+
+        // Move Beta Checklist under Alpha Handbook -> live membership updates.
+        $GLOBALS['test_posts'][21]->post_parent = 10;
+        $alpha_after_move = WP_Mem_Feature_38_Wiki::build_index(10, 1);
+        $beta_after_move = WP_Mem_Feature_38_Wiki::build_index(20, 1);
+
+        // Trash and restore Uncategorized Note -> live membership updates.
+        $GLOBALS['test_posts'][11]->post_status = 'trash';
+        $alpha_after_trash = WP_Mem_Feature_38_Wiki::build_index(10, 1);
+        $GLOBALS['test_posts'][11]->post_status = 'publish';
+        $alpha_after_restore = WP_Mem_Feature_38_Wiki::build_index(10, 1);
+
+        // Undo Alpha -> removes home flag, keeps content, author, children, category, review, and Beta home intact.
+        $undo1 = WP_Mem_Feature_38_Wiki::set_wiki_home(10, false, 1);
+        $undo1_repeat = WP_Mem_Feature_38_Wiki::set_wiki_home(10, false, 1);
+        $homes_after_undo = WP_Mem_Feature_38_Wiki::get_readable_homes(1);
+
+        echo json_encode([
+            'metaRegistered' => isset($GLOBALS['test_meta_regs']['_wp_mem_wiki_home']),
+            'metaRestContext' => $GLOBALS['test_meta_regs']['_wp_mem_wiki_home']['show_in_rest']['schema']['context'] ?? null,
+            'enableChanged' => $enable1['changed'],
+            'enableRepeatChanged' => $enable1_repeat['changed'],
+            'alphaContent' => $GLOBALS['test_posts'][10]->post_content,
+            'alphaAuthor' => $GLOBALS['test_posts'][10]->post_author,
+            'homes' => $homes,
+            'alphaTotal' => $alpha_idx['totalPages'],
+            'alphaUncatIds' => array_column($alpha_idx['sections']['uncategorized'], 'id'),
+            'alphaGuideIds' => array_column($alpha_idx['sections']['guides'], 'id'),
+            'alphaVerified' => $alpha_idx['countsByStatus']['verified'],
+            'betaTotal' => $beta_idx['totalPages'],
+            'alphaAfterMoveTotal' => $alpha_after_move['totalPages'],
+            'betaAfterMoveTotal' => $beta_after_move['totalPages'],
+            'alphaAfterTrashTotal' => $alpha_after_trash['totalPages'],
+            'alphaAfterRestoreTotal' => $alpha_after_restore['totalPages'],
+            'undoChanged' => $undo1['changed'],
+            'undoRepeatChanged' => $undo1_repeat['changed'],
+            'homesAfterUndo' => $homes_after_undo,
+            'childReviewPreserved' => get_post_meta(12, '_wp_mem_wiki_review_status', true),
+            'childCategoryPreserved' => get_post_meta(12, '_wp_mem_wiki_category', true),
+            'childParentPreserved' => $GLOBALS['test_posts'][12]->post_parent,
+        ]);
+    `);
+
+    assert.equal(result.metaRegistered, true);
+    assert.deepEqual(result.metaRestContext, ['edit']);
+    assert.equal(result.enableChanged, true);
+    assert.equal(result.enableRepeatChanged, false);
+    assert.equal(result.alphaContent, '<!-- wp:paragraph --><p>Intro</p><!-- /wp:paragraph -->');
+    assert.equal(result.alphaAuthor, 2);
+    assert.deepEqual(result.homes, [
+        { id: 10, title: 'Alpha Handbook' },
+        { id: 20, title: 'Beta Playbook' },
+    ]);
+    assert.equal(result.alphaTotal, 2);
+    assert.deepEqual(result.alphaUncatIds, [11]);
+    assert.deepEqual(result.alphaGuideIds, [12]);
+    assert.equal(result.alphaVerified, 1);
+    assert.equal(result.betaTotal, 1);
+    assert.equal(result.alphaAfterMoveTotal, 3);
+    assert.equal(result.betaAfterMoveTotal, 0);
+    assert.equal(result.alphaAfterTrashTotal, 2);
+    assert.equal(result.alphaAfterRestoreTotal, 3);
+    assert.equal(result.undoChanged, true);
+    assert.equal(result.undoRepeatChanged, false);
+    assert.deepEqual(result.homesAfterUndo, [{ id: 20, title: 'Beta Playbook' }]);
+    assert.equal(result.childReviewPreserved, 'verified');
+    assert.equal(result.childCategoryPreserved, 'guide');
+    assert.equal(result.childParentPreserved, 10);
+});
+
+test('#38 PHP nested wiki homes, restricted homes/ancestors, and legacy curated compatibility', () => {
+    const result = runPhpWikiScenario(`
+        // Legacy curated root (not opted into _wp_mem_wiki_home).
+        add_page(100, 'Legacy Curated Wiki');
+        add_page(101, 'Curated Guide', ['post_parent' => 100]);
+        update_post_meta(101, '_wp_mem_wiki_category', 'guide');
+        add_page(102, 'Uncategorized Legacy Child', ['post_parent' => 100]);
+        update_option('wp_mem_wiki_root_page_id', 100);
+
+        // Opted-in outer wiki home with readable nested wiki home and restricted nested wiki home.
+        add_page(200, 'Company Handbook');
+        update_post_meta(200, '_wp_mem_wiki_home', 1);
+        add_page(201, 'Welcome Page', ['post_parent' => 200]);
+        add_page(202, 'Engineering Sub-Wiki', ['post_parent' => 200]);
+        update_post_meta(202, '_wp_mem_wiki_home', 1);
+        add_page(203, 'Runbook Inside Sub-Wiki', ['post_parent' => 202]);
+
+        // Restricted intermediate folder under Company Handbook with granted leaf.
+        add_page(204, 'Secret Folder', ['post_parent' => 200, 'post_status' => 'private']);
+        add_page(205, 'Granted Leaf', ['post_parent' => 204, 'post_status' => 'private']);
+        $GLOBALS['test_grants'][205][3] = 'read';
+
+        // Restricted nested wiki home under Company Handbook with direct grant on child.
+        add_page(206, 'Secret Sub-Wiki', ['post_parent' => 200, 'post_status' => 'private']);
+        update_post_meta(206, '_wp_mem_wiki_home', 1);
+        add_page(207, 'Granted Inside Secret Sub-Wiki', ['post_parent' => 206, 'post_status' => 'private']);
+        $GLOBALS['test_grants'][207][3] = 'read';
+
+        // Restricted top-level password-locked wiki home with direct grant on child.
+        add_page(300, 'Locked Exec Wiki', ['post_password' => 'secret']);
+        update_post_meta(300, '_wp_mem_wiki_home', 1);
+        add_page(301, 'Granted Exec Child', ['post_parent' => 300, 'post_status' => 'private']);
+        $GLOBALS['test_grants'][301][3] = 'read';
+
+        // Shortcode embedded detection.
+        add_page(400, 'Embedded Shortcode Home', ['post_content' => '<p>Top</p>[wp_mem_wiki_index]']);
+        update_post_meta(400, '_wp_mem_wiki_home', 1);
+
+        $legacy_idx = WP_Mem_Feature_38_Wiki::build_index(100, 3);
+        $reader_homes = WP_Mem_Feature_38_Wiki::get_readable_homes(3);
+        $company_for_reader = WP_Mem_Feature_38_Wiki::build_index(200, 3);
+        $sub_for_reader = WP_Mem_Feature_38_Wiki::build_index(202, 3);
+        $locked_for_reader = WP_Mem_Feature_38_Wiki::build_index(300, 3);
+        $secret_sub_for_reader = WP_Mem_Feature_38_Wiki::build_index(206, 3);
+        $ctx_granted_exec_child = WP_Mem_Feature_38_Wiki::get_page_review_context($GLOBALS['test_posts'][301], 3);
+        $ctx_granted_secret_sub_child = WP_Mem_Feature_38_Wiki::get_page_review_context($GLOBALS['test_posts'][207], 3);
+        $ctx_embedded = WP_Mem_Feature_38_Wiki::get_page_review_context($GLOBALS['test_posts'][400], 1);
+
+        // Permissions: edit_pages + edit_post enforcement.
+        add_page(500, 'Admin Page', ['post_author' => 1]);
+        add_page(501, 'Editor Own Page', ['post_author' => 2]);
+        add_page(502, 'Database Record', ['post_author' => 1]);
+        update_post_meta(502, '_wp_mem_db', 99);
+
+        $GLOBALS['test_grants'][500][3] = 'edit'; // Reader with sharing edit grant still lacks edit_pages!
+
+        echo json_encode([
+            'legacyIncludeUncat' => $legacy_idx['includeUncategorized'],
+            'legacyTotal' => $legacy_idx['totalPages'],
+            'legacyGuideIds' => array_column($legacy_idx['sections']['guides'], 'id'),
+            'readerHomeIds' => array_column($reader_homes, 'id'),
+            'companyReaderEntryIds' => array_column($company_for_reader['sections']['uncategorized'], 'id'),
+            'companyReaderNestedIds' => array_column($company_for_reader['nestedHomes'], 'id'),
+            'companyReaderJson' => json_encode($company_for_reader),
+            'subReaderEntryIds' => array_column($sub_for_reader['sections']['uncategorized'], 'id'),
+            'lockedReader' => [
+                'rootPageId' => $locked_for_reader['rootPageId'],
+                'rootTitle' => $locked_for_reader['rootTitle'],
+                'totalPages' => $locked_for_reader['totalPages'],
+            ],
+            'secretSubReader' => [
+                'rootPageId' => $secret_sub_for_reader['rootPageId'],
+                'rootTitle' => $secret_sub_for_reader['rootTitle'],
+                'totalPages' => $secret_sub_for_reader['totalPages'],
+            ],
+            'ctxGrantedExecChild' => $ctx_granted_exec_child,
+            'ctxGrantedSecretSubChild' => $ctx_granted_secret_sub_child,
+            'embeddedHasIndex' => $ctx_embedded['hasEmbeddedIndex'],
+            'perms' => [
+                'adminOnAdminPage' => WP_Mem_Feature_38_Wiki::can_manage_wiki_home(500, 1),
+                'editorOnAdminPage' => WP_Mem_Feature_38_Wiki::can_manage_wiki_home(500, 2),
+                'editorOnOwnPage' => WP_Mem_Feature_38_Wiki::can_manage_wiki_home(501, 2),
+                'readerWithEditGrant' => WP_Mem_Feature_38_Wiki::can_manage_wiki_home(500, 3),
+                'creatorOnlyNoEditPages' => WP_Mem_Feature_38_Wiki::can_manage_wiki_home(500, 4),
+                'adminOnRecord' => WP_Mem_Feature_38_Wiki::can_manage_wiki_home(502, 1),
+            ],
+        ]);
+    `);
+
+    // Legacy curated root excludes uncategorized child.
+    assert.equal(result.legacyIncludeUncat, false);
+    assert.equal(result.legacyTotal, 1);
+    assert.deepEqual(result.legacyGuideIds, [101]);
+
+    // Reader discovers readable legacy + readable explicit homes (sorted by menu_order, title, ID), never locked/private homes.
+    assert.deepEqual(result.readerHomeIds, [100, 200, 400, 202]);
+
+    // Company Handbook lists Welcome, nested Engineering Sub-Wiki, and Granted Leaf (without Secret Folder),
+    // does NOT duplicate Runbook Inside Sub-Wiki, and does NOT leak Secret Folder / Secret Sub-Wiki / Granted Inside Secret Sub-Wiki.
+    assert.deepEqual(result.companyReaderEntryIds.sort((a, b) => a - b), [201, 202, 205]);
+    assert.deepEqual(result.companyReaderNestedIds, [202]);
+    assert.equal(result.companyReaderJson.includes('Secret Folder'), false);
+    assert.equal(result.companyReaderJson.includes('Secret Sub-Wiki'), false);
+    assert.equal(result.companyReaderJson.includes('Granted Inside Secret Sub-Wiki'), false);
+    assert.equal(result.companyReaderJson.includes('Runbook Inside Sub-Wiki'), false);
+
+    // Engineering Sub-Wiki owns its own descendant.
+    assert.deepEqual(result.subReaderEntryIds, [203]);
+
+    // Restricted homes expose zero ID, title, entries, or count even with a direct grant on a child.
+    assert.deepEqual(result.lockedReader, { rootPageId: 0, rootTitle: null, totalPages: 0 });
+    assert.deepEqual(result.secretSubReader, { rootPageId: 0, rootTitle: null, totalPages: 0 });
+    assert.equal(result.ctxGrantedExecChild, null);
+    assert.equal(result.ctxGrantedSecretSubChild, null);
+
+    // Embedded shortcode detection.
+    assert.equal(result.embeddedHasIndex, true);
+
+    // Permissions.
+    assert.deepEqual(result.perms, {
+        adminOnAdminPage: true,
+        editorOnAdminPage: false,
+        editorOnOwnPage: true,
+        readerWithEditGrant: false,
+        creatorOnlyNoEditPages: false,
+        adminOnRecord: false,
+    });
+});
