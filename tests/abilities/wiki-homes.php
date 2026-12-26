@@ -297,8 +297,11 @@ $pattern_id = wp_insert_post(
 	)
 );
 wp_update_post( array( 'ID' => $embedded_home_id, 'post_content' => sprintf( '<!-- wp:block {"ref":%d} /-->', $pattern_id ) ) );
-$synced_doc = mcp_call( 'get-document', array( 'pageId' => $embedded_home_id ) );
+$synced_undo = mcp_call( 'set-wiki-home', array( 'pageId' => $embedded_home_id, 'enabled' => false ) );
+$synced_home = mcp_call( 'set-wiki-home', array( 'pageId' => $embedded_home_id, 'enabled' => true ) );
+$synced_doc  = mcp_call( 'get-document', array( 'pageId' => $embedded_home_id ) );
 mcp_assert( str_contains( $synced_doc['html'], 'wp-mem-wiki-embedded-index' ) && $synced_doc['wiki']['hasEmbeddedIndex'], '#38 (#492) a shortcode rendered in a synced pattern is detected for this reader' );
+mcp_assert( $synced_undo['wiki']['hasEmbeddedIndex'] && $synced_home['wiki'] === $synced_doc['wiki'], '#38 (#492) undo and enable both report the synced index and the updated wiki context matches get-document' );
 
 // ---------------------------------------------------------------------------
 // 8. Denied writes & permission boundaries (configuration rights + page edit access)

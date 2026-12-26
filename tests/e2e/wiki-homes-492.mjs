@@ -216,8 +216,12 @@ export async function runWikiHomesScenario({ page, site, readerPage, readerUser,
     await site.post(`/wp/v2/pages/${embeddedHomeId}`, {
         content: `<!-- wp:block {"ref":${pattern.id}} /-->`,
     });
+    const undoSynced = await site.post(`/wp-mem/v1/wiki/pages/${embeddedHomeId}/home`, { enabled: false });
+    expect(undoSynced.wiki.hasEmbeddedIndex).toBe(true);
+    const enableSynced = await site.post(`/wp-mem/v1/wiki/pages/${embeddedHomeId}/home`, { enabled: true });
     const syncedDoc = await site.api('GET', `/wp-mem/v1/document/${embeddedHomeId}`);
     expect(syncedDoc.wiki.hasEmbeddedIndex).toBe(true);
+    expect(enableSynced.wiki).toEqual(syncedDoc.wiki);
     await site.open(page, `read/${embeddedHomeId}`);
     await expect(page.locator('.wp-mem-wiki-embedded-index')).toContainText('Embedded Child Note');
     await expect(page.locator('.wp-mem-wiki-embedded-index, [data-wp-mem-wiki-home-index]')).toHaveCount(1);

@@ -295,6 +295,40 @@ test('#38 only wp-admin keeps hidden containers ready for dynamically added wiki
     }
 });
 
+test('#38 wiki home updates use the same visible index as the reader without rendering during page saves (#492)', () => {
+    const result = runPhpWikiScenario(`
+        class WP_HTML_Tag_Processor {
+            public function __construct(private $html) {}
+            public function next_tag($query) { return str_contains($this->html, 'class="' . $query['class_name'] . '"'); }
+        }
+        function wp_mem_document_render_content($page) {
+            $GLOBALS['renders'][] = $page->ID;
+            return $page->ID === 10 ? '<div class="wp-mem-wiki-embedded-index"></div>' : '';
+        }
+        function wp_is_post_revision($id) { return false; }
+        function wp_verify_nonce($nonce, $action) { return true; }
+        function wp_unslash($value) { return $value; }
+        $synced = add_page(10, 'Synced index', ['post_content' => '<!-- wp:block {"ref":42} /-->']);
+        add_page(20, 'Hidden index', ['post_content' => '[wp_mem_wiki_index]']);
+        $enable = WP_Mem_Feature_38_Wiki::set_wiki_home(10, true);
+        $hidden = WP_Mem_Feature_38_Wiki::set_wiki_home(20, true);
+        $reader = WP_Mem_Feature_38_Wiki::get_page_review_context($synced, 1, '<div class="wp-mem-wiki-embedded-index"></div>');
+        $_POST = ['wp_mem_wiki_meta_box_nonce' => 'ok', 'wp_mem_wiki_home_present' => '1'];
+        WP_Mem_Feature_38_Wiki::save_meta_box(10, $synced);
+        wp_set_current_user(3);
+        $denied = WP_Mem_Feature_38_Wiki::set_wiki_home(10, true);
+        echo json_encode([
+            'synced' => $enable['wiki']['hasEmbeddedIndex'],
+            'hidden' => $hidden['wiki']['hasEmbeddedIndex'],
+            'reader' => $reader['hasEmbeddedIndex'],
+            'saved' => !WP_Mem_Feature_38_Wiki::is_explicit_home($synced),
+            'denied' => $denied->get_error_code(),
+            'renders' => $GLOBALS['renders'] ?? [],
+        ]);
+    `);
+    assert.deepEqual(result, { synced: true, hidden: false, reader: true, saved: true, denied: 'forbidden', renders: [10, 20] });
+});
+
 test('#38 PHP multi-home storage, automatic membership, repeated actions, and metadata preservation', () => {
     const result = runPhpWikiScenario(`
         add_page(10, 'Alpha Handbook', ['post_content' => '<!-- wp:paragraph --><p>Intro</p><!-- /wp:paragraph -->', 'post_author' => 2]);
