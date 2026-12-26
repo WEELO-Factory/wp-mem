@@ -57,6 +57,7 @@ import { usePageAccess } from './sharing.jsx';
 import { FormDialog, Loading, post, query, useRequest, useResource, useWorkspace } from './ui.jsx';
 import { adminCapabilities } from './workspace-admin.mjs';
 import { NotificationSettings } from './notifications.jsx';
+import { wikiCommandItems } from './wiki.mjs';
 
 function openSearchResult(app, item) {
     const target = searchResultNavigation(item);
@@ -83,13 +84,13 @@ const freshDraft = () => ({
 // Let WordPress own the global shortcut, result navigation and suggestions.
 // Only scoped, permission-checked results are added to its palette.
 export function CoreCommands() {
-    const { app, open } = useWorkspace();
+    const { app, open, tree } = useWorkspace();
+    const wikiHomes = tree.data?.wikiHomes;
     const commands = useMemo(
-        () =>
-            [
+        () => [
+            ...[
                 ['home', 'Home'],
                 ['inbox', 'Inbox'],
-                ['wiki', 'Team Wiki'],
                 ['notification-settings', 'Notification settings'],
                 ['databases', 'Databases'],
                 ['search', 'Search workspace with filters'],
@@ -112,7 +113,17 @@ export function CoreCommands() {
                     else app.go(name);
                 },
             })),
-        [app, open]
+            ...wikiCommandItems(wikiHomes).map((item) => ({
+                name: item.name,
+                label: item.label,
+                callback({ close }) {
+                    close();
+                    if (item.view === 'read' && item.id > 0) app.go('read', item.id);
+                    else app.go('wiki');
+                },
+            })),
+        ],
+        [app, open, wikiHomes]
     );
     window.wp.commands.useCommands(commands);
     const searchHook = useCallback(
@@ -909,7 +920,7 @@ function CaptureDestination({
 }
 
 function Search() {
-    const { app, close, open, collections, workspaceEmpty } = useWorkspace();
+    const { app, close, open, collections, tree, workspaceEmpty } = useWorkspace();
     const [state, dispatch] = useReducer(reduceWorkspaceSearch, undefined, createWorkspaceSearchState);
     const [filtersOpen, setFiltersOpen] = useState(false);
     const list = useRef();
@@ -986,14 +997,20 @@ function Search() {
     const commandIds = new Set(commands.map((command) => command.id));
     const modules = Array.isArray(app.config.modules) ? app.config.modules : [];
     const showEmpty = state.status === 'empty';
+    const wikiHomes = Array.isArray(tree.data?.wikiHomes) ? tree.data.wikiHomes : [];
+    const localCanBrowseWiki = Array.isArray(tree.data?.wikiHomes)
+        ? wikiHomes.length > 0
+        : Boolean(app.config.hasAccessibleWiki);
     const recovery = showEmpty
         ? buildSearchRecovery({
               query: params.q,
               filters: params,
               accessibleDatabases: collections.data?.databases || [],
+              wikiHomes,
               canCreate: Boolean(app.config.canCreate),
               canBrowseDatabases: modules.length === 0 || modules.includes('databases'),
-              canBrowseWiki: app.config.canBrowseWiki !== false,
+              canBrowseWiki:
+                  app.config.canBrowseWiki !== false && (state.recovery ? true : localCanBrowseWiki),
               workspaceEmpty,
               serverRecovery: state.recovery,
               existingActionIds: commandIds,
@@ -1139,6 +1156,8 @@ function Search() {
                                     onClick={() => {
                                         if (action.id === 'clear-filters') clearFilters();
                                         else if (action.id === 'clear-query') clearAll();
+                                        else if (action.view === 'read' && action.pageId > 0)
+                                            app.go('read', action.pageId);
                                         else run(action.id);
                                     }}
                                 >
@@ -1185,13 +1204,17 @@ function Search() {
 }
 
 function Help() {
-    const { app, appearance, close, header, route } = useWorkspace();
+    const { app, appearance, close, header, route, tree } = useWorkspace();
     const pageAccess = usePageAccess();
     const [q, set] = useState('');
     const searchRef = useRef();
+    const hasAccessibleWiki = Array.isArray(tree.data?.wikiHomes)
+        ? tree.data.wikiHomes.length > 0
+        : Boolean(app.config.hasAccessibleWiki);
     const topics = buildHelpTopics({
         ...app.config,
         canSetAppearance: Boolean(appearance),
+        hasAccessibleWiki,
         isMac: /Mac/.test(navigator.platform),
         pageContext: buildHelpPageContext({ route, header, pageAccess }),
     });

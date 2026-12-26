@@ -175,6 +175,11 @@ const searchPayload = {
     authors: [],
 };
 let searchHandler = null;
+let treeHandler = null;
+let pinHandler = null;
+let wikiHomesState = [];
+let pinsState = [];
+let pinItemsState = [];
 const accountPayloads = [];
 const fetch = async ({ path, method = 'GET', data, signal }) => {
     requests.push(path);
@@ -184,10 +189,34 @@ const fetch = async ({ path, method = 'GET', data, signal }) => {
         if (accountHandler) return accountHandler(data);
         return { appearance: data?.appearance || 'system' };
     }
-    if (route === '/tree') return { pages, expanded: [2], pins: [], pinItems: [], recents: [recentPage, emptyDraftPage], lastPageId: 0 };
+    if (route === '/wiki/index') return { rootPageId: 0, totalPages: 0, sections: {}, wikiHomes: wikiHomesState };
+    if (route === '/tree' && treeHandler) return treeHandler(signal);
+    if (route === '/tree')
+        return {
+            pages,
+            expanded: [2],
+            pins: pinsState,
+            pinItems: pinItemsState,
+            recents: [recentPage, emptyDraftPage],
+            lastPageId: 0,
+            wikiHomes: wikiHomesState,
+        };
     if (route === '/tree/visit') return { recents: [{ id: 9, title: 'Review', isEmptyDraft: false }, recentPage, emptyDraftPage] };
     if (route === '/tree/expanded') return { expanded: [2] };
-    if (route === '/tree/pin') return { pins: [9], pinItems: [pages[1]] };
+    if (route === '/tree/pin') {
+        if (pinHandler) return pinHandler();
+        const pageId = Number(data?.pageId || 0);
+        const pinned = Boolean(data?.pinned);
+        if (pageId > 0) {
+            pinsState = pinned
+                ? pinsState.includes(pageId)
+                    ? pinsState
+                    : [...pinsState, pageId]
+                : pinsState.filter((id) => id !== pageId);
+            pinItemsState = pinsState.map((id) => pages.find((p) => p.id === id)).filter(Boolean);
+        }
+        return { pins: pinsState, pinItems: pinItemsState };
+    }
     if (route === '/inbox') return { items: [], unread: 0 };
     if (route === '/search') {
         if (searchHandler) return searchHandler({ path, signal });
@@ -313,6 +342,136 @@ try {
     assert(document.body.classList.contains('wp-mem-ready'));
     assert.equal(q('#wm-admin [data-wm-switch="native"]').form, document.querySelector('#wp-mem-switch form'));
     assert.equal(q('#wm-sidebar > .wm-site strong').textContent, config.siteName);
+    // #496 With no configured or accessible wiki, sidebar omits empty wiki shortcuts.
+    assert.equal(q('#wm-sidebar [data-wm-action="wiki"]'), null);
+    assert.equal(q('#wm-sidebar [data-wm-action="wiki-home"]'), null);
+    // Single explicit handbook appears below Inbox; when it disappears while focused, focus recovers to Inbox.
+    wikiHomesState = [{ id: 9, title: 'Review Handbook', kind: 'home', route: { view: 'read', id: 9 } }];
+    app.emit('pages-changed');
+    await settle();
+    const singleWikiBtn = q('#wm-sidebar [data-wm-action="wiki-home"][data-wiki-home-id="9"]');
+    assert(singleWikiBtn, 'Single readable handbook must appear in sidebar');
+    singleWikiBtn.focus();
+    assert.equal(document.activeElement, singleWikiBtn);
+    wikiHomesState = [];
+    app.emit('pages-changed');
+    await settle();
+    assert.equal(q('#wm-sidebar [data-wm-action="wiki-home"]'), null);
+    assert.equal(
+        document.activeElement,
+        q('#wm-sidebar [data-wm-action="inbox"]'),
+        'Focus must move to a usable sidebar control when a focused wiki shortcut disappears'
+    );
+    // Two readable handbooks group under Wikis; pinning one moves it to Favorites without duplicating the shortcut.
+    wikiHomesState = [
+        { id: 2, title: 'Plans', kind: 'home', route: { view: 'read', id: 2 } },
+        { id: 9, title: 'Review', kind: 'home', route: { view: 'read', id: 9 } },
+    ];
+    app.emit('pages-changed');
+    await settle();
+    assert.equal(root.querySelectorAll('#wm-sidebar [data-wm-action="wiki-home"]').length, 2);
+    const handbook = () => q('#wm-sidebar [data-wm-action="wiki-home"][data-wiki-home-id="9"]');
+    const oldButton = handbook();
+    oldButton.focus();
+    // Simulate a browser that reports the detached button until focus is reassigned.
+    const activeElement = Object.getOwnPropertyDescriptor(w.Document.prototype, 'activeElement').get;
+    Object.defineProperty(document, 'activeElement', {
+        configurable: true,
+        get() {
+            const active = activeElement.call(document);
+            return active === document.body && !oldButton.isConnected ? oldButton : active;
+        },
+    });
+    pinsState = [2];
+    pinItemsState = [pages[0]];
+    app.emit('pages-changed');
+    await settle();
+    delete document.activeElement;
+    assert.equal(oldButton.isConnected, false);
+    assert.equal(root.querySelectorAll('#wm-sidebar [data-wm-action="wiki-home"]').length, 1);
+    assert.ok(document.activeElement === handbook(), 'Focus follows the handbook out of the Wikis panel');
+    pinsState = [];
+    pinItemsState = [];
+    app.emit('pages-changed');
+    await settle();
+    assert.ok(document.activeElement === handbook(), 'Focus follows the handbook back into the Wikis panel');
+    q('#wm-toggle').focus();
+    wikiHomesState = [];
+    app.emit('pages-changed');
+    await settle();
+    assert.ok(document.activeElement === q('#wm-toggle'), 'Tree updates leave toolbar focus alone');
+
+    // Leaving the wiki cancels the read even when the transport ignores cancellation.
+    const obsoleteTree = Promise.withResolvers();
+    let treeSignal;
+    treeHandler = (signal) => {
+        treeSignal = signal;
+        return obsoleteTree.promise;
+    };
+    await app.go('wiki');
+    await settle();
+    assert.equal(treeSignal.aborted, false);
+    await app.go('home');
+    await settle();
+    assert.equal(treeSignal.aborted, true);
+    obsoleteTree.resolve({ pages: [] });
+    await settle();
+    const plansRow = '#wm-tree [data-wm-action="tree-open"][data-id="2"]';
+    assert(q(plansRow), 'A response from a previous wiki visit must not remove pages');
+
+    // Keep an acknowledged favorite across a page refresh, then let an unpin
+    // started before the next refresh finish against the newly loaded tree.
+    const closedTree = { pages, expanded: [], pins: [], pinItems: [], recents: [], wikiHomes: [] };
+    const delayedRead = Promise.withResolvers();
+    treeHandler = () => delayedRead.promise;
+    app.emit('pages-changed');
+    await settle();
+    q('#wm-tree [aria-label="Add to favorites — Plans"]').click();
+    await settle();
+    const favorite = '#wm-sidebar [aria-label="Unpin Plans"]';
+    assert(q(favorite), 'A saved pin must appear while the tree is still refreshing');
+    delayedRead.resolve(closedTree);
+    await settle();
+    assert(q(favorite), 'The delayed tree must not undo the pin');
+    assert.equal(q('#wm-tree [data-wm-action="tree-open"][data-id="9"]'), null, 'The tree still updates untouched branches');
+
+    const delayedUnpin = Promise.withResolvers();
+    pinHandler = () => delayedUnpin.promise;
+    q(favorite).click();
+    await settle();
+    treeHandler = null;
+    app.emit('pages-changed');
+    await settle();
+    assert(q('#wm-tree [data-wm-action="tree-open"][data-id="9"]'));
+    assert(q(favorite));
+    pinsState = [];
+    pinItemsState = [];
+    delayedUnpin.resolve({ pins: pinsState, pinItems: pinItemsState });
+    await settle();
+    assert.equal(q(favorite), null, 'The saved unpin must apply to the refreshed sidebar');
+
+    // A pin acknowledged after access was denied must not recreate the sidebar.
+    const deniedTree = Promise.withResolvers();
+    const latePin = Promise.withResolvers();
+    treeHandler = () => deniedTree.promise;
+    pinHandler = () => latePin.promise;
+    await app.go('wiki');
+    await settle();
+    q('#wm-tree [aria-label="Add to favorites — Plans"]').click();
+    await settle();
+    deniedTree.reject({ data: { status: 403 }, message: 'Sidebar access denied.' });
+    await settle();
+    assert.match(q('#wm-sidebar').textContent, /Sidebar access denied/);
+    latePin.resolve({ pins: [2], pinItems: [pages[0]] });
+    await settle();
+    assert.doesNotMatch(q('#wm-sidebar').textContent, /Plans/);
+    assert.match(q('#wm-sidebar').textContent, /Sidebar access denied/);
+    treeHandler = null;
+    pinHandler = null;
+    app.emit('pages-changed');
+    await app.go('home');
+    await settle();
+    assert(q(plansRow));
     assert(q('#wm-admin [data-wm-switch="native"] svg'));
     assert(q('#wm-admin [data-wm-action="appearance"] svg'));
     assert.equal(q('#wm-admin #wp-mem-appearance-control').textContent, '');

@@ -24,6 +24,7 @@ import {
     triggerFileDownload,
     validateCsvCells,
 } from './transfer.mjs';
+import { canConfigureWikiRoot } from './wiki.mjs';
 
 const sizes = { __nextHasNoMarginBottom: true, __next40pxDefaultSize: true };
 const PREVIEW_MESSAGE_LIMIT = 10;
@@ -54,6 +55,9 @@ export function TransferActions() {
         : [
               { title: 'Export Markdown', onClick: () => download('page/' + page.id + '?format=markdown') },
               { title: 'Export HTML', onClick: () => download('page/' + page.id + '?format=html') },
+              ...(page.postType === 'page' && !page.isRecord && canConfigureWikiRoot(app.config) && page.canEdit
+                  ? [{ title: 'Wiki setup', onClick: () => app.go('wiki') }]
+                  : []),
               ...(page.canNativeEdit ? [{ title: 'Version history', onClick: () => open('history') }] : []),
               ...(page.canDelete ? [{ title: 'Move to trash', onClick: () => open('trash-page') }] : []),
           ];

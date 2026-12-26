@@ -361,7 +361,21 @@
       {
         "id": "wiki",
         "title": "Team wiki",
-        "summary": "Turn ordinary pages into reversible wiki homes and check when your team last reviewed a page.",
+        "summary": {
+          "choose": [
+            {
+              "when": "hasAccessibleWiki",
+              "value": "Open readable team handbooks and check when guides, policies, or decisions were last reviewed."
+            },
+            {
+              "when": "canEditPages",
+              "value": "Set up a handbook when your team is ready, or keep using linked pages without a wiki."
+            },
+            {
+              "value": "Team handbooks appear in the sidebar once one is shared with you."
+            }
+          ]
+        },
         "keywords": [
           {
             "items": [
@@ -375,22 +389,45 @@
               "policy",
               "decision",
               "verified",
-              "review"
+              "review",
+              "favorite",
+              "pin"
             ]
           }
         ],
         "steps": [
           {
-            "items": [
-              "Choose Team Wiki below Inbox in the sidebar to browse readable wiki homes, guides, policies, decisions, and listed subpages.",
-              "Opening a wiki home displays its authored content alongside a permission-filtered index of readable subpages with optional verification status (Unreviewed, Verified, or Needs review)."
+            "choose": [
+              {
+                "when": "hasAccessibleWiki",
+                "items": [
+                  "Open a readable handbook from the sidebar below Inbox, or pin your preferred wiki home to Favorites for quick access.",
+                  "A wiki home shows the page content and its readable subpages. Each entry shows its path and verification status (Unreviewed, Verified, or Needs review)."
+                ]
+              },
+              {
+                "when": "canEditPages",
+                "items": [
+                  "No readable wiki is active yet, so wiki shortcuts stay hidden from the sidebar until a handbook has readable content.",
+                  "Choose Turn into wiki on an editable page to make it a handbook. Undo wiki keeps the page and its children intact.",
+                  "Use Wiki setup in Export and history to configure a curated index. You can use [[ links, backlinks and Related pages without a wiki.",
+                  "Once a handbook is available, readers can open it from the sidebar, pin preferred wiki homes to Favorites, and check each entry’s verification status (Unreviewed, Verified, or Needs review)."
+                ]
+              },
+              {
+                "items": [
+                  "No readable wiki is available for your account right now, so wiki shortcuts are hidden from the sidebar.",
+                  "Keep using shared pages, Search, backlinks, and Related pages, or ask a page owner or site administrator for access to a handbook.",
+                  "When a handbook is shared with you, open it from the sidebar or pin it to Favorites to browse entries and their verification status (Unreviewed, Verified, or Needs review)."
+                ]
+              }
             ]
           },
           {
-            "when": "canEditPages",
+            "when": ["hasAccessibleWiki", "canEditPages"],
             "items": [
               "Open an eligible editable page and choose Turn into wiki to list its readable subpages alongside the page content, or choose Undo wiki to remove the generated view without changing the page, children, links, or review metadata.",
-              "Choose a wiki root page on Team Wiki to scope the legacy curated index to that page hierarchy.",
+              "Use Wiki setup in Export and history to choose a root page for a curated index.",
               "Mark editable wiki pages as Verified or Needs review with an optional review note from Team Wiki, a wiki home, or the page editor."
             ]
           }

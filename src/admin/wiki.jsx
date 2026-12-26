@@ -104,7 +104,7 @@ function initialStateFromRoute(route) {
 }
 
 export function Wiki() {
-    const { app, route, tree, revision, open, compact } = useWorkspace();
+    const { app, route, tree, revision, open, compact, syncWikiShortcuts } = useWorkspace();
     const [wikiState, setWikiState] = useState(() => initialStateFromRoute(route));
     const [localRefresh, setLocalRefresh] = useState(0);
     const [notes, setNotes] = useState({});
@@ -248,7 +248,13 @@ export function Wiki() {
         return <Loading resource={index} />;
     }
 
-    const empty = wikiState.tab === 'home' ? wikiEmptyNotice(data, open) : null;
+    const empty =
+        wikiState.tab === 'home'
+            ? wikiEmptyNotice(data, open, {
+                  go: (view, id) => (view === 'read' ? openWikiPage(id) : app.go(view, id)),
+                  canConfigure: canConfigureRoot,
+              })
+            : null;
     const pages = (tree.data?.pages || []).filter((item) => item.postType !== 'post');
     const rootOptions = [
         { label: '— Select root page —', value: '0' },
@@ -296,6 +302,7 @@ export function Wiki() {
                 section: '',
                 page: 1,
             });
+            syncWikiShortcuts(result?.index);
             setFeedback('Wiki root updated.');
         } catch (error) {
             setFeedback(error.message || 'Could not update wiki root.');
@@ -316,6 +323,7 @@ export function Wiki() {
             if (result?.index) {
                 index.update(() => result.index);
             }
+            syncWikiShortcuts(result?.index);
             setFeedback('Page section updated.');
         } catch (error) {
             setFeedback(error.message || 'Could not update page section.');
@@ -488,7 +496,10 @@ export function Wiki() {
                                 <WikiSectionsManager
                                     app={app}
                                     index={data}
-                                    onUpdated={(nextIndex) => index.update(() => nextIndex)}
+                                    onUpdated={(nextIndex) => {
+                                        index.update(() => nextIndex);
+                                        syncWikiShortcuts(nextIndex);
+                                    }}
                                     onFeedback={setFeedback}
                                 />
                             </Flex>

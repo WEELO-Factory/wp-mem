@@ -189,7 +189,7 @@ function resolveList(entries, flags, replacements) {
 /**
  * Build role- and screen-aware workspace help topics from the shared manifest (#39, #416, #471).
  *
- * @param {{ canCreate?: boolean, canCreatePost?: boolean, canEditPages?: boolean, canSetAppearance?: boolean, modules?: string[], isMac?: boolean, platform?: 'mac'|'standard', pageContext?: { objectType?: 'page'|'post'|'record'|'database', isDatabase?: boolean, isRecord?: boolean, mode?: 'read'|'edit'|'create'|'view', canEdit?: boolean, canCreateRecord?: boolean, canDiscuss?: boolean, canShare?: boolean } | null }} [options={}]
+ * @param {{ canCreate?: boolean, canCreatePost?: boolean, canEditPages?: boolean, canSetAppearance?: boolean, hasAccessibleWiki?: boolean, modules?: string[], isMac?: boolean, platform?: 'mac'|'standard', pageContext?: { objectType?: 'page'|'post'|'record'|'database', isDatabase?: boolean, isRecord?: boolean, mode?: 'read'|'edit'|'create'|'view', canEdit?: boolean, canCreateRecord?: boolean, canDiscuss?: boolean, canShare?: boolean } | null }} [options={}]
  * @returns {HelpTopic[]}
  */
 export function buildSharedHelpTopics(options = {}) {
@@ -197,6 +197,7 @@ export function buildSharedHelpTopics(options = {}) {
     const canCreatePost = Boolean(options.canCreatePost);
     const canEditPages = options.canEditPages !== undefined ? Boolean(options.canEditPages) : canCreate;
     const canSetAppearance = Boolean(options.canSetAppearance);
+    const hasAccessibleWiki = Boolean(options.hasAccessibleWiki);
     const modules = Array.isArray(options.modules) ? options.modules : [];
     const mods = platformMods(options.platform !== undefined ? options.platform : Boolean(options.isMac));
     const pageContext = options.pageContext && typeof options.pageContext === 'object' ? options.pageContext : null;
@@ -235,6 +236,7 @@ export function buildSharedHelpTopics(options = {}) {
         canCreatePost,
         canEditPages,
         canSetAppearance,
+        hasAccessibleWiki,
         hasDatabases: modules.length === 0 || modules.includes('databases'),
         hasSharing: modules.length === 0 || modules.includes('sharing'),
         hasTransfer: modules.length === 0 || modules.includes('transfer'),

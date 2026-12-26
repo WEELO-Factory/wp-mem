@@ -1491,9 +1491,10 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 		 * @param array<int, array{id: int, title: string}> $homes Readable wiki homes.
 		 * @param string $view Requested wiki view.
 		 * @param int $per_page Requested inventory page size.
+		 * @param int $user_id Viewer for the supplied readable homes.
 		 * @return array<string, mixed>
 		 */
-		public static function empty_index( array $homes = array(), $view = 'home', $per_page = 20 ) {
+		public static function empty_index( array $homes = array(), $view = 'home', $per_page = 20, $user_id = 0 ) {
 			$configured_id = self::get_root_page_id();
 			return array(
 				'rootPageId'           => 0,
@@ -1529,6 +1530,7 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 				),
 				'nestedHomes'          => array(),
 				'homes'                => array_values( $homes ),
+				'wikiHomes'            => function_exists( 'wp_mem_tree_resolve_wiki_homes' ) ? wp_mem_tree_resolve_wiki_homes( $user_id, null, $homes ) : array(),
 			);
 		}
 
@@ -1597,14 +1599,9 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 			$raw_page             = isset( $options['page'] ) ? (int) $options['page'] : 1;
 			$requested_page       = max( 1, $raw_page );
 
-			$empty_index = self::empty_index( $homes, $effective_view, $per_page );
-			if ( $resolved_root_id <= 0 ) {
-				return $empty_index;
-			}
-
-			$root_post = get_post( $resolved_root_id );
+			$root_post = $resolved_root_id > 0 ? get_post( $resolved_root_id ) : null;
 			if ( ! $root_post instanceof WP_Post || ! self::can_read_page( $root_post, $resolved_user_id ) ) {
-				return $empty_index;
+				return self::empty_index( $homes, $effective_view, $per_page, $resolved_user_id );
 			}
 
 			$definitions           = self::get_sections_for_home( $resolved_root_id );
@@ -1872,7 +1869,7 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 
 			return array(
 				'rootPageId'           => $resolved_root_id,
-				'configuredRootPageId' => $empty_index['configuredRootPageId'],
+				'configuredRootPageId' => in_array( $configured_root, array_column( $homes, 'id' ), true ) ? $configured_root : 0,
 				'rootTitle'            => self::safe_page_title( $root_post ),
 				'isWikiHome'           => $is_wiki_home,
 				'isExplicitHome'       => $is_wiki_home,
@@ -1887,7 +1884,9 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 				'sectionDefinitions'   => $section_definitions,
 				'availableSections'    => $available_sections,
 				'owners'               => $owners,
+				// Keep blank homes in the setup switcher. Only populated homes become shortcuts.
 				'homes'                => $homes,
+				'wikiHomes'            => function_exists( 'wp_mem_tree_resolve_wiki_homes' ) ? wp_mem_tree_resolve_wiki_homes( $resolved_user_id, $all_pages, $homes ) : array(),
 				'items'                => array_values( $paged_items ),
 				'pagination'           => array(
 					'page'       => $current_page,
@@ -1975,7 +1974,7 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 			$homes = self::get_readable_homes( $resolved_user_id );
 			$index = ( $next || self::is_configured_root( $post ) )
 				? self::build_index( (int) $post->ID, $resolved_user_id )
-				: self::empty_index( $homes );
+				: self::empty_index( $homes, 'home', 20, $resolved_user_id );
 
 			return array(
 				'ok'      => true,

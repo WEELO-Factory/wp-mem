@@ -195,7 +195,7 @@ function wp_mem_tree_can_read_page( $post, $user_id = 0 ) {
 }
 
 /**
- * Check whether a user can read and pin a workspace document or database record in Favorites (#31, #414).
+ * Check whether a user can read a document or record in Favorites and Recent (#31, #32, #414).
  *
  * Reuses effective read decisions for ordinary pages/posts and enforces both record
  * and parent database permissions for database records.
@@ -640,6 +640,47 @@ function wp_mem_tree_is_empty_draft( $post, $user_id = 0 ) {
 }
 
 /**
+ * Resolve a sidebar item even when it is a record outside the page hierarchy.
+ *
+ * @param int                 $id             Document or record ID.
+ * @param int                 $user_id        Current user ID.
+ * @param array<int, WP_Post> $known_readable Preloaded readable pages and posts keyed by ID.
+ * @return WP_Post|null
+ */
+function wp_mem_tree_readable_item( $id, $user_id, $known_readable = array() ) {
+	if ( $id <= 0 ) {
+		return null;
+	}
+	if ( isset( $known_readable[ $id ] ) && $known_readable[ $id ] instanceof WP_Post && ! wp_mem_tree_is_record( $id ) ) {
+		return $known_readable[ $id ];
+	}
+	$post = get_post( $id );
+	return wp_mem_tree_can_read_favorite( $post, $user_id ) ? $post : null;
+}
+
+/**
+ * Check only the saved visits and last opened document, independently of pins.
+ *
+ * @param array<int, array{id: int, visitedAt: int}> $recents        Normalized recents.
+ * @param int                                        $last_page_id   Last opened document ID.
+ * @param int                                        $user_id        Current user ID.
+ * @param array<int, WP_Post>                        $known_readable Preloaded readable pages and posts keyed by ID.
+ * @return array<int, WP_Post>
+ */
+function wp_mem_tree_readable_recent_posts( $recents, $last_page_id, $user_id, $known_readable = array() ) {
+	$ids      = array_column( $recents, 'id' );
+	$ids[]    = $last_page_id;
+	$readable = array();
+	foreach ( array_unique( $ids ) as $id ) {
+		$post = wp_mem_tree_readable_item( (int) $id, $user_id, $known_readable );
+		if ( $post ) {
+			$readable[ $id ] = $post;
+		}
+	}
+	return $readable;
+}
+
+/**
  * Reconcile recents against accessible posts and build hydrated response items.
  *
  * @param array<int, array{id: int, visitedAt: int}> $recents  Normalized recents.
@@ -749,16 +790,7 @@ function wp_mem_tree_resolve_pins_for_user( $raw_pins, $user_id, $known_readable
 	$reconciled = wp_mem_tree_reconcile_pins(
 		$raw_pins,
 		static function ( $id ) use ( $user_id, $known_readable ) {
-			if ( isset( $known_readable[ $id ] ) && $known_readable[ $id ] instanceof WP_Post && ! wp_mem_tree_is_record( $id ) ) {
-				return $known_readable[ $id ];
-			}
-
-			$post = get_post( $id );
-			if ( ! ( $post instanceof WP_Post ) || ! wp_mem_tree_can_read_favorite( $post, $user_id ) ) {
-				return null;
-			}
-
-			return $post;
+			return wp_mem_tree_readable_item( $id, $user_id, $known_readable );
 		},
 		100
 	);
@@ -850,6 +882,144 @@ function wp_mem_tree_serialize_pages( $documents, $document_ids, $user_id ) {
 }
 
 /**
+ * Determine whether a readable page has non-empty authored body content visible to the viewer (#496).
+ *
+ * Reuses viewer block filtering and the empty-body check from #446 so restricted embeds
+ * or empty editor paragraphs never make a blank page look like an authored handbook home.
+ *
+ * @param WP_Post|object $post    Readable page post.
+ * @param int            $user_id Viewer user ID.
+ * @return bool
+ */
+function wp_mem_tree_page_has_visible_content( $post, $user_id = 0 ) {
+	if ( ! is_object( $post ) ) {
+		return false;
+	}
+
+	$raw_body = isset( $post->post_content ) ? (string) $post->post_content : '';
+	if ( function_exists( 'wp_mem_permissions_filter_blocks_for_viewer' ) ) {
+		$raw_body = wp_mem_permissions_filter_blocks_for_viewer(
+			$raw_body,
+			(int) $user_id,
+			$post instanceof WP_Post ? $post : null
+		);
+	}
+
+	if ( function_exists( 'wp_mem_commands_is_empty_draft' ) ) {
+		return ! wp_mem_commands_is_empty_draft( 'draft', $raw_body );
+	}
+
+	$body = preg_replace( '~<!--\s*/?wp:paragraph\b.*?-->|</?(?:p|br)\b[^>]*>~is', '', $raw_body );
+	return null === $body
+		|| 1 !== preg_match( '/^[\s\x{200B}\x{FEFF}]*$/u', html_entity_decode( $body, ENT_QUOTES | ENT_HTML5, 'UTF-8' ) );
+}
+
+/**
+ * Deduplicate and normalize wiki home destination entries while preserving order (#496).
+ *
+ * Pure helper safe for isolated CLI unit testing.
+ *
+ * @param array<int, array<string, mixed>> $candidates Raw home entries.
+ * @return array<int, array{id: int, title: string, kind: string, route: array{view: string, id: int}}>
+ */
+function wp_mem_tree_normalize_wiki_homes( array $candidates ) {
+	$normalized = array();
+	$seen       = array();
+
+	foreach ( $candidates as $entry ) {
+		if ( ! is_array( $entry ) ) {
+			continue;
+		}
+		$id = isset( $entry['id'] ) ? (int) $entry['id'] : 0;
+		if ( $id <= 0 || isset( $seen[ $id ] ) ) {
+			continue;
+		}
+		$seen[ $id ] = true;
+		$title       = isset( $entry['title'] ) ? trim( (string) $entry['title'] ) : '';
+		if ( '' === $title ) {
+			$title = function_exists( '__' ) ? __( 'Untitled', 'wp-mem' ) : 'Untitled';
+		}
+		$kind  = ( 'legacy' === (string) ( $entry['kind'] ?? '' ) ) ? 'legacy' : 'home';
+		$route = 'legacy' === $kind
+			? array(
+				'view' => 'wiki',
+				'id'   => 0,
+			)
+			: array(
+				'view' => 'read',
+				'id'   => $id,
+			);
+
+		$normalized[] = array(
+			'id'    => $id,
+			'title' => $title,
+			'kind'  => $kind,
+			'route' => $route,
+		);
+	}
+
+	return $normalized;
+}
+
+/**
+ * Turn the viewer's readable homes into shortcuts. A handbook opens its
+ * authored page. A curated root opens the index and needs a listed page.
+ *
+ * @param int            $user_id   Viewer ID (defaults to the current user).
+ * @param WP_Post[]|null $documents Optional preloaded tree or index pages.
+ * @param array[]|null   $homes     Optional readable homes from the same viewer's wiki index.
+ * @return array<int, array{id: int, title: string, kind: string, route: array{view: string, id: int}}>
+ */
+function wp_mem_tree_resolve_wiki_homes( $user_id = 0, ?array $documents = null, ?array $homes = null ) {
+	$user_id = $user_id > 0 ? (int) $user_id : (int) get_current_user_id();
+	if ( $user_id <= 0 || ! class_exists( 'WP_Mem_Feature_38_Wiki' ) || ! user_can( $user_id, 'read' ) ) {
+		return array();
+	}
+
+	$homes      = $homes ?? WP_Mem_Feature_38_Wiki::get_readable_homes( $user_id );
+	$candidates = array();
+	$needs_page = array();
+	foreach ( $homes as $home ) {
+		$id   = (int) $home['id'];
+		$post = get_post( $id );
+		if ( ! wp_mem_tree_can_read_page( $post, $user_id ) ) {
+			continue;
+		}
+		$explicit          = WP_Mem_Feature_38_Wiki::is_explicit_home( $post );
+		$home['kind']      = $explicit ? 'home' : 'legacy';
+		$candidates[ $id ] = $home;
+		if ( ! $explicit || ! wp_mem_tree_page_has_visible_content( $post, $user_id ) ) {
+			$needs_page[ $id ] = true;
+		}
+	}
+
+	// Scan readable pages once instead of building a full index for every
+	// blank home. Use the same nearest-home and valid-section rules as Home.
+	if ( $needs_page ) {
+		$documents = $documents ?? wp_mem_tree_query_accessible_pages( $user_id )['documents'];
+		foreach ( $documents as $page ) {
+			if ( 'page' !== $page->post_type || ! $page->post_parent ) {
+				continue;
+			}
+			$home_id = WP_Mem_Feature_38_Wiki::get_owning_wiki_home_id( $page->ID );
+			if ( ! isset( $needs_page[ $home_id ] ) || ! wp_mem_tree_can_read_page( $page, $user_id ) || ! WP_Mem_Feature_38_Wiki::can_read_page( $page, $user_id ) ) {
+				continue;
+			}
+			if ( 'legacy' === $candidates[ $home_id ]['kind'] && null === WP_Mem_Feature_38_Wiki::resolve_page_section_for_home( $page->ID, $home_id ) ) {
+				continue;
+			}
+
+			unset( $needs_page[ $home_id ] );
+			if ( ! $needs_page ) {
+				break;
+			}
+		}
+	}
+
+	return wp_mem_tree_normalize_wiki_homes( array_diff_key( $candidates, $needs_page ) );
+}
+
+/**
  * GET /wp-mem/v1/tree — return accessible pages and reconciled per-user navigation state.
  *
  * @return WP_REST_Response
@@ -876,14 +1046,15 @@ function wp_mem_tree_rest_get() {
 		update_user_option( $user_id, WP_MEM_TREE_OPT_PINS, $pins, false );
 	}
 
-	$raw_recents = wp_mem_tree_normalize_recents( get_user_option( WP_MEM_TREE_OPT_RECENTS, $user_id ), 15 );
-	$resolved    = wp_mem_tree_resolve_recents( $raw_recents, $readable, $user_id );
+	$raw_recents   = wp_mem_tree_normalize_recents( get_user_option( WP_MEM_TREE_OPT_RECENTS, $user_id ), 15 );
+	$raw_last_page = (int) get_user_option( WP_MEM_TREE_OPT_LAST_PAGE, $user_id );
+	$recent_posts  = wp_mem_tree_readable_recent_posts( $raw_recents, $raw_last_page, $user_id, $readable );
+	$resolved      = wp_mem_tree_resolve_recents( $raw_recents, $recent_posts, $user_id );
 	if ( $resolved['stored'] !== $raw_recents ) {
 		update_user_option( $user_id, WP_MEM_TREE_OPT_RECENTS, $resolved['stored'], false );
 	}
 
-	$raw_last_page = (int) get_user_option( WP_MEM_TREE_OPT_LAST_PAGE, $user_id );
-	$last_page_id  = ( $raw_last_page > 0 && isset( $readable[ $raw_last_page ] ) ) ? $raw_last_page : 0;
+	$last_page_id = isset( $recent_posts[ $raw_last_page ] ) ? $raw_last_page : 0;
 	if ( $last_page_id !== $raw_last_page ) {
 		update_user_option( $user_id, WP_MEM_TREE_OPT_LAST_PAGE, $last_page_id, false );
 	}
@@ -896,6 +1067,7 @@ function wp_mem_tree_rest_get() {
 			'pinItems'     => $resolved_pins['pinItems'],
 			'recents'      => $resolved['items'],
 			'lastPageId'   => $last_page_id,
+			'wikiHomes'    => wp_mem_tree_resolve_wiki_homes( $user_id, $documents ),
 			'sectionNotes' => array(
 				'personal' => wp_mem_tree_personal_section_note(),
 			),
@@ -1033,7 +1205,7 @@ function wp_mem_tree_rest_record_visit( WP_REST_Request $request ) {
 	}
 
 	$page_id = isset( $params['pageId'] ) ? (int) $params['pageId'] : 0;
-	if ( $page_id <= 0 || ! wp_mem_tree_can_read_page( $page_id, $user_id ) ) {
+	if ( $page_id <= 0 || ! wp_mem_tree_can_read_favorite( $page_id, $user_id ) ) {
 		return new WP_Error(
 			'wp_mem_forbidden',
 			__( 'You do not have permission to open this page.', 'wp-mem' ),
@@ -1047,17 +1219,7 @@ function wp_mem_tree_rest_record_visit( WP_REST_Request $request ) {
 		time(),
 		15
 	);
-	$readable = array();
-	foreach ( $updated as $entry ) {
-		$id = (int) $entry['id'];
-		if ( wp_mem_tree_can_read_page( $id, $user_id ) ) {
-			$post = get_post( $id );
-			if ( $post instanceof WP_Post ) {
-				$readable[ $id ] = $post;
-			}
-		}
-	}
-
+	$readable = wp_mem_tree_readable_recent_posts( $updated, $page_id, $user_id );
 	$resolved = wp_mem_tree_resolve_recents( $updated, $readable, $user_id );
 	update_user_option( $user_id, WP_MEM_TREE_OPT_RECENTS, $resolved['stored'], false );
 	update_user_option( $user_id, WP_MEM_TREE_OPT_LAST_PAGE, $page_id, false );

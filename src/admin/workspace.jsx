@@ -1,5 +1,5 @@
 import { createWorkspace } from './boot.mjs';
-import { Component, createRoot, useEffect, useLayoutEffect, useRef, useState } from '@wordpress/element';
+import { Component, createRef, createRoot, useEffect, useLayoutEffect, useReducer, useRef, useState } from '@wordpress/element';
 import { SVG } from '@wordpress/primitives';
 import {
     Button,
@@ -47,8 +47,10 @@ import {
     pageRowParts,
     partitionPages,
     personalSectionNote,
+    reduceSidebarTree,
     sidebarRows,
     titleOf,
+    treeAccessDenied,
 } from './tree.mjs';
 import { COMPACT_BREAKPOINT, drawerState, preferenceKey } from './responsive.mjs';
 import { Workspace, useWorkspace, useResource, Loading, post } from './ui.jsx';
@@ -65,6 +67,7 @@ import { Roles } from './roles.jsx';
 import { WorkspaceExport } from './workspace-export.jsx';
 import { Backup } from './backup.jsx';
 import { Wiki } from './wiki.jsx';
+import { visibleWikiShortcuts, wikiShortcutFocusTarget } from './wiki.mjs';
 
 const destinations = {
     home: Home,
@@ -291,6 +294,54 @@ function PersonalInfo({ note, inline }) {
     );
 }
 
+// Moving shortcuts between the main list and the Wikis panel remounts their
+// buttons. Capture the key before React mutates the DOM and focus can be lost.
+class WorkspaceSidebar extends Component {
+    nav = createRef();
+
+    getSnapshotBeforeUpdate() {
+        const nav = this.nav.current;
+        const focused = nav.ownerDocument.activeElement;
+        return nav.contains(focused) ? focused.getAttribute('data-wm-wiki-key') : null;
+    }
+
+    componentDidUpdate(_prevProps, _prevState, key) {
+        wikiShortcutFocusTarget(this.nav.current, key)?.focus({ preventScroll: true });
+    }
+
+    render() {
+        return <nav {...this.props} ref={this.nav} />;
+    }
+}
+
+function WikiShortcut({ item, dismiss }) {
+    const { app } = useWorkspace();
+    return (
+        <Button
+            className={item.kind === 'home' ? 'wm-page-name has-text' : undefined}
+            icon={itemIcon('page')}
+            isPressed={item.active}
+            data-wm-action={item.action}
+            data-wm-wiki-key={item.key}
+            data-wiki-home-id={item.kind === 'home' ? String(item.id) : undefined}
+            title={item.label}
+            onClick={() => {
+                dismiss?.();
+                if (item.kind === 'home') app.go('read', item.id);
+                else app.go('wiki');
+            }}
+        >
+            {item.kind === 'home' ? (
+                <Truncate className="wm-item-title" title={item.label}>
+                    {item.label}
+                </Truncate>
+            ) : (
+                item.label
+            )}
+        </Button>
+    );
+}
+
 function Navigation({ dismiss }) {
     const { app, route, tree, collections, unread, open, current, toggleBranch, setPin, treeBusy } = useWorkspace();
     const admin = adminCapabilities(app.config);
@@ -327,6 +378,13 @@ function Navigation({ dismiss }) {
     const sections = partitionPages(pages);
     const favorites = favoriteRows({ pinItems: tree.data?.pinItems, current });
     const recents = tree.data?.recents || [];
+    const wikiShortcuts = visibleWikiShortcuts({
+        wikiHomes: tree.data?.wikiHomes,
+        pins: tree.data?.pins,
+        current,
+        active,
+    });
+    const renderWikiShortcut = (item) => <WikiShortcut key={item.key} item={item} dismiss={dismiss} />;
     const adminSwitch = app.nativeForm
         ? { type: 'submit', form: app.nativeForm, 'data-wm-switch': 'native' }
         : { href: app.config.nativeUrl };
@@ -371,7 +429,7 @@ function Navigation({ dismiss }) {
         }
     });
     return (
-        <nav
+        <WorkspaceSidebar
             id="wm-sidebar"
             aria-label="Workspace"
             onTouchStart={(e) => {
@@ -409,9 +467,16 @@ function Navigation({ dismiss }) {
                     {row('home', 'Home', adminIcon('admin-home'))}
                     {row('search', 'Search', adminIcon('search'), () => open('search'))}
                     {row('inbox', unread ? 'Inbox (' + unread + ')' : 'Inbox', inbox)}
-                    {row('wiki', 'Team Wiki', itemIcon('page'))}
+                    {wikiShortcuts.length === 1 && renderWikiShortcut(wikiShortcuts[0])}
                     {create.length === 1 && create[0]}
                 </Flex>
+                {wikiShortcuts.length > 1 && (
+                    <PanelBody title="Wikis">
+                        <Flex direction="column" expanded={false} justify="flex-start" align="stretch" gap={0}>
+                            {wikiShortcuts.map(renderWikiShortcut)}
+                        </Flex>
+                    </PanelBody>
+                )}
                 {create.length > 1 && (
                     <PanelBody title="Create">
                         <Flex direction="column" expanded={false} justify="flex-start" align="stretch" gap={0}>
@@ -512,7 +577,7 @@ function Navigation({ dismiss }) {
                     <Button icon={adminIcon('trash')} label="Trash" data-wm-action="trash" onClick={() => showDialog('trash')} />
                 </Flex>
             </Flex>
-        </nav>
+        </WorkspaceSidebar>
     );
 }
 
@@ -688,6 +753,43 @@ function Toolbar() {
     );
 }
 
+function useSidebarTree(app, revision, route) {
+    const [tree, dispatch] = useReducer(reduceSidebarTree, { epoch: 0, retryId: 0 });
+    const { epoch } = tree;
+    const snapshot = tree.data ?? tree.pendingFields;
+    const read = () => {
+        const controller = new AbortController();
+        const { signal } = controller;
+        app.api('/tree', { signal }).then(
+            (data) => {
+                if (!signal.aborted) dispatch({ type: 'loaded', epoch, revision, snapshot, data });
+            },
+            (error) => {
+                if (signal.aborted) return;
+                dispatch({ type: 'failed', epoch, revision, error });
+                if (tree.data && !treeAccessDenied(error)) {
+                    app.notice(error?.message || 'Could not refresh the sidebar.', 'error');
+                }
+            }
+        );
+        return () => controller.abort();
+    };
+
+    // Load on startup, page changes, retries and permission rechecks. A wiki visit also
+    // rechecks grants if a full read isn't already underway for this revision.
+    useEffect(read, [app, revision, tree.retryId]);
+    useEffect(() => {
+        if (route.view === 'wiki' && tree.data && tree.revision === revision) return read();
+    }, [app, route.view, route.generation, revision, tree.retryId]);
+
+    return {
+        data: tree.data,
+        error: tree.error,
+        retry: () => dispatch({ type: 'retry' }),
+        patch: (fields) => dispatch({ type: 'patch', epoch, snapshot, fields }),
+    };
+}
+
 function Shell({ app, ready }) {
     const [route, setRoute] = useState({ view: 'home', id: 0 });
     const [header, setHeader] = useState({});
@@ -712,7 +814,7 @@ function Shell({ app, ready }) {
     });
     const toggle = (event) => setDrawer((previous) => drawerState({ ...previous, event, compact: mq.matches }));
     const current = header.page?.id || (['read', 'edit'].includes(route.view) ? route.id : 0);
-    const tree = useResource('/tree', revision);
+    const tree = useSidebarTree(app, revision, route);
     const collections = useResource('/databases', revision);
     const inbox = useResource(route.view === 'inbox' ? '/inbox' : '/inbox?summary=1', revision);
     const unread = inbox.data?.unread || 0;
@@ -729,7 +831,7 @@ function Shell({ app, ready }) {
                       ? previous
                       : [...previous, pageId]
             );
-            tree.update((previous) => ({ ...previous, ...response }));
+            tree.patch(response);
         } catch (error) {
             app.notice(error.message, 'error');
         } finally {
@@ -737,11 +839,19 @@ function Shell({ app, ready }) {
         }
     };
 
+    // Section and root changes can make the curated index appear or disappear.
+    // Apply just the new destinations so an open document keeps its review draft.
+    const syncWikiShortcuts = (index) => {
+        if (Array.isArray(index?.wikiHomes)) {
+            tree.patch({ wikiHomes: index.wikiHomes });
+        }
+    };
+
     const setPin = async (pageId, pinned) => {
         setTreeBusy(true);
         try {
             const response = await post(app, '/tree/pin', { pageId, pinned });
-            tree.update((previous) => ({ ...previous, ...response }));
+            tree.patch(response);
         } catch (error) {
             app.notice(error.message, 'error');
         } finally {
@@ -833,7 +943,7 @@ function Shell({ app, ready }) {
         let active = true;
         post(app, '/tree/visit', { pageId: current })
             .then((result) => {
-                if (active) tree.update((t) => ({ ...t, recents: result.recents }));
+                if (active) tree.patch(result);
             })
             .catch((e) => app.notice(e.message, 'error'));
         return () => {
@@ -877,6 +987,7 @@ function Shell({ app, ready }) {
         collapsedBranches,
         toggleBranch,
         setPin,
+        syncWikiShortcuts,
         treeBusy,
         appearance,
         appearanceBusy,

@@ -15,12 +15,16 @@ import {
     recentPageLabel,
     reconcileRecents,
     recordRecentVisit,
+    reconcileTreeRefresh,
+    reduceSidebarTree,
     setPinState,
     sharingLabel,
     sidebarRows,
+    treeAccessDenied,
     toggleBranchState,
 } from '../src/admin/tree.mjs';
 import { listRecentPages, recordPageVisit } from '../src/navigation/32.mjs';
+import { visibleWikiShortcuts, wikiCommandItems, wikiEmptyNotice, wikiShortcutFocusTarget } from '../src/admin/wiki.mjs';
 import { casesFor } from './support/unit.mjs';
 
 const check = casesFor('admin/tree');
@@ -561,6 +565,8 @@ test('#414 (#31) database records resolve in Favorites outside the page tree and
 
         $reconciled = wp_mem_tree_resolve_pins_for_user($input['rawPins'], $input['viewerId']);
         $items = $reconciled['pinItems'];
+        $visits = array_map(fn($id) => ['id' => $id, 'visitedAt' => 100], [10, 201, 202, 203, 204, 999]);
+        $recentPosts = wp_mem_tree_readable_recent_posts($visits, 11, $input['viewerId'], $posts);
         $documents = array_values(array_filter($posts, static fn($p) => $p->post_type !== 'wp_mem_record' && $p->post_status !== 'trash'));
         $docIds = [];
         foreach ($documents as $doc) {
@@ -573,6 +579,7 @@ test('#414 (#31) database records resolve in Favorites outside the page tree and
             'pins' => $reconciled['pins'],
             'pinItems' => $items,
             'treePageIds' => array_column($treePages, 'id'),
+            'recentAndLastIds' => array_keys($recentPosts),
         ], JSON_THROW_ON_ERROR);
         `,
         {
@@ -593,6 +600,7 @@ test('#414 (#31) database records resolve in Favorites outside the page tree and
     );
 
     assert.deepEqual(phpResult.pins, [10, 201, 11]);
+    assert.deepEqual(phpResult.recentAndLastIds, [10, 201, 11]);
     assert.deepEqual(phpResult.treePageIds, [10, 11]);
     assert.deepEqual(
         phpResult.pinItems.map((item) => ({ id: item.id, postType: item.postType, title: item.title })),
@@ -811,3 +819,402 @@ check(
         2
     ],
 );
+
+test('#29 a delayed wiki refresh applies visibility changes and preserves newer sidebar writes (#496)', () => {
+    const snapshot = {
+        pages: [{ id: 8 }, { id: 9 }],
+        pins: [8], pinItems: [{ id: 8 }], expanded: [8], recents: [{ id: 8 }], wikiHomes: [{ id: 8 }],
+    };
+    const response = {
+        pages: [{ id: 9 }, { id: 12 }],
+        pins: [], pinItems: [], expanded: [], recents: [], wikiHomes: [{ id: 9 }],
+    };
+    assert.deepEqual(reconcileTreeRefresh(snapshot, snapshot, response), response);
+    // Saving a favorite must not prevent removals from the rest of the response.
+    const pin = { pins: [9], pinItems: [{ id: 9 }] };
+    assert.deepEqual(reconcileTreeRefresh(snapshot, { ...snapshot, ...pin }, response), { ...response, ...pin });
+    const saved = { ...pin, expanded: [9], recents: [{ id: 9 }], wikiHomes: [] };
+    assert.deepEqual(reconcileTreeRefresh(snapshot, { ...snapshot, ...saved }, response), { ...response, ...saved });
+    assert.deepEqual(response.wikiHomes, [{ id: 9 }]);
+});
+
+test('#29 temporary tree failures keep navigation available, revoked access clears it (#496)', () => {
+    assert.equal(treeAccessDenied(new TypeError('Network unavailable')), false);
+    assert.equal(treeAccessDenied({ data: { status: 503 } }), false);
+    assert.equal(treeAccessDenied({ data: { status: 403 } }), true);
+    assert.equal(treeAccessDenied({ status: 401 }), true);
+});
+
+test('#29 sidebar writes survive both completion orders of an ordinary pages-changed read (#496)', () => {
+    const snapshot = { pages: [{ id: 8 }], pins: [], pinItems: [], expanded: [], recents: [], wikiHomes: [] };
+    const initial = { data: snapshot, revision: 1, epoch: 0, retryId: 0 };
+    const data = { ...snapshot, pages: [{ id: 8 }, { id: 9 }] };
+    const read = { type: 'loaded', epoch: 0, revision: 2, snapshot, data };
+    const fields = {
+        pins: [8], pinItems: [{ id: 8 }], expanded: [8], recents: [{ id: 8 }], lastPageId: 8, wikiHomes: [{ id: 8 }],
+    };
+    const saved = { type: 'patch', epoch: 0, snapshot, fields };
+    const during = reduceSidebarTree(initial, saved);
+    assert.equal(during.revision, 1, 'A partial write cannot mark the new read as finished');
+    assert.deepEqual(during.data, { ...snapshot, ...fields });
+    for (const actions of [[saved, read], [read, saved]]) {
+        const result = actions.reduce(reduceSidebarTree, initial);
+        assert.deepEqual(result.data, { ...data, ...fields });
+        assert.equal(result.revision, 2);
+    }
+    // A subsequent read that started after the writes must still be able to remove them.
+    const current = reduceSidebarTree(during, read);
+    assert.deepEqual(reduceSidebarTree(current, { ...read, revision: 3, snapshot: current.data }).data, data);
+});
+
+test('#29 early visits wait for the full initial tree and expire with the next read (#496)', () => {
+    const initial = { epoch: 0, retryId: 0 };
+    const fields = { recents: [{ id: 8 }], lastPageId: 8 };
+    const pending = reduceSidebarTree(initial, { type: 'patch', epoch: 0, fields });
+    assert.equal(pending.data, undefined, 'A partial response cannot stand in for the page list');
+    const data = { pages: [{ id: 8 }], recents: [], lastPageId: 0 };
+    const read = { type: 'loaded', revision: 1, epoch: 0, data };
+    const loaded = reduceSidebarTree(pending, read);
+    assert.deepEqual(loaded.data, { ...data, ...fields });
+    const temporary = { type: 'failed', revision: 2, epoch: 0, error: { data: { status: 503 } } };
+    assert.equal(reduceSidebarTree(loaded, temporary).data, loaded.data);
+    // A replacement request started after the visit is authoritative.
+    assert.deepEqual(reduceSidebarTree(pending, { ...read, snapshot: pending.pendingFields }).data, data);
+});
+
+test('#32 a first-load visit never puts a revoked title back after a full read (#496)', () => {
+    const initial = { epoch: 0, retryId: 0 };
+    const visible = { id: 8, title: 'Guide' };
+    const hidden = { id: 7, title: 'Revoked' };
+    const fields = { recents: [visible, hidden], lastPageId: 8 };
+    const write = { type: 'patch', epoch: 0, fields };
+    const data = { pages: [visible], recents: [visible], lastPageId: 8 };
+    const read = { type: 'loaded', revision: 1, epoch: 0, data };
+    const first = { ...read, data: { pages: [hidden, visible], ...fields } };
+    for (const actions of [[write, read], [read, write], [first, { ...read, snapshot: first.data }, write]]) {
+        const result = actions.reduce(reduceSidebarTree, initial);
+        assert.deepEqual(result.data, data);
+        assert.equal(result.retryId, 1);
+        assert.equal(result.pendingFields, undefined);
+        const settled = reduceSidebarTree(result, { ...read, snapshot: result.data });
+        assert.equal(settled.retryId, 1, 'An authoritative response does not trigger a retry loop');
+    }
+});
+
+test('#32 a record visited across an unpin is checked again even outside the page tree (#496)', () => {
+    const record = { id: 10, title: 'Escalation', postType: 'wp_mem_record' };
+    const snapshot = { pages: [], pins: [10], pinItems: [record], recents: [], lastPageId: 0 };
+    const initial = { epoch: 0, retryId: 0, revision: 1, data: snapshot };
+    const data = { pages: [], pins: [], pinItems: [], recents: [], lastPageId: 0 };
+    const read = { type: 'loaded', revision: 2, epoch: 0, snapshot, data };
+    const fields = { recents: [record], lastPageId: 10 };
+    const write = { type: 'patch', epoch: 0, snapshot, fields };
+    for (const actions of [[write, read], [read, write]]) {
+        const result = actions.reduce(reduceSidebarTree, initial);
+        assert.equal(result.retryId, 1, 'The tree alone cannot distinguish an unpin from revocation');
+        assert.deepEqual(result.data, data);
+        for (const confirmed of [data, { ...data, ...fields }]) {
+            const settled = reduceSidebarTree(result, { ...read, snapshot: result.data, data: confirmed });
+            assert.deepEqual(settled.data, confirmed);
+            assert.equal(settled.retryId, 1);
+        }
+    }
+});
+
+test('#29 removed pages stay hidden when saved sidebar fields overlap a permission refresh (#496)', () => {
+    const hidden = { id: 8, title: 'Private' };
+    const visible = { id: 9, title: 'Guide' };
+    // Pinned records are resolved separately and are never ordinary pages.
+    const record = { id: 10, title: 'Record', postType: 'wp_mem_record' };
+    const snapshot = { pages: [hidden, visible], pins: [8], pinItems: [hidden] };
+    const initial = { data: snapshot, revision: 1, epoch: 0, retryId: 0 };
+    const data = { pages: [visible], pins: [], pinItems: [], recents: [], wikiHomes: [], expanded: [], lastPageId: 0 };
+    const read = { type: 'loaded', epoch: 0, revision: 2, snapshot, data };
+    const fields = {
+        pins: [8, 9, 10], pinItems: [hidden, visible, record], expanded: [8, 9],
+        recents: [hidden, visible], lastPageId: 8, wikiHomes: [hidden, visible],
+    };
+    const write = { type: 'patch', epoch: 0, snapshot, fields };
+    for (const actions of [[read, write], [write, read]]) {
+        const result = actions.reduce(reduceSidebarTree, initial);
+        assert.deepEqual(result.data, data, 'Unconfirmed titles are withheld until WordPress confirms access');
+        assert.equal(result.retryId, 1);
+        const confirmed = {
+            ...data, pins: [9, 10], pinItems: [visible, record],
+            expanded: [9], recents: [visible], wikiHomes: [visible],
+        };
+        assert.deepEqual(reduceSidebarTree(result, { ...read, snapshot: result.data, data: confirmed }).data, confirmed);
+    }
+});
+
+test('#29 retries and access denials invalidate both older tree reads and writes (#496)', () => {
+    const data = { pages: [{ id: 8 }] };
+    const initial = { data, revision: 1, epoch: 0, retryId: 0 };
+    const read = { type: 'loaded', epoch: 0, revision: 2, snapshot: data, data };
+    const write = { type: 'patch', epoch: 0, fields: { pinItems: [{ id: 8 }] } };
+    const denied = { type: 'failed', epoch: 0, revision: 2, error: { data: { status: 403 } } };
+    for (const action of [{ type: 'retry' }, denied]) {
+        const cleared = reduceSidebarTree(initial, action);
+        assert.equal(cleared.data, undefined);
+        assert.equal(reduceSidebarTree(cleared, read), cleared);
+        assert.equal(reduceSidebarTree(cleared, write), cleared);
+        const recovered = reduceSidebarTree(cleared, { ...read, epoch: cleared.epoch, snapshot: undefined, data: { pages: [] } });
+        assert.deepEqual(recovered.data, { pages: [] });
+        assert.equal(reduceSidebarTree(recovered, write), recovered);
+    }
+});
+
+test('#29 regrouping a focused handbook preserves its identity and respects focus outside the sidebar (#496)', () => {
+    const body = {};
+    const inbox = {};
+    const design = { getAttribute: () => 'read:10' };
+    const handbook = { getAttribute: () => 'read:20' };
+    const shortcuts = [design, handbook];
+    const nav = {
+        ownerDocument: { body, activeElement: body },
+        querySelectorAll: () => shortcuts,
+        querySelector: (selector) => selector === '[data-wm-action="inbox"]' ? inbox : null,
+    };
+    assert.equal(wikiShortcutFocusTarget(nav, 'read:20'), handbook);
+    nav.ownerDocument.activeElement = { isConnected: false };
+    assert.equal(wikiShortcutFocusTarget(nav, 'read:20'), handbook);
+    assert.equal(wikiShortcutFocusTarget(nav, null), null);
+    nav.ownerDocument.activeElement = body;
+    shortcuts.pop();
+    assert.equal(wikiShortcutFocusTarget(nav, 'read:20'), design);
+    shortcuts.pop();
+    assert.equal(wikiShortcutFocusTarget(nav, 'read:20'), inbox);
+    nav.ownerDocument.activeElement = { id: 'wm-toggle', isConnected: true };
+    assert.equal(wikiShortcutFocusTarget(nav, 'read:20'), null);
+});
+
+test('#29 #38 visibleWikiShortcuts and wikiCommandItems omit empty wikis, support multiple homes, and avoid Favorites duplicates (#496)', () => {
+    assert.deepEqual(visibleWikiShortcuts({ wikiHomes: [], pins: [] }), []);
+    assert.deepEqual(wikiCommandItems([]), []);
+
+    // Single legacy root opens Team Wiki (#/wiki).
+    const legacy = [{ id: 10, title: 'Engineering Wiki', kind: 'legacy', route: { view: 'wiki', id: 0 } }];
+    assert.deepEqual(visibleWikiShortcuts({ wikiHomes: legacy, pins: [], active: 'wiki' }), [
+        {
+            key: 'wiki',
+            id: 10,
+            title: 'Engineering Wiki',
+            label: 'Team Wiki',
+            kind: 'legacy',
+            action: 'wiki',
+            route: { view: 'wiki', id: 0 },
+            active: true,
+        },
+    ]);
+    assert.deepEqual(wikiCommandItems(legacy), [
+        { name: 'wp-mem/wiki', label: 'wp-mem · Team Wiki', view: 'wiki', id: 0 },
+    ]);
+
+    // Multiple explicit homes open their actual pages and deduplicate against Favorites pins.
+    const twoHomes = [
+        { id: 10, title: 'Engineering Handbook', kind: 'home', route: { view: 'read', id: 10 } },
+        { id: 20, title: 'Design Handbook', kind: 'home', route: { view: 'read', id: 20 } },
+        { id: 10, title: 'Duplicate Engineering Handbook', kind: 'home', route: { view: 'read', id: 10 } },
+    ];
+    assert.deepEqual(
+        visibleWikiShortcuts({ wikiHomes: twoHomes, pins: [], current: 20 }).map((item) => ({
+            key: item.key,
+            label: item.label,
+            action: item.action,
+            active: item.active,
+            route: item.route,
+        })),
+        [
+            {
+                key: 'read:10',
+                label: 'Engineering Handbook',
+                action: 'wiki-home',
+                active: false,
+                route: { view: 'read', id: 10 },
+            },
+            {
+                key: 'read:20',
+                label: 'Design Handbook',
+                action: 'wiki-home',
+                active: true,
+                route: { view: 'read', id: 20 },
+            },
+        ]
+    );
+
+    // Pinning Engineering Handbook removes the duplicate top-level shortcut while keeping Design Handbook.
+    assert.deepEqual(
+        visibleWikiShortcuts({ wikiHomes: twoHomes, pins: [10], current: 10 }).map((item) => item.id),
+        [20]
+    );
+    // Pinning both homes leaves Favorites as the sole shortcut without duplicating either home.
+    assert.deepEqual(visibleWikiShortcuts({ wikiHomes: twoHomes, pins: [10, 20] }), []);
+
+    // Command palette keeps both unique readable homes even when pinned in Favorites.
+    assert.deepEqual(wikiCommandItems(twoHomes), [
+        { name: 'wp-mem/wiki-home-10', label: 'wp-mem · Engineering Handbook', view: 'read', id: 10 },
+        { name: 'wp-mem/wiki-home-20', label: 'wp-mem · Design Handbook', view: 'read', id: 20 },
+    ]);
+
+    // Empty Team Wiki route guides old bookmarks directly to readable explicit homes or safe workspace actions.
+    const opened = [];
+    const navigated = [];
+    const withExplicitHomes = wikiEmptyNotice(
+        { rootPageId: 0, totalPages: 0, wikiHomes: twoHomes },
+        (dialog) => opened.push(dialog),
+        { go: (view, id) => navigated.push([view, id]) }
+    );
+    assert.deepEqual(
+        withExplicitHomes.actions.map((a) => a.label),
+        ['Open Engineering Handbook', 'Open Design Handbook', 'Search workspace']
+    );
+    withExplicitHomes.actions[0].onClick();
+    assert.deepEqual(navigated, [['read', 10]]);
+
+    const unconfiguredReader = wikiEmptyNotice(
+        { rootPageId: 0, totalPages: 0, wikiHomes: [] },
+        (dialog) => opened.push(dialog),
+        { go: (view, id) => navigated.push([view, id]), canConfigure: false }
+    );
+    assert.equal(unconfiguredReader.message, 'No accessible wiki is available yet.');
+    assert.deepEqual(
+        unconfiguredReader.actions.map((a) => a.label),
+        ['Search workspace', 'Browse Home']
+    );
+});
+
+test('#29 #38 shortcuts follow live wiki discovery, visibility, section rules and undo (#496)', () => {
+    const treePhp = fileURLToPath(new URL('../includes/tree.php', import.meta.url));
+    const commandsPhp = fileURLToPath(new URL('../includes/commands.php', import.meta.url));
+
+    const viaSharedInterface = JSON.parse(
+        execFileSync(
+            'php',
+            [
+                '-r',
+                `
+                define('ABSPATH', dirname($argv[1]) . '/');
+                define('WP_MEM_DOCUMENT_TYPES', ['page', 'post', 'wp_mem_record']);
+                class WP_Post {
+                    public int $ID;
+                    public string $post_type = 'page';
+                    public string $post_status = 'publish';
+                    public string $post_title = '';
+                    public string $post_content = '';
+                    public string $post_password = '';
+                    public int $post_parent = 0;
+                    public int $post_author = 1;
+                    public int $menu_order = 0;
+                    public function __construct(array $props) {
+                        foreach ($props as $k => $v) { $this->$k = $v; }
+                    }
+                }
+                $GLOBALS['test_user_id'] = 2;
+                $GLOBALS['test_posts'] = [
+                    10 => new WP_Post(['ID' => 10, 'post_title' => 'Engineering Handbook', 'post_content' => '<p>Intro.</p>']),
+                    20 => new WP_Post(['ID' => 20, 'post_title' => 'Product Handbook', 'post_content' => '']),
+                    21 => new WP_Post(['ID' => 21, 'post_title' => 'Roadmap Child', 'post_parent' => 20, 'post_content' => '<p>Child.</p>']),
+                    30 => new WP_Post(['ID' => 30, 'post_title' => 'Blank Unfinished Wiki', 'post_content' => '<!-- wp:paragraph --><p></p><!-- /wp:paragraph -->']),
+                    40 => new WP_Post(['ID' => 40, 'post_title' => 'Private Exec Wiki', 'post_status' => 'private', 'post_content' => '<p>Secret.</p>']),
+                    50 => new WP_Post(['ID' => 50, 'post_title' => 'Legacy Root', 'post_content' => '<p>Legacy body.</p>']),
+                    51 => new WP_Post(['ID' => 51, 'post_title' => 'Curated page', 'post_parent' => 50]),
+                    52 => new WP_Post(['ID' => 52, 'post_title' => 'Restricted folder', 'post_parent' => 30, 'post_status' => 'private']),
+                    53 => new WP_Post(['ID' => 53, 'post_title' => 'Secret page', 'post_parent' => 52, 'post_status' => 'private']),
+                ];
+                $GLOBALS['test_meta'] = [
+                    10 => ['_wp_mem_wiki_home' => true],
+                    20 => ['_wp_mem_wiki_home' => '1'],
+                    30 => ['_wp_mem_wiki_home' => true],
+                    40 => ['_wp_mem_wiki_home' => true],
+                ];
+                $GLOBALS['test_legacy_root'] = 50;
+                function get_current_user_id() { return $GLOBALS['test_user_id']; }
+                function user_can($uid, $cap, $id = 0) {
+                    if ($uid <= 0) return false;
+                    if ($cap === 'read') return true;
+                    if ($cap === 'read_post') {
+                        $post = $GLOBALS['test_posts'][(int) $id] ?? null;
+                        return $post && $post->post_status === 'publish';
+                    }
+                    return false;
+                }
+                function get_post($id) { return $GLOBALS['test_posts'][(int) $id] ?? null; }
+                function get_post_meta($id, $key, $single = false) { return $GLOBALS['test_meta'][(int) $id][$key] ?? ''; }
+                function wp_strip_all_tags($s) { return strip_tags((string) $s); }
+                function __($s) { return $s; }
+                function add_action() {}
+                function add_filter() {}
+                function apply_filters($k, $v) { return $v; }
+                function absint($value) { return abs((int) $value); }
+                function sanitize_key($value) { return strtolower($value); }
+                function metadata_exists($type, $id, $key) { return isset($GLOBALS['test_meta'][$id][$key]); }
+                function get_option($key, $default = false) { return $key === 'wp_mem_wiki_root_page_id' ? $GLOBALS['test_legacy_root'] : $default; }
+                function get_the_title($post) { return $post->post_title; }
+                function get_posts($args) {
+                    return array_filter($GLOBALS['test_posts'], static fn($post) =>
+                        in_array($post->post_status, $args['post_status'], true)
+                        && isset($GLOBALS['test_meta'][$post->ID][$args['meta_key']])
+                    );
+                }
+                require $argv[2];
+                require $argv[1];
+                require dirname($argv[1]) . '/features/38.php';
+                $shortcuts = static function() {
+                    $docs = array_filter($GLOBALS['test_posts'], static fn($post) => wp_mem_tree_can_read_page($post, 2));
+                    return wp_mem_tree_resolve_wiki_homes(2, $docs);
+                };
+                $without_legacy_entries = $shortcuts();
+                $GLOBALS['test_meta'][51]['_wp_mem_wiki_category'] = 'guide';
+                $with_legacy_entries = $shortcuts();
+                $GLOBALS['test_posts'][10]->post_title = 'Engineering v2';
+                $renamed = array_column($shortcuts(), 'title');
+                unset($GLOBALS['test_meta'][10]['_wp_mem_wiki_home']);
+                $undone = array_column($shortcuts(), 'id');
+                $GLOBALS['test_posts'][21]->post_status = 'private';
+                $revoked = array_column($shortcuts(), 'id');
+                unset($GLOBALS['test_meta'][51]['_wp_mem_wiki_category']);
+                $cleared = array_column($shortcuts(), 'id');
+                $GLOBALS['test_meta'][51]['_wp_mem_wiki_category'] = 'guide';
+                $GLOBALS['test_posts'][50]->post_status = 'trash';
+                echo json_encode([
+                    'withoutLegacyEntries' => $without_legacy_entries,
+                    'withLegacyEntries' => $with_legacy_entries,
+                    'renamed' => $renamed,
+                    'undone' => $undone,
+                    'revoked' => $revoked,
+                    'cleared' => $cleared,
+                    'trashed' => array_column($shortcuts(), 'id'),
+                ], JSON_THROW_ON_ERROR);
+                `,
+                treePhp,
+                commandsPhp,
+            ],
+            { encoding: 'utf8' }
+        )
+    );
+
+    // Blank home (30), restricted private home (40), and legacy root with 0 categorized pages (50) are excluded;
+    // authored home (10) and blank home with readable descendant (20) are included without duplicates.
+    assert.deepEqual(
+        viaSharedInterface.withoutLegacyEntries.map((h) => ({ id: h.id, title: h.title, kind: h.kind, route: h.route })),
+        [
+            { id: 10, title: 'Engineering Handbook', kind: 'home', route: { view: 'read', id: 10 } },
+            { id: 20, title: 'Product Handbook', kind: 'home', route: { view: 'read', id: 20 } },
+        ]
+    );
+    // Once legacy root has readable categorized entries, it appears alongside explicit homes as a legacy destination.
+    assert.deepEqual(
+        viaSharedInterface.withLegacyEntries.map((h) => ({ id: h.id, kind: h.kind, route: h.route })),
+        [
+            { id: 50, kind: 'legacy', route: { view: 'wiki', id: 0 } },
+            { id: 10, kind: 'home', route: { view: 'read', id: 10 } },
+            { id: 20, kind: 'home', route: { view: 'read', id: 20 } },
+        ]
+    );
+
+    assert.deepEqual(viaSharedInterface.renamed, ['Legacy Root', 'Engineering v2', 'Product Handbook']);
+    assert.deepEqual(viaSharedInterface.undone, [50, 20]);
+    assert.deepEqual(viaSharedInterface.revoked, [50]);
+    assert.deepEqual(viaSharedInterface.cleared, []);
+    assert.deepEqual(viaSharedInterface.trashed, []);
+});

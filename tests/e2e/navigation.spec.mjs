@@ -14,6 +14,27 @@ function treeRow(page, title) {
     return page.locator('#wm-tree [data-wm-action="tree-open"]').filter({ hasText: new RegExp(`^${title}$`) });
 }
 
+function isTreeRequest(url) {
+    return (url.searchParams.get('rest_route') || url.pathname).endsWith('/wp-mem/v1/tree');
+}
+
+function isPinRequest(url) {
+    return (url.searchParams.get('rest_route') || url.pathname).endsWith('/wp-mem/v1/tree/pin');
+}
+
+// Take the real WordPress response now and deliver it after an intervening change.
+async function holdNextTreeResponse(page, matches = isTreeRequest) {
+    const captured = Promise.withResolvers();
+    const release = Promise.withResolvers();
+    await page.route(matches, async (route) => {
+        const response = await route.fetch();
+        captured.resolve();
+        await release.promise;
+        await route.fulfill({ response });
+    }, { times: 1 });
+    return { captured: captured.promise, release: release.resolve };
+}
+
 function adminIcon(slug) {
     return `svg[aria-hidden="true"] use[href="#wp-mem-icon-${slug}"]`;
 }
@@ -115,8 +136,9 @@ test('#29 orders workspace navigation and keeps a single permission-aware accoun
     const nav = page.locator('#wm-sidebar');
     await expect(nav.locator('strong').first()).toHaveText('Test workspace');
     await checkSidebarHeader(page);
-    const destinations = ['Home', 'Search', 'Inbox', 'Team Wiki'];
+    const destinations = ['Home', 'Search', 'Inbox'];
     await expect(nav.locator('.wm-nav')).toHaveCount(1);
+    await expect(nav.locator('[data-wm-action="wiki"], [data-wm-action="wiki-home"]')).toHaveCount(0);
     await expect(nav.locator('.wm-nav > button, .components-panel__body-title button')).toHaveText([
         ...destinations, 'Create', 'Favorites', 'Recent', 'Personal', 'Shared', 'Databases',
     ]);
@@ -168,11 +190,12 @@ test('#29 orders workspace navigation and keeps a single permission-aware accoun
     await reader.locator('#wm-toggle').click();
     const drawer = reader.getByRole('dialog', { name: 'Workspace', exact: true });
     await expect(drawer.locator('.wm-nav > button')).toHaveText(destinations);
-    await drawer.getByRole('button', { name: 'Inbox', exact: true }).press('ArrowDown');
-    await expect(drawer.getByRole('button', { name: 'Team Wiki', exact: true })).toBeFocused();
+    await expect(drawer.locator('[data-wm-action="wiki"], [data-wm-action="wiki-home"]')).toHaveCount(0);
+    await drawer.getByRole('button', { name: 'Search', exact: true }).press('ArrowDown');
+    await expect(drawer.getByRole('button', { name: 'Inbox', exact: true })).toBeFocused();
     await reader.keyboard.press('Enter');
     await expect(drawer).toBeHidden();
-    await expect(reader.getByRole('heading', { name: 'Team Wiki', level: 1 })).toBeVisible();
+    await expect(reader.getByRole('heading', { name: 'Inbox', level: 1 })).toBeVisible();
 
     await site.post('/wp/v2/users', {
         username: 'writer', email: 'writer@example.test',
@@ -786,6 +809,30 @@ test('#31 pins and unpins favorites in order, opens from Favorites, and isolates
     await expect(sidebarPanel(editorPage, 'Favorites').locator('[data-wm-action^="read-"]')).toHaveText([
         'Q2 Roadmap',
     ]);
+
+    await test.step('A temporary wiki refresh failure preserves Favorites, but a denial clears them (#496)', async () => {
+        const failNextTree = (status, message) =>
+            editorPage.route(
+                isTreeRequest,
+                (route) => route.fulfill({ status, json: { code: 'tree_error', message, data: { status } } }),
+                { times: 1 }
+            );
+        await failNextTree(503, 'Sidebar temporarily unavailable.');
+        await editorPage.evaluate(() => { window.location.hash = '#/wiki'; });
+        await expect(editorPage.getByText('Sidebar temporarily unavailable.', { exact: true }).first()).toBeVisible();
+        await expect(sidebarPanel(editorPage, 'Favorites')).toContainText('Q2 Roadmap');
+        await expect(treeRow(editorPage, 'Team Handbook')).toBeVisible();
+
+        await editorPage.locator('#wm-sidebar [data-wm-action="home"]').click();
+        await failNextTree(403, 'Sidebar access denied.');
+        await editorPage.evaluate(() => { window.location.hash = '#/wiki'; });
+        const sidebar = editorPage.locator('#wm-sidebar');
+        await expect(sidebar).toContainText('Sidebar access denied.');
+        await expect(sidebar).not.toContainText('Q2 Roadmap');
+        await expect(sidebar).not.toContainText('Team Handbook');
+        await sidebar.getByRole('button', { name: 'Retry' }).click();
+        await expect(sidebarPanel(editorPage, 'Favorites')).toContainText('Q2 Roadmap');
+    });
 });
 
 test('#31 omits revoked and trashed pages from Favorites on reload while preserving accessible pins', async ({
@@ -793,6 +840,7 @@ test('#31 omits revoked and trashed pages from Favorites on reload while preserv
 }) => {
     await site.createPage('Team Handbook');
     await site.createPage('Q2 Roadmap');
+    await site.createPage('Release Notes');
     const oldSpecId = await site.createPage('Old Spec');
     const budgetId = await site.createPage('Budget 2026', '<p>Restricted budget.</p>', { status: 'draft' });
     const granted = await site.post(`/wp-mem/v1/sharing/pages/${budgetId}/grants`, { user_id: 3, level: 'view' });
@@ -813,14 +861,25 @@ test('#31 omits revoked and trashed pages from Favorites on reload while preserv
         'Q2 Roadmap',
     ]);
 
-    await site.api('DELETE', `/wp-mem/v1/sharing/pages/${budgetId}/grants/${grantId}`);
-    await site.api('DELETE', `/wp/v2/pages/${oldSpecId}`);
+    // The pin response still includes the two titles that the later read removes.
+    const latePin = await holdNextTreeResponse(readerPage, isPinRequest);
+    await readerPage.getByRole('button', { name: 'Add to favorites — Release Notes' }).click();
+    await latePin.captured;
+    const remaining = ['Team Handbook', 'Q2 Roadmap', 'Release Notes'];
+    const favorites = sidebarPanel(readerPage, 'Favorites');
+    try {
+        await site.api('DELETE', `/wp-mem/v1/sharing/pages/${budgetId}/grants/${grantId}`);
+        await site.api('DELETE', `/wp/v2/pages/${oldSpecId}`);
+        await readerPage.evaluate(() => { window.location.hash = '#/wiki'; });
+        await expect(favorites.locator('[data-wm-action^="read-"]')).toHaveText(remaining);
+    } finally {
+        latePin.release();
+    }
+    await expect(favorites.getByRole('button', { name: 'Unpin Release Notes' })).toBeEnabled();
+    await expect(favorites.locator('[data-wm-action^="read-"]')).toHaveText(remaining);
 
     await reloadWorkspace(readerPage);
-    await expect(sidebarPanel(readerPage, 'Favorites').locator('[data-wm-action^="read-"]')).toHaveText([
-        'Team Handbook',
-        'Q2 Roadmap',
-    ]);
+    await expect(favorites.locator('[data-wm-action^="read-"]')).toHaveText(remaining);
 });
 
 test('#31 shows active state in Favorites and unpins from header and Favorites row by keyboard while original branch is collapsed', async ({
@@ -873,6 +932,26 @@ test('#31 shows active state in Favorites and unpins from header and Favorites r
     await expect(sidebarPanel(page, 'Favorites')).toHaveCount(0);
     await site.open(page, `read/${childId}`);
     await expect(page.locator('#wm-content h1')).toHaveText('Nested SOP');
+
+    await test.step('A pin saved after a wiki conversion refresh appears in Favorites (#496)', async () => {
+        const started = Promise.withResolvers();
+        const save = Promise.withResolvers();
+        await page.route(isPinRequest, async (route) => {
+            started.resolve();
+            await save.promise;
+            await route.continue();
+        }, { times: 1 });
+        await page.getByRole('button', { name: 'Add to favorites — Other Page' }).click();
+        await started.promise;
+        try {
+            await page.locator('#wm-page-actions [data-wp-mem-wiki-home-toggle="enable"]').click();
+            await expect(page.locator(`#wm-sidebar [data-wiki-home-id="${childId}"]`)).toBeVisible();
+        } finally {
+            save.resolve();
+        }
+        await expect(favPanel.getByRole('button', { name: 'Other Page', exact: true })).toBeVisible();
+        await expect(page.locator(`#wm-sidebar [data-wiki-home-id="${childId}"]`)).toBeVisible();
+    });
 });
 
 test('#31 pins database records in Favorites across reloads, unpins by keyboard, and revokes record and database access independently (#414)', async ({
@@ -895,8 +974,36 @@ test('#31 pins database records in Favorites across reloads, unpins by keyboard,
         fields: { status: 'To do' },
     });
 
+    await test.step('A visit during wiki conversion keeps a readable record in Recent after an unpin (#496)', async () => {
+        await site.post('/wp-mem/v1/tree/pin', { pageId: privateRecord.id, pinned: true });
+        await site.open(page, `read/${handbookId}`);
+        const favorite = sidebarPanel(page, 'Favorites').getByRole('button', { name: 'Escalation Alpha', exact: true });
+        await expect(favorite).toBeVisible();
+        await expandRecent(page);
+        const recent = sidebarPanel(page, 'Recent');
+        await expect(recent).toContainText('Ops Handbook');
+        // Unpin in another tab. The pending read now contains no reference to this record.
+        await site.post('/wp-mem/v1/tree/pin', { pageId: privateRecord.id, pinned: false });
+        const delayedTree = await holdNextTreeResponse(page);
+        await page.locator('#wm-page-actions [data-wp-mem-wiki-home-toggle="enable"]').click();
+        await delayedTree.captured;
+        try {
+            await favorite.click();
+            await expect(recent).toContainText('Escalation Alpha');
+        } finally {
+            delayedTree.release();
+        }
+        await expect(favorite).toHaveCount(0);
+        await expect(recent).toContainText('Escalation Alpha');
+        await site.open(page, 'home');
+        await reloadWorkspace(page);
+        await expandRecent(page);
+        await expect(recent).toContainText('Escalation Alpha');
+        await expect(favorite).toHaveCount(0);
+        await expect(treeRow(page, 'Escalation Alpha')).toHaveCount(0);
+    });
+
     // Pin an ordinary page, then star a database record from the reader header.
-    await site.open(page, 'home');
     await page.getByRole('button', { name: 'Add to favorites — Ops Handbook' }).click();
     await site.open(page, `read/${privateRecord.id}`);
     await expect(page.locator('#wm-content article h1')).toHaveText('Escalation Alpha');
@@ -1311,8 +1418,35 @@ test('#32 removes trashed and revoked pages from Recent on reload while keeping 
     await expect(sidebarPanel(readerPage, 'Recent')).toContainText('Board Deck');
     await expect(sidebarPanel(readerPage, 'Recent').locator('[data-wm-action^="read-"]')).toHaveCount(3);
 
-    await site.api('DELETE', `/wp/v2/pages/${draftSpecId}`);
-    await site.api('DELETE', `/wp-mem/v1/sharing/pages/${boardId}/grants/${grantId}`);
+    await test.step('A delayed first visit cannot restore revoked or trashed titles (#496)', async () => {
+        // Let WordPress record the visit before revocation, then return it after the first tree read.
+        const fresh = await site.login('reader');
+        const startRead = Promise.withResolvers();
+        await fresh.route(isTreeRequest, async (route) => {
+            await startRead.promise;
+            await route.continue();
+        });
+        const isVisit = (url) => (url.searchParams.get('rest_route') || url.pathname).endsWith('/wp-mem/v1/tree/visit');
+        const visit = await holdNextTreeResponse(fresh, isVisit);
+        const delivered = fresh.waitForResponse((response) => isVisit(new URL(response.url())));
+        try {
+            await site.open(fresh, `read/${handbookId}`);
+            await visit.captured;
+            await site.api('DELETE', `/wp/v2/pages/${draftSpecId}`);
+            await site.api('DELETE', `/wp-mem/v1/sharing/pages/${boardId}/grants/${grantId}`);
+            startRead.resolve();
+            await expect(treeRow(fresh, 'Team Handbook')).toBeVisible();
+            await expect(treeRow(fresh, 'Board Deck')).toHaveCount(0);
+        } finally {
+            startRead.resolve();
+            visit.release();
+        }
+        const response = await delivered;
+        const result = await response.json();
+        expect(result.recents.map((entry) => entry.id)).toEqual([handbookId, boardId, draftSpecId]);
+        await expandRecent(fresh);
+        await expect(sidebarPanel(fresh, 'Recent').locator('[data-wm-action^="read-"]')).toHaveText(['Team Handbook']);
+    });
 
     await site.open(readerPage, 'home');
     await reloadWorkspace(readerPage);
@@ -3775,10 +3909,29 @@ test('#38 surfaces Team Wiki and document review badges in the workspace with la
 
     // Open Team Wiki directly from workspace navigation.
     await site.open(page, 'home');
-    await page.locator('#wm-sidebar [data-wm-action="wiki"]').click();
+    const wikiShortcut = page.locator('#wm-sidebar [data-wm-action="wiki"]');
+    await wikiShortcut.focus();
+    // Hold the real server snapshot until the user has expanded and pinned a page.
+    await site.createPage('New since opening Home');
+    const delayedTree = await holdNextTreeResponse(page);
+    await page.keyboard.press('Enter');
     await expect(page).toHaveURL(/#\/wiki$/);
     const wikiView = page.locator('[data-wp-mem-wiki-index]');
     await expect(wikiView.getByRole('heading', { name: 'Team Wiki', level: 1 })).toBeVisible();
+    await expect(wikiShortcut).toBeFocused();
+    await delayedTree.captured;
+    const favorite = sidebarPanel(page, 'Favorites').locator(`[data-wm-action="read-${guideId}"]`);
+    try {
+        await page.getByRole('button', { name: 'Expand Engineering Wiki' }).click();
+        await page.getByRole('button', { name: 'Add to favorites — Deployment Guide' }).click();
+        await expect(favorite).toBeVisible();
+    } finally {
+        delayedTree.release();
+    }
+    // The new page proves the delayed response was applied before checking the newer changes.
+    await expect(treeRow(page, 'New since opening Home')).toBeVisible();
+    await expect(favorite).toBeVisible();
+    await expect(treeRow(page, 'Deployment Guide')).toBeVisible();
 
     const guideRow = wikiView.locator(`[data-wp-mem-wiki-row="${guideId}"]`);
     const noteInput = guideRow.getByLabel(/Review note for Deployment Guide/);
@@ -4276,7 +4429,8 @@ test('#39 aligns help with active page permissions, includes wiki guidance, filt
     const readerFilter = readerModal.getByRole('searchbox', { name: 'Filter help' });
     await readerFilter.fill('wiki');
     await expect(readerModal).toContainText('1 matching help topic.');
-    await expect(readerModal).toContainText('Choose Team Wiki below Inbox in the sidebar');
+    await expect(readerModal).toContainText('wiki shortcuts are hidden from the sidebar');
+    await expect(readerModal).not.toContainText('Choose Team Wiki below Inbox');
 
     await readerFilter.fill('verification status');
     await expect(readerModal).toContainText('1 matching help topic.');
@@ -4490,4 +4644,396 @@ test('#39 matches editing guidance to database, record, page, post, editor, and 
     await readerModal.getByRole('searchbox', { name: 'Filter help' }).fill('Editing pages and posts');
     await expect(readerModal).toContainText('This post is view-only for your account.');
     await expect(readerModal).not.toContainText('Choose Edit in the page header');
+});
+
+test('#37 omits empty wiki shortcuts across navigation, command palette, Help, and search while keeping linked notes and editor setup discoverable (#29, #38, #496)', async ({
+    page,
+    site,
+}) => {
+    // 1. Empty workspace (no pages, no wiki): sidebar, mobile drawer, command palette, and search omit wiki shortcuts.
+    await site.open(page, 'home');
+    const nav = page.locator('#wm-sidebar');
+    await expect(nav.locator('[data-wm-action="wiki"], [data-wm-action="wiki-home"]')).toHaveCount(0);
+
+    await page.setViewportSize({ width: 375, height: 600 });
+    await page.locator('#wm-toggle').click();
+    const drawer = page.getByRole('dialog', { name: 'Workspace', exact: true });
+    await expect(drawer.locator('[data-wm-action="wiki"], [data-wm-action="wiki-home"]')).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    await page.setViewportSize({ width: 1280, height: 800 });
+
+    // Command palette omits Team Wiki when no handbook exists.
+    await page.locator('#wm-content h1').click();
+    await page.keyboard.press('Control+k');
+    const palette = page.locator('.commands-command-menu__container');
+    if ((await palette.count()) > 0) {
+        await palette.getByRole('combobox').fill('Team Wiki');
+        await expect(palette.getByRole('option', { name: /Team Wiki/i })).toHaveCount(0);
+        await page.keyboard.press('Escape');
+    } else {
+        await page.keyboard.press('Escape');
+    }
+
+    // 2. Normal linked pages, search, backlinks, and Related pages work without any wiki setup.
+    const targetId = await site.createPage('Architecture Overview', '<p>Core system design notes.</p>');
+    const sourceId = await site.createPage(
+        'Project Notes',
+        `<p>See <a href="/#/read/${targetId}">Architecture Overview</a> for context.</p>`
+    );
+
+    await site.open(page, `read/${targetId}`);
+    await expect(page.locator('#wm-sidebar [data-wm-action="wiki"], #wm-sidebar [data-wm-action="wiki-home"]')).toHaveCount(0);
+    await expect(page.locator('[data-wp-mem-related-pages]')).toContainText('Project Notes');
+
+    // Authorized editor discovers Wiki setup from Export and history on an editable page before any wiki exists.
+    await page.getByRole('button', { name: 'Export and history' }).click();
+    const setupMenuItem = page.getByRole('menuitem', { name: 'Wiki setup', exact: true });
+    await expect(setupMenuItem).toBeVisible();
+    await setupMenuItem.click();
+    await expect(page).toHaveURL(/#\/wiki$/);
+    await expect(page.locator('[data-wp-mem-wiki-root-form]')).toBeVisible();
+    await expect(page.locator('[data-wp-mem-wiki-index]').getByRole('button', { name: 'Search workspace' })).toBeVisible();
+    await expect(page.locator('[data-wp-mem-wiki-index]').getByRole('button', { name: 'Browse Home' })).toBeVisible();
+
+    // Editor Help explains wiki shortcuts stay hidden and points to Wiki setup in Export and history.
+    await page.locator('#wm-sidebar [data-wm-action="help"]').click();
+    const editorHelp = page.getByRole('dialog', { name: 'Workspace help' });
+    await editorHelp.getByRole('searchbox', { name: 'Filter help' }).fill('wiki');
+    await expect(editorHelp).toContainText('wiki shortcuts stay hidden from the sidebar');
+    await expect(editorHelp).toContainText('Wiki setup in Export and history');
+    await page.keyboard.press('Escape');
+
+    // Search works for linked notes and empty recovery omits wiki browsing.
+    await page.locator('#wm-sidebar [data-wm-action="search"]').click();
+    const searchDialog = page.getByRole('dialog', { name: 'Search workspace' });
+    const searchBox = searchDialog.getByRole('searchbox', { name: 'Search' });
+    await searchBox.fill('Architecture');
+    await expect(searchDialog.getByRole('menuitem', { name: /^Architecture Overview/ })).toBeVisible();
+    await searchBox.fill('unmatched496nowiki');
+    await expect(searchDialog.getByRole('menuitem', { name: /Team Wiki/i })).toHaveCount(0);
+    await page.keyboard.press('Escape');
+
+    // Read-only reader sees neither Wiki setup in page actions nor wiki shortcuts, and old #/wiki bookmark gives safe guidance.
+    const readerPage = await site.login('reader');
+    await site.open(readerPage, `read/${sourceId}`);
+    await expect(readerPage.locator('#wm-sidebar [data-wm-action="wiki"], #wm-sidebar [data-wm-action="wiki-home"]')).toHaveCount(0);
+    await readerPage.getByRole('button', { name: 'Export and history' }).click();
+    await expect(readerPage.getByRole('menuitem', { name: 'Wiki setup', exact: true })).toHaveCount(0);
+    await readerPage.keyboard.press('Escape');
+
+    await site.open(readerPage, 'wiki');
+    const readerWiki = readerPage.locator('[data-wp-mem-wiki-index]');
+    await expect(readerWiki).toContainText('No accessible wiki is available yet.');
+    await expect(readerWiki.locator('[data-wp-mem-wiki-root-form]')).toHaveCount(0);
+    await readerWiki.getByRole('button', { name: 'Browse Home' }).click();
+    await expect(readerPage).toHaveURL(/#\/home$/);
+
+    await test.step('Assigning and clearing the first section updates the curated wiki shortcut (#38, #496)', async () => {
+        await site.post(`/wp/v2/pages/${sourceId}`, { parent: targetId });
+        await site.post('/wp-mem/v1/wiki/root', { root_page_id: targetId });
+        await site.open(page, 'wiki');
+        const shortcut = page.locator('#wm-sidebar [data-wm-action="wiki"]');
+        await page.getByRole('tab', { name: 'All pages', exact: true }).click();
+        await page.locator(`[data-wp-mem-wiki-open="${sourceId}"]`).click();
+        const bar = page.locator('[data-wp-mem-doc-wiki]');
+        const section = bar.locator('[data-wp-mem-wiki-section-select]');
+        await expect(section).toBeVisible();
+        await expect(shortcut).toHaveCount(0);
+        await bar.getByRole('textbox').fill('Review pending');
+        await section.selectOption('guides');
+        await expect(shortcut).toBeVisible();
+        await expect(bar.getByRole('textbox')).toHaveValue('Review pending');
+        await section.selectOption('');
+        await expect(shortcut).toHaveCount(0);
+        await expect(bar.getByRole('textbox')).toHaveValue('Review pending');
+    });
+});
+
+test('#39 shows readable handbook shortcuts for one and two homes, integrates Favorites pins, lifecycle updates, keyboard focus recovery, and revocation (#29, #38, #496)', async ({
+    page,
+    site,
+    server,
+}) => {
+    const runSitePhp = (script) =>
+        execFileSync(
+            'php',
+            [
+                '-r',
+                `
+                $_SERVER['HTTP_HOST'] = '127.0.0.1';
+                $_SERVER['SERVER_PORT'] = 80;
+                $_SERVER['REQUEST_URI'] = '/';
+                require 'wordpress/wp-load.php';
+                ${script}
+                `,
+            ],
+            {
+                cwd: process.env.WP_MEM_E2E_ROOT,
+                env: { ...process.env, WP_MEM_E2E_STATE: server.state },
+                stdio: 'pipe',
+            }
+        );
+
+    // 1. Blank explicit home with no readable children is omitted (distinguished from an authored home).
+    const blankHomeId = await site.createPage('Blank Handbook 496', '');
+    await site.post(`/wp-mem/v1/wiki/pages/${blankHomeId}/home`, { enabled: true });
+
+    await site.open(page, 'home');
+    await expect(page.locator('#wm-sidebar [data-wm-action="wiki-home"]')).toHaveCount(0);
+
+    // 2. One authored explicit handbook opens its actual home (#/read/{id}), works from old #/wiki bookmarks,
+    //    and integrates with Favorites pins without duplicates.
+    const engHomeId = await site.createPage('Engineering Handbook', '<p>Welcome to the engineering handbook.</p>');
+    const dailyNotesId = await site.createPage('Daily Notes', '<p>Ordinary personal/shared notes.</p>');
+    await site.open(page, `read/${engHomeId}`);
+    const engShortcut = page.locator(`#wm-sidebar [data-wm-action="wiki-home"][data-wiki-home-id="${engHomeId}"]`);
+    await test.step('A pin saved during a wiki conversion survives the older tree response (#496)', async () => {
+        await expect(treeRow(page, 'Daily Notes')).toBeVisible();
+        const delayedTree = await holdNextTreeResponse(page);
+        await page.locator('#wm-page-actions [data-wp-mem-wiki-home-toggle="enable"]').click();
+        await delayedTree.captured;
+        const favorite = sidebarPanel(page, 'Favorites').locator(`[data-wm-action="read-${dailyNotesId}"]`);
+        try {
+            await page.getByRole('button', { name: 'Add to favorites — Daily Notes' }).click();
+            await expect(favorite).toBeVisible();
+        } finally {
+            delayedTree.release();
+        }
+        await expect(engShortcut).toBeVisible();
+        await expect(favorite).toBeVisible();
+        await sidebarPanel(page, 'Favorites').getByRole('button', { name: 'Unpin Daily Notes' }).click();
+        await expect(favorite).toHaveCount(0);
+    });
+    await expect(engShortcut).toContainText('Engineering Handbook');
+    await page.locator('#wm-sidebar [data-wm-action="home"]').click();
+    await expect(page).toHaveURL(/#\/home$/);
+    await engShortcut.click();
+    await expect(page).toHaveURL(new RegExp(`#/read/${engHomeId}$`));
+    await expect(page.locator('#wm-content article h1')).toHaveText('Engineering Handbook');
+
+    // Old #/wiki bookmark directs reader to the actual readable handbook home.
+    await site.open(page, 'wiki');
+    await page.locator('[data-wp-mem-wiki-index]').getByRole('button', { name: 'Open Engineering Handbook' }).click();
+    await expect(page).toHaveURL(new RegExp(`#/read/${engHomeId}$`));
+
+    // Help reflects the active readable handbook.
+    await page.locator('#wm-sidebar [data-wm-action="help"]').click();
+    const helpDialog = page.getByRole('dialog', { name: 'Workspace help' });
+    await helpDialog.getByRole('searchbox', { name: 'Filter help' }).fill('wiki');
+    await expect(helpDialog).toContainText('Open a readable handbook from the sidebar below Inbox');
+    await page.keyboard.press('Escape');
+
+    // Pinning Engineering Handbook moves it into Favorites and avoids duplicating the shortcut in .wm-nav.
+    await engShortcut.focus();
+    const toolbarToggle = page.locator('#wm-toggle');
+    await toolbarToggle.focus();
+    // Trigger the real pin request while keyboard focus stays on a different control.
+    await page.getByRole('button', { name: 'Pin to favorites', exact: true }).evaluate((button) => button.click());
+    await expect(sidebarPanel(page, 'Favorites').locator(`[data-wm-action="read-${engHomeId}"]`)).toBeVisible();
+    await expect(page.locator(`#wm-sidebar [data-wm-action="wiki-home"][data-wiki-home-id="${engHomeId}"]`)).toHaveCount(0);
+    await expect(toolbarToggle).toBeFocused();
+
+    // Unpinning returns the shortcut cleanly to .wm-nav.
+    await page.getByRole('button', { name: 'Unpin from favorites', exact: true }).click();
+    await expect(page.locator(`#wm-sidebar [data-wm-action="wiki-home"][data-wiki-home-id="${engHomeId}"]`)).toBeVisible();
+
+    // Rename immediately reflects in the sidebar shortcut on refresh.
+    await site.post(`/wp/v2/pages/${engHomeId}`, { title: 'Platform Handbook' });
+    await site.open(page, 'home');
+    const renamedShortcut = page.locator(`#wm-sidebar [data-wm-action="wiki-home"][data-wiki-home-id="${engHomeId}"]`);
+    await expect(renamedShortcut).toContainText('Platform Handbook');
+
+    // Keyboard focus recovery: when a focused wiki shortcut disappears on a live /tree refresh,
+    // focus moves cleanly to a usable sidebar control (Inbox) rather than dropping to document.body.
+    await site.open(page, `read/${engHomeId}`);
+    const focusShortcut = page.locator(`#wm-sidebar [data-wm-action="wiki-home"][data-wiki-home-id="${engHomeId}"]`);
+    await expect(focusShortcut).toBeVisible();
+    let dropShortcut = false;
+    await page.route(
+        isTreeRequest,
+        async (route) => {
+            const response = await route.fetch();
+            if (!dropShortcut) {
+                await route.fulfill({ response });
+                return;
+            }
+            const json = await response.json();
+            json.wikiHomes = [];
+            await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(json) });
+        }
+    );
+    await focusShortcut.focus();
+    await expect(focusShortcut).toBeFocused();
+    dropShortcut = true;
+    // Pressing Ctrl+Shift+U opens Inbox and triggers tree.retry() while the sidebar stays mounted.
+    await page.keyboard.press('Control+Shift+U');
+    await expect(page.locator(`#wm-sidebar [data-wm-action="wiki-home"][data-wiki-home-id="${engHomeId}"]`)).toHaveCount(0);
+    const activeTagAfterDrop = await page.evaluate(() => ({
+        tag: document.activeElement?.tagName,
+        action: document.activeElement?.dataset?.wmAction || '',
+    }));
+    expect(activeTagAfterDrop.tag).toBe('BUTTON');
+    expect(['inbox', 'home']).toContain(activeTagAfterDrop.action);
+    dropShortcut = false;
+
+    // Trash removes the shortcut; restoring brings it back.
+    runSitePhp(`wp_trash_post(${engHomeId});`);
+    await site.open(page, 'home');
+    await expect(page.locator('#wm-sidebar [data-wm-action="wiki-home"]')).toHaveCount(0);
+
+    runSitePhp(`wp_untrash_post(${engHomeId});`);
+    await site.post(`/wp/v2/pages/${engHomeId}`, {
+        status: 'publish',
+        meta: { _wp_mem_explicit_public: true },
+    });
+    await site.open(page, 'home');
+    await expect(page.locator(`#wm-sidebar [data-wm-action="wiki-home"][data-wiki-home-id="${engHomeId}"]`)).toBeVisible();
+
+    // 3. Two handbooks (one public, one private) + restricted reader grant, pinning, and revocation.
+    const secHomeId = await site.createPage('Security Handbook', '<p>Private security handbook.</p>', {
+        status: 'private',
+    });
+    await site.post(`/wp-mem/v1/wiki/pages/${secHomeId}/home`, { enabled: true });
+
+    await site.open(page, 'home');
+    const wikisPanel = sidebarPanel(page, 'Wikis');
+    await expect(wikisPanel).toBeVisible();
+    await expect(wikisPanel.locator('[data-wm-action="wiki-home"]')).toHaveCount(2);
+    await expect(wikisPanel).toContainText('Platform Handbook');
+    await expect(wikisPanel).toContainText('Security Handbook');
+
+    // Admin empty-search recovery lists both handbooks without duplicates and opens the chosen home.
+    await page.locator('#wm-sidebar [data-wm-action="search"]').click();
+    const adminSearchDialog = page.getByRole('dialog', { name: 'Search workspace' });
+    await adminSearchDialog.getByRole('searchbox', { name: 'Search' }).fill('unmatched496twohomes');
+    const adminMenu = adminSearchDialog.getByRole('menu', { name: 'Results and actions' });
+    await expect(adminMenu.getByRole('menuitem', { name: 'Open Platform Handbook' })).toHaveCount(1);
+    await expect(adminMenu.getByRole('menuitem', { name: 'Open Security Handbook' })).toHaveCount(1);
+    await adminMenu.getByRole('menuitem', { name: 'Open Security Handbook' }).click();
+    await expect(page).toHaveURL(new RegExp(`#/read/${secHomeId}$`));
+
+    // Pinning the other home moves the focused handbook out of the panel and back.
+    await expect(page.locator('#wm-content article h1')).toHaveText('Security Handbook');
+    await engShortcut.focus();
+    await page.getByRole('button', { name: 'Pin to favorites', exact: true }).evaluate((button) => button.click());
+    await expect(page.locator('#wm-sidebar .wm-nav [data-wm-action="wiki-home"]')).toBeVisible();
+    await expect(engShortcut).toBeFocused();
+    await page.getByRole('button', { name: 'Unpin from favorites', exact: true }).evaluate((button) => button.click());
+    await expect(wikisPanel.locator('[data-wm-action="wiki-home"]')).toHaveCount(2);
+    await expect(engShortcut).toBeFocused();
+
+    // Pinning the focused shortcut itself should leave focus on the remaining handbook.
+    await wikisPanel.locator(`[data-wiki-home-id="${secHomeId}"]`).focus();
+    await page.getByRole('button', { name: 'Pin to favorites', exact: true }).evaluate((button) => button.click());
+    await expect(page.locator('#wm-sidebar .wm-nav [data-wm-action="wiki-home"]')).toBeVisible();
+    await expect(engShortcut).toBeFocused();
+    await page.getByRole('button', { name: 'Unpin from favorites', exact: true }).evaluate((button) => button.click());
+    await expect(wikisPanel.locator('[data-wm-action="wiki-home"]')).toHaveCount(2);
+    await expect(engShortcut).toBeFocused();
+
+    // Restricted reader before grant: sees only Platform Handbook (never Security Handbook) and keeps own Favorites.
+    const readerPage = await site.login('reader');
+    const readerUsers = await site.api('GET', '/wp/v2/users?search=reader&context=edit');
+    const readerUser = readerUsers.find((u) => u.slug === 'reader' || u.username === 'reader');
+    expect(readerUser).toBeTruthy();
+
+    await site.open(readerPage, `read/${dailyNotesId}`);
+    await readerPage.getByRole('button', { name: 'Pin to favorites', exact: true }).click();
+    await expect(sidebarPanel(readerPage, 'Favorites').locator(`[data-wm-action="read-${dailyNotesId}"]`)).toBeVisible();
+    await expect(readerPage.locator('#wm-sidebar [data-wm-action="wiki-home"]')).toHaveCount(1);
+    await expect(readerPage.locator(`#wm-sidebar [data-wm-action="wiki-home"][data-wiki-home-id="${engHomeId}"]`)).toBeVisible();
+    await expect(readerPage.locator('#wm-sidebar')).not.toContainText('Security Handbook');
+
+    // Grant reader access to Security Handbook -> reader sees both under Wikis and pins Security Handbook without duplicates.
+    const grantRes = await site.post(`/wp-mem/v1/sharing/pages/${secHomeId}/grants`, {
+        user_id: readerUser.id,
+        level: 'view',
+    });
+    const grantId = (grantRes.grants || []).find((g) => g.userId === readerUser.id)?.id;
+    expect(grantId).toBeTruthy();
+
+    // Revisit the old bookmark in the same workspace, with the pre-grant tree still cached.
+    const openWikiBookmark = async () => {
+        await readerPage.locator('#wm-sidebar [data-wm-action="home"]').click();
+        await expect(readerPage).toHaveURL(/#\/home$/);
+        await readerPage.evaluate(() => { window.location.hash = '#/wiki'; });
+    };
+    const bookmark = readerPage.locator('[data-wp-mem-wiki-index]');
+    await openWikiBookmark();
+    await expect(bookmark.getByRole('button', { name: 'Open Security Handbook' })).toBeVisible();
+    await expect(bookmark.getByRole('button', { name: 'Open Platform Handbook' })).toBeVisible();
+    await expect(sidebarPanel(readerPage, 'Wikis').locator('[data-wm-action="wiki-home"]')).toHaveCount(2);
+
+    await site.open(readerPage, 'home');
+    await expect(sidebarPanel(readerPage, 'Wikis').locator('[data-wm-action="wiki-home"]')).toHaveCount(2);
+    await sidebarPanel(readerPage, 'Wikis').locator(`[data-wiki-home-id="${secHomeId}"]`).click();
+    await expect(readerPage).toHaveURL(new RegExp(`#/read/${secHomeId}$`));
+    await readerPage.getByRole('button', { name: 'Pin to favorites', exact: true }).click();
+    await expect(sidebarPanel(readerPage, 'Favorites').locator(`[data-wm-action="read-${dailyNotesId}"]`)).toBeVisible();
+    await expect(sidebarPanel(readerPage, 'Favorites').locator(`[data-wm-action="read-${secHomeId}"]`)).toBeVisible();
+    // Only Platform Handbook stays as the single unpinned shortcut (no duplicate Security Handbook).
+    await expect(readerPage.locator('#wm-sidebar [data-wm-action="wiki-home"]')).toHaveCount(1);
+    await expect(readerPage.locator(`#wm-sidebar [data-wm-action="wiki-home"][data-wiki-home-id="${engHomeId}"]`)).toBeVisible();
+
+    // Revoke reader's grant to Security Handbook -> disappears everywhere, Daily Notes pin preserved, zero leaks.
+    await site.api('DELETE', `/wp-mem/v1/sharing/pages/${secHomeId}/grants/${grantId}`);
+    await openWikiBookmark();
+    await expect(bookmark.getByRole('button', { name: 'Open Platform Handbook' })).toBeVisible();
+    await expect(bookmark).not.toContainText('Security Handbook');
+    await expect(sidebarPanel(readerPage, 'Favorites').locator(`[data-wm-action="read-${dailyNotesId}"]`)).toBeVisible();
+    await expect(readerPage.locator('#wm-sidebar')).not.toContainText('Security Handbook');
+    await site.open(readerPage, 'home');
+    await expect(sidebarPanel(readerPage, 'Favorites').locator(`[data-wm-action="read-${dailyNotesId}"]`)).toBeVisible();
+    await expect(sidebarPanel(readerPage, 'Favorites').locator(`[data-wm-action="read-${secHomeId}"]`)).toHaveCount(0);
+    await expect(readerPage.locator('#wm-sidebar [data-wm-action="wiki-home"]')).toHaveCount(1);
+    await expect(readerPage.locator('#wm-sidebar')).not.toContainText('Security Handbook');
+
+    // Search recovery never discloses Security Handbook and ignores stale wiki home suggestions.
+    await readerPage.locator('#wm-sidebar [data-wm-action="search"]').click();
+    const readerSearch = readerPage.getByRole('dialog', { name: 'Search workspace' });
+    await readerSearch.getByRole('searchbox', { name: 'Search' }).fill('unmatched496revoked');
+    const readerMenu = readerSearch.getByRole('menu', { name: 'Results and actions' });
+    await expect(readerMenu.getByRole('menuitem', { name: 'Open Platform Handbook' })).toHaveCount(1);
+    await expect(readerMenu).not.toContainText('Security Handbook');
+
+    // Undo the last shared handbook. The reader still has ordinary pages available.
+    await site.open(page, `read/${engHomeId}`);
+    await page.locator('#wm-page-actions [data-wp-mem-wiki-home-toggle="disable"]').click();
+    await expect(engShortcut).toHaveCount(0);
+    await site.open(readerPage, 'home');
+    await expect(readerPage.locator('#wm-sidebar [data-wm-action="wiki-home"]')).toHaveCount(0);
+    await readerPage.route(
+        (url) => decodeURIComponent(url.href).includes('/wp-mem/v1/search') && decodeURIComponent(url.href).includes('stale496'),
+        async (route) => {
+            await route.fulfill({
+                status: 200,
+                contentType: 'application/json',
+                body: JSON.stringify({
+                    query: 'stale496',
+                    filters: { type: 'all', author: 0, from: '', to: '' },
+                    total: 0,
+                    limit: 25,
+                    offset: 0,
+                    hasMore: false,
+                    results: [],
+                    authors: [],
+                    recovery: {
+                        reason: 'query_no_match',
+                        accessibleCount: 2,
+                        message: 'No matching pages.',
+                        wikiHomes: [],
+                        suggestions: [
+                            { id: `browse-wiki-home:${secHomeId}`, pageId: secHomeId, label: 'Open Security Handbook', ability: 'wp-mem/get-document' },
+                            { id: 'help', label: 'Open Workspace help', ability: 'wp-mem/get-workspace-help' },
+                        ],
+                        suggestedPages: [],
+                    },
+                }),
+            });
+        }
+    );
+    await readerPage.locator('#wm-sidebar [data-wm-action="search"]').click();
+    await readerSearch.getByRole('searchbox', { name: 'Search' }).fill('stale496');
+    await expect(readerMenu.getByRole('menuitem', { name: 'Open Workspace help' })).toBeVisible();
+    await expect(readerMenu.getByRole('menuitem', { name: /Security Handbook/i })).toHaveCount(0);
 });
