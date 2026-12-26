@@ -74,7 +74,7 @@ export function Wiki() {
         revision
     );
     const [notes, setNotes] = useState({});
-    const [selectedRoot, setSelectedRoot] = useState('0');
+    const [rootDraft, setRootDraft] = useState(null);
     const [busyKey, setBusyKey] = useState('');
     const [feedback, setFeedback] = useState('');
     const containerRef = useRef();
@@ -85,7 +85,6 @@ export function Wiki() {
 
     useEffect(() => {
         if (!data) return;
-        setSelectedRoot(String(data.rootPageId || 0));
         setNotes((prev) => {
             const next = { ...prev };
             for (const { key } of visibleWikiSections(data)) {
@@ -124,6 +123,7 @@ export function Wiki() {
     const empty = wikiEmptyNotice(data, open);
     const sections = visibleWikiSections(data);
     const homeChoices = wikiHomeOptions(data.homes);
+    const selectedRoot = rootDraft ?? String(data.configuredRootPageId || 0);
     const nestedHomes = Array.isArray(data.nestedHomes) ? data.nestedHomes : [];
     const pages = (tree.data?.pages || []).filter((item) => item.postType !== 'post');
     const rootOptions = [
@@ -141,6 +141,7 @@ export function Wiki() {
         try {
             const nextRootId = Number(selectedRoot || 0);
             const result = await post(app, '/wiki/root', { root_page_id: nextRootId });
+            setRootDraft(null);
             setActiveHomeId(0);
             if (result?.index) {
                 index.update(() => result.index);
@@ -220,7 +221,7 @@ export function Wiki() {
                             label="Wiki root page"
                             value={selectedRoot}
                             options={rootOptions}
-                            onChange={setSelectedRoot}
+                            onChange={setRootDraft}
                             disabled={busyKey === 'root'}
                             __next40pxDefaultSize
                             __nextHasNoMarginBottom

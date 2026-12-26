@@ -247,6 +247,54 @@ test('#38 wikiHomeOptions formats readable homes for selection', () => {
     );
 });
 
+test('#38 browsing another home and clearing the site root keep the configured and displayed IDs distinct', () => {
+    const result = runPhpWikiScenario(`
+        class WP_REST_Request {
+            public function get_param($key) { return 0; }
+        }
+        function rest_ensure_response($data) { return $data; }
+        add_page(10, 'Company', ['post_status' => 'private']);
+        add_page(20, 'Engineering');
+        add_page(21, 'Getting started', ['post_parent' => 20]);
+        update_option('wp_mem_wiki_root_page_id', 10);
+        update_post_meta(20, '_wp_mem_wiki_home', 1);
+        $scoped = WP_Mem_Feature_38_Wiki::build_index(20);
+        $reader = WP_Mem_Feature_38_Wiki::build_index(0, 3);
+        $clear = WP_Mem_Feature_38_Wiki::rest_set_root(new WP_REST_Request());
+        echo json_encode([
+            'scoped' => [$scoped['rootPageId'], $scoped['configuredRootPageId'] ?? null],
+            'reader' => [$reader['rootPageId'], $reader['configuredRootPageId'] ?? null],
+            'stored' => WP_Mem_Feature_38_Wiki::get_root_page_id(),
+            'cleared' => $clear['index'],
+            'fresh' => WP_Mem_Feature_38_Wiki::build_index(),
+        ]);
+    `);
+    assert.deepEqual(result.scoped, [20, 10]);
+    assert.deepEqual(result.reader, [20, 0]);
+    assert.equal(result.stored, 0);
+    assert.equal(result.cleared.configuredRootPageId, 0);
+    assert.equal(result.cleared.rootPageId, 20);
+    assert.equal(result.cleared.totalPages, 1);
+    assert.deepEqual(result.cleared, result.fresh);
+});
+
+test('#38 only wp-admin keeps hidden containers ready for dynamically added wiki sections', () => {
+    const result = runPhpWikiScenario(`
+        function esc_html_e($s) { echo $s; }
+        function esc_html($s) { return $s; }
+        function esc_attr($s) { return $s; }
+        $empty = WP_Mem_Feature_38_Wiki::empty_index();
+        echo json_encode([
+            'admin' => WP_Mem_Feature_38_Wiki::render_index_markup($empty, true),
+            'shortcode' => WP_Mem_Feature_38_Wiki::render_index_markup($empty),
+        ]);
+    `);
+    for (const selector of ['data-wp-mem-wiki-nested-homes', 'data-wp-mem-wiki-section="uncategorized"']) {
+        assert.match(result.admin, new RegExp(`<section[^>]*${selector}[^>]* hidden`));
+        assert.ok(!result.shortcode.includes(selector));
+    }
+});
+
 test('#38 PHP multi-home storage, automatic membership, repeated actions, and metadata preservation', () => {
     const result = runPhpWikiScenario(`
         add_page(10, 'Alpha Handbook', ['post_content' => '<!-- wp:paragraph --><p>Intro</p><!-- /wp:paragraph -->', 'post_author' => 2]);

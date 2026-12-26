@@ -208,6 +208,20 @@ export async function runWikiHomesScenario({ page, site, readerPage, readerUser,
     await expect(page.locator('[data-wp-mem-wiki-home-index]')).toHaveCount(0);
     await expect(page.locator('.wp-mem-wiki-embedded-index')).toHaveCount(1);
 
+    const pattern = await site.post('/wp/v2/blocks', {
+        title: 'Synced wiki index',
+        status: 'publish',
+        content: '<!-- wp:shortcode -->[wp_mem_wiki_index]<!-- /wp:shortcode -->',
+    });
+    await site.post(`/wp/v2/pages/${embeddedHomeId}`, {
+        content: `<!-- wp:block {"ref":${pattern.id}} /-->`,
+    });
+    const syncedDoc = await site.api('GET', `/wp-mem/v1/document/${embeddedHomeId}`);
+    expect(syncedDoc.wiki.hasEmbeddedIndex).toBe(true);
+    await site.open(page, `read/${embeddedHomeId}`);
+    await expect(page.locator('.wp-mem-wiki-embedded-index')).toContainText('Embedded Child Note');
+    await expect(page.locator('.wp-mem-wiki-embedded-index, [data-wp-mem-wiki-home-index]')).toHaveCount(1);
+
     // Clean up Alpha Handbook via Undo wiki and confirm child review metadata remains intact.
     await site.open(page, `read/${alphaId}`);
     await page.locator('#wm-page-actions [data-wp-mem-wiki-home-toggle="disable"]').click();

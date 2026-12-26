@@ -394,12 +394,21 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 		}
 
 		/**
-		 * Check whether a page's authored content already embeds the wiki index shortcode.
+		 * Detect an index in the viewer's rendered content, including synced patterns.
+		 * For operations that do not render a document, check the authored shortcode.
 		 *
-		 * @param WP_Post $page Page post object.
+		 * @param WP_Post     $page          Page post object.
+		 * @param string|null $rendered_html Rendered content, when available.
 		 * @return bool
 		 */
-		public static function has_embedded_index( WP_Post $page ) {
+		public static function has_embedded_index( WP_Post $page, $rendered_html = null ) {
+			if ( null !== $rendered_html ) {
+				if ( ! str_contains( $rendered_html, 'wp-mem-wiki-embedded-index' ) ) {
+					return false;
+				}
+				$tags = new WP_HTML_Tag_Processor( $rendered_html );
+				return $tags->next_tag( array( 'class_name' => 'wp-mem-wiki-embedded-index' ) );
+			}
 			return function_exists( 'has_shortcode' ) && has_shortcode( (string) $page->post_content, 'wp_mem_wiki_index' );
 		}
 
@@ -536,11 +545,12 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 		 * Return wiki membership, home status, and review context for the workspace document
 		 * reader without disclosing any inaccessible wiki home or ancestor.
 		 *
-		 * @param WP_Post $page    Readable page post.
-		 * @param int     $user_id Optional viewer user ID.
+		 * @param WP_Post     $page          Readable page post.
+		 * @param int         $user_id       Optional viewer user ID.
+		 * @param string|null $rendered_html Content rendered for this viewer, if available.
 		 * @return array<string, mixed>|null
 		 */
-		public static function get_page_review_context( WP_Post $page, $user_id = 0 ) {
+		public static function get_page_review_context( WP_Post $page, $user_id = 0, $rendered_html = null ) {
 			if ( 'page' !== $page->post_type || ! self::can_read_page( $page, $user_id ) ) {
 				return null;
 			}
@@ -551,7 +561,7 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 			$is_configured_root = $configured_root_id > 0 && (int) $page->ID === $configured_root_id;
 			$is_root            = $is_explicit_home || $is_configured_root;
 			$can_manage_home    = self::can_manage_wiki_home( (int) $page->ID, $resolved_user_id );
-			$has_embedded_index = self::has_embedded_index( $page );
+			$has_embedded_index = self::has_embedded_index( $page, $rendered_html );
 
 			$category      = self::sanitize_category( get_post_meta( $page->ID, self::META_CATEGORY, true ) );
 			$review_status = self::sanitize_review_status( get_post_meta( $page->ID, self::META_REVIEW_STATUS, true ) );
@@ -625,8 +635,10 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 		 * @return array<string, mixed>
 		 */
 		public static function empty_index( array $homes = array() ) {
+			$configured_id = self::get_root_page_id();
 			return array(
 				'rootPageId'           => 0,
+				'configuredRootPageId' => in_array( $configured_id, array_column( $homes, 'id' ), true ) ? $configured_id : 0,
 				'rootTitle'            => null,
 				'isExplicitHome'       => false,
 				'includeUncategorized' => false,
@@ -665,26 +677,9 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 			$readable_homes   = self::get_readable_homes( $resolved_user_id );
 			$empty_index      = self::empty_index( $readable_homes );
 
-			if ( $root_page_id > 0 ) {
-				$resolved_root_id = (int) $root_page_id;
-			} else {
-				$configured_id = self::get_root_page_id();
-				if ( $configured_id > 0 ) {
-					$configured_post = get_post( $configured_id );
-					if ( $configured_post instanceof WP_Post && self::can_read_page( $configured_post, $resolved_user_id ) ) {
-						$resolved_root_id = $configured_id;
-					} elseif ( ! empty( $readable_homes ) ) {
-						$resolved_root_id = (int) $readable_homes[0]['id'];
-					} else {
-						return self::empty_index( array() );
-					}
-				} elseif ( ! empty( $readable_homes ) ) {
-					$resolved_root_id = (int) $readable_homes[0]['id'];
-				} else {
-					return self::empty_index( array() );
-				}
-			}
-
+			// Discovery puts the configured root first when readable. Viewing another
+			// home or falling back to one must never change the saved setting.
+			$resolved_root_id = $root_page_id > 0 ? (int) $root_page_id : (int) ( $readable_homes[0]['id'] ?? 0 );
 			if ( $resolved_root_id <= 0 ) {
 				return $empty_index;
 			}
@@ -809,6 +804,7 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 
 			return array(
 				'rootPageId'           => $resolved_root_id,
+				'configuredRootPageId' => $empty_index['configuredRootPageId'],
 				'rootTitle'            => self::safe_page_title( $root_post ),
 				'isExplicitHome'       => $is_explicit_home,
 				'includeUncategorized' => $include_uncategorized,
@@ -1222,14 +1218,10 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 
 			update_option( self::OPTION_ROOT_PAGE_ID, $root_page_id );
 
-			$index = $root_page_id > 0
-				? self::build_index( $root_page_id )
-				: self::empty_index( self::get_readable_homes() );
-
 			return rest_ensure_response(
 				array(
 					'ok'    => true,
-					'index' => $index,
+					'index' => self::build_index(),
 				)
 			);
 		}
@@ -1493,7 +1485,6 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 				array(
 					'restBase'   => untrailingslashit( rest_url( self::REST_NAMESPACE . '/wiki' ) ),
 					'nonce'      => wp_create_nonce( 'wp_rest' ),
-					'rootPageId' => self::get_root_page_id(),
 					'i18n'       => array(
 						'verified'       => __( 'Verified', 'wp-mem' ),
 						'needsReview'    => __( 'Needs review', 'wp-mem' ),
@@ -1606,8 +1597,8 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 		 * Render the Team Wiki admin screen.
 		 */
 		public static function render_admin_page() {
-			$root_page_id = self::get_root_page_id();
-			$index        = self::build_index( $root_page_id );
+			$index        = self::build_index();
+			$root_page_id = $index['configuredRootPageId'];
 			$can_set_root = current_user_can( 'edit_pages' );
 
 			$accessible_pages = array();
@@ -1723,9 +1714,7 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 				return $content;
 			}
 
-			if ( self::has_embedded_index( $post )
-				|| false !== strpos( (string) $content, 'wp-mem-wiki-embedded-index' )
-				|| false !== strpos( (string) $content, 'wp-mem-wiki-summary' ) ) {
+			if ( self::has_embedded_index( $post, $content ) ) {
 				return $content;
 			}
 
@@ -1750,7 +1739,10 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 				'policies'  => __( 'Policies', 'wp-mem' ),
 				'decisions' => __( 'Decisions', 'wp-mem' ),
 			);
-			if ( ! empty( $index['includeUncategorized'] ) || ! empty( $index['sections']['uncategorized'] ) ) {
+			// The admin view refreshes in place, so retain hidden containers for optional sections.
+			$show_uncategorized = ! empty( $index['includeUncategorized'] ) || ! empty( $index['sections']['uncategorized'] );
+			$nested_homes       = $index['nestedHomes'] ?? array();
+			if ( $show_actions || $show_uncategorized ) {
 				$section_labels['uncategorized'] = __( 'Pages', 'wp-mem' );
 			}
 
@@ -1771,11 +1763,11 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 				</span>
 			</div>
 
-			<?php if ( ! empty( $index['nestedHomes'] ) && is_array( $index['nestedHomes'] ) ) : ?>
-				<section class="wp-mem-wiki-nested-homes" data-wp-mem-wiki-nested-homes style="margin-bottom:20px;">
+			<?php if ( $show_actions || $nested_homes ) : ?>
+				<section class="wp-mem-wiki-nested-homes" data-wp-mem-wiki-nested-homes style="margin-bottom:20px;"<?php echo $nested_homes ? '' : ' hidden'; ?>>
 					<h2><?php esc_html_e( 'Nested wikis', 'wp-mem' ); ?></h2>
 					<ul>
-						<?php foreach ( $index['nestedHomes'] as $nested ) : ?>
+						<?php foreach ( $nested_homes as $nested ) : ?>
 							<li data-wp-mem-wiki-nested-home="<?php echo esc_attr( (string) ( $nested['id'] ?? 0 ) ); ?>">
 								<a href="<?php echo esc_url( (string) ( $nested['url'] ?? '' ) ); ?>"><strong><?php echo esc_html( (string) ( $nested['title'] ?? '' ) ); ?></strong></a>
 							</li>
@@ -1785,7 +1777,7 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 			<?php endif; ?>
 
 			<?php foreach ( $section_labels as $section_key => $label ) : ?>
-				<section class="wp-mem-wiki-section" data-wp-mem-wiki-section="<?php echo esc_attr( $section_key ); ?>" style="margin-bottom:24px;">
+				<section class="wp-mem-wiki-section" data-wp-mem-wiki-section="<?php echo esc_attr( $section_key ); ?>" style="margin-bottom:24px;"<?php echo 'uncategorized' === $section_key && ! $show_uncategorized ? ' hidden' : ''; ?>>
 					<h2><?php echo esc_html( $label ); ?></h2>
 					<?php if ( empty( $index['sections'][ $section_key ] ) ) : ?>
 						<p class="description" data-wp-mem-wiki-empty><?php esc_html_e( 'No accessible pages in this section.', 'wp-mem' ); ?></p>

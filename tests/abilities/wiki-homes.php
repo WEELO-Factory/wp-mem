@@ -153,6 +153,11 @@ $alpha_doc_after = mcp_call( 'get-document', array( 'pageId' => $alpha_id ) );
 mcp_assert( true === $alpha_doc_after['wiki']['isHome'] && $alpha_id === $alpha_doc_after['wiki']['rootPageId'], '#38 (#492) get-document reflects active wiki home' );
 
 $alpha_index = mcp_call( 'get-wiki-index', array( 'rootPageId' => $alpha_id ) );
+mcp_assert( $legacy_root_id === ( $alpha_index['configuredRootPageId'] ?? null ) && $alpha_id === $alpha_index['rootPageId'], '#38 (#492) scoped index distinguishes the legacy setting from the displayed home' );
+$cleared = mcp_call( 'set-wiki-root', array( 'rootPageId' => 0 ) );
+mcp_assert( 0 === $cleared['index']['configuredRootPageId'] && $alpha_id === $cleared['index']['rootPageId'], '#38 (#492) clearing the saved root displays the first readable home' );
+mcp_assert( $cleared['index'] === mcp_call( 'get-wiki-index' ), '#38 (#492) clearing the root and reading the default index agree' );
+mcp_call( 'set-wiki-root', array( 'rootPageId' => $legacy_root_id ) );
 mcp_assert( true === $alpha_index['isExplicitHome'] && true === $alpha_index['includeUncategorized'], '#38 (#492) scoped get-wiki-index marks opted-in home' );
 mcp_assert( 3 === $alpha_index['totalPages'] && 1 === $alpha_index['countsByStatus']['verified'], '#38 (#492) opted-in home counts categorized and uncategorized descendants with optional review' );
 mcp_assert( array( $alpha_guide_id ) === array_column( $alpha_index['sections']['guides'], 'id' ), '#38 (#492) categorized guide preserved in guides section' );
@@ -283,6 +288,17 @@ mcp_assert(
 	&& 1 === substr_count( (string) $embedded_doc['html'], 'wp-mem-wiki-summary' ),
 	'#38 (#492) shortcode embeds index once in rendered HTML'
 );
+$pattern_id = wp_insert_post(
+	array(
+		'post_type'    => 'wp_block',
+		'post_title'   => 'Synced handbook index',
+		'post_status'  => 'publish',
+		'post_content' => '<!-- wp:shortcode -->[wp_mem_wiki_index]<!-- /wp:shortcode -->',
+	)
+);
+wp_update_post( array( 'ID' => $embedded_home_id, 'post_content' => sprintf( '<!-- wp:block {"ref":%d} /-->', $pattern_id ) ) );
+$synced_doc = mcp_call( 'get-document', array( 'pageId' => $embedded_home_id ) );
+mcp_assert( str_contains( $synced_doc['html'], 'wp-mem-wiki-embedded-index' ) && $synced_doc['wiki']['hasEmbeddedIndex'], '#38 (#492) a shortcode rendered in a synced pattern is detected for this reader' );
 
 // ---------------------------------------------------------------------------
 // 8. Denied writes & permission boundaries (configuration rights + page edit access)
