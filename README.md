@@ -1,17 +1,17 @@
 # wp-mem · Notion parity
 
-[wp-mem 0.0.17](https://github.com/WEELO-Factory/wp-mem/tree/30638b018416f4b4deb3495ebaf185eee31b0a2c) · 2026-12-26 15:41 UTC · [Refresh runs](https://github.com/WEELO-Factory/wp-mem/actions/workflows/parity.yml) · [History](https://github.com/WEELO-Factory/wp-mem/commits/parity/) · [Download interactive dashboard](https://github.com/WEELO-Factory/wp-mem/raw/refs/heads/parity/index.html)
+[wp-mem 0.0.17](https://github.com/WEELO-Factory/wp-mem/tree/30638b018416f4b4deb3495ebaf185eee31b0a2c) · 2026-12-26 15:42 UTC · [Refresh runs](https://github.com/WEELO-Factory/wp-mem/actions/workflows/parity.yml) · [History](https://github.com/WEELO-Factory/wp-mem/commits/parity/) · [Download interactive dashboard](https://github.com/WEELO-Factory/wp-mem/raw/refs/heads/parity/index.html)
 
-**88 of 326 verified** · 88 features tracked · 95 issues completed · 269/269 QA checks confirmed
+**88 of 326 verified** · 89 features tracked · 95 issues completed · 269/274 QA checks confirmed
 
 ![Parity status by scope, with exact counts in the following table](overview.svg)
 
 | Scope | Features | Verified | Needs QA | Open | Gap | Untracked |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| All features | 326 | **88** | 0 | 0 | 0 | 238 |
+| All features | 326 | **88** | 0 | 1 | 0 | 237 |
 | Launch | 88 | **88** | 0 | 0 | 0 | 0 |
 | Must-have | 73 | **73** | 0 | 0 | 0 | 0 |
-| Nice-to-have | 185 | **0** | 0 | 0 | 0 | 185 |
+| Nice-to-have | 185 | **0** | 0 | 1 | 0 | 184 |
 | Settings & admin | 68 | **15** | 0 | 0 | 0 | 53 |
 
 Launch combines must-haves and launch settings. It overlaps the other groups. **88/88 launch features verified.** [Browse launch settings](#launch-queue) · [Must-haves](#must-have--73) · [Full catalog](https://github.com/WEELO-Factory/wp-mem/blob/main/FEATURES.md)
@@ -240,7 +240,7 @@ Every launch feature has an issue.
 </details>
 
 <details>
-<summary><strong>Coordination and publishing</strong> · 0/17 verified · 0 tracked</summary>
+<summary><strong>Coordination and publishing</strong> · 0/17 verified · 1 tracked</summary>
 
 | Notion | Feature | Status | WP core | Tests passed | QA checks | GitHub |
 | --- | --- | --- | --- | ---: | ---: | --- |
@@ -250,7 +250,7 @@ Every launch feature has an issue.
 | [245](https://www.notion.com/product/all-features#feature-1XFhzaScbvFxjJxizSyFzD) | Set a reminder on a date or mention | Untracked | [No](https://wordpress.org/documentation/article/settings-general-screen/) | — | — | [Create issue](https://github.com/WEELO-Factory/wp-mem/issues/new?title=Add+Set+a+reminder+on+a+date+or+mention&body=%5BNotion+245+%E2%80%94+Set+a+reminder+on+a+date+or+mention%5D%28https%3A%2F%2Fwww.notion.com%2Fproduct%2Fall-features%23feature-1XFhzaScbvFxjJxizSyFzD%29%0A%0AAdds+timed+follow-up+beyond+due+dates+and+calendar+views.%0A%0A%23%23+Acceptance+criteria%0A%0A-+%5B+%5D+Set+a+reminder+on+a+date+or+mention%0A-+%5B+%5D+Compare+with+Notion+and+record+any+differences+in+a+comment.) |
 | [247](https://www.notion.com/product/all-features#feature-2T142Ws2r3iU09qaKbZ2JR) | Ask for permission from a restricted page | Untracked | [No](https://wordpress.org/documentation/article/content-visibility-block-editor/) | — | — | [Create issue](https://github.com/WEELO-Factory/wp-mem/issues/new?title=Add+Ask+for+permission+from+a+restricted+page&body=%5BNotion+247+%E2%80%94+Ask+for+permission+from+a+restricted+page%5D%28https%3A%2F%2Fwww.notion.com%2Fproduct%2Fall-features%23feature-2T142Ws2r3iU09qaKbZ2JR%29%0A%0AOwners+can+invite+specific+collaborators+before+an+approval+workflow+exists.%0A%0A%23%23+Acceptance+criteria%0A%0A-+%5B+%5D+Ask+for+permission+from+a+restricted+page%0A-+%5B+%5D+Compare+with+Notion+and+record+any+differences+in+a+comment.) |
 | [216](https://www.notion.com/product/all-features#feature-2XOHRrVnrBevmkruh3evuN) | Inspect readership for an individual page | Untracked | [No](https://wordpress.org/documentation/article/dashboard-screen/) | — | — | [Create issue](https://github.com/WEELO-Factory/wp-mem/issues/new?title=Add+Inspect+readership+for+an+individual+page&body=%5BNotion+216+%E2%80%94+Inspect+readership+for+an+individual+page%5D%28https%3A%2F%2Fwww.notion.com%2Fproduct%2Fall-features%23feature-2XOHRrVnrBevmkruh3evuN%29%0A%0AUseful+to+authors+evaluating+reach+after+publication.%0A%0A%23%23+Acceptance+criteria%0A%0A-+%5B+%5D+Inspect+readership+for+an+individual+page%0A-+%5B+%5D+Compare+with+Notion+and+record+any+differences+in+a+comment.) |
-| [225](https://www.notion.com/product/all-features#feature-Qo1nyXPvaz6XvGivJAKwZ) | Mark a wiki page as reviewed and current | Untracked | [No](https://github.com/WordPress/WordPress/blob/7.2/wp-includes/post.php) | — | — | [Create issue](https://github.com/WEELO-Factory/wp-mem/issues/new?title=Add+Mark+a+wiki+page+as+reviewed+and+current&body=%5BNotion+225+%E2%80%94+Mark+a+wiki+page+as+reviewed+and+current%5D%28https%3A%2F%2Fwww.notion.com%2Fproduct%2Fall-features%23feature-Qo1nyXPvaz6XvGivJAKwZ%29%0A%0AAn+editorial+workflow+for+teams+maintaining+an+established+handbook.%0A%0A%23%23+Acceptance+criteria%0A%0A-+%5B+%5D+Mark+a+wiki+page+as+reviewed+and+current%0A-+%5B+%5D+Compare+with+Notion+and+record+any+differences+in+a+comment.) |
+| [225](https://www.notion.com/product/all-features#feature-Qo1nyXPvaz6XvGivJAKwZ) | Mark a wiki page as reviewed and current | Open | [No](https://github.com/WordPress/WordPress/blob/7.2/wp-includes/post.php) | — | 0/5 | [#495](https://github.com/WEELO-Factory/wp-mem/issues/495) |
 | [295](https://www.notion.com/product/all-features#feature-42AsCgEBk9RNdmsAaiaJz4) | Organize departments into team spaces | Untracked | [No](https://developer.wordpress.org/advanced-administration/multisite/create-network/) | — | — | [Create issue](https://github.com/WEELO-Factory/wp-mem/issues/new?title=Add+Organize+departments+into+team+spaces&body=%5BNotion+295+%E2%80%94+Organize+departments+into+team+spaces%5D%28https%3A%2F%2Fwww.notion.com%2Fproduct%2Fall-features%23feature-42AsCgEBk9RNdmsAaiaJz4%29%0A%0ASmall+groups+can+start+with+one+shared+workspace+and+nested+pages.%0A%0A%23%23+Acceptance+criteria%0A%0A-+%5B+%5D+Organize+departments+into+team+spaces%0A-+%5B+%5D+Compare+with+Notion+and+record+any+differences+in+a+comment.) |
 | [159](https://www.notion.com/product/all-features#feature-1vDzQCYclNEUuK9Ld028WO) | Browse a dedicated personal page library | Untracked | [Partial](https://wordpress.org/documentation/article/pages-screen/) | — | — | [Create issue](https://github.com/WEELO-Factory/wp-mem/issues/new?title=Extend+Browse+a+dedicated+personal+page+library&body=%5BNotion+159+%E2%80%94+Browse+a+dedicated+personal+page+library%5D%28https%3A%2F%2Fwww.notion.com%2Fproduct%2Fall-features%23feature-1vDzQCYclNEUuK9Ld028WO%29%0A%0AThe+private+sidebar+area+already+gives+personal+pages+a+home.%0A%0A%23%23+Acceptance+criteria%0A%0A-+%5B+%5D+Browse+a+dedicated+personal+page+library%0A-+%5B+%5D+Compare+with+Notion+and+record+any+differences+in+a+comment.) |
 | [324](https://www.notion.com/product/all-features#feature-5uzaFbo7Ab0Y2xSwGmMvTU) | Move between multiple workspaces | Untracked | [No](https://developer.wordpress.org/advanced-administration/multisite/create-network/) | — | — | [Create issue](https://github.com/WEELO-Factory/wp-mem/issues/new?title=Add+Move+between+multiple+workspaces&body=%5BNotion+324+%E2%80%94+Move+between+multiple+workspaces%5D%28https%3A%2F%2Fwww.notion.com%2Fproduct%2Fall-features%23feature-5uzaFbo7Ab0Y2xSwGmMvTU%29%0A%0AA+switcher+becomes+valuable+for+people+who+belong+to+several+installations+or+teams.%0A%0A%23%23+Acceptance+criteria%0A%0A-+%5B+%5D+Move+between+multiple+workspaces%0A-+%5B+%5D+Compare+with+Notion+and+record+any+differences+in+a+comment.) |
