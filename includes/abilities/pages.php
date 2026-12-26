@@ -1742,7 +1742,7 @@ function wp_mem_mcp_pages_document_output_schema(): array {
 		),
 		'wiki'              => array(
 			'type'        => array( 'object', 'null' ),
-			'description' => 'Wiki membership and review metadata when the page belongs to a readable wiki or carries review status, otherwise null.',
+			'description' => 'Wiki home status (isHome, isLegacyRoot, canManageHome, hasEmbeddedIndex), readable wiki membership, and optional review metadata when the page is a wiki home, belongs to a readable wiki, carries review metadata, or can be turned into a wiki by the caller; otherwise null. Never discloses restricted homes.',
 		),
 		'parentId'          => array( 'type' => 'integer', 'minimum' => 0, 'description' => 'Readable immediate parent page ID, or 0.' ),
 		'menuOrder'         => array( 'type' => 'integer', 'description' => 'Sibling ordering index.' ),

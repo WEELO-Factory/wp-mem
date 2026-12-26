@@ -1,5 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { test, expect, openAccountDialog, openAccountMenu, openAndFocusDialog } from './fixtures.mjs';
+import { runWikiHomesScenario } from './wiki-homes-492.mjs';
 
 function sidebarPanel(page, title) {
     return page
@@ -3456,6 +3457,51 @@ test('#38 configures a wiki root and displays categorized pages by section with 
     await expect(root.locator('[data-wp-mem-wiki-total]')).toHaveText('3');
     await expect(guides.locator(`[data-wp-mem-wiki-row="${guideId}"]`)).toBeVisible();
     await expect(decisions.locator(`[data-wp-mem-wiki-row="${decisionId}"]`)).toBeVisible();
+
+    // Saving a different root without reloading must replace the entire admin index.
+    const handbook = await site.createPage('Design');
+    const notes = await site.createPage('Design notes', '', { parent: handbook });
+    const nested = await site.createPage('Typography', '', { parent: handbook });
+    for (const id of [handbook, nested]) {
+        await site.post(`/wp-mem/v1/wiki/pages/${id}/home`, { enabled: true });
+    }
+    await page.reload();
+    const selectRoot = async (id) => {
+        await root.locator('#wp-mem-wiki-root-select').selectOption(String(id));
+        await root.getByRole('button', { name: 'Save wiki root' }).click();
+        await expect(root).toHaveAttribute('data-root-page-id', String(id));
+    };
+    const unclassified = root.locator('[data-wp-mem-wiki-section="uncategorized"]');
+    const nestedLink = root.locator('[data-wp-mem-wiki-nested-homes] a');
+    await selectRoot(handbook);
+    await expect(unclassified.locator(`[data-wp-mem-wiki-row="${notes}"]`)).toBeVisible();
+    await expect(nestedLink).toHaveText('Typography');
+    await site.post(`/wp-mem/v1/wiki/pages/${nested}/home`, { enabled: false });
+    await unclassified.locator(`[data-wp-mem-wiki-row="${notes}"] [data-wp-mem-wiki-action="verified"]`).click();
+    await expect(root.locator('[data-wp-mem-wiki-verified]')).toHaveText('1');
+    await expect(nestedLink).toHaveCount(0);
+    await selectRoot(rootId);
+    await expect(unclassified).toBeHidden();
+    await expect(root.locator(`[data-wp-mem-wiki-row="${notes}"]`)).toHaveCount(0);
+
+    // The site root picker is independent of the displayed wiki. Clearing it
+    // should display the same fallback as opening the workspace again.
+    await site.open(page, 'wiki');
+    const homePicker = root.getByLabel('Wiki home', { exact: true });
+    const rootPicker = root.getByLabel('Wiki root page', { exact: true });
+    await homePicker.selectOption(String(handbook));
+    await expect(root).toHaveAttribute('data-root-page-id', String(handbook));
+    await expect(rootPicker).toHaveValue(String(rootId));
+    await site.open(page, 'wiki');
+    await rootPicker.selectOption('0');
+    await root.getByRole('button', { name: 'Save wiki root' }).click();
+    await expect(root.locator('[data-wp-mem-wiki-feedback]')).toHaveText('Wiki root updated.');
+    await expect(root).toHaveAttribute('data-root-page-id', String(handbook));
+    await expect(rootPicker).toHaveValue('0');
+    await expect(unclassified.locator(`[data-wp-mem-wiki-row="${notes}"]`)).toHaveText(/Design notes/);
+    await site.open(page, 'wiki');
+    await expect(root).toHaveAttribute('data-root-page-id', String(handbook));
+    await expect(rootPicker).toHaveValue('0');
 });
 
 test('#38 updates wiki review status, reviewer metadata, and notes across Team Wiki and page editor', async ({
@@ -3917,6 +3963,7 @@ test('#38 aligns wiki visibility and offers search without changing an inaccessi
     await expect(readerWiki).not.toContainText('Child Under Locked Root');
     const lockedRest = await restAsReader(readerPage, '/wp-mem/v1/wiki/index');
     expect(lockedRest.status).toBe(200);
+    expect(lockedRest.body.configuredRootPageId).toBe(0);
     expect(lockedRest.body.rootPageId).toBe(0);
     expect(lockedRest.body.rootTitle).toBeNull();
     expect(lockedRest.body.totalPages).toBe(0);
@@ -3934,6 +3981,9 @@ test('#38 aligns wiki visibility and offers search without changing an inaccessi
     await search.getByRole('menuitem', { name: /Security Policy/ }).click();
     await expect(readerPage.locator('article h1')).toHaveText('Security Policy');
     expect((await site.api('GET', '/wp-mem/v1/wiki/index')).rootPageId).toBe(lockedRootId);
+
+    // #492 — Reversible independent wiki homes, moves, undo, locked home isolation, revoked grants, and shortcode compatibility.
+    await runWikiHomesScenario({ page, site, readerPage, readerUser, restAsReader });
 });
 
 // #39 — In-product help and documentation
