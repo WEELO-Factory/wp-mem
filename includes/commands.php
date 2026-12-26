@@ -790,7 +790,7 @@ function wp_mem_commands_build_search_recovery( array $context ) {
 
 	if ( 0 === $accessible_count ) {
 		$reason  = 'workspace_empty';
-		$message = 'No accessible pages or databases match. Team Wiki is unavailable because no wiki pages are accessible to your account. Pages shared with you appear under Shared in the sidebar; ask a page owner to invite you or a site administrator for database access.';
+		$message = 'No accessible pages or databases match. Pages shared with you appear under Shared in the sidebar. Ask a page owner to invite you or a site administrator for database access.';
 	} elseif ( $has_filters ) {
 		$reason  = 'filters_active';
 		$message = 'No matching results with the current filters. Clear filters or broaden your search terms, or browse accessible pages and databases.';
@@ -798,7 +798,10 @@ function wp_mem_commands_build_search_recovery( array $context ) {
 		$reason  = 'query_no_match';
 		$message = $can_browse_wiki
 			? 'No matching results in content you can access. Try broader terms, browse accessible pages or the team wiki, or ask the owner to share missing material.'
-			: 'No matching results in content you can access. Try broader terms, browse accessible pages, or ask the owner to share missing material. Team Wiki is unavailable because no wiki pages are accessible to your account.';
+			: 'No matching results in content you can access. Try broader terms, browse accessible pages, or ask the owner to share missing material.';
+	}
+	if ( ! $can_browse_wiki ) {
+		$message .= ' Team Wiki is unavailable because you have no wiki pages to browse.';
 	}
 
 	$suggestions = array();

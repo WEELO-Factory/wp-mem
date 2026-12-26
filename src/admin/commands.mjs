@@ -13,8 +13,7 @@ export const sharedPageGuidance =
 
 export const databaseAccessGuidance = 'If you’re missing a database, ask a site administrator for access.';
 
-export const wikiUnavailableGuidance =
-    'Team Wiki is unavailable because no wiki pages are accessible to your account.';
+const wikiUnavailableGuidance = 'Team Wiki is unavailable because you have no wiki pages to browse.';
 
 export const noteGuidance =
     'Your note will be saved as a draft page under Personal. You and anyone who can edit the draft can read it. To give others access, open the saved page and choose Share.';
@@ -663,10 +662,7 @@ export function buildSearchRecovery({
         actions.push(action);
     };
 
-    const serverOffersWiki =
-        hasServerRecovery && serverRecovery.suggestions.some((suggestion) => suggestion?.id === 'browse-wiki');
-    const wikiAvailable = Boolean(canBrowseWiki) && !empty && serverOffersWiki;
-
+    let wikiAvailable = false;
     if (hasServerRecovery) {
         const options = {
             hasFilters,
@@ -676,7 +672,9 @@ export function buildSearchRecovery({
             canBrowseWiki: Boolean(canBrowseWiki) && !empty,
         };
         for (const suggestion of serverRecovery.suggestions) {
-            pushUnique(mapSearchRecoverySuggestion(suggestion, options));
+            const action = mapSearchRecoverySuggestion(suggestion, options);
+            if (action?.id === 'wiki') wikiAvailable = true;
+            pushUnique(action);
         }
     } else {
         if (hasFilters) {
@@ -696,19 +694,18 @@ export function buildSearchRecovery({
     }
 
     let reason = 'query_no_match';
-    let message = wikiAvailable
-        ? 'Try broader terms, browse accessible pages or Team Wiki, or ask the page owner or a site administrator if material has not been shared with you yet.'
-        : hasServerRecovery || !canBrowseWiki
-          ? 'Try broader terms, browse accessible pages, or ask the page owner or a site administrator if material has not been shared with you yet. ' +
-            wikiUnavailableGuidance
-          : 'Try broader terms, browse accessible pages, or ask the page owner or a site administrator if material has not been shared with you yet.';
+    const destinations = wikiAvailable ? 'accessible pages or Team Wiki' : 'accessible pages';
+    let message = `Try broader terms, browse ${destinations}, or ask the page owner or a site administrator for access.`;
 
     if (empty) {
         reason = 'workspace_empty';
-        message = wikiUnavailableGuidance + ' ' + sharedPageGuidance + ' ' + databaseAccessGuidance;
+        message = sharedPageGuidance + ' ' + databaseAccessGuidance;
     } else if (hasFilters || (hasServerRecovery && serverRecovery.reason === 'filters_active')) {
         reason = 'filters_active';
         message = 'Active filters may be hiding matches. Broaden the search or browse accessible pages below.';
+    }
+    if (!wikiAvailable && (empty || hasServerRecovery || !canBrowseWiki)) {
+        message += ' ' + wikiUnavailableGuidance;
     }
 
     const suggestedPages = normalizedQuery || hasFilters ? pages.slice(0, 3) : [];

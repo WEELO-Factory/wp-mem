@@ -1268,6 +1268,7 @@ wp_set_current_user( 1 );
 $editor_empty_filtered = mcp_call( 'search-workspace', array( 'q' => 'workshop385transfer', 'type' => 'record' ) );
 mcp_assert( 0 === $editor_empty_filtered['total'] && 'filters_active' === ( $editor_empty_filtered['recovery']['reason'] ?? '' ), '#35 filtered empty search identifies active filters (#385)' );
 $editor_recovery_ids = array_column( $editor_empty_filtered['recovery']['suggestions'], 'id' );
+mcp_assert( str_contains( $editor_empty_filtered['recovery']['message'], 'Team Wiki is unavailable' ), '#35 (#457) filtering preserves the explanation for missing wiki access' );
 mcp_assert( in_array( 'clear-filters', $editor_recovery_ids, true ) && in_array( 'create-page', $editor_recovery_ids, true ) && ! in_array( 'browse-wiki', $editor_recovery_ids, true ), '#35 (#457) filtered empty search omits browse-wiki when no wiki pages are accessible' );
 
 // #418/#457 Unmatched wiki query when no wiki root is configured yet: omit browse-wiki and explain unavailability.
@@ -1285,6 +1286,7 @@ mcp_call( 'set-wiki-root', array( 'rootPageId' => $wiki_457_root_id ) );
 
 $editor_empty_with_wiki = mcp_call( 'search-workspace', array( 'q' => 'workshop385transfer', 'type' => 'record' ) );
 $editor_with_wiki_ids   = array_column( $editor_empty_with_wiki['recovery']['suggestions'], 'id' );
+mcp_assert( ! str_contains( $editor_empty_with_wiki['recovery']['message'], 'Team Wiki is unavailable' ), '#35 (#457) filtering preserves accessible wiki browsing' );
 mcp_assert( in_array( 'clear-filters', $editor_with_wiki_ids, true ) && in_array( 'create-page', $editor_with_wiki_ids, true ) && in_array( 'browse-wiki', $editor_with_wiki_ids, true ), '#35 (#457) editor empty-search recovery offers broadening, wiki, and create-page when wiki is accessible' );
 
 $admin_wiki_mcp  = mcp_call( 'search-workspace', array( 'q' => 'wiki' ) );

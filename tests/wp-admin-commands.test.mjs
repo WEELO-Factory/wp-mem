@@ -29,7 +29,6 @@ import {
     searchDateRangeError,
     searchResultNavigation,
     shouldRouteSidebarToggle,
-    wikiUnavailableGuidance,
 } from '../src/admin/commands.mjs';
 import { casesFor } from './support/unit.mjs';
 
@@ -1043,6 +1042,7 @@ test('#35 empty-search recovery offers broadening, accessible browsing, and perm
     );
     assert.match(phpRecovery.reader.message, /Team Wiki is unavailable/i);
     assert.equal(phpRecovery.editor.reason, 'filters_active');
+    assert.match(phpRecovery.editor.message, /Team Wiki is unavailable/);
     assert.equal(
         phpRecovery.editor.suggestions.some((s) => s.id === 'clear-filters'),
         true
@@ -1128,6 +1128,7 @@ test('#35 empty-search recovery avoids duplicate actions and falls back when una
         },
     });
     assert.equal(genericRecovery.reason, 'filters_active');
+    assert.doesNotMatch(genericRecovery.message, /Team Wiki is unavailable/);
     assert.deepEqual(
         genericRecovery.actions.map((a) => a.id),
         ['clear-filters', 'clear-query', 'home', 'databases', 'wiki', 'new', 'help']
@@ -1258,6 +1259,11 @@ test('#35 empty-search recovery avoids duplicate actions and falls back when una
     );
     assert.match(serverOmittedWiki.message, /Team Wiki is unavailable/i);
     assert.match(serverOmittedWiki.message, /browse accessible pages/i);
+    const filtered = buildSearchRecovery({
+        filters: { type: 'record' },
+        serverRecovery: { reason: 'filters_active', suggestions: [{ id: 'clear-filters' }] },
+    });
+    assert.match(filtered.message, /Active filters.*Team Wiki is unavailable/);
 
     // Unavailable response (missing/malformed server recovery) preserves permission-checked local recovery.
     const unavailableFallback = buildSearchRecovery({
@@ -1350,7 +1356,7 @@ test('#35 omits Team Wiki browsing from empty search when no wiki pages are acce
         emptyWorkspace.actions.map((a) => a.id),
         ['help']
     );
-    assert.equal(emptyWorkspace.message.includes(wikiUnavailableGuidance), true);
+    assert.match(emptyWorkspace.message, /Team Wiki is unavailable/);
     assert.match(emptyWorkspace.message, /under Shared in the sidebar/);
     assert.match(emptyWorkspace.message, /Ask the page owner/);
     assert.match(emptyWorkspace.message, /site administrator/);
@@ -1380,7 +1386,7 @@ test('#35 omits Team Wiki browsing from empty search when no wiki pages are acce
         noAccessibleWiki.actions.map((a) => a.id),
         ['clear-query', 'home', 'help']
     );
-    assert.equal(noAccessibleWiki.message.includes(wikiUnavailableGuidance), true);
+    assert.match(noAccessibleWiki.message, /Team Wiki is unavailable/);
     assert.match(noAccessibleWiki.message, /browse accessible pages/);
 
     // Verify PHP availability helper and recovery builder enforce accessible docs and wiki totalPages.

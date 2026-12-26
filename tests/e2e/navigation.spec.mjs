@@ -2304,6 +2304,15 @@ test('#35 enforces permissions in workspace search and offers safe empty-search 
     await expect(readerResults.getByRole('menuitem', { name: /wiki/i })).toHaveCount(0);
     expect((await site.api('GET', '/wp-mem/v1/wiki/index')).rootPageId).toBe(privateWikiRootId);
 
+    await readerModal.getByRole('button', { name: 'Filters', exact: true }).click();
+    await readerModal.getByLabel('Content').selectOption('record');
+    const clearFilters = readerResults.getByRole('menuitem', { name: 'Search without filters' });
+    await expect(clearFilters).toBeVisible();
+    await expect(readerResults).toContainText('Team Wiki is unavailable');
+    await expect(readerResults.getByRole('menuitem', { name: /wiki/i })).toHaveCount(0);
+    await clearFilters.click();
+    await expect(clearFilters).toHaveCount(0);
+
     // #418 When the server omits Team Wiki or returns an unavailable suggestion, Search hides unavailable actions.
     const routePattern = (url) => decodeURIComponent(url.href).includes('/wp-mem/v1/search') && decodeURIComponent(url.href).includes('unavailablewiki418');
     await readerPage.route(routePattern, async (route) => {
