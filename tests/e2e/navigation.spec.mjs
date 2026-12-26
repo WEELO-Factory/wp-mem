@@ -23,14 +23,20 @@ async function reloadWorkspace(page) {
 async function checkSidebarHeader(page) {
     const header = page.locator('#wm-sidebar > .wm-site');
     await expect(header).toBeVisible();
-    const toolbar = await page.locator('.wm-toolbar').boundingBox();
-    const band = await header.boundingBox();
-    const name = await header.locator('strong').boundingBox();
+    // The toolbar can wrap as its actions load. Measure the shared grid row in one frame.
+    const [toolbar, band, name, home] = await header.evaluate((site) => [
+        document.querySelector('.wm-toolbar'),
+        site,
+        site.querySelector('strong'),
+        document.querySelector('#wm-sidebar [data-wm-action="home"]'),
+    ].map((element) => {
+        const { y, height } = element.getBoundingClientRect();
+        return { y, height };
+    }));
     expect(band.y).toBe(toolbar.y);
     expect(band.height).toBe(toolbar.height);
     expect(Math.abs(name.y + name.height / 2 - (band.y + band.height / 2))).toBeLessThan(1);
     await expect(header).toHaveCSS('border-bottom-width', '0px');
-    const home = await page.locator('#wm-sidebar [data-wm-action="home"]').boundingBox();
     expect(home.y).toBeGreaterThanOrEqual(band.y + band.height);
 }
 
@@ -284,6 +290,7 @@ test('#29 auto-expands collapsed ancestors when opening a deeply nested page', a
 
     await page.setViewportSize({ width: 1024, height: 640 });
     await expect(page.locator('#wm-breadcrumbs button')).toHaveCount(2);
+    await expect(page.locator('.wm-toolbar').getByRole('button', { name: 'Share', exact: true })).toBeVisible();
     await checkSidebarHeader(page);
     const name = page.locator('#wm-sidebar .wm-site strong');
     await expect(name).toHaveAttribute('title', siteName);
