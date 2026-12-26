@@ -195,7 +195,7 @@ function wp_mem_tree_can_read_page( $post, $user_id = 0 ) {
 }
 
 /**
- * Check whether a user can read and pin a workspace document or database record in Favorites (#31, #414).
+ * Check whether a user can read a document or record in Favorites and Recent (#31, #32, #414).
  *
  * Reuses effective read decisions for ordinary pages/posts and enforces both record
  * and parent database permissions for database records.
@@ -640,6 +640,47 @@ function wp_mem_tree_is_empty_draft( $post, $user_id = 0 ) {
 }
 
 /**
+ * Resolve a sidebar item even when it is a record outside the page hierarchy.
+ *
+ * @param int                 $id             Document or record ID.
+ * @param int                 $user_id        Current user ID.
+ * @param array<int, WP_Post> $known_readable Preloaded readable pages and posts keyed by ID.
+ * @return WP_Post|null
+ */
+function wp_mem_tree_readable_item( $id, $user_id, $known_readable = array() ) {
+	if ( $id <= 0 ) {
+		return null;
+	}
+	if ( isset( $known_readable[ $id ] ) && $known_readable[ $id ] instanceof WP_Post && ! wp_mem_tree_is_record( $id ) ) {
+		return $known_readable[ $id ];
+	}
+	$post = get_post( $id );
+	return wp_mem_tree_can_read_favorite( $post, $user_id ) ? $post : null;
+}
+
+/**
+ * Check only the saved visits and last opened document, independently of pins.
+ *
+ * @param array<int, array{id: int, visitedAt: int}> $recents        Normalized recents.
+ * @param int                                        $last_page_id   Last opened document ID.
+ * @param int                                        $user_id        Current user ID.
+ * @param array<int, WP_Post>                        $known_readable Preloaded readable pages and posts keyed by ID.
+ * @return array<int, WP_Post>
+ */
+function wp_mem_tree_readable_recent_posts( $recents, $last_page_id, $user_id, $known_readable = array() ) {
+	$ids      = array_column( $recents, 'id' );
+	$ids[]    = $last_page_id;
+	$readable = array();
+	foreach ( array_unique( $ids ) as $id ) {
+		$post = wp_mem_tree_readable_item( (int) $id, $user_id, $known_readable );
+		if ( $post ) {
+			$readable[ $id ] = $post;
+		}
+	}
+	return $readable;
+}
+
+/**
  * Reconcile recents against accessible posts and build hydrated response items.
  *
  * @param array<int, array{id: int, visitedAt: int}> $recents  Normalized recents.
@@ -749,16 +790,7 @@ function wp_mem_tree_resolve_pins_for_user( $raw_pins, $user_id, $known_readable
 	$reconciled = wp_mem_tree_reconcile_pins(
 		$raw_pins,
 		static function ( $id ) use ( $user_id, $known_readable ) {
-			if ( isset( $known_readable[ $id ] ) && $known_readable[ $id ] instanceof WP_Post && ! wp_mem_tree_is_record( $id ) ) {
-				return $known_readable[ $id ];
-			}
-
-			$post = get_post( $id );
-			if ( ! ( $post instanceof WP_Post ) || ! wp_mem_tree_can_read_favorite( $post, $user_id ) ) {
-				return null;
-			}
-
-			return $post;
+			return wp_mem_tree_readable_item( $id, $user_id, $known_readable );
 		},
 		100
 	);
@@ -1014,14 +1046,15 @@ function wp_mem_tree_rest_get() {
 		update_user_option( $user_id, WP_MEM_TREE_OPT_PINS, $pins, false );
 	}
 
-	$raw_recents = wp_mem_tree_normalize_recents( get_user_option( WP_MEM_TREE_OPT_RECENTS, $user_id ), 15 );
-	$resolved    = wp_mem_tree_resolve_recents( $raw_recents, $readable, $user_id );
+	$raw_recents   = wp_mem_tree_normalize_recents( get_user_option( WP_MEM_TREE_OPT_RECENTS, $user_id ), 15 );
+	$raw_last_page = (int) get_user_option( WP_MEM_TREE_OPT_LAST_PAGE, $user_id );
+	$recent_posts  = wp_mem_tree_readable_recent_posts( $raw_recents, $raw_last_page, $user_id, $readable );
+	$resolved      = wp_mem_tree_resolve_recents( $raw_recents, $recent_posts, $user_id );
 	if ( $resolved['stored'] !== $raw_recents ) {
 		update_user_option( $user_id, WP_MEM_TREE_OPT_RECENTS, $resolved['stored'], false );
 	}
 
-	$raw_last_page = (int) get_user_option( WP_MEM_TREE_OPT_LAST_PAGE, $user_id );
-	$last_page_id  = ( $raw_last_page > 0 && isset( $readable[ $raw_last_page ] ) ) ? $raw_last_page : 0;
+	$last_page_id = isset( $recent_posts[ $raw_last_page ] ) ? $raw_last_page : 0;
 	if ( $last_page_id !== $raw_last_page ) {
 		update_user_option( $user_id, WP_MEM_TREE_OPT_LAST_PAGE, $last_page_id, false );
 	}
@@ -1172,7 +1205,7 @@ function wp_mem_tree_rest_record_visit( WP_REST_Request $request ) {
 	}
 
 	$page_id = isset( $params['pageId'] ) ? (int) $params['pageId'] : 0;
-	if ( $page_id <= 0 || ! wp_mem_tree_can_read_page( $page_id, $user_id ) ) {
+	if ( $page_id <= 0 || ! wp_mem_tree_can_read_favorite( $page_id, $user_id ) ) {
 		return new WP_Error(
 			'wp_mem_forbidden',
 			__( 'You do not have permission to open this page.', 'wp-mem' ),
@@ -1186,17 +1219,7 @@ function wp_mem_tree_rest_record_visit( WP_REST_Request $request ) {
 		time(),
 		15
 	);
-	$readable = array();
-	foreach ( $updated as $entry ) {
-		$id = (int) $entry['id'];
-		if ( wp_mem_tree_can_read_page( $id, $user_id ) ) {
-			$post = get_post( $id );
-			if ( $post instanceof WP_Post ) {
-				$readable[ $id ] = $post;
-			}
-		}
-	}
-
+	$readable = wp_mem_tree_readable_recent_posts( $updated, $page_id, $user_id );
 	$resolved = wp_mem_tree_resolve_recents( $updated, $readable, $user_id );
 	update_user_option( $user_id, WP_MEM_TREE_OPT_RECENTS, $resolved['stored'], false );
 	update_user_option( $user_id, WP_MEM_TREE_OPT_LAST_PAGE, $page_id, false );

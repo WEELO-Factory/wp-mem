@@ -775,12 +775,12 @@ function useSidebarTree(app, revision, route) {
         return () => controller.abort();
     };
 
-    // Load on startup, page changes and explicit retries. A wiki visit also
+    // Load on startup, page changes, retries and permission rechecks. A wiki visit also
     // rechecks grants if a full read isn't already underway for this revision.
     useEffect(read, [app, revision, tree.retryId]);
     useEffect(() => {
         if (route.view === 'wiki' && tree.data && tree.revision === revision) return read();
-    }, [app, route.view, route.generation, revision]);
+    }, [app, route.view, route.generation, revision, tree.retryId]);
 
     return {
         data: tree.data,

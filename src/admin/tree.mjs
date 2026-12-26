@@ -7,33 +7,27 @@
 export const personalSectionNote =
     'Unshared drafts and private items. Site Administrators and Editors can still access them through their WordPress role.';
 
-// A pin or visit response can include other items that have since been
-// revoked. Records can be visible in Favorites or Recent outside the page tree.
+// A write that overlaps a read can include revoked titles, even on first load.
+// Missing IDs can also be readable records outside the hierarchy. In that case
+// keep the permission-checked tree and ask WordPress for a post-write snapshot.
 function mergeTreeFields(snapshot, tree, fields) {
-    const merged = { ...tree, ...fields };
-    if (!snapshot?.pages || snapshot.pages === tree.pages) return merged;
-
-    const removed = new Set();
-    const lists = ['pages', 'pinItems', 'recents', 'wikiHomes'];
-    for (const key of lists) {
-        for (const item of snapshot[key] || []) removed.add(item.id);
+    if (!snapshot?.pages || snapshot.pages !== tree.pages) {
+        const readable = new Set();
+        for (const key of ['pages', 'pinItems', 'recents', 'wikiHomes']) {
+            for (const item of tree[key] || []) readable.add(item.id);
+        }
+        for (const key of ['pins', 'expanded', 'pinItems', 'recents', 'wikiHomes']) {
+            if (fields[key]?.some((item) => !readable.has(item.id ?? item))) return null;
+        }
+        if (fields.lastPageId && !readable.has(fields.lastPageId)) return null;
     }
-    for (const key of lists) {
-        for (const item of tree[key] || []) removed.delete(item.id);
-    }
-    if (!removed.size) return merged;
-
-    for (const key of ['pins', 'expanded', 'pinItems', 'recents', 'wikiHomes']) {
-        if (fields[key]) merged[key] = fields[key].filter((item) => !removed.has(item.id ?? item));
-    }
-    if (removed.has(fields.lastPageId)) merged.lastPageId = tree.lastPageId || 0;
-    return merged;
+    return { ...tree, ...fields };
 }
 
 // Each successful sidebar write replaces only its own fields. Compare them
 // with the start of the read so an older response cannot undo the write.
-export function reconcileTreeRefresh(snapshot = {}, current = {}, response) {
-    if (current === snapshot) return response;
+export function reconcileTreeRefresh(snapshot = {}, current, response) {
+    if (!current || current === snapshot) return response;
     const fields = {};
     for (const field of ['expanded', 'pins', 'pinItems', 'recents', 'lastPageId', 'wikiHomes']) {
         if (current[field] !== snapshot[field]) fields[field] = current[field];
@@ -44,6 +38,12 @@ export function reconcileTreeRefresh(snapshot = {}, current = {}, response) {
 export function treeAccessDenied(error) {
     const status = Number(error?.data?.status ?? error?.status);
     return status === 401 || status === 403;
+}
+
+function acceptOrRecheck(state, tree, merged) {
+    if (merged) return { ...state, data: merged };
+    // Keep the current epoch so other pending writes still reach the sidebar.
+    return { epoch: state.epoch, retryId: state.retryId + 1, data: tree };
 }
 
 // Ordinary page changes advance the revision of the last full read. Only a
@@ -58,14 +58,13 @@ export function reduceSidebarTree(state, action) {
             if (state.error) return state;
             // A visit can be recorded before the initial page list arrives.
             if (!state.data) return { ...state, pendingFields: { ...state.pendingFields, ...action.fields } };
-            return { ...state, data: mergeTreeFields(action.snapshot, state.data, action.fields) };
+            return acceptOrRecheck(state, state.data, mergeTreeFields(action.snapshot, state.data, action.fields));
         case 'loaded':
-            return {
-                epoch,
-                retryId,
-                revision: action.revision,
-                data: reconcileTreeRefresh(action.snapshot, state.data ?? state.pendingFields, action.data),
-            };
+            return acceptOrRecheck(
+                { epoch, retryId, revision: action.revision },
+                action.data,
+                reconcileTreeRefresh(action.snapshot, state.data ?? state.pendingFields, action.data)
+            );
         case 'failed':
             if (state.data && !treeAccessDenied(action.error)) return { ...state, revision: action.revision };
             return { epoch: epoch + 1, retryId, error: action.error };

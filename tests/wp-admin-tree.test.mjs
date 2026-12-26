@@ -565,6 +565,8 @@ test('#414 (#31) database records resolve in Favorites outside the page tree and
 
         $reconciled = wp_mem_tree_resolve_pins_for_user($input['rawPins'], $input['viewerId']);
         $items = $reconciled['pinItems'];
+        $visits = array_map(fn($id) => ['id' => $id, 'visitedAt' => 100], [10, 201, 202, 203, 204, 999]);
+        $recentPosts = wp_mem_tree_readable_recent_posts($visits, 11, $input['viewerId'], $posts);
         $documents = array_values(array_filter($posts, static fn($p) => $p->post_type !== 'wp_mem_record' && $p->post_status !== 'trash'));
         $docIds = [];
         foreach ($documents as $doc) {
@@ -577,6 +579,7 @@ test('#414 (#31) database records resolve in Favorites outside the page tree and
             'pins' => $reconciled['pins'],
             'pinItems' => $items,
             'treePageIds' => array_column($treePages, 'id'),
+            'recentAndLastIds' => array_keys($recentPosts),
         ], JSON_THROW_ON_ERROR);
         `,
         {
@@ -597,6 +600,7 @@ test('#414 (#31) database records resolve in Favorites outside the page tree and
     );
 
     assert.deepEqual(phpResult.pins, [10, 201, 11]);
+    assert.deepEqual(phpResult.recentAndLastIds, [10, 201, 11]);
     assert.deepEqual(phpResult.treePageIds, [10, 11]);
     assert.deepEqual(
         phpResult.pinItems.map((item) => ({ id: item.id, postType: item.postType, title: item.title })),
@@ -878,6 +882,45 @@ test('#29 early visits wait for the full initial tree and expire with the next r
     assert.deepEqual(reduceSidebarTree(pending, { ...read, snapshot: pending.pendingFields }).data, data);
 });
 
+test('#32 a first-load visit never puts a revoked title back after a full read (#496)', () => {
+    const initial = { epoch: 0, retryId: 0 };
+    const visible = { id: 8, title: 'Guide' };
+    const hidden = { id: 7, title: 'Revoked' };
+    const fields = { recents: [visible, hidden], lastPageId: 8 };
+    const write = { type: 'patch', epoch: 0, fields };
+    const data = { pages: [visible], recents: [visible], lastPageId: 8 };
+    const read = { type: 'loaded', revision: 1, epoch: 0, data };
+    const first = { ...read, data: { pages: [hidden, visible], ...fields } };
+    for (const actions of [[write, read], [read, write], [first, { ...read, snapshot: first.data }, write]]) {
+        const result = actions.reduce(reduceSidebarTree, initial);
+        assert.deepEqual(result.data, data);
+        assert.equal(result.retryId, 1);
+        assert.equal(result.pendingFields, undefined);
+        const settled = reduceSidebarTree(result, { ...read, snapshot: result.data });
+        assert.equal(settled.retryId, 1, 'An authoritative response does not trigger a retry loop');
+    }
+});
+
+test('#32 a record visited across an unpin is checked again even outside the page tree (#496)', () => {
+    const record = { id: 10, title: 'Escalation', postType: 'wp_mem_record' };
+    const snapshot = { pages: [], pins: [10], pinItems: [record], recents: [], lastPageId: 0 };
+    const initial = { epoch: 0, retryId: 0, revision: 1, data: snapshot };
+    const data = { pages: [], pins: [], pinItems: [], recents: [], lastPageId: 0 };
+    const read = { type: 'loaded', revision: 2, epoch: 0, snapshot, data };
+    const fields = { recents: [record], lastPageId: 10 };
+    const write = { type: 'patch', epoch: 0, snapshot, fields };
+    for (const actions of [[write, read], [read, write]]) {
+        const result = actions.reduce(reduceSidebarTree, initial);
+        assert.equal(result.retryId, 1, 'The tree alone cannot distinguish an unpin from revocation');
+        assert.deepEqual(result.data, data);
+        for (const confirmed of [data, { ...data, ...fields }]) {
+            const settled = reduceSidebarTree(result, { ...read, snapshot: result.data, data: confirmed });
+            assert.deepEqual(settled.data, confirmed);
+            assert.equal(settled.retryId, 1);
+        }
+    }
+});
+
 test('#29 removed pages stay hidden when saved sidebar fields overlap a permission refresh (#496)', () => {
     const hidden = { id: 8, title: 'Private' };
     const visible = { id: 9, title: 'Guide' };
@@ -893,10 +936,14 @@ test('#29 removed pages stay hidden when saved sidebar fields overlap a permissi
     };
     const write = { type: 'patch', epoch: 0, snapshot, fields };
     for (const actions of [[read, write], [write, read]]) {
-        assert.deepEqual(actions.reduce(reduceSidebarTree, initial).data, {
+        const result = actions.reduce(reduceSidebarTree, initial);
+        assert.deepEqual(result.data, data, 'Unconfirmed titles are withheld until WordPress confirms access');
+        assert.equal(result.retryId, 1);
+        const confirmed = {
             ...data, pins: [9, 10], pinItems: [visible, record],
             expanded: [9], recents: [visible], wikiHomes: [visible],
-        });
+        };
+        assert.deepEqual(reduceSidebarTree(result, { ...read, snapshot: result.data, data: confirmed }).data, confirmed);
     }
 });
 

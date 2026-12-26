@@ -3074,6 +3074,21 @@ mcp_denied( 'pin-page', array( 'pageId' => $fav_priv_rec_id, 'pinned' => true ),
 // Restore database grant so Reader has both database and record access.
 $reader_db_grant_414 = $nav_grant( $fav_db_id, 3, 'view' );
 wp_set_current_user( 3 );
+$record_visit_496 = mcp_call( 'record-page-visit', array( 'pageId' => $fav_priv_rec_id ) );
+$recent_tree_496  = mcp_call( 'get-tree' );
+$recent_rest_496  = wp_mem_mcp_request( 'GET', '/tree' );
+mcp_assert(
+	$fav_priv_rec_id === $record_visit_496['lastPageId']
+	&& $fav_priv_rec_id === $recent_tree_496['lastPageId']
+	&& $fav_priv_rec_id === $recent_tree_496['recents'][0]['id']
+	&& ! in_array( $fav_priv_rec_id, $recent_tree_496['pins'], true )
+	&& ! in_array( $fav_priv_rec_id, $nav_ids( $recent_tree_496['pages'] ), true ),
+	'#32 (#496) unpinned records persist in Recent outside the page hierarchy'
+);
+mcp_assert(
+	$recent_rest_496['recents'] === $recent_tree_496['recents'] && $recent_rest_496['lastPageId'] === $fav_priv_rec_id,
+	'#32 (#496) REST and MCP retain the same readable record across repeated tree reads'
+);
 mcp_call( 'pin-page', array( 'pageId' => $fav_page_414, 'pinned' => true ) );
 mcp_call( 'pin-page', array( 'pageId' => $fav_priv_rec_id, 'pinned' => true ) );
 mcp_call( 'pin-page', array( 'pageId' => $fav_shared_rec_id, 'pinned' => true ) );
@@ -3108,6 +3123,8 @@ $nav_revoke( $fav_priv_rec_id, $reader_rec_grant_414 );
 wp_set_current_user( 3 );
 $reader_after_rec_revoke_mcp  = mcp_call( 'get-tree' );
 $reader_after_rec_revoke_rest = wp_mem_mcp_request( 'GET', '/tree' );
+mcp_assert( 0 === $reader_after_rec_revoke_mcp['lastPageId'] && 0 === $reader_after_rec_revoke_rest['lastPageId'], '#32 (#496) record revocation clears the last visit' );
+mcp_denied( 'record-page-visit', array( 'pageId' => $fav_priv_rec_id ), 403 );
 mcp_assert( $reader_after_rec_revoke_mcp['pins'] === $reader_after_rec_revoke_rest['pins'], '#31 (#414) MCP and REST agree after record revocation' );
 mcp_assert( ! in_array( $fav_priv_rec_id, $reader_after_rec_revoke_mcp['pins'], true ), '#31 (#414) record revocation removes record pin' );
 mcp_assert( ! str_contains( wp_json_encode( $reader_after_rec_revoke_mcp ), 'Private Escalation 414' ), '#31 (#414) revoked record title never leaks in MCP' );
@@ -3130,10 +3147,13 @@ mcp_call( 'pin-page', array( 'pageId' => $fav_priv_rec_id, 'pinned' => true ) );
 mcp_assert( in_array( $fav_priv_rec_id, mcp_call( 'get-tree' )['pins'], true ), '#31 (#414) reader can re-pin record after grant restoration' );
 
 // Revocation path 2: revoke database grant only (keep direct record grant).
+mcp_call( 'record-page-visit', array( 'pageId' => $fav_priv_rec_id ) );
 $nav_revoke( $fav_db_id, $reader_db_grant_414 );
 wp_set_current_user( 3 );
 $reader_after_db_revoke_mcp  = mcp_call( 'get-tree' );
 $reader_after_db_revoke_rest = wp_mem_mcp_request( 'GET', '/tree' );
+mcp_assert( 0 === $reader_after_db_revoke_mcp['lastPageId'] && 0 === $reader_after_db_revoke_rest['lastPageId'], '#32 (#496) database revocation clears the last visit' );
+mcp_denied( 'record-page-visit', array( 'pageId' => $fav_priv_rec_id ), 403 );
 mcp_assert( $reader_after_db_revoke_mcp['pins'] === $reader_after_db_revoke_rest['pins'], '#31 (#414) MCP and REST agree after database revocation' );
 mcp_assert(
 	! in_array( $fav_priv_rec_id, $reader_after_db_revoke_mcp['pins'], true )

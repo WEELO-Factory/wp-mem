@@ -140,6 +140,8 @@ Feature links point to the original roadmap. The MCP issues record the gaps in w
 
 When `wp-mem/get-inbox` returns an empty `items` list, read `recents` from `wp-mem/get-tree`. The tree’s `pages`, `sections` and `recents`, and the `recents` returned by `wp-mem/record-page-visit`, use the same `isEmptyDraft` check as search. It considers only content visible to the caller.
 
+To record a database visit, pass the record ID as `pageId` to `wp-mem/record-page-visit`. Check `recents` and `lastPageId` in `wp-mem/get-tree`. Unpinning a record leaves its visit in Recent. Losing access to either the record or its database removes the visit on the next read.
+
 Pass a recent item's `id` as `pageId` to `wp-mem/get-document`. Both recent entries and documents expose `hasShares` for active grants or links. WordPress roles can still provide access to an unshared draft. Check `canEdit` on the document before using `wp-mem/update-document`. To inspect your access and who can reshare the page, use `wp-mem/get-page-sharing`.
 
 **Database and record visibility ([#342](https://github.com/WEELO-Factory/wp-mem/issues/342)).** `wp-mem/create-database` and `wp-mem/create-record` default to `"visibility":"private"`, including for records in shared databases. Pass `"visibility":"workspace"` on each item you want to share. For example, `{"databaseId":42,"title":"Team agenda","visibility":"workspace"}` shares a record with readers of database 42. A record never grants access to its parent database.

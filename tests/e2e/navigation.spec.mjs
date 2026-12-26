@@ -974,8 +974,36 @@ test('#31 pins database records in Favorites across reloads, unpins by keyboard,
         fields: { status: 'To do' },
     });
 
+    await test.step('A visit during wiki conversion keeps a readable record in Recent after an unpin (#496)', async () => {
+        await site.post('/wp-mem/v1/tree/pin', { pageId: privateRecord.id, pinned: true });
+        await site.open(page, `read/${handbookId}`);
+        const favorite = sidebarPanel(page, 'Favorites').getByRole('button', { name: 'Escalation Alpha', exact: true });
+        await expect(favorite).toBeVisible();
+        await expandRecent(page);
+        const recent = sidebarPanel(page, 'Recent');
+        await expect(recent).toContainText('Ops Handbook');
+        // Unpin in another tab. The pending read now contains no reference to this record.
+        await site.post('/wp-mem/v1/tree/pin', { pageId: privateRecord.id, pinned: false });
+        const delayedTree = await holdNextTreeResponse(page);
+        await page.locator('#wm-page-actions [data-wp-mem-wiki-home-toggle="enable"]').click();
+        await delayedTree.captured;
+        try {
+            await favorite.click();
+            await expect(recent).toContainText('Escalation Alpha');
+        } finally {
+            delayedTree.release();
+        }
+        await expect(favorite).toHaveCount(0);
+        await expect(recent).toContainText('Escalation Alpha');
+        await site.open(page, 'home');
+        await reloadWorkspace(page);
+        await expandRecent(page);
+        await expect(recent).toContainText('Escalation Alpha');
+        await expect(favorite).toHaveCount(0);
+        await expect(treeRow(page, 'Escalation Alpha')).toHaveCount(0);
+    });
+
     // Pin an ordinary page, then star a database record from the reader header.
-    await site.open(page, 'home');
     await page.getByRole('button', { name: 'Add to favorites — Ops Handbook' }).click();
     await site.open(page, `read/${privateRecord.id}`);
     await expect(page.locator('#wm-content article h1')).toHaveText('Escalation Alpha');
@@ -1390,8 +1418,35 @@ test('#32 removes trashed and revoked pages from Recent on reload while keeping 
     await expect(sidebarPanel(readerPage, 'Recent')).toContainText('Board Deck');
     await expect(sidebarPanel(readerPage, 'Recent').locator('[data-wm-action^="read-"]')).toHaveCount(3);
 
-    await site.api('DELETE', `/wp/v2/pages/${draftSpecId}`);
-    await site.api('DELETE', `/wp-mem/v1/sharing/pages/${boardId}/grants/${grantId}`);
+    await test.step('A delayed first visit cannot restore revoked or trashed titles (#496)', async () => {
+        // Let WordPress record the visit before revocation, then return it after the first tree read.
+        const fresh = await site.login('reader');
+        const startRead = Promise.withResolvers();
+        await fresh.route(isTreeRequest, async (route) => {
+            await startRead.promise;
+            await route.continue();
+        });
+        const isVisit = (url) => (url.searchParams.get('rest_route') || url.pathname).endsWith('/wp-mem/v1/tree/visit');
+        const visit = await holdNextTreeResponse(fresh, isVisit);
+        const delivered = fresh.waitForResponse((response) => isVisit(new URL(response.url())));
+        try {
+            await site.open(fresh, `read/${handbookId}`);
+            await visit.captured;
+            await site.api('DELETE', `/wp/v2/pages/${draftSpecId}`);
+            await site.api('DELETE', `/wp-mem/v1/sharing/pages/${boardId}/grants/${grantId}`);
+            startRead.resolve();
+            await expect(treeRow(fresh, 'Team Handbook')).toBeVisible();
+            await expect(treeRow(fresh, 'Board Deck')).toHaveCount(0);
+        } finally {
+            startRead.resolve();
+            visit.release();
+        }
+        const response = await delivered;
+        const result = await response.json();
+        expect(result.recents.map((entry) => entry.id)).toEqual([handbookId, boardId, draftSpecId]);
+        await expandRecent(fresh);
+        await expect(sidebarPanel(fresh, 'Recent').locator('[data-wm-action^="read-"]')).toHaveText(['Team Handbook']);
+    });
 
     await site.open(readerPage, 'home');
     await reloadWorkspace(readerPage);
