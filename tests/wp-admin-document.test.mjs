@@ -968,6 +968,12 @@ test('#38 classic saves skip stale or unavailable section fields and ordinary sa
         $_POST['wp_mem_wiki_section_home'] = '20';
         WP_Mem_Feature_38_Wiki::save_meta_box(1, $page);
         $changed = $meta[1];
+        $_POST['wp_mem_wiki_original_category'] = 'guide';
+        update_post_meta(1, '_wp_mem_wiki_category', 'policy');
+        WP_Mem_Feature_38_Wiki::save_meta_box(1, $page);
+        $concurrent = $meta[1];
+        $_POST['wp_mem_wiki_original_category'] = 'policy';
+        WP_Mem_Feature_38_Wiki::save_meta_box(1, $page);
         unset($_POST['wp_mem_wiki_category']);
         WP_Mem_Feature_38_Wiki::save_meta_box(1, $page);
         $missing = $meta[1];
@@ -981,7 +987,7 @@ test('#38 classic saves skip stale or unavailable section fields and ordinary sa
         $clear = WP_Mem_Feature_38_Wiki::resolve_current_parent_choice(0, 1, ['post_type' => 'page']);
         echo json_encode([
             'internal' => [$registered['_wp_mem_wiki_sections'], $registered['_wp_mem_wiki_section_home']],
-            'stale' => $stale, 'changed' => $changed, 'missing' => $missing, 'hidden' => $meta[1],
+            'stale' => $stale, 'changed' => $changed, 'concurrent' => $concurrent, 'missing' => $missing, 'hidden' => $meta[1],
             'picker' => $picker['show_option_no_change'], 'parent' => $parent, 'clear' => $clear,
             'aliases' => array_map([WP_Mem_Feature_38_Wiki::class, 'canonical_section_key'], ['guide', 'guides', 'policy', 'decision', 'triage', '']),
         ]);
@@ -991,6 +997,7 @@ test('#38 classic saves skip stale or unavailable section fields and ordinary sa
     assert.deepEqual(result.internal, [false, false]);
     assert.equal(result.stale, '');
     assert.deepEqual(result.changed, assigned);
+    assert.deepEqual(result.concurrent, { ...assigned, _wp_mem_wiki_category: 'policy' });
     assert.deepEqual(result.missing, assigned);
     assert.deepEqual(result.hidden, { _wp_mem_wiki_category: 'triage', _wp_mem_wiki_section_home: 30 });
     assert.equal(result.picker, 'Keep current parent');

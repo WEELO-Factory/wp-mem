@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { test, expect, openAccountDialog, openAccountMenu, openAndFocusDialog } from './fixtures.mjs';
 import { runWikiHomesScenario } from './wiki-homes-492.mjs';
-import { checkPrivateSectionSave, checkSectionMoves } from './wiki-sections-498.mjs';
+import { checkClassicIndexSections, checkPrivateSectionSave, checkSectionMoves } from './wiki-sections-498.mjs';
 
 function sidebarPanel(page, title) {
     return page
@@ -3693,6 +3693,9 @@ test('#38 updates wiki review status, reviewer metadata, and notes across Team W
     await expect(row.locator('[data-wp-mem-wiki-status-badge]')).toHaveText('Verified');
     await expect(row).toContainText('Checked for Q2 release');
 
+    await test.step('Classic section changes recover from errors and work without JavaScript (#498)', () =>
+        checkClassicIndexSections(page, site, guideId, rootId));
+
     await row.locator('input[name="note"]').fill('Update rollback steps');
     await row.getByRole('button', { name: 'Needs review', exact: true }).click();
     await expect(root.locator('[data-wp-mem-wiki-verified]')).toHaveText('0');
@@ -3750,6 +3753,7 @@ test('#38 excludes restricted wiki pages and hides review controls for read-only
     await expect(securityRow.locator('[data-wp-mem-wiki-status-badge]')).toHaveText('Needs review');
     await expect(securityRow).toContainText('Read only');
     await expect(securityRow.locator('[data-wp-mem-wiki-action]')).toHaveCount(0);
+    await expect(securityRow.locator('[data-wp-mem-wiki-section-select]')).toHaveCount(0);
     await expect(readerRoot).not.toContainText('Compensation Policy');
     await test.step('A draft author can save and review without seeing or clearing a private section (#498)', () =>
         checkPrivateSectionSave(site, server));

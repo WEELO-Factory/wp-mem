@@ -120,6 +120,7 @@
             secSelect.id = secId;
             secSelect.setAttribute('data-wp-mem-wiki-section-select', '');
             secSelect.setAttribute('data-page-id', String(item.id));
+            secSelect.dataset.savedSection = item.section || '';
 
             const uncatOpt = document.createElement('option');
             uncatOpt.value = '';
@@ -319,8 +320,10 @@
         }
 
         const categoryField = metaBox.querySelector('#wp-mem-wiki-category');
-        if (categoryField) {
-            categoryField.dataset.originalCategory = pageData.wikiCategory || '';
+        const originalCategory = metaBox.querySelector('[name="wp_mem_wiki_original_category"]');
+        if (categoryField && originalCategory) {
+            categoryField.value = pageData.wikiCategory || '';
+            originalCategory.value = categoryField.value;
         }
         const badge = metaBox.querySelector('[data-wp-mem-wiki-status-badge]');
         if (badge) {
@@ -365,7 +368,10 @@
         select.disabled = true;
         try {
             const result = await postJson(config.restBase + '/pages/' + pageId + '/section', payload);
-            if (indexRoot && result && result.index) {
+            if (!result || !result.index) {
+                throw new Error(i18n.sectionError || 'Could not update page section.');
+            }
+            if (indexRoot) {
                 updateIndexView(indexRoot, result.index);
                 const nextSelect = indexRoot.querySelector(
                     '[data-wp-mem-wiki-row="' + pageId + '"] [data-wp-mem-wiki-section-select]'
@@ -376,10 +382,14 @@
             }
             setFeedback(indexRoot, i18n.sectionUpdated || 'Page section updated.');
         } catch (err) {
-            setFeedback(indexRoot, err.message || i18n.error || 'Could not update page section.');
+            select.value = select.dataset.savedSection || '';
+            setFeedback(indexRoot, err.message || i18n.sectionError || 'Could not update page section.');
         } finally {
             if (select.isConnected) {
                 select.disabled = false;
+                if (document.activeElement === document.body && typeof select.focus === 'function') {
+                    select.focus();
+                }
             }
         }
     });
@@ -447,8 +457,9 @@
         if (metaBox) {
             const noteField = metaBox.querySelector('#wp-mem-wiki-review-note');
             const categoryField = metaBox.querySelector('#wp-mem-wiki-category');
+            const originalCategory = metaBox.querySelector('[name="wp_mem_wiki_original_category"]');
             payload.note = noteField ? noteField.value : '';
-            if (categoryField && categoryField.value !== categoryField.dataset.originalCategory) {
+            if (categoryField && originalCategory && categoryField.value !== originalCategory.value) {
                 payload.category = categoryField.value;
             }
         } else {

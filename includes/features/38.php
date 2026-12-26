@@ -219,8 +219,9 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 		}
 
 		/**
-		 * Core applies REST meta after post_updated. Ignore Gutenberg's echo of
-		 * the old category so it cannot undo a move to a different handbook.
+		 * Gutenberg can send a snapshot of page metadata long after the section
+		 * changed. Core would reapply that snapshot after post_updated. Preserve
+		 * initial assignments and explicit category-only REST updates.
 		 *
 		 * @param stdClass|WP_Error $prepared Page prepared for update.
 		 * @param WP_REST_Request   $request  Page request.
@@ -228,9 +229,14 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 		 */
 		public static function skip_unchanged_section_meta( $prepared, $request ) {
 			$meta = $request->get_param( 'meta' );
-			if ( isset( $prepared->ID, $prepared->post_parent, $meta[ self::META_CATEGORY ] )
-				&& (int) $prepared->post_parent !== (int) wp_get_post_parent_id( $prepared->ID )
-				&& $meta[ self::META_CATEGORY ] === get_post_meta( $prepared->ID, self::META_CATEGORY, true ) ) {
+			if ( empty( $prepared->ID ) || ! is_array( $meta ) || ! array_key_exists( self::META_CATEGORY, $meta ) ) {
+				return $prepared;
+			}
+
+			// Core supplies ID, post_type and a null page_template even for a
+			// metadata-only patch. Leave explicit writes to the meta auth callback.
+			$edits = array_diff_key( (array) $prepared, array( 'ID' => true, 'post_type' => true, 'page_template' => true ) );
+			if ( $edits || count( $meta ) > 1 ) {
 				unset( $meta[ self::META_CATEGORY ] );
 				$request->set_param( 'meta', $meta );
 			}
@@ -2572,12 +2578,12 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 
 				<?php if ( $home_readable ) : ?>
 					<input type="hidden" name="wp_mem_wiki_section_home" value="<?php echo esc_attr( (string) $owning_home_id ); ?>" />
+					<input type="hidden" name="wp_mem_wiki_original_category" value="<?php echo esc_attr( (string) $entry['wikiCategory'] ); ?>" />
 					<p>
 						<label for="wp-mem-wiki-category"><strong><?php esc_html_e( 'Wiki section', 'wp-mem' ); ?></strong></label><br />
 						<select
 							id="wp-mem-wiki-category"
 							name="wp_mem_wiki_category"
-							data-original-category="<?php echo esc_attr( (string) $entry['wikiCategory'] ); ?>"
 							class="widefat"
 							<?php disabled( ! $can_review ); ?>
 						>
@@ -2700,14 +2706,15 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 				self::update_home_meta( $post_id, $enable_home, get_current_user_id() );
 			}
 
-			// post_updated reconciles moves before this hook. The old handbook's
-			// form cannot assign a section in the destination or forget an origin.
+			// Only submit a deliberate change in the handbook that rendered the
+			// form. A concurrent change or a move may already have updated the page.
 			if ( isset( $_POST['wp_mem_wiki_category'], $_POST['wp_mem_wiki_section_home'] ) ) {
-				$home_id = self::get_owning_wiki_home_id( $post_id );
-				if ( $home_id === absint( wp_unslash( $_POST['wp_mem_wiki_section_home'] ) )
+				$home_id  = self::get_owning_wiki_home_id( $post_id );
+				$category = sanitize_key( wp_unslash( $_POST['wp_mem_wiki_category'] ) );
+				$original = isset( $_POST['wp_mem_wiki_original_category'] ) ? sanitize_key( wp_unslash( $_POST['wp_mem_wiki_original_category'] ) ) : null;
+				if ( $category !== $original && $home_id === absint( wp_unslash( $_POST['wp_mem_wiki_section_home'] ) )
 					&& self::can_access_sections( $home_id ) ) {
-					$category = sanitize_key( wp_unslash( $_POST['wp_mem_wiki_category'] ) );
-					$current  = self::resolve_page_section_for_home( $post_id, $home_id );
+					$current = self::resolve_page_section_for_home( $post_id, $home_id );
 					if ( $category !== ( $current['legacyCategory'] ?? $current['key'] ?? '' ) ) {
 						self::set_page_section( $post_id, $category, get_current_user_id() );
 					}
@@ -2793,6 +2800,7 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 						'markNeedsReview' => __( 'Needs review', 'wp-mem' ),
 						'updated'         => __( 'Review status updated.', 'wp-mem' ),
 						'sectionUpdated'  => __( 'Page section updated.', 'wp-mem' ),
+						'sectionError'    => __( 'Could not update page section.', 'wp-mem' ),
 						'sectionsUpdated' => __( 'Wiki sections updated.', 'wp-mem' ),
 						'rootUpdated'     => __( 'Wiki root updated.', 'wp-mem' ),
 						'homeEnabled'     => __( 'Turned into a wiki.', 'wp-mem' ),
@@ -3107,6 +3115,47 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 		}
 
 		/**
+		 * Render a section change independently of the adjacent review form.
+		 *
+		 * @param array $item         Editable wiki entry.
+		 * @param array $definitions  Assignable sections for this handbook.
+		 * @param int   $root_page_id Displayed wiki home.
+		 */
+		private static function render_section_form( array $item, array $definitions, $root_page_id ) {
+			$select_id = 'wp-mem-wiki-section-' . $item['id'];
+			$current   = (string) ( $item['section'] ?? '' );
+			?>
+			<form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" style="display:inline-block;">
+				<input type="hidden" name="action" value="wp_mem_wiki_set_section" />
+				<input type="hidden" name="page_id" value="<?php echo esc_attr( (string) $item['id'] ); ?>" />
+				<input type="hidden" name="root_page_id" value="<?php echo esc_attr( (string) $root_page_id ); ?>" />
+				<input type="hidden" name="_wpnonce" value="<?php echo esc_attr( wp_create_nonce( 'wp_mem_wiki_set_section' ) ); ?>" />
+				<label class="screen-reader-text" for="<?php echo esc_attr( $select_id ); ?>">
+					<?php
+					/* translators: %s: Page title. */
+					echo esc_html( sprintf( __( 'Section for %s', 'wp-mem' ), (string) $item['title'] ) );
+					?>
+				</label>
+				<select
+					id="<?php echo esc_attr( $select_id ); ?>"
+					name="section"
+					data-wp-mem-wiki-section-select
+					data-page-id="<?php echo esc_attr( (string) $item['id'] ); ?>"
+					data-saved-section="<?php echo esc_attr( $current ); ?>"
+				>
+					<option value=""><?php esc_html_e( 'Uncategorized', 'wp-mem' ); ?></option>
+					<?php foreach ( $definitions as $def ) : ?>
+						<option value="<?php echo esc_attr( $def['key'] ); ?>" <?php selected( $current, $def['key'] ); ?>>
+							<?php echo esc_html( $def['label'] ); ?>
+						</option>
+					<?php endforeach; ?>
+				</select>
+				<button type="submit" class="button button-small hide-if-js"><?php esc_html_e( 'Save section', 'wp-mem' ); ?></button>
+			</form>
+			<?php
+		}
+
+		/**
 		 * Render capability-filtered wiki index HTML (totals, dynamic sections, badges, and editor actions).
 		 *
 		 * @param array $index        Index payload from build_index().
@@ -3116,7 +3165,8 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 		public static function render_index_markup( array $index, $show_actions = false ) {
 			$nested_homes       = $index['nestedHomes'] ?? array();
 			$show_uncategorized = ! empty( $index['includeUncategorized'] ) || ! empty( $index['sections'][ self::SECTION_UNCATEGORIZED ] );
-			$render_sections    = $index['sectionDefinitions'] ?? array();
+			$section_defs       = $index['sectionDefinitions'] ?? array();
+			$render_sections    = $section_defs;
 			if ( ! $render_sections && empty( $index['rootPageId'] ) ) {
 				$render_sections = self::default_sections();
 			}
@@ -3262,30 +3312,7 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 														</button>
 													</form>
 													<?php if ( ! empty( $section_defs ) ) : ?>
-														<label class="screen-reader-text" for="wp-mem-wiki-section-<?php echo esc_attr( (string) $item['id'] ); ?>">
-															<?php
-															echo esc_html(
-																sprintf(
-																	/* translators: %s: Page title. */
-																	__( 'Section for %s', 'wp-mem' ),
-																	(string) $item['title']
-																)
-															);
-															?>
-														</label>
-														<select
-															id="wp-mem-wiki-section-<?php echo esc_attr( (string) $item['id'] ); ?>"
-															data-wp-mem-wiki-section-select
-															data-page-id="<?php echo esc_attr( (string) $item['id'] ); ?>"
-															style="margin-left:6px;"
-														>
-															<option value=""><?php esc_html_e( 'Uncategorized', 'wp-mem' ); ?></option>
-															<?php foreach ( $section_defs as $sdef ) : ?>
-																<option value="<?php echo esc_attr( (string) $sdef['key'] ); ?>" <?php selected( (string) ( $item['section'] ?? '' ), (string) $sdef['key'] ); ?>>
-																	<?php echo esc_html( (string) $sdef['label'] ); ?>
-																</option>
-															<?php endforeach; ?>
-														</select>
+														<?php self::render_section_form( $item, $section_defs, $index['rootPageId'] ); ?>
 													<?php endif; ?>
 												<?php else : ?>
 													<span><?php esc_html_e( 'Read only', 'wp-mem' ); ?></span>

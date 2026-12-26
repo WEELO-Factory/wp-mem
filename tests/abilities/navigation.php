@@ -2061,6 +2061,23 @@ mcp_assert(
 	'#38/#498 changing Support Handbook sections leaves Engineering Handbook unchanged'
 );
 
+// An editor tab opened before an agent assigned a section must not undo the assignment.
+$section_route = '/wp/v2/pages/' . $support_guide_id;
+$read_snapshot = new WP_REST_Request( 'GET', $section_route );
+$read_snapshot->set_param( 'context', 'edit' );
+$snapshot_meta = rest_do_request( $read_snapshot )->get_data()['meta'];
+mcp_assert( 'guide' === $snapshot_meta['_wp_mem_wiki_category'], '#38/#498 page editor can read its original section' );
+mcp_call( 'set-wiki-page-section', array( 'pageId' => $support_guide_id, 'section' => 'faqs' ) );
+$stale_save = new WP_REST_Request( 'POST', $section_route );
+$stale_save->set_param( 'content', '<p>Updated escalation steps.</p>' );
+$stale_save->set_param( 'meta', $snapshot_meta );
+mcp_assert( 200 === rest_do_request( $stale_save )->get_status(), '#38/#498 stale page can still save content' );
+$saved_guide = mcp_call( 'get-document', array( 'pageId' => $support_guide_id ) );
+mcp_assert( 'faqs' === $saved_guide['wiki']['section'] && str_contains( get_post_field( 'post_content', $support_guide_id ), 'Updated escalation' ), '#38/#498 page edit preserves the newer agent assignment' );
+$explicit_section = new WP_REST_Request( 'POST', $section_route );
+$explicit_section->set_param( 'meta', array( '_wp_mem_wiki_category' => 'guide' ) );
+mcp_assert( 200 === rest_do_request( $explicit_section )->get_status() && 'guide' === get_post_meta( $support_guide_id, '_wp_mem_wiki_category', true ), '#38/#498 explicit legacy category-only patch still assigns a section' );
+
 // Review Escalation Guide as Editor (user 2), then reorganize its section as Admin (user 1) via set-wiki-page-section:
 // verify review status, reviewer ID, reviewedAt, reviewNote, post_author, post_status, and post_parent stay completely intact!
 wp_set_current_user( 2 );

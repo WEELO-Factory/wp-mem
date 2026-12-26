@@ -15,8 +15,67 @@ async function saveClassicPage(page, button = '#publish') {
     await expect(page.locator('#message')).toBeVisible();
 }
 
+export async function checkClassicIndexSections(page, site, guideId, rootId) {
+    const root = page.locator('[data-wp-mem-wiki-index]');
+    const picker = root.getByLabel('Section for Deployment Guide', { exact: true });
+    const feedback = root.locator('[data-wp-mem-wiki-feedback]');
+    const denyOnce = () => page.route(
+        url => (url.searchParams.get('rest_route') || url.pathname).endsWith(`/wiki/pages/${guideId}/section`),
+        route => route.fulfill({ status: 403, json: { message: 'Section change denied.' } }),
+        { times: 1 }
+    );
+    // Both the original PHP row and rows rebuilt after a successful change
+    // must revert a failed choice and allow another attempt.
+    await expect(picker).toHaveValue('guides');
+    await denyOnce();
+    await picker.selectOption('decisions');
+    await expect(feedback).toHaveText('Section change denied.');
+    await expect(picker).toHaveValue('guides');
+    await expect(picker).toBeEnabled();
+    await picker.selectOption('policies');
+    await expect(feedback).toHaveText('Page section updated.');
+    await expect(picker).toHaveValue('policies');
+    await denyOnce();
+    await picker.selectOption('');
+    await expect(feedback).toHaveText('Section change denied.');
+    await expect(picker).toHaveValue('policies');
+    await expect(picker).toBeEnabled();
+
+    const context = await page.context().browser().newContext({
+        javaScriptEnabled: false, storageState: await page.context().storageState(),
+    });
+    try {
+        const plain = await context.newPage();
+        await plain.goto(page.url());
+        const row = plain.locator(`[data-wp-mem-wiki-row="${guideId}"]`);
+        const section = row.getByLabel('Section for Deployment Guide', { exact: true });
+        await expect(section).toHaveValue('policies');
+        await section.selectOption('guides');
+        await row.getByRole('button', { name: 'Save section', exact: true }).click();
+        await expect(plain.locator('[data-wp-mem-wiki-feedback]')).toHaveText('Page section updated.');
+        expect(new URL(plain.url()).searchParams.get('root_page_id')).toBe(String(rootId));
+        await expect(section).toHaveValue('guides');
+        await expect(row.locator('[data-wp-mem-wiki-status-badge]')).toHaveText('Verified');
+        const doc = await site.api('GET', `/wp-mem/v1/document/${guideId}`);
+        expect(doc.wiki.section).toBe('guides');
+        expect(doc.wiki.reviewNote).toBe('Checked for Q2 release');
+    } finally {
+        await context.close();
+    }
+}
+
 export async function checkSectionMoves(page, site, server) {
     const { support, engineering } = await handbooks(site);
+    await test.step('An ordinary block editor save preserves a newer section on the same page', async () => {
+        const id = await site.createPage('Triage', '', { parent: support, meta: { _wp_mem_wiki_category: 'guide' } });
+        const { meta } = await site.api('GET', `/wp/v2/pages/${id}?context=edit`);
+        expect(meta._wp_mem_wiki_category).toBe('guide');
+        await site.post(`/wp-mem/v1/wiki/pages/${id}/section`, { section: 'decisions' });
+        await site.post(`/wp/v2/pages/${id}`, { title: 'Triage updated', meta });
+        const doc = await site.api('GET', `/wp-mem/v1/document/${id}`);
+        expect(doc.title).toBe('Triage updated');
+        expect(doc.wiki.section).toBe('decisions');
+    });
     await test.step('Gutenberg cannot replay the previous section when changing parents', async () => {
         const id = await site.createPage('Escalation process', '', { parent: support, meta: { _wp_mem_wiki_category: 'guide' } });
         const { meta } = await site.api('GET', `/wp/v2/pages/${id}?context=edit`);
@@ -32,6 +91,13 @@ export async function checkSectionMoves(page, site, server) {
     const id = await site.createPage('On call', '', { parent: engineering, meta: { _wp_mem_wiki_category: 'guide' } });
     await page.goto(`/wp-admin/post.php?post=${id}&action=edit`);
     const section = page.locator('#wp-mem-wiki-category');
+    await expect(section).toHaveValue('guide');
+    await site.post(`/wp-mem/v1/wiki/pages/${id}/section`, { section: 'policies' });
+    await page.locator('#title').fill('Revised on call');
+    await saveClassicPage(page);
+    await expect(section).toHaveValue('policy');
+    await section.selectOption('guide');
+    await saveClassicPage(page);
     await expect(section).toHaveValue('guide');
     await page.locator('#parent_id').selectOption(String(support));
     await saveClassicPage(page);
