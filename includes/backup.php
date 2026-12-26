@@ -877,6 +877,21 @@ function wp_mem_backup_restore_safe_post_meta( int $new_id, array $meta, array $
 		}
 		if ( in_array( $mkey, array( '_wp_mem_wiki_reviewed_by', '_wp_mem_wiki_verified_by' ), true ) && is_numeric( $mval ) ) {
 			$mval = $user_map[ (int) $mval ] ?? $operator;
+		} elseif ( '_wp_mem_wiki_sections' === $mkey ) {
+			if ( class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
+				$mval = WP_Mem_Feature_38_Wiki::sanitize_sections_meta( $mval );
+			} elseif ( ! is_array( $mval ) ) {
+				$mval = array();
+			}
+		} elseif ( '_wp_mem_wiki_home' === $mkey ) {
+			$mval = ( true === $mval || 1 === $mval || '1' === (string) $mval || 'true' === strtolower( (string) $mval ) ) ? '1' : '';
+			if ( '' === $mval ) {
+				delete_post_meta( $new_id, '_wp_mem_wiki_home' );
+				continue;
+			}
+		} elseif ( '_wp_mem_wiki_section_home' === $mkey ) {
+			// Deferred until Pass 2 once $page_map contains all restored page IDs.
+			continue;
 		} elseif ( '_wp_mem_editorial_notes' === $mkey && is_array( $mval ) ) {
 			foreach ( $mval as &$note ) {
 				if ( is_array( $note ) && isset( $note['authorId'] ) ) {
@@ -3621,21 +3636,48 @@ function wp_mem_backup_restore_archive_file( string $zip_path, array $options = 
 			}
 		}
 
-		// Pass 2: Remap parent hierarchy on restored pages/posts.
-		foreach ( $data['documents'] as $doc ) {
-			if ( ! is_array( $doc ) || empty( $doc['id'] ) ) {
-				continue;
+		// Pass 2: Remap parent hierarchy and wiki section home references on restored pages/posts.
+		$prev_restoring_backup              = ! empty( $GLOBALS['wp_mem_restoring_backup'] );
+		$GLOBALS['wp_mem_restoring_backup'] = true;
+		try {
+			foreach ( $data['documents'] as $doc ) {
+				if ( ! is_array( $doc ) || empty( $doc['id'] ) ) {
+					continue;
+				}
+				$old_id = (int) $doc['id'];
+				if ( ! isset( $page_map[ $old_id ] ) ) {
+					continue;
+				}
+				$new_pid      = (int) $page_map[ $old_id ];
+				$old_sec_home = isset( $doc['meta']['_wp_mem_wiki_section_home'] ) && is_numeric( $doc['meta']['_wp_mem_wiki_section_home'] )
+					? (int) $doc['meta']['_wp_mem_wiki_section_home']
+					: 0;
+				if ( $old_sec_home > 0 ) {
+					if ( isset( $page_map[ $old_sec_home ] ) ) {
+						update_post_meta( $new_pid, '_wp_mem_wiki_section_home', (int) $page_map[ $old_sec_home ] );
+					} else {
+						delete_post_meta( $new_pid, '_wp_mem_wiki_section_home' );
+					}
+				}
 			}
-			$old_id     = (int) $doc['id'];
-			$old_parent = (int) ( $doc['parentId'] ?? 0 );
-			if ( $old_parent > 0 && isset( $page_map[ $old_id ], $page_map[ $old_parent ] ) ) {
-				wp_update_post(
-					array(
-						'ID'          => $page_map[ $old_id ],
-						'post_parent' => $page_map[ $old_parent ],
-					)
-				);
+
+			foreach ( $data['documents'] as $doc ) {
+				if ( ! is_array( $doc ) || empty( $doc['id'] ) ) {
+					continue;
+				}
+				$old_id     = (int) $doc['id'];
+				$old_parent = (int) ( $doc['parentId'] ?? 0 );
+				if ( $old_parent > 0 && isset( $page_map[ $old_id ], $page_map[ $old_parent ] ) ) {
+					wp_update_post(
+						array(
+							'ID'          => $page_map[ $old_id ],
+							'post_parent' => $page_map[ $old_parent ],
+						)
+					);
+				}
 			}
+		} finally {
+			$GLOBALS['wp_mem_restoring_backup'] = $prev_restoring_backup;
 		}
 	}
 

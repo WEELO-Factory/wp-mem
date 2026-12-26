@@ -923,6 +923,66 @@ test('#38 workspace wiki root control visibility follows canEditPages across all
     assert.equal(wikiModule.canConfigureWikiRoot(undefined), false);
 });
 
+test('#38 workspace wiki section helpers resolve dynamic definitions, filter options, removal impact, and management capability (#498)', () => {
+    const optedInIndex = {
+        rootPageId: 12,
+        includeUncategorized: true,
+        canManageSections: true,
+        sectionDefinitions: [
+            { key: 'troubleshooting', label: 'Troubleshooting', count: 2 },
+            { key: 'faqs', label: 'FAQs', count: 1 },
+        ],
+        sections: {
+            troubleshooting: [{ id: 21 }, { id: 22 }],
+            faqs: [{ id: 23 }],
+            uncategorized: [{ id: 24 }],
+        },
+    };
+
+    assert.deepStrictEqual(
+        wikiModule.resolveWikiSections(optedInIndex).map((s) => [s.key, s.label]),
+        [
+            ['troubleshooting', 'Troubleshooting'],
+            ['faqs', 'FAQs'],
+            ['uncategorized', 'Uncategorized'],
+        ]
+    );
+
+    assert.deepStrictEqual(wikiModule.wikiSectionSelectOptions(optedInIndex.sectionDefinitions), [
+        { label: 'Uncategorized', value: '' },
+        { label: 'Troubleshooting', value: 'troubleshooting' },
+        { label: 'FAQs', value: 'faqs' },
+    ]);
+
+    assert.deepStrictEqual(wikiModule.wikiSectionFilterOptions(optedInIndex), [
+        { label: 'All sections', value: 'all' },
+        { label: 'Troubleshooting', value: 'troubleshooting' },
+        { label: 'FAQs', value: 'faqs' },
+        { label: 'Uncategorized', value: 'uncategorized' },
+    ]);
+
+    const impact = wikiModule.wikiRemoveSectionImpact({ key: 'troubleshooting', label: 'Troubleshooting', count: 2 }, optedInIndex);
+    assert.match(impact, /2 visible pages/);
+    assert.match(impact, /will not delete, move, or unpublish/i);
+    assert.match(impact, /Uncategorized/);
+    assert.match(impact, /Other handbooks will not be changed/);
+
+    assert.equal(wikiModule.wikiSectionLabelForPage('Login Errors'), 'Section for Login Errors');
+    assert.equal(wikiModule.canManageWikiSections(optedInIndex), true);
+    assert.equal(wikiModule.canManageWikiSections({ ...optedInIndex, canManageSections: false }), false);
+    assert.equal(wikiModule.canManageWikiSections({ ...optedInIndex, rootPageId: 0 }), false);
+
+    assert.deepStrictEqual(
+        wikiModule.resolveWikiSections({
+            rootPageId: 12,
+            includeUncategorized: true,
+            sectionDefinitions: [],
+            sections: { uncategorized: [{ id: 24 }] },
+        }).map((s) => s.key),
+        ['uncategorized']
+    );
+});
+
 test('#415 Save wiki root delegates to canConfigureWikiRoot using entry config canEditPages rather than canCreate', () => {
     assert.equal(typeof wikiModule.canConfigureWikiRoot, 'function', 'Missing export canConfigureWikiRoot()');
 
