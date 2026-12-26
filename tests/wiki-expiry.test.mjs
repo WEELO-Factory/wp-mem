@@ -130,7 +130,16 @@ function get_option($key, $default = false) {
     global $__options;
     return array_key_exists($key, $__options) ? $__options[$key] : $default;
 }
+function add_option($key, $val, $deprecated = '', $autoload = 'yes') {
+    global $__options;
+    if (array_key_exists($key, $__options)) {
+        return false;
+    }
+    $__options[$key] = $val;
+    return true;
+}
 function update_option($key, $val) { global $__options; $__options[$key] = $val; return true; }
+function delete_option($key) { global $__options; unset($__options[$key]); return true; }
 function get_current_blog_id() { return 1; }
 function get_current_user_id() { global $__current_user_id; return $__current_user_id; }
 function get_userdata($id) { global $__users; return $__users[(int) $id] ?? false; }
@@ -573,4 +582,63 @@ test('#38 (#499) cron resolves credited post_author at delivery, deduplicates la
 
     assert.equal(res.siteEmailOffRun.inboxSent, true);
     assert.equal(res.siteEmailOffRun.emailSent, false);
+});
+
+test('#38 (#499) atomic DB claim allows one winner across interleaved overlapping jobs and keeps obsolete jobs from interfering with renewal', () => {
+    const res = runPhpScenario(`
+        $__tz = 'UTC';
+        $__now = strtotime('2026-06-01T10:00:00Z');
+        $__users[10] = new WP_User(10, 'Alice Owner', 'alice@example.test');
+        $__users[30] = new WP_User(30, 'Carol Reviewer', 'carol@example.test');
+        $__user_caps[10] = ['read' => true, 'edit_post' => true];
+        $__user_caps[30] = ['read' => true, 'edit_post' => true];
+
+        $__posts[401] = new WP_Post(['ID' => 401, 'post_title' => 'Interleaved Policy', 'post_author' => 10]);
+        WP_Mem_Feature_38_Wiki::set_review_status(401, 'verified', 'v1', 30, 'policy', '2026-06-02T10:00:00Z');
+        $tok_v1 = get_post_meta(401, WP_MEM_WIKI_META_REVIEW_TOKEN, true);
+
+        // Interleave a second overlapping execution right inside the postmeta write hook.
+        $__now = strtotime('2026-06-02T10:00:00Z');
+        $nested_result = null;
+        $interleaved = false;
+        add_action('updated_post_meta', function ($mid, $pid, $key) use (&$nested_result, &$interleaved, $tok_v1) {
+            if (!$interleaved && $pid === 401 && $key === WP_MEM_WIKI_META_REMINDER_SENT_TOKEN) {
+                $interleaved = true;
+                $nested_result = wp_mem_wiki_expiry_handle_cron(401, $tok_v1);
+            }
+        }, 10, 3);
+
+        $first_result = wp_mem_wiki_expiry_handle_cron(401, $tok_v1);
+        $alice_inbox = get_user_option('wp_mem_inbox', 10);
+        $mails_after_race = $__mails;
+
+        // Renew page 401 with v2, fire stale v1 token (must not interfere), then fire v2 at its deadline.
+        WP_Mem_Feature_38_Wiki::set_review_status(401, 'verified', 'v2', 30, 'policy', '2026-06-05T10:00:00Z');
+        $tok_v2 = get_post_meta(401, WP_MEM_WIKI_META_REVIEW_TOKEN, true);
+        $stale_after_renew = wp_mem_wiki_expiry_handle_cron(401, $tok_v1);
+
+        $__now = strtotime('2026-06-05T10:00:00Z');
+        $v2_result = wp_mem_wiki_expiry_handle_cron(401, $tok_v2);
+        $alice_inbox_v2 = get_user_option('wp_mem_inbox', 10);
+
+        echo json_encode([
+            'firstResult' => $first_result,
+            'nestedResult' => $nested_result,
+            'inboxCountAfterRace' => is_array($alice_inbox) ? count($alice_inbox) : 0,
+            'mailCountAfterRace' => count($mails_after_race),
+            'staleAfterRenew' => $stale_after_renew,
+            'v2Result' => $v2_result,
+            'inboxCountAfterV2' => is_array($alice_inbox_v2) ? count($alice_inbox_v2) : 0,
+            'totalMails' => count($__mails),
+        ]);
+    `);
+
+    assert.equal(res.firstResult.status, 'delivered');
+    assert.equal(res.nestedResult.status, 'duplicate');
+    assert.equal(res.inboxCountAfterRace, 1);
+    assert.equal(res.mailCountAfterRace, 1);
+    assert.equal(res.staleAfterRenew.status, 'obsolete_token');
+    assert.equal(res.v2Result.status, 'delivered');
+    assert.equal(res.inboxCountAfterV2, 1);
+    assert.equal(res.totalMails, 2);
 });

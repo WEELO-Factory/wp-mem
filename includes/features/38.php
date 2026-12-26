@@ -979,7 +979,18 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 					</p>
 				<?php endif; ?>
 
-				<p class="description" role="status" aria-live="polite" data-wp-mem-wiki-feedback></p>
+				<?php
+				$metabox_error_key = 'wp_mem_wiki_mb_err_' . get_current_user_id() . '_' . (int) $post->ID;
+				$metabox_error     = get_transient( $metabox_error_key );
+				if ( is_string( $metabox_error ) && '' !== $metabox_error ) {
+					delete_transient( $metabox_error_key );
+				} else {
+					$metabox_error = '';
+				}
+				?>
+				<p class="description" role="status" aria-live="polite" data-wp-mem-wiki-feedback>
+					<?php echo esc_html( $metabox_error ); ?>
+				</p>
 			</div>
 			<?php
 		}
@@ -1050,14 +1061,21 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 					wp_mem_wiki_expiry_clear_page( (int) $post_id );
 				}
 			} elseif ( $next_status !== $initial_status || $next_note !== $initial_note || $next_expiry !== $initial_expiry ) {
-				self::set_review_status(
+				$result = self::set_review_status(
 					$post_id,
 					$next_status,
 					$next_note,
 					get_current_user_id(),
 					null,
-					'verified' === $next_status ? $next_expiry : null
+					$next_expiry
 				);
+				if ( is_wp_error( $result ) ) {
+					set_transient(
+						'wp_mem_wiki_mb_err_' . get_current_user_id() . '_' . (int) $post_id,
+						$result->get_error_message(),
+						60
+					);
+				}
 			}
 		}
 

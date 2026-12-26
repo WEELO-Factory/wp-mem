@@ -117,7 +117,10 @@ export function Wiki() {
             const next = { ...prev };
             for (const { key } of WIKI_SECTIONS) {
                 for (const item of data.sections?.[key] || []) {
-                    if (!(item.id in next)) {
+                    if (
+                        !(item.id in next) ||
+                        (item.reviewExpired && item.reviewExpiresAtInput && next[item.id] === item.reviewExpiresAtInput)
+                    ) {
                         next[item.id] = wikiInitialExpiryInput(item);
                     }
                 }

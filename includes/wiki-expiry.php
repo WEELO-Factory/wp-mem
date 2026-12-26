@@ -582,8 +582,138 @@ function wp_mem_wiki_expiry_is_inbox_reminder_active( array $entry, $page_id ) {
 }
 
 /**
+ * Build the unique wp_options key used to atomically claim one verification cycle's reminder.
+ *
+ * WordPress core's `add_post_meta( ..., true )` (`add_metadata()`) performs a separate
+ * `SELECT COUNT(*)` followed by an unconstrained `INSERT` (`wp_postmeta` has no unique
+ * index on `(post_id, meta_key)`), so overlapping jobs can both pass the check and send
+ * duplicate reminders. Keying the claim in `wp_options` relies on core's database-enforced
+ * `UNIQUE (option_name)` index across both MySQL and SQLite, and scoping by `(page_id, token)`
+ * keeps obsolete jobs from interfering with a renewed verification cycle.
+ *
+ * @param int    $page_id     Page ID.
+ * @param string $claim_token Verification cycle token.
+ * @return string
+ */
+function wp_mem_wiki_expiry_claim_option_name( $page_id, $claim_token ) {
+	return 'wp_mem_wve_' . absint( $page_id ) . '_' . substr( hash( 'sha256', (string) $claim_token ), 0, 32 );
+}
+
+/**
+ * Atomically claim delivery of one expired verification cycle in the database.
+ *
+ * Uses a single `INSERT IGNORE INTO {$wpdb->options}` statement backed by `wp_options`'s
+ * `UNIQUE (option_name)` constraint so strictly one concurrent worker can win per
+ * `(page_id, claim_token)` verification cycle in both MySQL and SQLite.
+ *
+ * @param int    $page_id     Page ID.
+ * @param string $claim_token Verification cycle token.
+ * @param int    $now         Current Unix timestamp.
+ * @return bool True for the single winning worker, false if already claimed.
+ */
+function wp_mem_wiki_expiry_claim_reminder( $page_id, $claim_token, $now ) {
+	global $wpdb;
+
+	$option_name = wp_mem_wiki_expiry_claim_option_name( $page_id, $claim_token );
+	$claim_value = gmdate( 'Y-m-d\TH:i:s\Z', (int) $now ) . ':' . $claim_token;
+
+	if ( is_object( $wpdb ) && ! empty( $wpdb->options ) && method_exists( $wpdb, 'prepare' ) && method_exists( $wpdb, 'query' ) ) {
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Atomic UNIQUE(option_name) claim; core add_metadata() is non-atomic (SELECT COUNT + INSERT).
+		$inserted = $wpdb->query(
+			$wpdb->prepare(
+				"INSERT IGNORE INTO {$wpdb->options} ( option_name, option_value, autoload ) VALUES ( %s, %s, %s )",
+				$option_name,
+				$claim_value,
+				'off'
+			)
+		);
+		if ( function_exists( 'wp_cache_delete' ) ) {
+			wp_cache_delete( $option_name, 'options' );
+			wp_cache_delete( 'notoptions', 'options' );
+		}
+		return 1 === (int) $inserted;
+	}
+
+	if ( function_exists( 'add_option' ) ) {
+		return (bool) add_option( $option_name, $claim_value, '', false );
+	}
+
+	return false !== add_post_meta( absint( $page_id ), WP_MEM_WIKI_META_REMINDER_SENT_TOKEN, $claim_token, true );
+}
+
+/**
+ * Delete a verification cycle's claim row from `wp_options` after the cycle is superseded or aborted.
+ *
+ * @param int    $page_id     Page ID.
+ * @param string $claim_token Verification cycle token.
+ * @return void
+ */
+function wp_mem_wiki_expiry_release_claim( $page_id, $claim_token ) {
+	global $wpdb;
+
+	$claim_token = trim( (string) $claim_token );
+	if ( absint( $page_id ) <= 0 || '' === $claim_token ) {
+		return;
+	}
+
+	$option_name = wp_mem_wiki_expiry_claim_option_name( $page_id, $claim_token );
+	if ( is_object( $wpdb ) && ! empty( $wpdb->options ) && method_exists( $wpdb, 'prepare' ) && method_exists( $wpdb, 'query' ) ) {
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Clean up per-cycle claim option directly alongside atomic INSERT IGNORE.
+		$wpdb->query(
+			$wpdb->prepare(
+				"DELETE FROM {$wpdb->options} WHERE option_name = %s",
+				$option_name
+			)
+		);
+		if ( function_exists( 'wp_cache_delete' ) ) {
+			wp_cache_delete( $option_name, 'options' );
+			wp_cache_delete( 'notoptions', 'options' );
+		}
+		return;
+	}
+
+	if ( function_exists( 'delete_option' ) ) {
+		delete_option( $option_name );
+	}
+}
+
+/**
+ * Resolve the effective claim token for a page's currently stored verification metadata.
+ *
+ * @param int $page_id Page ID.
+ * @return string Empty string if no claimable expiry exists.
+ */
+function wp_mem_wiki_expiry_current_claim_token( $page_id ) {
+	$page_id      = absint( $page_id );
+	$stored_token = trim( (string) get_post_meta( $page_id, WP_MEM_WIKI_META_REVIEW_TOKEN, true ) );
+	if ( '' !== $stored_token ) {
+		return $stored_token;
+	}
+	$expires_ts = wp_mem_wiki_expiry_parse_stored_iso( get_post_meta( $page_id, WP_MEM_WIKI_META_EXPIRES_AT, true ) );
+	return null !== $expires_ts ? 'exp_' . $expires_ts : '';
+}
+
+/**
+ * Flush in-request post and post-meta object cache so concurrent state re-checks hit fresh storage.
+ *
+ * @param int $page_id Page ID.
+ * @return void
+ */
+function wp_mem_wiki_expiry_refresh_post_cache( $page_id ) {
+	$page_id = absint( $page_id );
+	if ( $page_id <= 0 || ! function_exists( 'wp_cache_delete' ) ) {
+		return;
+	}
+	wp_cache_delete( $page_id, 'post_meta' );
+	wp_cache_delete( $page_id, 'posts' );
+}
+
+/**
  * Persist expiry, verification token, WP-Cron schedule, and reminder resolution
  * after a validated review status change.
+ *
+ * Writes the new verification token and deadline before releasing any superseded
+ * cycle's database claim so an obsolete job can never see the old token as current.
  *
  * @param int                                       $page_id         Page ID.
  * @param string                                    $clean_status    'verified' or 'needs_review'.
@@ -596,6 +726,9 @@ function wp_mem_wiki_expiry_apply_review( $page_id, $clean_status, $parsed_deadl
 		return;
 	}
 
+	$previous_claim_token = wp_mem_wiki_expiry_current_claim_token( $page_id );
+	$previous_sent_token  = trim( (string) get_post_meta( $page_id, WP_MEM_WIKI_META_REMINDER_SENT_TOKEN, true ) );
+
 	wp_mem_wiki_expiry_unschedule_page( $page_id );
 	wp_mem_wiki_expiry_resolve_inbox_reminders( $page_id );
 
@@ -603,9 +736,10 @@ function wp_mem_wiki_expiry_apply_review( $page_id, $clean_status, $parsed_deadl
 	delete_post_meta( $page_id, WP_MEM_WIKI_META_REMINDER_SENT_AT );
 	delete_post_meta( $page_id, WP_MEM_WIKI_META_REMINDER_RECIPIENT_ID );
 
+	$next_token = '';
 	if ( 'verified' === $clean_status ) {
-		$token = wp_mem_wiki_expiry_generate_token();
-		update_post_meta( $page_id, WP_MEM_WIKI_META_REVIEW_TOKEN, $token );
+		$next_token = wp_mem_wiki_expiry_generate_token();
+		update_post_meta( $page_id, WP_MEM_WIKI_META_REVIEW_TOKEN, $next_token );
 
 		if ( is_array( $parsed_deadline ) && ! empty( $parsed_deadline['iso'] ) && ! empty( $parsed_deadline['timestamp'] ) ) {
 			update_post_meta( $page_id, WP_MEM_WIKI_META_EXPIRES_AT, (string) $parsed_deadline['iso'] );
@@ -613,17 +747,23 @@ function wp_mem_wiki_expiry_apply_review( $page_id, $clean_status, $parsed_deadl
 				wp_schedule_single_event(
 					(int) $parsed_deadline['timestamp'],
 					WP_MEM_WIKI_EXPIRY_CRON_HOOK,
-					array( $page_id, $token )
+					array( $page_id, $next_token )
 				);
 			}
 		} else {
 			delete_post_meta( $page_id, WP_MEM_WIKI_META_EXPIRES_AT );
 		}
-		return;
+	} else {
+		delete_post_meta( $page_id, WP_MEM_WIKI_META_EXPIRES_AT );
+		delete_post_meta( $page_id, WP_MEM_WIKI_META_REVIEW_TOKEN );
 	}
 
-	delete_post_meta( $page_id, WP_MEM_WIKI_META_EXPIRES_AT );
-	delete_post_meta( $page_id, WP_MEM_WIKI_META_REVIEW_TOKEN );
+	if ( '' !== $previous_claim_token && $previous_claim_token !== $next_token ) {
+		wp_mem_wiki_expiry_release_claim( $page_id, $previous_claim_token );
+	}
+	if ( '' !== $previous_sent_token && $previous_sent_token !== $previous_claim_token && $previous_sent_token !== $next_token ) {
+		wp_mem_wiki_expiry_release_claim( $page_id, $previous_sent_token );
+	}
 }
 
 /**
@@ -638,6 +778,9 @@ function wp_mem_wiki_expiry_clear_page( $page_id ) {
 		return;
 	}
 
+	$previous_claim_token = wp_mem_wiki_expiry_current_claim_token( $page_id );
+	$previous_sent_token  = trim( (string) get_post_meta( $page_id, WP_MEM_WIKI_META_REMINDER_SENT_TOKEN, true ) );
+
 	wp_mem_wiki_expiry_unschedule_page( $page_id );
 	wp_mem_wiki_expiry_resolve_inbox_reminders( $page_id );
 
@@ -646,6 +789,13 @@ function wp_mem_wiki_expiry_clear_page( $page_id ) {
 	delete_post_meta( $page_id, WP_MEM_WIKI_META_REMINDER_SENT_TOKEN );
 	delete_post_meta( $page_id, WP_MEM_WIKI_META_REMINDER_SENT_AT );
 	delete_post_meta( $page_id, WP_MEM_WIKI_META_REMINDER_RECIPIENT_ID );
+
+	if ( '' !== $previous_claim_token ) {
+		wp_mem_wiki_expiry_release_claim( $page_id, $previous_claim_token );
+	}
+	if ( '' !== $previous_sent_token && $previous_sent_token !== $previous_claim_token ) {
+		wp_mem_wiki_expiry_release_claim( $page_id, $previous_sent_token );
+	}
 }
 
 /**
@@ -901,20 +1051,59 @@ function wp_mem_wiki_expiry_handle_cron( $page_id, $expected_token = '' ) {
 
 	$claim_token = '' !== $stored_token ? $stored_token : ( 'exp_' . $expires_ts );
 
-	// Atomic deduplication: claim this verification cycle once so repeated or concurrent runs never duplicate.
-	$already_sent = trim( (string) get_post_meta( $page_id, WP_MEM_WIKI_META_REMINDER_SENT_TOKEN, true ) );
-	if ( $already_sent === $claim_token ) {
+	// Atomic DB-backed claim via wp_options UNIQUE(option_name): core add_post_meta(..., true)
+	// runs a non-atomic SELECT COUNT(*) followed by INSERT without a unique postmeta index.
+	if ( ! wp_mem_wiki_expiry_claim_reminder( $page_id, $claim_token, $now ) ) {
 		$result['status'] = 'duplicate';
 		return $result;
 	}
-	if ( false === add_post_meta( $page_id, WP_MEM_WIKI_META_REMINDER_SENT_TOKEN, $claim_token, true ) ) {
-		$result['status'] = 'duplicate';
+
+	// Re-validate fresh post and verification state after winning the claim so an obsolete job
+	// racing with renewal, manual status change, edit-triggered review, or trash never delivers
+	// or interferes with a newer verification cycle.
+	wp_mem_wiki_expiry_refresh_post_cache( $page_id );
+	$fresh_post = get_post( $page_id );
+	if ( ! ( $fresh_post instanceof WP_Post )
+		|| 'page' !== $fresh_post->post_type
+		|| in_array( $fresh_post->post_status, array( 'trash', 'auto-draft', 'inherit' ), true )
+		|| ( function_exists( 'wp_mem_tree_is_record' ) && wp_mem_tree_is_record( $page_id ) )
+	) {
+		wp_mem_wiki_expiry_release_claim( $page_id, $claim_token );
+		$result['status'] = 'obsolete_post';
 		return $result;
 	}
+
+	$fresh_status = (string) get_post_meta( $page_id, '_wp_mem_wiki_review_status', true );
+	if ( 'verified' !== $fresh_status ) {
+		wp_mem_wiki_expiry_release_claim( $page_id, $claim_token );
+		$result['status'] = 'obsolete_status';
+		return $result;
+	}
+
+	$fresh_token = trim( (string) get_post_meta( $page_id, WP_MEM_WIKI_META_REVIEW_TOKEN, true ) );
+	if ( $fresh_token !== $stored_token || ( '' !== $expected_token && $fresh_token !== $expected_token ) ) {
+		wp_mem_wiki_expiry_release_claim( $page_id, $claim_token );
+		$result['status'] = 'obsolete_token';
+		return $result;
+	}
+
+	$fresh_expires_ts = wp_mem_wiki_expiry_parse_stored_iso( get_post_meta( $page_id, WP_MEM_WIKI_META_EXPIRES_AT, true ) );
+	if ( null === $fresh_expires_ts ) {
+		wp_mem_wiki_expiry_release_claim( $page_id, $claim_token );
+		$result['status'] = 'no_expiry';
+		return $result;
+	}
+	if ( $now < $fresh_expires_ts ) {
+		wp_mem_wiki_expiry_release_claim( $page_id, $claim_token );
+		$result['status'] = 'not_due';
+		return $result;
+	}
+
+	update_post_meta( $page_id, WP_MEM_WIKI_META_REMINDER_SENT_TOKEN, $claim_token );
 	update_post_meta( $page_id, WP_MEM_WIKI_META_REMINDER_SENT_AT, gmdate( 'Y-m-d\TH:i:s\Z', $now ) );
 
 	// Resolve sole page owner from WordPress post_author at delivery time.
-	$owner_id = absint( $post->post_author );
+	$owner_id = absint( $fresh_post->post_author );
 	$owner    = $owner_id > 0 ? get_userdata( $owner_id ) : false;
 	if ( ! ( $owner instanceof WP_User ) ) {
 		$result['status'] = 'no_owner';
@@ -924,20 +1113,20 @@ function wp_mem_wiki_expiry_handle_cron( $page_id, $expected_token = '' ) {
 
 	// Verify current owner still has read access at delivery time.
 	$can_read = class_exists( 'WP_Mem_Feature_38_Wiki' )
-		? WP_Mem_Feature_38_Wiki::can_read_page( $post, $owner_id )
+		? WP_Mem_Feature_38_Wiki::can_read_page( $fresh_post, $owner_id )
 		: ( function_exists( 'wp_mem_sharing_can' ) && wp_mem_sharing_can( $page_id, 'read', $owner_id ) );
 	if ( ! $can_read ) {
 		$result['status'] = 'access_denied';
 		return $result;
 	}
 
-	$local_due = wp_mem_wiki_expiry_format_local( gmdate( 'Y-m-d\TH:i:s\Z', $expires_ts ) );
+	$local_due = wp_mem_wiki_expiry_format_local( gmdate( 'Y-m-d\TH:i:s\Z', $fresh_expires_ts ) );
 	if ( null === $local_due ) {
-		$local_due = gmdate( 'Y-m-d\TH:i:s\Z', $expires_ts );
+		$local_due = gmdate( 'Y-m-d\TH:i:s\Z', $fresh_expires_ts );
 	}
 
-	$result['inboxSent'] = wp_mem_wiki_expiry_add_inbox_reminder( $owner_id, $post, $claim_token, $local_due, $now );
-	$result['emailSent'] = wp_mem_wiki_expiry_send_email_reminder( $owner, $post, $claim_token, $local_due );
+	$result['inboxSent'] = wp_mem_wiki_expiry_add_inbox_reminder( $owner_id, $fresh_post, $claim_token, $local_due, $now );
+	$result['emailSent'] = wp_mem_wiki_expiry_send_email_reminder( $owner, $fresh_post, $claim_token, $local_due );
 	$result['status']    = ( $result['inboxSent'] || $result['emailSent'] ) ? 'delivered' : 'suppressed';
 
 	if ( function_exists( 'do_action' ) ) {
@@ -948,7 +1137,12 @@ function wp_mem_wiki_expiry_handle_cron( $page_id, $expected_token = '' ) {
 }
 
 /**
- * Register verification expiry post meta on pages with the same editor auth boundary as #38.
+ * Register verification expiry post meta as internal-only so core REST (`POST /wp/v2/pages/<id>`)
+ * and custom-field writes cannot bypass review validation, token rotation, or WP-Cron scheduling.
+ *
+ * Expiry deadlines are read through `/wp-mem/v1/document/{id}`, `/wp-mem/v1/wiki/index`,
+ * `wp-mem/get-document`, and `wp-mem/get-wiki-index`, and mutated exclusively through
+ * `WP_Mem_Feature_38_Wiki::set_review_status()` / `wp-mem/review-wiki-page`.
  *
  * @return void
  */
@@ -957,11 +1151,6 @@ function wp_mem_wiki_expiry_register_meta() {
 		return;
 	}
 
-	$edit_only     = array( 'schema' => array( 'context' => array( 'edit' ) ) );
-	$auth_callback = static function ( $allowed, $meta_key, $post_id ) {
-		return class_exists( 'WP_Mem_Feature_38_Wiki' ) && WP_Mem_Feature_38_Wiki::can_review_page( (int) $post_id );
-	};
-
 	register_post_meta(
 		'page',
 		WP_MEM_WIKI_META_EXPIRES_AT,
@@ -969,9 +1158,39 @@ function wp_mem_wiki_expiry_register_meta() {
 			'type'              => 'string',
 			'single'            => true,
 			'default'           => '',
-			'show_in_rest'      => $edit_only,
+			'show_in_rest'      => false,
 			'sanitize_callback' => 'wp_mem_wiki_expiry_sanitize_meta',
-			'auth_callback'     => $auth_callback,
+			'auth_callback'     => '__return_false',
+		)
+	);
+
+	foreach ( array(
+		WP_MEM_WIKI_META_REVIEW_TOKEN,
+		WP_MEM_WIKI_META_REMINDER_SENT_TOKEN,
+		WP_MEM_WIKI_META_REMINDER_SENT_AT,
+	) as $internal_string_key ) {
+		register_post_meta(
+			'page',
+			$internal_string_key,
+			array(
+				'type'          => 'string',
+				'single'        => true,
+				'default'       => '',
+				'show_in_rest'  => false,
+				'auth_callback' => '__return_false',
+			)
+		);
+	}
+
+	register_post_meta(
+		'page',
+		WP_MEM_WIKI_META_REMINDER_RECIPIENT_ID,
+		array(
+			'type'          => 'integer',
+			'single'        => true,
+			'default'       => 0,
+			'show_in_rest'  => false,
+			'auth_callback' => '__return_false',
 		)
 	);
 }
