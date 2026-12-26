@@ -4875,10 +4875,15 @@ function wp_mem_sharing_enqueue_editor_bridge( $hook_suffix ) {
 		return;
 	}
 
+	$deps = array( 'wp-data' );
+	if ( function_exists( 'wp_mem_register_shared_helpers_script' ) && '' !== wp_mem_register_shared_helpers_script() ) {
+		$deps[] = 'wp-mem-helpers';
+	}
+
 	wp_enqueue_script(
 		'wp-mem-sharing-editor',
 		WP_MEM_URL . 'assets/admin/sharing-editor.js',
-		array( 'wp-data' ),
+		$deps,
 		(string) filemtime( $script_path ),
 		true
 	);

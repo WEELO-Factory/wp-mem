@@ -27,18 +27,6 @@
         saturday: 6,
     };
 
-    const SPACED_DATE_PHRASES = [
-        'next week',
-        'last week',
-        'next monday',
-        'next tuesday',
-        'next wednesday',
-        'next thursday',
-        'next friday',
-        'next saturday',
-        'next sunday',
-    ];
-
     const RELATIVE_DATE_HINTS = [
         { phrase: 'today', hint: __('Today', 'wp-mem') },
         { phrase: 'tomorrow', hint: __('Tomorrow', 'wp-mem') },
@@ -178,17 +166,6 @@
         return out;
     }
 
-    function isSupportedSpacedDateQuery(query) {
-        const lower = String(query || '').toLowerCase();
-        if (lower.indexOf(' ') === -1 || /[\r\n]/.test(lower) || /\s{2,}/.test(lower)) {
-            return false;
-        }
-        if (SPACED_DATE_PHRASES.some(function (phrase) { return phrase.indexOf(lower) === 0; })) {
-            return true;
-        }
-        return /^in (?:(\d{1,3})(?: (d(?:a(?:y(?:s)?)?)?)?)?)?$/.test(lower);
-    }
-
     function detectInlineTrigger(value) {
         if (!value || typeof value.start !== 'number' || value.start !== value.end) {
             return null;
@@ -205,8 +182,13 @@
             };
         }
 
+        const helpers = window.wpMemHelpers || {};
         const spaced = /(?:^|[\s(\[])@([a-zA-Z0-9 ]{2,24})$/.exec(beforeCaret);
-        if (spaced && isSupportedSpacedDateQuery(spaced[1])) {
+        if (
+            spaced &&
+            typeof helpers.isSupportedSpacedDateQuery === 'function' &&
+            helpers.isSupportedSpacedDateQuery(spaced[1])
+        ) {
             const query = spaced[1];
             const triggerLength = query.length + 1;
             return {

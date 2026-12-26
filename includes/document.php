@@ -1800,11 +1800,15 @@ CSS;
 	$script_path = wp_mem_document_plugin_dir() . 'assets/admin/document-editor.js';
 	$script_url  = wp_mem_document_plugin_url() . 'assets/admin/document-editor.js';
 	$version     = file_exists( $script_path ) ? (string) filemtime( $script_path ) : wp_mem_version();
+	$deps        = array();
+	if ( function_exists( 'wp_mem_register_shared_helpers_script' ) && '' !== wp_mem_register_shared_helpers_script() ) {
+		$deps[] = 'wp-mem-helpers';
+	}
 
 	wp_enqueue_script(
 		'wp-mem-document-editor',
 		$script_url,
-		array(),
+		$deps,
 		$version,
 		true
 	);

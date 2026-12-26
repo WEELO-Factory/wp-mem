@@ -1,7 +1,8 @@
 import { useRef, useState } from '@wordpress/element';
 import { Button, CheckboxControl, Flex, Modal, Notice, Spinner } from '@wordpress/components';
 import { post, useSubmit, useWorkspace } from './ui.jsx';
-import { summarizeExportResult, triggerBinaryDownload } from './workspace-export.mjs';
+import { triggerBinaryDownload } from './download.mjs';
+import { summarizeExportResult } from './workspace-export.mjs';
 
 export function WorkspaceExport() {
 	const { app, dialog, close } = useWorkspace();

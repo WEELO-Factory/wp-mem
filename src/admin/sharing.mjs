@@ -6,6 +6,9 @@
  */
 
 import { describeCommentAvailability } from '../collaboration/63.mjs';
+import { isSupportedSpacedDateQuery } from './calendar.mjs';
+
+export { isSupportedSpacedDateQuery };
 
 export const HEARTBEAT_INTERVAL_MS = 10_000;
 export const ROSTER_POLL_INTERVAL_MS = 2_500;
@@ -213,37 +216,6 @@ export function filterActivePresence(participants, nowSeconds, ttlSeconds = PRES
 		const lastSeen = Number(entry.lastSeen || 0);
 		return Number.isFinite(lastSeen) && lastSeen > 0 && nowSeconds - lastSeen <= ttlSeconds;
 	});
-}
-
-const SUPPORTED_SPACED_DATE_PHRASES = [
-	'next week',
-	'last week',
-	'next sunday',
-	'next monday',
-	'next tuesday',
-	'next wednesday',
-	'next thursday',
-	'next friday',
-	'next saturday',
-];
-
-/**
- * Check whether a query containing spaces is a supported relative date phrase
- * or an in-progress prefix of one (e.g. "next ", "next week", "next monday",
- * "last week", "in 3 days").
- *
- * @param {string} query
- * @returns {boolean}
- */
-export function isSupportedSpacedDateQuery(query) {
-	const lower = String(query || '').toLowerCase();
-	if (!lower.includes(' ') || /[\r\n]/.test(lower) || /\s{2,}/.test(lower)) {
-		return false;
-	}
-	if (SUPPORTED_SPACED_DATE_PHRASES.some((phrase) => phrase.startsWith(lower))) {
-		return true;
-	}
-	return /^in (?:(\d{1,3})(?: (d(?:a(?:y(?:s)?)?)?)?)?)?$/.test(lower);
 }
 
 /**

@@ -4,6 +4,10 @@
  * State and query helpers for the WordPress components in databases.jsx.
  */
 
+import { normalizeCalendarMonth } from './calendar.mjs';
+
+export { normalizeCalendarMonth };
+
 export const OPERATORS_BY_TYPE = Object.freeze({
     text: ['contains', 'not_contains', 'eq', 'neq', 'is_empty', 'is_not_empty'],
     boolean: ['eq', 'neq', 'is_empty', 'is_not_empty'],
@@ -41,7 +45,6 @@ export const FIELD_TYPES = ['text', 'number', 'date', 'boolean', 'person', 'stat
 
 const SUPPORTED_EMBED_LAYOUTS = new Set(['table', 'list', 'grid', 'board', 'calendar']);
 const SAFE_VIEW_ID = /^[a-zA-Z0-9_-]{1,64}$/;
-const CALENDAR_MONTH_PATTERN = /^(\d{4})-(0[1-9]|1[0-2])$/;
 
 /**
  * Normalize an embedded database block layout attribute (#43).
@@ -273,20 +276,6 @@ export function canMoveBoardCard({ record, field, targetStatus } = {}) {
         };
     }
     return { allowed: true, value: normalized };
-}
-
-/**
- * Normalize a calendar month key (YYYY-MM), returning empty string if invalid (#48).
- *
- * @param {any} raw
- * @returns {string}
- */
-export function normalizeCalendarMonth(raw) {
-    if (typeof raw !== 'string') return '';
-    const trimmed = raw.trim();
-    const match = CALENDAR_MONTH_PATTERN.exec(trimmed);
-    if (!match || Number(match[1]) < 1) return '';
-    return trimmed;
 }
 
 /**

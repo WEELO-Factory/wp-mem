@@ -4,16 +4,7 @@
  * Registers "Duplicate page" in the native Page Actions menu while preserving
  * embedded workspace editor routing and independent copy metadata.
  */
-function isEmbeddedEditor() {
-	try {
-		if ( window.wpMemEmbedConfig ) {
-			return true;
-		}
-		return new URLSearchParams( window.location.search ).get( 'wp_mem_embed' ) === '1';
-	} catch ( _err ) {
-		return false;
-	}
-}
+import { isEmbeddedEditor, postToParent } from '../admin/helpers.mjs';
 
 async function runDuplicate( postId ) {
 	if ( typeof window.wpMemDuplicatePage === 'function' ) {
@@ -33,10 +24,10 @@ async function runDuplicate( postId ) {
 		} );
 
 		const copyId = response && Number( response.id );
-		const embedded = isEmbeddedEditor();
+		const embedded = isEmbeddedEditor( window );
 
 		if ( embedded && copyId > 0 && window.parent && window.parent !== window ) {
-			window.parent.postMessage(
+			postToParent(
 				{
 					type: 'wp-mem:editor',
 					event: 'duplicated',

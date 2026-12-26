@@ -31,10 +31,15 @@ if ( ! function_exists( 'wp_mem_feature_14_enqueue_block_editor_assets' ) ) {
 			return;
 		}
 
+		$deps = array();
+		if ( function_exists( 'wp_mem_register_shared_helpers_script' ) && '' !== wp_mem_register_shared_helpers_script() ) {
+			$deps[] = 'wp-mem-helpers';
+		}
+
 		wp_enqueue_script(
 			'wp-mem-feature-14-table-nav',
 			$base_url . 'assets/features/14.js',
-			array(),
+			$deps,
 			(string) filemtime( $script_path ),
 			true
 		);
