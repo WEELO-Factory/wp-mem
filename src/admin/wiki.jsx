@@ -10,8 +10,15 @@ import {
     wikiReviewedSummary,
     wikiStatusLabel,
 } from './wiki.mjs';
+import {
+    filterWikiItemsByStatus,
+    wikiExpiryLabel,
+    wikiExpirySummary,
+    wikiInitialExpiryInput,
+} from './wiki-expiry.mjs';
 
-function WikiRow({ item, busy, note, onNoteChange, onReview, onOpen }) {
+function WikiRow({ item, busy, note, expiresAt, onNoteChange, onExpiresAtChange, onReview, onOpen }) {
+    const expirySummary = wikiExpirySummary(item);
     return (
         <div className="wm-member-row" data-wp-mem-wiki-row={String(item.id)}>
             <Flex direction="column" expanded={false} gap={2} align="stretch">
@@ -21,6 +28,7 @@ function WikiRow({ item, busy, note, onNoteChange, onReview, onOpen }) {
                             {item.title || '(Untitled)'}
                         </Button>
                         <strong data-wp-mem-wiki-status-badge="">{wikiStatusLabel(item.reviewStatus)}</strong>
+                        {expirySummary && <span data-wp-mem-wiki-expiry="">{expirySummary}</span>}
                     </Flex>
                     <span>{Array.isArray(item.path) ? item.path.join(' / ') : ''}</span>
                 </Flex>
@@ -36,6 +44,16 @@ function WikiRow({ item, busy, note, onNoteChange, onReview, onOpen }) {
                             onChange={onNoteChange}
                             placeholder="Optional note"
                             disabled={busy}
+                            __next40pxDefaultSize
+                            __nextHasNoMarginBottom
+                        />
+                        <TextControl
+                            type="datetime-local"
+                            label={wikiExpiryLabel(item.title, item.siteTimezone)}
+                            value={expiresAt}
+                            onChange={onExpiresAtChange}
+                            disabled={busy}
+                            data-wp-mem-wiki-expiry-input=""
                             __next40pxDefaultSize
                             __nextHasNoMarginBottom
                         />
@@ -70,6 +88,8 @@ export function Wiki() {
     const { app, tree, revision, open } = useWorkspace();
     const index = useResource('/wiki/index', revision);
     const [notes, setNotes] = useState({});
+    const [expiries, setExpiries] = useState({});
+    const [statusFilter, setStatusFilter] = useState('all');
     const [selectedRoot, setSelectedRoot] = useState('0');
     const [busyKey, setBusyKey] = useState('');
     const [feedback, setFeedback] = useState('');
@@ -88,6 +108,20 @@ export function Wiki() {
                 for (const item of data.sections?.[key] || []) {
                     if (!(item.id in next)) {
                         next[item.id] = item.reviewNote || '';
+                    }
+                }
+            }
+            return next;
+        });
+        setExpiries((prev) => {
+            const next = { ...prev };
+            for (const { key } of WIKI_SECTIONS) {
+                for (const item of data.sections?.[key] || []) {
+                    if (
+                        !(item.id in next) ||
+                        (item.reviewExpired && item.reviewExpiresAtInput && next[item.id] === item.reviewExpiresAtInput)
+                    ) {
+                        next[item.id] = wikiInitialExpiryInput(item);
                     }
                 }
             }
@@ -149,22 +183,29 @@ export function Wiki() {
         setFeedback('');
         pendingFocusRef.current = { kind: 'review', pageId, status };
         try {
-            const result = await post(app, `/wiki/pages/${pageId}/review`, {
+            const payload = {
                 status,
                 note: notes[pageId] ?? '',
                 root_page_id: Number(data.rootPageId || 0),
-            });
+            };
+            if (status === 'verified') {
+                payload.expires_at = expiries[pageId] ?? '';
+            }
+            const result = await post(app, `/wiki/pages/${pageId}/review`, payload);
             if (result?.index) {
                 index.update(() => result.index);
                 const nextNotes = { ...notes };
+                const nextExpiries = { ...expiries };
                 for (const { key } of WIKI_SECTIONS) {
                     for (const entry of result.index.sections?.[key] || []) {
                         if (entry.id === pageId) {
                             nextNotes[pageId] = entry.reviewNote || '';
+                            nextExpiries[pageId] = wikiInitialExpiryInput(entry);
                         }
                     }
                 }
                 setNotes(nextNotes);
+                setExpiries(nextExpiries);
             }
             setFeedback('Review status updated.');
         } catch (error) {
@@ -210,7 +251,7 @@ export function Wiki() {
                     </Flex>
                 )}
 
-                <Flex justify="flex-start" wrap gap={4} className="wp-mem-wiki-summary">
+                <Flex justify="flex-start" align="flex-end" wrap gap={4} className="wp-mem-wiki-summary">
                     <span>
                         <strong>Total:</strong>{' '}
                         <span data-wp-mem-wiki-total="">{String(data.totalPages || 0)}</span>
@@ -225,6 +266,20 @@ export function Wiki() {
                             {String(data.countsByStatus?.needs_review || 0)}
                         </span>
                     </span>
+                    <SelectControl
+                        label="Filter by status"
+                        value={statusFilter}
+                        options={[
+                            { label: 'All statuses', value: 'all' },
+                            { label: 'Verified', value: 'verified' },
+                            { label: 'Needs review', value: 'needs_review' },
+                            { label: 'Unreviewed', value: 'unreviewed' },
+                        ]}
+                        onChange={setStatusFilter}
+                        data-wp-mem-wiki-status-filter=""
+                        __next40pxDefaultSize
+                        __nextHasNoMarginBottom
+                    />
                 </Flex>
 
                 {empty && (
@@ -234,7 +289,7 @@ export function Wiki() {
                 )}
 
                 {WIKI_SECTIONS.map(({ key, label }) => {
-                    const items = data.sections?.[key] || [];
+                    const items = filterWikiItemsByStatus(data.sections?.[key] || [], statusFilter);
                     return (
                         <Card key={key} data-wp-mem-wiki-section={key}>
                             <CardHeader>
@@ -250,8 +305,12 @@ export function Wiki() {
                                             item={item}
                                             busy={busyKey.startsWith(`${item.id}:`)}
                                             note={notes[item.id] ?? item.reviewNote ?? ''}
+                                            expiresAt={expiries[item.id] ?? wikiInitialExpiryInput(item)}
                                             onNoteChange={(value) =>
                                                 setNotes((prev) => ({ ...prev, [item.id]: value }))
+                                            }
+                                            onExpiresAtChange={(value) =>
+                                                setExpiries((prev) => ({ ...prev, [item.id]: value }))
                                             }
                                             onReview={submitReview}
                                             onOpen={(id) => app.go('read', id)}

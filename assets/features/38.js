@@ -18,6 +18,20 @@
         return i18n.unreviewed || 'Unreviewed';
     }
 
+    function formatExpirySummary(item) {
+        if (!item) {
+            return '';
+        }
+        const local = item.reviewExpiresAtLocal || item.reviewExpiresAt || '';
+        if (item.reviewExpired && local) {
+            return (i18n.expiredOn || 'Verification expired %s').replace('%s', local);
+        }
+        if (item.reviewStatus === 'verified') {
+            return local ? (i18n.expiresOn || 'Expires %s').replace('%s', local) : i18n.noExpiry || 'No expiry';
+        }
+        return '';
+    }
+
     function setFeedback(container, message) {
         if (!container) {
             return;
@@ -90,6 +104,29 @@
         noteInput.className = 'regular-text';
         noteInput.style.maxWidth = '160px';
         wrapper.appendChild(noteInput);
+
+        const expiryId = 'wp-mem-wiki-expiry-' + String(item.id);
+        const expiryLabel = document.createElement('label');
+        expiryLabel.htmlFor = expiryId;
+        expiryLabel.appendChild(document.createTextNode(i18n.expiryLabel || 'Expiry'));
+        const expirySr = document.createElement('span');
+        expirySr.className = 'screen-reader-text';
+        expirySr.textContent =
+            ' ' +
+            (i18n.expiryFor || 'for %1$s (%2$s)')
+                .replace('%1$s', item.title || '')
+                .replace('%2$s', item.siteTimezone || 'UTC');
+        expiryLabel.appendChild(expirySr);
+        wrapper.appendChild(expiryLabel);
+
+        const expiryInput = document.createElement('input');
+        expiryInput.id = expiryId;
+        expiryInput.type = 'datetime-local';
+        expiryInput.name = 'expires_at';
+        expiryInput.value = item.reviewExpired ? '' : item.reviewExpiresAtInput || '';
+        expiryInput.setAttribute('data-wp-mem-wiki-expiry-input', '');
+        expiryInput.style.maxWidth = '190px';
+        wrapper.appendChild(expiryInput);
 
         const verifyBtn = document.createElement('button');
         verifyBtn.type = 'button';
@@ -180,6 +217,14 @@
             badge.setAttribute('data-wp-mem-wiki-status-badge', '');
             badge.textContent = formatStatusLabel(item.reviewStatus);
             statusCell.appendChild(badge);
+            const expiryText = formatExpirySummary(item);
+            if (expiryText) {
+                const expiryDiv = document.createElement('div');
+                expiryDiv.className = 'description';
+                expiryDiv.setAttribute('data-wp-mem-wiki-expiry', '');
+                expiryDiv.textContent = expiryText;
+                statusCell.appendChild(expiryDiv);
+            }
             tr.appendChild(statusCell);
 
             const reviewedCell = document.createElement('td');
@@ -237,8 +282,14 @@
         }
 
         const statusSelect = metaBox.querySelector('#wp-mem-wiki-review-status');
-        if (statusSelect && pageData.reviewStatus) {
-            statusSelect.value = pageData.reviewStatus;
+        if (statusSelect) {
+            const expiredOption = statusSelect.querySelector('option[value="expired"]');
+            if (expiredOption && !pageData.reviewExpired) {
+                expiredOption.remove();
+            }
+            if (pageData.reviewStatus) {
+                statusSelect.value = pageData.reviewExpired ? 'expired' : pageData.reviewStatus;
+            }
         }
 
         const metaEl = metaBox.querySelector('[data-wp-mem-wiki-review-meta]');
@@ -250,6 +301,30 @@
             } else {
                 metaEl.textContent = i18n.notReviewed || 'Not yet reviewed.';
             }
+        }
+
+        const expiryEl = metaBox.querySelector('[data-wp-mem-wiki-expiry]');
+        if (expiryEl) {
+            expiryEl.textContent = formatExpirySummary(pageData);
+        }
+
+        const nextExpiryValue = pageData.reviewExpired ? '' : pageData.reviewExpiresAtInput || '';
+        const expiryInput = metaBox.querySelector('#wp-mem-wiki-review-expires-at');
+        if (expiryInput) {
+            expiryInput.value = nextExpiryValue;
+        }
+
+        const initialStatus = metaBox.querySelector('input[name="wp_mem_wiki_initial_status"]');
+        if (initialStatus) {
+            initialStatus.value = pageData.reviewExpired ? 'expired' : pageData.reviewStatus || '';
+        }
+        const initialNote = metaBox.querySelector('input[name="wp_mem_wiki_initial_note"]');
+        if (initialNote) {
+            initialNote.value = pageData.reviewNote || '';
+        }
+        const initialExpiry = metaBox.querySelector('input[name="wp_mem_wiki_initial_expires_at"]');
+        if (initialExpiry) {
+            initialExpiry.value = nextExpiryValue;
         }
     }
 
@@ -276,14 +351,22 @@
         if (metaBox) {
             const noteField = metaBox.querySelector('#wp-mem-wiki-review-note');
             const categoryField = metaBox.querySelector('#wp-mem-wiki-category');
+            const expiryField = metaBox.querySelector('#wp-mem-wiki-review-expires-at');
             payload.note = noteField ? noteField.value : '';
             if (categoryField) {
                 payload.category = categoryField.value;
             }
+            if (status === 'verified' && expiryField) {
+                payload.expires_at = expiryField.value;
+            }
         } else {
             const row = button.closest('[data-wp-mem-wiki-row]');
             const noteInput = row ? row.querySelector('input[name="note"]') : null;
+            const expiryInput = row ? row.querySelector('input[name="expires_at"]') : null;
             payload.note = noteInput ? noteInput.value : '';
+            if (status === 'verified' && expiryInput) {
+                payload.expires_at = expiryInput.value;
+            }
             if (indexRoot) {
                 const rootId = Number(indexRoot.getAttribute('data-root-page-id') || 0);
                 if (rootId > 0) {

@@ -120,8 +120,9 @@ async function runCli() {
     // Inspect the cases Playwright actually discovers, including generated cases
     // and nested suites. A disabled or expected-to-fail case cannot satisfy a slot.
     const cases = new Map(Array.from({ length: 73 }, (_, i) => [i + 4, new Set()]));
-    // Workspace appearance is a standalone feature outside the Notion catalog.
+    // Workspace appearance and verification expiry are standalone features outside the Notion catalog.
     cases.set(452, new Set());
+    cases.set(499, new Set());
     for (const { issue, active } of launchFeatures()) {
         if (active) cases.set(issue, new Set());
     }

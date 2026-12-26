@@ -169,20 +169,26 @@ function wp_mem_mcp_navigation_schema( string $kind ): array {
 		case 'wiki_entry':
 			return wp_mem_mcp_object(
 				array(
-					'id'             => wp_mem_mcp_id( 'Wiki page ID.' ),
-					'title'          => wp_mem_mcp_string( 'Page title.' ),
-					'url'            => wp_mem_mcp_string( 'Permalink URL.' ),
-					'editUrl'        => array( 'type' => array( 'string', 'null' ), 'description' => 'Admin edit URL when caller can review, else null.' ),
-					'path'           => wp_mem_mcp_list( wp_mem_mcp_string( 'Readable ancestor title.' ) ),
-					'wikiCategory'   => array( 'type' => array( 'string', 'null' ), 'enum' => array( 'guide', 'policy', 'decision', null ) ),
-					'reviewStatus'   => array( 'type' => array( 'string', 'null' ), 'enum' => array( 'verified', 'needs_review', null ) ),
-					'reviewedBy'     => array( 'type' => array( 'integer', 'null' ), 'description' => 'Reviewer user ID, or null if unreviewed.' ),
-					'reviewedByName' => array( 'type' => array( 'string', 'null' ), 'description' => 'Reviewer display name, or null.' ),
-					'reviewedAt'     => array( 'type' => array( 'string', 'null' ), 'description' => 'UTC ISO 8601 review timestamp, or null.' ),
-					'reviewNote'     => array( 'type' => array( 'string', 'null' ), 'description' => 'Review note, or null.' ),
-					'canReview'      => array( 'type' => 'boolean', 'description' => 'Whether the current user can update review status.' ),
+					'id'                   => wp_mem_mcp_id( 'Wiki page ID.' ),
+					'title'                => wp_mem_mcp_string( 'Page title.' ),
+					'url'                  => wp_mem_mcp_string( 'Permalink URL.' ),
+					'editUrl'              => array( 'type' => array( 'string', 'null' ), 'description' => 'Admin edit URL when caller can review, else null.' ),
+					'path'                 => wp_mem_mcp_list( wp_mem_mcp_string( 'Readable ancestor title.' ) ),
+					'wikiCategory'         => array( 'type' => array( 'string', 'null' ), 'enum' => array( 'guide', 'policy', 'decision', null ) ),
+					'reviewStatus'         => array( 'type' => array( 'string', 'null' ), 'enum' => array( 'verified', 'needs_review', null ) ),
+					'reviewedBy'           => array( 'type' => array( 'integer', 'null' ), 'description' => 'Reviewer user ID, or null if unreviewed.' ),
+					'reviewedByName'       => array( 'type' => array( 'string', 'null' ), 'description' => 'Reviewer display name, or null.' ),
+					'reviewedAt'           => array( 'type' => array( 'string', 'null' ), 'description' => 'UTC ISO 8601 review timestamp, or null.' ),
+					'reviewNote'           => array( 'type' => array( 'string', 'null' ), 'description' => 'Review note, or null.' ),
+					'reviewExpiresAt'      => array( 'type' => array( 'string', 'null' ), 'description' => 'Canonical UTC ISO 8601 verification expiry deadline, or null when indefinite or not verified.' ),
+					'reviewExpiresAtLocal' => array( 'type' => array( 'string', 'null' ), 'description' => 'Verification expiry deadline formatted in the site time zone, or null.' ),
+					'reviewExpiresAtInput' => array( 'type' => array( 'string', 'null' ), 'description' => 'Site-local YYYY-MM-DDTHH:MM value for datetime-local inputs, or null.' ),
+					'reviewExpired'        => array( 'type' => 'boolean', 'description' => 'True when a verification deadline has passed and triggered Needs review.' ),
+					'reviewStatusReason'   => array( 'type' => array( 'string', 'null' ), 'enum' => array( 'expired', null ), 'description' => 'Machine-readable reason for automatic Needs review, or null.' ),
+					'siteTimezone'         => wp_mem_mcp_string( 'WordPress site time zone label used for local expiry formatting.' ),
+					'canReview'            => array( 'type' => 'boolean', 'description' => 'Whether the current user can update review status.' ),
 				),
-				array( 'id', 'title', 'url', 'editUrl', 'path', 'wikiCategory', 'reviewStatus', 'reviewedBy', 'reviewedByName', 'reviewedAt', 'reviewNote', 'canReview' )
+				array( 'id', 'title', 'url', 'editUrl', 'path', 'wikiCategory', 'reviewStatus', 'reviewedBy', 'reviewedByName', 'reviewedAt', 'reviewNote', 'reviewExpiresAt', 'reviewExpiresAtLocal', 'reviewExpiresAtInput', 'reviewExpired', 'reviewStatusReason', 'siteTimezone', 'canReview' )
 			);
 
 		case 'wiki_index':
@@ -1156,6 +1162,9 @@ function wp_mem_mcp_navigation_review_wiki_page( array $input ) {
 	}
 	if ( array_key_exists( 'category', $input ) ) {
 		$body['category'] = (string) $input['category'];
+	}
+	if ( array_key_exists( 'expiresAt', $input ) ) {
+		$body['expires_at'] = $input['expiresAt'];
 	}
 	if ( isset( $input['rootPageId'] ) ) {
 		$body['root_page_id'] = (int) $input['rootPageId'];
@@ -2392,7 +2401,7 @@ wp_mem_mcp_register(
 	'get-wiki-index',
 	array( 38 ),
 	'Get shared team wiki index',
-	'Return the capability-filtered team wiki index grouped into guides, policies, and decisions with readable ancestor paths, review metadata, and counts. Supports optional search query, category, reviewStatus, and rootPageId preview without disclosing inaccessible pages.',
+	'Return the capability-filtered team wiki index grouped into guides, policies, and decisions with readable ancestor paths, effective review metadata (including expired verifications shown as needs_review with site-timezone deadlines), and counts. Supports optional search query, category, reviewStatus, and rootPageId preview without disclosing inaccessible pages.',
 	'read',
 	array(
 		'rootPageId'   => wp_mem_mcp_id( 'Optional readable wiki root page ID to inspect without changing the saved root.' ),
@@ -2432,13 +2441,17 @@ wp_mem_mcp_register(
 	'review-wiki-page',
 	array( 38 ),
 	'Update wiki page review status',
-	'Mark an editable wiki page as verified or needs_review with an optional review note and optional wiki category (guide, policy, decision, or empty string to remove from the index). Records the current user as reviewer and returns the updated page entry and refreshed wiki index.',
+	'Mark an editable wiki page as verified (optionally with a future expiresAt deadline, or indefinite when omitted/empty/null) or needs_review with an optional review note and optional wiki category (guide, policy, decision, or empty string to remove from the index). Re-verifying replaces any prior deadline and resolves outstanding expiry reminders. Rejects invalid or past deadlines without changing the existing verification.',
 	'set',
 	array(
 		'pageId'     => wp_mem_mcp_id( 'Editable WordPress page ID to review.' ),
 		'status'     => wp_mem_mcp_string( 'Verification status to record.', array( 'verified', 'needs_review' ) ),
 		'note'       => wp_mem_mcp_string( 'Optional review note.' ),
 		'category'   => wp_mem_mcp_string( 'Optional wiki category (guide, policy, decision, or empty string to uncategorize).', array( 'guide', 'policy', 'decision', '' ) ),
+		'expiresAt'  => array(
+			'type'        => array( 'string', 'null' ),
+			'description' => 'Optional future verification expiry when status is verified: ISO 8601 UTC/offset timestamp (e.g. 2026-09-01T14:00:00Z), site-local datetime (YYYY-MM-DDTHH:MM), or site-local date (YYYY-MM-DD, 00:00:00 in site timezone). Omit or pass empty string/null for an indefinite verification.',
+		),
 		'rootPageId' => wp_mem_mcp_id( 'Optional wiki root page ID for the refreshed index in the response.' ),
 	),
 	array( 'pageId', 'status' ),
