@@ -576,6 +576,26 @@ if ( ! function_exists( 'wp_mem_feature_24_label_text' ) ) {
 	}
 }
 
+if ( ! function_exists( 'wp_mem_feature_24_label_pattern' ) ) {
+	/**
+	 * Match a complete label, including overlapping occurrences in a URL.
+	 *
+	 * @param string $label Target title or slug.
+	 * @return string
+	 */
+	function wp_mem_feature_24_label_pattern( $label ) {
+		$label = trim( wp_mem_feature_24_label_text( $label ) );
+		if ( '' === $label ) {
+			return '';
+		}
+		// A delimiter in the label itself already separates it from the
+		// adjacent word, e.g. "&page=wp-mem" after a query value.
+		$before = preg_match( '/^[\p{L}\p{N}]/u', $label ) ? '(?<![\p{L}\p{N}])' : '';
+		$after  = preg_match( '/[\p{L}\p{N}]$/u', $label ) ? '(?![\p{L}\p{N}])' : '';
+		return '~' . $before . '(?=(' . preg_quote( $label, '~' ) . ')' . $after . ')~iu';
+	}
+}
+
 if ( ! function_exists( 'wp_mem_feature_24_attribute_has_label' ) ) {
 	/**
 	 * Check literal and URL-encoded attribute text for a title, slug or previous title.
@@ -590,11 +610,10 @@ if ( ! function_exists( 'wp_mem_feature_24_attribute_has_label' ) ) {
 		$values = array_unique( array( $value, rawurldecode( $value ), urldecode( $value ) ) );
 		$values = array_map( 'wp_mem_feature_24_label_text', $values );
 		foreach ( $labels as $label ) {
-			$label = trim( wp_mem_feature_24_label_text( $label ) );
-			if ( '' === $label ) {
+			$pattern = wp_mem_feature_24_label_pattern( $label );
+			if ( '' === $pattern ) {
 				continue;
 			}
-			$pattern = '~(?<![\p{L}\p{N}])' . preg_quote( $label, '~' ) . '(?![\p{L}\p{N}])~iu';
 			foreach ( $values as $candidate ) {
 				if ( preg_match( $pattern, $candidate ) ) {
 					return true;
@@ -1068,49 +1087,99 @@ if ( ! function_exists( 'wp_mem_feature_24_workspace_route_parts' ) ) {
 	}
 }
 
-if ( ! function_exists( 'wp_mem_feature_24_protect_workspace_base' ) ) {
+if ( ! function_exists( 'wp_mem_feature_24_url_has_private_text' ) ) {
 	/**
-	 * Keep the configured workspace address when a label matches its host,
-	 * installation path or admin screen selector. Extra parameters can still
-	 * contain private text. Never trust a path just because it ends in admin.php.
+	 * Check the final address, including matches across component boundaries.
+	 * A match is harmless only if it lies entirely in required URL syntax.
 	 *
-	 * @param string   $base   URL before the workspace hash.
+	 * @param array    $parts  Pairs of URL text and whether the text is required.
+	 * @param string[] $labels Known target labels.
+	 * @return bool
+	 */
+	function wp_mem_feature_24_url_has_private_text( $parts, $labels ) {
+		$patterns = array_filter( array_map( 'wp_mem_feature_24_label_pattern', $labels ) );
+		foreach ( array( 'strval', 'rawurldecode', 'urldecode' ) as $decode ) {
+			// Decoding can change byte lengths. Record the optional ranges in
+			// the same representation that the matcher will inspect.
+			$url      = '';
+			$optional = array();
+			foreach ( $parts as list( $text, $required ) ) {
+				$start = strlen( $url );
+				$url  .= wp_mem_feature_24_label_text( $decode( $text ) );
+				if ( ! $required && strlen( $url ) > $start ) {
+					$optional[] = array( $start, strlen( $url ) );
+				}
+			}
+			if ( ! $optional ) {
+				continue;
+			}
+			foreach ( $patterns as $pattern ) {
+				if ( ! preg_match_all( $pattern, $url, $matches, PREG_OFFSET_CAPTURE ) ) {
+					continue;
+				}
+				foreach ( $matches[1] as list( $match, $offset ) ) {
+					foreach ( $optional as list( $start, $end ) ) {
+						if ( $offset < $end && $offset + strlen( $match ) > $start ) {
+							return true;
+						}
+					}
+				}
+			}
+		}
+		return false;
+	}
+}
+
+if ( ! function_exists( 'wp_mem_feature_24_protect_workspace_url' ) ) {
+	/**
+	 * Preserve the configured workspace address and safe optional fields.
+	 * Fall back to the required address if a label spans retained fields.
+	 *
+	 * @param array    $route  Base, route and suffix of the saved destination.
 	 * @param string[] $labels Known target labels.
 	 * @return string
 	 */
-	function wp_mem_feature_24_protect_workspace_base( $base, $labels ) {
-		if ( '' === $base || ! wp_mem_feature_24_attribute_has_label( $base, $labels ) ) {
-			return $base;
+	function wp_mem_feature_24_protect_workspace_url( $route, $labels ) {
+		$url = $route['base'] . $route['route'] . $route['suffix'];
+		if ( ! wp_mem_feature_24_attribute_has_label( $url, $labels ) ) {
+			return $url;
 		}
 
-		$parts      = explode( '?', $base, 2 );
+		$parts      = explode( '?', $route['base'], 2 );
 		$path       = $parts[0];
 		$params     = isset( $parts[1] ) ? explode( '&', $parts[1] ) : array();
 		$workspace  = function_exists( 'wp_mem_entry_workspace_url' ) ? wp_mem_entry_workspace_url() : home_url( '/' );
 		$admin      = admin_url( 'admin.php' );
 		$admin_path = wp_make_link_relative( $admin );
-		$is_admin   = in_array( 'page=wp-mem', $params, true ) && in_array(
+		$screen     = array_search( 'page=wp-mem', $params, true );
+		$is_admin   = false !== $screen && in_array(
 			$path,
 			array( $admin, $admin_path, ltrim( $admin_path, '/' ), 'admin.php', './admin.php', '' ),
 			true
 		);
-		if ( ! $is_admin && ! in_array( $path, array( $workspace, wp_make_link_relative( $workspace ) ), true ) ) {
-			return '';
-		}
-
-		$kept = array();
-		foreach ( $params as $param ) {
-			if ( ( $is_admin && 'page=wp-mem' === $param ) || ! wp_mem_feature_24_attribute_has_label( $param, $labels ) ) {
-				$kept[] = $param;
+		$known_path = $is_admin || in_array( $path, array( $workspace, wp_make_link_relative( $workspace ) ), true );
+		$canonical  = $known_path ? $path . ( $is_admin ? '?page=wp-mem' : '' ) : '';
+		$address    = array( array( $path, $known_path ) );
+		$separator  = '?';
+		foreach ( $params as $index => $param ) {
+			$selector = $is_admin && $screen === $index;
+			if ( ! $selector && wp_mem_feature_24_attribute_has_label( $param, $labels ) ) {
+				continue;
 			}
+			// Only the first screen selector and the admin query's "?" are
+			// required. An "&" before the selector belongs to an optional field.
+			$address[] = array( $separator, $is_admin && '?' === $separator );
+			$address[] = array( $param, $selector );
+			$separator = '&';
 		}
-		// An unescaped ampersand in a title such as "R&D" can split it
-		// across parameters. If still present, keep only the workspace URL.
-		$extras = $is_admin ? array_diff( $kept, array( 'page=wp-mem' ) ) : $kept;
-		if ( count( $extras ) > 1 && wp_mem_feature_24_attribute_has_label( implode( '&', $extras ), $labels ) ) {
-			return $path . ( $is_admin ? '?page=wp-mem' : '' );
+		$address[] = array( $route['route'], true );
+		if ( '' !== $route['suffix'] && ! wp_mem_feature_24_attribute_has_label( $route['suffix'], $labels ) ) {
+			$address[] = array( $route['suffix'], false );
 		}
-		return $path . ( $kept ? '?' . implode( '&', $kept ) : '' );
+		if ( wp_mem_feature_24_url_has_private_text( $address, $labels ) ) {
+			return $canonical . $route['route'];
+		}
+		return implode( '', array_column( $address, 0 ) );
 	}
 }
 
@@ -1518,14 +1587,9 @@ if ( ! function_exists( 'wp_mem_feature_24_protect_saved_links' ) ) {
 					'route'  => add_query_arg( 'page_id', (int) $target->ID, home_url( '/' ) ),
 					'suffix' => wp_mem_feature_24_extract_fragment( $href ),
 				);
-				if ( $wider && ( '' !== $route['base'] || '' !== $route['suffix'] ) ) {
-					$labels        = wp_mem_feature_24_generated_labels( $target );
-					$route['base'] = wp_mem_feature_24_protect_workspace_base( $route['base'], $labels );
-					if ( '' !== $route['suffix'] && wp_mem_feature_24_attribute_has_label( $route['suffix'], $labels ) ) {
-						$route['suffix'] = '';
-					}
-				}
-				$safe_url = $route['base'] . $route['route'] . $route['suffix'];
+				$safe_url = $wider && ( '' !== $route['base'] || '' !== $route['suffix'] )
+					? wp_mem_feature_24_protect_workspace_url( $route, wp_mem_feature_24_generated_labels( $target ) )
+					: $route['base'] . $route['route'] . $route['suffix'];
 				if ( $href !== $safe_url ) {
 					$updated_open = wp_mem_feature_24_replace_anchor_href( $updated_open, $safe_url );
 					$changed      = true;

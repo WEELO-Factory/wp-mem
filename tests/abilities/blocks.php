@@ -1420,6 +1420,10 @@ $route_html_491 .= '<a href="index.php?page_id=' . $attr_target . '#notes">plain
 $route_html_491 .= '<a href="' . esc_attr( $admin_base_491 . '&tab=summary&caption=budget-491#/read/' . $attr_target . '?title=Budget%20491%20Secret' ) . '">filtered pointer</a>';
 $amp_target_491 = $blocks_make_page( 'R&D', '', 'private' );
 $route_html_491 .= '<a href="' . esc_attr( $admin_base_491 . '&caption=R&D#/read/' . $amp_target_491 ) . '">research pointer</a>';
+$spanning_target_491 = $blocks_make_page( 'wp-mem&caption=Atlas', '', 'private' );
+update_post_meta( $spanning_target_491, WP_MEM_PREVIOUS_TITLES_META, array( 'Admin', 'admin.php?caption=Atlas' ) );
+$route_html_491 .= '<a href="' . esc_attr( $admin_base_491 . '&caption=Atlas#/read/' . $spanning_target_491 ) . '">screen pointer</a>';
+$route_html_491 .= '<a href="' . esc_attr( admin_url( 'admin.php?caption=Atlas&page=wp-mem' ) . '#/edit/' . $spanning_target_491 ) . '">path pointer</a>';
 $route_src_491 = $blocks_make_page( 'Workspace action links', '<!-- wp:html -->' . $route_html_491 . '<!-- /wp:html -->' );
 $route_saved_491 = get_post( $route_src_491 )->post_content;
 $route_repeat_491 = wp_mem_feature_24_protect_saved_links( array( 'post_type' => 'page', 'post_status' => 'publish', 'post_content' => wp_slash( $route_saved_491 ) ), array( 'ID' => $route_src_491 ) );
@@ -1434,6 +1438,10 @@ $filtered_href_491 = 'href="' . $admin_base_491 . '&tab=summary#/read/' . $attr_
 foreach ( array( $route_saved_491, $route_admin_491['html'] ) as $html_491 ) {
 	mcp_assert( str_contains( html_entity_decode( $html_491 ), $filtered_href_491 ), '#491 private parameters are removed without dropping the safe admin destination or other parameters' );
 	mcp_assert( str_contains( $html_491, 'href="' . $admin_base_491 . '#/read/' . $amp_target_491 . '"' ), '#491 a private title spanning query separators cannot survive in the retained address' );
+	foreach ( array( 'read', 'edit' ) as $action_491 ) {
+		$expected_491 = $admin_base_491 . '#/' . $action_491 . '/' . $spanning_target_491;
+		mcp_assert( str_contains( $html_491, 'href="' . $expected_491 . '"' ) && ! str_contains( $html_491, 'caption=Atlas' ), '#491 current and previous titles crossing fixed URL components are masked while preserving the admin screen and route' );
+	}
 }
 mcp_assert( ! str_contains( $route_saved_491, 'index.php?' ) && str_contains( $route_saved_491, '?page_id=' . $attr_target . '#notes' ), '#491 an ordinary relative page link uses its canonical ID and keeps a safe fragment' );
 foreach ( array( 'index.php?page_id=' . $attr_target . '0', 'https://other.example/index.php?page_id=' . $attr_target, '//other.example/?page_id=' . $attr_target, 'index.php?other=' . $attr_target ) as $unrelated_491 ) {
@@ -1444,6 +1452,7 @@ wp_set_current_user( 3 );
 // Direct rendering also covers older content saved before the visibility change.
 $route_doc_491 = mcp_call( 'get-document', array( 'pageId' => $route_src_491 ) );
 foreach ( array( wp_mem_feature_24_resolve_inline_links_html( $route_html_491, 3 ), $route_doc_491['html'] ) as $html_491 ) {
+	mcp_assert( ! str_contains( $html_491, 'caption=Atlas' ) && str_contains( $html_491, 'screen pointer' ) && str_contains( $html_491, 'path pointer' ), '#491 denied readers keep the text without either spanning title' );
 	mcp_assert( ! str_contains( $html_491, 'href=' ) && count( $routes_491 ) === substr_count( $html_491, 'route pointer' ) && str_contains( $html_491, 'plain pointer' ) && str_contains( $html_491, 'filtered pointer' ), '#491 denied readers receive the custom text without the workspace or relative destinations' );
 }
 $nested_doc_491 = mcp_call( 'get-document', array( 'pageId' => $nested_src_491 ) );

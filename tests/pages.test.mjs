@@ -2371,6 +2371,31 @@ test('#24 the configured workspace address survives title collisions in a subdir
     ], 'R&D', 'research'), [relative + '#/read/7', relative + '#/read/7']);
 });
 
+test('#24 saved URLs mask private text crossing the path, admin selector, query and route (#491)', () => {
+    const path = '/team/wp-admin/admin.php';
+    const admin = path + '?page=wp-mem';
+    const route = '#/read/7';
+    const canonical = admin + route;
+    for (const [title, address, expected, slug = 'wp-mem'] of [
+        ['wp-mem&caption=Atlas', admin + '&caption=Atlas' + route, canonical],
+        ['wp-mem&caption=Team notes', admin + '&caption=Team+notes' + route, canonical],
+        ['caption=Atlas&page=wp-mem', path + '?caption=Atlas&page=wp-mem' + route, canonical],
+        ['&page=wp-mem', path + '?caption=Atlas&page=wp-mem' + route, canonical, 'unrelated'],
+        ['&page=wp-mem', admin + '&page=wp-mem' + route, canonical, 'unrelated'],
+        ['admin.php?caption=Atlas', path + '?caption=%41tlas&page=wp-mem' + route, canonical],
+        ['example.org/?caption=Atlas', 'https://example.org/?caption=Atlas' + route, 'https://example.org/' + route],
+        ['wp-mem&tag=Atlas', admin + '&drop=secret&tag=Atlas' + route, canonical, 'secret'],
+        ['tag=Atlas#/read/7', admin + '&tag=Atlas' + route, canonical],
+        ['read/7?tag=Atlas', canonical + '?tag=Atlas', canonical],
+        ['page_id=7#Atlas', '/private/#Atlas', 'https://example.org/?page_id=7'],
+    ]) {
+        assert.deepEqual(savePrivateLinkUrls([address], title, slug), [expected], title);
+    }
+    const harmless = admin + '&tab=summary' + route + '?view=grid';
+    const reordered = path + '?tab=summary&page=wp-mem' + route;
+    assert.deepEqual(savePrivateLinkUrls([harmless, reordered], 'Admin', 'wp-mem'), [harmless, reordered]);
+});
+
 test('#24 only the saved outer link can retain a private page destination (#491)', () => {
     // Supply tag attributes directly. The Abilities tests exercise core's HTML parser.
     const result = execFileSync('php', ['-r', `
