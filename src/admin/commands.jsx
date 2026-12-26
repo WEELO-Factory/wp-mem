@@ -928,40 +928,13 @@ function Search() {
         }
     }, [state.status, state.loadingMore, state.error]);
 
+    // The workspace request hook owns debouncing and cancellation, including dialog dismissal.
+    const { requestId, path, delay } = state;
+    const { data, error, pending } = useResource(path, requestId, delay);
     useEffect(() => {
-        if (!state.path) return;
-        let active = true;
-        const controller = new AbortController();
-        const { signal } = controller;
-        const runRequest = () => {
-            let pending;
-            try {
-                pending = Promise.resolve(app.api(state.path, { signal }));
-            } catch (error) {
-                pending = Promise.reject(error);
-            }
-            pending.then(
-                (data) => {
-                    if (active && !signal.aborted) {
-                        dispatch({ type: 'succeed', requestId: state.requestId, data });
-                    }
-                },
-                (error) => {
-                    if (active && !signal.aborted) {
-                        dispatch({ type: 'fail', requestId: state.requestId, error });
-                    }
-                }
-            );
-        };
-        let timer = null;
-        if (state.delay > 0) timer = setTimeout(runRequest, state.delay);
-        else runRequest();
-        return () => {
-            active = false;
-            if (timer !== null) clearTimeout(timer);
-            controller.abort();
-        };
-    }, [app, state.requestId, state.path, state.delay]);
+        if (pending || !path) return;
+        dispatch(data ? { type: 'succeed', requestId, data } : { type: 'fail', requestId, error });
+    }, [requestId, path, pending, data, error]);
 
     const { q, params, dateError, items, hasMore: canLoadMore, authors } = state;
     const search = (value) => dispatch({ type: 'set-query', value });

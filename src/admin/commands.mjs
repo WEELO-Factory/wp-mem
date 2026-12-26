@@ -617,6 +617,165 @@ export function activeSearchFilters(params = {}, authors = []) {
     return active;
 }
 
+export const SEARCH_DEBOUNCE_MS = 200;
+
+/**
+ * Build the workspace search REST path for normalized filters and pagination offset (#455).
+ *
+ * Returns null when the date range is invalid so no network request is scheduled.
+ *
+ * @param {{ q?: string, type?: string, author?: number, from?: string, to?: string }} params
+ * @param {number} [offset=0]
+ * @returns {string | null}
+ */
+export function buildSearchRequestPath(params = {}, offset = 0) {
+    const normalized = normalizeSearchFilters(params);
+    if (searchDateRangeError(normalized)) {
+        return null;
+    }
+    const cleanOffset = Number.isInteger(Number(offset)) && Number(offset) > 0 ? Number(offset) : 0;
+    const entries = Object.entries({
+        ...normalized,
+        type: normalized.type === 'all' ? '' : normalized.type,
+        author: normalized.author || '',
+        offset: cleanOffset || '',
+    }).filter(([, value]) => value !== '' && value != null);
+    return '/search' + (entries.length ? '?' + new URLSearchParams(entries) : '');
+}
+
+// Opening, changing criteria and clearing all start from the same empty result set.
+function startSearch(q, filters, previous, debounce = false) {
+    const params = normalizeSearchFilters({ q, ...filters });
+    const dateError = searchDateRangeError(params);
+    return {
+        q, filters, params, dateError,
+        path: buildSearchRequestPath(params),
+        delay: !dateError && debounce && params.q ? SEARCH_DEBOUNCE_MS : 0,
+        requestId: (previous?.requestId ?? 0) + 1,
+        status: dateError ? 'invalid' : 'loading',
+        offset: 0,
+        loadingMore: false,
+        items: [],
+        total: 0,
+        hasMore: false,
+        authors: previous?.authors ?? [],
+        recovery: null,
+        error: '',
+    };
+}
+
+export function createWorkspaceSearchState() {
+    return startSearch('', {});
+}
+
+function changeSearch(state, q, filters, debounce = false) {
+    const next = startSearch(q, filters, state, debounce);
+    // Keep in-flight requests and paginated results when only surrounding whitespace changed.
+    if (state.status !== 'error' && Object.keys(next.params).every((key) => next.params[key] === state.params[key])) {
+        return { ...state, q, filters };
+    }
+    return next;
+}
+
+function appendSearchResults(previous, batch) {
+    const seen = new Set(previous.map((item) => item.type + '-' + item.id));
+    const next = [...previous];
+    for (const item of batch) {
+        const key = item.type + '-' + item.id;
+        if (!seen.has(key)) {
+            seen.add(key);
+            next.push(item);
+        }
+    }
+    return next;
+}
+
+/** Preserve loaded pages through retries and ignore results for previous searches (#455). */
+export function reduceWorkspaceSearch(state, action) {
+    if (action?.requestId != null && action.requestId !== state.requestId) return state;
+    switch (action?.type) {
+        case 'set-query':
+            return changeSearch(state, typeof action.value === 'string' ? action.value : '', state.filters, true);
+        case 'set-filter':
+            return changeSearch(state, state.q, { ...state.filters, [action.key]: action.value });
+        case 'remove-filter': {
+            const filters = { ...state.filters };
+            delete filters[action.key];
+            return changeSearch(state, state.q, filters);
+        }
+        case 'clear-filters':
+            return changeSearch(state, state.q, {});
+        case 'clear-all':
+            return changeSearch(state, '', {});
+        case 'load-more':
+        case 'retry': {
+            if (!state.path || state.status === 'loading' || state.loadingMore) return state;
+            const more = action.type === 'load-more';
+            if (more && (!state.hasMore || !state.items.length)) return state;
+            if (!more && !state.error) return state;
+            const offset = more ? state.items.length : state.offset;
+            return {
+                ...state,
+                offset,
+                path: buildSearchRequestPath(state.params, offset),
+                delay: 0,
+                requestId: state.requestId + 1,
+                status: offset ? 'ready' : 'loading',
+                loadingMore: offset > 0,
+                error: '',
+            };
+        }
+        case 'succeed': {
+            const data = action.data;
+            const batch = Array.isArray(data.results) ? data.results : [];
+            const items = state.offset ? appendSearchResults(state.items, batch) : batch;
+            return {
+                ...state,
+                items,
+                total: data.total ?? items.length,
+                hasMore: Boolean(data.hasMore),
+                authors: Array.isArray(data.authors) ? data.authors : state.authors,
+                status: items.length ? 'ready' : 'empty',
+                recovery: data.recovery ?? null,
+                loadingMore: false,
+                error: '',
+            };
+        }
+        case 'fail': {
+            const message = typeof action.error === 'string' ? action.error : action.error?.message;
+            return {
+                ...state,
+                status: state.items.length ? 'ready' : 'error',
+                loadingMore: false,
+                error: (typeof message === 'string' && message.trim()) || 'Could not load search results.',
+            };
+        }
+        default:
+            return state;
+    }
+}
+
+/**
+ * Format accessible status text for workspace search loading and result counts (#455).
+ *
+ * @param {ReturnType<typeof createWorkspaceSearchState>} state
+ * @returns {string}
+ */
+export function searchStatusMessage(state) {
+    if (!state || state.status === 'invalid' || state.status === 'error' || state.status === 'empty') {
+        return '';
+    }
+    if (state.status === 'loading') {
+        const hasCriteria = Boolean(state.params?.q) || activeSearchFilters(state.params).length > 0;
+        return hasCriteria ? 'Searching accessible results…' : 'Loading accessible results…';
+    }
+    const countLabel = `Showing ${state.items.length} of ${state.total} ${state.total === 1 ? 'result' : 'results'}`;
+    if (state.loadingMore) {
+        return `${countLabel} · Loading more results…`;
+    }
+    return state.items.length > 0 ? countLabel : '';
+}
+
 /**
  * Map one server search-recovery suggestion to a valid, permission-checked workspace action (#385, #418).
  *
@@ -698,11 +857,10 @@ export function buildSearchRecovery({
     // The local tree can include titles whose grants were revoked after the workspace opened.
     const source = hasServerRecovery ? serverRecovery.suggestedPages : accessiblePages;
     const pages = Array.isArray(source) ? source.filter((p) => p && p.id) : [];
-    const serverEmpty = hasServerRecovery && serverRecovery.reason === 'workspace_empty';
-    const empty =
-        Boolean(workspaceEmpty) ||
-        serverEmpty ||
-        (!hasServerRecovery && pages.length === 0 && databases.length === 0);
+    // The workspace can also gain its first readable document while Search is open.
+    const empty = hasServerRecovery
+        ? serverRecovery.reason === 'workspace_empty'
+        : Boolean(workspaceEmpty) || (pages.length === 0 && databases.length === 0);
 
     const seen = new Set();
     if (existingActionIds && typeof existingActionIds[Symbol.iterator] === 'function') {
@@ -1186,294 +1344,4 @@ export function buildHelpTopics(options = {}) {
     });
 
     return topics;
-}
-
-export const SEARCH_DEBOUNCE_MS = 200;
-
-/**
- * Build the workspace search REST path for normalized filters and pagination offset (#455).
- *
- * Returns null when the date range is invalid so no network request is scheduled.
- *
- * @param {{ q?: string, type?: string, author?: number, from?: string, to?: string }} params
- * @param {number} [offset=0]
- * @returns {string | null}
- */
-export function buildSearchRequestPath(params = {}, offset = 0) {
-    const normalized = normalizeSearchFilters(params);
-    if (searchDateRangeError(normalized)) {
-        return null;
-    }
-    const cleanOffset = Number.isInteger(Number(offset)) && Number(offset) > 0 ? Number(offset) : 0;
-    const entries = Object.entries({
-        ...normalized,
-        type: normalized.type === 'all' ? '' : normalized.type,
-        author: normalized.author || '',
-        offset: cleanOffset || '',
-    }).filter(([, value]) => value !== '' && value != null);
-    return '/search' + (entries.length ? '?' + new URLSearchParams(entries) : '');
-}
-
-function searchErrorMessage(error) {
-    if (typeof error === 'string' && error.trim()) {
-        return error.trim();
-    }
-    if (error && typeof error === 'object' && typeof error.message === 'string' && error.message.trim()) {
-        return error.message.trim();
-    }
-    return 'Could not load search results.';
-}
-
-function mergeUniqueSearchItems(previous, batch) {
-    const seen = new Set(previous.map((item) => item.type + '-' + item.id));
-    const next = [...previous];
-    for (const item of batch) {
-        const key = item.type + '-' + item.id;
-        if (!seen.has(key)) {
-            seen.add(key);
-            next.push(item);
-        }
-    }
-    return next;
-}
-
-/**
- * Create the initial workspace search state with immediate loading feedback on open/reopen (#455).
- */
-export function createWorkspaceSearchState() {
-    const params = normalizeSearchFilters({});
-    return {
-        q: '',
-        filters: {},
-        params,
-        dateError: '',
-        offset: 0,
-        path: '/search',
-        delay: 0,
-        requestId: 1,
-        status: 'loading',
-        loadingMore: false,
-        items: [],
-        total: 0,
-        hasMore: false,
-        authors: [],
-        recovery: null,
-        error: '',
-    };
-}
-
-function transitionSearchQuery(state, nextQ, nextFilters, { debounce = false, forceReload = false } = {}) {
-    const params = normalizeSearchFilters({ q: nextQ, ...nextFilters });
-    const dateError = searchDateRangeError(params);
-    if (dateError) {
-        return {
-            ...state,
-            q: nextQ,
-            filters: nextFilters,
-            params,
-            dateError,
-            offset: 0,
-            path: null,
-            delay: 0,
-            requestId: state.path !== null ? state.requestId + 1 : state.requestId,
-            status: 'invalid',
-            loadingMore: false,
-            items: [],
-            total: 0,
-            hasMore: false,
-            recovery: null,
-            error: '',
-        };
-    }
-
-    const nextPath = buildSearchRequestPath(params, 0);
-    const sameCriteria =
-        !forceReload &&
-        params.q === state.params.q &&
-        params.type === state.params.type &&
-        params.author === state.params.author &&
-        params.from === state.params.from &&
-        params.to === state.params.to &&
-        state.path !== null;
-
-    if (sameCriteria) {
-        return {
-            ...state,
-            q: nextQ,
-            filters: nextFilters,
-            params,
-            dateError: '',
-        };
-    }
-
-    return {
-        ...state,
-        q: nextQ,
-        filters: nextFilters,
-        params,
-        dateError: '',
-        offset: 0,
-        path: nextPath,
-        delay: debounce && params.q ? SEARCH_DEBOUNCE_MS : 0,
-        requestId: state.requestId + 1,
-        status: 'loading',
-        loadingMore: false,
-        items: [],
-        total: 0,
-        hasMore: false,
-        recovery: null,
-        error: '',
-    };
-}
-
-/**
- * Pure state reducer for workspace search loading, debouncing, pagination, stale-response
- * rejection, clear, and error recovery (#455).
- *
- * @param {ReturnType<typeof createWorkspaceSearchState>} state
- * @param {object} action
- */
-export function reduceWorkspaceSearch(state, action) {
-    if (!action || typeof action !== 'object') {
-        return state;
-    }
-
-    switch (action.type) {
-        case 'set-query': {
-            const nextQ = typeof action.value === 'string' ? action.value : '';
-            return transitionSearchQuery(state, nextQ, state.filters, { debounce: true });
-        }
-
-        case 'set-filter': {
-            if (!action.key) return state;
-            const nextFilters = { ...state.filters, [action.key]: action.value };
-            return transitionSearchQuery(state, state.q, nextFilters, { debounce: false });
-        }
-
-        case 'remove-filter': {
-            if (!action.key || !(action.key in state.filters)) return state;
-            const nextFilters = { ...state.filters };
-            delete nextFilters[action.key];
-            return transitionSearchQuery(state, state.q, nextFilters, { debounce: false });
-        }
-
-        case 'clear-filters': {
-            return transitionSearchQuery(state, state.q, {}, { debounce: false });
-        }
-
-        case 'clear-all': {
-            return transitionSearchQuery(state, '', {}, { debounce: false, forceReload: state.status === 'error' });
-        }
-
-        case 'load-more': {
-            if (
-                state.dateError ||
-                !state.hasMore ||
-                state.status === 'loading' ||
-                state.loadingMore ||
-                state.items.length === 0
-            ) {
-                return state;
-            }
-            const nextOffset = state.items.length;
-            const nextPath = buildSearchRequestPath(state.params, nextOffset);
-            if (!nextPath) return state;
-            return {
-                ...state,
-                offset: nextOffset,
-                path: nextPath,
-                delay: 0,
-                requestId: state.requestId + 1,
-                loadingMore: true,
-                error: '',
-            };
-        }
-
-        case 'retry': {
-            if (state.dateError || !state.path || state.status === 'loading' || state.loadingMore) {
-                return state;
-            }
-            const isPagingRetry = state.offset > 0 && state.items.length > 0;
-            return {
-                ...state,
-                delay: 0,
-                requestId: state.requestId + 1,
-                status: isPagingRetry ? 'ready' : 'loading',
-                loadingMore: isPagingRetry,
-                items: isPagingRetry ? state.items : [],
-                total: isPagingRetry ? state.total : 0,
-                hasMore: isPagingRetry ? state.hasMore : false,
-                recovery: isPagingRetry ? state.recovery : null,
-                error: '',
-            };
-        }
-
-        case 'succeed': {
-            if (action.requestId !== state.requestId) {
-                return state;
-            }
-            const data = action.data && typeof action.data === 'object' ? action.data : {};
-            const batch = Array.isArray(data.results) ? data.results : [];
-            const rawOffset = data.offset;
-            const batchOffset =
-                rawOffset !== undefined && rawOffset !== null && Number.isFinite(Number(rawOffset))
-                    ? Number(rawOffset)
-                    : state.offset;
-            const items = batchOffset === 0 ? batch : mergeUniqueSearchItems(state.items, batch);
-            const rawTotal = data.total;
-            const total =
-                rawTotal !== undefined && rawTotal !== null && Number.isFinite(Number(rawTotal))
-                    ? Number(rawTotal)
-                    : items.length;
-            return {
-                ...state,
-                status: items.length > 0 ? 'ready' : 'empty',
-                loadingMore: false,
-                items,
-                total,
-                hasMore: Boolean(data.hasMore),
-                authors: Array.isArray(data.authors) ? data.authors : state.authors,
-                recovery: data.recovery ?? null,
-                error: '',
-            };
-        }
-
-        case 'fail': {
-            if (action.requestId !== state.requestId) {
-                return state;
-            }
-            const preserveLoaded = state.offset > 0 && state.items.length > 0;
-            return {
-                ...state,
-                status: preserveLoaded ? 'ready' : 'error',
-                loadingMore: false,
-                recovery: preserveLoaded ? state.recovery : null,
-                error: searchErrorMessage(action.error),
-            };
-        }
-
-        default:
-            return state;
-    }
-}
-
-/**
- * Format accessible status text for workspace search loading and result counts (#455).
- *
- * @param {ReturnType<typeof createWorkspaceSearchState>} state
- * @returns {string}
- */
-export function searchStatusMessage(state) {
-    if (!state || state.status === 'invalid' || state.status === 'error' || state.status === 'empty') {
-        return '';
-    }
-    if (state.status === 'loading') {
-        const hasCriteria = Boolean(state.params?.q) || activeSearchFilters(state.params).length > 0;
-        return hasCriteria ? 'Searching accessible results…' : 'Loading accessible results…';
-    }
-    const countLabel = `Showing ${state.items.length} of ${state.total} ${state.total === 1 ? 'result' : 'results'}`;
-    if (state.loadingMore) {
-        return `${countLabel} · Loading more results…`;
-    }
-    return state.items.length > 0 ? countLabel : '';
 }
