@@ -333,6 +333,8 @@ function runBackupPhp(scenario, payload = {}) {
                 'post_content' => 'Protected content',
             ]);
             update_post_meta($pwPageId, '_wp_mem_explicit_public', '1');
+            // Legacy backups have a category but no origin handbook.
+            update_post_meta($pwPageId, '_wp_mem_wiki_category', 'guide');
 
             $projectsDb = wp_insert_post(['post_type' => 'wp_mem_db', 'post_title' => 'Projects', 'post_status' => 'publish', 'post_author' => 1]);
             $tasksDb = wp_insert_post(['post_type' => 'wp_mem_db', 'post_title' => 'Tasks', 'post_status' => 'private', 'post_author' => 1]);
@@ -484,12 +486,16 @@ function runBackupPhp(scenario, payload = {}) {
                     && (int) get_post_meta($newChild, '_wp_mem_wiki_reviewed_by', true) === 20;
 
                 // Test duplicate handling: skip vs update vs duplicate.
+                update_post_meta($newChild, '_wp_mem_wiki_category', 'policy');
+                update_post_meta($newChild, '_wp_mem_wiki_section_home', $newPwPage);
+                update_post_meta($newPwPage, '_wp_mem_wiki_section_home', $newParent);
                 $previewSkip = wp_mem_backup_validate_archive_file($zipFile, 'skip');
                 $retrySkip = wp_mem_backup_restore_archive_file($zipFile, [
                     'confirm' => true,
                     'confirmationToken' => $previewSkip['confirmationToken'],
                     'duplicateHandling' => 'skip',
                 ]);
+                $skippedSection = [get_post_meta($newChild, '_wp_mem_wiki_category', true), (int) get_post_meta($newChild, '_wp_mem_wiki_section_home', true) === $newPwPage];
                 $previewUpd = wp_mem_backup_validate_archive_file($zipFile, 'update');
                 $retryUpd = wp_mem_backup_restore_archive_file($zipFile, [
                     'confirm' => true,
@@ -560,6 +566,9 @@ function runBackupPhp(scenario, payload = {}) {
                     'settingsRestored' => $settingsRestored,
                     'editorPinsRemapped' => $editorPinsRemapped,
                     'wikiSectionsRestored' => $wikiSectionsRestored,
+                    'skippedSection' => $skippedSection,
+                    'updatedLegacySection' => [get_post_meta($newPwPage, '_wp_mem_wiki_category', true), get_post_meta($newPwPage, '_wp_mem_wiki_section_home', true)],
+                    'updatedOriginRemapped' => (int) get_post_meta($newChild, '_wp_mem_wiki_section_home', true) === $newParent,
                     'skipCounts' => $retrySkip['skipped'],
                     'skipRestoredPages' => $retrySkip['restored']['pages'],
                     'updateCounts' => $retryUpd['updated'],
@@ -813,6 +822,9 @@ test('#360 round-trips nested documents, custom metadata, database schema, recor
     assert.equal(result.settingsRestored, true);
     assert.equal(result.editorPinsRemapped, true);
     assert.equal(result.wikiSectionsRestored, true);
+    assert.deepEqual(result.skippedSection, ['policy', true]);
+    assert.deepEqual(result.updatedLegacySection, ['guide', '']);
+    assert.equal(result.updatedOriginRemapped, true);
 
     // Duplicate handling verification.
     assert.equal(result.skipCounts.pages, 3);

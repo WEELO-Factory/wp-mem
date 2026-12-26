@@ -64,6 +64,10 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 			add_action( 'init', array( __CLASS__, 'register_meta' ) );
 			add_action( 'init', array( __CLASS__, 'register_shortcode' ) );
 			add_action( 'rest_api_init', array( __CLASS__, 'register_rest_routes' ) );
+			add_filter( 'rest_prepare_page', array( __CLASS__, 'filter_page_section_meta' ), 10, 2 );
+			add_filter( 'rest_pre_insert_page', array( __CLASS__, 'skip_unchanged_section_meta' ), 10, 2 );
+			add_filter( 'page_attributes_dropdown_pages_args', array( __CLASS__, 'include_current_parent_choice' ), 10, 2 );
+			add_filter( 'wp_insert_post_parent', array( __CLASS__, 'resolve_current_parent_choice' ), 5, 3 );
 			add_action( 'add_meta_boxes', array( __CLASS__, 'register_meta_box' ) );
 			add_action( 'save_post_page', array( __CLASS__, 'save_meta_box' ), 10, 2 );
 			add_action( 'post_updated', array( __CLASS__, 'handle_page_moved' ), 25, 3 );
@@ -100,25 +104,15 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 				)
 			);
 
+			// Gutenberg echoes edit-context meta on ordinary page saves. Only
+			// the wiki operations should change definitions and assignment origins.
 			register_post_meta(
 				'page',
 				self::META_SECTIONS,
 				array(
 					'type'              => 'array',
 					'single'            => true,
-					'show_in_rest'      => array(
-						'schema' => array(
-							'context' => array( 'edit' ),
-							'type'    => 'array',
-							'items'   => array(
-								'type'       => 'object',
-								'properties' => array(
-									'key'   => array( 'type' => 'string' ),
-									'label' => array( 'type' => 'string' ),
-								),
-							),
-						),
-					),
+					'show_in_rest'      => false,
 					'sanitize_callback' => array( __CLASS__, 'sanitize_sections_meta' ),
 					'auth_callback'     => static function ( $allowed, $meta_key, $post_id ) {
 						return self::can_manage_sections( (int) $post_id );
@@ -133,7 +127,7 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 					'type'              => 'integer',
 					'single'            => true,
 					'default'           => 0,
-					'show_in_rest'      => $edit_only,
+					'show_in_rest'      => false,
 					'sanitize_callback' => 'absint',
 					'auth_callback'     => $auth_callback,
 				)
@@ -148,7 +142,9 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 					'default'           => '',
 					'show_in_rest'      => $edit_only,
 					'sanitize_callback' => array( __CLASS__, 'sanitize_category' ),
-					'auth_callback'     => $auth_callback,
+					'auth_callback'     => static function ( $allowed, $meta_key, $post_id ) {
+						return self::can_review_page( $post_id ) && self::can_access_sections( self::get_owning_wiki_home_id( $post_id ) );
+					},
 				)
 			);
 
@@ -203,6 +199,39 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 					'auth_callback'     => $auth_callback,
 				)
 			);
+		}
+
+		/**
+		 * Keep a private handbook's section key out of the core page edit response.
+		 *
+		 * @param WP_REST_Response $response Prepared page.
+		 * @param WP_Post          $post     Page being edited.
+		 * @return WP_REST_Response
+		 */
+		public static function filter_page_section_meta( $response, $post ) {
+			if ( isset( $response->data['meta'][ self::META_CATEGORY ] ) && ! self::can_access_sections( self::get_owning_wiki_home_id( $post->ID ) ) ) {
+				unset( $response->data['meta'][ self::META_CATEGORY ] );
+			}
+			return $response;
+		}
+
+		/**
+		 * Core applies REST meta after post_updated. Ignore Gutenberg's echo of
+		 * the old category so it cannot undo a move to a different handbook.
+		 *
+		 * @param stdClass|WP_Error $prepared Page prepared for update.
+		 * @param WP_REST_Request   $request  Page request.
+		 * @return stdClass|WP_Error
+		 */
+		public static function skip_unchanged_section_meta( $prepared, $request ) {
+			$meta = $request->get_param( 'meta' );
+			if ( isset( $prepared->ID, $prepared->post_parent, $meta[ self::META_CATEGORY ] )
+				&& (int) $prepared->post_parent !== (int) wp_get_post_parent_id( $prepared->ID )
+				&& $meta[ self::META_CATEGORY ] === get_post_meta( $prepared->ID, self::META_CATEGORY, true ) ) {
+				unset( $meta[ self::META_CATEGORY ] );
+				$request->set_param( 'meta', $meta );
+			}
+			return $prepared;
 		}
 
 		/**
@@ -337,6 +366,17 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 		 */
 		public static function sanitize_category( $value ) {
 			return self::sanitize_section_key( $value );
+		}
+
+		/**
+		 * Map a legacy category to the corresponding stable section key.
+		 *
+		 * @param string $key Section key or legacy category.
+		 * @return string
+		 */
+		public static function canonical_section_key( $key ) {
+			$key = strtolower( trim( $key ) );
+			return self::CATEGORY_TO_SECTION[ $key ] ?? $key;
 		}
 
 		/**
@@ -545,7 +585,7 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 				return null;
 			}
 
-			$mapped = self::CATEGORY_TO_SECTION[ $raw ] ?? $raw;
+			$mapped = self::canonical_section_key( $raw );
 			foreach ( $definitions as $def ) {
 				if ( $def['key'] === $mapped || $def['key'] === $raw ) {
 					return $def;
@@ -807,6 +847,18 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 		}
 
 		/**
+		 * A page outside a wiki uses the legacy default sections. Otherwise
+		 * its section choices belong to the owning handbook.
+		 *
+		 * @param int $home_id Owning handbook ID, or zero for standalone pages.
+		 * @param int $user_id Optional viewer user ID.
+		 * @return bool
+		 */
+		private static function can_access_sections( $home_id, $user_id = 0 ) {
+			return 0 === $home_id || self::can_read_page( $home_id, $user_id );
+		}
+
+		/**
 		 * Resolve a page's effective section definition within a given wiki home.
 		 *
 		 * Returns null when uncategorized, when the section was removed from the handbook,
@@ -1014,8 +1066,13 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 		 */
 		public static function format_page_entry( WP_Post $page, array $path, $user_id = 0, $home_id = 0, ?array $definitions = null ) {
 			$resolved_home_id = $home_id > 0 ? absint( $home_id ) : self::get_owning_wiki_home_id( (int) $page->ID );
-			$raw_category     = self::sanitize_category( get_post_meta( $page->ID, self::META_CATEGORY, true ) );
-			$matched_section  = self::resolve_page_section_for_home( (int) $page->ID, $resolved_home_id, $definitions );
+			// A page reviewer may have access to the page alone. The index
+			// already passes definitions for a home it has checked.
+			if ( null === $definitions && ! self::can_access_sections( $resolved_home_id, $user_id ) ) {
+				$definitions = array();
+			}
+			$raw_category    = self::sanitize_category( get_post_meta( $page->ID, self::META_CATEGORY, true ) );
+			$matched_section = self::resolve_page_section_for_home( (int) $page->ID, $resolved_home_id, $definitions );
 
 			$wiki_category = null;
 			$section_key   = null;
@@ -1163,7 +1220,7 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 			if ( self::SECTION_UNCATEGORIZED === $clean ) {
 				return self::SECTION_UNCATEGORIZED === $section_key;
 			}
-			$mapped = self::CATEGORY_TO_SECTION[ $clean ] ?? $clean;
+			$mapped = self::canonical_section_key( $clean );
 			return $mapped === $section_key || $clean === $section_key;
 		}
 
@@ -1503,7 +1560,7 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 				update_post_meta( $home_id, self::META_SECTIONS, $stored_list );
 			} elseif ( 'rename' === $clean_action ) {
 				$raw_key = self::sanitize_section_key( $args['section_key'] ?? ( $args['sectionKey'] ?? '' ) );
-				$mapped  = self::CATEGORY_TO_SECTION[ $raw_key ] ?? $raw_key;
+				$mapped  = self::canonical_section_key( $raw_key );
 
 				$validated_label = self::validate_section_label( $args['label'] ?? '' );
 				if ( is_wp_error( $validated_label ) ) {
@@ -1544,7 +1601,7 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 			} else {
 				// Remove section.
 				$raw_key = self::sanitize_section_key( $args['section_key'] ?? ( $args['sectionKey'] ?? '' ) );
-				$mapped  = self::CATEGORY_TO_SECTION[ $raw_key ] ?? $raw_key;
+				$mapped  = self::canonical_section_key( $raw_key );
 
 				$found_idx = -1;
 				foreach ( $stored_list as $idx => $existing ) {
@@ -1654,6 +1711,9 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 			if ( 0 === $owning_home_id && $root_page_id > 0 && self::is_page_under_home( (int) $post->ID, $root_page_id ) ) {
 				$owning_home_id = $root_page_id;
 			}
+			if ( ! self::can_access_sections( $owning_home_id, $resolved_user_id ) ) {
+				return new WP_Error( 'forbidden', __( 'You cannot change this wiki section.', 'wp-mem' ), array( 'status' => 403 ) );
+			}
 
 			$raw_input = is_string( $section ) ? trim( $section ) : '';
 			$stored_key = '';
@@ -1735,6 +1795,9 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 			$owning_home_id = self::get_owning_wiki_home_id( (int) $post->ID );
 			$section_update = null;
 			if ( null !== $category ) {
+				if ( ! self::can_access_sections( $owning_home_id, $resolved_user_id ) ) {
+					return new WP_Error( 'forbidden', __( 'You cannot change this wiki section.', 'wp-mem' ), array( 'status' => 403 ) );
+				}
 				$raw_cat = trim( (string) $category );
 				if ( '' === $raw_cat ) {
 					$section_update = '';
@@ -2146,6 +2209,38 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 		}
 
 		/**
+		 * Core's classic parent picker lists published pages. When the current
+		 * parent is absent, default to keeping it without disclosing its ID or title.
+		 *
+		 * @param array   $args Dropdown arguments.
+		 * @param WP_Post $post Page being edited.
+		 * @return array
+		 */
+		public static function include_current_parent_choice( $args, $post ) {
+			if ( 'page' === $post->post_type && $post->post_parent && 'publish' !== get_post_status( $post->post_parent )
+				&& self::get_owning_wiki_home_id( $post->ID ) ) {
+				$args['show_option_no_change'] = __( 'Keep current parent', 'wp-mem' );
+			}
+			return $args;
+		}
+
+		/**
+		 * Resolve wp_dropdown_pages()'s no-change value before core checks for
+		 * hierarchy loops. An explicit choice of no parent still clears it.
+		 *
+		 * @param int   $parent  Requested parent ID.
+		 * @param int   $post_id Existing post ID.
+		 * @param array $data    Parsed post data.
+		 * @return int
+		 */
+		public static function resolve_current_parent_choice( $parent, $post_id, $data ) {
+			if ( -1 === $parent && $post_id && 'page' === $data['post_type'] && self::get_owning_wiki_home_id( $post_id ) ) {
+				return (int) wp_get_post_parent_id( $post_id );
+			}
+			return $parent;
+		}
+
+		/**
 		 * Register the Wiki Review meta box on the Page editor screen.
 		 */
 		public static function register_meta_box() {
@@ -2166,9 +2261,9 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 		 */
 		public static function render_meta_box( WP_Post $post ) {
 			$owning_home_id = self::get_owning_wiki_home_id( (int) $post->ID );
-			$home_readable  = $owning_home_id > 0 && self::can_read_page( $owning_home_id );
-			$definitions    = $home_readable ? self::get_sections_for_home( $owning_home_id ) : self::default_sections();
-			$entry          = self::format_page_entry( $post, array( self::safe_page_title( $post ) ), 0, $home_readable ? $owning_home_id : 0, $definitions );
+			$home_readable  = self::can_access_sections( $owning_home_id );
+			$definitions    = $home_readable ? self::get_sections_for_home( $owning_home_id ) : array();
+			$entry          = self::format_page_entry( $post, array( self::safe_page_title( $post ) ), 0, $owning_home_id, $definitions );
 			$can_review     = $entry['canReview'];
 
 			wp_nonce_field( 'wp_mem_wiki_meta_box', 'wp_mem_wiki_meta_box_nonce' );
@@ -2179,26 +2274,30 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 				data-page-id="<?php echo esc_attr( (string) $post->ID ); ?>"
 				data-root-page-id="<?php echo esc_attr( (string) ( $home_readable ? $owning_home_id : 0 ) ); ?>"
 			>
-				<p>
-					<label for="wp-mem-wiki-category"><strong><?php esc_html_e( 'Wiki section', 'wp-mem' ); ?></strong></label><br />
-					<select
-						id="wp-mem-wiki-category"
-						name="wp_mem_wiki_category"
-						class="widefat"
-						<?php disabled( ! $can_review ); ?>
-					>
-						<option value=""><?php esc_html_e( 'Uncategorized', 'wp-mem' ); ?></option>
-						<?php foreach ( $definitions as $def ) : ?>
-							<?php
-							$option_value = ! empty( $def['legacyCategory'] ) ? $def['legacyCategory'] : $def['key'];
-							$is_selected  = ( $entry['section'] === $def['key'] );
-							?>
-							<option value="<?php echo esc_attr( $option_value ); ?>" <?php selected( $is_selected ); ?>>
-								<?php echo esc_html( $def['label'] ); ?>
-							</option>
-						<?php endforeach; ?>
-					</select>
-				</p>
+				<?php if ( $home_readable ) : ?>
+					<input type="hidden" name="wp_mem_wiki_section_home" value="<?php echo esc_attr( (string) $owning_home_id ); ?>" />
+					<p>
+						<label for="wp-mem-wiki-category"><strong><?php esc_html_e( 'Wiki section', 'wp-mem' ); ?></strong></label><br />
+						<select
+							id="wp-mem-wiki-category"
+							name="wp_mem_wiki_category"
+							data-original-category="<?php echo esc_attr( (string) $entry['wikiCategory'] ); ?>"
+							class="widefat"
+							<?php disabled( ! $can_review ); ?>
+						>
+							<option value=""><?php esc_html_e( 'Uncategorized', 'wp-mem' ); ?></option>
+							<?php foreach ( $definitions as $def ) : ?>
+								<?php
+								$option_value = ! empty( $def['legacyCategory'] ) ? $def['legacyCategory'] : $def['key'];
+								$is_selected  = ( $entry['section'] === $def['key'] );
+								?>
+								<option value="<?php echo esc_attr( $option_value ); ?>" <?php selected( $is_selected ); ?>>
+									<?php echo esc_html( $def['label'] ); ?>
+								</option>
+							<?php endforeach; ?>
+						</select>
+					</p>
+				<?php endif; ?>
 
 				<p>
 					<strong><?php esc_html_e( 'Status:', 'wp-mem' ); ?></strong>
@@ -2300,11 +2399,19 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 				return;
 			}
 
-			$category = isset( $_POST['wp_mem_wiki_category'] )
-				? sanitize_key( wp_unslash( $_POST['wp_mem_wiki_category'] ) )
-				: '';
-
-			self::set_page_section( $post_id, $category, get_current_user_id() );
+			// post_updated reconciles moves before this hook. The old handbook's
+			// form cannot assign a section in the destination or forget an origin.
+			if ( isset( $_POST['wp_mem_wiki_category'], $_POST['wp_mem_wiki_section_home'] ) ) {
+				$home_id = self::get_owning_wiki_home_id( $post_id );
+				if ( $home_id === absint( wp_unslash( $_POST['wp_mem_wiki_section_home'] ) )
+					&& self::can_access_sections( $home_id ) ) {
+					$category = sanitize_key( wp_unslash( $_POST['wp_mem_wiki_category'] ) );
+					$current  = self::resolve_page_section_for_home( $post_id, $home_id );
+					if ( $category !== ( $current['legacyCategory'] ?? $current['key'] ?? '' ) ) {
+						self::set_page_section( $post_id, $category, get_current_user_id() );
+					}
+				}
+			}
 
 			$next_status = isset( $_POST['wp_mem_wiki_review_status'] )
 				? self::sanitize_review_status( sanitize_key( wp_unslash( $_POST['wp_mem_wiki_review_status'] ) ) )

@@ -2021,6 +2021,18 @@ mcp_call(
 	)
 );
 
+// The author can review their own draft without reading its private handbook.
+$writer_draft = $nav_page( 'Writer note 498', '', array( 'post_parent' => $secret_home_id, 'post_author' => $writer_id, 'post_status' => 'draft' ) );
+mcp_call( 'set-wiki-page-section', array( 'pageId' => $writer_draft, 'section' => 'secret-board-minutes' ) );
+wp_set_current_user( $writer_id );
+$writer_review = mcp_call( 'review-wiki-page', array( 'pageId' => $writer_draft, 'status' => 'verified' ) );
+mcp_assert( null === $writer_review['page']['section'] && null === $writer_review['page']['sectionLabel'] && null === $writer_review['page']['wikiCategory'], '#38 (#498) the review response hides private handbook sections' );
+mcp_denied( 'review-wiki-page', array( 'pageId' => $writer_draft, 'status' => 'needs_review', 'category' => '' ), 403 );
+mcp_denied( 'set-wiki-page-section', array( 'pageId' => $writer_draft, 'section' => 'guides' ), 403 );
+wp_set_current_user( 1 );
+mcp_assert( 'secret-board-minutes' === get_post_meta( $writer_draft, '_wp_mem_wiki_category', true ) && 'verified' === get_post_meta( $writer_draft, '_wp_mem_wiki_review_status', true ), '#38 (#498) denied section updates do not change the page' );
+wp_delete_post( $writer_draft, true );
+
 // Reject duplicate, empty, overly long, and reserved section names; reject non-wiki-home target.
 mcp_denied( 'manage-wiki-sections', array( 'rootPageId' => $support_home_id, 'action' => 'add', 'label' => 'troubleshooting' ), 409 );
 mcp_denied( 'manage-wiki-sections', array( 'rootPageId' => $support_home_id, 'action' => 'add', 'label' => '   ' ), 400 );
@@ -2051,6 +2063,12 @@ mcp_assert(
 // Review Escalation Guide as Editor (user 2), then reorganize its section as Admin (user 1) via set-wiki-page-section:
 // verify review status, reviewer ID, reviewedAt, reviewNote, post_author, post_status, and post_parent stay completely intact!
 wp_set_current_user( 2 );
+foreach ( array( 'policies' => 'policy', 'decisions' => 'decision', 'guides' => 'guide' ) as $key => $legacy ) {
+	$alias_review = mcp_call( 'review-wiki-page', array( 'pageId' => $support_guide_id, 'status' => 'needs_review', 'section' => $key, 'category' => $legacy ) );
+	mcp_assert( $key === $alias_review['page']['section'] && $legacy === $alias_review['page']['wikiCategory'], '#38 (#498) review accepts matching section and category for ' . $key );
+}
+mcp_denied( 'review-wiki-page', array( 'pageId' => $support_guide_id, 'status' => 'verified', 'section' => 'guides', 'category' => 'decision' ), 400 );
+mcp_assert( 'needs_review' === get_post_meta( $support_guide_id, '_wp_mem_wiki_review_status', true ), '#38 (#498) a conflicting category cannot change verification' );
 $editor_review = mcp_call(
 	'review-wiki-page',
 	array(

@@ -34,6 +34,9 @@ $child_doc  = mcp_call( 'create-document', array( 'title' => 'Private Runbook 36
 $child_id   = (int) $child_doc['id'];
 $shared_doc = mcp_call( 'create-document', array( 'title' => 'Shared Playbook 360', 'status' => 'private', 'parentId' => $parent_id ) );
 $shared_id  = (int) $shared_doc['id'];
+update_post_meta( $parent_id, '_wp_mem_wiki_home', 1 );
+mcp_call( 'set-wiki-page-section', array( 'pageId' => $child_id, 'section' => 'policies' ) );
+update_post_meta( $shared_id, '_wp_mem_wiki_category', 'guide' ); // Legacy assignment without origin.
 $internal   = mcp_call( 'create-document', array( 'title' => 'Member Guide 360', 'status' => 'publish', 'visibility' => 'internal' ) );
 
 $media = mcp_call(
@@ -299,6 +302,9 @@ mcp_assert( 1 === count( $view_res['records'] ), 'Restored task database must re
 mcp_assert( array( $new_proj_rec ) === $view_res['records'][0]['fields']['initiative'], 'Record relation must point to remapped project record.' );
 
 // Verify safe retry with duplicateHandling='skip' does not duplicate items.
+mcp_assert( $new_parent_id === (int) get_post_meta( $new_child_id, '_wp_mem_wiki_section_home', true ), '#38 (#498) the original section points to the restored handbook' );
+mcp_call( 'set-wiki-page-section', array( 'pageId' => $new_child_id, 'section' => '' ) );
+mcp_call( 'set-wiki-page-section', array( 'pageId' => $new_shared_id, 'section' => 'decisions' ) );
 $preview_retry = mcp_call(
 	'validate-workspace-backup',
 	array(
@@ -318,6 +324,14 @@ $retry = mcp_call(
 );
 mcp_assert( 0 === (int) $retry['restored']['pages'] && 0 === (int) $retry['restored']['databases'], 'Safe retry with skip must not duplicate pages or databases.' );
 mcp_assert( 0 === (int) $retry['restored']['comments'], 'Retry must not duplicate comments or core Notes.' );
+mcp_assert( ! metadata_exists( 'post', $new_child_id, '_wp_mem_wiki_section_home' ), '#38 (#498) skip keeps the local section cleared' );
+mcp_assert( $new_parent_id === (int) get_post_meta( $new_shared_id, '_wp_mem_wiki_section_home', true ), '#38 (#498) skip preserves local assignment origin' );
+
+$update_input   = array( 'archiveBase64' => $created['archiveBase64'], 'duplicateHandling' => 'update' );
+$update_preview = mcp_call( 'validate-workspace-backup', $update_input );
+mcp_call( 'restore-workspace-backup', $update_input + array( 'confirm' => true, 'confirmationToken' => $update_preview['confirmationToken'] ) );
+mcp_assert( ! metadata_exists( 'post', $new_shared_id, '_wp_mem_wiki_section_home' ) && 'guide' === get_post_meta( $new_shared_id, '_wp_mem_wiki_category', true ), '#38 (#498) update restores a legacy category without inheriting a stale origin' );
+mcp_assert( $new_parent_id === (int) get_post_meta( $new_child_id, '_wp_mem_wiki_section_home', true ), '#38 (#498) update remaps the archived section origin' );
 
 // 6. Verify access rules after restore: restricted reader remains denied on private page and ungranted private DB,
 //    while retaining restored grants on both the shared page and the shared private database.

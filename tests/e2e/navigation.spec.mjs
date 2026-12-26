@@ -1,5 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { test, expect, openAccountDialog, openAccountMenu, openAndFocusDialog } from './fixtures.mjs';
+import { checkPrivateSectionSave, checkSectionMoves } from './wiki-sections-498.mjs';
 
 function sidebarPanel(page, title) {
     return page
@@ -3618,6 +3619,7 @@ test('#38 configures a wiki root and displays categorized pages by section with 
 test('#38 updates wiki review status, reviewer metadata, and notes across Team Wiki and page editor', async ({
     page,
     site,
+    server,
 }) => {
     const rootId = await site.createPage('Engineering Wiki');
     const guideId = await site.createPage('Deployment Guide', '<p>Deploy steps.</p>', {
@@ -3657,9 +3659,11 @@ test('#38 updates wiki review status, reviewer metadata, and notes across Team W
     await expect(metaBox.locator('[data-wp-mem-wiki-status-badge]')).toHaveText('Needs review');
     await expect(metaBox.locator('#wp-mem-wiki-review-note')).toHaveValue('Update rollback steps');
     await expect(metaBox.locator('[data-wp-mem-wiki-review-meta]')).toContainText('Last reviewed by admin on');
+    await test.step('Page moves respect the destination handbook in both editors (#498)', () =>
+        checkSectionMoves(page, site, server));
 });
 
-test('#38 excludes restricted wiki pages and hides review controls for read-only users', async ({ page, site }) => {
+test('#38 excludes restricted wiki pages and hides review controls for read-only users', async ({ page, site, server }) => {
     const rootId = await site.createPage('Team Wiki');
     const securityId = await site.createPage('Security Policy', '<p>Public security rules.</p>', {
         parent: rootId,
@@ -3701,6 +3705,8 @@ test('#38 excludes restricted wiki pages and hides review controls for read-only
     await expect(securityRow).toContainText('Read only');
     await expect(securityRow.locator('[data-wp-mem-wiki-action]')).toHaveCount(0);
     await expect(readerRoot).not.toContainText('Compensation Policy');
+    await test.step('A draft author can save and review without seeing or clearing a private section (#498)', () =>
+        checkPrivateSectionSave(site, server));
 });
 
 test('#38 surfaces Team Wiki and document review badges in the workspace with labeled notes and keyboard focus recovery', async ({

@@ -3529,6 +3529,9 @@ function wp_mem_backup_restore_archive_file( string $zip_path, array $options = 
 
 	// Phase 2: Restore pages and posts (Pass 1 create/find; Pass 2 hierarchy).
 	if ( ! $interrupted ) {
+		// Skipped documents remain valid link targets in $page_map, but keep
+		// their local hierarchy and section assignment.
+		$documents_to_remap = array();
 		foreach ( $data['documents'] as $doc ) {
 			if ( ! is_array( $doc ) || empty( $doc['id'] ) ) {
 				continue;
@@ -3625,7 +3628,8 @@ function wp_mem_backup_restore_archive_file( string $zip_path, array $options = 
 				wp_mem_backup_restore_safe_post_meta( $new_id, $doc['meta'], $user_map, $att_map, $operator );
 			}
 
-			$page_map[ $old_id ] = $new_id;
+			$page_map[ $old_id ]  = $new_id;
+			$documents_to_remap[] = $doc;
 			if ( ! empty( $doc['permalink'] ) ) {
 				$url_map[ (string) $doc['permalink'] ] = (string) get_permalink( $new_id );
 			}
@@ -3640,37 +3644,23 @@ function wp_mem_backup_restore_archive_file( string $zip_path, array $options = 
 		$prev_restoring_backup              = ! empty( $GLOBALS['wp_mem_restoring_backup'] );
 		$GLOBALS['wp_mem_restoring_backup'] = true;
 		try {
-			foreach ( $data['documents'] as $doc ) {
-				if ( ! is_array( $doc ) || empty( $doc['id'] ) ) {
-					continue;
-				}
-				$old_id = (int) $doc['id'];
-				if ( ! isset( $page_map[ $old_id ] ) ) {
-					continue;
-				}
-				$new_pid      = (int) $page_map[ $old_id ];
+			foreach ( $documents_to_remap as $doc ) {
+				$new_pid      = (int) $page_map[ (int) $doc['id'] ];
 				$old_sec_home = isset( $doc['meta']['_wp_mem_wiki_section_home'] ) && is_numeric( $doc['meta']['_wp_mem_wiki_section_home'] )
 					? (int) $doc['meta']['_wp_mem_wiki_section_home']
 					: 0;
-				if ( $old_sec_home > 0 ) {
-					if ( isset( $page_map[ $old_sec_home ] ) ) {
-						update_post_meta( $new_pid, '_wp_mem_wiki_section_home', (int) $page_map[ $old_sec_home ] );
-					} else {
-						delete_post_meta( $new_pid, '_wp_mem_wiki_section_home' );
-					}
+				if ( $old_sec_home > 0 && isset( $page_map[ $old_sec_home ] ) ) {
+					update_post_meta( $new_pid, '_wp_mem_wiki_section_home', (int) $page_map[ $old_sec_home ] );
+				} else {
+					// Legacy snapshots can carry a category without an origin.
+					delete_post_meta( $new_pid, '_wp_mem_wiki_section_home' );
 				}
-			}
 
-			foreach ( $data['documents'] as $doc ) {
-				if ( ! is_array( $doc ) || empty( $doc['id'] ) ) {
-					continue;
-				}
-				$old_id     = (int) $doc['id'];
 				$old_parent = (int) ( $doc['parentId'] ?? 0 );
-				if ( $old_parent > 0 && isset( $page_map[ $old_id ], $page_map[ $old_parent ] ) ) {
+				if ( $old_parent > 0 && isset( $page_map[ $old_parent ] ) ) {
 					wp_update_post(
 						array(
-							'ID'          => $page_map[ $old_id ],
+							'ID'          => $new_pid,
 							'post_parent' => $page_map[ $old_parent ],
 						)
 					);
