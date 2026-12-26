@@ -7,6 +7,7 @@ import { casesFor } from './support/unit.mjs';
 import { createWorkspace } from '../src/admin/boot.mjs';
 import * as documentModule from '../src/admin/document.mjs';
 import * as wikiModule from '../src/admin/wiki.mjs';
+import * as wikiInventoryModule from '../src/admin/wiki-inventory.mjs';
 
 const check = casesFor('admin/document');
 
@@ -887,6 +888,163 @@ test('#38 workspace wiki helpers format status badges, reviewer metadata, and ac
         'Last reviewed by Alice on 2026-04-12T10:00:00Z'
     );
     assert.equal(wikiModule.wikiReviewedSummary({}), 'Not yet reviewed.');
+});
+
+test('#38 wiki inventory state, query params, DataViews mapping, dynamic sections, and keyboard tab helpers (#497)', () => {
+    const normalized = wikiInventoryModule.normalizeWikiState({
+        rootPageId: 42,
+        tab: 'owned',
+        owner: 9,
+        section: 'Troubleshooting',
+        reviewStatus: 'needs_review',
+        sortBy: 'reviewedAt',
+        sortDirection: 'desc',
+        page: 2,
+        perPage: 10,
+    });
+    assert.deepEqual(normalized, {
+        rootPageId: 42,
+        tab: 'owned',
+        search: '',
+        owner: 0, // owned tab clears conflicting explicit owner filter
+        section: 'troubleshooting',
+        reviewStatus: 'needs_review',
+        sortBy: 'reviewedAt',
+        sortDirection: 'desc',
+        page: 2,
+        perPage: 10,
+        layout: '',
+    });
+
+    const params = wikiInventoryModule.wikiInventoryQueryParams(normalized);
+    assert.deepEqual(params, {
+        view: 'owned',
+        page: 2,
+        per_page: 10,
+        root_page_id: 42,
+        include_uncategorized: '1',
+        sort_by: 'reviewedAt',
+        sort_direction: 'desc',
+        owned_by_me: '1',
+        section: 'troubleshooting',
+        review_status: 'needs_review',
+    });
+
+    // DataViews view uses list layout on narrow screens and table on desktop unless overridden.
+    const compactView = wikiInventoryModule.wikiInventoryViewFromState(
+        { tab: 'all_pages', owner: 5, reviewStatus: 'needs_review' },
+        { compact: true }
+    );
+    assert.equal(compactView.type, 'list');
+    assert.deepEqual(compactView.filters, [
+        { field: 'owner', operator: 'is', value: '5' },
+        { field: 'reviewStatus', operator: 'is', value: 'needs_review' },
+    ]);
+
+    // Changing search, filter, sort, or perPage resets page to 1.
+    const next = wikiInventoryModule.nextWikiInventoryState(
+        { tab: 'all_pages', page: 3, perPage: 20, sortBy: 'title', sortDirection: 'asc' },
+        { search: 'deploy', page: 3, perPage: 20, sort: { field: 'owner', direction: 'desc' }, filters: [] }
+    );
+    assert.equal(next.page, 1);
+    assert.equal(next.search, 'deploy');
+    assert.equal(next.sortBy, 'owner');
+    assert.equal(next.sortDirection, 'desc');
+
+    // Consumes dynamic section definitions (#498) and readable homes (#492) without hardcoding.
+    assert.deepEqual(
+        wikiInventoryModule.wikiSectionChoices({
+            availableSections: [
+                { key: 'troubleshooting', label: 'Troubleshooting', count: 3 },
+                { key: 'uncategorized', label: 'Uncategorized', count: 2 },
+            ],
+        }),
+        [
+            { key: 'troubleshooting', label: 'Troubleshooting', count: 3 },
+            { key: 'uncategorized', label: 'Uncategorized', count: 2 },
+        ]
+    );
+    assert.deepEqual(
+        wikiInventoryModule.wikiHomeChoices({
+            homes: [{ id: 10, title: 'Support Wiki' }, { id: 0, title: 'Invalid' }],
+        }),
+        [{ id: 10, title: 'Support Wiki' }]
+    );
+
+    // Owner and reviewer formatting stay distinct.
+    assert.equal(wikiInventoryModule.wikiOwnerLabel({ ownerName: 'Maya' }), 'Maya');
+    assert.equal(wikiInventoryModule.wikiOwnerLabel({ ownerName: null, reviewedByName: 'Bob' }), 'Unassigned');
+    assert.equal(wikiInventoryModule.wikiReviewerLabel({ ownerName: 'Maya', reviewedByName: null }), '—');
+    assert.equal(wikiInventoryModule.wikiReviewedDateLabel({ reviewedAt: '2026-04-12T10:00:00Z' }), '2026-04-12');
+    assert.equal(
+        wikiInventoryModule.wikiReturnLabel({ tab: 'owned', reviewStatus: 'needs_review' }),
+        'Back to Pages I own (Needs review)'
+    );
+
+    // Keyboard tab navigation supports LTR and RTL.
+    assert.equal(wikiInventoryModule.nextWikiTabForKey('home', 'ArrowRight', 'ltr'), 'all_pages');
+    assert.equal(wikiInventoryModule.nextWikiTabForKey('home', 'ArrowLeft', 'ltr'), 'owned');
+    assert.equal(wikiInventoryModule.nextWikiTabForKey('home', 'ArrowRight', 'rtl'), 'owned');
+    assert.equal(wikiInventoryModule.nextWikiTabForKey('all_pages', 'End', 'ltr'), 'owned');
+    assert.equal(wikiInventoryModule.nextWikiTabForKey('owned', 'Home', 'ltr'), 'home');
+});
+
+test('#38 workspace router preserves wiki view state and origin across read and browser back navigation (#497)', async () => {
+    const historyStack = [{ state: null, url: 'https://demo.invalid/#/wiki' }];
+    let historyIndex = 0;
+    const listeners = new Map();
+    const win = {
+        location: new URL('https://demo.invalid/#/wiki'),
+        history: {
+            get state() {
+                return historyStack[historyIndex].state;
+            },
+            replaceState(state, _title, url) {
+                const resolved = new URL(url, win.location.href);
+                win.location = resolved;
+                historyStack[historyIndex] = { state, url: resolved.href };
+            },
+            pushState(state, _title, url) {
+                const resolved = new URL(url, win.location.href);
+                win.location = resolved;
+                historyStack.splice(historyIndex + 1);
+                historyStack.push({ state, url: resolved.href });
+                historyIndex = historyStack.length - 1;
+            },
+        },
+        addEventListener(type, fn) {
+            listeners.set(type, fn);
+        },
+    };
+    const root = { ownerDocument: { defaultView: win } };
+    const app = createWorkspace(root, { workspaceUrl: 'https://demo.invalid/' }, async () => ({}));
+    const seen = [];
+    app.register('wiki', (route) => seen.push(route));
+    app.register('read', (route) => seen.push(route));
+    app.register('edit', (route) => seen.push(route));
+
+    await app.start();
+    const ownedNeedsReview = { rootPageId: 12, tab: 'owned', reviewStatus: 'needs_review', page: 2, perPage: 10 };
+    app.syncWikiState(ownedNeedsReview);
+    await app.go('read', 77, { wikiOrigin: ownedNeedsReview });
+    assert.equal(seen.at(-1).view, 'read');
+    assert.equal(seen.at(-1).wikiOrigin.tab, 'owned');
+    assert.equal(seen.at(-1).wikiOrigin.reviewStatus, 'needs_review');
+
+    // Editing the same page carries wikiOrigin forward.
+    await app.go('edit', 77);
+    assert.equal(seen.at(-1).view, 'edit');
+    assert.equal(seen.at(-1).wikiOrigin.tab, 'owned');
+
+    // Browser back from read returns to #/wiki with the saved wikiState intact.
+    historyIndex = 0;
+    win.location = new URL(historyStack[0].url);
+    listeners.get('popstate')();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    assert.equal(seen.at(-1).view, 'wiki');
+    assert.equal(seen.at(-1).wikiState.tab, 'owned');
+    assert.equal(seen.at(-1).wikiState.reviewStatus, 'needs_review');
+    assert.equal(seen.at(-1).wikiState.page, 2);
 });
 
 test('#38 empty wiki offers search without requiring a root or a configuration change (#437)', () => {

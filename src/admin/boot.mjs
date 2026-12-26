@@ -1,6 +1,7 @@
 import { normalizeCalendarMonth } from './calendar.mjs';
 import { parseDocumentAnchor } from './document.mjs';
 import { routeRegex } from './shared.mjs';
+import { normalizeWikiState } from './wiki-inventory.mjs';
 
 const SAVED_VIEW = routeRegex('savedView');
 const DATABASE_SAVED_VIEW_ROUTE = routeRegex('databaseSavedView');
@@ -131,6 +132,12 @@ export function createWorkspace(root, config, apiFetch) {
     function resolveLocation() {
         const hash = win.location.hash;
         const origin = normalizeRecordOrigin(win.history?.state?.wpMemOrigin);
+        const wikiOrigin = win.history?.state?.wpMemWikiOrigin
+            ? normalizeWikiState(win.history.state.wpMemWikiOrigin)
+            : null;
+        const wikiState = win.history?.state?.wpMemWikiState
+            ? normalizeWikiState(win.history.state.wpMemWikiState)
+            : null;
         if (
             config.initialId &&
             !hash.startsWith('#/') &&
@@ -142,11 +149,16 @@ export function createWorkspace(root, config, apiFetch) {
                 id: config.initialId,
                 ...(anchor ? { anchor } : {}),
                 ...(origin ? { origin } : {}),
+                ...(wikiOrigin ? { wikiOrigin } : {}),
             };
         }
         const parsed = parseRoute(hash);
-        if ((parsed.view === 'read' || parsed.view === 'edit') && parsed.id > 0 && origin) {
-            parsed.origin = origin;
+        if ((parsed.view === 'read' || parsed.view === 'edit') && parsed.id > 0) {
+            if (origin) parsed.origin = origin;
+            if (wikiOrigin) parsed.wikiOrigin = wikiOrigin;
+        }
+        if (parsed.view === 'wiki' && wikiState) {
+            parsed.wikiState = parsed.id > 0 && !wikiState.rootPageId ? { ...wikiState, rootPageId: parsed.id } : wikiState;
         }
         const linked = parseDiscussionLinkParams(win.location.search || '');
         if (linked) {
@@ -165,7 +177,12 @@ export function createWorkspace(root, config, apiFetch) {
     }
 
     function routeState(route) {
-        return route?.origin ? { wpMemOrigin: route.origin } : null;
+        if (!route) return null;
+        const state = {};
+        if (route.origin) state.wpMemOrigin = route.origin;
+        if (route.wikiOrigin) state.wpMemWikiOrigin = route.wikiOrigin;
+        if (route.wikiState) state.wpMemWikiState = route.wikiState;
+        return Object.keys(state).length ? state : null;
     }
 
     function notice(message, type = 'info', actions = []) {
@@ -230,7 +247,10 @@ export function createWorkspace(root, config, apiFetch) {
         } else if (
             historyMode &&
             !(historyMode === 'replaceState' && next.anchor) &&
-            (fragment(next) !== win.location.hash || Boolean(next.origin))
+            (fragment(next) !== win.location.hash ||
+                Boolean(next.origin) ||
+                Boolean(next.wikiOrigin) ||
+                Boolean(next.wikiState))
         ) {
             // Keep the original permalink in browser history. Later views
             // belong to the workspace root, even on a subdirectory install.
@@ -274,10 +294,30 @@ export function createWorkspace(root, config, apiFetch) {
             const nextId = Number(id);
             if (!Number.isSafeInteger(nextId) || nextId <= 0) return;
             const origin = active?.origin ? normalizeRecordOrigin(active.origin) : null;
-            active = { view: 'edit', id: nextId, ...(origin ? { origin } : {}) };
+            const wikiOrigin = active?.wikiOrigin ? normalizeWikiState(active.wikiOrigin) : null;
+            active = {
+                view: 'edit',
+                id: nextId,
+                ...(origin ? { origin } : {}),
+                ...(wikiOrigin ? { wikiOrigin } : {}),
+            };
             win.history.replaceState(routeState(active), '', fragment(active));
             emit('saved', active);
             emit('route', active);
+        },
+        // Persist current wiki tab, filters, sorting, and pagination on the active history entry.
+        syncWikiState(patch) {
+            if (!active || active.view !== 'wiki') return;
+            const nextState = normalizeWikiState(patch);
+            const nextId = active.id > 0 ? nextState.rootPageId || active.id : 0;
+            const next = { view: 'wiki', id: nextId, wikiState: nextState };
+            active = next;
+            const target = new URL(fragment(next), win.location.href);
+            win.history.replaceState(
+                routeState(next),
+                '',
+                target.origin === win.location.origin ? target.href : fragment(next)
+            );
         },
         // Update validated database route parameters (e.g. calendar month) in place without remounting.
         syncRoute(patch = {}) {
@@ -329,6 +369,24 @@ export function createWorkspace(root, config, apiFetch) {
                         : null;
                 const origin = explicitOrigin || carriedOrigin;
                 if (origin) next.origin = origin;
+
+                const explicitWikiOrigin =
+                    typeof target === 'object' && target !== null && target.wikiOrigin
+                        ? normalizeWikiState(target.wikiOrigin)
+                        : null;
+                const carriedWikiOrigin =
+                    !explicitWikiOrigin &&
+                    active &&
+                    (active.view === 'read' || active.view === 'edit') &&
+                    active.id === next.id &&
+                    active.wikiOrigin
+                        ? normalizeWikiState(active.wikiOrigin)
+                        : null;
+                const wikiOrigin = explicitWikiOrigin || carriedWikiOrigin;
+                if (wikiOrigin) next.wikiOrigin = wikiOrigin;
+            }
+            if (next.view === 'wiki' && typeof target === 'object' && target !== null && target.wikiState) {
+                next.wikiState = normalizeWikiState(target.wikiState);
             }
             const mode = next.view === 'database' && options?.replace ? 'replaceState' : 'pushState';
             return navigate(next, mode);

@@ -1937,6 +1937,199 @@ try {
 	wp_set_current_user( 1 );
 	mcp_call( 'set-wiki-root', array( 'rootPageId' => $wiki_root_id ) );
 }
+
+// #38/#497 — All pages & Pages I own inventory: uncategorized/unreviewed inclusion, credited post_author
+// ownership distinct from reviewer, shared _wp_mem_wiki_home / get_readable_homes() discovery, sorting,
+// owner/section/reviewStatus filters, pagination, reassignment, and active-filter revocation parity.
+wp_set_current_user( 1 );
+$wiki_497_home_id    = $nav_page( 'Handbook 497', '<p>Shared team handbook home.</p>' );
+$wiki_497_priv_home  = $nav_page( 'Private Handbook 497', '<p>Restricted home.</p>', array( 'post_status' => 'private' ) );
+update_post_meta( $wiki_497_home_id, '_wp_mem_wiki_home', '1' );
+update_post_meta( $wiki_497_priv_home, '_wp_mem_wiki_home', '1' );
+
+$wiki_497_author_id = wp_insert_user(
+	array(
+		'user_login'   => 'wikiauthor497',
+		'display_name' => 'Maya Author',
+		'user_email'   => 'wikiauthor497@example.test',
+		'user_pass'    => 'WikiAuthor497!Pass',
+		'role'         => 'editor',
+	)
+);
+mcp_assert( is_int( $wiki_497_author_id ) && $wiki_497_author_id > 0, '#38/#497 created second author account' );
+
+$w497_uncat_id = $nav_page( 'Alpha Uncategorized', '<p>Unreviewed uncategorized member.</p>', array( 'post_parent' => $wiki_497_home_id, 'post_author' => $wiki_497_author_id ) );
+$w497_guide_id = $nav_page( 'Beta Operations Guide', '<p>Needs review by Maya.</p>', array( 'post_parent' => $wiki_497_home_id, 'post_author' => $wiki_497_author_id ) );
+$w497_admin_id = $nav_page( 'Gamma Admin Policy', '<p>Owned by admin.</p>', array( 'post_parent' => $wiki_497_home_id, 'post_author' => 1 ) );
+$w497_priv_id  = $nav_page( 'Delta Restricted Note', '<p>Private Maya note.</p>', array( 'post_parent' => $wiki_497_home_id, 'post_author' => $wiki_497_author_id, 'post_status' => 'private' ) );
+update_post_meta( $w497_guide_id, '_wp_mem_wiki_category', 'guide' );
+update_post_meta( $w497_admin_id, '_wp_mem_wiki_category', 'policy' );
+
+// Admin reviews Maya's guide so owner (Maya) and reviewer (admin) are distinct.
+mcp_call(
+	'review-wiki-page',
+	array(
+		'pageId'     => $w497_guide_id,
+		'status'     => 'needs_review',
+		'note'       => 'Confirm escalation contact',
+		'rootPageId' => $wiki_497_home_id,
+	)
+);
+mcp_call(
+	'review-wiki-page',
+	array(
+		'pageId'     => $w497_admin_id,
+		'status'     => 'verified',
+		'note'       => 'Checked Q2',
+		'rootPageId' => $wiki_497_home_id,
+	)
+);
+
+// Shared interface WP_Mem_Feature_38_Wiki::get_readable_homes() returns only readable homes.
+$admin_homes = WP_Mem_Feature_38_Wiki::get_readable_homes( 1 );
+$admin_home_ids = array_column( $admin_homes, 'id' );
+mcp_assert( in_array( $wiki_497_home_id, $admin_home_ids, true ) && in_array( $wiki_497_priv_home, $admin_home_ids, true ), '#38/#497 admin get_readable_homes() includes readable explicit homes' );
+$reader_homes = WP_Mem_Feature_38_Wiki::get_readable_homes( 3 );
+$reader_home_ids = array_column( $reader_homes, 'id' );
+mcp_assert( in_array( $wiki_497_home_id, $reader_home_ids, true ) && ! in_array( $wiki_497_priv_home, $reader_home_ids, true ), '#38/#497 reader get_readable_homes() excludes private wiki home' );
+
+// Opted-in home includes uncategorized section and all 4 readable members for admin, matching direct REST.
+$w497_all_mcp  = mcp_call(
+	'get-wiki-index',
+	array(
+		'rootPageId'    => $wiki_497_home_id,
+		'view'          => 'all_pages',
+		'sortBy'        => 'title',
+		'sortDirection' => 'asc',
+		'page'          => 1,
+		'perPage'       => 2,
+	)
+);
+$w497_all_rest = wp_mem_mcp_request(
+	'GET',
+	'/wiki/index',
+	array(
+		'root_page_id'          => $wiki_497_home_id,
+		'view'                  => 'all_pages',
+		'include_uncategorized' => true,
+		'sort_by'               => 'title',
+		'sort_direction'        => 'asc',
+		'page'                  => 1,
+		'per_page'              => 2,
+	)
+);
+mcp_assert( true === $w497_all_mcp['isWikiHome'] && 4 === $w497_all_mcp['totalPages'] && 2 === $w497_all_mcp['unreviewedCount'], '#38/#497 All pages includes uncategorized and unreviewed members on opted-in home' );
+mcp_assert( isset( $w497_all_mcp['sections']['uncategorized'] ) && 2 === count( $w497_all_mcp['sections']['uncategorized'] ), '#38/#497 opted-in home sections includes uncategorized bucket' );
+mcp_assert( 2 === count( $w497_all_mcp['items'] ) && 2 === $w497_all_mcp['pagination']['totalPages'] && true === $w497_all_mcp['pagination']['hasMore'], '#38/#497 pagination slices page 1 of 2 deterministically' );
+mcp_assert( $w497_all_mcp['items'][0]['id'] === $w497_uncat_id && $w497_all_mcp['items'][1]['id'] === $w497_guide_id, '#38/#497 title ASC ordering matches expected IDs' );
+mcp_assert( $w497_all_mcp['items'][1]['ownerId'] === $wiki_497_author_id && 'Maya Author' === $w497_all_mcp['items'][1]['ownerName'] && 1 === $w497_all_mcp['items'][1]['reviewedBy'], '#38/#497 owner (post_author) and reviewer stay distinct' );
+mcp_assert( array_column( $w497_all_mcp['items'], 'id' ) === array_column( $w497_all_rest['items'], 'id' ) && $w497_all_mcp['pagination'] === $w497_all_rest['pagination'], '#38/#497 Abilities/MCP and direct REST return identical paged items' );
+
+// Page 2 and descending sort.
+$w497_page2 = mcp_call(
+	'get-wiki-index',
+	array(
+		'rootPageId'    => $wiki_497_home_id,
+		'view'          => 'all_pages',
+		'sortBy'        => 'title',
+		'sortDirection' => 'asc',
+		'page'          => 2,
+		'perPage'       => 2,
+	)
+);
+mcp_assert( 2 === $w497_page2['pagination']['page'] && false === $w497_page2['pagination']['hasMore'] && array_column( $w497_page2['items'], 'id' ) === array( $w497_priv_id, $w497_admin_id ), '#38/#497 page 2 returns remaining sorted items' );
+
+// Second author (Maya) combines Pages I own + Needs review, reviews it, and sees it clear;
+// then explicit post_author reassignment moves Alpha Uncategorized from Maya to admin.
+wp_set_current_user( $wiki_497_author_id );
+$maya_owned_needs = mcp_call(
+	'get-wiki-index',
+	array(
+		'rootPageId'   => $wiki_497_home_id,
+		'view'         => 'owned',
+		'ownedByMe'    => true,
+		'reviewStatus' => 'needs_review',
+	)
+);
+mcp_assert( 1 === $maya_owned_needs['totalPages'] && $maya_owned_needs['items'][0]['id'] === $w497_guide_id, '#38/#497 Pages I own + Needs review isolates Maya owned guide needing review' );
+
+$maya_owned_all = mcp_call(
+	'get-wiki-index',
+	array(
+		'rootPageId' => $wiki_497_home_id,
+		'ownedByMe'  => true,
+		'section'    => 'uncategorized',
+	)
+);
+mcp_assert( 2 === $maya_owned_all['totalPages'], '#38/#497 ownedByMe + section=uncategorized finds Maya uncategorized pages' );
+
+// Explicit post_author reassignment moves Alpha Uncategorized to admin without copying or altering reviewer metadata.
+wp_set_current_user( 1 );
+wp_update_post( array( 'ID' => $w497_uncat_id, 'post_author' => 1 ) );
+clean_post_cache( $w497_uncat_id );
+$admin_owned_after = mcp_call(
+	'get-wiki-index',
+	array(
+		'rootPageId' => $wiki_497_home_id,
+		'view'       => 'owned',
+		'sortBy'     => 'title',
+	)
+);
+mcp_assert( array_column( $admin_owned_after['items'], 'id' ) === array( $w497_uncat_id, $w497_admin_id ), '#38/#497 reassigned page immediately appears in new owner Pages I own with same ID' );
+wp_set_current_user( $wiki_497_author_id );
+$maya_owned_after = mcp_call( 'get-wiki-index', array( 'rootPageId' => $wiki_497_home_id, 'view' => 'owned' ) );
+mcp_assert( ! in_array( $w497_uncat_id, array_column( $maya_owned_after['items'], 'id' ), true ), '#38/#497 reassigned page leaves previous owner Pages I own' );
+
+// Reader permissions: private page excluded from rows, owner counts, totals, and pagination;
+// granting then revoking private page while filtering by owner removes it everywhere; review denied.
+wp_set_current_user( 3 );
+$reader_before_grant = mcp_call( 'get-wiki-index', array( 'rootPageId' => $wiki_497_home_id, 'view' => 'all_pages', 'ownerId' => $wiki_497_author_id ) );
+mcp_assert( 1 === $reader_before_grant['totalPages'] && array_column( $reader_before_grant['items'], 'id' ) === array( $w497_guide_id ), '#38/#497 reader filtered by owner excludes private page' );
+mcp_assert( false === $reader_before_grant['items'][0]['canReview'], '#38/#497 reader inventory rows have canReview=false' );
+mcp_denied( 'review-wiki-page', array( 'pageId' => $w497_guide_id, 'status' => 'verified' ), 403 );
+// Private home scoped by rootPageId returns empty index without leaking title or pages.
+$reader_priv_home = mcp_call( 'get-wiki-index', array( 'rootPageId' => $wiki_497_priv_home, 'view' => 'all_pages' ) );
+mcp_assert( 0 === $reader_priv_home['rootPageId'] && null === $reader_priv_home['rootTitle'] && 0 === $reader_priv_home['totalPages'], '#38/#497 private wiki home hidden from reader even when queried by rootPageId' );
+
+wp_set_current_user( 1 );
+$w497_grant_id = $nav_grant( $w497_priv_id, 3, 'view' );
+wp_set_current_user( 3 );
+$reader_granted = mcp_call( 'get-wiki-index', array( 'rootPageId' => $wiki_497_home_id, 'view' => 'all_pages', 'ownerId' => $wiki_497_author_id ) );
+mcp_assert( 2 === $reader_granted['totalPages'] && in_array( $w497_priv_id, array_column( $reader_granted['items'], 'id' ), true ), '#38/#497 granted private page appears under active owner filter' );
+
+wp_set_current_user( 1 );
+$nav_revoke( $w497_priv_id, $w497_grant_id );
+wp_set_current_user( 3 );
+$reader_revoked = mcp_call( 'get-wiki-index', array( 'rootPageId' => $wiki_497_home_id, 'view' => 'all_pages', 'ownerId' => $wiki_497_author_id ) );
+mcp_assert( 1 === $reader_revoked['totalPages'] && ! in_array( $w497_priv_id, array_column( $reader_revoked['items'], 'id' ), true ), '#38/#497 revoked page disappears from rows, totals, and pagination under active filter' );
+
+// Verify restricted-only owner disappears completely from reader's owners facet list.
+wp_set_current_user( 1 );
+$wiki_497_solo_owner = wp_insert_user(
+	array(
+		'user_login'   => 'wikisolo497',
+		'display_name' => 'Solo Hidden Owner',
+		'user_email'   => 'wikisolo497@example.test',
+		'user_pass'    => 'WikiSolo497!Pass',
+		'role'         => 'editor',
+	)
+);
+$w497_solo_priv = $nav_page( 'Solo Secret Page', '<p>Only private.</p>', array( 'post_parent' => $wiki_497_home_id, 'post_author' => $wiki_497_solo_owner, 'post_status' => 'private' ) );
+wp_set_current_user( 3 );
+$reader_owners_check = mcp_call( 'get-wiki-index', array( 'rootPageId' => $wiki_497_home_id, 'view' => 'all_pages' ) );
+mcp_assert( ! in_array( $wiki_497_solo_owner, array_column( $reader_owners_check['owners'], 'id' ), true ), '#38/#497 owner with only unreadable pages is excluded from reader owner choices' );
+mcp_assert( false === stripos( wp_json_encode( $reader_owners_check ), 'Solo Hidden Owner' ), '#38/#497 hidden owner display name is never leaked to reader' );
+
+// Clean up #497 wiki homes so subsequent tests keep the legacy root state.
+wp_set_current_user( 1 );
+wp_trash_post( $w497_solo_priv );
+wp_trash_post( $w497_priv_id );
+wp_trash_post( $w497_admin_id );
+wp_trash_post( $w497_guide_id );
+wp_trash_post( $w497_uncat_id );
+wp_trash_post( $wiki_497_priv_home );
+wp_trash_post( $wiki_497_home_id );
+mcp_call( 'set-wiki-root', array( 'rootPageId' => $wiki_root_id ) );
 mcp_feature( 38 );
 
 // ---------------------------------------------------------------------------

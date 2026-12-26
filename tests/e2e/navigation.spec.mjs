@@ -3805,6 +3805,7 @@ test('#38 surfaces Team Wiki and document review badges in the workspace with la
 test('#38 aligns wiki visibility and offers search without changing an inaccessible root (#437)', async ({
     page,
     site,
+    server,
 }) => {
     const rootId = await site.createPage('Team Wiki');
     const securityId = await site.createPage('Security Policy', '<p>Public security rules.</p>', {
@@ -3829,9 +3830,9 @@ test('#38 aligns wiki visibility and offers search without changing an inaccessi
     const readerUser = users.find((u) => u.slug === 'reader' || u.username === 'reader');
     expect(readerUser).toBeTruthy();
 
-    const restAsReader = async (readerPage, route, method = 'GET', data = null) =>
+    const restAsReader = async (readerPage, route, method = 'GET', data = null, query = '') =>
         readerPage.evaluate(
-            async ({ apiRoute, apiMethod, apiData }) => {
+            async ({ apiRoute, apiMethod, apiData, apiQuery }) => {
                 const nonce = window.wpMemConfig?.nonce || window.wpApiSettings?.nonce || '';
                 const headers = nonce ? { 'X-WP-Nonce': nonce } : {};
                 const init = { method: apiMethod, credentials: 'same-origin', headers };
@@ -3839,10 +3840,11 @@ test('#38 aligns wiki visibility and offers search without changing an inaccessi
                     headers['Content-Type'] = 'application/json';
                     init.body = JSON.stringify(apiData);
                 }
-                const res = await fetch('/index.php?rest_route=' + encodeURIComponent(apiRoute), init);
+                const suffix = apiQuery ? '&' + apiQuery : '';
+                const res = await fetch('/index.php?rest_route=' + encodeURIComponent(apiRoute) + suffix, init);
                 return { status: res.status, body: await res.json().catch(() => null) };
             },
-            { apiRoute: route, apiMethod: method, apiData: data }
+            { apiRoute: route, apiMethod: method, apiData: data, apiQuery: query }
         );
 
     // Owner sees all 3 wiki pages in workspace Team Wiki.
@@ -3934,6 +3936,232 @@ test('#38 aligns wiki visibility and offers search without changing an inaccessi
     await search.getByRole('menuitem', { name: /Security Policy/ }).click();
     await expect(readerPage.locator('article h1')).toHaveText('Security Policy');
     expect((await site.api('GET', '/wp-mem/v1/wiki/index')).rootPageId).toBe(lockedRootId);
+
+    // #497 — All pages & Pages I own with DataViews, two authors, reader, ownership reassignment,
+    // active-filter access revocation, back-navigation persistence, keyboard tabs, narrow screen,
+    // and WordPress-without-DataViews accessible fallback.
+    const authorSeedScript = `
+        $_SERVER['HTTP_HOST'] = '127.0.0.1';
+        $_SERVER['SERVER_PORT'] = 80;
+        $_SERVER['REQUEST_URI'] = '/';
+        require 'wordpress/wp-load.php';
+        $pass = getenv('WP_MEM_E2E_PASSWORD');
+        $author_id = wp_insert_user([
+            'user_login'   => 'wikiauthor497',
+            'display_name' => 'Maya Author',
+            'user_email'   => 'wikiauthor497@example.test',
+            'user_pass'    => $pass,
+            'role'         => 'editor',
+        ]);
+        if (is_wp_error($author_id)) { fwrite(STDERR, $author_id->get_error_message()); exit(1); }
+        $solo_id = wp_insert_user([
+            'user_login'   => 'wikisolo497',
+            'display_name' => 'Solo Private Author',
+            'user_email'   => 'wikisolo497@example.test',
+            'user_pass'    => $pass,
+            'role'         => 'editor',
+        ]);
+        if (is_wp_error($solo_id)) { fwrite(STDERR, $solo_id->get_error_message()); exit(1); }
+        echo json_encode(['authorId' => (int) $author_id, 'soloId' => (int) $solo_id]);
+    `;
+    const seededAuthors = JSON.parse(
+        execFileSync('php', ['-r', authorSeedScript], {
+            cwd: process.env.WP_MEM_E2E_ROOT,
+            env: { ...process.env, WP_MEM_E2E_STATE: server.state },
+            encoding: 'utf8',
+        })
+    );
+
+    const handbookId = await site.createPage('Product Handbook 497', '<p>Editable handbook intro.</p>');
+    await site.post('/wp-mem/v1/wiki/root', { root_page_id: handbookId });
+    const mayaUncatId = await site.createPage('Alpha Onboarding Notes', '<p>Uncategorized unreviewed page.</p>', {
+        parent: handbookId,
+        author: seededAuthors.authorId,
+    });
+    const mayaGuideId = await site.createPage('Beta Runbook', '<p>Needs review by Maya.</p>', {
+        parent: handbookId,
+        author: seededAuthors.authorId,
+        meta: { _wp_mem_wiki_category: 'guide' },
+    });
+    const adminPolicyId = await site.createPage('Gamma Access Policy', '<p>Owned by admin.</p>', {
+        parent: handbookId,
+        meta: { _wp_mem_wiki_category: 'policy' },
+    });
+    const soloPrivateId = await site.createPage('Delta Solo Secret', '<p>Private page owned by Solo.</p>', {
+        parent: handbookId,
+        author: seededAuthors.soloId,
+        status: 'private',
+    });
+    // Admin reviews Maya's guide so Owner (Maya Author) and Reviewer (admin) are distinct.
+    await site.post(`/wp-mem/v1/wiki/pages/${mayaGuideId}/review`, {
+        status: 'needs_review',
+        note: 'Verify deploy steps',
+        root_page_id: handbookId,
+    });
+    await site.post(`/wp-mem/v1/wiki/pages/${adminPolicyId}/review`, {
+        status: 'verified',
+        note: 'Checked by admin',
+        root_page_id: handbookId,
+    });
+
+    // 1. Maya (author #2) switches between Home, All pages, and Pages I own via keyboard & mouse,
+    //    sees uncategorized/unreviewed pages and distinct Owner vs Reviewer, combines Pages I own + Needs review,
+    //    opens the original page, reviews it, and returns to the updated filtered view.
+    const mayaPage = await site.login('wikiauthor497');
+    await site.open(mayaPage, 'wiki');
+    const mayaWiki = mayaPage.locator('[data-wp-mem-wiki-index]');
+    const homeTab = mayaWiki.getByRole('tab', { name: 'Home', exact: true });
+    const allPagesTab = mayaWiki.getByRole('tab', { name: 'All pages', exact: true });
+    const ownedTab = mayaWiki.getByRole('tab', { name: 'Pages I own', exact: true });
+    await expect(homeTab).toHaveAttribute('aria-selected', 'true');
+
+    // Keyboard ArrowRight moves from Home -> All pages.
+    await homeTab.focus();
+    await homeTab.press('ArrowRight');
+    await expect(allPagesTab).toHaveAttribute('aria-selected', 'true');
+    const allInventory = mayaWiki.locator('[data-wp-mem-wiki-inventory="all_pages"]');
+    await expect(allInventory).toBeVisible();
+    await expect(allInventory).toContainText('Alpha Onboarding Notes');
+    await expect(allInventory).toContainText('Beta Runbook');
+    await expect(allInventory).toContainText('Gamma Access Policy');
+    await expect(allInventory).toContainText('Uncategorized');
+    await expect(allInventory).toContainText('Maya Author');
+
+    // Verify Owner (Maya Author) and Reviewer (admin) appear distinctly on Beta Runbook's row.
+    const runbookRow = allInventory.locator('tr', { hasText: 'Beta Runbook' }).first();
+    await expect(runbookRow.locator('[data-wp-mem-wiki-cell="owner"]')).toHaveText('Maya Author');
+    await expect(runbookRow.locator('[data-wp-mem-wiki-cell="reviewer"]')).toHaveText('admin');
+    await expect(runbookRow.locator('[data-wp-mem-wiki-status-badge]')).toHaveText('Needs review');
+
+    // Switch to Pages I own + Needs review.
+    await ownedTab.click();
+    await expect(ownedTab).toHaveAttribute('aria-selected', 'true');
+    const ownedInventory = mayaWiki.locator('[data-wp-mem-wiki-inventory="owned"]');
+    await expect(ownedInventory).toContainText('Alpha Onboarding Notes');
+    await expect(ownedInventory).toContainText('Beta Runbook');
+    await expect(ownedInventory).not.toContainText('Gamma Access Policy');
+
+    await ownedInventory.locator('[data-wp-mem-wiki-quick-filter="needs_review"]').click();
+    await expect(ownedInventory).toContainText('Beta Runbook');
+    await expect(ownedInventory).not.toContainText('Alpha Onboarding Notes');
+
+    // Open original WordPress page from row, mark verified, and return to the preserved filtered view.
+    await ownedInventory.locator(`[data-wp-mem-wiki-open="${mayaGuideId}"]`).click();
+    await expect(mayaPage).toHaveURL(new RegExp(`#/read/${mayaGuideId}$`));
+    const mayaDocWiki = mayaPage.locator('[data-wp-mem-doc-wiki]');
+    await expect(mayaDocWiki.locator('[data-wp-mem-wiki-owner]')).toContainText('Maya Author');
+    const returnBtn = mayaDocWiki.locator('[data-wp-mem-wiki-return]');
+    await expect(returnBtn).toContainText('Back to Pages I own (Needs review)');
+    await mayaDocWiki.locator('[data-wp-mem-wiki-action="verified"]').click();
+    await expect(mayaDocWiki.locator('[data-wp-mem-wiki-status-badge]')).toHaveText('Verified');
+
+    // Navigate back via browser Back: view stays on Pages I own + Needs review and Beta Runbook is gone.
+    await mayaPage.goBack();
+    await expect(mayaPage).toHaveURL(/#\/wiki$/);
+    await expect(ownedTab).toHaveAttribute('aria-selected', 'true');
+    await expect(
+        mayaWiki.locator('[data-wp-mem-wiki-quick-filter="needs_review"]')
+    ).toHaveAttribute('aria-pressed', 'true');
+    await expect(mayaWiki.locator('[data-wp-mem-wiki-inventory="owned"]')).not.toContainText('Beta Runbook');
+
+    // 2. Explicit post_author reassignment moves Alpha Onboarding Notes from Maya to admin without copying.
+    await site.api('POST', `/wp/v2/pages/${mayaUncatId}`, { author: 1 });
+    await site.open(page, 'wiki');
+    const adminWiki = page.locator('[data-wp-mem-wiki-index]');
+    await adminWiki.getByRole('tab', { name: 'Pages I own', exact: true }).click();
+    const adminOwned = adminWiki.locator('[data-wp-mem-wiki-inventory="owned"]');
+    await expect(adminOwned.locator(`[data-wp-mem-wiki-open="${mayaUncatId}"]`)).toBeVisible();
+    await expect(adminOwned.locator(`[data-wp-mem-wiki-open="${adminPolicyId}"]`)).toBeVisible();
+
+    await site.open(mayaPage, 'wiki');
+    await mayaWiki.getByRole('tab', { name: 'Pages I own', exact: true }).click();
+    await expect(mayaWiki.locator('[data-wp-mem-wiki-inventory="owned"]')).not.toContainText(
+        'Alpha Onboarding Notes'
+    );
+
+    // 3. Reader compares identical visible results with Abilities REST, sees no review controls,
+    //    and loses a granted page everywhere when access is revoked while an Owner filter is active.
+    const soloGrant = await site.post(`/wp-mem/v1/sharing/pages/${soloPrivateId}/grants`, {
+        user_id: readerUser.id,
+        level: 'view',
+    });
+    const soloGrantId = (soloGrant.grants || []).find((g) => g.userId === readerUser.id)?.id;
+    expect(soloGrantId).toBeTruthy();
+
+    await site.open(readerPage, 'wiki');
+    await readerWiki.getByRole('tab', { name: 'All pages', exact: true }).click();
+    const readerAll = readerWiki.locator('[data-wp-mem-wiki-inventory="all_pages"]');
+    await expect(readerAll).toContainText('Delta Solo Secret');
+    await expect(readerAll).toContainText('Solo Private Author');
+    await expect(readerAll.locator('[data-wp-mem-wiki-action]')).toHaveCount(0);
+
+    // Filter by Owner = Solo Private Author via DataViews filter UI.
+    await readerAll.getByRole('button', { name: /Add filter/i }).click();
+    await readerPage.getByRole('menuitem', { name: 'Owner', exact: true }).click();
+    await readerPage.getByRole('option', { name: 'Solo Private Author' }).click();
+    await readerPage.keyboard.press('Escape');
+    await expect(readerAll).toContainText('Delta Solo Secret');
+    await expect(readerAll).not.toContainText('Beta Runbook');
+
+    // Abilities REST matches visible reader results before revocation and denies review writes.
+    const readerAbilityBefore = await restAsReader(
+        readerPage,
+        '/wp-abilities/v1/abilities/wp-mem/get-wiki-index/run',
+        'GET',
+        null,
+        `input[rootPageId]=${handbookId}&input[view]=all_pages&input[ownerId]=${seededAuthors.soloId}`
+    );
+    expect(readerAbilityBefore.status).toBe(200);
+    expect(readerAbilityBefore.body?.totalPages).toBe(1);
+    expect(readerAbilityBefore.body?.items?.[0]?.id).toBe(soloPrivateId);
+    const readerDeniedReview = await restAsReader(
+        readerPage,
+        '/wp-abilities/v1/abilities/wp-mem/review-wiki-page/run',
+        'POST',
+        { input: { pageId: mayaGuideId, status: 'needs_review' } }
+    );
+    expect(readerDeniedReview.status).toBe(403);
+
+    // Revoke Solo grant while Owner filter is active -> disappears from rows, totals, owner choices, and Abilities REST.
+    await site.api('DELETE', `/wp-mem/v1/sharing/pages/${soloPrivateId}/grants/${soloGrantId}`);
+    await reloadWorkspace(readerPage);
+    await expect(readerWiki.locator('[data-wp-mem-wiki-inventory="all_pages"]')).not.toContainText(
+        'Delta Solo Secret'
+    );
+    await expect(readerWiki.locator('[data-wp-mem-wiki-inventory-count]')).toHaveText('0 pages');
+
+    const readerAbilityAfter = await restAsReader(
+        readerPage,
+        '/wp-abilities/v1/abilities/wp-mem/get-wiki-index/run',
+        'GET',
+        null,
+        `input[rootPageId]=${handbookId}&input[view]=all_pages`
+    );
+    expect(readerAbilityAfter.status).toBe(200);
+    expect(readerAbilityAfter.body?.owners?.some((o) => o.id === seededAuthors.soloId)).toBe(false);
+    expect(JSON.stringify(readerAbilityAfter.body)).not.toContain('Delta Solo Secret');
+    expect(JSON.stringify(readerAbilityAfter.body)).not.toContain('Solo Private Author');
+
+    // 4. Narrow screen & accessible fallback when WordPress DataViews is unavailable.
+    await readerPage.setViewportSize({ width: 390, height: 844 });
+    await readerPage.addInitScript(() => {
+        Object.defineProperty(window, 'wpMemDataViews', {
+            configurable: true,
+            get() {
+                return undefined;
+            },
+            set() {},
+        });
+    });
+    await readerPage.reload();
+    await expect(readerWiki).toBeVisible();
+    await readerWiki.locator('[data-wp-mem-wiki-clear-filters]').click();
+    const fallback = readerWiki.locator('[data-wp-mem-wiki-fallback]');
+    await expect(fallback).toBeVisible();
+    await expect(fallback.locator('.wm-wiki-fallback-list')).toBeVisible();
+    await expect(fallback).toContainText('Beta Runbook');
+    await expect(fallback).toContainText('Alpha Onboarding Notes');
+    await expect(fallback.locator('[data-wp-mem-wiki-action]')).toHaveCount(0);
 });
 
 // #39 — In-product help and documentation
