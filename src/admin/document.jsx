@@ -43,6 +43,7 @@ import { useResharingSummary } from './sharing.jsx';
 import { ResharingStatus } from './resharing.jsx';
 import { NewPageAudienceBar } from './initial-access.jsx';
 import { wikiNoteLabel, wikiReviewedSummary, wikiStatusLabel } from './wiki.mjs';
+import { WikiSectionPicker } from './wiki-sections.jsx';
 
 function Find({ target, inputRef, contentVersion, close }) {
     const [q, set] = useState('');
@@ -118,7 +119,11 @@ function WikiStatusBar({ page }) {
         if (!pendingFocusRef.current || busy || !barRef.current) return;
         const action = pendingFocusRef.current;
         pendingFocusRef.current = '';
-        const btn = barRef.current.querySelector(`[data-wp-mem-wiki-action="${action}"]`);
+        const selector =
+            action === 'section'
+                ? '[data-wp-mem-wiki-section-select]'
+                : `[data-wp-mem-wiki-action="${action}"]`;
+        const btn = barRef.current.querySelector(selector);
         if (btn && typeof btn.focus === 'function') {
             btn.focus({ preventScroll: true });
         }
@@ -128,7 +133,35 @@ function WikiStatusBar({ page }) {
         return null;
     }
 
-    const showReview = Boolean(wiki.inWiki || wiki.category || wiki.reviewStatus);
+    const showReview = Boolean(wiki.inWiki || wiki.category || wiki.section || wiki.reviewStatus);
+    const availableSections = Array.isArray(wiki.availableSections) ? wiki.availableSections : [];
+    const showSectionControl = Boolean(showReview && !wiki.isRoot && wiki.canReview && availableSections.length > 0);
+
+    const submitSection = async (nextSection) => {
+        setBusy('section');
+        setFeedback('');
+        pendingFocusRef.current = 'section';
+        try {
+            const result = await post(app, `/wiki/pages/${page.id}/section`, {
+                section: nextSection,
+                root_page_id: Number(wiki.rootPageId || 0),
+            });
+            if (result?.page) {
+                setWiki((prev) => ({
+                    ...prev,
+                    category: result.page.wikiCategory,
+                    section: result.page.section,
+                    sectionLabel: result.page.sectionLabel,
+                }));
+            }
+            setFeedback('Page section updated.');
+        } catch (error) {
+            setFeedback(error.message || 'Could not update page section.');
+        } finally {
+            setBusy('');
+        }
+    };
+
     const submitReview = async (status) => {
         setBusy(status);
         setFeedback('');
@@ -165,6 +198,12 @@ function WikiStatusBar({ page }) {
                 <Flex justify="flex-start" wrap gap={3} align="center">
                     {showReview && (
                         <span>
+                            <strong>Section:</strong>{' '}
+                            <span data-wp-mem-wiki-section-badge="">{wiki.sectionLabel || 'Uncategorized'}</span>
+                        </span>
+                    )}
+                    {showReview && (
+                        <span>
                             <strong>Wiki status:</strong>{' '}
                             <span data-wp-mem-wiki-status-badge="">
                                 {wiki.reviewStatusLabel || wikiStatusLabel(wiki.reviewStatus)}
@@ -185,6 +224,16 @@ function WikiStatusBar({ page }) {
                 </Flex>
                 {showReview && wiki.canReview && (
                     <Flex justify="flex-start" align="flex-end" wrap gap={2}>
+                        {showSectionControl && (
+                            <WikiSectionPicker
+                                pageId={page.id}
+                                title={page.title}
+                                value={wiki.section || ''}
+                                sections={availableSections}
+                                busy={Boolean(busy)}
+                                onChange={submitSection}
+                            />
+                        )}
                         <TextControl
                             label={wikiNoteLabel(page.title)}
                             value={note}

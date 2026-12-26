@@ -313,6 +313,15 @@ function runBackupPhp(scenario, payload = {}) {
                 'post_status' => 'private', 'post_parent' => $parentId, 'post_author' => 3,
                 'post_content' => 'Private recovery steps with link #/read/' . $parentId,
             ]);
+            update_post_meta($parentId, '_wp_mem_wiki_home', '1');
+            update_post_meta($parentId, '_wp_mem_wiki_sections', [
+                ['key' => 'troubleshooting', 'label' => 'Troubleshooting'],
+                ['key' => 'faqs', 'label' => 'FAQs'],
+            ]);
+            update_post_meta($childId, '_wp_mem_wiki_category', 'troubleshooting');
+            update_post_meta($childId, '_wp_mem_wiki_section_home', $parentId);
+            update_post_meta($childId, '_wp_mem_wiki_review_status', 'verified');
+            update_post_meta($childId, '_wp_mem_wiki_reviewed_by', 2);
             update_post_meta($childId, '_wp_mem_sharing_grants', [
                 ['id' => 'grt_ed', 'page_id' => $childId, 'user_id' => 2, 'email' => 'editor@example.test', 'level' => 'edit', 'source' => 'direct', 'granted_by' => 1, 'granted_at' => time(), 'expires_at' => 0, 'revoked_at' => 0],
                 ['id' => 'grt_missing', 'page_id' => $childId, 'user_id' => 3, 'email' => 'former@example.test', 'level' => 'view', 'source' => 'direct', 'granted_by' => 1, 'granted_at' => time(), 'expires_at' => 0, 'revoked_at' => 0],
@@ -465,6 +474,14 @@ function runBackupPhp(scenario, payload = {}) {
                 $attDiskBytes = file_get_contents(get_attached_file($newAtt));
                 $settingsRestored = get_option('wp_mem_default_admin_mode') === 'native' && (int) get_option('wp_mem_wiki_root_page_id') === $newParent;
                 $editorPinsRemapped = get_user_option('wp_mem_tree_pins', 20) === [$newChild];
+                $wikiSectionsRestored = get_post_meta($newParent, '_wp_mem_wiki_home', true) === '1'
+                    && get_post_meta($newParent, '_wp_mem_wiki_sections', true) === [
+                        ['key' => 'troubleshooting', 'label' => 'Troubleshooting'],
+                        ['key' => 'faqs', 'label' => 'FAQs'],
+                    ]
+                    && get_post_meta($newChild, '_wp_mem_wiki_category', true) === 'troubleshooting'
+                    && (int) get_post_meta($newChild, '_wp_mem_wiki_section_home', true) === $newParent
+                    && (int) get_post_meta($newChild, '_wp_mem_wiki_reviewed_by', true) === 20;
 
                 // Test duplicate handling: skip vs update vs duplicate.
                 $previewSkip = wp_mem_backup_validate_archive_file($zipFile, 'skip');
@@ -542,6 +559,7 @@ function runBackupPhp(scenario, payload = {}) {
                     'recordsIndexed' => !empty($GLOBALS['state']['indexed'][$newTaskR]) && !empty($GLOBALS['state']['indexed'][$newProjR]),
                     'settingsRestored' => $settingsRestored,
                     'editorPinsRemapped' => $editorPinsRemapped,
+                    'wikiSectionsRestored' => $wikiSectionsRestored,
                     'skipCounts' => $retrySkip['skipped'],
                     'skipRestoredPages' => $retrySkip['restored']['pages'],
                     'updateCounts' => $retryUpd['updated'],
@@ -794,6 +812,7 @@ test('#360 round-trips nested documents, custom metadata, database schema, recor
     assert.equal(result.recordsIndexed, true);
     assert.equal(result.settingsRestored, true);
     assert.equal(result.editorPinsRemapped, true);
+    assert.equal(result.wikiSectionsRestored, true);
 
     // Duplicate handling verification.
     assert.equal(result.skipCounts.pages, 3);

@@ -174,41 +174,63 @@ function wp_mem_mcp_navigation_schema( string $kind ): array {
 					'url'            => wp_mem_mcp_string( 'Permalink URL.' ),
 					'editUrl'        => array( 'type' => array( 'string', 'null' ), 'description' => 'Admin edit URL when caller can review, else null.' ),
 					'path'           => wp_mem_mcp_list( wp_mem_mcp_string( 'Readable ancestor title.' ) ),
-					'wikiCategory'   => array( 'type' => array( 'string', 'null' ), 'enum' => array( 'guide', 'policy', 'decision', null ) ),
+					'wikiCategory'   => array( 'type' => array( 'string', 'null' ), 'description' => 'Legacy category alias (guide, policy, decision) or custom section key, or null when uncategorized.' ),
+					'section'        => array( 'type' => array( 'string', 'null' ), 'description' => 'Stable section key within the owning handbook, or null when uncategorized.' ),
+					'sectionLabel'   => array( 'type' => array( 'string', 'null' ), 'description' => 'Display name of the assigned section, or null when uncategorized.' ),
 					'reviewStatus'   => array( 'type' => array( 'string', 'null' ), 'enum' => array( 'verified', 'needs_review', null ) ),
 					'reviewedBy'     => array( 'type' => array( 'integer', 'null' ), 'description' => 'Reviewer user ID, or null if unreviewed.' ),
 					'reviewedByName' => array( 'type' => array( 'string', 'null' ), 'description' => 'Reviewer display name, or null.' ),
 					'reviewedAt'     => array( 'type' => array( 'string', 'null' ), 'description' => 'UTC ISO 8601 review timestamp, or null.' ),
 					'reviewNote'     => array( 'type' => array( 'string', 'null' ), 'description' => 'Review note, or null.' ),
-					'canReview'      => array( 'type' => 'boolean', 'description' => 'Whether the current user can update review status.' ),
+					'canReview'      => array( 'type' => 'boolean', 'description' => 'Whether the current user can update review status or section assignment.' ),
 				),
-				array( 'id', 'title', 'url', 'editUrl', 'path', 'wikiCategory', 'reviewStatus', 'reviewedBy', 'reviewedByName', 'reviewedAt', 'reviewNote', 'canReview' )
+				array( 'id', 'title', 'url', 'editUrl', 'path', 'wikiCategory', 'section', 'sectionLabel', 'reviewStatus', 'reviewedBy', 'reviewedByName', 'reviewedAt', 'reviewNote', 'canReview' )
+			);
+
+		case 'wiki_section_definition':
+			return wp_mem_mcp_object(
+				array(
+					'key'            => wp_mem_mcp_string( 'Stable section key within the handbook.' ),
+					'label'          => wp_mem_mcp_string( 'Human-readable section name.' ),
+					'count'          => array( 'type' => 'integer', 'minimum' => 0, 'description' => 'Count of visible pages in this section.' ),
+					'legacyCategory' => array( 'type' => array( 'string', 'null' ), 'description' => 'Legacy category alias (guide, policy, decision) or null for custom sections.' ),
+				),
+				array( 'key', 'label', 'count', 'legacyCategory' )
 			);
 
 		case 'wiki_index':
 			$entry = wp_mem_mcp_navigation_schema( 'wiki_entry' );
 			return wp_mem_mcp_object(
 				array(
-					'rootPageId'     => array( 'type' => 'integer', 'minimum' => 0, 'description' => 'Accessible wiki root page ID, or 0 if unset or inaccessible.' ),
-					'rootTitle'      => array( 'type' => array( 'string', 'null' ), 'description' => 'Accessible wiki root title, or null.' ),
-					'totalPages'     => array( 'type' => 'integer', 'minimum' => 0, 'description' => 'Count of readable categorized pages matching the query.' ),
-					'countsByStatus' => wp_mem_mcp_object(
+					'rootPageId'           => array( 'type' => 'integer', 'minimum' => 0, 'description' => 'Accessible wiki root/home page ID, or 0 if unset or inaccessible.' ),
+					'rootTitle'            => array( 'type' => array( 'string', 'null' ), 'description' => 'Accessible wiki root/home title, or null.' ),
+					'totalPages'           => array( 'type' => 'integer', 'minimum' => 0, 'description' => 'Count of readable wiki pages matching the query.' ),
+					'countsByStatus'       => wp_mem_mcp_object(
 						array(
 							'verified'     => array( 'type' => 'integer', 'minimum' => 0 ),
 							'needs_review' => array( 'type' => 'integer', 'minimum' => 0 ),
 						),
 						array( 'verified', 'needs_review' )
 					),
-					'sections'       => wp_mem_mcp_object(
-						array(
-							'guides'    => wp_mem_mcp_list( $entry ),
-							'policies'  => wp_mem_mcp_list( $entry ),
-							'decisions' => wp_mem_mcp_list( $entry ),
-						),
-						array( 'guides', 'policies', 'decisions' )
+					'includeUncategorized' => array( 'type' => 'boolean', 'description' => 'True when the handbook automatically includes uncategorized descendant pages.' ),
+					'canManageSections'    => array( 'type' => 'boolean', 'description' => 'Whether the current user can add, rename, or remove sections for this handbook.' ),
+					'homes'                => wp_mem_mcp_list(
+						wp_mem_mcp_object(
+							array(
+								'id'    => wp_mem_mcp_id( 'Readable wiki home page ID.' ),
+								'title' => wp_mem_mcp_string( 'Readable wiki home page title.' ),
+							),
+							array( 'id', 'title' )
+						)
+					),
+					'sectionDefinitions'   => wp_mem_mcp_list( wp_mem_mcp_navigation_schema( 'wiki_section_definition' ) ),
+					'sections'             => array(
+						'type'                 => 'object',
+						'description'          => 'Map of stable section keys (plus uncategorized for opted-in homes) to readable wiki entries.',
+						'additionalProperties' => wp_mem_mcp_list( $entry ),
 					),
 				),
-				array( 'rootPageId', 'rootTitle', 'totalPages', 'countsByStatus', 'sections' )
+				array( 'rootPageId', 'rootTitle', 'totalPages', 'countsByStatus', 'includeUncategorized', 'canManageSections', 'homes', 'sectionDefinitions', 'sections' )
 			);
 
 		case 'capture_draft':
@@ -921,41 +943,67 @@ function wp_mem_mcp_navigation_jump_to_page( array $input ) {
 
 /**
  * Harden a wiki index payload against password-protected or inaccessible root disclosure,
- * and apply optional search/category/status filters while recomputing totals.
+ * and apply optional search/section/category/status filters while recomputing totals and section counts.
  *
  * @param array<string, mixed> $index   Raw wiki index from REST endpoint.
- * @param array<string, mixed> $filters Optional query, category, reviewStatus filters.
+ * @param array<string, mixed> $filters Optional query, section, category, reviewStatus filters.
  * @return array<string, mixed>
  */
 function wp_mem_mcp_navigation_filter_wiki_index( array $index, array $filters = array() ): array {
 	$user_id       = (int) get_current_user_id();
 	$query         = isset( $filters['query'] ) ? trim( (string) $filters['query'] ) : '';
-	$category      = isset( $filters['category'] ) ? (string) $filters['category'] : 'all';
+	$section_arg   = isset( $filters['section'] ) ? sanitize_key( (string) $filters['section'] ) : '';
+	$category_arg  = isset( $filters['category'] ) ? sanitize_key( (string) $filters['category'] ) : '';
+	$active_filter = ( '' !== $section_arg && 'all' !== $section_arg ) ? $section_arg : ( '' !== $category_arg ? $category_arg : 'all' );
 	$review_status = isset( $filters['reviewStatus'] ) ? (string) $filters['reviewStatus'] : 'all';
 
-	// Do not disclose the ID of an inaccessible configured root page.
+	$safe_homes = array();
+	foreach ( ( is_array( $index['homes'] ?? null ) ? $index['homes'] : array() ) as $home ) {
+		if ( ! is_array( $home ) || empty( $home['id'] ) ) {
+			continue;
+		}
+		$home_post = get_post( (int) $home['id'] );
+		if ( ! ( $home_post instanceof WP_Post ) || wp_mem_tree_is_record( (int) $home_post->ID ) ) {
+			continue;
+		}
+		if ( ! empty( $home_post->post_password ) && ! wp_mem_tree_can_read_page( $home_post, $user_id ) ) {
+			continue;
+		}
+		$safe_homes[] = array(
+			'id'    => (int) $home['id'],
+			'title' => (string) ( $home['title'] ?? '' ),
+		);
+	}
+
+	$empty_response = array(
+		'rootPageId'           => 0,
+		'rootTitle'            => null,
+		'totalPages'           => 0,
+		'countsByStatus'       => array(
+			'verified'     => 0,
+			'needs_review' => 0,
+		),
+		'includeUncategorized' => false,
+		'canManageSections'    => false,
+		'homes'                => $safe_homes,
+		'sectionDefinitions'   => array(),
+		'sections'             => array(
+			'guides'    => array(),
+			'policies'  => array(),
+			'decisions' => array(),
+		),
+	);
+
+	// Do not disclose the ID, title, or section names of an inaccessible configured root page.
 	$root_id    = isset( $index['rootPageId'] ) ? (int) $index['rootPageId'] : 0;
 	$root_title = $index['rootTitle'] ?? null;
-	if ( null === $root_title ) {
-		$root_id = 0;
-	} elseif ( $root_id > 0 ) {
-		$root_post = get_post( $root_id );
-		if ( ! ( $root_post instanceof WP_Post ) || ( ! empty( $root_post->post_password ) && ! wp_mem_tree_can_read_page( $root_post, $user_id ) ) ) {
-			return array(
-				'rootPageId'     => 0,
-				'rootTitle'      => null,
-				'totalPages'     => 0,
-				'countsByStatus' => array(
-					'verified'     => 0,
-					'needs_review' => 0,
-				),
-				'sections'       => array(
-					'guides'    => array(),
-					'policies'  => array(),
-					'decisions' => array(),
-				),
-			);
-		}
+	if ( null === $root_title || $root_id <= 0 ) {
+		return $empty_response;
+	}
+
+	$root_post = get_post( $root_id );
+	if ( ! ( $root_post instanceof WP_Post ) || ( ! empty( $root_post->post_password ) && ! wp_mem_tree_can_read_page( $root_post, $user_id ) ) ) {
+		return $empty_response;
 	}
 
 	$category_to_section = array(
@@ -965,25 +1013,30 @@ function wp_mem_mcp_navigation_filter_wiki_index( array $index, array $filters =
 	);
 
 	$raw_sections = isset( $index['sections'] ) && is_array( $index['sections'] ) ? $index['sections'] : array();
-	$out_sections = array(
-		'guides'    => array(),
-		'policies'  => array(),
-		'decisions' => array(),
-	);
-	$counts       = array(
+	$raw_defs     = isset( $index['sectionDefinitions'] ) && is_array( $index['sectionDefinitions'] ) ? $index['sectionDefinitions'] : array();
+
+	$out_sections = array();
+	foreach ( array_keys( $raw_sections ) as $section_key ) {
+		$out_sections[ (string) $section_key ] = array();
+	}
+
+	$counts = array(
 		'verified'     => 0,
 		'needs_review' => 0,
 	);
-	$total        = 0;
+	$total  = 0;
 
-	foreach ( array( 'guides', 'policies', 'decisions' ) as $section_key ) {
-		if ( 'all' !== $category && ( $category_to_section[ $category ] ?? '' ) !== $section_key ) {
+	$mapped_filter = $category_to_section[ $active_filter ] ?? $active_filter;
+
+	foreach ( $raw_sections as $section_key => $entries ) {
+		$section_key = (string) $section_key;
+		if ( 'all' !== $active_filter && $mapped_filter !== $section_key && $active_filter !== $section_key ) {
 			continue;
 		}
 
-		$entries = isset( $raw_sections[ $section_key ] ) && is_array( $raw_sections[ $section_key ] )
-			? $raw_sections[ $section_key ]
-			: array();
+		if ( ! is_array( $entries ) ) {
+			continue;
+		}
 
 		foreach ( $entries as $entry ) {
 			if ( ! is_array( $entry ) || empty( $entry['id'] ) ) {
@@ -1019,6 +1072,8 @@ function wp_mem_mcp_navigation_filter_wiki_index( array $index, array $filters =
 							(string) ( $entry['reviewNote'] ?? '' ),
 							(string) ( $entry['reviewedByName'] ?? '' ),
 							(string) ( $entry['wikiCategory'] ?? '' ),
+							(string) ( $entry['section'] ?? '' ),
+							(string) ( $entry['sectionLabel'] ?? '' ),
 						),
 						'strlen'
 					)
@@ -1036,12 +1091,30 @@ function wp_mem_mcp_navigation_filter_wiki_index( array $index, array $filters =
 		}
 	}
 
+	$out_defs = array();
+	foreach ( $raw_defs as $def ) {
+		if ( ! is_array( $def ) || empty( $def['key'] ) ) {
+			continue;
+		}
+		$dkey       = (string) $def['key'];
+		$out_defs[] = array(
+			'key'            => $dkey,
+			'label'          => (string) ( $def['label'] ?? $dkey ),
+			'count'          => count( $out_sections[ $dkey ] ?? array() ),
+			'legacyCategory' => isset( $def['legacyCategory'] ) ? (string) $def['legacyCategory'] : null,
+		);
+	}
+
 	return array(
-		'rootPageId'     => $root_id,
-		'rootTitle'      => $root_title,
-		'totalPages'     => $total,
-		'countsByStatus' => $counts,
-		'sections'       => $out_sections,
+		'rootPageId'           => $root_id,
+		'rootTitle'            => $root_title,
+		'totalPages'           => $total,
+		'countsByStatus'       => $counts,
+		'includeUncategorized' => ! empty( $index['includeUncategorized'] ),
+		'canManageSections'    => ! empty( $index['canManageSections'] ),
+		'homes'                => $safe_homes,
+		'sectionDefinitions'   => $out_defs,
+		'sections'             => $out_sections,
 	);
 }
 
@@ -1052,6 +1125,23 @@ function wp_mem_mcp_navigation_filter_wiki_index( array $index, array $filters =
  * @return array<string, mixed>|WP_Error
  */
 function wp_mem_mcp_navigation_get_wiki_index( array $input ) {
+	$section_arg  = isset( $input['section'] ) ? sanitize_key( (string) $input['section'] ) : '';
+	$category_arg = isset( $input['category'] ) ? sanitize_key( (string) $input['category'] ) : '';
+	if ( '' !== $section_arg && 'all' !== $section_arg && '' !== $category_arg && 'all' !== $category_arg ) {
+		$map = array(
+			'guide'    => 'guides',
+			'policy'   => 'policies',
+			'decision' => 'decisions',
+		);
+		if ( ( $map[ $section_arg ] ?? $section_arg ) !== ( $map[ $category_arg ] ?? $category_arg ) ) {
+			return new WP_Error(
+				'wp_mem_invalid_params',
+				__( 'Provide matching section and category filters, or omit one of them.', 'wp-mem' ),
+				array( 'status' => 400 )
+			);
+		}
+	}
+
 	$params = array();
 	if ( isset( $input['rootPageId'] ) ) {
 		$params['root_page_id'] = (int) $input['rootPageId'];
@@ -1118,7 +1208,7 @@ function wp_mem_mcp_navigation_set_wiki_root( array $input ) {
 }
 
 /**
- * Permission callback for review-wiki-page.
+ * Permission callback for review-wiki-page and set-wiki-page-section.
  *
  * @param array<string, mixed> $input Validated input.
  * @return bool|WP_Error
@@ -1131,7 +1221,7 @@ function wp_mem_mcp_navigation_can_review_wiki_page( array $input ) {
 		|| ! WP_Mem_Feature_38_Wiki::can_review_page( $page_id ) ) {
 		return new WP_Error(
 			'forbidden',
-			__( 'You are not allowed to update review status for this page.', 'wp-mem' ),
+			__( 'You are not allowed to update this wiki page.', 'wp-mem' ),
 			array( 'status' => 403 )
 		);
 	}
@@ -1140,7 +1230,7 @@ function wp_mem_mcp_navigation_can_review_wiki_page( array $input ) {
 }
 
 /**
- * Execute review-wiki-page: update wiki verification state, note, and optional category.
+ * Execute review-wiki-page: update wiki verification state, note, and optional category/section.
  *
  * @param array<string, mixed> $input Validated input.
  * @return array<string, mixed>|WP_Error
@@ -1154,7 +1244,17 @@ function wp_mem_mcp_navigation_review_wiki_page( array $input ) {
 	if ( array_key_exists( 'note', $input ) ) {
 		$body['note'] = (string) $input['note'];
 	}
-	if ( array_key_exists( 'category', $input ) ) {
+	if ( array_key_exists( 'section', $input ) && array_key_exists( 'category', $input )
+		&& (string) $input['section'] !== (string) $input['category'] ) {
+		return new WP_Error(
+			'wp_mem_invalid_params',
+			__( 'Provide either section or category, not conflicting values.', 'wp-mem' ),
+			array( 'status' => 400 )
+		);
+	}
+	if ( array_key_exists( 'section', $input ) ) {
+		$body['section'] = (string) $input['section'];
+	} elseif ( array_key_exists( 'category', $input ) ) {
 		$body['category'] = (string) $input['category'];
 	}
 	if ( isset( $input['rootPageId'] ) ) {
@@ -1168,6 +1268,95 @@ function wp_mem_mcp_navigation_review_wiki_page( array $input ) {
 
 	if ( isset( $result['index'] ) && is_array( $result['index'] ) ) {
 		$result['index'] = wp_mem_mcp_navigation_filter_wiki_index( $result['index'] );
+	}
+
+	return $result;
+}
+
+/**
+ * Execute set-wiki-page-section: assign, change, or clear a page's wiki section without touching review metadata.
+ *
+ * @param array<string, mixed> $input Validated input.
+ * @return array<string, mixed>|WP_Error
+ */
+function wp_mem_mcp_navigation_set_wiki_page_section( array $input ) {
+	$page_id = (int) $input['pageId'];
+	$body    = array(
+		'section' => isset( $input['section'] ) ? (string) $input['section'] : '',
+	);
+	if ( isset( $input['rootPageId'] ) ) {
+		$body['root_page_id'] = (int) $input['rootPageId'];
+	}
+
+	$result = wp_mem_mcp_request( 'POST', '/wiki/pages/' . $page_id . '/section', $body );
+	if ( is_wp_error( $result ) ) {
+		return $result;
+	}
+
+	if ( isset( $result['index'] ) && is_array( $result['index'] ) ) {
+		$result['index'] = wp_mem_mcp_navigation_filter_wiki_index( $result['index'] );
+	}
+
+	return $result;
+}
+
+/**
+ * Permission callback for manage-wiki-sections.
+ *
+ * @param array<string, mixed> $input Validated input.
+ * @return bool|WP_Error
+ */
+function wp_mem_mcp_navigation_can_manage_wiki_sections( array $input ) {
+	$root_page_id = isset( $input['rootPageId'] ) ? (int) $input['rootPageId'] : 0;
+	if ( $root_page_id <= 0
+		|| ! current_user_can( 'edit_pages' )
+		|| wp_mem_tree_is_record( $root_page_id )
+		|| ! current_user_can( 'edit_post', $root_page_id )
+		|| ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
+		return new WP_Error(
+			'forbidden',
+			__( 'You are not allowed to manage sections for this wiki.', 'wp-mem' ),
+			array( 'status' => 403 )
+		);
+	}
+
+	if ( WP_Mem_Feature_38_Wiki::is_wiki_home( $root_page_id ) && ! WP_Mem_Feature_38_Wiki::can_manage_sections( $root_page_id ) ) {
+		return new WP_Error(
+			'forbidden',
+			__( 'You are not allowed to manage sections for this wiki.', 'wp-mem' ),
+			array( 'status' => 403 )
+		);
+	}
+
+	return true;
+}
+
+/**
+ * Execute manage-wiki-sections: add, rename, or remove custom sections for one wiki handbook.
+ *
+ * @param array<string, mixed> $input Validated input.
+ * @return array<string, mixed>|WP_Error
+ */
+function wp_mem_mcp_navigation_manage_wiki_sections( array $input ) {
+	$body = array(
+		'root_page_id' => (int) $input['rootPageId'],
+		'action'       => (string) $input['action'],
+	);
+	if ( array_key_exists( 'label', $input ) ) {
+		$body['label'] = (string) $input['label'];
+	}
+	if ( array_key_exists( 'sectionKey', $input ) ) {
+		$body['section_key'] = (string) $input['sectionKey'];
+	}
+
+	$result = wp_mem_mcp_request( 'POST', '/wiki/sections', $body );
+	if ( is_wp_error( $result ) ) {
+		return $result;
+	}
+
+	if ( isset( $result['index'] ) && is_array( $result['index'] ) ) {
+		$result['index']              = wp_mem_mcp_navigation_filter_wiki_index( $result['index'] );
+		$result['sectionDefinitions'] = $result['index']['sectionDefinitions'];
 	}
 
 	return $result;
@@ -1776,6 +1965,8 @@ function wp_mem_mcp_navigation_get_workspace_help( array $input ): array {
 	if ( $perms['canEditPages'] ) {
 		$wiki_abilities[] = 'wp-mem/set-wiki-root';
 		$wiki_abilities[] = 'wp-mem/review-wiki-page';
+		$wiki_abilities[] = 'wp-mem/set-wiki-page-section';
+		$wiki_abilities[] = 'wp-mem/manage-wiki-sections';
 	}
 
 	$abilities_by_topic = array(
@@ -2392,12 +2583,13 @@ wp_mem_mcp_register(
 	'get-wiki-index',
 	array( 38 ),
 	'Get shared team wiki index',
-	'Return the capability-filtered team wiki index grouped into guides, policies, and decisions with readable ancestor paths, review metadata, and counts. Supports optional search query, category, reviewStatus, and rootPageId preview without disclosing inaccessible pages.',
+	'Return the capability-filtered team wiki index grouped by the handbook\'s configured sections (defaulting to guides, policies, and decisions, plus uncategorized for opted-in wiki homes) with readable homes, sectionDefinitions, ancestor paths, review metadata, and counts. Supports optional search query, section/category filter (including legacy guide/policy/decision, custom section keys, and uncategorized), reviewStatus, and rootPageId without disclosing inaccessible pages or section names.',
 	'read',
 	array(
-		'rootPageId'   => wp_mem_mcp_id( 'Optional readable wiki root page ID to inspect without changing the saved root.' ),
-		'query'        => wp_mem_mcp_string( 'Optional search phrase matching readable wiki titles, paths, notes, or reviewer names.' ),
-		'category'     => wp_mem_mcp_string( 'Optional wiki category filter.', array( 'all', 'guide', 'policy', 'decision' ) ),
+		'rootPageId'   => wp_mem_mcp_id( 'Optional readable wiki root/home page ID to inspect without changing the saved root.' ),
+		'query'        => wp_mem_mcp_string( 'Optional search phrase matching readable wiki titles, paths, notes, reviewer names, or section names.' ),
+		'section'      => wp_mem_mcp_string( 'Optional section filter (all, uncategorized, custom section key, or legacy category alias).' ),
+		'category'     => wp_mem_mcp_string( 'Optional wiki category or section filter (all, guide, policy, decision, uncategorized, or custom section key).' ),
 		'reviewStatus' => wp_mem_mcp_string( 'Optional review status filter.', array( 'all', 'verified', 'needs_review', 'unreviewed' ) ),
 	),
 	array(),
@@ -2432,14 +2624,15 @@ wp_mem_mcp_register(
 	'review-wiki-page',
 	array( 38 ),
 	'Update wiki page review status',
-	'Mark an editable wiki page as verified or needs_review with an optional review note and optional wiki category (guide, policy, decision, or empty string to remove from the index). Records the current user as reviewer and returns the updated page entry and refreshed wiki index.',
+	'Mark an editable wiki page as verified or needs_review with an optional review note and optional wiki section/category (legacy guide/policy/decision, custom section key, or empty string to clear). Records the current user as reviewer and returns the updated page entry and refreshed wiki index.',
 	'set',
 	array(
 		'pageId'     => wp_mem_mcp_id( 'Editable WordPress page ID to review.' ),
 		'status'     => wp_mem_mcp_string( 'Verification status to record.', array( 'verified', 'needs_review' ) ),
 		'note'       => wp_mem_mcp_string( 'Optional review note.' ),
-		'category'   => wp_mem_mcp_string( 'Optional wiki category (guide, policy, decision, or empty string to uncategorize).', array( 'guide', 'policy', 'decision', '' ) ),
-		'rootPageId' => wp_mem_mcp_id( 'Optional wiki root page ID for the refreshed index in the response.' ),
+		'category'   => wp_mem_mcp_string( 'Optional wiki category or section key (or empty string to clear).' ),
+		'section'    => wp_mem_mcp_string( 'Optional wiki section key (or empty string to clear).' ),
+		'rootPageId' => wp_mem_mcp_id( 'Optional wiki root/home page ID for the refreshed index in the response.' ),
 	),
 	array( 'pageId', 'status' ),
 	'wp_mem_mcp_navigation_review_wiki_page',
@@ -2448,6 +2641,59 @@ wp_mem_mcp_register(
 		'ok'    => array( 'type' => 'boolean' ),
 		'page'  => wp_mem_mcp_navigation_schema( 'wiki_entry' ),
 		'index' => wp_mem_mcp_navigation_schema( 'wiki_index' ),
+	)
+);
+
+wp_mem_mcp_register(
+	'set-wiki-page-section',
+	array( 38 ),
+	'Assign or clear a wiki page section',
+	'Assign, change, or clear an editable page\'s wiki section independently of its review status. Never counts as a verification, never changes reviewer metadata or authorship, and never moves, deletes, or republishes the page.',
+	'set',
+	array(
+		'pageId'     => wp_mem_mcp_id( 'Editable WordPress page ID to organize.' ),
+		'section'    => wp_mem_mcp_string( 'Section key or legacy category alias from the page\'s handbook, or empty string to leave uncategorized.' ),
+		'rootPageId' => wp_mem_mcp_id( 'Optional wiki root/home page ID for the refreshed index in the response.' ),
+	),
+	array( 'pageId', 'section' ),
+	'wp_mem_mcp_navigation_set_wiki_page_section',
+	'wp_mem_mcp_navigation_can_review_wiki_page',
+	array(
+		'ok'    => array( 'type' => 'boolean' ),
+		'page'  => wp_mem_mcp_navigation_schema( 'wiki_entry' ),
+		'index' => wp_mem_mcp_navigation_schema( 'wiki_index' ),
+	)
+);
+
+wp_mem_mcp_register(
+	'manage-wiki-sections',
+	array( 38 ),
+	'Add, rename, or remove wiki sections for a handbook',
+	'Manage custom section definitions for a single wiki handbook without affecting other handbooks. Renaming keeps stable section keys and preserves page assignments. Removing a section leaves affected pages uncategorized without deleting, moving, republishing, or altering their review metadata or authorship.',
+	'set',
+	array(
+		'rootPageId' => wp_mem_mcp_id( 'Editable wiki home page ID whose sections are being updated.' ),
+		'action'     => wp_mem_mcp_string( 'Section management operation.', array( 'add', 'rename', 'remove' ) ),
+		'label'      => wp_mem_mcp_string( 'Section display name (required for add and rename; 1-80 chars, unique per handbook, not reserved).' ),
+		'sectionKey' => wp_mem_mcp_string( 'Stable section key to target (required for rename and remove).' ),
+	),
+	array( 'rootPageId', 'action' ),
+	'wp_mem_mcp_navigation_manage_wiki_sections',
+	'wp_mem_mcp_navigation_can_manage_wiki_sections',
+	array(
+		'ok'                 => array( 'type' => 'boolean' ),
+		'action'             => wp_mem_mcp_string( 'Completed section operation.', array( 'add', 'rename', 'remove' ) ),
+		'rootPageId'         => wp_mem_mcp_id( 'Updated wiki home page ID.' ),
+		'section'            => wp_mem_mcp_object(
+			array(
+				'key'   => wp_mem_mcp_string( 'Stable section key.' ),
+				'label' => wp_mem_mcp_string( 'Section display label.' ),
+			),
+			array( 'key', 'label' )
+		),
+		'affectedCount'      => array( 'type' => 'integer', 'minimum' => 0, 'description' => 'Count of visible pages in this handbook whose section was cleared on removal.' ),
+		'sectionDefinitions' => wp_mem_mcp_list( wp_mem_mcp_navigation_schema( 'wiki_section_definition' ) ),
+		'index'              => wp_mem_mcp_navigation_schema( 'wiki_index' ),
 	)
 );
 
