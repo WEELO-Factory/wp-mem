@@ -113,6 +113,8 @@ Hosted verification is separate. On an authorized disposable site, compare the l
 
 Feature links point to the original roadmap. The MCP issues record the gaps in wp-mem 0.0.5. Each suite link opens the assertions for that area. The [cross-feature tests](../tests/abilities/workflows.php) also follow command mappings, role changes, live embeds and exports.
 
+**Workspace appearance ([#452](https://github.com/WEELO-Factory/wp-mem/issues/452)).** Discover `wp-mem/get-account` and `wp-mem/update-account` in the [account settings](#launch-settings) abilities. Call `get-account` with `{}` to read `appearance`. Send `{"appearance":"dark"}` to `update-account` and check the returned value. Use `light` for a light workspace or `system` to follow the device again. The choice belongs to the signed-in user on the current site. Other account settings remain unchanged. The abilities reject requests to select another user.
+
 **Find and resume work.** If `wp-mem/get-wiki-index` has no visible entries, call `wp-mem/search-workspace` with `q` to find accessible material without changing the wiki root. Page and post results include `isEmptyDraft`. A draft containing only media or an embedded block can have a blank snippet and still contain work.
 
 When `wp-mem/get-inbox` returns an empty `items` list, read `recents` from `wp-mem/get-tree`. Pass a recent item's `id` as `pageId` to `wp-mem/get-document`. Both responses expose `hasShares` for active grants or links. WordPress roles can still provide access to an unshared draft. Check `canEdit` on the document before using `wp-mem/update-document`. To inspect your access and who can reshare the page, use `wp-mem/get-page-sharing`.

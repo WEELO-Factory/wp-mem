@@ -1,11 +1,12 @@
 <?php
 /**
- * WordPress Abilities API registrations for personal account controls (#347 / Notion 001).
+ * WordPress Abilities API registrations for personal account controls (#347 / Notion 001, #452).
  *
- * Self-only read/update for the signed-in user's display name and per-site opening
- * preference, plus safe WordPress Profile handoff links for email confirmation and
- * password management. Never exposes credentials, password hashes, reset links,
- * confirmation tokens, or other users' private fields.
+ * Self-only read/update for the signed-in user's display name, per-site opening
+ * preference, and per-site workspace appearance preference, plus safe WordPress
+ * Profile handoff links for email confirmation and password management. Never
+ * exposes credentials, password hashes, reset links, confirmation tokens, or
+ * other users' private fields.
  *
  * @package wp-mem
  */
@@ -27,6 +28,7 @@ defined( 'ABSPATH' ) || exit;
 		array( 'profileUrl', 'emailManagementUrl', 'passwordManagementUrl', 'emailConfirmationRequired', 'notes' )
 	);
 
+	$appearance     = wp_mem_mcp_string( 'Personal workspace appearance on this site. System follows the device.', array( 'light', 'dark', 'system' ) );
 	$account_output = array(
 		'displayName'       => wp_mem_mcp_string( 'Current display name of the signed-in user.' ),
 		'username'          => wp_mem_mcp_string( 'Read-only WordPress username (user_login) of the signed-in user.' ),
@@ -39,6 +41,7 @@ defined( 'ABSPATH' ) || exit;
 			'type'        => 'boolean',
 			'description' => 'Whether the signed-in user currently inherits the site default opening preference.',
 		),
+		'appearance'        => $appearance,
 		'scope'             => wp_mem_mcp_string( 'Preference isolation scope.', array( 'self-site' ) ),
 		'handoff'           => $handoff_schema,
 	);
@@ -52,7 +55,7 @@ defined( 'ABSPATH' ) || exit;
 		'get-account',
 		array( 347 ),
 		'Get signed-in account settings',
-		'Read the signed-in user’s own display name, username, confirmed email, personal opening preference with site default fallback, and safe WordPress Profile handoff links for email confirmation and password changes. Strictly self-only; never returns passwords, hashes, reset links, confirmation tokens, or other users’ private fields.',
+		'Read your own display name, username, confirmed email, sign-in destination with site default fallback, and workspace appearance (light, dark, or system). Includes WordPress Profile links for email and password changes. Never returns credentials or another user’s private information.',
 		'read',
 		array(),
 		array(),
@@ -67,11 +70,12 @@ defined( 'ABSPATH' ) || exit;
 		'update-account',
 		array( 347 ),
 		'Update signed-in account settings',
-		'Update the signed-in user’s own display name and/or per-site opening preference (default, workspace, or native). Strictly self-only: rejects caller-supplied user IDs, roles, email, password, and other sensitive fields while returning safe WordPress Profile handoff links for email confirmation and password changes.',
+		'Update your display name, sign-in destination (default, workspace, or native), or workspace appearance (light, dark, or system). Preferences apply to this site. Rejects user IDs, roles, email, passwords, and other sensitive fields. Includes WordPress Profile links for email and password changes.',
 		'set',
 		array(
 			'displayName'       => wp_mem_mcp_string( 'New non-empty display name for the signed-in user (trimmed, max 250 characters, no HTML or control characters).' ),
 			'openingPreference' => wp_mem_mcp_string( 'Personal sign-in destination preference for this site: default (follow site default), workspace (wp-mem), or native (WordPress admin).', array( 'default', 'workspace', 'native' ) ),
+			'appearance'        => $appearance,
 		),
 		array(),
 		static function ( array $input ) {

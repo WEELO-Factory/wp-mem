@@ -55,6 +55,8 @@ Coverage checks apply independently as each feature arrives. A partial set of su
 
 ## Feature index
 
+The [workspace appearance tests](appearance.spec.mjs) cover [#452](https://github.com/WEELO-Factory/wp-mem/issues/452) separately from the Notion catalog. Run them with `npm --prefix tests/e2e test -- appearance.spec.mjs`.
+
 Follow the feature name for its original issue, the test prefix for the suite, or the last column for the browser test issue. The [abilities suite](abilities.spec.mjs) also checks that documents, media, links, database rows and share links created through WordPress Abilities work in Gutenberg and the workspace.
 
 | Catalog | Feature | Test prefix | Test issue |

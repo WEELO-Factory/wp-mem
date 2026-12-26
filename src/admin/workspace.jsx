@@ -21,6 +21,7 @@ import {
 } from '@wordpress/components';
 import {
     backup,
+    check,
     chevronDown,
     chevronRight,
     commentAuthorAvatar,
@@ -34,6 +35,7 @@ import {
     pencil,
     starEmpty,
     starFilled,
+    styles,
     upload,
     wordpress,
 } from '@wordpress/icons';
@@ -221,6 +223,47 @@ function AccountMenu({ dismiss, canAdmin }) {
                     </MenuGroup>
                 );
             }}
+        </DropdownMenu>
+    );
+}
+
+const appearances = { light: 'Light', dark: 'Dark', system: 'System' };
+
+function AppearanceMenu({ dismiss }) {
+    const { appearance, appearanceBusy, selectAppearance } = useWorkspace();
+    if (!appearance) return null;
+    return (
+        <DropdownMenu
+            label={`Appearance: ${appearances[appearance]}`}
+            icon={styles}
+            toggleProps={{
+                id: 'wp-mem-appearance-control',
+                'data-wm-action': 'appearance',
+                disabled: appearanceBusy,
+                accessibleWhenDisabled: true,
+            }}
+            menuProps={{ 'aria-label': 'Appearance' }}
+            popoverProps={{ placement: 'top', shift: true, offset: 4, inline: !!dismiss }}
+        >
+            {({ onClose }) => (
+                <MenuGroup label="Appearance">
+                    {Object.entries(appearances).map(([value, label]) => (
+                        <MenuItem
+                            key={value}
+                            role="menuitemradio"
+                            isSelected={appearance === value}
+                            icon={appearance === value ? check : null}
+                            data-wm-appearance-option={value}
+                            onClick={() => {
+                                onClose();
+                                selectAppearance(value);
+                            }}
+                        >
+                            {label}
+                        </MenuItem>
+                    ))}
+                </MenuGroup>
+            )}
         </DropdownMenu>
     );
 }
@@ -462,6 +505,7 @@ function Navigation({ dismiss }) {
                     <AccountMenu dismiss={dismiss} canAdmin={admin.canAccess} />
                     <Button icon={wordpress} iconSize={18} label="wp-admin" {...adminSwitch} />
                 </Flex>
+                <AppearanceMenu dismiss={dismiss} />
                 <Flex expanded={false} gap={1}>
                     <Button icon={help} label="Help" data-wm-action="help" onClick={() => showDialog('help')} />
                     <Button icon={adminIcon('trash')} label="Trash" data-wm-action="trash" onClick={() => showDialog('trash')} />
@@ -654,6 +698,8 @@ function Shell({ app, ready }) {
     const [revision, refresh] = useState(0);
     const [collapsedBranches, setCollapsedBranches] = useState([]);
     const [treeBusy, setTreeBusy] = useState(false);
+    const [appearance, setAppearance] = useState(() => app.root.ownerDocument.documentElement.dataset.wpMemAppearance);
+    const [appearanceBusy, setAppearanceBusy] = useState(false);
     const [mq] = useState(() => matchMedia('(max-width: ' + COMPACT_BREAKPOINT + 'px)'));
     const [compact, setCompact] = useState(mq.matches);
     const [drawer, setDrawer] = useState(() => {
@@ -699,6 +745,26 @@ function Shell({ app, ready }) {
             app.notice(error.message, 'error');
         } finally {
             setTreeBusy(false);
+        }
+    };
+
+    // Keep the preference live when the compact drawer or desktop sidebar unmounts.
+    useLayoutEffect(() => {
+        if (appearance) app.root.ownerDocument.documentElement.dataset.wpMemAppearance = appearance;
+    }, [app, appearance]);
+
+    const selectAppearance = async (next) => {
+        if (appearanceBusy || next === appearance) return;
+        setAppearanceBusy(true);
+        setAppearance(next);
+        try {
+            const saved = await post(app, '/account', { appearance: next });
+            if (saved?.appearance !== next) throw new Error('Could not save appearance.');
+        } catch (error) {
+            setAppearance(appearance);
+            app.notice(error?.message || 'Could not save appearance.', 'error');
+        } finally {
+            setAppearanceBusy(false);
         }
     };
 
@@ -811,6 +877,9 @@ function Shell({ app, ready }) {
         toggleBranch,
         setPin,
         treeBusy,
+        appearance,
+        appearanceBusy,
+        selectAppearance,
         collections,
         displayName,
         workspaceEmpty: isWorkspaceEmpty(tree.data, collections.data),

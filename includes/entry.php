@@ -427,8 +427,20 @@ function wp_mem_entry_enqueue_assets() {
 	wp_add_inline_script( 'wp-mem-workspace', 'window.wpMemConfig = ' . ( $config ?: '{}' ) . ';', 'before' );
 }
 
+/** Share one palette between the workspace, embedded editor and its block canvas. */
+function wp_mem_entry_enqueue_appearance() {
+	if ( ! wp_mem_is_workspace_request() && ! ( function_exists( 'wp_mem_document_is_embed_request' ) && wp_mem_document_is_embed_request() ) ) {
+		return;
+	}
+	$asset = 'assets/admin/appearance.css';
+	wp_enqueue_style( 'wp-mem-appearance', wp_mem_entry_plugin_url() . $asset, array(), (string) filemtime( wp_mem_entry_plugin_dir() . $asset ) );
+}
+
 if ( function_exists( 'add_action' ) ) {
 	add_action( 'admin_menu', 'wp_mem_entry_register_menu' );
 	add_action( 'template_redirect', 'wp_mem_entry_frontend', 1 );
 	add_action( 'wp_enqueue_scripts', 'wp_mem_entry_enqueue_assets' );
+	add_action( 'wp_enqueue_scripts', 'wp_mem_entry_enqueue_appearance', 30 );
+	add_action( 'admin_enqueue_scripts', 'wp_mem_entry_enqueue_appearance', 30 );
+	add_action( 'enqueue_block_assets', 'wp_mem_entry_enqueue_appearance', 30 );
 }

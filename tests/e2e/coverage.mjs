@@ -5,6 +5,8 @@ import { launchFeatures } from '../launch.mjs';
 // and nested suites. A disabled or expected-to-fail case cannot satisfy a slot.
 const report = JSON.parse(readFileSync(0, 'utf8'));
 const cases = new Map(Array.from({ length: 73 }, (_, i) => [i + 4, new Set()]));
+// Workspace appearance is a standalone feature outside the Notion catalog.
+cases.set(452, new Set());
 for (const { issue, active } of launchFeatures()) {
     if (active) cases.set(issue, new Set());
 }

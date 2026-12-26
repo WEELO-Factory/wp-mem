@@ -921,6 +921,7 @@ export function buildHelpTopics(options = {}) {
 
     const editingSteps = [
         'Open a page or post from the sidebar, Favorites, Recent, or Search.',
+        ...(options.canSetAppearance ? ['Choose Appearance in the center of the sidebar footer to switch between Light, Dark, and System.'] : []),
         ...(canCreate ? ['Choose New page to start a page in the block editor.'] : []),
         ...(canCreatePost ? ['Choose New post to start a post in the block editor.'] : []),
         ...screenEditingSteps,
@@ -955,6 +956,7 @@ export function buildHelpTopics(options = {}) {
                 'create',
                 'new',
                 'read',
+                ...(options.canSetAppearance ? ['appearance', 'theme', 'dark', 'light'] : []),
             ],
             steps: editingSteps,
         },

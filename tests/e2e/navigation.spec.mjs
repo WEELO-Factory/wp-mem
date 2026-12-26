@@ -37,33 +37,62 @@ async function checkSidebarHeader(page) {
 async function checkSidebarFooter(page) {
     const footer = page.locator('#wm-admin');
     const buttons = footer.getByRole('button');
-    const names = ['Account menu', 'wp-admin', 'Help', 'Trash'];
-    await expect(buttons).toHaveText(['', '', '', '']);
+    const names = ['Account menu', 'wp-admin', 'Appearance: System', 'Help', 'Trash'];
+    await expect(buttons).toHaveText(['', '', '', '', '']);
     for (const [i, name] of names.entries()) {
         await expect(buttons.nth(i)).toHaveAccessibleName(name);
         await expect(buttons.nth(i).locator('svg')).toBeVisible();
     }
+    await expect(page.locator('#wm-sidebar [data-wm-action="appearance"]')).toHaveCount(1);
     await expect(page.locator('#wm-sidebar [data-wm-action="trash"]')).toHaveCount(1);
     await expect(footer.locator('[data-wm-action="trash"]').locator(adminIcon('trash'))).toBeVisible();
     // The solid WordPress mark should fit the other icons' 16px outlines, including in the drawer.
     const diameter = await buttons.nth(1).locator('svg').evaluate((svg) => svg.getBBox().width * svg.getScreenCTM().a);
     expect(diameter).toBeLessThanOrEqual(16);
     // Measure the drawer and its buttons in the same frame, even while the drawer slides in.
-    const [box, profile, logo, help, trash] = await buttons.evaluateAll((items) =>
+    const [box, profile, logo, appearance, help, trash] = await buttons.evaluateAll((items) =>
         [items[0].closest('#wm-admin'), ...items].map((item) => {
             const { x, y, width, height } = item.getBoundingClientRect();
-            return { x, right: x + width, width, height, center: y + height / 2 };
+            return { x, right: x + width, width, height, centerX: x + width / 2, centerY: y + height / 2 };
         })
     );
     expect(profile.right).toBeLessThanOrEqual(logo.x);
-    expect(logo.right).toBeLessThan(box.x + box.width / 2);
-    expect(help.x).toBeGreaterThan(box.x + box.width / 2);
+    expect(logo.right).toBeLessThan(appearance.x);
+    expect(appearance.right).toBeLessThan(help.x);
     expect(help.right).toBeLessThanOrEqual(trash.x);
-    expect(help.x - logo.right).toBeGreaterThan(logo.x - profile.right);
-    for (const button of [profile, logo, help, trash]) {
+    expect(Math.abs(appearance.centerX - box.centerX)).toBeLessThan(1.5);
+    expect(Math.abs((appearance.x - logo.right) - (help.x - appearance.right))).toBeLessThan(1.5);
+    expect(appearance.x - logo.right).toBeGreaterThan(logo.x - profile.right);
+    expect(help.x - appearance.right).toBeGreaterThan(trash.x - help.right);
+    for (const button of [profile, logo, appearance, help, trash]) {
         expect([button.width, button.height]).toEqual([profile.width, profile.height]);
-        expect(Math.abs(button.center - box.center)).toBeLessThan(2);
+        expect(Math.abs(button.centerY - box.centerY)).toBeLessThan(2);
     }
+}
+
+async function chooseDarkWithKeyboard(page, scope = page) {
+    const trigger = scope.locator('#wp-mem-appearance-control');
+    const menu = scope.getByRole('menu', { name: 'Appearance' });
+    const choices = menu.getByRole('menuitemradio');
+    await expect(trigger).toBeInViewport({ ratio: 1 });
+    await trigger.press('Enter');
+    await expect(choices).toHaveText(['Light', 'Dark', 'System']);
+    await expect(choices.last()).toBeChecked();
+    await expect(choices.first()).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(menu).toBeHidden();
+    await expect(trigger).toBeFocused();
+
+    await trigger.press('Enter');
+    await expect(choices.first()).toBeFocused();
+    await page.keyboard.press('ArrowDown');
+    await expect(choices.nth(1)).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(menu).toBeHidden();
+    await expect(trigger).toBeFocused();
+    await expect(trigger).toBeEnabled();
+    await expect(trigger).toHaveAccessibleName('Appearance: Dark');
+    await expect(page.locator('html')).toHaveAttribute('data-wp-mem-appearance', 'dark');
 }
 
 // #29 — A sidebar for browsing pages
@@ -94,6 +123,12 @@ test('#29 orders workspace navigation and keeps a single permission-aware accoun
     await expect(nav.locator('[data-wm-action="new-database"]')).toBeVisible();
     await expect(nav.getByText('High contrast')).toHaveCount(0);
     await checkSidebarFooter(page);
+    await chooseDarkWithKeyboard(page);
+    await page.locator('#wm-toggle').click();
+    await expect(nav).toHaveCount(0);
+    await page.locator('#wm-toggle').click();
+    await expect(nav.getByRole('button', { name: 'Appearance: Dark' })).toBeVisible();
+    await expect(page.locator('html')).toHaveAttribute('data-wp-mem-appearance', 'dark');
     const toggle = nav.locator('#wp-mem-account-control');
     await expect(toggle).toHaveAttribute('aria-expanded', 'false');
     const menu = await openAccountMenu(page);
@@ -157,12 +192,15 @@ test('#17 opens the account menu and returns from a dialog with the keyboard on 
     const trigger = page.locator('#wm-sidebar #wp-mem-account-control');
     await expect(trigger).toBeInViewport({ ratio: 1 });
     await checkSidebarFooter(page);
+    const drawerDialog = page.getByRole('dialog', { name: 'Workspace' });
+    await chooseDarkWithKeyboard(page, drawerDialog);
     await page.locator('#wm-admin').getByRole('button', { name: 'Trash', exact: true }).press('Enter');
     await expect(page.getByRole('dialog', { name: 'Trash' })).toBeVisible();
     await expect(page.locator('#wm-sidebar')).toHaveCount(0);
     await page.keyboard.press('Escape');
     await expect(opener).toBeFocused();
     await opener.click();
+    await expect(drawerDialog.getByRole('button', { name: 'Appearance: Dark' })).toBeVisible();
     await trigger.press('Enter');
     const menu = page.getByRole('dialog', { name: 'Workspace' }).getByRole('menu', { name: 'Account menu' });
     await expect(menu.getByRole('menuitem').first()).toBeFocused();

@@ -29,6 +29,7 @@ const baseAccount = {
     canRead: true,
     displayName: 'Original Name',
     storedPreference: '',
+    storedAppearance: '',
     siteDefault: 'workspace',
 };
 
@@ -39,11 +40,12 @@ test('#347 trims valid display names including Unicode and apostrophes', () => {
     });
 
     assert.equal(res.ok, true);
-    assert.deepEqual(res.changed, { displayName: true, openingPreference: false });
+    assert.deepEqual(res.changed, { displayName: true, openingPreference: false, appearance: false });
     assert.equal(res.account.displayName, "María O'Connor");
     assert.equal(res.account.openingPreference, 'default');
     assert.equal(res.account.effectiveMode, 'workspace');
     assert.equal(res.account.usesSiteDefault, true);
+    assert.equal(res.account.appearance, 'system');
 });
 
 test('#347 rejects empty, whitespace-only, control-char, HTML, overly long, and non-string display names without mutating the account', () => {
@@ -78,6 +80,7 @@ test('#347 rejects empty, whitespace-only, control-char, HTML, overly long, and 
             effectiveMode: 'native',
             siteDefaultMode: 'workspace',
             usesSiteDefault: false,
+            appearance: 'system',
         });
     }
 });
@@ -120,6 +123,7 @@ test('#347 resolves supported opening preferences and falls back to the site def
         effectiveMode: 'native',
         siteDefaultMode: 'native',
         usesSiteDefault: true,
+        appearance: 'system',
     });
 });
 
@@ -178,11 +182,93 @@ test('#347 denies unauthenticated or non-reading callers without mutating accoun
     ]) {
         const res = runPhp('wp_mem_account_evaluate_update', {
             current,
-            input: { displayName: 'Blocked Update' },
+            input: { displayName: 'Blocked Update', appearance: 'dark' },
         });
         assert.equal(res.ok, false);
         assert.equal(res.status, 403);
         assert.equal(res.code, 'wp_mem_account_forbidden');
         assert.equal(res.account.displayName, 'Original Name');
+        assert.equal(res.account.appearance, 'system');
+    }
+});
+
+test('#452 resolves supported appearance values and defaults to system for unset or bad stored data', () => {
+    for (const value of ['light', 'dark', 'system']) {
+        assert.equal(runPhp('wp_mem_account_resolve_appearance', value), value);
+    }
+    for (const bad of [null, '', false, true, 0, 1, 'auto', 'DARK', 'Light', ' dark ', ['dark'], { mode: 'dark' }]) {
+        assert.equal(
+            runPhp('wp_mem_account_resolve_appearance', bad),
+            'system',
+            `Expected system fallback for ${JSON.stringify(bad)}`
+        );
+    }
+});
+
+test('#452 updates appearance without resetting unrelated fields and rejects invalid values atomically', () => {
+    const darkUpdate = runPhp('wp_mem_account_evaluate_update', {
+        current: { ...baseAccount, displayName: 'Alex Rivera', storedPreference: 'native', storedAppearance: 'light' },
+        input: { appearance: 'dark' },
+    });
+    assert.equal(darkUpdate.ok, true);
+    assert.deepEqual(darkUpdate.changed, { displayName: false, openingPreference: false, appearance: true });
+    assert.deepEqual(darkUpdate.account, {
+        userId: 7,
+        displayName: 'Alex Rivera',
+        openingPreference: 'native',
+        effectiveMode: 'native',
+        siteDefaultMode: 'workspace',
+        usesSiteDefault: false,
+        appearance: 'dark',
+    });
+
+    // Updating another field preserves existing appearance.
+    const nameOnly = runPhp('wp_mem_account_evaluate_update', {
+        current: { ...baseAccount, storedPreference: 'native', storedAppearance: 'dark' },
+        input: { displayName: 'Alex Rivera' },
+    });
+    assert.equal(nameOnly.ok, true);
+    assert.deepEqual(nameOnly.changed, { displayName: true, openingPreference: false, appearance: false });
+    assert.equal(nameOnly.account.appearance, 'dark');
+    assert.equal(nameOnly.account.openingPreference, 'native');
+
+    // Idempotent appearance update succeeds with changed.appearance = false.
+    const sameAppearance = runPhp('wp_mem_account_evaluate_update', {
+        current: { ...baseAccount, storedAppearance: 'dark' },
+        input: { appearance: 'dark' },
+    });
+    assert.equal(sameAppearance.ok, true);
+    assert.deepEqual(sameAppearance.changed, { displayName: false, openingPreference: false, appearance: false });
+    assert.equal(sameAppearance.account.appearance, 'dark');
+
+    // Invalid appearance values are rejected atomically before mutating other fields.
+    for (const bad of ['auto', 'DARK', 'Light', ' dark ', 'high-contrast', '', null, true, false, 1, ['dark']]) {
+        const res = runPhp('wp_mem_account_evaluate_update', {
+            current: { ...baseAccount, storedPreference: 'native', storedAppearance: 'light' },
+            input: { displayName: 'Should Not Apply', openingPreference: 'workspace', appearance: bad },
+        });
+        assert.equal(res.ok, false, `Expected rejection for ${JSON.stringify(bad)}`);
+        assert.equal(res.status, 400);
+        assert.equal(res.code, 'wp_mem_account_invalid_appearance');
+        assert.equal(res.account.displayName, 'Original Name');
+        assert.equal(res.account.openingPreference, 'native');
+        assert.equal(res.account.appearance, 'light');
+    }
+
+    // Invalid sibling field or cross-user override prevents appearance mutation.
+    for (const [input, expectedCode] of [
+        [{ displayName: '', appearance: 'dark' }, 'wp_mem_account_empty_display_name'],
+        [{ openingPreference: 'invalid', appearance: 'dark' }, 'wp_mem_account_invalid_preference'],
+        [{ userId: 1, appearance: 'dark' }, 'wp_mem_account_user_override_forbidden'],
+        [{ unknownField: 1, appearance: 'dark' }, 'wp_mem_account_unsupported_field'],
+    ]) {
+        const res = runPhp('wp_mem_account_evaluate_update', {
+            current: { ...baseAccount, storedAppearance: 'light' },
+            input,
+        });
+        assert.equal(res.ok, false);
+        assert.equal(res.status, 400);
+        assert.equal(res.code, expectedCode);
+        assert.equal(res.account.appearance, 'light');
     }
 });

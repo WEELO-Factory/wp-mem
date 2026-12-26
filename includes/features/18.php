@@ -388,6 +388,13 @@ if ( ! function_exists( 'wp_mem_feature_18_sync_editor_iframe_script' ) ) {
 
 			function syncAll() {
 				var active = resolveActiveState();
+				// Cross-origin parents have no accessible frameElement. Only mirror
+				// the workspace's resolved scheme into these embedded documents.
+				var parentRoot = window.frameElement && window.frameElement.ownerDocument.documentElement;
+				var scheme = !active && parentRoot && parentRoot.dataset.wpMemScheme === 'dark' ? 'dark' : 'light';
+				if (document.documentElement.dataset.wpMemScheme !== scheme) {
+					document.documentElement.dataset.wpMemScheme = scheme;
+				}
 				var iframes = document.querySelectorAll('iframe[name="editor-canvas"]');
 				for (var i = 0; i < iframes.length; i += 1) {
 					var frame = iframes[i];
@@ -397,7 +404,10 @@ if ( ! function_exists( 'wp_mem_feature_18_sync_editor_iframe_script' ) ) {
 					}
 					try {
 						var frameDoc = frame.contentDocument;
-						if (frameDoc) {
+						if (frameDoc && frameDoc.documentElement) {
+							if (frameDoc.documentElement.dataset.wpMemScheme !== scheme) {
+								frameDoc.documentElement.dataset.wpMemScheme = scheme;
+							}
 							applyContrastToDocument(frameDoc, active);
 						}
 					} catch (err) {
@@ -423,7 +433,7 @@ if ( ! function_exists( 'wp_mem_feature_18_sync_editor_iframe_script' ) ) {
 					});
 					parentObserver.observe(window.parent.document.documentElement, {
 						attributes: true,
-						attributeFilter: ['class', 'data-wp-mem-contrast']
+						attributeFilter: ['class', 'data-wp-mem-contrast', 'data-wp-mem-scheme']
 					});
 					if (window.parent.document.body) {
 						parentObserver.observe(window.parent.document.body, {
@@ -603,7 +613,7 @@ if ( function_exists( 'add_action' ) ) {
 	add_action( 'wp_enqueue_scripts', 'wp_mem_feature_18_wp_enqueue_scripts', 20 );
 	add_filter( 'admin_body_class', 'wp_mem_feature_18_admin_body_class', 20 );
 	add_filter( 'body_class', 'wp_mem_feature_18_body_class', 20 );
-	add_action( 'admin_print_footer_scripts', 'wp_mem_feature_18_sync_editor_iframe_script', 20 );
+	add_action( 'admin_head', 'wp_mem_feature_18_sync_editor_iframe_script', 20 );
 	add_action( 'admin_post_wp_mem_set_high_contrast', 'wp_mem_feature_18_handle_contrast_post' );
 }
 
