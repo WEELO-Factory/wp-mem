@@ -65,7 +65,7 @@ import { Roles } from './roles.jsx';
 import { WorkspaceExport } from './workspace-export.jsx';
 import { Backup } from './backup.jsx';
 import { Wiki } from './wiki.jsx';
-import { visibleWikiShortcuts } from './wiki.mjs';
+import { visibleWikiShortcuts, wikiShortcutFocusTarget } from './wiki.mjs';
 
 const destinations = {
     home: Home,
@@ -292,6 +292,44 @@ function PersonalInfo({ note, inline }) {
     );
 }
 
+function WikiShortcut({ item, dismiss, removedFocus }) {
+    const { app } = useWorkspace();
+    const buttonRef = useRef(null);
+    // Capture focus just before React removes the button. A shortcut can be
+    // remounted under a new parent when the number of handbooks changes.
+    useLayoutEffect(() => {
+        const button = buttonRef.current;
+        return () => {
+            if (button && button.ownerDocument.activeElement === button) removedFocus.current = item.key;
+        };
+    }, [item.key, removedFocus]);
+    return (
+        <Button
+            ref={buttonRef}
+            className={item.kind === 'home' ? 'wm-page-name has-text' : undefined}
+            icon={itemIcon('page')}
+            isPressed={item.active}
+            data-wm-action={item.action}
+            data-wm-wiki-key={item.key}
+            data-wiki-home-id={item.kind === 'home' ? String(item.id) : undefined}
+            title={item.label}
+            onClick={() => {
+                dismiss?.();
+                if (item.kind === 'home') app.go('read', item.id);
+                else app.go('wiki');
+            }}
+        >
+            {item.kind === 'home' ? (
+                <Truncate className="wm-item-title" title={item.label}>
+                    {item.label}
+                </Truncate>
+            ) : (
+                item.label
+            )}
+        </Button>
+    );
+}
+
 function Navigation({ dismiss }) {
     const { app, route, tree, collections, unread, open, current, toggleBranch, setPin, treeBusy } = useWorkspace();
     const admin = adminCapabilities(app.config);
@@ -303,7 +341,7 @@ function Navigation({ dismiss }) {
     });
     const touch = useRef();
     const navRef = useRef(null);
-    const focusedWikiRef = useRef(null);
+    const removedWikiFocus = useRef(null);
     const disclosureRef = useRef(null);
     disclosureRef.current = (event) => {
         if (treeBusy) return;
@@ -336,48 +374,14 @@ function Navigation({ dismiss }) {
         current,
         active,
     });
-    const wikiShortcutKey = wikiShortcuts.map((item) => item.key).join('|');
     useLayoutEffect(() => {
-        const prev = focusedWikiRef.current;
-        if (!prev || !navRef.current) return;
-        const stillPresent = Array.from(navRef.current.querySelectorAll('[data-wm-wiki-key]')).some(
-            (el) => el.dataset.wmWikiKey === prev.key
-        );
-        if (stillPresent) return;
-        focusedWikiRef.current = null;
-        const activeEl = document.activeElement;
-        if (!activeEl || activeEl === document.body || !navRef.current.contains(activeEl)) {
-            const fallback =
-                navRef.current.querySelector('[data-wm-action="wiki"], [data-wm-action="wiki-home"]') ||
-                navRef.current.querySelector('[data-wm-action="inbox"]') ||
-                navRef.current.querySelector('[data-wm-action="home"]');
-            fallback?.focus?.({ preventScroll: true });
-        }
-    }, [wikiShortcutKey]);
+        const key = removedWikiFocus.current;
+        if (!key) return;
+        removedWikiFocus.current = null;
+        wikiShortcutFocusTarget(navRef.current, key)?.focus({ preventScroll: true });
+    });
     const renderWikiShortcut = (item) => (
-        <Button
-            key={item.key}
-            className={item.kind === 'home' ? 'wm-page-name has-text' : undefined}
-            icon={itemIcon('page')}
-            isPressed={item.active}
-            data-wm-action={item.action}
-            data-wm-wiki-key={item.key}
-            data-wiki-home-id={item.kind === 'home' ? String(item.id) : undefined}
-            title={item.label}
-            onClick={() => {
-                dismiss?.();
-                if (item.kind === 'home') app.go('read', item.id);
-                else app.go('wiki');
-            }}
-        >
-            {item.kind === 'home' ? (
-                <Truncate className="wm-item-title" title={item.label}>
-                    {item.label}
-                </Truncate>
-            ) : (
-                item.label
-            )}
-        </Button>
+        <WikiShortcut key={item.key} item={item} dismiss={dismiss} removedFocus={removedWikiFocus} />
     );
     const adminSwitch = app.nativeForm
         ? { type: 'submit', form: app.nativeForm, 'data-wm-switch': 'native' }
@@ -427,10 +431,6 @@ function Navigation({ dismiss }) {
             id="wm-sidebar"
             ref={navRef}
             aria-label="Workspace"
-            onFocusCapture={(event) => {
-                const wikiBtn = event.target?.closest?.('[data-wm-wiki-key]');
-                focusedWikiRef.current = wikiBtn ? { key: wikiBtn.dataset.wmWikiKey || '' } : null;
-            }}
             onTouchStart={(e) => {
                 touch.current = e.touches[0];
             }}

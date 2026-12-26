@@ -21,7 +21,7 @@ import {
     toggleBranchState,
 } from '../src/admin/tree.mjs';
 import { listRecentPages, recordPageVisit } from '../src/navigation/32.mjs';
-import { visibleWikiShortcuts, wikiCommandItems, wikiEmptyNotice } from '../src/admin/wiki.mjs';
+import { visibleWikiShortcuts, wikiCommandItems, wikiEmptyNotice, wikiShortcutFocusTarget } from '../src/admin/wiki.mjs';
 import { casesFor } from './support/unit.mjs';
 
 const check = casesFor('admin/tree');
@@ -812,6 +812,26 @@ check(
         2
     ],
 );
+
+test('#29 regrouping a focused handbook preserves its identity and respects focus outside the sidebar (#496)', () => {
+    const body = {};
+    const inbox = {};
+    const design = { getAttribute: () => 'read:10' };
+    const handbook = { getAttribute: () => 'read:20' };
+    const shortcuts = [design, handbook];
+    const nav = {
+        ownerDocument: { body, activeElement: body },
+        querySelectorAll: () => shortcuts,
+        querySelector: (selector) => selector === '[data-wm-action="inbox"]' ? inbox : null,
+    };
+    assert.equal(wikiShortcutFocusTarget(nav, 'read:20'), handbook);
+    shortcuts.pop();
+    assert.equal(wikiShortcutFocusTarget(nav, 'read:20'), design);
+    shortcuts.pop();
+    assert.equal(wikiShortcutFocusTarget(nav, 'read:20'), inbox);
+    nav.ownerDocument.activeElement = { id: 'wm-toggle' };
+    assert.equal(wikiShortcutFocusTarget(nav, 'read:20'), null);
+});
 
 test('#29 #38 visibleWikiShortcuts and wikiCommandItems omit empty wikis, support multiple homes, and avoid Favorites duplicates (#496)', () => {
     assert.deepEqual(visibleWikiShortcuts({ wikiHomes: [], pins: [] }), []);
