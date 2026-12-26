@@ -696,14 +696,18 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 		}
 
 		/**
-		 * REST callback: return the capability-filtered wiki index.
+		 * REST callback: return the capability-filtered wiki index and readable handbook homes.
 		 *
 		 * @param WP_REST_Request $request REST request.
 		 * @return WP_REST_Response
 		 */
 		public static function rest_get_index( WP_REST_Request $request ) {
-			$root_page_id = absint( $request->get_param( 'root_page_id' ) );
-			return rest_ensure_response( self::build_index( $root_page_id ) );
+			$root_page_id   = absint( $request->get_param( 'root_page_id' ) );
+			$index          = self::build_index( $root_page_id );
+			$index['homes'] = function_exists( 'wp_mem_tree_resolve_wiki_homes' )
+				? wp_mem_tree_resolve_wiki_homes()
+				: array();
+			return rest_ensure_response( $index );
 		}
 
 		/**
@@ -724,11 +728,16 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 				return $updated;
 			}
 
+			$index          = self::build_index( $root_page_id );
+			$index['homes'] = function_exists( 'wp_mem_tree_resolve_wiki_homes' )
+				? wp_mem_tree_resolve_wiki_homes()
+				: array();
+
 			return rest_ensure_response(
 				array(
 					'ok'    => true,
 					'page'  => $updated,
-					'index' => self::build_index( $root_page_id ),
+					'index' => $index,
 				)
 			);
 		}
@@ -752,10 +761,15 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 
 			update_option( self::OPTION_ROOT_PAGE_ID, $root_page_id );
 
+			$index          = self::build_index( $root_page_id );
+			$index['homes'] = function_exists( 'wp_mem_tree_resolve_wiki_homes' )
+				? wp_mem_tree_resolve_wiki_homes()
+				: array();
+
 			return rest_ensure_response(
 				array(
 					'ok'    => true,
-					'index' => self::build_index( $root_page_id ),
+					'index' => $index,
 				)
 			);
 		}

@@ -850,6 +850,332 @@ function wp_mem_tree_serialize_pages( $documents, $document_ids, $user_id ) {
 }
 
 /**
+ * Determine whether a page post has the explicit #492 wiki home meta flag enabled.
+ *
+ * @param int $post_id Page post ID.
+ * @return bool
+ */
+function wp_mem_tree_is_explicit_wiki_home( $post_id ) {
+	$post_id = (int) $post_id;
+	if ( $post_id <= 0 || ! function_exists( 'get_post_meta' ) ) {
+		return false;
+	}
+
+	$raw = get_post_meta( $post_id, '_wp_mem_wiki_home', true );
+	if ( is_bool( $raw ) ) {
+		return $raw;
+	}
+	if ( is_numeric( $raw ) ) {
+		return (int) $raw > 0;
+	}
+	if ( is_string( $raw ) ) {
+		return in_array( strtolower( trim( $raw ) ), array( '1', 'true', 'yes', 'on' ), true );
+	}
+
+	return false;
+}
+
+/**
+ * Determine whether a readable page has non-empty authored body content visible to the viewer (#496).
+ *
+ * Reuses viewer block filtering and the empty-body check from #446 so restricted embeds
+ * or empty editor paragraphs never make a blank page look like an authored handbook home.
+ *
+ * @param WP_Post|object $post    Readable page post.
+ * @param int            $user_id Viewer user ID.
+ * @return bool
+ */
+function wp_mem_tree_page_has_visible_content( $post, $user_id = 0 ) {
+	if ( ! is_object( $post ) ) {
+		return false;
+	}
+
+	$raw_body = isset( $post->post_content ) ? (string) $post->post_content : '';
+	if ( function_exists( 'wp_mem_permissions_filter_blocks_for_viewer' ) ) {
+		$raw_body = wp_mem_permissions_filter_blocks_for_viewer(
+			$raw_body,
+			(int) $user_id,
+			$post instanceof WP_Post ? $post : null
+		);
+	}
+
+	if ( function_exists( 'wp_mem_commands_is_empty_draft' ) ) {
+		return ! wp_mem_commands_is_empty_draft( 'draft', $raw_body );
+	}
+
+	$body = preg_replace( '~<!--\s*/?wp:paragraph\b.*?-->|</?(?:p|br)\b[^>]*>~is', '', $raw_body );
+	return null === $body
+		|| 1 !== preg_match( '/^[\s\x{200B}\x{FEFF}]*$/u', html_entity_decode( $body, ENT_QUOTES | ENT_HTML5, 'UTF-8' ) );
+}
+
+/**
+ * Check whether a readable wiki home page has at least one readable descendant page
+ * connected exclusively through readable ancestors (#496).
+ *
+ * @param int            $home_id            Readable wiki home page ID.
+ * @param int            $user_id            Viewer user ID.
+ * @param WP_Post[]|null $readable_documents Optional preloaded readable non-record documents.
+ * @return bool
+ */
+function wp_mem_tree_wiki_home_has_readable_descendant( $home_id, $user_id = 0, $readable_documents = null ) {
+	$home_id = (int) $home_id;
+	if ( $home_id <= 0 ) {
+		return false;
+	}
+
+	if ( ! is_array( $readable_documents ) ) {
+		if ( ! function_exists( 'get_posts' ) ) {
+			return false;
+		}
+		$query              = wp_mem_tree_query_accessible_pages( $user_id );
+		$readable_documents = $query['documents'];
+	}
+
+	$pages_by_id = array();
+	foreach ( $readable_documents as $doc ) {
+		if ( $doc instanceof WP_Post && 'page' === $doc->post_type && ! wp_mem_tree_is_record( (int) $doc->ID ) ) {
+			$pages_by_id[ (int) $doc->ID ] = $doc;
+		}
+	}
+
+	foreach ( $pages_by_id as $page_id => $page ) {
+		if ( $page_id === $home_id ) {
+			continue;
+		}
+		$cursor  = (int) $page->post_parent;
+		$visited = array( $page_id => true );
+		while ( $cursor > 0 && ! isset( $visited[ $cursor ] ) ) {
+			if ( $cursor === $home_id ) {
+				return true;
+			}
+			if ( ! isset( $pages_by_id[ $cursor ] ) ) {
+				break;
+			}
+			$visited[ $cursor ] = true;
+			$cursor             = (int) $pages_by_id[ $cursor ]->post_parent;
+		}
+	}
+
+	return false;
+}
+
+/**
+ * Count readable categorized entries in the legacy wiki index under a given root page (#38, #496).
+ *
+ * @param int $root_id Candidate wiki root page ID.
+ * @param int $user_id Viewer user ID.
+ * @return int
+ */
+function wp_mem_tree_wiki_index_total( $root_id, $user_id = 0 ) {
+	$root_id = (int) $root_id;
+	if ( $root_id <= 0 || ! class_exists( 'WP_Mem_Feature_38_Wiki' ) || ! method_exists( 'WP_Mem_Feature_38_Wiki', 'build_index' ) ) {
+		return 0;
+	}
+
+	$index = WP_Mem_Feature_38_Wiki::build_index( $root_id, $user_id );
+	return is_array( $index ) ? max( 0, (int) ( $index['totalPages'] ?? 0 ) ) : 0;
+}
+
+/**
+ * Deduplicate and normalize wiki home destination entries while preserving order (#496).
+ *
+ * Pure helper safe for isolated CLI unit testing.
+ *
+ * @param array<int, array<string, mixed>> $candidates Raw home entries.
+ * @return array<int, array{id: int, title: string, kind: string, route: array{view: string, id: int}}>
+ */
+function wp_mem_tree_normalize_wiki_homes( array $candidates ) {
+	$normalized = array();
+	$seen       = array();
+
+	foreach ( $candidates as $entry ) {
+		if ( ! is_array( $entry ) ) {
+			continue;
+		}
+		$id = isset( $entry['id'] ) ? (int) $entry['id'] : 0;
+		if ( $id <= 0 || isset( $seen[ $id ] ) ) {
+			continue;
+		}
+		$seen[ $id ] = true;
+		$title       = isset( $entry['title'] ) ? trim( (string) $entry['title'] ) : '';
+		if ( '' === $title ) {
+			$title = function_exists( '__' ) ? __( 'Untitled', 'wp-mem' ) : 'Untitled';
+		}
+		$kind  = ( 'legacy' === (string) ( $entry['kind'] ?? '' ) ) ? 'legacy' : 'home';
+		$route = 'legacy' === $kind
+			? array(
+				'view' => 'wiki',
+				'id'   => 0,
+			)
+			: array(
+				'view' => 'read',
+				'id'   => $id,
+			);
+
+		$normalized[] = array(
+			'id'    => $id,
+			'title' => $title,
+			'kind'  => $kind,
+			'route' => $route,
+		);
+	}
+
+	return $normalized;
+}
+
+/**
+ * Resolve readable, usable wiki handbook destinations for the given user (#496).
+ *
+ * Integrates with the shared #492 interface `WP_Mem_Feature_38_Wiki::get_readable_homes()`
+ * when available and supports both explicit `_wp_mem_wiki_home` pages and the legacy
+ * `wp_mem_wiki_root_page_id` root on main without duplicating #492 storage or toggles.
+ * Distinguishes authored/populated handbook homes from blank, unconfigured indexes and
+ * never discloses restricted names, IDs, counts, or paths.
+ *
+ * @param int            $user_id            Optional viewer user ID (defaults to current user).
+ * @param WP_Post[]|null $readable_documents Optional preloaded readable non-record documents.
+ * @return array<int, array{id: int, title: string, kind: string, route: array{view: string, id: int}}>
+ */
+function wp_mem_tree_resolve_wiki_homes( $user_id = 0, $readable_documents = null ) {
+	$resolved_user_id = $user_id > 0
+		? (int) $user_id
+		: ( function_exists( 'get_current_user_id' ) ? (int) get_current_user_id() : 0 );
+
+	if ( $resolved_user_id <= 0 || ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
+		return array();
+	}
+
+	if ( function_exists( 'user_can' ) && ! user_can( $resolved_user_id, 'read' ) ) {
+		return array();
+	}
+
+	$legacy_root_id = method_exists( 'WP_Mem_Feature_38_Wiki', 'get_root_page_id' )
+		? (int) WP_Mem_Feature_38_Wiki::get_root_page_id()
+		: 0;
+	$candidates     = array();
+	$seen_ids       = array();
+
+	$can_read_home = static function ( $post ) use ( $resolved_user_id ) {
+		if ( ! ( $post instanceof WP_Post ) || 'page' !== $post->post_type || wp_mem_tree_is_record( (int) $post->ID ) ) {
+			return false;
+		}
+		if ( method_exists( 'WP_Mem_Feature_38_Wiki', 'can_read_page' ) && ! WP_Mem_Feature_38_Wiki::can_read_page( $post, $resolved_user_id ) ) {
+			return false;
+		}
+		if ( function_exists( 'wp_mem_tree_can_read_page' ) && ! wp_mem_tree_can_read_page( $post, $resolved_user_id ) ) {
+			return false;
+		}
+		return true;
+	};
+
+	$evaluate_home = static function ( WP_Post $post, $is_explicit ) use ( $resolved_user_id, &$readable_documents ) {
+		$id = (int) $post->ID;
+		if ( $is_explicit ) {
+			$has_content = wp_mem_tree_page_has_visible_content( $post, $resolved_user_id );
+			if ( ! $has_content
+				&& ! wp_mem_tree_wiki_home_has_readable_descendant( $id, $resolved_user_id, $readable_documents )
+				&& wp_mem_tree_wiki_index_total( $id, $resolved_user_id ) <= 0 ) {
+				return null;
+			}
+			return array(
+				'id'    => $id,
+				'title' => wp_mem_tree_page_title( $post ),
+				'kind'  => 'home',
+			);
+		}
+
+		if ( wp_mem_tree_wiki_index_total( $id, $resolved_user_id ) <= 0 ) {
+			return null;
+		}
+
+		return array(
+			'id'    => $id,
+			'title' => wp_mem_tree_page_title( $post ),
+			'kind'  => 'legacy',
+		);
+	};
+
+	// Prefer the shared #492 discovery interface whenever available.
+	if ( method_exists( 'WP_Mem_Feature_38_Wiki', 'get_readable_homes' ) ) {
+		$raw_homes = WP_Mem_Feature_38_Wiki::get_readable_homes( $resolved_user_id );
+		if ( is_array( $raw_homes ) ) {
+			foreach ( $raw_homes as $raw_home ) {
+				if ( ! is_array( $raw_home ) ) {
+					continue;
+				}
+				$home_id = isset( $raw_home['id'] ) ? (int) $raw_home['id'] : 0;
+				if ( $home_id <= 0 || isset( $seen_ids[ $home_id ] ) ) {
+					continue;
+				}
+
+				$post = function_exists( 'get_post' ) ? get_post( $home_id ) : null;
+				if ( $post instanceof WP_Post ) {
+					if ( ! $can_read_home( $post ) ) {
+						continue;
+					}
+					$is_explicit = wp_mem_tree_is_explicit_wiki_home( $home_id ) || $home_id !== $legacy_root_id;
+					$evaluated   = $evaluate_home( $post, $is_explicit );
+					if ( null === $evaluated ) {
+						continue;
+					}
+					$seen_ids[ $home_id ] = true;
+					$candidates[]         = $evaluated;
+				} elseif ( ! function_exists( 'get_post' ) ) {
+					// Isolated unit test double without WordPress post storage.
+					$seen_ids[ $home_id ] = true;
+					$candidates[]         = array(
+						'id'    => $home_id,
+						'title' => isset( $raw_home['title'] ) ? (string) $raw_home['title'] : '',
+						'kind'  => ( $home_id === $legacy_root_id && ! wp_mem_tree_is_explicit_wiki_home( $home_id ) ) ? 'legacy' : 'home',
+					);
+				}
+			}
+		}
+
+		return wp_mem_tree_normalize_wiki_homes( $candidates );
+	}
+
+	// Fallback on main before #492 lands: read explicit `_wp_mem_wiki_home` pages and legacy root.
+	if ( ! is_array( $readable_documents ) && function_exists( 'get_posts' ) ) {
+		$query              = wp_mem_tree_query_accessible_pages( $resolved_user_id );
+		$readable_documents = $query['documents'];
+	}
+
+	if ( is_array( $readable_documents ) ) {
+		foreach ( $readable_documents as $doc ) {
+			if ( ! ( $doc instanceof WP_Post ) || 'page' !== $doc->post_type ) {
+				continue;
+			}
+			$doc_id = (int) $doc->ID;
+			if ( isset( $seen_ids[ $doc_id ] ) || ! wp_mem_tree_is_explicit_wiki_home( $doc_id ) ) {
+				continue;
+			}
+			if ( ! $can_read_home( $doc ) ) {
+				continue;
+			}
+			$evaluated = $evaluate_home( $doc, true );
+			if ( null !== $evaluated ) {
+				$seen_ids[ $doc_id ] = true;
+				$candidates[]        = $evaluated;
+			}
+		}
+	}
+
+	if ( $legacy_root_id > 0 && ! isset( $seen_ids[ $legacy_root_id ] ) && function_exists( 'get_post' ) ) {
+		$root_post = get_post( $legacy_root_id );
+		if ( $root_post instanceof WP_Post && $can_read_home( $root_post ) ) {
+			$evaluated = $evaluate_home( $root_post, false );
+			if ( null !== $evaluated ) {
+				$seen_ids[ $legacy_root_id ] = true;
+				$candidates[]                = $evaluated;
+			}
+		}
+	}
+
+	return wp_mem_tree_normalize_wiki_homes( $candidates );
+}
+
+/**
  * GET /wp-mem/v1/tree — return accessible pages and reconciled per-user navigation state.
  *
  * @return WP_REST_Response
@@ -896,6 +1222,7 @@ function wp_mem_tree_rest_get() {
 			'pinItems'     => $resolved_pins['pinItems'],
 			'recents'      => $resolved['items'],
 			'lastPageId'   => $last_page_id,
+			'wikiHomes'    => wp_mem_tree_resolve_wiki_homes( $user_id, $documents ),
 			'sectionNotes' => array(
 				'personal' => wp_mem_tree_personal_section_note(),
 			),

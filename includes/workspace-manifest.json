@@ -361,7 +361,21 @@
       {
         "id": "wiki",
         "title": "Team wiki",
-        "summary": "Check when your team last reviewed a guide, policy, or decision.",
+        "summary": {
+          "choose": [
+            {
+              "when": "hasAccessibleWiki",
+              "value": "Open readable team handbooks and check when guides, policies, or decisions were last reviewed."
+            },
+            {
+              "when": "canEditPages",
+              "value": "Set up a handbook when your team is ready, or keep using linked pages without a wiki."
+            },
+            {
+              "value": "Team handbooks appear in the sidebar once one is shared with you."
+            }
+          ]
+        },
         "keywords": [
           {
             "items": [
@@ -372,21 +386,43 @@
               "policy",
               "decision",
               "verified",
-              "review"
+              "review",
+              "favorite",
+              "pin"
             ]
           }
         ],
         "steps": [
           {
-            "items": [
-              "Choose Team Wiki below Inbox in the sidebar to browse guides, policies, and decisions you can read.",
-              "Each entry shows its path and verification status (Unreviewed, Verified, or Needs review)."
+            "choose": [
+              {
+                "when": "hasAccessibleWiki",
+                "items": [
+                  "Open a readable handbook from the sidebar below Inbox, or pin your preferred wiki home to Favorites for quick access.",
+                  "Each categorized entry shows its path and verification status (Unreviewed, Verified, or Needs review)."
+                ]
+              },
+              {
+                "when": "canEditPages",
+                "items": [
+                  "No readable wiki is active yet, so wiki shortcuts stay hidden from the sidebar until a handbook has readable content.",
+                  "Use Wiki setup in Export and history on an editable page to configure a wiki, or keep using ordinary pages, [[ links, backlinks, and Related pages without setup.",
+                  "Once a handbook is available, readers can open it from the sidebar, pin preferred wiki homes to Favorites, and check each entry’s verification status (Unreviewed, Verified, or Needs review)."
+                ]
+              },
+              {
+                "items": [
+                  "No readable wiki is available for your account right now, so wiki shortcuts are hidden from the sidebar.",
+                  "Keep using shared pages, Search, backlinks, and Related pages, or ask a page owner or site administrator for access to a handbook.",
+                  "When a handbook is shared with you, open it from the sidebar or pin it to Favorites to browse entries and their verification status (Unreviewed, Verified, or Needs review)."
+                ]
+              }
             ]
           },
           {
-            "when": "canEditPages",
+            "when": ["hasAccessibleWiki", "canEditPages"],
             "items": [
-              "Choose a wiki root page on Team Wiki to scope the index to that page hierarchy.",
+              "Use Wiki setup in Export and history on an editable page to open wiki settings, or configure a wiki root page to scope the curated index.",
               "Mark editable wiki pages as Verified or Needs review with an optional review note from Team Wiki or the page editor."
             ]
           }

@@ -117,7 +117,17 @@ export function Wiki() {
         return <Loading resource={index} />;
     }
 
-    const empty = wikiEmptyNotice(data, open);
+    const wikiHomes = Array.isArray(tree.data?.wikiHomes)
+        ? tree.data.wikiHomes
+        : Array.isArray(data.homes)
+          ? data.homes
+          : [];
+    const explicitHomes = wikiHomes.filter((item) => item && item.kind !== 'legacy' && Number(item.id) > 0);
+    const empty = wikiEmptyNotice(data, open, {
+        go: (view, id) => app.go(view, id),
+        wikiHomes,
+        canConfigure: canConfigureRoot,
+    });
     const pages = (tree.data?.pages || []).filter((item) => item.postType !== 'post');
     const rootOptions = [
         { label: '— Select root page —', value: '0' },
@@ -136,6 +146,7 @@ export function Wiki() {
             if (result?.index) {
                 index.update(() => result.index);
             }
+            app.emit('pages-changed');
             setFeedback('Wiki root updated.');
         } catch (error) {
             setFeedback(error.message || 'Could not update wiki root.');
@@ -166,6 +177,7 @@ export function Wiki() {
                 }
                 setNotes(nextNotes);
             }
+            app.emit('pages-changed');
             setFeedback('Review status updated.');
         } catch (error) {
             setFeedback(error.message || 'Could not update wiki review status.');
@@ -231,6 +243,28 @@ export function Wiki() {
                     <Notice status="info" isDismissible={false} actions={empty.actions}>
                         {empty.message}
                     </Notice>
+                )}
+
+                {data.totalPages > 0 && explicitHomes.length > 0 && (
+                    <Card data-wp-mem-wiki-homes="">
+                        <CardHeader>
+                            <h2>Handbooks</h2>
+                        </CardHeader>
+                        <CardBody>
+                            <Flex justify="flex-start" wrap gap={2}>
+                                {explicitHomes.map((home) => (
+                                    <Button
+                                        key={home.id}
+                                        variant="secondary"
+                                        icon={pageIcon}
+                                        onClick={() => app.go('read', Number(home.id))}
+                                    >
+                                        {home.title || '(Untitled)'}
+                                    </Button>
+                                ))}
+                            </Flex>
+                        </CardBody>
+                    </Card>
                 )}
 
                 {WIKI_SECTIONS.map(({ key, label }) => {

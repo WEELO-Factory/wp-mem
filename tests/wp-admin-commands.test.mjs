@@ -1977,6 +1977,124 @@ test('#35 omits Team Wiki browsing from empty search when no wiki pages are acce
     assert.match(phpResult.dbOnlyNoDocs.message, /Team Wiki is unavailable/i);
 });
 
+test('#38 empty-search recovery surfaces explicit readable handbook homes without duplicates and suppresses stale wiki actions (#496)', () => {
+    assert.deepEqual(
+        mapSearchRecoverySuggestion(
+            { id: 'browse-wiki-home:42', pageId: 42, label: 'Open Engineering Handbook' },
+            { canBrowseWiki: true }
+        ),
+        { id: 'read:42', view: 'read', pageId: 42, label: 'Open Engineering Handbook' }
+    );
+    assert.equal(
+        mapSearchRecoverySuggestion(
+            { id: 'browse-wiki-home:42', pageId: 42, label: 'Open Engineering Handbook' },
+            { canBrowseWiki: false }
+        ),
+        null
+    );
+
+    const multiHomeRecovery = buildSearchRecovery({
+        query: 'handbook',
+        canBrowseWiki: true,
+        serverRecovery: {
+            reason: 'query_no_match',
+            suggestions: [
+                { id: 'clear-query', label: 'Show all accessible items' },
+                { id: 'browse-pages', label: 'Browse accessible pages' },
+                { id: 'browse-wiki-home:10', pageId: 10, label: 'Open Engineering Handbook' },
+                { id: 'browse-wiki-home:20', pageId: 20, label: 'Open Product Handbook' },
+                { id: 'browse-wiki-home:10', pageId: 10, label: 'Duplicate Engineering Handbook' },
+                { id: 'help', label: 'Open Workspace help' },
+            ],
+            suggestedPages: [
+                { id: 10, title: 'Engineering Handbook' },
+                { id: 30, title: 'Standalone Notes' },
+            ],
+        },
+    });
+    assert.deepEqual(
+        multiHomeRecovery.actions.map((a) => a.id),
+        ['clear-query', 'home', 'read:10', 'read:20', 'help']
+    );
+    // Avoid duplicating Engineering Handbook (10) in suggestedPages when already offered as a wiki home action.
+    assert.deepEqual(
+        multiHomeRecovery.suggestedPages.map((p) => p.id),
+        [30]
+    );
+    assert.doesNotMatch(multiHomeRecovery.message, /unavailable/i);
+
+    // Stale explicit wiki home suggestions are suppressed when the workspace is empty or wiki browsing is disallowed.
+    const staleDenied = buildSearchRecovery({
+        query: 'handbook',
+        canBrowseWiki: false,
+        serverRecovery: {
+            reason: 'query_no_match',
+            suggestions: [
+                { id: 'clear-query', label: 'Show all accessible items' },
+                { id: 'browse-wiki-home:10', pageId: 10, label: 'Open Engineering Handbook' },
+                { id: 'help', label: 'Open Workspace help' },
+            ],
+            suggestedPages: [],
+        },
+    });
+    assert.deepEqual(
+        staleDenied.actions.map((a) => a.id),
+        ['clear-query', 'help']
+    );
+    assert.match(staleDenied.message, /Team Wiki is unavailable/i);
+
+    // Verify PHP recovery builder emits explicit home suggestions and omits wiki suggestions when wikiHomes is empty.
+    const phpHomesRecovery = JSON.parse(
+        execFileSync(
+            'php',
+            [
+                '-r',
+                `
+                define('ABSPATH', __DIR__ . '/');
+                function absint($n) { return abs((int) $n); }
+                require $argv[1];
+                $with_two_homes = wp_mem_commands_build_search_recovery([
+                    'query' => 'onboarding',
+                    'accessibleDocs' => 3,
+                    'accessibleDbs' => 0,
+                    'canCreatePage' => false,
+                    'wikiHomes' => [
+                        ['id' => 10, 'title' => 'Engineering Handbook', 'kind' => 'home'],
+                        ['id' => 20, 'title' => 'Product Handbook', 'kind' => 'home'],
+                        ['id' => 10, 'title' => 'Duplicate', 'kind' => 'home'],
+                    ],
+                ]);
+                $with_no_homes = wp_mem_commands_build_search_recovery([
+                    'query' => 'onboarding',
+                    'accessibleDocs' => 3,
+                    'accessibleDbs' => 0,
+                    'canCreatePage' => false,
+                    'wikiHomes' => [],
+                ]);
+                echo json_encode(['two' => $with_two_homes, 'none' => $with_no_homes], JSON_THROW_ON_ERROR);
+                `,
+                fileURLToPath(new URL('../includes/commands.php', import.meta.url)),
+            ],
+            { encoding: 'utf8' }
+        )
+    );
+    assert.deepEqual(
+        phpHomesRecovery.two.suggestions.filter((s) => s.id.startsWith('browse-wiki')).map((s) => ({
+            id: s.id,
+            pageId: s.pageId,
+            label: s.label,
+            ability: s.ability,
+        })),
+        [
+            { id: 'browse-wiki-home:10', pageId: 10, label: 'Open Engineering Handbook', ability: 'wp-mem/get-document' },
+            { id: 'browse-wiki-home:20', pageId: 20, label: 'Open Product Handbook', ability: 'wp-mem/get-document' },
+        ]
+    );
+    assert.equal(phpHomesRecovery.two.wikiHomes.length, 2);
+    assert.equal(phpHomesRecovery.none.suggestions.some((s) => s.id.startsWith('browse-wiki')), false);
+    assert.deepEqual(phpHomesRecovery.none.wikiHomes, []);
+});
+
 test('#39 help role and topic matrix aligns visible controls, includes wiki guidance, and searches step text', () => {
     const editorTopics = buildHelpTopics({
         canCreate: true,
@@ -1992,17 +2110,44 @@ test('#39 help role and topic matrix aligns visible controls, includes wiki guid
     assert.match(importSteps, /profile icon and choose Import.*CSV.*Notion ZIP/);
     assert.match(importSteps, /Trash next to Help at the bottom of the sidebar/);
     assert.match(importSteps, /WordPress logo next to the profile icon.*wp-admin/);
-    assert.match(editorTopics.find((t) => t.id === 'wiki').steps.join(' '), /Team Wiki below Inbox.*Verified.*Needs review/);
+    assert.match(
+        editorTopics.find((t) => t.id === 'wiki').steps.join(' '),
+        /wiki shortcuts stay hidden.*Wiki setup in Export and history.*Verified.*Needs review/
+    );
+    const editorWithWikiTopics = buildHelpTopics({
+        canCreate: true,
+        canCreatePost: true,
+        canEditPages: true,
+        hasAccessibleWiki: true,
+        isMac: false,
+    });
+    assert.match(
+        editorWithWikiTopics.find((t) => t.id === 'wiki').steps.join(' '),
+        /Open a readable handbook from the sidebar below Inbox.*Favorites.*Verified.*Needs review.*Mark editable wiki pages/
+    );
+    const readerWithWikiTopics = buildHelpTopics({
+        canCreate: false,
+        canCreatePost: false,
+        canEditPages: false,
+        hasAccessibleWiki: true,
+        isMac: false,
+    });
+    assert.match(
+        readerWithWikiTopics.find((t) => t.id === 'wiki').steps.join(' '),
+        /Open a readable handbook from the sidebar below Inbox.*Favorites.*Verified.*Needs review/
+    );
+    assert.doesNotMatch(readerWithWikiTopics.find((t) => t.id === 'wiki').steps.join(' '), /Mark editable wiki pages|Wiki setup/);
     assert.equal(
         editorTopics.find((t) => t.id === 'shortcuts').shortcuts.some((s) => s.label.includes('Quick capture')),
         true
     );
 
-    // Read-only user on a view-only page sees no instructions for absent Import, Quick capture shortcut, Share, or Discuss.
+    // Read-only user on a view-only page sees no instructions for absent Import, Quick capture shortcut, Share, Discuss, or absent wiki shortcut.
     const viewOnlyReader = buildHelpTopics({
         canCreate: false,
         canCreatePost: false,
         canEditPages: false,
+        hasAccessibleWiki: false,
         pageContext: { isDatabase: false, canEdit: false, canDiscuss: false, canShare: false },
     });
     assert.equal(viewOnlyReader.find((t) => t.id === 'imports').title, 'Exports and recovery');
@@ -2010,7 +2155,8 @@ test('#39 help role and topic matrix aligns visible controls, includes wiki guid
     assert.match(viewOnlyReader.find((t) => t.id === 'imports').steps.join(' '), /Trash next to Help.*WordPress logo next to the profile icon.*wp-admin/);
     assert.doesNotMatch(viewOnlyReader.find((t) => t.id === 'sharing').steps.join(' '), /\b(Share|Discuss)\b/);
     assert.doesNotMatch(viewOnlyReader.find((t) => t.id === 'editing').steps.join(' '), /\bNew page\b/);
-    assert.doesNotMatch(viewOnlyReader.find((t) => t.id === 'wiki').steps.join(' '), /Mark editable wiki pages/);
+    assert.match(viewOnlyReader.find((t) => t.id === 'wiki').steps.join(' '), /wiki shortcuts are hidden from the sidebar/);
+    assert.doesNotMatch(viewOnlyReader.find((t) => t.id === 'wiki').steps.join(' '), /Mark editable wiki pages|Wiki setup|Choose Team Wiki below Inbox/);
     assert.equal(
         viewOnlyReader.find((t) => t.id === 'shortcuts').shortcuts.some((s) => s.label.includes('Quick capture')),
         false

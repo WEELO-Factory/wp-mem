@@ -2019,7 +2019,8 @@ mcp_assert( str_contains( $import_steps, 'WordPress logo next to the profile ico
 
 $wiki_search = mcp_call( 'get-workspace-help', array( 'query' => 'wiki' ) );
 mcp_assert( 1 === $wiki_search['total'] && 'wiki' === $wiki_search['topics'][0]['id'], '#39 search for wiki finds team wiki topic' );
-mcp_assert( str_contains( implode( ' ', $wiki_search['topics'][0]['steps'] ), 'Team Wiki below Inbox' ), '#39 help points directly to Team Wiki in the sidebar' );
+mcp_assert( true === ( $wiki_search['permissions']['hasAccessibleWiki'] ?? false ) && ! empty( $wiki_search['wikiHomes'] ), '#39/#496 help shares server wiki visibility and destinations' );
+mcp_assert( str_contains( implode( ' ', $wiki_search['topics'][0]['steps'] ), 'readable handbook from the sidebar below Inbox' ), '#39/#496 help points to readable handbooks in the sidebar' );
 mcp_assert( in_array( 'wp-mem/review-wiki-page', $wiki_search['topics'][0]['registeredAbilities'], true ), '#39 editor wiki help includes review-wiki-page ability' );
 
 $step_search = mcp_call( 'get-workspace-help', array( 'query' => 'column type mapping' ) );
@@ -2070,7 +2071,7 @@ $view_only_by_id = array_column( $view_only_help['topics'], null, 'id' );
 mcp_assert( false === $view_only_help['permissions']['canShareCurrent'] && false === $view_only_help['permissions']['canDiscussCurrent'], '#39 view-only page reports no share/discuss controls for reader' );
 mcp_assert( 'Exports and recovery' === $view_only_by_id['imports']['title'] && ! str_contains( implode( ' ', $view_only_by_id['imports']['steps'] ), 'Import' ), '#39 reader imports topic omits Import instructions' );
 mcp_assert( ! str_contains( implode( ' ', $view_only_by_id['sharing']['steps'] ), 'Discuss' ) && ! str_contains( implode( ' ', $view_only_by_id['sharing']['steps'] ), 'use Share' ), '#39 view-only sharing topic omits absent Share and Discuss actions' );
-mcp_assert( array( 'wp-mem/get-wiki-index' ) === $view_only_by_id['wiki']['abilities'], '#39 reader wiki topic lists only read ability' );
+mcp_assert( array( 'wp-mem/get-wiki-index', 'wp-mem/get-tree', 'wp-mem/pin-page' ) === $view_only_by_id['wiki']['abilities'], '#39/#496 reader wiki topic lists read and personal pin abilities without editor review or root config abilities' );
 mcp_denied( 'get-workspace-help', array( 'pageId' => $secret_id ), 403 );
 $nav_revoke( $view_only_page_id, $view_only_grant );
 
@@ -2384,3 +2385,127 @@ $intact_record = mcp_call( 'get-record', array( 'databaseId' => $fav_db_id, 'rec
 mcp_assert( 'Private Escalation 414' === ( $intact_record['record']['title'] ?? '' ), '#31 (#414) unpinning leaves underlying record intact' );
 $nav_revoke( $fav_priv_rec_id, $reader_rec_grant_414 );
 $nav_revoke( $fav_db_id, $reader_db_grant_414 );
+
+// ---------------------------------------------------------------------------
+// #29/#38 (#496) — Conditional readable wiki shortcuts across tree, index,
+// Help, search recovery, pinning, lifecycle transitions, and denials
+// ---------------------------------------------------------------------------
+wp_set_current_user( 1 );
+$saved_legacy_root_496 = (int) get_option( 'wp_mem_wiki_root_page_id', 0 );
+mcp_call( 'set-wiki-root', array( 'rootPageId' => 0 ) );
+
+// 1. With no configured wiki and no explicit homes, all four surfaces omit wiki destinations.
+$empty_tree_admin  = mcp_call( 'get-tree' );
+$empty_index_admin = mcp_call( 'get-wiki-index' );
+$empty_help_admin  = mcp_call( 'get-workspace-help', array( 'topic' => 'wiki' ) );
+$empty_srch_admin  = mcp_call( 'search-workspace', array( 'q' => 'unmatched496empty' ) );
+mcp_assert( array() === $empty_tree_admin['wikiHomes'], '#29 (#496) get-tree omits wikiHomes when no handbook exists' );
+mcp_assert( array() === $empty_index_admin['homes'], '#38 (#496) get-wiki-index omits homes when no handbook exists' );
+mcp_assert( false === $empty_help_admin['permissions']['hasAccessibleWiki'] && array() === $empty_help_admin['wikiHomes'], '#39 (#496) get-workspace-help reports no accessible wiki when none exists' );
+mcp_assert( str_contains( implode( ' ', $empty_help_admin['topics'][0]['steps'] ), 'Wiki setup in Export and history' ), '#39 (#496) editor help points to Wiki setup in Export and history before first wiki exists' );
+mcp_assert( array() === $empty_srch_admin['recovery']['wikiHomes'] && ! in_array( 'browse-wiki', array_column( $empty_srch_admin['recovery']['suggestions'], 'id' ), true ), '#35 (#496) search recovery omits wiki destinations when no handbook exists' );
+
+wp_set_current_user( 3 );
+$empty_tree_reader = mcp_call( 'get-tree' );
+$empty_help_reader = mcp_call( 'get-workspace-help', array( 'topic' => 'wiki' ) );
+mcp_assert( array() === $empty_tree_reader['wikiHomes'], '#29 (#496) reader get-tree omits wikiHomes when no handbook exists' );
+mcp_assert( false === $empty_help_reader['permissions']['hasAccessibleWiki'] && str_contains( implode( ' ', $empty_help_reader['topics'][0]['steps'] ), 'wiki shortcuts are hidden from the sidebar' ), '#39 (#496) reader help hides absent sidebar wiki shortcut when none exists' );
+mcp_assert( array( 'wp-mem/get-wiki-index' ) === $empty_help_reader['topics'][0]['abilities'], '#39 (#496) reader wiki abilities stay read-only when no handbook exists' );
+
+// 2. A blank explicit wiki home without readable children is distinguished from an authored home and omitted.
+wp_set_current_user( 1 );
+$blank_home_496 = $nav_page( 'Blank Draft Handbook 496', '<!-- wp:paragraph --><p></p><!-- /wp:paragraph -->' );
+update_post_meta( $blank_home_496, '_wp_mem_wiki_home', true );
+mcp_assert( array() === mcp_call( 'get-tree' )['wikiHomes'], '#38 (#496) blank explicit wiki home with no children is omitted' );
+
+// 3. One authored explicit handbook appears identically across get-tree, get-wiki-index, get-workspace-help, and search recovery.
+$handbook_a_496 = $nav_page( 'Engineering Handbook 496', '<p>Welcome to engineering practices.</p>' );
+update_post_meta( $handbook_a_496, '_wp_mem_wiki_home', true );
+
+$one_tree  = mcp_call( 'get-tree' );
+$one_index = mcp_call( 'get-wiki-index' );
+$one_help  = mcp_call( 'get-workspace-help', array( 'topic' => 'wiki' ) );
+$one_srch  = mcp_call( 'search-workspace', array( 'q' => 'unmatched496onehome' ) );
+mcp_assert(
+	1 === count( $one_tree['wikiHomes'] )
+	&& $handbook_a_496 === $one_tree['wikiHomes'][0]['id']
+	&& 'Engineering Handbook 496' === $one_tree['wikiHomes'][0]['title']
+	&& 'home' === $one_tree['wikiHomes'][0]['kind']
+	&& array( 'view' => 'read', 'id' => $handbook_a_496 ) === $one_tree['wikiHomes'][0]['route'],
+	'#29 (#496) authored explicit handbook appears in get-tree targeting its actual home'
+);
+mcp_assert( $one_tree['wikiHomes'] === $one_index['homes'], '#38 (#496) get-wiki-index exposes the same readable homes as get-tree' );
+mcp_assert( true === $one_help['permissions']['hasAccessibleWiki'] && $one_tree['wikiHomes'] === $one_help['wikiHomes'], '#39 (#496) get-workspace-help exposes the same readable homes as get-tree' );
+mcp_assert( $one_tree['wikiHomes'] === $one_srch['recovery']['wikiHomes'], '#35 (#496) search-workspace recovery exposes the same readable homes' );
+$one_srch_ids = array_column( $one_srch['recovery']['suggestions'], 'id' );
+mcp_assert( in_array( 'browse-wiki-home:' . $handbook_a_496, $one_srch_ids, true ), '#35 (#496) search recovery suggests opening the actual handbook home' );
+mcp_assert( ! in_array( $handbook_a_496, array_column( $one_srch['recovery']['suggestedPages'], 'id' ), true ), '#35 (#496) search recovery avoids duplicating handbook home in suggestedPages' );
+
+// 4. Two handbooks (one public, one private): admin sees both; reader sees only public, pins it via pin-page, and is denied pinning private.
+$handbook_b_496 = $nav_page( 'Executive Handbook 496', '<p>Private leadership handbook.</p>', array( 'post_status' => 'private' ) );
+update_post_meta( $handbook_b_496, '_wp_mem_wiki_home', true );
+
+$two_tree_admin = mcp_call( 'get-tree' );
+$two_admin_ids  = array_column( $two_tree_admin['wikiHomes'], 'id' );
+mcp_assert( 2 === count( $two_admin_ids ) && in_array( $handbook_a_496, $two_admin_ids, true ) && in_array( $handbook_b_496, $two_admin_ids, true ), '#29 (#496) admin sees both readable handbooks' );
+
+wp_set_current_user( 3 );
+$reader_one_tree  = mcp_call( 'get-tree' );
+$reader_one_index = mcp_call( 'get-wiki-index' );
+$reader_one_help  = mcp_call( 'get-workspace-help', array( 'topic' => 'wiki' ) );
+$reader_one_srch  = mcp_call( 'search-workspace', array( 'q' => 'unmatched496reader' ) );
+mcp_assert( array( $handbook_a_496 ) === array_column( $reader_one_tree['wikiHomes'], 'id' ), '#29 (#496) reader sees only permitted handbook' );
+mcp_assert( $reader_one_tree['wikiHomes'] === $reader_one_index['homes'] && $reader_one_tree['wikiHomes'] === $reader_one_help['wikiHomes'] && $reader_one_tree['wikiHomes'] === $reader_one_srch['recovery']['wikiHomes'], '#38 (#496) all four reader surfaces agree on permitted handbooks' );
+foreach ( array( $reader_one_tree, $reader_one_index, $reader_one_help, $reader_one_srch ) as $payload_496 ) {
+	mcp_assert( ! str_contains( wp_json_encode( $payload_496 ), 'Executive Handbook 496' ), '#38 (#496) restricted handbook title never leaks to reader' );
+}
+// Reader pins the readable handbook via pin-page and is denied pinning the private handbook.
+$reader_pin_a = mcp_call( 'pin-page', array( 'pageId' => $handbook_a_496, 'pinned' => true ) );
+mcp_assert( in_array( $handbook_a_496, $reader_pin_a['pins'], true ), '#31 (#496) reader can pin readable handbook via pin-page' );
+mcp_denied( 'pin-page', array( 'pageId' => $handbook_b_496, 'pinned' => true ), 403 );
+
+// 5. Grant, rename, revocation, trash, restoration, and undo all stay in sync without leaks.
+wp_set_current_user( 1 );
+$grant_b_496 = $nav_grant( $handbook_b_496, 3, 'view' );
+wp_update_post( array( 'ID' => $handbook_b_496, 'post_title' => 'Renamed Executive Handbook 496' ) );
+wp_set_current_user( 3 );
+$reader_granted_tree = mcp_call( 'get-tree' );
+$reader_granted_map  = array_column( $reader_granted_tree['wikiHomes'], 'title', 'id' );
+mcp_assert( 2 === count( $reader_granted_map ) && 'Renamed Executive Handbook 496' === ( $reader_granted_map[ $handbook_b_496 ] ?? '' ), '#29 (#496) grant and rename immediately reflect in reader wikiHomes' );
+mcp_call( 'pin-page', array( 'pageId' => $handbook_b_496, 'pinned' => true ) );
+
+// Revoking grant removes private handbook from wikiHomes, pins, Help, and search recovery.
+wp_set_current_user( 1 );
+$nav_revoke( $handbook_b_496, $grant_b_496 );
+wp_set_current_user( 3 );
+$reader_revoked_tree = mcp_call( 'get-tree' );
+mcp_assert( array( $handbook_a_496 ) === array_column( $reader_revoked_tree['wikiHomes'], 'id' ), '#29 (#496) revocation removes private handbook from reader wikiHomes' );
+mcp_assert( ! in_array( $handbook_b_496, $reader_revoked_tree['pins'], true ) && in_array( $handbook_a_496, $reader_revoked_tree['pins'], true ), '#31 (#496) revocation prunes revoked handbook pin while preserving reader other Favorites' );
+mcp_assert( ! str_contains( wp_json_encode( $reader_revoked_tree ), 'Renamed Executive Handbook 496' ), '#38 (#496) revoked handbook title suppressed after revocation' );
+mcp_denied( 'pin-page', array( 'pageId' => $handbook_b_496, 'pinned' => true ), 403 );
+
+// Trash and restore Handbook A, then undo wiki home meta.
+wp_set_current_user( 1 );
+wp_trash_post( $handbook_a_496 );
+wp_set_current_user( 3 );
+mcp_assert( array() === mcp_call( 'get-tree' )['wikiHomes'], '#29 (#496) trashing handbook removes it from wikiHomes' );
+mcp_assert( false === mcp_call( 'get-workspace-help', array( 'topic' => 'wiki' ) )['permissions']['hasAccessibleWiki'], '#39 (#496) trashing last readable handbook updates Help visibility' );
+
+wp_set_current_user( 1 );
+wp_untrash_post( $handbook_a_496 );
+wp_update_post( array( 'ID' => $handbook_a_496, 'post_status' => 'publish' ) );
+wp_set_current_user( 3 );
+mcp_assert( array( $handbook_a_496 ) === array_column( mcp_call( 'get-tree' )['wikiHomes'], 'id' ), '#29 (#496) restoring handbook returns it to wikiHomes' );
+
+wp_set_current_user( 1 );
+delete_post_meta( $handbook_a_496, '_wp_mem_wiki_home' );
+wp_set_current_user( 3 );
+mcp_assert( array() === mcp_call( 'get-tree' )['wikiHomes'], '#29 (#496) undoing wiki home removes shortcut while keeping page readable' );
+mcp_assert( $handbook_a_496 === (int) mcp_call( 'get-document', array( 'pageId' => $handbook_a_496 ) )['id'], '#38 (#496) undoing wiki home leaves underlying page readable' );
+
+// Cleanup #496 fixtures and restore prior legacy root.
+wp_set_current_user( 1 );
+wp_trash_post( $blank_home_496 );
+wp_trash_post( $handbook_a_496 );
+wp_trash_post( $handbook_b_496 );
+mcp_call( 'set-wiki-root', array( 'rootPageId' => $saved_legacy_root_496 ) );

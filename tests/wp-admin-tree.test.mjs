@@ -21,6 +21,7 @@ import {
     toggleBranchState,
 } from '../src/admin/tree.mjs';
 import { listRecentPages, recordPageVisit } from '../src/navigation/32.mjs';
+import { visibleWikiShortcuts, wikiCommandItems, wikiEmptyNotice } from '../src/admin/wiki.mjs';
 import { casesFor } from './support/unit.mjs';
 
 const check = casesFor('admin/tree');
@@ -811,3 +812,299 @@ check(
         2
     ],
 );
+
+test('#29 #38 visibleWikiShortcuts and wikiCommandItems omit empty wikis, support multiple homes, and avoid Favorites duplicates (#496)', () => {
+    assert.deepEqual(visibleWikiShortcuts({ wikiHomes: [], pins: [] }), []);
+    assert.deepEqual(wikiCommandItems([]), []);
+
+    // Single legacy root opens Team Wiki (#/wiki).
+    const legacy = [{ id: 10, title: 'Engineering Wiki', kind: 'legacy', route: { view: 'wiki', id: 0 } }];
+    assert.deepEqual(visibleWikiShortcuts({ wikiHomes: legacy, pins: [], active: 'wiki' }), [
+        {
+            key: 'wiki',
+            id: 10,
+            title: 'Engineering Wiki',
+            label: 'Team Wiki',
+            kind: 'legacy',
+            action: 'wiki',
+            route: { view: 'wiki', id: 0 },
+            active: true,
+        },
+    ]);
+    assert.deepEqual(wikiCommandItems(legacy), [
+        { name: 'wp-mem/wiki', label: 'wp-mem · Team Wiki', view: 'wiki', id: 0 },
+    ]);
+
+    // Multiple explicit homes open their actual pages and deduplicate against Favorites pins.
+    const twoHomes = [
+        { id: 10, title: 'Engineering Handbook', kind: 'home', route: { view: 'read', id: 10 } },
+        { id: 20, title: 'Design Handbook', kind: 'home', route: { view: 'read', id: 20 } },
+        { id: 10, title: 'Duplicate Engineering Handbook', kind: 'home', route: { view: 'read', id: 10 } },
+    ];
+    assert.deepEqual(
+        visibleWikiShortcuts({ wikiHomes: twoHomes, pins: [], current: 20 }).map((item) => ({
+            key: item.key,
+            label: item.label,
+            action: item.action,
+            active: item.active,
+            route: item.route,
+        })),
+        [
+            {
+                key: 'read:10',
+                label: 'Engineering Handbook',
+                action: 'wiki-home',
+                active: false,
+                route: { view: 'read', id: 10 },
+            },
+            {
+                key: 'read:20',
+                label: 'Design Handbook',
+                action: 'wiki-home',
+                active: true,
+                route: { view: 'read', id: 20 },
+            },
+        ]
+    );
+
+    // Pinning Engineering Handbook removes the duplicate top-level shortcut while keeping Design Handbook.
+    assert.deepEqual(
+        visibleWikiShortcuts({ wikiHomes: twoHomes, pins: [10], current: 10 }).map((item) => item.id),
+        [20]
+    );
+    // Pinning both homes leaves Favorites as the sole shortcut without duplicating either home.
+    assert.deepEqual(visibleWikiShortcuts({ wikiHomes: twoHomes, pins: [10, 20] }), []);
+
+    // Command palette keeps both unique readable homes even when pinned in Favorites.
+    assert.deepEqual(wikiCommandItems(twoHomes), [
+        { name: 'wp-mem/wiki-home-10', label: 'wp-mem · Engineering Handbook', view: 'read', id: 10 },
+        { name: 'wp-mem/wiki-home-20', label: 'wp-mem · Design Handbook', view: 'read', id: 20 },
+    ]);
+
+    // Empty Team Wiki route guides old bookmarks directly to readable explicit homes or safe workspace actions.
+    const opened = [];
+    const navigated = [];
+    const withExplicitHomes = wikiEmptyNotice(
+        { rootPageId: 0, totalPages: 0 },
+        (dialog) => opened.push(dialog),
+        { go: (view, id) => navigated.push([view, id]), wikiHomes: twoHomes }
+    );
+    assert.deepEqual(
+        withExplicitHomes.actions.map((a) => a.label),
+        ['Open Engineering Handbook', 'Open Design Handbook', 'Search workspace']
+    );
+    withExplicitHomes.actions[0].onClick();
+    assert.deepEqual(navigated, [['read', 10]]);
+
+    const unconfiguredReader = wikiEmptyNotice(
+        { rootPageId: 0, totalPages: 0 },
+        (dialog) => opened.push(dialog),
+        { go: (view, id) => navigated.push([view, id]), wikiHomes: [], canConfigure: false }
+    );
+    assert.equal(unconfiguredReader.message, 'No accessible wiki is available yet.');
+    assert.deepEqual(
+        unconfiguredReader.actions.map((a) => a.label),
+        ['Search workspace', 'Browse Home']
+    );
+});
+
+test('#29 #38 server wiki home discovery uses WP_Mem_Feature_38_Wiki::get_readable_homes() when available and supports legacy roots without leaking restricted pages (#496)', () => {
+    const treePhp = fileURLToPath(new URL('../includes/tree.php', import.meta.url));
+    const commandsPhp = fileURLToPath(new URL('../includes/commands.php', import.meta.url));
+
+    // 1. Shared #492 interface path: WP_Mem_Feature_38_Wiki::get_readable_homes() returns multiple homes + restricted/blank candidates.
+    const viaSharedInterface = JSON.parse(
+        execFileSync(
+            'php',
+            [
+                '-r',
+                `
+                define('ABSPATH', dirname($argv[1]) . '/');
+                define('WP_MEM_DOCUMENT_TYPES', ['page', 'post', 'wp_mem_record']);
+                class WP_Post {
+                    public int $ID;
+                    public string $post_type = 'page';
+                    public string $post_status = 'publish';
+                    public string $post_title = '';
+                    public string $post_content = '';
+                    public string $post_password = '';
+                    public int $post_parent = 0;
+                    public int $post_author = 1;
+                    public int $menu_order = 0;
+                    public function __construct(array $props) {
+                        foreach ($props as $k => $v) { $this->$k = $v; }
+                    }
+                }
+                $GLOBALS['test_user_id'] = 2;
+                $GLOBALS['test_posts'] = [
+                    10 => new WP_Post(['ID' => 10, 'post_title' => 'Engineering Handbook', 'post_content' => '<p>Intro.</p>']),
+                    20 => new WP_Post(['ID' => 20, 'post_title' => 'Product Handbook', 'post_content' => '']),
+                    21 => new WP_Post(['ID' => 21, 'post_title' => 'Roadmap Child', 'post_parent' => 20, 'post_content' => '<p>Child.</p>']),
+                    30 => new WP_Post(['ID' => 30, 'post_title' => 'Blank Unfinished Wiki', 'post_content' => '<!-- wp:paragraph --><p></p><!-- /wp:paragraph -->']),
+                    40 => new WP_Post(['ID' => 40, 'post_title' => 'Private Exec Wiki', 'post_status' => 'private', 'post_content' => '<p>Secret.</p>']),
+                    50 => new WP_Post(['ID' => 50, 'post_title' => 'Legacy Root', 'post_content' => '<p>Legacy body.</p>']),
+                ];
+                $GLOBALS['test_meta'] = [
+                    10 => ['_wp_mem_wiki_home' => true],
+                    20 => ['_wp_mem_wiki_home' => '1'],
+                    30 => ['_wp_mem_wiki_home' => true],
+                    40 => ['_wp_mem_wiki_home' => true],
+                ];
+                $GLOBALS['test_legacy_root'] = 50;
+                $GLOBALS['test_legacy_total'] = 0;
+                function get_current_user_id() { return $GLOBALS['test_user_id']; }
+                function user_can($uid, $cap, $id = 0) {
+                    if ($uid <= 0) return false;
+                    if ($cap === 'read') return true;
+                    if ($cap === 'read_post') {
+                        $post = $GLOBALS['test_posts'][(int) $id] ?? null;
+                        return $post && $post->post_status === 'publish';
+                    }
+                    return false;
+                }
+                function get_post($id) { return $GLOBALS['test_posts'][(int) $id] ?? null; }
+                function get_post_meta($id, $key, $single = false) { return $GLOBALS['test_meta'][(int) $id][$key] ?? ''; }
+                function wp_strip_all_tags($s) { return strip_tags((string) $s); }
+                function __($s) { return $s; }
+                class WP_Mem_Feature_38_Wiki {
+                    public static function get_root_page_id() { return $GLOBALS['test_legacy_root']; }
+                    public static function can_read_page($page, $user_id = 0) {
+                        $post = $page instanceof WP_Post ? $page : get_post((int) $page);
+                        return $post && $post->post_status === 'publish';
+                    }
+                    public static function build_index($root_id = 0, $user_id = 0) {
+                        return ['totalPages' => ((int) $root_id === 50) ? $GLOBALS['test_legacy_total'] : 0];
+                    }
+                    public static function get_readable_homes($user_id = 0) {
+                        return [
+                            ['id' => 10, 'title' => 'Engineering Handbook'],
+                            ['id' => 20, 'title' => 'Product Handbook'],
+                            ['id' => 30, 'title' => 'Blank Unfinished Wiki'],
+                            ['id' => 40, 'title' => 'Private Exec Wiki'],
+                            ['id' => 50, 'title' => 'Legacy Root'],
+                            ['id' => 10, 'title' => 'Engineering Handbook'],
+                        ];
+                    }
+                }
+                require $argv[2];
+                require $argv[1];
+                $docs = [$GLOBALS['test_posts'][10], $GLOBALS['test_posts'][20], $GLOBALS['test_posts'][21], $GLOBALS['test_posts'][30], $GLOBALS['test_posts'][50]];
+                $without_legacy_entries = wp_mem_tree_resolve_wiki_homes(2, $docs);
+                $GLOBALS['test_legacy_total'] = 2;
+                $with_legacy_entries = wp_mem_tree_resolve_wiki_homes(2, $docs);
+                echo json_encode([
+                    'withoutLegacyEntries' => $without_legacy_entries,
+                    'withLegacyEntries' => $with_legacy_entries,
+                ], JSON_THROW_ON_ERROR);
+                `,
+                treePhp,
+                commandsPhp,
+            ],
+            { encoding: 'utf8' }
+        )
+    );
+
+    // Blank home (30), restricted private home (40), and legacy root with 0 categorized pages (50) are excluded;
+    // authored home (10) and blank home with readable descendant (20) are included without duplicates.
+    assert.deepEqual(
+        viaSharedInterface.withoutLegacyEntries.map((h) => ({ id: h.id, title: h.title, kind: h.kind, route: h.route })),
+        [
+            { id: 10, title: 'Engineering Handbook', kind: 'home', route: { view: 'read', id: 10 } },
+            { id: 20, title: 'Product Handbook', kind: 'home', route: { view: 'read', id: 20 } },
+        ]
+    );
+    // Once legacy root has readable categorized entries, it appears alongside explicit homes as a legacy destination.
+    assert.deepEqual(
+        viaSharedInterface.withLegacyEntries.map((h) => ({ id: h.id, kind: h.kind, route: h.route })),
+        [
+            { id: 10, kind: 'home', route: { view: 'read', id: 10 } },
+            { id: 20, kind: 'home', route: { view: 'read', id: 20 } },
+            { id: 50, kind: 'legacy', route: { view: 'wiki', id: 0 } },
+        ]
+    );
+
+    // 2. Fallback path on main (without get_readable_homes()): handles explicit _wp_mem_wiki_home meta,
+    //    legacy root, renames, trash, undo, and restricted intermediate ancestors.
+    const viaFallback = JSON.parse(
+        execFileSync(
+            'php',
+            [
+                '-r',
+                `
+                define('ABSPATH', dirname($argv[1]) . '/');
+                define('WP_MEM_DOCUMENT_TYPES', ['page', 'post', 'wp_mem_record']);
+                class WP_Post {
+                    public int $ID;
+                    public string $post_type = 'page';
+                    public string $post_status = 'publish';
+                    public string $post_title = '';
+                    public string $post_content = '';
+                    public string $post_password = '';
+                    public int $post_parent = 0;
+                    public int $post_author = 1;
+                    public int $menu_order = 0;
+                    public function __construct(array $props) {
+                        foreach ($props as $k => $v) { $this->$k = $v; }
+                    }
+                }
+                $GLOBALS['test_posts'] = [
+                    100 => new WP_Post(['ID' => 100, 'post_title' => 'Alpha Wiki', 'post_content' => '<p>Authored intro.</p>']),
+                    200 => new WP_Post(['ID' => 200, 'post_title' => 'Hidden-Branch Blank Home', 'post_content' => '']),
+                    201 => new WP_Post(['ID' => 201, 'post_title' => 'Private Mid Folder', 'post_status' => 'private', 'post_parent' => 200]),
+                    202 => new WP_Post(['ID' => 202, 'post_title' => 'Directly Shared Leaf', 'post_parent' => 201, 'post_content' => '<p>Leaf.</p>']),
+                ];
+                $GLOBALS['test_meta'] = [
+                    100 => ['_wp_mem_wiki_home' => '1'],
+                    200 => ['_wp_mem_wiki_home' => '1'],
+                ];
+                function get_current_user_id() { return 3; }
+                function user_can($uid, $cap, $id = 0) {
+                    if ($cap === 'read') return $uid > 0;
+                    if ($cap === 'read_post') {
+                        $post = $GLOBALS['test_posts'][(int) $id] ?? null;
+                        return $post && $post->post_status === 'publish';
+                    }
+                    return false;
+                }
+                function get_post($id) { return $GLOBALS['test_posts'][(int) $id] ?? null; }
+                function get_post_meta($id, $key, $single = false) { return $GLOBALS['test_meta'][(int) $id][$key] ?? ''; }
+                function wp_strip_all_tags($s) { return strip_tags((string) $s); }
+                function __($s) { return $s; }
+                class WP_Mem_Feature_38_Wiki {
+                    public static function get_root_page_id() { return 0; }
+                    public static function can_read_page($page, $user_id = 0) {
+                        $post = $page instanceof WP_Post ? $page : get_post((int) $page);
+                        return $post && $post->post_status === 'publish';
+                    }
+                    public static function build_index($root_id = 0, $user_id = 0) { return ['totalPages' => 0]; }
+                }
+                require $argv[2];
+                require $argv[1];
+                $docs = [$GLOBALS['test_posts'][100], $GLOBALS['test_posts'][200], $GLOBALS['test_posts'][202]];
+                $initial = wp_mem_tree_resolve_wiki_homes(3, $docs);
+                // Rename reflects immediately.
+                $GLOBALS['test_posts'][100]->post_title = 'Alpha Handbook v2';
+                $renamed = wp_mem_tree_resolve_wiki_homes(3, $docs);
+                // Undo removes shortcut.
+                unset($GLOBALS['test_meta'][100]['_wp_mem_wiki_home']);
+                $undone = wp_mem_tree_resolve_wiki_homes(3, $docs);
+                echo json_encode(['initial' => $initial, 'renamed' => $renamed, 'undone' => $undone], JSON_THROW_ON_ERROR);
+                `,
+                treePhp,
+                commandsPhp,
+            ],
+            { encoding: 'utf8' }
+        )
+    );
+
+    // Blank home (200) whose only readable leaf sits under a restricted parent (201) stays hidden.
+    assert.deepEqual(
+        viaFallback.initial.map((h) => ({ id: h.id, title: h.title })),
+        [{ id: 100, title: 'Alpha Wiki' }]
+    );
+    assert.deepEqual(
+        viaFallback.renamed.map((h) => ({ id: h.id, title: h.title })),
+        [{ id: 100, title: 'Alpha Handbook v2' }]
+    );
+    assert.deepEqual(viaFallback.undone, []);
+});
