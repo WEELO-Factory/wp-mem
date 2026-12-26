@@ -850,6 +850,144 @@ function wp_mem_tree_serialize_pages( $documents, $document_ids, $user_id ) {
 }
 
 /**
+ * Determine whether a readable page has non-empty authored body content visible to the viewer (#496).
+ *
+ * Reuses viewer block filtering and the empty-body check from #446 so restricted embeds
+ * or empty editor paragraphs never make a blank page look like an authored handbook home.
+ *
+ * @param WP_Post|object $post    Readable page post.
+ * @param int            $user_id Viewer user ID.
+ * @return bool
+ */
+function wp_mem_tree_page_has_visible_content( $post, $user_id = 0 ) {
+	if ( ! is_object( $post ) ) {
+		return false;
+	}
+
+	$raw_body = isset( $post->post_content ) ? (string) $post->post_content : '';
+	if ( function_exists( 'wp_mem_permissions_filter_blocks_for_viewer' ) ) {
+		$raw_body = wp_mem_permissions_filter_blocks_for_viewer(
+			$raw_body,
+			(int) $user_id,
+			$post instanceof WP_Post ? $post : null
+		);
+	}
+
+	if ( function_exists( 'wp_mem_commands_is_empty_draft' ) ) {
+		return ! wp_mem_commands_is_empty_draft( 'draft', $raw_body );
+	}
+
+	$body = preg_replace( '~<!--\s*/?wp:paragraph\b.*?-->|</?(?:p|br)\b[^>]*>~is', '', $raw_body );
+	return null === $body
+		|| 1 !== preg_match( '/^[\s\x{200B}\x{FEFF}]*$/u', html_entity_decode( $body, ENT_QUOTES | ENT_HTML5, 'UTF-8' ) );
+}
+
+/**
+ * Deduplicate and normalize wiki home destination entries while preserving order (#496).
+ *
+ * Pure helper safe for isolated CLI unit testing.
+ *
+ * @param array<int, array<string, mixed>> $candidates Raw home entries.
+ * @return array<int, array{id: int, title: string, kind: string, route: array{view: string, id: int}}>
+ */
+function wp_mem_tree_normalize_wiki_homes( array $candidates ) {
+	$normalized = array();
+	$seen       = array();
+
+	foreach ( $candidates as $entry ) {
+		if ( ! is_array( $entry ) ) {
+			continue;
+		}
+		$id = isset( $entry['id'] ) ? (int) $entry['id'] : 0;
+		if ( $id <= 0 || isset( $seen[ $id ] ) ) {
+			continue;
+		}
+		$seen[ $id ] = true;
+		$title       = isset( $entry['title'] ) ? trim( (string) $entry['title'] ) : '';
+		if ( '' === $title ) {
+			$title = function_exists( '__' ) ? __( 'Untitled', 'wp-mem' ) : 'Untitled';
+		}
+		$kind  = ( 'legacy' === (string) ( $entry['kind'] ?? '' ) ) ? 'legacy' : 'home';
+		$route = 'legacy' === $kind
+			? array(
+				'view' => 'wiki',
+				'id'   => 0,
+			)
+			: array(
+				'view' => 'read',
+				'id'   => $id,
+			);
+
+		$normalized[] = array(
+			'id'    => $id,
+			'title' => $title,
+			'kind'  => $kind,
+			'route' => $route,
+		);
+	}
+
+	return $normalized;
+}
+
+/**
+ * Turn the viewer's readable homes into shortcuts. A handbook opens its
+ * authored page. A curated root opens the index and needs a listed page.
+ *
+ * @param int            $user_id   Viewer ID (defaults to the current user).
+ * @param WP_Post[]|null $documents Optional preloaded tree or index pages.
+ * @param array[]|null   $homes     Optional readable homes from the same viewer's wiki index.
+ * @return array<int, array{id: int, title: string, kind: string, route: array{view: string, id: int}}>
+ */
+function wp_mem_tree_resolve_wiki_homes( $user_id = 0, ?array $documents = null, ?array $homes = null ) {
+	$user_id = $user_id > 0 ? (int) $user_id : (int) get_current_user_id();
+	if ( $user_id <= 0 || ! class_exists( 'WP_Mem_Feature_38_Wiki' ) || ! user_can( $user_id, 'read' ) ) {
+		return array();
+	}
+
+	$homes      = $homes ?? WP_Mem_Feature_38_Wiki::get_readable_homes( $user_id );
+	$candidates = array();
+	$needs_page = array();
+	foreach ( $homes as $home ) {
+		$id   = (int) $home['id'];
+		$post = get_post( $id );
+		if ( ! wp_mem_tree_can_read_page( $post, $user_id ) ) {
+			continue;
+		}
+		$explicit          = WP_Mem_Feature_38_Wiki::is_explicit_home( $post );
+		$home['kind']      = $explicit ? 'home' : 'legacy';
+		$candidates[ $id ] = $home;
+		if ( ! $explicit || ! wp_mem_tree_page_has_visible_content( $post, $user_id ) ) {
+			$needs_page[ $id ] = true;
+		}
+	}
+
+	// Scan readable pages once instead of building a full index for every
+	// blank home. Use the same nearest-home and valid-section rules as Home.
+	if ( $needs_page ) {
+		$documents = $documents ?? wp_mem_tree_query_accessible_pages( $user_id )['documents'];
+		foreach ( $documents as $page ) {
+			if ( 'page' !== $page->post_type || ! $page->post_parent ) {
+				continue;
+			}
+			$home_id = WP_Mem_Feature_38_Wiki::get_owning_wiki_home_id( $page->ID );
+			if ( ! isset( $needs_page[ $home_id ] ) || ! wp_mem_tree_can_read_page( $page, $user_id ) || ! WP_Mem_Feature_38_Wiki::can_read_page( $page, $user_id ) ) {
+				continue;
+			}
+			if ( 'legacy' === $candidates[ $home_id ]['kind'] && null === WP_Mem_Feature_38_Wiki::resolve_page_section_for_home( $page->ID, $home_id ) ) {
+				continue;
+			}
+
+			unset( $needs_page[ $home_id ] );
+			if ( ! $needs_page ) {
+				break;
+			}
+		}
+	}
+
+	return wp_mem_tree_normalize_wiki_homes( array_diff_key( $candidates, $needs_page ) );
+}
+
+/**
  * GET /wp-mem/v1/tree — return accessible pages and reconciled per-user navigation state.
  *
  * @return WP_REST_Response
@@ -896,6 +1034,7 @@ function wp_mem_tree_rest_get() {
 			'pinItems'     => $resolved_pins['pinItems'],
 			'recents'      => $resolved['items'],
 			'lastPageId'   => $last_page_id,
+			'wikiHomes'    => wp_mem_tree_resolve_wiki_homes( $user_id, $documents ),
 			'sectionNotes' => array(
 				'personal' => wp_mem_tree_personal_section_note(),
 			),

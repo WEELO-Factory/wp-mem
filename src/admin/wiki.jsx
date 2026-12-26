@@ -248,7 +248,14 @@ export function Wiki() {
         return <Loading resource={index} />;
     }
 
-    const empty = wikiState.tab === 'home' ? wikiEmptyNotice(data, open) : null;
+    const empty =
+        wikiState.tab === 'home'
+            ? wikiEmptyNotice(data, open, {
+                  go: (view, id) => (view === 'read' ? openWikiPage(id) : app.go(view, id)),
+                  wikiHomes: tree.data?.wikiHomes ?? data.wikiHomes,
+                  canConfigure: canConfigureRoot,
+              })
+            : null;
     const pages = (tree.data?.pages || []).filter((item) => item.postType !== 'post');
     const rootOptions = [
         { label: '— Select root page —', value: '0' },
@@ -296,6 +303,7 @@ export function Wiki() {
                 section: '',
                 page: 1,
             });
+            app.emit('pages-changed');
             setFeedback('Wiki root updated.');
         } catch (error) {
             setFeedback(error.message || 'Could not update wiki root.');
@@ -316,6 +324,7 @@ export function Wiki() {
             if (result?.index) {
                 index.update(() => result.index);
             }
+            app.emit('pages-changed');
             setFeedback('Page section updated.');
         } catch (error) {
             setFeedback(error.message || 'Could not update page section.');
@@ -488,7 +497,10 @@ export function Wiki() {
                                 <WikiSectionsManager
                                     app={app}
                                     index={data}
-                                    onUpdated={(nextIndex) => index.update(() => nextIndex)}
+                                    onUpdated={(nextIndex) => {
+                                        index.update(() => nextIndex);
+                                        app.emit('pages-changed');
+                                    }}
                                     onFeedback={setFeedback}
                                 />
                             </Flex>

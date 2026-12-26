@@ -744,13 +744,13 @@ export function searchStatusMessage(state) {
 }
 
 /**
- * Map one server search-recovery suggestion to a valid, permission-checked workspace action (#385, #418).
+ * Map one server search-recovery suggestion to a valid, permission-checked workspace action (#385, #418, #496).
  *
  * Returns null for unrecognized or disallowed destinations so Search never renders unavailable actions.
  *
- * @param {{ id?: string } | null | undefined} suggestion
+ * @param {{ id?: string, label?: string, pageId?: number|string } | null | undefined} suggestion
  * @param {{ hasFilters?: boolean, hasQuery?: boolean, canCreate?: boolean, canBrowseDatabases?: boolean, canBrowseWiki?: boolean }} [options]
- * @returns {{ id: string, label: string } | null}
+ * @returns {{ id: string, label: string, view?: 'read', pageId?: number } | null}
  */
 export function mapSearchRecoverySuggestion(
     suggestion,
@@ -767,6 +767,21 @@ export function mapSearchRecoverySuggestion(
     }
 
     const id = typeof suggestion.id === 'string' ? suggestion.id.trim() : '';
+    if (id.startsWith('browse-wiki-home:')) {
+        if (!canBrowseWiki) {
+            return null;
+        }
+        const pageId = Number(suggestion.pageId ?? id.slice('browse-wiki-home:'.length));
+        if (!Number.isSafeInteger(pageId) || pageId <= 0) {
+            return null;
+        }
+        const label =
+            typeof suggestion.label === 'string' && suggestion.label.trim()
+                ? suggestion.label.trim()
+                : 'Open handbook';
+        return { id: `read:${pageId}`, view: 'read', pageId, label };
+    }
+
     switch (id) {
         case 'clear-filters':
             return hasFilters ? { id: 'clear-filters', label: 'Search without filters' } : null;
@@ -788,21 +803,22 @@ export function mapSearchRecoverySuggestion(
 }
 
 /**
- * Build permission-safe empty-search recovery options for workspace search (#385, #418, #457).
+ * Build permission-safe empty-search recovery options for workspace search (#385, #418, #457, #496).
  *
  * Uses permission-filtered server recovery suggestions when available, maps them to safe
  * workspace destinations without duplicates, omits Team Wiki browsing when no wiki pages
  * are accessible, and preserves local recovery when the server payload is unavailable.
  * Never discloses restricted titles or alters Quick capture / notifications.
  *
- * @param {{ query?: string, filters?: { type?: string, author?: number|string, from?: string, to?: string }, accessiblePages?: Array<{ id?: number|string } & Record<string, any>>, accessibleDatabases?: Array<{ id?: number|string } & Record<string, any>>, canCreate?: boolean, canBrowseDatabases?: boolean, canBrowseWiki?: boolean, workspaceEmpty?: boolean, serverRecovery?: { reason?: string, suggestions?: Array<{ id?: string }>, suggestedPages?: Array<{ id?: number|string } & Record<string, any>> } | null, existingActionIds?: Iterable<string> }} [input]
- * @returns {{ reason: 'workspace_empty'|'filters_active'|'query_no_match', message: string, actions: Array<{ id: string, label: string }>, suggestedPages: Array<Record<string, any>> }}
+ * @param {{ query?: string, filters?: { type?: string, author?: number|string, from?: string, to?: string }, accessiblePages?: Array<{ id?: number|string } & Record<string, any>>, accessibleDatabases?: Array<{ id?: number|string } & Record<string, any>>, wikiHomes?: Array<{ id?: number|string, title?: string, kind?: string }>, canCreate?: boolean, canBrowseDatabases?: boolean, canBrowseWiki?: boolean, workspaceEmpty?: boolean, serverRecovery?: { reason?: string, suggestions?: Array<{ id?: string, label?: string, pageId?: number|string }>, suggestedPages?: Array<{ id?: number|string } & Record<string, any>>, wikiHomes?: Array<{ id?: number|string, title?: string, kind?: string }> } | null, existingActionIds?: Iterable<string> }} [input]
+ * @returns {{ reason: 'workspace_empty'|'filters_active'|'query_no_match', message: string, actions: Array<{ id: string, label: string, view?: 'read', pageId?: number }>, suggestedPages: Array<Record<string, any>> }}
  */
 export function buildSearchRecovery({
     query = '',
     filters = {},
     accessiblePages = [],
     accessibleDatabases = [],
+    wikiHomes = [],
     canCreate = false,
     canBrowseDatabases = true,
     canBrowseWiki = true,
@@ -839,6 +855,7 @@ export function buildSearchRecovery({
     }
 
     const actions = [];
+    const wikiActionPageIds = new Set();
     const pushUnique = (action) => {
         if (!action || !action.id || seen.has(action.id)) {
             return;
@@ -858,7 +875,12 @@ export function buildSearchRecovery({
         };
         for (const suggestion of serverRecovery.suggestions) {
             const action = mapSearchRecoverySuggestion(suggestion, options);
-            if (action?.id === 'wiki') wikiAvailable = true;
+            if (action?.id === 'wiki' || action?.view === 'read') {
+                wikiAvailable = true;
+                if (action.pageId) {
+                    wikiActionPageIds.add(Number(action.pageId));
+                }
+            }
             pushUnique(action);
         }
     } else {
@@ -871,6 +893,21 @@ export function buildSearchRecovery({
         pushUnique({ id: 'home', label: 'Browse Home' });
         if (canBrowseDatabases && databases.length > 0) {
             pushUnique({ id: 'databases', label: 'Browse databases' });
+        }
+        if (canBrowseWiki && !empty && Array.isArray(wikiHomes) && wikiHomes.length > 0) {
+            for (const home of wikiHomes) {
+                const hid = Number(home?.id);
+                if (!Number.isSafeInteger(hid) || hid <= 0) continue;
+                if (home?.kind === 'legacy') {
+                    wikiAvailable = true;
+                    pushUnique({ id: 'wiki', label: 'Browse Team Wiki' });
+                } else {
+                    const title = typeof home?.title === 'string' && home.title.trim() ? home.title.trim() : '(Untitled)';
+                    wikiAvailable = true;
+                    wikiActionPageIds.add(hid);
+                    pushUnique({ id: `read:${hid}`, view: 'read', pageId: hid, label: `Open ${title}` });
+                }
+            }
         }
         if (canCreate) {
             pushUnique({ id: 'new', label: 'Start a new page' });
@@ -894,7 +931,10 @@ export function buildSearchRecovery({
         message += ' ' + wikiUnavailableGuidance;
     }
 
-    const suggestedPages = !empty && (normalizedQuery || hasFilters) ? pages.slice(0, 3) : [];
+    const suggestedPages =
+        !empty && (normalizedQuery || hasFilters)
+            ? pages.filter((p) => !wikiActionPageIds.has(Number(p.id))).slice(0, 3)
+            : [];
 
     return {
         reason,
@@ -1022,7 +1062,7 @@ export function buildHelpPageContext({ route = null, header = null, pageAccess =
  * Driven by includes/workspace-manifest.json via src/admin/shared.mjs so UI help
  * and the PHP MCP help ability stay identical.
  *
- * @param {{ canCreate?: boolean, canCreatePost?: boolean, canEditPages?: boolean, canSetAppearance?: boolean, modules?: string[], isMac?: boolean, platform?: 'mac'|'standard', pageContext?: { objectType?: 'page'|'post'|'record'|'database', isDatabase?: boolean, isRecord?: boolean, mode?: 'read'|'edit'|'create'|'view', canEdit?: boolean, canCreateRecord?: boolean, canDiscuss?: boolean, canShare?: boolean } | null }} [options]
+ * @param {{ canCreate?: boolean, canCreatePost?: boolean, canEditPages?: boolean, canSetAppearance?: boolean, hasAccessibleWiki?: boolean, modules?: string[], isMac?: boolean, platform?: 'mac'|'standard', pageContext?: { objectType?: 'page'|'post'|'record'|'database', isDatabase?: boolean, isRecord?: boolean, mode?: 'read'|'edit'|'create'|'view', canEdit?: boolean, canCreateRecord?: boolean, canDiscuss?: boolean, canShare?: boolean } | null }} [options]
  */
 export function buildHelpTopics(options = {}) {
     return buildSharedHelpTopics(options);
