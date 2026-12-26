@@ -47,8 +47,10 @@ import {
     pageRowParts,
     partitionPages,
     personalSectionNote,
+    reconcileTreeRefresh,
     sidebarRows,
     titleOf,
+    treeAccessDenied,
 } from './tree.mjs';
 import { COMPACT_BREAKPOINT, drawerState, preferenceKey } from './responsive.mjs';
 import { Workspace, useWorkspace, useResource, Loading, post } from './ui.jsx';
@@ -776,10 +778,32 @@ function Shell({ app, ready }) {
     const toggle = (event) => setDrawer((previous) => drawerState({ ...previous, event, compact: mq.matches }));
     const current = header.page?.id || (['read', 'edit'].includes(route.view) ? route.id : 0);
     const tree = useResource('/tree', revision);
+    const patchTree = (fields) => tree.updateLoaded((previous) => ({ data: { ...previous, ...fields } }));
     const collections = useResource('/databases', revision);
     const inbox = useResource(route.view === 'inbox' ? '/inbox' : '/inbox?summary=1', revision);
     const unread = inbox.data?.unread || 0;
     const View = destinations[route.view] || Home;
+
+    // Recheck grants on a wiki visit without unmounting the focused shortcut.
+    // Initial loads, explicit retries and page changes already request the tree.
+    useEffect(() => {
+        if (route.view !== 'wiki' || tree.pending || !tree.data) return;
+        const snapshot = tree.data;
+        const controller = new AbortController();
+        const { signal } = controller;
+        app.api('/tree', { signal }).then(
+            (response) => {
+                if (signal.aborted) return;
+                tree.updateLoaded((current) => ({ data: reconcileTreeRefresh(snapshot, current, response) }));
+            },
+            (error) => {
+                if (signal.aborted) return;
+                if (treeAccessDenied(error)) tree.updateLoaded(() => ({ error }));
+                else app.notice(error?.message || 'Could not refresh the sidebar.', 'error');
+            }
+        );
+        return () => controller.abort();
+    }, [app, route.view, route.generation, revision]);
 
     const toggleBranch = async (pageId, nextOpen) => {
         setTreeBusy(true);
@@ -792,7 +816,7 @@ function Shell({ app, ready }) {
                       ? previous
                       : [...previous, pageId]
             );
-            tree.update((previous) => ({ ...previous, ...response }));
+            patchTree(response);
         } catch (error) {
             app.notice(error.message, 'error');
         } finally {
@@ -804,7 +828,7 @@ function Shell({ app, ready }) {
     // Apply just the new destinations so an open document keeps its review draft.
     const syncWikiShortcuts = (index) => {
         if (Array.isArray(index?.wikiHomes)) {
-            tree.update((previous) => previous && { ...previous, wikiHomes: index.wikiHomes });
+            patchTree({ wikiHomes: index.wikiHomes });
         }
     };
 
@@ -812,7 +836,7 @@ function Shell({ app, ready }) {
         setTreeBusy(true);
         try {
             const response = await post(app, '/tree/pin', { pageId, pinned });
-            tree.update((previous) => ({ ...previous, ...response }));
+            patchTree(response);
         } catch (error) {
             app.notice(error.message, 'error');
         } finally {
@@ -849,8 +873,6 @@ function Shell({ app, ready }) {
             app.register(name, (next) => {
                 // A grant may have been revoked since the previous visit in this tab.
                 if (name === 'inbox') tree.retry();
-                // Keep the focused shortcut mounted until the new tree arrives.
-                if (name === 'wiki') tree.reload();
                 setRoute((previous) => ({ ...next, generation: (previous.generation || 0) + 1 }));
                 setHeader({
                     title: {
@@ -906,7 +928,7 @@ function Shell({ app, ready }) {
         let active = true;
         post(app, '/tree/visit', { pageId: current })
             .then((result) => {
-                if (active) tree.update((t) => ({ ...t, recents: result.recents }));
+                if (active) patchTree({ recents: result.recents });
             })
             .catch((e) => app.notice(e.message, 'error'));
         return () => {

@@ -15,9 +15,11 @@ import {
     recentPageLabel,
     reconcileRecents,
     recordRecentVisit,
+    reconcileTreeRefresh,
     setPinState,
     sharingLabel,
     sidebarRows,
+    treeAccessDenied,
     toggleBranchState,
 } from '../src/admin/tree.mjs';
 import { listRecentPages, recordPageVisit } from '../src/navigation/32.mjs';
@@ -812,6 +814,31 @@ check(
         2
     ],
 );
+
+test('#29 a delayed wiki refresh applies visibility changes and preserves newer sidebar writes (#496)', () => {
+    const snapshot = {
+        pages: [{ id: 8 }, { id: 9 }],
+        pins: [8], pinItems: [{ id: 8 }], expanded: [8], recents: [{ id: 8 }], wikiHomes: [{ id: 8 }],
+    };
+    const response = {
+        pages: [{ id: 9 }, { id: 12 }],
+        pins: [], pinItems: [], expanded: [], recents: [], wikiHomes: [{ id: 9 }],
+    };
+    assert.deepEqual(reconcileTreeRefresh(snapshot, snapshot, response), response);
+    // Saving a favorite must not prevent removals from the rest of the response.
+    const pin = { pins: [9], pinItems: [{ id: 9 }] };
+    assert.deepEqual(reconcileTreeRefresh(snapshot, { ...snapshot, ...pin }, response), { ...response, ...pin });
+    const saved = { ...pin, expanded: [9], recents: [{ id: 9 }], wikiHomes: [] };
+    assert.deepEqual(reconcileTreeRefresh(snapshot, { ...snapshot, ...saved }, response), { ...response, ...saved });
+    assert.deepEqual(response.wikiHomes, [{ id: 9 }]);
+});
+
+test('#29 temporary tree failures keep navigation available, revoked access clears it (#496)', () => {
+    assert.equal(treeAccessDenied(new TypeError('Network unavailable')), false);
+    assert.equal(treeAccessDenied({ data: { status: 503 } }), false);
+    assert.equal(treeAccessDenied({ data: { status: 403 } }), true);
+    assert.equal(treeAccessDenied({ status: 401 }), true);
+});
 
 test('#29 regrouping a focused handbook preserves its identity and respects focus outside the sidebar (#496)', () => {
     const body = {};

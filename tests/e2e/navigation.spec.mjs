@@ -14,6 +14,10 @@ function treeRow(page, title) {
     return page.locator('#wm-tree [data-wm-action="tree-open"]').filter({ hasText: new RegExp(`^${title}$`) });
 }
 
+function isTreeRequest(url) {
+    return (url.searchParams.get('rest_route') || url.pathname).endsWith('/wp-mem/v1/tree');
+}
+
 function adminIcon(slug) {
     return `svg[aria-hidden="true"] use[href="#wp-mem-icon-${slug}"]`;
 }
@@ -788,6 +792,30 @@ test('#31 pins and unpins favorites in order, opens from Favorites, and isolates
     await expect(sidebarPanel(editorPage, 'Favorites').locator('[data-wm-action^="read-"]')).toHaveText([
         'Q2 Roadmap',
     ]);
+
+    await test.step('A temporary wiki refresh failure preserves Favorites, but a denial clears them (#496)', async () => {
+        const failNextTree = (status, message) =>
+            editorPage.route(
+                isTreeRequest,
+                (route) => route.fulfill({ status, json: { code: 'tree_error', message, data: { status } } }),
+                { times: 1 }
+            );
+        await failNextTree(503, 'Sidebar temporarily unavailable.');
+        await editorPage.evaluate(() => { window.location.hash = '#/wiki'; });
+        await expect(editorPage.getByText('Sidebar temporarily unavailable.', { exact: true }).first()).toBeVisible();
+        await expect(sidebarPanel(editorPage, 'Favorites')).toContainText('Q2 Roadmap');
+        await expect(treeRow(editorPage, 'Team Handbook')).toBeVisible();
+
+        await editorPage.locator('#wm-sidebar [data-wm-action="home"]').click();
+        await failNextTree(403, 'Sidebar access denied.');
+        await editorPage.evaluate(() => { window.location.hash = '#/wiki'; });
+        const sidebar = editorPage.locator('#wm-sidebar');
+        await expect(sidebar).toContainText('Sidebar access denied.');
+        await expect(sidebar).not.toContainText('Q2 Roadmap');
+        await expect(sidebar).not.toContainText('Team Handbook');
+        await sidebar.getByRole('button', { name: 'Retry' }).click();
+        await expect(sidebarPanel(editorPage, 'Favorites')).toContainText('Q2 Roadmap');
+    });
 });
 
 test('#31 omits revoked and trashed pages from Favorites on reload while preserving accessible pins', async ({
@@ -3779,11 +3807,34 @@ test('#38 surfaces Team Wiki and document review badges in the workspace with la
     await site.open(page, 'home');
     const wikiShortcut = page.locator('#wm-sidebar [data-wm-action="wiki"]');
     await wikiShortcut.focus();
+    // Hold the real server snapshot until the user has expanded and pinned a page.
+    await site.createPage('New since opening Home');
+    const captured = Promise.withResolvers();
+    const release = Promise.withResolvers();
+    await page.route(isTreeRequest, async (route) => {
+        const response = await route.fetch();
+        captured.resolve();
+        await release.promise;
+        await route.fulfill({ response });
+    }, { times: 1 });
     await page.keyboard.press('Enter');
     await expect(page).toHaveURL(/#\/wiki$/);
     const wikiView = page.locator('[data-wp-mem-wiki-index]');
     await expect(wikiView.getByRole('heading', { name: 'Team Wiki', level: 1 })).toBeVisible();
     await expect(wikiShortcut).toBeFocused();
+    await captured.promise;
+    const favorite = sidebarPanel(page, 'Favorites').locator(`[data-wm-action="read-${guideId}"]`);
+    try {
+        await page.getByRole('button', { name: 'Expand Engineering Wiki' }).click();
+        await page.getByRole('button', { name: 'Add to favorites — Deployment Guide' }).click();
+        await expect(favorite).toBeVisible();
+    } finally {
+        release.resolve();
+    }
+    // The new page proves the delayed response was applied before checking the newer changes.
+    await expect(treeRow(page, 'New since opening Home')).toBeVisible();
+    await expect(favorite).toBeVisible();
+    await expect(treeRow(page, 'Deployment Guide')).toBeVisible();
 
     const guideRow = wikiView.locator(`[data-wp-mem-wiki-row="${guideId}"]`);
     const noteInput = guideRow.getByLabel(/Review note for Deployment Guide/);
@@ -4687,7 +4738,7 @@ test('#39 shows readable handbook shortcuts for one and two homes, integrates Fa
     await expect(focusShortcut).toBeVisible();
     let dropShortcut = false;
     await page.route(
-        (url) => decodeURIComponent(url.href).includes('/wp-mem/v1/tree') && !decodeURIComponent(url.href).includes('/tree/'),
+        isTreeRequest,
         async (route) => {
             const response = await route.fetch();
             if (!dropShortcut) {

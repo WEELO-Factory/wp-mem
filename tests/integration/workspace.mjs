@@ -175,6 +175,8 @@ const searchPayload = {
     authors: [],
 };
 let searchHandler = null;
+let treeHandler = null;
+let pinHandler = null;
 let wikiHomesState = [];
 let pinsState = [];
 let pinItemsState = [];
@@ -187,6 +189,8 @@ const fetch = async ({ path, method = 'GET', data, signal }) => {
         if (accountHandler) return accountHandler(data);
         return { appearance: data?.appearance || 'system' };
     }
+    if (route === '/wiki/index') return { rootPageId: 0, totalPages: 0, sections: {}, wikiHomes: wikiHomesState };
+    if (route === '/tree' && treeHandler) return treeHandler(signal);
     if (route === '/tree')
         return {
             pages,
@@ -200,6 +204,7 @@ const fetch = async ({ path, method = 'GET', data, signal }) => {
     if (route === '/tree/visit') return { recents: [{ id: 9, title: 'Review', isEmptyDraft: false }, recentPage, emptyDraftPage] };
     if (route === '/tree/expanded') return { expanded: [2] };
     if (route === '/tree/pin') {
+        if (pinHandler) return pinHandler();
         const pageId = Number(data?.pageId || 0);
         const pinned = Boolean(data?.pinned);
         if (pageId > 0) {
@@ -395,6 +400,47 @@ try {
     app.emit('pages-changed');
     await settle();
     assert.ok(document.activeElement === q('#wm-toggle'), 'Tree updates leave toolbar focus alone');
+
+    // Leaving the wiki cancels the read even when the transport ignores cancellation.
+    const obsoleteTree = Promise.withResolvers();
+    let treeSignal;
+    treeHandler = (signal) => {
+        treeSignal = signal;
+        return obsoleteTree.promise;
+    };
+    await app.go('wiki');
+    await settle();
+    assert.equal(treeSignal.aborted, false);
+    await app.go('home');
+    await settle();
+    assert.equal(treeSignal.aborted, true);
+    obsoleteTree.resolve({ pages: [] });
+    await settle();
+    const plansRow = '#wm-tree [data-wm-action="tree-open"][data-id="2"]';
+    assert(q(plansRow), 'A response from a previous wiki visit must not remove pages');
+
+    // A pin acknowledged after access was denied must not recreate the sidebar.
+    const deniedTree = Promise.withResolvers();
+    const latePin = Promise.withResolvers();
+    treeHandler = () => deniedTree.promise;
+    pinHandler = () => latePin.promise;
+    await app.go('wiki');
+    await settle();
+    q('#wm-tree [aria-label="Add to favorites — Plans"]').click();
+    await settle();
+    deniedTree.reject({ data: { status: 403 }, message: 'Sidebar access denied.' });
+    await settle();
+    assert.match(q('#wm-sidebar').textContent, /Sidebar access denied/);
+    latePin.resolve({ pins: [2], pinItems: [pages[0]] });
+    await settle();
+    assert.doesNotMatch(q('#wm-sidebar').textContent, /Plans/);
+    assert.match(q('#wm-sidebar').textContent, /Sidebar access denied/);
+    treeHandler = null;
+    pinHandler = null;
+    app.emit('pages-changed');
+    await app.go('home');
+    await settle();
+    assert(q(plansRow));
     assert(q('#wm-admin [data-wm-switch="native"] svg'));
     assert(q('#wm-admin [data-wm-action="appearance"] svg'));
     assert.equal(q('#wm-admin #wp-mem-appearance-control').textContent, '');

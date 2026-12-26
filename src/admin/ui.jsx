@@ -21,8 +21,7 @@ export function useResource(path, refresh = 0, delay = 0, keepPrevious = false) 
 // Command loaders run under the WordPress command palette's own React root.
 export function useRequest(app, path, refresh = 0, delay = 0, keepPrevious = false) {
     const [state, set] = useState({});
-    const [serial, setSerial] = useState(0);
-    const reload = () => setSerial((n) => n + 1);
+    const [serial, reload] = useState(0);
     useEffect(() => {
         if (!path) {
             set((previous) => (previous.path || previous.data || previous.error ? {} : previous));
@@ -51,12 +50,23 @@ export function useRequest(app, path, refresh = 0, delay = 0, keepPrevious = fal
     return {
         ...((state.path === path || keepPrevious) && path ? state : {}),
         pending: !path || state.path !== path || state.refresh !== refresh || state.serial !== serial,
-        reload,
         retry: () => {
             set({});
-            reload();
+            reload((n) => n + 1);
         },
         update: (change) => set((previous) => ({ path, refresh, serial, data: change(previous.data) })),
+        // Partial responses can only amend the loaded resource they started from.
+        // A retry or access denial invalidates outstanding writes to that snapshot.
+        updateLoaded: (change) =>
+            set((previous) => {
+                if (
+                    previous.path !== path ||
+                    previous.refresh !== refresh ||
+                    previous.serial !== serial ||
+                    previous.data === undefined
+                ) return previous;
+                return { path, refresh, serial, ...change(previous.data) };
+            }),
     };
 }
 

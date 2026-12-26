@@ -7,6 +7,21 @@
 export const personalSectionNote =
     'Unshared drafts and private items. Site Administrators and Editors can still access them through their WordPress role.';
 
+// Each successful sidebar write replaces only its own arrays. Compare their
+// identities with the start of the read so an older response cannot undo it.
+export function reconcileTreeRefresh(snapshot, current, response) {
+    const refreshed = { ...response };
+    for (const field of ['expanded', 'pins', 'pinItems', 'recents', 'wikiHomes']) {
+        if (current[field] !== snapshot[field]) refreshed[field] = current[field];
+    }
+    return refreshed;
+}
+
+export function treeAccessDenied(error) {
+    const status = Number(error?.data?.status ?? error?.status);
+    return status === 401 || status === 403;
+}
+
 // The Shared section also includes other authors' drafts visible through a WordPress role.
 export function sharingLabel(item, { detail = false } = {}) {
     if (item.status === 'private' && item.visibility === 'internal') return 'Internal';
