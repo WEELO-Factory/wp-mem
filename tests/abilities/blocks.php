@@ -980,6 +980,182 @@ mcp_denied(
 	403
 );
 wp_set_current_user( 1 );
+
+// Regression #491: search-link-targets finds Internal, Private, Draft, and granted pages,
+// enforces password locks, trash, revocation, public search isolation, many inaccessible
+// matches ordered before a readable one, and protects wider-audience labels/paths/counts.
+$prefix_internal = wp_insert_post(
+	array(
+		'post_type'    => 'page',
+		'post_status'  => 'private',
+		'post_title'   => 'Link491 Internal Guide',
+		'post_content' => '<!-- wp:paragraph --><p>Internal guide body.</p><!-- /wp:paragraph -->',
+		'post_author'  => 1,
+		'meta_input'   => array( '_wp_mem_audience' => 'internal' ),
+	),
+	true
+);
+$prefix_private = $blocks_make_page( 'Link491 Private Plan', '<!-- wp:paragraph --><p>Private plan body.</p><!-- /wp:paragraph -->', 'private', 1 );
+$prefix_draft   = $blocks_make_page( 'Link491 Draft Notes', '<!-- wp:paragraph --><p>Draft notes body.</p><!-- /wp:paragraph -->', 'draft', 1 );
+$prefix_locked  = wp_insert_post(
+	array(
+		'post_type'     => 'page',
+		'post_status'   => 'publish',
+		'post_title'    => 'Link491 Password Locked',
+		'post_content'  => '<!-- wp:paragraph --><p>Locked body.</p><!-- /wp:paragraph -->',
+		'post_author'   => 1,
+		'post_password' => 'secret491',
+		'meta_input'    => array( '_wp_mem_explicit_public' => '1' ),
+	),
+	true
+);
+$prefix_trashed = $blocks_make_page( 'Link491 Trashed Doc', '<!-- wp:paragraph --><p>Trashed body.</p><!-- /wp:paragraph -->', 'publish', 1 );
+wp_trash_post( $prefix_trashed );
+
+// Editor (user 2) finds Internal, Private, Draft, and Locked (can edit_post), excludes Trashed,
+// and receives ID-based URLs for non-public targets.
+wp_set_current_user( 2 );
+$ed_491     = mcp_call( 'search-link-targets', array( 'query' => 'Link491' ) );
+$ed_491_ids = array_column( $ed_491['pages'], 'id' );
+mcp_assert( in_array( $prefix_internal, $ed_491_ids, true ), '#491 editor finds Internal page via search-link-targets' );
+mcp_assert( in_array( $prefix_private, $ed_491_ids, true ), '#491 editor finds Private page via search-link-targets' );
+mcp_assert( in_array( $prefix_draft, $ed_491_ids, true ), '#491 editor finds Draft page via search-link-targets' );
+mcp_assert( ! in_array( $prefix_trashed, $ed_491_ids, true ), '#491 trashed page excluded from search-link-targets' );
+$ed_491_by_id = array_column( $ed_491['pages'], null, 'id' );
+mcp_assert( str_contains( $ed_491_by_id[ $prefix_internal ]['url'], 'page_id=' . $prefix_internal ), '#491 Internal target uses ID-based URL' );
+mcp_assert( str_contains( $ed_491_by_id[ $prefix_private ]['url'], 'page_id=' . $prefix_private ), '#491 Private target uses ID-based URL' );
+
+// Restricted subscriber (user 3) finds Internal page, hides Private, Draft, Password-locked, and Trashed.
+wp_set_current_user( 3 );
+$rd_491     = mcp_call( 'search-link-targets', array( 'query' => 'Link491' ) );
+$rd_491_ids = array_column( $rd_491['pages'], 'id' );
+mcp_assert( in_array( $prefix_internal, $rd_491_ids, true ), '#491 site member finds Internal page via search-link-targets' );
+mcp_assert( ! in_array( $prefix_private, $rd_491_ids, true ), '#491 restricted reader cannot see Private page in search-link-targets' );
+mcp_assert( ! in_array( $prefix_draft, $rd_491_ids, true ), '#491 restricted reader cannot see Draft page in search-link-targets' );
+mcp_assert( ! in_array( $prefix_locked, $rd_491_ids, true ), '#491 restricted reader cannot see password-locked page in search-link-targets' );
+mcp_assert( ! in_array( $prefix_trashed, $rd_491_ids, true ), '#491 restricted reader cannot see trashed page in search-link-targets' );
+
+// Individual grant exposes Private + Draft targets; revocation hides them again immediately.
+wp_set_current_user( 1 );
+wp_mem_sharing_save_grants(
+	$prefix_private,
+	array(
+		array( 'id' => 'grt_491_priv', 'page_id' => $prefix_private, 'user_id' => 3, 'level' => 'view', 'created_at' => time(), 'revoked_at' => 0 ),
+	)
+);
+wp_mem_sharing_save_grants(
+	$prefix_draft,
+	array(
+		array( 'id' => 'grt_491_draft', 'page_id' => $prefix_draft, 'user_id' => 3, 'level' => 'view', 'created_at' => time(), 'revoked_at' => 0 ),
+	)
+);
+wp_set_current_user( 3 );
+$rd_491_granted     = mcp_call( 'search-link-targets', array( 'query' => 'Link491' ) );
+$rd_491_granted_ids = array_column( $rd_491_granted['pages'], 'id' );
+mcp_assert( in_array( $prefix_private, $rd_491_granted_ids, true ), '#491 granted Private page appears in search-link-targets' );
+mcp_assert( in_array( $prefix_draft, $rd_491_granted_ids, true ), '#491 granted Draft page appears in search-link-targets' );
+
+wp_set_current_user( 1 );
+wp_mem_sharing_save_grants( $prefix_private, array() );
+wp_mem_sharing_save_grants( $prefix_draft, array() );
+wp_set_current_user( 3 );
+$rd_491_revoked     = mcp_call( 'search-link-targets', array( 'query' => 'Link491' ) );
+$rd_491_revoked_ids = array_column( $rd_491_revoked['pages'], 'id' );
+mcp_assert( ! in_array( $prefix_private, $rd_491_revoked_ids, true ), '#491 revoked Private page hidden from search-link-targets' );
+mcp_assert( ! in_array( $prefix_draft, $rd_491_revoked_ids, true ), '#491 revoked Draft page hidden from search-link-targets' );
+
+// Verify public /wp/v2/search is NOT broadened and /wp-mem/v1/link-targets requires auth.
+wp_set_current_user( 0 );
+$pub_search_req = new WP_REST_Request( 'GET', '/wp/v2/search' );
+$pub_search_req->set_param( 'search', 'Link491' );
+$pub_search_req->set_param( 'type', 'post' );
+$pub_search_res  = rest_do_request( $pub_search_req );
+$pub_search_ids  = is_array( $pub_search_res->get_data() ) ? array_column( $pub_search_res->get_data(), 'id' ) : array();
+mcp_assert( ! in_array( $prefix_internal, $pub_search_ids, true ), '#491 public /wp/v2/search never exposes Internal pages' );
+mcp_assert( ! in_array( $prefix_private, $pub_search_ids, true ), '#491 public /wp/v2/search never exposes Private pages' );
+mcp_assert( ! in_array( $prefix_draft, $pub_search_ids, true ), '#491 public /wp/v2/search never exposes Draft pages' );
+
+$anon_targets_req = new WP_REST_Request( 'GET', '/wp-mem/v1/link-targets' );
+$anon_targets_req->set_param( 'search', 'Link491' );
+$anon_targets_res = rest_do_request( $anon_targets_req );
+mcp_assert( 401 === $anon_targets_res->get_status(), '#491 unauthenticated /wp-mem/v1/link-targets returns 401' );
+
+// Verify many inaccessible matches (> 100 batch size) ordered before a readable match still surface the readable match.
+wp_set_current_user( 1 );
+for ( $i = 1; $i <= 110; $i++ ) {
+	$blocks_make_page( sprintf( 'A%03d Flood491 Secret', $i ), '<!-- wp:paragraph --><p>Hidden.</p><!-- /wp:paragraph -->', 'private', 1 );
+}
+$flood_readable = wp_insert_post(
+	array(
+		'post_type'    => 'page',
+		'post_status'  => 'private',
+		'post_title'   => 'Z999 Flood491 Readable',
+		'post_content' => '<!-- wp:paragraph --><p>Readable internal page.</p><!-- /wp:paragraph -->',
+		'post_author'  => 1,
+		'meta_input'   => array( '_wp_mem_audience' => 'internal' ),
+	),
+	true
+);
+wp_set_current_user( 3 );
+$flood_res = mcp_call( 'search-link-targets', array( 'query' => 'Flood491', 'limit' => 5 ) );
+mcp_assert( 1 === $flood_res['count'] && array( $flood_readable ) === array_column( $flood_res['pages'], 'id' ), '#491 search-link-targets finds readable match after 110 inaccessible matches without leaking count' );
+
+// Verify wider-audience source protects generated labels, paths, backlinks, and Related pages with no wiki configured.
+wp_set_current_user( 1 );
+$pub_491_src = $blocks_make_page(
+	'Public 491 Hub',
+	sprintf(
+		'<!-- wp:paragraph --><p>See <a href="%1$s" data-type="page" data-id="%2$d">Link491 Private Plan</a> and <a href="%3$s" data-type="page" data-id="%4$d">Link491 Internal Guide</a> plus custom pointer.</p><!-- /wp:paragraph -->',
+		esc_url( add_query_arg( 'page_id', $prefix_private, home_url( '/' ) ) ),
+		$prefix_private,
+		esc_url( add_query_arg( 'page_id', $prefix_internal, home_url( '/' ) ) ),
+		$prefix_internal
+	),
+	'publish',
+	1
+);
+$pub_491_raw = get_post( $pub_491_src )->post_content;
+mcp_assert( ! str_contains( $pub_491_raw, 'Link491 Private Plan' ), '#491 wider-audience public source does not persist restricted target generated title' );
+mcp_assert( ! str_contains( $pub_491_raw, 'Link491 Internal Guide' ), '#491 wider-audience public source does not persist internal target generated title' );
+
+$pub_491_blocks = mcp_call( 'get-document-blocks', array( 'pageId' => $pub_491_src ) );
+mcp_call(
+	'format-inline-text',
+	array(
+		'pageId'       => $pub_491_src,
+		'blockRef'     => $pub_491_blocks['blocks'][0]['blockRef'],
+		'action'       => 'add',
+		'format'       => 'link',
+		'text'         => 'custom pointer',
+		'targetPageId' => $prefix_private,
+		'version'      => $pub_491_blocks['version'],
+	)
+);
+
+// Admin sees live titles, links, and both targets in Related pages, plus deduplicated backlink on private/internal targets.
+$admin_491_doc = mcp_call( 'get-document', array( 'pageId' => $pub_491_src ) );
+mcp_assert( str_contains( $admin_491_doc['html'], 'Link491 Private Plan' ), '#491 authorized editor sees live Private target title on render' );
+mcp_assert( str_contains( $admin_491_doc['html'], 'Link491 Internal Guide' ), '#491 authorized editor sees live Internal target title on render' );
+mcp_assert( str_contains( $admin_491_doc['html'], 'custom pointer' ), '#491 custom link text preserved' );
+$admin_491_bl = mcp_call( 'get-backlinks', array( 'pageId' => $prefix_private ) );
+mcp_assert( 1 === $admin_491_bl['count'] && array( $pub_491_src ) === array_column( $admin_491_bl['backlinks'], 'id' ), '#491 deduplicated backlink indexed on Private target with no wiki' );
+
+// Reader sees Internal target live title + link + Related page, but NEVER Private target title, href, or Related page.
+wp_set_current_user( 3 );
+$reader_491_doc = mcp_call( 'get-document', array( 'pageId' => $pub_491_src ) );
+mcp_assert( str_contains( $reader_491_doc['html'], 'Link491 Internal Guide' ), '#491 site member sees live Internal target title on render' );
+mcp_assert( ! str_contains( $reader_491_doc['html'], 'Link491 Private Plan' ), '#491 restricted reader never sees Private target generated title' );
+mcp_assert( ! str_contains( $reader_491_doc['html'], 'page_id=' . $prefix_private ), '#491 restricted reader never receives href to unreadable Private target' );
+mcp_assert( str_contains( $reader_491_doc['html'], 'custom pointer' ), '#491 custom prose kept without href for unauthorized reader' );
+$reader_491_rel_ids = array_column( $reader_491_doc['relatedPages'] ?? array(), 'id' );
+mcp_assert( in_array( $prefix_internal, $reader_491_rel_ids, true ), '#491 site member sees Internal target in relatedPages' );
+mcp_assert( ! in_array( $prefix_private, $reader_491_rel_ids, true ), '#491 restricted reader never sees Private target in relatedPages' );
+mcp_denied( 'get-document', array( 'pageId' => $prefix_private ), 403 );
+mcp_denied( 'get-backlinks', array( 'pageId' => $prefix_private ), 403 );
+$reader_int_bl = mcp_call( 'get-backlinks', array( 'pageId' => $prefix_internal ) );
+mcp_assert( 1 === $reader_int_bl['count'] && array( $pub_491_src ) === array_column( $reader_int_bl['backlinks'], 'id' ), '#491 site member sees backlink on Internal target with no wiki' );
+
+wp_set_current_user( 1 );
 mcp_feature( 24 );
 
 // ============================================================================

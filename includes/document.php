@@ -687,7 +687,8 @@ function wp_mem_document_allowed_html() {
 		'span'       => array_merge(
 			$common_attrs,
 			array(
-				'aria-hidden' => true,
+				'aria-hidden'   => true,
+				'aria-disabled' => true,
 			)
 		),
 		'cite'       => $common_attrs,

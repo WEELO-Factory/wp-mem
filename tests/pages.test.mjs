@@ -2007,3 +2007,190 @@ check(
         { pageId: 622, title: 'Shared Private Notes', path: '/ops/shared-private-notes' },
     ],
 );
+
+// #24 – Regression #491: internal, private, draft, granted, password-locked, revoked, and many inaccessible matches before a readable one
+check(
+    24,
+    'searchLinkTargets',
+    'Link target search returns readable Public, Internal, and granted pages for a site member, excludes locked/revoked/trashed pages, and finds a readable match ordered after more than 100 inaccessible matches.',
+    {
+        pages: [
+            ...Array.from({ length: 110 }, (_, i) => ({
+                id: 7000 + i,
+                title: `A${String(i).padStart(3, '0')} Scope Secret`,
+                path: `/private/a${i}`,
+                status: 'private',
+                visibility: 'private',
+                authorId: 'alice',
+                allowedUserIds: [],
+            })),
+            {
+                id: 7201,
+                title: 'Scope Internal Guide',
+                path: '/docs/scope-internal-guide',
+                status: 'private',
+                visibility: 'internal',
+                authorId: 'alice',
+                allowedUserIds: [],
+            },
+            {
+                id: 7202,
+                title: 'Scope Locked Public',
+                path: '/docs/scope-locked-public',
+                status: 'published',
+                visibility: 'public',
+                passwordProtected: true,
+                authorId: 'alice',
+                allowedUserIds: [],
+            },
+            {
+                id: 7203,
+                title: 'Scope Granted Draft',
+                path: '/docs/scope-granted-draft',
+                status: 'draft',
+                visibility: 'private',
+                authorId: 'alice',
+                grants: [{ userId: 'clara', level: 'read', revoked: false }],
+            },
+            {
+                id: 7204,
+                title: 'Scope Revoked Private',
+                path: '/docs/scope-revoked-private',
+                status: 'private',
+                visibility: 'private',
+                authorId: 'alice',
+                grants: [{ userId: 'clara', level: 'read', revoked: true }],
+            },
+            {
+                id: 7205,
+                title: 'Scope Trashed Page',
+                path: '/docs/scope-trashed-page',
+                status: 'trash',
+                visibility: 'public',
+                authorId: 'alice',
+            },
+            {
+                id: 7206,
+                title: 'Z999 Scope Public',
+                path: '/docs/z999-scope-public',
+                status: 'published',
+                visibility: 'public',
+                authorId: 'alice',
+            },
+        ],
+        query: 'Scope',
+        limit: 10,
+        viewer: { id: 'clara', role: 'reader' },
+    },
+    [
+        { id: 7203, title: 'Scope Granted Draft', path: '/docs/scope-granted-draft', status: 'draft' },
+        { id: 7201, title: 'Scope Internal Guide', path: '/docs/scope-internal-guide', status: 'private' },
+        { id: 7206, title: 'Z999 Scope Public', path: '/docs/z999-scope-public', status: 'published' },
+    ],
+);
+
+check(
+    24,
+    'searchLinkTargets',
+    'A page-only guest cannot discover Internal pages without an explicit grant.',
+    {
+        pages: [
+            {
+                id: 7301,
+                title: 'Scope Internal Guide',
+                path: '/docs/scope-internal-guide',
+                status: 'private',
+                visibility: 'internal',
+                authorId: 'alice',
+            },
+            {
+                id: 7302,
+                title: 'Scope Guest Granted',
+                path: '/docs/scope-guest-granted',
+                status: 'private',
+                visibility: 'private',
+                authorId: 'alice',
+                grants: [{ userId: 'guest-1', level: 'read', revoked: false }],
+            },
+        ],
+        query: 'Scope',
+        viewer: { id: 'guest-1', role: 'reader', accountScope: 'guest' },
+    },
+    [
+        { id: 7302, title: 'Scope Guest Granted', path: '/docs/scope-guest-granted', status: 'private' },
+    ],
+);
+
+// #25 – Regression #491: internal page references visible to site members and hidden from scoped guests
+check(
+    25,
+    'resolvePageReferences',
+    'Standalone reference to an Internal page resolves for a site member and is omitted for an ungranted page-only guest.',
+    {
+        blocks: [{ id: 'blk-int', type: 'page-link', targetPageId: 7401, label: 'Restricted page' }],
+        pages: [
+            {
+                id: 7401,
+                title: 'Internal Handbook',
+                path: '/docs/internal-handbook',
+                status: 'private',
+                visibility: 'internal',
+                authorId: 'alice',
+            },
+        ],
+        viewer: { id: 'clara', role: 'reader' },
+    },
+    [
+        {
+            blockId: 'blk-int',
+            blockType: 'page-link',
+            targetPageId: 7401,
+            label: 'Internal Handbook',
+            href: '/docs/internal-handbook',
+            tabIndex: 0,
+        },
+    ],
+);
+
+// #26 – Regression #491: Internal citing page appears in backlinks for site member and stays hidden from ungranted page-only guest
+check(
+    26,
+    'getBacklinks',
+    'Backlinks include an Internal citing page for a site member and deduplicate repeated references.',
+    {
+        targetPageId: 7501,
+        pages: [
+            {
+                id: 7501,
+                title: 'Shared Target',
+                path: '/docs/shared-target',
+                status: 'published',
+                visibility: 'public',
+                authorId: 'alice',
+                blocks: [],
+            },
+            {
+                id: 7502,
+                title: 'Internal Referrer',
+                path: '/docs/internal-referrer',
+                status: 'private',
+                visibility: 'internal',
+                authorId: 'alice',
+                blocks: [
+                    {
+                        id: 'b-1',
+                        type: 'paragraph',
+                        segments: [
+                            { type: 'link', text: 'First link', href: '/?page_id=7501' },
+                            { type: 'link', text: 'Second link', href: '/docs/shared-target' },
+                        ],
+                    },
+                ],
+            },
+        ],
+        viewer: { id: 'clara', role: 'reader' },
+    },
+    [
+        { pageId: 7502, title: 'Internal Referrer', path: '/docs/internal-referrer' },
+    ],
+);
