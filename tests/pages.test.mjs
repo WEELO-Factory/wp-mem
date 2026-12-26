@@ -2239,6 +2239,40 @@ test('#24 a bare target slug is masked while custom prose mentioning it stays re
     assert.equal(rendered.replace(/<[^>]+>/g, ''), 'Restricted page Compare /budget-491 options');
 });
 
+test('#24 an unclosed private link masks the entire label across inline markup (#491)', () => {
+    const open = '<a data-type="page" data-id="7">';
+    const labels = [
+        '<span>Budget <em>plan</em></span>',
+        '<strong>Budget</strong> plan',
+        'Budget <strong title="a > b">plan</strong>',
+        '<em>Budget</em> <b>plan</b>',
+        '<strong>Budget plan',
+        '<span></span><!--editor marker-->Budget plan',
+        '<img src="keep.jpg" alt="">Budget plan',
+        '<br>budget-491',
+        'budget-<em>491</em>',
+        'Budget<br>plan',
+        'Budget\nplan',
+        'Bud<!--marker-->get plan',
+    ];
+    const source = labels.map(label => `<p>${open}${label} <em>Keep</em></p>`).join('');
+    const rendered = renderPrivateLinkAsVisitor(source);
+    assert.deepEqual(
+        rendered.match(/<p>.*?<\/p>/gs).map(p => p.replace(/<[^>]*>/g, '')),
+        labels.map(() => 'Restricted page Keep')
+    );
+    assert.equal(rendered.match(/<em>Keep<\/em>/g).length, labels.length);
+    assert.ok(rendered.includes('<img src="keep.jpg" alt="">'));
+    const later = renderPrivateLinkAsVisitor(`${open}<strong>Budget</strong> plan and more`);
+    assert.equal(later.replace(/<[^>]+>/g, ''), 'Restricted page and more');
+    const punctuation = renderPrivateLinkAsVisitor(`${open}<strong>Budget</strong> plan. More text`);
+    assert.equal(punctuation.replace(/<[^>]+>/g, ''), 'Restricted page. More text');
+    const crossing = renderPrivateLinkAsVisitor(`${open}Budget <em>plan, more text</em></p>`);
+    assert.ok(crossing.endsWith('Restricted page</span><em>, more text</em></p>'));
+    const prose = renderPrivateLinkAsVisitor(`${open}<em>See <strong>this</strong> note</em></p>`);
+    assert.ok(prose.endsWith('<em>See <strong>this</strong> note</em></span></p>'));
+});
+
 // #24 – Regression #491: block editor script (assets/features/24.js) mixed merge, fallback vs empty/denial, exclusions, counts, and AbortSignal
 function loadFeature24EditorScript({ sourcePostId = 42 } = {}) {
     const source = readFileSync(new URL('../assets/features/24.js', import.meta.url), 'utf8');

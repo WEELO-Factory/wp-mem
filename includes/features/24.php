@@ -60,6 +60,13 @@ if ( class_exists( 'WP_HTML_Tag_Processor' ) && ! class_exists( 'WP_Mem_Feature_
 				$tag       = strtoupper( (string) $this->get_tag() );
 				$is_closer = $this->is_tag_closer();
 
+				if ( 'A' !== $tag && null !== $open_anchor && ! isset( $open_anchor['limit'] ) ) {
+					$span = $this->current_token_span();
+					if ( null !== $span ) {
+						wp_mem_feature_24_track_label_tag( $open_anchor, strtolower( $tag ), $is_closer, $span['start'], $span['start'] + $span['length'] );
+					}
+				}
+
 				if ( 'ASIDE' === $tag ) {
 					if ( ! $is_closer ) {
 						if ( $backlinks_depth > 0 || true === $this->has_class( 'wp-mem-backlinks' ) ) {
@@ -71,7 +78,7 @@ if ( class_exists( 'WP_HTML_Tag_Processor' ) && ! class_exists( 'WP_Mem_Feature_
 					continue;
 				}
 
-				if ( $backlinks_depth > 0 || ( 'A' !== $tag && null === $open_anchor ) ) {
+				if ( $backlinks_depth > 0 || 'A' !== $tag ) {
 					continue;
 				}
 
@@ -79,14 +86,10 @@ if ( class_exists( 'WP_HTML_Tag_Processor' ) && ! class_exists( 'WP_Mem_Feature_
 				if ( null === $span ) {
 					continue;
 				}
-				if ( 'A' !== $tag ) {
-					wp_mem_feature_24_track_label_wrapper( $this->html, $open_anchor, strtolower( $tag ), $is_closer, $span['start'], $span['start'] + $span['length'] );
-					continue;
-				}
 
 				if ( ! $is_closer ) {
 					if ( null !== $open_anchor ) {
-						$anchors[] = wp_mem_feature_24_unclosed_anchor( $this->html, $open_anchor );
+						$anchors[] = wp_mem_feature_24_unclosed_anchor( $this->html, $open_anchor, $span['start'] );
 					}
 
 					$attrs = array();
@@ -103,6 +106,7 @@ if ( class_exists( 'WP_HTML_Tag_Processor' ) && ! class_exists( 'WP_Mem_Feature_
 						'attrs'      => $attrs,
 					);
 				} elseif ( null !== $open_anchor ) {
+					unset( $open_anchor['inline'], $open_anchor['limit'] );
 					$open_anchor['close_start'] = $span['start'];
 					$open_anchor['close_end']   = $span['start'] + $span['length'];
 					$anchors[]                  = $open_anchor;
@@ -111,7 +115,7 @@ if ( class_exists( 'WP_HTML_Tag_Processor' ) && ! class_exists( 'WP_Mem_Feature_
 			}
 
 			if ( null !== $open_anchor ) {
-				$anchors[] = wp_mem_feature_24_unclosed_anchor( $this->html, $open_anchor );
+				$anchors[] = wp_mem_feature_24_unclosed_anchor( $this->html, $open_anchor, strlen( $this->html ) );
 			}
 
 			return $anchors;
@@ -528,55 +532,143 @@ if ( ! function_exists( 'wp_mem_feature_24_parse_anchor_attrs' ) ) {
 	}
 }
 
-if ( ! function_exists( 'wp_mem_feature_24_track_label_wrapper' ) ) {
+if ( ! function_exists( 'wp_mem_feature_24_track_label_tag' ) ) {
 	/**
-	 * Remember a label wrapped in inline formatting, e.g. <a><strong>Title</strong>.
-	 * Use the scanner's tag spans so quoted attributes do not affect the boundary.
-	 * An explicit </a> always takes precedence over this recovery hint.
+	 * Keep inline tag offsets for missing-end-tag recovery only. Never search
+	 * for a label in another block, even when there is no later link.
 	 *
-	 * @param string $html      Original HTML.
 	 * @param array  $anchor    Currently open anchor.
 	 * @param string $tag       Lowercase tag name.
 	 * @param bool   $is_closer Whether the tag closes an element.
 	 * @param int    $start     Tag start offset.
 	 * @param int    $end       Offset immediately after the tag.
 	 */
-	function wp_mem_feature_24_track_label_wrapper( $html, &$anchor, $tag, $is_closer, $start, $end ) {
-		$previous = $anchor['wrapper_end'] ?? $anchor['open_end'];
-		if ( ! $is_closer && $start === $previous + strspn( $html, " \t\r\n", $previous )
-			&& in_array( $tag, array( 'strong', 'b', 'em', 'i', 'u', 's', 'span', 'code', 'mark', 'small', 'sub', 'sup', 'del', 'ins' ), true ) ) {
-			$anchor['wrappers'][]  = $tag;
-			$anchor['wrapper_end'] = $end;
+	function wp_mem_feature_24_track_label_tag( &$anchor, $tag, $is_closer, $start, $end ) {
+		static $blocks = array(
+			'address', 'article', 'aside', 'blockquote', 'details', 'div', 'dl', 'dt', 'dd', 'fieldset', 'figure',
+			'figcaption', 'footer', 'form', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'header', 'hr', 'li', 'main', 'nav',
+			'ol', 'p', 'pre', 'script', 'section', 'style', 'summary', 'table', 'td', 'th', 'tr', 'ul',
+		);
+		if ( in_array( $tag, $blocks, true ) ) {
+			$anchor['limit'] = $start;
 			return;
 		}
-
-		if ( $is_closer && ! empty( $anchor['wrappers'] ) && $tag === array_pop( $anchor['wrappers'] ) ) {
-			if ( ! empty( $anchor['wrappers'] ) ) {
-				return;
-			}
-			$anchor['label_end'] = $end;
-		}
-		unset( $anchor['wrappers'], $anchor['wrapper_end'] );
+		$anchor['inline'][] = array( $start, $end, $tag, $is_closer );
 	}
 }
 
 if ( ! function_exists( 'wp_mem_feature_24_unclosed_anchor' ) ) {
 	/**
-	 * Recover only the adjacent label when another link or EOF arrives before </a>.
-	 * Keep trailing whitespace, block delimiters and later markup outside the rewrite.
+	 * Locate the complete visible label across inline tags, without absorbing
+	 * following content. Map visible text lengths back to original byte offsets
+	 * so the longest matching title or slug wins over its first formatted part.
 	 *
 	 * @param string $html   Original HTML.
-	 * @param array  $anchor Opening tag span and attributes.
+	 * @param array  $anchor Opening tag span, attributes and inline tag spans.
+	 * @param int    $limit  Start of the next link or end of the document.
 	 * @return array Anchor with a zero-width closing span.
 	 */
-	function wp_mem_feature_24_unclosed_anchor( $html, $anchor ) {
-		$end = $anchor['label_end'] ?? null;
-		if ( null === $end ) {
-			$start  = $anchor['open_end'] + strspn( $html, " \t\r\n", $anchor['open_end'] );
-			$length = strcspn( $html, "<\r\n", $start );
-			$end    = $length ? $start + strlen( rtrim( substr( $html, $start, $length ) ) ) : $anchor['open_end'];
+	function wp_mem_feature_24_unclosed_anchor( $html, $anchor, $limit ) {
+		$limit    = $anchor['limit'] ?? $limit;
+		$tags     = $anchor['inline'] ?? array();
+		$tags[]   = array( $limit, $limit, '', false );
+		$cursor   = $anchor['open_end'];
+		$plain    = '';
+		$space    = false;
+		$ends     = array();
+		$markup   = array();
+		$stack    = array();
+		$fallback = null;
+
+		foreach ( $tags as list( $start, $end, $tag, $closing ) ) {
+			// Both tag scanners skip comments. Ignore inline comments but stop
+			// at Gutenberg delimiters, including those between freeform blocks.
+			$text  = substr( $html, $cursor, $start - $cursor );
+			$parts = preg_split( '/(<!--.*?-->|[\s\x{a0}]+|&(?:nbsp|#160|#xa0);|[.,!?;:]+(?=\s|$))/isu', $text, -1, PREG_SPLIT_DELIM_CAPTURE | PREG_SPLIT_OFFSET_CAPTURE | PREG_SPLIT_NO_EMPTY );
+			foreach ( $parts as list( $part, $offset ) ) {
+				if ( str_starts_with( $part, '<!--' ) ) {
+					if ( preg_match( '~^<!--\s*/?wp:~', $part ) ) {
+						break 2;
+					}
+					continue;
+				}
+
+				$decoded = html_entity_decode( $part, ENT_QUOTES | ENT_HTML5, 'UTF-8' );
+				if ( '' === trim( $decoded ) || "\xc2\xa0" === $decoded ) {
+					$space = true;
+					continue;
+				}
+
+				$plain                  .= $space && '' !== $plain ? ' ' . $decoded : $decoded;
+				$space                   = false;
+				$ends[ strlen( $plain ) ] = $cursor + $offset + strlen( $part );
+			}
+			if ( null === $fallback && ! $stack && $ends ) {
+				$fallback = end( $ends );
+			}
+
+			if ( $closing ) {
+				// A closing tag for an element outside the link belongs to the caller.
+				$wrapper = array_pop( $stack );
+				if ( ! $wrapper || $wrapper['tag'] !== $tag ) {
+					break;
+				}
+				if ( strlen( $plain ) > $wrapper['length'] ) {
+					$ends[ strlen( $plain ) ] = $end;
+					$markup[ $wrapper['start'] ] = array( $start, $wrapper['html'] );
+				}
+			} elseif ( 'img' === $tag ) {
+				$markup[ $start ] = array( $limit, substr( $html, $start, $end - $start ) );
+			} elseif ( 'br' === $tag ) {
+				$space = true;
+			} elseif ( ! in_array( $tag, array( '', 'wbr', 'input', 'source', 'area', 'track', 'embed' ), true ) ) {
+				$stack[] = array(
+					'tag'    => $tag,
+					'length' => strlen( $plain ),
+					'start'  => $start,
+					'html'   => substr( $html, $start, $end - $start ),
+				);
+			}
+			$cursor = $end;
 		}
 
+		// With no generated match, keep the first complete run of custom text.
+		$end = $fallback ?? $anchor['open_end'];
+		if ( $ends ) {
+			$info   = wp_mem_feature_24_resolve_anchor_target( $anchor['attrs'] );
+			$id     = (int) $info['page_id'];
+			$target = $id && function_exists( 'get_post' ) ? get_post( $id ) : null;
+			$labels = wp_mem_feature_24_generated_labels( $target );
+			$url    = explode( ' ', $plain, 2 )[0];
+			if ( wp_mem_feature_24_is_target_url( $url, $id ) ) {
+				$labels[] = $url;
+			}
+
+			$match = '';
+			foreach ( $labels as $label ) {
+				$label  = trim( preg_replace( '/[\s\x{a0}]+/u', ' ', $label ) );
+				$length = strlen( $label );
+				if ( $length > strlen( $match ) && isset( $ends[ $length ] ) && 0 === strncasecmp( $plain, $label, $length ) ) {
+					$match = $label;
+				}
+			}
+
+			if ( '' !== $match ) {
+				// Keep images and reopen only the formatting that continues past
+				// the masked title. Its closing tags are still in the original HTML.
+				$end   = $ends[ strlen( $match ) ];
+				$after = '';
+				ksort( $markup );
+				foreach ( $markup as $pos => list( $through, $opening ) ) {
+					if ( $pos < $end && $through >= $end ) {
+						$after .= $opening;
+					}
+				}
+				$anchor['after_mask'] = $after;
+			}
+		}
+
+		unset( $anchor['inline'], $anchor['limit'] );
 		$anchor['close_start'] = $end;
 		$anchor['close_end']   = $end;
 		return $anchor;
@@ -642,6 +734,10 @@ if ( ! function_exists( 'wp_mem_feature_24_scan_anchors_fallback' ) ) {
 				$tag_name  = strtolower( $m[2] );
 				$attr_raw  = $m[3] ?? '';
 
+				if ( 'a' !== $tag_name && null !== $open_anchor && ! isset( $open_anchor['limit'] ) ) {
+					wp_mem_feature_24_track_label_tag( $open_anchor, $tag_name, $is_closer, $lt, $tag_end );
+				}
+
 				if ( 'aside' === $tag_name ) {
 					if ( ! $is_closer ) {
 						$aside_attrs = wp_mem_feature_24_parse_anchor_attrs( $attr_raw );
@@ -655,19 +751,13 @@ if ( ! function_exists( 'wp_mem_feature_24_scan_anchors_fallback' ) ) {
 					continue;
 				}
 
-				if ( $backlinks_depth > 0 ) {
-					continue;
-				}
-				if ( 'a' !== $tag_name ) {
-					if ( null !== $open_anchor ) {
-						wp_mem_feature_24_track_label_wrapper( $html, $open_anchor, $tag_name, $is_closer, $lt, $tag_end );
-					}
+				if ( $backlinks_depth > 0 || 'a' !== $tag_name ) {
 					continue;
 				}
 
 				if ( ! $is_closer ) {
 					if ( null !== $open_anchor ) {
-						$anchors[] = wp_mem_feature_24_unclosed_anchor( $html, $open_anchor );
+						$anchors[] = wp_mem_feature_24_unclosed_anchor( $html, $open_anchor, $lt );
 					}
 					$open_anchor = array(
 						'open_start' => $lt,
@@ -675,6 +765,7 @@ if ( ! function_exists( 'wp_mem_feature_24_scan_anchors_fallback' ) ) {
 						'attrs'      => wp_mem_feature_24_parse_anchor_attrs( $attr_raw ),
 					);
 				} elseif ( null !== $open_anchor ) {
+					unset( $open_anchor['inline'], $open_anchor['limit'] );
 					$open_anchor['close_start'] = $lt;
 					$open_anchor['close_end']   = $tag_end;
 					$anchors[]                  = $open_anchor;
@@ -684,7 +775,7 @@ if ( ! function_exists( 'wp_mem_feature_24_scan_anchors_fallback' ) ) {
 		}
 
 		if ( null !== $open_anchor ) {
-			$anchors[] = wp_mem_feature_24_unclosed_anchor( $html, $open_anchor );
+			$anchors[] = wp_mem_feature_24_unclosed_anchor( $html, $open_anchor, $len );
 		}
 
 		return $anchors;
@@ -698,7 +789,8 @@ if ( ! function_exists( 'wp_mem_feature_24_rewrite_anchors' ) ) {
 	 * and apply a callback to each anchor span.
 	 *
 	 * @param string   $html     HTML string.
-	 * @param callable $callback Receives (string $open_tag, string $inner_html, array $attrs, string $full_match) and returns replacement HTML.
+	 * @param callable $callback Receives the opening tag, inner HTML, attributes, full match and markup to retain
+	 *                           after masking a recovered generated label (null if none was matched).
 	 * @return string
 	 */
 	function wp_mem_feature_24_rewrite_anchors( $html, callable $callback ) {
@@ -734,7 +826,7 @@ if ( ! function_exists( 'wp_mem_feature_24_rewrite_anchors' ) ) {
 			$open_tag   = substr( $html, $open_start, $open_end - $open_start );
 			$inner_html = substr( $html, $open_end, $close_start - $open_end );
 			$full_match = substr( $html, $open_start, $close_end - $open_start );
-			$out       .= (string) $callback( $open_tag, $inner_html, $anchor['attrs'], $full_match );
+			$out       .= (string) $callback( $open_tag, $inner_html, $anchor['attrs'], $full_match, $anchor['after_mask'] ?? null );
 			$cursor     = $close_end;
 		}
 
@@ -822,12 +914,39 @@ if ( ! function_exists( 'wp_mem_feature_24_resolve_anchor_target' ) ) {
 	}
 }
 
+if ( ! function_exists( 'wp_mem_feature_24_generated_labels' ) ) {
+	/**
+	 * Return the known, non-URL labels for both normal and malformed page links.
+	 *
+	 * @param WP_Post|null $target Target page, possibly unreadable to the viewer.
+	 * @return string[]
+	 */
+	function wp_mem_feature_24_generated_labels( $target ) {
+		$labels = array( 'Restricted page' );
+		if ( function_exists( '__' ) ) {
+			$labels[] = __( 'Restricted page', 'wp-mem' );
+		}
+		if ( $target instanceof WP_Post ) {
+			$labels[] = trim( (string) $target->post_name );
+			$labels[] = function_exists( 'wp_mem_feature_25_clean_title' )
+				? wp_mem_feature_25_clean_title( (string) $target->post_title )
+				: trim( wp_strip_all_tags( (string) $target->post_title ) );
+
+			if ( defined( 'WP_MEM_PREVIOUS_TITLES_META' ) && function_exists( 'get_post_meta' ) ) {
+				$previous = get_post_meta( (int) $target->ID, WP_MEM_PREVIOUS_TITLES_META, true );
+				if ( is_array( $previous ) ) {
+					$labels = array_merge( $labels, array_filter( $previous, 'is_string' ) );
+				}
+			}
+		}
+		return $labels;
+	}
+}
+
 if ( ! function_exists( 'wp_mem_feature_24_is_generated_label' ) ) {
 	/**
-	 * Check whether an inline link's visible text matches a generated target label
-	 * (the target's current title, slug, a recorded previous title, "Restricted page", or a
-	 * bare URL/path resolving directly to the target) as opposed to deliberate custom
-	 * author prose (including custom labels that merely mention `/slug`).
+	 * Check for a generated label or a URL pointing directly to the target.
+	 * Custom prose that only mentions a slug must remain readable.
 	 *
 	 * @param string       $plain_label Normalized plain-text link label.
 	 * @param WP_Post|null $target      Target page object (may be unreadable to viewer).
@@ -836,51 +955,34 @@ if ( ! function_exists( 'wp_mem_feature_24_is_generated_label' ) ) {
 	 */
 	function wp_mem_feature_24_is_generated_label( $plain_label, $target, $target_id ) {
 		$plain_label = trim( (string) $plain_label );
-		$restricted  = function_exists( '__' ) ? __( 'Restricted page', 'wp-mem' ) : 'Restricted page';
-
-		if ( '' === $plain_label || 'Restricted page' === $plain_label || $restricted === $plain_label ) {
+		if ( '' === $plain_label ) {
 			return true;
 		}
-
-		// Treat a bare URL or path pointing directly to the target (e.g. LinkControl URL fallback)
-		// as generated, without matching custom prose sentences that merely mention `/slug`.
-		if ( $target_id > 0 && 1 === preg_match( '~^(?:https?://|/|(?:\?|#/(?:read|edit)/))\S+$~i', $plain_label ) ) {
-			if ( function_exists( 'wp_mem_feature_25_resolve_url_to_page_info' ) ) {
-				$resolved = wp_mem_feature_25_resolve_url_to_page_info( $plain_label );
-				if ( $resolved['is_internal_page'] && (int) $resolved['page_id'] === (int) $target_id ) {
-					return true;
-				}
-			} elseif ( false !== stripos( $plain_label, 'page_id=' . $target_id ) ) {
+		foreach ( wp_mem_feature_24_generated_labels( $target ) as $label ) {
+			if ( 0 === strcasecmp( $plain_label, $label ) ) {
 				return true;
 			}
 		}
 
-		if ( ! ( $target instanceof WP_Post ) ) {
-			return false;
-		}
+		return wp_mem_feature_24_is_target_url( $plain_label, $target_id );
+	}
+}
 
-		$slug = trim( (string) $target->post_name );
-		if ( '' !== $slug && 0 === strcasecmp( $plain_label, $slug ) ) {
-			return true;
-		}
-
-		$clean_title = function_exists( 'wp_mem_feature_25_clean_title' )
-			? wp_mem_feature_25_clean_title( (string) $target->post_title )
-			: trim( wp_strip_all_tags( (string) $target->post_title ) );
-
-		if ( '' !== $clean_title && 0 === strcasecmp( $plain_label, $clean_title ) ) {
-			return true;
-		}
-
-		if ( defined( 'WP_MEM_PREVIOUS_TITLES_META' ) && function_exists( 'get_post_meta' ) ) {
-			$previous = get_post_meta( (int) $target->ID, WP_MEM_PREVIOUS_TITLES_META, true );
-			if ( is_array( $previous ) ) {
-				foreach ( $previous as $prev_title ) {
-					if ( is_string( $prev_title ) && '' !== $prev_title && 0 === strcasecmp( $plain_label, $prev_title ) ) {
-						return true;
-					}
-				}
+if ( ! function_exists( 'wp_mem_feature_24_is_target_url' ) ) {
+	/**
+	 * Check a stand-alone URL or path against the linked page.
+	 *
+	 * @param string $plain_label Possible URL.
+	 * @param int    $target_id   Target page ID.
+	 * @return bool
+	 */
+	function wp_mem_feature_24_is_target_url( $plain_label, $target_id ) {
+		if ( $target_id > 0 && 1 === preg_match( '~^(?:https?://|/|(?:\?|#/(?:read|edit)/))\S+$~i', $plain_label ) ) {
+			if ( function_exists( 'wp_mem_feature_25_resolve_url_to_page_info' ) ) {
+				$resolved = wp_mem_feature_25_resolve_url_to_page_info( $plain_label );
+				return $resolved['is_internal_page'] && (int) $resolved['page_id'] === (int) $target_id;
 			}
+			return false !== stripos( $plain_label, 'page_id=' . $target_id );
 		}
 
 		return false;
@@ -936,7 +1038,7 @@ if ( ! function_exists( 'wp_mem_feature_24_resolve_inline_links_html' ) ) {
 
 		return wp_mem_feature_24_rewrite_anchors(
 			$html,
-			static function ( $open_tag, $inner_html, array $attrs, $full_match ) use ( $user_id ) {
+			static function ( $open_tag, $inner_html, array $attrs, $full_match, $after_mask ) use ( $user_id ) {
 				$classes = ' ' . strtolower( (string) ( $attrs['class'] ?? '' ) ) . ' ';
 
 				// Leave mentions (#66), buttons (#25), and navigation links (#25) to their dedicated handlers.
@@ -991,8 +1093,8 @@ if ( ! function_exists( 'wp_mem_feature_24_resolve_inline_links_html' ) ) {
 
 				// Viewer cannot read target: strip link destination and mask any generated title.
 				$raw_target = $target_id > 0 && function_exists( 'get_post' ) ? get_post( $target_id ) : null;
-				if ( wp_mem_feature_24_is_generated_label( $plain_label, $raw_target, $target_id ) ) {
-					return '<span class="wp-mem-restricted-link" aria-disabled="true">' . esc_html__( 'Restricted page', 'wp-mem' ) . '</span>';
+				if ( null !== $after_mask || wp_mem_feature_24_is_generated_label( $plain_label, $raw_target, $target_id ) ) {
+					return '<span class="wp-mem-restricted-link" aria-disabled="true">' . esc_html__( 'Restricted page', 'wp-mem' ) . '</span>' . ( $after_mask ?? '' );
 				}
 
 				return '<span class="wp-mem-restricted-link" aria-disabled="true">' . $inner_html . '</span>';
@@ -1093,7 +1195,7 @@ if ( ! function_exists( 'wp_mem_feature_24_protect_saved_links' ) ) {
 
 		$updated = wp_mem_feature_24_rewrite_anchors(
 			$content,
-			static function ( $open_tag, $inner_html, array $attrs, $full_match ) use ( $source_snapshot, $audience_override ) {
+			static function ( $open_tag, $inner_html, array $attrs, $full_match, $after_mask ) use ( $source_snapshot, $audience_override ) {
 				$classes = ' ' . strtolower( (string) ( $attrs['class'] ?? '' ) ) . ' ';
 
 				if ( false !== strpos( $classes, ' wp-mem-mention ' )
@@ -1132,12 +1234,14 @@ if ( ! function_exists( 'wp_mem_feature_24_protect_saved_links' ) ) {
 				}
 
 				$next_inner = $inner_html;
+				$after      = '';
 				if ( wp_mem_feature_24_source_has_wider_audience( $source_snapshot, $target, $audience_override ) ) {
 					$plain_label = function_exists( 'wp_mem_feature_25_clean_title' )
 						? wp_mem_feature_25_clean_title( $inner_html )
 						: trim( wp_strip_all_tags( $inner_html ) );
-					if ( wp_mem_feature_24_is_generated_label( $plain_label, $target, (int) $target->ID ) ) {
+					if ( null !== $after_mask || wp_mem_feature_24_is_generated_label( $plain_label, $target, (int) $target->ID ) ) {
 						$safe_label = esc_html__( 'Restricted page', 'wp-mem' );
+						$after      = $after_mask ?? '';
 						if ( $next_inner !== $safe_label ) {
 							$next_inner = $safe_label;
 							$changed    = true;
@@ -1145,7 +1249,7 @@ if ( ! function_exists( 'wp_mem_feature_24_protect_saved_links' ) ) {
 					}
 				}
 
-				return $changed ? ( $updated_open . $next_inner . '</a>' ) : $full_match;
+				return $changed ? ( $updated_open . $next_inner . '</a>' . $after ) : $full_match;
 			}
 		);
 

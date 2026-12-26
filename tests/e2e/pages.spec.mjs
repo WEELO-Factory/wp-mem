@@ -1368,25 +1368,28 @@ test('#24 an unclosed private link preserves the next block and masks bare slugs
     const source = await site.createPage('Public figures index', [
         paragraphBlock(`${open}Confidential figures`),
         middle,
+        paragraphBlock(`${open}<strong>Confidential</strong> figures`),
+        paragraphBlock(`${open}<!--note--><br><span>figures-<em>491</em></span>`),
         paragraphBlock(`${open}figures-491</a> and ${open}custom pointer</a>`),
     ].join('\n'));
 
     const saved = await site.api('GET', `/wp/v2/pages/${source}?context=edit`);
     expect(saved.content.raw).toContain('<p><strong>Keep this paragraph</strong></p>');
     expect(saved.content.raw).toContain('Restricted page</a></p>');
-    expect(saved.content.raw).not.toContain('Confidential figures');
-    expect(saved.content.raw).not.toContain('figures-491');
+    expect(saved.content.raw).not.toMatch(/Confidential|figures-/i);
 
     await site.open(page, `read/${source}`);
     const adminBody = page.locator('.wm-doc-body');
-    await expect(adminBody.getByRole('link', { name: 'Confidential figures' })).toHaveCount(2);
+    await expect(adminBody.getByRole('link', { name: 'Confidential figures' })).toHaveCount(4);
     await expect(adminBody.getByRole('link', { name: 'custom pointer' })).toBeVisible();
     await expect(adminBody.locator('p > strong')).toHaveText('Keep this paragraph');
 
     const reader = await site.login('reader');
     await site.open(reader, `read/${source}`);
     const body = reader.locator('.wm-doc-body');
-    await expect(body.locator('p')).toHaveText(['Restricted page', 'Keep this paragraph', 'Restricted page and custom pointer']);
+    await expect(body.locator('p')).toHaveText([
+        'Restricted page', 'Keep this paragraph', 'Restricted page', 'Restricted page', 'Restricted page and custom pointer',
+    ]);
     await expect(body.getByRole('link')).toHaveCount(0);
 });
 

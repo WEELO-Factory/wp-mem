@@ -1316,6 +1316,30 @@ mcp_assert( ! str_contains( $saved_491, 'budget-491' ) && 2 === substr_count( $s
 $admin_edge_491 = mcp_call( 'get-document', array( 'pageId' => $edge_491 ) );
 mcp_assert( 2 === substr_count( $admin_edge_491['html'], 'Budget 491 Secret</a>' ), '#491 authorized reader sees both live link titles' );
 
+$split_labels_491 = array(
+	'<!--note--><strong>Budget</strong> 491 Secret',
+	'<em>Budget <strong>491</strong> Secret</em>',
+	'Budget <span title="x > y">491 Secret</span>',
+	'<img src="keep.jpg" alt="">budget-491',
+	'<br>budget-<em>491</em>',
+	'/budget-<em>491/</em>',
+	'Budget <strong>491 Secret, further details</strong>',
+	'<span></span>Budget<br>491 Secret',
+	'<strong>Budget 491 Secret',
+);
+$split_raw_491 = '';
+foreach ( $split_labels_491 as $label_491 ) {
+	$split_raw_491 .= '<p>' . $open_491 . $label_491 . '</p>';
+}
+$split_raw_491 .= '<p>Still here: ' . $open_491 . '<em>custom pointer</em></a></p>';
+$split_src_491 = $blocks_make_page( 'Split link labels', '<!-- wp:html -->' . $split_raw_491 . '<!-- /wp:html -->' );
+$split_saved_491 = get_post( $split_src_491 )->post_content;
+mcp_assert( ! preg_match( '/budget|secret|491/i', wp_strip_all_tags( $split_saved_491 ) ) && count( $split_labels_491 ) === substr_count( $split_saved_491, 'Restricted page' ), '#491 save masks all text of split generated labels, including after comments, images and breaks' );
+mcp_assert( str_contains( $split_saved_491, 'keep.jpg' ) && str_contains( $split_saved_491, '<em>custom pointer</em>' ), '#491 save leaves images and deliberate formatted prose in place' );
+mcp_assert( str_contains( $split_saved_491, 'Restricted page</a><strong>, further details</strong>' ), '#491 a sentence continuing after a split title keeps its punctuation and formatting' );
+$split_admin_491 = mcp_call( 'get-document', array( 'pageId' => $split_src_491 ) );
+mcp_assert( count( $split_labels_491 ) === substr_count( $split_admin_491['html'], 'Budget 491 Secret' ), '#491 authorized reader sees each recovered title exactly once' );
+
 wp_set_current_user( 3 );
 // Direct rendering also covers older content saved before the visibility change.
 $denied_491 = wp_mem_feature_24_resolve_inline_links_html( $raw_491, 3 );
@@ -1324,6 +1348,11 @@ $formatted_491 = wp_mem_feature_24_resolve_inline_links_html( $open_491 . '<stro
 mcp_assert( ! str_contains( $formatted_491, 'budget-491' ) && str_ends_with( $formatted_491, 'Restricted page</span></p><hr>' ), '#491 unclosed formatted label stays masked without swallowing later markup' );
 $reader_edge_491 = mcp_call( 'get-document', array( 'pageId' => $edge_491 ) );
 mcp_assert( ! str_contains( $reader_edge_491['html'], 'href=' ) && str_contains( $reader_edge_491['html'], 'Restricted page</span></p><p><strong>Keep me</strong>' ), '#491 denied reader retains the next paragraph without a link' );
+$split_reader_491 = mcp_call( 'get-document', array( 'pageId' => $split_src_491 ) );
+foreach ( array( wp_mem_feature_24_resolve_inline_links_html( $split_raw_491, 3 ), $split_reader_491['html'] ) as $html_491 ) {
+	mcp_assert( ! preg_match( '/budget|secret|491/i', wp_strip_all_tags( $html_491 ) ) && ! str_contains( $html_491, 'href=' ), '#491 denied readers cannot see text fragments or URLs on raw or saved links' );
+	mcp_assert( count( $split_labels_491 ) === substr_count( $html_491, 'Restricted page' ) && str_contains( $html_491, 'custom pointer' ), '#491 denied readers see one placeholder per generated label and the later prose' );
+}
 remove_filter( 'page_link', $attr_pretty_filter, 10 );
 
 wp_set_current_user( 1 );
