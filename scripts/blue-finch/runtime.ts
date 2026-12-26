@@ -55,7 +55,9 @@ export function runtime(path: string | DatabaseSync, tracker = github(), client?
         const match = tickets.find(t => t.body.includes(marker(key)) ||
             normalize(t.title) === normalize(title) || t.number === finding.duplicateOf);
         if (match) return note.run(visit.id, match.state === 'CLOSED' ? 'regression-review' : 'repeat', key, match.number);
-        const pending = db.prepare('SELECT key FROM jobs WHERE key=? OR title=? COLLATE NOCASE').get(key, title);
+        const target = normalize(title);
+        const pending = (db.prepare('SELECT key, title FROM jobs').all() as { key: string; title: string }[])
+            .find(row => row.key === key || normalize(row.title) === target);
         if (pending) return note.run(visit.id, 'repeat', pending.key, null);
         db.prepare("INSERT INTO jobs(key,title,body,stage) VALUES(?,?,?,'ready')").run(key, title, body);
         note.run(visit.id, 'queued', key, null);
@@ -96,6 +98,17 @@ export function runtime(path: string | DatabaseSync, tracker = github(), client?
             if (duplicate) {
                 db.prepare("UPDATE jobs SET stage='duplicate', number=? WHERE key=?").run(duplicate.number, job.key);
                 return;
+            }
+            const sibling = (db.prepare('SELECT key, title, stage, number FROM jobs WHERE key<>?').all(job.key) as
+                { key: string; title: string; stage: string; number: number | null }[])
+                .find(row => normalize(row.title) === normalize(job.title) &&
+                    (row.stage === 'creating' || row.number !== null));
+            if (sibling) {
+                if (sibling.number !== null) {
+                    db.prepare("UPDATE jobs SET stage='duplicate', number=? WHERE key=?").run(sibling.number, job.key);
+                    return;
+                }
+                throw Error('Issue creation needs reconciliation');
             }
             const claim = db.prepare("UPDATE jobs SET stage='creating' WHERE key=? AND stage='ready'").run(job.key);
             if (!claim.changes) return;
