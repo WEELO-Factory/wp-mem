@@ -457,6 +457,39 @@ function wp_mem_commands_is_empty_draft( $status, $content ) {
 }
 
 /**
+ * Return sharing and audience metadata for a readable page or post search result (#454).
+ *
+ * Reuses the same visibility and active grant/link checks as Recent and Document,
+ * omitting fields when optional modules are unavailable rather than guessing.
+ *
+ * @param WP_Post|object $post Readable non-record page or post.
+ * @return array{visibility?: string, hasShares?: bool}
+ */
+function wp_mem_commands_result_sharing_meta( $post ) {
+	if ( ! is_object( $post ) || ! in_array( (string) ( $post->post_type ?? '' ), array( 'page', 'post' ), true ) ) {
+		return array();
+	}
+
+	if ( function_exists( 'wp_mem_permissions_record_db_id' ) && wp_mem_permissions_record_db_id( $post ) > 0 ) {
+		return array();
+	}
+
+	$meta = array();
+	if ( function_exists( 'wp_mem_document_visibility' ) ) {
+		$meta['visibility'] = wp_mem_document_visibility( $post );
+	}
+
+	// A missing optional tree/sharing module cannot establish that the page is unshared.
+	if ( function_exists( 'wp_mem_tree_page_has_other_grants' ) ) {
+		$meta['hasShares'] = (bool) wp_mem_tree_page_has_other_grants( $post, (int) ( $post->post_author ?? 0 ) );
+	} elseif ( function_exists( 'wp_mem_sharing_is_shared' ) ) {
+		$meta['hasShares'] = (bool) wp_mem_sharing_is_shared( (int) ( $post->ID ?? 0 ), (int) ( $post->post_author ?? 0 ) );
+	}
+
+	return $meta;
+}
+
+/**
  * Case-insensitive substring check with multibyte fallback.
  *
  * @param string $haystack Text to search.
@@ -1086,7 +1119,7 @@ function wp_mem_commands_rest_search( WP_REST_Request $request ) {
 					'id'   => (int) $post->ID,
 				),
 				'_ts'          => $dates['ts'],
-			);
+			) + wp_mem_commands_result_sharing_meta( $post );
 		}
 	}
 

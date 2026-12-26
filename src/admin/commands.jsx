@@ -17,6 +17,7 @@ import {
     SelectControl,
     TextControl,
     TextareaControl,
+    __experimentalTruncate as Truncate,
 } from '@wordpress/components';
 import { chevronDown, closeSmall } from '@wordpress/icons';
 import { recentPageControls } from './tree.mjs';
@@ -32,6 +33,7 @@ import {
     canSaveCapture,
     captureMatchQuery,
     captureSubmitLabel,
+    commandPaletteResultLabel,
     filterCommands,
     hasTaskDraftContent,
     inboxNavigation,
@@ -44,6 +46,7 @@ import {
     noteGuidance,
     searchDateRangeError,
     searchResultNavigation,
+    searchResultRowParts,
     shortcut,
     taskGuidance,
 } from './commands.mjs';
@@ -120,7 +123,7 @@ export function CoreCommands() {
                     isLoading: !!term && request.pending,
                     commands: (request.data?.results || []).map((result) => ({
                         name: 'wp-mem/' + result.id,
-                        label: result.title + ' · ' + (result.isEmptyDraft ? 'Empty draft' : result.type),
+                        label: commandPaletteResultLabel(result),
                         keywords: [term],
                         category: 'view',
                         callback({ close }) {
@@ -1110,15 +1113,23 @@ function Search() {
                             <Loading resource={results} />
                         )}
                         {!dateError &&
-                            items.map((item) => (
-                                <MenuItem
-                                    key={item.type + '-' + item.id}
-                                    info={item.isEmptyDraft ? 'Empty draft' : item.snippet}
-                                    onClick={() => openSearchResult(app, item)}
-                                >
-                                    {item.title}
-                                </MenuItem>
-                            ))}
+                            items.map((item) => {
+                                const { title, suffix, info } = searchResultRowParts(item);
+                                return (
+                                    <MenuItem
+                                        key={item.type + '-' + item.id}
+                                        className="wm-search-item"
+                                        title={title}
+                                        info={info}
+                                        onClick={() => openSearchResult(app, item)}
+                                    >
+                                        <Truncate className="wm-item-title" title={title}>
+                                            {title}
+                                        </Truncate>
+                                        {suffix && <span style={{ whiteSpace: 'pre' }}>{suffix}</span>}
+                                    </MenuItem>
+                                );
+                            })}
                         {showEmpty && (
                             <p role="status">
                                 No matching results. {recovery.message}

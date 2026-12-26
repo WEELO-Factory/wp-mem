@@ -1257,6 +1257,128 @@ mcp_assert( false === strpos( wp_json_encode( $reader_discussions ), 'Editor-onl
 mcp_assert( false === stripos( wp_json_encode( $reader_discussions ), 'Executive Migration Plan' ), '#35 reader get-discussions omits inaccessible page mention title' );
 mcp_assert( empty( $reader_discussions['notes'] ), '#35 reader get-discussions omits private editorial notes' );
 mcp_denied( 'get-discussions', array( 'pageId' => $priv_mig_id ), 403 );
+
+// #35 (#454) Search results expose actual sharing state (hasShares, visibility) matching Recent/Document without identity leaks.
+wp_set_current_user( 1 );
+$search_ability_schema = wp_get_ability( 'wp-mem/search-workspace' )->get_output_schema();
+$search_item_props     = $search_ability_schema['properties']['results']['items']['properties'] ?? array();
+mcp_assert( isset( $search_item_props['hasShares'], $search_item_props['visibility'] ), '#35 (#454) search-workspace output schema advertises hasShares and visibility' );
+
+$handoff_454_id = $nav_page(
+	'Workshop454 Handoff Draft',
+	'<!-- wp:paragraph --><p></p><!-- /wp:paragraph -->',
+	array( 'post_status' => 'draft' )
+);
+$internal_454_id = $nav_page(
+	'Workshop454 Internal Guide',
+	'<p>Internal copy for site members.</p>',
+	array(
+		'post_status' => 'private',
+		'meta_input'  => array( '_wp_mem_audience' => 'internal' ),
+	)
+);
+$post_454_id = $nav_page(
+	'Workshop454 Draft Post',
+	'<p>Internal post draft.</p>',
+	array(
+		'post_type'   => 'post',
+		'post_status' => 'draft',
+	)
+);
+$find_result_454 = static function ( array $response, string $typed_id ): ?array {
+	foreach ( $response['results'] ?? array() as $row ) {
+		if ( ( $row['id'] ?? '' ) === $typed_id ) {
+			return $row;
+		}
+	}
+	return null;
+};
+
+// Record and comment results omit hasShares/visibility; public page carries visibility=public.
+mcp_assert( 'public' === ( $admin_by_id[ 'page:' . $pub_mig_id ]['visibility'] ?? null ), '#35 (#454) public page reports visibility=public' );
+mcp_assert( ! array_key_exists( 'hasShares', $admin_by_id[ 'record:' . $mig_task['id'] ] ) && ! array_key_exists( 'visibility', $admin_by_id[ 'record:' . $mig_task['id'] ] ), '#35 (#454) record search result omits hasShares and visibility' );
+mcp_assert( ! array_key_exists( 'hasShares', $admin_by_id[ 'comment:' . $pub_comment_id ] ) && ! array_key_exists( 'visibility', $admin_by_id[ 'comment:' . $pub_comment_id ] ), '#35 (#454) comment search result omits hasShares and visibility' );
+
+// Unshared empty draft: owner and editor (role access) both see hasShares=false + isEmptyDraft=true; reader is denied.
+mcp_call( 'record-page-visit', array( 'pageId' => $handoff_454_id ) );
+$owner_454_unshared = mcp_call( 'search-workspace', array( 'q' => 'Workshop454' ) );
+$rest_454_unshared  = wp_mem_mcp_request( 'GET', '/search', array( 'q' => 'Workshop454' ) );
+$owner_handoff_row  = $find_result_454( $owner_454_unshared, 'page:' . $handoff_454_id );
+$rest_handoff_row   = $find_result_454( $rest_454_unshared, 'page:' . $handoff_454_id );
+$owner_internal_row = $find_result_454( $owner_454_unshared, 'page:' . $internal_454_id );
+$owner_post_row     = $find_result_454( $owner_454_unshared, 'post:' . $post_454_id );
+$recent_454_entry   = mcp_call( 'get-tree' )['recents'][0] ?? array();
+mcp_assert(
+	is_array( $owner_handoff_row )
+	&& false === $owner_handoff_row['hasShares']
+	&& 'private' === $owner_handoff_row['visibility']
+	&& true === $owner_handoff_row['isEmptyDraft']
+	&& $owner_handoff_row === $rest_handoff_row,
+	'#35 (#454) unshared empty draft reports hasShares=false and isEmptyDraft=true consistently across MCP and direct REST'
+);
+mcp_assert( ( $recent_454_entry['id'] ?? 0 ) === $handoff_454_id && $recent_454_entry['hasShares'] === $owner_handoff_row['hasShares'], '#35 (#454) unshared search result matches Recent hasShares' );
+mcp_assert( is_array( $owner_internal_row ) && 'internal' === $owner_internal_row['visibility'] && false === $owner_internal_row['hasShares'], '#35 (#454) internal page reports visibility=internal' );
+mcp_assert( is_array( $owner_post_row ) && false === $owner_post_row['hasShares'] && 'private' === $owner_post_row['visibility'], '#35 (#454) unshared draft post reports hasShares=false' );
+
+wp_set_current_user( 2 );
+$editor_handoff_row = $find_result_454( mcp_call( 'search-workspace', array( 'q' => 'Workshop454' ) ), 'page:' . $handoff_454_id );
+mcp_assert( is_array( $editor_handoff_row ) && false === $editor_handoff_row['hasShares'] && true === $editor_handoff_row['isEmptyDraft'], '#35 (#454) editor reading another author unshared draft via WP role still sees hasShares=false' );
+
+wp_set_current_user( 3 );
+$reader_454_before = mcp_call( 'search-workspace', array( 'q' => 'Workshop454' ) );
+mcp_assert( null === $find_result_454( $reader_454_before, 'page:' . $handoff_454_id ), '#35 (#454) reader cannot see unshared draft in search' );
+mcp_assert( null === $find_result_454( $reader_454_before, 'post:' . $post_454_id ), '#35 (#454) reader cannot see unshared draft post in search' );
+$reader_internal_row = $find_result_454( $reader_454_before, 'page:' . $internal_454_id );
+mcp_assert( is_array( $reader_internal_row ) && 'internal' === $reader_internal_row['visibility'] && false === $reader_internal_row['hasShares'], '#35 (#454) site member sees internal page with visibility=internal' );
+mcp_assert( ! str_contains( wp_json_encode( $reader_454_before ), 'Workshop454 Handoff Draft' ), '#35 (#454) denied unshared draft title and sharing state are never disclosed' );
+
+// Direct grant flips hasShares to true for owner and granted reader without leaking collaborator identities.
+$grant_454 = $nav_grant( $handoff_454_id, 3, 'view' );
+wp_set_current_user( 1 );
+$owner_454_shared  = $find_result_454( mcp_call( 'search-workspace', array( 'q' => 'Workshop454' ) ), 'page:' . $handoff_454_id );
+$recent_454_shared = mcp_call( 'get-tree' )['recents'][0] ?? array();
+mcp_assert( true === ( $owner_454_shared['hasShares'] ?? null ) && true === ( $owner_454_shared['isEmptyDraft'] ?? null ) && true === ( $recent_454_shared['hasShares'] ?? null ), '#35 (#454) direct grant flips search and Recent hasShares to true while preserving isEmptyDraft' );
+
+wp_set_current_user( 3 );
+$reader_454_shared = mcp_call( 'search-workspace', array( 'q' => 'Workshop454' ) );
+$reader_handoff_shared = $find_result_454( $reader_454_shared, 'page:' . $handoff_454_id );
+mcp_assert( is_array( $reader_handoff_shared ) && true === $reader_handoff_shared['hasShares'] && true === $reader_handoff_shared['isEmptyDraft'], '#35 (#454) granted reader sees shared draft with hasShares=true' );
+$reader_shared_json = wp_json_encode( $reader_handoff_shared );
+mcp_assert(
+	! array_key_exists( 'grants', $reader_handoff_shared )
+	&& ! array_key_exists( 'invites', $reader_handoff_shared )
+	&& ! array_key_exists( 'links', $reader_handoff_shared )
+	&& ! str_contains( $reader_shared_json, '@example.test' ),
+	'#35 (#454) search result never exposes collaborator identities, emails, grants, or share tokens'
+);
+
+// Revoking direct grant returns owner to hasShares=false and hides page from reader.
+$nav_revoke( $handoff_454_id, $grant_454 );
+wp_set_current_user( 1 );
+$owner_454_revoked = $find_result_454( mcp_call( 'search-workspace', array( 'q' => 'Workshop454' ) ), 'page:' . $handoff_454_id );
+mcp_assert( false === ( $owner_454_revoked['hasShares'] ?? null ), '#35 (#454) revoking last grant returns search hasShares to false' );
+wp_set_current_user( 3 );
+$reader_454_revoked = mcp_call( 'search-workspace', array( 'q' => 'Workshop454' ) );
+mcp_assert(
+	null === $find_result_454( $reader_454_revoked, 'page:' . $handoff_454_id )
+	&& ! str_contains( wp_json_encode( $reader_454_revoked ), 'Workshop454 Handoff Draft' )
+	&& 0 === mcp_call( 'search-workspace', array( 'q' => 'Workshop454 Handoff' ) )['total'],
+	'#35 (#454) revoked reader sees zero matches and no disclosure'
+);
+
+// Active share link flips hasShares to true for owner while unredeemed reader stays denied; revoking link flips back to false.
+wp_set_current_user( 1 );
+$link_454 = mcp_call( 'create-share-link', array( 'pageId' => $post_454_id, 'level' => 'view' ) );
+$link_454_id = (string) ( $link_454['link']['id'] ?? '' );
+mcp_assert( '' !== $link_454_id, '#35 (#454) created active share link on draft post' );
+$owner_post_linked = $find_result_454( mcp_call( 'search-workspace', array( 'q' => 'Workshop454' ) ), 'post:' . $post_454_id );
+mcp_assert( true === ( $owner_post_linked['hasShares'] ?? null ), '#35 (#454) active share link flips post search hasShares to true' );
+wp_set_current_user( 3 );
+mcp_assert( 0 === mcp_call( 'search-workspace', array( 'q' => 'Workshop454 Draft Post' ) )['total'], '#35 (#454) unredeemed share link does not expose draft post in reader search' );
+wp_set_current_user( 1 );
+mcp_call( 'revoke-share-link', array( 'pageId' => $post_454_id, 'linkId' => $link_454_id ) );
+$owner_post_unlinked = $find_result_454( mcp_call( 'search-workspace', array( 'q' => 'Workshop454' ) ), 'post:' . $post_454_id );
+mcp_assert( false === ( $owner_post_unlinked['hasShares'] ?? null ), '#35 (#454) revoking share link returns post search hasShares to false' );
 mcp_feature( 35 );
 
 // #36 Combined filters: author + date + type, then clear filters.

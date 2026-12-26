@@ -2154,10 +2154,25 @@ test('#34 restores toolbar trigger focus, steps cleanly via button keyboard acti
 
 // #35 — Search across the workspace
 
-test('#35 searches across pages, drafts, comments, and database records and opens a matching item (#446)', async ({ page, site }) => {
-    await site.createPage('Migration proposal A', '', { status: 'draft' });
-    await site.createPage('Migration proposal B', '<p>Working instructions</p>', { status: 'draft' });
+test('#35 searches across pages, drafts, comments, and database records and opens a matching item (#446, #454)', async ({ page, site }) => {
+    const emptyDraftId = await site.createPage('Migration proposal A', '', { status: 'draft' });
+    const populatedDraftId = await site.createPage('Migration proposal B', '<p>Working instructions</p>', { status: 'draft' });
     await site.createPage('Migration diagram', '<img src="/diagram.png" alt="Plan">', { status: 'draft' });
+    const sharedHandoffTitle =
+        'Migration handoff for operations, support and facilitation across every workshop session and venue checklist';
+    const sharedHandoffId = await site.createPage(sharedHandoffTitle, '<p>Handoff sign-off needed.</p>', {
+        status: 'draft',
+    });
+    const handoffGrant = await site.post(`/wp-mem/v1/sharing/pages/${sharedHandoffId}/grants`, {
+        user_id: 3,
+        level: 'view',
+    });
+    await site.post('/wp-mem/v1/tree/visit', { pageId: sharedHandoffId });
+    await site.post('/wp-mem/v1/tree/visit', { pageId: emptyDraftId });
+    await site.createPage('Internal Migration Policy', '<p>Keep this migration copy internal.</p>', {
+        status: 'private',
+        meta: { _wp_mem_audience: 'internal' },
+    });
     await site.createPage('Storage Migration Guide', '<p>Step-by-step migration checklist.</p>', {
         comment_status: 'open',
     });
@@ -2176,6 +2191,11 @@ test('#35 searches across pages, drafts, comments, and database records and open
     const recordId = createdRecord.record.id;
 
     await site.open(page, 'home');
+    // Confirm Recently visited shows sharing status for the same handoff and empty draft before comparing with Search.
+    const recentCard = page.locator('#wm-content .components-card').filter({ hasText: 'Recently visited' });
+    await expect(recentCard.locator(`[data-id="${sharedHandoffId}"]`)).toHaveText(`${sharedHandoffTitle} · Shared`);
+    await expect(recentCard.locator(`[data-id="${emptyDraftId}"]`)).toHaveText('Migration proposal A · Not shared');
+
     await page.locator('#wm-sidebar [data-wm-action="search"]').click();
 
     const modal = page.getByRole('dialog', { name: 'Search workspace' });
@@ -2183,13 +2203,56 @@ test('#35 searches across pages, drafts, comments, and database records and open
     await modal.getByRole('searchbox', { name: 'Search' }).fill('migration');
 
     const results = modal.getByRole('menu', { name: 'Results and actions' });
-    await expect(results).toContainText('Storage Migration Guide');
-    await expect(results.getByRole('menuitem', { name: /Migration proposal A/ })).toContainText('Empty draft');
-    await expect(results.getByRole('menuitem', { name: /Migration proposal B/ })).toContainText('Working instructions');
-    await expect(results.getByRole('menuitem', { name: /Migration diagram/ })).not.toContainText('Empty draft');
-    await expect(results).toContainText('Architecture Notes');
-    await expect(results).toContainText('rollback plan for the migration window');
-    await expect(results).toContainText('Cutover Runbook');
+    const publicGuide = results.getByRole('menuitem', { name: /Storage Migration Guide/ });
+    const proposalA = results.getByRole('menuitem', { name: /Migration proposal A/ });
+    const proposalB = results.getByRole('menuitem', { name: /Migration proposal B/ });
+    const diagram = results.getByRole('menuitem', { name: /Migration diagram/ });
+    const sharedHandoff = results.getByRole('menuitem', { name: new RegExp(sharedHandoffTitle) });
+    const internalPolicy = results.getByRole('menuitem', { name: /Internal Migration Policy/ });
+    const commentMatch = results.getByRole('menuitem', { name: /Architecture Notes/ });
+    const recordMatch = results.getByRole('menuitem', { name: /Cutover Runbook/ });
+
+    // Sharing status matches Recently visited while preserving empty-draft markers and keeping public/record/comment clean.
+    await expect(proposalA).toContainText('· Not shared');
+    await expect(proposalA).toContainText('Empty draft');
+    await expect(proposalA).toHaveAccessibleName(/Migration proposal A · Not shared.*Empty draft/);
+    await expect(proposalB).toContainText('· Not shared');
+    await expect(proposalB).toContainText('Working instructions');
+    await expect(diagram).toContainText('· Not shared');
+    await expect(diagram).not.toContainText('Empty draft');
+    await expect(sharedHandoff).toContainText('· Shared');
+    await expect(sharedHandoff).toContainText('Handoff sign-off needed.');
+    await expect(sharedHandoff).toHaveAttribute('title', sharedHandoffTitle);
+    const sharedTitle = sharedHandoff.getByText(sharedHandoffTitle, { exact: true });
+    await expect(sharedTitle).toHaveAttribute('title', sharedHandoffTitle);
+    await expect(sharedTitle).toHaveCSS('text-overflow', 'ellipsis');
+    expect(await sharedTitle.evaluate((el) => el.clientWidth > 0 && el.scrollWidth > el.clientWidth)).toBe(true);
+    const sharedSuffix = sharedHandoff.getByText('· Shared', { exact: true });
+    await expect(sharedSuffix).toBeVisible();
+    expect(await sharedSuffix.evaluate((el) => el.clientWidth > 0 && el.scrollWidth <= el.clientWidth)).toBe(true);
+    expect(await sharedHandoff.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+    await expect(internalPolicy).toContainText('· Internal');
+    await expect(publicGuide).toBeVisible();
+    await expect(publicGuide).not.toContainText(/· (Shared|Not shared|Internal)/);
+    await expect(commentMatch).toContainText('rollback plan for the migration window');
+    await expect(commentMatch).not.toContainText(/· (Shared|Not shared|Internal)/);
+    await expect(recordMatch).toBeVisible();
+    await expect(recordMatch).not.toContainText(/· (Shared|Not shared|Internal)/);
+
+    // An active share link flips an unshared draft to Shared, and revoking grant/link returns both to Not shared.
+    const shareLink = await site.post(`/wp-mem/v1/sharing/pages/${populatedDraftId}/links`, { level: 'view' });
+    await site.api('DELETE', `/wp-mem/v1/sharing/pages/${sharedHandoffId}/grants/${handoffGrant.grants[0].id}`);
+    await page.keyboard.press('Escape');
+    await expect(modal).toHaveCount(0);
+    await page.locator('#wm-sidebar [data-wm-action="search"]').click();
+    await modal.getByRole('searchbox', { name: 'Search' }).fill('migration');
+    await expect(results.getByRole('menuitem', { name: /Migration proposal B/ })).toContainText('· Shared');
+    await expect(results.getByRole('menuitem', { name: new RegExp(sharedHandoffTitle) })).toContainText('· Not shared');
+    await site.api('DELETE', `/wp-mem/v1/sharing/pages/${populatedDraftId}/links/${shareLink.link.id}`);
+    await page.keyboard.press('Escape');
+    await page.locator('#wm-sidebar [data-wm-action="search"]').click();
+    await modal.getByRole('searchbox', { name: 'Search' }).fill('migration');
+    await expect(results.getByRole('menuitem', { name: /Migration proposal B/ })).toContainText('· Not shared');
 
     await results.getByRole('menuitem', { name: /Cutover Runbook/ }).click();
     await expect(modal).toHaveCount(0);
@@ -2655,6 +2718,11 @@ test('#35 rechecks access and safely handles read-only viewers, revoked access, 
     const readerSearchBox = readerSearchModal.getByRole('searchbox', { name: 'Search' });
     const readerResults = readerSearchModal.getByRole('menu', { name: 'Results and actions' });
 
+    await readerSearchBox.fill('Quarterly Operations');
+    await expect(readerResults.getByRole('menuitem', { name: /Quarterly Operations · Shared/ })).toBeVisible();
+    await expect(readerResults).not.toContainText('reader@example.test');
+    await expect(readerResults).not.toContainText('Secret Acquisition Terms');
+
     await readerSearchBox.fill('quarterly35sync');
     await expect(readerResults).toContainText('Review quarterly35sync alongside Private page.');
     await expect(readerResults).not.toContainText('Secret Acquisition Terms');
@@ -2691,6 +2759,18 @@ test('#35 rechecks access and safely handles read-only viewers, revoked access, 
     await expect(readerDiscuss).toHaveCount(0);
     await expect(reader.locator('#wm-content')).not.toContainText('Quarterly status summary.');
 
+    // Fresh search after revocation omits the page for reader while owner sees it as Not shared (#454).
+    await reader.locator('#wm-sidebar [data-wm-action="search"]').click();
+    await readerSearchBox.fill('Quarterly Operations');
+    await expect(readerResults).toContainText('No matching results.');
+    await expect(readerResults.locator('.wm-search-item')).toHaveCount(0);
+    await reloadWorkspace(reader);
+    await reader.locator('#wm-sidebar [data-wm-action="search"]').click();
+    await readerSearchBox.fill('Quarterly Operations');
+    await expect(readerResults).toContainText('No matching results.');
+    await expect(readerResults).not.toContainText('Quarterly Operations');
+    await reader.keyboard.press('Escape');
+
     // 3. Deleted comment after search: Discuss opens safely and reports unavailable comment without crashing.
     const deletableComment = await site.post(`/wp-mem/v1/sharing/pages/${sharedId}/comments`, {
         content: 'Ephemeral deleted35target comment text.',
@@ -2703,6 +2783,9 @@ test('#35 rechecks access and safely handles read-only viewers, revoked access, 
     const adminSearchBox = adminSearchModal.getByRole('searchbox', { name: 'Search' });
     const adminResults = adminSearchModal.getByRole('menu', { name: 'Results and actions' });
     const adminDiscuss = page.getByRole('dialog', { name: 'Discuss' });
+
+    await adminSearchBox.fill('Quarterly Operations');
+    await expect(adminResults.getByRole('menuitem', { name: /Quarterly Operations · Not shared/ })).toBeVisible();
 
     await adminSearchBox.fill('deleted35target');
     await expect(adminResults.getByRole('menuitem', { name: /Quarterly Operations/ })).toBeVisible();
@@ -2942,7 +3025,7 @@ test('#37 opens the command palette from the keyboard, jumps to a page by title,
     await expect(input).toBeFocused();
 
     await input.fill('Unfinished proposal');
-    await expect(dialog).toContainText('Unfinished proposal · Empty draft');
+    await expect(dialog).toContainText('Unfinished proposal · Empty draft · Not shared');
     await input.fill('handbook');
     await expect(dialog).toContainText('Team Handbook');
     await input.press('Enter');

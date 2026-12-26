@@ -4,6 +4,8 @@
  * Pure functions are exported for unit testing and import safely under Node without DOM globals.
  */
 
+import { sharingLabel, titleOf } from './tree.mjs';
+
 const EDITABLE_TAGS = new Set(['INPUT', 'TEXTAREA', 'SELECT']);
 const EDITABLE_ROLES = new Set(['textbox', 'combobox', 'searchbox', 'spinbutton']);
 const VALID_SEARCH_TYPES = new Set(['all', 'page', 'post', 'comment', 'record']);
@@ -471,6 +473,62 @@ export function searchResultNavigation(item) {
     }
 
     return { view: 'read', id: pageId };
+}
+
+/**
+ * Format the compact sharing status for a workspace search result, matching Recently visited (#454).
+ *
+ * Applies only to readable page and post results that carry server-evaluated sharing metadata.
+ *
+ * @param {object|null|undefined} item Search result payload.
+ * @returns {string}
+ */
+export function searchResultSharingLabel(item) {
+    if (!item || typeof item !== 'object') {
+        return '';
+    }
+    if (item.type !== 'page' && item.type !== 'post') {
+        return '';
+    }
+    return sharingLabel(item);
+}
+
+/**
+ * Build title, sharing suffix, and secondary info for a workspace search result row (#454).
+ *
+ * Keeps the full title separate from the sharing suffix (matching Recently visited)
+ * while preserving the empty-draft marker and permission-filtered snippet.
+ *
+ * @param {object|null|undefined} item Search result payload.
+ * @returns {{ title: string, suffix: string, info: string }}
+ */
+export function searchResultRowParts(item) {
+    const title = item && typeof item === 'object' ? titleOf(item) : '(Untitled)';
+    const status = searchResultSharingLabel(item);
+    const info = item?.isEmptyDraft ? 'Empty draft' : typeof item?.snippet === 'string' ? item.snippet : '';
+    return {
+        title,
+        suffix: status ? ' · ' + status : '',
+        info,
+    };
+}
+
+/**
+ * Format a WordPress command palette label for a workspace search result (#37, #446, #454).
+ *
+ * Preserves title and empty-draft/type markers, appending compact sharing status when present.
+ *
+ * @param {object|null|undefined} result Search result payload.
+ * @returns {string}
+ */
+export function commandPaletteResultLabel(result) {
+    if (!result || typeof result !== 'object') {
+        return '';
+    }
+    const title = titleOf(result);
+    const kind = result.isEmptyDraft ? 'Empty draft' : result.type || '';
+    const sharing = searchResultSharingLabel(result);
+    return [title, kind, sharing].filter(Boolean).join(' · ');
 }
 
 /**

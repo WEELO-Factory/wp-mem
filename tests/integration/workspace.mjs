@@ -138,6 +138,45 @@ const fetch = async ({ path, method = 'GET', data }) => {
         return {
             results: [
                 {
+                    id: 'page:12',
+                    objectId: 12,
+                    pageId: 12,
+                    type: 'page',
+                    title: recentPage.title,
+                    snippet: 'Verify handoff access with support.',
+                    isEmptyDraft: false,
+                    status: 'draft',
+                    visibility: 'private',
+                    hasShares: true,
+                    route: { view: 'read', id: 12 },
+                },
+                {
+                    id: 'page:2',
+                    objectId: 2,
+                    pageId: 2,
+                    type: 'page',
+                    title: 'Plans',
+                    snippet: '',
+                    isEmptyDraft: true,
+                    status: 'draft',
+                    visibility: 'private',
+                    hasShares: false,
+                    route: { view: 'read', id: 2 },
+                },
+                {
+                    id: 'page:15',
+                    objectId: 15,
+                    pageId: 15,
+                    type: 'page',
+                    title: 'Team guide',
+                    snippet: 'Internal publication.',
+                    isEmptyDraft: false,
+                    status: 'private',
+                    visibility: 'internal',
+                    hasShares: false,
+                    route: { view: 'read', id: 15 },
+                },
+                {
                     id: 'comment:44',
                     objectId: 44,
                     commentId: 44,
@@ -455,6 +494,33 @@ try {
     q('[data-wm-action="search"]').click();
     await settle();
     assert(document.querySelector('.components-modal__frame .components-search-control input'));
+    // Wait for the debounced search request to populate result rows (#454).
+    for (let i = 0; i < 20 && !document.querySelector('.components-modal__frame .wm-search-item'); i += 1) {
+        await new Promise((resolve) => setTimeout(resolve, 25));
+        await settle();
+    }
+    const searchRows = [...document.querySelectorAll('.components-modal__frame .wm-search-item')];
+    assert.equal(searchRows.length, 4);
+    assert.equal(searchRows[0].title, recentPage.title);
+    assert.equal(searchRows[0].querySelector('.wm-item-title').textContent, recentPage.title);
+    assert.equal(
+        searchRows[0].querySelector('.components-menu-item__info-wrapper > .components-menu-item__item').textContent,
+        recentPage.title + ' · Shared'
+    );
+    assert.equal(searchRows[0].querySelector('.components-menu-item__info').textContent, 'Verify handoff access with support.');
+    assert.equal(
+        searchRows[1].querySelector('.components-menu-item__info-wrapper > .components-menu-item__item').textContent,
+        'Plans · Not shared'
+    );
+    assert.equal(searchRows[1].querySelector('.components-menu-item__info').textContent, 'Empty draft');
+    assert.equal(
+        searchRows[2].querySelector('.components-menu-item__info-wrapper > .components-menu-item__item').textContent,
+        'Team guide · Internal'
+    );
+    assert.equal(
+        searchRows[3].querySelector('.components-menu-item__info-wrapper > .components-menu-item__item').textContent,
+        'Review'
+    );
 
     document.querySelector('.components-modal__frame input').focus();
     document.activeElement.dispatchEvent(

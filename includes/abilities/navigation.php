@@ -2434,7 +2434,7 @@ wp_mem_mcp_register(
 	'search-workspace',
 	array( 35, 36 ),
 	'Search across the workspace',
-	'Search permitted pages, posts, comments, and database records across the workspace with optional combined filters for type, author ID, date range (from/to YYYY-MM-DD), limit (1-50), and offset pagination. Excludes inaccessible items and private editorial notes for non-editors, and returns permission-safe recovery options when no items match (offering browse-wiki only when Team Wiki has accessible pages for the signed-in user).',
+	'Search permitted pages, posts, comments and database records. Combine filters for type, author ID and date (from/to YYYY-MM-DD) with limit (1-50) and offset. Page and post results include isEmptyDraft, hasShares and visibility without collaborator identities. Private editorial notes are excluded for non-editors. Empty searches suggest browse-wiki only when the viewer can read an entry.',
 	'read',
 	array(
 		'q'      => wp_mem_mcp_string( 'Optional search phrase matched against titles, bodies, comments, and record fields.' ),
@@ -2485,6 +2485,8 @@ wp_mem_mcp_register(
 					'title'         => wp_mem_mcp_string( 'Plain-text title.' ),
 					'snippet'       => wp_mem_mcp_string( 'Permission-filtered plain-text excerpt.' ),
 					'isEmptyDraft'  => array( 'type' => 'boolean', 'description' => 'For pages and posts, whether this is a draft with no visible body content.' ),
+					'hasShares'     => array( 'type' => 'boolean', 'description' => 'For pages and posts, active sharing grants or links, independent of WordPress roles, publication and resharing policy.' ),
+					'visibility'    => wp_mem_mcp_string( 'For pages and posts, selected audience at publication.', array( 'private', 'internal', 'public' ) ),
 					'fields'        => array(
 						'type'                 => 'object',
 						'additionalProperties' => array( 'type' => 'string' ),

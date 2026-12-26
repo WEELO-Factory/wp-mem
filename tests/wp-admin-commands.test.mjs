@@ -3,6 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 import { createWorkspace, normalizeDiscussionTarget, parseDiscussionLinkParams, parseRoute } from '../src/admin/boot.mjs';
+import { pageRowParts } from '../src/admin/tree.mjs';
 import { resolveContrastReturnUrl } from '../src/content/18.mjs';
 import {
     activeSearchFilters,
@@ -16,6 +17,7 @@ import {
     canSaveCapture,
     captureMatchQuery,
     captureSubmitLabel,
+    commandPaletteResultLabel,
     filterCommands,
     hasTaskDraftContent,
     inboxNavigation,
@@ -28,6 +30,8 @@ import {
     normalizeSearchFilters,
     searchDateRangeError,
     searchResultNavigation,
+    searchResultRowParts,
+    searchResultSharingLabel,
     shouldRouteSidebarToggle,
 } from '../src/admin/commands.mjs';
 import { casesFor } from './support/unit.mjs';
@@ -53,6 +57,297 @@ test('#35 marks empty drafts without mistaking media, embeds or dynamic blocks f
         echo json_encode(array_map(fn($case) => wp_mem_commands_is_empty_draft($case[0], $case[1]), $cases));
     `, fileURLToPath(new URL('../includes/commands.php', import.meta.url))], { input: JSON.stringify(cases) });
     assert.deepEqual(JSON.parse(result), cases.map(([, , empty]) => empty));
+});
+
+test('#35 search results format sharing status consistently with Recently visited while preserving empty-draft markers (#454)', () => {
+    const longTitle = 'Workshop handoff · ' + 'ParticipantGuide'.repeat(12);
+    const sharedDraft = {
+        type: 'page',
+        title: longTitle,
+        status: 'draft',
+        visibility: 'private',
+        hasShares: true,
+        isEmptyDraft: false,
+        snippet: 'Review final copy with operations.',
+    };
+    const unsharedEmptyDraft = {
+        type: 'page',
+        title: 'Migration proposal A',
+        status: 'draft',
+        visibility: 'private',
+        hasShares: false,
+        isEmptyDraft: true,
+        snippet: '',
+    };
+    const sharedEmptyDraft = {
+        type: 'page',
+        title: 'Handoff shell',
+        status: 'draft',
+        visibility: 'private',
+        hasShares: true,
+        isEmptyDraft: true,
+        snippet: '',
+    };
+    const mediaDraft = {
+        type: 'page',
+        title: 'Migration diagram',
+        status: 'draft',
+        visibility: 'private',
+        hasShares: false,
+        isEmptyDraft: false,
+        snippet: '',
+    };
+    const internalPage = {
+        type: 'page',
+        title: 'Participant guide',
+        status: 'private',
+        visibility: 'internal',
+        hasShares: false,
+        isEmptyDraft: false,
+        snippet: 'Internal copy for team members.',
+    };
+    const draftInternalAudience = {
+        type: 'page',
+        title: 'Pending internal draft',
+        status: 'draft',
+        visibility: 'internal',
+        hasShares: false,
+        isEmptyDraft: false,
+        snippet: 'Not published yet.',
+    };
+    const privateUnshared = {
+        type: 'page',
+        title: 'Executive plan',
+        status: 'private',
+        visibility: 'private',
+        hasShares: false,
+        isEmptyDraft: false,
+        snippet: 'Confidential.',
+    };
+    const privateShared = { ...privateUnshared, hasShares: true };
+    const publicPage = {
+        type: 'page',
+        title: 'Storage Migration Guide',
+        status: 'publish',
+        visibility: 'public',
+        hasShares: false,
+        isEmptyDraft: false,
+        snippet: 'Public steps.',
+    };
+    const sharedDraftPost = {
+        type: 'post',
+        title: 'Release note draft',
+        status: 'draft',
+        visibility: 'private',
+        hasShares: true,
+        isEmptyDraft: false,
+        snippet: 'Draft post copy.',
+    };
+    const recordItem = {
+        type: 'record',
+        title: 'Cutover Runbook',
+        status: 'private',
+        hasShares: true,
+        visibility: 'internal',
+        snippet: 'Database row.',
+    };
+    const commentItem = {
+        type: 'comment',
+        title: 'Architecture Notes',
+        hasShares: true,
+        snippet: 'Rollback plan.',
+    };
+    const missingModule = {
+        type: 'page',
+        title: 'Partial payload',
+        status: 'draft',
+        isEmptyDraft: false,
+        snippet: 'Body.',
+    };
+
+    // Exact parity with Recently visited (pageRowParts) on every page and post state.
+    for (const sample of [
+        sharedDraft,
+        unsharedEmptyDraft,
+        sharedEmptyDraft,
+        mediaDraft,
+        internalPage,
+        draftInternalAudience,
+        privateUnshared,
+        privateShared,
+        publicPage,
+        sharedDraftPost,
+        missingModule,
+    ]) {
+        const recent = pageRowParts({ ...sample, postType: sample.type }, { recent: true });
+        const search = searchResultRowParts(sample);
+        assert.equal(search.title, recent.title);
+        assert.equal(search.suffix, recent.suffix);
+    }
+
+    assert.deepEqual(searchResultRowParts(sharedDraft), {
+        title: longTitle,
+        suffix: ' · Shared',
+        info: 'Review final copy with operations.',
+    });
+    assert.deepEqual(searchResultRowParts(unsharedEmptyDraft), {
+        title: 'Migration proposal A',
+        suffix: ' · Not shared',
+        info: 'Empty draft',
+    });
+    assert.deepEqual(searchResultRowParts(sharedEmptyDraft), {
+        title: 'Handoff shell',
+        suffix: ' · Shared',
+        info: 'Empty draft',
+    });
+    assert.deepEqual(searchResultRowParts(mediaDraft), {
+        title: 'Migration diagram',
+        suffix: ' · Not shared',
+        info: '',
+    });
+    assert.deepEqual(searchResultRowParts(internalPage), {
+        title: 'Participant guide',
+        suffix: ' · Internal',
+        info: 'Internal copy for team members.',
+    });
+    assert.deepEqual(searchResultRowParts(draftInternalAudience), {
+        title: 'Pending internal draft',
+        suffix: ' · Not shared',
+        info: 'Not published yet.',
+    });
+    assert.deepEqual(searchResultRowParts(privateUnshared), {
+        title: 'Executive plan',
+        suffix: ' · Not shared',
+        info: 'Confidential.',
+    });
+    assert.deepEqual(searchResultRowParts(privateShared), {
+        title: 'Executive plan',
+        suffix: ' · Shared',
+        info: 'Confidential.',
+    });
+    assert.deepEqual(searchResultRowParts(publicPage), {
+        title: 'Storage Migration Guide',
+        suffix: '',
+        info: 'Public steps.',
+    });
+    assert.deepEqual(searchResultRowParts(sharedDraftPost), {
+        title: 'Release note draft',
+        suffix: ' · Shared',
+        info: 'Draft post copy.',
+    });
+    assert.deepEqual(searchResultRowParts(recordItem), {
+        title: 'Cutover Runbook',
+        suffix: '',
+        info: 'Database row.',
+    });
+    assert.deepEqual(searchResultRowParts(commentItem), {
+        title: 'Architecture Notes',
+        suffix: '',
+        info: 'Rollback plan.',
+    });
+    assert.deepEqual(searchResultRowParts(missingModule), {
+        title: 'Partial payload',
+        suffix: '',
+        info: 'Body.',
+    });
+    assert.equal(searchResultSharingLabel(null), '');
+
+    assert.equal(commandPaletteResultLabel(unsharedEmptyDraft), 'Migration proposal A · Empty draft · Not shared');
+    assert.equal(commandPaletteResultLabel(sharedEmptyDraft), 'Handoff shell · Empty draft · Shared');
+    assert.equal(commandPaletteResultLabel(sharedDraft), longTitle + ' · page · Shared');
+    assert.equal(commandPaletteResultLabel(internalPage), 'Participant guide · page · Internal');
+    assert.equal(commandPaletteResultLabel(publicPage), 'Storage Migration Guide · page');
+    assert.equal(commandPaletteResultLabel(recordItem), 'Cutover Runbook · record');
+    assert.equal(commandPaletteResultLabel(commentItem), 'Architecture Notes · comment');
+
+    // Verify PHP search result sharing helper reuses active grant/link and visibility checks against post_author.
+    const commandsFile = fileURLToPath(new URL('../includes/commands.php', import.meta.url));
+    const treeFile = fileURLToPath(new URL('../includes/tree.php', import.meta.url));
+    const phpWithModules = JSON.parse(
+        execFileSync(
+            'php',
+            [
+                '-r',
+                `
+                define('ABSPATH', dirname($argv[1]) . '/');
+                function absint($v) { return abs((int) $v); }
+                function __($t) { return $t; }
+                function apply_filters($name, $value) { return $value; }
+                function wp_mem_permissions_record_db_id($post) { return (int) ($post->db_id ?? 0); }
+                function wp_mem_document_visibility($post) { return $post->audience ?? ($post->post_status === 'publish' ? 'public' : 'private'); }
+                function wp_mem_sharing_get_grants($id) {
+                    $now = time();
+                    return match ((int) $id) {
+                        10 => [['user_id' => 3, 'level' => 'view']],
+                        11 => [['user_id' => 1, 'level' => 'edit']], // self-grant to author only
+                        12 => [['user_id' => 3, 'level' => 'view', 'revoked_at' => $now - 60]],
+                        13 => [['user_id' => 3, 'level' => 'view', 'expires_at' => $now - 60]],
+                        default => [],
+                    };
+                }
+                function wp_mem_sharing_get_links($id) {
+                    $now = time();
+                    return match ((int) $id) {
+                        14 => [['level' => 'view', 'expires_at' => $now + 3600]],
+                        15 => [['level' => 'view', 'revoked_at' => $now - 30]],
+                        default => [],
+                    };
+                }
+                require $argv[2];
+                require $argv[1];
+                $posts = [
+                    'sharedGrant'  => (object) ['ID' => 10, 'post_type' => 'page', 'post_status' => 'draft', 'post_author' => 1],
+                    'selfOnly'     => (object) ['ID' => 11, 'post_type' => 'page', 'post_status' => 'draft', 'post_author' => 1],
+                    'revokedGrant' => (object) ['ID' => 12, 'post_type' => 'page', 'post_status' => 'draft', 'post_author' => 1],
+                    'expiredGrant' => (object) ['ID' => 13, 'post_type' => 'page', 'post_status' => 'draft', 'post_author' => 1],
+                    'activeLink'   => (object) ['ID' => 14, 'post_type' => 'post', 'post_status' => 'draft', 'post_author' => 1],
+                    'revokedLink'  => (object) ['ID' => 15, 'post_type' => 'page', 'post_status' => 'private', 'post_author' => 1],
+                    'internal'     => (object) ['ID' => 16, 'post_type' => 'page', 'post_status' => 'private', 'post_author' => 1, 'audience' => 'internal'],
+                    'record'       => (object) ['ID' => 17, 'post_type' => 'wp_mem_record', 'post_status' => 'private', 'post_author' => 1],
+                    'pageRecord'   => (object) ['ID' => 18, 'post_type' => 'page', 'post_status' => 'private', 'post_author' => 1, 'db_id' => 99],
+                ];
+                $out = [];
+                foreach ($posts as $key => $post) {
+                    $out[$key] = wp_mem_commands_result_sharing_meta($post);
+                }
+                echo json_encode($out, JSON_THROW_ON_ERROR);
+                `,
+                commandsFile,
+                treeFile,
+            ],
+            { encoding: 'utf8' }
+        )
+    );
+    assert.deepEqual(phpWithModules, {
+        sharedGrant: { visibility: 'private', hasShares: true },
+        selfOnly: { visibility: 'private', hasShares: false },
+        revokedGrant: { visibility: 'private', hasShares: false },
+        expiredGrant: { visibility: 'private', hasShares: false },
+        activeLink: { visibility: 'private', hasShares: true },
+        revokedLink: { visibility: 'private', hasShares: false },
+        internal: { visibility: 'internal', hasShares: false },
+        record: [],
+        pageRecord: [],
+    });
+
+    // When optional sharing/tree modules are absent, never fabricate hasShares: false.
+    const phpWithoutModules = JSON.parse(
+        execFileSync(
+            'php',
+            [
+                '-r',
+                `
+                define('ABSPATH', dirname($argv[1]) . '/');
+                require $argv[1];
+                $draft = (object) ['ID' => 20, 'post_type' => 'page', 'post_status' => 'draft', 'post_author' => 1];
+                echo json_encode(wp_mem_commands_result_sharing_meta($draft), JSON_THROW_ON_ERROR);
+                `,
+                commandsFile,
+            ],
+            { encoding: 'utf8' }
+        )
+    );
+    assert.deepEqual(phpWithoutModules, []);
 });
 
 function createMockWindow(initialHash = '', initialSearch = '') {

@@ -88,6 +88,8 @@
 #wm-sidebar .wm-page-name .dashicons { flex-shrink: 0; }
 /* Let the title shrink between the icon and the sharing status in core MenuItem. */
 .wm-home-item .components-menu-item__item { display: inline-flex; min-width: 0; }
+.wm-search-item .components-menu-item__item { display: inline-flex; min-width: 0; max-width: 100%; }
+.wm-search-item .components-menu-item__info-wrapper { min-width: 0; max-width: 100%; }
 #wm-sidebar .wm-site strong,
 #wm-breadcrumbs span, #wm-breadcrumbs button {
     overflow: hidden;
