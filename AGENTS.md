@@ -2,17 +2,30 @@
 
 ## Choose work from Todo
 
-Use the **Status** field on the [WEELO-Factory project](https://github.com/orgs/WEELO-Factory/projects/1). Leave issues labeled `samwise` to Samwise.
+Use the **Status** field on the [WEELO-Factory project](https://github.com/orgs/WEELO-Factory/projects/1). Leave implementation of issues labeled `samwise` to Samwise in **Backlog**, **Todo** and **In Progress**.
 
 1. **Paolo moves an issue to Todo.** At the next roadmap check, review the whole **Todo** column, including previously seen cards. Start approved work without waiting for another request. Avoid duplicating active work or an existing PR. Leave unrequested **Backlog** items alone.
 2. **Paolo requests specific work.** You may create any issues needed for that request and move all issues in scope between lanes, including from **Backlog** to **Todo**, without further approval. If Paolo only asks you to file an issue, leave it in **Backlog**.
 
 For both routes, implement and test the change, push the branch and open a PR against `main`. Resolve conflicts and failing checks, then hand the PR to Paolo **ready to merge**. Stop there unless Paolo asks you to go further.
 
-Read back each board change and keep **Next step** current during implementation and review.
+Read back each board change. During implementation and review, keep **Next step** current. Reread the card before writing. If **Next step** starts with `QA in progress` or `QA paused`, leave both **Status** and **Next step** to QA.
 
 - **Backlog** is where every new issue starts. Check for duplicates, file the issue in `WEELO-Factory/wp-mem`, add it to the project and verify its status is **Backlog**.
-- **In Progress** is for active work. Before starting, move the issue from **Todo** to **In Progress** and verify the new status on the board. Keep it there while you work on it.
+- **In Progress** is for active work. Before starting implementation, move the issue from **Todo** to **In Progress** and verify the new status on the board. Keep it there while you work on it.
+
+## Run QA
+
+Test every issue in **Needs QA**, including those labeled `samwise`. Keep the label. Use one coordinating session for the board and queue overlapping QA requests there. Only that session writes QA updates. It tests each issue itself or assigns one tester at a time.
+
+1. **Check ownership.** Read the issue and card. Start unclaimed checks only in **Needs QA**. For both `QA in progress` and `QA paused` in **Needs QA** or **In Progress**, confirm that the recorded coordinator run has ended and any assigned tester has stopped before resuming. Skip active runs. Flag claims with missing or unverifiable run details for review. This includes `samwise` checks.
+2. **Prepare.** Preserve the PR, remaining check and notes in **Next step**. If the PR number or a concrete next check is missing, supply it from the change merged into `main` and the issue’s acceptance criteria. If either is unclear, flag the gap and leave the card unchanged.
+3. **Claim or resume.** Immediately before writing, reread the issue and card. Compare the issue state, labels, **Status** and full **Next step** with the values used to check ownership. If anything changed, discard the edit and recheck ownership. Otherwise, add any missing details and set the prefix to `QA in progress | tester | unique coordinator run ID` in one edit. Verify the full note, move to **In Progress** if needed and reread both fields. Confirm the expected status and full note before testing and before each subsequent write. Stop on any mismatch. Continue from the recorded remaining check.
+4. **Pause.** Stop testing. Save and verify the remaining check under the active claim. Move to **Needs QA** and verify the move. If the move fails or is uncertain, keep the claim and reread the card. Only after confirmation, change `QA in progress` to `QA paused`. Verify that the tester, run ID, PR, remaining check and notes are intact. The run retains ownership through this verification and until it ends.
+5. **Finish.** Record the evidence on the issue. Replace the claim with the outcome in **Next step** only after verifying the destination below.
+
+- If it passes, close the issue as completed, then verify **Done** on the board.
+- If it needs work, keep it open and include reproduction steps. Return `samwise` issues to **Backlog** for Samwise to fix. Return other issues to **Todo**.
 
 ## Build on WordPress core
 
