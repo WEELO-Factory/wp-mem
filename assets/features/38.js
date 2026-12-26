@@ -282,8 +282,14 @@
         }
 
         const statusSelect = metaBox.querySelector('#wp-mem-wiki-review-status');
-        if (statusSelect && pageData.reviewStatus) {
-            statusSelect.value = pageData.reviewStatus;
+        if (statusSelect) {
+            const expiredOption = statusSelect.querySelector('option[value="expired"]');
+            if (expiredOption && !pageData.reviewExpired) {
+                expiredOption.remove();
+            }
+            if (pageData.reviewStatus) {
+                statusSelect.value = pageData.reviewExpired ? 'expired' : pageData.reviewStatus;
+            }
         }
 
         const metaEl = metaBox.querySelector('[data-wp-mem-wiki-review-meta]');
@@ -302,9 +308,23 @@
             expiryEl.textContent = formatExpirySummary(pageData);
         }
 
+        const nextExpiryValue = pageData.reviewExpired ? '' : pageData.reviewExpiresAtInput || '';
         const expiryInput = metaBox.querySelector('#wp-mem-wiki-review-expires-at');
         if (expiryInput) {
-            expiryInput.value = pageData.reviewExpired ? '' : pageData.reviewExpiresAtInput || '';
+            expiryInput.value = nextExpiryValue;
+        }
+
+        const initialStatus = metaBox.querySelector('input[name="wp_mem_wiki_initial_status"]');
+        if (initialStatus) {
+            initialStatus.value = pageData.reviewExpired ? 'expired' : pageData.reviewStatus || '';
+        }
+        const initialNote = metaBox.querySelector('input[name="wp_mem_wiki_initial_note"]');
+        if (initialNote) {
+            initialNote.value = pageData.reviewNote || '';
+        }
+        const initialExpiry = metaBox.querySelector('input[name="wp_mem_wiki_initial_expires_at"]');
+        if (initialExpiry) {
+            initialExpiry.value = nextExpiryValue;
         }
     }
 

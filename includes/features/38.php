@@ -905,6 +905,11 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 					?>
 				</p>
 
+				<?php
+				$is_expired_review    = ! empty( $entry['reviewExpired'] );
+				$selected_box_status  = $is_expired_review ? 'expired' : (string) ( $entry['reviewStatus'] ?? '' );
+				$initial_expiry_input = $is_expired_review ? '' : (string) ( $entry['reviewExpiresAtInput'] ?? '' );
+				?>
 				<p>
 					<label for="wp-mem-wiki-review-status"><strong><?php esc_html_e( 'Review status', 'wp-mem' ); ?></strong></label><br />
 					<select
@@ -913,9 +918,12 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 						class="widefat"
 						<?php disabled( ! $can_review ); ?>
 					>
-						<option value=""><?php esc_html_e( 'Unreviewed', 'wp-mem' ); ?></option>
-						<option value="verified" <?php selected( $entry['reviewStatus'], 'verified' ); ?>><?php esc_html_e( 'Verified', 'wp-mem' ); ?></option>
-						<option value="needs_review" <?php selected( $entry['reviewStatus'], 'needs_review' ); ?>><?php esc_html_e( 'Needs review', 'wp-mem' ); ?></option>
+						<?php if ( $is_expired_review ) : ?>
+							<option value="expired" <?php selected( $selected_box_status, 'expired' ); ?>><?php esc_html_e( 'Expired — choose review action', 'wp-mem' ); ?></option>
+						<?php endif; ?>
+						<option value="" <?php selected( $selected_box_status, '' ); ?>><?php esc_html_e( 'Unreviewed', 'wp-mem' ); ?></option>
+						<option value="verified" <?php selected( $selected_box_status, 'verified' ); ?>><?php esc_html_e( 'Verified', 'wp-mem' ); ?></option>
+						<option value="needs_review" <?php selected( $selected_box_status, 'needs_review' ); ?>><?php esc_html_e( 'Needs review', 'wp-mem' ); ?></option>
 					</select>
 				</p>
 
@@ -931,7 +939,6 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 							?>
 						</strong>
 					</label><br />
-					<?php $initial_expiry_input = ! empty( $entry['reviewExpired'] ) ? '' : (string) ( $entry['reviewExpiresAtInput'] ?? '' ); ?>
 					<input
 						id="wp-mem-wiki-review-expires-at"
 						type="datetime-local"
@@ -941,7 +948,7 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 						data-wp-mem-wiki-expiry-input
 						<?php disabled( ! $can_review ); ?>
 					/>
-					<input type="hidden" name="wp_mem_wiki_initial_status" value="<?php echo esc_attr( (string) ( $entry['reviewStatus'] ?? '' ) ); ?>" />
+					<input type="hidden" name="wp_mem_wiki_initial_status" value="<?php echo esc_attr( $selected_box_status ); ?>" />
 					<input type="hidden" name="wp_mem_wiki_initial_note" value="<?php echo esc_attr( (string) ( $entry['reviewNote'] ?? '' ) ); ?>" />
 					<input type="hidden" name="wp_mem_wiki_initial_expires_at" value="<?php echo esc_attr( $initial_expiry_input ); ?>" />
 					<span class="description"><?php esc_html_e( 'Leave blank for no expiry.', 'wp-mem' ); ?></span>
@@ -981,11 +988,27 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 
 				<?php
 				$metabox_error_key = 'wp_mem_wiki_mb_err_' . get_current_user_id() . '_' . (int) $post->ID;
-				$metabox_error     = get_transient( $metabox_error_key );
-				if ( is_string( $metabox_error ) && '' !== $metabox_error ) {
+				$raw_metabox_error = get_transient( $metabox_error_key );
+				$metabox_error     = '';
+				if ( is_array( $raw_metabox_error ) && ! empty( $raw_metabox_error['message'] ) ) {
+					$metabox_error = (string) $raw_metabox_error['message'];
+					if ( ! empty( $raw_metabox_error['skip_loader_get'] ) ) {
+						// Gutenberg's background meta-box-loader POST follows a 302 GET without the query flag;
+						// preserve the notice for the next interactive editor render.
+						set_transient(
+							$metabox_error_key,
+							array(
+								'message'         => $metabox_error,
+								'skip_loader_get' => false,
+							),
+							60
+						);
+					} else {
+						delete_transient( $metabox_error_key );
+					}
+				} elseif ( is_string( $raw_metabox_error ) && '' !== $raw_metabox_error ) {
+					$metabox_error = $raw_metabox_error;
 					delete_transient( $metabox_error_key );
-				} else {
-					$metabox_error = '';
 				}
 				?>
 				<p class="description" role="status" aria-live="polite" data-wp-mem-wiki-feedback>
@@ -1032,49 +1055,92 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 				update_post_meta( $post_id, self::META_CATEGORY, $category );
 			}
 
-			$next_status = isset( $_POST['wp_mem_wiki_review_status'] )
-				? self::sanitize_review_status( sanitize_key( wp_unslash( $_POST['wp_mem_wiki_review_status'] ) ) )
+			$raw_next_status = isset( $_POST['wp_mem_wiki_review_status'] )
+				? sanitize_key( wp_unslash( $_POST['wp_mem_wiki_review_status'] ) )
 				: '';
-			$next_note   = isset( $_POST['wp_mem_wiki_review_note'] )
+			$next_status     = self::sanitize_review_status( $raw_next_status );
+			$next_note       = isset( $_POST['wp_mem_wiki_review_note'] )
 				? sanitize_textarea_field( wp_unslash( $_POST['wp_mem_wiki_review_note'] ) )
 				: '';
-			$next_expiry = isset( $_POST['wp_mem_wiki_review_expires_at'] )
+			$next_expiry     = isset( $_POST['wp_mem_wiki_review_expires_at'] )
 				? sanitize_text_field( wp_unslash( $_POST['wp_mem_wiki_review_expires_at'] ) )
 				: '';
 
-			$initial_status = isset( $_POST['wp_mem_wiki_initial_status'] )
-				? self::sanitize_review_status( sanitize_key( wp_unslash( $_POST['wp_mem_wiki_initial_status'] ) ) )
-				: self::sanitize_review_status( get_post_meta( $post_id, self::META_REVIEW_STATUS, true ) );
-			$initial_note   = isset( $_POST['wp_mem_wiki_initial_note'] )
+			$expiry_state       = function_exists( 'wp_mem_wiki_expiry_get_page_state' )
+				? wp_mem_wiki_expiry_get_page_state( (int) $post_id )
+				: array( 'expired' => false );
+			$raw_initial_status = isset( $_POST['wp_mem_wiki_initial_status'] )
+				? sanitize_key( wp_unslash( $_POST['wp_mem_wiki_initial_status'] ) )
+				: ( ! empty( $expiry_state['expired'] )
+					? 'expired'
+					: self::sanitize_review_status( get_post_meta( $post_id, self::META_REVIEW_STATUS, true ) ) );
+			$initial_status     = 'expired' === $raw_initial_status
+				? 'expired'
+				: self::sanitize_review_status( $raw_initial_status );
+			$initial_note       = isset( $_POST['wp_mem_wiki_initial_note'] )
 				? sanitize_textarea_field( wp_unslash( $_POST['wp_mem_wiki_initial_note'] ) )
 				: (string) get_post_meta( $post_id, self::META_REVIEW_NOTE, true );
-			$initial_expiry = isset( $_POST['wp_mem_wiki_initial_expires_at'] )
+			$initial_expiry     = isset( $_POST['wp_mem_wiki_initial_expires_at'] )
 				? sanitize_text_field( wp_unslash( $_POST['wp_mem_wiki_initial_expires_at'] ) )
 				: '';
 
+			$error_key = 'wp_mem_wiki_mb_err_' . get_current_user_id() . '_' . (int) $post_id;
+			// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Core Gutenberg meta-box-loader flag; nonce verified above via wp_mem_wiki_meta_box.
+			$is_meta_box_loader = isset( $_REQUEST['meta-box-loader'] ) && '1' === sanitize_key( wp_unslash( $_REQUEST['meta-box-loader'] ) );
+			$record_mb_error    = static function ( $message ) use ( $error_key, $is_meta_box_loader ) {
+				set_transient(
+					$error_key,
+					array(
+						'message'         => (string) $message,
+						'skip_loader_get' => $is_meta_box_loader,
+					),
+					60
+				);
+			};
+
+			// Preserve expired human review history and active reminders until the reviewer makes
+			// an explicit status decision (Verified, Needs review, or Unreviewed).
+			if ( 'expired' === $raw_next_status ) {
+				if ( $next_note !== $initial_note || $next_expiry !== $initial_expiry ) {
+					$record_mb_error(
+						__( 'This verification has expired. Choose Verified to renew it or Needs review to record a new review decision before saving note or expiry changes.', 'wp-mem' )
+					);
+				}
+				return;
+			}
+
 			if ( '' === $next_status ) {
-				delete_post_meta( $post_id, self::META_REVIEW_STATUS );
-				delete_post_meta( $post_id, self::META_REVIEWED_BY );
-				delete_post_meta( $post_id, self::META_REVIEWED_AT );
-				delete_post_meta( $post_id, self::META_REVIEW_NOTE );
-				if ( function_exists( 'wp_mem_wiki_expiry_clear_page' ) ) {
-					wp_mem_wiki_expiry_clear_page( (int) $post_id );
+				if ( '' !== $initial_status ) {
+					delete_transient( $error_key );
+					delete_post_meta( $post_id, self::META_REVIEW_STATUS );
+					delete_post_meta( $post_id, self::META_REVIEWED_BY );
+					delete_post_meta( $post_id, self::META_REVIEWED_AT );
+					delete_post_meta( $post_id, self::META_REVIEW_NOTE );
+					if ( function_exists( 'wp_mem_wiki_expiry_clear_page' ) ) {
+						wp_mem_wiki_expiry_clear_page( (int) $post_id );
+					}
 				}
 			} elseif ( $next_status !== $initial_status || $next_note !== $initial_note || $next_expiry !== $initial_expiry ) {
+				// Switching an already-verified (or expired-while-open) page to Needs review should
+				// succeed without forcing the editor to manually clear a prefilled expiry input,
+				// while still rejecting a freshly entered expiry on Needs review.
+				$expires_for_review = $next_expiry;
+				if ( 'needs_review' === $next_status && ( '' === $next_expiry || $next_expiry === $initial_expiry ) ) {
+					$expires_for_review = null;
+				}
+
 				$result = self::set_review_status(
 					$post_id,
 					$next_status,
 					$next_note,
 					get_current_user_id(),
 					null,
-					$next_expiry
+					$expires_for_review
 				);
 				if ( is_wp_error( $result ) ) {
-					set_transient(
-						'wp_mem_wiki_mb_err_' . get_current_user_id() . '_' . (int) $post_id,
-						$result->get_error_message(),
-						60
-					);
+					$record_mb_error( $result->get_error_message() );
+				} else {
+					delete_transient( $error_key );
 				}
 			}
 		}
