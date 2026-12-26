@@ -107,6 +107,85 @@ try {
     assert.equal(reconcileText('A', 'AC', 'AB'), 'ABC');
     assert.equal(reconcileText('Draft', 'Blue', 'Red'), null);
 
+    // #472 Regression: composing becoming true while a POST is in flight must not
+    // discard the server acknowledgement or orphan `pending` across ack rollover.
+    {
+        let releaseFirstPost;
+        let holdNext = false;
+        let composePosts = 0;
+        const ackWindow = [];
+        let cBlocks = [{ id: 'note', kind: 'p', label: 'Paragraph', text: 'Plan' }];
+        let cVersion = 'v0';
+        const cTicks = [];
+        const origSetTimeout = window.setTimeout;
+        window.setTimeout = (cb) => cTicks.push(cb);
+        try {
+            let cSnap;
+            const cSession = openLiveSession(
+                {
+                    config: { userId: 7 },
+                    api(_path, { method, data } = {}) {
+                        if (method === 'POST') {
+                            composePosts += 1;
+                            const op = data.operation;
+                            if (!ackWindow.includes(op) && data.version === cVersion) {
+                                cBlocks = cBlocks.map((b) =>
+                                    Object.hasOwn(data.changes, b.id) ? { ...b, text: data.changes[b.id] } : b
+                                );
+                                cVersion = `v${composePosts}`;
+                                ackWindow.push(op);
+                                if (ackWindow.length > 1) ackWindow.shift();
+                            }
+                            const res = {
+                                version: cVersion,
+                                revision: composePosts,
+                                blocks: cBlocks.map((b) => ({ ...b })),
+                                unsupportedBlocks: [],
+                                accepted: ackWindow.includes(op),
+                            };
+                            if (holdNext) {
+                                holdNext = false;
+                                return new Promise((resolve) => {
+                                    releaseFirstPost = () => resolve(res);
+                                });
+                            }
+                            return Promise.resolve(res);
+                        }
+                        return Promise.resolve({
+                            version: cVersion,
+                            revision: composePosts,
+                            blocks: cBlocks.map((b) => ({ ...b })),
+                            unsupportedBlocks: [],
+                            accepted: false,
+                        });
+                    },
+                },
+                17,
+                (snap) => {
+                    cSnap = snap;
+                }
+            );
+            await cSession.ready;
+            cSession.edit('note', 'Team Plan');
+            holdNext = true;
+            const inFlight = cTicks.shift()();
+            cSession.compose(true);
+            cSession.edit('note', 'Team Plan!');
+            releaseFirstPost();
+            await inFlight;
+            // Roll over the 1-entry ack window before composition ends.
+            ackWindow.splice(0, ackWindow.length, 'other-user-op');
+            cSession.compose(false);
+            await cTicks.shift()();
+            assert.equal(cBlocks[0].text, 'Team Plan!');
+            assert.equal(cSnap.blocks[0].text, 'Team Plan!');
+            assert.equal(cSession.dirty(), false);
+            cSession.close();
+        } finally {
+            window.setTimeout = origSetTimeout;
+        }
+    }
+
     revoked = true;
     await ticks.shift()();
     assert.equal(first.text('note'), undefined);
