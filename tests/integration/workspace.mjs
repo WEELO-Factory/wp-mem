@@ -366,11 +366,23 @@ try {
     await settle();
     assert.equal(root.querySelectorAll('#wm-sidebar [data-wm-action="wiki-home"]').length, 2);
     const handbook = () => q('#wm-sidebar [data-wm-action="wiki-home"][data-wiki-home-id="9"]');
-    handbook().focus();
+    const oldButton = handbook();
+    oldButton.focus();
+    // Simulate a browser that reports the detached button until focus is reassigned.
+    const activeElement = Object.getOwnPropertyDescriptor(w.Document.prototype, 'activeElement').get;
+    Object.defineProperty(document, 'activeElement', {
+        configurable: true,
+        get() {
+            const active = activeElement.call(document);
+            return active === document.body && !oldButton.isConnected ? oldButton : active;
+        },
+    });
     pinsState = [2];
     pinItemsState = [pages[0]];
     app.emit('pages-changed');
     await settle();
+    delete document.activeElement;
+    assert.equal(oldButton.isConnected, false);
     assert.equal(root.querySelectorAll('#wm-sidebar [data-wm-action="wiki-home"]').length, 1);
     assert.ok(document.activeElement === handbook(), 'Focus follows the handbook out of the Wikis panel');
     pinsState = [];

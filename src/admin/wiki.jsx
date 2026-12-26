@@ -252,7 +252,6 @@ export function Wiki() {
         wikiState.tab === 'home'
             ? wikiEmptyNotice(data, open, {
                   go: (view, id) => (view === 'read' ? openWikiPage(id) : app.go(view, id)),
-                  wikiHomes: tree.data?.wikiHomes ?? data.wikiHomes,
                   canConfigure: canConfigureRoot,
               })
             : null;

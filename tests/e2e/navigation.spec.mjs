@@ -3777,10 +3777,13 @@ test('#38 surfaces Team Wiki and document review badges in the workspace with la
 
     // Open Team Wiki directly from workspace navigation.
     await site.open(page, 'home');
-    await page.locator('#wm-sidebar [data-wm-action="wiki"]').click();
+    const wikiShortcut = page.locator('#wm-sidebar [data-wm-action="wiki"]');
+    await wikiShortcut.focus();
+    await page.keyboard.press('Enter');
     await expect(page).toHaveURL(/#\/wiki$/);
     const wikiView = page.locator('[data-wp-mem-wiki-index]');
     await expect(wikiView.getByRole('heading', { name: 'Team Wiki', level: 1 })).toBeVisible();
+    await expect(wikiShortcut).toBeFocused();
 
     const guideRow = wikiView.locator(`[data-wp-mem-wiki-row="${guideId}"]`);
     const noteInput = guideRow.getByLabel(/Review note for Deployment Guide/);
@@ -4756,6 +4759,15 @@ test('#39 shows readable handbook shortcuts for one and two homes, integrates Fa
     await expect(wikisPanel.locator('[data-wm-action="wiki-home"]')).toHaveCount(2);
     await expect(engShortcut).toBeFocused();
 
+    // Pinning the focused shortcut itself should leave focus on the remaining handbook.
+    await wikisPanel.locator(`[data-wiki-home-id="${secHomeId}"]`).focus();
+    await page.getByRole('button', { name: 'Pin to favorites', exact: true }).evaluate((button) => button.click());
+    await expect(page.locator('#wm-sidebar .wm-nav [data-wm-action="wiki-home"]')).toBeVisible();
+    await expect(engShortcut).toBeFocused();
+    await page.getByRole('button', { name: 'Unpin from favorites', exact: true }).evaluate((button) => button.click());
+    await expect(wikisPanel.locator('[data-wm-action="wiki-home"]')).toHaveCount(2);
+    await expect(engShortcut).toBeFocused();
+
     // Restricted reader before grant: sees only Platform Handbook (never Security Handbook) and keeps own Favorites.
     const readerPage = await site.login('reader');
     const readerUsers = await site.api('GET', '/wp/v2/users?search=reader&context=edit');
@@ -4777,6 +4789,18 @@ test('#39 shows readable handbook shortcuts for one and two homes, integrates Fa
     const grantId = (grantRes.grants || []).find((g) => g.userId === readerUser.id)?.id;
     expect(grantId).toBeTruthy();
 
+    // Revisit the old bookmark in the same workspace, with the pre-grant tree still cached.
+    const openWikiBookmark = async () => {
+        await readerPage.locator('#wm-sidebar [data-wm-action="home"]').click();
+        await expect(readerPage).toHaveURL(/#\/home$/);
+        await readerPage.evaluate(() => { window.location.hash = '#/wiki'; });
+    };
+    const bookmark = readerPage.locator('[data-wp-mem-wiki-index]');
+    await openWikiBookmark();
+    await expect(bookmark.getByRole('button', { name: 'Open Security Handbook' })).toBeVisible();
+    await expect(bookmark.getByRole('button', { name: 'Open Platform Handbook' })).toBeVisible();
+    await expect(sidebarPanel(readerPage, 'Wikis').locator('[data-wm-action="wiki-home"]')).toHaveCount(2);
+
     await site.open(readerPage, 'home');
     await expect(sidebarPanel(readerPage, 'Wikis').locator('[data-wm-action="wiki-home"]')).toHaveCount(2);
     await sidebarPanel(readerPage, 'Wikis').locator(`[data-wiki-home-id="${secHomeId}"]`).click();
@@ -4790,6 +4814,11 @@ test('#39 shows readable handbook shortcuts for one and two homes, integrates Fa
 
     // Revoke reader's grant to Security Handbook -> disappears everywhere, Daily Notes pin preserved, zero leaks.
     await site.api('DELETE', `/wp-mem/v1/sharing/pages/${secHomeId}/grants/${grantId}`);
+    await openWikiBookmark();
+    await expect(bookmark.getByRole('button', { name: 'Open Platform Handbook' })).toBeVisible();
+    await expect(bookmark).not.toContainText('Security Handbook');
+    await expect(sidebarPanel(readerPage, 'Favorites').locator(`[data-wm-action="read-${dailyNotesId}"]`)).toBeVisible();
+    await expect(readerPage.locator('#wm-sidebar')).not.toContainText('Security Handbook');
     await site.open(readerPage, 'home');
     await expect(sidebarPanel(readerPage, 'Favorites').locator(`[data-wm-action="read-${dailyNotesId}"]`)).toBeVisible();
     await expect(sidebarPanel(readerPage, 'Favorites').locator(`[data-wm-action="read-${secHomeId}"]`)).toHaveCount(0);

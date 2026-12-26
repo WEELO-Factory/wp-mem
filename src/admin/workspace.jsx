@@ -1,5 +1,5 @@
 import { createWorkspace } from './boot.mjs';
-import { Component, createRoot, useEffect, useLayoutEffect, useRef, useState } from '@wordpress/element';
+import { Component, createRef, createRoot, useEffect, useLayoutEffect, useRef, useState } from '@wordpress/element';
 import { SVG } from '@wordpress/primitives';
 import {
     Button,
@@ -292,20 +292,30 @@ function PersonalInfo({ note, inline }) {
     );
 }
 
-function WikiShortcut({ item, dismiss, removedFocus }) {
+// Moving shortcuts between the main list and the Wikis panel remounts their
+// buttons. Capture the key before React mutates the DOM and focus can be lost.
+class WorkspaceSidebar extends Component {
+    nav = createRef();
+
+    getSnapshotBeforeUpdate() {
+        const nav = this.nav.current;
+        const focused = nav.ownerDocument.activeElement;
+        return nav.contains(focused) ? focused.getAttribute('data-wm-wiki-key') : null;
+    }
+
+    componentDidUpdate(_prevProps, _prevState, key) {
+        wikiShortcutFocusTarget(this.nav.current, key)?.focus({ preventScroll: true });
+    }
+
+    render() {
+        return <nav {...this.props} ref={this.nav} />;
+    }
+}
+
+function WikiShortcut({ item, dismiss }) {
     const { app } = useWorkspace();
-    const buttonRef = useRef(null);
-    // Capture focus just before React removes the button. A shortcut can be
-    // remounted under a new parent when the number of handbooks changes.
-    useLayoutEffect(() => {
-        const button = buttonRef.current;
-        return () => {
-            if (button && button.ownerDocument.activeElement === button) removedFocus.current = item.key;
-        };
-    }, [item.key, removedFocus]);
     return (
         <Button
-            ref={buttonRef}
             className={item.kind === 'home' ? 'wm-page-name has-text' : undefined}
             icon={itemIcon('page')}
             isPressed={item.active}
@@ -340,8 +350,6 @@ function Navigation({ dismiss }) {
         canAdmin: admin.canAccess,
     });
     const touch = useRef();
-    const navRef = useRef(null);
-    const removedWikiFocus = useRef(null);
     const disclosureRef = useRef(null);
     disclosureRef.current = (event) => {
         if (treeBusy) return;
@@ -374,15 +382,7 @@ function Navigation({ dismiss }) {
         current,
         active,
     });
-    useLayoutEffect(() => {
-        const key = removedWikiFocus.current;
-        if (!key) return;
-        removedWikiFocus.current = null;
-        wikiShortcutFocusTarget(navRef.current, key)?.focus({ preventScroll: true });
-    });
-    const renderWikiShortcut = (item) => (
-        <WikiShortcut key={item.key} item={item} dismiss={dismiss} removedFocus={removedWikiFocus} />
-    );
+    const renderWikiShortcut = (item) => <WikiShortcut key={item.key} item={item} dismiss={dismiss} />;
     const adminSwitch = app.nativeForm
         ? { type: 'submit', form: app.nativeForm, 'data-wm-switch': 'native' }
         : { href: app.config.nativeUrl };
@@ -427,9 +427,8 @@ function Navigation({ dismiss }) {
         }
     });
     return (
-        <nav
+        <WorkspaceSidebar
             id="wm-sidebar"
-            ref={navRef}
             aria-label="Workspace"
             onTouchStart={(e) => {
                 touch.current = e.touches[0];
@@ -576,7 +575,7 @@ function Navigation({ dismiss }) {
                     <Button icon={adminIcon('trash')} label="Trash" data-wm-action="trash" onClick={() => showDialog('trash')} />
                 </Flex>
             </Flex>
-        </nav>
+        </WorkspaceSidebar>
     );
 }
 
@@ -850,6 +849,8 @@ function Shell({ app, ready }) {
             app.register(name, (next) => {
                 // A grant may have been revoked since the previous visit in this tab.
                 if (name === 'inbox') tree.retry();
+                // Keep the focused shortcut mounted until the new tree arrives.
+                if (name === 'wiki') tree.reload();
                 setRoute((previous) => ({ ...next, generation: (previous.generation || 0) + 1 }));
                 setHeader({
                     title: {

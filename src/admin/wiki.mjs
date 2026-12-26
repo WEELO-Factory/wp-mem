@@ -198,12 +198,12 @@ export function visibleWikiShortcuts({ wikiHomes = [], pins = [], current = 0, a
  * control already has it by the time the sidebar finishes updating.
  *
  * @param {HTMLElement|null} nav Workspace sidebar.
- * @param {string} key Key of the focused shortcut that was removed.
+ * @param {string|null} key Shortcut focused before the sidebar updated.
  */
 export function wikiShortcutFocusTarget(nav, key) {
 	if (!nav || !key) return null;
 	const { activeElement, body } = nav.ownerDocument;
-	if (activeElement && activeElement !== body) return null;
+	if (activeElement && activeElement !== body && activeElement.isConnected) return null;
 	const shortcuts = Array.from(nav.querySelectorAll('[data-wm-wiki-key]'));
 	return (
 		shortcuts.find((button) => button.getAttribute('data-wm-wiki-key') === key) ??
@@ -234,30 +234,21 @@ export function wikiCommandItems(wikiHomes = []) {
 /**
  * Build safe guidance and next actions for the Team Wiki screen when the legacy index is empty (#38, #437, #496).
  *
- * @param {{ totalPages?: number, rootPageId?: number }} index
+ * @param {{ totalPages?: number, rootPageId?: number, wikiHomes?: Array<{ id?: number|string, title?: string, kind?: string }> }} index
  * @param {(dialog: string) => void} open
- * @param {{ go?: (view: string, id?: number) => void, wikiHomes?: Array<{ id?: number|string, title?: string, kind?: string }>, canConfigure?: boolean }} [options]
+ * @param {{ go?: (view: string, id?: number) => void, canConfigure?: boolean }} [options]
  */
-export function wikiEmptyNotice(index, open, { go, wikiHomes = [], canConfigure = false } = {}) {
+export function wikiEmptyNotice(index, open, { go, canConfigure = false } = {}) {
 	if (index.totalPages > 0) return null;
 
-	const explicitHomes = Array.isArray(wikiHomes)
-		? wikiHomes.filter((item) => item && item.kind !== 'legacy' && Number(item.id) > 0)
-		: [];
+	// The index reflects current access even if the sidebar still has an older tree.
+	const explicitHomes = visibleWikiShortcuts({ wikiHomes: index.wikiHomes }).filter((home) => home.kind === 'home');
 
 	if (explicitHomes.length > 0 && typeof go === 'function') {
-		const seen = new Set();
-		const homeActions = [];
-		for (const home of explicitHomes) {
-			const id = Number(home.id);
-			if (seen.has(id)) continue;
-			seen.add(id);
-			const title = typeof home.title === 'string' && home.title.trim() ? home.title.trim() : '(Untitled)';
-			homeActions.push({
-				label: `Open ${title}`,
-				onClick: () => go('read', id),
-			});
-		}
+		const homeActions = explicitHomes.map(({ id, title }) => ({
+			label: `Open ${title}`,
+			onClick: () => go('read', id),
+		}));
 		return {
 			message:
 				homeActions.length === 1

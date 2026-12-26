@@ -21,7 +21,8 @@ export function useResource(path, refresh = 0, delay = 0, keepPrevious = false) 
 // Command loaders run under the WordPress command palette's own React root.
 export function useRequest(app, path, refresh = 0, delay = 0, keepPrevious = false) {
     const [state, set] = useState({});
-    const [serial, reload] = useState(0);
+    const [serial, setSerial] = useState(0);
+    const reload = () => setSerial((n) => n + 1);
     useEffect(() => {
         if (!path) {
             set((previous) => (previous.path || previous.data || previous.error ? {} : previous));
@@ -50,9 +51,10 @@ export function useRequest(app, path, refresh = 0, delay = 0, keepPrevious = fal
     return {
         ...((state.path === path || keepPrevious) && path ? state : {}),
         pending: !path || state.path !== path || state.refresh !== refresh || state.serial !== serial,
+        reload,
         retry: () => {
             set({});
-            reload((n) => n + 1);
+            reload();
         },
         update: (change) => set((previous) => ({ path, refresh, serial, data: change(previous.data) })),
     };

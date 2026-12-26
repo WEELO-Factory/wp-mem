@@ -825,11 +825,15 @@ test('#29 regrouping a focused handbook preserves its identity and respects focu
         querySelector: (selector) => selector === '[data-wm-action="inbox"]' ? inbox : null,
     };
     assert.equal(wikiShortcutFocusTarget(nav, 'read:20'), handbook);
+    nav.ownerDocument.activeElement = { isConnected: false };
+    assert.equal(wikiShortcutFocusTarget(nav, 'read:20'), handbook);
+    assert.equal(wikiShortcutFocusTarget(nav, null), null);
+    nav.ownerDocument.activeElement = body;
     shortcuts.pop();
     assert.equal(wikiShortcutFocusTarget(nav, 'read:20'), design);
     shortcuts.pop();
     assert.equal(wikiShortcutFocusTarget(nav, 'read:20'), inbox);
-    nav.ownerDocument.activeElement = { id: 'wm-toggle' };
+    nav.ownerDocument.activeElement = { id: 'wm-toggle', isConnected: true };
     assert.equal(wikiShortcutFocusTarget(nav, 'read:20'), null);
 });
 
@@ -905,9 +909,9 @@ test('#29 #38 visibleWikiShortcuts and wikiCommandItems omit empty wikis, suppor
     const opened = [];
     const navigated = [];
     const withExplicitHomes = wikiEmptyNotice(
-        { rootPageId: 0, totalPages: 0 },
+        { rootPageId: 0, totalPages: 0, wikiHomes: twoHomes },
         (dialog) => opened.push(dialog),
-        { go: (view, id) => navigated.push([view, id]), wikiHomes: twoHomes }
+        { go: (view, id) => navigated.push([view, id]) }
     );
     assert.deepEqual(
         withExplicitHomes.actions.map((a) => a.label),
@@ -917,9 +921,9 @@ test('#29 #38 visibleWikiShortcuts and wikiCommandItems omit empty wikis, suppor
     assert.deepEqual(navigated, [['read', 10]]);
 
     const unconfiguredReader = wikiEmptyNotice(
-        { rootPageId: 0, totalPages: 0 },
+        { rootPageId: 0, totalPages: 0, wikiHomes: [] },
         (dialog) => opened.push(dialog),
-        { go: (view, id) => navigated.push([view, id]), wikiHomes: [], canConfigure: false }
+        { go: (view, id) => navigated.push([view, id]), canConfigure: false }
     );
     assert.equal(unconfiguredReader.message, 'No accessible wiki is available yet.');
     assert.deepEqual(
