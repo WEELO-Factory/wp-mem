@@ -373,6 +373,237 @@ mcp_call( 'trash-page', array( 'pageId' => $trash_page_id ) );
 $clock_now = strtotime( '2026-07-06T12:00:00Z' );
 mcp_assert( 'obsolete_post' === wp_mem_wiki_expiry_handle_cron( $trash_page_id, $trash_tok )['status'], '#38 (#499) trashed page ignores obsolete expiry job.' );
 
+// 9. Real WordPress regression: overlapping cron jobs interleaved via core's add_post_meta
+// action (and pre-claim clock hook) produce strictly ONE DB-backed winner, ONE Inbox item,
+// and ONE captured email, and an obsolete job cannot interfere with a renewed verification.
+wp_set_current_user( 1 );
+delete_user_option( $alice_id, 'wp_mem_inbox' );
+$clock_now   = strtotime( '2026-07-10T10:00:00Z' );
+$race_page   = wp_insert_post(
+	array(
+		'post_type'     => 'page',
+		'post_status'   => 'publish',
+		'post_title'    => 'Concurrent Race Page 499',
+		'post_content'  => '<p>Race check.</p>',
+		'post_parent'   => $wiki_root_id,
+		'post_author'   => $alice_id,
+		'wp_mem_public' => true,
+	),
+	true
+);
+mcp_call(
+	'review-wiki-page',
+	array(
+		'pageId'    => $race_page,
+		'status'    => 'verified',
+		'note'      => 'Race baseline',
+		'category'  => 'guide',
+		'expiresAt' => '2026-07-11T10:00:00Z',
+	)
+);
+$race_token_v1 = (string) get_post_meta( $race_page, WP_MEM_WIKI_META_REVIEW_TOKEN, true );
+$clock_now     = strtotime( '2026-07-11T10:00:00Z' );
+
+// Interleave #1: trigger overlapping execution inside core's `add_post_meta` action before the first postmeta INSERT.
+$mail_before_race    = count( $read_mail() );
+$interleaved_called  = false;
+$interleaved_result  = null;
+$add_meta_interleave = static function ( $object_id, $meta_key ) use ( $race_page, $race_token_v1, &$interleaved_called, &$interleaved_result ) {
+	if ( ! $interleaved_called && (int) $object_id === (int) $race_page && WP_MEM_WIKI_META_REMINDER_SENT_TOKEN === $meta_key ) {
+		$interleaved_called = true;
+		$interleaved_result = wp_mem_wiki_expiry_handle_cron( $race_page, $race_token_v1 );
+	}
+};
+add_action( 'add_post_meta', $add_meta_interleave, 10, 2 );
+$race_first_result = wp_mem_wiki_expiry_handle_cron( $race_page, $race_token_v1 );
+remove_action( 'add_post_meta', $add_meta_interleave, 10 );
+
+mcp_assert( true === $interleaved_called, '#38 (#499) add_post_meta interleaving hook fired before postmeta insert.' );
+mcp_assert( 'delivered' === $race_first_result['status'], '#38 (#499) first concurrent worker wins DB claim and delivers.' );
+mcp_assert( 'duplicate' === ( $interleaved_result['status'] ?? '' ), '#38 (#499) overlapping worker interleaved on add_post_meta is rejected as duplicate.' );
+
+$race_mails = array_values( array_filter( array_slice( $read_mail(), $mail_before_race ), static fn( $m ) => 'alice499@example.test' === ( $m['to'] ?? '' ) ) );
+mcp_assert( 1 === count( $race_mails ), '#38 (#499) overlapping cron jobs send strictly 1 captured email.' );
+
+wp_set_current_user( $alice_id );
+$alice_race_inbox = mcp_call( 'get-inbox' );
+$alice_race_items = array_values( array_filter( $alice_race_inbox['items'], static fn( $item ) => (int) ( $item['pageId'] ?? 0 ) === $race_page ) );
+mcp_assert( 1 === count( $alice_race_items ), '#38 (#499) overlapping cron jobs create strictly 1 Inbox reminder.' );
+
+// Interleave #2: simulate two jobs both passing pre-claim checks concurrently via wp_mem_wiki_expiry_now.
+wp_set_current_user( 1 );
+delete_user_option( $alice_id, 'wp_mem_inbox' );
+$race_page_2 = wp_insert_post(
+	array(
+		'post_type'     => 'page',
+		'post_status'   => 'publish',
+		'post_title'    => 'Pre-Claim Overlap Page 499',
+		'post_content'  => '<p>Pre-claim overlap.</p>',
+		'post_parent'   => $wiki_root_id,
+		'post_author'   => $alice_id,
+		'wp_mem_public' => true,
+	),
+	true
+);
+mcp_call(
+	'review-wiki-page',
+	array(
+		'pageId'    => $race_page_2,
+		'status'    => 'verified',
+		'category'  => 'policy',
+		'expiresAt' => '2026-07-12T10:00:00Z',
+	)
+);
+$race2_tok         = (string) get_post_meta( $race_page_2, WP_MEM_WIKI_META_REVIEW_TOKEN, true );
+$clock_now         = strtotime( '2026-07-12T10:00:00Z' );
+$mail_before_race2 = count( $read_mail() );
+$pre_claim_ran     = false;
+$pre_claim_inner   = null;
+$pre_claim_hook    = static function ( $now ) use ( $race_page_2, $race2_tok, &$pre_claim_ran, &$pre_claim_inner ) {
+	if ( ! $pre_claim_ran ) {
+		$pre_claim_ran   = true;
+		$pre_claim_inner = wp_mem_wiki_expiry_handle_cron( $race_page_2, $race2_tok );
+	}
+	return $now;
+};
+add_filter( 'wp_mem_wiki_expiry_now', $pre_claim_hook, 20 );
+$pre_claim_outer = wp_mem_wiki_expiry_handle_cron( $race_page_2, $race2_tok );
+remove_filter( 'wp_mem_wiki_expiry_now', $pre_claim_hook, 20 );
+
+mcp_assert(
+	( 'delivered' === ( $pre_claim_inner['status'] ?? '' ) && 'duplicate' === $pre_claim_outer['status'] )
+		|| ( 'delivered' === $pre_claim_outer['status'] && 'duplicate' === ( $pre_claim_inner['status'] ?? '' ) ),
+	'#38 (#499) pre-claim overlapping executions elect strictly one DB-backed winner.'
+);
+$race2_mails = array_values( array_filter( array_slice( $read_mail(), $mail_before_race2 ), static fn( $m ) => 'alice499@example.test' === ( $m['to'] ?? '' ) ) );
+mcp_assert( 1 === count( $race2_mails ), '#38 (#499) pre-claim overlapping jobs send strictly 1 captured email.' );
+wp_set_current_user( $alice_id );
+$alice_race2_inbox = mcp_call( 'get-inbox' );
+$alice_race2_items = array_values( array_filter( $alice_race2_inbox['items'], static fn( $item ) => (int) ( $item['pageId'] ?? 0 ) === $race_page_2 ) );
+mcp_assert( 1 === count( $alice_race2_items ), '#38 (#499) pre-claim overlapping jobs create strictly 1 Inbox reminder.' );
+
+// Interleave #3: obsolete job racing right as a page is renewed must not deliver or interfere with the renewed verification.
+wp_set_current_user( 1 );
+delete_user_option( $alice_id, 'wp_mem_inbox' );
+$renew_race_page = wp_insert_post(
+	array(
+		'post_type'     => 'page',
+		'post_status'   => 'publish',
+		'post_title'    => 'Renew Race Page 499',
+		'post_content'  => '<p>Renew race.</p>',
+		'post_parent'   => $wiki_root_id,
+		'post_author'   => $alice_id,
+		'wp_mem_public' => true,
+	),
+	true
+);
+mcp_call(
+	'review-wiki-page',
+	array(
+		'pageId'    => $renew_race_page,
+		'status'    => 'verified',
+		'category'  => 'guide',
+		'expiresAt' => '2026-07-13T10:00:00Z',
+	)
+);
+$old_tok           = (string) get_post_meta( $renew_race_page, WP_MEM_WIKI_META_REVIEW_TOKEN, true );
+$clock_now         = strtotime( '2026-07-13T10:00:00Z' );
+$mail_before_renew = count( $read_mail() );
+$renewed_midflight = false;
+$renew_tok_v2      = '';
+$midflight_hook    = static function ( $now ) use ( $renew_race_page, &$renewed_midflight, &$renew_tok_v2 ) {
+	if ( ! $renewed_midflight ) {
+		$renewed_midflight = true;
+		WP_Mem_Feature_38_Wiki::set_review_status( $renew_race_page, 'verified', 'Renewed midflight', 1, 'guide', '2026-07-20T10:00:00Z' );
+		$renew_tok_v2 = (string) get_post_meta( $renew_race_page, WP_MEM_WIKI_META_REVIEW_TOKEN, true );
+	}
+	return $now;
+};
+add_filter( 'wp_mem_wiki_expiry_now', $midflight_hook, 20 );
+$obsolete_midflight = wp_mem_wiki_expiry_handle_cron( $renew_race_page, $old_tok );
+remove_filter( 'wp_mem_wiki_expiry_now', $midflight_hook, 20 );
+
+mcp_assert( 'obsolete_token' === $obsolete_midflight['status'], '#38 (#499) midflight renewal turns racing obsolete job into obsolete_token.' );
+mcp_assert( '' !== $renew_tok_v2 && $renew_tok_v2 !== $old_tok, '#38 (#499) renewal rotated verification token.' );
+mcp_assert( '' === (string) get_post_meta( $renew_race_page, WP_MEM_WIKI_META_REMINDER_SENT_TOKEN, true ), '#38 (#499) obsolete job did not write sent-token meta for renewed verification.' );
+mcp_assert( 0 === count( array_slice( $read_mail(), $mail_before_renew ) ), '#38 (#499) obsolete job racing with renewal sends 0 emails.' );
+
+// Renewed verification still fires cleanly once its new deadline arrives.
+$clock_now = strtotime( '2026-07-20T10:00:00Z' );
+$v2_run    = wp_mem_wiki_expiry_handle_cron( $renew_race_page, $renew_tok_v2 );
+mcp_assert( 'delivered' === $v2_run['status'], '#38 (#499) renewed verification delivers cleanly after obsolete job aborted.' );
+$v2_mails = array_values( array_filter( array_slice( $read_mail(), $mail_before_renew ), static fn( $m ) => 'alice499@example.test' === ( $m['to'] ?? '' ) ) );
+mcp_assert( 1 === count( $v2_mails ), '#38 (#499) renewed verification delivers strictly 1 captured email.' );
+
+// 10. Real WordPress REST regression: core POST /wp/v2/pages/<id> cannot bypass validation/scheduling
+// by writing `_wp_mem_wiki_review_expires_at` directly; valid review, deadline, token, and cron stay intact.
+wp_set_current_user( 1 );
+$clock_now    = strtotime( '2026-07-21T10:00:00Z' );
+$bypass_page  = wp_insert_post(
+	array(
+		'post_type'     => 'page',
+		'post_status'   => 'publish',
+		'post_title'    => 'Core REST Bypass Guard 499',
+		'post_content'  => '<p>Original content.</p>',
+		'post_parent'   => $wiki_root_id,
+		'post_author'   => $alice_id,
+		'wp_mem_public' => true,
+	),
+	true
+);
+$guard_verified = mcp_call(
+	'review-wiki-page',
+	array(
+		'pageId'    => $bypass_page,
+		'status'    => 'verified',
+		'note'      => 'Guarded review',
+		'category'  => 'policy',
+		'expiresAt' => '2026-07-30T14:00:00Z',
+	)
+);
+$guard_token    = (string) get_post_meta( $bypass_page, WP_MEM_WIKI_META_REVIEW_TOKEN, true );
+$guard_cron_ts  = wp_next_scheduled( WP_MEM_WIKI_EXPIRY_CRON_HOOK, array( $bypass_page, $guard_token ) );
+mcp_assert( strtotime( '2026-07-30T14:00:00Z' ) === $guard_cron_ts, '#38 (#499) valid review scheduled WP-Cron at deadline.' );
+mcp_assert( false === current_user_can( 'edit_post_meta', $bypass_page, WP_MEM_WIKI_META_EXPIRES_AT ), '#38 (#499) direct edit_post_meta capability is denied for expiry meta.' );
+
+// GET /wp/v2/pages/<id>?context=edit must not expose expiry meta.
+$core_get = new WP_REST_Request( 'GET', '/wp/v2/pages/' . $bypass_page );
+$core_get->set_param( 'context', 'edit' );
+$core_get_res  = rest_do_request( $core_get );
+$core_get_data = $core_get_res->get_data();
+mcp_assert( ! array_key_exists( WP_MEM_WIKI_META_EXPIRES_AT, (array) ( $core_get_data['meta'] ?? array() ) ), '#38 (#499) core REST edit context does not expose expiry meta.' );
+
+// Attempt direct core REST writes with invalid, empty, past, and unscheduled future expiry values.
+foreach ( array( 'not-a-date', '', '2020-01-01T00:00:00Z', '2026-09-15T12:00:00Z' ) as $attempt_value ) {
+	$core_post = new WP_REST_Request( 'POST', '/wp/v2/pages/' . $bypass_page );
+	$core_post->set_header( 'Content-Type', 'application/json' );
+	$core_post->set_body(
+		wp_json_encode(
+			array(
+				'content' => '<p>Updated via core REST.</p>',
+				'meta'    => array(
+					WP_MEM_WIKI_META_EXPIRES_AT => $attempt_value,
+				),
+			)
+		)
+	);
+	$core_post_res = rest_do_request( $core_post );
+	mcp_assert( 200 === $core_post_res->get_status() || 403 === $core_post_res->get_status() || 400 === $core_post_res->get_status(), '#38 (#499) core REST post update handled cleanly.' );
+
+	$after_doc = mcp_call( 'get-document', array( 'pageId' => $bypass_page ) );
+	mcp_assert(
+		'verified' === ( $after_doc['wiki']['reviewStatus'] ?? null )
+			&& '2026-07-30T14:00:00Z' === ( $after_doc['wiki']['reviewExpiresAt'] ?? null )
+			&& 'Guarded review' === ( $after_doc['wiki']['reviewNote'] ?? null ),
+		'#38 (#499) core POST /wp/v2/pages/<id> cannot bypass review expiry validation or disturb valid deadline (' . $attempt_value . ').'
+	);
+	mcp_assert(
+		$guard_token === (string) get_post_meta( $bypass_page, WP_MEM_WIKI_META_REVIEW_TOKEN, true )
+			&& $guard_cron_ts === wp_next_scheduled( WP_MEM_WIKI_EXPIRY_CRON_HOOK, array( $bypass_page, $guard_token ) ),
+		'#38 (#499) core POST /wp/v2/pages/<id> preserves verification token and scheduled WP-Cron event.'
+	);
+}
+
 // Cleanup clock and timezone.
 remove_filter( 'wp_mem_wiki_expiry_now', $clock_cb );
 update_option( 'timezone_string', $previous_tz );

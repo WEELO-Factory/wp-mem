@@ -338,6 +338,14 @@ test('#499 (#38) respects pageOwner opt-outs, private email redaction, and denie
     });
     expect(deniedResp.status()).toBe(403);
 
+    // Authorized editor attempting direct core REST meta bypass preserves the valid verification and deadline.
+    await site.post(`/wp/v2/pages/${seeded.pubId}`, {
+        meta: { _wp_mem_wiki_review_expires_at: 'not-a-date' },
+    });
+    const afterBypass = await site.api('GET', `/wp-mem/v1/document/${seeded.pubId}`);
+    expect(afterBypass.wiki?.reviewStatus).toBe('verified');
+    expect(afterBypass.wiki?.reviewExpiresAt).toBe('2026-07-11T14:00:00Z');
+
     // Advance clock past expiry and trigger WP-Cron.
     setClock(server.state, Math.floor(Date.parse('2026-07-11T15:00:00Z') / 1000));
     const mailBefore = site.mail().length;
