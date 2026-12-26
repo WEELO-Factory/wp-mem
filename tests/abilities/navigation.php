@@ -1359,6 +1359,10 @@ $owner_454_revoked = $find_result_454( mcp_call( 'search-workspace', array( 'q' 
 mcp_assert( false === ( $owner_454_revoked['hasShares'] ?? null ), '#35 (#454) revoking last grant returns search hasShares to false' );
 wp_set_current_user( 3 );
 $reader_454_revoked = mcp_call( 'search-workspace', array( 'q' => 'Workshop454' ) );
+$recovery_454 = mcp_call( 'search-workspace', array( 'q' => 'Workshop454 Handoff' ) )['recovery'];
+$suggested_454 = $recovery_454['suggestedPages'] ?? array();
+mcp_assert( count( $suggested_454 ) > 0 && count( $suggested_454 ) <= 3, '#35 (#454) no-match suggestions include up to three readable documents' );
+mcp_assert( ! in_array( $handoff_454_id, array_column( $suggested_454, 'id' ), true ) && ! str_contains( wp_json_encode( $recovery_454 ), 'Workshop454 Handoff Draft' ), '#35 (#454) revoked document is absent from suggestions' );
 mcp_assert(
 	null === $find_result_454( $reader_454_revoked, 'page:' . $handoff_454_id )
 	&& ! str_contains( wp_json_encode( $reader_454_revoked ), 'Workshop454 Handoff Draft' )

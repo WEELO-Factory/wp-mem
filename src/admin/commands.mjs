@@ -691,11 +691,13 @@ export function buildSearchRecovery({
             Boolean(filters?.from) ||
             Boolean(filters?.to)
     );
-    const pages = Array.isArray(accessiblePages) ? accessiblePages.filter((p) => p && p.id) : [];
     const databases = Array.isArray(accessibleDatabases) ? accessibleDatabases.filter((d) => d && d.id) : [];
     const hasServerRecovery = Boolean(
         serverRecovery && typeof serverRecovery === 'object' && Array.isArray(serverRecovery.suggestions)
     );
+    // The local tree can include titles whose grants were revoked after the workspace opened.
+    const source = hasServerRecovery ? serverRecovery.suggestedPages : accessiblePages;
+    const pages = Array.isArray(source) ? source.filter((p) => p && p.id) : [];
     const serverEmpty = hasServerRecovery && serverRecovery.reason === 'workspace_empty';
     const empty =
         Boolean(workspaceEmpty) ||
@@ -766,7 +768,7 @@ export function buildSearchRecovery({
         message += ' ' + wikiUnavailableGuidance;
     }
 
-    const suggestedPages = normalizedQuery || hasFilters ? pages.slice(0, 3) : [];
+    const suggestedPages = !empty && (normalizedQuery || hasFilters) ? pages.slice(0, 3) : [];
 
     return {
         reason,

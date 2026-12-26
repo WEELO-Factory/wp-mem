@@ -2517,6 +2517,15 @@ wp_mem_mcp_register(
 				'reason'          => wp_mem_mcp_string( 'Empty-search classification.', array( 'workspace_empty', 'filters_active', 'query_no_match' ) ),
 				'accessibleCount' => array( 'type' => 'integer', 'minimum' => 0, 'description' => 'Total workspace pages and databases readable by this viewer.' ),
 				'message'         => wp_mem_mcp_string( 'Permission-safe guidance for recovering from an empty search.' ),
+				'suggestedPages'  => wp_mem_mcp_list(
+					wp_mem_mcp_object(
+						array(
+							'id'    => wp_mem_mcp_id( 'Readable document ID.' ),
+							'title' => wp_mem_mcp_string( 'Plain-text document title.' ),
+						),
+						array( 'id', 'title' )
+					)
+				),
 				'suggestions'     => wp_mem_mcp_list(
 					wp_mem_mcp_object(
 						array(

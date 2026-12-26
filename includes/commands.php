@@ -1119,7 +1119,7 @@ function wp_mem_commands_rest_search( WP_REST_Request $request ) {
 					'id'   => (int) $post->ID,
 				),
 				'_ts'          => $dates['ts'],
-			) + wp_mem_commands_result_sharing_meta( $post );
+			);
 		}
 	}
 
@@ -1225,6 +1225,10 @@ function wp_mem_commands_rest_search( WP_REST_Request $request ) {
 	$has_more = ( $offset + count( $trimmed ) ) < $total;
 	foreach ( $trimmed as &$item ) {
 		unset( $item['_ts'] );
+		// Check grants and links only for the documents returned on this page of results.
+		if ( in_array( $item['type'], array( 'page', 'post' ), true ) ) {
+			$item += wp_mem_commands_result_sharing_meta( $page_cache[ $item['objectId'] ] );
+		}
 	}
 	unset( $item );
 
@@ -1270,6 +1274,25 @@ function wp_mem_commands_rest_search( WP_REST_Request $request ) {
 				'canBrowseWiki'  => $accessible_docs > 0 && wp_mem_commands_has_accessible_wiki(),
 			)
 		);
+
+		// A grant may have changed since the sidebar loaded. Use this request's readable documents.
+		$suggested = array();
+		foreach ( $page_cache as $page ) {
+			if ( ! in_array( $page->post_type, array( 'page', 'post' ), true ) || get_post_meta( $page->ID, '_wp_mem_db', true ) ) {
+				continue;
+			}
+			// Don't recommend descendants of a locked wiki or another inaccessible branch.
+			foreach ( get_post_ancestors( $page ) as $ancestor_id ) {
+				if ( ! isset( $page_cache[ $ancestor_id ] ) ) {
+					continue 2;
+				}
+			}
+			$suggested[] = array( 'id' => (int) $page->ID, 'title' => wp_mem_commands_safe_title( $page ) );
+			if ( 3 === count( $suggested ) ) {
+				break;
+			}
+		}
+		$payload['recovery']['suggestedPages'] = $suggested;
 	}
 
 	return rest_ensure_response( $payload );

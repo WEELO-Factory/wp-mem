@@ -1504,6 +1504,17 @@ test('#35 empty-search recovery offers broadening, accessible browsing, and perm
     );
     assert.deepEqual(readerEmpty.suggestedPages, []);
 
+    // An open sidebar can predate a revoked grant. Only suggest documents confirmed by this response.
+    const afterRevoke = {
+        query: 'missing',
+        accessiblePages: [{ id: 8, title: 'Revoked' }],
+        serverRecovery: { reason: 'query_no_match', suggestions: [{ id: 'browse-pages' }] },
+    };
+    assert.deepEqual(buildSearchRecovery(afterRevoke).suggestedPages, []);
+    const fresh = [{ id: 12, title: 'Still readable' }];
+    afterRevoke.serverRecovery.suggestedPages = fresh;
+    assert.deepEqual(buildSearchRecovery(afterRevoke).suggestedPages, fresh);
+
     // Verify PHP recovery helper matches permission boundaries.
     const file = fileURLToPath(new URL('../includes/commands.php', import.meta.url));
     const phpRecovery = JSON.parse(

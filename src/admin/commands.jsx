@@ -903,7 +903,7 @@ function CaptureDestination({
 }
 
 function Search() {
-    const { app, close, open, tree, collections, workspaceEmpty } = useWorkspace();
+    const { app, close, open, collections, workspaceEmpty } = useWorkspace();
     const [state, dispatch] = useReducer(reduceWorkspaceSearch, undefined, createWorkspaceSearchState);
     const [filtersOpen, setFiltersOpen] = useState(false);
     const list = useRef();
@@ -1011,7 +1011,6 @@ function Search() {
         ? buildSearchRecovery({
               query: params.q,
               filters: params,
-              accessiblePages: tree.data?.pages || [],
               accessibleDatabases: collections.data?.databases || [],
               canCreate: Boolean(app.config.canCreate),
               canBrowseDatabases: modules.length === 0 || modules.includes('databases'),

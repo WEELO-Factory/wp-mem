@@ -2194,7 +2194,7 @@ test('#35 searches across pages, drafts, comments, and database records and open
     // Confirm Recently visited shows sharing status for the same handoff and empty draft before comparing with Search.
     const recentCard = page.locator('#wm-content .components-card').filter({ hasText: 'Recently visited' });
     await expect(recentCard.locator(`[data-id="${sharedHandoffId}"]`)).toHaveText(`${sharedHandoffTitle} · Shared`);
-    await expect(recentCard.locator(`[data-id="${emptyDraftId}"]`)).toHaveText('Migration proposal A · Not shared');
+    await expect(recentCard.locator(`[data-id="${emptyDraftId}"]`)).toHaveText('Migration proposal A · Empty draft · Not shared');
 
     await page.locator('#wm-sidebar [data-wm-action="search"]').click();
 
@@ -3005,6 +3005,8 @@ test('#35 rechecks access and safely handles read-only viewers, revoked access, 
     await readerSearchBox.fill('Quarterly Operations');
     await expect(readerResults).toContainText('No matching results.');
     await expect(readerResults.locator('.wm-search-item')).toHaveCount(0);
+    // The open workspace still has the old page tree. Recovery must honor the new search permissions.
+    await expect(readerResults).not.toContainText('Quarterly Operations');
     await reloadWorkspace(reader);
     await reader.locator('#wm-sidebar [data-wm-action="search"]').click();
     await readerSearchBox.fill('Quarterly Operations');
