@@ -100,7 +100,7 @@ Launch combines must-haves and launch settings. It overlaps the other groups. **
 
 **Test run** · ${totals.passed} passed · ${totals.failed} failed · ${totals.skipped} skipped. Of those, ${all.tests} passing tests link directly to catalog issues. [See the tests](${repo}/tree/${sha}/tests)
 
-A completed issue needs a passing test, completed QA checklist and \`parity:verified\` sign-off to count as verified. A failed linked test or \`parity:gap\` flags a gap. WP core shows the original WordPress ${wordpress} assessment. [How to update a feature](${repo}/blob/main/README.md#update-parity)
+A completed issue needs a passing test, completed QA checklist and \`parity:verified\` sign-off to count as verified. A failed linked test or \`parity:gap\` flags a gap. WP core shows the original WordPress ${wordpress} assessment. [How to update a feature](${repo}/blob/main/DEVELOPMENT.md#update-parity)
 
 ${gaps.length ? '## Known gaps\n\n' + table(repo, gaps) + '\n\n' : ''}## Launch queue
 
