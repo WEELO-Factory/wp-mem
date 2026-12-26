@@ -53,6 +53,7 @@ export default function setup() {
         cpSync(join(here, 'wordpress/mail.php'), join(content, 'mu-plugins/mail.php'));
         cpSync(join(here, 'wordpress/split-page-create.php'), join(content, 'mu-plugins/split-page-create.php'));
         cpSync(join(here, 'wordpress/deny-self-edit.php'), join(content, 'mu-plugins/deny-self-edit.php'));
+        cpSync(join(here, 'wordpress/classic-editor.php'), join(content, 'mu-plugins/classic-editor.php'));
         process.env.WP_MEM_E2E_ROOT = root;
         process.env.WP_MEM_E2E_PASSWORD = randomBytes(24).toString('hex');
         execFileSync('php', [join(here, 'wordpress/install.php')], {

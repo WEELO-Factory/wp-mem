@@ -3,24 +3,7 @@
  * Safe to import in Node unit tests without a DOM.
  */
 
-import { WIKI_SECTIONS } from './wiki.mjs';
-
-/**
- * Return the ordered list of wiki sections to display for an index payload.
- *
- * Legacy curated roots render guides, policies, and decisions. Opted-in wiki homes
- * also include uncategorized readable descendants under Pages.
- *
- * @param {{ includeUncategorized?: boolean, sections?: Record<string, unknown[]> }|null|undefined} index
- * @returns {Array<{ key: string, label: string }>}
- */
-export function visibleWikiSections(index) {
-	const sections = [...WIKI_SECTIONS];
-	if (index?.includeUncategorized || (index?.sections?.uncategorized?.length ?? 0) > 0) {
-		sections.push({ key: 'uncategorized', label: 'Pages' });
-	}
-	return sections;
-}
+export { resolveWikiSections as visibleWikiSections } from './wiki.mjs';
 
 /**
  * Determine whether the Turn into wiki / Undo wiki action should be shown on a page.

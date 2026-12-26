@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { test, expect, openAccountMenu } from './fixtures.mjs';
 import { PNG_BYTES } from './media.mjs';
+import { checkSectionRestore } from './wiki-sections-498.mjs';
 
 const abilityRoute = (slug) => '/wp-abilities/v1/abilities/wp-mem/' + slug + '/run';
 const callAbility = (site, slug, input = {}) => site.post(abilityRoute(slug), { input });
@@ -314,6 +315,8 @@ test('#360 enforces explicit confirmation before restore and skips duplicates sa
     ).length;
     expect(countAfterRetry).toBe(countAfterFirst);
 });
+
+test('#360 restores wiki sections on update and retains local assignments on skip (#498)', checkSectionRestore);
 
 async function startSecondFreshSite() {
     const root = process.env.WP_MEM_E2E_ROOT;

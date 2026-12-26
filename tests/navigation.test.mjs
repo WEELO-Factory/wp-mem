@@ -1,3 +1,5 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
 import { casesFor } from './support/unit.mjs';
 
 const check = casesFor('navigation');
@@ -1779,6 +1781,218 @@ check(
         sections: { guides: [], policies: [], decisions: [] },
     },
 );
+
+check(
+    38,
+    'buildWikiIndex',
+    'An opted-in wiki home preserves legacy categories, supports custom sections, and keeps uncategorized descendants discoverable (#498).',
+    {
+        viewerId: 'alice',
+        rootPageId: 'support-home',
+        pages: [
+            {
+                id: 'support-home',
+                title: 'Support Handbook',
+                parentId: null,
+                wikiHome: true,
+                wikiSections: [
+                    { key: 'guides', label: 'How-Tos' },
+                    { key: 'troubleshooting', label: 'Troubleshooting' },
+                ],
+                readers: ['alice', 'clara'],
+                editors: ['alice'],
+            },
+            {
+                id: 'support-legacy',
+                title: 'Escalation Guide',
+                parentId: 'support-home',
+                wikiCategory: 'guide',
+                reviewStatus: 'verified',
+                reviewedBy: 'alice',
+                reviewedAt: '2026-05-01T10:00:00Z',
+                readers: ['alice', 'clara'],
+            },
+            {
+                id: 'support-triage',
+                title: 'Login Errors',
+                parentId: 'support-home',
+                wikiCategory: 'troubleshooting',
+                reviewStatus: null,
+                reviewedBy: null,
+                reviewedAt: null,
+                readers: ['alice', 'clara'],
+            },
+            {
+                id: 'support-uncat',
+                title: 'On-Call Checklist',
+                parentId: 'support-home',
+                wikiCategory: null,
+                reviewStatus: null,
+                reviewedBy: null,
+                reviewedAt: null,
+                readers: ['alice', 'clara'],
+            },
+        ],
+    },
+    {
+        rootPageId: 'support-home',
+        rootTitle: 'Support Handbook',
+        totalPages: 3,
+        countsByStatus: { verified: 1, needs_review: 0 },
+        sectionDefinitions: [
+            { key: 'guides', label: 'How-Tos', count: 1 },
+            { key: 'troubleshooting', label: 'Troubleshooting', count: 1 },
+        ],
+        sections: {
+            guides: [
+                {
+                    id: 'support-legacy',
+                    title: 'Escalation Guide',
+                    path: ['Support Handbook', 'Escalation Guide'],
+                    reviewStatus: 'verified',
+                    reviewedBy: 'alice',
+                    reviewedAt: '2026-05-01T10:00:00Z',
+                },
+            ],
+            troubleshooting: [
+                {
+                    id: 'support-triage',
+                    title: 'Login Errors',
+                    path: ['Support Handbook', 'Login Errors'],
+                    reviewStatus: null,
+                    reviewedBy: null,
+                    reviewedAt: null,
+                },
+            ],
+            uncategorized: [
+                {
+                    id: 'support-uncat',
+                    title: 'On-Call Checklist',
+                    path: ['Support Handbook', 'On-Call Checklist'],
+                    reviewStatus: null,
+                    reviewedBy: null,
+                    reviewedAt: null,
+                },
+            ],
+        },
+    },
+);
+
+test('#38 per-handbook custom sections validate names, isolate handbooks, preserve review metadata on assignment/removal, and clear mismatched sections on move (#498)', async () => {
+    const wiki = await import('../src/navigation/38.mjs');
+    const basePages = [
+        {
+            id: 'support-home',
+            title: 'Support Handbook',
+            parentId: null,
+            wikiHome: true,
+            readers: ['alice', 'clara'],
+            editors: ['alice'],
+        },
+        {
+            id: 'eng-home',
+            title: 'Engineering Handbook',
+            parentId: null,
+            wikiHome: true,
+            readers: ['alice', 'clara'],
+            editors: ['alice'],
+        },
+        {
+            id: 'support-faq',
+            title: 'Password FAQ',
+            parentId: 'support-home',
+            wikiCategory: null,
+            reviewStatus: 'verified',
+            reviewedBy: 'ben',
+            reviewedAt: '2026-05-01T09:00:00Z',
+            reviewNote: 'Verified by Ben',
+            readers: ['alice', 'clara'],
+            editors: ['alice'],
+        },
+        {
+            id: 'support-private',
+            title: 'Internal Runbook',
+            parentId: 'support-home',
+            wikiCategory: 'guide',
+            reviewStatus: null,
+            readers: ['alice'],
+            editors: ['alice'],
+        },
+        {
+            id: 'eng-guide',
+            title: 'Deploy Guide',
+            parentId: 'eng-home',
+            wikiCategory: 'guide',
+            reviewStatus: 'verified',
+            reviewedBy: 'ben',
+            reviewedAt: '2026-05-02T09:00:00Z',
+            readers: ['alice', 'clara'],
+            editors: ['alice'],
+        },
+    ];
+
+    // Reject empty, overly long, reserved, duplicate names and reader writes.
+    assert.equal(wiki.manageWikiSections({ actorId: 'clara', rootPageId: 'support-home', action: 'add', label: 'FAQs', pages: basePages }).error, 'forbidden');
+    assert.equal(wiki.manageWikiSections({ actorId: 'alice', rootPageId: 'support-home', action: 'add', label: '   ', pages: basePages }).error, 'invalid_section_name');
+    assert.equal(wiki.manageWikiSections({ actorId: 'alice', rootPageId: 'support-home', action: 'add', label: 'x'.repeat(81), pages: basePages }).error, 'invalid_section_name');
+    assert.equal(wiki.manageWikiSections({ actorId: 'alice', rootPageId: 'support-home', action: 'add', label: 'Uncategorized', pages: basePages }).error, 'reserved_section_name');
+    assert.equal(wiki.manageWikiSections({ actorId: 'alice', rootPageId: 'support-home', action: 'add', label: 'All', pages: basePages }).error, 'reserved_section_name');
+    assert.equal(wiki.manageWikiSections({ actorId: 'alice', rootPageId: 'support-home', action: 'add', label: 'guides', pages: basePages }).error, 'duplicate_section_name');
+
+    // Add FAQs to Support Handbook and rename Guides -> Escalations on Support Handbook only.
+    const added = wiki.manageWikiSections({ actorId: 'alice', rootPageId: 'support-home', action: 'add', label: 'FAQs', pages: basePages });
+    assert.equal(added.ok, true);
+    assert.equal(added.section.key, 'faqs');
+
+    const renamed = wiki.manageWikiSections({ actorId: 'alice', rootPageId: 'support-home', action: 'rename', sectionKey: 'guides', label: 'Escalations', pages: added.pages });
+    assert.equal(renamed.ok, true);
+    assert.deepStrictEqual(renamed.section, { key: 'guides', label: 'Escalations' });
+
+    // Engineering Handbook stays on default Guides / Policies / Decisions unchanged.
+    const engIndex = wiki.buildWikiIndex({ viewerId: 'alice', rootPageId: 'eng-home', pages: renamed.pages });
+    assert.deepStrictEqual(Object.keys(engIndex.sections), ['guides', 'policies', 'decisions', 'uncategorized']);
+    assert.equal(engIndex.sectionDefinitions[0].label, 'Guides');
+
+    // Assign FAQs to Password FAQ without changing review metadata; reject reader and cross-handbook section.
+    assert.equal(wiki.setWikiPageSection({ actorId: 'clara', pageId: 'support-faq', section: 'faqs', pages: renamed.pages }).error, 'forbidden');
+    assert.equal(wiki.setWikiPageSection({ actorId: 'alice', pageId: 'eng-guide', section: 'faqs', pages: renamed.pages }).error, 'invalid_section');
+
+    const assigned = wiki.setWikiPageSection({ actorId: 'alice', pageId: 'support-faq', section: 'faqs', pages: renamed.pages });
+    assert.equal(assigned.ok, true);
+    assert.equal(assigned.page.wikiCategory, 'faqs');
+    assert.equal(assigned.page.reviewStatus, 'verified');
+    assert.equal(assigned.page.reviewedBy, 'ben');
+    assert.equal(assigned.page.reviewedAt, '2026-05-01T09:00:00Z');
+    assert.equal(assigned.page.reviewNote, 'Verified by Ben');
+
+    const pagesWithAssigned = renamed.pages.map((p) => (p.id === 'support-faq' ? assigned.page : p));
+
+    // Moving Password FAQ (section: faqs) to Engineering Handbook clears the unrelated section while keeping review state.
+    const movedFaq = wiki.moveWikiPage({ pageId: 'support-faq', newParentId: 'eng-home', pages: pagesWithAssigned });
+    assert.equal(movedFaq.ok, true);
+    assert.equal(movedFaq.page.wikiCategory, null);
+    assert.equal(movedFaq.page.reviewStatus, 'verified');
+    assert.equal(movedFaq.page.reviewedBy, 'ben');
+
+    // Moving Deploy Guide (guides='Guides') from Engineering to Support (guides='Escalations') clears it instead of silently filing under Escalations!
+    const movedGuide = wiki.moveWikiPage({ pageId: 'eng-guide', newParentId: 'support-home', pages: pagesWithAssigned });
+    assert.equal(movedGuide.ok, true);
+    assert.equal(movedGuide.page.wikiCategory, null);
+    assert.equal(movedGuide.page.reviewStatus, 'verified');
+
+    // Removing FAQs from Support Handbook leaves Password FAQ uncategorized and discoverable while preserving review metadata and leaving Engineering unchanged.
+    const removed = wiki.manageWikiSections({ actorId: 'alice', rootPageId: 'support-home', action: 'remove', sectionKey: 'faqs', pages: pagesWithAssigned });
+    assert.equal(removed.ok, true);
+    assert.equal(removed.affectedCount, 1);
+    const faqAfterRemove = removed.pages.find((p) => p.id === 'support-faq');
+    assert.equal(faqAfterRemove.wikiCategory, null);
+    assert.equal(faqAfterRemove.reviewStatus, 'verified');
+    assert.equal(faqAfterRemove.reviewedBy, 'ben');
+    const supportAfterRemove = wiki.buildWikiIndex({ viewerId: 'clara', rootPageId: 'support-home', pages: removed.pages });
+    assert.equal(supportAfterRemove.totalPages, 1);
+    assert.deepStrictEqual(supportAfterRemove.sections.uncategorized.map((e) => e.id), ['support-faq']);
+    assert.equal(supportAfterRemove.sectionDefinitions.find((d) => d.key === 'guides').count, 0);
+});
 
 // #39 – In-product help for editing, sharing and imports
 check(

@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { runInNewContext } from 'node:vm';
 import {
     shouldRenderWikiHomeIndex,
     shouldShowWikiStatusBar,
@@ -295,6 +297,108 @@ test('#38 only wp-admin keeps hidden containers ready for dynamically added wiki
     }
 });
 
+test('#38 classic index renders a separate section form for editors with real choices only (#498)', () => {
+    const result = runPhpWikiScenario(`
+        function esc_html_e($s) { echo $s; }
+        function esc_attr_e($s) { echo $s; }
+        function esc_html__($s) { return $s; }
+        function esc_attr($s) { return $s; }
+        function esc_html($s) { return $s; }
+        function esc_url($s) { return $s; }
+        function admin_url($s) { return '/wp-admin/' . $s; }
+        function wp_nonce_field($action) { echo '<input name="_wpnonce" value="' . $action . '">'; }
+        function wp_create_nonce($action) { return $action; }
+        function selected($value, $expected) { if ($value === $expected) echo 'selected'; }
+        add_page(20, 'Handbook');
+        add_page(21, 'Checklist', ['post_parent' => 20]);
+        update_post_meta(20, '_wp_mem_wiki_home', 1);
+        update_post_meta(20, '_wp_mem_wiki_sections', [['key' => 'triage', 'label' => 'Triage']]);
+        update_post_meta(21, '_wp_mem_wiki_category', 'triage');
+        $index = WP_Mem_Feature_38_Wiki::build_index(20, 1);
+        $reader = WP_Mem_Feature_38_Wiki::build_index(20, 3);
+        update_post_meta(20, '_wp_mem_wiki_sections', []);
+        $empty = WP_Mem_Feature_38_Wiki::build_index(20, 1);
+        echo json_encode([
+            'admin' => WP_Mem_Feature_38_Wiki::render_index_markup($index, true),
+            'reader' => WP_Mem_Feature_38_Wiki::render_index_markup($reader, true),
+            'shortcode' => WP_Mem_Feature_38_Wiki::render_index_markup($index),
+            'empty' => WP_Mem_Feature_38_Wiki::render_index_markup($empty, true),
+        ]);
+    `);
+    const forms = result.admin.match(/<form\b[^>]*>[\s\S]*?<\/form>/g);
+    assert.equal(forms.length, 2);
+    const form = forms.find(html => html.includes('data-wp-mem-wiki-section-select'));
+    assert.match(form, /method="post" action="\/wp-admin\/admin-post.php"/);
+    assert.match(form, /name="action" value="wp_mem_wiki_set_section"/);
+    assert.match(form, /name="_wpnonce" value="wp_mem_wiki_set_section"/);
+    assert.match(form, /name="page_id" value="21"/);
+    assert.match(form, /name="root_page_id" value="20"/);
+    assert.match(form, /name="section"/);
+    assert.match(form, /<option value="triage" selected/);
+    assert.equal(form.match(/<option /g).length, 2);
+    assert.match(form, /<button[^>]*type="submit"/);
+    assert.doesNotMatch(form, /name="status"/);
+    for (const html of [result.reader, result.shortcode, result.empty]) {
+        assert.doesNotMatch(html, /data-wp-mem-wiki-section-select|wp_mem_wiki_set_section/);
+    }
+});
+
+test('#38 a failed classic section change restores the last saved value and allows retry (#498)', async () => {
+    const handlers = {};
+    const feedback = {};
+    const index = { getAttribute: () => '20', querySelector: () => feedback };
+    const document = {
+        querySelector: () => null,
+        addEventListener: (name, handler) => { handlers[name] = handler; },
+    };
+    const window = {
+        wpMemWikiConfig: { restBase: '/wiki', nonce: 'ok' },
+        fetch: async () => ({ ok: false, status: 403, json: async () => ({ message: 'Denied' }) }),
+    };
+    runInNewContext(readFileSync(new URL('../assets/features/38.js', import.meta.url), 'utf8'), { window, document });
+    for (const savedSection of ['triage', '']) {
+        const select = {
+            disabled: false, isConnected: true, value: 'policies', dataset: { savedSection },
+            getAttribute: () => '21', closest: () => index,
+        };
+        await handlers.change({ target: { closest: () => select } });
+        assert.equal(select.value, savedSection);
+        assert.equal(select.disabled, false);
+        assert.equal(feedback.textContent, 'Denied');
+    }
+});
+
+test('#38 saving an existing page cannot replay a stale section snapshot (#498)', () => {
+    const result = runPhpWikiScenario(`
+        class WP_REST_Request {
+            public function __construct(public $meta) {}
+            public function get_param($key) { return $this->$key; }
+            public function set_param($key, $value) { $this->$key = $value; }
+        }
+        add_page(20, 'Support');
+        add_page(21, 'Checklist', ['post_parent' => 20]);
+        update_post_meta(20, '_wp_mem_wiki_home', 1);
+        update_post_meta(21, '_wp_mem_wiki_category', 'policy');
+        $filter = function ($post, $meta) {
+            $request = new WP_REST_Request($meta);
+            WP_Mem_Feature_38_Wiki::skip_unchanged_section_meta((object) $post, $request);
+            return $request->meta;
+        };
+        $category = ['_wp_mem_wiki_category' => 'guide'];
+        $snapshot = $category + ['other' => 'keep'];
+        echo json_encode([
+            'edit' => $filter(['ID' => 21, 'post_title' => 'Updated'], $category),
+            'snapshot' => $filter(['ID' => 21], $snapshot),
+            'create' => $filter(['post_title' => 'New'], $snapshot),
+            'explicit' => $filter(['ID' => 21, 'post_type' => 'page', 'page_template' => null], $category),
+        ]);
+    `);
+    assert.deepEqual(result.edit, []);
+    assert.deepEqual(result.snapshot, { other: 'keep' });
+    assert.deepEqual(result.create, { _wp_mem_wiki_category: 'guide', other: 'keep' });
+    assert.deepEqual(result.explicit, { _wp_mem_wiki_category: 'guide' });
+});
+
 test('#38 wiki home updates use the same visible index as the reader without rendering during page saves (#492)', () => {
     const result = runPhpWikiScenario(`
         class WP_HTML_Tag_Processor {
@@ -414,6 +518,29 @@ test('#38 PHP multi-home storage, automatic membership, repeated actions, and me
     assert.equal(result.childReviewPreserved, 'verified');
     assert.equal(result.childCategoryPreserved, 'guide');
     assert.equal(result.childParentPreserved, 10);
+});
+
+test('#38 a nested home is a member of its parent but owns its own descendants (#492, #498)', () => {
+    const result = runPhpWikiScenario(`
+        add_page(30, 'Support');
+        add_page(31, 'Regions', ['post_parent' => 30]);
+        add_page(32, 'Europe', ['post_parent' => 31]);
+        foreach ([30, 31] as $id) {
+            update_post_meta($id, '_wp_mem_wiki_home', 1);
+            update_post_meta($id, '_wp_mem_wiki_sections', [['key' => 'teams', 'label' => 'Teams']]);
+        }
+        $nested = WP_Mem_Feature_38_Wiki::set_page_section(31, 'teams', 1);
+        $child = WP_Mem_Feature_38_Wiki::set_page_section(32, 'teams', 1);
+        $outer = WP_Mem_Feature_38_Wiki::build_index(30, 1);
+        $inner = WP_Mem_Feature_38_Wiki::build_index(31, 1);
+        echo json_encode([
+            'assigned' => [!is_wp_error($nested), !is_wp_error($child)],
+            'outer' => array_column($outer['sections']['teams'], 'id'),
+            'inner' => array_column($inner['sections']['teams'], 'id'),
+            'origins' => [get_post_meta(31, '_wp_mem_wiki_section_home', true), get_post_meta(32, '_wp_mem_wiki_section_home', true)],
+        ]);
+    `);
+    assert.deepEqual(result, { assigned: [true, true], outer: [31], inner: [32], origins: [30, 31] });
 });
 
 test('#38 PHP nested wiki homes, restricted homes/ancestors, and legacy curated compatibility', () => {

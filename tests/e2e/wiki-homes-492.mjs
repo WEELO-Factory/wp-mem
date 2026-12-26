@@ -89,9 +89,14 @@ export async function runWikiHomesScenario({ page, site, readerPage, readerUser,
     await page.locator('#wm-page-actions [data-wp-mem-wiki-home-toggle="enable"]').click();
     await expect(page.locator('[data-wp-mem-wiki-home-index]')).toContainText('Beta Launch Checklist');
 
+    // The nested home is an entry in Alpha. Its children keep their own sections.
+    await site.post('/wp-mem/v1/wiki/sections', { root_page_id: alphaId, action: 'add', label: 'Teams' });
+    await site.post(`/wp-mem/v1/wiki/pages/${alphaSubWikiId}/section`, { root_page_id: alphaId, section: 'teams' });
+
     // Nested wiki home appears in Alpha's Nested wikis without duplicating its own descendant.
     await site.open(page, `read/${alphaId}`);
     const alphaWithNested = page.locator('[data-wp-mem-wiki-home-index]');
+    await expect(alphaWithNested.locator('[data-wp-mem-wiki-section="teams"]')).toContainText('Alpha Platform Wiki');
     await expect(alphaWithNested.locator('[data-wp-mem-wiki-nested-homes]')).toContainText('Alpha Platform Wiki');
     await expect(alphaWithNested).not.toContainText('Platform SLOs');
     await alphaWithNested

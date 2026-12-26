@@ -57,7 +57,7 @@
         return data;
     }
 
-    function buildActionCell(item) {
+    function buildActionCell(item, sectionDefinitions) {
         const td = document.createElement('td');
         if (!item.canReview) {
             const span = document.createElement('span');
@@ -70,6 +70,7 @@
         wrapper.style.display = 'inline-flex';
         wrapper.style.gap = '6px';
         wrapper.style.alignItems = 'center';
+        wrapper.style.flexWrap = 'wrap';
 
         const noteId = 'wp-mem-wiki-note-' + String(item.id);
         const noteLabel = document.createElement('label');
@@ -107,16 +108,46 @@
         needsBtn.textContent = i18n.markNeedsReview || 'Needs review';
         wrapper.appendChild(needsBtn);
 
+        if (Array.isArray(sectionDefinitions) && sectionDefinitions.length > 0) {
+            const secId = 'wp-mem-wiki-section-' + String(item.id);
+            const secLabel = document.createElement('label');
+            secLabel.className = 'screen-reader-text';
+            secLabel.htmlFor = secId;
+            secLabel.textContent = (i18n.sectionFor || 'Section for %s').replace('%s', item.title || '');
+            wrapper.appendChild(secLabel);
+
+            const secSelect = document.createElement('select');
+            secSelect.id = secId;
+            secSelect.setAttribute('data-wp-mem-wiki-section-select', '');
+            secSelect.setAttribute('data-page-id', String(item.id));
+            secSelect.dataset.savedSection = item.section || '';
+
+            const uncatOpt = document.createElement('option');
+            uncatOpt.value = '';
+            uncatOpt.textContent = i18n.uncategorized || 'Uncategorized';
+            secSelect.appendChild(uncatOpt);
+
+            sectionDefinitions.forEach(function (def) {
+                const opt = document.createElement('option');
+                opt.value = String(def.key || '');
+                opt.textContent = String(def.label || def.key || '');
+                if ((item.section || '') === opt.value) {
+                    opt.selected = true;
+                }
+                secSelect.appendChild(opt);
+            });
+            wrapper.appendChild(secSelect);
+        }
+
         td.appendChild(wrapper);
         return td;
     }
 
-    function renderSectionItems(sectionEl, items) {
-        const heading = sectionEl.querySelector('h2');
+    function renderSectionItems(sectionEl, label, items, sectionDefinitions) {
         sectionEl.textContent = '';
-        if (heading) {
-            sectionEl.appendChild(heading);
-        }
+        const heading = document.createElement('h2');
+        heading.textContent = label;
+        sectionEl.appendChild(heading);
 
         if (!Array.isArray(items) || items.length === 0) {
             const empty = document.createElement('p');
@@ -132,9 +163,9 @@
 
         const thead = document.createElement('thead');
         const headRow = document.createElement('tr');
-        ['Page', 'Path', 'Review status', 'Last reviewed', 'Actions'].forEach(function (label) {
+        ['Page', 'Path', 'Review status', 'Last reviewed', 'Actions'].forEach(function (colLabel) {
             const th = document.createElement('th');
-            th.textContent = label;
+            th.textContent = colLabel;
             headRow.appendChild(th);
         });
         thead.appendChild(headRow);
@@ -187,12 +218,33 @@
                 item.reviewedByName && item.reviewedAt ? item.reviewedByName + ' · ' + item.reviewedAt : '—';
             tr.appendChild(reviewedCell);
 
-            tr.appendChild(buildActionCell(item));
+            tr.appendChild(buildActionCell(item, sectionDefinitions));
             tbody.appendChild(tr);
         });
 
         table.appendChild(tbody);
         sectionEl.appendChild(table);
+    }
+
+    function resolveSectionsList(indexData) {
+        const defs = Array.isArray(indexData.sectionDefinitions) ? indexData.sectionDefinitions : [];
+        let list = [];
+        if (defs.length > 0 || Number(indexData.rootPageId || 0) > 0) {
+            list = defs.map(function (def) {
+                return { key: String(def.key), label: String(def.label) };
+            });
+        } else {
+            list = [
+                { key: 'guides', label: 'Guides' },
+                { key: 'policies', label: 'Policies' },
+                { key: 'decisions', label: 'Decisions' },
+            ];
+        }
+        const uncat = indexData.sections && indexData.sections.uncategorized;
+        if (indexData.includeUncategorized || (Array.isArray(uncat) && uncat.length > 0)) {
+            list.push({ key: 'uncategorized', label: i18n.uncategorized || 'Uncategorized' });
+        }
+        return list;
     }
 
     function updateIndexView(indexRoot, indexData) {
@@ -233,14 +285,29 @@
             nestedSection.hidden = homes.length === 0;
         }
 
-        ['guides', 'policies', 'decisions', 'uncategorized'].forEach(function (sectionKey) {
-            const sectionEl = indexRoot.querySelector('[data-wp-mem-wiki-section="' + sectionKey + '"]');
-            if (sectionEl && indexData.sections) {
-                const items = indexData.sections[sectionKey] || [];
-                sectionEl.hidden = sectionKey === 'uncategorized' && !indexData.includeUncategorized && !items.length;
-                renderSectionItems(sectionEl, items);
-            }
-        });
+        const container = indexRoot.querySelector('[data-wp-mem-wiki-sections-container]');
+        const sectionsList = resolveSectionsList(indexData);
+        const defs = Array.isArray(indexData.sectionDefinitions) ? indexData.sectionDefinitions : [];
+
+        if (container) {
+            container.textContent = '';
+            sectionsList.forEach(function (sec) {
+                const sectionEl = document.createElement('section');
+                sectionEl.className = 'wp-mem-wiki-section';
+                sectionEl.setAttribute('data-wp-mem-wiki-section', sec.key);
+                sectionEl.style.marginBottom = '24px';
+                const items = (indexData.sections && indexData.sections[sec.key]) || [];
+                renderSectionItems(sectionEl, sec.label, items, defs);
+                container.appendChild(sectionEl);
+            });
+        } else {
+            sectionsList.forEach(function (sec) {
+                const sectionEl = indexRoot.querySelector('[data-wp-mem-wiki-section="' + sec.key + '"]');
+                if (sectionEl && indexData.sections) {
+                    renderSectionItems(sectionEl, sec.label, indexData.sections[sec.key] || [], defs);
+                }
+            });
+        }
 
         if (typeof indexData.rootPageId === 'number') {
             indexRoot.setAttribute('data-root-page-id', String(indexData.rootPageId));
@@ -252,6 +319,12 @@
             return;
         }
 
+        const categoryField = metaBox.querySelector('#wp-mem-wiki-category');
+        const originalCategory = metaBox.querySelector('[name="wp_mem_wiki_original_category"]');
+        if (categoryField && originalCategory) {
+            categoryField.value = pageData.wikiCategory || '';
+            originalCategory.value = categoryField.value;
+        }
         const badge = metaBox.querySelector('[data-wp-mem-wiki-status-badge]');
         if (badge) {
             badge.textContent = formatStatusLabel(pageData.reviewStatus);
@@ -273,6 +346,53 @@
             }
         }
     }
+
+    document.addEventListener('change', async function (event) {
+        const select = event.target && event.target.closest('[data-wp-mem-wiki-section-select]');
+        if (!select) {
+            return;
+        }
+
+        const pageId = Number(select.getAttribute('data-page-id'));
+        if (!pageId) {
+            return;
+        }
+
+        const indexRoot = select.closest('[data-wp-mem-wiki-index]');
+        const rootId = indexRoot ? Number(indexRoot.getAttribute('data-root-page-id') || 0) : 0;
+        const payload = { section: select.value || '' };
+        if (rootId > 0) {
+            payload.root_page_id = rootId;
+        }
+
+        select.disabled = true;
+        try {
+            const result = await postJson(config.restBase + '/pages/' + pageId + '/section', payload);
+            if (!result || !result.index) {
+                throw new Error(i18n.sectionError || 'Could not update page section.');
+            }
+            if (indexRoot) {
+                updateIndexView(indexRoot, result.index);
+                const nextSelect = indexRoot.querySelector(
+                    '[data-wp-mem-wiki-row="' + pageId + '"] [data-wp-mem-wiki-section-select]'
+                );
+                if (nextSelect && typeof nextSelect.focus === 'function') {
+                    nextSelect.focus();
+                }
+            }
+            setFeedback(indexRoot, i18n.sectionUpdated || 'Page section updated.');
+        } catch (err) {
+            select.value = select.dataset.savedSection || '';
+            setFeedback(indexRoot, err.message || i18n.sectionError || 'Could not update page section.');
+        } finally {
+            if (select.isConnected) {
+                select.disabled = false;
+                if (document.activeElement === document.body && typeof select.focus === 'function') {
+                    select.focus();
+                }
+            }
+        }
+    });
 
     document.addEventListener('click', async function (event) {
         const homeButton = event.target && event.target.closest('[data-wp-mem-wiki-home-action]');
@@ -337,8 +457,9 @@
         if (metaBox) {
             const noteField = metaBox.querySelector('#wp-mem-wiki-review-note');
             const categoryField = metaBox.querySelector('#wp-mem-wiki-category');
+            const originalCategory = metaBox.querySelector('[name="wp_mem_wiki_original_category"]');
             payload.note = noteField ? noteField.value : '';
-            if (categoryField) {
+            if (categoryField && originalCategory && categoryField.value !== originalCategory.value) {
                 payload.category = categoryField.value;
             }
         } else {
