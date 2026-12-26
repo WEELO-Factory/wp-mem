@@ -1,3 +1,6 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { test } from 'node:test';
 import { casesFor } from './support/unit.mjs';
 
 const check = casesFor('pages');
@@ -2194,3 +2197,217 @@ check(
         { pageId: 7502, title: 'Internal Referrer', path: '/docs/internal-referrer' },
     ],
 );
+
+// #24 – Regression #491: block editor script (assets/features/24.js) mixed merge, fallback vs empty/denial, exclusions, counts, and AbortSignal
+function loadFeature24EditorScript({ sourcePostId = 42 } = {}) {
+    const source = readFileSync(new URL('../assets/features/24.js', import.meta.url), 'utf8');
+    let middleware = null;
+    const filters = {};
+    const wp = {
+        apiFetch: {
+            use(fn) {
+                middleware = fn;
+            },
+        },
+        hooks: {
+            addFilter(hook, _ns, fn) {
+                filters[hook] = fn;
+            },
+        },
+        element: {
+            createElement(tag, props, children) {
+                return { tag, props, children };
+            },
+        },
+        url: {
+            addQueryArgs(path, args) {
+                const params = new URLSearchParams();
+                for (const [k, v] of Object.entries(args || {})) {
+                    if (v !== undefined && v !== null) {
+                        params.set(k, String(v));
+                    }
+                }
+                const qs = params.toString();
+                return qs ? `${path}?${qs}` : path;
+            },
+        },
+        data: {
+            select(store) {
+                if (store === 'core/editor') {
+                    return { getCurrentPostId: () => sourcePostId };
+                }
+                return null;
+            },
+        },
+    };
+    const run = new Function('window', source);
+    run({ wp });
+    return { middleware, filters };
+}
+
+test('#24 editor middleware merges mixed pages and posts without crowding out non-page suggestions and respects exclusions and per_page (#491)', async () => {
+    const { middleware } = loadFeature24EditorScript({ sourcePostId: 99 });
+    assert.equal(typeof middleware, 'function');
+
+    const seenWorkspacePaths = [];
+    const workspacePages = Array.from({ length: 10 }, (_, i) => ({
+        id: 100 + i,
+        title: `Page ${i + 1}`,
+        url: `/?page_id=${100 + i}`,
+        status: 'private',
+        visibility: 'internal',
+        completionLabel: `Page ${i + 1}`,
+    }));
+    const coreMixed = [
+        { id: 100, title: 'Page 1', url: '/page-1/', type: 'post', subtype: 'page' },
+        { id: 501, title: 'Release Post 1', url: '/post-1/', type: 'post', subtype: 'post' },
+        { id: 502, title: 'Release Post 2', url: '/post-2/', type: 'post', subtype: 'post' },
+        { id: 503, title: 'Release Post 3', url: '/post-3/', type: 'post', subtype: 'post' },
+    ];
+
+    const results = await middleware(
+        { path: '/wp/v2/search?search=Release&per_page=10&type=post&exclude=101,502', method: 'GET' },
+        async (opts) => {
+            if (opts.path.startsWith('/wp-mem/v1/link-targets')) {
+                seenWorkspacePaths.push(opts.path);
+                return { pages: workspacePages };
+            }
+            return coreMixed;
+        }
+    );
+
+    assert.equal(seenWorkspacePaths.length, 1);
+    assert.match(seenWorkspacePaths[0], /exclude=101%2C502/);
+    assert.match(seenWorkspacePaths[0], /source_id=99/);
+    assert.equal(results.length, 10);
+    const postIds = results.filter((r) => r.subtype === 'post').map((r) => r.id);
+    const pageIds = results.filter((r) => r.subtype === 'page').map((r) => r.id);
+    assert.deepEqual(postIds, [501, 503], 'non-page post suggestions must not be crowded out and excluded post stays out');
+    assert.equal(pageIds.includes(101), false, 'excluded page ID must not appear');
+    assert.equal(pageIds.length, 8, 'remaining slots filled by workspace pages up to per_page');
+});
+
+test('#24 editor middleware distinguishes workspace failures from authoritative empty results and denials, and propagates AbortSignal (#491)', async () => {
+    const { middleware } = loadFeature24EditorScript();
+
+    const corePublicPages = [
+        { id: 201, title: 'Public Page A', url: '/public-a/', type: 'post', subtype: 'page' },
+        { id: 202, title: 'Public Page B', url: '/public-b/', type: 'post', subtype: 'page' },
+    ];
+    const coreMixed = [
+        ...corePublicPages,
+        { id: 601, title: 'Blog Post', url: '/blog-post/', type: 'post', subtype: 'post' },
+    ];
+
+    // 1. Authoritative empty workspace result (e.g. password-locked pages excluded): drops core page items in mixed and pages-only modes.
+    const mixedAuthEmpty = await middleware(
+        { path: '/wp/v2/search?search=Locked&per_page=10&type=post', method: 'GET' },
+        async (opts) => (opts.path.startsWith('/wp-mem/v1/link-targets') ? { pages: [] } : coreMixed)
+    );
+    assert.deepEqual(
+        mixedAuthEmpty.map((r) => `${r.subtype}:${r.id}`),
+        ['post:601'],
+        'authoritative empty workspace response keeps locked/denied core pages excluded'
+    );
+
+    let coreCalledForPagesOnlyOk = false;
+    const pagesOnlyAuthEmpty = await middleware(
+        { path: '/wp/v2/search?search=Locked&per_page=10&type=post&subtype=page', method: 'GET' },
+        async (opts) => {
+            if (opts.path.startsWith('/wp-mem/v1/link-targets')) {
+                return { pages: [] };
+            }
+            coreCalledForPagesOnlyOk = true;
+            return corePublicPages;
+        }
+    );
+    assert.deepEqual(pagesOnlyAuthEmpty, []);
+    assert.equal(coreCalledForPagesOnlyOk, false);
+
+    // 2. Workspace 500 failure: preserves safe core public results for BOTH mixed and pages-only searches.
+    const serverError = Object.assign(new Error('Server error'), { data: { status: 500 } });
+    const mixedFallback = await middleware(
+        { path: '/wp/v2/search?search=Public&per_page=2&type=post&exclude=202', method: 'GET' },
+        async (opts) => {
+            if (opts.path.startsWith('/wp-mem/v1/link-targets')) {
+                throw serverError;
+            }
+            return coreMixed;
+        }
+    );
+    assert.deepEqual(
+        mixedFallback.map((r) => `${r.subtype}:${r.id}`),
+        ['page:201', 'post:601'],
+        'mixed search preserves safe core public pages when workspace lookup fails'
+    );
+
+    const pagesOnlyFallback = await middleware(
+        { path: '/wp/v2/search?search=Public&per_page=1&type=post&subtype=page', method: 'GET' },
+        async (opts) => {
+            if (opts.path.startsWith('/wp-mem/v1/link-targets')) {
+                throw serverError;
+            }
+            return corePublicPages;
+        }
+    );
+    assert.deepEqual(
+        pagesOnlyFallback.map((r) => r.id),
+        [201],
+        'pages-only search falls back to safe core public pages on workspace failure respecting per_page'
+    );
+
+    // 3. Explicit 401/403 denial: respects denial without leaking core page results.
+    const deniedError = Object.assign(new Error('Forbidden'), { code: 'rest_forbidden', data: { status: 403 } });
+    const pagesOnlyDenied = await middleware(
+        { path: '/wp/v2/search?search=Public&per_page=10&type=post&subtype=page', method: 'GET' },
+        async (opts) => {
+            if (opts.path.startsWith('/wp-mem/v1/link-targets')) {
+                throw deniedError;
+            }
+            return corePublicPages;
+        }
+    );
+    assert.deepEqual(pagesOnlyDenied, [], 'explicit 403 denial does not bypass workspace checks');
+
+    const mixedDenied = await middleware(
+        { path: '/wp/v2/search?search=Public&per_page=10&type=post', method: 'GET' },
+        async (opts) => {
+            if (opts.path.startsWith('/wp-mem/v1/link-targets')) {
+                throw deniedError;
+            }
+            return coreMixed;
+        }
+    );
+    assert.deepEqual(
+        mixedDenied.map((r) => `${r.subtype}:${r.id}`),
+        ['post:601'],
+        'explicit 403 denial suppresses core pages while preserving non-page results'
+    );
+
+    // 4. AbortSignal is forwarded and AbortError propagates instead of falling back or returning [].
+    const controller = new AbortController();
+    let forwardedSignal = null;
+    controller.abort();
+    await assert.rejects(
+        () =>
+            middleware(
+                { path: '/wp/v2/search?search=Abort&per_page=10&type=post&subtype=page', method: 'GET', signal: controller.signal },
+                async (opts) => {
+                    forwardedSignal = opts.signal;
+                    const err = new Error('The operation was aborted.');
+                    err.name = 'AbortError';
+                    throw err;
+                }
+            ),
+        (err) => err && err.name === 'AbortError'
+    );
+    assert.equal(forwardedSignal, controller.signal, 'AbortSignal must be forwarded to /wp-mem/v1/link-targets');
+
+    // 5. parse: false passes straight through untouched.
+    const rawResponse = { ok: true, status: 200 };
+    const passthrough = await middleware(
+        { path: '/wp/v2/search?search=Raw&type=post', method: 'GET', parse: false },
+        async () => rawResponse
+    );
+    assert.equal(passthrough, rawResponse);
+});

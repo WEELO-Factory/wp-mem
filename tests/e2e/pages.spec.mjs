@@ -976,6 +976,13 @@ test('#24 finds readable Public, Internal, Private, and Draft pages with [[ and 
     });
     const trashedId = await site.createPage('LinkScope Trashed', paragraphBlock('Retired page.'));
     await site.api('DELETE', `/wp/v2/pages/${trashedId}`);
+    // Published blog post with the same prefix confirms mixed search preserves non-page results.
+    await site.post('/wp/v2/posts', {
+        title: 'LinkScope Blog Post',
+        content: paragraphBlock('Published blog post body.'),
+        status: 'publish',
+        meta: { _wp_mem_explicit_public: true },
+    });
 
     const sourceId = await site.createPage(
         'LinkScope Hub',
@@ -1012,6 +1019,7 @@ test('#24 finds readable Public, Internal, Private, and Draft pages with [[ and 
     await expect(autocomplete).toContainText('LinkScope Internal');
     await expect(autocomplete).toContainText('LinkScope Private');
     await expect(autocomplete).toContainText('LinkScope Draft');
+    await expect(autocomplete).toContainText('LinkScope Blog Post');
     await expect(autocomplete).not.toContainText('LinkScope Trashed');
 
     // Cancel [[ suggestion with Escape and confirm keyboard focus remains in the paragraph.
@@ -1147,6 +1155,24 @@ test('#24 finds readable Public, Internal, Private, and Draft pages with [[ and 
     await site.open(editorPage, `read/${internalId}`);
     await expect(editorPage.locator('aside.wp-mem-backlinks')).toHaveCount(0);
     await expect(editorPage.locator('[data-wp-mem-related-pages]')).toHaveCount(0);
+
+    // On a brand-new Gutenberg page (auto-draft), [[ preserves real target titles for non-public pages
+    // without exposing the auto-draft itself as a link target.
+    await editorPage.goto('/wp-admin/post-new.php?post_type=page');
+    const newCanvas = editorPage.frameLocator('iframe[name="editor-canvas"]');
+    const newTitle = newCanvas.getByRole('textbox', { name: 'Add title' });
+    await expect(newTitle).toBeVisible({ timeout: 20_000 });
+    await newTitle.press('Enter');
+    const newPara = newCanvas.locator('[data-type="core/paragraph"]').first();
+    await expect(newPara).toBeVisible();
+    await newPara.click();
+    await editorPage.keyboard.type('[[LinkScope');
+    const newPopover = editorPage.locator('.components-autocomplete__popover');
+    const newPrivOpt = newPopover.getByRole('option', { name: /LinkScope Private/i }).first();
+    await expect(newPrivOpt).toBeVisible();
+    await newPrivOpt.click();
+    await expect(newPara.getByRole('link', { name: 'LinkScope Private' })).toBeVisible();
+    await expect(newPara).not.toContainText('Restricted page');
 });
 
 test('#24 enforces workspace read checks, wider-audience label/path protection, revocation, public search isolation, and inaccessible floods (#491)', async ({
@@ -1311,6 +1337,25 @@ test('#24 enforces workspace read checks, wider-audience label/path protection, 
     expect(floodLookup.status).toBe(200);
     expect(floodLookup.body.count).toBe(1);
     expect(floodLookup.body.pages.map((p) => p.id)).toEqual([floodReadableId]);
+
+    // If /wp-mem/v1/link-targets fails transiently (500), Gutenberg's [[ flow falls back to core's safe public results.
+    const fallbackRoute = (url) => decodeURIComponent(url.href).includes('/wp-mem/v1/link-targets');
+    await editorPage.route(fallbackRoute, (route) =>
+        route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ code: 'temp_error' }) })
+    );
+    try {
+        const fbCanvas = await site.editor(editorPage, publicSourceId);
+        const fbPara = fbCanvas.locator('[data-type="core/paragraph"]').first();
+        await fbPara.click();
+        await editorPage.keyboard.press('End');
+        await editorPage.keyboard.type(' [[Guard491');
+        const fbPopover = editorPage.locator('.components-autocomplete__popover');
+        await expect(fbPopover).toContainText('Guard491 Public Hub');
+        await expect(fbPopover).not.toContainText('Guard491 Secret Budget');
+        await editorPage.keyboard.press('Escape');
+    } finally {
+        await editorPage.unroute(fallbackRoute);
+    }
 });
 
 // ============================================================================

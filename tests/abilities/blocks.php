@@ -1155,6 +1155,158 @@ mcp_denied( 'get-backlinks', array( 'pageId' => $prefix_private ), 403 );
 $reader_int_bl = mcp_call( 'get-backlinks', array( 'pageId' => $prefix_internal ) );
 mcp_assert( 1 === $reader_int_bl['count'] && array( $pub_491_src ) === array_column( $reader_int_bl['backlinks'], 'id' ), '#491 site member sees backlink on Internal target with no wiki' );
 
+// Regression #491 review fixes:
+// (a) Auto-draft source context accepted ONLY for its authenticated author (never as a link target or for other users).
+wp_set_current_user( 2 );
+$ed_autodraft = wp_insert_post(
+	array(
+		'post_type'   => 'page',
+		'post_status' => 'auto-draft',
+		'post_title'  => 'Link491 AutoDraft Source',
+		'post_author' => 2,
+	),
+	true
+);
+$ad_req_author = new WP_REST_Request( 'GET', '/wp-mem/v1/link-targets' );
+$ad_req_author->set_param( 'search', 'Link491' );
+$ad_req_author->set_param( 'source_id', $ed_autodraft );
+$ad_res_author = rest_do_request( $ad_req_author )->get_data();
+$ad_by_id      = array_column( $ad_res_author['pages'] ?? array(), null, 'id' );
+mcp_assert( ! isset( $ad_by_id[ $ed_autodraft ] ), '#491 auto-draft must never appear as a link target' );
+mcp_assert( 'Link491 Internal Guide' === ( $ad_by_id[ $prefix_internal ]['completionLabel'] ?? '' ), '#491 author editable auto-draft keeps real completionLabel for Internal target' );
+mcp_assert( 'Link491 Private Plan' === ( $ad_by_id[ $prefix_private ]['completionLabel'] ?? '' ), '#491 author editable auto-draft keeps real completionLabel for Private target' );
+
+// Planned public visibility on the auto-draft still protects restricted labels.
+update_post_meta( $ed_autodraft, '_wp_mem_audience', 'public' );
+$ad_res_planned = rest_do_request( $ad_req_author )->get_data();
+$ad_planned_map = array_column( $ad_res_planned['pages'] ?? array(), null, 'id' );
+mcp_assert( 'Restricted page' === ( $ad_planned_map[ $prefix_private ]['completionLabel'] ?? '' ), '#491 auto-draft with planned public visibility protects restricted completionLabel' );
+delete_post_meta( $ed_autodraft, '_wp_mem_audience' );
+
+// Another user (admin, user 1) passing user 2's auto-draft ID cannot use it as source context.
+wp_set_current_user( 1 );
+$ad_req_other = new WP_REST_Request( 'GET', '/wp-mem/v1/link-targets' );
+$ad_req_other->set_param( 'search', 'Link491' );
+$ad_req_other->set_param( 'source_id', $ed_autodraft );
+$ad_res_other = rest_do_request( $ad_req_other )->get_data();
+$ad_other_map = array_column( $ad_res_other['pages'] ?? array(), null, 'id' );
+mcp_assert( ! isset( $ad_other_map[ $ed_autodraft ] ), '#491 another user auto-draft never appears as link target' );
+mcp_assert( 'Restricted page' === ( $ad_other_map[ $prefix_private ]['completionLabel'] ?? '' ), '#491 another user auto-draft source_id is rejected conservatively' );
+
+// Comma-separated exclude parameter on /wp-mem/v1/link-targets excludes all specified IDs.
+$excl_req = new WP_REST_Request( 'GET', '/wp-mem/v1/link-targets' );
+$excl_req->set_param( 'search', 'Link491' );
+$excl_req->set_param( 'exclude', $prefix_internal . ',' . $prefix_private );
+$excl_ids = array_column( rest_do_request( $excl_req )->get_data()['pages'] ?? array(), 'id' );
+mcp_assert( ! in_array( $prefix_internal, $excl_ids, true ) && ! in_array( $prefix_private, $excl_ids, true ), '#491 comma-separated exclude removes all specified page IDs' );
+
+// (b) Legacy _wp_mem_allowed_user_ids follows actual workspace read permissions (editor can read, subscriber denied until granted, denied on revocation).
+wp_set_current_user( 1 );
+$legacy_priv = $blocks_make_page( 'Link491 Legacy Allowlist', '<!-- wp:paragraph --><p>Legacy allowlist private content.</p><!-- /wp:paragraph -->', 'private', 1 );
+update_post_meta( $legacy_priv, '_wp_mem_allowed_user_ids', array( 1 ) );
+$legacy_src = $blocks_make_page(
+	'Link491 Legacy Host',
+	sprintf(
+		'<!-- wp:paragraph --><p>Ref <a href="%1$s" data-type="page" data-id="%2$d">Link491 Legacy Allowlist</a>.</p><!-- /wp:paragraph -->',
+		esc_url( add_query_arg( 'page_id', $legacy_priv, home_url( '/' ) ) ),
+		$legacy_priv
+	),
+	'publish',
+	1
+);
+// Editor (user 2) can read via workspace despite not being in legacy _wp_mem_allowed_user_ids.
+wp_set_current_user( 2 );
+$ed_legacy_doc = mcp_call( 'get-document', array( 'pageId' => $legacy_priv ) );
+mcp_assert( 'Link491 Legacy Allowlist' === $ed_legacy_doc['title'], '#491 editor can read legacy-allowlist private page in workspace' );
+$ed_legacy_lookup = mcp_call( 'search-link-targets', array( 'query' => 'Legacy Allowlist' ) );
+mcp_assert( in_array( $legacy_priv, array_column( $ed_legacy_lookup['pages'], 'id' ), true ), '#491 editor finds legacy-allowlist private page via search-link-targets' );
+$ed_legacy_host = mcp_call( 'get-document', array( 'pageId' => $legacy_src ) );
+mcp_assert( str_contains( $ed_legacy_host['html'], 'Link491 Legacy Allowlist' ), '#491 editor sees resolved live link for legacy-allowlist private page' );
+
+// Subscriber (user 3) cannot read via workspace -> denied lookup and render until granted, and denied again on revocation.
+wp_set_current_user( 3 );
+mcp_denied( 'get-document', array( 'pageId' => $legacy_priv ), 403 );
+$rd_legacy_before = mcp_call( 'search-link-targets', array( 'query' => 'Legacy Allowlist' ) );
+mcp_assert( ! in_array( $legacy_priv, array_column( $rd_legacy_before['pages'], 'id' ), true ), '#491 subscriber without grant cannot find legacy-allowlist private page' );
+$rd_legacy_host_before = mcp_call( 'get-document', array( 'pageId' => $legacy_src ) );
+mcp_assert( ! str_contains( $rd_legacy_host_before['html'], 'Link491 Legacy Allowlist' ), '#491 subscriber without grant cannot see legacy-allowlist title on render' );
+
+wp_set_current_user( 1 );
+wp_mem_sharing_save_grants(
+	$legacy_priv,
+	array(
+		array( 'id' => 'grt_491_legacy', 'page_id' => $legacy_priv, 'user_id' => 3, 'level' => 'view', 'created_at' => time(), 'revoked_at' => 0 ),
+	)
+);
+wp_set_current_user( 3 );
+$rd_legacy_granted = mcp_call( 'search-link-targets', array( 'query' => 'Legacy Allowlist' ) );
+mcp_assert( in_array( $legacy_priv, array_column( $rd_legacy_granted['pages'], 'id' ), true ), '#491 granted subscriber finds legacy-allowlist private page' );
+$rd_legacy_host_granted = mcp_call( 'get-document', array( 'pageId' => $legacy_src ) );
+mcp_assert( str_contains( $rd_legacy_host_granted['html'], 'Link491 Legacy Allowlist' ), '#491 granted subscriber sees live link to legacy-allowlist private page' );
+
+wp_set_current_user( 1 );
+wp_mem_sharing_save_grants( $legacy_priv, array() );
+wp_set_current_user( 3 );
+mcp_denied( 'get-document', array( 'pageId' => $legacy_priv ), 403 );
+$rd_legacy_revoked = mcp_call( 'search-link-targets', array( 'query' => 'Legacy Allowlist' ) );
+mcp_assert( ! in_array( $legacy_priv, array_column( $rd_legacy_revoked['pages'], 'id' ), true ), '#491 revoked subscriber loses lookup access to legacy-allowlist private page' );
+$rd_legacy_host_revoked = mcp_call( 'get-document', array( 'pageId' => $legacy_src ) );
+mcp_assert( ! str_contains( $rd_legacy_host_revoked['html'], 'Link491 Legacy Allowlist' ), '#491 revoked subscriber no longer sees legacy-allowlist title on render' );
+
+// (c) Custom link labels that merely contain `/slug` are preserved, and `>` inside preceding quoted attributes never breaks save or render rewriting.
+wp_set_current_user( 1 );
+$attr_target = wp_insert_post(
+	array(
+		'post_type'    => 'page',
+		'post_status'  => 'private',
+		'post_title'   => 'Budget 491 Secret',
+		'post_name'    => 'budget-491',
+		'post_content' => '<!-- wp:paragraph --><p>Private budget.</p><!-- /wp:paragraph -->',
+		'post_author'  => 1,
+	),
+	true
+);
+$attr_pretty_filter = static function ( $url, $id ) use ( $attr_target ) {
+	return (int) $attr_target === (int) $id ? home_url( '/budget-491/' ) : $url;
+};
+add_filter( 'page_link', $attr_pretty_filter, 10, 2 );
+
+$attr_pub_src = $blocks_make_page(
+	'Public 491 Edge Links',
+	sprintf(
+		'<!-- wp:paragraph --><p><a title="a > b" data-note=\'x > y\' href="%1$s" data-type="page" data-id="%2$d">Budget 491 Secret</a> | <a title="c > d" href="%1$s" data-type="page" data-id="%2$d">Compare /budget-491 options</a> | <a href="%1$s" data-type="page" data-id="%2$d">/budget-491/</a></p><!-- /wp:paragraph -->',
+		esc_url( home_url( '/budget-491/' ) ),
+		$attr_target
+	),
+	'publish',
+	1
+);
+$attr_saved_raw = get_post( $attr_pub_src )->post_content;
+mcp_assert( ! str_contains( $attr_saved_raw, 'Budget 491 Secret' ), '#491 save rewrites generated title even when preceding attribute contains >' );
+mcp_assert( ! str_contains( $attr_saved_raw, 'href="' . home_url( '/budget-491/' ) ), '#491 save rewrites pretty slug href even when preceding attribute contains >' );
+mcp_assert( str_contains( $attr_saved_raw, 'Compare /budget-491 options' ), '#491 save preserves deliberate custom label that merely contains /slug' );
+mcp_assert( ! str_contains( $attr_saved_raw, '>/budget-491/<' ), '#491 save masks bare target path label' );
+
+// Verify direct render-time protection with > in preceding attribute for both unauthorized reader and authorized editor.
+$raw_gt_html = sprintf(
+	'<p><a title="a > b" href="%1$s" data-type="page" data-id="%2$d">Budget 491 Secret</a> and <a title="c > d" href="%1$s" data-type="page" data-id="%2$d">Compare /budget-491 options</a></p>',
+	esc_url( home_url( '/budget-491/' ) ),
+	$attr_target
+);
+wp_set_current_user( 3 );
+$rendered_gt_denied = wp_mem_feature_24_resolve_inline_links_html( $raw_gt_html, 3 );
+mcp_assert( ! str_contains( $rendered_gt_denied, 'Budget 491 Secret' ) && ! str_contains( $rendered_gt_denied, 'href=' ) && ! str_contains( $rendered_gt_denied, 'title="a > b"' ), '#491 render strips entire restricted anchor even with > inside preceding attribute' );
+mcp_assert( str_contains( $rendered_gt_denied, 'Compare /budget-491 options' ), '#491 render keeps deliberate custom /slug prose without href for unauthorized reader' );
+
+$reader_attr_doc = mcp_call( 'get-document', array( 'pageId' => $attr_pub_src ) );
+mcp_assert( ! str_contains( $reader_attr_doc['html'], 'Budget 491 Secret' ) && ! str_contains( $reader_attr_doc['html'], 'href=' ), '#491 get-document protects links with > in attributes for unauthorized reader' );
+mcp_assert( str_contains( $reader_attr_doc['html'], 'Compare /budget-491 options' ), '#491 get-document preserves custom /slug prose for unauthorized reader' );
+
+wp_set_current_user( 1 );
+$rendered_gt_allowed = wp_mem_feature_24_resolve_inline_links_html( $raw_gt_html, 1 );
+mcp_assert( str_contains( $rendered_gt_allowed, 'Budget 491 Secret' ) && str_contains( $rendered_gt_allowed, 'title="a > b"' ) && str_contains( $rendered_gt_allowed, 'Compare /budget-491 options' ), '#491 render preserves attributes and live links for authorized viewer' );
+remove_filter( 'page_link', $attr_pretty_filter, 10 );
+
 wp_set_current_user( 1 );
 mcp_feature( 24 );
 

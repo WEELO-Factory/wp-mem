@@ -30,8 +30,28 @@
 		return 0;
 	}
 
+	function parseExcludeIds( params ) {
+		var rawValues = params.getAll( 'exclude' ).concat( params.getAll( 'exclude[]' ) );
+		var ids = [];
+		var seen = {};
+		for ( var i = 0; i < rawValues.length; i += 1 ) {
+			var parts = String( rawValues[ i ] || '' ).split( ',' );
+			for ( var j = 0; j < parts.length; j += 1 ) {
+				var num = Number( parts[ j ].trim() );
+				if ( Number.isInteger( num ) && num > 0 && ! seen[ num ] ) {
+					seen[ num ] = true;
+					ids.push( num );
+				}
+			}
+		}
+		return ids;
+	}
+
 	function parsePostSearchRequest( options ) {
 		if ( ! options || typeof options !== 'object' ) {
+			return null;
+		}
+		if ( options.parse === false ) {
 			return null;
 		}
 		var method = String( options.method || 'GET' ).toUpperCase();
@@ -79,15 +99,45 @@
 
 		var perPageRaw = Number( params.get( 'per_page' ) || 20 );
 		var pageRaw = Number( params.get( 'page' ) || 1 );
-		var excludeRaw = Number( params.get( 'exclude' ) || 0 );
 
 		return {
 			search: params.get( 'search' ) || '',
 			perPage: Number.isFinite( perPageRaw ) && perPageRaw > 0 ? Math.min( 50, Math.floor( perPageRaw ) ) : 20,
 			page: Number.isFinite( pageRaw ) && pageRaw > 0 ? Math.floor( pageRaw ) : 1,
-			exclude: Number.isFinite( excludeRaw ) && excludeRaw > 0 ? Math.floor( excludeRaw ) : 0,
+			excludeIds: parseExcludeIds( params ),
 			pagesOnly: pagesOnly,
 		};
+	}
+
+	function isAbortError( error, signal ) {
+		if ( signal && signal.aborted ) {
+			return true;
+		}
+		if ( ! error || typeof error !== 'object' ) {
+			return false;
+		}
+		return error.name === 'AbortError' || error.code === 'abort_error';
+	}
+
+	function isDenialError( error ) {
+		if ( ! error || typeof error !== 'object' ) {
+			return false;
+		}
+		var status = Number( ( error.data && error.data.status ) || error.status || 0 );
+		if ( status === 401 || status === 403 ) {
+			return true;
+		}
+		return error.code === 'wp_mem_link_targets_unauthorized' || error.code === 'rest_forbidden';
+	}
+
+	function buildExcludeLookup( excludeIds ) {
+		var map = {};
+		if ( Array.isArray( excludeIds ) ) {
+			for ( var i = 0; i < excludeIds.length; i += 1 ) {
+				map[ String( excludeIds[ i ] ) ] = true;
+			}
+		}
+		return map;
 	}
 
 	function mapWorkspacePages( response ) {
@@ -106,37 +156,89 @@
 		} );
 	}
 
-	function mergeSearchResults( workspacePages, coreItems, perPage ) {
-		var merged = [];
+	function filterValidCoreItems( items, excludeMap, keepPages ) {
+		var list = Array.isArray( items ) ? items : [];
+		var out = [];
 		var seen = {};
-
-		for ( var i = 0; i < workspacePages.length; i += 1 ) {
-			var pageItem = workspacePages[ i ];
-			var pageKey = 'page:' + String( pageItem.id );
-			if ( ! seen[ pageKey ] ) {
-				seen[ pageKey ] = true;
-				merged.push( pageItem );
-			}
-		}
-
-		var extras = Array.isArray( coreItems ) ? coreItems : [];
-		for ( var j = 0; j < extras.length; j += 1 ) {
-			var entry = extras[ j ];
+		for ( var i = 0; i < list.length; i += 1 ) {
+			var entry = list[ i ];
 			if ( ! entry || typeof entry !== 'object' ) {
 				continue;
 			}
-			// Workspace read checks are the single source of truth for all ordinary pages.
-			if ( entry.subtype === 'page' ) {
+			var idKey = String( entry.id || '' );
+			if ( idKey && excludeMap[ idKey ] ) {
 				continue;
 			}
-			var key = String( entry.subtype || entry.type || 'post' ) + ':' + String( entry.id || '' );
-			if ( ! seen[ key ] ) {
-				seen[ key ] = true;
-				merged.push( entry );
+			if ( ! keepPages && entry.subtype === 'page' ) {
+				continue;
+			}
+			var dedupKey = String( entry.subtype || entry.type || 'post' ) + ':' + idKey;
+			if ( ! seen[ dedupKey ] ) {
+				seen[ dedupKey ] = true;
+				out.push( entry );
+			}
+		}
+		return out;
+	}
+
+	function mergeBalancedResults( pages, nonPages, perPage ) {
+		var limit = Math.max( 0, perPage );
+		if ( limit === 0 ) {
+			return [];
+		}
+		if ( pages.length === 0 ) {
+			return nonPages.slice( 0, limit );
+		}
+		if ( nonPages.length === 0 ) {
+			return pages.slice( 0, limit );
+		}
+
+		// Interleave workspace pages and non-page core results so neither group
+		// crowds out the other within perPage.
+		var merged = [];
+		var pageIdx = 0;
+		var nonPageIdx = 0;
+		while ( merged.length < limit && ( pageIdx < pages.length || nonPageIdx < nonPages.length ) ) {
+			if ( pageIdx < pages.length && merged.length < limit ) {
+				merged.push( pages[ pageIdx ] );
+				pageIdx += 1;
+			}
+			if ( nonPageIdx < nonPages.length && merged.length < limit ) {
+				merged.push( nonPages[ nonPageIdx ] );
+				nonPageIdx += 1;
+			}
+		}
+		return merged;
+	}
+
+	function combineMixedResults( workspaceOutcome, coreItems, perPage, excludeIds ) {
+		var excludeMap = buildExcludeLookup( excludeIds );
+
+		// When the workspace lookup failed (e.g. 5xx or network error), preserve core's
+		// safe public results (including public pages) rather than dropping them.
+		if ( workspaceOutcome.status === 'failed' ) {
+			return filterValidCoreItems( coreItems, excludeMap, true ).slice( 0, perPage );
+		}
+
+		// When the workspace lookup succeeded (authoritative, including empty results due to
+		// password locks or permissions) or explicitly denied access (401/403), workspace
+		// read checks remain authoritative for pages while non-page items stay intact.
+		var pages = [];
+		var seenPages = {};
+		if ( workspaceOutcome.status === 'ok' && Array.isArray( workspaceOutcome.items ) ) {
+			for ( var i = 0; i < workspaceOutcome.items.length; i += 1 ) {
+				var item = workspaceOutcome.items[ i ];
+				var key = String( item && item.id ? item.id : '' );
+				if ( ! key || excludeMap[ key ] || seenPages[ key ] ) {
+					continue;
+				}
+				seenPages[ key ] = true;
+				pages.push( item );
 			}
 		}
 
-		return merged.slice( 0, perPage );
+		var nonPages = filterValidCoreItems( coreItems, excludeMap, false );
+		return mergeBalancedResults( pages, nonPages, perPage );
 	}
 
 	apiFetch.use( function ( options, next ) {
@@ -145,38 +247,103 @@
 			return next( options );
 		}
 
+		var signal = options.signal;
 		var queryArgs = {
 			search: parsed.search,
 			per_page: parsed.perPage,
 			page: parsed.page,
 		};
-		if ( parsed.exclude > 0 ) {
-			queryArgs.exclude = parsed.exclude;
+		if ( parsed.excludeIds.length > 0 ) {
+			queryArgs.exclude = parsed.excludeIds.join( ',' );
 		}
 		var sourceId = getCurrentSourcePostId();
 		if ( sourceId > 0 ) {
 			queryArgs.source_id = sourceId;
 		}
 
-		var workspaceRequest = next( {
+		var workspaceOptions = {
 			path: addQueryArgs( '/wp-mem/v1/link-targets', queryArgs ),
 			method: 'GET',
-		} )
-			.then( mapWorkspacePages )
-			.catch( function () {
-				return [];
+		};
+		if ( signal ) {
+			workspaceOptions.signal = signal;
+		}
+
+		var workspaceRequest = Promise.resolve()
+			.then( function () {
+				return next( workspaceOptions );
+			} )
+			.then( function ( response ) {
+				if ( ! response || typeof response !== 'object' || ! Array.isArray( response.pages ) ) {
+					return {
+						status: 'failed',
+						items: [],
+					};
+				}
+				return {
+					status: 'ok',
+					items: mapWorkspacePages( response ),
+				};
+			} )
+			.catch( function ( error ) {
+				if ( isAbortError( error, signal ) ) {
+					throw error;
+				}
+				if ( isDenialError( error ) ) {
+					return {
+						status: 'denied',
+						items: [],
+					};
+				}
+				return {
+					status: 'failed',
+					items: [],
+				};
 			} );
 
 		if ( parsed.pagesOnly ) {
-			return workspaceRequest;
+			return workspaceRequest.then( function ( outcome ) {
+				var excludeMap = buildExcludeLookup( parsed.excludeIds );
+				if ( outcome.status === 'ok' ) {
+					return outcome.items
+						.filter( function ( item ) {
+							return ! excludeMap[ String( item.id ) ];
+						} )
+						.slice( 0, parsed.perPage );
+				}
+				if ( outcome.status === 'denied' ) {
+					return [];
+				}
+				// Transport/server failure: preserve safe core public page results.
+				return Promise.resolve()
+					.then( function () {
+						return next( options );
+					} )
+					.then( function ( coreItems ) {
+						return filterValidCoreItems( coreItems, excludeMap, true ).slice( 0, parsed.perPage );
+					} )
+					.catch( function ( error ) {
+						if ( isAbortError( error, signal ) ) {
+							throw error;
+						}
+						return [];
+					} );
+			} );
 		}
 
-		var coreRequest = next( options ).catch( function () {
-			return [];
-		} );
+		var coreRequest = Promise.resolve()
+			.then( function () {
+				return next( options );
+			} )
+			.catch( function ( error ) {
+				if ( isAbortError( error, signal ) ) {
+					throw error;
+				}
+				return [];
+			} );
 
 		return Promise.all( [ workspaceRequest, coreRequest ] ).then( function ( results ) {
-			return mergeSearchResults( results[ 0 ], results[ 1 ], parsed.perPage );
+			return combineMixedResults( results[ 0 ], results[ 1 ], parsed.perPage, parsed.excludeIds );
 		} );
 	} );
 
