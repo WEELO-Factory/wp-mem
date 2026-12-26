@@ -970,7 +970,7 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 			$base_dir  = defined( 'WP_MEM_DIR' ) ? WP_MEM_DIR : plugin_dir_path( dirname( __DIR__ ) );
 			$rel_path  = 'assets/features/38.js';
 			$file_path = $base_dir . $rel_path;
-			$version   = file_exists( $file_path ) ? (string) filemtime( $file_path ) : '1.0.0';
+			$version   = file_exists( $file_path ) ? (string) filemtime( $file_path ) : wp_mem_version();
 
 			wp_enqueue_script(
 				self::SCRIPT_HANDLE,

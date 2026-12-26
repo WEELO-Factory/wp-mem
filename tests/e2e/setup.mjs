@@ -7,7 +7,13 @@ import { join, resolve } from 'node:path';
 const here = import.meta.dirname;
 const cache = join(here, '.cache');
 
+export const WORDPRESS_ARCHIVE = {
+    url: 'https://wordpress.org/wordpress-7.2.zip',
+    checksum: '1c2cc8b25bf47aedc0bf5efcdd3188280cadab326ef40f2f90f84940517889a7',
+};
+
 export function extract(url, checksum, directory) {
+    mkdirSync(cache, { recursive: true });
     const archive = join(cache, url.split('/').pop());
     const digest = (file) => createHash('sha256').update(readFileSync(file)).digest('hex');
     if (!existsSync(archive) || digest(archive) !== checksum) {
@@ -32,8 +38,7 @@ export default function setup() {
     try {
         const content = join(root, 'wordpress/wp-content');
         const plugins = join(content, 'plugins');
-        extract('https://wordpress.org/wordpress-7.2.zip',
-            '1c2cc8b25bf47aedc0bf5efcdd3188280cadab326ef40f2f90f84940517889a7', root);
+        extract(WORDPRESS_ARCHIVE.url, WORDPRESS_ARCHIVE.checksum, root);
         extract('https://downloads.wordpress.org/plugin/sqlite-database-integration.3.2.1.zip',
             '931fb6767b8296e69eb6e681725f4b194cc7faabb9b0976150553d14277bf798', plugins);
         // Official WordPress Two-Factor provider plugin for #349; test fixture only, never bundled in wp-mem.
