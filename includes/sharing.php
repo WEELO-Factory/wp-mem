@@ -4854,7 +4854,7 @@ function wp_mem_sharing_enqueue_editor_bridge( $hook_suffix ) {
 		return;
 	}
 	// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- read-only display scope check.
-	if ( ! isset( $_GET['wp_mem_embed'] ) || '1' !== (string) wp_unslash( $_GET['wp_mem_embed'] ) ) {
+	if ( ! isset( $_GET['wp_mem_embed'] ) || '1' !== sanitize_key( wp_unslash( $_GET['wp_mem_embed'] ) ) ) {
 		return;
 	}
 	if ( ! is_user_logged_in() || ! current_user_can( 'read' ) ) {

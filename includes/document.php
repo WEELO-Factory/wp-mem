@@ -1733,7 +1733,7 @@ function wp_mem_document_preserve_embed_redirect( $location, $post_id ) {
 		return $location;
 	}
 
-	// phpcs:ignore WordPress.Security.NonceVerification.Missing -- Redirect preservation only; save already nonce-verified by core.
+	// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Redirect preservation only; save already nonce-verified by core.
 	$from_request = isset( $_REQUEST['wp_mem_embed'] ) && '1' === sanitize_key( wp_unslash( $_REQUEST['wp_mem_embed'] ) );
 	$referer      = function_exists( 'wp_get_referer' ) ? (string) wp_get_referer() : '';
 	$from_referer = false !== strpos( $referer, 'wp_mem_embed=1' );
