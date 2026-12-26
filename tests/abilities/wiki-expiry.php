@@ -79,11 +79,13 @@ if ( function_exists( 'mcp_adapter_tool' ) ) {
 		isset( $info['input_schema']['properties']['expiresAt'] ),
 		'#38 (#499) review-wiki-page input schema exposes expiresAt.'
 	);
-	$index_info = mcp_adapter_tool( 'get-ability-info', array( 'ability_name' => 'wp-mem/get-wiki-index' ) );
-	$entry_props = $index_info['output_schema']['properties']['sections']['properties']['guides']['items']['properties'] ?? array();
+	$index_info  = mcp_adapter_tool( 'get-ability-info', array( 'ability_name' => 'wp-mem/get-wiki-index' ) );
+	$index_props = $index_info['output_schema']['properties'];
+	$entry_props = $index_props['sections']['additionalProperties']['items']['properties'] ?? array();
 	mcp_assert(
-		isset( $entry_props['reviewExpiresAt'], $entry_props['reviewExpiresAtLocal'], $entry_props['reviewExpired'] ),
-		'#38 (#499) get-wiki-index output schema exposes expiry fields.'
+		isset( $entry_props['reviewExpiresAt'], $entry_props['reviewExpiresAtLocal'], $entry_props['reviewExpired'] )
+		&& $entry_props === $index_props['items']['items']['properties'],
+		'#38 (#499) custom sections and inventory rows expose the same expiry fields.'
 	);
 }
 
@@ -191,6 +193,7 @@ mcp_assert( '2026-07-02T16:00:00Z' === ( $doc_before['wiki']['reviewExpiresAt'] 
 
 // 3. Reject invalid, past, needs_review-with-expiry, and unauthorized writes without disturbing verification.
 mcp_denied( 'review-wiki-page', array( 'pageId' => $runbook_id, 'status' => 'verified', 'expiresAt' => '2026-02-30' ), 400 );
+mcp_denied( 'review-wiki-page', array( 'pageId' => $runbook_id, 'status' => 'verified', 'expiresAt' => '2027-03-14T02:30' ), 400 );
 mcp_denied( 'review-wiki-page', array( 'pageId' => $runbook_id, 'status' => 'verified', 'expiresAt' => '2026-07-01T13:59:59Z' ), 400 );
 mcp_denied( 'review-wiki-page', array( 'pageId' => $runbook_id, 'status' => 'verified', 'expiresAt' => '2026-07-01T14:00:00Z' ), 400 );
 mcp_denied( 'review-wiki-page', array( 'pageId' => $runbook_id, 'status' => 'needs_review', 'expiresAt' => '2026-07-05T12:00:00Z' ), 400 );
@@ -222,6 +225,15 @@ $idx_ver   = mcp_call( 'get-wiki-index', array( 'reviewStatus' => 'verified' ) )
 mcp_assert( 1 === $idx_all['countsByStatus']['verified'] && 1 === $idx_all['countsByStatus']['needs_review'], '#38 (#499) wiki totals reflect expired page immediately while indefinite stays verified.' );
 mcp_assert( 1 === $idx_needs['totalPages'] && $runbook_id === $idx_needs['sections']['guides'][0]['id'], '#38 (#499) needs_review filter includes expired page.' );
 mcp_assert( 1 === $idx_ver['totalPages'] && $indefinite_id === $idx_ver['sections']['policies'][0]['id'], '#38 (#499) verified filter excludes expired page.' );
+$inventory = mcp_call( 'get-wiki-index', array( 'view' => 'all_pages', 'reviewStatus' => 'needs_review' ) );
+mcp_assert(
+	array( $runbook_id ) === array_column( $inventory['items'], 'id' )
+	&& $inventory['items'][0]['reviewExpired']
+	&& $alice_id === $inventory['items'][0]['ownerId']
+	&& 1 === $inventory['items'][0]['reviewedBy']
+	&& '2026-07-02T16:00:00Z' === $inventory['items'][0]['reviewExpiresAt'],
+	'#38 (#499) All pages filters by effective status and preserves the deadline, owner and reviewer.'
+);
 
 // 5. Reassign authorship to Dave before delivery, run late cron + duplicate run.
 wp_update_post( array( 'ID' => $runbook_id, 'post_author' => $dave_id ) );
@@ -670,6 +682,22 @@ mcp_assert(
 	str_contains( $mb_html_expired, 'value="expired"' )
 		&& str_contains( $mb_html_expired, 'name="wp_mem_wiki_initial_status" value="expired"' ),
 	'#38 (#499) expired metabox renders explicit expired placeholder instead of preselecting manual needs_review.'
+);
+
+$submit_metabox(
+	$metabox_page,
+	array(
+		'wp_mem_wiki_category'          => 'policy',
+		'wp_mem_wiki_original_category' => 'guide',
+		'wp_mem_wiki_section_home'      => $wiki_root_id,
+	)
+);
+$after_section = mcp_call( 'get-document', array( 'pageId' => $metabox_page ) );
+mcp_assert(
+	'policies' === $after_section['wiki']['section']
+	&& $after_section['wiki']['reviewExpired']
+	&& $mb_orig_token === get_post_meta( $metabox_page, WP_MEM_WIKI_META_REVIEW_TOKEN, true ),
+	'#38 (#499) changing a section without submitting review fields preserves the expired verification.'
 );
 
 // Saving ONLY a note edit while status stays on 'expired' preserves Alice's review and reminder and records feedback.

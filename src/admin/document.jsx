@@ -42,12 +42,13 @@ import { EmbeddedDatabases, RecordProperties } from './databases.jsx';
 import { useResharingSummary } from './sharing.jsx';
 import { ResharingStatus } from './resharing.jsx';
 import { NewPageAudienceBar } from './initial-access.jsx';
-import { wikiNoteLabel, wikiReviewedSummary, wikiStatusLabel } from './wiki.mjs';
+import { wikiReviewedSummary, wikiStatusLabel } from './wiki.mjs';
 import { shouldShowWikiStatusBar } from './wiki-home.mjs';
 import { WikiHomeIndex, WikiHomeToggle } from './wiki-home.jsx';
 import { WikiSectionPicker } from './wiki-sections.jsx';
 import { wikiOwnerLabel, wikiReturnLabel } from './wiki-inventory.mjs';
-import { wikiExpiryLabel, wikiExpirySummary, wikiInitialExpiryInput, wikiReviewPayload } from './wiki-expiry.mjs';
+import { wikiExpirySummary, wikiReviewPayload } from './wiki-expiry.mjs';
+import { WikiReviewFields } from './wiki-review.jsx';
 
 function Find({ target, inputRef, contentVersion, close }) {
     const [q, set] = useState('');
@@ -107,8 +108,7 @@ function Find({ target, inputRef, contentVersion, close }) {
 function WikiStatusBar({ page }) {
     const { app, route, syncWikiShortcuts } = useWorkspace();
     const [wiki, setWiki] = useState(page.wiki || {});
-    const [note, setNote] = useState(page.wiki?.reviewNote || '');
-    const [expiresAt, setExpiresAt] = useState(wikiInitialExpiryInput(page.wiki));
+    const [draft, setDraft] = useState({});
     const [busy, setBusy] = useState('');
     const [feedback, setFeedback] = useState('');
     const barRef = useRef();
@@ -116,10 +116,11 @@ function WikiStatusBar({ page }) {
 
     useEffect(() => {
         setWiki(page.wiki || {});
-        setNote(page.wiki?.reviewNote || '');
-        setExpiresAt(wikiInitialExpiryInput(page.wiki));
-        setFeedback('');
-    }, [page.id, page.wiki]);
+        if (!page.wiki?.canReview) {
+            setDraft({});
+            setFeedback('');
+        }
+    }, [page.wiki]);
 
     useLayoutEffect(() => {
         if (!pendingFocusRef.current || busy || !barRef.current) return;
@@ -178,7 +179,7 @@ function WikiStatusBar({ page }) {
         pendingFocusRef.current = status;
         try {
             const result = await post(app, `/wiki/pages/${page.id}/review`, {
-                ...wikiReviewPayload(wiki, status, { note, expiresAt }),
+                ...wikiReviewPayload(wiki, status, draft),
                 root_page_id: Number(wiki.rootPageId || 0),
             });
             if (result?.page) {
@@ -197,8 +198,7 @@ function WikiStatusBar({ page }) {
                     reviewStatusReason: result.page.reviewStatusReason ?? null,
                     siteTimezone: result.page.siteTimezone || prev.siteTimezone || 'UTC',
                 }));
-                setNote(result.page.reviewNote || '');
-                setExpiresAt(wikiInitialExpiryInput(result.page));
+                setDraft({});
             }
             app.emit('pages-changed');
             setFeedback('Review status updated.');
@@ -300,35 +300,13 @@ function WikiStatusBar({ page }) {
                                 onChange={submitSection}
                             />
                         )}
-                        <TextControl
-                            label={wikiNoteLabel(page.title)}
-                            value={note}
-                            onChange={setNote}
-                            placeholder="Optional note"
-                            disabled={Boolean(busy)}
-                            __next40pxDefaultSize
-                            __nextHasNoMarginBottom
+                        <WikiReviewFields
+                            item={wiki}
+                            title={page.title}
+                            draft={draft}
+                            onChange={setDraft}
+                            busy={Boolean(busy)}
                         />
-                        <TextControl
-                            type="datetime-local"
-                            label={wikiExpiryLabel(page.title, wiki.siteTimezone)}
-                            value={expiresAt}
-                            onChange={setExpiresAt}
-                            disabled={Boolean(busy)}
-                            data-wp-mem-wiki-expiry-input=""
-                            __next40pxDefaultSize
-                            __nextHasNoMarginBottom
-                        />
-                        {expiresAt && (
-                            <Button
-                                variant="link"
-                                disabled={Boolean(busy)}
-                                data-wp-mem-wiki-clear-expiry=""
-                                onClick={() => setExpiresAt('')}
-                            >
-                                No expiry
-                            </Button>
-                        )}
                         <Button
                             variant="secondary"
                             disabled={Boolean(busy)}
@@ -641,7 +619,7 @@ function Reader({ page }) {
                     .join(' · ')}
             </p>
             <ResharingStatus resharing={resharing} />
-            <WikiStatusBar page={page} />
+            <WikiStatusBar key={page.id} page={page} />
             {page.postType !== 'post' && <RecordProperties page={page} />}
             <div
                 className="wm-doc-body wp-mem-reading-content"

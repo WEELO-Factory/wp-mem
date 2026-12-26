@@ -128,6 +128,15 @@ test('#499 (#38) verifies a page with site-timezone expiry, reassigns author, ex
     await site.open(page, 'read/' + seeded.guideId);
     const docWiki = page.locator('[data-wp-mem-doc-wiki]');
     await expect(docWiki).toBeVisible();
+    const refresh = Promise.withResolvers();
+    await page.route(
+        (url) => (url.searchParams.get('rest_route') || url.pathname).endsWith(`/wp-mem/v1/document/${seeded.guideId}`),
+        async (route) => {
+            await refresh.promise;
+            await route.continue();
+        },
+        { times: 1 },
+    );
     await docWiki.getByRole('textbox', { name: /Review note for Incident Playbook 499/i }).fill('Verified for Q3');
     await docWiki.locator('[data-wp-mem-wiki-expiry-input]').fill('2026-07-02T12:00');
     await docWiki.locator('[data-wp-mem-wiki-action="verified"]').click();
@@ -136,8 +145,17 @@ test('#499 (#38) verifies a page with site-timezone expiry, reassigns author, ex
     await expect(docWiki.locator('[data-wp-mem-wiki-expiry]')).toContainText('America/New_York');
     await expect(docWiki.locator('[data-wp-mem-wiki-feedback]')).toHaveText('Review status updated.');
 
-    // Reject a past deadline in UI without disturbing the existing verification.
-    await docWiki.locator('[data-wp-mem-wiki-expiry-input]').fill('2026-06-30T09:00');
+    // Saving a review refreshes the document. A section change proves the refresh
+    // has arrived before we submit the new draft, which must keep its past date.
+    const deadline = docWiki.locator('[data-wp-mem-wiki-expiry-input]');
+    try {
+        await deadline.fill('2026-06-30T09:00');
+        await site.post(`/wp-mem/v1/wiki/pages/${seeded.guideId}/section`, { section: 'decisions' });
+    } finally {
+        refresh.resolve();
+    }
+    await expect(docWiki.locator('[data-wp-mem-wiki-section-select]')).toHaveValue('decisions');
+    await expect(deadline).toHaveValue('2026-06-30T09:00');
     await docWiki.locator('[data-wp-mem-wiki-action="verified"]').click();
     await expect(docWiki.locator('[data-wp-mem-wiki-feedback]')).toContainText(/future/i);
     await expect(docWiki.locator('[data-wp-mem-wiki-status-badge]')).toHaveText('Verified');
@@ -230,6 +248,63 @@ test('#499 (#38) verifies a page with site-timezone expiry, reassigns author, ex
     await docWiki.locator('[data-wp-mem-wiki-clear-expiry]').click();
     await docWiki.locator('[data-wp-mem-wiki-action="verified"]').click();
     await expect(docWiki.locator('[data-wp-mem-wiki-expiry]')).toHaveText('No expiry');
+});
+
+test('#499 (#38) verifies from All pages and renews an expired item in Pages I own', async ({ page, server, site }) => {
+    setClock(server.state, Date.parse('2026-08-01T10:00:00Z') / 1000);
+    runWpPhp(server.state, "update_option('timezone_string', 'America/New_York');");
+    const root = await site.createPage('Safety Handbook', '<p>Handbook.</p>');
+    const guide = await site.createPage('Safety Checklist', '<p>Steps.</p>', { parent: root });
+    await site.post(`/wp-mem/v1/wiki/pages/${root}/home`, { enabled: true });
+    await site.post(`/wp-mem/v1/wiki/pages/${guide}/review`, {
+        status: 'verified', note: 'Checked with Sam', expires_at: '2026-08-02T18:00:25Z',
+    });
+    await site.open(page, 'wiki');
+    const wiki = page.locator('[data-wp-mem-wiki-index]');
+    await wiki.getByRole('tab', { name: 'All pages' }).click();
+    const row = wiki.locator('tr', { hasText: 'Safety Checklist' });
+    const openReview = async () => {
+        await row.getByRole('button', { name: 'Actions' }).click();
+        await page.getByRole('menuitem', { name: 'Mark verified' }).click();
+    };
+    const dialog = page.getByRole('dialog', { name: 'Verify page' });
+    const expiry = dialog.locator('[data-wp-mem-wiki-expiry-input]');
+    const save = dialog.getByRole('button', { name: 'Mark verified' });
+    await expect(row.locator('[data-wp-mem-wiki-expiry]')).toContainText('America/New_York');
+    await openReview();
+    await expect(dialog.getByLabel('Review note for Safety Checklist')).toHaveValue('Checked with Sam');
+    await expect(expiry).toHaveValue('2026-08-02T14:00');
+    await expiry.fill('2026-07-30T14:00');
+    await save.click();
+    await expect(dialog).toContainText(/future/i);
+    await expiry.fill('2027-03-14T02:30');
+    await save.click();
+    await expect(dialog).toContainText('does not exist in the site time zone');
+    const unchanged = await site.api('GET', `/wp-mem/v1/document/${guide}`);
+    expect(unchanged.wiki.reviewExpiresAt).toBe('2026-08-02T18:00:25Z');
+    await expiry.fill('2026-08-02T14:00');
+    await save.click();
+    await expect(dialog).toHaveCount(0);
+    const saved = await site.api('GET', `/wp-mem/v1/document/${guide}`);
+    expect(saved.wiki.reviewExpiresAt).toBe('2026-08-02T18:00:25Z');
+    expect(saved.wiki.reviewNote).toBe('Checked with Sam');
+
+    setClock(server.state, Date.parse('2026-08-02T18:00:25Z') / 1000);
+    await wiki.getByRole('tab', { name: 'Pages I own' }).click();
+    await wiki.locator('[data-wp-mem-wiki-quick-filter="needs_review"]').click();
+    await expect(row.locator('[data-wp-mem-wiki-status-badge]')).toHaveText('Needs review');
+    await expect(row.locator('[data-wp-mem-wiki-expiry]')).toContainText('Verification expired');
+    await openReview();
+    await expect(expiry).toHaveValue('');
+    await expiry.fill('2026-09-10T12:00');
+    await save.click();
+    await expect(dialog).toHaveCount(0);
+    await expect(wiki.locator('[data-wp-mem-wiki-inventory-count]')).toHaveText('0 pages');
+    await wiki.getByRole('tab', { name: 'Home', exact: true }).click();
+    const homeRow = wiki.locator(`[data-wp-mem-wiki-row="${guide}"]`);
+    await expect(homeRow.locator('[data-wp-mem-wiki-expiry-input]')).toHaveValue('2026-09-10T12:00');
+    await expect(homeRow.locator('[data-wp-mem-wiki-status-badge]')).toHaveText('Verified');
+    await expect(homeRow).toContainText('Checked with Sam');
 });
 
 test('#499 (#38) respects pageOwner opt-outs, private email redaction, and denied access in Chromium', async ({
@@ -445,6 +520,14 @@ test('#499 (#38) preserves expired human review and Inbox reminder on partial me
             () => !window.wp?.data?.select('core/edit-post')?.isSavingMetaBoxes(),
         );
     };
+
+    // A section-only editor submission can omit the review control entirely.
+    await metaBox.locator('#wp-mem-wiki-category').selectOption('policy');
+    await metaBox.locator('#wp-mem-wiki-review-status').evaluate((field) => { field.disabled = true; });
+    await saveWithMetabox();
+    await site.editor(page, seeded.pageId);
+    await expect(metaBox.locator('#wp-mem-wiki-category')).toHaveValue('policy');
+    await expect(metaBox.locator('#wp-mem-wiki-review-status')).toHaveValue('expired');
 
     // Edit ONLY the review note without choosing Verified or Needs review, then save the page.
     await metaBox.locator('#wp-mem-wiki-review-note').fill('Note without explicit status');

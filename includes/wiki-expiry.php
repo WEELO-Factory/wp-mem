@@ -252,6 +252,14 @@ function wp_mem_wiki_expiry_parse_deadline( $raw, $now = null ) {
 		$normalized = sprintf( '%04d-%02d-%02d %02d:%02d:%02d', $year, $month, $day, $hour, $minute, $second );
 		$dt         = DateTimeImmutable::createFromFormat( '!Y-m-d H:i:s', $normalized, $site_tz );
 		if ( $dt instanceof DateTimeImmutable ) {
+			// PHP moves a skipped local time forward across a daylight saving gap.
+			if ( $dt->format( 'Y-m-d H:i:s' ) !== $normalized ) {
+				return new WP_Error(
+					'invalid_expiry',
+					__( 'That time does not exist in the site time zone. Choose another verification deadline.', 'wp-mem' ),
+					array( 'status' => 400 )
+				);
+			}
 			$timestamp = $dt->getTimestamp();
 		}
 	}

@@ -163,6 +163,10 @@ function get_posts($args = []) {
 function get_the_title($post) { return $post instanceof WP_Post ? $post->post_title : ''; }
 function get_permalink($post) { return 'https://workspace.example.test/?page_id=' . ($post instanceof WP_Post ? $post->ID : (int) $post); }
 function get_edit_post_link($id) { return 'https://workspace.example.test/wp-admin/post.php?post=' . (int) $id . '&action=edit'; }
+function metadata_exists($type, $id, $key) {
+    global $__post_meta;
+    return $type === 'post' && array_key_exists($key, $__post_meta[(int) $id] ?? []);
+}
 function get_post_meta($id, $key, $single = false) {
     global $__post_meta;
     $val = $__post_meta[(int) $id][$key] ?? null;
@@ -310,6 +314,35 @@ test('#38 (#499) review actions preserve notes and precise deadlines until a rev
     assert.deepEqual(wikiReviewPayload(item, 'needs_review'), { status: 'needs_review', note: item.reviewNote });
 });
 
+test('#38 (#499) saving a section without a review decision preserves an expired verification', () => {
+    const result = runPhpScenario(`
+        function wp_is_post_revision($id) { return false; }
+        function wp_unslash($value) { return $value; }
+        function wp_verify_nonce($nonce, $action) { return $nonce === 'valid' && $action === 'wp_mem_wiki_meta_box'; }
+        function delete_transient($key) { return true; }
+        $__now = strtotime('2026-07-01T10:00:00Z');
+        $__users[1] = new WP_User(1, 'Reviewer', 'reviewer@example.test');
+        $__user_caps[1] = ['read' => true, 'edit_post' => true];
+        $__posts[10] = new WP_Post(['ID' => 10, 'post_title' => 'Handbook']);
+        $__posts[11] = new WP_Post(['ID' => 11, 'post_parent' => 10, 'post_title' => 'Guide']);
+        update_option(WP_Mem_Feature_38_Wiki::OPTION_ROOT_PAGE_ID, 10);
+        WP_Mem_Feature_38_Wiki::set_review_status(11, 'verified', 'Last human review', 1, 'guide', '2026-07-02');
+        $__now = strtotime('2026-07-03T10:00:00Z');
+        $_POST = [
+            'wp_mem_wiki_meta_box_nonce' => 'valid',
+            'wp_mem_wiki_category' => 'policy',
+            'wp_mem_wiki_original_category' => 'guide',
+            'wp_mem_wiki_section_home' => 10,
+        ];
+        WP_Mem_Feature_38_Wiki::save_meta_box(11, $__posts[11]);
+        echo json_encode(WP_Mem_Feature_38_Wiki::get_page_review_context($__posts[11], 1));
+    `);
+    assert.equal(result.section, 'policies');
+    assert.equal(result.reviewStatus, 'needs_review');
+    assert.equal(result.reviewExpired, true);
+    assert.equal(result.reviewNote, 'Last human review');
+});
+
 test('#38 (#499) controlled clock evaluates effective review status before, at, and after expiry across site timezones without mutating ownership or human review', () => {
     const res = runPhpScenario(`
         $__tz = 'America/New_York';
@@ -399,7 +432,7 @@ test('#38 (#499) controlled clock evaluates effective review status before, at, 
 
 test('#38 (#499) rejects invalid, past, current-second, needs_review-with-expiry, and unauthorized writes without disturbing current verification', () => {
     const res = runPhpScenario(`
-        $__tz = 'UTC';
+        $__tz = 'America/New_York';
         $__now = strtotime('2026-06-01T14:00:00Z');
         $__users[1] = new WP_User(1, 'Editor One', 'editor@example.test');
         $__users[2] = new WP_User(2, 'Reader Two', 'reader@example.test');
@@ -411,6 +444,7 @@ test('#38 (#499) rejects invalid, past, current-second, needs_review-with-expiry
         $initial_token = get_post_meta(201, WP_MEM_WIKI_META_REVIEW_TOKEN, true);
 
         $cases = [
+            'springGap' => WP_Mem_Feature_38_Wiki::set_review_status(201, 'verified', 'Bad', 1, null, '2027-03-14T02:30'),
             'feb30' => WP_Mem_Feature_38_Wiki::set_review_status(201, 'verified', 'Bad', 1, null, '2026-02-30'),
             'garbage' => WP_Mem_Feature_38_Wiki::set_review_status(201, 'verified', 'Bad', 1, null, 'next-tuesday'),
             'nonString' => WP_Mem_Feature_38_Wiki::set_review_status(201, 'verified', 'Bad', 1, null, 12345),
@@ -438,6 +472,7 @@ test('#38 (#499) rejects invalid, past, current-second, needs_review-with-expiry
         ]);
     `);
 
+    assert.equal(res.errors.springGap.status, 400);
     assert.equal(res.errors.feb30.status, 400);
     assert.equal(res.errors.garbage.status, 400);
     assert.equal(res.errors.nonString.status, 400);

@@ -3287,9 +3287,15 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 				}
 			}
 
-			$raw_next_status = isset( $_POST['wp_mem_wiki_review_status'] )
-				? sanitize_key( wp_unslash( $_POST['wp_mem_wiki_review_status'] ) )
-				: '';
+			// A partial save can submit only the home or section controls.
+			// Only the explicit empty option means "Unreviewed".
+			if ( ! isset( $_POST['wp_mem_wiki_review_status'] ) || ! is_string( $_POST['wp_mem_wiki_review_status'] ) ) {
+				return;
+			}
+			$raw_next_status = sanitize_key( wp_unslash( $_POST['wp_mem_wiki_review_status'] ) );
+			if ( '' !== $_POST['wp_mem_wiki_review_status'] && 'expired' !== $raw_next_status && ! in_array( $raw_next_status, self::VALID_STATUSES, true ) ) {
+				return;
+			}
 			$next_status     = self::sanitize_review_status( $raw_next_status );
 			$next_note       = isset( $_POST['wp_mem_wiki_review_note'] )
 				? sanitize_textarea_field( wp_unslash( $_POST['wp_mem_wiki_review_note'] ) )

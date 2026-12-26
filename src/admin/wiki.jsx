@@ -1,12 +1,11 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from '@wordpress/element';
-import { Button, Card, CardBody, CardHeader, Flex, Notice, SelectControl, TextControl } from '@wordpress/components';
+import { Button, Card, CardBody, CardHeader, Flex, Notice, SelectControl } from '@wordpress/components';
 import { page as pageIcon } from '@wordpress/icons';
 import { FormDialog, Loading, post, query, useResource, useWorkspace } from './ui.jsx';
 import {
     canConfigureWikiRoot,
     resolveWikiSections,
     wikiEmptyNotice,
-    wikiNoteLabel,
     wikiReviewedSummary,
     wikiStatusLabel,
 } from './wiki.mjs';
@@ -23,39 +22,8 @@ import {
 } from './wiki-inventory.mjs';
 import { WikiSectionFilter, WikiSectionPicker, WikiSectionsManager } from './wiki-sections.jsx';
 import { WikiInventory } from './wiki-inventory.jsx';
-import {
-    filterWikiItemsByStatus,
-    wikiExpiryLabel,
-    wikiExpirySummary,
-    wikiInitialExpiryInput,
-    wikiReviewPayload,
-} from './wiki-expiry.mjs';
-
-function WikiReviewFields({ item, draft, onChange, busy }) {
-    return (
-        <>
-            <TextControl
-                label={wikiNoteLabel(item.title)}
-                value={draft.note ?? item.reviewNote ?? ''}
-                onChange={(note) => onChange({ ...draft, note })}
-                placeholder="Optional note"
-                disabled={busy}
-                __next40pxDefaultSize
-                __nextHasNoMarginBottom
-            />
-            <TextControl
-                type="datetime-local"
-                label={wikiExpiryLabel(item.title, item.siteTimezone)}
-                value={draft.expiresAt ?? wikiInitialExpiryInput(item)}
-                onChange={(expiresAt) => onChange({ ...draft, expiresAt })}
-                disabled={busy}
-                data-wp-mem-wiki-expiry-input=""
-                __next40pxDefaultSize
-                __nextHasNoMarginBottom
-            />
-        </>
-    );
-}
+import { filterWikiItemsByStatus, wikiExpirySummary, wikiReviewPayload } from './wiki-expiry.mjs';
+import { WikiReviewFields } from './wiki-review.jsx';
 
 function WikiRow({ item, busy, draft, sections, onDraftChange, onSectionChange, onReview, onOpen }) {
     const expirySummary = wikiExpirySummary(item);
