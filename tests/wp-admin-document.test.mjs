@@ -1458,3 +1458,150 @@ test('#13 extractCodeElementText and copyCodeText preserve literal code across h
     assert.equal(marks[0].parentElement, p);
     documentModule.clearHighlights(marks);
 });
+
+test('#497 register_meta keeps internal section fields out of REST and filter_rest_page_meta withholds blocked section keys', () => {
+    const featurePath = fileURLToPath(new URL('../includes/features/38.php', import.meta.url));
+    const result = execFileSync(
+        'php',
+        [
+            '-r',
+            `
+            define('ABSPATH', dirname($argv[1]) . '/');
+            class WP_Post {
+                public $ID = 0;
+                public $post_type = 'page';
+                public $post_status = 'publish';
+                public $post_parent = 0;
+                public $post_title = '';
+                public function __construct($props = []) {
+                    foreach ($props as $k => $v) { $this->$k = $v; }
+                }
+            }
+            class WP_REST_Response {
+                private $data;
+                public function __construct($data) { $this->data = $data; }
+                public function get_data() { return $this->data; }
+                public function set_data($data) { $this->data = $data; }
+            }
+            class WP_REST_Request {
+                private $params;
+                public function __construct($params = []) { $this->params = $params; }
+                public function get_param($key) { return $this->params[$key] ?? null; }
+            }
+            class WP_Error {
+                public $code;
+                public $message;
+                public $data;
+                public function __construct($code, $message = '', $data = []) {
+                    $this->code = $code;
+                    $this->message = $message;
+                    $this->data = $data;
+                }
+            }
+            function is_wp_error($v) { return $v instanceof WP_Error; }
+            function __($text) { return $text; }
+            $GLOBALS['registered_meta'] = [];
+            $GLOBALS['posts'] = [
+                10 => new WP_Post(['ID' => 10, 'post_status' => 'publish', 'post_title' => 'Public Wiki']),
+                11 => new WP_Post(['ID' => 11, 'post_status' => 'publish', 'post_parent' => 10, 'post_title' => 'Public Child']),
+                12 => new WP_Post(['ID' => 12, 'post_status' => 'private', 'post_parent' => 10, 'post_title' => 'Private Folder']),
+                13 => new WP_Post(['ID' => 13, 'post_status' => 'publish', 'post_parent' => 12, 'post_title' => 'Behind Private Folder']),
+                20 => new WP_Post(['ID' => 20, 'post_status' => 'private', 'post_title' => 'Hidden Wiki']),
+                21 => new WP_Post(['ID' => 21, 'post_status' => 'publish', 'post_parent' => 20, 'post_title' => 'Under Hidden Wiki']),
+            ];
+            $GLOBALS['meta'] = [
+                10 => ['_wp_mem_wiki_home' => '1'],
+                20 => ['_wp_mem_wiki_home' => '1'],
+            ];
+            $GLOBALS['readable'] = [10 => true, 11 => true, 12 => false, 13 => true, 20 => false, 21 => true];
+            $GLOBALS['editable'] = [11 => true, 13 => true, 21 => true];
+            function add_action() {}
+            function add_filter() {}
+            function apply_filters($tag, $val) { return $val; }
+            function absint($v) { return abs((int) $v); }
+            function get_option($k, $d = 0) { return $d; }
+            function get_current_user_id() { return 7; }
+            function get_post($id) { return $GLOBALS['posts'][(int) $id] ?? null; }
+            function get_post_meta($id, $key, $single = false) { return $GLOBALS['meta'][(int) $id][$key] ?? ''; }
+            function get_the_title($post) { return is_object($post) ? $post->post_title : ''; }
+            function wp_strip_all_tags($s) { return strip_tags((string) $s); }
+            function user_can($uid, $cap, $post_id = 0) {
+                if ($cap === 'read') { return true; }
+                if ($cap === 'read_post') { return !empty($GLOBALS['readable'][(int) $post_id]); }
+                if ($cap === 'edit_post') { return !empty($GLOBALS['editable'][(int) $post_id]); }
+                return false;
+            }
+            function current_user_can($cap, $post_id = 0) { return user_can(7, $cap, $post_id); }
+            function register_post_meta($type, $key, $args) { $GLOBALS['registered_meta'][$key] = $args; }
+            require $argv[1];
+
+            WP_Mem_Feature_38_Wiki::register_meta();
+            $cat_auth = $GLOBALS['registered_meta']['_wp_mem_wiki_category']['auth_callback'];
+
+            $filter = static function($post_id, $meta) {
+                $resp = WP_Mem_Feature_38_Wiki::filter_rest_page_meta(
+                    new WP_REST_Response(['id' => $post_id, 'meta' => $meta]),
+                    get_post($post_id)
+                );
+                return $resp->get_data()['meta'];
+            };
+
+            $guard = static function($post_id, $meta) {
+                $prepared = (object) ['ID' => $post_id];
+                $res = WP_Mem_Feature_38_Wiki::guard_rest_page_section_meta(
+                    $prepared,
+                    new WP_REST_Request($meta === null ? [] : ['meta' => $meta])
+                );
+                return is_wp_error($res) ? ($res->data['status'] ?? 0) : 200;
+            };
+
+            echo json_encode([
+                'sections_rest' => $GLOBALS['registered_meta']['_wp_mem_wiki_sections']['show_in_rest'],
+                'section_home_rest' => $GLOBALS['registered_meta']['_wp_mem_wiki_section_home']['show_in_rest'],
+                'category_rest_context' => $GLOBALS['registered_meta']['_wp_mem_wiki_category']['show_in_rest']['schema']['context'],
+                'auth_public_child' => (bool) $cat_auth(true, '_wp_mem_wiki_category', 11),
+                'auth_hidden_home_child' => (bool) $cat_auth(true, '_wp_mem_wiki_category', 21),
+                'auth_restricted_ancestor_child' => (bool) $cat_auth(true, '_wp_mem_wiki_category', 13),
+                'guard_public_write' => $guard(11, ['_wp_mem_wiki_category' => 'policy']),
+                'guard_hidden_title_only' => $guard(21, null),
+                'guard_hidden_probe_same' => $guard(21, ['_wp_mem_wiki_category' => 'secret_ops']),
+                'guard_ancestor_probe_same' => $guard(13, ['_wp_mem_wiki_category' => 'troubleshooting']),
+                'meta_public_child' => $filter(11, [
+                    '_wp_mem_wiki_category' => 'policy',
+                    '_wp_mem_wiki_section_home' => 10,
+                    '_wp_mem_wiki_sections' => [],
+                    '_other_meta' => 'keep',
+                ]),
+                'meta_hidden_home_child' => $filter(21, [
+                    '_wp_mem_wiki_category' => 'secret_ops',
+                    '_wp_mem_wiki_section_home' => 20,
+                    '_wp_mem_wiki_sections' => [],
+                    '_other_meta' => 'keep',
+                ]),
+                'meta_restricted_ancestor_child' => $filter(13, [
+                    '_wp_mem_wiki_category' => 'troubleshooting',
+                    '_wp_mem_wiki_section_home' => 10,
+                    '_wp_mem_wiki_sections' => [],
+                    '_other_meta' => 'keep',
+                ]),
+            ]);
+            `,
+            featurePath,
+        ],
+        { encoding: 'utf8' }
+    );
+    const parsed = JSON.parse(result);
+    assert.equal(parsed.sections_rest, false);
+    assert.equal(parsed.section_home_rest, false);
+    assert.deepEqual(parsed.category_rest_context, ['edit']);
+    assert.equal(parsed.auth_public_child, true);
+    assert.equal(parsed.auth_hidden_home_child, false);
+    assert.equal(parsed.auth_restricted_ancestor_child, false);
+    assert.equal(parsed.guard_public_write, 200);
+    assert.equal(parsed.guard_hidden_title_only, 200);
+    assert.equal(parsed.guard_hidden_probe_same, 403);
+    assert.equal(parsed.guard_ancestor_probe_same, 403);
+    assert.deepEqual(parsed.meta_public_child, { _wp_mem_wiki_category: 'policy', _other_meta: 'keep' });
+    assert.deepEqual(parsed.meta_hidden_home_child, { _other_meta: 'keep' });
+    assert.deepEqual(parsed.meta_restricted_ancestor_child, { _other_meta: 'keep' });
+});

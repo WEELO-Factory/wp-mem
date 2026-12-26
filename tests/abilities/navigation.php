@@ -2207,6 +2207,27 @@ try {
 	$_POST = $saved_post;
 }
 
+// Permitted editor GET /wp/v2/pages/{id}?context=edit preserves readable _wp_mem_wiki_category
+// while withholding internal _wp_mem_wiki_section_home and _wp_mem_wiki_sections fields.
+$admin_edit_req = new WP_REST_Request( 'GET', '/wp/v2/pages/' . $w497_support_page );
+$admin_edit_req->set_param( 'context', 'edit' );
+$admin_edit_res  = rest_do_request( $admin_edit_req );
+$admin_edit_meta = is_array( $admin_edit_res->get_data()['meta'] ?? null ) ? $admin_edit_res->get_data()['meta'] : array();
+mcp_assert( 200 === $admin_edit_res->get_status() && 'troubleshooting' === ( $admin_edit_meta['_wp_mem_wiki_category'] ?? null ), '#38/#497 permitted editor keeps readable _wp_mem_wiki_category on core edit endpoint' );
+mcp_assert( ! array_key_exists( '_wp_mem_wiki_section_home', $admin_edit_meta ) && ! array_key_exists( '_wp_mem_wiki_sections', $admin_edit_meta ), '#38/#497 internal section meta fields are not exposed on /wp/v2/pages edit responses' );
+
+// Ordinary core REST title save on a default-sections wiki home never creates empty _wp_mem_wiki_sections meta
+// or overrides default Guides/Policies/Decisions.
+$default_home_orig_title = get_post( $wiki_497_home_id )->post_title;
+$default_home_edit_req   = new WP_REST_Request( 'POST', '/wp/v2/pages/' . $wiki_497_home_id );
+$default_home_edit_req->set_param( 'title', $default_home_orig_title . ' Updated' );
+$default_home_edit_res  = rest_do_request( $default_home_edit_req );
+$default_home_edit_meta = is_array( $default_home_edit_res->get_data()['meta'] ?? null ) ? $default_home_edit_res->get_data()['meta'] : array();
+mcp_assert( 200 === $default_home_edit_res->get_status() && ! array_key_exists( '_wp_mem_wiki_sections', $default_home_edit_meta ), '#38/#497 wiki home edit response omits _wp_mem_wiki_sections' );
+mcp_assert( ! metadata_exists( 'post', $wiki_497_home_id, '_wp_mem_wiki_sections' ), '#38/#497 ordinary wiki home save does not create empty _wp_mem_wiki_sections meta' );
+mcp_assert( array_column( WP_Mem_Feature_38_Wiki::get_sections_for_home( $wiki_497_home_id ), 'key' ) === array( 'guides', 'policies', 'decisions' ), '#38/#497 default Guides/Policies/Decisions survive ordinary wiki home save' );
+wp_update_post( array( 'ID' => $wiki_497_home_id, 'post_title' => $default_home_orig_title ) );
+
 // 2. Page editor who can edit a page under a hidden handbook OR behind a restricted intermediate ancestor
 //    never receives hidden section keys/labels in review responses, meta box, or list column,
 //    cannot probe or clear hidden sections (403), and preserves the hidden section on review-only or page saves.
@@ -2298,6 +2319,34 @@ try {
 		WP_Mem_Feature_38_Wiki::render_pages_column( 'wp_mem_wiki_review', $bid );
 		$col_out = (string) ob_get_clean();
 		mcp_assert( false === stripos( $col_out, $blocked_case['secret_label'] ) && false === stripos( $col_out, $blocked_case['probe'] ), '#38/#497 Pages list column withholds hidden section behind restricted home or intermediate ancestor' );
+
+		// Core GET /wp/v2/pages/{id}?context=edit withholds raw _wp_mem_wiki_category and _wp_mem_wiki_section_home.
+		$core_get_req = new WP_REST_Request( 'GET', '/wp/v2/pages/' . $bid );
+		$core_get_req->set_param( 'context', 'edit' );
+		$core_get_res  = rest_do_request( $core_get_req );
+		$core_get_meta = is_array( $core_get_res->get_data()['meta'] ?? null ) ? $core_get_res->get_data()['meta'] : array();
+		mcp_assert( 200 === $core_get_res->get_status(), '#38/#497 scoped editor can fetch own page in core edit context' );
+		mcp_assert( ! array_key_exists( '_wp_mem_wiki_category', $core_get_meta ) && ! array_key_exists( '_wp_mem_wiki_section_home', $core_get_meta ) && ! array_key_exists( '_wp_mem_wiki_sections', $core_get_meta ), '#38/#497 core GET ?context=edit withholds _wp_mem_wiki_category, _wp_mem_wiki_section_home, and _wp_mem_wiki_sections behind restricted home or ancestor' );
+		mcp_assert( false === stripos( wp_json_encode( $core_get_meta ), $blocked_case['probe'] ), '#38/#497 core GET ?context=edit meta never leaks raw hidden section key' );
+
+		// Ordinary core REST title save persists the new title, preserves hidden section meta, and still withholds both keys.
+		$updated_title = get_post( $bid )->post_title . ' Saved';
+		$core_put_req  = new WP_REST_Request( 'POST', '/wp/v2/pages/' . $bid );
+		$core_put_req->set_param( 'title', $updated_title );
+		$core_put_res  = rest_do_request( $core_put_req );
+		$core_put_meta = is_array( $core_put_res->get_data()['meta'] ?? null ) ? $core_put_res->get_data()['meta'] : array();
+		mcp_assert( 200 === $core_put_res->get_status() && $updated_title === get_post( $bid )->post_title, '#38/#497 scoped editor ordinary core REST title save persists' );
+		mcp_assert( ! array_key_exists( '_wp_mem_wiki_category', $core_put_meta ) && ! array_key_exists( '_wp_mem_wiki_section_home', $core_put_meta ), '#38/#497 core REST update response still withholds hidden section meta' );
+		mcp_assert( $blocked_case['expected_meta'] === get_post_meta( $bid, '_wp_mem_wiki_category', true ) && $blocked_case['expected_home'] === (int) get_post_meta( $bid, '_wp_mem_wiki_section_home', true ), '#38/#497 ordinary core REST title save preserves hidden section assignment' );
+
+		// Direct core REST meta writes to _wp_mem_wiki_category remain forbidden (403) behind restricted home/ancestor.
+		foreach ( array( '', 'guide', $blocked_case['probe'] ) as $meta_attempt ) {
+			$meta_write_req = new WP_REST_Request( 'POST', '/wp/v2/pages/' . $bid );
+			$meta_write_req->set_param( 'meta', array( '_wp_mem_wiki_category' => $meta_attempt ) );
+			$meta_write_res = rest_do_request( $meta_write_req );
+			mcp_assert( 403 === $meta_write_res->get_status(), '#38/#497 core REST meta write to _wp_mem_wiki_category returns 403 when blocked' );
+		}
+		mcp_assert( $blocked_case['expected_meta'] === get_post_meta( $bid, '_wp_mem_wiki_category', true ) && $blocked_case['expected_home'] === (int) get_post_meta( $bid, '_wp_mem_wiki_section_home', true ), '#38/#497 forbidden core REST meta writes leave hidden section intact' );
 	}
 } finally {
 	$_POST = $saved_post;

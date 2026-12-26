@@ -4269,6 +4269,13 @@ test('#38 aligns wiki visibility and offers search without changing an inaccessi
     await expect(sectionSelect).toHaveValue('faqs');
     await expect(sectionSelect.locator('option[value="troubleshooting"]')).toHaveText('Troubleshooting');
 
+    // Permitted admin GET /wp/v2/pages/{id}?context=edit retains readable _wp_mem_wiki_category
+    // without exposing internal _wp_mem_wiki_section_home or _wp_mem_wiki_sections fields.
+    const adminSupportEdit = await site.api('GET', `/wp/v2/pages/${supportDoc497}?context=edit`);
+    expect(adminSupportEdit.meta._wp_mem_wiki_category).toBe('faqs');
+    expect('_wp_mem_wiki_section_home' in adminSupportEdit.meta).toBe(false);
+    expect('_wp_mem_wiki_sections' in adminSupportEdit.meta).toBe(false);
+
     // Ordinary page edit & save without touching Wiki section preserves 'faqs'.
     await supportCanvas.getByRole('textbox', { name: 'Add title' }).fill('Support FAQ 497 Edited');
     await saveWithMetaBoxes(page);
@@ -4281,6 +4288,7 @@ test('#38 aligns wiki visibility and offers search without changing an inaccessi
     );
     expect(faqAfterSave.totalPages).toBe(1);
     expect(faqAfterSave.items[0].id).toBe(supportDoc497);
+    expect(faqAfterSave.items[0].title).toBe('Support FAQ 497 Edited');
 
     // Intentional clear removes the section assignment cleanly.
     await page.locator('[data-wp-mem-wiki-metabox] #wp-mem-wiki-category').selectOption('');
@@ -4292,8 +4300,39 @@ test('#38 aligns wiki visibility and offers search without changing an inaccessi
     );
     expect(faqAfterClear.items.some((item) => item.id === supportDoc497)).toBe(true);
 
-    // Scoped page editor without read_private_pages editing a page under a hidden handbook does not see
-    // hidden section options/labels and saving the page preserves the hidden custom section intact.
+    // Ordinary Gutenberg edit & save on a default-sections wiki home preserves default Guides/Policies/Decisions.
+    const defaultHome497 = await site.createPage('Default Sections Home 497', '<p>Default wiki.</p>');
+    execFileSync(
+        'php',
+        [
+            '-r',
+            `
+            $_SERVER['HTTP_HOST'] = '127.0.0.1';
+            $_SERVER['SERVER_PORT'] = 80;
+            $_SERVER['REQUEST_URI'] = '/';
+            require 'wordpress/wp-load.php';
+            update_post_meta(${defaultHome497}, '_wp_mem_wiki_home', '1');
+            `,
+        ],
+        {
+            cwd: process.env.WP_MEM_E2E_ROOT,
+            env: { ...process.env, WP_MEM_E2E_STATE: server.state },
+            encoding: 'utf8',
+        }
+    );
+    const defaultHomeCanvas = await site.editor(page, defaultHome497);
+    await defaultHomeCanvas.getByRole('textbox', { name: 'Add title' }).fill('Default Sections Home 497 Edited');
+    await saveWithMetaBoxes(page);
+    const defaultHomeIndex = await site.api(
+        'GET',
+        '/wp-abilities/v1/abilities/wp-mem/get-wiki-index/run',
+        { 'input[rootPageId]': String(defaultHome497), 'input[view]': 'all_pages' }
+    );
+    expect(defaultHomeIndex.sectionDefinitions.map((s) => s.key)).toEqual(['guides', 'policies', 'decisions']);
+
+    // Scoped page editor without read_private_pages editing pages under a hidden handbook or behind a
+    // restricted intermediate ancestor does not receive raw section meta on core ?context=edit, cannot
+    // mutate hidden sections via REST or meta box, and ordinary title saves persist while preserving sections.
     const scopedSeedScript = `
         $_SERVER['HTTP_HOST'] = '127.0.0.1';
         $_SERVER['SERVER_PORT'] = 80;
@@ -4332,7 +4371,29 @@ test('#38 aligns wiki visibility and offers search without changing an inaccessi
         if (is_wp_error($child_id)) { fwrite(STDERR, $child_id->get_error_message()); exit(1); }
         update_post_meta((int) $child_id, '_wp_mem_wiki_category', 'secret_ops');
         update_post_meta((int) $child_id, '_wp_mem_wiki_section_home', ${hiddenRoot497});
-        echo json_encode(['childId' => (int) $child_id]);
+
+        $mid_folder_id = wp_insert_post([
+            'post_type' => 'page',
+            'post_status' => 'private',
+            'post_title' => 'Private Mid Folder E2E 497',
+            'post_content' => '<p>Private intermediate ancestor.</p>',
+            'post_parent' => ${singleHome497},
+            'post_author' => 1,
+        ], true);
+        if (is_wp_error($mid_folder_id)) { fwrite(STDERR, $mid_folder_id->get_error_message()); exit(1); }
+        $mid_child_id = wp_insert_post([
+            'post_type' => 'page',
+            'post_status' => 'publish',
+            'post_title' => 'Scoped Behind Private Folder 497',
+            'post_content' => '<p>Authored behind private folder.</p>',
+            'post_parent' => (int) $mid_folder_id,
+            'post_author' => (int) $uid,
+            'meta_input' => ['_wp_mem_explicit_public' => '1'],
+        ], true);
+        if (is_wp_error($mid_child_id)) { fwrite(STDERR, $mid_child_id->get_error_message()); exit(1); }
+        update_post_meta((int) $mid_child_id, '_wp_mem_wiki_category', 'troubleshooting');
+        update_post_meta((int) $mid_child_id, '_wp_mem_wiki_section_home', ${singleHome497});
+        echo json_encode(['childId' => (int) $child_id, 'midChildId' => (int) $mid_child_id]);
     `;
     const scopedE2e = JSON.parse(
         execFileSync('php', ['-r', scopedSeedScript], {
@@ -4342,6 +4403,35 @@ test('#38 aligns wiki visibility and offers search without changing an inaccessi
         })
     );
     const scopedPage = await site.login('wikiscopede2e497');
+    const scopedNonceRes = await scopedPage.request.get('/wp-admin/admin-ajax.php?action=rest-nonce');
+    await expect(scopedNonceRes).toBeOK();
+    const scopedNonce = await scopedNonceRes.text();
+
+    // Core GET /wp/v2/pages/{id}?context=edit withholds _wp_mem_wiki_category and _wp_mem_wiki_section_home
+    // for both hidden-home and restricted-intermediate-ancestor fixtures, and core REST meta writes are 403.
+    for (const { id, secretKey } of [
+        { id: scopedE2e.childId, secretKey: 'secret_ops' },
+        { id: scopedE2e.midChildId, secretKey: 'troubleshooting' },
+    ]) {
+        const editRes = await scopedPage.request.get('/', {
+            headers: { 'X-WP-Nonce': scopedNonce },
+            params: { rest_route: `/wp/v2/pages/${id}`, context: 'edit' },
+        });
+        await expect(editRes).toBeOK();
+        const editBody = await editRes.json();
+        expect('_wp_mem_wiki_category' in (editBody.meta || {})).toBe(false);
+        expect('_wp_mem_wiki_section_home' in (editBody.meta || {})).toBe(false);
+        expect('_wp_mem_wiki_sections' in (editBody.meta || {})).toBe(false);
+        expect(JSON.stringify(editBody.meta || {})).not.toContain(secretKey);
+
+        const forbiddenMetaWrite = await scopedPage.request.post('/', {
+            headers: { 'X-WP-Nonce': scopedNonce },
+            params: { rest_route: `/wp/v2/pages/${id}` },
+            data: { meta: { _wp_mem_wiki_category: '' } },
+        });
+        expect(forbiddenMetaWrite.status()).toBe(403);
+    }
+
     const scopedCanvas = await site.editor(scopedPage, scopedE2e.childId);
     const scopedMetaBox = scopedPage.locator('[data-wp-mem-wiki-metabox]');
     await expect(scopedMetaBox).toBeVisible();
@@ -4350,7 +4440,18 @@ test('#38 aligns wiki visibility and offers search without changing an inaccessi
     await scopedCanvas.getByRole('textbox', { name: 'Add title' }).fill('Scoped Editable Page 497 Edited');
     await saveWithMetaBoxes(scopedPage);
 
-    // Admin verifies hidden custom section survived the scoped editor's ordinary page save.
+    // Verify scoped editor's title save actually persisted and core edit response still withholds section meta.
+    const scopedAfterSaveRes = await scopedPage.request.get('/', {
+        headers: { 'X-WP-Nonce': scopedNonce },
+        params: { rest_route: `/wp/v2/pages/${scopedE2e.childId}`, context: 'edit' },
+    });
+    await expect(scopedAfterSaveRes).toBeOK();
+    const scopedAfterSaveBody = await scopedAfterSaveRes.json();
+    expect(scopedAfterSaveBody.title.raw).toBe('Scoped Editable Page 497 Edited');
+    expect('_wp_mem_wiki_category' in (scopedAfterSaveBody.meta || {})).toBe(false);
+    expect('_wp_mem_wiki_section_home' in (scopedAfterSaveBody.meta || {})).toBe(false);
+
+    // Admin verifies both the persisted title and hidden custom section survived the scoped editor's save.
     const adminHiddenCheck = await site.api(
         'GET',
         '/wp-abilities/v1/abilities/wp-mem/get-wiki-index/run',
@@ -4358,6 +4459,15 @@ test('#38 aligns wiki visibility and offers search without changing an inaccessi
     );
     expect(adminHiddenCheck.totalPages).toBe(1);
     expect(adminHiddenCheck.items[0].id).toBe(scopedE2e.childId);
+    expect(adminHiddenCheck.items[0].title).toBe('Scoped Editable Page 497 Edited');
+
+    // Admin also verifies intermediate-ancestor page retained its 'troubleshooting' section after forbidden write.
+    const adminMidCheck = await site.api(
+        'GET',
+        '/wp-abilities/v1/abilities/wp-mem/get-wiki-index/run',
+        { 'input[rootPageId]': String(singleHome497), 'input[view]': 'all_pages', 'input[section]': 'troubleshooting' }
+    );
+    expect(adminMidCheck.items.some((item) => item.id === scopedE2e.midChildId)).toBe(true);
 });
 
 // #39 — In-product help and documentation

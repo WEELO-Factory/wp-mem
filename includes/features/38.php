@@ -64,6 +64,8 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 			add_action( 'init', array( __CLASS__, 'register_meta' ) );
 			add_action( 'init', array( __CLASS__, 'register_shortcode' ) );
 			add_action( 'rest_api_init', array( __CLASS__, 'register_rest_routes' ) );
+			add_filter( 'rest_prepare_page', array( __CLASS__, 'filter_rest_page_meta' ), 20, 2 );
+			add_filter( 'rest_pre_insert_page', array( __CLASS__, 'guard_rest_page_section_meta' ), 10, 2 );
 			add_action( 'add_meta_boxes', array( __CLASS__, 'register_meta_box' ) );
 			add_action( 'save_post_page', array( __CLASS__, 'save_meta_box' ), 10, 2 );
 			add_action( 'admin_menu', array( __CLASS__, 'register_admin_page' ) );
@@ -95,25 +97,16 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 				return ! self::resolve_viewer_wiki_home( $post )['sectionBlocked'];
 			};
 
+			// Internal section definitions and owning-home references are managed server-side;
+			// keep them out of generic /wp/v2/pages metadata round trips so Gutenberg cannot
+			// disclose hidden handbook references or overwrite default sections with [].
 			register_post_meta(
 				'page',
 				self::META_SECTIONS,
 				array(
 					'type'              => 'array',
 					'single'            => true,
-					'show_in_rest'      => array(
-						'schema' => array(
-							'context' => array( 'edit' ),
-							'type'    => 'array',
-							'items'   => array(
-								'type'       => 'object',
-								'properties' => array(
-									'key'   => array( 'type' => 'string' ),
-									'label' => array( 'type' => 'string' ),
-								),
-							),
-						),
-					),
+					'show_in_rest'      => false,
 					'sanitize_callback' => array( __CLASS__, 'sanitize_sections_meta' ),
 					'auth_callback'     => static function ( $allowed, $meta_key, $post_id ) {
 						return current_user_can( 'edit_pages' ) && self::can_review_page( (int) $post_id );
@@ -128,7 +121,7 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 					'type'              => 'integer',
 					'single'            => true,
 					'default'           => 0,
-					'show_in_rest'      => $edit_only,
+					'show_in_rest'      => false,
 					'sanitize_callback' => 'absint',
 					'auth_callback'     => $section_auth_callback,
 				)
@@ -1689,6 +1682,97 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 					),
 				)
 			);
+		}
+
+		/**
+		 * Filter core page REST responses so restricted ancestors or hidden handbooks
+		 * never disclose raw section keys or internal section metadata on edit requests.
+		 *
+		 * @param WP_REST_Response $response Page REST response.
+		 * @param WP_Post          $post     Page post object.
+		 * @return WP_REST_Response
+		 */
+		public static function filter_rest_page_meta( $response, $post ) {
+			if ( ! $response instanceof WP_REST_Response || ! $post instanceof WP_Post ) {
+				return $response;
+			}
+
+			$data = $response->get_data();
+			if ( ! is_array( $data ) || ! isset( $data['meta'] ) || ! is_array( $data['meta'] ) ) {
+				return $response;
+			}
+
+			$changed = false;
+			if ( array_key_exists( self::META_SECTION_HOME, $data['meta'] ) ) {
+				unset( $data['meta'][ self::META_SECTION_HOME ] );
+				$changed = true;
+			}
+			if ( array_key_exists( self::META_SECTIONS, $data['meta'] ) ) {
+				unset( $data['meta'][ self::META_SECTIONS ] );
+				$changed = true;
+			}
+
+			if ( array_key_exists( self::META_CATEGORY, $data['meta'] ) ) {
+				$home_ctx = self::resolve_viewer_wiki_home( $post );
+				if ( $home_ctx['sectionBlocked'] ) {
+					unset( $data['meta'][ self::META_CATEGORY ] );
+					$changed = true;
+				}
+			}
+
+			if ( $changed ) {
+				$response->set_data( $data );
+			}
+
+			return $response;
+		}
+
+		/**
+		 * Reject core REST writes to _wp_mem_wiki_category when a restricted ancestor or hidden
+		 * handbook blocks section visibility, before WP_REST_Meta_Fields can short-circuit equal values.
+		 *
+		 * @param stdClass|WP_Error $prepared_post Prepared post object for insert/update.
+		 * @param WP_REST_Request   $request       REST request.
+		 * @return stdClass|WP_Error
+		 */
+		public static function guard_rest_page_section_meta( $prepared_post, WP_REST_Request $request ) {
+			if ( is_wp_error( $prepared_post ) || ! is_object( $prepared_post ) ) {
+				return $prepared_post;
+			}
+
+			$meta = $request->get_param( 'meta' );
+			if ( ! is_array( $meta ) || ! array_key_exists( self::META_CATEGORY, $meta ) ) {
+				return $prepared_post;
+			}
+
+			$post_id  = isset( $prepared_post->ID ) ? absint( $prepared_post->ID ) : 0;
+			$existing = $post_id > 0 ? get_post( $post_id ) : null;
+			$blocked  = false;
+
+			if ( $existing instanceof WP_Post ) {
+				$blocked = self::resolve_viewer_wiki_home( $existing )['sectionBlocked'];
+			}
+
+			if ( ! $blocked && isset( $prepared_post->post_parent ) ) {
+				$candidate              = new WP_Post( new stdClass() );
+				$candidate->ID          = $post_id;
+				$candidate->post_type   = 'page';
+				$candidate->post_status = isset( $prepared_post->post_status )
+					? (string) $prepared_post->post_status
+					: ( $existing instanceof WP_Post ? (string) $existing->post_status : 'draft' );
+				$candidate->post_parent = absint( $prepared_post->post_parent );
+				$blocked                = self::resolve_viewer_wiki_home( $candidate )['sectionBlocked'];
+			}
+
+			if ( $blocked ) {
+				return new WP_Error(
+					'rest_cannot_update',
+					__( 'You are not allowed to edit wiki section metadata for this page.', 'wp-mem' ),
+					array( 'status' => 403 )
+				);
+			}
+
+			return $prepared_post;
 		}
 
 		/**
