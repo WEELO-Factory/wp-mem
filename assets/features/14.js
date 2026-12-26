@@ -11,55 +11,6 @@
 	var attachedBodies = new WeakSet();
 	var observedFrames = new WeakSet();
 
-	function isVisibleElement(el) {
-		if (!el) {
-			return false;
-		}
-		if (el.hidden || el.getAttribute('aria-hidden') === 'true') {
-			return false;
-		}
-		if (typeof el.closest === 'function' && el.closest('#wpadminbar')) {
-			return false;
-		}
-		var view = el.ownerDocument && el.ownerDocument.defaultView;
-		if (!view || typeof view.getComputedStyle !== 'function') {
-			return true;
-		}
-		var style = view.getComputedStyle(el);
-		if (style.display === 'none' || style.visibility === 'hidden') {
-			return false;
-		}
-		if (typeof el.getBoundingClientRect === 'function') {
-			var rect = el.getBoundingClientRect();
-			return rect.width > 0 && rect.height > 0;
-		}
-		return true;
-	}
-
-	function hasOpenInteractiveOverlay(doc) {
-		if (!doc || typeof doc.querySelectorAll !== 'function') {
-			return false;
-		}
-		var selectors = [
-			'.components-modal__frame',
-			'.block-editor-inserter__menu',
-			'.block-editor-link-control',
-			'.components-autocomplete__results',
-			'.components-dropdown-menu__menu',
-			'.components-popover .components-dropdown__content',
-			'.components-popover [role="menu"]',
-			'.components-popover [role="listbox"]',
-			'.components-popover [role="dialog"]',
-		].join(', ');
-		var nodes = doc.querySelectorAll(selectors);
-		for (var i = 0; i < nodes.length; i += 1) {
-			if (isVisibleElement(nodes[i])) {
-				return true;
-			}
-		}
-		return false;
-	}
-
 	function collectTableCellEditables(table) {
 		if (!table) {
 			return [];
@@ -159,8 +110,13 @@
 			return;
 		}
 
+		var helpers = window.wpMemHelpers || {};
 		var targetDoc = target.ownerDocument || document;
-		if (hasOpenInteractiveOverlay(document) || (targetDoc !== document && hasOpenInteractiveOverlay(targetDoc))) {
+		if (
+			typeof helpers.hasOpenInteractiveOverlay === 'function' &&
+			(helpers.hasOpenInteractiveOverlay(document) ||
+				(targetDoc !== document && helpers.hasOpenInteractiveOverlay(targetDoc)))
+		) {
 			return;
 		}
 

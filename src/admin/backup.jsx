@@ -14,12 +14,12 @@ import {
     TextControl,
 } from '@wordpress/components';
 import { Loading, post, useResource, useSubmit, useWorkspace } from './ui.jsx';
+import { triggerBinaryDownload } from './download.mjs';
 import {
     DUPLICATE_STRATEGIES,
     formatSnapshotBytes,
     formatSnapshotCounts,
     isRestoreConfirmationReady,
-    triggerBinaryDownload,
     validateSnapshotFileSelection,
 } from './backup.mjs';
 

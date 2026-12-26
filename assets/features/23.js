@@ -22,34 +22,31 @@
 		( wp.editPost && wp.editPost.PluginPostStatusInfo );
 	var useCommand = wp.commands && wp.commands.useCommand;
 
-	function isEmbeddedEditor() {
-		try {
-			if ( window.wpMemEmbedConfig ) {
-				return true;
-			}
-			return new URLSearchParams( window.location.search ).get( 'wp_mem_embed' ) === '1';
-		} catch ( _err ) {
-			return false;
-		}
+	function checkEmbeddedEditor() {
+		var helpers = window.wpMemHelpers;
+		return Boolean( helpers && typeof helpers.isEmbeddedEditor === 'function' && helpers.isEmbeddedEditor( window ) );
 	}
 
 	function openDuplicatedCopy( response, sourceId ) {
 		var copyId = response && Number( response.id );
-		var embedded = isEmbeddedEditor();
+		var embedded = checkEmbeddedEditor();
 
 		if ( embedded && copyId > 0 && window.parent && window.parent !== window ) {
-			window.parent.postMessage(
-				{
-					type: 'wp-mem:editor',
-					event: 'duplicated',
-					postId: copyId,
-					sourceId: Number( sourceId || 0 ),
-					title: response.title || '',
-					editUrl: response.embedEditUrl || response.editUrl || '',
-					workspaceEditUrl: response.workspaceEditUrl || '',
-				},
-				window.location.origin
-			);
+			var helpers = window.wpMemHelpers;
+			if ( helpers && typeof helpers.postToParent === 'function' ) {
+				helpers.postToParent(
+					{
+						type: 'wp-mem:editor',
+						event: 'duplicated',
+						postId: copyId,
+						sourceId: Number( sourceId || 0 ),
+						title: response.title || '',
+						editUrl: response.embedEditUrl || response.editUrl || '',
+						workspaceEditUrl: response.workspaceEditUrl || '',
+					},
+					window.location.origin
+				);
+			}
 			return true;
 		}
 
@@ -153,7 +150,7 @@
 
 			duplicatePageById( postInfo.postId, {
 				onDone: function () {
-					if ( isEmbeddedEditor() ) {
+					if ( checkEmbeddedEditor() ) {
 						setIsDuplicating( false );
 					}
 				},

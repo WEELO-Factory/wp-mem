@@ -1,15 +1,9 @@
+import { normalizeCalendarMonth } from './calendar.mjs';
 import { parseDocumentAnchor } from './document.mjs';
 
 const SAVED_VIEW = /^[a-zA-Z0-9_-]{1,64}$/;
-const CALENDAR_MONTH = /^(\d{4})-(0[1-9]|1[0-2])$/;
 
-export function normalizeCalendarMonth(raw) {
-    if (typeof raw !== 'string') return '';
-    const trimmed = raw.trim();
-    const match = CALENDAR_MONTH.exec(trimmed);
-    if (!match || Number(match[1]) < 1) return '';
-    return trimmed;
-}
+export { normalizeCalendarMonth };
 
 function parseMonthParam(query) {
     if (!query) return '';

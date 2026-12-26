@@ -19,77 +19,6 @@
 	var shortcutBodies = new WeakSet();
 	var observedFrames = new WeakSet();
 
-	function isVisibleElement(el) {
-		if (!el) {
-			return false;
-		}
-		if (el.hidden || el.getAttribute('aria-hidden') === 'true') {
-			return false;
-		}
-		if (typeof el.closest === 'function' && el.closest('#wpadminbar')) {
-			return false;
-		}
-		var view = el.ownerDocument && el.ownerDocument.defaultView;
-		if (!view || typeof view.getComputedStyle !== 'function') {
-			return true;
-		}
-		var style = view.getComputedStyle(el);
-		if (style.display === 'none' || style.visibility === 'hidden') {
-			return false;
-		}
-		if (typeof el.getBoundingClientRect === 'function') {
-			var rect = el.getBoundingClientRect();
-			return rect.width > 0 && rect.height > 0;
-		}
-		return true;
-	}
-
-	function hasOpenInteractiveOverlay(doc) {
-		if (!doc || typeof doc.querySelectorAll !== 'function') {
-			return false;
-		}
-		var selector = [
-			'.components-modal__frame',
-			'.block-editor-inserter__menu',
-			'.block-editor-link-control',
-			'.components-autocomplete__results',
-			'.components-dropdown-menu__menu',
-			'.components-popover .components-dropdown__content',
-			'.components-popover [role="menu"]',
-			'.components-popover [role="listbox"]',
-			'.components-popover [role="dialog"]',
-		].join(', ');
-		var nodes = doc.querySelectorAll(selector);
-		for (var i = 0; i < nodes.length; i += 1) {
-			if (isVisibleElement(nodes[i])) {
-				return true;
-			}
-		}
-		return false;
-	}
-
-	function isFormInputTarget(target) {
-		if (!target || typeof target !== 'object') {
-			return false;
-		}
-		var tag = typeof target.tagName === 'string' ? target.tagName.toUpperCase() : '';
-		if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') {
-			return true;
-		}
-		if (typeof target.getAttribute === 'function') {
-			var role = target.getAttribute('role');
-			if (role && ['combobox', 'searchbox', 'spinbutton'].indexOf(role.toLowerCase()) !== -1) {
-				return true;
-			}
-		}
-		if (typeof target.closest === 'function') {
-			return Boolean(
-				target.closest('input, textarea, select, [role="combobox"], [role="searchbox"], [role="spinbutton"]')
-			);
-		}
-		return false;
-	}
-
 	function handleSidebarShortcut(event) {
 		if (
 			event.defaultPrevented ||
@@ -105,19 +34,21 @@
 		if (event.key !== '\\' && event.code !== 'Backslash') {
 			return;
 		}
-		if (isFormInputTarget(event.target)) {
+		var helpers = window.wpMemHelpers || {};
+		if (typeof helpers.isFormInputTarget === 'function' && helpers.isFormInputTarget(event.target)) {
 			return;
 		}
 		var targetDoc = (event.target && event.target.ownerDocument) || document;
 		if (
-			hasOpenInteractiveOverlay(document) ||
-			(targetDoc !== document && hasOpenInteractiveOverlay(targetDoc))
+			typeof helpers.hasOpenInteractiveOverlay === 'function' &&
+			(helpers.hasOpenInteractiveOverlay(document) ||
+				(targetDoc !== document && helpers.hasOpenInteractiveOverlay(targetDoc)))
 		) {
 			return;
 		}
 		event.preventDefault();
 		event.stopPropagation();
-		postToParent('command', { command: 'toggle-sidebar' });
+		emitEditorEvent('command', { command: 'toggle-sidebar' });
 	}
 
 	function attachSidebarShortcutBridge(targetDoc) {
@@ -164,9 +95,10 @@
 		}
 	}
 
-	function postToParent(eventName, payload) {
-		try {
-			window.parent.postMessage(
+	function emitEditorEvent(eventName, payload) {
+		var helpers = window.wpMemHelpers;
+		if (helpers && typeof helpers.postToParent === 'function') {
+			helpers.postToParent(
 				Object.assign(
 					{
 						type: 'wp-mem:editor',
@@ -176,8 +108,6 @@
 				),
 				origin
 			);
-		} catch (_err) {
-			// Ignore cross-origin or detached parent errors.
 		}
 	}
 
@@ -322,7 +252,7 @@
 		var prev = Object.assign({}, initial);
 		var lastSavedPostId = initial.savedStatus && initial.savedStatus !== 'auto-draft' ? initial.postId : 0;
 
-		postToParent('ready', {
+		emitEditorEvent('ready', {
 			postId: initial.postId,
 			parent: Number(config.parentId || initial.parent || 0),
 			title: initial.title,
@@ -353,7 +283,7 @@
 				if (next.postId > 0) {
 					lastSavedPostId = next.postId;
 				}
-				postToParent('saved', {
+				emitEditorEvent('saved', {
 					postId: next.postId,
 					title: next.savedTitle || next.title,
 					status: next.savedStatus || next.status,
@@ -362,7 +292,7 @@
 				});
 			} else if (becamePersisted) {
 				lastSavedPostId = next.postId;
-				postToParent('id-change', {
+				emitEditorEvent('id-change', {
 					postId: next.postId,
 					title: next.savedTitle || next.title,
 					status: next.savedStatus || next.status,
@@ -381,7 +311,7 @@
 					!appliedInitialParent && config.isNew && Number(config.parentId) > 0
 						? Number(config.parentId)
 						: next.parent;
-				postToParent('state', {
+				emitEditorEvent('state', {
 					postId: next.postId,
 					parent: reportedParent,
 					title: next.title,
@@ -428,7 +358,7 @@
 		}
 
 		function emitState() {
-			postToParent('state', {
+			emitEditorEvent('state', {
 				postId: currentPostId(),
 				title: currentTitle(),
 				status: '',
@@ -454,7 +384,7 @@
 		form.addEventListener('submit', function () {
 			dirty = false;
 			allowUnload = true;
-			postToParent('state', {
+			emitEditorEvent('state', {
 				postId: currentPostId(),
 				title: currentTitle(),
 				status: '',
@@ -463,7 +393,7 @@
 			});
 		});
 
-		postToParent('ready', {
+		emitEditorEvent('ready', {
 			postId: currentPostId(),
 			title: currentTitle(),
 			status: '',
@@ -475,7 +405,7 @@
 		// Detect classic save redirect (?message=1, 4, 6, 7, 8, 10).
 		var params = new URLSearchParams(window.location.search);
 		if (params.has('message') && currentPostId() > 0) {
-			postToParent('saved', {
+			emitEditorEvent('saved', {
 				postId: currentPostId(),
 				title: currentTitle(),
 				status: '',
@@ -533,7 +463,7 @@
 		if (data.command === 'request-state') {
 			var state = readBlockEditorState();
 			if (state) {
-				postToParent('state', {
+				emitEditorEvent('state', {
 					postId: state.postId,
 					title: state.title,
 					savedTitle: state.savedTitle,

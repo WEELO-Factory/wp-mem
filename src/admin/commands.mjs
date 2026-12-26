@@ -4,7 +4,10 @@
  * Pure functions are exported for unit testing and import safely under Node without DOM globals.
  */
 
+import { isFormInputTarget } from './dom-guards.mjs';
 import { sharingLabel, titleOf } from './tree.mjs';
+
+export { isFormInputTarget };
 
 const EDITABLE_TAGS = new Set(['INPUT', 'TEXTAREA', 'SELECT']);
 const EDITABLE_ROLES = new Set(['textbox', 'combobox', 'searchbox', 'spinbutton']);
@@ -145,42 +148,6 @@ export function shortcut(event) {
     }
 
     return null;
-}
-
-/**
- * Detect whether a DOM event target is a native form input or combobox/searchbox
- * where keyboard shortcuts should not be hijacked (#17).
- *
- * Distinct from isEditableTarget(): Gutenberg contenteditable blocks inside the
- * embedded editor canvas still allow the scoped workspace sidebar shortcut.
- *
- * @param {any} target DOM event target.
- * @returns {boolean}
- */
-export function isFormInputTarget(target) {
-    if (!target || typeof target !== 'object') {
-        return false;
-    }
-
-    const tag = typeof target.tagName === 'string' ? target.tagName.toUpperCase() : '';
-    if (EDITABLE_TAGS.has(tag)) {
-        return true;
-    }
-
-    if (typeof target.getAttribute === 'function') {
-        const role = target.getAttribute('role');
-        if (role && ['combobox', 'searchbox', 'spinbutton'].includes(role.toLowerCase())) {
-            return true;
-        }
-    }
-
-    if (typeof target.closest === 'function') {
-        if (target.closest('input, textarea, select, [role="combobox"], [role="searchbox"], [role="spinbutton"]')) {
-            return true;
-        }
-    }
-
-    return false;
 }
 
 /**

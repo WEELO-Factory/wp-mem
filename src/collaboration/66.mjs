@@ -1,3 +1,7 @@
+import { isSupportedSpacedDateQuery } from '../admin/calendar.mjs';
+
+export { isSupportedSpacedDateQuery };
+
 const ISO_DATE_PATTERN = /^(\d{4})-(\d{2})-(\d{2})$/;
 
 const WEEKDAY_NAMES = Object.freeze({
@@ -9,18 +13,6 @@ const WEEKDAY_NAMES = Object.freeze({
     friday: 5,
     saturday: 6,
 });
-
-const SUPPORTED_SPACED_DATE_PHRASES = Object.freeze([
-    'next week',
-    'last week',
-    'next monday',
-    'next tuesday',
-    'next wednesday',
-    'next thursday',
-    'next friday',
-    'next saturday',
-    'next sunday',
-]);
 
 const RELATIVE_DATE_PHRASES = Object.freeze([
     { phrase: 'today', hint: 'Today' },
@@ -130,21 +122,6 @@ export function parseMentionDateQuery(query, today) {
     }
 
     return null;
-}
-
-/**
- * Determine whether a spaced query matches a supported multiword relative date
- * phrase or an in-progress typed prefix of one.
- */
-export function isSupportedSpacedDateQuery(query) {
-    const lower = String(query || '').toLowerCase();
-    if (!lower.includes(' ') || /[\r\n]/.test(lower) || /\s{2,}/.test(lower)) {
-        return false;
-    }
-    if (SUPPORTED_SPACED_DATE_PHRASES.some((phrase) => phrase.startsWith(lower))) {
-        return true;
-    }
-    return /^in (?:(\d{1,3})(?: (d(?:a(?:y(?:s)?)?)?)?)?)?$/.test(lower);
 }
 
 /**

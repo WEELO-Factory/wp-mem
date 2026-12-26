@@ -588,11 +588,15 @@ if ( ! function_exists( 'wp_mem_feature_23_enqueue_editor_assets' ) ) {
 		}
 
 		$version = (string) filemtime( $script_path );
+		$deps    = array( 'wp-plugins', 'wp-element', 'wp-components', 'wp-data', 'wp-api-fetch', 'wp-i18n', 'wp-editor' );
+		if ( function_exists( 'wp_mem_register_shared_helpers_script' ) && '' !== wp_mem_register_shared_helpers_script() ) {
+			$deps[] = 'wp-mem-helpers';
+		}
 
 		wp_enqueue_script(
 			'wp-mem-feature-23',
 			WP_MEM_URL . 'assets/features/23.js',
-			array( 'wp-plugins', 'wp-element', 'wp-components', 'wp-data', 'wp-api-fetch', 'wp-i18n', 'wp-editor' ),
+			$deps,
 			$version,
 			true
 		);

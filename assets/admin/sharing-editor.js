@@ -18,9 +18,10 @@
 	let throttleTimer = null;
 	let pendingPayload = null;
 
-	function postToParent( type, data ) {
-		try {
-			window.parent.postMessage(
+	function emitSharingEvent( type, data ) {
+		const helpers = window.wpMemHelpers;
+		if ( helpers && typeof helpers.postToParent === 'function' ) {
+			helpers.postToParent(
 				{
 					source: 'wp-mem-sharing-editor',
 					type: type,
@@ -28,8 +29,6 @@
 				},
 				ORIGIN
 			);
-		} catch ( _err ) {
-			// Ignore cross-origin or detached frame errors cleanly.
 		}
 	}
 
@@ -197,7 +196,7 @@
 		}
 		const payload = pendingPayload;
 		pendingPayload = null;
-		postToParent( 'editor-state', payload );
+		emitSharingEvent( 'editor-state', payload );
 	}
 
 	function onEditorChange() {
@@ -282,7 +281,7 @@
 				const isDirty = typeof editorSelect.isEditedPostDirty === 'function'
 					? Boolean( editorSelect.isEditedPostDirty() )
 					: false;
-				postToParent( 'draft-snapshot', {
+				emitSharingEvent( 'draft-snapshot', {
 					postId: typeof editorSelect.getCurrentPostId === 'function' ? Number( editorSelect.getCurrentPostId() || 0 ) : 0,
 					title: title,
 					content: content,

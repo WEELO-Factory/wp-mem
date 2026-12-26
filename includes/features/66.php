@@ -713,17 +713,22 @@ if ( ! function_exists( 'wp_mem_mentions_enqueue_editor_assets' ) ) {
 		$script_path = $base_dir . $script_rel;
 		$version     = file_exists( $script_path ) ? (string) filemtime( $script_path ) : wp_mem_version();
 
+		$deps = array(
+			'wp-rich-text',
+			'wp-block-editor',
+			'wp-element',
+			'wp-components',
+			'wp-api-fetch',
+			'wp-i18n',
+		);
+		if ( function_exists( 'wp_mem_register_shared_helpers_script' ) && '' !== wp_mem_register_shared_helpers_script() ) {
+			$deps[] = 'wp-mem-helpers';
+		}
+
 		wp_enqueue_script(
 			'wp-mem-inline-mentions',
 			$base_url . $script_rel,
-			array(
-				'wp-rich-text',
-				'wp-block-editor',
-				'wp-element',
-				'wp-components',
-				'wp-api-fetch',
-				'wp-i18n',
-			),
+			$deps,
 			$version,
 			true
 		);

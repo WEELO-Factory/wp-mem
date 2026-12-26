@@ -4,6 +4,8 @@
  * Node-safe: no top-level DOM/window reads.
  */
 
+export { decodeBase64Bytes, triggerBinaryDownload } from './download.mjs';
+
 export const DEFAULT_MAX_SNAPSHOT_BYTES = 25 * 1024 * 1024;
 
 export const DUPLICATE_STRATEGIES = Object.freeze([
@@ -92,47 +94,4 @@ export function formatSnapshotCounts(counts) {
 		[counts.grants || 0, 'grants'],
 	];
 	return parts.map(([n, label]) => `${n} ${label}`).join(' · ');
-}
-
-/**
- * Decode a base64 string into a Uint8Array in both browser and Node environments.
- *
- * @param {string} base64
- * @returns {Uint8Array<ArrayBuffer>}
- */
-export function decodeBase64Bytes(base64) {
-	if (typeof atob === 'function') {
-		const binary = atob(base64);
-		const out = new Uint8Array(binary.length);
-		for (let i = 0; i < binary.length; i++) {
-			out[i] = binary.charCodeAt(i);
-		}
-		return out;
-	}
-	const NodeBuffer = /** @type {{ from: (data: string, encoding: string) => Uint8Array }} */ (
-		/** @type {any} */ (globalThis).Buffer
-	);
-	return Uint8Array.from(NodeBuffer.from(base64, 'base64'));
-}
-
-/**
- * Trigger an authenticated client-side download from base64-encoded binary archive bytes.
- * Never exposes a public URL on the server.
- *
- * @param {string} filename
- * @param {string} mimeType
- * @param {string} base64
- */
-export function triggerBinaryDownload(filename, mimeType, base64) {
-	const bytes = decodeBase64Bytes(base64);
-	const blob = new Blob([bytes], { type: mimeType || 'application/zip' });
-	const url = URL.createObjectURL(blob);
-	const anchor = document.createElement('a');
-	anchor.href = url;
-	anchor.download = filename || 'wp-mem-snapshot.zip';
-	anchor.style.display = 'none';
-	document.body.appendChild(anchor);
-	anchor.click();
-	anchor.remove();
-	setTimeout(() => URL.revokeObjectURL(url), 1000);
 }

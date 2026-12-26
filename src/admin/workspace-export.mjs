@@ -4,7 +4,10 @@
  * Pure exports are Node-safe (no top-level DOM/window reads).
  */
 
+import { triggerBinaryDownload } from './download.mjs';
 import { formatByteSize } from './transfer.mjs';
+
+export { triggerBinaryDownload };
 
 /**
  * Summarize a workspace export REST payload for UI presentation.
@@ -66,22 +69,4 @@ export function summarizeExportResult(result) {
 		warnings,
 		limitsReached,
 	};
-}
-
-/**
- * Trigger a browser download from a binary Blob (e.g. application/zip).
- *
- * @param {string} filename
- * @param {Blob} blob
- */
-export function triggerBinaryDownload(filename, blob) {
-	const url = URL.createObjectURL(blob);
-	const link = document.createElement('a');
-	link.href = url;
-	link.download = filename || 'workspace-export.zip';
-	link.style.display = 'none';
-	document.body.appendChild(link);
-	link.click();
-	link.remove();
-	setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
