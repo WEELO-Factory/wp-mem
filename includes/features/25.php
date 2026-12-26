@@ -208,7 +208,7 @@ if ( ! function_exists( 'wp_mem_feature_25_resolve_url_to_page_info' ) ) {
 
 		// Bare workspace hash route (#/read/{id} or #/edit/{id}).
 		if ( '#' === $url[0] ) {
-			if ( preg_match( '#^#/(?:read|edit)/([1-9]\d*)(?:$|[/?\#])#', $url, $m ) ) {
+			if ( preg_match( '~^#/(?:read|edit)/([1-9]\d*)(?:$|[/?#])~', $url, $m ) ) {
 				$pid  = absint( $m[1] );
 				$post = get_post( $pid );
 				if ( ! $post ) {
@@ -246,7 +246,7 @@ if ( ! function_exists( 'wp_mem_feature_25_resolve_url_to_page_info' ) ) {
 
 		// Same-origin workspace hash route (e.g. http://site/#/read/42 or /wp-admin/admin.php?page=wp-mem#/read/42).
 		$fragment = wp_parse_url( $full_url, PHP_URL_FRAGMENT );
-		if ( is_string( $fragment ) && preg_match( '#^/(?:read|edit)/([1-9]\d*)(?:$|[/?\#])#', $fragment, $m ) ) {
+		if ( is_string( $fragment ) && preg_match( '~^/(?:read|edit)/([1-9]\d*)(?:$|[/?#])~', $fragment, $m ) ) {
 			$pid  = absint( $m[1] );
 			$post = get_post( $pid );
 			if ( ! $post ) {

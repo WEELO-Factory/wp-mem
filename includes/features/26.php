@@ -321,12 +321,26 @@ if ( ! function_exists( 'wp_mem_feature_26_collect_targets_from_blocks' ) ) {
 				}
 			}
 
-			// Inline links inside block HTML.
+			// Inline links inside block HTML (href resolution + Gutenberg page entity attributes).
 			if ( ! empty( $block['innerHTML'] ) && is_string( $block['innerHTML'] ) ) {
 				foreach ( wp_mem_feature_26_extract_hrefs_from_html( $block['innerHTML'] ) as $href ) {
 					$resolved_id = wp_mem_feature_26_resolve_internal_url_to_page_id( $href );
 					if ( $resolved_id > 0 && $resolved_id !== $source_id ) {
 						$target_ids[ $resolved_id ] = $resolved_id;
+					}
+				}
+				if ( class_exists( 'WP_HTML_Tag_Processor' ) && false !== stripos( $block['innerHTML'], 'data-id' ) ) {
+					$processor = new WP_HTML_Tag_Processor( $block['innerHTML'] );
+					while ( $processor->next_tag( array( 'tag_name' => 'A' ) ) ) {
+						$data_type = $processor->get_attribute( 'data-type' );
+						$data_id   = $processor->get_attribute( 'data-id' );
+						if ( is_string( $data_type ) && 'page' === strtolower( trim( $data_type ) ) && is_numeric( $data_id ) ) {
+							$candidate_id = absint( $data_id );
+							if ( $candidate_id > 0 && $candidate_id !== $source_id && 'page' === get_post_type( $candidate_id )
+								&& ( ! function_exists( 'wp_mem_feature_22_is_record' ) || ! wp_mem_feature_22_is_record( $candidate_id ) ) ) {
+								$target_ids[ $candidate_id ] = $candidate_id;
+							}
+						}
 					}
 				}
 			}

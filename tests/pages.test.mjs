@@ -1,3 +1,7 @@
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
+import { test } from 'node:test';
 import { casesFor } from './support/unit.mjs';
 
 const check = casesFor('pages');
@@ -2007,3 +2011,683 @@ check(
         { pageId: 622, title: 'Shared Private Notes', path: '/ops/shared-private-notes' },
     ],
 );
+
+// #24 – Regression #491: internal, private, draft, granted, password-locked, revoked, and many inaccessible matches before a readable one
+check(
+    24,
+    'searchLinkTargets',
+    'Link target search returns readable Public, Internal, and granted pages for a site member, excludes locked/revoked/trashed pages, and finds a readable match ordered after more than 100 inaccessible matches.',
+    {
+        pages: [
+            ...Array.from({ length: 110 }, (_, i) => ({
+                id: 7000 + i,
+                title: `A${String(i).padStart(3, '0')} Scope Secret`,
+                path: `/private/a${i}`,
+                status: 'private',
+                visibility: 'private',
+                authorId: 'alice',
+                allowedUserIds: [],
+            })),
+            {
+                id: 7201,
+                title: 'Scope Internal Guide',
+                path: '/docs/scope-internal-guide',
+                status: 'private',
+                visibility: 'internal',
+                authorId: 'alice',
+                allowedUserIds: [],
+            },
+            {
+                id: 7202,
+                title: 'Scope Locked Public',
+                path: '/docs/scope-locked-public',
+                status: 'published',
+                visibility: 'public',
+                passwordProtected: true,
+                authorId: 'alice',
+                allowedUserIds: [],
+            },
+            {
+                id: 7203,
+                title: 'Scope Granted Draft',
+                path: '/docs/scope-granted-draft',
+                status: 'draft',
+                visibility: 'private',
+                authorId: 'alice',
+                grants: [{ userId: 'clara', level: 'read', revoked: false }],
+            },
+            {
+                id: 7204,
+                title: 'Scope Revoked Private',
+                path: '/docs/scope-revoked-private',
+                status: 'private',
+                visibility: 'private',
+                authorId: 'alice',
+                grants: [{ userId: 'clara', level: 'read', revoked: true }],
+            },
+            {
+                id: 7205,
+                title: 'Scope Trashed Page',
+                path: '/docs/scope-trashed-page',
+                status: 'trash',
+                visibility: 'public',
+                authorId: 'alice',
+            },
+            {
+                id: 7206,
+                title: 'Z999 Scope Public',
+                path: '/docs/z999-scope-public',
+                status: 'published',
+                visibility: 'public',
+                authorId: 'alice',
+            },
+        ],
+        query: 'Scope',
+        limit: 10,
+        viewer: { id: 'clara', role: 'reader' },
+    },
+    [
+        { id: 7203, title: 'Scope Granted Draft', path: '/docs/scope-granted-draft', status: 'draft' },
+        { id: 7201, title: 'Scope Internal Guide', path: '/docs/scope-internal-guide', status: 'private' },
+        { id: 7206, title: 'Z999 Scope Public', path: '/docs/z999-scope-public', status: 'published' },
+    ],
+);
+
+check(
+    24,
+    'searchLinkTargets',
+    'A page-only guest cannot discover Internal pages without an explicit grant.',
+    {
+        pages: [
+            {
+                id: 7301,
+                title: 'Scope Internal Guide',
+                path: '/docs/scope-internal-guide',
+                status: 'private',
+                visibility: 'internal',
+                authorId: 'alice',
+            },
+            {
+                id: 7302,
+                title: 'Scope Guest Granted',
+                path: '/docs/scope-guest-granted',
+                status: 'private',
+                visibility: 'private',
+                authorId: 'alice',
+                grants: [{ userId: 'guest-1', level: 'read', revoked: false }],
+            },
+        ],
+        query: 'Scope',
+        viewer: { id: 'guest-1', role: 'reader', accountScope: 'guest' },
+    },
+    [
+        { id: 7302, title: 'Scope Guest Granted', path: '/docs/scope-guest-granted', status: 'private' },
+    ],
+);
+
+// #25 – Regression #491: internal page references visible to site members and hidden from scoped guests
+check(
+    25,
+    'resolvePageReferences',
+    'Standalone reference to an Internal page resolves for a site member and is omitted for an ungranted page-only guest.',
+    {
+        blocks: [{ id: 'blk-int', type: 'page-link', targetPageId: 7401, label: 'Restricted page' }],
+        pages: [
+            {
+                id: 7401,
+                title: 'Internal Handbook',
+                path: '/docs/internal-handbook',
+                status: 'private',
+                visibility: 'internal',
+                authorId: 'alice',
+            },
+        ],
+        viewer: { id: 'clara', role: 'reader' },
+    },
+    [
+        {
+            blockId: 'blk-int',
+            blockType: 'page-link',
+            targetPageId: 7401,
+            label: 'Internal Handbook',
+            href: '/docs/internal-handbook',
+            tabIndex: 0,
+        },
+    ],
+);
+
+// #26 – Regression #491: Internal citing page appears in backlinks for site member and stays hidden from ungranted page-only guest
+check(
+    26,
+    'getBacklinks',
+    'Backlinks include an Internal citing page for a site member and deduplicate repeated references.',
+    {
+        targetPageId: 7501,
+        pages: [
+            {
+                id: 7501,
+                title: 'Shared Target',
+                path: '/docs/shared-target',
+                status: 'published',
+                visibility: 'public',
+                authorId: 'alice',
+                blocks: [],
+            },
+            {
+                id: 7502,
+                title: 'Internal Referrer',
+                path: '/docs/internal-referrer',
+                status: 'private',
+                visibility: 'internal',
+                authorId: 'alice',
+                blocks: [
+                    {
+                        id: 'b-1',
+                        type: 'paragraph',
+                        segments: [
+                            { type: 'link', text: 'First link', href: '/?page_id=7501' },
+                            { type: 'link', text: 'Second link', href: '/docs/shared-target' },
+                        ],
+                    },
+                ],
+            },
+        ],
+        viewer: { id: 'clara', role: 'reader' },
+    },
+    [
+        { pageId: 7502, title: 'Internal Referrer', path: '/docs/internal-referrer' },
+    ],
+);
+
+// Exercise the CLI scanner without WordPress. The Abilities tests use the core tag processor.
+function renderPrivateLinkAsVisitor(html) {
+    return execFileSync('php', ['-r', `
+        define('ABSPATH', __DIR__ . '/');
+        class WP_Post {
+            public $ID = 7, $post_type = 'page', $post_status = 'private';
+            public $post_title = 'Budget plan', $post_name = 'budget-491';
+        }
+        function get_post($id) { return 7 === $id ? new WP_Post() : null; }
+        function absint($value) { return abs((int) $value); }
+        function esc_attr($value) { return htmlspecialchars($value, ENT_QUOTES, 'UTF-8'); }
+        function esc_html__($label) { return $label; }
+        function wp_strip_all_tags($text) { return strip_tags($text); }
+        require 'includes/features/24.php';
+        echo wp_mem_feature_24_resolve_inline_links_html(stream_get_contents(STDIN), 0);
+    `], { input: html, encoding: 'utf8' });
+}
+
+test('#24 an unclosed link stops before surrounding markup and later links (#491)', () => {
+    const open = '<a title="a > b" href="/budget-491/" data-type="page" data-id="7">';
+    const masked = '<span class="wp-mem-restricted-link" aria-disabled="true">Restricted page</span>';
+    const between = '</p><!-- /wp:paragraph -->\n<p><strong>Keep this</strong> ';
+    assert.equal(
+        renderPrivateLinkAsVisitor(`<p>${open}Budget plan${between}${open}Budget plan</a></p>`),
+        `<p>${masked}${between}${masked}</p>`
+    );
+    assert.equal(renderPrivateLinkAsVisitor(`${open}Budget plan <em>Later</em>`), `${masked} <em>Later</em>`);
+    assert.equal(renderPrivateLinkAsVisitor(`${open} <strong><em>Budget plan</em></strong></p><hr>`), `${masked}</p><hr>`);
+    assert.equal(renderPrivateLinkAsVisitor(`${open}\n  Budget plan</p><hr>`), `${masked}</p><hr>`);
+    assert.equal(renderPrivateLinkAsVisitor(`${open}<img src="keep.jpg"><br>`), `${masked}<img src="keep.jpg"><br>`);
+    assert.equal(renderPrivateLinkAsVisitor(`${open}<strong>custom</strong></a>`), masked.replace('Restricted page', '<strong>custom</strong>'));
+    assert.equal(renderPrivateLinkAsVisitor(`${open}Budget plan\nLater`), `${masked}\nLater`);
+    assert.equal(renderPrivateLinkAsVisitor(`${open}Budget plan</p><hr>`), `${masked}</p><hr>`);
+});
+
+test('#24 stray inline closing tags do not truncate a restricted label (#491)', () => {
+    const open = '<a data-type="page" data-id="7">';
+    for (const label of ['</span>Budget plan', 'Bud</em>get plan', '<strong>Budget</i> plan</strong>', 'budget-</s>491']) {
+        const html = renderPrivateLinkAsVisitor(`<p>${open}${label}</p><p>Keep this</p>`);
+        assert.equal(html.replace(/<[^>]+>/g, ''), 'Restricted pageKeep this');
+    }
+});
+
+test('#24 markup kept after masking never carries private labels in attributes (#491)', () => {
+    const open = '<a data-type="page" data-id="7">';
+    const image = '<img src="keep.jpg" alt="Budget plan" title="budget-491" aria-label="Budget&#32;plan">';
+    const tail = 'Budget <em title="Budget plan" data-note="budget-491" aria-label="Budget plan">plan, more</em>';
+    const html = renderPrivateLinkAsVisitor(`<p>${open}${image}${tail}</p>`);
+    assert.doesNotMatch(html, /budget|491/i);
+    assert.match(html, /src="keep.jpg"/);
+    assert.match(html, /<em>, more<\/em>/);
+    assert.doesNotMatch(renderPrivateLinkAsVisitor(`${open}${image}</p>`), /budget|491/i);
+    const descriptive = renderPrivateLinkAsVisitor(`${open}<img src="graph.jpg" alt="Quarterly trend">Budget plan</p>`);
+    assert.match(descriptive, /alt="Quarterly trend"/);
+});
+
+test('#24 malformed UTF-8 cannot bypass restricted label recovery or shift later markup (#491)', () => {
+    const open = '<a data-type="page" data-id="7">';
+    const invalid = Buffer.from([0xff]);
+    const input = Buffer.concat([
+        Buffer.from(open + 'Budget plan '), invalid, Buffer.from(' <em>Keep</em></p><p>' + open + 'Bud'),
+        invalid, Buffer.from('get plan</p><p>' + open), invalid, Buffer.from('budget-491</p><p>Café</p>'),
+    ]);
+    const rendered = renderPrivateLinkAsVisitor(input);
+    assert.doesNotMatch(rendered, /budget|plan|491|warning/i);
+    assert.equal(rendered.match(/Restricted page/g)?.length, 3);
+    assert.ok(rendered.includes('<em>Keep</em>'));
+    assert.ok(rendered.endsWith('<p>Café</p>'));
+});
+
+test('#24 Unicode spaces delimit private titles without changing the following bytes (#491)', () => {
+    const open = '<a data-type="page" data-id="7">';
+    for (const space of ['\u2003', '\u202f', '\u3000', '\u00a0', '&emsp;', '&#x2003;']) {
+        const tail = ',' + space + 'résumé</p>';
+        const rendered = renderPrivateLinkAsVisitor(open + 'Budget' + space + 'plan' + tail);
+        assert.ok(rendered.endsWith('Restricted page</span>' + tail), rendered);
+    }
+    const mixed = Buffer.concat([Buffer.from(open + 'Bud'), Buffer.from([0xff]), Buffer.from('get\u202fplan\u2003more')]);
+    assert.ok(renderPrivateLinkAsVisitor(mixed).endsWith('Restricted page</span>\u2003more'));
+    assert.ok(renderPrivateLinkAsVisitor(open + 'Budget\u3000plan</a>').endsWith('Restricted page</span>'));
+});
+
+test('#24 recovered images distinguish relative paths and queries from unsafe schemes (#491)', () => {
+    const render = src => renderPrivateLinkAsVisitor('<a data-type="page" data-id="7"><img src="' + src + '">Budget plan');
+    for (const src of ['icons/chart:small.png', '/trend.jpg?time=10:45', '../chart:small.png', '//cdn.example:8080/a.jpg', 'HTTPS://example.org/a.jpg']) {
+        const output = render(src);
+        assert.ok(output.includes('Restricted page</span><img'), output);
+        const actual = output.match(/src="([^"]+)"/)[1];
+        const resolved = value => decodeURIComponent(new URL(value, 'https://example.org/wiki/').href);
+        assert.equal(resolved(actual), resolved(src));
+    }
+    for (const src of ['javascript:alert(1)', 'data:text/html,test', 'java&#x09;script&colon;alert(1)', '/budget-491.png']) {
+        assert.doesNotMatch(render(src), /<img/i, src);
+    }
+});
+
+function matchingPrivateAttributes(labels, values) {
+    const matches = execFileSync('php', ['-r', [
+        "define('ABSPATH', __DIR__ . '/');",
+        "require 'includes/features/24.php';",
+        '[$labels, $values] = json_decode(stream_get_contents(STDIN), true);',
+        'echo json_encode(array_map(fn($v) => wp_mem_feature_24_attribute_has_label($v, $labels), $values));',
+    ].join('\n')], { input: JSON.stringify([labels, values]), encoding: 'utf8' });
+    return JSON.parse(matches);
+}
+
+test('#24 private attribute matching checks encoded slugs and query text inside URLs (#491)', () => {
+    const values = ['chart.jpg 1x, /Budget%20plan.jpg 2x', '/?title=Budget+plan', '/caf%C3%A9.jpg', 'budget planner'];
+    assert.deepEqual(matchingPrivateAttributes(['Budget plan', 'caf%c3%a9'], values), [true, true, true, false]);
+});
+
+test('#24 literal percent escapes in titles survive URL encoding when matching attributes (#491)', () => {
+    const labels = ['Ops%2Fplan', 'Q1%20notes', 'C++', 'Budget report'];
+    const values = ['Ops%2Fplan', '/Ops%252Fplan.jpg', '/?q=Q1%2520notes', 'C%2B%2B', 'Budget+report', 'Ops%252Fplanner', 'ordinary.jpg'];
+    assert.deepEqual(matchingPrivateAttributes(labels, values), [true, true, true, true, true, false, false]);
+    assert.deepEqual(matchingPrivateAttributes(['%2F'], ['https://example.org/a.jpg', '/%252F.jpg']), [false, true]);
+});
+
+function savePrivateLinkUrls(hrefs, title = 'Read', slug = 'edit') {
+    const markup = hrefs.map(href => `<a data-type="page" data-id="7" href="${href}">pointer</a>`).join(' ');
+    const saved = execFileSync('php', ['-r', `
+        define('ABSPATH', __DIR__ . '/');
+        class WP_Post {
+            public $ID = 7, $post_type = 'page', $post_status = 'private', $post_author = 1, $post_password = '';
+            public $post_title, $post_name;
+        }
+        $target = new WP_Post();
+        [$target->post_title, $target->post_name, $markup] = json_decode(stream_get_contents(STDIN), true);
+        function get_post($id) { global $target; return 7 === $id ? $target : null; }
+        function wp_mem_feature_24_source_has_wider_audience() { return true; }
+        function wp_parse_url($url, $component = -1) { return parse_url($url, $component); }
+        function home_url($path) { return 'https://example.org' . $path; }
+        function admin_url($path) { return 'https://example.org/team/wp-admin/' . $path; }
+        function wp_make_link_relative($url) { return substr($url, strlen('https://example.org')); }
+        function add_query_arg($key, $id, $url) { return $url . '?' . $key . '=' . $id; }
+        function wp_strip_all_tags($text) { return strip_tags($text); }
+        function absint($value) { return abs((int) $value); }
+        function esc_url($url) { return $url; }
+        require 'includes/features/24.php';
+        $data = ['post_type' => 'page', 'post_status' => 'publish', 'post_content' => $markup];
+        echo wp_mem_feature_24_protect_saved_links($data, [])['post_content'];
+    `], { input: JSON.stringify([title, slug, markup]), encoding: 'utf8' });
+    return [...saved.matchAll(/href="([^"]+)"/g)].map(match => match[1]);
+}
+
+test('#24 saving a restricted page link separates workspace route syntax from its private text (#491)', () => {
+    const urls = ['#/read/7', '/wp-admin/admin.php?page=wp-mem#/edit/7', '/edit/#/read/7', '#/edit/7?title=Read', '/edit/#notes'];
+    assert.deepEqual(savePrivateLinkUrls(urls), [
+        '#/read/7', '/wp-admin/admin.php?page=wp-mem#/edit/7', '#/read/7', '#/edit/7', 'https://example.org/?page_id=7#notes',
+    ]);
+});
+
+test('#24 the configured workspace address survives title collisions in a subdirectory install (#491)', () => {
+    const relative = '/team/wp-admin/admin.php?page=wp-mem';
+    const absolute = 'https://example.org' + relative;
+    const links = [absolute + '#/read/7', relative + '#/edit/7', 'admin.php?page=wp-mem#/read/7'];
+    for (const [title, slug] of [['Page', 'other'], ['Admin', 'other'], ['Notes', 'wp-mem'], ['Team', 'team']]) {
+        assert.deepEqual(savePrivateLinkUrls(links, title, slug), links);
+    }
+    assert.deepEqual(savePrivateLinkUrls([
+        absolute + '&tab=summary&caption=Admin#/read/7?title=Admin',
+        '/private/wp-admin/admin.php?page=wp-mem#/edit/7',
+        'https://example.org/#/read/7',
+    ], 'Admin', 'example'), [
+        absolute + '&tab=summary#/read/7', '#/edit/7', 'https://example.org/#/read/7',
+    ]);
+    assert.deepEqual(savePrivateLinkUrls([
+        relative + '&caption=R&D#/read/7',
+        relative + '&caption=R%26D#/read/7',
+    ], 'R&D', 'research'), [relative + '#/read/7', relative + '#/read/7']);
+});
+
+test('#24 saved URLs mask private text crossing the path, admin selector, query and route (#491)', () => {
+    const path = '/team/wp-admin/admin.php';
+    const admin = path + '?page=wp-mem';
+    const route = '#/read/7';
+    const canonical = admin + route;
+    for (const [title, address, expected, slug = 'wp-mem'] of [
+        ['wp-mem&caption=Atlas', admin + '&caption=Atlas' + route, canonical],
+        ['wp-mem&caption=Team notes', admin + '&caption=Team+notes' + route, canonical],
+        ['caption=Atlas&page=wp-mem', path + '?caption=Atlas&page=wp-mem' + route, canonical],
+        ['&page=wp-mem', path + '?caption=Atlas&page=wp-mem' + route, canonical, 'unrelated'],
+        ['&page=wp-mem', admin + '&page=wp-mem' + route, canonical, 'unrelated'],
+        ['admin.php?caption=Atlas', path + '?caption=%41tlas&page=wp-mem' + route, canonical],
+        ['example.org/?caption=Atlas', 'https://example.org/?caption=Atlas' + route, 'https://example.org/' + route],
+        ['wp-mem&tag=Atlas', admin + '&drop=secret&tag=Atlas' + route, canonical, 'secret'],
+        ['tag=Atlas#/read/7', admin + '&tag=Atlas' + route, canonical],
+        ['read/7?tag=Atlas', canonical + '?tag=Atlas', canonical],
+        ['page_id=7#Atlas', '/private/#Atlas', 'https://example.org/?page_id=7'],
+    ]) {
+        assert.deepEqual(savePrivateLinkUrls([address], title, slug), [expected], title);
+    }
+    const harmless = admin + '&tab=summary' + route + '?view=grid';
+    const reordered = path + '?tab=summary&page=wp-mem' + route;
+    assert.deepEqual(savePrivateLinkUrls([harmless, reordered], 'Admin', 'wp-mem'), [harmless, reordered]);
+});
+
+test('#24 only the saved outer link can retain a private page destination (#491)', () => {
+    // Supply tag attributes directly. The Abilities tests exercise core's HTML parser.
+    const result = execFileSync('php', ['-r', `
+        define('ABSPATH', __DIR__ . '/');
+        class WP_Post {
+            public $ID = 7, $post_name = 'budget-491', $post_title = 'Budget plan';
+        }
+        function wp_strip_all_tags($text) { return strip_tags($text); }
+        class WP_HTML_Tag_Processor {
+            private $index = -1;
+            private $tags = [
+                ['href' => '/?page_id=7'],
+                ['href' => '/files/Budget%20plan.pdf'],
+                ['href' => 'index.php?page_id=7'],
+                ['href' => './index.php?view=full&page_id=7#notes'],
+                ['href' => '../index.php?wp_mem_page=7'],
+                ['href' => 'index.php?filter=two words&page_id=7'],
+                ['href' => 'admin.php?page=wp-mem#/read/7'],
+                ['href' => 'index.php?page_id=71'],
+                ['href' => 'https://elsewhere.example/index.php?page_id=7'],
+                ['href' => '/guide/'],
+            ];
+            function next_tag() { return isset($this->tags[++$this->index]); }
+            function get_tag() { return 'A'; }
+            function get_attribute($name) { return $this->tags[$this->index][$name] ?? null; }
+            function get_attribute_names_with_prefix($prefix) { return array_keys($this->tags[$this->index]); }
+            function remove_attribute($name) { unset($this->tags[$this->index][$name]); }
+            function get_updated_html() { return array_column($this->tags, 'href'); }
+        }
+        require 'includes/features/24.php';
+        $target = new WP_Post();
+        echo json_encode([
+            wp_mem_feature_24_protect_link_attributes('<a>', $target, true),
+            wp_mem_feature_24_protect_link_attributes('<a>', $target),
+        ]);
+    `], { encoding: 'utf8' });
+    const safe = ['index.php?page_id=71', 'https://elsewhere.example/index.php?page_id=7', '/guide/'];
+    assert.deepEqual(JSON.parse(result), [['/?page_id=7', ...safe], safe]);
+});
+
+test('#24 a bare target slug is masked while custom prose mentioning it stays readable (#491)', () => {
+    const open = '<a data-type="page" data-id="7">';
+    const rendered = renderPrivateLinkAsVisitor(`${open}BUDGET-491</a> ${open}Compare /budget-491 options</a>`);
+    assert.equal(rendered.replace(/<[^>]+>/g, ''), 'Restricted page Compare /budget-491 options');
+    assert.match(renderPrivateLinkAsVisitor(open + 'Compare index.php?page_id=7 options</a>'), /Compare index\.php\?page_id=7 options/);
+    assert.match(renderPrivateLinkAsVisitor(open + 'index.php?page_id=7</a>'), /Restricted page/);
+});
+
+test('#24 an unclosed private link masks the entire label across inline markup (#491)', () => {
+    const open = '<a data-type="page" data-id="7">';
+    const labels = [
+        '<span>Budget <em>plan</em></span>',
+        '<strong>Budget</strong> plan',
+        'Budget <strong title="a > b">plan</strong>',
+        '<em>Budget</em> <b>plan</b>',
+        '<strong>Budget plan',
+        '<span></span><!--editor marker-->Budget plan',
+        '<img src="keep.jpg" alt="">Budget plan',
+        '<br>budget-491',
+        'budget-<em>491</em>',
+        'Budget<br>plan',
+        'Budget\nplan',
+        'Bud<!--marker-->get plan',
+    ];
+    const source = labels.map(label => `<p>${open}${label} <em>Keep</em></p>`).join('');
+    const rendered = renderPrivateLinkAsVisitor(source);
+    assert.deepEqual(
+        rendered.match(/<p>.*?<\/p>/gs).map(p => p.replace(/<[^>]*>/g, '')),
+        labels.map(() => 'Restricted page Keep')
+    );
+    assert.equal(rendered.match(/<em>Keep<\/em>/g).length, labels.length);
+    assert.ok(rendered.includes('<img src="keep.jpg" alt="">'));
+    const later = renderPrivateLinkAsVisitor(`${open}<strong>Budget</strong> plan and more`);
+    assert.equal(later.replace(/<[^>]+>/g, ''), 'Restricted page and more');
+    const punctuation = renderPrivateLinkAsVisitor(`${open}<strong>Budget</strong> plan. More text`);
+    assert.equal(punctuation.replace(/<[^>]+>/g, ''), 'Restricted page. More text');
+    const crossing = renderPrivateLinkAsVisitor(`${open}Budget <em>plan, more text</em></p>`);
+    assert.ok(crossing.endsWith('Restricted page</span><em>, more text</em></p>'));
+    const prose = renderPrivateLinkAsVisitor(`${open}<em>See <strong>this</strong> note</em></p>`);
+    assert.ok(prose.endsWith('<em>See <strong>this</strong> note</em></span></p>'));
+});
+
+// #24 – Regression #491: block editor script (assets/features/24.js) mixed merge, fallback vs empty/denial, exclusions, counts, and AbortSignal
+function loadFeature24EditorScript({ sourcePostId = 42 } = {}) {
+    const source = readFileSync(new URL('../assets/features/24.js', import.meta.url), 'utf8');
+    let middleware = null;
+    const filters = {};
+    const wp = {
+        apiFetch: {
+            use(fn) {
+                middleware = fn;
+            },
+        },
+        hooks: {
+            addFilter(hook, _ns, fn) {
+                filters[hook] = fn;
+            },
+        },
+        element: {
+            createElement(tag, props, children) {
+                return { tag, props, children };
+            },
+        },
+        url: {
+            addQueryArgs(path, args) {
+                const params = new URLSearchParams();
+                for (const [k, v] of Object.entries(args || {})) {
+                    if (v !== undefined && v !== null) {
+                        params.set(k, String(v));
+                    }
+                }
+                const qs = params.toString();
+                return qs ? `${path}?${qs}` : path;
+            },
+        },
+        data: {
+            select(store) {
+                if (store === 'core/editor') {
+                    return { getCurrentPostId: () => sourcePostId };
+                }
+                return null;
+            },
+        },
+    };
+    const run = new Function('window', source);
+    run({ wp });
+    return { middleware, filters };
+}
+
+test('#24 editor middleware merges mixed pages and posts without crowding out non-page suggestions and respects exclusions and per_page (#491)', async () => {
+    const { middleware } = loadFeature24EditorScript({ sourcePostId: 99 });
+    assert.equal(typeof middleware, 'function');
+
+    const seenWorkspacePaths = [];
+    const workspacePages = Array.from({ length: 10 }, (_, i) => ({
+        id: 100 + i,
+        title: `Page ${i + 1}`,
+        url: `/?page_id=${100 + i}`,
+        status: 'private',
+        visibility: 'internal',
+        completionLabel: `Page ${i + 1}`,
+    }));
+    const coreMixed = [
+        { id: 100, title: 'Page 1', url: '/page-1/', type: 'post', subtype: 'page' },
+        { id: 501, title: 'Release Post 1', url: '/post-1/', type: 'post', subtype: 'post' },
+        { id: 502, title: 'Release Post 2', url: '/post-2/', type: 'post', subtype: 'post' },
+        { id: 503, title: 'Release Post 3', url: '/post-3/', type: 'post', subtype: 'post' },
+    ];
+
+    const results = await middleware(
+        { path: '/wp/v2/search?search=Release&per_page=10&type=post&exclude=101,502', method: 'GET' },
+        async (opts) => {
+            if (opts.path.startsWith('/wp-mem/v1/link-targets')) {
+                seenWorkspacePaths.push(opts.path);
+                return { pages: workspacePages };
+            }
+            return coreMixed;
+        }
+    );
+
+    assert.equal(seenWorkspacePaths.length, 1);
+    assert.match(seenWorkspacePaths[0], /exclude=101%2C502/);
+    assert.match(seenWorkspacePaths[0], /source_id=99/);
+    assert.equal(results.length, 10);
+    const postIds = results.filter((r) => r.subtype === 'post').map((r) => r.id);
+    const pageIds = results.filter((r) => r.subtype === 'page').map((r) => r.id);
+    assert.deepEqual(postIds, [501, 503], 'non-page post suggestions must not be crowded out and excluded post stays out');
+    assert.equal(pageIds.includes(101), false, 'excluded page ID must not appear');
+    assert.equal(pageIds.length, 8, 'remaining slots filled by workspace pages up to per_page');
+});
+
+test('#24 editor middleware distinguishes workspace failures from authoritative empty results and denials, and propagates AbortSignal (#491)', async () => {
+    const { middleware } = loadFeature24EditorScript();
+
+    const corePublicPages = [
+        { id: 201, title: 'Public Page A', url: '/public-a/', type: 'post', subtype: 'page' },
+        { id: 202, title: 'Public Page B', url: '/public-b/', type: 'post', subtype: 'page' },
+    ];
+    const coreMixed = [
+        ...corePublicPages,
+        { id: 601, title: 'Blog Post', url: '/blog-post/', type: 'post', subtype: 'post' },
+    ];
+
+    // 1. Authoritative empty workspace result (e.g. password-locked pages excluded): drops core page items in mixed and pages-only modes.
+    const mixedAuthEmpty = await middleware(
+        { path: '/wp/v2/search?search=Locked&per_page=10&type=post', method: 'GET' },
+        async (opts) => (opts.path.startsWith('/wp-mem/v1/link-targets') ? { pages: [] } : coreMixed)
+    );
+    assert.deepEqual(
+        mixedAuthEmpty.map((r) => `${r.subtype}:${r.id}`),
+        ['post:601'],
+        'authoritative empty workspace response keeps locked/denied core pages excluded'
+    );
+
+    let coreCalledForPagesOnlyOk = false;
+    const pagesOnlyAuthEmpty = await middleware(
+        { path: '/wp/v2/search?search=Locked&per_page=10&type=post&subtype=page', method: 'GET' },
+        async (opts) => {
+            if (opts.path.startsWith('/wp-mem/v1/link-targets')) {
+                return { pages: [] };
+            }
+            coreCalledForPagesOnlyOk = true;
+            return corePublicPages;
+        }
+    );
+    assert.deepEqual(pagesOnlyAuthEmpty, []);
+    assert.equal(coreCalledForPagesOnlyOk, false);
+
+    // 2. Workspace 500 failure: preserves safe core public results for BOTH mixed and pages-only searches.
+    const serverError = Object.assign(new Error('Server error'), { data: { status: 500 } });
+    const mixedFallback = await middleware(
+        { path: '/wp/v2/search?search=Public&per_page=2&type=post&exclude=202', method: 'GET' },
+        async (opts) => {
+            if (opts.path.startsWith('/wp-mem/v1/link-targets')) {
+                throw serverError;
+            }
+            return coreMixed;
+        }
+    );
+    assert.deepEqual(
+        mixedFallback.map((r) => `${r.subtype}:${r.id}`),
+        ['page:201', 'post:601'],
+        'mixed search preserves safe core public pages when workspace lookup fails'
+    );
+
+    const pagesOnlyFallback = await middleware(
+        { path: '/wp/v2/search?search=Public&per_page=1&type=post&subtype=page', method: 'GET' },
+        async (opts) => {
+            if (opts.path.startsWith('/wp-mem/v1/link-targets')) {
+                throw serverError;
+            }
+            return corePublicPages;
+        }
+    );
+    assert.deepEqual(
+        pagesOnlyFallback.map((r) => r.id),
+        [201],
+        'pages-only search falls back to safe core public pages on workspace failure respecting per_page'
+    );
+
+    // 3. Explicit 401/403 denial: respects denial without leaking core page results.
+    const deniedError = Object.assign(new Error('Forbidden'), { code: 'rest_forbidden', data: { status: 403 } });
+    const pagesOnlyDenied = await middleware(
+        { path: '/wp/v2/search?search=Public&per_page=10&type=post&subtype=page', method: 'GET' },
+        async (opts) => {
+            if (opts.path.startsWith('/wp-mem/v1/link-targets')) {
+                throw deniedError;
+            }
+            return corePublicPages;
+        }
+    );
+    assert.deepEqual(pagesOnlyDenied, [], 'explicit 403 denial does not bypass workspace checks');
+
+    const mixedDenied = await middleware(
+        { path: '/wp/v2/search?search=Public&per_page=10&type=post', method: 'GET' },
+        async (opts) => {
+            if (opts.path.startsWith('/wp-mem/v1/link-targets')) {
+                throw deniedError;
+            }
+            return coreMixed;
+        }
+    );
+    assert.deepEqual(
+        mixedDenied.map((r) => `${r.subtype}:${r.id}`),
+        ['post:601'],
+        'explicit 403 denial suppresses core pages while preserving non-page results'
+    );
+
+    // 4. AbortSignal is forwarded and AbortError propagates instead of falling back or returning [].
+    const controller = new AbortController();
+    let forwardedSignal = null;
+    controller.abort();
+    await assert.rejects(
+        () =>
+            middleware(
+                { path: '/wp/v2/search?search=Abort&per_page=10&type=post&subtype=page', method: 'GET', signal: controller.signal },
+                async (opts) => {
+                    forwardedSignal = opts.signal;
+                    const err = new Error('The operation was aborted.');
+                    err.name = 'AbortError';
+                    throw err;
+                }
+            ),
+        (err) => err && err.name === 'AbortError'
+    );
+    assert.equal(forwardedSignal, controller.signal, 'AbortSignal must be forwarded to /wp-mem/v1/link-targets');
+
+    // 5. parse: false passes straight through untouched.
+    const rawResponse = { ok: true, status: 200 };
+    const passthrough = await middleware(
+        { path: '/wp/v2/search?search=Raw&type=post', method: 'GET', parse: false },
+        async () => rawResponse
+    );
+    assert.equal(passthrough, rawResponse);
+});

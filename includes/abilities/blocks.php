@@ -335,6 +335,9 @@ function wp_mem_mcp_blocks_can_edit( array $input ): bool {
  * @return WP_Post|null
  */
 function wp_mem_mcp_blocks_get_readable_target_page( int $target_id ): ?WP_Post {
+	if ( function_exists( 'wp_mem_feature_24_get_readable_target_page' ) ) {
+		return wp_mem_feature_24_get_readable_target_page( $target_id );
+	}
 	$post = wp_mem_mcp_blocks_get_post( $target_id );
 	if ( ! $post || 'page' !== $post->post_type ) {
 		return null;
@@ -2237,6 +2240,13 @@ function wp_mem_mcp_blocks_build_table( array $head, array $body, array $foot = 
 
 /** A stored link can outlive the editor's grant and reach a wider audience. */
 function wp_mem_mcp_blocks_reference( WP_Post $target ): array {
+	if ( function_exists( 'wp_mem_feature_24_reference_target' ) ) {
+		$ref = wp_mem_feature_24_reference_target( $target, null );
+		return array(
+			'url'   => $ref['url'],
+			'label' => $ref['label'],
+		);
+	}
 	if ( 'publish' === $target->post_status && empty( $target->post_password ) ) {
 		return array( 'url' => (string) get_permalink( $target ), 'label' => wp_mem_document_safe_title( $target ) );
 	}
@@ -4662,6 +4672,30 @@ function wp_mem_mcp_blocks_exec_edit_table( array $input ) {
  * @return array<string, mixed>
  */
 function wp_mem_mcp_blocks_exec_search_link_targets( array $input ): array {
+	if ( function_exists( 'wp_mem_feature_24_search_link_targets' ) ) {
+		$shared = wp_mem_feature_24_search_link_targets(
+			array(
+				'query'         => isset( $input['query'] ) ? (string) $input['query'] : '',
+				'limit'         => isset( $input['limit'] ) ? (int) $input['limit'] : 20,
+				'excludePageId' => isset( $input['excludePageId'] ) ? absint( $input['excludePageId'] ) : 0,
+			)
+		);
+		$pages  = array();
+		foreach ( $shared['pages'] as $item ) {
+			$pages[] = array(
+				'id'     => (int) $item['id'],
+				'title'  => (string) $item['title'],
+				'url'    => (string) $item['url'],
+				'status' => (string) $item['status'],
+			);
+		}
+		return array(
+			'query' => (string) $shared['query'],
+			'count' => count( $pages ),
+			'pages' => $pages,
+		);
+	}
+
 	$query   = isset( $input['query'] ) ? trim( (string) $input['query'] ) : '';
 	$limit   = isset( $input['limit'] ) ? max( 1, min( 50, (int) $input['limit'] ) ) : 20;
 	$exclude = isset( $input['excludePageId'] ) ? absint( $input['excludePageId'] ) : 0;
@@ -4707,7 +4741,7 @@ function wp_mem_mcp_blocks_exec_search_link_targets( array $input ): array {
 		$results[] = array(
 			'id'     => (int) $readable->ID,
 			'title'  => $title,
-			'url'    => (string) get_permalink( $readable ),
+			'url'    => wp_mem_mcp_blocks_reference( $readable )['url'],
 			'status' => (string) $readable->post_status,
 		);
 

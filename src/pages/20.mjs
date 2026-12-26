@@ -30,6 +30,18 @@ export function canViewPage(page, viewer) {
         return false;
     }
 
+    const isInternal = page.visibility === 'internal' && page.status === 'private';
+    if (isInternal) {
+        if (viewerId == null) {
+            return false;
+        }
+        const isScopedGuest = viewer?.accountScope === 'guest' || role === 'guest';
+        if (isScopedGuest && !hasActiveGrant && !isAuthor) {
+            return false;
+        }
+        return true;
+    }
+
     const isPrivate = page.visibility === 'private' || page.status === 'private';
     if (isPrivate) {
         if (viewerId == null) {
