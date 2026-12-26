@@ -738,7 +738,7 @@ function wp_mem_backup_get_status(): array {
 	return array(
 		'format'           => WP_MEM_BACKUP_FORMAT,
 		'schemaVersion'    => (int) WP_MEM_BACKUP_SCHEMA_VERSION,
-		'pluginVersion'    => defined( 'WP_MEM_VERSION' ) ? WP_MEM_VERSION : '0.0.0',
+		'pluginVersion'    => wp_mem_version(),
 		'scope'            => wp_mem_backup_scope_descriptor(),
 		'limits'           => wp_mem_backup_limits(),
 		'currentCounts'    => wp_mem_backup_current_counts(),
@@ -1691,7 +1691,7 @@ function wp_mem_backup_create_snapshot( array $options = array() ) {
 			'login'       => $current_user instanceof WP_User ? (string) $current_user->user_login : '',
 			'displayName' => $current_user instanceof WP_User ? (string) $current_user->display_name : '',
 		),
-		'pluginVersion' => defined( 'WP_MEM_VERSION' ) ? WP_MEM_VERSION : '0.0.0',
+		'pluginVersion' => wp_mem_version(),
 		'wpVersion'     => function_exists( 'get_bloginfo' ) ? (string) get_bloginfo( 'version' ) : '',
 		'site'          => array(
 			'name'         => function_exists( 'get_bloginfo' ) ? (string) get_bloginfo( 'name' ) : '',

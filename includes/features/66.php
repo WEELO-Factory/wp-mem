@@ -711,7 +711,7 @@ if ( ! function_exists( 'wp_mem_mentions_enqueue_editor_assets' ) ) {
 
 		$script_rel  = 'assets/features/66.js';
 		$script_path = $base_dir . $script_rel;
-		$version     = file_exists( $script_path ) ? (string) filemtime( $script_path ) : '1.0.0';
+		$version     = file_exists( $script_path ) ? (string) filemtime( $script_path ) : wp_mem_version();
 
 		wp_enqueue_script(
 			'wp-mem-inline-mentions',
@@ -754,7 +754,7 @@ if ( ! function_exists( 'wp_mem_mentions_enqueue_frontend_assets' ) ) {
 			return;
 		}
 
-		wp_register_style( 'wp-mem-inline-mentions-front', false, array(), '1.0.0' );
+		wp_register_style( 'wp-mem-inline-mentions-front', false, array(), wp_mem_version() );
 		wp_enqueue_style( 'wp-mem-inline-mentions-front' );
 		wp_add_inline_style( 'wp-mem-inline-mentions-front', wp_mem_mentions_styles_css() );
 	}

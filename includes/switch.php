@@ -341,7 +341,7 @@ function wp_mem_switch_enqueue_native_styles() {
 		return;
 	}
 
-	$version = defined( 'WP_MEM_VERSION' ) ? WP_MEM_VERSION : '0.0.16';
+	$version = wp_mem_version();
 	$css     = '
 		#wp-admin-bar-wp-mem-return .wp-mem-return-form { display: inline; margin: 0; padding: 0; }
 		#wp-admin-bar-wp-mem-return .wp-mem-adminbar-return-btn {

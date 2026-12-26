@@ -81,7 +81,7 @@ I constructed this search example separately on the same local build at 390 × 8
 
 ## Run the team on macOS
 
-The [installed runtime and operator guide](../scripts/blue-finch/README.md) cover setup, commands and recovery. The [installer](../scripts/blue-finch/install.mjs) pins the code outside the checkout. The package is [excluded from plugin deployment](../.deployignore#L2-L6). A user [LaunchAgent](https://developer.apple.com/library/archive/documentation/MacOSX/Conceptual/BPSystemStartup/Chapters/CreatingLaunchdJobs.html) checks for work every minute. It leaves the existing WordPress cron job alone.
+The [installed runtime and operator guide](../scripts/blue-finch/README.md) cover setup, commands and recovery. The [installer](../scripts/blue-finch/install.mjs) pins the code outside the checkout. The package is [excluded from plugin deployment](../.deployignore#L6-L7). A user [LaunchAgent](https://developer.apple.com/library/archive/documentation/MacOSX/Conceptual/BPSystemStartup/Chapters/CreatingLaunchdJobs.html) checks for work every minute. It leaves the existing WordPress cron job alone.
 
 ### A visit from start to finish
 
