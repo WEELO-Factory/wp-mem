@@ -2,11 +2,16 @@
 
 ## Choose work from Todo
 
-Use the **Status** field on the [WEELO-Factory project](https://github.com/orgs/WEELO-Factory/projects/1) to decide what to work on.
+Use the **Status** field on the [WEELO-Factory project](https://github.com/orgs/WEELO-Factory/projects/1). Leave issues labeled `samwise` to Samwise.
+
+1. **Paolo moves an issue to Todo.** At the next roadmap check, review the whole **Todo** column, including previously seen cards. Start approved work without waiting for another request. Avoid duplicating active work or an existing PR. Leave unrequested **Backlog** items alone.
+2. **Paolo requests specific work.** You may create any issues needed for that request and move all issues in scope between lanes, including from **Backlog** to **Todo**, without further approval. If Paolo only asks you to file an issue, leave it in **Backlog**.
+
+For both routes, implement and test the change, push the branch and open a PR against `main`. Resolve conflicts and failing checks, then hand the PR to Paolo **ready to merge**. Stop there unless Paolo asks you to go further.
+
+Read back each board change and keep **Next step** current during implementation and review.
 
 - **Backlog** is where every new issue starts. Check for duplicates, file the issue in `WEELO-Factory/wp-mem`, add it to the project and verify its status is **Backlog**.
-- **When Paolo asks for specific work**, you may create any issues needed for that work and move them through the board as needed, including from **Backlog** to **Todo**, without asking again. Verify each status change. If Paolo only asks you to file an issue, leave it in **Backlog**.
-- **Todo** is the queue for agents. When choosing work independently, pick up issues only from **Todo**. If the queue is empty, leave the backlog alone.
 - **In Progress** is for active work. Before starting, move the issue from **Todo** to **In Progress** and verify the new status on the board. Keep it there while you work on it.
 
 ## Build on WordPress core
