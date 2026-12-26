@@ -658,13 +658,35 @@ mcp_call(
 	array(
 		'pageId'    => $metabox_page,
 		'status'    => 'verified',
-		'note'      => 'Alice original review',
+		'note'      => 'Initial note',
 		'category'  => 'guide',
-		'expiresAt' => '2026-08-02T14:00:00Z',
+		'expiresAt' => '2026-08-02T14:00:25Z',
+	)
+);
+
+// A deadline created by an agent can have seconds hidden in the editor's local minute.
+$clock_now = strtotime( '2026-08-02T14:00:15Z' );
+$submit_metabox(
+	$metabox_page,
+	array(
+		'wp_mem_wiki_review_status'      => 'verified',
+		'wp_mem_wiki_initial_status'     => 'verified',
+		'wp_mem_wiki_initial_note'       => 'Initial note',
+		'wp_mem_wiki_review_note'        => 'Alice original review',
+		'wp_mem_wiki_initial_expires_at' => '2026-08-02T10:00',
+		'wp_mem_wiki_review_expires_at'  => '2026-08-02T10:00',
 	)
 );
 $mb_orig_reviewed_at = (string) get_post_meta( $metabox_page, WP_Mem_Feature_38_Wiki::META_REVIEWED_AT, true );
 $mb_orig_token       = (string) get_post_meta( $metabox_page, WP_MEM_WIKI_META_REVIEW_TOKEN, true );
+$mb_verified         = mcp_call( 'get-document', array( 'pageId' => $metabox_page ) )['wiki'];
+mcp_assert(
+	'verified' === $mb_verified['reviewStatus']
+		&& 'Alice original review' === $mb_verified['reviewNote']
+		&& '2026-08-02T14:00:25Z' === $mb_verified['reviewExpiresAt']
+		&& strtotime( '2026-08-02T14:00:25Z' ) === wp_next_scheduled( WP_MEM_WIKI_EXPIRY_CRON_HOOK, array( $metabox_page, $mb_orig_token ) ),
+	'#38 (#499) editing a note in the final minute keeps the precise agent deadline and scheduled reminder.'
+);
 
 // Expire and deliver reminder to Alice.
 $clock_now = strtotime( '2026-08-02T15:00:00Z' );

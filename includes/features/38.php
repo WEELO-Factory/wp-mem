@@ -3167,7 +3167,7 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 						name="wp_mem_wiki_review_expires_at"
 						value="<?php echo esc_attr( $initial_expiry_input ); ?>"
 						class="widefat"
-						data-wp-mem-wiki-expiry-input
+						data-wp-mem-wiki-expiry-input="<?php echo esc_attr( (string) ( $entry['reviewExpiresAt'] ?? '' ) ); ?>"
 						<?php disabled( ! $can_review ); ?>
 					/>
 					<input type="hidden" name="wp_mem_wiki_initial_status" value="<?php echo esc_attr( $selected_box_status ); ?>" />
@@ -3238,6 +3238,18 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 				</p>
 			</div>
 			<?php
+		}
+
+		/**
+		 * Keep the original seconds and UTC offset when a classic form echoes the
+		 * displayed minute. The review write still checks that it is in the future.
+		 *
+		 * @param string $input Submitted local time, or empty for indefinite.
+		 * @param array  $state Stored verification and its site-local display value.
+		 * @return string
+		 */
+		private static function classic_expiry_value( $input, array $state ) {
+			return '' !== $input && $input === ( $state['expiresAtInput'] ?? null ) ? $state['expiresAt'] : $input;
 		}
 
 		/**
@@ -3362,7 +3374,7 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 				// Switching an already-verified (or expired-while-open) page to Needs review should
 				// succeed without forcing the editor to manually clear a prefilled expiry input,
 				// while still rejecting a freshly entered expiry on Needs review.
-				$expires_for_review = $next_expiry;
+				$expires_for_review = self::classic_expiry_value( $next_expiry, $expiry_state );
 				if ( 'needs_review' === $next_status && ( '' === $next_expiry || $next_expiry === $initial_expiry ) ) {
 					$expires_for_review = null;
 				}
@@ -3485,6 +3497,9 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 			$expires_at   = ( 'verified' === $status && isset( $_POST['expires_at'] ) )
 				? sanitize_text_field( wp_unslash( $_POST['expires_at'] ) )
 				: null;
+			if ( ! empty( $expires_at ) && function_exists( 'wp_mem_wiki_expiry_get_page_state' ) ) {
+				$expires_at = self::classic_expiry_value( $expires_at, wp_mem_wiki_expiry_get_page_state( $page_id ) );
+			}
 
 			$result = self::set_review_status( $page_id, $status, $note, 0, null, $expires_at );
 
@@ -3982,7 +3997,7 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 															type="datetime-local"
 															name="expires_at"
 															value="<?php echo esc_attr( ! empty( $item['reviewExpired'] ) ? '' : (string) ( $item['reviewExpiresAtInput'] ?? '' ) ); ?>"
-															data-wp-mem-wiki-expiry-input
+															data-wp-mem-wiki-expiry-input="<?php echo esc_attr( (string) ( $item['reviewExpiresAt'] ?? '' ) ); ?>"
 															style="max-width:190px;"
 														/>
 														<button

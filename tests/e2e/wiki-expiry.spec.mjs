@@ -22,6 +22,16 @@ function setClock(state, unixTs) {
     writeFileSync(join(state, 'wiki-clock'), String(unixTs));
 }
 
+async function saveWithMetabox(page) {
+    const saved = page.waitForResponse(
+        (res) => res.url().includes('meta-box-loader=1') && res.request().method() === 'POST',
+    );
+    await saveEditor(page);
+    // WordPress redirects the metabox POST before Gutenberg finishes saving.
+    await saved;
+    await page.waitForFunction(() => !window.wp?.data?.select('core/edit-post')?.isSavingMetaBoxes());
+}
+
 function triggerDueWikiCron(state) {
     const out = runWpPhp(
         state,
@@ -307,6 +317,69 @@ test('#499 (#38) verifies from All pages and renews an expired item in Pages I o
     await expect(homeRow).toContainText('Checked with Sam');
 });
 
+test('#499 (#38) classic review forms retain seconds in the final minute with and without JavaScript', async ({
+    browser, page, server, site,
+}) => {
+    setClock(server.state, Date.parse('2026-08-02T18:00:15Z') / 1000);
+    runWpPhp(server.state, "update_option('timezone_string', 'America/New_York');");
+    const root = await site.createPage('Procedures');
+    const id = await site.createPage('Review checklist', '', { parent: root });
+    await site.post('/wp-mem/v1/wiki/root', { root_page_id: root });
+    const deadline = '2026-08-02T18:00:25Z';
+    await site.post(`/wp-mem/v1/wiki/pages/${id}/review`, {
+        status: 'verified', note: 'Initial', category: 'guide', expires_at: deadline,
+    });
+    const index = '/wp-admin/edit.php?post_type=page&page=wp-mem-wiki';
+    const row = `[data-wp-mem-wiki-row="${id}"]`;
+    const verify = '[data-wp-mem-wiki-action="verified"]';
+    const check = async (note, expiry = deadline) => {
+        const doc = await site.api('GET', `/wp-mem/v1/document/${id}`);
+        expect(doc.wiki).toMatchObject({ reviewStatus: 'verified', reviewNote: note, reviewExpiresAt: expiry });
+    };
+
+    const noScripts = await browser.newContext({
+        baseURL: server.url, storageState: await page.context().storageState(), javaScriptEnabled: false,
+    });
+    try {
+        const classic = await noScripts.newPage();
+        await classic.goto(index);
+        const form = classic.locator(row);
+        await expect(form.locator('[name="expires_at"]')).toHaveValue('2026-08-02T14:00');
+        await form.locator('[name="note"]').fill('Without scripts');
+        await form.locator(verify).click();
+        await expect(classic).toHaveURL(/wp_mem_wiki_updated=1/);
+        await check('Without scripts');
+    } finally {
+        await noScripts.close();
+    }
+
+    await site.editor(page, id);
+    const box = page.locator('[data-wp-mem-wiki-metabox]');
+    await box.locator('#wp-mem-wiki-review-note').fill('Editor save');
+    await saveWithMetabox(page);
+    await check('Editor save');
+
+    const markVerified = async (container, note, expiry = deadline) => {
+        await container.locator('[name="note"], #wp-mem-wiki-review-note').fill(note);
+        await container.locator(verify).click();
+        if (container === box) {
+            await expect(box.locator('[data-wp-mem-wiki-feedback]')).toHaveText('Review status updated.');
+        } else {
+            await expect(container).toContainText(note);
+        }
+        await check(note, expiry);
+    };
+    await markVerified(box, 'Editor button');
+    await page.goto(index);
+    const item = page.locator(row);
+    await markVerified(item, 'Index button');
+    await markVerified(item, 'Refreshed row');
+    await item.locator('[name="expires_at"]').fill('2026-08-02T14:05');
+    await markVerified(item, 'New time', '2026-08-02T18:05:00Z');
+    await item.locator('[name="expires_at"]').fill('');
+    await markVerified(item, 'Cleared', null);
+});
+
 test('#499 (#38) respects pageOwner opt-outs, private email redaction, and denied access in Chromium', async ({
     server,
     site,
@@ -510,28 +583,17 @@ test('#499 (#38) preserves expired human review and Inbox reminder on partial me
     await expect(metaBox.locator('[data-wp-mem-wiki-review-meta]')).toContainText('Last reviewed by Alice Metabox');
     await expect(metaBox.locator('#wp-mem-wiki-review-status')).toHaveValue('expired');
 
-    const saveWithMetabox = async () => {
-        const metaBoxSaved = page.waitForResponse(
-            (res) => res.url().includes('meta-box-loader=1') && res.request().method() === 'POST',
-        );
-        await saveEditor(page);
-        await metaBoxSaved;
-        await page.waitForFunction(
-            () => !window.wp?.data?.select('core/edit-post')?.isSavingMetaBoxes(),
-        );
-    };
-
     // A section-only editor submission can omit the review control entirely.
     await metaBox.locator('#wp-mem-wiki-category').selectOption('policy');
     await metaBox.locator('#wp-mem-wiki-review-status').evaluate((field) => { field.disabled = true; });
-    await saveWithMetabox();
+    await saveWithMetabox(page);
     await site.editor(page, seeded.pageId);
     await expect(metaBox.locator('#wp-mem-wiki-category')).toHaveValue('policy');
     await expect(metaBox.locator('#wp-mem-wiki-review-status')).toHaveValue('expired');
 
     // Edit ONLY the review note without choosing Verified or Needs review, then save the page.
     await metaBox.locator('#wp-mem-wiki-review-note').fill('Note without explicit status');
-    await saveWithMetabox();
+    await saveWithMetabox(page);
 
     // Reload editor: feedback explains explicit choice is needed, Alice's review & Inbox reminder are intact.
     await site.editor(page, seeded.pageId);
@@ -546,7 +608,7 @@ test('#499 (#38) preserves expired human review and Inbox reminder on partial me
     await metaBox.locator('#wp-mem-wiki-review-status').selectOption('verified');
     await metaBox.locator('#wp-mem-wiki-review-expires-at').fill('2026-08-10T10:00');
     await metaBox.locator('#wp-mem-wiki-review-note').fill('Admin renewed via metabox');
-    await saveWithMetabox();
+    await saveWithMetabox(page);
 
     await site.editor(page, seeded.pageId);
     await expect(metaBox.locator('[data-wp-mem-wiki-status-badge]')).toHaveText('Verified');
@@ -562,7 +624,7 @@ test('#499 (#38) preserves expired human review and Inbox reminder on partial me
     // then explicit switch to Needs review (without manually clearing prefilled expiry) succeeds.
     setClock(server.state, Math.floor(Date.parse('2026-08-10T15:00:00Z') / 1000));
     await metaBox.locator('#wp-mem-wiki-review-note').fill('Stale save after deadline passed');
-    await saveWithMetabox();
+    await saveWithMetabox(page);
 
     await site.editor(page, seeded.pageId);
     await expect(metaBox.locator('[data-wp-mem-wiki-feedback]')).toContainText(/must be in the future/i);
@@ -572,7 +634,7 @@ test('#499 (#38) preserves expired human review and Inbox reminder on partial me
     // Re-verify to set up a second deadline-passed-while-open editor session, then explicitly mark Needs review.
     await metaBox.locator('#wp-mem-wiki-review-status').selectOption('verified');
     await metaBox.locator('#wp-mem-wiki-review-expires-at').fill('2026-08-20T10:00');
-    await saveWithMetabox();
+    await saveWithMetabox(page);
     await site.editor(page, seeded.pageId);
     await expect(metaBox.locator('#wp-mem-wiki-review-status')).toHaveValue('verified');
     await expect(metaBox.locator('#wp-mem-wiki-review-expires-at')).toHaveValue('2026-08-20T10:00');
@@ -580,7 +642,7 @@ test('#499 (#38) preserves expired human review and Inbox reminder on partial me
     setClock(server.state, Math.floor(Date.parse('2026-08-20T15:00:00Z') / 1000));
     await metaBox.locator('#wp-mem-wiki-review-status').selectOption('needs_review');
     await metaBox.locator('#wp-mem-wiki-review-note').fill('Manual needs review after deadline passed');
-    await saveWithMetabox();
+    await saveWithMetabox(page);
 
     await site.editor(page, seeded.pageId);
     await expect(metaBox.locator('[data-wp-mem-wiki-status-badge]')).toHaveText('Needs review');

@@ -32,6 +32,20 @@
         return '';
     }
 
+    function setExpiryInput(input, item) {
+        input.defaultValue = item.reviewExpired ? '' : item.reviewExpiresAtInput || '';
+        input.value = input.defaultValue;
+        input.setAttribute('data-wp-mem-wiki-expiry-input', item.reviewExpiresAt || '');
+    }
+
+    function expiryValue(input) {
+        // The minute shown by datetime-local can refer to two different UTC instants.
+        if (input.value && input.value === input.defaultValue) {
+            return input.getAttribute('data-wp-mem-wiki-expiry-input') || input.value;
+        }
+        return input.value;
+    }
+
     function setFeedback(container, message) {
         if (!container) {
             return;
@@ -124,8 +138,7 @@
         expiryInput.id = expiryId;
         expiryInput.type = 'datetime-local';
         expiryInput.name = 'expires_at';
-        expiryInput.value = item.reviewExpired ? '' : item.reviewExpiresAtInput || '';
-        expiryInput.setAttribute('data-wp-mem-wiki-expiry-input', '');
+        setExpiryInput(expiryInput, item);
         expiryInput.style.maxWidth = '190px';
         wrapper.appendChild(expiryInput);
 
@@ -402,10 +415,9 @@
             expiryEl.textContent = formatExpirySummary(pageData);
         }
 
-        const nextExpiryValue = pageData.reviewExpired ? '' : pageData.reviewExpiresAtInput || '';
         const expiryInput = metaBox.querySelector('#wp-mem-wiki-review-expires-at');
         if (expiryInput) {
-            expiryInput.value = nextExpiryValue;
+            setExpiryInput(expiryInput, pageData);
         }
 
         const initialStatus = metaBox.querySelector('input[name="wp_mem_wiki_initial_status"]');
@@ -417,8 +429,8 @@
             initialNote.value = pageData.reviewNote || '';
         }
         const initialExpiry = metaBox.querySelector('input[name="wp_mem_wiki_initial_expires_at"]');
-        if (initialExpiry) {
-            initialExpiry.value = nextExpiryValue;
+        if (initialExpiry && expiryInput) {
+            initialExpiry.value = expiryInput.defaultValue;
         }
     }
 
@@ -539,7 +551,7 @@
                 payload.category = categoryField.value;
             }
             if (status === 'verified' && expiryField) {
-                payload.expires_at = expiryField.value;
+                payload.expires_at = expiryValue(expiryField);
             }
         } else {
             const row = button.closest('[data-wp-mem-wiki-row]');
@@ -547,7 +559,7 @@
             const expiryInput = row ? row.querySelector('input[name="expires_at"]') : null;
             payload.note = noteInput ? noteInput.value : '';
             if (status === 'verified' && expiryInput) {
-                payload.expires_at = expiryInput.value;
+                payload.expires_at = expiryValue(expiryInput);
             }
             if (indexRoot) {
                 const rootId = Number(indexRoot.getAttribute('data-root-page-id') || 0);

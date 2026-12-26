@@ -141,6 +141,11 @@ function add_option($key, $val, $deprecated = '', $autoload = 'yes') {
 }
 function update_option($key, $val) { global $__options; $__options[$key] = $val; return true; }
 function delete_option($key) { global $__options; unset($__options[$key]); return true; }
+function wp_is_post_revision($id) { return false; }
+function wp_unslash($value) { return $value; }
+function wp_verify_nonce($nonce, $action) { return $nonce === 'valid' && $action === 'wp_mem_wiki_meta_box'; }
+function delete_transient($key) { return true; }
+function set_transient($key, $value, $ttl) { return true; }
 function get_current_blog_id() { return 1; }
 function get_current_user_id() { global $__current_user_id; return $__current_user_id; }
 function get_userdata($id) { global $__users; return $__users[(int) $id] ?? false; }
@@ -314,12 +319,46 @@ test('#38 (#499) review actions preserve notes and precise deadlines until a rev
     assert.deepEqual(wikiReviewPayload(item, 'needs_review'), { status: 'needs_review', note: item.reviewNote });
 });
 
+test('#38 (#499) note-only metabox saves retain the exact deadline through its final minute', () => {
+    const result = runPhpScenario(`
+        $__tz = 'America/New_York';
+        $__now = strtotime('2026-11-01T04:00:00Z');
+        $__users[1] = new WP_User(1, 'Reviewer', 'reviewer@example.test');
+        $__user_caps[1] = ['read' => true, 'edit_post' => true];
+        $__posts[11] = new WP_Post(['ID' => 11, 'post_title' => 'Guide']);
+        // The second 01:30 after the clocks go back is a different instant from the first.
+        WP_Mem_Feature_38_Wiki::set_review_status(11, 'verified', 'Original', 1, null, '2026-11-01T06:30:45Z');
+        $save = static function ($note, $value) use (&$__posts) {
+            $current = WP_Mem_Feature_38_Wiki::get_page_review_context($__posts[11], 1);
+            $_POST = [
+                'wp_mem_wiki_meta_box_nonce' => 'valid',
+                'wp_mem_wiki_initial_status' => 'verified',
+                'wp_mem_wiki_review_status' => 'verified',
+                'wp_mem_wiki_initial_note' => $current['reviewNote'],
+                'wp_mem_wiki_review_note' => $note,
+                'wp_mem_wiki_initial_expires_at' => $current['reviewExpiresAtInput'],
+                'wp_mem_wiki_review_expires_at' => $value,
+            ];
+            WP_Mem_Feature_38_Wiki::save_meta_box(11, $__posts[11]);
+            $after = WP_Mem_Feature_38_Wiki::get_page_review_context($__posts[11], 1);
+            return [$after['reviewNote'], $after['reviewExpiresAt'], array_keys(_get_cron_array())];
+        };
+        $before = $save('First edit', '2026-11-01T01:30');
+        $__now = strtotime('2026-11-01T06:30:44Z');
+        $last = $save('Last second', '2026-11-01T01:30');
+        $changed = $save('Later', '2026-11-01T02:05');
+        $cleared = $save('No expiry', '');
+        echo json_encode(compact('before', 'last', 'changed', 'cleared'));
+    `);
+    const exact = '2026-11-01T06:30:45Z';
+    assert.deepEqual(result.before, ['First edit', exact, [Date.parse(exact) / 1000]]);
+    assert.deepEqual(result.last, ['Last second', exact, [Date.parse(exact) / 1000]]);
+    assert.deepEqual(result.changed, ['Later', '2026-11-01T07:05:00Z', [Date.parse('2026-11-01T07:05:00Z') / 1000]]);
+    assert.deepEqual(result.cleared, ['No expiry', null, []]);
+});
+
 test('#38 (#499) saving a section without a review decision preserves an expired verification', () => {
     const result = runPhpScenario(`
-        function wp_is_post_revision($id) { return false; }
-        function wp_unslash($value) { return $value; }
-        function wp_verify_nonce($nonce, $action) { return $nonce === 'valid' && $action === 'wp_mem_wiki_meta_box'; }
-        function delete_transient($key) { return true; }
         $__now = strtotime('2026-07-01T10:00:00Z');
         $__users[1] = new WP_User(1, 'Reviewer', 'reviewer@example.test');
         $__user_caps[1] = ['read' => true, 'edit_post' => true];
