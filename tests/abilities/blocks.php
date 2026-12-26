@@ -1305,6 +1305,25 @@ mcp_assert( str_contains( $reader_attr_doc['html'], 'Compare /budget-491 options
 wp_set_current_user( 1 );
 $rendered_gt_allowed = wp_mem_feature_24_resolve_inline_links_html( $raw_gt_html, 1 );
 mcp_assert( str_contains( $rendered_gt_allowed, 'Budget 491 Secret' ) && str_contains( $rendered_gt_allowed, 'title="a > b"' ) && str_contains( $rendered_gt_allowed, 'Compare /budget-491 options' ), '#491 render preserves attributes and live links for authorized viewer' );
+
+// An unclosed link must not consume later blocks or prevent checking the next link.
+$open_491  = sprintf( '<a href="/budget-491/" data-type="page" data-id="%d">', $attr_target );
+$raw_491   = '<p>' . $open_491 . 'Budget 491 Secret</p><p><strong>Keep me</strong> ' . $open_491 . 'budget-491</a></p>';
+$edge_491  = $blocks_make_page( 'Unclosed private link', '<!-- wp:html -->' . $raw_491 . '<!-- /wp:html -->' );
+$saved_491 = get_post( $edge_491 )->post_content;
+mcp_assert( str_contains( $saved_491, 'Restricted page</a></p><p><strong>Keep me</strong>' ), '#491 save closes an unclosed private link before the next paragraph' );
+mcp_assert( ! str_contains( $saved_491, 'budget-491' ) && 2 === substr_count( $saved_491, 'Restricted page</a>' ), '#491 save masks a later bare slug and both paths' );
+$admin_edge_491 = mcp_call( 'get-document', array( 'pageId' => $edge_491 ) );
+mcp_assert( 2 === substr_count( $admin_edge_491['html'], 'Budget 491 Secret</a>' ), '#491 authorized reader sees both live link titles' );
+
+wp_set_current_user( 3 );
+// Direct rendering also covers older content saved before the visibility change.
+$denied_491 = wp_mem_feature_24_resolve_inline_links_html( $raw_491, 3 );
+mcp_assert( ! str_contains( $denied_491, 'budget-491' ) && ! str_contains( $denied_491, 'Budget 491 Secret' ) && 2 === substr_count( $denied_491, 'Restricted page</span>' ), '#491 render independently masks unclosed title and later bare slug' );
+$formatted_491 = wp_mem_feature_24_resolve_inline_links_html( $open_491 . '<strong title="a > b">budget-491</strong></p><hr>', 3 );
+mcp_assert( ! str_contains( $formatted_491, 'budget-491' ) && str_ends_with( $formatted_491, 'Restricted page</span></p><hr>' ), '#491 unclosed formatted label stays masked without swallowing later markup' );
+$reader_edge_491 = mcp_call( 'get-document', array( 'pageId' => $edge_491 ) );
+mcp_assert( ! str_contains( $reader_edge_491['html'], 'href=' ) && str_contains( $reader_edge_491['html'], 'Restricted page</span></p><p><strong>Keep me</strong>' ), '#491 denied reader retains the next paragraph without a link' );
 remove_filter( 'page_link', $attr_pretty_filter, 10 );
 
 wp_set_current_user( 1 );

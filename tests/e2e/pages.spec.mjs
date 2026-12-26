@@ -1358,6 +1358,38 @@ test('#24 enforces workspace read checks, wider-audience label/path protection, 
     }
 });
 
+test('#24 an unclosed private link preserves the next block and masks bare slugs for readers (#491)', async ({ site, page }) => {
+    const target = await site.createPage('Confidential figures', paragraphBlock('Private notes'), {
+        status: 'private',
+        slug: 'figures-491',
+    });
+    const open = `<a href="/figures-491/" data-type="page" data-id="${target}">`;
+    const middle = paragraphBlock('<strong>Keep this paragraph</strong>');
+    const source = await site.createPage('Public figures index', [
+        paragraphBlock(`${open}Confidential figures`),
+        middle,
+        paragraphBlock(`${open}figures-491</a> and ${open}custom pointer</a>`),
+    ].join('\n'));
+
+    const saved = await site.api('GET', `/wp/v2/pages/${source}?context=edit`);
+    expect(saved.content.raw).toContain('<p><strong>Keep this paragraph</strong></p>');
+    expect(saved.content.raw).toContain('Restricted page</a></p>');
+    expect(saved.content.raw).not.toContain('Confidential figures');
+    expect(saved.content.raw).not.toContain('figures-491');
+
+    await site.open(page, `read/${source}`);
+    const adminBody = page.locator('.wm-doc-body');
+    await expect(adminBody.getByRole('link', { name: 'Confidential figures' })).toHaveCount(2);
+    await expect(adminBody.getByRole('link', { name: 'custom pointer' })).toBeVisible();
+    await expect(adminBody.locator('p > strong')).toHaveText('Keep this paragraph');
+
+    const reader = await site.login('reader');
+    await site.open(reader, `read/${source}`);
+    const body = reader.locator('.wm-doc-body');
+    await expect(body.locator('p')).toHaveText(['Restricted page', 'Keep this paragraph', 'Restricted page and custom pointer']);
+    await expect(body.getByRole('link')).toHaveCount(0);
+});
+
 // ============================================================================
 // #25 — Standalone page references in a document
 // ============================================================================

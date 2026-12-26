@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { casesFor } from './support/unit.mjs';
@@ -2197,6 +2198,46 @@ check(
         { pageId: 7502, title: 'Internal Referrer', path: '/docs/internal-referrer' },
     ],
 );
+
+// Exercise the CLI scanner without WordPress. The Abilities tests use the core tag processor.
+function renderPrivateLinkAsVisitor(html) {
+    return execFileSync('php', ['-r', `
+        define('ABSPATH', __DIR__ . '/');
+        class WP_Post {
+            public $ID = 7, $post_type = 'page', $post_status = 'private';
+            public $post_title = 'Budget plan', $post_name = 'budget-491';
+        }
+        function get_post($id) { return 7 === $id ? new WP_Post() : null; }
+        function absint($value) { return abs((int) $value); }
+        function esc_html__($label) { return $label; }
+        function wp_strip_all_tags($text) { return strip_tags($text); }
+        require 'includes/features/24.php';
+        echo wp_mem_feature_24_resolve_inline_links_html(stream_get_contents(STDIN), 0);
+    `], { input: html, encoding: 'utf8' });
+}
+
+test('#24 an unclosed link stops before surrounding markup and later links (#491)', () => {
+    const open = '<a title="a > b" href="/budget-491/" data-type="page" data-id="7">';
+    const masked = '<span class="wp-mem-restricted-link" aria-disabled="true">Restricted page</span>';
+    const between = '</p><!-- /wp:paragraph -->\n<p><strong>Keep this</strong> ';
+    assert.equal(
+        renderPrivateLinkAsVisitor(`<p>${open}Budget plan${between}${open}Budget plan</a></p>`),
+        `<p>${masked}${between}${masked}</p>`
+    );
+    assert.equal(renderPrivateLinkAsVisitor(`${open}Budget plan <em>Later</em>`), `${masked} <em>Later</em>`);
+    assert.equal(renderPrivateLinkAsVisitor(`${open} <strong><em>Budget plan</em></strong></p><hr>`), `${masked}</p><hr>`);
+    assert.equal(renderPrivateLinkAsVisitor(`${open}\n  Budget plan</p><hr>`), `${masked}</p><hr>`);
+    assert.equal(renderPrivateLinkAsVisitor(`${open}<img src="keep.jpg"><br>`), `${masked}<img src="keep.jpg"><br>`);
+    assert.equal(renderPrivateLinkAsVisitor(`${open}<strong>custom</strong></a>`), masked.replace('Restricted page', '<strong>custom</strong>'));
+    assert.equal(renderPrivateLinkAsVisitor(`${open}Budget plan\nLater`), `${masked}\nLater`);
+    assert.equal(renderPrivateLinkAsVisitor(`${open}Budget plan</p><hr>`), `${masked}</p><hr>`);
+});
+
+test('#24 a bare target slug is masked while custom prose mentioning it stays readable (#491)', () => {
+    const open = '<a data-type="page" data-id="7">';
+    const rendered = renderPrivateLinkAsVisitor(`${open}BUDGET-491</a> ${open}Compare /budget-491 options</a>`);
+    assert.equal(rendered.replace(/<[^>]+>/g, ''), 'Restricted page Compare /budget-491 options');
+});
 
 // #24 – Regression #491: block editor script (assets/features/24.js) mixed merge, fallback vs empty/denial, exclusions, counts, and AbortSignal
 function loadFeature24EditorScript({ sourcePostId = 42 } = {}) {

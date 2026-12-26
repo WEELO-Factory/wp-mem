@@ -52,10 +52,9 @@ if ( class_exists( 'WP_HTML_Tag_Processor' ) && ! class_exists( 'WP_Mem_Feature_
 		 * @return array<int, array{open_start:int,open_end:int,close_start:int,close_end:int,attrs:array<string,string>}>
 		 */
 		public function collect_anchors() {
-			$anchors             = array();
-			$backlinks_depth     = 0;
-			$open_anchor         = null;
-			$html_length         = strlen( $this->html );
+			$anchors         = array();
+			$backlinks_depth = 0;
+			$open_anchor     = null;
 
 			while ( $this->next_tag( array( 'tag_closers' => 'visit' ) ) ) {
 				$tag       = strtoupper( (string) $this->get_tag() );
@@ -72,7 +71,7 @@ if ( class_exists( 'WP_HTML_Tag_Processor' ) && ! class_exists( 'WP_Mem_Feature_
 					continue;
 				}
 
-				if ( $backlinks_depth > 0 || 'A' !== $tag ) {
+				if ( $backlinks_depth > 0 || ( 'A' !== $tag && null === $open_anchor ) ) {
 					continue;
 				}
 
@@ -80,13 +79,14 @@ if ( class_exists( 'WP_HTML_Tag_Processor' ) && ! class_exists( 'WP_Mem_Feature_
 				if ( null === $span ) {
 					continue;
 				}
+				if ( 'A' !== $tag ) {
+					wp_mem_feature_24_track_label_wrapper( $this->html, $open_anchor, strtolower( $tag ), $is_closer, $span['start'], $span['start'] + $span['length'] );
+					continue;
+				}
 
 				if ( ! $is_closer ) {
-					// If an earlier <a> was malformed/unclosed, close it before this new <a>.
 					if ( null !== $open_anchor ) {
-						$open_anchor['close_start'] = $span['start'];
-						$open_anchor['close_end']   = $span['start'];
-						$anchors[]                  = $open_anchor;
+						$anchors[] = wp_mem_feature_24_unclosed_anchor( $this->html, $open_anchor );
 					}
 
 					$attrs = array();
@@ -98,11 +98,9 @@ if ( class_exists( 'WP_HTML_Tag_Processor' ) && ! class_exists( 'WP_Mem_Feature_
 					}
 
 					$open_anchor = array(
-						'open_start'  => $span['start'],
-						'open_end'    => $span['start'] + $span['length'],
-						'close_start' => $html_length,
-						'close_end'   => $html_length,
-						'attrs'       => $attrs,
+						'open_start' => $span['start'],
+						'open_end'   => $span['start'] + $span['length'],
+						'attrs'      => $attrs,
 					);
 				} elseif ( null !== $open_anchor ) {
 					$open_anchor['close_start'] = $span['start'];
@@ -113,9 +111,7 @@ if ( class_exists( 'WP_HTML_Tag_Processor' ) && ! class_exists( 'WP_Mem_Feature_
 			}
 
 			if ( null !== $open_anchor ) {
-				$open_anchor['close_start'] = $html_length;
-				$open_anchor['close_end']   = $html_length;
-				$anchors[]                  = $open_anchor;
+				$anchors[] = wp_mem_feature_24_unclosed_anchor( $this->html, $open_anchor );
 			}
 
 			return $anchors;
@@ -532,6 +528,61 @@ if ( ! function_exists( 'wp_mem_feature_24_parse_anchor_attrs' ) ) {
 	}
 }
 
+if ( ! function_exists( 'wp_mem_feature_24_track_label_wrapper' ) ) {
+	/**
+	 * Remember a label wrapped in inline formatting, e.g. <a><strong>Title</strong>.
+	 * Use the scanner's tag spans so quoted attributes do not affect the boundary.
+	 * An explicit </a> always takes precedence over this recovery hint.
+	 *
+	 * @param string $html      Original HTML.
+	 * @param array  $anchor    Currently open anchor.
+	 * @param string $tag       Lowercase tag name.
+	 * @param bool   $is_closer Whether the tag closes an element.
+	 * @param int    $start     Tag start offset.
+	 * @param int    $end       Offset immediately after the tag.
+	 */
+	function wp_mem_feature_24_track_label_wrapper( $html, &$anchor, $tag, $is_closer, $start, $end ) {
+		$previous = $anchor['wrapper_end'] ?? $anchor['open_end'];
+		if ( ! $is_closer && $start === $previous + strspn( $html, " \t\r\n", $previous )
+			&& in_array( $tag, array( 'strong', 'b', 'em', 'i', 'u', 's', 'span', 'code', 'mark', 'small', 'sub', 'sup', 'del', 'ins' ), true ) ) {
+			$anchor['wrappers'][]  = $tag;
+			$anchor['wrapper_end'] = $end;
+			return;
+		}
+
+		if ( $is_closer && ! empty( $anchor['wrappers'] ) && $tag === array_pop( $anchor['wrappers'] ) ) {
+			if ( ! empty( $anchor['wrappers'] ) ) {
+				return;
+			}
+			$anchor['label_end'] = $end;
+		}
+		unset( $anchor['wrappers'], $anchor['wrapper_end'] );
+	}
+}
+
+if ( ! function_exists( 'wp_mem_feature_24_unclosed_anchor' ) ) {
+	/**
+	 * Recover only the adjacent label when another link or EOF arrives before </a>.
+	 * Keep trailing whitespace, block delimiters and later markup outside the rewrite.
+	 *
+	 * @param string $html   Original HTML.
+	 * @param array  $anchor Opening tag span and attributes.
+	 * @return array Anchor with a zero-width closing span.
+	 */
+	function wp_mem_feature_24_unclosed_anchor( $html, $anchor ) {
+		$end = $anchor['label_end'] ?? null;
+		if ( null === $end ) {
+			$start  = $anchor['open_end'] + strspn( $html, " \t\r\n", $anchor['open_end'] );
+			$length = strcspn( $html, "<\r\n", $start );
+			$end    = $length ? $start + strlen( rtrim( substr( $html, $start, $length ) ) ) : $anchor['open_end'];
+		}
+
+		$anchor['close_start'] = $end;
+		$anchor['close_end']   = $end;
+		return $anchor;
+	}
+}
+
 if ( ! function_exists( 'wp_mem_feature_24_scan_anchors_fallback' ) ) {
 	/**
 	 * Quote-aware HTML anchor scanner fallback when WP_HTML_Tag_Processor is unavailable.
@@ -604,22 +655,24 @@ if ( ! function_exists( 'wp_mem_feature_24_scan_anchors_fallback' ) ) {
 					continue;
 				}
 
-				if ( $backlinks_depth > 0 || 'a' !== $tag_name ) {
+				if ( $backlinks_depth > 0 ) {
+					continue;
+				}
+				if ( 'a' !== $tag_name ) {
+					if ( null !== $open_anchor ) {
+						wp_mem_feature_24_track_label_wrapper( $html, $open_anchor, $tag_name, $is_closer, $lt, $tag_end );
+					}
 					continue;
 				}
 
 				if ( ! $is_closer ) {
 					if ( null !== $open_anchor ) {
-						$open_anchor['close_start'] = $lt;
-						$open_anchor['close_end']   = $lt;
-						$anchors[]                  = $open_anchor;
+						$anchors[] = wp_mem_feature_24_unclosed_anchor( $html, $open_anchor );
 					}
 					$open_anchor = array(
-						'open_start'  => $lt,
-						'open_end'    => $tag_end,
-						'close_start' => $len,
-						'close_end'   => $len,
-						'attrs'       => wp_mem_feature_24_parse_anchor_attrs( $attr_raw ),
+						'open_start' => $lt,
+						'open_end'   => $tag_end,
+						'attrs'      => wp_mem_feature_24_parse_anchor_attrs( $attr_raw ),
 					);
 				} elseif ( null !== $open_anchor ) {
 					$open_anchor['close_start'] = $lt;
@@ -631,9 +684,7 @@ if ( ! function_exists( 'wp_mem_feature_24_scan_anchors_fallback' ) ) {
 		}
 
 		if ( null !== $open_anchor ) {
-			$open_anchor['close_start'] = $len;
-			$open_anchor['close_end']   = $len;
-			$anchors[]                  = $open_anchor;
+			$anchors[] = wp_mem_feature_24_unclosed_anchor( $html, $open_anchor );
 		}
 
 		return $anchors;
@@ -774,7 +825,7 @@ if ( ! function_exists( 'wp_mem_feature_24_resolve_anchor_target' ) ) {
 if ( ! function_exists( 'wp_mem_feature_24_is_generated_label' ) ) {
 	/**
 	 * Check whether an inline link's visible text matches a generated target label
-	 * (the target's current title, a recorded previous title, "Restricted page", or a
+	 * (the target's current title, slug, a recorded previous title, "Restricted page", or a
 	 * bare URL/path resolving directly to the target) as opposed to deliberate custom
 	 * author prose (including custom labels that merely mention `/slug`).
 	 *
@@ -806,6 +857,11 @@ if ( ! function_exists( 'wp_mem_feature_24_is_generated_label' ) ) {
 
 		if ( ! ( $target instanceof WP_Post ) ) {
 			return false;
+		}
+
+		$slug = trim( (string) $target->post_name );
+		if ( '' !== $slug && 0 === strcasecmp( $plain_label, $slug ) ) {
+			return true;
 		}
 
 		$clean_title = function_exists( 'wp_mem_feature_25_clean_title' )
