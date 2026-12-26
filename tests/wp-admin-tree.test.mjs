@@ -6,6 +6,7 @@ import { createWorkspace } from '../src/admin/boot.mjs';
 import {
     classifySidebarSection,
     disclosureKeyAction,
+    emptyDraftLabel,
     favoriteRows,
     hasEffectiveSharing,
     pageRowParts,
@@ -33,6 +34,146 @@ test('#32 Home and Recent keep the full title separate from the sharing suffix (
     assert.deepEqual(pageRowParts({ title: '', status: 'publish' }, { recent: true }), {
         title: '(Untitled)', suffix: '',
     });
+});
+
+test('#32 Home Pages and Recently visited identify empty drafts without dropping sharing status (#453, #456)', () => {
+    const title = 'Venue delivery follow-up · ' + 'Monday'.repeat(16);
+    const emptyUnshared = { title, status: 'draft', hasShares: false, isEmptyDraft: true };
+    const emptyShared = { title, status: 'draft', hasShares: true, isEmptyDraft: true };
+    const populatedDraft = { title, status: 'draft', hasShares: false, isEmptyDraft: false };
+
+    assert.equal(emptyDraftLabel(emptyUnshared), 'Empty draft');
+    assert.equal(emptyDraftLabel(populatedDraft), '');
+    assert.equal(emptyDraftLabel({ title, status: 'publish', isEmptyDraft: true }), '');
+    assert.equal(emptyDraftLabel({ title, status: 'private', isEmptyDraft: true }), '');
+    assert.equal(emptyDraftLabel({ title, postType: 'wp_mem_record', status: 'draft', isEmptyDraft: true }), '');
+
+    // Sidebar Personal/Shared stays title-only; Sidebar Recent keeps only sharing status for narrow width.
+    assert.deepEqual(pageRowParts(emptyUnshared), { title, suffix: '' });
+    assert.deepEqual(pageRowParts(emptyUnshared, { recent: true }), { title, suffix: ' · Not shared' });
+
+    // Home Pages shows Empty draft only on empty drafts.
+    assert.deepEqual(pageRowParts(emptyUnshared, { emptyDraft: true }), { title, suffix: ' · Empty draft' });
+    assert.deepEqual(pageRowParts(emptyShared, { emptyDraft: true }), { title, suffix: ' · Empty draft' });
+    assert.deepEqual(pageRowParts(populatedDraft, { emptyDraft: true }), { title, suffix: '' });
+    assert.deepEqual(pageRowParts({ title, status: 'publish', isEmptyDraft: false }, { emptyDraft: true }), { title, suffix: '' });
+
+    // Home Recently visited and recentPageLabel combine Empty draft with sharing status while preserving full title.
+    assert.deepEqual(pageRowParts(emptyUnshared, { recent: true, emptyDraft: true }), {
+        title, suffix: ' · Empty draft · Not shared',
+    });
+    assert.deepEqual(pageRowParts(emptyShared, { recent: true, emptyDraft: true }), {
+        title, suffix: ' · Empty draft · Shared',
+    });
+    assert.deepEqual(pageRowParts(populatedDraft, { recent: true, emptyDraft: true }), {
+        title, suffix: ' · Not shared',
+    });
+    assert.deepEqual(pageRowParts({ title: '', status: 'draft', hasShares: false, isEmptyDraft: true }, { recent: true, emptyDraft: true }), {
+        title: '(Untitled)', suffix: ' · Empty draft · Not shared',
+    });
+    assert.equal(recentPageLabel(emptyUnshared), title + ' · Empty draft · Not shared');
+    assert.equal(recentPageLabel(emptyShared), title + ' · Empty draft · Shared');
+    assert.equal(recentPageLabel({ title, status: 'private', visibility: 'internal', hasShares: false, isEmptyDraft: false }), title + ' · Internal');
+
+    const controls = recentPageControls([
+        { id: 13, title: 'Handoff', status: 'draft', hasShares: true, isEmptyDraft: true },
+        { id: 14, title: 'Handoff', status: 'draft', hasShares: true, isEmptyDraft: false },
+    ], () => {});
+    assert.deepEqual(controls.map(item => item.title), ['Handoff · Empty draft · Shared', 'Handoff · Shared']);
+});
+
+test('#32 server tree pages and recents reuse #446 emptiness logic across empty, media, non-draft, record and denied cases (#453, #456)', () => {
+    const commandsFile = fileURLToPath(new URL('../includes/commands.php', import.meta.url));
+    const result = runPhp('../includes/tree.php', `
+        require ${JSON.stringify(commandsFile)};
+        class WP_Post {
+            public $ID;
+            public $post_type;
+            public $post_title;
+            public $post_status;
+            public $post_content = '';
+            public $post_author = 1;
+            public $post_password = '';
+            public $post_parent = 0;
+            public $menu_order = 0;
+            public function __construct(array $props) {
+                foreach ($props as $k => $v) {
+                    $this->$k = $v;
+                }
+            }
+        }
+        define('WP_MEM_DOCUMENT_TYPES', ['page', 'post', 'wp_mem_record']);
+        function wp_strip_all_tags($text) { return strip_tags((string) $text); }
+        function get_post_meta($id, $key, $single = false) { return ''; }
+        function apply_filters($name, $value) { return $value; }
+        function wp_mem_permissions_record_db_id($id) {
+            return $GLOBALS['input']['recordIds'][$id] ?? 0;
+        }
+        function wp_mem_permissions_filter_blocks_for_viewer($content, $user_id = 0, $document = null) {
+            // Simulate stripping a private media block for reader (user 3) while keeping it for author (user 1).
+            if ((int) $user_id === 3 && str_contains($content, 'data-private-att="99"')) {
+                return '';
+            }
+            return $content;
+        }
+        function user_can() { return false; }
+
+        $readable = [];
+        $documents = [];
+        $docIds = [];
+        foreach ($input['posts'] as $entry) {
+            $post = new WP_Post($entry);
+            $readable[$post->ID] = $post;
+            if ($post->post_type !== 'wp_mem_record') {
+                $documents[] = $post;
+                if ($post->post_type === 'page') {
+                    $docIds[$post->ID] = true;
+                }
+            }
+        }
+        $visits = array_map(fn($id, $i) => ['id' => $id, 'visitedAt' => 100 - $i], $input['visitIds'], array_keys($input['visitIds']));
+
+        $authorPages = wp_mem_tree_serialize_pages($documents, $docIds, 1);
+        $authorRecents = wp_mem_tree_resolve_recents($visits, $readable, 1);
+        $readerPages = wp_mem_tree_serialize_pages($documents, $docIds, 3);
+        $readerRecents = wp_mem_tree_resolve_recents($visits, $readable, 3);
+
+        echo json_encode([
+            'authorPages' => array_column($authorPages, 'isEmptyDraft', 'id'),
+            'authorRecents' => array_column($authorRecents['items'], 'isEmptyDraft', 'id'),
+            'authorStoredIds' => array_column($authorRecents['stored'], 'id'),
+            'readerPages' => array_column($readerPages, 'isEmptyDraft', 'id'),
+            'readerRecents' => array_column($readerRecents['items'], 'isEmptyDraft', 'id'),
+        ], JSON_THROW_ON_ERROR);
+    `, {
+        recordIds: { 10: 500 },
+        visitIds: [999, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11],
+        posts: [
+            { ID: 1, post_type: 'page', post_title: 'Blank draft', post_status: 'draft', post_content: '' },
+            { ID: 2, post_type: 'page', post_title: 'Empty paragraph draft', post_status: 'draft', post_content: '<!-- wp:paragraph --><p>&nbsp;<br></p><!-- /wp:paragraph -->' },
+            { ID: 3, post_type: 'page', post_title: 'Populated draft', post_status: 'draft', post_content: '<p>Working instructions.</p>' },
+            { ID: 4, post_type: 'page', post_title: 'Media draft', post_status: 'draft', post_content: '<img src="/diagram.png" alt="">' },
+            { ID: 5, post_type: 'page', post_title: 'Dynamic block draft', post_status: 'draft', post_content: '<!-- wp:wp-mem/database {"id":5} /-->' },
+            { ID: 6, post_type: 'page', post_title: 'Restricted media draft', post_status: 'draft', post_content: '<!-- wp:image {"id":99} --><figure data-private-att="99"><img src="/secret.png" alt=""></figure><!-- /wp:image -->' },
+            { ID: 7, post_type: 'page', post_title: 'Empty published', post_status: 'publish', post_content: '' },
+            { ID: 8, post_type: 'page', post_title: 'Empty private', post_status: 'private', post_content: '' },
+            { ID: 9, post_type: 'post', post_title: 'Empty post draft', post_status: 'draft', post_content: '  \n\t ' },
+            { ID: 10, post_type: 'wp_mem_record', post_title: 'Draft record', post_status: 'draft', post_content: '' },
+            { ID: 11, post_type: 'page', post_title: 'Pending empty', post_status: 'pending', post_content: '' },
+        ],
+    });
+
+    // Denied ID 999 is dropped before returning any status.
+    assert.equal(result.authorStoredIds.includes(999), false);
+    assert.deepEqual(result.authorPages, {
+        1: true, 2: true, 3: false, 4: false, 5: false, 6: false, 7: false, 8: false, 9: true, 11: false,
+    });
+    assert.deepEqual(result.authorRecents, {
+        1: true, 2: true, 3: false, 4: false, 5: false, 6: false, 7: false, 8: false, 9: true, 10: false, 11: false,
+    });
+    // Viewer 3 cannot see restricted attachment 99, so draft 6 evaluates as empty without leaking the attachment.
+    assert.equal(result.readerPages[6], true);
+    assert.equal(result.readerRecents[6], true);
 });
 
 test('#32 draft sharing reflects active grants and links independently of the viewer’s sidebar section (#444, #445)', () => {

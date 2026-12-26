@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from '@wordpress/element';
+import { useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from '@wordpress/element';
 import {
     Button,
     Card,
@@ -15,8 +15,10 @@ import {
     RadioControl,
     SearchControl,
     SelectControl,
+    Spinner,
     TextControl,
     TextareaControl,
+    __experimentalTruncate as Truncate,
 } from '@wordpress/components';
 import { chevronDown, closeSmall } from '@wordpress/icons';
 import { recentPageControls } from './tree.mjs';
@@ -32,6 +34,8 @@ import {
     canSaveCapture,
     captureMatchQuery,
     captureSubmitLabel,
+    commandPaletteResultLabel,
+    createWorkspaceSearchState,
     filterCommands,
     hasTaskDraftContent,
     inboxNavigation,
@@ -40,10 +44,11 @@ import {
     formatFollowUpMeta,
     inboxFollowUpTarget,
     isEditableTarget,
-    normalizeSearchFilters,
     noteGuidance,
-    searchDateRangeError,
+    reduceWorkspaceSearch,
     searchResultNavigation,
+    searchResultRowParts,
+    searchStatusMessage,
     shortcut,
     taskGuidance,
 } from './commands.mjs';
@@ -120,7 +125,7 @@ export function CoreCommands() {
                     isLoading: !!term && request.pending,
                     commands: (request.data?.results || []).map((result) => ({
                         name: 'wp-mem/' + result.id,
-                        label: result.title + ' · ' + (result.isEmptyDraft ? 'Empty draft' : result.type),
+                        label: commandPaletteResultLabel(result),
                         keywords: [term],
                         category: 'view',
                         callback({ close }) {
@@ -898,79 +903,59 @@ function CaptureDestination({
 }
 
 function Search() {
-    const { app, close, open, tree, collections, workspaceEmpty } = useWorkspace();
-    const [q, setQuery] = useState('');
-    const [filters, set] = useState({});
+    const { app, close, open, collections, workspaceEmpty } = useWorkspace();
+    const [state, dispatch] = useReducer(reduceWorkspaceSearch, undefined, createWorkspaceSearchState);
     const [filtersOpen, setFiltersOpen] = useState(false);
-    const [offset, setOffset] = useState(0);
-    const [loaded, setLoaded] = useState([]);
-    const [total, setTotal] = useState(0);
-    const [hasMore, setHasMore] = useState(false);
-    const search = (value) => {
-        setOffset(0);
-        setLoaded([]);
-        setQuery(value);
-    };
-    const change = (key) => (value) => {
-        setOffset(0);
-        setLoaded([]);
-        set((previous) => ({ ...previous, [key]: value }));
-    };
-    const removeFilter = (key) => {
-        setOffset(0);
-        setLoaded([]);
-        set((previous) => {
-            const next = { ...previous };
-            delete next[key];
-            return next;
-        });
-    };
-    const clearFilters = () => {
-        setOffset(0);
-        setLoaded([]);
-        set({});
-    };
-    const params = normalizeSearchFilters({ q, ...filters });
-    const dateError = searchDateRangeError(params);
-    const path = dateError
-        ? null
-        : query('/search', {
-              ...params,
-              type: params.type === 'all' ? '' : params.type,
-              author: params.author || '',
-              offset: offset || '',
-          });
-    const results = useResource(path, 0, offset > 0 ? 0 : 200);
     const list = useRef();
-    const [authors, setAuthors] = useState([]);
-    useEffect(() => {
-        if (!results.data) return;
-        if (results.data.authors) setAuthors(results.data.authors);
-        const batch = results.data.results || [];
-        const batchOffset = Number(results.data.offset ?? offset);
-        setTotal(results.data.total ?? batch.length);
-        setHasMore(Boolean(results.data.hasMore));
-        if (batchOffset === 0) {
-            setLoaded(batch);
+    const searchRef = useRef();
+    const loadMoreRef = useRef();
+    const pendingFocusRef = useRef('');
+
+    const focusSearch = () => {
+        const el = searchRef.current;
+        const input = el && typeof el.focus === 'function' ? el : el?.querySelector?.('input');
+        input?.focus?.();
+    };
+
+    useLayoutEffect(() => {
+        if (!pendingFocusRef.current) return;
+        const target = pendingFocusRef.current;
+        pendingFocusRef.current = '';
+        if (target === 'load-more' && loadMoreRef.current) {
+            loadMoreRef.current.focus();
         } else {
-            setLoaded((previous) => {
-                const seen = new Set(previous.map((item) => item.type + '-' + item.id));
-                const next = [...previous];
-                for (const item of batch) {
-                    const key = item.type + '-' + item.id;
-                    if (!seen.has(key)) {
-                        seen.add(key);
-                        next.push(item);
-                    }
-                }
-                return next;
-            });
+            focusSearch();
         }
-    }, [results.data, offset]);
+    }, [state.status, state.loadingMore, state.error]);
+
+    // The workspace request hook owns debouncing and cancellation, including dialog dismissal.
+    const { requestId, path, delay } = state;
+    const { data, error, pending } = useResource(path, requestId, delay);
+    useEffect(() => {
+        if (pending || !path) return;
+        dispatch(data ? { type: 'succeed', requestId, data } : { type: 'fail', requestId, error });
+    }, [requestId, path, pending, data, error]);
+
+    const { q, params, dateError, items, hasMore: canLoadMore, authors } = state;
+    const search = (value) => dispatch({ type: 'set-query', value });
+    const change = (key) => (value) => dispatch({ type: 'set-filter', key, value });
+    const removeFilter = (key) => dispatch({ type: 'remove-filter', key });
+    const clearFilters = () => dispatch({ type: 'clear-filters' });
+    const clearAll = () => {
+        pendingFocusRef.current = 'search';
+        dispatch({ type: 'clear-all' });
+    };
+    const loadMore = () => {
+        if (!state.loadingMore) dispatch({ type: 'load-more' });
+    };
+    const retry = () => {
+        pendingFocusRef.current = state.status === 'error' ? 'search' : 'load-more';
+        dispatch({ type: 'retry' });
+    };
+
+    const isBusy = state.status === 'loading' || state.loadingMore;
+    const statusMessage = searchStatusMessage(state);
     const activeFilters = activeSearchFilters(params, authors);
-    const items = offset === 0 ? results.data?.results || [] : loaded;
-    const totalCount = results.data ? (results.data.total ?? items.length) : total;
-    const canLoadMore = results.data ? Boolean(results.data.hasMore) : hasMore;
     const commands = filterCommands(
         [
             { id: 'home', title: 'Home' },
@@ -994,18 +979,17 @@ function Search() {
     );
     const commandIds = new Set(commands.map((command) => command.id));
     const modules = Array.isArray(app.config.modules) ? app.config.modules : [];
-    const showEmpty = !dateError && Boolean(results.data) && items.length === 0;
+    const showEmpty = state.status === 'empty';
     const recovery = showEmpty
         ? buildSearchRecovery({
               query: params.q,
               filters: params,
-              accessiblePages: tree.data?.pages || [],
               accessibleDatabases: collections.data?.databases || [],
               canCreate: Boolean(app.config.canCreate),
               canBrowseDatabases: modules.length === 0 || modules.includes('databases'),
               canBrowseWiki: app.config.canBrowseWiki !== false,
               workspaceEmpty,
-              serverRecovery: results.data?.recovery,
+              serverRecovery: state.recovery,
               existingActionIds: commandIds,
           })
         : null;
@@ -1026,7 +1010,7 @@ function Search() {
                         event.preventDefault();
                     }}
                 >
-                    <SearchControl {...sizes} label="Search" value={q} onChange={search} />
+                    <SearchControl ref={searchRef} {...sizes} label="Search" value={q} onChange={search} />
                 </div>
                 <PanelBody title="Filters" opened={filtersOpen} onToggle={setFiltersOpen}>
                     <Flex wrap>
@@ -1099,26 +1083,44 @@ function Search() {
                         {dateError}
                     </Notice>
                 )}
-                {!dateError && items.length > 0 && (
-                    <p role="status">
-                        Showing {items.length} of {totalCount} {totalCount === 1 ? 'result' : 'results'}
-                    </p>
+                {!dateError && state.status === 'error' && (
+                    <Notice status="error" isDismissible={false} actions={[{ label: 'Retry', onClick: retry }]}>
+                        {state.error}
+                    </Notice>
                 )}
-                <div ref={list}>
+                {!dateError && statusMessage && (
+                    <Flex
+                        role="status"
+                        aria-live="polite"
+                        aria-atomic="true"
+                        justify="flex-start"
+                        align="center"
+                        gap={2}
+                    >
+                        {isBusy && <Spinner aria-hidden="true" style={{ margin: 0 }} />}
+                        <span>{statusMessage}</span>
+                    </Flex>
+                )}
+                <div ref={list} aria-busy={isBusy}>
                     <NavigableMenu orientation="vertical" aria-label="Results and actions">
-                        {!dateError && (results.error || (!results.data && offset === 0)) && (
-                            <Loading resource={results} />
-                        )}
                         {!dateError &&
-                            items.map((item) => (
-                                <MenuItem
-                                    key={item.type + '-' + item.id}
-                                    info={item.isEmptyDraft ? 'Empty draft' : item.snippet}
-                                    onClick={() => openSearchResult(app, item)}
-                                >
-                                    {item.title}
-                                </MenuItem>
-                            ))}
+                            items.map((item) => {
+                                const { title, suffix, info } = searchResultRowParts(item);
+                                return (
+                                    <MenuItem
+                                        key={item.type + '-' + item.id}
+                                        className="wm-search-item"
+                                        title={title}
+                                        info={info}
+                                        onClick={() => openSearchResult(app, item)}
+                                    >
+                                        <Truncate className="wm-item-title" title={title}>
+                                            {title}
+                                        </Truncate>
+                                        {suffix && <span style={{ whiteSpace: 'pre' }}>{suffix}</span>}
+                                    </MenuItem>
+                                );
+                            })}
                         {showEmpty && (
                             <p role="status">
                                 No matching results. {recovery.message}
@@ -1130,12 +1132,8 @@ function Search() {
                                     key={'recovery-' + action.id}
                                     onClick={() => {
                                         if (action.id === 'clear-filters') clearFilters();
-                                        else if (action.id === 'clear-query') {
-                                            setOffset(0);
-                                            setLoaded([]);
-                                            setQuery('');
-                                            set({});
-                                        } else run(action.id);
+                                        else if (action.id === 'clear-query') clearAll();
+                                        else run(action.id);
                                     }}
                                 >
                                     {action.label}
@@ -1157,12 +1155,19 @@ function Search() {
                             </MenuItem>
                         ))}
                     </NavigableMenu>
-                    {!dateError && canLoadMore && (
+                    {!dateError && state.status === 'ready' && state.error && (
+                        <Notice status="error" isDismissible={false} actions={[{ label: 'Retry', onClick: retry }]}>
+                            {state.error}
+                        </Notice>
+                    )}
+                    {!dateError && canLoadMore && !(state.status === 'ready' && state.error) && (
                         <Button
+                            ref={loadMoreRef}
                             variant="secondary"
-                            disabled={results.pending}
-                            isBusy={results.pending}
-                            onClick={() => setOffset(items.length)}
+                            disabled={state.loadingMore}
+                            accessibleWhenDisabled
+                            isBusy={state.loadingMore}
+                            onClick={loadMore}
                         >
                             Show more results
                         </Button>

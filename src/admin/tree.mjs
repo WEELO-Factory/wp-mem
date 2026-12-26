@@ -20,17 +20,26 @@ export function sharingLabel(item, { detail = false } = {}) {
     return item.hasShares ? 'Shared' : 'Not shared';
 }
 
+export function emptyDraftLabel(item) {
+    if (!item || !item.isEmptyDraft || item.postType === 'wp_mem_record') return '';
+    if (item.status && item.status !== 'draft') return '';
+    return 'Empty draft';
+}
+
 export function titleOf(item) {
     return item.title || '(Untitled)';
 }
 
-export function pageRowParts(item, { recent = false } = {}) {
-    const status = recent && sharingLabel(item);
-    return { title: titleOf(item), suffix: status ? ' · ' + status : '' };
+export function pageRowParts(item, { recent = false, emptyDraft = false } = {}) {
+    const parts = [
+        emptyDraft && emptyDraftLabel(item),
+        recent && sharingLabel(item),
+    ].filter(Boolean);
+    return { title: titleOf(item), suffix: parts.length ? ' · ' + parts.join(' · ') : '' };
 }
 
 export function recentPageLabel(item) {
-    const { title, suffix } = pageRowParts(item, { recent: true });
+    const { title, suffix } = pageRowParts(item, { recent: true, emptyDraft: true });
     return title + suffix;
 }
 

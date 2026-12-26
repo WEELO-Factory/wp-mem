@@ -599,6 +599,47 @@ function wp_mem_tree_filter_permitted_ids( $ids, $allowed ) {
 }
 
 /**
+ * Whether a readable workspace document is a draft with no visible body content (#453, #456).
+ *
+ * Reuses the permission-filtered search emptiness check from #446 so Home, Recent,
+ * Search and WordPress.com MCP agree on empty, media-only, non-draft and restricted media cases.
+ *
+ * @param WP_Post|object $post    Readable post object.
+ * @param int            $user_id Current viewer user ID.
+ * @return bool
+ */
+function wp_mem_tree_is_empty_draft( $post, $user_id = 0 ) {
+	if ( ! is_object( $post ) || 'draft' !== (string) ( $post->post_status ?? '' ) ) {
+		return false;
+	}
+
+	$post_type = (string) ( $post->post_type ?? '' );
+	if ( ! in_array( $post_type, array( 'page', 'post' ), true ) ) {
+		return false;
+	}
+
+	$post_id = isset( $post->ID ) ? (int) $post->ID : 0;
+	if ( $post_id > 0 && ( function_exists( 'wp_mem_permissions_record_db_id' ) || function_exists( 'get_post_meta' ) ) && wp_mem_tree_is_record( $post_id ) ) {
+		return false;
+	}
+
+	if ( ! function_exists( 'wp_mem_commands_is_empty_draft' ) ) {
+		return false;
+	}
+
+	$raw_body = isset( $post->post_content ) ? (string) $post->post_content : '';
+	if ( function_exists( 'wp_mem_permissions_filter_blocks_for_viewer' ) ) {
+		$raw_body = wp_mem_permissions_filter_blocks_for_viewer(
+			$raw_body,
+			(int) $user_id,
+			$post instanceof WP_Post ? $post : null
+		);
+	}
+
+	return wp_mem_commands_is_empty_draft( (string) $post->post_status, $raw_body );
+}
+
+/**
  * Reconcile recents against accessible posts and build hydrated response items.
  *
  * @param array<int, array{id: int, visitedAt: int}> $recents  Normalized recents.
@@ -623,14 +664,15 @@ function wp_mem_tree_resolve_recents( $recents, $readable, $user_id ) {
 			'visitedAt' => (int) $entry['visitedAt'],
 		);
 		$item       = array(
-			'id'        => $id,
-			'postType'  => $post->post_type,
-			'title'     => wp_mem_tree_page_title( $post ),
-			'status'    => (string) $post->post_status,
-			'section'   => wp_mem_tree_classify_section( $post, $user_id, $has_shares ),
-			'hasShares' => $has_shares,
-			'protected' => ! empty( $post->post_password ),
-			'visitedAt' => (int) $entry['visitedAt'],
+			'id'           => $id,
+			'postType'     => $post->post_type,
+			'title'        => wp_mem_tree_page_title( $post ),
+			'status'       => (string) $post->post_status,
+			'section'      => wp_mem_tree_classify_section( $post, $user_id, $has_shares ),
+			'hasShares'    => $has_shares,
+			'isEmptyDraft' => wp_mem_tree_is_empty_draft( $post, $user_id ),
+			'protected'    => ! empty( $post->post_password ),
+			'visitedAt'    => (int) $entry['visitedAt'],
 		);
 		if ( function_exists( 'wp_mem_document_visibility' ) && in_array( $post->post_type, array( 'page', 'post' ), true ) && ! wp_mem_permissions_record_db_id( $post ) ) {
 			$item['visibility'] = wp_mem_document_visibility( $post );
@@ -791,15 +833,16 @@ function wp_mem_tree_serialize_pages( $documents, $document_ids, $user_id ) {
 		}
 
 		$serialized[] = array(
-			'id'        => $id,
-			'postType'  => $post->post_type,
-			'title'     => wp_mem_tree_page_title( $post ),
-			'parent'    => $parent_id,
-			'status'    => (string) $post->post_status,
-			'section'   => wp_mem_tree_classify_section( $post, $user_id ),
-			'canEdit'   => wp_mem_tree_can_edit_page( $post, $user_id ),
-			'protected' => ! empty( $post->post_password ),
-			'menuOrder' => (int) $post->menu_order,
+			'id'           => $id,
+			'postType'     => $post->post_type,
+			'title'        => wp_mem_tree_page_title( $post ),
+			'parent'       => $parent_id,
+			'status'       => (string) $post->post_status,
+			'section'      => wp_mem_tree_classify_section( $post, $user_id ),
+			'canEdit'      => wp_mem_tree_can_edit_page( $post, $user_id ),
+			'isEmptyDraft' => wp_mem_tree_is_empty_draft( $post, $user_id ),
+			'protected'    => ! empty( $post->post_password ),
+			'menuOrder'    => (int) $post->menu_order,
 		);
 	}
 

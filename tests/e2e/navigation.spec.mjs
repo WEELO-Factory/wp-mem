@@ -416,10 +416,17 @@ test.describe('Personal section on touch screens', () => {
 test('#30 guides a reader from an empty workspace to shared pages without revealing private material', async ({ site }) => {
     const handoff = await site.createPage('Instructor handoff', 'Unpublished outline', { status: 'draft' });
     await site.post('/wp-mem/v1/databases', { title: 'Private roster', visibility: 'private' });
+    const privateWikiRoot = await site.createPage('Private Instructor Wiki', '<p>Staff only hub.</p>', { status: 'private' });
+    await site.createPage('Private Teaching Policy', '<p>Internal rules.</p>', {
+        status: 'private',
+        parent: privateWikiRoot,
+        meta: { _wp_mem_wiki_category: 'policy' },
+    });
+    await site.post('/wp-mem/v1/wiki/root', { root_page_id: privateWikiRoot });
     const reader = await site.login('reader');
     await site.open(reader);
     const content = reader.locator('#wm-content');
-    const restricted = /Instructor handoff|Unpublished outline|Private roster/;
+    const restricted = /Instructor handoff|Unpublished outline|Private roster|Private Instructor Wiki|Private Teaching Policy/;
     await expect(content).toContainText('under Shared in the sidebar');
     await expect(content).toContainText('Ask the page owner');
     await expect(content.getByRole('button', { name: 'All databases' })).toBeVisible();
@@ -428,12 +435,29 @@ test('#30 guides a reader from an empty workspace to shared pages without reveal
     await content.getByRole('button', { name: 'Search workspace' }).click();
     const dialog = reader.getByRole('dialog', { name: 'Search workspace' });
     const search = dialog.getByRole('searchbox');
+    const results = dialog.getByRole('menu', { name: 'Results and actions' });
+    // #457 Empty workspace search omits Browse Team Wiki, explains unavailability, and retains access guidance.
+    await expect(dialog).toContainText('No matching results.');
+    await expect(dialog).toContainText('Team Wiki is unavailable');
+    await expect(dialog).toContainText('Ask the page owner');
+    await expect(results.getByRole('menuitem', { name: /wiki/i })).toHaveCount(0);
+    await expect(dialog).not.toContainText(restricted);
     await search.fill('instructor');
     await expect(dialog).toContainText('No matching results.');
+    await expect(dialog).toContainText('Team Wiki is unavailable');
     await expect(dialog).toContainText('Ask the page owner');
+    await expect(results.getByRole('menuitem', { name: /wiki/i })).toHaveCount(0);
     await expect(dialog).not.toContainText(restricted);
     await search.clear();
+    await expect(dialog).toContainText('Team Wiki is unavailable');
     await expect(dialog).toContainText('Ask the page owner');
+    await expect(results.getByRole('menuitem', { name: /wiki/i })).toHaveCount(0);
+
+    // The first grant arrives while Search is open and the sidebar is still empty.
+    await site.post(`/wp-mem/v1/sharing/pages/${handoff}/grants`, { user_id: 3, level: 'view' });
+    await search.fill('unmatched457');
+    await expect(results.getByRole('menuitem', { name: /Instructor handoff/ })).toBeVisible();
+    await expect(dialog).not.toContainText('Private Instructor Wiki');
     await search.press('Escape');
 
     await content.getByRole('button', { name: 'All databases' }).click();
@@ -441,7 +465,6 @@ test('#30 guides a reader from an empty workspace to shared pages without reveal
     await expect(content).not.toContainText(restricted);
     await expect(content.getByRole('button', { name: 'New database' })).toHaveCount(0);
 
-    await site.post(`/wp-mem/v1/sharing/pages/${handoff}/grants`, { user_id: 3, level: 'view' });
     await site.open(reader);
     await reloadWorkspace(reader);
     await expect(sidebarPanel(reader, 'Shared')).toContainText('Instructor handoff');
@@ -670,10 +693,15 @@ test('#31 pinned pages and posts keep their wp-admin icons in every sidebar list
     ]) {
         const glyph = adminIcon(icon);
         await expect(nav.getByRole('button', { name: 'New ' + type, exact: true }).locator(glyph)).toBeVisible();
-        // Only the recent copy of the draft includes its sharing status.
-        const names = type === 'post' ? [[title, 2], [title + ' · Not shared', 1]] : [[title, 3]];
-        for (const [name, count] of names) {
+        // Sidebar Recent shows sharing status only; Home Posts and Recently visited also mark empty drafts.
+        const navNames = type === 'post' ? [[title, 2], [title + ' · Not shared', 1]] : [[title, 3]];
+        const homeNames = type === 'post'
+            ? [[title, 1], [title + ' · Empty draft', 1], [title + ' · Empty draft · Not shared', 1]]
+            : [[title, 3]];
+        for (const [name, count] of navNames) {
             await expect(nav.getByRole('button', { name, exact: true }).locator(glyph)).toHaveCount(count);
+        }
+        for (const [name, count] of homeNames) {
             await expect(home.getByRole('menuitem', { name, exact: true }).locator(glyph)).toHaveCount(count);
         }
     }
@@ -1013,8 +1041,10 @@ async function expandRecent(page) {
     await toggle.click();
 }
 
-test('#32 contains long titles in Home and Recent without hiding draft sharing (#447, #448)', async ({ context, site }) => {
+test('#32 contains long titles in Home and Recent without hiding draft sharing or empty draft status (#447, #448, #453, #456)', async ({ context, site }) => {
     const unbroken = 'InternationalProductDevelopmentAndOperationsTeamWeeklyHandoff'.repeat(3);
+    const emptyDraft = 'Agenda and venue delivery handoff notes for the upcoming workshop, including chair contacts ' +
+        'and Monday schedule adjustments before publication';
     const draft = 'Release readiness review and communications plan for the upcoming launch, including escalation paths, ' +
         'contacts for every region and a checklist for handling customer requests during the rollout';
     const titles = [
@@ -1022,32 +1052,41 @@ test('#32 contains long titles in Home and Recent without hiding draft sharing (
         'Partner onboarding checklist and follow-up questions for the next workshop',
         'Roadmap',
         unbroken,
-        'Customer research interviews and recommendations for next quarter',
+        emptyDraft,
         draft,
     ];
     const ids = [];
     for (const title of titles) {
-        ids.push(await site.createPage(title, '', title === draft ? { status: 'draft' } : {}));
+        if (title === emptyDraft) {
+            ids.push(await site.createPage(title, '<!-- wp:paragraph --><p></p><!-- /wp:paragraph -->', { status: 'draft' }));
+        } else if (title === draft) {
+            ids.push(await site.createPage(title, '<p>Rollout instructions.</p>', { status: 'draft' }));
+        } else {
+            ids.push(await site.createPage(title, ''));
+        }
     }
     await site.post('/wp-mem/v1/tree/pin', { pageId: ids[0], pinned: true });
     const database = 'Editorial calendar and assignments across all regional publications';
     await site.post('/wp-mem/v1/databases', { title: database, visibility: 'workspace' });
     const draftLabel = draft + ' · Not shared';
+    const emptyRecentLabel = emptyDraft + ' · Empty draft · Not shared';
+    const emptySidebarLabel = emptyDraft + ' · Not shared';
+    const emptyPagesLabel = emptyDraft + ' · Empty draft';
 
-    async function checkDraft(row) {
-        await expect(row).toHaveAccessibleName(draftLabel);
-        await expect(row).toHaveAttribute('title', draft);
-        const status = row.getByText('· Not shared', { exact: true });
+    async function checkSuffixedRow(row, title, suffix) {
+        await expect(row).toHaveAccessibleName(title + ' ' + suffix);
+        await expect(row).toHaveAttribute('title', title);
+        const status = row.getByText(suffix, { exact: true });
         await expect(status).toBeVisible();
         expect(await status.evaluate(el => el.clientWidth > 0 && el.scrollWidth <= el.clientWidth)).toBe(true);
-        const name = row.getByText(draft, { exact: true });
-        await expect(name).toHaveAttribute('title', draft);
+        const name = row.getByText(title, { exact: true });
+        await expect(name).toHaveAttribute('title', title);
         await expect(name).toHaveCSS('text-overflow', 'ellipsis');
         expect(await name.evaluate(el => el.clientWidth > 0 && el.scrollWidth > el.clientWidth)).toBe(true);
     }
 
     async function checkLayout(compact) {
-        // Each keyboard navigation changes the visit order. Start both layouts with the draft last.
+        // Each keyboard navigation changes the visit order. Start both layouts with the drafts last.
         for (const pageId of ids.toReversed()) await site.post('/wp-mem/v1/tree/visit', { pageId });
         const page = await context.newPage();
         await page.setViewportSize({ width: 1180, height: 840 });
@@ -1056,9 +1095,13 @@ test('#32 contains long titles in Home and Recent without hiding draft sharing (
         const home = page.locator('#wm-content');
         const card = name => home.locator('.components-card').filter({ has: page.getByText(name, { exact: true }) });
         const visited = card('Recently visited').getByRole('menuitem', { name: draftLabel, exact: true });
+        const visitedEmpty = card('Recently visited').getByRole('menuitem', { name: emptyRecentLabel, exact: true });
+        const pagesEmpty = card('Pages').getByRole('menuitem', { name: emptyPagesLabel, exact: true });
         const guide = card('Pages').getByRole('menuitem', { name: unbroken, exact: true });
-        await checkDraft(visited);
-        for (const row of [visited, guide]) {
+        await checkSuffixedRow(visited, draft, '· Not shared');
+        await checkSuffixedRow(visitedEmpty, emptyDraft, '· Empty draft · Not shared');
+        await checkSuffixedRow(pagesEmpty, emptyDraft, '· Empty draft');
+        for (const row of [visited, visitedEmpty, pagesEmpty, guide]) {
             await expect(row).toBeVisible();
             expect(await row.evaluate(el => el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight)).toBe(true);
         }
@@ -1067,8 +1110,8 @@ test('#32 contains long titles in Home and Recent without hiding draft sharing (
         await expandRecent(page);
         const recent = sidebarPanel(page, 'Recent');
         const rows = recent.locator('[data-wm-action^="read-"]');
-        await expect(rows).toHaveText([...titles.slice(0, -1), draftLabel]);
-        await checkDraft(rows.last());
+        await expect(rows).toHaveText([...titles.slice(0, -2), emptySidebarLabel, draftLabel]);
+        await checkSuffixedRow(rows.last(), draft, '· Not shared');
         const sharedHeight = await treeRow(page, titles[0]).evaluate((button) => button.offsetHeight);
         const sizes = await rows.evaluateAll((buttons) => buttons.map((button) => ({
             height: button.offsetHeight,
@@ -1085,7 +1128,7 @@ test('#32 contains long titles in Home and Recent without hiding draft sharing (
 
         for (const [section, title] of [
             ['Recent', titles[0]], ['Recent', unbroken], ['Favorites', titles[0]], ['Shared', titles[0]],
-            ['Personal', draft], ['Databases', database],
+            ['Personal', draft], ['Personal', emptyDraft], ['Databases', database],
         ]) {
             const button = sidebarPanel(page, section).getByRole('button', { name: title, exact: true });
             await expect(button).toHaveAttribute('title', title);
@@ -1155,24 +1198,84 @@ test('#32 tracks visited pages in Recent without duplicates, reopens them, persi
     await expect(sidebarPanel(editorPage, 'Recent').locator('[data-wm-action^="read-"]')).toHaveText(['Q2 Roadmap']);
 });
 
-test('#32 distinguishes unshared drafts from shared handoffs in Recent and Home (#444)', async ({ page, site }) => {
-    const mine = await site.createPage('Planning copy', '', { status: 'draft' });
-    const handoff = await site.createPage('Planning handoff', '', { status: 'draft' });
-    const grant = await site.post(`/wp-mem/v1/sharing/pages/${handoff}/grants`, { user_id: 3, level: 'view' });
-    await site.post('/wp-mem/v1/tree/visit', { pageId: mine });
-    await site.post('/wp-mem/v1/tree/visit', { pageId: handoff });
+test('#32 distinguishes unshared drafts, shared handoffs and empty drafts in Recent and Home (#444, #453, #456)', async ({ page, site }) => {
+    const emptyCopy = await site.createPage('Delivery handoff', '<!-- wp:paragraph --><p></p><!-- /wp:paragraph -->', { status: 'draft' });
+    const populatedHandoff = await site.createPage('Delivery handoff', '<p>Monday chair delivery instructions.</p>', { status: 'draft' });
+    const mediaDraft = await site.createPage('Delivery diagram', '<img src="/diagram.png" alt="Delivery diagram">', { status: 'draft' });
+    const emptyPublished = await site.createPage('Delivery archive', '');
+    const emptyPrivate = await site.createPage('Delivery log', '', { status: 'private' });
+    const deniedEmpty = await site.createPage('Delivery secret', '', { status: 'draft' });
+
+    const handoffGrant = await site.post(`/wp-mem/v1/sharing/pages/${populatedHandoff}/grants`, { user_id: 3, level: 'view' });
+    const emptyGrant = await site.post(`/wp-mem/v1/sharing/pages/${emptyCopy}/grants`, { user_id: 3, level: 'view' });
+    for (const id of [emptyPublished, emptyPrivate, mediaDraft, populatedHandoff, emptyCopy]) {
+        await site.post('/wp-mem/v1/tree/visit', { pageId: id });
+    }
+
     await site.open(page);
     await expandRecent(page);
-    const sidebar = sidebarPanel(page, 'Recent').locator('[data-wm-action^="read-"]');
-    const home = page.locator('#wm-content .components-card').filter({ hasText: 'Recently visited' });
-    const labels = ['Planning handoff · Shared', 'Planning copy · Not shared'];
-    await expect(sidebar).toHaveText(labels);
-    await expect(home.locator('[data-id]')).toHaveText(labels);
-    await site.api('DELETE', `/wp-mem/v1/sharing/pages/${handoff}/grants/${grant.grants[0].id}`);
+    const card = (name) => page.locator('#wm-content .components-card').filter({ has: page.getByText(name, { exact: true }) });
+    const sidebarRecent = sidebarPanel(page, 'Recent').locator('[data-wm-action^="read-"]');
+    const homeRecent = card('Recently visited');
+    const homePages = card('Pages');
+
+    await expect(sidebarRecent).toHaveText([
+        'Delivery handoff · Shared',
+        'Delivery handoff · Shared',
+        'Delivery diagram · Not shared',
+        'Delivery log · Not shared',
+        'Delivery archive',
+    ]);
+    await expect(homeRecent.locator('[data-id]')).toHaveText([
+        'Delivery handoff · Empty draft · Shared',
+        'Delivery handoff · Shared',
+        'Delivery diagram · Not shared',
+        'Delivery log · Not shared',
+        'Delivery archive',
+    ]);
+    await expect(homePages.locator(`[data-id="${emptyCopy}"]`)).toHaveAccessibleName('Delivery handoff · Empty draft');
+    await expect(homeRecent.locator(`[data-id="${emptyCopy}"]`).locator(adminIcon('admin-page'))).toBeVisible();
+    await expect(homePages.locator(`[data-id="${emptyCopy}"]`).locator(adminIcon('admin-page'))).toBeVisible();
+    await expect(homePages.locator(`[data-id="${populatedHandoff}"]`)).toHaveAccessibleName('Delivery handoff');
+    await expect(homePages.locator(`[data-id="${mediaDraft}"]`)).toHaveAccessibleName('Delivery diagram');
+    await expect(homePages.locator(`[data-id="${emptyPrivate}"]`)).toHaveAccessibleName('Delivery log');
+    await expect(homePages.locator(`[data-id="${emptyPublished}"]`)).toHaveAccessibleName('Delivery archive');
+    await expect(homePages.locator(`[data-id="${deniedEmpty}"]`)).toHaveAccessibleName('Delivery secret · Empty draft');
+
+    // Reader sees granted empty and populated drafts accurately and never sees denied empty drafts.
+    const reader = await site.login('reader');
+    await site.open(reader, `read/${populatedHandoff}`);
+    await site.open(reader, `read/${emptyCopy}`);
+    await site.open(reader, 'home');
+    const readerCard = (name) => reader.locator('#wm-content .components-card').filter({ has: reader.getByText(name, { exact: true }) });
+    await expect(readerCard('Recently visited').locator(`[data-id="${emptyCopy}"]`)).toHaveAccessibleName(
+        'Delivery handoff · Empty draft · Shared'
+    );
+    await expect(readerCard('Recently visited').locator(`[data-id="${populatedHandoff}"]`)).toHaveAccessibleName(
+        'Delivery handoff · Shared'
+    );
+    await expect(readerCard('Pages').locator(`[data-id="${emptyCopy}"]`)).toHaveAccessibleName('Delivery handoff · Empty draft');
+    await expect(readerCard('Pages').locator(`[data-id="${populatedHandoff}"]`)).toHaveAccessibleName('Delivery handoff');
+    await expect(reader.locator('body')).not.toContainText('Delivery secret');
+
+    // Revoking grants updates admin sharing status while preserving Empty draft, and hides revoked drafts from reader.
+    await site.api('DELETE', `/wp-mem/v1/sharing/pages/${populatedHandoff}/grants/${handoffGrant.grants[0].id}`);
+    await site.api('DELETE', `/wp-mem/v1/sharing/pages/${emptyCopy}/grants/${emptyGrant.grants[0].id}`);
+    await reloadWorkspace(reader);
+    await expect(reader.locator('body')).not.toContainText('Delivery handoff');
+
     await reloadWorkspace(page);
-    await expect(home.locator(`[data-id="${handoff}"]`)).toHaveText('Planning handoff · Not shared');
-    await home.locator(`[data-id="${mine}"]`).click();
-    await expect(page.locator('article h1')).toHaveText('Planning copy');
+    await expect(homeRecent.locator(`[data-id="${emptyCopy}"]`)).toHaveAccessibleName('Delivery handoff · Empty draft · Not shared');
+    await expect(homeRecent.locator(`[data-id="${populatedHandoff}"]`)).toHaveAccessibleName('Delivery handoff · Not shared');
+    await expect(homePages.locator(`[data-id="${emptyCopy}"]`)).toHaveAccessibleName('Delivery handoff · Empty draft');
+
+    // Opening the empty draft works and populating its body clears the Empty draft indicator on Home.
+    await homePages.locator(`[data-id="${emptyCopy}"]`).click();
+    await expect(page.locator('article h1')).toHaveText('Delivery handoff');
+    await site.post(`/wp/v2/pages/${emptyCopy}`, { content: '<!-- wp:paragraph --><p>Confirmed Monday delivery.</p><!-- /wp:paragraph -->' });
+    await site.open(page, 'home');
+    await expect(homeRecent.locator(`[data-id="${emptyCopy}"]`)).toHaveAccessibleName('Delivery handoff · Not shared');
+    await expect(homePages.locator(`[data-id="${emptyCopy}"]`)).toHaveAccessibleName('Delivery handoff');
 });
 
 test('#32 removes trashed and revoked pages from Recent on reload while keeping readable pages', async ({ site }) => {
@@ -2056,10 +2159,25 @@ test('#34 restores toolbar trigger focus, steps cleanly via button keyboard acti
 
 // #35 — Search across the workspace
 
-test('#35 searches across pages, drafts, comments, and database records and opens a matching item (#446)', async ({ page, site }) => {
-    await site.createPage('Migration proposal A', '', { status: 'draft' });
-    await site.createPage('Migration proposal B', '<p>Working instructions</p>', { status: 'draft' });
+test('#35 searches across pages, drafts, comments, and database records and opens a matching item (#446, #454)', async ({ page, site }) => {
+    const emptyDraftId = await site.createPage('Migration proposal A', '', { status: 'draft' });
+    const populatedDraftId = await site.createPage('Migration proposal B', '<p>Working instructions</p>', { status: 'draft' });
     await site.createPage('Migration diagram', '<img src="/diagram.png" alt="Plan">', { status: 'draft' });
+    const sharedHandoffTitle =
+        'Migration handoff for operations, support and facilitation across every workshop session and venue checklist';
+    const sharedHandoffId = await site.createPage(sharedHandoffTitle, '<p>Handoff sign-off needed.</p>', {
+        status: 'draft',
+    });
+    const handoffGrant = await site.post(`/wp-mem/v1/sharing/pages/${sharedHandoffId}/grants`, {
+        user_id: 3,
+        level: 'view',
+    });
+    await site.post('/wp-mem/v1/tree/visit', { pageId: sharedHandoffId });
+    await site.post('/wp-mem/v1/tree/visit', { pageId: emptyDraftId });
+    await site.createPage('Internal Migration Policy', '<p>Keep this migration copy internal.</p>', {
+        status: 'private',
+        meta: { _wp_mem_audience: 'internal' },
+    });
     await site.createPage('Storage Migration Guide', '<p>Step-by-step migration checklist.</p>', {
         comment_status: 'open',
     });
@@ -2078,6 +2196,11 @@ test('#35 searches across pages, drafts, comments, and database records and open
     const recordId = createdRecord.record.id;
 
     await site.open(page, 'home');
+    // Confirm Recently visited shows sharing status for the same handoff and empty draft before comparing with Search.
+    const recentCard = page.locator('#wm-content .components-card').filter({ hasText: 'Recently visited' });
+    await expect(recentCard.locator(`[data-id="${sharedHandoffId}"]`)).toHaveText(`${sharedHandoffTitle} · Shared`);
+    await expect(recentCard.locator(`[data-id="${emptyDraftId}"]`)).toHaveText('Migration proposal A · Empty draft · Not shared');
+
     await page.locator('#wm-sidebar [data-wm-action="search"]').click();
 
     const modal = page.getByRole('dialog', { name: 'Search workspace' });
@@ -2085,13 +2208,56 @@ test('#35 searches across pages, drafts, comments, and database records and open
     await modal.getByRole('searchbox', { name: 'Search' }).fill('migration');
 
     const results = modal.getByRole('menu', { name: 'Results and actions' });
-    await expect(results).toContainText('Storage Migration Guide');
-    await expect(results.getByRole('menuitem', { name: /Migration proposal A/ })).toContainText('Empty draft');
-    await expect(results.getByRole('menuitem', { name: /Migration proposal B/ })).toContainText('Working instructions');
-    await expect(results.getByRole('menuitem', { name: /Migration diagram/ })).not.toContainText('Empty draft');
-    await expect(results).toContainText('Architecture Notes');
-    await expect(results).toContainText('rollback plan for the migration window');
-    await expect(results).toContainText('Cutover Runbook');
+    const publicGuide = results.getByRole('menuitem', { name: /Storage Migration Guide/ });
+    const proposalA = results.getByRole('menuitem', { name: /Migration proposal A/ });
+    const proposalB = results.getByRole('menuitem', { name: /Migration proposal B/ });
+    const diagram = results.getByRole('menuitem', { name: /Migration diagram/ });
+    const sharedHandoff = results.getByRole('menuitem', { name: new RegExp(sharedHandoffTitle) });
+    const internalPolicy = results.getByRole('menuitem', { name: /Internal Migration Policy/ });
+    const commentMatch = results.getByRole('menuitem', { name: /Architecture Notes/ });
+    const recordMatch = results.getByRole('menuitem', { name: /Cutover Runbook/ });
+
+    // Sharing status matches Recently visited while preserving empty-draft markers and keeping public/record/comment clean.
+    await expect(proposalA).toContainText('· Not shared');
+    await expect(proposalA).toContainText('Empty draft');
+    await expect(proposalA).toHaveAccessibleName(/Migration proposal A · Not shared.*Empty draft/);
+    await expect(proposalB).toContainText('· Not shared');
+    await expect(proposalB).toContainText('Working instructions');
+    await expect(diagram).toContainText('· Not shared');
+    await expect(diagram).not.toContainText('Empty draft');
+    await expect(sharedHandoff).toContainText('· Shared');
+    await expect(sharedHandoff).toContainText('Handoff sign-off needed.');
+    await expect(sharedHandoff).toHaveAttribute('title', sharedHandoffTitle);
+    const sharedTitle = sharedHandoff.getByText(sharedHandoffTitle, { exact: true });
+    await expect(sharedTitle).toHaveAttribute('title', sharedHandoffTitle);
+    await expect(sharedTitle).toHaveCSS('text-overflow', 'ellipsis');
+    expect(await sharedTitle.evaluate((el) => el.clientWidth > 0 && el.scrollWidth > el.clientWidth)).toBe(true);
+    const sharedSuffix = sharedHandoff.getByText('· Shared', { exact: true });
+    await expect(sharedSuffix).toBeVisible();
+    expect(await sharedSuffix.evaluate((el) => el.clientWidth > 0 && el.scrollWidth <= el.clientWidth)).toBe(true);
+    expect(await sharedHandoff.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+    await expect(internalPolicy).toContainText('· Internal');
+    await expect(publicGuide).toBeVisible();
+    await expect(publicGuide).not.toContainText(/· (Shared|Not shared|Internal)/);
+    await expect(commentMatch).toContainText('rollback plan for the migration window');
+    await expect(commentMatch).not.toContainText(/· (Shared|Not shared|Internal)/);
+    await expect(recordMatch).toBeVisible();
+    await expect(recordMatch).not.toContainText(/· (Shared|Not shared|Internal)/);
+
+    // An active share link flips an unshared draft to Shared, and revoking grant/link returns both to Not shared.
+    const shareLink = await site.post(`/wp-mem/v1/sharing/pages/${populatedDraftId}/links`, { level: 'view' });
+    await site.api('DELETE', `/wp-mem/v1/sharing/pages/${sharedHandoffId}/grants/${handoffGrant.grants[0].id}`);
+    await page.keyboard.press('Escape');
+    await expect(modal).toHaveCount(0);
+    await page.locator('#wm-sidebar [data-wm-action="search"]').click();
+    await modal.getByRole('searchbox', { name: 'Search' }).fill('migration');
+    await expect(results.getByRole('menuitem', { name: /Migration proposal B/ })).toContainText('· Shared');
+    await expect(results.getByRole('menuitem', { name: new RegExp(sharedHandoffTitle) })).toContainText('· Not shared');
+    await site.api('DELETE', `/wp-mem/v1/sharing/pages/${populatedDraftId}/links/${shareLink.link.id}`);
+    await page.keyboard.press('Escape');
+    await page.locator('#wm-sidebar [data-wm-action="search"]').click();
+    await modal.getByRole('searchbox', { name: 'Search' }).fill('migration');
+    await expect(results.getByRole('menuitem', { name: /Migration proposal B/ })).toContainText('· Not shared');
 
     await results.getByRole('menuitem', { name: /Cutover Runbook/ }).click();
     await expect(modal).toHaveCount(0);
@@ -2099,7 +2265,7 @@ test('#35 searches across pages, drafts, comments, and database records and open
     await expect(page.locator('#wm-content h1')).toHaveText('Cutover Runbook');
 });
 
-test('#35 enforces permissions in workspace search and offers safe empty-search recovery (#385, #418)', async ({
+test('#35 enforces permissions in workspace search and offers safe empty-search recovery (#385, #418, #457)', async ({
     page,
     site,
 }) => {
@@ -2115,7 +2281,7 @@ test('#35 enforces permissions in workspace search and offers safe empty-search 
     const privateWikiRootId = await site.createPage('Restricted Handbook Root', '<p>Private root.</p>', {
         status: 'private',
     });
-    await site.createPage('Confidential HR Policy', '<p>Private policy details.</p>', {
+    const privateWikiPolicyId = await site.createPage('Confidential HR Policy', '<p>Private policy details.</p>', {
         status: 'private',
         parent: privateWikiRootId,
         meta: { _wp_mem_wiki_category: 'policy' },
@@ -2197,7 +2363,8 @@ test('#35 enforces permissions in workspace search and offers safe empty-search 
     expect(readerWikiRestResponse.status()).toBe(200);
     const readerWikiRest = await readerWikiRestResponse.json();
     expect(readerWikiRest.total).toBe(0);
-    expect(readerWikiRest.recovery?.suggestions?.filter((item) => item.id === 'browse-wiki')).toHaveLength(1);
+    expect(readerWikiRest.recovery?.suggestions?.some((item) => item.id === 'browse-wiki')).toBe(false);
+    expect(readerWikiRest.recovery?.message).toMatch(/Team Wiki is unavailable/i);
     expect(readerWikiRest.recovery?.suggestions?.some((item) => item.id === 'create-page')).toBe(false);
     expect(JSON.stringify(readerWikiRest)).not.toMatch(/Restricted Handbook Root|Confidential HR Policy|Payroll Schedule|Executive Migration Plan/);
 
@@ -2213,13 +2380,56 @@ test('#35 enforces permissions in workspace search and offers safe empty-search 
     await expect(readerResults).not.toContainText('Secret migration approval');
     await expect(readerResults).not.toContainText('Private Migration Task');
 
-    // #418 Unmatched wiki query for restricted reader shows Team Wiki once, hides create/restricted titles, and opens filtered #/wiki by keyboard.
+    // #457 Unmatched wiki query for reader with no accessible wiki omits Browse Team Wiki, explains unavailability, and keeps accessible recovery.
     await readerSearch.fill('wiki');
     await expect(readerResults).toContainText('No matching results.');
+    await expect(readerResults).toContainText('Team Wiki is unavailable');
     await expect(readerResults).not.toContainText('Restricted Handbook Root');
     await expect(readerResults).not.toContainText('Confidential HR Policy');
     await expect(readerResults).not.toContainText('Executive Migration Plan');
     await expect(readerResults.getByRole('menuitem', { name: 'Start a new page' })).toHaveCount(0);
+    await expect(readerResults.getByRole('menuitem', { name: /wiki/i })).toHaveCount(0);
+    await expect(readerResults.getByRole('menuitem', { name: 'Show all accessible items' })).toBeVisible();
+    await expect(readerResults.getByRole('menuitem', { name: 'Browse Home' })).toBeVisible();
+    await expect(readerResults.getByRole('menuitem', { name: /Public Migration Guide/ })).toBeVisible();
+    await expect(readerResults.getByRole('menuitem', { name: 'Open Workspace help' })).toBeVisible();
+
+    // #385/#457 Non-wiki unmatched query for reader offers safe recovery without unavailable wiki or creation actions.
+    await readerSearch.fill('payroll');
+    await expect(readerResults).toContainText('No matching results.');
+    await expect(readerResults).toContainText('Team Wiki is unavailable');
+    await expect(readerResults).not.toContainText('Payroll Schedule');
+    await expect(readerResults).not.toContainText('Executive Migration Plan');
+    await expect(readerResults.getByRole('menuitem', { name: 'Show all accessible items' })).toBeVisible();
+    await expect(readerResults.getByRole('menuitem', { name: /wiki/i })).toHaveCount(0);
+    await expect(readerResults.getByRole('menuitem', { name: 'Start a new page' })).toHaveCount(0);
+    await expect(readerResults.getByRole('menuitem', { name: /Public Migration Guide/ })).toBeVisible();
+    await readerResults.getByRole('menuitem', { name: 'Show all accessible items' }).click();
+    await expect(readerResults).toContainText('Public Migration Guide');
+
+    // #457 Granting only the wiki root (with zero readable categorized pages) still omits Browse Team Wiki;
+    // granting a categorized wiki page exposes Browse Team Wiki once and opens #/wiki by keyboard.
+    const users = await site.api('GET', '/wp/v2/users?search=reader&context=edit');
+    const readerUser = users.find((u) => u.slug === 'reader' || u.username === 'reader');
+    expect(readerUser).toBeTruthy();
+    await site.post(`/wp-mem/v1/sharing/pages/${privateWikiRootId}/grants`, {
+        user_id: readerUser.id,
+        level: 'view',
+    });
+    await readerSearch.fill('wiki');
+    await expect(readerResults).toContainText('No matching results.');
+    await expect(readerResults).toContainText('Team Wiki is unavailable');
+    await expect(readerResults.getByRole('menuitem', { name: /wiki/i })).toHaveCount(0);
+
+    const policyGrantRes = await site.post(`/wp-mem/v1/sharing/pages/${privateWikiPolicyId}/grants`, {
+        user_id: readerUser.id,
+        level: 'view',
+    });
+    const policyGrantId = (policyGrantRes.grants || []).find((g) => g.userId === readerUser.id)?.id;
+    expect(policyGrantId).toBeTruthy();
+    await readerSearch.fill('unmatchedwiki457');
+    await expect(readerResults).toContainText('No matching results.');
+    await expect(readerResults).not.toContainText('Team Wiki is unavailable');
     const readerWikiItems = readerResults.getByRole('menuitem', { name: /wiki/i });
     await expect(readerWikiItems).toHaveCount(1);
     await focusRecoveryItemByKeyboard(readerSearch, readerResults, readerWikiItems.first());
@@ -2229,24 +2439,27 @@ test('#35 enforces permissions in workspace search and offers safe empty-search 
     await expect(readerPage).toHaveURL(/#\/wiki$/);
     const readerWiki = readerPage.locator('[data-wp-mem-wiki-index]');
     await expect(readerWiki.locator('h1')).toHaveText('Team Wiki');
-    await expect(readerWiki.locator('[data-wp-mem-wiki-total]')).toHaveText('0');
-    await expect(readerWiki).toContainText('No accessible wiki root page is configured.');
-    await expect(readerWiki).not.toContainText('Restricted Handbook Root');
-    await expect(readerWiki).not.toContainText('Confidential HR Policy');
+    await expect(readerWiki.locator('[data-wp-mem-wiki-total]')).toHaveText('1');
+    await expect(readerWiki).toContainText('Confidential HR Policy');
 
-    // #385/#418 Non-wiki unmatched query for reader offers safe recovery without leaking private pages or creation actions.
+    // Revoking the categorized page grant removes Browse Team Wiki again while leaving the saved wiki root intact.
+    await site.api('DELETE', `/wp-mem/v1/sharing/pages/${privateWikiPolicyId}/grants/${policyGrantId}`);
     await readerPage.locator('#wm-sidebar [data-wm-action="search"]').click();
     await expect(readerModal).toBeVisible();
-    await readerSearch.fill('payroll');
+    await readerSearch.fill('unmatchedwiki457');
     await expect(readerResults).toContainText('No matching results.');
-    await expect(readerResults).not.toContainText('Payroll Schedule');
-    await expect(readerResults).not.toContainText('Executive Migration Plan');
-    await expect(readerResults.getByRole('menuitem', { name: 'Show all accessible items' })).toBeVisible();
-    await expect(readerResults.getByRole('menuitem', { name: /wiki/i })).toHaveCount(1);
-    await expect(readerResults.getByRole('menuitem', { name: 'Start a new page' })).toHaveCount(0);
-    await expect(readerResults.getByRole('menuitem', { name: /Public Migration Guide/ })).toBeVisible();
-    await readerResults.getByRole('menuitem', { name: 'Show all accessible items' }).click();
-    await expect(readerResults).toContainText('Public Migration Guide');
+    await expect(readerResults).toContainText('Team Wiki is unavailable');
+    await expect(readerResults.getByRole('menuitem', { name: /wiki/i })).toHaveCount(0);
+    expect((await site.api('GET', '/wp-mem/v1/wiki/index')).rootPageId).toBe(privateWikiRootId);
+
+    await readerModal.getByRole('button', { name: 'Filters', exact: true }).click();
+    await readerModal.getByLabel('Content').selectOption('record');
+    const clearFilters = readerResults.getByRole('menuitem', { name: 'Search without filters' });
+    await expect(clearFilters).toBeVisible();
+    await expect(readerResults).toContainText('Team Wiki is unavailable');
+    await expect(readerResults.getByRole('menuitem', { name: /wiki/i })).toHaveCount(0);
+    await clearFilters.click();
+    await expect(clearFilters).toHaveCount(0);
 
     // #418 When the server omits Team Wiki or returns an unavailable suggestion, Search hides unavailable actions.
     const routePattern = (url) => decodeURIComponent(url.href).includes('/wp-mem/v1/search') && decodeURIComponent(url.href).includes('unavailablewiki418');
@@ -2377,6 +2590,247 @@ test('#35 opens Discuss focused on the matching comment while pages and records 
     await expect(page).toHaveURL(new RegExp(`#/read/${archId}$`));
     await expect(discuss).toBeVisible();
     await expect(discuss.locator(`[data-wm-discussion-item="comment:${commentId}"]`)).toBeFocused();
+    await discuss.getByRole('button', { name: 'Close' }).click();
+
+    // #455 Controlled network delivery: immediate accessible loading feedback on open/reopen,
+    // debouncing, stale-response rejection, clear, empty state, failure + Retry, and permission boundary.
+    await site.createPage('Restricted Search Secret 455', '<p>Private executive notes.</p>', { status: 'private' });
+    await page.locator('#wm-sidebar [data-wm-action="home"]').click();
+    await expect(page).toHaveURL(/#\/home$/);
+
+    const searchParam = (url, key) => {
+        const direct = url.searchParams.get(key);
+        if (direct !== null) return direct;
+        const restRoute = url.searchParams.get('rest_route') || '';
+        const idx = restRoute.indexOf('?');
+        return idx >= 0 ? new URLSearchParams(restRoute.slice(idx + 1)).get(key) || '' : '';
+    };
+    const isSearchUrl = (url) => decodeURIComponent(url.href).includes('/wp-mem/v1/search');
+    const deferred = () => {
+        let resolve;
+        const promise = new Promise((res) => {
+            resolve = res;
+        });
+        return { promise, resolve };
+    };
+
+    const heldRequests = [];
+    const seenQueries = [];
+    let nextGate = null;
+    const waitForRequest = () => {
+        const gate = deferred();
+        nextGate = gate;
+        return gate.promise;
+    };
+    await page.route(isSearchUrl, async (route) => {
+        const url = new URL(route.request().url());
+        const q = searchParam(url, 'q');
+        seenQueries.push(q);
+        const entry = { route, q, gate: deferred() };
+        heldRequests.push(entry);
+        if (nextGate) {
+            const notify = nextGate;
+            nextGate = null;
+            notify.resolve(entry);
+        }
+        const action = await entry.gate.promise;
+        if (action.kind === 'real') {
+            const response = await route.fetch();
+            await route.fulfill({ response }).catch(() => {});
+        } else {
+            await route.fulfill(action.response).catch(() => {});
+        }
+    });
+
+    // 1. Opening from Home shows immediate accessible loading feedback until real results arrive.
+    const firstReqPromise = waitForRequest();
+    await page.locator('#wm-content').getByRole('button', { name: 'Search workspace' }).click();
+    const firstReq = await firstReqPromise;
+    await expect(searchModal).toBeVisible();
+    await expect(searchBox).toBeFocused();
+    await expect(searchModal.getByRole('status')).toHaveText('Loading accessible results…');
+    await expect(searchModal.locator('.components-spinner')).toBeVisible();
+    await expect(searchModal.locator('[aria-busy="true"]')).toHaveCount(1);
+    await expect(searchModal).not.toContainText('No matching results.');
+
+    firstReq.gate.resolve({ kind: 'real' });
+    await expect(searchModal.getByRole('status')).toContainText(/Showing \d+ of \d+ results?/);
+    await expect(searchModal.locator('.components-spinner')).toHaveCount(0);
+    await expect(searchModal.locator('[aria-busy="false"]')).toHaveCount(1);
+    await expect(results).toContainText('Storage Migration Guide');
+
+    // 2. Closing while pending and reopening shows immediate loading feedback and discards stale response.
+    await searchBox.press('Escape');
+    await expect(searchModal).toHaveCount(0);
+
+    const closedReqPromise = waitForRequest();
+    await page.locator('#wm-sidebar [data-wm-action="search"]').click();
+    const closedReq = await closedReqPromise;
+    await expect(searchModal.getByRole('status')).toHaveText('Loading accessible results…');
+    await expect(searchModal.locator('[aria-busy="true"]')).toHaveCount(1);
+    await searchBox.press('Escape');
+    await expect(searchModal).toHaveCount(0);
+
+    const reopenReqPromise = waitForRequest();
+    await page.locator('#wm-content').getByRole('button', { name: 'Search workspace' }).click();
+    const reopenReq = await reopenReqPromise;
+    await expect(searchModal.getByRole('status')).toHaveText('Loading accessible results…');
+    await expect(searchModal.locator('.components-spinner')).toBeVisible();
+    await expect(searchModal.locator('[aria-busy="true"]')).toHaveCount(1);
+
+    // Release the closed modal's stale request first with a sentinel title.
+    closedReq.gate.resolve({
+        kind: 'custom',
+        response: {
+            status: 200,
+            contentType: 'application/json',
+            body: JSON.stringify({
+                results: [{ id: 'page:999999', type: 'page', title: 'Stale Closed Result 455' }],
+                total: 1,
+                offset: 0,
+                hasMore: false,
+                authors: [],
+            }),
+        },
+    });
+    await expect(searchModal.getByRole('status')).toHaveText('Loading accessible results…');
+    await expect(results).not.toContainText('Stale Closed Result 455');
+
+    reopenReq.gate.resolve({ kind: 'real' });
+    await expect(searchModal.getByRole('status')).toContainText(/Showing \d+ of \d+ results?/);
+    await expect(results).toContainText('Storage Migration Guide');
+    await expect(results).not.toContainText('Stale Closed Result 455');
+
+    // 3. Debouncing coalesces rapid typing into one request and rejects stale earlier query responses.
+    const migReqPromise = waitForRequest();
+    await searchBox.fill('mig');
+    await expect(searchModal.getByRole('status')).toHaveText('Searching accessible results…');
+    await expect(searchModal.locator('[aria-busy="true"]')).toHaveCount(1);
+    const migReq = await migReqPromise;
+
+    seenQueries.length = 0;
+    const cutoverReqPromise = waitForRequest();
+    await searchBox.evaluate(async (input) => {
+        const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+        const tick = () =>
+            new Promise((resolve) => {
+                const channel = new MessageChannel();
+                channel.port1.onmessage = () => resolve();
+                channel.port2.postMessage(null);
+            });
+        for (const value of ['cut', 'cuto', 'cutover']) {
+            set.call(input, value);
+            input.dispatchEvent(new Event('input', { bubbles: true }));
+            await tick();
+        }
+    });
+    const cutoverReq = await cutoverReqPromise;
+    expect(seenQueries).toEqual(['cutover']);
+    await expect(searchModal.getByRole('status')).toHaveText('Searching accessible results…');
+
+    // Deliver newer cutover response first, then stale mig response.
+    cutoverReq.gate.resolve({ kind: 'real' });
+    await expect(results).toContainText('Cutover Runbook');
+    await expect(searchModal.locator('[aria-busy="false"]')).toHaveCount(1);
+
+    migReq.gate.resolve({
+        kind: 'custom',
+        response: {
+            status: 200,
+            contentType: 'application/json',
+            body: JSON.stringify({
+                results: [{ id: 'page:888888', type: 'page', title: 'Stale Mig Result 455' }],
+                total: 1,
+                offset: 0,
+                hasMore: false,
+                authors: [],
+            }),
+        },
+    });
+    await expect(results).toContainText('Cutover Runbook');
+    await expect(results).not.toContainText('Stale Mig Result 455');
+
+    // 4. Clearing search immediately enters loading feedback without keeping stale filtered results.
+    const clearReqPromise = waitForRequest();
+    await searchModal.getByRole('button', { name: 'Reset search' }).click();
+    const clearReq = await clearReqPromise;
+    expect(clearReq.q).toBe('');
+    await expect(searchModal.getByRole('status')).toHaveText('Loading accessible results…');
+    await expect(searchModal.locator('[aria-busy="true"]')).toHaveCount(1);
+    await expect(results).not.toContainText('Cutover Runbook');
+    clearReq.gate.resolve({ kind: 'real' });
+    await expect(results).toContainText('Storage Migration Guide');
+    await expect(searchModal.locator('[aria-busy="false"]')).toHaveCount(1);
+
+    // 5. Empty state transitions cleanly from loading feedback to No matching results.
+    const emptyReqPromise = waitForRequest();
+    await searchBox.fill('nomatch455sentinel');
+    await expect(searchModal.getByRole('status')).toHaveText('Searching accessible results…');
+    await expect(searchModal).not.toContainText('No matching results.');
+    const emptyReq = await emptyReqPromise;
+    emptyReq.gate.resolve({ kind: 'real' });
+    await expect(searchModal.locator('.components-spinner')).toHaveCount(0);
+    await expect(searchModal.locator('[aria-busy="false"]')).toHaveCount(1);
+    await expect(results).toContainText('No matching results.');
+
+    // 6. Failure clears loading feedback, surfaces Retry (never empty state), and Retry recovers cleanly.
+    const failReqPromise = waitForRequest();
+    await searchBox.fill('storage');
+    await expect(searchModal.getByRole('status')).toHaveText('Searching accessible results…');
+    const failReq = await failReqPromise;
+    failReq.gate.resolve({
+        kind: 'custom',
+        response: {
+            status: 500,
+            contentType: 'application/json',
+            body: JSON.stringify({ code: 'wp_mem_search_failed', message: 'Temporary search outage 455.' }),
+        },
+    });
+    await expect(searchModal.locator('.components-spinner')).toHaveCount(0);
+    await expect(searchModal.locator('[aria-busy="false"]')).toHaveCount(1);
+    const errorNotice = searchModal.locator('.components-notice.is-error');
+    await expect(errorNotice).toContainText('Temporary search outage 455.');
+    await expect(searchModal).not.toContainText('No matching results.');
+
+    const retryReqPromise = waitForRequest();
+    await errorNotice.getByRole('button', { name: 'Retry', exact: true }).click();
+    const retryReq = await retryReqPromise;
+    await expect(errorNotice).toHaveCount(0);
+    await expect(searchBox).toBeFocused();
+    await expect(searchModal.getByRole('status')).toHaveText('Searching accessible results…');
+    await expect(searchModal.locator('.components-spinner')).toBeVisible();
+    await expect(searchModal.locator('[aria-busy="true"]')).toHaveCount(1);
+    retryReq.gate.resolve({ kind: 'real' });
+    await expect(searchModal.locator('.components-spinner')).toHaveCount(0);
+    await expect(searchModal.locator('[aria-busy="false"]')).toHaveCount(1);
+    await expect(results).toContainText('Storage Migration Guide');
+
+    await page.unroute(isSearchUrl);
+
+    // 7. Permission boundary: reader sees loading feedback then only accessible results (private pages stay hidden).
+    const readerPage = await site.login('reader');
+    await site.open(readerPage, 'home');
+    let releaseReaderSearch;
+    const readerReqSeen = deferred();
+    await readerPage.route(isSearchUrl, async (route) => {
+        const wait = deferred();
+        releaseReaderSearch = wait.resolve;
+        readerReqSeen.resolve();
+        await wait.promise;
+        const response = await route.fetch();
+        await route.fulfill({ response }).catch(() => {});
+    });
+    await readerPage.locator('#wm-content').getByRole('button', { name: 'Search workspace' }).click();
+    await readerReqSeen.promise;
+    const readerModal = readerPage.getByRole('dialog', { name: 'Search workspace' });
+    await expect(readerModal.getByRole('status')).toHaveText('Loading accessible results…');
+    await expect(readerModal.locator('[aria-busy="true"]')).toHaveCount(1);
+    await expect(readerModal).not.toContainText('Restricted Search Secret 455');
+    releaseReaderSearch();
+    await expect(readerModal.locator('[aria-busy="false"]')).toHaveCount(1);
+    await expect(readerModal.getByRole('menu', { name: 'Results and actions' })).toContainText('Storage Migration Guide');
+    await expect(readerModal).not.toContainText('Restricted Search Secret 455');
+    await readerPage.unroute(isSearchUrl);
 });
 
 test('#35 scrolls and focuses a nested reply inside a crowded discussion and supports same-page comment jumps', async ({
@@ -2510,6 +2964,11 @@ test('#35 rechecks access and safely handles read-only viewers, revoked access, 
     const readerSearchBox = readerSearchModal.getByRole('searchbox', { name: 'Search' });
     const readerResults = readerSearchModal.getByRole('menu', { name: 'Results and actions' });
 
+    await readerSearchBox.fill('Quarterly Operations');
+    await expect(readerResults.getByRole('menuitem', { name: /Quarterly Operations · Shared/ })).toBeVisible();
+    await expect(readerResults).not.toContainText('reader@example.test');
+    await expect(readerResults).not.toContainText('Secret Acquisition Terms');
+
     await readerSearchBox.fill('quarterly35sync');
     await expect(readerResults).toContainText('Review quarterly35sync alongside Private page.');
     await expect(readerResults).not.toContainText('Secret Acquisition Terms');
@@ -2546,6 +3005,20 @@ test('#35 rechecks access and safely handles read-only viewers, revoked access, 
     await expect(readerDiscuss).toHaveCount(0);
     await expect(reader.locator('#wm-content')).not.toContainText('Quarterly status summary.');
 
+    // Fresh search after revocation omits the page for reader while owner sees it as Not shared (#454).
+    await reader.locator('#wm-sidebar [data-wm-action="search"]').click();
+    await readerSearchBox.fill('Quarterly Operations');
+    await expect(readerResults).toContainText('No matching results.');
+    await expect(readerResults.locator('.wm-search-item')).toHaveCount(0);
+    // The open workspace still has the old page tree. Recovery must honor the new search permissions.
+    await expect(readerResults).not.toContainText('Quarterly Operations');
+    await reloadWorkspace(reader);
+    await reader.locator('#wm-sidebar [data-wm-action="search"]').click();
+    await readerSearchBox.fill('Quarterly Operations');
+    await expect(readerResults).toContainText('No matching results.');
+    await expect(readerResults).not.toContainText('Quarterly Operations');
+    await reader.keyboard.press('Escape');
+
     // 3. Deleted comment after search: Discuss opens safely and reports unavailable comment without crashing.
     const deletableComment = await site.post(`/wp-mem/v1/sharing/pages/${sharedId}/comments`, {
         content: 'Ephemeral deleted35target comment text.',
@@ -2558,6 +3031,9 @@ test('#35 rechecks access and safely handles read-only viewers, revoked access, 
     const adminSearchBox = adminSearchModal.getByRole('searchbox', { name: 'Search' });
     const adminResults = adminSearchModal.getByRole('menu', { name: 'Results and actions' });
     const adminDiscuss = page.getByRole('dialog', { name: 'Discuss' });
+
+    await adminSearchBox.fill('Quarterly Operations');
+    await expect(adminResults.getByRole('menuitem', { name: /Quarterly Operations · Not shared/ })).toBeVisible();
 
     await adminSearchBox.fill('deleted35target');
     await expect(adminResults.getByRole('menuitem', { name: /Quarterly Operations/ })).toBeVisible();
@@ -2767,11 +3243,71 @@ test('#36 shows search totals and loads further pages to reach the 28th match', 
 
     const loadMore = modal.getByRole('button', { name: 'Show more results', exact: true });
     await expect(loadMore).toBeVisible();
-    await loadMore.click();
 
+    // #455 Show more results gives accessible loading feedback, preserves loaded rows on failure, and retries cleanly.
+    const isPage2 = (url) => {
+        const href = decodeURIComponent(url.href);
+        return href.includes('/wp-mem/v1/search') && href.includes('offset=25');
+    };
+    let page2Attempt = 0;
+    let releasePage2 = null;
+    let page2Seen = null;
+    const awaitPage2 = () =>
+        new Promise((resolve) => {
+            page2Seen = resolve;
+        });
+    await page.route(isPage2, async (route) => {
+        page2Attempt += 1;
+        const attempt = page2Attempt;
+        const gate = new Promise((resolve) => {
+            releasePage2 = resolve;
+        });
+        if (page2Seen) {
+            const done = page2Seen;
+            page2Seen = null;
+            done();
+        }
+        await gate;
+        if (attempt === 1) {
+            await route.fulfill({
+                status: 500,
+                contentType: 'application/json',
+                body: JSON.stringify({ code: 'wp_mem_search_failed', message: 'Could not load more results.' }),
+            });
+            return;
+        }
+        const response = await route.fetch();
+        await route.fulfill({ response });
+    });
+
+    const firstPage2Seen = awaitPage2();
+    await loadMore.click();
+    await firstPage2Seen;
+    await expect(modal.getByRole('status')).toHaveText('Showing 25 of 28 results · Loading more results…');
+    await expect(modal.locator('.components-spinner')).toBeVisible();
+    await expect(modal.locator('[aria-busy="true"]')).toHaveCount(1);
+    await expect(loadMore).toBeDisabled();
+    await expect(results.getByRole('menuitem', { name: /Paginated Match/ })).toHaveCount(25);
+
+    releasePage2();
+    const page2Error = modal.locator('.components-notice.is-error');
+    await expect(page2Error).toContainText('Could not load more results.');
+    await expect(modal.locator('[aria-busy="false"]')).toHaveCount(1);
+    await expect(results.getByRole('menuitem', { name: /Paginated Match/ })).toHaveCount(25);
+
+    const retryPage2Seen = awaitPage2();
+    await page2Error.getByRole('button', { name: 'Retry', exact: true }).click();
+    await retryPage2Seen;
+    await expect(page2Error).toHaveCount(0);
+    await expect(modal.getByRole('status')).toHaveText('Showing 25 of 28 results · Loading more results…');
+    await expect(modal.locator('[aria-busy="true"]')).toHaveCount(1);
+
+    releasePage2();
     await expect(modal).toContainText('Showing 28 of 28 results');
+    await expect(modal.locator('[aria-busy="false"]')).toHaveCount(1);
     await expect(loadMore).toHaveCount(0);
     await expect(results.getByRole('menuitem', { name: /Paginated Match/ })).toHaveCount(28);
+    await page.unroute(isPage2);
 
     // Open the 28th (oldest) result directly from the second page.
     await results.getByRole('menuitem', { name: /Paginated Match 01/ }).click();
@@ -2797,7 +3333,7 @@ test('#37 opens the command palette from the keyboard, jumps to a page by title,
     await expect(input).toBeFocused();
 
     await input.fill('Unfinished proposal');
-    await expect(dialog).toContainText('Unfinished proposal · Empty draft');
+    await expect(dialog).toContainText('Unfinished proposal · Empty draft · Not shared');
     await input.fill('handbook');
     await expect(dialog).toContainText('Team Handbook');
     await input.press('Enter');
@@ -3375,7 +3911,13 @@ test('#38 aligns wiki visibility and offers search without changing an inaccessi
     expect(lockedRest.body.totalPages).toBe(0);
     await readerWiki.getByRole('button', { name: 'Search workspace' }).click();
     const search = readerPage.getByRole('dialog', { name: 'Search workspace' });
-    await search.getByRole('searchbox').fill('Policy');
+    const searchBox = search.getByRole('searchbox');
+    const searchMenu = search.getByRole('menu', { name: 'Results and actions' });
+    await searchBox.fill('unmatched457locked');
+    await expect(searchMenu).toContainText('No matching results.');
+    await expect(searchMenu).toContainText('Team Wiki is unavailable');
+    await expect(searchMenu.getByRole('menuitem', { name: 'Browse Team Wiki' })).toHaveCount(0);
+    await searchBox.fill('Policy');
     await expect(search.getByRole('menuitem', { name: /Security Policy/ })).toBeVisible();
     await expect(search).not.toContainText('Compensation Policy');
     await search.getByRole('menuitem', { name: /Security Policy/ }).click();

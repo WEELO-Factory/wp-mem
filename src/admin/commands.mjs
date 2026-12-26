@@ -4,6 +4,8 @@
  * Pure functions are exported for unit testing and import safely under Node without DOM globals.
  */
 
+import { sharingLabel, titleOf } from './tree.mjs';
+
 const EDITABLE_TAGS = new Set(['INPUT', 'TEXTAREA', 'SELECT']);
 const EDITABLE_ROLES = new Set(['textbox', 'combobox', 'searchbox', 'spinbutton']);
 const VALID_SEARCH_TYPES = new Set(['all', 'page', 'post', 'comment', 'record']);
@@ -12,6 +14,8 @@ export const sharedPageGuidance =
     'Pages shared with you appear under Shared in the sidebar. Ask the page owner to invite you using the email address for this account, then open the invitation link.';
 
 export const databaseAccessGuidance = 'If you’re missing a database, ask a site administrator for access.';
+
+const wikiUnavailableGuidance = 'Team Wiki is unavailable because you have no wiki pages to browse.';
 
 export const noteGuidance =
     'Your note will be saved as a draft page under Personal. You and anyone who can edit the draft can read it. To give others access, open the saved page and choose Share.';
@@ -472,6 +476,62 @@ export function searchResultNavigation(item) {
 }
 
 /**
+ * Format the compact sharing status for a workspace search result, matching Recently visited (#454).
+ *
+ * Applies only to readable page and post results that carry server-evaluated sharing metadata.
+ *
+ * @param {object|null|undefined} item Search result payload.
+ * @returns {string}
+ */
+export function searchResultSharingLabel(item) {
+    if (!item || typeof item !== 'object') {
+        return '';
+    }
+    if (item.type !== 'page' && item.type !== 'post') {
+        return '';
+    }
+    return sharingLabel(item);
+}
+
+/**
+ * Build title, sharing suffix, and secondary info for a workspace search result row (#454).
+ *
+ * Keeps the full title separate from the sharing suffix (matching Recently visited)
+ * while preserving the empty-draft marker and permission-filtered snippet.
+ *
+ * @param {object|null|undefined} item Search result payload.
+ * @returns {{ title: string, suffix: string, info: string }}
+ */
+export function searchResultRowParts(item) {
+    const title = item && typeof item === 'object' ? titleOf(item) : '(Untitled)';
+    const status = searchResultSharingLabel(item);
+    const info = item?.isEmptyDraft ? 'Empty draft' : typeof item?.snippet === 'string' ? item.snippet : '';
+    return {
+        title,
+        suffix: status ? ' · ' + status : '',
+        info,
+    };
+}
+
+/**
+ * Format a WordPress command palette label for a workspace search result (#37, #446, #454).
+ *
+ * Preserves title and empty-draft/type markers, appending compact sharing status when present.
+ *
+ * @param {object|null|undefined} result Search result payload.
+ * @returns {string}
+ */
+export function commandPaletteResultLabel(result) {
+    if (!result || typeof result !== 'object') {
+        return '';
+    }
+    const title = titleOf(result);
+    const kind = result.isEmptyDraft ? 'Empty draft' : result.type || '';
+    const sharing = searchResultSharingLabel(result);
+    return [title, kind, sharing].filter(Boolean).join(' · ');
+}
+
+/**
  * Normalize workspace search filter state.
  *
  * @param {object} raw
@@ -557,6 +617,165 @@ export function activeSearchFilters(params = {}, authors = []) {
     return active;
 }
 
+export const SEARCH_DEBOUNCE_MS = 200;
+
+/**
+ * Build the workspace search REST path for normalized filters and pagination offset (#455).
+ *
+ * Returns null when the date range is invalid so no network request is scheduled.
+ *
+ * @param {{ q?: string, type?: string, author?: number, from?: string, to?: string }} params
+ * @param {number} [offset=0]
+ * @returns {string | null}
+ */
+export function buildSearchRequestPath(params = {}, offset = 0) {
+    const normalized = normalizeSearchFilters(params);
+    if (searchDateRangeError(normalized)) {
+        return null;
+    }
+    const cleanOffset = Number.isInteger(Number(offset)) && Number(offset) > 0 ? Number(offset) : 0;
+    const entries = Object.entries({
+        ...normalized,
+        type: normalized.type === 'all' ? '' : normalized.type,
+        author: normalized.author || '',
+        offset: cleanOffset || '',
+    }).filter(([, value]) => value !== '' && value != null);
+    return '/search' + (entries.length ? '?' + new URLSearchParams(entries) : '');
+}
+
+// Opening, changing criteria and clearing all start from the same empty result set.
+function startSearch(q, filters, previous, debounce = false) {
+    const params = normalizeSearchFilters({ q, ...filters });
+    const dateError = searchDateRangeError(params);
+    return {
+        q, filters, params, dateError,
+        path: buildSearchRequestPath(params),
+        delay: !dateError && debounce && params.q ? SEARCH_DEBOUNCE_MS : 0,
+        requestId: (previous?.requestId ?? 0) + 1,
+        status: dateError ? 'invalid' : 'loading',
+        offset: 0,
+        loadingMore: false,
+        items: [],
+        total: 0,
+        hasMore: false,
+        authors: previous?.authors ?? [],
+        recovery: null,
+        error: '',
+    };
+}
+
+export function createWorkspaceSearchState() {
+    return startSearch('', {});
+}
+
+function changeSearch(state, q, filters, debounce = false) {
+    const next = startSearch(q, filters, state, debounce);
+    // Keep in-flight requests and paginated results when only surrounding whitespace changed.
+    if (state.status !== 'error' && Object.keys(next.params).every((key) => next.params[key] === state.params[key])) {
+        return { ...state, q, filters };
+    }
+    return next;
+}
+
+function appendSearchResults(previous, batch) {
+    const seen = new Set(previous.map((item) => item.type + '-' + item.id));
+    const next = [...previous];
+    for (const item of batch) {
+        const key = item.type + '-' + item.id;
+        if (!seen.has(key)) {
+            seen.add(key);
+            next.push(item);
+        }
+    }
+    return next;
+}
+
+/** Preserve loaded pages through retries and ignore results for previous searches (#455). */
+export function reduceWorkspaceSearch(state, action) {
+    if (action?.requestId != null && action.requestId !== state.requestId) return state;
+    switch (action?.type) {
+        case 'set-query':
+            return changeSearch(state, typeof action.value === 'string' ? action.value : '', state.filters, true);
+        case 'set-filter':
+            return changeSearch(state, state.q, { ...state.filters, [action.key]: action.value });
+        case 'remove-filter': {
+            const filters = { ...state.filters };
+            delete filters[action.key];
+            return changeSearch(state, state.q, filters);
+        }
+        case 'clear-filters':
+            return changeSearch(state, state.q, {});
+        case 'clear-all':
+            return changeSearch(state, '', {});
+        case 'load-more':
+        case 'retry': {
+            if (!state.path || state.status === 'loading' || state.loadingMore) return state;
+            const more = action.type === 'load-more';
+            if (more && (!state.hasMore || !state.items.length)) return state;
+            if (!more && !state.error) return state;
+            const offset = more ? state.items.length : state.offset;
+            return {
+                ...state,
+                offset,
+                path: buildSearchRequestPath(state.params, offset),
+                delay: 0,
+                requestId: state.requestId + 1,
+                status: offset ? 'ready' : 'loading',
+                loadingMore: offset > 0,
+                error: '',
+            };
+        }
+        case 'succeed': {
+            const data = action.data;
+            const batch = Array.isArray(data.results) ? data.results : [];
+            const items = state.offset ? appendSearchResults(state.items, batch) : batch;
+            return {
+                ...state,
+                items,
+                total: data.total ?? items.length,
+                hasMore: Boolean(data.hasMore),
+                authors: Array.isArray(data.authors) ? data.authors : state.authors,
+                status: items.length ? 'ready' : 'empty',
+                recovery: data.recovery ?? null,
+                loadingMore: false,
+                error: '',
+            };
+        }
+        case 'fail': {
+            const message = typeof action.error === 'string' ? action.error : action.error?.message;
+            return {
+                ...state,
+                status: state.items.length ? 'ready' : 'error',
+                loadingMore: false,
+                error: (typeof message === 'string' && message.trim()) || 'Could not load search results.',
+            };
+        }
+        default:
+            return state;
+    }
+}
+
+/**
+ * Format accessible status text for workspace search loading and result counts (#455).
+ *
+ * @param {ReturnType<typeof createWorkspaceSearchState>} state
+ * @returns {string}
+ */
+export function searchStatusMessage(state) {
+    if (!state || state.status === 'invalid' || state.status === 'error' || state.status === 'empty') {
+        return '';
+    }
+    if (state.status === 'loading') {
+        const hasCriteria = Boolean(state.params?.q) || activeSearchFilters(state.params).length > 0;
+        return hasCriteria ? 'Searching accessible results…' : 'Loading accessible results…';
+    }
+    const countLabel = `Showing ${state.items.length} of ${state.total} ${state.total === 1 ? 'result' : 'results'}`;
+    if (state.loadingMore) {
+        return `${countLabel} · Loading more results…`;
+    }
+    return state.items.length > 0 ? countLabel : '';
+}
+
 /**
  * Map one server search-recovery suggestion to a valid, permission-checked workspace action (#385, #418).
  *
@@ -602,11 +821,12 @@ export function mapSearchRecoverySuggestion(
 }
 
 /**
- * Build permission-safe empty-search recovery options for workspace search (#385, #418).
+ * Build permission-safe empty-search recovery options for workspace search (#385, #418, #457).
  *
  * Uses permission-filtered server recovery suggestions when available, maps them to safe
- * workspace destinations without duplicates, and preserves local recovery when the server
- * payload is unavailable. Never discloses restricted titles or alters Quick capture / notifications.
+ * workspace destinations without duplicates, omits Team Wiki browsing when no wiki pages
+ * are accessible, and preserves local recovery when the server payload is unavailable.
+ * Never discloses restricted titles or alters Quick capture / notifications.
  *
  * @param {{ query?: string, filters?: object, accessiblePages?: Array<object>, accessibleDatabases?: Array<object>, canCreate?: boolean, canBrowseDatabases?: boolean, canBrowseWiki?: boolean, workspaceEmpty?: boolean, serverRecovery?: object|null, existingActionIds?: Iterable<string> }} input
  * @returns {{ reason: 'workspace_empty'|'filters_active'|'query_no_match', message: string, actions: Array<{ id: string, label: string }>, suggestedPages: Array<object> }}
@@ -630,16 +850,17 @@ export function buildSearchRecovery({
             Boolean(filters?.from) ||
             Boolean(filters?.to)
     );
-    const pages = Array.isArray(accessiblePages) ? accessiblePages.filter((p) => p && p.id) : [];
     const databases = Array.isArray(accessibleDatabases) ? accessibleDatabases.filter((d) => d && d.id) : [];
     const hasServerRecovery = Boolean(
         serverRecovery && typeof serverRecovery === 'object' && Array.isArray(serverRecovery.suggestions)
     );
-    const serverEmpty = hasServerRecovery && serverRecovery.reason === 'workspace_empty';
-    const empty =
-        Boolean(workspaceEmpty) ||
-        serverEmpty ||
-        (!hasServerRecovery && pages.length === 0 && databases.length === 0);
+    // The local tree can include titles whose grants were revoked after the workspace opened.
+    const source = hasServerRecovery ? serverRecovery.suggestedPages : accessiblePages;
+    const pages = Array.isArray(source) ? source.filter((p) => p && p.id) : [];
+    // The workspace can also gain its first readable document while Search is open.
+    const empty = hasServerRecovery
+        ? serverRecovery.reason === 'workspace_empty'
+        : Boolean(workspaceEmpty) || (pages.length === 0 && databases.length === 0);
 
     const seen = new Set();
     if (existingActionIds && typeof existingActionIds[Symbol.iterator] === 'function') {
@@ -659,16 +880,19 @@ export function buildSearchRecovery({
         actions.push(action);
     };
 
+    let wikiAvailable = false;
     if (hasServerRecovery) {
         const options = {
             hasFilters,
             hasQuery: Boolean(normalizedQuery),
             canCreate: Boolean(canCreate),
             canBrowseDatabases: Boolean(canBrowseDatabases),
-            canBrowseWiki: Boolean(canBrowseWiki),
+            canBrowseWiki: Boolean(canBrowseWiki) && !empty,
         };
         for (const suggestion of serverRecovery.suggestions) {
-            pushUnique(mapSearchRecoverySuggestion(suggestion, options));
+            const action = mapSearchRecoverySuggestion(suggestion, options);
+            if (action?.id === 'wiki') wikiAvailable = true;
+            pushUnique(action);
         }
     } else {
         if (hasFilters) {
@@ -687,11 +911,9 @@ export function buildSearchRecovery({
         pushUnique({ id: 'help', label: 'Open Workspace help' });
     }
 
-    const hasWikiAction = actions.some((action) => action.id === 'wiki');
     let reason = 'query_no_match';
-    let message = hasWikiAction
-        ? 'Try broader terms, browse accessible pages or Team Wiki, or ask the page owner or a site administrator if material has not been shared with you yet.'
-        : 'Try broader terms, browse accessible pages, or ask the page owner or a site administrator if material has not been shared with you yet.';
+    const destinations = wikiAvailable ? 'accessible pages or Team Wiki' : 'accessible pages';
+    let message = `Try broader terms, browse ${destinations}, or ask the page owner or a site administrator for access.`;
 
     if (empty) {
         reason = 'workspace_empty';
@@ -700,8 +922,11 @@ export function buildSearchRecovery({
         reason = 'filters_active';
         message = 'Active filters may be hiding matches. Broaden the search or browse accessible pages below.';
     }
+    if (!wikiAvailable && (empty || hasServerRecovery || !canBrowseWiki)) {
+        message += ' ' + wikiUnavailableGuidance;
+    }
 
-    const suggestedPages = normalizedQuery || hasFilters ? pages.slice(0, 3) : [];
+    const suggestedPages = !empty && (normalizedQuery || hasFilters) ? pages.slice(0, 3) : [];
 
     return {
         reason,

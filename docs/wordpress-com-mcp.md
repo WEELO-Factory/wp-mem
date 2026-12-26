@@ -70,7 +70,13 @@ The caller needs permission to edit the document and read the database and repla
 
 ## Find shared work
 
-Use `wp-mem/get-tree` with `{"section":"shared"}` for shared pages (including pages with active share links; `sectionNotes.personal` explains WordPress role access for Personal items) and `wp-mem/list-databases` for readable databases. Use `wp-mem/search-workspace` with `limit` and `offset` while `hasMore` is true to paginate beyond 25 matches; reversed `from`/`to` dates return a 400 error. When a search returns zero results, inspect `recovery.suggestions` for permission-checked ways to broaden the search, browse accessible pages or the team wiki (`wp-mem/get-wiki-index`), or create a missing page when allowed. Call `wp-mem/get-workspace-help` with `{"query":"shared"}` (or pass `pageId` for a readable page, post, record, or database to match that screen’s active controls) for role-aware guidance. Empty results only describe what the signed-in account can see.
+Call `wp-mem/get-tree` with `{"section":"shared"}` for shared pages, including pages with active share links. See `sectionNotes.personal` for how WordPress roles affect access. Use `wp-mem/list-databases` for readable databases.
+
+Call `wp-mem/search-workspace` with `{}` for the same initial results as opening Search. Filter with `q`, `type`, `author`, `from` and `to`. Reversed dates return a 400 error. The response includes `results`, `total` and `hasMore`. Use `limit` and `offset` to page beyond the first 25 matches.
+
+If nothing matches, use `recovery.suggestions` to broaden the search, browse accessible material or create a page when allowed. Only follow `browse-wiki` (`wp-mem/get-wiki-index`) when suggested. It appears only if you can read at least one categorized page under the wiki root. For direct links, use the current response’s `recovery.suggestedPages` for up to three readable documents. A cached page list can predate an access change.
+
+Call `wp-mem/get-workspace-help` with `{"query":"shared"}` for role-aware guidance. Pass `pageId` for a readable page, post, record or database to match that screen’s active controls.
 
 ## Pages, references, backlinks and Team Wiki
 
@@ -115,9 +121,11 @@ Feature links point to the original roadmap. The MCP issues record the gaps in w
 
 **Workspace appearance ([#452](https://github.com/WEELO-Factory/wp-mem/issues/452)).** Discover `wp-mem/get-account` and `wp-mem/update-account` in the [account settings](#launch-settings) abilities. Call `get-account` with `{}` to read `appearance`. Send `{"appearance":"dark"}` to `update-account` and check the returned value. Use `light` for a light workspace or `system` to follow the device again. The choice belongs to the signed-in user on the current site. Other account settings remain unchanged. The abilities reject requests to select another user.
 
-**Find and resume work.** If `wp-mem/get-wiki-index` has no visible entries, call `wp-mem/search-workspace` with `q` to find accessible material without changing the wiki root. Page and post results include `isEmptyDraft`. A draft containing only media or an embedded block can have a blank snippet and still contain work.
+**Find and resume work.** If `wp-mem/get-wiki-index` has no visible entries, call `wp-mem/search-workspace` with `q` to find accessible material without changing the wiki root. Page and post results include `isEmptyDraft`, `hasShares` and `visibility`. A draft containing only media or an embedded block can have a blank snippet and still contain work.
 
-When `wp-mem/get-inbox` returns an empty `items` list, read `recents` from `wp-mem/get-tree`. Pass a recent item's `id` as `pageId` to `wp-mem/get-document`. Both responses expose `hasShares` for active grants or links. WordPress roles can still provide access to an unshared draft. Check `canEdit` on the document before using `wp-mem/update-document`. To inspect your access and who can reshare the page, use `wp-mem/get-page-sharing`.
+When `wp-mem/get-inbox` returns an empty `items` list, read `recents` from `wp-mem/get-tree`. The tree’s `pages`, `sections` and `recents`, and the `recents` returned by `wp-mem/record-page-visit`, use the same `isEmptyDraft` check as search. It considers only content visible to the caller.
+
+Pass a recent item's `id` as `pageId` to `wp-mem/get-document`. Both recent entries and documents expose `hasShares` for active grants or links. WordPress roles can still provide access to an unshared draft. Check `canEdit` on the document before using `wp-mem/update-document`. To inspect your access and who can reshare the page, use `wp-mem/get-page-sharing`.
 
 **Database and record visibility ([#342](https://github.com/WEELO-Factory/wp-mem/issues/342)).** `wp-mem/create-database` and `wp-mem/create-record` default to `"visibility":"private"`, including for records in shared databases. Pass `"visibility":"workspace"` on each item you want to share. For example, `{"databaseId":42,"title":"Team agenda","visibility":"workspace"}` shares a record with readers of database 42. A record never grants access to its parent database.
 

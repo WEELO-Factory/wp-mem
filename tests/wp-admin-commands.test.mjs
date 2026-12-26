@@ -3,6 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 import { createWorkspace, normalizeDiscussionTarget, parseDiscussionLinkParams, parseRoute } from '../src/admin/boot.mjs';
+import { pageRowParts } from '../src/admin/tree.mjs';
 import { resolveContrastReturnUrl } from '../src/content/18.mjs';
 import {
     activeSearchFilters,
@@ -13,9 +14,12 @@ import {
     canCreateCaptureDatabase,
     canRequestCaptureAccess,
     buildSearchRecovery,
+    buildSearchRequestPath,
     canSaveCapture,
     captureMatchQuery,
     captureSubmitLabel,
+    commandPaletteResultLabel,
+    createWorkspaceSearchState,
     filterCommands,
     hasTaskDraftContent,
     inboxNavigation,
@@ -26,8 +30,13 @@ import {
     inboxTarget,
     mapSearchRecoverySuggestion,
     normalizeSearchFilters,
+    reduceWorkspaceSearch,
+    SEARCH_DEBOUNCE_MS,
     searchDateRangeError,
     searchResultNavigation,
+    searchResultRowParts,
+    searchResultSharingLabel,
+    searchStatusMessage,
     shouldRouteSidebarToggle,
 } from '../src/admin/commands.mjs';
 import { casesFor } from './support/unit.mjs';
@@ -53,6 +62,297 @@ test('#35 marks empty drafts without mistaking media, embeds or dynamic blocks f
         echo json_encode(array_map(fn($case) => wp_mem_commands_is_empty_draft($case[0], $case[1]), $cases));
     `, fileURLToPath(new URL('../includes/commands.php', import.meta.url))], { input: JSON.stringify(cases) });
     assert.deepEqual(JSON.parse(result), cases.map(([, , empty]) => empty));
+});
+
+test('#35 search results format sharing status consistently with Recently visited while preserving empty-draft markers (#454)', () => {
+    const longTitle = 'Workshop handoff · ' + 'ParticipantGuide'.repeat(12);
+    const sharedDraft = {
+        type: 'page',
+        title: longTitle,
+        status: 'draft',
+        visibility: 'private',
+        hasShares: true,
+        isEmptyDraft: false,
+        snippet: 'Review final copy with operations.',
+    };
+    const unsharedEmptyDraft = {
+        type: 'page',
+        title: 'Migration proposal A',
+        status: 'draft',
+        visibility: 'private',
+        hasShares: false,
+        isEmptyDraft: true,
+        snippet: '',
+    };
+    const sharedEmptyDraft = {
+        type: 'page',
+        title: 'Handoff shell',
+        status: 'draft',
+        visibility: 'private',
+        hasShares: true,
+        isEmptyDraft: true,
+        snippet: '',
+    };
+    const mediaDraft = {
+        type: 'page',
+        title: 'Migration diagram',
+        status: 'draft',
+        visibility: 'private',
+        hasShares: false,
+        isEmptyDraft: false,
+        snippet: '',
+    };
+    const internalPage = {
+        type: 'page',
+        title: 'Participant guide',
+        status: 'private',
+        visibility: 'internal',
+        hasShares: false,
+        isEmptyDraft: false,
+        snippet: 'Internal copy for team members.',
+    };
+    const draftInternalAudience = {
+        type: 'page',
+        title: 'Pending internal draft',
+        status: 'draft',
+        visibility: 'internal',
+        hasShares: false,
+        isEmptyDraft: false,
+        snippet: 'Not published yet.',
+    };
+    const privateUnshared = {
+        type: 'page',
+        title: 'Executive plan',
+        status: 'private',
+        visibility: 'private',
+        hasShares: false,
+        isEmptyDraft: false,
+        snippet: 'Confidential.',
+    };
+    const privateShared = { ...privateUnshared, hasShares: true };
+    const publicPage = {
+        type: 'page',
+        title: 'Storage Migration Guide',
+        status: 'publish',
+        visibility: 'public',
+        hasShares: false,
+        isEmptyDraft: false,
+        snippet: 'Public steps.',
+    };
+    const sharedDraftPost = {
+        type: 'post',
+        title: 'Release note draft',
+        status: 'draft',
+        visibility: 'private',
+        hasShares: true,
+        isEmptyDraft: false,
+        snippet: 'Draft post copy.',
+    };
+    const recordItem = {
+        type: 'record',
+        title: 'Cutover Runbook',
+        status: 'private',
+        hasShares: true,
+        visibility: 'internal',
+        snippet: 'Database row.',
+    };
+    const commentItem = {
+        type: 'comment',
+        title: 'Architecture Notes',
+        hasShares: true,
+        snippet: 'Rollback plan.',
+    };
+    const missingModule = {
+        type: 'page',
+        title: 'Partial payload',
+        status: 'draft',
+        isEmptyDraft: false,
+        snippet: 'Body.',
+    };
+
+    // Exact parity with Recently visited (pageRowParts) on every page and post state.
+    for (const sample of [
+        sharedDraft,
+        unsharedEmptyDraft,
+        sharedEmptyDraft,
+        mediaDraft,
+        internalPage,
+        draftInternalAudience,
+        privateUnshared,
+        privateShared,
+        publicPage,
+        sharedDraftPost,
+        missingModule,
+    ]) {
+        const recent = pageRowParts({ ...sample, postType: sample.type }, { recent: true });
+        const search = searchResultRowParts(sample);
+        assert.equal(search.title, recent.title);
+        assert.equal(search.suffix, recent.suffix);
+    }
+
+    assert.deepEqual(searchResultRowParts(sharedDraft), {
+        title: longTitle,
+        suffix: ' · Shared',
+        info: 'Review final copy with operations.',
+    });
+    assert.deepEqual(searchResultRowParts(unsharedEmptyDraft), {
+        title: 'Migration proposal A',
+        suffix: ' · Not shared',
+        info: 'Empty draft',
+    });
+    assert.deepEqual(searchResultRowParts(sharedEmptyDraft), {
+        title: 'Handoff shell',
+        suffix: ' · Shared',
+        info: 'Empty draft',
+    });
+    assert.deepEqual(searchResultRowParts(mediaDraft), {
+        title: 'Migration diagram',
+        suffix: ' · Not shared',
+        info: '',
+    });
+    assert.deepEqual(searchResultRowParts(internalPage), {
+        title: 'Participant guide',
+        suffix: ' · Internal',
+        info: 'Internal copy for team members.',
+    });
+    assert.deepEqual(searchResultRowParts(draftInternalAudience), {
+        title: 'Pending internal draft',
+        suffix: ' · Not shared',
+        info: 'Not published yet.',
+    });
+    assert.deepEqual(searchResultRowParts(privateUnshared), {
+        title: 'Executive plan',
+        suffix: ' · Not shared',
+        info: 'Confidential.',
+    });
+    assert.deepEqual(searchResultRowParts(privateShared), {
+        title: 'Executive plan',
+        suffix: ' · Shared',
+        info: 'Confidential.',
+    });
+    assert.deepEqual(searchResultRowParts(publicPage), {
+        title: 'Storage Migration Guide',
+        suffix: '',
+        info: 'Public steps.',
+    });
+    assert.deepEqual(searchResultRowParts(sharedDraftPost), {
+        title: 'Release note draft',
+        suffix: ' · Shared',
+        info: 'Draft post copy.',
+    });
+    assert.deepEqual(searchResultRowParts(recordItem), {
+        title: 'Cutover Runbook',
+        suffix: '',
+        info: 'Database row.',
+    });
+    assert.deepEqual(searchResultRowParts(commentItem), {
+        title: 'Architecture Notes',
+        suffix: '',
+        info: 'Rollback plan.',
+    });
+    assert.deepEqual(searchResultRowParts(missingModule), {
+        title: 'Partial payload',
+        suffix: '',
+        info: 'Body.',
+    });
+    assert.equal(searchResultSharingLabel(null), '');
+
+    assert.equal(commandPaletteResultLabel(unsharedEmptyDraft), 'Migration proposal A · Empty draft · Not shared');
+    assert.equal(commandPaletteResultLabel(sharedEmptyDraft), 'Handoff shell · Empty draft · Shared');
+    assert.equal(commandPaletteResultLabel(sharedDraft), longTitle + ' · page · Shared');
+    assert.equal(commandPaletteResultLabel(internalPage), 'Participant guide · page · Internal');
+    assert.equal(commandPaletteResultLabel(publicPage), 'Storage Migration Guide · page');
+    assert.equal(commandPaletteResultLabel(recordItem), 'Cutover Runbook · record');
+    assert.equal(commandPaletteResultLabel(commentItem), 'Architecture Notes · comment');
+
+    // Verify PHP search result sharing helper reuses active grant/link and visibility checks against post_author.
+    const commandsFile = fileURLToPath(new URL('../includes/commands.php', import.meta.url));
+    const treeFile = fileURLToPath(new URL('../includes/tree.php', import.meta.url));
+    const phpWithModules = JSON.parse(
+        execFileSync(
+            'php',
+            [
+                '-r',
+                `
+                define('ABSPATH', dirname($argv[1]) . '/');
+                function absint($v) { return abs((int) $v); }
+                function __($t) { return $t; }
+                function apply_filters($name, $value) { return $value; }
+                function wp_mem_permissions_record_db_id($post) { return (int) ($post->db_id ?? 0); }
+                function wp_mem_document_visibility($post) { return $post->audience ?? ($post->post_status === 'publish' ? 'public' : 'private'); }
+                function wp_mem_sharing_get_grants($id) {
+                    $now = time();
+                    return match ((int) $id) {
+                        10 => [['user_id' => 3, 'level' => 'view']],
+                        11 => [['user_id' => 1, 'level' => 'edit']], // self-grant to author only
+                        12 => [['user_id' => 3, 'level' => 'view', 'revoked_at' => $now - 60]],
+                        13 => [['user_id' => 3, 'level' => 'view', 'expires_at' => $now - 60]],
+                        default => [],
+                    };
+                }
+                function wp_mem_sharing_get_links($id) {
+                    $now = time();
+                    return match ((int) $id) {
+                        14 => [['level' => 'view', 'expires_at' => $now + 3600]],
+                        15 => [['level' => 'view', 'revoked_at' => $now - 30]],
+                        default => [],
+                    };
+                }
+                require $argv[2];
+                require $argv[1];
+                $posts = [
+                    'sharedGrant'  => (object) ['ID' => 10, 'post_type' => 'page', 'post_status' => 'draft', 'post_author' => 1],
+                    'selfOnly'     => (object) ['ID' => 11, 'post_type' => 'page', 'post_status' => 'draft', 'post_author' => 1],
+                    'revokedGrant' => (object) ['ID' => 12, 'post_type' => 'page', 'post_status' => 'draft', 'post_author' => 1],
+                    'expiredGrant' => (object) ['ID' => 13, 'post_type' => 'page', 'post_status' => 'draft', 'post_author' => 1],
+                    'activeLink'   => (object) ['ID' => 14, 'post_type' => 'post', 'post_status' => 'draft', 'post_author' => 1],
+                    'revokedLink'  => (object) ['ID' => 15, 'post_type' => 'page', 'post_status' => 'private', 'post_author' => 1],
+                    'internal'     => (object) ['ID' => 16, 'post_type' => 'page', 'post_status' => 'private', 'post_author' => 1, 'audience' => 'internal'],
+                    'record'       => (object) ['ID' => 17, 'post_type' => 'wp_mem_record', 'post_status' => 'private', 'post_author' => 1],
+                    'pageRecord'   => (object) ['ID' => 18, 'post_type' => 'page', 'post_status' => 'private', 'post_author' => 1, 'db_id' => 99],
+                ];
+                $out = [];
+                foreach ($posts as $key => $post) {
+                    $out[$key] = wp_mem_commands_result_sharing_meta($post);
+                }
+                echo json_encode($out, JSON_THROW_ON_ERROR);
+                `,
+                commandsFile,
+                treeFile,
+            ],
+            { encoding: 'utf8' }
+        )
+    );
+    assert.deepEqual(phpWithModules, {
+        sharedGrant: { visibility: 'private', hasShares: true },
+        selfOnly: { visibility: 'private', hasShares: false },
+        revokedGrant: { visibility: 'private', hasShares: false },
+        expiredGrant: { visibility: 'private', hasShares: false },
+        activeLink: { visibility: 'private', hasShares: true },
+        revokedLink: { visibility: 'private', hasShares: false },
+        internal: { visibility: 'internal', hasShares: false },
+        record: [],
+        pageRecord: [],
+    });
+
+    // When optional sharing/tree modules are absent, never fabricate hasShares: false.
+    const phpWithoutModules = JSON.parse(
+        execFileSync(
+            'php',
+            [
+                '-r',
+                `
+                define('ABSPATH', dirname($argv[1]) . '/');
+                require $argv[1];
+                $draft = (object) ['ID' => 20, 'post_type' => 'page', 'post_status' => 'draft', 'post_author' => 1];
+                echo json_encode(wp_mem_commands_result_sharing_meta($draft), JSON_THROW_ON_ERROR);
+                `,
+                commandsFile,
+            ],
+            { encoding: 'utf8' }
+        )
+    );
+    assert.deepEqual(phpWithoutModules, []);
 });
 
 function createMockWindow(initialHash = '', initialSearch = '') {
@@ -160,6 +460,213 @@ test('#35 searchResultNavigation targets Discuss for comments and replies while 
 
     assert.equal(searchResultNavigation({ id: 'comment:99', type: 'comment' }), null);
     assert.equal(searchResultNavigation(null), null);
+});
+
+test('#35 workspace search loading lifecycle handles immediate open, debounce, clear, stale responses, pagination, and failures (#455)', () => {
+    // 1. Opening (or reopening) starts immediately in loading state with zero debounce delay.
+    const initial = createWorkspaceSearchState();
+    assert.equal(initial.status, 'loading');
+    assert.equal(initial.path, '/search');
+    assert.equal(initial.delay, 0);
+    assert.equal(initial.requestId, 1);
+    assert.equal(initial.loadingMore, false);
+    assert.deepEqual(initial.items, []);
+    assert.equal(searchStatusMessage(initial), 'Loading accessible results…');
+
+    // 2. Matching response transitions cleanly to ready and formats singular/plural counts.
+    const oneResult = reduceWorkspaceSearch(initial, {
+        type: 'succeed',
+        requestId: 1,
+        data: {
+            results: [{ id: 'page:10', type: 'page', title: 'Handbook' }],
+            total: 1,
+            hasMore: false,
+            authors: [{ id: 1, name: 'admin' }],
+        },
+    });
+    assert.equal(oneResult.status, 'ready');
+    assert.equal(oneResult.items.length, 1);
+    assert.equal(oneResult.authors.length, 1);
+    assert.equal(searchStatusMessage(oneResult), 'Showing 1 of 1 result');
+
+    // 3. Typing a non-empty query enters debounced loading immediately and clears prior results.
+    const typingA = reduceWorkspaceSearch(oneResult, { type: 'set-query', value: 'mig' });
+    assert.equal(typingA.status, 'loading');
+    assert.equal(typingA.delay, SEARCH_DEBOUNCE_MS);
+    assert.equal(typingA.path, '/search?q=mig');
+    assert.equal(typingA.requestId, 2);
+    assert.deepEqual(typingA.items, []);
+    assert.equal(searchStatusMessage(typingA), 'Searching accessible results…');
+
+    // Trailing whitespace does not cancel or restart the active query.
+    const typingSpace = reduceWorkspaceSearch(typingA, { type: 'set-query', value: 'mig ' });
+    assert.equal(typingSpace.requestId, 2);
+    assert.equal(typingSpace.q, 'mig ');
+    assert.equal(typingSpace.status, 'loading');
+
+    // Typing another character advances requestId and stays debounced.
+    const typingB = reduceWorkspaceSearch(typingSpace, { type: 'set-query', value: 'migration' });
+    assert.equal(typingB.requestId, 3);
+    assert.equal(typingB.delay, SEARCH_DEBOUNCE_MS);
+    assert.equal(typingB.path, '/search?q=migration');
+
+    // Stale success or failure from earlier requests is completely ignored.
+    assert.equal(
+        reduceWorkspaceSearch(typingB, {
+            type: 'succeed',
+            requestId: 2,
+            data: { results: [{ id: 'page:99', type: 'page', title: 'Stale' }], total: 1 },
+        }),
+        typingB
+    );
+    assert.equal(
+        reduceWorkspaceSearch(typingB, {
+            type: 'fail',
+            requestId: 1,
+            error: new Error('Stale outage'),
+        }),
+        typingB
+    );
+
+    // 4. Clearing the query while pending fires immediately (delay 0) with a new requestId.
+    const cleared = reduceWorkspaceSearch(typingB, { type: 'set-query', value: '' });
+    assert.equal(cleared.requestId, 4);
+    assert.equal(cleared.path, '/search');
+    assert.equal(cleared.delay, 0);
+    assert.equal(cleared.status, 'loading');
+    assert.equal(searchStatusMessage(cleared), 'Loading accessible results…');
+    assert.equal(cleared.authors.length, 1, 'Discovered authors persist across queries');
+
+    // 5. Empty response transitions cleanly from loading to empty state.
+    const empty = reduceWorkspaceSearch(cleared, {
+        type: 'succeed',
+        requestId: 4,
+        data: { results: [], total: 0, hasMore: false, recovery: { reason: 'workspace_empty', suggestions: [] } },
+    });
+    assert.equal(empty.status, 'empty');
+    assert.equal(searchStatusMessage(empty), '');
+    assert.deepEqual(empty.recovery, { reason: 'workspace_empty', suggestions: [] });
+
+    // 6. Failure clears loading, records readable message, and Retry re-enters immediate loading.
+    const filterLoading = reduceWorkspaceSearch(empty, { type: 'set-filter', key: 'type', value: 'page' });
+    assert.equal(filterLoading.delay, 0);
+    assert.equal(filterLoading.status, 'loading');
+    assert.equal(filterLoading.path, '/search?type=page');
+    assert.equal(searchStatusMessage(filterLoading), 'Searching accessible results…');
+
+    const failed = reduceWorkspaceSearch(filterLoading, {
+        type: 'fail',
+        requestId: filterLoading.requestId,
+        error: { message: 'Temporary search outage.' },
+    });
+    assert.equal(failed.status, 'error');
+    assert.equal(failed.error, 'Temporary search outage.');
+    assert.equal(searchStatusMessage(failed), '');
+
+    const fallbackFailed = reduceWorkspaceSearch(filterLoading, {
+        type: 'fail',
+        requestId: filterLoading.requestId,
+        error: null,
+    });
+    assert.equal(fallbackFailed.error, 'Could not load search results.');
+
+    const retrying = reduceWorkspaceSearch(failed, { type: 'retry' });
+    assert.equal(retrying.requestId, failed.requestId + 1);
+    assert.equal(retrying.delay, 0);
+    assert.equal(retrying.status, 'loading');
+    assert.equal(retrying.error, '');
+    assert.equal(searchStatusMessage(retrying), 'Searching accessible results…');
+
+    // 7. Reversed dates cancel loading, invalidate active requestId, and recover cleanly on clear-filters.
+    const withFrom = reduceWorkspaceSearch(retrying, { type: 'set-filter', key: 'from', value: '2026-04-20' });
+    const invalidDates = reduceWorkspaceSearch(withFrom, { type: 'set-filter', key: 'to', value: '2026-04-05' });
+    assert.equal(invalidDates.status, 'invalid');
+    assert.equal(invalidDates.path, null);
+    assert.equal(buildSearchRequestPath(invalidDates.params), null);
+    assert.match(invalidDates.dateError, /From date.*To date/i);
+    assert.equal(searchStatusMessage(invalidDates), '');
+    assert.equal(invalidDates.requestId, withFrom.requestId + 1);
+    // Late response for the pre-invalid request is ignored.
+    assert.equal(
+        reduceWorkspaceSearch(invalidDates, {
+            type: 'succeed',
+            requestId: withFrom.requestId,
+            data: { results: [{ id: 'page:10', type: 'page', title: 'Stale' }], total: 1 },
+        }),
+        invalidDates
+    );
+
+    const recoveredFromDates = reduceWorkspaceSearch(invalidDates, { type: 'clear-filters' });
+    assert.equal(recoveredFromDates.status, 'loading');
+    assert.equal(recoveredFromDates.path, '/search');
+    assert.equal(recoveredFromDates.delay, 0);
+    assert.equal(recoveredFromDates.dateError, '');
+
+    // 8. Pagination (Show more results) preserves loaded items, deduplicates, handles failure, and retries cleanly.
+    const page1 = reduceWorkspaceSearch(recoveredFromDates, {
+        type: 'succeed',
+        requestId: recoveredFromDates.requestId,
+        data: {
+            results: [
+                { id: 'page:1', type: 'page', title: 'Alpha' },
+                { id: 'page:2', type: 'page', title: 'Beta' },
+            ],
+            total: 3,
+            offset: 0,
+            hasMore: true,
+        },
+    });
+    assert.equal(searchStatusMessage(page1), 'Showing 2 of 3 results');
+
+    const loadingMore = reduceWorkspaceSearch(page1, { type: 'load-more' });
+    assert.equal(loadingMore.status, 'ready');
+    assert.equal(loadingMore.loadingMore, true);
+    assert.equal(loadingMore.offset, 2);
+    assert.equal(loadingMore.delay, 0);
+    assert.equal(loadingMore.path, '/search?offset=2');
+    assert.equal(loadingMore.items.length, 2);
+    assert.equal(searchStatusMessage(loadingMore), 'Showing 2 of 3 results · Loading more results…');
+    // Duplicate load-more while busy is ignored.
+    assert.equal(reduceWorkspaceSearch(loadingMore, { type: 'load-more' }), loadingMore);
+
+    const loadMoreFailed = reduceWorkspaceSearch(loadingMore, {
+        type: 'fail',
+        requestId: loadingMore.requestId,
+        error: new Error('Page 2 failed'),
+    });
+    assert.equal(loadMoreFailed.status, 'ready');
+    assert.equal(loadMoreFailed.loadingMore, false);
+    assert.equal(loadMoreFailed.items.length, 2, 'Already-loaded items stay visible on load-more failure');
+    assert.equal(loadMoreFailed.error, 'Page 2 failed');
+
+    const retryingMore = reduceWorkspaceSearch(loadMoreFailed, { type: 'retry' });
+    assert.equal(retryingMore.status, 'ready');
+    assert.equal(retryingMore.loadingMore, true);
+    assert.equal(retryingMore.offset, 2);
+    assert.equal(retryingMore.error, '');
+    assert.equal(retryingMore.items.length, 2);
+
+    const page2 = reduceWorkspaceSearch(retryingMore, {
+        type: 'succeed',
+        requestId: retryingMore.requestId,
+        data: {
+            results: [
+                { id: 'page:2', type: 'page', title: 'Beta' },
+                { id: 'page:3', type: 'page', title: 'Gamma' },
+            ],
+            total: 3,
+            offset: 2,
+            hasMore: false,
+        },
+    });
+    assert.equal(page2.status, 'ready');
+    assert.equal(page2.loadingMore, false);
+    assert.equal(page2.hasMore, false);
+    assert.deepEqual(
+        page2.items.map((item) => item.id),
+        ['page:1', 'page:2', 'page:3']
+    );
+    assert.equal(searchStatusMessage(page2), 'Showing 3 of 3 results');
 });
 
 test('#35 read route carries ephemeral route.discussion while preserving #/read/<id>, savedView, and cancelled navigation', async () => {
@@ -989,12 +1496,28 @@ test('#35 empty-search recovery offers broadening, accessible browsing, and perm
         workspaceEmpty: true,
     });
     assert.equal(readerEmpty.reason, 'workspace_empty');
+    assert.match(readerEmpty.message, /Team Wiki is unavailable/i);
     assert.match(readerEmpty.message, /Ask the page owner.*site administrator/);
     assert.deepEqual(
         readerEmpty.actions.map((a) => a.id),
         ['clear-query', 'home', 'help']
     );
     assert.deepEqual(readerEmpty.suggestedPages, []);
+
+    // An open sidebar can predate a revoked grant. Only suggest documents confirmed by this response.
+    const afterRevoke = {
+        query: 'missing',
+        accessiblePages: [{ id: 8, title: 'Revoked' }],
+        serverRecovery: { reason: 'query_no_match', suggestions: [{ id: 'browse-pages' }] },
+    };
+    assert.deepEqual(buildSearchRecovery(afterRevoke).suggestedPages, []);
+    const fresh = [{ id: 12, title: 'Still readable' }];
+    afterRevoke.serverRecovery.suggestedPages = fresh;
+    assert.deepEqual(buildSearchRecovery(afterRevoke).suggestedPages, fresh);
+    // The first grant can arrive after the sidebar reported an empty workspace.
+    const firstGrant = buildSearchRecovery({ ...afterRevoke, workspaceEmpty: true });
+    assert.equal(firstGrant.reason, 'query_no_match');
+    assert.deepEqual(firstGrant.suggestedPages, fresh);
 
     // Verify PHP recovery helper matches permission boundaries.
     const file = fileURLToPath(new URL('../includes/commands.php', import.meta.url));
@@ -1035,7 +1558,13 @@ test('#35 empty-search recovery offers broadening, accessible browsing, and perm
         phpRecovery.reader.suggestions.some((s) => s.id === 'create-page'),
         false
     );
+    assert.equal(
+        phpRecovery.reader.suggestions.some((s) => s.id === 'browse-wiki'),
+        false
+    );
+    assert.match(phpRecovery.reader.message, /Team Wiki is unavailable/i);
     assert.equal(phpRecovery.editor.reason, 'filters_active');
+    assert.match(phpRecovery.editor.message, /Team Wiki is unavailable/);
     assert.equal(
         phpRecovery.editor.suggestions.some((s) => s.id === 'clear-filters'),
         true
@@ -1098,6 +1627,7 @@ test('#35 empty-search recovery avoids duplicate actions and falls back when una
     );
     assert.equal(wikiRecovery.actions.filter((a) => a.id === 'wiki').length, 1);
     assert.match(wikiRecovery.actions.find((a) => a.id === 'wiki').label, /Team Wiki/);
+    assert.doesNotMatch(wikiRecovery.message, /unavailable/i);
 
     // Generic (non-wiki) unmatched query with filters maps browse-wiki and clear-filters cleanly.
     const genericRecovery = buildSearchRecovery({
@@ -1120,6 +1650,7 @@ test('#35 empty-search recovery avoids duplicate actions and falls back when una
         },
     });
     assert.equal(genericRecovery.reason, 'filters_active');
+    assert.doesNotMatch(genericRecovery.message, /Team Wiki is unavailable/);
     assert.deepEqual(
         genericRecovery.actions.map((a) => a.id),
         ['clear-filters', 'clear-query', 'home', 'databases', 'wiki', 'new', 'help']
@@ -1171,6 +1702,7 @@ test('#35 empty-search recovery avoids duplicate actions and falls back when una
         wikiAlreadyInCommands.actions.map((a) => a.id),
         ['clear-query', 'help']
     );
+    assert.doesNotMatch(wikiAlreadyInCommands.message, /unavailable/i);
 
     // Restricted reader and users without valid destinations see no unavailable, unauthorized, or unknown actions.
     const restrictedReader = buildSearchRecovery({
@@ -1221,6 +1753,7 @@ test('#35 empty-search recovery avoids duplicate actions and falls back when una
         },
     });
     assert.equal(noWikiDestination.reason, 'workspace_empty');
+    assert.match(noWikiDestination.message, /Team Wiki is unavailable/i);
     assert.match(noWikiDestination.message, /Ask the page owner.*site administrator/);
     assert.deepEqual(
         noWikiDestination.actions.map((a) => a.id),
@@ -1246,6 +1779,13 @@ test('#35 empty-search recovery avoids duplicate actions and falls back when una
         serverOmittedWiki.actions.map((a) => a.id),
         ['clear-query', 'help']
     );
+    assert.match(serverOmittedWiki.message, /Team Wiki is unavailable/i);
+    assert.match(serverOmittedWiki.message, /browse accessible pages/i);
+    const filtered = buildSearchRecovery({
+        filters: { type: 'record' },
+        serverRecovery: { reason: 'filters_active', suggestions: [{ id: 'clear-filters' }] },
+    });
+    assert.match(filtered.message, /Active filters.*Team Wiki is unavailable/);
 
     // Unavailable response (missing/malformed server recovery) preserves permission-checked local recovery.
     const unavailableFallback = buildSearchRecovery({
@@ -1303,11 +1843,138 @@ test('#35 empty-search recovery avoids duplicate actions and falls back when una
         phpWikiRecovery.allowed.suggestions.filter((s) => s.id === 'browse-wiki').length,
         1
     );
+    assert.doesNotMatch(phpWikiRecovery.allowed.message, /unavailable/i);
     assert.equal(
         phpWikiRecovery.disallowed.suggestions.some((s) => s.id === 'browse-wiki'),
         false
     );
-    assert.doesNotMatch(phpWikiRecovery.disallowed.message, /team wiki/i);
+    assert.doesNotMatch(phpWikiRecovery.disallowed.message, /browse [^.]*team wiki/i);
+    assert.match(phpWikiRecovery.disallowed.message, /Team Wiki is unavailable/i);
+});
+
+test('#35 omits Team Wiki browsing from empty search when no wiki pages are accessible (#457)', () => {
+    // Empty workspace never offers Browse Team Wiki even if canBrowseWiki is true or server payload is stale.
+    const emptyWorkspace = buildSearchRecovery({
+        query: '',
+        filters: { type: 'all' },
+        accessiblePages: [],
+        accessibleDatabases: [],
+        canCreate: false,
+        canBrowseDatabases: true,
+        canBrowseWiki: true,
+        workspaceEmpty: true,
+        serverRecovery: {
+            reason: 'workspace_empty',
+            accessibleCount: 0,
+            suggestions: [
+                { id: 'browse-wiki', label: 'Check the team wiki', ability: 'wp-mem/get-wiki-index' },
+                { id: 'help', label: 'Open Workspace help', ability: 'wp-mem/get-workspace-help' },
+            ],
+        },
+    });
+    assert.equal(emptyWorkspace.reason, 'workspace_empty');
+    assert.equal(emptyWorkspace.actions.some((a) => a.id === 'wiki'), false);
+    assert.deepEqual(
+        emptyWorkspace.actions.map((a) => a.id),
+        ['help']
+    );
+    assert.match(emptyWorkspace.message, /Team Wiki is unavailable/);
+    assert.match(emptyWorkspace.message, /under Shared in the sidebar/);
+    assert.match(emptyWorkspace.message, /Ask the page owner/);
+    assert.match(emptyWorkspace.message, /site administrator/);
+
+    // Non-empty workspace without accessible wiki omits wiki action, keeps accessible browsing, and explains unavailability.
+    const noAccessibleWiki = buildSearchRecovery({
+        query: 'handbook',
+        filters: { type: 'all' },
+        accessiblePages: [{ id: 10, title: 'Shared Brief' }],
+        accessibleDatabases: [],
+        canCreate: false,
+        canBrowseWiki: true,
+        workspaceEmpty: false,
+        serverRecovery: {
+            reason: 'query_no_match',
+            accessibleCount: 1,
+            suggestions: [
+                { id: 'clear-query', label: 'Show all accessible items', ability: 'wp-mem/search-workspace' },
+                { id: 'browse-pages', label: 'Browse accessible pages', ability: 'wp-mem/get-tree' },
+                { id: 'help', label: 'Open Workspace help', ability: 'wp-mem/get-workspace-help' },
+            ],
+        },
+    });
+    assert.equal(noAccessibleWiki.reason, 'query_no_match');
+    assert.equal(noAccessibleWiki.actions.some((a) => a.id === 'wiki'), false);
+    assert.deepEqual(
+        noAccessibleWiki.actions.map((a) => a.id),
+        ['clear-query', 'home', 'help']
+    );
+    assert.match(noAccessibleWiki.message, /Team Wiki is unavailable/);
+    assert.match(noAccessibleWiki.message, /browse accessible pages/);
+
+    // Verify PHP availability helper and recovery builder enforce accessible docs and wiki totalPages.
+    const file = fileURLToPath(new URL('../includes/commands.php', import.meta.url));
+    const phpResult = JSON.parse(
+        execFileSync(
+            'php',
+            [
+                '-r',
+                `
+                define('ABSPATH', dirname($argv[1]) . '/');
+                function absint($v) { return abs((int) $v); }
+                $GLOBALS['test_can_read'] = true;
+                $GLOBALS['test_wiki_total'] = 0;
+                function current_user_can($cap) { return 'read' === $cap && ! empty($GLOBALS['test_can_read']); }
+                class WP_Mem_Feature_38_Wiki {
+                    public static function build_index() {
+                        return [
+                            'rootPageId' => $GLOBALS['test_wiki_total'] > 0 ? 42 : 0,
+                            'totalPages' => $GLOBALS['test_wiki_total'],
+                        ];
+                    }
+                }
+                require $argv[1];
+                $empty_wiki = wp_mem_commands_has_accessible_wiki();
+                $GLOBALS['test_wiki_total'] = 2;
+                $accessible_wiki = wp_mem_commands_has_accessible_wiki();
+                $GLOBALS['test_can_read'] = false;
+                $denied_wiki = wp_mem_commands_has_accessible_wiki();
+                echo json_encode([
+                    'emptyWiki' => $empty_wiki,
+                    'accessibleWiki' => $accessible_wiki,
+                    'deniedWiki' => $denied_wiki,
+                    'workspaceEmpty' => wp_mem_commands_build_search_recovery([
+                        'query' => '',
+                        'type' => 'all',
+                        'accessibleDocs' => 0,
+                        'accessibleDbs' => 0,
+                        'canCreatePage' => false,
+                        'canBrowseWiki' => true,
+                    ]),
+                    'dbOnlyNoDocs' => wp_mem_commands_build_search_recovery([
+                        'query' => 'wiki',
+                        'type' => 'all',
+                        'accessibleDocs' => 0,
+                        'accessibleDbs' => 1,
+                        'canCreatePage' => false,
+                        'canBrowseWiki' => true,
+                    ]),
+                ], JSON_THROW_ON_ERROR);
+                `,
+                file,
+            ],
+            { encoding: 'utf8' }
+        )
+    );
+    assert.equal(phpResult.emptyWiki, false);
+    assert.equal(phpResult.accessibleWiki, true);
+    assert.equal(phpResult.deniedWiki, false);
+    assert.equal(phpResult.workspaceEmpty.reason, 'workspace_empty');
+    assert.equal(phpResult.workspaceEmpty.suggestions.some((s) => s.id === 'browse-wiki'), false);
+    assert.match(phpResult.workspaceEmpty.message, /Team Wiki is unavailable/i);
+    assert.match(phpResult.workspaceEmpty.message, /Shared in the sidebar.*page owner.*site administrator/i);
+    assert.equal(phpResult.dbOnlyNoDocs.suggestions.some((s) => s.id === 'browse-wiki'), false);
+    assert.equal(phpResult.dbOnlyNoDocs.suggestions.some((s) => s.id === 'browse-databases'), true);
+    assert.match(phpResult.dbOnlyNoDocs.message, /Team Wiki is unavailable/i);
 });
 
 test('#39 help role and topic matrix aligns visible controls, includes wiki guidance, and searches step text', () => {
