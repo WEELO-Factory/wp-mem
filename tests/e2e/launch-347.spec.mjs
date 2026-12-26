@@ -1,4 +1,4 @@
-import { test, expect, openAccountDialog, openAccountMenu } from './fixtures.mjs';
+import { test, expect, fillFreshLogin, openAccountDialog, openAccountMenu } from './fixtures.mjs';
 
 const abilityRoute = (slug) => '/wp-abilities/v1/abilities/wp-mem/' + slug + '/run';
 
@@ -11,12 +11,7 @@ async function checkIdentity(page, identity) {
 
 async function signInViaForm(page, username) {
     await page.goto('/wp-login.php');
-    // Let core's delayed wp_attempt_focus() run before filling either field.
-    // Otherwise it can select the username during the password entry.
-    const login = page.locator('#user_login');
-    await expect(login).toBeFocused();
-    await login.fill(username);
-    await page.locator('#user_pass').fill(process.env.WP_MEM_E2E_PASSWORD);
+    await fillFreshLogin(page, username);
     await Promise.all([
         page.waitForURL((url) => !url.pathname.endsWith('/wp-login.php')),
         page.locator('#wp-submit').click(),
