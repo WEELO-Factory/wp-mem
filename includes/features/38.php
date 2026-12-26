@@ -561,7 +561,6 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 			$is_configured_root = $configured_root_id > 0 && (int) $page->ID === $configured_root_id;
 			$is_root            = $is_explicit_home || $is_configured_root;
 			$can_manage_home    = self::can_manage_wiki_home( (int) $page->ID, $resolved_user_id );
-			$has_embedded_index = self::has_embedded_index( $page, $rendered_html );
 
 			$category      = self::sanitize_category( get_post_meta( $page->ID, self::META_CATEGORY, true ) );
 			$review_status = self::sanitize_review_status( get_post_meta( $page->ID, self::META_REVIEW_STATUS, true ) );
@@ -606,6 +605,11 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 				return null;
 			}
 
+			// A wiki update has no pre-rendered document. Use the same viewer-filtered
+			// content as the reader, without rendering as a different user.
+			if ( null === $rendered_html && $resolved_user_id === (int) get_current_user_id() && function_exists( 'wp_mem_document_render_content' ) ) {
+				$rendered_html = wp_mem_document_render_content( $page );
+			}
 			$entry = self::format_page_entry( $page, array( self::safe_page_title( $page ) ), $resolved_user_id );
 
 			return array(
@@ -616,7 +620,7 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 				'rootPageId'        => $accessible_root_id,
 				'rootTitle'         => $accessible_root_title,
 				'canManageHome'     => $can_manage_home,
-				'hasEmbeddedIndex'  => $has_embedded_index,
+				'hasEmbeddedIndex'  => self::has_embedded_index( $page, $rendered_html ),
 				'category'          => $entry['wikiCategory'],
 				'reviewStatus'      => $entry['reviewStatus'],
 				'reviewStatusLabel' => self::format_status_label( $entry['reviewStatus'] ),
@@ -817,6 +821,58 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 		}
 
 		/**
+		 * Change only the wiki home flag. Admin saves and redirects do not need
+		 * the index response and must not run content filters or shortcodes.
+		 *
+		 * @param int  $page_id Page ID.
+		 * @param bool $enabled True to turn into a wiki home; false to undo wiki mode.
+		 * @param int  $user_id Actor user ID.
+		 * @return array{post: WP_Post, changed: bool}|WP_Error
+		 */
+		private static function update_home_meta( $page_id, $enabled, $user_id ) {
+			$post = get_post( (int) $page_id );
+			if ( ! $post instanceof WP_Post || ! self::is_eligible_page( $post ) ) {
+				return new WP_Error(
+					'not_found',
+					__( 'Eligible wiki page not found.', 'wp-mem' ),
+					array( 'status' => 404 )
+				);
+			}
+
+			if ( ! self::can_manage_wiki_home( $post->ID, $user_id ) ) {
+				return new WP_Error(
+					'forbidden',
+					__( 'You are not allowed to change wiki mode for this page.', 'wp-mem' ),
+					array( 'status' => 403 )
+				);
+			}
+
+			$was_home = self::is_explicit_home( $post );
+
+			if ( $enabled ) {
+				if ( ! $was_home ) {
+					update_post_meta( $post->ID, self::META_HOME, 1 );
+				}
+			} elseif ( $was_home || metadata_exists( 'post', $post->ID, self::META_HOME ) ) {
+				delete_post_meta( $post->ID, self::META_HOME );
+			}
+
+			/**
+			 * Fires after a page's explicit wiki home state is updated.
+			 *
+			 * @param int  $page_id Target page ID.
+			 * @param bool $enabled Whether explicit wiki home mode is now enabled.
+			 * @param int  $user_id Actor user ID.
+			 */
+			do_action( 'wp_mem_wiki_home_updated', (int) $post->ID, $enabled, $user_id );
+
+			return array(
+				'post'    => $post,
+				'changed' => $enabled !== $was_home,
+			);
+		}
+
+		/**
 		 * Enable or undo explicit wiki home mode (`_wp_mem_wiki_home`) on an eligible page.
 		 *
 		 * Preserves the page's WordPress ID, URL, blocks, hierarchy, revisions, ownership,
@@ -829,44 +885,14 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 		 * @return array<string, mixed>|WP_Error
 		 */
 		public static function set_wiki_home( $page_id, $enabled, $user_id = 0 ) {
-			$post = get_post( (int) $page_id );
-			if ( ! $post instanceof WP_Post || ! self::is_eligible_page( $post ) ) {
-				return new WP_Error(
-					'not_found',
-					__( 'Eligible wiki page not found.', 'wp-mem' ),
-					array( 'status' => 404 )
-				);
-			}
-
 			$resolved_user_id = $user_id > 0 ? (int) $user_id : (int) get_current_user_id();
-			if ( ! self::can_manage_wiki_home( $post->ID, $resolved_user_id ) ) {
-				return new WP_Error(
-					'forbidden',
-					__( 'You are not allowed to change wiki mode for this page.', 'wp-mem' ),
-					array( 'status' => 403 )
-				);
+			$next             = (bool) $enabled;
+			$update           = self::update_home_meta( $page_id, $next, $resolved_user_id );
+			if ( is_wp_error( $update ) ) {
+				return $update;
 			}
 
-			$next     = (bool) $enabled;
-			$was_home = self::is_explicit_home( $post );
-
-			if ( $next ) {
-				if ( ! $was_home ) {
-					update_post_meta( $post->ID, self::META_HOME, 1 );
-				}
-			} elseif ( $was_home || metadata_exists( 'post', $post->ID, self::META_HOME ) ) {
-				delete_post_meta( $post->ID, self::META_HOME );
-			}
-
-			/**
-			 * Fires after a page's explicit wiki home state is updated.
-			 *
-			 * @param int  $page_id          Target page ID.
-			 * @param bool $next             Whether explicit wiki home mode is now enabled.
-			 * @param int  $resolved_user_id Actor user ID.
-			 */
-			do_action( 'wp_mem_wiki_home_updated', (int) $post->ID, $next, $resolved_user_id );
-
+			$post  = $update['post'];
 			$homes = self::get_readable_homes( $resolved_user_id );
 			$index = ( $next || self::is_configured_root( $post ) )
 				? self::build_index( (int) $post->ID, $resolved_user_id )
@@ -877,7 +903,7 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 				'pageId'  => (int) $post->ID,
 				'title'   => self::safe_page_title( $post ),
 				'isHome'  => $next,
-				'changed' => $next !== $was_home,
+				'changed' => $update['changed'],
 				'wiki'    => self::get_page_review_context( $post, $resolved_user_id ),
 				'index'   => $index,
 				'homes'   => $homes,
@@ -1399,9 +1425,9 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 				return;
 			}
 
-			if ( isset( $_POST['wp_mem_wiki_home_present'] ) && self::can_manage_wiki_home( $post_id ) ) {
+			if ( isset( $_POST['wp_mem_wiki_home_present'] ) ) {
 				$enable_home = isset( $_POST['wp_mem_wiki_home'] ) && '1' === sanitize_key( wp_unslash( $_POST['wp_mem_wiki_home'] ) );
-				self::set_wiki_home( $post_id, $enable_home, get_current_user_id() );
+				self::update_home_meta( $post_id, $enable_home, get_current_user_id() );
 			}
 
 			$category = isset( $_POST['wp_mem_wiki_category'] )
@@ -1572,7 +1598,7 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 			$page_id = isset( $_POST['page_id'] ) ? absint( wp_unslash( $_POST['page_id'] ) ) : 0;
 			$enabled = isset( $_POST['enabled'] ) && '1' === sanitize_key( wp_unslash( $_POST['enabled'] ) );
 
-			$result = self::set_wiki_home( $page_id, $enabled, get_current_user_id() );
+			$result = self::update_home_meta( $page_id, $enabled, get_current_user_id() );
 			if ( is_wp_error( $result ) ) {
 				wp_die( esc_html( $result->get_error_message() ), (int) ( $result->get_error_data()['status'] ?? 403 ) );
 			}
