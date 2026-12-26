@@ -604,6 +604,192 @@ foreach ( array( 'not-a-date', '', '2020-01-01T00:00:00Z', '2026-09-15T12:00:00Z
 	);
 }
 
+// 11. Real WordPress metabox regression (PRRT_kwDOVe5uTs7JIu_T):
+// Saving note or expiry alone on an expired page must preserve human review history and
+// active owner reminder and surface actionable feedback; explicit renewal and manual review
+// work both when already expired and when the deadline passes while the metabox is open.
+$render_metabox_html = static function ( int $pid ): string {
+	ob_start();
+	WP_Mem_Feature_38_Wiki::render_meta_box( get_post( $pid ) );
+	return (string) ob_get_clean();
+};
+$submit_metabox = static function ( int $pid, array $fields ): void {
+	$prev_post = $_POST; // phpcs:ignore WordPress.Security.NonceVerification.Missing -- Test fixture restores superglobal.
+	$_POST     = array_merge(
+		array(
+			'wp_mem_wiki_meta_box_nonce' => wp_create_nonce( 'wp_mem_wiki_meta_box' ),
+			'wp_mem_wiki_category'       => (string) get_post_meta( $pid, WP_Mem_Feature_38_Wiki::META_CATEGORY, true ),
+		),
+		$fields
+	);
+	WP_Mem_Feature_38_Wiki::save_meta_box( $pid, get_post( $pid ) );
+	$_POST = $prev_post;
+};
+
+wp_set_current_user( $alice_id );
+delete_user_option( $alice_id, 'wp_mem_inbox' );
+$clock_now    = strtotime( '2026-08-01T14:00:00Z' );
+$metabox_page = wp_insert_post(
+	array(
+		'post_type'     => 'page',
+		'post_status'   => 'publish',
+		'post_title'    => 'Metabox Expired Page 499',
+		'post_content'  => '<p>Procedures.</p>',
+		'post_parent'   => $wiki_root_id,
+		'post_author'   => $alice_id,
+		'wp_mem_public' => true,
+	),
+	true
+);
+mcp_call(
+	'review-wiki-page',
+	array(
+		'pageId'    => $metabox_page,
+		'status'    => 'verified',
+		'note'      => 'Alice original review',
+		'category'  => 'guide',
+		'expiresAt' => '2026-08-02T14:00:00Z',
+	)
+);
+$mb_orig_reviewed_at = (string) get_post_meta( $metabox_page, WP_Mem_Feature_38_Wiki::META_REVIEWED_AT, true );
+$mb_orig_token       = (string) get_post_meta( $metabox_page, WP_MEM_WIKI_META_REVIEW_TOKEN, true );
+
+// Expire and deliver reminder to Alice.
+$clock_now = strtotime( '2026-08-02T15:00:00Z' );
+$run_due_expiry_cron( $clock_now );
+$alice_mb_inbox = mcp_call( 'get-inbox' );
+mcp_assert(
+	1 === count( array_filter( $alice_mb_inbox['items'], static fn( $i ) => (int) ( $i['pageId'] ?? 0 ) === $metabox_page ) ),
+	'#38 (#499) Alice has an active expired reminder before metabox edits.'
+);
+
+// Another editor (Dave) opens the expired metabox: select defaults to 'expired' placeholder.
+wp_set_current_user( $dave_id );
+$mb_html_expired = $render_metabox_html( $metabox_page );
+mcp_assert(
+	str_contains( $mb_html_expired, 'value="expired"' )
+		&& str_contains( $mb_html_expired, 'name="wp_mem_wiki_initial_status" value="expired"' ),
+	'#38 (#499) expired metabox renders explicit expired placeholder instead of preselecting manual needs_review.'
+);
+
+// Saving ONLY a note edit while status stays on 'expired' preserves Alice's review and reminder and records feedback.
+$submit_metabox(
+	$metabox_page,
+	array(
+		'wp_mem_wiki_review_status'      => 'expired',
+		'wp_mem_wiki_review_note'        => 'Dave edited note without choosing status',
+		'wp_mem_wiki_review_expires_at'  => '',
+		'wp_mem_wiki_initial_status'     => 'expired',
+		'wp_mem_wiki_initial_note'       => 'Alice original review',
+		'wp_mem_wiki_initial_expires_at' => '',
+	)
+);
+mcp_assert(
+	$alice_id === (int) get_post_meta( $metabox_page, WP_Mem_Feature_38_Wiki::META_REVIEWED_BY, true )
+		&& $mb_orig_reviewed_at === (string) get_post_meta( $metabox_page, WP_Mem_Feature_38_Wiki::META_REVIEWED_AT, true )
+		&& 'Alice original review' === (string) get_post_meta( $metabox_page, WP_Mem_Feature_38_Wiki::META_REVIEW_NOTE, true )
+		&& $mb_orig_token === (string) get_post_meta( $metabox_page, WP_MEM_WIKI_META_REVIEW_TOKEN, true ),
+	'#38 (#499) note-only metabox save on expired page preserves original reviewer, timestamp, note, and token.'
+);
+$mb_feedback_note = $render_metabox_html( $metabox_page );
+mcp_assert(
+	str_contains( $mb_feedback_note, 'This verification has expired.' ),
+	'#38 (#499) note-only metabox save on expired page surfaces actionable feedback.'
+);
+
+// Saving ONLY a new expiry while status stays on 'expired' also preserves Alice's review and reminder.
+$submit_metabox(
+	$metabox_page,
+	array(
+		'wp_mem_wiki_review_status'      => 'expired',
+		'wp_mem_wiki_review_note'        => 'Alice original review',
+		'wp_mem_wiki_review_expires_at'  => '2026-08-20T12:00',
+		'wp_mem_wiki_initial_status'     => 'expired',
+		'wp_mem_wiki_initial_note'       => 'Alice original review',
+		'wp_mem_wiki_initial_expires_at' => '',
+	)
+);
+mcp_assert(
+	$mb_orig_token === (string) get_post_meta( $metabox_page, WP_MEM_WIKI_META_REVIEW_TOKEN, true ),
+	'#38 (#499) expiry-only metabox save on expired page preserves expired verification until status is chosen.'
+);
+mcp_assert(
+	str_contains( $render_metabox_html( $metabox_page ), 'This verification has expired.' ),
+	'#38 (#499) expiry-only metabox save on expired page surfaces actionable feedback.'
+);
+wp_set_current_user( $alice_id );
+$alice_mb_still = mcp_call( 'get-inbox' );
+mcp_assert(
+	1 === count( array_filter( $alice_mb_still['items'], static fn( $i ) => (int) ( $i['pageId'] ?? 0 ) === $metabox_page ) ),
+	'#38 (#499) Alice’s expired Inbox reminder stays active after rejected partial metabox saves.'
+);
+
+// Explicit renewal from expired metabox (status = 'verified' + new future expiry) succeeds and resolves reminder.
+wp_set_current_user( $dave_id );
+$submit_metabox(
+	$metabox_page,
+	array(
+		'wp_mem_wiki_review_status'      => 'verified',
+		'wp_mem_wiki_review_note'        => 'Dave renewed in metabox',
+		'wp_mem_wiki_review_expires_at'  => '2026-08-10T10:00',
+		'wp_mem_wiki_initial_status'     => 'expired',
+		'wp_mem_wiki_initial_note'       => 'Alice original review',
+		'wp_mem_wiki_initial_expires_at' => '',
+	)
+);
+$renewed_doc = mcp_call( 'get-document', array( 'pageId' => $metabox_page ) );
+mcp_assert(
+	'verified' === ( $renewed_doc['wiki']['reviewStatus'] ?? null )
+		&& $dave_id === (int) ( $renewed_doc['wiki']['reviewedBy'] ?? 0 )
+		&& '2026-08-10T14:00:00Z' === ( $renewed_doc['wiki']['reviewExpiresAt'] ?? null ),
+	'#38 (#499) explicit metabox renewal sets verified status, reviewer, and new future deadline.'
+);
+wp_set_current_user( $alice_id );
+mcp_assert(
+	0 === count( array_filter( mcp_call( 'get-inbox' )['items'], static fn( $i ) => (int) ( $i['pageId'] ?? 0 ) === $metabox_page ) ),
+	'#38 (#499) explicit metabox renewal resolves Alice’s expired reminder.'
+);
+
+// Deadline passes while metabox is open (initial_status = 'verified', initial_expiry = '2026-08-10T10:00'):
+// 1) Editing note alone fails with future-deadline error without disturbing expired review;
+// 2) Explicitly switching to 'needs_review' (leaving prefilled expiry intact) succeeds cleanly!
+wp_set_current_user( $dave_id );
+$clock_now = strtotime( '2026-08-10T15:00:00Z' );
+$run_due_expiry_cron( $clock_now );
+$submit_metabox(
+	$metabox_page,
+	array(
+		'wp_mem_wiki_review_status'      => 'verified',
+		'wp_mem_wiki_review_note'        => 'Edited while expired open',
+		'wp_mem_wiki_review_expires_at'  => '2026-08-10T10:00',
+		'wp_mem_wiki_initial_status'     => 'verified',
+		'wp_mem_wiki_initial_note'       => 'Dave renewed in metabox',
+		'wp_mem_wiki_initial_expires_at' => '2026-08-10T10:00',
+	)
+);
+mcp_assert(
+	str_contains( $render_metabox_html( $metabox_page ), 'must be in the future' ),
+	'#38 (#499) deadline passing while metabox is open rejects stale verified save and surfaces feedback.'
+);
+$submit_metabox(
+	$metabox_page,
+	array(
+		'wp_mem_wiki_review_status'      => 'needs_review',
+		'wp_mem_wiki_review_note'        => 'Explicit manual needs review',
+		'wp_mem_wiki_review_expires_at'  => '2026-08-10T10:00',
+		'wp_mem_wiki_initial_status'     => 'verified',
+		'wp_mem_wiki_initial_note'       => 'Dave renewed in metabox',
+		'wp_mem_wiki_initial_expires_at' => '2026-08-10T10:00',
+	)
+);
+$manual_doc = mcp_call( 'get-document', array( 'pageId' => $metabox_page ) );
+mcp_assert(
+	'needs_review' === ( $manual_doc['wiki']['reviewStatus'] ?? null )
+		&& false === ( $manual_doc['wiki']['reviewExpired'] ?? true )
+		&& 'Explicit manual needs review' === ( $manual_doc['wiki']['reviewNote'] ?? '' ),
+	'#38 (#499) explicit switch to needs_review while deadline passed open succeeds without clearing prefilled expiry.'
+);
+
 // Cleanup clock and timezone.
 remove_filter( 'wp_mem_wiki_expiry_now', $clock_cb );
 update_option( 'timezone_string', $previous_tz );
