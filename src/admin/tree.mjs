@@ -84,8 +84,8 @@ export function disclosureKeyAction({
  * Resolve valid parent pointers for a page list, promoting orphaned or cyclical
  * nodes to root (0) so every accessible page remains reachable.
  *
- * @param {Array<{id: number|string, parent?: number|string|null}>} pages
- * @returns {{ list: Array<object>, byId: Map<any, object>, parentOf: Map<any, any>, childrenByParent: Map<any, Array<object>> }}
+ * @param {Array<{ id: number|string, parent?: number|string|null, parentId?: number|string|null } & Record<string, any>>} pages
+ * @returns {{ list: Array<{ id: number|string, parent?: number|string|null, parentId?: number|string|null } & Record<string, any>>, byId: Map<any, { id: number|string } & Record<string, any>>, parentOf: Map<any, any>, childrenByParent: Map<any, Array<{ id: number|string } & Record<string, any>>> }}
  */
 function indexPages(pages) {
     const list = [];
@@ -172,7 +172,7 @@ export function ancestorIds(pages, pageId) {
  * - Keeps readable pages whose parent is missing at depth 0.
  * - Hides descendants of collapsed branches.
  *
- * @param {{ pages?: Array<object>, current?: number|string|null, expanded?: Array<number|string>, collapsed?: Array<number|string> }} input
+ * @param {{ pages?: Array<{ id: number|string, parent?: number|string } & Record<string, any>>, current?: number|string|null, expanded?: Array<number|string>, collapsed?: Array<number|string> }} [input]
  * @returns {Array<{ id: number|string, depth: number, active: boolean, expanded: boolean }>}
  */
 export function sidebarRows({ pages = [], current = null, expanded = [], collapsed = [] } = {}) {
@@ -232,8 +232,9 @@ export function sidebarRows({ pages = [], current = null, expanded = [], collaps
  * Filter pinned favorite IDs to currently visible pages, removing duplicates
  * and stale IDs while preserving the user's original pin order.
  *
- * @param {{ pins?: Array<number|string>, visible?: Array<number|string> }} input
- * @returns {Array<number|string>}
+ * @template {number|string} [T=number|string]
+ * @param {{ pins?: Array<T>, visible?: Array<T> }} [input]
+ * @returns {Array<T>}
  */
 export function visiblePins({ pins = [], visible = [] } = {}) {
     const visibleSet = new Set(Array.isArray(visible) ? visible : []);
@@ -255,8 +256,8 @@ export function visiblePins({ pins = [], visible = [] } = {}) {
 /**
  * Partition accessible pages into shared and personal sidebar sections.
  *
- * @param {Array<object>} pages
- * @returns {{ shared: Array<object>, personal: Array<object> }}
+ * @param {Array<{ id?: number|string, section?: string } & Record<string, any>>} pages
+ * @returns {{ shared: Array<Record<string, any>>, personal: Array<Record<string, any>> }}
  */
 export function partitionPages(pages = []) {
     const shared = [];
@@ -281,10 +282,10 @@ export function partitionPages(pages = []) {
  * Reconcile a user's recent visits against currently accessible IDs, newest first,
  * without duplicates.
  *
- * @param {Array<{id: number, visitedAt?: number}>} recents
+ * @param {Array<number | ({ id: number, visitedAt?: number } & Record<string, any>)>} recents
  * @param {Iterable<number>} visibleIds
  * @param {number} limit
- * @returns {Array<object>}
+ * @returns {Array<{ id: number, visitedAt: number } & Record<string, any>>}
  */
 export function reconcileRecents(recents = [], visibleIds = [], limit = 15) {
     const allowed = new Set(visibleIds);
@@ -292,14 +293,15 @@ export function reconcileRecents(recents = [], visibleIds = [], limit = 15) {
 
     if (Array.isArray(recents)) {
         for (const entry of recents) {
-            const id = typeof entry === 'object' && entry !== null ? entry.id : entry;
-            if (!allowed.has(id)) {
+            const isEntryObj = typeof entry === 'object' && entry !== null;
+            const id = isEntryObj ? entry.id : entry;
+            if (typeof id !== 'number' || !allowed.has(id)) {
                 continue;
             }
-            const visitedAt = typeof entry === 'object' && entry !== null ? Number(entry.visitedAt) || 0 : 0;
+            const visitedAt = isEntryObj ? Number(entry.visitedAt) || 0 : 0;
             const prev = byId.get(id);
             if (!prev || visitedAt > (Number(prev.visitedAt) || 0)) {
-                byId.set(id, typeof entry === 'object' && entry !== null ? { ...entry, id, visitedAt } : { id, visitedAt });
+                byId.set(id, isEntryObj ? { ...entry, id, visitedAt } : { id, visitedAt });
             }
         }
     }
@@ -314,10 +316,10 @@ export function reconcileRecents(recents = [], visibleIds = [], limit = 15) {
  *
  * Keeps the newly visited entry first when timestamps are equal (#32).
  *
- * @param {Array<object>} recents
- * @param {object} entry
+ * @param {Array<{ id?: number|string, visitedAt?: number } & Record<string, any>>} recents
+ * @param {{ id?: number|string, visitedAt?: number } & Record<string, any>} entry
  * @param {number} limit
- * @returns {Array<object>}
+ * @returns {Array<{ id?: number|string, visitedAt?: number } & Record<string, any>>}
  */
 export function recordRecentVisit(recents = [], entry, limit = 15) {
     if (!entry || !entry.id) {
@@ -327,6 +329,7 @@ export function recordRecentVisit(recents = [], entry, limit = 15) {
         entry.visitedAt !== undefined && entry.visitedAt !== null
             ? Number(entry.visitedAt) || 0
             : Math.floor(Date.now() / 1000);
+    /** @type {Array<{ id?: number|string, visitedAt?: number } & Record<string, any>>} */
     const next = [{ ...entry, visitedAt }];
     if (Array.isArray(recents)) {
         for (const item of recents) {
@@ -371,8 +374,8 @@ export function toggleBranchState({ expanded = [], collapsed = [], pageId, isOpe
  * Resolves directly from API-provided pinItems outside the ordinary page tree and
  * removes duplicate IDs while preserving order.
  *
- * @param {{ pinItems?: Array<object>, current?: number|string|null }} input
- * @returns {Array<object>}
+ * @param {{ pinItems?: Array<{ id?: number|string } & Record<string, any>>, current?: number|string|null }} [input]
+ * @returns {Array<Record<string, any>>}
  */
 export function favoriteRows({ pinItems = [], current = null } = {}) {
     if (!Array.isArray(pinItems)) {
@@ -419,7 +422,7 @@ export function setPinState(pins = [], pageId, pinned, visible = []) {
 /**
  * Evaluate effective sharing state across grants and live share links (#30).
  *
- * @param {{ grants?: Array<object>, links?: Array<object>, ownerId?: number|string, pageId?: number|string, now?: number }} input
+ * @param {{ grants?: Array<Record<string, any>>, links?: Array<Record<string, any>>, ownerId?: number|string, pageId?: number|string, now?: number }} [input]
  * @returns {boolean}
  */
 export function hasEffectiveSharing({
@@ -468,7 +471,7 @@ export function hasEffectiveSharing({
 /**
  * Classify a readable page into 'personal' or 'shared' using effective sharing state (#30).
  *
- * @param {{ page: object, viewerId: number|string, grants?: Array<object>, links?: Array<object>, now?: number }} input
+ * @param {{ page?: { id?: number|string, status?: string, authorId?: number|string, ownerId?: number|string } | null, viewerId?: number|string, grants?: Array<Record<string, any>>, links?: Array<Record<string, any>>, now?: number }} [input]
  * @returns {'personal'|'shared'}
  */
 export function classifySidebarSection({ page, viewerId, grants = [], links = [], now } = {}) {

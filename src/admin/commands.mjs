@@ -102,7 +102,7 @@ export function applyPendingTaskDraft(currentDraft, pendingDraft) {
  *
  * Ignores IME composition and never steals shortcuts while typing in an editable surface.
  *
- * @param {object} event Keyboard event or plain descriptor.
+ * @param {{ isComposing?: boolean, key?: string, keyCode?: number, editable?: boolean, metaKey?: boolean, ctrlKey?: boolean, altKey?: boolean, shiftKey?: boolean } | null | undefined} event Keyboard event or plain descriptor.
  * @returns {'search'|'capture'|'inbox'|'help'|null}
  */
 export function shortcut(event) {
@@ -188,7 +188,7 @@ export function isFormInputTarget(target) {
  * (Ctrl/Cmd + \) without interfering with ordinary text input, IME composition,
  * Gutenberg editing shortcuts, or open menus/dialogs (#17).
  *
- * @param {object} event Keyboard event or plain descriptor.
+ * @param {{ defaultPrevented?: boolean, isComposing?: boolean, key?: string, code?: string, keyCode?: number, metaKey?: boolean, ctrlKey?: boolean, altKey?: boolean, shiftKey?: boolean, hasOpenOverlay?: boolean, formInput?: boolean, target?: any } | null | undefined} event Keyboard event or plain descriptor.
  * @returns {boolean}
  */
 export function shouldRouteSidebarToggle(event) {
@@ -281,7 +281,7 @@ export function inboxTarget(item) {
 /**
  * Resolve workspace navigation for an inbox notification item (#67, #68, #386).
  *
- * @param {object|null|undefined} item
+ * @param {{ route?: { view?: string, id?: number|string } | null, pageId?: number|string, scope?: string, threadId?: string|number } | null | undefined} item
  * @returns {{ view: 'database', id: number } | { view: 'databases' } | { view: 'read', id: number, options?: { scope: 'comment'|'note', threadId: string } } | null}
  */
 export function inboxNavigation(item) {
@@ -312,7 +312,7 @@ export function inboxNavigation(item) {
  * Open editorial notes navigate straight to Discuss focused on that note thread, while
  * database tasks, open checklists, and pending pages open the target document directly.
  *
- * @param {object|null|undefined} item
+ * @param {{ pageId?: number|string, kind?: string, scope?: string, threadId?: string|number } | null | undefined} item
  * @returns {{ view: 'read', id: number, options?: { scope: 'note', threadId: string } } | null}
  */
 export function inboxFollowUpTarget(item) {
@@ -335,7 +335,7 @@ export function inboxFollowUpTarget(item) {
 /**
  * Build a concise, screen-reader-friendly metadata summary for an Inbox follow-up item (#397).
  *
- * @param {object|null|undefined} item
+ * @param {{ overdue?: boolean, dueDate?: string, kind?: string, openCount?: number, status?: string, databaseName?: string, assignedToMe?: boolean } | null | undefined} item
  * @returns {string}
  */
 export function formatFollowUpMeta(item) {
@@ -373,7 +373,7 @@ export function formatFollowUpMeta(item) {
  * Keeps page bounds, total count, visible item range, and Previous/Next availability
  * consistent even when an older response omits followUpPagination or access shrinks.
  *
- * @param {{ followUps?: Array<object>, followUpCount?: number, followUpPagination?: object } | null | undefined} data
+ * @param {{ followUps?: Array<Record<string, any>>, followUpCount?: number, followUpPagination?: { perPage?: number, total?: number, page?: number, hasMore?: boolean } | null } | null | undefined} data
  * @returns {{ page: number, perPage: number, total: number, totalPages: number, hasMore: boolean, hasPrevious: boolean, start: number, end: number }}
  */
 export function followUpPaginationState(data) {
@@ -444,7 +444,7 @@ export function isEditableTarget(target) {
  * Comment results pass an ephemeral discussion target on the read route while
  * keeping page, post, and record navigation on plain `#/read/<id>`.
  *
- * @param {object} item Search result payload.
+ * @param {{ route?: { id?: number|string, discussion?: { scope?: string, threadId?: string|number } | null } | null, pageId?: number|string, type?: string, objectId?: number|string, id?: number|string, commentId?: number|string } | null | undefined} item Search result payload.
  * @returns {{ view: 'read', id: number, options?: { scope: 'comment'|'note', threadId: string } } | null}
  */
 export function searchResultNavigation(item) {
@@ -480,7 +480,7 @@ export function searchResultNavigation(item) {
  *
  * Applies only to readable page and post results that carry server-evaluated sharing metadata.
  *
- * @param {object|null|undefined} item Search result payload.
+ * @param {Record<string, any> | null | undefined} item Search result payload.
  * @returns {string}
  */
 export function searchResultSharingLabel(item) {
@@ -499,7 +499,7 @@ export function searchResultSharingLabel(item) {
  * Keeps the full title separate from the sharing suffix (matching Recently visited)
  * while preserving the empty-draft marker and permission-filtered snippet.
  *
- * @param {object|null|undefined} item Search result payload.
+ * @param {Record<string, any> | null | undefined} item Search result payload.
  * @returns {{ title: string, suffix: string, info: string }}
  */
 export function searchResultRowParts(item) {
@@ -518,7 +518,7 @@ export function searchResultRowParts(item) {
  *
  * Preserves title and empty-draft/type markers, appending compact sharing status when present.
  *
- * @param {object|null|undefined} result Search result payload.
+ * @param {Record<string, any> | null | undefined} result Search result payload.
  * @returns {string}
  */
 export function commandPaletteResultLabel(result) {
@@ -534,7 +534,7 @@ export function commandPaletteResultLabel(result) {
 /**
  * Normalize workspace search filter state.
  *
- * @param {object} raw
+ * @param {{ q?: string, type?: string, author?: number|string, from?: string, to?: string }} [raw]
  * @returns {{ q: string, type: string, author: number, from: string, to: string }}
  */
 export function normalizeSearchFilters(raw = {}) {
@@ -639,7 +639,9 @@ export function buildSearchRequestPath(params = {}, offset = 0) {
         type: normalized.type === 'all' ? '' : normalized.type,
         author: normalized.author || '',
         offset: cleanOffset || '',
-    }).filter(([, value]) => value !== '' && value != null);
+    })
+        .filter(([, value]) => value !== '' && value != null)
+        .map(([key, value]) => [key, String(value)]);
     return '/search' + (entries.length ? '?' + new URLSearchParams(entries) : '');
 }
 
@@ -781,8 +783,8 @@ export function searchStatusMessage(state) {
  *
  * Returns null for unrecognized or disallowed destinations so Search never renders unavailable actions.
  *
- * @param {object|null|undefined} suggestion
- * @param {{ hasFilters?: boolean, hasQuery?: boolean, canCreate?: boolean, canBrowseDatabases?: boolean, canBrowseWiki?: boolean }} options
+ * @param {{ id?: string } | null | undefined} suggestion
+ * @param {{ hasFilters?: boolean, hasQuery?: boolean, canCreate?: boolean, canBrowseDatabases?: boolean, canBrowseWiki?: boolean }} [options]
  * @returns {{ id: string, label: string } | null}
  */
 export function mapSearchRecoverySuggestion(
@@ -828,8 +830,8 @@ export function mapSearchRecoverySuggestion(
  * are accessible, and preserves local recovery when the server payload is unavailable.
  * Never discloses restricted titles or alters Quick capture / notifications.
  *
- * @param {{ query?: string, filters?: object, accessiblePages?: Array<object>, accessibleDatabases?: Array<object>, canCreate?: boolean, canBrowseDatabases?: boolean, canBrowseWiki?: boolean, workspaceEmpty?: boolean, serverRecovery?: object|null, existingActionIds?: Iterable<string> }} input
- * @returns {{ reason: 'workspace_empty'|'filters_active'|'query_no_match', message: string, actions: Array<{ id: string, label: string }>, suggestedPages: Array<object> }}
+ * @param {{ query?: string, filters?: { type?: string, author?: number|string, from?: string, to?: string }, accessiblePages?: Array<{ id?: number|string } & Record<string, any>>, accessibleDatabases?: Array<{ id?: number|string } & Record<string, any>>, canCreate?: boolean, canBrowseDatabases?: boolean, canBrowseWiki?: boolean, workspaceEmpty?: boolean, serverRecovery?: { reason?: string, suggestions?: Array<{ id?: string }>, suggestedPages?: Array<{ id?: number|string } & Record<string, any>> } | null, existingActionIds?: Iterable<string> }} [input]
+ * @returns {{ reason: 'workspace_empty'|'filters_active'|'query_no_match', message: string, actions: Array<{ id: string, label: string }>, suggestedPages: Array<Record<string, any>> }}
  */
 export function buildSearchRecovery({
     query = '',
@@ -911,6 +913,7 @@ export function buildSearchRecovery({
         pushUnique({ id: 'help', label: 'Open Workspace help' });
     }
 
+    /** @type {'workspace_empty'|'filters_active'|'query_no_match'} */
     let reason = 'query_no_match';
     const destinations = wikiAvailable ? 'accessible pages or Team Wiki' : 'accessible pages';
     let message = `Try broader terms, browse ${destinations}, or ask the page owner or a site administrator for access.`;
@@ -939,7 +942,7 @@ export function buildSearchRecovery({
 /**
  * Filter help topics across title, summary, keywords, step text, and shortcut labels (#39).
  *
- * @param {Array<object>} topics
+ * @param {Array<{ id?: string, title?: string, summary?: string, keywords?: string[], steps?: string[], shortcuts?: Array<{ keys?: string, label?: string }> }>} topics
  * @param {string} query
  */
 export function filterHelpTopics(topics, query) {
@@ -982,7 +985,7 @@ export function filterHelpTopics(topics, query) {
  * Derive screen- and permission-aware Help context from the active workspace
  * route, header object, and loaded sharing controls (#39, #416).
  *
- * @param {{ route?: { view?: string } | null, header?: { page?: object | null, database?: object | null } | null, pageAccess?: { hasPage?: boolean, isDatabase?: boolean, isRecord?: boolean, loaded?: boolean, controls?: { edit?: boolean, discuss?: boolean, share?: boolean } | null } | null }} state
+ * @param {{ route?: { view?: string } | null, header?: { page?: { isRecord?: boolean, postType?: string, canEdit?: boolean } | null, database?: { canEdit?: boolean, canCreateRecord?: boolean } | null } | null, pageAccess?: { hasPage?: boolean, isDatabase?: boolean, isRecord?: boolean, loaded?: boolean, controls?: { edit?: boolean, discuss?: boolean, share?: boolean } | null } | null }} [state]
  */
 export function buildHelpPageContext({ route = null, header = null, pageAccess = null } = {}) {
     const view = typeof route?.view === 'string' ? route.view : '';
@@ -1051,7 +1054,7 @@ export function buildHelpPageContext({ route = null, header = null, pageAccess =
 /**
  * Build in-product help topics accurately describing visible workspace controls (#39, #416).
  *
- * @param {{ canCreate?: boolean, canCreatePost?: boolean, canEditPages?: boolean, modules?: string[], isMac?: boolean, pageContext?: { objectType?: 'page'|'post'|'record'|'database', isDatabase?: boolean, isRecord?: boolean, mode?: 'read'|'edit'|'create'|'view', canEdit?: boolean, canCreateRecord?: boolean, canDiscuss?: boolean, canShare?: boolean } | null }} options
+ * @param {{ canCreate?: boolean, canCreatePost?: boolean, canEditPages?: boolean, canSetAppearance?: boolean, modules?: string[], isMac?: boolean, pageContext?: { objectType?: 'page'|'post'|'record'|'database', isDatabase?: boolean, isRecord?: boolean, mode?: 'read'|'edit'|'create'|'view', canEdit?: boolean, canCreateRecord?: boolean, canDiscuss?: boolean, canShare?: boolean } | null }} [options]
  */
 export function buildHelpTopics(options = {}) {
     const canCreate = Boolean(options.canCreate);
@@ -1157,6 +1160,7 @@ export function buildHelpTopics(options = {}) {
             : []),
     ];
 
+    /** @type {Array<{ id: string, title: string, summary: string, keywords: string[], steps?: string[], shortcuts?: Array<{ keys: string, label: string }> }>} */
     const topics = [
         {
             id: 'editing',

@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from '@wordpress/element';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from '@wordpress/element';
 import {
     Button,
     Card,
@@ -115,11 +115,12 @@ export function CoreCommands() {
         [app, open]
     );
     window.wp.commands.useCommands(commands);
-    window.wp.commands.useCommandLoader({
-        name: 'wp-mem/search',
-        hook({ search }) {
+    const searchHook = useCallback(
+        ({ search }) => {
             const term = search?.trim();
+            // biome-ignore lint/correctness/useHookAtTopLevel: @wordpress/commands invokes loader.hook as a React hook inside CommandMenu
             const request = useRequest(app, term && query('/search', { q: term }), 0, 180);
+            // biome-ignore lint/correctness/useHookAtTopLevel: @wordpress/commands invokes loader.hook as a React hook inside CommandMenu
             return useMemo(
                 () => ({
                     isLoading: !!term && request.pending,
@@ -137,6 +138,11 @@ export function CoreCommands() {
                 [term, request.pending, request.data]
             );
         },
+        [app]
+    );
+    window.wp.commands.useCommandLoader({
+        name: 'wp-mem/search',
+        hook: searchHook,
     });
     return null;
 }

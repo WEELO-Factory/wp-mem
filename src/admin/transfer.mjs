@@ -57,7 +57,7 @@ export function importKind(input) {
 	}
 
 	const ext = basename.slice(lastDot + 1).toLowerCase();
-	return Object.prototype.hasOwnProperty.call(IMPORT_EXTENSION_MAP, ext)
+	return Object.hasOwn(IMPORT_EXTENSION_MAP, ext)
 		? IMPORT_EXTENSION_MAP[ext]
 		: null;
 }
@@ -383,7 +383,7 @@ export function formatCsvExport(input) {
 	for (const rec of records) {
 		const fields = rec?.fields && typeof rec.fields === 'object' ? rec.fields : {};
 		const row = columns.map((col) => {
-			if (Object.prototype.hasOwnProperty.call(fields, col)) {
+			if (Object.hasOwn(fields, col)) {
 				return escapeCell(fields[col]);
 			}
 			if (col.toLowerCase() === 'title') {

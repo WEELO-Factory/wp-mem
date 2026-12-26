@@ -25,7 +25,7 @@ export function defaultPageOwnerPreferences() {
  * Resolve stored page-owner preferences while honoring prior legacy opt-outs and
  * inheriting each saved 0.0.9 reply channel when an explicit pageOwner channel is absent (#419).
  *
- * @param {object|null|undefined} raw
+ * @param {Record<string, any> | null | undefined} raw
  * @param {{ emailOptIn?: unknown, replyEmails?: unknown }} [legacy]
  * @returns {{ inbox: boolean, email: boolean }}
  */
@@ -191,14 +191,15 @@ export function validateNotificationUpdate(input) {
 /**
  * Merge a validated preference update onto an existing preference matrix.
  *
- * @param {object} current
+ * @param {Record<string, any> | null | undefined} current
  * @param {unknown} update
  */
 export function applyNotificationUpdate(current, update) {
     const check = validateNotificationUpdate(update);
-    if (!check.valid) {
+    if ('error' in check) {
         throw new TypeError(check.error);
     }
+    /** @type {{ mentions: { inbox: boolean, email: boolean }, replies: { inbox: boolean, email: boolean }, pageOwner?: { inbox: boolean, email: boolean } }} */
     const base = normalizeNotificationPreferences(current);
     // Capture inherited channels before a change to replies can change their fallback.
     const preserveOwner =
@@ -218,8 +219,8 @@ export function applyNotificationUpdate(current, update) {
 /**
  * Resolve effective per-channel delivery combining user preferences with site settings.
  *
- * @param {object} preferences
- * @param {{ emailEnabled?: boolean, replyEmailsEnabled?: boolean, emailSuppressed?: boolean }} [site]
+ * @param {Record<string, any> | null | undefined} preferences
+ * @param {{ emailEnabled?: boolean, replyEmailsEnabled?: boolean, emailSuppressed?: boolean, commentsNotify?: boolean, notesNotify?: boolean }} [site]
  */
 export function effectiveNotificationPreferences(preferences, site = {}) {
     const prefs = normalizeNotificationPreferences(preferences, site);
@@ -273,8 +274,8 @@ export function setNotificationChannel(preferences, event, channel, enabled) {
  * mention/reply overlap (without dropping an enabled channel or duplicating alerts),
  * self-exclusion, deduplication, access checks, and private preview redaction.
  *
- * @param {object} input
- * @returns {{ inbox: Array<object>, email: Array<object> }}
+ * @param {{ page?: Record<string, any>, scope?: 'comment'|'note'|'invite'|'', actorId?: number | string, actorName?: string, eventId?: string, content?: string, mentionedIds?: Array<number | string>, participantIds?: Array<number | string>, isReply?: boolean, pageAuthorId?: number | string | null, users?: Array<Record<string, any>>, deliveredKeys?: Iterable<string>, site?: Record<string, any> } | null | undefined} input
+ * @returns {{ inbox: Array<Record<string, any>>, email: Array<Record<string, any>> }}
  */
 export function planDiscussionDelivery(input) {
     if (!input || typeof input !== 'object') {
@@ -395,8 +396,7 @@ export function planDiscussionDelivery(input) {
             } else if (inboxKind === 'mention') {
                 message = `${actorName} mentioned you: ${content}`;
             } else if (inboxKind === 'page_author') {
-                message =
-                    scope === 'note' ? `${actorName} added a note: ${content}` : `${actorName} commented: ${content}`;
+                message = `${actorName} commented: ${content}`;
             } else {
                 message = `${actorName} replied: ${content}`;
             }

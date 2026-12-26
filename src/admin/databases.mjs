@@ -53,7 +53,9 @@ export function normalizeEmbedLayout(layout) {
     if (typeof layout !== 'string') return '';
     const value = layout.trim().toLowerCase();
     if (value === 'gallery') return 'grid';
-    return SUPPORTED_EMBED_LAYOUTS.has(value) ? value : '';
+    return SUPPORTED_EMBED_LAYOUTS.has(value)
+        ? /** @type {'table' | 'list' | 'grid' | 'board' | 'calendar'} */ (value)
+        : '';
 }
 
 /**
@@ -150,7 +152,7 @@ export function createRecordSaver() {
         return entry;
     }
 
-    function save({ dbId, recordId, baseRevision }, send, { onSaved, onConflict } = {}) {
+    function save({ dbId, recordId, baseRevision }, send, { onSaved = undefined, onConflict = undefined } = {}) {
         const entry = getEntry(dbId, recordId);
         const startRev = Number(baseRevision);
 

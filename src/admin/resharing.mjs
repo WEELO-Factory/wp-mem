@@ -63,7 +63,7 @@ export function clampGrantLevel(level, resharing, { isDatabase = false, comments
  * comments are closed on a document, without disclosing discussion settings to
  * callers whose policy ceiling cannot grant comments anyway (#59, #60).
  *
- * @param {{ resharing?: object | null, isDatabase?: boolean, commentsOpen?: boolean }} state
+ * @param {{ resharing?: { canManagePolicy?: boolean, canShare?: boolean, maxGrantLevel?: string, allowedGrantLevels?: string[] } | null, isDatabase?: boolean, commentsOpen?: boolean }} [state]
  * @returns {string}
  */
 export function closedCommentsShareNotice({ resharing = null, isDatabase = false, commentsOpen = true } = {}) {

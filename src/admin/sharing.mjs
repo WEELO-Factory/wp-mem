@@ -143,7 +143,7 @@ export function formatPresenceParticipant(participant) {
  * Fails closed whenever read access is absent: losing read access immediately
  * removes all stale controls (discuss, edit, share, presence).
  *
- * @param {{ read?: boolean, comment?: boolean, edit?: boolean, share?: boolean } | null | undefined} capabilities
+ * @param {{ read?: boolean, comment?: boolean, edit?: boolean, manage?: boolean, share?: boolean } | null | undefined} capabilities
  * @returns {{ discuss: boolean, edit: boolean, share: boolean, presence: boolean }}
  */
 export function pageControls(capabilities) {
@@ -198,7 +198,7 @@ export function acceptRevision(state) {
 /**
  * Filter active presence entries against a controlled clock (seconds).
  *
- * @param {Array<{ sessionId?: string, userId?: number, lastSeen?: number }>} participants
+ * @param {Array<{ sessionId?: string, userId?: number, lastSeen?: number, mode?: string, blockId?: string, blockLabel?: string, selection?: { start?: number, end?: number } | null } & Record<string, any>>} participants
  * @param {number} nowSeconds
  * @param {number} ttlSeconds
  */
@@ -437,6 +437,7 @@ function findNoteNode(notes, lookupId) {
  * @returns {{ allowed: boolean, tab: 'comments'|'notes', found: boolean, showResolved: boolean, targetKey: string|null, missing: boolean }}
  */
 export function resolveDiscussionTarget(data, target) {
+	/** @type {{ allowed: boolean, tab: 'comments'|'notes', found: boolean, showResolved: boolean, targetKey: string|null, missing: boolean }} */
 	const denied = {
 		allowed: false,
 		tab: 'comments',
