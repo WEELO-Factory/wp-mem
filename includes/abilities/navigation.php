@@ -194,20 +194,21 @@ function wp_mem_mcp_navigation_schema( string $kind ): array {
 			$entry = wp_mem_mcp_navigation_schema( 'wiki_entry' );
 			return wp_mem_mcp_object(
 				array(
-					'rootPageId'        => array( 'type' => 'integer', 'minimum' => 0, 'description' => 'Accessible wiki root page ID, or 0 if unset or inaccessible.' ),
-					'rootTitle'         => array( 'type' => array( 'string', 'null' ), 'description' => 'Accessible wiki root title, or null.' ),
-					'isWikiHome'        => array( 'type' => 'boolean', 'description' => 'Whether the scoped root page is an explicit _wp_mem_wiki_home page.' ),
-					'view'              => wp_mem_mcp_string( 'Applied wiki view mode.', array( 'home', 'all_pages', 'owned' ) ),
-					'totalPages'        => array( 'type' => 'integer', 'minimum' => 0, 'description' => 'Count of readable wiki pages matching the query before pagination.' ),
-					'unreviewedCount'   => array( 'type' => 'integer', 'minimum' => 0, 'description' => 'Count of matching readable pages with no review status yet.' ),
-					'countsByStatus'    => wp_mem_mcp_object(
+					'rootPageId'           => array( 'type' => 'integer', 'minimum' => 0, 'description' => 'Accessible wiki root or home page ID, or 0 if unset or inaccessible.' ),
+					'configuredRootPageId' => array( 'type' => 'integer', 'minimum' => 0, 'description' => 'Readable legacy site-wide wiki root page ID, or 0 if unset or inaccessible.' ),
+					'rootTitle'            => array( 'type' => array( 'string', 'null' ), 'description' => 'Accessible wiki root title, or null.' ),
+					'isWikiHome'           => array( 'type' => 'boolean', 'description' => 'Whether the scoped root page is an explicit _wp_mem_wiki_home page.' ),
+					'view'                 => wp_mem_mcp_string( 'Applied wiki view mode.', array( 'home', 'all_pages', 'owned' ) ),
+					'totalPages'           => array( 'type' => 'integer', 'minimum' => 0, 'description' => 'Count of readable wiki pages matching the query before pagination.' ),
+					'unreviewedCount'      => array( 'type' => 'integer', 'minimum' => 0, 'description' => 'Count of matching readable pages with no review status yet.' ),
+					'countsByStatus'       => wp_mem_mcp_object(
 						array(
 							'verified'     => array( 'type' => 'integer', 'minimum' => 0 ),
 							'needs_review' => array( 'type' => 'integer', 'minimum' => 0 ),
 						),
 						array( 'verified', 'needs_review' )
 					),
-					'sections'          => array(
+					'sections'             => array(
 						'type'                 => 'object',
 						'additionalProperties' => wp_mem_mcp_list( $entry ),
 						'properties'           => array(
@@ -216,9 +217,19 @@ function wp_mem_mcp_navigation_schema( string $kind ): array {
 							'decisions'     => wp_mem_mcp_list( $entry ),
 							'uncategorized' => wp_mem_mcp_list( $entry ),
 						),
-						'required'             => array( 'guides', 'policies', 'decisions' ),
 					),
-					'availableSections' => wp_mem_mcp_list(
+					'sectionDefinitions'   => wp_mem_mcp_list(
+						wp_mem_mcp_object(
+							array(
+								'key'            => wp_mem_mcp_string( 'Section slug key.' ),
+								'label'          => wp_mem_mcp_string( 'Human-readable section label.' ),
+								'count'          => array( 'type' => 'integer', 'minimum' => 0, 'description' => 'Readable page count in this section.' ),
+								'legacyCategory' => array( 'type' => array( 'string', 'null' ), 'enum' => array( 'guide', 'policy', 'decision', null ) ),
+							),
+							array( 'key', 'label', 'count', 'legacyCategory' )
+						)
+					),
+					'availableSections'    => wp_mem_mcp_list(
 						wp_mem_mcp_object(
 							array(
 								'key'   => wp_mem_mcp_string( 'Section slug key.' ),
@@ -228,7 +239,7 @@ function wp_mem_mcp_navigation_schema( string $kind ): array {
 							array( 'key', 'label', 'count' )
 						)
 					),
-					'owners'            => wp_mem_mcp_list(
+					'owners'               => wp_mem_mcp_list(
 						wp_mem_mcp_object(
 							array(
 								'id'   => wp_mem_mcp_id( 'Credited WordPress author user ID.' ),
@@ -237,7 +248,7 @@ function wp_mem_mcp_navigation_schema( string $kind ): array {
 							array( 'id', 'name' )
 						)
 					),
-					'homes'             => wp_mem_mcp_list(
+					'homes'                => wp_mem_mcp_list(
 						wp_mem_mcp_object(
 							array(
 								'id'    => wp_mem_mcp_id( 'Readable wiki home page ID.' ),
@@ -246,8 +257,8 @@ function wp_mem_mcp_navigation_schema( string $kind ): array {
 							array( 'id', 'title' )
 						)
 					),
-					'items'             => wp_mem_mcp_list( $entry ),
-					'pagination'        => wp_mem_mcp_object(
+					'items'                => wp_mem_mcp_list( $entry ),
+					'pagination'           => wp_mem_mcp_object(
 						array(
 							'page'       => array( 'type' => 'integer', 'minimum' => 1 ),
 							'perPage'    => array( 'type' => 'integer', 'minimum' => 1, 'maximum' => 100 ),
@@ -258,7 +269,7 @@ function wp_mem_mcp_navigation_schema( string $kind ): array {
 						array( 'page', 'perPage', 'totalItems', 'totalPages', 'hasMore' )
 					),
 				),
-				array( 'rootPageId', 'rootTitle', 'isWikiHome', 'view', 'totalPages', 'unreviewedCount', 'countsByStatus', 'sections', 'availableSections', 'owners', 'homes', 'items', 'pagination' )
+				array( 'rootPageId', 'configuredRootPageId', 'rootTitle', 'isWikiHome', 'view', 'totalPages', 'unreviewedCount', 'countsByStatus', 'sections', 'sectionDefinitions', 'availableSections', 'owners', 'homes', 'items', 'pagination' )
 			);
 
 		case 'capture_draft':
@@ -997,27 +1008,34 @@ function wp_mem_mcp_navigation_filter_wiki_index( array $index ): array {
 		);
 	}
 
+	$configured_root_id = isset( $index['configuredRootPageId'] ) ? (int) $index['configuredRootPageId'] : 0;
+	if ( $configured_root_id > 0 && ! in_array( $configured_root_id, array_column( $homes, 'id' ), true ) ) {
+		$configured_root_id = 0;
+	}
+
 	$empty_response = array(
-		'rootPageId'        => 0,
-		'rootTitle'         => null,
-		'isWikiHome'        => false,
-		'view'              => (string) ( $index['view'] ?? 'home' ),
-		'totalPages'        => 0,
-		'unreviewedCount'   => 0,
-		'countsByStatus'    => array(
+		'rootPageId'           => 0,
+		'configuredRootPageId' => $configured_root_id,
+		'rootTitle'            => null,
+		'isWikiHome'           => false,
+		'view'                 => (string) ( $index['view'] ?? 'home' ),
+		'totalPages'           => 0,
+		'unreviewedCount'      => 0,
+		'countsByStatus'       => array(
 			'verified'     => 0,
 			'needs_review' => 0,
 		),
-		'sections'          => array(
+		'sections'             => array(
 			'guides'    => array(),
 			'policies'  => array(),
 			'decisions' => array(),
 		),
-		'availableSections' => array(),
-		'owners'            => array(),
-		'homes'             => $homes,
-		'items'             => array(),
-		'pagination'        => array(
+		'sectionDefinitions'   => array(),
+		'availableSections'    => array(),
+		'owners'               => array(),
+		'homes'                => $homes,
+		'items'                => array(),
+		'pagination'           => array(
 			'page'       => 1,
 			'perPage'    => $per_page,
 			'totalItems' => 0,
@@ -1053,11 +1071,7 @@ function wp_mem_mcp_navigation_filter_wiki_index( array $index ): array {
 	};
 
 	$raw_sections = isset( $index['sections'] ) && is_array( $index['sections'] ) ? $index['sections'] : array();
-	$out_sections = array(
-		'guides'    => array(),
-		'policies'  => array(),
-		'decisions' => array(),
-	);
+	$out_sections = array();
 	$counts       = array(
 		'verified'     => 0,
 		'needs_review' => 0,
@@ -1114,19 +1128,21 @@ function wp_mem_mcp_navigation_filter_wiki_index( array $index ): array {
 		);
 
 	return array(
-		'rootPageId'        => $root_id,
-		'rootTitle'         => $root_title,
-		'isWikiHome'        => ! empty( $index['isWikiHome'] ),
-		'view'              => (string) ( $index['view'] ?? 'home' ),
-		'totalPages'        => $total,
-		'unreviewedCount'   => $unreviewed,
-		'countsByStatus'    => $counts,
-		'sections'          => $out_sections,
-		'availableSections' => isset( $index['availableSections'] ) && is_array( $index['availableSections'] ) ? array_values( $index['availableSections'] ) : array(),
-		'owners'            => isset( $index['owners'] ) && is_array( $index['owners'] ) ? array_values( $index['owners'] ) : array(),
-		'homes'             => $homes,
-		'items'             => array_values( $out_items ),
-		'pagination'        => $pagination,
+		'rootPageId'           => $root_id,
+		'configuredRootPageId' => $configured_root_id,
+		'rootTitle'            => $root_title,
+		'isWikiHome'           => ! empty( $index['isWikiHome'] ),
+		'view'                 => (string) ( $index['view'] ?? 'home' ),
+		'totalPages'           => $total,
+		'unreviewedCount'      => $unreviewed,
+		'countsByStatus'       => $counts,
+		'sections'             => $out_sections,
+		'sectionDefinitions'   => isset( $index['sectionDefinitions'] ) && is_array( $index['sectionDefinitions'] ) ? array_values( $index['sectionDefinitions'] ) : array(),
+		'availableSections'    => isset( $index['availableSections'] ) && is_array( $index['availableSections'] ) ? array_values( $index['availableSections'] ) : array(),
+		'owners'               => isset( $index['owners'] ) && is_array( $index['owners'] ) ? array_values( $index['owners'] ) : array(),
+		'homes'                => $homes,
+		'items'                => array_values( $out_items ),
+		'pagination'           => $pagination,
 	);
 }
 

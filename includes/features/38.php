@@ -21,7 +21,10 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 	final class WP_Mem_Feature_38_Wiki {
 		const OPTION_ROOT_PAGE_ID = 'wp_mem_wiki_root_page_id';
 
+		// Shared interfaces with #492 (homes) and #498 (custom per-handbook sections).
 		const META_WIKI_HOME     = '_wp_mem_wiki_home';
+		const META_SECTIONS      = '_wp_mem_wiki_sections';
+		const META_SECTION_HOME  = '_wp_mem_wiki_section_home';
 		const META_CATEGORY      = '_wp_mem_wiki_category';
 		const META_REVIEW_STATUS = '_wp_mem_wiki_review_status';
 		const META_REVIEWED_BY   = '_wp_mem_wiki_reviewed_by';
@@ -32,15 +35,26 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 		const MENU_SLUG      = 'wp-mem-wiki';
 		const SCRIPT_HANDLE  = 'wp-mem-feature-38-wiki';
 
-		const VALID_CATEGORIES = array( 'guide', 'policy', 'decision' );
-		const VALID_STATUSES   = array( 'verified', 'needs_review' );
-		const VALID_VIEWS      = array( 'home', 'all_pages', 'owned' );
-		const VALID_SORT_BY    = array( 'title', 'path', 'owner', 'section', 'reviewStatus', 'reviewer', 'reviewedAt', 'modifiedAt' );
+		const VALID_CATEGORIES         = array( 'guide', 'policy', 'decision' );
+		const VALID_STATUSES           = array( 'verified', 'needs_review' );
+		const VALID_VIEWS              = array( 'home', 'all_pages', 'owned' );
+		const VALID_SORT_BY            = array( 'title', 'path', 'owner', 'section', 'reviewStatus', 'reviewer', 'reviewedAt', 'modifiedAt' );
+		const SECTION_UNCATEGORIZED    = 'uncategorized';
+		const RESERVED_SECTION_KEYS    = array( 'all', 'uncategorized', 'none' );
+		const RESERVED_SECTION_LABELS  = array( 'all', 'uncategorized' );
+		const MAX_SECTION_LABEL_LENGTH = 80;
+		const MAX_SECTIONS_PER_WIKI    = 50;
 
 		const CATEGORY_TO_SECTION = array(
 			'guide'    => 'guides',
 			'policy'   => 'policies',
 			'decision' => 'decisions',
+		);
+
+		const SECTION_TO_LEGACY_CATEGORY = array(
+			'guides'    => 'guide',
+			'policies'  => 'policy',
+			'decisions' => 'decision',
 		);
 
 		/**
@@ -69,6 +83,45 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 			$auth_callback = static function ( $allowed, $meta_key, $post_id ) {
 				return self::can_review_page( (int) $post_id );
 			};
+
+			register_post_meta(
+				'page',
+				self::META_SECTIONS,
+				array(
+					'type'              => 'array',
+					'single'            => true,
+					'show_in_rest'      => array(
+						'schema' => array(
+							'context' => array( 'edit' ),
+							'type'    => 'array',
+							'items'   => array(
+								'type'       => 'object',
+								'properties' => array(
+									'key'   => array( 'type' => 'string' ),
+									'label' => array( 'type' => 'string' ),
+								),
+							),
+						),
+					),
+					'sanitize_callback' => array( __CLASS__, 'sanitize_sections_meta' ),
+					'auth_callback'     => static function ( $allowed, $meta_key, $post_id ) {
+						return current_user_can( 'edit_pages' ) && self::can_review_page( (int) $post_id );
+					},
+				)
+			);
+
+			register_post_meta(
+				'page',
+				self::META_SECTION_HOME,
+				array(
+					'type'              => 'integer',
+					'single'            => true,
+					'default'           => 0,
+					'show_in_rest'      => $edit_only,
+					'sanitize_callback' => 'absint',
+					'auth_callback'     => $auth_callback,
+				)
+			);
 
 			register_post_meta(
 				'page',
@@ -144,14 +197,138 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 		}
 
 		/**
-		 * Sanitize wiki category value.
+		 * Return the default section definitions (Guides, Policies, Decisions) matching #498.
 		 *
-		 * @param mixed $value Raw category.
+		 * @return array<int, array{key: string, label: string, legacyCategory: string}>
+		 */
+		public static function default_sections() {
+			return array(
+				array(
+					'key'            => 'guides',
+					'label'          => __( 'Guides', 'wp-mem' ),
+					'legacyCategory' => 'guide',
+				),
+				array(
+					'key'            => 'policies',
+					'label'          => __( 'Policies', 'wp-mem' ),
+					'legacyCategory' => 'policy',
+				),
+				array(
+					'key'            => 'decisions',
+					'label'          => __( 'Decisions', 'wp-mem' ),
+					'legacyCategory' => 'decision',
+				),
+			);
+		}
+
+		/**
+		 * Lowercase a label using UTF-8 when mbstring is available.
+		 *
+		 * @param string $value Label string.
+		 * @return string
+		 */
+		private static function lowercase_label( $value ) {
+			$str = (string) $value;
+			return function_exists( 'mb_strtolower' ) ? mb_strtolower( $str, 'UTF-8' ) : strtolower( $str );
+		}
+
+		/**
+		 * Measure string length in characters when mbstring is available.
+		 *
+		 * @param string $value Input string.
+		 * @return int
+		 */
+		private static function label_length( $value ) {
+			$str = (string) $value;
+			return function_exists( 'mb_strlen' ) ? mb_strlen( $str, 'UTF-8' ) : strlen( $str );
+		}
+
+		/**
+		 * Normalize a section display label by sanitizing and collapsing whitespace.
+		 *
+		 * @param mixed $raw Raw label input.
+		 * @return string
+		 */
+		public static function normalize_section_label( $raw ) {
+			if ( ! is_string( $raw ) && ! is_numeric( $raw ) ) {
+				return '';
+			}
+			$clean = sanitize_text_field( (string) $raw );
+			$clean = preg_replace( '/\s+/u', ' ', $clean );
+			return trim( (string) $clean );
+		}
+
+		/**
+		 * Sanitize a wiki section key (stable identifier).
+		 *
+		 * @param mixed $value Raw section key.
+		 * @return string
+		 */
+		public static function sanitize_section_key( $value ) {
+			$key = is_string( $value ) ? sanitize_key( $value ) : '';
+			if ( '' === $key || strlen( $key ) > 64 || in_array( $key, self::RESERVED_SECTION_KEYS, true ) ) {
+				return '';
+			}
+			return $key;
+		}
+
+		/**
+		 * Sanitize wiki category / section key stored on a page.
+		 *
+		 * Accepts legacy category values (guide, policy, decision) and custom section keys (#498).
+		 *
+		 * @param mixed $value Raw category or section key.
 		 * @return string
 		 */
 		public static function sanitize_category( $value ) {
-			$category = is_string( $value ) ? sanitize_key( $value ) : '';
-			return in_array( $category, self::VALID_CATEGORIES, true ) ? $category : '';
+			return self::sanitize_section_key( $value );
+		}
+
+		/**
+		 * Sanitize the _wp_mem_wiki_sections post meta array on a wiki home page (#498 shared model).
+		 *
+		 * Preserves empty arrays so removing all sections does not silently revert to defaults.
+		 *
+		 * @param mixed $value Raw sections meta value.
+		 * @return array<int, array{key: string, label: string}>
+		 */
+		public static function sanitize_sections_meta( $value ) {
+			if ( ! is_array( $value ) ) {
+				return array();
+			}
+
+			$clean       = array();
+			$seen_keys   = array();
+			$seen_labels = array();
+
+			foreach ( $value as $item ) {
+				if ( ! is_array( $item ) ) {
+					continue;
+				}
+				$key   = self::sanitize_section_key( $item['key'] ?? '' );
+				$label = self::normalize_section_label( $item['label'] ?? '' );
+				if ( '' === $key || '' === $label || self::label_length( $label ) > self::MAX_SECTION_LABEL_LENGTH ) {
+					continue;
+				}
+				$lower_label = self::lowercase_label( $label );
+				if ( in_array( $lower_label, self::RESERVED_SECTION_LABELS, true ) ) {
+					continue;
+				}
+				if ( isset( $seen_keys[ $key ] ) || isset( $seen_labels[ $lower_label ] ) ) {
+					continue;
+				}
+				$seen_keys[ $key ]           = true;
+				$seen_labels[ $lower_label ] = true;
+				$clean[]                     = array(
+					'key'   => $key,
+					'label' => $label,
+				);
+				if ( count( $clean ) >= self::MAX_SECTIONS_PER_WIKI ) {
+					break;
+				}
+			}
+
+			return $clean;
 		}
 
 		/**
@@ -266,6 +443,26 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 		}
 
 		/**
+		 * Check whether a page is eligible to participate in a wiki (non-trashed, non-record page).
+		 *
+		 * @param WP_Post|int $page Page post object or ID.
+		 * @return bool
+		 */
+		private static function is_eligible_page( $page ) {
+			$post = $page instanceof WP_Post ? $page : get_post( absint( $page ) );
+			if ( ! $post instanceof WP_Post || 'page' !== $post->post_type ) {
+				return false;
+			}
+			if ( in_array( $post->post_status, array( 'trash', 'auto-draft', 'inherit' ), true ) ) {
+				return false;
+			}
+			if ( function_exists( 'wp_mem_tree_is_record' ) && wp_mem_tree_is_record( (int) $post->ID ) ) {
+				return false;
+			}
+			return true;
+		}
+
+		/**
 		 * Check whether a page is opted in as an explicit wiki home via shared _wp_mem_wiki_home meta (#492).
 		 *
 		 * @param WP_Post|int $page Page post object or ID.
@@ -277,14 +474,15 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 				return false;
 			}
 			$raw = get_post_meta( $post_id, self::META_WIKI_HOME, true );
-			return true === $raw || 1 === $raw || '1' === $raw || 'true' === $raw;
+			return true === $raw || 1 === $raw || '1' === (string) $raw || 'true' === strtolower( (string) $raw );
 		}
 
 		/**
 		 * Return readable wiki homes as a list of {id, title} objects (#492 shared interface).
 		 *
-		 * Combines explicit _wp_mem_wiki_home pages with the legacy configured root page
-		 * while enforcing per-page read permissions before returning any entry.
+		 * Places the legacy configured root first when readable (matching #501), followed by
+		 * readable explicit _wp_mem_wiki_home pages ordered alphabetically, enforcing per-page
+		 * read permissions before returning any entry.
 		 *
 		 * @param int $user_id Optional viewer user ID (defaults to current user).
 		 * @return array<int, array{id: int, title: string}>
@@ -293,6 +491,18 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 			$resolved_user_id = $user_id > 0 ? (int) $user_id : (int) get_current_user_id();
 			$homes            = array();
 			$seen             = array();
+
+			$legacy_root_id = self::get_root_page_id();
+			if ( $legacy_root_id > 0 ) {
+				$legacy_root = get_post( $legacy_root_id );
+				if ( $legacy_root instanceof WP_Post && self::can_read_page( $legacy_root, $resolved_user_id ) ) {
+					$seen[ $legacy_root_id ] = true;
+					$homes[]                 = array(
+						'id'    => $legacy_root_id,
+						'title' => self::safe_page_title( $legacy_root ),
+					);
+				}
+			}
 
 			$explicit_candidates = get_posts(
 				array(
@@ -319,10 +529,10 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 				if ( ! $candidate instanceof WP_Post || ! self::is_explicit_wiki_home( $candidate ) ) {
 					continue;
 				}
-				if ( ! self::can_read_page( $candidate, $resolved_user_id ) ) {
+				$id = (int) $candidate->ID;
+				if ( isset( $seen[ $id ] ) || ! self::can_read_page( $candidate, $resolved_user_id ) ) {
 					continue;
 				}
-				$id          = (int) $candidate->ID;
 				$seen[ $id ] = true;
 				$homes[]     = array(
 					'id'    => $id,
@@ -330,18 +540,134 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 				);
 			}
 
-			$legacy_root_id = self::get_root_page_id();
-			if ( $legacy_root_id > 0 && ! isset( $seen[ $legacy_root_id ] ) ) {
-				$legacy_root = get_post( $legacy_root_id );
-				if ( $legacy_root instanceof WP_Post && self::can_read_page( $legacy_root, $resolved_user_id ) ) {
-					$homes[] = array(
-						'id'    => (int) $legacy_root->ID,
-						'title' => self::safe_page_title( $legacy_root ),
-					);
+			return $homes;
+		}
+
+		/**
+		 * Return the active section definitions for a wiki home page (#498 shared model).
+		 *
+		 * Defaults to Guides, Policies, and Decisions when no _wp_mem_wiki_sections meta exists.
+		 *
+		 * @param int $home_id Wiki home page ID.
+		 * @return array<int, array{key: string, label: string, legacyCategory: string|null}>
+		 */
+		public static function get_sections_for_home( $home_id ) {
+			$home_id = absint( $home_id );
+			if ( $home_id <= 0 || ! metadata_exists( 'post', $home_id, self::META_SECTIONS ) ) {
+				return self::default_sections();
+			}
+
+			$raw = get_post_meta( $home_id, self::META_SECTIONS, true );
+			if ( ! is_array( $raw ) ) {
+				return self::default_sections();
+			}
+
+			$sanitized = self::sanitize_sections_meta( $raw );
+			$result    = array();
+			foreach ( $sanitized as $item ) {
+				$key      = $item['key'];
+				$result[] = array(
+					'key'            => $key,
+					'label'          => $item['label'],
+					'legacyCategory' => self::SECTION_TO_LEGACY_CATEGORY[ $key ] ?? null,
+				);
+			}
+
+			return $result;
+		}
+
+		/**
+		 * Find a section definition matching a section key or legacy category alias.
+		 *
+		 * @param string                                                                 $section_input Raw section key or legacy category.
+		 * @param array<int, array{key: string, label: string, legacyCategory: ?string}> $definitions   Active section definitions.
+		 * @return array{key: string, label: string, legacyCategory: ?string}|null
+		 */
+		public static function find_section_in_definitions( $section_input, array $definitions ) {
+			$raw = self::sanitize_category( $section_input );
+			if ( '' === $raw ) {
+				return null;
+			}
+
+			$mapped = self::CATEGORY_TO_SECTION[ $raw ] ?? $raw;
+			foreach ( $definitions as $def ) {
+				if ( $def['key'] === $mapped || $def['key'] === $raw ) {
+					return $def;
 				}
 			}
 
-			return $homes;
+			return null;
+		}
+
+		/**
+		 * Resolve the nearest ancestor wiki home ID for a member page (structural, without entering another home).
+		 *
+		 * @param int $page_id Page ID.
+		 * @return int Owning wiki home ID, or 0 if none.
+		 */
+		public static function get_owning_wiki_home_id( $page_id ) {
+			$post = get_post( absint( $page_id ) );
+			if ( ! $post instanceof WP_Post || ! self::is_eligible_page( $post ) ) {
+				return 0;
+			}
+
+			$legacy_root_id = self::get_root_page_id();
+			$cursor         = (int) $post->post_parent;
+			$visited        = array( (int) $post->ID => true );
+
+			while ( $cursor > 0 && ! isset( $visited[ $cursor ] ) ) {
+				$visited[ $cursor ] = true;
+				$candidate          = get_post( $cursor );
+				if ( ! $candidate instanceof WP_Post || ! self::is_eligible_page( $candidate ) ) {
+					break;
+				}
+				if ( self::is_explicit_wiki_home( $candidate ) || ( $legacy_root_id > 0 && $cursor === $legacy_root_id ) ) {
+					return $cursor;
+				}
+				$cursor = (int) $candidate->post_parent;
+			}
+
+			return 0;
+		}
+
+		/**
+		 * Resolve a page's effective section definition within a given wiki home (#498 shared model).
+		 *
+		 * Returns null when uncategorized, when the section is not defined in the handbook,
+		 * or when the section originated in another handbook with a different section definition.
+		 *
+		 * @param int        $page_id     Page ID.
+		 * @param int        $home_id     Owning wiki home ID (or 0 for default fallback).
+		 * @param array|null $definitions Optional preloaded definitions for $home_id.
+		 * @return array{key: string, label: string, legacyCategory: ?string}|null
+		 */
+		public static function resolve_page_section_for_home( $page_id, $home_id = 0, ?array $definitions = null ) {
+			$page_id = absint( $page_id );
+			$home_id = absint( $home_id );
+			$raw     = self::sanitize_category( get_post_meta( $page_id, self::META_CATEGORY, true ) );
+			if ( '' === $raw ) {
+				return null;
+			}
+
+			$defs    = null === $definitions ? self::get_sections_for_home( $home_id ) : $definitions;
+			$matched = self::find_section_in_definitions( $raw, $defs );
+			if ( null === $matched ) {
+				return null;
+			}
+
+			$stored_home_id = absint( get_post_meta( $page_id, self::META_SECTION_HOME, true ) );
+			if ( $stored_home_id > 0 && $home_id > 0 && $stored_home_id !== $home_id ) {
+				$old_defs    = self::get_sections_for_home( $stored_home_id );
+				$old_matched = self::find_section_in_definitions( $raw, $old_defs );
+				if ( null === $old_matched
+					|| $old_matched['key'] !== $matched['key']
+					|| self::lowercase_label( $old_matched['label'] ) !== self::lowercase_label( $matched['label'] )
+				) {
+					return null;
+				}
+			}
+
+			return $matched;
 		}
 
 		/**
@@ -381,94 +707,25 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 		}
 
 		/**
-		 * Resolve available section key => label map for a wiki root, consuming any dynamic sections from #498.
-		 *
-		 * @param int  $root_page_id          Wiki root page ID.
-		 * @param bool $include_uncategorized Whether to include the uncategorized bucket.
-		 * @return array<string, string>
-		 */
-		private static function get_section_labels( $root_page_id, $include_uncategorized = false ) {
-			$labels = array(
-				'guides'    => __( 'Guides', 'wp-mem' ),
-				'policies'  => __( 'Policies', 'wp-mem' ),
-				'decisions' => __( 'Decisions', 'wp-mem' ),
-			);
-
-			/**
-			 * Filter section key => label definitions for a wiki home (#498 integration point).
-			 *
-			 * @param array<string, string> $labels       Default section labels keyed by section slug.
-			 * @param int                   $root_page_id Wiki root page ID.
-			 */
-			$filtered = apply_filters( 'wp_mem_wiki_section_labels', $labels, (int) $root_page_id );
-			if ( is_array( $filtered ) ) {
-				$clean = array();
-				foreach ( $filtered as $key => $label ) {
-					$clean_key = sanitize_key( (string) $key );
-					if ( '' !== $clean_key && 'uncategorized' !== $clean_key ) {
-						$clean[ $clean_key ] = is_string( $label ) && '' !== trim( $label )
-							? wp_strip_all_tags( $label )
-							: ucfirst( str_replace( array( '-', '_' ), ' ', $clean_key ) );
-					}
-				}
-				if ( ! empty( $clean ) ) {
-					$labels = $clean;
-				}
-			}
-
-			if ( $include_uncategorized ) {
-				$labels['uncategorized'] = __( 'Uncategorized', 'wp-mem' );
-			}
-
-			return $labels;
-		}
-
-		/**
-		 * Resolve a page's section key from legacy wikiCategory or dynamic section metadata (#498).
-		 *
-		 * @param WP_Post               $page           Page post object.
-		 * @param array<string, string> $section_labels Known section key => label map.
-		 * @return array{category: string, section: string, sectionLabel: string}
-		 */
-		private static function resolve_page_section( WP_Post $page, array $section_labels ) {
-			$raw_meta = (string) get_post_meta( $page->ID, self::META_CATEGORY, true );
-			$raw_key  = '' !== $raw_meta ? sanitize_key( $raw_meta ) : '';
-			$category = self::sanitize_category( $raw_key );
-
-			if ( '' !== $category && isset( self::CATEGORY_TO_SECTION[ $category ] ) ) {
-				$section_key = self::CATEGORY_TO_SECTION[ $category ];
-				return array(
-					'category'     => $category,
-					'section'      => $section_key,
-					'sectionLabel' => $section_labels[ $section_key ] ?? ucfirst( $section_key ),
-				);
-			}
-
-			if ( '' !== $raw_key && 'uncategorized' !== $raw_key && isset( $section_labels[ $raw_key ] ) ) {
-				return array(
-					'category'     => '',
-					'section'      => $raw_key,
-					'sectionLabel' => $section_labels[ $raw_key ],
-				);
-			}
-
-			return array(
-				'category'     => '',
-				'section'      => 'uncategorized',
-				'sectionLabel' => $section_labels['uncategorized'] ?? __( 'Uncategorized', 'wp-mem' ),
-			);
-		}
-
-		/**
 		 * Normalize a section or legacy category filter string to a section key.
 		 *
-		 * @param string $value Raw section or category filter.
+		 * @param string                                                                 $value       Raw section or category filter.
+		 * @param array<int, array{key: string, label: string, legacyCategory: ?string}> $definitions Optional active section definitions.
 		 * @return string Empty string for 'all' or unset, otherwise normalized section key.
 		 */
-		private static function normalize_section_filter( $value ) {
+		private static function normalize_section_filter( $value, array $definitions = array() ) {
 			$clean = is_string( $value ) ? sanitize_key( $value ) : '';
 			if ( '' === $clean || 'all' === $clean ) {
 				return '';
+			}
+			if ( self::SECTION_UNCATEGORIZED === $clean ) {
+				return self::SECTION_UNCATEGORIZED;
+			}
+			if ( ! empty( $definitions ) ) {
+				$matched = self::find_section_in_definitions( $clean, $definitions );
+				if ( null !== $matched ) {
+					return $matched['key'];
+				}
 			}
 			if ( isset( self::CATEGORY_TO_SECTION[ $clean ] ) ) {
 				return self::CATEGORY_TO_SECTION[ $clean ];
@@ -510,26 +767,26 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 		 * Format review, ownership, and section metadata for a single accessible page.
 		 *
 		 * Uses the credited WordPress post_author as the sole owner and keeps owner
-		 * and reviewer strictly distinct (#497).
+		 * and reviewer strictly distinct (#497). Consumes #498 section definitions via
+		 * resolve_page_section_for_home() so foreign or removed section keys fall back to uncategorized.
 		 *
-		 * @param WP_Post               $page           Page object.
-		 * @param array                 $path           Readable ancestor titles from root to page.
-		 * @param int                   $user_id        Viewer user ID.
-		 * @param array<string, string> $section_labels Optional section key => label map.
+		 * @param WP_Post    $page        Page object.
+		 * @param array      $path        Readable ancestor titles from root to page.
+		 * @param int        $user_id     Viewer user ID.
+		 * @param int        $home_id     Optional owning wiki home ID for section resolution.
+		 * @param array|null $definitions Optional preloaded section definitions for $home_id.
 		 * @return array
 		 */
-		public static function format_page_entry( WP_Post $page, array $path, $user_id = 0, array $section_labels = array() ) {
-			if ( empty( $section_labels ) ) {
-				$section_labels = self::get_section_labels( 0, true );
-			}
-
-			$resolved_section = self::resolve_page_section( $page, $section_labels );
-			$category         = $resolved_section['category'];
-			$review_status    = self::sanitize_review_status( get_post_meta( $page->ID, self::META_REVIEW_STATUS, true ) );
-			$reviewed_by      = absint( get_post_meta( $page->ID, self::META_REVIEWED_BY, true ) );
-			$reviewed_at      = (string) get_post_meta( $page->ID, self::META_REVIEWED_AT, true );
-			$review_note      = (string) get_post_meta( $page->ID, self::META_REVIEW_NOTE, true );
-			$can_review       = self::can_review_page( $page->ID, $user_id );
+		public static function format_page_entry( WP_Post $page, array $path, $user_id = 0, $home_id = 0, ?array $definitions = null ) {
+			$matched_section = self::resolve_page_section_for_home( (int) $page->ID, (int) $home_id, $definitions );
+			$section_key     = null !== $matched_section ? $matched_section['key'] : self::SECTION_UNCATEGORIZED;
+			$section_label   = null !== $matched_section ? $matched_section['label'] : __( 'Uncategorized', 'wp-mem' );
+			$category        = null !== $matched_section ? ( $matched_section['legacyCategory'] ?? null ) : null;
+			$review_status   = self::sanitize_review_status( get_post_meta( $page->ID, self::META_REVIEW_STATUS, true ) );
+			$reviewed_by     = absint( get_post_meta( $page->ID, self::META_REVIEWED_BY, true ) );
+			$reviewed_at     = (string) get_post_meta( $page->ID, self::META_REVIEWED_AT, true );
+			$review_note     = (string) get_post_meta( $page->ID, self::META_REVIEW_NOTE, true );
+			$can_review      = self::can_review_page( $page->ID, $user_id );
 
 			$owner_id   = absint( $page->post_author );
 			$owner_name = null;
@@ -559,9 +816,9 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 				'path'           => $path,
 				'ownerId'        => $owner_id,
 				'ownerName'      => $owner_name,
-				'section'        => $resolved_section['section'],
-				'sectionLabel'   => $resolved_section['sectionLabel'],
-				'wikiCategory'   => '' !== $category ? $category : null,
+				'section'        => $section_key,
+				'sectionLabel'   => $section_label,
+				'wikiCategory'   => $category,
 				'reviewStatus'   => '' !== $review_status ? $review_status : null,
 				'reviewedBy'     => $reviewed_by > 0 ? $reviewed_by : null,
 				'reviewedByName' => $reviewer_name,
@@ -574,7 +831,7 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 
 		/**
 		 * Return wiki membership and review context for the workspace document reader
-		 * without disclosing an inaccessible wiki root.
+		 * without disclosing an inaccessible wiki home or crossing a restricted ancestor (#492, #497).
 		 *
 		 * @param WP_Post $page    Readable page post.
 		 * @param int     $user_id Optional viewer user ID.
@@ -591,6 +848,7 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 			$accessible_root_title = null;
 			$is_root               = false;
 			$under_root            = false;
+			$blocked_by_ancestor   = false;
 
 			// Check if this page itself is a readable explicit wiki home or legacy root.
 			if ( self::is_explicit_wiki_home( $page ) || ( $legacy_root_id > 0 && (int) $page->ID === $legacy_root_id ) ) {
@@ -598,35 +856,39 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 				$accessible_root_id    = (int) $page->ID;
 				$accessible_root_title = self::safe_page_title( $page );
 			} else {
-				// Walk up ancestors to find the nearest readable wiki home or legacy root without exposing unreadable ancestors.
+				// Walk up ancestors; NEVER cross a restricted ancestor or another wiki's subtree (#492).
 				$cursor  = (int) $page->post_parent;
 				$visited = array( (int) $page->ID => true );
 				while ( $cursor > 0 && ! isset( $visited[ $cursor ] ) ) {
 					$visited[ $cursor ] = true;
 					$parent             = get_post( $cursor );
-					if ( ! $parent instanceof WP_Post || 'page' !== $parent->post_type ) {
+					if ( ! $parent instanceof WP_Post || ! self::is_eligible_page( $parent ) ) {
+						break;
+					}
+					if ( ! self::can_read_page( $parent, $resolved_user_id ) ) {
+						$blocked_by_ancestor = true;
 						break;
 					}
 					$matches_home = self::is_explicit_wiki_home( $parent ) || ( $legacy_root_id > 0 && (int) $parent->ID === $legacy_root_id );
 					if ( $matches_home ) {
-						if ( self::can_read_page( $parent, $resolved_user_id ) ) {
-							$under_root            = true;
-							$accessible_root_id    = (int) $parent->ID;
-							$accessible_root_title = self::safe_page_title( $parent );
-						}
+						$under_root            = true;
+						$accessible_root_id    = (int) $parent->ID;
+						$accessible_root_title = self::safe_page_title( $parent );
 						break;
 					}
 					$cursor = (int) $parent->post_parent;
 				}
 			}
 
-			$section_labels = self::get_section_labels( $accessible_root_id, true );
-			$entry          = self::format_page_entry( $page, array( self::safe_page_title( $page ) ), $resolved_user_id, $section_labels );
-			$has_category   = null !== $entry['wikiCategory'] && '' !== $entry['wikiCategory'];
-			$has_status     = null !== $entry['reviewStatus'] && '' !== $entry['reviewStatus'];
-			$in_wiki        = $under_root;
+			$definitions = $accessible_root_id > 0
+				? self::get_sections_for_home( $accessible_root_id )
+				: self::default_sections();
+			$entry       = self::format_page_entry( $page, array( self::safe_page_title( $page ) ), $resolved_user_id, $accessible_root_id, $definitions );
+			$has_section = ! $blocked_by_ancestor && self::SECTION_UNCATEGORIZED !== $entry['section'];
+			$has_status  = null !== $entry['reviewStatus'] && '' !== $entry['reviewStatus'];
+			$in_wiki     = $under_root;
 
-			if ( ! $is_root && ! $in_wiki && ! $has_category && ! $has_status ) {
+			if ( ! $is_root && ! $in_wiki && ! $has_section && ! $has_status ) {
 				return null;
 			}
 
@@ -637,9 +899,9 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 				'rootTitle'         => $accessible_root_title,
 				'ownerId'           => $entry['ownerId'],
 				'ownerName'         => $entry['ownerName'],
-				'section'           => $entry['section'],
-				'sectionLabel'      => $entry['sectionLabel'],
-				'category'          => $entry['wikiCategory'],
+				'section'           => $blocked_by_ancestor ? self::SECTION_UNCATEGORIZED : $entry['section'],
+				'sectionLabel'      => $blocked_by_ancestor ? __( 'Uncategorized', 'wp-mem' ) : $entry['sectionLabel'],
+				'category'          => $blocked_by_ancestor ? null : $entry['wikiCategory'],
 				'reviewStatus'      => $entry['reviewStatus'],
 				'reviewStatusLabel' => self::format_status_label( $entry['reviewStatus'] ),
 				'reviewedBy'        => $entry['reviewedBy'],
@@ -762,9 +1024,9 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 		/**
 		 * Build a capability-filtered wiki index and inventory under the configured or given root page.
 		 *
-		 * Applies workspace object-level read checks to the root, entries, ancestor paths,
+		 * Applies workspace object-level read checks to the root, entries, nested homes, ancestor paths,
 		 * owner choices, section choices, counts, and pagination before slicing so restricted
-		 * or revoked pages never leak (#38, #497).
+		 * or revoked pages never leak (#38, #492, #497, #498).
 		 *
 		 * @param int   $root_page_id Optional wiki root page ID.
 		 * @param int   $user_id      Optional viewer user ID.
@@ -772,63 +1034,63 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 		 * @return array
 		 */
 		public static function build_index( $root_page_id = 0, $user_id = 0, array $options = array() ) {
-			$resolved_user_id = $user_id > 0 ? (int) $user_id : (int) get_current_user_id();
-			$homes            = self::get_readable_homes( $resolved_user_id );
+			$resolved_user_id        = $user_id > 0 ? (int) $user_id : (int) get_current_user_id();
+			$homes                   = self::get_readable_homes( $resolved_user_id );
+			$configured_root         = self::get_root_page_id();
+			$configured_root_page_id = in_array( $configured_root, array_column( $homes, 'id' ), true ) ? $configured_root : 0;
 
-			$configured_root  = self::get_root_page_id();
-			$resolved_root_id = $root_page_id > 0 ? (int) $root_page_id : $configured_root;
-			// Only fall back to an explicit readable wiki home when no root is explicitly configured.
-			if ( $resolved_root_id <= 0 && ! empty( $homes ) ) {
-				$resolved_root_id = (int) $homes[0]['id'];
-			}
+			// Explicit rootPageId requests stay strictly scoped (never falling back to another home).
+			// Default requests prefer the configured root when readable and otherwise fall back to the first readable home (#501).
+			$resolved_root_id = $root_page_id > 0 ? (int) $root_page_id : (int) ( $homes[0]['id'] ?? 0 );
 
-			$view          = self::sanitize_view( $options['view'] ?? '' );
-			$effective_view = '' !== $view ? $view : 'home';
-			$owned_by_me   = ! empty( $options['ownedByMe'] ) || ! empty( $options['owned_by_me'] ) || 'owned' === $view;
-			$owner_id      = isset( $options['ownerId'] ) ? absint( $options['ownerId'] ) : absint( $options['owner'] ?? 0 );
-			$query         = isset( $options['query'] )
+			$view                 = self::sanitize_view( $options['view'] ?? '' );
+			$effective_view       = '' !== $view ? $view : 'home';
+			$owned_by_me          = ! empty( $options['ownedByMe'] ) || ! empty( $options['owned_by_me'] ) || 'owned' === $view;
+			$owner_id             = isset( $options['ownerId'] ) ? absint( $options['ownerId'] ) : absint( $options['owner'] ?? 0 );
+			$query                = isset( $options['query'] )
 				? trim( (string) $options['query'] )
 				: trim( (string) ( $options['search'] ?? '' ) );
-			$section_raw   = isset( $options['section'] ) && '' !== trim( (string) $options['section'] )
+			$section_raw          = isset( $options['section'] ) && '' !== trim( (string) $options['section'] )
 				? (string) $options['section']
 				: (string) ( $options['category'] ?? '' );
-			$section_filter = self::normalize_section_filter( $section_raw );
-			$review_status_raw = isset( $options['reviewStatus'] )
+			$review_status_raw    = isset( $options['reviewStatus'] )
 				? sanitize_key( (string) $options['reviewStatus'] )
 				: sanitize_key( (string) ( $options['review_status'] ?? '' ) );
 			$review_status_filter = in_array( $review_status_raw, array( 'verified', 'needs_review', 'unreviewed' ), true )
 				? $review_status_raw
 				: '';
-			$sort_by       = self::sanitize_sort_by( $options['sortBy'] ?? ( $options['sort_by'] ?? '' ) );
-			$sort_dir      = self::sanitize_sort_direction( $options['sortDirection'] ?? ( $options['sort_direction'] ?? 'asc' ) );
-			$raw_per_page  = isset( $options['perPage'] )
+			$sort_by              = self::sanitize_sort_by( $options['sortBy'] ?? ( $options['sort_by'] ?? '' ) );
+			$sort_dir             = self::sanitize_sort_direction( $options['sortDirection'] ?? ( $options['sort_direction'] ?? 'asc' ) );
+			$raw_per_page         = isset( $options['perPage'] )
 				? (int) $options['perPage']
 				: ( isset( $options['per_page'] ) ? (int) $options['per_page'] : 20 );
-			$per_page      = max( 1, min( 100, $raw_per_page > 0 ? $raw_per_page : 20 ) );
-			$raw_page      = isset( $options['page'] ) ? (int) $options['page'] : 1;
-			$requested_page = max( 1, $raw_page );
+			$per_page             = max( 1, min( 100, $raw_per_page > 0 ? $raw_per_page : 20 ) );
+			$raw_page             = isset( $options['page'] ) ? (int) $options['page'] : 1;
+			$requested_page       = max( 1, $raw_page );
 
 			$empty_index = array(
-				'rootPageId'        => 0,
-				'rootTitle'         => null,
-				'isWikiHome'        => false,
-				'view'              => $effective_view,
-				'totalPages'        => 0,
-				'unreviewedCount'   => 0,
-				'countsByStatus'    => array(
+				'rootPageId'           => 0,
+				'configuredRootPageId' => $configured_root_page_id,
+				'rootTitle'            => null,
+				'isWikiHome'           => false,
+				'view'                 => $effective_view,
+				'totalPages'           => 0,
+				'unreviewedCount'      => 0,
+				'countsByStatus'       => array(
 					'verified'     => 0,
 					'needs_review' => 0,
 				),
-				'sections'          => array(
+				'sections'             => array(
 					'guides'    => array(),
 					'policies'  => array(),
 					'decisions' => array(),
 				),
-				'availableSections' => array(),
-				'owners'            => array(),
-				'homes'             => $homes,
-				'items'             => array(),
-				'pagination'        => array(
+				'sectionDefinitions'   => array(),
+				'availableSections'    => array(),
+				'owners'               => array(),
+				'homes'                => $homes,
+				'items'                => array(),
+				'pagination'           => array(
 					'page'       => 1,
 					'perPage'    => $per_page,
 					'totalItems' => 0,
@@ -846,17 +1108,25 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 				return $empty_index;
 			}
 
+			$definitions           = self::get_sections_for_home( $resolved_root_id );
+			$section_filter        = self::normalize_section_filter( $section_raw, $definitions );
 			$is_wiki_home          = self::is_explicit_wiki_home( $root_post );
 			$include_uncategorized = $is_wiki_home
 				|| 'all_pages' === $view
 				|| 'owned' === $view
 				|| ! empty( $options['includeUncategorized'] )
 				|| ! empty( $options['include_uncategorized'] )
-				|| 'uncategorized' === $section_filter
+				|| self::SECTION_UNCATEGORIZED === $section_filter
 				|| $owned_by_me
 				|| $owner_id > 0;
 
-			$section_labels = self::get_section_labels( $resolved_root_id, $include_uncategorized );
+			$section_labels = array();
+			foreach ( $definitions as $def ) {
+				$section_labels[ $def['key'] ] = $def['label'];
+			}
+			if ( $include_uncategorized ) {
+				$section_labels[ self::SECTION_UNCATEGORIZED ] = __( 'Uncategorized', 'wp-mem' );
+			}
 
 			$all_pages = get_posts(
 				array(
@@ -871,14 +1141,21 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 				)
 			);
 
-			$pages_by_id = array();
+			$pages_by_id   = array();
+			$wiki_home_ids = array();
 			foreach ( $all_pages as $candidate ) {
 				if ( $candidate instanceof WP_Post ) {
-					$pages_by_id[ (int) $candidate->ID ] = $candidate;
+					$cid                 = (int) $candidate->ID;
+					$pages_by_id[ $cid ] = $candidate;
+					if ( self::is_explicit_wiki_home( $candidate ) || ( $configured_root > 0 && $cid === $configured_root && self::is_eligible_page( $candidate ) ) ) {
+						$wiki_home_ids[ $cid ] = true;
+					}
 				}
 			}
 
 			// Step 1: Collect strictly permission-filtered readable members before deriving facets, counts, or pagination.
+			// Never cross a restricted ancestor or enter another wiki home's subtree (#492); include a readable nested
+			// home itself while keeping its descendants scoped strictly to that nested home.
 			$readable_entries = array();
 			foreach ( $all_pages as $page ) {
 				if ( ! $page instanceof WP_Post || (int) $page->ID === $resolved_root_id ) {
@@ -889,29 +1166,32 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 					continue;
 				}
 
-				// Confirm ancestry under the wiki root without disclosing titles of unreadable ancestors.
-				$readable_chain = array();
+				$readable_chain = array( self::safe_page_title( $page ) );
 				$visited        = array( (int) $page->ID => true );
-				$current        = $page;
+				$parent_id      = (int) $page->post_parent;
 				$reaches_root   = false;
 
-				while ( $current instanceof WP_Post ) {
-					if ( self::can_read_page( $current, $resolved_user_id ) ) {
-						$readable_chain[] = self::safe_page_title( $current );
+				while ( $parent_id > 0 && ! isset( $visited[ $parent_id ] ) && isset( $pages_by_id[ $parent_id ] ) ) {
+					$visited[ $parent_id ] = true;
+					$ancestor              = $pages_by_id[ $parent_id ];
+
+					if ( ! self::can_read_page( $ancestor, $resolved_user_id ) ) {
+						break;
 					}
 
-					if ( (int) $current->ID === $resolved_root_id ) {
+					$readable_chain[] = self::safe_page_title( $ancestor );
+
+					if ( $parent_id === $resolved_root_id ) {
 						$reaches_root = true;
 						break;
 					}
 
-					$parent_id = (int) $current->post_parent;
-					if ( $parent_id <= 0 || isset( $visited[ $parent_id ] ) || ! isset( $pages_by_id[ $parent_id ] ) ) {
+					// Do not cross into another wiki home's subtree (readable or restricted).
+					if ( isset( $wiki_home_ids[ $parent_id ] ) ) {
 						break;
 					}
 
-					$visited[ $parent_id ] = true;
-					$current               = $pages_by_id[ $parent_id ];
+					$parent_id = (int) $ancestor->post_parent;
 				}
 
 				if ( ! $reaches_root ) {
@@ -919,9 +1199,9 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 				}
 
 				$readable_chain = array_reverse( $readable_chain );
-				$entry          = self::format_page_entry( $page, $readable_chain, $resolved_user_id, $section_labels );
+				$entry          = self::format_page_entry( $page, $readable_chain, $resolved_user_id, $resolved_root_id, $definitions );
 
-				if ( ! $include_uncategorized && 'uncategorized' === $entry['section'] ) {
+				if ( ! $include_uncategorized && self::SECTION_UNCATEGORIZED === $entry['section'] ) {
 					continue;
 				}
 
@@ -929,8 +1209,8 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 			}
 
 			// Step 2: Build permission-filtered owner and section facet choices strictly from readable members.
-			$owners_map      = array();
-			$section_counts  = array();
+			$owners_map     = array();
+			$section_counts = array();
 			foreach ( $section_labels as $sec_key => $sec_label ) {
 				$section_counts[ $sec_key ] = 0;
 			}
@@ -944,8 +1224,7 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 				}
 
 				$sec_key = (string) $entry['section'];
-				if ( ! isset( $section_labels[ $sec_key ] ) ) {
-					$section_labels[ $sec_key ] = (string) $entry['sectionLabel'];
+				if ( ! isset( $section_counts[ $sec_key ] ) ) {
 					$section_counts[ $sec_key ] = 0;
 				}
 				++$section_counts[ $sec_key ];
@@ -959,6 +1238,16 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 					return 0 !== $cmp ? $cmp : ( $a['id'] <=> $b['id'] );
 				}
 			);
+
+			$section_definitions = array();
+			foreach ( $definitions as $def ) {
+				$section_definitions[] = array(
+					'key'            => $def['key'],
+					'label'          => $def['label'],
+					'count'          => (int) ( $section_counts[ $def['key'] ] ?? 0 ),
+					'legacyCategory' => $def['legacyCategory'],
+				);
+			}
 
 			$available_sections = array();
 			foreach ( $section_labels as $sec_key => $sec_label ) {
@@ -1050,26 +1339,28 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 				);
 			}
 
-			$total_items = count( $sorted_entries );
-			$total_pages = $total_items > 0 ? (int) ceil( $total_items / $per_page ) : 1;
+			$total_items  = count( $sorted_entries );
+			$total_pages  = $total_items > 0 ? (int) ceil( $total_items / $per_page ) : 1;
 			$current_page = min( $requested_page, $total_pages );
 			$offset       = ( $current_page - 1 ) * $per_page;
 			$paged_items  = array_slice( $sorted_entries, $offset, $per_page );
 
 			return array(
-				'rootPageId'        => $resolved_root_id,
-				'rootTitle'         => self::safe_page_title( $root_post ),
-				'isWikiHome'        => $is_wiki_home,
-				'view'              => $effective_view,
-				'totalPages'        => $total_items,
-				'unreviewedCount'   => $unreviewed_count,
-				'countsByStatus'    => $counts,
-				'sections'          => $sections,
-				'availableSections' => $available_sections,
-				'owners'            => $owners,
-				'homes'             => $homes,
-				'items'             => array_values( $paged_items ),
-				'pagination'        => array(
+				'rootPageId'           => $resolved_root_id,
+				'configuredRootPageId' => $configured_root_page_id,
+				'rootTitle'            => self::safe_page_title( $root_post ),
+				'isWikiHome'           => $is_wiki_home,
+				'view'                 => $effective_view,
+				'totalPages'           => $total_items,
+				'unreviewedCount'      => $unreviewed_count,
+				'countsByStatus'       => $counts,
+				'sections'             => $sections,
+				'sectionDefinitions'   => $section_definitions,
+				'availableSections'    => $available_sections,
+				'owners'               => $owners,
+				'homes'                => $homes,
+				'items'                => array_values( $paged_items ),
+				'pagination'           => array(
 					'page'       => $current_page,
 					'perPage'    => $per_page,
 					'totalItems' => $total_items,
@@ -1082,11 +1373,14 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 		/**
 		 * Persist a wiki review status change after verifying editor capability.
 		 *
+		 * Validates optional section/category updates against the page's owning handbook
+		 * definitions, rejecting invalid or foreign assignments while preserving legacy review validation.
+		 *
 		 * @param int         $page_id  Page ID.
 		 * @param string      $status   'verified' or 'needs_review'.
 		 * @param string      $note     Optional review note.
 		 * @param int         $user_id  Actor user ID (defaults to current user).
-		 * @param string|null $category Optional wiki category update.
+		 * @param string|null $category Optional wiki category or section key update.
 		 * @return array|WP_Error
 		 */
 		public static function set_review_status( $page_id, $status, $note = '', $user_id = 0, $category = null ) {
@@ -1117,6 +1411,26 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 				);
 			}
 
+			$owning_home_id = self::get_owning_wiki_home_id( (int) $post->ID );
+			$definitions    = self::get_sections_for_home( $owning_home_id );
+			$section_update = null;
+			if ( null !== $category ) {
+				$raw_cat = trim( (string) $category );
+				if ( '' === $raw_cat ) {
+					$section_update = '';
+				} else {
+					$matched = self::find_section_in_definitions( $raw_cat, $definitions );
+					if ( null === $matched ) {
+						return new WP_Error(
+							'invalid_section',
+							__( 'Selected section does not belong to this wiki.', 'wp-mem' ),
+							array( 'status' => 400 )
+						);
+					}
+					$section_update = ! empty( $matched['legacyCategory'] ) ? $matched['legacyCategory'] : $matched['key'];
+				}
+			}
+
 			$clean_note  = sanitize_textarea_field( (string) $note );
 			$reviewed_at = gmdate( 'Y-m-d\TH:i:s\Z' );
 
@@ -1125,12 +1439,15 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 			update_post_meta( $post->ID, self::META_REVIEWED_AT, $reviewed_at );
 			update_post_meta( $post->ID, self::META_REVIEW_NOTE, $clean_note );
 
-			if ( null !== $category ) {
-				$clean_category = self::sanitize_category( $category );
-				if ( '' === $clean_category ) {
+			if ( null !== $section_update ) {
+				if ( '' === $section_update ) {
 					delete_post_meta( $post->ID, self::META_CATEGORY );
+					delete_post_meta( $post->ID, self::META_SECTION_HOME );
 				} else {
-					update_post_meta( $post->ID, self::META_CATEGORY, $clean_category );
+					update_post_meta( $post->ID, self::META_CATEGORY, $section_update );
+					if ( $owning_home_id > 0 ) {
+						update_post_meta( $post->ID, self::META_SECTION_HOME, $owning_home_id );
+					}
 				}
 			}
 
@@ -1144,7 +1461,7 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 			 */
 			do_action( 'wp_mem_wiki_review_status_updated', (int) $post->ID, $clean_status, $resolved_user_id, $clean_note );
 
-			return self::format_page_entry( $post, array( get_the_title( $post ) ), $resolved_user_id );
+			return self::format_page_entry( $post, array( get_the_title( $post ) ), $resolved_user_id, $owning_home_id, $definitions );
 		}
 
 		/**
@@ -1272,7 +1589,7 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 						'category'     => array(
 							'type'              => 'string',
 							'required'          => false,
-							'sanitize_callback' => array( __CLASS__, 'sanitize_category' ),
+							'sanitize_callback' => 'sanitize_text_field',
 						),
 						'root_page_id' => array(
 							'type'              => 'integer',
@@ -1566,14 +1883,24 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 				return;
 			}
 
-			$category = isset( $_POST['wp_mem_wiki_category'] )
-				? self::sanitize_category( sanitize_key( wp_unslash( $_POST['wp_mem_wiki_category'] ) ) )
+			$owning_home_id = self::get_owning_wiki_home_id( (int) $post_id );
+			$definitions    = self::get_sections_for_home( $owning_home_id );
+			$raw_category   = isset( $_POST['wp_mem_wiki_category'] )
+				? sanitize_text_field( wp_unslash( $_POST['wp_mem_wiki_category'] ) )
 				: '';
 
-			if ( '' === $category ) {
+			if ( '' === trim( $raw_category ) ) {
 				delete_post_meta( $post_id, self::META_CATEGORY );
+				delete_post_meta( $post_id, self::META_SECTION_HOME );
 			} else {
-				update_post_meta( $post_id, self::META_CATEGORY, $category );
+				$matched = self::find_section_in_definitions( $raw_category, $definitions );
+				if ( null !== $matched ) {
+					$stored_value = ! empty( $matched['legacyCategory'] ) ? $matched['legacyCategory'] : $matched['key'];
+					update_post_meta( $post_id, self::META_CATEGORY, $stored_value );
+					if ( $owning_home_id > 0 ) {
+						update_post_meta( $post_id, self::META_SECTION_HOME, $owning_home_id );
+					}
+				}
 			}
 
 			$next_status = isset( $_POST['wp_mem_wiki_review_status'] )
@@ -1984,17 +2311,26 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 				return;
 			}
 
-			$category = self::sanitize_category( get_post_meta( $post_id, self::META_CATEGORY, true ) );
-			$status   = self::sanitize_review_status( get_post_meta( $post_id, self::META_REVIEW_STATUS, true ) );
+			$owning_home_id = self::get_owning_wiki_home_id( (int) $post_id );
+			$section_label  = '';
+			if ( 0 === $owning_home_id || self::can_read_page( $owning_home_id ) ) {
+				$matched = self::resolve_page_section_for_home( (int) $post_id, $owning_home_id );
+				if ( null !== $matched ) {
+					$section_label = ! empty( $matched['legacyCategory'] )
+						? ucfirst( (string) $matched['legacyCategory'] )
+						: (string) $matched['label'];
+				}
+			}
+			$status = self::sanitize_review_status( get_post_meta( $post_id, self::META_REVIEW_STATUS, true ) );
 
-			if ( '' === $category && '' === $status ) {
+			if ( '' === $section_label && '' === $status ) {
 				echo esc_html__( '—', 'wp-mem' );
 				return;
 			}
 
 			$parts = array();
-			if ( '' !== $category ) {
-				$parts[] = ucfirst( $category );
+			if ( '' !== $section_label ) {
+				$parts[] = $section_label;
 			}
 			if ( '' !== $status ) {
 				$parts[] = self::format_status_label( $status );

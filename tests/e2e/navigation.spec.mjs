@@ -4162,6 +4162,87 @@ test('#38 aligns wiki visibility and offers search without changing an inaccessi
     await expect(fallback).toContainText('Beta Runbook');
     await expect(fallback).toContainText('Alpha Onboarding Notes');
     await expect(fallback.locator('[data-wp-mem-wiki-action]')).toHaveCount(0);
+
+    // 5. Regression #497: clamped pagination reconciles into DataViews and persisted back-navigation history,
+    //    and a single readable explicit home remains reachable when the configured site root is hidden.
+    await readerPage.setViewportSize({ width: 1280, height: 900 });
+    const clampedPage = await site.login('reader');
+    // Seed a history state pointing at an out-of-range page=3 on All pages (only 1 page of results exists).
+    await site.open(clampedPage, 'wiki');
+    await clampedPage.evaluate((rootId) => {
+        window.history.replaceState(
+            {
+                wpMemWikiState: {
+                    rootPageId: rootId,
+                    tab: 'all_pages',
+                    search: '',
+                    owner: 0,
+                    section: '',
+                    reviewStatus: '',
+                    sortBy: 'title',
+                    sortDirection: 'asc',
+                    page: 3,
+                    perPage: 10,
+                    layout: '',
+                },
+            },
+            '',
+            window.location.href
+        );
+    }, handbookId);
+    await clampedPage.reload();
+    const clampedWiki = clampedPage.locator('[data-wp-mem-wiki-index]');
+    await expect(clampedWiki.locator('[data-wp-mem-wiki-inventory="all_pages"]')).toContainText('Beta Runbook');
+    // Client reconciles stale page=3 back to clamped server page=1 in browser history state.
+    await expect
+        .poll(() => clampedPage.evaluate(() => window.history.state?.wpMemWikiState?.page))
+        .toBe(1);
+    // Opening a page and navigating back preserves the reconciled page=1.
+    await clampedWiki.locator(`[data-wp-mem-wiki-open="${mayaGuideId}"]`).click();
+    await expect(clampedPage).toHaveURL(new RegExp(`#/read/${mayaGuideId}$`));
+    await clampedPage.goBack();
+    await expect(clampedPage).toHaveURL(/#\/wiki$/);
+    await expect
+        .poll(() => clampedPage.evaluate(() => window.history.state?.wpMemWikiState?.page))
+        .toBe(1);
+
+    // Single readable explicit home fallback when configured site root is hidden.
+    const hiddenRoot497 = await site.createPage('Hidden Root 497', '<p>Private site root.</p>', {
+        status: 'private',
+    });
+    const singleHome497 = await site.createPage('Support Wiki 497', '<p>Public explicit home.</p>');
+    const supportDoc497 = await site.createPage('Support FAQ 497', '<p>FAQ body.</p>', {
+        parent: singleHome497,
+    });
+    const setHomeMetaScript = `
+        $_SERVER['HTTP_HOST'] = '127.0.0.1';
+        $_SERVER['SERVER_PORT'] = 80;
+        $_SERVER['REQUEST_URI'] = '/';
+        require 'wordpress/wp-load.php';
+        update_post_meta(${singleHome497}, '_wp_mem_wiki_home', '1');
+        update_post_meta(${singleHome497}, '_wp_mem_wiki_sections', [['key' => 'faqs', 'label' => 'FAQs']]);
+        update_post_meta(${supportDoc497}, '_wp_mem_wiki_category', 'faqs');
+        update_post_meta(${supportDoc497}, '_wp_mem_wiki_section_home', ${singleHome497});
+    `;
+    execFileSync('php', ['-r', setHomeMetaScript], {
+        cwd: process.env.WP_MEM_E2E_ROOT,
+        env: { ...process.env, WP_MEM_E2E_STATE: server.state },
+        encoding: 'utf8',
+    });
+    await site.post('/wp-mem/v1/wiki/root', { root_page_id: hiddenRoot497 });
+
+    await site.open(clampedPage, 'wiki');
+    await expect(clampedWiki).toHaveAttribute('data-root-page-id', String(singleHome497));
+    await clampedWiki.getByRole('tab', { name: 'All pages', exact: true }).click();
+    await expect(clampedWiki.locator('[data-wp-mem-wiki-inventory="all_pages"]')).toContainText('Support FAQ 497');
+    await expect(clampedWiki.locator('[data-wp-mem-wiki-inventory="all_pages"]')).toContainText('FAQs');
+
+    // Explicit navigation to the hidden root stays protected (empty) yet still offers opening the single readable home.
+    await site.open(clampedPage, `wiki/${hiddenRoot497}`);
+    await expect(clampedWiki).toHaveAttribute('data-root-page-id', '0');
+    await expect(clampedWiki.getByLabel('Switch wiki')).toBeVisible();
+    await clampedWiki.getByLabel('Switch wiki').selectOption(String(singleHome497));
+    await expect(clampedWiki).toHaveAttribute('data-root-page-id', String(singleHome497));
 });
 
 // #39 — In-product help and documentation

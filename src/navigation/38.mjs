@@ -305,29 +305,41 @@ export function queryWikiInventory({
         };
     }
 
+    // Identify all wiki home boundaries so outer inventories never enter another wiki's subtree (#492).
+    const wikiHomeIds = new Set();
+    for (const candidate of pages) {
+        if (candidate && (candidate.isWikiHome || candidate.id === rootPageId)) {
+            wikiHomeIds.add(candidate.id);
+        }
+    }
+
     // Object-level permissions applied BEFORE generating rows, owner choices, totals, or pagination.
+    // Never cross a restricted ancestor or enter another wiki home's subtree; include a readable nested
+    // home itself while keeping its descendants scoped strictly to that nested home.
     const readableMembers = [];
     for (const candidate of pages) {
         if (!candidate || candidate.id === rootPageId || !isReadablePage(candidate, viewerId)) {
             continue;
         }
-        const readableChain = [];
+        const readableChain = [candidate.title];
         const visited = new Set([candidate.id]);
-        let current = candidate;
+        let parentId = candidate.parentId;
         let reachesRoot = false;
-        while (current) {
-            if (isReadablePage(current, viewerId)) {
-                readableChain.push(current.title);
+        while (parentId && !visited.has(parentId)) {
+            visited.add(parentId);
+            const ancestor = pageById.get(parentId);
+            if (!ancestor || !isReadablePage(ancestor, viewerId)) {
+                break;
             }
-            if (current.id === rootPageId) {
+            readableChain.push(ancestor.title);
+            if (parentId === rootPageId) {
                 reachesRoot = true;
                 break;
             }
-            if (!current.parentId || visited.has(current.parentId)) {
+            if (wikiHomeIds.has(parentId)) {
                 break;
             }
-            visited.add(current.parentId);
-            current = pageById.get(current.parentId);
+            parentId = ancestor.parentId;
         }
         if (!reachesRoot) {
             continue;

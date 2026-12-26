@@ -951,7 +951,7 @@ test('#38 wiki inventory state, query params, DataViews mapping, dynamic section
     assert.equal(next.sortBy, 'owner');
     assert.equal(next.sortDirection, 'desc');
 
-    // Consumes dynamic section definitions (#498) and readable homes (#492) without hardcoding.
+    // Consumes dynamic section definitions (#498) via availableSections or sectionDefinitions and readable homes (#492).
     assert.deepEqual(
         wikiInventoryModule.wikiSectionChoices({
             availableSections: [
@@ -964,6 +964,29 @@ test('#38 wiki inventory state, query params, DataViews mapping, dynamic section
             { key: 'uncategorized', label: 'Uncategorized', count: 2 },
         ]
     );
+    assert.deepEqual(
+        wikiInventoryModule.wikiSectionChoices({
+            sectionDefinitions: [
+                { key: 'faqs', label: 'FAQs', count: 4, legacyCategory: null },
+            ],
+            sections: {
+                faqs: [],
+                uncategorized: [{ id: 1 }],
+            },
+        }),
+        [
+            { key: 'faqs', label: 'FAQs', count: 4 },
+            { key: 'uncategorized', label: 'Uncategorized', count: 1 },
+        ]
+    );
+
+    // Clamped pagination reconciles client wikiState.page to server pagination.page without mutating Home tab.
+    const staleState = wikiInventoryModule.normalizeWikiState({ tab: 'all_pages', page: 3, perPage: 10 });
+    const reconciled = wikiInventoryModule.reconcileWikiPagination(staleState, { pagination: { page: 1, totalPages: 1 } });
+    assert.equal(reconciled.page, 1);
+    assert.equal(wikiInventoryModule.reconcileWikiPagination(reconciled, { pagination: { page: 1 } }), reconciled);
+    const homeState = wikiInventoryModule.normalizeWikiState({ tab: 'home', page: 2 });
+    assert.equal(wikiInventoryModule.reconcileWikiPagination(homeState, { pagination: { page: 1 } }), homeState);
     assert.deepEqual(
         wikiInventoryModule.wikiHomeChoices({
             homes: [{ id: 10, title: 'Support Wiki' }, { id: 0, title: 'Invalid' }],

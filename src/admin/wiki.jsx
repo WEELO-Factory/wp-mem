@@ -14,6 +14,7 @@ import {
     WIKI_TABS,
     nextWikiTabForKey,
     normalizeWikiState,
+    reconcileWikiPagination,
     wikiHomeChoices,
     wikiInventoryQueryParams,
     wikiOwnerLabel,
@@ -96,7 +97,7 @@ export function Wiki() {
     const [wikiState, setWikiState] = useState(() => initialStateFromRoute(route));
     const [localRefresh, setLocalRefresh] = useState(0);
     const [notes, setNotes] = useState({});
-    const [selectedRoot, setSelectedRoot] = useState('0');
+    const [rootDraft, setRootDraft] = useState(null);
     const [busyKey, setBusyKey] = useState('');
     const [feedback, setFeedback] = useState('');
     const containerRef = useRef();
@@ -133,7 +134,6 @@ export function Wiki() {
 
     useEffect(() => {
         if (!data) return;
-        setSelectedRoot(String(data.rootPageId || 0));
         setNotes((prev) => {
             const next = { ...prev };
             for (const sectionEntries of Object.values(data.sections || {})) {
@@ -146,6 +146,15 @@ export function Wiki() {
             return next;
         });
     }, [data]);
+
+    // Reconcile server-clamped pagination back into React state and persisted browser history (#497).
+    useEffect(() => {
+        if (index.pending || !data || wikiState.tab === 'home') return;
+        const reconciled = reconcileWikiPagination(wikiState, data);
+        if (reconciled !== wikiState) {
+            updateWikiState(reconciled);
+        }
+    }, [index.pending, data, wikiState, updateWikiState]);
 
     useLayoutEffect(() => {
         const target = pendingFocusRef.current;
@@ -167,14 +176,15 @@ export function Wiki() {
 
     const openWikiPage = useCallback(
         (pageId) => {
+            const reconciled = reconcileWikiPagination(wikiState, data);
             const effectiveOrigin = normalizeWikiState({
-                ...wikiState,
-                rootPageId: wikiState.rootPageId || Number(data?.rootPageId || 0),
+                ...reconciled,
+                rootPageId: reconciled.rootPageId || Number(data?.rootPageId || 0),
             });
             app.syncWikiState?.(effectiveOrigin);
             app.go('read', pageId, { wikiOrigin: effectiveOrigin });
         },
-        [app, wikiState, data?.rootPageId]
+        [app, wikiState, data]
     );
 
     const submitReview = useCallback(
@@ -228,6 +238,16 @@ export function Wiki() {
 
     const readableHomes = wikiHomeChoices(data);
     const homeSections = wikiSectionChoices(data);
+    const activeRootId = Number(data.rootPageId || 0);
+    const selectedRoot = rootDraft ?? String(data.configuredRootPageId || 0);
+    const showHomeSwitcher = readableHomes.length > 1 || (activeRootId === 0 && readableHomes.length > 0);
+    const homeSwitcherOptions = [
+        ...(activeRootId === 0 ? [{ label: '— Choose a wiki —', value: '0' }] : []),
+        ...readableHomes.map((home) => ({
+            label: home.title,
+            value: String(home.id),
+        })),
+    ];
 
     const saveRoot = async () => {
         setBusyKey('root');
@@ -236,6 +256,7 @@ export function Wiki() {
         try {
             const nextRootId = Number(selectedRoot || 0);
             const result = await post(app, '/wiki/root', { root_page_id: nextRootId });
+            setRootDraft(null);
             if (wikiState.tab === 'home' && result?.index) {
                 index.update(() => result.index);
             } else {
@@ -243,7 +264,7 @@ export function Wiki() {
             }
             updateWikiState({
                 ...wikiState,
-                rootPageId: nextRootId,
+                rootPageId: 0,
                 page: 1,
             });
             setFeedback('Wiki root updated.');
@@ -271,8 +292,6 @@ export function Wiki() {
         tabRefs.current[nextTab]?.focus?.();
     };
 
-    const activeRootId = Number(data.rootPageId || 0);
-
     return (
         <div
             ref={containerRef}
@@ -284,14 +303,11 @@ export function Wiki() {
             <Flex direction="column" expanded={false} justify="flex-start" gap={4} align="stretch">
                 <Flex justify="space-between" align="center" wrap gap={2}>
                     <h1>{data.rootTitle && readableHomes.length > 1 ? data.rootTitle : 'Team Wiki'}</h1>
-                    {readableHomes.length > 1 && (
+                    {showHomeSwitcher && (
                         <SelectControl
                             label="Switch wiki"
                             value={String(activeRootId)}
-                            options={readableHomes.map((home) => ({
-                                label: home.title,
-                                value: String(home.id),
-                            }))}
+                            options={homeSwitcherOptions}
                             onChange={(value) =>
                                 updateWikiState({
                                     ...wikiState,
@@ -379,7 +395,7 @@ export function Wiki() {
                                         label="Wiki root page"
                                         value={selectedRoot}
                                         options={rootOptions}
-                                        onChange={setSelectedRoot}
+                                        onChange={setRootDraft}
                                         disabled={busyKey === 'root'}
                                         __next40pxDefaultSize
                                         __nextHasNoMarginBottom
@@ -462,7 +478,24 @@ export function Wiki() {
                             <Notice
                                 status="info"
                                 isDismissible={false}
-                                actions={[{ label: 'Search workspace', onClick: () => open('search') }]}
+                                actions={[
+                                    ...(readableHomes.length > 0
+                                        ? [
+                                              {
+                                                  label: `Open ${readableHomes[0].title}`,
+                                                  onClick: () =>
+                                                      updateWikiState({
+                                                          ...wikiState,
+                                                          rootPageId: readableHomes[0].id,
+                                                          owner: 0,
+                                                          section: '',
+                                                          page: 1,
+                                                      }),
+                                              },
+                                          ]
+                                        : []),
+                                    { label: 'Search workspace', onClick: () => open('search') },
+                                ]}
                             >
                                 No accessible wiki root page is configured.
                             </Notice>

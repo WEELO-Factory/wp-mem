@@ -371,7 +371,35 @@ export function nextWikiInventoryState(currentRaw, incoming = {}) {
 }
 
 /**
+ * Reconcile client wikiState.page against the server-clamped pagination.page so
+ * DataViews and persisted back-navigation history never retain a stale page number (#497).
+ *
+ * @param {WikiViewState} state
+ * @param {Record<string, any> | null | undefined} data
+ * @returns {WikiViewState}
+ */
+export function reconcileWikiPagination(state, data) {
+    if (!state || state.tab === 'home') {
+        return state;
+    }
+    const rawServerPage = Number(data?.pagination?.page);
+    if (!Number.isSafeInteger(rawServerPage) || rawServerPage < 1) {
+        return state;
+    }
+    if (rawServerPage === state.page) {
+        return state;
+    }
+    return {
+        ...state,
+        page: rawServerPage,
+    };
+}
+
+/**
  * Consume dynamic section definitions from the wiki index (#498 compatible).
+ *
+ * Reads availableSections or #498 sectionDefinitions ({key, label, legacyCategory}),
+ * falling back to sections keys for legacy payloads.
  *
  * @param {Record<string, any> | null | undefined} index
  * @returns {Array<{ key: string, label: string, count: number }>}
@@ -385,6 +413,24 @@ export function wikiSectionChoices(index) {
                 label: String(sec.label || sec.key),
                 count: Number(sec.count || 0),
             }));
+    }
+
+    if (Array.isArray(index?.sectionDefinitions) && index.sectionDefinitions.length > 0) {
+        const list = index.sectionDefinitions
+            .filter((sec) => sec && typeof sec.key === 'string' && sec.key)
+            .map((sec) => ({
+                key: sec.key,
+                label: String(sec.label || sec.key),
+                count: Number(sec.count ?? (Array.isArray(index?.sections?.[sec.key]) ? index.sections[sec.key].length : 0)),
+            }));
+        if (Array.isArray(index?.sections?.uncategorized)) {
+            list.push({
+                key: 'uncategorized',
+                label: 'Uncategorized',
+                count: index.sections.uncategorized.length,
+            });
+        }
+        return list;
     }
 
     const fallbackLabels = {

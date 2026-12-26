@@ -15,6 +15,7 @@ import {
     WIKI_DEFAULT_FIELDS,
     WIKI_REVIEW_STATUS_OPTIONS,
     nextWikiInventoryState,
+    reconcileWikiPagination,
     wikiInventoryViewFromState,
     wikiOwnerChoices,
     wikiOwnerLabel,
@@ -399,10 +400,11 @@ export function WikiInventory({
     const [visibleFields, setVisibleFields] = useState([...WIKI_DEFAULT_FIELDS]);
     const [pendingFilterFields, setPendingFilterFields] = useState([]);
     const data = resource.data;
+    const effectiveState = useMemo(() => reconcileWikiPagination(state, data), [state, data]);
     const items = data?.items || [];
     const pagination = data?.pagination || {
-        page: state.page,
-        perPage: state.perPage,
+        page: effectiveState.page,
+        perPage: effectiveState.perPage,
         totalItems: items.length,
         totalPages: 1,
         hasMore: false,
@@ -412,8 +414,8 @@ export function WikiInventory({
     const sections = useMemo(() => wikiSectionChoices(data), [data]);
 
     const view = useMemo(
-        () => wikiInventoryViewFromState(state, { compact, visibleFields, pendingFilterFields }),
-        [state, compact, visibleFields, pendingFilterFields]
+        () => wikiInventoryViewFromState(effectiveState, { compact, visibleFields, pendingFilterFields }),
+        [effectiveState, compact, visibleFields, pendingFilterFields]
     );
 
     const fields = useMemo(
@@ -537,7 +539,7 @@ export function WikiInventory({
                     .map((entry) => entry.field)
             );
         }
-        onStateChange(nextWikiInventoryState(state, incoming));
+        onStateChange(nextWikiInventoryState(effectiveState, incoming));
     };
 
     const toggleNeedsReview = () => {
@@ -622,7 +624,7 @@ export function WikiInventory({
                     </InventoryRenderContext.Provider>
                 ) : (
                     <WikiInventoryFallback
-                        state={state}
+                        state={effectiveState}
                         data={data}
                         compact={compact}
                         busyKey={busyKey}
