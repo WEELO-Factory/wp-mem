@@ -1,5 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { test, expect, openAccountDialog, openAccountMenu, openAndFocusDialog } from './fixtures.mjs';
+import { checkPrivateSectionSave, checkSectionMoves } from './wiki-sections-498.mjs';
 
 function sidebarPanel(page, title) {
     return page
@@ -3456,11 +3457,169 @@ test('#38 configures a wiki root and displays categorized pages by section with 
     await expect(root.locator('[data-wp-mem-wiki-total]')).toHaveText('3');
     await expect(guides.locator(`[data-wp-mem-wiki-row="${guideId}"]`)).toBeVisible();
     await expect(decisions.locator(`[data-wp-mem-wiki-row="${decisionId}"]`)).toBeVisible();
+
+    // #498 — Per-handbook custom sections, uncategorized pages, removal confirmation,
+    // independent section assignment preserving review status, and restricted reader boundaries.
+    const supportHomeId = await site.createPage('Support Handbook', '<p>Support intro.</p>', {
+        meta: { _wp_mem_wiki_home: true },
+    });
+    const engHomeId = await site.createPage('Platform Handbook', '<p>Platform intro.</p>', {
+        meta: { _wp_mem_wiki_home: true },
+    });
+    const secretHomeId = await site.createPage('Exec Secret Handbook', '<p>Restricted home.</p>', {
+        status: 'private',
+        meta: { _wp_mem_wiki_home: true },
+    });
+    const supportUncatId = await site.createPage('Login Recovery', '<p>Steps to recover login.</p>', {
+        parent: supportHomeId,
+    });
+    const supportGuideId = await site.createPage('Ticket Escalation', '<p>Escalation flow.</p>', {
+        parent: supportHomeId,
+        meta: { _wp_mem_wiki_category: 'guide' },
+    });
+    const supportPrivateId = await site.createPage('Billing Override', '<p>Private billing runbook.</p>', {
+        parent: supportHomeId,
+        status: 'private',
+    });
+    const engGuideId = await site.createPage('Deploy Pipeline', '<p>Deploy steps.</p>', {
+        parent: engHomeId,
+        meta: { _wp_mem_wiki_category: 'guide' },
+    });
+
+    await site.post('/wp-mem/v1/wiki/sections', {
+        root_page_id: secretHomeId,
+        action: 'add',
+        label: 'Confidential Board Notes',
+    });
+    await site.post(`/wp-mem/v1/wiki/pages/${supportGuideId}/review`, {
+        status: 'verified',
+        note: 'Verified escalation flow',
+        root_page_id: supportHomeId,
+    });
+
+    // Open workspace Team Wiki and switch to Support Handbook.
+    await site.open(page, 'wiki');
+    const wsWiki = page.locator('[data-wp-mem-wiki-index]');
+    const homeSelect = wsWiki.locator('[data-wp-mem-wiki-home-select]');
+    await expect(homeSelect).toBeVisible();
+    await homeSelect.selectOption(String(supportHomeId));
+    await expect(wsWiki).toHaveAttribute('data-root-page-id', String(supportHomeId));
+
+    // Uncategorized page is immediately discoverable in the opted-in handbook without choosing a section.
+    await expect(wsWiki.locator('[data-wp-mem-wiki-section="uncategorized"]')).toContainText('Login Recovery');
+    await expect(wsWiki.locator('[data-wp-mem-wiki-total]')).toHaveText('3');
+
+    // Open Manage sections modal: reject duplicate, add Troubleshooting & FAQs, rename Guides -> How-Tos.
+    await wsWiki.locator('[data-wp-mem-wiki-manage-sections]').click();
+    const secModal = page.locator('[data-wp-mem-wiki-sections-modal]');
+    await expect(secModal).toBeVisible();
+
+    const newSecInput = secModal.getByLabel('New section name');
+    await newSecInput.fill('Guides');
+    await secModal.locator('[data-wp-mem-wiki-add-section-submit]').click();
+    await expect(secModal).toContainText('already exists');
+
+    await newSecInput.fill('Troubleshooting');
+    await secModal.locator('[data-wp-mem-wiki-add-section-submit]').click();
+    await expect(secModal.locator('[data-wp-mem-wiki-section-item="troubleshooting"]')).toContainText('Troubleshooting');
+
+    await newSecInput.fill('FAQs');
+    await secModal.locator('[data-wp-mem-wiki-add-section-submit]').click();
+    await expect(secModal.locator('[data-wp-mem-wiki-section-item="faqs"]')).toContainText('FAQs');
+
+    await secModal.locator('[data-wp-mem-wiki-rename-section="guides"]').click();
+    await secModal.getByLabel('Rename Guides').fill('How-Tos');
+    await secModal.locator('[data-wp-mem-wiki-save-rename]').click();
+    await expect(secModal.locator('[data-wp-mem-wiki-section-item="guides"]')).toContainText('How-Tos');
+
+    await secModal.getByRole('button', { name: 'Done', exact: true }).click();
+    await expect(secModal).toHaveCount(0);
+
+    // Assign Troubleshooting to unreviewed Login Recovery without marking it reviewed,
+    // and move verified Ticket Escalation to FAQs while preserving Verified badge + note.
+    const uncatRow = wsWiki.locator(`[data-wp-mem-wiki-row="${supportUncatId}"]`);
+    await uncatRow.locator('[data-wp-mem-wiki-section-select]').selectOption('troubleshooting');
+    await expect(wsWiki.locator('[data-wp-mem-wiki-feedback]')).toHaveText('Page section updated.');
+    const triageSection = wsWiki.locator('[data-wp-mem-wiki-section="troubleshooting"]');
+    await expect(triageSection.locator(`[data-wp-mem-wiki-row="${supportUncatId}"]`)).toContainText('Login Recovery');
+    await expect(
+        triageSection.locator(`[data-wp-mem-wiki-row="${supportUncatId}"] [data-wp-mem-wiki-status-badge]`)
+    ).toHaveText('Unreviewed');
+
+    await wsWiki.locator(`[data-wp-mem-wiki-row="${supportGuideId}"] [data-wp-mem-wiki-section-select]`).selectOption('faqs');
+    await wsWiki.locator(`[data-wp-mem-wiki-row="${supportPrivateId}"] [data-wp-mem-wiki-section-select]`).selectOption('faqs');
+    const faqsSection = wsWiki.locator('[data-wp-mem-wiki-section="faqs"]');
+    const movedGuideRow = faqsSection.locator(`[data-wp-mem-wiki-row="${supportGuideId}"]`);
+    await expect(movedGuideRow.locator('[data-wp-mem-wiki-status-badge]')).toHaveText('Verified');
+    await expect(movedGuideRow).toContainText('Verified escalation flow');
+
+    // Dynamic section filter narrows visible cards without mutating data.
+    const sectionFilter = wsWiki.locator('[data-wp-mem-wiki-section-filter]');
+    await sectionFilter.selectOption('faqs');
+    await expect(wsWiki.locator('[data-wp-mem-wiki-section="faqs"]')).toBeVisible();
+    await expect(wsWiki.locator('[data-wp-mem-wiki-section="troubleshooting"]')).toHaveCount(0);
+    await sectionFilter.selectOption('all');
+
+    // Switch to Platform Handbook and confirm its sections remain default Guides/Policies/Decisions unchanged.
+    await homeSelect.selectOption(String(engHomeId));
+    await expect(wsWiki).toHaveAttribute('data-root-page-id', String(engHomeId));
+    await expect(wsWiki.locator('[data-wp-mem-wiki-section="guides"] h2')).toHaveText('Guides');
+    await expect(wsWiki.locator('[data-wp-mem-wiki-section="troubleshooting"]')).toHaveCount(0);
+    await expect(wsWiki.locator(`[data-wp-mem-wiki-row="${engGuideId}"]`)).toContainText('Deploy Pipeline');
+
+    // Switch back to Support Handbook and remove Troubleshooting after checking the confirmation explanation.
+    await homeSelect.selectOption(String(supportHomeId));
+    await wsWiki.locator('[data-wp-mem-wiki-manage-sections]').click();
+    await secModal.locator('[data-wp-mem-wiki-remove-section="troubleshooting"]').click();
+    const confirmBox = secModal.locator('[data-wp-mem-wiki-remove-confirm]');
+    await expect(confirmBox).toContainText('1 visible page is currently assigned to “Troubleshooting”');
+    await expect(confirmBox).toContainText('will not delete, move, or unpublish');
+    await expect(confirmBox).toContainText('Other handbooks will not be changed');
+    await confirmBox.locator('[data-wp-mem-wiki-confirm-remove]').click();
+    await secModal.getByRole('button', { name: 'Done', exact: true }).click();
+
+    await expect(wsWiki.locator('[data-wp-mem-wiki-section="troubleshooting"]')).toHaveCount(0);
+    await expect(
+        wsWiki.locator(`[data-wp-mem-wiki-section="uncategorized"] [data-wp-mem-wiki-row="${supportUncatId}"]`)
+    ).toContainText('Login Recovery');
+
+    // Restricted reader cannot see Exec Secret Handbook, its custom section name, private FAQs page,
+    // or any section management/assignment controls, and is denied writes via REST & Abilities REST.
+    const readerPage = await site.login('reader');
+    await site.open(readerPage, 'wiki');
+    const readerWiki = readerPage.locator('[data-wp-mem-wiki-index]');
+    const readerHomeSelect = readerWiki.locator('[data-wp-mem-wiki-home-select]');
+    await expect(readerHomeSelect.locator(`option[value="${supportHomeId}"]`)).toHaveCount(1);
+    await expect(readerHomeSelect.locator(`option[value="${secretHomeId}"]`)).toHaveCount(0);
+
+    await readerHomeSelect.selectOption(String(supportHomeId));
+    await expect(readerWiki).toHaveAttribute('data-root-page-id', String(supportHomeId));
+    await expect(readerWiki.locator('[data-wp-mem-wiki-total]')).toHaveText('2');
+    await expect(readerWiki.locator('[data-wp-mem-wiki-section="faqs"]')).toContainText('Ticket Escalation');
+    await expect(readerWiki).not.toContainText('Billing Override');
+    await expect(readerWiki).not.toContainText('Confidential Board Notes');
+    await expect(readerWiki.locator('[data-wp-mem-wiki-manage-sections]')).toHaveCount(0);
+    await expect(readerWiki.locator('[data-wp-mem-wiki-section-select]')).toHaveCount(0);
+
+    const readerNonce = await (await readerPage.request.get('/wp-admin/admin-ajax.php?action=rest-nonce')).text();
+    const deniedSecWrite = await readerPage.request.post('/', {
+        params: { rest_route: '/wp-mem/v1/wiki/sections' },
+        headers: { 'X-WP-Nonce': readerNonce },
+        data: { root_page_id: supportHomeId, action: 'add', label: 'Reader Group' },
+    });
+    expect(deniedSecWrite.status()).toBe(403);
+    const deniedPageSecWrite = await readerPage.request.post('/', {
+        params: { rest_route: `/wp-mem/v1/wiki/pages/${supportUncatId}/section` },
+        headers: { 'X-WP-Nonce': readerNonce },
+        data: { section: 'faqs' },
+    });
+    expect(deniedPageSecWrite.status()).toBe(403);
 });
 
 test('#38 updates wiki review status, reviewer metadata, and notes across Team Wiki and page editor', async ({
     page,
     site,
+    server,
 }) => {
     const rootId = await site.createPage('Engineering Wiki');
     const guideId = await site.createPage('Deployment Guide', '<p>Deploy steps.</p>', {
@@ -3500,9 +3659,11 @@ test('#38 updates wiki review status, reviewer metadata, and notes across Team W
     await expect(metaBox.locator('[data-wp-mem-wiki-status-badge]')).toHaveText('Needs review');
     await expect(metaBox.locator('#wp-mem-wiki-review-note')).toHaveValue('Update rollback steps');
     await expect(metaBox.locator('[data-wp-mem-wiki-review-meta]')).toContainText('Last reviewed by admin on');
+    await test.step('Page moves respect the destination handbook in both editors (#498)', () =>
+        checkSectionMoves(page, site, server));
 });
 
-test('#38 excludes restricted wiki pages and hides review controls for read-only users', async ({ page, site }) => {
+test('#38 excludes restricted wiki pages and hides review controls for read-only users', async ({ page, site, server }) => {
     const rootId = await site.createPage('Team Wiki');
     const securityId = await site.createPage('Security Policy', '<p>Public security rules.</p>', {
         parent: rootId,
@@ -3544,6 +3705,8 @@ test('#38 excludes restricted wiki pages and hides review controls for read-only
     await expect(securityRow).toContainText('Read only');
     await expect(securityRow.locator('[data-wp-mem-wiki-action]')).toHaveCount(0);
     await expect(readerRoot).not.toContainText('Compensation Policy');
+    await test.step('A draft author can save and review without seeing or clearing a private section (#498)', () =>
+        checkPrivateSectionSave(site, server));
 });
 
 test('#38 surfaces Team Wiki and document review badges in the workspace with labeled notes and keyboard focus recovery', async ({

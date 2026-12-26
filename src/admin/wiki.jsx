@@ -1,17 +1,18 @@
 import { useEffect, useLayoutEffect, useRef, useState } from '@wordpress/element';
 import { Button, Card, CardBody, CardHeader, Flex, Notice, SelectControl, TextControl } from '@wordpress/components';
 import { page as pageIcon } from '@wordpress/icons';
-import { Loading, post, useResource, useWorkspace } from './ui.jsx';
+import { Loading, post, query, useResource, useWorkspace } from './ui.jsx';
 import {
-    WIKI_SECTIONS,
     canConfigureWikiRoot,
+    resolveWikiSections,
     wikiEmptyNotice,
     wikiNoteLabel,
     wikiReviewedSummary,
     wikiStatusLabel,
 } from './wiki.mjs';
+import { WikiSectionFilter, WikiSectionPicker, WikiSectionsManager } from './wiki-sections.jsx';
 
-function WikiRow({ item, busy, note, onNoteChange, onReview, onOpen }) {
+function WikiRow({ item, busy, note, sections, onNoteChange, onSectionChange, onReview, onOpen }) {
     return (
         <div className="wm-member-row" data-wp-mem-wiki-row={String(item.id)}>
             <Flex direction="column" expanded={false} gap={2} align="stretch">
@@ -30,6 +31,14 @@ function WikiRow({ item, busy, note, onNoteChange, onReview, onOpen }) {
                 </p>
                 {item.canReview ? (
                     <Flex justify="flex-start" align="flex-end" wrap gap={2}>
+                        <WikiSectionPicker
+                            pageId={item.id}
+                            title={item.title}
+                            value={item.section || ''}
+                            sections={sections}
+                            busy={busy}
+                            onChange={(nextSection) => onSectionChange(item.id, nextSection)}
+                        />
                         <TextControl
                             label={wikiNoteLabel(item.title)}
                             value={note}
@@ -68,9 +77,12 @@ function WikiRow({ item, busy, note, onNoteChange, onReview, onOpen }) {
 
 export function Wiki() {
     const { app, tree, revision, open } = useWorkspace();
-    const index = useResource('/wiki/index', revision);
+    const [activeHomeId, setActiveHomeId] = useState(0);
+    const indexPath = activeHomeId > 0 ? query('/wiki/index', { root_page_id: activeHomeId }) : '/wiki/index';
+    const index = useResource(indexPath, revision);
     const [notes, setNotes] = useState({});
     const [selectedRoot, setSelectedRoot] = useState('0');
+    const [sectionFilter, setSectionFilter] = useState('all');
     const [busyKey, setBusyKey] = useState('');
     const [feedback, setFeedback] = useState('');
     const containerRef = useRef();
@@ -81,11 +93,14 @@ export function Wiki() {
 
     useEffect(() => {
         if (!data) return;
-        setSelectedRoot(String(data.rootPageId || 0));
+        if (activeHomeId === 0) {
+            setSelectedRoot(String(data.rootPageId || 0));
+        }
         setNotes((prev) => {
             const next = { ...prev };
-            for (const { key } of WIKI_SECTIONS) {
-                for (const item of data.sections?.[key] || []) {
+            for (const items of Object.values(data.sections || {})) {
+                if (!Array.isArray(items)) continue;
+                for (const item of items) {
                     if (!(item.id in next)) {
                         next[item.id] = item.reviewNote || '';
                     }
@@ -93,19 +108,29 @@ export function Wiki() {
             }
             return next;
         });
-    }, [data]);
+    }, [data, activeHomeId]);
+
+    useEffect(() => {
+        if (!data) return;
+        const availableKeys = new Set(resolveWikiSections(data).map((sec) => sec.key));
+        if (sectionFilter !== 'all' && !availableKeys.has(sectionFilter)) {
+            setSectionFilter('all');
+        }
+    }, [data, sectionFilter]);
 
     useLayoutEffect(() => {
         const target = pendingFocusRef.current;
         if (!target || busyKey || !containerRef.current) return;
         pendingFocusRef.current = null;
-        const selector =
-            target.kind === 'review'
-                ? `[data-wp-mem-wiki-row="${target.pageId}"] [data-wp-mem-wiki-action="${target.status}"]`
-                : '[data-wp-mem-wiki-root-submit]';
+        let selector = '[data-wp-mem-wiki-root-submit]';
+        if (target.kind === 'review') {
+            selector = `[data-wp-mem-wiki-row="${target.pageId}"] [data-wp-mem-wiki-action="${target.status}"]`;
+        } else if (target.kind === 'section') {
+            selector = `[data-wp-mem-wiki-row="${target.pageId}"] [data-wp-mem-wiki-section-select]`;
+        }
         const el =
             containerRef.current.querySelector(selector) ||
-            (target.kind === 'review'
+            (target.kind === 'review' || target.kind === 'section'
                 ? containerRef.current.querySelector(`[data-wp-mem-wiki-row="${target.pageId}"] button`)
                 : null);
         if (el && typeof el.focus === 'function') {
@@ -127,18 +152,56 @@ export function Wiki() {
         })),
     ];
 
+    const readableHomes = Array.isArray(data.homes) ? data.homes : [];
+    const showHomeSwitcher = readableHomes.length > 1 || (readableHomes.length === 1 && Number(data.rootPageId || 0) === 0);
+    const homeOptions = [
+        ...(Number(data.rootPageId || 0) === 0 ? [{ label: '— Choose handbook —', value: '0' }] : []),
+        ...readableHomes.map((home) => ({
+            label: home.title || '(Untitled)',
+            value: String(home.id),
+        })),
+    ];
+
+    const sectionsList = resolveWikiSections(data);
+    const visibleSections =
+        sectionFilter === 'all' ? sectionsList : sectionsList.filter((sec) => sec.key === sectionFilter);
+    const definitions = Array.isArray(data.sectionDefinitions) ? data.sectionDefinitions : [];
+
     const saveRoot = async () => {
         setBusyKey('root');
         setFeedback('');
         pendingFocusRef.current = { kind: 'root' };
         try {
-            const result = await post(app, '/wiki/root', { root_page_id: Number(selectedRoot || 0) });
+            const nextRoot = Number(selectedRoot || 0);
+            const result = await post(app, '/wiki/root', { root_page_id: nextRoot });
+            setActiveHomeId(0);
+            setSectionFilter('all');
             if (result?.index) {
                 index.update(() => result.index);
             }
             setFeedback('Wiki root updated.');
         } catch (error) {
             setFeedback(error.message || 'Could not update wiki root.');
+        } finally {
+            setBusyKey('');
+        }
+    };
+
+    const submitSection = async (pageId, nextSection) => {
+        setBusyKey(`${pageId}:section`);
+        setFeedback('');
+        pendingFocusRef.current = { kind: 'section', pageId };
+        try {
+            const result = await post(app, `/wiki/pages/${pageId}/section`, {
+                section: nextSection,
+                root_page_id: Number(data.rootPageId || 0),
+            });
+            if (result?.index) {
+                index.update(() => result.index);
+            }
+            setFeedback('Page section updated.');
+        } catch (error) {
+            setFeedback(error.message || 'Could not update page section.');
         } finally {
             setBusyKey('');
         }
@@ -157,8 +220,9 @@ export function Wiki() {
             if (result?.index) {
                 index.update(() => result.index);
                 const nextNotes = { ...notes };
-                for (const { key } of WIKI_SECTIONS) {
-                    for (const entry of result.index.sections?.[key] || []) {
+                for (const items of Object.values(result.index.sections || {})) {
+                    if (!Array.isArray(items)) continue;
+                    for (const entry of items) {
                         if (entry.id === pageId) {
                             nextNotes[pageId] = entry.reviewNote || '';
                         }
@@ -187,6 +251,24 @@ export function Wiki() {
                     {feedback}
                 </p>
 
+                {showHomeSwitcher && (
+                    <Flex justify="flex-start" align="flex-end" wrap gap={2} data-wp-mem-wiki-home-switcher="">
+                        <SelectControl
+                            label="Handbook"
+                            value={String(activeHomeId || data.rootPageId || 0)}
+                            options={homeOptions}
+                            onChange={(val) => {
+                                setActiveHomeId(Number(val || 0));
+                                setSectionFilter('all');
+                                setFeedback('');
+                            }}
+                            data-wp-mem-wiki-home-select=""
+                            __next40pxDefaultSize
+                            __nextHasNoMarginBottom
+                        />
+                    </Flex>
+                )}
+
                 {canConfigureRoot && (
                     <Flex justify="flex-start" align="flex-end" wrap gap={2} data-wp-mem-wiki-root-form="">
                         <SelectControl
@@ -210,21 +292,35 @@ export function Wiki() {
                     </Flex>
                 )}
 
-                <Flex justify="flex-start" wrap gap={4} className="wp-mem-wiki-summary">
-                    <span>
-                        <strong>Total:</strong>{' '}
-                        <span data-wp-mem-wiki-total="">{String(data.totalPages || 0)}</span>
-                    </span>
-                    <span>
-                        <strong>Verified:</strong>{' '}
-                        <span data-wp-mem-wiki-verified="">{String(data.countsByStatus?.verified || 0)}</span>
-                    </span>
-                    <span>
-                        <strong>Needs review:</strong>{' '}
-                        <span data-wp-mem-wiki-needs-review="">
-                            {String(data.countsByStatus?.needs_review || 0)}
+                <Flex justify="space-between" align="flex-end" wrap gap={3}>
+                    <Flex justify="flex-start" wrap gap={4} className="wp-mem-wiki-summary" expanded={false}>
+                        <span>
+                            <strong>Total:</strong>{' '}
+                            <span data-wp-mem-wiki-total="">{String(data.totalPages || 0)}</span>
                         </span>
-                    </span>
+                        <span>
+                            <strong>Verified:</strong>{' '}
+                            <span data-wp-mem-wiki-verified="">{String(data.countsByStatus?.verified || 0)}</span>
+                        </span>
+                        <span>
+                            <strong>Needs review:</strong>{' '}
+                            <span data-wp-mem-wiki-needs-review="">
+                                {String(data.countsByStatus?.needs_review || 0)}
+                            </span>
+                        </span>
+                    </Flex>
+
+                    <Flex justify="flex-end" align="flex-end" wrap gap={2} expanded={false}>
+                        {Number(data.rootPageId || 0) > 0 && sectionsList.length > 0 && (
+                            <WikiSectionFilter index={data} value={sectionFilter} onChange={setSectionFilter} />
+                        )}
+                        <WikiSectionsManager
+                            app={app}
+                            index={data}
+                            onUpdated={(nextIndex) => index.update(() => nextIndex)}
+                            onFeedback={setFeedback}
+                        />
+                    </Flex>
                 </Flex>
 
                 {empty && (
@@ -233,7 +329,7 @@ export function Wiki() {
                     </Notice>
                 )}
 
-                {WIKI_SECTIONS.map(({ key, label }) => {
+                {visibleSections.map(({ key, label }) => {
                     const items = data.sections?.[key] || [];
                     return (
                         <Card key={key} data-wp-mem-wiki-section={key}>
@@ -250,9 +346,11 @@ export function Wiki() {
                                             item={item}
                                             busy={busyKey.startsWith(`${item.id}:`)}
                                             note={notes[item.id] ?? item.reviewNote ?? ''}
+                                            sections={definitions}
                                             onNoteChange={(value) =>
                                                 setNotes((prev) => ({ ...prev, [item.id]: value }))
                                             }
+                                            onSectionChange={submitSection}
                                             onReview={submitReview}
                                             onOpen={(id) => app.go('read', id)}
                                         />

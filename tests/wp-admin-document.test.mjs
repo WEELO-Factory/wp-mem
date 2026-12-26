@@ -923,6 +923,142 @@ test('#38 workspace wiki root control visibility follows canEditPages across all
     assert.equal(wikiModule.canConfigureWikiRoot(undefined), false);
 });
 
+test('#38 classic saves skip stale or unavailable section fields and ordinary saves cannot submit section definitions (#498)', () => {
+    const file = fileURLToPath(new URL('../includes/features/38.php', import.meta.url));
+    const php = `
+        define('ABSPATH', '/');
+        class WP_Post {
+            public $post_type = 'page', $post_status = 'publish', $post_password = '';
+            function __construct(public $ID, public $post_parent = 0) {}
+        }
+        class WP_Error {}
+        function add_action() {}
+        function add_filter() {}
+        function do_action() {}
+        function register_post_meta($type, $key, $args) { $GLOBALS['registered'][$key] = $args['show_in_rest'] ?? false; }
+        function get_current_user_id() { return 1; }
+        function user_can() { return true; }
+        function apply_filters($tag, $value, $id) { return $tag === 'wp_mem_user_can_read_page' && $id === 30 ? false : $value; }
+        function wp_verify_nonce() { return true; }
+        function wp_is_post_revision() { return false; }
+        function wp_unslash($value) { return $value; }
+        function sanitize_text_field($value) { return trim($value); }
+        function sanitize_key($value) { return strtolower($value); }
+        function absint($value) { return abs((int) $value); }
+        function __($text) { return $text; }
+        function get_option() { return 0; }
+        function get_post($id) { return $GLOBALS['posts'][$id]; }
+        function get_post_status($id) { return $id === 30 ? 'private' : 'publish'; }
+        function wp_get_post_parent_id($id) { return get_post($id)->post_parent; }
+        function get_post_meta($id, $key) { return $GLOBALS['meta'][$id][$key] ?? ''; }
+        function metadata_exists($type, $id, $key) { return isset($GLOBALS['meta'][$id][$key]); }
+        function delete_post_meta($id, $key) { unset($GLOBALS['meta'][$id][$key]); }
+        function update_post_meta($id, $key, $value) { $GLOBALS['meta'][$id][$key] = $value; }
+        function get_the_title() { return 'Note'; }
+        function get_permalink() { return '/'; }
+        function get_edit_post_link() { return '/edit'; }
+        require $argv[1];
+        WP_Mem_Feature_38_Wiki::register_meta();
+        $page = new WP_Post(1, 20);
+        $posts = [1 => $page, 20 => new WP_Post(20), 30 => new WP_Post(30)];
+        $meta = [20 => ['_wp_mem_wiki_home' => 1], 30 => ['_wp_mem_wiki_home' => 1]];
+        $_POST = ['wp_mem_wiki_meta_box_nonce' => 'ok', 'wp_mem_wiki_section_home' => '10', 'wp_mem_wiki_category' => 'guide'];
+        WP_Mem_Feature_38_Wiki::save_meta_box(1, $page);
+        $stale = get_post_meta(1, '_wp_mem_wiki_category');
+        $_POST['wp_mem_wiki_section_home'] = '20';
+        WP_Mem_Feature_38_Wiki::save_meta_box(1, $page);
+        $changed = $meta[1];
+        unset($_POST['wp_mem_wiki_category']);
+        WP_Mem_Feature_38_Wiki::save_meta_box(1, $page);
+        $missing = $meta[1];
+        $page->post_parent = 30;
+        $meta[1] = ['_wp_mem_wiki_category' => 'triage', '_wp_mem_wiki_section_home' => 30];
+        $_POST['wp_mem_wiki_section_home'] = '30';
+        $_POST['wp_mem_wiki_category'] = '';
+        WP_Mem_Feature_38_Wiki::save_meta_box(1, $page);
+        $picker = WP_Mem_Feature_38_Wiki::include_current_parent_choice([], $page);
+        $parent = WP_Mem_Feature_38_Wiki::resolve_current_parent_choice(-1, 1, ['post_type' => 'page']);
+        $clear = WP_Mem_Feature_38_Wiki::resolve_current_parent_choice(0, 1, ['post_type' => 'page']);
+        echo json_encode([
+            'internal' => [$registered['_wp_mem_wiki_sections'], $registered['_wp_mem_wiki_section_home']],
+            'stale' => $stale, 'changed' => $changed, 'missing' => $missing, 'hidden' => $meta[1],
+            'picker' => $picker['show_option_no_change'], 'parent' => $parent, 'clear' => $clear,
+            'aliases' => array_map([WP_Mem_Feature_38_Wiki::class, 'canonical_section_key'], ['guide', 'guides', 'policy', 'decision', 'triage', '']),
+        ]);
+    `;
+    const result = JSON.parse(execFileSync('php', ['-r', php, file], { encoding: 'utf8' }));
+    const assigned = { _wp_mem_wiki_category: 'guide', _wp_mem_wiki_section_home: 20 };
+    assert.deepEqual(result.internal, [false, false]);
+    assert.equal(result.stale, '');
+    assert.deepEqual(result.changed, assigned);
+    assert.deepEqual(result.missing, assigned);
+    assert.deepEqual(result.hidden, { _wp_mem_wiki_category: 'triage', _wp_mem_wiki_section_home: 30 });
+    assert.equal(result.picker, 'Keep current parent');
+    assert.equal(result.parent, 30);
+    assert.equal(result.clear, 0);
+    assert.deepEqual(result.aliases, ['guides', 'guides', 'policies', 'decisions', 'triage', '']);
+});
+
+test('#38 workspace wiki section helpers resolve dynamic definitions, filter options, removal impact, and management capability (#498)', () => {
+    const optedInIndex = {
+        rootPageId: 12,
+        includeUncategorized: true,
+        canManageSections: true,
+        sectionDefinitions: [
+            { key: 'troubleshooting', label: 'Troubleshooting', count: 2 },
+            { key: 'faqs', label: 'FAQs', count: 1 },
+        ],
+        sections: {
+            troubleshooting: [{ id: 21 }, { id: 22 }],
+            faqs: [{ id: 23 }],
+            uncategorized: [{ id: 24 }],
+        },
+    };
+
+    assert.deepStrictEqual(
+        wikiModule.resolveWikiSections(optedInIndex).map((s) => [s.key, s.label]),
+        [
+            ['troubleshooting', 'Troubleshooting'],
+            ['faqs', 'FAQs'],
+            ['uncategorized', 'Uncategorized'],
+        ]
+    );
+
+    assert.deepStrictEqual(wikiModule.wikiSectionSelectOptions(optedInIndex.sectionDefinitions), [
+        { label: 'Uncategorized', value: '' },
+        { label: 'Troubleshooting', value: 'troubleshooting' },
+        { label: 'FAQs', value: 'faqs' },
+    ]);
+
+    assert.deepStrictEqual(wikiModule.wikiSectionFilterOptions(optedInIndex), [
+        { label: 'All sections', value: 'all' },
+        { label: 'Troubleshooting', value: 'troubleshooting' },
+        { label: 'FAQs', value: 'faqs' },
+        { label: 'Uncategorized', value: 'uncategorized' },
+    ]);
+
+    const impact = wikiModule.wikiRemoveSectionImpact({ key: 'troubleshooting', label: 'Troubleshooting', count: 2 }, optedInIndex);
+    assert.match(impact, /2 visible pages/);
+    assert.match(impact, /will not delete, move, or unpublish/i);
+    assert.match(impact, /Uncategorized/);
+    assert.match(impact, /Other handbooks will not be changed/);
+
+    assert.equal(wikiModule.wikiSectionLabelForPage('Login Errors'), 'Section for Login Errors');
+    assert.equal(wikiModule.canManageWikiSections(optedInIndex), true);
+    assert.equal(wikiModule.canManageWikiSections({ ...optedInIndex, canManageSections: false }), false);
+    assert.equal(wikiModule.canManageWikiSections({ ...optedInIndex, rootPageId: 0 }), false);
+
+    assert.deepStrictEqual(
+        wikiModule.resolveWikiSections({
+            rootPageId: 12,
+            includeUncategorized: true,
+            sectionDefinitions: [],
+            sections: { uncategorized: [{ id: 24 }] },
+        }).map((s) => s.key),
+        ['uncategorized']
+    );
+});
+
 test('#415 Save wiki root delegates to canConfigureWikiRoot using entry config canEditPages rather than canCreate', () => {
     assert.equal(typeof wikiModule.canConfigureWikiRoot, 'function', 'Missing export canConfigureWikiRoot()');
 

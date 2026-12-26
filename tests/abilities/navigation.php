@@ -1937,6 +1937,285 @@ try {
 	wp_set_current_user( 1 );
 	mcp_call( 'set-wiki-root', array( 'rootPageId' => $wiki_root_id ) );
 }
+
+// #38/#498 — Per-handbook custom sections, uncategorized pages on opted-in homes,
+// independent page section assignment, cross-wiki moves, and permission-filtered section names & counts.
+wp_set_current_user( 1 );
+$support_home_id = $nav_page( 'Support Handbook 498', '<p>Support intro.</p>' );
+$eng_home_id     = $nav_page( 'Engineering Handbook 498', '<p>Eng intro.</p>' );
+$secret_home_id  = $nav_page( 'Secret Exec Handbook 498', '<p>Hidden home.</p>', array( 'post_status' => 'private' ) );
+update_post_meta( $support_home_id, '_wp_mem_wiki_home', '1' );
+update_post_meta( $eng_home_id, '_wp_mem_wiki_home', '1' );
+update_post_meta( $secret_home_id, '_wp_mem_wiki_home', '1' );
+
+$support_uncat_id   = $nav_page( 'On-Call Checklist 498', '<p>Uncategorized page.</p>', array( 'post_parent' => $support_home_id ) );
+$support_guide_id   = $nav_page( 'Escalation Guide 498', '<p>Escalation steps.</p>', array( 'post_parent' => $support_home_id ) );
+$support_private_id = $nav_page( 'Internal Billing Playbook 498', '<p>Private billing.</p>', array( 'post_parent' => $support_home_id, 'post_status' => 'private' ) );
+$eng_guide_id       = $nav_page( 'Release Guide 498', '<p>Release steps.</p>', array( 'post_parent' => $eng_home_id ) );
+$secret_child_id    = $nav_page( 'Exec Board Brief 498', '<p>Granted child under secret home.</p>', array( 'post_parent' => $secret_home_id, 'post_status' => 'private' ) );
+update_post_meta( $support_guide_id, '_wp_mem_wiki_category', 'guide' );
+update_post_meta( $eng_guide_id, '_wp_mem_wiki_category', 'guide' );
+
+// Shared interface: get_readable_homes() lists readable homes for admin, hides private home from reader.
+$admin_homes = WP_Mem_Feature_38_Wiki::get_readable_homes( 1 );
+$admin_home_ids = array_column( $admin_homes, 'id' );
+mcp_assert(
+	in_array( $support_home_id, $admin_home_ids, true )
+		&& in_array( $eng_home_id, $admin_home_ids, true )
+		&& in_array( $secret_home_id, $admin_home_ids, true ),
+	'#38/#498 get_readable_homes returns explicit opted-in homes for admin'
+);
+
+// Opted-in handbook starts with default Guides/Policies/Decisions and automatically includes uncategorized pages.
+$support_initial = mcp_call( 'get-wiki-index', array( 'rootPageId' => $support_home_id ) );
+mcp_assert( true === $support_initial['includeUncategorized'], '#38/#498 opted-in home exposes includeUncategorized=true' );
+mcp_assert( true === $support_initial['canManageSections'], '#38/#498 admin has canManageSections=true' );
+mcp_assert(
+	array( 'guides', 'policies', 'decisions' ) === array_column( $support_initial['sectionDefinitions'], 'key' ),
+	'#38/#498 new handbook starts with Guides, Policies, Decisions defaults'
+);
+mcp_assert(
+	in_array( $support_uncat_id, array_column( $support_initial['sections']['uncategorized'], 'id' ), true ),
+	'#38/#498 uncategorized page is automatically discoverable in opted-in handbook'
+);
+mcp_assert(
+	in_array( $support_guide_id, array_column( $support_initial['sections']['guides'], 'id' ), true ),
+	'#38/#498 legacy guide assignment preserved under Guides section'
+);
+
+// Add custom sections to Support Handbook and Secret Handbook; verify Engineering Handbook stays unchanged.
+$add_triage = mcp_call(
+	'manage-wiki-sections',
+	array(
+		'rootPageId' => $support_home_id,
+		'action'     => 'add',
+		'label'      => 'Troubleshooting',
+	)
+);
+mcp_assert( true === $add_triage['ok'] && 'troubleshooting' === $add_triage['section']['key'], '#38/#498 add Troubleshooting section to Support Handbook' );
+
+$add_faqs = mcp_call(
+	'manage-wiki-sections',
+	array(
+		'rootPageId' => $support_home_id,
+		'action'     => 'add',
+		'label'      => 'FAQs',
+	)
+);
+mcp_assert( true === $add_faqs['ok'] && 'faqs' === $add_faqs['section']['key'], '#38/#498 add FAQs section to Support Handbook' );
+
+mcp_call(
+	'manage-wiki-sections',
+	array(
+		'rootPageId' => $secret_home_id,
+		'action'     => 'add',
+		'label'      => 'Secret Board Minutes',
+	)
+);
+mcp_call(
+	'set-wiki-page-section',
+	array(
+		'pageId'     => $secret_child_id,
+		'section'    => 'secret-board-minutes',
+		'rootPageId' => $secret_home_id,
+	)
+);
+
+// The author can review their own draft without reading its private handbook.
+$writer_draft = $nav_page( 'Writer note 498', '', array( 'post_parent' => $secret_home_id, 'post_author' => $writer_id, 'post_status' => 'draft' ) );
+mcp_call( 'set-wiki-page-section', array( 'pageId' => $writer_draft, 'section' => 'secret-board-minutes' ) );
+wp_set_current_user( $writer_id );
+$writer_review = mcp_call( 'review-wiki-page', array( 'pageId' => $writer_draft, 'status' => 'verified' ) );
+mcp_assert( null === $writer_review['page']['section'] && null === $writer_review['page']['sectionLabel'] && null === $writer_review['page']['wikiCategory'], '#38 (#498) the review response hides private handbook sections' );
+mcp_denied( 'review-wiki-page', array( 'pageId' => $writer_draft, 'status' => 'needs_review', 'category' => '' ), 403 );
+mcp_denied( 'set-wiki-page-section', array( 'pageId' => $writer_draft, 'section' => 'guides' ), 403 );
+wp_set_current_user( 1 );
+mcp_assert( 'secret-board-minutes' === get_post_meta( $writer_draft, '_wp_mem_wiki_category', true ) && 'verified' === get_post_meta( $writer_draft, '_wp_mem_wiki_review_status', true ), '#38 (#498) denied section updates do not change the page' );
+wp_delete_post( $writer_draft, true );
+
+// Reject duplicate, empty, overly long, and reserved section names; reject non-wiki-home target.
+mcp_denied( 'manage-wiki-sections', array( 'rootPageId' => $support_home_id, 'action' => 'add', 'label' => 'troubleshooting' ), 409 );
+mcp_denied( 'manage-wiki-sections', array( 'rootPageId' => $support_home_id, 'action' => 'add', 'label' => '   ' ), 400 );
+mcp_denied( 'manage-wiki-sections', array( 'rootPageId' => $support_home_id, 'action' => 'add', 'label' => str_repeat( 'a', 81 ) ), 400 );
+mcp_denied( 'manage-wiki-sections', array( 'rootPageId' => $support_home_id, 'action' => 'add', 'label' => 'Uncategorized' ), 400 );
+mcp_denied( 'manage-wiki-sections', array( 'rootPageId' => $support_home_id, 'action' => 'add', 'label' => 'All' ), 400 );
+mcp_denied( 'manage-wiki-sections', array( 'rootPageId' => $wiki_outside_id, 'action' => 'add', 'label' => 'Notes' ), 400 );
+
+// Rename Guides -> How-Tos on Support Handbook: stable key 'guides' preserved, legacy page stays in guides, Engineering untouched.
+$rename_guides = mcp_call(
+	'manage-wiki-sections',
+	array(
+		'rootPageId' => $support_home_id,
+		'action'     => 'rename',
+		'sectionKey' => 'guides',
+		'label'      => 'How-Tos',
+	)
+);
+mcp_assert( 'guides' === $rename_guides['section']['key'] && 'How-Tos' === $rename_guides['section']['label'], '#38/#498 rename keeps stable key guides' );
+mcp_assert( 'How-Tos' === $rename_guides['index']['sections']['guides'][0]['sectionLabel'], '#38/#498 renamed section updates entry sectionLabel' );
+
+$eng_after_support_edit = mcp_call( 'get-wiki-index', array( 'rootPageId' => $eng_home_id ) );
+mcp_assert(
+	array( 'Guides', 'Policies', 'Decisions' ) === array_column( $eng_after_support_edit['sectionDefinitions'], 'label' ),
+	'#38/#498 changing Support Handbook sections leaves Engineering Handbook unchanged'
+);
+
+// Review Escalation Guide as Editor (user 2), then reorganize its section as Admin (user 1) via set-wiki-page-section:
+// verify review status, reviewer ID, reviewedAt, reviewNote, post_author, post_status, and post_parent stay completely intact!
+wp_set_current_user( 2 );
+foreach ( array( 'policies' => 'policy', 'decisions' => 'decision', 'guides' => 'guide' ) as $key => $legacy ) {
+	$alias_review = mcp_call( 'review-wiki-page', array( 'pageId' => $support_guide_id, 'status' => 'needs_review', 'section' => $key, 'category' => $legacy ) );
+	mcp_assert( $key === $alias_review['page']['section'] && $legacy === $alias_review['page']['wikiCategory'], '#38 (#498) review accepts matching section and category for ' . $key );
+}
+mcp_denied( 'review-wiki-page', array( 'pageId' => $support_guide_id, 'status' => 'verified', 'section' => 'guides', 'category' => 'decision' ), 400 );
+mcp_assert( 'needs_review' === get_post_meta( $support_guide_id, '_wp_mem_wiki_review_status', true ), '#38 (#498) a conflicting category cannot change verification' );
+$editor_review = mcp_call(
+	'review-wiki-page',
+	array(
+		'pageId'     => $support_guide_id,
+		'status'     => 'verified',
+		'note'       => 'Editor verified escalation steps',
+		'rootPageId' => $support_home_id,
+	)
+);
+$orig_reviewed_at = $editor_review['page']['reviewedAt'];
+$orig_post        = get_post( $support_guide_id );
+
+wp_set_current_user( 1 );
+$moved_sec = mcp_call(
+	'set-wiki-page-section',
+	array(
+		'pageId'     => $support_guide_id,
+		'section'    => 'troubleshooting',
+		'rootPageId' => $support_home_id,
+	)
+);
+mcp_assert( true === $moved_sec['ok'] && 'troubleshooting' === $moved_sec['page']['section'] && 'Troubleshooting' === $moved_sec['page']['sectionLabel'], '#38/#498 set-wiki-page-section assigns custom section' );
+mcp_assert(
+	'verified' === $moved_sec['page']['reviewStatus']
+		&& 2 === $moved_sec['page']['reviewedBy']
+		&& $orig_reviewed_at === $moved_sec['page']['reviewedAt']
+		&& 'Editor verified escalation steps' === $moved_sec['page']['reviewNote'],
+	'#38/#498 reorganizing section preserves reviewer metadata without recounting verification'
+);
+$after_sec_post = get_post( $support_guide_id );
+mcp_assert(
+	(int) $orig_post->post_author === (int) $after_sec_post->post_author
+		&& $orig_post->post_status === $after_sec_post->post_status
+		&& (int) $orig_post->post_parent === (int) $after_sec_post->post_parent,
+	'#38/#498 reorganizing section does not alter author, status, or parent'
+);
+
+// Assign custom section to unreviewed page -> stays unreviewed (never counts as verification!).
+$assign_unrev = mcp_call(
+	'set-wiki-page-section',
+	array(
+		'pageId'     => $support_uncat_id,
+		'section'    => 'faqs',
+		'rootPageId' => $support_home_id,
+	)
+);
+mcp_assert( 'faqs' === $assign_unrev['page']['section'] && null === $assign_unrev['page']['reviewStatus'] && null === $assign_unrev['page']['reviewedBy'], '#38/#498 assigning section to unreviewed page never marks it reviewed' );
+
+// Also assign private page under Support to FAQs to test permission-filtered counts.
+mcp_call(
+	'set-wiki-page-section',
+	array(
+		'pageId'     => $support_private_id,
+		'section'    => 'faqs',
+		'rootPageId' => $support_home_id,
+	)
+);
+
+// Reject assigning a Support custom section to an Engineering page.
+mcp_denied( 'set-wiki-page-section', array( 'pageId' => $eng_guide_id, 'section' => 'troubleshooting' ), 400 );
+
+// Dynamic filtering on get-wiki-index by custom section, uncategorized, and query matching custom section label; reject conflicting filters.
+$filter_faqs = mcp_call( 'get-wiki-index', array( 'rootPageId' => $support_home_id, 'section' => 'faqs' ) );
+mcp_assert( 2 === $filter_faqs['totalPages'] && 2 === count( $filter_faqs['sections']['faqs'] ), '#38/#498 admin sees both public and private FAQs when filtering by custom section' );
+$filter_by_label = mcp_call( 'get-wiki-index', array( 'rootPageId' => $support_home_id, 'query' => 'Troubleshooting' ) );
+mcp_assert( 1 === $filter_by_label['totalPages'] && $support_guide_id === $filter_by_label['sections']['troubleshooting'][0]['id'], '#38/#498 query matches custom section label' );
+mcp_denied( 'get-wiki-index', array( 'rootPageId' => $support_home_id, 'section' => 'faqs', 'category' => 'guide' ), 400 );
+
+// Restricted reader checks: hidden private handbook & section name, filtered FAQs count, direct-grant child does not leak hidden home section name, denied writes.
+$secret_child_grant = $nav_grant( $secret_child_id, 3, 'view' );
+wp_set_current_user( 3 );
+$reader_support = mcp_call( 'get-wiki-index', array( 'rootPageId' => $support_home_id ) );
+mcp_assert( false === $reader_support['canManageSections'], '#38/#498 reader has canManageSections=false' );
+mcp_assert( ! in_array( $secret_home_id, array_column( $reader_support['homes'], 'id' ), true ), '#38/#498 private handbook omitted from reader homes' );
+$reader_faqs_def = array_values( array_filter( $reader_support['sectionDefinitions'], static fn( $d ) => 'faqs' === $d['key'] ) )[0] ?? null;
+mcp_assert( is_array( $reader_faqs_def ) && 1 === $reader_faqs_def['count'], '#38/#498 reader section count excludes restricted private page' );
+mcp_assert( ! str_contains( wp_json_encode( $reader_support ), 'Internal Billing Playbook 498' ), '#38/#498 restricted page title omitted from reader wiki index' );
+
+$reader_secret_index = mcp_call( 'get-wiki-index', array( 'rootPageId' => $secret_home_id ) );
+mcp_assert( 0 === $reader_secret_index['rootPageId'] && empty( $reader_secret_index['sectionDefinitions'] ), '#38/#498 private handbook returns empty index and no section names for reader' );
+mcp_assert( ! str_contains( wp_json_encode( $reader_secret_index ), 'Secret Board Minutes' ), '#38/#498 private handbook custom section name never leaked to reader' );
+
+$reader_secret_child_doc = mcp_call( 'get-document', array( 'pageId' => $secret_child_id ) );
+mcp_assert( ! str_contains( wp_json_encode( $reader_secret_child_doc ), 'Secret Board Minutes' ), '#38/#498 direct grant on child page does not leak hidden wiki home section name' );
+
+// Reader denied writes to manage-wiki-sections and set-wiki-page-section via Abilities REST and MCP.
+mcp_denied( 'manage-wiki-sections', array( 'rootPageId' => $support_home_id, 'action' => 'add', 'label' => 'Reader Section' ), 403 );
+mcp_denied( 'manage-wiki-sections', array( 'rootPageId' => $support_home_id, 'action' => 'rename', 'sectionKey' => 'faqs', 'label' => 'Hacked' ), 403 );
+mcp_denied( 'manage-wiki-sections', array( 'rootPageId' => $support_home_id, 'action' => 'remove', 'sectionKey' => 'faqs' ), 403 );
+mcp_denied( 'set-wiki-page-section', array( 'pageId' => $support_guide_id, 'section' => 'faqs' ), 403 );
+mcp_denied( 'set-wiki-page-section', array( 'pageId' => $support_guide_id, 'section' => '' ), 403 );
+
+// Unauthenticated caller denied writes.
+wp_set_current_user( 0 );
+mcp_denied( 'manage-wiki-sections', array( 'rootPageId' => $support_home_id, 'action' => 'add', 'label' => 'Anon' ) );
+mcp_denied( 'set-wiki-page-section', array( 'pageId' => $support_guide_id, 'section' => 'faqs' ) );
+
+// Remove Troubleshooting from Support Handbook: Escalation Guide becomes uncategorized with review metadata intact!
+wp_set_current_user( 1 );
+$nav_revoke( $secret_child_id, $secret_child_grant );
+$remove_triage = mcp_call(
+	'manage-wiki-sections',
+	array(
+		'rootPageId' => $support_home_id,
+		'action'     => 'remove',
+		'sectionKey' => 'troubleshooting',
+	)
+);
+mcp_assert( true === $remove_triage['ok'] && 1 === $remove_triage['affectedCount'], '#38/#498 removing section reports affected visible page count' );
+mcp_assert(
+	in_array( $support_guide_id, array_column( $remove_triage['index']['sections']['uncategorized'], 'id' ), true ),
+	'#38/#498 page from removed section remains discoverable under uncategorized'
+);
+$uncat_entry = array_values( array_filter( $remove_triage['index']['sections']['uncategorized'], static fn( $e ) => $support_guide_id === $e['id'] ) )[0] ?? null;
+mcp_assert(
+	is_array( $uncat_entry )
+		&& 'verified' === $uncat_entry['reviewStatus']
+		&& 2 === $uncat_entry['reviewedBy']
+		&& $orig_reviewed_at === $uncat_entry['reviewedAt'],
+	'#38/#498 removing section preserves reviewer metadata on affected page'
+);
+
+// Cross-wiki move: move On-Call Checklist (section: faqs in Support) into Engineering Handbook (no faqs) -> section cleared without applying unrelated section!
+mcp_call( 'move-page', array( 'pageId' => $support_uncat_id, 'parentId' => $eng_home_id ) );
+$eng_after_move = mcp_call( 'get-wiki-index', array( 'rootPageId' => $eng_home_id ) );
+mcp_assert(
+	in_array( $support_uncat_id, array_column( $eng_after_move['sections']['uncategorized'], 'id' ), true ),
+	'#38/#498 page moved to wiki without matching section becomes uncategorized instead of silently taking unrelated section'
+);
+
+// Cross-wiki move with renamed key: move Release Guide (guides='Guides' in Engineering) into Support (guides='How-Tos') -> cleared instead of filing under How-Tos!
+mcp_call( 'move-page', array( 'pageId' => $eng_guide_id, 'parentId' => $support_home_id ) );
+$support_after_move = mcp_call( 'get-wiki-index', array( 'rootPageId' => $support_home_id ) );
+mcp_assert(
+	in_array( $eng_guide_id, array_column( $support_after_move['sections']['uncategorized'], 'id' ), true )
+		&& empty( $support_after_move['sections']['guides'] ),
+	'#38/#498 page moved to wiki where same key was renamed becomes uncategorized'
+);
+
+// Clear section explicitly via set-wiki-page-section with empty string.
+$cleared_sec = mcp_call( 'set-wiki-page-section', array( 'pageId' => $support_private_id, 'section' => '', 'rootPageId' => $support_home_id ) );
+mcp_assert( null === $cleared_sec['page']['section'] && null === $cleared_sec['page']['wikiCategory'], '#38/#498 empty section clears assignment' );
+
+// Clean up #498 fixture homes so subsequent suites see the original wiki state cleanly.
+foreach ( array( $secret_child_id, $secret_home_id, $support_private_id, $support_guide_id, $support_uncat_id, $eng_guide_id, $support_home_id, $eng_home_id ) as $cleanup_id ) {
+	wp_trash_post( $cleanup_id );
+}
 mcp_feature( 38 );
 
 // ---------------------------------------------------------------------------

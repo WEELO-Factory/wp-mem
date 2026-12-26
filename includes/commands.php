@@ -796,7 +796,24 @@ function wp_mem_commands_has_accessible_wiki() {
 	}
 
 	$index = WP_Mem_Feature_38_Wiki::build_index();
-	return is_array( $index ) && ! empty( $index['totalPages'] );
+	if ( is_array( $index ) && ! empty( $index['totalPages'] ) ) {
+		return true;
+	}
+
+	if ( method_exists( 'WP_Mem_Feature_38_Wiki', 'get_readable_homes' ) ) {
+		foreach ( WP_Mem_Feature_38_Wiki::get_readable_homes() as $home ) {
+			$home_id = (int) ( $home['id'] ?? 0 );
+			if ( $home_id <= 0 ) {
+				continue;
+			}
+			$home_index = WP_Mem_Feature_38_Wiki::build_index( $home_id );
+			if ( is_array( $home_index ) && ! empty( $home_index['totalPages'] ) ) {
+				return true;
+			}
+		}
+	}
+
+	return false;
 }
 
 /**
