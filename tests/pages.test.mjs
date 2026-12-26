@@ -2209,6 +2209,7 @@ function renderPrivateLinkAsVisitor(html) {
         }
         function get_post($id) { return 7 === $id ? new WP_Post() : null; }
         function absint($value) { return abs((int) $value); }
+        function esc_attr($value) { return htmlspecialchars($value, ENT_QUOTES, 'UTF-8'); }
         function esc_html__($label) { return $label; }
         function wp_strip_all_tags($text) { return strip_tags($text); }
         require 'includes/features/24.php';
@@ -2231,6 +2232,41 @@ test('#24 an unclosed link stops before surrounding markup and later links (#491
     assert.equal(renderPrivateLinkAsVisitor(`${open}<strong>custom</strong></a>`), masked.replace('Restricted page', '<strong>custom</strong>'));
     assert.equal(renderPrivateLinkAsVisitor(`${open}Budget plan\nLater`), `${masked}\nLater`);
     assert.equal(renderPrivateLinkAsVisitor(`${open}Budget plan</p><hr>`), `${masked}</p><hr>`);
+});
+
+test('#24 stray inline closing tags do not truncate a restricted label (#491)', () => {
+    const open = '<a data-type="page" data-id="7">';
+    for (const label of ['</span>Budget plan', 'Bud</em>get plan', '<strong>Budget</i> plan</strong>', 'budget-</s>491']) {
+        const html = renderPrivateLinkAsVisitor(`<p>${open}${label}</p><p>Keep this</p>`);
+        assert.equal(html.replace(/<[^>]+>/g, ''), 'Restricted pageKeep this');
+    }
+});
+
+test('#24 markup kept after masking never carries private labels in attributes (#491)', () => {
+    const open = '<a data-type="page" data-id="7">';
+    const image = '<img src="keep.jpg" alt="Budget plan" title="budget-491" aria-label="Budget&#32;plan">';
+    const tail = 'Budget <em title="Budget plan" data-note="budget-491" aria-label="Budget plan">plan, more</em>';
+    const html = renderPrivateLinkAsVisitor(`<p>${open}${image}${tail}</p>`);
+    assert.doesNotMatch(html, /budget|491/i);
+    assert.match(html, /src="keep.jpg"/);
+    assert.match(html, /<em>, more<\/em>/);
+    assert.doesNotMatch(renderPrivateLinkAsVisitor(`${open}${image}</p>`), /budget|491/i);
+    const descriptive = renderPrivateLinkAsVisitor(`${open}<img src="graph.jpg" alt="Quarterly trend">Budget plan</p>`);
+    assert.match(descriptive, /alt="Quarterly trend"/);
+});
+
+test('#24 malformed UTF-8 cannot bypass restricted label recovery or shift later markup (#491)', () => {
+    const open = '<a data-type="page" data-id="7">';
+    const invalid = Buffer.from([0xff]);
+    const input = Buffer.concat([
+        Buffer.from(open + 'Budget plan '), invalid, Buffer.from(' <em>Keep</em></p><p>' + open + 'Bud'),
+        invalid, Buffer.from('get plan</p><p>' + open), invalid, Buffer.from('budget-491</p><p>Café</p>'),
+    ]);
+    const rendered = renderPrivateLinkAsVisitor(input);
+    assert.doesNotMatch(rendered, /budget|plan|491|warning/i);
+    assert.equal(rendered.match(/Restricted page/g)?.length, 3);
+    assert.ok(rendered.includes('<em>Keep</em>'));
+    assert.ok(rendered.endsWith('<p>Café</p>'));
 });
 
 test('#24 a bare target slug is masked while custom prose mentioning it stays readable (#491)', () => {

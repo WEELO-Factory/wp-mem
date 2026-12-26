@@ -1370,6 +1370,8 @@ test('#24 an unclosed private link preserves the next block and masks bare slugs
         middle,
         paragraphBlock(`${open}<strong>Confidential</strong> figures`),
         paragraphBlock(`${open}<!--note--><br><span>figures-<em>491</em></span>`),
+        paragraphBlock(`${open}Confid</em>ential figures`),
+        paragraphBlock(`${open}<img src="/wp-includes/images/blank.gif" alt="Confidential figures" title="figures-491">Confidential <em aria-label="Confidential figures">figures, more</em>`),
         paragraphBlock(`${open}figures-491</a> and ${open}custom pointer</a>`),
     ].join('\n'));
 
@@ -1380,7 +1382,7 @@ test('#24 an unclosed private link preserves the next block and masks bare slugs
 
     await site.open(page, `read/${source}`);
     const adminBody = page.locator('.wm-doc-body');
-    await expect(adminBody.getByRole('link', { name: 'Confidential figures' })).toHaveCount(4);
+    await expect(adminBody.getByRole('link', { name: 'Confidential figures' })).toHaveCount(6);
     await expect(adminBody.getByRole('link', { name: 'custom pointer' })).toBeVisible();
     await expect(adminBody.locator('p > strong')).toHaveText('Keep this paragraph');
 
@@ -1388,8 +1390,11 @@ test('#24 an unclosed private link preserves the next block and masks bare slugs
     await site.open(reader, `read/${source}`);
     const body = reader.locator('.wm-doc-body');
     await expect(body.locator('p')).toHaveText([
-        'Restricted page', 'Keep this paragraph', 'Restricted page', 'Restricted page', 'Restricted page and custom pointer',
+        'Restricted page', 'Keep this paragraph', 'Restricted page', 'Restricted page', 'Restricted page',
+        'Restricted page, more', 'Restricted page and custom pointer',
     ]);
+    await expect(body.locator('img')).toHaveAttribute('src', /blank\.gif$/);
+    expect(await body.innerHTML()).not.toMatch(/Confidential|figures-/i);
     await expect(body.getByRole('link')).toHaveCount(0);
 });
 
