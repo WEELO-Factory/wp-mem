@@ -113,7 +113,7 @@ function stripDiscussionQuery(href, nextHash) {
     }
 }
 
-function fragment({ view, id, savedView, month }) {
+function fragment({ view, id, savedView = '', month = '' }) {
     const base = '#/' + view + (id ? '/' + id : '');
     if (view !== 'database' || !id) return base;
     const withView = typeof savedView === 'string' && SAVED_VIEW.test(savedView) ? base + '/' + savedView : base;

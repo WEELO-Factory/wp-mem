@@ -24,7 +24,8 @@ export function collectDocumentText(root) {
     const doc = root.ownerDocument;
     const walker = doc.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
         acceptNode: (node) => {
-            if (!node.data || node.parentElement?.closest(EXCLUDED_SELECTOR)) {
+            const textNode = /** @type {Text} */ (node);
+            if (!textNode.data || textNode.parentElement?.closest(EXCLUDED_SELECTOR)) {
                 return NodeFilter.FILTER_REJECT;
             }
             return NodeFilter.FILTER_ACCEPT;
@@ -36,7 +37,7 @@ export function collectDocumentText(root) {
     let prevBlock = null;
 
     while (walker.nextNode()) {
-        const node = walker.currentNode;
+        const node = /** @type {Text} */ (walker.currentNode);
         const block = closestBlock(node, root);
         if (prevBlock && block !== prevBlock && text && !/\s$/.test(text) && !/^\s/.test(node.data)) {
             text += '\n';
@@ -139,9 +140,17 @@ export function captureDomSelectionAnchor(root, selection) {
     }
 
     const startEl =
-        range.startContainer.nodeType === Node.TEXT_NODE ? range.startContainer.parentElement : range.startContainer;
+        range.startContainer.nodeType === Node.TEXT_NODE
+            ? range.startContainer.parentElement
+            : range.startContainer.nodeType === Node.ELEMENT_NODE
+              ? /** @type {Element} */ (range.startContainer)
+              : null;
     const endEl =
-        range.endContainer.nodeType === Node.TEXT_NODE ? range.endContainer.parentElement : range.endContainer;
+        range.endContainer.nodeType === Node.TEXT_NODE
+            ? range.endContainer.parentElement
+            : range.endContainer.nodeType === Node.ELEMENT_NODE
+              ? /** @type {Element} */ (range.endContainer)
+              : null;
     if (startEl?.closest?.(EXCLUDED_SELECTOR) || endEl?.closest?.(EXCLUDED_SELECTOR)) {
         return null;
     }
@@ -251,6 +260,6 @@ export function selectAnchorInElement(root, anchor) {
         selection.addRange(range);
     }
 
-    view?.wp?.a11y?.speak?.(`Selected quoted text: ${anchor.quote}`, 'polite');
+    /** @type {any} */ (view)?.wp?.a11y?.speak?.(`Selected quoted text: ${anchor.quote}`, 'polite');
     return resolution;
 }

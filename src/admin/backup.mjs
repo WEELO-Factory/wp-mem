@@ -98,7 +98,7 @@ export function formatSnapshotCounts(counts) {
  * Decode a base64 string into a Uint8Array in both browser and Node environments.
  *
  * @param {string} base64
- * @returns {Uint8Array}
+ * @returns {Uint8Array<ArrayBuffer>}
  */
 export function decodeBase64Bytes(base64) {
 	if (typeof atob === 'function') {
@@ -109,7 +109,10 @@ export function decodeBase64Bytes(base64) {
 		}
 		return out;
 	}
-	return Uint8Array.from(Buffer.from(base64, 'base64'));
+	const NodeBuffer = /** @type {{ from: (data: string, encoding: string) => Uint8Array }} */ (
+		/** @type {any} */ (globalThis).Buffer
+	);
+	return Uint8Array.from(NodeBuffer.from(base64, 'base64'));
 }
 
 /**
