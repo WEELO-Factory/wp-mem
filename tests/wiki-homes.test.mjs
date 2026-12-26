@@ -416,6 +416,29 @@ test('#38 PHP multi-home storage, automatic membership, repeated actions, and me
     assert.equal(result.childParentPreserved, 10);
 });
 
+test('#38 a nested home is a member of its parent but owns its own descendants (#492, #498)', () => {
+    const result = runPhpWikiScenario(`
+        add_page(30, 'Support');
+        add_page(31, 'Regions', ['post_parent' => 30]);
+        add_page(32, 'Europe', ['post_parent' => 31]);
+        foreach ([30, 31] as $id) {
+            update_post_meta($id, '_wp_mem_wiki_home', 1);
+            update_post_meta($id, '_wp_mem_wiki_sections', [['key' => 'teams', 'label' => 'Teams']]);
+        }
+        $nested = WP_Mem_Feature_38_Wiki::set_page_section(31, 'teams', 1);
+        $child = WP_Mem_Feature_38_Wiki::set_page_section(32, 'teams', 1);
+        $outer = WP_Mem_Feature_38_Wiki::build_index(30, 1);
+        $inner = WP_Mem_Feature_38_Wiki::build_index(31, 1);
+        echo json_encode([
+            'assigned' => [!is_wp_error($nested), !is_wp_error($child)],
+            'outer' => array_column($outer['sections']['teams'], 'id'),
+            'inner' => array_column($inner['sections']['teams'], 'id'),
+            'origins' => [get_post_meta(31, '_wp_mem_wiki_section_home', true), get_post_meta(32, '_wp_mem_wiki_section_home', true)],
+        ]);
+    `);
+    assert.deepEqual(result, { assigned: [true, true], outer: [31], inner: [32], origins: [30, 31] });
+});
+
 test('#38 PHP nested wiki homes, restricted homes/ancestors, and legacy curated compatibility', () => {
     const result = runPhpWikiScenario(`
         // Legacy curated root (not opted into _wp_mem_wiki_home).

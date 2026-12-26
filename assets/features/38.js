@@ -318,6 +318,10 @@
             return;
         }
 
+        const categoryField = metaBox.querySelector('#wp-mem-wiki-category');
+        if (categoryField) {
+            categoryField.dataset.originalCategory = pageData.wikiCategory || '';
+        }
         const badge = metaBox.querySelector('[data-wp-mem-wiki-status-badge]');
         if (badge) {
             badge.textContent = formatStatusLabel(pageData.reviewStatus);
@@ -444,7 +448,7 @@
             const noteField = metaBox.querySelector('#wp-mem-wiki-review-note');
             const categoryField = metaBox.querySelector('#wp-mem-wiki-category');
             payload.note = noteField ? noteField.value : '';
-            if (categoryField) {
+            if (categoryField && categoryField.value !== categoryField.dataset.originalCategory) {
                 payload.category = categoryField.value;
             }
         } else {

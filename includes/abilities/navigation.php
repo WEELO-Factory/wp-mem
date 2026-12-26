@@ -1009,13 +1009,6 @@ function wp_mem_mcp_navigation_filter_wiki_index( array $index, array $filters =
 		return WP_Mem_Feature_38_Wiki::empty_index( $safe_homes );
 	}
 
-	$category_to_section = array(
-		'guide'         => 'guides',
-		'policy'        => 'policies',
-		'decision'      => 'decisions',
-		'uncategorized' => 'uncategorized',
-	);
-
 	$raw_sections = isset( $index['sections'] ) && is_array( $index['sections'] ) ? $index['sections'] : array();
 	$raw_defs     = isset( $index['sectionDefinitions'] ) && is_array( $index['sectionDefinitions'] ) ? $index['sectionDefinitions'] : array();
 
@@ -1030,7 +1023,7 @@ function wp_mem_mcp_navigation_filter_wiki_index( array $index, array $filters =
 	);
 	$total  = 0;
 
-	$mapped_filter = $category_to_section[ $active_filter ] ?? $active_filter;
+	$mapped_filter = WP_Mem_Feature_38_Wiki::canonical_section_key( $active_filter );
 
 	foreach ( $raw_sections as $section_key => $entries ) {
 		$section_key = (string) $section_key;
@@ -1167,12 +1160,7 @@ function wp_mem_mcp_navigation_get_wiki_index( array $input ) {
 	$section_arg  = isset( $input['section'] ) ? sanitize_key( (string) $input['section'] ) : '';
 	$category_arg = isset( $input['category'] ) ? sanitize_key( (string) $input['category'] ) : '';
 	if ( '' !== $section_arg && 'all' !== $section_arg && '' !== $category_arg && 'all' !== $category_arg ) {
-		$map = array(
-			'guide'    => 'guides',
-			'policy'   => 'policies',
-			'decision' => 'decisions',
-		);
-		if ( ( $map[ $section_arg ] ?? $section_arg ) !== ( $map[ $category_arg ] ?? $category_arg ) ) {
+		if ( WP_Mem_Feature_38_Wiki::canonical_section_key( $section_arg ) !== WP_Mem_Feature_38_Wiki::canonical_section_key( $category_arg ) ) {
 			return new WP_Error(
 				'wp_mem_invalid_params',
 				__( 'Provide matching section and category filters, or omit one of them.', 'wp-mem' ),
@@ -1284,7 +1272,7 @@ function wp_mem_mcp_navigation_review_wiki_page( array $input ) {
 		$body['note'] = (string) $input['note'];
 	}
 	if ( array_key_exists( 'section', $input ) && array_key_exists( 'category', $input )
-		&& (string) $input['section'] !== (string) $input['category'] ) {
+		&& WP_Mem_Feature_38_Wiki::canonical_section_key( (string) $input['section'] ) !== WP_Mem_Feature_38_Wiki::canonical_section_key( (string) $input['category'] ) ) {
 		return new WP_Error(
 			'wp_mem_invalid_params',
 			__( 'Provide either section or category, not conflicting values.', 'wp-mem' ),

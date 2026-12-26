@@ -196,6 +196,18 @@ mcp_assert( ! str_contains( wp_json_encode( $alpha_with_nested ), 'Platform SLOs
 $sub_wiki_index = mcp_call( 'get-wiki-index', array( 'rootPageId' => $sub_wiki_id ) );
 mcp_assert( array( $sub_child_id ) === array_column( $sub_wiki_index['sections']['uncategorized'], 'id' ), '#38 (#492) nested wiki home scopes its own descendants' );
 
+// A nested home's entry belongs to its parent. Removing the parent's section
+// must not touch the same section inside the nested home.
+foreach ( array( $alpha_id, $sub_wiki_id ) as $home_id ) {
+	mcp_call( 'manage-wiki-sections', array( 'rootPageId' => $home_id, 'action' => 'add', 'label' => 'Teams' ) );
+}
+$assigned = mcp_call( 'set-wiki-page-section', array( 'rootPageId' => $alpha_id, 'pageId' => $sub_wiki_id, 'section' => 'teams' ) );
+mcp_assert( array( $sub_wiki_id ) === array_column( $assigned['index']['sections']['teams'], 'id' ), '#38 (#498) the parent wiki can categorize a nested home' );
+mcp_call( 'set-wiki-page-section', array( 'rootPageId' => $sub_wiki_id, 'pageId' => $sub_child_id, 'section' => 'teams' ) );
+mcp_call( 'manage-wiki-sections', array( 'rootPageId' => $alpha_id, 'action' => 'remove', 'sectionKey' => 'teams' ) );
+mcp_assert( '' === get_post_meta( $sub_wiki_id, '_wp_mem_wiki_category', true ), '#38 (#498) removing the parent section clears the nested entry' );
+mcp_assert( 'teams' === get_post_meta( $sub_child_id, '_wp_mem_wiki_category', true ), '#38 (#498) descendants inside the nested wiki keep their own section' );
+
 // Move Beta Release Checklist from Beta Playbook into Alpha Handbook.
 mcp_call( 'move-page', array( 'pageId' => $beta_child_id, 'parentId' => $alpha_id ) );
 $beta_after_move  = mcp_call( 'get-wiki-index', array( 'rootPageId' => $beta_id ) );
