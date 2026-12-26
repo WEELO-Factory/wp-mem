@@ -1,4 +1,4 @@
-import { test, expect } from './fixtures.mjs';
+import { test, expect, fillFreshLogin } from './fixtures.mjs';
 
 const BLOCK = (text) => `<!-- wp:paragraph --><p>${text}</p><!-- /wp:paragraph -->`;
 
@@ -2933,9 +2933,7 @@ test('#69 private editorial threads respect core Discussion switches, workspace 
     const awayEditor = await site.visitor();
     await awayEditor.goto(editorReplyUrl);
     await expect(awayEditor).toHaveURL(/wp-login\.php/);
-    await expect(awayEditor.locator('#user_login')).toBeFocused();
-    await awayEditor.fill('#user_login', 'editor');
-    await awayEditor.fill('#user_pass', process.env.WP_MEM_E2E_PASSWORD);
+    await fillFreshLogin(awayEditor, 'editor');
     await Promise.all([
         awayEditor.waitForNavigation({ waitUntil: 'domcontentloaded' }),
         awayEditor.click('#wp-submit'),
