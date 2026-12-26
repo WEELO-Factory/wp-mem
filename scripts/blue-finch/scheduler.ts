@@ -101,8 +101,12 @@ export function scheduler(db: DatabaseSync, worker: ReturnType<typeof runtime>, 
         let fallback = 'interrupted';
         try {
             session = await open(slot.actor, () => {
-                check();
-                db.prepare('UPDATE shifts SET attempted=1 WHERE id=?').run(slot.id);
+                if (!enabled() || !db.prepare(
+                    "UPDATE shifts SET attempted=1 WHERE id=? AND state='active' AND lease>? " +
+                    'AND EXISTS(SELECT 1 FROM control WHERE id=1 AND enabled=1)'
+                ).run(slot.id, now()).changes) {
+                    throw Error('Paused or expired visit');
+                }
             });
             const { browser, build } = session;
             const journal = worker.journal(slot.actor);
