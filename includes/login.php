@@ -980,12 +980,9 @@ function wp_mem_login_filter_redirect( $destination, $requested, $user ) {
  * @return string
  */
 function wp_mem_login_filter_lost_password_link( $html_link ) {
-	if ( ! function_exists( 'wp_lostpassword_url' ) || ! isset( $_REQUEST['redirect_to'] ) || ! is_string( $_REQUEST['redirect_to'] ) ) {
-		return $html_link;
-	}
-
-	$raw = wp_unslash( $_REQUEST['redirect_to'] );
-	if ( '' === trim( $raw ) ) {
+	// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only wp-login.php redirect_to hint validated by wp_mem_login_resolve_destination().
+	$raw = isset( $_REQUEST['redirect_to'] ) && is_string( $_REQUEST['redirect_to'] ) ? esc_url_raw( wp_unslash( $_REQUEST['redirect_to'] ) ) : '';
+	if ( ! function_exists( 'wp_lostpassword_url' ) || '' === trim( $raw ) ) {
 		return $html_link;
 	}
 
@@ -1038,10 +1035,12 @@ function wp_mem_login_filter_lostpassword_redirect( $lostpassword_redirect ) {
  * @return void
  */
 function wp_mem_login_sanitize_lostpassword_request() {
+	// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Sanitizes wp-login.php lostpassword redirect_to before core processes the request.
 	if ( ! isset( $_REQUEST['redirect_to'] ) || ! is_string( $_REQUEST['redirect_to'] ) ) {
 		return;
 	}
-	$raw  = wp_unslash( $_REQUEST['redirect_to'] );
+	// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Sanitizes wp-login.php lostpassword redirect_to before core processes the request.
+	$raw  = esc_url_raw( wp_unslash( $_REQUEST['redirect_to'] ) );
 	$safe = wp_mem_login_lostpassword_redirect_value(
 		array(
 			'requested' => $raw,
@@ -1091,13 +1090,17 @@ function wp_mem_login_filter_login_url( $login_url, $redirect, $force_reauth ) {
 
 	$requested = '';
 	if ( ! empty( $GLOBALS['wp_mem_login_reset_user_id'] ) ) {
-		if ( isset( $_REQUEST['redirect_to'] ) && is_string( $_REQUEST['redirect_to'] ) ) {
-			$requested = wp_unslash( $_REQUEST['redirect_to'] );
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only wp-login.php return hint validated below.
+		$requested = isset( $_REQUEST['redirect_to'] ) && is_string( $_REQUEST['redirect_to'] ) ? esc_url_raw( wp_unslash( $_REQUEST['redirect_to'] ) ) : '';
+	} else {
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only wp-login.php screen state check.
+		$checkemail = isset( $_GET['checkemail'] ) && is_string( $_GET['checkemail'] ) ? sanitize_key( wp_unslash( $_GET['checkemail'] ) ) : '';
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only wp-login.php screen state check.
+		$action = isset( $_GET['action'] ) && is_string( $_GET['action'] ) ? sanitize_key( wp_unslash( $_GET['action'] ) ) : '';
+		if ( 'confirm' === $checkemail || in_array( $action, array( 'lostpassword', 'retrievepassword' ), true ) ) {
+			// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only wp-login.php return hint validated below.
+			$requested = isset( $_GET['redirect_to'] ) && is_string( $_GET['redirect_to'] ) ? esc_url_raw( wp_unslash( $_GET['redirect_to'] ) ) : '';
 		}
-	} elseif ( isset( $_GET['checkemail'] ) && 'confirm' === $_GET['checkemail'] && isset( $_GET['redirect_to'] ) && is_string( $_GET['redirect_to'] ) ) {
-		$requested = wp_unslash( $_GET['redirect_to'] );
-	} elseif ( isset( $_GET['action'] ) && in_array( $_GET['action'], array( 'lostpassword', 'retrievepassword' ), true ) && isset( $_GET['redirect_to'] ) && is_string( $_GET['redirect_to'] ) ) {
-		$requested = wp_unslash( $_GET['redirect_to'] );
 	}
 
 	if ( '' === trim( $requested ) ) {

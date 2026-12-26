@@ -71,7 +71,7 @@ if ( ! function_exists( 'wp_mem_feature_22_extract_request_path' ) ) {
 	 */
 	function wp_mem_feature_22_extract_request_path( $request_uri = '', $home_url = '' ) {
 		if ( '' === $request_uri && isset( $_SERVER['REQUEST_URI'] ) && is_string( $_SERVER['REQUEST_URI'] ) ) {
-			// phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Normalized immediately below.
+			// phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized, WordPress.Security.ValidatedSanitizedInput.MissingUnslash -- Normalized via wp_mem_feature_22_normalize_path(); fallback handles standalone CLI calls without wp_unslash().
 			$request_uri = function_exists( 'wp_unslash' ) ? wp_unslash( $_SERVER['REQUEST_URI'] ) : $_SERVER['REQUEST_URI'];
 		}
 

@@ -987,13 +987,17 @@ function wp_mem_admin_count_authored_content( int $user_id ): int {
 	if ( ! isset( $wpdb ) || ! is_object( $wpdb ) ) {
 		return 0;
 	}
-	$types        = array( 'post', 'page', 'wp_mem_db', 'wp_mem_record', 'attachment' );
-	$placeholders = implode( ', ', array_fill( 0, count( $types ), '%s' ) );
-	$sql          = $wpdb->prepare(
-		"SELECT COUNT(ID) FROM {$wpdb->posts} WHERE post_author = %d AND post_type IN ($placeholders) AND post_status <> 'auto-draft'",
-		array_merge( array( $user_id ), $types )
+	return (int) $wpdb->get_var(
+		$wpdb->prepare(
+			"SELECT COUNT(ID) FROM {$wpdb->posts} WHERE post_author = %d AND post_type IN (%s, %s, %s, %s, %s) AND post_status <> 'auto-draft'",
+			$user_id,
+			'post',
+			'page',
+			'wp_mem_db',
+			'wp_mem_record',
+			'attachment'
+		)
 	);
-	return (int) $wpdb->get_var( $sql );
 }
 
 /**

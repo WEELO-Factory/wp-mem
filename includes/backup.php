@@ -465,7 +465,7 @@ function wp_mem_backup_storage_dir() {
 				500
 			);
 		}
-		@chmod( $candidate, 0700 );
+		@chmod( $candidate, 0700 ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Best-effort permission hardening; filesystems that disallow chmod may emit warnings.
 	}
 
 	if ( ! is_writable( $candidate ) ) {
@@ -486,9 +486,9 @@ function wp_mem_backup_storage_dir() {
 				500
 			);
 		}
-		@file_put_contents( $candidate . '/.htaccess', "Order deny,allow\nDeny from all\n<IfModule mod_authz_core.c>\nRequire all denied\n</IfModule>\n" );
-		@file_put_contents( $candidate . '/index.php', "<?php\n// Silence is golden.\n" );
-		@file_put_contents( $candidate . '/web.config', "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<configuration><system.webServer><authorization><deny users=\"*\" /></authorization></system.webServer></configuration>\n" );
+		@file_put_contents( $candidate . '/.htaccess', "Order deny,allow\nDeny from all\n<IfModule mod_authz_core.c>\nRequire all denied\n</IfModule>\n" ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Best-effort defense-in-depth webroot deny marker file.
+		@file_put_contents( $candidate . '/index.php', "<?php\n// Silence is golden.\n" ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Best-effort defense-in-depth directory listing guard file.
+		@file_put_contents( $candidate . '/web.config', "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<configuration><system.webServer><authorization><deny users=\"*\" /></authorization></system.webServer></configuration>\n" ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Best-effort defense-in-depth IIS deny marker file.
 	}
 
 	return array(
@@ -1737,7 +1737,7 @@ function wp_mem_backup_create_snapshot( array $options = array() ) {
 			return wp_mem_backup_error( 'wp_mem_backup_write_failed', 'Failed to finalize snapshot ZIP archive.', 500 );
 		}
 		$opened = false;
-		@chmod( $tmp_file, 0600 );
+		@chmod( $tmp_file, 0600 ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Best-effort permission hardening; filesystems that disallow chmod may emit warnings.
 
 		$zip_bytes = file_get_contents( $tmp_file );
 		if ( false === $zip_bytes || '' === $zip_bytes ) {
@@ -1753,7 +1753,7 @@ function wp_mem_backup_create_snapshot( array $options = array() ) {
 			if ( ! @rename( $tmp_file, $final_file ) ) {
 				return wp_mem_backup_error( 'wp_mem_backup_store_failed', 'Could not move snapshot archive into private storage.', 500 );
 			}
-			@chmod( $final_file, 0600 );
+			@chmod( $final_file, 0600 ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Best-effort permission hardening; filesystems that disallow chmod may emit warnings.
 			wp_mem_backup_record_stored_snapshot(
 				array(
 					'snapshotId'    => $snapshot_id,
@@ -1770,7 +1770,7 @@ function wp_mem_backup_create_snapshot( array $options = array() ) {
 		}
 	} finally {
 		if ( $opened ) {
-			@$zip->close();
+			@$zip->close(); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Best-effort ZIP handle cleanup inside finally block.
 		}
 		if ( is_file( $tmp_file ) ) {
 			@unlink( $tmp_file );
@@ -1798,6 +1798,7 @@ function wp_mem_backup_create_snapshot( array $options = array() ) {
 
 	if ( $include_base64 ) {
 		$result['mimeType']      = 'application/zip';
+		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_encode -- Encodes snapshot ZIP archive bytes for JSON-safe REST/MCP transport.
 		$result['archiveBase64'] = base64_encode( $zip_bytes );
 	}
 
@@ -1850,6 +1851,7 @@ function wp_mem_backup_download_snapshot( string $snapshot_id ) {
 		'bytes'         => strlen( $bytes ),
 		'sha256'        => $actual_sha,
 		'entriesDigest' => $entry['entriesDigest'],
+		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_encode -- Encodes stored snapshot ZIP bytes for JSON-safe REST/MCP download.
 		'archiveBase64' => base64_encode( $bytes ),
 	);
 }
@@ -4668,6 +4670,7 @@ function wp_mem_backup_extract_request_archive( WP_REST_Request $request ) {
 			413
 		);
 	}
+	// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_decode -- Decodes caller-supplied snapshot ZIP payload for REST/MCP restore.
 	$bytes = base64_decode( $cleaned, true );
 	if ( false === $bytes || '' === $bytes ) {
 		return wp_mem_backup_error( 'wp_mem_invalid_base64', 'archiveBase64 must contain valid base64-encoded ZIP bytes.', 400 );
@@ -4684,7 +4687,7 @@ function wp_mem_backup_extract_request_archive( WP_REST_Request $request ) {
 	if ( ! is_string( $tmp ) || '' === $tmp ) {
 		return wp_mem_backup_error( 'wp_mem_temp_failed', 'Could not allocate private temporary file for snapshot validation.', 500 );
 	}
-	@chmod( $tmp, 0600 );
+	@chmod( $tmp, 0600 ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Best-effort permission hardening; filesystems that disallow chmod may emit warnings.
 	if ( false === file_put_contents( $tmp, $bytes ) ) {
 		@unlink( $tmp );
 		return wp_mem_backup_error( 'wp_mem_temp_failed', 'Could not write temporary snapshot file.', 500 );

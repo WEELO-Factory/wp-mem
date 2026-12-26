@@ -392,7 +392,7 @@ if ( ! function_exists( 'wp_mem_feature_23_handle_admin_duplicate' ) ) {
 	 * @return void
 	 */
 	function wp_mem_feature_23_handle_admin_duplicate() {
-		$post_id = isset( $_GET['post'] ) ? absint( wp_unslash( $_GET['post'] ) ) : 0; // phpcs:ignore WordPress.Security.NonceVerification.Recommended
+		$post_id = isset( $_GET['post'] ) ? absint( wp_unslash( $_GET['post'] ) ) : 0; // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Post-scoped nonce is verified immediately below via check_admin_referer().
 		if ( $post_id <= 0 ) {
 			wp_die( esc_html__( 'Invalid page request.', 'wp-mem' ), 400 );
 		}
@@ -403,7 +403,7 @@ if ( ! function_exists( 'wp_mem_feature_23_handle_admin_duplicate' ) ) {
 		if ( is_wp_error( $new_post_id ) ) {
 			$error_data = $new_post_id->get_error_data();
 			$status     = is_array( $error_data ) && isset( $error_data['status'] ) ? (int) $error_data['status'] : 403;
-			wp_die( esc_html__( 'You are not allowed to duplicate this page.', 'wp-mem' ), $status );
+			wp_die( esc_html__( 'You are not allowed to duplicate this page.', 'wp-mem' ), '', array( 'response' => absint( $status ) ) );
 		}
 
 		$edit_url = get_edit_post_link( $new_post_id, 'raw' );

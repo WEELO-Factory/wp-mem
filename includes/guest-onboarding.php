@@ -924,7 +924,7 @@ function wp_mem_guest_handle_login_action() {
 		header( 'X-Robots-Tag: noindex, nofollow' );
 	}
 
-	$method = strtoupper( (string) ( $_SERVER['REQUEST_METHOD'] ?? 'GET' ) );
+	$method = isset( $_SERVER['REQUEST_METHOD'] ) ? strtoupper( sanitize_text_field( wp_unslash( $_SERVER['REQUEST_METHOD'] ) ) ) : 'GET';
 	// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- GET validates token read-only; POST verifies wp_mem_guest_nonce below.
 	$raw_token = 'POST' === $method
 		? trim( sanitize_text_field( wp_unslash( (string) ( $_POST['wp_mem_invite'] ?? '' ) ) ) )
@@ -981,6 +981,7 @@ function wp_mem_guest_handle_login_action() {
 	} elseif ( 'POST' === $method ) {
 		$nonce        = isset( $_POST['wp_mem_guest_nonce'] ) ? sanitize_text_field( wp_unslash( (string) $_POST['wp_mem_guest_nonce'] ) ) : '';
 		$display_name = isset( $_POST['display_name'] ) ? trim( sanitize_text_field( wp_unslash( (string) $_POST['display_name'] ) ) ) : '';
+		// phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Passwords must not be altered by text sanitization before hashing.
 		$password     = isset( $_POST['user_pass'] ) ? (string) wp_unslash( $_POST['user_pass'] ) : '';
 
 		if ( '' === $nonce || false === wp_verify_nonce( $nonce, 'wp_mem_guest_onboard' ) ) {
