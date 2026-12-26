@@ -221,7 +221,7 @@ function wp_mem_mcp_transfer_prepare_upload( array $input ) {
 		);
 	}
 
-	// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_decode
+	// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_decode -- Decodes caller-supplied import file or ZIP payload for MCP transfer.
 	$bytes = base64_decode( $clean_b64, true );
 	if ( false === $bytes ) {
 		return new WP_Error(
@@ -354,7 +354,7 @@ function wp_mem_mcp_transfer_dispatch_upload( string $path, array $prepared, arr
 	);
 
 	try {
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Buffers decoded import bytes in a wp_tempnam() local temp file for transfer validation.
 		$written = file_put_contents( $tmp, (string) $prepared['bytes'] );
 		if ( false === $written || $written !== strlen( (string) $prepared['bytes'] ) ) {
 			return new WP_Error(

@@ -896,7 +896,7 @@ function wp_mem_two_factor_guard_rest_disable( $can_edit, $user_id ) {
 		return $can_edit;
 	}
 
-	$method = isset( $_SERVER['REQUEST_METHOD'] ) ? strtoupper( (string) $_SERVER['REQUEST_METHOD'] ) : '';
+	$method = isset( $_SERVER['REQUEST_METHOD'] ) ? strtoupper( sanitize_text_field( wp_unslash( $_SERVER['REQUEST_METHOD'] ) ) ) : '';
 	if ( 'DELETE' !== $method ) {
 		return $can_edit;
 	}

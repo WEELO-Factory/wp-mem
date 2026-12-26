@@ -148,7 +148,7 @@ function wp_mem_switch_handle_post() {
 		return;
 	}
 
-	$method = isset( $_SERVER['REQUEST_METHOD'] ) ? strtoupper( (string) $_SERVER['REQUEST_METHOD'] ) : '';
+	$method = isset( $_SERVER['REQUEST_METHOD'] ) ? strtoupper( sanitize_text_field( wp_unslash( $_SERVER['REQUEST_METHOD'] ) ) ) : '';
 	$nonce  = '';
 	if ( isset( $_POST['_wpnonce'] ) && is_scalar( $_POST['_wpnonce'] ) ) {
 		$nonce = sanitize_text_field( wp_unslash( (string) $_POST['_wpnonce'] ) );
@@ -161,7 +161,7 @@ function wp_mem_switch_handle_post() {
 
 	$redirect = '';
 	if ( isset( $_POST['redirect'] ) && is_scalar( $_POST['redirect'] ) ) {
-		$redirect = (string) wp_unslash( (string) $_POST['redirect'] );
+		$redirect = esc_url_raw( wp_unslash( (string) $_POST['redirect'] ) );
 	}
 
 	$can_read    = function_exists( 'is_user_logged_in' ) && is_user_logged_in() && current_user_can( 'read' );

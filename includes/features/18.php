@@ -591,7 +591,7 @@ if ( ! function_exists( 'wp_mem_feature_18_handle_contrast_post' ) ) {
 		$mode        = isset( $_POST['wp_mem_contrast'] ) ? sanitize_key( wp_unslash( $_POST['wp_mem_contrast'] ) ) : 'standard';
 		$enabled     = ( 'high' === $mode || '1' === $mode );
 		$return_hash = isset( $_POST['wp_mem_return_hash'] ) && is_string( $_POST['wp_mem_return_hash'] )
-			? wp_unslash( $_POST['wp_mem_return_hash'] )
+			? sanitize_text_field( wp_unslash( $_POST['wp_mem_return_hash'] ) )
 			: '';
 
 		wp_mem_feature_18_set_high_contrast_enabled( $enabled );

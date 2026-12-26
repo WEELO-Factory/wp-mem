@@ -120,7 +120,7 @@ function wp_mem_media_normalize_path( string $path ): string {
 		return '';
 	}
 	$replaced = str_replace( '\\', '/', $path );
-	$real     = @realpath( $path ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
+	$real     = @realpath( $path ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- open_basedir may warn on paths outside allowed directories; false return is handled.
 	if ( false !== $real ) {
 		return rtrim( str_replace( '\\', '/', $real ), '/' ) ?: '/';
 	}
@@ -136,7 +136,7 @@ function wp_mem_media_normalize_path( string $path ): string {
 		}
 		array_unshift( $segments, basename( $current ) );
 		$current       = $parent;
-		$ancestor_real = @realpath( $current ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
+		$ancestor_real = @realpath( $current ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- open_basedir may warn when probing ancestor directories; false return is handled.
 		if ( false !== $ancestor_real ) {
 			$base = rtrim( str_replace( '\\', '/', $ancestor_real ), '/' );
 			return $base . '/' . implode( '/', $segments );
@@ -218,6 +218,7 @@ function wp_mem_media_is_outside_webroot( string $candidate, ?array $roots = nul
 			}
 		}
 		if ( ! empty( $_SERVER['DOCUMENT_ROOT'] ) && is_string( $_SERVER['DOCUMENT_ROOT'] ) ) {
+			// phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized, WordPress.Security.ValidatedSanitizedInput.MissingUnslash -- Server filesystem path normalized by wp_mem_media_normalize_path(); wp_unslash() would strip Windows backslashes.
 			$roots[] = $_SERVER['DOCUMENT_ROOT'];
 		}
 	}
@@ -660,7 +661,7 @@ function wp_mem_media_private_storage_status(): array {
 	}
 
 	if ( ! is_dir( $candidate ) ) {
-		$created = function_exists( 'wp_mkdir_p' ) ? wp_mkdir_p( $candidate ) : @mkdir( $candidate, 0700, true ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
+		$created = function_exists( 'wp_mkdir_p' ) ? wp_mkdir_p( $candidate ) : @mkdir( $candidate, 0700, true );
 		if ( ! $created && ! is_dir( $candidate ) ) {
 			return array(
 				'configured'     => true,
@@ -672,7 +673,7 @@ function wp_mem_media_private_storage_status(): array {
 				'errorMessage'   => __( 'Could not create the private media storage directory.', 'wp-mem' ),
 			);
 		}
-		@chmod( $candidate, 0700 ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
+		@chmod( $candidate, 0700 ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Best-effort permission hardening; filesystems that disallow chmod may emit warnings.
 	}
 
 	if ( ! is_writable( $candidate ) ) {
@@ -872,7 +873,7 @@ function wp_mem_media_resolve_private_disk_path( int $attachment_id, string $siz
 	if ( is_link( $full ) ) {
 		return false;
 	}
-	$real_full = @realpath( $full ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
+	$real_full = @realpath( $full ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- open_basedir may warn on unresolved paths; false return is handled.
 	if ( false === $real_full ) {
 		return false;
 	}
@@ -973,16 +974,16 @@ function wp_mem_media_is_valid_pdf_file( string $file_path ): bool {
 	if ( '' === $file_path || is_link( $file_path ) || ! is_file( $file_path ) || ! is_readable( $file_path ) ) {
 		return false;
 	}
-	// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fopen
+	// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fopen -- Opens verified local file to inspect the leading 1024-byte %PDF- header.
 	$fh = @fopen( $file_path, 'rb' );
 	if ( ! is_resource( $fh ) ) {
 		return false;
 	}
 	try {
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fread
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fread -- Reads first 1024 bytes of local file for %PDF- magic header verification.
 		$head = fread( $fh, 1024 );
 	} finally {
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Closes local file handle opened for PDF header verification.
 		fclose( $fh );
 	}
 	return is_string( $head ) && false !== strpos( $head, '%PDF-' );
@@ -1121,7 +1122,7 @@ function wp_mem_media_begin_private_upload( int $parent_id ) {
 	$path   = rtrim( $storage['dir'], '/' ) . $subdir;
 
 	if ( ! is_dir( $path ) ) {
-		$ok = function_exists( 'wp_mkdir_p' ) ? wp_mkdir_p( $path ) : @mkdir( $path, 0700, true ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
+		$ok = function_exists( 'wp_mkdir_p' ) ? wp_mkdir_p( $path ) : @mkdir( $path, 0700, true );
 		if ( ! $ok && ! is_dir( $path ) ) {
 			return new WP_Error(
 				'wp_mem_private_media_storage_unavailable',
@@ -1129,7 +1130,7 @@ function wp_mem_media_begin_private_upload( int $parent_id ) {
 				array( 'status' => 503 )
 			);
 		}
-		@chmod( $path, 0700 ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
+		@chmod( $path, 0700 ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Best-effort permission hardening; filesystems that disallow chmod may emit warnings.
 	}
 
 	if ( ! isset( $GLOBALS['wp_mem_media_upload_stack'] ) || ! is_array( $GLOBALS['wp_mem_media_upload_stack'] ) ) {
@@ -1448,7 +1449,7 @@ function wp_mem_media_filter_relative_upload_path( $new_path, $path ) {
 	if ( str_starts_with( $norm_path, $norm_base ) ) {
 		return ltrim( substr( $norm_path, strlen( $norm_base ) ), '/' );
 	}
-	$real_path = @realpath( (string) $path ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
+	$real_path = @realpath( (string) $path ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- open_basedir may warn on paths outside allowed directories; false return is handled.
 	if ( false !== $real_path ) {
 		$norm_real = str_replace( '\\', '/', $real_path );
 		if ( str_starts_with( $norm_real, $norm_base ) ) {
@@ -1616,9 +1617,9 @@ function wp_mem_media_on_delete_attachment( int $attachment_id ): void {
 	if ( '' !== $leaf_dir ) {
 		$norm_leaf = rtrim( str_replace( '\\', '/', $leaf_dir ), '/' ) . '/';
 		if ( str_starts_with( $norm_leaf, $base ) && $norm_leaf !== $base && is_dir( $leaf_dir ) ) {
-			$remaining = @scandir( $leaf_dir ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
+			$remaining = @scandir( $leaf_dir );
 			if ( is_array( $remaining ) && 0 === count( array_diff( $remaining, array( '.', '..' ) ) ) ) {
-				@rmdir( $leaf_dir ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
+				@rmdir( $leaf_dir );
 			}
 		}
 	}
@@ -1697,8 +1698,8 @@ function wp_mem_media_migrate_attachment_to_private( WP_Post $attachment ): arra
 	}
 
 	$uploads   = wp_get_upload_dir();
-	$real_file = @realpath( $disk_path ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
-	$real_up   = ! empty( $uploads['basedir'] ) ? @realpath( (string) $uploads['basedir'] ) : false; // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
+	$real_file = @realpath( $disk_path ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- open_basedir may warn on paths outside allowed directories; false return is handled.
+	$real_up   = ! empty( $uploads['basedir'] ) ? @realpath( (string) $uploads['basedir'] ) : false; // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- open_basedir may warn on paths outside allowed directories; false return is handled.
 	if ( false === $real_file || false === $real_up ) {
 		return array( 'migrated' => false, 'oldUrl' => $old_url, 'newUrl' => '' );
 	}
@@ -1716,24 +1717,24 @@ function wp_mem_media_migrate_attachment_to_private( WP_Post $attachment ): arra
 	$rel_dir  = gmdate( 'Y/m' ) . '/' . $token;
 	$dest_dir = rtrim( $storage['dir'], '/' ) . '/' . $rel_dir;
 	if ( ! is_dir( $dest_dir ) ) {
-		$ok = function_exists( 'wp_mkdir_p' ) ? wp_mkdir_p( $dest_dir ) : @mkdir( $dest_dir, 0700, true ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
+		$ok = function_exists( 'wp_mkdir_p' ) ? wp_mkdir_p( $dest_dir ) : @mkdir( $dest_dir, 0700, true );
 		if ( ! $ok && ! is_dir( $dest_dir ) ) {
 			return array( 'migrated' => false, 'oldUrl' => $old_url, 'newUrl' => '' );
 		}
-		@chmod( $dest_dir, 0700 ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
+		@chmod( $dest_dir, 0700 ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Best-effort permission hardening; filesystems that disallow chmod may emit warnings.
 	}
 
 	$basename  = wp_basename( $real_file );
 	$dest_file = $dest_dir . '/' . $basename;
 	$src_hash  = (string) hash_file( 'sha256', $real_file );
-	if ( '' === $src_hash || ! @copy( $real_file, $dest_file ) ) { // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
+	if ( '' === $src_hash || ! @copy( $real_file, $dest_file ) ) { // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Filesystem copy warnings are suppressed and failure is handled via boolean return check.
 		return array( 'migrated' => false, 'oldUrl' => $old_url, 'newUrl' => '' );
 	}
 	if ( (string) hash_file( 'sha256', $dest_file ) !== $src_hash ) {
 		wp_delete_file( $dest_file );
 		return array( 'migrated' => false, 'oldUrl' => $old_url, 'newUrl' => '' );
 	}
-	@chmod( $dest_file, 0600 ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
+	@chmod( $dest_file, 0600 ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Best-effort permission hardening; filesystems that disallow chmod may emit warnings.
 
 	// Verify every available file before updating metadata or removing any public copy.
 	$copied_subs = array();
@@ -1755,7 +1756,7 @@ function wp_mem_media_migrate_attachment_to_private( WP_Post $attachment ): arra
 			}
 			return array( 'migrated' => false, 'oldUrl' => $old_url, 'newUrl' => '' );
 		}
-		@chmod( $sub_dst, 0600 ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
+		@chmod( $sub_dst, 0600 ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Best-effort permission hardening; filesystems that disallow chmod may emit warnings.
 		$copied_subs[ $sub_dst ] = $sub_src;
 	}
 
@@ -2071,15 +2072,14 @@ function wp_mem_media_handle_request(): void {
 		return;
 	}
 
-	// phpcs:ignore WordPress.Security.NonceVerification.Recommended
-	$raw_id   = wp_unslash( $_GET[ WP_MEM_MEDIA_QUERY_VAR ] );
-	$att_id   = is_scalar( $raw_id ) ? absint( $raw_id ) : 0;
-	// phpcs:ignore WordPress.Security.NonceVerification.Recommended
+	// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only authenticated media delivery query parameter.
+	$att_id   = is_scalar( $_GET[ WP_MEM_MEDIA_QUERY_VAR ] ) ? absint( wp_unslash( $_GET[ WP_MEM_MEDIA_QUERY_VAR ] ) ) : 0;
+	// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only authenticated media delivery query parameter.
 	$size     = isset( $_GET['wp_mem_size'] ) && is_string( $_GET['wp_mem_size'] ) ? sanitize_key( wp_unslash( $_GET['wp_mem_size'] ) ) : '';
-	// phpcs:ignore WordPress.Security.NonceVerification.Recommended
-	$download = isset( $_GET['wp_mem_download'] ) && '1' === (string) wp_unslash( $_GET['wp_mem_download'] );
-	$method   = strtoupper( (string) ( $_SERVER['REQUEST_METHOD'] ?? 'GET' ) );
-	$range    = isset( $_SERVER['HTTP_RANGE'] ) && is_string( $_SERVER['HTTP_RANGE'] ) ? $_SERVER['HTTP_RANGE'] : '';
+	// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only authenticated media delivery query parameter.
+	$download = isset( $_GET['wp_mem_download'] ) && '1' === sanitize_key( wp_unslash( $_GET['wp_mem_download'] ) );
+	$method   = isset( $_SERVER['REQUEST_METHOD'] ) ? strtoupper( sanitize_text_field( wp_unslash( $_SERVER['REQUEST_METHOD'] ) ) ) : 'GET';
+	$range    = isset( $_SERVER['HTTP_RANGE'] ) && is_string( $_SERVER['HTTP_RANGE'] ) ? sanitize_text_field( wp_unslash( $_SERVER['HTTP_RANGE'] ) ) : '';
 
 	$prepared = wp_mem_media_prepare_delivery(
 		$att_id,
@@ -2111,7 +2111,7 @@ function wp_mem_media_handle_request(): void {
 		exit;
 	}
 
-	// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fopen
+	// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fopen -- Streams verified local private attachment without buffering into PHP memory.
 	$fh = @fopen( (string) $prepared['filePath'], 'rb' );
 	if ( ! is_resource( $fh ) ) {
 		status_header( 500 );
@@ -2126,7 +2126,7 @@ function wp_mem_media_handle_request(): void {
 		$remaining = (int) $prepared['length'];
 		$chunk     = 65536;
 		while ( $remaining > 0 && ! feof( $fh ) ) {
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fread
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fread -- Streams 64 KiB binary attachment chunks for HTTP Range/download delivery.
 			$buf = fread( $fh, min( $chunk, $remaining ) );
 			if ( false === $buf || '' === $buf ) {
 				break;
@@ -2135,7 +2135,7 @@ function wp_mem_media_handle_request(): void {
 			$remaining -= strlen( $buf );
 		}
 	} finally {
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Closes local binary attachment stream.
 		fclose( $fh );
 	}
 
@@ -2169,7 +2169,7 @@ function wp_mem_media_guard_attachment_template(): void {
 	wp_die(
 		esc_html__( 'You do not have permission to access this file.', 'wp-mem' ),
 		esc_html__( 'Forbidden', 'wp-mem' ),
-		array( 'response' => $status )
+		array( 'response' => absint( $status ) )
 	);
 }
 

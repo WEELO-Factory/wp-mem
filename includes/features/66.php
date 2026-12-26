@@ -670,7 +670,7 @@ if ( ! function_exists( 'wp_mem_mentions_filter_render_block' ) ) {
 		if ( is_admin() ) {
 			return $block_content;
 		}
-		if ( defined( 'REST_REQUEST' ) && REST_REQUEST && isset( $_GET['context'] ) && 'edit' === $_GET['context'] ) { // phpcs:ignore WordPress.Security.NonceVerification.Recommended
+		if ( defined( 'REST_REQUEST' ) && REST_REQUEST && isset( $_GET['context'] ) && 'edit' === $_GET['context'] ) { // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only REST context check; REST API enforces request authentication.
 			return $block_content;
 		}
 

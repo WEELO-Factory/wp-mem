@@ -953,7 +953,7 @@ function wp_mem_account_save_profile_section( $user_id ) {
 		return;
 	}
 
-	$raw       = wp_unslash( $_POST['wp_mem_opening_preference'] );
+	$raw       = sanitize_text_field( wp_unslash( $_POST['wp_mem_opening_preference'] ) );
 	$validated = wp_mem_account_validate_preference( $raw );
 	if ( empty( $validated['ok'] ) ) {
 		return;

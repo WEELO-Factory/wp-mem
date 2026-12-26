@@ -906,7 +906,7 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 			}
 
 			$category = isset( $_POST['wp_mem_wiki_category'] )
-				? self::sanitize_category( wp_unslash( $_POST['wp_mem_wiki_category'] ) )
+				? self::sanitize_category( sanitize_key( wp_unslash( $_POST['wp_mem_wiki_category'] ) ) )
 				: '';
 
 			if ( '' === $category ) {
@@ -916,7 +916,7 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 			}
 
 			$next_status = isset( $_POST['wp_mem_wiki_review_status'] )
-				? self::sanitize_review_status( wp_unslash( $_POST['wp_mem_wiki_review_status'] ) )
+				? self::sanitize_review_status( sanitize_key( wp_unslash( $_POST['wp_mem_wiki_review_status'] ) ) )
 				: '';
 			$next_note   = isset( $_POST['wp_mem_wiki_review_note'] )
 				? sanitize_textarea_field( wp_unslash( $_POST['wp_mem_wiki_review_note'] ) )
@@ -1017,7 +1017,7 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 			check_admin_referer( 'wp_mem_wiki_set_review' );
 
 			$page_id = isset( $_POST['page_id'] ) ? absint( wp_unslash( $_POST['page_id'] ) ) : 0;
-			$status  = isset( $_POST['status'] ) ? self::sanitize_review_status( wp_unslash( $_POST['status'] ) ) : '';
+			$status  = isset( $_POST['status'] ) ? self::sanitize_review_status( sanitize_key( wp_unslash( $_POST['status'] ) ) ) : '';
 			$note    = isset( $_POST['note'] ) ? sanitize_textarea_field( wp_unslash( $_POST['note'] ) ) : '';
 
 			$result = self::set_review_status( $page_id, $status, $note );
@@ -1093,11 +1093,11 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 
 				<p class="description" role="status" aria-live="polite" data-wp-mem-wiki-feedback>
 					<?php
-					if ( isset( $_GET['wp_mem_wiki_updated'] ) ) { // phpcs:ignore WordPress.Security.NonceVerification.Recommended
+					if ( isset( $_GET['wp_mem_wiki_updated'] ) ) { // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only redirect notice flag.
 						esc_html_e( 'Review status updated.', 'wp-mem' );
-					} elseif ( isset( $_GET['wp_mem_wiki_root_updated'] ) ) { // phpcs:ignore WordPress.Security.NonceVerification.Recommended
+					} elseif ( isset( $_GET['wp_mem_wiki_root_updated'] ) ) { // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only redirect notice flag.
 						esc_html_e( 'Wiki root updated.', 'wp-mem' );
-					} elseif ( isset( $_GET['wp_mem_wiki_error'] ) ) { // phpcs:ignore WordPress.Security.NonceVerification.Recommended
+					} elseif ( isset( $_GET['wp_mem_wiki_error'] ) ) { // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only redirect notice flag.
 						esc_html_e( 'Could not update wiki review status.', 'wp-mem' );
 					}
 					?>
@@ -1125,7 +1125,7 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 					</form>
 				<?php endif; ?>
 
-				<?php echo self::render_index_markup( $index, true ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped ?>
+				<?php echo self::render_index_markup( $index, true ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- All dynamic values are escaped inside render_index_markup(). ?>
 			</div>
 			<?php
 		}
