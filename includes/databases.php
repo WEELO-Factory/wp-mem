@@ -13,6 +13,8 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
+require_once __DIR__ . '/shared.php';
+
 add_action( 'init', 'wp_mem_databases_register_types_and_block' );
 add_action( 'rest_api_init', 'wp_mem_databases_register_rest_routes' );
 
@@ -518,7 +520,7 @@ function wp_mem_databases_sanitize_id( $raw ) {
  * @return bool
  */
 function wp_mem_databases_is_safe_view_id( $view_id ) {
-	return is_string( $view_id ) && 1 === preg_match( '/^[a-zA-Z0-9_-]{1,64}$/D', $view_id );
+	return is_string( $view_id ) && 1 === preg_match( wp_mem_shared_route_regex( 'savedView' ), $view_id );
 }
 
 /**
@@ -731,20 +733,13 @@ function wp_mem_databases_validate_schema( $raw_fields ) {
 }
 
 /**
- * Normalize a block layout override string to a supported layout key, or empty string when absent/unsupported (#43).
+ * Normalize a block layout override string to a supported layout key, or empty string when absent/unsupported (#43, #471).
  *
  * @param mixed $layout Raw layout override.
  * @return string '' | 'table' | 'list' | 'grid' | 'board' | 'calendar'
  */
 function wp_mem_databases_normalize_embed_layout( $layout ) {
-	if ( ! is_scalar( $layout ) || is_bool( $layout ) ) {
-		return '';
-	}
-	$normalized = strtolower( trim( (string) $layout ) );
-	if ( 'gallery' === $normalized ) {
-		return 'grid';
-	}
-	return in_array( $normalized, array( 'table', 'list', 'grid', 'board', 'calendar' ), true ) ? $normalized : '';
+	return wp_mem_shared_normalize_layout( $layout );
 }
 
 /**
@@ -824,7 +819,7 @@ function wp_mem_databases_resolve_requested_view( $db_id, $schema, $view_id ) {
 }
 
 /**
- * Resolve layout against schema types (mirrors JS chooseLayout).
+ * Resolve layout against schema types using the shared manifest rules (#471).
  *
  * @param string                           $layout Requested layout.
  * @param array<int, array<string, mixed>> $schema Database schema.
@@ -834,24 +829,11 @@ function wp_mem_databases_resolve_layout( $layout, $schema ) {
 	$types = array();
 	foreach ( $schema as $field ) {
 		if ( ! empty( $field['type'] ) ) {
-			$types[] = strtolower( (string) $field['type'] );
+			$types[] = (string) $field['type'];
 		}
 	}
 
-	switch ( strtolower( (string) $layout ) ) {
-		case 'list':
-			return 'list';
-		case 'grid':
-		case 'gallery':
-			return 'grid';
-		case 'board':
-			return in_array( 'status', $types, true ) ? 'board' : 'table';
-		case 'calendar':
-			return in_array( 'date', $types, true ) ? 'calendar' : 'table';
-		case 'table':
-		default:
-			return 'table';
-	}
+	return wp_mem_shared_resolve_layout( $layout, $types );
 }
 
 /**

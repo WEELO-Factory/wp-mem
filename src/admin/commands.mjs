@@ -5,26 +5,24 @@
  */
 
 import { isFormInputTarget } from './dom-guards.mjs';
+import { HELP_GUIDANCE, buildSharedHelpTopics, platformMods } from './shared.mjs';
 import { sharingLabel, titleOf } from './tree.mjs';
 
-export { isFormInputTarget };
+export { isFormInputTarget, platformMods };
 
 const EDITABLE_TAGS = new Set(['INPUT', 'TEXTAREA', 'SELECT']);
 const EDITABLE_ROLES = new Set(['textbox', 'combobox', 'searchbox', 'spinbutton']);
 const VALID_SEARCH_TYPES = new Set(['all', 'page', 'post', 'comment', 'record']);
 
-export const sharedPageGuidance =
-    'Pages shared with you appear under Shared in the sidebar. Ask the page owner to invite you using the email address for this account, then open the invitation link.';
+export const sharedPageGuidance = HELP_GUIDANCE.sharedPage;
 
-export const databaseAccessGuidance = 'If you’re missing a database, ask a site administrator for access.';
+export const databaseAccessGuidance = HELP_GUIDANCE.databaseAccess;
 
 const wikiUnavailableGuidance = 'Team Wiki is unavailable because you have no wiki pages to browse.';
 
-export const noteGuidance =
-    'Your note will be saved as a draft page under Personal. You and anyone who can edit the draft can read it. To give others access, open the saved page and choose Share.';
+export const noteGuidance = HELP_GUIDANCE.note;
 
-export const taskGuidance =
-    'Tasks need a database you can edit. Choose New database in Quick capture or the sidebar, or request access from a site administrator.';
+export const taskGuidance = HELP_GUIDANCE.task;
 
 export function canSaveCapture(draft, destinations) {
     if (destinations?.canCreate === false || (!draft.title.trim() && !draft.text.trim())) return false;
@@ -1019,300 +1017,13 @@ export function buildHelpPageContext({ route = null, header = null, pageAccess =
 }
 
 /**
- * Build in-product help topics accurately describing visible workspace controls (#39, #416).
+ * Build in-product help topics accurately describing visible workspace controls (#39, #416, #471).
  *
- * @param {{ canCreate?: boolean, canCreatePost?: boolean, canEditPages?: boolean, canSetAppearance?: boolean, modules?: string[], isMac?: boolean, pageContext?: { objectType?: 'page'|'post'|'record'|'database', isDatabase?: boolean, isRecord?: boolean, mode?: 'read'|'edit'|'create'|'view', canEdit?: boolean, canCreateRecord?: boolean, canDiscuss?: boolean, canShare?: boolean } | null }} [options]
+ * Driven by includes/workspace-manifest.json via src/admin/shared.mjs so UI help
+ * and the PHP MCP help ability stay identical.
+ *
+ * @param {{ canCreate?: boolean, canCreatePost?: boolean, canEditPages?: boolean, canSetAppearance?: boolean, modules?: string[], isMac?: boolean, platform?: 'mac'|'standard', pageContext?: { objectType?: 'page'|'post'|'record'|'database', isDatabase?: boolean, isRecord?: boolean, mode?: 'read'|'edit'|'create'|'view', canEdit?: boolean, canCreateRecord?: boolean, canDiscuss?: boolean, canShare?: boolean } | null }} [options]
  */
 export function buildHelpTopics(options = {}) {
-    const canCreate = Boolean(options.canCreate);
-    const canCreatePost = Boolean(options.canCreatePost);
-    const canEditPages = options.canEditPages !== undefined ? Boolean(options.canEditPages) : canCreate;
-    const modules = Array.isArray(options.modules) ? options.modules : [];
-    const mod = options.isMac ? '⌘' : 'Ctrl+';
-    const shiftMod = options.isMac ? '⌘⇧' : 'Ctrl+Shift+';
-    const pageContext = options.pageContext && typeof options.pageContext === 'object' ? options.pageContext : null;
-
-    const isDatabase = Boolean(pageContext && (pageContext.isDatabase || pageContext.objectType === 'database'));
-    const isRecord = Boolean(pageContext && !isDatabase && (pageContext.isRecord || pageContext.objectType === 'record'));
-    const objectType = pageContext
-        ? isDatabase
-            ? 'database'
-            : isRecord
-              ? 'record'
-              : pageContext.objectType === 'post'
-                ? 'post'
-                : 'page'
-        : null;
-    const mode = pageContext
-        ? pageContext.mode === 'edit' || pageContext.mode === 'create'
-            ? pageContext.mode
-            : isDatabase
-              ? 'view'
-              : 'read'
-        : null;
-
-    const canEditCurrent = pageContext ? Boolean(pageContext.canEdit) : canEditPages;
-    const canCreateRecordCurrent = isDatabase
-        ? pageContext.canCreateRecord !== undefined
-            ? Boolean(pageContext.canCreateRecord)
-            : canEditCurrent
-        : false;
-    const canDiscussCurrent = pageContext ? !isDatabase && Boolean(pageContext.canDiscuss) : canEditPages;
-    const canShareCurrent = pageContext ? Boolean(pageContext.canShare) : canEditPages;
-
-    const hasDatabases = modules.length === 0 || modules.includes('databases');
-    const hasSharing = modules.length === 0 || modules.includes('sharing');
-    const hasTransfer = modules.length === 0 || modules.includes('transfer');
-
-    const screenEditingSteps = [];
-    if (pageContext) {
-        if (isDatabase) {
-            if (canEditCurrent) {
-                screenEditingSteps.push(
-                    'To edit content from a database, open an editable record first—the record header includes Edit for the block editor, and Edit properties updates its fields.'
-                );
-                if (canCreateRecordCurrent) {
-                    screenEditingSteps.push(
-                        'Use New record on this database to add a row, or open Database options for settings and templates.'
-                    );
-                }
-            } else {
-                screenEditingSteps.push(
-                    'This database is view-only for your account. Open a record to read it; when you have permission to change a record, its header includes Edit.'
-                );
-            }
-        } else if (mode === 'create') {
-            screenEditingSteps.push(
-                `You are creating a new ${objectType === 'post' ? 'post' : 'page'} in the block editor. Choose Save in the page header when you are ready to save it.`
-            );
-        } else if (mode === 'edit') {
-            screenEditingSteps.push(
-                `You are editing this ${objectType} in the block editor. Choose Save in the page header to save your changes, or Read to return to reading view.`
-            );
-        } else if (canEditCurrent) {
-            if (isRecord) {
-                screenEditingSteps.push(
-                    'Choose Edit in the page header to update this record in the block editor, or Edit properties to change its database fields.'
-                );
-            } else {
-                screenEditingSteps.push(
-                    `Choose Edit in the page header to update this ${objectType} in the block editor.`
-                );
-            }
-        } else {
-            screenEditingSteps.push(
-                `This ${objectType} is view-only for your account. When you have permission to change an item, its page header includes Edit.`
-            );
-        }
-    } else if (canEditPages) {
-        screenEditingSteps.push(
-            'Open a page, post, or database record to work on it. When you have permission to change an item, its page header includes Edit.'
-        );
-    } else {
-        screenEditingSteps.push(
-            'You have read-only access by default. When you have permission to change an item, its page header includes Edit.'
-        );
-    }
-
-    const editingSteps = [
-        'Open a page or post from the sidebar, Favorites, Recent, or Search.',
-        ...(options.canSetAppearance ? ['Choose Appearance in the center of the sidebar footer to switch between Light, Dark, and System.'] : []),
-        ...(canCreate ? ['Choose New page to start a page in the block editor.'] : []),
-        ...(canCreatePost ? ['Choose New post to start a post in the block editor.'] : []),
-        ...screenEditingSteps,
-        ...(canCreate || canCreatePost || canEditPages
-            ? [
-                  'New posts and pages publish privately. Choose Public in the WordPress visibility settings to let visitors read them.',
-              ]
-            : []),
-    ];
-
-    /** @type {Array<{ id: string, title: string, summary: string, keywords: string[], steps?: string[], shortcuts?: Array<{ keys: string, label: string }> }>} */
-    const topics = [
-        {
-            id: 'editing',
-            title: 'Editing pages and posts',
-            summary: isDatabase
-                ? canEditCurrent
-                    ? 'Work with database records, pages, and posts without leaving the workspace.'
-                    : 'Read accessible databases, records, pages, and posts in the workspace.'
-                : canCreate || canCreatePost || canEditCurrent
-                  ? 'Work with pages and posts without leaving the workspace.'
-                  : 'Read accessible pages and posts in the workspace.',
-            keywords: [
-                'edit',
-                'write',
-                'draft',
-                'publish',
-                'block',
-                'page',
-                'post',
-                'record',
-                'database',
-                'create',
-                'new',
-                'read',
-                ...(options.canSetAppearance ? ['appearance', 'theme', 'dark', 'light'] : []),
-            ],
-            steps: editingSteps,
-        },
-        {
-            id: 'search',
-            title: 'Search and filters',
-            summary: 'Jump straight to pages, posts, comments, and database records.',
-            keywords: ['search', 'find', 'filter', 'author', 'person', 'date', 'comment', 'record', 'palette'],
-            steps: [
-                `Press ${mod}K to open the command palette, or choose Search in the sidebar for filters.`,
-                'Type a title or phrase to search permitted pages, posts, comments, and records.',
-                'Narrow matches by content type, person, or date range, then press ↑ / ↓ and Enter to open.',
-            ],
-        },
-        {
-            id: 'capture',
-            title: 'Quick capture and Inbox',
-            summary: canCreate
-                ? 'Save notes or tasks in place and track updates on pages you can read.'
-                : 'Track updates on pages you can read in Inbox.',
-            keywords: ['capture', 'note', 'task', 'todo', 'inbox', 'unread', 'notifications'],
-            steps: canCreate
-                ? [
-                      `Press ${shiftMod}K (or click Quick capture) to jot down a note or task without losing your current page.`,
-                      'Review matching existing notes shown while typing to append follow-up details intentionally without overwriting existing content.',
-                      noteGuidance,
-                      ...(hasDatabases
-                          ? ['Choose Task and select a database, owner, and due date to save a To do item.', taskGuidance]
-                          : []),
-                      `Press ${shiftMod}U (or click Inbox) to review permitted updates and mark them read.`,
-                  ]
-                : [
-                      `Press ${shiftMod}U (or click Inbox) to review updates on pages you can read and mark them read.`,
-                      'Quick capture requires page creation permissions.',
-                  ],
-        },
-    ];
-
-    if (hasSharing) {
-        const sharingSteps = [
-            sharedPageGuidance,
-            ...(hasDatabases ? ['Check All databases in the sidebar. ' + databaseAccessGuidance] : []),
-            ...(canShareCurrent && canDiscussCurrent
-                ? [
-                      'Open a page and use the header actions to open Share or Discuss.',
-                      'If you manage the page, use Share to grant or revoke access.',
-                  ]
-                : canShareCurrent
-                  ? ['Use Share in the header to grant or revoke access.']
-                  : canDiscussCurrent
-                    ? ['Use Discuss in the page header to read and post comments on this page.']
-                    : []),
-            'Mentions and page updates appear in Inbox for users with access to that page.',
-        ];
-        topics.push({
-            id: 'sharing',
-            title: 'Sharing and discussions',
-            summary: canShareCurrent
-                ? isDatabase
-                    ? 'Manage database access and guest links.'
-                    : 'Manage page access, guest links, and page discussions.'
-                : canDiscussCurrent
-                  ? 'Find pages sent to you and join page discussions.'
-                  : 'Find pages and databases you can access and review updates in Inbox.',
-            keywords: [
-                'share',
-                'shared',
-                'sharing',
-                'permissions',
-                'access',
-                'invite',
-                'guest',
-                'discussion',
-                'mention',
-                'collaborate',
-            ],
-            steps: sharingSteps,
-        });
-    }
-
-    topics.push({
-        id: 'wiki',
-        title: 'Team wiki',
-        summary: 'Check when your team last reviewed a guide, policy, or decision.',
-        keywords: ['wiki', 'knowledge', 'handbook', 'guide', 'policy', 'decision', 'verified', 'review'],
-        steps: [
-            'Choose Team Wiki below Inbox in the sidebar to browse guides, policies, and decisions you can read.',
-            'Each entry shows its path and verification status (Unreviewed, Verified, or Needs review).',
-            ...(canEditPages
-                ? [
-                      'Choose a wiki root page on Team Wiki to scope the index to that page hierarchy.',
-                      'Mark editable wiki pages as Verified or Needs review with an optional review note from Team Wiki or the page editor.',
-                  ]
-                : []),
-        ],
-    });
-
-    if (hasTransfer) {
-        const footerSteps = [
-            'Choose Trash next to Help at the bottom of the sidebar to see deleted items you can access.',
-            'Choose the WordPress logo next to the profile icon to open the dashboard (wp-admin).',
-        ];
-        topics.push(
-            canCreate
-                ? {
-                      id: 'imports',
-                      title: 'Imports, exports, and recovery',
-                      summary: 'Bring existing content into the workspace, export pages, or recover trash.',
-                      keywords: [
-                          'import',
-                          'export',
-                          'upload',
-                          'markdown',
-                          'html',
-                          'csv',
-                          'zip',
-                          'trash',
-                          'recover',
-                          'tools',
-                      ],
-                      steps: [
-                          'Open the account menu using the profile icon and choose Import.',
-                          'Import accepts Markdown (.md), plain text (.txt), CSV files (into databases with column type mapping), and Notion ZIP archives.',
-                          'Use the page header actions to export an individual page or database view.',
-                          ...footerSteps,
-                      ],
-                  }
-                : {
-                      id: 'imports',
-                      title: 'Exports and recovery',
-                      summary: 'Download readable pages or databases and open native WordPress tools.',
-                      keywords: ['export', 'download', 'markdown', 'html', 'csv', 'trash', 'recover', 'tools'],
-                      steps: [
-                          'Use Export and history in the page header (or Export on a database) to download readable pages or database views.',
-                          ...footerSteps,
-                      ],
-                  }
-        );
-    }
-
-    topics.push({
-        id: 'shortcuts',
-        title: 'Keyboard shortcuts',
-        summary: 'Navigate quickly without stealing shortcuts while typing in an editor.',
-        keywords: ['keyboard', 'shortcut', 'hotkey', 'escape', 'keys', 'sidebar', 'table'],
-        shortcuts: [
-            { keys: `${mod}K`, label: 'Open workspace search & command palette' },
-            { keys: `${mod}\\`, label: 'Toggle workspace sidebar (works in the embedded editor too)' },
-            ...(canCreate ? [{ keys: `${shiftMod}K`, label: 'Open Quick capture (note or task)' }] : []),
-            { keys: `${shiftMod}U`, label: 'Open Inbox' },
-            { keys: '?', label: 'Open Workspace help' },
-            {
-                keys: 'Tab / Shift+Tab',
-                label: 'Move between Table cells (Tab past the last cell, Shift+Tab before the first cell, or Esc to leave the table)',
-            },
-            { keys: '↑ / ↓', label: 'Move through search results' },
-            { keys: 'Enter', label: 'Open selected result or run command' },
-            { keys: 'Esc', label: 'Close open dialog and restore focus' },
-        ],
-    });
-
-    return topics;
+    return buildSharedHelpTopics(options);
 }

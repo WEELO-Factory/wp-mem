@@ -13,6 +13,8 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
+require_once dirname( __DIR__ ) . '/shared.php';
+
 if ( ! function_exists( 'wp_mem_feature_18_get_tokens' ) ) {
 	/**
 	 * Return the shared WCAG AAA (>= 7:1) high-contrast token palette.
@@ -475,10 +477,10 @@ if ( ! function_exists( 'wp_mem_feature_18_sanitize_return_hash' ) ) {
 		if ( preg_match( '/[\x00-\x20\x7F<>"\'\\\\]/', $hash ) ) {
 			return '';
 		}
-		if ( preg_match( '/^#\/(?:database\/[1-9]\d*(?:\/[a-zA-Z0-9_-]{1,64})?(?:\?month=(?!0000)\d{4}-(?:0[1-9]|1[0-2]))?|[a-z][a-z-]*(?:\/[1-9]\d*)?)$/D', $hash ) ) {
+		if ( preg_match( wp_mem_shared_route_regex( 'safeWorkspaceHash' ), $hash ) ) {
 			return $hash;
 		}
-		if ( preg_match( '/^#[A-Za-z0-9._:%-]{1,128}$/D', $hash ) ) {
+		if ( preg_match( wp_mem_shared_route_regex( 'safeAnchorHash' ), $hash ) ) {
 			return $hash;
 		}
 		return '';

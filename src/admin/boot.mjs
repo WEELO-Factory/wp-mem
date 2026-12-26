@@ -1,7 +1,10 @@
 import { normalizeCalendarMonth } from './calendar.mjs';
 import { parseDocumentAnchor } from './document.mjs';
+import { routeRegex } from './shared.mjs';
 
-const SAVED_VIEW = /^[a-zA-Z0-9_-]{1,64}$/;
+const SAVED_VIEW = routeRegex('savedView');
+const DATABASE_SAVED_VIEW_ROUTE = routeRegex('databaseSavedView');
+const WORKSPACE_ROUTE = routeRegex('workspaceRoute');
 
 export { normalizeCalendarMonth };
 
@@ -30,7 +33,7 @@ export function parseRoute(hash) {
     const path = qIndex >= 0 ? raw.slice(0, qIndex) : raw;
     const query = qIndex >= 0 ? raw.slice(qIndex + 1) : '';
 
-    const database = /^#\/database\/([1-9]\d*)\/([a-zA-Z0-9_-]{1,64})$/.exec(path);
+    const database = DATABASE_SAVED_VIEW_ROUTE.exec(path);
     if (database) {
         const id = Number(database[1]);
         if (!Number.isSafeInteger(id)) return { view: 'home', id: 0 };
@@ -39,7 +42,7 @@ export function parseRoute(hash) {
             ? { view: 'database', id, savedView: database[2], month }
             : { view: 'database', id, savedView: database[2] };
     }
-    const match = /^#\/([a-z][a-z-]*)(?:\/([1-9]\d*))?$/.exec(path);
+    const match = WORKSPACE_ROUTE.exec(path);
     const id = Number(match?.[2] || 0);
     if (!match || !Number.isSafeInteger(id)) return { view: 'home', id: 0 };
     if (match[1] === 'database' && id > 0) {
