@@ -6,6 +6,7 @@ import { launchFeatures } from '../launch.mjs';
 
 const e2eDir = dirname(fileURLToPath(import.meta.url));
 const RAW_LOGIN_SELECTOR = /#user_(?:login|pass)\b/g;
+const RAW_RESET_PASSWORD_SELECTOR = /#pass[12]\b/g;
 
 function stripCommentsPreserveLines(source) {
     let inBlockComment = false;
@@ -57,8 +58,9 @@ function stripCommentsPreserveLines(source) {
     });
 }
 
-// Reject direct WordPress login field selectors in E2E specs so every spec
-// waits for core's delayed wp_attempt_focus() through tests/e2e/fixtures.mjs.
+// Reject direct WordPress login and password-reset field selectors in E2E specs
+// so every spec waits for core's delayed wp_attempt_focus() and async
+// user-profile.js password initialization through tests/e2e/fixtures.mjs.
 export function findRawLoginFieldViolations(dir = e2eDir) {
     const violations = [];
     const files = readdirSync(dir)
@@ -70,6 +72,11 @@ export function findRawLoginFieldViolations(dir = e2eDir) {
             for (const match of lines[index].matchAll(RAW_LOGIN_SELECTOR)) {
                 violations.push(
                     `${file}:${index + 1}: direct ${match[0]} selector is forbidden in E2E specs; use fillFreshLogin() in tests/e2e/fixtures.mjs (or fillLostPassword() for lost-password forms)`
+                );
+            }
+            for (const match of lines[index].matchAll(RAW_RESET_PASSWORD_SELECTOR)) {
+                violations.push(
+                    `${file}:${index + 1}: direct ${match[0]} selector is forbidden in E2E specs; use fillResetPassword() in tests/e2e/fixtures.mjs`
                 );
             }
         }

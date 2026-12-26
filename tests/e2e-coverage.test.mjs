@@ -17,7 +17,7 @@ function withTempSpecs(files, fn) {
     }
 }
 
-test('E2E specs contain no raw #user_login or #user_pass selectors outside fixtures.mjs', () => {
+test('E2E specs contain no raw #user_login, #user_pass, #pass1, or #pass2 selectors outside fixtures.mjs', () => {
     assert.deepEqual(findRawLoginFieldViolations(), []);
 });
 
@@ -52,4 +52,30 @@ test('coverage check rejects direct #user_login and #user_pass selectors in *.sp
     assert.match(violations[1], /^alpha\.spec\.mjs:2:.*#user_pass.*fillFreshLogin\(\).*tests\/e2e\/fixtures\.mjs/);
     assert.match(violations[2], /^alpha\.spec\.mjs:3:.*#user_login.*fillFreshLogin\(\).*tests\/e2e\/fixtures\.mjs/);
     assert.match(violations[3], /^beta\.spec\.mjs:6:.*#user_pass.*fillFreshLogin\(\).*tests\/e2e\/fixtures\.mjs/);
+});
+
+test('coverage check rejects direct #pass1 and #pass2 selectors in *.spec.mjs and points to fillResetPassword()', () => {
+    const violations = withTempSpecs(
+        {
+            'fixtures.mjs': [
+                'export async function fillResetPassword(page, password) {',
+                "    await page.locator('#pass1').fill(password);",
+                "    await page.locator('#pass2').fill(password);",
+                '}',
+            ].join('\n'),
+            'reset.spec.mjs': [
+                '// Comments mentioning #pass1 and #pass2 are ignored.',
+                '/* Block comment with #pass1 and #pass2 */',
+                'const pattern = /rp_key|pass1|pass2|pwd=/;',
+                "const fields = { pass1: 'secret', pass2: 'secret' };",
+                "await page.locator('#pass1').fill(newPassword);",
+                'await page.locator("#resetpassform #pass2").fill(newPassword);',
+            ].join('\n'),
+        },
+        (dir) => findRawLoginFieldViolations(dir)
+    );
+
+    assert.equal(violations.length, 2);
+    assert.match(violations[0], /^reset\.spec\.mjs:5:.*#pass1.*fillResetPassword\(\).*tests\/e2e\/fixtures\.mjs/);
+    assert.match(violations[1], /^reset\.spec\.mjs:6:.*#pass2.*fillResetPassword\(\).*tests\/e2e\/fixtures\.mjs/);
 });
