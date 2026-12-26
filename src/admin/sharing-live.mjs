@@ -104,6 +104,7 @@ export function openLiveSession(app, pageId, render, options = {}) {
     const onRevoked = typeof options?.onRevoked === 'function' ? options.onRevoked : null;
     let snapshot;
     let pending;
+    let deferredResponse = null;
     let timer;
     let syncing = false;
     let halted = false;
@@ -135,7 +136,7 @@ export function openLiveSession(app, pageId, render, options = {}) {
     }
 
     function reflect(data, sent) {
-        if (!snapshot || data.version !== snapshot.version) {
+        if (!snapshot || data.version !== snapshot.version || (data.accepted && sent)) {
             const nextBlocks = Array.isArray(data.blocks) ? data.blocks : [];
             const next = new Map(nextBlocks.map((block) => [block.id, block]));
             const newInputs = new Map(nextBlocks.map((block) => [block.id, block.text]));
@@ -167,6 +168,30 @@ export function openLiveSession(app, pageId, render, options = {}) {
         return true;
     }
 
+    function applyResponse(data, sent) {
+        if (!open || halted) return;
+        if (!reflect(data, sent)) {
+            halted = true;
+            display(
+                'Another editor changed the same text. Copy your draft before reopening to review the saved version.'
+            );
+            return;
+        }
+        pending = null;
+        const people = (data.participants || [])
+            .filter((p) => Number(p.userId) !== Number(app.config.userId))
+            .map((p) => formatPresenceParticipant(p))
+            .filter(Boolean);
+        display([dirty() ? 'Saving…' : 'Up to date', ...people].join(' — '));
+    }
+
+    function flushDeferredResponse() {
+        if (!deferredResponse || !open || halted) return;
+        const { data, sent } = deferredResponse;
+        deferredResponse = null;
+        applyResponse(data, sent);
+    }
+
     function scheduleNext(delayMs = 1500) {
         window.clearTimeout(timer);
         if (open && !halted) {
@@ -180,6 +205,8 @@ export function openLiveSession(app, pageId, render, options = {}) {
         window.clearTimeout(timer);
         try {
             if (composing || document.hidden) return;
+            flushDeferredResponse();
+            if (halted) return;
             const changes = edits();
             if (!pending && Object.keys(changes).length) {
                 pending = {
@@ -190,21 +217,16 @@ export function openLiveSession(app, pageId, render, options = {}) {
                     changes,
                 };
             }
-            const data = await app.api(url, pending ? { method: 'POST', data: pending } : {});
-            if (!open || composing) return;
-            if (!reflect(data, pending)) {
-                halted = true;
-                display(
-                    'Another editor changed the same text. Copy your draft before reopening to review the saved version.'
-                );
+            const sent = pending;
+            const data = await app.api(url, sent ? { method: 'POST', data: sent } : {});
+            if (!open) return;
+            // Buffer responses received during active IME composition so we neither
+            // disrupt the textarea DOM nor discard a server acknowledgement.
+            if (composing) {
+                deferredResponse = { data, sent };
                 return;
             }
-            pending = null;
-            const people = (data.participants || [])
-                .filter((p) => Number(p.userId) !== Number(app.config.userId))
-                .map((p) => formatPresenceParticipant(p))
-                .filter(Boolean);
-            display([dirty() ? 'Saving…' : 'Up to date', ...people].join(' — '));
+            applyResponse(data, sent);
         } catch (error) {
             if (!open) return;
             const code = error?.data?.status || error.status;
@@ -212,6 +234,7 @@ export function openLiveSession(app, pageId, render, options = {}) {
                 halted = true;
                 snapshot = null;
                 pending = null;
+                deferredResponse = null;
                 inputs.clear();
                 display('You no longer have permission to edit this page.');
                 onRevoked?.();
@@ -238,7 +261,10 @@ export function openLiveSession(app, pageId, render, options = {}) {
         ready: sync(),
         dirty,
         compose(value) {
-            composing = value;
+            composing = Boolean(value);
+            if (!composing) {
+                flushDeferredResponse();
+            }
         },
         edit(id, text) {
             if (!inputs.has(id)) return;
@@ -247,6 +273,7 @@ export function openLiveSession(app, pageId, render, options = {}) {
         },
         close() {
             open = false;
+            deferredResponse = null;
             window.clearTimeout(timer);
             window.removeEventListener?.('online', onOnline);
         },
