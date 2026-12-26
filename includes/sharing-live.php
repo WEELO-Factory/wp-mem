@@ -1413,6 +1413,186 @@ function wp_mem_live_get_editable_post( $id ) {
 	return $post;
 }
 
+/**
+ * Parse the Unix timestamp prefix from a live-editing lock option value.
+ *
+ * Accepts both the token-tagged format ("<timestamp>:<token>") and legacy
+ * numeric timestamps stored by earlier versions.
+ *
+ * @param mixed $value Stored option value.
+ * @return int
+ */
+function wp_mem_live_lock_timestamp( $value ) {
+	if ( is_int( $value ) || is_float( $value ) ) {
+		return (int) $value;
+	}
+	if ( ! is_string( $value ) || '' === $value ) {
+		return 0;
+	}
+	$colon = strpos( $value, ':' );
+	$head  = false === $colon ? $value : substr( $value, 0, $colon );
+	return (int) $head;
+}
+
+/**
+ * Read the raw live-editing lock option value directly from storage when available.
+ *
+ * @param string $lock Lock option name.
+ * @return string
+ */
+function wp_mem_live_read_lock_value( $lock ) {
+	global $wpdb;
+	if ( is_object( $wpdb ) && ! empty( $wpdb->options ) && method_exists( $wpdb, 'prepare' ) && method_exists( $wpdb, 'get_var' ) ) {
+		$raw = $wpdb->get_var(
+			$wpdb->prepare(
+				"SELECT option_value FROM {$wpdb->options} WHERE option_name = %s LIMIT 1",
+				$lock
+			)
+		);
+		return is_string( $raw ) ? $raw : ( is_numeric( $raw ) ? (string) $raw : '' );
+	}
+	$value = get_option( $lock, '' );
+	return is_string( $value ) ? $value : ( is_numeric( $value ) ? (string) $value : '' );
+}
+
+/**
+ * Atomically acquire the per-page live-editing writer lock with a unique ownership token.
+ *
+ * When a previous lock has expired past $ttl seconds, replaces it via conditional
+ * compare-and-swap on the exact stale value so concurrent requests cannot delete
+ * another writer's freshly acquired lock.
+ *
+ * @param string $lock Lock option name.
+ * @param int    $now  Current Unix timestamp.
+ * @param int    $ttl  Lock expiry window in seconds.
+ * @return string|false Acquired lock value ("<now>:<token>") or false if busy.
+ */
+function wp_mem_live_acquire_lock( $lock, $now, $ttl = 60 ) {
+	global $wpdb;
+	$token = bin2hex( random_bytes( 16 ) );
+	$value = $now . ':' . $token;
+
+	if ( add_option( $lock, $value, '', false ) ) {
+		return $value;
+	}
+
+	$existing = wp_mem_live_read_lock_value( $lock );
+	if ( '' === $existing ) {
+		if ( function_exists( 'wp_cache_delete' ) ) {
+			wp_cache_delete( $lock, 'options' );
+			wp_cache_delete( 'notoptions', 'options' );
+		}
+		return add_option( $lock, $value, '', false ) ? $value : false;
+	}
+	if ( wp_mem_live_lock_timestamp( $existing ) >= $now - $ttl ) {
+		return false;
+	}
+
+	if ( is_object( $wpdb ) && ! empty( $wpdb->options ) && method_exists( $wpdb, 'prepare' ) && method_exists( $wpdb, 'query' ) ) {
+		$updated = $wpdb->query(
+			$wpdb->prepare(
+				"UPDATE {$wpdb->options} SET option_value = %s WHERE option_name = %s AND option_value = %s",
+				$value,
+				$lock,
+				$existing
+			)
+		);
+		if ( function_exists( 'wp_cache_delete' ) ) {
+			wp_cache_delete( $lock, 'options' );
+			wp_cache_delete( 'notoptions', 'options' );
+		}
+		return 1 === (int) $updated ? $value : false;
+	}
+
+	if ( wp_mem_live_read_lock_value( $lock ) !== $existing ) {
+		return false;
+	}
+	delete_option( $lock );
+	return add_option( $lock, $value, '', false ) ? $value : false;
+}
+
+/**
+ * Verify that the current request still owns the per-page writer lock.
+ *
+ * @param string $lock           Lock option name.
+ * @param string $expected_value Lock value returned by wp_mem_live_acquire_lock().
+ * @return bool
+ */
+function wp_mem_live_owns_lock( $lock, $expected_value ) {
+	return '' !== $expected_value && wp_mem_live_read_lock_value( $lock ) === $expected_value;
+}
+
+/**
+ * Verify ownership and atomically renew the per-page writer lock for a fresh TTL window.
+ *
+ * Uses a fresh random token so MySQL reports 1 affected row even when renewed within
+ * the same Unix second. Returns the new lock value on success or false if the lock
+ * was already stolen by another writer.
+ *
+ * @param string $lock           Lock option name.
+ * @param string $expected_value Lock value returned by wp_mem_live_acquire_lock().
+ * @param int    $now            Current Unix timestamp.
+ * @return string|false Renewed lock value or false if ownership was lost.
+ */
+function wp_mem_live_renew_lock( $lock, $expected_value, $now ) {
+	global $wpdb;
+	if ( '' === $expected_value ) {
+		return false;
+	}
+	$next_value = $now . ':' . bin2hex( random_bytes( 16 ) );
+	if ( is_object( $wpdb ) && ! empty( $wpdb->options ) && method_exists( $wpdb, 'prepare' ) && method_exists( $wpdb, 'query' ) ) {
+		$updated = $wpdb->query(
+			$wpdb->prepare(
+				"UPDATE {$wpdb->options} SET option_value = %s WHERE option_name = %s AND option_value = %s",
+				$next_value,
+				$lock,
+				$expected_value
+			)
+		);
+		if ( function_exists( 'wp_cache_delete' ) ) {
+			wp_cache_delete( $lock, 'options' );
+			wp_cache_delete( 'notoptions', 'options' );
+		}
+		return 1 === (int) $updated ? $next_value : false;
+	}
+	if ( wp_mem_live_read_lock_value( $lock ) !== $expected_value ) {
+		return false;
+	}
+	delete_option( $lock );
+	return add_option( $lock, $next_value, '', false ) ? $next_value : false;
+}
+
+/**
+ * Release the per-page writer lock only if this request still owns it.
+ *
+ * @param string $lock           Lock option name.
+ * @param string $expected_value Lock value returned by wp_mem_live_acquire_lock().
+ * @return void
+ */
+function wp_mem_live_release_lock( $lock, $expected_value ) {
+	global $wpdb;
+	if ( '' === $expected_value ) {
+		return;
+	}
+	if ( is_object( $wpdb ) && ! empty( $wpdb->options ) && method_exists( $wpdb, 'prepare' ) && method_exists( $wpdb, 'query' ) ) {
+		$wpdb->query(
+			$wpdb->prepare(
+				"DELETE FROM {$wpdb->options} WHERE option_name = %s AND option_value = %s",
+				$lock,
+				$expected_value
+			)
+		);
+		if ( function_exists( 'wp_cache_delete' ) ) {
+			wp_cache_delete( $lock, 'options' );
+			wp_cache_delete( 'notoptions', 'options' );
+		}
+		return;
+	}
+	if ( wp_mem_live_read_lock_value( $lock ) === $expected_value ) {
+		delete_option( $lock );
+	}
+}
+
 function wp_mem_live_session( $request ) {
 	$id   = absint( $request['id'] );
 	$post = wp_mem_live_get_editable_post( $id );
@@ -1434,12 +1614,10 @@ function wp_mem_live_session( $request ) {
 		}
 	}
 	// Only one live writer may compare and save a given page at a time.
-	$lock = 'wp_mem_live_lock_' . $id;
-	$now  = time();
-	if ( (int) get_option( $lock, $now ) < $now - 60 ) {
-		delete_option( $lock );
-	}
-	if ( ! add_option( $lock, $now, '', false ) ) {
+	$lock       = 'wp_mem_live_lock_' . $id;
+	$now        = time();
+	$lock_value = wp_mem_live_acquire_lock( $lock, $now, 60 );
+	if ( false === $lock_value ) {
 		return new WP_Error( 'wp_mem_busy', __( 'Another edit is saving. Retry shortly.', 'wp-mem' ), array( 'status' => 503 ) );
 	}
 	try {
@@ -1448,8 +1626,9 @@ function wp_mem_live_session( $request ) {
 		if ( ! $post ) {
 			return wp_mem_sharing_forbidden();
 		}
-		$ack  = get_current_user_id() . ':' . $key;
-		$seen = (array) get_post_meta( $id, '_wp_mem_live_acks', true );
+		$ack      = get_current_user_id() . ':' . $key;
+		$raw_seen = get_post_meta( $id, '_wp_mem_live_acks', true );
+		$seen     = is_array( $raw_seen ) ? $raw_seen : array();
 		if ( in_array( $ack, $seen, true ) ) {
 			return wp_mem_live_snapshot( $post, true );
 		}
@@ -1461,6 +1640,13 @@ function wp_mem_live_session( $request ) {
 		if ( is_wp_error( $next ) ) {
 			return $next;
 		}
+		// Atomically verify ownership and renew the 60s lease immediately before committing
+		// so a slow writer whose lock expired aborts without overwriting a newer revision.
+		$renewed_lock = wp_mem_live_renew_lock( $lock, $lock_value, time() );
+		if ( false === $renewed_lock ) {
+			return new WP_Error( 'wp_mem_busy', __( 'Another edit is saving. Retry shortly.', 'wp-mem' ), array( 'status' => 503 ) );
+		}
+		$lock_value = $renewed_lock;
 		// Client values are strictly entity- and shortcode-escaped; only existing
 		// server-saved block wrappers remain. Keep KSES from stripping untouched
 		// structured blocks when a page-scoped guest editor saves text.
@@ -1481,13 +1667,20 @@ function wp_mem_live_session( $request ) {
 		if ( is_wp_error( $saved ) ) {
 			return $saved;
 		}
-		$seen[] = $ack;
+		if ( function_exists( 'wp_cache_delete' ) ) {
+			wp_cache_delete( $id, 'post_meta' );
+		}
+		$fresh_seen = get_post_meta( $id, '_wp_mem_live_acks', true );
+		$seen       = is_array( $fresh_seen ) ? $fresh_seen : array();
+		if ( ! in_array( $ack, $seen, true ) ) {
+			$seen[] = $ack;
+		}
 		update_post_meta( $id, '_wp_mem_live_acks', array_slice( $seen, -100 ) );
 		update_post_meta( $id, '_edit_last', get_current_user_id() );
 		clean_post_cache( $id );
 		return wp_mem_live_snapshot( get_post( $id ), true );
 	} finally {
-		delete_option( $lock );
+		wp_mem_live_release_lock( $lock, $lock_value );
 	}
 }
 
