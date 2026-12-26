@@ -432,6 +432,7 @@ function wp_mem_workspace_export_filter_metadata( array $meta ): array {
 		'_wp_mem_explicit_public'  => true,
 		'_wp_mem_visibility'       => true,
 		'_wp_mem_title_column'     => true,
+		'_wp_mem_wiki_home'        => true,
 		'_wp_mem_wiki_root'        => true,
 		'_wp_mem_wiki_verified_at' => true,
 		'_wp_mem_wiki_verified_by' => true,

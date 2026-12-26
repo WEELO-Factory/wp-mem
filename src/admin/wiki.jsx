@@ -3,13 +3,13 @@ import { Button, Card, CardBody, CardHeader, Flex, Notice, SelectControl, TextCo
 import { page as pageIcon } from '@wordpress/icons';
 import { Loading, post, useResource, useWorkspace } from './ui.jsx';
 import {
-    WIKI_SECTIONS,
     canConfigureWikiRoot,
     wikiEmptyNotice,
     wikiNoteLabel,
     wikiReviewedSummary,
     wikiStatusLabel,
 } from './wiki.mjs';
+import { visibleWikiSections, wikiHomeOptions } from './wiki-home.mjs';
 
 function WikiRow({ item, busy, note, onNoteChange, onReview, onOpen }) {
     return (
@@ -68,9 +68,13 @@ function WikiRow({ item, busy, note, onNoteChange, onReview, onOpen }) {
 
 export function Wiki() {
     const { app, tree, revision, open } = useWorkspace();
-    const index = useResource('/wiki/index', revision);
+    const [activeHomeId, setActiveHomeId] = useState(0);
+    const index = useResource(
+        activeHomeId > 0 ? `/wiki/index?root_page_id=${activeHomeId}` : '/wiki/index',
+        revision
+    );
     const [notes, setNotes] = useState({});
-    const [selectedRoot, setSelectedRoot] = useState('0');
+    const [rootDraft, setRootDraft] = useState(null);
     const [busyKey, setBusyKey] = useState('');
     const [feedback, setFeedback] = useState('');
     const containerRef = useRef();
@@ -81,10 +85,9 @@ export function Wiki() {
 
     useEffect(() => {
         if (!data) return;
-        setSelectedRoot(String(data.rootPageId || 0));
         setNotes((prev) => {
             const next = { ...prev };
-            for (const { key } of WIKI_SECTIONS) {
+            for (const { key } of visibleWikiSections(data)) {
                 for (const item of data.sections?.[key] || []) {
                     if (!(item.id in next)) {
                         next[item.id] = item.reviewNote || '';
@@ -118,6 +121,10 @@ export function Wiki() {
     }
 
     const empty = wikiEmptyNotice(data, open);
+    const sections = visibleWikiSections(data);
+    const homeChoices = wikiHomeOptions(data.homes);
+    const selectedRoot = rootDraft ?? String(data.configuredRootPageId || 0);
+    const nestedHomes = Array.isArray(data.nestedHomes) ? data.nestedHomes : [];
     const pages = (tree.data?.pages || []).filter((item) => item.postType !== 'post');
     const rootOptions = [
         { label: '— Select root page —', value: '0' },
@@ -132,7 +139,10 @@ export function Wiki() {
         setFeedback('');
         pendingFocusRef.current = { kind: 'root' };
         try {
-            const result = await post(app, '/wiki/root', { root_page_id: Number(selectedRoot || 0) });
+            const nextRootId = Number(selectedRoot || 0);
+            const result = await post(app, '/wiki/root', { root_page_id: nextRootId });
+            setRootDraft(null);
+            setActiveHomeId(0);
             if (result?.index) {
                 index.update(() => result.index);
             }
@@ -157,7 +167,7 @@ export function Wiki() {
             if (result?.index) {
                 index.update(() => result.index);
                 const nextNotes = { ...notes };
-                for (const { key } of WIKI_SECTIONS) {
+                for (const { key } of visibleWikiSections(result.index)) {
                     for (const entry of result.index.sections?.[key] || []) {
                         if (entry.id === pageId) {
                             nextNotes[pageId] = entry.reviewNote || '';
@@ -187,13 +197,31 @@ export function Wiki() {
                     {feedback}
                 </p>
 
+                {homeChoices.length > 1 && (
+                    <Flex justify="flex-start" align="flex-end" wrap gap={2} data-wp-mem-wiki-home-switcher="">
+                        <SelectControl
+                            label="Wiki home"
+                            value={String(data.rootPageId || activeHomeId || 0)}
+                            options={homeChoices}
+                            onChange={(value) => setActiveHomeId(Number(value || 0))}
+                            __next40pxDefaultSize
+                            __nextHasNoMarginBottom
+                        />
+                        {Number(data.rootPageId || 0) > 0 && (
+                            <Button variant="link" onClick={() => app.go('read', data.rootPageId)}>
+                                Open wiki home
+                            </Button>
+                        )}
+                    </Flex>
+                )}
+
                 {canConfigureRoot && (
                     <Flex justify="flex-start" align="flex-end" wrap gap={2} data-wp-mem-wiki-root-form="">
                         <SelectControl
                             label="Wiki root page"
                             value={selectedRoot}
                             options={rootOptions}
-                            onChange={setSelectedRoot}
+                            onChange={setRootDraft}
                             disabled={busyKey === 'root'}
                             __next40pxDefaultSize
                             __nextHasNoMarginBottom
@@ -233,7 +261,30 @@ export function Wiki() {
                     </Notice>
                 )}
 
-                {WIKI_SECTIONS.map(({ key, label }) => {
+                {nestedHomes.length > 0 && (
+                    <Card data-wp-mem-wiki-nested-homes="">
+                        <CardHeader>
+                            <h2>Nested wikis</h2>
+                        </CardHeader>
+                        <CardBody>
+                            <Flex direction="column" expanded={false} gap={2} align="stretch">
+                                {nestedHomes.map((nested) => (
+                                    <div key={nested.id} data-wp-mem-wiki-nested-home={String(nested.id)}>
+                                        <Button
+                                            variant="link"
+                                            icon={pageIcon}
+                                            onClick={() => app.go('read', nested.id)}
+                                        >
+                                            {nested.title || '(Untitled)'}
+                                        </Button>
+                                    </div>
+                                ))}
+                            </Flex>
+                        </CardBody>
+                    </Card>
+                )}
+
+                {sections.map(({ key, label }) => {
                     const items = data.sections?.[key] || [];
                     return (
                         <Card key={key} data-wp-mem-wiki-section={key}>

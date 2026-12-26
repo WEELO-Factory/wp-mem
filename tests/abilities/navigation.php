@@ -1832,6 +1832,7 @@ wp_set_current_user( 3 );
 $rest_pw_root = wp_mem_mcp_request( 'GET', '/wiki/index' );
 mcp_assert( is_array( $rest_pw_root ) && 0 === (int) ( $rest_pw_root['rootPageId'] ?? -1 ) && array_key_exists( 'rootTitle', $rest_pw_root ) && null === $rest_pw_root['rootTitle'] && 0 === (int) ( $rest_pw_root['totalPages'] ?? -1 ), '#38 REST wiki index hides password-protected root ID and entries from reader' );
 $mcp_pw_root = mcp_call( 'get-wiki-index' );
+mcp_assert( 0 === $mcp_pw_root['configuredRootPageId'], '#38 the saved wiki root ID stays hidden when password locked' );
 mcp_assert( 0 === $mcp_pw_root['rootPageId'] && null === $mcp_pw_root['rootTitle'] && 0 === $mcp_pw_root['totalPages'], '#38 MCP wiki index hides password-protected root ID and entries from reader' );
 $pw_root_empty_search = mcp_call( 'search-workspace', array( 'q' => 'unmatched457pw' ) );
 mcp_assert( ! in_array( 'browse-wiki', array_column( $pw_root_empty_search['recovery']['suggestions'], 'id' ), true ), '#457 empty search omits browse-wiki when wiki root is password-protected' );
@@ -2070,7 +2071,7 @@ $view_only_by_id = array_column( $view_only_help['topics'], null, 'id' );
 mcp_assert( false === $view_only_help['permissions']['canShareCurrent'] && false === $view_only_help['permissions']['canDiscussCurrent'], '#39 view-only page reports no share/discuss controls for reader' );
 mcp_assert( 'Exports and recovery' === $view_only_by_id['imports']['title'] && ! str_contains( implode( ' ', $view_only_by_id['imports']['steps'] ), 'Import' ), '#39 reader imports topic omits Import instructions' );
 mcp_assert( ! str_contains( implode( ' ', $view_only_by_id['sharing']['steps'] ), 'Discuss' ) && ! str_contains( implode( ' ', $view_only_by_id['sharing']['steps'] ), 'use Share' ), '#39 view-only sharing topic omits absent Share and Discuss actions' );
-mcp_assert( array( 'wp-mem/get-wiki-index' ) === $view_only_by_id['wiki']['abilities'], '#39 reader wiki topic lists only read ability' );
+mcp_assert( array( 'wp-mem/list-wiki-homes', 'wp-mem/get-wiki-index' ) === $view_only_by_id['wiki']['abilities'], '#39 reader wiki topic lists only read abilities' );
 mcp_denied( 'get-workspace-help', array( 'pageId' => $secret_id ), 403 );
 $nav_revoke( $view_only_page_id, $view_only_grant );
 

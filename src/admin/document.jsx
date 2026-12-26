@@ -43,6 +43,8 @@ import { useResharingSummary } from './sharing.jsx';
 import { ResharingStatus } from './resharing.jsx';
 import { NewPageAudienceBar } from './initial-access.jsx';
 import { wikiNoteLabel, wikiReviewedSummary, wikiStatusLabel } from './wiki.mjs';
+import { shouldShowWikiStatusBar } from './wiki-home.mjs';
+import { WikiHomeIndex, WikiHomeToggle } from './wiki-home.jsx';
 
 function Find({ target, inputRef, contentVersion, close }) {
     const [q, set] = useState('');
@@ -124,7 +126,7 @@ function WikiStatusBar({ page }) {
         }
     }, [wiki, busy]);
 
-    if (!wiki) {
+    if (!shouldShowWikiStatusBar(wiki)) {
         return null;
     }
 
@@ -176,6 +178,11 @@ function WikiStatusBar({ page }) {
                             {wikiReviewedSummary(wiki)}
                             {wiki.reviewNote ? ` · ${wiki.reviewNote}` : ''}
                         </span>
+                    )}
+                    {wiki.rootPageId > 0 && !wiki.isRoot && wiki.rootTitle && (
+                        <Button variant="link" onClick={() => app.go('read', wiki.rootPageId)}>
+                            {wiki.rootTitle}
+                        </Button>
                     )}
                     {(wiki.rootPageId > 0 || wiki.isRoot || wiki.inWiki) && (
                         <Button variant="link" onClick={() => app.go('wiki')}>
@@ -386,6 +393,7 @@ function Reader({ page }) {
                             openFind(event.currentTarget, event.detail > 0 ? pre : null);
                         }}
                     />
+                    <WikiHomeToggle page={page} />
                     {app.config.canCreate && page.postType === 'page' && (
                         <Button variant="secondary" onClick={() => app.go('new', page.id)}>
                             New subpage
@@ -530,7 +538,8 @@ function Reader({ page }) {
                 createPortal(<CodeBlockBar wrapper={item.wrapper} code={item.code} />, item.bar, item.key)
             )}
             <EmbeddedDatabases elements={embeds} pageId={page.id} canEditPage={Boolean(page.canEdit)} />
-            {page.children?.length > 0 && (
+            <WikiHomeIndex page={page} />
+            {!page.wiki?.isHome && page.children?.length > 0 && (
                 <section>
                     <h2>Subpages</h2>
                     {page.children.map((child) => (

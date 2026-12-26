@@ -214,10 +214,31 @@
             needsEl.textContent = String((indexData.countsByStatus && indexData.countsByStatus.needs_review) || 0);
         }
 
-        ['guides', 'policies', 'decisions'].forEach(function (sectionKey) {
+        const nestedSection = indexRoot.querySelector('[data-wp-mem-wiki-nested-homes]');
+        if (nestedSection) {
+            const homes = indexData.nestedHomes || [];
+            const list = nestedSection.querySelector('ul');
+            list.replaceChildren();
+            for (const home of homes) {
+                const item = document.createElement('li');
+                item.setAttribute('data-wp-mem-wiki-nested-home', String(home.id));
+                const link = document.createElement('a');
+                link.href = home.url || '#';
+                const title = document.createElement('strong');
+                title.textContent = home.title;
+                link.appendChild(title);
+                item.appendChild(link);
+                list.appendChild(item);
+            }
+            nestedSection.hidden = homes.length === 0;
+        }
+
+        ['guides', 'policies', 'decisions', 'uncategorized'].forEach(function (sectionKey) {
             const sectionEl = indexRoot.querySelector('[data-wp-mem-wiki-section="' + sectionKey + '"]');
             if (sectionEl && indexData.sections) {
-                renderSectionItems(sectionEl, indexData.sections[sectionKey] || []);
+                const items = indexData.sections[sectionKey] || [];
+                sectionEl.hidden = sectionKey === 'uncategorized' && !indexData.includeUncategorized && !items.length;
+                renderSectionItems(sectionEl, items);
             }
         });
 
@@ -254,6 +275,46 @@
     }
 
     document.addEventListener('click', async function (event) {
+        const homeButton = event.target && event.target.closest('[data-wp-mem-wiki-home-action]');
+        if (homeButton) {
+            const action = homeButton.getAttribute('data-wp-mem-wiki-home-action');
+            const pageId = Number(homeButton.getAttribute('data-page-id'));
+            if (!pageId || (action !== 'enable' && action !== 'disable')) {
+                return;
+            }
+
+            event.preventDefault();
+            const metaBox = homeButton.closest('[data-wp-mem-wiki-metabox]');
+            const enable = action === 'enable';
+            homeButton.disabled = true;
+            try {
+                const result = await postJson(config.restBase + '/pages/' + pageId + '/home', { enabled: enable });
+                const isHome = Boolean(result && result.isHome);
+                homeButton.setAttribute('data-wp-mem-wiki-home-action', isHome ? 'disable' : 'enable');
+                homeButton.textContent = isHome
+                    ? i18n.undoWiki || 'Undo wiki'
+                    : i18n.turnIntoWiki || 'Turn into wiki';
+                const checkbox = metaBox ? metaBox.querySelector('#wp-mem-wiki-home') : null;
+                if (checkbox) {
+                    checkbox.checked = isHome;
+                }
+                setFeedback(
+                    metaBox,
+                    isHome
+                        ? i18n.homeEnabled || 'Turned into a wiki.'
+                        : i18n.homeDisabled || 'Wiki mode removed.',
+                );
+            } catch (err) {
+                setFeedback(metaBox, err.message || i18n.error || 'Could not update wiki mode.');
+            } finally {
+                homeButton.disabled = false;
+                if (homeButton.isConnected && typeof homeButton.focus === 'function') {
+                    homeButton.focus();
+                }
+            }
+            return;
+        }
+
         const button = event.target && event.target.closest('[data-wp-mem-wiki-action]');
         if (!button) {
             return;

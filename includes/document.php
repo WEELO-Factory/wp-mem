@@ -1271,10 +1271,10 @@ function wp_mem_document_build_payload( $post ) {
 
 	$children      = wp_mem_document_get_children( $post );
 	$related_pages = wp_mem_document_get_related_pages( $post, $children );
+	$rendered_doc  = wp_mem_document_render_with_previews( $post );
 	$wiki_context  = 'page' === $post->post_type && class_exists( 'WP_Mem_Feature_38_Wiki' )
-		? WP_Mem_Feature_38_Wiki::get_page_review_context( $post )
+		? WP_Mem_Feature_38_Wiki::get_page_review_context( $post, 0, $rendered_doc['html'] )
 		: null;
-	$rendered_doc = wp_mem_document_render_with_previews( $post );
 
 	$payload = array(
 		'id'                => (int) $post->ID,

@@ -185,28 +185,54 @@ function wp_mem_mcp_navigation_schema( string $kind ): array {
 				array( 'id', 'title', 'url', 'editUrl', 'path', 'wikiCategory', 'reviewStatus', 'reviewedBy', 'reviewedByName', 'reviewedAt', 'reviewNote', 'canReview' )
 			);
 
+		case 'wiki_home_summary':
+			return wp_mem_mcp_object(
+				array(
+					'id'    => wp_mem_mcp_id( 'Readable wiki home page ID.' ),
+					'title' => wp_mem_mcp_string( 'Readable wiki home page title.' ),
+				),
+				array( 'id', 'title' )
+			);
+
+		case 'wiki_nested_home':
+			return wp_mem_mcp_object(
+				array(
+					'id'    => wp_mem_mcp_id( 'Readable nested wiki home page ID.' ),
+					'title' => wp_mem_mcp_string( 'Readable nested wiki home title.' ),
+					'url'   => wp_mem_mcp_string( 'Permalink URL.' ),
+					'path'  => wp_mem_mcp_list( wp_mem_mcp_string( 'Readable ancestor title.' ) ),
+				),
+				array( 'id', 'title', 'url', 'path' )
+			);
+
 		case 'wiki_index':
 			$entry = wp_mem_mcp_navigation_schema( 'wiki_entry' );
 			return wp_mem_mcp_object(
 				array(
-					'rootPageId'     => array( 'type' => 'integer', 'minimum' => 0, 'description' => 'Accessible wiki root page ID, or 0 if unset or inaccessible.' ),
-					'rootTitle'      => array( 'type' => array( 'string', 'null' ), 'description' => 'Accessible wiki root title, or null.' ),
-					'totalPages'     => array( 'type' => 'integer', 'minimum' => 0, 'description' => 'Count of readable categorized pages matching the query.' ),
-					'countsByStatus' => wp_mem_mcp_object(
+					'rootPageId'           => array( 'type' => 'integer', 'minimum' => 0, 'description' => 'Accessible wiki home/root page ID, or 0 if unset or inaccessible.' ),
+					'configuredRootPageId' => array( 'type' => 'integer', 'minimum' => 0, 'description' => 'Saved site root, or 0 if unset or inaccessible. Browsing another home leaves this setting unchanged.' ),
+					'rootTitle'            => array( 'type' => array( 'string', 'null' ), 'description' => 'Accessible wiki home/root title, or null.' ),
+					'isExplicitHome'       => array( 'type' => 'boolean', 'description' => 'True when this home is explicitly enabled via _wp_mem_wiki_home.' ),
+					'includeUncategorized' => array( 'type' => 'boolean', 'description' => 'True when readable uncategorized descendants are automatically included.' ),
+					'totalPages'           => array( 'type' => 'integer', 'minimum' => 0, 'description' => 'Count of readable listed pages matching the query.' ),
+					'countsByStatus'       => wp_mem_mcp_object(
 						array(
 							'verified'     => array( 'type' => 'integer', 'minimum' => 0 ),
 							'needs_review' => array( 'type' => 'integer', 'minimum' => 0 ),
 						),
 						array( 'verified', 'needs_review' )
 					),
-					'sections'       => wp_mem_mcp_object(
+					'sections'             => wp_mem_mcp_object(
 						array(
-							'guides'    => wp_mem_mcp_list( $entry ),
-							'policies'  => wp_mem_mcp_list( $entry ),
-							'decisions' => wp_mem_mcp_list( $entry ),
+							'guides'        => wp_mem_mcp_list( $entry ),
+							'policies'      => wp_mem_mcp_list( $entry ),
+							'decisions'     => wp_mem_mcp_list( $entry ),
+							'uncategorized' => wp_mem_mcp_list( $entry ),
 						),
 						array( 'guides', 'policies', 'decisions' )
 					),
+					'nestedHomes'          => wp_mem_mcp_list( wp_mem_mcp_navigation_schema( 'wiki_nested_home' ) ),
+					'homes'                => wp_mem_mcp_list( wp_mem_mcp_navigation_schema( 'wiki_home_summary' ) ),
 				),
 				array( 'rootPageId', 'rootTitle', 'totalPages', 'countsByStatus', 'sections' )
 			);
@@ -933,7 +959,32 @@ function wp_mem_mcp_navigation_filter_wiki_index( array $index, array $filters =
 	$category      = isset( $filters['category'] ) ? (string) $filters['category'] : 'all';
 	$review_status = isset( $filters['reviewStatus'] ) ? (string) $filters['reviewStatus'] : 'all';
 
-	// Do not disclose the ID of an inaccessible configured root page.
+	$raw_homes  = isset( $index['homes'] ) && is_array( $index['homes'] ) ? $index['homes'] : array();
+	$safe_homes = array();
+	foreach ( $raw_homes as $home ) {
+		if ( ! is_array( $home ) || empty( $home['id'] ) ) {
+			continue;
+		}
+		$hid       = (int) $home['id'];
+		$home_post = get_post( $hid );
+		if ( ! ( $home_post instanceof WP_Post ) || wp_mem_tree_is_record( $hid ) ) {
+			continue;
+		}
+		if ( ! empty( $home_post->post_password ) && ! wp_mem_tree_can_read_page( $home_post, $user_id ) ) {
+			continue;
+		}
+		$safe_homes[] = array(
+			'id'    => $hid,
+			'title' => (string) ( $home['title'] ?? '' ),
+		);
+	}
+
+	$configured_id = (int) ( $index['configuredRootPageId'] ?? 0 );
+	if ( ! in_array( $configured_id, array_column( $safe_homes, 'id' ), true ) ) {
+		$configured_id = 0;
+	}
+
+	// Do not disclose the ID of an inaccessible configured root or wiki home page.
 	$root_id    = isset( $index['rootPageId'] ) ? (int) $index['rootPageId'] : 0;
 	$root_title = $index['rootTitle'] ?? null;
 	if ( null === $root_title ) {
@@ -942,33 +993,41 @@ function wp_mem_mcp_navigation_filter_wiki_index( array $index, array $filters =
 		$root_post = get_post( $root_id );
 		if ( ! ( $root_post instanceof WP_Post ) || ( ! empty( $root_post->post_password ) && ! wp_mem_tree_can_read_page( $root_post, $user_id ) ) ) {
 			return array(
-				'rootPageId'     => 0,
-				'rootTitle'      => null,
-				'totalPages'     => 0,
-				'countsByStatus' => array(
+				'rootPageId'           => 0,
+				'configuredRootPageId' => $configured_id,
+				'rootTitle'            => null,
+				'isExplicitHome'       => false,
+				'includeUncategorized' => false,
+				'totalPages'           => 0,
+				'countsByStatus'       => array(
 					'verified'     => 0,
 					'needs_review' => 0,
 				),
-				'sections'       => array(
-					'guides'    => array(),
-					'policies'  => array(),
-					'decisions' => array(),
+				'sections'             => array(
+					'guides'        => array(),
+					'policies'      => array(),
+					'decisions'     => array(),
+					'uncategorized' => array(),
 				),
+				'nestedHomes'          => array(),
+				'homes'                => $safe_homes,
 			);
 		}
 	}
 
 	$category_to_section = array(
-		'guide'    => 'guides',
-		'policy'   => 'policies',
-		'decision' => 'decisions',
+		'guide'         => 'guides',
+		'policy'        => 'policies',
+		'decision'      => 'decisions',
+		'uncategorized' => 'uncategorized',
 	);
 
 	$raw_sections = isset( $index['sections'] ) && is_array( $index['sections'] ) ? $index['sections'] : array();
 	$out_sections = array(
-		'guides'    => array(),
-		'policies'  => array(),
-		'decisions' => array(),
+		'guides'        => array(),
+		'policies'      => array(),
+		'decisions'     => array(),
+		'uncategorized' => array(),
 	);
 	$counts       = array(
 		'verified'     => 0,
@@ -976,7 +1035,7 @@ function wp_mem_mcp_navigation_filter_wiki_index( array $index, array $filters =
 	);
 	$total        = 0;
 
-	foreach ( array( 'guides', 'policies', 'decisions' ) as $section_key ) {
+	foreach ( array( 'guides', 'policies', 'decisions', 'uncategorized' ) as $section_key ) {
 		if ( 'all' !== $category && ( $category_to_section[ $category ] ?? '' ) !== $section_key ) {
 			continue;
 		}
@@ -1036,12 +1095,49 @@ function wp_mem_mcp_navigation_filter_wiki_index( array $index, array $filters =
 		}
 	}
 
+	$raw_nested  = isset( $index['nestedHomes'] ) && is_array( $index['nestedHomes'] ) ? $index['nestedHomes'] : array();
+	$safe_nested = array();
+	foreach ( $raw_nested as $nested ) {
+		if ( ! is_array( $nested ) || empty( $nested['id'] ) ) {
+			continue;
+		}
+		$nid         = (int) $nested['id'];
+		$nested_post = get_post( $nid );
+		if ( ! ( $nested_post instanceof WP_Post ) || wp_mem_tree_is_record( $nid ) ) {
+			continue;
+		}
+		if ( ! empty( $nested_post->post_password ) && ! wp_mem_tree_can_read_page( $nested_post, $user_id ) ) {
+			continue;
+		}
+		if ( '' !== $query ) {
+			$nested_haystack = trim(
+				(string) ( $nested['title'] ?? '' )
+				. ' '
+				. implode( ' / ', is_array( $nested['path'] ?? null ) ? $nested['path'] : array() )
+			);
+			if ( false === wp_mem_commands_stripos( $nested_haystack, $query ) ) {
+				continue;
+			}
+		}
+		$safe_nested[] = array(
+			'id'    => $nid,
+			'title' => (string) ( $nested['title'] ?? '' ),
+			'url'   => (string) ( $nested['url'] ?? '' ),
+			'path'  => is_array( $nested['path'] ?? null ) ? array_values( $nested['path'] ) : array(),
+		);
+	}
+
 	return array(
-		'rootPageId'     => $root_id,
-		'rootTitle'      => $root_title,
-		'totalPages'     => $total,
-		'countsByStatus' => $counts,
-		'sections'       => $out_sections,
+		'rootPageId'           => $root_id,
+		'configuredRootPageId' => $configured_id,
+		'rootTitle'            => $root_title,
+		'isExplicitHome'       => $root_id > 0 && ! empty( $index['isExplicitHome'] ),
+		'includeUncategorized' => $root_id > 0 && ! empty( $index['includeUncategorized'] ),
+		'totalPages'           => $total,
+		'countsByStatus'       => $counts,
+		'sections'             => $out_sections,
+		'nestedHomes'          => $safe_nested,
+		'homes'                => $safe_homes,
 	);
 }
 
@@ -1772,8 +1868,9 @@ function wp_mem_mcp_navigation_get_workspace_help( array $input ): array {
 	}
 	$sharing_abilities[] = 'wp-mem/get-inbox';
 
-	$wiki_abilities = array( 'wp-mem/get-wiki-index' );
+	$wiki_abilities = array( 'wp-mem/list-wiki-homes', 'wp-mem/get-wiki-index' );
 	if ( $perms['canEditPages'] ) {
+		$wiki_abilities[] = 'wp-mem/set-wiki-home';
 		$wiki_abilities[] = 'wp-mem/set-wiki-root';
 		$wiki_abilities[] = 'wp-mem/review-wiki-page';
 	}
@@ -2392,12 +2489,12 @@ wp_mem_mcp_register(
 	'get-wiki-index',
 	array( 38 ),
 	'Get shared team wiki index',
-	'Return the capability-filtered team wiki index grouped into guides, policies, and decisions with readable ancestor paths, review metadata, and counts. Supports optional search query, category, reviewStatus, and rootPageId preview without disclosing inaccessible pages.',
+	'Return the capability-filtered team wiki index grouped into guides, policies, decisions, and (for opted-in wiki homes) uncategorized descendants, along with readable nestedHomes, accessible homes, ancestor paths, review metadata, and counts. Supports optional search query, category, reviewStatus, and rootPageId scoping without disclosing inaccessible pages.',
 	'read',
 	array(
-		'rootPageId'   => wp_mem_mcp_id( 'Optional readable wiki root page ID to inspect without changing the saved root.' ),
+		'rootPageId'   => wp_mem_mcp_id( 'Optional readable wiki home or root page ID to inspect without changing saved settings.' ),
 		'query'        => wp_mem_mcp_string( 'Optional search phrase matching readable wiki titles, paths, notes, or reviewer names.' ),
-		'category'     => wp_mem_mcp_string( 'Optional wiki category filter.', array( 'all', 'guide', 'policy', 'decision' ) ),
+		'category'     => wp_mem_mcp_string( 'Optional wiki category filter.', array( 'all', 'guide', 'policy', 'decision', 'uncategorized' ) ),
 		'reviewStatus' => wp_mem_mcp_string( 'Optional review status filter.', array( 'all', 'verified', 'needs_review', 'unreviewed' ) ),
 	),
 	array(),
