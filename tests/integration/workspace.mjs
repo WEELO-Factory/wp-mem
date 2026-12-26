@@ -76,13 +76,20 @@ w.wpMemWorkspace = new Function(bundle + '\nreturn wpMemWorkspace;')();
 const recentPage = {
     id: 12,
     title: 'Release checklist for the international customer support and operations teams',
-    status: 'draft', hasShares: true,
+    status: 'draft', hasShares: true, isEmptyDraft: false,
     parentId: 0, section: 'shared', canEdit: false,
 };
+const emptyDraftPage = {
+    id: 14,
+    title: 'Workshop delivery follow-up',
+    status: 'draft', hasShares: false, isEmptyDraft: true,
+    parentId: 0, section: 'personal', canEdit: true,
+};
 const pages = [
-    { id: 2, title: 'Plans', status: 'draft', parentId: 0, section: 'personal', canEdit: true },
+    { id: 2, title: 'Plans', status: 'draft', isEmptyDraft: false, parentId: 0, section: 'personal', canEdit: true },
     { id: 9, title: 'Review', parentId: 2, section: 'personal', canEdit: true },
     recentPage,
+    emptyDraftPage,
 ];
 const requests = [],
     failed = [],
@@ -122,8 +129,8 @@ const fetch = async ({ path, method = 'GET', data }) => {
         if (accountHandler) return accountHandler(data);
         return { appearance: data?.appearance || 'system' };
     }
-    if (route === '/tree') return { pages, expanded: [2], pins: [], pinItems: [], recents: [recentPage], lastPageId: 0 };
-    if (route === '/tree/visit') return { recents: [{ id: 9, title: 'Review' }, recentPage] };
+    if (route === '/tree') return { pages, expanded: [2], pins: [], pinItems: [], recents: [recentPage, emptyDraftPage], lastPageId: 0 };
+    if (route === '/tree/visit') return { recents: [{ id: 9, title: 'Review', isEmptyDraft: false }, recentPage, emptyDraftPage] };
     if (route === '/tree/expanded') return { expanded: [2] };
     if (route === '/tree/pin') return { pins: [9], pinItems: [pages[1]] };
     if (route === '/inbox') return { items: [], unread: 0 };
@@ -290,6 +297,28 @@ try {
         assert.equal(row.querySelector('.wm-item-title').textContent, recentPage.title);
         assert.equal(row.textContent, recentPage.title + ' · Shared');
     }
+    const homeCard = (heading) =>
+        [...root.querySelectorAll('#wm-content .components-card')].find(
+            (card) => card.querySelector('.components-card__header strong')?.textContent === heading
+        );
+    const homeRecentEmpty = homeCard('Recently visited').querySelector(`.wm-home-item[data-id="${emptyDraftPage.id}"]`);
+    assert.equal(homeRecentEmpty.title, emptyDraftPage.title);
+    assert.equal(homeRecentEmpty.querySelector('.wm-item-title').textContent, emptyDraftPage.title);
+    assert.equal(homeRecentEmpty.textContent, emptyDraftPage.title + ' · Empty draft · Not shared');
+    const homePagesEmpty = homeCard('Pages').querySelector(`.wm-home-item[data-id="${emptyDraftPage.id}"]`);
+    assert.equal(homePagesEmpty.title, emptyDraftPage.title);
+    assert.equal(homePagesEmpty.querySelector('.wm-item-title').textContent, emptyDraftPage.title);
+    assert.equal(homePagesEmpty.textContent, emptyDraftPage.title + ' · Empty draft');
+    assert.equal(
+        q(`#wm-sidebar [data-wm-action="read-${emptyDraftPage.id}"]`).textContent,
+        emptyDraftPage.title + ' · Not shared',
+        'Narrow sidebar Recent keeps the title legible without repeating Empty draft'
+    );
+    assert.equal(
+        q(`#wm-tree [data-wm-action="tree-open"][data-id="${emptyDraftPage.id}"]`).textContent,
+        emptyDraftPage.title,
+        'Sidebar Personal tree stays title-only'
+    );
     const homeTitle = (id) => q(`#wm-content .components-menu-item__button[data-id="${id}"]`).textContent;
     assert.equal(homeTitle(2), 'Plans', 'Draft badges stay out of Home titles');
     assert.equal(homeTitle(17), 'Projects', 'Record counts stay out of Home titles');

@@ -81,12 +81,12 @@ const destinations = {
     roles: Roles,
 };
 
-function PageRowLabel({ item, recent }) {
-    const { title, suffix } = pageRowParts(item, { recent });
+function PageRowLabel({ item, recent, emptyDraft }) {
+    const { title, suffix } = pageRowParts(item, { recent, emptyDraft });
     return (
         <>
             <Truncate className="wm-item-title" title={title}>{title}</Truncate>
-            {suffix && <span style={{ whiteSpace: 'pre' }}>{suffix}</span>}
+            {suffix && <span style={{ whiteSpace: 'pre', flexShrink: 0 }}>{suffix}</span>}
         </>
     );
 }
@@ -522,10 +522,10 @@ function Home() {
         hour >= 5 && hour < 12 ? 'Good morning' : hour >= 12 && hour < 18 ? 'Good afternoon' : 'Good evening';
     const name = displayName?.trim().split(/\s+/)[0];
     const groups = [
-        ['Recently visited', tree.data?.recents, true],
+        ['Recently visited', tree.data?.recents, { recent: true, emptyDraft: true }],
         ['Favorites', tree.data?.pinItems],
-        ['Pages', tree.data?.pages?.filter((item) => item.postType !== 'post')],
-        ['Posts', tree.data?.pages?.filter((item) => item.postType === 'post')],
+        ['Pages', tree.data?.pages?.filter((item) => item.postType !== 'post'), { emptyDraft: true }],
+        ['Posts', tree.data?.pages?.filter((item) => item.postType === 'post'), { emptyDraft: true }],
         ['Databases', collections.data?.databases],
     ];
     return (
@@ -577,7 +577,7 @@ function Home() {
                     </CardBody>
                 </Card>
             )}
-            {groups.map(([label, items, recent]) => {
+            {groups.map(([label, items, options]) => {
                 const db = label === 'Databases';
                 if (!items?.length) return null;
                 return (
@@ -600,7 +600,7 @@ function Home() {
                                     data-id={item.id}
                                     onClick={() => app.go(db ? 'database' : 'read', item.id)}
                                 >
-                                    <PageRowLabel item={item} recent={recent} />
+                                    <PageRowLabel item={item} {...options} />
                                 </MenuItem>
                             ))}
                         </CardBody>

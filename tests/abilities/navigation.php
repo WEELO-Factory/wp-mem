@@ -327,36 +327,124 @@ mcp_assert( array_slice( $nav_ids( $tree_after_tie['recents'] ), 0, 2 ) === arra
 // Reader isolation + denial on inaccessible page + trash/revoke cleanup.
 $owner_visit = mcp_call( 'record-page-visit', array( 'pageId' => $board_id ) );
 mcp_assert( false === $owner_visit['recents'][0]['hasShares'], '#444 owner sees unshared draft before opening it' );
+mcp_assert( false === $owner_visit['recents'][0]['isEmptyDraft'], '#453 populated draft is not marked empty in record-page-visit' );
 mcp_assert( false === mcp_call( 'get-document', array( 'pageId' => $board_id ) )['hasShares'], '#445 initial draft response reports no shares' );
-$empty_draft = $nav_page( 'Board Deck alternative', '<!-- wp:paragraph --><p></p><!-- /wp:paragraph -->', array( 'post_status' => 'draft' ) );
+$empty_draft      = $nav_page( 'Board Deck alternative', '<!-- wp:paragraph --><p></p><!-- /wp:paragraph -->', array( 'post_status' => 'draft' ) );
+$media_only_draft = $nav_page( 'Board Deck diagram', '<img src="/diagram.png" alt="Plan">', array( 'post_status' => 'draft' ) );
+$empty_pub_page   = $nav_page( 'Board Deck published blank', '' );
+$empty_priv_page  = $nav_page( 'Board Deck private blank', '', array( 'post_status' => 'private' ) );
+$secret_att_id    = wp_insert_attachment(
+	array(
+		'post_title'     => 'Restricted diagram',
+		'post_mime_type' => 'image/png',
+		'post_status'    => 'inherit',
+		'post_parent'    => $secret_id,
+	),
+	'restricted-diagram.png',
+	$secret_id
+);
+mcp_assert( ! is_wp_error( $secret_att_id ) && $secret_att_id > 0, '#453/#456 fixture private attachment created' );
+$restricted_media_draft = $nav_page(
+	'Board Deck restricted media',
+	'<!-- wp:image {"id":' . (int) $secret_att_id . '} --><figure class="wp-block-image"><img src="/restricted-diagram.png" alt="Private"/></figure><!-- /wp:image -->',
+	array( 'post_status' => 'draft' )
+);
+
 $drafts = mcp_call( 'search-workspace', array( 'q' => 'Board Deck' ) );
 $empty_flags = array_column( $drafts['results'], 'isEmptyDraft', 'pageId' );
 mcp_assert( $empty_flags[ $empty_draft ] && false === $empty_flags[ $board_id ], '#446 distinguish blank and populated drafts from search results' );
+mcp_assert( false === $empty_flags[ $media_only_draft ] && false === $empty_flags[ $empty_pub_page ] && false === $empty_flags[ $empty_priv_page ], '#446 media-only and non-draft pages stay non-empty in search' );
 
-$board_grant = $nav_grant( $board_id, 3, 'view' );
+// #453 / #456: get-tree pages, sections, and recents match search emptiness logic.
+mcp_call( 'record-page-visit', array( 'pageId' => $empty_pub_page ) );
+mcp_call( 'record-page-visit', array( 'pageId' => $empty_priv_page ) );
+mcp_call( 'record-page-visit', array( 'pageId' => $media_only_draft ) );
+mcp_call( 'record-page-visit', array( 'pageId' => $restricted_media_draft ) );
+$empty_visit = mcp_call( 'record-page-visit', array( 'pageId' => $empty_draft ) );
+mcp_assert( true === $empty_visit['recents'][0]['isEmptyDraft'] && false === $empty_visit['recents'][0]['hasShares'], '#453 record-page-visit marks empty draft with sharing status' );
+$owner_tree = mcp_call( 'get-tree' );
+$owner_page_empty = array_column( $owner_tree['pages'], 'isEmptyDraft', 'id' );
+$owner_personal_empty = array_column( $owner_tree['sections']['personal'], 'isEmptyDraft', 'id' );
+$owner_recent_empty = array_column( $owner_tree['recents'], 'isEmptyDraft', 'id' );
+mcp_assert(
+	true === $owner_page_empty[ $empty_draft ]
+	&& true === $owner_personal_empty[ $empty_draft ]
+	&& false === $owner_page_empty[ $board_id ]
+	&& false === $owner_page_empty[ $media_only_draft ]
+	&& false === $owner_page_empty[ $restricted_media_draft ]
+	&& false === $owner_page_empty[ $empty_pub_page ]
+	&& false === $owner_page_empty[ $empty_priv_page ],
+	'#456 get-tree pages and sections mark only genuinely empty drafts'
+);
+mcp_assert(
+	true === $owner_recent_empty[ $empty_draft ]
+	&& false === $owner_recent_empty[ $board_id ]
+	&& false === $owner_recent_empty[ $media_only_draft ]
+	&& false === $owner_recent_empty[ $restricted_media_draft ]
+	&& false === $owner_recent_empty[ $empty_pub_page ]
+	&& false === $owner_recent_empty[ $empty_priv_page ],
+	'#453 get-tree recents mark only genuinely empty drafts'
+);
+// Re-visit $board_id so it stays at index 0 for the #444 sharing assertions below.
+mcp_call( 'record-page-visit', array( 'pageId' => $board_id ) );
+
+$board_grant            = $nav_grant( $board_id, 3, 'view' );
+$restricted_media_grant = $nav_grant( $restricted_media_draft, 3, 'view' );
 mcp_assert( true === mcp_call( 'get-tree' )['recents'][0]['hasShares'], '#444 recent status reflects a new grant without another visit' );
 wp_set_current_user( 3 );
 mcp_denied( 'record-page-visit', array( 'pageId' => $secret_id ), 403 );
+mcp_denied( 'record-page-visit', array( 'pageId' => $empty_draft ), 403 );
 $reader_empty_recents = mcp_call( 'get-tree' );
 mcp_assert( empty( $reader_empty_recents['recents'] ) && 0 === $reader_empty_recents['lastPageId'], '#32 reader starts with empty recents' );
+mcp_assert( ! in_array( $empty_draft, $nav_ids( $reader_empty_recents['pages'] ), true ), '#456 unshared empty draft omitted from reader get-tree' );
+$reader_page_empty = array_column( $reader_empty_recents['pages'], 'isEmptyDraft', 'id' );
+mcp_assert(
+	true === ( $reader_page_empty[ $restricted_media_draft ] ?? null )
+	&& false === ( $reader_page_empty[ $board_id ] ?? null )
+	&& false === ( $reader_page_empty[ $empty_pub_page ] ?? null ),
+	'#456 viewer-filtered block check marks restricted-attachment-only draft empty for reader without leaking attachment'
+);
 
 mcp_call( 'record-page-visit', array( 'pageId' => $handbook_id ) );
 mcp_call( 'record-page-visit', array( 'pageId' => $temp_id ) );
+$reader_restricted_visit = mcp_call( 'record-page-visit', array( 'pageId' => $restricted_media_draft ) );
+mcp_assert( true === $reader_restricted_visit['recents'][0]['isEmptyDraft'] && true === $reader_restricted_visit['recents'][0]['hasShares'], '#453 reader record-page-visit marks restricted-attachment-only draft empty and shared' );
 $rv = mcp_call( 'record-page-visit', array( 'pageId' => $board_id ) );
-mcp_assert( $nav_ids( $rv['recents'] ) === array( $board_id, $temp_id, $handbook_id ), '#32 reader recents ordered newest-first' );
+mcp_assert( $nav_ids( $rv['recents'] ) === array( $board_id, $restricted_media_draft, $temp_id, $handbook_id ), '#32 reader recents ordered newest-first' );
 mcp_assert( empty( mcp_call( 'get-inbox' )['items'] ), '#442 reader has an empty Inbox' );
 $recent = mcp_call( 'get-tree' )['recents'][0];
 mcp_assert( $rv['recents'][0]['title'] === $board_title && $recent['title'] === $board_title, '#447/#448 visits and tree retain the full title independently of sharing' );
+mcp_assert( false === $rv['recents'][0]['isEmptyDraft'] && false === $recent['isEmptyDraft'], '#453 populated shared draft stays non-empty for reader' );
 $resumed = mcp_call( 'get-document', array( 'pageId' => $recent['id'] ) );
 mcp_assert( $board_id === $resumed['id'] && $recent['hasShares'] && $resumed['hasShares'] && ! $resumed['canEdit'], '#442/#443/#445 resume the shared draft with read-only access' );
 $visible_drafts = mcp_call( 'search-workspace', array( 'q' => 'Board Deck' ) );
-mcp_assert( array( $board_id ) === $nav_ids( $visible_drafts['results'], 'pageId' ), '#446 inaccessible empty draft omitted' );
+mcp_assert( in_array( $board_id, $nav_ids( $visible_drafts['results'], 'pageId' ), true ) && ! in_array( $empty_draft, $nav_ids( $visible_drafts['results'], 'pageId' ), true ), '#446 inaccessible empty draft omitted' );
 
+// Share empty draft with reader -> appears as empty in both pages and recents, then vanishes on revoke.
+$empty_draft_grant = $nav_grant( $empty_draft, 3, 'view' );
+$reader_empty_visit = mcp_call( 'record-page-visit', array( 'pageId' => $empty_draft ) );
+mcp_assert( true === $reader_empty_visit['recents'][0]['isEmptyDraft'] && true === $reader_empty_visit['recents'][0]['hasShares'], '#453 granted empty draft exposes isEmptyDraft and hasShares' );
+$reader_tree_with_empty = mcp_call( 'get-tree' );
+mcp_assert( true === array_column( $reader_tree_with_empty['pages'], 'isEmptyDraft', 'id' )[ $empty_draft ], '#456 granted empty draft exposes isEmptyDraft in get-tree pages' );
+mcp_assert( true === array_column( $reader_tree_with_empty['recents'], 'isEmptyDraft', 'id' )[ $empty_draft ], '#453 granted empty draft exposes isEmptyDraft in get-tree recents' );
+
+$nav_revoke( $empty_draft, $empty_draft_grant );
+$nav_revoke( $restricted_media_draft, $restricted_media_grant );
 $nav_revoke( $board_id, $board_grant );
 mcp_denied( 'get-document', array( 'pageId' => $board_id ), 403 );
 wp_set_current_user( 1 );
 mcp_assert( false === mcp_call( 'get-tree' )['recents'][0]['hasShares'], '#444 last revoked grant returns draft to unshared' );
+// Populating the empty draft clears isEmptyDraft in both pages and recents without another visit.
+wp_update_post( array( 'ID' => $empty_draft, 'post_content' => '<!-- wp:paragraph --><p>Added instructions.</p><!-- /wp:paragraph -->' ) );
+$tree_after_fill = mcp_call( 'get-tree' );
+mcp_assert( false === array_column( $tree_after_fill['pages'], 'isEmptyDraft', 'id' )[ $empty_draft ], '#456 populating draft clears isEmptyDraft in get-tree pages' );
+mcp_assert( false === array_column( $tree_after_fill['recents'], 'isEmptyDraft', 'id' )[ $empty_draft ], '#453 populating draft clears isEmptyDraft in get-tree recents' );
 wp_trash_post( $temp_id );
+wp_trash_post( $empty_pub_page );
+wp_trash_post( $empty_priv_page );
+wp_trash_post( $media_only_draft );
+wp_trash_post( $restricted_media_draft );
+wp_trash_post( $empty_draft );
 
 wp_set_current_user( 3 );
 $reader_recents_after = mcp_call( 'get-tree' );

@@ -688,10 +688,15 @@ test('#31 pinned pages and posts keep their wp-admin icons in every sidebar list
     ]) {
         const glyph = adminIcon(icon);
         await expect(nav.getByRole('button', { name: 'New ' + type, exact: true }).locator(glyph)).toBeVisible();
-        // Only the recent copy of the draft includes its sharing status.
-        const names = type === 'post' ? [[title, 2], [title + ' · Not shared', 1]] : [[title, 3]];
-        for (const [name, count] of names) {
+        // Sidebar Recent shows sharing status only; Home Posts and Recently visited also mark empty drafts.
+        const navNames = type === 'post' ? [[title, 2], [title + ' · Not shared', 1]] : [[title, 3]];
+        const homeNames = type === 'post'
+            ? [[title, 1], [title + ' · Empty draft', 1], [title + ' · Empty draft · Not shared', 1]]
+            : [[title, 3]];
+        for (const [name, count] of navNames) {
             await expect(nav.getByRole('button', { name, exact: true }).locator(glyph)).toHaveCount(count);
+        }
+        for (const [name, count] of homeNames) {
             await expect(home.getByRole('menuitem', { name, exact: true }).locator(glyph)).toHaveCount(count);
         }
     }
@@ -1031,8 +1036,10 @@ async function expandRecent(page) {
     await toggle.click();
 }
 
-test('#32 contains long titles in Home and Recent without hiding draft sharing (#447, #448)', async ({ context, site }) => {
+test('#32 contains long titles in Home and Recent without hiding draft sharing or empty draft status (#447, #448, #453, #456)', async ({ context, site }) => {
     const unbroken = 'InternationalProductDevelopmentAndOperationsTeamWeeklyHandoff'.repeat(3);
+    const emptyDraft = 'Agenda and venue delivery handoff notes for the upcoming workshop, including chair contacts ' +
+        'and Monday schedule adjustments before publication';
     const draft = 'Release readiness review and communications plan for the upcoming launch, including escalation paths, ' +
         'contacts for every region and a checklist for handling customer requests during the rollout';
     const titles = [
@@ -1040,32 +1047,41 @@ test('#32 contains long titles in Home and Recent without hiding draft sharing (
         'Partner onboarding checklist and follow-up questions for the next workshop',
         'Roadmap',
         unbroken,
-        'Customer research interviews and recommendations for next quarter',
+        emptyDraft,
         draft,
     ];
     const ids = [];
     for (const title of titles) {
-        ids.push(await site.createPage(title, '', title === draft ? { status: 'draft' } : {}));
+        if (title === emptyDraft) {
+            ids.push(await site.createPage(title, '<!-- wp:paragraph --><p></p><!-- /wp:paragraph -->', { status: 'draft' }));
+        } else if (title === draft) {
+            ids.push(await site.createPage(title, '<p>Rollout instructions.</p>', { status: 'draft' }));
+        } else {
+            ids.push(await site.createPage(title, ''));
+        }
     }
     await site.post('/wp-mem/v1/tree/pin', { pageId: ids[0], pinned: true });
     const database = 'Editorial calendar and assignments across all regional publications';
     await site.post('/wp-mem/v1/databases', { title: database, visibility: 'workspace' });
     const draftLabel = draft + ' · Not shared';
+    const emptyRecentLabel = emptyDraft + ' · Empty draft · Not shared';
+    const emptySidebarLabel = emptyDraft + ' · Not shared';
+    const emptyPagesLabel = emptyDraft + ' · Empty draft';
 
-    async function checkDraft(row) {
-        await expect(row).toHaveAccessibleName(draftLabel);
-        await expect(row).toHaveAttribute('title', draft);
-        const status = row.getByText('· Not shared', { exact: true });
+    async function checkSuffixedRow(row, title, suffix) {
+        await expect(row).toHaveAccessibleName(title + ' ' + suffix);
+        await expect(row).toHaveAttribute('title', title);
+        const status = row.getByText(suffix, { exact: true });
         await expect(status).toBeVisible();
         expect(await status.evaluate(el => el.clientWidth > 0 && el.scrollWidth <= el.clientWidth)).toBe(true);
-        const name = row.getByText(draft, { exact: true });
-        await expect(name).toHaveAttribute('title', draft);
+        const name = row.getByText(title, { exact: true });
+        await expect(name).toHaveAttribute('title', title);
         await expect(name).toHaveCSS('text-overflow', 'ellipsis');
         expect(await name.evaluate(el => el.clientWidth > 0 && el.scrollWidth > el.clientWidth)).toBe(true);
     }
 
     async function checkLayout(compact) {
-        // Each keyboard navigation changes the visit order. Start both layouts with the draft last.
+        // Each keyboard navigation changes the visit order. Start both layouts with the drafts last.
         for (const pageId of ids.toReversed()) await site.post('/wp-mem/v1/tree/visit', { pageId });
         const page = await context.newPage();
         await page.setViewportSize({ width: 1180, height: 840 });
@@ -1074,9 +1090,13 @@ test('#32 contains long titles in Home and Recent without hiding draft sharing (
         const home = page.locator('#wm-content');
         const card = name => home.locator('.components-card').filter({ has: page.getByText(name, { exact: true }) });
         const visited = card('Recently visited').getByRole('menuitem', { name: draftLabel, exact: true });
+        const visitedEmpty = card('Recently visited').getByRole('menuitem', { name: emptyRecentLabel, exact: true });
+        const pagesEmpty = card('Pages').getByRole('menuitem', { name: emptyPagesLabel, exact: true });
         const guide = card('Pages').getByRole('menuitem', { name: unbroken, exact: true });
-        await checkDraft(visited);
-        for (const row of [visited, guide]) {
+        await checkSuffixedRow(visited, draft, '· Not shared');
+        await checkSuffixedRow(visitedEmpty, emptyDraft, '· Empty draft · Not shared');
+        await checkSuffixedRow(pagesEmpty, emptyDraft, '· Empty draft');
+        for (const row of [visited, visitedEmpty, pagesEmpty, guide]) {
             await expect(row).toBeVisible();
             expect(await row.evaluate(el => el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight)).toBe(true);
         }
@@ -1085,8 +1105,8 @@ test('#32 contains long titles in Home and Recent without hiding draft sharing (
         await expandRecent(page);
         const recent = sidebarPanel(page, 'Recent');
         const rows = recent.locator('[data-wm-action^="read-"]');
-        await expect(rows).toHaveText([...titles.slice(0, -1), draftLabel]);
-        await checkDraft(rows.last());
+        await expect(rows).toHaveText([...titles.slice(0, -2), emptySidebarLabel, draftLabel]);
+        await checkSuffixedRow(rows.last(), draft, '· Not shared');
         const sharedHeight = await treeRow(page, titles[0]).evaluate((button) => button.offsetHeight);
         const sizes = await rows.evaluateAll((buttons) => buttons.map((button) => ({
             height: button.offsetHeight,
@@ -1103,7 +1123,7 @@ test('#32 contains long titles in Home and Recent without hiding draft sharing (
 
         for (const [section, title] of [
             ['Recent', titles[0]], ['Recent', unbroken], ['Favorites', titles[0]], ['Shared', titles[0]],
-            ['Personal', draft], ['Databases', database],
+            ['Personal', draft], ['Personal', emptyDraft], ['Databases', database],
         ]) {
             const button = sidebarPanel(page, section).getByRole('button', { name: title, exact: true });
             await expect(button).toHaveAttribute('title', title);
@@ -1173,24 +1193,84 @@ test('#32 tracks visited pages in Recent without duplicates, reopens them, persi
     await expect(sidebarPanel(editorPage, 'Recent').locator('[data-wm-action^="read-"]')).toHaveText(['Q2 Roadmap']);
 });
 
-test('#32 distinguishes unshared drafts from shared handoffs in Recent and Home (#444)', async ({ page, site }) => {
-    const mine = await site.createPage('Planning copy', '', { status: 'draft' });
-    const handoff = await site.createPage('Planning handoff', '', { status: 'draft' });
-    const grant = await site.post(`/wp-mem/v1/sharing/pages/${handoff}/grants`, { user_id: 3, level: 'view' });
-    await site.post('/wp-mem/v1/tree/visit', { pageId: mine });
-    await site.post('/wp-mem/v1/tree/visit', { pageId: handoff });
+test('#32 distinguishes unshared drafts, shared handoffs and empty drafts in Recent and Home (#444, #453, #456)', async ({ page, site }) => {
+    const emptyCopy = await site.createPage('Delivery handoff', '<!-- wp:paragraph --><p></p><!-- /wp:paragraph -->', { status: 'draft' });
+    const populatedHandoff = await site.createPage('Delivery handoff', '<p>Monday chair delivery instructions.</p>', { status: 'draft' });
+    const mediaDraft = await site.createPage('Delivery diagram', '<img src="/diagram.png" alt="Delivery diagram">', { status: 'draft' });
+    const emptyPublished = await site.createPage('Delivery archive', '');
+    const emptyPrivate = await site.createPage('Delivery log', '', { status: 'private' });
+    const deniedEmpty = await site.createPage('Delivery secret', '', { status: 'draft' });
+
+    const handoffGrant = await site.post(`/wp-mem/v1/sharing/pages/${populatedHandoff}/grants`, { user_id: 3, level: 'view' });
+    const emptyGrant = await site.post(`/wp-mem/v1/sharing/pages/${emptyCopy}/grants`, { user_id: 3, level: 'view' });
+    for (const id of [emptyPublished, emptyPrivate, mediaDraft, populatedHandoff, emptyCopy]) {
+        await site.post('/wp-mem/v1/tree/visit', { pageId: id });
+    }
+
     await site.open(page);
     await expandRecent(page);
-    const sidebar = sidebarPanel(page, 'Recent').locator('[data-wm-action^="read-"]');
-    const home = page.locator('#wm-content .components-card').filter({ hasText: 'Recently visited' });
-    const labels = ['Planning handoff · Shared', 'Planning copy · Not shared'];
-    await expect(sidebar).toHaveText(labels);
-    await expect(home.locator('[data-id]')).toHaveText(labels);
-    await site.api('DELETE', `/wp-mem/v1/sharing/pages/${handoff}/grants/${grant.grants[0].id}`);
+    const card = (name) => page.locator('#wm-content .components-card').filter({ has: page.getByText(name, { exact: true }) });
+    const sidebarRecent = sidebarPanel(page, 'Recent').locator('[data-wm-action^="read-"]');
+    const homeRecent = card('Recently visited');
+    const homePages = card('Pages');
+
+    await expect(sidebarRecent).toHaveText([
+        'Delivery handoff · Shared',
+        'Delivery handoff · Shared',
+        'Delivery diagram · Not shared',
+        'Delivery log · Not shared',
+        'Delivery archive',
+    ]);
+    await expect(homeRecent.locator('[data-id]')).toHaveText([
+        'Delivery handoff · Empty draft · Shared',
+        'Delivery handoff · Shared',
+        'Delivery diagram · Not shared',
+        'Delivery log · Not shared',
+        'Delivery archive',
+    ]);
+    await expect(homePages.locator(`[data-id="${emptyCopy}"]`)).toHaveAccessibleName('Delivery handoff · Empty draft');
+    await expect(homeRecent.locator(`[data-id="${emptyCopy}"]`).locator(adminIcon('admin-page'))).toBeVisible();
+    await expect(homePages.locator(`[data-id="${emptyCopy}"]`).locator(adminIcon('admin-page'))).toBeVisible();
+    await expect(homePages.locator(`[data-id="${populatedHandoff}"]`)).toHaveAccessibleName('Delivery handoff');
+    await expect(homePages.locator(`[data-id="${mediaDraft}"]`)).toHaveAccessibleName('Delivery diagram');
+    await expect(homePages.locator(`[data-id="${emptyPrivate}"]`)).toHaveAccessibleName('Delivery log');
+    await expect(homePages.locator(`[data-id="${emptyPublished}"]`)).toHaveAccessibleName('Delivery archive');
+    await expect(homePages.locator(`[data-id="${deniedEmpty}"]`)).toHaveAccessibleName('Delivery secret · Empty draft');
+
+    // Reader sees granted empty and populated drafts accurately and never sees denied empty drafts.
+    const reader = await site.login('reader');
+    await site.open(reader, `read/${populatedHandoff}`);
+    await site.open(reader, `read/${emptyCopy}`);
+    await site.open(reader, 'home');
+    const readerCard = (name) => reader.locator('#wm-content .components-card').filter({ has: reader.getByText(name, { exact: true }) });
+    await expect(readerCard('Recently visited').locator(`[data-id="${emptyCopy}"]`)).toHaveAccessibleName(
+        'Delivery handoff · Empty draft · Shared'
+    );
+    await expect(readerCard('Recently visited').locator(`[data-id="${populatedHandoff}"]`)).toHaveAccessibleName(
+        'Delivery handoff · Shared'
+    );
+    await expect(readerCard('Pages').locator(`[data-id="${emptyCopy}"]`)).toHaveAccessibleName('Delivery handoff · Empty draft');
+    await expect(readerCard('Pages').locator(`[data-id="${populatedHandoff}"]`)).toHaveAccessibleName('Delivery handoff');
+    await expect(reader.locator('body')).not.toContainText('Delivery secret');
+
+    // Revoking grants updates admin sharing status while preserving Empty draft, and hides revoked drafts from reader.
+    await site.api('DELETE', `/wp-mem/v1/sharing/pages/${populatedHandoff}/grants/${handoffGrant.grants[0].id}`);
+    await site.api('DELETE', `/wp-mem/v1/sharing/pages/${emptyCopy}/grants/${emptyGrant.grants[0].id}`);
+    await reloadWorkspace(reader);
+    await expect(reader.locator('body')).not.toContainText('Delivery handoff');
+
     await reloadWorkspace(page);
-    await expect(home.locator(`[data-id="${handoff}"]`)).toHaveText('Planning handoff · Not shared');
-    await home.locator(`[data-id="${mine}"]`).click();
-    await expect(page.locator('article h1')).toHaveText('Planning copy');
+    await expect(homeRecent.locator(`[data-id="${emptyCopy}"]`)).toHaveAccessibleName('Delivery handoff · Empty draft · Not shared');
+    await expect(homeRecent.locator(`[data-id="${populatedHandoff}"]`)).toHaveAccessibleName('Delivery handoff · Not shared');
+    await expect(homePages.locator(`[data-id="${emptyCopy}"]`)).toHaveAccessibleName('Delivery handoff · Empty draft');
+
+    // Opening the empty draft works and populating its body clears the Empty draft indicator on Home.
+    await homePages.locator(`[data-id="${emptyCopy}"]`).click();
+    await expect(page.locator('article h1')).toHaveText('Delivery handoff');
+    await site.post(`/wp/v2/pages/${emptyCopy}`, { content: '<!-- wp:paragraph --><p>Confirmed Monday delivery.</p><!-- /wp:paragraph -->' });
+    await site.open(page, 'home');
+    await expect(homeRecent.locator(`[data-id="${emptyCopy}"]`)).toHaveAccessibleName('Delivery handoff · Not shared');
+    await expect(homePages.locator(`[data-id="${emptyCopy}"]`)).toHaveAccessibleName('Delivery handoff');
 });
 
 test('#32 removes trashed and revoked pages from Recent on reload while keeping readable pages', async ({ site }) => {

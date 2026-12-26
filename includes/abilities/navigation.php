@@ -110,21 +110,22 @@ function wp_mem_mcp_navigation_schema( string $kind ): array {
 		case 'tree_page':
 			return wp_mem_mcp_object(
 				array(
-					'id'        => wp_mem_mcp_id( 'Document post ID.' ),
-					'postType'  => wp_mem_mcp_string( 'WordPress post type.', array( 'page', 'post' ) ),
-					'title'     => wp_mem_mcp_string( 'Plain-text document title.' ),
-					'parent'    => array(
+					'id'           => wp_mem_mcp_id( 'Document post ID.' ),
+					'postType'     => wp_mem_mcp_string( 'WordPress post type.', array( 'page', 'post' ) ),
+					'title'        => wp_mem_mcp_string( 'Plain-text document title.' ),
+					'parent'       => array(
 						'type'        => 'integer',
 						'minimum'     => 0,
 						'description' => 'Readable parent page ID, or 0 for top-level documents.',
 					),
-					'status'    => wp_mem_mcp_string( 'WordPress post status.' ),
-					'section'   => wp_mem_mcp_string( 'Sidebar section for this viewer.', array( 'personal', 'shared' ) ),
-					'canEdit'   => array( 'type' => 'boolean', 'description' => 'Whether the current user can edit this document.' ),
-					'protected' => array( 'type' => 'boolean', 'description' => 'Whether the document has a post password.' ),
-					'menuOrder' => array( 'type' => 'integer', 'description' => 'Sibling sort order.' ),
+					'status'       => wp_mem_mcp_string( 'WordPress post status.' ),
+					'section'      => wp_mem_mcp_string( 'Sidebar section for this viewer.', array( 'personal', 'shared' ) ),
+					'canEdit'      => array( 'type' => 'boolean', 'description' => 'Whether the current user can edit this document.' ),
+					'isEmptyDraft' => array( 'type' => 'boolean', 'description' => 'Whether this is a draft with no visible body content.' ),
+					'protected'    => array( 'type' => 'boolean', 'description' => 'Whether the document has a post password.' ),
+					'menuOrder'    => array( 'type' => 'integer', 'description' => 'Sibling sort order.' ),
 				),
-				array( 'id', 'postType', 'title', 'parent', 'status', 'section', 'canEdit', 'protected', 'menuOrder' )
+				array( 'id', 'postType', 'title', 'parent', 'status', 'section', 'canEdit', 'isEmptyDraft', 'protected', 'menuOrder' )
 			);
 
 		case 'pin_item':
@@ -143,17 +144,18 @@ function wp_mem_mcp_navigation_schema( string $kind ): array {
 		case 'recent_item':
 			return wp_mem_mcp_object(
 				array(
-					'id'        => wp_mem_mcp_id( 'Recently visited document ID.' ),
-					'postType'  => wp_mem_mcp_string( 'WordPress post type.' ),
-					'title'     => wp_mem_mcp_string( 'Plain-text document title.' ),
-					'status'    => wp_mem_mcp_string( 'WordPress post status.' ),
-					'section'   => wp_mem_mcp_string( 'Sidebar section for this viewer.', array( 'personal', 'shared' ) ),
-					'protected' => array( 'type' => 'boolean', 'description' => 'Whether the document has a post password.' ),
-					'visitedAt' => array( 'type' => 'integer', 'minimum' => 0, 'description' => 'Unix timestamp of the last visit.' ),
-					'hasShares' => array( 'type' => 'boolean', 'description' => 'Active sharing grants or links, independent of WordPress roles, publication and resharing policy.' ),
-					'visibility' => wp_mem_mcp_string( 'Selected audience at publication.', array( 'private', 'internal', 'public' ) ),
+					'id'           => wp_mem_mcp_id( 'Recently visited document ID.' ),
+					'postType'     => wp_mem_mcp_string( 'WordPress post type.' ),
+					'title'        => wp_mem_mcp_string( 'Plain-text document title.' ),
+					'status'       => wp_mem_mcp_string( 'WordPress post status.' ),
+					'section'      => wp_mem_mcp_string( 'Sidebar section for this viewer.', array( 'personal', 'shared' ) ),
+					'protected'    => array( 'type' => 'boolean', 'description' => 'Whether the document has a post password.' ),
+					'visitedAt'    => array( 'type' => 'integer', 'minimum' => 0, 'description' => 'Unix timestamp of the last visit.' ),
+					'hasShares'    => array( 'type' => 'boolean', 'description' => 'Active sharing grants or links, independent of WordPress roles, publication and resharing policy.' ),
+					'isEmptyDraft' => array( 'type' => 'boolean', 'description' => 'For pages and posts, whether this is a draft with no visible body content.' ),
+					'visibility'   => wp_mem_mcp_string( 'Selected audience at publication.', array( 'private', 'internal', 'public' ) ),
 				),
-				array( 'id', 'postType', 'title', 'status', 'section', 'protected', 'visitedAt', 'hasShares' )
+				array( 'id', 'postType', 'title', 'status', 'section', 'protected', 'visitedAt', 'hasShares', 'isEmptyDraft' )
 			);
 
 		case 'route':
@@ -2082,7 +2084,7 @@ wp_mem_mcp_register(
 	'get-tree',
 	array( 29, 30, 31, 32 ),
 	'Get workspace navigation tree',
-	'Read the current user’s accessible workspace page hierarchy split into personal and shared sections, along with persisted expanded branch IDs, pinned favorites, recent visits, and lastPageId. Reconciles and omits inaccessible or trashed pages.',
+	'Read the current user’s accessible workspace page hierarchy split into personal and shared sections, along with persisted expanded branch IDs, pinned favorites, recent visits, and lastPageId. Includes isEmptyDraft on pages, posts, and recent visits so agents can distinguish empty drafts from populated or media-only work before opening them. Reconciles and omits inaccessible or trashed pages.',
 	'read',
 	array(
 		'section' => wp_mem_mcp_string( 'Optional sidebar section filter: all, personal, or shared.', array( 'all', 'personal', 'shared' ) ),
@@ -2165,7 +2167,7 @@ wp_mem_mcp_register(
 	'record-page-visit',
 	array( 32 ),
 	'Record a page visit',
-	'Record that the current user visited a readable page, updating their per-user, site-scoped Recent list (deduplicated, newest-first, up to 15 items) and lastPageId.',
+	'Record that the current user visited a readable page, updating their per-user, site-scoped Recent list (deduplicated, newest-first, up to 15 items, including hasShares and isEmptyDraft) and lastPageId.',
 	'set',
 	array(
 		'pageId' => wp_mem_mcp_id( 'Readable page, post, or record ID that was visited.' ),
