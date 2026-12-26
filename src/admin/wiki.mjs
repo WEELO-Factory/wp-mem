@@ -70,6 +70,26 @@ export function visibleWikiShortcuts({ wikiHomes = [], pins = [], current = 0, a
 }
 
 /**
+ * Prefer the same handbook after regrouping. Leave focus alone if another
+ * control already has it by the time the sidebar finishes updating.
+ *
+ * @param {HTMLElement|null} nav Workspace sidebar.
+ * @param {string} key Key of the focused shortcut that was removed.
+ */
+export function wikiShortcutFocusTarget(nav, key) {
+	if (!nav || !key) return null;
+	const { activeElement, body } = nav.ownerDocument;
+	if (activeElement && activeElement !== body) return null;
+	const shortcuts = Array.from(nav.querySelectorAll('[data-wm-wiki-key]'));
+	return (
+		shortcuts.find((button) => button.getAttribute('data-wm-wiki-key') === key) ??
+		shortcuts[0] ??
+		nav.querySelector('[data-wm-action="inbox"]') ??
+		nav.querySelector('[data-wm-action="home"]')
+	);
+}
+
+/**
  * Build deduplicated command-palette entries for readable wiki handbooks (#496).
  *
  * Returns an empty list when no readable handbooks exist so the command palette

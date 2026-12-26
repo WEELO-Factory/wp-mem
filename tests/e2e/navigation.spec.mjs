@@ -4419,9 +4419,14 @@ test('#39 shows readable handbook shortcuts for one and two homes, integrates Fa
     await page.keyboard.press('Escape');
 
     // Pinning Engineering Handbook moves it into Favorites and avoids duplicating the shortcut in .wm-nav.
-    await page.getByRole('button', { name: 'Pin to favorites', exact: true }).click();
+    await engShortcut.focus();
+    const toolbarToggle = page.locator('#wm-toggle');
+    await toolbarToggle.focus();
+    // Trigger the real pin request while keyboard focus stays on a different control.
+    await page.getByRole('button', { name: 'Pin to favorites', exact: true }).evaluate((button) => button.click());
     await expect(sidebarPanel(page, 'Favorites').locator(`[data-wm-action="read-${engHomeId}"]`)).toBeVisible();
     await expect(page.locator(`#wm-sidebar [data-wm-action="wiki-home"][data-wiki-home-id="${engHomeId}"]`)).toHaveCount(0);
+    await expect(toolbarToggle).toBeFocused();
 
     // Unpinning returns the shortcut cleanly to .wm-nav.
     await page.getByRole('button', { name: 'Unpin from favorites', exact: true }).click();
@@ -4501,6 +4506,16 @@ test('#39 shows readable handbook shortcuts for one and two homes, integrates Fa
     await expect(adminMenu.getByRole('menuitem', { name: 'Open Security Handbook' })).toHaveCount(1);
     await adminMenu.getByRole('menuitem', { name: 'Open Security Handbook' }).click();
     await expect(page).toHaveURL(new RegExp(`#/read/${secHomeId}$`));
+
+    // Pinning the other home moves the focused handbook out of the panel and back.
+    await expect(page.locator('#wm-content article h1')).toHaveText('Security Handbook');
+    await engShortcut.focus();
+    await page.getByRole('button', { name: 'Pin to favorites', exact: true }).evaluate((button) => button.click());
+    await expect(page.locator('#wm-sidebar .wm-nav [data-wm-action="wiki-home"]')).toBeVisible();
+    await expect(engShortcut).toBeFocused();
+    await page.getByRole('button', { name: 'Unpin from favorites', exact: true }).evaluate((button) => button.click());
+    await expect(wikisPanel.locator('[data-wm-action="wiki-home"]')).toHaveCount(2);
+    await expect(engShortcut).toBeFocused();
 
     // Restricted reader before grant: sees only Platform Handbook (never Security Handbook) and keeps own Favorites.
     const readerPage = await site.login('reader');
