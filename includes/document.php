@@ -1793,13 +1793,13 @@ body.wp-mem-embed .editor-header {
 }
 CSS;
 
-	wp_register_style( 'wp-mem-document-embed', false, array(), '1.0.0' );
+	wp_register_style( 'wp-mem-document-embed', false, array(), wp_mem_version() );
 	wp_enqueue_style( 'wp-mem-document-embed' );
 	wp_add_inline_style( 'wp-mem-document-embed', $css );
 
 	$script_path = wp_mem_document_plugin_dir() . 'assets/admin/document-editor.js';
 	$script_url  = wp_mem_document_plugin_url() . 'assets/admin/document-editor.js';
-	$version     = file_exists( $script_path ) ? (string) filemtime( $script_path ) : '1.0.0';
+	$version     = file_exists( $script_path ) ? (string) filemtime( $script_path ) : wp_mem_version();
 
 	wp_enqueue_script(
 		'wp-mem-document-editor',

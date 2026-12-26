@@ -32,7 +32,6 @@ function runBackupPhp(scenario, payload = {}) {
 
         define('ABSPATH', $tmpRoot . '/webroot/');
         define('WP_CONTENT_DIR', $tmpRoot . '/webroot/wp-content');
-        define('WP_MEM_VERSION', '0.0.6');
         define('WP_MEM_BACKUP_DIR', $tmpRoot . '/private-backups');
 
         class WP_Error {
@@ -254,6 +253,7 @@ function runBackupPhp(scenario, payload = {}) {
         function wp_mem_index_installed() { return true; }
         function wp_mem_index_record($id) { $GLOBALS['state']['indexed'][$id] = true; return true; }
 
+        require_once dirname($backupFile) . '/../wp-mem.php';
         require $backupFile;
 
         $pngBytes = base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aK3cAAAAASUVORK5CYII=');
