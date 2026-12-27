@@ -33,6 +33,11 @@ export function access(url: URL, method: string, data: unknown, actor: Person, u
         if (!leave && Object.keys(body).length === 5 && body.mode === 'viewing' &&
             body.block_id === '' && body.block_label === '' && body.selection === null) return 'personal';
     }
+    // Typing in Quick capture runs this read-only lookup before a task database exists.
+    if (path === '/capture/matches' && method === 'POST' &&
+        (body.kind === 'task' || body.kind === 'note') && typeof body.title === 'string' && typeof body.text === 'string' &&
+        typeof body.databaseId === 'number' && Number.isSafeInteger(body.databaseId) && body.databaseId >= 0 &&
+        Object.keys(body).every(k => ['kind', 'title', 'text', 'databaseId'].includes(k))) return 'read';
     if (path === '/capture' && method === 'POST' && ['task', 'note'].includes(String(body.kind)) &&
         Object.keys(body).every(k => ['kind', 'title', 'text', 'databaseId', 'dueDate', 'parentId', 'clientRequestId'].includes(k))) {
         return 'write';
@@ -40,13 +45,14 @@ export function access(url: URL, method: string, data: unknown, actor: Person, u
     if (path === '/document' && method === 'POST' &&
         (body.status === undefined || body.status === 'private' || body.status === 'draft') &&
         Object.keys(body).every(k => ['postType', 'title', 'content', 'status', 'parentId'].includes(k))) return 'write';
-    // Both custom post types are internal to the signed-in workspace. New records
-    // may be visible to Sam. Keep status, templates and public page APIs out.
+    // Both visibility choices are internal. Older clients omit the field.
     if (method === 'POST' && typeof body.title === 'string') {
-        if (path === '/databases' && Object.keys(body).every(k => ['title', 'description', 'layout'].includes(k))) return 'write';
+        if ('visibility' in body && body.visibility !== 'private' && body.visibility !== 'workspace') return 'block';
+        if (path === '/databases' &&
+            Object.keys(body).every(k => ['title', 'description', 'layout', 'visibility'].includes(k))) return 'write';
         const noTemplate = body.templateId == null || body.templateId === '' || body.templateId === '0' || body.templateId === 0;
         if (/^\/databases\/\d+\/records$/.test(path) && noTemplate &&
-            Object.keys(body).every(k => ['title', 'fields', 'templateId'].includes(k))) return 'write';
+            Object.keys(body).every(k => ['title', 'fields', 'templateId', 'visibility'].includes(k))) return 'write';
     }
     if (/^\/databases\/\d+\/records\/\d+$/.test(path) && method === 'PATCH' &&
         Object.keys(body).every(k => ['title', 'fields', 'revision'].includes(k))) return 'write';
