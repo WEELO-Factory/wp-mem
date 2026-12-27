@@ -1765,3 +1765,12 @@ test('#497 register_meta keeps internal section fields out of REST and filter_re
     assert.deepEqual(parsed.meta_hidden_home_child, { _other_meta: 'keep' });
     assert.deepEqual(parsed.meta_restricted_ancestor_child, { _other_meta: 'keep' });
 });
+
+test('#38 inventory trims the request without changing what the editor is typing (#497)', () => {
+    for (const tab of ['all_pages', 'owned']) {
+        const state = wikiInventoryModule.nextWikiInventoryState({ tab, page: 2 }, { search: 'Zebra ' });
+        assert.equal(wikiInventoryModule.wikiInventoryViewFromState(state).search, 'Zebra ');
+        assert.equal(wikiInventoryModule.wikiInventoryQueryParams(state).search, 'Zebra');
+        assert.equal(wikiInventoryModule.wikiInventoryQueryParams({ tab, search: ' ' }).search, undefined);
+    }
+});

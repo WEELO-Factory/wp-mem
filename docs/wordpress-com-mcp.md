@@ -141,6 +141,8 @@ Feature links point to the original roadmap. The MCP issues record the gaps in w
 
 **Find and resume work.** If `wp-mem/get-wiki-index` has no visible entries, call `wp-mem/search-workspace` with `q` to find accessible material without changing the wiki root. Page and post results include `isEmptyDraft`, `hasShares` and `visibility`. A draft containing only media or an embedded block can have a blank snippet and still contain work.
 
+On an empty Home or Inbox, start with `recents` from `wp-mem/get-tree` and `wp-mem/search-workspace`. Recommend browsing only when `wp-mem/list-databases` returns a readable database. For an empty list, offer creation when `canCreate` is true or suggest asking a site administrator for access. Use `isEmptyDraft` to identify blank drafts before choosing a wiki root.
+
 When `wp-mem/get-inbox` returns an empty `items` list, read `recents` from `wp-mem/get-tree`. The tree’s `pages`, `sections` and `recents`, and the `recents` returned by `wp-mem/record-page-visit`, use the same `isEmptyDraft` check as search. It considers only content visible to the caller.
 
 To record a database visit, pass the record ID as `pageId` to `wp-mem/record-page-visit`. Check `recents` and `lastPageId` in `wp-mem/get-tree`. Unpinning a record leaves its visit in Recent. Losing access to either the record or its database removes the visit on the next read.

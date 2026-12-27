@@ -99,7 +99,7 @@ export function normalizeWikiState(raw) {
     const page = Number(input.page);
     const perPage = Number(input.perPage);
     const tab = normalizeWikiTab(input.tab);
-    const search = typeof input.search === 'string' ? input.search.trim().slice(0, 200) : '';
+    const search = typeof input.search === 'string' ? input.search.slice(0, 200) : '';
     const section =
         typeof input.section === 'string' && /^[a-z0-9_-]{1,64}$/i.test(input.section.trim())
             ? input.section.trim().toLowerCase()
@@ -194,8 +194,9 @@ export function wikiInventoryQueryParams(rawState = DEFAULT_WIKI_STATE) {
         params.owner = state.owner;
     }
 
-    if (state.search) {
-        params.search = state.search;
+    // Keep trailing spaces in the controlled input while typing the next word.
+    if (state.search.trim()) {
+        params.search = state.search.trim();
     }
     if (state.section) {
         params.section = state.section;
@@ -302,7 +303,7 @@ export function wikiFilterValue(filters, field) {
 export function nextWikiInventoryState(currentRaw, incoming = {}) {
     const current = normalizeWikiState(currentRaw);
     const nextSearch =
-        typeof incoming.search === 'string' ? incoming.search.trim().slice(0, 200) : current.search;
+        typeof incoming.search === 'string' ? incoming.search.slice(0, 200) : current.search;
     const filtersProvided = Array.isArray(incoming.filters);
     const rawOwner = filtersProvided ? Number(wikiFilterValue(incoming.filters, 'owner')) : current.owner;
     const nextOwner =

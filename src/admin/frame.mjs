@@ -40,6 +40,13 @@ export function creationActions({ canCreate, canCreatePost }, canCreateDatabase)
     ].filter(Boolean);
 }
 
+// Only suggest browsing a destination the current account can open.
+export function databaseAction(directory) {
+    if (!Array.isArray(directory?.databases)) return null;
+    if (directory.databases.length) return 'browse';
+    return directory.canCreate ? 'create' : 'access';
+}
+
 // Missing data may still be loading or have failed to load.
 export function isWorkspaceEmpty(tree, directory) {
     return tree?.pages?.length === 0 && directory?.databases?.length === 0;

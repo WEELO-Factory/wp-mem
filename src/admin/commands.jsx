@@ -21,6 +21,7 @@ import {
     __experimentalTruncate as Truncate,
 } from '@wordpress/components';
 import { chevronDown, closeSmall } from '@wordpress/icons';
+import { databaseAction } from './frame.mjs';
 import { recentPageControls } from './tree.mjs';
 import {
     activeSearchFilters,
@@ -38,6 +39,7 @@ import {
     createWorkspaceSearchState,
     filterCommands,
     hasTaskDraftContent,
+    databaseAccessGuidance,
     inboxNavigation,
     filterHelpTopics,
     followUpPaginationState,
@@ -1398,7 +1400,8 @@ function FollowUpList({ followUps, pagination, busy, error, onPageChange, app })
 }
 
 export function Inbox() {
-    const { app, inbox, open, tree } = useWorkspace();
+    const { app, inbox, open, tree, collections } = useWorkspace();
+    const database = collections.pending ? null : databaseAction(collections.data);
     const [showFollowUps, setShowFollowUps] = useState(false);
     const [paging, setPaging] = useState(false);
     const [pageError, setPageError] = useState('');
@@ -1515,13 +1518,23 @@ export function Inbox() {
                                     toggleProps={{ variant: 'secondary', iconPosition: 'right', showTooltip: false }}
                                     controls={recentPageControls(tree.data?.recents, (id) => app.go('read', id))}
                                 />
-                                <Button variant="secondary" onClick={() => app.go('databases')}>
-                                    Browse databases
-                                </Button>
-                                <Button variant="tertiary" onClick={() => open('search')}>
+                                <Button variant="secondary" onClick={() => open('search')}>
                                     Search workspace
                                 </Button>
+                                {database === 'browse' && (
+                                    <Button variant="secondary" onClick={() => app.go('databases')}>
+                                        Browse databases
+                                    </Button>
+                                )}
                             </Flex>
+                            {database === 'create' && (
+                                <Flex justify="flex-start">
+                                    <Button variant="link" onClick={() => open('new-database')}>
+                                        New database
+                                    </Button>
+                                </Flex>
+                            )}
+                            {database === 'access' && <p>{databaseAccessGuidance}</p>}
                         </Flex>
                     </CardBody>
                 </Card>

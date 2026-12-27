@@ -2468,7 +2468,9 @@ test('#68 resumes accessible recently visited pages from the empty Inbox and dro
     await expect(reader.locator('#wm-sidebar').getByRole('button', { name: 'Recent', exact: true })).toBeVisible();
     await reader.locator('#wm-sidebar [data-wm-action="home"]').click();
     await reader.locator('#wm-sidebar [data-wm-action="inbox"]').click();
-    await expect(content.getByRole('button', { name: 'Browse databases' })).toBeVisible();
+    await expect(content).toContainText('ask a site administrator for access');
+    await expect(content.getByRole('button', { name: 'Browse databases' })).toHaveCount(0);
+    await expect(content.getByRole('button', { name: 'New database' })).toHaveCount(0);
     await expect(content.getByRole('button', { name: 'Search workspace' })).toBeVisible();
     await recent.press('Enter');
     const visit = reader.waitForResponse(response => decodeURIComponent(response.url()).includes('/wp-mem/v1/tree/visit'));
@@ -3028,4 +3030,19 @@ test('#69 private editorial threads respect core Discussion switches, workspace 
         mentions: [{ type: 'person', id: 2, label: 'editor' }],
     });
     expect(site.mail().slice(mailWhileWorkspaceOff)).toHaveLength(0);
+});
+
+test('#68 empty Inbox separates database creation from browsing readable databases (#485)', async ({ page, site }) => {
+    await site.open(page, 'inbox');
+    const content = page.locator('#wm-content');
+    await expect(content.getByRole('button', { name: 'New database' })).toBeVisible();
+    await expect(content.getByRole('button', { name: 'Browse databases' })).toHaveCount(0);
+    await site.post('/wp-mem/v1/databases', { title: 'Assignments', visibility: 'workspace' });
+    await page.reload();
+    await content.getByRole('button', { name: 'Browse databases' }).click();
+    await expect(content).toContainText('Assignments');
+    await site.open(page, 'home');
+    await expect(content).not.toContainText('Looking for shared work?');
+    await content.getByRole('button', { name: 'View all', exact: true }).click();
+    await expect(content).toContainText('Assignments');
 });
