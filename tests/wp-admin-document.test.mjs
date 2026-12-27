@@ -1263,6 +1263,7 @@ test('#415 Save wiki root delegates to canConfigureWikiRoot using entry config c
     const entryFile = fileURLToPath(new URL('../includes/entry.php', import.meta.url));
     const phpScript = `
         define('ABSPATH', dirname($argv[1]) . '/');
+        require dirname($argv[1], 2) . '/wp-mem.php';
         $GLOBALS['__caps'] = [];
         function get_current_blog_id() { return 1; }
         function get_post_type_object($type) {

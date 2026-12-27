@@ -1270,6 +1270,9 @@ function Help() {
                         </PanelBody>
                     ))}
                 </div>
+                {app.config.pluginVersion && (
+                    <footer className="description">wp-mem {app.config.pluginVersion}</footer>
+                )}
             </Flex>
         </Modal>
     );
