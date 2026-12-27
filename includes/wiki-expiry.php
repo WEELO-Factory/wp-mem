@@ -419,7 +419,11 @@ function wp_mem_wiki_expiry_get_page_state( $page_id, $now = null ) {
 	$page_id = absint( $page_id );
 	$status  = (string) get_post_meta( $page_id, '_wp_mem_wiki_review_status', true );
 	$expires = (string) get_post_meta( $page_id, WP_MEM_WIKI_META_EXPIRES_AT, true );
-	return wp_mem_wiki_expiry_evaluate( $status, $expires, $now );
+	$state   = wp_mem_wiki_expiry_evaluate( $status, $expires, $now );
+	if ( 'needs_review' === $status && 'content_changed' === get_post_meta( $page_id, '_wp_mem_wiki_review_reason', true ) ) {
+		$state['statusReason'] = 'content_changed';
+	}
+	return $state;
 }
 
 /**
@@ -1238,6 +1242,8 @@ function wp_mem_wiki_expiry_on_status_meta_delete( $meta_ids, $object_id, $meta_
 	if ( '_wp_mem_wiki_review_status' !== $meta_key ) {
 		return;
 	}
+	delete_post_meta( $object_id, '_wp_mem_wiki_review_reason' );
+	delete_post_meta( $object_id, '_wp_mem_verified_revision' );
 	wp_mem_wiki_expiry_unschedule_page( (int) $object_id );
 	wp_mem_wiki_expiry_resolve_inbox_reminders( (int) $object_id );
 }
@@ -1246,7 +1252,7 @@ function wp_mem_wiki_expiry_on_status_meta_delete( $meta_ids, $object_id, $meta_
  * Cancel obsolete reminders on trash/unpublish and re-schedule if an untrashed page
  * still carries a future unreminded verification deadline.
  *
- * Does not invalidate verifications on ordinary content edits (#495).
+ * Content edits are handled separately by wp_mem_wiki_check_page_change().
  *
  * @param string  $new_status New post status.
  * @param string  $old_status Old post status.

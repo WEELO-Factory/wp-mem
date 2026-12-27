@@ -109,6 +109,20 @@ function SiteDefaultsCard() {
                             __nextHasNoMarginBottom
                         />
                         <TextControl
+                            label="Verification change threshold (%)"
+                            help="Request review when the title or content changes by more than this percentage since verification. Use 0 for any change."
+                            type="number"
+                            min={0}
+                            max={100}
+                            step={1}
+                            value={current.verificationChangeThreshold}
+                            onChange={(verificationChangeThreshold) =>
+                                setDraft((prev) => ({ ...(prev || baseline), verificationChangeThreshold }))
+                            }
+                            required
+                            {...sizes}
+                        />
+                        <TextControl
                             label="Site title"
                             value={current.siteTitle}
                             onChange={(siteTitle) =>

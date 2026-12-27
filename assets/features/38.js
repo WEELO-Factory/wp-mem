@@ -22,6 +22,9 @@
         if (!item) {
             return '';
         }
+        if (item.reviewStatusReason === 'content_changed') {
+            return i18n.contentChanged || 'Page changed since verification.';
+        }
         const local = item.reviewExpiresAtLocal || item.reviewExpiresAt || '';
         if (item.reviewExpired && local) {
             return (i18n.expiredOn || 'Verification expired %s').replace('%s', local);
@@ -432,6 +435,30 @@
         if (initialExpiry && expiryInput) {
             initialExpiry.value = expiryInput.defaultValue;
         }
+    }
+
+    // Gutenberg saves the page and its legacy metaboxes separately. Wait for
+    // both writes before refreshing a previously verified page's review.
+    if (window.wp?.data?.subscribe && window.wp.apiFetch && document.querySelector('[data-wp-mem-wiki-metabox]')) {
+        let saving = false;
+        window.wp.data.subscribe(() => {
+            const editor = window.wp.data.select('core/editor');
+            if (!editor) return;
+            if (editor.isSavingPost() || window.wp.data.select('core/edit-post')?.isSavingMetaBoxes?.()) {
+                saving = true;
+                return;
+            }
+            if (!saving) return;
+            saving = false;
+            const box = document.querySelector('[data-wp-mem-wiki-metabox]');
+            const initial = box?.querySelector('[name="wp_mem_wiki_initial_status"]');
+            if (initial?.value !== 'verified' || !editor.didPostSaveRequestSucceed()) return;
+            window.wp.apiFetch({ path: '/wp-mem/v1/document/' + box.dataset.pageId + '?_fields=wiki' }).then(({ wiki }) => {
+                if (wiki?.reviewStatusReason === 'content_changed' && initial.value === 'verified') {
+                    updateMetaBoxView(box, { ...wiki, wikiCategory: wiki.category });
+                }
+            }).catch(() => setFeedback(box, i18n.error));
+        });
     }
 
     document.addEventListener('change', async function (event) {

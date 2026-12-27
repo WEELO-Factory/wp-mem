@@ -1,0 +1,120 @@
+<?php
+/** #38 (#495) Editing a verified page through core, Abilities REST and MCP. */
+
+defined( 'ABSPATH' ) || exit;
+
+wp_set_current_user( 1 );
+$id = wp_insert_post(
+	array(
+		'post_type'    => 'page',
+		'post_title'   => 'Outside the wiki',
+		'post_content' => '<a href="/old">Plan</a>',
+		'post_author'  => 2,
+		'post_status'  => 'publish',
+	)
+);
+$ref    = array( 'pageId' => $id );
+$verify = static function () use ( $ref ) {
+	return mcp_call( 'review-wiki-page', $ref + array( 'status' => 'verified', 'note' => 'Checked' ) )['page'];
+};
+$wiki   = static function () use ( $ref ) {
+	return mcp_call( 'get-document', $ref )['wiki'];
+};
+$first  = $verify();
+$original_status = get_post_status( $id );
+wp_update_post( array( 'ID' => $id, 'menu_order' => 3 ) );
+mcp_assert( 'verified' === $wiki()['reviewStatus'], '#38 metadata only save' );
+$stale = array(
+	'_wp_mem_wiki_review_status' => 'verified',
+	'_wp_mem_wiki_review_note'   => 'Old note',
+	'_wp_mem_wiki_reviewed_by'   => 2,
+);
+$request = new WP_REST_Request( 'POST', '/wp/v2/pages/' . $id );
+$request->set_param( 'content', '<a href="/new">Plan</a>' );
+$request->set_param( 'meta', $stale );
+$response = rest_do_request( $request );
+mcp_assert( 200 === $response->get_status(), '#38 ordinary block editor save with echoed review fields succeeds' );
+$changed = $wiki();
+mcp_assert( 'needs_review' === $changed['reviewStatus'], '#38 (#495) changing only a link destination invalidates verification' );
+mcp_assert( 'content_changed' === $changed['reviewStatusReason'] && ! $changed['reviewExpired'], '#38 distinguishes an edit from expiry' );
+mcp_assert( 1 === $changed['reviewedBy'], '#38 keeps reviewer' );
+mcp_assert( 'Checked' === $changed['reviewNote'], '#38 keeps note' );
+mcp_assert( $first['reviewedAt'] === $changed['reviewedAt'], '#38 keeps review time' );
+mcp_assert( 2 === (int) get_post( $id )->post_author, '#38 keeps owner' );
+mcp_assert( $original_status === get_post_status( $id ), '#38 keeps publication status' );
+mcp_assert( 0 === mcp_call( 'get-workspace-settings' )['verificationChangeThreshold'], '#38 default threshold is zero' );
+foreach ( array( -1, 101, 2.5 ) as $bad ) {
+	mcp_denied( 'update-workspace-settings', array( 'verificationChangeThreshold' => $bad ), 400 );
+}
+wp_set_current_user( 3 );
+mcp_denied( 'update-document', $ref + array( 'title' => 'Disallowed' ), 403 );
+mcp_denied( 'review-wiki-page', $ref + array( 'status' => 'verified' ), 403 );
+mcp_denied( 'update-workspace-settings', array( 'verificationChangeThreshold' => 5 ), 403 );
+wp_set_current_user( 1 );
+$setting = mcp_call( 'update-workspace-settings', array( 'verificationChangeThreshold' => 5 ) );
+mcp_assert( 5 === $setting['verificationChangeThreshold'] && 5 === mcp_call( 'get-workspace-settings' )['verificationChangeThreshold'], '#38 administrator can persist the threshold' );
+$base = str_repeat( 'a', 100 );
+wp_update_post( array( 'ID' => $id, 'post_content' => $base ) );
+$verify();
+mcp_assert( null === $wiki()['reviewStatusReason'], '#38 explicit review clears the change reason' );
+wp_update_post( array( 'ID' => $id, 'post_content' => $base . '12345' ) );
+mcp_assert( 'verified' === $wiki()['reviewStatus'], '#38 the threshold is exclusive' );
+// Updating a note while the selector still says Verified is not a new verification.
+$previous_form = $_POST;
+$_POST = array(
+	'wp_mem_wiki_meta_box_nonce' => wp_create_nonce( 'wp_mem_wiki_meta_box' ),
+	'wp_mem_wiki_initial_status' => 'verified',
+	'wp_mem_wiki_initial_note'   => 'Checked',
+	'wp_mem_wiki_review_status'  => 'verified',
+	'wp_mem_wiki_review_note'    => 'Edited note',
+);
+WP_Mem_Feature_38_Wiki::save_meta_box( $id, get_post( $id ) );
+mcp_assert( 'Edited note' === $wiki()['reviewNote'], '#38 a note edit is saved on the verified page' );
+wp_update_post( array( 'ID' => $id, 'post_content' => $base . '123456' ) );
+mcp_assert( 'needs_review' === $wiki()['reviewStatus'], '#38 edits accumulate against the human review' );
+$_POST['wp_mem_wiki_review_note'] = 'Stale note';
+WP_Mem_Feature_38_Wiki::save_meta_box( $id, get_post( $id ) );
+$_POST = $previous_form;
+mcp_assert( 'needs_review' === $wiki()['reviewStatus'] && 'Edited note' === $wiki()['reviewNote'], '#38 stale metabox cannot renew the changed page' );
+$verify();
+wp_update_post( array( 'ID' => $id, 'post_content' => $base . '1234567' ) );
+mcp_assert( 'verified' === $wiki()['reviewStatus'], '#38 re-verification establishes a new baseline' );
+wp_delete_post_revision( (int) get_post_meta( $id, '_wp_mem_verified_revision', true ) );
+wp_update_post( array( 'ID' => $id, 'post_content' => $base . '12345678' ) );
+mcp_assert( 'needs_review' === $wiki()['reviewStatus'], '#38 pruned baseline fails closed on a real edit' );
+$verify();
+mcp_call( 'update-document', $ref + array( 'title' => 'A replacement title' ) );
+mcp_assert( 'needs_review' === $wiki()['reviewStatus'], '#38 title changes from an agent invalidate review' );
+
+// The same change must reach the filtered list and its counts.
+$root = wp_insert_post( array( 'post_type' => 'page', 'post_status' => 'private', 'post_title' => 'Operations' ) );
+mcp_call( 'set-wiki-home', array( 'pageId' => $root, 'enabled' => true ) );
+wp_update_post( array( 'ID' => $id, 'post_parent' => $root ) );
+$query = array( 'rootPageId' => $root, 'view' => 'all_pages', 'reviewStatus' => 'needs_review' );
+$inventory = mcp_call( 'get-wiki-index', $query );
+mcp_assert(
+	array( $id ) === array_column( $inventory['items'], 'id' )
+	&& 'content_changed' === $inventory['items'][0]['reviewStatusReason']
+	&& 1 === $inventory['countsByStatus']['needs_review'],
+	'#38 index rows, reasons and totals include the changed page'
+);
+
+// Simulate a competing write just after the review begins to commit.
+$overlap = static function ( $meta_id, $object_id, $key, $value ) use ( $id ) {
+	if ( $id === $object_id && '_wp_mem_wiki_review_status' === $key && 'verified' === $value ) {
+		wp_update_post( array( 'ID' => $id, 'post_title' => 'Concurrent edit' ) );
+	}
+};
+add_action( 'updated_post_meta', $overlap, 20, 4 );
+$verify();
+remove_action( 'updated_post_meta', $overlap, 20 );
+$fresh = $wiki();
+mcp_assert(
+	'needs_review' === $fresh['reviewStatus'] && 'content_changed' === $fresh['reviewStatusReason']
+	&& ! get_post_meta( $id, WP_MEM_WIKI_META_REVIEW_TOKEN, true ),
+	'#38 a concurrent edit cannot inherit verification or leave a stale renewal'
+);
+$verify();
+mcp_assert( empty( mcp_call( 'get-wiki-index', $query )['items'] ), '#38 a new review removes the row from the filtered list' );
+
+mcp_feature( 38 );

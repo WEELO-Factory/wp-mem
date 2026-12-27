@@ -189,7 +189,7 @@ function wp_mem_mcp_navigation_schema( string $kind ): array {
 					'reviewExpiresAtLocal' => array( 'type' => array( 'string', 'null' ), 'description' => 'Verification expiry deadline formatted in the site time zone, or null.' ),
 					'reviewExpiresAtInput' => array( 'type' => array( 'string', 'null' ), 'description' => 'Site-local YYYY-MM-DDTHH:MM value for datetime-local inputs, or null.' ),
 					'reviewExpired'        => array( 'type' => 'boolean', 'description' => 'True when a verification deadline has passed and triggered Needs review.' ),
-					'reviewStatusReason'   => array( 'type' => array( 'string', 'null' ), 'enum' => array( 'expired', null ), 'description' => 'Machine-readable reason for automatic Needs review, or null.' ),
+					'reviewStatusReason'   => array( 'type' => array( 'string', 'null' ), 'enum' => array( 'expired', 'content_changed', null ), 'description' => 'Machine-readable reason for automatic Needs review, or null.' ),
 					'siteTimezone'         => wp_mem_mcp_string( 'WordPress site time zone label used for local expiry formatting.' ),
 					'canReview'            => array( 'type' => 'boolean', 'description' => 'Whether the current user can update review status.' ),
 					'canAssignSection'     => array( 'type' => 'boolean', 'description' => 'Whether a wiki index row allows section changes.' ),

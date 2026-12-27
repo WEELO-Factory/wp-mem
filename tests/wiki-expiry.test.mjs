@@ -55,6 +55,7 @@ class WP_Post {
     public $post_type = 'page';
     public $post_status = 'publish';
     public $post_title = '';
+    public $post_content = '';
     public $post_author = 1;
     public $post_parent = 0;
     public $post_password = '';
@@ -734,4 +735,81 @@ test('#38 (#499) atomic DB claim allows one winner across interleaved overlappin
     assert.equal(res.v2Result.status, 'delivered');
     assert.equal(res.inboxCountAfterV2, 1);
     assert.equal(res.totalMails, 2);
+});
+
+test('#38 (#495) counts changed bytes in a saved field, including short, empty and markup-only edits', () => {
+    const result = runPhpScenario(`
+        require_once ABSPATH . 'includes/wiki-changes.php';
+        $base = str_repeat('a', 100);
+        echo json_encode([
+            'same' => wp_mem_wiki_exceeds_threshold('a', 'a', 0),
+            'addition' => wp_mem_wiki_exceeds_threshold($base, $base . 'abcde', 5),
+            'deletion' => wp_mem_wiki_exceeds_threshold($base, substr($base, 6), 5),
+            'middle' => wp_mem_wiki_exceeds_threshold('abcde', 'abXcde', 20),
+            'replacement' => wp_mem_wiki_exceeds_threshold($base, 'X' . substr($base, 2) . 'Y', 2),
+            'more' => wp_mem_wiki_exceeds_threshold($base, 'X' . substr($base, 3) . 'YZ', 2),
+            'empty' => wp_mem_wiki_exceeds_threshold('', 'A', 100),
+            'short' => wp_mem_wiki_exceeds_threshold('x', 'y', 99),
+            'block' => wp_mem_wiki_exceeds_threshold('<!-- wp:image {"id":1} /-->', '<!-- wp:image {"id":2} /-->', 0),
+            'media' => wp_mem_wiki_exceeds_threshold('<img src="a">', '<img src="b">', 0),
+        ]);
+    `);
+    assert.deepEqual(result, {
+        same: false, addition: false, deletion: true, middle: false, replacement: false,
+        more: true, empty: true, short: true, block: true, media: true,
+    });
+    assert.equal(wikiExpirySummary({ reviewStatusReason: 'content_changed' }), 'Page changed since verification.');
+});
+
+test('#38 (#495) only explicit verification resets cumulative changes and an absent baseline fails closed', () => {
+    const result = runPhpScenario(`
+        require_once ABSPATH . 'includes/wiki-changes.php';
+        function wp_save_post_revision($id) {
+            global $__posts, $revisions;
+            $rev = clone $__posts[$id];
+            $rev->post_type = 'revision';
+            $rev->post_parent = $id;
+            $rev->ID = count($revisions) + 100;
+            $revisions[$rev->ID] = $rev;
+        }
+        function wp_get_post_revisions($id) { global $revisions; return array_reverse($revisions); }
+        function wp_get_post_revision($id) { global $revisions; return $revisions[$id] ?? null; }
+        function wp_is_post_autosave($post) { return false; }
+        $revisions = [];
+        $__users[1] = new WP_User(1, 'Reviewer', 'reviewer@example.test');
+        $__user_caps[1] = ['read' => true, 'edit_post' => true];
+        $__posts[11] = new WP_Post(['ID' => 11, 'post_title' => 'Draft', 'post_status' => 'draft']);
+        $edit = static function ($fields) {
+            global $__posts;
+            $before = clone $__posts[11];
+            foreach ($fields as $key => $value) $__posts[11]->$key = $value;
+            wp_mem_wiki_check_page_change(11, $__posts[11], $before);
+            return wp_mem_wiki_expiry_get_page_state(11)['effectiveStatus'];
+        };
+        $verify = static function () {
+            WP_Mem_Feature_38_Wiki::set_review_status(11, 'verified', 'Last human note', 1);
+        };
+        $base = str_repeat('x', 100);
+        $unreviewed = $edit(['post_content' => $base]);
+        $verify();
+        $revision = clone $revisions[100];
+        $revision->post_content = 'Autosave';
+        wp_mem_wiki_check_page_change(100, $revision, $revisions[100]);
+        $meta = $edit(['post_parent' => 7, 'post_author' => 2]);
+        $default = $edit(['post_title' => 'Guide']);
+        $verify();
+        update_option('wp_mem_verification_change_threshold', 5);
+        $five = $edit(['post_content' => $base . '12345']);
+        $six = $edit(['post_content' => $base . '123456']);
+        $revert = $edit(['post_content' => $base]);
+        $verify();
+        $revisions = [];
+        $noop = $edit(['post_content' => $base]);
+        $pruned = $edit(['post_content' => $base . '1']);
+        echo json_encode(compact('unreviewed', 'meta', 'default', 'five', 'six', 'revert', 'noop', 'pruned'));
+    `);
+    assert.deepEqual(result, {
+        unreviewed: null, meta: 'verified', default: 'needs_review', five: 'verified',
+        six: 'needs_review', revert: 'needs_review', noop: 'verified', pruned: 'needs_review',
+    });
 });

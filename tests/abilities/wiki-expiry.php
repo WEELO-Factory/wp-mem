@@ -592,7 +592,7 @@ foreach ( array( 'not-a-date', '', '2020-01-01T00:00:00Z', '2026-09-15T12:00:00Z
 	$core_post->set_body(
 		wp_json_encode(
 			array(
-				'content' => '<p>Updated via core REST.</p>',
+				'content' => get_post( $bypass_page )->post_content, // Isolate the protected meta write from a real edit (#495).
 				'meta'    => array(
 					WP_MEM_WIKI_META_EXPIRES_AT => $attempt_value,
 				),
@@ -615,6 +615,13 @@ foreach ( array( 'not-a-date', '', '2020-01-01T00:00:00Z', '2026-09-15T12:00:00Z
 		'#38 (#499) core POST /wp/v2/pages/<id> preserves verification token and scheduled WP-Cron event.'
 	);
 }
+
+wp_update_post( array( 'ID' => $bypass_page, 'post_content' => '<p>Replaced instructions.</p>' ) );
+mcp_assert(
+	'content_changed' === mcp_call( 'get-document', array( 'pageId' => $bypass_page ) )['wiki']['reviewStatusReason']
+	&& ! wp_next_scheduled( WP_MEM_WIKI_EXPIRY_CRON_HOOK, array( $bypass_page, $guard_token ) ),
+	'#38 a real edit supersedes the verified deadline and cancels its reminder'
+);
 
 // 11. Real WordPress metabox regression (PRRT_kwDOVe5uTs7JIu_T):
 // Saving note or expiry alone on an expired page must preserve human review history and
