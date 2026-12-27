@@ -53,6 +53,10 @@ Read the description of `wp-mem/upload-media`, `wp-mem/attach-file` or `wp-mem/i
 
 Inspect `storage`, `isPrivate`, `publiclyRetrievable` and `uploadWarning` on the returned attachment or through `wp-mem/get-media`. Direct URL access and permission to read attachment metadata are separate. Self-hosted sites require [protected storage](wp-admin.md#protect-private-files) for nonpublic documents. A storage error must never trigger a retry with a public upload.
 
+## Page ownership
+
+On readable pages `wp-mem/get-document` and `wp-mem/get-wiki-index` report the credited WordPress author in `ownerId` and `ownerName`. A missing author appears as 0 and null. When `canReassignOwner` is true, use the WordPress editor’s Author control or explicitly approve `wp-mem/update-document` with `{"pageId":42,"authorId":7}`. Choose a site member who can edit pages. Read the page back and check the new owner. Publishing, reviewing and restoring revisions preserve the credit. Use `preview-ownership-transfer` and `transfer-ownership` for member departures.
+
 ## Quick capture
 
 Read `wp-mem/get-workspace-help` with `{"topic":"capture"}` and check `wp-mem/list-capture-destinations` before saving. If `canCreate` is false, this account cannot capture notes or tasks.

@@ -650,3 +650,32 @@ test('#499 (#38) preserves expired human review and Inbox reminder on partial me
     await expect(metaBox.locator('#wp-mem-wiki-review-note')).toHaveValue('Manual needs review after deadline passed');
     await expect(metaBox.locator('[data-wp-mem-wiki-feedback]')).toHaveText('');
 });
+
+test('#20 the credited author stays the only page owner through publication, review and repair (#494)', async ({ page, site, server }) => {
+    const id = await site.createPage('Ownership brief', '<p>Draft</p>', { status: 'draft', author: 2 });
+    const owner = page.locator('article [data-wp-mem-page-owner]');
+    await site.open(page, 'read/' + id);
+    await expect(owner).toHaveText(/Owner: editor/i);
+    await site.post('/wp/v2/pages/' + id, { status: 'publish' });
+    runWpPhp(server.state, `
+        $reviewer = wp_insert_user(['user_login' => 'reviewer494', 'user_pass' => wp_generate_password(), 'role' => 'editor']);
+        wp_set_current_user($reviewer);
+        WP_Mem_Feature_38_Wiki::set_review_status(${id}, 'verified', 'Reviewed', $reviewer);
+    `);
+    await page.reload();
+    await expect(owner).toHaveText(/Owner: editor/i);
+    await expect(page.locator('[data-wp-mem-doc-wiki]')).toContainText('reviewer494');
+    await expect(page.locator('article')).not.toContainText('Owner: reviewer494');
+    await expect(page.locator('article').getByText(/Owner:/)).toHaveCount(1);
+
+    // Simulate an existing page whose account no longer exists.
+    runWpPhp(server.state, `wp_update_post(['ID' => ${id}, 'post_author' => 99999999]);`);
+    await page.reload();
+    await expect(owner).toContainText('Unassigned');
+    await expect(owner.getByRole('link')).toHaveAttribute('href', new RegExp('post.php.*post=' + id));
+    await site.post('/wp/v2/pages/' + id, { author: 1 });
+    await page.reload();
+    await expect(owner).toHaveText(/Owner: admin/i);
+    await expect(page.locator('[data-wp-mem-doc-wiki]')).toContainText('reviewer494');
+    await expect(page.locator('[data-wp-mem-wiki-status-badge]')).toHaveText('Verified');
+});

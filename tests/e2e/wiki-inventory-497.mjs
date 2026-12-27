@@ -114,7 +114,7 @@ export async function runWikiInventoryScenario({ page, site, server, readerUser,
     await ownedInventory.locator(`[data-wp-mem-wiki-open="${mayaGuideId}"]`).click();
     await expect(mayaPage).toHaveURL(new RegExp(`#/read/${mayaGuideId}$`));
     const mayaDocWiki = mayaPage.locator('[data-wp-mem-doc-wiki]');
-    await expect(mayaDocWiki.locator('[data-wp-mem-wiki-owner]')).toContainText('Maya Author');
+    await expect(mayaPage.locator('article [data-wp-mem-page-owner]')).toContainText('Maya Author');
     const returnBtn = mayaDocWiki.locator('[data-wp-mem-wiki-return]');
     await expect(returnBtn).toContainText('Back to Pages I own (Needs review)');
     await mayaDocWiki.locator('[data-wp-mem-wiki-action="verified"]').click();
@@ -141,7 +141,7 @@ export async function runWikiInventoryScenario({ page, site, server, readerUser,
     // from inventory without adding it to the Home section list.
     await adminOwned.locator(`[data-wp-mem-wiki-open="${mayaUncatId}"]`).click();
     const adminDoc = page.locator('[data-wp-mem-doc-wiki]');
-    await expect(adminDoc.locator('[data-wp-mem-wiki-owner]')).toContainText('admin');
+    await expect(page.locator('article [data-wp-mem-page-owner]')).toContainText('admin');
     await expect(adminDoc.locator('[data-wp-mem-wiki-action="verified"]')).toBeEnabled();
     await adminDoc.locator('[data-wp-mem-wiki-return]').click();
     await expect(adminOwned).toContainText('Alpha Onboarding Notes');

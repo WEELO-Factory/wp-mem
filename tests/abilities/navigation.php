@@ -485,6 +485,7 @@ $cap_note = mcp_call(
 mcp_assert( 'note' === $cap_note['kind'] && 'draft' === $cap_note['status'], '#33 captured note saved as draft' );
 mcp_assert( 0 === $cap_note['databaseId'], '#33 note has no databaseId' );
 mcp_assert( 'draft' === get_post_status( $cap_note['id'] ), '#33 note persisted as draft in DB' );
+mcp_assert( get_current_user_id() === mcp_call( 'get-document', array( 'pageId' => $cap_note['id'] ) )['ownerId'], '#20 quick capture credits the creator' );
 $note_tree = mcp_call( 'get-tree', array( 'section' => 'personal' ) );
 mcp_assert( in_array( $cap_note['id'], $nav_ids( $note_tree['sections']['personal'] ), true ), '#33 default note is listed in Personal' );
 

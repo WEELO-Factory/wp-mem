@@ -1111,7 +1111,7 @@ function wp_mem_wiki_expiry_handle_cron( $page_id, $expected_token = '' ) {
 	update_post_meta( $page_id, WP_MEM_WIKI_META_REMINDER_SENT_AT, gmdate( 'Y-m-d\TH:i:s\Z', $now ) );
 
 	// Resolve sole page owner from WordPress post_author at delivery time.
-	$owner_id = absint( $fresh_post->post_author );
+	$owner_id = wp_mem_page_owner( $fresh_post )['ownerId'];
 	$owner    = $owner_id > 0 ? get_userdata( $owner_id ) : false;
 	if ( ! ( $owner instanceof WP_User ) ) {
 		$result['status'] = 'no_owner';

@@ -172,6 +172,10 @@ mcp_assert( 2 === $zip_import['databases'][0]['importedCount'], 'ZIP CSV databas
 mcp_assert( 0 === $zip_import['databases'][0]['rejectedCount'], 'ZIP CSV database should reject 0 rows.' );
 mcp_assert( $tmp_before === $snapshot_temp_files(), 'ZIP import must clean up temporary upload files.' );
 
+foreach ( $zip_import['pages'] as $imported_page ) {
+	$credit = mcp_call( 'get-document', array( 'pageId' => $imported_page['id'] ) );
+	mcp_assert( get_current_user_id() === $credit['ownerId'], '#20 an imported page credits the importing account' );
+}
 $hub_page   = $zip_import['pages'][0];
 $child_page = $zip_import['pages'][1];
 $zip_db     = $zip_import['databases'][0];

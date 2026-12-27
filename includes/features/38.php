@@ -15,6 +15,8 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
+require_once dirname( __DIR__ ) . '/page-owner.php';
+
 if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 	/**
 	 * Shared wiki index, per-handbook custom sections, and review workflow runtime.
@@ -1218,17 +1220,7 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 			$review_note   = (string) get_post_meta( $page->ID, self::META_REVIEW_NOTE, true );
 			$can_review    = self::can_review_page( $page->ID, $user_id );
 
-			$owner_id   = absint( $page->post_author ?? 0 );
-			$owner_name = null;
-			if ( $owner_id > 0 ) {
-				$owner = get_userdata( $owner_id );
-				if ( $owner instanceof WP_User ) {
-					$display_name = '' !== trim( (string) $owner->display_name )
-						? (string) $owner->display_name
-						: (string) $owner->user_login;
-					$owner_name   = wp_strip_all_tags( $display_name );
-				}
-			}
+			$owner = wp_mem_page_owner( $page );
 
 			$reviewer_name = null;
 			if ( $reviewed_by > 0 ) {
@@ -1244,8 +1236,8 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 				'url'                  => get_permalink( $page ),
 				'editUrl'              => $can_review ? get_edit_post_link( $page->ID, 'raw' ) : null,
 				'path'                 => $path,
-				'ownerId'              => $owner_id,
-				'ownerName'            => $owner_name,
+				'ownerId'              => $owner['ownerId'],
+				'ownerName'            => $owner['ownerName'],
 				'modifiedAt'           => self::format_modified_at( $page ),
 				'wikiCategory'         => $wiki_category,
 				'section'              => $section_key,

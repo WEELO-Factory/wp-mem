@@ -227,11 +227,6 @@ function WikiStatusBar({ page }) {
                             </span>
                         </span>
                     )}
-                    {showReview && wiki.ownerName && (
-                        <span data-wp-mem-wiki-owner="">
-                            <strong>Owner:</strong> {wikiOwnerLabel(wiki)}
-                        </span>
-                    )}
                     {showReview && (
                         <span>
                             {wikiReviewedSummary(wiki)}
@@ -612,11 +607,19 @@ function Reader({ page }) {
                     page.postType === 'post' && 'Post',
                     page.statusLabel,
                     sharingLabel(page, { detail: true }),
-                    page.authorName,
+                    page.ownerId === undefined && page.authorName,
                     page.modifiedFormatted,
                 ]
                     .filter(Boolean)
                     .join(' · ')}
+                {page.ownerId !== undefined && (
+                    <span data-wp-mem-page-owner="">
+                        {' · '}Owner: {wikiOwnerLabel(page)}
+                        {!page.ownerId && page.canReassignOwner && page.nativeEditUrl && (
+                            <> · <a href={page.nativeEditUrl}>Set Author in WordPress</a></>
+                        )}
+                    </span>
+                )}
             </p>
             <ResharingStatus resharing={resharing} />
             <WikiStatusBar key={page.id} page={page} />
