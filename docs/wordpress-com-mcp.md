@@ -55,7 +55,9 @@ Inspect `storage`, `isPrivate`, `publiclyRetrievable` and `uploadWarning` on the
 
 ## Page ownership
 
-On readable pages `wp-mem/get-document` and `wp-mem/get-wiki-index` report the credited WordPress author in `ownerId` and `ownerName`. A missing author appears as 0 and null. When `canReassignOwner` is true, use the WordPress editor’s Author control or explicitly approve `wp-mem/update-document` with `{"pageId":42,"authorId":7}`. Choose a site member who can edit pages. Read the page back and check the new owner. Publishing, reviewing and restoring revisions preserve the credit. Use `preview-ownership-transfer` and `transfer-ownership` for member departures.
+On readable pages `wp-mem/get-document` and `wp-mem/get-wiki-index` report the credited WordPress author in `ownerId` and `ownerName`. On multisite, a credited network super admin keeps that credit even without a local role. A missing author appears as 0 and null.
+
+When `canReassignOwner` is true, use the WordPress editor’s Author control or explicitly approve `wp-mem/update-document` with `{"pageId":42,"authorId":7}`. Choose a site member who can edit pages. Read the page back and check the new owner. Publishing, reviewing and restoring revisions preserve the credit. Use `preview-ownership-transfer` and `transfer-ownership` for member departures.
 
 ## Quick capture
 

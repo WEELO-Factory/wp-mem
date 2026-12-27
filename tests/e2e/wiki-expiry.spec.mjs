@@ -722,7 +722,7 @@ test('#495 a saved Gutenberg edit requests review until an editor verifies it ag
     await expect(review).not.toContainText('Page changed since verification.');
 });
 
-test('#495 an administrator can opt into a cumulative verification threshold (#38)', async ({ page, site }) => {
+test('#495 an administrator can opt into a cumulative verification threshold (#38)', async ({ page, site, server }) => {
     await site.open(page, 'admin');
     const threshold = page.getByRole('spinbutton', { name: /Verification change threshold/ });
     await expect(threshold).toHaveValue('0');
@@ -732,4 +732,24 @@ test('#495 an administrator can opt into a cumulative verification threshold (#3
     await expect.poll(async () => (await site.api('GET', '/wp-mem/v1/admin/settings')).verificationChangeThreshold).toBe(5);
     await page.reload();
     await expect(threshold).toHaveValue('5');
+
+    // Interleave a five-byte edit with the review, then exceed the limit in a separate save.
+    const body = 'a'.repeat(100);
+    const id = await site.createPage('Concurrent changes', body);
+    runWpPhp(server.state, `
+        wp_set_current_user(1);
+        add_action('added_post_meta', static function ($metaId, $pageId, $key) {
+            if ($pageId === ${id} && $key === '_wp_mem_wiki_review_status') {
+                wp_update_post(['ID' => $pageId, 'post_content' => get_post($pageId)->post_content . '12345']);
+            }
+        }, 20, 3);
+        WP_Mem_Feature_38_Wiki::set_review_status(${id}, 'verified', 'Checked', 1);
+    `);
+    await site.open(page, 'read/' + id);
+    const badge = page.locator('[data-wp-mem-doc-wiki] [data-wp-mem-wiki-status-badge]');
+    await expect(page.locator('article')).toContainText(body + '12345');
+    await expect(badge).toHaveText('Verified');
+    await site.post('/wp/v2/pages/' + id, { content: body + '123456' });
+    await page.reload();
+    await expect(badge).toHaveText('Needs review');
 });

@@ -1775,23 +1775,30 @@ test('#38 inventory trims the request without changing what the editor is typing
     }
 });
 
-test('#20 #38 the owner comes only from a valid credited site member (#494)', () => {
+test('#20 #38 preserve a credited network super admin without accepting other nonmembers (#494)', () => {
     const source = fileURLToPath(new URL('../includes/page-owner.php', import.meta.url));
     const owners = execFileSync('php', ['-r', `
         define('ABSPATH', '/');
         class WP_User { public $display_name = 'An <b>editor</b>'; }
-        function get_userdata($id) { return $id <= 3 ? new WP_User() : false; }
-        function is_user_member_of_blog($id) { return $id !== 3; }
+        function get_userdata($id) { return $id <= 4 ? new WP_User() : false; }
+        function is_user_member_of_blog($id) { return $id === 2; }
+        function is_multisite() { return $GLOBALS['network']; }
+        function is_super_admin($id) { return $id === 4; }
         function wp_strip_all_tags($name) { return strip_tags($name); }
+        require dirname(${JSON.stringify(source)}) . '/roles.php';
         require ${JSON.stringify(source)};
-        foreach ([2, 0, -2, 3, 42] as $author) {
+        $network = true;
+        foreach ([2, 4, 0, -2, 3, 42] as $author) {
             $post = (object) ['post_author' => $author, 'reviewedBy' => 1];
             $values[] = wp_mem_page_owner($post);
             if ($post->post_author !== $author) exit(1);
         }
+        $network = false;
+        $values[] = wp_mem_page_owner((object) ['post_author' => 4]);
         echo json_encode($values);
     `], { encoding: 'utf8' });
-    const [valid, ...missing] = JSON.parse(owners);
+    const [valid, networkAdmin, ...missing] = JSON.parse(owners);
     assert.deepEqual(valid, { ownerId: 2, ownerName: 'An editor' });
+    assert.deepEqual(networkAdmin, { ownerId: 4, ownerName: 'An editor' });
     for (const owner of missing) assert.deepEqual(owner, { ownerId: 0, ownerName: null });
 });

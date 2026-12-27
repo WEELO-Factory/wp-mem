@@ -125,6 +125,23 @@ if ( 'activate' === $phase ) {
 	wp_mem_activation_check( get_current_blog_id() === $main && 'private' === get_post_status( $first ), 'Main site context or privacy changed.' );
 	switch_to_blog( $site );
 	wp_mem_activation_check( 'private' === get_post_status( $second ) && 'publish' === get_post_status( $home ), 'Wrong privacy policy on second site.' );
+
+	// #494 A network administrator can be credited on a site without a local role.
+	$author = wpmu_create_user( 'networkcredit', wp_generate_password(), 'networkcredit@example.test' );
+	wp_mem_activation_check( $author && grant_super_admin( $author ) && ! is_user_member_of_blog( $author ), 'Expected a network-only super admin.' );
+	$network_page_id = wp_mem_activation_fixture( 'page', 'private', array( 'post_author' => $author ) );
+	$doc             = wp_mem_document_build_payload( get_post( $network_page_id ) );
+	wp_mem_activation_check( $author === $doc['ownerId'], 'Reader lost the credited network administrator.' );
+	$assignment = wp_mem_validate_page_author( get_post( $second ), $author );
+	wp_mem_activation_check( is_wp_error( $assignment ) && 'wp_mem_invalid_author' === $assignment->get_error_code(), 'New assignments must still require site membership.' );
+
+	$due    = time() + HOUR_IN_SECONDS;
+	$review = WP_Mem_Feature_38_Wiki::set_review_status( $network_page_id, 'verified', '', 1, null, gmdate( 'c', $due ) );
+	wp_mem_activation_check( ! is_wp_error( $review ) && $author === $review['ownerId'], 'Wiki lost the network author.' );
+	add_filter( 'pre_wp_mail', '__return_true' );
+	add_filter( 'wp_mem_wiki_expiry_now', static fn() => $due );
+	$reminder = wp_mem_wiki_expiry_handle_cron( $network_page_id );
+	wp_mem_activation_check( $author === $reminder['ownerId'] && $reminder['inboxSent'], 'Network author did not receive the reminder.' );
 	restore_current_blog();
-	echo "Passed multisite privacy checks.\n";
+	echo "Passed multisite privacy and page ownership checks.\n";
 }

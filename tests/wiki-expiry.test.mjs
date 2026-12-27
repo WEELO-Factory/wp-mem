@@ -799,7 +799,12 @@ test('#38 (#495) only explicit verification resets cumulative changes and an abs
         $default = $edit(['post_title' => 'Guide']);
         $verify();
         update_option('wp_mem_verification_change_threshold', 5);
-        $five = $edit(['post_content' => $base . '12345']);
+        // A competing save leaves a newer revision before the baseline is recorded.
+        $snapshot = clone $__posts[11];
+        $__posts[11]->post_content = $base . '12345';
+        wp_mem_wiki_record_baseline($snapshot, 'verified');
+        wp_mem_wiki_confirm_verification($snapshot);
+        $five = wp_mem_wiki_expiry_get_page_state(11)['effectiveStatus'];
         $six = $edit(['post_content' => $base . '123456']);
         $revert = $edit(['post_content' => $base]);
         $verify();

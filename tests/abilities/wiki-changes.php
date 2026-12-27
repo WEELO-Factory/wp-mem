@@ -55,10 +55,22 @@ $setting = mcp_call( 'update-workspace-settings', array( 'verificationChangeThre
 mcp_assert( 5 === $setting['verificationChangeThreshold'] && 5 === mcp_call( 'get-workspace-settings' )['verificationChangeThreshold'], '#38 administrator can persist the threshold' );
 $base = str_repeat( 'a', 100 );
 wp_update_post( array( 'ID' => $id, 'post_content' => $base ) );
-$verify();
+// A competing save between writing the verified status and the final read
+// must use the same threshold and preserve the original deadline.
+$deadline = gmdate( 'Y-m-d\TH:i:s\Z', time() + DAY_IN_SECONDS );
+$at_limit = static function ( $meta_id, $object_id, $key, $value ) use ( $id, $base ) {
+	if ( $id === $object_id && '_wp_mem_wiki_review_status' === $key && 'verified' === $value ) {
+		wp_update_post( array( 'ID' => $id, 'post_content' => $base . '12345' ) );
+	}
+};
+add_action( 'updated_post_meta', $at_limit, 20, 4 );
+mcp_call( 'review-wiki-page', $ref + array( 'status' => 'verified', 'note' => 'Checked', 'expiresAt' => $deadline ) );
+remove_action( 'updated_post_meta', $at_limit, 20 );
+$cycle = get_post_meta( $id, WP_MEM_WIKI_META_REVIEW_TOKEN, true );
+mcp_assert( $base . '12345' === get_post( $id )->post_content, '#38 the competing save ran during verification' );
+mcp_assert( 'verified' === $wiki()['reviewStatus'] && $deadline === $wiki()['reviewExpiresAt'], '#38 a concurrent edit at the threshold retains verification and its expiry' );
+mcp_assert( strtotime( $deadline ) === wp_next_scheduled( WP_MEM_WIKI_EXPIRY_CRON_HOOK, array( $id, $cycle ) ), '#38 the reminder remains scheduled' );
 mcp_assert( null === $wiki()['reviewStatusReason'], '#38 explicit review clears the change reason' );
-wp_update_post( array( 'ID' => $id, 'post_content' => $base . '12345' ) );
-mcp_assert( 'verified' === $wiki()['reviewStatus'], '#38 the threshold is exclusive' );
 // Updating a note while the selector still says Verified is not a new verification.
 $previous_form = $_POST;
 $_POST = array(

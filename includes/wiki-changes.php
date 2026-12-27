@@ -63,7 +63,8 @@ function wp_mem_wiki_record_baseline( $post, $status ) {
 		return;
 	}
 
-	// New pages may not yet have a revision. Core skips duplicate revisions.
+	// New pages may not yet have a revision. A competing edit may already
+	// be newer, so look for the exact title and content the reviewer saw.
 	wp_save_post_revision( $id );
 	foreach ( wp_get_post_revisions( $id ) as $revision ) {
 		if ( wp_is_post_autosave( $revision ) ) {
@@ -71,18 +72,18 @@ function wp_mem_wiki_record_baseline( $post, $status ) {
 		}
 		if ( $post->post_title === $revision->post_title && $post->post_content === $revision->post_content ) {
 			update_post_meta( $id, '_wp_mem_verified_revision', $revision->ID );
+			break;
 		}
-		break;
 	}
 }
 
-/** Also check saves which landed after the reviewer read the page but before the status write. */
+/** Apply the same cumulative threshold to saves overlapping the review. */
 function wp_mem_wiki_confirm_verification( $post ) {
 	$id = (int) $post->ID;
 	wp_mem_wiki_expiry_refresh_post_cache( $id );
 	$current = get_post( $id );
-	if ( $current && ( $post->post_title !== $current->post_title || $post->post_content !== $current->post_content ) ) {
-		wp_mem_wiki_invalidate_verification( $id );
+	if ( $current ) {
+		wp_mem_wiki_check_page_change( $id, $current, $post );
 	}
 }
 

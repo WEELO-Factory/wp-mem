@@ -11,7 +11,11 @@ defined( 'ABSPATH' ) || exit;
 function wp_mem_page_owner( $post ) {
 	$id   = (int) ( $post->post_author ?? 0 );
 	$user = $id > 0 ? get_userdata( $id ) : false;
-	if ( ! ( $user instanceof WP_User ) || ( function_exists( 'is_user_member_of_blog' ) && ! is_user_member_of_blog( $id ) ) ) {
+	// On multisite, a network super admin may own a page without a local role.
+	if ( ! ( $user instanceof WP_User )
+		|| ( function_exists( 'is_user_member_of_blog' )
+			&& ! is_user_member_of_blog( $id )
+			&& ! wp_mem_roles_is_network_super_admin( $id ) ) ) {
 		return array( 'ownerId' => 0, 'ownerName' => null );
 	}
 	$name = trim( wp_strip_all_tags( (string) $user->display_name ) );
