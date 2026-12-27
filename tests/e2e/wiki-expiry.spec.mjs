@@ -753,3 +753,36 @@ test('#495 an administrator can opt into a cumulative verification threshold (#3
     await page.reload();
     await expect(badge).toHaveText('Needs review');
 });
+
+test('#495 re-verifying during a small edit keeps the new expiry and one reminder (#38)', async ({ page, site, server }) => {
+    const advanceTo = (date) => setClock(server.state, Date.parse(date) / 1000);
+    advanceTo('2027-07-01T12:00:00Z');
+    const body = 'a'.repeat(100);
+    const id = await site.createPage('Renewing a review', body);
+    await site.post('/wp-mem/v1/admin/settings', { verificationChangeThreshold: 5 });
+    await site.post(`/wp-mem/v1/wiki/pages/${id}/review`, { status: 'verified', expiresAt: '2027-07-02T12:00:00Z' });
+    await site.post('/wp/v2/pages/' + id, { content: body + '12345' });
+
+    // The edit crosses 5% of the original version, but only adds one byte to the version being reviewed.
+    runWpPhp(server.state, `
+        wp_set_current_user(1);
+        add_action('updated_post_meta', static function ($metaId, $pageId, $key) {
+            if ($pageId === ${id} && $key === WP_MEM_WIKI_META_EXPIRES_AT) {
+                wp_update_post(['ID' => $pageId, 'post_content' => get_post($pageId)->post_content . '6']);
+            }
+        }, 20, 3);
+        WP_Mem_Feature_38_Wiki::set_review_status(${id}, 'verified', 'Renewed', 1, null, '2027-07-03T12:00:00Z');
+    `);
+    advanceTo('2027-07-02T12:00:00Z');
+    expect(triggerDueWikiCron(server.state)).toHaveLength(0);
+    await site.open(page, 'read/' + id);
+    const review = page.locator('[data-wp-mem-doc-wiki]');
+    await expect(page.locator('article')).toContainText(body + '123456');
+    await expect(review.locator('[data-wp-mem-wiki-status-badge]')).toHaveText('Verified');
+    await expect(review.locator('[data-wp-mem-wiki-expiry]')).toContainText('July 3, 2027');
+
+    advanceTo('2027-07-03T12:00:00Z');
+    await page.reload();
+    await expect(review.locator('[data-wp-mem-wiki-status-badge]')).toHaveText('Needs review');
+    expect(triggerDueWikiCron(server.state)).toEqual([expect.objectContaining({ status: 'delivered', inboxSent: true })]);
+});

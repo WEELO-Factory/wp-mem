@@ -129,4 +129,37 @@ mcp_assert(
 $verify();
 mcp_assert( empty( mcp_call( 'get-wiki-index', $query )['items'] ), '#38 a new review removes the row from the filtered list' );
 
+// Renew a still-verified page. Six bytes exceed the old threshold, but only
+// the last byte was added after the reviewer read the 105-byte page.
+wp_update_post( array( 'ID' => $id, 'post_content' => $base ) );
+mcp_call( 'review-wiki-page', $ref + array( 'status' => 'verified', 'expiresAt' => $deadline ) );
+$old_cycle = get_post_meta( $id, WP_MEM_WIKI_META_REVIEW_TOKEN, true );
+wp_update_post( array( 'ID' => $id, 'post_content' => $base . '12345' ) );
+$renew_during_edit = static function ( $expires, $content ) use ( $id, $ref ) {
+	$edit = static function ( $meta_id, $object_id, $key ) use ( $id, $content ) {
+		if ( $id === $object_id && WP_MEM_WIKI_META_EXPIRES_AT === $key ) {
+			wp_update_post( array( 'ID' => $id, 'post_content' => $content ) );
+		}
+	};
+	add_action( 'updated_post_meta', $edit, 20, 3 );
+	try {
+		return mcp_call( 'review-wiki-page', $ref + array( 'status' => 'verified', 'expiresAt' => $expires ) )['page'];
+	} finally {
+		remove_action( 'updated_post_meta', $edit, 20 );
+	}
+};
+$new_deadline = gmdate( 'Y-m-d\TH:i:s\Z', time() + 2 * DAY_IN_SECONDS );
+$renewed      = $renew_during_edit( $new_deadline, $base . '123456' );
+$new_cycle    = get_post_meta( $id, WP_MEM_WIKI_META_REVIEW_TOKEN, true );
+$fresh        = $wiki();
+mcp_assert( $base . '123456' === get_post( $id )->post_content, '#38 the edit ran during renewal' );
+mcp_assert( 'verified' === $fresh['reviewStatus'] && $new_deadline === $fresh['reviewExpiresAt'] && $new_deadline === $renewed['reviewExpiresAt'], '#38 a small edit keeps the renewed deadline' );
+mcp_assert( $new_cycle && $new_cycle !== $old_cycle && ! wp_next_scheduled( WP_MEM_WIKI_EXPIRY_CRON_HOOK, array( $id, $old_cycle ) ), '#38 renewal retires the old reminder' );
+mcp_assert( strtotime( $new_deadline ) === wp_next_scheduled( WP_MEM_WIKI_EXPIRY_CRON_HOOK, array( $id, $new_cycle ) ), '#38 renewal keeps its own reminder' );
+
+// Six more bytes during the next renewal exceed 5% of the 106-byte version.
+$changed = $renew_during_edit( $deadline, $base . '123456789012' );
+mcp_assert( 'needs_review' === $changed['reviewStatus'] && 'content_changed' === $changed['reviewStatusReason'], '#38 a large edit interrupts renewal' );
+mcp_assert( ! get_post_meta( $id, WP_MEM_WIKI_META_EXPIRES_AT, true ) && ! get_post_meta( $id, WP_MEM_WIKI_META_REVIEW_TOKEN, true ), '#38 an interrupted renewal clears its deadline and reminder' );
+
 mcp_feature( 38 );

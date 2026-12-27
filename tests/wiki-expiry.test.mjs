@@ -761,8 +761,8 @@ test('#38 (#495) counts changed bytes in a saved field, including short, empty a
     assert.equal(wikiExpirySummary({ reviewStatusReason: 'content_changed' }), 'Page changed since verification.');
 });
 
-test('#38 (#495) only explicit verification resets cumulative changes and an absent baseline fails closed', () => {
-    const result = runPhpScenario(`
+function runPageChangeScenario(body) {
+    return runPhpScenario(`
         require_once ABSPATH . 'includes/wiki-changes.php';
         function wp_save_post_revision($id) {
             global $__posts, $revisions;
@@ -781,7 +781,8 @@ test('#38 (#495) only explicit verification resets cumulative changes and an abs
         $__posts[11] = new WP_Post(['ID' => 11, 'post_title' => 'Draft', 'post_status' => 'draft']);
         $edit = static function ($fields) {
             global $__posts;
-            $before = clone $__posts[11];
+            $before = $__posts[11];
+            $__posts[11] = clone $before;
             foreach ($fields as $key => $value) $__posts[11]->$key = $value;
             wp_mem_wiki_check_page_change(11, $__posts[11], $before);
             return wp_mem_wiki_expiry_get_page_state(11)['effectiveStatus'];
@@ -790,6 +791,12 @@ test('#38 (#495) only explicit verification resets cumulative changes and an abs
             WP_Mem_Feature_38_Wiki::set_review_status(11, 'verified', 'Last human note', 1);
         };
         $base = str_repeat('x', 100);
+        ${body}
+    `);
+}
+
+test('#38 (#495) only explicit verification resets cumulative changes and an absent baseline fails closed', () => {
+    const result = runPageChangeScenario(`
         $unreviewed = $edit(['post_content' => $base]);
         $verify();
         $revision = clone $revisions[100];
@@ -816,5 +823,36 @@ test('#38 (#495) only explicit verification resets cumulative changes and an abs
     assert.deepEqual(result, {
         unreviewed: null, meta: 'verified', default: 'needs_review', five: 'verified',
         six: 'needs_review', revert: 'needs_review', noop: 'verified', pruned: 'needs_review',
+    });
+});
+
+test('#38 (#495) an edit during re-verification uses the new baseline and preserves the new deadline', () => {
+    const result = runPageChangeScenario(`
+        update_option('wp_mem_verification_change_threshold', 5);
+        $edit(['post_content' => $base]);
+        $verify();
+        $edit(['post_content' => $base . '12345']);
+        wp_save_post_revision(11);
+        // One byte against the renewed baseline, six against the previous one.
+        add_action('updated_post_meta', static function ($metaId, $id, $key) use ($edit, $base) {
+            if ($id === 11 && $key === WP_MEM_WIKI_META_EXPIRES_AT) {
+                $edit(['post_content' => $base . '123456']);
+            }
+        }, 20, 3);
+        $due = gmdate('Y-m-d\\TH:i:s\\Z', $__now + 3600);
+        $review = WP_Mem_Feature_38_Wiki::set_review_status(11, 'verified', 'Renewed', 1, null, $due);
+        $cycle = get_post_meta(11, WP_MEM_WIKI_META_REVIEW_TOKEN, true);
+        $events = array_values($__cron[$__now + 3600][WP_MEM_WIKI_EXPIRY_CRON_HOOK] ?? []);
+        echo json_encode([
+            'length' => strlen($__posts[11]->post_content),
+            'verified' => $review['reviewStatus'] === 'verified',
+            'deadline' => $review['reviewExpiresAt'] === $due,
+            'scheduled' => $cycle && count($events) === 1 && $events[0]['args'] === [11, $cycle],
+            'later' => $edit(['post_content' => $base . '12345678901']),
+            'cleared' => !$__cron,
+        ]);
+    `);
+    assert.deepEqual(result, {
+        length: 106, verified: true, deadline: true, scheduled: true, later: 'needs_review', cleared: true,
     });
 });
