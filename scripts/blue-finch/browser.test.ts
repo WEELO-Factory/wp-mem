@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import test from 'node:test';
+import test, { type TestContext } from 'node:test';
 import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -54,6 +54,31 @@ test('allowlisted private actions, role and method checks', () => {
     assert.equal(access(new URL('https://elsewhere.invalid/'), 'GET', null, 'jo'), 'block');
 });
 
+test('#513 database, Quick capture and record creation accept only internal visibility', () => {
+    const databases = new URL('/wp-json/wp-mem/v1/databases?_locale=user', site);
+    const records = new URL('/wp-json/wp-mem/v1/databases/12/records?_locale=user', site);
+    const database = { title: 'Team handbook', description: '', layout: 'table' };
+    const record = { title: 'Room setup', fields: {}, templateId: '' };
+    for (const [url, body] of [[databases, database], [records, record]] as const) {
+        assert.equal(access(url, 'POST', body, 'leo'), 'write');
+        for (const visibility of ['private', 'workspace']) {
+            const data = { ...body, visibility };
+            assert.equal(access(url, 'POST', data, 'leo'), 'write');
+            assert.equal(access(url, 'POST', data, 'sam'), 'block');
+            assert.equal(access(url, 'POST', { ...data, status: 'publish' }, 'leo'), 'block');
+            assert.equal(access(url, 'POST', { ...data, share: true }, 'leo'), 'block');
+        }
+        for (const visibility of ['public', 'publish', 'shared', '', null, false, 1, ['private'], {}]) {
+            assert.equal(access(url, 'POST', { ...body, visibility }, 'leo'), 'block');
+        }
+    }
+    const quick = { title: 'Workshop tasks', layout: 'table', visibility: 'private' };
+    assert.equal(access(databases, 'POST', quick, 'mina'), 'write');
+    assert.equal(access(records, 'POST', { ...record, visibility: 'workspace', templateId: 7 }, 'jo'), 'block');
+    const update = new URL('/wp-json/wp-mem/v1/databases/12/records/3', site);
+    assert.equal(access(update, 'PATCH', { revision: 1, fields: {}, visibility: 'workspace' }, 'jo'), 'block');
+});
+
 test('a reader can enter and leave presence only for their own viewing session', () => {
     const url = new URL(site + '/wp-json/wp-mem/v1/sharing/pages/11/presence?_locale=user');
     const leave = new URL(url.pathname + '/leave', site);
@@ -69,7 +94,7 @@ test('a reader can enter and leave presence only for their own viewing session',
     assert.equal(access(new URL(url.pathname + '/invite', site), 'POST', viewing, 'mina', 12), 'block');
 });
 
-test('offline Chromium verifies before capture, performs a real gesture and stops on account switch', async t => {
+async function offlinePage(t: TestContext) {
     const dir = mkdtempSync(join(tmpdir(), 'blue-finch-browser-'));
     const ctx = await launch('jo', dir);
     t.after(async () => { await ctx.close(); rmSync(dir, { recursive: true, force: true }); });
@@ -81,6 +106,32 @@ test('offline Chromium verifies before capture, performs a real gesture and stop
         '<main id="wp-mem-root"><button onclick="this.textContent=\'Inbox opened\'">Open inbox</button>' +
         '<p>fiction@example.invalid</p><p>token=example</p></main>' }));
     await page.goto(site);
+    return { page, expected };
+}
+
+test('#513 Chromium puts internal database and record saves through the write guard', async t => {
+    const { page, expected } = await offlinePage(t);
+    let writes = 0;
+    const browser = await workspace(page, 'jo', expected, () => { writes++; });
+    const send = (path: string, body: object) => page.evaluate(async ({ path, body }) => {
+        // The context is offline. Only requests approved by the driver reach beforeWrite.
+        await fetch('/wp-json/wp-mem/v1/' + path + '?_locale=user', {
+            method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+        }).catch(() => {});
+    }, { path, body });
+    await send('databases', { title: 'Handbook', description: '', layout: 'table', visibility: 'workspace' });
+    assert.equal(writes, 1);
+    const record = { title: 'Room setup', fields: {}, templateId: '' };
+    await send('databases/12/records', { ...record, visibility: 'private' });
+    assert.equal(writes, 2);
+    await browser.capture('jo', new AbortController().signal);
+    await send('databases/12/records', { ...record, visibility: 'public' });
+    assert.equal(writes, 2);
+    await assert.rejects(browser.capture('jo', new AbortController().signal), /Browser policy stop/);
+});
+
+test('offline Chromium verifies before capture, performs a real gesture and stops on account switch', async t => {
+    const { page, expected } = await offlinePage(t);
     let captures = 0;
     const screenshot = page.screenshot.bind(page);
     t.mock.method(page, 'screenshot', (...args: Parameters<typeof page.screenshot>) => { captures++; return screenshot(...args); });
