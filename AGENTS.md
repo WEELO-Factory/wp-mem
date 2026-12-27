@@ -14,6 +14,12 @@ Read back each board change. During implementation and review, keep **Next step*
 - **Backlog** is where every new issue starts. Check for duplicates, file the issue in `WEELO-Factory/wp-mem`, add it to the project and verify its status is **Backlog**.
 - **In Progress** is for active work. Before starting implementation, move the issue from **Todo** to **In Progress** and verify the new status on the board. Keep it there while you work on it.
 
+## Release wp-mem
+
+When Paolo asks to **tag a new version** or **cut a release**, follow the [release checklist](DEVELOPMENT.md#release-checklist). This includes publishing the stable GitHub release with `wp-mem.zip` and verifying `deploy`. If he specifies a narrower scope such as “tag only”, a draft or a pre-release, stop at that step.
+
+Hand the version PR to Paolo for merge and keep watching it. Once it merges, continue without waiting for another request. For a stable release, report the release link, the ZIP download and the verified `deploy` commit.
+
 ## Clean up merged branches
 
 After a PR merges into `main`, confirm that its head and base repositories and the fetch and push URLs for `origin` all point to `WEELO-Factory/wp-mem`. Skip fork PRs, protected branches and branches used by another open PR. Keep long-lived branches such as `main`, `deploy`, `parity` and `test-builds`.

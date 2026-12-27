@@ -63,6 +63,16 @@ The [QA coordinator](AGENTS.md#run-qa) owns the **Needs QA** queue, including `s
 
 If a check fails, keep the issue open and include reproduction steps. Return `samwise` issues to **Backlog** with the label intact and other issues to **Todo**.
 
+## Release checklist
+
+Check existing release PRs, tags and GitHub releases first. Resume the requested version at the first unfinished step. If an existing tag points to the wrong commit or a published ZIP differs from the tagged files, stop and report the mismatch without replacing either.
+
+1. **Prepare the version.** For a new release, increment the patch number unless Paolo specifies a version. Branch from `main` as `release/<version>`. Update both the plugin header and `WP_MEM_VERSION` in [wp-mem.php](wp-mem.php). [Build and test](#build-and-test-locally), then open the version PR against `main` for Paolo to merge.
+2. **Tag the merge.** Confirm the PR’s merge commit is on `origin/main` and reports the intended version. If its files differ from the tested tree, rebuild and retest that commit. Push an annotated tag such as `0.0.18` on the merge commit, even if `main` has advanced.
+3. **Package and test.** Build `wp-mem.zip` from the tag using [`.deployignore`](.deployignore). Put the plugin under a single `wp-mem/` directory, with `wp-mem.php` directly inside. Compare the archive contents with the tagged files. Test a fresh install and an upgrade from the previous release ZIP through WordPress.
+4. **Publish.** Verify that the remote tag resolves to the tested commit and that the current `deploy` branch, if present, can fast-forward to it. Attach the tested ZIP and release notes to the draft before publishing it as a stable GitHub release. Include user-facing changes, installation and upgrade guidance, and a comparison with the previous version.
+5. **Verify.** Download the published ZIP and compare it with the tested package. Confirm the [deployment workflow](.github/workflows/deploy.yml) succeeded and the live `refs/heads/deploy` on `origin` matches the tag’s commit. Report any failure. A branch check alone cannot confirm the installed version on a WordPress.com site.
+
 ## WordPress.com deployments
 
 Publishing a stable GitHub release or promoting a pre-release advances `deploy` to the tagged commit. Pushes to `main`, tags alone, drafts and pre-releases leave it unchanged. The [release workflow](.github/workflows/deploy.yml) only allows fast-forward updates.
