@@ -1,5 +1,6 @@
 import type { DatabaseSync } from 'node:sqlite';
 import type { Model } from './models.ts';
+import { companyDays } from './company.ts';
 
 // Integer microdollars. Short-context, standard-tier requests with no paid tools.
 // Reserve the most expensive enabled input rate, including possible cache writes.
@@ -21,9 +22,11 @@ export function pilotWindow(db: DatabaseSync) {
 
 // Called in the same transaction that enables the scheduler. Reopening the CLI
 // or restarting launchd never extends an existing window or clears its spending.
-export function startPilot(db: DatabaseSync, started: number, days: 1 | 7 = 1) {
+export type Duration = 1 | 7 | typeof companyDays;
+export function startPilot(db: DatabaseSync, started: number, days: Duration = 1) {
     const previous = pilotWindow(db);
-    if (days === 1 ? !!previous : days !== 7 || previous?.id !== 1 || previous.ends > started) {
+    const expected = days === 1 ? 0 : days === 7 ? 1 : days === companyDays ? 2 : -1;
+    if ((previous?.id ?? 0) !== expected || (previous && previous.ends > started)) {
         throw Error('Pilot already configured or previous trial incomplete');
     }
     db.prepare('INSERT INTO pilot(started,ends,baseline) SELECT ?,?,coalesce(max(id),0) FROM costs')
@@ -66,7 +69,7 @@ export function budget(db: DatabaseSync, now = Date.now) {
         const totals = window && db.prepare('SELECT coalesce(sum(actual),0) AS spent, ' +
             'coalesce(sum(CASE WHEN actual IS NULL THEN reserved ELSE 0 END),0) AS held FROM costs WHERE id>?')
             .get(window.baseline);
-        const ceiling = window?.id === 2 ? limit * 7 : limit;
+        const ceiling = limit * (window?.id === 3 ? companyDays : window?.id === 2 ? 7 : 1);
         const available = ceiling - Number(totals?.spent ?? 0) - Number(totals?.held ?? 0);
         const pilot = window && {
             id: window.id, limit: ceiling / 1e6,

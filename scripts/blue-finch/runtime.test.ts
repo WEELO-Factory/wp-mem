@@ -233,9 +233,11 @@ test('unsafe outputs, sensitive findings and unsupported references stay local',
         { ...finding, kind: 'private' }, { ...finding, evidence: [{ visit: visit.id, step: 99 }] },
         { ...finding, title: '@someone' }, { ...finding, observed: 'https://www.notion.com/product/all-features#feature-test' },
         { ...finding, expected: '<!-- hidden -->' }, { ...finding, steps: ['token=example'] },
+        { ...finding, observed: 'Read the row from venue at guest.invalid' },
+        { ...finding, title: 'Address shown as jo at bfw.invalid' },
     ] }));
     await worker.finish(visit);
-    assert.equal(worker.status().attention.length, 6);
+    assert.equal(worker.status().attention.length, 8);
     await assert.rejects(worker.finish({ ...visit, evidence: ['contact test@example.org'] }));
     assert.deepEqual(calls, []);
     worker.close();

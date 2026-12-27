@@ -1,8 +1,10 @@
 import { createHash } from 'node:crypto';
 import { team, type Person } from './models.ts';
 
-export const people = Object.keys(team) as Person[];
-const clocks = new Map(people.map(person => [person, new Intl.DateTimeFormat('sv-SE', {
+// The original pilots keep their own roster and real-time calendar.
+export const original = ['jo', 'mina', 'leo', 'sam'] as const;
+export type PilotPerson = typeof original[number];
+const clocks = new Map(original.map(person => [person, new Intl.DateTimeFormat('sv-SE', {
     timeZone: team[person].zone, year: 'numeric', month: '2-digit', day: '2-digit',
     hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
 })]));
@@ -38,7 +40,7 @@ export const openingQuestion = stories[0];
 
 // Give the team shared responsibilities, without telling them what the other
 // people did. They need to find actual work in the workspace to learn that.
-export function weeklyGoal(person: Person, goal: string, elapsed: number) {
+export function weeklyGoal(person: PilotPerson, goal: string, elapsed: number) {
     const phase = elapsed < 2 * 86400000 ? 0 : elapsed < 5 * 86400000 ? 1 : 2;
     const work = {
         leo: [
@@ -67,7 +69,7 @@ export function weeklyGoal(person: Person, goal: string, elapsed: number) {
 }
 
 export type Slot = { id: string; actor: Person; goal: string; local: string };
-export function calendar(person: Person, time: number) {
+export function calendar(person: PilotPerson, time: number) {
     const [date, clock] = clocks.get(person)!.format(time).split(' ');
     const [h, min] = clock.split(':').map(Number);
     const midnight = new Date(date + 'T00:00:00Z');

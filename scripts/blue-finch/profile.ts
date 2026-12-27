@@ -3,7 +3,7 @@ import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { chromium, type Page } from 'playwright';
 import { z } from 'zod';
-import { team, type Person } from './models.ts';
+import { people, team, type Person } from './models.ts';
 import { configuredSite, home, loginService, password, site } from './credentials.ts';
 
 export { site };
@@ -12,13 +12,18 @@ const account = z.object({ email: z.email(), id: z.number().int().positive(), lo
 export type Account = z.infer<typeof account>;
 export class ProfileError extends Error {}
 
+export function checkAccounts(data: Record<string, unknown>, roster: readonly Person[]) {
+    const accounts = roster.map(name => account.parse(data[name]));
+    if (new Set(accounts.map(a => a.id)).size !== roster.length ||
+        new Set(accounts.map(a => a.login.toLowerCase())).size !== roster.length ||
+        accounts.some((a, i) => !a.email.startsWith(roster[i] + '@'))) throw new ProfileError('Invalid account map');
+}
+
 export function enrollment(person: Person): Account {
     if (!configuredSite) throw new ProfileError('Configure the workspace origin before enrollment');
     const data = JSON.parse(readFileSync(join(home, 'accounts.json'), 'utf8'));
-    const accounts = Object.keys(team).map(name => account.parse(data[name]));
-    if (new Set(accounts.map(a => a.id)).size !== 4 || new Set(accounts.map(a => a.email)).size !== 4 ||
-        !data[person].email.startsWith(person + '@')) throw new ProfileError('Invalid account map');
-    return data[person];
+    checkAccounts(data, people.filter(p => p === person || Object.hasOwn(data, p)));
+    return account.parse(data[person]);
 }
 
 export async function launch(person: Person, directory = home) {
@@ -48,7 +53,7 @@ export async function verify(page: Page, person: Person, expected: Account) {
 
 // Sign-in is completely separate from the model. Never take a screenshot, log
 // the URL or pass an authentication page to an actor. A challenge ends the attempt.
-async function authenticate(page: Page, expected: Account) {
+export async function authenticate(page: Page, expected: Account, getPassword = password) {
     await page.goto(site + '/wp-login.php', { waitUntil: 'domcontentloaded' });
     const sso = page.locator('#jetpack-sso-button, a[href*="action=jetpack-sso"]').first();
     if (new URL(page.url()).origin === site && await sso.isVisible()) await sso.click();
@@ -61,7 +66,9 @@ async function authenticate(page: Page, expected: Account) {
     };
     if (await username.waitFor({ timeout: 8000 }).then(() => true, () => false)) {
         requireLogin();
-        await username.fill(expected.email);
+        // Newly invited accounts can default to an emailed link when identified
+        // by address. The verified login offers the normal password form.
+        await username.fill(expected.login);
         requireLogin();
         // The combined screen already renders the password box while "Continue"
         // still identifies the account. Wait for the actual password submit.
@@ -72,7 +79,7 @@ async function authenticate(page: Page, expected: Account) {
         await logIn.waitFor({ timeout: 15000 });
         await secret.waitFor({ timeout: 15000 });
         requireLogin();
-        await secret.fill(password(loginService, expected.email));
+        await secret.fill(getPassword(loginService, expected.email));
         requireLogin();
         await logIn.click();
         await page.waitForURL(u => u.origin === site || (u.origin === loginOrigin && !u.pathname.startsWith('/log-in')),

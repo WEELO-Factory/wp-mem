@@ -6,12 +6,21 @@ const sol = 'gpt-6.2-sol';
 const opus = 'claude-opus-5-5';
 export const observer = 'gpt-6.3-astra';
 export const team = {
-    jo:   { name: 'Jo Park',   job: 'participant support',  zone: 'Asia/Tokyo',          model: sol },
-    mina: { name: 'Mina Beck', job: 'workshop operations',  zone: 'Europe/Vienna',       model: opus },
-    leo:  { name: 'Leo Chen',  job: 'publishing',           zone: 'America/Los_Angeles', model: sol },
-    sam:  { name: 'Sam Ellis', job: 'visiting instructor',  zone: 'Australia/Sydney',    model: opus },
+    jo:   { name: 'Jo Park',   job: 'participant support',  zone: 'Asia/Tokyo',          model: sol,  reportsTo: 'mina' },
+    mina: { name: 'Mina Beck', job: 'operations manager',   zone: 'Europe/Vienna',       model: opus, reportsTo: 'alex' },
+    leo:  { name: 'Leo Chen',  job: 'publishing',           zone: 'America/Los_Angeles', model: sol,  reportsTo: 'noor' },
+    sam:  { name: 'Sam Ellis', job: 'visiting instructor',  zone: 'Australia/Sydney',    model: opus, reportsTo: 'noor' },
+    alex: { name: 'Alex Roy',  job: 'general manager',      zone: 'America/Toronto',     model: sol,  reportsTo: null },
+    noor: { name: 'Noor Ali',  job: 'programme manager',    zone: 'Europe/London',       model: opus, reportsTo: 'alex' },
+    kai:  { name: 'Kai Lim',   job: 'logistics',            zone: 'Asia/Singapore',      model: opus, reportsTo: 'mina' },
+    bea:  { name: 'Bea Reis',  job: 'bookings',             zone: 'America/Sao_Paulo',   model: sol,  reportsTo: 'mina' },
+    omar: { name: 'Omar Aziz', job: 'venues',               zone: 'Asia/Dubai',          model: sol,  reportsTo: 'mina' },
+    tess: { name: 'Tess Bell', job: 'curriculum',           zone: 'Australia/Melbourne', model: opus, reportsTo: 'noor' },
+    inez: { name: 'Inez Vega', job: 'accessibility',        zone: 'America/Mexico_City', model: sol,  reportsTo: 'noor' },
+    remy: { name: 'Remy Lang', job: 'handbook editor',      zone: 'Europe/Paris',        model: opus, reportsTo: 'noor' },
 } as const;
 export type Person = keyof typeof team;
+export const people = Object.keys(team) as Person[];
 export type Model = typeof sol | typeof opus | typeof observer;
 export class OpenAICreditError extends Error {}
 export const usesOpenAI = (model: Model) => model !== opus;

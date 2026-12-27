@@ -42,7 +42,8 @@ test('one daily ledger covers both providers and the observer, with conservative
     assert.ok(ledger.status().held > 0.6);
     for (const settle of pending) settle({ input_tokens: 1000, output_tokens: 100, cache_creation_input_tokens: 200 });
     review({ input_tokens: 1000, output_tokens: 100 });
-    assert.equal(ledger.status().spent, 0.0362);
+    // Six Sol receipts, six Opus receipts with cache writes, and one Astra review.
+    assert.equal(ledger.status().spent, (6 * 3500 + 6 * 7600 + 14000) / 1e6);
     assert.equal(ledger.status().held, 0);
     db.close();
 });
