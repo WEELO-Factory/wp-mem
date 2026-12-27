@@ -650,3 +650,197 @@ test('#499 (#38) preserves expired human review and Inbox reminder on partial me
     await expect(metaBox.locator('#wp-mem-wiki-review-note')).toHaveValue('Manual needs review after deadline passed');
     await expect(metaBox.locator('[data-wp-mem-wiki-feedback]')).toHaveText('');
 });
+
+test('#494 the credited author stays the only page owner through publication and review (#20)', async ({ page, site, server }) => {
+    const id = await site.createPage('Ownership brief', '<p>Draft</p>', { status: 'draft', author: 2 });
+    const owner = page.locator('article [data-wp-mem-page-owner]');
+    await site.open(page, 'read/' + id);
+    await expect(owner).toHaveText(/Owner: editor/i);
+    await site.post('/wp/v2/pages/' + id, { status: 'publish' });
+    runWpPhp(server.state, `
+        $reviewer = wp_insert_user(['user_login' => 'reviewer494', 'user_pass' => wp_generate_password(), 'role' => 'editor']);
+        wp_set_current_user($reviewer);
+        WP_Mem_Feature_38_Wiki::set_review_status(${id}, 'verified', 'Reviewed', $reviewer);
+    `);
+    await page.reload();
+    await expect(owner).toHaveText(/Owner: editor/i);
+    await expect(page.locator('[data-wp-mem-doc-wiki]')).toContainText('reviewer494');
+    await expect(page.locator('article')).not.toContainText('Owner: reviewer494');
+    await expect(page.locator('article').getByText(/Owner:/)).toHaveCount(1);
+
+    await site.post('/wp/v2/pages/' + id, { author: 1 });
+    await page.reload();
+    await expect(owner).toHaveText(/Owner: admin/i);
+    await expect(page.locator('[data-wp-mem-doc-wiki]')).toContainText('reviewer494');
+    await expect(page.locator('[data-wp-mem-wiki-status-badge]')).toHaveText('Verified');
+});
+
+test('#494 a missing author can be repaired through WordPress without a silent reassignment (#20)', async ({ page, site, server }) => {
+    const id = await site.createPage('Unassigned page', '<p>Plan</p>');
+    const owner = page.locator('article [data-wp-mem-page-owner]');
+    // Simulate an existing page whose account no longer exists.
+    runWpPhp(server.state, `wp_update_post(['ID' => ${id}, 'post_author' => 99999999]);`);
+    await site.open(page, 'read/' + id);
+    await expect(owner).toContainText('Unassigned');
+    await expect(owner.getByRole('link')).toHaveAttribute('href', new RegExp('post.php.*post=' + id));
+    await site.post('/wp/v2/pages/' + id, { author: 1 });
+    await page.reload();
+    await expect(owner).toHaveText(/Owner: admin/i);
+});
+
+test('#495 a saved Gutenberg edit requests review until an editor verifies it again (#38)', async ({ page, site }) => {
+    const home = await site.createPage('Flight operations');
+    const id = await site.createPage('Landing procedure', '<!-- wp:paragraph --><p>Plan A.</p><!-- /wp:paragraph -->', { parent: home });
+    await site.post('/wp-mem/v1/wiki/pages/' + home + '/home', { enabled: true });
+    await site.post('/wp-mem/v1/wiki/pages/' + id + '/review', { status: 'verified', note: 'Checked flight plan' });
+    const canvas = await site.editor(page, id);
+    const box = page.locator('[data-wp-mem-wiki-metabox]');
+    await expect(box.locator('[data-wp-mem-wiki-status-badge]')).toHaveText('Verified');
+    await canvas.getByText('Plan A.', { exact: true }).fill('Use runway B.');
+    await saveWithMetabox(page);
+    await expect(box.locator('[data-wp-mem-wiki-status-badge]')).toHaveText('Needs review');
+    await expect(box.locator('[data-wp-mem-wiki-expiry]')).toHaveText('Page changed since verification.');
+
+    const reader = await site.login('reader');
+    await site.open(reader, 'read/' + id);
+    const review = reader.locator('[data-wp-mem-doc-wiki]');
+    await expect(review.locator('[data-wp-mem-wiki-status-badge]')).toHaveText('Needs review');
+    await expect(review).toContainText('Page changed since verification.');
+    await expect(review.locator('[data-wp-mem-wiki-action]')).toHaveCount(0);
+
+    await site.open(page, 'wiki');
+    const wiki = page.locator('[data-wp-mem-wiki-index]');
+    await wiki.getByRole('tab', { name: 'All pages' }).click();
+    const row = wiki.locator('tr', { hasText: 'Landing procedure' });
+    await expect(row.locator('[data-wp-mem-wiki-status-badge]')).toHaveText('Needs review');
+    await expect(row).toContainText('Page changed since verification.');
+    await site.open(page, 'read/' + id);
+    await page.locator('[data-wp-mem-doc-wiki] [data-wp-mem-wiki-action="verified"]').click();
+    await expect(page.locator('[data-wp-mem-doc-wiki] [data-wp-mem-wiki-status-badge]')).toHaveText('Verified');
+    await reader.reload();
+    await expect(review.locator('[data-wp-mem-wiki-status-badge]')).toHaveText('Verified');
+    await expect(review).not.toContainText('Page changed since verification.');
+});
+
+test('#495 a competing review shows a conflict and can be retried after refreshing (#38)', async ({ page, site, server }) => {
+    const id = await site.createPage('Safety policy', 'Original text');
+    await site.post(`/wp-mem/v1/wiki/pages/${id}/review`, { status: 'needs_review', note: 'Check the dates' });
+    await site.open(page, 'read/' + id);
+    const review = page.locator('[data-wp-mem-doc-wiki]');
+    const badge = review.locator('[data-wp-mem-wiki-status-badge]');
+    const verify = review.locator('[data-wp-mem-wiki-action="verified"]');
+    await expect(badge).toHaveText('Needs review');
+
+    // Hold the first request's lease in WordPress while the second reviewer submits in Chromium.
+    const key = `wp_mem_wiki_review_lock_${id}`;
+    const claim = runWpPhp(server.state, `echo wp_mem_live_acquire_lock('${key}', time());`);
+    expect(claim).toMatch(/^\d+:[a-f0-9]+$/);
+    try {
+        await verify.click();
+        await expect(review.locator('[data-wp-mem-wiki-feedback]')).toContainText('Refresh the page');
+        await expect(badge).toHaveText('Needs review');
+    } finally {
+        runWpPhp(server.state, `wp_mem_live_release_lock('${key}', '${claim}');`);
+    }
+
+    await page.reload();
+    await expect(badge).toHaveText('Needs review');
+    await expect(review.getByRole('textbox', { name: /Review note/i })).toHaveValue('Check the dates');
+    await verify.click();
+    await expect(badge).toHaveText('Verified');
+});
+
+test('#495 the reader and inventory keep a manual Needs review decision during an edit (#38)', async ({ page, site, server }) => {
+    const home = await site.createPage('Operations');
+    const id = await site.createPage('Policy', 'Original text', { parent: home });
+    await site.post(`/wp-mem/v1/wiki/pages/${home}/home`, { enabled: true });
+    await site.post(`/wp-mem/v1/wiki/pages/${id}/review`, { status: 'verified' });
+    runWpPhp(server.state, `
+        wp_set_current_user(1);
+        add_action('deleted_post_meta', static function ($metaIds, $pageId, $key) {
+            if ($pageId === ${id} && $key === '_wp_mem_verified_revision') {
+                wp_update_post(['ID' => $pageId, 'post_title' => 'Updated policy']);
+            }
+        }, 20, 3);
+        WP_Mem_Feature_38_Wiki::set_review_status(${id}, 'needs_review', 'Check the dates', 1);
+    `);
+
+    const reader = await site.login('reader');
+    await site.open(reader, 'read/' + id);
+    const review = reader.locator('[data-wp-mem-doc-wiki]');
+    await expect(review.locator('[data-wp-mem-wiki-status-badge]')).toHaveText('Needs review');
+    await expect(review).toContainText('Check the dates');
+    await expect(review).not.toContainText('Page changed since verification.');
+
+    await site.open(page, 'wiki');
+    const wiki = page.locator('[data-wp-mem-wiki-index]');
+    await wiki.getByRole('tab', { name: 'All pages' }).click();
+    const row = wiki.locator('tr', { hasText: 'Updated policy' });
+    await expect(row.locator('[data-wp-mem-wiki-status-badge]')).toHaveText('Needs review');
+    await expect(row).not.toContainText('Page changed since verification.');
+});
+
+test('#495 an administrator can opt into a cumulative verification threshold (#38)', async ({ page, site, server }) => {
+    await site.open(page, 'admin');
+    const threshold = page.getByRole('spinbutton', { name: /Verification change threshold/ });
+    await expect(threshold).toHaveValue('0');
+    await threshold.fill('5');
+    await page.getByRole('button', { name: 'Save defaults' }).click();
+    await expect(page.getByRole('button', { name: 'Save defaults' })).toBeDisabled();
+    await expect.poll(async () => (await site.api('GET', '/wp-mem/v1/admin/settings')).verificationChangeThreshold).toBe(5);
+    await page.reload();
+    await expect(threshold).toHaveValue('5');
+
+    // Interleave a five-byte edit with the review, then exceed the limit in a separate save.
+    const body = 'a'.repeat(100);
+    const id = await site.createPage('Concurrent changes', body);
+    runWpPhp(server.state, `
+        wp_set_current_user(1);
+        add_action('added_post_meta', static function ($metaId, $pageId, $key) {
+            if ($pageId === ${id} && $key === '_wp_mem_wiki_review_status') {
+                wp_update_post(['ID' => $pageId, 'post_content' => get_post($pageId)->post_content . '12345']);
+            }
+        }, 20, 3);
+        WP_Mem_Feature_38_Wiki::set_review_status(${id}, 'verified', 'Checked', 1);
+    `);
+    await site.open(page, 'read/' + id);
+    const badge = page.locator('[data-wp-mem-doc-wiki] [data-wp-mem-wiki-status-badge]');
+    await expect(page.locator('article')).toContainText(body + '12345');
+    await expect(badge).toHaveText('Verified');
+    await site.post('/wp/v2/pages/' + id, { content: body + '123456' });
+    await page.reload();
+    await expect(badge).toHaveText('Needs review');
+});
+
+test('#495 re-verifying during a small edit keeps the new expiry and one reminder (#38)', async ({ page, site, server }) => {
+    const advanceTo = (date) => setClock(server.state, Date.parse(date) / 1000);
+    advanceTo('2027-07-01T12:00:00Z');
+    const body = 'a'.repeat(100);
+    const id = await site.createPage('Renewing a review', body);
+    await site.post('/wp-mem/v1/admin/settings', { verificationChangeThreshold: 5 });
+    await site.post(`/wp-mem/v1/wiki/pages/${id}/review`, { status: 'verified', expiresAt: '2027-07-02T12:00:00Z' });
+    await site.post('/wp/v2/pages/' + id, { content: body + '12345' });
+
+    // The edit crosses 5% of the original version, but only adds one byte to the version being reviewed.
+    runWpPhp(server.state, `
+        wp_set_current_user(1);
+        add_action('updated_post_meta', static function ($metaId, $pageId, $key) {
+            if ($pageId === ${id} && $key === WP_MEM_WIKI_META_EXPIRES_AT) {
+                wp_update_post(['ID' => $pageId, 'post_content' => get_post($pageId)->post_content . '6']);
+            }
+        }, 20, 3);
+        WP_Mem_Feature_38_Wiki::set_review_status(${id}, 'verified', 'Renewed', 1, null, '2027-07-03T12:00:00Z');
+    `);
+    advanceTo('2027-07-02T12:00:00Z');
+    expect(triggerDueWikiCron(server.state)).toHaveLength(0);
+    await site.open(page, 'read/' + id);
+    const review = page.locator('[data-wp-mem-doc-wiki]');
+    await expect(page.locator('article')).toContainText(body + '123456');
+    await expect(review.locator('[data-wp-mem-wiki-status-badge]')).toHaveText('Verified');
+    await expect(review.locator('[data-wp-mem-wiki-expiry]')).toContainText('July 3, 2027');
+
+    advanceTo('2027-07-03T12:00:00Z');
+    await page.reload();
+    await expect(review.locator('[data-wp-mem-wiki-status-badge]')).toHaveText('Needs review');
+    expect(triggerDueWikiCron(server.state)).toEqual([expect.objectContaining({ status: 'delivered', inboxSent: true })]);
+});

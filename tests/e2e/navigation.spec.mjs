@@ -466,7 +466,8 @@ test('#30 guides a reader from an empty workspace to shared pages without reveal
     const restricted = /Instructor handoff|Unpublished outline|Private roster|Private Instructor Wiki|Private Teaching Policy/;
     await expect(content).toContainText('under Shared in the sidebar');
     await expect(content).toContainText('Ask the page owner');
-    await expect(content.getByRole('button', { name: 'All databases' })).toBeVisible();
+    await expect(content).toContainText('ask a site administrator for access');
+    await expect(content.getByRole('button', { name: 'All databases' })).toHaveCount(0);
     await expect(reader.locator('body')).not.toContainText(restricted);
 
     await content.getByRole('button', { name: 'Search workspace' }).click();
@@ -497,7 +498,7 @@ test('#30 guides a reader from an empty workspace to shared pages without reveal
     await expect(dialog).not.toContainText('Private Instructor Wiki');
     await search.press('Escape');
 
-    await content.getByRole('button', { name: 'All databases' }).click();
+    await sidebarPanel(reader, 'Databases').getByText('All databases', { exact: true }).click();
     await expect(content).toContainText('ask a site administrator for access');
     await expect(content).not.toContainText(restricted);
     await expect(content.getByRole('button', { name: 'New database' })).toHaveCount(0);
@@ -3538,6 +3539,54 @@ test('#37 steps through matching pages with ArrowDown and cancels with Escape le
 });
 
 // #38 — A shared wiki for team knowledge
+
+test('#493 root picker marks only empty page drafts and keeps them selectable (#38)', async ({ page, site }) => {
+    const empty = await site.createPage('Outline', '<p> </p>', { status: 'draft' });
+    const full = await site.createPage('Handbook', '<p>Notes</p>', { status: 'draft' });
+    const published = await site.createPage('Current guide', '');
+    await site.open(page, 'wiki');
+    const picker = page.getByLabel('Wiki root page', { exact: true });
+    await expect(picker.locator(`option[value="${empty}"]`)).toHaveText('Outline — Empty draft');
+    await expect(picker.locator(`option[value="${full}"]`)).toHaveText('Handbook');
+    await expect(picker.locator(`option[value="${published}"]`)).toHaveText('Current guide');
+    await picker.selectOption(String(empty));
+    await expect(picker).toHaveValue(String(empty));
+    await site.post('/wp/v2/pages/' + empty, { content: '<p>First entry</p>' });
+    await page.reload();
+    await expect(picker.locator(`option[value="${empty}"]`)).toHaveText('Outline');
+});
+
+test('#493 the wiki picker does not reveal empty drafts to a reader (#38)', async ({ site }) => {
+    await site.createPage('Outline', '', { status: 'draft' });
+    const reader = await site.login('reader');
+    await site.open(reader, 'wiki');
+    await expect(reader.locator('#wm-content')).toContainText(/wiki/i);
+    await expect(reader.getByLabel('Wiki root page', { exact: true })).toHaveCount(0);
+    await expect(reader.locator('body')).not.toContainText('Outline');
+});
+
+for (const name of ['All pages', 'Pages I own']) {
+    test('#497 inventory search preserves word boundaries across a results refresh in ' + name + ' (#38)', async ({ page, site }) => {
+        const root = await site.createPage('Handbook');
+        await site.createPage('Alpine Report', '', { parent: root });
+        await site.createPage('Zebra Report', '', { parent: root });
+        await site.post('/wp-mem/v1/wiki/root', { root_page_id: root });
+        await site.open(page, 'wiki');
+        await page.getByRole('tab', { name, exact: true }).click();
+        const list = page.locator('[data-wp-mem-wiki-inventory]');
+        const search = list.locator('input[type="search"]');
+        await expect(list).toContainText('Alpine Report');
+        await search.fill('Zebra ');
+        await expect(list).not.toContainText('Alpine Report');
+        await expect(list).toContainText('Zebra Report');
+        await expect(search).toHaveValue('Zebra ');
+        await search.pressSequentially('Report');
+        await expect(search).toHaveValue('Zebra Report');
+        await expect(list).toContainText('Zebra Report');
+        await search.clear();
+        await expect(list).toContainText('Alpine Report');
+    });
+}
 
 test('#38 configures a wiki root and displays categorized pages by section with paths and counts', async ({
     page,

@@ -47,6 +47,37 @@ mcp_assert( 'Team onboarding overview.' === $draft['excerpt'], '#20 excerpt shou
 mcp_assert( 'closed' === $draft['commentStatus'], '#20 commentStatus should persist' );
 mcp_assert( isset( $draft['rawContent'] ) && str_contains( $draft['rawContent'], 'Initial draft onboarding notes.' ), '#20 editor should receive rawContent' );
 
+// #20 (#494) A page's sole owner is the credited WordPress author, even outside a wiki.
+mcp_assert( 1 === $draft['ownerId'] && $draft['authorName'] === $draft['ownerName'], '#20 credit the creator of a draft' );
+mcp_assert( isset( wp_get_ability( 'wp-mem/update-document' )->get_input_schema()['properties']['authorId'] ), '#20 discover reassignment' );
+$credit = mcp_call( 'create-document', array( 'title' => 'Credited owner' ) );
+$ref    = array( 'pageId' => $credit['id'] );
+foreach ( array( 3, 99999999 ) as $invalid ) {
+	mcp_denied( 'update-document', $ref + array( 'authorId' => $invalid, 'title' => 'Should not save' ), 400 );
+}
+foreach ( array( '/wp/v2/pages', '/wp/v2/pages/' . $credit['id'] ) as $path ) {
+	$invalid_credit = new WP_REST_Request( 'POST', $path );
+	$invalid_credit->set_param( 'author', 3 );
+	$invalid_credit->set_param( 'title', 'Should not save' );
+	mcp_assert( 400 === rest_do_request( $invalid_credit )->get_status(), '#20 WordPress rejects an ineligible credit on create and update' );
+}
+$unchanged = mcp_call( 'get-document', $ref );
+mcp_assert( 1 === $unchanged['ownerId'] && 'Credited owner' === $unchanged['title'], '#20 invalid assignment rejects the entire write' );
+$moved_owner = mcp_call( 'update-document', $ref + array( 'authorId' => 2 ) );
+mcp_assert( 2 === $moved_owner['ownerId'] && 2 === (int) get_post( $credit['id'] )->post_author, '#20 explicit author change persists' );
+wp_set_current_user( 3 );
+mcp_denied( 'update-document', $ref + array( 'authorId' => 3 ), 403 );
+mcp_denied( 'get-document', $ref, 403 );
+wp_set_current_user( 1 );
+$published = mcp_call( 'update-document', $ref + array( 'status' => 'publish' ) );
+mcp_assert( 2 === $published['ownerId'], '#20 publishing keeps credited author' );
+wp_update_post( array( 'ID' => $credit['id'], 'post_author' => 99999999 ) );
+$missing = mcp_call( 'get-document', $ref );
+mcp_assert( 0 === $missing['ownerId'] && null === $missing['ownerName'] && $missing['canReassignOwner'], '#20 flag a missing author' );
+mcp_assert( 99999999 === (int) get_post( $credit['id'] )->post_author, '#20 reads never repair authorship' );
+$fixed = mcp_call( 'update-document', $ref + array( 'authorId' => 2 ) );
+mcp_assert( 2 === $fixed['ownerId'], '#20 authorized author repair' );
+
 // Reader cannot read draft, cannot create documents, cannot update documents.
 wp_set_current_user( 3 );
 mcp_denied( 'get-document', array( 'pageId' => $draft_id ), 403 );
@@ -429,6 +460,9 @@ $page_author_id = wp_insert_user(
 $page_author = get_user_by( 'id', $page_author_id );
 $page_author->add_cap( 'edit_pages' );
 wp_set_current_user( $page_author_id );
+$own_draft = mcp_call( 'create-document', array( 'title' => 'No transfer rights' ) );
+mcp_denied( 'update-document', array( 'pageId' => $own_draft['id'], 'authorId' => 1 ), 403 );
+mcp_assert( (int) get_post( $own_draft['id'] )->post_author === $page_author_id, '#20 editing one’s own draft grants no reassignment rights' );
 mcp_denied( 'create-document', array( 'title' => 'Under Secret', 'parentId' => $unshared_id ), 403 );
 
 // Build a 3-level hierarchy with sibling ordering.
@@ -830,6 +864,7 @@ mcp_assert( str_contains( (string) ( $isolated_rest['embedEditUrl'] ?? '' ), 'wp
 mcp_assert( str_contains( (string) ( $isolated_rest['workspaceEditUrl'] ?? '' ), '#/edit/' . (int) $isolated_rest['id'] ), '#23 REST duplicate exposes workspaceEditUrl' );
 
 $isolated_id = (int) $isolated_rest['id'];
+mcp_assert( get_current_user_id() === mcp_call( 'get-document', array( 'pageId' => $isolated_id ) )['ownerId'], '#20 a duplicate credits the copying user' );
 mcp_assert( 'template-brief.php' === get_post_meta( $isolated_id, '_wp_page_template', true ), '#23 allowlisted page template is copied' );
 mcp_assert( '9991' === (string) get_post_meta( $isolated_id, '_thumbnail_id', true ), '#23 allowlisted featured media is copied' );
 mcp_assert( '' === get_post_meta( $isolated_id, '_wp_mem_editorial_notes', true ), '#23 private editorial notes are not copied' );

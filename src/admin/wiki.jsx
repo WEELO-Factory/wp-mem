@@ -21,6 +21,7 @@ import {
     wikiOwnerLabel,
 } from './wiki-inventory.mjs';
 import { WikiSectionFilter, WikiSectionPicker, WikiSectionsManager } from './wiki-sections.jsx';
+import { wikiRootOption } from './tree.mjs';
 import { WikiInventory } from './wiki-inventory.jsx';
 import { filterWikiItemsByStatus, wikiExpirySummary, wikiReviewPayload } from './wiki-expiry.mjs';
 import { WikiReviewFields } from './wiki-review.jsx';
@@ -248,10 +249,7 @@ export function Wiki() {
     const pages = (tree.data?.pages || []).filter((item) => item.postType !== 'post');
     const rootOptions = [
         { label: '— Select root page —', value: '0' },
-        ...pages.map((item) => ({
-            label: item.title || '(Untitled)',
-            value: String(item.id),
-        })),
+        ...pages.map(wikiRootOption),
     ];
 
     const verifyingItem = verification && data.items?.find((item) => item.id === verification.id && item.canReview);

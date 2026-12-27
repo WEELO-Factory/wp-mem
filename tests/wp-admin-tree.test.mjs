@@ -7,6 +7,7 @@ import {
     classifySidebarSection,
     disclosureKeyAction,
     emptyDraftLabel,
+    wikiRootOption,
     favoriteRows,
     hasEffectiveSharing,
     pageRowParts,
@@ -1217,4 +1218,11 @@ test('#29 #38 shortcuts follow live wiki discovery, visibility, section rules an
     assert.deepEqual(viaSharedInterface.revoked, [50]);
     assert.deepEqual(viaSharedInterface.cleared, []);
     assert.deepEqual(viaSharedInterface.trashed, []);
+});
+
+test('#38 wiki root choices reuse the empty draft label and original page ID (#493)', () => {
+    assert.deepEqual(wikiRootOption({ id: 2, title: 'Brief', isEmptyDraft: true, status: 'draft' }),
+        { label: 'Brief — Empty draft', value: '2' });
+    assert.deepEqual(wikiRootOption({ id: 3, title: '', status: 'publish' }),
+        { label: '(Untitled)', value: '3' });
 });

@@ -40,6 +40,7 @@ export function adminPanels(caps) {
 export function settingsDraftFromData(data) {
     return {
         defaultMode: data?.defaultMode === 'native' ? 'native' : 'workspace',
+        verificationChangeThreshold: String(data?.verificationChangeThreshold ?? 0),
         siteTitle: typeof data?.siteTitle === 'string' ? data.siteTitle : '',
         siteTagline: typeof data?.siteTagline === 'string' ? data.siteTagline : '',
         defaultRole: typeof data?.defaultRole === 'string' ? data.defaultRole : 'subscriber',
@@ -56,6 +57,9 @@ export function settingsChanges(initial, draft, isMultisite = false) {
     const changes = {};
     if (draft.defaultMode !== initial.defaultMode) {
         changes.defaultMode = draft.defaultMode;
+    }
+    if (draft.verificationChangeThreshold !== initial.verificationChangeThreshold) {
+        changes.verificationChangeThreshold = Number(draft.verificationChangeThreshold);
     }
     const nextTitle = typeof draft.siteTitle === 'string' ? draft.siteTitle.trim() : '';
     if (nextTitle !== (initial.siteTitle || '').trim()) {

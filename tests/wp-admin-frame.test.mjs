@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { accountIdentity, creationActions, isWorkspaceEmpty, itemIconName } from '../src/admin/frame.mjs';
+import { accountIdentity, creationActions, databaseAction, isWorkspaceEmpty, itemIconName } from '../src/admin/frame.mjs';
 import { casesFor } from './support/unit.mjs';
 
 const check = casesFor('admin/frame');
@@ -91,3 +91,11 @@ check(
         "showAdmin": true
     },
 );
+
+test('#68 database suggestions require a loaded, permission-filtered directory (#484, #485)', () => {
+    assert.equal(databaseAction(undefined), null);
+    assert.equal(databaseAction({ canCreate: true }), null);
+    assert.equal(databaseAction({ databases: [], canCreate: false }), 'access');
+    assert.equal(databaseAction({ databases: [], canCreate: true }), 'create');
+    assert.equal(databaseAction({ databases: [{ id: 8 }], canCreate: true }), 'browse');
+});

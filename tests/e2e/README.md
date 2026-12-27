@@ -55,6 +55,8 @@ Coverage checks apply independently as each feature arrives. A partial set of su
 
 ## Feature index
 
+Focused suites also cover empty Inbox recovery (#485), wiki root selection (#493), page ownership (#494), review after edits (#495) and wiki inventory search (#497). Run them with `npm --prefix tests/e2e test -- --grep '#(485|493|494|495|497) '`.
+
 The [workspace appearance tests](appearance.spec.mjs) cover [#452](https://github.com/WEELO-Factory/wp-mem/issues/452) separately from the Notion catalog. Run them with `npm --prefix tests/e2e test -- appearance.spec.mjs`.
 
 Follow the feature name for its original issue, the test prefix for the suite, or the last column for the browser test issue. The [abilities suite](abilities.spec.mjs) also checks that documents, media, links, database rows and share links created through WordPress Abilities work in Gutenberg and the workspace.

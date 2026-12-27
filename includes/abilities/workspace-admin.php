@@ -57,6 +57,12 @@ function wp_mem_mcp_admin_member_schema(): array {
 function wp_mem_mcp_admin_settings_output_schema(): array {
 	return array(
 		'siteId'                      => wp_mem_mcp_id( 'Current WordPress site ID.' ),
+		'verificationChangeThreshold' => array(
+			'type'        => 'integer',
+			'minimum'     => 0,
+			'maximum'     => 100,
+			'description' => 'Request review when title or content changes exceed this percentage of the last verified version. Zero means any edit.',
+		),
 		'siteTitle'                   => wp_mem_mcp_string( 'Site title.' ),
 		'siteTagline'                 => wp_mem_mcp_string( 'Site tagline.' ),
 		'defaultMode'                 => wp_mem_mcp_string( 'Default destination after standalone login for users without a personal override.', array( 'workspace', 'native' ) ),
@@ -107,6 +113,12 @@ wp_mem_mcp_register(
 	'set',
 	array(
 		'defaultMode'                 => wp_mem_mcp_string( 'Default destination after standalone login for users without a personal override.', array( 'workspace', 'native' ) ),
+		'verificationChangeThreshold' => array(
+			'type'        => 'integer',
+			'minimum'     => 0,
+			'maximum'     => 100,
+			'description' => 'Request review when title or content changes exceed this percentage of the last verified version. Zero means any edit.',
+		),
 		'siteTitle'                   => array(
 			'type'        => 'string',
 			'minLength'   => 1,

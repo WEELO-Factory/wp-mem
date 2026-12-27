@@ -92,6 +92,10 @@ export function emptyDraftLabel(item) {
     return 'Empty draft';
 }
 
+export function wikiRootOption(item) {
+    return { label: [titleOf(item), emptyDraftLabel(item)].filter(Boolean).join(' — '), value: String(item.id) };
+}
+
 export function titleOf(item) {
     return item.title || '(Untitled)';
 }

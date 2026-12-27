@@ -263,6 +263,7 @@ function wp_mem_admin_validate_settings_update( array $input, array $context ): 
 
 	$allowed_keys = array(
 		'defaultMode',
+		'verificationChangeThreshold',
 		'siteTitle',
 		'siteTagline',
 		'defaultRole',
@@ -304,6 +305,19 @@ function wp_mem_admin_validate_settings_update( array $input, array $context ): 
 			);
 		}
 		$changes['defaultMode'] = $mode;
+	}
+
+	if ( array_key_exists( 'verificationChangeThreshold', $input ) ) {
+		$value = $input['verificationChangeThreshold'];
+		if ( ! is_int( $value ) || $value < 0 || $value > 100 ) {
+			return array(
+				'ok'      => false,
+				'status'  => 400,
+				'code'    => 'wp_mem_invalid_verification_threshold',
+				'message' => 'The verification change threshold must be a whole percentage from 0 to 100.',
+			);
+		}
+		$changes['verificationChangeThreshold'] = $value;
 	}
 
 	if ( array_key_exists( 'siteTitle', $input ) ) {
@@ -949,6 +963,7 @@ function wp_mem_admin_get_settings_payload(): array {
 	return array(
 		'siteId'                      => (int) get_current_blog_id(),
 		'siteTitle'                   => $site_title,
+		'verificationChangeThreshold' => wp_mem_wiki_change_threshold(),
 		'siteTagline'                 => $tagline,
 		'defaultMode'                 => $default_mode,
 		'defaultRole'                 => (string) get_option( 'default_role', 'subscriber' ),
@@ -1197,6 +1212,10 @@ function wp_mem_admin_rest_update_settings( WP_REST_Request $request ) {
 			update_option( WP_MEM_DEFAULT_MODE_OPTION, $changes['defaultMode'] );
 		}
 		$updated[] = 'defaultMode';
+	}
+	if ( array_key_exists( 'verificationChangeThreshold', $changes ) ) {
+		update_option( 'wp_mem_verification_change_threshold', $changes['verificationChangeThreshold'] );
+		$updated[] = 'verificationChangeThreshold';
 	}
 	if ( array_key_exists( 'siteTitle', $changes ) ) {
 		update_option( 'blogname', sanitize_text_field( $changes['siteTitle'] ) );

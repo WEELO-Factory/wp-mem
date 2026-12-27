@@ -55,6 +55,7 @@ class WP_Post {
     public $post_type = 'page';
     public $post_status = 'publish';
     public $post_title = '';
+    public $post_content = '';
     public $post_author = 1;
     public $post_parent = 0;
     public $post_password = '';
@@ -243,6 +244,7 @@ function wp_mail($to, $subject, $body) {
 }
 
 require_once ABSPATH . 'includes/notifications.php';
+require_once ABSPATH . 'includes/sharing-live.php';
 require_once ABSPATH . 'includes/wiki-expiry.php';
 require_once ABSPATH . 'includes/features/38.php';
 
@@ -734,4 +736,197 @@ test('#38 (#499) atomic DB claim allows one winner across interleaved overlappin
     assert.equal(res.v2Result.status, 'delivered');
     assert.equal(res.inboxCountAfterV2, 1);
     assert.equal(res.totalMails, 2);
+});
+
+test('#38 (#495) counts changed bytes in a saved field, including short, empty and markup-only edits', () => {
+    const result = runPhpScenario(`
+        require_once ABSPATH . 'includes/wiki-changes.php';
+        $base = str_repeat('a', 100);
+        echo json_encode([
+            'same' => wp_mem_wiki_exceeds_threshold('a', 'a', 0),
+            'addition' => wp_mem_wiki_exceeds_threshold($base, $base . 'abcde', 5),
+            'deletion' => wp_mem_wiki_exceeds_threshold($base, substr($base, 6), 5),
+            'middle' => wp_mem_wiki_exceeds_threshold('abcde', 'abXcde', 20),
+            'replacement' => wp_mem_wiki_exceeds_threshold($base, 'X' . substr($base, 2) . 'Y', 2),
+            'more' => wp_mem_wiki_exceeds_threshold($base, 'X' . substr($base, 3) . 'YZ', 2),
+            'empty' => wp_mem_wiki_exceeds_threshold('', 'A', 100),
+            'short' => wp_mem_wiki_exceeds_threshold('x', 'y', 99),
+            'block' => wp_mem_wiki_exceeds_threshold('<!-- wp:image {"id":1} /-->', '<!-- wp:image {"id":2} /-->', 0),
+            'media' => wp_mem_wiki_exceeds_threshold('<img src="a">', '<img src="b">', 0),
+        ]);
+    `);
+    assert.deepEqual(result, {
+        same: false, addition: false, deletion: true, middle: false, replacement: false,
+        more: true, empty: true, short: true, block: true, media: true,
+    });
+    assert.equal(wikiExpirySummary({ reviewStatusReason: 'content_changed' }), 'Page changed since verification.');
+});
+
+function runPageChangeScenario(body) {
+    return runPhpScenario(`
+        require_once ABSPATH . 'includes/wiki-changes.php';
+        function wp_save_post_revision($id) {
+            global $__posts, $revisions;
+            $rev = clone $__posts[$id];
+            $rev->post_type = 'revision';
+            $rev->post_parent = $id;
+            $rev->ID = count($revisions) + 100;
+            $revisions[$rev->ID] = $rev;
+        }
+        function wp_get_post_revisions($id) { global $revisions; return array_reverse($revisions); }
+        function wp_get_post_revision($id) { global $revisions; return $revisions[$id] ?? null; }
+        function wp_is_post_autosave($post) { return false; }
+        $revisions = [];
+        $__users[1] = new WP_User(1, 'Reviewer', 'reviewer@example.test');
+        $__user_caps[1] = ['read' => true, 'edit_post' => true];
+        $__posts[11] = new WP_Post(['ID' => 11, 'post_title' => 'Draft', 'post_status' => 'draft']);
+        $edit = static function ($fields) {
+            global $__posts;
+            $before = $__posts[11];
+            $__posts[11] = clone $before;
+            foreach ($fields as $key => $value) $__posts[11]->$key = $value;
+            wp_mem_wiki_check_page_change(11, $__posts[11], $before);
+            return wp_mem_wiki_expiry_get_page_state(11)['effectiveStatus'];
+        };
+        $verify = static function () {
+            WP_Mem_Feature_38_Wiki::set_review_status(11, 'verified', 'Last human note', 1);
+        };
+        $base = str_repeat('x', 100);
+        ${body}
+    `);
+}
+
+test('#38 (#495) only explicit verification resets cumulative changes and an absent baseline fails closed', () => {
+    const result = runPageChangeScenario(`
+        $unreviewed = $edit(['post_content' => $base]);
+        $verify();
+        $revision = clone $revisions[100];
+        $revision->post_content = 'Autosave';
+        wp_mem_wiki_check_page_change(100, $revision, $revisions[100]);
+        $meta = $edit(['post_parent' => 7, 'post_author' => 2]);
+        $default = $edit(['post_title' => 'Guide']);
+        $verify();
+        update_option('wp_mem_verification_change_threshold', 5);
+        // A competing save leaves a newer revision before the baseline is recorded.
+        $snapshot = clone $__posts[11];
+        $__posts[11]->post_content = $base . '12345';
+        wp_mem_wiki_record_baseline($snapshot, 'verified');
+        wp_mem_wiki_confirm_verification($snapshot);
+        $five = wp_mem_wiki_expiry_get_page_state(11)['effectiveStatus'];
+        $six = $edit(['post_content' => $base . '123456']);
+        $revert = $edit(['post_content' => $base]);
+        $verify();
+        $revisions = [];
+        $noop = $edit(['post_content' => $base]);
+        $pruned = $edit(['post_content' => $base . '1']);
+        echo json_encode(compact('unreviewed', 'meta', 'default', 'five', 'six', 'revert', 'noop', 'pruned'));
+    `);
+    assert.deepEqual(result, {
+        unreviewed: null, meta: 'verified', default: 'needs_review', five: 'verified',
+        six: 'needs_review', revert: 'needs_review', noop: 'verified', pruned: 'needs_review',
+    });
+});
+
+test('#38 (#495) a title edit during manual Needs review cannot supply an automatic reason', () => {
+    const result = runPageChangeScenario(`
+        $verify();
+        add_action('deleted_post_meta', static function ($metaIds, $id, $key) use ($edit) {
+            if ($id === 11 && $key === '_wp_mem_verified_revision') {
+                $edit(['post_title' => 'Updated guide']);
+            }
+        }, 20, 3);
+        $review = WP_Mem_Feature_38_Wiki::set_review_status(11, 'needs_review', 'Check the dates', 1);
+        echo json_encode([
+            'title' => $__posts[11]->post_title,
+            'status' => $review['reviewStatus'],
+            'reason' => $review['reviewStatusReason'],
+            'note' => $review['reviewNote'],
+            'reviewer' => $review['reviewedBy'],
+        ]);
+    `);
+    assert.deepEqual(result, {
+        title: 'Updated guide', status: 'needs_review', reason: null, note: 'Check the dates', reviewer: 1,
+    });
+});
+
+test('#38 (#495) a competing verification cannot split a manual review from its note and cleanup', () => {
+    const result = runPageChangeScenario(`
+        $__users[2] = new WP_User(2, 'Second reviewer', 'second@example.test');
+        $__user_caps[2] = $__user_caps[1];
+        $verify();
+        $due = gmdate('Y-m-d\\TH:i:s\\Z', $__now + 3600);
+        $other = null;
+        add_action('updated_post_meta', static function ($metaId, $id, $key, $value) use (&$other, $due) {
+            if ($id === 11 && $key === '_wp_mem_wiki_review_status' && $value === 'needs_review') {
+                $other = WP_Mem_Feature_38_Wiki::set_review_status(11, 'verified', 'Second opinion', 2, null, $due);
+            }
+        }, 20, 4);
+        $first = WP_Mem_Feature_38_Wiki::set_review_status(11, 'needs_review', 'Check the dates', 1);
+        $baseline = get_post_meta(11, '_wp_mem_verified_revision', true);
+        $retry = WP_Mem_Feature_38_Wiki::set_review_status(11, 'verified', 'Second opinion', 2, null, $due);
+        echo json_encode([
+            'conflict' => is_wp_error($other) ? $other->get_error_data()['status'] : 0,
+            'first' => [$first['reviewStatus'], $first['reviewNote'], $first['reviewedBy'], (bool) $baseline, $first['reviewExpiresAt']],
+            'retry' => [$retry['reviewStatus'], $retry['reviewNote'], $retry['reviewedBy'], (bool) get_post_meta(11, '_wp_mem_verified_revision', true), $retry['reviewExpiresAt'] === $due],
+        ]);
+    `);
+    assert.deepEqual(result, {
+        conflict: 409,
+        first: ['needs_review', 'Check the dates', 1, false, null],
+        retry: ['verified', 'Second opinion', 2, true, true],
+    });
+});
+
+test('#38 (#495) reviews of other pages stay independent and a throwing hook releases the claim', () => {
+    const result = runPageChangeScenario(`
+        $__posts[12] = new WP_Post(['ID' => 12, 'post_title' => 'Handbook', 'post_status' => 'draft']);
+        $interrupted = false;
+        $other = null;
+        add_action('wp_mem_wiki_review_status_updated', static function ($id) use (&$interrupted, &$other) {
+            if ($id === 11 && !$interrupted) {
+                $interrupted = true;
+                $other = WP_Mem_Feature_38_Wiki::set_review_status(12, 'verified', 'Independent', 1);
+                throw new RuntimeException('Interrupted');
+            }
+        });
+        try {
+            $verify();
+        } catch (RuntimeException $error) {
+            $message = $error->getMessage();
+        }
+        $retry = WP_Mem_Feature_38_Wiki::set_review_status(11, 'needs_review', 'Retry', 1);
+        echo json_encode([$message, $other['reviewNote'], $retry['reviewNote']]);
+    `);
+    assert.deepEqual(result, ['Interrupted', 'Independent', 'Retry']);
+});
+
+test('#38 (#495) an edit during re-verification uses the new baseline and preserves the new deadline', () => {
+    const result = runPageChangeScenario(`
+        update_option('wp_mem_verification_change_threshold', 5);
+        $edit(['post_content' => $base]);
+        $verify();
+        $edit(['post_content' => $base . '12345']);
+        wp_save_post_revision(11);
+        // One byte against the renewed baseline, six against the previous one.
+        add_action('updated_post_meta', static function ($metaId, $id, $key) use ($edit, $base) {
+            if ($id === 11 && $key === WP_MEM_WIKI_META_EXPIRES_AT) {
+                $edit(['post_content' => $base . '123456']);
+            }
+        }, 20, 3);
+        $due = gmdate('Y-m-d\\TH:i:s\\Z', $__now + 3600);
+        $review = WP_Mem_Feature_38_Wiki::set_review_status(11, 'verified', 'Renewed', 1, null, $due);
+        $cycle = get_post_meta(11, WP_MEM_WIKI_META_REVIEW_TOKEN, true);
+        $events = array_values($__cron[$__now + 3600][WP_MEM_WIKI_EXPIRY_CRON_HOOK] ?? []);
+        echo json_encode([
+            'length' => strlen($__posts[11]->post_content),
+            'verified' => $review['reviewStatus'] === 'verified',
+            'deadline' => $review['reviewExpiresAt'] === $due,
+            'scheduled' => $cycle && count($events) === 1 && $events[0]['args'] === [11, $cycle],
+            'later' => $edit(['post_content' => $base . '12345678901']),
+            'cleared' => !$__cron,
+        ]);
+    `);
+    assert.deepEqual(result, {
+        length: 106, verified: true, deadline: true, scheduled: true, later: 'needs_review', cleared: true,
+    });
 });

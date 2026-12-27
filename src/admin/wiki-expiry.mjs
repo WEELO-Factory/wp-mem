@@ -21,6 +21,7 @@ export function wikiExpiryLabel(title, timezone) {
  *
  * @param {{
  *   reviewStatus?: string|null,
+ *   reviewStatusReason?: string|null,
  *   reviewExpired?: boolean,
  *   reviewExpiresAt?: string|null,
  *   reviewExpiresAtLocal?: string|null,
@@ -31,6 +32,7 @@ export function wikiExpirySummary(item) {
     if (!item || typeof item !== 'object') {
         return '';
     }
+    if (item.reviewStatusReason === 'content_changed') return 'Page changed since verification.';
     const local = String(item.reviewExpiresAtLocal || item.reviewExpiresAt || '').trim();
     if (item.reviewExpired && local) {
         return `Verification expired ${local}`;

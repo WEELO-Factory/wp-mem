@@ -436,6 +436,10 @@ function wp_mem_mcp_pages_can_update_document( array $input ) {
 		);
 	}
 
+	if ( isset( $input['authorId'] ) && ! wp_mem_can_assign_page_author( $post ) ) {
+		return new WP_Error( 'wp_mem_author_forbidden', __( 'You cannot reassign this page.', 'wp-mem' ), array( 'status' => 403 ) );
+	}
+
 	$native_only_keys = array( 'status', 'public', 'visibility', 'parentId', 'menuOrder', 'commentStatus' );
 	$needs_native     = false;
 	foreach ( $native_only_keys as $key ) {
@@ -469,18 +473,14 @@ function wp_mem_mcp_pages_can_update_document( array $input ) {
  * @return array<string, mixed>|WP_Error
  */
 function wp_mem_mcp_pages_update_document( array $input ) {
+	$allowed = wp_mem_mcp_pages_can_update_document( $input );
+	if ( is_wp_error( $allowed ) ) {
+		return $allowed;
+	}
 	$document_id = (int) $input['pageId'];
 	$post        = wp_mem_document_get_page( $document_id );
 
-	if ( null === $post || ! wp_mem_document_can_edit( $post ) ) {
-		return new WP_Error(
-			'wp_mem_document_forbidden',
-			__( 'You do not have permission to edit this document.', 'wp-mem' ),
-			array( 'status' => 403 )
-		);
-	}
-
-	$mutable_keys = array( 'title', 'content', 'excerpt', 'status', 'public', 'visibility', 'parentId', 'menuOrder', 'commentStatus' );
+	$mutable_keys = array( 'authorId', 'title', 'content', 'excerpt', 'status', 'public', 'visibility', 'parentId', 'menuOrder', 'commentStatus' );
 	$has_change   = false;
 	foreach ( $mutable_keys as $key ) {
 		if ( array_key_exists( $key, $input ) ) {
@@ -497,6 +497,13 @@ function wp_mem_mcp_pages_update_document( array $input ) {
 	}
 
 	$update = array( 'ID' => (int) $post->ID );
+	if ( isset( $input['authorId'] ) ) {
+		$allowed = wp_mem_validate_page_author( $post, (int) $input['authorId'] );
+		if ( is_wp_error( $allowed ) ) {
+			return $allowed;
+		}
+		$update['post_author'] = (int) $input['authorId'];
+	}
 
 	if ( array_key_exists( 'title', $input ) ) {
 		$update['post_title'] = sanitize_text_field( (string) $input['title'] );
@@ -1755,6 +1762,9 @@ function wp_mem_mcp_pages_document_output_schema(): array {
 		'modified'          => wp_mem_mcp_string( 'Last modified timestamp (UTC).' ),
 		'modifiedFormatted' => wp_mem_mcp_string( 'Formatted site-local modified date.' ),
 		'authorName'        => wp_mem_mcp_string( 'Author display name.' ),
+		'ownerId'           => array( 'type' => 'integer', 'minimum' => 0, 'description' => 'Credited page author, or 0 when reassignment is needed.' ),
+		'ownerName'         => array( 'type' => array( 'string', 'null' ), 'description' => 'Page owner display name or null when unassigned.' ),
+		'canReassignOwner'  => array( 'type' => 'boolean', 'description' => 'Can change this page’s author using update-document.' ),
 	);
 }
 
@@ -1855,6 +1865,7 @@ wp_mem_mcp_register(
 	'set',
 	array(
 		'pageId'        => wp_mem_mcp_id( 'ID of the document to update.' ),
+		'authorId'      => wp_mem_mcp_id( 'Reassign a page to a site member who can edit pages. Requires native edit access and edit_others_pages.' ),
 		'title'         => wp_mem_mcp_string( 'Updated document title.' ),
 		'content'       => wp_mem_mcp_string( 'Updated Gutenberg block markup or HTML content.' ),
 		'excerpt'       => wp_mem_mcp_string( 'Updated document excerpt.' ),

@@ -172,6 +172,10 @@ mcp_assert( 2 === $zip_import['databases'][0]['importedCount'], 'ZIP CSV databas
 mcp_assert( 0 === $zip_import['databases'][0]['rejectedCount'], 'ZIP CSV database should reject 0 rows.' );
 mcp_assert( $tmp_before === $snapshot_temp_files(), 'ZIP import must clean up temporary upload files.' );
 
+foreach ( $zip_import['pages'] as $imported_page ) {
+	$credit = mcp_call( 'get-document', array( 'pageId' => $imported_page['id'] ) );
+	mcp_assert( get_current_user_id() === $credit['ownerId'], '#20 an imported page credits the importing account' );
+}
 $hub_page   = $zip_import['pages'][0];
 $child_page = $zip_import['pages'][1];
 $zip_db     = $zip_import['databases'][0];
@@ -1837,6 +1841,8 @@ mcp_denied( 'restore-revision', array( 'pageId' => $policy_id, 'revisionId' => $
 
 // Admin restores the middle revision and verifies history remains intact.
 wp_set_current_user( 1 );
+$credited_owner = get_post( $policy_id )->post_author;
+mcp_call( 'review-wiki-page', array( 'pageId' => $policy_id, 'status' => 'verified' ) );
 $restored_rev = mcp_call(
 	'restore-revision',
 	array(
@@ -1847,6 +1853,8 @@ $restored_rev = mcp_call(
 mcp_assert( true === $restored_rev['restored'] && $middle_rev === $restored_rev['revisionId'], 'restore-revision reports restored revision.' );
 
 $restored_policy = get_post( $policy_id );
+mcp_assert( $credited_owner === $restored_policy->post_author, '#20 restore retains the credited author' );
+mcp_assert( 'needs_review' === mcp_call( 'get-document', array( 'pageId' => $policy_id ) )['wiki']['reviewStatus'], '#38 restoring different content requires review' );
 mcp_assert( $restored_policy instanceof WP_Post && str_contains( $restored_policy->post_content, 'Updated clause two.' ), 'Restored revision content persists on page.' );
 mcp_assert( ! str_contains( $restored_policy->post_content, 'Final clause three.' ), 'Superseded content is replaced by restored revision.' );
 

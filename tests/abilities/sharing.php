@@ -635,6 +635,7 @@ mcp_assert( $v0 === $editor_snap['version'], 'Both editors start on the same ver
 
 // Admin edits block 1.
 wp_set_current_user( 1 );
+mcp_call( 'review-wiki-page', array( 'pageId' => $live_page_id, 'status' => 'verified' ) );
 $admin_edit = mcp_call(
 	'apply-live-edits',
 	array(
@@ -647,6 +648,7 @@ $admin_edit = mcp_call(
 	)
 );
 mcp_assert( true === $admin_edit['accepted'], 'Admin live edit accepted' );
+mcp_assert( 'content_changed' === mcp_call( 'get-document', array( 'pageId' => $live_page_id ) )['wiki']['reviewStatusReason'], '#38 a collaborative block edit requests review' );
 mcp_assert( $v0 !== $admin_edit['version'], 'Live version advances after save' );
 $v1 = $admin_edit['version'];
 
@@ -745,6 +747,7 @@ try {
 
 // Collaborative revision sync: read, save, 409 conflict with server snapshot, noop, and refreshed save.
 wp_set_current_user( 1 );
+mcp_call( 'review-wiki-page', array( 'pageId' => $live_page_id, 'status' => 'verified' ) );
 $sync_admin = mcp_call( 'get-page-sync', array( 'pageId' => $live_page_id ) );
 $base_rev   = $sync_admin['revision'];
 mcp_assert( $base_rev >= 1, 'Sync snapshot returns valid revision number' );
@@ -759,6 +762,7 @@ $saved_admin = mcp_call(
 	)
 );
 mcp_assert( 'saved' === $saved_admin['status'], 'Revision-checked sync save succeeded' );
+mcp_assert( 'needs_review' === mcp_call( 'get-document', array( 'pageId' => $live_page_id ) )['wiki']['reviewStatus'], '#38 revision-checked workspace save requests review' );
 mcp_assert( $saved_admin['revision'] > $base_rev, 'Sync save incremented revision' );
 
 wp_set_current_user( 2 );

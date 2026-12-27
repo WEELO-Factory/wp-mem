@@ -15,6 +15,8 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
+require_once dirname( __DIR__ ) . '/page-owner.php';
+
 if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 	/**
 	 * Shared wiki index, per-handbook custom sections, and review workflow runtime.
@@ -69,6 +71,7 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 			// Discard editor snapshots before checking permissions for explicit assignments.
 			add_filter( 'rest_pre_insert_page', array( __CLASS__, 'skip_unchanged_section_meta' ), 9, 2 );
 			add_filter( 'rest_pre_insert_page', array( __CLASS__, 'guard_rest_page_section_meta' ), 10, 2 );
+			add_filter( 'rest_pre_insert_page', array( __CLASS__, 'discard_review_snapshot' ), 11, 2 );
 			add_filter( 'page_attributes_dropdown_pages_args', array( __CLASS__, 'include_current_parent_choice' ), 10, 2 );
 			add_filter( 'wp_insert_post_parent', array( __CLASS__, 'resolve_current_parent_choice' ), 5, 3 );
 			add_action( 'add_meta_boxes', array( __CLASS__, 'register_meta_box' ) );
@@ -284,6 +287,16 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 			$edits = array_diff_key( (array) $prepared, array( 'ID' => true, 'post_type' => true, 'page_template' => true ) );
 			if ( $edits || count( $meta ) > 1 ) {
 				unset( $meta[ self::META_CATEGORY ] );
+				$request->set_param( 'meta', $meta );
+			}
+			return $prepared;
+		}
+
+		/** A normal Gutenberg save can echo stale meta. Only the review action may write these fields. */
+		public static function discard_review_snapshot( $prepared, $request ) {
+			$meta = $request->get_param( 'meta' );
+			if ( is_array( $meta ) ) {
+				unset( $meta[ self::META_REVIEW_STATUS ], $meta[ self::META_REVIEW_NOTE ], $meta[ self::META_REVIEWED_AT ], $meta[ self::META_REVIEWED_BY ] );
 				$request->set_param( 'meta', $meta );
 			}
 			return $prepared;
@@ -1218,17 +1231,7 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 			$review_note   = (string) get_post_meta( $page->ID, self::META_REVIEW_NOTE, true );
 			$can_review    = self::can_review_page( $page->ID, $user_id );
 
-			$owner_id   = absint( $page->post_author ?? 0 );
-			$owner_name = null;
-			if ( $owner_id > 0 ) {
-				$owner = get_userdata( $owner_id );
-				if ( $owner instanceof WP_User ) {
-					$display_name = '' !== trim( (string) $owner->display_name )
-						? (string) $owner->display_name
-						: (string) $owner->user_login;
-					$owner_name   = wp_strip_all_tags( $display_name );
-				}
-			}
+			$owner = wp_mem_page_owner( $page );
 
 			$reviewer_name = null;
 			if ( $reviewed_by > 0 ) {
@@ -1244,8 +1247,8 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 				'url'                  => get_permalink( $page ),
 				'editUrl'              => $can_review ? get_edit_post_link( $page->ID, 'raw' ) : null,
 				'path'                 => $path,
-				'ownerId'              => $owner_id,
-				'ownerName'            => $owner_name,
+				'ownerId'              => $owner['ownerId'],
+				'ownerName'            => $owner['ownerName'],
 				'modifiedAt'           => self::format_modified_at( $page ),
 				'wikiCategory'         => $wiki_category,
 				'section'              => $section_key,
@@ -2317,6 +2320,30 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 		}
 
 		/**
+		 * Keep one human decision's attribution, revision and reminder together.
+		 * Content saves use a different lock and are still checked against the reviewed revision.
+		 */
+		private static function with_review_lock( $page_id, callable $save ) {
+			$lock  = 'wp_mem_wiki_review_lock_' . (int) $page_id;
+			$claim = wp_mem_live_acquire_lock( $lock, time() );
+			if ( false === $claim ) {
+				return new WP_Error(
+					'wp_mem_review_busy',
+					__( 'Another review is being saved for this page. Refresh the page before trying again.', 'wp-mem' ),
+					array( 'status' => 409 )
+				);
+			}
+
+			try {
+				// Reload any review metadata cached before the previous writer finished.
+				wp_mem_wiki_expiry_refresh_post_cache( $page_id );
+				return $save();
+			} finally {
+				wp_mem_live_release_lock( $lock, $claim );
+			}
+		}
+
+		/**
 		 * Persist a wiki review status change after verifying editor capability.
 		 *
 		 * @param int         $page_id    Page ID.
@@ -2325,9 +2352,10 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 		 * @param int         $user_id    Actor user ID (defaults to current user).
 		 * @param string|null $category   Optional wiki category or section update.
 		 * @param mixed       $expires_at Optional future deadline for verification. Null or empty for indefinite.
+		 * @param bool        $retain_baseline Whether a metabox only edited the existing verified note or deadline.
 		 * @return array|WP_Error
 		 */
-		public static function set_review_status( $page_id, $status, $note = '', $user_id = 0, $category = null, $expires_at = null ) {
+		public static function set_review_status( $page_id, $status, $note = '', $user_id = 0, $category = null, $expires_at = null, $retain_baseline = false ) {
 			$post = get_post( (int) $page_id );
 			if ( ! $post instanceof WP_Post || 'page' !== $post->post_type || 'trash' === $post->post_status ) {
 				return new WP_Error(
@@ -2394,17 +2422,46 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 				}
 			}
 
+			return self::with_review_lock(
+				$post->ID,
+				static fn() => self::save_review_decision( $post, $clean_status, $note, $resolved_user_id, $section_update, $owning_home_id, $parsed_deadline, $retain_baseline )
+			);
+		}
+
+		/** Apply a validated decision under the page's review lock, using the original content snapshot. */
+		private static function save_review_decision( $post, $clean_status, $note, $resolved_user_id, $section_update, $owning_home_id, $parsed_deadline, $retain_baseline ) {
 			$now         = function_exists( 'wp_mem_wiki_expiry_now' ) ? wp_mem_wiki_expiry_now() : time();
 			$clean_note  = sanitize_textarea_field( (string) $note );
 			$reviewed_at = gmdate( 'Y-m-d\TH:i:s\Z', $now );
 
-			update_post_meta( $post->ID, self::META_REVIEW_STATUS, $clean_status );
+			if ( $retain_baseline && 'verified' !== get_post_meta( $post->ID, self::META_REVIEW_STATUS, true ) ) {
+				return new WP_Error( 'wp_mem_stale_review', __( 'The page changed. Review the saved page before verifying it again.', 'wp-mem' ), array( 'status' => 409 ) );
+			}
+
 			update_post_meta( $post->ID, self::META_REVIEWED_BY, $resolved_user_id );
 			update_post_meta( $post->ID, self::META_REVIEWED_AT, $reviewed_at );
 			update_post_meta( $post->ID, self::META_REVIEW_NOTE, $clean_note );
 
+			if ( ! $retain_baseline ) {
+				// End verification before cleanup so an overlapping edit cannot
+				// attribute a manual decision to a content change.
+				if ( 'needs_review' === $clean_status ) {
+					update_post_meta( $post->ID, self::META_REVIEW_STATUS, $clean_status );
+				}
+				// On renewal, compare edits with the new revision before installing its deadline.
+				if ( function_exists( 'wp_mem_wiki_record_baseline' ) ) {
+					wp_mem_wiki_record_baseline( $post, $clean_status );
+				}
+			}
 			if ( function_exists( 'wp_mem_wiki_expiry_apply_review' ) ) {
 				wp_mem_wiki_expiry_apply_review( (int) $post->ID, $clean_status, $parsed_deadline );
+			}
+			if ( ! $retain_baseline && 'verified' === $clean_status ) {
+				// Confirm edits that landed before the verified status was visible.
+				update_post_meta( $post->ID, self::META_REVIEW_STATUS, $clean_status );
+				if ( function_exists( 'wp_mem_wiki_confirm_verification' ) ) {
+					wp_mem_wiki_confirm_verification( $post );
+				}
 			}
 
 			if ( null !== $section_update ) {
@@ -3109,7 +3166,9 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 
 				<p class="description" data-wp-mem-wiki-expiry>
 					<?php
-					if ( ! empty( $entry['reviewExpired'] ) && ! empty( $entry['reviewExpiresAtLocal'] ) ) {
+					if ( 'content_changed' === $entry['reviewStatusReason'] ) {
+						esc_html_e( 'Page changed since verification.', 'wp-mem' );
+					} elseif ( ! empty( $entry['reviewExpired'] ) && ! empty( $entry['reviewExpiresAtLocal'] ) ) {
 						printf(
 							/* translators: %s: site-local verification expiry date and time */
 							esc_html__( 'Verification expired %s', 'wp-mem' ),
@@ -3348,6 +3407,14 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 				);
 			};
 
+			// An editor that opened with Verified must not renew it via a stale note or date.
+			if ( 'verified' === $initial_status && 'verified' === $next_status && 'content_changed' === ( $expiry_state['statusReason'] ?? null ) ) {
+				if ( $next_note !== $initial_note || $next_expiry !== $initial_expiry ) {
+					$record_mb_error( __( 'The page changed. Review the saved page before verifying it again.', 'wp-mem' ) );
+				}
+				return;
+			}
+
 			// Preserve expired human review history and active reminders until the reviewer makes
 			// an explicit status decision (Verified, Needs review, or Unreviewed).
 			if ( 'expired' === $raw_next_status ) {
@@ -3361,13 +3428,23 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 
 			if ( '' === $next_status ) {
 				if ( '' !== $initial_status ) {
-					delete_transient( $error_key );
-					delete_post_meta( $post_id, self::META_REVIEW_STATUS );
-					delete_post_meta( $post_id, self::META_REVIEWED_BY );
-					delete_post_meta( $post_id, self::META_REVIEWED_AT );
-					delete_post_meta( $post_id, self::META_REVIEW_NOTE );
-					if ( function_exists( 'wp_mem_wiki_expiry_clear_page' ) ) {
-						wp_mem_wiki_expiry_clear_page( (int) $post_id );
+					$result = self::with_review_lock(
+						$post_id,
+						static function () use ( $post_id, $post ) {
+							delete_post_meta( $post_id, self::META_REVIEW_STATUS );
+							delete_post_meta( $post_id, self::META_REVIEWED_BY );
+							delete_post_meta( $post_id, self::META_REVIEWED_AT );
+							delete_post_meta( $post_id, self::META_REVIEW_NOTE );
+							if ( function_exists( 'wp_mem_wiki_record_baseline' ) ) {
+								wp_mem_wiki_record_baseline( $post, '' );
+							}
+							wp_mem_wiki_expiry_clear_page( (int) $post_id );
+						}
+					);
+					if ( is_wp_error( $result ) ) {
+						$record_mb_error( $result->get_error_message() );
+					} else {
+						delete_transient( $error_key );
 					}
 				}
 			} elseif ( $next_status !== $initial_status || $next_note !== $initial_note || $next_expiry !== $initial_expiry ) {
@@ -3385,7 +3462,8 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 					$next_note,
 					get_current_user_id(),
 					null,
-					$expires_for_review
+					$expires_for_review,
+					'verified' === $initial_status && 'verified' === $next_status
 				);
 				if ( is_wp_error( $result ) ) {
 					$record_mb_error( $result->get_error_message() );
@@ -3477,6 +3555,7 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 						'expiryLabel'        => __( 'Expiry', 'wp-mem' ),
 						'expiryFor'          => __( 'for %1$s (%2$s)', 'wp-mem' ),
 						'expiresOn'          => __( 'Expires %s', 'wp-mem' ),
+						'contentChanged'     => __( 'Page changed since verification.', 'wp-mem' ),
 						'expiredOn'          => __( 'Verification expired %s', 'wp-mem' ),
 						'noExpiry'           => __( 'No expiry', 'wp-mem' ),
 					),
@@ -3915,7 +3994,9 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 											<span data-wp-mem-wiki-status-badge>
 												<?php echo esc_html( self::format_status_label( $item['reviewStatus'] ) ); ?>
 											</span>
-											<?php if ( ! empty( $item['reviewExpired'] ) && ! empty( $item['reviewExpiresAtLocal'] ) ) : ?>
+											<?php if ( 'content_changed' === $item['reviewStatusReason'] ) : ?>
+												<div class="description" data-wp-mem-wiki-expiry><?php esc_html_e( 'Page changed since verification.', 'wp-mem' ); ?></div>
+											<?php elseif ( ! empty( $item['reviewExpired'] ) && ! empty( $item['reviewExpiresAtLocal'] ) ) : ?>
 												<div class="description" data-wp-mem-wiki-expiry>
 													<?php
 													printf(

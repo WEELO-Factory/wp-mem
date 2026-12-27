@@ -9,6 +9,8 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
+require_once __DIR__ . '/page-owner.php';
+
 // Never expose arbitrary post types, revisions, or attachments as workspace documents.
 const WP_MEM_DOCUMENT_TYPES = array( 'page', 'post', 'wp_mem_record' );
 
@@ -1241,8 +1243,9 @@ function wp_mem_document_build_payload( $post ) {
 		);
 	}
 
-	$author_name = '';
-	if ( ! empty( $post->post_author ) ) {
+	$owner       = 'page' === $post->post_type && ! wp_mem_permissions_record_db_id( $post ) ? wp_mem_page_owner( $post ) : null;
+	$author_name = $owner['ownerName'] ?? '';
+	if ( null === $owner && ! empty( $post->post_author ) ) {
 		$author = get_userdata( (int) $post->post_author );
 		if ( $author && ! empty( $author->display_name ) ) {
 			$author_name = wp_strip_all_tags( (string) $author->display_name );
@@ -1304,6 +1307,11 @@ function wp_mem_document_build_payload( $post ) {
 
 	if ( function_exists( 'wp_mem_document_visibility' ) && in_array( $post->post_type, array( 'page', 'post' ), true ) && ! wp_mem_permissions_record_db_id( $post ) ) {
 		$payload['visibility'] = wp_mem_document_visibility( $post );
+	}
+
+	if ( null !== $owner ) {
+		$payload += $owner;
+		$payload['canReassignOwner'] = $can_native_edit && wp_mem_can_assign_page_author( $post );
 	}
 
 	// A missing optional tree module cannot establish that the draft is unshared.

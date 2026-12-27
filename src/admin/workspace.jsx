@@ -633,13 +633,7 @@ function Home() {
                     </CardHeader>
                     <CardBody>
                         <p>{sharedPageGuidance}</p>
-                        <p>
-                            Check{' '}
-                            <Button variant="link" onClick={() => app.go('databases')}>
-                                All databases
-                            </Button>
-                            . {databaseAccessGuidance}
-                        </p>
+                        <p>{databaseAccessGuidance}</p>
                     </CardBody>
                 </Card>
             )}

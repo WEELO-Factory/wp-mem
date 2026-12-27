@@ -342,6 +342,12 @@ test('#472 PHP live writer lock uses atomic CAS on expired locks, verifies owner
                 public function query($q) {
                     $sql = $q['sql'];
                     $args = $q['args'];
+                    if (str_starts_with($sql, 'INSERT IGNORE')) {
+                        [$name, $value] = $args;
+                        if (isset($GLOBALS['options_db'][$name])) return 0;
+                        $GLOBALS['options_db'][$name] = $value;
+                        return 1;
+                    }
                     if (str_starts_with($sql, 'UPDATE')) {
                         [$newVal, $name, $expected] = $args;
                         if (($GLOBALS['options_db'][$name] ?? null) === $expected) {
