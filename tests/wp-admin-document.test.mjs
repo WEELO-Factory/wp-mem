@@ -1775,6 +1775,32 @@ test('#38 inventory trims the request without changing what the editor is typing
     }
 });
 
+test('#38 a pending wiki search or clear resets the return page while a settled query keeps its place (#497)', () => {
+    const data = { rootPageId: 12, pagination: { page: 2 } };
+    for (const tab of ['all_pages', 'owned']) {
+        const state = wikiInventoryModule.normalizeWikiState({
+            tab,
+            search: 'Zebra ',
+            page: 3,
+            owner: 9,
+            reviewStatus: 'needs_review',
+            sortDirection: 'desc',
+        });
+        const settled = { ...state, rootPageId: 12, page: 2 };
+        for (const search of ['Zebra Report', '']) {
+            assert.deepEqual(wikiInventoryModule.wikiPageOrigin(state, data, search), {
+                ...settled,
+                search,
+                page: 1,
+            });
+        }
+        assert.deepEqual(wikiInventoryModule.wikiPageOrigin(state, data, state.search), settled);
+        assert.deepEqual(wikiInventoryModule.wikiPageOrigin(state, data), settled);
+    }
+    const home = wikiInventoryModule.normalizeWikiState({ rootPageId: 4, tab: 'home' });
+    assert.deepEqual(wikiInventoryModule.wikiPageOrigin(home, data, 'Other search'), home);
+});
+
 test('#20 #38 preserve a credited network super admin without accepting other nonmembers (#494)', () => {
     const source = fileURLToPath(new URL('../includes/page-owner.php', import.meta.url));
     const owners = execFileSync('php', ['-r', `
