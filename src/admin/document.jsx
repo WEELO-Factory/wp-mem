@@ -42,11 +42,13 @@ import { EmbeddedDatabases, RecordProperties } from './databases.jsx';
 import { useResharingSummary } from './sharing.jsx';
 import { ResharingStatus } from './resharing.jsx';
 import { NewPageAudienceBar } from './initial-access.jsx';
-import { wikiNoteLabel, wikiReviewedSummary, wikiStatusLabel } from './wiki.mjs';
+import { wikiReviewedSummary, wikiStatusLabel } from './wiki.mjs';
 import { shouldShowWikiStatusBar } from './wiki-home.mjs';
 import { WikiHomeIndex, WikiHomeToggle } from './wiki-home.jsx';
 import { WikiSectionPicker } from './wiki-sections.jsx';
 import { wikiOwnerLabel, wikiReturnLabel } from './wiki-inventory.mjs';
+import { wikiExpirySummary, wikiReviewPayload } from './wiki-expiry.mjs';
+import { WikiReviewFields } from './wiki-review.jsx';
 
 function Find({ target, inputRef, contentVersion, close }) {
     const [q, set] = useState('');
@@ -106,7 +108,7 @@ function Find({ target, inputRef, contentVersion, close }) {
 function WikiStatusBar({ page }) {
     const { app, route, syncWikiShortcuts } = useWorkspace();
     const [wiki, setWiki] = useState(page.wiki || {});
-    const [note, setNote] = useState(page.wiki?.reviewNote || '');
+    const [draft, setDraft] = useState({});
     const [busy, setBusy] = useState('');
     const [feedback, setFeedback] = useState('');
     const barRef = useRef();
@@ -114,9 +116,11 @@ function WikiStatusBar({ page }) {
 
     useEffect(() => {
         setWiki(page.wiki || {});
-        setNote(page.wiki?.reviewNote || '');
-        setFeedback('');
-    }, [page.id, page.wiki]);
+        if (!page.wiki?.canReview) {
+            setDraft({});
+            setFeedback('');
+        }
+    }, [page.wiki]);
 
     useLayoutEffect(() => {
         if (!pendingFocusRef.current || busy || !barRef.current) return;
@@ -168,14 +172,14 @@ function WikiStatusBar({ page }) {
         }
     };
 
+    const expirySummary = wikiExpirySummary(wiki);
     const submitReview = async (status) => {
         setBusy(status);
         setFeedback('');
         pendingFocusRef.current = status;
         try {
             const result = await post(app, `/wiki/pages/${page.id}/review`, {
-                status,
-                note,
+                ...wikiReviewPayload(wiki, status, draft),
                 root_page_id: Number(wiki.rootPageId || 0),
             });
             if (result?.page) {
@@ -187,8 +191,14 @@ function WikiStatusBar({ page }) {
                     reviewedByName: result.page.reviewedByName,
                     reviewedAt: result.page.reviewedAt,
                     reviewNote: result.page.reviewNote,
+                    reviewExpiresAt: result.page.reviewExpiresAt ?? null,
+                    reviewExpiresAtLocal: result.page.reviewExpiresAtLocal ?? null,
+                    reviewExpiresAtInput: result.page.reviewExpiresAtInput ?? null,
+                    reviewExpired: Boolean(result.page.reviewExpired),
+                    reviewStatusReason: result.page.reviewStatusReason ?? null,
+                    siteTimezone: result.page.siteTimezone || prev.siteTimezone || 'UTC',
                 }));
-                setNote(result.page.reviewNote || '');
+                setDraft({});
             }
             app.emit('pages-changed');
             setFeedback('Review status updated.');
@@ -228,6 +238,7 @@ function WikiStatusBar({ page }) {
                             {wiki.reviewNote ? ` · ${wiki.reviewNote}` : ''}
                         </span>
                     )}
+                    {showReview && expirySummary && <span data-wp-mem-wiki-expiry="">{expirySummary}</span>}
                     {wiki.rootPageId > 0 && !wiki.isRoot && wiki.rootTitle && (
                         <Button variant="link" onClick={() => app.go('read', wiki.rootPageId)}>
                             {wiki.rootTitle}
@@ -289,14 +300,12 @@ function WikiStatusBar({ page }) {
                                 onChange={submitSection}
                             />
                         )}
-                        <TextControl
-                            label={wikiNoteLabel(page.title)}
-                            value={note}
-                            onChange={setNote}
-                            placeholder="Optional note"
-                            disabled={Boolean(busy)}
-                            __next40pxDefaultSize
-                            __nextHasNoMarginBottom
+                        <WikiReviewFields
+                            item={wiki}
+                            title={page.title}
+                            draft={draft}
+                            onChange={setDraft}
+                            busy={Boolean(busy)}
                         />
                         <Button
                             variant="secondary"
@@ -610,7 +619,7 @@ function Reader({ page }) {
                     .join(' · ')}
             </p>
             <ResharingStatus resharing={resharing} />
-            <WikiStatusBar page={page} />
+            <WikiStatusBar key={page.id} page={page} />
             {page.postType !== 'post' && <RecordProperties page={page} />}
             <div
                 className="wm-doc-body wp-mem-reading-content"

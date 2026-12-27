@@ -4739,13 +4739,18 @@ test('#37 omits empty wiki shortcuts across navigation, command palette, Help, a
         const section = bar.locator('[data-wp-mem-wiki-section-select]');
         await expect(section).toBeVisible();
         await expect(shortcut).toHaveCount(0);
-        await bar.getByRole('textbox').fill('Review pending');
+        const note = bar.getByLabel('Review note for Project Notes', { exact: true });
+        const expiry = bar.getByLabel(/^Verification expiry for Project Notes /);
+        await note.fill('Review pending');
+        await expiry.fill('2030-10-15T12:30');
         await section.selectOption('guides');
         await expect(shortcut).toBeVisible();
-        await expect(bar.getByRole('textbox')).toHaveValue('Review pending');
+        await expect(note).toHaveValue('Review pending');
+        await expect(expiry).toHaveValue('2030-10-15T12:30');
         await section.selectOption('');
         await expect(shortcut).toHaveCount(0);
-        await expect(bar.getByRole('textbox')).toHaveValue('Review pending');
+        await expect(note).toHaveValue('Review pending');
+        await expect(expiry).toHaveValue('2030-10-15T12:30');
     });
 });
 

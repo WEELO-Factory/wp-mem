@@ -1,17 +1,17 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from '@wordpress/element';
-import { Button, Card, CardBody, CardHeader, Flex, Notice, SelectControl, TextControl } from '@wordpress/components';
+import { Button, Card, CardBody, CardHeader, Flex, Notice, SelectControl } from '@wordpress/components';
 import { page as pageIcon } from '@wordpress/icons';
-import { Loading, post, query, useResource, useWorkspace } from './ui.jsx';
+import { FormDialog, Loading, post, query, useResource, useWorkspace } from './ui.jsx';
 import {
     canConfigureWikiRoot,
     resolveWikiSections,
     wikiEmptyNotice,
-    wikiNoteLabel,
     wikiReviewedSummary,
     wikiStatusLabel,
 } from './wiki.mjs';
 import {
     DEFAULT_WIKI_STATE,
+    WIKI_REVIEW_STATUS_OPTIONS,
     WIKI_TABS,
     nextWikiTabForKey,
     normalizeWikiState,
@@ -22,8 +22,11 @@ import {
 } from './wiki-inventory.mjs';
 import { WikiSectionFilter, WikiSectionPicker, WikiSectionsManager } from './wiki-sections.jsx';
 import { WikiInventory } from './wiki-inventory.jsx';
+import { filterWikiItemsByStatus, wikiExpirySummary, wikiReviewPayload } from './wiki-expiry.mjs';
+import { WikiReviewFields } from './wiki-review.jsx';
 
-function WikiRow({ item, busy, note, sections, onNoteChange, onSectionChange, onReview, onOpen }) {
+function WikiRow({ item, busy, draft, sections, onDraftChange, onSectionChange, onReview, onOpen }) {
+    const expirySummary = wikiExpirySummary(item);
     return (
         <div className="wm-member-row" data-wp-mem-wiki-row={String(item.id)}>
             <Flex direction="column" expanded={false} gap={2} align="stretch">
@@ -33,6 +36,7 @@ function WikiRow({ item, busy, note, sections, onNoteChange, onSectionChange, on
                             {item.title || '(Untitled)'}
                         </Button>
                         <strong data-wp-mem-wiki-status-badge="">{wikiStatusLabel(item.reviewStatus)}</strong>
+                        {expirySummary && <span data-wp-mem-wiki-expiry="">{expirySummary}</span>}
                     </Flex>
                     <span>{Array.isArray(item.path) ? item.path.join(' / ') : ''}</span>
                 </Flex>
@@ -56,21 +60,13 @@ function WikiRow({ item, busy, note, sections, onNoteChange, onSectionChange, on
                                 onChange={(nextSection) => onSectionChange(item.id, nextSection)}
                             />
                         )}
-                        <TextControl
-                            label={wikiNoteLabel(item.title)}
-                            value={note}
-                            onChange={onNoteChange}
-                            placeholder="Optional note"
-                            disabled={busy}
-                            __next40pxDefaultSize
-                            __nextHasNoMarginBottom
-                        />
+                        <WikiReviewFields item={item} draft={draft} onChange={onDraftChange} busy={busy} />
                         <Button
                             variant="secondary"
                             disabled={busy}
                             data-wp-mem-wiki-action="verified"
                             data-page-id={String(item.id)}
-                            onClick={() => onReview(item.id, 'verified')}
+                            onClick={() => onReview(item, 'verified', draft)}
                         >
                             Mark verified
                         </Button>
@@ -79,7 +75,7 @@ function WikiRow({ item, busy, note, sections, onNoteChange, onSectionChange, on
                             disabled={busy}
                             data-wp-mem-wiki-action="needs_review"
                             data-page-id={String(item.id)}
-                            onClick={() => onReview(item.id, 'needs_review')}
+                            onClick={() => onReview(item, 'needs_review', draft)}
                         >
                             Needs review
                         </Button>
@@ -107,7 +103,9 @@ export function Wiki() {
     const { app, route, tree, revision, open, compact, syncWikiShortcuts } = useWorkspace();
     const [wikiState, setWikiState] = useState(() => initialStateFromRoute(route));
     const [localRefresh, setLocalRefresh] = useState(0);
-    const [notes, setNotes] = useState({});
+    const [drafts, setDrafts] = useState({});
+    const [verification, setVerification] = useState(null);
+    const [statusFilter, setStatusFilter] = useState('all');
     const [rootDraft, setRootDraft] = useState(null);
     const [sectionFilter, setSectionFilter] = useState('all');
     const [busyKey, setBusyKey] = useState('');
@@ -143,21 +141,6 @@ export function Wiki() {
         },
         [app]
     );
-
-    useEffect(() => {
-        if (!data) return;
-        setNotes((prev) => {
-            const next = { ...prev };
-            for (const sectionEntries of Object.values(data.sections || {})) {
-                for (const item of sectionEntries || []) {
-                    if (!(item.id in next)) {
-                        next[item.id] = item.reviewNote || '';
-                    }
-                }
-            }
-            return next;
-        });
-    }, [data]);
 
     // Reconcile server-clamped pagination back into React state and persisted browser history (#497).
     useEffect(() => {
@@ -209,39 +192,46 @@ export function Wiki() {
         [app, wikiState, data]
     );
 
-    const submitReview = useCallback(
-        async (pageId, status) => {
+    const saveReview = useCallback(
+        async (item, status, draft) => {
+            const pageId = item.id;
             setBusyKey(`${pageId}:${status}`);
             setFeedback('');
             pendingFocusRef.current = { kind: 'review', pageId, status };
             try {
                 const result = await post(app, `/wiki/pages/${pageId}/review`, {
-                    status,
-                    note: notes[pageId] ?? '',
+                    ...wikiReviewPayload(item, status, draft),
                     root_page_id: Number(data?.rootPageId || wikiState.rootPageId || 0),
                 });
                 if (wikiState.tab === 'home' && result?.index) {
                     index.update(() => result.index);
-                    const nextNotes = { ...notes };
-                    for (const sectionEntries of Object.values(result.index.sections || {})) {
-                        for (const entry of sectionEntries || []) {
-                            if (entry.id === pageId) {
-                                nextNotes[pageId] = entry.reviewNote || '';
-                            }
-                        }
-                    }
-                    setNotes(nextNotes);
+                    setDrafts((prev) => {
+                        const next = { ...prev };
+                        delete next[pageId];
+                        return next;
+                    });
                 } else {
                     setLocalRefresh((n) => n + 1);
                 }
                 setFeedback('Review status updated.');
-            } catch (error) {
-                setFeedback(error.message || 'Could not update wiki review status.');
             } finally {
                 setBusyKey('');
             }
         },
-        [app, data?.rootPageId, index, notes, wikiState.rootPageId, wikiState.tab]
+        [app, data?.rootPageId, index, wikiState.rootPageId, wikiState.tab]
+    );
+
+    const submitReview = useCallback(
+        (item, status, draft) => {
+            if (wikiState.tab !== 'home' && status === 'verified') {
+                setVerification({ id: item.id });
+                return;
+            }
+            saveReview(item, status, draft).catch((error) =>
+                setFeedback(error.message || 'Could not update wiki review status.')
+            );
+        },
+        [saveReview, wikiState.tab]
     );
 
     if (!data) {
@@ -264,6 +254,7 @@ export function Wiki() {
         })),
     ];
 
+    const verifyingItem = verification && data.items?.find((item) => item.id === verification.id && item.canReview);
     const readableHomes = wikiHomeChoices(data);
     const nestedHomes = Array.isArray(data.nestedHomes) ? data.nestedHomes : [];
     const sectionsList = resolveWikiSections(data);
@@ -290,6 +281,7 @@ export function Wiki() {
             const result = await post(app, '/wiki/root', { root_page_id: nextRootId });
             setRootDraft(null);
             setSectionFilter('all');
+            setStatusFilter('all');
             if (wikiState.tab === 'home' && result?.index) {
                 index.update(() => result.index);
             } else {
@@ -368,6 +360,7 @@ export function Wiki() {
                             options={homeSwitcherOptions}
                             onChange={(value) => {
                                 setSectionFilter('all');
+                                setStatusFilter('all');
                                 setFeedback('');
                                 updateWikiState({
                                     ...wikiState,
@@ -490,6 +483,17 @@ export function Wiki() {
                             )}
 
                             <Flex justify="flex-end" align="flex-end" wrap gap={2} expanded={false}>
+                                {activeRootId > 0 && (
+                                    <SelectControl
+                                        label="Filter by status"
+                                        value={statusFilter}
+                                        options={[{ label: 'All statuses', value: 'all' }, ...WIKI_REVIEW_STATUS_OPTIONS]}
+                                        onChange={setStatusFilter}
+                                        data-wp-mem-wiki-status-filter=""
+                                        __next40pxDefaultSize
+                                        __nextHasNoMarginBottom
+                                    />
+                                )}
                                 {Number(data.rootPageId || 0) > 0 && sectionsList.length > 0 && (
                                     <WikiSectionFilter index={data} value={sectionFilter} onChange={setSectionFilter} />
                                 )}
@@ -534,7 +538,7 @@ export function Wiki() {
                             )}
 
                             {visibleSections.map(({ key, label }) => {
-                                const items = data.sections?.[key] || [];
+                                const items = filterWikiItemsByStatus(data.sections?.[key], statusFilter);
                                 return (
                                     <Card key={key} data-wp-mem-wiki-section={key}>
                                         <CardHeader>
@@ -542,17 +546,21 @@ export function Wiki() {
                                         </CardHeader>
                                         <CardBody>
                                             {items.length === 0 ? (
-                                                <p data-wp-mem-wiki-empty="">No accessible pages in this section.</p>
+                                                <p data-wp-mem-wiki-empty="">
+                                                    {statusFilter === 'all'
+                                                        ? 'No accessible pages in this section.'
+                                                        : 'No pages match this status.'}
+                                                </p>
                                             ) : (
                                                 items.map((item) => (
                                                     <WikiRow
                                                         key={item.id}
                                                         item={item}
                                                         busy={busyKey.startsWith(`${item.id}:`)}
-                                                        note={notes[item.id] ?? item.reviewNote ?? ''}
+                                                        draft={drafts[item.id] || {}}
                                                         sections={definitions}
-                                                        onNoteChange={(value) =>
-                                                            setNotes((prev) => ({ ...prev, [item.id]: value }))
+                                                        onDraftChange={(draft) =>
+                                                            setDrafts((prev) => ({ ...prev, [item.id]: draft }))
                                                         }
                                                         onSectionChange={submitSection}
                                                         onReview={submitReview}
@@ -609,6 +617,25 @@ export function Wiki() {
                             />
                         )}
                     </div>
+                )}
+                {verifyingItem && (
+                    <FormDialog
+                        title="Verify page"
+                        submit="Mark verified"
+                        close={() => setVerification(null)}
+                        save={async () => {
+                            await saveReview(verifyingItem, 'verified', verification);
+                            setVerification(null);
+                        }}
+                    >
+                        <WikiReviewFields
+                            item={verifyingItem}
+                            draft={verification}
+                            onChange={setVerification}
+                            busy={Boolean(busyKey)}
+                        />
+                        <p>Leave the deadline blank to verify indefinitely.</p>
+                    </FormDialog>
                 )}
             </Flex>
         </div>
