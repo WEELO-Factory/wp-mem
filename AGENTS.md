@@ -9,12 +9,19 @@ Use the **Status** field on the [WEELO-Factory project](https://github.com/orgs/
 
 For both routes, implement and test the change, push the branch and open a PR against `main`. Resolve conflicts and failing checks, then hand the PR to Paolo **ready to merge**. Stop there unless Paolo asks you to go further.
 
-After confirming a PR has merged, delete its source branch locally and on `origin` unless another open PR uses it. Check each copy separately. Its tip must be an ancestor of `main` or match the PR head SHA recorded at merge time. The SHA check covers squash and rebase merges. Keep any copy whose tip changes during cleanup or cannot be verified. If the branch is checked out, switch to `main` or detach at the current commit only when the worktree is clean and idle.
-
 Read back each board change. During implementation and review, keep **Next step** current. Reread the card before writing. If **Next step** starts with `QA in progress` or `QA paused`, leave both **Status** and **Next step** to QA.
 
 - **Backlog** is where every new issue starts. Check for duplicates, file the issue in `WEELO-Factory/wp-mem`, add it to the project and verify its status is **Backlog**.
 - **In Progress** is for active work. Before starting implementation, move the issue from **Todo** to **In Progress** and verify the new status on the board. Keep it there while you work on it.
+
+## Clean up merged branches
+
+After a PR merges into `main`, confirm that its head and base repositories and the fetch and push URLs for `origin` all point to `WEELO-Factory/wp-mem`. Skip fork PRs, protected branches and branches used by another open PR. Keep long-lived branches such as `main`, `deploy`, `parity` and `test-builds`.
+
+Delete the PR’s source branch locally and on `origin` after verifying each copy separately. Its tip must be an ancestor of the latest `origin/main` or match the PR head SHA recorded at merge time, which covers squash and rebase merges. Keep any copy whose tip changes during cleanup or cannot be verified.
+
+- **Local.** If the branch is checked out, switch to `main` or detach at the current commit only in a clean, idle worktree. Keep branches still in use or tracking another repository. Use the verified local SHA as the expected old value when deleting the ref.
+- **Remote.** Read the live tip with `git ls-remote --heads origin "refs/heads/$branch"`. Use the verified SHA for that exact ref as `$sha` in `git push --force-with-lease="refs/heads/$branch:$sha" origin ":refs/heads/$branch"`. If the lease fails, leave the branch in place.
 
 ## Run QA
 
