@@ -16,6 +16,7 @@ import {
     CSV_FIELD_TYPES,
     MAX_TEXT_BYTES,
     MAX_ZIP_BYTES,
+    collectCsvPreservationWarnings,
     formatByteSize,
     importKind,
     parseCsvPreview,
@@ -23,8 +24,10 @@ import {
     triggerFileDownload,
     validateCsvCells,
 } from './transfer.mjs';
+import { canConfigureWikiRoot } from './wiki.mjs';
 
 const sizes = { __nextHasNoMarginBottom: true, __next40pxDefaultSize: true };
+const PREVIEW_MESSAGE_LIMIT = 10;
 export function TransferActions() {
     const {
         app,
@@ -52,6 +55,9 @@ export function TransferActions() {
         : [
               { title: 'Export Markdown', onClick: () => download('page/' + page.id + '?format=markdown') },
               { title: 'Export HTML', onClick: () => download('page/' + page.id + '?format=html') },
+              ...(page.postType === 'page' && !page.isRecord && canConfigureWikiRoot(app.config) && page.canEdit
+                  ? [{ title: 'Wiki setup', onClick: () => app.go('wiki') }]
+                  : []),
               ...(page.canNativeEdit ? [{ title: 'Version history', onClick: () => open('history') }] : []),
               ...(page.canDelete ? [{ title: 'Move to trash', onClick: () => open('trash-page') }] : []),
           ];
@@ -95,13 +101,36 @@ export function Transfer() {
     return null;
 }
 
-function Messages({ messages = [] }) {
-    return messages.map((message, i) => (
-        <Notice key={i} status="warning" isDismissible={false}>
-            {message.row && 'Row ' + message.row + ' · '}
-            {message.column || message.path} {message.message || String(message)}
-        </Notice>
-    ));
+function Messages({ messages = [], limit = 0, label = 'conversion warnings', status = 'warning' }) {
+    const [expanded, setExpanded] = useState(false);
+    if (!messages.length) return null;
+    const total = messages.length;
+    const capped = limit > 0 && !expanded && total > limit;
+    const visible = capped ? messages.slice(0, limit) : messages;
+    const omitted = total - visible.length;
+    return (
+        <>
+            {limit > 0 && (
+                <Flex justify="space-between" align="center" wrap>
+                    <p>
+                        {total} {total === 1 ? label.replace(/s$/, '') : label}
+                        {omitted > 0 ? ` (showing first ${visible.length}; ${omitted} more omitted)` : ''}
+                    </p>
+                    {total > limit && (
+                        <Button variant="link" onClick={() => setExpanded((prev) => !prev)}>
+                            {expanded ? `Show first ${limit}` : `Show all ${total}`}
+                        </Button>
+                    )}
+                </Flex>
+            )}
+            {visible.map((message, i) => (
+                <Notice key={i} status={status} isDismissible={false}>
+                    {message.row && 'Row ' + message.row + ' · '}
+                    {message.column || message.path} {message.message || String(message)}
+                </Notice>
+            ))}
+        </>
+    );
 }
 
 function Preview({ preview, csv, types, change }) {
@@ -109,7 +138,9 @@ function Preview({ preview, csv, types, change }) {
     useLayoutEffect(() => {
         if (content.current) content.current.replaceChildren(sanitizePreviewFragment(preview.previewHtml));
     }, [preview]);
-    if (csv)
+    if (csv) {
+        const errors = validateCsvCells(csv.headers, csv.rows, types);
+        const preservationWarnings = collectCsvPreservationWarnings(csv.headers, csv.rows, types);
         return (
             <>
                 <p>{preview.totalRows} rows</p>
@@ -141,9 +172,16 @@ function Preview({ preview, csv, types, change }) {
                         </tbody>
                     </table>
                 </div>
-                <Messages messages={validateCsvCells(csv.headers, csv.rows, types).slice(0, 10)} />
+                <Messages messages={errors} limit={PREVIEW_MESSAGE_LIMIT} label="conversion warnings" />
+                <Messages
+                    messages={preservationWarnings}
+                    limit={PREVIEW_MESSAGE_LIMIT}
+                    label="value preservation notes"
+                    status="info"
+                />
             </>
         );
+    }
     if (preview.pages)
         return (
             <>
@@ -161,10 +199,15 @@ function Preview({ preview, csv, types, change }) {
                         <li key={index}>{item.path || item.title}</li>
                     ))}
                 </ul>
-                <Messages messages={preview.warnings} />
+                <Messages messages={preview.warnings} limit={PREVIEW_MESSAGE_LIMIT} label="warnings" />
             </>
         );
-    return <div ref={content} />;
+    return (
+        <>
+            <div ref={content} />
+            <Messages messages={preview.warnings} limit={PREVIEW_MESSAGE_LIMIT} label="conversion warnings" />
+        </>
+    );
 }
 
 function Import() {
@@ -226,8 +269,8 @@ function Import() {
                         {item.title}
                     </Button>
                 ))}
-                <Messages messages={result.errors} />
-                <Messages messages={result.warnings} />
+                <Messages messages={result.errors} limit={PREVIEW_MESSAGE_LIMIT} label="conversion warnings" />
+                <Messages messages={result.warnings} limit={PREVIEW_MESSAGE_LIMIT} label="warnings" />
             </Modal>
         );
     return (

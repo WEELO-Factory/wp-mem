@@ -15,10 +15,90 @@
 	var config = window.wpMemEmbedConfig || {};
 	var allowUnload = false;
 	var appliedInitialParent = false;
+	var initialPrivate = false;
+	var shortcutBodies = new WeakSet();
+	var observedFrames = new WeakSet();
 
-	function postToParent(eventName, payload) {
-		try {
-			window.parent.postMessage(
+	function handleSidebarShortcut(event) {
+		if (
+			event.defaultPrevented ||
+			event.isComposing ||
+			event.key === 'Process' ||
+			event.keyCode === 229 ||
+			event.altKey ||
+			event.shiftKey ||
+			!(event.metaKey || event.ctrlKey)
+		) {
+			return;
+		}
+		if (event.key !== '\\' && event.code !== 'Backslash') {
+			return;
+		}
+		var helpers = window.wpMemHelpers || {};
+		if (typeof helpers.isFormInputTarget === 'function' && helpers.isFormInputTarget(event.target)) {
+			return;
+		}
+		var targetDoc = (event.target && event.target.ownerDocument) || document;
+		if (
+			typeof helpers.hasOpenInteractiveOverlay === 'function' &&
+			(helpers.hasOpenInteractiveOverlay(document) ||
+				(targetDoc !== document && helpers.hasOpenInteractiveOverlay(targetDoc)))
+		) {
+			return;
+		}
+		event.preventDefault();
+		event.stopPropagation();
+		emitEditorEvent('command', { command: 'toggle-sidebar' });
+	}
+
+	function attachSidebarShortcutBridge(targetDoc) {
+		if (!targetDoc) {
+			return;
+		}
+		var body = targetDoc.body;
+		if (body && shortcutBodies.has(body)) {
+			return;
+		}
+		var targetWin = targetDoc.defaultView;
+		if (targetWin && typeof targetWin.addEventListener === 'function') {
+			targetWin.addEventListener('keydown', handleSidebarShortcut, true);
+		} else {
+			targetDoc.addEventListener('keydown', handleSidebarShortcut, true);
+		}
+		if (body) {
+			shortcutBodies.add(body);
+		}
+	}
+
+	function scanShortcutFrames() {
+		attachSidebarShortcutBridge(document);
+		var iframes = document.querySelectorAll('iframe[name="editor-canvas"]');
+		for (var i = 0; i < iframes.length; i += 1) {
+			var frame = iframes[i];
+			if (!observedFrames.has(frame)) {
+				observedFrames.add(frame);
+				frame.addEventListener('load', function (ev) {
+					try {
+						attachSidebarShortcutBridge(ev.currentTarget.contentDocument);
+					} catch (_err) {
+						// Ignore cross-origin iframes.
+					}
+				});
+			}
+			try {
+				if (frame.contentDocument) {
+					attachSidebarShortcutBridge(frame.contentDocument);
+				}
+			} catch (_err) {
+				// Ignore cross-origin iframes.
+			}
+		}
+	}
+
+	function emitEditorEvent(eventName, payload) {
+		var helpers = window.wpMemHelpers;
+		if (helpers && typeof helpers.postToParent === 'function') {
+			helpers.postToParent(
 				Object.assign(
 					{
 						type: 'wp-mem:editor',
@@ -28,8 +108,6 @@
 				),
 				origin
 			);
-		} catch (_err) {
-			// Ignore cross-origin or detached parent errors.
 		}
 	}
 
@@ -86,9 +164,14 @@
 			typeof editor.isCleanNewPost === 'function'
 				? Boolean(editor.isCleanNewPost())
 				: savedStatus === 'auto-draft';
+		var parent =
+			typeof editor.getEditedPostAttribute === 'function'
+				? Number(editor.getEditedPostAttribute('parent') || 0)
+				: 0;
 
 		return {
 			postId: Number.isFinite(postId) && postId > 0 ? postId : 0,
+			parent: Number.isFinite(parent) && parent > 0 ? parent : 0,
 			title: editedTitle,
 			savedTitle: savedTitle,
 			status: status || savedStatus,
@@ -101,34 +184,77 @@
 		};
 	}
 
+	function syncInitialPrivateMeta(value) {
+		initialPrivate = Boolean(value);
+		if (window.wp && window.wp.data && typeof window.wp.data.dispatch === 'function') {
+			try {
+				var selectEditor = window.wp.data.select('core/editor');
+				var dispatchEditor = window.wp.data.dispatch('core/editor');
+				if (selectEditor && dispatchEditor && typeof dispatchEditor.editPost === 'function') {
+					var currentMeta =
+						typeof selectEditor.getEditedPostAttribute === 'function'
+							? selectEditor.getEditedPostAttribute('meta')
+							: null;
+					var currentFlag = Boolean(
+						currentMeta &&
+							typeof currentMeta === 'object' &&
+							currentMeta._wp_mem_initial_access_private
+					);
+					if (currentFlag === initialPrivate) {
+						return;
+					}
+					var nextMeta = Object.assign(
+						{},
+						currentMeta && typeof currentMeta === 'object' ? currentMeta : {},
+						{ _wp_mem_initial_access_private: initialPrivate }
+					);
+					dispatchEditor.editPost({ meta: nextMeta }, { undoIgnore: true });
+				}
+			} catch (_err) {
+				// Ignore if block editor meta is not yet ready.
+			}
+		}
+	}
+
 	function setupBlockEditorBridge() {
 		var initial = readBlockEditorState();
 		if (!initial) {
 			return false;
 		}
 
-		if (
-			!appliedInitialParent &&
-			config.isNew &&
-			Number(config.parentId) > 0 &&
-			window.wp.data.dispatch
-		) {
-			appliedInitialParent = true;
-			try {
-				var dispatchEditor = window.wp.data.dispatch('core/editor');
-				if (dispatchEditor && typeof dispatchEditor.editPost === 'function') {
-					dispatchEditor.editPost({ parent: Number(config.parentId) });
+		function ensureInitialAttributes(state) {
+			if (!state || !state.postId) {
+				return;
+			}
+			if (
+				!appliedInitialParent &&
+				config.isNew &&
+				Number(config.parentId) > 0 &&
+				window.wp.data.dispatch
+			) {
+				appliedInitialParent = true;
+				try {
+					var dispatchEditor = window.wp.data.dispatch('core/editor');
+					if (dispatchEditor && typeof dispatchEditor.editPost === 'function') {
+						dispatchEditor.editPost({ parent: Number(config.parentId) }, { undoIgnore: true });
+					}
+				} catch (_err) {
+					// Ignore if parent cannot be pre-populated.
 				}
-			} catch (_err) {
-				// Ignore if parent cannot be pre-populated.
+			}
+			if (initialPrivate && config.isNew) {
+				syncInitialPrivateMeta(true);
 			}
 		}
+
+		ensureInitialAttributes(initial);
 
 		var prev = Object.assign({}, initial);
 		var lastSavedPostId = initial.savedStatus && initial.savedStatus !== 'auto-draft' ? initial.postId : 0;
 
-		postToParent('ready', {
+		emitEditorEvent('ready', {
 			postId: initial.postId,
+			parent: Number(config.parentId || initial.parent || 0),
 			title: initial.title,
 			savedTitle: initial.savedTitle,
 			status: initial.status,
@@ -142,6 +268,7 @@
 			if (!next) {
 				return;
 			}
+			ensureInitialAttributes(next);
 
 			var finishedManualSave =
 				prev.isSaving && !next.isSaving && !prev.isAutosaving && !next.didSaveFail;
@@ -156,7 +283,7 @@
 				if (next.postId > 0) {
 					lastSavedPostId = next.postId;
 				}
-				postToParent('saved', {
+				emitEditorEvent('saved', {
 					postId: next.postId,
 					title: next.savedTitle || next.title,
 					status: next.savedStatus || next.status,
@@ -165,7 +292,7 @@
 				});
 			} else if (becamePersisted) {
 				lastSavedPostId = next.postId;
-				postToParent('id-change', {
+				emitEditorEvent('id-change', {
 					postId: next.postId,
 					title: next.savedTitle || next.title,
 					status: next.savedStatus || next.status,
@@ -177,10 +304,16 @@
 				next.isSaving !== prev.isSaving ||
 				next.title !== prev.title ||
 				next.status !== prev.status ||
-				next.postId !== prev.postId
+				next.postId !== prev.postId ||
+				next.parent !== prev.parent
 			) {
-				postToParent('state', {
+				var reportedParent =
+					!appliedInitialParent && config.isNew && Number(config.parentId) > 0
+						? Number(config.parentId)
+						: next.parent;
+				emitEditorEvent('state', {
 					postId: next.postId,
+					parent: reportedParent,
 					title: next.title,
 					savedTitle: next.savedTitle,
 					status: next.status,
@@ -225,7 +358,7 @@
 		}
 
 		function emitState() {
-			postToParent('state', {
+			emitEditorEvent('state', {
 				postId: currentPostId(),
 				title: currentTitle(),
 				status: '',
@@ -251,7 +384,7 @@
 		form.addEventListener('submit', function () {
 			dirty = false;
 			allowUnload = true;
-			postToParent('state', {
+			emitEditorEvent('state', {
 				postId: currentPostId(),
 				title: currentTitle(),
 				status: '',
@@ -260,7 +393,7 @@
 			});
 		});
 
-		postToParent('ready', {
+		emitEditorEvent('ready', {
 			postId: currentPostId(),
 			title: currentTitle(),
 			status: '',
@@ -272,7 +405,7 @@
 		// Detect classic save redirect (?message=1, 4, 6, 7, 8, 10).
 		var params = new URLSearchParams(window.location.search);
 		if (params.has('message') && currentPostId() > 0) {
-			postToParent('saved', {
+			emitEditorEvent('saved', {
 				postId: currentPostId(),
 				title: currentTitle(),
 				status: '',
@@ -299,9 +432,17 @@
 			return;
 		}
 
+		if (data.command === 'set-initial-private') {
+			syncInitialPrivateMeta(Boolean(data.value));
+			return;
+		}
+
 		if (data.command === 'save') {
 			if (window.wp && window.wp.data && typeof window.wp.data.dispatch === 'function') {
 				try {
+					if (config.isNew && initialPrivate) {
+						syncInitialPrivateMeta(true);
+					}
 					var editor = window.wp.data.dispatch('core/editor');
 					if (editor && typeof editor.savePost === 'function') {
 						editor.savePost();
@@ -322,7 +463,7 @@
 		if (data.command === 'request-state') {
 			var state = readBlockEditorState();
 			if (state) {
-				postToParent('state', {
+				emitEditorEvent('state', {
 					postId: state.postId,
 					title: state.title,
 					savedTitle: state.savedTitle,
@@ -335,6 +476,13 @@
 	});
 
 	function boot() {
+		scanShortcutFrames();
+		if (typeof MutationObserver === 'function' && document.documentElement) {
+			var shortcutObserver = new MutationObserver(scanShortcutFrames);
+			shortcutObserver.observe(document.documentElement, { childList: true, subtree: true });
+		}
+		window.addEventListener('load', scanShortcutFrames);
+
 		if (setupBlockEditorBridge()) {
 			return;
 		}

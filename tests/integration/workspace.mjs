@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs';
 import { setImmediate } from 'node:timers/promises';
 // Mount the same modules as the plugin. Only REST and platform APIs absent from jsdom are simulated.
 const dom = new JSDOM(
-    '<!doctype html><html><body class="wp-mem-workspace wp-core-ui"><div id="wp-mem-root"></div><div id="wp-mem-switch"><form method="post"><button>WordPress admin</button></form></div></body></html>',
+    '<!doctype html><html data-wp-mem-appearance="system"><body class="wp-mem-workspace wp-core-ui"><div id="wp-mem-root"></div><div id="wp-mem-switch"><form id="wp-mem-native-form" method="post"><button>WordPress admin</button></form></div></body></html>',
     { url: 'https://demo.invalid/notes/review/', pretendToBeVisual: true }
 );
 const w = dom.window;
@@ -13,6 +13,7 @@ const mq = Object.assign(new w.EventTarget(), { matches: false, addListener() {}
 w.matchMedia = () => mq;
 w.HTMLElement.prototype.scrollIntoView = function () {};
 w.HTMLElement.prototype.scrollTo = function () {};
+w.scrollTo = function () {};
 w.HTMLDialogElement.prototype.showModal = function () {
     this.open = true;
 };
@@ -72,10 +73,23 @@ w.wp = Object.fromEntries(
 );
 const bundle = readFileSync(new URL('../../assets/admin/workspace.js', import.meta.url), 'utf8');
 w.wpMemWorkspace = new Function(bundle + '\nreturn wpMemWorkspace;')();
+const recentPage = {
+    id: 12,
+    title: 'Release checklist for the international customer support and operations teams',
+    status: 'draft', hasShares: true, isEmptyDraft: false,
+    parentId: 0, section: 'shared', canEdit: false,
+};
+const emptyDraftPage = {
+    id: 14,
+    title: 'Workshop delivery follow-up',
+    status: 'draft', hasShares: false, isEmptyDraft: true,
+    parentId: 0, section: 'personal', canEdit: true,
+};
 const pages = [
-    { id: 2, title: 'Plans', status: 'draft', parentId: 0, section: 'personal', canEdit: true },
+    { id: 2, title: 'Plans', status: 'draft', isEmptyDraft: false, parentId: 0, section: 'personal', canEdit: true },
     { id: 9, title: 'Review', parentId: 2, section: 'personal', canEdit: true },
-    { id: 12, title: 'Public', parentId: 0, section: 'shared', canEdit: false },
+    recentPage,
+    emptyDraftPage,
 ];
 const requests = [],
     failed = [],
@@ -104,18 +118,114 @@ const config = {
 };
 config.modules = ['frame', 'tree', 'document', 'commands', 'responsive', 'databases', 'sharing', 'transfer'];
 let templateSaved = false;
-const fetch = async ({ path, method = 'GET', data }) => {
+let nativeCollabActive = false;
+let accountHandler = null;
+const searchPayload = {
+    results: [
+        {
+            id: 'page:12',
+            objectId: 12,
+            pageId: 12,
+            type: 'page',
+            title: recentPage.title,
+            snippet: 'Verify handoff access with support.',
+            isEmptyDraft: false,
+            status: 'draft',
+            visibility: 'private',
+            hasShares: true,
+            route: { view: 'read', id: 12 },
+        },
+        {
+            id: 'page:2',
+            objectId: 2,
+            pageId: 2,
+            type: 'page',
+            title: 'Plans',
+            snippet: '',
+            isEmptyDraft: true,
+            status: 'draft',
+            visibility: 'private',
+            hasShares: false,
+            route: { view: 'read', id: 2 },
+        },
+        {
+            id: 'page:15',
+            objectId: 15,
+            pageId: 15,
+            type: 'page',
+            title: 'Team guide',
+            snippet: 'Internal publication.',
+            isEmptyDraft: false,
+            status: 'private',
+            visibility: 'internal',
+            hasShares: false,
+            route: { view: 'read', id: 15 },
+        },
+        {
+            id: 'comment:44',
+            objectId: 44,
+            commentId: 44,
+            pageId: 9,
+            type: 'comment',
+            title: 'Review',
+            snippet: 'Confirm rollback plan in Discuss.',
+            route: { view: 'read', id: 9, discussion: { scope: 'comment', threadId: '44' } },
+        },
+    ],
+    authors: [],
+};
+let searchHandler = null;
+let treeHandler = null;
+let pinHandler = null;
+let wikiHomesState = [];
+let pinsState = [];
+let pinItemsState = [];
+const accountPayloads = [];
+const fetch = async ({ path, method = 'GET', data, signal }) => {
     requests.push(path);
     const route = path.split('?')[0].replace(/^\/wp-mem\/v1/, '');
-    if (route === '/tree') return { pages, expanded: [2], pins: [], pinItems: [], recents: [], lastPageId: 0 };
-    if (route === '/tree/visit') return { recents: [{ id: 9, title: 'Review' }] };
+    if (route === '/account' && method === 'POST') {
+        accountPayloads.push(data);
+        if (accountHandler) return accountHandler(data);
+        return { appearance: data?.appearance || 'system' };
+    }
+    if (route === '/wiki/index') return { rootPageId: 0, totalPages: 0, sections: {}, wikiHomes: wikiHomesState };
+    if (route === '/tree' && treeHandler) return treeHandler(signal);
+    if (route === '/tree')
+        return {
+            pages,
+            expanded: [2],
+            pins: pinsState,
+            pinItems: pinItemsState,
+            recents: [recentPage, emptyDraftPage],
+            lastPageId: 0,
+            wikiHomes: wikiHomesState,
+        };
+    if (route === '/tree/visit') return { recents: [{ id: 9, title: 'Review', isEmptyDraft: false }, recentPage, emptyDraftPage] };
     if (route === '/tree/expanded') return { expanded: [2] };
-    if (route === '/tree/pin') return { pins: [9], pinItems: [pages[1]] };
+    if (route === '/tree/pin') {
+        if (pinHandler) return pinHandler();
+        const pageId = Number(data?.pageId || 0);
+        const pinned = Boolean(data?.pinned);
+        if (pageId > 0) {
+            pinsState = pinned
+                ? pinsState.includes(pageId)
+                    ? pinsState
+                    : [...pinsState, pageId]
+                : pinsState.filter((id) => id !== pageId);
+            pinItemsState = pinsState.map((id) => pages.find((p) => p.id === id)).filter(Boolean);
+        }
+        return { pins: pinsState, pinItems: pinItemsState };
+    }
     if (route === '/inbox') return { items: [], unread: 0 };
-    if (route === '/search') return { results: [], authors: [] };
+    if (route === '/search') {
+        if (searchHandler) return searchHandler({ path, signal });
+        return searchPayload;
+    }
     if (route === '/document/9')
         return {
             ...pages[1],
+            canNativeEdit: true,
             ancestors: [pages[0]],
             editUrl: 'https://demo.invalid/wp-admin/post.php?post=9&action=edit&wp_mem_embed=1',
             html: '<p id="a">Working document.</p><script>window.injected=true;</script><a data-wm-action="new" href="#">Safe</a><div data-post-id="9" data-wp-mem-checklist="true"><input type="checkbox" class="wp-mem-checklist__checkbox"></div>',
@@ -155,15 +265,58 @@ const fetch = async ({ path, method = 'GET', data }) => {
         return { templates: [{ id: 'review', name: data.name, fields: {} }] };
     }
     if (route === '/records/9/context') return { isRecord: false };
-    if (route === '/sharing/pages/9')
+    if (route === '/sharing/pages/17' && method === 'GET')
         return {
-            page: { id: 9, title: 'Review', revision: 1 },
-            access: { read: true, comment: true, edit: true, share: true },
+            page: { id: 17, title: 'Projects', postType: 'wp_mem_db' },
+            level: 'manage',
+            access: { read: true, comment: false, edit: true, manage: true, share: true },
             counts: {},
             links: [],
             invites: [],
             grants: [],
             presence: [],
+        };
+    if (route === '/sharing/pages/9')
+        return {
+            page: { id: 9, title: 'Review', revision: 1, liveEditing: true },
+            access: { read: true, comment: true, edit: true, share: true },
+            counts: { comments: 2 },
+            nativeCollab: { supported: nativeCollabActive, active: nativeCollabActive, notesSupported: true, wpVersion: '7.2' },
+            links: [],
+            invites: [],
+            grants: [],
+            presence: [],
+        };
+    if (route === '/sharing/pages/9/discussions')
+        return {
+            pageId: 9,
+            commentsOpen: true,
+            canComment: true,
+            canEdit: true,
+            comments: [
+                {
+                    id: 41,
+                    parentId: 0,
+                    authorId: 1,
+                    authorName: 'Test Person',
+                    content: 'Initial review thread.',
+                    mentions: [],
+                    createdAt: '2026-04-12T10:00:00Z',
+                    replies: [
+                        {
+                            id: 44,
+                            parentId: 41,
+                            authorId: 1,
+                            authorName: 'Test Person',
+                            content: 'Confirm rollback plan in Discuss.',
+                            mentions: [],
+                            createdAt: '2026-04-12T10:05:00Z',
+                            replies: [],
+                        },
+                    ],
+                },
+            ],
+            notes: [],
         };
     if (route === '/sharing/pages/9/presence' || route === '/sharing/pages/9/presence/leave')
         return { participants: [], revision: 1 };
@@ -187,10 +340,186 @@ try {
     await settle();
     assert.equal(location.href, 'https://demo.invalid/notes/#/home');
     assert(document.body.classList.contains('wp-mem-ready'));
-    assert(q('#wm-admin #wp-mem-switch form button'));
+    assert.equal(q('#wm-admin [data-wm-switch="native"]').form, document.querySelector('#wp-mem-switch form'));
+    assert.equal(q('#wm-sidebar > .wm-site strong').textContent, config.siteName);
+    // #496 With no configured or accessible wiki, sidebar omits empty wiki shortcuts.
+    assert.equal(q('#wm-sidebar [data-wm-action="wiki"]'), null);
+    assert.equal(q('#wm-sidebar [data-wm-action="wiki-home"]'), null);
+    // Single explicit handbook appears below Inbox; when it disappears while focused, focus recovers to Inbox.
+    wikiHomesState = [{ id: 9, title: 'Review Handbook', kind: 'home', route: { view: 'read', id: 9 } }];
+    app.emit('pages-changed');
+    await settle();
+    const singleWikiBtn = q('#wm-sidebar [data-wm-action="wiki-home"][data-wiki-home-id="9"]');
+    assert(singleWikiBtn, 'Single readable handbook must appear in sidebar');
+    singleWikiBtn.focus();
+    assert.equal(document.activeElement, singleWikiBtn);
+    wikiHomesState = [];
+    app.emit('pages-changed');
+    await settle();
+    assert.equal(q('#wm-sidebar [data-wm-action="wiki-home"]'), null);
+    assert.equal(
+        document.activeElement,
+        q('#wm-sidebar [data-wm-action="inbox"]'),
+        'Focus must move to a usable sidebar control when a focused wiki shortcut disappears'
+    );
+    // Two readable handbooks group under Wikis; pinning one moves it to Favorites without duplicating the shortcut.
+    wikiHomesState = [
+        { id: 2, title: 'Plans', kind: 'home', route: { view: 'read', id: 2 } },
+        { id: 9, title: 'Review', kind: 'home', route: { view: 'read', id: 9 } },
+    ];
+    app.emit('pages-changed');
+    await settle();
+    assert.equal(root.querySelectorAll('#wm-sidebar [data-wm-action="wiki-home"]').length, 2);
+    const handbook = () => q('#wm-sidebar [data-wm-action="wiki-home"][data-wiki-home-id="9"]');
+    const oldButton = handbook();
+    oldButton.focus();
+    // Simulate a browser that reports the detached button until focus is reassigned.
+    const activeElement = Object.getOwnPropertyDescriptor(w.Document.prototype, 'activeElement').get;
+    Object.defineProperty(document, 'activeElement', {
+        configurable: true,
+        get() {
+            const active = activeElement.call(document);
+            return active === document.body && !oldButton.isConnected ? oldButton : active;
+        },
+    });
+    pinsState = [2];
+    pinItemsState = [pages[0]];
+    app.emit('pages-changed');
+    await settle();
+    delete document.activeElement;
+    assert.equal(oldButton.isConnected, false);
+    assert.equal(root.querySelectorAll('#wm-sidebar [data-wm-action="wiki-home"]').length, 1);
+    assert.ok(document.activeElement === handbook(), 'Focus follows the handbook out of the Wikis panel');
+    pinsState = [];
+    pinItemsState = [];
+    app.emit('pages-changed');
+    await settle();
+    assert.ok(document.activeElement === handbook(), 'Focus follows the handbook back into the Wikis panel');
+    q('#wm-toggle').focus();
+    wikiHomesState = [];
+    app.emit('pages-changed');
+    await settle();
+    assert.ok(document.activeElement === q('#wm-toggle'), 'Tree updates leave toolbar focus alone');
+
+    // Leaving the wiki cancels the read even when the transport ignores cancellation.
+    const obsoleteTree = Promise.withResolvers();
+    let treeSignal;
+    treeHandler = (signal) => {
+        treeSignal = signal;
+        return obsoleteTree.promise;
+    };
+    await app.go('wiki');
+    await settle();
+    assert.equal(treeSignal.aborted, false);
+    await app.go('home');
+    await settle();
+    assert.equal(treeSignal.aborted, true);
+    obsoleteTree.resolve({ pages: [] });
+    await settle();
+    const plansRow = '#wm-tree [data-wm-action="tree-open"][data-id="2"]';
+    assert(q(plansRow), 'A response from a previous wiki visit must not remove pages');
+
+    // Keep an acknowledged favorite across a page refresh, then let an unpin
+    // started before the next refresh finish against the newly loaded tree.
+    const closedTree = { pages, expanded: [], pins: [], pinItems: [], recents: [], wikiHomes: [] };
+    const delayedRead = Promise.withResolvers();
+    treeHandler = () => delayedRead.promise;
+    app.emit('pages-changed');
+    await settle();
+    q('#wm-tree [aria-label="Add to favorites — Plans"]').click();
+    await settle();
+    const favorite = '#wm-sidebar [aria-label="Unpin Plans"]';
+    assert(q(favorite), 'A saved pin must appear while the tree is still refreshing');
+    delayedRead.resolve(closedTree);
+    await settle();
+    assert(q(favorite), 'The delayed tree must not undo the pin');
+    assert.equal(q('#wm-tree [data-wm-action="tree-open"][data-id="9"]'), null, 'The tree still updates untouched branches');
+
+    const delayedUnpin = Promise.withResolvers();
+    pinHandler = () => delayedUnpin.promise;
+    q(favorite).click();
+    await settle();
+    treeHandler = null;
+    app.emit('pages-changed');
+    await settle();
+    assert(q('#wm-tree [data-wm-action="tree-open"][data-id="9"]'));
+    assert(q(favorite));
+    pinsState = [];
+    pinItemsState = [];
+    delayedUnpin.resolve({ pins: pinsState, pinItems: pinItemsState });
+    await settle();
+    assert.equal(q(favorite), null, 'The saved unpin must apply to the refreshed sidebar');
+
+    // A pin acknowledged after access was denied must not recreate the sidebar.
+    const deniedTree = Promise.withResolvers();
+    const latePin = Promise.withResolvers();
+    treeHandler = () => deniedTree.promise;
+    pinHandler = () => latePin.promise;
+    await app.go('wiki');
+    await settle();
+    q('#wm-tree [aria-label="Add to favorites — Plans"]').click();
+    await settle();
+    deniedTree.reject({ data: { status: 403 }, message: 'Sidebar access denied.' });
+    await settle();
+    assert.match(q('#wm-sidebar').textContent, /Sidebar access denied/);
+    latePin.resolve({ pins: [2], pinItems: [pages[0]] });
+    await settle();
+    assert.doesNotMatch(q('#wm-sidebar').textContent, /Plans/);
+    assert.match(q('#wm-sidebar').textContent, /Sidebar access denied/);
+    treeHandler = null;
+    pinHandler = null;
+    app.emit('pages-changed');
+    await app.go('home');
+    await settle();
+    assert(q(plansRow));
+    assert(q('#wm-admin [data-wm-switch="native"] svg'));
+    assert(q('#wm-admin [data-wm-action="appearance"] svg'));
+    assert.equal(q('#wm-admin #wp-mem-appearance-control').textContent, '');
+    assert.equal(q('#wm-admin #wp-mem-appearance-control').getAttribute('aria-label'), 'Appearance: System');
+    assert.equal(document.documentElement.dataset.wpMemScheme, undefined);
+    assert(q('#wm-admin [data-wm-action="trash"] .dashicons-trash'));
     assert(q('#wm-content').textContent.includes('Test'));
     assert(q('#wm-sidebar .components-button'));
     assert(q('#wm-content .components-card'));
+    // Older WordPress versions supply the menu font without the SVG registry.
+    assert(q('#wm-sidebar [data-wm-action="new"] .dashicons-admin-page[aria-hidden="true"]'));
+    assert(q('#wm-sidebar [data-wm-action="new-post"] .dashicons-admin-post[aria-hidden="true"]'));
+    // #32 The full title stays in both the tooltip and the label that CSS truncates.
+    const recentToggle = [...root.querySelectorAll('#wm-sidebar .components-panel__body-toggle')].find(
+        (button) => button.textContent === 'Recent'
+    );
+    recentToggle.click();
+    await settle();
+    const recentRow = q(`#wm-sidebar [data-wm-action="read-${recentPage.id}"]`);
+    assert(recentRow.classList.contains('has-text'), 'Core should align the title as a labeled button');
+    const homeRecent = q(`#wm-content .wm-home-item[data-id="${recentPage.id}"]`);
+    for (const row of [recentRow, homeRecent]) {
+        assert.equal(row.title, recentPage.title);
+        assert.equal(row.querySelector('.wm-item-title').textContent, recentPage.title);
+        assert.equal(row.textContent, recentPage.title + ' · Shared');
+    }
+    const homeCard = (heading) =>
+        [...root.querySelectorAll('#wm-content .components-card')].find(
+            (card) => card.querySelector('.components-card__header strong')?.textContent === heading
+        );
+    const homeRecentEmpty = homeCard('Recently visited').querySelector(`.wm-home-item[data-id="${emptyDraftPage.id}"]`);
+    assert.equal(homeRecentEmpty.title, emptyDraftPage.title);
+    assert.equal(homeRecentEmpty.querySelector('.wm-item-title').textContent, emptyDraftPage.title);
+    assert.equal(homeRecentEmpty.textContent, emptyDraftPage.title + ' · Empty draft · Not shared');
+    const homePagesEmpty = homeCard('Pages').querySelector(`.wm-home-item[data-id="${emptyDraftPage.id}"]`);
+    assert.equal(homePagesEmpty.title, emptyDraftPage.title);
+    assert.equal(homePagesEmpty.querySelector('.wm-item-title').textContent, emptyDraftPage.title);
+    assert.equal(homePagesEmpty.textContent, emptyDraftPage.title + ' · Empty draft');
+    assert.equal(
+        q(`#wm-sidebar [data-wm-action="read-${emptyDraftPage.id}"]`).textContent,
+        emptyDraftPage.title + ' · Not shared',
+        'Narrow sidebar Recent keeps the title legible without repeating Empty draft'
+    );
+    assert.equal(
+        q(`#wm-tree [data-wm-action="tree-open"][data-id="${emptyDraftPage.id}"]`).textContent,
+        emptyDraftPage.title,
+        'Sidebar Personal tree stays title-only'
+    );
     const homeTitle = (id) => q(`#wm-content .components-menu-item__button[data-id="${id}"]`).textContent;
     assert.equal(homeTitle(2), 'Plans', 'Draft badges stay out of Home titles');
     assert.equal(homeTitle(17), 'Projects', 'Record counts stay out of Home titles');
@@ -204,6 +533,84 @@ try {
     assert.equal(q('.wm-doc-body [data-wm-action]'), null);
     assert(q('.wm-doc-body input[type="checkbox"]'));
     assert.match(q('#wm-breadcrumbs').textContent, /Plans/);
+    const readerPara = q('.wm-doc-body #a');
+    const readerRange = document.createRange();
+    readerRange.setStart(readerPara.firstChild, 8);
+    readerRange.setEnd(readerPara.firstChild, 16);
+    w.getSelection().removeAllRanges();
+    w.getSelection().addRange(readerRange);
+    assert.equal(w.getSelection().toString(), 'document');
+    q('#wm-content').scrollTop = 180;
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'f', ctrlKey: true, bubbles: true, cancelable: true }));
+    await settle();
+    const findInput = q('.wm-find input');
+    assert(findInput, 'Ctrl+F must open reader Find');
+    Object.getOwnPropertyDescriptor(w.HTMLInputElement.prototype, 'value').set.call(findInput, 'document');
+    findInput.dispatchEvent(new w.Event('input', { bubbles: true }));
+    await settle();
+    assert.equal(q('.wm-doc-body mark')?.textContent, 'document');
+    q('#wm-content').scrollTop = 420;
+    Object.getOwnPropertyDescriptor(w.HTMLInputElement.prototype, 'value').set.call(findInput, 'missing');
+    findInput.dispatchEvent(new w.Event('input', { bubbles: true }));
+    await settle();
+    assert.equal(q('.wm-doc-body mark'), null);
+    assert.equal(q('.wm-find [role="status"]').textContent, '0 / 0');
+    findInput.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', keyCode: 27, bubbles: true, cancelable: true })
+    );
+    await settle();
+    assert.equal(q('.wm-find'), null);
+    assert.equal(readerPara.textContent, 'Working document.');
+    assert.equal(w.getSelection().toString(), 'document', 'Escape must restore the reader selection after highlights');
+    assert.equal(q('#wm-content').scrollTop, 180, 'Escape must restore the reader scroll position');
+    // #452 Appearance picker updates data-wp-mem-appearance, posts only {appearance}, stays focusable while busy,
+    // preserves selection across sidebar unmount and active route, and rolls back cleanly on save failure.
+    const appearanceControl = () => q('#wm-admin #wp-mem-appearance-control');
+    const pendingAppearance = Promise.withResolvers();
+    accountHandler = () => pendingAppearance.promise;
+    appearanceControl().focus();
+    appearanceControl().click();
+    await settle();
+    const appearanceMenu = document.querySelector('[role="menu"][aria-label="Appearance"]');
+    assert(appearanceMenu, 'Appearance menu must open');
+    const appearanceChoices = [...appearanceMenu.querySelectorAll('[role="menuitemradio"]')];
+    assert.deepEqual(
+        appearanceChoices.map((item) => item.textContent.trim()),
+        ['Light', 'Dark', 'System']
+    );
+    assert.equal(appearanceChoices[2].getAttribute('aria-checked'), 'true');
+    appearanceChoices[1].click();
+    await settle();
+    assert.equal(location.hash, '#/read/9', 'Changing appearance must preserve the active route');
+    assert.deepEqual(accountPayloads, [{ appearance: 'dark' }]);
+    assert.deepEqual(Object.keys(accountPayloads[0]), ['appearance']);
+    assert.equal(document.documentElement.dataset.wpMemAppearance, 'dark');
+    assert.equal(document.documentElement.dataset.wpMemScheme, undefined);
+    assert.equal(appearanceControl().getAttribute('aria-disabled'), 'true');
+    assert.equal(appearanceControl().disabled, false);
+    assert.equal(document.activeElement, appearanceControl());
+    appearanceControl().click();
+    await settle();
+    assert.equal(document.querySelector('[role="menu"][aria-label="Appearance"]'), null, 'Busy control must not reopen');
+    assert.equal(accountPayloads.length, 1);
+    pendingAppearance.resolve({ appearance: 'dark' });
+    await settle();
+    assert.equal(appearanceControl().hasAttribute('aria-disabled'), false);
+    assert.equal(appearanceControl().getAttribute('aria-label'), 'Appearance: Dark');
+    assert.equal(document.activeElement, appearanceControl());
+    // Save failure rolls back both React state and data-wp-mem-appearance and surfaces an error notice.
+    accountHandler = () => Promise.reject(new Error('Could not save appearance.'));
+    appearanceControl().click();
+    await settle();
+    document.querySelector('[role="menu"][aria-label="Appearance"] [data-wm-appearance-option="light"]').click();
+    await settle();
+    assert.deepEqual(accountPayloads[1], { appearance: 'light' });
+    assert.equal(document.documentElement.dataset.wpMemAppearance, 'dark');
+    assert.equal(document.documentElement.dataset.wpMemScheme, undefined);
+    assert.equal(appearanceControl().getAttribute('aria-label'), 'Appearance: Dark');
+    assert.equal(appearanceControl().hasAttribute('aria-disabled'), false);
+    assert.match(q('.wm-notifications').textContent, /Could not save appearance/);
+    accountHandler = null;
     q('#wm-toggle').focus();
     q('#wm-toggle').click();
     await settle();
@@ -211,6 +618,7 @@ try {
     q('#wm-toggle').focus();
     q('#wm-toggle').click();
     await settle();
+    assert.equal(appearanceControl().getAttribute('aria-label'), 'Appearance: Dark', 'Collapsing the sidebar preserves appearance');
     mq.matches = true;
     mq.dispatchEvent(new Event('change'));
     await settle();
@@ -231,6 +639,11 @@ try {
     q('#wm-toggle').click();
     await settle();
     assert(root.classList.contains('wm-drawer-open'));
+    assert.equal(
+        document.querySelector('#wm-admin #wp-mem-appearance-control')?.getAttribute('aria-label'),
+        'Appearance: Dark',
+        'Compact drawer preserves appearance'
+    );
     document.activeElement.dispatchEvent(
         new KeyboardEvent('keydown', { key: 'Escape', keyCode: 27, bubbles: true })
     );
@@ -240,20 +653,121 @@ try {
     mq.matches = false;
     mq.dispatchEvent(new Event('change'));
     await settle();
+    // #455 Workspace search shows immediate accessible loading feedback on open and reopen,
+    // aborts/ignores stale responses on close, and recovers cleanly from failures via Retry.
+    const firstSearch = Promise.withResolvers();
+    let firstSearchSignal = null;
+    searchHandler = ({ signal }) => {
+        firstSearchSignal = signal;
+        return firstSearch.promise;
+    };
     q('[data-wm-action="search"]').click();
     await settle();
-    assert(document.querySelector('.components-modal__frame .components-search-control input'));
+    const initialSearchDialog = document.querySelector('.components-modal__frame');
+    assert(initialSearchDialog.querySelector('.components-search-control input'));
+    assert.equal(initialSearchDialog.querySelector('[role="status"]')?.textContent, 'Loading accessible results…');
+    assert(initialSearchDialog.querySelector('.components-spinner'));
+    assert(initialSearchDialog.querySelector('[aria-busy="true"]'));
+    assert.doesNotMatch(initialSearchDialog.textContent, /No matching results/);
 
-    document.querySelector('.components-modal__frame input').focus();
+    initialSearchDialog.querySelector('input').focus();
+    document.activeElement.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', keyCode: 27, bubbles: true })
+    );
+    await settle();
+    assert.equal(document.querySelector('.components-modal__frame'), null);
+    assert.equal(firstSearchSignal?.aborted, true, 'Closing search must abort in-flight request');
+    // Resolving a stale response after closing must not throw or leave stray state.
+    firstSearch.resolve({ results: [{ id: 'page:99', type: 'page', title: 'Stale after close' }], authors: [] });
+    await settle();
+
+    // Reopen search: shows immediate loading feedback again, handles failure, and recovers on Retry.
+    const reopenFail = Promise.withResolvers();
+    searchHandler = () => reopenFail.promise;
+    q('[data-wm-action="search"]').click();
+    await settle();
+    const reopenedDialog = document.querySelector('.components-modal__frame');
+    assert.equal(reopenedDialog.querySelector('[role="status"]')?.textContent, 'Loading accessible results…');
+    assert(reopenedDialog.querySelector('[aria-busy="true"]'));
+    reopenFail.reject(new Error('Search temporarily unavailable.'));
+    await settle();
+    assert.equal(reopenedDialog.querySelector('.components-spinner'), null);
+    assert(reopenedDialog.querySelector('[aria-busy="false"]'));
+    assert.match(reopenedDialog.querySelector('.components-notice.is-error')?.textContent || '', /Search temporarily unavailable/);
+    assert.doesNotMatch(reopenedDialog.textContent, /No matching results/);
+
+    const retrySearch = Promise.withResolvers();
+    searchHandler = () => retrySearch.promise;
+    const retryButton = [...reopenedDialog.querySelectorAll('.components-notice.is-error button')].find(
+        (btn) => btn.textContent.trim() === 'Retry'
+    );
+    assert(retryButton, 'Search failure notice must expose Retry');
+    retryButton.click();
+    await settle();
+    assert.equal(reopenedDialog.querySelector('.components-notice.is-error'), null);
+    assert.equal(reopenedDialog.querySelector('[role="status"]')?.textContent, 'Loading accessible results…');
+    assert(reopenedDialog.querySelector('[aria-busy="true"]'));
+    assert.equal(document.activeElement, reopenedDialog.querySelector('.components-search-control input'));
+
+    retrySearch.resolve(searchPayload);
+    await settle();
+    assert.equal(reopenedDialog.querySelector('[role="status"]')?.textContent, 'Showing 4 of 4 results');
+    assert.equal(reopenedDialog.querySelector('.components-spinner'), null);
+    assert(reopenedDialog.querySelector('[aria-busy="false"]'));
+    assert.match(reopenedDialog.textContent, /Confirm rollback plan in Discuss/);
+
+    const searchRows = [...document.querySelectorAll('.components-modal__frame .wm-search-item')];
+    assert.equal(searchRows.length, 4);
+    assert.equal(searchRows[0].title, recentPage.title);
+    assert.equal(searchRows[0].querySelector('.wm-item-title').textContent, recentPage.title);
+    assert.equal(
+        searchRows[0].querySelector('.components-menu-item__info-wrapper > .components-menu-item__item').textContent,
+        recentPage.title + ' · Shared'
+    );
+    assert.equal(searchRows[0].querySelector('.components-menu-item__info').textContent, 'Verify handoff access with support.');
+    assert.equal(
+        searchRows[1].querySelector('.components-menu-item__info-wrapper > .components-menu-item__item').textContent,
+        'Plans · Not shared'
+    );
+    assert.equal(searchRows[1].querySelector('.components-menu-item__info').textContent, 'Empty draft');
+    assert.equal(
+        searchRows[2].querySelector('.components-menu-item__info-wrapper > .components-menu-item__item').textContent,
+        'Team guide · Internal'
+    );
+    assert.equal(
+        searchRows[3].querySelector('.components-menu-item__info-wrapper > .components-menu-item__item').textContent,
+        'Review'
+    );
+
+    searchHandler = null;
+    reopenedDialog.querySelector('input').focus();
     document.activeElement.dispatchEvent(
         new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', keyCode: 27, bubbles: true })
     );
     await settle();
     assert.equal(document.querySelector('.components-modal__frame'), null);
     await settle();
+    assert(requests.some((path) => path.endsWith('/inbox?summary=1')), 'Sidebar requests the unread count only');
+    assert(!requests.some((path) => path.endsWith('/inbox')), 'Follow-ups wait until Inbox opens');
     await app.go('inbox');
     await settle();
     assert.equal(app.route.view, 'inbox');
+    assert.equal(requests.filter((path) => path.endsWith('/inbox')).length, 1, 'Opening Inbox fetches follow-ups once');
+    // Clicking a comment search result opens Discuss and focuses the exact reply once.
+    await app.go('read', 9, { scope: 'comment', threadId: '44' });
+    for (let i = 0; i < 6 && !document.querySelector('[data-wm-discussion-item="comment:44"]'); i += 1) {
+        await settle();
+    }
+    assert.equal(location.hash, '#/read/9');
+    const focusedReply = document.querySelector('[data-wm-discussion-item="comment:44"]');
+    assert(focusedReply, 'Discuss must open and render the targeted reply');
+    assert.equal(focusedReply.getAttribute('aria-current'), 'true');
+    assert.equal(document.activeElement, focusedReply);
+    document.activeElement.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', keyCode: 27, bubbles: true })
+    );
+    await settle();
+    assert.equal(document.querySelector('.components-modal__frame'), null);
     await app.go('edit', 9);
     await settle();
     assert.match(q('#wm-content iframe')?.src || '', /wp_mem_embed=1/);
@@ -307,6 +821,10 @@ try {
         });
         observer.observe(root, { childList: true, subtree: true });
     });
+    await settle();
+    const databaseActions = q('#wm-page-actions');
+    assert.match(databaseActions.textContent, /Share/, 'Database managers can share');
+    assert.doesNotMatch(databaseActions.textContent, /Discuss/, 'Databases have no discussion thread');
     q(optionsMenu).click();
     await settle();
     const action = (label) => [...document.querySelectorAll('button')].find((b) => b.textContent === label);
@@ -329,6 +847,23 @@ try {
     document.querySelector('.components-modal__frame button.is-tertiary').click();
     await settle();
 
+    // When WordPress native collaborative editing is active, Edit together opens the native block editor first.
+    nativeCollabActive = true;
+    await app.go('read', 9);
+    await settle();
+    const editTogether = Array.from(q('#wm-page-actions').querySelectorAll('button')).find(
+        (btn) => btn.textContent.trim() === 'Edit together'
+    );
+    assert(editTogether, 'Expected Edit together button on readable editable page');
+    editTogether.click();
+    await settle();
+    assert.equal(location.hash, '#/edit/9', 'Active native collaboration should open the native block editor');
+    assert(q('iframe.wm-editor'), 'Native block editor iframe should mount for active native collaboration');
+    assert.equal(document.querySelector('.components-modal__frame'), null, 'Fallback live modal must not open when native collaboration is active');
+    nativeCollabActive = false;
+    await app.go('home');
+    await settle();
+
     // The checkbox remains a native POST when JavaScript is unavailable. The
     // enhanced switch must submit exactly the same two option values.
     const settings = document.createElement('form');
@@ -349,6 +884,35 @@ try {
     toggle.click();
     await settle();
     assert.equal(mode(), 'workspace');
+
+    // Keep Save focusable but prevent another submission while Account is saving.
+    const account = { initial: { displayName: 'Test Person', openingPreference: 'default' } };
+    const pending = Promise.withResolvers();
+    let saves = 0;
+    const apiFetch = async ({ method }) => {
+        if (method !== 'POST') return account.initial;
+        saves++;
+        return pending.promise;
+    };
+    new Function('window', readFileSync(new URL('../../assets/features/347.js', import.meta.url), 'utf8'))({
+        wp: { ...w.wp, apiFetch }, wpMemAccountConfig: account,
+    });
+    const accountRoot = w.wp.element.createRoot(document.createElement('div'));
+    accountRoot.render(w.React.createElement(account.Dialog, { onClose() {}, onNameChange() {} }));
+    await settle();
+    const save = document.querySelector('[role="dialog"] form button[type="submit"]');
+    save.focus();
+    save.click();
+    await settle();
+    assert.equal(save.getAttribute('aria-disabled'), 'true');
+    assert.equal(save.disabled, false);
+    save.click();
+    assert.equal(saves, 1);
+    pending.resolve(account.initial);
+    await settle();
+    assert.equal(save.hasAttribute('aria-disabled'), false);
+    assert.equal(document.activeElement, save);
+    accountRoot.unmount();
 
     // Use real React effects with a small stand-in for the editor data store.
     // Gutenberg's Public radio changes the temporary Private status to Draft.
@@ -397,10 +961,20 @@ try {
     assert.deepEqual(edits, draft, 'Cancelling a Public choice must restore private defaults');
     checksEnabled = false;
     await renderCheck(false);
-    const optIn = panel.querySelector('input[type="checkbox"]');
-    assert.equal(optIn.checked, false);
-    optIn.click();
-    await settle();
+    const optIn = panel.querySelector('select');
+    assert.equal(optIn.value, 'private');
+    optIn.value = 'internal';
+    optIn.dispatchEvent(new w.Event('change', { bubbles: true }));
+    await renderCheck(false);
+    assert.equal(edits.meta._wp_mem_audience, 'internal');
+    assert.equal(edits.meta[key], false);
+    assert.equal(edits.status, 'auto-draft', 'Choosing a future audience cannot publish a draft');
+    await renderCheck(true);
+    await renderCheck(false);
+    assert.equal(edits.meta._wp_mem_audience, 'internal', 'Cancelling preserves a previously chosen audience');
+    optIn.value = 'public';
+    optIn.dispatchEvent(new w.Event('change', { bubbles: true }));
+    await renderCheck(false);
     assert.equal(edits.meta[key], true, 'Editors who skip publish checks can still opt in');
     renderer.unmount();
     assert.deepEqual(failed, []);

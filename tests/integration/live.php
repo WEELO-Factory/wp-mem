@@ -25,35 +25,44 @@ function wp_update_post( $data ) {
 	return $data['ID'];
 }
 function clean_post_cache( $id ) {}
-function user_can( $id, $cap ) { return 'edit_post' === $cap && in_array( $id, $GLOBALS['editors'], true ); }
 function get_transient( $key ) { return false; }
-function get_option( $key, $default ) { return $GLOBALS['locks'][ $key ] ?? $default; }
 function add_option( $key, $value ) {
-	if ( isset( $GLOBALS['locks'][ $key ] ) ) return false;
-	$GLOBALS['locks'][ $key ] = $value;
+	$site = get_current_blog_id();
+	if ( isset( $GLOBALS['site_options'][ $site ][ $key ] ) ) return false;
+	$GLOBALS['site_options'][ $site ][ $key ] = $value;
 	return true;
 }
-function delete_option( $key ) { unset( $GLOBALS['locks'][ $key ] ); }
+function delete_option( $key ) { unset( $GLOBALS['site_options'][ get_current_blog_id() ][ $key ] ); }
 function rest_ensure_response( $v ) { return $v; }
-function absint( $v ) { return abs( (int) $v ); }
 
-$editors = array( 7, 9 );
+$capabilities = array( 'read', 'edit_pages', 'edit_post' );
 $writes = 0;
-$rich = '<!-- wp:paragraph --><p><strong>Keep links and formatting intact</strong></p><!-- /wp:paragraph -->';
+$rich = '<!-- wp:paragraph {"wpMemBlockId":"rich"} --><p>Keep <strong>bold</strong> and <a href="https://example.test">links</a> intact</p><!-- /wp:paragraph -->';
+$list = '<!-- wp:list --><ul class="wp-block-list"><!-- wp:list-item --><li>Item one</li><!-- /wp:list-item --><!-- wp:list-item --><li>Item two</li><!-- /wp:list-item --></ul><!-- /wp:list -->';
+$image = '<!-- wp:image {"id":12} --><figure class="wp-block-image"><img src="https://example.test/chart.png" alt="Chart"/></figure><!-- /wp:image -->';
 $posts[24] = new WP_Post( (object) array(
 	'ID' => 24, 'post_type' => 'page', 'post_status' => 'draft',
-	'post_content' => '<!-- wp:paragraph {"wpMemBlockId":"first"} --><p>Start</p><!-- /wp:paragraph -->' . $rich,
+	'post_content' => '<!-- wp:paragraph {"wpMemBlockId":"first"} --><p>Start</p><!-- /wp:paragraph -->' . "\n\n" . $rich . "\n\n" . $list . "\n\n" . $image,
 ) );
 $get = new LiveRequest( array( 'id' => 24 ) );
 $base = wp_mem_live_session( $get );
-expect( 1 === count( $base['blocks'] ), 'Only plain text is editable' );
+expect( 4 === count( $base['blocks'] ), 'Plain, formatted paragraph, and independent list items are all editable' );
+expect( 1 === count( $base['unsupportedBlocks'] ) && 'Image' === $base['unsupportedBlocks'][0]['label'], 'Unsupported image block is explained' );
+expect( true === $base['blocks'][1]['formatted'] && array( 'bold', 'link' ) === $base['blocks'][1]['formats'], 'Formatted paragraph reports preserved inline formats' );
+$list_item_0_id = $base['blocks'][2]['id'];
 $send = new LiveRequest( array(
 	'id' => 24, 'operation' => 'one-edit-at-a-time', 'version' => $base['version'],
-	'changes' => array( 'first' => 'Start & <draft> [tag]' ),
+	'changes' => array(
+		'first'        => 'Start & <draft> [tag]',
+		'rich'         => 'Always Keep bold and links intact today',
+		$list_item_0_id => 'Item one updated',
+	),
 ) );
 $accepted = wp_mem_live_session( $send );
 expect( $accepted['accepted'] && $accepted['blocks'][0]['text'] === 'Start & <draft> [tag]', 'Text saves literally' );
-expect( str_contains( $posts[24]->post_content, $rich ), 'Existing rich blocks survive' );
+expect( str_contains( $posts[24]->post_content, 'Always Keep <strong>bold</strong> and <a href="https://example.test">links</a> intact today' ), 'Inline bold and link formatting survive live edits' );
+expect( str_contains( $posts[24]->post_content, '<li>Item one updated</li>' ) && str_contains( $posts[24]->post_content, '<li>Item two</li>' ), 'Independent list items save without clobbering siblings' );
+expect( str_contains( $posts[24]->post_content, $image ), 'Unsupported image block survives untouched' );
 expect( ! str_contains( $posts[24]->post_content, '<draft>' ), 'No HTML injection' );
 expect( ! str_contains( $posts[24]->post_content, '[tag]' ), 'No shortcode execution' );
 expect( wp_mem_live_session( $send )['accepted'] && 1 === $writes, 'Lost response retry must not double-save' );
@@ -61,10 +70,10 @@ $user = 9;
 $send['changes'] = array( 'first' => 'Start again' );
 $stale = wp_mem_live_session( $send );
 expect( ! $stale['accepted'] && $stale['version'] === $accepted['version'] && 1 === $writes, 'Stale editor receives current version before replay' );
-$editors = array( 7 );
+$capabilities = array( 'read' );
 expect( is_wp_error( wp_mem_live_session( $get ) ), 'Revoked editors cannot read a snapshot' );
 expect( is_wp_error( wp_mem_live_session( $send ) ) && 1 === $writes, 'Revoked editors cannot write' );
-echo "Passed live-edit revision, replay, text safety and revocation checks.\n";
+echo "Passed live-edit revision, structured rich blocks, replay, text safety and revocation checks.\n";
 
 $grant = array( 'user_id' => 9, 'level' => 'edit' );
 foreach ( array( 'revoked_at', 'expires_at' ) as $reason ) {

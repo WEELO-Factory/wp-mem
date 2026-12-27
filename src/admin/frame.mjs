@@ -1,6 +1,8 @@
 const VALID_DESTINATIONS = new Set([
     'home',
     'inbox',
+    'wiki',
+    'guests',
     'search',
     'read',
     'edit',
@@ -8,7 +10,35 @@ const VALID_DESTINATIONS = new Set([
     'new-post',
     'databases',
     'database',
+    'admin',
+    'roles',
 ]);
+
+export function accountIdentity(displayName, login) {
+    if (!login) return displayName || 'Account';
+    return displayName ? `${displayName} - @${login}` : `@${login}`;
+}
+
+// Dashicon slugs from the WordPress Posts and Pages menus. The two
+// workspace types have no admin menu of their own.
+export function itemIconName(postType) {
+    switch (postType) {
+        case 'post': return 'admin-post';
+        case 'wp_mem_db': return 'database';
+        case 'wp_mem_record': return 'editor-table';
+        default: return 'admin-page';
+    }
+}
+
+// Database creation is reported by the directory, independently of page and post access.
+export function creationActions({ canCreate, canCreatePost }, canCreateDatabase) {
+    return [
+        canCreate && 'new',
+        canCreatePost && 'new-post',
+        canCreateDatabase && 'new-database',
+        canCreate && 'capture',
+    ].filter(Boolean);
+}
 
 // Missing data may still be loading or have failed to load.
 export function isWorkspaceEmpty(tree, directory) {
@@ -18,6 +48,8 @@ export function isWorkspaceEmpty(tree, directory) {
 /**
  * Computes normalized frame navigation state from route, capabilities and unread count.
  * Pure and Node-safe.
+ *
+ * @param {{ active?: string, canCreate?: boolean, canCreatePost?: boolean, canAdmin?: boolean, unread?: number }} [input]
  */
 export function frameState(input = {}) {
     const data = input && typeof input === 'object' ? input : {};
@@ -25,7 +57,11 @@ export function frameState(input = {}) {
 
     const rawActive = typeof data.active === 'string' ? data.active.trim().toLowerCase() : '';
     let active = VALID_DESTINATIONS.has(rawActive) ? rawActive : 'home';
-    if ((active === 'new' && !showNew) || (active === 'new-post' && !data.canCreatePost)) {
+    if (
+        (active === 'new' && !showNew) ||
+        (active === 'new-post' && !data.canCreatePost) ||
+        (active === 'admin' && !data.canAdmin)
+    ) {
         active = 'home';
     }
 

@@ -1,12 +1,12 @@
 # Databases in wp-mem
 
-In the workspace sidebar, choose **Databases → New database**. Select a saved view from the menu next to a database name or the **Saved view** selector above its records. Each row, card and calendar entry opens the same WordPress record.
+In the workspace sidebar, choose **Create → New database**. To reopen a database, find it under **Databases**. Select a saved view from the menu next to a database name or the **Saved view** selector above its records. Each row, card and calendar entry opens the same WordPress record.
 
 ## Who can read a new database or record?
 
 Choose **Visibility** when you create a database or record. **Workspace** lets signed-in workspace members read a database and its shared records. **Private** uses WordPress private page permissions. The author and users with permission to read private pages can read it. A record always requires access to its database, including when someone shares that record individually. Neither setting puts content on the public website.
 
-The database form starts on **Workspace**. The record form starts on **Workspace** in a shared database and **Private** in a restricted database. If you can create pages but cannot publish them, the forms explain that WordPress will save a draft. These defaults leave existing content unchanged.
+The database form starts on **Workspace**. The record form starts on **Workspace** in a shared database and **Private** in a restricted database. If you cannot publish pages—including collaborators with scoped **edit** access to a database—the forms explain that WordPress will save a draft, and the creator can view, reopen, and edit their own draft records while their database edit access remains active (private records and other users’ drafts stay restricted). These defaults leave existing content unchanged.
 
 The workspace sends `visibility` explicitly to `POST /wp-mem/v1/databases` and `POST /wp-mem/v1/databases/{id}/records`. Older REST clients that omit it retain the workspace default. [MCP creation](wordpress-com-mcp.md#feature-index) defaults to `private` for both operations. Check `database.postStatus` or `record.postStatus` in the response for the saved WordPress status.
 
@@ -19,6 +19,12 @@ Use **Database options → New view** to create a private view or, with edit per
 Use **New record** or the row action **Edit properties** to open a DataForm generated from the database schema. The same property definitions drive the table columns. Inline edits, template defaults, relation choices, optimistic revision checks and the **Copy record links** bulk action work with the original WordPress post IDs. The WordPress entity registry exposes a read-only database name and an **Open in wp-mem** action. Database-specific properties are delivered with the permission-checked database response.
 
 Boards and calendars reuse DataViews search, filter and view controls. wp-mem supplies the lanes, date grid and drag targets. **Advanced filters** supports additional operations such as “is me”, empty values and links to records.
+
+- In a **table**, press Enter to save a text cell, Shift+Enter to insert a line break or Escape to cancel. Clearing an optional number removes its value.
+- In a **board**, choose **Edit view → Status field** to set the lanes. Move a card to **Unassigned** by dragging it or using **Move**. This clears an optional status. A required status must keep a value.
+- In a **table**, **list** or **gallery**, choose **Edit view → Group by** to group records by a property. A saved view can apply more than one sort rule.
+- In a **calendar**, choose **Date field** to position records. Returning from a record brings you back to the same month and saved view.
+- Each **Workspace Database** block has its own **Rows per page** and **Layout** settings. If a linked view disappears or becomes inaccessible, the block tells you it is unavailable. A document editor can select a replacement without exposing unfiltered records.
 
 On WordPress 6.2 through 7.1, wp-mem uses standard WordPress tables, cards and form controls for records. Board and calendar layouts are also available. Gallery and the DataViews layout controls require WordPress 7.2 or later.
 

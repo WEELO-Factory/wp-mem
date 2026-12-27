@@ -1,6 +1,81 @@
 import { canViewPage } from './20.mjs';
 
 const CREATE_DRAFT_ROLES = new Set(['admin', 'administrator', 'editor', 'author', 'contributor']);
+export const DUPLICATE_META_ALLOWLIST = Object.freeze([
+    '_wp_page_template',
+    '_thumbnail_id',
+    'footnotes',
+    '_wp_mem_icon',
+    '_wp_mem_visibility',
+    '_wp_mem_allowed_user_ids',
+]);
+const ALLOWED_META_SET = new Set(DUPLICATE_META_ALLOWLIST);
+
+export function filterDuplicateMeta(meta) {
+    if (!meta || typeof meta !== 'object') {
+        return {};
+    }
+    const filtered = {};
+    for (const [key, value] of Object.entries(meta)) {
+        if (ALLOWED_META_SET.has(key)) {
+            filtered[key] = structuredClone(value);
+        }
+    }
+    return filtered;
+}
+
+function collectBlockIds(blocks, seen = new Set()) {
+    if (!Array.isArray(blocks)) {
+        return seen;
+    }
+    for (const block of blocks) {
+        if (!block || typeof block !== 'object') {
+            continue;
+        }
+        if (typeof block.blockId === 'string' && block.blockId) {
+            seen.add(block.blockId);
+        }
+        if (typeof block.wpMemBlockId === 'string' && block.wpMemBlockId) {
+            seen.add(block.wpMemBlockId);
+        }
+        if (Array.isArray(block.innerBlocks)) {
+            collectBlockIds(block.innerBlocks, seen);
+        }
+    }
+    return seen;
+}
+
+function cloneBlocksWithFreshIds(blocks, seen, counter = { n: 1 }) {
+    if (!Array.isArray(blocks)) {
+        return [];
+    }
+    const nextFreshId = () => {
+        let candidate = `b-copy-${counter.n}`;
+        while (seen.has(candidate)) {
+            counter.n += 1;
+            candidate = `b-copy-${counter.n}`;
+        }
+        counter.n += 1;
+        seen.add(candidate);
+        return candidate;
+    };
+
+    return blocks.map((rawBlock) => {
+        const block = structuredClone(rawBlock);
+        if (block && typeof block === 'object') {
+            if (typeof block.blockId === 'string' && block.blockId) {
+                block.blockId = nextFreshId();
+            }
+            if (typeof block.wpMemBlockId === 'string' && block.wpMemBlockId) {
+                block.wpMemBlockId = nextFreshId();
+            }
+            if (Array.isArray(block.innerBlocks)) {
+                block.innerBlocks = cloneBlocksWithFreshIds(block.innerBlocks, seen, counter);
+            }
+        }
+        return block;
+    });
+}
 
 function generateUniqueSlug(baseSlug, existingSlugs) {
     const firstCandidate = `${baseSlug}-copy`;
@@ -51,6 +126,10 @@ export function duplicatePage({ pages, sourcePageId, newPageId, actor, now } = {
     const uniqueSlug = generateUniqueSlug(sourcePage.slug, siblingSlugs);
     const timestamp = now ?? new Date().toISOString();
     const assignedId = newPageId ?? nextAvailablePageId(pageList);
+    const seenBlockIds = collectBlockIds(sourcePage.blocks);
+    const clonedBlocks = Array.isArray(sourcePage.blocks)
+        ? cloneBlocksWithFreshIds(sourcePage.blocks, seenBlockIds)
+        : [];
 
     const copiedPage = {
         id: assignedId,
@@ -64,8 +143,13 @@ export function duplicatePage({ pages, sourcePageId, newPageId, actor, now } = {
         createdAt: timestamp,
         updatedAt: timestamp,
         settings: sourcePage.settings ? structuredClone(sourcePage.settings) : {},
-        blocks: Array.isArray(sourcePage.blocks) ? structuredClone(sourcePage.blocks) : [],
+        blocks: clonedBlocks,
     };
+
+    // Preserve only allowlisted metadata; start with independent sharing and discussion state.
+    if (sourcePage.meta && typeof sourcePage.meta === 'object') {
+        copiedPage.meta = filterDuplicateMeta(sourcePage.meta);
+    }
 
     const nextPages = [...pageList.map((page) => structuredClone(page)), copiedPage];
 

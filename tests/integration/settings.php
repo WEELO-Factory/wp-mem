@@ -35,7 +35,6 @@ function save_dashboard( $mode, $nonce = 'good', $method = 'POST' ) {
 class WP_User {
 	public function __construct( public int $ID ) {}
 }
-function user_can( $user, $cap ) { return $user->ID > 0 && 'read' === $cap; }
 function login_destination( $requested = '' ) {
 	return apply_filters( 'login_redirect', $requested ?: admin_url(), $requested, new WP_User( get_current_user_id() ) );
 }
@@ -56,23 +55,28 @@ expect( 400 === save_dashboard( array( 'native' ) ), 'Reject unexpected data typ
 expect( 400 === save_dashboard( 'other' ), 'Reject unknown modes' );
 expect( empty( $site_options ) && 'workspace' === get_user_option( WP_MEM_MODE_OPTION ), 'Failed requests preserve both settings' );
 
+wp_mem_switch_set_mode( 7, 'workspace' );
 wp_mem_switch_set_mode( 12, 'workspace' );
 expect( $saved === save_dashboard( 'native' ), 'Save native dashboard' );
-expect( admin_url() === login_destination(), 'The saving administrator follows the new default' );
+expect( $workspace === login_destination(), 'The saving administrator keeps their explicit personal workspace preference' );
 $user = 12;
-expect( $workspace === login_destination(), 'An existing workspace preference wins' );
+expect( $workspace === login_destination(), 'Another user keeps their existing workspace preference' );
 $user = 13;
-expect( admin_url() === login_destination(), 'A new user follows the site default' );
+expect( admin_url() === login_destination(), 'A user without a personal override follows the new site default' );
 $site = 4;
 expect( $workspace === login_destination(), 'A separate site keeps its default' );
 $site = 2;
 wp_mem_switch_set_mode( 13, 'native' );
 $user = 7;
+expect( $saved === save_dashboard( 'native' ), 'Resaving the same site default succeeds' );
+expect( 'workspace' === get_user_option( WP_MEM_MODE_OPTION, 7 ), 'Resaving the same site default preserves the owner personal preference' );
+delete_user_option( 7, WP_MEM_MODE_OPTION, false );
+expect( admin_url() === login_destination(), 'Clearing the personal preference follows the site default' );
 expect( $saved === save_dashboard( 'workspace' ), 'Save wp-mem' );
-expect( $workspace === login_destination(), 'Admin returns to wp-mem' );
+expect( $workspace === login_destination(), 'Owner following site default returns to wp-mem' );
 wp_mem_switch_set_mode( 7, 'native' );
-expect( $saved === save_dashboard( 'workspace' ), 'Reapply an unchanged default after switching to Settings' );
-expect( $workspace === login_destination(), 'A previous switch cannot strand the administrator in wp-admin' );
+expect( $saved === save_dashboard( 'workspace' ), 'Reapplying an unchanged site default keeps explicit owner preference' );
+expect( admin_url() === login_destination(), 'Explicit native personal preference stays intact until changed in Profile' );
 $user = 13;
 expect( admin_url() === login_destination(), 'Another user keeps their native preference' );
 echo "Passed default dashboard permissions, routing and account isolation checks.\n";

@@ -1,3 +1,5 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
 import { casesFor } from './support/unit.mjs';
 
 const check = casesFor('navigation');
@@ -331,6 +333,148 @@ check(
     },
     [
         { id: 'page-handbook', title: 'Team Handbook' },
+        { id: 'page-roadmap', title: 'Q2 Roadmap' },
+    ],
+);
+
+check(
+    31,
+    'setPageFavorite',
+    'Pinning readable database record Queue Row outside the page hierarchy for Alice preserves mixed favorite order, deduplicates repeats, and leaves Ben unchanged (#414).',
+    {
+        viewerId: 'alice',
+        pageId: 'record-queue-1',
+        pinned: true,
+        pages: [{ id: 'page-handbook', title: 'Team Handbook', readers: ['alice', 'ben'], deleted: false }],
+        databases: [{ id: 'db-queue', title: 'Queue', readers: ['alice', 'ben'], deleted: false }],
+        records: [
+            {
+                id: 'record-queue-1',
+                title: 'Queue Row',
+                databaseId: 'db-queue',
+                readers: ['alice', 'ben'],
+                deleted: false,
+            },
+        ],
+        favoritesByUser: {
+            alice: ['page-handbook', 'page-handbook'],
+            ben: ['record-queue-1'],
+        },
+    },
+    {
+        favoritesByUser: {
+            alice: ['page-handbook', 'record-queue-1'],
+            ben: ['record-queue-1'],
+        },
+        viewerFavorites: [
+            { id: 'page-handbook', title: 'Team Handbook' },
+            { id: 'record-queue-1', title: 'Queue Row' },
+        ],
+    },
+);
+
+check(
+    31,
+    'setPageFavorite',
+    'Attempting to pin a database record when parent database access is denied leaves Alice favorites unchanged (#414).',
+    {
+        viewerId: 'alice',
+        pageId: 'record-db-denied',
+        pinned: true,
+        pages: [{ id: 'page-handbook', title: 'Team Handbook', readers: ['alice', 'ben'], deleted: false }],
+        databases: [{ id: 'db-private', title: 'Private Queue', readers: ['ben'], deleted: false }],
+        records: [
+            {
+                id: 'record-db-denied',
+                title: 'Restricted DB Row',
+                databaseId: 'db-private',
+                readers: ['alice', 'ben'],
+                deleted: false,
+            },
+        ],
+        favoritesByUser: {
+            alice: ['page-handbook'],
+            ben: ['record-db-denied'],
+        },
+    },
+    {
+        favoritesByUser: {
+            alice: ['page-handbook'],
+            ben: ['record-db-denied'],
+        },
+        viewerFavorites: [{ id: 'page-handbook', title: 'Team Handbook' }],
+    },
+);
+
+check(
+    31,
+    'listFavoritePages',
+    'Reopening the workspace for Alice resolves mixed pages and database records in pinned order while omitting duplicates, deleted records, record revocations, and database revocations (#414).',
+    {
+        viewerId: 'alice',
+        pages: [
+            { id: 'page-handbook', title: 'Team Handbook', readers: ['alice', 'ben'], deleted: false },
+            { id: 'page-roadmap', title: 'Q2 Roadmap', readers: ['alice', 'ben'], deleted: false },
+        ],
+        databases: [
+            { id: 'db-open', title: 'Shared Queue', readers: ['alice', 'ben'], deleted: false },
+            { id: 'db-revoked', title: 'Revoked Queue', readers: ['ben'], deleted: false },
+            { id: 'db-deleted', title: 'Deleted Queue', readers: ['alice', 'ben'], deleted: true },
+        ],
+        records: [
+            {
+                id: 'rec-ok',
+                title: 'Open Ticket',
+                databaseId: 'db-open',
+                readers: ['alice', 'ben'],
+                deleted: false,
+            },
+            {
+                id: 'rec-revoked',
+                title: 'Revoked Record Secret',
+                databaseId: 'db-open',
+                readers: ['ben'],
+                deleted: false,
+            },
+            {
+                id: 'rec-db-revoked',
+                title: 'Revoked Database Secret',
+                databaseId: 'db-revoked',
+                readers: ['alice', 'ben'],
+                deleted: false,
+            },
+            {
+                id: 'rec-deleted',
+                title: 'Deleted Ticket',
+                databaseId: 'db-open',
+                readers: ['alice', 'ben'],
+                deleted: true,
+            },
+            {
+                id: 'rec-db-deleted',
+                title: 'Deleted Database Ticket',
+                databaseId: 'db-deleted',
+                readers: ['alice', 'ben'],
+                deleted: false,
+            },
+        ],
+        favoritesByUser: {
+            alice: [
+                'page-handbook',
+                'rec-ok',
+                'rec-ok',
+                'rec-revoked',
+                'rec-db-revoked',
+                'rec-deleted',
+                'rec-db-deleted',
+                'page-roadmap',
+            ],
+            ben: ['rec-revoked', 'rec-db-revoked'],
+        },
+    },
+    [
+        { id: 'page-handbook', title: 'Team Handbook' },
+        { id: 'rec-ok', title: 'Open Ticket' },
         { id: 'page-roadmap', title: 'Q2 Roadmap' },
     ],
 );
@@ -1525,6 +1669,699 @@ check(
                 },
             ],
             decisions: [],
+        },
+    },
+);
+
+check(
+    38,
+    'buildWikiIndex',
+    'Building the Team Wiki index for Clara honors active named page grants, excludes revoked grants and password-protected pages, and derives counts from visible pages only.',
+    {
+        viewerId: 'clara',
+        rootPageId: 'wiki-root',
+        pages: [
+            {
+                id: 'wiki-root',
+                title: 'Team Wiki',
+                parentId: null,
+                wikiCategory: null,
+                readers: ['alice', 'clara'],
+            },
+            {
+                id: 'wiki-granted',
+                title: 'Incident Runbook',
+                parentId: 'wiki-root',
+                wikiCategory: 'guide',
+                reviewStatus: 'verified',
+                reviewedBy: 'alice',
+                reviewedAt: '2026-04-12T10:00:00Z',
+                readers: ['alice'],
+                grants: [{ userId: 'clara', level: 'read', revoked: false }],
+            },
+            {
+                id: 'wiki-revoked',
+                title: 'Revoked Policy',
+                parentId: 'wiki-root',
+                wikiCategory: 'policy',
+                reviewStatus: 'verified',
+                reviewedBy: 'alice',
+                reviewedAt: '2026-04-12T10:00:00Z',
+                readers: ['alice'],
+                grants: [{ userId: 'clara', level: 'read', revoked: true }],
+            },
+            {
+                id: 'wiki-locked',
+                title: 'Protected Architecture ADR',
+                parentId: 'wiki-root',
+                wikiCategory: 'decision',
+                reviewStatus: 'needs_review',
+                reviewedBy: 'alice',
+                reviewedAt: '2026-04-12T10:00:00Z',
+                readers: ['alice', 'clara'],
+                editors: ['alice'],
+                passwordProtected: true,
+            },
+        ],
+    },
+    {
+        rootPageId: 'wiki-root',
+        rootTitle: 'Team Wiki',
+        totalPages: 1,
+        countsByStatus: { verified: 1, needs_review: 0 },
+        sections: {
+            guides: [
+                {
+                    id: 'wiki-granted',
+                    title: 'Incident Runbook',
+                    path: ['Team Wiki', 'Incident Runbook'],
+                    reviewStatus: 'verified',
+                    reviewedBy: 'alice',
+                    reviewedAt: '2026-04-12T10:00:00Z',
+                },
+            ],
+            policies: [],
+            decisions: [],
+        },
+    },
+);
+
+check(
+    38,
+    'buildWikiIndex',
+    'Building the Team Wiki index with an inaccessible private root discloses neither rootPageId nor entries or counts.',
+    {
+        viewerId: 'clara',
+        rootPageId: 'wiki-private-root',
+        pages: [
+            {
+                id: 'wiki-private-root',
+                title: 'Private Root',
+                parentId: null,
+                wikiCategory: null,
+                readers: ['alice'],
+            },
+            {
+                id: 'wiki-child',
+                title: 'Public Guide Under Private Root',
+                parentId: 'wiki-private-root',
+                wikiCategory: 'guide',
+                reviewStatus: 'verified',
+                reviewedBy: 'alice',
+                reviewedAt: '2026-04-12T10:00:00Z',
+                readers: ['alice', 'clara'],
+            },
+        ],
+    },
+    {
+        rootPageId: null,
+        rootTitle: null,
+        totalPages: 0,
+        countsByStatus: { verified: 0, needs_review: 0 },
+        sections: { guides: [], policies: [], decisions: [] },
+    },
+);
+
+check(
+    38,
+    'buildWikiIndex',
+    'An opted-in wiki home preserves legacy categories, supports custom sections, and keeps uncategorized descendants discoverable (#498).',
+    {
+        viewerId: 'alice',
+        rootPageId: 'support-home',
+        pages: [
+            {
+                id: 'support-home',
+                title: 'Support Handbook',
+                parentId: null,
+                wikiHome: true,
+                wikiSections: [
+                    { key: 'guides', label: 'How-Tos' },
+                    { key: 'troubleshooting', label: 'Troubleshooting' },
+                ],
+                readers: ['alice', 'clara'],
+                editors: ['alice'],
+            },
+            {
+                id: 'support-legacy',
+                title: 'Escalation Guide',
+                parentId: 'support-home',
+                wikiCategory: 'guide',
+                reviewStatus: 'verified',
+                reviewedBy: 'alice',
+                reviewedAt: '2026-05-01T10:00:00Z',
+                readers: ['alice', 'clara'],
+            },
+            {
+                id: 'support-triage',
+                title: 'Login Errors',
+                parentId: 'support-home',
+                wikiCategory: 'troubleshooting',
+                reviewStatus: null,
+                reviewedBy: null,
+                reviewedAt: null,
+                readers: ['alice', 'clara'],
+            },
+            {
+                id: 'support-uncat',
+                title: 'On-Call Checklist',
+                parentId: 'support-home',
+                wikiCategory: null,
+                reviewStatus: null,
+                reviewedBy: null,
+                reviewedAt: null,
+                readers: ['alice', 'clara'],
+            },
+        ],
+    },
+    {
+        rootPageId: 'support-home',
+        rootTitle: 'Support Handbook',
+        totalPages: 3,
+        countsByStatus: { verified: 1, needs_review: 0 },
+        sectionDefinitions: [
+            { key: 'guides', label: 'How-Tos', count: 1 },
+            { key: 'troubleshooting', label: 'Troubleshooting', count: 1 },
+        ],
+        sections: {
+            guides: [
+                {
+                    id: 'support-legacy',
+                    title: 'Escalation Guide',
+                    path: ['Support Handbook', 'Escalation Guide'],
+                    reviewStatus: 'verified',
+                    reviewedBy: 'alice',
+                    reviewedAt: '2026-05-01T10:00:00Z',
+                },
+            ],
+            troubleshooting: [
+                {
+                    id: 'support-triage',
+                    title: 'Login Errors',
+                    path: ['Support Handbook', 'Login Errors'],
+                    reviewStatus: null,
+                    reviewedBy: null,
+                    reviewedAt: null,
+                },
+            ],
+            uncategorized: [
+                {
+                    id: 'support-uncat',
+                    title: 'On-Call Checklist',
+                    path: ['Support Handbook', 'On-Call Checklist'],
+                    reviewStatus: null,
+                    reviewedBy: null,
+                    reviewedAt: null,
+                },
+            ],
+        },
+    },
+);
+
+test('#38 per-handbook custom sections validate names, isolate handbooks, preserve review metadata on assignment/removal, and clear mismatched sections on move (#498)', async () => {
+    const wiki = await import('../src/navigation/38.mjs');
+    const basePages = [
+        {
+            id: 'support-home',
+            title: 'Support Handbook',
+            parentId: null,
+            wikiHome: true,
+            readers: ['alice', 'clara'],
+            editors: ['alice'],
+        },
+        {
+            id: 'eng-home',
+            title: 'Engineering Handbook',
+            parentId: null,
+            wikiHome: true,
+            readers: ['alice', 'clara'],
+            editors: ['alice'],
+        },
+        {
+            id: 'support-faq',
+            title: 'Password FAQ',
+            parentId: 'support-home',
+            wikiCategory: null,
+            reviewStatus: 'verified',
+            reviewedBy: 'ben',
+            reviewedAt: '2026-05-01T09:00:00Z',
+            reviewNote: 'Verified by Ben',
+            readers: ['alice', 'clara'],
+            editors: ['alice'],
+        },
+        {
+            id: 'support-private',
+            title: 'Internal Runbook',
+            parentId: 'support-home',
+            wikiCategory: 'guide',
+            reviewStatus: null,
+            readers: ['alice'],
+            editors: ['alice'],
+        },
+        {
+            id: 'eng-guide',
+            title: 'Deploy Guide',
+            parentId: 'eng-home',
+            wikiCategory: 'guide',
+            reviewStatus: 'verified',
+            reviewedBy: 'ben',
+            reviewedAt: '2026-05-02T09:00:00Z',
+            readers: ['alice', 'clara'],
+            editors: ['alice'],
+        },
+    ];
+
+    // Reject empty, overly long, reserved, duplicate names and reader writes.
+    assert.equal(wiki.manageWikiSections({ actorId: 'clara', rootPageId: 'support-home', action: 'add', label: 'FAQs', pages: basePages }).error, 'forbidden');
+    assert.equal(wiki.manageWikiSections({ actorId: 'alice', rootPageId: 'support-home', action: 'add', label: '   ', pages: basePages }).error, 'invalid_section_name');
+    assert.equal(wiki.manageWikiSections({ actorId: 'alice', rootPageId: 'support-home', action: 'add', label: 'x'.repeat(81), pages: basePages }).error, 'invalid_section_name');
+    assert.equal(wiki.manageWikiSections({ actorId: 'alice', rootPageId: 'support-home', action: 'add', label: 'Uncategorized', pages: basePages }).error, 'reserved_section_name');
+    assert.equal(wiki.manageWikiSections({ actorId: 'alice', rootPageId: 'support-home', action: 'add', label: 'All', pages: basePages }).error, 'reserved_section_name');
+    assert.equal(wiki.manageWikiSections({ actorId: 'alice', rootPageId: 'support-home', action: 'add', label: 'guides', pages: basePages }).error, 'duplicate_section_name');
+
+    // Add FAQs to Support Handbook and rename Guides -> Escalations on Support Handbook only.
+    const added = wiki.manageWikiSections({ actorId: 'alice', rootPageId: 'support-home', action: 'add', label: 'FAQs', pages: basePages });
+    assert.equal(added.ok, true);
+    assert.equal(added.section.key, 'faqs');
+
+    const renamed = wiki.manageWikiSections({ actorId: 'alice', rootPageId: 'support-home', action: 'rename', sectionKey: 'guides', label: 'Escalations', pages: added.pages });
+    assert.equal(renamed.ok, true);
+    assert.deepStrictEqual(renamed.section, { key: 'guides', label: 'Escalations' });
+
+    // Engineering Handbook stays on default Guides / Policies / Decisions unchanged.
+    const engIndex = wiki.buildWikiIndex({ viewerId: 'alice', rootPageId: 'eng-home', pages: renamed.pages });
+    assert.deepStrictEqual(Object.keys(engIndex.sections), ['guides', 'policies', 'decisions', 'uncategorized']);
+    assert.equal(engIndex.sectionDefinitions[0].label, 'Guides');
+
+    // Assign FAQs to Password FAQ without changing review metadata; reject reader and cross-handbook section.
+    assert.equal(wiki.setWikiPageSection({ actorId: 'clara', pageId: 'support-faq', section: 'faqs', pages: renamed.pages }).error, 'forbidden');
+    assert.equal(wiki.setWikiPageSection({ actorId: 'alice', pageId: 'eng-guide', section: 'faqs', pages: renamed.pages }).error, 'invalid_section');
+
+    const assigned = wiki.setWikiPageSection({ actorId: 'alice', pageId: 'support-faq', section: 'faqs', pages: renamed.pages });
+    assert.equal(assigned.ok, true);
+    assert.equal(assigned.page.wikiCategory, 'faqs');
+    assert.equal(assigned.page.reviewStatus, 'verified');
+    assert.equal(assigned.page.reviewedBy, 'ben');
+    assert.equal(assigned.page.reviewedAt, '2026-05-01T09:00:00Z');
+    assert.equal(assigned.page.reviewNote, 'Verified by Ben');
+
+    const pagesWithAssigned = renamed.pages.map((p) => (p.id === 'support-faq' ? assigned.page : p));
+
+    // Moving Password FAQ (section: faqs) to Engineering Handbook clears the unrelated section while keeping review state.
+    const movedFaq = wiki.moveWikiPage({ pageId: 'support-faq', newParentId: 'eng-home', pages: pagesWithAssigned });
+    assert.equal(movedFaq.ok, true);
+    assert.equal(movedFaq.page.wikiCategory, null);
+    assert.equal(movedFaq.page.reviewStatus, 'verified');
+    assert.equal(movedFaq.page.reviewedBy, 'ben');
+
+    // Moving Deploy Guide (guides='Guides') from Engineering to Support (guides='Escalations') clears it instead of silently filing under Escalations!
+    const movedGuide = wiki.moveWikiPage({ pageId: 'eng-guide', newParentId: 'support-home', pages: pagesWithAssigned });
+    assert.equal(movedGuide.ok, true);
+    assert.equal(movedGuide.page.wikiCategory, null);
+    assert.equal(movedGuide.page.reviewStatus, 'verified');
+
+    // Removing FAQs from Support Handbook leaves Password FAQ uncategorized and discoverable while preserving review metadata and leaving Engineering unchanged.
+    const removed = wiki.manageWikiSections({ actorId: 'alice', rootPageId: 'support-home', action: 'remove', sectionKey: 'faqs', pages: pagesWithAssigned });
+    assert.equal(removed.ok, true);
+    assert.equal(removed.affectedCount, 1);
+    const faqAfterRemove = removed.pages.find((p) => p.id === 'support-faq');
+    assert.equal(faqAfterRemove.wikiCategory, null);
+    assert.equal(faqAfterRemove.reviewStatus, 'verified');
+    assert.equal(faqAfterRemove.reviewedBy, 'ben');
+    const supportAfterRemove = wiki.buildWikiIndex({ viewerId: 'clara', rootPageId: 'support-home', pages: removed.pages });
+    assert.equal(supportAfterRemove.totalPages, 1);
+    assert.deepStrictEqual(supportAfterRemove.sections.uncategorized.map((e) => e.id), ['support-faq']);
+    assert.equal(supportAfterRemove.sectionDefinitions.find((d) => d.key === 'guides').count, 0);
+});
+
+
+check(
+    38,
+    'queryWikiInventory',
+    'All pages includes unreviewed and uncategorized readable members, keeps owner and reviewer distinct, filters owner choices by permission, and paginates deterministically (#497).',
+    {
+        viewerId: 'clara',
+        rootPageId: 'wiki-root',
+        view: 'all_pages',
+        sortBy: 'title',
+        sortDirection: 'asc',
+        page: 1,
+        perPage: 2,
+        pages: [
+            { id: 'wiki-root', title: 'Handbook', parentId: null, readers: ['alice', 'ben', 'clara'] },
+            {
+                id: 'p-guide',
+                title: 'Alpha Guide',
+                parentId: 'wiki-root',
+                wikiCategory: 'guide',
+                ownerId: 'alice',
+                ownerName: 'Alice',
+                reviewStatus: 'verified',
+                reviewedBy: 'ben',
+                reviewedAt: '2026-04-12T10:00:00Z',
+                readers: ['alice', 'ben', 'clara'],
+                editors: ['alice', 'ben'],
+            },
+            {
+                id: 'p-uncat',
+                title: 'Beta Notes',
+                parentId: 'wiki-root',
+                wikiCategory: null,
+                ownerId: 'ben',
+                ownerName: 'Ben',
+                reviewStatus: null,
+                reviewedBy: null,
+                reviewedAt: null,
+                readers: ['alice', 'ben', 'clara'],
+                editors: ['alice', 'ben'],
+            },
+            {
+                id: 'p-needs',
+                title: 'Gamma Policy',
+                parentId: 'p-guide',
+                wikiCategory: 'policy',
+                ownerId: 'alice',
+                ownerName: 'Alice',
+                reviewStatus: 'needs_review',
+                reviewedBy: 'ben',
+                reviewedAt: '2026-04-10T09:00:00Z',
+                readers: ['alice', 'ben', 'clara'],
+                editors: ['alice', 'ben'],
+            },
+            {
+                id: 'p-revoked',
+                title: 'Delta Secret',
+                parentId: 'wiki-root',
+                wikiCategory: 'decision',
+                ownerId: 'dora',
+                ownerName: 'Dora',
+                reviewStatus: 'verified',
+                reviewedBy: 'dora',
+                reviewedAt: '2026-04-11T09:00:00Z',
+                readers: ['dora'],
+                grants: [{ userId: 'clara', level: 'read', revoked: true }],
+            },
+        ],
+    },
+    {
+        rootPageId: 'wiki-root',
+        rootTitle: 'Handbook',
+        view: 'all_pages',
+        totalPages: 3,
+        unreviewedCount: 1,
+        countsByStatus: { verified: 1, needs_review: 1 },
+        owners: [
+            { id: 'alice', name: 'Alice' },
+            { id: 'ben', name: 'Ben' },
+        ],
+        items: [
+            {
+                id: 'p-guide',
+                title: 'Alpha Guide',
+                path: ['Handbook', 'Alpha Guide'],
+                ownerId: 'alice',
+                ownerName: 'Alice',
+                section: 'guides',
+                reviewStatus: 'verified',
+                reviewedBy: 'ben',
+                reviewedAt: '2026-04-12T10:00:00Z',
+                canReview: false,
+            },
+            {
+                id: 'p-uncat',
+                title: 'Beta Notes',
+                path: ['Handbook', 'Beta Notes'],
+                ownerId: 'ben',
+                ownerName: 'Ben',
+                section: 'uncategorized',
+                reviewStatus: null,
+                reviewedBy: null,
+                reviewedAt: null,
+                canReview: false,
+            },
+        ],
+        pagination: {
+            page: 1,
+            perPage: 2,
+            totalItems: 3,
+            totalPages: 2,
+            hasMore: true,
+        },
+    },
+);
+
+check(
+    38,
+    'queryWikiInventory',
+    'Pages I own combined with Needs review reflects post_author reassignment without altering reviewer metadata (#497).',
+    {
+        viewerId: 'ben',
+        rootPageId: 'wiki-root',
+        view: 'owned',
+        reviewStatus: 'needs_review',
+        sortBy: 'reviewedAt',
+        sortDirection: 'desc',
+        page: 1,
+        perPage: 10,
+        pages: [
+            { id: 'wiki-root', title: 'Handbook', parentId: null, readers: ['alice', 'ben'] },
+            {
+                id: 'p-reassigned',
+                title: 'Runbook Reassigned to Ben',
+                parentId: 'wiki-root',
+                wikiCategory: 'guide',
+                ownerId: 'ben',
+                ownerName: 'Ben',
+                reviewStatus: 'needs_review',
+                reviewedBy: 'alice',
+                reviewedAt: '2026-04-15T12:00:00Z',
+                readers: ['alice', 'ben'],
+                editors: ['alice', 'ben'],
+            },
+            {
+                id: 'p-alice-needs',
+                title: 'Alice Policy',
+                parentId: 'wiki-root',
+                wikiCategory: 'policy',
+                ownerId: 'alice',
+                ownerName: 'Alice',
+                reviewStatus: 'needs_review',
+                reviewedBy: 'ben',
+                reviewedAt: '2026-04-16T12:00:00Z',
+                readers: ['alice', 'ben'],
+                editors: ['alice', 'ben'],
+            },
+            {
+                id: 'p-ben-verified',
+                title: 'Ben Verified Note',
+                parentId: 'wiki-root',
+                wikiCategory: null,
+                ownerId: 'ben',
+                ownerName: 'Ben',
+                reviewStatus: 'verified',
+                reviewedBy: 'alice',
+                reviewedAt: '2026-04-14T12:00:00Z',
+                readers: ['alice', 'ben'],
+                editors: ['alice', 'ben'],
+            },
+        ],
+    },
+    {
+        rootPageId: 'wiki-root',
+        rootTitle: 'Handbook',
+        view: 'owned',
+        totalPages: 1,
+        unreviewedCount: 0,
+        countsByStatus: { verified: 0, needs_review: 1 },
+        owners: [
+            { id: 'alice', name: 'Alice' },
+            { id: 'ben', name: 'Ben' },
+        ],
+        items: [
+            {
+                id: 'p-reassigned',
+                title: 'Runbook Reassigned to Ben',
+                path: ['Handbook', 'Runbook Reassigned to Ben'],
+                ownerId: 'ben',
+                ownerName: 'Ben',
+                section: 'guides',
+                reviewStatus: 'needs_review',
+                reviewedBy: 'alice',
+                reviewedAt: '2026-04-15T12:00:00Z',
+                canReview: true,
+            },
+        ],
+        pagination: {
+            page: 1,
+            perPage: 10,
+            totalItems: 1,
+            totalPages: 1,
+            hasMore: false,
+        },
+    },
+);
+
+check(
+    38,
+    'queryWikiInventory',
+    'Pagination clamps safely when active filters or revoked access shrink results below the requested page (#497).',
+    {
+        viewerId: 'clara',
+        rootPageId: 'wiki-root',
+        view: 'all_pages',
+        section: 'uncategorized',
+        page: 3,
+        perPage: 1,
+        pages: [
+            { id: 'wiki-root', title: 'Handbook', parentId: null, readers: ['alice', 'clara'] },
+            {
+                id: 'p-uncat-1',
+                title: 'Onboarding Checklist',
+                parentId: 'wiki-root',
+                wikiCategory: null,
+                ownerId: 'alice',
+                ownerName: 'Alice',
+                readers: ['alice', 'clara'],
+            },
+            {
+                id: 'p-uncat-hidden',
+                title: 'Private Draft',
+                parentId: 'wiki-root',
+                wikiCategory: null,
+                ownerId: 'alice',
+                ownerName: 'Alice',
+                readers: ['alice'],
+            },
+        ],
+    },
+    {
+        rootPageId: 'wiki-root',
+        rootTitle: 'Handbook',
+        view: 'all_pages',
+        totalPages: 1,
+        unreviewedCount: 1,
+        countsByStatus: { verified: 0, needs_review: 0 },
+        owners: [{ id: 'alice', name: 'Alice' }],
+        items: [
+            {
+                id: 'p-uncat-1',
+                title: 'Onboarding Checklist',
+                path: ['Handbook', 'Onboarding Checklist'],
+                ownerId: 'alice',
+                ownerName: 'Alice',
+                section: 'uncategorized',
+                reviewStatus: null,
+                reviewedBy: null,
+                reviewedAt: null,
+                canReview: false,
+            },
+        ],
+        pagination: {
+            page: 1,
+            perPage: 1,
+            totalItems: 1,
+            totalPages: 1,
+            hasMore: false,
+        },
+    },
+);
+
+check(
+    38,
+    'queryWikiInventory',
+    'Outer wiki inventory includes a readable nested home itself while excluding its descendants and never crossing a restricted ancestor or hidden nested home (#492, #497).',
+    {
+        viewerId: 'clara',
+        rootPageId: 'outer-home',
+        view: 'all_pages',
+        sortBy: 'title',
+        sortDirection: 'asc',
+        page: 1,
+        perPage: 10,
+        pages: [
+            { id: 'outer-home', title: 'Company Wiki', parentId: null, isWikiHome: true, readers: ['alice', 'clara'] },
+            {
+                id: 'nested-home',
+                title: 'Support Wiki',
+                parentId: 'outer-home',
+                isWikiHome: true,
+                ownerId: 'alice',
+                ownerName: 'Alice',
+                readers: ['alice', 'clara'],
+            },
+            {
+                id: 'nested-child',
+                title: 'Support Escalation',
+                parentId: 'nested-home',
+                ownerId: 'ben',
+                ownerName: 'Ben',
+                readers: ['alice', 'ben', 'clara'],
+            },
+            {
+                id: 'hidden-nested-home',
+                title: 'Exec Wiki',
+                parentId: 'outer-home',
+                isWikiHome: true,
+                ownerId: 'dora',
+                ownerName: 'Dora',
+                readers: ['dora'],
+            },
+            {
+                id: 'granted-under-hidden-home',
+                title: 'Board Summary',
+                parentId: 'hidden-nested-home',
+                ownerId: 'dora',
+                ownerName: 'Dora',
+                readers: ['dora'],
+                grants: [{ userId: 'clara', level: 'read', revoked: false }],
+            },
+            {
+                id: 'private-folder',
+                title: 'Restricted Folder',
+                parentId: 'outer-home',
+                ownerId: 'dora',
+                ownerName: 'Dora',
+                readers: ['dora'],
+            },
+            {
+                id: 'granted-under-private-folder',
+                title: 'Granted Subpage',
+                parentId: 'private-folder',
+                ownerId: 'dora',
+                ownerName: 'Dora',
+                readers: ['dora'],
+                grants: [{ userId: 'clara', level: 'read', revoked: false }],
+            },
+        ],
+    },
+    {
+        rootPageId: 'outer-home',
+        rootTitle: 'Company Wiki',
+        view: 'all_pages',
+        totalPages: 1,
+        unreviewedCount: 1,
+        countsByStatus: { verified: 0, needs_review: 0 },
+        owners: [{ id: 'alice', name: 'Alice' }],
+        items: [
+            {
+                id: 'nested-home',
+                title: 'Support Wiki',
+                path: ['Company Wiki', 'Support Wiki'],
+                ownerId: 'alice',
+                ownerName: 'Alice',
+                section: 'uncategorized',
+                reviewStatus: null,
+                reviewedBy: null,
+                reviewedAt: null,
+                canReview: false,
+            },
+        ],
+        pagination: {
+            page: 1,
+            perPage: 10,
+            totalItems: 1,
+            totalPages: 1,
+            hasMore: false,
         },
     },
 );

@@ -32,7 +32,7 @@ foreach ( array( 1, 2 ) as $id ) {
         'core' => array( 'enableChoosePatternModal' => false ),
     ) );
 }
-foreach ( array( 'sqlite-database-integration/load.php', 'wp-mem/wp-mem.php' ) as $plugin ) {
+foreach ( array( 'sqlite-database-integration/load.php', 'two-factor/two-factor.php', 'wp-mem/wp-mem.php' ) as $plugin ) {
     // The SQLite drop-in is already installed. Suppress its setup redirect.
     $error = activate_plugin( $plugin, '', false, 'sqlite-database-integration/load.php' === $plugin );
     if ( is_wp_error( $error ) ) {

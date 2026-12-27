@@ -71,3 +71,23 @@ for (const suffix of ['', '-rtl']) {
     const { code } = await transform(css, { loader: 'css', minify: true });
     await writeFile(base + suffix + '.css', code);
 }
+// Shared helper bundles for classic scripts (window.wpMemHelpers) and ES script modules.
+await build({
+    entryPoints: ['../../src/admin/helpers.mjs'],
+    bundle: true,
+    format: 'iife',
+    globalName: 'wpMemHelpers',
+    outfile: '../../assets/admin/helpers.js',
+    target: 'es2020',
+    minify: true,
+    legalComments: 'eof',
+});
+await build({
+    entryPoints: ['../../src/admin/helpers.mjs'],
+    bundle: true,
+    format: 'esm',
+    outfile: '../../assets/admin/helpers.mjs',
+    target: 'es2020',
+    minify: true,
+    legalComments: 'eof',
+});

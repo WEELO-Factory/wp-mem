@@ -6,12 +6,41 @@ function normalizePath(path) {
     }
     const clean = path.split('#')[0].split('?')[0];
     if (clean.length > 1 && clean.endsWith('/')) {
-        return clean.slice(0, -1);
+        return clean.slice(0, -1).toLowerCase();
     }
-    return clean;
+    return clean.toLowerCase();
 }
 
-function collectReferencedPageIds(blocks, pathToPageId, targetIds = new Set()) {
+function resolveHrefToPageId(href, pathToPageId, redirectToPageId) {
+    if (typeof href !== 'string' || href.trim() === '') {
+        return null;
+    }
+    const trimmed = href.trim();
+
+    // Workspace reader/editor hash routes: #/read/{id}, /#/read/{id}, /wp-admin/admin.php?page=wp-mem#/read/{id}
+    const workspaceHash = trimmed.match(/#\/(?:read|edit)\/([1-9]\d*)(?:$|[/?#])/);
+    if (workspaceHash && !/^https?:\/\//i.test(trimmed)) {
+        return Number(workspaceHash[1]);
+    }
+    const queryPage = trimmed.match(/[?&](?:page_id|wp_mem_page)=([1-9]\d*)(?:&|#|$)/);
+    if (queryPage && !/^https?:\/\//i.test(trimmed)) {
+        return Number(queryPage[1]);
+    }
+
+    if (trimmed.startsWith('/')) {
+        const normalized = normalizePath(trimmed);
+        if (pathToPageId.has(normalized)) {
+            return pathToPageId.get(normalized);
+        }
+        if (redirectToPageId.has(normalized)) {
+            return redirectToPageId.get(normalized);
+        }
+    }
+
+    return null;
+}
+
+function collectReferencedPageIds(blocks, pathToPageId, redirectToPageId, targetIds = new Set()) {
     if (!Array.isArray(blocks)) {
         return targetIds;
     }
@@ -23,8 +52,8 @@ function collectReferencedPageIds(blocks, pathToPageId, targetIds = new Set()) {
 
         if (block.targetPageId != null) {
             targetIds.add(block.targetPageId);
-        } else if (typeof block.href === 'string' && block.href.startsWith('/')) {
-            const matchedId = pathToPageId.get(normalizePath(block.href));
+        } else if (typeof block.href === 'string') {
+            const matchedId = resolveHrefToPageId(block.href, pathToPageId, redirectToPageId);
             if (matchedId != null) {
                 targetIds.add(matchedId);
             }
@@ -37,8 +66,8 @@ function collectReferencedPageIds(blocks, pathToPageId, targetIds = new Set()) {
                 }
                 if (segment.targetPageId != null) {
                     targetIds.add(segment.targetPageId);
-                } else if (typeof segment.href === 'string' && segment.href.startsWith('/')) {
-                    const matchedId = pathToPageId.get(normalizePath(segment.href));
+                } else if (typeof segment.href === 'string') {
+                    const matchedId = resolveHrefToPageId(segment.href, pathToPageId, redirectToPageId);
                     if (matchedId != null) {
                         targetIds.add(matchedId);
                     }
@@ -47,19 +76,43 @@ function collectReferencedPageIds(blocks, pathToPageId, targetIds = new Set()) {
         }
 
         if (Array.isArray(block.innerBlocks) && block.innerBlocks.length > 0) {
-            collectReferencedPageIds(block.innerBlocks, pathToPageId, targetIds);
+            collectReferencedPageIds(block.innerBlocks, pathToPageId, redirectToPageId, targetIds);
         }
     }
 
     return targetIds;
 }
 
-export function buildBacklinkIndex(pages = []) {
+export function buildBacklinkIndex(pages = [], redirects = []) {
     const pageList = Array.isArray(pages) ? pages : [];
+    const activeIds = new Set();
     const pathToPageId = new Map();
     for (const page of pageList) {
-        if (page && typeof page.path === 'string') {
+        if (!page || page.status === 'trash') {
+            continue;
+        }
+        activeIds.add(page.id);
+        if (typeof page.path === 'string') {
             pathToPageId.set(normalizePath(page.path), page.id);
+        }
+    }
+
+    // Map unambiguous moved paths (#22) to active target IDs.
+    const redirectCandidates = new Map();
+    for (const entry of Array.isArray(redirects) ? redirects : []) {
+        if (!entry || typeof entry.fromPath !== 'string' || !activeIds.has(entry.pageId)) {
+            continue;
+        }
+        const key = normalizePath(entry.fromPath);
+        if (!redirectCandidates.has(key)) {
+            redirectCandidates.set(key, new Set());
+        }
+        redirectCandidates.get(key).add(entry.pageId);
+    }
+    const redirectToPageId = new Map();
+    for (const [key, ids] of redirectCandidates) {
+        if (ids.size === 1) {
+            redirectToPageId.set(key, [...ids][0]);
         }
     }
 
@@ -69,9 +122,9 @@ export function buildBacklinkIndex(pages = []) {
             continue;
         }
 
-        const targets = collectReferencedPageIds(sourcePage.blocks, pathToPageId);
+        const targets = collectReferencedPageIds(sourcePage.blocks, pathToPageId, redirectToPageId);
         for (const targetId of targets) {
-            if (targetId === sourcePage.id) {
+            if (targetId === sourcePage.id || !activeIds.has(targetId)) {
                 continue;
             }
             if (!index.has(targetId)) {
@@ -84,7 +137,7 @@ export function buildBacklinkIndex(pages = []) {
     return index;
 }
 
-export function getBacklinks({ targetPageId, pages, viewer } = {}) {
+export function getBacklinks({ targetPageId, pages, redirects = [], viewer } = {}) {
     const pageList = Array.isArray(pages) ? pages : [];
     const pageById = new Map(pageList.map((page) => [page.id, page]));
 
@@ -93,7 +146,7 @@ export function getBacklinks({ targetPageId, pages, viewer } = {}) {
         return [];
     }
 
-    const index = buildBacklinkIndex(pageList);
+    const index = buildBacklinkIndex(pageList, redirects);
     const sourceIds = index.get(targetPageId);
     if (!sourceIds || sourceIds.size === 0) {
         return [];

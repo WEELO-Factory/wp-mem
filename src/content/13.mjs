@@ -48,6 +48,7 @@ export function extractCodeFromBlock({ html = '' } = {}) {
     const rawContent = codeMatch
         ? codeMatch[1]
         : (source.match(/<pre\b[^>]*>([\s\S]*?)<\/pre>/i)?.[1] ?? source);
+    const withNewlines = rawContent.replace(/<br\s*\/?>/gi, '\n');
 
-    return decodeHtmlEntitiesOnce(normalizeLineEndings(rawContent));
+    return decodeHtmlEntitiesOnce(normalizeLineEndings(withNewlines));
 }

@@ -6,7 +6,7 @@ import { catalog, issueLink, linkIssues, summary } from './model.mjs';
 import { github, overview } from './report.mjs';
 
 const read = file => readFileSync(file, 'utf8');
-const repository = process.env.GITHUB_REPOSITORY || 'p3ob7o/wp-mem';
+const repository = process.env.GITHUB_REPOSITORY || 'WEELO-Factory/wp-mem';
 const repo = 'https://github.com/' + repository;
 const output = process.argv[2] || '.git/parity';
 const sha = execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();

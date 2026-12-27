@@ -91,9 +91,13 @@ function wp_mem_mcp_discussions_note_output_schema(): array {
 		'properties' => array(
 			'blockId'     => wp_mem_mcp_string(),
 			'quote'       => wp_mem_mcp_string(),
+			'prefix'      => wp_mem_mcp_string( 'Bounded surrounding text immediately before the quote.' ),
+			'suffix'      => wp_mem_mcp_string( 'Bounded surrounding text immediately after the quote.' ),
 			'startOffset' => array( 'type' => array( 'integer', 'null' ) ),
 			'endOffset'   => array( 'type' => array( 'integer', 'null' ) ),
 			'orphaned'    => array( 'type' => 'boolean', 'description' => 'True when the quoted text no longer matches the current page text.' ),
+			'ambiguous'   => array( 'type' => 'boolean', 'description' => 'True when multiple occurrences match equally without distinguishing context.' ),
+			'matchCount'  => array( 'type' => 'integer', 'description' => 'Number of matching occurrences in the current page text.' ),
 		),
 	);
 
@@ -139,17 +143,58 @@ function wp_mem_mcp_discussions_inbox_output_properties(): array {
 			array(
 				'type'       => 'object',
 				'properties' => array(
-					'id'      => wp_mem_mcp_string(),
-					'pageId'  => array( 'type' => 'integer' ),
-					'title'   => wp_mem_mcp_string(),
-					'message' => wp_mem_mcp_string(),
-					'read'    => array( 'type' => 'boolean' ),
-					'created' => wp_mem_mcp_string(),
+					'id'       => wp_mem_mcp_string(),
+					'pageId'   => array( 'type' => 'integer' ),
+					'title'    => wp_mem_mcp_string(),
+					'message'  => wp_mem_mcp_string(),
+					'read'     => array( 'type' => 'boolean' ),
+					'created'  => wp_mem_mcp_string(),
+					'scope'    => wp_mem_mcp_string( 'Permitted discussion scope when the target thread still exists.', array( 'comment', 'note' ) ),
+					'threadId' => wp_mem_mcp_string( 'Permitted discussion thread identifier matching get-discussions comments[].id or notes[].id when available.' ),
+					'route'    => wp_mem_mcp_object(
+						array(
+							'view' => wp_mem_mcp_string( 'Workspace destination view.', array( 'read', 'database', 'databases' ) ),
+							'id'   => wp_mem_mcp_id( 'Optional target object ID.' ),
+						),
+						array( 'view' )
+					),
 				),
 			)
 		),
 		'unread'         => array( 'type' => 'integer', 'description' => 'Count of unread accessible inbox notifications.' ),
 		'visiblePageIds' => wp_mem_mcp_list( wp_mem_mcp_id() ),
+		'followUps'      => wp_mem_mcp_list(
+			array(
+				'type'       => 'object',
+				'properties' => array(
+					'id'           => wp_mem_mcp_string(),
+					'kind'         => wp_mem_mcp_string( 'Unresolved follow-up kind.', array( 'task', 'note', 'checklist', 'pending' ) ),
+					'pageId'       => array( 'type' => 'integer' ),
+					'title'        => wp_mem_mcp_string(),
+					'status'       => wp_mem_mcp_string(),
+					'dueDate'      => wp_mem_mcp_string( 'YYYY-MM-DD due date when set, otherwise empty.' ),
+					'overdue'      => array( 'type' => 'boolean' ),
+					'assignedToMe' => array( 'type' => 'boolean' ),
+					'openCount'    => array( 'type' => 'integer' ),
+					'databaseId'   => array( 'type' => 'integer' ),
+					'databaseName' => wp_mem_mcp_string(),
+					'scope'        => wp_mem_mcp_string( 'Discussion scope when opening an unresolved note thread.', array( 'note' ) ),
+					'threadId'     => wp_mem_mcp_string( 'Note identifier when opening an unresolved editorial note thread.' ),
+					'updated'      => wp_mem_mcp_string(),
+				),
+			)
+		),
+		'followUpCount'      => array( 'type' => 'integer', 'description' => 'Total count of accessible unresolved workspace follow-ups.' ),
+		'followUpPagination' => wp_mem_mcp_object(
+			array(
+				'page'       => array( 'type' => 'integer', 'minimum' => 1, 'description' => 'Current 1-based follow-up page number (clamped to totalPages).' ),
+				'perPage'    => array( 'type' => 'integer', 'minimum' => 1, 'maximum' => 25, 'description' => 'Maximum follow-ups returned per page.' ),
+				'total'      => array( 'type' => 'integer', 'minimum' => 0, 'description' => 'Total accessible unresolved follow-ups across all pages.' ),
+				'totalPages' => array( 'type' => 'integer', 'minimum' => 1, 'description' => 'Total follow-up pages available.' ),
+				'hasMore'    => array( 'type' => 'boolean', 'description' => 'True when another page of follow-ups follows this page.' ),
+			),
+			array( 'page', 'perPage', 'total', 'totalPages', 'hasMore' )
+		),
 	);
 }
 
@@ -593,8 +638,10 @@ function wp_mem_mcp_discussions_disallowed_note_inbox_ids( int $user_id ): array
 		if ( ! is_array( $entry ) ) {
 			continue;
 		}
-		$scope = sanitize_key( (string) ( $entry['scope'] ?? 'comment' ) );
-		if ( 'note' !== $scope ) {
+		$is_note = function_exists( 'wp_mem_commands_parse_inbox_target' )
+			? ! empty( wp_mem_commands_parse_inbox_target( $entry )['isNote'] )
+			: ( 'note' === sanitize_key( (string) ( $entry['scope'] ?? 'comment' ) ) );
+		if ( ! $is_note ) {
 			continue;
 		}
 		$page_id = absint( $entry['pageId'] ?? 0 );
@@ -617,8 +664,46 @@ function wp_mem_mcp_discussions_disallowed_note_inbox_ids( int $user_id ): array
  * @return array<string, mixed>
  */
 function wp_mem_mcp_discussions_filter_inbox( array $inbox, int $user_id ): array {
+	$raw_follow_ups = (array) ( $inbox['followUps'] ?? array() );
+	$follow_ups     = array();
+	foreach ( $raw_follow_ups as $entry ) {
+		if ( ! is_array( $entry ) ) {
+			continue;
+		}
+		$pid = absint( $entry['pageId'] ?? 0 );
+		if ( $pid <= 0 ) {
+			continue;
+		}
+		if ( 'note' === (string) ( $entry['kind'] ?? '' ) && ! wp_mem_sharing_can( $pid, 'edit', $user_id ) ) {
+			continue;
+		}
+		if ( ! wp_mem_sharing_can( $pid, 'read', $user_id ) ) {
+			continue;
+		}
+		$follow_ups[] = $entry;
+	}
+
+	$removed         = max( 0, count( $raw_follow_ups ) - count( $follow_ups ) );
+	$raw_pagination  = is_array( $inbox['followUpPagination'] ?? null ) ? $inbox['followUpPagination'] : array();
+	$per_page        = max( 1, min( 25, absint( $raw_pagination['perPage'] ?? 12 ) ?: 12 ) );
+	$follow_up_count = isset( $inbox['followUpCount'] )
+		? max( count( $follow_ups ), absint( $inbox['followUpCount'] ) - $removed )
+		: count( $follow_ups );
+	$total_pages     = max( 1, (int) ceil( $follow_up_count / $per_page ) );
+	$page            = min( max( 1, absint( $raw_pagination['page'] ?? 1 ) ?: 1 ), $total_pages );
+	$pagination      = array(
+		'page'       => $page,
+		'perPage'    => $per_page,
+		'total'      => $follow_up_count,
+		'totalPages' => $total_pages,
+		'hasMore'    => $page < $total_pages,
+	);
+
 	$disallowed = wp_mem_mcp_discussions_disallowed_note_inbox_ids( $user_id );
 	if ( ! $disallowed || ! isset( $inbox['items'] ) || ! is_array( $inbox['items'] ) ) {
+		$inbox['followUps']          = $follow_ups;
+		$inbox['followUpCount']      = $follow_up_count;
+		$inbox['followUpPagination'] = $pagination;
 		return $inbox;
 	}
 
@@ -645,9 +730,12 @@ function wp_mem_mcp_discussions_filter_inbox( array $inbox, int $user_id ): arra
 	}
 
 	return array(
-		'items'          => $items,
-		'unread'         => $unread,
-		'visiblePageIds' => array_values( $visible_map ),
+		'items'              => $items,
+		'unread'             => $unread,
+		'visiblePageIds'     => array_values( $visible_map ),
+		'followUps'          => $follow_ups,
+		'followUpCount'      => $follow_up_count,
+		'followUpPagination' => $pagination,
 	);
 }
 
@@ -659,6 +747,19 @@ function wp_mem_mcp_discussions_filter_inbox( array $inbox, int $user_id ): arra
  * @return array<int, array<string, string>>
  */
 function wp_mem_mcp_discussions_suggest_dates( string $query, string $today ): array {
+	if ( function_exists( 'wp_mem_mentions_suggest_dates' ) ) {
+		$dates = array();
+		foreach ( wp_mem_mentions_suggest_dates( $query, $today, true ) as $item ) {
+			$dates[] = array(
+				'type'  => 'date',
+				'value' => (string) $item['value'],
+				'label' => (string) $item['label'],
+				'hint'  => (string) $item['hint'],
+			);
+		}
+		return $dates;
+	}
+
 	$dates   = array();
 	$seen    = array();
 	$q_lower = strtolower( trim( $query ) );
@@ -730,10 +831,13 @@ wp_mem_mcp_register(
 		return wp_mem_mcp_request( 'GET', '/sharing/pages/' . (int) $input['pageId'] . '/discussions' );
 	},
 	static function ( array $input ) {
-		return wp_mem_sharing_can( (int) ( $input['pageId'] ?? 0 ), 'read', get_current_user_id() );
+		$page_id = (int) ( $input['pageId'] ?? 0 );
+		return null !== wp_mem_sharing_get_valid_page( $page_id )
+			&& wp_mem_sharing_can( $page_id, 'read', get_current_user_id() );
 	},
 	array(
 		'pageId'       => array( 'type' => 'integer' ),
+		'postStatus'   => wp_mem_mcp_string( 'WordPress post status such as draft, private, or publish.' ),
 		'commentsOpen' => array( 'type' => 'boolean' ),
 		'canComment'   => array( 'type' => 'boolean' ),
 		'canEdit'      => array( 'type' => 'boolean' ),
@@ -781,6 +885,7 @@ wp_mem_mcp_register(
 	},
 	array(
 		'commentId' => array( 'type' => 'integer' ),
+		'status'    => wp_mem_mcp_string( 'WordPress comment moderation status.', array( 'approve', 'hold', 'spam', 'trash' ) ),
 		'comments'  => wp_mem_mcp_list( wp_mem_mcp_discussions_comment_output_schema() ),
 	)
 );
@@ -826,6 +931,8 @@ wp_mem_mcp_register(
 			array(
 				'quote'   => wp_mem_mcp_string( 'Exact selected text passage on the page to anchor the note to.' ),
 				'blockId' => wp_mem_mcp_string( 'Optional block identifier containing the quoted text.' ),
+				'prefix'  => wp_mem_mcp_string( 'Optional surrounding text immediately before the quote to disambiguate repeated phrases.' ),
+				'suffix'  => wp_mem_mcp_string( 'Optional surrounding text immediately after the quote to disambiguate repeated phrases.' ),
 			),
 			array( 'quote' )
 		),
@@ -861,6 +968,8 @@ wp_mem_mcp_register(
 			$body['anchor'] = array(
 				'quote'   => $quote,
 				'blockId' => sanitize_text_field( (string) ( $input['anchor']['blockId'] ?? '' ) ),
+				'prefix'  => isset( $input['anchor']['prefix'] ) ? (string) $input['anchor']['prefix'] : '',
+				'suffix'  => isset( $input['anchor']['suffix'] ) ? (string) $input['anchor']['suffix'] : '',
 			);
 		}
 
@@ -966,6 +1075,7 @@ wp_mem_mcp_register(
 	array(
 		'query'  => wp_mem_mcp_string( 'Optional search term (with or without leading @) for people, pages, or relative/ISO dates.' ),
 		'pageId' => wp_mem_mcp_id( 'Optional workspace page or record ID for page-scoped mention suggestions.' ),
+		'scope'  => wp_mem_mcp_string( 'Optional suggestion scope: comment (default, readable collaborators), note (editors only), or body (page content).', array( 'comment', 'note', 'body' ) ),
 		'today'  => wp_mem_mcp_string( 'Optional YYYY-MM-DD reference date for resolving relative dates.' ),
 		'limit'  => array(
 			'type'        => 'integer',
@@ -977,8 +1087,14 @@ wp_mem_mcp_register(
 	),
 	array(),
 	static function ( array $input ) {
-		$clean_q = sanitize_text_field( ltrim( trim( (string) ( $input['query'] ?? '' ) ), '@' ) );
+		$raw_q   = ltrim( (string) ( $input['query'] ?? '' ), '@' );
+		$date_q  = sanitize_text_field( rtrim( $raw_q, ' ' ) ) . ( preg_match( '/\s$/', $raw_q ) ? ' ' : '' );
+		$clean_q = sanitize_text_field( trim( $raw_q ) );
 		$limit   = isset( $input['limit'] ) ? max( 1, min( 20, (int) $input['limit'] ) ) : 8;
+		$scope   = sanitize_key( (string) ( $input['scope'] ?? 'comment' ) );
+		if ( ! in_array( $scope, array( 'comment', 'note', 'body' ), true ) ) {
+			$scope = 'comment';
+		}
 		$today   = wp_mem_mcp_discussions_resolve_today( (string) ( $input['today'] ?? '' ) );
 		if ( is_wp_error( $today ) ) {
 			return $today;
@@ -991,7 +1107,8 @@ wp_mem_mcp_register(
 				'/sharing/mentions',
 				array(
 					'page_id' => $page_id,
-					'q'       => $clean_q,
+					'scope'   => $scope,
+					'q'       => $date_q,
 				)
 			);
 			if ( is_wp_error( $result ) ) {
@@ -1042,7 +1159,7 @@ wp_mem_mcp_register(
 				'today'  => $today,
 				'people' => $people,
 				'pages'  => $pages,
-				'dates'  => wp_mem_mcp_discussions_suggest_dates( $clean_q, $today ),
+				'dates'  => wp_mem_mcp_discussions_suggest_dates( $date_q, $today ),
 			);
 		}
 
@@ -1050,7 +1167,8 @@ wp_mem_mcp_register(
 			'GET',
 			'/mentions/suggest',
 			array(
-				'q'     => $clean_q,
+				'q'     => $date_q,
+				'scope' => $scope,
 				'today' => $today,
 				'limit' => $limit,
 			)
@@ -1091,14 +1209,14 @@ wp_mem_mcp_register(
 						'type'  => 'date',
 						'value' => $iso,
 						'label' => $iso,
-						'hint'  => __( 'Date', 'wp-mem' ),
+						'hint'  => ! empty( $item['hint'] ) ? sanitize_text_field( (string) $item['hint'] ) : __( 'Date', 'wp-mem' ),
 					);
 				}
 			}
 		}
 
 		if ( ! $dates ) {
-			$dates = wp_mem_mcp_discussions_suggest_dates( $clean_q, $today );
+			$dates = wp_mem_mcp_discussions_suggest_dates( $date_q, $today );
 		}
 
 		return array(
@@ -1110,8 +1228,10 @@ wp_mem_mcp_register(
 	},
 	static function ( array $input ) {
 		$page_id = isset( $input['pageId'] ) ? (int) $input['pageId'] : 0;
+		$scope   = sanitize_key( (string) ( $input['scope'] ?? 'comment' ) );
 		if ( $page_id > 0 ) {
-			return wp_mem_sharing_can( $page_id, 'read', get_current_user_id() );
+			$required = ( 'note' === $scope ) ? 'edit' : 'read';
+			return wp_mem_sharing_can( $page_id, $required, get_current_user_id() );
 		}
 		return current_user_can( 'edit_posts' );
 	},
@@ -1157,7 +1277,7 @@ wp_mem_mcp_register(
 	'insert-page-mention',
 	array( 66 ),
 	'Insert an inline mention into a page block',
-	'Insert a wp-mem inline person, page, or date mention token into an existing text block or a new paragraph block on an editable workspace page or record. Validates target access, normalizes dates, never stores private page titles in raw block fallback text, and returns viewer-resolved HTML and mention metadata.',
+	'Insert a wp-mem inline person, page, or date mention token into an existing text block or a new paragraph block on an editable workspace page or record. Validates target access, normalizes dates, never stores private page titles in raw block fallback text, routes eligible new person mentions through deduplicated workspace inbox/email notification settings without re-notifying on repeated saves, and returns viewer-resolved HTML and mention metadata.',
 	'write',
 	array(
 		'pageId'      => wp_mem_mcp_id( 'Editable workspace page or record ID.' ),
@@ -1407,18 +1527,39 @@ wp_mem_mcp_register(
 	'get-inbox',
 	array( 67, 68 ),
 	'Get workspace inbox',
-	'Read the authenticated user’s workspace notification inbox (ordered newest first), unread count, and visible page IDs. Automatically removes notifications for pages whose access was revoked (or private notes if edit access was lost) and masks inaccessible mentioned page titles.',
+	'Read the authenticated user’s workspace notification inbox (ordered newest first), unread count, visible page IDs, and paginated permission-checked unresolved workspace follow-ups (open/overdue database tasks and standalone tasks without a database, editor-only open notes, unchecked checklists, and pending review pages) so all outstanding work remains reachable even when notification activity is empty. Pass followUpPage (1-based) and followUpPerPage (1-25, default 12) and inspect followUpPagination while hasMore is true. Includes permitted discussion target metadata (scope and threadId matching get-discussions) when the target comment or private note still exists. Automatically removes items for pages whose access was revoked (or private notes if edit access was lost) and masks inaccessible mentioned page titles.',
 	'read',
 	array(
-		'unreadOnly' => array(
+		'unreadOnly'      => array(
 			'type'        => 'boolean',
 			'default'     => false,
 			'description' => 'When true, return only unread notifications in items while keeping accurate unread count.',
 		),
+		'followUpPage'    => array(
+			'type'        => 'integer',
+			'minimum'     => 1,
+			'default'     => 1,
+			'description' => '1-based follow-up page number (default 1). Clamps to totalPages if the accessible set shrinks.',
+		),
+		'followUpPerPage' => array(
+			'type'        => 'integer',
+			'minimum'     => 1,
+			'maximum'     => 25,
+			'default'     => 12,
+			'description' => 'Maximum follow-up items returned per page (1 to 25, default 12).',
+		),
 	),
 	array(),
 	static function ( array $input ) {
-		$inbox = wp_mem_mcp_request( 'GET', '/inbox' );
+		$params = array();
+		if ( isset( $input['followUpPage'] ) ) {
+			$params['followUpPage'] = (int) $input['followUpPage'];
+		}
+		if ( isset( $input['followUpPerPage'] ) ) {
+			$params['followUpPerPage'] = (int) $input['followUpPerPage'];
+		}
+
+		$inbox = wp_mem_mcp_request( 'GET', '/inbox', $params );
 		if ( is_wp_error( $inbox ) ) {
 			return $inbox;
 		}

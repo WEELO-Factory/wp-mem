@@ -2,7 +2,7 @@
 /**
  * Plugin Name: wp-mem
  * Description: A private writing workspace on the front end of WordPress with deliberate public publishing.
- * Version: 0.0.6
+ * Version: 0.0.17
  * Requires at least: 6.2
  * Requires PHP: 8.1
  * License: GPL-2.0-or-later
@@ -16,7 +16,20 @@ if ( ! defined( 'ABSPATH' ) ) {
 }
 
 if ( ! defined( 'WP_MEM_VERSION' ) ) {
-	define( 'WP_MEM_VERSION', '0.0.6' );
+	define( 'WP_MEM_VERSION', '0.0.17' );
+}
+
+if ( ! function_exists( 'wp_mem_version' ) ) {
+	/**
+	 * Return the active wp-mem plugin version.
+	 *
+	 * Centralizes the single fallback so callers never hardcode semver strings.
+	 *
+	 * @return string
+	 */
+	function wp_mem_version() {
+		return defined( 'WP_MEM_VERSION' ) ? (string) WP_MEM_VERSION : '0.0.0-dev';
+	}
 }
 
 if ( ! defined( 'WP_MEM_FILE' ) ) {
@@ -38,10 +51,7 @@ if ( ! defined( 'WP_MEM_URL' ) ) {
 }
 
 /**
- * Load all installed wp-mem PHP modules from includes/ and includes/features/.
- *
- * Each file is optional so #78 can run independently even before sibling
- * feature modules are installed.
+ * Load all wp-mem PHP modules from includes/ and includes/features/.
  *
  * @return void
  */

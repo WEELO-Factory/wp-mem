@@ -151,7 +151,7 @@ export function validateFilterRules(filters, schema) {
     return { ok: true, rules: validated };
 }
 
-function matchesRule(record, rule, viewerId) {
+function matchesRule(record, rule, viewerId, accessibleTargets) {
     const fieldValue = record.fields?.[rule.field];
     const { operator, value, fieldType } = rule;
 
@@ -162,6 +162,12 @@ function matchesRule(record, rule, viewerId) {
                 fieldValue === undefined ||
                 (typeof fieldValue === 'number' && Number.isNaN(fieldValue))
             );
+        }
+        if (fieldType === 'relation' && accessibleTargets) {
+            const visibleLinks = (Array.isArray(fieldValue) ? fieldValue : []).filter((id) =>
+                accessibleTargets.has(id),
+            );
+            return visibleLinks.length === 0;
         }
         return isEmptyFieldValue(fieldValue);
     }
@@ -264,11 +270,20 @@ function matchesRule(record, rule, viewerId) {
     }
 
     if (fieldType === 'relation') {
-        const linked = Array.isArray(fieldValue) ? fieldValue : [];
+        const rawLinked = Array.isArray(fieldValue) ? fieldValue : [];
+        const linked = accessibleTargets
+            ? rawLinked.filter((id) => accessibleTargets.has(id))
+            : rawLinked;
         if (operator === 'contains') {
+            if (accessibleTargets && !accessibleTargets.has(value)) {
+                return false;
+            }
             return linked.includes(value);
         }
         if (operator === 'notContains') {
+            if (accessibleTargets && !accessibleTargets.has(value)) {
+                return true;
+            }
             return !linked.includes(value);
         }
         return false;
@@ -280,9 +295,15 @@ function matchesRule(record, rule, viewerId) {
 
     // Default / status
     if (operator === 'is') {
+        if (Array.isArray(value)) {
+            return !isEmptyFieldValue(fieldValue) && value.includes(fieldValue);
+        }
         return !isEmptyFieldValue(fieldValue) && fieldValue === value;
     }
     if (operator === 'isNot') {
+        if (Array.isArray(value)) {
+            return !value.includes(fieldValue);
+        }
         return fieldValue !== value;
     }
     return false;
@@ -300,7 +321,7 @@ export function listFieldFilterOperators({ fieldTypes } = {}) {
     return result;
 }
 
-export function filterDatabaseRecords({ schema, records, filters, viewerId } = {}) {
+export function filterDatabaseRecords({ schema, records, filters, viewerId, relatedRecords } = {}) {
     if (!Array.isArray(records)) {
         return { ok: false, error: 'invalid_records' };
     }
@@ -310,12 +331,22 @@ export function filterDatabaseRecords({ schema, records, filters, viewerId } = {
         return validation;
     }
 
+    const accessibleTargets = Array.isArray(relatedRecords)
+        ? new Set(
+              relatedRecords
+                  .filter((target) => canAccessDatabaseRecord(target, viewerId))
+                  .map((target) => target.id),
+          )
+        : null;
+
     const matched = records
         .filter((record) => {
             if (!canAccessDatabaseRecord(record, viewerId)) {
                 return false;
             }
-            return validation.rules.every((rule) => matchesRule(record, rule, viewerId));
+            return validation.rules.every((rule) =>
+                matchesRule(record, rule, viewerId, accessibleTargets),
+            );
         })
         .map((record) => cloneValue(record));
 

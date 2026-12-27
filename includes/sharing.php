@@ -59,12 +59,15 @@ function wp_mem_sharing_normalize_level( $level ) {
  * @return bool
  */
 function wp_mem_sharing_level_satisfies( $granted_level, $requested_level ) {
+	if ( function_exists( 'wp_mem_permissions_grant_satisfies' ) ) {
+		return wp_mem_permissions_grant_satisfies( $granted_level, $requested_level );
+	}
 	$ranks     = wp_mem_sharing_level_ranks();
 	$granted   = strtolower( trim( (string) $granted_level ) );
 	$requested = strtolower( trim( (string) $requested_level ) );
 
-	// Scoped grants never elevate to 'share' (owner/core editor privilege only).
-	if ( 'share' === $requested ) {
+	// Scoped grants never elevate to 'share'/'manage' (owner/core manager privilege only).
+	if ( in_array( $requested, array( 'share', 'manage', 'manage_sharing' ), true ) ) {
 		return false;
 	}
 	if ( ! isset( $ranks[ $granted ], $ranks[ $requested ] ) ) {
@@ -191,7 +194,12 @@ function wp_mem_sharing_get_grants( $page_id ) {
  * @return void
  */
 function wp_mem_sharing_save_grants( $page_id, $grants ) {
-	update_post_meta( absint( $page_id ), '_wp_mem_sharing_grants', array_values( $grants ) );
+	$page_id    = absint( $page_id );
+	$normalized = array_values( $grants );
+	update_post_meta( $page_id, '_wp_mem_sharing_grants', $normalized );
+	if ( function_exists( 'do_action' ) ) {
+		do_action( 'wp_mem_sharing_grants_updated', $page_id, $normalized );
+	}
 }
 
 /**
@@ -276,6 +284,102 @@ function wp_mem_sharing_update_user_shared_index( $user_id, $page_id, $add = tru
 }
 
 /**
+ * Determine whether grants or live share links actively distribute a page beyond its owner.
+ *
+ * Pure helper safe to invoke from unit tests with explicit timestamps.
+ *
+ * @param array<int, mixed> $grants   Stored grant records.
+ * @param array<int, mixed> $links    Stored share link records.
+ * @param int               $page_id  Page post ID.
+ * @param int               $owner_id Owner user ID.
+ * @param int               $now      Current Unix timestamp.
+ * @return bool
+ */
+function wp_mem_sharing_has_active_distribution( $grants, $links, $page_id, $owner_id, $now = 0 ) {
+	$page_id  = absint( $page_id );
+	$owner_id = absint( $owner_id );
+	$now      = $now > 0 ? (int) $now : time();
+
+	if ( is_array( $grants ) ) {
+		foreach ( $grants as $key => $grant ) {
+			if ( ! is_array( $grant ) ) {
+				continue;
+			}
+			$grant_page_id = isset( $grant['page_id'] ) ? absint( $grant['page_id'] ) : $page_id;
+			if ( $page_id > 0 && $grant_page_id !== $page_id ) {
+				continue;
+			}
+			if ( ! empty( $grant['revoked_at'] ) ) {
+				continue;
+			}
+			$expires_at = absint( $grant['expires_at'] ?? 0 );
+			if ( $expires_at > 0 && $expires_at <= $now ) {
+				continue;
+			}
+			$level = wp_mem_sharing_normalize_level( $grant['level'] ?? ( $grant['role'] ?? '' ) );
+			if ( '' === $level ) {
+				continue;
+			}
+			$target_id = isset( $grant['userId'] )
+				? absint( $grant['userId'] )
+				: ( isset( $grant['user_id'] ) ? absint( $grant['user_id'] ) : ( is_numeric( $key ) ? absint( $key ) : 0 ) );
+			if ( $target_id > 0 && $target_id !== $owner_id ) {
+				return true;
+			}
+		}
+	}
+
+	if ( is_array( $links ) ) {
+		foreach ( $links as $link ) {
+			if ( ! is_array( $link ) ) {
+				continue;
+			}
+			$link_page_id = isset( $link['page_id'] ) ? absint( $link['page_id'] ) : $page_id;
+			if ( $page_id > 0 && $link_page_id !== $page_id ) {
+				continue;
+			}
+			if ( ! empty( $link['revoked_at'] ) ) {
+				continue;
+			}
+			$expires_at = absint( $link['expires_at'] ?? 0 );
+			if ( $expires_at > 0 && $expires_at <= $now ) {
+				continue;
+			}
+			$level = wp_mem_sharing_normalize_level( $link['level'] ?? '' );
+			if ( '' !== $level ) {
+				return true;
+			}
+		}
+	}
+
+	return false;
+}
+
+/**
+ * Determine whether a workspace page has effective sharing grants or active share links (#30).
+ *
+ * @param int $page_id  Page post ID.
+ * @param int $owner_id Optional owner user ID (defaults to post_author).
+ * @param int $now      Optional Unix timestamp (defaults to time()).
+ * @return bool
+ */
+function wp_mem_sharing_is_shared( $page_id, $owner_id = 0, $now = 0 ) {
+	$post = wp_mem_sharing_get_valid_page( $page_id );
+	if ( ! $post ) {
+		return false;
+	}
+
+	$resolved_owner = $owner_id > 0 ? absint( $owner_id ) : absint( $post->post_author );
+	return wp_mem_sharing_has_active_distribution(
+		wp_mem_sharing_get_grants( $post->ID ),
+		wp_mem_sharing_get_links( $post->ID ),
+		(int) $post->ID,
+		$resolved_owner,
+		$now
+	);
+}
+
+/**
  * Return page IDs currently shared with a user via active page-scoped grants.
  *
  * @param int $user_id Optional user ID (defaults to current user).
@@ -322,27 +426,32 @@ function wp_mem_sharing_active_grant_level( $page_id, $user_id ) {
 
 	// 1. Persisted per-user grants bound strictly to this page_id.
 	$grants = wp_mem_sharing_get_grants( $page_id );
-	foreach ( $grants as $grant ) {
-		if ( ! is_array( $grant ) ) {
-			continue;
-		}
-		if ( absint( $grant['page_id'] ?? 0 ) !== $page_id ) {
-			continue;
-		}
-		if ( absint( $grant['user_id'] ?? 0 ) !== $user_id ) {
-			continue;
-		}
-		if ( ! empty( $grant['revoked_at'] ) ) {
-			continue;
-		}
-		$expires_at = absint( $grant['expires_at'] ?? 0 );
-		if ( $expires_at > 0 && $expires_at <= $now ) {
-			continue;
-		}
-		$level = wp_mem_sharing_normalize_level( $grant['level'] ?? '' );
-		if ( '' !== $level && isset( $ranks[ $level ] ) && $ranks[ $level ] > $best_rank ) {
-			$best      = $level;
-			$best_rank = $ranks[ $level ];
+	if ( function_exists( 'wp_mem_permissions_evaluate_grants' ) ) {
+		$best      = wp_mem_permissions_evaluate_grants( $grants, $page_id, $user_id, $now );
+		$best_rank = '' !== $best && isset( $ranks[ $best ] ) ? $ranks[ $best ] : 0;
+	} else {
+		foreach ( $grants as $grant ) {
+			if ( ! is_array( $grant ) ) {
+				continue;
+			}
+			if ( absint( $grant['page_id'] ?? 0 ) !== $page_id ) {
+				continue;
+			}
+			if ( absint( $grant['user_id'] ?? 0 ) !== $user_id ) {
+				continue;
+			}
+			if ( ! empty( $grant['revoked_at'] ) ) {
+				continue;
+			}
+			$expires_at = absint( $grant['expires_at'] ?? 0 );
+			if ( $expires_at > 0 && $expires_at <= $now ) {
+				continue;
+			}
+			$level = wp_mem_sharing_normalize_level( $grant['level'] ?? '' );
+			if ( '' !== $level && isset( $ranks[ $level ] ) && $ranks[ $level ] > $best_rank ) {
+				$best      = $level;
+				$best_rank = $ranks[ $level ];
+			}
 		}
 	}
 
@@ -394,7 +503,9 @@ function wp_mem_sharing_active_grant_level( $page_id, $user_id ) {
  * @return bool
  */
 function wp_mem_sharing_can( $page_id, $level = 'read', $user_id = 0 ) {
-	$post = wp_mem_sharing_get_valid_page( $page_id );
+	$post = function_exists( 'wp_mem_permissions_get_object' )
+		? wp_mem_permissions_get_object( $page_id )
+		: wp_mem_sharing_get_valid_page( $page_id );
 	if ( ! $post ) {
 		return false;
 	}
@@ -404,28 +515,53 @@ function wp_mem_sharing_can( $page_id, $level = 'read', $user_id = 0 ) {
 		return false;
 	}
 
-	if ( 'wp_mem_record' === $post->post_type && ! wp_mem_record_has_parent_access( $post->ID, $user_id ) ) {
+	$is_record = ( 'wp_mem_record' === $post->post_type )
+		|| ( 'page' === $post->post_type && (int) get_post_meta( $post->ID, '_wp_mem_db', true ) > 0 );
+	if ( $is_record && function_exists( 'wp_mem_record_has_parent_access' ) && ! wp_mem_record_has_parent_access( $post->ID, $user_id ) ) {
 		return false;
 	}
 	$requested = strtolower( trim( (string) $level ) );
 	if ( 'view' === $requested ) {
 		$requested = 'read';
+	} elseif ( 'manage' === $requested ) {
+		// Delegated sharing alone cannot confer control of access.
+		$requested = 'manage_sharing';
 	}
-	if ( ! in_array( $requested, array( 'read', 'comment', 'edit', 'share' ), true ) ) {
+	if ( ! in_array( $requested, array( 'read', 'comment', 'edit', 'share', 'manage_sharing' ), true ) ) {
 		return false;
 	}
 
-	// Core page editor/owner capability grants full access on this page.
+	// Resharing policy management belongs only to the document owner or site administrator.
+	if ( 'manage_sharing' === $requested ) {
+		return function_exists( 'wp_mem_resharing_can_manage_policy' )
+			? wp_mem_resharing_can_manage_policy( $post, $user_id )
+			: ( user_can( $user_id, 'edit_post', $post->ID ) && ( (int) $post->post_author === $user_id || user_can( $user_id, 'manage_options' ) ) );
+	}
+	if ( 'wp_mem_db' === $post->post_type && 'comment' === $requested ) {
+		return false;
+	}
+
+	// Distribution rights follow the per-document resharing policy, separate from editing.
+	if ( 'share' === $requested ) {
+		return function_exists( 'wp_mem_resharing_can_share' )
+			? wp_mem_resharing_can_share( $post, $user_id )
+			: ( user_can( $user_id, 'edit_post', $post->ID ) && ( (int) $post->post_author === $user_id || user_can( $user_id, 'manage_options' ) ) );
+	}
+
+	// Core page editor/owner capability grants read, comment, and edit access on this page.
+	// Public commenting still requires WordPress discussion (comments) to be open on this document.
+	if ( 'comment' === $requested && ! wp_mem_sharing_comments_open( $post ) ) {
+		return false;
+	}
+
 	if ( user_can( $user_id, 'edit_post', $post->ID ) ) {
 		return true;
 	}
 
-	// Only core page editors/owners may manage sharing links & invitations.
-	if ( 'share' === $requested ) {
+	// Never bypass password protection for non-editors.
+	if ( 'wp_mem_db' === $post->post_type && ! empty( $post->post_password ) ) {
 		return false;
 	}
-
-	// Never bypass password protection for non-editors.
 	if ( wp_mem_sharing_is_password_blocked( $post, $user_id ) ) {
 		return false;
 	}
@@ -443,8 +579,18 @@ function wp_mem_sharing_can( $page_id, $level = 'read', $user_id = 0 ) {
 		return true;
 	}
 
-	// Fall back to explicit, non-inherited page-scoped grant for this exact page.
+	// Fall back to explicit, non-inherited page-scoped grant (and scoped parent DB
+	// permission for workspace records and a creator's own draft records).
 	$grant_level = wp_mem_sharing_active_grant_level( $post->ID, $user_id );
+	if ( $is_record && function_exists( 'wp_mem_permissions_record_scoped_level' ) ) {
+		$record_level = wp_mem_permissions_record_scoped_level( $post, $user_id );
+		if ( '' !== $record_level ) {
+			$ranks = wp_mem_sharing_level_ranks();
+			if ( '' === $grant_level || ( $ranks[ $record_level ] ?? 0 ) > ( $ranks[ $grant_level ] ?? 0 ) ) {
+				$grant_level = $record_level;
+			}
+		}
+	}
 	if ( '' === $grant_level ) {
 		return false;
 	}
@@ -453,47 +599,241 @@ function wp_mem_sharing_can( $page_id, $level = 'read', $user_id = 0 ) {
 }
 
 /**
+ * Check whether WordPress core discussion (comments) is currently open on a document.
+ *
+ * Databases never support comments. For documents (pages, posts, records),
+ * consults WordPress core comments_open() when loaded or falls back to
+ * post->comment_status under lightweight CLI shims.
+ *
+ * @param WP_Post|int $post_or_id Document post or ID.
+ * @return bool
+ */
+function wp_mem_sharing_comments_open( $post_or_id ) {
+	$post = ( $post_or_id instanceof WP_Post )
+		? $post_or_id
+		: ( function_exists( 'wp_mem_permissions_get_object' )
+			? wp_mem_permissions_get_object( $post_or_id )
+			: wp_mem_sharing_get_valid_page( $post_or_id ) );
+	if ( ! ( $post instanceof WP_Post ) || 'wp_mem_db' === $post->post_type ) {
+		return false;
+	}
+	if ( function_exists( 'comments_open' ) ) {
+		return (bool) comments_open( $post->ID );
+	}
+	return 'open' === (string) ( $post->comment_status ?? '' );
+}
+
+/**
+ * Resolve the effective access level ('view', 'comment', or 'edit') for a stored
+ * link, invitation, or grant level against the document's current discussion status.
+ *
+ * When comments are closed (or unsupported, as on databases), a stored 'comment'
+ * grant confers effective 'view' access until comments are opened (#59, #60).
+ *
+ * @param WP_Post|int $post_or_id Document post or ID.
+ * @param string      $level      Stored level ('view', 'comment', 'edit').
+ * @return string '' | 'view' | 'comment' | 'edit'
+ */
+function wp_mem_sharing_effective_grant_level( $post_or_id, $level ) {
+	$normalized = wp_mem_sharing_normalize_level( $level );
+	if ( '' === $normalized ) {
+		return '';
+	}
+	if ( 'comment' === $normalized && ! wp_mem_sharing_comments_open( $post_or_id ) ) {
+		return 'view';
+	}
+	return $normalized;
+}
+
+/**
+ * Check whether a user is an authorized manager who may explicitly enable
+ * WordPress comments on a document while issuing comment-level sharing (#59, #60).
+ *
+ * Restricted to policy managers (document owner or site administrator with edit_post)
+ * so delegates cannot override an owner's decision to keep comments closed.
+ *
+ * @param WP_Post|int $post_or_id Document post or ID.
+ * @param int         $user_id    Optional user ID (defaults to current user).
+ * @return bool
+ */
+function wp_mem_sharing_can_enable_comments( $post_or_id, $user_id = 0 ) {
+	$post = ( $post_or_id instanceof WP_Post )
+		? $post_or_id
+		: ( function_exists( 'wp_mem_permissions_get_object' )
+			? wp_mem_permissions_get_object( $post_or_id )
+			: wp_mem_sharing_get_valid_page( $post_or_id ) );
+	if ( ! ( $post instanceof WP_Post ) || 'wp_mem_db' === $post->post_type ) {
+		return false;
+	}
+	$user_id = $user_id > 0 ? absint( $user_id ) : get_current_user_id();
+	return $user_id > 0 && wp_mem_sharing_can( $post->ID, 'manage_sharing', $user_id );
+}
+
+/**
+ * Read the optional enableComments / enable_comments flag from a REST request.
+ *
+ * @param WP_REST_Request $request REST request.
+ * @return bool
+ */
+function wp_mem_sharing_parse_enable_comments( WP_REST_Request $request ) {
+	$raw = $request->get_param( 'enable_comments' );
+	if ( null === $raw ) {
+		$raw = $request->get_param( 'enableComments' );
+	}
+	if ( null === $raw ) {
+		return false;
+	}
+	if ( function_exists( 'rest_sanitize_boolean' ) ) {
+		return (bool) rest_sanitize_boolean( $raw );
+	}
+	return (bool) filter_var( $raw, FILTER_VALIDATE_BOOLEAN );
+}
+
+/**
+ * Consult WordPress core's discussion setting before issuing or updating a
+ * comment-level link, invitation, or grant (#59, #60).
+ *
+ * Must be called ONLY after share permission and resharing policy checks pass
+ * so unauthorized callers and lower-ceiling delegates cannot probe discussion state.
+ * Never silently enables comments; requires explicit opt-in from an authorized manager.
+ *
+ * @param WP_Post|int $post_or_id      Document post or ID.
+ * @param string      $level           Normalized target level ('view', 'comment', 'edit').
+ * @param int         $user_id         Acting user ID.
+ * @param bool        $enable_comments Explicit opt-in to open comments on this document.
+ * @return true|WP_Error
+ */
+function wp_mem_sharing_enforce_comment_setting( $post_or_id, $level, $user_id, $enable_comments = false ) {
+	$post = ( $post_or_id instanceof WP_Post )
+		? $post_or_id
+		: ( function_exists( 'wp_mem_permissions_get_object' )
+			? wp_mem_permissions_get_object( $post_or_id )
+			: wp_mem_sharing_get_valid_page( $post_or_id ) );
+	if ( ! ( $post instanceof WP_Post ) ) {
+		return wp_mem_sharing_forbidden();
+	}
+
+	if ( 'wp_mem_db' === $post->post_type ) {
+		if ( 'comment' === $level || $enable_comments ) {
+			return new WP_Error(
+				'wp_mem_comments_unsupported',
+				__( 'Databases do not support comment access. Choose view or edit access.', 'wp-mem' ),
+				array( 'status' => 400 )
+			);
+		}
+		return true;
+	}
+
+	if ( 'comment' !== $level ) {
+		if ( $enable_comments ) {
+			return new WP_Error(
+				'wp_mem_invalid_enable_comments',
+				__( 'Enabling comments while sharing applies only to comment access.', 'wp-mem' ),
+				array( 'status' => 400 )
+			);
+		}
+		return true;
+	}
+
+	if ( wp_mem_sharing_comments_open( $post ) ) {
+		return true;
+	}
+
+	$can_enable = wp_mem_sharing_can_enable_comments( $post, $user_id );
+	if ( $enable_comments ) {
+		if ( ! $can_enable ) {
+			return new WP_Error(
+				'wp_mem_forbidden',
+				__( 'Only the page owner or a site administrator can enable comments while sharing this page.', 'wp-mem' ),
+				array( 'status' => 403 )
+			);
+		}
+		$updated = wp_update_post(
+			array(
+				'ID'             => $post->ID,
+				'comment_status' => 'open',
+			),
+			true
+		);
+		if ( is_wp_error( $updated ) || ! wp_mem_sharing_comments_open( $post->ID ) ) {
+			return new WP_Error(
+				'wp_mem_comments_enable_failed',
+				__( 'Could not enable comments on this page.', 'wp-mem' ),
+				array( 'status' => 500 )
+			);
+		}
+		return true;
+	}
+
+	$message = $can_enable
+		? __( 'Comments are closed on this page. Enable comments explicitly before sharing comment access, or choose view or edit access.', 'wp-mem' )
+		: __( 'Comments are closed on this page. Ask a page owner or site administrator to enable comments before sharing comment access, or choose another allowed access level.', 'wp-mem' );
+
+	return new WP_Error(
+		'wp_mem_comments_closed',
+		$message,
+		array(
+			'status'            => 409,
+			'commentsOpen'      => false,
+			'canEnableComments' => $can_enable,
+		)
+	);
+}
+
+/**
  * Compute normalized access flags and header control flags for a user on a page.
  *
  * @param int $page_id Page ID.
  * @param int $user_id Optional user ID.
- * @return array{access: array<string, bool>, controls: array<string, bool>}
+ * @return array{level: string, access: array<string, bool>, controls: array<string, bool>}
  */
 function wp_mem_sharing_access_matrix( $page_id, $user_id = 0 ) {
 	$read = wp_mem_sharing_can( $page_id, 'read', $user_id );
 	if ( ! $read ) {
 		return array(
+			'level'    => 'none',
 			'access'   => array(
 				'read'    => false,
 				'comment' => false,
 				'edit'    => false,
+				'manage'  => false,
 				'share'   => false,
 			),
 			'controls' => array(
 				'discuss'  => false,
 				'edit'     => false,
+				'manage'   => false,
 				'share'    => false,
 				'presence' => false,
 			),
 		);
 	}
 
-	$comment = wp_mem_sharing_can( $page_id, 'comment', $user_id );
+	$post    = function_exists( 'wp_mem_permissions_get_object' )
+		? wp_mem_permissions_get_object( $page_id )
+		: wp_mem_sharing_get_valid_page( $page_id );
+	$is_db   = ( $post instanceof WP_Post ) && 'wp_mem_db' === $post->post_type;
+	$comment = $is_db ? false : wp_mem_sharing_can( $page_id, 'comment', $user_id );
 	$edit    = wp_mem_sharing_can( $page_id, 'edit', $user_id );
 	$share   = wp_mem_sharing_can( $page_id, 'share', $user_id );
+	$manage  = wp_mem_sharing_can( $page_id, 'manage', $user_id );
+	$level   = $manage ? 'manage' : ( $edit ? 'edit' : ( $comment ? 'comment' : 'read' ) );
 
 	return array(
+		'level'    => $level,
 		'access'   => array(
 			'read'    => true,
 			'comment' => $comment,
 			'edit'    => $edit,
+			'manage'  => $manage,
 			'share'   => $share,
 		),
 		'controls' => array(
-			'discuss'  => ( $comment || $edit ),
+			'discuss'  => ! $is_db && ( $comment || $edit ),
 			'edit'     => $edit,
+			'manage'   => $manage,
 			'share'    => $share,
-			'presence' => $edit,
+			'presence' => ! $is_db && $edit,
 		),
 	);
 }
@@ -510,23 +850,49 @@ function wp_mem_sharing_native_collab_info() {
 
 	$has_core_sync_fn = function_exists( 'wp_is_collaborative_editing_enabled' );
 	$has_sync_script  = function_exists( 'wp_script_is' ) && wp_script_is( 'wp-sync', 'registered' );
-	$supported        = $has_core_sync_fn || $has_sync_script;
+	$has_sync_route   = false;
+	if ( function_exists( 'did_action' ) && did_action( 'rest_api_init' ) && function_exists( 'rest_get_server' ) ) {
+		$server = rest_get_server();
+		if ( $server && method_exists( $server, 'get_routes' ) ) {
+			$routes         = $server->get_routes( 'wp-sync/v1' );
+			$has_sync_route = is_array( $routes ) && isset( $routes['/wp-sync/v1/updates'] );
+		}
+	}
+	$supported = $has_core_sync_fn || $has_sync_script || $has_sync_route;
 
 	$active = false;
 	if ( $has_core_sync_fn ) {
 		$active = (bool) wp_is_collaborative_editing_enabled();
+	} elseif ( $has_sync_route && false !== get_option( 'wp_collaboration_enabled', true ) ) {
+		$active = (bool) get_option( 'wp_collaboration_enabled', true );
 	} elseif ( $has_sync_script && get_option( 'wp_collaboration_enabled', false ) ) {
 		$active = true;
 	}
 
 	$notes_supported = '' !== $version && version_compare( $version, '6.9', '>=' );
 
-	return array(
+	$info = array(
 		'supported'      => (bool) $supported,
 		'active'         => (bool) $active,
 		'notesSupported' => (bool) $notes_supported,
 		'wpVersion'      => $version,
 	);
+
+	if ( function_exists( 'apply_filters' ) ) {
+		$filtered = apply_filters( 'wp_mem_native_collab_info', $info );
+		if ( is_array( $filtered ) ) {
+			$info = array(
+				'supported'      => ! empty( $filtered['supported'] ),
+				'active'         => ! empty( $filtered['active'] ) && ! empty( $filtered['supported'] ),
+				'notesSupported' => ! empty( $filtered['notesSupported'] ),
+				'wpVersion'      => isset( $filtered['wpVersion'] ) && is_string( $filtered['wpVersion'] )
+					? $filtered['wpVersion']
+					: $version,
+			);
+		}
+	}
+
+	return $info;
 }
 
 /**
@@ -560,7 +926,9 @@ function wp_mem_sharing_get_revision( $page_id ) {
 	$page_id = absint( $page_id );
 	$rev     = absint( get_post_meta( $page_id, '_wp_mem_collab_revision', true ) );
 	if ( $rev <= 0 ) {
-		$revs = wp_get_post_revisions( $page_id, array( 'fields' => 'ids' ) );
+		$revs = function_exists( 'wp_get_post_revisions' )
+			? wp_get_post_revisions( $page_id, array( 'fields' => 'ids' ) )
+			: array();
 		$rev  = max( 1, is_array( $revs ) ? count( $revs ) + 1 : 1 );
 		update_post_meta( $page_id, '_wp_mem_collab_revision', $rev );
 	}
@@ -619,6 +987,69 @@ function wp_mem_sharing_is_email_suppressed() {
 }
 
 /**
+ * Build a safe, non-secret workspace URL targeting a specific authorized discussion thread.
+ *
+ * Keeps the canonical `#/read/<pageId>` fragment for direct navigation while adding
+ * validated query parameters so the workspace can focus the exact thread on load (including
+ * after an away recipient completes WordPress sign-in) and immediately strip transient params.
+ *
+ * @param int    $page_id    Target page/document ID.
+ * @param string $scope      'comment' | 'note'.
+ * @param string $thread_id  Thread identifier (e.g. 'comment-15', '15', or 'note_abc').
+ * @param string $message_id Optional specific reply/message identifier.
+ * @return string
+ */
+function wp_mem_sharing_discussion_thread_url( $page_id, $scope, $thread_id = '', $message_id = '' ) {
+	$page_id  = absint( $page_id );
+	$base_url = wp_mem_entry_workspace_url();
+	if ( $page_id <= 0 ) {
+		return $base_url;
+	}
+
+	$scope      = sanitize_key( (string) $scope );
+	$thread_raw = trim( (string) $thread_id );
+	$msg_raw    = trim( (string) $message_id );
+	$clean_thread = '';
+	$clean_msg    = '';
+
+	if ( 'comment' === $scope ) {
+		if ( preg_match( '/^(?:comment-|c-)?([1-9]\d*)$/D', $thread_raw, $m ) ) {
+			$clean_thread = $m[1];
+		}
+		if ( '' !== $msg_raw && preg_match( '/^(?:comment-|c-)?([1-9]\d*)$/D', $msg_raw, $m ) ) {
+			$clean_msg = $m[1];
+		}
+	} elseif ( 'note' === $scope ) {
+		if ( preg_match( '/^[a-zA-Z0-9_-]{1,64}$/D', $thread_raw ) && 0 !== strpos( $thread_raw, 'wpnote-' ) ) {
+			$clean_thread = $thread_raw;
+		}
+		if ( '' !== $msg_raw && preg_match( '/^[a-zA-Z0-9_-]{1,64}$/D', $msg_raw ) && 0 !== strpos( $msg_raw, 'wpnote-' ) ) {
+			$clean_msg = $msg_raw;
+		}
+	}
+
+	$fragment = '#/read/' . $page_id;
+	if ( '' === $clean_thread ) {
+		return $base_url . $fragment;
+	}
+
+	$args = array(
+		'wp_mem_page'   => (string) $page_id,
+		'wp_mem_scope'  => $scope,
+		'wp_mem_thread' => $clean_thread,
+	);
+	if ( '' !== $clean_msg && $clean_msg !== $clean_thread ) {
+		$args['wp_mem_message'] = $clean_msg;
+	}
+
+	$query_url = function_exists( 'add_query_arg' )
+		? add_query_arg( $args, $base_url )
+		: $base_url . ( false === strpos( $base_url, '?' ) ? '?' : '&' ) . http_build_query( $args, '', '&', PHP_QUERY_RFC3986 );
+
+	return $query_url . $fragment;
+}
+
+/**
  * Dispatch an authorized, privacy-preserving email alert through WordPress hooks.
  * Never sends live email during tests, never leaks restricted content on private/draft/password
  * pages or editorial notes, and rechecks recipient page access before dispatching.
@@ -626,7 +1057,7 @@ function wp_mem_sharing_is_email_suppressed() {
  * @param int    $recipient_id Recipient WP user ID (0 allowed only for external email invites).
  * @param string $to_email     Recipient email address.
  * @param int    $page_id      Source page ID.
- * @param string $kind         'mention' | 'reply' | 'invite'.
+ * @param string $kind         'mention' | 'reply' | 'page_author' | 'invite'.
  * @param string $subject      Email subject line.
  * @param string $preview      Optional safe preview text (stripped for private/restricted pages).
  * @param string $url          Workspace destination URL.
@@ -639,7 +1070,9 @@ function wp_mem_sharing_dispatch_email( $recipient_id, $to_email, $page_id, $kin
 		return false;
 	}
 
-	$post = wp_mem_sharing_get_valid_page( $page_id );
+	$post = function_exists( 'wp_mem_permissions_get_object' )
+		? wp_mem_permissions_get_object( $page_id )
+		: wp_mem_sharing_get_valid_page( $page_id );
 	if ( ! $post ) {
 		return false;
 	}
@@ -652,13 +1085,27 @@ function wp_mem_sharing_dispatch_email( $recipient_id, $to_email, $page_id, $kin
 		}
 	}
 
-	// Respect reply email preference when this is a non-mention reply.
-	if ( 'reply' === $kind && ! apply_filters( 'wp_mem_sharing_reply_emails_enabled', (bool) get_option( 'wp_mem_sharing_reply_emails', true ) ) ) {
-		return false;
+	// Respect per-user preferences, site switches, and WordPress Discussion email switches (never blocks invites).
+	if ( in_array( $kind, array( 'mention', 'reply', 'page_author' ), true ) ) {
+		if ( function_exists( 'wp_mem_notifications_allows' ) ) {
+			if ( ! wp_mem_notifications_allows( absint( $recipient_id ), $kind, 'email', $scope ) ) {
+				return false;
+			}
+		} else {
+			if ( 'comment' === $scope && ! (bool) get_option( 'comments_notify', true ) ) {
+				return false;
+			}
+			if ( 'note' === $scope && ! (bool) get_option( 'wp_notes_notify', true ) ) {
+				return false;
+			}
+			if ( 'reply' === $kind && ! apply_filters( 'wp_mem_sharing_reply_emails_enabled', (bool) get_option( 'wp_mem_sharing_reply_emails', true ) ) ) {
+				return false;
+			}
+		}
 	}
 
-	// Redact body preview on non-public pages, password-protected pages, or private editorial notes.
-	$is_restricted = ( 'publish' !== $post->post_status ) || ! empty( $post->post_password ) || ( 'note' === $scope );
+	// Redact body preview on non-public pages, databases, password-protected pages, or private editorial notes.
+	$is_restricted = ( 'publish' !== $post->post_status ) || ( 'wp_mem_db' === $post->post_type ) || ! empty( $post->post_password ) || ( 'note' === $scope );
 	$safe_preview  = $is_restricted
 		? __( 'Open the workspace to view this update.', 'wp-mem' )
 		: wp_trim_words( wp_strip_all_tags( (string) $preview ), 24, '…' );
@@ -719,6 +1166,13 @@ function wp_mem_sharing_add_inbox_item( $recipient_id, $entry ) {
 	$required_level = ( 'note' === $scope ) ? 'edit' : 'read';
 	if ( ! wp_mem_sharing_can( $page_id, $required_level, $recipient_id ) ) {
 		return false;
+	}
+
+	$kind = sanitize_key( (string) ( $entry['kind'] ?? 'reply' ) );
+	if ( in_array( $kind, array( 'mention', 'reply', 'page_author' ), true ) && function_exists( 'wp_mem_notifications_allows' ) ) {
+		if ( ! wp_mem_notifications_allows( $recipient_id, $kind, 'inbox', $scope ) ) {
+			return false;
+		}
 	}
 
 	$existing = get_user_option( 'wp_mem_inbox', $recipient_id );
@@ -801,18 +1255,28 @@ function wp_mem_sharing_refresh_legacy_previews( $items, $user_id ) {
 }
 
 /** Format the public comment excerpt after protecting page mentions. */
-function wp_mem_sharing_comment_preview( $actor_name, $kind, $content ) {
+function wp_mem_sharing_comment_preview( $actor_name, $kind, $content, $scope = 'comment' ) {
 	$excerpt = wp_trim_words( $content, 14, '…' );
-	return 'mention' === $kind
-		? sprintf( __( '%1$s mentioned you: %2$s', 'wp-mem' ), $actor_name, $excerpt )
-		: sprintf( __( '%1$s replied: %2$s', 'wp-mem' ), $actor_name, $excerpt );
+	if ( 'mention' === $kind ) {
+		return sprintf( __( '%1$s mentioned you: %2$s', 'wp-mem' ), $actor_name, $excerpt );
+	}
+	if ( 'page_author' === $kind ) {
+		return 'note' === $scope
+			? sprintf( __( '%1$s added a note: %2$s', 'wp-mem' ), $actor_name, $excerpt )
+			: sprintf( __( '%1$s commented: %2$s', 'wp-mem' ), $actor_name, $excerpt );
+	}
+	return sprintf( __( '%1$s replied: %2$s', 'wp-mem' ), $actor_name, $excerpt );
 }
 
 /**
- * Dispatch deduplicated mention and reply alerts to eligible thread participants.
+ * Dispatch deduplicated mention, reply, and explicit page-owner alerts to eligible recipients.
  *
  * - Excludes sender.
- * - Prefers 'mention' over 'reply' when a recipient qualifies for both in the same event.
+ * - Distinguishes real thread replies from new top-level comments/notes so an opted-out
+ *   top-level mention never falls back to a reply alert.
+ * - Prefers 'mention' over 'reply' on each channel independently when a genuine thread
+ *   participant is also mentioned, emitting at most one inbox alert and one email per event.
+ * - Uses explicit page-owner alerts only for unmentioned, non-replying page authors.
  * - Rechecks per-page access (and edit access for editorial notes) before delivery.
  *
  * @param WP_Post              $post             Page object.
@@ -822,78 +1286,143 @@ function wp_mem_sharing_comment_preview( $actor_name, $kind, $content ) {
  * @param string               $event_id         Unique event identifier for deduplication.
  * @param string               $content          Message text.
  * @param array<int, int>      $mentioned_ids    User IDs mentioned in message.
- * @param array<int, int>      $participant_ids  Other user IDs participating in thread / page author.
+ * @param array<int, int>      $participant_ids  Genuine thread participant user IDs for replies.
  * @param array                $mentions         Structured mentions for this message.
+ * @param array<string, mixed> $options          Optional context: ['isReply' => bool, 'pageAuthorId' => int, 'messageId' => string, 'targetUrl' => string].
  * @return void
  */
-function wp_mem_sharing_notify_discussion( $post, $actor_id, $scope, $thread_id, $event_id, $content, $mentioned_ids, $participant_ids, $mentions = array() ) {
+function wp_mem_sharing_notify_discussion( $post, $actor_id, $scope, $thread_id, $event_id, $content, $mentioned_ids, $participant_ids, $mentions = array(), $options = array() ) {
 	$actor      = get_userdata( $actor_id );
 	$actor_name = $actor ? $actor->display_name : __( 'A collaborator', 'wp-mem' );
 	$page_title = '' !== trim( $post->post_title ) ? $post->post_title : __( 'Untitled page', 'wp-mem' );
-	$url        = wp_mem_entry_workspace_url() . '#/read/' . absint( $post->ID );
+	$options    = is_array( $options ) ? $options : array();
 
-	$recipients = array();
+	$is_reply_event = array_key_exists( 'isReply', $options )
+		? (bool) $options['isReply']
+		: ! empty( $participant_ids );
+	$page_author_id = isset( $options['pageAuthorId'] ) ? absint( $options['pageAuthorId'] ) : 0;
+	$message_id     = isset( $options['messageId'] ) ? (string) $options['messageId'] : '';
+	$url            = ! empty( $options['targetUrl'] ) && is_string( $options['targetUrl'] )
+		? $options['targetUrl']
+		: wp_mem_sharing_discussion_thread_url( $post->ID, $scope, $thread_id, $message_id );
 
+	$mention_map = array();
 	foreach ( array_unique( array_map( 'absint', $mentioned_ids ) ) as $uid ) {
 		if ( $uid > 0 && $uid !== absint( $actor_id ) ) {
-			$recipients[ $uid ] = 'mention';
+			$mention_map[ $uid ] = true;
 		}
 	}
 
-	foreach ( array_unique( array_map( 'absint', $participant_ids ) ) as $uid ) {
-		if ( $uid > 0 && $uid !== absint( $actor_id ) && ! isset( $recipients[ $uid ] ) ) {
-			$recipients[ $uid ] = 'reply';
+	$reply_map = array();
+	if ( $is_reply_event ) {
+		foreach ( array_unique( array_map( 'absint', $participant_ids ) ) as $uid ) {
+			if ( $uid > 0 && $uid !== absint( $actor_id ) ) {
+				$reply_map[ $uid ] = true;
+			}
 		}
 	}
 
+	$author_map = array();
+	if ( $page_author_id > 0 && $page_author_id !== absint( $actor_id ) ) {
+		$author_map[ $page_author_id ] = true;
+	}
+
+	$recipient_ids  = array_keys( $mention_map + $reply_map + $author_map );
 	$required_level = ( 'note' === $scope ) ? 'edit' : 'read';
 	$email_preview  = wp_mem_sharing_format_content_for_viewer( $content, $mentions, 0 );
+	$site_name      = wp_specialchars_decode( get_bloginfo( 'name' ), ENT_QUOTES );
 
-	foreach ( $recipients as $uid => $kind ) {
+	foreach ( $recipient_ids as $uid ) {
 		if ( ! wp_mem_sharing_can( $post->ID, $required_level, $uid ) ) {
 			continue;
 		}
 
-		$is_restricted = ( 'publish' !== $post->post_status ) || ! empty( $post->post_password ) || ( 'note' === $scope );
-		$inbox_content = wp_mem_sharing_mask_legacy_page_titles( wp_strip_all_tags( (string) $content ), $mentions, $uid );
-		$excerpt       = $is_restricted
-			? ( 'mention' === $kind
-				? sprintf( __( '%s mentioned you in a private discussion.', 'wp-mem' ), $actor_name )
-				: sprintf( __( '%s replied in a private discussion.', 'wp-mem' ), $actor_name ) )
-			: wp_mem_sharing_comment_preview( $actor_name, $kind, $inbox_content );
+		$is_mention     = ! empty( $mention_map[ $uid ] );
+		$is_reply       = ! empty( $reply_map[ $uid ] );
+		$is_page_author = ! empty( $author_map[ $uid ] );
 
-		$event_key = sprintf( '%s:%d:%s:%s', $scope, $post->ID, $event_id, $uid );
-
-		wp_mem_sharing_add_inbox_item(
-			$uid,
-			array(
-				'pageId'    => $post->ID,
-				'title'     => $page_title,
-				'message'   => $excerpt,
-				'threadId'  => $thread_id,
-				'kind'      => $kind,
-				'scope'     => $scope,
-				'eventKey'  => $event_key,
-				'actorName' => $actor_name,
-			)
-		);
-
-		$recipient = get_userdata( $uid );
-		if ( $recipient && ! empty( $recipient->user_email ) ) {
-			$subject = 'mention' === $kind
-				? sprintf( __( '[%1$s] %2$s mentioned you on "%3$s"', 'wp-mem' ), wp_specialchars_decode( get_bloginfo( 'name' ), ENT_QUOTES ), $actor_name, $page_title )
-				: sprintf( __( '[%1$s] New reply from %2$s on "%3$s"', 'wp-mem' ), wp_specialchars_decode( get_bloginfo( 'name' ), ENT_QUOTES ), $actor_name, $page_title );
-
-			wp_mem_sharing_dispatch_email(
+		if ( function_exists( 'wp_mem_notifications_resolve_channels' ) ) {
+			$channels = wp_mem_notifications_resolve_channels(
 				$uid,
-				$recipient->user_email,
-				$post->ID,
-				$kind,
-				$subject,
-				$email_preview,
-				$url,
-				$scope
+				$is_mention,
+				$is_reply,
+				array(
+					'scope'        => $scope,
+					'isPageAuthor' => $is_page_author,
+				)
 			);
+		} else {
+			$fallback = $is_mention ? 'mention' : ( $is_reply ? 'reply' : ( $is_page_author ? 'page_author' : null ) );
+			$channels = array(
+				'inbox' => $fallback,
+				'email' => $fallback,
+			);
+		}
+
+		$inbox_kind = $channels['inbox'];
+		$email_kind = $channels['email'];
+		if ( null === $inbox_kind && null === $email_kind ) {
+			continue;
+		}
+
+		if ( null !== $inbox_kind ) {
+			$is_restricted = ( 'publish' !== $post->post_status ) || ! empty( $post->post_password ) || ( 'note' === $scope );
+			$inbox_content = wp_mem_sharing_mask_legacy_page_titles( wp_strip_all_tags( (string) $content ), $mentions, $uid );
+			if ( $is_restricted ) {
+				if ( 'mention' === $inbox_kind ) {
+					$excerpt = sprintf( __( '%s mentioned you in a private discussion.', 'wp-mem' ), $actor_name );
+				} elseif ( 'page_author' === $inbox_kind ) {
+					$excerpt = 'note' === $scope
+						? sprintf( __( '%s added a note in a private discussion.', 'wp-mem' ), $actor_name )
+						: sprintf( __( '%s commented in a private discussion.', 'wp-mem' ), $actor_name );
+				} else {
+					$excerpt = sprintf( __( '%s replied in a private discussion.', 'wp-mem' ), $actor_name );
+				}
+			} else {
+				$excerpt = wp_mem_sharing_comment_preview( $actor_name, $inbox_kind, $inbox_content, $scope );
+			}
+
+			$event_key = sprintf( '%s:%d:%s:%s', $scope, $post->ID, $event_id, $uid );
+
+			wp_mem_sharing_add_inbox_item(
+				$uid,
+				array(
+					'pageId'    => $post->ID,
+					'title'     => $page_title,
+					'message'   => $excerpt,
+					'threadId'  => $thread_id,
+					'kind'      => $inbox_kind,
+					'scope'     => $scope,
+					'eventKey'  => $event_key,
+					'actorName' => $actor_name,
+				)
+			);
+		}
+
+		if ( null !== $email_kind ) {
+			$recipient = get_userdata( $uid );
+			if ( $recipient && ! empty( $recipient->user_email ) ) {
+				if ( 'mention' === $email_kind ) {
+					$subject = sprintf( __( '[%1$s] %2$s mentioned you on "%3$s"', 'wp-mem' ), $site_name, $actor_name, $page_title );
+				} elseif ( 'page_author' === $email_kind ) {
+					$subject = 'note' === $scope
+						? sprintf( __( '[%1$s] New note from %2$s on "%3$s"', 'wp-mem' ), $site_name, $actor_name, $page_title )
+						: sprintf( __( '[%1$s] New comment from %2$s on "%3$s"', 'wp-mem' ), $site_name, $actor_name, $page_title );
+				} else {
+					$subject = sprintf( __( '[%1$s] New reply from %2$s on "%3$s"', 'wp-mem' ), $site_name, $actor_name, $page_title );
+				}
+
+				wp_mem_sharing_dispatch_email(
+					$uid,
+					$recipient->user_email,
+					$post->ID,
+					$email_kind,
+					$subject,
+					$email_preview,
+					$url,
+					$scope
+				);
+			}
 		}
 	}
 }
@@ -1249,14 +1778,44 @@ function wp_mem_sharing_resolve_mentions_for_viewer( $mentions, $user_id ) {
 }
 
 /**
- * Read private editorial notes for a page (post meta _wp_mem_editorial_notes).
+ * Read legacy post-meta private editorial notes for a page (_wp_mem_editorial_notes).
+ *
+ * @param int $page_id Page ID.
+ * @return array<int, array<string, mixed>>
+ */
+function wp_mem_sharing_get_meta_editorial_notes( $page_id ) {
+	$raw = get_post_meta( absint( $page_id ), '_wp_mem_editorial_notes', true );
+	return is_array( $raw ) ? array_values( $raw ) : array();
+}
+
+/**
+ * Read all private editorial notes for a page (WordPress core Notes plus legacy post meta).
  *
  * @param int $page_id Page ID.
  * @return array<int, array<string, mixed>>
  */
 function wp_mem_sharing_get_editorial_notes( $page_id ) {
-	$raw = get_post_meta( absint( $page_id ), '_wp_mem_editorial_notes', true );
-	return is_array( $raw ) ? array_values( $raw ) : array();
+	$page_id    = absint( $page_id );
+	$core_notes = function_exists( 'wp_mem_core_notes_get_threads' )
+		? wp_mem_core_notes_get_threads( $page_id )
+		: array();
+	$meta_notes = wp_mem_sharing_get_meta_editorial_notes( $page_id );
+
+	if ( empty( $core_notes ) ) {
+		return $meta_notes;
+	}
+	if ( empty( $meta_notes ) ) {
+		return $core_notes;
+	}
+
+	$merged = array_merge( $core_notes, $meta_notes );
+	usort(
+		$merged,
+		static function ( $a, $b ) {
+			return absint( $a['created_at'] ?? 0 ) <=> absint( $b['created_at'] ?? 0 );
+		}
+	);
+	return array_values( $merged );
 }
 
 /**
@@ -1271,35 +1830,385 @@ function wp_mem_sharing_save_editorial_notes( $page_id, $notes ) {
 }
 
 /**
- * Recompute anchor status (exact offset or orphaned) against current page text.
+ * UTF-8 safe string helpers for anchor offset and context calculations.
+ */
+function wp_mem_sharing_mb_len( $text ) {
+	$text = (string) $text;
+	return function_exists( 'mb_strlen' ) ? mb_strlen( $text, 'UTF-8' ) : strlen( $text );
+}
+
+function wp_mem_sharing_mb_sub( $text, $start, $length = null ) {
+	$text = (string) $text;
+	if ( function_exists( 'mb_substr' ) ) {
+		return null === $length ? mb_substr( $text, $start, null, 'UTF-8' ) : mb_substr( $text, $start, $length, 'UTF-8' );
+	}
+	return null === $length ? substr( $text, $start ) : substr( $text, $start, $length );
+}
+
+function wp_mem_sharing_mb_pos( $haystack, $needle, $offset = 0 ) {
+	$haystack = (string) $haystack;
+	$needle   = (string) $needle;
+	if ( function_exists( 'mb_strpos' ) ) {
+		return mb_strpos( $haystack, $needle, $offset, 'UTF-8' );
+	}
+	return strpos( $haystack, $needle, $offset );
+}
+
+/**
+ * Sanitize bounded prefix or suffix context for a text-quote anchor while
+ * preserving the single boundary space adjacent to the quoted phrase.
  *
- * @param array<string, mixed>|null $anchor       Stored anchor data.
- * @param string                    $plain_text   Stripped page content text.
+ * @param mixed  $value   Raw context string.
+ * @param string $side    'prefix' or 'suffix'.
+ * @param int    $max_len Maximum character length (default 64).
+ * @return string
+ */
+function wp_mem_sharing_sanitize_anchor_context( $value, $side = 'prefix', $max_len = 64 ) {
+	if ( ! is_string( $value ) && ! is_numeric( $value ) ) {
+		return '';
+	}
+	$text = wp_check_invalid_utf8( (string) $value );
+	$text = wp_strip_all_tags( $text, false );
+	$text = (string) preg_replace( '/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/u', '', $text );
+	$text = (string) preg_replace( '/[\s\x{00A0}]+/u', ' ', $text );
+	$limit = max( 1, absint( $max_len ) );
+
+	if ( 'prefix' === $side ) {
+		$text = ltrim( $text, ' ' );
+		$len  = wp_mem_sharing_mb_len( $text );
+		return $len > $limit ? wp_mem_sharing_mb_sub( $text, $len - $limit ) : $text;
+	}
+
+	$text = rtrim( $text, ' ' );
+	$len  = wp_mem_sharing_mb_len( $text );
+	return $len > $limit ? wp_mem_sharing_mb_sub( $text, 0, $limit ) : $text;
+}
+
+/**
+ * Extract block-separated, entity-decoded plain text from a document for anchor resolution.
+ *
+ * @param WP_Post $post    Page or record post object.
+ * @param int     $user_id Viewing editor ID.
+ * @return string
+ */
+function wp_mem_sharing_extract_plain_text( $post, $user_id = 0 ) {
+	$html = (string) $post->post_content;
+	if ( '' === trim( $html ) ) {
+		return '';
+	}
+	if ( $user_id > 0 && (int) $user_id === (int) get_current_user_id() && function_exists( 'wp_mem_mentions_render_resolved_html' ) ) {
+		$html = (string) wp_mem_mentions_render_resolved_html( $html );
+	}
+	$html = (string) preg_replace( '/<br\s*\/?>/i', "\n", $html );
+	$html = (string) preg_replace(
+		'/<\/(?:p|div|li|h[1-6]|blockquote|pre|tr|td|th|dt|dd|figcaption|section|article|header|footer)>/i',
+		"$0\n",
+		$html
+	);
+	$plain = wp_strip_all_tags( $html, false );
+	$plain = html_entity_decode( $plain, ENT_QUOTES | ENT_HTML5, 'UTF-8' );
+	return trim( $plain );
+}
+
+/**
+ * Normalize typographic quotes to ASCII equivalents for fallback comparison.
+ *
+ * @param string $text Input text.
+ * @return string
+ */
+function wp_mem_sharing_normalize_typography( $text ) {
+	return str_replace(
+		array( "\u{2018}", "\u{2019}", "\u{201C}", "\u{201D}" ),
+		array( "'", "'", '"', '"' ),
+		(string) $text
+	);
+}
+
+/**
+ * Find all occurrences of a quote using whitespace + typographic normalization,
+ * mapped back to exact character offsets in the original plain text.
+ *
+ * @param string $plain_text Current document plain text.
+ * @param string $quote      Quote text.
+ * @return array<int, array{start: int, end: int}>
+ */
+function wp_mem_sharing_find_normalized_matches( $plain_text, $quote ) {
+	$norm_quote = wp_mem_sharing_normalize_typography(
+		trim( (string) preg_replace( '/[\s\x{00A0}]+/u', ' ', $quote ) )
+	);
+	if ( '' === $norm_quote ) {
+		return array();
+	}
+
+	$chars = preg_split( '//u', $plain_text, -1, PREG_SPLIT_NO_EMPTY );
+	if ( ! is_array( $chars ) || empty( $chars ) ) {
+		return array();
+	}
+
+	$norm      = '';
+	$map_start = array();
+	$map_end   = array();
+	$count     = count( $chars );
+	$i         = 0;
+
+	while ( $i < $count ) {
+		if ( 1 === preg_match( '/^[\s\x{00A0}]$/u', $chars[ $i ] ) ) {
+			$start = $i;
+			while ( $i < $count && 1 === preg_match( '/^[\s\x{00A0}]$/u', $chars[ $i ] ) ) {
+				++$i;
+			}
+			$norm       .= ' ';
+			$map_start[] = $start;
+			$map_end[]   = $i;
+			continue;
+		}
+		$norm       .= wp_mem_sharing_normalize_typography( $chars[ $i ] );
+		$map_start[] = $i;
+		$map_end[]   = $i + 1;
+		++$i;
+	}
+
+	$matches    = array();
+	$quote_len  = wp_mem_sharing_mb_len( $norm_quote );
+	$norm_len   = wp_mem_sharing_mb_len( $norm );
+	$offset     = 0;
+
+	while ( $offset <= $norm_len - $quote_len ) {
+		$idx = wp_mem_sharing_mb_pos( $norm, $norm_quote, $offset );
+		if ( false === $idx ) {
+			break;
+		}
+		$matches[] = array(
+			'start' => $map_start[ $idx ],
+			'end'   => $map_end[ $idx + $quote_len - 1 ],
+		);
+		$offset    = $idx + 1;
+	}
+
+	return $matches;
+}
+
+/**
+ * Word-boundary-aware common suffix score for prefix context disambiguation.
+ *
+ * @param string $candidate     Candidate text preceding the quote.
+ * @param string $anchor_prefix Stored anchor prefix.
+ * @param int    $context_limit Context character limit.
+ * @return int
+ */
+function wp_mem_sharing_anchor_suffix_score( $candidate, $anchor_prefix, $context_limit = 64 ) {
+	$c_chars = preg_split( '//u', $candidate, -1, PREG_SPLIT_NO_EMPTY );
+	$a_chars = preg_split( '//u', $anchor_prefix, -1, PREG_SPLIT_NO_EMPTY );
+	if ( ! is_array( $c_chars ) || ! is_array( $a_chars ) ) {
+		return 0;
+	}
+
+	$c_len   = count( $c_chars );
+	$a_len   = count( $a_chars );
+	$max_len = min( $c_len, $a_len );
+	$len     = 0;
+
+	while ( $len < $max_len && $c_chars[ $c_len - 1 - $len ] === $a_chars[ $a_len - 1 - $len ] ) {
+		++$len;
+	}
+	if ( 0 === $len ) {
+		return 0;
+	}
+
+	$common            = implode( '', array_slice( $a_chars, $a_len - $len ) );
+	$first_is_word     = 1 === preg_match( '/^[\p{L}\p{N}_]$/u', $a_chars[ $a_len - $len ] );
+	$c_has_word_before = ( $c_len - $len > 0 ) && 1 === preg_match( '/^[\p{L}\p{N}_]$/u', $c_chars[ $c_len - $len - 1 ] );
+	$a_has_word_before = ( $a_len - $len > 0 ) && 1 === preg_match( '/^[\p{L}\p{N}_]$/u', $a_chars[ $a_len - $len - 1 ] );
+
+	if ( $first_is_word && $c_has_word_before && ( $a_has_word_before || $len < $context_limit ) ) {
+		$common = (string) preg_replace( '/^[\p{L}\p{N}_]+/u', '', $common );
+	}
+
+	return 1 === preg_match( '/\S/u', $common ) ? wp_mem_sharing_mb_len( $common ) : 0;
+}
+
+/**
+ * Word-boundary-aware common prefix score for suffix context disambiguation.
+ *
+ * @param string $candidate     Candidate text following the quote.
+ * @param string $anchor_suffix Stored anchor suffix.
+ * @param int    $context_limit Context character limit.
+ * @return int
+ */
+function wp_mem_sharing_anchor_prefix_score( $candidate, $anchor_suffix, $context_limit = 64 ) {
+	$c_chars = preg_split( '//u', $candidate, -1, PREG_SPLIT_NO_EMPTY );
+	$a_chars = preg_split( '//u', $anchor_suffix, -1, PREG_SPLIT_NO_EMPTY );
+	if ( ! is_array( $c_chars ) || ! is_array( $a_chars ) ) {
+		return 0;
+	}
+
+	$c_len   = count( $c_chars );
+	$a_len   = count( $a_chars );
+	$max_len = min( $c_len, $a_len );
+	$len     = 0;
+
+	while ( $len < $max_len && $c_chars[ $len ] === $a_chars[ $len ] ) {
+		++$len;
+	}
+	if ( 0 === $len ) {
+		return 0;
+	}
+
+	$common           = implode( '', array_slice( $a_chars, 0, $len ) );
+	$last_is_word     = 1 === preg_match( '/^[\p{L}\p{N}_]$/u', $a_chars[ $len - 1 ] );
+	$c_has_word_after = ( $c_len > $len ) && 1 === preg_match( '/^[\p{L}\p{N}_]$/u', $c_chars[ $len ] );
+	$a_has_word_after = ( $a_len > $len ) && 1 === preg_match( '/^[\p{L}\p{N}_]$/u', $a_chars[ $len ] );
+
+	if ( $last_is_word && $c_has_word_after && ( $a_has_word_after || $len < $context_limit ) ) {
+		$common = (string) preg_replace( '/[\p{L}\p{N}_]+$/u', '', $common );
+	}
+
+	return 1 === preg_match( '/\S/u', $common ) ? wp_mem_sharing_mb_len( $common ) : 0;
+}
+
+/**
+ * Recompute anchor status (exact offset, ambiguous, or orphaned) against current page text.
+ *
+ * @param array<string, mixed>|null $anchor     Stored anchor data.
+ * @param string                    $plain_text Block-separated page content text.
  * @return array<string, mixed>|null
  */
 function wp_mem_sharing_resolve_anchor( $anchor, $plain_text ) {
 	if ( ! is_array( $anchor ) || empty( $anchor['quote'] ) ) {
 		return null;
 	}
-	$quote = (string) $anchor['quote'];
-	$pos   = '' !== $quote ? strpos( $plain_text, $quote ) : false;
 
-	if ( false === $pos ) {
+	$quote = trim( (string) preg_replace( '/[\s\x{00A0}]+/u', ' ', (string) $anchor['quote'] ) );
+	if ( '' === $quote ) {
+		return null;
+	}
+
+	$block_id      = sanitize_text_field( (string) ( $anchor['blockId'] ?? '' ) );
+	$prefix        = wp_mem_sharing_sanitize_anchor_context( $anchor['prefix'] ?? '', 'prefix' );
+	$suffix        = wp_mem_sharing_sanitize_anchor_context( $anchor['suffix'] ?? '', 'suffix' );
+	$plain_text    = (string) $plain_text;
+	$context_limit = 64;
+
+	$matches   = array();
+	$quote_len = wp_mem_sharing_mb_len( $quote );
+	$text_len  = wp_mem_sharing_mb_len( $plain_text );
+	$offset    = 0;
+
+	while ( $offset <= $text_len - $quote_len ) {
+		$pos = wp_mem_sharing_mb_pos( $plain_text, $quote, $offset );
+		if ( false === $pos ) {
+			break;
+		}
+		$matches[] = array(
+			'start' => (int) $pos,
+			'end'   => (int) ( $pos + $quote_len ),
+		);
+		$offset    = $pos + 1;
+	}
+
+	if ( empty( $matches ) ) {
+		$matches = wp_mem_sharing_find_normalized_matches( $plain_text, $quote );
+	}
+
+	$match_count = count( $matches );
+	if ( 0 === $match_count ) {
 		return array(
-			'blockId'     => sanitize_text_field( (string) ( $anchor['blockId'] ?? '' ) ),
+			'blockId'     => $block_id,
 			'quote'       => $quote,
+			'prefix'      => $prefix,
+			'suffix'      => $suffix,
 			'startOffset' => null,
 			'endOffset'   => null,
 			'orphaned'    => true,
+			'ambiguous'   => false,
+			'matchCount'  => 0,
+		);
+	}
+
+	if ( 1 === $match_count ) {
+		return array(
+			'blockId'     => $block_id,
+			'quote'       => $quote,
+			'prefix'      => $prefix,
+			'suffix'      => $suffix,
+			'startOffset' => $matches[0]['start'],
+			'endOffset'   => $matches[0]['end'],
+			'orphaned'    => false,
+			'ambiguous'   => false,
+			'matchCount'  => 1,
+		);
+	}
+
+	$norm_prefix  = wp_mem_sharing_normalize_typography( $prefix );
+	$norm_suffix  = wp_mem_sharing_normalize_typography( $suffix );
+	$best_score   = 0;
+	$best_matches = array();
+
+	foreach ( $matches as $candidate ) {
+		$prefix_score = 0;
+		if ( '' !== $norm_prefix ) {
+			$win_start   = max( 0, $candidate['start'] - ( $context_limit * 2 ) );
+			$before      = wp_mem_sharing_mb_sub( $plain_text, $win_start, $candidate['start'] - $win_start );
+			$norm_before = wp_mem_sharing_normalize_typography(
+				wp_mem_sharing_sanitize_anchor_context( $before, 'prefix', $context_limit * 2 )
+			);
+			$prefix_score = wp_mem_sharing_anchor_suffix_score( $norm_before, $norm_prefix, $context_limit );
+			if ( ' ' !== substr( $norm_prefix, -1 ) && ' ' === substr( $norm_before, -1 ) ) {
+				$prefix_score = max(
+					$prefix_score,
+					wp_mem_sharing_anchor_suffix_score( rtrim( $norm_before, ' ' ), $norm_prefix, $context_limit )
+				);
+			}
+		}
+
+		$suffix_score = 0;
+		if ( '' !== $norm_suffix ) {
+			$after       = wp_mem_sharing_mb_sub( $plain_text, $candidate['end'], $context_limit * 2 );
+			$norm_after  = wp_mem_sharing_normalize_typography(
+				wp_mem_sharing_sanitize_anchor_context( $after, 'suffix', $context_limit * 2 )
+			);
+			$suffix_score = wp_mem_sharing_anchor_prefix_score( $norm_after, $norm_suffix, $context_limit );
+			if ( ' ' !== substr( $norm_suffix, 0, 1 ) && ' ' === substr( $norm_after, 0, 1 ) ) {
+				$suffix_score = max(
+					$suffix_score,
+					wp_mem_sharing_anchor_prefix_score( ltrim( $norm_after, ' ' ), $norm_suffix, $context_limit )
+				);
+			}
+		}
+
+		$score = $prefix_score + $suffix_score;
+		if ( $score > $best_score ) {
+			$best_score   = $score;
+			$best_matches = array( $candidate );
+		} elseif ( $score === $best_score && $score > 0 ) {
+			$best_matches[] = $candidate;
+		}
+	}
+
+	if ( $best_score > 0 && 1 === count( $best_matches ) ) {
+		return array(
+			'blockId'     => $block_id,
+			'quote'       => $quote,
+			'prefix'      => $prefix,
+			'suffix'      => $suffix,
+			'startOffset' => $best_matches[0]['start'],
+			'endOffset'   => $best_matches[0]['end'],
+			'orphaned'    => false,
+			'ambiguous'   => false,
+			'matchCount'  => $match_count,
 		);
 	}
 
 	return array(
-		'blockId'     => sanitize_text_field( (string) ( $anchor['blockId'] ?? '' ) ),
+		'blockId'     => $block_id,
 		'quote'       => $quote,
-		'startOffset' => (int) $pos,
-		'endOffset'   => (int) ( $pos + strlen( $quote ) ),
+		'prefix'      => $prefix,
+		'suffix'      => $suffix,
+		'startOffset' => null,
+		'endOffset'   => null,
 		'orphaned'    => false,
+		'ambiguous'   => true,
+		'matchCount'  => $match_count,
 	);
 }
 
@@ -1308,10 +2217,11 @@ function wp_mem_sharing_resolve_anchor( $anchor, $plain_text ) {
  * Removes sessions older than WP_MEM_SHARING_PRESENCE_TTL or belonging to users
  * who have lost edit access to this page.
  *
- * @param int $page_id Page ID.
+ * @param int      $page_id Page ID.
+ * @param int|null $now     Optional Unix timestamp override (defaults to current server time).
  * @return array<int, array<string, mixed>>
  */
-function wp_mem_sharing_get_active_presence( $page_id ) {
+function wp_mem_sharing_get_active_presence( $page_id, $now = null ) {
 	$page_id = absint( $page_id );
 	$key     = 'wp_mem_presence_' . $page_id;
 	$stored  = get_transient( $key );
@@ -1319,7 +2229,7 @@ function wp_mem_sharing_get_active_presence( $page_id ) {
 		return array();
 	}
 
-	$now     = time();
+	$now     = is_numeric( $now ) ? (int) $now : (int) apply_filters( 'wp_mem_presence_now', time(), $page_id );
 	$pruned  = array();
 	$changed = false;
 
@@ -1337,6 +2247,19 @@ function wp_mem_sharing_get_active_presence( $page_id ) {
 		if ( ! wp_mem_sharing_can( $page_id, 'edit', $uid ) ) {
 			$changed = true;
 			continue;
+		}
+		if ( 'editing' !== ( $session['mode'] ?? '' ) ) {
+			$needs_norm = 'viewing' !== ( $session['mode'] ?? '' )
+				|| '' !== (string) ( $session['blockId'] ?? '' )
+				|| '' !== (string) ( $session['blockLabel'] ?? '' )
+				|| null !== ( $session['selection'] ?? null );
+			$session['mode']       = 'viewing';
+			$session['blockId']    = '';
+			$session['blockLabel'] = '';
+			$session['selection']  = null;
+			if ( $needs_norm ) {
+				$changed = true;
+			}
 		}
 		$pruned[ $sid ] = $session;
 	}
@@ -1450,12 +2373,16 @@ function wp_mem_sharing_build_token_url( $page_id, $param, $token ) {
 /**
  * Format links for REST responses (never returns token_hash or raw secret).
  *
- * @param array<int, array<string, mixed>> $links Raw stored links.
+ * @param array<int, array<string, mixed>> $links    Raw stored links.
+ * @param int                              $page_id  Optional document ID for effective level and per-item actions.
+ * @param int                              $actor_id Optional acting user ID for per-item actions.
  * @return array<int, array<string, mixed>>
  */
-function wp_mem_sharing_format_links( $links ) {
-	$now = time();
-	$out = array();
+function wp_mem_sharing_format_links( $links, $page_id = 0, $actor_id = 0 ) {
+	$now      = time();
+	$out      = array();
+	$page_id  = absint( $page_id );
+	$actor_id = absint( $actor_id );
 	foreach ( $links as $link ) {
 		if ( ! is_array( $link ) || ! empty( $link['revoked_at'] ) ) {
 			continue;
@@ -1464,15 +2391,27 @@ function wp_mem_sharing_format_links( $links ) {
 		if ( $expires_at > 0 && $expires_at <= $now ) {
 			continue;
 		}
-		$creator = get_userdata( absint( $link['created_by'] ?? 0 ) );
-		$out[]   = array(
-			'id'          => (string) ( $link['id'] ?? '' ),
-			'level'       => wp_mem_sharing_normalize_level( $link['level'] ?? 'view' ),
-			'label'       => sanitize_text_field( (string) ( $link['label'] ?? '' ) ),
-			'tokenPrefix' => sanitize_text_field( (string) ( $link['token_prefix'] ?? '' ) ),
-			'createdBy'   => $creator ? $creator->display_name : '',
-			'createdAt'   => gmdate( 'c', absint( $link['created_at'] ?? $now ) ),
-			'expiresAt'   => $expires_at > 0 ? gmdate( 'c', $expires_at ) : null,
+		$record_page = $page_id > 0 ? $page_id : absint( $link['page_id'] ?? 0 );
+		$level       = wp_mem_sharing_normalize_level( $link['level'] ?? 'view' );
+		$effective   = $record_page > 0 ? wp_mem_sharing_effective_grant_level( $record_page, $level ) : $level;
+		$actions     = ( $record_page > 0 && $actor_id > 0 && function_exists( 'wp_mem_resharing_item_actions' ) )
+			? wp_mem_resharing_item_actions( $record_page, $actor_id, 'link', $link )
+			: array(
+				'canRevoke' => true,
+				'managedBy' => 'manager',
+				'reason'    => '',
+			);
+		$creator     = get_userdata( absint( $link['created_by'] ?? 0 ) );
+		$out[]       = array(
+			'id'             => (string) ( $link['id'] ?? '' ),
+			'level'          => $level,
+			'effectiveLevel' => '' !== $effective ? $effective : $level,
+			'label'          => sanitize_text_field( (string) ( $link['label'] ?? '' ) ),
+			'tokenPrefix'    => sanitize_text_field( (string) ( $link['token_prefix'] ?? '' ) ),
+			'createdBy'      => $creator ? $creator->display_name : '',
+			'createdAt'      => gmdate( 'c', absint( $link['created_at'] ?? $now ) ),
+			'expiresAt'      => $expires_at > 0 ? gmdate( 'c', $expires_at ) : null,
+			'actions'        => $actions,
 		);
 	}
 	return $out;
@@ -1481,12 +2420,16 @@ function wp_mem_sharing_format_links( $links ) {
 /**
  * Format invitations for REST responses (only active/pending or accepted, no secret hash).
  *
- * @param array<int, array<string, mixed>> $invites Raw stored invites.
+ * @param array<int, array<string, mixed>> $invites  Raw stored invites.
+ * @param int                              $page_id  Optional document ID for effective level and per-item actions.
+ * @param int                              $actor_id Optional acting user ID for per-item actions.
  * @return array<int, array<string, mixed>>
  */
-function wp_mem_sharing_format_invites( $invites ) {
-	$now = time();
-	$out = array();
+function wp_mem_sharing_format_invites( $invites, $page_id = 0, $actor_id = 0 ) {
+	$now      = time();
+	$out      = array();
+	$page_id  = absint( $page_id );
+	$actor_id = absint( $actor_id );
 	foreach ( $invites as $invite ) {
 		if ( ! is_array( $invite ) || ! empty( $invite['revoked_at'] ) ) {
 			continue;
@@ -1499,15 +2442,27 @@ function wp_mem_sharing_format_invites( $invites ) {
 		if ( 'revoked' === $status ) {
 			continue;
 		}
-		$inviter = get_userdata( absint( $invite['invited_by'] ?? 0 ) );
-		$out[]   = array(
-			'id'        => (string) ( $invite['id'] ?? '' ),
-			'email'     => sanitize_email( (string) ( $invite['email'] ?? '' ) ),
-			'level'     => wp_mem_sharing_normalize_level( $invite['level'] ?? 'view' ),
-			'status'    => $status,
-			'invitedBy' => $inviter ? $inviter->display_name : '',
-			'createdAt' => gmdate( 'c', absint( $invite['created_at'] ?? $now ) ),
-			'expiresAt' => $expires_at > 0 ? gmdate( 'c', $expires_at ) : null,
+		$record_page = $page_id > 0 ? $page_id : absint( $invite['page_id'] ?? 0 );
+		$level       = wp_mem_sharing_normalize_level( $invite['level'] ?? 'view' );
+		$effective   = $record_page > 0 ? wp_mem_sharing_effective_grant_level( $record_page, $level ) : $level;
+		$actions     = ( $record_page > 0 && $actor_id > 0 && function_exists( 'wp_mem_resharing_item_actions' ) )
+			? wp_mem_resharing_item_actions( $record_page, $actor_id, 'invite', $invite )
+			: array(
+				'canRevoke' => true,
+				'managedBy' => 'manager',
+				'reason'    => '',
+			);
+		$inviter     = get_userdata( absint( $invite['invited_by'] ?? 0 ) );
+		$out[]       = array(
+			'id'             => (string) ( $invite['id'] ?? '' ),
+			'email'          => sanitize_email( (string) ( $invite['email'] ?? '' ) ),
+			'level'          => $level,
+			'effectiveLevel' => '' !== $effective ? $effective : $level,
+			'status'         => $status,
+			'invitedBy'      => $inviter ? $inviter->display_name : '',
+			'createdAt'      => gmdate( 'c', absint( $invite['created_at'] ?? $now ) ),
+			'expiresAt'      => $expires_at > 0 ? gmdate( 'c', $expires_at ) : null,
+			'actions'        => $actions,
 		);
 	}
 	return $out;
@@ -1516,12 +2471,16 @@ function wp_mem_sharing_format_invites( $invites ) {
 /**
  * Format active page-scoped grants for REST responses.
  *
- * @param array<int, array<string, mixed>> $grants Raw stored grants.
+ * @param array<int, array<string, mixed>> $grants   Raw stored grants.
+ * @param int                              $page_id  Optional document ID for effective level and per-item actions.
+ * @param int                              $actor_id Optional acting user ID for per-item actions.
  * @return array<int, array<string, mixed>>
  */
-function wp_mem_sharing_format_grants( $grants ) {
-	$now = time();
-	$out = array();
+function wp_mem_sharing_format_grants( $grants, $page_id = 0, $actor_id = 0 ) {
+	$now      = time();
+	$out      = array();
+	$page_id  = absint( $page_id );
+	$actor_id = absint( $actor_id );
 	foreach ( $grants as $grant ) {
 		if ( ! is_array( $grant ) || ! empty( $grant['revoked_at'] ) ) {
 			continue;
@@ -1530,19 +2489,39 @@ function wp_mem_sharing_format_grants( $grants ) {
 		if ( $expires_at > 0 && $expires_at <= $now ) {
 			continue;
 		}
-		$uid   = absint( $grant['user_id'] ?? 0 );
-		$user  = $uid > 0 ? get_userdata( $uid ) : false;
-		$out[] = array(
-			'id'        => (string) ( $grant['id'] ?? '' ),
-			'userId'    => $uid,
-			'name'      => $user ? $user->display_name : sanitize_email( (string) ( $grant['email'] ?? '' ) ),
-			'email'     => $user ? $user->user_email : sanitize_email( (string) ( $grant['email'] ?? '' ) ),
-			'level'     => wp_mem_sharing_normalize_level( $grant['level'] ?? 'view' ),
-			'source'    => sanitize_key( (string) ( $grant['source'] ?? 'direct' ) ),
-			'grantedAt' => gmdate( 'c', absint( $grant['granted_at'] ?? $now ) ),
+		$record_page = $page_id > 0 ? $page_id : absint( $grant['page_id'] ?? 0 );
+		$level       = wp_mem_sharing_normalize_level( $grant['level'] ?? 'view' );
+		$effective   = $record_page > 0 ? wp_mem_sharing_effective_grant_level( $record_page, $level ) : $level;
+		$actions     = ( $record_page > 0 && $actor_id > 0 && function_exists( 'wp_mem_resharing_item_actions' ) )
+			? wp_mem_resharing_item_actions( $record_page, $actor_id, 'grant', $grant )
+			: array(
+				'canRevoke'     => true,
+				'canUpdate'     => true,
+				'allowedLevels' => array( 'view', 'comment', 'edit' ),
+				'managedBy'     => 'manager',
+				'reason'        => '',
+			);
+		$uid         = absint( $grant['user_id'] ?? 0 );
+		$user        = $uid > 0 ? get_userdata( $uid ) : false;
+		$out[]       = array(
+			'id'             => (string) ( $grant['id'] ?? '' ),
+			'userId'         => $uid,
+			'name'           => $user ? $user->display_name : sanitize_email( (string) ( $grant['email'] ?? '' ) ),
+			'email'          => $user ? $user->user_email : sanitize_email( (string) ( $grant['email'] ?? '' ) ),
+			'level'          => $level,
+			'effectiveLevel' => '' !== $effective ? $effective : $level,
+			'source'         => sanitize_key( (string) ( $grant['source'] ?? 'direct' ) ),
+			'grantedAt'      => gmdate( 'c', absint( $grant['granted_at'] ?? $now ) ),
+			'actions'        => $actions,
 		);
 	}
 	return $out;
+}
+
+/** Search and discussion must agree on core notes, legacy notes and restored private comments. */
+function wp_mem_sharing_comment_is_private( $comment ) {
+	return in_array( (string) $comment->comment_type, array( 'note', 'reaction', 'wp_mem_note', 'wp_mem_editorial_note', 'editorial_note' ), true )
+		|| (bool) get_comment_meta( $comment->comment_ID, '_wp_mem_private', true );
 }
 
 /**
@@ -1563,11 +2542,14 @@ function wp_mem_sharing_get_threaded_comments( $page_id, $user_id ) {
 		)
 	);
 
-	$by_id = array();
-	$roots = array();
+	$by_id    = array();
+	$can_edit = wp_mem_sharing_can( $page_id, 'edit', $user_id );
 
 	foreach ( $raw_comments as $comment ) {
 		if ( ! ( $comment instanceof WP_Comment ) ) {
+			continue;
+		}
+		if ( ! $can_edit && wp_mem_sharing_comment_is_private( $comment ) ) {
 			continue;
 		}
 		$stored_mentions = get_comment_meta( (int) $comment->comment_ID, '_wp_mem_mentions', true );
@@ -1585,18 +2567,31 @@ function wp_mem_sharing_get_threaded_comments( $page_id, $user_id ) {
 		$by_id[ $node['id'] ] = $node;
 	}
 
+	$children = array();
+	$roots    = array();
+
 	foreach ( $by_id as $cid => $node ) {
 		$parent_id = $node['parentId'];
 		if ( $parent_id > 0 && isset( $by_id[ $parent_id ] ) ) {
-			$by_id[ $parent_id ]['replies'][] = $node;
+			$children[ $parent_id ][] = $cid;
 		} else {
 			$roots[] = $cid;
 		}
 	}
 
+	$build = static function ( $cid ) use ( &$build, &$by_id, &$children ) {
+		$node = $by_id[ $cid ];
+		if ( ! empty( $children[ $cid ] ) ) {
+			foreach ( $children[ $cid ] as $child_id ) {
+				$node['replies'][] = $build( $child_id );
+			}
+		}
+		return $node;
+	};
+
 	$tree = array();
 	foreach ( $roots as $root_id ) {
-		$tree[] = $by_id[ $root_id ];
+		$tree[] = $build( $root_id );
 	}
 	return $tree;
 }
@@ -1612,9 +2607,15 @@ function wp_mem_sharing_format_notes_for_editor( $post, $user_id ) {
 	if ( ! wp_mem_sharing_can( $post->ID, 'edit', $user_id ) ) {
 		return array();
 	}
-	$plain_text = wp_strip_all_tags( (string) $post->post_content );
-	$raw_notes  = wp_mem_sharing_get_editorial_notes( $post->ID );
-	$formatted  = array();
+	$raw_notes = wp_mem_sharing_get_editorial_notes( $post->ID );
+	if ( empty( $raw_notes ) ) {
+		return array();
+	}
+	$plain_text   = wp_mem_sharing_extract_plain_text( $post, $user_id );
+	$core_markers = function_exists( 'wp_mem_core_notes_extract_markers' )
+		? wp_mem_core_notes_extract_markers( (string) $post->post_content )
+		: array();
+	$formatted    = array();
 
 	foreach ( $raw_notes as $note ) {
 		if ( ! is_array( $note ) ) {
@@ -1639,6 +2640,9 @@ function wp_mem_sharing_format_notes_for_editor( $post, $user_id ) {
 		$resolved_by   = absint( $note['resolved_by'] ?? 0 );
 		$resolver      = $resolved_by > 0 ? get_userdata( $resolved_by ) : false;
 		$note_mentions = is_array( $note['mentions'] ?? null ) ? $note['mentions'] : array();
+		$anchor        = ! empty( $note['core_comment_id'] ) && function_exists( 'wp_mem_core_notes_resolve_anchor' )
+			? wp_mem_core_notes_resolve_anchor( (int) $note['core_comment_id'], $post, $core_markers, $plain_text )
+			: wp_mem_sharing_resolve_anchor( is_array( $note['anchor'] ?? null ) ? $note['anchor'] : null, $plain_text );
 
 		$formatted[] = array(
 			'id'         => (string) ( $note['id'] ?? '' ),
@@ -1648,7 +2652,7 @@ function wp_mem_sharing_format_notes_for_editor( $post, $user_id ) {
 			'status'     => ( 'resolved' === ( $note['status'] ?? 'open' ) ) ? 'resolved' : 'open',
 			'resolvedBy' => $resolver ? $resolver->display_name : '',
 			'resolvedAt' => ! empty( $note['resolved_at'] ) ? gmdate( 'c', absint( $note['resolved_at'] ) ) : null,
-			'anchor'     => wp_mem_sharing_resolve_anchor( is_array( $note['anchor'] ?? null ) ? $note['anchor'] : null, $plain_text ),
+			'anchor'     => $anchor,
 			'mentions'   => wp_mem_sharing_resolve_mentions_for_viewer( $note_mentions, $user_id ),
 			'replies'    => $replies,
 			'createdAt'  => gmdate( 'c', absint( $note['created_at'] ?? time() ) ),
@@ -1928,12 +2932,15 @@ function wp_mem_sharing_rest_get_page( WP_REST_Request $request ) {
 		return wp_mem_sharing_forbidden();
 	}
 
-	$post   = wp_mem_sharing_get_valid_page( $page_id );
+	$post   = function_exists( 'wp_mem_permissions_get_object' )
+		? wp_mem_permissions_get_object( $page_id )
+		: wp_mem_sharing_get_valid_page( $page_id );
+	$is_db  = ( $post instanceof WP_Post ) && 'wp_mem_db' === $post->post_type;
 	$matrix = wp_mem_sharing_access_matrix( $page_id, $user_id );
 	$access = $matrix['access'];
 
-	$comment_count = (int) wp_count_comments( $page_id )->approved;
-	$notes         = $access['edit'] ? wp_mem_sharing_get_editorial_notes( $page_id ) : array();
+	$comment_count = $is_db ? 0 : (int) wp_count_comments( $page_id )->approved;
+	$notes         = ( ! $is_db && $access['edit'] ) ? wp_mem_sharing_get_editorial_notes( $page_id ) : array();
 	$open_notes    = 0;
 	$resolved_notes = 0;
 	foreach ( $notes as $note ) {
@@ -1944,8 +2951,8 @@ function wp_mem_sharing_rest_get_page( WP_REST_Request $request ) {
 		}
 	}
 
-	$presence = $access['edit'] ? wp_mem_sharing_get_active_presence( $page_id ) : array();
-	$lock     = $access['edit'] ? wp_mem_sharing_get_post_lock( $page_id ) : array(
+	$presence = ( ! $is_db && $access['edit'] ) ? wp_mem_sharing_get_active_presence( $page_id ) : array();
+	$lock     = ( ! $is_db && $access['edit'] ) ? wp_mem_sharing_get_post_lock( $page_id ) : array(
 		'locked'   => false,
 		'userId'   => 0,
 		'userName' => '',
@@ -1954,6 +2961,16 @@ function wp_mem_sharing_rest_get_page( WP_REST_Request $request ) {
 	$last_editor_id = absint( get_post_meta( $page_id, '_edit_last', true ) ?: $post->post_author );
 	$last_editor    = $last_editor_id > 0 ? get_userdata( $last_editor_id ) : false;
 
+	$visible_links   = function_exists( 'wp_mem_resharing_filter_items_for_actor' )
+		? wp_mem_resharing_filter_items_for_actor( $post, $user_id, wp_mem_sharing_get_links( $page_id ), 'created_by' )
+		: ( $access['share'] ? wp_mem_sharing_get_links( $page_id ) : array() );
+	$visible_invites = function_exists( 'wp_mem_resharing_filter_items_for_actor' )
+		? wp_mem_resharing_filter_items_for_actor( $post, $user_id, wp_mem_sharing_get_invites( $page_id ), 'invited_by' )
+		: ( $access['share'] ? wp_mem_sharing_get_invites( $page_id ) : array() );
+	$visible_grants  = function_exists( 'wp_mem_resharing_filter_items_for_actor' )
+		? wp_mem_resharing_filter_items_for_actor( $post, $user_id, wp_mem_sharing_get_grants( $page_id ), 'granted_by' )
+		: ( $access['share'] ? wp_mem_sharing_get_grants( $page_id ) : array() );
+
 	return rest_ensure_response(
 		array(
 			'page'         => array(
@@ -1961,15 +2978,17 @@ function wp_mem_sharing_rest_get_page( WP_REST_Request $request ) {
 				'postType'          => $post->post_type,
 				'title'             => '' !== trim( $post->post_title ) ? $post->post_title : __( 'Untitled page', 'wp-mem' ),
 				'status'            => (string) $post->post_status,
-				'liveEditing'       => $access['edit'] && is_file( WP_MEM_DIR . 'src/collaboration/61.mjs' ),
-				'commentsOpen'      => (bool) comments_open( $post->ID ),
+				'liveEditing'       => ! $is_db && $access['edit'] && function_exists( 'wp_mem_live_session' ),
+				'commentsOpen'      => ! $is_db && (bool) comments_open( $post->ID ),
 				'revision'          => wp_mem_sharing_get_revision( $post->ID ),
 				'updatedAt'         => gmdate( 'c', strtotime( $post->post_modified_gmt . ' UTC' ) ?: time() ),
 				'updatedBy'         => $last_editor ? $last_editor->display_name : '',
 				'passwordProtected' => ! empty( $post->post_password ),
 			),
+			'level'        => $matrix['level'],
 			'access'       => $access,
 			'controls'     => $matrix['controls'],
+			'resharing'    => function_exists( 'wp_mem_resharing_get_summary' ) ? wp_mem_resharing_get_summary( $post, $user_id ) : array(),
 			'counts'       => array(
 				'comments'            => $comment_count,
 				'openNotes'           => $open_notes,
@@ -1977,11 +2996,12 @@ function wp_mem_sharing_rest_get_page( WP_REST_Request $request ) {
 				'activeCollaborators' => count( $presence ),
 			),
 			'presence'     => $presence,
+			'serverTime'   => (int) apply_filters( 'wp_mem_presence_now', time(), $page_id ),
 			'lock'         => $lock,
 			'nativeCollab' => wp_mem_sharing_native_collab_info(),
-			'links'        => $access['share'] ? wp_mem_sharing_format_links( wp_mem_sharing_get_links( $page_id ) ) : array(),
-			'invites'      => $access['share'] ? wp_mem_sharing_format_invites( wp_mem_sharing_get_invites( $page_id ) ) : array(),
-			'grants'       => $access['share'] ? wp_mem_sharing_format_grants( wp_mem_sharing_get_grants( $page_id ) ) : array(),
+			'links'        => $access['share'] ? wp_mem_sharing_format_links( $visible_links, $page_id, $user_id ) : array(),
+			'invites'      => $access['share'] ? wp_mem_sharing_format_invites( $visible_invites, $page_id, $user_id ) : array(),
+			'grants'       => $access['share'] ? wp_mem_sharing_format_grants( $visible_grants, $page_id, $user_id ) : array(),
 		)
 	);
 }
@@ -1997,12 +3017,24 @@ function wp_mem_sharing_rest_create_link( WP_REST_Request $request ) {
 	$user_id = get_current_user_id();
 
 	if ( ! wp_mem_sharing_can( $page_id, 'share', $user_id ) ) {
-		return wp_mem_sharing_forbidden( __( 'Only authorized page editors can manage sharing links.', 'wp-mem' ) );
+		return wp_mem_sharing_forbidden( __( 'You do not have permission to create sharing links for this page.', 'wp-mem' ) );
 	}
 
 	$level = wp_mem_sharing_normalize_level( $request->get_param( 'level' ) );
 	if ( '' === $level ) {
 		return new WP_Error( 'wp_mem_invalid_level', __( 'Choose view, comment, or edit access.', 'wp-mem' ), array( 'status' => 400 ) );
+	}
+	if ( function_exists( 'wp_mem_resharing_authorize_mutation' ) ) {
+		$auth = wp_mem_resharing_authorize_mutation( $page_id, $user_id, 'create_link', array( 'level' => $level ) );
+		if ( is_wp_error( $auth ) ) {
+			return $auth;
+		}
+	}
+
+	$enable_comments = wp_mem_sharing_parse_enable_comments( $request );
+	$comment_check   = wp_mem_sharing_enforce_comment_setting( $page_id, $level, $user_id, $enable_comments );
+	if ( is_wp_error( $comment_check ) ) {
+		return $comment_check;
 	}
 
 	$label           = sanitize_text_field( (string) $request->get_param( 'label' ) );
@@ -2029,13 +3061,17 @@ function wp_mem_sharing_rest_create_link( WP_REST_Request $request ) {
 	$links[] = $record;
 	wp_mem_sharing_save_links( $page_id, $links );
 
-	$formatted = wp_mem_sharing_format_links( array( $record ) );
+	$formatted     = wp_mem_sharing_format_links( array( $record ), $page_id, $user_id );
+	$visible_links = function_exists( 'wp_mem_resharing_filter_items_for_actor' )
+		? wp_mem_resharing_filter_items_for_actor( $page_id, $user_id, $links, 'created_by' )
+		: $links;
 
 	return rest_ensure_response(
 		array(
-			'link'  => $formatted[0],
-			'url'   => wp_mem_sharing_build_token_url( $page_id, 'wp_mem_share', $raw_token ),
-			'links' => wp_mem_sharing_format_links( $links ),
+			'link'         => $formatted[0],
+			'url'          => wp_mem_sharing_build_token_url( $page_id, 'wp_mem_share', $raw_token ),
+			'links'        => wp_mem_sharing_format_links( $visible_links, $page_id, $user_id ),
+			'commentsOpen' => wp_mem_sharing_comments_open( $page_id ),
 		)
 	);
 }
@@ -2055,23 +3091,30 @@ function wp_mem_sharing_rest_revoke_link( WP_REST_Request $request ) {
 		return wp_mem_sharing_forbidden();
 	}
 
-	$links = wp_mem_sharing_get_links( $page_id );
-	$found = false;
-	$now   = time();
+	$links       = wp_mem_sharing_get_links( $page_id );
+	$found_index = -1;
+	$now         = time();
 
-	foreach ( $links as &$link ) {
+	foreach ( $links as $idx => $link ) {
 		if ( is_array( $link ) && (string) ( $link['id'] ?? '' ) === $link_id ) {
-			$link['revoked_at'] = $now;
-			$link['revoked_by'] = $user_id;
-			$found              = true;
+			$found_index = $idx;
 			break;
 		}
 	}
-	unset( $link );
 
-	if ( ! $found ) {
+	if ( $found_index < 0 ) {
 		return new WP_Error( 'wp_mem_not_found', __( 'Share link not found.', 'wp-mem' ), array( 'status' => 404 ) );
 	}
+
+	if ( function_exists( 'wp_mem_resharing_authorize_mutation' ) ) {
+		$auth = wp_mem_resharing_authorize_mutation( $page_id, $user_id, 'revoke_link', array( 'record' => $links[ $found_index ] ) );
+		if ( is_wp_error( $auth ) ) {
+			return $auth;
+		}
+	}
+
+	$links[ $found_index ]['revoked_at'] = $now;
+	$links[ $found_index ]['revoked_by'] = $user_id;
 
 	wp_mem_sharing_save_links( $page_id, $links );
 
@@ -2102,11 +3145,18 @@ function wp_mem_sharing_rest_revoke_link( WP_REST_Request $request ) {
 		}
 	}
 
+	$visible_links  = function_exists( 'wp_mem_resharing_filter_items_for_actor' )
+		? wp_mem_resharing_filter_items_for_actor( $page_id, $user_id, $links, 'created_by' )
+		: $links;
+	$visible_grants = function_exists( 'wp_mem_resharing_filter_items_for_actor' )
+		? wp_mem_resharing_filter_items_for_actor( $page_id, $user_id, $grants, 'granted_by' )
+		: $grants;
+
 	return rest_ensure_response(
 		array(
 			'revoked' => true,
-			'links'   => wp_mem_sharing_format_links( $links ),
-			'grants'  => wp_mem_sharing_format_grants( $grants ),
+			'links'   => wp_mem_sharing_format_links( $visible_links, $page_id, $user_id ),
+			'grants'  => wp_mem_sharing_format_grants( $visible_grants, $page_id, $user_id ),
 		)
 	);
 }
@@ -2122,10 +3172,12 @@ function wp_mem_sharing_rest_create_invite( WP_REST_Request $request ) {
 	$user_id = get_current_user_id();
 
 	if ( ! wp_mem_sharing_can( $page_id, 'share', $user_id ) ) {
-		return wp_mem_sharing_forbidden( __( 'Only authorized page editors can invite collaborators.', 'wp-mem' ) );
+		return wp_mem_sharing_forbidden( __( 'You do not have permission to invite collaborators to this page.', 'wp-mem' ) );
 	}
 
-	$post  = wp_mem_sharing_get_valid_page( $page_id );
+	$post  = function_exists( 'wp_mem_permissions_get_object' )
+		? wp_mem_permissions_get_object( $page_id )
+		: wp_mem_sharing_get_valid_page( $page_id );
 	$email = strtolower( sanitize_email( (string) $request->get_param( 'email' ) ) );
 	if ( '' === $email || ! is_email( $email ) ) {
 		return new WP_Error( 'wp_mem_invalid_email', __( 'Enter a valid email address.', 'wp-mem' ), array( 'status' => 400 ) );
@@ -2134,6 +3186,29 @@ function wp_mem_sharing_rest_create_invite( WP_REST_Request $request ) {
 	$level = wp_mem_sharing_normalize_level( $request->get_param( 'level' ) );
 	if ( '' === $level ) {
 		return new WP_Error( 'wp_mem_invalid_level', __( 'Choose view, comment, or edit access.', 'wp-mem' ), array( 'status' => 400 ) );
+	}
+	if ( ( $post instanceof WP_Post ) && 'wp_mem_db' === $post->post_type && 'comment' === $level ) {
+		return new WP_Error( 'wp_mem_invalid_level', __( 'Databases support view or edit access.', 'wp-mem' ), array( 'status' => 400 ) );
+	}
+	if ( function_exists( 'wp_mem_resharing_authorize_mutation' ) ) {
+		$auth = wp_mem_resharing_authorize_mutation(
+			$page_id,
+			$user_id,
+			'create_invite',
+			array(
+				'level' => $level,
+				'email' => $email,
+			)
+		);
+		if ( is_wp_error( $auth ) ) {
+			return $auth;
+		}
+	}
+
+	$enable_comments = wp_mem_sharing_parse_enable_comments( $request );
+	$comment_check   = wp_mem_sharing_enforce_comment_setting( $page_id, $level, $user_id, $enable_comments );
+	if ( is_wp_error( $comment_check ) ) {
+		return $comment_check;
 	}
 
 	$expires_in_days = absint( $request->get_param( 'expires_in_days' ) );
@@ -2180,10 +3255,13 @@ function wp_mem_sharing_rest_create_invite( WP_REST_Request $request ) {
 	$existing_user = get_user_by( 'email', $email );
 	$actor         = get_userdata( $user_id );
 	$actor_name    = $actor ? $actor->display_name : __( 'A collaborator', 'wp-mem' );
-	$page_title    = '' !== trim( $post->post_title ) ? $post->post_title : __( 'Untitled page', 'wp-mem' );
+	$is_db      = ( $post instanceof WP_Post ) && 'wp_mem_db' === $post->post_type;
+	$page_title = '' !== trim( $post->post_title ) ? $post->post_title : ( $is_db ? __( 'Untitled database', 'wp-mem' ) : __( 'Untitled page', 'wp-mem' ) );
 
 	$subject = sprintf(
-		__( '[%1$s] %2$s invited you to collaborate on a page', 'wp-mem' ),
+		$is_db
+			? __( '[%1$s] %2$s invited you to collaborate on a database', 'wp-mem' )
+			: __( '[%1$s] %2$s invited you to collaborate on a page', 'wp-mem' ),
 		wp_specialchars_decode( get_bloginfo( 'name' ), ENT_QUOTES ),
 		$actor_name
 	);
@@ -2198,13 +3276,17 @@ function wp_mem_sharing_rest_create_invite( WP_REST_Request $request ) {
 		'invite'
 	);
 
-	$formatted = wp_mem_sharing_format_invites( array( $record ) );
+	$formatted       = wp_mem_sharing_format_invites( array( $record ), $page_id, $user_id );
+	$visible_invites = function_exists( 'wp_mem_resharing_filter_items_for_actor' )
+		? wp_mem_resharing_filter_items_for_actor( $page_id, $user_id, $invites, 'invited_by' )
+		: $invites;
 
 	return rest_ensure_response(
 		array(
-			'invite'  => $formatted[0],
-			'url'     => $invite_url,
-			'invites' => wp_mem_sharing_format_invites( $invites ),
+			'invite'       => $formatted[0],
+			'url'          => $invite_url,
+			'invites'      => wp_mem_sharing_format_invites( $visible_invites, $page_id, $user_id ),
+			'commentsOpen' => wp_mem_sharing_comments_open( $page_id ),
 		)
 	);
 }
@@ -2226,25 +3308,32 @@ function wp_mem_sharing_rest_revoke_invite( WP_REST_Request $request ) {
 		return wp_mem_sharing_forbidden();
 	}
 
-	$invites    = wp_mem_sharing_get_invites( $page_id );
-	$found      = false;
-	$token_hash = '';
-	$now        = time();
+	$invites     = wp_mem_sharing_get_invites( $page_id );
+	$found_index = -1;
+	$token_hash  = '';
+	$now         = time();
 
-	foreach ( $invites as &$invite ) {
+	foreach ( $invites as $idx => $invite ) {
 		if ( is_array( $invite ) && (string) ( $invite['id'] ?? '' ) === $invite_id ) {
-			$invite['status']     = 'revoked';
-			$invite['revoked_at'] = $now;
-			$token_hash           = (string) ( $invite['token_hash'] ?? '' );
-			$found                = true;
+			$found_index = $idx;
 			break;
 		}
 	}
-	unset( $invite );
 
-	if ( ! $found ) {
+	if ( $found_index < 0 ) {
 		return new WP_Error( 'wp_mem_not_found', __( 'Invitation not found.', 'wp-mem' ), array( 'status' => 404 ) );
 	}
+
+	if ( function_exists( 'wp_mem_resharing_authorize_mutation' ) ) {
+		$auth = wp_mem_resharing_authorize_mutation( $page_id, $user_id, 'revoke_invite', array( 'record' => $invites[ $found_index ] ) );
+		if ( is_wp_error( $auth ) ) {
+			return $auth;
+		}
+	}
+
+	$invites[ $found_index ]['status']     = 'revoked';
+	$invites[ $found_index ]['revoked_at'] = $now;
+	$token_hash                            = (string) ( $invites[ $found_index ]['token_hash'] ?? '' );
 
 	wp_mem_sharing_save_invites( $page_id, $invites );
 
@@ -2283,11 +3372,18 @@ function wp_mem_sharing_rest_revoke_invite( WP_REST_Request $request ) {
 		}
 	}
 
+	$visible_invites = function_exists( 'wp_mem_resharing_filter_items_for_actor' )
+		? wp_mem_resharing_filter_items_for_actor( $page_id, $user_id, $invites, 'invited_by' )
+		: $invites;
+	$visible_grants  = function_exists( 'wp_mem_resharing_filter_items_for_actor' )
+		? wp_mem_resharing_filter_items_for_actor( $page_id, $user_id, $grants, 'granted_by' )
+		: $grants;
+
 	return rest_ensure_response(
 		array(
 			'revoked' => true,
-			'invites' => wp_mem_sharing_format_invites( $invites ),
-			'grants'  => wp_mem_sharing_format_grants( $grants ),
+			'invites' => wp_mem_sharing_format_invites( $visible_invites, $page_id, $user_id ),
+			'grants'  => wp_mem_sharing_format_grants( $visible_grants, $page_id, $user_id ),
 		)
 	);
 }
@@ -2312,6 +3408,12 @@ function wp_mem_sharing_rest_create_grant( WP_REST_Request $request ) {
 	if ( '' === $level ) {
 		return new WP_Error( 'wp_mem_invalid_level', __( 'Choose view, comment, or edit access.', 'wp-mem' ), array( 'status' => 400 ) );
 	}
+	if ( function_exists( 'wp_mem_resharing_authorize_mutation' ) ) {
+		$auth = wp_mem_resharing_authorize_mutation( $page_id, $user_id, 'create_grant', array( 'level' => $level ) );
+		if ( is_wp_error( $auth ) ) {
+			return $auth;
+		}
+	}
 
 	$target_user = false;
 	$target_id   = absint( $request->get_param( 'user_id' ) );
@@ -2326,22 +3428,54 @@ function wp_mem_sharing_rest_create_grant( WP_REST_Request $request ) {
 		return new WP_Error( 'wp_mem_user_not_found', __( 'No matching site account found. Send an email invitation instead.', 'wp-mem' ), array( 'status' => 404 ) );
 	}
 
-	$grants  = wp_mem_sharing_get_grants( $page_id );
-	$now     = time();
-	$updated = false;
+	$grants         = wp_mem_sharing_get_grants( $page_id );
+	$now            = time();
+	$existing_index = -1;
 
-	foreach ( $grants as &$grant ) {
-		if ( is_array( $grant ) && absint( $grant['user_id'] ?? 0 ) === (int) $target_user->ID && empty( $grant['revoked_at'] ) ) {
-			$grant['level']      = $level;
-			$grant['granted_by'] = $user_id;
-			$grant['granted_at'] = $now;
-			$updated             = true;
-			break;
+	foreach ( $grants as $idx => $grant ) {
+		if ( ! is_array( $grant ) || absint( $grant['user_id'] ?? 0 ) !== (int) $target_user->ID || ! empty( $grant['revoked_at'] ) ) {
+			continue;
+		}
+		if (
+			'direct' !== (string) ( $grant['source'] ?? 'direct' )
+			|| '' !== (string) ( $grant['link_id'] ?? '' )
+			|| '' !== (string) ( $grant['invite_id'] ?? '' )
+		) {
+			continue;
+		}
+		$expires_at = absint( $grant['expires_at'] ?? 0 );
+		if ( $expires_at > 0 && $expires_at <= $now ) {
+			continue;
+		}
+		$existing_index = $idx;
+		break;
+	}
+
+	if ( function_exists( 'wp_mem_resharing_authorize_mutation' ) ) {
+		$context = array(
+			'level'          => $level,
+			'target_user_id' => (int) $target_user->ID,
+		);
+		if ( $existing_index >= 0 ) {
+			$context['record'] = $grants[ $existing_index ];
+		}
+		$auth = wp_mem_resharing_authorize_mutation( $page_id, $user_id, 'create_grant', $context );
+		if ( is_wp_error( $auth ) ) {
+			return $auth;
 		}
 	}
-	unset( $grant );
 
-	if ( ! $updated ) {
+	$enable_comments = wp_mem_sharing_parse_enable_comments( $request );
+	$comment_check   = wp_mem_sharing_enforce_comment_setting( $page_id, $level, $user_id, $enable_comments );
+	if ( is_wp_error( $comment_check ) ) {
+		return $comment_check;
+	}
+
+	if ( $existing_index >= 0 ) {
+		$grants[ $existing_index ]['level']      = $level;
+		$grants[ $existing_index ]['granted_by'] = $user_id;
+		$grants[ $existing_index ]['granted_at'] = $now;
+	} else {
 		$grants[] = array(
 			'id'         => wp_mem_sharing_generate_id( 'grt' ),
 			'page_id'    => $page_id,
@@ -2361,13 +3495,18 @@ function wp_mem_sharing_rest_create_grant( WP_REST_Request $request ) {
 	wp_mem_sharing_save_grants( $page_id, $grants );
 	wp_mem_sharing_update_user_shared_index( $target_user->ID, $page_id, true );
 
-	if ( 'edit' !== $level ) {
+	if ( ! wp_mem_sharing_can( $page_id, 'edit', $target_user->ID ) ) {
 		wp_mem_sharing_remove_presence( $page_id, $target_user->ID );
 	}
 
+	$visible_grants = function_exists( 'wp_mem_resharing_filter_items_for_actor' )
+		? wp_mem_resharing_filter_items_for_actor( $page_id, $user_id, $grants, 'granted_by' )
+		: $grants;
+
 	return rest_ensure_response(
 		array(
-			'grants' => wp_mem_sharing_format_grants( $grants ),
+			'grants'       => wp_mem_sharing_format_grants( $visible_grants, $page_id, $user_id ),
+			'commentsOpen' => wp_mem_sharing_comments_open( $page_id ),
 		)
 	);
 }
@@ -2391,33 +3530,71 @@ function wp_mem_sharing_rest_update_grant( WP_REST_Request $request ) {
 	if ( '' === $level ) {
 		return new WP_Error( 'wp_mem_invalid_level', __( 'Choose view, comment, or edit access.', 'wp-mem' ), array( 'status' => 400 ) );
 	}
-
-	$grants = wp_mem_sharing_get_grants( $page_id );
-	$found  = false;
-	$target_uid = 0;
-
-	foreach ( $grants as &$grant ) {
-		if ( is_array( $grant ) && (string) ( $grant['id'] ?? '' ) === $grant_id && empty( $grant['revoked_at'] ) ) {
-			$grant['level'] = $level;
-			$target_uid     = absint( $grant['user_id'] ?? 0 );
-			$found          = true;
-			break;
+	if ( function_exists( 'wp_mem_resharing_authorize_mutation' ) ) {
+		$auth = wp_mem_resharing_authorize_mutation( $page_id, $user_id, 'update_grant', array( 'level' => $level ) );
+		if ( is_wp_error( $auth ) ) {
+			return $auth;
 		}
 	}
-	unset( $grant );
 
-	if ( ! $found ) {
+	$grants      = wp_mem_sharing_get_grants( $page_id );
+	$found_index = -1;
+
+	$now        = time();
+
+	foreach ( $grants as $idx => $grant ) {
+		if ( ! is_array( $grant ) || (string) ( $grant['id'] ?? '' ) !== $grant_id || ! empty( $grant['revoked_at'] ) ) {
+			continue;
+		}
+		$expires_at = absint( $grant['expires_at'] ?? 0 );
+		if ( $expires_at > 0 && $expires_at <= $now ) {
+			continue;
+		}
+		$found_index = $idx;
+		break;
+	}
+
+	if ( $found_index < 0 ) {
 		return new WP_Error( 'wp_mem_not_found', __( 'Access grant not found.', 'wp-mem' ), array( 'status' => 404 ) );
 	}
+
+	if ( function_exists( 'wp_mem_resharing_authorize_mutation' ) ) {
+		$auth = wp_mem_resharing_authorize_mutation(
+			$page_id,
+			$user_id,
+			'update_grant',
+			array(
+				'level'  => $level,
+				'record' => $grants[ $found_index ],
+			)
+		);
+		if ( is_wp_error( $auth ) ) {
+			return $auth;
+		}
+	}
+
+	$enable_comments = wp_mem_sharing_parse_enable_comments( $request );
+	$comment_check   = wp_mem_sharing_enforce_comment_setting( $page_id, $level, $user_id, $enable_comments );
+	if ( is_wp_error( $comment_check ) ) {
+		return $comment_check;
+	}
+
+	$grants[ $found_index ]['level'] = $level;
+	$target_uid                      = absint( $grants[ $found_index ]['user_id'] ?? 0 );
 
 	wp_mem_sharing_save_grants( $page_id, $grants );
 	if ( $target_uid > 0 && 'edit' !== $level ) {
 		wp_mem_sharing_remove_presence( $page_id, $target_uid );
 	}
 
+	$visible_grants = function_exists( 'wp_mem_resharing_filter_items_for_actor' )
+		? wp_mem_resharing_filter_items_for_actor( $page_id, $user_id, $grants, 'granted_by' )
+		: $grants;
+
 	return rest_ensure_response(
 		array(
-			'grants' => wp_mem_sharing_format_grants( $grants ),
+			'grants'       => wp_mem_sharing_format_grants( $visible_grants, $page_id, $user_id ),
+			'commentsOpen' => wp_mem_sharing_comments_open( $page_id ),
 		)
 	);
 }
@@ -2437,23 +3614,29 @@ function wp_mem_sharing_rest_revoke_grant( WP_REST_Request $request ) {
 		return wp_mem_sharing_forbidden();
 	}
 
-	$grants     = wp_mem_sharing_get_grants( $page_id );
-	$found      = false;
-	$target_uid = 0;
+	$grants      = wp_mem_sharing_get_grants( $page_id );
+	$found_index = -1;
 
-	foreach ( $grants as &$grant ) {
+	foreach ( $grants as $idx => $grant ) {
 		if ( is_array( $grant ) && (string) ( $grant['id'] ?? '' ) === $grant_id && empty( $grant['revoked_at'] ) ) {
-			$grant['revoked_at'] = time();
-			$target_uid          = absint( $grant['user_id'] ?? 0 );
-			$found               = true;
+			$found_index = $idx;
 			break;
 		}
 	}
-	unset( $grant );
 
-	if ( ! $found ) {
+	if ( $found_index < 0 ) {
 		return new WP_Error( 'wp_mem_not_found', __( 'Access grant not found.', 'wp-mem' ), array( 'status' => 404 ) );
 	}
+
+	if ( function_exists( 'wp_mem_resharing_authorize_mutation' ) ) {
+		$auth = wp_mem_resharing_authorize_mutation( $page_id, $user_id, 'revoke_grant', array( 'record' => $grants[ $found_index ] ) );
+		if ( is_wp_error( $auth ) ) {
+			return $auth;
+		}
+	}
+
+	$grants[ $found_index ]['revoked_at'] = time();
+	$target_uid                           = absint( $grants[ $found_index ]['user_id'] ?? 0 );
 
 	wp_mem_sharing_save_grants( $page_id, $grants );
 	if ( $target_uid > 0 ) {
@@ -2465,11 +3648,112 @@ function wp_mem_sharing_rest_revoke_grant( WP_REST_Request $request ) {
 		}
 	}
 
+	$visible_grants = function_exists( 'wp_mem_resharing_filter_items_for_actor' )
+		? wp_mem_resharing_filter_items_for_actor( $page_id, $user_id, $grants, 'granted_by' )
+		: $grants;
+
 	return rest_ensure_response(
 		array(
 			'revoked' => true,
-			'grants'  => wp_mem_sharing_format_grants( $grants ),
+			'grants'  => wp_mem_sharing_format_grants( $visible_grants, $page_id, $user_id ),
 		)
+	);
+}
+
+/**
+ * Redeem a single-use email-bound invitation for a specific WordPress user.
+ *
+ * Shared by authenticated REST/MCP redemption and self-service guest onboarding
+ * so both paths enforce identical validation, recipient matching, replay rejection,
+ * and per-page invite/grant persistence.
+ *
+ * @param string $raw_token Raw opaque invitation token.
+ * @param int    $page_id   Optional target page ID (resolved via invite index when 0).
+ * @param int    $user_id   WordPress user ID redeeming the invitation.
+ * @return array<string, mixed>|WP_Error
+ */
+function wp_mem_sharing_redeem_invite_for_user( $raw_token, $page_id, $user_id ) {
+	$raw_token = trim( sanitize_text_field( (string) $raw_token ) );
+	$page_id   = absint( $page_id );
+	$user_id   = absint( $user_id );
+	$user      = $user_id > 0 ? get_userdata( $user_id ) : false;
+
+	if ( '' === $raw_token || ! ( $user instanceof WP_User ) ) {
+		return wp_mem_sharing_forbidden( __( 'Invalid or expired access link.', 'wp-mem' ) );
+	}
+
+	$found            = wp_mem_guest_find_invite_by_token( $raw_token, $page_id );
+	$resolved_page_id = (int) $found['pageId'];
+	$matched          = $found['invite'];
+	$idx              = (int) $found['index'];
+	$invites          = $found['invites'];
+	$now              = time();
+
+	$has_active_grant = false;
+	if ( is_array( $matched ) && $resolved_page_id > 0 ) {
+		$has_active_grant = wp_mem_guest_has_active_invite_grant(
+			$resolved_page_id,
+			(string) ( $matched['id'] ?? '' ),
+			$user_id
+		);
+	}
+
+	$comments_open = ( $found['post'] instanceof WP_Post ) ? wp_mem_sharing_comments_open( $found['post'] ) : false;
+	$decision      = wp_mem_guest_evaluate_invite(
+		array(
+			'invite'           => $matched,
+			'now'              => $now,
+			'targetPageId'     => $page_id,
+			'targetPageValid'  => ( $found['post'] instanceof WP_Post ),
+			'targetPostType'   => ( $found['post'] instanceof WP_Post ) ? (string) $found['post']->post_type : '',
+			'commentsOpen'     => $comments_open,
+			'existingUserId'   => $user_id,
+			'currentUserId'    => $user_id,
+			'currentUserEmail' => (string) $user->user_email,
+			'hasActiveGrant'   => $has_active_grant,
+		)
+	);
+
+	if ( ! $decision['allowed'] ) {
+		return new WP_Error( $decision['code'], $decision['message'], array( 'status' => $decision['status'] ) );
+	}
+
+	$stored_level    = wp_mem_sharing_normalize_level( $matched['level'] ?? 'view' );
+	$effective_level = $decision['level'];
+	$user_email      = wp_mem_guest_normalize_email( $user->user_email );
+
+	if ( 'redeem_existing' === $decision['action'] ) {
+		$invites[ $idx ]['status']      = 'accepted';
+		$invites[ $idx ]['accepted_by'] = $user_id;
+		$invites[ $idx ]['accepted_at'] = $now;
+		wp_mem_sharing_save_invites( $resolved_page_id, $invites );
+
+		$grants   = wp_mem_sharing_get_grants( $resolved_page_id );
+		$grants[] = array(
+			'id'         => wp_mem_sharing_generate_id( 'grt' ),
+			'page_id'    => $resolved_page_id,
+			'user_id'    => $user_id,
+			'email'      => $user_email,
+			'level'      => '' !== $stored_level ? $stored_level : $effective_level,
+			'source'     => 'invite',
+			'invite_id'  => (string) $matched['id'],
+			'link_id'    => '',
+			'granted_by' => absint( $matched['invited_by'] ?? 0 ),
+			'granted_at' => $now,
+			'expires_at' => 0,
+			'revoked_at' => 0,
+		);
+		wp_mem_sharing_save_grants( $resolved_page_id, $grants );
+		wp_mem_sharing_update_user_shared_index( $user_id, $resolved_page_id, true );
+	}
+
+	$matrix = wp_mem_sharing_access_matrix( $resolved_page_id, $user_id );
+	return array(
+		'redeemed' => true,
+		'pageId'   => $resolved_page_id,
+		'postType' => ( $found['post'] instanceof WP_Post ) ? (string) $found['post']->post_type : 'page',
+		'level'    => $effective_level,
+		'access'   => $matrix['access'],
 	);
 }
 
@@ -2493,99 +3777,17 @@ function wp_mem_sharing_rest_redeem( WP_REST_Request $request ) {
 		return wp_mem_sharing_forbidden( __( 'Invalid or expired access link.', 'wp-mem' ) );
 	}
 
+	if ( 'invite' === $type ) {
+		return rest_ensure_response( wp_mem_sharing_redeem_invite_for_user( $raw_token, $page_id, $user_id ) );
+	}
+
 	$token_hash = wp_mem_sharing_hash_token( $raw_token );
 	$now        = time();
 
-	if ( 'invite' === $type ) {
-		if ( $page_id <= 0 ) {
-			$index   = get_option( 'wp_mem_sharing_invite_index', array() );
-			$page_id = is_array( $index ) && isset( $index[ $token_hash ] ) ? absint( $index[ $token_hash ] ) : 0;
-		}
-		$post = wp_mem_sharing_get_valid_page( $page_id );
-		if ( ! $post ) {
-			return wp_mem_sharing_forbidden( __( 'This invitation is no longer valid.', 'wp-mem' ) );
-		}
-
-		$invites = wp_mem_sharing_get_invites( $page_id );
-		$matched = null;
-		$idx     = -1;
-
-		foreach ( $invites as $i => $invite ) {
-			if ( ! is_array( $invite ) ) {
-				continue;
-			}
-			$stored_hash = (string) ( $invite['token_hash'] ?? '' );
-			if ( '' !== $stored_hash && hash_equals( $stored_hash, $token_hash ) ) {
-				$matched = $invite;
-				$idx     = $i;
-				break;
-			}
-		}
-
-		if ( null === $matched ) {
-			return wp_mem_sharing_forbidden( __( 'This invitation is invalid or has been revoked.', 'wp-mem' ) );
-		}
-		if ( ! empty( $matched['revoked_at'] ) || 'revoked' === ( $matched['status'] ?? '' ) ) {
-			return wp_mem_sharing_forbidden( __( 'This invitation has been revoked.', 'wp-mem' ) );
-		}
-		if ( 'accepted' === ( $matched['status'] ?? '' ) && absint( $matched['accepted_by'] ?? 0 ) !== $user_id ) {
-			return wp_mem_sharing_forbidden( __( 'This invitation has already been used.', 'wp-mem' ) );
-		}
-		$expires_at = absint( $matched['expires_at'] ?? 0 );
-		if ( $expires_at > 0 && $expires_at <= $now ) {
-			return wp_mem_sharing_forbidden( __( 'This invitation has expired.', 'wp-mem' ) );
-		}
-
-		// Strictly bind invitation to the invited email address.
-		$invited_email = strtolower( sanitize_email( (string) ( $matched['email'] ?? '' ) ) );
-		$user_email    = strtolower( sanitize_email( (string) $user->user_email ) );
-		if ( '' === $invited_email || $invited_email !== $user_email ) {
-			return wp_mem_sharing_forbidden( __( 'This invitation was issued for a different email address.', 'wp-mem' ) );
-		}
-
-		$level = wp_mem_sharing_normalize_level( $matched['level'] ?? 'view' );
-		if ( '' === $level ) {
-			return wp_mem_sharing_forbidden();
-		}
-
-		if ( 'pending' === ( $matched['status'] ?? 'pending' ) ) {
-			$invites[ $idx ]['status']      = 'accepted';
-			$invites[ $idx ]['accepted_by'] = $user_id;
-			$invites[ $idx ]['accepted_at'] = $now;
-			wp_mem_sharing_save_invites( $page_id, $invites );
-
-			$grants   = wp_mem_sharing_get_grants( $page_id );
-			$grants[] = array(
-				'id'         => wp_mem_sharing_generate_id( 'grt' ),
-				'page_id'    => $page_id,
-				'user_id'    => $user_id,
-				'email'      => $user_email,
-				'level'      => $level,
-				'source'     => 'invite',
-				'invite_id'  => (string) $matched['id'],
-				'link_id'    => '',
-				'granted_by' => absint( $matched['invited_by'] ?? 0 ),
-				'granted_at' => $now,
-				'expires_at' => 0,
-				'revoked_at' => 0,
-			);
-			wp_mem_sharing_save_grants( $page_id, $grants );
-			wp_mem_sharing_update_user_shared_index( $user_id, $page_id, true );
-		}
-
-		$matrix = wp_mem_sharing_access_matrix( $page_id, $user_id );
-		return rest_ensure_response(
-			array(
-				'redeemed' => true,
-				'pageId'   => $page_id,
-				'level'    => $level,
-				'access'   => $matrix['access'],
-			)
-		);
-	}
-
 	if ( 'link' === $type ) {
-		$post = wp_mem_sharing_get_valid_page( $page_id );
+		$post = function_exists( 'wp_mem_permissions_get_object' )
+			? wp_mem_permissions_get_object( $page_id )
+			: wp_mem_sharing_get_valid_page( $page_id );
 		if ( ! $post ) {
 			return wp_mem_sharing_forbidden( __( 'This share link is invalid.', 'wp-mem' ) );
 		}
@@ -2656,12 +3858,14 @@ function wp_mem_sharing_rest_redeem( WP_REST_Request $request ) {
 			wp_mem_sharing_update_user_shared_index( $user_id, $page_id, true );
 		}
 
-		$matrix = wp_mem_sharing_access_matrix( $page_id, $user_id );
+		$effective_level = wp_mem_sharing_effective_grant_level( $page_id, $level );
+		$matrix          = wp_mem_sharing_access_matrix( $page_id, $user_id );
 		return rest_ensure_response(
 			array(
 				'redeemed' => true,
 				'pageId'   => $page_id,
-				'level'    => $level,
+				'postType' => $post->post_type,
+				'level'    => '' !== $effective_level ? $effective_level : $level,
 				'access'   => $matrix['access'],
 			)
 		);
@@ -2685,11 +3889,12 @@ function wp_mem_sharing_rest_shared_with_me() {
 		if ( ! $post ) {
 			continue;
 		}
-		$level   = wp_mem_sharing_active_grant_level( $pid, $user_id );
-		$pages[] = array(
+		$level           = wp_mem_sharing_active_grant_level( $pid, $user_id );
+		$effective_level = '' !== $level ? wp_mem_sharing_effective_grant_level( $post, $level ) : 'view';
+		$pages[]         = array(
 			'id'    => (int) $post->ID,
 			'title' => '' !== trim( $post->post_title ) ? $post->post_title : __( 'Untitled page', 'wp-mem' ),
-			'level' => '' !== $level ? $level : 'view',
+			'level' => '' !== $effective_level ? $effective_level : 'view',
 		);
 	}
 
@@ -2710,12 +3915,16 @@ function wp_mem_sharing_rest_get_discussions( WP_REST_Request $request ) {
 		return wp_mem_sharing_forbidden();
 	}
 
-	$post     = wp_mem_sharing_get_valid_page( $page_id );
+	$post = wp_mem_sharing_get_valid_page( $page_id );
+	if ( ! $post ) {
+		return wp_mem_sharing_forbidden();
+	}
 	$can_edit = wp_mem_sharing_can( $page_id, 'edit', $user_id );
 
 	return rest_ensure_response(
 		array(
 			'pageId'       => $page_id,
+			'postStatus'   => (string) $post->post_status,
 			'commentsOpen' => (bool) comments_open( $page_id ),
 			'canComment'   => wp_mem_sharing_can( $page_id, 'comment', $user_id ),
 			'canEdit'      => $can_edit,
@@ -2724,6 +3933,57 @@ function wp_mem_sharing_rest_get_discussions( WP_REST_Request $request ) {
 			'notes'        => $can_edit ? wp_mem_sharing_format_notes_for_editor( $post, $user_id ) : array(),
 		)
 	);
+}
+
+/**
+ * Determine WordPress moderation approval state for a workspace comment while
+ * honoring core manual moderation, moderation keys, disallowed keys, and the
+ * `pre_comment_approved` filter.
+ *
+ * @param WP_Post              $post        Target document.
+ * @param int                  $user_id     Comment author user ID.
+ * @param array<string, mixed> $commentdata Prepared comment fields.
+ * @return int|string|WP_Error 1 (approved), 0 (held), 'spam', 'trash', or WP_Error.
+ */
+function wp_mem_sharing_resolve_comment_approval( WP_Post $post, $user_id, array $commentdata ) {
+	$user_id = absint( $user_id );
+	$user    = $user_id > 0 ? get_userdata( $user_id ) : false;
+
+	if ( $user instanceof WP_User && ( (int) $post->post_author === $user_id || user_can( $user_id, 'moderate_comments' ) ) ) {
+		$approved = 1;
+	} else {
+		$approved = 1;
+		$author   = (string) ( $commentdata['comment_author'] ?? '' );
+		$email    = (string) ( $commentdata['comment_author_email'] ?? '' );
+		$content  = (string) ( $commentdata['comment_content'] ?? '' );
+
+		if ( '1' === (string) get_option( 'comment_moderation' ) ) {
+			$approved = 0;
+		}
+
+		if ( 1 === $approved ) {
+			$mod_keys = trim( (string) get_option( 'moderation_keys' ) );
+			if ( '' !== $mod_keys ) {
+				foreach ( explode( "\n", $mod_keys ) as $word ) {
+					$word = trim( $word );
+					if ( '' === $word ) {
+						continue;
+					}
+					$pattern = '#' . preg_quote( $word, '#' ) . '#i';
+					if ( preg_match( $pattern, $author ) || preg_match( $pattern, $email ) || preg_match( $pattern, $content ) ) {
+						$approved = 0;
+						break;
+					}
+				}
+			}
+		}
+
+		if ( function_exists( 'wp_check_comment_disallowed_list' ) && wp_check_comment_disallowed_list( $author, $email, '', $content, '', '' ) ) {
+			$approved = ( defined( 'EMPTY_TRASH_DAYS' ) && EMPTY_TRASH_DAYS ) ? 'trash' : 'spam';
+		}
+	}
+
+	return apply_filters( 'pre_comment_approved', $approved, $commentdata );
 }
 
 /**
@@ -2759,27 +4019,37 @@ function wp_mem_sharing_rest_create_comment( WP_REST_Request $request ) {
 		return new WP_Error( 'wp_mem_empty_comment', __( 'Comment text cannot be empty.', 'wp-mem' ), array( 'status' => 400 ) );
 	}
 
-	// Ensure parent comment belongs to this exact page.
+	// Ensure parent comment is an approved public comment on this exact page (never a private note).
 	if ( $parent_id > 0 ) {
 		$parent_comment = get_comment( $parent_id );
-		if ( ! ( $parent_comment instanceof WP_Comment ) || (int) $parent_comment->comment_post_ID !== $page_id ) {
+		if (
+			! ( $parent_comment instanceof WP_Comment )
+			|| (int) $parent_comment->comment_post_ID !== $page_id
+			|| ! in_array( (string) $parent_comment->comment_type, array( '', 'comment' ), true )
+			|| wp_mem_sharing_comment_is_private( $parent_comment )
+			|| ! in_array( (string) $parent_comment->comment_approved, array( '1', 'approve' ), true )
+		) {
 			return new WP_Error( 'wp_mem_invalid_parent', __( 'Invalid parent comment.', 'wp-mem' ), array( 'status' => 400 ) );
 		}
 	}
 
-	$user = get_userdata( $user_id );
-	$cid  = wp_insert_comment(
-		array(
-			'comment_post_ID'  => $page_id,
-			'comment_parent'   => $parent_id,
-			'user_id'          => $user_id,
-			'comment_author'   => $user ? $user->display_name : '',
-			'comment_author_email' => $user ? $user->user_email : '',
-			'comment_content'  => $content,
-			'comment_type'     => 'comment',
-			'comment_approved' => 1,
-		)
+	$user        = get_userdata( $user_id );
+	$commentdata = array(
+		'comment_post_ID'      => $page_id,
+		'comment_parent'       => $parent_id,
+		'user_id'              => $user_id,
+		'comment_author'       => $user ? $user->display_name : '',
+		'comment_author_email' => $user ? $user->user_email : '',
+		'comment_content'      => $content,
+		'comment_type'         => 'comment',
 	);
+	$approved    = wp_mem_sharing_resolve_comment_approval( $post, $user_id, $commentdata );
+	if ( is_wp_error( $approved ) ) {
+		return $approved;
+	}
+	$commentdata['comment_approved'] = $approved;
+
+	$cid = wp_insert_comment( $commentdata );
 
 	if ( ! $cid || is_wp_error( $cid ) ) {
 		return new WP_Error( 'wp_mem_comment_failed', __( 'Could not save comment.', 'wp-mem' ), array( 'status' => 500 ) );
@@ -2789,51 +4059,82 @@ function wp_mem_sharing_rest_create_comment( WP_REST_Request $request ) {
 		update_comment_meta( (int) $cid, '_wp_mem_mentions', $mentions );
 	}
 
-	// Collect mentioned user IDs and thread participants (page author + thread commenters).
-	$mentioned_ids = array();
-	foreach ( $mentions as $m ) {
-		if ( 'person' === ( $m['type'] ?? '' ) && ! empty( $m['id'] ) ) {
-			$mentioned_ids[] = absint( $m['id'] );
-		}
-	}
+	$is_approved = ( 1 === $approved || '1' === (string) $approved || 'approve' === (string) $approved );
+	$status_slug = $is_approved
+		? 'approve'
+		: ( ( 0 === $approved || '0' === (string) $approved ) ? 'hold' : (string) $approved );
 
-	$participant_ids = array( absint( $post->post_author ) );
-	if ( $parent_id > 0 ) {
-		$thread_root = get_comment( $parent_id );
-		if ( $thread_root instanceof WP_Comment && absint( $thread_root->user_id ) > 0 ) {
-			$participant_ids[] = absint( $thread_root->user_id );
-		}
-		$siblings = get_comments(
-			array(
-				'post_id' => $page_id,
-				'parent'  => $parent_id,
-				'status'  => 'approve',
-				'type'    => 'comment',
-			)
-		);
-		foreach ( $siblings as $sib ) {
-			if ( $sib instanceof WP_Comment && absint( $sib->user_id ) > 0 ) {
-				$participant_ids[] = absint( $sib->user_id );
+	if ( $is_approved ) {
+		// Collect mentioned user IDs and genuine thread participants (for replies only; page author is tracked separately).
+		$mentioned_ids = array();
+		foreach ( $mentions as $m ) {
+			if ( 'person' === ( $m['type'] ?? '' ) && ! empty( $m['id'] ) ) {
+				$mentioned_ids[] = absint( $m['id'] );
 			}
 		}
-	}
 
-	$thread_id = $parent_id > 0 ? 'comment-' . $parent_id : 'comment-' . $cid;
-	wp_mem_sharing_notify_discussion(
-		$post,
-		$user_id,
-		'comment',
-		$thread_id,
-		'c-' . $cid,
-		$content,
-		$mentioned_ids,
-		$participant_ids,
-		$mentions
-	);
+		$participant_ids = array();
+		if ( $parent_id > 0 ) {
+			$cursor   = get_comment( $parent_id );
+			$root_id  = $parent_id;
+			$visited  = array();
+			$hop      = 0;
+			while ( $cursor instanceof WP_Comment && (int) $cursor->comment_post_ID === $page_id && $hop < 25 ) {
+				$cur_id = (int) $cursor->comment_ID;
+				if ( isset( $visited[ $cur_id ] ) ) {
+					break;
+				}
+				$visited[ $cur_id ] = true;
+				$root_id            = $cur_id;
+				if ( absint( $cursor->user_id ) > 0 ) {
+					$participant_ids[] = absint( $cursor->user_id );
+				}
+				$next_parent = absint( $cursor->comment_parent );
+				$cursor      = $next_parent > 0 ? get_comment( $next_parent ) : null;
+				++$hop;
+			}
+
+			$parent_targets = array_unique( array( $parent_id, $root_id ) );
+			foreach ( $parent_targets as $target_parent ) {
+				$siblings = get_comments(
+					array(
+						'post_id' => $page_id,
+						'parent'  => $target_parent,
+						'status'  => 'approve',
+						'type'    => 'comment',
+					)
+				);
+				foreach ( $siblings as $sib ) {
+					if ( $sib instanceof WP_Comment && absint( $sib->user_id ) > 0 ) {
+						$participant_ids[] = absint( $sib->user_id );
+					}
+				}
+			}
+		}
+
+		$thread_id = $parent_id > 0 ? 'comment-' . $root_id : 'comment-' . $cid;
+		wp_mem_sharing_notify_discussion(
+			$post,
+			$user_id,
+			'comment',
+			$thread_id,
+			'c-' . $cid,
+			$content,
+			$mentioned_ids,
+			$participant_ids,
+			$mentions,
+			array(
+				'isReply'      => $parent_id > 0,
+				'pageAuthorId' => absint( $post->post_author ),
+				'messageId'    => (string) $cid,
+			)
+		);
+	}
 
 	return rest_ensure_response(
 		array(
 			'commentId' => (int) $cid,
+			'status'    => $status_slug,
 			'comments'  => wp_mem_sharing_get_threaded_comments( $page_id, $user_id ),
 		)
 	);
@@ -2849,7 +4150,8 @@ function wp_mem_sharing_rest_discussion_settings( WP_REST_Request $request ) {
 	$page_id = absint( $request['id'] );
 	$user_id = get_current_user_id();
 
-	if ( ! wp_mem_sharing_can( $page_id, 'edit', $user_id ) ) {
+	$post = wp_mem_sharing_get_valid_page( $page_id );
+	if ( ! $post || ! wp_mem_sharing_can( $page_id, 'edit', $user_id ) ) {
 		return wp_mem_sharing_forbidden( __( 'Only editors can change discussion settings.', 'wp-mem' ) );
 	}
 
@@ -2901,33 +4203,45 @@ function wp_mem_sharing_rest_create_note( WP_REST_Request $request ) {
 	$raw_anchor = $request->get_param( 'anchor' );
 	$anchor     = null;
 	if ( is_array( $raw_anchor ) && ! empty( $raw_anchor['quote'] ) ) {
-		$anchor = array(
-			'blockId' => sanitize_text_field( (string) ( $raw_anchor['blockId'] ?? '' ) ),
-			'quote'   => trim( sanitize_text_field( (string) $raw_anchor['quote'] ) ),
-		);
+		$quote = trim( sanitize_text_field( (string) $raw_anchor['quote'] ) );
+		if ( '' !== $quote ) {
+			$anchor = array(
+				'blockId' => sanitize_text_field( (string) ( $raw_anchor['blockId'] ?? '' ) ),
+				'quote'   => $quote,
+				'prefix'  => wp_mem_sharing_sanitize_anchor_context( $raw_anchor['prefix'] ?? '', 'prefix' ),
+				'suffix'  => wp_mem_sharing_sanitize_anchor_context( $raw_anchor['suffix'] ?? '', 'suffix' ),
+			);
+		}
 	}
 
-	$user    = get_userdata( $user_id );
-	$now     = time();
-	$note_id = wp_mem_sharing_generate_id( 'note' );
+	if ( function_exists( 'wp_mem_core_notes_supported' ) && function_exists( 'wp_mem_core_notes_create' ) && wp_mem_core_notes_supported( $post ) ) {
+		$note_id = wp_mem_core_notes_create( $post, $user_id, $content, $mentions, $anchor );
+		if ( is_wp_error( $note_id ) ) {
+			return $note_id;
+		}
+	} else {
+		$user    = get_userdata( $user_id );
+		$now     = time();
+		$note_id = wp_mem_sharing_generate_id( 'note' );
 
-	$notes   = wp_mem_sharing_get_editorial_notes( $page_id );
-	$notes[] = array(
-		'id'          => $note_id,
-		'page_id'     => $page_id,
-		'author_id'   => $user_id,
-		'author_name' => $user ? $user->display_name : __( 'Editor', 'wp-mem' ),
-		'content'     => $content,
-		'status'      => 'open',
-		'resolved_by' => 0,
-		'resolved_at' => 0,
-		'anchor'      => $anchor,
-		'mentions'    => $mentions,
-		'replies'     => array(),
-		'created_at'  => $now,
-		'updated_at'  => $now,
-	);
-	wp_mem_sharing_save_editorial_notes( $page_id, $notes );
+		$notes   = wp_mem_sharing_get_meta_editorial_notes( $page_id );
+		$notes[] = array(
+			'id'          => $note_id,
+			'page_id'     => $page_id,
+			'author_id'   => $user_id,
+			'author_name' => $user ? $user->display_name : __( 'Editor', 'wp-mem' ),
+			'content'     => $content,
+			'status'      => 'open',
+			'resolved_by' => 0,
+			'resolved_at' => 0,
+			'anchor'      => $anchor,
+			'mentions'    => $mentions,
+			'replies'     => array(),
+			'created_at'  => $now,
+			'updated_at'  => $now,
+		);
+		wp_mem_sharing_save_editorial_notes( $page_id, $notes );
+	}
 
 	$mentioned_ids = array();
 	foreach ( $mentions as $m ) {
@@ -2944,8 +4258,13 @@ function wp_mem_sharing_rest_create_note( WP_REST_Request $request ) {
 		'n-' . $note_id,
 		$content,
 		$mentioned_ids,
-		array( absint( $post->post_author ) ),
-		$mentions
+		array(),
+		$mentions,
+		array(
+			'isReply'      => false,
+			'pageAuthorId' => absint( $post->post_author ),
+			'messageId'    => $note_id,
+		)
 	);
 
 	return rest_ensure_response(
@@ -2980,41 +4299,52 @@ function wp_mem_sharing_rest_reply_note( WP_REST_Request $request ) {
 	}
 
 	$mentions = wp_mem_sharing_sanitize_mentions( $raw_mentions, $user_id );
-	$notes    = wp_mem_sharing_get_editorial_notes( $page_id );
-	$found    = false;
-	$now      = time();
-	$reply_id = wp_mem_sharing_generate_id( 'rep' );
-	$user     = get_userdata( $user_id );
-	$participants = array( absint( $post->post_author ) );
+	$core_id  = function_exists( 'wp_mem_core_notes_parse_id' ) ? wp_mem_core_notes_parse_id( $note_id ) : 0;
 
-	foreach ( $notes as &$note ) {
-		if ( is_array( $note ) && (string) ( $note['id'] ?? '' ) === $note_id ) {
-			$participants[] = absint( $note['author_id'] ?? 0 );
-			foreach ( (array) ( $note['replies'] ?? array() ) as $existing_reply ) {
-				if ( is_array( $existing_reply ) ) {
-					$participants[] = absint( $existing_reply['author_id'] ?? 0 );
-				}
-			}
-			$note['replies'][] = array(
-				'id'          => $reply_id,
-				'author_id'   => $user_id,
-				'author_name' => $user ? $user->display_name : __( 'Editor', 'wp-mem' ),
-				'content'     => $content,
-				'mentions'    => $mentions,
-				'created_at'  => $now,
-			);
-			$note['updated_at'] = $now;
-			$found              = true;
-			break;
+	if ( $core_id > 0 && function_exists( 'wp_mem_core_notes_reply' ) ) {
+		$replied = wp_mem_core_notes_reply( $post, $core_id, $user_id, $content, $mentions );
+		if ( is_wp_error( $replied ) ) {
+			return $replied;
 		}
-	}
-	unset( $note );
+		$reply_id     = $replied['replyId'];
+		$participants = $replied['participants'];
+	} else {
+		$notes        = wp_mem_sharing_get_meta_editorial_notes( $page_id );
+		$found        = false;
+		$now          = time();
+		$reply_id     = wp_mem_sharing_generate_id( 'rep' );
+		$user         = get_userdata( $user_id );
+		$participants = array();
 
-	if ( ! $found ) {
-		return new WP_Error( 'wp_mem_not_found', __( 'Editorial note not found.', 'wp-mem' ), array( 'status' => 404 ) );
-	}
+		foreach ( $notes as &$note ) {
+			if ( is_array( $note ) && (string) ( $note['id'] ?? '' ) === $note_id ) {
+				$participants[] = absint( $note['author_id'] ?? 0 );
+				foreach ( (array) ( $note['replies'] ?? array() ) as $existing_reply ) {
+					if ( is_array( $existing_reply ) ) {
+						$participants[] = absint( $existing_reply['author_id'] ?? 0 );
+					}
+				}
+				$note['replies'][] = array(
+					'id'          => $reply_id,
+					'author_id'   => $user_id,
+					'author_name' => $user ? $user->display_name : __( 'Editor', 'wp-mem' ),
+					'content'     => $content,
+					'mentions'    => $mentions,
+					'created_at'  => $now,
+				);
+				$note['updated_at'] = $now;
+				$found              = true;
+				break;
+			}
+		}
+		unset( $note );
 
-	wp_mem_sharing_save_editorial_notes( $page_id, $notes );
+		if ( ! $found ) {
+			return new WP_Error( 'wp_mem_not_found', __( 'Editorial note not found.', 'wp-mem' ), array( 'status' => 404 ) );
+		}
+
+		wp_mem_sharing_save_editorial_notes( $page_id, $notes );
+	}
 
 	$mentioned_ids = array();
 	foreach ( $mentions as $m ) {
@@ -3032,7 +4362,12 @@ function wp_mem_sharing_rest_reply_note( WP_REST_Request $request ) {
 		$content,
 		$mentioned_ids,
 		$participants,
-		$mentions
+		$mentions,
+		array(
+			'isReply'      => true,
+			'pageAuthorId' => absint( $post->post_author ),
+			'messageId'    => $reply_id,
+		)
 	);
 
 	return rest_ensure_response(
@@ -3065,28 +4400,37 @@ function wp_mem_sharing_rest_note_status( WP_REST_Request $request ) {
 		return new WP_Error( 'wp_mem_invalid_status', __( 'Status must be open or resolved.', 'wp-mem' ), array( 'status' => 400 ) );
 	}
 
-	$post  = wp_mem_sharing_get_valid_page( $page_id );
-	$notes = wp_mem_sharing_get_editorial_notes( $page_id );
-	$found = false;
-	$now   = time();
+	$post    = wp_mem_sharing_get_valid_page( $page_id );
+	$core_id = function_exists( 'wp_mem_core_notes_parse_id' ) ? wp_mem_core_notes_parse_id( $note_id ) : 0;
 
-	foreach ( $notes as &$note ) {
-		if ( is_array( $note ) && (string) ( $note['id'] ?? '' ) === $note_id ) {
-			$note['status']      = $status;
-			$note['resolved_by'] = ( 'resolved' === $status ) ? $user_id : 0;
-			$note['resolved_at'] = ( 'resolved' === $status ) ? $now : 0;
-			$note['updated_at']  = $now;
-			$found               = true;
-			break;
+	if ( $core_id > 0 && function_exists( 'wp_mem_core_notes_set_status' ) ) {
+		$updated = wp_mem_core_notes_set_status( $post, $core_id, $user_id, $status );
+		if ( is_wp_error( $updated ) ) {
+			return $updated;
 		}
-	}
-	unset( $note );
+	} else {
+		$notes = wp_mem_sharing_get_meta_editorial_notes( $page_id );
+		$found = false;
+		$now   = time();
 
-	if ( ! $found ) {
-		return new WP_Error( 'wp_mem_not_found', __( 'Editorial note not found.', 'wp-mem' ), array( 'status' => 404 ) );
-	}
+		foreach ( $notes as &$note ) {
+			if ( is_array( $note ) && (string) ( $note['id'] ?? '' ) === $note_id ) {
+				$note['status']      = $status;
+				$note['resolved_by'] = ( 'resolved' === $status ) ? $user_id : 0;
+				$note['resolved_at'] = ( 'resolved' === $status ) ? $now : 0;
+				$note['updated_at']  = $now;
+				$found               = true;
+				break;
+			}
+		}
+		unset( $note );
 
-	wp_mem_sharing_save_editorial_notes( $page_id, $notes );
+		if ( ! $found ) {
+			return new WP_Error( 'wp_mem_not_found', __( 'Editorial note not found.', 'wp-mem' ), array( 'status' => 404 ) );
+		}
+
+		wp_mem_sharing_save_editorial_notes( $page_id, $notes );
+	}
 
 	return rest_ensure_response(
 		array(
@@ -3108,15 +4452,23 @@ function wp_mem_sharing_rest_note_status( WP_REST_Request $request ) {
 function wp_mem_sharing_rest_mentions( WP_REST_Request $request ) {
 	$page_id = absint( $request->get_param( 'page_id' ) );
 	$user_id = get_current_user_id();
+	$scope   = sanitize_key( (string) $request->get_param( 'scope' ) );
+	if ( ! in_array( $scope, array( 'comment', 'note', 'body' ), true ) ) {
+		$scope = 'comment';
+	}
 
-	if ( $page_id <= 0 || ! wp_mem_sharing_can( $page_id, 'read', $user_id ) ) {
+	$required_level = ( 'note' === $scope ) ? 'edit' : 'read';
+	if ( $page_id <= 0 || ! wp_mem_sharing_can( $page_id, $required_level, $user_id ) ) {
 		return wp_mem_sharing_forbidden();
 	}
 
-	$q       = trim( sanitize_text_field( (string) $request->get_param( 'q' ) ) );
-	$q_lower = strtolower( $q );
+	$raw_q      = (string) $request->get_param( 'q' );
+	$raw_no_at  = ltrim( $raw_q, '@' );
+	$date_q     = sanitize_text_field( rtrim( $raw_no_at, ' ' ) ) . ( preg_match( '/\s$/', $raw_no_at ) ? ' ' : '' );
+	$q          = trim( sanitize_text_field( $raw_no_at ) );
+	$q_lower    = strtolower( $q );
 
-	// 1. People who can access this page (or site members if page_id is 0).
+	// 1. People eligible for this discussion scope (editors only for private notes, readable collaborators otherwise).
 	$people = array();
 	$users  = get_users(
 		array(
@@ -3129,18 +4481,20 @@ function wp_mem_sharing_rest_mentions( WP_REST_Request $request ) {
 		if ( ! ( $u instanceof WP_User ) ) {
 			continue;
 		}
-		if ( $page_id > 0 && ! wp_mem_sharing_can( $page_id, 'read', $u->ID ) ) {
+		if ( $page_id > 0 && ! wp_mem_sharing_can( $page_id, $required_level, $u->ID ) ) {
 			continue;
 		}
-		$haystack = strtolower( $u->display_name . ' ' . $u->user_nicename );
+		$label    = function_exists( 'wp_mem_mentions_safe_user_label' ) ? wp_mem_mentions_safe_user_label( $u ) : $u->display_name;
+		$handle   = function_exists( 'wp_mem_mentions_safe_user_handle' ) ? wp_mem_mentions_safe_user_handle( $u ) : $u->user_nicename;
+		$haystack = strtolower( $label . ' ' . $handle );
 		if ( '' !== $q_lower && false === strpos( $haystack, $q_lower ) ) {
 			continue;
 		}
 		$people[] = array(
 			'type'   => 'person',
 			'id'     => (int) $u->ID,
-			'label'  => $u->display_name,
-			'handle' => $u->user_nicename,
+			'label'  => $label,
+			'handle' => $handle,
 		);
 		if ( count( $people ) >= 8 ) {
 			break;
@@ -3181,46 +4535,36 @@ function wp_mem_sharing_rest_mentions( WP_REST_Request $request ) {
 		}
 	}
 
-	// 3. Explicit unambiguous calendar dates.
+	// 3. Explicit unambiguous calendar dates (including multiword phrases and prefixes).
+	$today = function_exists( 'wp_date' ) ? wp_date( 'Y-m-d' ) : current_time( 'Y-m-d' );
 	$dates = array();
-	$today = current_time( 'Y-m-d' );
-	$base  = strtotime( $today . ' 00:00:00 UTC' ) ?: time();
-	$known = array(
-		'today'     => gmdate( 'Y-m-d', $base ),
-		'tomorrow'  => gmdate( 'Y-m-d', $base + DAY_IN_SECONDS ),
-		'yesterday' => gmdate( 'Y-m-d', $base - DAY_IN_SECONDS ),
-		'next week' => gmdate( 'Y-m-d', $base + ( 7 * DAY_IN_SECONDS ) ),
-	);
-
-	if ( '' === $q_lower ) {
-		$dates[] = array(
-			'type'  => 'date',
-			'value' => $known['today'],
-			'label' => $known['today'],
-			'hint'  => __( 'Today', 'wp-mem' ),
-		);
-		$dates[] = array(
-			'type'  => 'date',
-			'value' => $known['tomorrow'],
-			'label' => $known['tomorrow'],
-			'hint'  => __( 'Tomorrow', 'wp-mem' ),
-		);
-	} elseif ( preg_match( '/^\d{4}-\d{2}-\d{2}$/', $q_lower ) ) {
-		$dates[] = array(
-			'type'  => 'date',
-			'value' => $q_lower,
-			'label' => $q_lower,
-			'hint'  => __( 'Date', 'wp-mem' ),
-		);
+	if ( function_exists( 'wp_mem_mentions_suggest_dates' ) ) {
+		foreach ( wp_mem_mentions_suggest_dates( $date_q, $today, true ) as $d ) {
+			$dates[] = array(
+				'type'  => 'date',
+				'value' => $d['value'],
+				'label' => $d['label'],
+				'hint'  => $d['hint'],
+			);
+		}
 	} else {
-		foreach ( $known as $word => $iso ) {
-			if ( 0 === strpos( $word, $q_lower ) ) {
-				$dates[] = array(
-					'type'  => 'date',
-					'value' => $iso,
-					'label' => $iso,
-					'hint'  => ucfirst( $word ),
-				);
+		$base  = strtotime( $today . ' 00:00:00 UTC' ) ?: time();
+		$known = array(
+			'today'     => gmdate( 'Y-m-d', $base ),
+			'tomorrow'  => gmdate( 'Y-m-d', $base + DAY_IN_SECONDS ),
+			'yesterday' => gmdate( 'Y-m-d', $base - DAY_IN_SECONDS ),
+			'next week' => gmdate( 'Y-m-d', $base + ( 7 * DAY_IN_SECONDS ) ),
+		);
+		if ( '' === $q_lower ) {
+			$dates[] = array( 'type' => 'date', 'value' => $known['today'], 'label' => $known['today'], 'hint' => __( 'Today', 'wp-mem' ) );
+			$dates[] = array( 'type' => 'date', 'value' => $known['tomorrow'], 'label' => $known['tomorrow'], 'hint' => __( 'Tomorrow', 'wp-mem' ) );
+		} elseif ( preg_match( '/^\d{4}-\d{2}-\d{2}$/', $q_lower ) ) {
+			$dates[] = array( 'type' => 'date', 'value' => $q_lower, 'label' => $q_lower, 'hint' => __( 'Date', 'wp-mem' ) );
+		} else {
+			foreach ( $known as $word => $iso ) {
+				if ( 0 === strpos( $word, $q_lower ) ) {
+					$dates[] = array( 'type' => 'date', 'value' => $iso, 'label' => $iso, 'hint' => ucfirst( $word ) );
+				}
 			}
 		}
 	}
@@ -3243,19 +4587,21 @@ function wp_mem_sharing_rest_mentions( WP_REST_Request $request ) {
 function wp_mem_sharing_rest_get_presence( WP_REST_Request $request ) {
 	$page_id = absint( $request['id'] );
 	$user_id = get_current_user_id();
+	$post    = wp_mem_sharing_get_valid_page( $page_id );
 
-	if ( ! wp_mem_sharing_can( $page_id, 'edit', $user_id ) ) {
+	if ( ! $post || ! wp_mem_sharing_can( $page_id, 'edit', $user_id ) ) {
 		return wp_mem_sharing_forbidden( __( 'Only authorized editors can view live editor presence.', 'wp-mem' ) );
 	}
 
-	$post = wp_mem_sharing_get_valid_page( $page_id );
+	$now = (int) apply_filters( 'wp_mem_presence_now', time(), $page_id );
 
 	return rest_ensure_response(
 		array(
 			'pageId'       => $page_id,
-			'participants' => wp_mem_sharing_get_active_presence( $page_id ),
+			'participants' => wp_mem_sharing_get_active_presence( $page_id, $now ),
+			'serverTime'   => $now,
 			'revision'     => wp_mem_sharing_get_revision( $page_id ),
-			'updatedAt'    => gmdate( 'c', strtotime( $post->post_modified_gmt . ' UTC' ) ?: time() ),
+			'updatedAt'    => gmdate( 'c', strtotime( $post->post_modified_gmt . ' UTC' ) ?: $now ),
 			'lock'         => wp_mem_sharing_get_post_lock( $page_id ),
 			'nativeCollab' => wp_mem_sharing_native_collab_info(),
 		)
@@ -3273,36 +4619,65 @@ function wp_mem_sharing_rest_get_presence( WP_REST_Request $request ) {
 function wp_mem_sharing_rest_heartbeat_presence( WP_REST_Request $request ) {
 	$page_id = absint( $request['id'] );
 	$user_id = get_current_user_id();
+	$post    = wp_mem_sharing_get_valid_page( $page_id );
 
-	if ( ! wp_mem_sharing_can( $page_id, 'edit', $user_id ) ) {
+	if ( ! $post || ! wp_mem_sharing_can( $page_id, 'edit', $user_id ) ) {
 		return wp_mem_sharing_forbidden( __( 'Only authorized editors can join a live editing session.', 'wp-mem' ) );
 	}
 
-	$post       = wp_mem_sharing_get_valid_page( $page_id );
 	$session_id = sanitize_text_field( (string) $request->get_param( 'session_id' ) );
 	if ( '' === $session_id ) {
 		$session_id = 'sess_' . $user_id . '_' . substr( wp_mem_sharing_generate_token( 6 ), 0, 8 );
 	}
 
-	$block_id    = sanitize_text_field( (string) $request->get_param( 'block_id' ) );
-	$block_label = sanitize_text_field( (string) $request->get_param( 'block_label' ) );
-	$mode        = 'editing' === $request->get_param( 'mode' ) ? 'editing' : 'viewing';
-	$raw_sel     = $request->get_param( 'selection' );
-	$selection   = null;
+	$mode      = 'editing' === $request->get_param( 'mode' ) ? 'editing' : 'viewing';
+	$raw_sel   = $request->get_param( 'selection' );
+	$selection = null;
 	if ( is_array( $raw_sel ) && isset( $raw_sel['start'], $raw_sel['end'] ) ) {
+		$start = absint( $raw_sel['start'] );
+		$end   = absint( $raw_sel['end'] );
+		if ( $end < $start ) {
+			return new WP_Error(
+				'wp_mem_invalid_selection',
+				__( 'Selection end offset must be greater than or equal to start offset.', 'wp-mem' ),
+				array( 'status' => 400 )
+			);
+		}
 		$selection = array(
-			'start' => absint( $raw_sel['start'] ),
-			'end'   => absint( $raw_sel['end'] ),
+			'start' => $start,
+			'end'   => $end,
 		);
+	}
+
+	if ( 'editing' === $mode ) {
+		$block_id    = sanitize_text_field( (string) $request->get_param( 'block_id' ) );
+		$block_label = sanitize_text_field( (string) $request->get_param( 'block_label' ) );
+	} else {
+		$block_id    = '';
+		$block_label = '';
+		$selection   = null;
 	}
 
 	$user = get_userdata( $user_id );
 	$key  = 'wp_mem_presence_' . $page_id;
-	$now  = time();
+	$now  = (int) apply_filters( 'wp_mem_presence_now', time(), $page_id );
 
 	$stored = get_transient( $key );
 	if ( ! is_array( $stored ) ) {
 		$stored = array();
+	}
+
+	if ( isset( $stored[ $session_id ] ) && is_array( $stored[ $session_id ] ) ) {
+		$owner_id  = absint( $stored[ $session_id ]['userId'] ?? 0 );
+		$last_seen = absint( $stored[ $session_id ]['lastSeen'] ?? 0 );
+		$is_live   = $owner_id > 0 && ( $now - $last_seen ) <= WP_MEM_SHARING_PRESENCE_TTL && wp_mem_sharing_can( $page_id, 'edit', $owner_id );
+		if ( $is_live && $owner_id !== $user_id ) {
+			return new WP_Error(
+				'wp_mem_presence_session_conflict',
+				__( 'That presence session belongs to another editor.', 'wp-mem' ),
+				array( 'status' => 403 )
+			);
+		}
 	}
 
 	$stored[ $session_id ] = array(
@@ -3323,9 +4698,10 @@ function wp_mem_sharing_rest_heartbeat_presence( WP_REST_Request $request ) {
 		array(
 			'pageId'       => $page_id,
 			'sessionId'    => $session_id,
-			'participants' => wp_mem_sharing_get_active_presence( $page_id ),
+			'participants' => wp_mem_sharing_get_active_presence( $page_id, $now ),
+			'serverTime'   => $now,
 			'revision'     => wp_mem_sharing_get_revision( $page_id ),
-			'updatedAt'    => gmdate( 'c', strtotime( $post->post_modified_gmt . ' UTC' ) ?: time() ),
+			'updatedAt'    => gmdate( 'c', strtotime( $post->post_modified_gmt . ' UTC' ) ?: $now ),
 			'lock'         => wp_mem_sharing_get_post_lock( $page_id ),
 			'nativeCollab' => wp_mem_sharing_native_collab_info(),
 		)
@@ -3362,11 +4738,11 @@ function wp_mem_sharing_rest_get_sync( WP_REST_Request $request ) {
 	$page_id = absint( $request['id'] );
 	$user_id = get_current_user_id();
 
-	if ( ! wp_mem_sharing_can( $page_id, 'edit', $user_id ) ) {
+	$post = wp_mem_sharing_get_valid_page( $page_id );
+	if ( ! $post || ! wp_mem_sharing_can( $page_id, 'edit', $user_id ) ) {
 		return wp_mem_sharing_forbidden( __( 'Only authorized editors can sync page revisions.', 'wp-mem' ) );
 	}
 
-	$post           = wp_mem_sharing_get_valid_page( $page_id );
 	$last_editor_id = absint( get_post_meta( $page_id, '_edit_last', true ) ?: $post->post_author );
 	$last_editor    = $last_editor_id > 0 ? get_userdata( $last_editor_id ) : false;
 
@@ -3397,11 +4773,11 @@ function wp_mem_sharing_rest_post_sync( WP_REST_Request $request ) {
 	$page_id = absint( $request['id'] );
 	$user_id = get_current_user_id();
 
-	if ( ! wp_mem_sharing_can( $page_id, 'edit', $user_id ) ) {
+	$post = wp_mem_sharing_get_valid_page( $page_id );
+	if ( ! $post || ! wp_mem_sharing_can( $page_id, 'edit', $user_id ) ) {
 		return wp_mem_sharing_forbidden( __( 'You do not have permission to edit this page.', 'wp-mem' ) );
 	}
 
-	$post            = wp_mem_sharing_get_valid_page( $page_id );
 	$server_revision = wp_mem_sharing_get_revision( $page_id );
 	$base_revision   = absint( $request->get_param( 'base_revision' ) );
 	$force           = (bool) $request->get_param( 'force' );
@@ -3478,7 +4854,7 @@ function wp_mem_sharing_enqueue_editor_bridge( $hook_suffix ) {
 		return;
 	}
 	// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- read-only display scope check.
-	if ( ! isset( $_GET['wp_mem_embed'] ) || '1' !== (string) wp_unslash( $_GET['wp_mem_embed'] ) ) {
+	if ( ! isset( $_GET['wp_mem_embed'] ) || '1' !== sanitize_key( wp_unslash( $_GET['wp_mem_embed'] ) ) ) {
 		return;
 	}
 	if ( ! is_user_logged_in() || ! current_user_can( 'read' ) ) {
@@ -3499,10 +4875,15 @@ function wp_mem_sharing_enqueue_editor_bridge( $hook_suffix ) {
 		return;
 	}
 
+	$deps = array( 'wp-data' );
+	if ( function_exists( 'wp_mem_register_shared_helpers_script' ) && '' !== wp_mem_register_shared_helpers_script() ) {
+		$deps[] = 'wp-mem-helpers';
+	}
+
 	wp_enqueue_script(
 		'wp-mem-sharing-editor',
 		WP_MEM_URL . 'assets/admin/sharing-editor.js',
-		array( 'wp-data' ),
+		$deps,
 		(string) filemtime( $script_path ),
 		true
 	);
@@ -3535,3 +4916,219 @@ function wp_mem_sharing_filter_comment_text( $comment_text, $comment = null ) {
 }
 add_filter( 'get_comment_text', 'wp_mem_sharing_filter_comment_text', 20, 2 );
 add_filter( 'comment_text', 'wp_mem_sharing_filter_comment_text', 20, 2 );
+
+/**
+ * Route WordPress 7.2 core REST note creations on wp-mem documents through the unified
+ * privacy-redacted, preference-respecting, deduplicated discussion dispatcher (#69, #351).
+ *
+ * Prevents core's separate author and mention callbacks from duplicating mail, leaking
+ * unredacted private note content, or dropping the thread starter on replies.
+ *
+ * @param WP_Comment      $comment  Inserted/updated comment object.
+ * @param WP_REST_Request $request  REST request (may be null).
+ * @param bool            $creating True when creating a new comment/note.
+ * @return void
+ */
+function wp_mem_sharing_on_rest_insert_comment( $comment, $request = null, $creating = true ) {
+	if ( ! ( $comment instanceof WP_Comment ) || 'note' !== $comment->comment_type ) {
+		return;
+	}
+
+	$post = get_post( (int) $comment->comment_post_ID );
+	if ( ! ( $post instanceof WP_Post ) || ! in_array( $post->post_type, WP_MEM_DOCUMENT_TYPES, true ) ) {
+		if ( function_exists( 'wp_notify_note_mentions' ) ) {
+			wp_notify_note_mentions( $comment, $request, (bool) $creating );
+		}
+		return;
+	}
+
+	if ( ! $creating ) {
+		return;
+	}
+
+	$actor_id = absint( $comment->user_id );
+	if ( $actor_id <= 0 ) {
+		$actor_id = get_current_user_id();
+	}
+
+	$mentioned_ids = function_exists( 'wp_get_note_mentioned_user_ids' )
+		? wp_get_note_mentioned_user_ids( (string) $comment->comment_content )
+		: array();
+
+	$parent_id       = absint( $comment->comment_parent );
+	$is_reply        = $parent_id > 0;
+	$participant_ids = array();
+	$root_id         = (int) $comment->comment_ID;
+
+	if ( $is_reply ) {
+		$cursor  = get_comment( $parent_id );
+		$visited = array();
+		$hop     = 0;
+		while ( $cursor instanceof WP_Comment && (int) $cursor->comment_post_ID === (int) $post->ID && $hop < 25 ) {
+			$cur_id = (int) $cursor->comment_ID;
+			if ( isset( $visited[ $cur_id ] ) ) {
+				break;
+			}
+			$visited[ $cur_id ] = true;
+			$root_id            = $cur_id;
+			if ( absint( $cursor->user_id ) > 0 ) {
+				$participant_ids[] = absint( $cursor->user_id );
+			}
+			$next_parent = absint( $cursor->comment_parent );
+			$cursor      = $next_parent > 0 ? get_comment( $next_parent ) : null;
+			++$hop;
+		}
+
+		foreach ( array_unique( array( $parent_id, $root_id ) ) as $target_parent ) {
+			$siblings = get_comments(
+				array(
+					'post_id' => (int) $post->ID,
+					'parent'  => $target_parent,
+					'type'    => 'note',
+					'status'  => 'all',
+				)
+			);
+			foreach ( $siblings as $sib ) {
+				if ( $sib instanceof WP_Comment && absint( $sib->user_id ) > 0 ) {
+					$participant_ids[] = absint( $sib->user_id );
+				}
+			}
+		}
+	}
+
+	$plain_content = trim( wp_strip_all_tags( (string) $comment->comment_content ) );
+	$thread_id     = wp_mem_core_notes_format_id( $root_id );
+	$message_id    = $is_reply ? 'rep_core_' . (int) $comment->comment_ID : $thread_id;
+	wp_mem_sharing_notify_discussion(
+		$post,
+		$actor_id,
+		'note',
+		$thread_id,
+		'wpnote-' . (int) $comment->comment_ID,
+		$plain_content,
+		$mentioned_ids,
+		$participant_ids,
+		array(),
+		array(
+			'isReply'      => $is_reply,
+			'pageAuthorId' => absint( $post->post_author ),
+			'messageId'    => $message_id,
+		)
+	);
+}
+
+/**
+ * Gate WordPress core comment/note author emails on wp-mem documents so workspace email
+ * switches, core Discussion settings, live recipient access, and per-user preferences apply (#69, #351).
+ *
+ * @param bool $maybe_notify Core's computed notification flag.
+ * @param int  $comment_id   Comment ID.
+ * @return bool
+ */
+function wp_mem_sharing_filter_core_notify_post_author( $maybe_notify, $comment_id ) {
+	if ( ! $maybe_notify ) {
+		return false;
+	}
+
+	$comment = get_comment( $comment_id );
+	if ( ! ( $comment instanceof WP_Comment ) ) {
+		return $maybe_notify;
+	}
+
+	$post = get_post( (int) $comment->comment_post_ID );
+	if ( ! ( $post instanceof WP_Post ) || ! in_array( $post->post_type, WP_MEM_DOCUMENT_TYPES, true ) ) {
+		return $maybe_notify;
+	}
+
+	// Deliver each workspace Note once, through the permission-aware dispatcher.
+	// Core also hooks wp_set_comment_status after an approval in the same request.
+	// That hook can fire before rest_insert_comment and on subsequent status changes.
+	if ( 'note' === $comment->comment_type && ( doing_action( 'rest_insert_comment' ) || doing_action( 'wp_set_comment_status' ) ) ) {
+		return false;
+	}
+
+	if ( wp_mem_sharing_is_email_suppressed() ) {
+		return false;
+	}
+
+	$scope    = 'note' === $comment->comment_type ? 'note' : 'comment';
+	$required = 'note' === $scope ? 'edit' : 'read';
+	$author   = absint( $post->post_author );
+	if ( $author <= 0 || ! wp_mem_sharing_can( $post->ID, $required, $author ) ) {
+		return false;
+	}
+
+	if ( function_exists( 'wp_mem_notifications_allows' ) ) {
+		$kind = absint( $comment->comment_parent ) > 0 ? 'reply' : 'page_author';
+		if ( ! wp_mem_notifications_allows( $author, $kind, 'email', $scope ) ) {
+			return false;
+		}
+	}
+
+	return true;
+}
+
+/**
+ * Redact restricted comment or note text in WordPress core notification/moderation emails
+ * on non-public, password-protected, or private editorial wp-mem documents (#69).
+ *
+ * @param string $notify_message Core notification email text.
+ * @param int    $comment_id     Comment ID.
+ * @return string
+ */
+function wp_mem_sharing_filter_core_notification_text( $notify_message, $comment_id ) {
+	$comment = get_comment( $comment_id );
+	if ( ! ( $comment instanceof WP_Comment ) ) {
+		return $notify_message;
+	}
+
+	$post = get_post( (int) $comment->comment_post_ID );
+	if ( ! ( $post instanceof WP_Post ) || ! in_array( $post->post_type, WP_MEM_DOCUMENT_TYPES, true ) ) {
+		return $notify_message;
+	}
+
+	$is_private_comment = ( 'note' === $comment->comment_type )
+		|| (bool) get_comment_meta( (int) $comment->comment_ID, '_wp_mem_private', true );
+	$is_restricted      = ( 'publish' !== $post->post_status )
+		|| ! empty( $post->post_password )
+		|| $is_private_comment;
+
+	if ( ! $is_restricted ) {
+		return $notify_message;
+	}
+
+	$url = 'note' === $comment->comment_type
+		? wp_mem_entry_workspace_url() . '#/edit/' . absint( $post->ID )
+		: wp_mem_sharing_discussion_thread_url(
+			$post->ID,
+			'comment',
+			(string) ( absint( $comment->comment_parent ) > 0 ? absint( $comment->comment_parent ) : (int) $comment->comment_ID ),
+			(string) (int) $comment->comment_ID
+		);
+
+	return sprintf(
+		"%s\n\n%s\n",
+		__( 'Open the workspace to view this update.', 'wp-mem' ),
+		esc_url_raw( $url )
+	);
+}
+
+/**
+ * Attach core comment/note notification guards after WordPress default filters load.
+ *
+ * @return void
+ */
+function wp_mem_sharing_hook_core_notifications() {
+	if ( function_exists( 'remove_action' ) ) {
+		remove_action( 'rest_insert_comment', 'wp_notify_note_mentions', 10 );
+	}
+	if ( function_exists( 'add_action' ) ) {
+		add_action( 'rest_insert_comment', 'wp_mem_sharing_on_rest_insert_comment', 10, 3 );
+	}
+	if ( function_exists( 'add_filter' ) ) {
+		add_filter( 'notify_post_author', 'wp_mem_sharing_filter_core_notify_post_author', 20, 2 );
+		add_filter( 'comment_notification_text', 'wp_mem_sharing_filter_core_notification_text', 20, 2 );
+		add_filter( 'comment_moderation_text', 'wp_mem_sharing_filter_core_notification_text', 20, 2 );
+	}
+}
+add_action( 'init', 'wp_mem_sharing_hook_core_notifications', 20 );

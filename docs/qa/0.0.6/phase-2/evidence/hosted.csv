@@ -1,0 +1,111 @@
+﻿Operation,Issues,Schema,Hosted discovery,Hosted execution,Admin successes,Author successes,Author expected denials,Local REST,Local MCP adapter
+wp-mem/add-comment,"#63, #66, #67, #69",Write,Described,Successful call,3,1,0,Executed,Executed
+wp-mem/add-note,"#64, #66, #67, #69",Write,Described,Successful call,1,0,0,Executed,Executed
+wp-mem/apply-live-edits,#61,Write,Described,Discovery only,0,0,0,Executed,Executed
+wp-mem/apply-page-template,#19,Write,Described,Discovery only,0,0,0,Executed,Executed
+wp-mem/attach-file,#15,Write,Described,Discovery only,0,0,0,Executed,Executed
+wp-mem/compare-revisions,#76,Read,Described,Discovery only,0,0,0,Executed,Executed
+wp-mem/create-database,"#41, #42, #54, #55",Write,Described,Successful call,1,0,0,Executed,Executed
+wp-mem/create-database-template,#56,Write,Described,Discovery only,0,0,0,Executed,Executed
+wp-mem/create-document,"#20, #21",Write,Described,Successful call,4,1,0,Executed,Executed
+wp-mem/create-page-invite,"#60, #69",Write,Described,Successful call,1,0,0,Executed,Executed
+wp-mem/create-page-template,#19,Write,Described,Discovery only,0,0,0,Executed,Executed
+wp-mem/create-preset,#51,Write,Described,Discovery only,0,0,0,Executed,Executed
+wp-mem/create-record,"#4, #40, #41, #45, #46, #47, #48, #54, #55, #57",Write,Described,Successful call,3,0,0,Executed,Executed
+wp-mem/create-share-link,#59,Write,Described,Discovery only,0,0,0,Executed,Executed
+wp-mem/create-view,"#49, #50, #52",Write,Described,Discovery only,0,0,0,Executed,Executed
+wp-mem/delete-blocks,"#9, #12",Write,Described,Discovery only,0,0,0,Executed,Executed
+wp-mem/delete-database,#42,Write,Described,Successful call,1,0,0,Executed,Executed
+wp-mem/delete-database-template,#56,Write,Described,Discovery only,0,0,0,Executed,Executed
+wp-mem/delete-preset,#51,Write,Described,Discovery only,0,0,0,Executed,Executed
+wp-mem/delete-view,#49,Write,Described,Discovery only,0,0,0,Executed,Executed
+wp-mem/duplicate-blocks,"#9, #12",Write,Described,Discovery only,0,0,0,Executed,Executed
+wp-mem/duplicate-page,#23,Write,Described,Discovery only,0,0,0,Executed,Executed
+wp-mem/edit-table-block,#14,Write,Described,Discovery only,0,0,0,Executed,Executed
+wp-mem/embed-database,"#43, #44",Write,Described,Discovery only,0,0,0,Executed,Executed
+wp-mem/export-database,#74,Read,Described,Successful call,1,2,0,Executed,Executed
+wp-mem/export-page,#73,Read,Described,Successful call,2,0,1,Executed,Executed
+wp-mem/find-in-document,#34,Read,Described,Discovery only,0,0,0,Executed,Executed
+wp-mem/format-inline-text,"#6, #24",Write,Described,Discovery only,0,0,0,Executed,Executed
+wp-mem/get-backlinks,#26,Read,Described,Successful call,2,0,0,Executed,Executed
+wp-mem/get-block-link,#27,Read,Described,Successful call,1,0,0,Executed,Executed
+wp-mem/get-command-guide,#17,Read,Described,Successful call,0,1,0,Executed,Executed
+wp-mem/get-contrast,#18,Read,Described,Discovery only,0,0,0,Executed,Executed
+wp-mem/get-database,"#40, #41, #42",Read,Described,Successful call,3,0,0,Executed,Executed
+wp-mem/get-discussions,"#63, #64, #65",Read,Described,Successful call,0,2,1,Executed,Executed
+wp-mem/get-document,"#20, #21, #28",Read,Described,Successful call,15,2,7,Executed,Executed
+wp-mem/get-document-blocks,"#5, #9, #11, #12, #13, #14",Read,Described,Successful call,2,0,0,Executed,Executed
+wp-mem/get-inbox,"#67, #68",Read,Described,Successful call,0,4,0,Executed,Executed
+wp-mem/get-live-session,#61,Read,Described,Discovery only,0,0,0,Executed,Executed
+wp-mem/get-page-hierarchy,"#21, #28",Read,Described,Successful call,1,0,0,Executed,Executed
+wp-mem/get-page-mentions,#66,Read,Described,Discovery only,0,0,0,Executed,Executed
+wp-mem/get-page-presence,#62,Read,Described,Discovery only,0,0,0,Executed,Executed
+wp-mem/get-page-sharing,"#59, #60, #61, #62",Read,Described,Successful call,3,0,0,Executed,Executed
+wp-mem/get-page-sync,#61,Read,Described,Discovery only,0,0,0,Executed,Executed
+wp-mem/get-page-template,#19,Read,Described,Discovery only,0,0,0,Executed,Executed
+wp-mem/get-record,"#4, #40, #41, #54, #55",Read,Described,Successful call,4,0,1,Executed,Executed
+wp-mem/get-record-context,#40,Read,Described,Discovery only,0,0,0,Executed,Executed
+wp-mem/get-tree,"#29, #30, #31, #32",Read,Described,Successful call,1,1,0,Executed,Executed
+wp-mem/get-wiki-index,#38,Read,Described,Discovery only,0,0,0,Executed,Executed
+wp-mem/get-workspace-help,#39,Read,Described,Successful call,0,1,0,Executed,Executed
+wp-mem/grant-page-access,#60,Write,Described,Discovery only,0,0,0,Executed,Executed
+wp-mem/heartbeat-page-presence,#62,Write,Described,Discovery only,0,0,0,Executed,Executed
+wp-mem/import-content,"#70, #71, #72",Write,Described,Discovery only,0,0,0,Executed,Executed
+wp-mem/insert-block,"#5, #7, #13",Write,Described,Successful call,2,0,0,Executed,Executed
+wp-mem/insert-markdown-blocks,#8,Write,Described,Discovery only,0,0,0,Executed,Executed
+wp-mem/insert-media,#16,Write,Described,Discovery only,0,0,0,Executed,Executed
+wp-mem/insert-page-mention,#66,Write,Described,Discovery only,0,0,0,Executed,Executed
+wp-mem/insert-page-reference,#25,Write,Described,Successful call,2,0,0,Executed,Executed
+wp-mem/jump-to-page,#37,Read,Described,Discovery only,0,0,0,Executed,Executed
+wp-mem/leave-page-presence,#62,Write,Described,Discovery only,0,0,0,Executed,Executed
+wp-mem/list-block-types,"#5, #7",Read,Described,Discovery only,0,0,0,Executed,Executed
+wp-mem/list-capture-destinations,#33,Read,Described,Discovery only,0,0,0,Executed,Executed
+wp-mem/list-database-templates,"#56, #57",Read,Described,Discovery only,0,0,0,Executed,Executed
+wp-mem/list-databases,#42,Read,Described,Successful call,1,0,0,Executed,Executed
+wp-mem/list-embedded-databases,"#43, #44",Read,Described,Discovery only,0,0,0,Executed,Executed
+wp-mem/list-page-media,"#15, #16",Read,Described,Discovery only,0,0,0,Executed,Executed
+wp-mem/list-page-templates,#19,Read,Described,Discovery only,0,0,0,Executed,Executed
+wp-mem/list-presets,"#50, #51",Read,Described,Discovery only,0,0,0,Executed,Executed
+wp-mem/list-relation-options,"#54, #55",Read,Described,Discovery only,0,0,0,Executed,Executed
+wp-mem/list-revisions,#76,Read,Described,Successful call,1,0,0,Executed,Executed
+wp-mem/list-shared-pages,"#59, #60",Read,Described,Discovery only,0,0,0,Executed,Executed
+wp-mem/list-trash,#75,Read,Described,Successful call,1,0,0,Executed,Executed
+wp-mem/list-views,"#49, #50, #52",Read,Described,Successful call,1,0,0,Executed,Executed
+wp-mem/mark-inbox-read,#68,Write,Described,Discovery only,0,0,0,Executed,Executed
+wp-mem/move-blocks,"#9, #11, #12",Write,Described,Discovery only,0,0,0,Executed,Executed
+wp-mem/move-page,"#22, #28",Write,Described,Successful call,2,0,0,Executed,Executed
+wp-mem/pin-page,#31,Write,Described,Discovery only,0,0,0,Executed,Executed
+wp-mem/preview-import,"#70, #71, #72",Write,Described,Discovery only,0,0,0,Executed,Executed
+wp-mem/query-view,"#45, #46, #47, #48, #50, #51, #52, #53, #58",Read,Described,Successful call,1,6,0,Executed,Executed
+wp-mem/quick-capture,#33,Write,Described,Discovery only,0,0,0,Executed,Executed
+wp-mem/record-page-visit,#32,Write,Described,Discovery only,0,0,0,Executed,Executed
+wp-mem/redeem-share-token,"#59, #60",Write,Described,Successful call,0,1,0,Executed,Executed
+wp-mem/remove-embedded-database,"#43, #44",Write,Described,Discovery only,0,0,0,Executed,Executed
+wp-mem/reorder-pages,#21,Write,Described,Discovery only,0,0,0,Executed,Executed
+wp-mem/reply-note,"#64, #66, #67, #69",Write,Described,Discovery only,0,0,0,Executed,Executed
+wp-mem/resolve-block-link,#27,Read,Described,Successful call,2,0,1,Executed,Executed
+wp-mem/restore-revision,#76,Write,Described,Discovery only,0,0,0,Executed,Executed
+wp-mem/restore-trashed-page,#75,Write,Described,Successful call,1,0,0,Executed,Executed
+wp-mem/review-wiki-page,#38,Write,Described,Discovery only,0,0,0,Executed,Executed
+wp-mem/revoke-page-grant,#60,Write,Described,Discovery only,0,0,0,Executed,Executed
+wp-mem/revoke-page-invite,#60,Write,Described,Successful call,1,0,0,Executed,Executed
+wp-mem/revoke-share-link,#59,Write,Described,Discovery only,0,0,0,Executed,Executed
+wp-mem/save-page-sync,#61,Write,Described,Discovery only,0,0,0,Executed,Executed
+wp-mem/search-link-targets,"#24, #25",Read,Described,Discovery only,0,0,0,Executed,Executed
+wp-mem/search-workspace,"#35, #36",Read,Described,Successful call,5,5,0,Executed,Executed
+wp-mem/set-checklist-item,#5,Write,Described,Discovery only,0,0,0,Executed,Executed
+wp-mem/set-contrast,#18,Write,Described,Discovery only,0,0,0,Executed,Executed
+wp-mem/set-discussion-settings,#63,Write,Described,Discovery only,0,0,0,Executed,Executed
+wp-mem/set-note-status,#65,Write,Described,Discovery only,0,0,0,Executed,Executed
+wp-mem/set-tree-branch,#29,Write,Described,Discovery only,0,0,0,Executed,Executed
+wp-mem/set-wiki-root,#38,Write,Described,Discovery only,0,0,0,Executed,Executed
+wp-mem/suggest-mentions,#66,Read,Described,Successful call,1,0,0,Executed,Executed
+wp-mem/transform-block,#10,Write,Described,Discovery only,0,0,0,Executed,Executed
+wp-mem/trash-page,#75,Write,Described,Successful call,9,0,0,Executed,Executed
+wp-mem/update-database,"#41, #42, #54, #55",Write,Described,Discovery only,0,0,0,Executed,Executed
+wp-mem/update-document,"#20, #21",Write,Described,Denial only,0,0,1,Executed,Executed
+wp-mem/update-page-grant,#60,Write,Described,Discovery only,0,0,0,Executed,Executed
+wp-mem/update-page-template,#19,Write,Described,Discovery only,0,0,0,Executed,Executed
+wp-mem/update-record,"#40, #41, #45, #46, #47, #48, #54, #55",Write,Described,Successful call,1,0,1,Executed,Executed
+wp-mem/update-view,"#49, #50, #52",Write,Described,Discovery only,0,0,0,Executed,Executed
+wp-mem/upload-media,"#15, #16",Write,Described,Discovery only,0,0,0,Executed,Executed

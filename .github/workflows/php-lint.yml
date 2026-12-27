@@ -1,0 +1,33 @@
+name: PHP Lint
+
+on:
+  push:
+    branches-ignore: [parity]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  php-lint:
+    name: PHP syntax and WPCS security lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a # v2
+        with:
+          php-version: '8.4'
+          tools: composer:v2
+          coverage: none
+      - name: Install PHPCS and WordPress Coding Standards
+        run: composer install --no-interaction --no-progress --prefer-dist
+      - name: Check PHP syntax (php -l)
+        run: composer lint:syntax
+      - name: Require -- reason on phpcs suppression comments
+        run: composer lint:ignores
+      - name: Run WPCS security, prepared-SQL, and PHP 8.1+ compatibility checks
+        run: composer lint:phpcs

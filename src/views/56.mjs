@@ -22,7 +22,116 @@ function hasUnknownSchemaFields(fields, schema) {
     return Object.keys(fields).some((field) => !Object.hasOwn(schema, field));
 }
 
-export function saveEntryTemplate({ templates, template, schema } = {}) {
+function getSchemaDef(schema, field) {
+    if (!isPlainObject(schema) || !Object.hasOwn(schema, field)) {
+        return null;
+    }
+    const def = schema[field];
+    return isPlainObject(def) ? def : { type: typeof def === 'string' ? def : 'text' };
+}
+
+function indexRecordsById(records) {
+    const byId = new Map();
+    if (!Array.isArray(records)) {
+        return byId;
+    }
+    for (const record of records) {
+        if (isPlainObject(record) && isNonEmptyString(record.id)) {
+            byId.set(record.id, record);
+        }
+    }
+    return byId;
+}
+
+export function reconcileTemplateDefaults({
+    defaultFields,
+    schema,
+    records,
+    viewerId,
+    filterAccess = true,
+} = {}) {
+    if (!isPlainObject(defaultFields)) {
+        return {};
+    }
+
+    const byId = indexRecordsById(records);
+    const reconciled = {};
+
+    for (const [field, rawValue] of Object.entries(defaultFields)) {
+        if (!isSafeFieldName(field)) {
+            continue;
+        }
+        if (isPlainObject(schema) && !Object.hasOwn(schema, field)) {
+            continue;
+        }
+
+        const def = getSchemaDef(schema, field);
+        if (def?.type === 'relation') {
+            if (!Array.isArray(rawValue)) {
+                continue;
+            }
+            const seen = new Set();
+            const kept = [];
+            for (const targetId of rawValue) {
+                if (!isNonEmptyString(targetId) || seen.has(targetId)) {
+                    continue;
+                }
+                if (byId.size > 0) {
+                    const target = byId.get(targetId);
+                    if (!target) {
+                        continue;
+                    }
+                    if (isNonEmptyString(def.targetDb) && target.databaseId !== def.targetDb) {
+                        continue;
+                    }
+                    if (filterAccess && !canAccessDatabaseRecord(target, viewerId)) {
+                        continue;
+                    }
+                }
+                seen.add(targetId);
+                kept.push(targetId);
+            }
+            reconciled[field] = kept;
+            continue;
+        }
+
+        if (def?.type === 'status' && Array.isArray(def.options) && def.options.length > 0) {
+            if (typeof rawValue !== 'string' || !def.options.includes(rawValue)) {
+                continue;
+            }
+        }
+
+        if (def?.type === 'tags' && Array.isArray(def.options) && def.options.length > 0) {
+            if (!Array.isArray(rawValue)) {
+                continue;
+            }
+            reconciled[field] = [...new Set(rawValue.filter((tag) => def.options.includes(tag)))];
+            continue;
+        }
+
+        reconciled[field] = cloneValue(rawValue);
+    }
+
+    return reconciled;
+}
+
+export function projectEntryTemplate({ template, schema, records, viewerId } = {}) {
+    if (!isPlainObject(template)) {
+        return null;
+    }
+    const copy = cloneValue(template);
+    copy.defaultFields = reconcileTemplateDefaults({
+        defaultFields: template.defaultFields,
+        schema,
+        records,
+        viewerId,
+        filterAccess: true,
+    });
+    copy.body = Array.isArray(template.body) ? cloneValue(template.body) : [];
+    return copy;
+}
+
+export function saveEntryTemplate({ templates, template, schema, records, viewerId } = {}) {
     if (!Array.isArray(templates)) {
         return { ok: false, error: 'invalid_templates' };
     }
@@ -53,8 +162,47 @@ export function saveEntryTemplate({ templates, template, schema } = {}) {
         if (existing.databaseId && existing.databaseId !== template.databaseId) {
             return { ok: false, error: 'database_mismatch' };
         }
+        const existingReconciled = reconcileTemplateDefaults({
+            defaultFields: existing.defaultFields,
+            schema,
+            records,
+            viewerId,
+            filterAccess: false,
+        });
+        const nextDefaults =
+            template.defaultFields !== undefined ? cloneValue(template.defaultFields) : existingReconciled;
+        if (isPlainObject(schema) && Array.isArray(records) && template.defaultFields !== undefined) {
+            const byId = indexRecordsById(records);
+            for (const [field, defRaw] of Object.entries(schema)) {
+                const def = getSchemaDef(schema, field);
+                if (def?.type !== 'relation') {
+                    continue;
+                }
+                const priorIds = Array.isArray(existingReconciled[field]) ? existingReconciled[field] : [];
+                const submitted = Array.isArray(nextDefaults[field]) ? nextDefaults[field] : [];
+                const submittedSet = new Set(submitted);
+                const hidden = priorIds.filter((id) => {
+                    if (submittedSet.has(id)) return false;
+                    const target = byId.get(id);
+                    return (
+                        target &&
+                        (!isNonEmptyString(def.targetDb) || target.databaseId === def.targetDb) &&
+                        !canAccessDatabaseRecord(target, viewerId)
+                    );
+                });
+                if (Object.hasOwn(nextDefaults, field) || hidden.length > 0) {
+                    nextDefaults[field] = [...new Set([...submitted, ...hidden])];
+                }
+            }
+        }
+        const mergedTemplate = cloneValue({
+            ...existing,
+            ...template,
+            defaultFields: nextDefaults,
+            body: template.body !== undefined ? template.body : (existing.body ?? []),
+        });
         const nextTemplates = templates.map((item, idx) =>
-            idx === existingIndex ? cloneValue(template) : cloneValue(item),
+            idx === existingIndex ? mergedTemplate : cloneValue(item),
         );
         return { ok: true, templates: nextTemplates };
     }
@@ -75,6 +223,8 @@ export function createRecordFromTemplate({
     recordId,
     overrides = {},
     schema,
+    records,
+    viewerId,
 } = {}) {
     if (!isNonEmptyString(databaseId)) {
         return { ok: false, error: 'invalid_database_id' };
@@ -103,16 +253,22 @@ export function createRecordFromTemplate({
         return { ok: false, error: 'template_not_in_database' };
     }
 
-    const defaultFields = isPlainObject(template.defaultFields) ? template.defaultFields : {};
     const overrideFields = isPlainObject(overrides) ? overrides : {};
+    if (hasUnknownSchemaFields(overrideFields, schema)) {
+        return { ok: false, error: 'unknown_field' };
+    }
+
+    const defaultFields = reconcileTemplateDefaults({
+        defaultFields: template.defaultFields,
+        schema,
+        records,
+        viewerId,
+        filterAccess: true,
+    });
     const mergedFields = {
         ...cloneValue(defaultFields),
         ...cloneValue(overrideFields),
     };
-
-    if (hasUnknownSchemaFields(mergedFields, schema)) {
-        return { ok: false, error: 'unknown_field' };
-    }
 
     const body = Array.isArray(template.body) ? cloneValue(template.body) : [];
 

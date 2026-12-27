@@ -141,8 +141,17 @@ function wp_mem_document_can_edit( $post ) {
 	if ( ! is_user_logged_in() || ! current_user_can( 'read' ) ) {
 		return false;
 	}
-	if ( in_array( $post->post_status, array( 'trash', 'inherit' ), true ) ) {
+	if ( in_array( $post->post_status, array( 'trash', 'auto-draft', 'inherit' ), true ) ) {
 		return false;
+	}
+
+	if ( function_exists( 'wp_mem_permissions_record_db_id' ) && wp_mem_permissions_record_db_id( $post ) !== 0 ) {
+		if ( ! function_exists( 'wp_mem_record_has_parent_access' ) || ! wp_mem_record_has_parent_access( $post->ID, get_current_user_id() ) ) {
+			return false;
+		}
+		if ( function_exists( 'wp_mem_permissions_can_edit_record' ) && wp_mem_permissions_can_edit_record( $post ) ) {
+			return true;
+		}
 	}
 
 	if ( current_user_can( 'edit_post', $post->ID ) ) {
@@ -167,7 +176,7 @@ function wp_mem_document_is_password_locked( $post ) {
 	if ( empty( $post->post_password ) ) {
 		return false;
 	}
-	if ( wp_mem_document_can_edit( $post ) ) {
+	if ( current_user_can( 'edit_post', $post->ID ) ) {
 		return false;
 	}
 	return function_exists( 'post_password_required' ) ? (bool) post_password_required( $post ) : true;
@@ -199,13 +208,19 @@ function wp_mem_document_can_read( $post ) {
 		return false;
 	}
 
+	if ( function_exists( 'wp_mem_permissions_record_db_id' ) && wp_mem_permissions_record_db_id( $post ) !== 0 ) {
+		if ( ! function_exists( 'wp_mem_record_has_parent_access' ) || ! wp_mem_record_has_parent_access( $post->ID, get_current_user_id() ) ) {
+			return false;
+		}
+	}
+
 	$can_edit = wp_mem_document_can_edit( $post );
 	if ( $can_edit ) {
 		return true;
 	}
 
 	if ( 'publish' === $post->post_status ) {
-		return current_user_can( 'read_post', $post->ID );
+		return current_user_can( 'read_post', $post->ID ) || wp_mem_document_has_sharing_grant( $post->ID, 'read' );
 	}
 
 	if ( 'private' === $post->post_status ) {
@@ -226,15 +241,385 @@ function wp_mem_document_can_read( $post ) {
  * @return string
  */
 function wp_mem_document_safe_title( $post ) {
-	$raw   = isset( $post->post_title ) ? (string) $post->post_title : '';
+	$raw = isset( $post->post_title ) ? (string) $post->post_title : '';
+	if ( isset( $post->post_type ) && 'wp_mem_record' === $post->post_type ) {
+		return function_exists( 'wp_mem_databases_sanitize_text_value' )
+			? wp_mem_databases_sanitize_text_value( $raw, true )
+			: $raw;
+	}
 	$clean = wp_strip_all_tags( $raw );
 	return html_entity_decode( $clean, ENT_QUOTES, 'UTF-8' );
+}
+
+/**
+ * Return the allowlist of HTML tags permitted to retain sanitized foreground
+ * and background inline color declarations in workspace reading mode (#5, #6).
+ *
+ * @return string[]
+ */
+function wp_mem_document_color_style_tags() {
+	return array(
+		'mark',
+		'span',
+		'aside',
+		'p',
+		'h1',
+		'h2',
+		'h3',
+		'h4',
+		'h5',
+		'h6',
+		'blockquote',
+		'div',
+		'ul',
+		'ol',
+		'li',
+		'details',
+		'pre',
+		'figure',
+		'table',
+		'td',
+		'th',
+		'section',
+		'a',
+	);
+}
+
+/**
+ * Validate a single numeric RGB channel (0–255 or 0%–100%).
+ *
+ * @param string $token Raw channel token.
+ * @return bool
+ */
+function wp_mem_document_is_valid_rgb_channel( $token ) {
+	if ( preg_match( '/^(?:\d+(?:\.\d+)?|\.\d+)%$/', $token ) ) {
+		$num = (float) substr( $token, 0, -1 );
+		return $num >= 0.0 && $num <= 100.0;
+	}
+	if ( preg_match( '/^(?:\d+(?:\.\d+)?|\.\d+)$/', $token ) ) {
+		$num = (float) $token;
+		return $num >= 0.0 && $num <= 255.0;
+	}
+	return false;
+}
+
+/**
+ * Validate an optional CSS alpha channel (0–1 or 0%–100%).
+ *
+ * @param string $token Raw alpha token.
+ * @return bool
+ */
+function wp_mem_document_is_valid_alpha_channel( $token ) {
+	if ( preg_match( '/^(?:\d+(?:\.\d+)?|\.\d+)%$/', $token ) ) {
+		$num = (float) substr( $token, 0, -1 );
+		return $num >= 0.0 && $num <= 100.0;
+	}
+	if ( preg_match( '/^(?:\d+(?:\.\d+)?|\.\d+)$/', $token ) ) {
+		$num = (float) $token;
+		return $num >= 0.0 && $num <= 1.0;
+	}
+	return false;
+}
+
+/**
+ * Check whether a CSS value is a strictly safe foreground/background color value (#5, #6).
+ *
+ * Allows hex colors, bounded rgb()/rgba()/hsl()/hsla(), WordPress core/theme preset color
+ * variables (`var(--wp--preset--color--<slug>)`), and standard CSS named color keywords.
+ * Rejects arbitrary functions, URLs, `!important`, comments, escapes, and custom variables.
+ *
+ * @param string $value Candidate CSS color value.
+ * @return bool
+ */
+function wp_mem_document_is_safe_color_value( $value ) {
+	$value = trim( (string) $value );
+	if ( '' === $value || strlen( $value ) > 80 ) {
+		return false;
+	}
+	if ( preg_match( '/[\x00-\x1F\x7F;\\\\!{}\'"<>]|\/\*|\*\//', $value ) ) {
+		return false;
+	}
+
+	// Hex color (#rgb, #rgba, #rrggbb, #rrggbbaa).
+	if ( preg_match( '/^#(?:[0-9a-f]{3}|[0-9a-f]{4}|[0-9a-f]{6}|[0-9a-f]{8})$/i', $value ) ) {
+		return true;
+	}
+
+	// WordPress core/theme palette CSS custom property only (no fallback expressions).
+	if ( preg_match( '/^var\(\s*--wp--preset--color--[a-z0-9-]+\s*\)$/i', $value ) ) {
+		return true;
+	}
+
+	// Bounded rgb() / rgba() (comma-separated or CSS Color 4 space/slash form).
+	if ( preg_match( '/^rgba?\(\s*([^()]+?)\s*\)$/i', $value, $m ) ) {
+		$inner = trim( $m[1] );
+		if ( false !== strpos( $inner, ',' ) ) {
+			$parts = array_map( 'trim', explode( ',', $inner ) );
+			$count = count( $parts );
+			if ( 3 !== $count && 4 !== $count ) {
+				return false;
+			}
+			if ( ! wp_mem_document_is_valid_rgb_channel( $parts[0] )
+				|| ! wp_mem_document_is_valid_rgb_channel( $parts[1] )
+				|| ! wp_mem_document_is_valid_rgb_channel( $parts[2] ) ) {
+				return false;
+			}
+			return 3 === $count || wp_mem_document_is_valid_alpha_channel( $parts[3] );
+		}
+		if ( preg_match( '/^([^\s\/]+)\s+([^\s\/]+)\s+([^\s\/]+)(?:\s*\/\s*([^\s\/]+))?$/', $inner, $parts ) ) {
+			if ( ! wp_mem_document_is_valid_rgb_channel( $parts[1] )
+				|| ! wp_mem_document_is_valid_rgb_channel( $parts[2] )
+				|| ! wp_mem_document_is_valid_rgb_channel( $parts[3] ) ) {
+				return false;
+			}
+			return empty( $parts[4] ) || wp_mem_document_is_valid_alpha_channel( $parts[4] );
+		}
+		return false;
+	}
+
+	// Bounded hsl() / hsla() (comma-separated or CSS Color 4 space/slash form).
+	if ( preg_match( '/^hsla?\(\s*([^()]+?)\s*\)$/i', $value, $m ) ) {
+		$inner = trim( $m[1] );
+		$h     = '';
+		$s     = '';
+		$l     = '';
+		$a     = '';
+		if ( false !== strpos( $inner, ',' ) ) {
+			$parts = array_map( 'trim', explode( ',', $inner ) );
+			$count = count( $parts );
+			if ( 3 !== $count && 4 !== $count ) {
+				return false;
+			}
+			list( $h, $s, $l ) = array( $parts[0], $parts[1], $parts[2] );
+			$a                 = 4 === $count ? $parts[3] : '';
+		} elseif ( preg_match( '/^([^\s\/]+)\s+([^\s\/]+)\s+([^\s\/]+)(?:\s*\/\s*([^\s\/]+))?$/', $inner, $parts ) ) {
+			list( $h, $s, $l ) = array( $parts[1], $parts[2], $parts[3] );
+			$a                 = isset( $parts[4] ) ? $parts[4] : '';
+		} else {
+			return false;
+		}
+		if ( ! preg_match( '/^(?:\d+(?:\.\d+)?|\.\d+)(?:deg)?$/i', $h ) ) {
+			return false;
+		}
+		$hue = (float) preg_replace( '/deg$/i', '', $h );
+		if ( $hue < 0.0 || $hue > 360.0 ) {
+			return false;
+		}
+		foreach ( array( $s, $l ) as $pct ) {
+			if ( ! preg_match( '/^(?:\d+(?:\.\d+)?|\.\d+)%$/', $pct ) ) {
+				return false;
+			}
+			$num = (float) substr( $pct, 0, -1 );
+			if ( $num < 0.0 || $num > 100.0 ) {
+				return false;
+			}
+		}
+		return '' === $a || wp_mem_document_is_valid_alpha_channel( $a );
+	}
+
+	// Safe standard CSS named color keywords and transparent/currentcolor.
+	$lower = strtolower( $value );
+	if ( ! preg_match( '/^[a-z]+$/', $lower ) ) {
+		return false;
+	}
+	static $named = array(
+		'transparent'          => true,
+		'currentcolor'         => true,
+		'aliceblue'            => true,
+		'antiquewhite'         => true,
+		'aqua'                 => true,
+		'aquamarine'           => true,
+		'azure'                => true,
+		'beige'                => true,
+		'bisque'               => true,
+		'black'                => true,
+		'blanchedalmond'       => true,
+		'blue'                 => true,
+		'blueviolet'           => true,
+		'brown'                => true,
+		'burlywood'            => true,
+		'cadetblue'            => true,
+		'chartreuse'           => true,
+		'chocolate'            => true,
+		'coral'                => true,
+		'cornflowerblue'       => true,
+		'cornsilk'             => true,
+		'crimson'              => true,
+		'cyan'                 => true,
+		'darkblue'             => true,
+		'darkcyan'             => true,
+		'darkgoldenrod'        => true,
+		'darkgray'             => true,
+		'darkgreen'            => true,
+		'darkgrey'             => true,
+		'darkkhaki'            => true,
+		'darkmagenta'          => true,
+		'darkolivegreen'       => true,
+		'darkorange'           => true,
+		'darkorchid'           => true,
+		'darkred'              => true,
+		'darksalmon'           => true,
+		'darkseagreen'         => true,
+		'darkslateblue'        => true,
+		'darkslategray'        => true,
+		'darkslategrey'        => true,
+		'darkturquoise'        => true,
+		'darkviolet'           => true,
+		'deeppink'             => true,
+		'deepskyblue'          => true,
+		'dimgray'              => true,
+		'dimgrey'              => true,
+		'dodgerblue'           => true,
+		'firebrick'            => true,
+		'floralwhite'          => true,
+		'forestgreen'          => true,
+		'fuchsia'              => true,
+		'gainsboro'            => true,
+		'ghostwhite'           => true,
+		'gold'                 => true,
+		'goldenrod'            => true,
+		'gray'                 => true,
+		'green'                => true,
+		'greenyellow'          => true,
+		'grey'                 => true,
+		'honeydew'             => true,
+		'hotpink'              => true,
+		'indianred'            => true,
+		'indigo'               => true,
+		'ivory'                => true,
+		'khaki'                => true,
+		'lavender'             => true,
+		'lavenderblush'        => true,
+		'lawngreen'            => true,
+		'lemonchiffon'         => true,
+		'lightblue'            => true,
+		'lightcoral'           => true,
+		'lightcyan'            => true,
+		'lightgoldenrodyellow' => true,
+		'lightgray'            => true,
+		'lightgreen'           => true,
+		'lightgrey'            => true,
+		'lightpink'            => true,
+		'lightsalmon'          => true,
+		'lightseagreen'        => true,
+		'lightskyblue'         => true,
+		'lightslategray'       => true,
+		'lightslategrey'       => true,
+		'lightsteelblue'       => true,
+		'lightyellow'          => true,
+		'lime'                 => true,
+		'limegreen'            => true,
+		'linen'                => true,
+		'magenta'              => true,
+		'maroon'               => true,
+		'mediumaquamarine'     => true,
+		'mediumblue'           => true,
+		'mediumorchid'         => true,
+		'mediumpurple'         => true,
+		'mediumseagreen'       => true,
+		'mediumslateblue'      => true,
+		'mediumspringgreen'    => true,
+		'mediumturquoise'      => true,
+		'mediumvioletred'      => true,
+		'midnightblue'         => true,
+		'mintcream'            => true,
+		'mistyrose'            => true,
+		'moccasin'             => true,
+		'navajowhite'          => true,
+		'navy'                 => true,
+		'oldlace'              => true,
+		'olive'                => true,
+		'olivedrab'            => true,
+		'orange'               => true,
+		'orangered'            => true,
+		'orchid'               => true,
+		'palegoldenrod'        => true,
+		'palegreen'            => true,
+		'paleturquoise'        => true,
+		'palevioletred'        => true,
+		'papayawhip'           => true,
+		'peachpuff'            => true,
+		'peru'                 => true,
+		'pink'                 => true,
+		'plum'                 => true,
+		'powderblue'           => true,
+		'purple'               => true,
+		'rebeccapurple'        => true,
+		'red'                  => true,
+		'rosybrown'            => true,
+		'royalblue'            => true,
+		'saddlebrown'          => true,
+		'salmon'               => true,
+		'sandybrown'           => true,
+		'seagreen'             => true,
+		'seashell'             => true,
+		'sienna'               => true,
+		'silver'               => true,
+		'skyblue'              => true,
+		'slateblue'            => true,
+		'slategray'            => true,
+		'slategrey'            => true,
+		'snow'                 => true,
+		'springgreen'          => true,
+		'steelblue'            => true,
+		'tan'                  => true,
+		'teal'                 => true,
+		'thistle'              => true,
+		'tomato'               => true,
+		'turquoise'            => true,
+		'violet'               => true,
+		'wheat'                => true,
+		'white'                => true,
+		'whitesmoke'           => true,
+		'yellow'               => true,
+		'yellowgreen'          => true,
+	);
+
+	return isset( $named[ $lower ] );
+}
+
+/**
+ * Filter an inline CSS style string down to strictly validated `color` and
+ * `background-color` declarations (#5, #6).
+ *
+ * All other CSS properties, `!important`, URLs, comments, and invalid values are discarded.
+ *
+ * @param string $raw_style Raw style attribute value.
+ * @return string Safe normalized style string, or empty string if no safe color declarations exist.
+ */
+function wp_mem_document_sanitize_color_style( $raw_style ) {
+	$raw_style = trim( (string) $raw_style );
+	if ( '' === $raw_style ) {
+		return '';
+	}
+
+	$kept  = array();
+	$decls = explode( ';', $raw_style );
+	foreach ( $decls as $decl ) {
+		$decl = trim( $decl );
+		if ( '' === $decl || false === strpos( $decl, ':' ) ) {
+			continue;
+		}
+		list( $prop, $val ) = explode( ':', $decl, 2 );
+		$prop = strtolower( trim( $prop ) );
+		$val  = trim( $val );
+		if ( 'color' !== $prop && 'background-color' !== $prop ) {
+			continue;
+		}
+		if ( ! wp_mem_document_is_safe_color_value( $val ) ) {
+			continue;
+		}
+		$kept[ $prop ] = $prop . ':' . $val;
+	}
+
+	return implode( ';', array_values( $kept ) );
 }
 
 /**
  * Return strict allowed HTML tags and attributes for workspace document reading.
  *
  * Explicitly excludes script, style, iframe, object, embed, form controls, svg, and event handlers.
+ * Allows sanitized `color` and `background-color` inline styles only on text/container elements.
  *
  * @return array
  */
@@ -285,16 +670,33 @@ function wp_mem_document_allowed_html() {
 	);
 
 	$extra_tags = array(
+		// Benign placeholder populated strictly from server-validated page.pdfPreviews (#16).
+		'div'        => array_merge( $common_attrs, array( 'data-wp-mem-pdf-preview' => true ) ),
 		// The client keeps only checkboxes belonging to this page's checklist block.
 		'input'      => array(
 			'type' => array( 'values' => array( 'checkbox' ) ),
 			'class' => true, 'disabled' => true, 'checked' => true, 'aria-labelledby' => true,
 		),
+		'aside'      => array_merge(
+			$common_attrs,
+			array(
+				'data-tone' => true,
+				'data-icon' => true,
+			)
+		),
+		'span'       => array_merge(
+			$common_attrs,
+			array(
+				'aria-hidden'   => true,
+				'aria-disabled' => true,
+			)
+		),
+		'cite'       => $common_attrs,
 		'details'    => array_merge( $common_attrs, array( 'open' => true ) ),
 		'summary'    => $common_attrs,
 		'figure'     => $common_attrs,
 		'figcaption' => $common_attrs,
-		'mark'       => $common_attrs,
+		'mark'       => array_merge( $common_attrs, array( 'data-color' => true ) ),
 		'kbd'        => $common_attrs,
 		'time'       => array_merge( $common_attrs, array( 'datetime' => true ) ),
 		'picture'    => $common_attrs,
@@ -334,12 +736,18 @@ function wp_mem_document_allowed_html() {
 			: $attrs;
 	}
 
-	// Strip inline style and any event-handler attributes across all allowed tags.
+	$color_tags = array_fill_keys( wp_mem_document_color_style_tags(), true );
+
+	// Strip event-handler attributes across all allowed tags; keep style only on safe color tags.
 	foreach ( $base as $tag => $attrs ) {
 		if ( ! is_array( $attrs ) ) {
 			continue;
 		}
-		unset( $attrs['style'] );
+		if ( isset( $color_tags[ $tag ] ) ) {
+			$attrs['style'] = true;
+		} else {
+			unset( $attrs['style'] );
+		}
 		foreach ( array_keys( $attrs ) as $attr_name ) {
 			if ( 0 === strpos( strtolower( $attr_name ), 'on' ) ) {
 				unset( $attrs[ $attr_name ] );
@@ -352,9 +760,10 @@ function wp_mem_document_allowed_html() {
 }
 
 /**
- * Sanitize rendered page HTML so no arbitrary scripts, embeds, or unsafe URLs survive.
+ * Sanitize rendered page HTML so no arbitrary scripts, embeds, unsafe URLs, or arbitrary CSS survive.
  *
- * Removes dangerous element subtrees before running strict wp_kses filtering.
+ * Removes dangerous element subtrees before running strict wp_kses filtering and
+ * restricts inline styles to validated foreground/background colors only (#5, #6).
  *
  * @param string $html Rendered HTML string.
  * @return string
@@ -385,8 +794,52 @@ function wp_mem_document_sanitize_html( $html ) {
 	$html    = (string) preg_replace( $pattern, '', $html );
 	$html    = (string) preg_replace( '#<(' . implode( '|', $strip_with_body ) . ')\b[^>]*/?>#is', '', $html );
 
-	$protocols = array( 'http', 'https', 'mailto', 'tel' );
-	$clean     = wp_kses( $html, wp_mem_document_allowed_html(), $protocols );
+	$protocols   = array( 'http', 'https', 'mailto', 'tel' );
+	$style_props = static function () {
+		return array( 'color', 'background-color' );
+	};
+	$style_allow = static function ( $allow_css, $css_test_string ) {
+		if ( $allow_css ) {
+			return true;
+		}
+		return '' !== wp_mem_document_sanitize_color_style( (string) $css_test_string );
+	};
+
+	$has_filters = function_exists( 'add_filter' ) && function_exists( 'remove_filter' );
+	if ( $has_filters ) {
+		add_filter( 'safe_style_css', $style_props, PHP_INT_MAX );
+		add_filter( 'safecss_filter_attr_allow_css', $style_allow, PHP_INT_MAX, 2 );
+	}
+	try {
+		$clean = wp_kses( $html, wp_mem_document_allowed_html(), $protocols );
+	} finally {
+		if ( $has_filters ) {
+			remove_filter( 'safe_style_css', $style_props, PHP_INT_MAX );
+			remove_filter( 'safecss_filter_attr_allow_css', $style_allow, PHP_INT_MAX );
+		}
+	}
+
+	// Post-process every remaining style attribute with the narrow color-only validator.
+	$color_tags = array_fill_keys( wp_mem_document_color_style_tags(), true );
+	if ( class_exists( 'WP_HTML_Tag_Processor' ) ) {
+		$processor = new WP_HTML_Tag_Processor( $clean );
+		while ( $processor->next_tag() ) {
+			$raw_style = $processor->get_attribute( 'style' );
+			if ( null === $raw_style ) {
+				continue;
+			}
+			$tag       = strtolower( (string) $processor->get_tag() );
+			$safe_css  = ( is_string( $raw_style ) && isset( $color_tags[ $tag ] ) )
+				? wp_mem_document_sanitize_color_style( $raw_style )
+				: '';
+			if ( '' !== $safe_css ) {
+				$processor->set_attribute( 'style', $safe_css );
+			} else {
+				$processor->remove_attribute( 'style' );
+			}
+		}
+		$clean = $processor->get_updated_html();
+	}
 
 	// Ensure external links opening in a new tab always include rel="noopener noreferrer".
 	$clean = (string) preg_replace_callback(
@@ -413,18 +866,75 @@ function wp_mem_document_sanitize_html( $html ) {
 }
 
 /**
- * Render and sanitize a WordPress page's block/post content safely.
+ * Render and sanitize a WordPress page's block/post content safely, collecting
+ * server-validated core File attachment PDF previews separately from raw HTML (#16).
+ *
+ * Raw <object>, <iframe>, and <embed> tags remain unconditionally stripped by
+ * wp_mem_document_sanitize_html(). Only validated, authorized core/file PDF blocks
+ * receive a per-render random placeholder slot paired with a structured descriptor.
  *
  * @param WP_Post $post Page post object.
- * @return string
+ * @return array{html: string, pdfPreviews: array<int, array<string, mixed>>}
  */
-function wp_mem_document_render_content( $post ) {
+function wp_mem_document_render_with_previews( $post ) {
 	$raw_content = isset( $post->post_content ) ? (string) $post->post_content : '';
-	$rendered    = '';
+	if ( '' !== trim( $raw_content ) && function_exists( 'wp_mem_permissions_filter_blocks_for_viewer' ) ) {
+		$raw_content = wp_mem_permissions_filter_blocks_for_viewer( $raw_content, 0, $post );
+	}
+	$rendered     = '';
+	$pdf_previews = array();
+
+	$preview_filter = function ( $block_content, $block ) use ( $post, &$pdf_previews ) {
+		if ( ! is_array( $block ) || 'core/file' !== ( $block['blockName'] ?? '' ) ) {
+			return $block_content;
+		}
+		if ( ! function_exists( 'wp_mem_media_validate_file_preview' ) ) {
+			return $block_content;
+		}
+		$validated = wp_mem_media_validate_file_preview( $block, $post );
+		if ( empty( $validated['allowed'] ) ) {
+			return $block_content;
+		}
+
+		try {
+			$token = bin2hex( random_bytes( 6 ) );
+		} catch ( Exception $e ) {
+			$token = substr( hash( 'sha256', uniqid( 'pdf', true ) ), 0, 12 );
+		}
+		$slot_id = 'pdf-' . (int) $validated['attachmentId'] . '-' . $token;
+
+		$pdf_previews[] = array(
+			'slotId'              => $slot_id,
+			'attachmentId'        => (int) $validated['attachmentId'],
+			'url'                 => (string) $validated['url'],
+			'downloadUrl'         => (string) $validated['downloadUrl'],
+			'filename'            => (string) $validated['filename'],
+			'title'               => (string) $validated['title'],
+			'mimeType'            => 'application/pdf',
+			'height'              => (int) $validated['height'],
+			'storage'             => (string) $validated['storage'],
+			'isPrivate'           => ! empty( $validated['isPrivate'] ),
+			'publiclyRetrievable' => ! empty( $validated['publiclyRetrievable'] ),
+		);
+
+		$slot_markup = sprintf(
+			'<div class="wp-mem-pdf-preview-slot" data-wp-mem-pdf-preview="%s"></div>',
+			esc_attr( $slot_id )
+		);
+
+		if ( preg_match( '/<div\b[^>]*>/i', (string) $block_content, $m, PREG_OFFSET_CAPTURE ) ) {
+			$insert_at = $m[0][1] + strlen( $m[0][0] );
+			return substr( (string) $block_content, 0, $insert_at ) . $slot_markup . substr( (string) $block_content, $insert_at );
+		}
+		return $slot_markup . (string) $block_content;
+	};
 
 	if ( '' !== trim( $raw_content ) ) {
 		$previous_post = isset( $GLOBALS['post'] ) ? $GLOBALS['post'] : null;
 
+		if ( function_exists( 'add_filter' ) ) {
+			add_filter( 'render_block', $preview_filter, 50, 2 );
+		}
 		try {
 			$GLOBALS['post'] = $post;
 			if ( function_exists( 'setup_postdata' ) ) {
@@ -433,6 +943,9 @@ function wp_mem_document_render_content( $post ) {
 
 			$rendered = (string) apply_filters( 'the_content', $raw_content );
 		} finally {
+			if ( function_exists( 'remove_filter' ) ) {
+				remove_filter( 'render_block', $preview_filter, 50 );
+			}
 			$GLOBALS['post'] = $previous_post;
 			if ( $previous_post instanceof WP_Post && function_exists( 'setup_postdata' ) ) {
 				setup_postdata( $previous_post );
@@ -446,7 +959,21 @@ function wp_mem_document_render_content( $post ) {
 		$rendered = wp_mem_feature_26_maybe_append_backlinks( $rendered, $post );
 	}
 
-	return wp_mem_document_sanitize_html( $rendered );
+	return array(
+		'html'        => wp_mem_document_sanitize_html( $rendered ),
+		'pdfPreviews' => $pdf_previews,
+	);
+}
+
+/**
+ * Render and sanitize a WordPress page's block/post content safely.
+ *
+ * @param WP_Post $post Page post object.
+ * @return string
+ */
+function wp_mem_document_render_content( $post ) {
+	$result = wp_mem_document_render_with_previews( $post );
+	return $result['html'];
 }
 
 /**
@@ -520,12 +1047,160 @@ function wp_mem_document_get_children( $post ) {
 }
 
 /**
+ * Build permission-filtered contextual related pages for a readable page (#379).
+ *
+ * Combines incoming backlinks (#26), outgoing page references (#25/#24),
+ * readable sibling pages under the same readable parent, and co-referenced pages
+ * from readable citing pages so readers can review related planning pages without
+ * repeatedly returning to Home. Never discloses inaccessible pages or parents.
+ *
+ * @param WP_Post $post     Readable page post object.
+ * @param array   $children Direct children already listed in the Subpages section.
+ * @return array<int, array{id: int, title: string, status: string, statusLabel: string, relation: string, relationLabel: string, workspaceUrl: string}>
+ */
+function wp_mem_document_get_related_pages( $post, array $children = array() ) {
+	if ( ! ( $post instanceof WP_Post ) || 'page' !== $post->post_type ) {
+		return array();
+	}
+	if ( function_exists( 'wp_mem_tree_is_record' ) && wp_mem_tree_is_record( (int) $post->ID ) ) {
+		return array();
+	}
+
+	$self_id   = (int) $post->ID;
+	$child_ids = array();
+	foreach ( $children as $child ) {
+		if ( ! empty( $child['id'] ) ) {
+			$child_ids[ (int) $child['id'] ] = true;
+		}
+	}
+
+	$workspace_base = function_exists( 'wp_mem_entry_workspace_url' )
+		? wp_mem_entry_workspace_url()
+		: home_url( '/' );
+
+	$seen    = array( $self_id => true );
+	$related = array();
+	$limit   = 20;
+
+	$append = static function ( $candidate_post, $relation, $relation_label ) use ( &$seen, &$related, $child_ids, $workspace_base, $limit ) {
+		if ( count( $related ) >= $limit ) {
+			return;
+		}
+		if ( ! ( $candidate_post instanceof WP_Post ) || 'page' !== $candidate_post->post_type ) {
+			return;
+		}
+		$cid = (int) $candidate_post->ID;
+		if ( $cid <= 0 || isset( $seen[ $cid ] ) || isset( $child_ids[ $cid ] ) ) {
+			return;
+		}
+		if ( function_exists( 'wp_mem_tree_is_record' ) && wp_mem_tree_is_record( $cid ) ) {
+			return;
+		}
+		if ( ! wp_mem_document_can_read( $candidate_post ) ) {
+			return;
+		}
+
+		$seen[ $cid ] = true;
+		$related[]    = array(
+			'id'            => $cid,
+			'title'         => wp_mem_document_safe_title( $candidate_post ),
+			'status'        => (string) $candidate_post->post_status,
+			'statusLabel'   => wp_mem_document_status_label( (string) $candidate_post->post_status, $candidate_post ),
+			'relation'      => $relation,
+			'relationLabel' => $relation_label,
+			'workspaceUrl'  => $workspace_base . '#/read/' . $cid,
+		);
+	};
+
+	// 1. Incoming backlinks (pages that cite this page).
+	$readable_hubs = array();
+	if ( function_exists( 'wp_mem_feature_26_get_visible_backlinks' ) ) {
+		foreach ( wp_mem_feature_26_get_visible_backlinks( $self_id ) as $bl ) {
+			$source = wp_mem_document_get_page( (int) ( $bl['id'] ?? 0 ) );
+			if ( $source instanceof WP_Post && 'page' === $source->post_type && wp_mem_document_can_read( $source ) ) {
+				$readable_hubs[] = $source;
+				$append( $source, 'linked_from', __( 'Links here', 'wp-mem' ) );
+			}
+		}
+	}
+
+	// 2. Outgoing page references from this page.
+	$outgoing = get_post_meta( $self_id, '_wp_mem_outgoing_links', true );
+	if ( ( ! is_array( $outgoing ) || empty( $outgoing ) ) && function_exists( 'wp_mem_feature_26_extract_target_page_ids' ) ) {
+		$outgoing = wp_mem_feature_26_extract_target_page_ids( (string) $post->post_content, $self_id );
+	}
+	if ( is_array( $outgoing ) ) {
+		foreach ( $outgoing as $target_id ) {
+			$target = wp_mem_document_get_page( absint( $target_id ) );
+			if ( $target instanceof WP_Post ) {
+				$append( $target, 'links_to', __( 'Referenced', 'wp-mem' ) );
+			}
+		}
+	}
+
+	// 3. Readable sibling pages under the same readable parent.
+	if ( (int) $post->post_parent > 0 ) {
+		$parent = wp_mem_document_get_page( (int) $post->post_parent );
+		if ( $parent instanceof WP_Post && 'page' === $parent->post_type && wp_mem_document_can_read( $parent ) ) {
+			$parent_label = sprintf(
+				/* translators: %s: Readable parent page title. */
+				__( 'Under %s', 'wp-mem' ),
+				wp_mem_document_safe_title( $parent )
+			);
+			$siblings = get_posts(
+				array(
+					'post_type'              => 'page',
+					'post_parent'            => (int) $parent->ID,
+					'post_status'            => array( 'publish', 'private', 'draft', 'pending', 'future' ),
+					'posts_per_page'         => 30,
+					'orderby'                => array(
+						'menu_order' => 'ASC',
+						'title'      => 'ASC',
+						'ID'         => 'ASC',
+					),
+					'no_found_rows'          => true,
+					'update_post_term_cache' => false,
+				)
+			);
+			foreach ( (array) $siblings as $sibling ) {
+				$append( $sibling, 'sibling', $parent_label );
+			}
+		}
+	}
+
+	// 4. Co-referenced pages linked alongside this page in a readable citing hub.
+	foreach ( $readable_hubs as $hub ) {
+		$hub_targets = get_post_meta( (int) $hub->ID, '_wp_mem_outgoing_links', true );
+		if ( ! is_array( $hub_targets ) || empty( $hub_targets ) ) {
+			continue;
+		}
+		$hub_label = sprintf(
+			/* translators: %s: Readable citing page title. */
+			__( 'Also in %s', 'wp-mem' ),
+			wp_mem_document_safe_title( $hub )
+		);
+		foreach ( $hub_targets as $peer_id ) {
+			$peer = wp_mem_document_get_page( absint( $peer_id ) );
+			if ( $peer instanceof WP_Post ) {
+				$append( $peer, 'also_linked', $hub_label );
+			}
+		}
+	}
+
+	return $related;
+}
+
+/**
  * Format human-readable status label for a page status.
  *
  * @param string $status WordPress post status.
+ * @param WP_Post|null $post Document for distinguishing Internal from Private.
  * @return string
  */
-function wp_mem_document_status_label( $status ) {
+function wp_mem_document_status_label( $status, $post = null ) {
+	if ( $post && function_exists( 'wp_mem_is_internal_document' ) && wp_mem_is_internal_document( $post ) ) {
+		return __( 'Published', 'wp-mem' );
+	}
 	$map = array(
 		'publish' => __( 'Published', 'wp-mem' ),
 		'draft'   => __( 'Draft', 'wp-mem' ),
@@ -595,6 +1270,13 @@ function wp_mem_document_build_payload( $post ) {
 		$permalink = (string) get_permalink( $post );
 	}
 
+	$children      = wp_mem_document_get_children( $post );
+	$related_pages = wp_mem_document_get_related_pages( $post, $children );
+	$rendered_doc  = wp_mem_document_render_with_previews( $post );
+	$wiki_context  = 'page' === $post->post_type && class_exists( 'WP_Mem_Feature_38_Wiki' )
+		? WP_Mem_Feature_38_Wiki::get_page_review_context( $post, 0, $rendered_doc['html'] )
+		: null;
+
 	$payload = array(
 		'id'                => (int) $post->ID,
 		'postType'          => $post->post_type,
@@ -602,20 +1284,32 @@ function wp_mem_document_build_payload( $post ) {
 		'canEdit'           => $can_edit,
 		'canNativeEdit'     => $can_native_edit,
 		'canDelete'         => current_user_can( 'delete_post', $post->ID ),
-		'html'              => wp_mem_document_render_content( $post ),
+		'html'              => $rendered_doc['html'],
+		'pdfPreviews'       => $rendered_doc['pdfPreviews'],
 		'editUrl'           => $edit_url,
 		'nativeEditUrl'     => $native_edit_url,
 		'permalink'         => $permalink,
 		'ancestors'         => wp_mem_document_get_ancestors( $post ),
-		'children'          => wp_mem_document_get_children( $post ),
+		'children'          => $children,
+		'relatedPages'      => $related_pages,
+		'wiki'              => $wiki_context,
 		'parentId'          => $parent_id,
 		'status'            => (string) $post->post_status,
-		'statusLabel'       => wp_mem_document_status_label( (string) $post->post_status ),
+		'statusLabel'       => wp_mem_document_status_label( (string) $post->post_status, $post ),
 		'passwordProtected' => ! empty( $post->post_password ),
 		'modified'          => $modified_gmt ? (string) $modified_gmt : '',
 		'modifiedFormatted' => $modified_formatted,
 		'authorName'        => $author_name,
 	);
+
+	if ( function_exists( 'wp_mem_document_visibility' ) && in_array( $post->post_type, array( 'page', 'post' ), true ) && ! wp_mem_permissions_record_db_id( $post ) ) {
+		$payload['visibility'] = wp_mem_document_visibility( $post );
+	}
+
+	// A missing optional tree module cannot establish that the draft is unshared.
+	if ( function_exists( 'wp_mem_tree_page_has_other_grants' ) ) {
+		$payload['hasShares'] = wp_mem_tree_page_has_other_grants( $post, (int) $post->post_author );
+	}
 
 	// Provide raw plain/block source only to authorized editors who need fallback editing.
 	if ( $can_edit && ! $can_native_edit ) {
@@ -677,10 +1371,13 @@ function wp_mem_document_register_routes() {
 					'default'           => 0,
 					'sanitize_callback' => 'absint',
 				),
-				'status'   => array(
+				'status'        => array(
 					'type'              => 'string',
 					'default'           => 'draft',
 					'sanitize_callback' => 'sanitize_key',
+				),
+				'initialAccess' => array(
+					'default' => 'inherit',
 				),
 			),
 		)
@@ -849,16 +1546,19 @@ function wp_mem_document_rest_new( WP_REST_Request $request ) {
 		admin_url( 'post-new.php' )
 	);
 
-	return rest_ensure_response(
-		array(
-			'canCreate'     => true,
-			'postType'      => $post_type,
-			'parentId'      => $valid_parent_id,
-			'ancestors'     => $ancestors,
-			'editUrl'       => $edit_url,
-			'nativeEditUrl' => $native_edit_url,
-		)
+	$payload = array(
+		'canCreate'     => true,
+		'postType'      => $post_type,
+		'parentId'      => $valid_parent_id,
+		'ancestors'     => $ancestors,
+		'editUrl'       => $edit_url,
+		'nativeEditUrl' => $native_edit_url,
 	);
+	if ( 'page' === $post_type && function_exists( 'wp_mem_initial_access_preview_for_parent' ) ) {
+		$payload['initialAccessPreview'] = wp_mem_initial_access_preview_for_parent( $valid_parent_id, (int) get_current_user_id(), false );
+	}
+
+	return rest_ensure_response( $payload );
 }
 
 /**
@@ -891,18 +1591,36 @@ function wp_mem_document_rest_create( WP_REST_Request $request ) {
 		}
 	}
 
-	$post_id = wp_insert_post(
-		wp_slash(
-			array(
-				'post_type'    => $type->name,
-				'post_status'  => $status,
-				'post_title'   => $title,
-				'post_content' => $content,
-				'post_parent'  => $valid_parent_id,
-			)
-		),
-		true
+	$raw_initial_access = $request->get_param( 'initialAccess' );
+	$initial_access     = function_exists( 'wp_mem_initial_access_normalize_choice' )
+		? wp_mem_initial_access_normalize_choice( $raw_initial_access )
+		: 'inherit';
+	if ( '' === $initial_access ) {
+		return new WP_Error(
+			'wp_mem_invalid_initial_access',
+			__( 'initialAccess must be inherit or private.', 'wp-mem' ),
+			array( 'status' => 400 )
+		);
+	}
+
+	$insert_args = wp_slash(
+		array(
+			'post_type'    => $type->name,
+			'post_status'  => $status,
+			'post_title'   => $title,
+			'post_content' => $content,
+			'post_parent'  => $valid_parent_id,
+		)
 	);
+
+	if ( 'page' === $type->name && function_exists( 'wp_mem_initial_access_with_create_override' ) ) {
+		$post_id = wp_mem_initial_access_with_create_override(
+			'private' === $initial_access,
+			static fn() => wp_insert_post( $insert_args, true )
+		);
+	} else {
+		$post_id = wp_insert_post( $insert_args, true );
+	}
 
 	if ( is_wp_error( $post_id ) ) {
 		return new WP_Error(
@@ -1016,7 +1734,7 @@ function wp_mem_document_preserve_embed_redirect( $location, $post_id ) {
 		return $location;
 	}
 
-	// phpcs:ignore WordPress.Security.NonceVerification.Missing -- Redirect preservation only; save already nonce-verified by core.
+	// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Redirect preservation only; save already nonce-verified by core.
 	$from_request = isset( $_REQUEST['wp_mem_embed'] ) && '1' === sanitize_key( wp_unslash( $_REQUEST['wp_mem_embed'] ) );
 	$referer      = function_exists( 'wp_get_referer' ) ? (string) wp_get_referer() : '';
 	$from_referer = false !== strpos( $referer, 'wp_mem_embed=1' );
@@ -1076,18 +1794,22 @@ body.wp-mem-embed .editor-header {
 }
 CSS;
 
-	wp_register_style( 'wp-mem-document-embed', false, array(), '1.0.0' );
+	wp_register_style( 'wp-mem-document-embed', false, array(), wp_mem_version() );
 	wp_enqueue_style( 'wp-mem-document-embed' );
 	wp_add_inline_style( 'wp-mem-document-embed', $css );
 
 	$script_path = wp_mem_document_plugin_dir() . 'assets/admin/document-editor.js';
 	$script_url  = wp_mem_document_plugin_url() . 'assets/admin/document-editor.js';
-	$version     = file_exists( $script_path ) ? (string) filemtime( $script_path ) : '1.0.0';
+	$version     = file_exists( $script_path ) ? (string) filemtime( $script_path ) : wp_mem_version();
+	$deps        = array();
+	if ( function_exists( 'wp_mem_register_shared_helpers_script' ) && '' !== wp_mem_register_shared_helpers_script() ) {
+		$deps[] = 'wp-mem-helpers';
+	}
 
 	wp_enqueue_script(
 		'wp-mem-document-editor',
 		$script_url,
-		array(),
+		$deps,
 		$version,
 		true
 	);

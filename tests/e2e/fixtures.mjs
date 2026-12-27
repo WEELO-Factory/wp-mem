@@ -1,11 +1,88 @@
 import { test as base, expect } from '@playwright/test';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 
 export { expect };
+
+// Core Modal and Command Palette can become visible a frame before
+// useFocusOnMount() moves focus inside the dialog. Wait for focus to enter
+// before returning so immediate keyboard input or Escape is deterministic.
+export async function openAndFocusDialog(page, trigger, { name, exact, focus } = {}) {
+    await trigger();
+    const dialog = name === undefined ? page.getByRole('dialog') : page.getByRole('dialog', { name, exact });
+    await expect(dialog).toBeVisible();
+    if (focus) {
+        await expect(typeof focus === 'function' ? focus(dialog) : focus).toBeFocused();
+    } else {
+        await expect(dialog.and(page.locator(':focus-within'))).toBeVisible();
+    }
+    return dialog;
+}
+
+export async function openAccountMenu(page) {
+    await page.locator('#wm-sidebar #wp-mem-account-control').click();
+    const menu = page.getByRole('menu', { name: 'Account menu' });
+    await expect(menu).toBeVisible();
+    return menu;
+}
+
+export async function openAccountDialog(page) {
+    const menu = await openAccountMenu(page);
+    return openAndFocusDialog(
+        page,
+        () => menu.getByRole('menuitem', { name: 'Account', exact: true }).click(),
+        { name: 'Account' }
+    );
+}
+
+// Core delays wp_attempt_focus() and focuses #user_pass (clearing it) whenever
+// #user_login is already populated (failed retries and post-reset screens).
+// Wait for the active target field before Playwright types.
+export async function fillFreshLogin(page, username, password = process.env.WP_MEM_E2E_PASSWORD) {
+    const field = page.locator('#user_login');
+    const secret = page.locator('#user_pass');
+    await expect((await field.inputValue()) ? secret : field).toBeFocused();
+    await field.fill(username);
+    await secret.fill(password);
+}
+
+// Core also delays wp_attempt_focus() on wp-login.php?action=lostpassword,
+// which renders #user_login without a password field.
+export async function fillLostPassword(page, login) {
+    const field = page.locator('#user_login');
+    await expect(field).toBeFocused();
+    await field.fill(login);
+}
+
+// On wp-login.php?action=rp/resetpass, core's user-profile.js invokes
+// generatePassword() twice on DOM ready (from bindPass1() via data-reveal="1"
+// and from the synthetic .wp-generate-pw click), spawning two 50ms polling
+// loops while zxcvbn loads asynchronously and fetching a second password via
+// admin-ajax.php (action=generate-password). Because .wp-pwd keeps .is-open,
+// the second loop unconditionally overwrites #pass1 even after Playwright
+// fills it. Wait for zxcvbn, the AJAX request, and any pending 50ms timer to
+// finish before filling #pass1.
+export async function fillResetPassword(page, password) {
+    const form = page.locator('#resetpassform');
+    const pass1 = form.locator('#pass1');
+    const pass2 = form.locator('#pass2');
+    await expect(form).toBeVisible();
+    await expect(form.locator('.wp-pwd.is-open')).toBeVisible();
+    await expect(pass1).toHaveAttribute('type', 'text');
+    await expect(pass1).not.toHaveValue('');
+    await page.waitForFunction(
+        () => typeof window.zxcvbn === 'function' && (!window.jQuery || window.jQuery.active === 0)
+    );
+    await page.evaluate(() => new Promise((resolve) => setTimeout(resolve, 75)));
+    await pass1.fill(password);
+    await expect(pass1).toHaveValue(password);
+    if (await pass2.isVisible()) {
+        await pass2.fill(password);
+    }
+}
 
 // Wait for Gutenberg to confirm a successful write before leaving the editor.
 // A disabled Save button alone also occurs while WordPress is still saving.
@@ -34,7 +111,14 @@ async function serve({}, use, info) {
         const [banner] = await Promise.race([once(lines, 'line'), closed]);
         const url = String(banner).match(/http:\/\/127\.0\.0\.1:\d+/)?.[0];
         if (!url) throw new Error('PHP server failed to start: ' + log.join('\n'));
-        await use({ url, state });
+        await use({
+            url,
+            state,
+            emulateWordPressCom: () => writeFileSync(join(state, 'wordpress.com'), ''),
+            splitPageCreateCapability: () => writeFileSync(join(state, 'split-page-create'), ''),
+            denySelfEdit: () => writeFileSync(join(state, 'deny-self-edit'), ''),
+            useClassicEditor: () => writeFileSync(join(state, 'classic-editor'), ''),
+        });
     } finally {
         php.kill();
         await closed;

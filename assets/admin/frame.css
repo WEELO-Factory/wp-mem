@@ -14,7 +14,7 @@
     flex-direction: column;
 }
 #wm-sidebar {
-    width: min(280px, 100%);
+    width: 280px;
     display: flex;
     flex-direction: column;
     overflow-wrap: anywhere;
@@ -23,22 +23,98 @@
     background: var(--wpds-color-background-surface-neutral, Canvas);
     border-inline-end: 1px solid var(--wpds-color-stroke-surface-neutral, ButtonBorder);
 }
+/* Share the toolbar's row even when breadcrumbs wrap. Its divider stays in the main column. */
+@supports (grid-template-rows: subgrid) and selector(:has(*)) {
+    .wp-mem-ready #wp-mem-root:has(> #wm-sidebar) {
+        display: grid;
+        grid-template-columns: auto minmax(0, 1fr);
+        grid-template-rows: auto minmax(0, 1fr) auto;
+    }
+    #wp-mem-root > #wm-sidebar, #wm-sidebar + #wm-main {
+        display: grid;
+        grid-row: 1 / -1;
+        grid-template-columns: minmax(0, 1fr);
+        grid-template-rows: subgrid;
+    }
+    #wm-content { grid-row: 2 / -1; }
+}
+#wm-sidebar .wm-site {
+    display: flex;
+    align-items: center;
+    flex-shrink: 0;
+    /* The compact drawer has no adjacent toolbar. Match its button, padding and divider. */
+    min-height: calc(36px + 2 * var(--wpds-dimension-gap-sm, 8px) + 1px);
+    box-sizing: border-box;
+}
+/* Keep the account controls visible while the destinations scroll in the drawer. */
+.wm-sidebar-modal .components-modal__content,
+.wm-sidebar-modal .components-modal__children-container { display: flex; }
+.wm-sidebar-modal .components-modal__children-container { flex: 1; min-width: 0; }
+.wm-sidebar-modal #wm-sidebar { width: 100%; }
+/* The default modal margins can leave no room for navigation in landscape. */
+@media (max-height: 480px) {
+    .wm-sidebar-modal.components-modal__frame { max-height: 100%; }
+    .wm-sidebar-modal .wm-destinations { min-height: 80px; }
+}
 #wm-sidebar .wm-destinations { overflow: auto; }
-#wm-sidebar .wm-nav, #wm-admin { padding: var(--wpds-dimension-gap-lg, 16px); }
+#wm-sidebar .wm-site, #wm-sidebar .wm-nav, #wm-admin {
+    padding: var(--wpds-dimension-gap-sm, 8px) var(--wpds-dimension-gap-lg, 16px);
+}
+#wm-sidebar .wm-nav > button { width: 100%; }
+/* PanelBody wraps its entire title in a toggle. Keep the info button a sibling. */
+#wm-sidebar .wm-personal { position: relative; }
+#wm-sidebar .wm-personal-label { anchor-name: --wm-personal-label; }
+#wm-sidebar .wm-personal-info {
+    position: absolute;
+    z-index: 1; /* Keep the drawer popover above the next panel's toggle. */
+    display: flex;
+    margin-inline-start: var(--wpds-dimension-gap-xs, 4px);
+    inset-inline-start: calc(16px + 8.5ch);
+    top: 25px;
+    position-anchor: --wm-personal-label;
+    inset-inline-start: anchor(end);
+    top: anchor(center);
+    transform: translateY(-50%);
+}
+/* Older core tooltips render inside the button and force a single line. */
+#wm-sidebar .wm-personal-info .components-tooltip .components-popover__content,
+.wp-mem-ready:has(.wm-personal-info button[aria-describedby]) .components-tooltip,
+.wm-personal-note {
+    inline-size: min(32ch, 70vw);
+    white-space: normal;
+    text-align: start;
+}
 #wm-sidebar .wm-page-name { min-width: 0; flex: 1; }
-#wm-sidebar .wm-page-name span, #wm-breadcrumbs span {
+#wm-sidebar .wm-page-name .dashicons { flex-shrink: 0; }
+/* Let the title shrink between the icon and the sharing status in core MenuItem. */
+.wm-home-item .components-menu-item__item { display: inline-flex; min-width: 0; }
+.wm-search-item .components-menu-item__item { display: inline-flex; min-width: 0; max-width: 100%; }
+.wm-search-item .components-menu-item__info-wrapper { min-width: 0; max-width: 100%; }
+#wm-sidebar .wm-site strong,
+#wm-breadcrumbs span, #wm-breadcrumbs button {
     overflow: hidden;
     white-space: nowrap;
     text-overflow: ellipsis;
 }
-#wm-admin { margin-block-start: auto; }
-#wm-admin form ~ form { margin-top: var(--wpds-dimension-gap-sm, 8px); }
+#wm-admin {
+    margin-block-start: auto;
+    border-block-start: 1px solid var(--wpds-color-stroke-surface-neutral, ButtonBorder);
+}
+/* Keep the account's original casing and wrap long names inside the core menu label. */
+.wm-identity {
+    max-inline-size: min(240px, 70vw);
+    overflow-wrap: anywhere;
+    white-space: normal;
+    text-transform: none;
+}
 #wp-mem-root .wm-toolbar {
     padding: var(--wpds-dimension-gap-sm, 8px) var(--wpds-dimension-gap-lg, 16px);
     border-block-end: 1px solid var(--wpds-color-stroke-surface-neutral, ButtonBorder);
     box-sizing: border-box;
 }
-#wm-breadcrumbs { flex: 1; min-width: 0; }
+/* Leave a readable path when the toolbar actions need to wrap. */
+#wm-breadcrumbs { flex: 1; min-width: min(25%, 16rem); }
+#wm-breadcrumbs button { display: block; min-width: 0; }
 #wm-content { flex: 1; overflow: auto; }
 #wm-content .wm-screen, #wm-content .wm-database {
     box-sizing: border-box;
@@ -48,7 +124,9 @@
 #wm-content .wm-screen { max-width: 896px; }
 #wm-content .wm-database { padding: var(--wpds-dimension-gap-xl, 24px); }
 #wp-mem-root .wm-notifications { position: absolute; inset-inline-start: 16px; bottom: 16px; }
-#wm-content .wm-editor { display: block; width: 100%; height: 100%; border: 0; }
+#wm-content:has(.wm-editor) { display: flex; flex-direction: column; }
+#wm-content .wm-editor { display: block; width: 100%; flex: 1; min-height: 0; height: 100%; border: 0; }
+#wm-content .wm-initial-access-preview { flex: 0 0 auto; }
 #wm-content .wm-find {
     position: sticky;
     top: 0;
@@ -56,10 +134,39 @@
     z-index: 1;
 }
 #wm-content mark[aria-current] { outline: 2px solid var(--wp-admin-theme-color); }
+[data-wm-discussion-item][aria-current="true"] {
+    outline: 2px solid var(--wp-admin-theme-color, Highlight);
+    outline-offset: 2px;
+    border-radius: 2px;
+}
 #wm-content .wm-doc-body { overflow-wrap: anywhere; }
 #wm-content .wm-doc-body :is(img, video) { max-width: 100%; height: auto; }
 #wm-content .wm-doc-body audio { max-width: 100%; }
+#wm-content .wm-doc-body .wp-block-file__embed { display: block; width: 100%; border: 0; margin-block-end: var(--wpds-dimension-gap-sm, 8px); }
 #wm-content .wm-doc-body pre, .wm-import-preview, .wm-revisions { overflow: auto; }
+#wm-content .wm-doc-body .wm-code-block { margin-block: 1em; }
+#wm-content .wm-doc-body .wm-code-block__bar {
+    display: flex;
+    justify-content: flex-end;
+    align-items: center;
+    gap: var(--wpds-dimension-gap-sm, 8px);
+    margin-block-end: var(--wpds-dimension-gap-xs, 4px);
+    user-select: none;
+}
+#wm-content .wm-doc-body .wm-code-block__status {
+    font-size: 12px;
+    margin-inline-end: auto;
+}
+#wm-content .wm-doc-body .wm-code-block pre.wp-block-code { margin-block-start: 0; }
+#wm-content .wm-doc-body pre.wp-block-code code {
+    background: transparent;
+    padding: 0;
+    margin: 0;
+}
+#wm-content .wm-doc-body .wm-code-block--nowrap pre.wp-block-code code {
+    white-space: pre;
+    overflow-wrap: normal;
+}
 #wm-content .wm-doc-body ul { list-style: disc; padding-inline-start: 1.5em; }
 #wm-content .wm-board {
     display: flex;
@@ -79,4 +186,32 @@
     overflow-wrap: anywhere;
 }
 .wm-property { padding: var(--wpds-dimension-gap-lg, 16px); min-width: min(260px, 75vw); }
+.wm-relation-cell, .wm-relation-links {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--wpds-dimension-gap-xs, 4px);
+}
+.wm-tags-field .components-form-token-field__token.is-error :is(.components-form-token-field__token-text, .components-form-token-field__remove-token.components-button, .components-form-token-field__remove-token.components-button:hover) {
+    color: var(--wpds-color-foreground-content-neutral-inverted, #fff);
+}
 .wm-revisions { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 40vh; }
+.wm-member-row {
+    padding: var(--wpds-dimension-gap-sm, 8px) 0;
+    border-block-end: 1px solid var(--wpds-color-stroke-surface-neutral-weak, ButtonBorder);
+}
+.wm-member-row:last-child { border-block-end: 0; }
+.wm-wiki-table-wrap, .wm-wiki-dataviews { overflow-x: auto; }
+.wm-wiki-fallback-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: var(--wpds-dimension-gap-md, 12px);
+}
+[data-wm-thread-id]:focus {
+    outline: 2px solid var(--wp-admin-theme-color);
+    outline-offset: 2px;
+    border-radius: 2px;
+}

@@ -92,17 +92,19 @@ async function openBlockOptionsMenu(page, blockLocator) {
     await optionsBtn.click();
 }
 
-async function restFetchAsCurrentUser(page, path, method = 'GET') {
+async function restFetchAsCurrentUser(page, path, method = 'GET', data = null) {
     return page.evaluate(
-        async ({ apiPath, apiMethod }) => {
+        async ({ apiPath, apiMethod, apiData }) => {
             const nonce = window.wpMemConfig?.nonce || window.wpApiSettings?.nonce || '';
             const [route, qs] = apiPath.split('?');
             const url = '/index.php?rest_route=' + encodeURIComponent(route) + (qs ? '&' + qs : '');
-            const res = await fetch(url, {
-                method: apiMethod,
-                credentials: 'same-origin',
-                headers: nonce ? { 'X-WP-Nonce': nonce } : {},
-            });
+            const headers = nonce ? { 'X-WP-Nonce': nonce } : {};
+            const init = { method: apiMethod, credentials: 'same-origin', headers };
+            if (apiData !== null) {
+                headers['Content-Type'] = 'application/json';
+                init.body = JSON.stringify(apiData);
+            }
+            const res = await fetch(url, init);
             let body = null;
             try {
                 body = await res.json();
@@ -111,8 +113,30 @@ async function restFetchAsCurrentUser(page, path, method = 'GET') {
             }
             return { status: res.status, body };
         },
-        { apiPath: path, apiMethod: method }
+        { apiPath: path, apiMethod: method, apiData: data }
     );
+}
+
+async function enablePostNamePermalinks(page) {
+    await page.goto('/wp-admin/options-permalink.php');
+    const postNameRadio = page.getByRole('radio', { name: /Post name/i });
+    await postNameRadio.check();
+    await page.locator('#submit').click();
+    await expect(page.locator('#setting-error-settings_updated, .notice-success').first()).toBeVisible();
+}
+
+async function getUserIdByLogin(site, login) {
+    const users = await site.api('GET', `/wp/v2/users?search=${encodeURIComponent(login)}&context=edit`);
+    const found = users.find((u) => u.slug === login || u.username === login);
+    expect(found, `User ${login} must exist`).toBeTruthy();
+    return found.id;
+}
+
+async function grantPageAccess(site, pageId, userId, level = 'view') {
+    const res = await site.post(`/wp-mem/v1/sharing/pages/${pageId}/grants`, { user_id: userId, level });
+    const match = (res.grants || []).find((g) => g.userId === userId);
+    expect(match, `Active grant for user ${userId} on page ${pageId}`).toBeTruthy();
+    return match.id;
 }
 
 // ============================================================================
@@ -156,6 +180,67 @@ test('#20 creates a page from workspace, publishes it, and shows it in sidebar a
     await visitor.goto(`/?page_id=${pageId}`);
     await expect(visitor.getByRole('heading', { name: 'Onboarding Guide' })).toBeVisible();
     await expect(visitor.getByText('Welcome to the team handbook.')).toBeVisible();
+});
+
+test('#20 publishes Internal for site members, then switches to Public and back to Private', async ({ page, site }) => {
+    const title = 'Staff handbook visibility';
+    const body = 'Site members can read this handbook.';
+    const id = await site.createPage(title, paragraphBlock(body), { status: 'draft' });
+    await site.open(page, 'edit/' + id);
+    const editor = page.frameLocator('iframe.wm-editor');
+    await ensurePageSidebarOpen(editor);
+    const visibility = editor.getByRole('combobox', { name: 'Visibility', exact: true });
+    await expect(visibility).toHaveValue('private');
+    await visibility.selectOption('internal');
+    await saveEditor(editor);
+    const reader = await site.login('reader');
+    await site.open(reader, 'home');
+    await expect(reader.locator('#wm-tree')).not.toContainText(title);
+    await editor.locator('button.editor-post-publish-panel__toggle').click();
+    const panel = editor.locator('.editor-post-publish-panel');
+    await expect(panel.getByRole('combobox', { name: 'Visibility at publication' })).toHaveValue('internal');
+    await panel.locator('button.editor-post-publish-button').click();
+    await expect.poll(async () => (await site.api('GET', '/wp/v2/pages/' + id + '?context=edit')).status).toBe('private');
+    const visitor = await site.visitor();
+    const url = '/?page_id=' + id;
+    await visitor.goto(url);
+    await expect(visitor.locator('body')).not.toContainText(body);
+    await reader.goto(url);
+    await expect(reader.locator('.wm-doc-body')).toContainText(body);
+    await expect(reader.locator('article')).toContainText('Published · Internal');
+    await expect(reader.getByRole('button', { name: 'Edit', exact: true })).toHaveCount(0);
+
+    let previous = 'internal';
+    for (const audience of ['public', 'internal', 'private']) {
+        await site.open(page, 'edit/' + id);
+        await ensurePageSidebarOpen(editor);
+        await expect(visibility).toHaveValue(previous);
+        await visibility.selectOption(audience);
+        await saveEditor(editor);
+        await visitor.goto(url);
+        if (audience === 'public') await expect(visitor.locator('body')).toContainText(body);
+        else await expect(visitor.locator('body')).not.toContainText(body);
+        await reader.goto(url);
+        if (audience === 'private') await expect(reader.locator('body')).not.toContainText(body);
+        else await expect(reader.locator('body')).toContainText(body);
+        previous = audience;
+    }
+
+    // Exercise Gutenberg's actual Schedule button with a saved audience.
+    const planned = await site.createPage('Next handbook', paragraphBlock(body), { status: 'draft' });
+    await site.open(page, 'edit/' + planned);
+    await ensurePageSidebarOpen(editor);
+    await visibility.selectOption('internal');
+    await saveEditor(editor);
+    const tomorrow = new Date(Date.now() + 86400000).toISOString().slice(0, 19);
+    await editor.locator('body').evaluate((_, date) => window.wp.data.dispatch('core/editor').editPost({ date }), tomorrow);
+    await editor.locator('button.editor-post-publish-panel__toggle').click();
+    await panel.getByRole('button', { name: 'Schedule', exact: true }).click();
+    const scheduled = () => site.api('GET', '/wp/v2/pages/' + planned + '?context=edit');
+    await expect.poll(async () => (await scheduled()).status).toBe('future');
+    expect(await scheduled()).toMatchObject({ date: tomorrow, meta: { _wp_mem_audience: 'internal' } });
+    await reader.goto('/?page_id=' + planned);
+    await expect(reader.locator('body')).not.toContainText(body);
 });
 
 test('#20 searches pages, publishes a draft via Quick Edit, and trashes and restores in workspace', async ({ page, site }) => {
@@ -205,6 +290,41 @@ test('#20 searches pages, publishes a draft via Quick Edit, and trashes and rest
 
     await expect(page.locator('#wm-content h1')).toHaveText('Launch Draft');
     await expect(page.locator('#wm-tree [data-wm-action="tree-open"]', { hasText: 'Launch Draft' })).toBeVisible();
+});
+
+test('#20 shows draft sharing before collaboration loads and distinguishes edit access from Edit (#443, #445)', async ({ page, site }) => {
+    const id = await site.createPage('Handoff for review', paragraphBlock('Check the guide.'), { status: 'draft' });
+    const sharing = `/wp-mem/v1/sharing/pages/${id}`;
+    const gate = Promise.withResolvers();
+    await page.route(url => decodeURIComponent(url.href).includes(sharing), async route => {
+        await gate.promise;
+        await route.continue();
+    });
+    try {
+        await site.open(page, 'read/' + id);
+        await expect(page.locator('article')).toContainText('Draft · Not shared (visible to the owner and workspace editors)');
+        await expect(page.locator('.wm-access-level')).toHaveCount(0);
+    } finally {
+        gate.resolve();
+    }
+    await expect(page.locator('.wm-resharing-status')).toContainText('Resharing: Owner only');
+    await page.locator('#wm-page-actions').getByRole('button', { name: 'Share', exact: true }).click();
+    const dialog = page.getByRole('dialog', { name: 'Share page' });
+    await dialog.getByLabel('Access', { exact: true }).selectOption('edit');
+    await dialog.getByLabel('Email address').fill('reader@example.test');
+    await dialog.getByRole('button', { name: 'Grant access' }).click();
+    await expect(dialog).toContainText('reader · edit');
+    await dialog.getByRole('button', { name: 'Close', exact: true }).click();
+    await expect(page.locator('article')).toContainText('Draft · Shared');
+    await expect(page.locator('.wm-resharing-status')).toContainText('Resharing: Owner only');
+    const collaborator = await site.login('reader');
+    await site.open(collaborator, 'read/' + id);
+    const actions = collaborator.locator('#wm-page-actions');
+    await expect(actions.locator('.wm-access-level')).toHaveText('Can edit');
+    await expect(actions.getByText('Edit', { exact: true })).toHaveCount(1);
+    await expect(collaborator.locator('article')).toContainText('Draft · Shared');
+    await actions.getByRole('button', { name: 'Edit', exact: true }).click();
+    await expect(collaborator.getByLabel('Content', { exact: true })).toBeEditable();
 });
 
 test('#20 hides draft, private, and trashed pages from readers in workspace and frontend', async ({
@@ -390,6 +510,104 @@ test('#22 promotes a nested page to top level in Gutenberg and prevents circular
     await expect(page.locator('#wm-content h2', { hasText: 'Subpages' })).toHaveCount(0);
 });
 
+test('#22 redirects moved child and descendant URLs under post-name permalinks without guessing duplicate slugs or leaking denied targets', async ({
+    page,
+    site,
+}) => {
+    await enablePostNamePermalinks(page);
+
+    const productId = await site.createPage('Product', paragraphBlock('Product hub.'));
+    const engineeringId = await site.createPage('Engineering', paragraphBlock('Engineering hub.'));
+    const operationsId = await site.createPage('Operations', paragraphBlock('Operations hub.'));
+
+    const prodOverviewId = await site.createPage('Overview', paragraphBlock('Product overview body.'), {
+        parent: productId,
+    });
+    const metricsId = await site.createPage('Metrics', paragraphBlock('Quarterly metrics body.'), {
+        parent: prodOverviewId,
+    });
+    await site.createPage('Overview', paragraphBlock('Operations overview summary.'), {
+        parent: operationsId,
+    });
+
+    const [oldOverview, oldMetrics] = await Promise.all([
+        site.api('GET', `/wp/v2/pages/${prodOverviewId}`),
+        site.api('GET', `/wp/v2/pages/${metricsId}`),
+    ]);
+    const oldOverviewUrl = oldOverview.link;
+    const oldMetricsUrl = oldMetrics.link;
+    expect(new URL(oldOverviewUrl).pathname).toMatch(/\/product\/overview\/$/);
+    expect(new URL(oldMetricsUrl).pathname).toMatch(/\/product\/overview\/metrics\/$/);
+
+    // Move Product/Overview -> Engineering/Overview, then promote to root (successive moves).
+    await site.post(`/wp/v2/pages/${prodOverviewId}`, { parent: engineeringId });
+    await site.post(`/wp/v2/pages/${prodOverviewId}`, { parent: 0 });
+
+    const [finalOverview, finalMetrics] = await Promise.all([
+        site.api('GET', `/wp/v2/pages/${prodOverviewId}`),
+        site.api('GET', `/wp/v2/pages/${metricsId}`),
+    ]);
+    expect(new URL(finalOverview.link).pathname).toMatch(/\/overview\/$/);
+    expect(new URL(finalMetrics.link).pathname).toMatch(/\/overview\/metrics\/$/);
+
+    // Follow old URLs in a separate reader browser: single-hop 301 straight to current destination.
+    const readerPage = await site.login('reader');
+    const overviewHop = await readerPage.request.get(oldOverviewUrl, { maxRedirects: 0 });
+    expect(overviewHop.status()).toBe(301);
+    expect(overviewHop.headers().location).toBe(finalOverview.link);
+
+    const metricsHop = await readerPage.request.get(oldMetricsUrl, { maxRedirects: 0 });
+    expect(metricsHop.status()).toBe(301);
+    expect(metricsHop.headers().location).toBe(finalMetrics.link);
+
+    // Following old child URL loads the moved Overview (not Operations/Overview) with updated trail.
+    await readerPage.goto(oldOverviewUrl);
+    await expect(readerPage.locator('#wm-content h1')).toHaveText('Overview');
+    await expect(readerPage.locator('.wm-doc-body')).toContainText('Product overview body.');
+    await expect(readerPage.locator('.wm-doc-body')).not.toContainText('Operations overview summary.');
+    await expect(readerPage.locator('#wm-breadcrumbs button')).toHaveCount(0);
+    await expect(readerPage.locator('#wm-breadcrumbs span')).toHaveText('Overview');
+
+    // Following old descendant URL loads Metrics with its updated parent breadcrumb trail.
+    await readerPage.goto(oldMetricsUrl);
+    await expect(readerPage.locator('#wm-content h1')).toHaveText('Metrics');
+    await expect(readerPage.locator('.wm-doc-body')).toContainText('Quarterly metrics body.');
+    await expect(readerPage.locator('#wm-breadcrumbs button')).toHaveText(['Overview']);
+    await expect(readerPage.locator('#wm-breadcrumbs span')).toHaveText('Metrics');
+
+    // Plain page_id URL still reaches the exact moved object.
+    await readerPage.goto(`/?page_id=${prodOverviewId}`);
+    await expect(readerPage.locator('#wm-content h1')).toHaveText('Overview');
+    await expect(readerPage.locator('.wm-doc-body')).toContainText('Product overview body.');
+
+    // Unrecorded path with duplicate slug returns 404 instead of guessing Operations/Overview.
+    const unrecordedRes = await readerPage.request.get('/legacy/overview/', { maxRedirects: 0 });
+    expect(unrecordedRes.status()).toBe(404);
+
+    // Making the moved target private denies old URL redirects, plain page_id slug leaks, and REST reads.
+    await site.post(`/wp/v2/pages/${prodOverviewId}`, { status: 'private' });
+    const deniedOld = await readerPage.request.get(oldOverviewUrl, { maxRedirects: 0 });
+    expect(deniedOld.status()).toBe(404);
+    const deniedPlain = await readerPage.request.get(`/?page_id=${prodOverviewId}`, { maxRedirects: 0 });
+    expect(deniedPlain.status()).toBe(404);
+    await site.open(readerPage, 'home');
+    const deniedRest = await restFetchAsCurrentUser(readerPage, `/wp-mem/v1/document/${prodOverviewId}`);
+    expect(deniedRest.status).toBe(403);
+
+    // Granting explicit page access restores single-hop redirect and workspace read access for reader.
+    const readerId = await getUserIdByLogin(site, 'reader');
+    await grantPageAccess(site, prodOverviewId, readerId, 'view');
+    const privateOverview = await site.api('GET', `/wp/v2/pages/${prodOverviewId}`);
+    const grantedHop = await readerPage.request.get(oldOverviewUrl, { maxRedirects: 0 });
+    expect(grantedHop.status()).toBe(301);
+    expect([privateOverview.link, `${new URL(oldOverviewUrl).origin}/?page_id=${prodOverviewId}`]).toContain(
+        grantedHop.headers().location
+    );
+    await readerPage.goto(oldOverviewUrl);
+    await expect(readerPage.locator('#wm-content h1')).toHaveText('Overview');
+    await expect(readerPage.locator('.wm-doc-body')).toContainText('Product overview body.');
+});
+
 // ============================================================================
 // #23 — Make a copy of a page
 // ============================================================================
@@ -519,6 +737,130 @@ test('#23 preserves privacy when duplicating a private page and blocks readers f
     expect(res.status).toBe(403);
 });
 
+test('#23 duplicates a shared page inside the workspace editor without native chrome or stale sharing and discussion state', async ({
+    page,
+    site,
+}) => {
+    const parentId = await site.createPage('Projects', paragraphBlock('Project index.'));
+    const nestedBody = [
+        paragraphBlock('Agenda summary for leadership review.'),
+        '<!-- wp:group {"layout":{"type":"constrained"}} -->',
+        '<div class="wp-block-group">',
+        headingBlock('Action items', 2),
+        paragraphBlock('Confirm launch milestones.'),
+        '</div>',
+        '<!-- /wp:group -->',
+    ].join('\n');
+    const sourceId = await site.createPage('Q3 Agenda', nestedBody, {
+        parent: parentId,
+        status: 'private',
+        excerpt: 'Private Q3 agenda.',
+        comment_status: 'open',
+    });
+
+    // Attach active grant, revoked grant history, share link, and editorial discussion note on source.
+    const readerId = await getUserIdByLogin(site, 'reader');
+    const editorId = await getUserIdByLogin(site, 'editor');
+    await grantPageAccess(site, sourceId, readerId, 'view');
+    const tempGrantId = await grantPageAccess(site, sourceId, editorId, 'view');
+    await site.api('DELETE', `/wp-mem/v1/sharing/pages/${sourceId}/grants/${tempGrantId}`);
+    await site.post(`/wp-mem/v1/sharing/pages/${sourceId}/links`, { level: 'view' });
+    await site.post(`/wp-mem/v1/sharing/pages/${sourceId}/notes`, { content: 'Private editorial note on source.' });
+    await site.post(`/wp-mem/v1/sharing/pages/${sourceId}/comments`, { content: 'Public comment on source.' });
+
+    const sourceBefore = await site.api('GET', `/wp/v2/pages/${sourceId}?context=edit`);
+    const sourceBlockIds = [...sourceBefore.content.raw.matchAll(/"wpMemBlockId":"([^"]+)"/g)].map((m) => m[1]);
+    expect(sourceBlockIds.length).toBeGreaterThanOrEqual(3);
+
+    // Open in embedded workspace editor and verify Duplicate page is discoverable in editor menus.
+    await site.open(page, `edit/${sourceId}`);
+    const editorFrame = page.frameLocator('iframe.wm-editor');
+    const canvas = editorFrame.frameLocator('iframe[name="editor-canvas"]');
+    await expect(canvas.locator('.block-editor-block-list__layout.is-root-container')).toBeVisible({ timeout: 20_000 });
+
+    // Embedded editor hides native wp-admin chrome.
+    await expect(editorFrame.locator('#wpadminbar')).toBeHidden();
+    await expect(editorFrame.locator('#adminmenumain')).toBeHidden();
+
+    // Check Options -> Panels menu exposes Duplicate page.
+    await editorFrame.getByRole('button', { name: 'Options', exact: true }).click();
+    const panelsItem = editorFrame.getByRole('menuitem', { name: 'Panels' });
+    await expect(panelsItem).toBeVisible();
+    await panelsItem.click();
+    await expect(editorFrame.getByRole('menuitem', { name: 'Duplicate page' })).toBeVisible();
+    await page.keyboard.press('Escape');
+    await page.keyboard.press('Escape');
+
+    // Duplicate directly from WordPress 7.2 Page Actions menu inside Page Settings.
+    await ensurePageSidebarOpen(editorFrame);
+    const actionsBtn = editorFrame.locator('.editor-sidebar').getByRole('button', { name: 'Actions', exact: true }).first();
+    await expect(actionsBtn).toBeVisible();
+    await actionsBtn.click();
+    const duplicateAction = editorFrame.getByRole('menuitem', { name: 'Duplicate page', exact: true });
+    await expect(duplicateAction).toBeVisible();
+    await duplicateAction.click();
+
+    // Copy opens inside the workspace editor route without loading native admin chrome.
+    await expect(page).toHaveURL(new RegExp(`#/edit/(?!${sourceId}\\b)(\\d+)$`), { timeout: 20_000 });
+    const copyId = Number(page.url().match(/#\/edit\/(\d+)/)[1]);
+    expect(copyId).toBeGreaterThan(0);
+    expect(copyId).not.toBe(sourceId);
+    await expect(page.locator('#wm-sidebar')).toBeVisible();
+
+    const copyFrame = page.frameLocator('iframe.wm-editor');
+    const copyCanvas = copyFrame.frameLocator('iframe[name="editor-canvas"]');
+    await expect(copyCanvas.getByRole('textbox', { name: 'Add title' })).toHaveText('Copy of Q3 Agenda', {
+        timeout: 20_000,
+    });
+    await expect(copyFrame.locator('#wpadminbar')).toBeHidden();
+    await expect(copyFrame.locator('#adminmenumain')).toBeHidden();
+
+    // Verify fresh block IDs, clean sharing state (no active/revoked grants or links), and zero copied discussions.
+    const [copyData, copySharing, copyDiscussions] = await Promise.all([
+        site.api('GET', `/wp/v2/pages/${copyId}?context=edit`),
+        site.api('GET', `/wp-mem/v1/sharing/pages/${copyId}`),
+        site.api('GET', `/wp-mem/v1/sharing/pages/${copyId}/discussions`),
+    ]);
+    expect(copyData.parent).toBe(parentId);
+    expect(copyData.status).toBe('draft');
+    expect(copyData.excerpt.raw).toBe('Private Q3 agenda.');
+    const copyBlockIds = [...copyData.content.raw.matchAll(/"wpMemBlockId":"([^"]+)"/g)].map((m) => m[1]);
+    expect(copyBlockIds.length).toBeGreaterThanOrEqual(3);
+    for (const id of copyBlockIds) {
+        expect(sourceBlockIds).not.toContain(id);
+    }
+    expect(copySharing.grants || []).toHaveLength(0);
+    expect(copySharing.links || []).toHaveLength(0);
+    expect(copySharing.invites || []).toHaveLength(0);
+    expect(copyDiscussions.comments || []).toHaveLength(0);
+    expect(copyDiscussions.notes || []).toHaveLength(0);
+
+    // Edit the copy independently and confirm source keeps its title, grant, and discussion intact.
+    await copyCanvas.getByRole('textbox', { name: 'Add title' }).fill('Q4 Agenda Draft');
+    await saveEditor(copyFrame);
+
+    const [sourceAfter, sourceSharing, sourceDiscussions] = await Promise.all([
+        site.api('GET', `/wp/v2/pages/${sourceId}?context=edit`),
+        site.api('GET', `/wp-mem/v1/sharing/pages/${sourceId}`),
+        site.api('GET', `/wp-mem/v1/sharing/pages/${sourceId}/discussions`),
+    ]);
+    expect(sourceAfter.title.raw).toBe('Q3 Agenda');
+    expect((sourceSharing.grants || []).some((g) => g.userId === readerId)).toBe(true);
+    expect((sourceDiscussions.comments || []).length).toBeGreaterThanOrEqual(1);
+    expect((sourceDiscussions.notes || []).length).toBeGreaterThanOrEqual(1);
+
+    // Reader retains access to Q3 Agenda but has zero access to Copy of Q3 Agenda / Q4 Agenda Draft.
+    const readerPage = await site.login('reader');
+    await site.open(readerPage, `read/${sourceId}`);
+    await expect(readerPage.locator('#wm-content h1')).toHaveText('Q3 Agenda');
+    await expect(readerPage.locator('#wm-tree')).not.toContainText('Q4 Agenda Draft');
+    await expect(readerPage.locator('#wm-tree')).not.toContainText('Copy of Q3 Agenda');
+    const copyDocRes = await restFetchAsCurrentUser(readerPage, `/wp-mem/v1/document/${copyId}`);
+    expect(copyDocRes.status).toBe(403);
+    const copyShareRes = await restFetchAsCurrentUser(readerPage, `/wp-mem/v1/sharing/pages/${copyId}`);
+    expect(copyShareRes.status).toBe(403);
+});
+
 // ============================================================================
 // #24 — Links between pages
 // ============================================================================
@@ -614,6 +956,488 @@ test('#24 retargets an existing internal link in Gutenberg while keeping its vis
     await expect(page.locator('main, article, body').first()).toContainText('Cherry-pick the fix onto release branch.');
 });
 
+test('#24 finds readable Public, Internal, Private, and Draft pages with [[ and link picker, follows links, backlinks, and Related pages with no wiki configured (#491)', async ({
+    page,
+    site,
+}) => {
+    await enablePostNamePermalinks(page);
+
+    const areaId = await site.createPage('LinkScope Area', paragraphBlock('Parent area for move check.'));
+    const publicId = await site.createPage('LinkScope Public', paragraphBlock('Public overview content.'));
+    const internalId = await site.createPage('LinkScope Internal', paragraphBlock('Internal team handbook.'), {
+        status: 'private',
+        meta: { _wp_mem_audience: 'internal' },
+    });
+    const privateId = await site.createPage('LinkScope Private', paragraphBlock('Confidential private plan.'), {
+        status: 'private',
+    });
+    const draftId = await site.createPage('LinkScope Draft', paragraphBlock('Work-in-progress draft notes.'), {
+        status: 'draft',
+    });
+    const trashedId = await site.createPage('LinkScope Trashed', paragraphBlock('Retired page.'));
+    await site.api('DELETE', `/wp/v2/pages/${trashedId}`);
+    // Published blog post with the same prefix confirms mixed search preserves non-page results.
+    await site.post('/wp/v2/posts', {
+        title: 'LinkScope Blog Post',
+        content: paragraphBlock('Published blog post body.'),
+        status: 'publish',
+        meta: { _wp_mem_explicit_public: true },
+    });
+
+    const sourceId = await site.createPage(
+        'LinkScope Hub',
+        [
+            paragraphBlock(''),
+            paragraphBlock('Read the secret plan and external docs before launch.'),
+        ].join('\n'),
+        { status: 'private' }
+    );
+
+    // Editor opens and verifies readability of Public, Internal, Private, and Draft pages with no wiki configured.
+    const editorPage = await site.login('editor');
+    for (const [id, title] of [
+        [publicId, 'LinkScope Public'],
+        [internalId, 'LinkScope Internal'],
+        [privateId, 'LinkScope Private'],
+        [draftId, 'LinkScope Draft'],
+    ]) {
+        await site.open(editorPage, `read/${id}`);
+        await expect(editorPage.locator('#wm-content h1')).toHaveText(title);
+    }
+
+    // Exercise Gutenberg [[ flow: suggestions include Public, Internal, Private, Draft (never Trashed),
+    // cancelling with Escape keeps keyboard focus in the paragraph, and choosing inserts the link.
+    const canvas = await site.editor(editorPage, sourceId);
+    const firstPara = canvas.locator('[data-type="core/paragraph"]').first();
+    await expect(firstPara).toBeVisible();
+    await firstPara.click();
+    await editorPage.keyboard.type('[[LinkScope');
+
+    const autocomplete = editorPage.locator('.components-autocomplete__popover');
+    await expect(autocomplete).toBeVisible();
+    await expect(autocomplete).toContainText('LinkScope Public');
+    await expect(autocomplete).toContainText('LinkScope Internal');
+    await expect(autocomplete).toContainText('LinkScope Private');
+    await expect(autocomplete).toContainText('LinkScope Draft');
+    await expect(autocomplete).toContainText('LinkScope Blog Post');
+    await expect(autocomplete).not.toContainText('LinkScope Trashed');
+
+    // Cancel [[ suggestion with Escape and confirm keyboard focus remains in the paragraph.
+    await editorPage.keyboard.press('Escape');
+    await expect(autocomplete).toBeHidden();
+    await editorPage.keyboard.press('ControlOrMeta+a');
+    await editorPage.keyboard.press('Backspace');
+    await editorPage.keyboard.type('See [[LinkScope');
+    const internalOpt = autocomplete.getByRole('option', { name: /LinkScope Internal/i }).first();
+    await expect(internalOpt).toBeVisible();
+    // Choose LinkScope Internal via keyboard navigation + Enter.
+    for (let step = 0; step < 6; step += 1) {
+        if ((await internalOpt.getAttribute('aria-selected')) === 'true') {
+            break;
+        }
+        await editorPage.keyboard.press('ArrowDown');
+    }
+    await expect(internalOpt).toHaveAttribute('aria-selected', 'true');
+    await editorPage.keyboard.press('Enter');
+    await expect(firstPara.getByRole('link', { name: 'LinkScope Internal' })).toBeVisible();
+
+    // Exercise Gutenberg Link picker: select custom text, verify Internal/Private/Draft suggestions,
+    // preserve custom link text on choose, cancel retarget cleanly, retarget to Internal (dedup backlinks),
+    // and keep external linking working.
+    const secondPara = canvas.locator('[data-type="core/paragraph"]').nth(1);
+    const selectPhrase = async (phrase) => {
+        await secondPara.click();
+        await secondPara.evaluate((el, target) => {
+            const walker = el.ownerDocument.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+            let node;
+            while ((node = walker.nextNode())) {
+                const idx = node.textContent.indexOf(target);
+                if (idx !== -1) {
+                    const range = el.ownerDocument.createRange();
+                    range.setStart(node, idx);
+                    range.setEnd(node, idx + target.length);
+                    const sel = el.ownerDocument.getSelection();
+                    sel.removeAllRanges();
+                    sel.addRange(range);
+                    return;
+                }
+            }
+            throw new Error(`Phrase not found: ${target}`);
+        }, phrase);
+    };
+
+    await selectPhrase('secret plan');
+    await editorPage.locator('.block-editor-block-toolbar').getByRole('button', { name: 'Link', exact: true }).click();
+    const linkPopover = editorPage.locator('.block-editor-link-control');
+    await expect(linkPopover).toBeVisible();
+    const urlInput = linkPopover.locator('input[type="text"], input[type="url"], input[role="combobox"]').first();
+    await urlInput.fill('LinkScope');
+    await expect(linkPopover).toContainText('LinkScope Private');
+    await expect(linkPopover).toContainText('LinkScope Internal');
+    await expect(linkPopover).toContainText('LinkScope Draft');
+    await expect(linkPopover).not.toContainText('LinkScope Trashed');
+    await linkPopover.locator('.block-editor-link-control__search-item', { hasText: 'LinkScope Private' }).click();
+    await expect(secondPara.getByRole('link', { name: 'secret plan' })).toBeVisible();
+
+    // Cancel retargeting via Escape: link text and target stay intact.
+    if (!(await linkPopover.isVisible())) {
+        await secondPara.getByRole('link', { name: 'secret plan' }).click();
+        await expect(linkPopover).toBeVisible();
+    }
+    await linkPopover.getByRole('button', { name: 'Edit' }).click();
+    await linkPopover.getByRole('combobox').first().fill('LinkScope Draft');
+    await expect(linkPopover).toContainText('LinkScope Draft');
+    await editorPage.keyboard.press('Escape');
+    await expect(secondPara.getByRole('link', { name: 'secret plan' })).toHaveAttribute('href', new RegExp(`page_id=${privateId}\\b`));
+
+    // Retarget "secret plan" to LinkScope Internal while keeping its custom visible text.
+    if (!(await linkPopover.isVisible())) {
+        await secondPara.getByRole('link', { name: 'secret plan' }).click();
+        await expect(linkPopover).toBeVisible();
+    }
+    await linkPopover.getByRole('button', { name: 'Edit' }).click();
+    await linkPopover.getByRole('combobox').first().fill('LinkScope Internal');
+    await linkPopover.getByRole('option', { name: /^LinkScope Internal\b/ }).click();
+    const saveLinkBtn = linkPopover.getByRole('button', { name: /^Save$/ });
+    if (await saveLinkBtn.isVisible()) {
+        await saveLinkBtn.click();
+    }
+    await expect(secondPara.getByRole('link', { name: 'secret plan' })).toHaveAttribute('href', new RegExp(`page_id=${internalId}\\b`));
+
+    // External URL linking still works in the same paragraph.
+    await selectPhrase('external docs');
+    await editorPage.locator('.block-editor-block-toolbar').getByRole('button', { name: 'Link', exact: true }).click();
+    const extInput = linkPopover.locator('input[type="text"], input[type="url"], input[role="combobox"]').first();
+    await extInput.fill('https://example.test/docs');
+    await extInput.press('Enter');
+    await expect(secondPara.getByRole('link', { name: 'external docs' })).toHaveAttribute('href', 'https://example.test/docs');
+
+    await saveEditor(editorPage);
+
+    // Follow the saved link in the workspace with NO wiki configured; verify deduplicated backlink and Related pages.
+    await site.open(editorPage, `read/${sourceId}`);
+    await expect(editorPage.locator('.wm-doc-body').getByRole('link', { name: 'LinkScope Internal' })).toBeVisible();
+    await expect(editorPage.locator('.wm-doc-body').getByRole('link', { name: 'secret plan' })).toBeVisible();
+    await expect(editorPage.locator('.wm-doc-body').getByRole('link', { name: 'external docs' })).toHaveAttribute(
+        'href',
+        'https://example.test/docs'
+    );
+
+    await editorPage.locator('.wm-doc-body').getByRole('link', { name: 'LinkScope Internal' }).click();
+    await expect(editorPage.locator('#wm-content h1')).toHaveText('LinkScope Internal');
+
+    const backlinksAside = editorPage.locator('aside.wp-mem-backlinks');
+    await expect(backlinksAside).toBeVisible();
+    await expect(backlinksAside.locator('li a')).toHaveCount(1);
+    await expect(backlinksAside.locator('li a').first()).toContainText('LinkScope Hub');
+
+    const related = editorPage.locator('[data-wp-mem-related-pages]');
+    await expect(related).toBeVisible();
+    await expect(related.getByRole('menuitem', { name: /LinkScope Hub/ })).toBeVisible();
+
+    // Follow the automatic backlink back to LinkScope Hub in the workspace.
+    await backlinksAside.locator('li a').first().click();
+    await expect(editorPage.locator('#wm-content h1')).toHaveText('LinkScope Hub');
+
+    // Move and rename LinkScope Internal without editing LinkScope Hub -> generated label updates, custom text stays intact,
+    // and backlinks + Related pages survive the move and rename.
+    await site.post(`/wp/v2/pages/${internalId}`, { title: 'LinkScope Internal Renamed', parent: areaId });
+    await site.open(editorPage, `read/${sourceId}`);
+    await expect(editorPage.locator('.wm-doc-body').getByRole('link', { name: 'LinkScope Internal Renamed' })).toBeVisible();
+    await expect(editorPage.locator('.wm-doc-body').getByRole('link', { name: 'secret plan' })).toBeVisible();
+    await editorPage.locator('.wm-doc-body').getByRole('link', { name: 'LinkScope Internal Renamed' }).click();
+    await expect(editorPage.locator('#wm-content h1')).toHaveText('LinkScope Internal Renamed');
+    await expect(editorPage.locator('#wm-breadcrumbs button')).toHaveText(['LinkScope Area']);
+    await expect(editorPage.locator('aside.wp-mem-backlinks li a')).toHaveCount(1);
+
+    // Unlink from LinkScope Hub -> backlink and Related pages update immediately.
+    await site.post(`/wp/v2/pages/${sourceId}`, { content: paragraphBlock('All internal links removed.') });
+    await site.open(editorPage, `read/${internalId}`);
+    await expect(editorPage.locator('aside.wp-mem-backlinks')).toHaveCount(0);
+    await expect(editorPage.locator('[data-wp-mem-related-pages]')).toHaveCount(0);
+
+    // On a brand-new Gutenberg page (auto-draft), [[ preserves real target titles for non-public pages
+    // without exposing the auto-draft itself as a link target.
+    await editorPage.goto('/wp-admin/post-new.php?post_type=page');
+    const newCanvas = editorPage.frameLocator('iframe[name="editor-canvas"]');
+    const newTitle = newCanvas.getByRole('textbox', { name: 'Add title' });
+    await expect(newTitle).toBeVisible({ timeout: 20_000 });
+    await newTitle.press('Enter');
+    const newPara = newCanvas.locator('[data-type="core/paragraph"]').first();
+    await expect(newPara).toBeVisible();
+    await newPara.click();
+    await editorPage.keyboard.type('[[LinkScope');
+    const newPopover = editorPage.locator('.components-autocomplete__popover');
+    const newPrivOpt = newPopover.getByRole('option', { name: /LinkScope Private/i }).first();
+    await expect(newPrivOpt).toBeVisible();
+    await newPrivOpt.click();
+    await expect(newPara.getByRole('link', { name: 'LinkScope Private' })).toBeVisible();
+    await expect(newPara).not.toContainText('Restricted page');
+});
+
+test('#24 enforces workspace read checks, wider-audience label/path protection, revocation, public search isolation, and inaccessible floods (#491)', async ({
+    page,
+    site,
+}) => {
+    await enablePostNamePermalinks(page);
+
+    const internalTargetId = await site.createPage('Guard491 Internal', paragraphBlock('Internal team notes.'), {
+        status: 'private',
+        meta: { _wp_mem_audience: 'internal' },
+    });
+    const privateTargetId = await site.createPage('Guard491 Secret Budget', paragraphBlock('Confidential budget.'), {
+        status: 'private',
+    });
+    const grantedTargetId = await site.createPage('Guard491 Shared Brief', paragraphBlock('Individually shared brief.'), {
+        status: 'private',
+    });
+    const lockedTargetId = await site.createPage('Guard491 Locked Spec', paragraphBlock('Password protected spec.'), {
+        status: 'publish',
+        password: 'pw491',
+    });
+    const trashedTargetId = await site.createPage('Guard491 Trashed Old', paragraphBlock('Retired note.'));
+    await site.api('DELETE', `/wp/v2/pages/${trashedTargetId}`);
+
+    const readerId = await getUserIdByLogin(site, 'reader');
+    const sharedGrantId = await grantPageAccess(site, grantedTargetId, readerId, 'view');
+
+    // Create a wider-audience Public source page and insert links to Internal and Private targets via Gutenberg [[ and Link picker.
+    const publicSourceId = await site.createPage(
+        'Guard491 Public Hub',
+        [paragraphBlock(''), paragraphBlock('See confidential pointer for details.')].join('\n')
+    );
+
+    const editorPage = await site.login('editor');
+    const canvas = await site.editor(editorPage, publicSourceId);
+    const p1 = canvas.locator('[data-type="core/paragraph"]').first();
+    await p1.click();
+    await editorPage.keyboard.type('[[Guard491');
+    const autocomplete = editorPage.locator('.components-autocomplete__popover');
+    const guardInternalOpt = autocomplete.getByRole('option', { name: /Guard491 Internal/i }).first();
+    await expect(guardInternalOpt).toBeVisible();
+    await guardInternalOpt.click();
+    await editorPage.keyboard.type(' and [[Guard491');
+    const guardSecretOpt = autocomplete.getByRole('option', { name: /Guard491 Secret Budget/i }).first();
+    await expect(guardSecretOpt).toBeVisible();
+    await guardSecretOpt.click();
+
+    // Add custom link text to the Private target via Link picker.
+    const p2 = canvas.locator('[data-type="core/paragraph"]').nth(1);
+    await p2.click();
+    await p2.evaluate((el) => {
+        const textNode = el.firstChild;
+        const idx = textNode.textContent.indexOf('confidential pointer');
+        const range = el.ownerDocument.createRange();
+        range.setStart(textNode, idx);
+        range.setEnd(textNode, idx + 'confidential pointer'.length);
+        const sel = el.ownerDocument.getSelection();
+        sel.removeAllRanges();
+        sel.addRange(range);
+    });
+    await editorPage.locator('.block-editor-block-toolbar').getByRole('button', { name: 'Link', exact: true }).click();
+    const linkPopover = editorPage.locator('.block-editor-link-control');
+    await linkPopover.locator('input[type="text"], input[type="url"], input[role="combobox"]').first().fill('Guard491 Secret');
+    await linkPopover.locator('.block-editor-link-control__search-item', { hasText: 'Guard491 Secret Budget' }).click();
+    await saveEditor(editorPage);
+
+    // Persisted raw content on the Public source must never store restricted titles or pretty slugs.
+    const rawSaved = await site.api('GET', `/wp/v2/pages/${publicSourceId}?context=edit`);
+    expect(rawSaved.content.raw).not.toContain('Guard491 Secret Budget');
+    expect(rawSaved.content.raw).not.toContain('guard491-secret-budget');
+    expect(rawSaved.content.raw).toContain(`page_id=${privateTargetId}`);
+    expect(rawSaved.content.raw).toContain(`page_id=${internalTargetId}`);
+
+    // Public /wp/v2/search must stay narrow (no Internal/Private/Granted/Trashed suggestions) and /wp-mem/v1/link-targets must require auth.
+    const visitor = await site.visitor();
+    const pubSearchRes = await visitor.request.get('/index.php?rest_route=%2Fwp%2Fv2%2Fsearch&search=Guard491&type=post');
+    expect(pubSearchRes.status()).toBe(200);
+    const pubSearchIds = (await pubSearchRes.json()).map((item) => item.id);
+    expect(pubSearchIds).toContain(publicSourceId);
+    expect(pubSearchIds).not.toContain(internalTargetId);
+    expect(pubSearchIds).not.toContain(privateTargetId);
+    expect(pubSearchIds).not.toContain(grantedTargetId);
+    expect(pubSearchIds).not.toContain(trashedTargetId);
+
+    const anonTargetsRes = await visitor.request.get('/index.php?rest_route=%2Fwp-mem%2Fv1%2Flink-targets&search=Guard491');
+    expect(anonTargetsRes.status()).toBe(401);
+
+    // Authorized editor sees live titles and clickable links on Guard491 Public Hub.
+    await site.open(editorPage, `read/${publicSourceId}`);
+    await expect(editorPage.locator('.wm-doc-body').getByRole('link', { name: 'Guard491 Internal' })).toBeVisible();
+    await expect(editorPage.locator('.wm-doc-body').getByRole('link', { name: 'Guard491 Secret Budget' })).toBeVisible();
+    await expect(editorPage.locator('.wm-doc-body').getByRole('link', { name: 'confidential pointer' })).toBeVisible();
+
+    // Restricted reader sees Internal + Granted pages in lookup, never Private/Locked/Trashed.
+    const readerPage = await site.login('reader');
+    await site.open(readerPage, `read/${publicSourceId}`);
+    const readerLookup = await restFetchAsCurrentUser(readerPage, '/wp-mem/v1/link-targets?search=Guard491');
+    expect(readerLookup.status).toBe(200);
+    const readerLookupIds = readerLookup.body.pages.map((p) => p.id);
+    expect(readerLookupIds).toContain(publicSourceId);
+    expect(readerLookupIds).toContain(internalTargetId);
+    expect(readerLookupIds).toContain(grantedTargetId);
+    expect(readerLookupIds).not.toContain(privateTargetId);
+    expect(readerLookupIds).not.toContain(lockedTargetId);
+    expect(readerLookupIds).not.toContain(trashedTargetId);
+
+    // On Guard491 Public Hub, reader follows Internal link & backlink, while Private link grants NO access
+    // and discloses neither its title, path, href, nor Related page entry; custom text remains non-linking prose.
+    const readerBody = readerPage.locator('.wm-doc-body');
+    await expect(readerBody.getByRole('link', { name: 'Guard491 Internal' })).toBeVisible();
+    await expect(readerBody).not.toContainText('Guard491 Secret Budget');
+    await expect(readerBody).toContainText('Restricted page');
+    await expect(readerBody).toContainText('confidential pointer');
+    await expect(readerBody.getByRole('link', { name: 'confidential pointer' })).toHaveCount(0);
+    await expect(readerPage.locator('[data-wp-mem-related-pages]')).toContainText('Guard491 Internal');
+    await expect(readerPage.locator('[data-wp-mem-related-pages]')).not.toContainText('Guard491 Secret Budget');
+
+    const deniedDirect = await readerPage.request.get(`/?page_id=${privateTargetId}`, { maxRedirects: 0 });
+    expect(deniedDirect.status()).toBe(404);
+    const deniedBacklinks = await restFetchAsCurrentUser(readerPage, `/wp-mem/v1/pages/${privateTargetId}/backlinks`);
+    expect(deniedBacklinks.status).toBe(403);
+
+    // Reader clicks the Internal link and sees Guard491 Public Hub in Backlinks and Related pages.
+    await readerBody.getByRole('link', { name: 'Guard491 Internal' }).click();
+    await expect(readerPage.locator('#wm-content h1')).toHaveText('Guard491 Internal');
+    await expect(readerPage.locator('aside.wp-mem-backlinks li a')).toHaveText(['Guard491 Public Hub']);
+    await expect(readerPage.locator('[data-wp-mem-related-pages]')).toContainText('Guard491 Public Hub');
+
+    // Granting then revoking reader access to Guard491 Secret Budget toggles lookup, rendered link, and backlinks cleanly.
+    const privGrantId = await grantPageAccess(site, privateTargetId, readerId, 'view');
+    await site.open(readerPage, `read/${publicSourceId}`);
+    await expect(readerPage.locator('.wm-doc-body').getByRole('link', { name: 'Guard491 Secret Budget' })).toBeVisible();
+    await expect(readerPage.locator('.wm-doc-body').getByRole('link', { name: 'confidential pointer' })).toBeVisible();
+    const grantedBacklinks = await restFetchAsCurrentUser(readerPage, `/wp-mem/v1/pages/${privateTargetId}/backlinks`);
+    expect(grantedBacklinks.status).toBe(200);
+    expect(grantedBacklinks.body.count).toBe(1);
+
+    await site.api('DELETE', `/wp-mem/v1/sharing/pages/${privateTargetId}/grants/${privGrantId}`);
+    await site.api('DELETE', `/wp-mem/v1/sharing/pages/${grantedTargetId}/grants/${sharedGrantId}`);
+    await site.open(readerPage, `read/${publicSourceId}`);
+    await expect(readerPage.locator('.wm-doc-body')).not.toContainText('Guard491 Secret Budget');
+    const revokedLookup = await restFetchAsCurrentUser(readerPage, '/wp-mem/v1/link-targets?search=Guard491');
+    expect(revokedLookup.body.pages.map((p) => p.id)).not.toContain(privateTargetId);
+    expect(revokedLookup.body.pages.map((p) => p.id)).not.toContain(grantedTargetId);
+    const revokedBacklinks = await restFetchAsCurrentUser(readerPage, `/wp-mem/v1/pages/${privateTargetId}/backlinks`);
+    expect(revokedBacklinks.status).toBe(403);
+
+    // Many inaccessible matches ordered alphabetically before a readable page must never hide the readable one.
+    await Promise.all(
+        Array.from({ length: 12 }, (_, i) =>
+            site.createPage(`A${String(i + 1).padStart(2, '0')} FloodUI Secret`, paragraphBlock('Hidden.'), {
+                status: 'private',
+            })
+        )
+    );
+    const floodReadableId = await site.createPage('Z99 FloodUI Readable', paragraphBlock('Visible internal page.'), {
+        status: 'private',
+        meta: { _wp_mem_audience: 'internal' },
+    });
+    const floodLookup = await restFetchAsCurrentUser(readerPage, '/wp-mem/v1/link-targets?search=FloodUI&per_page=5');
+    expect(floodLookup.status).toBe(200);
+    expect(floodLookup.body.count).toBe(1);
+    expect(floodLookup.body.pages.map((p) => p.id)).toEqual([floodReadableId]);
+
+    // If /wp-mem/v1/link-targets fails transiently (500), Gutenberg's [[ flow falls back to core's safe public results.
+    const fallbackRoute = (url) => decodeURIComponent(url.href).includes('/wp-mem/v1/link-targets');
+    await editorPage.route(fallbackRoute, (route) =>
+        route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ code: 'temp_error' }) })
+    );
+    try {
+        const fbCanvas = await site.editor(editorPage, publicSourceId);
+        const fbPara = fbCanvas.locator('[data-type="core/paragraph"]').first();
+        await fbPara.click();
+        await editorPage.keyboard.press('End');
+        await editorPage.keyboard.type(' [[Guard491');
+        const fbPopover = editorPage.locator('.components-autocomplete__popover');
+        await expect(fbPopover).toContainText('Guard491 Public Hub');
+        await expect(fbPopover).not.toContainText('Guard491 Secret Budget');
+        await editorPage.keyboard.press('Escape');
+    } finally {
+        await editorPage.unroute(fallbackRoute);
+    }
+});
+
+test('#24 private links protect generated labels and retained markup without losing later blocks (#491)', async ({ site, page }) => {
+    const target = await site.createPage('Confidential figures', paragraphBlock('Private notes'), {
+        status: 'private',
+        slug: 'figures-491',
+    });
+    const open = `<a href="/figures-491/" data-type="page" data-id="${target}">`;
+    const percentTarget = await site.createPage('Ops%2Fplan', '', { status: 'private', slug: 'internal-code-491' });
+    const percentOpen = `<a href="/internal-code-491/#Ops%252Fplan" data-type="page" data-id="${percentTarget}">`;
+    const routeTarget = await site.createPage('Read', paragraphBlock('Authorized route destination'), { status: 'private', slug: 'edit' });
+    const readRoute = `#/read/${routeTarget}`;
+    const editRoute = `#/edit/${routeTarget}`;
+    const adminTarget = await site.createPage('R&D', paragraphBlock('Admin route destination'), { status: 'private', slug: 'wp-mem' });
+    await site.post(`/wp/v2/pages/${adminTarget}`, { title: 'wp-mem&caption=Atlas' });
+    await site.post(`/wp/v2/pages/${adminTarget}`, { title: 'Admin' });
+    const adminRoute = `/wp-admin/admin.php?page=wp-mem#/read/${adminTarget}`;
+    const oldCaption = `/wp-admin/admin.php?page=wp-mem&amp;caption=R&amp;D#/read/${adminTarget}`;
+    const spanningCaption = `/wp-admin/admin.php?page=wp-mem&amp;caption=Atlas#/edit/${adminTarget}`;
+    const middle = paragraphBlock('<strong>Keep this paragraph</strong>');
+    const source = await site.createPage('Public figures index', [
+        paragraphBlock(`${open}Confidential figures`),
+        middle,
+        paragraphBlock(`${open}<strong>Confidential</strong> figures`),
+        paragraphBlock(`${open}<!--note--><br><span>figures-<em>491</em></span>`),
+        paragraphBlock(`${open}Confid</em>ential figures`),
+        paragraphBlock(`${open}Confidential\u2003figures\u202flater`),
+        paragraphBlock(`${open}<img src="/wp-includes/images/blank.gif?size=16:9" alt="Confidential figures" title="figures-491">Confidential <em aria-label="Confidential figures">figures, more</em>`),
+        paragraphBlock(`${open}figures-491</a> and ${open}<span data-tooltip="Confidential figures">custom pointer</span><img src="/figures-491.jpg" srcset="/Confidential%20figures.jpg 2x" alt=""></a>`),
+        `<!-- wp:html --><div>${percentOpen}<span title="Ops%252Fplan">team pointer</span><img src="/Ops%252Fplan.jpg" alt=""><aside class="wp-mem-backlinks"><a href="/icons/internal-code-491.png">nested pointer</a><a href="index.php?page_id=${percentTarget}">relative pointer</a></aside></a></div><!-- /wp:html -->`,
+        paragraphBlock(`<a href="${readRoute}">Open notes</a> and <a href="${editRoute}">Change notes</a>`),
+        paragraphBlock(`<a href="${oldCaption}">Open dashboard</a> or <a href="${spanningCaption}">Change dashboard</a>`),
+    ].join('\n'));
+
+    const saved = await site.api('GET', `/wp/v2/pages/${source}?context=edit`);
+    expect(saved.content.raw).toContain('<p><strong>Keep this paragraph</strong></p>');
+    expect(saved.content.raw).toContain('Restricted page</a></p>');
+    expect(saved.content.raw).toContain('Restricted page</a>\u202flater');
+    expect(saved.content.raw).toContain('blank.gif?size=16%3A9');
+    expect(saved.content.raw).not.toMatch(/Confidential|figures-/i);
+    expect(saved.content.raw).not.toMatch(/Ops%|internal-code-491/i);
+    expect(saved.content.raw).toContain(`href="${readRoute}"`);
+    expect(saved.content.raw).toContain(`href="${editRoute}"`);
+    expect(saved.content.raw).toContain(`href="${adminRoute}"`);
+    expect(saved.content.raw).not.toContain('caption=');
+    expect(saved.content.raw).not.toContain('index.php?page_id=');
+    expect(saved.content.raw.split(`?page_id=${percentTarget}"`)).toHaveLength(2);
+
+    await site.open(page, `read/${source}`);
+    const adminBody = page.locator('.wm-doc-body');
+    await expect(adminBody.getByRole('link', { name: 'Confidential figures' })).toHaveCount(7);
+    await expect(adminBody.getByRole('link', { name: 'custom pointer' })).toBeVisible();
+    await expect(adminBody.getByRole('link', { name: 'team pointer' })).toBeVisible();
+    await expect(adminBody.locator('p > strong')).toHaveText('Keep this paragraph');
+    await expect(adminBody.getByRole('link', { name: 'Change notes' })).toHaveAttribute('href', editRoute);
+    const dashboard = await adminBody.getByRole('link', { name: 'Open dashboard' }).getAttribute('href');
+    expect(dashboard).toBe(adminRoute);
+    await expect(adminBody.getByRole('link', { name: 'Change dashboard' })).toHaveAttribute('href', `/wp-admin/admin.php?page=wp-mem#/edit/${adminTarget}`);
+    await adminBody.getByRole('link', { name: 'Open notes' }).click();
+    await expect(page).toHaveURL(new RegExp(readRoute + '$'));
+    await expect(adminBody).toContainText('Authorized route destination');
+    await page.goto(dashboard);
+    await expect(adminBody).toContainText('Admin route destination');
+
+    const reader = await site.login('reader');
+    await site.open(reader, `read/${source}`);
+    const body = reader.locator('.wm-doc-body');
+    await expect(body.locator('p')).toHaveText([
+        'Restricted page', 'Keep this paragraph', 'Restricted page', 'Restricted page', 'Restricted page',
+        'Restricted page\u202flater', 'Restricted page, more', 'Restricted page and custom pointer',
+        'Open notes and Change notes', 'Open dashboard or Change dashboard',
+    ]);
+    const image = body.locator('img[src]');
+    await expect(image).toHaveAttribute('src', /blank\.gif\?size=16%3A9$/);
+    await expect.poll(() => image.evaluate(node => node.naturalWidth)).toBeGreaterThan(0);
+    expect(await body.innerHTML()).not.toMatch(/Confidential|figures-/i);
+    await expect(body).toContainText('nested pointer');
+    await expect(body).toContainText('relative pointer');
+    expect(await body.innerHTML()).not.toMatch(/Ops%|internal-code-491|page_id=|caption=Atlas/i);
+    await expect(body.getByRole('link')).toHaveCount(0);
+});
+
 // ============================================================================
 // #25 — Standalone page references in a document
 // ============================================================================
@@ -705,6 +1529,156 @@ test('#25 renders standalone Navigation Page Link references in order and omits 
     await expect(readerPage.locator('.wm-doc-body')).not.toContainText('Legacy Notes');
 });
 
+test('#25 updates default Navigation Link labels on rename, preserves custom button text, omits trashed or revoked targets, and keeps keyboard order', async ({
+    site,
+}) => {
+    const parentAId = await site.createPage('Area Alpha', paragraphBlock('Alpha hub.'));
+    const parentBId = await site.createPage('Area Beta', paragraphBlock('Beta hub.'));
+    const archId = await site.createPage('Architecture Overview', paragraphBlock('Topology details.'), {
+        parent: parentAId,
+    });
+    const rolloutId = await site.createPage('Rollout Plan', paragraphBlock('Launch milestones.'));
+    const retiredId = await site.createPage('Retired Spec', paragraphBlock('Old specification.'));
+    const privateId = await site.createPage('Private Brief', paragraphBlock('Scoped private notes.'), {
+        status: 'private',
+    });
+
+    const readerId = await getUserIdByLogin(site, 'reader');
+    const grantId = await grantPageAccess(site, privateId, readerId, 'view');
+
+    const [arch, rollout, retired, priv] = await Promise.all([
+        site.api('GET', `/wp/v2/pages/${archId}`),
+        site.api('GET', `/wp/v2/pages/${rolloutId}`),
+        site.api('GET', `/wp/v2/pages/${retiredId}`),
+        site.api('GET', `/wp/v2/pages/${privateId}`),
+    ]);
+
+    const indexContent = [
+        headingBlock('Project Index', 2),
+        '<!-- wp:navigation {"overlayMenu":"never"} -->',
+        `<!-- wp:navigation-link {"label":"Architecture Overview","type":"page","id":${archId},"url":"${arch.link}","kind":"post-type"} /-->`,
+        `<!-- wp:navigation-link {"label":"Private Brief","type":"page","id":${privateId},"url":"${priv.link}","kind":"post-type"} /-->`,
+        '<!-- /wp:navigation -->',
+        '<!-- wp:buttons -->',
+        [
+            '<div class="wp-block-buttons">',
+            `<!-- wp:button --><div class="wp-block-button"><a class="wp-block-button__link wp-element-button" href="${rollout.link}">Open Rollout Plan</a></div><!-- /wp:button -->`,
+            `<!-- wp:button --><div class="wp-block-button"><a class="wp-block-button__link wp-element-button" href="${retired.link}">Open Retired Spec</a></div><!-- /wp:button -->`,
+            '<!-- wp:button --><div class="wp-block-button"><a class="wp-block-button__link wp-element-button" href="https://example.test/docs">External Docs</a></div><!-- /wp:button -->',
+            '</div>',
+        ].join(''),
+        '<!-- /wp:buttons -->',
+    ].join('\n');
+    const indexId = await site.createPage('Project Index', indexContent);
+
+    // Rename and move Architecture Overview AND trash Retired Spec WITHOUT editing the index.
+    await site.post(`/wp/v2/pages/${archId}`, { title: 'System Architecture', parent: parentBId });
+    await site.api('DELETE', `/wp/v2/pages/${retiredId}`);
+
+    const readerPage = await site.login('reader');
+    await site.open(readerPage, `read/${indexId}`);
+    const docBody = readerPage.locator('.wm-doc-body');
+    await expect(docBody.getByRole('link', { name: 'System Architecture', exact: true })).toBeVisible();
+    await expect(docBody.getByRole('link', { name: 'Private Brief', exact: true })).toBeVisible();
+    await expect(docBody.getByRole('link', { name: 'Open Rollout Plan', exact: true })).toBeVisible();
+    await expect(docBody.getByRole('link', { name: 'External Docs', exact: true })).toHaveAttribute(
+        'href',
+        'https://example.test/docs'
+    );
+    await expect(docBody.getByRole('link', { name: 'Architecture Overview' })).toHaveCount(0);
+    await expect(docBody.getByRole('link', { name: 'Open Retired Spec' })).toHaveCount(0);
+
+    // Verify natural Tab and Shift+Tab keyboard order across standalone references, then Enter opens renamed moved target.
+    const sysLink = docBody.getByRole('link', { name: 'System Architecture', exact: true });
+    await sysLink.focus();
+    await expect(sysLink).toBeFocused();
+    await readerPage.keyboard.press('Tab');
+    await expect(docBody.getByRole('link', { name: 'Private Brief', exact: true })).toBeFocused();
+    await readerPage.keyboard.press('Tab');
+    await expect(docBody.getByRole('link', { name: 'Open Rollout Plan', exact: true })).toBeFocused();
+    await readerPage.keyboard.press('Tab');
+    await expect(docBody.getByRole('link', { name: 'External Docs', exact: true })).toBeFocused();
+    await readerPage.keyboard.press('Shift+Tab');
+    await expect(docBody.getByRole('link', { name: 'Open Rollout Plan', exact: true })).toBeFocused();
+    await readerPage.keyboard.press('Shift+Tab');
+    await readerPage.keyboard.press('Shift+Tab');
+    await expect(sysLink).toBeFocused();
+    await readerPage.keyboard.press('Enter');
+
+    await expect(readerPage.locator('#wm-content h1')).toHaveText('System Architecture');
+    await expect(readerPage.locator('#wm-breadcrumbs button')).toHaveText(['Area Beta']);
+
+    // Revoking reader access omits Private Brief from standalone references without leaking its title.
+    await site.api('DELETE', `/wp-mem/v1/sharing/pages/${privateId}/grants/${grantId}`);
+    await site.open(readerPage, `read/${indexId}`);
+    await expect(readerPage.locator('.wm-doc-body')).not.toContainText('Private Brief');
+    await expect(readerPage.locator('.wm-doc-body').getByRole('link', { name: 'System Architecture' })).toBeVisible();
+    await expect(readerPage.locator('.wm-doc-body').getByRole('link', { name: 'External Docs' })).toBeVisible();
+});
+
+test('#25 navigates related planning pages via contextual links in the reader without returning to Home (#379)', async ({
+    page,
+    site,
+}) => {
+    const planRootId = await site.createPage('Operations Planning', paragraphBlock('Upcoming workshop operations.'));
+    const teamHandoffId = await site.createPage('Team Handoff', paragraphBlock('Team commitments and owners.'), {
+        parent: planRootId,
+    });
+    const workingDraftId = await site.createPage('Working Draft', paragraphBlock('Draft agenda and open gaps.'), {
+        parent: planRootId,
+    });
+    const planningHandoffId = await site.createPage(
+        'Planning Handoff',
+        paragraphBlock(`Coordinate with <a href="#/read/${teamHandoffId}">Team Handoff</a> before kickoff.`),
+        { parent: planRootId }
+    );
+    await site.createPage(
+        'Follow-up Notes',
+        paragraphBlock(`Tracks items from <a href="#/read/${planningHandoffId}">Planning Handoff</a>.`),
+        { parent: planRootId }
+    );
+    await site.createPage('Private Budget Notes', paragraphBlock('Restricted finance sheet.'), {
+        parent: planRootId,
+        status: 'private',
+    });
+
+    await site.open(page, `read/${planningHandoffId}`);
+    const visitedRoutes = [];
+    page.on('framenavigated', () => visitedRoutes.push(page.url()));
+
+    const related = page.locator('[data-wp-mem-related-pages]');
+    await expect(related).toBeVisible();
+    await expect(related.getByRole('menuitem', { name: /Follow-up Notes/ })).toBeVisible();
+    await expect(related.getByRole('menuitem', { name: /Team Handoff/ })).toBeVisible();
+    await expect(related.getByRole('menuitem', { name: /Working Draft/ })).toBeVisible();
+
+    // Move directly across connected planning pages via contextual links without returning to Home.
+    await related.getByRole('menuitem', { name: /Team Handoff/ }).click();
+    await expect(page).toHaveURL(new RegExp(`#/read/${teamHandoffId}$`));
+    await expect(page.locator('#wm-content h1')).toHaveText('Team Handoff');
+
+    await page.locator('[data-wp-mem-related-pages]').getByRole('menuitem', { name: /Working Draft/ }).click();
+    await expect(page).toHaveURL(new RegExp(`#/read/${workingDraftId}$`));
+    await expect(page.locator('#wm-content h1')).toHaveText('Working Draft');
+    expect(visitedRoutes.some((u) => u.includes('#/home'))).toBe(false);
+
+    // Reader sees only permitted related pages and never restricted sibling titles.
+    const readerPage = await site.login('reader');
+    await site.open(readerPage, `read/${planningHandoffId}`);
+    const readerRelated = readerPage.locator('[data-wp-mem-related-pages]');
+    await expect(readerRelated).toContainText('Follow-up Notes');
+    await expect(readerRelated).toContainText('Team Handoff');
+    await expect(readerRelated).toContainText('Working Draft');
+    await expect(readerRelated).not.toContainText('Private Budget Notes');
+
+    const docRes = await restFetchAsCurrentUser(readerPage, `/wp-mem/v1/document/${planningHandoffId}`);
+    expect(docRes.status).toBe(200);
+    const relTitles = (docRes.body.relatedPages || []).map((item) => item.title);
+    expect(relTitles).toContain('Team Handoff');
+    expect(relTitles).toContain('Working Draft');
+    expect(relTitles).not.toContain('Private Budget Notes');
+});
+
 // ============================================================================
 // #26 — Backlinks to pages that cite the current page
 // ============================================================================
@@ -794,11 +1768,56 @@ test('#26 indexes inline internal links using WordPress plain permalink URLs', a
         'Worker Notes',
         paragraphBlock(`Refer to <a href="${target.link}">ADR 015 Queues</a> before changing retries.`)
     );
+    // Workspace reader links (#/read/{id}) are also indexed as backlinks.
+    await site.createPage(
+        'Workspace Runbook',
+        paragraphBlock(`Open <a href="#/read/${targetId}">ADR 015 Queues</a> in workspace.`)
+    );
 
     await page.goto(`/?page_id=${targetId}`);
     const backlinksAside = page.locator('aside.wp-mem-backlinks');
     await expect(backlinksAside).toBeVisible();
-    await expect(backlinksAside.locator('li a')).toHaveText(['Worker Notes']);
+    await expect(backlinksAside.locator('li a')).toHaveText(['Worker Notes', 'Workspace Runbook']);
+
+    // Under post-name permalinks, resaving a citing page after moving its target preserves the backlink.
+    await enablePostNamePermalinks(page);
+    const areaAId = await site.createPage('Area A', paragraphBlock('Area A.'));
+    const areaBId = await site.createPage('Area B', paragraphBlock('Area B.'));
+    const movedTargetId = await site.createPage(
+        'ADR 017 Storage',
+        [paragraphBlock('Storage architecture.'), '<!-- wp:wp-mem/backlinks /-->'].join('\n'),
+        { parent: areaAId }
+    );
+    const movedBefore = await site.api('GET', `/wp/v2/pages/${movedTargetId}`);
+    const citingId = await site.createPage(
+        'Migration Brief',
+        paragraphBlock(`See <a href="${movedBefore.link}">ADR 017 Storage</a> for storage rules.`)
+    );
+
+    await site.post(`/wp/v2/pages/${movedTargetId}`, { parent: areaBId });
+    await site.post(`/wp/v2/pages/${citingId}`, {
+        content: [
+            paragraphBlock(`See <a href="${movedBefore.link}">ADR 017 Storage</a> for storage rules.`),
+            paragraphBlock('Added unrelated migration note.'),
+        ].join('\n'),
+    });
+
+    const movedAfter = await site.api('GET', `/wp/v2/pages/${movedTargetId}`);
+    await page.goto(movedAfter.link);
+    await expect(page.locator('aside.wp-mem-backlinks li a')).toHaveText(['Migration Brief']);
+
+    const restRes = await site.api('GET', `/wp-mem/v1/pages/${movedTargetId}/backlinks`);
+    expect(restRes.count).toBe(1);
+    expect(restRes.backlinks.map((b) => b.title)).toEqual(['Migration Brief']);
+
+    await site.editor(page, movedTargetId);
+    await ensurePageSidebarOpen(page);
+    const panelBtn = page.getByRole('button', { name: /Backlinks \(1\)/ });
+    await expect(panelBtn).toBeVisible();
+    if ((await panelBtn.getAttribute('aria-expanded')) !== 'true') {
+        await panelBtn.click();
+    }
+    await expect(page.locator('.wp-mem-backlinks-editor-list li a')).toHaveText(['Migration Brief']);
 });
 
 test('#26 reconciles backlinks when a citing page is trashed, restored, or its link is removed', async ({ page, site }) => {
@@ -869,7 +1888,7 @@ test('#26 hides private and draft citing pages from readers without disclosing t
     ].join('\n');
 
     await site.createPage('Checkout Brief', navCite);
-    await site.createPage('Executive Budget', navCite, { status: 'private' });
+    const execBudgetId = await site.createPage('Executive Budget', navCite, { status: 'private' });
     await site.createPage('Draft Postmortem', navCite, { status: 'draft' });
 
     // Admin sees all 3 backlinks (WordPress prefixes private page titles).
@@ -893,6 +1912,31 @@ test('#26 hides private and draft citing pages from readers without disclosing t
     expect(restRes.status).toBe(200);
     expect(restRes.body.count).toBe(1);
     expect(restRes.body.backlinks.map((b) => b.title)).toEqual(['Checkout Brief']);
+
+    // Granting reader access to private citing page Executive Budget makes it appear; revoking hides it again.
+    const readerId = await getUserIdByLogin(site, 'reader');
+    const grantId = await grantPageAccess(site, execBudgetId, readerId, 'view');
+
+    await readerPage.goto(`/?page_id=${targetId}`);
+    await expect(readerPage.locator('aside.wp-mem-backlinks li a')).toHaveText([
+        'Checkout Brief',
+        'Private: Executive Budget',
+    ]);
+    await site.open(readerPage, 'home');
+    const grantedRes = await restFetchAsCurrentUser(readerPage, `/wp-mem/v1/pages/${targetId}/backlinks`);
+    expect(grantedRes.status).toBe(200);
+    expect(grantedRes.body.count).toBe(2);
+    expect(grantedRes.body.backlinks.map((b) => b.title)).toEqual(['Checkout Brief', 'Private: Executive Budget']);
+
+    await site.api('DELETE', `/wp-mem/v1/sharing/pages/${execBudgetId}/grants/${grantId}`);
+    await readerPage.goto(`/?page_id=${targetId}`);
+    await expect(readerPage.locator('aside.wp-mem-backlinks li a')).toHaveText(['Checkout Brief']);
+    await expect(readerPage.locator('body')).not.toContainText('Executive Budget');
+    await site.open(readerPage, 'home');
+    const revokedRes = await restFetchAsCurrentUser(readerPage, `/wp-mem/v1/pages/${targetId}/backlinks`);
+    expect(revokedRes.status).toBe(200);
+    expect(revokedRes.body.count).toBe(1);
+    expect(revokedRes.body.backlinks.map((b) => b.title)).toEqual(['Checkout Brief']);
 });
 
 // ============================================================================
@@ -1003,6 +2047,135 @@ test('#27 prevents unauthorized readers from opening or resolving a block deep l
         `/wp-mem/v1/resolve-block-link?href=${encodeURIComponent(linkData.href)}`
     );
     expect(resolveRes.status).toBe(403);
+});
+
+test('#27 scrolls a separate reader to copied block and manual anchors before and after reordering, across history, public visits, and denied access', async ({
+    page,
+    site,
+}) => {
+    await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+
+    const pageId = await site.createPage(
+        'Long Pricing Guide',
+        [
+            headingBlock('Pricing FAQ', 2, { anchor: 'pricing-faq' }),
+            ...Array.from({ length: 48 }, (_, i) => paragraphBlock(`Section ${i}`)),
+            paragraphBlock('Annual plans include a 20 percent discount.'),
+            ...Array.from({ length: 24 }, (_, i) => paragraphBlock(`Appendix ${i}`)),
+            headingBlock('Enterprise Terms', 2, { anchor: 'enterprise-terms' }),
+            paragraphBlock('Custom invoicing is available for annual teams.'),
+        ].join('\n')
+    );
+
+    const privateId = await site.createPage(
+        'Executive Comp',
+        [
+            ...Array.from({ length: 48 }, (_, i) => paragraphBlock(`Confidential band ${i}`)),
+            paragraphBlock('VP band starts at level 8.'),
+        ].join('\n'),
+        { status: 'private' }
+    );
+
+    const canvas = await site.editor(page, pageId);
+
+    // Copy link for the generated paragraph anchor far below the fold.
+    const discountPara = canvas.locator('p', { hasText: 'Annual plans include a 20 percent discount.' });
+    await openBlockOptionsMenu(page, discountPara);
+    await page.getByRole('menuitem', { name: 'Copy link', exact: true }).click();
+    const paraUrl = await page.evaluate(() => navigator.clipboard.readText());
+    const paraAnchor = new URL(paraUrl).hash.slice(1);
+    expect(paraAnchor).toMatch(/^block-b-[a-z0-9]+$/i);
+
+    // Copy link for a manual HTML anchor further below the fold.
+    const enterpriseHeading = canvas.locator('h2', { hasText: 'Enterprise Terms' });
+    await openBlockOptionsMenu(page, enterpriseHeading);
+    await page.getByRole('menuitem', { name: 'Copy link', exact: true }).click();
+    const manualUrl = await page.evaluate(() => navigator.clipboard.readText());
+    expect(new URL(manualUrl).hash).toBe('#enterprise-terms');
+
+    // Separate signed-in reader follows the copied permalink and lands with the target block in viewport.
+    const reader = await site.login('reader');
+    await reader.goto(paraUrl);
+    await expect(reader.locator('#wm-sidebar')).toBeVisible();
+    await expect(reader.locator(`#${paraAnchor}`)).toHaveText('Annual plans include a 20 percent discount.');
+    expect(new URL(reader.url()).hash).toBe(`#${paraAnchor}`);
+    await expect(reader.locator(`#${paraAnchor}`)).toBeInViewport();
+    await expect(reader.locator('#pricing-faq')).not.toBeInViewport();
+
+    // Navigating to the manual anchor on the same page scrolls to that manual anchor.
+    await reader.goto(manualUrl);
+    await expect(reader.locator('#enterprise-terms')).toHaveText('Enterprise Terms');
+    expect(new URL(reader.url()).hash).toBe('#enterprise-terms');
+    await expect(reader.locator('#enterprise-terms')).toBeInViewport();
+
+    // Back/forward navigation preserves workspace routing and scrolls back to each anchor.
+    await reader.locator('#wm-sidebar [data-wm-action="home"]').click();
+    await expect(reader).toHaveURL(/#\/home$/);
+
+    await reader.goBack();
+    await expect(reader.locator('#enterprise-terms')).toHaveText('Enterprise Terms');
+    expect(new URL(reader.url()).hash).toBe('#enterprise-terms');
+    await expect(reader.locator('#enterprise-terms')).toBeInViewport();
+
+    await reader.goBack();
+    await expect(reader.locator(`#${paraAnchor}`)).toHaveText('Annual plans include a 20 percent discount.');
+    expect(new URL(reader.url()).hash).toBe(`#${paraAnchor}`);
+    await expect(reader.locator(`#${paraAnchor}`)).toBeInViewport();
+
+    await reader.goForward();
+    await expect(reader.locator('#enterprise-terms')).toBeInViewport();
+
+    await reader.goForward();
+    await expect(reader).toHaveURL(/#\/home$/);
+
+    // Missing anchors load the page cleanly at the top without errors.
+    const missingUrl = `${paraUrl.split('#')[0]}#missing-block-anchor`;
+    await reader.goto(missingUrl);
+    await expect(reader.locator('#wm-content h1')).toHaveText('Long Pricing Guide');
+    await expect(reader.locator('#pricing-faq')).toBeInViewport();
+    await expect(reader.locator('#wm-content .components-notice.is-error')).toHaveCount(0);
+
+    // Insert a paragraph before the target block in Gutenberg and save; re-opening paraUrl still scrolls to it.
+    await reader.goto('about:blank');
+    await page.bringToFront();
+    await openBlockOptionsMenu(page, discountPara);
+    await page.getByRole('menuitem', { name: 'Add before' }).click();
+    const insertedPara = canvas.locator('[data-type="core/paragraph"]').nth(48);
+    await insertedPara.fill('Updated pricing takes effect in April.');
+    await expect(insertedPara).toHaveText('Updated pricing takes effect in April.');
+    await saveEditor(page);
+
+    await reader.goto(paraUrl);
+    await expect(reader.locator('#wm-sidebar')).toBeVisible();
+    await expect(reader.locator('#wm-content')).toContainText('Updated pricing takes effect in April.');
+    await expect(reader.locator(`#${paraAnchor}`)).toHaveText('Annual plans include a 20 percent discount.');
+    expect(new URL(reader.url()).hash).toBe(`#${paraAnchor}`);
+    await expect(reader.locator(`#${paraAnchor}`)).toBeInViewport();
+
+    // Native public WordPress behavior stays intact for logged-out visitors.
+    const visitor = await site.visitor();
+    await visitor.goto(paraUrl);
+    await expect(visitor.locator('#wm-sidebar')).toHaveCount(0);
+    await expect(visitor.locator(`#${paraAnchor}`)).toHaveText('Annual plans include a 20 percent discount.');
+    await expect(visitor.locator(`#${paraAnchor}`)).toBeInViewport();
+
+    // Denied access on a private page block link exposes neither the block nor private text.
+    const privateData = await site.api('GET', `/wp/v2/pages/${privateId}?context=edit`);
+    const privateIds = [...privateData.content.raw.matchAll(/"wpMemBlockId":"([^"]+)"/g)].map((m) => m[1]);
+    const privateTargetId = privateIds.at(-1);
+    expect(privateTargetId).toBeTruthy();
+    const privateLink = await site.api('GET', `/wp-mem/v1/pages/${privateId}/block-link?block_id=${privateTargetId}`);
+
+    await reader.goto(privateLink.href);
+    await expect(reader.locator('body')).not.toContainText('VP band starts at level 8.');
+    await expect(reader.locator(`#block-${privateTargetId}`)).toHaveCount(0);
+
+    await site.open(reader, 'home');
+    const deniedResolve = await restFetchAsCurrentUser(
+        reader,
+        `/wp-mem/v1/resolve-block-link?href=${encodeURIComponent(privateLink.href)}`
+    );
+    expect(deniedResolve.status).toBe(403);
 });
 
 // ============================================================================

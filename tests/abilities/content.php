@@ -348,6 +348,184 @@
 	mcp_assert( 'image' === $guest_inserted['kind'] && 'core/image' === $guest_inserted['blockName'], 'Guest editor inserts auto-detected image on shared page' );
 	mcp_denied( 'insert-media', array( 'pageId' => $guest_page_id, 'kind' => 'file', 'attachmentId' => $secret_pdf['id'] ), 403 );
 
+	// 15.5 Protected storage isolation, byte delivery, get-media, revocation, fail-closed, and visibility transitions.
+	wp_set_current_user( 1 );
+	$uploads_base_norm = rtrim( str_replace( '\\', '/', (string) realpath( wp_upload_dir()['basedir'] ) ), '/' ) . '/';
+	$private_storage   = wp_mem_media_private_storage_dir();
+	mcp_assert( is_array( $private_storage ) && ! empty( $private_storage['outsideWebroot'] ), 'Private media storage is outside webroot' );
+	mcp_assert( realpath( WP_MEM_PRIVATE_MEDIA_DIR ) === realpath( $private_storage['dir'] ), 'Uses the configured wp-config.php directory' );
+	$private_base_norm = rtrim( str_replace( '\\', '/', (string) realpath( $private_storage['dir'] ) ), '/' ) . '/';
+
+	// Public page upload stays in standard public uploads; private/locked/unattached workspace uploads stay strictly outside webroot.
+	mcp_assert( 'public' === $uploaded_pdf['storage'] && false === $uploaded_pdf['isPrivate'] && true === $uploaded_pdf['publiclyRetrievable'], 'Public page PDF reports public storage' );
+	mcp_assert( str_starts_with( str_replace( '\\', '/', (string) realpath( get_attached_file( $uploaded_pdf['id'] ) ) ), $uploads_base_norm ), 'Public page PDF resides in standard uploads' );
+
+	foreach ( array( $guest_pdf, $secret_pdf, $locked_pdf, $unattached_pdf ) as $priv_item ) {
+		mcp_assert( '' === $priv_item['uploadWarning'], 'No public URL warning for a protected file' );
+		mcp_assert( 'protected' === $priv_item['storage'] && true === $priv_item['isPrivate'] && false === $priv_item['publiclyRetrievable'], 'Private upload reports protected private storage' );
+		mcp_assert( str_contains( $priv_item['url'], 'wp_mem_media=' . $priv_item['id'] ), 'Private upload URL routes through protected endpoint' );
+		$priv_path = (string) realpath( (string) get_attached_file( $priv_item['id'] ) );
+		mcp_assert( '' !== $priv_path && str_starts_with( str_replace( '\\', '/', $priv_path ), $private_base_norm ), 'Private upload resides in protected storage outside webroot' );
+		mcp_assert( ! str_starts_with( str_replace( '\\', '/', $priv_path ), $uploads_base_norm ), 'Private upload never resides inside public uploads' );
+	}
+
+	// Verify real protected byte delivery policy & byte ranges for owner, shared reader, unrelated reader, and signed-out visitor.
+	$deliver_owner = wp_mem_media_prepare_delivery( $guest_pdf['id'], array( 'userId' => 1 ) );
+	mcp_assert( true === $deliver_owner['ok'] && 200 === $deliver_owner['status'], 'Owner receives 200 for private PDF' );
+	mcp_assert( $pdf_raw === (string) file_get_contents( $deliver_owner['filePath'] ), 'Owner delivered bytes match original PDF exactly' );
+	mcp_assert( str_contains( $deliver_owner['headers']['Cache-Control'], 'no-store' ), 'Private delivery forbids proxy caching' );
+	mcp_assert( 'nosniff' === $deliver_owner['headers']['X-Content-Type-Options'], 'Private delivery sets nosniff' );
+
+	$deliver_range = wp_mem_media_prepare_delivery( $guest_pdf['id'], array( 'userId' => 1, 'range' => 'bytes=0-7' ) );
+	mcp_assert( true === $deliver_range['ok'] && 206 === $deliver_range['status'] && 8 === $deliver_range['length'], 'Protected delivery supports HTTP byte ranges (206)' );
+	$deliver_dl = wp_mem_media_prepare_delivery( $guest_pdf['id'], array( 'userId' => 1, 'download' => true ) );
+	mcp_assert( true === $deliver_dl['ok'] && str_starts_with( $deliver_dl['headers']['Content-Disposition'], 'attachment;' ), 'Forced download sets attachment disposition' );
+
+	$deliver_shared = wp_mem_media_prepare_delivery( $guest_pdf['id'], array( 'userId' => 3 ) );
+	mcp_assert( true === $deliver_shared['ok'] && 200 === $deliver_shared['status'], 'Shared reader receives 200 for shared private PDF' );
+	$deliver_secret_sub = wp_mem_media_prepare_delivery( $secret_pdf['id'], array( 'userId' => 3 ) );
+	mcp_assert( false === $deliver_secret_sub['ok'] && 403 === $deliver_secret_sub['status'] && null === $deliver_secret_sub['filename'], 'Unrelated reader gets 403 and no metadata for private PDF' );
+	$deliver_anon = wp_mem_media_prepare_delivery( $guest_pdf['id'], array( 'userId' => 0 ) );
+	mcp_assert( false === $deliver_anon['ok'] && 401 === $deliver_anon['status'] && null === $deliver_anon['filename'], 'Signed-out visitor gets 401 and no metadata for private PDF' );
+
+	// REST /wp/v2/media collection and single item must exclude unattached private & secret private attachments for unauthorized/anonymous callers.
+	wp_set_current_user( 0 );
+	$anon_media_single = rest_do_request( new WP_REST_Request( 'GET', '/wp/v2/media/' . $unattached_pdf['id'] ) );
+	mcp_assert( 401 === $anon_media_single->get_status(), 'Signed-out visitor denied /wp/v2/media/{id} for unattached private workspace upload' );
+	$anon_media_list = rest_do_request( new WP_REST_Request( 'GET', '/wp/v2/media' ) );
+	$anon_media_ids  = is_array( $anon_media_list->get_data() ) ? array_column( $anon_media_list->get_data(), 'id' ) : array();
+	mcp_assert( ! in_array( $unattached_pdf['id'], $anon_media_ids, true ) && ! in_array( $secret_pdf['id'], $anon_media_ids, true ), 'Signed-out /wp/v2/media collection omits private workspace files' );
+
+	// Verify get-media ability (REST & MCP) for owner, shared reader, and denial after revocation.
+	wp_set_current_user( 1 );
+	$media_got_owner = mcp_call( 'get-media', array( 'attachmentId' => $guest_pdf['id'], 'includeContentBase64' => true ) );
+	mcp_assert( true === $media_got_owner['contentIncluded'] && $pdf_raw === base64_decode( $media_got_owner['contentBase64'], true ), 'get-media returns exact PDF bytes to owner' );
+	mcp_assert( 'protected' === $media_got_owner['storage'] && true === $media_got_owner['isPrivate'] && true === $media_got_owner['canPreviewPdf'] && true === $media_got_owner['storageProtected'], 'get-media reports accurate storage and PDF preview truth' );
+
+	// Dedicated revocation fixture page so $guest_page_id remains intact for later #19 checks.
+	$revoke_page_id = wp_insert_post(
+		array(
+			'post_type'    => 'page',
+			'post_status'  => 'private',
+			'post_title'   => 'Revocable Attachment Page',
+			'post_content' => '<!-- wp:paragraph --><p>Private doc.</p><!-- /wp:paragraph -->',
+		),
+		true
+	);
+	$revoke_attached = mcp_call(
+		'attach-file',
+		array(
+			'pageId' => $revoke_page_id,
+			'upload' => array(
+				'filename'      => 'revocable-brief.pdf',
+				'contentBase64' => $pdf_b64,
+				'mimeType'      => 'application/pdf',
+			),
+			'displayPreview' => true,
+		)
+	);
+	$revoke_att_id = (int) $revoke_attached['attachment']['id'];
+	mcp_assert( 'protected' === $revoke_attached['storage'] && true === $revoke_attached['isPrivate'], 'attach-file upload to private page uses protected storage' );
+
+	wp_mem_sharing_save_grants(
+		$revoke_page_id,
+		array(
+			array(
+				'id'         => 'grt_media_15',
+				'page_id'    => $revoke_page_id,
+				'user_id'    => 3,
+				'level'      => 'view',
+				'via'        => 'direct',
+				'granted_by' => 1,
+				'created_at' => time(),
+			),
+		)
+	);
+
+	wp_set_current_user( 3 );
+	$shared_got = mcp_call( 'get-media', array( 'attachmentId' => $revoke_att_id, 'includeContentBase64' => true ) );
+	mcp_assert( true === $shared_got['contentIncluded'] && $pdf_raw === base64_decode( $shared_got['contentBase64'], true ), 'Shared reader downloads exact private bytes via get-media' );
+	mcp_denied( 'get-media', array( 'attachmentId' => $secret_pdf['id'], 'includeContentBase64' => true ), 403 );
+	mcp_denied( 'get-media', array( 'attachmentId' => $locked_pdf['id'] ), 403 );
+	mcp_denied( 'get-media', array( 'attachmentId' => $unattached_pdf['id'] ), 403 );
+
+	// Revoke grant -> immediate 403 on BOTH get-media AND direct byte delivery!
+	wp_set_current_user( 1 );
+	wp_mem_sharing_save_grants( $revoke_page_id, array() );
+	wp_set_current_user( 3 );
+	mcp_denied( 'get-media', array( 'attachmentId' => $revoke_att_id, 'includeContentBase64' => true ), 403 );
+	$deliver_revoked = wp_mem_media_prepare_delivery( $revoke_att_id, array( 'userId' => 3 ) );
+	mcp_assert( false === $deliver_revoked['ok'] && 403 === $deliver_revoked['status'] && null === $deliver_revoked['filename'], 'Revoked reader is immediately denied byte delivery (403)' );
+
+	// Fail closed when protected storage is unconfigured or points inside the webroot; public uploads continue working.
+	wp_set_current_user( 1 );
+	$unconfigured_filter = static fn() => '';
+	add_filter( 'wp_mem_private_media_dir', $unconfigured_filter, 99 );
+	try {
+		$unconf_res = mcp_response( 'upload-media', array( 'pageId' => $secret_page_id, 'filename' => 'blocked-unconf.pdf', 'contentBase64' => $pdf_b64 ) );
+		mcp_assert( 503 === $unconf_res->get_status(), 'Private upload fails closed (503) when private storage is unconfigured' );
+		$pub_still_ok = mcp_call( 'upload-media', array( 'pageId' => $attach_page_id, 'filename' => 'public-still-works.pdf', 'contentBase64' => $pdf_b64 ) );
+		mcp_assert( 'public' === $pub_still_ok['storage'], 'Public page upload still succeeds when private storage is unconfigured' );
+	} finally {
+		remove_filter( 'wp_mem_private_media_dir', $unconfigured_filter, 99 );
+	}
+
+	$in_webroot_filter = static fn() => wp_upload_dir()['basedir'] . '/leaked-private';
+	add_filter( 'wp_mem_private_media_dir', $in_webroot_filter, 99 );
+	try {
+		$in_web_res = mcp_response( 'upload-media', array( 'pageId' => $secret_page_id, 'filename' => 'blocked-webroot.pdf', 'contentBase64' => $pdf_b64 ) );
+		mcp_assert( 503 === $in_web_res->get_status(), 'Private upload fails closed (503) when storage dir points inside webroot' );
+	} finally {
+		remove_filter( 'wp_mem_private_media_dir', $in_webroot_filter, 99 );
+	}
+
+	// Visibility transition: Public -> Private migrates exclusive child file out of public uploads; Private -> Public allows visitor delivery.
+	$trans_page_id = wp_insert_post(
+		array(
+			'post_type'     => 'page',
+			'post_status'   => 'publish',
+			'post_title'    => 'Transitioning Attachment Page',
+			'post_content'  => '<!-- wp:paragraph --><p>Starts public.</p><!-- /wp:paragraph -->',
+			'wp_mem_public' => true,
+		),
+		true
+	);
+	$trans_file = mcp_call(
+		'attach-file',
+		array(
+			'pageId' => $trans_page_id,
+			'upload' => array(
+				'filename'      => 'transition-doc.pdf',
+				'contentBase64' => $pdf_b64,
+				'mimeType'      => 'application/pdf',
+			),
+		)
+	);
+	$trans_att_id    = (int) $trans_file['attachment']['id'];
+	$old_public_path = (string) get_attached_file( $trans_att_id );
+	mcp_assert( 'public' === $trans_file['storage'] && is_file( $old_public_path ), 'File on public page starts in public uploads' );
+
+	// Core keeps image-editor backup files outside the normal list of image sizes.
+	$backup_name = wp_unique_filename( dirname( $old_public_path ), 'transition-original.jpg' );
+	$backup_path = dirname( $old_public_path ) . '/' . $backup_name;
+	file_put_contents( $backup_path, 'original-image-fixture' );
+	update_post_meta( $trans_att_id, '_wp_attachment_backup_sizes', array( 'full-orig' => array( 'file' => $backup_name ) ) );
+	wp_update_post( array( 'ID' => $trans_page_id, 'post_status' => 'private' ) );
+	mcp_assert( wp_mem_media_is_private_stored( $trans_att_id ), 'Transitioning public page to private migrates exclusive child attachment to private storage' );
+	mcp_assert( ! file_exists( $old_public_path ), 'Migrated public upload bytes are removed from webroot' );
+	$private_backup = dirname( get_attached_file( $trans_att_id ) ) . '/' . $backup_name;
+	mcp_assert( ! file_exists( $backup_path ) && is_file( $private_backup ) && 'original-image-fixture' === file_get_contents( $private_backup ), '#15 image editor backups move intact with the attachment' );
+	mcp_assert( 401 === wp_mem_media_prepare_delivery( $trans_att_id, array( 'userId' => 0 ) )['status'], 'Signed-out visitor immediately denied after page becomes private' );
+
+	wp_update_post( array( 'ID' => $trans_page_id, 'post_status' => 'publish', 'wp_mem_public' => true ) );
+	mcp_assert( 200 === wp_mem_media_prepare_delivery( $trans_att_id, array( 'userId' => 0 ) )['status'], 'Signed-out visitor can download protected attachment after explicit public publish' );
+	wp_update_post( array( 'ID' => $trans_page_id, 'post_status' => 'private' ) );
+	mcp_assert( 401 === wp_mem_media_prepare_delivery( $trans_att_id, array( 'userId' => 0 ) )['status'], 'Signed-out visitor immediately denied again when reverted to private' );
+
+	// Public reuse on a private page preserves public bytes and never falsely labels them as private.
+	$reused_on_private = mcp_call( 'attach-file', array( 'pageId' => $revoke_page_id, 'attachmentId' => $uploaded_pdf['id'] ) );
+	mcp_assert( false === $reused_on_private['createdMedia'] && 'public' === $reused_on_private['storage'] && false === $reused_on_private['isPrivate'] && true === $reused_on_private['publiclyRetrievable'], 'Public library item reused on private page honestly reports public storage' );
+
 	// ========================================================================
 	// #16 – Display images, files, audio and video in the page
 	// ========================================================================
@@ -555,9 +733,124 @@
 	wp_set_current_user( 3 );
 	mcp_denied( 'insert-media', array( 'pageId' => $media_page_id, 'kind' => 'image', 'attachmentId' => $img_main['id'] ), 403 );
 	mcp_denied( 'list-page-media', array( 'pageId' => $secret_page_id ), 403 );
-	// Reader CAN inspect media on a published readable page.
+	// Reader CAN inspect media on a published readable page, and REST/MCP preview metadata matches what reader can open.
 	$reader_media = mcp_call( 'list-page-media', array( 'pageId' => $media_page_id ) );
 	mcp_assert( 5 === $reader_media['count'], 'Authorized reader can inspect media blocks on published page' );
+	mcp_assert( 'inline-pdf' === $reader_media['media'][4]['display'] && true === $reader_media['media'][4]['displayPreview'], 'list-page-media reports inline-pdf for validated PDF' );
+	$reader_doc_payload = mcp_call( 'get-document', array( 'pageId' => $media_page_id ) );
+	mcp_assert( 1 === count( $reader_doc_payload['pdfPreviews'] ) && $pdf_item['id'] === (int) $reader_doc_payload['pdfPreviews'][0]['attachmentId'], 'get-document pdfPreviews matches validated PDF preview' );
+	mcp_assert( str_contains( $reader_doc_payload['html'], 'data-wp-mem-pdf-preview="' . $reader_doc_payload['pdfPreviews'][0]['slotId'] . '"' ), 'Sanitized reader HTML includes matching PDF preview slot' );
+	mcp_assert( ! str_contains( $reader_doc_payload['html'], '<object' ), 'Sanitized reader HTML still strips raw <object> tags' );
+
+	// 16.2 Safe attachment PDF preview enforcement: valid private PDF previews, while disabled preview, non-PDF,
+	// external unvalidated File URLs, arbitrary raw embeds, and denied sibling PDFs never produce a preview.
+	wp_set_current_user( 1 );
+	$preview_test_page = wp_insert_post(
+		array(
+			'post_type'    => 'page',
+			'post_status'  => 'private',
+			'post_title'   => 'PDF Preview Validation Page',
+			'post_content' => '<!-- wp:paragraph --><p>Preview check.</p><!-- /wp:paragraph -->',
+		),
+		true
+	);
+	$valid_priv_pdf = mcp_call(
+		'attach-file',
+		array(
+			'pageId' => $preview_test_page,
+			'upload' => array(
+				'filename'      => 'approved-preview.pdf',
+				'contentBase64' => $pdf_b64,
+				'mimeType'      => 'application/pdf',
+				'title'         => 'Approved Preview',
+			),
+			'displayPreview' => true,
+		)
+	);
+	$disabled_priv_pdf = mcp_call(
+		'attach-file',
+		array(
+			'pageId' => $preview_test_page,
+			'upload' => array(
+				'filename'      => 'disabled-preview.pdf',
+				'contentBase64' => $pdf_b64,
+				'mimeType'      => 'application/pdf',
+				'title'         => 'Disabled Preview',
+			),
+			'displayPreview' => false,
+		)
+	);
+	$txt_file = mcp_call(
+		'upload-media',
+		array(
+			'pageId'        => $preview_test_page,
+			'filename'      => 'plain-notes.txt',
+			'contentBase64' => base64_encode( "Plain text notes\n" ),
+			'mimeType'      => 'text/plain',
+		)
+	);
+	// Append: tampered non-PDF with displayPreview=true, unvalidated external File block (id=0),
+	// raw injected <object>/<iframe>, and unauthorized sibling secret PDF block.
+	$extra_blocks = implode(
+		"\n\n",
+		array(
+			sprintf(
+				'<!-- wp:file {"id":%1$d,"href":"%2$s","displayPreview":true} --><div class="wp-block-file"><object class="wp-block-file__embed" data="%2$s" type="application/pdf"></object><a href="%2$s">Tampered Text</a></div><!-- /wp:file -->',
+				$txt_file['id'],
+				esc_url_raw( $txt_file['url'] )
+			),
+			'<!-- wp:file {"id":0,"href":"https://evil.example/external.pdf","displayPreview":true} --><div class="wp-block-file"><object class="wp-block-file__embed" data="https://evil.example/external.pdf" type="application/pdf"></object><a href="https://evil.example/external.pdf">External PDF</a></div><!-- /wp:file -->',
+			'<!-- wp:html --><object class="wp-block-file__embed" data="https://evil.example/raw.html" type="text/html"></object><iframe src="https://evil.example/frame"></iframe><!-- /wp:html -->',
+			sprintf(
+				'<!-- wp:file {"id":%1$d,"href":"%2$s","displayPreview":true} --><div class="wp-block-file"><object class="wp-block-file__embed" data="%2$s" type="application/pdf"></object><a href="%2$s">Secret Sibling PDF</a></div><!-- /wp:file -->',
+				$secret_pdf['id'],
+				esc_url_raw( $secret_pdf['url'] )
+			),
+		)
+	);
+	wp_update_post(
+		wp_slash(
+			array(
+				'ID'           => $preview_test_page,
+				'post_content' => get_post( $preview_test_page )->post_content . "\n\n" . $extra_blocks,
+			)
+		)
+	);
+	wp_mem_sharing_save_grants(
+		$preview_test_page,
+		array(
+			array(
+				'id'         => 'grt_pdf_16',
+				'page_id'    => $preview_test_page,
+				'user_id'    => 3,
+				'level'      => 'view',
+				'via'        => 'direct',
+				'granted_by' => 1,
+				'created_at' => time(),
+			),
+		)
+	);
+
+	wp_set_current_user( 3 );
+	$shared_doc_16   = mcp_call( 'get-document', array( 'pageId' => $preview_test_page ) );
+	$shared_media_16 = mcp_call( 'list-page-media', array( 'pageId' => $preview_test_page ) );
+	mcp_assert( ! str_contains( $shared_doc_16['html'], '<object' ) && ! str_contains( $shared_doc_16['html'], '<iframe' ), 'Arbitrary <object> and <iframe> embeds are stripped from reader HTML' );
+	mcp_assert( ! str_contains( $shared_doc_16['html'], 'Secret Sibling PDF' ), 'Denied sibling private PDF block is stripped from reader HTML' );
+	mcp_assert( 1 === count( $shared_doc_16['pdfPreviews'] ), 'Only the 1 validated, authorized core File PDF receives a reader preview' );
+	mcp_assert( $valid_priv_pdf['attachment']['id'] === (int) $shared_doc_16['pdfPreviews'][0]['attachmentId'], 'Preview matches the authorized private PDF attachment' );
+	mcp_assert( 'protected' === $shared_doc_16['pdfPreviews'][0]['storage'] && true === $shared_doc_16['pdfPreviews'][0]['isPrivate'], 'Private PDF preview preserves protected storage status' );
+
+	// Match list-page-media 1-to-1 with what the same shared account can open.
+	$inline_entries = array_values( array_filter( $shared_media_16['media'], static fn( $m ) => 'inline-pdf' === $m['display'] ) );
+	mcp_assert( 1 === count( $inline_entries ) && $valid_priv_pdf['attachment']['id'] === (int) $inline_entries[0]['attachmentId'], 'list-page-media reports inline-pdf only for the validated authorized PDF' );
+	$listed_att_ids = array_column( $shared_media_16['media'], 'attachmentId' );
+	mcp_assert( ! in_array( $secret_pdf['id'], $listed_att_ids, true ), 'list-page-media omits denied sibling private PDF' );
+	$disabled_entry = array_values( array_filter( $shared_media_16['media'], static fn( $m ) => (int) $m['attachmentId'] === (int) $disabled_priv_pdf['attachment']['id'] ) );
+	mcp_assert( 1 === count( $disabled_entry ) && 'download-link' === $disabled_entry[0]['display'] && false === $disabled_entry[0]['displayPreview'], 'Disabled PDF preview reports download-link' );
+	$txt_entry = array_values( array_filter( $shared_media_16['media'], static fn( $m ) => (int) $m['attachmentId'] === (int) $txt_file['id'] ) );
+	mcp_assert( 1 === count( $txt_entry ) && 'download-link' === $txt_entry[0]['display'] && false === $txt_entry[0]['displayPreview'], 'Non-PDF file reports download-link even if block attributes are tampered' );
+	$ext_entry = array_values( array_filter( $shared_media_16['media'], static fn( $m ) => 0 === (int) $m['attachmentId'] ) );
+	mcp_assert( 1 === count( $ext_entry ) && 'download-link' === $ext_entry[0]['display'] && false === $ext_entry[0]['displayPreview'], 'Unvalidated external File URL (id=0) never reports inline-pdf' );
 
 	// ========================================================================
 	// #18 – High-contrast reading and editing
@@ -572,6 +865,43 @@
 	mcp_assert( str_contains( $c_initial['systemModeInteraction'], 'prefers-contrast' ), 'Contrast explains prefers-contrast interaction' );
 	mcp_assert( str_contains( $c_initial['systemModeInteraction'], 'forced-colors' ), 'Contrast explains forced-colors interaction' );
 	mcp_assert( '#000000' === $c_initial['tokens']['text'] && '#ffffff' === $c_initial['tokens']['background'], 'WCAG AAA contrast tokens returned' );
+	mcp_assert( '#ffffff' === $c_initial['tokens']['selectionText'] && '#000000' === $c_initial['tokens']['selectionBackground'], '#18 contrast tokens pair selection foreground and background' );
+	mcp_assert(
+		home_url( '/' ) . '#/edit/' . $media_page_id === wp_mem_feature_18_resolve_redirect( home_url( '/' ), '#/edit/' . $media_page_id, home_url( '/' ) ),
+		'#18 contrast redirect helper preserves active editor route'
+	);
+	mcp_assert(
+		home_url( '/' ) . '#/database/4/view_calendar?month=2027-01' === wp_mem_feature_18_resolve_redirect( home_url( '/' ), '#/database/4/view_calendar?month=2027-01', home_url( '/' ) ),
+		'#413 contrast redirect helper preserves saved database calendar month'
+	);
+	mcp_assert(
+		home_url( '/' ) . '#/database/4?month=2027-01' === wp_mem_feature_18_resolve_redirect( home_url( '/' ), '#/database/4?month=2027-01', home_url( '/' ) ),
+		'#413 contrast redirect helper preserves default database calendar month'
+	);
+	mcp_assert(
+		home_url( '/?page_id=' . $media_page_id ) . '#section-2' === wp_mem_feature_18_resolve_redirect( home_url( '/?page_id=' . $media_page_id ), '#section-2', home_url( '/' ) ),
+		'#413 contrast redirect helper preserves document anchor'
+	);
+	mcp_assert(
+		home_url( '/' ) === wp_mem_feature_18_resolve_redirect( home_url( '/' ), '#/database/4/view_calendar?month=2027-13', home_url( '/' ) ),
+		'#413 contrast redirect helper rejects malformed calendar month'
+	);
+	mcp_assert(
+		home_url( '/' ) === wp_mem_feature_18_resolve_redirect( home_url( '/' ), '#/database/4/view_calendar?month=0000-01', home_url( '/' ) ),
+		'#413 contrast redirect helper rejects zero year calendar month'
+	);
+	mcp_assert(
+		home_url( '/' ) === wp_mem_feature_18_resolve_redirect( home_url( '/' ), '#/read/' . $media_page_id . '?month=2027-01', home_url( '/' ) ),
+		'#413 contrast redirect helper rejects calendar month on non-database route'
+	);
+	mcp_assert(
+		home_url( '/' ) === wp_mem_feature_18_resolve_redirect( 'https://evil.invalid/phish', '#/database/4/view_calendar?month=2027-01', home_url( '/' ) ),
+		'#413 contrast redirect helper rejects cross-origin referer even with valid calendar route'
+	);
+	mcp_assert(
+		home_url( '/' ) === wp_mem_feature_18_resolve_redirect( 'https://evil.invalid/phish', '#/read/' . $media_page_id, home_url( '/' ) ),
+		'#18 contrast redirect helper rejects cross-origin referer'
+	);
 
 	$c_on = mcp_call( 'set-contrast', array( 'enabled' => true ) );
 	mcp_assert( true === $c_on['enabled'] && 'high-contrast' === $c_on['mode'], 'Admin enables high-contrast mode' );
@@ -833,4 +1163,244 @@
 	);
 	mcp_assert( true === $editor_applied['created'] && 'draft' === $editor_applied['status'], 'Editor creates draft page from template' );
 	mcp_assert( 2 === (int) get_post( $editor_applied['pageId'] )->post_author, 'Created page authored by current user (editor)' );
+
+	// 19.8 Core PDF File blocks with default inline preview in reusable page templates (#19).
+	wp_set_current_user( 1 );
+	$pdf_template_source_id = wp_insert_post(
+		array(
+			'post_type'     => 'page',
+			'post_status'   => 'publish',
+			'post_title'    => 'PDF Brief Source',
+			'post_content'  => '<!-- wp:heading --><h2 class="wp-block-heading">Spec Overview</h2><!-- /wp:heading -->' . "\n\n" . '<!-- wp:paragraph --><p>Placeholder notes.</p><!-- /wp:paragraph -->',
+			'wp_mem_public' => true,
+		),
+		true
+	);
+	$pdf_tpl_attach = mcp_call(
+		'attach-file',
+		array(
+			'pageId'         => $pdf_template_source_id,
+			'attachmentId'   => $pdf_item['id'],
+			'label'          => 'Architecture Spec',
+			'displayPreview' => true,
+		)
+	);
+	mcp_assert( true === $pdf_tpl_attach['displayPreview'], '#19 source page contains core PDF File block with inline preview' );
+
+	// Creating a template from the page with a PDF File block must succeed and retain the checked PDF preview.
+	$pdf_tpl = mcp_call(
+		'create-page-template',
+		array(
+			'title'        => 'Spec Brief With PDF',
+			'sourcePageId' => $pdf_template_source_id,
+		)
+	);
+	mcp_assert( $pdf_tpl['id'] > 0 && false === $pdf_tpl['synced'], '#19 create-page-template accepts page with core PDF File block' );
+	mcp_assert( str_contains( $pdf_tpl['content'], '<object class="wp-block-file__embed"' ) && str_contains( $pdf_tpl['content'], $pdf_item['url'] ), '#19 template retains validated inline PDF preview' );
+
+	// Also accept a Gutenberg-created unsynced pattern wrapping a PDF File block inside a core/group.
+	$grouped_pdf_pattern_id = wp_insert_post(
+		wp_slash(
+			array(
+				'post_type'    => 'wp_block',
+				'post_status'  => 'publish',
+				'post_title'   => 'Grouped PDF Pattern',
+				'post_content' => '<!-- wp:group --><div class="wp-block-group"><!-- wp:paragraph --><p>Grouped intro.</p><!-- /wp:paragraph -->' . wp_mem_mcp_content_build_file_block( get_post( $pdf_item['id'] ), array( 'displayPreview' => true, 'label' => 'Grouped Spec' ) )['markup'] . '</div><!-- /wp:group -->',
+			)
+		),
+		true
+	);
+	update_post_meta( $grouped_pdf_pattern_id, 'wp_pattern_sync_status', 'unsynced' );
+
+	$pdf_copy_a = mcp_call(
+		'apply-page-template',
+		array(
+			'templateId' => $pdf_tpl['id'],
+			'title'      => 'PDF Brief Instance A',
+		)
+	);
+	$pdf_copy_b = mcp_call(
+		'apply-page-template',
+		array(
+			'templateId' => $pdf_tpl['id'],
+			'title'      => 'PDF Brief Instance B',
+		)
+	);
+	mcp_assert( $pdf_copy_a['pageId'] !== $pdf_copy_b['pageId'], '#19 applying PDF template twice creates distinct pages' );
+	mcp_assert( ! empty( $pdf_copy_a['blockIds'] ) && empty( array_intersect( $pdf_copy_a['blockIds'], $pdf_copy_b['blockIds'] ) ), '#19 PDF template instances receive fresh distinct block IDs' );
+	$pdf_content_a = get_post( $pdf_copy_a['pageId'] )->post_content;
+	$pdf_content_b = get_post( $pdf_copy_b['pageId'] )->post_content;
+	mcp_assert( str_contains( $pdf_content_a, '<object class="wp-block-file__embed"' ) && str_contains( $pdf_content_b, '<object class="wp-block-file__embed"' ), '#19 both applied PDF pages retain valid inline PDF block' );
+	preg_match( '/\bid="(wp-block-file--media-[^"]+)"/', $pdf_content_a, $fid_a );
+	preg_match( '/\bid="(wp-block-file--media-[^"]+)"/', $pdf_content_b, $fid_b );
+	mcp_assert( ! empty( $fid_a[1] ) && ! empty( $fid_b[1] ) && $fid_a[1] !== $fid_b[1], '#19 applied PDF File blocks get distinct element IDs' );
+
+	// Applying the grouped Gutenberg PDF pattern also succeeds cleanly.
+	$grouped_applied = mcp_call(
+		'apply-page-template',
+		array(
+			'templateId' => $grouped_pdf_pattern_id,
+			'title'      => 'Grouped PDF Page',
+		)
+	);
+	mcp_assert( true === $grouped_applied['created'] && str_contains( get_post( $grouped_applied['pageId'] )->post_content, 'Grouped Spec' ), '#19 applying grouped PDF unsynced pattern succeeds' );
+
+	// Author (without unfiltered_html) creating a template from the public PDF source gets the safe core/file download-link equivalent.
+	wp_set_current_user( $author_id );
+	$author_pdf_tpl = mcp_call(
+		'create-page-template',
+		array(
+			'title'        => 'Author PDF Brief',
+			'sourcePageId' => $pdf_template_source_id,
+		)
+	);
+	mcp_assert( $author_pdf_tpl['id'] > 0 && ! str_contains( $author_pdf_tpl['content'], '<object' ) && str_contains( $author_pdf_tpl['content'], $pdf_item['url'] ), '#19 user without unfiltered_html gets safe core/file download equivalent' );
+
+	// Subscriber is still denied creating or applying the PDF template.
+	wp_set_current_user( 3 );
+	mcp_denied( 'create-page-template', array( 'title' => 'Sub PDF', 'sourcePageId' => $pdf_template_source_id ), 403 );
+	mcp_denied( 'apply-page-template', array( 'templateId' => $pdf_tpl['id'], 'title' => 'Sub PDF Copy' ), 403 );
+
+	// Reject unavailable/trashed/unauthorized PDF attachments and all arbitrary/invalid object embeds.
+	wp_set_current_user( 1 );
+	$trashed_pdf = mcp_call(
+		'upload-media',
+		array(
+			'filename'      => 'retired-spec.pdf',
+			'contentBase64' => $pdf_b64,
+			'mimeType'      => 'application/pdf',
+			'pageId'        => $pdf_template_source_id,
+		)
+	);
+	wp_trash_post( $trashed_pdf['id'] );
+
+	// Trashed PDF attachment -> 403.
+	mcp_denied(
+		'create-page-template',
+		array(
+			'title'   => 'Trashed PDF Tpl',
+			'content' => sprintf(
+				'<!-- wp:file {"id":%1$d,"href":"%2$s","displayPreview":true} --><div class="wp-block-file"><object class="wp-block-file__embed" data="%2$s" type="application/pdf" style="width:100%%;height:600px" aria-label="Retired"></object><a href="%2$s">Retired</a></div><!-- /wp:file -->',
+				$trashed_pdf['id'],
+				esc_url( $trashed_pdf['url'] )
+			),
+		),
+		403
+	);
+
+	// Author referencing Admin's private PDF attachment -> 403.
+	wp_set_current_user( $author_id );
+	mcp_denied(
+		'create-page-template',
+		array(
+			'title'   => 'Private PDF Tpl',
+			'content' => sprintf(
+				'<!-- wp:file {"id":%1$d,"href":"%2$s","displayPreview":true} --><div class="wp-block-file"><object class="wp-block-file__embed" data="%2$s" type="application/pdf" style="width:100%%;height:600px" aria-label="Secret"></object><a href="%2$s">Secret</a></div><!-- /wp:file -->',
+				$secret_pdf['id'],
+				esc_url( $secret_pdf['url'] )
+			),
+		),
+		403
+	);
+
+	// Admin attempting invalid embeds must still be rejected (400).
+	wp_set_current_user( 1 );
+	// Missing attachment id on object embed.
+	mcp_denied(
+		'create-page-template',
+		array(
+			'title'   => 'Unreferenced Object',
+			'content' => sprintf(
+				'<!-- wp:file {"href":"%1$s","displayPreview":true} --><div class="wp-block-file"><object class="wp-block-file__embed" data="%1$s" type="application/pdf"></object></div><!-- /wp:file -->',
+				esc_url( $pdf_item['url'] )
+			),
+		),
+		400
+	);
+	// Non-PDF attachment (PNG) masquerading as PDF object.
+	mcp_denied(
+		'create-page-template',
+		array(
+			'title'   => 'Non-PDF Object',
+			'content' => sprintf(
+				'<!-- wp:file {"id":%1$d,"href":"%2$s","displayPreview":true} --><div class="wp-block-file"><object class="wp-block-file__embed" data="%2$s" type="application/pdf"></object></div><!-- /wp:file -->',
+				$img_main['id'],
+				esc_url( $img_main['url'] )
+			),
+		),
+		400
+	);
+	// External mismatched data URL with valid PDF id.
+	mcp_denied(
+		'create-page-template',
+		array(
+			'title'   => 'External Object URL',
+			'content' => sprintf(
+				'<!-- wp:file {"id":%1$d,"href":"%2$s","displayPreview":true} --><div class="wp-block-file"><object class="wp-block-file__embed" data="https://evil.invalid/exploit.pdf" type="application/pdf"></object></div><!-- /wp:file -->',
+				$pdf_item['id'],
+				esc_url( $pdf_item['url'] )
+			),
+		),
+		400
+	);
+	// Wrong MIME type / disallowed style / nested param / object inside paragraph / iframe / embed.
+	mcp_denied(
+		'create-page-template',
+		array(
+			'title'   => 'HTML Object Type',
+			'content' => sprintf(
+				'<!-- wp:file {"id":%1$d,"href":"%2$s","displayPreview":true} --><div class="wp-block-file"><object class="wp-block-file__embed" data="%2$s" type="text/html"></object></div><!-- /wp:file -->',
+				$pdf_item['id'],
+				esc_url( $pdf_item['url'] )
+			),
+		),
+		400
+	);
+	mcp_denied(
+		'create-page-template',
+		array(
+			'title'   => 'Nested Object Param',
+			'content' => sprintf(
+				'<!-- wp:file {"id":%1$d,"href":"%2$s","displayPreview":true} --><div class="wp-block-file"><object class="wp-block-file__embed" data="%2$s" type="application/pdf"><param name="x" value="1"></object></div><!-- /wp:file -->',
+				$pdf_item['id'],
+				esc_url( $pdf_item['url'] )
+			),
+		),
+		400
+	);
+	mcp_denied(
+		'create-page-template',
+		array(
+			'title'   => 'Unsafe Object Style',
+			'content' => sprintf(
+				'<!-- wp:file {"id":%1$d,"href":"%2$s","displayPreview":true} --><div class="wp-block-file"><object class="wp-block-file__embed" data="%2$s" type="application/pdf" style="position:fixed;inset:0"></object></div><!-- /wp:file -->',
+				$pdf_item['id'],
+				esc_url( $pdf_item['url'] )
+			),
+		),
+		400
+	);
+	mcp_denied(
+		'create-page-template',
+		array(
+			'title'   => 'Object In Paragraph',
+			'content' => sprintf(
+				'<!-- wp:paragraph --><p><object class="wp-block-file__embed" data="%1$s" type="application/pdf"></object></p><!-- /wp:paragraph -->',
+				esc_url( $pdf_item['url'] )
+			),
+		),
+		400
+	);
+	mcp_denied(
+		'create-page-template',
+		array(
+			'title'   => 'Iframe In File',
+			'content' => sprintf(
+				'<!-- wp:file {"id":%1$d,"href":"%2$s"} --><div class="wp-block-file"><iframe src="%2$s"></iframe></div><!-- /wp:file -->',
+				$pdf_item['id'],
+				esc_url( $pdf_item['url'] )
+			),
+		),
+		400
+	);
 } )();

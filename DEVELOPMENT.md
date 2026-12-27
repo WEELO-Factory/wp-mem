@@ -8,11 +8,66 @@ Send us a **pull request or a prompt**. Keep it small, solve one problem well, a
 
 [Project board](https://github.com/orgs/WEELO-Factory/projects/1) · [Contribution standards](AGENTS.md)
 
+For a prompt, describe the problem, the result you expect and how to verify it. For a pull request, target `main`, link the relevant issue and report what passed, failed or remains unverified.
+
+## What every change needs
+
+- **Build on WordPress core.** Start with native content types, metadata, revisions, capabilities and the block editor. Compose WordPress components, DataViews and DataForm first. For every extension, explain in the issue or PR which core option you tried, where it falls short and why the proposed addition is the smallest one that works.
+- **Make every feature accessible through WordPress.com MCP.** Describe how an agent discovers and completes the task. Reuse an existing ability or [register one](includes/abilities.php). Apply the same permissions as the UI to each object, including search results and exports. Update the [feature index](docs/wordpress-com-mcp.md#feature-index).
+- **Test every feature and bug fix.** Include unit and end-to-end coverage for success, failure and permission boundaries. For a fix, reproduce the bug with a regression test first. Prefix roadmap test names with the original issue number, such as `#4 `.
+
+## Work on an issue
+
+Check for an existing issue or pull request first. New issues start in **Backlog**. Agents pick up work from **Todo** or follow a specific request from Paolo. Follow the [board rules](AGENTS.md#choose-work-from-todo) for approvals, moves and ownership. Leave implementation of issues labeled `samwise` to Samwise.
+
+Before implementation, move the card from **Todo** to **In Progress** and verify the change. Keep **Next step** current during implementation and review. Reread the card before writing and verify each update. Leave both fields to QA while a claim is active or paused.
+
+Push the branch, open a PR against `main` and resolve conflicts and failing checks. Agents hand the PR to Paolo ready to merge unless he asks them to go further.
+
+## Build and test locally
+
+Use Node.js 22.13+, npm, PHP CLI 8.1+ with DOM, GD, mbstring, PDO SQLite and ZIP, Composer, curl and unzip. Run these commands from the repository root.
+
+```sh
+npm --prefix scripts/dataviews ci --ignore-scripts
+npm --prefix tests/integration ci --ignore-scripts
+npm --prefix tests/e2e ci --ignore-scripts
+(cd tests/e2e && npx playwright install --only-shell chromium)
+composer install
+```
+
+Rebuild after editing workspace sources. Commit any changed bundles under `assets/admin/`. CI rebuilds them and checks for differences.
+
+```sh
+npm --prefix scripts/dataviews run build
+npm --prefix scripts/dataviews run lint
+npm --prefix scripts/dataviews run typecheck
+composer lint
+node --test tests/*.test.mjs scripts/parity/*.test.mjs
+npm --prefix tests/integration test
+node tests/integration/live.mjs
+node tests/integration/php.mjs
+npm --prefix tests/e2e run coverage
+node tests/abilities/run.mjs
+node tests/abilities/run.mjs --mcp
+npm --prefix tests/e2e test
+```
+
+The [browser tests](tests/e2e/README.md#run-locally) exercise the UI in Chromium against disposable WordPress sites. The [REST and MCP suites](docs/wordpress-com-mcp.md#verify-the-integration) check discovery, execution, resulting state and denied access. Report local adapter results separately from any live WordPress.com checks.
+
+See the workflows for [integration, browser and Blue Finch checks](.github/workflows/e2e.yml), [JavaScript lint and type checking](.github/workflows/js-lint.yml) and [PHP lint](.github/workflows/php-lint.yml).
+
+## Verify merged work
+
+The [QA coordinator](AGENTS.md#run-qa) owns the **Needs QA** queue, including `samwise` issues. Only that session updates QA status and notes. Follow the linked procedure to claim, pause or resume a check. Record evidence on the issue before closing it and verifying **Done**.
+
+If a check fails, keep the issue open and include reproduction steps. Return `samwise` issues to **Backlog** with the label intact and other issues to **Todo**.
+
 ## WordPress.com deployments
 
 Publishing a stable GitHub release or promoting a pre-release advances `deploy` to the tagged commit. Pushes to `main`, tags alone, drafts and pre-releases leave it unchanged. The [release workflow](.github/workflows/deploy.yml) only allows fast-forward updates.
 
-The first stable release creates `deploy`. In [WordPress.com GitHub Deployments](https://wordpress.com/support/github-deployments/), select that branch, choose **Simple** mode, enable **Automatic deployments** and set the destination to `/wp-content/plugins/wp-mem`. Trigger the first deployment manually if the release is already on the branch. [`.deployignore`](.deployignore) excludes development files and keeps the live editor's modules in `src/`.
+The first stable release creates `deploy`. In [WordPress.com GitHub Deployments](https://wordpress.com/support/github-deployments/), select that branch, choose **Simple** mode, enable **Automatic deployments** and set the destination to `/wp-content/plugins/wp-mem`. Trigger the first deployment manually if the release is already on the branch. [`.deployignore`](.deployignore) excludes development files and `src/` sources, shipping the compiled bundles under `assets/`.
 
 ## Notion parity
 
@@ -26,7 +81,9 @@ The launch view combines user-facing must-haves with settings marked **Launch**.
 
 1. Open a feature’s issue from the dashboard. For an untracked feature, **Create issue** opens a draft with its Notion link. Keep that link in the body so the dashboard can match the feature even if the issue title changes. Follow the [project workflow](AGENTS.md#choose-work-from-todo) when filing or picking up an issue.
 2. Run the workflow in WordPress and compare it with Notion. Check off the **Acceptance criteria** or **Verification** tasks as you go. Record the comparison and any limitations in the issue.
-3. For a confirmed match, add `parity:verified` and close the issue as completed. If the feature falls short, use `parity:gap` and remove the sign-off. Remove the gap label when the difference is resolved.
+3. For a confirmed match, add `parity:verified`. If the feature falls short, use `parity:gap` and remove the sign-off. Remove the gap label when the difference is resolved. Leave issue closure to the [QA coordinator](AGENTS.md#run-qa).
+
+The dashboard computes the statuses below from linked issues and tests. Its **Needs QA** means a closed issue lacks parity evidence. The board’s **Needs QA** column holds work awaiting verification.
 
 | Status | Evidence |
 | --- | --- |
@@ -44,7 +101,7 @@ With Node.js 22+, PHP CLI 8.1+ and GitHub CLI signed in to this repository, run 
 
 ```sh
 node --test scripts/parity/*.test.mjs
-GITHUB_REPOSITORY=WEELO-Factory/wp-mem node scripts/parity/build.mjs
+node scripts/parity/build.mjs
 ```
 
 Open `.git/parity/index.html` in a browser. Use the scope tabs for launch or priority, the chart legends to filter the feature list and a feature row to inspect its sources, checks and issues. To refresh GitHub directly, run **Notion parity** from Actions on `main`.

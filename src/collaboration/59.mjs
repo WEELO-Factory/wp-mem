@@ -106,8 +106,9 @@ export function evaluateShareLinkAccess(input) {
         return denyAccess(pageId, 'expired');
     }
 
+    let targetPage = null;
     if (Array.isArray(pages) && pages.length > 0) {
-        const targetPage = pages.find((page) => page && page.id === pageId);
+        targetPage = pages.find((page) => page && page.id === pageId);
         if (!targetPage) {
             return denyAccess(pageId, 'page_not_found');
         }
@@ -118,10 +119,24 @@ export function evaluateShareLinkAccess(input) {
         return denyAccess(pageId, 'invalid_level');
     }
 
+    const discussionClosed =
+        input.commentsOpen === false ||
+        input.discussionEnabled === false ||
+        targetPage?.commentsOpen === false ||
+        targetPage?.discussionEnabled === false ||
+        targetPage?.commentStatus === 'closed';
+
+    if (discussionClosed) {
+        capabilities.comment = false;
+    }
+
+    const effectiveLevel =
+        discussionClosed && matchedLink.level === 'comment' ? 'view' : matchedLink.level;
+
     return {
         allowed: true,
         pageId,
-        level: matchedLink.level,
+        level: effectiveLevel,
         capabilities,
         reason: null,
     };

@@ -103,8 +103,9 @@ export function evaluateGuestPageAccess(input) {
         return denyGuestAccess(pageId, 'not_invited');
     }
 
+    let targetPage = null;
     if (Array.isArray(pages) && pages.length > 0) {
-        const targetPage = pages.find((page) => page && page.id === pageId);
+        targetPage = pages.find((page) => page && page.id === pageId);
         if (!targetPage) {
             return denyGuestAccess(pageId, 'page_not_found');
         }
@@ -146,11 +147,26 @@ export function evaluateGuestPageAccess(input) {
     }
 
     if (bestActive) {
+        const capabilities = capabilitiesForGuestRole(bestActive.role);
+        const discussionClosed =
+            input.commentsOpen === false ||
+            input.discussionEnabled === false ||
+            targetPage?.commentsOpen === false ||
+            targetPage?.discussionEnabled === false ||
+            targetPage?.commentStatus === 'closed';
+
+        if (discussionClosed) {
+            capabilities.comment = false;
+        }
+
+        const effectiveRole =
+            discussionClosed && bestActive.role === 'commenter' ? 'viewer' : bestActive.role;
+
         return {
             allowed: true,
             pageId,
-            role: bestActive.role,
-            capabilities: capabilitiesForGuestRole(bestActive.role),
+            role: effectiveRole,
+            capabilities,
             reason: null,
         };
     }

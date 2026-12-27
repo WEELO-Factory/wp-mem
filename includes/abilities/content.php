@@ -168,6 +168,9 @@ function wp_mem_mcp_content_mime_matches( string $claimed, string $detected ): b
  * @return bool
  */
 function wp_mem_mcp_content_can_access_attachment( $attachment ): bool {
+	if ( function_exists( 'wp_mem_permissions_can_access_attachment' ) ) {
+		return wp_mem_permissions_can_access_attachment( $attachment );
+	}
 	$post = $attachment instanceof WP_Post ? $attachment : get_post( absint( $attachment ) );
 	if ( ! ( $post instanceof WP_Post ) || 'attachment' !== $post->post_type ) {
 		return false;
@@ -256,7 +259,17 @@ function wp_mem_mcp_content_get_accessible_attachment( int $attachment_id ) {
  * @return array<string, mixed>
  */
 function wp_mem_mcp_content_attachment_payload( WP_Post $attachment, ?string $sha256 = null ): array {
-	$url      = (string) wp_get_attachment_url( $attachment->ID );
+	$descriptor = function_exists( 'wp_mem_media_storage_descriptor' )
+		? wp_mem_media_storage_descriptor( $attachment )
+		: array(
+			'storage'             => 'public',
+			'isPrivate'           => false,
+			'publiclyRetrievable' => true,
+			'url'                 => esc_url_raw( (string) wp_get_attachment_url( $attachment->ID ) ),
+			'downloadUrl'         => esc_url_raw( (string) wp_get_attachment_url( $attachment->ID ) ),
+		);
+
+	$url      = (string) $descriptor['url'];
 	$mime     = strtolower( trim( (string) get_post_mime_type( $attachment ) ) );
 	$file     = get_attached_file( $attachment->ID );
 	$filename = is_string( $file ) && '' !== $file
@@ -271,17 +284,22 @@ function wp_mem_mcp_content_attachment_payload( WP_Post $attachment, ?string $sh
 	$caption = wp_strip_all_tags( (string) $attachment->post_excerpt );
 
 	return array(
-		'id'        => (int) $attachment->ID,
-		'url'       => esc_url_raw( $url ),
-		'filename'  => sanitize_text_field( $filename ),
-		'mimeType'  => $mime,
-		'mediaKind' => wp_mem_mcp_content_media_kind_for_mime( $mime ),
-		'title'     => html_entity_decode( $title, ENT_QUOTES, 'UTF-8' ),
-		'alt'       => $alt,
-		'caption'   => html_entity_decode( $caption, ENT_QUOTES, 'UTF-8' ),
-		'sizeBytes' => $size,
-		'sha256'    => $sha256,
-		'parentId'  => (int) $attachment->post_parent,
+		'id'                  => (int) $attachment->ID,
+		'url'                 => $url,
+		'downloadUrl'         => (string) $descriptor['downloadUrl'],
+		'filename'            => sanitize_text_field( $filename ),
+		'mimeType'            => $mime,
+		'mediaKind'           => wp_mem_mcp_content_media_kind_for_mime( $mime ),
+		'title'               => html_entity_decode( $title, ENT_QUOTES, 'UTF-8' ),
+		'alt'                 => $alt,
+		'caption'             => html_entity_decode( $caption, ENT_QUOTES, 'UTF-8' ),
+		'sizeBytes'           => $size,
+		'sha256'              => $sha256,
+		'parentId'            => (int) $attachment->post_parent,
+		'storage'             => (string) $descriptor['storage'],
+		'isPrivate'           => (bool) $descriptor['isPrivate'],
+		'publiclyRetrievable' => (bool) $descriptor['publiclyRetrievable'],
+		'uploadWarning'       => 'public' === $descriptor['storage'] ? wp_mem_media_upload_warning() : '',
 	);
 }
 
@@ -289,13 +307,14 @@ function wp_mem_mcp_content_attachment_payload( WP_Post $attachment, ?string $sh
  * Validate and sideload a bounded JSON-safe base64 upload into the WordPress Media Library.
  *
  * Rejects filesystem paths, URLs, oversized payloads, invalid base64, blocked executable or
- * scriptable types, and mismatched MIME declarations.
+ * scriptable types, and mismatched MIME declarations. Uses the same upload policy as the editor.
  *
- * @param array<string, mixed> $upload    Upload payload containing filename and contentBase64.
- * @param int                  $parent_id Optional owning workspace page ID (already authorized).
+ * @param array<string, mixed> $upload          Upload payload containing filename and contentBase64.
+ * @param int                  $parent_id       Optional owning workspace page ID (already authorized).
+ * @param bool                 $explicit_public Explicit opt-in to public Media Library storage when unattached.
  * @return array{post: WP_Post, payload: array<string, mixed>}|WP_Error
  */
-function wp_mem_mcp_content_upload_local_media( array $upload, int $parent_id = 0 ) {
+function wp_mem_mcp_content_upload_local_media( array $upload, int $parent_id = 0, bool $explicit_public = false ) {
 	if ( ! current_user_can( 'upload_files' ) ) {
 		return new WP_Error(
 			'wp_mem_mcp_cannot_upload',
@@ -367,6 +386,7 @@ function wp_mem_mcp_content_upload_local_media( array $upload, int $parent_id = 
 		);
 	}
 
+	// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_decode -- Decodes caller-supplied binary attachment payload for MCP media upload.
 	$bytes = base64_decode( $compact, true );
 	if ( false === $bytes || '' === $bytes ) {
 		return new WP_Error(
@@ -400,7 +420,7 @@ function wp_mem_mcp_content_upload_local_media( array $upload, int $parent_id = 
 	}
 
 	try {
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Buffers decoded upload bytes in a wp_tempnam() local temp file for media_handle_sideload().
 		$written = file_put_contents( $tmp, $bytes );
 		if ( false === $written || $written !== strlen( $bytes ) ) {
 			return new WP_Error(
@@ -492,12 +512,23 @@ function wp_mem_mcp_content_upload_local_media( array $upload, int $parent_id = 
 			$post_data['post_excerpt'] = sanitize_text_field( $upload['caption'] );
 		}
 
-		$att_id = media_handle_sideload( $file_array, $parent_id, null, $post_data );
+		$force_private = ( 0 === $parent_id && ! $explicit_public && ! wp_mem_media_uses_wpcom_uploads() );
+		$sideload      = static function () use ( $file_array, $parent_id, $post_data ) {
+			return media_handle_sideload( $file_array, $parent_id, null, $post_data );
+		};
+		$att_id = function_exists( 'wp_mem_media_with_private_upload' )
+			? wp_mem_media_with_private_upload( $parent_id, $sideload, $force_private )
+			: $sideload();
 		if ( is_wp_error( $att_id ) ) {
+			$err_data   = $att_id->get_error_data();
+			$err_status = is_array( $err_data ) && ! empty( $err_data['status'] ) ? (int) $err_data['status'] : 400;
+			$err_code   = str_starts_with( (string) $att_id->get_error_code(), 'wp_mem_private_media_' )
+				? (string) $att_id->get_error_code()
+				: 'wp_mem_mcp_upload_failed';
 			return new WP_Error(
-				'wp_mem_mcp_upload_failed',
+				$err_code,
 				$att_id->get_error_message(),
-				array( 'status' => 400 )
+				array( 'status' => $err_status )
 			);
 		}
 
@@ -932,13 +963,23 @@ function wp_mem_mcp_content_build_video_block( WP_Post $attachment, array $optio
 /**
  * Extract structured descriptors for all persisted media blocks in a readable page.
  *
- * Never discloses metadata from attachments the current viewer cannot access.
+ * Never discloses metadata from attachments the current viewer cannot access, and uses
+ * the same PDF preview validation as the workspace reader so MCP/REST matches what the
+ * same account can actually open (#15, #16).
  *
- * @param array<int, array<string, mixed>> $blocks Parsed blocks.
- * @param array<int, array<string, mixed>> $output Accumulator list.
+ * @param array<int, array<string, mixed>> $blocks   Parsed blocks.
+ * @param array<int, array<string, mixed>> $output   Accumulator list.
+ * @param WP_Post|null                     $document Optional readable containing document.
  * @return void
  */
-function wp_mem_mcp_content_collect_page_media( array $blocks, array &$output ): void {
+function wp_mem_mcp_content_collect_page_media( array $blocks, array &$output, ?WP_Post $document = null ): void {
+	$can_view = static function ( $att_post ) use ( $document ): bool {
+		if ( function_exists( 'wp_mem_media_can_view_in_document' ) ) {
+			return wp_mem_media_can_view_in_document( $att_post, $document );
+		}
+		return wp_mem_mcp_content_can_access_attachment( $att_post );
+	};
+
 	foreach ( $blocks as $block ) {
 		if ( ! is_array( $block ) || empty( $block['blockName'] ) ) {
 			continue;
@@ -950,9 +991,10 @@ function wp_mem_mcp_content_collect_page_media( array $blocks, array &$output ):
 		if ( 'core/image' === $name ) {
 			$att_id   = isset( $attrs['id'] ) ? absint( $attrs['id'] ) : 0;
 			$att_post = $att_id > 0 ? get_post( $att_id ) : null;
-			$safe_att = wp_mem_mcp_content_can_access_attachment( $att_post )
-				? wp_mem_mcp_content_attachment_payload( $att_post )
-				: null;
+			if ( $att_id > 0 && ! $can_view( $att_post ) ) {
+				continue;
+			}
+			$safe_att = $att_id > 0 ? wp_mem_mcp_content_attachment_payload( $att_post ) : null;
 
 			$src = $safe_att ? $safe_att['url'] : '';
 			$alt = $safe_att ? $safe_att['alt'] : '';
@@ -961,7 +1003,7 @@ function wp_mem_mcp_content_collect_page_media( array $blocks, array &$output ):
 				if ( $proc->next_tag( 'IMG' ) ) {
 					$img_src = $proc->get_attribute( 'src' );
 					$img_alt = $proc->get_attribute( 'alt' );
-					if ( is_string( $img_src ) && '' !== $img_src ) {
+					if ( is_string( $img_src ) && '' !== $img_src && ( ! $safe_att || 'protected' !== $safe_att['storage'] ) ) {
 						$src = esc_url_raw( $img_src );
 					}
 					if ( is_string( $img_alt ) ) {
@@ -976,32 +1018,40 @@ function wp_mem_mcp_content_collect_page_media( array $blocks, array &$output ):
 			}
 
 			$output[] = array(
-				'index'              => count( $output ),
-				'blockName'          => 'core/image',
-				'kind'               => 'image',
-				'display'            => 'inline-image',
-				'attachmentId'       => $att_id,
-				'attachmentIds'      => $att_id > 0 ? array( $att_id ) : array(),
-				'url'                => $src,
-				'filename'           => $safe_att ? $safe_att['filename'] : wp_basename( (string) wp_parse_url( $src, PHP_URL_PATH ) ),
-				'mimeType'           => $safe_att ? $safe_att['mimeType'] : '',
-				'alt'                => $alt,
-				'caption'            => $caption,
-				'label'              => '',
-				'downloadUrl'        => '',
-				'downloadable'       => false,
-				'showDownloadButton' => false,
-				'displayPreview'     => false,
-				'controls'           => false,
-				'items'              => array(),
+				'index'               => count( $output ),
+				'blockName'           => 'core/image',
+				'kind'                => 'image',
+				'display'             => 'inline-image',
+				'attachmentId'        => $att_id,
+				'attachmentIds'       => $att_id > 0 ? array( $att_id ) : array(),
+				'url'                 => $src,
+				'filename'            => $safe_att ? $safe_att['filename'] : wp_basename( (string) wp_parse_url( $src, PHP_URL_PATH ) ),
+				'mimeType'            => $safe_att ? $safe_att['mimeType'] : '',
+				'alt'                 => $alt,
+				'caption'             => $caption,
+				'label'               => '',
+				'downloadUrl'         => '',
+				'previewUrl'          => '',
+				'downloadable'        => false,
+				'showDownloadButton'  => false,
+				'displayPreview'      => false,
+				'controls'            => false,
+				'storage'             => $safe_att ? $safe_att['storage'] : 'external',
+				'isPrivate'           => $safe_att ? $safe_att['isPrivate'] : false,
+				'publiclyRetrievable' => $safe_att ? $safe_att['publiclyRetrievable'] : true,
+				'sizeBytes'           => $safe_att ? $safe_att['sizeBytes'] : 0,
+				'sha256'              => $safe_att ? $safe_att['sha256'] : '',
+				'items'               => array(),
 			);
 			continue;
 		}
 
 		if ( 'core/gallery' === $name ) {
-			$items   = array();
-			$att_ids = array();
-			$inner   = isset( $block['innerBlocks'] ) && is_array( $block['innerBlocks'] ) ? $block['innerBlocks'] : array();
+			$items        = array();
+			$att_ids      = array();
+			$any_private  = false;
+			$any_public   = false;
+			$inner        = isset( $block['innerBlocks'] ) && is_array( $block['innerBlocks'] ) ? $block['innerBlocks'] : array();
 			foreach ( $inner as $child ) {
 				if ( ! is_array( $child ) || 'core/image' !== ( $child['blockName'] ?? '' ) ) {
 					continue;
@@ -1010,9 +1060,10 @@ function wp_mem_mcp_content_collect_page_media( array $blocks, array &$output ):
 				$child_html  = isset( $child['innerHTML'] ) && is_string( $child['innerHTML'] ) ? $child['innerHTML'] : '';
 				$cid         = isset( $child_attrs['id'] ) ? absint( $child_attrs['id'] ) : 0;
 				$cpost       = $cid > 0 ? get_post( $cid ) : null;
-				$csafe       = wp_mem_mcp_content_can_access_attachment( $cpost )
-					? wp_mem_mcp_content_attachment_payload( $cpost )
-					: null;
+				if ( $cid > 0 && ! $can_view( $cpost ) ) {
+					continue;
+				}
+				$csafe = $cid > 0 ? wp_mem_mcp_content_attachment_payload( $cpost ) : null;
 
 				$csrc = $csafe ? $csafe['url'] : '';
 				$calt = $csafe ? $csafe['alt'] : '';
@@ -1021,7 +1072,7 @@ function wp_mem_mcp_content_collect_page_media( array $blocks, array &$output ):
 					if ( $proc->next_tag( 'IMG' ) ) {
 						$img_src = $proc->get_attribute( 'src' );
 						$img_alt = $proc->get_attribute( 'alt' );
-						if ( is_string( $img_src ) && '' !== $img_src ) {
+						if ( is_string( $img_src ) && '' !== $img_src && ( ! $csafe || 'protected' !== $csafe['storage'] ) ) {
 							$csrc = esc_url_raw( $img_src );
 						}
 						if ( is_string( $img_alt ) ) {
@@ -1032,6 +1083,11 @@ function wp_mem_mcp_content_collect_page_media( array $blocks, array &$output ):
 				if ( $cid > 0 ) {
 					$att_ids[] = $cid;
 				}
+				if ( $csafe && $csafe['isPrivate'] ) {
+					$any_private = true;
+				} else {
+					$any_public = true;
+				}
 				$items[] = array(
 					'attachmentId' => $cid,
 					'url'          => $csrc,
@@ -1040,30 +1096,41 @@ function wp_mem_mcp_content_collect_page_media( array $blocks, array &$output ):
 				);
 			}
 
+			if ( empty( $items ) && ! empty( $inner ) ) {
+				continue;
+			}
+
 			$caption = '';
 			if ( preg_match( '#<figcaption\b[^>]*>(.*?)</figcaption>#is', $html, $m ) ) {
 				$caption = trim( html_entity_decode( wp_strip_all_tags( $m[1] ), ENT_QUOTES, 'UTF-8' ) );
 			}
 
+			$gallery_private = $any_private && ! $any_public;
 			$output[] = array(
-				'index'              => count( $output ),
-				'blockName'          => 'core/gallery',
-				'kind'               => 'gallery',
-				'display'            => 'image-grid',
-				'attachmentId'       => 0,
-				'attachmentIds'      => $att_ids,
-				'url'                => '',
-				'filename'           => '',
-				'mimeType'           => '',
-				'alt'                => '',
-				'caption'            => $caption,
-				'label'              => '',
-				'downloadUrl'        => '',
-				'downloadable'       => false,
-				'showDownloadButton' => false,
-				'displayPreview'     => false,
-				'controls'           => false,
-				'items'              => $items,
+				'index'               => count( $output ),
+				'blockName'           => 'core/gallery',
+				'kind'                => 'gallery',
+				'display'             => 'image-grid',
+				'attachmentId'        => 0,
+				'attachmentIds'       => $att_ids,
+				'url'                 => '',
+				'filename'            => '',
+				'mimeType'            => '',
+				'alt'                 => '',
+				'caption'             => $caption,
+				'label'               => '',
+				'downloadUrl'         => '',
+				'previewUrl'          => '',
+				'downloadable'        => false,
+				'showDownloadButton'  => false,
+				'displayPreview'      => false,
+				'controls'            => false,
+				'storage'             => $gallery_private ? 'protected' : 'public',
+				'isPrivate'           => $gallery_private,
+				'publiclyRetrievable' => ! $gallery_private,
+				'sizeBytes'           => 0,
+				'sha256'              => '',
+				'items'               => $items,
 			);
 			continue;
 		}
@@ -1071,15 +1138,16 @@ function wp_mem_mcp_content_collect_page_media( array $blocks, array &$output ):
 		if ( 'core/file' === $name ) {
 			$att_id   = isset( $attrs['id'] ) ? absint( $attrs['id'] ) : 0;
 			$att_post = $att_id > 0 ? get_post( $att_id ) : null;
-			$safe_att = wp_mem_mcp_content_can_access_attachment( $att_post )
-				? wp_mem_mcp_content_attachment_payload( $att_post )
-				: null;
-
-			$href = isset( $attrs['href'] ) && is_string( $attrs['href'] ) ? esc_url_raw( $attrs['href'] ) : '';
-			if ( '' === $href && $safe_att ) {
-				$href = $safe_att['url'];
+			if ( $att_id > 0 && ! $can_view( $att_post ) ) {
+				continue;
 			}
-			$mime = $safe_att ? $safe_att['mimeType'] : '';
+			$safe_att = $att_id > 0 ? wp_mem_mcp_content_attachment_payload( $att_post ) : null;
+
+			$href = $safe_att
+				? $safe_att['url']
+				: ( isset( $attrs['href'] ) && is_string( $attrs['href'] ) ? esc_url_raw( $attrs['href'] ) : '' );
+			$download_url = $safe_att ? $safe_att['downloadUrl'] : $href;
+			$mime         = $safe_att ? $safe_att['mimeType'] : '';
 			if ( '' === $mime && preg_match( '/\.pdf(?:[?#]|$)/i', $href ) ) {
 				$mime = 'application/pdf';
 			}
@@ -1088,29 +1156,40 @@ function wp_mem_mcp_content_collect_page_media( array $blocks, array &$output ):
 			if ( preg_match( '#<a\b(?![^>]*\bdownload\b)[^>]*>(.*?)</a>#is', $html, $m ) ) {
 				$label = trim( html_entity_decode( wp_strip_all_tags( $m[1] ), ENT_QUOTES, 'UTF-8' ) );
 			}
-			$show_download   = ! array_key_exists( 'showDownloadButton', $attrs ) || (bool) $attrs['showDownloadButton'];
-			$display_preview = ! empty( $attrs['displayPreview'] ) && false !== stripos( $html, '<object' );
-			$is_pdf          = ( 'application/pdf' === $mime );
+			$show_download = ! array_key_exists( 'showDownloadButton', $attrs ) || (bool) $attrs['showDownloadButton'];
+
+			if ( function_exists( 'wp_mem_media_validate_file_preview' ) ) {
+				$preview_check   = wp_mem_media_validate_file_preview( $block, $document );
+				$display_preview = ! empty( $preview_check['allowed'] );
+			} else {
+				$display_preview = ! empty( $attrs['displayPreview'] ) && false !== stripos( $html, '<object' ) && 'application/pdf' === $mime;
+			}
 
 			$output[] = array(
-				'index'              => count( $output ),
-				'blockName'          => 'core/file',
-				'kind'               => 'file',
-				'display'            => ( $is_pdf && $display_preview ) ? 'inline-pdf' : 'download-link',
-				'attachmentId'       => $att_id,
-				'attachmentIds'      => $att_id > 0 ? array( $att_id ) : array(),
-				'url'                => $href,
-				'filename'           => $safe_att ? $safe_att['filename'] : wp_basename( (string) wp_parse_url( $href, PHP_URL_PATH ) ),
-				'mimeType'           => $mime,
-				'alt'                => '',
-				'caption'            => '',
-				'label'              => $label,
-				'downloadUrl'        => $href,
-				'downloadable'       => true,
-				'showDownloadButton' => $show_download,
-				'displayPreview'     => $display_preview,
-				'controls'           => false,
-				'items'              => array(),
+				'index'               => count( $output ),
+				'blockName'           => 'core/file',
+				'kind'                => 'file',
+				'display'             => $display_preview ? 'inline-pdf' : 'download-link',
+				'attachmentId'        => $att_id,
+				'attachmentIds'       => $att_id > 0 ? array( $att_id ) : array(),
+				'url'                 => $href,
+				'filename'            => $safe_att ? $safe_att['filename'] : wp_basename( (string) wp_parse_url( $href, PHP_URL_PATH ) ),
+				'mimeType'            => $mime,
+				'alt'                 => '',
+				'caption'             => '',
+				'label'               => $label,
+				'downloadUrl'         => $download_url,
+				'previewUrl'          => $display_preview ? $href : '',
+				'downloadable'        => true,
+				'showDownloadButton'  => $show_download,
+				'displayPreview'      => $display_preview,
+				'controls'            => false,
+				'storage'             => $safe_att ? $safe_att['storage'] : 'external',
+				'isPrivate'           => $safe_att ? $safe_att['isPrivate'] : false,
+				'publiclyRetrievable' => $safe_att ? $safe_att['publiclyRetrievable'] : true,
+				'sizeBytes'           => $safe_att ? $safe_att['sizeBytes'] : 0,
+				'sha256'              => $safe_att ? $safe_att['sha256'] : '',
+				'items'               => array(),
 			);
 			continue;
 		}
@@ -1120,9 +1199,10 @@ function wp_mem_mcp_content_collect_page_media( array $blocks, array &$output ):
 			$tag      = strtoupper( $kind );
 			$att_id   = isset( $attrs['id'] ) ? absint( $attrs['id'] ) : 0;
 			$att_post = $att_id > 0 ? get_post( $att_id ) : null;
-			$safe_att = wp_mem_mcp_content_can_access_attachment( $att_post )
-				? wp_mem_mcp_content_attachment_payload( $att_post )
-				: null;
+			if ( $att_id > 0 && ! $can_view( $att_post ) ) {
+				continue;
+			}
+			$safe_att = $att_id > 0 ? wp_mem_mcp_content_attachment_payload( $att_post ) : null;
 
 			$src          = $safe_att ? $safe_att['url'] : '';
 			$has_controls = ! array_key_exists( 'controls', $attrs ) || (bool) $attrs['controls'];
@@ -1130,7 +1210,7 @@ function wp_mem_mcp_content_collect_page_media( array $blocks, array &$output ):
 				$proc = new WP_HTML_Tag_Processor( $html );
 				if ( $proc->next_tag( $tag ) ) {
 					$media_src = $proc->get_attribute( 'src' );
-					if ( is_string( $media_src ) && '' !== $media_src ) {
+					if ( is_string( $media_src ) && '' !== $media_src && ( ! $safe_att || 'protected' !== $safe_att['storage'] ) ) {
 						$src = esc_url_raw( $media_src );
 					}
 					$has_controls = null !== $proc->get_attribute( 'controls' );
@@ -1143,30 +1223,36 @@ function wp_mem_mcp_content_collect_page_media( array $blocks, array &$output ):
 			}
 
 			$output[] = array(
-				'index'              => count( $output ),
-				'blockName'          => $name,
-				'kind'               => $kind,
-				'display'            => 'audio' === $kind ? 'audio-player' : 'video-player',
-				'attachmentId'       => $att_id,
-				'attachmentIds'      => $att_id > 0 ? array( $att_id ) : array(),
-				'url'                => $src,
-				'filename'           => $safe_att ? $safe_att['filename'] : wp_basename( (string) wp_parse_url( $src, PHP_URL_PATH ) ),
-				'mimeType'           => $safe_att ? $safe_att['mimeType'] : '',
-				'alt'                => '',
-				'caption'            => $caption,
-				'label'              => '',
-				'downloadUrl'        => '',
-				'downloadable'       => false,
-				'showDownloadButton' => false,
-				'displayPreview'     => false,
-				'controls'           => $has_controls,
-				'items'              => array(),
+				'index'               => count( $output ),
+				'blockName'           => $name,
+				'kind'                => $kind,
+				'display'             => 'audio' === $kind ? 'audio-player' : 'video-player',
+				'attachmentId'        => $att_id,
+				'attachmentIds'       => $att_id > 0 ? array( $att_id ) : array(),
+				'url'                 => $src,
+				'filename'            => $safe_att ? $safe_att['filename'] : wp_basename( (string) wp_parse_url( $src, PHP_URL_PATH ) ),
+				'mimeType'            => $safe_att ? $safe_att['mimeType'] : '',
+				'alt'                 => '',
+				'caption'             => $caption,
+				'label'               => '',
+				'downloadUrl'         => '',
+				'previewUrl'          => '',
+				'downloadable'        => false,
+				'showDownloadButton'  => false,
+				'displayPreview'      => false,
+				'controls'            => $has_controls,
+				'storage'             => $safe_att ? $safe_att['storage'] : 'external',
+				'isPrivate'           => $safe_att ? $safe_att['isPrivate'] : false,
+				'publiclyRetrievable' => $safe_att ? $safe_att['publiclyRetrievable'] : true,
+				'sizeBytes'           => $safe_att ? $safe_att['sizeBytes'] : 0,
+				'sha256'              => $safe_att ? $safe_att['sha256'] : '',
+				'items'               => array(),
 			);
 			continue;
 		}
 
 		if ( ! empty( $block['innerBlocks'] ) && is_array( $block['innerBlocks'] ) ) {
-			wp_mem_mcp_content_collect_page_media( $block['innerBlocks'], $output );
+			wp_mem_mcp_content_collect_page_media( $block['innerBlocks'], $output, $document );
 		}
 	}
 }
@@ -1334,10 +1420,524 @@ function wp_mem_mcp_content_attrs_are_safe( array $attrs ): bool {
 }
 
 /**
+ * Check whether a markup fragment contains disallowed privileged tags, event handlers,
+ * or unsafe URI schemes.
+ *
+ * @param string $html         Candidate HTML fragment.
+ * @param bool   $allow_object Whether to allow `<object>` tags (solely for validated PDF core/file blocks).
+ * @return bool True when disallowed markup is detected.
+ */
+function wp_mem_mcp_content_has_disallowed_markup( string $html, bool $allow_object = false ): bool {
+	$tags = $allow_object
+		? 'script|iframe|frame|frameset|embed|applet|svg|math|style|form|input|textarea|select|meta|link|base|template'
+		: 'script|iframe|frame|frameset|object|embed|applet|svg|math|style|form|input|textarea|select|meta|link|base|template';
+
+	if ( preg_match( '/<\s*(?:' . $tags . ')\b/i', $html ) ) {
+		return true;
+	}
+	if ( preg_match( '/<[^>]+\bon[a-z]+\s*=/i', $html ) ) {
+		return true;
+	}
+	if ( preg_match( '/\b(?:href|src|action|formaction|data|xlink:href)\s*=\s*["\']?\s*(?:javascript|vbscript|data)\s*:/i', $html ) ) {
+		return true;
+	}
+	return false;
+}
+
+/**
+ * Verify that a candidate HTTP(S) URL matches a verified WordPress attachment URL.
+ *
+ * @param string $candidate      Candidate URL from block attributes or markup.
+ * @param string $attachment_url Authoritative attachment URL from wp_get_attachment_url().
+ * @return bool
+ */
+function wp_mem_mcp_content_urls_match_attachment( string $candidate, string $attachment_url ): bool {
+	$candidate_parts  = wp_parse_url( html_entity_decode( trim( $candidate ), ENT_QUOTES | ENT_HTML5, 'UTF-8' ) );
+	$attachment_parts = wp_parse_url( trim( $attachment_url ) );
+	if ( ! is_array( $candidate_parts ) || ! is_array( $attachment_parts ) ) {
+		return false;
+	}
+
+	$c_scheme = strtolower( (string) ( $candidate_parts['scheme'] ?? '' ) );
+	$a_scheme = strtolower( (string) ( $attachment_parts['scheme'] ?? '' ) );
+	if ( ! in_array( $c_scheme, array( 'http', 'https' ), true ) || ! in_array( $a_scheme, array( 'http', 'https' ), true ) ) {
+		return false;
+	}
+
+	$c_host = strtolower( (string) ( $candidate_parts['host'] ?? '' ) );
+	$a_host = strtolower( (string) ( $attachment_parts['host'] ?? '' ) );
+	if ( '' === $c_host || $c_host !== $a_host ) {
+		return false;
+	}
+
+	$c_port = isset( $candidate_parts['port'] ) ? (int) $candidate_parts['port'] : ( 'https' === $c_scheme ? 443 : 80 );
+	$a_port = isset( $attachment_parts['port'] ) ? (int) $attachment_parts['port'] : ( 'https' === $a_scheme ? 443 : 80 );
+	if ( $c_port !== $a_port ) {
+		return false;
+	}
+
+	$c_path = (string) ( $candidate_parts['path'] ?? '' );
+	$a_path = (string) ( $attachment_parts['path'] ?? '' );
+	if ( '' === $c_path || $c_path !== $a_path ) {
+		return false;
+	}
+
+	$c_query = (string) ( $candidate_parts['query'] ?? '' );
+	$a_query = (string) ( $attachment_parts['query'] ?? '' );
+	return $c_query === $a_query;
+}
+
+/**
+ * Validate a core/file PDF embed <object> inline style attribute and return its height in pixels.
+ *
+ * Permits only width:100% and height:<100..2000>px declarations.
+ *
+ * @param string $style Raw style attribute string.
+ * @return int|false Validated height in pixels (default 600 if height omitted) or false if invalid.
+ */
+function wp_mem_mcp_content_parse_pdf_embed_style( string $style ) {
+	$trimmed = trim( $style );
+	if ( '' === $trimmed ) {
+		return 600;
+	}
+
+	$height = 600;
+	foreach ( explode( ';', $trimmed ) as $declaration ) {
+		$decl = trim( $declaration );
+		if ( '' === $decl ) {
+			continue;
+		}
+		$parts = explode( ':', $decl, 2 );
+		if ( 2 !== count( $parts ) ) {
+			return false;
+		}
+		$prop = strtolower( trim( $parts[0] ) );
+		$val  = strtolower( trim( $parts[1] ) );
+		if ( 'width' === $prop ) {
+			if ( '100%' !== $val ) {
+				return false;
+			}
+		} elseif ( 'height' === $prop ) {
+			if ( ! preg_match( '/^(\d{3,4})px$/', $val, $m ) ) {
+				return false;
+			}
+			$parsed_height = (int) $m[1];
+			if ( $parsed_height < 100 || $parsed_height > 2000 ) {
+				return false;
+			}
+			$height = $parsed_height;
+		} else {
+			return false;
+		}
+	}
+
+	return $height;
+}
+
+/**
+ * Validate and normalize a parsed core/file block for safe reusable page template storage (#19).
+ *
+ * Supports legitimate WordPress core PDF File blocks (including their default inline <object>
+ * preview) strictly when backed by an accessible application/pdf attachment whose URL matches
+ * the embed data attribute, while keeping arbitrary embedded markup disallowed.
+ *
+ * @param array<string, mixed> $block        Parsed core/file block.
+ * @param array<string, mixed> $allowed_html Allowed HTML map from wp_kses_allowed_html('post').
+ * @param string[]             $protocols    Allowed URL protocols.
+ * @return array<string, mixed>|WP_Error
+ */
+function wp_mem_mcp_content_validate_file_block( array $block, array $allowed_html, array $protocols ) {
+	if ( ! empty( $block['innerBlocks'] ) && is_array( $block['innerBlocks'] ) ) {
+		return new WP_Error(
+			'wp_mem_mcp_unsafe_markup',
+			__( 'File blocks in templates cannot contain nested inner blocks.', 'wp-mem' ),
+			array( 'status' => 400 )
+		);
+	}
+
+	$attrs      = isset( $block['attrs'] ) && is_array( $block['attrs'] ) ? $block['attrs'] : array();
+	$html       = isset( $block['innerHTML'] ) && is_string( $block['innerHTML'] ) ? $block['innerHTML'] : '';
+	$raw_chunks = isset( $block['innerContent'] ) && is_array( $block['innerContent'] ) ? $block['innerContent'] : array( $html );
+
+	if ( wp_mem_mcp_content_has_disallowed_markup( $html, true ) ) {
+		return new WP_Error(
+			'wp_mem_mcp_unsafe_markup',
+			__( 'Template content contains disallowed or privileged markup.', 'wp-mem' ),
+			array( 'status' => 400 )
+		);
+	}
+	foreach ( $raw_chunks as $chunk ) {
+		if ( is_string( $chunk ) && wp_mem_mcp_content_has_disallowed_markup( $chunk, true ) ) {
+			return new WP_Error(
+				'wp_mem_mcp_unsafe_markup',
+				__( 'Template content contains disallowed or privileged markup.', 'wp-mem' ),
+				array( 'status' => 400 )
+			);
+		}
+	}
+
+	$att_id = isset( $attrs['id'] ) ? absint( $attrs['id'] ) : 0;
+	$att_post = null;
+	if ( $att_id > 0 ) {
+		$att_post = get_post( $att_id );
+		if ( ! wp_mem_mcp_content_can_access_attachment( $att_post ) ) {
+			return new WP_Error(
+				'wp_mem_mcp_media_forbidden',
+				__( 'Template references a media attachment that is not accessible.', 'wp-mem' ),
+				array( 'status' => 403 )
+			);
+		}
+	}
+
+	$has_object      = (bool) preg_match( '/<\s*object\b/i', $html );
+	$display_preview = ! empty( $attrs['displayPreview'] );
+
+	if ( ! $has_object && ! $display_preview ) {
+		$new_content = array();
+		foreach ( $raw_chunks as $chunk ) {
+			$new_content[] = null === $chunk ? null : wp_kses( (string) $chunk, $allowed_html, $protocols );
+		}
+		$block['innerContent'] = $new_content;
+		$block['innerHTML']    = wp_kses( $html, $allowed_html, $protocols );
+		return $block;
+	}
+
+	// Inline PDF preview requires a checked, accessible application/pdf attachment.
+	if ( $att_id <= 0 || ! ( $att_post instanceof WP_Post ) ) {
+		return new WP_Error(
+			'wp_mem_mcp_unsafe_markup',
+			__( 'Inline PDF previews in templates must reference an accessible WordPress PDF attachment.', 'wp-mem' ),
+			array( 'status' => 400 )
+		);
+	}
+
+	$att_mime = strtolower( trim( (string) get_post_mime_type( $att_post ) ) );
+	if ( 'application/pdf' !== $att_mime ) {
+		return new WP_Error(
+			'wp_mem_mcp_unsafe_markup',
+			__( 'Inline previews in templates are only supported for PDF attachments.', 'wp-mem' ),
+			array( 'status' => 400 )
+		);
+	}
+
+	$att_url = wp_get_attachment_url( $att_post->ID );
+	if ( ! is_string( $att_url ) || '' === trim( $att_url ) ) {
+		return new WP_Error(
+			'wp_mem_mcp_media_unavailable',
+			__( 'The referenced PDF attachment has no usable URL.', 'wp-mem' ),
+			array( 'status' => 400 )
+		);
+	}
+	$att_url = esc_url_raw( $att_url );
+
+	if ( isset( $attrs['href'] ) && is_string( $attrs['href'] ) && '' !== trim( $attrs['href'] ) ) {
+		if ( ! wp_mem_mcp_content_urls_match_attachment( $attrs['href'], $att_url ) ) {
+			return new WP_Error(
+				'wp_mem_mcp_unsafe_markup',
+				__( 'PDF File block href does not match the referenced media attachment.', 'wp-mem' ),
+				array( 'status' => 400 )
+			);
+		}
+	}
+
+	$preview_height = isset( $attrs['previewHeight'] ) ? (int) $attrs['previewHeight'] : 600;
+	if ( $preview_height < 100 || $preview_height > 2000 ) {
+		$preview_height = 600;
+	}
+
+	$aria_label = '';
+	if ( $has_object ) {
+		$open_count  = preg_match_all( '/<\s*object\b/i', $html );
+		$close_count = preg_match_all( '/<\s*\/\s*object\s*>/i', $html );
+		if ( 1 !== $open_count || 1 !== $close_count || ! preg_match( '/<object\b[^>]*>\s*<\/object>/i', $html, $obj_match ) ) {
+			return new WP_Error(
+				'wp_mem_mcp_unsafe_markup',
+				__( 'PDF File block contains malformed or non-empty embedded object markup.', 'wp-mem' ),
+				array( 'status' => 400 )
+			);
+		}
+
+		$obj_tag = $obj_match[0];
+		if ( ! class_exists( 'WP_HTML_Tag_Processor' ) ) {
+			return new WP_Error(
+				'wp_mem_mcp_unsafe_markup',
+				__( 'Could not verify embedded PDF markup safely.', 'wp-mem' ),
+				array( 'status' => 400 )
+			);
+		}
+
+		$proc = new WP_HTML_Tag_Processor( $obj_tag );
+		if ( ! $proc->next_tag( 'OBJECT' ) ) {
+			return new WP_Error(
+				'wp_mem_mcp_unsafe_markup',
+				__( 'Could not inspect PDF object markup.', 'wp-mem' ),
+				array( 'status' => 400 )
+			);
+		}
+
+		$allowed_obj_attrs = array( 'class', 'data', 'type', 'style', 'aria-label' );
+		if ( method_exists( $proc, 'get_attribute_names_with_prefix' ) ) {
+			$seen_attrs = $proc->get_attribute_names_with_prefix( '' );
+			if ( is_array( $seen_attrs ) ) {
+				foreach ( $seen_attrs as $attr_name ) {
+					if ( ! in_array( strtolower( (string) $attr_name ), $allowed_obj_attrs, true ) ) {
+						return new WP_Error(
+							'wp_mem_mcp_unsafe_markup',
+							__( 'PDF preview object contains disallowed attributes.', 'wp-mem' ),
+							array( 'status' => 400 )
+						);
+					}
+				}
+			}
+		}
+
+		$obj_type  = strtolower( trim( (string) $proc->get_attribute( 'type' ) ) );
+		$obj_class = trim( (string) $proc->get_attribute( 'class' ) );
+		$obj_data  = (string) $proc->get_attribute( 'data' );
+		$obj_style = $proc->get_attribute( 'style' );
+		$obj_label = $proc->get_attribute( 'aria-label' );
+
+		if ( 'application/pdf' !== $obj_type ) {
+			return new WP_Error(
+				'wp_mem_mcp_unsafe_markup',
+				__( 'Embedded object type must be application/pdf.', 'wp-mem' ),
+				array( 'status' => 400 )
+			);
+		}
+
+		$class_tokens = preg_split( '/\s+/', $obj_class, -1, PREG_SPLIT_NO_EMPTY );
+		if ( ! is_array( $class_tokens ) || ! in_array( 'wp-block-file__embed', $class_tokens, true ) ) {
+			return new WP_Error(
+				'wp_mem_mcp_unsafe_markup',
+				__( 'Embedded PDF object must use the core wp-block-file__embed class.', 'wp-mem' ),
+				array( 'status' => 400 )
+			);
+		}
+		foreach ( $class_tokens as $token ) {
+			if ( ! preg_match( '/^[A-Za-z0-9_-]+$/', $token ) ) {
+				return new WP_Error(
+					'wp_mem_mcp_unsafe_markup',
+					__( 'Embedded PDF object contains invalid class names.', 'wp-mem' ),
+					array( 'status' => 400 )
+				);
+			}
+		}
+
+		if ( '' === trim( $obj_data ) || ! wp_mem_mcp_content_urls_match_attachment( $obj_data, $att_url ) ) {
+			return new WP_Error(
+				'wp_mem_mcp_unsafe_markup',
+				__( 'Embedded PDF object data URL does not match the referenced PDF attachment.', 'wp-mem' ),
+				array( 'status' => 400 )
+			);
+		}
+
+		if ( is_string( $obj_style ) ) {
+			$parsed_height = wp_mem_mcp_content_parse_pdf_embed_style( $obj_style );
+			if ( false === $parsed_height ) {
+				return new WP_Error(
+					'wp_mem_mcp_unsafe_markup',
+					__( 'Embedded PDF object contains disallowed inline CSS.', 'wp-mem' ),
+					array( 'status' => 400 )
+				);
+			}
+			$preview_height = $parsed_height;
+		}
+
+		if ( is_string( $obj_label ) ) {
+			$aria_label = sanitize_text_field( html_entity_decode( $obj_label, ENT_QUOTES | ENT_HTML5, 'UTF-8' ) );
+		}
+	}
+
+	// Sanitize the non-object portions to extract filename link and download button labels safely.
+	$without_object = (string) preg_replace( '/<object\b[^>]*>\s*<\/object>/i', '', $html );
+	$safe_rest      = wp_kses( $without_object, $allowed_html, $protocols );
+
+	$att_payload   = wp_mem_mcp_content_attachment_payload( $att_post );
+	$default_label = '' !== $att_payload['title'] ? $att_payload['title'] : $att_payload['filename'];
+	$has_filename  = false;
+	$label         = '';
+	$text_href     = $att_url;
+	$text_target   = '';
+	$file_id       = '';
+	$button_text   = __( 'Download', 'wp-mem' );
+
+	if ( preg_match( '/<a\b(?![^>]*\bwp-block-file__button\b)(?![^>]*\bdownload\b)([^>]*)>(.*?)<\/a>/is', $safe_rest, $link_match ) ) {
+		$has_filename = true;
+		$label        = sanitize_text_field( trim( html_entity_decode( wp_strip_all_tags( $link_match[2] ), ENT_QUOTES | ENT_HTML5, 'UTF-8' ) ) );
+		$link_proc    = new WP_HTML_Tag_Processor( $link_match[0] );
+		if ( $link_proc->next_tag( 'A' ) ) {
+			$cand_href   = (string) $link_proc->get_attribute( 'href' );
+			$cand_id     = (string) $link_proc->get_attribute( 'id' );
+			$cand_target = (string) $link_proc->get_attribute( 'target' );
+			if ( '' !== trim( $cand_href ) ) {
+				$att_page_url = (string) get_attachment_link( $att_post->ID );
+				$matches_file = wp_mem_mcp_content_urls_match_attachment( $cand_href, $att_url );
+				$matches_page = '' !== $att_page_url && wp_mem_mcp_content_urls_match_attachment( $cand_href, $att_page_url );
+				if ( ! $matches_file && ! $matches_page ) {
+					return new WP_Error(
+						'wp_mem_mcp_unsafe_markup',
+						__( 'PDF File block link target does not match the referenced attachment.', 'wp-mem' ),
+						array( 'status' => 400 )
+					);
+				}
+				$text_href = $matches_page ? esc_url_raw( $att_page_url ) : $att_url;
+			}
+			if ( preg_match( '/^wp-block-file--media-[A-Za-z0-9_-]{1,64}$/', $cand_id ) ) {
+				$file_id = $cand_id;
+			}
+			if ( '_blank' === $cand_target ) {
+				$text_target = '_blank';
+			}
+		}
+	} elseif ( '' === trim( $safe_rest ) ) {
+		$has_filename = true;
+		$label        = $default_label;
+	}
+
+	if ( isset( $attrs['textLinkHref'] ) && is_string( $attrs['textLinkHref'] ) && '' !== trim( $attrs['textLinkHref'] ) ) {
+		$att_page_url = (string) get_attachment_link( $att_post->ID );
+		$matches_file = wp_mem_mcp_content_urls_match_attachment( $attrs['textLinkHref'], $att_url );
+		$matches_page = '' !== $att_page_url && wp_mem_mcp_content_urls_match_attachment( $attrs['textLinkHref'], $att_page_url );
+		if ( ! $matches_file && ! $matches_page ) {
+			return new WP_Error(
+				'wp_mem_mcp_unsafe_markup',
+				__( 'PDF File block textLinkHref does not match the referenced attachment.', 'wp-mem' ),
+				array( 'status' => 400 )
+			);
+		}
+		$text_href = $matches_page ? esc_url_raw( $att_page_url ) : $att_url;
+	}
+
+	if ( preg_match( '/<a\b[^>]*\bwp-block-file__button\b[^>]*>(.*?)<\/a>/is', $safe_rest, $btn_match ) ) {
+		$extracted_btn = sanitize_text_field( trim( html_entity_decode( wp_strip_all_tags( $btn_match[1] ), ENT_QUOTES | ENT_HTML5, 'UTF-8' ) ) );
+		if ( '' !== $extracted_btn ) {
+			$button_text = $extracted_btn;
+		}
+	}
+
+	$show_download = array_key_exists( 'showDownloadButton', $attrs )
+		? (bool) $attrs['showDownloadButton']
+		: ( false !== strpos( $safe_rest, 'wp-block-file__button' ) || '' === trim( $safe_rest ) );
+
+	if ( '' === $file_id && $has_filename ) {
+		try {
+			$suffix = bin2hex( random_bytes( 4 ) );
+		} catch ( Exception $e ) {
+			$suffix = substr( md5( uniqid( '', true ) ), 0, 8 );
+		}
+		$file_id = 'wp-block-file--media-' . $att_id . '-' . $suffix;
+	}
+
+	// Preserve inline PDF <object> preview only when the caller holds unfiltered_html;
+	// otherwise normalize to the safe core/file download-link equivalent without kses drift.
+	$emit_preview = ( $display_preview || $has_object ) && current_user_can( 'unfiltered_html' );
+	if ( '' === $aria_label ) {
+		$aria_label = '' !== $label ? $label : ( '' !== $default_label ? $default_label : 'PDF embed' );
+	}
+
+	$clean_attrs = array(
+		'id'   => $att_id,
+		'href' => $att_url,
+	);
+	if ( $text_href !== $att_url ) {
+		$clean_attrs['textLinkHref'] = $text_href;
+	}
+	if ( '_blank' === $text_target ) {
+		$clean_attrs['textLinkTarget'] = '_blank';
+	}
+	if ( ! $show_download ) {
+		$clean_attrs['showDownloadButton'] = false;
+	}
+	if ( $emit_preview ) {
+		$clean_attrs['displayPreview'] = true;
+		if ( 600 !== $preview_height ) {
+			$clean_attrs['previewHeight'] = $preview_height;
+		}
+	}
+
+	$wrapper_classes = array( 'wp-block-file' );
+	if ( isset( $attrs['align'] ) && is_string( $attrs['align'] ) && in_array( $attrs['align'], array( 'left', 'right', 'center', 'wide', 'full' ), true ) ) {
+		$clean_attrs['align'] = $attrs['align'];
+		$wrapper_classes[]    = 'align' . $attrs['align'];
+	}
+	if ( isset( $attrs['className'] ) && is_string( $attrs['className'] ) ) {
+		$extra_classes = array();
+		foreach ( preg_split( '/\s+/', trim( $attrs['className'] ), -1, PREG_SPLIT_NO_EMPTY ) as $cls ) {
+			$safe_cls = sanitize_html_class( $cls );
+			if ( '' !== $safe_cls ) {
+				$extra_classes[]   = $safe_cls;
+				$wrapper_classes[] = $safe_cls;
+			}
+		}
+		if ( ! empty( $extra_classes ) ) {
+			$clean_attrs['className'] = implode( ' ', $extra_classes );
+		}
+	}
+	$wrapper_id_attr = '';
+	if ( isset( $attrs['anchor'] ) && is_string( $attrs['anchor'] ) ) {
+		$safe_anchor = sanitize_html_class( trim( $attrs['anchor'] ) );
+		if ( '' !== $safe_anchor ) {
+			$clean_attrs['anchor'] = $safe_anchor;
+			$wrapper_id_attr       = ' id="' . esc_attr( $safe_anchor ) . '"';
+		}
+	}
+	if ( isset( $attrs['wpMemBlockId'] ) && is_string( $attrs['wpMemBlockId'] ) && '' !== trim( $attrs['wpMemBlockId'] ) ) {
+		$clean_attrs['wpMemBlockId'] = sanitize_html_class( trim( $attrs['wpMemBlockId'] ) );
+	}
+
+	$inner = '';
+	if ( $emit_preview ) {
+		$inner .= sprintf(
+			'<object class="wp-block-file__embed" data="%1$s" type="application/pdf" style="width:100%%;height:%2$dpx" aria-label="%3$s"></object>',
+			esc_url( $att_url ),
+			$preview_height,
+			esc_attr( $aria_label )
+		);
+	}
+	if ( $has_filename && '' !== $label ) {
+		$target_attrs = '_blank' === $text_target ? ' target="_blank" rel="noreferrer noopener"' : '';
+		$inner       .= sprintf(
+			'<a id="%1$s" href="%2$s"%3$s>%4$s</a>',
+			esc_attr( $file_id ),
+			esc_url( $text_href ),
+			$target_attrs,
+			esc_html( $label )
+		);
+	}
+	if ( $show_download ) {
+		$described_by = ( $has_filename && '' !== $label && '' !== $file_id )
+			? ' aria-describedby="' . esc_attr( $file_id ) . '"'
+			: '';
+		$inner       .= sprintf(
+			'<a href="%1$s" class="wp-block-file__button wp-element-button" download%2$s>%3$s</a>',
+			esc_url( $att_url ),
+			$described_by,
+			esc_html( $button_text )
+		);
+	}
+
+	$rebuilt_html = sprintf(
+		'<div%1$s class="%2$s">%3$s</div>',
+		$wrapper_id_attr,
+		esc_attr( implode( ' ', array_unique( $wrapper_classes ) ) ),
+		$inner
+	);
+
+	return array(
+		'blockName'    => 'core/file',
+		'attrs'        => $clean_attrs,
+		'innerBlocks'  => array(),
+		'innerHTML'    => $rebuilt_html,
+		'innerContent' => array( $rebuilt_html ),
+	);
+}
+
+/**
  * Validate and sanitize parsed blocks for safe unsynced template storage.
  *
  * Rejects privileged/dangerous block types, embedded scripts/frames/objects/event handlers,
  * unsafe URI schemes, synced pattern references, and inaccessible media attachment IDs.
+ * Supports legitimate core/file PDF blocks backed by checked PDF attachments (#19).
  *
  * @param array<int, array<string, mixed>> $blocks Parsed blocks.
  * @return array<int, array<string, mixed>>|WP_Error
@@ -1393,6 +1993,16 @@ function wp_mem_mcp_content_sanitize_template_blocks( array $blocks ) {
 				array( 'status' => 400 )
 			);
 		}
+
+		if ( 'core/file' === $name ) {
+			$validated_file = wp_mem_mcp_content_validate_file_block( $block, $allowed_html, $protocols );
+			if ( is_wp_error( $validated_file ) ) {
+				return $validated_file;
+			}
+			$sanitized[] = $validated_file;
+			continue;
+		}
+
 		if ( in_array( $name, $media_blocks, true ) && isset( $attrs['id'] ) && absint( $attrs['id'] ) > 0 ) {
 			if ( ! wp_mem_mcp_content_can_access_attachment( absint( $attrs['id'] ) ) ) {
 				return new WP_Error(
@@ -1403,6 +2013,14 @@ function wp_mem_mcp_content_sanitize_template_blocks( array $blocks ) {
 			}
 		}
 
+		if ( wp_mem_mcp_content_has_disallowed_markup( $html, false ) ) {
+			return new WP_Error(
+				'wp_mem_mcp_unsafe_markup',
+				__( 'Template content contains disallowed or privileged markup.', 'wp-mem' ),
+				array( 'status' => 400 )
+			);
+		}
+
 		$new_content = array();
 		$raw_chunks  = isset( $block['innerContent'] ) && is_array( $block['innerContent'] ) ? $block['innerContent'] : array();
 		foreach ( $raw_chunks as $chunk ) {
@@ -1410,7 +2028,15 @@ function wp_mem_mcp_content_sanitize_template_blocks( array $blocks ) {
 				$new_content[] = null;
 				continue;
 			}
-			$new_content[] = wp_kses( (string) $chunk, $allowed_html, $protocols );
+			$chunk_str = (string) $chunk;
+			if ( wp_mem_mcp_content_has_disallowed_markup( $chunk_str, false ) ) {
+				return new WP_Error(
+					'wp_mem_mcp_unsafe_markup',
+					__( 'Template content contains disallowed or privileged markup.', 'wp-mem' ),
+					array( 'status' => 400 )
+				);
+			}
+			$new_content[] = wp_kses( $chunk_str, $allowed_html, $protocols );
 		}
 		$block['innerContent'] = $new_content;
 		$block['innerHTML']    = wp_kses( $html, $allowed_html, $protocols );
@@ -1432,6 +2058,9 @@ function wp_mem_mcp_content_sanitize_template_blocks( array $blocks ) {
 /**
  * Validate and normalize native Gutenberg markup for an unsynced page template.
  *
+ * Uses WordPress's core block parser before checking each block so legitimate core/file
+ * PDF blocks backed by checked attachments succeed while arbitrary embedded markup stays disallowed.
+ *
  * @param string $raw_content Candidate block markup.
  * @return string|WP_Error Sanitized canonical block markup or WP_Error.
  */
@@ -1448,17 +2077,6 @@ function wp_mem_mcp_content_validate_template_content( string $raw_content ) {
 		return new WP_Error(
 			'wp_mem_mcp_template_too_large',
 			__( 'Template content exceeds the 512 KB limit.', 'wp-mem' ),
-			array( 'status' => 400 )
-		);
-	}
-
-	// Explicitly reject privileged HTML elements, event handlers, and unsafe URI schemes.
-	if ( preg_match( '/<\s*(?:script|iframe|frame|frameset|object|embed|applet|svg|math|style|form|input|textarea|select|meta|link|base|template)\b/i', $trimmed )
-		|| preg_match( '/<[^>]+\bon[a-z]+\s*=/i', $trimmed )
-		|| preg_match( '/\b(?:href|src|action|formaction|data|xlink:href)\s*=\s*["\']?\s*(?:javascript|vbscript|data)\s*:/i', $trimmed ) ) {
-		return new WP_Error(
-			'wp_mem_mcp_unsafe_markup',
-			__( 'Template content contains disallowed or privileged markup.', 'wp-mem' ),
 			array( 'status' => 400 )
 		);
 	}
@@ -1559,6 +2177,30 @@ function wp_mem_mcp_content_clone_blocks_fresh_ids( array $blocks, array &$seen_
 
 		$block['attrs'] = $attrs;
 
+		if ( 'core/file' === $block_name && isset( $block['innerHTML'] ) && is_string( $block['innerHTML'] ) ) {
+			if ( preg_match( '/\bid="(wp-block-file--media-[A-Za-z0-9_-]{1,64})"/', $block['innerHTML'], $fid_match ) ) {
+				$old_fid = $fid_match[1];
+				$att_id  = isset( $attrs['id'] ) ? absint( $attrs['id'] ) : 0;
+				do {
+					try {
+						$suffix = bin2hex( random_bytes( 4 ) );
+					} catch ( Exception $e ) {
+						$suffix = substr( md5( uniqid( '', true ) ), 0, 8 );
+					}
+					$new_fid = 'wp-block-file--media-' . ( $att_id > 0 ? $att_id . '-' : '' ) . $suffix;
+				} while ( isset( $seen_ids[ $new_fid ] ) || $new_fid === $old_fid );
+				$seen_ids[ $new_fid ] = true;
+				$block['innerHTML']   = str_replace( $old_fid, $new_fid, $block['innerHTML'] );
+				if ( isset( $block['innerContent'] ) && is_array( $block['innerContent'] ) ) {
+					foreach ( $block['innerContent'] as $chunk_idx => $chunk ) {
+						if ( is_string( $chunk ) ) {
+							$block['innerContent'][ $chunk_idx ] = str_replace( $old_fid, $new_fid, $chunk );
+						}
+					}
+				}
+			}
+		}
+
 		if ( ! empty( $block['innerBlocks'] ) && is_array( $block['innerBlocks'] ) ) {
 			$block['innerBlocks'] = wp_mem_mcp_content_clone_blocks_fresh_ids(
 				$block['innerBlocks'],
@@ -1645,19 +2287,27 @@ function wp_mem_mcp_content_template_payload( WP_Post $pattern, bool $include_co
 ( static function (): void {
 	$attachment_schema = wp_mem_mcp_object(
 		array(
-			'id'        => wp_mem_mcp_id( 'WordPress Media Library attachment ID.' ),
-			'url'       => wp_mem_mcp_string( 'Attachment URL.' ),
-			'filename'  => wp_mem_mcp_string( 'Sanitized attachment filename.' ),
-			'mimeType'  => wp_mem_mcp_string( 'Validated MIME type.' ),
-			'mediaKind' => wp_mem_mcp_string( 'Classified media kind.', array( 'image', 'audio', 'video', 'pdf', 'file' ) ),
-			'title'     => wp_mem_mcp_string( 'Attachment title.' ),
-			'alt'       => wp_mem_mcp_string( 'Image alternative text, if set.' ),
-			'caption'   => wp_mem_mcp_string( 'Attachment caption, if set.' ),
-			'sizeBytes' => array( 'type' => 'integer', 'minimum' => 0 ),
-			'sha256'    => wp_mem_mcp_string( 'SHA-256 hex digest of the stored bytes.' ),
-			'parentId'  => array( 'type' => 'integer', 'minimum' => 0 ),
+			'id'                  => wp_mem_mcp_id( 'WordPress Media Library attachment ID.' ),
+			'url'                 => wp_mem_mcp_string( 'Canonical attachment delivery URL.' ),
+			'downloadUrl'         => wp_mem_mcp_string( 'Direct download URL (with attachment disposition for protected files).' ),
+			'filename'            => wp_mem_mcp_string( 'Sanitized attachment filename.' ),
+			'mimeType'            => wp_mem_mcp_string( 'Validated MIME type.' ),
+			'mediaKind'           => wp_mem_mcp_string( 'Classified media kind.', array( 'image', 'audio', 'video', 'pdf', 'file' ) ),
+			'title'               => wp_mem_mcp_string( 'Attachment title.' ),
+			'alt'                 => wp_mem_mcp_string( 'Image alternative text, if set.' ),
+			'caption'             => wp_mem_mcp_string( 'Attachment caption, if set.' ),
+			'sizeBytes'           => array( 'type' => 'integer', 'minimum' => 0 ),
+			'sha256'              => wp_mem_mcp_string( 'SHA-256 hex digest of the stored bytes.' ),
+			'parentId'            => array( 'type' => 'integer', 'minimum' => 0 ),
+			'storage'             => wp_mem_mcp_string( 'Storage backend: protected (outside webroot) or public (WordPress uploads).', array( 'protected', 'public' ) ),
+			'isPrivate'           => array( 'type' => 'boolean', 'description' => 'True only when bytes are stored outside the webroot and restricted from public retrieval.' ),
+			'publiclyRetrievable' => array( 'type' => 'boolean', 'description' => 'True if wp-mem does not restrict direct file access. Site-wide access rules can still apply.' ),
+			'uploadWarning'       => wp_mem_mcp_string( 'File URL exposure warning on WordPress.com, empty otherwise.' ),
 		),
-		array( 'id', 'url', 'filename', 'mimeType', 'mediaKind', 'title', 'alt', 'caption', 'sizeBytes', 'sha256', 'parentId' )
+		array(
+			'id', 'url', 'downloadUrl', 'filename', 'mimeType', 'mediaKind', 'title',
+			'alt', 'caption', 'sizeBytes', 'sha256', 'parentId', 'storage', 'isPrivate', 'publiclyRetrievable',
+		)
 	);
 
 	$upload_input_schema = wp_mem_mcp_object(
@@ -1734,11 +2384,13 @@ function wp_mem_mcp_content_template_payload( WP_Post $pattern, bool $include_co
 	// ------------------------------------------------------------------------
 	// 1. upload-media (#15, #16)
 	// ------------------------------------------------------------------------
+	$warning = wp_mem_media_upload_warning();
 	wp_mem_mcp_register(
 		'upload-media',
 		array( 15, 16 ),
 		'Upload a local media file',
-		'Upload a bounded base64-encoded local file into the WordPress Media Library using WordPress upload permissions and strict MIME/signature checks. Optionally sets an editable workspace page as post_parent without inserting a block yet. Rejects server paths, URL fetching, executable/scriptable types, and spoofed MIME types.',
+		'Upload a bounded base64-encoded local file to the WordPress Media Library with permission and MIME checks. ' .
+			( $warning ?: 'Nonpublic pages and unattached uploads require protected storage. Public pages and unattached uploads with public=true use standard uploads.' ),
 		'write',
 		array(
 			'filename'      => wp_mem_mcp_string( 'Plain filename with extension (no paths or URLs).' ),
@@ -1748,6 +2400,7 @@ function wp_mem_mcp_content_template_payload( WP_Post $pattern, bool $include_co
 			'altText'       => wp_mem_mcp_string( 'Optional accessible alt text for image uploads.' ),
 			'caption'       => wp_mem_mcp_string( 'Optional attachment caption.' ),
 			'pageId'        => wp_mem_mcp_id( 'Optional editable workspace page ID to set as attachment parent.' ),
+			'public'        => array( 'type' => 'boolean', 'description' => $warning ?: 'When pageId is omitted, explicitly opt in to standard public Media Library storage. Defaults to protected storage.' ),
 		),
 		array( 'filename', 'contentBase64' ),
 		static function ( array $input ) {
@@ -1764,7 +2417,8 @@ function wp_mem_mcp_content_template_payload( WP_Post $pattern, bool $include_co
 				$parent_id = (int) $page->ID;
 			}
 
-			$uploaded = wp_mem_mcp_content_upload_local_media( $input, $parent_id );
+			$explicit_public = ( 0 === $parent_id ) && ! empty( $input['public'] );
+			$uploaded        = wp_mem_mcp_content_upload_local_media( $input, $parent_id, $explicit_public );
 			if ( is_wp_error( $uploaded ) ) {
 				return $uploaded;
 			}
@@ -1790,7 +2444,7 @@ function wp_mem_mcp_content_template_payload( WP_Post $pattern, bool $include_co
 		'attach-file',
 		array( 15 ),
 		'Attach a file to a page',
-		'Attach an existing accessible Media Library item (without duplicating it) or a newly uploaded bounded base64 file to an authorized workspace page by inserting a native Gutenberg core/file block with download references and optional inline PDF preview.',
+		trim( 'Attach an accessible Media Library item or a new base64 file to an editable page using a core File block with an optional PDF preview. ' . $warning ),
 		'write',
 		array(
 			'pageId'             => wp_mem_mcp_id( 'Authorized editable workspace page ID.' ),
@@ -1849,16 +2503,19 @@ function wp_mem_mcp_content_template_payload( WP_Post $pattern, bool $include_co
 			}
 
 			return array(
-				'pageId'             => (int) $page->ID,
-				'attachment'         => $att_payload,
-				'blockName'          => 'core/file',
-				'blockIndex'         => $saved['blockIndex'],
-				'downloadUrl'        => $built['downloadUrl'],
-				'label'              => $built['label'],
-				'showDownloadButton' => $built['showDownloadButton'],
-				'displayPreview'     => $built['displayPreview'],
-				'createdMedia'       => $created_media,
-				'blockCount'         => $saved['blockCount'],
+				'pageId'              => (int) $page->ID,
+				'attachment'          => $att_payload,
+				'blockName'           => 'core/file',
+				'blockIndex'          => $saved['blockIndex'],
+				'downloadUrl'         => $built['downloadUrl'],
+				'label'               => $built['label'],
+				'showDownloadButton'  => $built['showDownloadButton'],
+				'displayPreview'      => $built['displayPreview'],
+				'createdMedia'        => $created_media,
+				'storage'             => $att_payload['storage'],
+				'isPrivate'           => $att_payload['isPrivate'],
+				'publiclyRetrievable' => $att_payload['publiclyRetrievable'],
+				'blockCount'          => $saved['blockCount'],
 			);
 		},
 		static function ( array $input ): bool {
@@ -1887,8 +2544,11 @@ function wp_mem_mcp_content_template_payload( WP_Post $pattern, bool $include_co
 			'label'              => wp_mem_mcp_string( 'Visible file link label.' ),
 			'showDownloadButton' => array( 'type' => 'boolean' ),
 			'displayPreview'     => array( 'type' => 'boolean' ),
-			'createdMedia'       => array( 'type' => 'boolean', 'description' => 'True when a new attachment was uploaded; false when reusing an existing Media Library item.' ),
-			'blockCount'         => array( 'type' => 'integer', 'minimum' => 1 ),
+			'createdMedia'        => array( 'type' => 'boolean', 'description' => 'True when a new attachment was uploaded; false when reusing an existing Media Library item.' ),
+			'storage'             => wp_mem_mcp_string( 'Attachment storage backend.', array( 'protected', 'public' ) ),
+			'isPrivate'           => array( 'type' => 'boolean', 'description' => 'True only when bytes are stored outside webroot and restricted from public retrieval.' ),
+			'publiclyRetrievable' => array( 'type' => 'boolean', 'description' => 'True when bytes can be retrieved without signing in.' ),
+			'blockCount'          => array( 'type' => 'integer', 'minimum' => 1 ),
 		)
 	);
 
@@ -2157,29 +2817,36 @@ function wp_mem_mcp_content_template_payload( WP_Post $pattern, bool $include_co
 
 	$page_media_entry_schema = wp_mem_mcp_object(
 		array(
-			'index'              => array( 'type' => 'integer', 'minimum' => 0 ),
-			'blockName'          => wp_mem_mcp_string( 'Gutenberg media block name.' ),
-			'kind'               => wp_mem_mcp_string( 'Media kind.', array( 'image', 'gallery', 'file', 'audio', 'video' ) ),
-			'display'            => wp_mem_mcp_string( 'Presentation mode.', array( 'inline-image', 'image-grid', 'inline-pdf', 'download-link', 'audio-player', 'video-player' ) ),
-			'attachmentId'       => array( 'type' => 'integer', 'minimum' => 0 ),
-			'attachmentIds'      => wp_mem_mcp_list( wp_mem_mcp_id() ),
-			'url'                => wp_mem_mcp_string( 'Resolved media URL.' ),
-			'filename'           => wp_mem_mcp_string( 'Filename when available.' ),
-			'mimeType'           => wp_mem_mcp_string( 'MIME type when available.' ),
-			'alt'                => wp_mem_mcp_string( 'Image alternative text.' ),
-			'caption'            => wp_mem_mcp_string( 'Block caption text.' ),
-			'label'              => wp_mem_mcp_string( 'File link label.' ),
-			'downloadUrl'        => wp_mem_mcp_string( 'Download link URL for File blocks.' ),
-			'downloadable'       => array( 'type' => 'boolean' ),
-			'showDownloadButton' => array( 'type' => 'boolean' ),
-			'displayPreview'     => array( 'type' => 'boolean' ),
-			'controls'           => array( 'type' => 'boolean' ),
-			'items'              => wp_mem_mcp_list( $gallery_child_schema ),
+			'index'               => array( 'type' => 'integer', 'minimum' => 0 ),
+			'blockName'           => wp_mem_mcp_string( 'Gutenberg media block name.' ),
+			'kind'                => wp_mem_mcp_string( 'Media kind.', array( 'image', 'gallery', 'file', 'audio', 'video' ) ),
+			'display'             => wp_mem_mcp_string( 'Presentation mode matching what the current account can open.', array( 'inline-image', 'image-grid', 'inline-pdf', 'download-link', 'audio-player', 'video-player' ) ),
+			'attachmentId'        => array( 'type' => 'integer', 'minimum' => 0 ),
+			'attachmentIds'       => wp_mem_mcp_list( wp_mem_mcp_id() ),
+			'url'                 => wp_mem_mcp_string( 'Resolved media URL.' ),
+			'filename'            => wp_mem_mcp_string( 'Filename when available.' ),
+			'mimeType'            => wp_mem_mcp_string( 'MIME type when available.' ),
+			'alt'                 => wp_mem_mcp_string( 'Image alternative text.' ),
+			'caption'             => wp_mem_mcp_string( 'Block caption text.' ),
+			'label'               => wp_mem_mcp_string( 'File link label.' ),
+			'downloadUrl'         => wp_mem_mcp_string( 'Download link URL for File blocks.' ),
+			'previewUrl'          => wp_mem_mcp_string( 'Validated inline PDF preview URL when display is inline-pdf, otherwise empty.' ),
+			'downloadable'        => array( 'type' => 'boolean' ),
+			'showDownloadButton'  => array( 'type' => 'boolean' ),
+			'displayPreview'      => array( 'type' => 'boolean' ),
+			'controls'            => array( 'type' => 'boolean' ),
+			'storage'             => wp_mem_mcp_string( 'Storage classification: protected, public, or external.', array( 'protected', 'public', 'external' ) ),
+			'isPrivate'           => array( 'type' => 'boolean', 'description' => 'True only when bytes are privately stored and restricted.' ),
+			'publiclyRetrievable' => array( 'type' => 'boolean', 'description' => 'True when bytes can be retrieved without signing in.' ),
+			'sizeBytes'           => array( 'type' => 'integer', 'minimum' => 0 ),
+			'sha256'              => wp_mem_mcp_string( 'SHA-256 hex digest when accessible on disk.' ),
+			'items'               => wp_mem_mcp_list( $gallery_child_schema ),
 		),
 		array(
 			'index', 'blockName', 'kind', 'display', 'attachmentId', 'attachmentIds',
-			'url', 'filename', 'mimeType', 'alt', 'caption', 'label', 'downloadUrl',
-			'downloadable', 'showDownloadButton', 'displayPreview', 'controls', 'items',
+			'url', 'filename', 'mimeType', 'alt', 'caption', 'label', 'downloadUrl', 'previewUrl',
+			'downloadable', 'showDownloadButton', 'displayPreview', 'controls',
+			'storage', 'isPrivate', 'publiclyRetrievable', 'sizeBytes', 'sha256', 'items',
 		)
 	);
 
@@ -2187,7 +2854,7 @@ function wp_mem_mcp_content_template_payload( WP_Post $pattern, bool $include_co
 		'list-page-media',
 		array( 15, 16 ),
 		'List media blocks in a page',
-		'Read the persisted image, gallery, file/PDF, audio, and video blocks in a readable workspace page, returning safe URLs, controls flags, download links, inline PDF preview flags, and accessible labels without disclosing inaccessible attachments.',
+		'Read the persisted image, gallery, file/PDF, audio, and video blocks in a readable workspace page, returning safe URLs, controls flags, download links, storage privacy classification, validated inline PDF preview status matching the workspace reader, and accessible labels without disclosing inaccessible attachments.',
 		'read',
 		array(
 			'pageId' => wp_mem_mcp_id( 'Readable workspace page ID.' ),
@@ -2204,7 +2871,7 @@ function wp_mem_mcp_content_template_payload( WP_Post $pattern, bool $include_co
 			}
 
 			$media = array();
-			wp_mem_mcp_content_collect_page_media( parse_blocks( (string) $page->post_content ), $media );
+			wp_mem_mcp_content_collect_page_media( parse_blocks( (string) $page->post_content ), $media, $page );
 
 			return array(
 				'pageId' => (int) $page->ID,
@@ -2222,6 +2889,138 @@ function wp_mem_mcp_content_template_payload( WP_Post $pattern, bool $include_co
 			'title'  => wp_mem_mcp_string( 'Safe plain-text page title.' ),
 			'media'  => wp_mem_mcp_list( $page_media_entry_schema ),
 			'count'  => array( 'type' => 'integer', 'minimum' => 0 ),
+		)
+	);
+
+	// ------------------------------------------------------------------------
+	// 4b. get-media (#15, #16)
+	// ------------------------------------------------------------------------
+	wp_mem_mcp_register(
+		'get-media',
+		array( 15, 16 ),
+		'Get a media attachment and optional bytes',
+		'Inspect an authorized Media Library attachment using the same object-level permission checks as workspace reading and protected byte delivery. Reports storage privacy truth (protected vs public), Content-Disposition, checksum, PDF preview eligibility, and optionally returns bounded base64-encoded file bytes (up to 5 MB) so authorized agents can download and verify private attachments without exposing denied metadata.',
+		'read',
+		array(
+			'attachmentId'         => wp_mem_mcp_id( 'Accessible Media Library attachment ID.' ),
+			'pageId'               => wp_mem_mcp_id( 'Optional readable workspace page ID providing context for reused public library items.' ),
+			'includeContentBase64' => array( 'type' => 'boolean', 'description' => 'When true and the file is within the 5 MB inline limit, include raw base64-encoded bytes.' ),
+		),
+		array( 'attachmentId' ),
+		static function ( array $input ) {
+			$att_id   = (int) $input['attachmentId'];
+			$att_post = get_post( $att_id );
+			$document = null;
+			if ( isset( $input['pageId'] ) ) {
+				$candidate_doc = wp_mem_document_get_page( (int) $input['pageId'] );
+				if ( null === $candidate_doc || ! wp_mem_document_can_read( $candidate_doc ) ) {
+					return new WP_Error(
+						'wp_mem_mcp_media_forbidden',
+						__( 'The requested media attachment is not accessible.', 'wp-mem' ),
+						array( 'status' => 403 )
+					);
+				}
+				$document = $candidate_doc;
+			}
+
+			$allowed = ( $att_post instanceof WP_Post )
+				&& 'attachment' === $att_post->post_type
+				&& ( function_exists( 'wp_mem_media_can_view_in_document' )
+					? wp_mem_media_can_view_in_document( $att_post, $document )
+					: wp_mem_mcp_content_can_access_attachment( $att_post ) );
+
+			if ( ! $allowed ) {
+				return new WP_Error(
+					'wp_mem_mcp_media_forbidden',
+					__( 'The requested media attachment is not accessible.', 'wp-mem' ),
+					array( 'status' => 403 )
+				);
+			}
+
+			$payload      = wp_mem_mcp_content_attachment_payload( $att_post );
+			$file         = get_attached_file( $att_post->ID );
+			$file_ok      = is_string( $file ) && '' !== $file && ! is_link( $file ) && is_file( $file ) && is_readable( $file );
+			$can_preview  = $file_ok
+				&& 'application/pdf' === $payload['mimeType']
+				&& ( ! function_exists( 'wp_mem_media_is_valid_pdf_file' ) || wp_mem_media_is_valid_pdf_file( $file ) )
+				&& ( ! function_exists( 'wp_mem_media_is_same_origin_url' ) || wp_mem_media_is_same_origin_url( $payload['url'] ) );
+			$storage_stat = function_exists( 'wp_mem_media_private_storage_status' )
+				? wp_mem_media_private_storage_status()
+				: array( 'protected' => false );
+			$disposition  = function_exists( 'wp_mem_media_content_disposition' )
+				? wp_mem_media_content_disposition( $payload['filename'], 'attachment' )
+				: 'attachment; filename="' . sanitize_file_name( $payload['filename'] ) . '"';
+
+			$include_bytes   = ! empty( $input['includeContentBase64'] );
+			$content_base64  = '';
+			$content_included = false;
+			$max_inline      = defined( 'WP_MEM_MEDIA_MCP_INLINE_MAX_BYTES' ) ? (int) WP_MEM_MEDIA_MCP_INLINE_MAX_BYTES : 5 * 1024 * 1024;
+			if ( $include_bytes ) {
+				if ( ! $file_ok ) {
+					return new WP_Error(
+						'wp_mem_mcp_media_unavailable',
+						__( 'The requested media file is unavailable on disk.', 'wp-mem' ),
+						array( 'status' => 404 )
+					);
+				}
+				if ( $payload['sizeBytes'] > $max_inline ) {
+					return new WP_Error(
+						'wp_mem_mcp_file_too_large',
+						__( 'Attachment exceeds the 5 MB inline MCP byte transfer limit.', 'wp-mem' ),
+						array( 'status' => 413 )
+					);
+				}
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Reads verified private local attachment bytes for inline MCP retrieval.
+				$raw_bytes = file_get_contents( $file );
+				if ( false === $raw_bytes ) {
+					return new WP_Error(
+						'wp_mem_mcp_media_unavailable',
+						__( 'Could not read attachment bytes.', 'wp-mem' ),
+						array( 'status' => 500 )
+					);
+				}
+				// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_encode -- Encodes binary attachment bytes for JSON-safe MCP response transport.
+				$content_base64   = base64_encode( $raw_bytes );
+				$content_included = true;
+			}
+
+			return array_merge(
+				$payload,
+				array(
+					'contentDisposition' => $disposition,
+					'canPreviewPdf'      => $can_preview,
+					'storageProtected'   => ! empty( $storage_stat['protected'] ),
+					'contentIncluded'    => $content_included,
+					'contentBase64'      => $content_base64,
+				)
+			);
+		},
+		static function ( array $input ): bool {
+			$att_id   = absint( $input['attachmentId'] ?? 0 );
+			$att_post = $att_id > 0 ? get_post( $att_id ) : null;
+			if ( ! ( $att_post instanceof WP_Post ) || 'attachment' !== $att_post->post_type ) {
+				return false;
+			}
+			$document = null;
+			if ( isset( $input['pageId'] ) ) {
+				$document = wp_mem_document_get_page( absint( $input['pageId'] ) );
+				if ( null === $document || ! wp_mem_document_can_read( $document ) ) {
+					return false;
+				}
+			}
+			return function_exists( 'wp_mem_media_can_view_in_document' )
+				? wp_mem_media_can_view_in_document( $att_post, $document )
+				: wp_mem_mcp_content_can_access_attachment( $att_post );
+		},
+		array_merge(
+			$attachment_schema['properties'],
+			array(
+				'contentDisposition' => wp_mem_mcp_string( 'Safe Content-Disposition header value for downloading this file.' ),
+				'canPreviewPdf'      => array( 'type' => 'boolean', 'description' => 'Whether this attachment is a validated PDF eligible for safe inline preview.' ),
+				'storageProtected'   => array( 'type' => 'boolean', 'description' => 'Whether protected private media storage outside the webroot is active on this host.' ),
+				'contentIncluded'    => array( 'type' => 'boolean', 'description' => 'Whether contentBase64 contains the attachment bytes.' ),
+				'contentBase64'      => wp_mem_mcp_string( 'Base64-encoded file bytes when includeContentBase64 is true, otherwise empty.' ),
+			)
 		)
 	);
 

@@ -24,10 +24,14 @@ function wp_mem_mcp_transfer_non_negative_int( string $description ): array {
 function wp_mem_mcp_transfer_warning_schema(): array {
 	return wp_mem_mcp_object(
 		array(
-			'code'    => wp_mem_mcp_string( 'Machine-readable warning code (e.g. unsafe_path, unsupported_file, missing_target, upload_permission_denied).' ),
-			'path'    => wp_mem_mcp_string( 'Archive entry path associated with the warning.' ),
-			'message' => wp_mem_mcp_string( 'Human-readable warning explanation.' ),
-			'target'  => wp_mem_mcp_string( 'Unresolved relative target path when code is missing_target.' ),
+			'code'         => wp_mem_mcp_string( 'Machine-readable warning code (e.g. unsafe_path, unsupported_file, missing_target, ambiguous_parent, unsupported_parent, missing_parent, ambiguous_database_row, unmatched_database_row, upload_permission_denied, unsupported_markdown, unsafe_url, value_not_preserved).' ),
+			'path'         => wp_mem_mcp_string( 'Archive entry path associated with the warning.' ),
+			'row'          => wp_mem_mcp_id( '1-based CSV row number when warning applies to a CSV cell.' ),
+			'column'       => wp_mem_mcp_string( 'CSV column header name when warning applies to a CSV cell.' ),
+			'value'        => wp_mem_mcp_string( 'Original raw cell value when warning applies to a CSV cell.' ),
+			'expectedType' => wp_mem_mcp_string( 'Target column field type when warning applies to a CSV cell.' ),
+			'message'      => wp_mem_mcp_string( 'Human-readable warning explanation.' ),
+			'target'       => wp_mem_mcp_string( 'Unresolved relative target path when code is missing_target.' ),
 		),
 		array( 'code', 'message' )
 	);
@@ -217,7 +221,7 @@ function wp_mem_mcp_transfer_prepare_upload( array $input ) {
 		);
 	}
 
-	// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_decode
+	// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_decode -- Decodes caller-supplied import file or ZIP payload for MCP transfer.
 	$bytes = base64_decode( $clean_b64, true );
 	if ( false === $bytes ) {
 		return new WP_Error(
@@ -350,7 +354,7 @@ function wp_mem_mcp_transfer_dispatch_upload( string $path, array $prepared, arr
 	);
 
 	try {
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Buffers decoded import bytes in a wp_tempnam() local temp file for transfer validation.
 		$written = file_put_contents( $tmp, (string) $prepared['bytes'] );
 		if ( false === $written || $written !== strlen( (string) $prepared['bytes'] ) ) {
 			return new WP_Error(
@@ -402,6 +406,7 @@ function wp_mem_mcp_transfer_can_import_target( array $input ): bool {
 		if (
 			! ( $parent instanceof WP_Post ) ||
 			'page' !== $parent->post_type ||
+			(int) get_post_meta( $parent->ID, '_wp_mem_db', true ) > 0 ||
 			in_array( $parent->post_status, array( 'trash', 'auto-draft', 'inherit' ), true ) ||
 			! current_user_can( 'edit_post', $parent->ID )
 		) {
@@ -420,7 +425,7 @@ function wp_mem_mcp_transfer_preview_import( array $input ) {
 		return $prepared;
 	}
 
-	$csv_checked = null;
+	$extra = array();
 	if ( isset( $input['columnTypes'] ) && is_array( $input['columnTypes'] ) && ! empty( $input['columnTypes'] ) ) {
 		if ( 'csv' !== $prepared['kind'] ) {
 			return new WP_Error(
@@ -433,37 +438,10 @@ function wp_mem_mcp_transfer_preview_import( array $input ) {
 		if ( is_wp_error( $csv_checked ) ) {
 			return $csv_checked;
 		}
+		$extra['columnTypes'] = $csv_checked['effective'];
 	}
 
-	$result = wp_mem_mcp_transfer_dispatch_upload( '/transfer/preview', $prepared );
-	if ( is_wp_error( $result ) || ! is_array( $result ) ) {
-		return $result;
-	}
-
-	if ( is_array( $csv_checked ) ) {
-		$errors = array();
-		foreach ( $csv_checked['rows'] as $idx => $row ) {
-			$row_number = $idx + 2;
-			foreach ( $csv_checked['headers'] as $col ) {
-				$raw  = isset( $row[ $col ] ) ? (string) $row[ $col ] : '';
-				$type = $csv_checked['effective'][ $col ] ?? 'text';
-				$res  = wp_mem_transfer_convert_csv_cell( $raw, $type );
-				if ( ! $res['ok'] ) {
-					$errors[] = array(
-						'row'          => $row_number,
-						'column'       => $col,
-						'value'        => sanitize_text_field( $raw ),
-						'expectedType' => $type,
-						'message'      => $res['message'],
-					);
-				}
-			}
-		}
-		$result['columnTypes'] = $csv_checked['effective'];
-		$result['errors']      = $errors;
-	}
-
-	return $result;
+	return wp_mem_mcp_transfer_dispatch_upload( '/transfer/preview', $prepared, $extra );
 }
 
 /**
@@ -494,7 +472,7 @@ function wp_mem_mcp_transfer_import_content( array $input ) {
 	}
 
 	if ( isset( $input['title'] ) && is_string( $input['title'] ) && '' !== trim( $input['title'] ) ) {
-		$extra['title'] = sanitize_text_field( $input['title'] );
+		$extra['title'] = trim( wp_mem_transfer_sanitize_literal_text( $input['title'], false ) );
 	}
 
 	if ( isset( $input['columnTypes'] ) && is_array( $input['columnTypes'] ) && ! empty( $input['columnTypes'] ) ) {
@@ -707,6 +685,7 @@ wp_mem_mcp_register(
 		),
 		'totalRows'      => wp_mem_mcp_transfer_non_negative_int( 'Total data row count in the CSV.' ),
 		'errors'         => wp_mem_mcp_list( wp_mem_mcp_transfer_csv_error_schema() ),
+		'errorCount'     => wp_mem_mcp_transfer_non_negative_int( 'Total count of CSV cell conversion errors.' ),
 		'pages'          => wp_mem_mcp_list(
 			wp_mem_mcp_object(
 				array(
@@ -744,6 +723,7 @@ wp_mem_mcp_register(
 			)
 		),
 		'warnings'       => wp_mem_mcp_list( wp_mem_mcp_transfer_warning_schema() ),
+		'warningCount'   => wp_mem_mcp_transfer_non_negative_int( 'Total count of non-blocking preview warnings.' ),
 		'canUploadFiles' => array(
 			'type'        => 'boolean',
 			'description' => 'Whether the current user can upload ZIP media attachments.',
@@ -756,7 +736,7 @@ wp_mem_mcp_register(
 	'import-content',
 	array( 70, 71, 72 ),
 	'Import a file or Notion ZIP into the workspace',
-	'Import a Notion ZIP archive (preserving page hierarchy, CSV databases, verified attachments and rewritten internal links), Markdown file, plain-text file, or typed CSV database. New pages default to draft (or private for publishers), never public. Returns created IDs, accepted/rejected CSV rows, errors and warnings.',
+	trim( 'Import a Notion ZIP archive (preserving page hierarchy, CSV databases, verified attachments and rewritten internal links), Markdown file, plain-text file, or typed CSV database. New pages default to draft (or private for publishers), never public. Returns created IDs, accepted/rejected CSV rows, errors and warnings. ' . wp_mem_media_upload_warning() ),
 	'write',
 	array(
 		'filename'      => wp_mem_mcp_string( 'Plain filename with supported extension (.zip, .md, .markdown, .txt, .text, .csv). Path separators and URLs are rejected.' ),
@@ -783,10 +763,12 @@ wp_mem_mcp_register(
 		),
 		'database'      => wp_mem_mcp_object(
 			array(
-				'id'      => wp_mem_mcp_id( 'Created database ID.' ),
-				'title'   => wp_mem_mcp_string( 'Created database title.' ),
-				'columns' => wp_mem_mcp_list( wp_mem_mcp_string( 'Column header.' ) ),
-				'schema'  => wp_mem_mcp_transfer_column_types_schema( 'Persisted column type mapping.' ),
+				'id'           => wp_mem_mcp_id( 'Created database ID.' ),
+				'title'        => wp_mem_mcp_string( 'Created database title.' ),
+				'columns'      => wp_mem_mcp_list( wp_mem_mcp_string( 'Column header.' ) ),
+				'schema'       => wp_mem_mcp_transfer_column_types_schema( 'Persisted column type mapping.' ),
+				'titleColumn'  => wp_mem_mcp_string( 'Source CSV column header mapped to record titles.' ),
+				'titleFieldId' => wp_mem_mcp_string( 'Schema field ID mapped to the typed title column, or empty string when stored only in post_title.' ),
 			),
 			array( 'id', 'title', 'columns', 'schema' )
 		),
@@ -809,6 +791,7 @@ wp_mem_mcp_register(
 			)
 		),
 		'errors'        => wp_mem_mcp_list( wp_mem_mcp_transfer_csv_error_schema() ),
+		'errorCount'    => wp_mem_mcp_transfer_non_negative_int( 'Total count of CSV cell conversion errors.' ),
 		'pages'         => wp_mem_mcp_list(
 			wp_mem_mcp_object(
 				array(
@@ -846,6 +829,7 @@ wp_mem_mcp_register(
 			)
 		),
 		'warnings'      => wp_mem_mcp_list( wp_mem_mcp_transfer_warning_schema() ),
+		'warningCount'  => wp_mem_mcp_transfer_non_negative_int( 'Total count of non-blocking import warnings.' ),
 	)
 );
 

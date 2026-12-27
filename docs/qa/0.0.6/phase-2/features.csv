@@ -1,0 +1,74 @@
+﻿Issue,Feature,wp-mem acceptance,Explicit Notion comparison,Failed checks,Partial checks,Issue URL
+#4,Create a page inside a collection,Pass,No explicit comparison,,,https://github.com/WEELO-Factory/wp-mem/issues/4
+#5,"Headings, lists, checklists, toggles, quotes, dividers and callouts",Pass,No explicit comparison,,,https://github.com/WEELO-Factory/wp-mem/issues/5
+#6,"Inline text styles, links and code",Pass,Partial,,,https://github.com/WEELO-Factory/wp-mem/issues/6
+#7,Insert blocks with a slash menu,Pass,Matches,,,https://github.com/WEELO-Factory/wp-mem/issues/7
+#8,Type Markdown to format a block,Pass,Close,,,https://github.com/WEELO-Factory/wp-mem/issues/8
+#9,Actions on individual blocks,Pass,Partial,,,https://github.com/WEELO-Factory/wp-mem/issues/9
+#10,Convert one block type to another,Pass,Partial,,,https://github.com/WEELO-Factory/wp-mem/issues/10
+#11,Drag blocks into a new order,Pass,Partial,,,https://github.com/WEELO-Factory/wp-mem/issues/11
+#12,Select several blocks together,Pass,Partial,,,https://github.com/WEELO-Factory/wp-mem/issues/12
+#13,Formatted code snippets,Pass,Partial,,,https://github.com/WEELO-Factory/wp-mem/issues/13
+#14,Simple grids inside documents,Pass,Partial,,,https://github.com/WEELO-Factory/wp-mem/issues/14
+#15,Attach files to pages,Pass,Partial,,,https://github.com/WEELO-Factory/wp-mem/issues/15
+#16,"Display images, files, audio and video in the page",Pass,Partial,,,https://github.com/WEELO-Factory/wp-mem/issues/16
+#17,Keyboard navigation and editing commands,Pass,Partial,,,https://github.com/WEELO-Factory/wp-mem/issues/17
+#18,High-contrast reading and editing,Pass,No explicit comparison,,,https://github.com/WEELO-Factory/wp-mem/issues/18
+#19,Reusable page templates,Pass,Close,,,https://github.com/WEELO-Factory/wp-mem/issues/19
+#20,"Create, organize and manage pages",Pass,Partial,,,https://github.com/WEELO-Factory/wp-mem/issues/20
+#21,Nest pages under one another,Pass,Matches,,,https://github.com/WEELO-Factory/wp-mem/issues/21
+#22,Move a page to a new parent,Pass,Partial,,,https://github.com/WEELO-Factory/wp-mem/issues/22
+#23,Make a copy of a page,Pass,No explicit comparison,,,https://github.com/WEELO-Factory/wp-mem/issues/23
+#24,Links between pages,Pass,Matches,,,https://github.com/WEELO-Factory/wp-mem/issues/24
+#25,Standalone page references in a document,Pass,Partial,,,https://github.com/WEELO-Factory/wp-mem/issues/25
+#26,Backlinks to pages that cite the current page,Pass,No explicit comparison,,,https://github.com/WEELO-Factory/wp-mem/issues/26
+#27,Copy a link to a specific block,Fail,No explicit comparison,#27.2,,https://github.com/WEELO-Factory/wp-mem/issues/27
+#28,Show the path to parent pages,Pass,Matches,,,https://github.com/WEELO-Factory/wp-mem/issues/28
+#29,A sidebar for browsing pages,Pass,No explicit comparison,,,https://github.com/WEELO-Factory/wp-mem/issues/29
+#30,Separate personal and shared areas in the sidebar,Pass,No explicit comparison,,,https://github.com/WEELO-Factory/wp-mem/issues/30
+#31,Pin frequently used pages,Pass,No explicit comparison,,,https://github.com/WEELO-Factory/wp-mem/issues/31
+#32,Reopen recently visited pages,Pass,No explicit comparison,,,https://github.com/WEELO-Factory/wp-mem/issues/32
+#33,Capture a note or task immediately,Pass,No explicit comparison,,,https://github.com/WEELO-Factory/wp-mem/issues/33
+#34,Find text in the current document,Fail,No explicit comparison,#34.2,,https://github.com/WEELO-Factory/wp-mem/issues/34
+#35,Search across the workspace,Fail,No explicit comparison,#35.1,,https://github.com/WEELO-Factory/wp-mem/issues/35
+#36,"Narrow search by person, date or content type",Pass,No explicit comparison,,,https://github.com/WEELO-Factory/wp-mem/issues/36
+#37,Jump to a page from the keyboard,Pass,Matches,,,https://github.com/WEELO-Factory/wp-mem/issues/37
+#38,A shared wiki for team knowledge,Pass,No explicit comparison,,,https://github.com/WEELO-Factory/wp-mem/issues/38
+#39,In-product help and documentation,Pass,Partial,,,https://github.com/WEELO-Factory/wp-mem/issues/39
+#40,Store records as pages in a database,Pass,No explicit comparison,,,https://github.com/WEELO-Factory/wp-mem/issues/40
+#41,Typed fields and automatic metadata,Fail,No explicit comparison,#41.1,,https://github.com/WEELO-Factory/wp-mem/issues/41
+#42,Open a database as its own page,Fail,No explicit comparison,#42.2,,https://github.com/WEELO-Factory/wp-mem/issues/42
+#43,Place a database inside a document,Pass,No explicit comparison,,,https://github.com/WEELO-Factory/wp-mem/issues/43
+#44,Show a linked view of an existing database,Pass,No explicit comparison,,,https://github.com/WEELO-Factory/wp-mem/issues/44
+#45,View records in an editable table,Pass,No explicit comparison,,,https://github.com/WEELO-Factory/wp-mem/issues/45
+#46,Compact list of records,Pass,No explicit comparison,,,https://github.com/WEELO-Factory/wp-mem/issues/46
+#47,Kanban board grouped by status,Pass,No explicit comparison,,,https://github.com/WEELO-Factory/wp-mem/issues/47
+#48,Plot dated records on a calendar,Pass,No explicit comparison,,,https://github.com/WEELO-Factory/wp-mem/issues/48
+#49,"Save view layouts, sorting and grouping",Pass,No explicit comparison,,,https://github.com/WEELO-Factory/wp-mem/issues/49
+#50,Filter operators for database fields,Pass,No explicit comparison,,,https://github.com/WEELO-Factory/wp-mem/issues/50
+#51,Apply common filters in one click,Pass,No explicit comparison,,,https://github.com/WEELO-Factory/wp-mem/issues/51
+#52,Choose the fields shown in each view,Pass,No explicit comparison,,,https://github.com/WEELO-Factory/wp-mem/issues/52
+#53,Find a record within one database,Pass,No explicit comparison,,,https://github.com/WEELO-Factory/wp-mem/issues/53
+#54,Link records across databases,Partial,No explicit comparison,,#54.2,https://github.com/WEELO-Factory/wp-mem/issues/54
+#55,Show a relationship from both ends,Pass,No explicit comparison,,,https://github.com/WEELO-Factory/wp-mem/issues/55
+#56,Templates for recurring database entries,Pass,No explicit comparison,,,https://github.com/WEELO-Factory/wp-mem/issues/56
+#57,Use a template for a new record’s page,Pass,No explicit comparison,,,https://github.com/WEELO-Factory/wp-mem/issues/57
+#58,Optimize loading for large database views,Pass,No explicit comparison,,,https://github.com/WEELO-Factory/wp-mem/issues/58
+#59,Share a page through a permission-aware link,Pass,No explicit comparison,,,https://github.com/WEELO-Factory/wp-mem/issues/59
+#60,Invite an outside collaborator to one page,Pass,No explicit comparison,,,https://github.com/WEELO-Factory/wp-mem/issues/60
+#61,Edit the same page together in real time,Pass,No explicit comparison,,,https://github.com/WEELO-Factory/wp-mem/issues/61
+#62,Show other editors’ presence on the page,Fail,No explicit comparison,#62.1,#62.2,https://github.com/WEELO-Factory/wp-mem/issues/62
+#63,Discuss a page in comments,Pass,Partial,,,https://github.com/WEELO-Factory/wp-mem/issues/63
+#64,Attach comments to selected text,Fail,Falls short,#64.2,,https://github.com/WEELO-Factory/wp-mem/issues/64
+#65,Resolve and reopen discussion threads,Pass,Partial,,,https://github.com/WEELO-Factory/wp-mem/issues/65
+#66,"Mention people, pages and dates in text",Pass,No explicit comparison,,,https://github.com/WEELO-Factory/wp-mem/issues/66
+#67,Notify people about mentions and replies,Fail,No explicit comparison,#67.2,,https://github.com/WEELO-Factory/wp-mem/issues/67
+#68,One inbox for updates,Pass,No explicit comparison,,,https://github.com/WEELO-Factory/wp-mem/issues/68
+#69,Deliver important alerts by email,Partial,Pending,,#69.1,https://github.com/WEELO-Factory/wp-mem/issues/69
+#70,Bring in a ZIP archive,Fail,No explicit comparison,"#70.1, #70.2",#70.3,https://github.com/WEELO-Factory/wp-mem/issues/70
+#71,Read Markdown and plain-text files,Pass,No explicit comparison,,,https://github.com/WEELO-Factory/wp-mem/issues/71
+#72,Turn CSV files into databases,Pass,No explicit comparison,,,https://github.com/WEELO-Factory/wp-mem/issues/72
+#73,Download individual pages in usable formats,Pass,No explicit comparison,,,https://github.com/WEELO-Factory/wp-mem/issues/73
+#74,Download a database or view as CSV,Pass,No explicit comparison,,,https://github.com/WEELO-Factory/wp-mem/issues/74
+#75,Recover deleted pages from the trash,Pass,Partial,,,https://github.com/WEELO-Factory/wp-mem/issues/75
+#76,Inspect and restore earlier page revisions,Pass,Partial,,,https://github.com/WEELO-Factory/wp-mem/issues/76

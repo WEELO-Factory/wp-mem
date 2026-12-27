@@ -1,11 +1,14 @@
 import { canViewPage } from './20.mjs';
 
-export function searchLinkTargets({ pages, query = '', viewer } = {}) {
+export function searchLinkTargets({ pages, query = '', viewer, limit = null, excludePageId = null } = {}) {
     const pageList = Array.isArray(pages) ? pages : [];
     const normalizedQuery = typeof query === 'string' ? query.trim().toLowerCase() : '';
 
-    return pageList
+    const filtered = pageList
         .filter((page) => {
+            if (excludePageId != null && page?.id === excludePageId) {
+                return false;
+            }
             if (!canViewPage(page, viewer)) {
                 return false;
             }
@@ -23,6 +26,12 @@ export function searchLinkTargets({ pages, query = '', viewer } = {}) {
             path: page.path,
             status: page.status,
         }));
+
+    if (Number.isInteger(limit) && limit > 0) {
+        return filtered.slice(0, limit);
+    }
+
+    return filtered;
 }
 
 function sliceSegment(segment, from, to) {

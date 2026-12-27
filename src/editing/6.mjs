@@ -1,5 +1,17 @@
+import { isSafeColorValue } from '../admin/document.mjs';
+
 const SUPPORTED_MARKS = new Set(['bold', 'italic', 'highlight', 'link', 'code']);
 const SAFE_LINK_PROTOCOLS = new Set(['http:', 'https:', 'mailto:', 'tel:']);
+const PALETTE_SLUG_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+
+function isSafeHighlightColor(value) {
+    if (typeof value !== 'string' || !value.trim()) return false;
+    return isSafeColorValue(value.trim());
+}
+
+function isSafePaletteSlug(value) {
+    return typeof value === 'string' && PALETTE_SLUG_RE.test(value.trim());
+}
 
 const MARK_ORDER = {
     link: 1,
@@ -82,10 +94,32 @@ function openingTag(mark) {
             return '<strong>';
         case 'italic':
             return '<em>';
-        case 'highlight':
-            return mark.color
-                ? `<mark data-color="${escapeAttr(mark.color)}">`
-                : '<mark>';
+        case 'highlight': {
+            const attrs = [];
+            const classes = [];
+            const styles = [];
+            if (mark.textColorSlug) {
+                classes.push('has-inline-color', `has-${mark.textColorSlug}-color`);
+            }
+            if (mark.backgroundColor) {
+                styles.push(`background-color:${mark.backgroundColor}`);
+            } else if (mark.textColor || mark.textColorSlug) {
+                styles.push('background-color:rgba(0, 0, 0, 0)');
+            }
+            if (mark.textColor) {
+                styles.push(`color:${mark.textColor}`);
+            }
+            if (classes.length) {
+                attrs.push(`class="${escapeAttr(classes.join(' '))}"`);
+            }
+            if (styles.length) {
+                attrs.push(`style="${escapeAttr(styles.join(';'))}"`);
+            }
+            if (mark.color) {
+                attrs.push(`data-color="${escapeAttr(mark.color)}"`);
+            }
+            return attrs.length ? `<mark ${attrs.join(' ')}>` : '<mark>';
+        }
         case 'link':
             return `<a href="${escapeAttr(mark.href)}">`;
         case 'code':
@@ -151,8 +185,11 @@ function normalizeMark(op) {
         start: op.start,
         end: op.end,
     };
-    if (op.type === 'highlight' && op.color !== undefined) {
-        base.color = op.color;
+    if (op.type === 'highlight') {
+        if (op.color !== undefined) base.color = op.color.trim();
+        if (op.backgroundColor !== undefined) base.backgroundColor = op.backgroundColor.trim();
+        if (op.textColor !== undefined) base.textColor = op.textColor.trim();
+        if (op.textColorSlug !== undefined) base.textColorSlug = op.textColorSlug.trim();
     }
     if (op.type === 'link') {
         base.href = op.href.trim();
@@ -215,6 +252,45 @@ export function applyInlineFormats({ text = '', marks = [], operations = [] } = 
                 html: renderInlineHtml(text, existingMarks),
                 marks: existingMarks,
             };
+        }
+
+        if (op.type === 'highlight') {
+            if (op.color !== undefined && !isSafeHighlightColor(op.color)) {
+                return {
+                    ok: false,
+                    error: 'invalid_color',
+                    text,
+                    html: renderInlineHtml(text, existingMarks),
+                    marks: existingMarks,
+                };
+            }
+            if (op.backgroundColor !== undefined && !isSafeHighlightColor(op.backgroundColor)) {
+                return {
+                    ok: false,
+                    error: 'invalid_color',
+                    text,
+                    html: renderInlineHtml(text, existingMarks),
+                    marks: existingMarks,
+                };
+            }
+            if (op.textColor !== undefined && !isSafeHighlightColor(op.textColor)) {
+                return {
+                    ok: false,
+                    error: 'invalid_color',
+                    text,
+                    html: renderInlineHtml(text, existingMarks),
+                    marks: existingMarks,
+                };
+            }
+            if (op.textColorSlug !== undefined && !isSafePaletteSlug(op.textColorSlug)) {
+                return {
+                    ok: false,
+                    error: 'invalid_color',
+                    text,
+                    html: renderInlineHtml(text, existingMarks),
+                    marks: existingMarks,
+                };
+            }
         }
 
         const normalized = normalizeMark(op);
@@ -307,6 +383,27 @@ export function parseInlineParagraph({ html = '' } = {}) {
             mark = { type: 'highlight', start: text.length, end: text.length };
             if (attrs['data-color']) {
                 mark.color = attrs['data-color'];
+            }
+            if (attrs.style) {
+                for (const decl of attrs.style.split(';')) {
+                    const colon = decl.indexOf(':');
+                    if (colon === -1) continue;
+                    const prop = decl.slice(0, colon).trim().toLowerCase();
+                    const val = decl.slice(colon + 1).trim();
+                    if (prop === 'background-color' && val !== 'rgba(0, 0, 0, 0)' && isSafeHighlightColor(val)) {
+                        mark.backgroundColor = val;
+                    } else if (prop === 'color' && isSafeHighlightColor(val)) {
+                        mark.textColor = val;
+                    }
+                }
+            }
+            if (attrs.class) {
+                for (const cls of attrs.class.split(/\s+/)) {
+                    const m = cls.match(/^has-([a-z0-9-]+)-color$/);
+                    if (m && cls !== 'has-inline-color' && cls !== 'has-text-color') {
+                        mark.textColorSlug = m[1];
+                    }
+                }
             }
         } else if (tag === 'a') {
             mark = { type: 'link', start: text.length, end: text.length, href: attrs.href ?? '' };

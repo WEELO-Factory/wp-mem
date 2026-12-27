@@ -16,7 +16,7 @@ async function createView(site, dbId, payload) {
 }
 
 async function insertWorkspaceDatabaseBlock(page, canvas, { dbTitle, viewLabel } = {}) {
-    const inserterToggle = page.getByRole('button', { name: /Block Inserter/i });
+    const inserterToggle = page.getByRole('button', { name: 'Block Inserter', exact: true });
     if ((await inserterToggle.getAttribute('aria-pressed')) !== 'true') {
         await inserterToggle.click();
     }
@@ -280,6 +280,222 @@ test('#41 enforces allowed typed options and protects against stale edits withou
     expect(record.id).toBeGreaterThan(0);
 });
 
+test('#41 shows accessible feedback for unsupported tags across Enter and Tab and allows correction', async ({
+    page,
+    site,
+}) => {
+    const db = await createDatabase(site, { title: 'Types' });
+    const record = await createRecord(site, db.id, {
+        title: 'Brief',
+        fields: {
+            status: 'To do',
+            tags: ['Docs'],
+            priority: 3,
+            notes: 'Scope',
+            owner: 2,
+            due_date: '2028-02-29',
+        },
+    });
+
+    await site.open(page, `read/${record.id}`);
+    await page.getByRole('button', { name: 'Edit Tags for Brief', exact: true }).click();
+    const field = page.locator('.wm-property');
+    const tags = field.getByLabel('Tags', { exact: true });
+    const save = field.getByRole('button', { name: 'Save', exact: true });
+
+    // Typing an unsupported tag and pressing Enter shows visible, accessible feedback and blocks Save.
+    await tags.fill('UnsupportedTag');
+    await tags.press('Enter');
+    await expect(save).toBeDisabled();
+    await expect(field.locator('.components-form-token-field__token.is-error')).toContainText('UnsupportedTag');
+    await expect(field).toContainText(
+        /invalid|allowed|choose|unknown|select|unlisted|valid |not a |not an |does not|isn.t|can.t/i
+    );
+    await expect(field).toContainText('UnsupportedTag');
+    await expect(field).toContainText('Design, Engineering, Docs, Urgent');
+    await expect(tags).toHaveAttribute('aria-invalid', 'true');
+    const describedBy = await tags.getAttribute('aria-describedby');
+    expect(describedBy).toBeTruthy();
+    const describedText = await page.evaluate((ids) =>
+        ids
+            .split(/\s+/)
+            .map((id) => document.getElementById(id)?.textContent || '')
+            .join(' '),
+        describedBy
+    );
+    expect(describedText).toContain('UnsupportedTag');
+
+    // Tabbing away must preserve the unsupported tag feedback instead of silently discarding it.
+    await tags.press('Tab');
+    await expect(field).toContainText(
+        /invalid|allowed|choose|unknown|select|unlisted|valid |not a |not an |does not|isn.t|can.t/i
+    );
+    await expect(field).toContainText('UnsupportedTag');
+    await expect(field.locator('.components-form-token-field__token.is-error')).toContainText('UnsupportedTag');
+    await expect(tags).toHaveAttribute('aria-invalid', 'true');
+    await expect(save).toBeDisabled();
+
+    // Cancelling leaves the saved record untouched.
+    await field.getByRole('button', { name: 'Cancel', exact: true }).click();
+    await expect(field).toBeHidden();
+    await expect(page.getByRole('button', { name: 'Edit Tags for Brief', exact: true })).toHaveText('Docs');
+    const unchanged = (await site.api('GET', `/wp-mem/v1/databases/${db.id}/records/${record.id}`)).record;
+    expect(unchanged.fields.tags).toEqual(['Docs']);
+    expect(unchanged.revision).toBe(record.revision);
+
+    // Reopen, reproduce Enter + Tab, remove the invalid tag, add a valid tag, and save.
+    await page.getByRole('button', { name: 'Edit Tags for Brief', exact: true }).click();
+    await tags.fill('UnsupportedTag');
+    await tags.press('Enter');
+    await tags.press('Tab');
+    await expect(save).toBeDisabled();
+    await field.locator('.components-form-token-field__token.is-error button').click();
+    await expect(field.locator('.components-form-token-field__token.is-error')).toHaveCount(0);
+    await expect(tags).not.toHaveAttribute('aria-invalid', 'true');
+    await tags.fill('Engineering');
+    await tags.press('Enter');
+    await expect(save).toBeEnabled();
+    await save.click();
+    await expect(field).toBeHidden();
+    await expect(page.getByRole('button', { name: 'Edit Tags for Brief', exact: true })).toHaveText(
+        'Docs, Engineering'
+    );
+    await page.reload();
+    await expect(page.getByRole('button', { name: 'Edit Tags for Brief', exact: true })).toHaveText(
+        'Docs, Engineering'
+    );
+
+    // Edit properties dialog also prevents saving invalid tags even when Title is valid.
+    await page.getByRole('button', { name: 'Edit properties', exact: true }).click();
+    const dialog = page.getByRole('dialog', { name: 'Edit properties' });
+    const modalTags = dialog.getByLabel('Tags', { exact: true });
+    const modalSave = dialog.getByRole('button', { name: 'Save', exact: true });
+    await expect(modalSave).toBeEnabled();
+    await modalTags.fill('BadModalTag');
+    await modalTags.press('Enter');
+    await expect(modalSave).toBeDisabled();
+    await expect(dialog).toContainText('BadModalTag');
+    await expect(modalTags).toHaveAttribute('aria-invalid', 'true');
+    await dialog.locator('.components-form-token-field__token.is-error button').click();
+    await modalTags.fill('Design');
+    await modalTags.press('Enter');
+    await expect(modalSave).toBeEnabled();
+    await modalSave.click();
+    await expect(dialog).toBeHidden();
+    await expect(page.getByRole('button', { name: 'Edit Tags for Brief', exact: true })).toHaveText(
+        'Docs, Engineering, Design'
+    );
+});
+
+test('#41 rejects invalid values across all six typed properties while preserving data, metadata and permissions', async ({
+    page,
+    site,
+}) => {
+    const db = await createDatabase(site, { title: 'Types' });
+    const path = `/wp-mem/v1/databases/${db.id}/records`;
+    const valid = {
+        status: 'To do',
+        tags: ['Docs'],
+        priority: 3,
+        notes: 'Scope',
+        owner: 2,
+        due_date: '2028-02-29',
+    };
+    const record = await createRecord(site, db.id, { title: 'Brief', fields: valid });
+    expect(record.fields).toMatchObject(valid);
+
+    await site.open(page, `read/${record.id}`);
+    for (const [key, value] of Object.entries({
+        status: 'Unlisted',
+        tags: ['Unlisted'],
+        priority: 'not numeric',
+        notes: { x: 'test' },
+        owner: 7777777,
+        due_date: '2027-02-29',
+    })) {
+        const result = await page.evaluate(
+            async ({ recordPath, revision, fieldKey, fieldValue }) => {
+                try {
+                    await window.wp.apiFetch({
+                        path: recordPath,
+                        method: 'PATCH',
+                        data: { revision, fields: { [fieldKey]: fieldValue } },
+                    });
+                    return { status: 200 };
+                } catch (e) {
+                    return { status: e.data?.status, code: e.code, message: e.message, errors: e.data?.errors };
+                }
+            },
+            { recordPath: `${path}/${record.id}`, fieldKey: key, fieldValue: value, revision: record.revision }
+        );
+        expect(result.status).toBeGreaterThanOrEqual(400);
+        expect(result.message).toBeTruthy();
+        expect(result.errors?.[key]).toBeTruthy();
+
+        const actual = (await site.api('GET', `${path}/${record.id}`)).record;
+        expect(actual.fields).toMatchObject(valid);
+        expect(actual.revision).toBe(record.revision);
+        expect(actual.creator).toEqual(record.creator);
+        expect(actual.createdAt).toBe(record.createdAt);
+        expect(actual.lastEditor).toEqual(record.lastEditor);
+        expect(actual.modifiedAt).toBe(record.modifiedAt);
+    }
+
+    // A read-only subscriber sees the record values but gets no edit controls and is denied on write.
+    const readerPage = await site.login('reader');
+    await site.open(readerPage, `read/${record.id}`);
+    await expect(readerPage.locator('#wm-content')).toContainText('Docs');
+    await expect(readerPage.locator('#wm-content')).toContainText('Scope');
+    await expect(readerPage.getByRole('button', { name: 'Edit Tags for Brief', exact: true })).toHaveCount(0);
+    await expect(readerPage.getByRole('button', { name: 'Edit properties', exact: true })).toHaveCount(0);
+    const denied = await readerPage.evaluate(
+        async ({ recordPath, revision }) => {
+            try {
+                await window.wp.apiFetch({
+                    path: recordPath,
+                    method: 'PATCH',
+                    data: { revision, fields: { tags: ['Urgent'] } },
+                });
+                return { status: 200 };
+            } catch (e) {
+                return { status: e.data?.status };
+            }
+        },
+        { recordPath: `${path}/${record.id}`, revision: record.revision }
+    );
+    expect(denied.status).toBe(403);
+
+    // An editor gets feedback on Tab without Enter too, corrects to a valid tag, and updates last editor while keeping creator fixed.
+    const editorPage = await site.login('editor');
+    await site.open(editorPage, `read/${record.id}`);
+    await editorPage.getByRole('button', { name: 'Edit Tags for Brief', exact: true }).click();
+    const field = editorPage.locator('.wm-property');
+    const tags = field.getByLabel('Tags', { exact: true });
+    const save = field.getByRole('button', { name: 'Save', exact: true });
+    await tags.fill('UnsupportedTabTag');
+    await tags.press('Tab');
+    await expect(field).toContainText('UnsupportedTabTag');
+    await expect(save).toBeDisabled();
+    await field.locator('.components-form-token-field__token.is-error button').click();
+    await tags.fill('Urgent');
+    await tags.press('Enter');
+    await expect(save).toBeEnabled();
+    await save.click();
+    await expect(field).toBeHidden();
+
+    await expect(editorPage.getByRole('button', { name: 'Edit Tags for Brief', exact: true })).toHaveText(
+        'Docs, Urgent'
+    );
+    await expect(editorPage.locator('#wm-content')).toContainText('Created by admin · Last edited by editor');
+
+    const afterEdit = (await site.api('GET', `${path}/${record.id}`)).record;
+    expect(afterEdit.fields).toMatchObject({ ...valid, tags: ['Docs', 'Urgent'] });
+    expect(afterEdit.creator).toEqual(record.creator);
+    expect(afterEdit.createdAt).toBe(record.createdAt);
+    expect(afterEdit.lastEditor.name).toBe('editor');
+    expect(afterEdit.revision).toBeGreaterThan(record.revision);
+});
+
 // #42 — Open a database as its own page
 
 test('#42 creates a standalone database from the sidebar and opens it at its own workspace URL', async ({ page, site }) => {
@@ -339,10 +555,144 @@ test('#42 navigates from the Databases directory and sidebar saved-view menu to 
     // Jump directly to Bug Triage's Board view using the sidebar view shortcut menu.
     await page.locator('#wm-sidebar').getByRole('button', { name: 'Views for Bug Triage' }).click();
     await page.getByRole('menuitem', { name: 'Board', exact: true }).click();
-    await expect(page).toHaveURL(new RegExp(`#/database/${triageDb.id}$`));
+    await expect(page).toHaveURL(new RegExp(`#/database/${triageDb.id}/view_board$`));
     await expect(page.getByRole('heading', { name: 'Bug Triage', level: 1 })).toBeVisible();
+    await expect(page.getByLabel('Saved view', { exact: true })).toHaveValue('view_board');
     await expect(page.locator('.wm-board')).toBeVisible();
     await expect(page.getByRole('region', { name: 'Review', exact: true })).toContainText('Safari toolbar alignment');
+});
+
+test('#42 round-trips a private saved board URL across tabs, reloads, history, unauthorized viewers, and deleted views', async ({
+    page,
+    site,
+}) => {
+    const db = await createDatabase(site, { title: 'Release flow', visibility: 'workspace' });
+    await createRecord(site, db.id, {
+        title: 'Brief',
+        visibility: 'workspace',
+        fields: { status: 'To do', priority: 2, notes: 'Launch 2', due_date: '2026-12-10' },
+    });
+    await createRecord(site, db.id, {
+        title: 'Tasks',
+        visibility: 'workspace',
+        fields: { status: 'To do', priority: 1, notes: 'Launch 1', due_date: '2026-12-10' },
+    });
+    const privateBoard = await createView(site, db.id, {
+        name: 'Private board',
+        layout: 'board',
+        visibility: 'private',
+        groupBy: 'status',
+        sort: [{ field: 'priority', direction: 'desc' }],
+    });
+
+    const vault = await createDatabase(site, { title: 'Executive Vault', visibility: 'private' });
+    await createRecord(site, vault.id, {
+        title: 'Vault secret',
+        visibility: 'private',
+        fields: { status: 'To do' },
+    });
+
+    // Opening the database normally preserves the default route without a saved-view segment.
+    await site.open(page, `database/${db.id}`);
+    await expect(page).toHaveURL(new RegExp(`#/database/${db.id}$`));
+    await expect(page.locator('table.dataviews-view-table')).toBeVisible();
+    await expect(page.getByLabel('Saved view', { exact: true })).toHaveValue('view_table');
+
+    // Selecting the named private board updates the URL and renders sorted cards.
+    await page.getByLabel('Saved view', { exact: true }).selectOption(privateBoard.id);
+    await expect(page).toHaveURL(new RegExp(`#/database/${db.id}/${privateBoard.id}$`));
+    await expect(page.locator('.wm-board')).toContainText('Brief');
+    await expect(page.getByLabel('Saved view', { exact: true })).toHaveValue(privateBoard.id);
+    const todoCards = page.getByRole('region', { name: 'To do', exact: true }).locator('[draggable="true"] button.is-link');
+    await expect(todoCards).toHaveText(['Brief', 'Tasks']);
+
+    // Copy link and open the copied URL in a fresh tab as the same user to verify the private board persists (QA #42.2).
+    await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+    await page.getByRole('button', { name: 'Database options' }).click();
+    await page.getByRole('menuitem', { name: 'Copy link', exact: true }).click();
+    await expect(page.locator('.wm-notifications')).toContainText('Link copied.');
+    const boardUrl = await page.evaluate(() => navigator.clipboard.readText());
+    expect(boardUrl).toBe(page.url());
+    const freshTab = await page.context().newPage();
+    await freshTab.goto(boardUrl);
+    await expect(freshTab.locator('.wm-board')).toContainText('Brief');
+    await expect(freshTab.getByLabel('Saved view', { exact: true })).toHaveValue(privateBoard.id);
+    await expect(freshTab).toHaveURL(new RegExp(`#/database/${db.id}/${privateBoard.id}$`));
+
+    // Reloading the fresh tab also preserves the private board view.
+    await freshTab.reload();
+    await expect(freshTab.locator('.wm-board')).toContainText('Brief');
+    await expect(freshTab.getByLabel('Saved view', { exact: true })).toHaveValue(privateBoard.id);
+
+    // Browser history Back/Forward moves cleanly between views and the normal default route.
+    await page.getByLabel('Saved view', { exact: true }).selectOption('view_list');
+    await expect(page).toHaveURL(new RegExp(`#/database/${db.id}/view_list$`));
+    await expect(page.locator('.dataviews-view-list')).toContainText('Brief');
+
+    await page.goBack();
+    await expect(page).toHaveURL(new RegExp(`#/database/${db.id}/${privateBoard.id}$`));
+    await expect(page.locator('.wm-board')).toContainText('Brief');
+    await expect(page.getByLabel('Saved view', { exact: true })).toHaveValue(privateBoard.id);
+
+    await page.goBack();
+    await expect(page).toHaveURL(new RegExp(`#/database/${db.id}$`));
+    await expect(page.locator('table.dataviews-view-table')).toContainText('Brief');
+    await expect(page.getByLabel('Saved view', { exact: true })).toHaveValue('view_table');
+
+    await page.goForward();
+    await expect(page).toHaveURL(new RegExp(`#/database/${db.id}/${privateBoard.id}$`));
+    await expect(page.locator('.wm-board')).toContainText('Brief');
+    await expect(page.getByLabel('Saved view', { exact: true })).toHaveValue(privateBoard.id);
+
+    // Another reader who can read the database cannot open the copied private view link or see its config/records.
+    const reader = await site.login('reader');
+    await reader.goto(boardUrl);
+    await expect(reader.locator('#wm-sidebar')).toBeVisible();
+    await expect(reader.locator('#wm-content .components-notice.is-error')).toBeVisible();
+    await expect(reader.locator('.wm-board')).toHaveCount(0);
+    await expect(reader.locator('#wm-content')).not.toContainText('Private board');
+    await expect(reader.locator('#wm-content')).not.toContainText('Brief');
+
+    // Reader can recover cleanly to the shared default view without discovering the private view.
+    await reader.getByRole('button', { name: 'Open default view', exact: true }).click();
+    await expect(reader).toHaveURL(new RegExp(`#/database/${db.id}$`));
+    await expect(reader.locator('table.dataviews-view-table')).toContainText('Brief');
+    const readerViewLabels = await reader.getByLabel('Saved view', { exact: true }).locator('option').allTextContents();
+    expect(readerViewLabels).not.toContain('Private board');
+
+    // Reader opening a saved-view link to a private database gets denied with zero metadata or record leaks.
+    await site.open(reader, `database/${vault.id}/view_board`);
+    await expect(reader.locator('#wm-content .components-notice.is-error')).toBeVisible();
+    await expect(reader.locator('#wm-content')).not.toContainText('Executive Vault');
+    await expect(reader.locator('#wm-content')).not.toContainText('Vault secret');
+    await expect(reader.getByRole('button', { name: 'Open default view', exact: true })).toHaveCount(0);
+
+    // A logged-out visitor cannot access the copied view URL.
+    const visitor = await site.visitor();
+    await visitor.goto(boardUrl);
+    await expect(visitor).toHaveURL(/wp-login\.php/);
+    await expect(visitor.locator('body')).not.toContainText('Private board');
+    await expect(visitor.locator('body')).not.toContainText('Brief');
+
+    // Unknown saved view ID falls back safely to the default view and cleans the URL.
+    await site.open(page, `database/${db.id}/view_does_not_exist`);
+    await expect(page).toHaveURL(new RegExp(`#/database/${db.id}$`));
+    await expect(page.locator('table.dataviews-view-table')).toContainText('Brief');
+    await expect(page.getByLabel('Saved view', { exact: true })).toHaveValue('view_table');
+    await expect(page.locator('.wm-notifications')).toContainText(/unavailable/i);
+
+    // Malformed view segments fail closed to Home without crashing.
+    await site.open(page, `database/${db.id}/bad..view`);
+    await expect(page).toHaveURL(/#\/home$/);
+
+    // Deleting the private board while another tab holds its URL recovers cleanly on reload.
+    await site.api('DELETE', `/wp-mem/v1/databases/${db.id}/views/${privateBoard.id}`);
+    await freshTab.reload();
+    await expect(freshTab).toHaveURL(new RegExp(`#/database/${db.id}$`));
+    await expect(freshTab.locator('table.dataviews-view-table')).toContainText('Brief');
+    await expect(freshTab.getByLabel('Saved view', { exact: true })).toHaveValue('view_table');
+    await expect(freshTab.locator('.wm-notifications')).toContainText(/unavailable/i);
+    await freshTab.close();
 });
 
 // #43 — Place a database inside a document
@@ -425,6 +775,81 @@ test('#43 adds a record from an embedded database and removing the block leaves 
     await site.open(page, `database/${db.id}`);
     await expect(page.locator('.dataviews-view-table__row', { hasText: 'Header audit' })).toBeVisible();
     await expect(page.locator('.dataviews-view-table__row', { hasText: 'Footer contrast check' })).toBeVisible();
+});
+
+test('#43 honors embedded Rows per page, board layout and independent display settings across embeds without altering the source view', async ({ page, site }) => {
+    const db = await createDatabase(site, { title: 'Sprint Backlog' });
+    for (let i = 1; i <= 7; i += 1) {
+        await createRecord(site, db.id, {
+            title: `Backlog Task ${String(i).padStart(2, '0')}`,
+            visibility: 'workspace',
+            fields: { status: i <= 4 ? 'To do' : 'In progress', priority: i },
+        });
+    }
+    await createRecord(site, db.id, {
+        title: 'Private Task 08',
+        visibility: 'private',
+        fields: { status: 'Done', priority: 8 },
+    });
+
+    const docId = await site.createPage(
+        'Q4 Delivery Brief',
+        '<!-- wp:paragraph --><p>Opening brief paragraph.</p><!-- /wp:paragraph -->\n<!-- wp:paragraph --><p>Closing brief paragraph.</p><!-- /wp:paragraph -->'
+    );
+
+    // Insert first embed via Gutenberg and set Rows per page to 5 in the block inspector.
+    const canvas = await site.editor(page, docId);
+    await insertWorkspaceDatabaseBlock(page, canvas, { dbTitle: 'Sprint Backlog' });
+    const inspector = page.locator('.interface-complementary-area');
+    if (!(await inspector.isVisible())) {
+        await page.getByRole('button', { name: 'Settings', exact: true }).click();
+    }
+    const perPageInput = inspector.getByRole('spinbutton', { name: 'Rows per page' });
+    await expect(perPageInput).toBeVisible();
+    await perPageInput.fill('5');
+
+    // Insert a second independent embed configured with Board layout and 5 cards per lane.
+    await insertWorkspaceDatabaseBlock(page, canvas, { dbTitle: 'Sprint Backlog' });
+    await inspector.getByLabel('Layout', { exact: true }).selectOption('board');
+    await inspector.getByRole('spinbutton', { name: 'Rows per page' }).fill('5');
+    await saveEditor(page);
+
+    await site.open(page, `read/${docId}`);
+    await expect(page.locator('.wm-doc-body')).toContainText('Opening brief paragraph.');
+    await expect(page.locator('.wm-doc-body')).toContainText('Closing brief paragraph.');
+
+    const embeds = page.locator('.wm-embedded');
+    await expect(embeds).toHaveCount(2);
+
+    const pagedEmbed = embeds.nth(0);
+    const boardEmbed = embeds.nth(1);
+
+    // First embed shows 5 rows on page 1 and 3 remaining rows on page 2.
+    await expect(pagedEmbed.locator('tbody .dataviews-view-table__row')).toHaveCount(5);
+    await pagedEmbed.getByRole('button', { name: 'Next page' }).click();
+    await expect(pagedEmbed.locator('tbody .dataviews-view-table__row')).toHaveCount(3);
+    await expect(pagedEmbed).toContainText('Private Task 08');
+
+    // Second embed renders as a Kanban board independently of the first embed.
+    await expect(boardEmbed.locator('.wm-board')).toBeVisible();
+    await expect(boardEmbed.getByRole('region', { name: 'To do', exact: true })).toContainText('Backlog Task 01');
+    await expect(boardEmbed.getByRole('region', { name: 'In progress', exact: true })).toContainText('Backlog Task 05');
+
+    // Opening the source database retains its own default table view and page size (all 8 rows).
+    await site.open(page, `database/${db.id}`);
+    await expect(page.locator('tbody .dataviews-view-table__row')).toHaveCount(8);
+
+    // A read-only subscriber gets the same perPage=5 and board layout without private rows or mutation controls.
+    const readerPage = await site.login('reader');
+    await site.open(readerPage, `read/${docId}`);
+    const readerEmbeds = readerPage.locator('.wm-embedded');
+    await expect(readerEmbeds).toHaveCount(2);
+    await expect(readerEmbeds.nth(0).locator('tbody .dataviews-view-table__row')).toHaveCount(5);
+    await readerEmbeds.nth(0).getByRole('button', { name: 'Next page' }).click();
+    await expect(readerEmbeds.nth(0).locator('tbody .dataviews-view-table__row')).toHaveCount(2);
+    await expect(readerEmbeds.nth(0)).not.toContainText('Private Task 08');
+    await expect(readerEmbeds.nth(1).locator('.wm-board')).toBeVisible();
+    await expect(readerEmbeds.nth(1).locator('[draggable="true"]')).toHaveCount(0);
 });
 
 // #44 — Show a linked view of an existing database
@@ -536,6 +961,94 @@ test('#44 picks a linked saved view in Gutenberg and enforces viewer permissions
     await expect(readerEmbed.getByRole('button', { name: 'Edit Status for Fix login crash' })).toHaveCount(0);
 });
 
+test('#44 shows an unavailable state when a linked saved view is deleted while two pages are open and lets an editor replace it without dropping filters', async ({ page, site }) => {
+    const db = await createDatabase(site, { title: 'Work Tracker' });
+    await createRecord(site, db.id, { title: 'Active Item', fields: { status: 'In progress' } });
+    await createRecord(site, db.id, { title: 'Shipped Item', fields: { status: 'Done' } });
+
+    const activeView = await createView(site, db.id, {
+        name: 'Active Only',
+        layout: 'table',
+        visibility: 'shared',
+        filters: [{ field: 'status', op: 'neq', value: 'Done' }],
+    });
+    const doneView = await createView(site, db.id, {
+        name: 'Completed Only',
+        layout: 'table',
+        visibility: 'shared',
+        filters: [{ field: 'status', op: 'eq', value: 'Done' }],
+    });
+
+    const pageOneId = await site.createPage(
+        'Active Brief',
+        `<!-- wp:paragraph --><p>Page one intro.</p><!-- /wp:paragraph -->\n<!-- wp:wp-mem/database {"databaseId":${db.id},"viewId":"${activeView.id}"} /-->`
+    );
+    const pageTwoId = await site.createPage(
+        'Completed Brief',
+        `<!-- wp:paragraph --><p>Page two intro.</p><!-- /wp:paragraph -->\n<!-- wp:wp-mem/database {"databaseId":${db.id},"viewId":"${doneView.id}"} /-->`
+    );
+    const repeated = `<!-- wp:wp-mem/database {"databaseId":${db.id},"viewId":"${activeView.id}","layout":"list","perPage":3} /-->`;
+    const agentPageId = await site.createPage('Agent brief', repeated + '\n' + repeated);
+
+    const pageTwo = await page.context().newPage();
+    await site.open(page, `read/${pageOneId}`);
+    await site.open(pageTwo, `read/${pageTwoId}`);
+
+    await expect(page.locator('.wm-embedded')).toContainText('Active Item');
+    await expect(page.locator('.wm-embedded')).not.toContainText('Shipped Item');
+    await expect(pageTwo.locator('.wm-embedded')).toContainText('Shipped Item');
+    await expect(pageTwo.locator('.wm-embedded')).not.toContainText('Active Item');
+
+    // Delete the view referenced by Page 1 at the source while both pages are open.
+    await site.api('DELETE', `/wp-mem/v1/databases/${db.id}/views/${activeView.id}`);
+
+    // Reopening Page 1 must NOT silently fall back to the unfiltered table or leak excluded rows.
+    await page.reload();
+    const unavailable = page.locator('.wm-embedded-unavailable');
+    await expect(unavailable).toBeVisible();
+    await expect(unavailable).toContainText(/unavailable/i);
+    await expect(page.locator('#wm-content')).not.toContainText('Shipped Item');
+    await expect(page.locator('#wm-content')).not.toContainText('Active Item');
+    await expect(page.locator('.wm-doc-body')).toContainText('Page one intro.');
+
+    // Page 2's remaining linked embed stays intact with its own filter.
+    await pageTwo.reload();
+    await expect(pageTwo.locator('.wm-embedded')).toContainText('Shipped Item');
+    await expect(pageTwo.locator('.wm-embedded')).not.toContainText('Active Item');
+    await pageTwo.close();
+
+    // A read-only subscriber sees the unavailable state with zero rows and no replacement selector.
+    const readerPage = await site.login('reader');
+    await site.open(readerPage, `read/${pageOneId}`);
+    await expect(readerPage.locator('.wm-embedded-unavailable')).toBeVisible();
+    await expect(readerPage.locator('#wm-content')).not.toContainText('Shipped Item');
+    await expect(readerPage.locator('#wm-content')).not.toContainText('Active Item');
+    await expect(readerPage.getByLabel('Replacement saved view', { exact: true })).toHaveCount(0);
+    await expect(readerPage.getByRole('button', { name: 'Update linked view', exact: true })).toHaveCount(0);
+
+    // Authorized editor selects and saves Completed Only as the replacement view; surrounding copy stays intact.
+    await unavailable.getByLabel('Replacement saved view', { exact: true }).selectOption(doneView.id);
+    await unavailable.getByRole('button', { name: 'Update linked view', exact: true }).click();
+    await expect(page.locator('.wm-embedded-unavailable')).toHaveCount(0);
+    await expect(page.locator('.wm-embedded')).toContainText('Shipped Item');
+    await expect(page.locator('.wm-embedded')).not.toContainText('Active Item');
+
+    await page.reload();
+    await expect(page.locator('.wm-doc-body')).toContainText('Page one intro.');
+    await expect(page.locator('.wm-embedded')).toContainText('Shipped Item');
+    await expect(page.locator('.wm-embedded')).not.toContainText('Active Item');
+
+    // The agent uses document order, even when two blocks point at the same deleted view.
+    const result = await site.post('/wp-abilities/v1/abilities/wp-mem/embed-database/run', {
+        input: { pageId: agentPageId, databaseId: db.id, replaceEmbedIndex: 1, viewId: doneView.id },
+    });
+    expect(result.embed).toMatchObject({ embedIndex: 1, viewId: doneView.id, layout: 'list', perPage: 3 });
+    await site.open(page, `read/${agentPageId}`);
+    await expect(page.locator('.wm-embedded-unavailable')).toHaveCount(1);
+    await expect(page.locator('.wm-doc-body')).toContainText('Shipped Item');
+    await expect(page.locator('.wm-doc-body')).not.toContainText('Active Item');
+});
+
 // #45 — View records in an editable table
 
 test('#45 renders records in a DataViews table and persists inline cell edits across columns', async ({ page, site }) => {
@@ -633,6 +1146,269 @@ test('#45 cancels inline table edits cleanly, supports row actions, and renders 
     await expect(readerRow).toContainText('Initial plan');
     await expect(readerRow.getByRole('button', { name: /Edit Status for/i })).toHaveCount(0);
     await expect(readerRow.getByRole('button', { name: /Edit Notes for/i })).toHaveCount(0);
+});
+
+function createRequestBarrier() {
+    let markReached;
+    let releaseGate;
+    let released = false;
+    const reached = new Promise((resolve) => {
+        markReached = resolve;
+    });
+    const gate = new Promise((resolve) => {
+        releaseGate = resolve;
+    });
+    return {
+        reached,
+        release() {
+            if (released) return;
+            released = true;
+            releaseGate();
+        },
+        async hold(req) {
+            markReached(req);
+            await gate;
+        },
+    };
+}
+
+test('#45 clears numeric cells explicitly, commits on Enter, preserves Escape, and keeps consecutive edits intact under delayed responses', async ({ page, site }) => {
+    const db = await createDatabase(site, { title: 'Triage Grid' });
+    const alpha = await createRecord(site, db.id, {
+        title: 'Alpha ticket',
+        fields: { status: 'To do', priority: 5, notes: 'Initial note' },
+    });
+    const beta = await createRecord(site, db.id, {
+        title: 'Beta ticket',
+        fields: { status: 'To do', priority: 2, notes: 'Second row' },
+    });
+
+    await site.open(page, `database/${db.id}`);
+    await expect(page.getByRole('button', { name: 'Edit Priority for Alpha ticket' })).toHaveText('5');
+
+    // Clear Priority 5 and confirm the PATCH explicitly sends null and persists across reload.
+    const isPatch = (req) =>
+        req.method() === 'PATCH' || (req.headers()['x-http-method-override'] || '').toUpperCase() === 'PATCH';
+    const isRecordPatch = (req, recordId) =>
+        isPatch(req) && decodeURIComponent(req.url()).includes(`/records/${recordId}`);
+    const databaseGetPattern = new RegExp(`/wp-mem/v1/databases/${db.id}(?:$|[?&])`);
+    const isDatabaseGet = (req) => req.method() === 'GET' && databaseGetPattern.test(decodeURIComponent(req.url()));
+    const databaseRoute = new RegExp(
+        `(?:/|%2F)wp-mem(?:/|%2F)v1(?:/|%2F)databases(?:/|%2F)${db.id}(?:$|[/?&#]|%2F)`,
+        'i'
+    );
+
+    await page.getByRole('button', { name: 'Edit Priority for Alpha ticket' }).click();
+    let popover = page.locator('.wm-property');
+    const clearRequest = page.waitForResponse((res) => isRecordPatch(res.request(), alpha.id));
+    const priorityInput = popover.getByLabel('Priority', { exact: true });
+    await priorityInput.fill('');
+    await priorityInput.press('Enter');
+    const clearResponse = await clearRequest;
+    expect(clearResponse.status()).toBe(200);
+    expect(clearResponse.request().postDataJSON().fields).toEqual({ priority: null });
+    await expect(popover).toBeHidden();
+    await expect(page.getByRole('button', { name: 'Edit Priority for Alpha ticket' })).toHaveText('—');
+
+    // Preserve literal line breaks in exported text, with Enter to save and Escape to cancel.
+    await page.getByRole('button', { name: 'Edit Notes for Alpha ticket' }).click();
+    popover = page.locator('.wm-property');
+    const notesInput = popover.getByLabel('Notes', { exact: true });
+    await notesInput.fill('Committed via Enter');
+    await notesInput.press('Shift+Enter');
+    await notesInput.pressSequentially('Second line');
+    await expect(notesInput).toHaveValue('Committed via Enter\nSecond line');
+    const priorRefresh = page.waitForResponse(async (res) => {
+        if (!isDatabaseGet(res.request()) || res.status() !== 200) return false;
+        const body = await res.json();
+        const row = body.records?.find((item) => Number(item.id) === Number(alpha.id));
+        return row?.fields?.notes === 'Committed via Enter\nSecond line';
+    });
+    await notesInput.press('Enter');
+    await expect(popover).toBeHidden();
+    const saved = await site.api('GET', `/wp-mem/v1/databases/${db.id}/records/${alpha.id}`);
+    expect(saved.record.fields.notes).toBe('Committed via Enter\nSecond line');
+    await expect(page.getByRole('button', { name: 'Edit Notes for Alpha ticket' })).toHaveText('Committed via Enter Second line');
+
+    await page.getByRole('button', { name: 'Edit Notes for Alpha ticket' }).click();
+    popover = page.locator('.wm-property');
+    await popover.getByLabel('Notes', { exact: true }).fill('Discarded via Escape');
+    await page.keyboard.press('Escape');
+    await expect(popover).toBeHidden();
+    await expect(page.getByRole('button', { name: 'Edit Notes for Alpha ticket' })).toHaveText('Committed via Enter Second line');
+    await priorRefresh;
+
+    // Hold specific database requests with explicit deferred barriers and drain all handlers before reload.
+    const barriers = [];
+    const activeHandlers = new Set();
+    let disarmed = false;
+    let drained = false;
+    const holdOnce = (predicate) => {
+        const barrier = createRequestBarrier();
+        barriers.push({ predicate, barrier, matched: false });
+        return barrier;
+    };
+    const handler = async (route) => {
+        const pending = (async () => {
+            const req = route.request();
+            const entry = !disarmed
+                ? barriers.find((item) => !item.matched && item.predicate(req))
+                : null;
+            if (entry) {
+                entry.matched = true;
+                await entry.barrier.hold(req);
+            }
+            await route.continue();
+        })();
+        activeHandlers.add(pending);
+        try {
+            await pending;
+        } finally {
+            activeHandlers.delete(pending);
+        }
+    };
+    const drainAndUnroute = async () => {
+        if (drained) return;
+        drained = true;
+        disarmed = true;
+        for (const item of barriers) {
+            item.barrier.release();
+        }
+        if (!page.isClosed()) {
+            await page.unrouteAll({ behavior: 'wait' });
+        }
+        await Promise.all([...activeHandlers]);
+    };
+
+    await page.route(databaseRoute, handler);
+    try {
+        // Hold Save 1 (Status -> Review) on Alpha ticket while opening and drafting Notes on the SAME row.
+        const statusPopover = page.locator('.wm-property').filter({ has: page.getByLabel('Status', { exact: true }) });
+        const notesPopover = page.locator('.wm-property').filter({ has: page.getByLabel('Notes', { exact: true }) });
+        const patch1Barrier = holdOnce(
+            (req) => isRecordPatch(req, alpha.id) && req.postDataJSON()?.fields?.status === 'Review'
+        );
+        await page.getByRole('button', { name: 'Edit Status for Alpha ticket' }).click();
+        await statusPopover.getByLabel('Status', { exact: true }).selectOption('Review');
+        const patch1Done = page.waitForResponse(
+            (res) => isRecordPatch(res.request(), alpha.id) && res.request().postDataJSON()?.fields?.status === 'Review'
+        );
+        await statusPopover.getByRole('button', { name: 'Save', exact: true }).click();
+        await patch1Barrier.reached;
+
+        // Open Notes on the SAME row and type a draft strictly while Save 1 is still in flight.
+        await page.getByRole('button', { name: 'Edit Notes for Alpha ticket' }).click();
+        const draftInput = notesPopover.getByLabel('Notes', { exact: true });
+        await draftInput.fill('Chained same-row');
+        await expect(draftInput).toBeFocused();
+
+        // Arm the delayed GET refresh barrier before releasing Save 1 so both updates are observed deterministically.
+        const refresh1Barrier = holdOnce((req) => isDatabaseGet(req));
+        const refresh1Done = page.waitForResponse((res) => isDatabaseGet(res.request()));
+        patch1Barrier.release();
+        expect((await patch1Done).status()).toBe(200);
+
+        // Verify the open Notes DataForm editor stayed mounted and focused across Save 1 and its GET refresh.
+        await expect(statusPopover).toBeHidden();
+        await expect(notesPopover).toBeVisible();
+        await expect(draftInput).toHaveValue('Chained same-row');
+        await expect(draftInput).toBeFocused();
+        await expect(page.getByRole('button', { name: 'Edit Status for Alpha ticket' })).toHaveText('Review');
+
+        await refresh1Barrier.reached;
+        await expect(notesPopover).toBeVisible();
+        await expect(draftInput).toHaveValue('Chained same-row');
+        await expect(draftInput).toBeFocused();
+        refresh1Barrier.release();
+        const refresh1Response = await refresh1Done;
+        expect(refresh1Response.status()).toBe(200);
+        const refresh1Body = await refresh1Response.json();
+        expect(refresh1Body.records?.find((item) => Number(item.id) === Number(alpha.id))?.fields?.status).toBe(
+            'Review'
+        );
+        await expect(notesPopover).toBeVisible();
+        await expect(draftInput).toBeFocused();
+        // Continue typing and commit via keyboard without re-focusing, proving the textarea never remounted on refresh.
+        await page.keyboard.type(' note');
+        await expect(draftInput).toHaveValue('Chained same-row note');
+
+        // Hold Save 2 (Notes) in flight and immediately queue Save 3 (Status -> In progress) on the SAME row
+        // from the prior revision; the client must serialize and chain the new server revision without a 409.
+        const patch2Barrier = holdOnce(
+            (req) => isRecordPatch(req, alpha.id) && req.postDataJSON()?.fields?.notes === 'Chained same-row note'
+        );
+        const patch2Done = page.waitForResponse(
+            (res) =>
+                isRecordPatch(res.request(), alpha.id) &&
+                res.request().postDataJSON()?.fields?.notes === 'Chained same-row note'
+        );
+        await page.keyboard.press('Enter');
+        await patch2Barrier.reached;
+
+        await page.getByRole('button', { name: 'Edit Status for Alpha ticket' }).click();
+        await statusPopover.getByLabel('Status', { exact: true }).selectOption('In progress');
+        const statusSave = statusPopover.getByRole('button', { name: 'Save', exact: true });
+        const patch3Done = page.waitForResponse(
+            (res) =>
+                isRecordPatch(res.request(), alpha.id) &&
+                res.request().postDataJSON()?.fields?.status === 'In progress'
+        );
+        await statusSave.click();
+        await expect(statusSave).toBeDisabled();
+
+        patch2Barrier.release();
+        const patch2Response = await patch2Done;
+        expect(patch2Response.status()).toBe(200);
+        const patch2Body = await patch2Response.json();
+        const patch3Response = await patch3Done;
+        expect(patch3Response.status()).toBe(200);
+        expect(patch3Response.request().postDataJSON().revision).toBe(patch2Body.record.revision);
+        await expect(notesPopover).toBeHidden();
+        await expect(statusPopover).toBeHidden();
+
+        // Also edit a second row (Beta ticket) immediately while debounced refreshes may be in flight.
+        await page.getByRole('button', { name: 'Edit Priority for Beta ticket' }).click();
+        popover = page.locator('.wm-property');
+        const betaPatchDone = page.waitForResponse((res) => isRecordPatch(res.request(), beta.id));
+        const betaPriority = popover.getByLabel('Priority', { exact: true });
+        await betaPriority.fill('8');
+        await betaPriority.press('Enter');
+        const betaPatchResponse = await betaPatchDone;
+        expect(betaPatchResponse.status()).toBe(200);
+        expect(Number(betaPatchResponse.request().postDataJSON().fields.priority)).toBe(8);
+        await expect(popover).toBeHidden();
+    } finally {
+        await drainAndUnroute();
+    }
+
+    // Reload and verify every saved edit (including explicit numeric clear) persisted.
+    await page.reload();
+    await expect(page.getByRole('button', { name: 'Edit Status for Alpha ticket' })).toHaveText('In progress');
+    await expect(page.getByRole('button', { name: 'Edit Priority for Alpha ticket' })).toHaveText('—');
+    await expect(page.getByRole('button', { name: 'Edit Notes for Alpha ticket' })).toHaveText('Chained same-row note');
+    await expect(page.getByRole('button', { name: 'Edit Priority for Beta ticket' })).toHaveText('8');
+
+    // A genuine concurrent edit on the server must still produce a 409 conflict instead of overwriting silently.
+    const latest = (await site.api('GET', `/wp-mem/v1/databases/${db.id}/records/${alpha.id}`)).record;
+    await site.api('PATCH', `/wp-mem/v1/databases/${db.id}/records/${alpha.id}`, {
+        revision: latest.revision,
+        fields: { notes: 'Updated by another editor' },
+    });
+    await page.getByRole('button', { name: 'Edit Notes for Alpha ticket' }).click();
+    popover = page.locator('.wm-property');
+    await popover.getByLabel('Notes', { exact: true }).fill('Stale browser edit');
+    const conflictDone = page.waitForResponse(
+        (res) =>
+            isRecordPatch(res.request(), alpha.id) &&
+            res.request().postDataJSON()?.fields?.notes === 'Stale browser edit'
+    );
+    await popover.getByRole('button', { name: 'Save', exact: true }).click();
+    expect((await conflictDone).status()).toBe(409);
+    await expect(popover.locator('.components-notice.is-error')).toContainText(/updated by someone else/i);
+    await popover.getByRole('button', { name: 'Cancel', exact: true }).click();
+    await expect(page.getByRole('button', { name: 'Edit Notes for Alpha ticket' })).toHaveText(
+        'Updated by another editor'
+    );
 });
 
 // #46 — Compact list of records
@@ -794,6 +1570,90 @@ test('#47 creates a record directly inside a status lane and hides board mutatio
     await expect(readerLane.locator('[draggable="true"]')).toHaveCount(0);
 });
 
+test('#47 moves cards to and from Unassigned by drag-and-drop and selector and blocks clearing a required status field', async ({ page, site }) => {
+    const db = await createDatabase(site, { title: 'Board Unassigned Flow' });
+    await createRecord(site, db.id, { title: 'Launch task', fields: { status: 'To do' } });
+    await createRecord(site, db.id, { title: 'Polish task', fields: { status: 'In progress' } });
+
+    await site.open(page, `database/${db.id}`);
+    await page.getByLabel('Saved view', { exact: true }).selectOption('view_board');
+
+    const todoLane = page.getByRole('region', { name: 'To do', exact: true });
+    const reviewLane = page.getByRole('region', { name: 'Review', exact: true });
+    const doneLane = page.getByRole('region', { name: 'Done', exact: true });
+    const unassignedLane = page.getByRole('region', { name: 'Unassigned', exact: true });
+
+    await expect(unassignedLane.getByRole('heading', { level: 2 })).toHaveText('Unassigned (0)');
+
+    // Drag assigned card -> Unassigned lane.
+    await todoLane
+        .locator('[draggable="true"]', { hasText: 'Launch task' })
+        .dragTo(unassignedLane, { sourcePosition: { x: 10, y: 10 } });
+    await expect(todoLane.getByRole('heading', { level: 2 })).toHaveText('To do (0)');
+    await expect(unassignedLane.getByRole('heading', { level: 2 })).toHaveText('Unassigned (1)');
+    await expect(unassignedLane).toContainText('Launch task');
+
+    // Drag Unassigned -> Review lane.
+    await unassignedLane
+        .locator('[draggable="true"]', { hasText: 'Launch task' })
+        .dragTo(reviewLane, { sourcePosition: { x: 10, y: 10 } });
+    await expect(unassignedLane.getByRole('heading', { level: 2 })).toHaveText('Unassigned (0)');
+    await expect(reviewLane.getByRole('heading', { level: 2 })).toHaveText('Review (1)');
+
+    // Use the Move selector in both directions: In progress -> None (Unassigned), verify table & board, then -> Done.
+    await page.getByLabel('Move Polish task', { exact: true }).selectOption('');
+    await expect(unassignedLane.getByRole('heading', { level: 2 })).toHaveText('Unassigned (1)');
+    await expect(unassignedLane).toContainText('Polish task');
+
+    await page.getByLabel('Saved view', { exact: true }).selectOption('view_table');
+    await expect(page.getByRole('button', { name: 'Edit Status for Polish task' })).toHaveText('—');
+    await expect(page.getByRole('button', { name: 'Edit Status for Launch task' })).toHaveText('Review');
+
+    await page.reload();
+    await page.getByLabel('Saved view', { exact: true }).selectOption('view_board');
+    await expect(page.getByRole('region', { name: 'Unassigned', exact: true })).toContainText('Polish task');
+    await page.getByLabel('Move Polish task', { exact: true }).selectOption('Done');
+    await expect(doneLane.getByRole('heading', { level: 2 })).toHaveText('Done (1)');
+    await expect(doneLane).toContainText('Polish task');
+
+    // Required status field gives a clear reason when dropping into Unassigned and omits None from Move.
+    const strictDb = await createDatabase(site, {
+        title: 'Strict Board',
+        fields: [
+            { id: 'status', name: 'Status', type: 'status', options: ['Open', 'Closed'], default: 'Open' },
+        ],
+    });
+    await createRecord(site, strictDb.id, { title: 'Legacy blank item', fields: { status: '' } });
+    await createRecord(site, strictDb.id, { title: 'Mandatory item', fields: { status: 'Open' } });
+    await site.api('PATCH', `/wp-mem/v1/databases/${strictDb.id}`, {
+        schemaVersion: strictDb.schemaVersion,
+        fields: [
+            {
+                id: 'status',
+                name: 'Status',
+                type: 'status',
+                options: ['Open', 'Closed'],
+                default: 'Open',
+                required: true,
+            },
+        ],
+    });
+
+    await site.open(page, `database/${strictDb.id}/view_board`);
+    const openLane = page.getByRole('region', { name: 'Open', exact: true });
+    const strictUnassigned = page.getByRole('region', { name: 'Unassigned', exact: true });
+    await expect(openLane).toContainText('Mandatory item');
+    await expect(strictUnassigned).toContainText('Legacy blank item');
+    await expect(openLane.getByLabel('Move Mandatory item', { exact: true }).locator('option[value=""]')).toHaveCount(0);
+
+    await openLane
+        .locator('[draggable="true"]', { hasText: 'Mandatory item' })
+        .dragTo(strictUnassigned, { sourcePosition: { x: 10, y: 10 } });
+    await expect(page.locator('.wm-notifications')).toContainText(/required/i);
+    await expect(openLane).toContainText('Mandatory item');
+    await expect(strictUnassigned).not.toContainText('Mandatory item');
+});
+
 // #48 — Plot dated records on a calendar
 
 test('#48 plots dated records on month grid days, separates undated records, and navigates months and date fields', async ({ page, site }) => {
@@ -912,6 +1772,87 @@ test('#48 creates a dated record from a calendar day, reschedules by drag-and-dr
     const reloadedDay20 = calendar.locator('> div', { has: page.locator(`time[datetime="${day20Iso}"]`) });
     await expect(reloadedDay20).toContainText('Draft proposal');
     await expect(reloadedDay20).toContainText('Unscheduled review');
+});
+
+test('#48 retains non-current calendar month and originating narrow list view on return from an edited record and falls back if deleted', async ({ page, site }) => {
+    await page.clock.setFixedTime(new Date('2026-12-05T12:00:00Z'));
+
+    const db = await createDatabase(site, { title: 'Release Schedule' });
+    const janRec = await createRecord(site, db.id, {
+        title: 'January kickoff',
+        fields: { status: 'To do', due_date: '2027-01-10' },
+    });
+    await createRecord(site, db.id, {
+        title: 'December sync',
+        fields: { status: 'In progress', due_date: '2026-12-15' },
+    });
+
+    await site.open(page, `database/${db.id}`);
+    await page.getByLabel('Saved view', { exact: true }).selectOption('view_calendar');
+    await page.getByRole('button', { name: 'Next month' }).click();
+
+    const calendar = page.locator('.wm-calendar');
+    await expect(page).toHaveURL(new RegExp(`#/database/${db.id}/view_calendar\\?month=2027-01$`));
+    const jan10 = calendar.locator('> div', { has: page.locator('time[datetime="2027-01-10"]') });
+    await expect(jan10).toContainText('January kickoff');
+
+    // Open record from January 2027, reschedule it to 2027-01-22, and return via the parent database link.
+    await jan10.getByRole('button', { name: 'January kickoff', exact: true }).click();
+    await expect(page).toHaveURL(new RegExp(`#/read/${janRec.id}$`));
+
+    await page.getByRole('button', { name: 'Edit Due date for January kickoff' }).click();
+    const popover = page.locator('.wm-property');
+    await popover.locator('.dataviews-controls__date input[type="date"]').fill('2027-01-22');
+    await popover.getByRole('button', { name: 'Save', exact: true }).click();
+    await expect(popover).toBeHidden();
+    await expect(page.getByRole('button', { name: 'Edit Due date for January kickoff' })).toHaveText('2027-01-22');
+
+    await page.locator('#wm-content').getByRole('button', { name: 'Release Schedule', exact: true }).click();
+    await expect(page).toHaveURL(new RegExp(`#/database/${db.id}/view_calendar\\?month=2027-01$`));
+    const jan22 = page.locator('.wm-calendar > div', { has: page.locator('time[datetime="2027-01-22"]') });
+    await expect(jan22).toContainText('January kickoff');
+
+    // Open again and return via browser Back; January 2027 stays active.
+    await jan22.getByRole('button', { name: 'January kickoff', exact: true }).click();
+    await expect(page).toHaveURL(new RegExp(`#/read/${janRec.id}$`));
+    await page.goBack();
+    await expect(page).toHaveURL(new RegExp(`#/database/${db.id}/view_calendar\\?month=2027-01$`));
+    await expect(page.locator('.wm-calendar > div', { has: page.locator('time[datetime="2027-01-22"]') })).toContainText(
+        'January kickoff'
+    );
+
+    // If the originating saved view is deleted while on the record, the database link falls back to the default view.
+    const customCal = await createView(site, db.id, {
+        name: 'Q1 Calendar',
+        layout: 'calendar',
+        visibility: 'shared',
+        dateField: 'due_date',
+    });
+    await site.open(page, `database/${db.id}/${customCal.id}?month=2027-01`);
+    await page
+        .locator('.wm-calendar > div', { has: page.locator('time[datetime="2027-01-22"]') })
+        .getByRole('button', { name: 'January kickoff', exact: true })
+        .click();
+    await expect(page).toHaveURL(new RegExp(`#/read/${janRec.id}$`));
+    await site.api('DELETE', `/wp-mem/v1/databases/${db.id}/views/${customCal.id}`);
+    await page.reload();
+    await page.locator('#wm-content').getByRole('button', { name: 'Release Schedule', exact: true }).click();
+    await expect(page).toHaveURL(new RegExp(`#/database/${db.id}$`));
+    await expect(page.locator('table.dataviews-view-table')).toContainText('January kickoff');
+
+    // Returning from a record opened in a narrow compact list (#46) restores the compact list instead of default table.
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(new URL(`#/database/${db.id}/view_list`, page.url()).href);
+    const list = page.locator('.dataviews-view-list');
+    await expect(list).toBeVisible();
+    await list
+        .locator('.dataviews-view-list__title-field')
+        .getByRole('button', { name: 'January kickoff', exact: true })
+        .click();
+    await expect(page).toHaveURL(new RegExp(`#/read/${janRec.id}$`));
+    await page.locator('#wm-content').getByRole('button', { name: 'Release Schedule', exact: true }).click();
+    await expect(page).toHaveURL(new RegExp(`#/database/${db.id}/view_list$`));
+    await expect(page.locator('.dataviews-view-list')).toBeVisible();
 });
 
 test('#40 creation dialogs send the chosen visibility and keep private rows out of shared views', async ({ site, page }) => {

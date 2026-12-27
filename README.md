@@ -15,7 +15,7 @@ The context you give your agents and the work they send back belong together. Wr
 
 wp-mem runs anywhere you can install WordPress plugins, with WordPress 6.2 or later and PHP 8.1 or later. Self-host it or run it on [WordPress.com Personal for $4/month billed annually](https://wordpress.com/pricing/).
 
-**Back up your database before activating or upgrading.** wp-mem makes existing published and scheduled posts and pages private and cancels scheduled publication. A public static homepage and items you explicitly made public in wp-mem can stay public. Deactivating the plugin leaves these changes in place. [Review the migration and access rules](docs/wp-admin.md#before-activating-or-upgrading).
+**Back up your database before activating or upgrading.** wp-mem makes existing published and scheduled posts and pages private and cancels legacy scheduled publication. A public static homepage and items you explicitly made public in wp-mem can stay public. Schedules created in wp-mem survive reactivation. Deactivating the plugin leaves the privacy changes in place. [Review the migration and access rules](docs/wp-admin.md#before-activating-or-upgrading).
 
 1. Download `wp-mem.zip` from the [latest release](https://github.com/WEELO-Factory/wp-mem/releases/latest).
 2. In WordPress, go to **Plugins → Add New Plugin → Upload Plugin**, upload the ZIP and activate wp-mem.
@@ -25,7 +25,7 @@ See the [workspace guide](docs/wp-admin.md) for sharing, publishing and access t
 
 ## Connect your agents
 
-Any agent that supports the Model Context Protocol (MCP) can connect to your workspace through WordPress.com MCP. You choose which tools to enable. Each agent works within the permissions of its connected WordPress account.
+Connect your agents through the WordPress.com Model Context Protocol (MCP) server. Choose a client that supports tools published by your site. Some clients offer only a curated set of tools. You control which tools to enable, and each agent works within the permissions of its connected WordPress account.
 
 The wp-mem abilities are included starting with **version 0.0.6**. Use WordPress 6.9 or later on WordPress.com or a self-hosted site connected through Jetpack.
 

@@ -1,3 +1,13 @@
+import { canViewPage } from './20.mjs';
+
+function normalizePath(path) {
+    if (typeof path !== 'string' || path.trim() === '') {
+        return '';
+    }
+    const clean = path.split('#')[0].split('?')[0].replace(/\/+/g, '/').replace(/^\/+|\/+$/g, '');
+    return clean ? `/${clean.toLowerCase()}` : '/';
+}
+
 function joinPath(parentPath, slug) {
     const cleanSlug = String(slug ?? '').replace(/^\/+|\/+$/g, '');
     if (!parentPath || parentPath === '/') {
@@ -128,4 +138,66 @@ export function movePage({ pages, redirects = [], pageId, newParentId = null } =
         pages: pageList,
         redirects: updatedRedirects,
     };
+}
+
+/**
+ * Resolve a requested page path against current pages and recorded move redirects
+ * without guessing unrelated same-slug pages or disclosing denied targets (#22).
+ */
+export function resolvePagePath({ pages = [], redirects = [], path = '', viewer } = {}) {
+    const requested = normalizePath(path);
+    if (!requested || requested === '/') {
+        return { ok: false, status: 404, error: 'not_found' };
+    }
+
+    const pageList = Array.isArray(pages) ? pages : [];
+    const pageById = new Map(pageList.map((page) => [page.id, page]));
+
+    // 1. Direct live path match takes precedence.
+    const liveMatch = pageList.find((page) => page && page.status !== 'trash' && normalizePath(page.path) === requested);
+    if (liveMatch) {
+        if (!canViewPage(liveMatch, viewer)) {
+            return { ok: false, status: 404, error: 'denied' };
+        }
+        return { ok: true, status: 200, redirected: false, pageId: liveMatch.id, path: liveMatch.path };
+    }
+
+    // 2. Unambiguous recorded move redirect (single hop to current page path).
+    const matchingTargetIds = new Set();
+    for (const entry of Array.isArray(redirects) ? redirects : []) {
+        if (!entry || normalizePath(entry.fromPath) !== requested) {
+            continue;
+        }
+        const target = pageById.get(entry.pageId);
+        if (!target || target.status === 'trash') {
+            continue;
+        }
+        if (normalizePath(target.path) === requested) {
+            continue;
+        }
+        matchingTargetIds.add(target.id);
+    }
+
+    if (matchingTargetIds.size > 1) {
+        return { ok: false, status: 404, error: 'ambiguous' };
+    }
+
+    if (matchingTargetIds.size === 1) {
+        const [targetId] = matchingTargetIds;
+        const target = pageById.get(targetId);
+        if (!target || !canViewPage(target, viewer)) {
+            return { ok: false, status: 404, error: 'denied' };
+        }
+        return {
+            ok: true,
+            status: 301,
+            redirected: true,
+            hops: 1,
+            pageId: target.id,
+            path: target.path,
+        };
+    }
+
+    // 3. Never guess an unrelated same-slug page.
+    return { ok: false, status: 404, error: 'not_found' };
 }

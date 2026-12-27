@@ -159,6 +159,95 @@ export function toggleChecklistItem({ blocks = [], blockId, itemId } = {}) {
     });
 }
 
+function nextChecklistItemId(items) {
+    let maxNum = 0;
+    const seen = new Set();
+    for (const item of items) {
+        const id = String(item?.id ?? '');
+        seen.add(id);
+        const match = id.match(/^t(\d+)$/);
+        if (match) {
+            maxNum = Math.max(maxNum, Number.parseInt(match[1], 10));
+        }
+    }
+    let candidate = `t${maxNum + 1}`;
+    while (seen.has(candidate)) {
+        maxNum += 1;
+        candidate = `t${maxNum + 1}`;
+    }
+    return candidate;
+}
+
+/**
+ * Handle pressing Enter inside a checklist item (#5):
+ * - On a non-empty row, splits the task text at caretOffset into two tasks.
+ * - On an empty row, exits the checklist into a paragraph block (removing the empty final
+ *   row, replacing an empty single-row checklist, or splitting around an empty middle row).
+ */
+export function pressEnterInChecklist({
+    blocks = [],
+    blockId,
+    itemId,
+    caretOffset,
+    nextBlockId = 'b-next',
+} = {}) {
+    const nextBlocks = structuredClone(blocks);
+    const blockIdx = nextBlocks.findIndex((b) => b.id === blockId && b.type === 'checklist');
+    if (blockIdx === -1) {
+        return { blocks: nextBlocks, focusedBlockId: null, focusedItemId: null, exited: false };
+    }
+    const block = nextBlocks[blockIdx];
+    const items = Array.isArray(block.items) ? block.items : [];
+    const itemIdx = items.findIndex((item) => item.id === itemId);
+    if (itemIdx === -1) {
+        return { blocks: nextBlocks, focusedBlockId: block.id, focusedItemId: null, exited: false };
+    }
+
+    const current = items[itemIdx];
+    const text = String(current.text ?? '');
+
+    if (text.trim() === '') {
+        if ((current.depth ?? 0) > 0) {
+            current.depth -= 1;
+            if (current.depth === 0) {
+                delete current.depth;
+                delete current.listOrdered;
+            }
+            return { blocks: nextBlocks, focusedBlockId: block.id, focusedItemId: current.id, exited: false };
+        }
+        const paragraph = { id: nextBlockId, type: 'paragraph', text: '' };
+        const before = items.slice(0, itemIdx);
+        const after = items.slice(itemIdx + 1);
+        const replacement = [];
+        if (before.length > 0) {
+            replacement.push({ ...block, items: before });
+        }
+        replacement.push(paragraph);
+        if (after.length > 0) {
+            replacement.push({ ...structuredClone(block), id: `${block.id}-tail`, items: after });
+        }
+        nextBlocks.splice(blockIdx, 1, ...replacement);
+        return { blocks: nextBlocks, focusedBlockId: paragraph.id, focusedItemId: null, exited: true };
+    }
+
+    const offset = Number.isInteger(caretOffset)
+        ? Math.max(0, Math.min(text.length, caretOffset))
+        : text.length;
+    const beforeText = text.slice(0, offset);
+    const afterText = text.slice(offset);
+    const newId = nextChecklistItemId(items);
+    const newItem = {
+        id: newId,
+        text: afterText,
+        checked: false,
+        ...(current.depth > 0 ? { depth: current.depth } : {}),
+        ...(current.depth > 0 && current.listOrdered ? { listOrdered: true } : {}),
+    };
+    current.text = beforeText;
+    items.splice(itemIdx + 1, 0, newItem);
+    return { blocks: nextBlocks, focusedBlockId: block.id, focusedItemId: newId, exited: false };
+}
+
 function scanBlockTokens(markup) {
     const tokens = [];
     const len = markup.length;
@@ -335,14 +424,31 @@ function toStructuredBlock(rawBlock, editable) {
         const text =
             typeof attrs.text === 'string' && attrs.text.length > 0
                 ? attrs.text
-                : stripMarkup(rawBlock.innerHtml);
-        return {
+                : rawBlock.innerBlocks.length > 0
+                  ? rawBlock.innerBlocks
+                        .map((child) => stripMarkup(child.innerHtml))
+                        .filter(Boolean)
+                        .join('\n')
+                  : stripMarkup(rawBlock.innerHtml);
+        const result = {
             type: 'callout',
             editable,
             tone,
             icon,
             text,
         };
+        if (typeof attrs.citation === 'string' && attrs.citation.length > 0) {
+            result.citation = stripMarkup(attrs.citation);
+        }
+        const bgColor = attrs.backgroundColor ?? attrs.style?.color?.background;
+        if (typeof bgColor === 'string' && bgColor.length > 0) {
+            result.backgroundColor = bgColor;
+        }
+        const textColor = attrs.textColor ?? attrs.style?.color?.text;
+        if (typeof textColor === 'string' && textColor.length > 0) {
+            result.textColor = textColor;
+        }
+        return result;
     }
 
     if (name === 'heading') {

@@ -1,9 +1,35 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { isWorkspaceEmpty } from '../src/admin/frame.mjs';
+import { accountIdentity, creationActions, isWorkspaceEmpty, itemIconName } from '../src/admin/frame.mjs';
 import { casesFor } from './support/unit.mjs';
 
 const check = casesFor('admin/frame');
+
+test('#29 sidebar items use the wp-admin menu icons for built-in types and core icons for database items', () => {
+    assert.equal(itemIconName('page'), 'admin-page');
+    assert.equal(itemIconName('post'), 'admin-post');
+    assert.equal(itemIconName('wp_mem_db'), 'database');
+    assert.equal(itemIconName('wp_mem_record'), 'editor-table');
+    assert.equal(itemIconName(), 'admin-page');
+    assert.equal(itemIconName('unknown'), 'admin-page');
+});
+
+test('#438 the account menu identifies the signed-in user without empty separators or handles', () => {
+    assert.equal(accountIdentity('Alex Rivera', 'alexR'), 'Alex Rivera - @alexR');
+    assert.equal(accountIdentity('Alex Rivera', ''), 'Alex Rivera');
+    assert.equal(accountIdentity('', 'alexR'), '@alexR');
+    assert.equal(accountIdentity(), 'Account');
+});
+
+test('#29 Create keeps page, post and database access independent and capture tied to pages', () => {
+    assert.deepEqual(creationActions({}), []);
+    assert.deepEqual(creationActions({ canCreatePost: true }), ['new-post']);
+    assert.deepEqual(creationActions({}, true), ['new-database']);
+    assert.deepEqual(creationActions({ canCreate: true }), ['new', 'capture']);
+    assert.deepEqual(creationActions({ canCreate: true, canCreatePost: true }, true), [
+        'new', 'new-post', 'new-database', 'capture',
+    ]);
+});
 
 test('#30 an empty workspace requires both permission-filtered lists to have loaded successfully', () => {
     const tree = { pages: [] };

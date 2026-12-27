@@ -88,6 +88,9 @@ export function resolvePagePresence(input) {
         }
 
         if (event.type === 'cursor' || event.type === 'join' || event.type === 'heartbeat') {
+            const hasMode = event.mode === 'editing' || event.mode === 'viewing';
+            const mode = hasMode ? event.mode : existing?.mode;
+            const isViewing = mode === 'viewing';
             const hasCursor = event.blockId !== undefined;
             sessions.set(sessionId, {
                 active: true,
@@ -95,8 +98,9 @@ export function resolvePagePresence(input) {
                 userId: event.userId ?? existing?.userId ?? null,
                 name: typeof event.name === 'string' ? event.name : (existing?.name ?? ''),
                 sessionId,
-                blockId: hasCursor ? event.blockId : (existing?.blockId ?? null),
-                offset: event.offset !== undefined ? event.offset : (existing?.offset ?? null),
+                mode,
+                blockId: isViewing ? null : hasCursor ? event.blockId : (existing?.blockId ?? null),
+                offset: isViewing ? null : event.offset !== undefined ? event.offset : (existing?.offset ?? null),
             });
         }
     }
@@ -124,6 +128,7 @@ export function resolvePagePresence(input) {
             userId: state.userId,
             name: state.name,
             sessionId: state.sessionId,
+            ...(state.mode ? { mode: state.mode } : {}),
             blockId: state.blockId,
             offset: state.offset,
         });

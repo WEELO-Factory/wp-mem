@@ -324,6 +324,113 @@ check(
     },
 );
 
+check(
+    5,
+    'pressEnterInChecklist',
+    'Pressing Enter between two words in a checklist splits the task at the caret without dropping text.',
+    {
+        blocks: [
+            {
+                id: 'b1',
+                type: 'checklist',
+                items: [{ id: 't1', text: 'Draft launch notes', checked: false }],
+            },
+        ],
+        blockId: 'b1',
+        itemId: 't1',
+        caretOffset: 6,
+    },
+    {
+        blocks: [
+            {
+                id: 'b1',
+                type: 'checklist',
+                items: [
+                    { id: 't1', text: 'Draft ', checked: false },
+                    { id: 't2', text: 'launch notes', checked: false },
+                ],
+            },
+        ],
+        focusedBlockId: 'b1',
+        focusedItemId: 't2',
+        exited: false,
+    },
+);
+
+check(
+    5,
+    'pressEnterInChecklist',
+    'Pressing Enter on an empty final checklist row removes the blank task and exits into a paragraph.',
+    {
+        blocks: [
+            {
+                id: 'b1',
+                type: 'checklist',
+                items: [
+                    { id: 't1', text: 'Confirm release window', checked: false },
+                    { id: 't2', text: '', checked: false },
+                ],
+            },
+        ],
+        blockId: 'b1',
+        itemId: 't2',
+        nextBlockId: 'b2',
+    },
+    {
+        blocks: [
+            {
+                id: 'b1',
+                type: 'checklist',
+                items: [{ id: 't1', text: 'Confirm release window', checked: false }],
+            },
+            { id: 'b2', type: 'paragraph', text: '' },
+        ],
+        focusedBlockId: 'b2',
+        focusedItemId: null,
+        exited: true,
+    },
+);
+
+check(
+    5,
+    'reopenStructuredDocument',
+    'Reloading a nested callout with custom background color and citation preserves styling and content in editing and reading views.',
+    {
+        savedMarkup: [
+            '<!-- wp:wp-mem/callout {"tone":"warning","icon":"alert","citation":"Team Handbook","style":{"color":{"background":"#e0f2fe","text":"#14532d"}}} -->',
+            '<!-- wp:paragraph --><p>Freeze starts Thursday.</p><!-- /wp:paragraph -->',
+            '<!-- wp:paragraph --><p>Escalate blockers early.</p><!-- /wp:paragraph -->',
+            '<!-- /wp:wp-mem/callout -->',
+        ].join('\n'),
+    },
+    {
+        editingView: [
+            {
+                type: 'callout',
+                editable: true,
+                tone: 'warning',
+                icon: 'alert',
+                text: 'Freeze starts Thursday.\nEscalate blockers early.',
+                citation: 'Team Handbook',
+                backgroundColor: '#e0f2fe',
+                textColor: '#14532d',
+            },
+        ],
+        readingView: [
+            {
+                type: 'callout',
+                editable: false,
+                tone: 'warning',
+                icon: 'alert',
+                text: 'Freeze starts Thursday.\nEscalate blockers early.',
+                citation: 'Team Handbook',
+                backgroundColor: '#e0f2fe',
+                textColor: '#14532d',
+            },
+        ],
+    },
+);
+
 // #6 – Verify inline formatting, links and code
 check(
     6,
@@ -389,6 +496,50 @@ check(
         text: 'Run wp eval before opening Help Desk.',
         html: 'Run <code>wp eval</code> before opening Help Desk.',
         marks: [{ type: 'code', start: 4, end: 11 }],
+    },
+);
+
+check(
+    6,
+    'applyInlineFormats',
+    'Highlighting two ranges in distinct colors and setting a third to a palette text color keeps each mark separate.',
+    {
+        text: 'Check gold alert, mint note, and crimson text.',
+        marks: [],
+        operations: [
+            { type: 'highlight', start: 6, end: 16, backgroundColor: '#fcb900' },
+            { type: 'highlight', start: 18, end: 27, backgroundColor: '#7bdcb5' },
+            { type: 'highlight', start: 33, end: 45, textColorSlug: 'vivid-red' },
+        ],
+    },
+    {
+        ok: true,
+        error: null,
+        text: 'Check gold alert, mint note, and crimson text.',
+        html: 'Check <mark style="background-color:#fcb900">gold alert</mark>, <mark style="background-color:#7bdcb5">mint note</mark>, and <mark class="has-inline-color has-vivid-red-color" style="background-color:rgba(0, 0, 0, 0)">crimson text</mark>.',
+        marks: [
+            { type: 'highlight', start: 6, end: 16, backgroundColor: '#fcb900' },
+            { type: 'highlight', start: 18, end: 27, backgroundColor: '#7bdcb5' },
+            { type: 'highlight', start: 33, end: 45, textColorSlug: 'vivid-red' },
+        ],
+    },
+);
+
+check(
+    6,
+    'applyInlineFormats',
+    'Rejects unsafe CSS injection in highlight color values while preserving existing marks.',
+    {
+        text: 'Inspect alert color.',
+        marks: [{ type: 'bold', start: 0, end: 7 }],
+        operations: [{ type: 'highlight', start: 8, end: 13, backgroundColor: 'red;background-image:url(https://evil.invalid)' }],
+    },
+    {
+        ok: false,
+        error: 'invalid_color',
+        text: 'Inspect alert color.',
+        html: '<strong>Inspect</strong> alert color.',
+        marks: [{ type: 'bold', start: 0, end: 7 }],
     },
 );
 
@@ -585,6 +736,38 @@ check(
     'Typing two hash marks without a following space leaves the paragraph unchanged and adds no undo entry.',
     { blocks: [{ id: 'b1', type: 'paragraph', text: '##NoSpace' }], activeBlockId: 'b1', history: [] },
     { blocks: [{ id: 'b1', type: 'paragraph', text: '##NoSpace' }], history: [], transformed: false },
+);
+
+check(
+    8,
+    'applyMarkdownShortcut',
+    'Typing [] followed by a space converts a paragraph into an unchecked checklist and records undo state.',
+    { blocks: [{ id: 'b1', type: 'paragraph', text: '[] Task' }], activeBlockId: 'b1', history: [] },
+    {
+        blocks: [{ id: 'b1', type: 'checklist', items: [{ text: 'Task', checked: false }] }],
+        history: [{ blockId: 'b1', previous: { id: 'b1', type: 'paragraph', text: '[] Task' } }],
+        transformed: true,
+    },
+);
+
+check(
+    8,
+    'applyMarkdownShortcut',
+    'Typing - [x] followed by a space converts a paragraph into a checked checklist item.',
+    { blocks: [{ id: 'b1', type: 'paragraph', text: '- [x] Done' }], activeBlockId: 'b1', history: [] },
+    {
+        blocks: [{ id: 'b1', type: 'checklist', items: [{ text: 'Done', checked: true }] }],
+        history: [{ blockId: 'b1', previous: { id: 'b1', type: 'paragraph', text: '- [x] Done' } }],
+        transformed: true,
+    },
+);
+
+check(
+    8,
+    'applyMarkdownShortcut',
+    'Typing an escaped or inline task marker leaves the paragraph literal without recording an undo entry.',
+    { blocks: [{ id: 'b1', type: 'paragraph', text: '\\[] Escaped' }], activeBlockId: 'b1', history: [] },
+    { blocks: [{ id: 'b1', type: 'paragraph', text: '\\[] Escaped' }], history: [], transformed: false },
 );
 
 // #9 – Verify copy, duplicate, move and delete actions on individual blocks
@@ -841,6 +1024,79 @@ check(
     'Attempting to convert a divider into a heading rejects the unsupported conversion and leaves the divider block unchanged.',
     { block: { id: 'b3', type: 'divider' }, targetType: 'heading', options: { level: 2 } },
     { ok: false, error: 'unsupported_conversion', block: { id: 'b3', type: 'divider' } },
+);
+
+check(
+    10,
+    'convertBlock',
+    'Converting a quote with paragraphs, links, and a citation to a callout preserves the citation and content.',
+    {
+        block: {
+            id: 'b4',
+            type: 'quote',
+            text: 'First note with Docs link.\nSecond note.',
+            paragraphs: ['First note with Docs link.', 'Second note.'],
+            links: [{ start: 16, end: 20, href: 'https://docs.example.com/guide' }],
+            citation: 'Team Handbook',
+        },
+        targetType: 'callout',
+        options: {},
+    },
+    {
+        ok: true,
+        error: null,
+        block: {
+            id: 'b4',
+            type: 'callout',
+            tone: 'neutral',
+            icon: 'note',
+            text: 'First note with Docs link.\nSecond note.',
+            paragraphs: ['First note with Docs link.', 'Second note.'],
+            citation: 'Team Handbook',
+            links: [{ start: 16, end: 20, href: 'https://docs.example.com/guide' }],
+        },
+    },
+);
+
+check(
+    10,
+    'convertBlock',
+    'Converting an ordered nested list to a checklist and back preserves ordered metadata, hierarchy, and links.',
+    {
+        block: {
+            id: 'b5',
+            type: 'checklist',
+            ordered: true,
+            items: [
+                { text: 'Top item', links: [], checked: false },
+                {
+                    text: 'Nested Guide',
+                    depth: 1,
+                    links: [{ start: 7, end: 12, href: 'https://docs.example.com/nested' }],
+                    checked: false,
+                },
+            ],
+        },
+        targetType: 'list',
+        options: {},
+    },
+    {
+        ok: true,
+        error: null,
+        block: {
+            id: 'b5',
+            type: 'list',
+            ordered: true,
+            items: [
+                { text: 'Top item', links: [] },
+                {
+                    text: 'Nested Guide',
+                    depth: 1,
+                    links: [{ start: 7, end: 12, href: 'https://docs.example.com/nested' }],
+                },
+            ],
+        },
+    },
 );
 
 // #11 – Verify drag-and-drop block reordering

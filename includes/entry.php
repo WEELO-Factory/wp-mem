@@ -91,10 +91,15 @@ function wp_mem_entry_native_url() {
 
 /** Only allow the existing, scoped invitation parameters to survive a login. */
 function wp_mem_entry_link_url() {
+	// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only allowlisted query parameter extraction for login redirect.
+	$query = $_GET;
+	if ( function_exists( 'wp_mem_login_workspace_destination' ) ) {
+		return wp_mem_login_workspace_destination( $query, wp_mem_entry_workspace_url() );
+	}
 	$args = array();
 	foreach ( array( 'wp_mem_page', 'wp_mem_invite', 'wp_mem_share' ) as $key ) {
-		if ( isset( $_GET[ $key ] ) && is_string( $_GET[ $key ] ) ) {
-			$args[ $key ] = rawurlencode( sanitize_text_field( wp_unslash( $_GET[ $key ] ) ) );
+		if ( isset( $query[ $key ] ) && is_string( $query[ $key ] ) ) {
+			$args[ $key ] = rawurlencode( sanitize_text_field( wp_unslash( $query[ $key ] ) ) );
 		}
 	}
 	return $args ? add_query_arg( $args, wp_mem_entry_workspace_url() ) : wp_mem_entry_workspace_url();
@@ -155,23 +160,27 @@ function wp_mem_entry_build_config() {
 
 	$nonce = function_exists( 'wp_create_nonce' ) ? wp_create_nonce( 'wp_rest' ) : '';
 
-	return array(
-		'siteName'      => $site_name,
-		'userName'      => $user_name,
-		'userId'        => $user_id,
-		'siteId'        => get_current_blog_id(),
-		'canCreate'     => current_user_can( get_post_type_object( 'page' )->cap->create_posts ),
-		'canCreatePost' => current_user_can( get_post_type_object( 'post' )->cap->create_posts ),
+	$config = array(
+		'siteName'        => $site_name,
+		'userName'        => $user_name,
+		'userLogin'       => (string) ( $user->user_login ?? '' ),
+		'userId'          => $user_id,
+		'siteId'          => get_current_blog_id(),
+		'canCreate'       => current_user_can( get_post_type_object( 'page' )->cap->create_posts ),
+		'canCreatePost'   => current_user_can( get_post_type_object( 'post' )->cap->create_posts ),
+		'canEditPages'    => current_user_can( 'edit_pages' ),
 		'canPublishPages' => current_user_can( 'publish_pages' ),
-		'initialId'     => (int) ( $GLOBALS['wp_mem_initial_document'] ?? 0 ),
-		'restRoot'      => $rest_root,
-		'nonce'         => $nonce,
-		'adminUrl'      => $admin_url,
-		'pluginUrl'     => $plugin_url,
-		'workspaceUrl'  => $workspace_url,
-		'nativeUrl'     => $native_url,
-		'modules'       => wp_mem_entry_module_order(),
+		'initialId'       => (int) ( $GLOBALS['wp_mem_initial_document'] ?? 0 ),
+		'restRoot'        => $rest_root,
+		'nonce'           => $nonce,
+		'adminUrl'        => $admin_url,
+		'pluginUrl'       => $plugin_url,
+		'workspaceUrl'    => $workspace_url,
+		'nativeUrl'       => $native_url,
+		'modules'         => wp_mem_entry_module_order(),
 	);
+
+	return function_exists( 'apply_filters' ) ? (array) apply_filters( 'wp_mem_entry_config', $config ) : $config;
 }
 
 /**
@@ -200,9 +209,12 @@ function wp_mem_entry_is_home() {
 	if ( ! is_404() || 'page' !== get_option( 'show_on_front' ) ) {
 		return false;
 	}
+	// phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Parsed via wp_parse_url() for path comparison only.
 	$path = wp_parse_url( wp_unslash( $_SERVER['REQUEST_URI'] ?? '/' ), PHP_URL_PATH );
+	// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only query key check for home route detection.
+	$query_keys = array_keys( $_GET );
 	return untrailingslashit( $path ) === untrailingslashit( wp_parse_url( home_url( '/' ), PHP_URL_PATH ) )
-		&& ! array_intersect( array_keys( $_GET ), array( 'p', 'name', 'page_id', 'pagename', 's', 'attachment_id' ) );
+		&& ! array_intersect( $query_keys, array( 'p', 'name', 'page_id', 'pagename', 's', 'attachment_id' ) );
 }
 
 function wp_mem_is_workspace_request() {
@@ -215,21 +227,62 @@ function wp_mem_entry_frontend() {
 		return;
 	}
 
-	$home = wp_mem_entry_is_home();
-	$post = get_queried_object();
+	$home        = wp_mem_entry_is_home();
+	$post        = get_queried_object();
+	$is_document = is_singular( array( 'post', 'page' ) ) && $post instanceof WP_Post && ! post_password_required( $post );
+	// phpcs:ignore WordPress.Security.NonceVerification.Recommended, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Read-only frontend routing parameters; each key is validated or sanitized below.
+	$query       = wp_unslash( $_GET );
+
+	// Allow signed-in readers with a page-scoped grant to open a shared page directly by permalink or page_id.
+	if ( ! $home && ! $is_document && is_404() && is_user_logged_in() && current_user_can( 'read' )
+		&& function_exists( 'wp_mem_document_get_page' ) && function_exists( 'wp_mem_document_can_read' ) ) {
+		$shared_candidate = null;
+		if ( isset( $query['page_id'] ) && is_numeric( $query['page_id'] ) ) {
+			$shared_candidate = wp_mem_document_get_page( absint( $query['page_id'] ) );
+		} elseif ( isset( $query['p'] ) && is_numeric( $query['p'] ) ) {
+			$shared_candidate = wp_mem_document_get_page( absint( $query['p'] ) );
+		} elseif ( function_exists( 'wp_mem_feature_22_extract_request_path' ) ) {
+			$rel_path = wp_mem_feature_22_extract_request_path();
+			if ( '' !== $rel_path ) {
+				$by_path = get_page_by_path( $rel_path, OBJECT, 'page' );
+				if ( $by_path instanceof WP_Post ) {
+					$shared_candidate = $by_path;
+				}
+			}
+		}
+
+		if ( $shared_candidate instanceof WP_Post
+			&& in_array( $shared_candidate->post_type, array( 'post', 'page' ), true )
+			&& wp_mem_document_can_read( $shared_candidate ) ) {
+			$post        = $shared_candidate;
+			$is_document = true;
+			// Prevent core's 404 permalink guesser from redirecting a resolved shared page.
+			if ( isset( $GLOBALS['wp_query'] ) && $GLOBALS['wp_query'] instanceof WP_Query
+				&& ! isset( $query['page_id'] ) && ! isset( $query['p'] ) ) {
+				$GLOBALS['wp_query']->is_404 = false;
+			}
+		}
+	}
+
 	$public_home = $home && 'page' === get_option( 'show_on_front' ) && $post instanceof WP_Post
 		&& 'page' === $post->post_type && (int) get_option( 'page_on_front' ) === $post->ID
 		&& 'publish' === $post->post_status && '' === $post->post_password;
 
+	$method = isset( $_SERVER['REQUEST_METHOD'] ) ? sanitize_text_field( wp_unslash( $_SERVER['REQUEST_METHOD'] ) ) : 'GET';
+
 	$route = wp_mem_home_route(
 		array(
-			'method'     => $_SERVER['REQUEST_METHOD'] ?? 'GET',
+			'method'     => $method,
 			'home'       => $home,
 			'publicHome' => $public_home,
-			'invitation' => isset( $_GET['wp_mem_invite'] ) || isset( $_GET['wp_mem_share'] ),
+			'invitation' => ( function_exists( 'wp_mem_login_invitation_params' )
+				? ! empty( wp_mem_login_invitation_params( $query ) )
+				: ( isset( $query['wp_mem_invite'] ) || isset( $query['wp_mem_share'] ) ) )
+				|| ( function_exists( 'wp_mem_login_discussion_params' )
+					&& ! empty( wp_mem_login_discussion_params( $query ) ) ),
 			'loggedIn'   => is_user_logged_in(),
 			'canRead'    => current_user_can( 'read' ),
-			'document'   => is_singular( array( 'post', 'page' ) ) && $post instanceof WP_Post && ! post_password_required( $post ),
+			'document'   => $is_document,
 		)
 	);
 	if ( 'native' === $route ) {
@@ -237,6 +290,12 @@ function wp_mem_entry_frontend() {
 	}
 	nocache_headers();
 	if ( 'login' === $route ) {
+		if ( isset( $query['wp_mem_invite'] ) && is_string( $query['wp_mem_invite'] ) && function_exists( 'wp_mem_guest_login_url' ) ) {
+			$invite_token = sanitize_text_field( $query['wp_mem_invite'] );
+			$invite_page  = isset( $query['wp_mem_page'] ) ? absint( $query['wp_mem_page'] ) : 0;
+			wp_safe_redirect( wp_mem_guest_login_url( $invite_page, $invite_token ) );
+			exit;
+		}
 		wp_safe_redirect( wp_login_url( wp_mem_entry_link_url() ) );
 		exit;
 	}
@@ -263,6 +322,29 @@ function wp_mem_entry_render_fallback_switch() {
 }
 
 /**
+ * Share the host's actual menu SVGs across rows. The menu keeps Dashicon
+ * names even when WordPress replaces them at render time (since 7.2).
+ */
+function wp_mem_entry_render_admin_icons() {
+	if ( ! method_exists( 'WP_Icons_Registry', 'get_admin_icon_name_for_dashicon' ) ) {
+		return;
+	}
+
+	$registry = WP_Icons_Registry::get_instance();
+	$icons    = array( 'admin-page', 'admin-post', 'admin-users', 'admin-settings', 'admin-home', 'search', 'trash', 'database', 'editor-table' );
+	echo '<svg id="wp-mem-admin-icons" width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false"><defs>';
+	foreach ( $icons as $slug ) {
+		$name = $registry->get_admin_icon_name_for_dashicon( 'dashicons-' . $slug );
+		$svg  = $name ? wp_get_icon( $name ) : '';
+		if ( '' !== $svg ) {
+			// phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Core renders the registered SVG, as in wp-admin/menu-header.php.
+			echo '<g id="wp-mem-icon-' . esc_attr( $slug ) . '">' . $svg . '</g>';
+		}
+	}
+	echo '</defs></svg>';
+}
+
+/**
  * Render the wp-mem workspace screen markup.
  *
  * Provide a server-rendered way to reach wp-admin even if scripts fail.
@@ -281,6 +363,7 @@ function wp_mem_entry_render_page() {
 		return;
 	}
 
+	wp_mem_entry_render_admin_icons();
 	echo '<div id="wp-mem-root"></div>';
 	echo '<div id="wp-mem-switch">';
 	if ( function_exists( 'has_action' ) && has_action( 'wp_mem_entry_switch_controls', 'wp_mem_switch_render_to_native_form' ) ) {
@@ -288,7 +371,7 @@ function wp_mem_entry_render_page() {
 	} else {
 		wp_mem_entry_render_fallback_switch();
 	}
-	echo '<p><a href="' . esc_url( wp_logout_url( wp_mem_entry_workspace_url() ) ) . '">' . esc_html__( 'Log out', 'wp-mem' ) . '</a></p>';
+	echo '<p><a data-wm-account-link="logout" href="' . esc_url( wp_logout_url( wp_mem_entry_workspace_url() ) ) . '">' . esc_html__( 'Log out', 'wp-mem' ) . '</a></p>';
 	echo '</div>';
 }
 
@@ -305,7 +388,26 @@ function wp_mem_entry_enqueue_assets() {
 	if ( ! is_file( $workspace ) ) {
 		return;
 	}
-	wp_enqueue_style( 'wp-mem-frame', $url . 'assets/admin/frame.css', array( 'common', 'forms', 'buttons', 'wp-components', 'wp-block-library' ), (string) filemtime( $dir . 'assets/admin/frame.css' ) );
+	$style_deps = array( 'dashicons', 'common', 'forms', 'buttons', 'wp-components', 'wp-block-library' );
+	$core_block_styles = array( 'wp-block-table', 'wp-block-table-theme', 'wp-block-code', 'wp-block-code-theme' );
+	$has_separate_block_styles = false;
+	foreach ( $core_block_styles as $core_block_style ) {
+		if ( wp_style_is( $core_block_style, 'registered' ) ) {
+			$style_deps[] = $core_block_style;
+			$has_separate_block_styles = true;
+		}
+	}
+	if ( ! $has_separate_block_styles && wp_style_is( 'wp-block-library-theme', 'registered' ) ) {
+		$style_deps[] = 'wp-block-library-theme';
+	}
+	wp_enqueue_style( 'wp-mem-frame', $url . 'assets/admin/frame.css', $style_deps, (string) filemtime( $dir . 'assets/admin/frame.css' ) );
+	// Load core/theme color palette custom properties and preset utility classes (never theme chrome/body rules) for #5/#6.
+	if ( function_exists( 'wp_get_global_stylesheet' ) ) {
+		$presets_css = wp_get_global_stylesheet( array( 'variables', 'presets' ) );
+		if ( is_string( $presets_css ) && '' !== trim( $presets_css ) ) {
+			wp_add_inline_style( 'wp-mem-frame', $presets_css );
+		}
+	}
 	$dependencies = array( 'wp-api-fetch', 'react', 'react-dom', 'wp-components', 'wp-element', 'wp-primitives', 'wp-i18n' );
 	if ( wp_script_is( 'wp-commands', 'registered' ) ) {
 		wp_enqueue_style( 'wp-commands' );
@@ -331,8 +433,20 @@ function wp_mem_entry_enqueue_assets() {
 	wp_add_inline_script( 'wp-mem-workspace', 'window.wpMemConfig = ' . ( $config ?: '{}' ) . ';', 'before' );
 }
 
+/** Share one palette between the workspace, embedded editor and its block canvas. */
+function wp_mem_entry_enqueue_appearance() {
+	if ( ! wp_mem_is_workspace_request() && ! ( function_exists( 'wp_mem_document_is_embed_request' ) && wp_mem_document_is_embed_request() ) ) {
+		return;
+	}
+	$asset = 'assets/admin/appearance.css';
+	wp_enqueue_style( 'wp-mem-appearance', wp_mem_entry_plugin_url() . $asset, array(), (string) filemtime( wp_mem_entry_plugin_dir() . $asset ) );
+}
+
 if ( function_exists( 'add_action' ) ) {
 	add_action( 'admin_menu', 'wp_mem_entry_register_menu' );
 	add_action( 'template_redirect', 'wp_mem_entry_frontend', 1 );
 	add_action( 'wp_enqueue_scripts', 'wp_mem_entry_enqueue_assets' );
+	add_action( 'wp_enqueue_scripts', 'wp_mem_entry_enqueue_appearance', 30 );
+	add_action( 'admin_enqueue_scripts', 'wp_mem_entry_enqueue_appearance', 30 );
+	add_action( 'enqueue_block_assets', 'wp_mem_entry_enqueue_appearance', 30 );
 }

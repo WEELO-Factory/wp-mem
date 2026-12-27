@@ -237,7 +237,8 @@ function wp_mem_mcp_pages_read_document( int $document_id ) {
 	$payload['menuOrder']     = (int) $post->menu_order;
 	$payload['excerpt']       = (string) $post->post_excerpt;
 	$payload['commentStatus'] = (string) $post->comment_status;
-	$payload['isPublic']      = in_array( $post->post_status, array( 'publish', 'future' ), true );
+	$payload['isPublic']      = in_array( $post->post_status, array( 'publish', 'future' ), true )
+		&& 'public' === ( $payload['visibility'] ?? 'public' );
 	$payload['workspaceUrl']  = wp_mem_mcp_pages_workspace_url( (int) $post->ID );
 	$payload['ancestors']     = wp_mem_mcp_pages_breadcrumbs( $post );
 	$payload['children']      = 'page' === $post->post_type ? wp_mem_mcp_pages_direct_children( (int) $post->ID ) : array();
@@ -277,9 +278,8 @@ function wp_mem_mcp_pages_can_create_document( array $input ) {
 		);
 	}
 
-	$status          = isset( $input['status'] ) ? (string) $input['status'] : 'draft';
-	$explicit_public = ! empty( $input['public'] );
-	if ( ( in_array( $status, array( 'publish', 'private' ), true ) || $explicit_public ) && ! current_user_can( $type->cap->publish_posts ) ) {
+	$publishing = in_array( $input['status'] ?? 'draft', array( 'publish', 'private' ), true );
+	if ( ( $publishing || ! empty( $input['public'] ) || isset( $input['visibility'] ) ) && ! current_user_can( $type->cap->publish_posts ) ) {
 		return new WP_Error(
 			'wp_mem_document_forbidden',
 			__( 'You do not have permission to publish this type of content.', 'wp-mem' ),
@@ -314,12 +314,36 @@ function wp_mem_mcp_pages_create_document( array $input ) {
 	$has_public_flag = array_key_exists( 'public', $input );
 	$explicit_public = $has_public_flag && true === $input['public'];
 
+	if ( isset( $input['visibility'] ) && ( $has_public_flag || ( 'private' === $status && 'private' !== $input['visibility'] ) ) ) {
+		return new WP_Error( 'wp_mem_invalid_visibility', __( 'Use visibility without a conflicting status or public flag.', 'wp-mem' ), array( 'status' => 400 ) );
+	}
 	if ( $explicit_public && 'publish' !== $status ) {
 		return new WP_Error(
 			'wp_mem_invalid_visibility',
 			__( 'Set status to "publish" when requesting public visibility.', 'wp-mem' ),
 			array( 'status' => 400 )
 		);
+	}
+
+	$initial_access = 'inherit';
+	if ( array_key_exists( 'initialAccess', $input ) ) {
+		$initial_access = function_exists( 'wp_mem_initial_access_normalize_choice' )
+			? wp_mem_initial_access_normalize_choice( $input['initialAccess'] )
+			: '';
+		if ( '' === $initial_access ) {
+			return new WP_Error(
+				'wp_mem_invalid_initial_access',
+				__( 'initialAccess must be inherit or private.', 'wp-mem' ),
+				array( 'status' => 400 )
+			);
+		}
+		if ( 'private' === $initial_access && ( $explicit_public || 'private' !== ( $input['visibility'] ?? 'private' ) ) ) {
+			return new WP_Error(
+				'wp_mem_invalid_visibility',
+				__( 'A private initial audience cannot be combined with broader visibility.', 'wp-mem' ),
+				array( 'status' => 400 )
+			);
+		}
 	}
 
 	$parent_id = isset( $input['parentId'] ) ? (int) $input['parentId'] : 0;
@@ -365,12 +389,21 @@ function wp_mem_mcp_pages_create_document( array $input ) {
 	}
 
 	$slashed = wp_slash( $postarr );
-	if ( 'publish' === $status ) {
+	if ( isset( $input['visibility'] ) ) {
+		$slashed = wp_mem_apply_document_visibility( $slashed, $input['visibility'] );
+	} elseif ( 'publish' === $status ) {
 		// Pass strict boolean to wp_mem_default_visibility (includes/visibility.php).
 		$slashed['wp_mem_public'] = $explicit_public;
 	}
 
-	$post_id = wp_insert_post( $slashed, true );
+	if ( 'page' === $post_type && function_exists( 'wp_mem_initial_access_with_create_override' ) ) {
+		$post_id = wp_mem_initial_access_with_create_override(
+			'private' === $initial_access,
+			static fn() => wp_insert_post( $slashed, true )
+		);
+	} else {
+		$post_id = wp_insert_post( $slashed, true );
+	}
 	if ( is_wp_error( $post_id ) ) {
 		return new WP_Error(
 			'wp_mem_document_create_failed',
@@ -403,7 +436,7 @@ function wp_mem_mcp_pages_can_update_document( array $input ) {
 		);
 	}
 
-	$native_only_keys = array( 'status', 'public', 'parentId', 'menuOrder', 'commentStatus' );
+	$native_only_keys = array( 'status', 'public', 'visibility', 'parentId', 'menuOrder', 'commentStatus' );
 	$needs_native     = false;
 	foreach ( $native_only_keys as $key ) {
 		if ( array_key_exists( $key, $input ) ) {
@@ -420,18 +453,10 @@ function wp_mem_mcp_pages_can_update_document( array $input ) {
 		);
 	}
 
-	if ( array_key_exists( 'status', $input ) || array_key_exists( 'public', $input ) ) {
-		$type            = get_post_type_object( $post->post_type );
-		$target_status   = isset( $input['status'] ) ? (string) $input['status'] : '';
-		$explicit_public = array_key_exists( 'public', $input ) && true === $input['public'];
-		if ( ( in_array( $target_status, array( 'publish', 'private' ), true ) || $explicit_public )
-			&& ( ! $type || ! current_user_can( $type->cap->publish_posts ) ) ) {
-			return new WP_Error(
-				'wp_mem_document_forbidden',
-				__( 'You do not have permission to publish this document.', 'wp-mem' ),
-				array( 'status' => 403 )
-			);
-		}
+	$publishing = in_array( $input['status'] ?? '', array( 'publish', 'private' ), true );
+	if ( ( $publishing || isset( $input['visibility'] ) || isset( $input['public'] ) )
+		&& ! wp_mem_can_choose_visibility( $post->ID, get_current_user_id() ) ) {
+		return new WP_Error( 'wp_mem_document_forbidden', __( 'You cannot change visibility.', 'wp-mem' ), array( 'status' => 403 ) );
 	}
 
 	return true;
@@ -455,7 +480,7 @@ function wp_mem_mcp_pages_update_document( array $input ) {
 		);
 	}
 
-	$mutable_keys = array( 'title', 'content', 'excerpt', 'status', 'public', 'parentId', 'menuOrder', 'commentStatus' );
+	$mutable_keys = array( 'title', 'content', 'excerpt', 'status', 'public', 'visibility', 'parentId', 'menuOrder', 'commentStatus' );
 	$has_change   = false;
 	foreach ( $mutable_keys as $key ) {
 		if ( array_key_exists( $key, $input ) ) {
@@ -471,8 +496,7 @@ function wp_mem_mcp_pages_update_document( array $input ) {
 		);
 	}
 
-	$update          = array( 'ID' => (int) $post->ID );
-	$explicit_public = null;
+	$update = array( 'ID' => (int) $post->ID );
 
 	if ( array_key_exists( 'title', $input ) ) {
 		$update['post_title'] = sanitize_text_field( (string) $input['title'] );
@@ -513,8 +537,8 @@ function wp_mem_mcp_pages_update_document( array $input ) {
 		$update['menu_order'] = (int) $input['menuOrder'];
 	}
 
-	if ( array_key_exists( 'status', $input ) || array_key_exists( 'public', $input ) ) {
-		if ( ! in_array( $post->post_type, array( 'page', 'post' ), true ) ) {
+	if ( isset( $input['visibility'] ) || array_key_exists( 'status', $input ) || array_key_exists( 'public', $input ) ) {
+		if ( ! in_array( $post->post_type, array( 'page', 'post' ), true ) || wp_mem_mcp_pages_is_record( $document_id ) ) {
 			return new WP_Error(
 				'wp_mem_invalid_visibility',
 				__( 'Visibility changes are only supported on pages and posts.', 'wp-mem' ),
@@ -526,8 +550,9 @@ function wp_mem_mcp_pages_update_document( array $input ) {
 		$target_status   = $has_status ? (string) $input['status'] : (string) $post->post_status;
 		$has_public      = array_key_exists( 'public', $input );
 		$wants_public    = $has_public && true === $input['public'];
-		$wants_nonpublic = $has_public && false === $input['public'];
-		$was_public      = in_array( $post->post_status, array( 'publish', 'future' ), true );
+		if ( isset( $input['visibility'] ) && ( $has_public || ( 'private' === ( $input['status'] ?? '' ) && 'private' !== $input['visibility'] ) ) ) {
+			return new WP_Error( 'wp_mem_invalid_visibility', __( 'Use visibility without a conflicting status or public flag.', 'wp-mem' ), array( 'status' => 400 ) );
+		}
 
 		if ( $wants_public && 'publish' !== $target_status ) {
 			return new WP_Error(
@@ -537,33 +562,21 @@ function wp_mem_mcp_pages_update_document( array $input ) {
 			);
 		}
 
-		if ( 'publish' === $target_status ) {
-			if ( $wants_nonpublic ) {
-				$update['post_status'] = 'private';
-				$explicit_public       = false;
-			} elseif ( $was_public && ! $has_public ) {
-				// Already public document: keep published status intact.
-				$update['post_status'] = 'publish';
-				$explicit_public       = true;
-			} elseif ( $wants_public ) {
-				// Explicit authorized choice to make a draft/pending/private document public.
-				$update['post_status'] = 'publish';
-				$explicit_public       = true;
-			} else {
-				// Default first publication (or publishing without explicit public: true) to private.
-				$update['post_status'] = 'private';
-				$explicit_public       = false;
-			}
-		} elseif ( $has_status ) {
+		if ( $has_status ) {
 			$update['post_status'] = $target_status;
-			$explicit_public       = false;
+		}
+		if ( isset( $input['visibility'] ) || $has_public || in_array( $target_status, array( 'publish', 'private' ), true ) ) {
+			$audience = $input['visibility'] ?? wp_mem_document_visibility( $post );
+			if ( $has_public ) {
+				$audience = $wants_public ? 'public' : 'private';
+			} elseif ( $has_status && 'private' === $target_status ) {
+				$audience = 'private';
+			}
+			$update = wp_mem_apply_document_visibility( $update, $audience );
 		}
 	}
 
 	$slashed = wp_slash( $update );
-	if ( null !== $explicit_public ) {
-		$slashed['wp_mem_public'] = $explicit_public;
-	}
 
 	$result = wp_update_post( $slashed, true );
 	if ( is_wp_error( $result ) ) {
@@ -1683,9 +1696,28 @@ function wp_mem_mcp_pages_document_output_schema(): array {
 		'title'             => wp_mem_mcp_string( 'Safe plain-text document title.' ),
 		'slug'              => wp_mem_mcp_string( 'URL slug (post_name).' ),
 		'canEdit'           => array( 'type' => 'boolean', 'description' => 'Whether the current user can edit this document.' ),
+		'hasShares'         => array( 'type' => 'boolean', 'description' => 'Active sharing grants or links, independent of WordPress roles, publication and resharing policy.' ),
 		'canNativeEdit'     => array( 'type' => 'boolean', 'description' => 'Whether the current user has native WordPress edit capability.' ),
 		'canDelete'         => array( 'type' => 'boolean', 'description' => 'Whether the current user can delete this document.' ),
 		'html'              => wp_mem_mcp_string( 'Sanitized rendered HTML visible to the current user.' ),
+		'pdfPreviews'       => wp_mem_mcp_list(
+			wp_mem_mcp_object(
+				array(
+					'slotId'              => wp_mem_mcp_string( 'Per-render placeholder slot ID in html.' ),
+					'attachmentId'        => wp_mem_mcp_id( 'Validated PDF attachment ID.' ),
+					'url'                 => wp_mem_mcp_string( 'Same-origin delivery URL for inline PDF preview.' ),
+					'downloadUrl'         => wp_mem_mcp_string( 'Download fallback URL.' ),
+					'filename'            => wp_mem_mcp_string( 'Sanitized PDF filename.' ),
+					'title'               => wp_mem_mcp_string( 'Accessible preview label.' ),
+					'mimeType'            => wp_mem_mcp_string( 'Validated MIME type.', array( 'application/pdf' ) ),
+					'height'              => array( 'type' => 'integer', 'minimum' => 100, 'maximum' => 2000 ),
+					'storage'             => wp_mem_mcp_string( 'Storage backend.', array( 'protected', 'public' ) ),
+					'isPrivate'           => array( 'type' => 'boolean' ),
+					'publiclyRetrievable' => array( 'type' => 'boolean' ),
+				),
+				array( 'slotId', 'attachmentId', 'url', 'downloadUrl', 'filename', 'title', 'mimeType', 'height', 'storage', 'isPrivate', 'publiclyRetrievable' )
+			)
+		),
 		'rawContent'        => wp_mem_mcp_string( 'Raw block/HTML source; included only for authorized editors.' ),
 		'excerpt'           => wp_mem_mcp_string( 'Document excerpt.' ),
 		'editUrl'           => wp_mem_mcp_string( 'Embedded workspace editor URL for native editors, otherwise empty.' ),
@@ -1694,11 +1726,30 @@ function wp_mem_mcp_pages_document_output_schema(): array {
 		'workspaceUrl'      => wp_mem_mcp_string( 'Workspace destination URL.' ),
 		'ancestors'         => wp_mem_mcp_list( wp_mem_mcp_pages_ancestor_schema() ),
 		'children'          => wp_mem_mcp_list( wp_mem_mcp_pages_child_schema() ),
+		'relatedPages'      => wp_mem_mcp_list(
+			wp_mem_mcp_object(
+				array(
+					'id'            => wp_mem_mcp_id( 'Related page ID.' ),
+					'title'         => wp_mem_mcp_string( 'Safe plain-text related page title.' ),
+					'status'        => wp_mem_mcp_string( 'WordPress post status.' ),
+					'statusLabel'   => wp_mem_mcp_string( 'Human-readable status label.' ),
+					'relation'      => wp_mem_mcp_string( 'Contextual relationship type.', array( 'linked_from', 'links_to', 'sibling', 'also_linked' ) ),
+					'relationLabel' => wp_mem_mcp_string( 'Human-readable relationship label.' ),
+					'workspaceUrl'  => wp_mem_mcp_string( 'Workspace destination URL for the related page.' ),
+				),
+				array( 'id', 'title', 'status', 'statusLabel', 'relation', 'relationLabel', 'workspaceUrl' )
+			)
+		),
+		'wiki'              => array(
+			'type'        => array( 'object', 'null' ),
+			'description' => 'Wiki home status (isHome, isLegacyRoot, canManageHome, hasEmbeddedIndex), readable wiki membership, and effective review status with any verification deadline in UTC and the site time zone when the page is a wiki home, belongs to a readable wiki, carries review metadata, or can be turned into a wiki by the caller. Otherwise null. Never discloses restricted homes.',
+		),
 		'parentId'          => array( 'type' => 'integer', 'minimum' => 0, 'description' => 'Readable immediate parent page ID, or 0.' ),
 		'menuOrder'         => array( 'type' => 'integer', 'description' => 'Sibling ordering index.' ),
 		'status'            => wp_mem_mcp_string( 'WordPress post status.' ),
 		'statusLabel'       => wp_mem_mcp_string( 'Human-readable status label.' ),
-		'isPublic'          => array( 'type' => 'boolean', 'description' => 'Whether the document is publicly published or scheduled.' ),
+		'visibility'        => wp_mem_mcp_string( 'Selected audience for a page or post once published.', array( 'private', 'internal', 'public' ) ),
+		'isPublic'          => array( 'type' => 'boolean', 'description' => 'Whether the document is publicly published or scheduled for public publication.' ),
 		'passwordProtected' => array( 'type' => 'boolean', 'description' => 'Whether the document has a post password.' ),
 		'commentStatus'     => wp_mem_mcp_string( 'Comment status (open or closed).' ),
 		'modified'          => wp_mem_mcp_string( 'Last modified timestamp (UTC).' ),
@@ -1755,9 +1806,9 @@ wp_mem_mcp_register(
 
 wp_mem_mcp_register(
 	'create-document',
-	array( 20, 21 ),
+	array( 20, 21, 354 ),
 	'Create a workspace document',
-	'Create a wp-mem page or post with private-by-default visibility. Defaults to draft; publishing defaults to private unless public is explicitly true and the caller has publish permission. Validates parentId on pages and rejects missing or inaccessible parents instead of creating a top-level page.',
+	'Create a page or post. Defaults to a private draft. Publishers can choose private, internal or public visibility. The audience takes effect at publication. Validates parentId and applies the parent initial-access policy unless initialAccess is private.',
 	'write',
 	array(
 		'postType'      => wp_mem_mcp_string( 'Document post type: page (default) or post.', array( 'page', 'post' ) ),
@@ -1776,12 +1827,17 @@ wp_mem_mcp_register(
 			'description' => 'Optional sibling ordering index for pages (lower values appear first).',
 		),
 		'status'        => wp_mem_mcp_string(
-			'Initial document status: draft (default), pending, private, or publish. First publish becomes private unless public is true.',
+			'Initial WordPress status. Use publish with visibility to publish now.',
 			array( 'draft', 'pending', 'private', 'publish' )
 		),
+		'visibility'    => wp_mem_mcp_string( 'Audience at publication. Internal includes all site members except page-only guests. Public uses the website. Do not combine with public.', array( 'private', 'internal', 'public' ) ),
 		'public'        => array(
 			'type'        => 'boolean',
 			'description' => 'Explicit opt-in to make the document publicly visible when status is publish. Requires publish permission.',
+		),
+		'initialAccess' => wp_mem_mcp_string(
+			'Initial audience handling for new pages: inherit (default, apply direct parent policy if configured) or private (keep strictly private even under a configured parent).',
+			array( 'inherit', 'private' )
 		),
 		'commentStatus' => wp_mem_mcp_string( 'Comment status: open or closed.', array( 'open', 'closed' ) ),
 	),
@@ -1795,7 +1851,7 @@ wp_mem_mcp_register(
 	'update-document',
 	array( 20, 21 ),
 	'Update a workspace document',
-	'Update an existing wp-mem document. Authorized editors (including page-scoped sharing edit guests) may update title, content, and excerpt. Native editors may also change status, explicit public visibility, parentId, menuOrder, or commentStatus. Transitioning a non-public document to publish defaults to private unless public is explicitly true.',
+	'Update a document. Page-scoped editors can edit title, content and excerpt. Native editors can change status, parentId, menuOrder or commentStatus. Publishers can change visibility independently of publication date.',
 	'set',
 	array(
 		'pageId'        => wp_mem_mcp_id( 'ID of the document to update.' ),
@@ -1803,9 +1859,10 @@ wp_mem_mcp_register(
 		'content'       => wp_mem_mcp_string( 'Updated Gutenberg block markup or HTML content.' ),
 		'excerpt'       => wp_mem_mcp_string( 'Updated document excerpt.' ),
 		'status'        => wp_mem_mcp_string(
-			'Target status: draft, pending, private, or publish. Transitioning a non-public document to publish defaults to private unless public is true.',
+			'Target WordPress status. Publishing uses the selected visibility, defaulting to private.',
 			array( 'draft', 'pending', 'private', 'publish' )
 		),
+		'visibility'    => wp_mem_mcp_string( 'Audience at publication. Internal includes all site members except page-only guests. Public uses the website. Do not combine with public.', array( 'private', 'internal', 'public' ) ),
 		'public'        => array(
 			'type'        => 'boolean',
 			'description' => 'Explicit opt-in to publish publicly (true with status publish) or keep private (false). Requires native edit and publish permissions.',

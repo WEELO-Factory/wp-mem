@@ -16,3 +16,21 @@ test('#66 Gutenberg receives one distinct class name for each mention format', (
     }
     assert.equal(new Set(formats.values()).size, 3);
 });
+
+test('#65 core Notes anchor preservation script subscribes cleanly in editor context', () => {
+    let subscribed = 0;
+    const wp = {
+        data: {
+            select: () => null,
+            dispatch: () => null,
+            subscribe: () => {
+                subscribed += 1;
+                return () => {};
+            },
+        },
+        richText: { create: () => ({ text: '', formats: [] }) },
+    };
+    const script = readFileSync(new URL('../assets/features/65.js', import.meta.url), 'utf8');
+    runInNewContext(script, { window: { wp, setTimeout, clearTimeout } });
+    assert.equal(subscribed, 1);
+});

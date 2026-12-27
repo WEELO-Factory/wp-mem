@@ -7,7 +7,13 @@ import { join, resolve } from 'node:path';
 const here = import.meta.dirname;
 const cache = join(here, '.cache');
 
+export const WORDPRESS_ARCHIVE = {
+    url: 'https://wordpress.org/wordpress-7.2.zip',
+    checksum: '1c2cc8b25bf47aedc0bf5efcdd3188280cadab326ef40f2f90f84940517889a7',
+};
+
 export function extract(url, checksum, directory) {
+    mkdirSync(cache, { recursive: true });
     const archive = join(cache, url.split('/').pop());
     const digest = (file) => createHash('sha256').update(readFileSync(file)).digest('hex');
     if (!existsSync(archive) || digest(archive) !== checksum) {
@@ -32,10 +38,12 @@ export default function setup() {
     try {
         const content = join(root, 'wordpress/wp-content');
         const plugins = join(content, 'plugins');
-        extract('https://wordpress.org/wordpress-7.2.zip',
-            '1c2cc8b25bf47aedc0bf5efcdd3188280cadab326ef40f2f90f84940517889a7', root);
+        extract(WORDPRESS_ARCHIVE.url, WORDPRESS_ARCHIVE.checksum, root);
         extract('https://downloads.wordpress.org/plugin/sqlite-database-integration.3.2.1.zip',
             '931fb6767b8296e69eb6e681725f4b194cc7faabb9b0976150553d14277bf798', plugins);
+        // Official WordPress Two-Factor provider plugin for #349; test fixture only, never bundled in wp-mem.
+        extract('https://downloads.wordpress.org/plugin/two-factor.0.17.0.zip',
+            '4d1b0f8e5d82e24876c2b4e86f119122e28a8dbaf76dfde495173226c3356f37', plugins);
         cpSync(join(plugins, 'sqlite-database-integration/db.copy'), join(content, 'db.php'));
         // The live editor also loads its collaboration module from src/.
         for (const path of ['wp-mem.php', 'includes', 'assets', 'src']) {
@@ -43,6 +51,10 @@ export default function setup() {
         }
         cpSync(join(here, 'wordpress/config.php'), join(root, 'wp-config.php'));
         cpSync(join(here, 'wordpress/mail.php'), join(content, 'mu-plugins/mail.php'));
+        cpSync(join(here, 'wordpress/split-page-create.php'), join(content, 'mu-plugins/split-page-create.php'));
+        cpSync(join(here, 'wordpress/deny-self-edit.php'), join(content, 'mu-plugins/deny-self-edit.php'));
+        cpSync(join(here, 'wordpress/classic-editor.php'), join(content, 'mu-plugins/classic-editor.php'));
+        cpSync(join(here, 'wordpress/wiki-clock.php'), join(content, 'mu-plugins/wiki-clock.php'));
         process.env.WP_MEM_E2E_ROOT = root;
         process.env.WP_MEM_E2E_PASSWORD = randomBytes(24).toString('hex');
         execFileSync('php', [join(here, 'wordpress/install.php')], {

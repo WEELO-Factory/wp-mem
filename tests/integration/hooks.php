@@ -15,6 +15,7 @@ require ABSPATH . 'wp-includes/plugin.php';
 function plugins_url() { return 'https://demo.invalid/wp-content/plugins/wp-mem'; }
 function trailingslashit( $dir ) { return rtrim( $dir, '/' ) . '/'; }
 function __( $s ) { return $s; }
+function esc_html( $s ) { return htmlspecialchars( $s ); }
 function esc_html__( $s ) { return $s; }
 function esc_html_e( $s ) { echo htmlspecialchars( $s ); }
 function esc_url( $s ) { return htmlspecialchars( $s ); }
@@ -25,6 +26,12 @@ function wp_logout_url() { return 'https://demo.invalid/wp-login.php?action=logo
 function is_admin() { return true; }
 function get_post_type_object( $type ) {
 	return (object) array( 'cap' => (object) array( 'create_posts' => 'edit_' . $type . 's' ) );
+}
+function absint( $v ) { return abs( (int) $v ); }
+function get_userdata() { return false; }
+function user_can( $user, $cap ) {
+	$id = is_object( $user ) ? $user->ID : (int) $user;
+	return $id > 0 && $id === get_current_user_id() && current_user_can( $cap );
 }
 function current_user_can( $cap ) { return in_array( $cap, $GLOBALS['capabilities'] ?? array( 'read', 'edit_pages' ), true ); }
 function is_user_logged_in() { return ! empty( $GLOBALS['user'] ?? 7 ); }
@@ -64,6 +71,11 @@ class WP_REST_Server {
 	const DELETABLE = 'DELETE';
 	const ALLMETHODS = 'GET, POST, PUT, PATCH, DELETE';
 }
+function register_rest_field( $object_type, $attribute, $args = array() ) {
+	foreach ( (array) $object_type as $type ) {
+		$GLOBALS['rest_fields'][ $type ][ $attribute ] = $args;
+	}
+}
 function register_rest_route( $namespace, $path, $routes ) {
 	expect( 'wp-mem/v1' === $namespace, "Unexpected namespace for $path" );
 	if ( isset( $routes['callback'] ) ) {
@@ -96,6 +108,7 @@ function redirected( $action ) {
 require dirname( __DIR__, 2 ) . '/wp-mem.php';
 do_action( 'plugins_loaded' );
 do_action( 'rest_api_init' );
+expect( is_callable( $GLOBALS['rest_fields']['comment']['wp_mem_note_anchor']['get_callback'] ?? null ), 'Missing Note anchor reader' );
 echo count( $GLOBALS['routes'] ?? array() ) . " registered REST handlers have callable permission checks.\n";
 
 expect( false !== has_action( 'template_redirect', 'wp_mem_entry_frontend' ), 'Missing front end' );
@@ -110,7 +123,14 @@ expect( str_contains( $html, 'wp-mem-root' ) && str_contains( $html, 'wp-mem-swi
 // The workspace must load as an ordinary bundled script, including on 6.2.
 function get_bloginfo( $name ) { return 'version' === $name ? $GLOBALS['wp_test_version'] : 'Example'; }
 function wp_register_style() {}
-function wp_enqueue_style( $name ) { $GLOBALS['styles'][] = $name; }
+function wp_enqueue_style( $name, $url = '', $deps = array() ) {
+	$GLOBALS['styles'][] = $name;
+	$GLOBALS['style_deps'][ $name ] = $deps;
+}
+function wp_style_is( $name, $state ) {
+	$registered = '7.2' === $GLOBALS['wp_test_version'] ? array( 'wp-block-code', 'wp-block-table' ) : array( 'wp-block-library-theme' );
+	return 'registered' === $state && in_array( $name, $registered, true );
+}
 function wp_add_inline_style() {}
 function wp_style_add_data() {}
 function wp_enqueue_script( $name, $url, $deps ) { $GLOBALS['scripts'][ $name ] = $deps; }
@@ -128,6 +148,12 @@ foreach ( array( '6.2', '7.2' ) as $version ) {
 	$GLOBALS['wp_test_version'] = $version;
 	wp_mem_entry_enqueue_assets();
 	$deps = $GLOBALS['scripts']['wp-mem-workspace'];
+	$styles = $GLOBALS['style_deps']['wp-mem-frame'];
+	expect( in_array( 'dashicons', $styles, true ), 'The frontend workspace needs the admin icon font' );
+	foreach ( array( 'wp-block-code', 'wp-block-table' ) as $handle ) {
+		expect( ( '7.2' === $version ) === in_array( $handle, $styles, true ), 'Use separate block styles only when registered' );
+	}
+	expect( ( '6.2' === $version ) === in_array( 'wp-block-library-theme', $styles, true ), 'Use the bundled fallback when separate block styles are absent' );
 	expect( in_array( 'wp-components', $deps, true ) && in_array( 'wp-element', $deps, true ), 'Missing core UI dependencies' );
 	expect( ( '7.2' === $version ) === in_array( 'wp-mem-dataviews', $deps, true ), 'Unexpected DataViews version gate' );
 	expect( str_starts_with( $GLOBALS['inline']['wp-mem-workspace']['before'], 'window.wpMemConfig = ' ), 'Missing configuration' );

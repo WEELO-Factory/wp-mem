@@ -26,8 +26,44 @@ jobs:
         with:
           php-version: '8.4'
           coverage: none
+      - name: Check PHP syntax
+        run: |
+          status=0
+          while IFS= read -r -d '' file; do
+            php -l "$file" || status=1
+          done < <(find wp-mem.php includes -type f -name '*.php' -print0 | sort -z)
+          exit "$status"
       - name: Run unit and parity tests
         run: node --test tests/*.test.mjs scripts/parity/*.test.mjs
+      - name: Run integration tests
+        run: |
+          npm --prefix scripts/dataviews ci --ignore-scripts
+          npm --prefix tests/integration ci --ignore-scripts
+          npm --prefix tests/integration test
+          node tests/integration/live.mjs
+          node tests/integration/php.mjs
+
+  blue-finch:
+    name: Blue Finch checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Install Blue Finch dependencies
+        run: npm --prefix scripts/blue-finch ci --ignore-scripts
+      - name: Type-check Blue Finch
+        run: npm --prefix scripts/blue-finch run check
+      - name: Install Chromium
+        working-directory: scripts/blue-finch
+        run: npx playwright install --with-deps --only-shell chromium
+      - name: Run Blue Finch tests
+        run: npm --prefix scripts/blue-finch test
 
   browser:
     name: Frontend E2E (Chromium)
@@ -52,6 +88,13 @@ jobs:
         run: |
           npm --prefix scripts/dataviews ci --ignore-scripts
           npm --prefix scripts/dataviews run build
+      - name: Verify committed admin bundles are fresh
+        run: |
+          if ! git diff --exit-code --stat assets/admin/ || [ -n "$(git ls-files --others --exclude-standard assets/admin/)" ]; then
+            git status --short assets/admin/
+            echo "::error::Committed admin bundles in assets/admin/ are stale. Run 'npm --prefix scripts/dataviews run build' and commit the updated files."
+            exit 1
+          fi
       - name: Install the test runner and check feature coverage
         working-directory: tests/e2e
         run: |

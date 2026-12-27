@@ -1,0 +1,30 @@
+{
+	"name": "weelo-factory/wp-mem",
+	"description": "A private writing workspace on the front end of WordPress with deliberate public publishing.",
+	"type": "wordpress-plugin",
+	"license": "GPL-2.0-or-later",
+	"require": {
+		"php": ">=8.1"
+	},
+	"require-dev": {
+		"dealerdirect/phpcodesniffer-composer-installer": "^1.0",
+		"phpcompatibility/phpcompatibility-wp": "^2.1",
+		"wp-coding-standards/wpcs": "^3.1"
+	},
+	"config": {
+		"allow-plugins": {
+			"dealerdirect/phpcodesniffer-composer-installer": true
+		},
+		"sort-packages": true
+	},
+	"scripts": {
+		"lint:syntax": "@php scripts/php-lint.php --syntax",
+		"lint:ignores": "@php scripts/php-lint.php --ignores",
+		"lint:phpcs": "phpcs",
+		"lint": [
+			"@lint:syntax",
+			"@lint:ignores",
+			"@lint:phpcs"
+		]
+	}
+}

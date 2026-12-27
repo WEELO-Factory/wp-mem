@@ -113,6 +113,49 @@ check(
     },
 );
 
+check(
+    59,
+    'evaluateShareLinkAccess',
+    'Opening Q3 Launch Brief with a comment link while discussion is closed grants viewing only and denies commenting and editing.',
+    {
+        links: [{ token: 'lnk-q3-comment', pageId: 401, level: 'comment', revokedAt: null }],
+        pages: [
+            { id: 401, title: 'Q3 Launch Brief', visibility: 'private', commentsOpen: false },
+            { id: 402, title: 'Executive Compensation', visibility: 'private' },
+        ],
+        token: 'lnk-q3-comment',
+        requestedPageId: 401,
+    },
+    {
+        allowed: true,
+        pageId: 401,
+        level: 'view',
+        capabilities: { view: true, comment: false, edit: false },
+        reason: null,
+    },
+);
+
+check(
+    59,
+    'evaluateShareLinkAccess',
+    'Opening Q3 Launch Brief with an edit link while discussion is closed preserves reading and editing without promising commenting.',
+    {
+        links: [{ token: 'lnk-q3-edit', pageId: 401, level: 'edit', revokedAt: null }],
+        pages: [
+            { id: 401, title: 'Q3 Launch Brief', visibility: 'private', commentStatus: 'closed' },
+        ],
+        token: 'lnk-q3-edit',
+        requestedPageId: 401,
+    },
+    {
+        allowed: true,
+        pageId: 401,
+        level: 'edit',
+        capabilities: { view: true, comment: false, edit: true },
+        reason: null,
+    },
+);
+
 // #60 – Add invitations for outside collaborators on a single page
 const guestPageTree = [
     { id: 501, parentId: null, title: 'Launch Hub', visibility: 'private' },
@@ -250,6 +293,66 @@ check(
         query: '',
     },
     [],
+);
+
+check(
+    60,
+    'evaluateGuestPageAccess',
+    'Invited outside reviewer Nora Patel opening Launch Press Kit while discussion is closed gets viewing only without commenting or editing.',
+    {
+        invitations: [
+            {
+                id: 'inv-801',
+                email: 'nora.patel@agency.example',
+                pageId: 502,
+                role: 'commenter',
+                status: 'active',
+                revokedAt: null,
+            },
+        ],
+        pages: [
+            { id: 502, parentId: 501, title: 'Launch Press Kit', visibility: 'private', commentsOpen: false },
+        ],
+        guestEmail: 'nora.patel@agency.example',
+        requestedPageId: 502,
+    },
+    {
+        allowed: true,
+        pageId: 502,
+        role: 'viewer',
+        capabilities: { view: true, comment: false, edit: false },
+        reason: null,
+    },
+);
+
+check(
+    60,
+    'evaluateGuestPageAccess',
+    'Invited outside editor opening Launch Press Kit while discussion is closed keeps editing without promising commenting.',
+    {
+        invitations: [
+            {
+                id: 'inv-802',
+                email: 'nora.patel@agency.example',
+                pageId: 502,
+                role: 'editor',
+                status: 'active',
+                revokedAt: null,
+            },
+        ],
+        pages: [
+            { id: 502, parentId: 501, title: 'Launch Press Kit', visibility: 'private', commentStatus: 'closed' },
+        ],
+        guestEmail: 'nora.patel@agency.example',
+        requestedPageId: 502,
+    },
+    {
+        allowed: true,
+        pageId: 502,
+        role: 'editor',
+        capabilities: { view: true, comment: false, edit: true },
+        reason: null,
+    },
 );
 
 // #61 – Add real-time collaborative page editing
@@ -420,6 +523,248 @@ check(
             { id: 'blk-2', text: 'Owners Maya' },
         ],
         appliedOperationIds: ['op-1', 'op-2', 'op-3'],
+    },
+);
+
+check(
+    61,
+    'mergeFormattedCollaborativeEdits',
+    'Concurrent edits by Maya before and Devon after a bold word and link preserve inline formatting spans.',
+    {
+        baseRevision: 10,
+        blocks: [
+            {
+                id: 'blk-rich',
+                kind: 'p',
+                html: 'Launch plan with a <strong>bold</strong> word and <a href="https://example.test/spec">spec</a>.',
+            },
+        ],
+        operations: [
+            {
+                id: 'op-rich-1',
+                sessionId: 'sess-maya',
+                baseRevision: 10,
+                timestamp: '2026-06-14T11:00:01Z',
+                blockId: 'blk-rich',
+                type: 'insert',
+                index: 0,
+                text: 'Q4 ',
+            },
+            {
+                id: 'op-rich-2',
+                sessionId: 'sess-devon',
+                baseRevision: 10,
+                timestamp: '2026-06-14T11:00:02Z',
+                blockId: 'blk-rich',
+                type: 'insert',
+                index: 37,
+                text: ' ready',
+            },
+        ],
+    },
+    {
+        revision: 12,
+        blocks: [
+            {
+                id: 'blk-rich',
+                kind: 'p',
+                text: 'Q4 Launch plan with a bold word and spec ready.',
+                html: 'Q4 Launch plan with a <strong>bold</strong> word and <a href="https://example.test/spec">spec</a> ready.',
+                formats: ['bold', 'link'],
+            },
+        ],
+        appliedOperationIds: ['op-rich-1', 'op-rich-2'],
+        conflicts: [],
+    },
+);
+
+check(
+    61,
+    'mergeFormattedCollaborativeEdits',
+    'Editing inside a bold word concurrently with an outside edit preserves bold formatting and converges.',
+    {
+        baseRevision: 2,
+        blocks: [
+            {
+                id: 'blk-rich-inside',
+                kind: 'p',
+                html: 'Ship the <strong>bold</strong> release.',
+            },
+        ],
+        operations: [
+            {
+                id: 'op-in-1',
+                sessionId: 'sess-maya',
+                baseRevision: 2,
+                timestamp: '2026-06-14T11:05:01Z',
+                blockId: 'blk-rich-inside',
+                type: 'replace',
+                index: 9,
+                length: 4,
+                text: 'vivid',
+            },
+            {
+                id: 'op-in-2',
+                sessionId: 'sess-devon',
+                baseRevision: 2,
+                timestamp: '2026-06-14T11:05:02Z',
+                blockId: 'blk-rich-inside',
+                type: 'insert',
+                index: 21,
+                text: ' notes',
+            },
+        ],
+    },
+    {
+        revision: 4,
+        blocks: [
+            {
+                id: 'blk-rich-inside',
+                kind: 'p',
+                text: 'Ship the vivid release notes.',
+                html: 'Ship the <strong>vivid</strong> release notes.',
+                formats: ['bold'],
+            },
+        ],
+        appliedOperationIds: ['op-in-1', 'op-in-2'],
+        conflicts: [],
+    },
+);
+
+check(
+    61,
+    'mergeFormattedCollaborativeEdits',
+    'Concurrent edits by Maya and Devon to independent list items and an offline replay converge without dropping formatting.',
+    {
+        baseRevision: 5,
+        blocks: [
+            { id: 'list-1/item-0', kind: 'li', html: 'Confirm <strong>budget</strong> owner' },
+            { id: 'list-1/item-1', kind: 'li', html: 'Review <em>timeline</em> milestones' },
+        ],
+        operations: [
+            {
+                id: 'op-li-1',
+                sessionId: 'sess-maya',
+                baseRevision: 5,
+                timestamp: '2026-06-14T11:10:01Z',
+                blockId: 'list-1/item-0',
+                type: 'insert',
+                index: 20,
+                text: ' today',
+            },
+            {
+                id: 'op-li-2',
+                sessionId: 'sess-devon',
+                baseRevision: 5,
+                timestamp: '2026-06-14T11:10:02Z',
+                blockId: 'list-1/item-1',
+                type: 'insert',
+                index: 26,
+                text: ' with QA',
+            },
+            {
+                id: 'op-li-3',
+                sessionId: 'sess-devon',
+                baseRevision: 5,
+                timestamp: '2026-06-14T11:10:03Z',
+                blockId: 'list-1/item-0',
+                type: 'insert',
+                index: 0,
+                text: 'Step 1: ',
+            },
+        ],
+    },
+    {
+        revision: 8,
+        blocks: [
+            {
+                id: 'list-1/item-0',
+                kind: 'li',
+                text: 'Step 1: Confirm budget owner today',
+                html: 'Step 1: Confirm <strong>budget</strong> owner today',
+                formats: ['bold'],
+            },
+            {
+                id: 'list-1/item-1',
+                kind: 'li',
+                text: 'Review timeline milestones with QA',
+                html: 'Review <em>timeline</em> milestones with QA',
+                formats: ['italic'],
+            },
+        ],
+        appliedOperationIds: ['op-li-1', 'op-li-2', 'op-li-3'],
+        conflicts: [],
+    },
+);
+
+check(
+    61,
+    'mergeFormattedCollaborativeEdits',
+    'Overlapping conflicting replacements on the same formatted word halt with a conflict instead of silently overwriting.',
+    {
+        baseRevision: 3,
+        blocks: [
+            {
+                id: 'blk-conflict',
+                kind: 'p',
+                html: 'Launch a <strong>bold</strong> draft.',
+            },
+        ],
+        operations: [
+            {
+                id: 'op-c-1',
+                sessionId: 'sess-maya',
+                baseRevision: 3,
+                timestamp: '2026-06-14T11:15:01Z',
+                blockId: 'blk-conflict',
+                type: 'replace',
+                index: 9,
+                length: 4,
+                text: 'vivid',
+            },
+            {
+                id: 'op-c-2',
+                sessionId: 'sess-devon',
+                baseRevision: 3,
+                timestamp: '2026-06-14T11:15:02Z',
+                blockId: 'blk-conflict',
+                type: 'replace',
+                index: 9,
+                length: 4,
+                text: 'sharp',
+            },
+        ],
+    },
+    {
+        revision: 4,
+        blocks: [
+            {
+                id: 'blk-conflict',
+                kind: 'p',
+                text: 'Launch a vivid draft.',
+                html: 'Launch a <strong>vivid</strong> draft.',
+                formats: ['bold'],
+            },
+        ],
+        appliedOperationIds: ['op-c-1'],
+        conflicts: [
+            {
+                operationId: 'op-c-2',
+                blockId: 'blk-conflict',
+                reason: 'overlapping_edit',
+            },
+        ],
+    },
+);
+
+check(
+    61,
+    'parseFormattedInlineHtml',
+    'Unsupported inline image markup fails closed instead of dropping or corrupting HTML.',
+    'Hello <img src="chart.png" alt="Chart"> world',
+    {
+        supported: false,
+        reason: 'Contains unsupported inline <img> markup.',
     },
 );
 
@@ -610,6 +955,126 @@ check(
     },
 );
 
+check(
+    62,
+    'resolvePagePresence',
+    'An Edit together writer transitions from viewing to editing across blocks while a reader stays viewing without a block cursor.',
+    {
+        pageId: 401,
+        now: '2026-06-14T10:05:20Z',
+        staleAfterMs: 30000,
+        events: [
+            {
+                pageId: 401,
+                sessionId: 'sess-maya',
+                userId: 11,
+                name: 'Maya Lin',
+                type: 'heartbeat',
+                mode: 'viewing',
+                blockId: 'blk-stale',
+                offset: 4,
+                timestamp: '2026-06-14T10:05:00Z',
+            },
+            {
+                pageId: 401,
+                sessionId: 'sess-devon',
+                userId: 12,
+                name: 'Devon Brooks',
+                type: 'heartbeat',
+                mode: 'viewing',
+                blockId: 'blk-1',
+                offset: 2,
+                timestamp: '2026-06-14T10:05:05Z',
+            },
+            {
+                pageId: 401,
+                sessionId: 'sess-maya',
+                userId: 11,
+                name: 'Maya Lin',
+                type: 'cursor',
+                mode: 'editing',
+                blockId: 'blk-1',
+                offset: 13,
+                timestamp: '2026-06-14T10:05:10Z',
+            },
+            {
+                pageId: 401,
+                sessionId: 'sess-maya',
+                userId: 11,
+                name: 'Maya Lin',
+                type: 'cursor',
+                mode: 'editing',
+                blockId: 'blk-2',
+                offset: 0,
+                timestamp: '2026-06-14T10:05:15Z',
+            },
+        ],
+    },
+    {
+        pageId: 401,
+        participants: [
+            { userId: 11, name: 'Maya Lin', sessionId: 'sess-maya', mode: 'editing', blockId: 'blk-2', offset: 0 },
+            { userId: 12, name: 'Devon Brooks', sessionId: 'sess-devon', mode: 'viewing', blockId: null, offset: null },
+        ],
+    },
+);
+
+check(
+    62,
+    'resolvePagePresence',
+    'Closing Edit together transitions the writer back to viewing and clears their block cursor while revocation removes lost access.',
+    {
+        pageId: 401,
+        now: '2026-06-14T10:05:25Z',
+        staleAfterMs: 30000,
+        events: [
+            {
+                pageId: 401,
+                sessionId: 'sess-maya',
+                userId: 11,
+                name: 'Maya Lin',
+                type: 'cursor',
+                mode: 'editing',
+                blockId: 'blk-2',
+                offset: 6,
+                timestamp: '2026-06-14T10:05:10Z',
+            },
+            {
+                pageId: 401,
+                sessionId: 'sess-maya',
+                userId: 11,
+                name: 'Maya Lin',
+                type: 'heartbeat',
+                mode: 'viewing',
+                timestamp: '2026-06-14T10:05:18Z',
+            },
+            {
+                pageId: 401,
+                sessionId: 'sess-devon',
+                userId: 12,
+                name: 'Devon Brooks',
+                type: 'cursor',
+                mode: 'editing',
+                blockId: 'blk-1',
+                offset: 3,
+                timestamp: '2026-06-14T10:05:12Z',
+            },
+            {
+                pageId: 401,
+                userId: 12,
+                type: 'revoke',
+                timestamp: '2026-06-14T10:05:20Z',
+            },
+        ],
+    },
+    {
+        pageId: 401,
+        participants: [
+            { userId: 11, name: 'Maya Lin', sessionId: 'sess-maya', mode: 'viewing', blockId: null, offset: null },
+        ],
+    },
+);
+
 // #63 – Verify threaded comments on a page
 const discussionEntries = [
     {
@@ -761,6 +1226,111 @@ check(
     },
 );
 
+check(
+    63,
+    'describeCommentAvailability',
+    'Draft page with comments closed gives editors a clear explanation and actions to enable comments or use private notes (#378).',
+    {
+        commentsOpen: false,
+        canComment: true,
+        canEdit: true,
+        postStatus: 'draft',
+        commentCount: 0,
+    },
+    {
+        state: 'closed_can_enable',
+        canPost: false,
+        canEnableComments: true,
+        canSwitchToNotes: true,
+        hasComments: false,
+        reason: 'Comments are turned off on this draft. Enable comments to start a discussion, or use Private notes for editor-only feedback.',
+    },
+);
+
+check(
+    63,
+    'describeCommentAvailability',
+    'Draft page with comments closed explains unavailability to a non-editor commenter without exposing editor controls (#378).',
+    {
+        commentsOpen: false,
+        canComment: true,
+        canEdit: false,
+        postStatus: 'draft',
+        commentCount: 0,
+    },
+    {
+        state: 'closed_readonly',
+        canPost: false,
+        canEnableComments: false,
+        canSwitchToNotes: false,
+        hasComments: false,
+        reason: 'Comments are turned off on this draft. Ask an editor to enable comments before posting.',
+    },
+);
+
+check(
+    63,
+    'describeCommentAvailability',
+    'View-only reader on an open page sees a read-only explanation without a composer or settings controls.',
+    {
+        commentsOpen: true,
+        canComment: false,
+        canEdit: false,
+        postStatus: 'private',
+        commentCount: 2,
+    },
+    {
+        state: 'view_only',
+        canPost: false,
+        canEnableComments: false,
+        canSwitchToNotes: false,
+        hasComments: true,
+        reason: 'Your current access lets you read comments, but not post new ones.',
+    },
+);
+
+check(
+    63,
+    'describePublicCommentsAvailability',
+    'Public page without a Comments block reports the theme block prerequisite while workspace discussion stays available and Notes stay editor-only.',
+    {
+        commentsOpen: true,
+        postStatus: 'publish',
+        hasCommentsBlock: false,
+        isSignedIn: true,
+        canRead: true,
+        canEdit: false,
+    },
+    {
+        publicThemeShowsComments: false,
+        publicThemeCanSubmit: false,
+        workspaceDiscussAvailable: true,
+        privateNotesVisible: false,
+        requiresCommentsBlock: true,
+    },
+);
+
+check(
+    63,
+    'describePublicCommentsAvailability',
+    'Public page with a Comments block allows public theme comment display and keeps private editorial notes restricted to editors.',
+    {
+        commentsOpen: true,
+        postStatus: 'publish',
+        hasCommentsBlock: true,
+        isSignedIn: true,
+        canRead: true,
+        canEdit: true,
+    },
+    {
+        publicThemeShowsComments: true,
+        publicThemeCanSubmit: true,
+        workspaceDiscussAvailable: true,
+        privateNotesVisible: true,
+        requiresCommentsBlock: false,
+    },
+);
+
 // #64 – Verify comments anchored to selected text
 check(
     64,
@@ -888,6 +1458,247 @@ check(
         ],
     },
     [],
+);
+
+check(
+    64,
+    'captureQuoteAnchor',
+    'Capturing a reading-view selection trims edge whitespace and stores bounded surrounding context.',
+    {
+        text: 'Draft budget overview.\nFinal budget forecast for Q2.',
+        start: 28,
+        end: 36,
+        blockId: '',
+    },
+    {
+        quote: 'budget',
+        prefix: 'Draft budget overview. Final ',
+        suffix: ' forecast for Q2.',
+        blockId: '',
+    },
+);
+
+check(
+    64,
+    'resolveQuoteAnchor',
+    'Resolving a saved reading quote after nearby words change locates the shifted phrase.',
+    {
+        text: 'Revised. Before the budget forecast.',
+        anchor: {
+            quote: 'budget',
+            prefix: 'Before the ',
+            suffix: ' forecast.',
+            blockId: '',
+        },
+    },
+    {
+        status: 'anchored',
+        start: 20,
+        end: 26,
+        selectedText: 'budget',
+        matchCount: 1,
+        orphaned: false,
+        ambiguous: false,
+    },
+);
+
+check(
+    64,
+    'resolveQuoteAnchor',
+    'Resolving a repeated quote with surrounding context selects the intended occurrence after nearby edits.',
+    {
+        text: 'Revised. Draft budget overview.\nUpdated budget forecast for Q2.',
+        anchor: {
+            quote: 'budget',
+            prefix: 'Draft budget overview. Final ',
+            suffix: ' forecast for Q2.',
+            blockId: '',
+        },
+    },
+    {
+        status: 'anchored',
+        start: 40,
+        end: 46,
+        selectedText: 'budget',
+        matchCount: 2,
+        orphaned: false,
+        ambiguous: false,
+    },
+);
+
+check(
+    64,
+    'resolveQuoteAnchor',
+    'Resolving a repeated quote without distinguishing context marks it ambiguous instead of guessing.',
+    {
+        text: 'First budget overview and second budget forecast.',
+        anchor: {
+            quote: 'budget',
+            blockId: '',
+        },
+    },
+    {
+        status: 'ambiguous',
+        start: null,
+        end: null,
+        selectedText: null,
+        matchCount: 2,
+        orphaned: false,
+        ambiguous: true,
+    },
+);
+
+check(
+    64,
+    'resolveQuoteAnchor',
+    'Resolving a repeated quote after surrounding words change with only coincidental shared letters stays ambiguous.',
+    {
+        text: 'One budget dog.\nThree budget cat.',
+        anchor: {
+            quote: 'budget',
+            prefix: 'Gamma ',
+            suffix: ' delta.',
+            blockId: '',
+        },
+    },
+    {
+        status: 'ambiguous',
+        start: null,
+        end: null,
+        selectedText: null,
+        matchCount: 2,
+        orphaned: false,
+        ambiguous: true,
+    },
+);
+
+check(
+    64,
+    'resolveQuoteAnchor',
+    'Resolving a deleted reading quote marks it orphaned with no target range.',
+    {
+        text: 'Audited summary approved by finance.',
+        anchor: {
+            quote: 'budget',
+            prefix: 'Before the ',
+            suffix: ' forecast.',
+            blockId: '',
+        },
+    },
+    {
+        status: 'orphaned',
+        start: null,
+        end: null,
+        selectedText: null,
+        matchCount: 0,
+        orphaned: true,
+        ambiguous: false,
+    },
+);
+
+check(
+    64,
+    'resolveQuoteAnchor',
+    'Resolving a quote against typographic apostrophes and collapsed whitespace maps back to the live reading range.',
+    {
+        text: 'Team\u2019s   budget forecast.',
+        anchor: {
+            quote: "Team's budget",
+            prefix: '',
+            suffix: ' forecast.',
+            blockId: '',
+        },
+    },
+    {
+        status: 'anchored',
+        start: 0,
+        end: 15,
+        selectedText: 'Team\u2019s   budget',
+        matchCount: 1,
+        orphaned: false,
+        ambiguous: false,
+    },
+);
+
+check(
+    64,
+    'describeAnchorAction',
+    'Reading view returns an accessible Show in page action when the anchor uniquely resolves for an editor.',
+    {
+        view: 'read',
+        canEdit: true,
+        anchor: { quote: 'budget', blockId: '', orphaned: false, ambiguous: false },
+        liveResolution: { status: 'anchored' },
+    },
+    {
+        kind: 'reader',
+        label: 'Show in page',
+        ariaLabel: 'Show in page: “budget”',
+    },
+);
+
+check(
+    64,
+    'describeAnchorAction',
+    'Edit view preserves the native Show in editor action when a blockId is available.',
+    {
+        view: 'edit',
+        canEdit: true,
+        anchor: { quote: 'budget', blockId: 'blk-1', orphaned: false, ambiguous: false },
+        liveResolution: null,
+    },
+    {
+        kind: 'editor',
+        label: 'Show in editor',
+        ariaLabel: 'Show in editor',
+    },
+);
+
+check(
+    64,
+    'describeAnchorAction',
+    'Reading view reports multiple matches with no jump action when the quote is ambiguous.',
+    {
+        view: 'read',
+        canEdit: true,
+        anchor: { quote: 'budget', blockId: '', orphaned: false, ambiguous: true },
+        liveResolution: { status: 'ambiguous' },
+    },
+    {
+        kind: 'ambiguous',
+        label: ' (multiple matches)',
+        ariaLabel: '',
+    },
+);
+
+check(
+    64,
+    'describeAnchorAction',
+    'Reading view reports text changed with no jump action when the quote is orphaned.',
+    {
+        view: 'read',
+        canEdit: true,
+        anchor: { quote: 'budget', blockId: '', orphaned: true, ambiguous: false },
+        liveResolution: { status: 'orphaned' },
+    },
+    {
+        kind: 'orphaned',
+        label: ' (text changed)',
+        ariaLabel: '',
+    },
+);
+
+check(
+    64,
+    'describeAnchorAction',
+    'Non-editors receive no anchor navigation action for private notes.',
+    {
+        view: 'read',
+        canEdit: false,
+        anchor: { quote: 'budget', blockId: '', orphaned: false, ambiguous: false },
+        liveResolution: { status: 'anchored' },
+    },
+    null,
 );
 
 // #65 – Verify resolving and reopening discussion threads
@@ -1050,6 +1861,88 @@ check(
     },
 );
 
+check(
+    65,
+    'resolveReopenedNoteAnchor',
+    'Reopening a core Note whose native marker still survives prefers the core anchor without re-marking.',
+    {
+        coreMarker: { quote: 'deadline', blockRef: 'core-block:0', start: 8, end: 16 },
+        preservedAnchor: { quote: 'deadline', prefix: 'Confirm ', suffix: ' with ops.', blockRef: 'core-block:0' },
+        blockText: 'Confirm deadline with ops.',
+    },
+    {
+        source: 'core',
+        status: 'anchored',
+        quote: 'deadline',
+        blockRef: 'core-block:0',
+        start: 8,
+        end: 16,
+        shouldRestoreMarker: false,
+    },
+);
+
+check(
+    65,
+    'resolveReopenedNoteAnchor',
+    'Reopening a resolved core Note after core removed the marker restores the exact quote inside the owning block.',
+    {
+        coreMarker: null,
+        preservedAnchor: { quote: 'deadline', prefix: 'Confirm ', suffix: ' with ops.', blockRef: 'core-block:0' },
+        blockText: 'Please confirm deadline with ops.',
+        documentText: 'Please confirm deadline with ops.',
+    },
+    {
+        source: 'preserved',
+        status: 'anchored',
+        quote: 'deadline',
+        blockRef: 'core-block:0',
+        start: 15,
+        end: 23,
+        shouldRestoreMarker: true,
+    },
+);
+
+check(
+    65,
+    'resolveReopenedNoteAnchor',
+    'Reopening a resolved core Note after its owning block was edited marks it orphaned and never reattaches to unrelated words.',
+    {
+        coreMarker: null,
+        preservedAnchor: { quote: 'deadline', prefix: 'Confirm ', suffix: ' with ops.', blockRef: 'core-block:0' },
+        blockText: 'Confirm schedule with ops.',
+        documentText: 'Confirm schedule with ops.\nAnother deadline in an unrelated paragraph.',
+    },
+    {
+        source: 'preserved',
+        status: 'orphaned',
+        quote: 'deadline',
+        blockRef: 'core-block:0',
+        start: null,
+        end: null,
+        shouldRestoreMarker: false,
+    },
+);
+
+check(
+    65,
+    'resolveReopenedNoteAnchor',
+    'Reopening a resolved core Note with an ambiguous repeated phrase without distinguishing context does not reattach.',
+    {
+        coreMarker: null,
+        preservedAnchor: { quote: 'budget', prefix: '', suffix: '', blockRef: 'core-block:0' },
+        blockText: 'Draft budget and final budget.',
+    },
+    {
+        source: 'preserved',
+        status: 'ambiguous',
+        quote: 'budget',
+        blockRef: 'core-block:0',
+        start: null,
+        end: null,
+        shouldRestoreMarker: false,
+    },
+);
+
 // #66 – Extend inline mentions to people, pages and dates
 check(
     66,
@@ -1134,6 +2027,85 @@ check(
         { kind: 'page', id: 701, accessible: false, label: 'Restricted page', href: null },
         { kind: 'date', id: '2026-06-16', accessible: true, label: '2026-06-16', href: null },
     ],
+);
+
+check(
+    66,
+    'extractInlineMentionTrigger',
+    'Typing a multiword relative date keeps the inline mention trigger open through supported spaces.',
+    'Ship by @next monday',
+    { query: 'next monday', start: 8, end: 20 },
+);
+
+check(
+    66,
+    'extractInlineMentionTrigger',
+    'Typing an in-progress spaced date prefix keeps the inline trigger open for suggestions.',
+    'Ship by @next ',
+    { query: 'next ', start: 8, end: 14 },
+);
+
+check(
+    66,
+    'extractInlineMentionTrigger',
+    'Typing ordinary prose after a space closes the inline mention trigger.',
+    'Ask @marco please',
+    null,
+);
+
+check(
+    66,
+    'suggestMentionDates',
+    'Querying next week on 2026-12-21 suggests canonical calendar date 2026-12-28.',
+    { query: 'next week', today: '2026-12-21' },
+    [{ kind: 'date', id: '2026-12-28', label: '2026-12-28', value: '2026-12-28', hint: 'Next week' }],
+);
+
+check(
+    66,
+    'suggestInlineMentions',
+    'Private-note mention suggestions exclude ineligible readers and include editors only.',
+    {
+        viewerId: 11,
+        today: '2026-12-21',
+        query: '',
+        scope: 'note',
+        people: [
+            { id: 21, name: 'Marco Silva', handle: 'marco', canEdit: true },
+            { id: 22, name: 'Riley Reader', handle: 'riley', canEdit: false },
+        ],
+        pages: [],
+    },
+    [{ kind: 'person', id: 21, label: 'Marco Silva', value: '@marco' }],
+);
+
+check(
+    66,
+    'resolveInlineMentions',
+    'Granting viewer 99 access to private page 701 resolves its title and link consistently with discussion mentions.',
+    {
+        viewerId: 99,
+        mentions: [{ kind: 'page', id: 701 }],
+        people: [],
+        pages: [{ id: 701, title: 'Q3 Marketing Plan', slug: 'marketing-plan', allowedUserIds: [11], grantedUserIds: [99] }],
+    },
+    [{ kind: 'page', id: 701, accessible: true, label: 'Q3 Marketing Plan', href: '/pages/marketing-plan' }],
+);
+
+check(
+    66,
+    'planBodyMentionNotifications',
+    'New body person mentions notify eligible recipients once while skipping self, ineligible readers and duplicate saves.',
+    {
+        actorId: 1,
+        currentMentionIds: [1, 2, 2, 3, 4],
+        previouslyNotifiedIds: [4],
+        eligibleReaderIds: [1, 2, 4],
+    },
+    {
+        notifyUserIds: [2],
+        nextNotifiedIds: [4, 2],
+    },
 );
 
 // #67 – Extend mention and reply notifications to thread participants

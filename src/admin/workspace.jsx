@@ -1,146 +1,413 @@
 import { createWorkspace } from './boot.mjs';
-import { Component, createRoot, useEffect, useLayoutEffect, useRef, useState } from '@wordpress/element';
+import { Component, createRef, createRoot, useEffect, useLayoutEffect, useReducer, useRef, useState } from '@wordpress/element';
+import { SVG } from '@wordpress/primitives';
 import {
     Button,
     Card,
     CardBody,
     CardHeader,
+    Dashicon,
     Dropdown,
     DropdownMenu,
     Flex,
     FlexItem,
+    MenuGroup,
     MenuItem,
     Modal,
     NavigableMenu,
     PanelBody,
     SnackbarList,
+    __experimentalTruncate as Truncate,
 } from '@wordpress/components';
 import {
+    backup,
+    check,
     chevronDown,
     chevronRight,
-    database,
+    commentAuthorAvatar,
+    desktop,
+    download,
     drawerLeft,
     help,
-    home,
     inbox,
+    info,
     moreVertical,
-    page,
     pencil,
-    postContent,
-    plus,
-    search,
     starEmpty,
     starFilled,
-    trash,
+    styles,
     upload,
+    wordpress,
 } from '@wordpress/icons';
-import { frameState, isWorkspaceEmpty } from './frame.mjs';
-import { databaseAccessGuidance, sharedPageGuidance } from './commands.mjs';
-import { partitionPages, sidebarRows, toggleExpandedList } from './tree.mjs';
+import { accountIdentity, creationActions, frameState, isWorkspaceEmpty, itemIconName } from './frame.mjs';
+import { databaseAccessGuidance, sharedPageGuidance, shouldRouteSidebarToggle } from './commands.mjs';
+import {
+    disclosureKeyAction,
+    favoriteRows,
+    pageRowParts,
+    partitionPages,
+    personalSectionNote,
+    reduceSidebarTree,
+    sidebarRows,
+    titleOf,
+    treeAccessDenied,
+} from './tree.mjs';
 import { COMPACT_BREAKPOINT, drawerState, preferenceKey } from './responsive.mjs';
 import { Workspace, useWorkspace, useResource, Loading, post } from './ui.jsx';
 import { Commands, Inbox, CoreCommands } from './commands.jsx';
 import { Document } from './document.jsx';
 import { Database, Directory, DatabaseDialogs } from './databases.jsx';
 import { Sharing, SharingActions, redeem } from './sharing.jsx';
+import { SessionsDialog } from './sessions.jsx';
+import { Guests } from './guests.jsx';
 import { Transfer, TransferActions } from './transfer.jsx';
+import { WorkspaceAdmin } from './workspace-admin.jsx';
+import { adminCapabilities } from './workspace-admin.mjs';
+import { Roles } from './roles.jsx';
+import { WorkspaceExport } from './workspace-export.jsx';
+import { Backup } from './backup.jsx';
+import { Wiki } from './wiki.jsx';
+import { visibleWikiShortcuts, wikiShortcutFocusTarget } from './wiki.mjs';
 
 const destinations = {
     home: Home,
     inbox: Inbox,
+    wiki: Wiki,
+    guests: Guests,
     read: Document,
     edit: Document,
     new: Document,
     'new-post': Document,
     databases: Directory,
     database: Database,
+    admin: WorkspaceAdmin,
+    roles: Roles,
 };
 
-function titleOf(item) {
-    return item.title || '(Untitled)';
+function PageRowLabel({ item, recent, emptyDraft }) {
+    const { title, suffix } = pageRowParts(item, { recent, emptyDraft });
+    return (
+        <>
+            <Truncate className="wm-item-title" title={title}>{title}</Truncate>
+            {suffix && <span style={{ whiteSpace: 'pre', flexShrink: 0 }}>{suffix}</span>}
+        </>
+    );
+}
+
+const adminIcons = document.getElementById('wp-mem-admin-icons');
+
+function adminIcon(name) {
+    const id = 'wp-mem-icon-' + name;
+    if (!adminIcons?.getElementById(id)) return <Dashicon icon={name} aria-hidden="true" />;
+    return <SVG viewBox="0 0 24 24"><use href={'#' + id} /></SVG>;
+}
+
+function itemIcon(postType) {
+    return adminIcon(itemIconName(postType));
+}
+
+function SidebarItem({ item, postType = item.postType, recent, ...props }) {
+    // Through WordPress 7.1, Button treats a single element as an icon-only button.
+    return (
+        <Button className="wm-page-name has-text" icon={itemIcon(postType)} title={titleOf(item)} {...props}>
+            <PageRowLabel item={item} recent={recent} />
+        </Button>
+    );
 }
 
 function PageTree({ pages, tree, current }) {
-    const { app, route } = useWorkspace();
+    const { app, collapsedBranches, toggleBranch, setPin, treeBusy } = useWorkspace();
     const { expanded = [], pins = [] } = tree.data;
     const parents = new Set(pages.map((item) => item.parent ?? item.parentId));
     const byId = new Map(pages.map((item) => [item.id, item]));
-    const [saving, setSaving] = useState(false);
-    const save = async (path, data) => {
-        setSaving(true);
-        try {
-            const response = await post(app, '/tree/' + path, data);
-            tree.update((previous) => ({ ...previous, ...response }));
-        } catch (error) {
-            app.notice(error.message, 'error');
-        } finally {
-            setSaving(false);
-        }
-    };
-    return sidebarRows({ pages, expanded, current }).map(({ id, depth, expanded: open }) => {
-        const title = titleOf(byId.get(id));
-        const pinned = pins.includes(id);
-        const toggle = () => save('expanded', { expanded: toggleExpandedList(expanded, id) });
-        return (
-            <Flex key={id} gap={0} style={{ paddingInlineStart: Math.min(depth, 5) * 12 }}>
-                {parents.has(id) && (
-                    <Button
-                        icon={open ? chevronDown : chevronRight}
-                        size="small"
-                        label={(open ? 'Collapse ' : 'Expand ') + title}
-                        aria-expanded={open}
-                        disabled={saving}
-                        onClick={toggle}
+    return sidebarRows({ pages, expanded, current, collapsed: collapsedBranches }).map(
+        ({ id, depth, active, expanded: open }) => {
+            const item = byId.get(id);
+            const title = titleOf(item);
+            const pinned = pins.includes(id);
+            const hasChildren = parents.has(id);
+            const toggle = () => toggleBranch(id, !open);
+            return (
+                <Flex key={id} expanded={false} gap={0} style={{ paddingInlineStart: Math.min(depth, 5) * 12 }}>
+                    {hasChildren && (
+                        <Button
+                            icon={open ? chevronDown : chevronRight}
+                            size="small"
+                            data-wm-action="tree-toggle"
+                            data-wm-branch-id={id}
+                            data-wm-branch-open={open ? 'true' : 'false'}
+                            label={(open ? 'Collapse ' : 'Expand ') + title}
+                            aria-expanded={open}
+                            disabled={treeBusy}
+                            onClick={toggle}
+                        />
+                    )}
+                    <SidebarItem
+                        item={item}
+                        data-wm-action="tree-open"
+                        data-id={id}
+                        data-wm-branch-id={hasChildren ? id : undefined}
+                        data-wm-branch-open={hasChildren ? (open ? 'true' : 'false') : undefined}
+                        isPressed={active}
+                        onClick={() => app.go('read', id)}
                     />
-                )}
+                    <Button
+                        icon={pinned ? starFilled : starEmpty}
+                        size="small"
+                        disabled={treeBusy}
+                        label={(pinned ? 'Remove from favorites' : 'Add to favorites') + ' — ' + title}
+                        onClick={() => setPin(id, !pinned)}
+                    />
+                </Flex>
+            );
+        }
+    );
+}
+
+function AccountMenu({ dismiss, canAdmin }) {
+    const { app, displayName, open } = useWorkspace();
+    const { config, accountLinks } = app;
+    const identity = accountIdentity(displayName, config.userLogin);
+    return (
+        <DropdownMenu
+            label="Account menu"
+            icon={commentAuthorAvatar}
+            toggleProps={{ id: 'wp-mem-account-control' }}
+            popoverProps={{ placement: 'top-start', offset: 4, inline: !!dismiss }}
+        >
+            {({ onClose }) => {
+                const action = (id, label, icon, navigate = false) => (
+                    <MenuItem
+                        data-wm-action={id}
+                        icon={icon}
+                        onClick={() => {
+                            // Core returns focus to the element active when the dialog mounts.
+                            // Neither the menu item nor the compact drawer will still exist.
+                            document.getElementById(dismiss ? 'wm-toggle' : 'wp-mem-account-control')?.focus();
+                            onClose();
+                            dismiss?.();
+                            if (navigate) app.go(id);
+                            else open(id);
+                        }}
+                    >
+                        {label}
+                    </MenuItem>
+                );
+                const link = (id, dialog) => {
+                    const item = accountLinks[id];
+                    if (!item) return null;
+                    if (dialog) return action(id, item.label);
+                    return (
+                        <MenuItem
+                            data-wm-action={id}
+                            data-wm-two-factor-status={item.status}
+                            href={item.href}
+                            disabled={!item.href}
+                            onClick={onClose}
+                        >
+                            {item.label}
+                        </MenuItem>
+                    );
+                };
+                return (
+                    <MenuGroup label={<span className="wm-identity">{identity}</span>}>
+                        {link('account', window.wpMemAccountConfig?.Dialog)}
+                        {action('sessions', 'Devices & sessions', desktop)}
+                        {link('two-factor')}
+                        {link('password')}
+                        {config.canCreate && action('import', 'Import', upload)}
+                        {config.canExportWorkspace && action('workspace-export', 'Export workspace', download)}
+                        {config.canManageBackups && action('backup', 'Backup & restore', backup)}
+                        {canAdmin && action('admin', 'Administration', adminIcon('admin-settings'), true)}
+                        {action('roles', 'Roles & access', adminIcon('admin-users'), true)}
+                        {config.canManageGuests && action('guests', 'Guests', adminIcon('admin-users'), true)}
+                        {link('ownership-transfer', window.wpMemOwnershipConfig?.Dialog)}
+                        {link('logout')}
+                    </MenuGroup>
+                );
+            }}
+        </DropdownMenu>
+    );
+}
+
+const appearances = { light: 'Light', dark: 'Dark', system: 'System' };
+
+function AppearanceMenu({ dismiss }) {
+    const { appearance, appearanceBusy, selectAppearance } = useWorkspace();
+    if (!appearance) return null;
+    return (
+        <DropdownMenu
+            label={`Appearance: ${appearances[appearance]}`}
+            icon={styles}
+            toggleProps={{
+                id: 'wp-mem-appearance-control',
+                'data-wm-action': 'appearance',
+                disabled: appearanceBusy,
+                accessibleWhenDisabled: true,
+            }}
+            menuProps={{ 'aria-label': 'Appearance' }}
+            popoverProps={{ placement: 'top', shift: true, offset: 4, inline: !!dismiss }}
+        >
+            {({ onClose }) => (
+                <MenuGroup label="Appearance">
+                    {Object.entries(appearances).map(([value, label]) => (
+                        <MenuItem
+                            key={value}
+                            role="menuitemradio"
+                            isSelected={appearance === value}
+                            icon={appearance === value ? check : null}
+                            data-wm-appearance-option={value}
+                            onClick={() => {
+                                onClose();
+                                selectAppearance(value);
+                            }}
+                        >
+                            {label}
+                        </MenuItem>
+                    ))}
+                </MenuGroup>
+            )}
+        </DropdownMenu>
+    );
+}
+
+function PersonalInfo({ note, inline }) {
+    return (
+        <Dropdown
+            className="wm-personal-info"
+            focusOnMount
+            popoverProps={{ placement: 'top-start', shift: true, offset: 4, inline, constrainTabbing: false }}
+            renderToggle={({ isOpen, onToggle }) => (
                 <Button
-                    className="wm-page-name"
-                    icon={parents.has(id) ? undefined : byId.get(id).postType === 'post' ? postContent : page}
-                    data-wm-action="tree-open"
-                    data-id={id}
-                    title={title}
-                    isPressed={route.id === id && !!current}
-                    onClick={() => app.go('read', id)}
-                    onKeyDown={(event) => {
-                        if (parents.has(id) && event.key === (open ? 'ArrowLeft' : 'ArrowRight')) toggle();
-                    }}
-                >
-                    <span>{title}</span>
-                </Button>
-                <Button
-                    icon={pinned ? starFilled : starEmpty}
+                    icon={info}
                     size="small"
-                    disabled={saving}
-                    label={(pinned ? 'Remove from favorites' : 'Add to favorites') + ' — ' + title}
-                    onClick={() => save('pin', { pageId: id, pinned: !pinned })}
+                    aria-label="Who can access Personal items?"
+                    label={note}
+                    showTooltip={!isOpen}
+                    tooltipPosition="top right"
+                    aria-expanded={isOpen}
+                    onClick={onToggle}
                 />
-            </Flex>
-        );
-    });
+            )}
+            renderContent={() => <div className="wm-personal-note">{note}</div>}
+        />
+    );
+}
+
+// Moving shortcuts between the main list and the Wikis panel remounts their
+// buttons. Capture the key before React mutates the DOM and focus can be lost.
+class WorkspaceSidebar extends Component {
+    nav = createRef();
+
+    getSnapshotBeforeUpdate() {
+        const nav = this.nav.current;
+        const focused = nav.ownerDocument.activeElement;
+        return nav.contains(focused) ? focused.getAttribute('data-wm-wiki-key') : null;
+    }
+
+    componentDidUpdate(_prevProps, _prevState, key) {
+        wikiShortcutFocusTarget(this.nav.current, key)?.focus({ preventScroll: true });
+    }
+
+    render() {
+        return <nav {...this.props} ref={this.nav} />;
+    }
+}
+
+function WikiShortcut({ item, dismiss }) {
+    const { app } = useWorkspace();
+    return (
+        <Button
+            className={item.kind === 'home' ? 'wm-page-name has-text' : undefined}
+            icon={itemIcon('page')}
+            isPressed={item.active}
+            data-wm-action={item.action}
+            data-wm-wiki-key={item.key}
+            data-wiki-home-id={item.kind === 'home' ? String(item.id) : undefined}
+            title={item.label}
+            onClick={() => {
+                dismiss?.();
+                if (item.kind === 'home') app.go('read', item.id);
+                else app.go('wiki');
+            }}
+        >
+            {item.kind === 'home' ? (
+                <Truncate className="wm-item-title" title={item.label}>
+                    {item.label}
+                </Truncate>
+            ) : (
+                item.label
+            )}
+        </Button>
+    );
 }
 
 function Navigation({ dismiss }) {
-    const { app, route, tree, collections, unread, open, current } = useWorkspace();
-    const { active, showNew } = frameState({
+    const { app, route, tree, collections, unread, open, current, toggleBranch, setPin, treeBusy } = useWorkspace();
+    const admin = adminCapabilities(app.config);
+    const { active } = frameState({
         active: route.view,
         canCreate: app.config.canCreate,
         canCreatePost: app.config.canCreatePost,
+        canAdmin: admin.canAccess,
     });
-    const native = useRef();
     const touch = useRef();
-    useLayoutEffect(() => {
-        const node = document.getElementById('wp-mem-switch');
-        if (!node) return;
-        native.current.append(node);
-        return () => {
-            app.root.after(node);
-        };
-    }, [app]);
+    const disclosureRef = useRef(null);
+    disclosureRef.current = (event) => {
+        if (treeBusy) return;
+        const trigger = event.target?.closest?.('[data-wm-action="tree-open"], [data-wm-action="tree-toggle"]');
+        const branchId = Number(trigger?.dataset?.wmBranchId || 0);
+        if (!branchId) return;
+        const isOpen = trigger.dataset.wmBranchOpen === 'true';
+        const action = disclosureKeyAction({
+            key: event.key,
+            hasChildren: true,
+            expanded: isOpen,
+            dir: document.dir,
+            altKey: event.altKey,
+            ctrlKey: event.ctrlKey,
+            metaKey: event.metaKey,
+            shiftKey: event.shiftKey,
+        });
+        if (!action) return;
+        event.preventDefault();
+        toggleBranch(branchId, action === 'expand');
+    };
+    const handleNavKeyDown = useRef((event) => disclosureRef.current?.(event)).current;
     const pages = tree.data?.pages || [];
     const sections = partitionPages(pages);
-    const row = (name, label, icon, handle, key = name) => (
+    const favorites = favoriteRows({ pinItems: tree.data?.pinItems, current });
+    const recents = tree.data?.recents || [];
+    const wikiShortcuts = visibleWikiShortcuts({
+        wikiHomes: tree.data?.wikiHomes,
+        pins: tree.data?.pins,
+        current,
+        active,
+    });
+    const renderWikiShortcut = (item) => <WikiShortcut key={item.key} item={item} dismiss={dismiss} />;
+    const adminSwitch = app.nativeForm
+        ? { type: 'submit', form: app.nativeForm, 'data-wm-switch': 'native' }
+        : { href: app.config.nativeUrl };
+    const showDialog = (name) => {
+        dismiss?.();
+        open(name);
+    };
+    const readItem = (item, { recent = false } = {}) => (
+        <SidebarItem
+            item={item}
+            recent={recent}
+            isPressed={recent ? current === item.id : item.active}
+            data-wm-action={'read-' + item.id}
+            data-id={item.id}
+            onClick={() => {
+                dismiss?.();
+                app.go('read', item.id);
+            }}
+        />
+    );
+    const row = (name, label, icon, handle) => (
         <Button
-            key={key}
+            key={name}
             icon={icon}
             isPressed={active === name}
             data-wm-action={name}
@@ -152,8 +419,17 @@ function Navigation({ dismiss }) {
             {label}
         </Button>
     );
+    const create = creationActions(app.config, collections.data?.canCreate).map((id) => {
+        switch (id) {
+            case 'new': return row(id, 'New page', itemIcon('page'));
+            case 'new-post': return row(id, 'New post', itemIcon('post'));
+            case 'new-database': return row(id, 'New database', itemIcon('wp_mem_db'), () => open(id));
+            case 'capture': return row(id, 'Quick capture', pencil, () => open(id));
+            default: return null;
+        }
+    });
     return (
-        <nav
+        <WorkspaceSidebar
             id="wm-sidebar"
             aria-label="Workspace"
             onTouchStart={(e) => {
@@ -171,7 +447,15 @@ function Navigation({ dismiss }) {
                     dismiss?.();
             }}
         >
-            <NavigableMenu role="presentation" orientation="vertical" className="wm-destinations">
+            <div className="wm-site">
+                <strong title={app.config.siteName}>{app.config.siteName}</strong>
+            </div>
+            <NavigableMenu
+                role="presentation"
+                orientation="vertical"
+                className="wm-destinations"
+                onKeyDown={handleNavKeyDown}
+            >
                 <Flex
                     direction="column"
                     expanded={false}
@@ -180,65 +464,97 @@ function Navigation({ dismiss }) {
                     align="stretch"
                     className="wm-nav"
                 >
-                    <strong>{app.config.siteName}</strong>
-                    {row('search', 'Search', search, () => open('search'))}
-                    {row('home', 'Home', home)}
+                    {row('home', 'Home', adminIcon('admin-home'))}
+                    {row('search', 'Search', adminIcon('search'), () => open('search'))}
                     {row('inbox', unread ? 'Inbox (' + unread + ')' : 'Inbox', inbox)}
-                    {showNew && row('new', 'New page', plus)}
-                    {app.config.canCreatePost && row('new-post', 'New post', postContent)}
-                    {showNew && row('capture', 'Quick capture', pencil, () => open('capture'))}
+                    {wikiShortcuts.length === 1 && renderWikiShortcut(wikiShortcuts[0])}
+                    {create.length === 1 && create[0]}
                 </Flex>
+                {wikiShortcuts.length > 1 && (
+                    <PanelBody title="Wikis">
+                        <Flex direction="column" expanded={false} justify="flex-start" align="stretch" gap={0}>
+                            {wikiShortcuts.map(renderWikiShortcut)}
+                        </Flex>
+                    </PanelBody>
+                )}
+                {create.length > 1 && (
+                    <PanelBody title="Create">
+                        <Flex direction="column" expanded={false} justify="flex-start" align="stretch" gap={0}>
+                            {create}
+                        </Flex>
+                    </PanelBody>
+                )}
                 {!tree.data && <Loading resource={tree} />}
-                {[
-                    ['Favorites', tree.data?.pinItems],
-                    ['Recent', tree.data?.recents],
-                ].map(
-                    ([label, items]) =>
-                        items?.length > 0 && (
-                            <PanelBody key={label} title={label}>
-                                <Flex
-                                    direction="column"
-                                    expanded={false}
-                                    justify="flex-start"
-                                    align="stretch"
-                                    gap={0}
-                                >
-                                    {items.map((item) =>
-                                        row('read-' + item.id, titleOf(item), page, () => app.go('read', item.id))
-                                    )}
+                {favorites.length > 0 && (
+                    <PanelBody key="Favorites" title="Favorites">
+                        <Flex
+                            direction="column"
+                            expanded={false}
+                            justify="flex-start"
+                            align="stretch"
+                            gap={0}
+                        >
+                            {favorites.map((item) => (
+                                <Flex key={item.id} gap={0}>
+                                    {readItem(item)}
+                                    <Button
+                                        icon={starFilled}
+                                        size="small"
+                                        disabled={treeBusy}
+                                        label={'Unpin ' + titleOf(item)}
+                                        onClick={() => setPin(item.id, false)}
+                                    />
                                 </Flex>
-                            </PanelBody>
-                        )
+                            ))}
+                        </Flex>
+                    </PanelBody>
+                )}
+                {recents.length > 0 && (
+                    <PanelBody key="Recent" title="Recent" initialOpen={false}>
+                        {recents.map((item) => (
+                            <Flex key={item.id} gap={0}>
+                                {readItem(item, { recent: true })}
+                            </Flex>
+                        ))}
+                    </PanelBody>
                 )}
                 <div id="wm-tree">
-                    {['personal', 'shared'].map(
-                        (name) =>
-                            sections[name].length > 0 && (
-                                <PanelBody key={name} title={name === 'personal' ? 'Personal' : 'Shared'}>
-                                    <PageTree pages={sections[name]} tree={tree} current={current} />
-                                </PanelBody>
-                            )
+                    {sections.personal.length > 0 && (
+                        <PanelBody className="wm-personal" title={<span className="wm-personal-label">Personal</span>}>
+                            {({ opened }) => (
+                                <>
+                                    <PersonalInfo
+                                        note={tree.data.sectionNotes?.personal || personalSectionNote}
+                                        inline={!!dismiss}
+                                    />
+                                    {opened && <PageTree pages={sections.personal} tree={tree} current={current} />}
+                                </>
+                            )}
+                        </PanelBody>
+                    )}
+                    {sections.shared.length > 0 && (
+                        <PanelBody title="Shared">
+                            <PageTree pages={sections.shared} tree={tree} current={current} />
+                        </PanelBody>
                     )}
                 </div>
                 <PanelBody title="Databases">
                     <Flex direction="column" expanded={false} justify="flex-start" align="stretch" gap={0}>
-                        {row('databases', 'All databases', database)}
+                        {row('databases', 'All databases', itemIcon('wp_mem_db'))}
                         {!collections.data && <Loading resource={collections} />}
                         {collections.data?.databases.map((db) => (
                             <Flex key={db.id} gap={0}>
-                                <Button
-                                    icon={database}
-                                    className="wm-page-name"
-                                    title={titleOf(db)}
+                                <SidebarItem
+                                    item={db}
+                                    postType="wp_mem_db"
                                     isPressed={active === 'database' && db.id === route.id}
                                     onClick={() => app.go('database', db.id)}
-                                >
-                                    <span>{titleOf(db)}</span>
-                                </Button>
+                                />
                                 {!!db.views?.length && (
                                     <DropdownMenu
                                         icon={moreVertical}
                                         label={'Views for ' + titleOf(db)}
+                                        popoverProps={{ inline: !!dismiss }}
                                         controls={db.views.map((view) => ({
                                             title: view.name,
                                             onClick: () => app.go('database', db.id, view.id),
@@ -247,39 +563,35 @@ function Navigation({ dismiss }) {
                                 )}
                             </Flex>
                         ))}
-                        {collections.data?.canCreate &&
-                            row('new-database', 'New database', plus, () => open('new-database'))}
                     </Flex>
                 </PanelBody>
-                <Flex
-                    direction="column"
-                    expanded={false}
-                    justify="flex-start"
-                    gap={1}
-                    align="stretch"
-                    className="wm-nav"
-                >
-                    {showNew && row('import', 'Import', upload, () => open('import'))}
-                    {row('trash', 'Trash', trash, () => open('trash'))}
-                    {row('help', 'Help', help, () => open('help'))}
-                </Flex>
             </NavigableMenu>
-            <div id="wm-admin" ref={native} />
-        </nav>
+            <Flex id="wm-admin" expanded={false} align="center" justify="space-between" gap={1}>
+                <Flex expanded={false} gap={1}>
+                    <AccountMenu dismiss={dismiss} canAdmin={admin.canAccess} />
+                    <Button icon={wordpress} iconSize={18} label="wp-admin" {...adminSwitch} />
+                </Flex>
+                <AppearanceMenu dismiss={dismiss} />
+                <Flex expanded={false} gap={1}>
+                    <Button icon={help} label="Help" data-wm-action="help" onClick={() => showDialog('help')} />
+                    <Button icon={adminIcon('trash')} label="Trash" data-wm-action="trash" onClick={() => showDialog('trash')} />
+                </Flex>
+            </Flex>
+        </WorkspaceSidebar>
     );
 }
 
 function Home() {
-    const { app, tree, collections, open, workspaceEmpty } = useWorkspace();
+    const { app, tree, collections, open, workspaceEmpty, displayName } = useWorkspace();
     const hour = new Date().getHours();
     const greeting =
         hour >= 5 && hour < 12 ? 'Good morning' : hour >= 12 && hour < 18 ? 'Good afternoon' : 'Good evening';
-    const name = app.config.userName?.trim().split(/\s+/)[0];
+    const name = displayName?.trim().split(/\s+/)[0];
     const groups = [
-        ['Recently visited', tree.data?.recents],
+        ['Recently visited', tree.data?.recents, { recent: true, emptyDraft: true }],
         ['Favorites', tree.data?.pinItems],
-        ['Pages', tree.data?.pages.filter((item) => item.postType !== 'post')],
-        ['Posts', tree.data?.pages.filter((item) => item.postType === 'post')],
+        ['Pages', tree.data?.pages?.filter((item) => item.postType !== 'post'), { emptyDraft: true }],
+        ['Posts', tree.data?.pages?.filter((item) => item.postType === 'post'), { emptyDraft: true }],
         ['Databases', collections.data?.databases],
     ];
     return (
@@ -297,20 +609,20 @@ function Home() {
             </h1>
             <Flex justify="flex-start" wrap>
                 {app.config.canCreate && (
-                    <Button variant="primary" icon={plus} onClick={() => app.go('new')}>
+                    <Button variant="primary" icon={itemIcon('page')} onClick={() => app.go('new')}>
                         New page
                     </Button>
                 )}
                 {app.config.canCreatePost && (
                     <Button
                         variant={app.config.canCreate ? 'secondary' : 'primary'}
-                        icon={postContent}
+                        icon={itemIcon('post')}
                         onClick={() => app.go('new-post')}
                     >
                         New post
                     </Button>
                 )}
-                <Button variant="secondary" icon={search} onClick={() => open('search')}>
+                <Button variant="secondary" icon={adminIcon('search')} onClick={() => open('search')}>
                     Search workspace
                 </Button>
             </Flex>
@@ -331,7 +643,7 @@ function Home() {
                     </CardBody>
                 </Card>
             )}
-            {groups.map(([label, items]) => {
+            {groups.map(([label, items, options]) => {
                 const db = label === 'Databases';
                 if (!items?.length) return null;
                 return (
@@ -348,11 +660,13 @@ function Home() {
                             {items.slice(0, 6).map((item) => (
                                 <MenuItem
                                     key={item.id}
-                                    icon={db ? database : page}
+                                    className="wm-home-item"
+                                    title={titleOf(item)}
+                                    icon={itemIcon(db ? 'wp_mem_db' : item.postType)}
                                     data-id={item.id}
                                     onClick={() => app.go(db ? 'database' : 'read', item.id)}
                                 >
-                                    {titleOf(item)}
+                                    <PageRowLabel item={item} {...options} />
                                 </MenuItem>
                             ))}
                         </CardBody>
@@ -364,12 +678,23 @@ function Home() {
 }
 
 function Toolbar() {
-    const { app, header, compact, toggle, route, drawer } = useWorkspace();
+    const { app, header, compact, toggle, route, drawer, tree, setPin, treeBusy } = useWorkspace();
     const { title, ancestors, actions, page, database } = header;
+    const pinsReady = Array.isArray(tree.data?.pins);
+    const isPinned = Boolean(page?.id && pinsReady && tree.data.pins.includes(page.id));
     const controls = (
         <>
+            {page?.id && pinsReady && (
+                <Button
+                    icon={isPinned ? starFilled : starEmpty}
+                    isPressed={isPinned}
+                    disabled={treeBusy}
+                    label={isPinned ? 'Unpin from favorites' : 'Pin to favorites'}
+                    onClick={() => setPin(page.id, !isPinned)}
+                />
+            )}
             {actions}
-            {page && <SharingActions />}
+            {(page || database) && <SharingActions />}
             {(page || database) && <TransferActions />}
         </>
     );
@@ -384,11 +709,11 @@ function Toolbar() {
             />
             <Flex id="wm-breadcrumbs" justify="flex-start" wrap>
                 {ancestors?.map((a) => (
-                    <Button variant="link" key={a.id} onClick={() => app.go('read', a.id)}>
+                    <Button variant="link" key={a.id} title={titleOf(a)} onClick={() => app.go('read', a.id)}>
                         {titleOf(a)}
                     </Button>
                 ))}
-                <span>{title || route.view}</span>
+                <span title={title || route.view}>{title || route.view}</span>
             </Flex>
             {compact && !actions && !page && !database ? null : compact ? (
                 <Dropdown
@@ -428,12 +753,56 @@ function Toolbar() {
     );
 }
 
+function useSidebarTree(app, revision, route) {
+    const [tree, dispatch] = useReducer(reduceSidebarTree, { epoch: 0, retryId: 0 });
+    const { epoch } = tree;
+    const snapshot = tree.data ?? tree.pendingFields;
+    const read = () => {
+        const controller = new AbortController();
+        const { signal } = controller;
+        app.api('/tree', { signal }).then(
+            (data) => {
+                if (!signal.aborted) dispatch({ type: 'loaded', epoch, revision, snapshot, data });
+            },
+            (error) => {
+                if (signal.aborted) return;
+                dispatch({ type: 'failed', epoch, revision, error });
+                if (tree.data && !treeAccessDenied(error)) {
+                    app.notice(error?.message || 'Could not refresh the sidebar.', 'error');
+                }
+            }
+        );
+        return () => controller.abort();
+    };
+
+    // Load on startup, page changes, retries and permission rechecks. A wiki visit also
+    // rechecks grants if a full read isn't already underway for this revision.
+    useEffect(read, [app, revision, tree.retryId]);
+    useEffect(() => {
+        if (route.view === 'wiki' && tree.data && tree.revision === revision) return read();
+    }, [app, route.view, route.generation, revision, tree.retryId]);
+
+    return {
+        data: tree.data,
+        error: tree.error,
+        retry: () => dispatch({ type: 'retry' }),
+        patch: (fields) => dispatch({ type: 'patch', epoch, snapshot, fields }),
+    };
+}
+
 function Shell({ app, ready }) {
     const [route, setRoute] = useState({ view: 'home', id: 0 });
     const [header, setHeader] = useState({});
     const [dialog, open] = useState(null);
+    const [displayName, setDisplayName] = useState(app.config.userName);
+    const AccountDialog = window.wpMemAccountConfig?.Dialog;
+    const OwnershipDialog = window.wpMemOwnershipConfig?.Dialog;
     const [notices, setNotices] = useState([]);
     const [revision, refresh] = useState(0);
+    const [collapsedBranches, setCollapsedBranches] = useState([]);
+    const [treeBusy, setTreeBusy] = useState(false);
+    const [appearance, setAppearance] = useState(() => app.root.ownerDocument.documentElement.dataset.wpMemAppearance);
+    const [appearanceBusy, setAppearanceBusy] = useState(false);
     const [mq] = useState(() => matchMedia('(max-width: ' + COMPACT_BREAKPOINT + 'px)'));
     const [compact, setCompact] = useState(mq.matches);
     const [drawer, setDrawer] = useState(() => {
@@ -445,23 +814,92 @@ function Shell({ app, ready }) {
     });
     const toggle = (event) => setDrawer((previous) => drawerState({ ...previous, event, compact: mq.matches }));
     const current = header.page?.id || (['read', 'edit'].includes(route.view) ? route.id : 0);
-    const tree = useResource('/tree', revision);
+    const tree = useSidebarTree(app, revision, route);
     const collections = useResource('/databases', revision);
-    const inbox = useResource('/inbox', revision);
+    const inbox = useResource(route.view === 'inbox' ? '/inbox' : '/inbox?summary=1', revision);
     const unread = inbox.data?.unread || 0;
     const View = destinations[route.view] || Home;
+
+    const toggleBranch = async (pageId, nextOpen) => {
+        setTreeBusy(true);
+        try {
+            const response = await post(app, '/tree/expanded', { pageId, expanded: nextOpen });
+            setCollapsedBranches((previous) =>
+                nextOpen
+                    ? previous.filter((item) => item !== pageId)
+                    : previous.includes(pageId)
+                      ? previous
+                      : [...previous, pageId]
+            );
+            tree.patch(response);
+        } catch (error) {
+            app.notice(error.message, 'error');
+        } finally {
+            setTreeBusy(false);
+        }
+    };
+
+    // Section and root changes can make the curated index appear or disappear.
+    // Apply just the new destinations so an open document keeps its review draft.
+    const syncWikiShortcuts = (index) => {
+        if (Array.isArray(index?.wikiHomes)) {
+            tree.patch({ wikiHomes: index.wikiHomes });
+        }
+    };
+
+    const setPin = async (pageId, pinned) => {
+        setTreeBusy(true);
+        try {
+            const response = await post(app, '/tree/pin', { pageId, pinned });
+            tree.patch(response);
+        } catch (error) {
+            app.notice(error.message, 'error');
+        } finally {
+            setTreeBusy(false);
+        }
+    };
+
+    // Keep the preference live when the compact drawer or desktop sidebar unmounts.
+    useLayoutEffect(() => {
+        if (appearance) app.root.ownerDocument.documentElement.dataset.wpMemAppearance = appearance;
+    }, [app, appearance]);
+
+    const selectAppearance = async (next) => {
+        if (appearanceBusy || next === appearance) return;
+        setAppearanceBusy(true);
+        setAppearance(next);
+        try {
+            const saved = await post(app, '/account', { appearance: next });
+            if (saved?.appearance !== next) throw new Error('Could not save appearance.');
+        } catch (error) {
+            setAppearance(appearance);
+            app.notice(error?.message || 'Could not save appearance.', 'error');
+        } finally {
+            setAppearanceBusy(false);
+        }
+    };
+
+    useEffect(() => {
+        setCollapsedBranches([]);
+    }, [route.generation, current]);
 
     useLayoutEffect(() => {
         for (const name of Object.keys(destinations))
             app.register(name, (next) => {
+                // A grant may have been revoked since the previous visit in this tab.
+                if (name === 'inbox') tree.retry();
                 setRoute((previous) => ({ ...next, generation: (previous.generation || 0) + 1 }));
                 setHeader({
                     title: {
                         home: 'Home',
                         inbox: 'Inbox',
+                        wiki: 'Team Wiki',
+                        guests: 'Guests',
                         new: 'New page',
                         'new-post': 'New post',
                         databases: 'Databases',
+                        admin: 'Workspace administration',
+                        roles: 'Roles & access',
                     }[name],
                 });
                 open(null);
@@ -471,6 +909,11 @@ function Shell({ app, ready }) {
         const off = app.on('notice', ({ message, actions, type }) => {
             const item = { id: String(++id), content: message, actions, status: type };
             setNotices((items) => [...items.slice(-2), item]);
+        });
+        const saved = app.on('saved', (next) => {
+            setRoute((previous) =>
+                previous.view === next.view && previous.id === next.id ? previous : { ...previous, ...next }
+            );
         });
         const changed = app.on('pages-changed', () => refresh((n) => n + 1));
         const resize = () => {
@@ -483,6 +926,7 @@ function Shell({ app, ready }) {
         redeem(app);
         return () => {
             off();
+            saved();
             changed();
             mq.removeEventListener('change', resize);
         };
@@ -499,7 +943,7 @@ function Shell({ app, ready }) {
         let active = true;
         post(app, '/tree/visit', { pageId: current })
             .then((result) => {
-                if (active) tree.update((t) => ({ ...t, recents: result.recents }));
+                if (active) tree.patch(result);
             })
             .catch((e) => app.notice(e.message, 'error'));
         return () => {
@@ -509,9 +953,21 @@ function Shell({ app, ready }) {
     useEffect(() => {
         const keydown = (event) => {
             if (
-                event.key === '\\' &&
-                (event.metaKey || event.ctrlKey) &&
-                !event.target.matches?.('input, textarea, [contenteditable]')
+                shouldRouteSidebarToggle({
+                    defaultPrevented: event.defaultPrevented,
+                    isComposing: event.isComposing,
+                    key: event.key,
+                    code: event.code,
+                    keyCode: event.keyCode,
+                    metaKey: event.metaKey,
+                    ctrlKey: event.ctrlKey,
+                    altKey: event.altKey,
+                    shiftKey: event.shiftKey,
+                    target: event.target,
+                    hasOpenOverlay: Boolean(
+                        document.querySelector('[role="dialog"]:not(.wm-sidebar-modal), [role="menu"]')
+                    ),
+                })
             ) {
                 event.preventDefault();
                 toggle('toggle');
@@ -528,7 +984,16 @@ function Shell({ app, ready }) {
         setHeader,
         current,
         tree,
+        collapsedBranches,
+        toggleBranch,
+        setPin,
+        syncWikiShortcuts,
+        treeBusy,
+        appearance,
+        appearanceBusy,
+        selectAppearance,
         collections,
+        displayName,
         workspaceEmpty: isWorkspaceEmpty(tree.data, collections.data),
         inbox,
         unread,
@@ -545,7 +1010,7 @@ function Shell({ app, ready }) {
         <Workspace.Provider value={context}>
             {compact
                 ? drawer.open && (
-                      <Modal title="Workspace" onRequestClose={() => toggle('close')}>
+                      <Modal className="wm-sidebar-modal" title="Workspace" size="small" onRequestClose={() => toggle('close')}>
                           <Navigation dismiss={() => toggle('close')} />
                       </Modal>
                   )
@@ -572,6 +1037,13 @@ function Shell({ app, ready }) {
                 <DatabaseDialogs />
             </Sharing>
             <Transfer />
+            {dialog === 'account' && AccountDialog && (
+                <AccountDialog onClose={context.close} onNameChange={setDisplayName} />
+            )}
+            {dialog === 'ownership-transfer' && OwnershipDialog && <OwnershipDialog onClose={context.close} />}
+            <SessionsDialog />
+            <WorkspaceExport />
+            <Backup />
         </Workspace.Provider>
     );
 }
@@ -584,7 +1056,6 @@ class WorkspaceBoundary extends Component {
     }
     componentDidCatch(error) {
         document.body.classList.remove('wp-mem-ready');
-        if (this.props.escape) this.props.app.root.after(this.props.escape);
         this.props.fail(error);
     }
     render() {
@@ -598,11 +1069,20 @@ class WorkspaceBoundary extends Component {
 
 export async function boot(root, config, apiFetch) {
     const app = createWorkspace(root, config, apiFetch);
-    const escape = document.getElementById('wp-mem-switch');
+    const switchEl = document.getElementById('wp-mem-switch');
+    // Keep signed forms and the no-script fallback in place. Use only the links
+    // WordPress rendered for this account, including a non-clickable 2FA status.
+    app.nativeForm = switchEl?.querySelector('#wp-mem-native-form')?.id;
+    app.accountLinks = Object.fromEntries(
+        Array.from(switchEl?.querySelectorAll('[data-wm-account-link]') || [], (item) => [
+            item.dataset.wmAccountLink,
+            { label: item.textContent, href: item.href, status: item.dataset.wmTwoFactorStatus },
+        ])
+    );
     const renderer = createRoot(root);
     await new Promise((resolve, reject) =>
         renderer.render(
-            <WorkspaceBoundary app={app} escape={escape} fail={reject}>
+            <WorkspaceBoundary fail={reject}>
                 <Workspace.Provider value={{ app }}>
                     <Shell app={app} ready={resolve} />
                 </Workspace.Provider>

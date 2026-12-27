@@ -18,9 +18,10 @@
 	let throttleTimer = null;
 	let pendingPayload = null;
 
-	function postToParent( type, data ) {
-		try {
-			window.parent.postMessage(
+	function emitSharingEvent( type, data ) {
+		const helpers = window.wpMemHelpers;
+		if ( helpers && typeof helpers.postToParent === 'function' ) {
+			helpers.postToParent(
 				{
 					source: 'wp-mem-sharing-editor',
 					type: type,
@@ -28,23 +29,36 @@
 				},
 				ORIGIN
 			);
-		} catch ( _err ) {
-			// Ignore cross-origin or detached frame errors cleanly.
 		}
 	}
 
 	function detectNativeCollab( editorSelect ) {
 		const hasWpSync = Boolean( window.wp && window.wp.sync );
+		const hasLegacySelector = Boolean(
+			editorSelect && typeof editorSelect.isCollaborativeEditingEnabled === 'function'
+		);
+		const hasPostSelector = Boolean(
+			editorSelect && typeof editorSelect.isCollaborationEnabledForCurrentPost === 'function'
+		);
+		const hasExperimentalFlag = Boolean( window.__experimentalEnableRealTimeCollaboration );
 		let active = false;
-		if ( editorSelect && typeof editorSelect.isCollaborativeEditingEnabled === 'function' ) {
+		if ( hasLegacySelector ) {
 			try {
 				active = Boolean( editorSelect.isCollaborativeEditingEnabled() );
 			} catch ( _err ) {
 				active = false;
 			}
+		} else if ( hasPostSelector ) {
+			try {
+				active = Boolean( editorSelect.isCollaborationEnabledForCurrentPost() );
+			} catch ( _err ) {
+				active = false;
+			}
+		} else if ( hasExperimentalFlag ) {
+			active = true;
 		}
 		return {
-			supported: hasWpSync || Boolean( editorSelect && typeof editorSelect.isCollaborativeEditingEnabled === 'function' ),
+			supported: hasWpSync || hasLegacySelector || hasPostSelector || hasExperimentalFlag,
 			active: active,
 		};
 	}
@@ -58,17 +72,63 @@
 		return index >= 0 ? 'Block ' + ( index + 1 ) + ' · ' + pretty : pretty;
 	}
 
-	function readCurrentSelectionQuote() {
+	function getEditorCanvasDocument() {
 		try {
-			const sel = window.getSelection ? window.getSelection() : null;
-			if ( ! sel || sel.isCollapsed ) {
-				return '';
-			}
-			const text = String( sel.toString() || '' ).trim();
-			return text.length > 240 ? text.slice( 0, 240 ) : text;
+			const frame = document.querySelector( 'iframe[name="editor-canvas"]' );
+			return frame && frame.contentDocument ? frame.contentDocument : null;
 		} catch ( _err ) {
-			return '';
+			return null;
 		}
+	}
+
+	function readCurrentSelectionContext() {
+		try {
+			const canvasDoc = getEditorCanvasDocument();
+			const windows = [ canvasDoc && canvasDoc.defaultView, window ].filter( Boolean );
+			for ( let i = 0; i < windows.length; i++ ) {
+				const win = windows[ i ];
+				const sel = win.getSelection ? win.getSelection() : null;
+				if ( ! sel || sel.isCollapsed || ! sel.rangeCount ) {
+					continue;
+				}
+				const text = String( sel.toString() || '' ).replace( /[\s\u00A0]+/g, ' ' ).trim();
+				if ( ! text ) {
+					continue;
+				}
+				const quote = text.length > 240 ? text.slice( 0, 240 ) : text;
+				let prefix = '';
+				let suffix = '';
+				try {
+					const range = sel.getRangeAt( 0 );
+					const el =
+						range.startContainer.nodeType === 3
+							? range.startContainer.parentElement
+							: range.startContainer;
+					const block = el && el.closest ? el.closest( '[data-block]' ) : null;
+					if ( block ) {
+						const doc = block.ownerDocument;
+						const preRange = doc.createRange();
+						preRange.selectNodeContents( block );
+						preRange.setEnd( range.startContainer, range.startOffset );
+						const rawPre = preRange.toString().replace( /[\s\u00A0]+/g, ' ' ).replace( /^ +/, '' );
+						prefix = rawPre.length > 64 ? rawPre.slice( rawPre.length - 64 ) : rawPre;
+
+						const postRange = doc.createRange();
+						postRange.selectNodeContents( block );
+						postRange.setStart( range.endContainer, range.endOffset );
+						const rawPost = postRange.toString().replace( /[\s\u00A0]+/g, ' ' ).replace( / +$/, '' );
+						suffix = rawPost.length > 64 ? rawPost.slice( 0, 64 ) : rawPost;
+					}
+				} catch ( _ctxErr ) {
+					prefix = '';
+					suffix = '';
+				}
+				return { quote: quote, prefix: prefix, suffix: suffix };
+			}
+		} catch ( _err ) {
+			return { quote: '', prefix: '', suffix: '' };
+		}
+		return { quote: '', prefix: '', suffix: '' };
 	}
 
 	function collectState() {
@@ -113,6 +173,8 @@
 			}
 		}
 
+		const selCtx = readCurrentSelectionContext();
+
 		return {
 			postId: postId,
 			isDirty: isDirty,
@@ -120,7 +182,9 @@
 			blockId: blockId,
 			blockLabel: blockLabel,
 			selection: selection,
-			selectedQuote: readCurrentSelectionQuote(),
+			selectedQuote: selCtx.quote,
+			selectedPrefix: selCtx.prefix,
+			selectedSuffix: selCtx.suffix,
 			nativeCollab: detectNativeCollab( editorSelect ),
 		};
 	}
@@ -132,7 +196,7 @@
 		}
 		const payload = pendingPayload;
 		pendingPayload = null;
-		postToParent( 'editor-state', payload );
+		emitSharingEvent( 'editor-state', payload );
 	}
 
 	function onEditorChange() {
@@ -146,7 +210,10 @@
 			state.isSaving,
 			state.blockId,
 			state.blockLabel,
+			state.selection ? [ state.selection.start, state.selection.end ] : null,
 			state.selectedQuote,
+			state.selectedPrefix,
+			state.selectedSuffix,
 			state.nativeCollab.active,
 		] );
 		if ( sig === lastSignature ) {
@@ -170,13 +237,31 @@
 
 		const wpData = window.wp && window.wp.data;
 		if ( msg.type === 'focus-block' && msg.data ) {
-			const blockId = String( msg.data.blockId || '' );
+			let blockId = String( msg.data.blockId || '' );
 			if ( blockId && wpData && typeof wpData.dispatch === 'function' ) {
+				const blockSelect = wpData.select( 'core/block-editor' );
+				if ( 0 === blockId.indexOf( 'core-block:' ) && blockSelect && typeof blockSelect.getBlocks === 'function' ) {
+					const pathParts = blockId.slice( 11 ).split( '.' ).map( Number );
+					let list = blockSelect.getBlocks();
+					let found = null;
+					for ( let p = 0; p < pathParts.length; p++ ) {
+						found = Array.isArray( list ) ? list[ pathParts[ p ] ] : null;
+						if ( ! found ) break;
+						list = found.innerBlocks || [];
+					}
+					if ( found && found.clientId ) {
+						blockId = found.clientId;
+					}
+				}
 				const blockDispatch = wpData.dispatch( 'core/block-editor' );
 				if ( blockDispatch && typeof blockDispatch.selectBlock === 'function' ) {
 					blockDispatch.selectBlock( blockId );
 				}
-				const el = document.querySelector( '[data-block="' + blockId.replace( /[^a-zA-Z0-9_-]/g, '' ) + '"]' );
+				const safeId = blockId.replace( /[^a-zA-Z0-9_-]/g, '' );
+				const canvasDoc = getEditorCanvasDocument();
+				const el =
+					document.querySelector( '[data-block="' + safeId + '"]' ) ||
+					( canvasDoc && canvasDoc.querySelector( '[data-block="' + safeId + '"]' ) );
 				if ( el && typeof el.scrollIntoView === 'function' ) {
 					el.scrollIntoView( { behavior: 'smooth', block: 'center' } );
 				}
@@ -196,7 +281,7 @@
 				const isDirty = typeof editorSelect.isEditedPostDirty === 'function'
 					? Boolean( editorSelect.isEditedPostDirty() )
 					: false;
-				postToParent( 'draft-snapshot', {
+				emitSharingEvent( 'draft-snapshot', {
 					postId: typeof editorSelect.getCurrentPostId === 'function' ? Number( editorSelect.getCurrentPostId() || 0 ) : 0,
 					title: title,
 					content: content,

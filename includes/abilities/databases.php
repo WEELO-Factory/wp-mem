@@ -62,6 +62,10 @@ function wp_mem_mcp_databases_field_def_schema( bool $for_input = false ): array
 		'options'           => wp_mem_mcp_list( wp_mem_mcp_string( 'Allowed option label.' ) ) + array(
 			'description' => 'Allowed option labels for status or tags fields.',
 		),
+		'required'          => array(
+			'type'        => 'boolean',
+			'description' => 'When true, the field must have a non-empty value and cannot be cleared (e.g. moving a board card to Unassigned is rejected).',
+		),
 		'default'           => wp_mem_mcp_databases_field_value_schema( 'Default value applied to new records when omitted.' ),
 		'targetDb'          => wp_mem_mcp_id( 'Target workspace database ID for relation fields.' ),
 		'reciprocalFieldId' => wp_mem_mcp_string( 'Paired relation field ID on the target database for bidirectional sync.' ),
@@ -109,8 +113,8 @@ function wp_mem_mcp_databases_filter_rule_schema(): array {
 			'field' => wp_mem_mcp_string( 'Field ID being filtered.' ),
 			'op'    => wp_mem_mcp_string( 'Filter operator valid for the field type.' ),
 			'value' => array(
-				'type'        => array( 'string', 'array' ),
-				'items'       => array( 'type' => 'string' ),
+				'type'        => array( 'string', 'number', 'boolean', 'null', 'array' ),
+				'items'       => array( 'type' => array( 'string', 'number' ) ),
 				'description' => 'Comparison value or list of allowed values.',
 			),
 		),
@@ -144,6 +148,7 @@ function wp_mem_mcp_databases_view_schema(): array {
 		array(
 			'id'              => wp_mem_mcp_string( 'Saved view identifier.' ),
 			'name'            => wp_mem_mcp_string( 'Saved view label.' ),
+			'link'            => wp_mem_mcp_string( 'Direct wp-mem workspace URL for opening this saved view.' ),
 			'layout'          => wp_mem_mcp_string( 'Configured layout mode.', $layouts ),
 			'effectiveLayout' => wp_mem_mcp_string( 'Resolved layout mode compatible with the current schema.', $layouts ),
 			'visibility'      => wp_mem_mcp_string( 'Whether the view is shared with all database readers or private to its owner.', array( 'shared', 'private' ) ),
@@ -178,9 +183,15 @@ function wp_mem_mcp_databases_view_schema(): array {
 function wp_mem_mcp_databases_preset_schema(): array {
 	return wp_mem_mcp_object(
 		array(
-			'id'      => wp_mem_mcp_string( 'Preset identifier.' ),
-			'name'    => wp_mem_mcp_string( 'Preset display label.' ),
-			'filters' => wp_mem_mcp_list( wp_mem_mcp_databases_filter_rule_schema() ) + array(
+			'id'         => wp_mem_mcp_string( 'Preset identifier.' ),
+			'name'       => wp_mem_mcp_string( 'Preset display label.' ),
+			'visibility' => wp_mem_mcp_string( 'Whether the preset is shared with all database readers or private to its owner.', array( 'shared', 'private' ) ),
+			'ownerId'    => array(
+				'type'        => 'integer',
+				'minimum'     => 0,
+				'description' => 'User ID of the preset creator.',
+			),
+			'filters'    => wp_mem_mcp_list( wp_mem_mcp_databases_filter_rule_schema() ) + array(
 				'description' => 'Filter rules applied when this preset is activated.',
 			),
 		),
@@ -217,6 +228,8 @@ function wp_mem_mcp_databases_database_schema( bool $include_count = false ): ar
 	$properties = array(
 		'id'              => wp_mem_mcp_id( 'Database post ID.' ),
 		'title'           => wp_mem_mcp_string( 'Database title.' ),
+		'titleColumn'     => wp_mem_mcp_string( 'Display header for the primary title column (defaults to Title or the imported CSV first header).' ),
+		'titleFieldId'    => wp_mem_mcp_string( 'Schema field ID mapped to the primary title column when typed (empty string when title is stored only in post_title).' ),
 		'postStatus'      => wp_mem_mcp_string( 'Stored WordPress status. publish means shared within the workspace, never on the public website.' ),
 		'slug'            => wp_mem_mcp_string( 'Database post slug.' ),
 		'description'     => wp_mem_mcp_string( 'Plain-text database description.' ),
@@ -393,143 +406,14 @@ function wp_mem_mcp_databases_permission_record( int $db_id, int $record_id, str
 }
 
 /**
- * Pre-flight validation and two-sided permission checks for relation fields in a schema.
- *
- * Ensures target databases are accessible, creating a reciprocal field requires edit
- * access on the target database, and explicit reciprocalFieldId references exist.
- *
- * @param array<int, mixed> $fields       Proposed schema field definitions.
- * @param int               $source_db_id Existing database ID (0 when creating).
- * @return true|WP_Error
- */
-function wp_mem_mcp_databases_check_schema_relations( array $fields, int $source_db_id = 0 ) {
-	foreach ( $fields as $item ) {
-		if ( ! is_array( $item ) ) {
-			continue;
-		}
-		$type = strtolower( sanitize_key( (string) ( $item['type'] ?? 'text' ) ) );
-		if ( 'relation' !== $type ) {
-			continue;
-		}
-
-		$target_db   = (int) ( $item['targetDb'] ?? 0 );
-		$target_post = $target_db > 0 ? get_post( $target_db ) : null;
-		if ( ! ( $target_post instanceof WP_Post ) || 'wp_mem_db' !== $target_post->post_type || ! wp_mem_databases_can_read_post( $target_post ) ) {
-			return new WP_Error(
-				'invalid_relation_target',
-				__( 'Relation fields require an accessible target database.', 'wp-mem' ),
-				array( 'status' => 422 )
-			);
-		}
-
-		$reciprocal_name = trim( (string) ( $item['reciprocalName'] ?? '' ) );
-		$reciprocal_id   = wp_mem_databases_sanitize_id( (string) ( $item['reciprocalFieldId'] ?? '' ) );
-
-		if ( '' !== $reciprocal_name && '' === $reciprocal_id && ! wp_mem_databases_can_edit_post( $target_post ) ) {
-			return new WP_Error(
-				'wp_mem_reciprocal_forbidden',
-				__( 'You do not have permission to add a reciprocal relation field on the target database.', 'wp-mem' ),
-				array( 'status' => 403 )
-			);
-		}
-
-		if ( '' !== $reciprocal_id ) {
-			$target_schema = wp_mem_databases_schema_map( wp_mem_databases_get_schema( $target_db ) );
-			if ( ! isset( $target_schema[ $reciprocal_id ] ) || 'relation' !== ( $target_schema[ $reciprocal_id ]['type'] ?? '' ) ) {
-				return new WP_Error(
-					'invalid_reciprocal_field',
-					__( 'The specified reciprocal field does not exist on the target database.', 'wp-mem' ),
-					array( 'status' => 422 )
-				);
-			}
-			if ( $source_db_id > 0 && (int) ( $target_schema[ $reciprocal_id ]['targetDb'] ?? 0 ) !== $source_db_id ) {
-				return new WP_Error(
-					'invalid_reciprocal_field',
-					__( 'The specified reciprocal field points to a different database.', 'wp-mem' ),
-					array( 'status' => 422 )
-				);
-			}
-		}
-	}
-
-	return true;
-}
-
-/**
- * Filter any inaccessible relation target IDs out of template defaults for the current user.
- *
- * @param int                              $db_id     Database ID.
- * @param array<int, array<string, mixed>> $templates Saved templates.
- * @return array<int, array<string, mixed>>
- */
-function wp_mem_mcp_databases_filter_templates_for_reader( int $db_id, array $templates ): array {
-	$schema_map = wp_mem_databases_schema_map( wp_mem_databases_get_schema( $db_id ) );
-	$filtered   = array();
-
-	foreach ( $templates as $tpl ) {
-		if ( ! is_array( $tpl ) ) {
-			continue;
-		}
-		if ( is_array( $tpl['fields'] ?? null ) ) {
-			foreach ( $tpl['fields'] as $fid => $val ) {
-				if ( isset( $schema_map[ $fid ] ) && 'relation' === ( $schema_map[ $fid ]['type'] ?? '' ) && is_array( $val ) ) {
-					$target_db = (int) ( $schema_map[ $fid ]['targetDb'] ?? 0 );
-					$visible   = array();
-					foreach ( $val as $tid ) {
-						$tid   = (int) $tid;
-						$tpost = $tid > 0 ? get_post( $tid ) : null;
-						if ( $tpost instanceof WP_Post
-							&& in_array( $tpost->post_type, array( 'page', 'wp_mem_record' ), true )
-							&& (int) get_post_meta( $tid, '_wp_mem_db', true ) === $target_db
-							&& wp_mem_databases_can_read_post( $tpost ) ) {
-							$visible[] = $tid;
-						}
-					}
-					$tpl['fields'][ $fid ] = $visible;
-				}
-			}
-		}
-		$filtered[] = $tpl;
-	}
-
-	return $filtered;
-}
-
-/**
- * Filter inaccessible relation target IDs out of template defaults embedded in a database payload.
- *
- * @param array<string, mixed> $database Formatted database payload.
- * @return array<string, mixed>
- */
-function wp_mem_mcp_databases_sanitize_database_payload( array $database ): array {
-	$db_id = (int) ( $database['id'] ?? 0 );
-	if ( $db_id > 0 && isset( $database['templates'] ) && is_array( $database['templates'] ) ) {
-		$database['templates'] = wp_mem_mcp_databases_filter_templates_for_reader( $db_id, $database['templates'] );
-	}
-	return $database;
-}
-
-/**
- * Both reads and writes can return a complete database or its templates.
- * Apply the caller's current relation visibility to the response only.
+ * Dispatch an internal REST request to wp-mem's database endpoints.
+ * Schema reciprocal capability checks, template reconciliation and object-level
+ * relation filtering are enforced inside the shared wp-mem/v1 REST handlers.
  *
  * @return array|WP_Error
  */
-function wp_mem_mcp_databases_request( string $method, string $path, array $params = array(), int $template_db_id = 0 ) {
-	$result = wp_mem_mcp_request( $method, $path, $params );
-	if ( is_wp_error( $result ) ) {
-		return $result;
-	}
-	if ( isset( $result['databases'] ) ) {
-		$result['databases'] = array_map( 'wp_mem_mcp_databases_sanitize_database_payload', $result['databases'] );
-	}
-	if ( isset( $result['database'] ) && is_array( $result['database'] ) ) {
-		$result['database'] = wp_mem_mcp_databases_sanitize_database_payload( $result['database'] );
-	}
-	if ( $template_db_id && isset( $result['templates'] ) ) {
-		$result['templates'] = wp_mem_mcp_databases_filter_templates_for_reader( $template_db_id, $result['templates'] );
-	}
-	return $result;
+function wp_mem_mcp_databases_request( string $method, string $path, array $params = array() ) {
+	return wp_mem_mcp_request( $method, $path, $params );
 }
 
 /**
@@ -539,42 +423,8 @@ function wp_mem_mcp_databases_request( string $method, string $path, array $para
  * @return array<string, mixed>|WP_Error
  */
 function wp_mem_mcp_databases_create_database( array $input ) {
-	$needs_reciprocal_pair = false;
-	if ( ! empty( $input['fields'] ) && is_array( $input['fields'] ) ) {
-		$rel_check = wp_mem_mcp_databases_check_schema_relations( $input['fields'], 0 );
-		if ( is_wp_error( $rel_check ) ) {
-			return $rel_check;
-		}
-		foreach ( $input['fields'] as $field ) {
-			if ( is_array( $field )
-				&& 'relation' === ( $field['type'] ?? '' )
-				&& '' !== trim( (string) ( $field['reciprocalName'] ?? '' ) )
-				&& '' === trim( (string) ( $field['reciprocalFieldId'] ?? '' ) ) ) {
-				$needs_reciprocal_pair = true;
-				break;
-			}
-		}
-	}
-
 	$input['visibility'] ??= 'private';
-	$created = wp_mem_mcp_databases_request( 'POST', '/databases', $input );
-	if ( is_wp_error( $created ) || ! $needs_reciprocal_pair ) {
-		return $created;
-	}
-
-	$db_id = (int) ( $created['database']['id'] ?? 0 );
-	if ( $db_id <= 0 ) {
-		return $created;
-	}
-
-	return wp_mem_mcp_databases_request(
-		'PATCH',
-		'/databases/' . $db_id,
-		array(
-			'fields'        => $input['fields'],
-			'schemaVersion' => (int) ( $created['database']['schemaVersion'] ?? 1 ),
-		)
-	);
+	return wp_mem_mcp_databases_request( 'POST', '/databases', $input );
 }
 
 /**
@@ -610,10 +460,6 @@ function wp_mem_mcp_databases_update_database( array $input ) {
 				__( 'The database properties have changed. Reload before saving.', 'wp-mem' ),
 				array( 'status' => 409 )
 			);
-		}
-		$rel_check = wp_mem_mcp_databases_check_schema_relations( $body['fields'], $db_id );
-		if ( is_wp_error( $rel_check ) ) {
-			return $rel_check;
 		}
 	}
 
@@ -675,27 +521,13 @@ function wp_mem_mcp_databases_list_relation_options( array $input ) {
 }
 
 /**
- * Execute list-database-templates using wp-mem's local database access and template storage.
+ * Execute list-database-templates via the shared REST endpoint for consistent reconciliation and filtering.
  *
  * @param array<string, mixed> $input Validated input.
  * @return array<string, mixed>|WP_Error
  */
 function wp_mem_mcp_databases_list_templates( array $input ) {
-	$db = wp_mem_databases_load_db_or_error( (int) $input['databaseId'], 'read' );
-	if ( is_wp_error( $db ) ) {
-		return $db;
-	}
-
-	$templates = wp_mem_mcp_databases_filter_templates_for_reader(
-		(int) $db->ID,
-		wp_mem_databases_get_templates( $db->ID )
-	);
-
-	return array(
-		'databaseId' => (int) $db->ID,
-		'canEdit'    => wp_mem_databases_can_edit_post( $db ),
-		'templates'  => $templates,
-	);
+	return wp_mem_mcp_databases_request( 'GET', '/databases/' . (int) $input['databaseId'] . '/templates' );
 }
 
 /**
@@ -709,7 +541,42 @@ function wp_mem_mcp_databases_create_template( array $input ) {
 	$body  = $input;
 	unset( $body['databaseId'] );
 
-	return wp_mem_mcp_databases_request( 'POST', '/databases/' . $db_id . '/templates', $body, $db_id );
+	return wp_mem_mcp_databases_request( 'POST', '/databases/' . $db_id . '/templates', $body );
+}
+
+/**
+ * Execute update-database-template to edit or repair an existing database template (#56).
+ *
+ * @param array<string, mixed> $input Validated input.
+ * @return array<string, mixed>|WP_Error
+ */
+function wp_mem_mcp_databases_update_template( array $input ) {
+	$db_id       = (int) $input['databaseId'];
+	$template_id = (string) $input['templateId'];
+
+	if ( ! preg_match( '/^[a-zA-Z0-9_-]+$/D', $template_id ) ) {
+		return new WP_Error(
+			'invalid_template_id',
+			__( 'Template identifier contains invalid characters.', 'wp-mem' ),
+			array( 'status' => 422 )
+		);
+	}
+
+	$body = $input;
+	unset( $body['databaseId'], $body['templateId'] );
+
+	if ( ! array_key_exists( 'name', $body )
+		&& ! array_key_exists( 'description', $body )
+		&& ! array_key_exists( 'fields', $body )
+		&& ! array_key_exists( 'content', $body ) ) {
+		return new WP_Error(
+			'empty_update',
+			__( 'Provide at least one of name, description, fields or content to update.', 'wp-mem' ),
+			array( 'status' => 422 )
+		);
+	}
+
+	return wp_mem_mcp_databases_request( 'PATCH', '/databases/' . $db_id . '/templates/' . $template_id, $body );
 }
 
 /**
@@ -730,7 +597,7 @@ function wp_mem_mcp_databases_delete_template( array $input ) {
 		);
 	}
 
-	return wp_mem_mcp_databases_request( 'DELETE', '/databases/' . $db_id . '/templates/' . $template_id, array(), $db_id );
+	return wp_mem_mcp_databases_request( 'DELETE', '/databases/' . $db_id . '/templates/' . $template_id );
 }
 
 wp_mem_mcp_register(
@@ -777,23 +644,84 @@ wp_mem_mcp_register(
 	)
 );
 
+/**
+ * Permission check for reading a database, enforcing private view ownership when viewId is provided (#42).
+ *
+ * @param array<string, mixed> $input Ability input.
+ * @return bool|WP_Error
+ */
+function wp_mem_mcp_databases_can_read_database_view( array $input ) {
+	$db_id = (int) ( $input['databaseId'] ?? 0 );
+	if ( ! wp_mem_mcp_databases_permission_db( $db_id, 'read' ) ) {
+		return false;
+	}
+	$view_id = trim( (string) ( $input['viewId'] ?? '' ) );
+	if ( '' !== $view_id && wp_mem_databases_is_safe_view_id( $view_id ) ) {
+		$all_views = wp_mem_databases_get_all_views( $db_id, wp_mem_databases_get_schema( $db_id ) );
+		foreach ( $all_views as $candidate ) {
+			if ( (string) ( $candidate['id'] ?? '' ) === $view_id ) {
+				if ( 'private' === (string) ( $candidate['visibility'] ?? 'shared' ) && (int) ( $candidate['ownerId'] ?? 0 ) !== get_current_user_id() ) {
+					return new WP_Error(
+						'wp_mem_view_forbidden',
+						__( 'You do not have access to this private view.', 'wp-mem' ),
+						array( 'status' => 403 )
+					);
+				}
+				break;
+			}
+		}
+	}
+	return true;
+}
+
+/**
+ * Execute get-database with optional strict saved-view selection (#42).
+ *
+ * @param array<string, mixed> $input Validated input.
+ * @return array<string, mixed>|WP_Error
+ */
+function wp_mem_mcp_databases_get_database( array $input ) {
+	$db_id   = (int) $input['databaseId'];
+	$view_id = trim( (string) ( $input['viewId'] ?? '' ) );
+	$params  = array();
+
+	if ( '' !== $view_id ) {
+		$db = wp_mem_databases_load_db_or_error( $db_id, 'read' );
+		if ( is_wp_error( $db ) ) {
+			return $db;
+		}
+		$checked = wp_mem_databases_resolve_requested_view( $db->ID, wp_mem_databases_get_schema( $db->ID ), $view_id );
+		if ( is_wp_error( $checked ) ) {
+			return $checked;
+		}
+		$params['viewId'] = $view_id;
+	}
+
+	return wp_mem_mcp_databases_request( 'GET', '/databases/' . $db_id, $params );
+}
+
 wp_mem_mcp_register(
 	'get-database',
 	array( 40, 41, 42 ),
 	'Get a database',
-	'Read a workspace database definition by ID, including its typed field schema, schemaVersion, visible saved views, templates, workspace link, default view records, pagination summary and people directory.',
+	'Read a workspace database definition by ID, optionally selecting a specific accessible saved view by viewId. Returns its typed field schema, schemaVersion, visible saved views with direct workspace links, templates, workspace link, active view records, pagination summary and people directory.',
 	'read',
 	array(
 		'databaseId' => wp_mem_mcp_id( 'ID of the workspace database to read.' ),
+		'viewId'     => array(
+			'type'        => 'string',
+			'maxLength'   => 64,
+			'description' => 'Optional accessible saved view ID (for example from a saved view link or view.id). Private views of other users and unknown IDs are rejected.',
+		),
 	),
 	array( 'databaseId' ),
-	static fn( array $input ) => wp_mem_mcp_databases_request( 'GET', '/databases/' . (int) $input['databaseId'] ),
-	static fn( array $input ) => wp_mem_mcp_databases_permission_db( (int) ( $input['databaseId'] ?? 0 ), 'read' ),
+	'wp_mem_mcp_databases_get_database',
+	'wp_mem_mcp_databases_can_read_database_view',
 	array(
 		'database'   => wp_mem_mcp_databases_database_schema( false ),
 		'activeView' => wp_mem_mcp_databases_view_schema(),
 		'records'    => wp_mem_mcp_list( wp_mem_mcp_databases_record_schema() ) + array(
-			'description' => 'Accessible records for the database’s default view.',
+			'description' => 'Accessible records for the active or default view.',
 		),
 		'pagination' => wp_mem_mcp_databases_pagination_schema(),
 		'people'     => wp_mem_mcp_list( wp_mem_mcp_databases_user_ref_schema() ) + array(
@@ -1011,7 +939,7 @@ wp_mem_mcp_register(
 		'databaseId' => wp_mem_mcp_id( 'Owning database ID.' ),
 		'canEdit'    => array(
 			'type'        => 'boolean',
-			'description' => 'Whether the signed-in user can create or delete templates on this database.',
+			'description' => 'Whether the signed-in user can create, edit or delete templates on this database.',
 		),
 		'templates'  => wp_mem_mcp_list( wp_mem_mcp_databases_template_schema() ) + array(
 			'description' => 'Saved entry templates for this database.',
@@ -1034,6 +962,33 @@ wp_mem_mcp_register(
 	),
 	array( 'databaseId', 'name' ),
 	'wp_mem_mcp_databases_create_template',
+	static fn( array $input ) => wp_mem_mcp_databases_permission_db( (int) ( $input['databaseId'] ?? 0 ), 'edit' ),
+	array(
+		'template'  => wp_mem_mcp_databases_template_schema(),
+		'templates' => wp_mem_mcp_list( wp_mem_mcp_databases_template_schema() ) + array(
+			'description' => 'All saved entry templates for this database.',
+		),
+	)
+);
+
+wp_mem_mcp_register(
+	'update-database-template',
+	array( 56 ),
+	'Update a database template',
+	'Edit or repair an existing reusable entry template on a workspace database. Reconciles defaults against the current schema, preserves unaffected body blocks when content is omitted and preserves hidden relation defaults outside the editor’s read scope without affecting previously created records.',
+	'write',
+	array(
+		'databaseId'  => wp_mem_mcp_id( 'ID of the workspace database owning the template.' ),
+		'templateId'  => wp_mem_mcp_string( 'Identifier of the template to update (e.g. tpl_xxxxxxxx).' ) + array(
+			'pattern' => '^[a-zA-Z0-9_-]+$',
+		),
+		'name'        => wp_mem_mcp_string( 'Updated non-empty display name for the template.' ),
+		'description' => wp_mem_mcp_string( 'Updated short description for the template.' ),
+		'fields'      => wp_mem_mcp_databases_fields_map_schema( 'Updated map of default field values validated against the current database schema.' ),
+		'content'     => wp_mem_mcp_string( 'Updated HTML or WordPress block markup for new records. Omit to preserve existing body blocks.' ),
+	),
+	array( 'databaseId', 'templateId' ),
+	'wp_mem_mcp_databases_update_template',
 	static fn( array $input ) => wp_mem_mcp_databases_permission_db( (int) ( $input['databaseId'] ?? 0 ), 'edit' ),
 	array(
 		'template'  => wp_mem_mcp_databases_template_schema(),

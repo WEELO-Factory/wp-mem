@@ -9,7 +9,20 @@ function isNonEmptyString(value) {
     return typeof value === 'string' && value.trim().length > 0;
 }
 
-export function saveQuickFilterPreset({ presets, preset, schema } = {}) {
+function canAccessPreset(preset, viewerId) {
+    if (preset.shared !== false) {
+        return true;
+    }
+    return isNonEmptyString(viewerId) && preset.ownerId === viewerId;
+}
+
+export function saveQuickFilterPreset({
+    presets,
+    preset,
+    schema,
+    viewerId,
+    canEditDatabase = true,
+} = {}) {
     if (!Array.isArray(presets)) {
         return { ok: false, error: 'invalid_presets' };
     }
@@ -34,14 +47,82 @@ export function saveQuickFilterPreset({ presets, preset, schema } = {}) {
         if (existing.databaseId && existing.databaseId !== preset.databaseId) {
             return { ok: false, error: 'database_mismatch' };
         }
+        if (isNonEmptyString(viewerId)) {
+            if (existing.shared === false) {
+                if (existing.ownerId !== viewerId) {
+                    return { ok: false, error: 'forbidden' };
+                }
+                if (preset.shared === true && !canEditDatabase) {
+                    return { ok: false, error: 'forbidden' };
+                }
+            } else {
+                if (!canEditDatabase) {
+                    return { ok: false, error: 'forbidden' };
+                }
+                if (
+                    preset.shared === false &&
+                    (!isNonEmptyString(existing.ownerId) || existing.ownerId !== viewerId)
+                ) {
+                    return { ok: false, error: 'forbidden' };
+                }
+            }
+        }
+        const nextPreset = cloneValue(preset);
+        if (existing.ownerId && !nextPreset.ownerId) {
+            nextPreset.ownerId = existing.ownerId;
+        }
         const nextPresets = presets.map((item, idx) =>
-            idx === existingIndex ? cloneValue(preset) : cloneValue(item),
+            idx === existingIndex ? nextPreset : cloneValue(item),
         );
         return { ok: true, presets: nextPresets };
     }
 
+    if (isNonEmptyString(viewerId)) {
+        if (preset.shared !== false && !canEditDatabase) {
+            return { ok: false, error: 'forbidden' };
+        }
+        if (
+            preset.shared === false &&
+            isNonEmptyString(preset.ownerId) &&
+            preset.ownerId !== viewerId
+        ) {
+            return { ok: false, error: 'forbidden' };
+        }
+    }
+
     const nextPresets = [...presets.map((item) => cloneValue(item)), cloneValue(preset)];
     return { ok: true, presets: nextPresets };
+}
+
+export function deleteQuickFilterPreset({
+    presets,
+    presetId,
+    viewerId,
+    canEditDatabase = true,
+} = {}) {
+    if (!Array.isArray(presets)) {
+        return { ok: false, error: 'invalid_presets' };
+    }
+    if (!isNonEmptyString(presetId)) {
+        return { ok: false, error: 'invalid_preset' };
+    }
+    const existing = presets.find((item) => item && item.id === presetId);
+    if (!existing) {
+        return { ok: false, error: 'preset_not_found' };
+    }
+    if (existing.shared === false) {
+        if (!isNonEmptyString(viewerId) || existing.ownerId !== viewerId) {
+            return { ok: false, error: 'forbidden' };
+        }
+    } else if (!canEditDatabase) {
+        return { ok: false, error: 'forbidden' };
+    }
+    return {
+        ok: true,
+        presets: presets
+            .filter((item) => !item || item.id !== presetId)
+            .map((item) => cloneValue(item)),
+    };
 }
 
 export function applyQuickFilterPreset({
@@ -69,6 +150,9 @@ export function applyQuickFilterPreset({
         if (!preset) {
             return { ok: false, error: 'preset_not_found' };
         }
+        if (!canAccessPreset(preset, viewerId)) {
+            return { ok: false, error: 'forbidden' };
+        }
         if (!Array.isArray(preset.filters)) {
             return { ok: false, error: 'invalid_preset' };
         }
@@ -81,7 +165,15 @@ export function applyQuickFilterPreset({
               )
             : records;
 
-    const combinedFilters = preset ? [...baseFilters, ...preset.filters] : [...baseFilters];
+    const activePresetFilters = preset
+        ? isPlainObject(schema)
+            ? preset.filters.filter(
+                  (rule) => isPlainObject(rule) && Object.hasOwn(schema, rule.field),
+              )
+            : preset.filters
+        : [];
+
+    const combinedFilters = [...baseFilters, ...activePresetFilters];
     const filtered = filterDatabaseRecords({
         schema,
         records: scopedRecords,

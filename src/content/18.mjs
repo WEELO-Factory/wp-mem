@@ -1,3 +1,5 @@
+import { routeRegex } from '../admin/shared.mjs';
+
 export const HIGH_CONTRAST_TOKENS = Object.freeze({
     text: '#000000',
     background: '#ffffff',
@@ -89,4 +91,98 @@ export function auditContrastTokens({ minRatio = 7, pairs = {} } = {}) {
         passes: failingPairs.length === 0,
         failingPairs,
     };
+}
+
+/**
+ * Compute foreground/background pairs for multi-selected blocks and their nested
+ * descendants (paragraphs, list items, quote text, and links) under high contrast (#18).
+ *
+ * @param {object} tokens Contrast token map.
+ * @returns {Record<string, [string, string]>}
+ */
+export function resolveSelectedContrastPairs(tokens = HIGH_CONTRAST_TOKENS) {
+    const fg = tokens?.selectionText ?? HIGH_CONTRAST_TOKENS.selectionText;
+    const bg = tokens?.selectionBackground ?? HIGH_CONTRAST_TOKENS.selectionBackground;
+    return {
+        selectedBlock: [fg, bg],
+        selectedNestedList: [fg, bg],
+        selectedNestedQuote: [fg, bg],
+        selectedLink: [fg, bg],
+    };
+}
+
+const SAFE_WORKSPACE_HASH = routeRegex('safeWorkspaceHash');
+const SAFE_ANCHOR_HASH = routeRegex('safeAnchorHash');
+
+/**
+ * Validate a workspace route or document anchor hash returned across a contrast toggle POST.
+ *
+ * Mirrors wp_mem_feature_18_sanitize_return_hash() and the routes emitted by src/admin/boot.mjs.
+ *
+ * @param {unknown} rawHash
+ * @returns {string}
+ */
+export function sanitizeContrastReturnHash(rawHash = '') {
+    if (typeof rawHash !== 'string' || /[\u0000-\u001F\u007F]/.test(rawHash)) {
+        return '';
+    }
+    const candidate = rawHash.trim();
+    if (!candidate || candidate[0] !== '#' || /[\u0000-\u0020\u007F<>"'\\]/.test(candidate)) {
+        return '';
+    }
+    if (SAFE_WORKSPACE_HASH.test(candidate) || SAFE_ANCHOR_HASH.test(candidate)) {
+        return candidate;
+    }
+    return '';
+}
+
+/**
+ * Resolve the safe same-origin return URL when toggling the workspace high-contrast
+ * preference so active reader, editor, anchor and database calendar routes survive
+ * the POST redirect (#18, #413).
+ *
+ * @param {{ referer?: string, returnHash?: string, fallbackUrl?: string, origin?: string }} input
+ * @returns {string}
+ */
+export function resolveContrastReturnUrl({
+    referer = '',
+    returnHash = '',
+    fallbackUrl = 'https://example.test/',
+    origin = 'https://example.test',
+} = {}) {
+    const safeFallback = (() => {
+        try {
+            const parsed = new URL(fallbackUrl, origin);
+            return parsed.origin === origin && !parsed.username && !parsed.password
+                ? parsed.href.split('#')[0]
+                : origin + '/';
+        } catch {
+            return origin + '/';
+        }
+    })();
+
+    let base = safeFallback;
+    if (typeof referer === 'string' && referer.trim()) {
+        const rawReferer = referer.trim();
+        if (/[\u0000-\u0020\u007F\\]/.test(rawReferer)) {
+            return safeFallback;
+        }
+        try {
+            const parsed = new URL(rawReferer, origin);
+            if (
+                parsed.origin !== origin ||
+                (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') ||
+                parsed.username ||
+                parsed.password
+            ) {
+                return safeFallback;
+            }
+            base = parsed.href.split('#')[0];
+        } catch {
+            return safeFallback;
+        }
+    }
+
+    const safeHash = sanitizeContrastReturnHash(returnHash);
+    return safeHash ? base + safeHash : base;
 }

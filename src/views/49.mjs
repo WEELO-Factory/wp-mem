@@ -221,7 +221,24 @@ export function saveDatabaseView({ views, view, viewerId } = {}) {
     return { ok: true, views: nextViews };
 }
 
-export function renderDatabaseView({ views, viewId, records, viewerId } = {}) {
+function formatGroupKeyLabel(key, people) {
+    if (isEmptySortValue(key)) {
+        return 'Unassigned';
+    }
+    if (people) {
+        if (Array.isArray(people)) {
+            const match = people.find((person) => person && String(person.id) === String(key));
+            if (match?.name) {
+                return match.name;
+            }
+        } else if (isPlainObject(people) && Object.hasOwn(people, String(key))) {
+            return String(people[String(key)]);
+        }
+    }
+    return String(key);
+}
+
+export function renderDatabaseView({ views, viewId, records, viewerId, people } = {}) {
     if (!Array.isArray(views)) {
         return { ok: false, error: 'invalid_views' };
     }
@@ -298,6 +315,7 @@ export function renderDatabaseView({ views, viewId, records, viewerId } = {}) {
 
     const groups = sortedKeys.map((key) => ({
         key,
+        ...(people !== undefined ? { label: formatGroupKeyLabel(key, people) } : {}),
         records: sortDatabaseRecords(grouped.get(key), view.sort),
     }));
 
