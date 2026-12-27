@@ -9,7 +9,7 @@ Use the **Status** field on the [WEELO-Factory project](https://github.com/orgs/
 
 For both routes, implement and test the change, push the branch and open a PR against `main`. Resolve conflicts and failing checks, then hand the PR to Paolo **ready to merge**. Stop there unless Paolo asks you to go further.
 
-After confirming a PR has merged, delete its source branch locally and on `origin` wherever it still exists. Keep branches with unmerged work or another open PR. If the branch is checked out, switch to `main` or detach at the current commit only when the worktree is clean and idle.
+After confirming a PR has merged, delete its source branch locally and on `origin` unless another open PR uses it. Check each copy separately. Its tip must be an ancestor of `main` or match the PR head SHA recorded at merge time. The SHA check covers squash and rebase merges. Keep any copy whose tip changes during cleanup or cannot be verified. If the branch is checked out, switch to `main` or detach at the current commit only when the worktree is clean and idle.
 
 Read back each board change. During implementation and review, keep **Next step** current. Reread the card before writing. If **Next step** starts with `QA in progress` or `QA paused`, leave both **Status** and **Next step** to QA.
 
