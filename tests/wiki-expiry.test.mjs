@@ -244,6 +244,7 @@ function wp_mail($to, $subject, $body) {
 }
 
 require_once ABSPATH . 'includes/notifications.php';
+require_once ABSPATH . 'includes/sharing-live.php';
 require_once ABSPATH . 'includes/wiki-expiry.php';
 require_once ABSPATH . 'includes/features/38.php';
 
@@ -846,6 +847,57 @@ test('#38 (#495) a title edit during manual Needs review cannot supply an automa
     assert.deepEqual(result, {
         title: 'Updated guide', status: 'needs_review', reason: null, note: 'Check the dates', reviewer: 1,
     });
+});
+
+test('#38 (#495) a competing verification cannot split a manual review from its note and cleanup', () => {
+    const result = runPageChangeScenario(`
+        $__users[2] = new WP_User(2, 'Second reviewer', 'second@example.test');
+        $__user_caps[2] = $__user_caps[1];
+        $verify();
+        $due = gmdate('Y-m-d\\TH:i:s\\Z', $__now + 3600);
+        $other = null;
+        add_action('updated_post_meta', static function ($metaId, $id, $key, $value) use (&$other, $due) {
+            if ($id === 11 && $key === '_wp_mem_wiki_review_status' && $value === 'needs_review') {
+                $other = WP_Mem_Feature_38_Wiki::set_review_status(11, 'verified', 'Second opinion', 2, null, $due);
+            }
+        }, 20, 4);
+        $first = WP_Mem_Feature_38_Wiki::set_review_status(11, 'needs_review', 'Check the dates', 1);
+        $baseline = get_post_meta(11, '_wp_mem_verified_revision', true);
+        $retry = WP_Mem_Feature_38_Wiki::set_review_status(11, 'verified', 'Second opinion', 2, null, $due);
+        echo json_encode([
+            'conflict' => is_wp_error($other) ? $other->get_error_data()['status'] : 0,
+            'first' => [$first['reviewStatus'], $first['reviewNote'], $first['reviewedBy'], (bool) $baseline, $first['reviewExpiresAt']],
+            'retry' => [$retry['reviewStatus'], $retry['reviewNote'], $retry['reviewedBy'], (bool) get_post_meta(11, '_wp_mem_verified_revision', true), $retry['reviewExpiresAt'] === $due],
+        ]);
+    `);
+    assert.deepEqual(result, {
+        conflict: 409,
+        first: ['needs_review', 'Check the dates', 1, false, null],
+        retry: ['verified', 'Second opinion', 2, true, true],
+    });
+});
+
+test('#38 (#495) reviews of other pages stay independent and a throwing hook releases the claim', () => {
+    const result = runPageChangeScenario(`
+        $__posts[12] = new WP_Post(['ID' => 12, 'post_title' => 'Handbook', 'post_status' => 'draft']);
+        $interrupted = false;
+        $other = null;
+        add_action('wp_mem_wiki_review_status_updated', static function ($id) use (&$interrupted, &$other) {
+            if ($id === 11 && !$interrupted) {
+                $interrupted = true;
+                $other = WP_Mem_Feature_38_Wiki::set_review_status(12, 'verified', 'Independent', 1);
+                throw new RuntimeException('Interrupted');
+            }
+        });
+        try {
+            $verify();
+        } catch (RuntimeException $error) {
+            $message = $error->getMessage();
+        }
+        $retry = WP_Mem_Feature_38_Wiki::set_review_status(11, 'needs_review', 'Retry', 1);
+        echo json_encode([$message, $other['reviewNote'], $retry['reviewNote']]);
+    `);
+    assert.deepEqual(result, ['Interrupted', 'Independent', 'Retry']);
 });
 
 test('#38 (#495) an edit during re-verification uses the new baseline and preserves the new deadline', () => {

@@ -722,6 +722,34 @@ test('#495 a saved Gutenberg edit requests review until an editor verifies it ag
     await expect(review).not.toContainText('Page changed since verification.');
 });
 
+test('#495 a competing review shows a conflict and can be retried after refreshing (#38)', async ({ page, site, server }) => {
+    const id = await site.createPage('Safety policy', 'Original text');
+    await site.post(`/wp-mem/v1/wiki/pages/${id}/review`, { status: 'needs_review', note: 'Check the dates' });
+    await site.open(page, 'read/' + id);
+    const review = page.locator('[data-wp-mem-doc-wiki]');
+    const badge = review.locator('[data-wp-mem-wiki-status-badge]');
+    const verify = review.locator('[data-wp-mem-wiki-action="verified"]');
+    await expect(badge).toHaveText('Needs review');
+
+    // Hold the first request's lease in WordPress while the second reviewer submits in Chromium.
+    const key = `wp_mem_wiki_review_lock_${id}`;
+    const claim = runWpPhp(server.state, `echo wp_mem_live_acquire_lock('${key}', time());`);
+    expect(claim).toMatch(/^\d+:[a-f0-9]+$/);
+    try {
+        await verify.click();
+        await expect(review.locator('[data-wp-mem-wiki-feedback]')).toContainText('Refresh the page');
+        await expect(badge).toHaveText('Needs review');
+    } finally {
+        runWpPhp(server.state, `wp_mem_live_release_lock('${key}', '${claim}');`);
+    }
+
+    await page.reload();
+    await expect(badge).toHaveText('Needs review');
+    await expect(review.getByRole('textbox', { name: /Review note/i })).toHaveValue('Check the dates');
+    await verify.click();
+    await expect(badge).toHaveText('Verified');
+});
+
 test('#495 the reader and inventory keep a manual Needs review decision during an edit (#38)', async ({ page, site, server }) => {
     const home = await site.createPage('Operations');
     const id = await site.createPage('Policy', 'Original text', { parent: home });

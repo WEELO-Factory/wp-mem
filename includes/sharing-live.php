@@ -1456,7 +1456,7 @@ function wp_mem_live_read_lock_value( $lock ) {
 }
 
 /**
- * Atomically acquire the per-page live-editing writer lock with a unique ownership token.
+ * Atomically acquire a per-page writer lock with a unique ownership token.
  *
  * When a previous lock has expired past $ttl seconds, replaces it via conditional
  * compare-and-swap on the exact stale value so concurrent requests cannot delete
@@ -1469,26 +1469,39 @@ function wp_mem_live_read_lock_value( $lock ) {
  */
 function wp_mem_live_acquire_lock( $lock, $now, $ttl = 60 ) {
 	global $wpdb;
-	$token = bin2hex( random_bytes( 16 ) );
-	$value = $now . ':' . $token;
+	$value  = $now . ':' . bin2hex( random_bytes( 16 ) );
+	$use_db = is_object( $wpdb ) && ! empty( $wpdb->options ) && method_exists( $wpdb, 'prepare' ) && method_exists( $wpdb, 'query' );
 
-	if ( add_option( $lock, $value, '', false ) ) {
-		return $value;
-	}
-
-	$existing = wp_mem_live_read_lock_value( $lock );
-	if ( '' === $existing ) {
+	if ( $use_db ) {
+		// After concurrent cache misses add_option() can overwrite the winner via ON DUPLICATE KEY UPDATE.
+		$inserted = $wpdb->query(
+			$wpdb->prepare(
+				"INSERT IGNORE INTO {$wpdb->options} ( option_name, option_value, autoload ) VALUES ( %s, %s, %s )",
+				$lock,
+				$value,
+				'off'
+			)
+		);
 		if ( function_exists( 'wp_cache_delete' ) ) {
 			wp_cache_delete( $lock, 'options' );
 			wp_cache_delete( 'notoptions', 'options' );
 		}
-		return add_option( $lock, $value, '', false ) ? $value : false;
+		if ( false === $inserted ) {
+			return false;
+		}
+		if ( 1 === (int) $inserted ) {
+			return $value;
+		}
+	} elseif ( add_option( $lock, $value, '', false ) ) {
+		return $value;
 	}
-	if ( wp_mem_live_lock_timestamp( $existing ) >= $now - $ttl ) {
+
+	$existing = wp_mem_live_read_lock_value( $lock );
+	if ( '' === $existing || wp_mem_live_lock_timestamp( $existing ) >= $now - $ttl ) {
 		return false;
 	}
 
-	if ( is_object( $wpdb ) && ! empty( $wpdb->options ) && method_exists( $wpdb, 'prepare' ) && method_exists( $wpdb, 'query' ) ) {
+	if ( $use_db ) {
 		$updated = $wpdb->query(
 			$wpdb->prepare(
 				"UPDATE {$wpdb->options} SET option_value = %s WHERE option_name = %s AND option_value = %s",

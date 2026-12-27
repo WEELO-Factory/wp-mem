@@ -185,4 +185,44 @@ foreach ( array( $manual, $wiki(), $inventory['items'][0] ) as $entry ) {
 	mcp_assert( 'Check the dates' === $entry['reviewNote'] && 1 === $entry['reviewedBy'], '#38 the note and reviewer belong to the manual decision' );
 }
 
+// Two requests can both have cached an absent option before either inserts the lock.
+$lock  = 'wp_mem_wiki_review_lock_' . $id;
+$claim = wp_mem_live_acquire_lock( $lock, time() );
+mcp_assert( is_string( $claim ), '#38 a finished decision releases the page' );
+$previous_form = $_POST;
+$clear_review = static function ( $status ) use ( $id ) {
+	$_POST = array(
+		'wp_mem_wiki_meta_box_nonce' => wp_create_nonce( 'wp_mem_wiki_meta_box' ),
+		'wp_mem_wiki_initial_status' => $status,
+		'wp_mem_wiki_review_status'  => '',
+	);
+	WP_Mem_Feature_38_Wiki::save_meta_box( $id, get_post( $id ) );
+	return get_transient( 'wp_mem_wiki_mb_err_1_' . $id );
+};
+try {
+	wp_cache_set( 'notoptions', array( $lock => true ), 'options' );
+	mcp_assert( false === wp_mem_live_acquire_lock( $lock, time() ) && wp_mem_live_owns_lock( $lock, $claim ), '#38 a cached miss cannot replace the first reviewer' );
+	$decision = $ref + array( 'status' => 'verified', 'expiresAt' => $deadline );
+	$conflict = mcp_denied( 'review-wiki-page', $decision, 409 );
+	mcp_assert( 'wp_mem_review_busy' === $conflict['code'], '#38 the agent can identify a competing save' );
+	wp_set_current_user( 3 );
+	mcp_denied( 'review-wiki-page', $decision, 403 );
+	wp_set_current_user( 1 );
+	$error = $clear_review( 'needs_review' );
+	mcp_assert( $conflict['message'] === $error['message'], '#38 the metabox reports the same conflict when clearing a review' );
+	$unchanged = $wiki();
+	mcp_assert( 'needs_review' === $unchanged['reviewStatus'] && 'Check the dates' === $unchanged['reviewNote'] && ! $unchanged['reviewExpiresAt'], '#38 a competing review or reset cannot partially write' );
+} finally {
+	$_POST = $previous_form;
+	wp_mem_live_release_lock( $lock, $claim );
+}
+mcp_call( 'review-wiki-page', $decision );
+$retry = $wiki();
+mcp_assert( 'verified' === $retry['reviewStatus'] && $deadline === $retry['reviewExpiresAt'] && wp_mem_wiki_verified_revision( $id ), '#38 a fresh review after the first save sets its baseline and expiry' );
+$cycle = get_post_meta( $id, WP_MEM_WIKI_META_REVIEW_TOKEN, true );
+$error = $clear_review( 'verified' );
+$_POST = $previous_form;
+mcp_assert( ! $error && ! $wiki()['reviewStatus'] && ! wp_mem_wiki_verified_revision( $id ), '#38 clearing after release removes the review and baseline' );
+mcp_assert( ! wp_next_scheduled( WP_MEM_WIKI_EXPIRY_CRON_HOOK, array( $id, $cycle ) ), '#38 clearing the review retires its reminder' );
+
 mcp_feature( 38 );

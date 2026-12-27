@@ -2320,6 +2320,30 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 		}
 
 		/**
+		 * Keep one human decision's attribution, revision and reminder together.
+		 * Content saves use a different lock and are still checked against the reviewed revision.
+		 */
+		private static function with_review_lock( $page_id, callable $save ) {
+			$lock  = 'wp_mem_wiki_review_lock_' . (int) $page_id;
+			$claim = wp_mem_live_acquire_lock( $lock, time() );
+			if ( false === $claim ) {
+				return new WP_Error(
+					'wp_mem_review_busy',
+					__( 'Another review is being saved for this page. Refresh the page before trying again.', 'wp-mem' ),
+					array( 'status' => 409 )
+				);
+			}
+
+			try {
+				// Reload any review metadata cached before the previous writer finished.
+				wp_mem_wiki_expiry_refresh_post_cache( $page_id );
+				return $save();
+			} finally {
+				wp_mem_live_release_lock( $lock, $claim );
+			}
+		}
+
+		/**
 		 * Persist a wiki review status change after verifying editor capability.
 		 *
 		 * @param int         $page_id    Page ID.
@@ -2398,6 +2422,14 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 				}
 			}
 
+			return self::with_review_lock(
+				$post->ID,
+				static fn() => self::save_review_decision( $post, $clean_status, $note, $resolved_user_id, $section_update, $owning_home_id, $parsed_deadline, $retain_baseline )
+			);
+		}
+
+		/** Apply a validated decision under the page's review lock, using the original content snapshot. */
+		private static function save_review_decision( $post, $clean_status, $note, $resolved_user_id, $section_update, $owning_home_id, $parsed_deadline, $retain_baseline ) {
 			$now         = function_exists( 'wp_mem_wiki_expiry_now' ) ? wp_mem_wiki_expiry_now() : time();
 			$clean_note  = sanitize_textarea_field( (string) $note );
 			$reviewed_at = gmdate( 'Y-m-d\TH:i:s\Z', $now );
@@ -3396,13 +3428,23 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 
 			if ( '' === $next_status ) {
 				if ( '' !== $initial_status ) {
-					delete_transient( $error_key );
-					delete_post_meta( $post_id, self::META_REVIEW_STATUS );
-					delete_post_meta( $post_id, self::META_REVIEWED_BY );
-					delete_post_meta( $post_id, self::META_REVIEWED_AT );
-					delete_post_meta( $post_id, self::META_REVIEW_NOTE );
-					if ( function_exists( 'wp_mem_wiki_expiry_clear_page' ) ) {
-						wp_mem_wiki_expiry_clear_page( (int) $post_id );
+					$result = self::with_review_lock(
+						$post_id,
+						static function () use ( $post_id, $post ) {
+							delete_post_meta( $post_id, self::META_REVIEW_STATUS );
+							delete_post_meta( $post_id, self::META_REVIEWED_BY );
+							delete_post_meta( $post_id, self::META_REVIEWED_AT );
+							delete_post_meta( $post_id, self::META_REVIEW_NOTE );
+							if ( function_exists( 'wp_mem_wiki_record_baseline' ) ) {
+								wp_mem_wiki_record_baseline( $post, '' );
+							}
+							wp_mem_wiki_expiry_clear_page( (int) $post_id );
+						}
+					);
+					if ( is_wp_error( $result ) ) {
+						$record_mb_error( $result->get_error_message() );
+					} else {
+						delete_transient( $error_key );
 					}
 				}
 			} elseif ( $next_status !== $initial_status || $next_note !== $initial_note || $next_expiry !== $initial_expiry ) {
