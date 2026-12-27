@@ -1,6 +1,6 @@
 # wp-mem · Notion parity
 
-[wp-mem 0.0.17](https://github.com/WEELO-Factory/wp-mem/tree/51691ee1dbe35d4d97a3e6b99bee837f836a12f5) · 2026-12-27 17:01 UTC · [Refresh runs](https://github.com/WEELO-Factory/wp-mem/actions/workflows/parity.yml) · [History](https://github.com/WEELO-Factory/wp-mem/commits/parity/) · [Download interactive dashboard](https://github.com/WEELO-Factory/wp-mem/raw/refs/heads/parity/index.html)
+[wp-mem 0.0.17](https://github.com/WEELO-Factory/wp-mem/tree/4d7101d93d915656eae8e214a822a8f48ce1c0e8) · 2026-12-27 17:02 UTC · [Refresh runs](https://github.com/WEELO-Factory/wp-mem/actions/workflows/parity.yml) · [History](https://github.com/WEELO-Factory/wp-mem/commits/parity/) · [Download interactive dashboard](https://github.com/WEELO-Factory/wp-mem/raw/refs/heads/parity/index.html)
 
 **88 of 326 verified** · 89 features tracked · 97 issues completed · 279/279 QA checks confirmed
 
@@ -16,7 +16,7 @@
 
 Launch combines must-haves and launch settings. It overlaps the other groups. **88/88 launch features verified.** [Browse launch settings](#launch-queue) · [Must-haves](#must-have--73) · [Full catalog](https://github.com/WEELO-Factory/wp-mem/blob/main/FEATURES.md)
 
-**Test run** · 826 passed · 0 failed · 1 skipped. Of those, 728 passing tests link directly to catalog issues. [See the tests](https://github.com/WEELO-Factory/wp-mem/tree/51691ee1dbe35d4d97a3e6b99bee837f836a12f5/tests)
+**Test run** · 827 passed · 0 failed · 1 skipped. Of those, 729 passing tests link directly to catalog issues. [See the tests](https://github.com/WEELO-Factory/wp-mem/tree/4d7101d93d915656eae8e214a822a8f48ce1c0e8/tests)
 
 A completed issue needs a passing test, completed QA checklist and `parity:verified` sign-off to count as verified. A failed linked test or `parity:gap` flags a gap. WP core shows the original WordPress 7.2 assessment. [How to update a feature](https://github.com/WEELO-Factory/wp-mem/blob/main/DEVELOPMENT.md#update-parity)
 
@@ -74,7 +74,7 @@ Every launch feature has an issue.
 | [261](https://www.notion.com/product/all-features#feature-6Oq7rZYadocf6DP9q58op5) | Narrow search by person, date or content type | Verified | [Partial](https://wordpress.org/documentation/article/posts-screen/) | 6/6 | 2/2 | [#36](https://github.com/WEELO-Factory/wp-mem/issues/36) |
 | [240](https://www.notion.com/product/all-features#feature-jD24fZQecgSdhj6FcAOiM) | Jump to a page from the keyboard | Verified | [Yes](https://wordpress.org/documentation/article/site-editor-command-palette/) | 3/3 | 3/3 | [#37](https://github.com/WEELO-Factory/wp-mem/issues/37) |
 | [316](https://www.notion.com/product/all-features#feature-7J4tUQdChQRCG1baJNM2Mt) | A shared wiki for team knowledge | Verified | [Partial](https://wordpress.org/documentation/article/create-pages/) | 54/54 | 5/5 | [#38](https://github.com/WEELO-Factory/wp-mem/issues/38), [#415](https://github.com/WEELO-Factory/wp-mem/issues/415) |
-| [143](https://www.notion.com/product/all-features#feature-4ZRlyqZkohewCJtWkxE3E8) | In-product help and documentation | Verified | [Yes](https://wordpress.org/documentation/article/dashboard-screen/) | 8/8 | 5/5 | [#39](https://github.com/WEELO-Factory/wp-mem/issues/39), [#416](https://github.com/WEELO-Factory/wp-mem/issues/416) |
+| [143](https://www.notion.com/product/all-features#feature-4ZRlyqZkohewCJtWkxE3E8) | In-product help and documentation | Verified | [Yes](https://wordpress.org/documentation/article/dashboard-screen/) | 9/9 | 5/5 | [#39](https://github.com/WEELO-Factory/wp-mem/issues/39), [#416](https://github.com/WEELO-Factory/wp-mem/issues/416) |
 
 </details>
 
