@@ -27,9 +27,10 @@ function wp_mem_can_assign_page_author( $post ) {
 		&& current_user_can( 'edit_post', $post->ID ) && current_user_can( 'edit_others_pages' );
 }
 
-/** Only an eligible site member can take over a page. Existing credits survive changes in role. */
+/** Validate a new page credit or a reassignment. Existing credits survive changes in role. */
 function wp_mem_validate_page_author( $post, $target ) {
-	if ( ! wp_mem_can_assign_page_author( $post ) ) {
+	$can_assign = $post ? wp_mem_can_assign_page_author( $post ) : current_user_can( 'edit_others_pages' );
+	if ( ! $can_assign ) {
 		return new WP_Error( 'wp_mem_author_forbidden', __( 'You cannot reassign this page.', 'wp-mem' ), array( 'status' => 403 ) );
 	}
 	if ( $target <= 0 || ! wp_mem_ownership_is_site_member( $target )
@@ -39,16 +40,18 @@ function wp_mem_validate_page_author( $post, $target ) {
 	return true;
 }
 
-/** Apply the same target check when Gutenberg submits a new Author for an existing page. */
+/** Apply the same target check to a credit submitted through the WordPress editor. */
 function wp_mem_check_rest_page_author( $prepared ) {
-	if ( is_wp_error( $prepared ) || empty( $prepared->ID ) || ! isset( $prepared->post_author ) ) {
+	if ( is_wp_error( $prepared ) || ! isset( $prepared->post_author ) ) {
 		return $prepared;
 	}
-	$post = get_post( $prepared->ID );
-	if ( ! $post || (int) $prepared->post_author === (int) $post->post_author || wp_mem_tree_is_record( $post->ID ) ) {
+	$post    = ! empty( $prepared->ID ) ? get_post( $prepared->ID ) : null;
+	$target  = (int) $prepared->post_author;
+	$current = $post ? (int) $post->post_author : get_current_user_id();
+	if ( $target === $current || ( $post && wp_mem_tree_is_record( $post->ID ) ) ) {
 		return $prepared;
 	}
-	$allowed = wp_mem_validate_page_author( $post, (int) $prepared->post_author );
+	$allowed = wp_mem_validate_page_author( $post, $target );
 	return is_wp_error( $allowed ) ? $allowed : $prepared;
 }
 if ( function_exists( 'add_filter' ) ) {

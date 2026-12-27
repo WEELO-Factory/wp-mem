@@ -55,6 +55,12 @@ $ref    = array( 'pageId' => $credit['id'] );
 foreach ( array( 3, 99999999 ) as $invalid ) {
 	mcp_denied( 'update-document', $ref + array( 'authorId' => $invalid, 'title' => 'Should not save' ), 400 );
 }
+foreach ( array( '/wp/v2/pages', '/wp/v2/pages/' . $credit['id'] ) as $path ) {
+	$invalid_credit = new WP_REST_Request( 'POST', $path );
+	$invalid_credit->set_param( 'author', 3 );
+	$invalid_credit->set_param( 'title', 'Should not save' );
+	mcp_assert( 400 === rest_do_request( $invalid_credit )->get_status(), '#20 WordPress rejects an ineligible credit on create and update' );
+}
 $unchanged = mcp_call( 'get-document', $ref );
 mcp_assert( 1 === $unchanged['ownerId'] && 'Credited owner' === $unchanged['title'], '#20 invalid assignment rejects the entire write' );
 $moved_owner = mcp_call( 'update-document', $ref + array( 'authorId' => 2 ) );
