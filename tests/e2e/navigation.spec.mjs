@@ -3566,23 +3566,43 @@ test('#493 the wiki picker does not reveal empty drafts to a reader (#38)', asyn
 });
 
 for (const name of ['All pages', 'Pages I own']) {
-    test('#497 inventory search preserves word boundaries across a results refresh in ' + name + ' (#38)', async ({ page, site }) => {
+    test('#497 inventory search preserves word boundaries across refresh and Back in ' + name + ' (#38)', async ({ page, site }) => {
         const root = await site.createPage('Handbook');
         await site.createPage('Alpine Report', '', { parent: root });
-        await site.createPage('Zebra Report', '', { parent: root });
+        const report = await site.createPage('Zebra Report', '', { parent: root });
+        await site.createPage('Zebra Schedule', '', { parent: root });
         await site.post('/wp-mem/v1/wiki/root', { root_page_id: root });
+        await page.clock.install();
         await site.open(page, 'wiki');
-        await page.getByRole('tab', { name, exact: true }).click();
+        const tab = page.getByRole('tab', { name, exact: true });
+        await tab.click();
         const list = page.locator('[data-wp-mem-wiki-inventory]');
+        const count = page.locator('[data-wp-mem-wiki-inventory-count]');
         const search = list.locator('input[type="search"]');
         await expect(list).toContainText('Alpine Report');
         await search.fill('Zebra ');
         await expect(list).not.toContainText('Alpine Report');
+        await expect(count).toHaveText('2 pages');
         await expect(list).toContainText('Zebra Report');
         await expect(search).toHaveValue('Zebra ');
+
+        // Open a visible result before the second word's debounced refresh can run.
+        await page.clock.pauseAt(new Date(Date.now() + 60_000));
         await search.pressSequentially('Report');
         await expect(search).toHaveValue('Zebra Report');
+        await expect(count).toHaveText('2 pages');
+        await list.locator(`[data-wp-mem-wiki-open="${report}"]`).click();
+        await page.clock.resume();
+        await expect(page).toHaveURL(new RegExp(`#/read/${report}$`));
+        await expect(page.locator('#wm-content h1')).toHaveText('Zebra Report');
+        expect(await page.evaluate(() => history.state.wpMemWikiOrigin.search)).toBe('Zebra Report');
+        await page.goBack();
+
+        await expect(tab).toHaveAttribute('aria-selected', 'true');
+        await expect(search).toHaveValue('Zebra Report');
+        await expect(count).toHaveText('1 page');
         await expect(list).toContainText('Zebra Report');
+        await expect(list).not.toContainText('Zebra Schedule');
         await search.clear();
         await expect(list).toContainText('Alpine Report');
     });

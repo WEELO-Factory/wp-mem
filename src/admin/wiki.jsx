@@ -19,6 +19,7 @@ import {
     wikiHomeChoices,
     wikiInventoryQueryParams,
     wikiOwnerLabel,
+    wikiPageOrigin,
 } from './wiki-inventory.mjs';
 import { WikiSectionFilter, WikiSectionPicker, WikiSectionsManager } from './wiki-sections.jsx';
 import { wikiRootOption } from './tree.mjs';
@@ -182,11 +183,11 @@ export function Wiki() {
 
     const openWikiPage = useCallback(
         (pageId) => {
-            const reconciled = reconcileWikiPagination(wikiState, data);
-            const effectiveOrigin = normalizeWikiState({
-                ...reconciled,
-                rootPageId: reconciled.rootPageId || Number(data?.rootPageId || 0),
-            });
+            // DataViews debounces onChangeView. A visible row can open before it reports the last keystrokes.
+            const search = containerRef.current?.querySelector(
+                '[data-wp-mem-wiki-dataviews] .dataviews-search input[type="search"]'
+            )?.value;
+            const effectiveOrigin = wikiPageOrigin(wikiState, data, search);
             app.syncWikiState?.(effectiveOrigin);
             app.go('read', pageId, { wikiOrigin: effectiveOrigin });
         },

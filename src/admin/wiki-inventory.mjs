@@ -397,6 +397,25 @@ export function reconcileWikiPagination(state, data) {
 }
 
 /**
+ * The wiki history entry and the reader's return link share the same origin.
+ *
+ * @param {WikiViewState} state
+ * @param {Record<string, any>} data
+ * @param {string} [search] Current DataViews input, including a pending clear.
+ * @returns {WikiViewState}
+ */
+export function wikiPageOrigin(state, data, search) {
+    const reconciled = reconcileWikiPagination(state, data);
+    const origin = {
+        ...reconciled,
+        rootPageId: reconciled.rootPageId || Number(data?.rootPageId || 0),
+    };
+    return typeof search === 'string' && origin.tab !== 'home'
+        ? nextWikiInventoryState(origin, { search })
+        : normalizeWikiState(origin);
+}
+
+/**
  * Consume dynamic section definitions from the wiki index (#498 compatible).
  *
  * Reads availableSections or #498 sectionDefinitions ({key, label, legacyCategory}),
