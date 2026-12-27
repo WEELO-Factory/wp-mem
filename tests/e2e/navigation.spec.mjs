@@ -3540,7 +3540,7 @@ test('#37 steps through matching pages with ArrowDown and cancels with Escape le
 
 // #38 — A shared wiki for team knowledge
 
-test('#38 root picker marks only empty page drafts and keeps them selectable (#493)', async ({ page, site }) => {
+test('#493 root picker marks only empty page drafts and keeps them selectable (#38)', async ({ page, site }) => {
     const empty = await site.createPage('Outline', '<p> </p>', { status: 'draft' });
     const full = await site.createPage('Handbook', '<p>Notes</p>', { status: 'draft' });
     const published = await site.createPage('Current guide', '');
@@ -3551,6 +3551,13 @@ test('#38 root picker marks only empty page drafts and keeps them selectable (#4
     await expect(picker.locator(`option[value="${published}"]`)).toHaveText('Current guide');
     await picker.selectOption(String(empty));
     await expect(picker).toHaveValue(String(empty));
+    await site.post('/wp/v2/pages/' + empty, { content: '<p>First entry</p>' });
+    await page.reload();
+    await expect(picker.locator(`option[value="${empty}"]`)).toHaveText('Outline');
+});
+
+test('#493 the wiki picker does not reveal empty drafts to a reader (#38)', async ({ site }) => {
+    await site.createPage('Outline', '', { status: 'draft' });
     const reader = await site.login('reader');
     await site.open(reader, 'wiki');
     await expect(reader.locator('#wm-content')).toContainText(/wiki/i);
@@ -3558,13 +3565,13 @@ test('#38 root picker marks only empty page drafts and keeps them selectable (#4
     await expect(reader.locator('body')).not.toContainText('Outline');
 });
 
-test('#38 inventory search preserves word boundaries across a results refresh in both views (#497)', async ({ page, site }) => {
-    const root = await site.createPage('Handbook');
-    await site.createPage('Alpine Report', '', { parent: root });
-    await site.createPage('Zebra Report', '', { parent: root });
-    await site.post('/wp-mem/v1/wiki/root', { root_page_id: root });
-    await site.open(page, 'wiki');
-    for (const name of ['All pages', 'Pages I own']) {
+for (const name of ['All pages', 'Pages I own']) {
+    test('#497 inventory search preserves word boundaries across a results refresh in ' + name + ' (#38)', async ({ page, site }) => {
+        const root = await site.createPage('Handbook');
+        await site.createPage('Alpine Report', '', { parent: root });
+        await site.createPage('Zebra Report', '', { parent: root });
+        await site.post('/wp-mem/v1/wiki/root', { root_page_id: root });
+        await site.open(page, 'wiki');
         await page.getByRole('tab', { name, exact: true }).click();
         const list = page.locator('[data-wp-mem-wiki-inventory]');
         const search = list.locator('input[type="search"]');
@@ -3578,8 +3585,8 @@ test('#38 inventory search preserves word boundaries across a results refresh in
         await expect(list).toContainText('Zebra Report');
         await search.clear();
         await expect(list).toContainText('Alpine Report');
-    }
-});
+    });
+}
 
 test('#38 configures a wiki root and displays categorized pages by section with paths and counts', async ({
     page,

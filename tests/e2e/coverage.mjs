@@ -120,9 +120,8 @@ async function runCli() {
     // Inspect the cases Playwright actually discovers, including generated cases
     // and nested suites. A disabled or expected-to-fail case cannot satisfy a slot.
     const cases = new Map(Array.from({ length: 73 }, (_, i) => [i + 4, new Set()]));
-    // Workspace appearance and verification expiry have separate suites beyond the original issue range.
-    cases.set(452, new Set());
-    cases.set(499, new Set());
+    // Follow-up workflows have separate suites beyond the original issue range.
+    for (const id of [452, 485, 493, 494, 495, 497, 499]) cases.set(id, new Set());
     for (const { issue, active } of launchFeatures()) {
         if (active) cases.set(issue, new Set());
     }

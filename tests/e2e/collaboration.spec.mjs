@@ -3032,7 +3032,7 @@ test('#69 private editorial threads respect core Discussion switches, workspace 
     expect(site.mail().slice(mailWhileWorkspaceOff)).toHaveLength(0);
 });
 
-test('#68 empty Inbox separates database creation from browsing readable databases (#485)', async ({ page, site }) => {
+test('#485 empty Inbox separates database creation from browsing readable databases (#68)', async ({ page, site }) => {
     await site.open(page, 'inbox');
     const content = page.locator('#wm-content');
     await expect(content.getByRole('button', { name: 'New database' })).toBeVisible();
@@ -3045,4 +3045,14 @@ test('#68 empty Inbox separates database creation from browsing readable databas
     await expect(content).not.toContainText('Looking for shared work?');
     await content.getByRole('button', { name: 'View all', exact: true }).click();
     await expect(content).toContainText('Assignments');
+});
+
+test('#485 empty Inbox keeps search available if database discovery fails (#68)', async ({ page, site }) => {
+    await page.route(url => (url.searchParams.get('rest_route') || url.pathname).endsWith('/wp-mem/v1/databases'),
+        route => route.fulfill({ status: 503, json: { message: 'Unavailable' } }));
+    await site.open(page, 'inbox');
+    const content = page.locator('#wm-content');
+    await expect(content.getByRole('button', { name: 'Search workspace' })).toBeVisible();
+    await expect(content.getByRole('button', { name: /Browse databases|New database/ })).toHaveCount(0);
+    await expect(content).not.toContainText('ask a site administrator for access');
 });
