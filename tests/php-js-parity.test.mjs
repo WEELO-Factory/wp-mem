@@ -354,6 +354,7 @@ test('#471 help topics match identically between PHP get-workspace-help and JS b
     const phpResults = runPhp(
         `
         define('ABSPATH', dirname($argv[1], 3) . '/');
+        require ABSPATH . 'wp-mem.php';
         class WP_Post {
             public int $ID;
             public string $post_type;
@@ -548,12 +549,15 @@ test('#471 help topics match identically between PHP get-workspace-help and JS b
             `Shared help builder mismatch for ${editorModeCases[i].label}`
         );
     }
+});
 
-    // Verify help query filtering parity across PHP get-workspace-help and JS filterHelpTopics.
+test('#39 help filters match across PHP and JS and keep the active plugin version even without matches', () => {
     const queries = ['', 'editing', 'wiki', 'column type mapping', '⌘K', 'Ctrl+Shift+U', 'dark', 'billing'];
     const phpQueryResults = runPhp(
         `
         define('ABSPATH', dirname($argv[1], 3) . '/');
+        define('WP_MEM_VERSION', '9.9.9-test');
+        require ABSPATH . 'wp-mem.php';
         function wp_mem_mcp_register() {}
         function wp_mem_mcp_id($d = '') { return []; }
         function wp_mem_mcp_string($d = '', $e = []) { return []; }
@@ -577,7 +581,12 @@ test('#471 help topics match identically between PHP get-workspace-help and JS b
         foreach ($queries as $q) {
             $platform = str_contains($q, '⌘') ? 'mac' : 'standard';
             $res = wp_mem_mcp_navigation_get_workspace_help(['query' => $q, 'platform' => $platform]);
-            $out[] = ['query' => $q, 'platform' => $platform, 'ids' => array_column($res['topics'], 'id')];
+            $out[] = [
+                'query' => $q,
+                'platform' => $platform,
+                'version' => $res['pluginVersion'] ?? null,
+                'ids' => array_column($res['topics'], 'id'),
+            ];
         }
         echo json_encode($out, JSON_THROW_ON_ERROR);
         `,
@@ -586,6 +595,7 @@ test('#471 help topics match identically between PHP get-workspace-help and JS b
     );
 
     for (const row of phpQueryResults) {
+        assert.equal(row.version, '9.9.9-test');
         const jsTopics = buildHelpTopics({
             canCreate: true,
             canCreatePost: true,

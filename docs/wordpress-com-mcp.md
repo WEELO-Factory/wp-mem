@@ -82,7 +82,11 @@ Call `wp-mem/search-workspace` with `{}` for the same initial results as opening
 
 If nothing matches, use `recovery.suggestions` to broaden the search, browse accessible material or create a page when allowed. Only follow `browse-wiki` (`wp-mem/get-wiki-index`) or `browse-wiki-home:<id>` (`wp-mem/get-document`) when suggested; `recovery.wikiHomes` lists the exact readable handbook destinations for this viewer and stays empty when no authored or populated wiki is accessible. For direct links, use the current response’s `recovery.suggestedPages` for up to three readable documents. A cached page list can predate an access change.
 
-Call `wp-mem/get-workspace-help` with `{"query":"shared"}` for role-aware guidance. Pass `pageId` for a readable page, post, record or database to match that screen’s active controls. `get-workspace-help` also shares the server’s `hasAccessibleWiki` decision and `wikiHomes` destinations with navigation.
+## Workspace help
+
+Call `wp-mem/get-workspace-help` with `{}` and read `pluginVersion` to check the installed wp-mem version shown in the help footer. The version is also included when a search has no matches.
+
+Use `{"query":"shared"}` for role-aware guidance. Pass `pageId` for a readable page, post, record or database to match that screen’s active controls. `get-workspace-help` also shares the server’s `hasAccessibleWiki` decision and `wikiHomes` destinations with navigation.
 
 ## Pages, references, backlinks and Team Wiki
 

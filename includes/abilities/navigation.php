@@ -1969,12 +1969,13 @@ function wp_mem_mcp_navigation_get_workspace_help( array $input ): array {
 	}
 
 	return array(
-		'query'       => $query,
-		'topic'       => $topic_id,
-		'platform'    => $platform,
-		'pageId'      => $page_id,
-		'objectType'  => $object_type,
-		'permissions' => array(
+		'pluginVersion' => wp_mem_version(),
+		'query'         => $query,
+		'topic'         => $topic_id,
+		'platform'      => $platform,
+		'pageId'        => $page_id,
+		'objectType'    => $object_type,
+		'permissions'   => array(
 			'canCreate'         => $perms['canCreate'],
 			'canCreatePost'     => $perms['canCreatePost'],
 			'canEditPages'      => $perms['canEditPages'],
@@ -1983,9 +1984,9 @@ function wp_mem_mcp_navigation_get_workspace_help( array $input ): array {
 			'canShareCurrent'   => $can_share_current,
 			'hasAccessibleWiki' => $has_accessible_wiki,
 		),
-		'wikiHomes'   => array_values( $wiki_homes ),
-		'total'       => count( $filtered ),
-		'topics'      => array_values( $filtered ),
+		'wikiHomes'     => array_values( $wiki_homes ),
+		'total'         => count( $filtered ),
+		'topics'        => array_values( $filtered ),
 	);
 }
 
@@ -2697,7 +2698,7 @@ wp_mem_mcp_register(
 	'get-workspace-help',
 	array( 39 ),
 	'Get in-product workspace help topics',
-	'Query the role-aware workspace help documentation aligned with buildHelpTopics(), returning structured topics with steps, shortcuts, readable wikiHomes destinations, and permitted operational MCP actions tailored to the signed-in user and optional workspace object pageId (page, post, record, or database).',
+	'Get the installed wp-mem version and search workspace help for steps, shortcuts, readable wikiHomes destinations and permitted MCP actions tailored to the signed-in user and optional pageId (page, post, record or database).',
 	'read',
 	array(
 		'query'    => wp_mem_mcp_string( 'Optional search phrase matching topic titles, summaries, keywords, steps, or shortcuts (e.g. editing, sharing, wiki, import, shortcut).' ),
@@ -2709,12 +2710,13 @@ wp_mem_mcp_register(
 	'wp_mem_mcp_navigation_get_workspace_help',
 	'wp_mem_mcp_navigation_can_get_workspace_help',
 	array(
-		'query'       => wp_mem_mcp_string( 'Applied search phrase.' ),
-		'topic'       => wp_mem_mcp_string( 'Applied topic filter.' ),
-		'platform'    => wp_mem_mcp_string( 'Modifier key style.', array( 'standard', 'mac' ) ),
-		'pageId'      => array( 'type' => 'integer', 'minimum' => 0 ),
-		'objectType'  => wp_mem_mcp_string( 'Resolved workspace object type for pageId, or none when omitted.', array( 'none', 'page', 'post', 'record', 'database' ) ),
-		'permissions' => wp_mem_mcp_object(
+		'pluginVersion' => wp_mem_mcp_string( 'Installed wp-mem version.' ),
+		'query'         => wp_mem_mcp_string( 'Applied search phrase.' ),
+		'topic'         => wp_mem_mcp_string( 'Applied topic filter.' ),
+		'platform'      => wp_mem_mcp_string( 'Modifier key style.', array( 'standard', 'mac' ) ),
+		'pageId'        => array( 'type' => 'integer', 'minimum' => 0 ),
+		'objectType'    => wp_mem_mcp_string( 'Resolved workspace object type for pageId, or none when omitted.', array( 'none', 'page', 'post', 'record', 'database' ) ),
+		'permissions'   => wp_mem_mcp_object(
 			array(
 				'canCreate'         => array( 'type' => 'boolean' ),
 				'canCreatePost'     => array( 'type' => 'boolean' ),
@@ -2726,9 +2728,9 @@ wp_mem_mcp_register(
 			),
 			array( 'canCreate', 'canCreatePost', 'canEditPages', 'canEditCurrent', 'canDiscussCurrent', 'canShareCurrent', 'hasAccessibleWiki' )
 		),
-		'wikiHomes'   => wp_mem_mcp_list( wp_mem_mcp_navigation_schema( 'wiki_home' ) ),
-		'total'       => array( 'type' => 'integer', 'minimum' => 0 ),
-		'topics'      => wp_mem_mcp_list(
+		'wikiHomes'     => wp_mem_mcp_list( wp_mem_mcp_navigation_schema( 'wiki_home' ) ),
+		'total'         => array( 'type' => 'integer', 'minimum' => 0 ),
+		'topics'        => wp_mem_mcp_list(
 			wp_mem_mcp_object(
 				array(
 					'id'                  => wp_mem_mcp_string( 'Help topic ID.' ),

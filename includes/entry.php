@@ -175,6 +175,7 @@ function wp_mem_entry_build_config() {
 		'nonce'           => $nonce,
 		'adminUrl'        => $admin_url,
 		'pluginUrl'       => $plugin_url,
+		'pluginVersion'   => wp_mem_version(),
 		'workspaceUrl'    => $workspace_url,
 		'nativeUrl'       => $native_url,
 		'modules'         => wp_mem_entry_module_order(),

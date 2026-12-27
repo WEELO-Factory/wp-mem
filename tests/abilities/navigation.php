@@ -2788,6 +2788,7 @@ mcp_feature( 17 );
 // ---------------------------------------------------------------------------
 wp_set_current_user( 2 ); // Editor.
 $editor_help = mcp_call( 'get-workspace-help' );
+mcp_assert( wp_mem_version() === $editor_help['pluginVersion'], '#39 help reports the installed wp-mem version' );
 $editor_topic_ids = array_column( $editor_help['topics'], 'id' );
 mcp_assert( $editor_topic_ids === array( 'editing', 'search', 'capture', 'sharing', 'wiki', 'imports', 'shortcuts' ), '#39 editor sees all 7 buildHelpTopics sections including wiki' );
 
@@ -2815,11 +2816,13 @@ $step_search = mcp_call( 'get-workspace-help', array( 'query' => 'column type ma
 mcp_assert( 1 === $step_search['total'] && 'imports' === $step_search['topics'][0]['id'], '#39 help search matches phrases inside step text' );
 
 $missing_help = mcp_call( 'get-workspace-help', array( 'query' => 'billing' ) );
+mcp_assert( wp_mem_version() === $missing_help['pluginVersion'], '#39 empty search results keep the plugin version' );
 mcp_assert( 0 === $missing_help['total'] && empty( $missing_help['topics'] ), '#39 unmatched help query returns empty list' );
 
 // Reader receives tailored read-only help guidance without New page / Import / Quick capture shortcut / Share / Discuss on view-only pages.
 wp_set_current_user( 3 );
 $shared_help = mcp_call( 'get-workspace-help', array( 'query' => 'shared' ) );
+mcp_assert( wp_mem_version() === $shared_help['pluginVersion'], '#39 readers can check the version in filtered help' );
 mcp_assert( 1 === $shared_help['total'] && 'sharing' === $shared_help['topics'][0]['id'], '#39 reader can find shared material guidance' );
 $shared_topic = $shared_help['topics'][0];
 $shared_steps = implode( ' ', $shared_topic['steps'] );

@@ -4394,6 +4394,10 @@ test('#39 opens Workspace help from sidebar and keyboard, filters topics, and ma
     await page.locator('#wm-sidebar [data-wm-action="help"]').click();
     const modal = page.getByRole('dialog', { name: 'Workspace help' });
     await expect(modal).toBeVisible();
+    const { version } = await site.api('GET', '/wp/v2/plugins/wp-mem/wp-mem');
+    const footer = modal.locator('footer');
+    await expect(footer).toHaveText(`wp-mem ${version}`);
+    await expect(footer).toBeInViewport();
 
     for (const topic of [
         /^Editing pages\b/,
@@ -4423,6 +4427,7 @@ test('#39 opens Workspace help from sidebar and keyboard, filters topics, and ma
 
     await filterInput.fill('billing');
     await expect(modal.locator('.components-panel__body')).toHaveCount(0);
+    await expect(footer).toHaveText(`wp-mem ${version}`);
 
     await filterInput.press('Escape');
     await expect(modal).toHaveCount(0);
@@ -4430,6 +4435,7 @@ test('#39 opens Workspace help from sidebar and keyboard, filters topics, and ma
     await page.locator('#wm-content h1').click();
     await page.keyboard.press('?');
     await expect(modal).toBeVisible();
+    await expect(footer).toHaveText(`wp-mem ${version}`);
     await modal.getByRole('button', { name: 'Keyboard shortcuts', exact: true }).click();
     await expect(modal.locator('kbd', { hasText: '?' })).toBeVisible();
     await expect(modal.locator('kbd', { hasText: 'Esc' })).toBeVisible();
@@ -4445,6 +4451,8 @@ test('#39 tailors in-product help guidance to read-only permissions for readers'
     await readerPage.locator('#wm-sidebar [data-wm-action="help"]').click();
     const modal = readerPage.getByRole('dialog', { name: 'Workspace help' });
     await expect(modal).toBeVisible();
+    const { version } = await site.api('GET', '/wp/v2/plugins/wp-mem/wp-mem');
+    await expect(modal.locator('footer')).toHaveText(`wp-mem ${version}`);
 
     await modal.getByRole('button', { name: /^Editing pages\b/ }).click();
     await expect(modal).toContainText(/read-only access|permission to change an item/);
