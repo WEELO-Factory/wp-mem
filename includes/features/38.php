@@ -2410,18 +2410,24 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 			update_post_meta( $post->ID, self::META_REVIEWED_AT, $reviewed_at );
 			update_post_meta( $post->ID, self::META_REVIEW_NOTE, $clean_note );
 
-			// A renewal is already marked verified. Compare overlapping saves with
-			// the newly reviewed revision before they can cancel the new deadline.
-			if ( ! $retain_baseline && function_exists( 'wp_mem_wiki_record_baseline' ) ) {
-				wp_mem_wiki_record_baseline( $post, $clean_status );
+			if ( ! $retain_baseline ) {
+				// End verification before cleanup so an overlapping edit cannot
+				// attribute a manual decision to a content change.
+				if ( 'needs_review' === $clean_status ) {
+					update_post_meta( $post->ID, self::META_REVIEW_STATUS, $clean_status );
+				}
+				// On renewal, compare edits with the new revision before installing its deadline.
+				if ( function_exists( 'wp_mem_wiki_record_baseline' ) ) {
+					wp_mem_wiki_record_baseline( $post, $clean_status );
+				}
 			}
 			if ( function_exists( 'wp_mem_wiki_expiry_apply_review' ) ) {
 				wp_mem_wiki_expiry_apply_review( (int) $post->ID, $clean_status, $parsed_deadline );
 			}
-			if ( ! $retain_baseline ) {
+			if ( ! $retain_baseline && 'verified' === $clean_status ) {
 				// Confirm edits that landed before the verified status was visible.
 				update_post_meta( $post->ID, self::META_REVIEW_STATUS, $clean_status );
-				if ( 'verified' === $clean_status && function_exists( 'wp_mem_wiki_confirm_verification' ) ) {
+				if ( function_exists( 'wp_mem_wiki_confirm_verification' ) ) {
 					wp_mem_wiki_confirm_verification( $post );
 				}
 			}

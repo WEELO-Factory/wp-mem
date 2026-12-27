@@ -826,6 +826,28 @@ test('#38 (#495) only explicit verification resets cumulative changes and an abs
     });
 });
 
+test('#38 (#495) a title edit during manual Needs review cannot supply an automatic reason', () => {
+    const result = runPageChangeScenario(`
+        $verify();
+        add_action('deleted_post_meta', static function ($metaIds, $id, $key) use ($edit) {
+            if ($id === 11 && $key === '_wp_mem_verified_revision') {
+                $edit(['post_title' => 'Updated guide']);
+            }
+        }, 20, 3);
+        $review = WP_Mem_Feature_38_Wiki::set_review_status(11, 'needs_review', 'Check the dates', 1);
+        echo json_encode([
+            'title' => $__posts[11]->post_title,
+            'status' => $review['reviewStatus'],
+            'reason' => $review['reviewStatusReason'],
+            'note' => $review['reviewNote'],
+            'reviewer' => $review['reviewedBy'],
+        ]);
+    `);
+    assert.deepEqual(result, {
+        title: 'Updated guide', status: 'needs_review', reason: null, note: 'Check the dates', reviewer: 1,
+    });
+});
+
 test('#38 (#495) an edit during re-verification uses the new baseline and preserves the new deadline', () => {
     const result = runPageChangeScenario(`
         update_option('wp_mem_verification_change_threshold', 5);

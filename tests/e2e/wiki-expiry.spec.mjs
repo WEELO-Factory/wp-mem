@@ -722,6 +722,36 @@ test('#495 a saved Gutenberg edit requests review until an editor verifies it ag
     await expect(review).not.toContainText('Page changed since verification.');
 });
 
+test('#495 the reader and inventory keep a manual Needs review decision during an edit (#38)', async ({ page, site, server }) => {
+    const home = await site.createPage('Operations');
+    const id = await site.createPage('Policy', 'Original text', { parent: home });
+    await site.post(`/wp-mem/v1/wiki/pages/${home}/home`, { enabled: true });
+    await site.post(`/wp-mem/v1/wiki/pages/${id}/review`, { status: 'verified' });
+    runWpPhp(server.state, `
+        wp_set_current_user(1);
+        add_action('deleted_post_meta', static function ($metaIds, $pageId, $key) {
+            if ($pageId === ${id} && $key === '_wp_mem_verified_revision') {
+                wp_update_post(['ID' => $pageId, 'post_title' => 'Updated policy']);
+            }
+        }, 20, 3);
+        WP_Mem_Feature_38_Wiki::set_review_status(${id}, 'needs_review', 'Check the dates', 1);
+    `);
+
+    const reader = await site.login('reader');
+    await site.open(reader, 'read/' + id);
+    const review = reader.locator('[data-wp-mem-doc-wiki]');
+    await expect(review.locator('[data-wp-mem-wiki-status-badge]')).toHaveText('Needs review');
+    await expect(review).toContainText('Check the dates');
+    await expect(review).not.toContainText('Page changed since verification.');
+
+    await site.open(page, 'wiki');
+    const wiki = page.locator('[data-wp-mem-wiki-index]');
+    await wiki.getByRole('tab', { name: 'All pages' }).click();
+    const row = wiki.locator('tr', { hasText: 'Updated policy' });
+    await expect(row.locator('[data-wp-mem-wiki-status-badge]')).toHaveText('Needs review');
+    await expect(row).not.toContainText('Page changed since verification.');
+});
+
 test('#495 an administrator can opt into a cumulative verification threshold (#38)', async ({ page, site, server }) => {
     await site.open(page, 'admin');
     const threshold = page.getByRole('spinbutton', { name: /Verification change threshold/ });

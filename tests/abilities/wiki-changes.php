@@ -162,4 +162,27 @@ $changed = $renew_during_edit( $deadline, $base . '123456789012' );
 mcp_assert( 'needs_review' === $changed['reviewStatus'] && 'content_changed' === $changed['reviewStatusReason'], '#38 a large edit interrupts renewal' );
 mcp_assert( ! get_post_meta( $id, WP_MEM_WIKI_META_EXPIRES_AT, true ) && ! get_post_meta( $id, WP_MEM_WIKI_META_REVIEW_TOKEN, true ), '#38 an interrupted renewal clears its deadline and reminder' );
 
+// A manual decision must survive a save during cleanup of the previous deadline.
+mcp_call( 'review-wiki-page', $ref + array( 'status' => 'verified', 'expiresAt' => $deadline ) );
+$cycle = get_post_meta( $id, WP_MEM_WIKI_META_REVIEW_TOKEN, true );
+$edit_during_cleanup = static function ( $meta_ids, $object_id, $key ) use ( $id ) {
+	if ( $id === $object_id && WP_MEM_WIKI_META_EXPIRES_AT === $key ) {
+		wp_update_post( array( 'ID' => $id, 'post_content' => 'Edited during review' ) );
+	}
+};
+add_action( 'deleted_post_meta', $edit_during_cleanup, 20, 3 );
+try {
+	$manual = mcp_call( 'review-wiki-page', $ref + array( 'status' => 'needs_review', 'note' => 'Check the dates' ) )['page'];
+} finally {
+	remove_action( 'deleted_post_meta', $edit_during_cleanup, 20 );
+}
+mcp_assert( 'Edited during review' === get_post( $id )->post_content, '#38 the edit ran during deadline cleanup' );
+mcp_assert( ! wp_next_scheduled( WP_MEM_WIKI_EXPIRY_CRON_HOOK, array( $id, $cycle ) ), '#38 manual review retires the scheduled reminder' );
+$inventory = mcp_call( 'get-wiki-index', $query );
+mcp_assert( array( $id ) === array_column( $inventory['items'], 'id' ), '#38 manual decision remains in the Needs review inventory' );
+foreach ( array( $manual, $wiki(), $inventory['items'][0] ) as $entry ) {
+	mcp_assert( 'needs_review' === $entry['reviewStatus'] && null === $entry['reviewStatusReason'] && null === $entry['reviewExpiresAt'], '#38 the manual decision has no automatic change reason or expiry' );
+	mcp_assert( 'Check the dates' === $entry['reviewNote'] && 1 === $entry['reviewedBy'], '#38 the note and reviewer belong to the manual decision' );
+}
+
 mcp_feature( 38 );
