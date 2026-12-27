@@ -90,7 +90,7 @@ function selectScope(name) {
     byId('charts').replaceChildren(chart(rows, 'wp-mem', 'stage', stageColors), chart(rows, 'WordPress ' + data.wordpress, 'core', coreColors));
     const note = name === 'Launch' ? 'Launch includes must-haves and launch settings. ' : '';
     byId('note').replaceChildren(note + 'Verification requires completed issues, tests, QA checks and sign-off. ',
-        link('How to update', data.repo + '/blob/main/README.md#update-parity'));
+        link('How to update', data.repo + '/blob/main/DEVELOPMENT.md#update-parity'));
     area.replaceChildren(new Option('All areas', ''));
     for (const title of new Set(rows.map(r => r.area))) area.add(new Option(title, title));
     list(0);
