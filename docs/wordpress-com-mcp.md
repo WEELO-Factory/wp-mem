@@ -23,6 +23,8 @@ On the four-tool interface, run each of these `search` requests with your site i
 
 Pass up to five exact names at a time to `describe` with the same `wpcom_site` and `include_output_schema: true`. To run an ability, pass its `name`, `wpcom_site` and `input` to `execute`. Approve the specific change and content before any write. The site's result is in `data`.
 
+See [ChatGPT, Claude and Grok Bot connection options](mcp-client-research.md) for client requirements, missing abilities and how to check for a draft after an interrupted request.
+
 ## Try a private document
 
 Start with a test site. These are ability inputs, separate from the server’s site selector. Substitute the returned `id` for `42`.
