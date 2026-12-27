@@ -9,6 +9,8 @@ Use the **Status** field on the [WEELO-Factory project](https://github.com/orgs/
 
 For both routes, implement and test the change, push the branch and open a PR against `main`. Resolve conflicts and failing checks, then hand the PR to Paolo **ready to merge**. Stop there unless Paolo asks you to go further.
 
+After confirming a PR has merged, delete its source branch locally and on `origin` wherever it still exists. Keep branches with unmerged work or another open PR. If the branch is checked out, switch to `main` or detach at the current commit only when the worktree is clean and idle.
+
 Read back each board change. During implementation and review, keep **Next step** current. Reread the card before writing. If **Next step** starts with `QA in progress` or `QA paused`, leave both **Status** and **Next step** to QA.
 
 - **Backlog** is where every new issue starts. Check for duplicates, file the issue in `WEELO-Factory/wp-mem`, add it to the project and verify its status is **Backlog**.
