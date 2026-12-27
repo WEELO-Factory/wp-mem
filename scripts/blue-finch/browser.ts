@@ -33,6 +33,11 @@ export function access(url: URL, method: string, data: unknown, actor: Person, u
         if (!leave && Object.keys(body).length === 5 && body.mode === 'viewing' &&
             body.block_id === '' && body.block_label === '' && body.selection === null) return 'personal';
     }
+    // Typing in Quick capture runs this read-only lookup before a task database exists.
+    if (path === '/capture/matches' && method === 'POST' &&
+        (body.kind === 'task' || body.kind === 'note') && typeof body.title === 'string' && typeof body.text === 'string' &&
+        typeof body.databaseId === 'number' && Number.isSafeInteger(body.databaseId) && body.databaseId >= 0 &&
+        Object.keys(body).every(k => ['kind', 'title', 'text', 'databaseId'].includes(k))) return 'read';
     if (path === '/capture' && method === 'POST' && ['task', 'note'].includes(String(body.kind)) &&
         Object.keys(body).every(k => ['kind', 'title', 'text', 'databaseId', 'dueDate', 'parentId', 'clientRequestId'].includes(k))) {
         return 'write';

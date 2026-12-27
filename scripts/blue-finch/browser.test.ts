@@ -79,6 +79,20 @@ test('#513 database, Quick capture and record creation accept only internal visi
     assert.equal(access(update, 'PATCH', { revision: 1, fields: {}, visibility: 'workspace' }, 'jo'), 'block');
 });
 
+test('#513 Quick capture checks for matches before database creation without writing', () => {
+    const url = new URL('/wp-json/wp-mem/v1/capture/matches?_locale=user', site);
+    const query = { kind: 'task', title: 'Print handouts', text: '', databaseId: 0 };
+    assert.equal(access(url, 'POST', query, 'mina'), 'read');
+    assert.equal(access(url, 'POST', { ...query, databaseId: 12 }, 'mina'), 'read');
+    assert.equal(access(url, 'POST', { ...query, kind: 'note' }, 'leo'), 'read');
+    assert.equal(access(url, 'POST', query, 'sam'), 'block');
+    assert.equal(access(url, 'PATCH', query, 'mina'), 'block');
+    for (const extra of [{ kind: 'all' }, { title: [] }, { text: false }, { databaseId: -1 },
+        { databaseId: '12' }, { targetId: 3 }, { status: 'publish' }, { visibility: 'workspace' }]) {
+        assert.equal(access(url, 'POST', { ...query, ...extra }, 'mina'), 'block');
+    }
+});
+
 test('a reader can enter and leave presence only for their own viewing session', () => {
     const url = new URL(site + '/wp-json/wp-mem/v1/sharing/pages/11/presence?_locale=user');
     const leave = new URL(url.pathname + '/leave', site);
@@ -119,6 +133,9 @@ test('#513 Chromium puts internal database and record saves through the write gu
             method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
         }).catch(() => {});
     }, { path, body });
+    await send('capture/matches', { kind: 'task', title: 'Print handouts', text: '', databaseId: 0 });
+    assert.equal(writes, 0);
+    await browser.capture('jo', new AbortController().signal);
     await send('databases', { title: 'Handbook', description: '', layout: 'table', visibility: 'workspace' });
     assert.equal(writes, 1);
     const record = { title: 'Room setup', fields: {}, templateId: '' };
