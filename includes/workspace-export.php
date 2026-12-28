@@ -1123,16 +1123,22 @@ function wp_mem_workspace_export_delete_legacy_owned( string $export_id, int $us
 			continue;
 		}
 
-		if ( is_file( $meta_path ) && ! is_link( $meta_path ) ) {
-			$raw  = @file_get_contents( $meta_path );
-			$meta = is_string( $raw ) ? json_decode( $raw, true ) : null;
-			if ( is_array( $meta ) && ! empty( $meta['ownerUserId'] ) && (int) $meta['ownerUserId'] !== $caller_id ) {
-				return new WP_Error(
-					'wp_mem_forbidden',
-					__( 'You do not have permission to access another user’s workspace export.', 'wp-mem' ),
-					array( 'status' => 403 )
-				);
-			}
+		if ( ! is_file( $meta_path ) || is_link( $meta_path ) || ! is_readable( $meta_path ) ) {
+			return new WP_Error(
+				'wp_mem_forbidden',
+				__( 'You do not have permission to access another user’s workspace export.', 'wp-mem' ),
+				array( 'status' => 403 )
+			);
+		}
+
+		$raw  = file_get_contents( $meta_path );
+		$meta = is_string( $raw ) ? json_decode( $raw, true ) : null;
+		if ( ! is_array( $meta ) || empty( $meta['ownerUserId'] ) || $caller_id <= 0 || (int) $meta['ownerUserId'] !== $caller_id ) {
+			return new WP_Error(
+				'wp_mem_forbidden',
+				__( 'You do not have permission to access another user’s workspace export.', 'wp-mem' ),
+				array( 'status' => 403 )
+			);
 		}
 
 		foreach ( array( '.zip', '.json', '.zip.part' ) as $suffix ) {

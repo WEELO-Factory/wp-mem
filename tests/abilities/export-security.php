@@ -275,6 +275,17 @@ mcp_assert( true === ( $legacy_del_res['deleted'] ?? false ) && ! is_dir( $legac
 $legacy_del_again = mcp_call( 'delete-workspace-export', array( 'exportId' => $legacy_del_id ) );
 mcp_assert( false === ( $legacy_del_again['deleted'] ?? true ), '#559 repeated delete-workspace-export remains idempotent.' );
 
+// Stranded legacy archive without verifiable owner sidecar metadata must fail closed on delete-workspace-export
+// (and still be purged by stale cleanup).
+$legacy_unowned_id = 'exp_' . str_repeat( 'd', 32 );
+mkdir( $legacy_dir, 0700, true );
+file_put_contents( $legacy_dir . '/' . $legacy_unowned_id . '.zip.part', 'PK-orphaned' );
+wp_set_current_user( (int) $other_admin_id );
+mcp_denied( 'delete-workspace-export', array( 'exportId' => $legacy_unowned_id ), 403 );
+mcp_assert( file_exists( $legacy_dir . '/' . $legacy_unowned_id . '.zip.part' ), '#559 unowned legacy part must not be deleted via delete-workspace-export.' );
+wp_set_current_user( 1 );
+mcp_assert( 1 === wp_mem_workspace_export_cleanup_stale() && ! is_dir( $legacy_dir ), '#559 stale cleanup still purges orphaned legacy webroot artifacts.' );
+
 $recovered = mcp_call( 'export-workspace', array( 'includeDrafts' => false, 'includePrivate' => false ) );
 mcp_assert( ! empty( $recovered['exportId'] ), '#559 export-workspace recovers once temp dir is outside webroot.' );
 mcp_call( 'delete-workspace-export', array( 'exportId' => (string) $recovered['exportId'] ) );
