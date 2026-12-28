@@ -35,6 +35,57 @@ function add_option( $key, $value ) {
 function delete_option( $key ) { unset( $GLOBALS['site_options'][ get_current_blog_id() ][ $key ] ); }
 function rest_ensure_response( $v ) { return $v; }
 
+class WP_Mem_Integration_Lock_Wpdb {
+	public $options = 'wp_options';
+	public function prepare( $sql, ...$args ) {
+		return array(
+			'sql'  => $sql,
+			'args' => $args,
+		);
+	}
+	public function get_var( $query ) {
+		$name = $query['args'][0];
+		$site = get_current_blog_id();
+		return $GLOBALS['site_options'][ $site ][ $name ] ?? null;
+	}
+	public function query( $query ) {
+		$sql  = $query['sql'];
+		$args = $query['args'];
+		$site = get_current_blog_id();
+		if ( str_starts_with( $sql, 'INSERT IGNORE' ) ) {
+			$name  = $args[0];
+			$value = $args[1];
+			if ( isset( $GLOBALS['site_options'][ $site ][ $name ] ) ) {
+				return 0;
+			}
+			$GLOBALS['site_options'][ $site ][ $name ] = (string) $value;
+			return 1;
+		}
+		if ( str_starts_with( $sql, 'UPDATE' ) ) {
+			$next     = $args[0];
+			$name     = $args[1];
+			$expected = $args[2];
+			if ( ( $GLOBALS['site_options'][ $site ][ $name ] ?? null ) === $expected ) {
+				$GLOBALS['site_options'][ $site ][ $name ] = (string) $next;
+				return 1;
+			}
+			return 0;
+		}
+		if ( str_starts_with( $sql, 'DELETE' ) ) {
+			$name     = $args[0];
+			$expected = $args[1];
+			if ( ( $GLOBALS['site_options'][ $site ][ $name ] ?? null ) === $expected ) {
+				unset( $GLOBALS['site_options'][ $site ][ $name ] );
+				return 1;
+			}
+			return 0;
+		}
+		return 0;
+	}
+}
+$wpdb           = new WP_Mem_Integration_Lock_Wpdb();
+$GLOBALS['wpdb'] = $wpdb;
+
 $capabilities = array( 'read', 'edit_pages', 'edit_post' );
 $writes = 0;
 $rich = '<!-- wp:paragraph {"wpMemBlockId":"rich"} --><p>Keep <strong>bold</strong> and <a href="https://example.test">links</a> intact</p><!-- /wp:paragraph -->';

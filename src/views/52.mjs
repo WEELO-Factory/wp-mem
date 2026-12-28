@@ -24,7 +24,7 @@ export function setViewVisibleFields({
     visibleFields,
     availableFields,
     viewerId,
-} = {}) {
+} = /** @type {any} */ ({})) {
     if (!Array.isArray(views)) {
         return { ok: false, error: 'invalid_views' };
     }
@@ -78,7 +78,7 @@ export function setViewVisibleFields({
     return { ok: true, views: nextViews };
 }
 
-export function projectViewRecords({ views, viewId, records, viewerId } = {}) {
+export function projectViewRecords({ views, viewId, records, viewerId } = /** @type {any} */ ({})) {
     if (!Array.isArray(views) || !isNonEmptyString(viewId) || !Array.isArray(records)) {
         return [];
     }

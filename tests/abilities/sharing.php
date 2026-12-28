@@ -328,6 +328,168 @@ $indep_id    = array_values( array_filter( $indep_grant['grants'], static fn( $g
 mcp_call( 'revoke-share-link', array( 'pageId' => $fresh_closed_link_page, 'linkId' => $fresh_comment_id ) );
 wp_set_current_user( 3 );
 mcp_denied( 'redeem-share-token', array( 'type' => 'link', 'token' => $fresh_comment_token, 'pageId' => $fresh_closed_link_page ), 403 );
+
+// #579 Regression: enabling comments while sharing as a document owner without unfiltered_html
+// preserves stored block HTML, fires native WordPress hooks, and keeps delegate restrictions intact.
+wp_set_current_user( 1 );
+$author_share_579 = (int) wp_insert_user(
+	array(
+		'user_login' => 'author_share_579',
+		'user_email' => 'author-share-579@example.test',
+		'user_pass'  => 'AuthorShare579Pass!',
+		'role'       => 'author',
+	)
+);
+mcp_assert( $author_share_579 > 0 && ! user_can( $author_share_579, 'unfiltered_html' ), '#579 created author owner without unfiltered_html for sharing test' );
+$share_kses_markup_579 = '<!-- wp:html --><iframe src="https://example.test/share-embed" title="Shared chart"></iframe><!-- /wp:html -->' . "\n\n"
+	. '<!-- wp:paragraph --><p>Shared document body.</p><!-- /wp:paragraph -->';
+$share_post_579 = wp_insert_post(
+	wp_slash(
+		array(
+			'post_type'      => 'post',
+			'post_title'     => 'Author Shared Post 579',
+			'post_content'   => $share_kses_markup_579,
+			'post_status'    => 'private',
+			'post_author'    => $author_share_579,
+			'comment_status' => 'closed',
+		)
+	),
+	true
+);
+mcp_assert( is_int( $share_post_579 ) && $share_post_579 > 0, '#579 created author-owned post with KSES-sensitive block HTML' );
+$share_before_579 = (string) get_post( $share_post_579 )->post_content;
+mcp_assert( str_contains( $share_before_579, '<iframe src="https://example.test/share-embed"' ), '#579 share fixture stores admin-authored iframe markup' );
+
+$share_hooks_579          = array();
+$share_nested_id          = 0;
+$share_nested_triggered   = false;
+$share_kses_in_empty_hook = null;
+$share_on_empty_nested    = static function ( $maybe_empty, $postarr ) use ( $share_post_579, $author_share_579, &$share_nested_id, &$share_nested_triggered, &$share_kses_in_empty_hook ) {
+	if ( ! $share_nested_triggered && (int) ( $postarr['ID'] ?? 0 ) === $share_post_579 ) {
+		$share_nested_triggered   = true;
+		$share_kses_in_empty_hook = ( false !== has_filter( 'content_save_pre', 'wp_filter_post_kses' ) );
+		$share_nested_id          = (int) wp_insert_post(
+			wp_slash(
+				array(
+					'post_type'    => 'post',
+					'post_title'   => 'Nested Share Save 579',
+					'post_content' => '<iframe src="https://example.test/nested-share-strip"></iframe><p>Nested share text</p>',
+					'post_status'  => 'draft',
+					'post_author'  => $author_share_579,
+				)
+			),
+			true
+		);
+	}
+	return $maybe_empty;
+};
+$share_on_updated = static function ( $post_id ) use ( $share_post_579, &$share_hooks_579 ) {
+	if ( (int) $post_id === $share_post_579 ) {
+		$share_hooks_579[] = 'post_updated';
+	}
+};
+$share_on_save = static function ( $post_id ) use ( $share_post_579, &$share_hooks_579 ) {
+	if ( (int) $post_id === $share_post_579 ) {
+		$share_hooks_579[] = 'save_post_post';
+	}
+};
+add_filter( 'wp_insert_post_empty_content', $share_on_empty_nested, 5, 2 );
+add_action( 'post_updated', $share_on_updated );
+add_action( 'save_post_post', $share_on_save );
+try {
+	wp_set_current_user( $author_share_579 );
+	// Without enableComments, closed post still returns 409 and leaves content untouched.
+	mcp_denied( 'create-share-link', array( 'pageId' => $share_post_579, 'level' => 'comment' ), 409 );
+	mcp_assert( ! comments_open( $share_post_579 ) && $share_before_579 === (string) get_post( $share_post_579 )->post_content, '#579 rejected comment link leaves post closed and HTML unchanged' );
+
+	// 1. Enable comments while creating a share link (with an unrelated nested save in wp_insert_post_empty_content).
+	$share_link_579 = mcp_call(
+		'create-share-link',
+		array(
+			'pageId'         => $share_post_579,
+			'level'          => 'comment',
+			'label'          => 'Author enabled comment link',
+			'enableComments' => true,
+		)
+	);
+	clean_post_cache( $share_post_579 );
+	mcp_assert( true === ( $share_link_579['commentsOpen'] ?? false ) && comments_open( $share_post_579 ), '#579 author enables comments via create-share-link' );
+	mcp_assert( $share_before_579 === (string) get_post( $share_post_579 )->post_content, '#579 enableComments via create-share-link preserves stored HTML verbatim' );
+	mcp_assert( true === $share_nested_triggered && $share_nested_id > 0 && true === $share_kses_in_empty_hook, '#579 KSES stays registered during enableComments nested save' );
+	mcp_assert( ! str_contains( (string) get_post( $share_nested_id )->post_content, '<iframe' ) && str_contains( (string) get_post( $share_nested_id )->post_content, '<p>Nested share text</p>' ), '#579 unrelated nested save during enableComments still goes through KSES' );
+	mcp_assert( array( 'post_updated', 'save_post_post' ) === $share_hooks_579, '#579 enableComments fires native post_updated and save_post_post hooks' );
+	mcp_assert( false !== has_filter( 'content_save_pre', 'wp_filter_post_kses' ), '#579 KSES remains active after enableComments share link' );
+	$share_revs_579 = array_values( wp_get_post_revisions( $share_post_579 ) );
+	mcp_assert( count( $share_revs_579 ) >= 1 && $share_before_579 === (string) $share_revs_579[0]->post_content, '#579 initial revision saved during enableComments preserves stored HTML verbatim' );
+
+	// 2. Close comments, then enable comments while inviting a collaborator.
+	mcp_call( 'set-discussion-settings', array( 'pageId' => $share_post_579, 'commentsOpen' => false ) );
+	$share_invite_579 = mcp_call(
+		'create-page-invite',
+		array(
+			'pageId'         => $share_post_579,
+			'email'          => 'guest-579@example.test',
+			'level'          => 'comment',
+			'enableComments' => true,
+		)
+	);
+	clean_post_cache( $share_post_579 );
+	mcp_assert( true === ( $share_invite_579['commentsOpen'] ?? false ) && comments_open( $share_post_579 ), '#579 author enables comments via create-page-invite' );
+	mcp_assert( $share_before_579 === (string) get_post( $share_post_579 )->post_content, '#579 enableComments via create-page-invite preserves stored HTML verbatim' );
+
+	// 3. Close comments, then enable comments while granting direct page access.
+	mcp_call( 'set-discussion-settings', array( 'pageId' => $share_post_579, 'commentsOpen' => false ) );
+	$share_grant_579 = mcp_call(
+		'grant-page-access',
+		array(
+			'pageId'         => $share_post_579,
+			'userId'         => 3,
+			'level'          => 'comment',
+			'enableComments' => true,
+		)
+	);
+	clean_post_cache( $share_post_579 );
+	mcp_assert( true === ( $share_grant_579['commentsOpen'] ?? false ) && comments_open( $share_post_579 ), '#579 author enables comments via grant-page-access' );
+	mcp_assert( $share_before_579 === (string) get_post( $share_post_579 )->post_content, '#579 enableComments via grant-page-access preserves stored HTML verbatim' );
+
+	// 4. Downgrade grant to view, close comments, then enable comments while updating grant to comment.
+	$grant_579_id = (string) ( $share_grant_579['grants'][0]['id'] ?? '' );
+	mcp_assert( '' !== $grant_579_id, '#579 captured direct grant id for update-page-grant check' );
+	mcp_call( 'update-page-grant', array( 'pageId' => $share_post_579, 'grantId' => $grant_579_id, 'level' => 'view' ) );
+	mcp_call( 'set-discussion-settings', array( 'pageId' => $share_post_579, 'commentsOpen' => false ) );
+	$share_updated_grant_579 = mcp_call(
+		'update-page-grant',
+		array(
+			'pageId'         => $share_post_579,
+			'grantId'        => $grant_579_id,
+			'level'          => 'comment',
+			'enableComments' => true,
+		)
+	);
+	clean_post_cache( $share_post_579 );
+	mcp_assert( true === ( $share_updated_grant_579['commentsOpen'] ?? false ) && comments_open( $share_post_579 ), '#579 author enables comments via update-page-grant' );
+	mcp_assert( $share_before_579 === (string) get_post( $share_post_579 )->post_content, '#579 enableComments via update-page-grant preserves stored HTML verbatim' );
+
+	// 5. Close comments; a non-owner delegate is still denied 403 on enableComments=true.
+	mcp_call( 'set-discussion-settings', array( 'pageId' => $share_post_579, 'commentsOpen' => false ) );
+	mcp_call(
+		'set-resharing-policy',
+		array(
+			'pageId'    => $share_post_579,
+			'mode'      => 'delegates',
+			'delegates' => array( array( 'userId' => 2, 'maxLevel' => 'comment' ) ),
+		)
+	);
+	wp_set_current_user( 2 );
+	mcp_denied( 'create-share-link', array( 'pageId' => $share_post_579, 'level' => 'comment', 'enableComments' => true ), 403 );
+	clean_post_cache( $share_post_579 );
+	mcp_assert( ! comments_open( $share_post_579 ) && $share_before_579 === (string) get_post( $share_post_579 )->post_content, '#579 denied delegate leaves post closed and HTML unchanged' );
+} finally {
+	remove_filter( 'wp_insert_post_empty_content', $share_on_empty_nested, 5 );
+	remove_action( 'post_updated', $share_on_updated );
+	remove_action( 'save_post_post', $share_on_save );
+	wp_set_current_user( 1 );
+}
 $still_reads = mcp_call( 'get-page-sharing', array( 'pageId' => $fresh_closed_link_page ) );
 mcp_assert( true === $still_reads['access']['read'], 'Independent direct grant survives share link revocation' );
 wp_set_current_user( 1 );
@@ -1169,3 +1331,240 @@ mcp_denied( 'get-page-presence', array( 'pageId' => $db_id ), 403 );
 mcp_denied( 'heartbeat-page-presence', array( 'pageId' => $db_id, 'mode' => 'editing' ), 403 );
 
 mcp_feature( 62 );
+
+// =========================================================================
+// #564 — Granted private post pretty permalinks, denials, and ambiguous paths
+// =========================================================================
+
+$prev_permalink_564 = (string) get_option( 'permalink_structure', '' );
+$prev_server_564    = array(
+	'REQUEST_URI'    => $_SERVER['REQUEST_URI'] ?? '/',
+	'PATH_INFO'      => $_SERVER['PATH_INFO'] ?? null,
+	'REQUEST_METHOD' => $_SERVER['REQUEST_METHOD'] ?? 'GET',
+);
+$prev_get_564       = $_GET;
+
+$set_permalinks_564 = static function ( string $structure ): void {
+	global $wp_rewrite;
+	wp_set_current_user( 1 );
+	$wp_rewrite->set_permalink_structure( $structure );
+	create_initial_taxonomies();
+	flush_rewrite_rules( false );
+};
+
+$probe_frontend_564 = static function ( string $url, int $user_id ): array {
+	global $wp, $wp_query;
+	$prev_user = get_current_user_id();
+	wp_set_current_user( $user_id );
+	$parts = wp_parse_url( $url );
+	$path  = (string) ( $parts['path'] ?? '/' );
+	$qstr  = (string) ( $parts['query'] ?? '' );
+
+	$_SERVER['REQUEST_METHOD'] = 'GET';
+	$_SERVER['REQUEST_URI']    = $path . ( '' !== $qstr ? '?' . $qstr : '' );
+	$_SERVER['PATH_INFO']      = str_starts_with( $path, '/index.php/' ) ? substr( $path, strlen( '/index.php' ) ) : '';
+	$_GET                      = array();
+	if ( '' !== $qstr ) {
+		parse_str( $qstr, $_GET );
+	}
+
+	$wp->matched_rule  = '';
+	$wp->matched_query = '';
+	$wp->query_vars    = array();
+	$wp->parse_request();
+	$wp->query_posts();
+	$wp->handle_404();
+	unset( $GLOBALS['wp_mem_initial_document'] );
+	wp_mem_entry_frontend();
+
+	$result = array(
+		'doc'    => $GLOBALS['wp_mem_initial_document'] ?? null,
+		'is_404' => is_404(),
+	);
+	wp_set_current_user( $prev_user );
+	return $result;
+};
+
+try {
+	global $wpdb;
+	wp_set_current_user( 1 );
+	$cat_564 = wp_insert_term( 'Engineering 564', 'category' );
+	$cat_id  = is_array( $cat_564 ) ? (int) $cat_564['term_id'] : (int) $cat_564;
+
+	$post_564 = wp_insert_post(
+		wp_slash(
+			array(
+				'post_type'     => 'post',
+				'post_title'    => 'Private Launch Post 564',
+				'post_name'     => 'private-launch-post-564',
+				'post_status'   => 'private',
+				'post_author'   => 1,
+				'post_date'     => '2026-12-28 10:00:00',
+				'post_content'  => '<!-- wp:paragraph --><p>Part one.</p><!-- /wp:paragraph --><!--nextpage--><!-- wp:paragraph --><p>Part two.</p><!-- /wp:paragraph -->',
+				'post_category' => array( $cat_id ),
+			)
+		),
+		true
+	);
+	mcp_assert( is_int( $post_564 ) && $post_564 > 0, '#564 created private post fixture' );
+
+	$ungranted_post_564 = wp_insert_post(
+		wp_slash(
+			array(
+				'post_type'     => 'post',
+				'post_title'    => 'Ungranted Private Post 564',
+				'post_name'     => 'ungranted-private-post-564',
+				'post_status'   => 'private',
+				'post_author'   => 1,
+				'post_date'     => '2026-12-28 10:00:00',
+				'post_content'  => '<!-- wp:paragraph --><p>Restricted body.</p><!-- /wp:paragraph -->',
+				'post_category' => array( $cat_id ),
+			)
+		),
+		true
+	);
+	mcp_assert( is_int( $ungranted_post_564 ) && $ungranted_post_564 > 0, '#564 created ungranted private post fixture' );
+
+	$locked_draft_564 = wp_insert_post(
+		wp_slash(
+			array(
+				'post_type'     => 'post',
+				'post_title'    => 'Locked Draft Post 564',
+				'post_name'     => 'locked-draft-post-564',
+				'post_status'   => 'draft',
+				'post_password' => 'secret-pass-564',
+				'post_author'   => 1,
+				'post_date'     => '2026-12-28 10:00:00',
+			)
+		),
+		true
+	);
+	$wpdb->update( $wpdb->posts, array( 'post_name' => 'locked-draft-post-564' ), array( 'ID' => $locked_draft_564 ) );
+	clean_post_cache( $locked_draft_564 );
+
+	$trashed_post_564 = wp_insert_post(
+		wp_slash(
+			array(
+				'post_type'   => 'post',
+				'post_title'  => 'Trashed Post 564',
+				'post_name'   => 'trashed-post-564',
+				'post_status' => 'private',
+				'post_author' => 1,
+				'post_date'   => '2026-12-28 10:00:00',
+			)
+		),
+		true
+	);
+
+	// Subscriber denied before grant through Abilities/MCP and pretty permalink.
+	$set_permalinks_564( '/%year%/%monthnum%/%day%/%postname%/' );
+	$day_permalink_564 = (string) get_permalink( $post_564 );
+	mcp_assert( str_contains( $day_permalink_564, '/2026/12/28/private-launch-post-564/' ), '#564 admin receives day-and-name pretty permalink' );
+
+	wp_set_current_user( 3 );
+	mcp_denied( 'get-document', array( 'pageId' => $post_564 ), 403 );
+	mcp_assert( null === $probe_frontend_564( $day_permalink_564, 3 )['doc'], '#564 ungranted subscriber gets 404 on pretty post permalink' );
+	mcp_assert( null === $probe_frontend_564( $day_permalink_564, 0 )['doc'], '#564 logged-out visitor gets 404 on pretty post permalink' );
+
+	// Admin grants Subscriber view access via Abilities/MCP.
+	wp_set_current_user( 1 );
+	$grant_564        = mcp_call( 'grant-page-access', array( 'pageId' => $post_564, 'userId' => 3, 'level' => 'view' ) );
+	$grant_564_id     = (string) ( $grant_564['grants'][0]['id'] ?? '' );
+	mcp_assert( '' !== $grant_564_id, '#564 granted view access on private post' );
+	mcp_call( 'grant-page-access', array( 'pageId' => $locked_draft_564, 'userId' => 3, 'level' => 'view' ) );
+	mcp_call( 'grant-page-access', array( 'pageId' => $trashed_post_564, 'userId' => 3, 'level' => 'view' ) );
+	wp_trash_post( $trashed_post_564 );
+
+	// Subscriber can read via Abilities/MCP and via pretty permalinks across structures.
+	wp_set_current_user( 3 );
+	$doc_564 = mcp_call( 'get-document', array( 'pageId' => $post_564 ) );
+	mcp_assert( 'post' === ( $doc_564['postType'] ?? '' ) && 'Private Launch Post 564' === ( $doc_564['title'] ?? '' ), '#564 granted subscriber reads private post via get-document' );
+	mcp_denied( 'get-document', array( 'pageId' => $ungranted_post_564 ), 403 );
+
+	$day_probe_564 = $probe_frontend_564( $day_permalink_564, 3 );
+	mcp_assert( $post_564 === $day_probe_564['doc'] && false === $day_probe_564['is_404'], '#564 day-and-name pretty permalink opens granted private post and clears 404' );
+	mcp_assert( null === $probe_frontend_564( '/2025/12/28/private-launch-post-564/', 3 )['doc'], '#564 wrong date segment stays 404' );
+	mcp_assert( null === $probe_frontend_564( '/private-launch-post-564/', 3 )['doc'], '#564 bare slug under day-and-name stays 404' );
+	mcp_assert( null === $probe_frontend_564( '/2026/12/28/ungranted-private-post-564/', 3 )['doc'], '#564 ungranted private post stays 404' );
+	mcp_assert( null === $probe_frontend_564( '/2026/12/28/locked-draft-post-564/', 3 )['doc'], '#564 password-locked post stays 404' );
+	mcp_assert( null === $probe_frontend_564( '/2026/12/28/trashed-post-564/', 3 )['doc'], '#564 trashed post stays 404' );
+	mcp_assert( $post_564 === $probe_frontend_564( '/2026/12/28/private-launch-post-564/2/', 3 )['doc'], '#564 valid nextpage 2 opens granted private post' );
+	mcp_assert( null === $probe_frontend_564( '/2026/12/28/private-launch-post-564/3/', 3 )['doc'], '#564 out-of-range nextpage 3 stays 404' );
+	mcp_assert( $post_564 === $probe_frontend_564( '/2026/12/28/private-launch-post-564/comment-page-2/', 3 )['doc'], '#564 comment pagination pretty permalink opens granted private post' );
+	mcp_assert( $post_564 === $probe_frontend_564( '/?p=' . $post_564 . '&cpage=2', 3 )['doc'], '#564 comment pagination query parameter opens granted private post' );
+	mcp_assert( null === $probe_frontend_564( '/2026/12/28/ungranted-private-post-564/comment-page-2/', 3 )['doc'], '#564 comment pagination on ungranted private post stays 404' );
+
+	// Month-and-name, numeric, category, prefix, and PATHINFO permalink structures.
+	$set_permalinks_564( '/%year%/%monthnum%/%postname%/' );
+	mcp_assert( $post_564 === $probe_frontend_564( '/2026/12/private-launch-post-564/', 3 )['doc'], '#564 month-and-name pretty permalink opens granted private post' );
+
+	$set_permalinks_564( '/archives/%post_id%' );
+	mcp_assert( $post_564 === $probe_frontend_564( '/archives/' . $post_564, 3 )['doc'], '#564 numeric permalink opens granted private post' );
+	mcp_assert( null === $probe_frontend_564( '/archives/' . $ungranted_post_564, 3 )['doc'], '#564 numeric permalink denies ungranted private post' );
+
+	$set_permalinks_564( '/%category%/%postname%/' );
+	mcp_assert( $post_564 === $probe_frontend_564( '/engineering-564/private-launch-post-564/', 3 )['doc'], '#564 category permalink opens granted private post' );
+	mcp_assert( null === $probe_frontend_564( '/engineering-564/ungranted-private-post-564/', 3 )['doc'], '#564 category permalink denies ungranted private post' );
+
+	$set_permalinks_564( '/blog/%postname%/' );
+	mcp_assert( $post_564 === $probe_frontend_564( '/blog/private-launch-post-564/', 3 )['doc'], '#564 static prefix permalink opens granted private post' );
+
+	$set_permalinks_564( '/index.php/%year%/%monthnum%/%day%/%postname%/' );
+	mcp_assert( $post_564 === $probe_frontend_564( '/index.php/2026/12/28/private-launch-post-564/', 3 )['doc'], '#564 PATHINFO permalink opens granted private post' );
+
+	// Post-name permalinks, page/post collisions, status precedence, and ambiguous duplicates.
+	$set_permalinks_564( '/%postname%/' );
+	mcp_assert( $post_564 === $probe_frontend_564( '/private-launch-post-564/', 3 )['doc'], '#564 post-name permalink opens granted private post' );
+
+	wp_set_current_user( 1 );
+	$collide_page_564 = wp_insert_post( array( 'post_type' => 'page', 'post_title' => 'Overlap 564', 'post_name' => 'overlap-564', 'post_status' => 'private', 'post_author' => 1 ) );
+	$collide_post_564 = wp_insert_post( array( 'post_type' => 'post', 'post_title' => 'Overlap 564', 'post_name' => 'overlap-564', 'post_status' => 'private', 'post_author' => 1 ) );
+	mcp_call( 'grant-page-access', array( 'pageId' => $collide_post_564, 'userId' => 3, 'level' => 'view' ) );
+	mcp_assert( null === $probe_frontend_564( '/overlap-564/', 3 )['doc'], '#564 ungranted colliding page blocks granted post at same path' );
+	mcp_assert( $collide_post_564 === $probe_frontend_564( '/?p=' . $collide_post_564, 3 )['doc'], '#564 granted colliding post still opens via ?p=' );
+	mcp_call( 'grant-page-access', array( 'pageId' => $collide_page_564, 'userId' => 3, 'level' => 'view' ) );
+	mcp_assert( $collide_page_564 === $probe_frontend_564( '/overlap-564/', 3 )['doc'], '#564 granted colliding page follows WordPress core page precedence' );
+
+	$live_564  = wp_insert_post( array( 'post_type' => 'post', 'post_title' => 'Tiered 564', 'post_name' => 'tiered-564', 'post_status' => 'private', 'post_author' => 1 ) );
+	$draft_564 = wp_insert_post( array( 'post_type' => 'post', 'post_title' => 'Tiered Draft 564', 'post_name' => 'tiered-564', 'post_status' => 'draft', 'post_author' => 1 ) );
+	$wpdb->update( $wpdb->posts, array( 'post_name' => 'tiered-564' ), array( 'ID' => $draft_564 ) );
+	clean_post_cache( $draft_564 );
+	mcp_call( 'grant-page-access', array( 'pageId' => $draft_564, 'userId' => 3, 'level' => 'view' ) );
+	mcp_assert( null === $probe_frontend_564( '/tiered-564/', 3 )['doc'], '#564 denied live private post blocks fallthrough to granted draft with same slug' );
+	mcp_call( 'grant-page-access', array( 'pageId' => $live_564, 'userId' => 3, 'level' => 'view' ) );
+	mcp_assert( $live_564 === $probe_frontend_564( '/tiered-564/', 3 )['doc'], '#564 granted live private post wins over draft with same slug' );
+
+	$dup_post_a = wp_insert_post( array( 'post_type' => 'post', 'post_title' => 'Dup Post A 564', 'post_name' => 'dup-post-564', 'post_status' => 'private', 'post_author' => 1 ) );
+	$dup_post_b = wp_insert_post( array( 'post_type' => 'post', 'post_title' => 'Dup Post B 564', 'post_name' => 'dup-post-564-b', 'post_status' => 'private', 'post_author' => 1 ) );
+	$wpdb->update( $wpdb->posts, array( 'post_name' => 'dup-post-564' ), array( 'ID' => $dup_post_b ) );
+	clean_post_cache( $dup_post_b );
+	mcp_call( 'grant-page-access', array( 'pageId' => $dup_post_a, 'userId' => 3, 'level' => 'view' ) );
+	mcp_call( 'grant-page-access', array( 'pageId' => $dup_post_b, 'userId' => 3, 'level' => 'view' ) );
+	mcp_assert( null === $probe_frontend_564( '/dup-post-564/', 3 )['doc'], '#564 ambiguous duplicate-slug posts fail closed' );
+
+	$dup_page_a = wp_insert_post( array( 'post_type' => 'page', 'post_title' => 'Dup Page A 564', 'post_name' => 'dup-page-564', 'post_status' => 'private', 'post_author' => 1 ) );
+	$dup_page_b = wp_insert_post( array( 'post_type' => 'page', 'post_title' => 'Dup Page B 564', 'post_name' => 'dup-page-564-b', 'post_status' => 'private', 'post_author' => 1 ) );
+	$wpdb->update( $wpdb->posts, array( 'post_name' => 'dup-page-564' ), array( 'ID' => $dup_page_b ) );
+	clean_post_cache( $dup_page_b );
+	mcp_call( 'grant-page-access', array( 'pageId' => $dup_page_a, 'userId' => 3, 'level' => 'view' ) );
+	mcp_call( 'grant-page-access', array( 'pageId' => $dup_page_b, 'userId' => 3, 'level' => 'view' ) );
+	mcp_assert( null === $probe_frontend_564( '/dup-page-564/', 3 )['doc'], '#564 ambiguous duplicate-path pages fail closed' );
+
+	// Revoking the grant via Abilities/MCP immediately denies both get-document and pretty permalink.
+	mcp_call( 'revoke-page-grant', array( 'pageId' => $post_564, 'grantId' => $grant_564_id ) );
+	wp_set_current_user( 3 );
+	mcp_denied( 'get-document', array( 'pageId' => $post_564 ), 403 );
+	mcp_assert( null === $probe_frontend_564( '/private-launch-post-564/', 3 )['doc'], '#564 revoked grant immediately 404s on pretty permalink' );
+} finally {
+	wp_set_current_user( 1 );
+	$set_permalinks_564( $prev_permalink_564 );
+	$_SERVER['REQUEST_URI']    = $prev_server_564['REQUEST_URI'];
+	$_SERVER['REQUEST_METHOD'] = $prev_server_564['REQUEST_METHOD'];
+	if ( null === $prev_server_564['PATH_INFO'] ) {
+		unset( $_SERVER['PATH_INFO'] );
+	} else {
+		$_SERVER['PATH_INFO'] = $prev_server_564['PATH_INFO'];
+	}
+	$_GET = $prev_get_564;
+	unset( $GLOBALS['wp_mem_initial_document'] );
+}

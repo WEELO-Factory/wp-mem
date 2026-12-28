@@ -394,7 +394,7 @@ if ( ! function_exists( 'wp_mem_core_notes_resolve_anchor' ) ) {
 		$saved   = get_comment_meta( $core_id, WP_MEM_CORE_NOTE_ANCHOR_META, true );
 		$saved   = is_array( $saved ) ? $saved : array();
 
-		// 1. Prefer live core `<mark class="wp-note" data-id="N">` whenever present.
+		// Prefer live core `<mark class="wp-note" data-id="N">` whenever present.
 		if ( is_array( $live ) && ! empty( $live['hasCoreMarker'] ) && '' !== (string) ( $live['quote'] ?? '' ) ) {
 			$candidate = array(
 				'blockId' => ! empty( $saved['blockId'] ) ? (string) $saved['blockId'] : 'core-block:' . (string) $live['blockPath'],
@@ -405,7 +405,7 @@ if ( ! function_exists( 'wp_mem_core_notes_resolve_anchor' ) ) {
 			return wp_mem_sharing_resolve_anchor( $candidate, (string) $plain_text );
 		}
 
-		// 2. Fall back to minimal preserved anchor when core removed the marker.
+		// Fall back to minimal preserved anchor when core removed the marker.
 		if ( empty( $saved['quote'] ) ) {
 			return null;
 		}
