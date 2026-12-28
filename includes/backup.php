@@ -865,6 +865,59 @@ function wp_mem_backup_attachment_parent_is_public( array $att, array $data ): b
 }
 
 /**
+ * Read-only check for whether protected private media storage is configured
+ * and writable without creating or modifying any filesystem directories.
+ *
+ * Mirrors wp_mem_media_private_storage_status() resolution so snapshot
+ * validation can warn before restore without mutating the filesystem.
+ *
+ * @return bool
+ */
+function wp_mem_backup_private_media_storage_is_protected(): bool {
+	$candidate   = '';
+	$is_wpcom    = function_exists( 'wp_mem_media_is_wpcom_host' ) && wp_mem_media_is_wpcom_host();
+	$check_out   = static function ( string $path ): bool {
+		if ( function_exists( 'wp_mem_media_is_outside_webroot' ) ) {
+			return wp_mem_media_is_outside_webroot( $path );
+		}
+		return wp_mem_backup_is_outside_webroot( $path );
+	};
+
+	if ( defined( 'WP_MEM_PRIVATE_MEDIA_DIR' ) && is_string( WP_MEM_PRIVATE_MEDIA_DIR ) && '' !== trim( WP_MEM_PRIVATE_MEDIA_DIR ) ) {
+		$candidate = rtrim( WP_MEM_PRIVATE_MEDIA_DIR, '/\\' );
+	} elseif ( ! $is_wpcom && defined( 'DB_PATH' ) && is_string( DB_PATH ) && '' !== DB_PATH && $check_out( dirname( DB_PATH ) ) ) {
+		$candidate = rtrim( dirname( DB_PATH ), '/\\' ) . '/wp-mem-private-media';
+	}
+
+	if ( function_exists( 'apply_filters' ) ) {
+		$filtered = apply_filters( 'wp_mem_private_media_dir', $candidate );
+		if ( false === $filtered || null === $filtered || '' === $filtered ) {
+			$candidate = '';
+		} elseif ( is_string( $filtered ) ) {
+			$candidate = rtrim( $filtered, '/\\' );
+		}
+	}
+
+	if ( '' === $candidate || is_link( $candidate ) || ! $check_out( $candidate ) ) {
+		return false;
+	}
+	if ( file_exists( $candidate ) ) {
+		return is_dir( $candidate ) && is_writable( $candidate );
+	}
+
+	// Walk up to the nearest existing ancestor without creating the leaf directory.
+	$ancestor = dirname( $candidate );
+	while ( '' !== $ancestor && '/' !== $ancestor && ! file_exists( $ancestor ) ) {
+		$parent = dirname( $ancestor );
+		if ( $parent === $ancestor ) {
+			break;
+		}
+		$ancestor = $parent;
+	}
+	return '' !== $ancestor && ! is_link( $ancestor ) && is_dir( $ancestor ) && is_writable( $ancestor );
+}
+
+/**
  * Determine whether a snapshot attachment must be restored into protected
  * private storage rather than public uploads.
  *
@@ -2784,9 +2837,8 @@ function wp_mem_backup_validate_archive_file( string $zip_path, string $duplicat
 	$warn_public_media_url     = false;
 	$warn_private_unavailable  = false;
 	$private_storage_protected = true;
-	if ( function_exists( 'wp_mem_media_private_storage_status' ) ) {
-		$storage_status            = wp_mem_media_private_storage_status();
-		$private_storage_protected = ! empty( $storage_status['protected'] );
+	if ( function_exists( 'wp_mem_media_private_storage_status' ) || function_exists( 'wp_mem_media_uses_wpcom_uploads' ) ) {
+		$private_storage_protected = wp_mem_backup_private_media_storage_is_protected();
 	}
 	$uses_wpcom_uploads = function_exists( 'wp_mem_media_uses_wpcom_uploads' ) && wp_mem_media_uses_wpcom_uploads();
 

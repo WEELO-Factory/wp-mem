@@ -1084,6 +1084,13 @@ function runBackupPhp(scenario, payload = {}) {
 
                 // 1. Hosted exception: non-private-marked attachment on a private page restores to standard uploads with public_media_url warning.
                 $resetTarget(false);
+                // Verify validation checks private media availability read-only without creating missing directories.
+                $missingPrivDir = $tmpRoot . '/missing-private-media-dir';
+                add_filter('wp_mem_private_media_dir', static fn() => $missingPrivDir);
+                $missingDirProtected = wp_mem_backup_private_media_storage_is_protected();
+                $missingDirCreated   = is_dir($missingPrivDir);
+                $GLOBALS['state']['filters'] = [];
+
                 $valHosted = wp_mem_backup_validate_archive_file($hostedZip, 'skip');
                 $valHostedCodes = array_column($valHosted['warnings'] ?? [], 'code');
                 $restHosted = wp_mem_backup_restore_archive_file($hostedZip, [
@@ -1145,6 +1152,8 @@ function runBackupPhp(scenario, payload = {}) {
                 $urlLeaked = !empty(glob($GLOBALS['state']['uploadDir'] . '/*hosted-note*'));
 
                 $output = [
+                    'missingDirProtected'            => $missingDirProtected,
+                    'missingDirCreated'              => $missingDirCreated,
                     'valHostedHasPublicWarning'      => in_array('public_media_url', $valHostedCodes, true),
                     'valHostedNoPrivateUnavailable'  => !in_array('private_media_storage_unavailable', $valHostedCodes, true),
                     'restHostedStatus'               => $restHosted['status'] ?? '',
@@ -1377,6 +1386,8 @@ test('#360 enforces attachment privacy defaults (#562), rejects serialized meta 
 
 test('#360 warns on WordPress.com hosted restore exception while keeping explicitly private snapshot attachments fail-closed (#562)', () => {
     const result = runBackupPhp('hosted_media_562');
+    assert.equal(result.missingDirProtected, true);
+    assert.equal(result.missingDirCreated, false);
     assert.equal(result.valHostedHasPublicWarning, true);
     assert.equal(result.valHostedNoPrivateUnavailable, true);
     assert.equal(result.restHostedStatus, 'completed');
