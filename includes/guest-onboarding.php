@@ -612,10 +612,38 @@ function wp_mem_guest_resource_allowed( array $context ) {
 }
 
 /**
+ * Determine whether an account remains a scoped guest based on its site-scoped
+ * guest marker and WordPress roles.
+ *
+ * Extra individual capabilities (such as `upload_files` added by a plugin or
+ * administrator) never drop scoped-guest isolation while the guest marker stays
+ * in place. Only explicit promotion to a non-subscriber site role or network
+ * super-admin status converts a guest into a regular site member.
+ *
+ * @param bool     $has_guest_marker Whether WP_MEM_GUEST_ACCOUNT_OPTION is set for this site.
+ * @param string[] $roles            Assigned WordPress roles on this site.
+ * @param bool     $is_super_admin   Whether the user is a multisite network super admin.
+ * @return bool
+ */
+function wp_mem_guest_is_scoped_account( $has_guest_marker, array $roles, $is_super_admin = false ) {
+	if ( ! $has_guest_marker || $is_super_admin ) {
+		return false;
+	}
+	foreach ( $roles as $role ) {
+		$slug = trim( (string) $role );
+		if ( '' !== $slug && 'subscriber' !== $slug ) {
+			return false;
+		}
+	}
+	return true;
+}
+
+/**
  * Determine whether a WordPress user is currently a scoped guest account on this site.
  *
  * Returns false if the user is not flagged as a guest or if an administrator later
- * promoted them beyond the least-privilege `subscriber` role.
+ * promoted them to a non-subscriber site role or network super-admin status.
+ * Extra capabilities on a guest-marked subscriber account never lift isolation.
  *
  * @param int $user_id Optional user ID (defaults to current user).
  * @return bool
@@ -628,16 +656,18 @@ function wp_mem_guest_is_scoped_guest( $user_id = 0 ) {
 	if ( $user_id <= 0 ) {
 		return false;
 	}
-	if ( ! get_user_option( WP_MEM_GUEST_ACCOUNT_OPTION, $user_id ) ) {
+	$has_marker = (bool) get_user_option( WP_MEM_GUEST_ACCOUNT_OPTION, $user_id );
+	if ( ! $has_marker ) {
 		return false;
 	}
 	$user = get_userdata( $user_id );
 	if ( ! ( $user instanceof WP_User ) ) {
 		return false;
 	}
-	$roles = is_array( $user->roles ) ? $user->roles : array();
-	$caps  = is_array( $user->allcaps ) ? $user->allcaps : array();
-	return wp_mem_guest_is_least_privilege( $roles, $caps );
+	$roles          = is_array( $user->roles ) ? $user->roles : array();
+	$is_super_admin = function_exists( 'is_multisite' ) && is_multisite()
+		&& function_exists( 'is_super_admin' ) && is_super_admin( $user_id );
+	return wp_mem_guest_is_scoped_account( $has_marker, $roles, $is_super_admin );
 }
 
 /**
@@ -1196,6 +1226,23 @@ function wp_mem_guest_rest_guard( $response, $handler, $request ) {
 			return new WP_Error(
 				'wp_mem_guest_forbidden',
 				__( 'Guest accounts cannot access workspace member administration.', 'wp-mem' ),
+				array( 'status' => 403 )
+			);
+		}
+		return $response;
+	}
+
+	// Block global or unauthorized mention/user discovery routes for scoped guests.
+	if ( preg_match( '#^/wp-mem/v1/(?:sharing/mentions|mentions/suggest)(?:/|$)#i', $route ) ) {
+		$default_scope = false !== stripos( $route, '/sharing/mentions' ) ? 'comment' : 'body';
+		$page_id       = absint( $request->get_param( 'page_id' ) );
+		$scope         = function_exists( 'wp_mem_mentions_normalize_scope' )
+			? wp_mem_mentions_normalize_scope( $request->get_param( 'scope' ), $default_scope )
+			: $default_scope;
+		if ( ! function_exists( 'wp_mem_mentions_can_suggest' ) || ! wp_mem_mentions_can_suggest( $page_id, $scope, $user_id ) ) {
+			return new WP_Error(
+				'wp_mem_guest_forbidden',
+				__( 'Guest accounts cannot enumerate workspace users.', 'wp-mem' ),
 				array( 'status' => 403 )
 			);
 		}

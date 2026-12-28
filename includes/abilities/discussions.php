@@ -1070,7 +1070,7 @@ wp_mem_mcp_register(
 	'suggest-mentions',
 	array( 66 ),
 	'Suggest people, pages, and dates to mention',
-	'Search permitted people, readable workspace pages, and unambiguous ISO dates for @mentions in page blocks or page discussions. Pass pageId to scope people to collaborators who can access that page (also allowing permitted guest commenters/editors without edit_posts). Never leaks email addresses, inaccessible pages, or private database records.',
+	'Search permitted people, readable workspace pages, and unambiguous ISO dates for @mentions in page blocks or page discussions. Pass pageId for a document where you can comment or edit (never databases or view-only pages). Scoped guests never enumerate other workspace users (self-only). Never leaks email addresses, inaccessible pages, or private database records.',
 	'read',
 	array(
 		'query'  => wp_mem_mcp_string( 'Optional search term (with or without leading @) for people, pages, or relative/ISO dates.' ),
@@ -1229,9 +1229,21 @@ wp_mem_mcp_register(
 	static function ( array $input ) {
 		$page_id = isset( $input['pageId'] ) ? (int) $input['pageId'] : 0;
 		$scope   = sanitize_key( (string) ( $input['scope'] ?? 'comment' ) );
+		if ( ! in_array( $scope, array( 'comment', 'note', 'body' ), true ) ) {
+			$scope = 'comment';
+		}
+		if ( function_exists( 'wp_mem_mentions_can_suggest' ) ) {
+			return wp_mem_mentions_can_suggest( $page_id, $scope, get_current_user_id() );
+		}
 		if ( $page_id > 0 ) {
-			$required = ( 'note' === $scope ) ? 'edit' : 'read';
+			if ( ! wp_mem_sharing_get_valid_page( $page_id ) ) {
+				return false;
+			}
+			$required = ( 'comment' === $scope ) ? 'comment' : 'edit';
 			return wp_mem_sharing_can( $page_id, $required, get_current_user_id() );
+		}
+		if ( function_exists( 'wp_mem_guest_is_scoped_guest' ) && wp_mem_guest_is_scoped_guest( get_current_user_id() ) ) {
+			return false;
 		}
 		return current_user_can( 'edit_posts' );
 	},
