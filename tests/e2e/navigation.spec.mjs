@@ -3545,6 +3545,9 @@ test('#36 keeps subscriber search, tree, wiki, inbox, and capture matches permis
     await expect(results).toContainText('Shared 561 Private Note');
     await expect(results).not.toContainText('Vault Secret 561');
 
+    await modal.getByRole('searchbox', { name: 'Search' }).fill('comment561readable');
+    await expect(results).toContainText('Visible comment561readable discussion.');
+
     await modal.getByRole('searchbox', { name: 'Search' }).fill('secret561');
     await expect(modal).toContainText('No matching results');
     await expect(results).not.toContainText('Vault Secret 561');

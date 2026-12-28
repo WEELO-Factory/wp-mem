@@ -106,13 +106,14 @@ function wp_mem_record_can_read_comment_post( $post, $allow_admin_trashed = fals
  * Track internal comment lookup depth so nested WordPress core queries used for
  * comment authorization do not recurse or filter candidate discovery.
  *
- * @param int $delta +1 to enter an internal lookup, -1 to leave, 0 to check state.
+ * @param int                   $delta +1 to enter an internal lookup, -1 to leave, 0 to check state.
+ * @param WP_Comment_Query|null $query Exact query being filtered, if any.
  * @return bool True while an internal authorization lookup is in progress.
  */
-function wp_mem_comment_query_bypass( $delta = 0 ) {
+function wp_mem_comment_query_bypass( $delta = 0, $query = null ) {
 	static $depth = 0;
 	$depth        = max( 0, $depth + (int) $delta );
-	return $depth > 0;
+	return $depth > 0 || ( $query && function_exists( 'wp_mem_commands_comment_batches' ) && isset( wp_mem_commands_comment_batches()[ $query ] ) );
 }
 
 /**
@@ -289,7 +290,7 @@ function wp_mem_record_filter_comment_query_vars( array $query_vars, array $cont
 
 /** Exclude inaccessible workspace database and record discussions from comment queries and counts. */
 function wp_mem_record_public_comments( $query ) {
-	if ( wp_mem_comment_query_bypass() || ( function_exists( 'wp_doing_cron' ) && wp_doing_cron() ) ) {
+	if ( wp_mem_comment_query_bypass( 0, $query ) || ( function_exists( 'wp_doing_cron' ) && wp_doing_cron() ) ) {
 		return;
 	}
 

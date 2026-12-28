@@ -298,6 +298,12 @@ $measure_scan = static function ( callable $fn ) {
 		}
 		return $posts;
 	};
+	$on_comment = static function ( $comment ) use ( $stats ) {
+		if ( $comment instanceof WP_Comment ) {
+			$stats->comment_ids[ (int) $comment->comment_ID ] = true;
+		}
+		return $comment;
+	};
 	$on_comments = static function ( $comments ) use ( $stats ) {
 		++$stats->comment_query_count;
 		foreach ( (array) $comments as $c ) {
@@ -311,12 +317,14 @@ $measure_scan = static function ( callable $fn ) {
 	add_action( 'pre_get_posts', $on_pre_posts, 999 );
 	add_filter( 'posts_results', $on_posts, 999 );
 	add_filter( 'the_comments', $on_comments, 999 );
+	add_filter( 'get_comment', $on_comment, 999 );
 	try {
 		$result = $fn();
 	} finally {
 		remove_action( 'pre_get_posts', $on_pre_posts, 999 );
 		remove_filter( 'posts_results', $on_posts, 999 );
 		remove_filter( 'the_comments', $on_comments, 999 );
+		remove_filter( 'get_comment', $on_comment, 999 );
 	}
 	return array( $result, $stats );
 };
@@ -399,6 +407,7 @@ try {
 		static fn() => mcp_call( 'search-workspace', array( 'q' => 'comment561', 'type' => 'comment' ) )
 	);
 	mcp_assert( 1 === (int) $trunc_comment_search['total'], '#561 truncated subscriber search still finds readable comment' );
+	mcp_assert( 0 === $trunc_comment_stats->unbounded_queries, '#561 truncated comment search does not enumerate every legacy record' );
 	mcp_assert( count( $trunc_comment_stats->comment_ids ) <= 2, '#561 truncated subscriber comment search excludes private-page comments in SQL' );
 } finally {
 	remove_filter( 'wp_mem_workspace_posts_batch_size', $tight_wiki_batch, 99 );

@@ -800,14 +800,25 @@ function wp_mem_commands_format_dates( $gmt_datetime, $local_dt ) {
 }
 
 /**
- * Iterate approved comments in bounded batches before applying per-page and discussion permissions.
+ * Only these exact ID queries defer record and note checks to the bounded search loop.
+ * A query argument or a nested WordPress query cannot opt into this lookup.
+ *
+ * @return WeakMap<WP_Comment_Query, bool>
+ */
+function wp_mem_commands_comment_batches() {
+	static $queries;
+	return $queries ??= new WeakMap();
+}
+
+/**
+ * Iterate approved comments in bounded batches before applying page permissions.
  *
  * When $extra_args['post__in'] is supplied, scopes the SQL query to those document IDs
  * (and skips querying altogether when explicitly empty).
  *
  * @param array<string, mixed> $extra_args Additional WP_Comment_Query arguments (e.g. post__in).
  * @param array<string, mixed> $options    Optional scan controls (batch_size, max_batches, state).
- * @return Generator<int, int|WP_Comment>
+ * @return Generator<int, WP_Comment>
  */
 function wp_mem_commands_search_comments( array $extra_args = array(), array $options = array() ) {
 	$default_batch_size  = defined( 'WP_MEM_SEARCH_COMMENTS_BATCH_SIZE' ) ? (int) WP_MEM_SEARCH_COMMENTS_BATCH_SIZE : 250;
@@ -852,6 +863,7 @@ function wp_mem_commands_search_comments( array $extra_args = array(), array $op
 		$extra_args
 	);
 	$base_args['number'] = $batch_size;
+	$base_args['fields'] = 'ids';
 
 	$extra_post_where = '';
 	if ( empty( $base_args['post__in'] )
@@ -866,42 +878,62 @@ function wp_mem_commands_search_comments( array $extra_args = array(), array $op
 		$extra_post_where = wp_mem_workspace_posts_visibility_where( $comment_user_id, $base_args['post_type'] );
 	}
 
-	$offset = 0;
+	// Core looks up cached IDs before comments_clauses runs. Separate the visibility scopes.
+	$base_args['cache_domain'] = 'wp-mem-search-' . md5( $extra_post_where );
+	$batches                   = wp_mem_commands_comment_batches();
+	$offset                    = 0;
 	for ( $batch = 0; $batch < $max_batches; $batch++ ) {
 		$query_args           = $base_args;
 		$query_args['offset'] = $offset;
+		$scan                 = new WP_Comment_Query();
 
 		if ( '' !== $extra_post_where ) {
-			$query_args['wp_mem_scoped_comment_batch'] = true;
-			$clauses_filter                            = static function ( $clauses, $query = null ) use ( $extra_post_where ) {
-				if ( class_exists( 'WP_Comment_Query' ) && $query instanceof WP_Comment_Query && empty( $query->query_vars['wp_mem_scoped_comment_batch'] ) ) {
-					return $clauses;
-				}
-				if ( is_array( $clauses ) && isset( $clauses['where'] ) ) {
+			$clauses_filter = static function ( $clauses, $query ) use ( $scan, $extra_post_where ) {
+				if ( $scan === $query && isset( $clauses['where'] ) ) {
 					$clauses['where'] .= $extra_post_where;
 				}
 				return $clauses;
 			};
 			add_filter( 'comments_clauses', $clauses_filter, 10, 2 );
-			try {
-				$comments = get_comments( $query_args );
-			} finally {
+		}
+		$batches[ $scan ] = true;
+		try {
+			$ids = $scan->query( $query_args );
+		} finally {
+			unset( $batches[ $scan ] );
+			if ( '' !== $extra_post_where ) {
 				remove_filter( 'comments_clauses', $clauses_filter, 10 );
 			}
-		} else {
-			$comments = get_comments( $query_args );
 		}
-		if ( ! is_array( $comments ) ) {
+		if ( ! is_array( $ids ) ) {
 			return;
 		}
 
-		$count = count( $comments );
+		$count = count( $ids );
 		if ( $state ) {
 			++$state->batches;
 			$state->scanned += $count;
 		}
 
-		yield from $comments;
+		// Check only this batch, without enumerating every record and private note on the site.
+		if ( $ids && function_exists( '_prime_comment_caches' ) ) {
+			_prime_comment_caches( $ids, false );
+		}
+		foreach ( $ids as $id ) {
+			$comment = get_comment( $id );
+			if ( ! ( $comment instanceof WP_Comment ) ) {
+				continue;
+			}
+			$post_id = (int) $comment->comment_post_ID;
+			if ( wp_mem_record_is_database_post( $post_id ) && ! wp_mem_record_can_read_comment_post( $post_id ) ) {
+				continue;
+			}
+			if ( wp_mem_sharing_comment_is_private( $comment ) && ! wp_mem_core_notes_user_can_access_post( $post_id ) ) {
+				continue;
+			}
+			yield $comment;
+		}
+		// Denied comments consume scan budget too. A full denied batch may precede a readable one.
 		$offset += $count;
 
 		if ( $count < $batch_size ) {
@@ -1414,10 +1446,6 @@ function wp_mem_commands_rest_search( WP_REST_Request $request ) {
 
 	if ( ! $skip_comments ) {
 		foreach ( wp_mem_commands_search_comments( $comment_scan_args, array( 'user_id' => get_current_user_id() ) ) as $comment ) {
-		if ( ! ( $comment instanceof WP_Comment ) ) {
-			continue;
-		}
-
 		$post_id = absint( $comment->comment_post_ID );
 		$post    = isset( $page_cache[ $post_id ] ) ? $page_cache[ $post_id ] : get_post( $post_id );
 		if ( ! ( $post instanceof WP_Post ) || ! wp_mem_commands_can_read_page( $post ) ) {

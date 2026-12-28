@@ -324,7 +324,7 @@ test('#561 wp_mem_workspace_posts caps batches and max_rows with constant page s
 	assert.equal(result.filtersAfterBreak, 0);
 });
 
-test('#561 wp_mem_commands_search_comments caps batches and skips querying when post__in is empty', () => {
+test('#561 comment search caps candidate batches and checks access before yielding even when the first batch is denied', () => {
 	const result = runPhp(
 		`
 		define('ABSPATH', dirname($argv[1]) . '/');
@@ -337,15 +337,22 @@ test('#561 wp_mem_commands_search_comments caps batches and skips querying when 
 		$GLOBALS['comments'] = array_map(fn($i) => new WP_Comment($i, ($i % 3) + 1), range(1, 25));
 		function absint($v) { return abs((int)$v); }
 		function apply_filters($tag, $value) { return $value; }
-		function get_comments($args) {
-			$GLOBALS['calls'][] = $args;
-			$list = $GLOBALS['comments'];
-			if (!empty($args['post__in'])) {
-				$allowed = array_map('intval', $args['post__in']);
-				$list = array_values(array_filter($list, fn($c) => in_array((int)$c->comment_post_ID, $allowed, true)));
+		class WP_Comment_Query {
+			public function query($args) {
+				$GLOBALS['calls'][] = $args;
+				$list = $GLOBALS['comments'];
+				if (!empty($args['post__in'])) {
+					$allowed = array_map('intval', $args['post__in']);
+					$list = array_values(array_filter($list, fn($c) => in_array((int)$c->comment_post_ID, $allowed, true)));
+				}
+				return array_column(array_slice($list, (int)$args['offset'], (int)$args['number']), 'comment_ID');
 			}
-			return array_slice($list, (int)$args['offset'], (int)$args['number']);
 		}
+		function get_comment($id) { return $GLOBALS['comments'][$id - 1]; }
+		function wp_mem_record_is_database_post($id) { return $id === 1; }
+		function wp_mem_record_can_read_comment_post($id) { return false; }
+		function wp_mem_sharing_comment_is_private($comment) { return $comment->comment_ID <= 3; }
+		function wp_mem_core_notes_user_can_access_post($id) { return false; }
 
 		require $argv[1];
 
@@ -363,6 +370,7 @@ test('#561 wp_mem_commands_search_comments caps batches and skips querying when 
 			$scopedIds[] = $c->comment_ID;
 		}
 		$scopedCalls = $GLOBALS['calls'];
+		$batches = iterator_to_array(wp_mem_commands_search_comments([], ['batch_size' => 3, 'max_batches' => 2]), false);
 
 		echo json_encode([
 			'emptyIds' => $emptyIds,
@@ -370,6 +378,7 @@ test('#561 wp_mem_commands_search_comments caps batches and skips querying when 
 			'scopedIds' => $scopedIds,
 			'state' => $state,
 			'scopedCalls' => $scopedCalls,
+			'visible' => array_column($batches, 'comment_ID'),
 		], JSON_THROW_ON_ERROR);
 		`,
 		[commandsPhp]
@@ -377,7 +386,9 @@ test('#561 wp_mem_commands_search_comments caps batches and skips querying when 
 
 	assert.deepEqual(result.emptyIds, []);
 	assert.equal(result.callsAfterEmpty, 0);
-	assert.equal(result.scopedIds.length, 6);
+	assert.deepEqual(result.scopedIds, [4, 7, 10, 13, 16]);
+	assert.deepEqual(result.visible, [4, 5]);
+	assert.equal(result.scopedCalls[0].fields, 'ids');
 	assert.equal(result.state.batches, 2);
 	assert.equal(result.state.scanned, 6);
 	assert.equal(result.state.truncated, true);

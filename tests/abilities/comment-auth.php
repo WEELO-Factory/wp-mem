@@ -393,6 +393,9 @@ $sub_after_grant_rest = $rest_call( 'GET', '/wp/v2/comments' );
 mcp_assert( ( $sub_rest_total + 2 ) === $rest_total( $sub_after_grant_rest ), '#557 X-WP-Total reflects newly readable record comments (and still excludes private record and DB comments).' );
 $sub_disc = mcp_call( 'get-discussions', array( 'pageId' => $priv_db_rec_id ) );
 mcp_assert( 2 === count( $sub_disc['comments'] ?? array() ), '#556 granted subscriber reads record discussions via Abilities/MCP.' );
+$record_batch     = array( 'post__in' => array( $priv_db_rec_id ), 'post_type' => get_post_type( $priv_db_rec_id ) );
+$granted_comments = iterator_to_array( wp_mem_commands_search_comments( $record_batch ), false );
+mcp_assert( 2 === count( $granted_comments ), '#556 bounded search includes both comments while the grant is active.' );
 
 // Revoke Subscriber's DB grant: both Admin's and Subscriber's own record comments immediately vanish from queries, REST body, and X-WP-Total (verifying cache isolation too).
 wp_set_current_user( 1 );
@@ -407,6 +410,22 @@ mcp_assert( ! in_array( $priv_db_rec_comment, $sub_revoked_ids, true ) && ! in_a
 mcp_assert( $sub_rest_total === $rest_total( $sub_revoked_rest ), '#557 revoked subscriber X-WP-Total drops immediately back to baseline.' );
 mcp_assert( 403 === $rest_call( 'GET', '/wp/v2/comments/' . $sub_authored_rec_comment )->get_status(), '#556 revoked subscriber denied self-authored record comment by ID.' );
 mcp_denied( 'get-discussions', array( 'pageId' => $priv_db_rec_id ), 403 );
+
+// A nested core query must still check access while the search retrieves candidate IDs.
+$nested_ids    = null;
+$nested_lookup = static function ( $query ) use ( &$nested_ids, $priv_db_rec_id ) {
+	if ( isset( wp_mem_commands_comment_batches()[ $query ] ) ) {
+		$nested_ids = get_comments( array( 'post_id' => $priv_db_rec_id, 'fields' => 'ids', 'status' => 'approve' ) );
+	}
+};
+add_action( 'pre_get_comments', $nested_lookup, 99 );
+try {
+	$revoked_comments = iterator_to_array( wp_mem_commands_search_comments( $record_batch ), false );
+} finally {
+	remove_action( 'pre_get_comments', $nested_lookup, 99 );
+}
+mcp_assert( array() === $nested_ids, '#556 a nested core query cannot inherit the search permission deferral.' );
+mcp_assert( array() === $revoked_comments, '#556 bounded search rechecks access to cached candidates immediately after revocation.' );
 
 // Admin still sees and counts all readable record comments.
 wp_set_current_user( 1 );

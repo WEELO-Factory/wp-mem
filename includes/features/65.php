@@ -1025,7 +1025,7 @@ if ( ! function_exists( 'wp_mem_core_notes_filter_comment_query' ) ) {
 	 */
 	function wp_mem_core_notes_filter_comment_query( $query ) {
 		static $filtering = false;
-		$bypassing        = function_exists( 'wp_mem_comment_query_bypass' ) && wp_mem_comment_query_bypass();
+		$bypassing        = function_exists( 'wp_mem_comment_query_bypass' ) && wp_mem_comment_query_bypass( 0, $query );
 		if ( $filtering || $bypassing || ( function_exists( 'wp_doing_cron' ) && wp_doing_cron() ) ) {
 			return;
 		}
