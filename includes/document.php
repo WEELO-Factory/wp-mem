@@ -10,6 +10,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 }
 
 require_once __DIR__ . '/page-owner.php';
+require_once __DIR__ . '/shared.php';
 
 // Never expose arbitrary post types, revisions, or attachments as workspace documents.
 const WP_MEM_DOCUMENT_TYPES             = array( 'page', 'post', 'wp_mem_record' );
@@ -824,23 +825,48 @@ function wp_mem_document_sanitize_html( $html ) {
 		}
 	}
 
-	// Post-process every remaining style attribute with the narrow color-only validator.
+	// Post-process remaining style, URL, and srcset attributes with the canonical validators.
 	$color_tags = array_fill_keys( wp_mem_document_color_style_tags(), true );
+	$url_attrs  = array( 'href', 'src', 'poster', 'cite', 'action' );
 	if ( class_exists( 'WP_HTML_Tag_Processor' ) ) {
 		$processor = new WP_HTML_Tag_Processor( $clean );
 		while ( $processor->next_tag() ) {
 			$raw_style = $processor->get_attribute( 'style' );
-			if ( null === $raw_style ) {
-				continue;
+			if ( null !== $raw_style ) {
+				$tag      = strtolower( (string) $processor->get_tag() );
+				$safe_css = ( is_string( $raw_style ) && isset( $color_tags[ $tag ] ) )
+					? wp_mem_document_sanitize_color_style( $raw_style )
+					: '';
+				if ( '' !== $safe_css ) {
+					$processor->set_attribute( 'style', $safe_css );
+				} else {
+					$processor->remove_attribute( 'style' );
+				}
 			}
-			$tag       = strtolower( (string) $processor->get_tag() );
-			$safe_css  = ( is_string( $raw_style ) && isset( $color_tags[ $tag ] ) )
-				? wp_mem_document_sanitize_color_style( $raw_style )
-				: '';
-			if ( '' !== $safe_css ) {
-				$processor->set_attribute( 'style', $safe_css );
-			} else {
-				$processor->remove_attribute( 'style' );
+
+			foreach ( $url_attrs as $attr_name ) {
+				$raw_url = $processor->get_attribute( $attr_name );
+				if ( null === $raw_url ) {
+					continue;
+				}
+				if ( ! is_string( $raw_url ) || ! wp_mem_is_safe_url( $raw_url, array( 'allow_empty' => true, 'allow_tel' => true ) ) ) {
+					$processor->remove_attribute( $attr_name );
+				}
+			}
+
+			$raw_srcset = $processor->get_attribute( 'srcset' );
+			if ( null !== $raw_srcset ) {
+				$srcset_urls = wp_mem_extract_srcset_urls( is_string( $raw_srcset ) ? $raw_srcset : '' );
+				$safe_srcset = ! empty( $srcset_urls );
+				foreach ( $srcset_urls as $srcset_url ) {
+					if ( ! wp_mem_is_safe_url( $srcset_url, array( 'allow_empty' => false, 'allow_tel' => false ) ) ) {
+						$safe_srcset = false;
+						break;
+					}
+				}
+				if ( ! $safe_srcset ) {
+					$processor->remove_attribute( 'srcset' );
+				}
 			}
 		}
 		$clean = $processor->get_updated_html();
