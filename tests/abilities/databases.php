@@ -1529,4 +1529,83 @@ mcp_denied(
 );
 $incidents_after = mcp_call( 'get-database', array( 'databaseId' => $incidents_id ) );
 mcp_assert( 3 === count( $incidents_after['records'] ), 'Rejected cross-DB template must not leave an orphan record.' );
+
+// #576 Concurrent template writes serialize via lock, invalidate stale post_meta caches, and return 409 on contention.
+$tpl_fast_try  = static fn() => 2;
+$tpl_zero_wait = static fn() => 0;
+add_filter( 'wp_mem_databases_lock_max_attempts', $tpl_fast_try );
+add_filter( 'wp_mem_databases_lock_retry_delay_us', $tpl_zero_wait );
+
+$tpl_lock  = wp_mem_databases_collection_lock_name( $incidents_id, 'templates' );
+$tpl_claim = wp_mem_live_acquire_lock( $tpl_lock, time(), 60 );
+mcp_assert( is_string( $tpl_claim ), '#576 expected clean acquisition of templates lock.' );
+try {
+	wp_cache_set( 'notoptions', array( $tpl_lock => true ), 'options' );
+	$t_create_busy = mcp_denied( 'create-database-template', array( 'databaseId' => $incidents_id, 'name' => 'Blocked Template' ), 409 );
+	mcp_assert( 'wp_mem_template_busy' === ( $t_create_busy['code'] ?? '' ), '#576 create-database-template should return wp_mem_template_busy while locked.' );
+	$t_update_busy = mcp_denied( 'update-database-template', array( 'databaseId' => $incidents_id, 'templateId' => $incident_tpl_id, 'name' => 'Blocked Template Rename' ), 409 );
+	mcp_assert( 'wp_mem_template_busy' === ( $t_update_busy['code'] ?? '' ), '#576 update-database-template should return wp_mem_template_busy while locked.' );
+	$t_delete_busy = mcp_denied( 'delete-database-template', array( 'databaseId' => $incidents_id, 'templateId' => $incident_tpl_id ), 409 );
+	mcp_assert( 'wp_mem_template_busy' === ( $t_delete_busy['code'] ?? '' ), '#576 delete-database-template should return wp_mem_template_busy while locked.' );
+
+	// Subscriber without edit access gets 403 before lock contention.
+	wp_set_current_user( 3 );
+	mcp_denied( 'create-database-template', array( 'databaseId' => $incidents_id, 'name' => 'Unauthorized Template' ), 403 );
+	mcp_denied( 'update-database-template', array( 'databaseId' => $incidents_id, 'templateId' => $incident_tpl_id, 'name' => 'Unauthorized Rename' ), 403 );
+	mcp_denied( 'delete-database-template', array( 'databaseId' => $incidents_id, 'templateId' => $incident_tpl_id ), 403 );
+	mcp_assert( wp_mem_live_owns_lock( $tpl_lock, $tpl_claim ), '#576 competing template calls must not disturb active lock ownership.' );
+} finally {
+	wp_set_current_user( 1 );
+	wp_mem_live_release_lock( $tpl_lock, $tpl_claim );
+}
+
+// Simulate stale post_meta cache + competing SQLite template commit released on retry 1.
+global $wpdb;
+$cached_tpls = get_post_meta( $incidents_id, '_wp_mem_db_templates', true );
+$tpl_claim   = wp_mem_live_acquire_lock( $tpl_lock, time(), 60 );
+$tpl_hook    = static function ( $db_id, $collection, $attempt ) use ( $incidents_id, $tpl_lock, &$tpl_claim, $cached_tpls, $wpdb ) {
+	if ( (int) $db_id === (int) $incidents_id && 'templates' === $collection && 1 === (int) $attempt && $tpl_claim ) {
+		$next   = is_array( $cached_tpls ) ? $cached_tpls : array();
+		$next[] = array(
+			'id'          => 'tpl_conc_a',
+			'dbId'        => (int) $incidents_id,
+			'name'        => 'Concurrent Template A',
+			'description' => 'Saved by editor A',
+			'fields'      => array( 'status' => 'Review' ),
+			'content'     => '<!-- wp:paragraph --><p>Template A</p><!-- /wp:paragraph -->',
+		);
+		$wpdb->update(
+			$wpdb->postmeta,
+			array( 'meta_value' => maybe_serialize( $next ) ),
+			array( 'post_id' => $incidents_id, 'meta_key' => '_wp_mem_db_templates' )
+		);
+		wp_mem_live_release_lock( $tpl_lock, $tpl_claim );
+		$tpl_claim = false;
+	}
+};
+add_action( 'wp_mem_databases_lock_retry', $tpl_hook, 10, 3 );
+try {
+	mcp_call(
+		'create-database-template',
+		array(
+			'databaseId'  => $incidents_id,
+			'name'        => 'Concurrent Template B',
+			'description' => 'Saved by editor B',
+			'fields'      => array( 'status' => 'To do' ),
+		)
+	);
+} finally {
+	remove_action( 'wp_mem_databases_lock_retry', $tpl_hook, 10 );
+	if ( $tpl_claim ) {
+		wp_mem_live_release_lock( $tpl_lock, $tpl_claim );
+	}
+	remove_filter( 'wp_mem_databases_lock_max_attempts', $tpl_fast_try );
+	remove_filter( 'wp_mem_databases_lock_retry_delay_us', $tpl_zero_wait );
+}
+$listed_tpl_names = array_column( mcp_call( 'list-database-templates', array( 'databaseId' => $incidents_id ) )['templates'], 'name' );
+mcp_assert(
+	in_array( 'Concurrent Template A', $listed_tpl_names, true ) && in_array( 'Concurrent Template B', $listed_tpl_names, true ),
+	'#576 serialized template creation must preserve both Concurrent Template A and Concurrent Template B.'
+);
+
 mcp_feature( 57 );
