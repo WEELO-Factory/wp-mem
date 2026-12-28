@@ -4413,6 +4413,26 @@ function wp_mem_transfer_inspect_zip( $tmp_path, $include_contents = false ) {
 			$cursor = ( false === $slash ) ? '' : substr( $cursor, 0, $slash );
 		}
 
+		if ( null === $owner_page && null === $owner_record ) {
+			$linking_pages = array();
+			foreach ( $page_links_by_path as $page_path => $linked_targets ) {
+				if ( isset( $linked_targets[ $asset['path'] ] ) ) {
+					$linking_pages[] = $page_path;
+				}
+			}
+			$linking_records = array();
+			foreach ( $record_links_by_path as $rec_path => $linked_targets ) {
+				if ( isset( $linked_targets[ $asset['path'] ] ) ) {
+					$linking_records[] = $rec_path;
+				}
+			}
+			if ( 1 === count( $linking_pages ) && empty( $linking_records ) ) {
+				$owner_page = $linking_pages[0];
+			} elseif ( empty( $linking_pages ) && 1 === count( $linking_records ) ) {
+				$owner_record = $linking_records[0];
+			}
+		}
+
 		$asset['ownerPagePath']   = $owner_page;
 		$asset['ownerRecordPath'] = $owner_record;
 	}
@@ -4609,10 +4629,14 @@ function wp_mem_transfer_sideload_asset( $asset, $parent_id = 0 ) {
 			'size'     => strlen( $asset['bytes'] ),
 		);
 
-		$att_id = function_exists( 'wp_mem_media_with_private_upload' )
+		$parent_id     = max( 0, (int) $parent_id );
+		$uses_wpcom    = function_exists( 'wp_mem_media_uses_wpcom_uploads' ) && wp_mem_media_uses_wpcom_uploads();
+		$force_private = ( 0 === $parent_id && ! $uses_wpcom );
+		$att_id        = function_exists( 'wp_mem_media_with_private_upload' )
 			? wp_mem_media_with_private_upload(
 				$parent_id,
-				static fn() => media_handle_sideload( $file_array, $parent_id )
+				static fn() => media_handle_sideload( $file_array, $parent_id ),
+				$force_private
 			)
 			: media_handle_sideload( $file_array, $parent_id );
 		if ( is_wp_error( $att_id ) ) {
@@ -4880,13 +4904,15 @@ function wp_mem_transfer_rest_import( WP_REST_Request $request ) {
 			}
 
 			$new_id = wp_insert_post(
-				array(
-					'post_type'    => 'page',
-					'post_title'   => $page['title'],
-					'post_content' => '',
-					'post_status'  => $post_status,
-					'post_parent'  => $resolved_parent,
-					'post_author'  => get_current_user_id(),
+				wp_slash(
+					array(
+						'post_type'    => 'page',
+						'post_title'   => $page['title'],
+						'post_content' => '',
+						'post_status'  => $post_status,
+						'post_parent'  => $resolved_parent,
+						'post_author'  => get_current_user_id(),
+					)
 				),
 				true
 			);
@@ -4988,11 +5014,13 @@ function wp_mem_transfer_rest_import( WP_REST_Request $request ) {
 				continue;
 			}
 
-			$owner_id = $parent_id;
+			$owner_id = 0;
 			if ( null !== $asset['ownerPagePath'] && isset( $path_to_page_id[ $asset['ownerPagePath'] ] ) ) {
 				$owner_id = $path_to_page_id[ $asset['ownerPagePath'] ];
 			} elseif ( null !== $asset['ownerRecordPath'] && isset( $path_to_record_id[ $asset['ownerRecordPath'] ] ) ) {
 				$owner_id = $path_to_record_id[ $asset['ownerRecordPath'] ];
+			} elseif ( $parent_id > 0 && ( ! function_exists( 'wp_mem_media_is_public_document' ) || ! wp_mem_media_is_public_document( $parent_id ) ) ) {
+				$owner_id = $parent_id;
 			}
 
 			$uploaded = wp_mem_transfer_sideload_asset( $asset, $owner_id );
@@ -5142,9 +5170,11 @@ function wp_mem_transfer_rest_import( WP_REST_Request $request ) {
 			$page_id   = $path_to_page_id[ $page['path'] ];
 			$converted = wp_mem_transfer_markdown_to_blocks( $page['bodyMarkdown'], $make_rewriter( $page['path'] ) );
 			wp_update_post(
-				array(
-					'ID'           => $page_id,
-					'post_content' => $converted['blocks'],
+				wp_slash(
+					array(
+						'ID'           => $page_id,
+						'post_content' => $converted['blocks'],
+					)
 				)
 			);
 		}
@@ -5158,9 +5188,11 @@ function wp_mem_transfer_rest_import( WP_REST_Request $request ) {
 			$converted = wp_mem_transfer_markdown_to_blocks( $rp['bodyMarkdown'], $make_rewriter( $rp['path'] ) );
 			if ( '' !== $converted['blocks'] ) {
 				wp_update_post(
-					array(
-						'ID'           => $record_id,
-						'post_content' => $converted['blocks'],
+					wp_slash(
+						array(
+							'ID'           => $record_id,
+							'post_content' => $converted['blocks'],
+						)
 					)
 				);
 			}

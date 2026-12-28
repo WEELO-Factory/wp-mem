@@ -100,7 +100,14 @@ function runTransferPhp(snippet, payload = {}) {
         }
         function wp_parse_url($url, $component = -1) { return parse_url((string) $url, $component); }
         function size_format($bytes) { return (string) $bytes . ' B'; }
-        function wp_slash($value) { return $value; }
+        function wp_slash($value) {
+            if (is_array($value)) return array_map('wp_slash', $value);
+            return is_string($value) ? addslashes($value) : $value;
+        }
+        function wp_unslash($value) {
+            if (is_array($value)) return array_map('wp_unslash', $value);
+            return is_string($value) ? stripslashes($value) : $value;
+        }
         function wp_mem_entry_workspace_url() { return 'http://example.test/workspace/'; }
         function wp_tempnam($filename = '') { return tempnam(sys_get_temp_dir(), 'wpmem-u-'); }
         function wp_delete_file($file) { if (file_exists($file)) @unlink($file); }
@@ -119,12 +126,14 @@ function runTransferPhp(snippet, payload = {}) {
         }
         function wp_get_attachment_url($id) { return $GLOBALS['wp_mem_test_attachments'][$id]['url'] ?? ''; }
         function wp_insert_post($data, $wp_error = false) {
+            $data = wp_unslash($data);
             $id = ++$GLOBALS['wp_mem_test_next_id'];
             $data['ID'] = $id;
             $GLOBALS['wp_mem_test_posts'][$id] = new WP_Post($data);
             return $id;
         }
         function wp_update_post($data) {
+            $data = wp_unslash($data);
             $id = (int) ($data['ID'] ?? 0);
             if (!isset($GLOBALS['wp_mem_test_posts'][$id])) return 0;
             foreach ($data as $k => $v) {
@@ -136,7 +145,7 @@ function runTransferPhp(snippet, payload = {}) {
             if ($post instanceof WP_Post) return $post;
             return $GLOBALS['wp_mem_test_posts'][(int) $post] ?? null;
         }
-        function update_post_meta($id, $key, $value) { $GLOBALS['wp_mem_test_meta'][(int) $id][$key] = $value; return true; }
+        function update_post_meta($id, $key, $value) { $GLOBALS['wp_mem_test_meta'][(int) $id][$key] = wp_unslash($value); return true; }
         function get_post_meta($id, $key, $single = false) { return $GLOBALS['wp_mem_test_meta'][(int) $id][$key] ?? ''; }
         function delete_post_meta($id, $key) { unset($GLOBALS['wp_mem_test_meta'][(int) $id][$key]); return true; }
         function wp_check_invalid_utf8($s) { return (string) $s; }
@@ -1256,6 +1265,230 @@ test('#412 WordPress importer isolates identically named rows across databases, 
     // Explicit parentId pointing to a wp_mem_record or legacy record page is rejected with 403.
     assert.deepStrictEqual(out.recParentErr, ['wp_mem_invalid_parent', 403]);
     assert.deepStrictEqual(out.legacyParentErr, ['wp_mem_invalid_parent', 403]);
+});
+
+test('#70 (#558) WordPress ZIP importer infers single-referrer asset ownership, forces private storage for unowned assets, avoids public parent fallback, and fails closed when private storage is unavailable', () => {
+    const entries = [
+        { path: 'Notes.md', content: '# Notes\n\n![Secret](secret.png)\n' },
+        { path: 'PageA.md', content: '# Page A\n\n![Shared](shared.png)\n' },
+        { path: 'PageB.md', content: '# Page B\n\n![Shared](shared.png)\n' },
+        { path: 'Tasks.csv', content: 'Task,Status\nFix bug,Open\n' },
+        { path: 'Tasks/Fix bug.md', content: '# Fix bug\n\nStatus: Open\n\n![Shot](../bug.png)\n' },
+        { path: 'secret.png', base64: UNIT_PNG_B64 },
+        { path: 'shared.png', base64: UNIT_PNG_B64 },
+        { path: 'orphan.png', base64: UNIT_PNG_B64 },
+        { path: 'bug.png', base64: UNIT_PNG_B64 },
+    ];
+
+    const out = runTransferPhp(
+        `
+        $GLOBALS['wp_mem_test_private_calls'] = [];
+        $GLOBALS['wp_mem_test_wpcom_uploads'] = false;
+        $GLOBALS['wp_mem_test_fail_private'] = false;
+        function wp_mem_media_uses_wpcom_uploads(): bool {
+            return !empty($GLOBALS['wp_mem_test_wpcom_uploads']);
+        }
+        function wp_mem_media_upload_warning(): string {
+            return 'Anyone with the file URL can open it on a public site.';
+        }
+        function wp_mem_media_is_public_document($post): bool {
+            $p = get_post($post);
+            return ($p instanceof WP_Post) && $p->post_type === 'page' && $p->post_status === 'publish' && $p->post_password === '';
+        }
+        function wp_mem_media_with_private_upload(int $parent_id, callable $callback, bool $force_private = false) {
+            $is_nonpublic = $parent_id > 0 && !wp_mem_media_is_public_document($parent_id);
+            $needs_private = $force_private || ($is_nonpublic && !wp_mem_media_uses_wpcom_uploads());
+            $GLOBALS['wp_mem_test_private_calls'][] = [
+                'parent_id' => $parent_id,
+                'force_private' => $force_private,
+                'needs_private' => $needs_private,
+            ];
+            if ($needs_private && !empty($GLOBALS['wp_mem_test_fail_private'])) {
+                return new WP_Error('wp_mem_private_media_unconfigured', 'Private media unavailable.', ['status' => 503]);
+            }
+            $id = $callback();
+            if (!is_wp_error($id) && $needs_private && isset($GLOBALS['wp_mem_test_attachments'][$id])) {
+                $GLOBALS['wp_mem_test_attachments'][$id]['url'] = 'http://example.test/?wp_mem_media=' . $id;
+                $GLOBALS['wp_mem_test_attachments'][$id]['private'] = true;
+            }
+            return $id;
+        }
+
+        $zip = build_test_zip($payload['entries']);
+        try {
+            // 1. Self-hosted import with parentId = 0.
+            $req0 = new WP_REST_Request([], ['file' => ['name' => 'root-assets.zip', 'tmp_name' => $zip, 'error' => UPLOAD_ERR_OK]]);
+            $res0 = wp_mem_transfer_rest_import($req0);
+            $calls0 = $GLOBALS['wp_mem_test_private_calls'];
+            $atts0 = $GLOBALS['wp_mem_test_attachments'];
+
+            // 2. Self-hosted import under a PUBLIC parentId must never attach unowned assets to the public page.
+            $public_parent = wp_insert_post(wp_slash([
+                'post_type' => 'page',
+                'post_title' => 'Public Hub',
+                'post_status' => 'publish',
+                'post_author' => 1,
+            ]));
+            $GLOBALS['wp_mem_test_private_calls'] = [];
+            $GLOBALS['wp_mem_test_attachments'] = [];
+            $reqPub = new WP_REST_Request(['parentId' => $public_parent], ['file' => ['name' => 'root-assets.zip', 'tmp_name' => $zip, 'error' => UPLOAD_ERR_OK]]);
+            $resPub = wp_mem_transfer_rest_import($reqPub);
+            $callsPub = $GLOBALS['wp_mem_test_private_calls'];
+            $attsPub = $GLOBALS['wp_mem_test_attachments'];
+
+            // 3. Self-hosted import under a PRIVATE parentId attaches unowned assets to that private parent.
+            $private_parent = wp_insert_post(wp_slash([
+                'post_type' => 'page',
+                'post_title' => 'Private Hub',
+                'post_status' => 'private',
+                'post_author' => 1,
+            ]));
+            $GLOBALS['wp_mem_test_private_calls'] = [];
+            $GLOBALS['wp_mem_test_attachments'] = [];
+            $reqPriv = new WP_REST_Request(['parentId' => $private_parent], ['file' => ['name' => 'root-assets.zip', 'tmp_name' => $zip, 'error' => UPLOAD_ERR_OK]]);
+            $resPriv = wp_mem_transfer_rest_import($reqPriv);
+            $callsPriv = $GLOBALS['wp_mem_test_private_calls'];
+
+            // 4. Fail-closed when private media storage is unavailable.
+            $GLOBALS['wp_mem_test_fail_private'] = true;
+            $GLOBALS['wp_mem_test_private_calls'] = [];
+            $GLOBALS['wp_mem_test_attachments'] = [];
+            $resFail = wp_mem_transfer_rest_import($req0);
+            $attsFail = $GLOBALS['wp_mem_test_attachments'];
+
+            // 5. WordPress.com hosted mode does not force private storage and emits public_media_url warning.
+            $GLOBALS['wp_mem_test_fail_private'] = false;
+            $GLOBALS['wp_mem_test_wpcom_uploads'] = true;
+            $GLOBALS['wp_mem_test_private_calls'] = [];
+            $GLOBALS['wp_mem_test_attachments'] = [];
+            $resWpcom = wp_mem_transfer_rest_import($req0);
+            $callsWpcom = $GLOBALS['wp_mem_test_private_calls'];
+
+            $record_ids = [];
+            foreach ($GLOBALS['wp_mem_test_posts'] as $pid => $p) {
+                if ($p->post_type === 'wp_mem_record' && $p->post_title === 'Fix bug') {
+                    $record_ids[] = $pid;
+                }
+            }
+
+            echo json_encode([
+                'res0' => $res0,
+                'calls0' => $calls0,
+                'atts0' => $atts0,
+                'publicParent' => $public_parent,
+                'resPub' => $resPub,
+                'callsPub' => $callsPub,
+                'attsPub' => $attsPub,
+                'privateParent' => $private_parent,
+                'resPriv' => $resPriv,
+                'callsPriv' => $callsPriv,
+                'resFail' => $resFail,
+                'attsFail' => $attsFail,
+                'resWpcom' => $resWpcom,
+                'callsWpcom' => $callsWpcom,
+                'firstRecordId' => $record_ids[0] ?? 0,
+            ]);
+        } finally {
+            if (file_exists($zip)) unlink($zip);
+        }
+        `,
+        { entries },
+    );
+
+    const pages0 = Object.fromEntries(out.res0.pages.map((p) => [p.path, p.id]));
+    const assets0 = Object.fromEntries(out.res0.assets.map((a) => [a.path, a]));
+    assert.equal(out.res0.assets.length, 4);
+    assert.equal(out.atts0[assets0['secret.png'].id].parent, pages0['Notes.md']);
+    assert.equal(out.atts0[assets0['bug.png'].id].parent, out.firstRecordId);
+    assert.equal(out.atts0[assets0['shared.png'].id].parent, 0);
+    assert.equal(out.atts0[assets0['orphan.png'].id].parent, 0);
+    for (const asset of out.res0.assets) {
+        assert.match(asset.url, /\?wp_mem_media=\d+$/, `${asset.path} must use protected URL`);
+        assert.ok(!asset.url.includes('/wp-content/uploads/'), `${asset.path} must never use public uploads URL`);
+    }
+    assert.equal(out.calls0.every((c) => c.needs_private === true), true);
+    assert.equal(out.calls0.filter((c) => c.parent_id === 0 && c.force_private === true).length, 2);
+
+    // Public parentId must not receive unowned assets; all 4 remain private.
+    assert.equal(out.resPub.assets.length, 4);
+    assert.equal(out.callsPub.every((c) => c.needs_private === true), true);
+    assert.equal(out.callsPub.some((c) => c.parent_id === out.publicParent), false);
+    for (const asset of out.resPub.assets) {
+        assert.match(asset.url, /\?wp_mem_media=\d+$/);
+    }
+
+    // Private parentId owns the unreferenced/multi-referenced assets and keeps all 4 private.
+    assert.equal(out.callsPriv.filter((c) => c.parent_id === out.privateParent).length, 2);
+    assert.equal(out.callsPriv.every((c) => c.needs_private === true), true);
+
+    // Fail-closed when private storage is unavailable: zero attachments created, warnings reported.
+    assert.equal(out.resFail.assets.length, 0);
+    assert.deepStrictEqual(out.attsFail, []);
+    assert.equal(out.resFail.warnings.filter((w) => w.code === 'asset_upload_failed').length, 4);
+
+    // WordPress.com hosted mode keeps force_private false and warns once.
+    assert.equal(out.callsWpcom.every((c) => c.force_private === false && c.needs_private === false), true);
+    assert.equal(out.resWpcom.warnings.filter((w) => w.code === 'public_media_url').length, 1);
+});
+
+test('#70 (#566) WordPress ZIP importer slashes titles and content so backslashes survive wp_insert_post and wp_update_post', () => {
+    const entries = [
+        {
+            path: 'Windows Path.md',
+            content: [
+                '# C:\\notes',
+                '',
+                'Directory is C:\\notes and UNC is \\\\server\\share.',
+                '',
+                'Inline code: `C:\\notes\\readme.md`',
+                '',
+                '- [ ] Verify C:\\notes\\draft',
+            ].join('\n'),
+        },
+        {
+            path: 'Tasks.csv',
+            content: 'Task,Status\nInspect C:\\notes,Open\n',
+        },
+        {
+            path: 'Tasks/Inspect Cnotes.md',
+            content: '# Inspect C:\\notes\n\nStatus: Open\n\nOpen C:\\notes\\row-file.txt next.\n',
+        },
+    ];
+
+    const out = runTransferPhp(
+        `
+        $zip = build_test_zip($payload['entries']);
+        try {
+            $req = new WP_REST_Request([], ['file' => ['name' => 'backslashes.zip', 'tmp_name' => $zip, 'error' => UPLOAD_ERR_OK]]);
+            $imported = wp_mem_transfer_rest_import($req);
+            $posts = [];
+            foreach ($GLOBALS['wp_mem_test_posts'] as $id => $post) {
+                $posts[$id] = [
+                    'type' => $post->post_type,
+                    'title' => $post->post_title,
+                    'content' => $post->post_content,
+                ];
+            }
+            echo json_encode(['imported' => $imported, 'posts' => $posts]);
+        } finally {
+            if (file_exists($zip)) unlink($zip);
+        }
+        `,
+        { entries },
+    );
+
+    const page = out.imported.pages.find((p) => p.path === 'Windows Path.md');
+    assert.ok(page, 'ZIP page must be created');
+    const savedPage = out.posts[page.id];
+    assert.equal(savedPage.title, 'C:\\notes');
+    assert.ok(savedPage.content.includes('Directory is C:\\notes'), 'Paragraph backslash must survive wp_update_post');
+    assert.ok(savedPage.content.includes('<code>C:\\notes\\readme.md</code>'), 'Inline code backslashes must survive');
+    assert.ok(savedPage.content.includes('\\u005cnotes\\u005cdraft'), 'Checklist block JSON unicode backslash escape must survive');
+
+    const record = Object.values(out.posts).find((p) => p.type === 'wp_mem_record');
+    assert.ok(record, 'ZIP database record must be created');
+    assert.equal(record.title, 'Inspect C:\\notes');
+    assert.ok(record.content.includes('C:\\notes\\row-file.txt'), 'Record companion Markdown backslashes must survive');
 });
 
 // #71 – Markdown and plain-text file import
