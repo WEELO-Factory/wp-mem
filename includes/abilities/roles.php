@@ -1,7 +1,7 @@
 <?php
 /**
  * WordPress.com MCP abilities for workspace roles, effective capabilities,
- * member role changes, and last-owner protection (#356).
+ * member role changes, and last-owner protection.
  *
  * @package wp-mem
  */

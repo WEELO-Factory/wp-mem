@@ -1,7 +1,7 @@
 <?php
 /**
  * WordPress.com MCP abilities for reliable workspace sign-in and account
- * recovery (#348).
+ * recovery.
  *
  * Exposes only safe local sign-in and recovery destinations and core
  * WordPress password reset email dispatch. Never exposes passwords, reset

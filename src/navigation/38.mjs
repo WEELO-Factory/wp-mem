@@ -262,7 +262,7 @@ export function buildWikiIndex({ viewerId, rootPageId, pages = [], section = 'al
 }
 
 /**
- * Add, rename, or remove a custom section on a single wiki handbook without affecting other handbooks (#498).
+ * Add, rename, or remove a custom section on a single wiki handbook without affecting other handbooks.
  *
  * @param {object} [input]
  * @param {string} [input.actorId]
@@ -386,7 +386,7 @@ export function manageWikiSections({ actorId, rootPageId, action, label = '', se
 }
 
 /**
- * Assign, change, or clear a page's section independently of review status, authorship, parent, or publish state (#498).
+ * Assign, change, or clear a page's section independently of review status, authorship, parent, or publish state.
  *
  * @param {object} [input]
  * @param {string} [input.actorId]
@@ -439,7 +439,7 @@ export function setWikiPageSection({ actorId, pageId, section = '', pages = [] }
 }
 
 /**
- * Move a page to a new parent, clearing its section if the destination wiki has different sections (#498).
+ * Move a page to a new parent, clearing its section if the destination wiki has different sections.
  *
  * @param {object} [input]
  * @param {string} [input.pageId]
@@ -661,7 +661,7 @@ export function queryWikiInventory({
         };
     }
 
-    // Identify all wiki home boundaries so outer inventories never enter another wiki's subtree (#492).
+    // Identify all wiki home boundaries so outer inventories never enter another wiki's subtree.
     const wikiHomeIds = new Set();
     for (const candidate of pages) {
         if (candidate && (candidate.isWikiHome || candidate.id === rootPageId)) {

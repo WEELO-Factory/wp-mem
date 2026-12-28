@@ -1,6 +1,6 @@
 <?php
 /**
- * Shared declarative definitions loaded from includes/workspace-manifest.json (#471).
+ * Shared declarative definitions loaded from includes/workspace-manifest.json.
  *
  * Single source of truth consumed by PHP and bundled into JS by esbuild so
  * platform modifier keys, route patterns, layout selection rules, and help
@@ -383,5 +383,163 @@ if ( ! function_exists( 'wp_mem_shared_build_help_topics' ) ) {
 		}
 
 		return $topics;
+	}
+}
+
+if ( ! function_exists( 'wp_mem_normalize_filesystem_path' ) ) {
+	/**
+	 * Normalize a filesystem path, resolving symlinks on the deepest existing ancestor
+	 * so macOS (/var -> /private/var) and Linux comparisons agree reliably.
+	 *
+	 * @param string $path Candidate path.
+	 * @return string Normalized forward-slash path (empty string on invalid input).
+	 */
+	function wp_mem_normalize_filesystem_path( string $path ): string {
+		$path = trim( $path );
+		if ( '' === $path || false !== strpos( $path, "\0" ) ) {
+			return '';
+		}
+		$replaced = str_replace( '\\', '/', $path );
+		$real     = @realpath( $path ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- open_basedir may warn on paths outside allowed directories; false return is handled.
+		if ( false !== $real ) {
+			return rtrim( str_replace( '\\', '/', $real ), '/' ) ?: '/';
+		}
+
+		// Resolve deepest existing ancestor when the leaf directory does not exist yet.
+		$trimmed  = rtrim( $replaced, '/' );
+		$segments = array();
+		$current  = $trimmed;
+		while ( '' !== $current && '/' !== $current && ! preg_match( '/^[A-Za-z]:$/', $current ) ) {
+			$parent = dirname( $current );
+			if ( $parent === $current ) {
+				break;
+			}
+			array_unshift( $segments, basename( $current ) );
+			$current       = $parent;
+			$ancestor_real = @realpath( $current ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- open_basedir may warn when probing ancestor directories; false return is handled.
+			if ( false !== $ancestor_real ) {
+				$base = rtrim( str_replace( '\\', '/', $ancestor_real ), '/' );
+				return $base . '/' . implode( '/', $segments );
+			}
+		}
+
+		return '' !== $trimmed ? $trimmed : '/';
+	}
+}
+
+if ( ! function_exists( 'wp_mem_is_outside_webroot' ) ) {
+	/**
+	 * Determine whether a candidate path lies strictly outside all web-accessible roots.
+	 *
+	 * Rejects empty, relative, null-byte, `..` traversal, and symlink candidate paths.
+	 * Resolves remaining paths (including non-existent leaves under a symlinked root)
+	 * before comparing against DOCUMENT_ROOT, ABSPATH, WP_CONTENT_DIR, and uploads.
+	 *
+	 * Pure-testable when $roots is supplied explicitly.
+	 *
+	 * @param string        $path  Candidate directory or file path.
+	 * @param string[]|null $roots Optional explicit webroot list (for unit tests).
+	 * @return bool
+	 */
+	function wp_mem_is_outside_webroot( string $path, ?array $roots = null ): bool {
+		if ( '' === trim( $path ) || false !== strpos( $path, "\0" ) ) {
+			return false;
+		}
+
+		$replaced      = str_replace( '\\', '/', $path );
+		$unix_absolute = isset( $replaced[0] ) && '/' === $replaced[0];
+		$win_absolute  = (bool) preg_match( '/^[A-Za-z]:\//', $replaced );
+		if ( ! $unix_absolute && ! $win_absolute ) {
+			return false;
+		}
+
+		$raw_segments = explode( '/', $replaced );
+		if ( in_array( '..', $raw_segments, true ) ) {
+			return false;
+		}
+		if ( is_link( $path ) ) {
+			return false;
+		}
+
+		$norm = wp_mem_normalize_filesystem_path( $path );
+		if ( '' === $norm || '/' === $norm ) {
+			return false;
+		}
+		$norm_with_slash = rtrim( $norm, '/' ) . '/';
+
+		if ( null === $roots ) {
+			$roots = array();
+			if ( defined( 'ABSPATH' ) && is_string( ABSPATH ) && '' !== ABSPATH ) {
+				$roots[] = ABSPATH;
+			}
+			if ( defined( 'WP_CONTENT_DIR' ) && is_string( WP_CONTENT_DIR ) && '' !== WP_CONTENT_DIR ) {
+				$roots[] = WP_CONTENT_DIR;
+			}
+			if ( function_exists( 'wp_get_upload_dir' ) ) {
+				$uploads = wp_get_upload_dir();
+				if ( is_array( $uploads ) && ! empty( $uploads['basedir'] ) ) {
+					$roots[] = (string) $uploads['basedir'];
+				}
+			} elseif ( function_exists( 'wp_upload_dir' ) ) {
+				$uploads = wp_upload_dir();
+				if ( is_array( $uploads ) && ! empty( $uploads['basedir'] ) ) {
+					$roots[] = (string) $uploads['basedir'];
+				}
+			}
+			if ( ! empty( $_SERVER['DOCUMENT_ROOT'] ) && is_string( $_SERVER['DOCUMENT_ROOT'] ) ) {
+				// phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized, WordPress.Security.ValidatedSanitizedInput.MissingUnslash -- Server filesystem path normalized by wp_mem_normalize_filesystem_path(); wp_unslash() would strip Windows backslashes.
+				$roots[] = $_SERVER['DOCUMENT_ROOT'];
+			}
+		}
+
+		foreach ( $roots as $root ) {
+			if ( ! is_string( $root ) || '' === trim( $root ) ) {
+				continue;
+			}
+			$norm_root = wp_mem_normalize_filesystem_path( $root );
+			if ( '' === $norm_root || '/' === $norm_root ) {
+				continue;
+			}
+			$root_prefix = rtrim( $norm_root, '/' ) . '/';
+			if ( $norm === $norm_root || str_starts_with( $norm_with_slash, $root_prefix ) ) {
+				return false;
+			}
+		}
+
+		return true;
+	}
+}
+
+if ( ! function_exists( 'wp_mem_neutralize_csv_cell' ) ) {
+	/**
+	 * Neutralize spreadsheet formula injection in a CSV cell value.
+	 *
+	 * Prefixes a leading apostrophe when a non-numeric string starts with
+	 * `=`, `+`, `-`, `@`, tab, or carriage return so spreadsheet apps treat
+	 * the cell as text. Integers, floats, booleans, null, and numeric strings
+	 * are returned unchanged.
+	 *
+	 * @param mixed $value Raw cell value.
+	 * @return mixed Neutralized value.
+	 */
+	function wp_mem_neutralize_csv_cell( $value ) {
+		if ( null === $value || is_bool( $value ) || is_int( $value ) || is_float( $value ) ) {
+			return $value;
+		}
+		if ( ! is_scalar( $value ) ) {
+			return $value;
+		}
+
+		$str = (string) $value;
+		if ( '' === $str || is_numeric( $str ) ) {
+			return $str;
+		}
+
+		$first = $str[0];
+		if ( '=' === $first || '+' === $first || '-' === $first || '@' === $first || "\t" === $first || "\r" === $first ) {
+			return "'" . $str;
+		}
+
+		return $str;
 	}
 }

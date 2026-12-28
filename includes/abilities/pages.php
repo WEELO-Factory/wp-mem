@@ -120,23 +120,7 @@ function wp_mem_mcp_pages_direct_children( int $parent_id ): array {
  */
 function wp_mem_mcp_pages_can_read_document( int $document_id ) {
 	$post = wp_mem_document_get_page( $document_id );
-	if ( null === $post ) {
-		return new WP_Error(
-			'wp_mem_document_unavailable',
-			__( 'This page is not available.', 'wp-mem' ),
-			array( 'status' => 403 )
-		);
-	}
-
-	if ( wp_mem_document_is_password_locked( $post ) ) {
-		return new WP_Error(
-			'wp_mem_document_protected',
-			__( 'This page is password protected.', 'wp-mem' ),
-			array( 'status' => 403 )
-		);
-	}
-
-	if ( ! wp_mem_document_can_read( $post ) ) {
+	if ( null === $post || ! wp_mem_document_can_read( $post ) ) {
 		return new WP_Error(
 			'wp_mem_document_unavailable',
 			__( 'This page is not available.', 'wp-mem' ),
@@ -1112,7 +1096,7 @@ function wp_mem_mcp_pages_can_get_backlinks( array $input ) {
 	$page_id = isset( $input['pageId'] ) ? (int) $input['pageId'] : 0;
 	$post    = wp_mem_document_get_page( $page_id );
 
-	if ( null === $post || 'page' !== $post->post_type || wp_mem_mcp_pages_is_record( $page_id )
+	if ( null === $post || ! in_array( $post->post_type, array( 'page', 'post' ), true ) || wp_mem_mcp_pages_is_record( $page_id )
 		|| ! wp_mem_document_can_read( $post )
 		|| ! function_exists( 'wp_mem_feature_26_user_can_view_page' )
 		|| ! wp_mem_feature_26_user_can_view_page( $post, get_current_user_id() ) ) {
@@ -1170,7 +1154,7 @@ function wp_mem_mcp_pages_can_get_block_link( array $input ) {
 	$page_id = isset( $input['pageId'] ) ? (int) $input['pageId'] : 0;
 	$post    = wp_mem_document_get_page( $page_id );
 
-	if ( null === $post || 'page' !== $post->post_type || wp_mem_mcp_pages_is_record( $page_id )
+	if ( null === $post || ! in_array( $post->post_type, array( 'page', 'post' ), true ) || wp_mem_mcp_pages_is_record( $page_id )
 		|| ! wp_mem_document_can_read( $post )
 		|| ! function_exists( 'wp_mem_feature_27_user_can_view_page' )
 		|| ! wp_mem_feature_27_user_can_view_page( $post, get_current_user_id() ) ) {
@@ -1315,7 +1299,7 @@ function wp_mem_mcp_pages_can_resolve_block_link( array $input ) {
 	}
 
 	$post = wp_mem_document_get_page( $page_id );
-	if ( null === $post || 'page' !== $post->post_type || wp_mem_mcp_pages_is_record( $page_id )
+	if ( null === $post || ! in_array( $post->post_type, array( 'page', 'post' ), true ) || wp_mem_mcp_pages_is_record( $page_id )
 		|| ! wp_mem_document_can_read( $post )
 		|| ! wp_mem_feature_27_user_can_view_page( $post, get_current_user_id() ) ) {
 		return new WP_Error(

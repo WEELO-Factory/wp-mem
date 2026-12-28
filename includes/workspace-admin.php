@@ -1,6 +1,6 @@
 <?php
 /**
- * Workspace administration: site defaults and safe member management (#352).
+ * Workspace administration: site defaults and safe member management.
  *
  * Builds on WordPress core Settings, Users, capabilities and the existing
  * wp-mem default dashboard setting. Role transitions belong to #356,
@@ -422,73 +422,6 @@ function wp_mem_admin_validate_settings_update( array $input, array $context ): 
 		'ok'      => true,
 		'siteId'  => $site_id,
 		'changes' => $changes,
-	);
-}
-
-/**
- * Resolve effective login opening mode with user-override precedence and site isolation.
- *
- * Pure model matching wp_mem_switch_get_mode() and per-site option isolation.
- *
- * @param array $state {
- *     @type int   $siteId        Current site ID.
- *     @type int   $userId        Current user ID.
- *     @type array $siteDefaults  Map of siteId => 'workspace'|'native'.
- *     @type array $userOverrides Map of siteId => [ userId => 'workspace'|'native' ].
- * }
- * @return string 'workspace' or 'native'.
- */
-function wp_mem_admin_resolve_opening_mode( array $state ): string {
-	$site_id   = isset( $state['siteId'] ) ? (int) $state['siteId'] : 0;
-	$user_id   = isset( $state['userId'] ) ? (int) $state['userId'] : 0;
-	$overrides = isset( $state['userOverrides'] ) && is_array( $state['userOverrides'] ) ? $state['userOverrides'] : array();
-	$defaults  = isset( $state['siteDefaults'] ) && is_array( $state['siteDefaults'] ) ? $state['siteDefaults'] : array();
-
-	if ( $site_id > 0 && $user_id > 0 ) {
-		$site_overrides = $overrides[ $site_id ] ?? ( $overrides[ (string) $site_id ] ?? null );
-		if ( is_array( $site_overrides ) ) {
-			$override = $site_overrides[ $user_id ] ?? ( $site_overrides[ (string) $user_id ] ?? null );
-			if ( 'workspace' === $override || 'native' === $override ) {
-				return $override;
-			}
-		}
-	}
-
-	if ( $site_id > 0 ) {
-		$site_default = $defaults[ $site_id ] ?? ( $defaults[ (string) $site_id ] ?? null );
-		if ( 'workspace' === $site_default || 'native' === $site_default ) {
-			return $site_default;
-		}
-	}
-
-	return 'workspace';
-}
-
-/**
- * Model saving the site default opening mode for a site without modifying any
- * user's explicit personal opening override (including the saving owner's).
- *
- * Pure helper shared by unit tests to verify parity between Settings → wp-mem
- * and Workspace Administration.
- *
- * @param array  $state       { siteDefaults: array, userOverrides: array }
- * @param int    $site_id     Target site ID.
- * @param int    $actor_id    Saving administrator user ID.
- * @param string $new_default New site default ('workspace' or 'native').
- * @return array{siteDefaults:array,userOverrides:array}
- */
-function wp_mem_admin_apply_site_default( array $state, int $site_id, int $actor_id, string $new_default ): array {
-	$defaults  = isset( $state['siteDefaults'] ) && is_array( $state['siteDefaults'] ) ? $state['siteDefaults'] : array();
-	$overrides = isset( $state['userOverrides'] ) && is_array( $state['userOverrides'] ) ? $state['userOverrides'] : array();
-
-	if ( $site_id > 0 && in_array( $new_default, array( 'workspace', 'native' ), true ) ) {
-		$defaults[ $site_id ] = $new_default;
-	}
-
-	// Explicitly preserve all user overrides on every site (including $actor_id).
-	return array(
-		'siteDefaults'  => $defaults,
-		'userOverrides' => $overrides,
 	);
 }
 

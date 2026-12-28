@@ -1,6 +1,6 @@
 <?php
 /**
- * Per-account signed-in device inspection and individual session revocation (#350).
+ * Per-account signed-in device inspection and individual session revocation.
  *
  * Builds on WordPress core's WP_Session_Tokens and session_tokens user meta.
  * Loads safely in isolation under CLI unit tests without WordPress bootstrapped.

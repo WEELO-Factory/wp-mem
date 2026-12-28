@@ -1,7 +1,7 @@
 <?php
 /**
  * Reliable workspace sign-in, safe local redirect handling, invitation context
- * preservation, and core account recovery hooks (#348).
+ * preservation, and core account recovery hooks.
  *
  * Builds directly on WordPress core wp-login.php, username/email authentication,
  * lost-password email delivery, and reset key validation.

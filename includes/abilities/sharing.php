@@ -92,7 +92,7 @@ function wp_mem_mcp_sharing_access_schema(): array {
 
 /**
  * Shared JSON Schema for per-record sharing mutation actions derived from the
- * same write-time resharing policy (#355).
+ * same write-time resharing policy.
  *
  * @param bool $with_update Whether to include grant update fields (canUpdate, allowedLevels).
  * @return array<string, mixed>
@@ -654,7 +654,7 @@ function wp_mem_mcp_sharing_save_sync( array $input ) {
 	return $response->is_error() ? $response->as_error() : $response->get_data();
 }
 
-// 1. Inspect page or database sharing state, effective access level, access matrix, controls, presence, links, invites, and grants.
+// Inspect page or database sharing state, effective access level, access matrix, controls, presence, links, invites, and grants.
 wp_mem_mcp_register(
 	'get-page-sharing',
 	array( 59, 60, 61, 62, 353, 355, 357 ),
@@ -715,7 +715,7 @@ wp_mem_mcp_register(
 	)
 );
 
-// 2. List pages currently shared with the authenticated user.
+// List pages currently shared with the authenticated user.
 wp_mem_mcp_register(
 	'list-shared-pages',
 	array( 59, 60, 357 ),
@@ -740,7 +740,7 @@ wp_mem_mcp_register(
 	)
 );
 
-// 3. Create a revocable, permission-aware share link for one page.
+// Create a revocable, permission-aware share link for one page.
 wp_mem_mcp_register(
 	'create-share-link',
 	array( 59, 355 ),
@@ -777,7 +777,7 @@ wp_mem_mcp_register(
 	)
 );
 
-// 4. Revoke an existing share link and any grants redeemed from it.
+// Revoke an existing share link and any grants redeemed from it.
 wp_mem_mcp_register(
 	'revoke-share-link',
 	array( 59, 355 ),
@@ -798,7 +798,7 @@ wp_mem_mcp_register(
 	)
 );
 
-// 5. Invite an outside collaborator to a page or database (triggers email alert under #69).
+// Invite an outside collaborator to a page or database (triggers email alert under #69).
 wp_mem_mcp_register(
 	'create-page-invite',
 	array( 60, 69, 355, 357 ),
@@ -837,7 +837,7 @@ wp_mem_mcp_register(
 	)
 );
 
-// 6. Revoke a collaborator invitation and any grant redeemed from it.
+// Revoke a collaborator invitation and any grant redeemed from it.
 wp_mem_mcp_register(
 	'revoke-page-invite',
 	array( 60, 355, 357 ),
@@ -858,7 +858,7 @@ wp_mem_mcp_register(
 	)
 );
 
-// 6b. Inspect a single page or database invitation's lifecycle and guest onboarding state (#357).
+// 6b. Inspect a single page or database invitation's lifecycle and guest onboarding state.
 wp_mem_mcp_register(
 	'inspect-page-invite',
 	array( 357 ),
@@ -930,7 +930,7 @@ wp_mem_mcp_register(
 	)
 );
 
-// 7. Directly grant or update object-scoped access for an existing site user.
+// Directly grant or update object-scoped access for an existing site user.
 wp_mem_mcp_register(
 	'grant-page-access',
 	array( 60, 353, 355 ),
@@ -962,7 +962,7 @@ wp_mem_mcp_register(
 	)
 );
 
-// 8. Change the access level of an existing page-scoped grant.
+// Change the access level of an existing page-scoped grant.
 wp_mem_mcp_register(
 	'update-page-grant',
 	array( 60, 353, 355 ),
@@ -987,7 +987,7 @@ wp_mem_mcp_register(
 	)
 );
 
-// 9. Revoke an existing page-scoped grant.
+// Revoke an existing page-scoped grant.
 wp_mem_mcp_register(
 	'revoke-page-grant',
 	array( 60, 353, 355 ),
@@ -1007,7 +1007,7 @@ wp_mem_mcp_register(
 	)
 );
 
-// 10. Redeem a share link or email-bound collaborator invitation token.
+// Redeem a share link or email-bound collaborator invitation token.
 wp_mem_mcp_register(
 	'redeem-share-token',
 	array( 59, 60, 357 ),
@@ -1036,7 +1036,7 @@ wp_mem_mcp_register(
 	)
 );
 
-// 11. Read the current live collaborative text snapshot for a page.
+// Read the current live collaborative text snapshot for a page.
 wp_mem_mcp_register(
 	'get-live-session',
 	array( 61 ),
@@ -1054,7 +1054,7 @@ wp_mem_mcp_register(
 	wp_mem_mcp_sharing_live_output_properties()
 );
 
-// 12. Apply versioned, idempotent plain-text block changes in a live session.
+// Apply versioned, idempotent plain-text block changes in a live session.
 wp_mem_mcp_register(
 	'apply-live-edits',
 	array( 61 ),
@@ -1095,7 +1095,7 @@ wp_mem_mcp_register(
 	wp_mem_mcp_sharing_live_output_properties()
 );
 
-// 13. Read active editor presence roster for a page.
+// Read active editor presence roster for a page.
 wp_mem_mcp_register(
 	'get-page-presence',
 	array( 62 ),
@@ -1121,7 +1121,7 @@ wp_mem_mcp_register(
 	)
 );
 
-// 14. Send an editor presence heartbeat with bounded session and cursor metadata.
+// Send an editor presence heartbeat with bounded session and cursor metadata.
 wp_mem_mcp_register(
 	'heartbeat-page-presence',
 	array( 62 ),
@@ -1167,7 +1167,7 @@ wp_mem_mcp_register(
 	)
 );
 
-// 15. Leave an active editor presence session on a page.
+// Leave an active editor presence session on a page.
 wp_mem_mcp_register(
 	'leave-page-presence',
 	array( 62 ),
@@ -1188,7 +1188,7 @@ wp_mem_mcp_register(
 	)
 );
 
-// 16. Read the authoritative collaborative revision sync snapshot for a page.
+// Read the authoritative collaborative revision sync snapshot for a page.
 wp_mem_mcp_register(
 	'get-page-sync',
 	array( 61 ),
@@ -1214,7 +1214,7 @@ wp_mem_mcp_register(
 	)
 );
 
-// 17. Save a revision-checked collaborative page update with conflict detection.
+// Save a revision-checked collaborative page update with conflict detection.
 wp_mem_mcp_register(
 	'save-page-sync',
 	array( 61 ),

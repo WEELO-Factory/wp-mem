@@ -134,7 +134,7 @@ export function wikiSectionLabelForPage(title) {
 }
 
 /**
- * Resolve visible sidebar wiki shortcuts from server-filtered readable wiki homes (#496).
+ * Resolve visible sidebar wiki shortcuts from server-filtered readable wiki homes.
  *
  * - Omits empty/unconfigured destinations when no readable homes exist.
  * - Deduplicates destinations by route target (`wiki` or `read:<id>`).
@@ -214,7 +214,7 @@ export function wikiShortcutFocusTarget(nav, key) {
 }
 
 /**
- * Build deduplicated command-palette entries for readable wiki handbooks (#496).
+ * Build deduplicated command-palette entries for readable wiki handbooks.
  *
  * Returns an empty list when no readable handbooks exist so the command palette
  * never directs readers to an empty setup screen.
@@ -327,7 +327,7 @@ export function canConfigureWikiRoot(config) {
 }
 
 /**
- * Determine whether the signed-in workspace user can manage custom sections for the current handbook (#498).
+ * Determine whether the signed-in workspace user can manage custom sections for the current handbook.
  *
  * @param {{ canManageSections?: boolean, rootPageId?: number }|null|undefined} index
  * @returns {boolean}
