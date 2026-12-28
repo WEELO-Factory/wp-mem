@@ -120,23 +120,7 @@ function wp_mem_mcp_pages_direct_children( int $parent_id ): array {
  */
 function wp_mem_mcp_pages_can_read_document( int $document_id ) {
 	$post = wp_mem_document_get_page( $document_id );
-	if ( null === $post ) {
-		return new WP_Error(
-			'wp_mem_document_unavailable',
-			__( 'This page is not available.', 'wp-mem' ),
-			array( 'status' => 403 )
-		);
-	}
-
-	if ( wp_mem_document_is_password_locked( $post ) ) {
-		return new WP_Error(
-			'wp_mem_document_protected',
-			__( 'This page is password protected.', 'wp-mem' ),
-			array( 'status' => 403 )
-		);
-	}
-
-	if ( ! wp_mem_document_can_read( $post ) ) {
+	if ( null === $post || ! wp_mem_document_can_read( $post ) ) {
 		return new WP_Error(
 			'wp_mem_document_unavailable',
 			__( 'This page is not available.', 'wp-mem' ),

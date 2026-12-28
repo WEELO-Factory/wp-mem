@@ -12,7 +12,10 @@ if ( ! defined( 'ABSPATH' ) ) {
 require_once __DIR__ . '/page-owner.php';
 
 // Never expose arbitrary post types, revisions, or attachments as workspace documents.
-const WP_MEM_DOCUMENT_TYPES = array( 'page', 'post', 'wp_mem_record' );
+const WP_MEM_DOCUMENT_TYPES             = array( 'page', 'post', 'wp_mem_record' );
+const WP_MEM_DOCUMENT_CHILD_BATCH_SIZE  = 250;
+const WP_MEM_DOCUMENT_CHILD_MAX_BATCHES = 40;
+const WP_MEM_DOCUMENT_ALSO_LINKED_LIMIT = 20;
 
 if ( function_exists( 'add_action' ) ) {
 	add_action( 'rest_api_init', 'wp_mem_document_register_routes' );
@@ -1010,38 +1013,94 @@ function wp_mem_document_get_ancestors( $post ) {
 }
 
 /**
+ * Iterate direct child pages of a parent in stable, bounded batches (#580).
+ *
+ * Uses deterministic ordering (`menu_order`, `title`, `ID`) and bounded page
+ * sizes so permission filtering or large folders never silently truncate
+ * later readable pages while keeping per-query work bounded.
+ *
+ * @param int $parent_id   Parent page ID (must be > 0).
+ * @param int $batch_size  Maximum rows fetched per query batch (1–250).
+ * @param int $max_batches Hard upper bound on query batches.
+ * @return Generator<int, WP_Post>
+ */
+function wp_mem_document_iter_child_pages(
+	$parent_id,
+	$batch_size = WP_MEM_DOCUMENT_CHILD_BATCH_SIZE,
+	$max_batches = WP_MEM_DOCUMENT_CHILD_MAX_BATCHES
+) {
+	$parent_id   = absint( $parent_id );
+	$batch_size  = max( 1, min( WP_MEM_DOCUMENT_CHILD_BATCH_SIZE, (int) $batch_size ) );
+	$max_batches = max( 1, (int) $max_batches );
+	if ( $parent_id <= 0 ) {
+		return;
+	}
+
+	$args = array(
+		'post_type'              => 'page',
+		'post_parent'            => $parent_id,
+		'post_status'            => array( 'publish', 'private', 'draft', 'pending', 'future' ),
+		'posts_per_page'         => $batch_size,
+		'paged'                  => 1,
+		'orderby'                => array(
+			'menu_order' => 'ASC',
+			'title'      => 'ASC',
+			'ID'         => 'ASC',
+		),
+		'no_found_rows'          => true,
+		'update_post_meta_cache' => true,
+		'update_post_term_cache' => false,
+		'suppress_filters'       => false,
+	);
+
+	for ( $batch = 1; $batch <= $max_batches; $batch++ ) {
+		$args['paged'] = $batch;
+		$posts         = get_posts( $args );
+		if ( ! is_array( $posts ) || empty( $posts ) ) {
+			return;
+		}
+		foreach ( $posts as $candidate ) {
+			yield $candidate;
+		}
+		if ( count( $posts ) < $batch_size ) {
+			return;
+		}
+	}
+}
+
+/**
  * Build permission-filtered direct child subpages for a page.
  *
  * @param WP_Post $post Page post object.
  * @return array<int, array{id: int, title: string, status: string}>
  */
 function wp_mem_document_get_children( $post ) {
-	if ( 'page' !== $post->post_type ) {
+	if ( ! ( $post instanceof WP_Post ) || 'page' !== $post->post_type ) {
 		return array();
 	}
-	$query = new WP_Query(
-		array(
-			'post_type'              => 'page',
-			'post_parent'            => (int) $post->ID,
-			'post_status'            => array( 'publish', 'private', 'draft', 'pending', 'future' ),
-			'posts_per_page'         => 50,
-			'orderby'                => array(
-				'menu_order' => 'ASC',
-				'title'      => 'ASC',
-			),
-			'no_found_rows'          => true,
-			'update_post_meta_cache' => false,
-			'update_post_term_cache' => false,
-		)
-	);
+	if ( function_exists( 'wp_mem_tree_is_record' ) && wp_mem_tree_is_record( (int) $post->ID ) ) {
+		return array();
+	}
 
 	$children = array();
-	foreach ( $query->posts as $child ) {
-		if ( ! ( $child instanceof WP_Post ) || ! wp_mem_document_can_read( $child ) ) {
+	$seen     = array();
+	foreach ( wp_mem_document_iter_child_pages( (int) $post->ID ) as $child ) {
+		if ( ! ( $child instanceof WP_Post ) || 'page' !== $child->post_type ) {
 			continue;
 		}
-		$children[] = array(
-			'id'     => (int) $child->ID,
+		$child_id = (int) $child->ID;
+		if ( $child_id <= 0 || isset( $seen[ $child_id ] ) ) {
+			continue;
+		}
+		if ( function_exists( 'wp_mem_tree_is_record' ) && wp_mem_tree_is_record( $child_id ) ) {
+			continue;
+		}
+		if ( ! wp_mem_document_can_read( $child ) ) {
+			continue;
+		}
+		$seen[ $child_id ] = true;
+		$children[]        = array(
+			'id'     => $child_id,
 			'title'  => wp_mem_document_safe_title( $child ),
 			'status' => (string) $child->post_status,
 		);
@@ -1082,30 +1141,33 @@ function wp_mem_document_get_related_pages( $post, array $children = array() ) {
 		? wp_mem_entry_workspace_url()
 		: home_url( '/' );
 
-	$seen    = array( $self_id => true );
-	$related = array();
-	$limit   = 20;
+	$seen              = array( $self_id => true );
+	$related           = array();
+	$also_linked_count = 0;
 
-	$append = static function ( $candidate_post, $relation, $relation_label ) use ( &$seen, &$related, $child_ids, $workspace_base, $limit ) {
-		if ( count( $related ) >= $limit ) {
-			return;
+	$append = static function ( $candidate_post, $relation, $relation_label ) use ( &$seen, &$related, &$also_linked_count, $child_ids, $workspace_base ) {
+		if ( 'also_linked' === $relation && $also_linked_count >= WP_MEM_DOCUMENT_ALSO_LINKED_LIMIT ) {
+			return false;
 		}
 		if ( ! ( $candidate_post instanceof WP_Post ) || 'page' !== $candidate_post->post_type ) {
-			return;
+			return false;
 		}
 		$cid = (int) $candidate_post->ID;
 		if ( $cid <= 0 || isset( $seen[ $cid ] ) || isset( $child_ids[ $cid ] ) ) {
-			return;
+			return false;
 		}
 		if ( function_exists( 'wp_mem_tree_is_record' ) && wp_mem_tree_is_record( $cid ) ) {
-			return;
+			return false;
 		}
 		if ( ! wp_mem_document_can_read( $candidate_post ) ) {
-			return;
+			return false;
 		}
 
 		$seen[ $cid ] = true;
-		$related[]    = array(
+		if ( 'also_linked' === $relation ) {
+			++$also_linked_count;
+		}
+		$related[] = array(
 			'id'            => $cid,
 			'title'         => wp_mem_document_safe_title( $candidate_post ),
 			'status'        => (string) $candidate_post->post_status,
@@ -1114,6 +1176,7 @@ function wp_mem_document_get_related_pages( $post, array $children = array() ) {
 			'relationLabel' => $relation_label,
 			'workspaceUrl'  => $workspace_base . '#/read/' . $cid,
 		);
+		return true;
 	};
 
 	// 1. Incoming backlinks (pages that cite this page).
@@ -1142,7 +1205,7 @@ function wp_mem_document_get_related_pages( $post, array $children = array() ) {
 		}
 	}
 
-	// 3. Readable sibling pages under the same readable parent.
+	// 3. Readable sibling pages under the same readable parent (bounded batches, no silent 30-row cutoff).
 	if ( (int) $post->post_parent > 0 ) {
 		$parent = wp_mem_document_get_page( (int) $post->post_parent );
 		if ( $parent instanceof WP_Post && 'page' === $parent->post_type && wp_mem_document_can_read( $parent ) ) {
@@ -1151,29 +1214,17 @@ function wp_mem_document_get_related_pages( $post, array $children = array() ) {
 				__( 'Under %s', 'wp-mem' ),
 				wp_mem_document_safe_title( $parent )
 			);
-			$siblings = get_posts(
-				array(
-					'post_type'              => 'page',
-					'post_parent'            => (int) $parent->ID,
-					'post_status'            => array( 'publish', 'private', 'draft', 'pending', 'future' ),
-					'posts_per_page'         => 30,
-					'orderby'                => array(
-						'menu_order' => 'ASC',
-						'title'      => 'ASC',
-						'ID'         => 'ASC',
-					),
-					'no_found_rows'          => true,
-					'update_post_term_cache' => false,
-				)
-			);
-			foreach ( (array) $siblings as $sibling ) {
+			foreach ( wp_mem_document_iter_child_pages( (int) $parent->ID ) as $sibling ) {
 				$append( $sibling, 'sibling', $parent_label );
 			}
 		}
 	}
 
-	// 4. Co-referenced pages linked alongside this page in a readable citing hub.
+	// 4. Co-referenced pages linked alongside this page in a readable citing hub (bounded to 20).
 	foreach ( $readable_hubs as $hub ) {
+		if ( $also_linked_count >= WP_MEM_DOCUMENT_ALSO_LINKED_LIMIT ) {
+			break;
+		}
 		$hub_targets = get_post_meta( (int) $hub->ID, '_wp_mem_outgoing_links', true );
 		if ( ! is_array( $hub_targets ) || empty( $hub_targets ) ) {
 			continue;
@@ -1184,6 +1235,9 @@ function wp_mem_document_get_related_pages( $post, array $children = array() ) {
 			wp_mem_document_safe_title( $hub )
 		);
 		foreach ( $hub_targets as $peer_id ) {
+			if ( $also_linked_count >= WP_MEM_DOCUMENT_ALSO_LINKED_LIMIT ) {
+				break 2;
+			}
 			$peer = wp_mem_document_get_page( absint( $peer_id ) );
 			if ( $peer instanceof WP_Post ) {
 				$append( $peer, 'also_linked', $hub_label );
@@ -1489,23 +1543,7 @@ function wp_mem_document_rest_get( WP_REST_Request $request ) {
 	$page_id = absint( $request['id'] );
 	$post    = wp_mem_document_get_page( $page_id );
 
-	if ( null === $post ) {
-		return new WP_Error(
-			'wp_mem_document_unavailable',
-			__( 'This page is not available.', 'wp-mem' ),
-			array( 'status' => 403 )
-		);
-	}
-
-	if ( wp_mem_document_is_password_locked( $post ) ) {
-		return new WP_Error(
-			'wp_mem_document_protected',
-			__( 'This page is password protected.', 'wp-mem' ),
-			array( 'status' => 403 )
-		);
-	}
-
-	if ( ! wp_mem_document_can_read( $post ) ) {
+	if ( null === $post || ! wp_mem_document_can_read( $post ) ) {
 		return new WP_Error(
 			'wp_mem_document_unavailable',
 			__( 'This page is not available.', 'wp-mem' ),

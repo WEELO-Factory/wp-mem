@@ -1307,6 +1307,106 @@ test('#63 public theme comments require a Comments block while workspace discuss
     await expect(reloaded.locator('blockquote')).toContainText('Workspace reply works on any theme.');
 });
 
+test('#63 toggling discussion or enabling comments while sharing preserves stored HTML for users without unfiltered_html (#579)', async ({
+    page,
+    site,
+}) => {
+    const ksesMarkup =
+        '<!-- wp:html --><iframe src="https://example.test/embed" title="Quarterly chart"></iframe><!-- /wp:html -->\n\n' +
+        BLOCK('Keep this block intact.');
+
+    // 1. Admin creates a private page with KSES-sensitive block HTML and grants edit to subscriber (no unfiltered_html).
+    const pageId = await site.createPage('Embed Discussion Page', ksesMarkup, {
+        status: 'private',
+        comment_status: 'closed',
+    });
+    const beforePage = await site.api('GET', `/wp/v2/pages/${pageId}`, { context: 'edit' });
+    const initialPageRaw = beforePage.content.raw;
+    expect(initialPageRaw).toContain('<iframe src="https://example.test/embed"');
+
+    const grantRes = await site.post(`/wp-mem/v1/sharing/pages/${pageId}/grants`, {
+        email: 'reader@example.test',
+        level: 'edit',
+    });
+    const readerGrantId = grantRes.grants.find((g) => g.email === 'reader@example.test').id;
+
+    // Scoped editor (subscriber) opens and closes comments through the workspace Discuss UI.
+    const reader = await site.login('reader');
+    const readerNonce = await (await reader.request.get('/wp-admin/admin-ajax.php?action=rest-nonce')).text();
+    await site.open(reader, 'read/' + pageId);
+    const readerDiscuss = await openDiscussDialog(reader);
+    await readerDiscuss.getByRole('button', { name: 'Enable comments', exact: true }).click();
+    const allowToggle = readerDiscuss.getByRole('checkbox', { name: 'Allow comments' });
+    await expect(allowToggle).toBeChecked();
+
+    const afterOpenPage = await site.api('GET', `/wp/v2/pages/${pageId}`, { context: 'edit' });
+    expect(afterOpenPage.comment_status).toBe('open');
+    expect(afterOpenPage.content.raw).toBe(initialPageRaw);
+
+    await allowToggle.click();
+    await expect(allowToggle).not.toBeChecked();
+
+    const afterClosePage = await site.api('GET', `/wp/v2/pages/${pageId}`, { context: 'edit' });
+    expect(afterClosePage.comment_status).toBe('closed');
+    expect(afterClosePage.content.raw).toBe(initialPageRaw);
+
+    // Downgrading the scoped editor to view denies discussion-settings writes.
+    await site.api('PATCH', `/wp-mem/v1/sharing/pages/${pageId}/grants/${readerGrantId}`, { level: 'view' });
+    const deniedToggle = await reader.request.post('/', {
+        headers: { 'X-WP-Nonce': readerNonce },
+        params: { rest_route: `/wp-mem/v1/sharing/pages/${pageId}/discussion-settings` },
+        data: { commentsOpen: true },
+    });
+    expect(deniedToggle.status()).toBe(403);
+
+    // 2. Author owner (no unfiltered_html) enables comments via Share dialog and via enable_comments while sharing.
+    const authorUser = await site.post('/wp/v2/users', {
+        username: 'author579',
+        email: 'author579@example.test',
+        password: process.env.WP_MEM_E2E_PASSWORD,
+        roles: ['author'],
+    });
+    const postRes = await site.post('/wp/v2/posts', {
+        title: 'Author Embed Post',
+        content: ksesMarkup,
+        status: 'private',
+        author: authorUser.id,
+        comment_status: 'closed',
+    });
+    const postId = postRes.id;
+    const beforePost = await site.api('GET', `/wp/v2/posts/${postId}`, { context: 'edit' });
+    const initialPostRaw = beforePost.content.raw;
+    expect(initialPostRaw).toContain('<iframe src="https://example.test/embed"');
+
+    const author = await site.login('author579');
+    const authorNonce = await (await author.request.get('/wp-admin/admin-ajax.php?action=rest-nonce')).text();
+    await site.open(author, 'read/' + postId);
+    await author.locator('#wm-page-actions').getByRole('button', { name: 'Share', exact: true }).click();
+    const shareDialog = author.getByRole('dialog', { name: 'Share post' });
+    await expect(shareDialog).toBeVisible();
+    const shareEnableToggle = shareDialog.getByRole('checkbox', { name: 'Allow comments on this page' });
+    await expect(shareEnableToggle).toBeVisible();
+    await shareEnableToggle.click();
+    await expect(author.locator('.wm-notifications')).toContainText('Comments enabled on this page.');
+
+    const afterShareToggle = await site.api('GET', `/wp/v2/posts/${postId}`, { context: 'edit' });
+    expect(afterShareToggle.comment_status).toBe('open');
+    expect(afterShareToggle.content.raw).toBe(initialPostRaw);
+
+    // Close comments, then exercise enable_comments=true directly on share-link creation as the Author owner.
+    await site.post(`/wp-mem/v1/sharing/pages/${postId}/discussion-settings`, { commentsOpen: false });
+    const enableViaLink = await author.request.post('/', {
+        headers: { 'X-WP-Nonce': authorNonce },
+        params: { rest_route: `/wp-mem/v1/sharing/pages/${postId}/links` },
+        data: { level: 'comment', label: 'Author enabled link', enable_comments: true },
+    });
+    expect(enableViaLink.status()).toBe(200);
+
+    const afterShareLink = await site.api('GET', `/wp/v2/posts/${postId}`, { context: 'edit' });
+    expect(afterShareLink.comment_status).toBe('open');
+    expect(afterShareLink.content.raw).toBe(initialPostRaw);
+});
+
 // #64 — Attach comments to selected text
 
 test('#64 editor attaches a private note to selected page text and keeps it hidden from non-editors', async ({ page, site }) => {
