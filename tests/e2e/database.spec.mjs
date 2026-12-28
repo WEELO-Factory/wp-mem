@@ -1928,3 +1928,62 @@ test('#42 page writers without publishing rights see and save drafts for databas
     expect(result.database.postStatus).toBe('draft');
     expect(result.records.map(record => record.postStatus)).toEqual(['draft']);
 });
+
+test('#40 rejects overlapping record PATCHes with the same revision and keeps winning edits intact', async ({ page, site }) => {
+    const db = (await site.post('/wp-mem/v1/databases', {
+        title: 'Concurrency Tracker',
+        visibility: 'workspace',
+    })).database;
+    const created = (await site.post(`/wp-mem/v1/databases/${db.id}/records`, {
+        title: 'Shared task',
+        visibility: 'workspace',
+        fields: { status: 'To do', notes: 'initial' },
+    })).record;
+
+    await site.open(page, `read/${created.id}`);
+    await expect(page.getByRole('heading', { name: 'Shared task', level: 1 })).toBeVisible();
+
+    // Send two overlapping PATCH requests with the same revision from the browser session.
+    const responses = await page.evaluate(async ({ dbId, recordId, revision }) => {
+        const nonceRes = await fetch('/wp-admin/admin-ajax.php?action=rest-nonce');
+        const nonce = await nonceRes.text();
+        const url = `/?rest_route=${encodeURIComponent(`/wp-mem/v1/databases/${dbId}/records/${recordId}`)}`;
+        const send = (fields) =>
+            fetch(url, {
+                method: 'PATCH',
+                headers: { 'Content-Type': 'application/json', 'X-WP-Nonce': nonce },
+                body: JSON.stringify({ revision, fields }),
+            }).then(async (res) => ({ status: res.status, body: await res.json() }));
+        return Promise.all([
+            send({ notes: 'Patch A won' }),
+            send({ status: 'Done' }),
+        ]);
+    }, { dbId: db.id, recordId: created.id, revision: created.revision });
+
+    const statuses = responses.map((r) => r.status).sort((a, b) => a - b);
+    expect(statuses).toEqual([200, 409]);
+
+    const winner = responses.find((r) => r.status === 200);
+    const loser = responses.find((r) => r.status === 409);
+    expect(loser.body.code).toBe('wp_mem_revision_conflict');
+    expect(winner.body.record.revision).toBe(created.revision + 1);
+
+    // Non-editor attempting to PATCH at the current revision gets 403 and does not alter state.
+    const readerPage = await site.login('reader');
+    await site.open(readerPage, `read/${created.id}`);
+    const readerDenied = await readerPage.evaluate(async ({ dbId, recordId, revision }) => {
+        const nonceRes = await fetch('/wp-admin/admin-ajax.php?action=rest-nonce');
+        const nonce = await nonceRes.text();
+        const res = await fetch(`/?rest_route=${encodeURIComponent(`/wp-mem/v1/databases/${dbId}/records/${recordId}`)}`, {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json', 'X-WP-Nonce': nonce },
+            body: JSON.stringify({ revision, fields: { notes: 'Reader overwrite' } }),
+        });
+        return { status: res.status, body: await res.json() };
+    }, { dbId: db.id, recordId: created.id, revision: winner.body.record.revision });
+    expect(readerDenied.status).toBe(403);
+
+    const latest = (await site.api('GET', `/wp-mem/v1/databases/${db.id}/records/${created.id}`)).record;
+    expect(latest.revision).toBe(winner.body.record.revision);
+    expect(latest.fields).toEqual(winner.body.record.fields);
+});
