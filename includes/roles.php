@@ -1548,7 +1548,7 @@ function wp_mem_roles_protect_last_owner_rest_dispatch( $dispatch_result, $reque
 	}
 
 	$request_route = (string) $request->get_route();
-	$pattern       = $is_delete ? '#^/wp/v2/users/(?P<id>\d+)$#D' : '#^/wp/v2/users/(?:(?P<id>\d+)|me)$#D';
+	$pattern       = '#^/wp/v2/users/(?:(?P<id>\d+)|me)$#D';
 	if ( ! preg_match( $pattern, $request_route, $matches ) ) {
 		return $dispatch_result;
 	}
@@ -1705,6 +1705,13 @@ function wp_mem_roles_protect_last_owner_cap_meta_update( $check, int $object_id
 		return $check;
 	}
 
+	// Non-owner capability updates (including new user creation and ordinary member role changes)
+	// do not remove an existing owner and must not block on or be dropped by a contended owner lock.
+	$current_target = wp_mem_roles_refresh_user( $object_id, $site_id );
+	if ( ! ( $current_target instanceof WP_User ) || ! wp_mem_roles_is_site_member( $object_id, $site_id ) || ! wp_mem_roles_is_effective_owner( $current_target ) ) {
+		return $check;
+	}
+
 	$state  = &wp_mem_roles_lock_state();
 	$locked = wp_mem_roles_with_owner_lock(
 		$site_id,
@@ -1783,6 +1790,13 @@ function wp_mem_roles_protect_last_owner_cap_meta_delete( $check, int $object_id
 
 	if ( ! $delete_all && $object_id > 0 && wp_mem_roles_has_verified_write( $site_id, $object_id ) ) {
 		return $check;
+	}
+
+	if ( ! $delete_all && $object_id > 0 ) {
+		$current_target = wp_mem_roles_refresh_user( $object_id, $site_id );
+		if ( ! ( $current_target instanceof WP_User ) || ! wp_mem_roles_is_site_member( $object_id, $site_id ) || ! wp_mem_roles_is_effective_owner( $current_target ) ) {
+			return $check;
+		}
 	}
 
 	$locked = wp_mem_roles_with_owner_lock(

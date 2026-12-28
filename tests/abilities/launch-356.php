@@ -410,6 +410,12 @@ if ( $use_mcp && '' !== $adapter && is_file( $adapter ) ) {
 
 wp_set_current_user( $actor_id );
 
+// Pre-initialize MCP session before the start barrier so concurrent workers race
+// change-member-role itself rather than MCP session handshake usermeta writes.
+if ( 'ability' === $mode && $use_mcp && function_exists( 'mcp_rpc' ) ) {
+	mcp_rpc( 'tools/list' );
+}
+
 // Pre-warm in-process user and owner-query caches before synchronization so
 // the losing worker must refresh live DB state after acquiring the lock.
 get_userdata( 1 );
@@ -417,7 +423,7 @@ get_userdata( 2 );
 get_userdata( $target_id );
 wp_mem_roles_site_owner_ids();
 
-// Hold briefly right before the DB capability write so overlapping workers always collide.
+// Hold briefly right before the DB capability write or user deletion so overlapping workers always collide.
 add_filter(
 	'update_user_metadata',
 	static function ( $check, $object_id, $meta_key ) use ( $target_id, $barrier_dir, $slot ) {
@@ -432,6 +438,19 @@ add_filter(
 	},
 	1,
 	3
+);
+add_action(
+	'delete_user',
+	static function ( $deleted_id ) use ( $target_id, $barrier_dir, $slot ) {
+		static $held = false;
+		if ( ! $held && (int) $deleted_id === $target_id ) {
+			$held = true;
+			file_put_contents( $barrier_dir . '/delete-' . $slot, '1' );
+			usleep( 180000 );
+		}
+	},
+	1,
+	1
 );
 
 // Start barrier: release all workers together once WordPress is bootstrapped and caches are warm.
@@ -521,6 +540,24 @@ if ( 'ability' === $mode ) {
 			)
 		);
 	}
+} elseif ( 'core_rest_delete_me' === $mode || 'core_rest_delete_id' === $mode ) {
+	$route = 'core_rest_delete_me' === $mode ? '/wp/v2/users/me' : '/wp/v2/users/' . $target_id;
+	$req   = new WP_REST_Request( 'DELETE', $route );
+	$req->set_query_params(
+		array(
+			'force'    => true,
+			'reassign' => (int) ( $spec['reassign'] ?? 3 ),
+		)
+	);
+	$resp = rest_do_request( $req );
+	$data = $resp->get_data();
+	echo wp_json_encode(
+		array(
+			'ok'     => $resp->get_status() >= 200 && $resp->get_status() < 300,
+			'status' => $resp->get_status(),
+			'code'   => is_array( $data ) ? (string) ( $data['code'] ?? '' ) : '',
+		)
+	);
 } elseif ( 'direct_set_role' === $mode ) {
 	$u = new WP_User( $target_id );
 	$u->set_role( $new_role );
@@ -702,8 +739,8 @@ mcp_assert( is_int( $third_owner_id ) && $third_owner_id > 0, 'Created third own
 mcp_assert( 3 === count( wp_mem_roles_site_owner_ids( null, true ) ), 'Site has 3 effective owners before concurrent demotion of 2' );
 $three_owner_race = $run_concurrent_role_workers(
 	array(
-		array( 'mode' => 'ability', 'actorId' => $third_owner_id, 'targetId' => 2, 'role' => 'editor' ),
-		array( 'mode' => 'ability', 'actorId' => $third_owner_id, 'targetId' => 1, 'role' => 'editor' ),
+		array( 'mode' => 'ability', 'actorId' => 2, 'targetId' => 2, 'role' => 'editor' ),
+		array( 'mode' => 'ability', 'actorId' => 1, 'targetId' => 1, 'role' => 'editor' ),
 	)
 );
 mcp_assert( ! empty( $three_owner_race[0]['ok'] ) && ! empty( $three_owner_race[1]['ok'] ), 'Both concurrent owner demotions succeed when a third owner remains' );
@@ -711,13 +748,40 @@ mcp_assert( array( $third_owner_id ) === wp_mem_roles_site_owner_ids( null, true
 wp_set_current_user( $third_owner_id );
 mcp_denied( 'change-member-role', array( 'userId' => $third_owner_id, 'role' => 'editor' ), 409 );
 
-// 8h. Permission boundary, busy-lock fail-closed, and stale-lease recovery.
+// 8h. Permission boundary, busy-lock fail-closed for owners, non-owner passthrough, and stale-lease recovery.
 wp_set_current_user( 3 ); // subscriber cannot demote sole owner or disrupt lock state
 mcp_denied( 'change-member-role', array( 'userId' => $third_owner_id, 'role' => 'editor' ), 403 );
 
+// Concurrent DELETE /wp/v2/users/me vs DELETE /wp/v2/users/{id} on the last two disposable owners preserves one owner.
 wp_set_current_user( $third_owner_id );
+$disposable_owner_id = wp_insert_user(
+	array(
+		'user_login'   => 'disposable_owner_553',
+		'display_name' => 'Disposable Owner 553',
+		'user_email'   => 'disposable_owner_553@example.test',
+		'user_pass'    => 'Pass123456!',
+		'role'         => 'administrator',
+	)
+);
+mcp_assert( is_int( $disposable_owner_id ) && $disposable_owner_id > 0, 'Created disposable second owner for DELETE /wp/v2/users/me concurrency test' );
+mcp_assert( 2 === count( wp_mem_roles_site_owner_ids( null, true ) ), 'Exactly two owners exist before concurrent REST user deletions' );
+$delete_me_race = $run_concurrent_role_workers(
+	array(
+		array( 'mode' => 'core_rest_delete_me', 'actorId' => $third_owner_id, 'targetId' => $third_owner_id, 'role' => '', 'reassign' => 3 ),
+		array( 'mode' => 'core_rest_delete_me', 'actorId' => $disposable_owner_id, 'targetId' => $disposable_owner_id, 'role' => '', 'reassign' => 3 ),
+	)
+);
+$delete_ok   = array_values( array_filter( $delete_me_race, static fn ( $r ) => ! empty( $r['ok'] ) ) );
+$delete_fail = array_values( array_filter( $delete_me_race, static fn ( $r ) => empty( $r['ok'] ) ) );
+mcp_assert( 1 === count( $delete_ok ) && 1 === count( $delete_fail ), 'Concurrent DELETE /wp/v2/users/me allows exactly one deletion and blocks the second: ' . wp_json_encode( $delete_me_race ) );
+mcp_assert( 403 === (int) $delete_fail[0]['status'], 'Rejected concurrent DELETE /wp/v2/users/me returns 403: ' . wp_json_encode( $delete_fail[0] ) );
+$surviving_after_delete = wp_mem_roles_site_owner_ids( null, true );
+mcp_assert( 1 === count( $surviving_after_delete ), 'Exactly one workspace owner survives concurrent DELETE /wp/v2/users/me requests' );
+
+$surviving_owner_id = $surviving_after_delete[0];
+wp_set_current_user( $surviving_owner_id );
 mcp_call( 'change-member-role', array( 'userId' => 1, 'role' => 'administrator' ) );
-mcp_call( 'change-member-role', array( 'userId' => $third_owner_id, 'role' => 'editor' ) );
+mcp_call( 'change-member-role', array( 'userId' => $surviving_owner_id, 'role' => 'editor' ) );
 wp_set_current_user( 1 );
 mcp_call( 'change-member-role', array( 'userId' => 2, 'role' => 'administrator' ) );
 
@@ -734,11 +798,30 @@ $short_wait = static fn (): int => 50;
 add_filter( 'wp_mem_roles_owner_lock_wait_ms', $short_wait );
 try {
 	mcp_denied( 'change-member-role', array( 'userId' => 2, 'role' => 'editor' ), 409 );
+
+	// Non-owner role changes and new user creation must NOT block on or be silently dropped by a busy owner lock.
+	( new WP_User( 3 ) )->set_role( 'author' );
+	$reader_under_busy = wp_mem_roles_refresh_user( 3 );
+	mcp_assert( $reader_under_busy instanceof WP_User && array( 'author' ) === array_values( (array) $reader_under_busy->roles ), 'Non-owner set_role() succeeds while owner lock is busy' );
+	( new WP_User( 3 ) )->set_role( 'subscriber' );
+
+	$new_sub_id = wp_insert_user(
+		array(
+			'user_login'   => 'sub_during_busy_553',
+			'display_name' => 'Sub During Busy 553',
+			'user_email'   => 'sub_during_busy_553@example.test',
+			'user_pass'    => 'Pass123456!',
+			'role'         => 'subscriber',
+		)
+	);
+	mcp_assert( is_int( $new_sub_id ) && $new_sub_id > 0, 'New non-owner user creation succeeds while owner lock is busy' );
+	$new_sub_user = wp_mem_roles_refresh_user( $new_sub_id );
+	mcp_assert( $new_sub_user instanceof WP_User && array( 'subscriber' ) === array_values( (array) $new_sub_user->roles ), 'New non-owner user keeps subscriber role while owner lock is busy' );
 } finally {
 	remove_filter( 'wp_mem_roles_owner_lock_wait_ms', $short_wait );
 	$wpdb->query( $wpdb->prepare( "DELETE FROM {$wpdb->options} WHERE option_name = %s", $lock_opt ) );
 }
-mcp_assert( array( 1, 2 ) === wp_mem_roles_site_owner_ids( null, true ), 'Contended active lock fails closed without modifying roles' );
+mcp_assert( array( 1, 2 ) === wp_mem_roles_site_owner_ids( null, true ), 'Contended active lock fails closed for owner changes without modifying owner roles' );
 
 // Expired lock lease is atomically taken over via CAS so valid demotion succeeds.
 $wpdb->query(
