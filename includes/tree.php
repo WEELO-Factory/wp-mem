@@ -648,7 +648,9 @@ function wp_mem_workspace_posts( $args, $options = array() ) {
 
 	$batch_size  = max( 1, min( 500, $batch_size ) );
 	$max_batches = max( 1, $max_batches );
-	$max_rows    = isset( $options['max_rows'] ) ? max( 1, (int) $options['max_rows'] ) : ( $batch_size * $max_batches );
+	$max_rows    = isset( $options['max_rows'] )
+		? min( max( 1, (int) $options['max_rows'] ), $batch_size * $max_batches )
+		: ( $batch_size * $max_batches );
 
 	// Keep posts_per_page constant across pages so WP_Query OFFSET math stays exact.
 	if ( $max_rows < $batch_size ) {
@@ -675,12 +677,25 @@ function wp_mem_workspace_posts( $args, $options = array() ) {
 		$state->truncated = false;
 	}
 
-	$args['posts_per_page'] = $batch_size;
-	$scanned                = 0;
+	$scanned = 0;
 
 	for ( $page = 1; $page <= $max_batches; $page++ ) {
-		$args['paged'] = $page;
-		$posts         = wp_mem_workspace_posts_fetch_batch( $args, $extra_where );
+		$remaining  = $max_rows - $scanned;
+		$final_step = ( $page === $max_batches ) || ( $remaining <= $batch_size );
+		$sentinel   = $final_step && null !== $state;
+
+		$batch_args = $args;
+		if ( $final_step ) {
+			unset( $batch_args['paged'] );
+			$batch_args['offset']         = $scanned;
+			$batch_args['posts_per_page'] = $sentinel ? ( $remaining + 1 ) : $remaining;
+		} else {
+			unset( $batch_args['offset'] );
+			$batch_args['paged']          = $page;
+			$batch_args['posts_per_page'] = $batch_size;
+		}
+
+		$posts = wp_mem_workspace_posts_fetch_batch( $batch_args, $extra_where );
 		if ( ! is_array( $posts ) ) {
 			return;
 		}
@@ -690,15 +705,23 @@ function wp_mem_workspace_posts( $args, $options = array() ) {
 			++$state->batches;
 		}
 
-		$remaining = $max_rows - $scanned;
-		if ( $count > $remaining ) {
-			$slice    = array_slice( $posts, 0, $remaining );
-			$scanned += count( $slice );
+		if ( $final_step ) {
+			if ( $count > $remaining ) {
+				$slice    = array_slice( $posts, 0, $remaining );
+				$scanned += count( $slice );
+				if ( $state ) {
+					$state->scanned   = $scanned;
+					$state->truncated = true;
+				}
+				yield from $slice;
+				return;
+			}
+			$scanned += $count;
 			if ( $state ) {
 				$state->scanned   = $scanned;
-				$state->truncated = true;
+				$state->truncated = false;
 			}
-			yield from $slice;
+			yield from $posts;
 			return;
 		}
 
@@ -712,17 +735,6 @@ function wp_mem_workspace_posts( $args, $options = array() ) {
 		if ( $count < $batch_size ) {
 			return;
 		}
-
-		if ( $scanned >= $max_rows ) {
-			if ( $state ) {
-				$state->truncated = true;
-			}
-			return;
-		}
-	}
-
-	if ( $state ) {
-		$state->truncated = true;
 	}
 }
 

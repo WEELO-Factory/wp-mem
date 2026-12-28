@@ -384,6 +384,8 @@ try {
 	$tight_wiki_ids = array_map( static fn( $item ) => (int) $item['id'], $tight_wiki['items'] ?? array() );
 	mcp_assert( in_array( $wiki_public_child, $tight_wiki_ids, true ), '#561 tightly capped wiki home keeps ordinary readable handbook child even with unrelated shared pages' );
 	mcp_assert( in_array( $wiki_shared_leaf, $tight_wiki_ids, true ), '#561 tightly capped wiki home still keeps directly shared leaf under private folder' );
+	mcp_assert( in_array( $wiki_published_under_private, $tight_wiki_ids, true ), '#561 tightly capped wiki home keeps readable page under unreadable folder with independent budget' );
+	mcp_assert( in_array( $wiki_nested_public_grandchild, $tight_wiki_ids, true ), '#561 tightly capped wiki home keeps nested readable descendant under unreadable folder' );
 } finally {
 	remove_filter( 'wp_mem_workspace_posts_batch_size', $tight_wiki_batch, 99 );
 	remove_filter( 'wp_mem_workspace_posts_max_batches', $tight_wiki_max, 99 );
@@ -465,7 +467,8 @@ add_filter( 'wp_mem_guests_candidate_max_batches', $cap_max, 99 );
 try {
 	list( , $capped_search ) = $measure_scan( static fn() => mcp_call( 'search-workspace', array( 'limit' => 50 ) ) );
 	mcp_assert( 0 === $capped_search->unbounded_queries, '#561 capped admin search uses no -1 query' );
-	mcp_assert( count( $capped_search->post_ids ) <= 8, '#561 admin search strictly obeys workspace_posts batch*max cap (<= 8 posts)' );
+	// At most batch*max (8) scanned rows plus 1 final-batch sentinel row when tracking exact truncation.
+	mcp_assert( count( $capped_search->post_ids ) <= 9, '#561 admin search strictly obeys workspace_posts batch*max cap (<= 8 posts + 1 sentinel)' );
 	mcp_assert( count( $capped_search->comment_ids ) <= 8, '#561 admin search strictly obeys search_comments batch*max cap (<= 8 comments)' );
 
 	list( , $capped_tree ) = $measure_scan( static fn() => mcp_call( 'get-tree', array() ) );
@@ -534,13 +537,18 @@ try {
 	mcp_assert( in_array( $shared_private_id, $sub_ov_match_ids, true ), '#561 subscriber capture matches finds authorized page past 5,000-ID cutoff' );
 	mcp_assert( empty( array_intersect( $private_page_ids, $sub_ov_match_ids ) ), '#561 subscriber capture matches overflow fallback excludes denied pages' );
 
-	// Verify scan limits remain strictly enforced even during >5,000 overflow fallback.
+	// Verify scan limits remain strictly enforced even during >5,000 overflow fallback,
+	// and that wiki Home overflow fallback still finds granted leaves despite 75+ unshared pages.
 	add_filter( 'wp_mem_workspace_posts_batch_size', $cap_batch, 99 );
 	add_filter( 'wp_mem_workspace_posts_max_batches', $cap_max, 99 );
 	try {
 		list( , $sub_ov_capped ) = $measure_scan( static fn() => mcp_call( 'get-tree', array() ) );
 		mcp_assert( 0 === $sub_ov_capped->unbounded_queries, '#561 subscriber overflow fallback still executes zero -1 queries' );
 		mcp_assert( count( $sub_ov_capped->post_ids ) <= 8, '#561 subscriber overflow fallback strictly obeys bounded scan cap' );
+
+		$sub_ov_wiki_capped     = mcp_call( 'get-wiki-index', array( 'rootPageId' => $wiki_home_id ) );
+		$sub_ov_wiki_capped_ids = array_map( static fn( $item ) => (int) $item['id'], $sub_ov_wiki_capped['items'] ?? array() );
+		mcp_assert( in_array( $wiki_shared_leaf, $sub_ov_wiki_capped_ids, true ), '#561 tightly capped wiki Home overflow fallback filters to granted pages and still finds shared wiki leaf' );
 	} finally {
 		remove_filter( 'wp_mem_workspace_posts_batch_size', $cap_batch, 99 );
 		remove_filter( 'wp_mem_workspace_posts_max_batches', $cap_max, 99 );

@@ -227,19 +227,20 @@ test('#561 wp_mem_workspace_posts caps batches and max_rows with constant page s
 			foreach ($GLOBALS['active_filters'] as [$tag, $cb]) {
 				if ($tag === 'posts_where') { $where = $cb($where, $q); }
 			}
+			$offset = isset($args['offset']) ? (int)$args['offset'] : (((int)$args['paged'] - 1) * (int)$args['posts_per_page']);
 			$GLOBALS['calls'][] = [
 				'posts_per_page' => $args['posts_per_page'],
-				'paged'          => $args['paged'],
+				'paged'          => $args['paged'] ?? null,
+				'offset'         => $offset,
 				'where'          => $where,
 				'filter_count'   => count($GLOBALS['active_filters']),
 			];
-			$offset = ($args['paged'] - 1) * $args['posts_per_page'];
 			return array_slice($GLOBALS['dataset'], $offset, $args['posts_per_page']);
 		}
 
 		require $argv[1];
 
-		// Case 1: max_batches cap stops strictly at 2 batches of 4 (8 items out of 30).
+		// Case 1: max_batches cap stops strictly at 2 batches (8 items out of 30) and marks truncated=true.
 		$state1 = new stdClass();
 		$ids1 = [];
 		foreach (wp_mem_workspace_posts(['post_type' => 'page'], ['batch_size' => 4, 'max_batches' => 2, 'state' => $state1]) as $p) {
@@ -248,7 +249,17 @@ test('#561 wp_mem_workspace_posts caps batches and max_rows with constant page s
 		$calls1 = $GLOBALS['calls'];
 		$filtersAfter1 = count($GLOBALS['active_filters']);
 
-		// Case 2: non-multiple max_rows = 7 with batch_size = 4 keeps posts_per_page = 4 (no OFFSET overlap).
+		// Case 1b: exact cap (dataset has exactly 8 rows, batch_size=4, max_batches=2) must NOT falsely mark truncated.
+		$GLOBALS['dataset'] = array_map(fn($i) => new WP_Post($i), range(1, 8));
+		$GLOBALS['calls'] = [];
+		$stateExact = new stdClass();
+		$idsExact = [];
+		foreach (wp_mem_workspace_posts(['post_type' => 'page'], ['batch_size' => 4, 'max_batches' => 2, 'state' => $stateExact]) as $p) {
+			$idsExact[] = $p->ID;
+		}
+		$GLOBALS['dataset'] = array_map(fn($i) => new WP_Post($i), range(1, 30));
+
+		// Case 2: non-multiple max_rows = 7 with batch_size = 4 avoids OFFSET overlap and yields 7 exact rows.
 		$GLOBALS['calls'] = [];
 		$state2 = new stdClass();
 		$ids2 = [];
@@ -271,6 +282,8 @@ test('#561 wp_mem_workspace_posts caps batches and max_rows with constant page s
 			'state1' => $state1,
 			'calls1' => $calls1,
 			'filtersAfter1' => $filtersAfter1,
+			'idsExact' => $idsExact,
+			'stateExact' => $stateExact,
 			'ids2' => $ids2,
 			'state2' => $state2,
 			'calls2' => $calls2,
@@ -289,15 +302,20 @@ test('#561 wp_mem_workspace_posts caps batches and max_rows with constant page s
 	assert.match(result.calls1[0].where, /wp_posts\.post_status = 'publish'/);
 	assert.equal(result.filtersAfter1, 0);
 
+	assert.deepEqual(result.idsExact, [1, 2, 3, 4, 5, 6, 7, 8]);
+	assert.equal(result.stateExact.batches, 2);
+	assert.equal(result.stateExact.scanned, 8);
+	assert.equal(result.stateExact.truncated, false);
+
 	assert.deepEqual(result.ids2, [1, 2, 3, 4, 5, 6, 7]);
 	assert.equal(result.state2.batches, 2);
 	assert.equal(result.state2.scanned, 7);
 	assert.equal(result.state2.truncated, true);
 	assert.deepEqual(
-		result.calls2.map((c) => [c.posts_per_page, c.paged]),
+		result.calls2.map((c) => [c.offset, c.posts_per_page]),
 		[
-			[4, 1],
-			[4, 2],
+			[0, 4],
+			[4, 4],
 		]
 	);
 
