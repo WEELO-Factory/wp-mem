@@ -1,6 +1,7 @@
 <?php
 /** Disposable WordPress Playground fixture. Run through records.json only. */
 defined( 'ABSPATH' ) || exit;
+global $wpdb;
 $fixture = get_option( 'wp_mem_test_ids' );
 if ( ! $fixture || ! current_user_can( 'manage_options' ) ) {
 	throw new RuntimeException( 'A fresh fixture is required.' );

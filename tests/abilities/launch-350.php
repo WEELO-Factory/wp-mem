@@ -177,8 +177,10 @@ mcp_assert( WP_Session_Tokens::get_instance( 3 )->verify( $reader_token_a ) && W
 // 4. Validated browser-cookie context: current-session detection & bulk logout
 // ---------------------------------------------------------------------------
 $admin_tablet_token = $create_session( 1, 'Mozilla/5.0 (iPad; CPU OS 17_5 like Mac OS X) Version/17.5 Safari/604.1', '203.0.113.15' );
-$prev_cookie        = $_COOKIE[ LOGGED_IN_COOKIE ] ?? null;
-$_COOKIE[ LOGGED_IN_COOKIE ] = wp_generate_auth_cookie( 1, time() + 7200, 'logged_in', $admin_mac_token );
+mcp_assert( defined( 'LOGGED_IN_COOKIE' ), '#350 LOGGED_IN_COOKIE must be defined in WordPress' );
+$logged_in_cookie   = LOGGED_IN_COOKIE;
+$prev_cookie        = $_COOKIE[ $logged_in_cookie ] ?? null;
+$_COOKIE[ $logged_in_cookie ] = wp_generate_auth_cookie( 1, time() + 7200, 'logged_in', $admin_mac_token );
 
 try {
 	$browser_list = mcp_call( 'list-sessions' );
@@ -193,9 +195,9 @@ try {
 	mcp_assert( ! WP_Session_Tokens::get_instance( 1 )->verify( $admin_tablet_token ), '#350 other browser token must be invalidated' );
 } finally {
 	if ( null === $prev_cookie ) {
-		unset( $_COOKIE[ LOGGED_IN_COOKIE ] );
+		unset( $_COOKIE[ $logged_in_cookie ] );
 	} else {
-		$_COOKIE[ LOGGED_IN_COOKIE ] = $prev_cookie;
+		$_COOKIE[ $logged_in_cookie ] = $prev_cookie;
 	}
 }
 
