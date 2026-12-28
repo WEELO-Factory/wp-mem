@@ -176,6 +176,157 @@ $clean_probe  = wp_mem_document_sanitize_html( $unsafe_probe );
 mcp_assert( false === strpos( $clean_probe, '<svg' ) && false === strpos( $clean_probe, 'position:fixed' ) && false === strpos( $clean_probe, 'background-image' ), '#5 reader sanitizer strips raw SVG and arbitrary CSS' );
 mcp_assert( false !== strpos( $clean_probe, 'color:#14532d' ) && false !== strpos( $clean_probe, 'data-icon="alert"' ), '#5 reader sanitizer keeps allowlisted color and icon metadata' );
 
+// Regression #549: checklist inline HTML handling across insert-block (plain text escaping),
+// format-inline-text, raw unfiltered_html storage, get-document-blocks, set-checklist-item,
+// reading view, and subscriber permission boundaries.
+wp_set_current_user( 1 );
+$p5_sanitize = $blocks_make_page( 'Checklist Inline Sanitization #549' );
+$ins549      = mcp_call(
+	'insert-block',
+	array(
+		'pageId'         => $p5_sanitize,
+		'type'           => 'checklist',
+		'checklistItems' => array(
+			array(
+				'id'      => 's1',
+				'text'    => '<img src=x onerror="synthetic">Review specs',
+				'checked' => false,
+			),
+		),
+	)
+);
+$s1_html = (string) ( $ins549['block']['attrs']['items'][0]['html'] ?? '' );
+mcp_assert(
+	false === stripos( $s1_html, '<img' ) && false !== strpos( $s1_html, '&lt;img' ),
+	'#549 insert-block HTML-escapes plain-text checklistItems without creating executable tags'
+);
+
+// Simulate an unfiltered_html editor saving raw checklist markup directly to post_content.
+$p5_raw = $blocks_make_page(
+	'Checklist Raw Unfiltered #549',
+	'<!-- wp:wp-mem/checklist {"items":[{"id":"r1","text":"<img src=x onerror=\"synthetic\">Audit <strong>permissions</strong>, <em>italic</em>, <code>wp eval</code>, <s>old</s>, <mark style=\"background-color:#ffe082;position:fixed\" class=\"has-inline-color\">hi</mark>, <a href=\"https://docs.example.com/audit\" onclick=\"synthetic\">Guide</a>, and <a href=\"docs/setup\">Setup</a>","checked":false},{"id":"r2","text":"<script>synthetic()</script><a href=\"javascript:void(0)\">Fallback</a>","checked":false}]} /-->'
+);
+$r549       = mcp_call( 'get-document-blocks', array( 'pageId' => $p5_raw ) );
+$r549_item1 = $r549['blocks'][0]['attrs']['items'][0] ?? array();
+$r549_item2 = $r549['blocks'][0]['attrs']['items'][1] ?? array();
+$r1_html    = (string) ( $r549_item1['html'] ?? '' );
+$r2_html    = (string) ( $r549_item2['html'] ?? '' );
+mcp_assert(
+	'Audit permissions, italic, wp eval, old, hi, Guide, and Setup' === ( $r549_item1['text'] ?? '' )
+		&& false === stripos( $r1_html, '<img' )
+		&& false === stripos( $r1_html, 'onerror' )
+		&& false === stripos( $r1_html, 'onclick' )
+		&& false === stripos( $r1_html, 'position:fixed' ),
+	'#549 get-document-blocks strips disallowed tags, event handlers, and unsafe CSS from raw checklist items'
+);
+mcp_assert(
+	false !== strpos( $r1_html, '<strong>permissions</strong>' )
+		&& false !== strpos( $r1_html, '<em>italic</em>' )
+		&& false !== strpos( $r1_html, '<code>wp eval</code>' )
+		&& false !== strpos( $r1_html, '<s>old</s>' )
+		&& false !== strpos( $r1_html, 'background-color:#ffe082' )
+		&& false !== strpos( $r1_html, 'https://docs.example.com/audit' )
+		&& false !== strpos( $r1_html, 'href="docs/setup"' ),
+	'#549 get-document-blocks preserves supported inline formatting on raw checklist items'
+);
+mcp_assert(
+	false === stripos( $r2_html, '<script' ) && false === stripos( $r2_html, 'javascript:' ),
+	'#549 get-document-blocks strips script tags and javascript: URLs from raw checklist items'
+);
+
+$rendered549 = wp_mem_document_render_content( get_post( $p5_raw ) );
+mcp_assert(
+	false === stripos( $rendered549, '<img' )
+		&& false === stripos( $rendered549, 'onerror' )
+		&& false === stripos( $rendered549, 'onclick' )
+		&& false === stripos( $rendered549, 'position:fixed' )
+		&& false === stripos( $rendered549, 'javascript:' )
+		&& false !== strpos( $rendered549, '<strong>permissions</strong>' )
+		&& false !== strpos( $rendered549, 'https://docs.example.com/audit' ),
+	'#549 reading view strips unsafe checklist markup and preserves supported formatting'
+);
+
+// Toggling a raw checklist item succeeds and returns sanitized HTML.
+$tog549 = mcp_call(
+	'set-checklist-item',
+	array(
+		'pageId'   => $p5_raw,
+		'blockRef' => $r549['blocks'][0]['blockRef'],
+		'itemId'   => 'r1',
+		'checked'  => true,
+		'version'  => $r549['version'],
+	)
+);
+mcp_assert(
+	true === ( $tog549['checked'] ?? false )
+		&& false === stripos( (string) ( $tog549['items'][0]['html'] ?? '' ), '<img' ),
+	'#549 set-checklist-item persists toggle and returns sanitized item HTML'
+);
+
+// Failure cases: missing checklist item returns 404, unsafe/malformed link URLs on checklist item return 400.
+mcp_denied( 'set-checklist-item', array( 'pageId' => $p5_raw, 'itemId' => 'missing-id', 'checked' => true ), 404 );
+foreach ( array( 'javascript:void(0)', 'https://', 'https:///evil.example', 'http:evil.example', 'https://\\evil.example', '//evil.example/x' ) as $bad_checklist_url ) {
+	mcp_denied(
+		'format-inline-text',
+		array(
+			'pageId'   => $p5_raw,
+			'blockRef' => $r549['blocks'][0]['blockRef'],
+			'itemId'   => 'r1',
+			'action'   => 'add',
+			'format'   => 'link',
+			'text'     => 'Audit',
+			'url'      => $bad_checklist_url,
+		),
+		400
+	);
+}
+// Root-relative checklist links remain allowed via format-inline-text.
+$rel_link549 = mcp_call(
+	'format-inline-text',
+	array(
+		'pageId'   => $p5_raw,
+		'blockRef' => $r549['blocks'][0]['blockRef'],
+		'itemId'   => 'r1',
+		'action'   => 'add',
+		'format'   => 'link',
+		'text'     => 'Audit',
+		'url'      => '/docs/setup',
+	)
+);
+mcp_assert(
+	false !== strpos( (string) ( $rel_link549['block']['attrs']['items'][0]['html'] ?? '' ), 'href="/docs/setup"' ),
+	'#549 format-inline-text preserves root-relative links on checklist items'
+);
+
+// Cross-editor read: a second editor (ID 2) calling get-document-blocks receives sanitized HTML/text.
+wp_set_current_user( 2 );
+$ed_read549 = mcp_call( 'get-document-blocks', array( 'pageId' => $p5_raw ) );
+$ed_item549 = $ed_read549['blocks'][0]['attrs']['items'][0] ?? array();
+mcp_assert(
+	false === stripos( (string) ( $ed_item549['html'] ?? '' ), '<img' )
+		&& false !== strpos( (string) ( $ed_item549['html'] ?? '' ), '<strong>permissions</strong>' ),
+	'#549 second editor reading raw checklist via get-document-blocks receives sanitized HTML with formatting preserved'
+);
+
+// Permission boundary: read-only subscriber (ID 3) is denied get-document-blocks, set-checklist-item, and format-inline-text.
+wp_set_current_user( 3 );
+mcp_denied( 'get-document-blocks', array( 'pageId' => $p5_raw ), 403 );
+mcp_denied( 'get-document-blocks', array( 'pageId' => $p5_raw, 'includeMarkup' => true ), 403 );
+mcp_denied( 'set-checklist-item', array( 'pageId' => $p5_raw, 'itemId' => 'r1', 'checked' => false ), 403 );
+mcp_denied(
+	'format-inline-text',
+	array(
+		'pageId'   => $p5_raw,
+		'blockRef' => $r549['blocks'][0]['blockRef'],
+		'itemId'   => 'r1',
+		'action'   => 'add',
+		'format'   => 'bold',
+		'text'     => 'Audit',
+	),
+	403
+);
+wp_set_current_user( 1 );
+
 mcp_feature( 5 );
 
 // ============================================================================

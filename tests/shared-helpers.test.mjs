@@ -321,7 +321,7 @@ test('#470 isEmbeddedEditor and postToParent detect embedded frames and post saf
 
 test('#470 browser helper bundles (IIFE and ESM) match canonical helpers and wire classic/module scripts', async () => {
 	const helpersIife = readFileSync(new URL('../assets/admin/helpers.js', import.meta.url), 'utf8');
-	const sandbox = { URLSearchParams };
+	const sandbox = { URL, URLSearchParams };
 	sandbox.window = sandbox;
 	runInNewContext(helpersIife, sandbox);
 
@@ -333,6 +333,10 @@ test('#470 browser helper bundles (IIFE and ESM) match canonical helpers and wir
 		'isSupportedSpacedDateQuery',
 		'isEmbeddedEditor',
 		'postToParent',
+		'isSafeUrl',
+		'isSafeLinkUrl',
+		'isSafeColorValue',
+		'sanitizeSafeColorStyle',
 	]) {
 		assert.equal(typeof sandbox.wpMemHelpers[name], 'function', `Missing IIFE helper ${name}`);
 	}
@@ -340,11 +344,18 @@ test('#470 browser helper bundles (IIFE and ESM) match canonical helpers and wir
 	assert.equal(sandbox.wpMemHelpers.isSupportedSpacedDateQuery('next week'), true);
 	assert.equal(sandbox.wpMemHelpers.isFormInputTarget({ tagName: 'INPUT' }), true);
 	assert.equal(sandbox.wpMemHelpers.isEmbeddedEditor({ location: { search: '?wp_mem_embed=1' } }), true);
+	assert.equal(sandbox.wpMemHelpers.isSafeLinkUrl('https://docs.example.com/spec'), true);
+	assert.equal(sandbox.wpMemHelpers.isSafeLinkUrl('docs/setup'), true);
+	assert.equal(sandbox.wpMemHelpers.isSafeLinkUrl('https:///evil.example'), false);
+	assert.equal(sandbox.wpMemHelpers.isSafeColorValue('#ffe082'), true);
+	assert.equal(sandbox.wpMemHelpers.sanitizeSafeColorStyle('background-color:#ffe082;position:fixed'), 'background-color:#ffe082');
 
 	const helpersEsm = await import(new URL('../assets/admin/helpers.mjs', import.meta.url));
 	assert.equal(helpersEsm.isSupportedSpacedDateQuery('in 3 days'), true);
 	assert.equal(helpersEsm.isFormInputTarget({ tagName: 'SELECT' }), true);
 	assert.equal(helpersEsm.isEmbeddedEditor({ wpMemEmbedConfig: {} }), true);
+	assert.equal(helpersEsm.isSafeLinkUrl('https://docs.example.com/spec'), true);
+	assert.equal(helpersEsm.isSafeLinkUrl('http:evil.example'), false);
 
 	// Verify 23-action.mjs imports from ../admin/helpers.mjs cleanly and posts duplicate events when embedded.
 	const posted = [];

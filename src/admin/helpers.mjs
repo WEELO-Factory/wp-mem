@@ -9,3 +9,5 @@
 export { isSupportedSpacedDateQuery } from './calendar.mjs';
 export { hasOpenInteractiveOverlay, isFormInputTarget, isVisibleElement } from './dom-guards.mjs';
 export { isEmbeddedEditor, postToParent } from './editor-bridge.mjs';
+export { isSafeColorValue, sanitizeSafeColorStyle } from '../shared/color.mjs';
+export { isSafeLinkUrl, isSafeUrl } from '../shared/url.mjs';
