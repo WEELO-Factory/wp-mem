@@ -185,10 +185,12 @@ function wp_mem_lock_cas_row( $key, $expected, $next ) {
 	// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Compare-and-swap lease takeover or renewal.
 	$updated = $wpdb->query(
 		$wpdb->prepare(
-			"UPDATE {$wpdb->options} SET option_value = %s WHERE option_name = %s AND option_value = %s",
+			"UPDATE {$wpdb->options} SET option_value = %s WHERE option_name = %s AND ( option_value = %s OR ( option_value IS NULL AND %s = %s ) )",
 			$next,
 			$key,
-			$expected
+			$expected,
+			$expected,
+			''
 		)
 	);
 	wp_mem_lock_forget_cache( $key );
@@ -467,7 +469,7 @@ function wp_mem_lock_try_acquire( $key, array $opts ) {
 	}
 	if ( '' === $existing ) {
 		$retry_insert = wp_mem_lock_insert_row( $key, $fresh['value'] );
-		if ( 1 !== $retry_insert ) {
+		if ( 1 !== $retry_insert && ! wp_mem_lock_cas_row( $key, '', $fresh['value'] ) ) {
 			return false;
 		}
 	} elseif ( ! wp_mem_lock_cas_row( $key, $existing, $fresh['value'] ) ) {

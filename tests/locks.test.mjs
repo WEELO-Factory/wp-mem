@@ -51,18 +51,23 @@ class WP_Mem_Test_Wpdb {
             return 1;
         }
         if (str_starts_with($sql, 'UPDATE') && str_contains($sql, 'options')) {
-            [$next, $name, $expected] = $args;
-            if (($GLOBALS['options_db'][$name] ?? null) === $expected) {
+            [$next, $name, $expected] = $args; // Extra NULL-match placeholders are ignored.
+            $stored = array_key_exists($name, $GLOBALS['options_db']) ? $GLOBALS['options_db'][$name] : false;
+            $matches = $stored === $expected || ('' === $expected && null === $stored && array_key_exists($name, $GLOBALS['options_db']));
+            if ($matches) {
                 $GLOBALS['options_db'][$name] = (string) $next;
                 return 1;
             }
             return 0;
         }
         if (str_starts_with($sql, 'UPDATE') && str_contains($sql, 'postmeta')) {
-            [$next, $meta_id, $expected_hex] = $args;
+            [$next, $meta_id, $expected_hex, $expected] = $args;
             $updated = 0;
             foreach ($GLOBALS['postmeta_db'] as $index => &$row) {
-                if (($index + 1) === (int) $meta_id && strtoupper(bin2hex((string) $row['meta_value'])) === (string) $expected_hex) {
+                $stored = $row['meta_value'];
+                $hexMatches = null !== $stored && strtoupper(bin2hex((string) $stored)) === (string) $expected_hex;
+                $nullMatches = null === $stored && '' === (string) $expected;
+                if (($index + 1) === (int) $meta_id && ($hexMatches || $nullMatches)) {
                     $row['meta_value'] = (string) $next;
                     $updated++;
                 }
@@ -129,6 +134,11 @@ if (is_array($numericStale)) {
 }
 $GLOBALS['options_db']['alpha'] = '195:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
 $legacyBusy = wp_mem_lock_acquire('alpha', ['ttl' => 10, 'now' => 200]);
+$GLOBALS['options_db']['empty'] = '';
+$emptyReclaimed = wp_mem_lock_acquire('empty', ['ttl' => 10, 'now' => 200]);
+if (is_array($emptyReclaimed)) {
+    wp_mem_lock_release($emptyReclaimed);
+}
 
 echo json_encode([
     'acquired' => is_array($first) && str_starts_with($first['value'], '110:'),
@@ -143,6 +153,7 @@ echo json_encode([
     'numericBusy' => $numericBusy === false,
     'numericStale' => is_array($numericStale),
     'legacyBusy' => $legacyBusy === false,
+    'emptyReclaimed' => is_array($emptyReclaimed),
     'released' => ($GLOBALS['options_db']['alpha'] ?? '') === '195:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
 ]);
 `);
@@ -160,6 +171,7 @@ echo json_encode([
         numericBusy: true,
         numericStale: true,
         legacyBusy: true,
+        emptyReclaimed: true,
         released: true,
     });
 });
@@ -232,6 +244,11 @@ $GLOBALS['postmeta_db'][] = ['post_id' => 9, 'meta_key' => '_dup', 'meta_value' 
 $GLOBALS['postmeta_db'][] = ['post_id' => 9, 'meta_key' => '_dup', 'meta_value' => 'a'];
 $dupRows = wp_mem_meta_cas_blob(9, '_dup', 'a', 'b');
 
+$GLOBALS['postmeta_db'][] = ['post_id' => 10, 'meta_key' => '_null', 'meta_value' => null];
+$nullInit = wp_mem_meta_cas_blob(10, '_null', null, 'fresh');
+$nullCas = wp_mem_meta_cas_blob(10, '_null', '', 'filled');
+$nullRows = array_values(array_filter($GLOBALS['postmeta_db'], fn($row) => (int) $row['post_id'] === 10));
+
 echo json_encode([
     'init' => $init === true,
     'dup' => $dup === false,
@@ -248,6 +265,10 @@ echo json_encode([
     'lostRace' => $lostRace === false,
     'noopAfterChange' => $noopAfterChange === false,
     'dupRowsRejected' => $dupRows === false,
+    'nullInitRejected' => $nullInit === false,
+    'nullCas' => $nullCas === true,
+    'nullRowCount' => count($nullRows),
+    'nullValue' => $nullRows[0]['meta_value'] ?? null,
 ]);
 `);
 
@@ -267,5 +288,9 @@ echo json_encode([
         lostRace: true,
         noopAfterChange: true,
         dupRowsRejected: true,
+        nullInitRejected: true,
+        nullCas: true,
+        nullRowCount: 1,
+        nullValue: 'filled',
     });
 });

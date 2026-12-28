@@ -97,10 +97,10 @@ function wp_mem_meta_cas_read_rows( $post_id, $meta_key ) {
 		}
 		$normalized = array();
 		foreach ( array_values( $rows ) as $index => $row ) {
-			if ( is_array( $row ) && isset( $row['meta_value'] ) ) {
+			if ( is_array( $row ) && array_key_exists( 'meta_value', $row ) ) {
 				$normalized[] = array(
 					'meta_id'    => isset( $row['meta_id'] ) ? (int) $row['meta_id'] : ( $index + 1 ),
-					'meta_value' => (string) $row['meta_value'],
+					'meta_value' => null === $row['meta_value'] ? '' : (string) $row['meta_value'],
 				);
 			} else {
 				$normalized[] = array(
@@ -132,15 +132,15 @@ function wp_mem_meta_cas_read_rows( $post_id, $meta_key ) {
 
 	$rows = array();
 	foreach ( $results as $row ) {
-		if ( is_object( $row ) && isset( $row->meta_id, $row->meta_value ) ) {
+		if ( is_object( $row ) && isset( $row->meta_id ) && property_exists( $row, 'meta_value' ) ) {
 			$rows[] = array(
 				'meta_id'    => (int) $row->meta_id,
-				'meta_value' => (string) $row->meta_value,
+				'meta_value' => null === $row->meta_value ? '' : (string) $row->meta_value,
 			);
-		} elseif ( is_array( $row ) && isset( $row['meta_id'], $row['meta_value'] ) ) {
+		} elseif ( is_array( $row ) && isset( $row['meta_id'] ) && array_key_exists( 'meta_value', $row ) ) {
 			$rows[] = array(
 				'meta_id'    => (int) $row['meta_id'],
-				'meta_value' => (string) $row['meta_value'],
+				'meta_value' => null === $row['meta_value'] ? '' : (string) $row['meta_value'],
 			);
 		}
 	}
@@ -205,10 +205,12 @@ function wp_mem_meta_cas_update_row( $post_id, $meta_key, $expected, $next, $met
 	// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Byte-exact compare-and-swap on one meta_id.
 	$updated = $wpdb->query(
 		$wpdb->prepare(
-			"UPDATE {$wpdb->postmeta} SET meta_value = %s WHERE meta_id = %d AND HEX(meta_value) = %s",
+			"UPDATE {$wpdb->postmeta} SET meta_value = %s WHERE meta_id = %d AND ( HEX(meta_value) = %s OR ( meta_value IS NULL AND %s = %s ) )",
 			(string) $next,
 			(int) $meta_id,
-			strtoupper( bin2hex( (string) $expected ) )
+			strtoupper( bin2hex( (string) $expected ) ),
+			(string) $expected,
+			''
 		)
 	);
 	wp_mem_meta_cas_forget_cache( $post_id );
