@@ -789,7 +789,7 @@ parameters:
 		-
 			message: '#^Instanceof between WP_Post and WP_Post will always evaluate to true\.$#'
 			identifier: instanceof.alwaysTrue
-			count: 9
+			count: 5
 			path: includes/features/38.php
 
 		-

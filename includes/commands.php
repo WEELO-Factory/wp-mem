@@ -12,6 +12,12 @@ if ( ! defined( 'ABSPATH' ) ) {
 if ( ! defined( 'WP_MEM_CAPTURE_TASK_DRAFT_OPTION' ) ) {
 	define( 'WP_MEM_CAPTURE_TASK_DRAFT_OPTION', 'wp_mem_capture_task_draft' );
 }
+if ( ! defined( 'WP_MEM_SEARCH_COMMENTS_BATCH_SIZE' ) ) {
+	define( 'WP_MEM_SEARCH_COMMENTS_BATCH_SIZE', 250 );
+}
+if ( ! defined( 'WP_MEM_SEARCH_COMMENTS_MAX_BATCHES' ) ) {
+	define( 'WP_MEM_SEARCH_COMMENTS_MAX_BATCHES', 20 );
+}
 
 if ( function_exists( 'add_action' ) ) {
 	add_action( 'rest_api_init', 'wp_mem_commands_register_routes' );
@@ -793,20 +799,119 @@ function wp_mem_commands_format_dates( $gmt_datetime, $local_dt ) {
 	);
 }
 
-/** Iterate beyond the first batch before applying per-page and discussion permissions. */
-function wp_mem_commands_search_comments() {
-	$offset = 0;
-	do {
-		$comments = get_comments( array(
+/**
+ * Iterate approved comments in bounded batches before applying per-page and discussion permissions.
+ *
+ * When $extra_args['post__in'] is supplied, scopes the SQL query to those document IDs
+ * (and skips querying altogether when explicitly empty).
+ *
+ * @param array<string, mixed> $extra_args Additional WP_Comment_Query arguments (e.g. post__in).
+ * @param array<string, mixed> $options    Optional scan controls (batch_size, max_batches, state).
+ * @return Generator<int, int|WP_Comment>
+ */
+function wp_mem_commands_search_comments( array $extra_args = array(), array $options = array() ) {
+	$default_batch_size  = defined( 'WP_MEM_SEARCH_COMMENTS_BATCH_SIZE' ) ? (int) WP_MEM_SEARCH_COMMENTS_BATCH_SIZE : 250;
+	$default_max_batches = defined( 'WP_MEM_SEARCH_COMMENTS_MAX_BATCHES' ) ? (int) WP_MEM_SEARCH_COMMENTS_MAX_BATCHES : 20;
+
+	$batch_size  = isset( $options['batch_size'] ) ? (int) $options['batch_size'] : $default_batch_size;
+	$max_batches = isset( $options['max_batches'] ) ? (int) $options['max_batches'] : $default_max_batches;
+
+	if ( function_exists( 'apply_filters' ) ) {
+		$batch_size  = (int) apply_filters( 'wp_mem_search_comments_batch_size', $batch_size, $extra_args, $options );
+		$max_batches = (int) apply_filters( 'wp_mem_search_comments_max_batches', $max_batches, $extra_args, $options );
+	}
+
+	$batch_size  = max( 1, min( 500, $batch_size ) );
+	$max_batches = max( 1, $max_batches );
+
+	$state = ( isset( $options['state'] ) && is_object( $options['state'] ) ) ? $options['state'] : null;
+	if ( $state ) {
+		$state->batches   = 0;
+		$state->scanned   = 0;
+		$state->truncated = false;
+	}
+
+	if ( array_key_exists( 'post__in', $extra_args ) ) {
+		$post_ids = array_values( array_unique( array_filter( array_map( 'absint', (array) $extra_args['post__in'] ) ) ) );
+		if ( empty( $post_ids ) ) {
+			return;
+		}
+		$extra_args['post__in'] = $post_ids;
+	}
+
+	$base_args = array_merge(
+		array(
 			'post_type' => defined( 'WP_MEM_DOCUMENT_TYPES' ) ? WP_MEM_DOCUMENT_TYPES : array( 'page', 'post', 'wp_mem_record' ),
 			'status'    => 'approve',
-			'number'    => 250,
-			'offset'    => $offset,
-			'orderby'   => array( 'comment_date_gmt' => 'DESC', 'comment_ID' => 'DESC' ),
-		) );
+			'number'    => $batch_size,
+			'orderby'   => array(
+				'comment_date_gmt' => 'DESC',
+				'comment_ID'       => 'DESC',
+			),
+		),
+		$extra_args
+	);
+	$base_args['number'] = $batch_size;
+
+	$extra_post_where = '';
+	if ( empty( $base_args['post__in'] )
+		&& function_exists( 'wp_mem_workspace_posts_visibility_where' )
+		&& function_exists( 'add_filter' )
+		&& function_exists( 'remove_filter' )
+		&& isset( $GLOBALS['wpdb'] ) && is_object( $GLOBALS['wpdb'] ) && ! empty( $GLOBALS['wpdb']->posts )
+	) {
+		$comment_user_id  = array_key_exists( 'user_id', $options ) && null !== $options['user_id']
+			? (int) $options['user_id']
+			: ( function_exists( 'get_current_user_id' ) ? (int) get_current_user_id() : 0 );
+		$extra_post_where = wp_mem_workspace_posts_visibility_where( $comment_user_id, $base_args['post_type'] );
+	}
+
+	$offset = 0;
+	for ( $batch = 0; $batch < $max_batches; $batch++ ) {
+		$query_args           = $base_args;
+		$query_args['offset'] = $offset;
+
+		if ( '' !== $extra_post_where ) {
+			$query_args['wp_mem_scoped_comment_batch'] = true;
+			$clauses_filter                            = static function ( $clauses, $query = null ) use ( $extra_post_where ) {
+				if ( class_exists( 'WP_Comment_Query' ) && $query instanceof WP_Comment_Query && empty( $query->query_vars['wp_mem_scoped_comment_batch'] ) ) {
+					return $clauses;
+				}
+				if ( is_array( $clauses ) && isset( $clauses['where'] ) ) {
+					$clauses['where'] .= $extra_post_where;
+				}
+				return $clauses;
+			};
+			add_filter( 'comments_clauses', $clauses_filter, 10, 2 );
+			try {
+				$comments = get_comments( $query_args );
+			} finally {
+				remove_filter( 'comments_clauses', $clauses_filter, 10 );
+			}
+		} else {
+			$comments = get_comments( $query_args );
+		}
+		if ( ! is_array( $comments ) ) {
+			return;
+		}
+
+		$count = count( $comments );
+		if ( $state ) {
+			++$state->batches;
+			$state->scanned += $count;
+		}
+
 		yield from $comments;
-		$offset += count( $comments );
-	} while ( count( $comments ) === 250 );
+		$offset += $count;
+
+		if ( $count < $batch_size ) {
+			return;
+		}
+	}
+
+	if ( $state ) {
+		$state->truncated = true;
+	}
 }
 
 /**
@@ -1077,6 +1182,9 @@ function wp_mem_commands_count_readable_dbs() {
 				'orderby'                => array( 'ID' => 'ASC' ),
 				'no_found_rows'          => true,
 				'update_post_term_cache' => false,
+			),
+			array(
+				'user_id' => get_current_user_id(),
 			)
 		) as $db
 	) {
@@ -1132,8 +1240,9 @@ function wp_mem_commands_rest_search( WP_REST_Request $request ) {
 	$include_comments         = ( 'all' === $type || 'comment' === $type );
 	$collect_comment_results  = $include_comments && ( '' !== $query || 'comment' === $type || $author > 0 || '' !== $from || '' !== $to );
 
-	// Always scan all readable workspace document types so authorized authors remain discoverable across type filters (#36).
-	$page_query = wp_mem_workspace_posts(
+	// Always scan readable workspace document types within the bounded scan cap so authorized authors remain discoverable across type filters (#36).
+	$post_scan_state = new stdClass();
+	$page_query      = wp_mem_workspace_posts(
 		array(
 			'post_type'              => WP_MEM_DOCUMENT_TYPES,
 			'post_status'            => array( 'publish', 'private', 'draft', 'pending', 'future' ),
@@ -1142,6 +1251,10 @@ function wp_mem_commands_rest_search( WP_REST_Request $request ) {
 			'order'                  => 'DESC',
 			'no_found_rows'          => true,
 			'update_post_term_cache' => false,
+		),
+		array(
+			'user_id' => get_current_user_id(),
+			'state'   => $post_scan_state,
 		)
 	);
 
@@ -1289,7 +1402,18 @@ function wp_mem_commands_rest_search( WP_REST_Request $request ) {
 
 	// Scan approved comments on readable pages so comment-only authors stay discoverable
 	// on initial search and across type switches, while never leaking restricted notes/pages (#36).
-	foreach ( wp_mem_commands_search_comments() as $comment ) {
+	$comment_scan_args = array();
+	$skip_comments     = false;
+	if ( empty( $post_scan_state->truncated ) ) {
+		if ( empty( $page_cache ) ) {
+			$skip_comments = true;
+		} else {
+			$comment_scan_args['post__in'] = array_map( 'intval', array_keys( $page_cache ) );
+		}
+	}
+
+	if ( ! $skip_comments ) {
+		foreach ( wp_mem_commands_search_comments( $comment_scan_args, array( 'user_id' => get_current_user_id() ) ) as $comment ) {
 		if ( ! ( $comment instanceof WP_Comment ) ) {
 			continue;
 		}
@@ -1372,6 +1496,7 @@ function wp_mem_commands_rest_search( WP_REST_Request $request ) {
 			'route'     => $route,
 			'_ts'       => $dates['ts'],
 		);
+		}
 	}
 
 	usort(
@@ -2756,6 +2881,9 @@ function wp_mem_commands_rest_capture_destinations( WP_REST_Request $request ) {
 					'order'                  => 'ASC',
 					'no_found_rows'          => true,
 					'update_post_term_cache' => false,
+				),
+				array(
+					'user_id' => $user_id,
 				)
 			);
 
@@ -2852,6 +2980,9 @@ function wp_mem_commands_rest_capture_matches( WP_REST_Request $request ) {
 			'order'                  => 'DESC',
 			'no_found_rows'          => true,
 			'update_post_term_cache' => false,
+		),
+		array(
+			'user_id' => $user_id,
 		)
 	);
 
@@ -3982,6 +4113,9 @@ function wp_mem_commands_get_follow_ups( $user_id, $limit = 12, $page = 1 ) {
 			'order'                  => 'DESC',
 			'no_found_rows'          => true,
 			'update_post_term_cache' => false,
+		),
+		array(
+			'user_id' => $user_id,
 		)
 	);
 	$db_cache = array();
