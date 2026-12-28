@@ -1307,6 +1307,105 @@ test('#63 public theme comments require a Comments block while workspace discuss
     await expect(reloaded.locator('blockquote')).toContainText('Workspace reply works on any theme.');
 });
 
+test('#63 toggling discussion or enabling comments while sharing preserves stored HTML for users without unfiltered_html (#579)', async ({
+    site,
+}) => {
+    const ksesMarkup =
+        '<!-- wp:html --><iframe src="https://example.test/embed" title="Quarterly chart"></iframe><!-- /wp:html -->\n\n' +
+        BLOCK('Keep this block intact.');
+
+    // 1. Admin creates a private page with KSES-sensitive block HTML and grants edit to subscriber (no unfiltered_html).
+    const pageId = await site.createPage('Embed Discussion Page', ksesMarkup, {
+        status: 'private',
+        comment_status: 'closed',
+    });
+    const beforePage = await site.api('GET', `/wp/v2/pages/${pageId}`, { context: 'edit' });
+    const initialPageRaw = beforePage.content.raw;
+    expect(initialPageRaw).toContain('<iframe src="https://example.test/embed"');
+
+    const grantRes = await site.post(`/wp-mem/v1/sharing/pages/${pageId}/grants`, {
+        email: 'reader@example.test',
+        level: 'edit',
+    });
+    const readerGrantId = grantRes.grants.find((g) => g.email === 'reader@example.test').id;
+
+    // Scoped editor (subscriber) opens and closes comments through the workspace Discuss UI.
+    const reader = await site.login('reader');
+    const readerNonce = await (await reader.request.get('/wp-admin/admin-ajax.php?action=rest-nonce')).text();
+    await site.open(reader, 'read/' + pageId);
+    const readerDiscuss = await openDiscussDialog(reader);
+    await readerDiscuss.getByRole('button', { name: 'Enable comments', exact: true }).click();
+    const allowToggle = readerDiscuss.getByRole('checkbox', { name: 'Allow comments' });
+    await expect(allowToggle).toBeChecked();
+
+    const afterOpenPage = await site.api('GET', `/wp/v2/pages/${pageId}`, { context: 'edit' });
+    expect(afterOpenPage.comment_status).toBe('open');
+    expect(afterOpenPage.content.raw).toBe(initialPageRaw);
+
+    await allowToggle.click();
+    await expect(allowToggle).not.toBeChecked();
+
+    const afterClosePage = await site.api('GET', `/wp/v2/pages/${pageId}`, { context: 'edit' });
+    expect(afterClosePage.comment_status).toBe('closed');
+    expect(afterClosePage.content.raw).toBe(initialPageRaw);
+
+    // Downgrading the scoped editor to view denies discussion-settings writes.
+    await site.api('PATCH', `/wp-mem/v1/sharing/pages/${pageId}/grants/${readerGrantId}`, { level: 'view' });
+    const deniedToggle = await reader.request.post('/', {
+        headers: { 'X-WP-Nonce': readerNonce },
+        params: { rest_route: `/wp-mem/v1/sharing/pages/${pageId}/discussion-settings` },
+        data: { commentsOpen: true },
+    });
+    expect(deniedToggle.status()).toBe(403);
+
+    // 2. Author owner (no unfiltered_html) enables comments via Share dialog and via enable_comments while sharing.
+    const authorUser = await site.post('/wp/v2/users', {
+        username: 'author579',
+        email: 'author579@example.test',
+        password: process.env.WP_MEM_E2E_PASSWORD,
+        roles: ['author'],
+    });
+    const postRes = await site.post('/wp/v2/posts', {
+        title: 'Author Embed Post',
+        content: ksesMarkup,
+        status: 'private',
+        author: authorUser.id,
+        comment_status: 'closed',
+    });
+    const postId = postRes.id;
+    const beforePost = await site.api('GET', `/wp/v2/posts/${postId}`, { context: 'edit' });
+    const initialPostRaw = beforePost.content.raw;
+    expect(initialPostRaw).toContain('<iframe src="https://example.test/embed"');
+
+    const author = await site.login('author579');
+    const authorNonce = await (await author.request.get('/wp-admin/admin-ajax.php?action=rest-nonce')).text();
+    await site.open(author, 'read/' + postId);
+    await author.locator('#wm-page-actions').getByRole('button', { name: 'Share', exact: true }).click();
+    const shareDialog = author.getByRole('dialog', { name: 'Share post' });
+    await expect(shareDialog).toBeVisible();
+    const shareEnableToggle = shareDialog.getByRole('checkbox', { name: 'Allow comments on this page' });
+    await expect(shareEnableToggle).toBeVisible();
+    await shareEnableToggle.click();
+    await expect(author.locator('.wm-notifications')).toContainText('Comments enabled on this page.');
+
+    const afterShareToggle = await site.api('GET', `/wp/v2/posts/${postId}`, { context: 'edit' });
+    expect(afterShareToggle.comment_status).toBe('open');
+    expect(afterShareToggle.content.raw).toBe(initialPostRaw);
+
+    // Close comments, then exercise enable_comments=true directly on share-link creation as the Author owner.
+    await site.post(`/wp-mem/v1/sharing/pages/${postId}/discussion-settings`, { commentsOpen: false });
+    const enableViaLink = await author.request.post('/', {
+        headers: { 'X-WP-Nonce': authorNonce },
+        params: { rest_route: `/wp-mem/v1/sharing/pages/${postId}/links` },
+        data: { level: 'comment', label: 'Author enabled link', enable_comments: true },
+    });
+    expect(enableViaLink.status()).toBe(200);
+
+    const afterShareLink = await site.api('GET', `/wp/v2/posts/${postId}`, { context: 'edit' });
+    expect(afterShareLink.comment_status).toBe('open');
+    expect(afterShareLink.content.raw).toBe(initialPostRaw);
+});
+
 // #64 — Attach comments to selected text
 
 test('#64 editor attaches a private note to selected page text and keeps it hidden from non-editors', async ({ page, site }) => {
@@ -1930,6 +2029,75 @@ test('#66 private page mention is masked on frontend for readers without access'
     await reader.goto('/?page_id=' + publicId);
     await expect(reader.locator('.wp-mem-mention--restricted')).toHaveText('Restricted page');
     await expect(reader.locator('body')).not.toContainText('Secret Merger Plan');
+
+    // #545: Anonymous REST page excerpt and public core search never leak the private mention title.
+    const visitor = await site.visitor();
+    const anonPageRes = await visitor.request.get('/index.php', {
+        params: { rest_route: `/wp/v2/pages/${publicId}` },
+    });
+    expect(anonPageRes.status()).toBe(200);
+    const anonPage = await anonPageRes.json();
+    expect(anonPage.content.rendered).not.toContain('Secret Merger Plan');
+    expect(anonPage.content.rendered).toContain('Restricted page');
+    expect(anonPage.excerpt.rendered).not.toContain('Secret Merger Plan');
+    expect(anonPage.excerpt.rendered).toContain('Restricted page');
+    const anonSearchRes = await visitor.request.get('/index.php', {
+        params: { rest_route: '/wp/v2/search', search: 'Secret Merger Plan' },
+    });
+    expect(anonSearchRes.status()).toBe(200);
+    expect((await anonSearchRes.json()).map((item) => item.id)).not.toContain(publicId);
+
+    // #544 & #546: Internal page mentioning the private page stays masked in document ?context=edit,
+    // workspace search, and capture matching for a Subscriber.
+    const internalId = await site.createPage(
+        'Internal Mention Status',
+        `<!-- wp:paragraph --><p>Internal review: <span class="wp-mem-mention--page" data-wp-mem-mention-kind="page" data-wp-mem-mention-id="${privateId}">Secret Merger Plan</span></p><!-- /wp:paragraph -->`,
+        { status: 'private', meta: { _wp_mem_audience: 'internal' } }
+    );
+    const readerNonce = await (await reader.request.get('/wp-admin/admin-ajax.php?action=rest-nonce')).text();
+    const editCtxDocRes = await reader.request.get('/index.php', {
+        headers: { 'X-WP-Nonce': readerNonce },
+        params: { rest_route: `/wp-mem/v1/document/${internalId}`, context: 'edit' },
+    });
+    expect(editCtxDocRes.status()).toBe(200);
+    const editCtxDoc = await editCtxDocRes.json();
+    expect(editCtxDoc.html).toContain('Restricted page');
+    expect(editCtxDoc.html).not.toContain('Secret Merger Plan');
+
+    const readerSearchSecretRes = await reader.request.get('/index.php', {
+        headers: { 'X-WP-Nonce': readerNonce },
+        params: { rest_route: '/wp-mem/v1/search', q: 'Secret Merger Plan' },
+    });
+    expect(readerSearchSecretRes.status()).toBe(200);
+    expect((await readerSearchSecretRes.json()).total).toBe(0);
+
+    const readerSearchHostRes = await reader.request.get('/index.php', {
+        headers: { 'X-WP-Nonce': readerNonce },
+        params: { rest_route: '/wp-mem/v1/search', q: 'Internal Mention Status' },
+    });
+    expect(readerSearchHostRes.status()).toBe(200);
+    const readerSearchHost = await readerSearchHostRes.json();
+    expect(readerSearchHost.total).toBe(1);
+    expect(readerSearchHost.results[0].snippet).toContain('Restricted page');
+    expect(readerSearchHost.results[0].snippet).not.toContain('Secret Merger Plan');
+
+    const readerCaptureSecretRes = await reader.request.post('/index.php?rest_route=%2Fwp-mem%2Fv1%2Fcapture%2Fmatches', {
+        headers: { 'X-WP-Nonce': readerNonce },
+        data: { title: 'Secret Merger Plan', text: 'Secret Merger Plan' },
+    });
+    expect(readerCaptureSecretRes.status()).toBe(200);
+    expect((await readerCaptureSecretRes.json()).total).toBe(0);
+
+    // Workspace search UI for Subscriber also masks the snippet in the browser.
+    await site.open(reader, 'home');
+    await reader.locator('#wm-sidebar [data-wm-action="search"]').click();
+    const searchDialog = reader.getByRole('dialog', { name: 'Search workspace' });
+    await expect(searchDialog).toBeVisible();
+    await searchDialog.getByRole('searchbox', { name: 'Search' }).fill('Internal Mention Status');
+    const searchResults = searchDialog.getByRole('menu', { name: 'Results and actions' });
+    await expect(searchResults).toContainText('Internal Mention Status');
+    await expect(searchResults).toContainText('Restricted page');
+    await expect(searchResults).not.toContainText('Secret Merger Plan');
 });
 
 test('#66 discussion composer mentions people, pages and dates and hides inaccessible pages from suggestions', async ({ page, site }) => {
@@ -2256,7 +2424,7 @@ test('#67 clicking a second thread mention in inbox opens Discuss focused on tha
     await expect(editor.getByRole('dialog', { name: 'Discuss' })).toHaveCount(0);
 });
 
-test('#67 private note inbox alert opens Private notes focused on the target note and hides content after downgrade or revocation', async ({ page, site }) => {
+test('#67 private note inbox alert opens Private notes focused on the target note and hides content after downgrade or revocation', async ({ site }) => {
     const pageId = await site.createPage(
         'Editorial Draft',
         BLOCK('Confidential launch draft.'),

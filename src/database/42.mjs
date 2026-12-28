@@ -135,7 +135,7 @@ export function sortDatabaseRecords(records, sortBy, sortDirection = 'asc') {
 /**
  * Updates a full-page database's saved view configuration and ensures its stable `/db/<slug>` link.
  */
-export function configureFullPageDatabase({ page, viewConfigUpdates } = {}) {
+export function configureFullPageDatabase({ page, viewConfigUpdates } = /** @type {any} */ ({})) {
     if (!isPlainObject(page)) {
         throw new TypeError('page must be an object.');
     }
@@ -179,7 +179,7 @@ export function configureFullPageDatabase({ page, viewConfigUpdates } = {}) {
  * Resolves a full-page database route, enforces viewer access before exposing records,
  * and returns the saved view configuration with filtered and sorted records.
  */
-export function resolveFullPageDatabase({ url, viewerId, pages, databases } = {}) {
+export function resolveFullPageDatabase({ url, viewerId, pages, databases } = /** @type {any} */ ({})) {
     const normalizedTarget = normalizeUrl(url);
     const pageList = Array.isArray(pages) ? pages : [];
     const databaseList = Array.isArray(databases) ? databases : [];

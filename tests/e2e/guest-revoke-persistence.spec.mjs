@@ -92,3 +92,62 @@ test('#358 concurrent guest revokes on the same page remove both guests without 
     await expect(guestTwo.locator('#wm-content')).not.toContainText('Top secret project notes.');
     await expect(guestTwo.locator('#wm-content')).toContainText(/not available|permission|failed/i);
 });
+
+test('#60 concurrent cross-page invitations and revocation keep invite lookup and shared-with-me index accurate', async ({
+    site,
+}) => {
+    const [pageA, pageB] = await Promise.all([
+        site.createPage('Concurrent Invite Page A', BLOCK('Alpha secret body.'), { status: 'private' }),
+        site.createPage('Concurrent Invite Page B', BLOCK('Beta kept body.'), { status: 'private' }),
+    ]);
+
+    // Create invitations concurrently on two separate pages (exercises first-write postmeta + site-wide invite index lock).
+    const [invA, invB] = await Promise.all([
+        site.post(`/wp-mem/v1/sharing/pages/${pageA}/invites`, {
+            email: 'reader@example.test',
+            level: 'view',
+            expires_in_days: 7,
+        }),
+        site.post(`/wp-mem/v1/sharing/pages/${pageB}/invites`, {
+            email: 'reader@example.test',
+            level: 'view',
+            expires_in_days: 7,
+        }),
+    ]);
+
+    // Both invites must resolve through wp_mem_sharing_invite_index and grant access.
+    const reader = await site.login('reader');
+    await reader.goto(invA.url);
+    await expect(reader.locator('article h1')).toHaveText('Concurrent Invite Page A');
+    await expect(reader.locator('.wm-doc-body')).toContainText('Alpha secret body.');
+
+    await reader.goto(invB.url);
+    await expect(reader.locator('article h1')).toHaveText('Concurrent Invite Page B');
+    await expect(reader.locator('.wm-doc-body')).toContainText('Beta kept body.');
+
+    // Revoke Page A while keeping Page B active; verify shared-with-me index reconciles accurately.
+    await site.api('DELETE', `/wp-mem/v1/sharing/pages/${pageA}/invites/${invA.invite.id}`);
+
+    const readerNonceRes = await reader.context().request.get('/wp-admin/admin-ajax.php?action=rest-nonce');
+    await expect(readerNonceRes).toBeOK();
+    const readerNonce = await readerNonceRes.text();
+
+    const sharedRes = await reader.context().request.get('/', {
+        params: { rest_route: '/wp-mem/v1/sharing/shared-with-me' },
+        headers: { 'X-WP-Nonce': readerNonce },
+    });
+    await expect(sharedRes).toBeOK();
+    const sharedAfter = await sharedRes.json();
+    const sharedIds = (sharedAfter.pages || []).map((p) => Number(p.id));
+    expect(sharedIds).not.toContain(pageA);
+    expect(sharedIds).toContain(pageB);
+
+    // Navigating back to revoked Page A fails closed; Page B stays readable.
+    await site.open(reader, `read/${pageA}`);
+    await expect(reader.locator('#wm-content')).not.toContainText('Alpha secret body.');
+    await expect(reader.locator('#wm-content')).toContainText(/not available|permission|failed/i);
+
+    await site.open(reader, `read/${pageB}`);
+    await expect(reader.locator('article h1')).toHaveText('Concurrent Invite Page B');
+    await expect(reader.locator('.wm-doc-body')).toContainText('Beta kept body.');
+});

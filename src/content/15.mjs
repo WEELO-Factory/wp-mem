@@ -51,7 +51,7 @@ function deniedResponse(status) {
     };
 }
 
-export function attachFileToPage({ page, mediaLibrary = [], source } = {}) {
+export function attachFileToPage({ page, mediaLibrary = [], source } = /** @type {any} */ ({})) {
     const nextPage = structuredClone(page);
     nextPage.attachments = Array.isArray(nextPage.attachments) ? nextPage.attachments : [];
     const nextLibrary = structuredClone(mediaLibrary);
@@ -92,7 +92,7 @@ export function attachFileToPage({ page, mediaLibrary = [], source } = {}) {
     return { page: nextPage, mediaLibrary: nextLibrary };
 }
 
-export function resolveAttachmentDownload({ page, mediaLibrary = [], mediaId, viewer } = {}) {
+export function resolveAttachmentDownload({ page, mediaLibrary = [], mediaId, viewer } = /** @type {any} */ ({})) {
     if (!canViewerAccessPage(page, viewer)) {
         return deniedResponse(403);
     }

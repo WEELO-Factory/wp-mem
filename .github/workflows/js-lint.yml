@@ -24,7 +24,7 @@ jobs:
           package-manager-cache: false
       - name: Install lint and typecheck tools
         run: npm --prefix scripts/dataviews ci --ignore-scripts
-      - name: Lint src/admin JS and JSX
+      - name: Lint src, scripts, and tests
         run: npm --prefix scripts/dataviews run lint
-      - name: Typecheck src/admin/*.mjs JSDoc (checkJs)
+      - name: Typecheck src JSDoc and admin JSX (checkJs)
         run: npm --prefix scripts/dataviews run typecheck

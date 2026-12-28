@@ -11,7 +11,7 @@ function isPlainObject(value) {
  * Enforces database-level edit/view permissions and record-level visibility while keeping
  * surrounding content blocks intact.
  */
-export function renderDocumentWithEmbeddedDatabase({ document, databases, viewerId } = {}) {
+export function renderDocumentWithEmbeddedDatabase({ document, databases, viewerId } = /** @type {any} */ ({})) {
     if (!isPlainObject(document)) {
         throw new TypeError('document must be an object.');
     }
@@ -68,7 +68,7 @@ export function editEmbeddedDatabaseRecord({
     recordId,
     fieldUpdates,
     viewerId,
-} = {}) {
+} = /** @type {any} */ ({})) {
     const clonedDoc = isPlainObject(document) ? structuredClone(document) : document;
     const clonedDatabases = Array.isArray(databases) ? structuredClone(databases) : [];
 

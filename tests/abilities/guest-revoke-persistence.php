@@ -689,3 +689,241 @@ mcp_denied( 'revoke-guest-item', array( 'pageId' => $page_perm, 'recordKind' => 
 wp_set_current_user( 1 );
 $perm_grants_after = wp_mem_sharing_get_grants( $page_perm );
 mcp_assert( empty( $perm_grants_after[0]['revoked_at'] ), '#552/#578 unauthorized callers left grant untouched' );
+
+// =========================================================================
+// Race 1 — Serialized first-write postmeta prevents duplicate rows on SQLite
+// =========================================================================
+
+global $wpdb;
+
+wp_set_current_user( 1 );
+$page_fw = $make_private_page( 'First-Write Serialization 552', 1 );
+
+// (a) Concurrent first-write on _wp_mem_sharing_grants via grant-page-access.
+$fw_grant_injected = false;
+$inject_fw_grant   = static function ( $check, $object_id, $meta_key ) use ( &$fw_grant_injected, &$inject_fw_grant, $page_fw ) {
+	if ( ! $fw_grant_injected && (int) $object_id === $page_fw && '_wp_mem_sharing_grants' === $meta_key ) {
+		$fw_grant_injected = true;
+		remove_filter( 'add_post_metadata', $inject_fw_grant, 10 );
+		$first = array(
+			array(
+				'id'         => 'grt_fw_first',
+				'page_id'    => $page_fw,
+				'user_id'    => 3,
+				'email'      => 'reader@example.test',
+				'level'      => 'view',
+				'source'     => 'direct',
+				'invite_id'  => '',
+				'link_id'    => '',
+				'granted_by' => 1,
+				'granted_at' => time(),
+				'expires_at' => 0,
+				'revoked_at' => 0,
+			),
+		);
+		$ok = wp_mem_sharing_save_grants( $page_fw, $first, array() );
+		mcp_assert( true === $ok, '#552 racing first grant write succeeded' );
+	}
+	return $check;
+};
+add_filter( 'add_post_metadata', $inject_fw_grant, 10, 3 );
+mcp_call( 'grant-page-access', array( 'pageId' => $page_fw, 'userId' => $guest_b, 'level' => 'edit' ) );
+remove_filter( 'add_post_metadata', $inject_fw_grant, 10 );
+
+$fw_grant_rows = (int) $wpdb->get_var(
+	$wpdb->prepare(
+		"SELECT COUNT(*) FROM {$wpdb->postmeta} WHERE post_id = %d AND meta_key = %s",
+		$page_fw,
+		'_wp_mem_sharing_grants'
+	)
+);
+mcp_assert( true === $fw_grant_injected && 1 === $fw_grant_rows, '#552 concurrent first-write grants produced strictly one wp_postmeta row' );
+mcp_assert( 2 === count( wp_mem_sharing_get_grants( $page_fw ) ), '#552 both concurrent first-write grants preserved after CAS retry' );
+mcp_assert( 'view' === wp_mem_sharing_active_grant_level( $page_fw, 3 ), '#552 user 3 first-write grant preserved' );
+mcp_assert( 'edit' === wp_mem_sharing_active_grant_level( $page_fw, $guest_b ), '#552 guest_b retried grant preserved' );
+
+// (b) Concurrent first-write on _wp_mem_sharing_invites via create-page-invite.
+$fw_inv_injected = false;
+$inject_fw_inv   = static function ( $check, $object_id, $meta_key ) use ( &$fw_inv_injected, &$inject_fw_inv, $page_fw ) {
+	if ( ! $fw_inv_injected && (int) $object_id === $page_fw && '_wp_mem_sharing_invites' === $meta_key ) {
+		$fw_inv_injected = true;
+		remove_filter( 'add_post_metadata', $inject_fw_inv, 10 );
+		$first = array(
+			array(
+				'id'          => 'inv_fw_first',
+				'page_id'     => $page_fw,
+				'email'       => 'fw-first@example.test',
+				'token_hash'  => hash( 'sha256', 'fw-first-token' ),
+				'level'       => 'view',
+				'invited_by'  => 1,
+				'created_at'  => time(),
+				'expires_at'  => time() + 86400,
+				'status'      => 'pending',
+				'accepted_by' => 0,
+				'accepted_at' => 0,
+				'revoked_at'  => 0,
+			),
+		);
+		$ok = wp_mem_sharing_save_invites( $page_fw, $first, array() );
+		mcp_assert( true === $ok, '#578 racing first invite write succeeded' );
+	}
+	return $check;
+};
+add_filter( 'add_post_metadata', $inject_fw_inv, 10, 3 );
+mcp_call( 'create-page-invite', array( 'pageId' => $page_fw, 'email' => 'fw-second@example.test', 'level' => 'view' ) );
+remove_filter( 'add_post_metadata', $inject_fw_inv, 10 );
+
+$fw_inv_rows = (int) $wpdb->get_var(
+	$wpdb->prepare(
+		"SELECT COUNT(*) FROM {$wpdb->postmeta} WHERE post_id = %d AND meta_key = %s",
+		$page_fw,
+		'_wp_mem_sharing_invites'
+	)
+);
+mcp_assert( true === $fw_inv_injected && 1 === $fw_inv_rows, '#578 concurrent first-write invites produced strictly one wp_postmeta row' );
+mcp_assert( 2 === count( wp_mem_sharing_get_invites( $page_fw ) ), '#578 both concurrent first-write invites preserved after CAS retry' );
+
+// (c) Concurrent first-write on _wp_mem_sharing_links via create-share-link.
+$fw_lnk_injected = false;
+$inject_fw_lnk   = static function ( $check, $object_id, $meta_key ) use ( &$fw_lnk_injected, &$inject_fw_lnk, $page_fw ) {
+	if ( ! $fw_lnk_injected && (int) $object_id === $page_fw && '_wp_mem_sharing_links' === $meta_key ) {
+		$fw_lnk_injected = true;
+		remove_filter( 'add_post_metadata', $inject_fw_lnk, 10 );
+		$first = array(
+			array(
+				'id'           => 'lnk_fw_first',
+				'page_id'      => $page_fw,
+				'token_hash'   => hash( 'sha256', 'fw-first-link' ),
+				'token_prefix' => 'fwfrst',
+				'level'        => 'view',
+				'label'        => 'First link',
+				'created_by'   => 1,
+				'created_at'   => time(),
+				'expires_at'   => 0,
+				'revoked_at'   => 0,
+				'revoked_by'   => 0,
+			),
+		);
+		$ok = wp_mem_sharing_save_links( $page_fw, $first, array() );
+		mcp_assert( true === $ok, '#552 racing first link write succeeded' );
+	}
+	return $check;
+};
+add_filter( 'add_post_metadata', $inject_fw_lnk, 10, 3 );
+mcp_call( 'create-share-link', array( 'pageId' => $page_fw, 'level' => 'view', 'label' => 'Second link' ) );
+remove_filter( 'add_post_metadata', $inject_fw_lnk, 10 );
+
+$fw_lnk_rows = (int) $wpdb->get_var(
+	$wpdb->prepare(
+		"SELECT COUNT(*) FROM {$wpdb->postmeta} WHERE post_id = %d AND meta_key = %s",
+		$page_fw,
+		'_wp_mem_sharing_links'
+	)
+);
+mcp_assert( true === $fw_lnk_injected && 1 === $fw_lnk_rows, '#552 concurrent first-write links produced strictly one wp_postmeta row' );
+mcp_assert( 2 === count( wp_mem_sharing_get_links( $page_fw ) ), '#552 both concurrent first-write links preserved after CAS retry' );
+
+// =========================================================================
+// Race 2 — Site-wide invite index lock, rollback on create, fail-closed retry on revoke
+// =========================================================================
+
+wp_set_current_user( 1 );
+$page_idx_a = $make_private_page( 'Invite Index Lock Page A', 1 );
+$page_idx_b = $make_private_page( 'Invite Index Lock Page B', 1 );
+
+$inv_a_res  = mcp_call( 'create-page-invite', array( 'pageId' => $page_idx_a, 'email' => 'reader@example.test', 'level' => 'view' ) );
+$inv_a_tok  = $extract_invite_token( $inv_a_res['url'] );
+$inv_a_hash = (string) ( wp_mem_sharing_get_invites( $page_idx_a )[0]['token_hash'] ?? '' );
+
+$inv_b_res  = mcp_call( 'create-page-invite', array( 'pageId' => $page_idx_b, 'email' => 'reader@example.test', 'level' => 'view' ) );
+$inv_b_id   = (string) $inv_b_res['invite']['id'];
+$inv_b_tok  = $extract_invite_token( $inv_b_res['url'] );
+$inv_b_hash = (string) ( wp_mem_sharing_get_invites( $page_idx_b )[0]['token_hash'] ?? '' );
+
+// Reader redeems Page B invite before we simulate a busy invite-index lock.
+wp_set_current_user( 3 );
+mcp_call( 'redeem-share-token', array( 'type' => 'invite', 'token' => $inv_b_tok ) );
+mcp_assert( 'view' === wp_mem_sharing_active_grant_level( $page_idx_b, 3 ), '#578 reader holds active grant on Page B before index lock test' );
+
+wp_set_current_user( 1 );
+$held_index_lock = wp_mem_lock_acquire( 'wp_mem_sharing_invite_index_lock', array( 'ttl' => 30 ) );
+mcp_assert( is_array( $held_index_lock ), '#578 acquired invite index lease lock for contention test' );
+
+try {
+	// Creating a new invite while index lock is busy must return 409 and roll back the invite row.
+	mcp_denied( 'create-page-invite', array( 'pageId' => $page_idx_a, 'email' => 'blocked-lock@example.test', 'level' => 'view' ), 409 );
+	mcp_assert( 1 === count( wp_mem_sharing_get_invites( $page_idx_a ) ), '#578 failed index lock rolled back new invite on Page A' );
+
+	// Revoking Page B's invite while index lock is busy must return 409 while still revoking access fail-closed.
+	mcp_denied(
+		'revoke-guest-item',
+		array(
+			'pageId'     => $page_idx_b,
+			'recordKind' => 'invite',
+			'recordId'   => $inv_b_id,
+		),
+		409
+	);
+	wp_set_current_user( 3 );
+	mcp_denied( 'get-document', array( 'pageId' => $page_idx_b ), 403 );
+	wp_set_current_user( 1 );
+} finally {
+	wp_mem_lock_release( $held_index_lock );
+}
+
+// Once the lock releases, retrying revoke-guest-item heals the stale hash on Page B without disturbing Page A.
+$heal_b = mcp_call(
+	'revoke-guest-item',
+	array(
+		'pageId'     => $page_idx_b,
+		'recordKind' => 'invite',
+		'recordId'   => $inv_b_id,
+	)
+);
+mcp_assert( 'ended' === $heal_b['state'], '#578 retry after invite index lock release succeeded' );
+wp_cache_delete( 'wp_mem_sharing_invite_index', 'options' );
+$live_idx_after = get_option( 'wp_mem_sharing_invite_index', array() );
+mcp_assert( isset( $live_idx_after[ $inv_a_hash ] ), '#578 Page A invite hash preserved across Page B index update' );
+mcp_assert( ! isset( $live_idx_after[ $inv_b_hash ] ), '#578 Page B stale invite hash removed on retry' );
+
+// Page A's untouched invite remains redeemable by reader.
+wp_set_current_user( 3 );
+$redeem_a = mcp_call( 'redeem-share-token', array( 'type' => 'invite', 'token' => $inv_a_tok ) );
+mcp_assert( true === $redeem_a['redeemed'] && $page_idx_a === (int) $redeem_a['pageId'], '#578 untouched Page A invite still redeemable' );
+
+// =========================================================================
+// Race 3 — Per-user wp_mem_shared_pages reconciliation across redeem & revoke
+// =========================================================================
+
+wp_set_current_user( 1 );
+$page_keep      = $make_private_page( 'Shared Index Keep Page 552', 1 );
+$page_reconcile = $make_private_page( 'Shared Index Reconcile Page 552', 1 );
+
+mcp_call( 'grant-page-access', array( 'pageId' => $page_keep, 'userId' => 3, 'level' => 'view' ) );
+$rec_inv_res = mcp_call( 'create-page-invite', array( 'pageId' => $page_reconcile, 'email' => 'reader@example.test', 'level' => 'view' ) );
+$rec_inv_id  = (string) $rec_inv_res['invite']['id'];
+$rec_inv_tok = $extract_invite_token( $rec_inv_res['url'] );
+
+wp_set_current_user( 3 );
+mcp_call( 'redeem-share-token', array( 'type' => 'invite', 'token' => $rec_inv_tok ) );
+wp_cache_delete( 3, 'user_meta' );
+$shared_before_revoke = get_user_option( 'wp_mem_shared_pages', 3 );
+mcp_assert( is_array( $shared_before_revoke ) && in_array( $page_keep, $shared_before_revoke, true ) && in_array( $page_reconcile, $shared_before_revoke, true ), '#552 user 3 shared index contains both pages before revoke' );
+
+// Owner revokes page_reconcile; then simulate an out-of-order delayed reconciler from redemption.
+wp_set_current_user( 1 );
+mcp_call( 'revoke-guest-item', array( 'pageId' => $page_reconcile, 'recordKind' => 'invite', 'recordId' => $rec_inv_id ) );
+$reconciled_late = wp_mem_sharing_reconcile_user_shared_index( 3, $page_reconcile );
+mcp_assert( true === $reconciled_late, '#552 late reconciliation succeeded under per-user lock' );
+
+wp_cache_delete( 3, 'user_meta' );
+$shared_after_revoke = get_user_option( 'wp_mem_shared_pages', 3 );
+mcp_assert( is_array( $shared_after_revoke ) && in_array( $page_keep, $shared_after_revoke, true ), '#552 unrelated active page_keep preserved in wp_mem_shared_pages' );
+mcp_assert( ! in_array( $page_reconcile, $shared_after_revoke, true ), '#552 revoked page_reconcile omitted from wp_mem_shared_pages even after late reconcile' );
+
+wp_set_current_user( 3 );
+$listed_shared_ids = array_column( mcp_call( 'list-shared-pages' )['pages'], 'id' );
+mcp_assert( in_array( $page_keep, $listed_shared_ids, true ) && ! in_array( $page_reconcile, $listed_shared_ids, true ), '#552 list-shared-pages matches reconciled committed access' );
+mcp_denied( 'get-document', array( 'pageId' => $page_reconcile ), 403 );
+$kept_doc = mcp_call( 'get-document', array( 'pageId' => $page_keep ) );
+mcp_assert( $page_keep === (int) $kept_doc['id'], '#552 user 3 retains access to unrelated page_keep' );

@@ -388,7 +388,7 @@ function WikiInventoryFallback({
 }
 
 /**
- * Separate DataViews + accessible fallback component for Wiki "All pages" and "Pages I own" (#497).
+ * Separate DataViews + accessible fallback component for Wiki "All pages" and "Pages I own".
  */
 export function WikiInventory({
     state,

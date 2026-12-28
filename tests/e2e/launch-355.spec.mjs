@@ -23,7 +23,7 @@ async function openShareDialog(page) {
     return dialog;
 }
 
-test('#355 restricting a private page blocks sharing while preserving reading, commenting and editing', async ({ page, site }) => {
+test('#355 restricting a private page blocks sharing while preserving reading, commenting and editing', async ({ site }) => {
     const pageId = await site.createPage(
         'Board Strategy Draft',
         BLOCK('Confidential Q4 board strategy.'),
