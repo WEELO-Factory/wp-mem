@@ -2069,6 +2069,17 @@ function wp_mem_databases_commit_reciprocal_schema( $target_updates, $source_db_
 	$committed     = array();
 	$committed_out = array();
 
+	$rollback_or_error = static function ( WP_Error $error ) use ( &$committed ) {
+		if ( ! empty( $committed ) && ! wp_mem_databases_rollback_reciprocal_commits( $committed ) ) {
+			return new WP_Error(
+				'wp_mem_reciprocal_rollback_failed',
+				__( 'Could not complete the reciprocal schema update or restore earlier target changes. Reload both databases to verify their properties.', 'wp-mem' ),
+				array( 'status' => 500 )
+			);
+		}
+		return $error;
+	};
+
 	foreach ( $target_updates as $target_db => $update ) {
 		$target_db   = (int) $target_db;
 		$next_schema = $update['next'];
@@ -2085,21 +2096,23 @@ function wp_mem_databases_commit_reciprocal_schema( $target_updates, $source_db_
 
 		$target_post = get_post( $target_db );
 		if ( ! ( $target_post instanceof WP_Post ) || 'wp_mem_db' !== $target_post->post_type || ! wp_mem_databases_can_edit_post( $target_post ) ) {
-			wp_mem_databases_rollback_reciprocal_commits( $committed );
-			return new WP_Error(
-				'wp_mem_reciprocal_forbidden',
-				__( 'You need edit access to both databases to create a two-way relation.', 'wp-mem' ),
-				array( 'status' => 403 )
+			return $rollback_or_error(
+				new WP_Error(
+					'wp_mem_reciprocal_forbidden',
+					__( 'You need edit access to both databases to create a two-way relation.', 'wp-mem' ),
+					array( 'status' => 403 )
+				)
 			);
 		}
 
 		$expected_target_version = (int) ( $update['version'] ?? 0 );
 		if ( $expected_target_version < 1 ) {
-			wp_mem_databases_rollback_reciprocal_commits( $committed );
-			return new WP_Error(
-				'stale_schema',
-				__( 'A related target database schema changed while saving. Reload before saving.', 'wp-mem' ),
-				array( 'status' => 409 )
+			return $rollback_or_error(
+				new WP_Error(
+					'stale_schema',
+					__( 'A related target database schema changed while saving. Reload before saving.', 'wp-mem' ),
+					array( 'status' => 409 )
+				)
 			);
 		}
 
@@ -2111,16 +2124,15 @@ function wp_mem_databases_commit_reciprocal_schema( $target_updates, $source_db_
 				__( 'A related target database schema changed while saving. Reload before saving.', 'wp-mem' )
 			);
 			if ( is_wp_error( $result ) ) {
-				$rolled_back = wp_mem_databases_rollback_reciprocal_commits( $committed );
 				if ( 'stale_schema' === $result->get_error_code() ) {
-					return $result;
+					return $rollback_or_error( $result );
 				}
-				return new WP_Error(
-					'wp_mem_reciprocal_save_failed',
-					$rolled_back
-						? __( 'Could not save the reciprocal relation on the target database. No changes were kept.', 'wp-mem' )
-						: __( 'Could not save the reciprocal relation on the target database. Reload both databases to verify their properties.', 'wp-mem' ),
-					array( 'status' => 500 )
+				return $rollback_or_error(
+					new WP_Error(
+						'wp_mem_reciprocal_save_failed',
+						__( 'Could not save the reciprocal relation on the target database. No changes were kept.', 'wp-mem' ),
+						array( 'status' => 500 )
+					)
 				);
 			}
 			$committed[] = $result;
@@ -2128,20 +2140,22 @@ function wp_mem_databases_commit_reciprocal_schema( $target_updates, $source_db_
 		}
 
 		if ( wp_mem_schema_version( $target_db ) !== $expected_target_version ) {
-			wp_mem_databases_rollback_reciprocal_commits( $committed );
-			return new WP_Error(
-				'stale_schema',
-				__( 'A related target database schema changed while saving. Reload before saving.', 'wp-mem' ),
-				array( 'status' => 409 )
+			return $rollback_or_error(
+				new WP_Error(
+					'stale_schema',
+					__( 'A related target database schema changed while saving. Reload before saving.', 'wp-mem' ),
+					array( 'status' => 409 )
+				)
 			);
 		}
 		$saved = update_post_meta( $target_db, '_wp_mem_db_schema', $next_schema );
 		if ( false === $saved ) {
-			wp_mem_databases_rollback_reciprocal_commits( $committed );
-			return new WP_Error(
-				'wp_mem_reciprocal_save_failed',
-				__( 'Could not save the reciprocal relation on the target database. No changes were kept.', 'wp-mem' ),
-				array( 'status' => 500 )
+			return $rollback_or_error(
+				new WP_Error(
+					'wp_mem_reciprocal_save_failed',
+					__( 'Could not save the reciprocal relation on the target database. No changes were kept.', 'wp-mem' ),
+					array( 'status' => 500 )
+				)
 			);
 		}
 		$committed[] = array(
