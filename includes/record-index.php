@@ -6,6 +6,10 @@
  */
 defined( 'ABSPATH' ) || exit;
 
+if ( ! function_exists( 'wp_mem_meta_cas_read_rows' ) && is_file( __DIR__ . '/meta-cas.php' ) ) {
+	require_once __DIR__ . '/meta-cas.php';
+}
+
 const WP_MEM_INDEX_VERSION = 1;
 add_action( 'init', 'wp_mem_index_install', 20 );
 add_action( 'wp_mem_reindex', 'wp_mem_index_batch' );
@@ -19,6 +23,25 @@ function wp_mem_schema_version( $db_id ) {
 }
 
 /**
+ * Return the canonical lowest-meta_id row from a postmeta row list.
+ *
+ * @param list<array{meta_id: int, meta_value: string}> $rows Postmeta rows.
+ * @return array{meta_id: int, meta_value: string}|null
+ */
+function wp_mem_schema_version_primary_row( array $rows ) {
+	if ( empty( $rows ) ) {
+		return null;
+	}
+	$primary = $rows[0];
+	foreach ( $rows as $row ) {
+		if ( (int) $row['meta_id'] < (int) $primary['meta_id'] ) {
+			$primary = $row;
+		}
+	}
+	return $primary;
+}
+
+/**
  * Read the authoritative _wp_mem_db_schema_version directly from storage,
  * bypassing any stale post_meta object cache.
  *
@@ -26,34 +49,29 @@ function wp_mem_schema_version( $db_id ) {
  * @return int Positive schema version (>= 1).
  */
 function wp_mem_schema_version_fresh( $db_id ) {
-	global $wpdb;
 	$db_id = (int) $db_id;
 	if ( $db_id <= 0 ) {
 		return 1;
 	}
-	if ( is_object( $wpdb ) && ! empty( $wpdb->postmeta ) && method_exists( $wpdb, 'prepare' ) && method_exists( $wpdb, 'get_var' ) ) {
-		if ( function_exists( 'wp_cache_delete' ) ) {
-			wp_cache_delete( $db_id, 'post_meta' );
+	if ( function_exists( 'wp_mem_meta_cas_read_rows' ) ) {
+		if ( function_exists( 'wp_mem_meta_cas_forget_cache' ) ) {
+			wp_mem_meta_cas_forget_cache( $db_id );
 		}
-		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Optimistic concurrency requires live DB version.
-		$raw = $wpdb->get_var(
-			$wpdb->prepare(
-				"SELECT meta_value FROM {$wpdb->postmeta} WHERE post_id = %d AND meta_key = '_wp_mem_db_schema_version' ORDER BY meta_id ASC LIMIT 1",
-				$db_id
-			)
-		);
-		return max( 1, (int) $raw );
+		$rows = wp_mem_meta_cas_read_rows( $db_id, '_wp_mem_db_schema_version' );
+		if ( is_array( $rows ) ) {
+			$primary = wp_mem_schema_version_primary_row( $rows );
+			return null === $primary ? 1 : max( 1, (int) $primary['meta_value'] );
+		}
 	}
 	return wp_mem_schema_version( $db_id );
 }
 
 /**
  * Atomically compare-and-swap a database's _wp_mem_db_schema_version from
- * $expected_version to $expected_version + 1.
+ * $expected_version to $expected_version + 1 via the canonical postmeta CAS layer.
  *
- * Works on both MySQL and SQLite by issuing a conditional SQL UPDATE against
- * the authoritative postmeta row. Callers hold the per-database schema lock
- * so initial-row insertion on legacy databases cannot race either.
+ * Works on both MySQL and SQLite, failing closed when storage is unavailable
+ * and serializing legacy first-write initialization through includes/locks.php.
  *
  * @param int $db_id            Database post ID.
  * @param int $expected_version Expected current schemaVersion (>= 1).
@@ -61,85 +79,57 @@ function wp_mem_schema_version_fresh( $db_id ) {
  * @return int|false New schemaVersion ($expected_version + 1) on success, or false on mismatch/error.
  */
 function wp_mem_schema_version_cas( $db_id, $expected_version, &$version_meta_id = 0 ) {
-	global $wpdb;
 	$db_id            = (int) $db_id;
 	$expected_version = (int) $expected_version;
 	$version_meta_id  = 0;
 	if ( $db_id <= 0 || $expected_version < 1 ) {
 		return false;
 	}
+	if ( ! function_exists( 'wp_mem_meta_cas_read_rows' )
+		|| ! function_exists( 'wp_mem_meta_cas_update_row' )
+		|| ! function_exists( 'wp_mem_meta_cas_int' ) ) {
+		return false;
+	}
+
 	$next_version = $expected_version + 1;
+	if ( function_exists( 'wp_mem_meta_cas_forget_cache' ) ) {
+		wp_mem_meta_cas_forget_cache( $db_id );
+	}
+	$rows = wp_mem_meta_cas_read_rows( $db_id, '_wp_mem_db_schema_version' );
+	if ( null === $rows ) {
+		return false;
+	}
 
-	if ( is_object( $wpdb ) && ! empty( $wpdb->postmeta ) && method_exists( $wpdb, 'prepare' ) && method_exists( $wpdb, 'get_row' ) && method_exists( $wpdb, 'query' ) ) {
-		if ( function_exists( 'wp_cache_delete' ) ) {
-			wp_cache_delete( $db_id, 'post_meta' );
-		}
-		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Atomic CAS reads live postmeta row.
-		$row = $wpdb->get_row(
-			$wpdb->prepare(
-				"SELECT meta_id, meta_value FROM {$wpdb->postmeta} WHERE post_id = %d AND meta_key = '_wp_mem_db_schema_version' ORDER BY meta_id ASC LIMIT 1",
-				$db_id
-			)
-		);
-		if ( ! empty( $wpdb->last_error ) ) {
-			return false;
-		}
-		if ( $row ) {
-			$raw_value = (string) $row->meta_value;
-			$current   = max( 1, (int) $raw_value );
-			if ( $current !== $expected_version ) {
-				return false;
-			}
-			$meta_id = (int) $row->meta_id;
-			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Atomic conditional compare-and-swap on schema version.
-			$updated = $wpdb->query(
-				$wpdb->prepare(
-					"UPDATE {$wpdb->postmeta} SET meta_value = %s WHERE meta_id = %d AND post_id = %d AND meta_key = '_wp_mem_db_schema_version' AND meta_value = %s",
-					(string) $next_version,
-					$meta_id,
-					$db_id,
-					$raw_value
-				)
-			);
-			if ( function_exists( 'wp_cache_delete' ) ) {
-				wp_cache_delete( $db_id, 'post_meta' );
-			}
-			if ( 1 === (int) $updated ) {
-				$version_meta_id = $meta_id;
-				return $next_version;
-			}
-			return false;
-		}
-
+	if ( empty( $rows ) ) {
 		// Legacy/migrated database with no explicit version row yet (implicit version 1).
 		if ( 1 !== $expected_version ) {
 			return false;
 		}
-		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Insert bumped version row under per-database schema lock.
-		$inserted = $wpdb->insert(
-			$wpdb->postmeta,
-			array(
-				'post_id'    => $db_id,
-				'meta_key'   => '_wp_mem_db_schema_version',
-				'meta_value' => (string) $next_version,
-			),
-			array( '%d', '%s', '%s' )
-		);
-		$inserted_id = isset( $wpdb->insert_id ) ? (int) $wpdb->insert_id : 0;
-		if ( function_exists( 'wp_cache_delete' ) ) {
-			wp_cache_delete( $db_id, 'post_meta' );
+		if ( ! wp_mem_meta_cas_int( $db_id, '_wp_mem_db_schema_version', null, $next_version ) ) {
+			return false;
 		}
-		if ( false !== $inserted && 1 === (int) $inserted ) {
-			$version_meta_id = $inserted_id;
-			return $next_version;
+		$after_rows = wp_mem_meta_cas_read_rows( $db_id, '_wp_mem_db_schema_version' );
+		$primary    = is_array( $after_rows ) ? wp_mem_schema_version_primary_row( $after_rows ) : null;
+		if ( null !== $primary ) {
+			$version_meta_id = (int) $primary['meta_id'];
 		}
-		return false;
+		return $next_version;
 	}
 
-	if ( wp_mem_schema_version( $db_id ) !== $expected_version ) {
+	$primary = wp_mem_schema_version_primary_row( $rows );
+	if ( null === $primary ) {
 		return false;
 	}
-	update_post_meta( $db_id, '_wp_mem_db_schema_version', $next_version );
+	$raw_value = (string) $primary['meta_value'];
+	$current   = max( 1, (int) $raw_value );
+	if ( $current !== $expected_version ) {
+		return false;
+	}
+	$meta_id = (int) $primary['meta_id'];
+	if ( ! wp_mem_meta_cas_update_row( $db_id, '_wp_mem_db_schema_version', $raw_value, (string) $next_version, $meta_id ) ) {
+		return false;
+	}
+	$version_meta_id = $meta_id;
 	return $next_version;
 }
 
@@ -154,7 +144,6 @@ function wp_mem_schema_version_cas( $db_id, $expected_version, &$version_meta_id
  * @return bool True when the version still matched $from_version and was rolled back.
  */
 function wp_mem_schema_version_rollback( $db_id, $from_version, $to_version, $version_meta_id = 0 ) {
-	global $wpdb;
 	$db_id           = (int) $db_id;
 	$from_version    = (int) $from_version;
 	$to_version      = max( 1, (int) $to_version );
@@ -162,37 +151,17 @@ function wp_mem_schema_version_rollback( $db_id, $from_version, $to_version, $ve
 	if ( $db_id <= 0 || $from_version < 1 ) {
 		return false;
 	}
-	if ( is_object( $wpdb ) && ! empty( $wpdb->postmeta ) && method_exists( $wpdb, 'prepare' ) && method_exists( $wpdb, 'query' ) ) {
-		if ( $version_meta_id > 0 ) {
-			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Scoped conditional rollback of exact CAS meta_id row.
-			$updated = $wpdb->query(
-				$wpdb->prepare(
-					"UPDATE {$wpdb->postmeta} SET meta_value = %s WHERE meta_id = %d AND post_id = %d AND meta_key = '_wp_mem_db_schema_version' AND meta_value = %s",
-					(string) $to_version,
-					$version_meta_id,
-					$db_id,
-					(string) $from_version
-				)
-			);
-		} else {
-			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Conditional rollback of aborted CAS version bump.
-			$updated = $wpdb->query(
-				$wpdb->prepare(
-					"UPDATE {$wpdb->postmeta} SET meta_value = %s WHERE post_id = %d AND meta_key = '_wp_mem_db_schema_version' AND meta_value = %s",
-					(string) $to_version,
-					$db_id,
-					(string) $from_version
-				)
-			);
-		}
-		if ( function_exists( 'wp_cache_delete' ) ) {
-			wp_cache_delete( $db_id, 'post_meta' );
-		}
-		return false !== $updated && (int) $updated >= 1;
+	if ( $version_meta_id > 0 && function_exists( 'wp_mem_meta_cas_update_row' ) ) {
+		return wp_mem_meta_cas_update_row(
+			$db_id,
+			'_wp_mem_db_schema_version',
+			(string) $from_version,
+			(string) $to_version,
+			$version_meta_id
+		);
 	}
-	if ( wp_mem_schema_version( $db_id ) === $from_version ) {
-		update_post_meta( $db_id, '_wp_mem_db_schema_version', $to_version );
-		return true;
+	if ( function_exists( 'wp_mem_meta_cas_int' ) ) {
+		return wp_mem_meta_cas_int( $db_id, '_wp_mem_db_schema_version', $from_version, $to_version );
 	}
 	return false;
 }

@@ -97,7 +97,10 @@ test('#571 and #572 PHP schema CAS allows a single winner, avoids double bumps, 
                     20 => ['_wp_mem_db_schema' => [['id' => 'status', 'name' => 'Status', 'type' => 'text', 'options' => [], 'default' => '']], '_wp_mem_db_schema_version' => 1],
                     30 => ['_wp_mem_db_schema' => [['id' => 'summary', 'name' => 'Summary', 'type' => 'text', 'options' => [], 'default' => '']], '_wp_mem_db_schema_version' => 1],
                     40 => ['_wp_mem_db_schema' => [['id' => 'locked', 'name' => 'Locked', 'type' => 'text', 'options' => [], 'default' => '']], '_wp_mem_db_schema_version' => 1],
+                    50 => ['_wp_mem_db_schema' => [['id' => 'legacy', 'name' => 'Legacy', 'type' => 'text', 'options' => [], 'default' => '']]],
                 ];
+                $GLOBALS['lock_store'] = [];
+                $GLOBALS['lock_order'] = [];
                 $GLOBALS['rebuilds'] = [];
                 $GLOBALS['wpdb'] = new class {
                     public $posts = 'wp_posts';
@@ -127,6 +130,79 @@ test('#571 and #572 PHP schema CAS allows a single winner, avoids double bumps, 
                 function current_filter() { return 'updated_post_meta'; }
                 require $argv[2];
                 require $argv[1];
+
+                // Fail closed when neither $wpdb nor test backend is installed.
+                $failClosedLock = wp_mem_databases_lock_schemas([10]);
+                $failClosedCas  = wp_mem_schema_version_cas(10, 5);
+
+                // Install canonical lock and postmeta CAS test backends.
+                wp_mem_lock_set_test_backend([
+                    'read' => static function($key) {
+                        return $GLOBALS['lock_store'][$key] ?? '';
+                    },
+                    'insert' => static function($key, $value) {
+                        if (array_key_exists($key, $GLOBALS['lock_store'])) {
+                            return 0;
+                        }
+                        $GLOBALS['lock_store'][$key] = $value;
+                        $GLOBALS['lock_order'][] = $key;
+                        return 1;
+                    },
+                    'cas' => static function($key, $expected, $next) {
+                        if (($GLOBALS['lock_store'][$key] ?? null) !== $expected) {
+                            return false;
+                        }
+                        $GLOBALS['lock_store'][$key] = $next;
+                        return true;
+                    },
+                    'delete' => static function($key, $expected) {
+                        if (($GLOBALS['lock_store'][$key] ?? null) !== $expected) {
+                            return false;
+                        }
+                        unset($GLOBALS['lock_store'][$key]);
+                        return true;
+                    },
+                ]);
+                wp_mem_meta_cas_set_test_backend([
+                    'read' => static function($post_id, $meta_key) {
+                        if (!array_key_exists($meta_key, $GLOBALS['meta'][$post_id] ?? [])) {
+                            return [];
+                        }
+                        return [['meta_id' => ($post_id * 100) + 1, 'meta_value' => (string) $GLOBALS['meta'][$post_id][$meta_key]]];
+                    },
+                    'insert' => static function($post_id, $meta_key, $value) {
+                        $GLOBALS['meta'][$post_id][$meta_key] = $value;
+                        return ($post_id * 100) + 1;
+                    },
+                    'cas' => static function($post_id, $meta_key, $expected, $next) {
+                        if (!array_key_exists($meta_key, $GLOBALS['meta'][$post_id] ?? [])) {
+                            return false;
+                        }
+                        if ((string) $GLOBALS['meta'][$post_id][$meta_key] !== (string) $expected) {
+                            return false;
+                        }
+                        $GLOBALS['meta'][$post_id][$meta_key] = $next;
+                        return true;
+                    },
+                    'delete' => static function($post_id, $meta_key, $meta_id) {
+                        unset($GLOBALS['meta'][$post_id][$meta_key]);
+                        return true;
+                    },
+                ]);
+
+                // Canonical multi-DB schema locks acquire in ascending numeric ID order and reject contention.
+                $heldLocks = wp_mem_databases_lock_schemas([30, 10, 20, 10]);
+                $acquiredOrder = $GLOBALS['lock_order'];
+                $contendedLock = wp_mem_databases_lock_schemas([20]);
+                $ownsHeld = is_array($heldLocks) && wp_mem_databases_owns_schema_locks($heldLocks);
+                wp_mem_databases_unlock_schemas(is_array($heldLocks) ? $heldLocks : []);
+                $reacquiredAfterUnlock = wp_mem_databases_lock_schemas([20]);
+                $reacquiredOk = is_array($reacquiredAfterUnlock) && isset($reacquiredAfterUnlock[20]);
+                wp_mem_databases_unlock_schemas(is_array($reacquiredAfterUnlock) ? $reacquiredAfterUnlock : []);
+
+                // Legacy DB without _wp_mem_db_schema_version initializes atomically from implicit version 1 -> 2.
+                $legacyFirst  = wp_mem_schema_version_cas(50, 1);
+                $legacySecond = wp_mem_schema_version_cas(50, 1);
 
                 // #571: Two commits with the same expected schemaVersion=5 -> strictly one succeeds (5->6), no double bump, index rebuilt.
                 $schemaA = [['id' => 'notes', 'name' => 'Notes', 'type' => 'text', 'options' => [], 'default' => ''], ['id' => 'alpha', 'name' => 'Alpha', 'type' => 'text', 'options' => [], 'default' => '']];
@@ -158,14 +234,22 @@ test('#571 and #572 PHP schema CAS allows a single winner, avoids double bumps, 
                 ], 10);
 
                 // Target lock guard rejects any writable target missing from the acquired lock map.
-                $missingTargetLock = wp_mem_databases_target_updates_locked($plan['target_updates'], [10 => ['lock' => 'l10', 'token' => 't10'], 20 => ['lock' => 'l20', 'token' => 't20']]);
-                $allTargetsLocked  = wp_mem_databases_target_updates_locked($plan['target_updates'], [20 => ['lock' => 'l20', 'token' => 't20'], 30 => ['lock' => 'l30', 'token' => 't30']]);
+                $missingTargetLock = wp_mem_databases_target_updates_locked($plan['target_updates'], [10 => ['key' => 'l10', 'token' => 't10'], 20 => ['key' => 'l20', 'token' => 't20']]);
+                $allTargetsLocked  = wp_mem_databases_target_updates_locked($plan['target_updates'], [20 => ['key' => 'l20', 'token' => 't20'], 30 => ['key' => 'l30', 'token' => 't30']]);
 
                 // Rollback must never overwrite a newer concurrent schema commit.
                 $laterCommit = wp_mem_schema_commit(10, 6, [['id' => 'notes', 'name' => 'Notes', 'type' => 'text', 'options' => [], 'default' => ''], ['id' => 'newer', 'name' => 'Newer', 'type' => 'text', 'options' => [], 'default' => '']]);
                 $staleRollbackApplied = wp_mem_schema_rollback_entry($first);
 
                 echo json_encode([
+                    'failClosedLock' => $failClosedLock,
+                    'failClosedCas' => $failClosedCas,
+                    'acquiredOrder' => $acquiredOrder,
+                    'contendedLock' => $contendedLock,
+                    'ownsHeld' => $ownsHeld,
+                    'reacquiredOk' => $reacquiredOk,
+                    'legacyFirst' => $legacyFirst,
+                    'legacySecond' => $legacySecond,
                     'firstOk' => !is_wp_error($first) && $first['next_version'] === 6,
                     'secondCode' => is_wp_error($second) ? $second->get_error_code() : null,
                     'secondStatus' => is_wp_error($second) ? ($second->get_error_data()['status'] ?? 0) : 0,
@@ -193,6 +277,18 @@ test('#571 and #572 PHP schema CAS allows a single winner, avoids double bumps, 
         { encoding: 'utf8' }
     );
     assert.deepEqual(JSON.parse(output), {
+        failClosedLock: false,
+        failClosedCas: false,
+        acquiredOrder: [
+            'wp_mem_db_schema_lock_10',
+            'wp_mem_db_schema_lock_20',
+            'wp_mem_db_schema_lock_30',
+        ],
+        contendedLock: false,
+        ownsHeld: true,
+        reacquiredOk: true,
+        legacyFirst: 2,
+        legacySecond: false,
         firstOk: true,
         secondCode: 'stale_schema',
         secondStatus: 409,

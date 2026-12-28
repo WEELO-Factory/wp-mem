@@ -89,7 +89,7 @@ mcp_assert( is_wp_error( $sub_record_no_rev ) && 403 === (int) ( $sub_record_no_
 
 // #571: Atomic schema CAS + per-database schema lock prevent concurrent schema overwrites.
 wp_set_current_user( 1 );
-$held_a_lock = wp_mem_databases_acquire_schema_locks( array( $lock_a_id ) );
+$held_a_lock = wp_mem_databases_lock_schemas( array( $lock_a_id ) );
 mcp_assert( is_array( $held_a_lock ) && isset( $held_a_lock[ $lock_a_id ] ), '#571 Test must acquire schema lock on DB A.' );
 try {
 	// While another writer holds DB A's lock, REST PATCH and MCP update-database both fail with 409 without mutating title, fields or version.
@@ -132,7 +132,7 @@ try {
 	mcp_assert( is_wp_error( $sub_locked ) && 403 === (int) ( $sub_locked->get_error_data()['status'] ?? 0 ), '#571 Subscriber must receive 403 even when schema lock is held.' );
 	wp_set_current_user( 1 );
 } finally {
-	wp_mem_databases_release_schema_locks( $held_a_lock );
+	wp_mem_databases_unlock_schemas( $held_a_lock );
 }
 $lock_a_after_busy = mcp_call( 'get-database', array( 'databaseId' => $lock_a_id ) )['database'];
 mcp_assert( 'Schema Lock Alpha Renamed' === $lock_a_after_busy['title'] && 1 === (int) $lock_a_after_busy['schemaVersion'] && ! in_array( 'region', array_column( $lock_a_after_busy['fields'], 'id' ), true ), '#571 Contended schema PATCH must leave title, fields, and schemaVersion untouched.' );
@@ -251,7 +251,7 @@ wp_set_current_user( $lock_limited_id );
 $lock_limited_db = mcp_call( 'create-database', array( 'title' => 'Limited Author DB', 'visibility' => 'workspace' ) )['database'];
 wp_set_current_user( 1 );
 
-$held_b_lock = wp_mem_databases_acquire_schema_locks( array( $lock_b_id ) );
+$held_b_lock = wp_mem_databases_lock_schemas( array( $lock_b_id ) );
 mcp_assert( is_array( $held_b_lock ) && isset( $held_b_lock[ $lock_b_id ] ), '#572 Test must acquire schema lock on DB B.' );
 try {
 	mcp_denied(
@@ -293,7 +293,7 @@ try {
 	mcp_assert( is_wp_error( $limited_locked_res ) && 403 === (int) ( $limited_locked_res->get_error_data()['status'] ?? 0 ), '#572 Unauthorized editor must get 403 even while target DB lock is held.' );
 	wp_set_current_user( 1 );
 } finally {
-	wp_mem_databases_release_schema_locks( $held_b_lock );
+	wp_mem_databases_unlock_schemas( $held_b_lock );
 }
 $lock_a_after_b_busy = mcp_call( 'get-database', array( 'databaseId' => $lock_a_id ) )['database'];
 mcp_assert( 3 === (int) $lock_a_after_b_busy['schemaVersion'] && ! in_array( 'beta_link', array_column( $lock_a_after_b_busy['fields'], 'id' ), true ), '#572 Target lock contention must leave source DB unchanged.' );
