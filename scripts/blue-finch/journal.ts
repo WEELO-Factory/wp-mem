@@ -1,5 +1,6 @@
 import type { DatabaseSync } from 'node:sqlite';
-import { team, type Person } from './models.ts';
+import { people, team, type Person } from './models.ts';
+import { companyTime } from './company.ts';
 import { safeText, type Visit } from './visit.ts';
 
 export const repo = 'https://github.com/WEELO-Factory/wp-mem';
@@ -24,17 +25,19 @@ type Period = { id: number; started: number; ends: number };
 // Use the validated account map only for removing identifiers. Never copy a
 // credential, an exception message, a raw capture or an unapproved finding.
 export function journalData(db: DatabaseSync, logins: string[] = []) {
+    const accounts = new RegExp('\\b(?:' + people.join('|') + ')[0-9a-f]{8,}\\b', 'gi');
     const redact = (s: string) => {
         if (!safeText(s) || /\b(?:api[ _-]?key|password|authorization|access[ _-]?token|cookie|secret|nonce|session[ _-]?id)\s*(?:is|=|:)|\b[0-9a-f]{24,}\b|\b[\w-]{25,}\.[\w.-]+/iu.test(s)) {
             return '[redacted]';
         }
-        let text = s.replace(/\b(?:jo|leo|sam|mina)[0-9a-f]{8,}\b/gi, '[account]');
+        let text = s.replace(accounts, '[account]');
         for (const login of logins) {
             if (login) text = text.replaceAll(new RegExp(login.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi'), '[account]');
         }
         return text;
     };
     const periods = db.prepare('SELECT id,started,ends FROM pilot ORDER BY id').all() as Period[];
+    const delivery = periods.some(p => p.id === 3) ? db.prepare('SELECT record FROM deliveries WHERE visit=?') : undefined;
     const rows = db.prepare(
         'SELECT s.*,v.payload,v.reviewed,j.note,c.goal,c.checked,c.resolved,r.reviewed AS reviewedAt,r.details ' +
         'FROM shifts s LEFT JOIN visits v ON v.id=s.id LEFT JOIN journal j ON j.visit=s.id ' +
@@ -93,8 +96,12 @@ export function journalData(db: DatabaseSync, logins: string[] = []) {
             }
             return summary.join(' · ');
         });
+        const receipt = delivery?.get(row.id);
+        const role = row.actor === 'mina' && period?.id !== 3 ? 'workshop operations' : person.job;
         return {
-            id: row.id, pilot: period?.id ?? null, actor: row.actor, person: person.name, role: person.job, model: person.model,
+            id: row.id, pilot: period?.id ?? null, actor: row.actor, person: person.name, role, model: person.model,
+            ...(period?.id === 3 ? { companyLocal: clock(companyTime(period.started, row.started), person.zone) } : {}),
+            ...(receipt ? { incoming: receipt.record ? 'Simulated mail delivered' : 'Delivery unconfirmed' } : {}),
             scheduled: row.id.startsWith(row.actor + '-') ? 'Scheduled' : 'Manual follow-up',
             started: iso(row.started)!, finished: iso(row.finished), vienna: clock(row.started, 'Europe/Vienna'),
             local: clock(row.started, person.zone), zone: person.zone, build: visit?.build ?? null,

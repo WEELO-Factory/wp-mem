@@ -789,7 +789,7 @@ parameters:
 		-
 			message: '#^Instanceof between WP_Post and WP_Post will always evaluate to true\.$#'
 			identifier: instanceof.alwaysTrue
-			count: 9
+			count: 5
 			path: includes/features/38.php
 
 		-
@@ -1233,7 +1233,7 @@ parameters:
 		-
 			message: '#^Call to function is_array\(\) with array\<string, bool\> will always evaluate to true\.$#'
 			identifier: function.alreadyNarrowedType
-			count: 5
+			count: 2
 			path: includes/roles.php
 
 		-

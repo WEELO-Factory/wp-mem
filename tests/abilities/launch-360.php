@@ -49,6 +49,17 @@ $media = mcp_call(
 );
 $att_id = (int) $media['id'];
 mcp_call( 'insert-media', array( 'pageId' => $parent_id, 'kind' => 'image', 'attachmentId' => $att_id, 'caption' => 'Topology' ) );
+$priv_media = mcp_call(
+	'upload-media',
+	array(
+		'pageId'        => $child_id,
+		'filename'      => 'private-secret-562.png',
+		'contentBase64' => base64_encode( $tiny_png ),
+	)
+);
+$priv_att_id = (int) $priv_media['id'];
+mcp_assert( wp_mem_media_is_private_stored( $priv_att_id ), '#562 fixture private-page image must be stored privately.' );
+mcp_call( 'insert-media', array( 'pageId' => $child_id, 'kind' => 'image', 'attachmentId' => $priv_att_id, 'caption' => 'Private diagram' ) );
 mcp_call( 'insert-page-reference', array( 'pageId' => $parent_id, 'targetPageId' => $child_id, 'kind' => 'page-link', 'label' => 'Private Runbook 360' ) );
 
 // Grant reader access ONLY to shared_id (child_id stays strictly private to admin/editor).
@@ -225,13 +236,166 @@ mcp_denied(
 	400
 );
 
+// Helper to produce a valid-digest modified snapshot base64 archive for #562/#563 regression tests.
+$rewrite_snapshot_b64 = static function ( string $source_bytes, callable $mutator ): string {
+	$tmp = tempnam( sys_get_temp_dir(), 'wpmem-mod-562-' );
+	file_put_contents( $tmp, $source_bytes );
+	try {
+		$z = new ZipArchive();
+		mcp_assert( true === $z->open( $tmp ), 'Modified snapshot fixture must open.' );
+		$manifest = json_decode( $z->getFromName( 'manifest.json' ), true );
+		$mutator( $z, $manifest );
+		$z->close();
+
+		$z2 = new ZipArchive();
+		mcp_assert( true === $z2->open( $tmp ), 'Modified snapshot fixture must reopen for digest recomputation.' );
+		$entries = array();
+		foreach ( $manifest['entries'] as $path => $info ) {
+			$raw              = $z2->getFromName( $path );
+			$entries[ $path ] = array(
+				'sha256' => hash( 'sha256', $raw ),
+				'bytes'  => strlen( $raw ),
+			);
+		}
+		$manifest['entries']                    = $entries;
+		$manifest['integrity']['entriesDigest'] = wp_mem_backup_compute_entries_digest( $entries );
+		$z2->addFromString( 'manifest.json', wp_json_encode( $manifest ) );
+		$z2->close();
+		return base64_encode( (string) file_get_contents( $tmp ) );
+	} finally {
+		@unlink( $tmp );
+	}
+};
+
+// #563: Reject a valid-digest snapshot containing a serialized meta payload string BEFORE any writes.
+$serialized_meta_b64 = $rewrite_snapshot_b64(
+	$archive_bytes,
+	static function ( ZipArchive $z ) use ( $child_id ): void {
+		$docs = json_decode( $z->getFromName( 'data/documents.json' ), true );
+		foreach ( $docs as &$d ) {
+			if ( (int) ( $d['id'] ?? 0 ) === $child_id ) {
+				$d['meta']['custom_payload'] = 'O:8:"stdClass":0:{}';
+			}
+		}
+		unset( $d );
+		$z->addFromString( 'data/documents.json', wp_json_encode( $docs ) );
+	}
+);
+$err_563_val = mcp_denied( 'validate-workspace-backup', array( 'archiveBase64' => $serialized_meta_b64 ), 400 );
+mcp_assert( 'wp_mem_unsafe_meta_value' === ( $err_563_val['code'] ?? '' ), '#563 validate must reject serialized meta strings with wp_mem_unsafe_meta_value.' );
+$err_563_rest = mcp_denied(
+	'restore-workspace-backup',
+	array(
+		'archiveBase64'     => $serialized_meta_b64,
+		'confirm'           => true,
+		'confirmationToken' => 'cfm_0000000000000000',
+		'duplicateHandling' => 'skip',
+	),
+	400
+);
+mcp_assert( 'wp_mem_unsafe_meta_value' === ( $err_563_rest['code'] ?? '' ), '#563 restore must reject serialized meta strings before writes.' );
+
+// #562: Craft a valid-digest snapshot where the private page's image has isPrivate=false.
+$tampered_562_b64 = $rewrite_snapshot_b64(
+	$archive_bytes,
+	static function ( ZipArchive $z ) use ( $priv_att_id ): void {
+		$atts = json_decode( $z->getFromName( 'data/attachments.json' ), true );
+		foreach ( $atts as &$a ) {
+			if ( (int) ( $a['id'] ?? 0 ) === $priv_att_id ) {
+				$a['isPrivate'] = false;
+			}
+		}
+		unset( $a );
+		$z->addFromString( 'data/attachments.json', wp_json_encode( $atts ) );
+	}
+);
+
 // 4. Simulate catastrophic workspace loss on this disposable install.
 foreach ( array( $child_id, $shared_id, $internal['id'], $parent_id, (int) $task_rec['record']['id'], (int) $proj_rec['record']['id'], $task_db_id, $proj_db_id, $restricted_db_id ) as $del_id ) {
 	wp_delete_post( $del_id, true );
 }
 wp_delete_attachment( $att_id, true );
+wp_delete_attachment( $priv_att_id, true );
 update_option( 'wp_mem_default_admin_mode', 'workspace' );
 mcp_assert( null === get_post( $parent_id ) && null === get_post( $task_db_id ), 'Simulated loss must remove original posts.' );
+
+// #562: Validate and restore the tampered isPrivate=false snapshot and confirm the private-page file NEVER lands in public uploads.
+$preview_562 = mcp_call(
+	'validate-workspace-backup',
+	array(
+		'archiveBase64'     => $tampered_562_b64,
+		'duplicateHandling' => 'skip',
+	)
+);
+mcp_assert( true === $preview_562['valid'] && ! empty( $preview_562['confirmationToken'] ), '#562 tampered-flag snapshot must validate cleanly with warning.' );
+$warning_codes_562 = array_column( (array) ( $preview_562['warnings'] ?? array() ), 'code' );
+mcp_assert( in_array( 'attachment_privacy_enforced', $warning_codes_562, true ), '#562 validation must warn that attachment privacy will be enforced.' );
+$restored_562 = mcp_call(
+	'restore-workspace-backup',
+	array(
+		'archiveBase64'     => $tampered_562_b64,
+		'confirm'           => true,
+		'confirmationToken' => $preview_562['confirmationToken'],
+		'duplicateHandling' => 'skip',
+	)
+);
+mcp_assert( 'completed' === $restored_562['status'], '#562 restore must complete cleanly.' );
+$restored_priv_att_562 = (int) ( $restored_562['idMap']['attachments'][ $priv_att_id ] ?? 0 );
+mcp_assert( $restored_priv_att_562 > 0 && wp_mem_media_is_private_stored( $restored_priv_att_562 ), '#562 restored private-page image must remain privately stored despite isPrivate=false in snapshot.' );
+$restored_priv_url_562 = (string) wp_get_attachment_url( $restored_priv_att_562 );
+mcp_assert( str_contains( $restored_priv_url_562, 'wp_mem_media=' . $restored_priv_att_562 ) && ! str_contains( $restored_priv_url_562, '/wp-content/uploads/' ), '#562 restored private-page image must use protected delivery URL.' );
+mcp_assert( empty( glob( $uploads_base . '/*/*/*private-secret-562*' ) ) && empty( glob( $uploads_base . '/*private-secret-562*' ) ), '#562 private-page image bytes must never be written to public uploads.' );
+mcp_assert( file_get_contents( get_attached_file( $restored_priv_att_562 ) ) === $tiny_png, '#562 restored private image bytes must match original PNG.' );
+$anon_deliv_562   = wp_mem_media_prepare_delivery( $restored_priv_att_562, array( 'userId' => 0 ) );
+$reader_deliv_562 = wp_mem_media_prepare_delivery( $restored_priv_att_562, array( 'userId' => (int) $reader_user->ID ) );
+$admin_deliv_562  = wp_mem_media_prepare_delivery( $restored_priv_att_562, array( 'userId' => 1 ) );
+mcp_assert( false === $anon_deliv_562['ok'] && 401 === $anon_deliv_562['status'], '#562 signed-out delivery of restored private image must return 401.' );
+mcp_assert( false === $reader_deliv_562['ok'] && 403 === $reader_deliv_562['status'], '#562 unauthorized reader delivery of restored private image must return 403.' );
+mcp_assert( true === $admin_deliv_562['ok'] && 200 === $admin_deliv_562['status'], '#562 admin delivery of restored private image must return 200.' );
+
+// #562 defense-in-depth: an existing public attachment reparented to a private page on update restore must be migrated to private storage.
+$pub_up_562  = wp_upload_bits( 'reparent-migrate-562.png', null, $tiny_png );
+$pub_att_562 = wp_insert_attachment(
+	array(
+		'post_mime_type' => 'image/png',
+		'post_title'     => 'Reparent Migrate 562',
+		'post_status'    => 'inherit',
+		'post_author'    => 1,
+	),
+	$pub_up_562['file']
+);
+update_post_meta( $pub_att_562, '_wp_mem_restore_source', $preview_562['entriesDigest'] . ':att:' . $priv_att_id );
+wp_delete_attachment( $restored_priv_att_562, true );
+mcp_assert( ! wp_mem_media_is_private_stored( $pub_att_562 ) && is_file( $pub_up_562['file'] ), '#562 pre-existing attachment starts in public uploads before update restore.' );
+$preview_562_upd = mcp_call(
+	'validate-workspace-backup',
+	array(
+		'archiveBase64'     => $tampered_562_b64,
+		'duplicateHandling' => 'update',
+	)
+);
+$restored_562_upd = mcp_call(
+	'restore-workspace-backup',
+	array(
+		'archiveBase64'     => $tampered_562_b64,
+		'confirm'           => true,
+		'confirmationToken' => $preview_562_upd['confirmationToken'],
+		'duplicateHandling' => 'update',
+	)
+);
+mcp_assert( 'completed' === $restored_562_upd['status'], '#562 update restore migrating public attachment must complete cleanly.' );
+mcp_assert( wp_mem_media_is_private_stored( $pub_att_562 ), '#562 reparenting during update restore must migrate existing public attachment to private storage.' );
+mcp_assert( ! is_file( $pub_up_562['file'] ), '#562 public copy must be removed after private migration on reparent.' );
+$restored_562['idMap']['attachments'][ $priv_att_id ] = $pub_att_562;
+
+// Clean up #562 restored posts so the standard round-trip restore below runs on a clean slate.
+foreach ( array_merge( array_values( $restored_562['idMap']['pages'] ?? array() ), array_values( $restored_562['idMap']['records'] ?? array() ), array_values( $restored_562['idMap']['databases'] ?? array() ) ) as $cleanup_id ) {
+	wp_delete_post( (int) $cleanup_id, true );
+}
+foreach ( array_values( $restored_562['idMap']['attachments'] ?? array() ) as $cleanup_att ) {
+	wp_delete_attachment( (int) $cleanup_att, true );
+}
+update_option( 'wp_mem_default_admin_mode', 'workspace' );
 
 // 5. Validate, confirm and restore from the base64 archive (simulating clean-target operator restore).
 $preview = mcp_call(
@@ -313,6 +477,32 @@ $preview_retry = mcp_call(
 	)
 );
 mcp_assert( $preview_retry['impact']['wouldSkip'] >= 6, 'Retry validation must detect already-restored items.' );
+
+// #567: A confirmation token issued for skip MUST be rejected for update and duplicate without modifying restored posts.
+$err_567_update = mcp_denied(
+	'restore-workspace-backup',
+	array(
+		'archiveBase64'     => $created['archiveBase64'],
+		'confirm'           => true,
+		'confirmationToken' => $preview_retry['confirmationToken'],
+		'duplicateHandling' => 'update',
+	),
+	400
+);
+mcp_assert( 'wp_mem_confirmation_mismatch' === ( $err_567_update['code'] ?? '' ), '#567 skip token must be rejected when restore requests update.' );
+$err_567_dup = mcp_denied(
+	'restore-workspace-backup',
+	array(
+		'archiveBase64'     => $created['archiveBase64'],
+		'confirm'           => true,
+		'confirmationToken' => $preview_retry['confirmationToken'],
+		'duplicateHandling' => 'duplicate',
+	),
+	400
+);
+mcp_assert( 'wp_mem_confirmation_mismatch' === ( $err_567_dup['code'] ?? '' ), '#567 skip token must be rejected when restore requests duplicate.' );
+mcp_assert( ! metadata_exists( 'post', $new_child_id, '_wp_mem_wiki_section_home' ), '#567 rejected mismatch must leave local page state untouched.' );
+
 $retry = mcp_call(
 	'restore-workspace-backup',
 	array(

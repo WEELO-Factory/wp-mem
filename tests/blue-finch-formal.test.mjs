@@ -1,15 +1,20 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
+import { isDeepStrictEqual } from 'node:util';
 import {
     checkBudgetLedgerModel,
     checkCoupledBlueFinchModel,
     checkIssueFilingModel,
     checkLeaseSchedulerModel,
+    checkPilotCeiling,
+    pilotDays,
     verifyFloatRoundTripBounds,
 } from './formal/blue-finch.mts';
 
 const budgetSource = readFileSync(new URL('../scripts/blue-finch/budget.ts', import.meta.url), 'utf8');
+const companySource = readFileSync(new URL('../scripts/blue-finch/company.ts', import.meta.url), 'utf8');
+const schedulerSource = readFileSync(new URL('../scripts/blue-finch/scheduler.ts', import.meta.url), 'utf8');
 const runtimeSource = readFileSync(new URL('../scripts/blue-finch/runtime.ts', import.meta.url), 'utf8');
 const formalSource = readFileSync(new URL('./formal/blue-finch.mts', import.meta.url), 'utf8');
 
@@ -17,24 +22,32 @@ function unique(values) {
     return [...new Set(values)];
 }
 
-function parseBudgetContract(source) {
+function parseBudgetContract(budget, company) {
+    const companyDays = company.match(/export const companyDays = (\d+);/);
+    assert.ok(companyDays, 'company.ts must declare the campaign duration');
+    const source = budget.replaceAll(/(?:typeof )?\bcompanyDays\b/g, companyDays[1]);
     const limit = source.match(/const limit = ([0-9_]+);/);
-    const days = source.match(/days: ([0-9 |]+) = 1/);
+    const days = source.match(/type Duration = ([0-9 |]+);/);
     const duration = source.match(/days \* ([0-9]+)/);
-    const weekWindow = source.match(/window\?\.id === ([0-9]+) \? limit \* ([0-9]+) : limit/);
-    const firstWindow = source.match(/previous\?\.id !== ([0-9]+)/);
+    const expected = source.match(/const expected = ([^;]+);/);
+    const ceiling = source.match(/const ceiling = limit \* \(([^;]+) : (\d+)\);/);
     assert.ok(limit, 'budget.ts must declare the daily microdollar cap');
     assert.ok(days, 'budget.ts must declare the allowed pilot durations');
     assert.ok(duration, 'budget.ts must convert pilot days into a millisecond window');
-    assert.ok(weekWindow, 'budget.ts must keep the week-window ceiling');
-    assert.ok(firstWindow, 'budget.ts must keep the first pilot window id');
+    assert.ok(expected, 'budget.ts must declare each required prior window');
+    assert.ok(ceiling, 'budget.ts must keep the pilot ceilings');
     return {
         dailyCap: Number(limit[1].replaceAll('_', '')),
         durations: days[1].split('|').map((value) => Number(value.trim())),
         dayMs: Number(duration[1]),
-        weekWindowId: Number(weekWindow[1]),
-        weekMultiplier: Number(weekWindow[2]),
-        firstWindowId: Number(firstWindow[1]),
+        // SQLite assigns consecutive ids, beginning with 1.
+        windows: [...expected[1].matchAll(/days === (\d+) \? (\d+)/g)]
+            .map(([, days, previous]) => [Number(previous) + 1, Number(days)]),
+        multipliers: {
+            1: Number(ceiling[2]),
+            ...Object.fromEntries([...ceiling[1].matchAll(/window\?\.id === (\d+) \? (\d+)/g)]
+                .map(([, id, multiplier]) => [id, Number(multiplier)])),
+        },
     };
 }
 
@@ -49,24 +62,18 @@ function parseRuntimeStages(source) {
 }
 
 function parseFormalContract(source) {
-    const windowIds = source.match(/id: ([0-9 |]+);/);
     const dailyCap = source.match(/dailyCap \?\? ([0-9_]+)/);
-    const weekMultiplier = source.match(/weekMultiplier \?\? ([0-9]+)/);
     const coupledDaily = source.match(/const DAILY_CAP = ([0-9_]+);/);
     const coupledPilot = source.match(/const PILOT_CAP = ([0-9_]+);/);
     const jobStage = source.match(/export type JobStage =([\s\S]*?);/);
     const coupledStages = source.match(/jobStage: ([^;]+);/);
-    assert.ok(windowIds, 'formal model must declare pilot window ids');
     assert.ok(dailyCap, 'formal model must default to the production daily cap');
-    assert.ok(weekMultiplier, 'formal model must default to the production week multiplier');
     assert.ok(coupledDaily, 'coupled model must keep the daily cap');
     assert.ok(coupledPilot, 'coupled model must keep the pilot cap');
     assert.ok(jobStage, 'formal model must declare issue-filing stages');
     assert.ok(coupledStages, 'coupled model must declare issue-filing stages');
     return {
-        windowIds: windowIds[1].split('|').map((value) => Number(value.trim())),
         dailyCap: Number(dailyCap[1].replaceAll('_', '')),
-        weekMultiplier: Number(weekMultiplier[1]),
         coupledDailyCap: Number(coupledDaily[1].replaceAll('_', '')),
         coupledPilotCap: Number(coupledPilot[1].replaceAll('_', '')),
         jobStages: unique([...jobStage[1].matchAll(/'([a-z-]+)'/g)].map((match) => match[1])).sort(),
@@ -76,10 +83,13 @@ function parseFormalContract(source) {
 
 export function blueFinchFormalCouplingErrors({
     budget = budgetSource,
+    company = companySource,
+    scheduler = schedulerSource,
+    windows = pilotDays,
     runtime = runtimeSource,
     formal = formalSource,
 } = {}) {
-    const production = parseBudgetContract(budget);
+    const production = parseBudgetContract(budget, company);
     const modeled = parseFormalContract(formal);
     const runtimeStages = parseRuntimeStages(runtime);
     const errors = [];
@@ -89,18 +99,22 @@ export function blueFinchFormalCouplingErrors({
     if (production.dailyCap !== modeled.coupledPilotCap) {
         errors.push('pilot cap drifted between budget.ts and the coupled formal model');
     }
-    if (production.weekMultiplier !== modeled.weekMultiplier) {
-        errors.push('week multiplier drifted between budget.ts and the formal model');
-    }
     if (production.dayMs !== 86_400_000) {
         errors.push('pilot window duration drifted from one calendar day in milliseconds');
     }
-    const expectedWindowIds = [production.firstWindowId, production.weekWindowId];
-    if (production.durations.length !== expectedWindowIds.length) {
-        errors.push('pilot stage count drifted between budget.ts durations and window ids');
+    if (!isDeepStrictEqual(production.durations, Object.values(windows))) {
+        errors.push('pilot durations drifted from the formal model');
     }
-    if (JSON.stringify(modeled.windowIds) !== JSON.stringify(expectedWindowIds)) {
-        errors.push('formal pilot window ids drifted from budget.ts');
+    const stages = Object.entries(windows).map(([id, days]) => [Number(id), days]);
+    if (!isDeepStrictEqual(production.windows, stages)) {
+        errors.push('pilot succession drifted from the formal model');
+    }
+    if (!isDeepStrictEqual(production.multipliers, windows)) {
+        errors.push('pilot ceilings drifted from the formal model');
+    }
+    const companyStage = scheduler.match(/if \(run\?\.id === (\d+)\) \{\s*const clock = \(\) => companyTime/);
+    if (Number(companyStage?.[1]) !== stages.at(-1)[0]) {
+        errors.push('company schedule drifted from the final pilot stage');
     }
     for (const stage of runtimeStages) {
         if (!modeled.jobStages.includes(stage)) {
@@ -123,16 +137,7 @@ test('#473 Blue Finch budget ledger exhaustive BFS verifies daily, pilot, and we
         assert.equal(reached, true, `Expected witness '${name}' to be reachable`);
     }
 
-    const weekly = checkBudgetLedgerModel({
-        modelName: 'BudgetLedger(weekly-ceiling)',
-        dailyCap: 5_000_000,
-        weekMultiplier: 2,
-        maxDays: 3,
-        maxCosts: 3,
-        amounts: [2_836_160, 5_000_000],
-        includeOverage: false,
-        startInWeekPilot: true,
-    });
+    const weekly = checkPilotCeiling(2);
     assert.equal(weekly.ok, true, weekly.counterexample?.reason);
     for (const [name, reached] of Object.entries(weekly.witnessesReached)) {
         assert.equal(reached, true, `Expected weekly witness '${name}' to be reachable`);
@@ -141,6 +146,29 @@ test('#473 Blue Finch budget ledger exhaustive BFS verifies daily, pilot, and we
     const floats = verifyFloatRoundTripBounds();
     assert.equal(floats.ok, true, floats.failure ?? undefined);
     assert.equal(floats.checkedRemaining, 5_000_001);
+});
+
+test('#526 Blue Finch starts the company after the week and counts holds against its $45 ceiling', () => {
+    assert.deepEqual(pilotDays, { 1: 1, 2: 7, 3: 9 });
+    const company = checkPilotCeiling(3);
+    assert.equal(company.ok, true, company.counterexample?.reason);
+    assert.equal(company.witnessesReached.fillsPilotWithHeldReservation, true);
+    assert.equal(company.witnessesReached.exhaustsPilotAcrossMidnight, true);
+    for (const [name, reached] of Object.entries(company.witnessesReached)) {
+        assert.equal(reached, true, `Expected company witness '${name}' to be reachable`);
+    }
+});
+
+test('#526 Blue Finch delivers once per visit and holds an interrupted delivery across restart', () => {
+    const result = checkLeaseSchedulerModel({ companyDelivery: true });
+    assert.equal(result.ok, true, result.counterexample?.reason);
+    assert.equal(result.witnessesReached.lostReceiptHeld, true);
+    assert.equal(result.witnessesReached.confirmedDeliveryWithoutEmployeeWrite, true);
+    for (const [name, reached] of Object.entries(result.witnessesReached)) {
+        assert.equal(reached, true, `Expected delivery witness '${name}' to be reachable`);
+    }
+    const unsafe = checkLeaseSchedulerModel({ companyDelivery: true, retryPendingDelivery: true });
+    assert.equal(unsafe.counterexample?.invariant, 'AtMostOneDeliveryPerVisit');
 });
 
 test('#473 Blue Finch lease scheduler exhaustive BFS verifies 2-visit concurrency and uncertain write holds', () => {
@@ -176,13 +204,27 @@ test('#473 Blue Finch issue-filing exhaustive BFS verifies no double-filing and 
 
 test('#605 Blue Finch formal model stays coupled to budget windows, caps, and filing stages', () => {
     assert.deepEqual(blueFinchFormalCouplingErrors(), []);
-    const driftedBudget = budgetSource.replace('days: 1 | 7 = 1', 'days: 1 | 7 | 9 = 1');
+    const driftedBudget = budgetSource.replace('type Duration = 1 | 7', 'type Duration = 1 | 7 | 8');
     assert.deepEqual(blueFinchFormalCouplingErrors({ budget: driftedBudget }), [
-        'pilot stage count drifted between budget.ts durations and window ids',
+        'pilot durations drifted from the formal model',
     ]);
-    const driftedFormal = formalSource.replace('id: 1 | 2;', 'id: 1 | 2 | 3;');
-    assert.deepEqual(blueFinchFormalCouplingErrors({ formal: driftedFormal }), [
-        'formal pilot window ids drifted from budget.ts',
+    assert.deepEqual(blueFinchFormalCouplingErrors({ windows: { 1: 1, 2: 7, 4: 9 } }), [
+        'pilot succession drifted from the formal model',
+        'pilot ceilings drifted from the formal model',
+        'company schedule drifted from the final pilot stage',
+    ]);
+    const changedDuration = companySource.replace('companyDays = 9', 'companyDays = 10');
+    assert.ok(blueFinchFormalCouplingErrors({ company: changedDuration }).includes('pilot durations drifted from the formal model'));
+    const changedPrior = budgetSource.replace('days === companyDays ? 2', 'days === companyDays ? 1');
+    assert.deepEqual(blueFinchFormalCouplingErrors({ budget: changedPrior }), ['pilot succession drifted from the formal model']);
+    for (const [from, to] of [['=== 2 ? 7', '=== 2 ? 6'], ['=== 3 ? companyDays', '=== 3 ? 8']]) {
+        assert.deepEqual(blueFinchFormalCouplingErrors({ budget: budgetSource.replace(from, to) }), [
+            'pilot ceilings drifted from the formal model',
+        ]);
+    }
+    const changedScheduler = schedulerSource.replace('run?.id === 3', 'run?.id === 4');
+    assert.deepEqual(blueFinchFormalCouplingErrors({ scheduler: changedScheduler }), [
+        'company schedule drifted from the final pilot stage',
     ]);
     const driftedRuntime = runtimeSource.replace("stage='backlog'", "stage='archived'");
     assert.ok(

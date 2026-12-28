@@ -418,6 +418,22 @@ export function formatByteSize(bytes) {
 	return `${(value / (1024 * 1024)).toFixed(1)} MB`;
 }
 
+/**
+ * Validate a link or image URL for import preview rendering using the canonical URL policy.
+ *
+ * @param {unknown} rawValue
+ * @param {{ allowMailto?: boolean, allowHash?: boolean }} [options]
+ * @returns {boolean}
+ */
+export function isSafePreviewUrl(rawValue, options = {}) {
+	return isSafeUrl(rawValue, {
+		allowEmpty: false,
+		allowTel: false,
+		allowMailto: options.allowMailto === true,
+		allowHash: options.allowHash === true,
+	});
+}
+
 // ---------------------------------------------------------------------------
 export function sanitizePreviewFragment(html) {
 	const frag = document.createDocumentFragment();
@@ -467,14 +483,14 @@ export function sanitizePreviewFragment(html) {
 			const clean = document.createElement(tag.toLowerCase());
 			if (tag === 'A') {
 				const href = (child.getAttribute('href') || '').trim();
-				if (isSafeUrl(href, { allowEmpty: false, allowTel: false })) {
+				if (isSafePreviewUrl(href, { allowMailto: true, allowHash: true })) {
 					clean.setAttribute('href', href);
 					clean.setAttribute('rel', 'noopener noreferrer');
 					clean.setAttribute('target', '_blank');
 				}
 			} else if (tag === 'IMG') {
 				const src = (child.getAttribute('src') || '').trim();
-				if (isSafeUrl(src, { allowEmpty: false, allowTel: false })) {
+				if (isSafePreviewUrl(src, { allowMailto: false, allowHash: false })) {
 					clean.setAttribute('src', src);
 				}
 				clean.setAttribute('alt', child.getAttribute('alt') || '');

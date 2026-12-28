@@ -5,8 +5,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { access, workspace } from './browser.ts';
 import { loginService, readSiteOrigin } from './credentials.ts';
-import { enrollment, launch, site } from './profile.ts';
+import { authenticate, enrollment, launch, site } from './profile.ts';
 import { runVisit, safeText } from './visit.ts';
+import { prepareMail, address } from './mail.ts';
 
 test('only an owner-only file with a single HTTPS origin can select a workspace', t => {
     const dir = mkdtempSync(join(tmpdir(), 'blue-finch-origin-'));
@@ -122,6 +123,62 @@ async function offlinePage(t: TestContext) {
     await page.goto(site);
     return { page, expected };
 }
+
+test('#526 sign in with the verified username and look up the Keychain item by email', async t => {
+    const { page, expected } = await offlinePage(t);
+    await page.route(site + '/wp-login.php', route => route.fulfill({ contentType: 'text/html',
+        body: '<a id="jetpack-sso-button" href="https://wordpress.com/log-in">Sign in</a>' }));
+    await page.route('https://wordpress.com/log-in', route => route.fulfill({ contentType: 'text/html', body:
+        '<input id="usernameOrEmail" oninput="window.identify(this.value)"><input type="password">' +
+        '<button type="submit" onclick="this.textContent=\'Log in\';this.onclick=()=>location.href=\'' + site + '/\'">Continue</button>',
+    }));
+    const filled: string[] = [];
+    await page.exposeFunction('identify', (value: string) => filled.push(value));
+    await authenticate(page, expected, (service, email) => {
+        assert.equal(service, loginService);
+        assert.equal(email, expected.email);
+        return 'test value';
+    });
+    assert.deepEqual(filled, [expected.login]);
+    assert.equal(new URL(page.url()).origin, site);
+});
+
+test('#526 Chromium delivers only an approved simulated message and sends no address to the observer', async t => {
+    const { page, expected } = await offlinePage(t);
+    await page.evaluate(() => {
+        const fields = ['Subject','From address','To address','Body'].map(name =>
+            ({ id: name.split(' ')[0].toLowerCase(), name, type:'text' }));
+        Object.assign(window, { wp: { apiFetch: async (req: {path:string;data?:object}) => {
+            if (req.path === '/wp-mem/v1/databases') return { databases: [
+                { id: 21, title: 'Email', fields, postStatus: 'publish', canCreateRecord: true },
+            ] };
+            if (req.path !== '/wp-mem/v1/databases/21/records') throw Error('Wrong destination');
+            return { record:{id:42,...req.data} };
+        } } });
+        const input = document.createElement('input');
+        const row = document.createElement('table');
+        row.innerHTML = '<tr><td>Room change</td><td>venue@guest.invalid</td><td>jo@bfw.invalid</td></tr>';
+        document.querySelector('main')!.append(row);
+        document.querySelector('main')!.append(input);
+        input.focus();
+    });
+    const letter = { title:'Room change', fields:{ subject:'Venue', body:'Check building',
+        from:'venue@guest.invalid', to:address('jo') } };
+    const events: number[] = [];
+    const delivery = { letter, begin:()=>events.push(0), saved:(id:number)=>events.push(id) };
+    await assert.rejects(prepareMail(page,'jo',{...expected,id:11},delivery));
+    await assert.rejects(prepareMail(page,'jo',expected,{...delivery,
+        letter:{ ...letter, fields:{ ...letter.fields, to:address('leo') } }}));
+    const mailbox = await prepareMail(page,'jo',expected,delivery);
+    assert.deepEqual(events,[0,42]);
+    const browser = await workspace(page, 'jo', expected, () => { throw Error('Unexpected write'); }, mailbox);
+    let actions = 0;
+    await runVisit({ id:'read', actor:'jo', build:'mock', goal:'Check mail', journal:[] }, browser, async visit => {
+        assert.doesNotMatch(JSON.stringify(visit), /@|example.invalid/);
+        assert.match(visit.evidence[0], /Room change venue at guest.invalid jo at bfw.invalid/);
+    }, async () => ({kind:actions++ ? 'completed' : 'type', x:0, y:0, text:address('jo')}), () => Date.now());
+    assert.equal(await page.locator('input').inputValue(), address('jo'));
+});
 
 test('#513 Chromium puts internal database and record saves through the write guard', async t => {
     const { page, expected } = await offlinePage(t);

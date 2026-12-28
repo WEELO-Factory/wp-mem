@@ -2,9 +2,10 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { DatabaseSync } from 'node:sqlite';
 import {
+    pilotDays,
     runAllFormalChecks,
 } from '../../tests/formal/blue-finch.mts';
-import { budget, startPilot } from './budget.ts';
+import { budget, BudgetPaused, startPilot } from './budget.ts';
 import { github, type Ticket, type Tracker } from './github.ts';
 import { observer } from './models.ts';
 import { runtime } from './runtime.ts';
@@ -210,4 +211,38 @@ test('#473 conformance: SQLite budget ledger preserves unsettled reservations ac
     assert.equal(Math.round(afterSettle.pilot!.spent * 1e6), 14_000);
     assert.equal(afterSettle.pilot!.held, 0);
     db.close();
+});
+
+test('#526 SQLite enforces the modeled company ceiling even on the tenth Vienna date', () => {
+    using db = new DatabaseSync(':memory:');
+    const day = 86_400_000;
+    const start = Date.parse('2027-01-15T12:00:00Z');
+    let time = start - 1;
+    const ledger = budget(db, () => time);
+    startPilot(db, start - 8 * day, pilotDays[1]);
+    startPilot(db, start - 7 * day, pilotDays[2]);
+    const reserve = () => ledger.reserve(observer, 195904, false, 4096);
+    reserve();
+    time = start;
+    startPilot(db, start, pilotDays[3]);
+    assert.equal(ledger.status().pilot?.id, 3);
+    assert.equal(ledger.status().pilot?.held, 0);
+    assert.equal(ledger.status().remaining, 2.83616);
+
+    // Two $2.16384 holds and one $0.67232 hold fill each real day.
+    // The first hold belongs to the previous pilot on the same Vienna date.
+    for (let i = 0; i < pilotDays[3]; i++) {
+        time = start + i * day;
+        if (i > 0) reserve();
+        reserve();
+        ledger.reserve(observer, 56992, false, 1536);
+        assert.equal(ledger.status().remaining, 0);
+    }
+    time = start + pilotDays[3] * day - 1;
+    assert.equal(ledger.status().pilot?.expired, false);
+    assert.equal(ledger.status().remaining, 2.16384);
+    reserve();
+    assert.equal(ledger.status().pilot?.held, 45);
+    assert.throws(reserve, BudgetPaused);
+    assert.equal(ledger.status().pilot?.held, 45);
 });

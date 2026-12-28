@@ -55,6 +55,7 @@ export default function setup() {
         cpSync(join(here, 'wordpress/deny-self-edit.php'), join(content, 'mu-plugins/deny-self-edit.php'));
         cpSync(join(here, 'wordpress/classic-editor.php'), join(content, 'mu-plugins/classic-editor.php'));
         cpSync(join(here, 'wordpress/wiki-clock.php'), join(content, 'mu-plugins/wiki-clock.php'));
+        cpSync(join(here, 'wordpress/role-race-barrier.php'), join(content, 'mu-plugins/role-race-barrier.php'));
         process.env.WP_MEM_E2E_ROOT = root;
         process.env.WP_MEM_E2E_PASSWORD = randomBytes(24).toString('hex');
         execFileSync('php', [join(here, 'wordpress/install.php')], {

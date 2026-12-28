@@ -3,10 +3,11 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { site, verify, type Account } from './profile.ts';
 import { safeText, type Browser } from './visit.ts';
 import type { Person } from './models.ts';
+import { validLetter, isAddress } from './mail.ts';
 
 type Access = 'read' | 'personal' | 'write' | 'block';
 
-export function access(url: URL, method: string, data: unknown, actor: Person, userId?: number): Access {
+export function access(url: URL, method: string, data: unknown, actor: Person, userId?: number, mailbox?: number): Access {
     if (url.origin !== site || url.username || url.password || url.searchParams.has('rest_route') ||
         url.searchParams.has('_method') || url.searchParams.has('_jsonp')) return 'block';
     const route = url.pathname;
@@ -23,6 +24,15 @@ export function access(url: URL, method: string, data: unknown, actor: Person, u
     if (Object.keys(body).some(k => k.startsWith('_'))) return 'block';
     if (/^\/(tree\/(visit|pin|expanded)|inbox\/read)$/.test(path) && method === 'POST') return 'personal';
     if (actor === 'sam') return 'block';
+    // Messages are ordinary records. Only the sender can append one. Later
+    // corrections belong in a new message, never in the original author's row.
+    const records = path.match(/^\/databases\/(\d+)\/records(?:\/\d+)?$/);
+    if (mailbox && records && Number(records[1]) === mailbox) {
+        if (method !== 'POST' || path !== '/databases/' + mailbox + '/records' ||
+            body.visibility !== 'workspace' || typeof body.title !== 'string' || !safeText(body.title) ||
+            !validLetter(body.fields, actor)) return 'block';
+    } else if (JSON.stringify(body).includes('@')) return 'block';
+    if (mailbox && path === '/capture' && Number(body.databaseId) === mailbox) return 'block';
     // The reader announces the current editor on opening a page. Only allow
     // this user's viewing heartbeat and departure, never a sharing grant.
     if (method === 'POST' && /^\/sharing\/pages\/[1-9]\d*\/presence(?:\/leave)?$/.test(path) &&
@@ -59,25 +69,28 @@ export function access(url: URL, method: string, data: unknown, actor: Person, u
     return 'block';
 }
 
-function policy(request: Request, actor: Person, userId: number): Access {
+function policy(request: Request, actor: Person, userId: number, mailbox?: number): Access {
     if (request.isNavigationRequest() || request.headers()['x-http-method-override']) return 'block';
     let body: unknown;
     if (request.method() !== 'GET') {
         if (!request.headers()['content-type']?.startsWith('application/json')) return 'block';
         try { body = JSON.parse(request.postData() ?? ''); } catch { return 'block'; }
     }
-    return access(new URL(request.url()), request.method(), body, actor, userId);
+    return access(new URL(request.url()), request.method(), body, actor, userId, mailbox);
 }
 
 const sensitive = /@|https?:\/\/|www\.|(?:nonce|token|password|secret|cookie)\s*[:=]|bearer\s|[\w-]{40,}/i;
 function clean(value: string) {
-    return value.split(/\r?\n/).map(s => s.replace(/\s+/g, ' ').trim())
+    return value.split(/\r?\n/).map(s => s.split('\t').map(cell => {
+        const text = cell.trim();
+        return isAddress(text) ? text.replace('@', ' at ') : text;
+    }).join(' ').replace(/\s+/g, ' ').trim())
         .filter(s => s && safeText(s) && !sensitive.test(s)).join(' · ').slice(0, 770) || 'No readable workspace text';
 }
 
 // Install only after the trusted sign-in helper has returned. All inputs are
 // browser gestures. Network restrictions remain in force through context.close().
-export async function workspace(page: Page, person: Person, expected: Account, beforeWrite: () => void): Promise<Browser> {
+export async function workspace(page: Page, person: Person, expected: Account, beforeWrite: () => void, mailbox?: number): Promise<Browser> {
     await verify(page, person, expected);
     const context = page.context();
     let blocked = false;
@@ -86,7 +99,7 @@ export async function workspace(page: Page, person: Person, expected: Account, b
     await context.routeWebSocket('**/*', socket => socket.close());
     await context.route('**/*', async route => {
         const request = route.request();
-        const decision = policy(request, person, expected.id);
+        const decision = policy(request, person, expected.id, mailbox);
         if (decision === 'block' || blocked) {
             if (request.isNavigationRequest() || request.method() !== 'GET') blocked = true;
             return route.abort();

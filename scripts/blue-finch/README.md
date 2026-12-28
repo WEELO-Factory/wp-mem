@@ -5,12 +5,36 @@ A macOS LaunchAgent runs the [Blue Finch pilot](../../docs/continuous-dogfooding
 | Person | Local time | Model |
 | --- | --- | --- |
 | Jo, participant support | Tokyo | [GPT-6.2 Sol](https://developers.openai.com/api/docs/models/gpt-6.2-sol) |
-| Mina, operations | Vienna | [Claude Opus 5.5](https://platform.claude.com/docs/en/models/opus-5-5/overview) |
+| Mina, operations manager | Vienna | [Claude Opus 5.5](https://platform.claude.com/docs/en/models/opus-5-5/overview) |
 | Leo, publishing | Los Angeles | GPT-6.2 Sol |
 | Sam, visiting instructor | Sydney | Claude Opus 5.5 |
+| Alex, general manager | Toronto | GPT-6.2 Sol |
+| Noor, programme manager | London | Claude Opus 5.5 |
+| Kai, logistics | Singapore | Claude Opus 5.5 |
+| Bea, bookings | São Paulo | GPT-6.2 Sol |
+| Omar, venues | Dubai | GPT-6.2 Sol |
+| Tess, curriculum | Melbourne | Claude Opus 5.5 |
+| Inez, accessibility | Mexico City | GPT-6.2 Sol |
+| Remy, handbook editor | Paris | Claude Opus 5.5 |
 | Observer | After each visit | [GPT-6.3 Astra](https://developers.openai.com/api/docs/models/gpt-6.3-astra) |
 
 [The routing table](models.ts) fixes each identity to one model. Both providers receive the same action schema through [OpenAI Responses](https://developers.openai.com/api/docs/guides/structured-outputs) and [Anthropic Messages](https://platform.claude.com/docs/en/build-with-claude/structured-outputs). A provider failure interrupts the visit.
+
+## Twelve people at 10× speed
+
+The original trial and follow-up week use the first four people and real time. The optional third run adds eight Editors. Mina manages Jo, Kai, Bea and Omar. Noor manages Leo, Sam, Tess, Inez and Remy. Both managers report to Alex. Sam stays a read-only instructor. The observer has no site account.
+
+One company hour takes six real minutes. A company day takes 144 minutes. The [schedule](company.ts) covers 90 company days in nine real days. Two people take duty per company day, including weekends. Rotating pairs give each person 15 opportunities to visit. A shift stays open for six real minutes. A slow visit, unavailable profile, exhausted budget or downtime can cost a shift. Pausing leaves both clocks running. Restarting never replays missed work.
+
+The directory, goals and visit notes give each person a role and some history. They choose their own actions and discover colleagues’ work in wp-mem. For example, a venue might move a class upstairs during a lift outage. Omar can negotiate a change, ask Inez to check access or leave a decision for Mina. Later shifts have to find what happened. WordPress keeps real timestamps. Team members write the company date and time zone on commitments.
+
+### Simulated email
+
+Provide one shared, internal **Email** table. Use the record title for the thread and create four required text fields named **Subject**, **From address**, **To address** and **Body** with IDs `subject`, `from`, `to` and `body`. Everyone on the team can read this table. It has no mail transport or per-recipient privacy.
+
+The scheduler can add up to 45 incoming messages across 15 workshops using wp-mem’s existing record endpoint. The employee must find the message and use **New record** in the UI for each reply. A reply uses the same thread title, the author’s own address and one recipient. Only directory addresses at `bfw.invalid` and the fictional participant, venue and supplier at `guest.invalid` are accepted. The table sends no email. The model providers can see synthetic messages during visits and review.
+
+The local journal distinguishes a delivery from an employee save. An interrupted delivery without a receipt holds that profile for inspection. Check the thread before releasing it. A delivered message alone gives no evidence that anyone read it.
 
 ## Operate the installed service
 
@@ -19,32 +43,37 @@ Use `~/bin/blue-finch` in the logged-in macOS user session.
 | Command | Effect |
 | --- | --- |
 | `status` | Read the heartbeat, last completed visit, holds, local schedules, spending reservations, pending reviews and issue placements. |
-| `doctor` | Check the account map, dedicated model keys, repository access, filing mode and the organization's Backlog option. Reads provider metadata only. |
-| `probe` | While paused, reopen each profile, sign in if necessary and verify its identity, role and viewport. Discard screenshots locally. |
+| `doctor` | Check the current roster, dedicated model keys, repository access, filing mode and the organization's Backlog option. Before the company run, this checks the original four accounts. Reads provider metadata only. |
+| `doctor company` | Run the same checks for all twelve accounts before starting the company run. This explicit roster check needs no ledger. |
+| `probe` | While paused, reopen each current profile, sign in if necessary and verify its identity, role and viewport. Discard screenshots locally. |
+| `probe company` | Check all twelve identities and their access to the same Email database without creating messages or using paid models. |
 | `pilot` | Start a single 24-hour trial after preflight. The cutoff and cost baseline survive restarts. A nearby in-shift visit may start early and counts as its original slot. |
 | `week` | After the first trial stops, start the single authorized 168-hour follow-up. Keep the same people, workspace, evidence and issue index. |
+| `company` | After the follow-up week and separate approval, check the twelve profiles and mailbox, then start the one-time nine-day run. |
 | `journal` | Refresh the local Git journal from the ledger while idle. This makes no model or GitHub calls. |
 | `report` | Show the trial window, estimated charges, unsettled reservations, per-model calls, visits and findings. Timestamps are UTC unless marked as local. |
 | `resume` | Run doctor and enable paid visits and automatic issue filing only if every check succeeds. |
 | `pause` | Stop new work. An in-flight API call may finish. The next browser action or reporting step checks the pause flag. |
-| `once jo < goal.txt` | Queue one private, single-line goal for Jo while enabled. Replace jo with mina, leo or sam. |
+| `once jo < goal.txt` | Queue one private, single-line goal while enabled. Use a first name from the current roster in lowercase. |
 | `observe < visit.json` | Queue a redacted [visit record](visit.ts) from an external driver. Reuse an ID only with identical evidence. |
 | `retry` | Check queued reviews on the next active tick, including after a credit top-up. This never repeats a browser visit. |
 | `release ID` | After checking a possible save or fixing authentication, release the affected person for future work. |
+
+Standalone `doctor` reads the roster without creating a ledger or new SQLite files. While the service runs it reads committed changes in the write-ahead log. After a clean shutdown it reads the database alone. If the log and shared-memory index are incomplete, check the service and retry. Leave the SQLite files together.
 
 **Activation.** Keep both model keys in the login Keychain under service `wp-mem.blue-finch.models`. Use the separate accounts `openai` and `anthropic`. Supply each key through a secure input file descriptor to `~/bin/blue-finch key openai` or `~/bin/blue-finch key anthropic` while paused. The command rejects interactive terminal input. Keep keys out of chat, environment variables, command arguments, logs and source control. The model client ignores any personal API keys in the shell.
 
 For an [organization-wide Anthropic key](https://platform.claude.com/docs/en/manage-claude/api-keys), put the selected workspace ID in `~/Library/Application Support/Blue Finch/anthropic-workspace` with mode 0600. Both Claude model checks and generation use this billing selection. A workspace-scoped key can omit the file.
 
-Run `doctor` and `probe` before first activation. **The pilot, week and resume commands permit real work on Blue Finch, paid API calls and GitHub writes.** Pausing or resuming preserves the original deadline. Each window can start only once. Jo starts with a replay-access question. In the follow-up week, the team maintains shared knowledge and prepares an instructor brief. Colleagues discover handoffs in wp-mem. Only that person's last six notes accompany a visit.
+Run `doctor` and `probe` before the original trials. Use `doctor company` and `probe company` to prepare all twelve profiles. **The pilot, week, company and resume commands permit real work on Blue Finch, paid API calls and GitHub writes.** Pausing or resuming preserves the original deadline. Each window can start only once. Jo starts with a replay-access question. In the follow-up week, the team maintains shared knowledge and prepares an instructor brief. Colleagues discover handoffs in wp-mem. Only that person's last six notes accompany a visit.
 
 ## Spending and recovery
 
-The [SQLite ledger](budget.ts) enforces a combined **US$5 per Vienna calendar day** for all four actors and the observer. It reserves an upper estimate before each generation in a write transaction. The reservation includes a conservative text estimate, viewport allowance, cache writes and the full output limit. A receipt replaces the reservation with an estimate from reported usage. The ledger ignores cache discounts, so actual spend can be lower. A timeout, crash or unusable receipt leaves the full reservation in place for the day. If the next request cannot fit, paid work pauses until Vienna midnight. No catch-up burst follows.
+The [SQLite ledger](budget.ts) enforces a combined **US$5 per Vienna calendar day** for all actors and the observer. It reserves an upper estimate before each generation in a write transaction. The reservation includes a conservative text estimate, viewport allowance, cache writes and the full output limit. A receipt replaces the reservation with an estimate from reported usage. The ledger ignores cache discounts, so actual spend can be lower. A timeout, crash or unusable receipt leaves the full reservation in place for the day. If the next request cannot fit, paid work pauses until Vienna midnight. No catch-up burst follows.
 
 The first 24-hour trial has a second limit of **US$5 for the entire run**. At midnight the pilot's remaining funds carry over without replenishment. For the period total, use `budget.pilot.spent` and `budget.pilot.held` from `report`. The top-level budget values are for the current Vienna day.
 
-The follow-up week has a **US$35 total cap** and the same **US$5 per Vienna calendar day** limit. Earlier usage on the start date still counts toward the daily ceiling. An exhausted day pauses paid work until midnight. The whole-week limit and the deadline survive a restart. The current report counts new issues, findings, visits and costs for the latest period. The journal spans both periods.
+The follow-up week has a **US$35 total cap**. The optional company run has a **US$45 total cap** and the same **US$5 per real Vienna calendar day** limit. Earlier usage on the start date still counts toward the daily ceiling. Neither the accelerated clock nor a restart replenishes funds. The current report counts new issues, findings, visits and costs for the latest period. The journal spans all periods.
 
 ## Team journal
 
@@ -56,7 +85,7 @@ The folder is a linked worktree of the wp-mem repository on the local orphan bra
 
 If `journalExport.failed` is set, check the worktree path, branch, Git identity and uncommitted edits to the three generated files. The service preserves the SQLite records and retries. Use `~/bin/blue-finch journal` to rebuild from the full local history once the checkout is ready. A project branch switch or a change to the files under `scripts/blue-finch` does not replace the installed service.
 
-The report separates usage receipts from explicit request rejections. An OpenAI credit rejection defers Jo, Leo and Astra. Mina and Sam can continue, and their evidence waits in SQLite. The service retries queued reviews after 30 minutes. Check `openaiCreditRetry` for the next attempt. An affected actor can still visit within the original shift window after credit returns. A metadata check in `doctor` verifies access to the named models but cannot confirm the account has credit for generation.
+The report separates usage receipts from explicit request rejections. An OpenAI credit rejection defers Sol users and Astra. Opus users can continue, and their evidence waits in SQLite. The service retries queued reviews after 30 minutes. Check `openaiCreditRetry` for the next attempt. An affected actor can still visit within the original shift window after credit returns. A metadata check in `doctor` verifies access to the named models but cannot confirm the account has credit for generation.
 
 This is a local limit on this runtime's estimated standard-tier charges. It cannot enforce an account-wide invoice ceiling. Review [OpenAI pricing](https://developers.openai.com/api/docs/pricing/) and [Anthropic pricing](https://platform.claude.com/docs/en/about-claude/pricing) when models, rates or service tiers change. The estimates assume the fixed 1180 × 840 viewport and no paid tools.
 
@@ -64,7 +93,7 @@ The [scheduler](scheduler.ts) admits at most two visits at once and one per prof
 
 ## Workspace boundaries
 
-Store the workspace’s HTTPS origin in `~/Library/Application Support/Blue Finch/site-origin` with mode 0600. Use a single line such as `https://workshops.example.org`, without a trailing slash, path or credentials. The [profile helper](profile.ts) uses one persistent Chromium directory per person and looks up passwords in Keychain under `wp-mem.<hostname>`. Missing configuration prevents enrollment. The offline tests use a reserved test domain. Enrollment lives in a user-only `accounts.json` outside the repository. Each of the four person keys maps to their verified numeric site user ID, login and email. The helper checks the workspace origin, ID and editing capability before handing over. Sign-in screens stay outside model input and the evidence log.
+Store the workspace’s HTTPS origin in `~/Library/Application Support/Blue Finch/site-origin` with mode 0600. Use a single line such as `https://workshops.example.org`, without a trailing slash, path or credentials. The [profile helper](profile.ts) uses one persistent Chromium directory per person and looks up passwords in Keychain under `wp-mem.<hostname>`. Missing configuration prevents enrollment. The offline tests use a reserved test domain. Enrollment lives in a user-only `accounts.json` outside the repository. Use one lowercase first name per person and supply their verified numeric site user ID, login and email. The helper checks the workspace origin, ID and editing capability before handing over. Sign-in screens stay outside model input and the evidence log.
 
 During a visit the actor sees the current screen, a short history of actions and results, and the number of actions remaining. The history includes the actor's recent typing and is discarded when the visit ends. Separately, the observer receives filtered on-screen text and gesture descriptions. The reader can announce and end the enrolled editor's own viewing session. Editing presence and changes to sharing permissions remain blocked.
 

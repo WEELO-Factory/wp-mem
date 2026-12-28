@@ -208,14 +208,14 @@ export function runtime(path: string | DatabaseSync, tracker = github(), client?
     }
 
     const active = new Map<Person, string>();
-    async function visit(brief: Parameters<typeof runVisit>[0], browser: Browser) {
+    async function visit(brief: Parameters<typeof runVisit>[0], browser: Browser, companyClock?: () => number) {
         if (active.has(brief.actor) || active.size >= 2) throw Error('Profile or worker busy');
         if ([...active.values()].includes(brief.id) || db.prepare('SELECT 1 FROM visits WHERE id=?').get(brief.id)) {
             throw Error('Existing visit. Retry reporting without repeating browser actions');
         }
         active.set(brief.actor, brief.id);
         try {
-            return await runVisit(brief, browser, finish, ask);
+            return await runVisit(brief, browser, finish, ask, companyClock);
         } finally {
             active.delete(brief.actor);
         }

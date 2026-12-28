@@ -283,7 +283,7 @@ test('#5 toggles checklist items interactively in reading view and editor and pe
     ]);
 });
 
-test('#5 renders checklists as read-only for a subscriber without edit permission', async ({ site }) => {
+test('#5 renders checklists as read-only for a subscriber and sanitizes unsafe checklist HTML in the editor (#549)', async ({ site }) => {
     const content = [
         '<!-- wp:wp-mem/checklist {"items":[{"id":"t1","text":"Book conference room","checked":true},{"id":"t2","text":"Send meeting summary","checked":false}]} /-->',
         '<!-- wp:wp-mem/callout {"tone":"info","icon":"info"} --><p>Read-only notice.</p><!-- /wp:wp-mem/callout -->',
@@ -300,6 +300,151 @@ test('#5 renders checklists as read-only for a subscriber without edit permissio
     await expect(checklist.getByRole('checkbox', { name: 'Send meeting summary' })).not.toBeChecked();
     await expect(checklist.getByRole('checkbox', { name: 'Send meeting summary' })).toBeDisabled();
     await expect(readerPage.locator('.wm-doc-body aside.wp-mem-callout')).toContainText('Read-only notice.');
+
+    // #549: Admin saves a checklist with synthetic unsafe item HTML alongside supported inline formatting.
+    const marker = 'window.__wpMem549Triggered = (window.__wpMem549Triggered || 0) + 1';
+    const items = [
+        {
+            id: 't1',
+            text:
+                `<img src="x" onerror="${marker}">Review <strong>bold</strong>, <em>italic</em>, ` +
+                `<code>wp eval</code>, <s>done</s>, ` +
+                `<mark style="background-color:#ffe082;position:fixed" class="has-inline-color">highlight</mark>, ` +
+                `<a href="https://docs.example.com/spec" rel="nofollow OpEnEr" target="_blank" onclick="${marker}">Spec</a>, and ` +
+                `<a href="docs/setup">Setup</a>`,
+            checked: false,
+        },
+        {
+            id: 't2',
+            text: `<svg onload="${marker}"><script>${marker}</script></svg><iframe srcdoc="<script>${marker}</script>"></iframe>`,
+            checked: false,
+        },
+        {
+            id: 't3',
+            text:
+                `<a href="javascript:void(0)" onclick="${marker}">Plain</a> ` +
+                `<a href="https://">Hostless</a> ` +
+                `<a href="https:///evil.example">Triple</a> ` +
+                `<a href="http:evil.example">NoSlashes</a> ` +
+                `<a href="https://\\evil.example">Backslash</a> ` +
+                `<a href="//evil.example/x">ProtoRel</a>`,
+            checked: true,
+        },
+    ];
+    const sanitizedId = await site.createPage(
+        'Checklist Editor Sanitization',
+        `<!-- wp:wp-mem/checklist ${JSON.stringify({ items })} /-->`
+    );
+
+    // Open in Gutenberg as a second editor (editor user) to verify cross-editor protection.
+    const editorPage = await site.login('editor');
+    const canvas = await site.editor(editorPage, sanitizedId);
+    const editorChecklist = canvas.locator('.wp-mem-checklist');
+    await expect(editorChecklist).toBeVisible();
+
+    const helpersLoaded = await editorPage.evaluate(
+        () => Boolean(window.wpMemHelpers && typeof window.wpMemHelpers.isSafeLinkUrl === 'function')
+    );
+    expect(helpersLoaded).toBe(true);
+
+    const outerTriggered = await editorPage.evaluate(() => window.__wpMem549Triggered || 0);
+    const canvasTriggered = await editorChecklist.evaluate(
+        (el) => el.ownerDocument.defaultView.__wpMem549Triggered || 0
+    );
+    expect(outerTriggered).toBe(0);
+    expect(canvasTriggered).toBe(0);
+
+    await expect(editorChecklist.locator('img, script, iframe, style')).toHaveCount(0);
+    await expect(editorChecklist.locator('.wp-mem-checklist__text').locator('img, svg, script, iframe, style')).toHaveCount(0);
+    const unsafeAttrs = await editorChecklist.evaluate((el) => {
+        const found = [];
+        for (const node of el.querySelectorAll('*')) {
+            for (const attr of node.attributes) {
+                if (attr.name.toLowerCase().startsWith('on')) {
+                    found.push(`${node.tagName}:${attr.name}`);
+                }
+            }
+        }
+        return found;
+    });
+    expect(unsafeAttrs).toEqual([]);
+
+    await expect(
+        editorChecklist.getByRole('checkbox', {
+            name: 'Toggle completion for Review bold, italic, wp eval, done, highlight, Spec, and Setup',
+        })
+    ).not.toBeChecked();
+    await expect(editorChecklist.getByRole('checkbox', { name: 'Toggle completion for Task 2' })).not.toBeChecked();
+    await expect(
+        editorChecklist.getByRole('checkbox', {
+            name: 'Toggle completion for Plain Hostless Triple NoSlashes Backslash ProtoRel',
+        })
+    ).toBeChecked();
+
+    const firstText = editorChecklist.locator('.wp-mem-checklist__text').first();
+    await expect(firstText.locator('strong')).toHaveText('bold');
+    await expect(firstText.locator('em')).toHaveText('italic');
+    await expect(firstText.locator('code')).toHaveText('wp eval');
+    await expect(firstText.locator('s')).toHaveText('done');
+    await expect(firstText.locator('a')).toHaveText(['Spec', 'Setup']);
+    await expect(firstText.locator('a').nth(0)).toHaveAttribute('href', 'https://docs.example.com/spec');
+    await expect(firstText.locator('a').nth(0)).toHaveAttribute('target', '_blank');
+    await expect(firstText.locator('a').nth(0)).toHaveAttribute('rel', 'nofollow noopener noreferrer');
+    await expect(firstText.locator('a').nth(1)).toHaveAttribute('href', 'docs/setup');
+    await expect(firstText.locator('a').nth(1)).not.toHaveAttribute('rel');
+    const markStyle = await firstText.locator('mark').evaluate((el) => {
+        const cs = el.ownerDocument.defaultView.getComputedStyle(el);
+        return {
+            text: el.textContent,
+            attrStyle: el.getAttribute('style') || '',
+            backgroundColor: cs.backgroundColor,
+            position: cs.position,
+        };
+    });
+    expect(markStyle.text).toBe('highlight');
+    expect(markStyle.attrStyle).not.toContain('position');
+    expect(markStyle.backgroundColor).toBe('rgb(255, 224, 130)');
+    expect(markStyle.position).toBe('static');
+    await expect(editorChecklist.locator('.wp-mem-checklist__text').nth(2).locator('a')).toHaveCount(0);
+    await expect(editorChecklist.locator('.wp-mem-checklist__text').nth(2)).toHaveText(
+        'Plain Hostless Triple NoSlashes Backslash ProtoRel'
+    );
+
+    // Toggling and saving persists the sanitized checklist with all supported formatting intact.
+    await editorChecklist
+        .getByRole('checkbox', {
+            name: 'Toggle completion for Review bold, italic, wp eval, done, highlight, Spec, and Setup',
+        })
+        .click();
+    await saveEditor(editorPage);
+
+    // Subscriber sees sanitized reading view with formatting preserved and cannot toggle via REST.
+    await site.open(readerPage, `read/${sanitizedId}`);
+    const readChecklist = readerPage.locator('.wm-doc-body [data-wp-mem-checklist="true"]');
+    await expect(readChecklist).toHaveAttribute('data-editable', 'false');
+    await expect(readChecklist.locator('img, svg, script, iframe')).toHaveCount(0);
+    const readFirst = readChecklist.locator('.wp-mem-checklist__text').first();
+    await expect(readFirst.locator('strong')).toHaveText('bold');
+    await expect(readFirst.locator('em')).toHaveText('italic');
+    await expect(readFirst.locator('code')).toHaveText('wp eval');
+    await expect(readFirst.locator('s')).toHaveText('done');
+    await expect(readFirst.locator('mark')).toHaveText('highlight');
+    await expect(readFirst.locator('a').nth(0)).toHaveAttribute('href', 'https://docs.example.com/spec');
+    await expect(readFirst.locator('a').nth(0)).toHaveAttribute('target', '_blank');
+    await expect(readFirst.locator('a').nth(0)).toHaveAttribute('rel', 'noopener noreferrer');
+    await expect(readFirst.locator('a').nth(1)).toHaveAttribute('href', 'docs/setup');
+    await expect(readChecklist.locator('.wp-mem-checklist__text').nth(2).locator('a')).toHaveCount(0);
+    await expect(readChecklist.locator('input[type="checkbox"]').first()).toBeChecked();
+    await expect(readChecklist.locator('input[type="checkbox"]').first()).toBeDisabled();
+
+    const readerNonce = await (
+        await readerPage.context().request.get('/wp-admin/admin-ajax.php?action=rest-nonce')
+    ).text();
+    const deniedToggle = await readerPage.context().request.post('/?rest_route=/wp-mem/v1/checklist/toggle', {
+        headers: { 'X-WP-Nonce': readerNonce },
+        data: { post_id: sanitizedId, block_index: 0, item_id: 't1', checked: false },
+    });
+    expect(deniedToggle.status()).toBe(403);
 });
 
 test('#5 preserves callout icons, custom colors, nested callout content, and checklist Enter split and exit', async ({ page, site }) => {
@@ -596,6 +741,76 @@ test('#6 preserves distinct highlight background colors and text-color-only styl
     const visitor = await site.visitor();
     await visitor.goto('/?page_id=' + id);
     await assertColorsMatch(visitor.locator('p', { hasText: 'Compare amber alert' }).first());
+});
+
+test('#6 workspace reader strips backslash and protocol-relative hrefs while preserving safe links (#550)', async ({ site }) => {
+    const id = await site.createPage(
+        'Payroll Links 550',
+        '<!-- wp:paragraph --><p><a href="/\\evil.example/phish">Payroll</a> <a href="//evil.example/proto">Proto</a> <a href="/&#92;evil.example/entity">Entity</a> <a href="/docs/payroll">Safe Path</a> <a href="https://wordpress.org/documentation/">Safe Docs</a></p><!-- /wp:paragraph -->'
+    );
+    const privateId = await site.createPage(
+        'Private Payroll 550',
+        '<!-- wp:paragraph --><p><a href="/\\evil.example/secret">Private Link</a></p><!-- /wp:paragraph -->',
+        { status: 'private' }
+    );
+
+    const readerPage = await site.login('reader');
+    const evilRequests = [];
+    readerPage.on('request', (req) => {
+        if (req.url().includes('evil.example')) evilRequests.push(req.url());
+    });
+
+    await site.open(readerPage, `read/${id}`);
+    const body = readerPage.locator('.wm-doc-body');
+    await expect(body).toContainText('Payroll');
+    await expect(body).toContainText('Proto');
+    await expect(body).toContainText('Entity');
+
+    // Unsafe hrefs are stripped server-side and client-side; clicking Payroll keeps the reader on the workspace origin.
+    const startOrigin = new URL(readerPage.url()).origin;
+    await expect(body.locator('a[href*="evil.example"]')).toHaveCount(0);
+    await expect(body.locator('a', { hasText: 'Payroll' })).not.toHaveAttribute('href', /.+/);
+    await expect(body.locator('a', { hasText: 'Proto' })).not.toHaveAttribute('href', /.+/);
+    await expect(body.locator('a', { hasText: 'Entity' })).not.toHaveAttribute('href', /.+/);
+    await body.locator('a', { hasText: 'Payroll' }).click();
+    expect(new URL(readerPage.url()).origin).toBe(startOrigin);
+
+    // Safe root-relative and explicit HTTPS links remain intact.
+    await expect(body.locator('a', { hasText: 'Safe Path' })).toHaveAttribute('href', '/docs/payroll');
+    await expect(body.locator('a', { hasText: 'Safe Docs' })).toHaveAttribute('href', 'https://wordpress.org/documentation/');
+
+    // Client-side defense-in-depth: even if the API response ever carried raw backslash/protocol-relative markup,
+    // sanitizeHtmlToFragment strips it in the browser without issuing remote requests.
+    await readerPage.route(
+        (url) => decodeURIComponent(url.toString()).includes(`/wp-mem/v1/document/${id}`),
+        async (route) => {
+            const response = await route.fetch();
+            const json = await response.json();
+            json.html = '<p><a href="/\\evil.example/client">ClientBypass</a> <a href="//evil.example/client2">ClientProto</a> <img src="/\\evil.example/client.png" srcset="/\\evil.example/client.png 1x" alt="ClientImg" /> <img src="trend.jpg" srcset="/img.jpg?resize=800,600 800w, trend.jpg 1x" alt="ResponsiveImg" /> <a href="/docs/ok">ClientSafe</a></p>';
+            await route.fulfill({ response, json });
+        },
+        { times: 1 }
+    );
+    await readerPage.reload();
+    await expect(body).toContainText('ClientBypass');
+    await expect(body.locator('a[href*="evil.example"]')).toHaveCount(0);
+    await expect(body.locator('img[src*="evil.example"]')).toHaveCount(0);
+    await expect(body.locator('img[srcset*="evil.example"]')).toHaveCount(0);
+    await expect(body.locator('img[alt="ResponsiveImg"]')).toHaveAttribute('srcset', '/img.jpg?resize=800,600 800w, trend.jpg 1x');
+    await expect(body.locator('a', { hasText: 'ClientBypass' })).not.toHaveAttribute('href', /.+/);
+    await expect(body.locator('a', { hasText: 'ClientSafe' })).toHaveAttribute('href', '/docs/ok');
+    expect(evilRequests).toEqual([]);
+
+    // Permission boundary: unauthorized reader still cannot fetch a private page via the workspace document endpoint.
+    const deniedStatus = await readerPage.evaluate(async (pid) => {
+        try {
+            await wp.apiFetch({ path: `/wp-mem/v1/document/${pid}` });
+            return 200;
+        } catch (err) {
+            return err?.data?.status ?? 0;
+        }
+    }, privateId);
+    expect(deniedStatus).toBe(403);
 });
 
 // ---------------------------------------------------------------------------

@@ -78,7 +78,7 @@ mcp_assert( true === $listed_embeds['embeds'][0]['accessible'], 'Embed should be
 mcp_assert( 2 === count( $listed_embeds['embeds'][0]['records'] ), 'Expected both source records in live embed.' );
 
 // Updating the source record reflects live through the embed.
-$views_update_record( $embed_db['id'], $embed_r1['id'], array( 'fields' => array( 'status' => 'Review' ) ) );
+$embed_r1 = $views_update_record( $embed_db['id'], $embed_r1['id'], array( 'revision' => (int) $embed_r1['revision'], 'fields' => array( 'status' => 'Review' ) ) );
 $listed_after_edit = mcp_call( 'list-embedded-databases', array( 'pageId' => $doc_id ) );
 $found_r1 = array_values( array_filter( $listed_after_edit['embeds'][0]['records'], static fn( $r ) => $r['id'] === $embed_r1['id'] ) );
 mcp_assert( 1 === count( $found_r1 ) && 'Review' === $found_r1[0]['fields']['status'], 'Embedded database did not reflect live source record edit.' );
@@ -268,7 +268,7 @@ mcp_assert( array( $embed_r1['id'] ) === array_column( $two_embeds['embeds'][0][
 mcp_assert( array( $embed_r2['id'] ) === array_column( $two_embeds['embeds'][1]['records'], 'id' ), 'Completed view embed returned wrong rows.' );
 
 // Updating source record shifts it between linked views without duplicating rows.
-$views_update_record( $embed_db['id'], $embed_r1['id'], array( 'fields' => array( 'status' => 'Done' ) ) );
+$embed_r1 = $views_update_record( $embed_db['id'], $embed_r1['id'], array( 'revision' => (int) $embed_r1['revision'], 'fields' => array( 'status' => 'Done' ) ) );
 $two_embeds_moved = mcp_call( 'list-embedded-databases', array( 'pageId' => $doc_id ) );
 mcp_assert( empty( $two_embeds_moved['embeds'][0]['records'] ), 'Moved record should leave Active Only embed.' );
 mcp_assert( 2 === count( $two_embeds_moved['embeds'][1]['records'] ), 'Moved record should appear in Completed Only embed.' );
@@ -514,7 +514,7 @@ mcp_assert( array( $pr2['id'] ) === $lanes_by_key['In progress']['recordIds'], '
 mcp_assert( isset( $lanes_by_key[''] ) && true === $lanes_by_key['']['isUnassigned'] && array( $pr3['id'] ) === $lanes_by_key['']['recordIds'], 'Unassigned lane missing legacy card.' );
 
 // Move card via record update and verify board updates cleanly.
-$views_update_record( $proj_db['id'], $pr2['id'], array( 'fields' => array( 'status' => 'Done' ) ) );
+$pr2 = $views_update_record( $proj_db['id'], $pr2['id'], array( 'revision' => (int) $pr2['revision'], 'fields' => array( 'status' => 'Done' ) ) );
 $board_after = mcp_call( 'query-view', array( 'databaseId' => $proj_db['id'], 'viewId' => 'view_board' ) );
 $after_lanes = array_column( $board_after['projection']['lanes'], null, 'key' );
 mcp_assert( 0 === $after_lanes['In progress']['total'] && array( $pr2['id'] ) === $after_lanes['Done']['recordIds'], 'Board lanes did not reflect status move.' );
@@ -629,12 +629,12 @@ $pub_days = array_column( $dec_pub['projection']['days'], 'recordIds', 'date' );
 mcp_assert( 'publish_date' === $dec_pub['projection']['dateField'] && array( $cal_dec['id'] ) === ( $pub_days['2026-12-18'] ?? array() ), 'Switching calendar dateField failed.' );
 
 // Schedule undated record and move across months.
-$views_update_record( $cal_db['id'], $cal_undated['id'], array( 'fields' => array( 'due_date' => '2026-12-20' ) ) );
+$cal_undated = $views_update_record( $cal_db['id'], $cal_undated['id'], array( 'revision' => (int) $cal_undated['revision'], 'fields' => array( 'due_date' => '2026-12-20' ) ) );
 $dec_scheduled = mcp_call( 'query-view', array( 'databaseId' => $cal_db['id'], 'viewId' => 'view_calendar', 'month' => '2026-12' ) );
 $sched_days = array_column( $dec_scheduled['projection']['days'], 'recordIds', 'date' );
 mcp_assert( array( $cal_undated['id'] ) === ( $sched_days['2026-12-20'] ?? array() ) && 0 === $dec_scheduled['projection']['undated']['total'], 'Scheduling undated item did not update calendar.' );
 
-$views_update_record( $cal_db['id'], $cal_undated['id'], array( 'fields' => array( 'due_date' => '2027-01-15' ) ) );
+$cal_undated = $views_update_record( $cal_db['id'], $cal_undated['id'], array( 'revision' => (int) $cal_undated['revision'], 'fields' => array( 'due_date' => '2027-01-15' ) ) );
 $jan = mcp_call( 'query-view', array( 'databaseId' => $cal_db['id'], 'viewId' => 'view_calendar', 'month' => '2027-01' ) );
 $jan_days = array_column( $jan['projection']['days'], 'recordIds', 'date' );
 mcp_assert( array( $cal_jan['id'] ) === ( $jan_days['2027-01-10'] ?? array() ) && array( $cal_undated['id'] ) === ( $jan_days['2027-01-15'] ?? array() ), 'Rescheduled item missing from January calendar.' );
@@ -1257,7 +1257,7 @@ $fb_person  = wp_mem_record_meta_matches( $search_work_db['id'], $search_schema,
 mcp_assert( $idx_person === $fb_person && array( $st_aster['id'] ) === array_keys( $idx_person ), 'Indexed and fallback person search disagreed.' );
 
 // Renaming the related project updates search immediately.
-$views_update_record( $search_proj_db['id'], $proj_sailing['id'], array( 'title' => 'HarborWay' ) );
+$proj_sailing = $views_update_record( $search_proj_db['id'], $proj_sailing['id'], array( 'revision' => (int) $proj_sailing['revision'], 'title' => 'HarborWay' ) );
 $s_old = mcp_call( 'query-view', array( 'databaseId' => $search_work_db['id'], 'search' => 'Sailing' ) );
 $s_new = mcp_call( 'query-view', array( 'databaseId' => $search_work_db['id'], 'search' => 'HarborWay' ) );
 mcp_assert( empty( $s_old['records'] ) && 0 === $s_old['pagination']['total'], 'Old related record name still matched after rename.' );
@@ -1435,6 +1435,171 @@ mcp_denied( 'query-view', array( 'databaseId' => $empty_db['id'] ), 404 );
 mcp_denied( 'list-views', array( 'databaseId' => $empty_db['id'] ), 404 );
 mcp_denied( 'embed-database', array( 'pageId' => $pos_page, 'databaseId' => $empty_db['id'] ), 404 );
 mcp_denied( 'update-view', array( 'databaseId' => $empty_db['id'], 'viewId' => 'view_table', 'name' => 'Nope' ), 404 );
+
+// #576 Concurrent view and preset writes serialize via collection locks, invalidate stale caches, and return 409 on contention.
+wp_set_current_user( 1 );
+$conc_db_id     = (int) $dual_db['id'];
+$conc_fast_try  = static fn() => 2;
+$conc_zero_wait = static fn() => 0;
+add_filter( 'wp_mem_databases_lock_max_attempts', $conc_fast_try );
+add_filter( 'wp_mem_databases_lock_retry_delay_us', $conc_zero_wait );
+
+$conc_base_preset = mcp_call(
+	'create-preset',
+	array(
+		'databaseId' => $conc_db_id,
+		'name'       => 'Concurrency Base Preset',
+		'visibility' => 'shared',
+		'filters'    => array( array( 'field' => 'stage', 'op' => 'eq', 'value' => 'Build' ) ),
+	)
+)['preset'];
+
+$conc_view_lock    = wp_mem_databases_collection_lock_name( $conc_db_id, 'views' );
+$conc_preset_lock  = wp_mem_databases_collection_lock_name( $conc_db_id, 'presets' );
+$conc_view_claim   = wp_mem_lock_acquire( $conc_view_lock, array( 'ttl' => 60 ) );
+$conc_preset_claim = wp_mem_lock_acquire( $conc_preset_lock, array( 'ttl' => 60 ) );
+mcp_assert( is_array( $conc_view_claim ) && is_array( $conc_preset_claim ), '#576 expected clean acquisition of views and presets locks.' );
+try {
+	// Even with a stale notoptions cache entry, competing writers must receive 409 and never replace the holder.
+	wp_cache_set( 'notoptions', array( $conc_view_lock => true, $conc_preset_lock => true ), 'options' );
+	$v_create_busy = mcp_denied( 'create-view', array( 'databaseId' => $conc_db_id, 'name' => 'Blocked View' ), 409 );
+	mcp_assert( 'wp_mem_view_busy' === ( $v_create_busy['code'] ?? '' ), '#576 create-view should return wp_mem_view_busy while locked.' );
+	$v_update_busy = mcp_denied( 'update-view', array( 'databaseId' => $conc_db_id, 'viewId' => 'view_table', 'name' => 'Blocked Rename' ), 409 );
+	mcp_assert( 'wp_mem_view_busy' === ( $v_update_busy['code'] ?? '' ), '#576 update-view should return wp_mem_view_busy while locked.' );
+	$v_delete_busy = mcp_denied( 'delete-view', array( 'databaseId' => $conc_db_id, 'viewId' => 'view_board' ), 409 );
+	mcp_assert( 'wp_mem_view_busy' === ( $v_delete_busy['code'] ?? '' ), '#576 delete-view should return wp_mem_view_busy while locked.' );
+
+	$p_create_busy = mcp_denied(
+		'create-preset',
+		array(
+			'databaseId' => $conc_db_id,
+			'name'       => 'Blocked Preset',
+			'filters'    => array( array( 'field' => 'stage', 'op' => 'eq', 'value' => 'Build' ) ),
+		),
+		409
+	);
+	mcp_assert( 'wp_mem_preset_busy' === ( $p_create_busy['code'] ?? '' ), '#576 create-preset should return wp_mem_preset_busy while locked.' );
+	$p_update_busy = mcp_denied( 'update-preset', array( 'databaseId' => $conc_db_id, 'presetId' => $conc_base_preset['id'], 'name' => 'Blocked Preset Rename' ), 409 );
+	mcp_assert( 'wp_mem_preset_busy' === ( $p_update_busy['code'] ?? '' ), '#576 update-preset should return wp_mem_preset_busy while locked.' );
+	$p_delete_busy = mcp_denied( 'delete-preset', array( 'databaseId' => $conc_db_id, 'presetId' => $conc_base_preset['id'] ), 409 );
+	mcp_assert( 'wp_mem_preset_busy' === ( $p_delete_busy['code'] ?? '' ), '#576 delete-preset should return wp_mem_preset_busy while locked.' );
+
+	// Unauthorized subscriber receives 403 before lock contention, while allowed private create hits 409.
+	wp_set_current_user( 3 );
+	mcp_denied( 'create-view', array( 'databaseId' => $conc_db_id, 'name' => 'Reader Shared View', 'visibility' => 'shared' ), 403 );
+	mcp_denied( 'update-view', array( 'databaseId' => $conc_db_id, 'viewId' => 'view_table', 'name' => 'Reader Hack' ), 403 );
+	mcp_denied( 'delete-view', array( 'databaseId' => $conc_db_id, 'viewId' => 'view_board' ), 403 );
+	$r_priv_busy = mcp_denied( 'create-view', array( 'databaseId' => $conc_db_id, 'name' => 'Reader Private View', 'visibility' => 'private' ), 409 );
+	mcp_assert( 'wp_mem_view_busy' === ( $r_priv_busy['code'] ?? '' ), '#576 reader private view should serialize on the views lock.' );
+	mcp_denied(
+		'create-preset',
+		array(
+			'databaseId' => $conc_db_id,
+			'name'       => 'Reader Shared Preset',
+			'visibility' => 'shared',
+			'filters'    => array( array( 'field' => 'stage', 'op' => 'eq', 'value' => 'Build' ) ),
+		),
+		403
+	);
+	mcp_denied( 'update-preset', array( 'databaseId' => $conc_db_id, 'presetId' => $conc_base_preset['id'], 'name' => 'Reader Hack' ), 403 );
+	mcp_denied( 'delete-preset', array( 'databaseId' => $conc_db_id, 'presetId' => $conc_base_preset['id'] ), 403 );
+	mcp_assert( wp_mem_lock_owns( $conc_view_claim ) && wp_mem_lock_owns( $conc_preset_claim ), '#576 competing calls must not disturb active lock ownership.' );
+} finally {
+	wp_set_current_user( 1 );
+	wp_mem_lock_release( $conc_view_claim );
+	wp_mem_lock_release( $conc_preset_claim );
+}
+
+// Simulate stale post_meta cache + competing SQLite commit released on retry 1 for both views and presets.
+global $wpdb;
+$conc_cached_views = get_post_meta( $conc_db_id, '_wp_mem_db_views', true );
+$conc_view_claim   = wp_mem_lock_acquire( $conc_view_lock, array( 'ttl' => 60 ) );
+$conc_view_hook    = static function ( $db_id, $collection, $attempt ) use ( $conc_db_id, &$conc_view_claim, $conc_cached_views, $wpdb ) {
+	if ( (int) $db_id === $conc_db_id && 'views' === $collection && 1 === (int) $attempt && is_array( $conc_view_claim ) ) {
+		$next   = is_array( $conc_cached_views ) ? $conc_cached_views : array();
+		$next[] = array(
+			'id'            => 'view_conc_a',
+			'name'          => 'Concurrent View A',
+			'layout'        => 'table',
+			'visibility'    => 'shared',
+			'ownerId'       => 1,
+			'groupBy'       => '',
+			'statusField'   => '',
+			'dateField'     => '',
+			'sort'          => array(),
+			'filters'       => array(),
+			'visibleFields' => array( 'stage' ),
+			'pageSize'      => 25,
+		);
+		$wpdb->update(
+			$wpdb->postmeta,
+			array( 'meta_value' => maybe_serialize( $next ) ),
+			array( 'post_id' => $conc_db_id, 'meta_key' => '_wp_mem_db_views' )
+		);
+		wp_mem_lock_release( $conc_view_claim );
+		$conc_view_claim = false;
+	}
+};
+add_action( 'wp_mem_databases_lock_retry', $conc_view_hook, 10, 3 );
+try {
+	$conc_view_b = mcp_call( 'create-view', array( 'databaseId' => $conc_db_id, 'name' => 'Concurrent View B', 'visibility' => 'shared' ) );
+} finally {
+	remove_action( 'wp_mem_databases_lock_retry', $conc_view_hook, 10 );
+	if ( is_array( $conc_view_claim ) ) {
+		wp_mem_lock_release( $conc_view_claim );
+	}
+}
+$conc_listed_views = array_column( mcp_call( 'list-views', array( 'databaseId' => $conc_db_id ) )['views'], 'name' );
+mcp_assert(
+	in_array( 'Concurrent View A', $conc_listed_views, true ) && in_array( 'Concurrent View B', $conc_listed_views, true ),
+	'#576 serialized view creation must preserve both Concurrent View A and Concurrent View B.'
+);
+
+$conc_cached_presets = get_post_meta( $conc_db_id, '_wp_mem_db_presets', true );
+$conc_preset_claim   = wp_mem_lock_acquire( $conc_preset_lock, array( 'ttl' => 60 ) );
+$conc_preset_hook    = static function ( $db_id, $collection, $attempt ) use ( $conc_db_id, &$conc_preset_claim, $conc_cached_presets, $wpdb ) {
+	if ( (int) $db_id === $conc_db_id && 'presets' === $collection && 1 === (int) $attempt && is_array( $conc_preset_claim ) ) {
+		$next   = is_array( $conc_cached_presets ) ? $conc_cached_presets : array();
+		$next[] = array(
+			'id'         => 'preset_conc_a',
+			'name'       => 'Concurrent Preset A',
+			'visibility' => 'shared',
+			'ownerId'    => 1,
+			'filters'    => array( array( 'field' => 'stage', 'op' => 'eq', 'value' => 'Build' ) ),
+		);
+		$wpdb->update(
+			$wpdb->postmeta,
+			array( 'meta_value' => maybe_serialize( $next ) ),
+			array( 'post_id' => $conc_db_id, 'meta_key' => '_wp_mem_db_presets' )
+		);
+		wp_mem_lock_release( $conc_preset_claim );
+		$conc_preset_claim = false;
+	}
+};
+add_action( 'wp_mem_databases_lock_retry', $conc_preset_hook, 10, 3 );
+try {
+	mcp_call(
+		'create-preset',
+		array(
+			'databaseId' => $conc_db_id,
+			'name'       => 'Concurrent Preset B',
+			'visibility' => 'shared',
+			'filters'    => array( array( 'field' => 'stage', 'op' => 'eq', 'value' => 'Build' ) ),
+		)
+	);
+} finally {
+	remove_action( 'wp_mem_databases_lock_retry', $conc_preset_hook, 10 );
+	if ( is_array( $conc_preset_claim ) ) {
+		wp_mem_lock_release( $conc_preset_claim );
+	}
+	remove_filter( 'wp_mem_databases_lock_max_attempts', $conc_fast_try );
+	remove_filter( 'wp_mem_databases_lock_retry_delay_us', $conc_zero_wait );
+}
+$conc_listed_presets = array_column( mcp_call( 'list-presets', array( 'databaseId' => $conc_db_id ) )['presets'], 'name' );
+mcp_assert(
+	in_array( 'Concurrent Preset A', $conc_listed_presets, true ) && in_array( 'Concurrent Preset B', $conc_listed_presets, true ),
+	'#576 serialized preset creation must preserve both Concurrent Preset A and Concurrent Preset B.'
+);
 
 // Unauthenticated caller denied across abilities.
 wp_set_current_user( 0 );

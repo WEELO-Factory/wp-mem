@@ -1,13 +1,15 @@
 import type { DatabaseSync } from 'node:sqlite';
 import { randomUUID } from 'node:crypto';
-import { pilotWindow, startPilot } from './budget.ts';
-import { calendar, openingQuestion, people, weeklyGoal, type Slot } from './calendar.ts';
-import { team, type Person } from './models.ts';
+import { pilotWindow, startPilot, type Duration } from './budget.ts';
+import { calendar, openingQuestion, original, weeklyGoal, type Slot } from './calendar.ts';
+import { companyTime, deliveryFor, localTime, schedule, type Shift } from './company.ts';
+import type { Delivery } from './mail.ts';
+import { team, people, type Person } from './models.ts';
 import { ProfileError } from './profile.ts';
 import type { Browser } from './visit.ts';
 import type { runtime } from './runtime.ts';
 
-export type Open = (person: Person, beforeWrite: () => void) => Promise<{
+export type Open = (person: Person, beforeWrite: () => void, company?: { delivery?: Delivery }) => Promise<{
     browser: Browser; build: string; close(): Promise<void>;
 }>;
 const minute = 60000;
@@ -19,6 +21,7 @@ export function scheduler(db: DatabaseSync, worker: ReturnType<typeof runtime>, 
         'INSERT OR IGNORE INTO control(id) VALUES(1);' +
         'CREATE TABLE IF NOT EXISTS requests(actor TEXT PRIMARY KEY, id TEXT, goal TEXT, queued INTEGER);' +
         'CREATE TABLE IF NOT EXISTS shift_context(visit TEXT PRIMARY KEY, goal TEXT, resolved TEXT, checked INTEGER);' +
+        'CREATE TABLE IF NOT EXISTS deliveries(visit TEXT PRIMARY KEY, record INTEGER);' +
         'CREATE TABLE IF NOT EXISTS shifts(id TEXT PRIMARY KEY, actor TEXT, scheduled TEXT, state TEXT, ' +
             'attempted INTEGER DEFAULT 0, started INTEGER, finished INTEGER, lease INTEGER);' +
         'CREATE INDEX IF NOT EXISTS shifts_state ON shifts(state);'
@@ -30,7 +33,13 @@ export function scheduler(db: DatabaseSync, worker: ReturnType<typeof runtime>, 
         db.prepare('UPDATE control SET enabled=? WHERE id=1').run(Number(active));
     }
 
-    function beginPilot(days: 1 | 7 = 1) {
+    let plan: { start: number; slots: Shift[] } | undefined;
+    function companyPlan(start: number) {
+        if (plan?.start !== start) plan = { start, slots: schedule(start) };
+        return plan.slots;
+    }
+
+    function beginPilot(days: Duration = 1) {
         db.exec('BEGIN IMMEDIATE');
         try {
             if (enabled() || db.prepare("SELECT 1 FROM shifts WHERE state='active'").get() ||
@@ -41,7 +50,7 @@ export function scheduler(db: DatabaseSync, worker: ReturnType<typeof runtime>, 
             startPilot(db, time, days);
             // Bring forward one upcoming visit during local working hours so we
             // can check the service immediately without duplicating that shift.
-            const calendars = people.map(person => calendar(person, time));
+            const calendars = original.map(person => calendar(person, time));
             if (days === 1 && !calendars.some(c => c.due)) {
                 const next = calendars.flatMap(c => {
                     const [hour, minutes] = c.clock.split(':').map(Number);
@@ -64,7 +73,8 @@ export function scheduler(db: DatabaseSync, worker: ReturnType<typeof runtime>, 
         const snapshot = saved ? JSON.parse(String(saved.payload)) : null;
         const state = snapshot?.outcome ?? fallback;
         // Never repeat uncertain writes. Hold just the affected profile for inspection.
-        db.prepare("UPDATE shifts SET state=CASE WHEN attempted=1 AND ?='interrupted' THEN 'uncertain' ELSE ? END," +
+        db.prepare("UPDATE shifts SET state=CASE WHEN (attempted=1 OR EXISTS " +
+            "(SELECT 1 FROM deliveries WHERE visit=shifts.id AND record IS NULL)) AND ?='interrupted' THEN 'uncertain' ELSE ? END," +
             " finished=?, lease=NULL WHERE id=? AND state='active'").run(state, state, now(), id);
     }
     function claim(slot: Slot) {
@@ -90,7 +100,7 @@ export function scheduler(db: DatabaseSync, worker: ReturnType<typeof runtime>, 
     function deferReports() {
         db.prepare('UPDATE control SET retry=?, reportingError=1 WHERE id=1').run(now() + 15 * minute);
     }
-    async function perform(slot: Slot) {
+    async function perform(slot: Slot | Shift, companyClock?: () => number) {
         if (worker.status().budget.paused || !worker.canVisit(slot.actor) || !claim(slot)) return;
         const check = () => {
             if (!enabled() || !db.prepare("SELECT 1 FROM shifts WHERE id=? AND state='active' AND lease>?").get(slot.id, now())) {
@@ -100,6 +110,21 @@ export function scheduler(db: DatabaseSync, worker: ReturnType<typeof runtime>, 
         let session: Awaited<ReturnType<Open>> | undefined;
         let fallback = 'interrupted';
         try {
+            const letter = 'cycle' in slot ? deliveryFor(slot) : undefined;
+            const delivery = letter && {
+                letter,
+                begin() {
+                    // This receipt is separate from employee saves. A missing
+                    // acknowledgement holds the profile instead of retrying.
+                    if (!enabled() || !db.prepare(
+                        "INSERT INTO deliveries(visit) SELECT id FROM shifts WHERE id=? AND state='active' AND lease>? " +
+                        'AND EXISTS(SELECT 1 FROM control WHERE id=1 AND enabled=1)'
+                    ).run(slot.id, now()).changes) throw Error('Paused or expired visit');
+                },
+                saved(id: number) {
+                    db.prepare('UPDATE deliveries SET record=? WHERE visit=? AND record IS NULL').run(id, slot.id);
+                },
+            };
             session = await open(slot.actor, () => {
                 if (!enabled() || !db.prepare(
                     "UPDATE shifts SET attempted=1 WHERE id=? AND state='active' AND lease>? " +
@@ -107,13 +132,13 @@ export function scheduler(db: DatabaseSync, worker: ReturnType<typeof runtime>, 
                 ).run(slot.id, now()).changes) {
                     throw Error('Paused or expired visit');
                 }
-            });
+            }, companyClock ? { delivery } : undefined);
             const { browser, build } = session;
             const journal = worker.journal(slot.actor);
             await worker.visit({ id: slot.id, actor: slot.actor, goal: slot.goal, journal, build }, {
                 async capture(...args) { check(); return browser.capture(...args); },
                 async perform(...args) { check(); return browser.perform(...args); },
-            });
+            }, companyClock);
         } catch (error) {
             if (error instanceof ProfileError) fallback = 'login';
             if (known(slot.id)) deferReports();
@@ -142,7 +167,24 @@ export function scheduler(db: DatabaseSync, worker: ReturnType<typeof runtime>, 
             } catch { deferReports(); }
         }
         const run = pilotWindow(db);
-        const due = people.flatMap(person => {
+        if (run?.id === 3) {
+            const clock = () => companyTime(run.started, now());
+            const current = clock();
+            const slots = companyPlan(run.started);
+            const due: (Slot | Shift)[] = [];
+            for (const actor of people) {
+                const manual = db.prepare('SELECT id,goal FROM requests WHERE actor=?').get(actor);
+                if (manual) {
+                    due.push({ actor, id: String(manual.id), local: localTime(actor, current), goal: String(manual.goal) });
+                    continue;
+                }
+                const slot = slots.find(s => s.actor === actor && s.at <= current && current - s.at < 60 * minute);
+                if (slot) due.push(slot);
+            }
+            await Promise.all(due.map(s => perform(s, clock)));
+            return;
+        }
+        const due = original.flatMap(person => {
             const planned = calendar(person, time);
             const manual = db.prepare('SELECT id,goal FROM requests WHERE actor=?').get(person);
             if (manual) return [{ actor: person, id: String(manual.id), local: planned.date + ' ' + planned.clock,
@@ -157,7 +199,7 @@ export function scheduler(db: DatabaseSync, worker: ReturnType<typeof runtime>, 
             }
             return [planned.due];
         });
-        await Promise.all(due.map(perform));
+        await Promise.all(due.map(s => perform(s)));
     }
 
     function status() {
@@ -165,6 +207,8 @@ export function scheduler(db: DatabaseSync, worker: ReturnType<typeof runtime>, 
         const timestamp = (n: unknown) => n ? new Date(Number(n)).toISOString() : null;
         const last = db.prepare("SELECT max(finished) AS time FROM shifts WHERE state='completed'").get()!;
         const busy = db.prepare("SELECT 1 FROM shifts WHERE state='active' AND lease>?").get(now());
+        const run = pilotWindow(db);
+        const virtual = run?.id === 3 ? companyTime(run.started, Math.min(now(), run.ends)) : null;
         return {
             enabled: enabled(), heartbeat: timestamp(c.heartbeat), reportingRetry: timestamp(c.retry),
             heartbeatOverdue: !busy && (!c.heartbeat || now() - Number(c.heartbeat) > 3 * minute),
@@ -173,7 +217,12 @@ export function scheduler(db: DatabaseSync, worker: ReturnType<typeof runtime>, 
             heldProfiles: db.prepare("SELECT actor, id, state FROM shifts WHERE state IN ('uncertain','login')").all(),
             recent: db.prepare('SELECT id,state,started,finished FROM shifts ORDER BY started DESC LIMIT 10').all()
                 .map(r => ({ id: r.id, state: r.state, started: timestamp(r.started), finished: timestamp(r.finished) })),
-            today: people.map(person => ({
+            companyTime: timestamp(virtual),
+            today: virtual && run ? people.map(person => ({
+                person, zone: team[person].zone,
+                visits: companyPlan(run.started).filter(s => s.actor === person &&
+                    s.local.slice(0, 10) === localTime(person, virtual).slice(0, 10)).map(s => s.local),
+            })) : original.map(person => ({
                 person, zone: team[person].zone, visits: calendar(person, now()).slots.map(slot => slot.local),
             })),
             ...worker.status(),
@@ -191,6 +240,7 @@ export function scheduler(db: DatabaseSync, worker: ReturnType<typeof runtime>, 
     }
     function request(actor: Person, goal: string) {
         if (!enabled()) throw Error('Paused');
+        if (pilotWindow(db)?.id !== 3 && !original.some(p => p === actor)) throw Error('Outside pilot roster');
         db.prepare('INSERT INTO requests VALUES(?,?,?,?)').run(actor, randomUUID(), goal, now());
     }
     function retry() {
@@ -215,6 +265,7 @@ export function scheduler(db: DatabaseSync, worker: ReturnType<typeof runtime>, 
                 'LEFT JOIN rejections ON rejections.cost=id ' +
                 'WHERE id>? GROUP BY day,model ORDER BY day,model').all(run.baseline),
             visits: db.prepare('SELECT s.id,s.actor,s.scheduled,s.started,s.finished,s.state,s.attempted AS writeAttempted, ' +
+                '(SELECT record FROM deliveries WHERE visit=s.id) AS deliveredRecord, ' +
                 'v.reviewed,json_extract(v.payload,\'$.build\') AS build,json_array_length(v.payload,\'$.evidence\') AS steps ' +
                 'FROM shifts s LEFT JOIN visits v ON s.id=v.id WHERE s.started>=? AND s.started<? ORDER BY s.started')
                 .all(run.started, run.ends),

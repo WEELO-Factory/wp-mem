@@ -19,6 +19,295 @@
     var MAX_CHECKLIST_DEPTH = 5;
     var SELECTION_MARKER = '\u0086';
 
+    var ALLOWED_INLINE_TAGS = {
+        A: true,
+        B: true,
+        BR: true,
+        CITE: true,
+        CODE: true,
+        DEL: true,
+        EM: true,
+        I: true,
+        MARK: true,
+        S: true,
+        SPAN: true,
+        STRONG: true,
+        U: true,
+    };
+
+    var REMOVED_UNSAFE_TAGS = {
+        APPLET: true,
+        AREA: true,
+        AUDIO: true,
+        BASE: true,
+        BUTTON: true,
+        CANVAS: true,
+        EMBED: true,
+        FIELDSET: true,
+        FORM: true,
+        FRAME: true,
+        FRAMESET: true,
+        HEAD: true,
+        IFRAME: true,
+        IMG: true,
+        INPUT: true,
+        LABEL: true,
+        LEGEND: true,
+        LINK: true,
+        MAP: true,
+        MATH: true,
+        META: true,
+        NOSCRIPT: true,
+        OBJECT: true,
+        OPTGROUP: true,
+        OPTION: true,
+        PICTURE: true,
+        SCRIPT: true,
+        SELECT: true,
+        SOURCE: true,
+        STYLE: true,
+        SVG: true,
+        TEMPLATE: true,
+        TEXTAREA: true,
+        TITLE: true,
+        TRACK: true,
+        VIDEO: true,
+    };
+
+    var ALLOWED_LINK_TARGETS = {
+        _blank: true,
+        _self: true,
+        _parent: true,
+        _top: true,
+    };
+
+    function createInertHtmlDocument() {
+        if (
+            typeof document !== 'undefined' &&
+            document &&
+            document.implementation &&
+            typeof document.implementation.createHTMLDocument === 'function'
+        ) {
+            return document.implementation.createHTMLDocument('');
+        }
+        return null;
+    }
+
+    function runWpSafeHtml(html) {
+        var value = String(html || '');
+        if (
+            typeof window !== 'undefined' &&
+            window &&
+            window.wp &&
+            window.wp.dom &&
+            typeof window.wp.dom.safeHTML === 'function'
+        ) {
+            return window.wp.dom.safeHTML(value);
+        }
+        return value;
+    }
+
+    function parseInertHtml(html) {
+        var doc = createInertHtmlDocument();
+        if (!doc || !doc.body) {
+            return null;
+        }
+        doc.body.innerHTML = String(html || '');
+        return doc;
+    }
+
+    function getSharedHelpers() {
+        return typeof window !== 'undefined' && window && window.wpMemHelpers
+            ? window.wpMemHelpers
+            : null;
+    }
+
+    function isAllowedChecklistColor(rawValue) {
+        var helpers = getSharedHelpers();
+        if (!helpers || typeof helpers.isSafeColorValue !== 'function') {
+            return false;
+        }
+        return Boolean(helpers.isSafeColorValue(String(rawValue || '')));
+    }
+
+    function sanitizeChecklistColorStyle(rawStyle) {
+        var helpers = getSharedHelpers();
+        if (!helpers || typeof helpers.sanitizeSafeColorStyle !== 'function') {
+            return '';
+        }
+        return String(helpers.sanitizeSafeColorStyle(String(rawStyle || '')) || '');
+    }
+
+    function sanitizeClassList(rawClass) {
+        var tokens = String(rawClass || '')
+            .trim()
+            .split(/\s+/);
+        var kept = [];
+        for (var i = 0; i < tokens.length; i += 1) {
+            if (/^[a-zA-Z_-][a-zA-Z0-9_-]*$/.test(tokens[i])) {
+                kept.push(tokens[i]);
+            }
+        }
+        return kept.join(' ');
+    }
+
+    function isAllowedChecklistLinkUrl(rawValue) {
+        var helpers = getSharedHelpers();
+        if (!helpers || typeof helpers.isSafeLinkUrl !== 'function') {
+            return false;
+        }
+        return Boolean(
+            helpers.isSafeLinkUrl(String(rawValue || ''), { allowEmpty: false, allowTel: true }),
+        );
+    }
+
+    function unwrapInertElement(node) {
+        var parent = node.parentNode;
+        if (!parent) {
+            return;
+        }
+        while (node.firstChild) {
+            parent.insertBefore(node.firstChild, node);
+        }
+        parent.removeChild(node);
+    }
+
+    function sanitizeInertNodeChildren(root) {
+        var children = Array.prototype.slice.call(root.childNodes || []);
+        for (var i = 0; i < children.length; i += 1) {
+            var node = children[i];
+            if (node.nodeType === 3) {
+                continue;
+            }
+            if (node.nodeType !== 1) {
+                if (node.parentNode) {
+                    node.parentNode.removeChild(node);
+                }
+                continue;
+            }
+            var tag = String(node.tagName || '').toUpperCase();
+            if (REMOVED_UNSAFE_TAGS[tag]) {
+                if (node.parentNode) {
+                    node.parentNode.removeChild(node);
+                }
+                continue;
+            }
+            if (!ALLOWED_INLINE_TAGS[tag]) {
+                sanitizeInertNodeChildren(node);
+                unwrapInertElement(node);
+                continue;
+            }
+            sanitizeInertNodeChildren(node);
+            var attrs = Array.prototype.slice.call(node.attributes || []);
+            var hasValidHref = false;
+            var linkTarget = '';
+            var linkRel = '';
+            for (var j = 0; j < attrs.length; j += 1) {
+                var attrName = String(attrs[j].name || '').toLowerCase();
+                var attrVal = String(attrs[j].value || '');
+                if (tag === 'A') {
+                    if (attrName === 'href') {
+                        if (isAllowedChecklistLinkUrl(attrVal)) {
+                            hasValidHref = true;
+                            node.setAttribute('href', attrVal.trim());
+                        } else {
+                            node.removeAttribute(attrs[j].name);
+                        }
+                        continue;
+                    }
+                    if (attrName === 'title') {
+                        continue;
+                    }
+                    if (attrName === 'rel') {
+                        linkRel = attrVal;
+                        continue;
+                    }
+                    if (attrName === 'target') {
+                        var target = attrVal.trim().toLowerCase();
+                        if (Object.prototype.hasOwnProperty.call(ALLOWED_LINK_TARGETS, target)) {
+                            linkTarget = target;
+                            node.setAttribute('target', linkTarget);
+                            continue;
+                        }
+                    }
+                    if (attrName === 'data-type' && /^[a-zA-Z0-9_-]{1,64}$/.test(attrVal.trim())) {
+                        continue;
+                    }
+                    if (attrName === 'data-id' && (/^\d+$/.test(attrVal.trim()) || isAllowedChecklistLinkUrl(attrVal))) {
+                        continue;
+                    }
+                    if (attrName === 'class') {
+                        var safeLinkClass = sanitizeClassList(attrVal);
+                        if (safeLinkClass) {
+                            node.setAttribute('class', safeLinkClass);
+                        } else {
+                            node.removeAttribute(attrs[j].name);
+                        }
+                        continue;
+                    }
+                } else if (tag === 'MARK' || tag === 'SPAN') {
+                    if (attrName === 'style') {
+                        var safeCss = sanitizeChecklistColorStyle(attrVal);
+                        if (safeCss) {
+                            node.setAttribute('style', safeCss);
+                        } else {
+                            node.removeAttribute(attrs[j].name);
+                        }
+                        continue;
+                    }
+                    if (attrName === 'class') {
+                        var safeClass = sanitizeClassList(attrVal);
+                        if (safeClass) {
+                            node.setAttribute('class', safeClass);
+                        } else {
+                            node.removeAttribute(attrs[j].name);
+                        }
+                        continue;
+                    }
+                    if (tag === 'MARK' && attrName === 'data-color' && isAllowedChecklistColor(attrVal)) {
+                        continue;
+                    }
+                }
+                node.removeAttribute(attrs[j].name);
+            }
+            if (tag === 'A') {
+                if (!hasValidHref) {
+                    unwrapInertElement(node);
+                    continue;
+                }
+                // Normalize after reading both attributes, regardless of their order.
+                var relTokens = linkRel.split(/\s+/).filter(function (token) {
+                    if (!token || /^opener$/i.test(token)) {
+                        return false;
+                    }
+                    return linkTarget !== '_blank' || !/^(noopener|noreferrer)$/i.test(token);
+                });
+                if (linkTarget === '_blank') {
+                    relTokens.push('noopener', 'noreferrer');
+                }
+                if (relTokens.length) {
+                    node.setAttribute('rel', relTokens.join(' '));
+                } else {
+                    node.removeAttribute('rel');
+                }
+            }
+        }
+    }
+
+    function sanitizeChecklistInlineHtml(html) {
+        var raw = String(html || '');
+        if (!raw || raw.indexOf('<') === -1) {
+            return raw;
+        }
+        var safeInput = runWpSafeHtml(raw);
+        var doc = parseInertHtml(safeInput);
+        if (!doc || !doc.body) {
+            return raw.replace(/<[^>]*>/g, '');
+        }
+        sanitizeInertNodeChildren(doc.body);
+        return doc.body.innerHTML;
+    }
+
     function stripSelectionMarker(html) {
         return String(html || '').split(SELECTION_MARKER).join('');
     }
@@ -71,7 +360,7 @@
     function makeChecklistItem(id, text, checked, depth, listOrdered) {
         var entry = {
             id: id,
-            text: text,
+            text: sanitizeChecklistInlineHtml(text),
             checked: Boolean(checked),
         };
         if (depth > 0) {
@@ -173,8 +462,16 @@
     }
 
     function collectListHtmlItems(listValuesHtml, entries, depth, ordered) {
-        var container = document.createElement(ordered ? 'ol' : 'ul');
-        container.innerHTML = listValuesHtml || '';
+        var raw = String(listValuesHtml || '');
+        if (!raw) {
+            return;
+        }
+        var doc = createInertHtmlDocument();
+        if (!doc) {
+            return;
+        }
+        var container = doc.createElement(ordered ? 'ol' : 'ul');
+        container.innerHTML = runWpSafeHtml(raw);
         collectListElementItems(container, entries, depth || 0, Boolean(ordered));
     }
 
@@ -183,20 +480,24 @@
         if (!raw) {
             return [];
         }
-        var container = document.createElement('div');
-        container.innerHTML = raw;
-        var paragraphs = container.querySelectorAll('p');
+        var doc = parseInertHtml(runWpSafeHtml(raw));
+        if (!doc || !doc.body) {
+            var fallback = sanitizeChecklistInlineHtml(raw).trim();
+            return fallback ? [fallback] : [];
+        }
+        var paragraphs = doc.body.querySelectorAll('p');
         if (paragraphs.length > 0) {
             var parts = [];
             for (var i = 0; i < paragraphs.length; i += 1) {
-                var part = paragraphs[i].innerHTML.trim();
+                var part = sanitizeChecklistInlineHtml(paragraphs[i].innerHTML).trim();
                 if (part) {
                     parts.push(part);
                 }
             }
             return parts;
         }
-        return [raw];
+        var cleaned = sanitizeChecklistInlineHtml(raw).trim();
+        return cleaned ? [cleaned] : [];
     }
 
     function normalizeChecklistItems(rawItems) {
@@ -271,9 +572,18 @@
     }
 
     function extractPlainText(html) {
-        var div = document.createElement('div');
-        div.innerHTML = html || '';
-        return (div.textContent || div.innerText || '').trim();
+        var sanitized = sanitizeChecklistInlineHtml(html);
+        if (!sanitized) {
+            return '';
+        }
+        if (sanitized.indexOf('<') === -1 && sanitized.indexOf('&') === -1) {
+            return sanitized.trim();
+        }
+        var doc = parseInertHtml(sanitized);
+        if (!doc || !doc.body) {
+            return sanitized.replace(/<[^>]*>/g, '').trim();
+        }
+        return (doc.body.textContent || '').trim();
     }
 
     function focusEditableAt(editable, position) {
@@ -446,11 +756,13 @@
                 transform: function (content) {
                     return createBlock('wp-mem/checklist', {
                         items: [
-                            {
-                                id: 't1',
-                                text: stripSelectionMarker(richTextToHtml(content)),
-                                checked: def.checked,
-                            },
+                            makeChecklistItem(
+                                't1',
+                                stripSelectionMarker(richTextToHtml(content)),
+                                def.checked,
+                                0,
+                                false,
+                            ),
                         ],
                     });
                 },
@@ -524,11 +836,13 @@
                         transform: function (attributes) {
                             return createBlock('wp-mem/checklist', {
                                 items: [
-                                    {
-                                        id: 't1',
-                                        text: richTextToHtml(attributes && attributes.content),
-                                        checked: false,
-                                    },
+                                    makeChecklistItem(
+                                        't1',
+                                        richTextToHtml(attributes && attributes.content),
+                                        false,
+                                        0,
+                                        false,
+                                    ),
                                 ],
                             });
                         },

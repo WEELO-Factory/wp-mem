@@ -2695,3 +2695,176 @@ test('#74 WordPress database CSV exporter formats person, permission-filtered re
     assert.ok(out.content.includes('"Line 1\nLine 2 & ""q""",\n'), 'Empty boolean stays empty rather than false');
     assert.ok(out.content.includes('Beta,,,,Single line,true\n'), 'True boolean exports as true');
 });
+
+test('#551 WordPress Markdown preview and import strip protocol-relative and backslash links and images while keeping visible text and safe URLs', async () => {
+    const { isSafeUrl } = await import('../src/portability/71.mjs');
+    assert.equal(isSafeUrl('//evil.example'), false);
+    assert.equal(isSafeUrl('/\\evil.example/phish'), false);
+    assert.equal(isSafeUrl('\\/evil.example/phish'), false);
+    assert.equal(isSafeUrl('\\\\evil.example/phish'), false);
+    assert.equal(isSafeUrl('\\evil.example/phish'), false);
+    assert.equal(isSafeUrl('https:/\\evil.example/phish'), false);
+    assert.equal(isSafeUrl('/docs/guide'), true);
+    assert.equal(isSafeUrl('https://wordpress.org/documentation/'), true);
+
+    const markdown = [
+        '# Payroll Links',
+        '',
+        'Check [Payroll](//evil.example) and [Backslash](/\\evil.example/phish) and [Mixed](\\\\/evil.example/phish) and [Double](\\\\\\\\evil.example/phish).',
+        '',
+        '![RemoteLogo](//evil.example/x.png)',
+        '',
+        'Inline ![BackslashLogo](/\\evil.example/y.png) and ![MailLogo](mailto:team@example.org).',
+        '',
+        'Keep [Safe Path](/docs/payroll), [Safe External](https://example.org/spec), [Safe Anchor](#details), [Safe Mail](mailto:team@example.org), and ![Safe Local](/wp-content/uploads/chart.png).',
+    ].join('\n');
+
+    const out = runTransferPhp(
+        `
+        $direct = [];
+        foreach ([
+            '//evil.example',
+            '/\\\\evil.example/phish',
+            '\\\\/evil.example/phish',
+            '\\\\\\\\evil.example/phish',
+            '\\\\evil.example/phish',
+            "/\\t/evil.example",
+            '/&#92;evil.example/phish',
+            'https:/\\\\evil.example',
+            'http:evil.example',
+            '/docs/payroll',
+            'https://example.org/spec',
+            '#details',
+        ] as $candidate) {
+            $direct[$candidate] = wp_mem_transfer_sanitize_link_url($candidate);
+        }
+        $directImageMailto = wp_mem_transfer_sanitize_link_url('mailto:team@example.org', false);
+
+        $req = new WP_REST_Request(['filename' => 'payroll.md', 'content' => $payload['markdown']]);
+        $preview = wp_mem_transfer_rest_preview($req);
+        $imported = wp_mem_transfer_rest_import($req);
+        $post = $GLOBALS['wp_mem_test_posts'][$imported['page']['id']];
+
+        echo json_encode([
+            'direct' => $direct,
+            'directImageMailto' => $directImageMailto,
+            'preview' => $preview,
+            'imported' => $imported,
+            'content' => $post->post_content,
+        ]);
+        `,
+        { markdown },
+    );
+
+    for (const bad of [
+        '//evil.example',
+        '/\\evil.example/phish',
+        '\\/evil.example/phish',
+        '\\\\evil.example/phish',
+        '\\evil.example/phish',
+        '/\t/evil.example',
+        '/&#92;evil.example/phish',
+        'https:/\\evil.example',
+        'http:evil.example',
+    ]) {
+        assert.equal(out.direct[bad], '', `Expected wp_mem_transfer_sanitize_link_url to reject ${JSON.stringify(bad)}`);
+    }
+    assert.equal(out.direct['/docs/payroll'], '/docs/payroll');
+    assert.equal(out.direct['https://example.org/spec'], 'https://example.org/spec');
+    assert.equal(out.direct['#details'], '#details');
+    assert.equal(out.directImageMailto, '');
+
+    for (const html of [out.preview.previewHtml, out.content]) {
+        assert.ok(!html.includes('evil.example'), 'Rendered preview/import must not retain evil.example URLs');
+        assert.ok(html.includes('Payroll'), 'Keeps link label text after stripping protocol-relative URL');
+        assert.ok(html.includes('Backslash'), 'Keeps link label text after stripping backslash URL');
+        assert.ok(html.includes('RemoteLogo'), 'Keeps image alt text after stripping protocol-relative src');
+        assert.ok(html.includes('BackslashLogo'), 'Keeps image alt text after stripping backslash src');
+        assert.ok(!html.includes('src="mailto:'), 'Strips mailto: from image src');
+        assert.ok(html.includes('href="/docs/payroll"'), 'Preserves safe single-slash path');
+        assert.ok(html.includes('href="https://example.org/spec"'), 'Preserves safe HTTPS link');
+        assert.ok(html.includes('href="#details"'), 'Preserves safe hash anchor');
+        assert.ok(html.includes('href="mailto:team@example.org"'), 'Preserves safe mailto link');
+        assert.ok(html.includes('src="/wp-content/uploads/chart.png"'), 'Preserves safe local image path');
+    }
+
+    assert.ok(out.preview.warnings.some((w) => w.code === 'unsafe_url'), 'Preview emits unsafe_url warning');
+    assert.ok(out.imported.warnings.some((w) => w.code === 'unsafe_url'), 'Import emits unsafe_url warning');
+});
+
+test('#551 transfer tel: and unsafe HTML URL policy is identical regardless of PHP file load order', () => {
+    const transferPhp = fileURLToPath(new URL('../includes/transfer.php', import.meta.url));
+    const documentPhp = fileURLToPath(new URL('../includes/document.php', import.meta.url));
+    const runWithLoadOrder = (loadDocumentFirst) => {
+        const script = `
+            define('ABSPATH', '/');
+            function add_action() {}
+            function add_filter() {}
+            function remove_filter() {}
+            function wp_parse_url($u, $c = -1) { return parse_url($u, $c); }
+            function esc_url($u, $protocols = null) { return $u; }
+            class WP_HTML_Tag_Processor {
+                private string $html;
+                private array $tags = [];
+                private int $idx = -1;
+                public function __construct(string $html) {
+                    $this->html = $html;
+                    preg_match_all('/<([a-zA-Z0-9]+)([^>]*)>/', $html, $m, PREG_OFFSET_CAPTURE);
+                    foreach ($m[0] as $i => $full) {
+                        $attrs = [];
+                        if (preg_match_all('/\\b([a-zA-Z0-9_-]+)\\s*=\\s*"([^"]*)"/', $m[2][$i][0], $am)) {
+                            foreach ($am[1] as $k => $name) {
+                                $attrs[strtolower($name)] = html_entity_decode($am[2][$k], ENT_QUOTES | ENT_HTML5, 'UTF-8');
+                            }
+                        }
+                        $this->tags[] = ['tag' => $m[1][$i][0], 'raw' => $full[0], 'attrs' => $attrs, 'removed' => []];
+                    }
+                }
+                public function next_tag(): bool {
+                    $this->idx++;
+                    return $this->idx < count($this->tags);
+                }
+                public function get_attribute(string $name) {
+                    return $this->tags[$this->idx]['attrs'][strtolower($name)] ?? null;
+                }
+                public function remove_attribute(string $name): void {
+                    $this->tags[$this->idx]['removed'][] = strtolower($name);
+                }
+                public function get_updated_html(): string {
+                    $out = $this->html;
+                    foreach ($this->tags as $t) {
+                        $updated = $t['raw'];
+                        foreach ($t['removed'] as $attr) {
+                            $updated = preg_replace('/\\s+' . preg_quote($attr, '/') . '\\s*=\\s*"[^"]*"/i', '', $updated);
+                        }
+                        $out = preg_replace('/' . preg_quote($t['raw'], '/') . '/', $updated, $out, 1);
+                    }
+                    return $out;
+                }
+            }
+            if ($argv[3] === '1') {
+                require $argv[2];
+            }
+            require $argv[1];
+            $sample = '<p><a href="tel:+15551234567">Call</a> <a href="//evil.example">Proto</a> <a href="/\\\\evil.example">Slash</a> <img src="mailto:team@example.org" alt="MailImg" /> <a href="/docs/guide">Safe</a></p>';
+            echo json_encode([
+                'linkTel' => wp_mem_transfer_sanitize_link_url('tel:+15551234567'),
+                'strippedHtml' => wp_mem_transfer_strip_unsafe_html_urls($sample),
+            ], JSON_THROW_ON_ERROR);
+        `;
+        return JSON.parse(
+            execFileSync('php', ['-r', script, transferPhp, documentPhp, loadDocumentFirst ? '1' : '0'], {
+                encoding: 'utf8',
+            }),
+        );
+    };
+
+    const transferOnly = runWithLoadOrder(false);
+    const documentFirst = runWithLoadOrder(true);
+    assert.deepStrictEqual(transferOnly, documentFirst);
+    assert.equal(transferOnly.linkTel, '');
+    assert.ok(!transferOnly.strippedHtml.includes('tel:+15551234567'), 'Strips tel: regardless of load order');
+    assert.ok(!transferOnly.strippedHtml.includes('evil.example'), 'Strips protocol-relative and backslash URLs');
+    assert.ok(!transferOnly.strippedHtml.includes('mailto:team@example.org'), 'Strips mailto: from image src');
+    assert.ok(transferOnly.strippedHtml.includes('href="/docs/guide"'), 'Preserves safe root-relative link');
+});

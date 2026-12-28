@@ -1,5 +1,7 @@
 # Blue Finch Workshops uses wp-mem across time zones
 
+The [operator guide](../scripts/blue-finch/README.md#twelve-people-at-10-speed) covers the optional twelve-person run, its accelerated clock and the shared Email database. The original four-person plan follows.
+
 **Pilot plan · 18 December 2026**
 
 Blue Finch Workshops is a fictional workshop company. Its four team members will share one persistent WordPress installation. They plan the next workshop, maintain the handbook, agree on policy internally and publish guidance for participants. Keep the workspace across releases, including stale instructions, abandoned drafts and unfinished work.

@@ -446,23 +446,6 @@ function wp_mem_mcp_databases_update_database( array $input ) {
 		);
 	}
 
-	if ( array_key_exists( 'fields', $body ) ) {
-		if ( ! isset( $body['schemaVersion'] ) ) {
-			return new WP_Error(
-				'schema_version_required',
-				__( 'Provide the current schemaVersion when updating database fields.', 'wp-mem' ),
-				array( 'status' => 422 )
-			);
-		}
-		if ( (int) $body['schemaVersion'] !== wp_mem_schema_version( $db_id ) ) {
-			return new WP_Error(
-				'stale_schema',
-				__( 'The database properties have changed. Reload before saving.', 'wp-mem' ),
-				array( 'status' => 409 )
-			);
-		}
-	}
-
 	return wp_mem_mcp_databases_request( 'PATCH', '/databases/' . $db_id, $body );
 }
 

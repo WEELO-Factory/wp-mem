@@ -550,7 +550,8 @@ function wp_mem_workspace_export_csv_cell( array $field_def, $value, array $reso
 }
 
 /**
- * Format an RFC 4180 CSV line (reusing wp_mem_transfer_format_csv_line when loaded).
+ * Format an RFC 4180 CSV line with spreadsheet formula neutralization
+ * (reusing wp_mem_transfer_format_csv_line when loaded).
  *
  * @param array<int, mixed> $cells Row cell values.
  * @return string
@@ -565,12 +566,24 @@ function wp_mem_workspace_export_csv_line( array $cells ): string {
 			$str = $cell ? 'true' : 'false';
 		} elseif ( null === $cell ) {
 			$str = '';
-		} elseif ( is_array( $cell ) || is_object( $cell ) ) {
-			$str = json_encode( $cell );
-		} else {
+		} elseif ( is_int( $cell ) || ( is_float( $cell ) && is_finite( $cell ) ) ) {
 			$str = (string) $cell;
+		} else {
+			if ( is_array( $cell ) || is_object( $cell ) ) {
+				$raw = function_exists( 'wp_json_encode' ) ? (string) wp_json_encode( $cell ) : (string) json_encode( $cell );
+			} else {
+				$raw = (string) $cell;
+			}
+			$str = (string) wp_mem_neutralize_csv_cell( $raw );
+			if (
+				'' !== $str
+				&& "'" !== $str[0]
+				&& ! is_numeric( trim( $str ) )
+				&& 1 === preg_match( '/^(?:[\t\r]|(?:[\x00-\x20]|\xEF\xBB\xBF|\xC2\xA0)+[=+\-@])/', $str )
+			) {
+				$str = "'" . $str;
+			}
 		}
-		$str = (string) wp_mem_neutralize_csv_cell( $str );
 		if ( preg_match( '/[,"\r\n]/', $str ) ) {
 			$str = '"' . str_replace( '"', '""', $str ) . '"';
 		}
@@ -764,12 +777,22 @@ function wp_mem_workspace_export_rewrite_html_links(
 // =========================================================================
 
 /**
- * Return (and ensure) a private 0700 temp directory outside the webroot for export staging.
+ * Return the site-scoped staging subdirectory name.
+ *
+ * @return string
+ */
+function wp_mem_workspace_export_dir_name(): string {
+	$site_key = ( defined( 'ABSPATH' ) ? ABSPATH : __DIR__ ) . '|' . ( function_exists( 'get_current_blog_id' ) ? (string) get_current_blog_id() : '1' );
+	return 'wp-mem-exports-' . substr( hash( 'sha256', $site_key ), 0, 16 );
+}
+
+/**
+ * Resolve the configured base temp directory before site-scoping or webroot validation.
  *
  * @param string|null $override_base Optional base temp directory (for isolated tests).
- * @return string|WP_Error
+ * @return string
  */
-function wp_mem_workspace_export_temp_dir( ?string $override_base = null ) {
+function wp_mem_workspace_export_resolve_temp_base( ?string $override_base = null ): string {
 	if ( null !== $override_base && '' !== $override_base ) {
 		$base = $override_base;
 	} elseif ( function_exists( 'get_temp_dir' ) ) {
@@ -778,16 +801,169 @@ function wp_mem_workspace_export_temp_dir( ?string $override_base = null ) {
 		$base = sys_get_temp_dir();
 	}
 
-	$site_key = ( defined( 'ABSPATH' ) ? ABSPATH : __DIR__ ) . '|' . ( function_exists( 'get_current_blog_id' ) ? (string) get_current_blog_id() : '1' );
-	$dir      = rtrim( $base, '/\\' ) . '/wp-mem-exports-' . substr( hash( 'sha256', $site_key ), 0, 16 );
+	if ( ( null === $override_base || '' === $override_base ) && function_exists( 'apply_filters' ) ) {
+		$filtered_base = apply_filters( 'wp_mem_workspace_export_temp_base', $base );
+		if ( is_string( $filtered_base ) && '' !== trim( $filtered_base ) ) {
+			$base = $filtered_base;
+		}
+	}
 
+	return trim( $base );
+}
+
+/**
+ * Remove an existing non-symlink directory when it contains no entries.
+ *
+ * @param string $dir Directory path.
+ * @return void
+ */
+function wp_mem_workspace_export_remove_empty_dir( string $dir ): void {
+	if ( is_link( $dir ) || ! is_dir( $dir ) || ! is_writable( $dir ) || ! is_writable( dirname( $dir ) ) ) {
+		return;
+	}
+
+	$remaining = scandir( $dir );
+	if ( is_array( $remaining ) && array() === array_values( array_diff( $remaining, array( '.', '..' ) ) ) ) {
+		rmdir( $dir );
+	}
+}
+
+/**
+ * Validate that a candidate staging directory is neither a symlink nor under a web-accessible root.
+ *
+ * @param string $dir Candidate staging directory path.
+ * @return true|WP_Error
+ */
+function wp_mem_workspace_export_validate_staging_dir( string $dir ) {
 	if ( is_link( $dir ) ) {
 		return new WP_Error( 'wp_mem_export_temp_unsafe', __( 'Export temporary directory cannot be a symbolic link.', 'wp-mem' ), array( 'status' => 500 ) );
+	}
+
+	if ( ! wp_mem_is_outside_webroot( $dir ) ) {
+		return new WP_Error(
+			'wp_mem_export_temp_public',
+			__( 'Refusing to stage private workspace exports inside the web-accessible root. Configure WP_TEMP_DIR outside the webroot.', 'wp-mem' ),
+			array( 'status' => 500 )
+		);
+	}
+
+	return true;
+}
+
+/**
+ * Locate any existing legacy staging directories under web-accessible roots so
+ * cleanup can purge pre-upgrade or stranded archives without ever creating them.
+ *
+ * @param string|null $override_base Optional base temp directory (for isolated tests).
+ * @return string[]
+ */
+function wp_mem_workspace_export_legacy_webroot_dirs( ?string $override_base = null ): array {
+	$dir_name = wp_mem_workspace_export_dir_name();
+	$bases    = array();
+	$base     = wp_mem_workspace_export_resolve_temp_base( $override_base );
+	if ( '' !== $base ) {
+		$bases[] = $base;
+	}
+
+	if ( null === $override_base || '' === $override_base ) {
+		if ( defined( 'WP_CONTENT_DIR' ) && '' !== trim( (string) WP_CONTENT_DIR ) ) {
+			$bases[] = (string) WP_CONTENT_DIR;
+		}
+		if ( defined( 'ABSPATH' ) && '' !== trim( (string) ABSPATH ) ) {
+			$bases[] = rtrim( (string) ABSPATH, '/\\' ) . '/wp-content';
+		}
+	}
+
+	$found = array();
+	$seen  = array();
+	foreach ( $bases as $candidate_base ) {
+		$candidate = rtrim( $candidate_base, '/\\' ) . '/' . $dir_name;
+		if ( is_link( $candidate ) || ! is_dir( $candidate ) ) {
+			continue;
+		}
+		if ( wp_mem_is_outside_webroot( $candidate ) ) {
+			continue;
+		}
+		$norm = wp_mem_normalize_filesystem_path( $candidate );
+		if ( '' === $norm || isset( $seen[ $norm ] ) ) {
+			continue;
+		}
+		$seen[ $norm ] = true;
+		$found[]       = $candidate;
+	}
+
+	return $found;
+}
+
+/**
+ * Purge stranded export artifacts from a single existing legacy webroot staging
+ * directory and remove the directory if empty.
+ *
+ * @param string $dir Candidate legacy webroot staging directory.
+ * @return int Number of files removed.
+ */
+function wp_mem_workspace_export_purge_legacy_webroot_dir( string $dir ): int {
+	if ( is_link( $dir ) || ! is_dir( $dir ) ) {
+		return 0;
+	}
+	if ( basename( rtrim( str_replace( '\\', '/', $dir ), '/' ) ) !== wp_mem_workspace_export_dir_name() ) {
+		return 0;
+	}
+	if ( wp_mem_is_outside_webroot( $dir ) ) {
+		return 0;
+	}
+
+	$entries = scandir( $dir );
+	if ( ! is_array( $entries ) ) {
+		return 0;
+	}
+
+	$removed = 0;
+	foreach ( $entries as $entry ) {
+		if ( '.' === $entry || '..' === $entry ) {
+			continue;
+		}
+		if ( 1 !== preg_match( '/^exp_[a-f0-9]{32}\.(?:zip|json|zip\.part)$/', $entry ) ) {
+			continue;
+		}
+		$full = $dir . '/' . $entry;
+		wp_mem_workspace_export_untrack_temp( $full );
+		if ( is_file( $full ) && ! is_link( $full ) && @unlink( $full ) ) {
+			++$removed;
+		}
+	}
+
+	wp_mem_workspace_export_remove_empty_dir( $dir );
+
+	return $removed;
+}
+
+/**
+ * Return (and ensure) a private 0700 temp directory outside the webroot for export staging.
+ *
+ * @param string|null $override_base Optional base temp directory (for isolated tests).
+ * @return string|WP_Error
+ */
+function wp_mem_workspace_export_temp_dir( ?string $override_base = null ) {
+	$base = wp_mem_workspace_export_resolve_temp_base( $override_base );
+	if ( '' === $base ) {
+		return new WP_Error( 'wp_mem_export_temp_unavailable', __( 'Could not resolve a private temporary export directory.', 'wp-mem' ), array( 'status' => 500 ) );
+	}
+
+	$dir   = rtrim( $base, '/\\' ) . '/' . wp_mem_workspace_export_dir_name();
+	$valid = wp_mem_workspace_export_validate_staging_dir( $dir );
+	if ( is_wp_error( $valid ) ) {
+		return $valid;
 	}
 
 	if ( ! is_dir( $dir ) ) {
 		if ( ! mkdir( $dir, 0700, true ) && ! is_dir( $dir ) ) {
 			return new WP_Error( 'wp_mem_export_temp_unavailable', __( 'Could not create private temporary export directory.', 'wp-mem' ), array( 'status' => 500 ) );
+		}
+		clearstatcache( true, $dir );
+		$recheck = wp_mem_workspace_export_validate_staging_dir( $dir );
+		if ( is_wp_error( $recheck ) ) {
+			return $recheck;
 		}
 	}
 
@@ -871,6 +1047,9 @@ function wp_mem_workspace_export_new_id(): string {
 /**
  * Delete a staged export's ZIP and sidecar metadata files immediately.
  *
+ * Also cleans up matching files in any existing legacy webroot staging directory
+ * so pre-upgrade archives are not stranded after the webroot guard takes effect.
+ *
  * @param string      $export_id     Export ID.
  * @param string|null $override_base Optional base temp dir.
  * @return bool True if at least one file existed and was deleted.
@@ -879,35 +1058,120 @@ function wp_mem_workspace_export_delete_files( string $export_id, ?string $overr
 	if ( ! wp_mem_workspace_export_valid_id( $export_id ) ) {
 		return false;
 	}
-	$dir = wp_mem_workspace_export_temp_dir( $override_base );
-	if ( is_wp_error( $dir ) ) {
+
+	$dirs        = array();
+	$legacy_dirs = wp_mem_workspace_export_legacy_webroot_dirs( $override_base );
+	$active_dir  = wp_mem_workspace_export_temp_dir( $override_base );
+	if ( ! is_wp_error( $active_dir ) && is_dir( $active_dir ) ) {
+		$dirs[] = array( 'path' => $active_dir, 'legacy' => false );
+	}
+	foreach ( $legacy_dirs as $legacy_dir ) {
+		$dirs[] = array( 'path' => $legacy_dir, 'legacy' => true );
+	}
+
+	if ( empty( $dirs ) ) {
 		return false;
 	}
 
 	$deleted = false;
-	foreach ( array( '.zip', '.json', '.zip.part' ) as $suffix ) {
-		$path = $dir . '/' . $export_id . $suffix;
-		wp_mem_workspace_export_untrack_temp( $path );
-		if ( is_file( $path ) && ! is_link( $path ) ) {
-			if ( @unlink( $path ) ) {
-				$deleted = true;
+	foreach ( $dirs as $target ) {
+		$dir = $target['path'];
+		foreach ( array( '.zip', '.json', '.zip.part' ) as $suffix ) {
+			$path = $dir . '/' . $export_id . $suffix;
+			wp_mem_workspace_export_untrack_temp( $path );
+			if ( is_file( $path ) && ! is_link( $path ) ) {
+				if ( @unlink( $path ) ) {
+					$deleted = true;
+				}
 			}
+		}
+		if ( $target['legacy'] ) {
+			wp_mem_workspace_export_remove_empty_dir( $dir );
 		}
 	}
 	return $deleted;
 }
 
 /**
- * Sweep expired staged exports and orphaned .part files from interrupted generations.
+ * Delete a specific export from any existing legacy webroot staging directory
+ * after enforcing owner isolation from its sidecar metadata.
+ *
+ * @param string      $export_id     Export ID.
+ * @param int         $user_id       Expected owner user ID (0 = current user).
+ * @param string|null $override_base Optional base temp dir.
+ * @return bool|WP_Error True if deleted, false if absent, or WP_Error(403) if owned by another user.
+ */
+function wp_mem_workspace_export_delete_legacy_owned( string $export_id, int $user_id = 0, ?string $override_base = null ) {
+	if ( ! wp_mem_workspace_export_valid_id( $export_id ) ) {
+		return false;
+	}
+
+	$caller_id = $user_id > 0 ? $user_id : ( function_exists( 'get_current_user_id' ) ? (int) get_current_user_id() : 0 );
+	$deleted   = false;
+
+	foreach ( wp_mem_workspace_export_legacy_webroot_dirs( $override_base ) as $legacy_dir ) {
+		$meta_path = $legacy_dir . '/' . $export_id . '.json';
+		$present   = false;
+		foreach ( array( '.zip', '.json', '.zip.part' ) as $suffix ) {
+			$candidate = $legacy_dir . '/' . $export_id . $suffix;
+			if ( is_file( $candidate ) && ! is_link( $candidate ) ) {
+				$present = true;
+				break;
+			}
+		}
+		if ( ! $present ) {
+			continue;
+		}
+
+		if ( ! is_file( $meta_path ) || is_link( $meta_path ) || ! is_readable( $meta_path ) ) {
+			return new WP_Error(
+				'wp_mem_forbidden',
+				__( 'You do not have permission to access another user’s workspace export.', 'wp-mem' ),
+				array( 'status' => 403 )
+			);
+		}
+
+		$raw  = file_get_contents( $meta_path );
+		$meta = is_string( $raw ) ? json_decode( $raw, true ) : null;
+		if ( ! is_array( $meta ) || empty( $meta['ownerUserId'] ) || $caller_id <= 0 || (int) $meta['ownerUserId'] !== $caller_id ) {
+			return new WP_Error(
+				'wp_mem_forbidden',
+				__( 'You do not have permission to access another user’s workspace export.', 'wp-mem' ),
+				array( 'status' => 403 )
+			);
+		}
+
+		foreach ( array( '.zip', '.json', '.zip.part' ) as $suffix ) {
+			$path = $legacy_dir . '/' . $export_id . $suffix;
+			wp_mem_workspace_export_untrack_temp( $path );
+			if ( is_file( $path ) && ! is_link( $path ) && @unlink( $path ) ) {
+				$deleted = true;
+			}
+		}
+
+		wp_mem_workspace_export_remove_empty_dir( $legacy_dir );
+	}
+
+	return $deleted;
+}
+
+/**
+ * Sweep expired staged exports and orphaned .part files from interrupted generations,
+ * and immediately purge any stranded legacy archives left under web-accessible roots.
  *
  * @param int|null    $ttl_seconds   Maximum age in seconds (defaults to WP_MEM_WORKSPACE_EXPORT_TTL).
  * @param string|null $override_base Optional base temp dir.
  * @return int Number of files removed.
  */
 function wp_mem_workspace_export_cleanup_stale( ?int $ttl_seconds = null, ?string $override_base = null ): int {
+	$removed = 0;
+	foreach ( wp_mem_workspace_export_legacy_webroot_dirs( $override_base ) as $legacy_dir ) {
+		$removed += wp_mem_workspace_export_purge_legacy_webroot_dir( $legacy_dir );
+	}
+
 	$dir = wp_mem_workspace_export_temp_dir( $override_base );
 	if ( is_wp_error( $dir ) || ! is_dir( $dir ) ) {
-		return 0;
+		return $removed;
 	}
 
 	$ttl = null !== $ttl_seconds
@@ -915,10 +1179,9 @@ function wp_mem_workspace_export_cleanup_stale( ?int $ttl_seconds = null, ?strin
 		: ( function_exists( 'apply_filters' ) ? (int) apply_filters( 'wp_mem_workspace_export_ttl', WP_MEM_WORKSPACE_EXPORT_TTL ) : WP_MEM_WORKSPACE_EXPORT_TTL );
 
 	$now     = time();
-	$removed = 0;
 	$entries = scandir( $dir );
 	if ( ! is_array( $entries ) ) {
-		return 0;
+		return $removed;
 	}
 
 	foreach ( $entries as $entry ) {
@@ -2785,14 +3048,29 @@ function wp_mem_workspace_export_rest_delete( WP_REST_Request $request ) {
 	$export_id = (string) $request->get_param( 'id' );
 	$staged    = wp_mem_workspace_export_load_staged( $export_id );
 	if ( is_wp_error( $staged ) ) {
-		if ( 'wp_mem_export_not_found' === $staged->get_error_code() ) {
-			// Idempotent DELETE: if already absent (and not owned by another user), report deleted=false cleanly.
-			return rest_ensure_response(
-				array(
-					'exportId' => $export_id,
-					'deleted'  => false,
-				)
-			);
+		$code = $staged->get_error_code();
+		if ( 'wp_mem_forbidden' !== $code ) {
+			$legacy_deleted = wp_mem_workspace_export_delete_legacy_owned( $export_id );
+			if ( is_wp_error( $legacy_deleted ) ) {
+				return $legacy_deleted;
+			}
+			if ( $legacy_deleted ) {
+				return rest_ensure_response(
+					array(
+						'exportId' => $export_id,
+						'deleted'  => true,
+					)
+				);
+			}
+			if ( 'wp_mem_export_not_found' === $code ) {
+				// Idempotent DELETE: if already absent (and not owned by another user), report deleted=false cleanly.
+				return rest_ensure_response(
+					array(
+						'exportId' => $export_id,
+						'deleted'  => false,
+					)
+				);
+			}
 		}
 		return $staged;
 	}

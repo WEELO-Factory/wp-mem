@@ -879,9 +879,445 @@ if ( ! function_exists( 'wp_mem_core_notes_enqueue_editor_assets' ) ) {
 	}
 }
 
+if ( ! function_exists( 'wp_mem_core_notes_private_comment_types' ) ) {
+	/**
+	 * Comment types treated as editor-only private editorial notes or reactions.
+	 *
+	 * @return string[]
+	 */
+	function wp_mem_core_notes_private_comment_types() {
+		return array( 'note', 'reaction', 'wp_mem_note', 'wp_mem_editorial_note', 'editorial_note' );
+	}
+}
+
+if ( ! function_exists( 'wp_mem_core_notes_is_private_comment' ) ) {
+	/**
+	 * Determine whether a comment is a private editorial note, reaction, or private reply.
+	 *
+	 * @param mixed $comment Candidate WP_Comment object.
+	 * @return bool
+	 */
+	function wp_mem_core_notes_is_private_comment( $comment ) {
+		if ( ! ( $comment instanceof WP_Comment ) ) {
+			return false;
+		}
+		if ( function_exists( 'wp_mem_sharing_comment_is_private' ) ) {
+			return (bool) wp_mem_sharing_comment_is_private( $comment );
+		}
+		return in_array( (string) $comment->comment_type, wp_mem_core_notes_private_comment_types(), true )
+			|| ( function_exists( 'get_comment_meta' ) && (bool) get_comment_meta( (int) $comment->comment_ID, '_wp_mem_private', true ) );
+	}
+}
+
+if ( ! function_exists( 'wp_mem_core_notes_user_can_access_post' ) ) {
+	/**
+	 * Check whether a user currently holds edit permission for private notes on a post.
+	 *
+	 * Never grants access solely from comment authorship: former editors whose edit
+	 * grant was downgraded or revoked lose access to private notes on that post.
+	 *
+	 * @param int $post_id Target post ID (0 for orphaned comments).
+	 * @param int $user_id Optional user ID (defaults to current user).
+	 * @return bool
+	 */
+	function wp_mem_core_notes_user_can_access_post( $post_id, $user_id = 0 ) {
+		$user_id = $user_id > 0
+			? absint( $user_id )
+			: ( function_exists( 'get_current_user_id' ) ? (int) get_current_user_id() : 0 );
+		if ( $user_id <= 0 ) {
+			return false;
+		}
+
+		$post_id = absint( $post_id );
+		if ( $post_id <= 0 ) {
+			return function_exists( 'user_can' ) && user_can( $user_id, 'moderate_comments' );
+		}
+
+		if ( ! function_exists( 'get_post' ) ) {
+			return false;
+		}
+		$post = get_post( $post_id );
+		if ( ! ( $post instanceof WP_Post ) ) {
+			return false;
+		}
+
+		$workspace_types = function_exists( 'wp_mem_permissions_object_types' )
+			? wp_mem_permissions_object_types()
+			: array( 'page', 'post', 'wp_mem_record', 'wp_mem_db' );
+		if ( in_array( $post->post_type, $workspace_types, true ) && function_exists( 'wp_mem_sharing_can' ) ) {
+			return (bool) wp_mem_sharing_can( $post_id, 'edit', $user_id );
+		}
+
+		return function_exists( 'user_can' ) && user_can( $user_id, 'edit_post', $post_id );
+	}
+}
+
+if ( ! function_exists( 'wp_mem_core_notes_query_type_scope' ) ) {
+	/**
+	 * Pure analyzer describing which private comment types a WP_Comment_Query can match.
+	 *
+	 * Mirrors WP_Comment_Query::get_comment_ids() default exclusion of 'note' and 'reaction'
+	 * unless 'all' or those types are explicitly requested.
+	 *
+	 * @param mixed $type        Query 'type' var.
+	 * @param mixed $type_in     Query 'type__in' var.
+	 * @param mixed $type_not_in Query 'type__not_in' var.
+	 * @return array{privateTypes: string[], privateOnly: bool, canMatchMetaFlag: bool}
+	 */
+	function wp_mem_core_notes_query_type_scope( $type, $type_in = array(), $type_not_in = array() ) {
+		$private_types = wp_mem_core_notes_private_comment_types();
+		$legacy_types  = array( 'wp_mem_note', 'wp_mem_editorial_note', 'editorial_note' );
+
+		$normalize = static function ( $raw ) {
+			$out = array();
+			foreach ( (array) $raw as $item ) {
+				$val = trim( (string) $item );
+				if ( '' !== $val ) {
+					$out[] = $val;
+				}
+			}
+			return array_values( array_unique( $out ) );
+		};
+
+		$in     = array_values( array_unique( array_merge( $normalize( $type ), $normalize( $type_in ) ) ) );
+		$not_in = $normalize( $type_not_in );
+
+		$ordinary_excluded = in_array( 'comment', $not_in, true ) || in_array( 'comments', $not_in, true );
+
+		if ( in_array( 'all', $in, true ) ) {
+			return array(
+				'privateTypes'     => array_values( array_diff( $private_types, $not_in ) ),
+				'privateOnly'      => false,
+				'canMatchMetaFlag' => ! $ordinary_excluded,
+			);
+		}
+
+		if ( empty( $in ) ) {
+			// Default query: WordPress 7.2 excludes 'note' and 'reaction' automatically,
+			// but still includes legacy note types and ordinary comments (which may carry _wp_mem_private).
+			return array(
+				'privateTypes'     => array_values( array_diff( $legacy_types, $not_in ) ),
+				'privateOnly'      => false,
+				'canMatchMetaFlag' => ! $ordinary_excluded,
+			);
+		}
+
+		$matchable_private     = array_values( array_diff( array_intersect( $in, $private_types ), $not_in ) );
+		$can_match_ordinary    = ! $ordinary_excluded && ( in_array( 'comment', $in, true ) || in_array( 'comments', $in, true ) );
+		$has_other_non_private = ! empty( array_diff( $in, $private_types ) );
+
+		return array(
+			'privateTypes'     => $matchable_private,
+			'privateOnly'      => ! empty( $matchable_private ) && ! $can_match_ordinary && ! $has_other_non_private,
+			'canMatchMetaFlag' => $can_match_ordinary,
+		);
+	}
+}
+
+if ( ! function_exists( 'wp_mem_core_notes_filter_comment_query' ) ) {
+	/**
+	 * Enforce editor-only authorization on private notes, reactions, and _wp_mem_private
+	 * comments inside WP_Comment_Query so unauthorized callers (including former editors)
+	 * cannot read or count them through get_comments() or /wp/v2/comments.
+	 *
+	 * @param WP_Comment_Query $query Active comment query.
+	 * @return void
+	 */
+	function wp_mem_core_notes_filter_comment_query( $query ) {
+		static $filtering = false;
+		$bypassing        = function_exists( 'wp_mem_comment_query_bypass' ) && wp_mem_comment_query_bypass( 0, $query );
+		if ( $filtering || $bypassing || ( function_exists( 'wp_doing_cron' ) && wp_doing_cron() ) ) {
+			return;
+		}
+
+		$vars = $query->query_vars;
+		if ( is_array( $vars['comment__in'] ?? null ) && array( 0 ) === array_map( 'intval', $vars['comment__in'] ) ) {
+			return;
+		}
+		if ( function_exists( 'wp_mem_record_query_allows_admin_trashed' ) && wp_mem_record_query_allows_admin_trashed( $vars ) ) {
+			return;
+		}
+
+		$scope = wp_mem_core_notes_query_type_scope(
+			$vars['type'] ?? '',
+			$vars['type__in'] ?? array(),
+			$vars['type__not_in'] ?? array()
+		);
+		if ( empty( $scope['privateTypes'] ) && empty( $scope['canMatchMetaFlag'] ) ) {
+			return;
+		}
+
+		$filtering = true;
+		if ( function_exists( 'wp_mem_comment_query_bypass' ) ) {
+			wp_mem_comment_query_bypass( 1 );
+		}
+		try {
+			$user_id            = function_exists( 'get_current_user_id' ) ? (int) get_current_user_id() : 0;
+			$post_id            = absint( $vars['post_id'] ?? 0 );
+			$post_in            = function_exists( 'wp_mem_record_parse_id_list' )
+				? wp_mem_record_parse_id_list( $vars['post__in'] ?? array() )
+				: array_values( array_filter( array_map( 'intval', (array) ( $vars['post__in'] ?? array() ) ) ) );
+			$denied_comment_ids = array();
+			$access_cache       = array();
+
+			$can_access_post = static function ( $pid ) use ( $user_id, &$access_cache ) {
+				$pid = (int) $pid;
+				if ( ! array_key_exists( $pid, $access_cache ) ) {
+					$access_cache[ $pid ] = wp_mem_core_notes_user_can_access_post( $pid, $user_id );
+				}
+				return $access_cache[ $pid ];
+			};
+
+			$prime_posts = static function ( array $pids ) {
+				$pids = array_values( array_unique( array_filter( array_map( 'intval', $pids ) ) ) );
+				if ( empty( $pids ) || ! function_exists( '_prime_post_caches' ) ) {
+					return;
+				}
+				_prime_post_caches( $pids, false, true );
+				$parent_dbs = array();
+				foreach ( $pids as $pid ) {
+					$db_id = (int) get_post_meta( $pid, '_wp_mem_db', true );
+					if ( $db_id > 0 ) {
+						$parent_dbs[] = $db_id;
+					}
+				}
+				if ( ! empty( $parent_dbs ) ) {
+					_prime_post_caches( array_values( array_unique( $parent_dbs ) ), false, true );
+				}
+			};
+
+			$add_type_not_in = static function ( array $types_to_exclude ) use ( &$vars ) {
+				$existing             = array_map( 'strval', (array) ( $vars['type__not_in'] ?? array() ) );
+				$merged               = array_values( array_unique( array_filter( array_merge( $existing, $types_to_exclude ) ) ) );
+				sort( $merged, SORT_STRING );
+				$vars['type__not_in'] = $merged;
+			};
+
+			if ( ! empty( $scope['privateTypes'] ) ) {
+				if ( $user_id <= 0 ) {
+					if ( $scope['privateOnly'] ) {
+						$vars['comment__in'] = array( 0 );
+						$query->query_vars   = $vars;
+						return;
+					}
+					$add_type_not_in( $scope['privateTypes'] );
+				} elseif ( $post_id > 0 ) {
+					if ( ! $can_access_post( $post_id ) ) {
+						if ( $scope['privateOnly'] ) {
+							$vars['comment__in'] = array( 0 );
+							$query->query_vars   = $vars;
+							return;
+						}
+						$add_type_not_in( $scope['privateTypes'] );
+					}
+				} elseif ( ! empty( $post_in ) ) {
+					$prime_posts( $post_in );
+					$editable     = array();
+					$non_editable = array();
+					foreach ( $post_in as $pid ) {
+						if ( $can_access_post( $pid ) ) {
+							$editable[] = $pid;
+						} else {
+							$non_editable[] = $pid;
+						}
+					}
+					if ( $scope['privateOnly'] ) {
+						if ( empty( $editable ) ) {
+							$vars['comment__in'] = array( 0 );
+							$query->query_vars   = $vars;
+							return;
+						}
+						if ( ! empty( $non_editable ) ) {
+							$vars['post__in'] = $editable;
+						}
+					} elseif ( empty( $editable ) ) {
+						$add_type_not_in( $scope['privateTypes'] );
+					} elseif ( ! empty( $non_editable ) && function_exists( 'get_comments' ) ) {
+						$rows = get_comments(
+							array(
+								'post__in'                  => $non_editable,
+								'type__in'                  => $scope['privateTypes'],
+								'status'                    => 'any',
+								'fields'                    => 'ids',
+								'orderby'                   => 'none',
+								'no_found_rows'             => true,
+								'update_comment_meta_cache' => false,
+								'update_comment_post_cache' => false,
+							)
+						);
+						foreach ( $rows as $cid ) {
+							$denied_comment_ids[] = (int) $cid;
+						}
+					}
+				} elseif ( function_exists( 'get_comments' ) ) {
+					$rows = get_comments(
+						array(
+							'type__in'                  => $scope['privateTypes'],
+							'status'                    => 'any',
+							'orderby'                   => 'none',
+							'no_found_rows'             => true,
+							'update_comment_meta_cache' => false,
+							'update_comment_post_cache' => true,
+						)
+					);
+					if ( ! empty( $rows ) ) {
+						$row_post_ids = array();
+						foreach ( $rows as $row ) {
+							$row_post_ids[] = (int) $row->comment_post_ID;
+						}
+						$prime_posts( $row_post_ids );
+						$allowed_count = 0;
+						foreach ( $rows as $row ) {
+							if ( $can_access_post( (int) $row->comment_post_ID ) ) {
+								++$allowed_count;
+							} else {
+								$denied_comment_ids[] = (int) $row->comment_ID;
+							}
+						}
+						if ( $scope['privateOnly'] && 0 === $allowed_count ) {
+							$vars['comment__in'] = array( 0 );
+							$query->query_vars   = $vars;
+							return;
+						}
+					} elseif ( $scope['privateOnly'] ) {
+						$vars['comment__in'] = array( 0 );
+						$query->query_vars   = $vars;
+						return;
+					}
+				}
+			}
+
+			if ( ! empty( $scope['canMatchMetaFlag'] ) && function_exists( 'get_comments' ) ) {
+				$meta_args = array(
+					'status'                    => 'any',
+					'type'                      => 'all',
+					'orderby'                   => 'none',
+					'no_found_rows'             => true,
+					'update_comment_meta_cache' => false,
+					'update_comment_post_cache' => true,
+					'meta_query'                => array(
+						array(
+							'key'     => '_wp_mem_private',
+							'value'   => array( '', '0' ),
+							'compare' => 'NOT IN',
+						),
+					),
+				);
+				if ( $post_id > 0 ) {
+					$meta_args['post_id'] = $post_id;
+				}
+				$meta_rows = get_comments( $meta_args );
+
+				if ( ! empty( $meta_rows ) ) {
+					$meta_post_ids = array();
+					foreach ( $meta_rows as $row ) {
+						$meta_post_ids[] = (int) $row->comment_post_ID;
+					}
+					$prime_posts( $meta_post_ids );
+					foreach ( $meta_rows as $row ) {
+						if ( ! $can_access_post( (int) $row->comment_post_ID ) ) {
+							$denied_comment_ids[] = (int) $row->comment_ID;
+						}
+					}
+				}
+			}
+
+			if ( ! empty( $denied_comment_ids ) ) {
+				$existing_not_in = function_exists( 'wp_mem_record_parse_id_list' )
+					? wp_mem_record_parse_id_list( $vars['comment__not_in'] ?? array() )
+					: array_values( array_filter( array_map( 'intval', (array) ( $vars['comment__not_in'] ?? array() ) ) ) );
+				$merged_not_in   = array_values( array_unique( array_merge( $existing_not_in, $denied_comment_ids ) ) );
+				sort( $merged_not_in, SORT_NUMERIC );
+				$vars['comment__not_in'] = $merged_not_in;
+			}
+
+			$query->query_vars = $vars;
+		} finally {
+			if ( function_exists( 'wp_mem_comment_query_bypass' ) ) {
+				wp_mem_comment_query_bypass( -1 );
+			}
+			$filtering = false;
+		}
+	}
+}
+
+if ( ! function_exists( 'wp_mem_core_notes_rest_access' ) ) {
+	/**
+	 * Block direct /wp/v2/comments REST reads of private editorial notes, reactions,
+	 * and _wp_mem_private comments when the caller no longer holds edit permission
+	 * on the owning post, overriding core's author-based read fallback.
+	 *
+	 * @param mixed           $response Existing REST response or WP_Error.
+	 * @param array           $handler  Matched route handler.
+	 * @param WP_REST_Request $request  REST request.
+	 * @return mixed
+	 */
+	function wp_mem_core_notes_rest_access( $response, $handler, $request ) {
+		if ( is_wp_error( $response ) || 'OPTIONS' === $request->get_method() ) {
+			return $response;
+		}
+
+		$route = (string) $request->get_route();
+
+		if ( preg_match( '#^/wp/v2/comments/(\d+)(?:/|$)#i', $route, $match ) ) {
+			$comment = function_exists( 'get_comment' ) ? get_comment( (int) $match[1] ) : null;
+			if ( $comment instanceof WP_Comment && wp_mem_core_notes_is_private_comment( $comment ) ) {
+				if ( ! wp_mem_core_notes_user_can_access_post( (int) $comment->comment_post_ID ) ) {
+					$status = function_exists( 'rest_authorization_required_code' )
+						? rest_authorization_required_code()
+						: ( is_user_logged_in() ? 403 : 401 );
+					return new WP_Error(
+						'rest_cannot_read',
+						__( 'Sorry, you are not allowed to read this comment.', 'wp-mem' ),
+						array( 'status' => $status )
+					);
+				}
+			}
+			return $response;
+		}
+
+		if ( '/wp/v2/comments' === $route && in_array( $request->get_method(), array( 'GET', 'HEAD' ), true ) ) {
+			$scope = wp_mem_core_notes_query_type_scope( $request->get_param( 'type' ) ?? '' );
+			if ( ! empty( $scope['privateOnly'] ) ) {
+				if ( ! is_user_logged_in() ) {
+					return new WP_Error(
+						'rest_cannot_read',
+						__( 'Sorry, you are not allowed to read notes.', 'wp-mem' ),
+						array( 'status' => 401 )
+					);
+				}
+				$post_param = $request->get_param( 'post' );
+				if ( ! empty( $post_param ) ) {
+					$post_ids = function_exists( 'wp_mem_record_parse_id_list' )
+						? wp_mem_record_parse_id_list( $post_param )
+						: array_values( array_filter( array_map( 'intval', (array) $post_param ) ) );
+					$any_editable = false;
+					foreach ( $post_ids as $pid ) {
+						if ( wp_mem_core_notes_user_can_access_post( $pid ) ) {
+							$any_editable = true;
+							break;
+						}
+					}
+					if ( ! empty( $post_ids ) && ! $any_editable ) {
+						return new WP_Error(
+							'rest_cannot_read',
+							__( 'Sorry, you are not allowed to read notes for this post.', 'wp-mem' ),
+							array( 'status' => 403 )
+						);
+					}
+				}
+			}
+		}
+
+		return $response;
+	}
+}
+
 if ( function_exists( 'add_action' ) ) {
 	add_action( 'save_post', 'wp_mem_core_notes_capture_anchors_for_post', 20, 2 );
 	add_action( 'wp_set_comment_status', 'wp_mem_core_notes_on_status_change', 10, 2 );
 	add_action( 'rest_api_init', 'wp_mem_core_notes_register_rest' );
 	add_action( 'enqueue_block_editor_assets', 'wp_mem_core_notes_enqueue_editor_assets' );
+	add_action( 'pre_get_comments', 'wp_mem_core_notes_filter_comment_query' );
+	add_filter( 'rest_request_before_callbacks', 'wp_mem_core_notes_rest_access', 10, 3 );
 }

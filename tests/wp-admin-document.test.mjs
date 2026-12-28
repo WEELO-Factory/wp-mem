@@ -1829,3 +1829,105 @@ test('#20 #38 preserve a credited network super admin without accepting other no
     assert.deepEqual(networkAdmin, { ownerId: 4, ownerName: 'An editor' });
     for (const owner of missing) assert.deepEqual(owner, { ownerId: 0, ownerName: null });
 });
+
+test('#550 canonical reader URL and srcset helpers reject backslash, protocol-relative, control-char, and malformed URLs while keeping safe links', async () => {
+    const { extractSrcsetUrls, isSafeLinkUrl } = await import('../src/shared/url.mjs');
+
+    const safeUrls = [
+        '',
+        '/docs/payroll',
+        '/wp-admin/admin.php?page=wp-mem#/read/42',
+        '#section-1',
+        '#/read/42',
+        '?page_id=42',
+        './sibling',
+        '../parent',
+        'trend.jpg',
+        'images/diagram-2x.png',
+        'https://wordpress.org/documentation/',
+        'http://example.org/spec',
+        'mailto:team@example.org',
+        'tel:+15551234567',
+    ];
+    const unsafeUrls = [
+        '/\\evil.example/phish',
+        '//evil.example/phish',
+        '///evil.example/phish',
+        '\\/evil.example/phish',
+        '\\\\evil.example/phish',
+        '\\evil.example/phish',
+        '/\t/evil.example/phish',
+        '/\n/evil.example/phish',
+        '/\r\\evil.example/phish',
+        '/&#47;evil.example/phish',
+        '/&#92;evil.example/phish',
+        '/&#x5c;evil.example/phish',
+        '/&#9;/evil.example/phish',
+        'https:/\\evil.example/phish',
+        'https:///evil.example/phish',
+        'http:evil.example/phish',
+        'javascript:alert(1)',
+        'java\tscript:alert(1)',
+        'java\u007fscript:alert(1)',
+        'data:text/html,test',
+        'vbscript:msgbox(1)',
+        'file:///etc/passwd',
+    ];
+
+    for (const url of safeUrls) {
+        assert.equal(isSafeLinkUrl(url, { allowEmpty: true }), true, `Expected safe URL: ${JSON.stringify(url)}`);
+    }
+    for (const url of unsafeUrls) {
+        assert.equal(isSafeLinkUrl(url, { allowEmpty: true }), false, `Expected unsafe URL: ${JSON.stringify(url)}`);
+    }
+    assert.equal(isSafeLinkUrl('mailto:team@example.org', { allowMailto: false, allowTel: false }), false);
+    assert.equal(isSafeLinkUrl('tel:+15551234567', { allowMailto: false, allowTel: false }), false);
+
+    // WHATWG srcset parsing keeps bare relative filenames and commas inside URLs (e.g. ?resize=800,600).
+    assert.deepEqual(
+        extractSrcsetUrls(
+            'https://cdn.example.invalid/img.jpg?resize=800,600 800w, trend.jpg 1x, images/diagram.png, /\\evil.example/x.png 2x'
+        ),
+        [
+            'https://cdn.example.invalid/img.jpg?resize=800,600',
+            'trend.jpg',
+            'images/diagram.png',
+            '/\\evil.example/x.png',
+        ]
+    );
+
+    const sharedPhp = fileURLToPath(new URL('../includes/shared.php', import.meta.url));
+    const phpInput = { safe: safeUrls, unsafe: unsafeUrls };
+    const phpResult = JSON.parse(
+        execFileSync(
+            'php',
+            [
+                '-r',
+                `
+                define('ABSPATH', '/');
+                require $argv[1];
+                $data = json_decode(stream_get_contents(STDIN), true, 512, JSON_THROW_ON_ERROR);
+                echo json_encode([
+                    'safe' => array_map(fn($u) => wp_mem_is_safe_url($u, ['allow_empty' => true, 'allow_tel' => true]), $data['safe']),
+                    'unsafe' => array_map(fn($u) => wp_mem_is_safe_url($u, ['allow_empty' => true, 'allow_tel' => true]), $data['unsafe']),
+                    'mediaMailto' => wp_mem_is_safe_url('mailto:team@example.org', ['allow_empty' => true, 'allow_tel' => false, 'allow_mailto' => false]),
+                    'mediaTel' => wp_mem_is_safe_url('tel:+15551234567', ['allow_empty' => true, 'allow_tel' => false, 'allow_mailto' => false]),
+                    'srcset' => wp_mem_extract_srcset_urls('https://cdn.example.invalid/img.jpg?resize=800,600 800w, trend.jpg 1x, images/diagram.png, /\\\\evil.example/x.png 2x'),
+                ], JSON_THROW_ON_ERROR);
+                `,
+                sharedPhp,
+            ],
+            { input: JSON.stringify(phpInput), encoding: 'utf8' }
+        )
+    );
+    assert.deepEqual(phpResult.safe, phpInput.safe.map(() => true));
+    assert.deepEqual(phpResult.unsafe, phpInput.unsafe.map(() => false));
+    assert.equal(phpResult.mediaMailto, false);
+    assert.equal(phpResult.mediaTel, false);
+    assert.deepEqual(phpResult.srcset, [
+        'https://cdn.example.invalid/img.jpg?resize=800,600',
+        'trend.jpg',
+        'images/diagram.png',
+        '/\\evil.example/x.png',
+    ]);
+});

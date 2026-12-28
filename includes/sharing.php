@@ -12,6 +12,14 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
+if ( ! function_exists( 'wp_mem_lock_acquire' ) && file_exists( __DIR__ . '/locks.php' ) ) {
+	require_once __DIR__ . '/locks.php';
+}
+
+if ( ! function_exists( 'wp_mem_meta_cas_blob' ) && file_exists( __DIR__ . '/meta-cas.php' ) ) {
+	require_once __DIR__ . '/meta-cas.php';
+}
+
 if ( ! defined( 'WP_MEM_SHARING_PRESENCE_TTL' ) ) {
 	define( 'WP_MEM_SHARING_PRESENCE_TTL', 30 );
 }
@@ -176,30 +184,426 @@ function wp_mem_sharing_request_token() {
 }
 
 /**
+ * Merge records across one or more decoded sharing metadata rows, preserving
+ * every distinct record ID and preferring revoked state (fail-closed) when the
+ * same ID appears across legacy duplicate rows.
+ *
+ * @param array<int, mixed> $row_lists List of decoded metadata rows.
+ * @return array<int, array<string, mixed>>
+ */
+function wp_mem_sharing_merge_meta_rows( array $row_lists ) {
+	$merged      = array();
+	$index_by_id = array();
+
+	foreach ( $row_lists as $decoded ) {
+		if ( ! is_array( $decoded ) ) {
+			continue;
+		}
+		foreach ( $decoded as $rec ) {
+			if ( ! is_array( $rec ) ) {
+				continue;
+			}
+			$rec_id = isset( $rec['id'] ) ? (string) $rec['id'] : '';
+			if ( '' === $rec_id ) {
+				$merged[] = $rec;
+				continue;
+			}
+			if ( ! array_key_exists( $rec_id, $index_by_id ) ) {
+				$index_by_id[ $rec_id ] = count( $merged );
+				$merged[]               = $rec;
+				continue;
+			}
+			$existing_idx = $index_by_id[ $rec_id ];
+			$existing_rec = $merged[ $existing_idx ];
+			$existing_rev = ! empty( $existing_rec['revoked_at'] )
+				|| 'revoked' === strtolower( trim( (string) ( $existing_rec['status'] ?? '' ) ) );
+			$incoming_rev = ! empty( $rec['revoked_at'] )
+				|| 'revoked' === strtolower( trim( (string) ( $rec['status'] ?? '' ) ) );
+			if ( $incoming_rev && ! $existing_rev ) {
+				$merged[ $existing_idx ] = $rec;
+			}
+		}
+	}
+
+	return $merged;
+}
+
+/**
+ * Read a sharing post-meta list, merging legacy duplicate rows fail-closed
+ * when more than one row exists for the key.
+ *
+ * @param int    $page_id  Page ID.
+ * @param string $meta_key Sharing post-meta key.
+ * @return array<int, array<string, mixed>>
+ */
+function wp_mem_sharing_get_meta_list( $page_id, $meta_key ) {
+	$rows = get_post_meta( absint( $page_id ), $meta_key, false );
+	if ( ! is_array( $rows ) || empty( $rows ) ) {
+		return array();
+	}
+	if ( is_array( $rows[0] ) && array_values( $rows[0] ) !== $rows[0] ) {
+		return array_values( $rows );
+	}
+	if ( 1 === count( $rows ) ) {
+		return is_array( $rows[0] ) ? array_values( $rows[0] ) : array();
+	}
+	return wp_mem_sharing_merge_meta_rows( $rows );
+}
+
+/**
  * Read persisted grants array for a page.
  *
  * @param int $page_id Page ID.
  * @return array<int, array<string, mixed>>
  */
 function wp_mem_sharing_get_grants( $page_id ) {
-	$raw = get_post_meta( absint( $page_id ), '_wp_mem_sharing_grants', true );
-	return is_array( $raw ) ? array_values( $raw ) : array();
+	return wp_mem_sharing_get_meta_list( $page_id, '_wp_mem_sharing_grants' );
+}
+
+/**
+ * Run a critical section under the canonical option lease lock when a lock
+ * storage backend (`$wpdb` or injected test backend) is available.
+ *
+ * Isolated CLI unit tests that stub WordPress functions without `$wpdb` or a
+ * lock backend execute the callback directly.
+ *
+ * @param string   $lock_key Lock option name.
+ * @param callable $fn       Critical section returning a non-false value on success.
+ * @return mixed|false Callback result, or false if the lock could not be acquired.
+ */
+function wp_mem_sharing_run_locked( $lock_key, callable $fn ) {
+	$can_lock = function_exists( 'wp_mem_with_lock' )
+		&& (
+			( function_exists( 'wp_mem_lock_test_backend' ) && null !== wp_mem_lock_test_backend() )
+			|| ( function_exists( 'wp_mem_lock_wpdb_ready' ) && wp_mem_lock_wpdb_ready() )
+		);
+	if ( ! $can_lock ) {
+		return $fn();
+	}
+	return wp_mem_with_lock(
+		$lock_key,
+		$fn,
+		array(
+			'ttl'      => 15,
+			'wait_ms'  => 1000,
+			'retry_ms' => 20,
+		)
+	);
+}
+
+/**
+ * Consolidate legacy duplicate wp_postmeta rows for a sharing key into the
+ * lowest-meta_id row under the canonical per-key first-write lease lock.
+ *
+ * Merges distinct records across duplicate rows while preferring any revoked
+ * state (fail-closed) before deleting the extra rows.
+ *
+ * @param int    $page_id  Page ID.
+ * @param string $meta_key Sharing post-meta key.
+ * @return list<array{meta_id: int, meta_value: string}>|null
+ */
+function wp_mem_sharing_consolidate_duplicate_meta_rows( $page_id, $meta_key ) {
+	if (
+		! function_exists( 'wp_mem_meta_cas_lock_key' )
+		|| ! function_exists( 'wp_mem_meta_cas_read_rows' )
+		|| ! function_exists( 'wp_mem_meta_cas_update_row' )
+		|| ! function_exists( 'wp_mem_meta_cas_delete_row' )
+	) {
+		return null;
+	}
+
+	$lock_key = wp_mem_meta_cas_lock_key( $page_id, $meta_key );
+	$result   = wp_mem_sharing_run_locked(
+		$lock_key,
+		static function () use ( $page_id, $meta_key ) {
+			$fresh = wp_mem_meta_cas_read_rows( $page_id, $meta_key );
+			if ( null === $fresh || count( $fresh ) <= 1 ) {
+				return $fresh;
+			}
+
+			usort(
+				$fresh,
+				static function ( array $a, array $b ) {
+					return (int) $a['meta_id'] <=> (int) $b['meta_id'];
+				}
+			);
+
+			$winner  = $fresh[0];
+			$decoded = array();
+			foreach ( $fresh as $row ) {
+				$decoded[] = maybe_unserialize( $row['meta_value'] );
+			}
+			$merged = wp_mem_sharing_merge_meta_rows( $decoded );
+
+			$merged_blob = (string) maybe_serialize( $merged );
+			if ( $merged_blob !== (string) $winner['meta_value'] ) {
+				$updated = wp_mem_meta_cas_update_row(
+					$page_id,
+					$meta_key,
+					(string) $winner['meta_value'],
+					$merged_blob,
+					(int) $winner['meta_id']
+				);
+				if ( ! $updated ) {
+					return false;
+				}
+			}
+
+			$extra_rows = array_slice( $fresh, 1 );
+			foreach ( $extra_rows as $dup ) {
+				if ( ! wp_mem_meta_cas_delete_row( $page_id, $meta_key, (int) $dup['meta_id'] ) ) {
+					return false;
+				}
+			}
+
+			if ( function_exists( 'wp_cache_delete' ) ) {
+				wp_cache_delete( $page_id, 'post_meta' );
+			}
+
+			return wp_mem_meta_cas_read_rows( $page_id, $meta_key );
+		}
+	);
+
+	return is_array( $result ) ? $result : null;
+}
+
+/**
+ * Persist a sharing post-meta list with optional previous-value compare-and-swap.
+ *
+ * Delegates to the canonical `includes/meta-cas.php` layer when `$wpdb` or a
+ * test backend is active so first-write initialization is serialized behind the
+ * option lease lock (preventing duplicate `wp_postmeta` rows) and updates use
+ * byte-exact SQL compare-and-swap. Falls back to `update_post_meta()` shims
+ * only under isolated CLI unit tests without `$wpdb`.
+ *
+ * @param int                    $page_id     Page ID.
+ * @param string                 $meta_key    Sharing post-meta key.
+ * @param array<int, mixed>      $values      Replacement list.
+ * @param array<int, mixed>|null $prev_values Expected previous list, or null for unconditional write.
+ * @return bool True when the target value is confirmed persisted; false on conflict or write failure.
+ */
+function wp_mem_sharing_save_meta_cas( $page_id, $meta_key, $values, $prev_values = null ) {
+	$page_id    = absint( $page_id );
+	$normalized = array_values( $values );
+	if ( $page_id <= 0 ) {
+		return false;
+	}
+
+	$use_meta_cas = function_exists( 'wp_mem_meta_cas_blob' )
+		&& function_exists( 'wp_mem_meta_cas_read_rows' )
+		&& function_exists( 'maybe_serialize' )
+		&& function_exists( 'maybe_unserialize' )
+		&& (
+			( function_exists( 'wp_mem_meta_cas_test_backend' ) && null !== wp_mem_meta_cas_test_backend() )
+			|| ( function_exists( 'wp_mem_meta_cas_wpdb_ready' ) && wp_mem_meta_cas_wpdb_ready() )
+		);
+
+	if ( $use_meta_cas ) {
+		if ( function_exists( 'wp_cache_delete' ) ) {
+			wp_cache_delete( $page_id, 'post_meta' );
+		}
+		$rows = wp_mem_meta_cas_read_rows( $page_id, $meta_key );
+		if ( null === $rows ) {
+			return false;
+		}
+		if ( count( $rows ) > 1 ) {
+			$rows = wp_mem_sharing_consolidate_duplicate_meta_rows( $page_id, $meta_key );
+			if ( null === $rows || count( $rows ) > 1 ) {
+				return false;
+			}
+		}
+
+		$next_blob = (string) maybe_serialize( $normalized );
+
+		if ( null === $prev_values ) {
+			if ( 0 === count( $rows ) ) {
+				if ( function_exists( 'apply_filters' ) ) {
+					$check = apply_filters( 'add_post_metadata', null, $page_id, $meta_key, $normalized, true );
+					if ( null !== $check ) {
+						return (bool) $check;
+					}
+				}
+				$saved = wp_mem_meta_cas_blob( $page_id, $meta_key, null, $next_blob );
+				if ( function_exists( 'wp_cache_delete' ) ) {
+					wp_cache_delete( $page_id, 'post_meta' );
+				}
+				return $saved;
+			}
+			$stored_raw = $rows[0]['meta_value'];
+			$stored_val = maybe_unserialize( $stored_raw );
+			if ( function_exists( 'apply_filters' ) ) {
+				$check = apply_filters( 'update_post_metadata', null, $page_id, $meta_key, $normalized, $stored_val );
+				if ( null !== $check ) {
+					return (bool) $check;
+				}
+			}
+			$saved = wp_mem_meta_cas_blob( $page_id, $meta_key, $stored_raw, $next_blob );
+			if ( function_exists( 'wp_cache_delete' ) ) {
+				wp_cache_delete( $page_id, 'post_meta' );
+			}
+			return $saved;
+		}
+
+		$normalized_prev = array_values( $prev_values );
+
+		// No-op write: succeed only if current storage still matches the expected snapshot.
+		if ( $normalized === $normalized_prev ) {
+			if ( 0 === count( $rows ) ) {
+				return empty( $normalized_prev );
+			}
+			$stored_val = maybe_unserialize( $rows[0]['meta_value'] );
+			return is_array( $stored_val ) && array_values( $stored_val ) === $normalized_prev;
+		}
+
+		if ( 0 === count( $rows ) ) {
+			if ( ! empty( $normalized_prev ) ) {
+				return false;
+			}
+			if ( function_exists( 'apply_filters' ) ) {
+				$check = apply_filters( 'add_post_metadata', null, $page_id, $meta_key, $normalized, true );
+				if ( null !== $check ) {
+					return (bool) $check;
+				}
+			}
+			$saved = wp_mem_meta_cas_blob( $page_id, $meta_key, null, $next_blob );
+			if ( function_exists( 'wp_cache_delete' ) ) {
+				wp_cache_delete( $page_id, 'post_meta' );
+			}
+			return $saved;
+		}
+
+		$stored_raw = $rows[0]['meta_value'];
+		$stored_val = maybe_unserialize( $stored_raw );
+		if ( ! is_array( $stored_val ) || array_values( $stored_val ) !== $normalized_prev ) {
+			return false;
+		}
+
+		if ( function_exists( 'apply_filters' ) ) {
+			$check = apply_filters( 'update_post_metadata', null, $page_id, $meta_key, $normalized, $stored_val );
+			if ( null !== $check ) {
+				return (bool) $check;
+			}
+		}
+
+		$saved = wp_mem_meta_cas_blob( $page_id, $meta_key, $stored_raw, $next_blob );
+		if ( function_exists( 'wp_cache_delete' ) ) {
+			wp_cache_delete( $page_id, 'post_meta' );
+		}
+		return $saved;
+	}
+
+	// Fallback path for lightweight CLI unit tests without $wpdb or a CAS backend.
+	$value_to_write = ( function_exists( 'update_metadata' ) && function_exists( 'wp_slash' ) )
+		? wp_slash( $normalized )
+		: $normalized;
+
+	if ( null === $prev_values ) {
+		$updated = update_post_meta( $page_id, $meta_key, $value_to_write );
+		if ( false === $updated ) {
+			if ( function_exists( 'wp_cache_delete' ) ) {
+				wp_cache_delete( $page_id, 'post_meta' );
+			}
+			$current = get_post_meta( $page_id, $meta_key, true );
+			return is_array( $current ) && array_values( $current ) === $normalized;
+		}
+		return true;
+	}
+
+	$normalized_prev = array_values( $prev_values );
+	if ( function_exists( 'wp_cache_delete' ) ) {
+		wp_cache_delete( $page_id, 'post_meta' );
+	}
+	$existing_rows = get_post_meta( $page_id, $meta_key, false );
+	if ( ! is_array( $existing_rows ) ) {
+		$existing_rows = array();
+	}
+
+	if ( $normalized === $normalized_prev ) {
+		if ( empty( $normalized_prev ) ) {
+			return empty( $existing_rows )
+				|| ( 1 === count( $existing_rows ) && is_array( $existing_rows[0] ) && array() === array_values( $existing_rows[0] ) );
+		}
+		return 1 === count( $existing_rows )
+			&& is_array( $existing_rows[0] )
+			&& array_values( $existing_rows[0] ) === $normalized_prev;
+	}
+
+	if ( ! empty( $normalized_prev ) ) {
+		if ( empty( $existing_rows ) ) {
+			return false;
+		}
+		$exact_prev = $normalized_prev;
+		if ( 1 === count( $existing_rows ) && is_array( $existing_rows[0] ) ) {
+			if ( array_values( $existing_rows[0] ) !== $normalized_prev ) {
+				return false;
+			}
+			$exact_prev = $existing_rows[0];
+		}
+
+		$updated = update_post_meta( $page_id, $meta_key, $value_to_write, $exact_prev );
+		if ( function_exists( 'wp_cache_delete' ) ) {
+			wp_cache_delete( $page_id, 'post_meta' );
+		}
+		if ( false === $updated ) {
+			return false;
+		}
+		$after = get_post_meta( $page_id, $meta_key, true );
+		return is_array( $after ) && array_values( $after ) === $normalized;
+	}
+
+	if ( empty( $existing_rows ) ) {
+		if ( function_exists( 'add_post_meta' ) ) {
+			$added = add_post_meta( $page_id, $meta_key, $value_to_write, true );
+			if ( function_exists( 'wp_cache_delete' ) ) {
+				wp_cache_delete( $page_id, 'post_meta' );
+			}
+			if ( false === $added ) {
+				return false;
+			}
+		} else {
+			$updated = update_post_meta( $page_id, $meta_key, $value_to_write );
+			if ( function_exists( 'wp_cache_delete' ) ) {
+				wp_cache_delete( $page_id, 'post_meta' );
+			}
+			if ( false === $updated ) {
+				return false;
+			}
+		}
+		$after = get_post_meta( $page_id, $meta_key, true );
+		return is_array( $after ) && array_values( $after ) === $normalized;
+	}
+
+	if ( 1 !== count( $existing_rows ) || ! is_array( $existing_rows[0] ) || ! empty( $existing_rows[0] ) ) {
+		return false;
+	}
+
+	$updated = update_post_meta( $page_id, $meta_key, $value_to_write );
+	if ( function_exists( 'wp_cache_delete' ) ) {
+		wp_cache_delete( $page_id, 'post_meta' );
+	}
+	if ( false === $updated ) {
+		return false;
+	}
+	$after = get_post_meta( $page_id, $meta_key, true );
+	return is_array( $after ) && array_values( $after ) === $normalized;
 }
 
 /**
  * Persist grants array for a page.
  *
- * @param int                              $page_id Page ID.
- * @param array<int, array<string, mixed>> $grants  Grants list.
- * @return void
+ * @param int                                   $page_id     Page ID.
+ * @param array<int, array<string, mixed>>      $grants      Grants list.
+ * @param array<int, array<string, mixed>>|null $prev_grants Optional expected previous grants list for CAS.
+ * @return bool True when persisted; false on conflict or write failure.
  */
-function wp_mem_sharing_save_grants( $page_id, $grants ) {
+function wp_mem_sharing_save_grants( $page_id, $grants, $prev_grants = null ) {
 	$page_id    = absint( $page_id );
 	$normalized = array_values( $grants );
-	update_post_meta( $page_id, '_wp_mem_sharing_grants', $normalized );
-	if ( function_exists( 'do_action' ) ) {
+	$saved      = wp_mem_sharing_save_meta_cas( $page_id, '_wp_mem_sharing_grants', $normalized, $prev_grants );
+	if ( $saved && function_exists( 'do_action' ) ) {
 		do_action( 'wp_mem_sharing_grants_updated', $page_id, $normalized );
 	}
+	return $saved;
 }
 
 /**
@@ -209,19 +613,21 @@ function wp_mem_sharing_save_grants( $page_id, $grants ) {
  * @return array<int, array<string, mixed>>
  */
 function wp_mem_sharing_get_links( $page_id ) {
-	$raw = get_post_meta( absint( $page_id ), '_wp_mem_sharing_links', true );
-	return is_array( $raw ) ? array_values( $raw ) : array();
+	return wp_mem_sharing_get_meta_list( $page_id, '_wp_mem_sharing_links' );
 }
 
 /**
  * Persist share links for a page.
  *
- * @param int                              $page_id Page ID.
- * @param array<int, array<string, mixed>> $links   Links list.
- * @return void
+ * @param int                                   $page_id    Page ID.
+ * @param array<int, array<string, mixed>>      $links      Links list.
+ * @param array<int, array<string, mixed>>|null $prev_links Optional expected previous links list for CAS.
+ * @return bool True when persisted; false on conflict or write failure.
  */
-function wp_mem_sharing_save_links( $page_id, $links ) {
-	update_post_meta( absint( $page_id ), '_wp_mem_sharing_links', array_values( $links ) );
+function wp_mem_sharing_save_links( $page_id, $links, $prev_links = null ) {
+	$page_id    = absint( $page_id );
+	$normalized = array_values( $links );
+	return wp_mem_sharing_save_meta_cas( $page_id, '_wp_mem_sharing_links', $normalized, $prev_links );
 }
 
 /**
@@ -231,56 +637,453 @@ function wp_mem_sharing_save_links( $page_id, $links ) {
  * @return array<int, array<string, mixed>>
  */
 function wp_mem_sharing_get_invites( $page_id ) {
-	$raw = get_post_meta( absint( $page_id ), '_wp_mem_sharing_invites', true );
-	return is_array( $raw ) ? array_values( $raw ) : array();
+	return wp_mem_sharing_get_meta_list( $page_id, '_wp_mem_sharing_invites' );
 }
 
 /**
  * Persist invitations for a page.
  *
- * @param int                              $page_id Page ID.
- * @param array<int, array<string, mixed>> $invites Invitations list.
- * @return void
+ * @param int                                   $page_id      Page ID.
+ * @param array<int, array<string, mixed>>      $invites      Invitations list.
+ * @param array<int, array<string, mixed>>|null $prev_invites Optional expected previous invites list for CAS.
+ * @return bool True when persisted; false on conflict or write failure.
  */
-function wp_mem_sharing_save_invites( $page_id, $invites ) {
-	update_post_meta( absint( $page_id ), '_wp_mem_sharing_invites', array_values( $invites ) );
+function wp_mem_sharing_save_invites( $page_id, $invites, $prev_invites = null ) {
+	$page_id    = absint( $page_id );
+	$normalized = array_values( $invites );
+	return wp_mem_sharing_save_meta_cas( $page_id, '_wp_mem_sharing_invites', $normalized, $prev_invites );
+}
+
+/**
+ * Apply a read-modify-write mutation to page grants, invites, or links with bounded CAS retry.
+ *
+ * Retries only when another concurrent writer changed the stored array between
+ * read and write; genuine storage failures return HTTP 409 immediately.
+ *
+ * @param int      $page_id      Page ID.
+ * @param string   $kind         'grants', 'invites', or 'links'.
+ * @param callable $mutator      Callback fn(array $current, int $attempt): array|WP_Error.
+ *                               Returning ['changed' => bool, 'values' => array, ...] persists when changed.
+ * @param int      $max_attempts Maximum CAS attempts.
+ * @return array<string, mixed>|WP_Error
+ */
+function wp_mem_sharing_mutate_meta( $page_id, $kind, callable $mutator, $max_attempts = 5 ) {
+	$page_id      = absint( $page_id );
+	$is_grants    = ( 'grants' === $kind );
+	$is_links     = ( 'links' === $kind );
+	$max_attempts = max( 1, (int) $max_attempts );
+
+	$read = static function () use ( $page_id, $is_grants, $is_links ) {
+		if ( $is_grants ) {
+			return wp_mem_sharing_get_grants( $page_id );
+		}
+		if ( $is_links ) {
+			return wp_mem_sharing_get_links( $page_id );
+		}
+		return wp_mem_sharing_get_invites( $page_id );
+	};
+
+	$write = static function ( array $next, array $prev ) use ( $page_id, $is_grants, $is_links ) {
+		if ( $is_grants ) {
+			return wp_mem_sharing_save_grants( $page_id, $next, $prev );
+		}
+		if ( $is_links ) {
+			return wp_mem_sharing_save_links( $page_id, $next, $prev );
+		}
+		return wp_mem_sharing_save_invites( $page_id, $next, $prev );
+	};
+
+	for ( $attempt = 1; $attempt <= $max_attempts; $attempt++ ) {
+		if ( $attempt > 1 && function_exists( 'wp_cache_delete' ) ) {
+			wp_cache_delete( $page_id, 'post_meta' );
+		}
+		$current  = $read();
+		$decision = $mutator( $current, $attempt );
+		if ( is_wp_error( $decision ) ) {
+			return $decision;
+		}
+		if ( empty( $decision['changed'] ) ) {
+			$decision['values'] = $current;
+			$decision['saved']  = false;
+			return $decision;
+		}
+
+		$next  = array_values( is_array( $decision['values'] ?? null ) ? $decision['values'] : $current );
+		$saved = $write( $next, $current );
+		if ( $saved ) {
+			$decision['values'] = $next;
+			$decision['saved']  = true;
+			return $decision;
+		}
+
+		// Retry only when another writer concurrently changed the stored array.
+		if ( function_exists( 'wp_cache_delete' ) ) {
+			wp_cache_delete( $page_id, 'post_meta' );
+		}
+		if ( $read() === $current ) {
+			break;
+		}
+	}
+
+	if ( $is_grants ) {
+		$message = __( 'Guest access changes could not be confirmed. Refresh and retry.', 'wp-mem' );
+	} elseif ( $is_links ) {
+		$message = __( 'Share link changes could not be confirmed. Refresh and retry.', 'wp-mem' );
+	} else {
+		$message = __( 'Invitation changes could not be confirmed. Refresh and retry.', 'wp-mem' );
+	}
+
+	return new WP_Error(
+		'wp_mem_persist_failed',
+		$message,
+		array( 'status' => 409 )
+	);
+}
+
+/**
+ * Revoke any still-active grants on a page tied to one or more link or invite IDs.
+ *
+ * Used both before and immediately after persisting a link/invite revocation so
+ * a concurrent redemption that starts before the link/invite write cannot leave
+ * an active grant behind.
+ *
+ * @param int      $page_id    Page ID.
+ * @param string   $field      'link_id' or 'invite_id'.
+ * @param string[] $source_ids Non-empty source identifiers to match.
+ * @param int      $now        Revocation timestamp.
+ * @return array<string, mixed>|WP_Error
+ */
+function wp_mem_sharing_revoke_grants_for_sources( $page_id, $field, array $source_ids, $now ) {
+	$source_ids = array_values( array_unique( array_filter( array_map( 'strval', $source_ids ) ) ) );
+	if ( empty( $source_ids ) ) {
+		return array(
+			'changed'       => false,
+			'saved'         => false,
+			'values'        => wp_mem_sharing_get_grants( $page_id ),
+			'affected_uids' => array(),
+		);
+	}
+	if ( function_exists( 'wp_cache_delete' ) ) {
+		wp_cache_delete( absint( $page_id ), 'post_meta' );
+	}
+	return wp_mem_sharing_mutate_meta(
+		$page_id,
+		'grants',
+		static function ( array $grants ) use ( $field, $source_ids, $now ) {
+			$changed       = false;
+			$affected_uids = array();
+			foreach ( $grants as &$grant ) {
+				if (
+					is_array( $grant )
+					&& in_array( (string) ( $grant[ $field ] ?? '' ), $source_ids, true )
+					&& empty( $grant['revoked_at'] )
+				) {
+					$grant['revoked_at'] = $now;
+					$changed             = true;
+					$uid                 = absint( $grant['user_id'] ?? 0 );
+					if ( $uid > 0 ) {
+						$affected_uids[] = $uid;
+					}
+				}
+			}
+			unset( $grant );
+			return array(
+				'changed'       => $changed,
+				'values'        => $grants,
+				'affected_uids' => array_values( array_unique( $affected_uids ) ),
+			);
+		}
+	);
+}
+
+/**
+ * Atomically add or remove entries in the site-wide invite token hash index.
+ *
+ * Serializes updates across all pages behind one leaf option lease lock so
+ * concurrent invite creations and revocations on different pages cannot lose
+ * each other's index entries.
+ *
+ * @param array<string, int> $add_map       Map of token_hash => page_id to add.
+ * @param array<int, string> $remove_hashes Token hashes to remove.
+ * @return bool True when the index update succeeded (or was a no-op); false on lock failure.
+ */
+function wp_mem_sharing_update_invite_index( array $add_map = array(), array $remove_hashes = array() ) {
+	if ( empty( $add_map ) && empty( $remove_hashes ) ) {
+		return true;
+	}
+
+	$result = wp_mem_sharing_run_locked(
+		'wp_mem_sharing_invite_index_lock',
+		static function () use ( $add_map, $remove_hashes ) {
+			if ( function_exists( 'wp_cache_delete' ) ) {
+				wp_cache_delete( 'wp_mem_sharing_invite_index', 'options' );
+				wp_cache_delete( 'notoptions', 'options' );
+			}
+			$index = get_option( 'wp_mem_sharing_invite_index', array() );
+			if ( ! is_array( $index ) ) {
+				$index = array();
+			}
+			$dirty = false;
+			foreach ( $add_map as $hash => $pid ) {
+				$hash = (string) $hash;
+				$pid  = absint( $pid );
+				if ( '' !== $hash && $pid > 0 && ( ! isset( $index[ $hash ] ) || absint( $index[ $hash ] ) !== $pid ) ) {
+					$index[ $hash ] = $pid;
+					$dirty          = true;
+				}
+			}
+			foreach ( $remove_hashes as $hash ) {
+				$hash = (string) $hash;
+				if ( '' !== $hash && isset( $index[ $hash ] ) ) {
+					unset( $index[ $hash ] );
+					$dirty = true;
+				}
+			}
+			if ( $dirty ) {
+				if ( ! update_option( 'wp_mem_sharing_invite_index', $index, false ) ) {
+					if ( function_exists( 'wp_cache_delete' ) ) {
+						wp_cache_delete( 'wp_mem_sharing_invite_index', 'options' );
+						wp_cache_delete( 'notoptions', 'options' );
+					}
+					$stored = get_option( 'wp_mem_sharing_invite_index', array() );
+					if ( ! is_array( $stored ) || $stored !== $index ) {
+						return false;
+					}
+				}
+			}
+			return true;
+		}
+	);
+
+	return true === $result;
+}
+
+/**
+ * Filter a page's grant list to drop entries whose originating invite or share
+ * link is explicitly marked revoked in page metadata.
+ *
+ * @param int                              $page_id Page ID.
+ * @param array<int, array<string, mixed>> $grants  Raw grants list.
+ * @return array<int, array<string, mixed>>
+ */
+function wp_mem_sharing_filter_grants_against_revoked_sources( $page_id, array $grants ) {
+	if ( empty( $grants ) ) {
+		return array();
+	}
+
+	$revoked_invites = array();
+	$revoked_links   = array();
+	foreach ( wp_mem_sharing_get_invites( $page_id ) as $inv ) {
+		if ( ! empty( $inv['revoked_at'] ) || 'revoked' === strtolower( trim( (string) ( $inv['status'] ?? '' ) ) ) ) {
+			$iid = (string) ( $inv['id'] ?? '' );
+			if ( '' !== $iid ) {
+				$revoked_invites[ $iid ] = true;
+			}
+		}
+	}
+	foreach ( wp_mem_sharing_get_links( $page_id ) as $lnk ) {
+		if ( ! empty( $lnk['revoked_at'] ) ) {
+			$lid = (string) ( $lnk['id'] ?? '' );
+			if ( '' !== $lid ) {
+				$revoked_links[ $lid ] = true;
+			}
+		}
+	}
+	if ( empty( $revoked_invites ) && empty( $revoked_links ) ) {
+		return $grants;
+	}
+
+	return array_values(
+		array_filter(
+			$grants,
+			static function ( $grant ) use ( $revoked_invites, $revoked_links ) {
+				if ( ! is_array( $grant ) ) {
+					return false;
+				}
+				$iid = (string) ( $grant['invite_id'] ?? '' );
+				if ( '' !== $iid && isset( $revoked_invites[ $iid ] ) ) {
+					return false;
+				}
+				$lid = (string) ( $grant['link_id'] ?? '' );
+				if ( '' !== $lid && isset( $revoked_links[ $lid ] ) ) {
+					return false;
+				}
+				return true;
+			}
+		)
+	);
+}
+
+/**
+ * Check whether a user holds at least one committed, active persisted grant on
+ * a page (ignoring ephemeral HTTP share-token headers and grants tied to
+ * explicitly revoked invites or share links).
+ *
+ * @param int $page_id Page ID.
+ * @param int $user_id User ID.
+ * @return bool
+ */
+function wp_mem_sharing_has_committed_user_grant( $page_id, $user_id ) {
+	$page_id = absint( $page_id );
+	$user_id = absint( $user_id );
+	if ( $page_id <= 0 || $user_id <= 0 ) {
+		return false;
+	}
+	if ( function_exists( 'wp_cache_delete' ) ) {
+		wp_cache_delete( $page_id, 'post_meta' );
+	}
+	$now    = time();
+	$grants = wp_mem_sharing_filter_grants_against_revoked_sources( $page_id, wp_mem_sharing_get_grants( $page_id ) );
+	if ( function_exists( 'wp_mem_permissions_evaluate_grants' ) ) {
+		return '' !== wp_mem_permissions_evaluate_grants( $grants, $page_id, $user_id, $now );
+	}
+	foreach ( $grants as $grant ) {
+		if ( ! is_array( $grant ) ) {
+			continue;
+		}
+		if ( absint( $grant['page_id'] ?? 0 ) !== $page_id || absint( $grant['user_id'] ?? 0 ) !== $user_id ) {
+			continue;
+		}
+		if ( ! empty( $grant['revoked_at'] ) ) {
+			continue;
+		}
+		$expires_at = absint( $grant['expires_at'] ?? 0 );
+		if ( $expires_at > 0 && $expires_at <= $now ) {
+			continue;
+		}
+		if ( '' !== wp_mem_sharing_normalize_level( $grant['level'] ?? '' ) ) {
+			return true;
+		}
+	}
+	return false;
 }
 
 /**
  * Maintain per-user index of shared page IDs in site-scoped user option.
- * Every read still re-verifies wp_mem_sharing_can() on the page itself.
+ * Serialized behind a per-user leaf lock so concurrent mutations across pages
+ * cannot drop unrelated shared pages.
  *
  * @param int  $user_id User ID.
  * @param int  $page_id Page ID.
  * @param bool $add     True to add, false to remove.
- * @return void
+ * @return bool True when the index update succeeded; false on invalid input or lock failure.
  */
 function wp_mem_sharing_update_user_shared_index( $user_id, $page_id, $add = true ) {
 	$user_id = absint( $user_id );
 	$page_id = absint( $page_id );
 	if ( $user_id <= 0 || $page_id <= 0 ) {
-		return;
+		return false;
 	}
-	$current = get_user_option( 'wp_mem_shared_pages', $user_id );
-	$ids     = is_array( $current ) ? array_map( 'absint', $current ) : array();
-	$ids     = array_values( array_unique( array_filter( $ids ) ) );
 
-	if ( $add ) {
-		if ( ! in_array( $page_id, $ids, true ) ) {
-			$ids[] = $page_id;
-		}
-	} else {
-		$ids = array_values(
-			array_filter(
-				$ids,
-				static function ( $id ) use ( $page_id ) {
-					return $id !== $page_id;
+	$result = wp_mem_sharing_run_locked(
+		'wp_mem_sharing_user_index_lock_' . $user_id,
+		static function () use ( $user_id, $page_id, $add ) {
+			if ( function_exists( 'wp_cache_delete' ) ) {
+				wp_cache_delete( $user_id, 'user_meta' );
+			}
+			$current = get_user_option( 'wp_mem_shared_pages', $user_id );
+			$ids     = is_array( $current ) ? array_map( 'absint', $current ) : array();
+			$ids     = array_values( array_unique( array_filter( $ids ) ) );
+			$before  = $ids;
+
+			if ( $add ) {
+				if ( ! in_array( $page_id, $ids, true ) ) {
+					$ids[] = $page_id;
 				}
-			)
-		);
+			} else {
+				$ids = array_values(
+					array_filter(
+						$ids,
+						static function ( $id ) use ( $page_id ) {
+							return $id !== $page_id;
+						}
+					)
+				);
+			}
+
+			if ( $ids !== $before ) {
+				if ( ! update_user_option( $user_id, 'wp_mem_shared_pages', $ids ) ) {
+					if ( function_exists( 'wp_cache_delete' ) ) {
+						wp_cache_delete( $user_id, 'user_meta' );
+					}
+					$stored     = get_user_option( 'wp_mem_shared_pages', $user_id );
+					$stored_ids = is_array( $stored ) ? array_values( array_unique( array_filter( array_map( 'absint', $stored ) ) ) ) : array();
+					if ( $stored_ids !== $ids ) {
+						return false;
+					}
+				}
+			}
+			return true;
+		}
+	);
+
+	return true === $result;
+}
+
+/**
+ * Reconcile a user's `wp_mem_shared_pages` index entry for one page against
+ * committed persisted grants under the per-user leaf lock.
+ *
+ * Because every grant or revoke commits to `wp_postmeta` before calling this
+ * helper and this helper re-reads committed storage inside the per-user lock,
+ * overlapping redemption and revocation cannot leave a stale page ID in the
+ * index or drop an unrelated active grant.
+ *
+ * @param int $user_id User ID.
+ * @param int $page_id Page ID.
+ * @return bool True when reconciled; false on invalid input or lock failure.
+ */
+function wp_mem_sharing_reconcile_user_shared_index( $user_id, $page_id ) {
+	$user_id = absint( $user_id );
+	$page_id = absint( $page_id );
+	if ( $user_id <= 0 || $page_id <= 0 ) {
+		return false;
 	}
 
-	update_user_option( $user_id, 'wp_mem_shared_pages', $ids );
+	$result = wp_mem_sharing_run_locked(
+		'wp_mem_sharing_user_index_lock_' . $user_id,
+		static function () use ( $user_id, $page_id ) {
+			$should_include = wp_mem_sharing_has_committed_user_grant( $page_id, $user_id );
+			if ( function_exists( 'wp_cache_delete' ) ) {
+				wp_cache_delete( $user_id, 'user_meta' );
+			}
+			$current = get_user_option( 'wp_mem_shared_pages', $user_id );
+			$ids     = is_array( $current ) ? array_map( 'absint', $current ) : array();
+			$ids     = array_values( array_unique( array_filter( $ids ) ) );
+			$before  = $ids;
+
+			if ( $should_include ) {
+				if ( ! in_array( $page_id, $ids, true ) ) {
+					$ids[] = $page_id;
+				}
+			} else {
+				$ids = array_values(
+					array_filter(
+						$ids,
+						static function ( $id ) use ( $page_id ) {
+							return $id !== $page_id;
+						}
+					)
+				);
+			}
+
+			if ( $ids !== $before ) {
+				if ( ! update_user_option( $user_id, 'wp_mem_shared_pages', $ids ) ) {
+					if ( function_exists( 'wp_cache_delete' ) ) {
+						wp_cache_delete( $user_id, 'user_meta' );
+					}
+					$stored     = get_user_option( 'wp_mem_shared_pages', $user_id );
+					$stored_ids = is_array( $stored ) ? array_values( array_unique( array_filter( array_map( 'absint', $stored ) ) ) ) : array();
+					if ( $stored_ids !== $ids ) {
+						return false;
+					}
+				}
+			}
+			return true;
+		}
+	);
+
+	return true === $result;
 }
 
 /**
@@ -425,7 +1228,9 @@ function wp_mem_sharing_active_grant_level( $page_id, $user_id ) {
 	$best_rank = 0;
 
 	// Persisted per-user grants bound strictly to this page_id.
-	$grants = wp_mem_sharing_get_grants( $page_id );
+	// Defense-in-depth: ignore any grant whose originating invite or link is
+	// explicitly marked revoked in page metadata.
+	$grants = wp_mem_sharing_filter_grants_against_revoked_sources( $page_id, wp_mem_sharing_get_grants( $page_id ) );
 	if ( function_exists( 'wp_mem_permissions_evaluate_grants' ) ) {
 		$best      = wp_mem_permissions_evaluate_grants( $grants, $page_id, $user_id, $now );
 		$best_rank = '' !== $best && isset( $ranks[ $best ] ) ? $ranks[ $best ] : 0;
@@ -3171,9 +3976,21 @@ function wp_mem_sharing_rest_create_link( WP_REST_Request $request ) {
 		'revoked_by'   => 0,
 	);
 
-	$links   = wp_mem_sharing_get_links( $page_id );
-	$links[] = $record;
-	wp_mem_sharing_save_links( $page_id, $links );
+	$link_mutation = wp_mem_sharing_mutate_meta(
+		$page_id,
+		'links',
+		static function ( array $current_links ) use ( $record ) {
+			$current_links[] = $record;
+			return array(
+				'changed' => true,
+				'values'  => $current_links,
+			);
+		}
+	);
+	if ( is_wp_error( $link_mutation ) ) {
+		return $link_mutation;
+	}
+	$links = $link_mutation['values'];
 
 	$formatted     = wp_mem_sharing_format_links( array( $record ), $page_id, $user_id );
 	$visible_links = function_exists( 'wp_mem_resharing_filter_items_for_actor' )
@@ -3227,36 +4044,84 @@ function wp_mem_sharing_rest_revoke_link( WP_REST_Request $request ) {
 		}
 	}
 
-	$links[ $found_index ]['revoked_at'] = $now;
-	$links[ $found_index ]['revoked_by'] = $user_id;
-
-	wp_mem_sharing_save_links( $page_id, $links );
-
-	// Also revoke any link-sourced grants created via this specific link_id.
-	$grants         = wp_mem_sharing_get_grants( $page_id );
-	$grants_changed = false;
-	$affected_uids  = array();
-	foreach ( $grants as &$grant ) {
-		if ( is_array( $grant ) && (string) ( $grant['link_id'] ?? '' ) === $link_id && empty( $grant['revoked_at'] ) ) {
-			$grant['revoked_at'] = $now;
-			$grants_changed      = true;
-			$uid                 = absint( $grant['user_id'] ?? 0 );
-			if ( $uid > 0 ) {
-				$affected_uids[] = $uid;
-			}
-		}
+	// Revoke link-sourced grants with CAS before marking the link revoked so
+	// a failed grant write cannot leave active grants behind a revoked link.
+	$grant_mutation = wp_mem_sharing_revoke_grants_for_sources( $page_id, 'link_id', array( $link_id ), $now );
+	if ( is_wp_error( $grant_mutation ) ) {
+		return $grant_mutation;
 	}
-	unset( $grant );
-	if ( $grants_changed ) {
-		wp_mem_sharing_save_grants( $page_id, $grants );
-		foreach ( array_unique( $affected_uids ) as $uid ) {
+
+	$grants        = $grant_mutation['values'];
+	$affected_uids = $grant_mutation['affected_uids'] ?? array();
+
+	$cleanup_affected = static function ( array $uids ) use ( $page_id ) {
+		foreach ( array_unique( array_map( 'absint', $uids ) ) as $uid ) {
+			if ( $uid <= 0 ) {
+				continue;
+			}
 			if ( ! wp_mem_sharing_can( $page_id, 'edit', $uid ) ) {
 				wp_mem_sharing_remove_presence( $page_id, $uid );
 			}
-			if ( '' === wp_mem_sharing_active_grant_level( $page_id, $uid ) ) {
-				wp_mem_sharing_update_user_shared_index( $uid, $page_id, false );
-			}
+			wp_mem_sharing_reconcile_user_shared_index( $uid, $page_id );
 		}
+	};
+
+	$link_mutation = wp_mem_sharing_mutate_meta(
+		$page_id,
+		'links',
+		static function ( array $current_links ) use ( $page_id, $user_id, $link_id, $now ) {
+			$idx = -1;
+			foreach ( $current_links as $i => $link ) {
+				if ( is_array( $link ) && (string) ( $link['id'] ?? '' ) === $link_id ) {
+					$idx = $i;
+					break;
+				}
+			}
+			if ( $idx < 0 ) {
+				return new WP_Error( 'wp_mem_not_found', __( 'Share link not found.', 'wp-mem' ), array( 'status' => 404 ) );
+			}
+			if ( function_exists( 'wp_mem_resharing_authorize_mutation' ) ) {
+				$auth = wp_mem_resharing_authorize_mutation( $page_id, $user_id, 'revoke_link', array( 'record' => $current_links[ $idx ] ) );
+				if ( is_wp_error( $auth ) ) {
+					return $auth;
+				}
+			}
+			if ( ! empty( $current_links[ $idx ]['revoked_at'] ) ) {
+				return array(
+					'changed' => false,
+					'values'  => $current_links,
+				);
+			}
+			$current_links[ $idx ]['revoked_at'] = $now;
+			$current_links[ $idx ]['revoked_by'] = $user_id;
+			return array(
+				'changed' => true,
+				'values'  => $current_links,
+			);
+		}
+	);
+	if ( is_wp_error( $link_mutation ) ) {
+		if ( ! empty( $grant_mutation['saved'] ) ) {
+			$cleanup_affected( $affected_uids );
+		}
+		return $link_mutation;
+	}
+	$links = $link_mutation['values'];
+
+	// Post-link sweep: revoke any grant appended by a redemption that raced
+	// between the initial grant scan and the link revocation write.
+	$post_grant_sweep = wp_mem_sharing_revoke_grants_for_sources( $page_id, 'link_id', array( $link_id ), $now );
+	if ( is_wp_error( $post_grant_sweep ) ) {
+		if ( ! empty( $grant_mutation['saved'] ) ) {
+			$cleanup_affected( $affected_uids );
+		}
+		return $post_grant_sweep;
+	}
+	$grants        = $post_grant_sweep['values'];
+	$affected_uids = array_values( array_unique( array_merge( $affected_uids, $post_grant_sweep['affected_uids'] ?? array() ) ) );
+
+	if ( ! empty( $grant_mutation['saved'] ) || ! empty( $post_grant_sweep['saved'] ) ) {
+		$cleanup_affected( $affected_uids );
 	}
 
 	$visible_links  = function_exists( 'wp_mem_resharing_filter_items_for_actor' )
@@ -3351,17 +4216,49 @@ function wp_mem_sharing_rest_create_invite( WP_REST_Request $request ) {
 		'revoked_at'  => 0,
 	);
 
-	$invites   = wp_mem_sharing_get_invites( $page_id );
-	$invites[] = $record;
-	wp_mem_sharing_save_invites( $page_id, $invites );
-
-	// Store lightweight hash -> page_id lookup so redemption works by token alone.
-	$index = get_option( 'wp_mem_sharing_invite_index', array() );
-	if ( ! is_array( $index ) ) {
-		$index = array();
+	$invite_mutation = wp_mem_sharing_mutate_meta(
+		$page_id,
+		'invites',
+		static function ( array $invites ) use ( $record ) {
+			$invites[] = $record;
+			return array(
+				'changed' => true,
+				'values'  => $invites,
+			);
+		}
+	);
+	if ( is_wp_error( $invite_mutation ) ) {
+		return $invite_mutation;
 	}
-	$index[ $token_hash ] = $page_id;
-	update_option( 'wp_mem_sharing_invite_index', $index, false );
+	$invites = $invite_mutation['values'];
+
+	// Store lightweight hash -> page_id lookup under the invite index lock so
+	// concurrent invite writes on other pages cannot overwrite each other.
+	if ( ! wp_mem_sharing_update_invite_index( array( $token_hash => $page_id ) ) ) {
+		wp_mem_sharing_mutate_meta(
+			$page_id,
+			'invites',
+			static function ( array $current_invites ) use ( $invite_id ) {
+				$filtered = array_values(
+					array_filter(
+						$current_invites,
+						static function ( $inv ) use ( $invite_id ) {
+							return ! is_array( $inv ) || (string) ( $inv['id'] ?? '' ) !== $invite_id;
+						}
+					)
+				);
+				return array(
+					'changed' => count( $filtered ) !== count( $current_invites ),
+					'values'  => $filtered,
+				);
+			}
+		);
+		return new WP_Error(
+			'wp_mem_persist_failed',
+			__( 'Invitation index could not be updated. Refresh and retry.', 'wp-mem' ),
+			array( 'status' => 409 )
+		);
+	}
 
 	$invite_url = wp_mem_sharing_build_token_url( $page_id, 'wp_mem_invite', $raw_token );
 
@@ -3445,45 +4342,103 @@ function wp_mem_sharing_rest_revoke_invite( WP_REST_Request $request ) {
 		}
 	}
 
-	$invites[ $found_index ]['status']     = 'revoked';
-	$invites[ $found_index ]['revoked_at'] = $now;
-	$token_hash                            = (string) ( $invites[ $found_index ]['token_hash'] ?? '' );
-
-	wp_mem_sharing_save_invites( $page_id, $invites );
-
-	if ( '' !== $token_hash ) {
-		$index = get_option( 'wp_mem_sharing_invite_index', array() );
-		if ( is_array( $index ) && isset( $index[ $token_hash ] ) ) {
-			unset( $index[ $token_hash ] );
-			update_option( 'wp_mem_sharing_invite_index', $index, false );
-		}
+	// Revoke any grant redeemed from this invitation BEFORE marking the invite
+	// revoked so a failed grant write cannot commit an invite cancellation while
+	// leaving the grant active.
+	$grant_mutation = wp_mem_sharing_revoke_grants_for_sources( $page_id, 'invite_id', array( $invite_id ), $now );
+	if ( is_wp_error( $grant_mutation ) ) {
+		return $grant_mutation;
 	}
 
-	// Revoke any grant redeemed from this invitation and purge presence immediately.
-	$grants         = wp_mem_sharing_get_grants( $page_id );
-	$grants_changed = false;
-	$affected_uids  = array();
-	foreach ( $grants as &$grant ) {
-		if ( is_array( $grant ) && (string) ( $grant['invite_id'] ?? '' ) === $invite_id && empty( $grant['revoked_at'] ) ) {
-			$grant['revoked_at'] = $now;
-			$grants_changed      = true;
-			$uid                 = absint( $grant['user_id'] ?? 0 );
-			if ( $uid > 0 ) {
-				$affected_uids[] = $uid;
+	$grants        = $grant_mutation['values'];
+	$affected_uids = $grant_mutation['affected_uids'] ?? array();
+
+	$cleanup_affected = static function ( array $uids ) use ( $page_id ) {
+		foreach ( array_unique( array_map( 'absint', $uids ) ) as $uid ) {
+			if ( $uid <= 0 ) {
+				continue;
 			}
-		}
-	}
-	unset( $grant );
-	if ( $grants_changed ) {
-		wp_mem_sharing_save_grants( $page_id, $grants );
-		foreach ( array_unique( $affected_uids ) as $uid ) {
 			if ( ! wp_mem_sharing_can( $page_id, 'edit', $uid ) ) {
 				wp_mem_sharing_remove_presence( $page_id, $uid );
 			}
-			if ( '' === wp_mem_sharing_active_grant_level( $page_id, $uid ) ) {
-				wp_mem_sharing_update_user_shared_index( $uid, $page_id, false );
-			}
+			wp_mem_sharing_reconcile_user_shared_index( $uid, $page_id );
 		}
+	};
+
+	$invite_mutation = wp_mem_sharing_mutate_meta(
+		$page_id,
+		'invites',
+		static function ( array $current_invites ) use ( $page_id, $user_id, $invite_id, $now ) {
+			$idx = -1;
+			foreach ( $current_invites as $i => $invite ) {
+				if ( is_array( $invite ) && (string) ( $invite['id'] ?? '' ) === $invite_id ) {
+					$idx = $i;
+					break;
+				}
+			}
+			if ( $idx < 0 ) {
+				return new WP_Error( 'wp_mem_not_found', __( 'Invitation not found.', 'wp-mem' ), array( 'status' => 404 ) );
+			}
+			if ( function_exists( 'wp_mem_resharing_authorize_mutation' ) ) {
+				$auth = wp_mem_resharing_authorize_mutation( $page_id, $user_id, 'revoke_invite', array( 'record' => $current_invites[ $idx ] ) );
+				if ( is_wp_error( $auth ) ) {
+					return $auth;
+				}
+			}
+			$hash = (string) ( $current_invites[ $idx ]['token_hash'] ?? '' );
+			if ( ! empty( $current_invites[ $idx ]['revoked_at'] ) && 'revoked' === (string) ( $current_invites[ $idx ]['status'] ?? '' ) ) {
+				return array(
+					'changed'    => false,
+					'values'     => $current_invites,
+					'token_hash' => $hash,
+				);
+			}
+			$current_invites[ $idx ]['status']     = 'revoked';
+			$current_invites[ $idx ]['revoked_at'] = $now;
+			return array(
+				'changed'    => true,
+				'values'     => $current_invites,
+				'token_hash' => $hash,
+			);
+		}
+	);
+	if ( is_wp_error( $invite_mutation ) ) {
+		if ( ! empty( $grant_mutation['saved'] ) ) {
+			$cleanup_affected( $affected_uids );
+		}
+		return $invite_mutation;
+	}
+
+	$invites    = $invite_mutation['values'];
+	$token_hash = (string) ( $invite_mutation['token_hash'] ?? '' );
+
+	// Post-invite sweep: revoke any grant appended by a redemption that raced
+	// between the initial grant scan and the invitation revocation write.
+	$post_grant_sweep = wp_mem_sharing_revoke_grants_for_sources( $page_id, 'invite_id', array( $invite_id ), $now );
+	if ( is_wp_error( $post_grant_sweep ) ) {
+		if ( ! empty( $grant_mutation['saved'] ) ) {
+			$cleanup_affected( $affected_uids );
+		}
+		return $post_grant_sweep;
+	}
+	$grants        = $post_grant_sweep['values'];
+	$affected_uids = array_values( array_unique( array_merge( $affected_uids, $post_grant_sweep['affected_uids'] ?? array() ) ) );
+
+	if ( '' !== $token_hash ) {
+		if ( ! wp_mem_sharing_update_invite_index( array(), array( $token_hash ) ) ) {
+			if ( ! empty( $grant_mutation['saved'] ) || ! empty( $post_grant_sweep['saved'] ) ) {
+				$cleanup_affected( $affected_uids );
+			}
+			return new WP_Error(
+				'wp_mem_persist_failed',
+				__( 'Invitation index could not be updated. Refresh and retry.', 'wp-mem' ),
+				array( 'status' => 409 )
+			);
+		}
+	}
+
+	if ( ! empty( $grant_mutation['saved'] ) || ! empty( $post_grant_sweep['saved'] ) ) {
+		$cleanup_affected( $affected_uids );
 	}
 
 	$visible_invites = function_exists( 'wp_mem_resharing_filter_items_for_actor' )
@@ -3585,29 +4540,82 @@ function wp_mem_sharing_rest_create_grant( WP_REST_Request $request ) {
 		return $comment_check;
 	}
 
-	if ( $existing_index >= 0 ) {
-		$grants[ $existing_index ]['level']      = $level;
-		$grants[ $existing_index ]['granted_by'] = $user_id;
-		$grants[ $existing_index ]['granted_at'] = $now;
-	} else {
-		$grants[] = array(
-			'id'         => wp_mem_sharing_generate_id( 'grt' ),
-			'page_id'    => $page_id,
-			'user_id'    => (int) $target_user->ID,
-			'email'      => strtolower( $target_user->user_email ),
-			'level'      => $level,
-			'source'     => 'direct',
-			'invite_id'  => '',
-			'link_id'    => '',
-			'granted_by' => $user_id,
-			'granted_at' => $now,
-			'expires_at' => 0,
-			'revoked_at' => 0,
+	$grant_mutation = wp_mem_sharing_mutate_meta(
+		$page_id,
+		'grants',
+		static function ( array $current_grants ) use ( $page_id, $user_id, $target_user, $level, $now ) {
+			$idx = -1;
+			foreach ( $current_grants as $i => $grant ) {
+				if ( ! is_array( $grant ) || absint( $grant['user_id'] ?? 0 ) !== (int) $target_user->ID || ! empty( $grant['revoked_at'] ) ) {
+					continue;
+				}
+				if (
+					'direct' !== (string) ( $grant['source'] ?? 'direct' )
+					|| '' !== (string) ( $grant['link_id'] ?? '' )
+					|| '' !== (string) ( $grant['invite_id'] ?? '' )
+				) {
+					continue;
+				}
+				$expires_at = absint( $grant['expires_at'] ?? 0 );
+				if ( $expires_at > 0 && $expires_at <= $now ) {
+					continue;
+				}
+				$idx = $i;
+				break;
+			}
+
+			if ( function_exists( 'wp_mem_resharing_authorize_mutation' ) ) {
+				$context = array(
+					'level'          => $level,
+					'target_user_id' => (int) $target_user->ID,
+				);
+				if ( $idx >= 0 ) {
+					$context['record'] = $current_grants[ $idx ];
+				}
+				$auth = wp_mem_resharing_authorize_mutation( $page_id, $user_id, 'create_grant', $context );
+				if ( is_wp_error( $auth ) ) {
+					return $auth;
+				}
+			}
+
+			if ( $idx >= 0 ) {
+				$current_grants[ $idx ]['level']      = $level;
+				$current_grants[ $idx ]['granted_by'] = $user_id;
+				$current_grants[ $idx ]['granted_at'] = $now;
+			} else {
+				$current_grants[] = array(
+					'id'         => wp_mem_sharing_generate_id( 'grt' ),
+					'page_id'    => $page_id,
+					'user_id'    => (int) $target_user->ID,
+					'email'      => strtolower( $target_user->user_email ),
+					'level'      => $level,
+					'source'     => 'direct',
+					'invite_id'  => '',
+					'link_id'    => '',
+					'granted_by' => $user_id,
+					'granted_at' => $now,
+					'expires_at' => 0,
+					'revoked_at' => 0,
+				);
+			}
+
+			return array(
+				'changed' => true,
+				'values'  => $current_grants,
+			);
+		}
+	);
+	if ( is_wp_error( $grant_mutation ) ) {
+		return $grant_mutation;
+	}
+	$grants = $grant_mutation['values'];
+	if ( ! wp_mem_sharing_reconcile_user_shared_index( $target_user->ID, $page_id ) ) {
+		return new WP_Error(
+			'wp_mem_persist_failed',
+			__( 'Shared pages index could not be updated. Refresh and retry.', 'wp-mem' ),
+			array( 'status' => 409 )
 		);
 	}
-
-	wp_mem_sharing_save_grants( $page_id, $grants );
-	wp_mem_sharing_update_user_shared_index( $target_user->ID, $page_id, true );
 
 	if ( ! wp_mem_sharing_can( $page_id, 'edit', $target_user->ID ) ) {
 		wp_mem_sharing_remove_presence( $page_id, $target_user->ID );
@@ -3693,10 +4701,60 @@ function wp_mem_sharing_rest_update_grant( WP_REST_Request $request ) {
 		return $comment_check;
 	}
 
-	$grants[ $found_index ]['level'] = $level;
-	$target_uid                      = absint( $grants[ $found_index ]['user_id'] ?? 0 );
-
-	wp_mem_sharing_save_grants( $page_id, $grants );
+	$grant_mutation = wp_mem_sharing_mutate_meta(
+		$page_id,
+		'grants',
+		static function ( array $current_grants ) use ( $page_id, $user_id, $grant_id, $level, $now ) {
+			$idx = -1;
+			foreach ( $current_grants as $i => $grant ) {
+				if ( ! is_array( $grant ) || (string) ( $grant['id'] ?? '' ) !== $grant_id || ! empty( $grant['revoked_at'] ) ) {
+					continue;
+				}
+				$expires_at = absint( $grant['expires_at'] ?? 0 );
+				if ( $expires_at > 0 && $expires_at <= $now ) {
+					continue;
+				}
+				$idx = $i;
+				break;
+			}
+			if ( $idx < 0 ) {
+				return new WP_Error( 'wp_mem_not_found', __( 'Access grant not found.', 'wp-mem' ), array( 'status' => 404 ) );
+			}
+			if ( function_exists( 'wp_mem_resharing_authorize_mutation' ) ) {
+				$auth = wp_mem_resharing_authorize_mutation(
+					$page_id,
+					$user_id,
+					'update_grant',
+					array(
+						'level'  => $level,
+						'record' => $current_grants[ $idx ],
+					)
+				);
+				if ( is_wp_error( $auth ) ) {
+					return $auth;
+				}
+			}
+			$target_uid = absint( $current_grants[ $idx ]['user_id'] ?? 0 );
+			if ( (string) ( $current_grants[ $idx ]['level'] ?? '' ) === $level ) {
+				return array(
+					'changed'    => false,
+					'values'     => $current_grants,
+					'target_uid' => $target_uid,
+				);
+			}
+			$current_grants[ $idx ]['level'] = $level;
+			return array(
+				'changed'    => true,
+				'values'     => $current_grants,
+				'target_uid' => $target_uid,
+			);
+		}
+	);
+	if ( is_wp_error( $grant_mutation ) ) {
+		return $grant_mutation;
+	}
+	$grants     = $grant_mutation['values'];
+	$target_uid = (int) ( $grant_mutation['target_uid'] ?? 0 );
 	if ( $target_uid > 0 && 'edit' !== $level ) {
 		wp_mem_sharing_remove_presence( $page_id, $target_uid );
 	}
@@ -3728,38 +4786,64 @@ function wp_mem_sharing_rest_revoke_grant( WP_REST_Request $request ) {
 		return wp_mem_sharing_forbidden();
 	}
 
-	$grants      = wp_mem_sharing_get_grants( $page_id );
-	$found_index = -1;
+	$grant_mutation = wp_mem_sharing_mutate_meta(
+		$page_id,
+		'grants',
+		static function ( array $current_grants, int $attempt ) use ( $page_id, $user_id, $grant_id ) {
+			$idx         = -1;
+			$already_end = false;
+			$target_uid  = 0;
 
-	foreach ( $grants as $idx => $grant ) {
-		if ( is_array( $grant ) && (string) ( $grant['id'] ?? '' ) === $grant_id && empty( $grant['revoked_at'] ) ) {
-			$found_index = $idx;
-			break;
+			foreach ( $current_grants as $i => $grant ) {
+				if ( ! is_array( $grant ) || (string) ( $grant['id'] ?? '' ) !== $grant_id ) {
+					continue;
+				}
+				if ( empty( $grant['revoked_at'] ) ) {
+					$idx = $i;
+					break;
+				}
+				$already_end = true;
+				$target_uid  = absint( $grant['user_id'] ?? 0 );
+			}
+
+			if ( $idx < 0 ) {
+				if ( $already_end && $attempt > 1 ) {
+					return array(
+						'changed'    => false,
+						'values'     => $current_grants,
+						'target_uid' => $target_uid,
+					);
+				}
+				return new WP_Error( 'wp_mem_not_found', __( 'Access grant not found.', 'wp-mem' ), array( 'status' => 404 ) );
+			}
+
+			if ( function_exists( 'wp_mem_resharing_authorize_mutation' ) ) {
+				$auth = wp_mem_resharing_authorize_mutation( $page_id, $user_id, 'revoke_grant', array( 'record' => $current_grants[ $idx ] ) );
+				if ( is_wp_error( $auth ) ) {
+					return $auth;
+				}
+			}
+
+			$current_grants[ $idx ]['revoked_at'] = time();
+			$target_uid                           = absint( $current_grants[ $idx ]['user_id'] ?? 0 );
+			return array(
+				'changed'    => true,
+				'values'     => $current_grants,
+				'target_uid' => $target_uid,
+			);
 		}
+	);
+	if ( is_wp_error( $grant_mutation ) ) {
+		return $grant_mutation;
 	}
 
-	if ( $found_index < 0 ) {
-		return new WP_Error( 'wp_mem_not_found', __( 'Access grant not found.', 'wp-mem' ), array( 'status' => 404 ) );
-	}
-
-	if ( function_exists( 'wp_mem_resharing_authorize_mutation' ) ) {
-		$auth = wp_mem_resharing_authorize_mutation( $page_id, $user_id, 'revoke_grant', array( 'record' => $grants[ $found_index ] ) );
-		if ( is_wp_error( $auth ) ) {
-			return $auth;
-		}
-	}
-
-	$grants[ $found_index ]['revoked_at'] = time();
-	$target_uid                           = absint( $grants[ $found_index ]['user_id'] ?? 0 );
-
-	wp_mem_sharing_save_grants( $page_id, $grants );
+	$grants     = $grant_mutation['values'];
+	$target_uid = (int) ( $grant_mutation['target_uid'] ?? 0 );
 	if ( $target_uid > 0 ) {
 		if ( ! wp_mem_sharing_can( $page_id, 'edit', $target_uid ) ) {
 			wp_mem_sharing_remove_presence( $page_id, $target_uid );
 		}
-		if ( '' === wp_mem_sharing_active_grant_level( $page_id, $target_uid ) ) {
-			wp_mem_sharing_update_user_shared_index( $target_uid, $page_id, false );
-		}
+		wp_mem_sharing_reconcile_user_shared_index( $target_uid, $page_id );
 	}
 
 	$visible_grants = function_exists( 'wp_mem_resharing_filter_items_for_actor' )
@@ -3837,28 +4921,98 @@ function wp_mem_sharing_redeem_invite_for_user( $raw_token, $page_id, $user_id )
 	$user_email      = wp_mem_guest_normalize_email( $user->user_email );
 
 	if ( 'redeem_existing' === $decision['action'] ) {
+		$invite_id                      = (string) $matched['id'];
+		$prev_invites                   = $invites;
 		$invites[ $idx ]['status']      = 'accepted';
 		$invites[ $idx ]['accepted_by'] = $user_id;
 		$invites[ $idx ]['accepted_at'] = $now;
-		wp_mem_sharing_save_invites( $resolved_page_id, $invites );
+		if ( ! wp_mem_sharing_save_invites( $resolved_page_id, $invites, $prev_invites ) ) {
+			return new WP_Error(
+				'wp_mem_persist_failed',
+				__( 'This invitation changed before it could be accepted. Refresh and retry.', 'wp-mem' ),
+				array( 'status' => 409 )
+			);
+		}
 
-		$grants   = wp_mem_sharing_get_grants( $resolved_page_id );
-		$grants[] = array(
+		$invite_still_accepted = static function () use ( $resolved_page_id, $invite_id, $user_id ) {
+			if ( function_exists( 'wp_cache_delete' ) ) {
+				wp_cache_delete( $resolved_page_id, 'post_meta' );
+			}
+			foreach ( wp_mem_sharing_get_invites( $resolved_page_id ) as $inv ) {
+				if ( ! is_array( $inv ) || (string) ( $inv['id'] ?? '' ) !== $invite_id ) {
+					continue;
+				}
+				return 'accepted' === strtolower( trim( (string) ( $inv['status'] ?? '' ) ) )
+					&& empty( $inv['revoked_at'] )
+					&& absint( $inv['accepted_by'] ?? 0 ) === $user_id;
+			}
+			return false;
+		};
+
+		$new_grant = array(
 			'id'         => wp_mem_sharing_generate_id( 'grt' ),
 			'page_id'    => $resolved_page_id,
 			'user_id'    => $user_id,
 			'email'      => $user_email,
 			'level'      => '' !== $stored_level ? $stored_level : $effective_level,
 			'source'     => 'invite',
-			'invite_id'  => (string) $matched['id'],
+			'invite_id'  => $invite_id,
 			'link_id'    => '',
 			'granted_by' => absint( $matched['invited_by'] ?? 0 ),
 			'granted_at' => $now,
 			'expires_at' => 0,
 			'revoked_at' => 0,
 		);
-		wp_mem_sharing_save_grants( $resolved_page_id, $grants );
-		wp_mem_sharing_update_user_shared_index( $user_id, $resolved_page_id, true );
+		$grant_mutation = wp_mem_sharing_mutate_meta(
+			$resolved_page_id,
+			'grants',
+			static function ( array $current_grants ) use ( $new_grant, $invite_still_accepted ) {
+				// Re-verify the invitation is still accepted (not concurrently revoked)
+				// before appending a grant on every CAS attempt.
+				if ( ! $invite_still_accepted() ) {
+					return new WP_Error(
+						'wp_mem_invite_revoked',
+						__( 'This invitation has been revoked.', 'wp-mem' ),
+						array( 'status' => 403 )
+					);
+				}
+				$current_grants[] = $new_grant;
+				return array(
+					'changed' => true,
+					'values'  => $current_grants,
+				);
+			}
+		);
+		if ( is_wp_error( $grant_mutation ) ) {
+			// Best-effort CAS rollback so a failed grant write does not consume the invite.
+			if ( 'wp_mem_invite_revoked' !== $grant_mutation->get_error_code() ) {
+				wp_mem_sharing_save_invites( $resolved_page_id, $prev_invites, $invites );
+			}
+			return $grant_mutation;
+		}
+
+		// Post-grant barrier: if a concurrent revocation marked the invite revoked
+		// while the grant write was in flight, immediately revoke this grant and fail closed.
+		if ( ! $invite_still_accepted() ) {
+			$cleanup = wp_mem_sharing_revoke_grants_for_sources( $resolved_page_id, 'invite_id', array( $invite_id ), time() );
+			wp_mem_sharing_reconcile_user_shared_index( $user_id, $resolved_page_id );
+			if ( is_wp_error( $cleanup ) ) {
+				return $cleanup;
+			}
+			return new WP_Error(
+				'wp_mem_invite_revoked',
+				__( 'This invitation has been revoked.', 'wp-mem' ),
+				array( 'status' => 403 )
+			);
+		}
+	}
+
+	if ( ! wp_mem_sharing_reconcile_user_shared_index( $user_id, $resolved_page_id ) ) {
+		return new WP_Error(
+			'wp_mem_persist_failed',
+			__( 'Shared pages index could not be updated. Refresh and retry.', 'wp-mem' ),
+			array( 'status' => 409 )
+		);
 	}
 
 	$matrix = wp_mem_sharing_access_matrix( $resolved_page_id, $user_id );
@@ -3939,37 +5093,103 @@ function wp_mem_sharing_rest_redeem( WP_REST_Request $request ) {
 		}
 
 		// Record a link-linked scoped grant tied to this link_id so revoking the link revokes it too.
-		$grants  = wp_mem_sharing_get_grants( $page_id );
-		$exists  = false;
-		$link_id = (string) ( $matched['id'] ?? '' );
-		foreach ( $grants as $grant ) {
-			if (
-				is_array( $grant )
-				&& absint( $grant['user_id'] ?? 0 ) === $user_id
-				&& (string) ( $grant['link_id'] ?? '' ) === $link_id
-				&& empty( $grant['revoked_at'] )
-			) {
-				$exists = true;
-				break;
+		$link_id           = (string) ( $matched['id'] ?? '' );
+		$link_still_active = static function () use ( $page_id, $link_id, $token_hash, $now ) {
+			if ( function_exists( 'wp_cache_delete' ) ) {
+				wp_cache_delete( $page_id, 'post_meta' );
 			}
+			foreach ( wp_mem_sharing_get_links( $page_id ) as $lnk ) {
+				if ( ! is_array( $lnk ) || (string) ( $lnk['id'] ?? '' ) !== $link_id ) {
+					continue;
+				}
+				if ( absint( $lnk['page_id'] ?? 0 ) !== $page_id ) {
+					return false;
+				}
+				$stored = (string) ( $lnk['token_hash'] ?? '' );
+				if ( '' === $stored || ! hash_equals( $stored, $token_hash ) ) {
+					return false;
+				}
+				if ( ! empty( $lnk['revoked_at'] ) ) {
+					return false;
+				}
+				$exp = absint( $lnk['expires_at'] ?? 0 );
+				if ( $exp > 0 && $exp <= $now ) {
+					return false;
+				}
+				return true;
+			}
+			return false;
+		};
+
+		$grant_mutation = wp_mem_sharing_mutate_meta(
+			$page_id,
+			'grants',
+			static function ( array $current_grants ) use ( $page_id, $user_id, $user, $level, $link_id, $matched, $now, $expires_at, $link_still_active ) {
+				// Re-verify the share link is still active before appending a grant
+				// on every CAS attempt so a concurrent link revoke cannot be bypassed.
+				if ( ! $link_still_active() ) {
+					return wp_mem_sharing_forbidden( __( 'This share link has been revoked.', 'wp-mem' ) );
+				}
+				foreach ( $current_grants as $grant ) {
+					if (
+						is_array( $grant )
+						&& absint( $grant['user_id'] ?? 0 ) === $user_id
+						&& (string) ( $grant['link_id'] ?? '' ) === $link_id
+						&& empty( $grant['revoked_at'] )
+					) {
+						return array(
+							'changed' => false,
+							'values'  => $current_grants,
+						);
+					}
+				}
+				$current_grants[] = array(
+					'id'         => wp_mem_sharing_generate_id( 'grt' ),
+					'page_id'    => $page_id,
+					'user_id'    => $user_id,
+					'email'      => strtolower( sanitize_email( (string) $user->user_email ) ),
+					'level'      => $level,
+					'source'     => 'link',
+					'invite_id'  => '',
+					'link_id'    => $link_id,
+					'granted_by' => absint( $matched['created_by'] ?? 0 ),
+					'granted_at' => $now,
+					'expires_at' => $expires_at,
+					'revoked_at' => 0,
+				);
+				return array(
+					'changed' => true,
+					'values'  => $current_grants,
+				);
+			}
+		);
+		if ( is_wp_error( $grant_mutation ) ) {
+			return $grant_mutation;
 		}
-		if ( ! $exists ) {
-			$grants[] = array(
-				'id'         => wp_mem_sharing_generate_id( 'grt' ),
-				'page_id'    => $page_id,
-				'user_id'    => $user_id,
-				'email'      => strtolower( sanitize_email( (string) $user->user_email ) ),
-				'level'      => $level,
-				'source'     => 'link',
-				'invite_id'  => '',
-				'link_id'    => $link_id,
-				'granted_by' => absint( $matched['created_by'] ?? 0 ),
-				'granted_at' => $now,
-				'expires_at' => $expires_at,
-				'revoked_at' => 0,
+
+		// Post-grant barrier: if a concurrent revocation marked the share link revoked
+		// while the grant write was in flight, revoke link grants and fail closed.
+		if ( ! $link_still_active() ) {
+			$cleanup = wp_mem_sharing_revoke_grants_for_sources( $page_id, 'link_id', array( $link_id ), time() );
+			if ( ! wp_mem_sharing_reconcile_user_shared_index( $user_id, $page_id ) ) {
+			return new WP_Error(
+				'wp_mem_persist_failed',
+				__( 'Shared pages index could not be updated. Refresh and retry.', 'wp-mem' ),
+				array( 'status' => 409 )
 			);
-			wp_mem_sharing_save_grants( $page_id, $grants );
-			wp_mem_sharing_update_user_shared_index( $user_id, $page_id, true );
+		}
+			if ( is_wp_error( $cleanup ) ) {
+				return $cleanup;
+			}
+			return wp_mem_sharing_forbidden( __( 'This share link has been revoked.', 'wp-mem' ) );
+		}
+
+		if ( ! wp_mem_sharing_reconcile_user_shared_index( $user_id, $page_id ) ) {
+			return new WP_Error(
+				'wp_mem_persist_failed',
+				__( 'Shared pages index could not be updated. Refresh and retry.', 'wp-mem' ),
+				array( 'status' => 409 )
+			);
 		}
 
 		$effective_level = wp_mem_sharing_effective_grant_level( $page_id, $level );

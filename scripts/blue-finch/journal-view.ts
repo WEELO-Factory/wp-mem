@@ -1,4 +1,5 @@
 import { type Journal, type JournalFinding, type JournalVisit, repo } from './journal.ts';
+import { team } from './models.ts';
 
 const esc = (s: string) => s.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
     .replaceAll('"', '&quot;').replaceAll("'", '&#39;');
@@ -37,7 +38,7 @@ function markdown(data: Journal) {
         'Local operator journal. Times are in Vienna, followed by the team member’s local time. Each note is the person’s own account. A filing status records what happened at the time. Open the issue for current triage.',
         'Open Journal.html in a browser to search all visits, trace handoffs and expand numbered steps. Sensitive findings, credentials, screenshots and typed input are excluded. The service updates these three files automatically.',
     ];
-    for (const p of data.periods) lines.push('**' + (p.id === 1 ? 'Initial trial' : 'Seven-day pilot') + '** · ' + p.started + ' – ' + p.ends);
+    for (const p of data.periods) lines.push('**' + (p.id === 1 ? 'Initial trial' : p.id === 2 ? 'Seven-day pilot' : '90 days at 10×') + '** · ' + p.started + ' – ' + p.ends);
     let date = '';
     for (const v of [...data.visits].reverse()) {
         if (v.vienna.slice(0, 10) !== date) {
@@ -46,6 +47,7 @@ function markdown(data: Journal) {
         }
         lines.push('### ' + v.vienna.slice(11) + ' · ' + v.person + ' · ' + v.state,
             v.local + ' ' + v.zone + ' · ' + v.scheduled + ' · ' + v.steps.length + ' steps · ' + v.write,
+            ...(v.companyLocal ? ['Company time · ' + v.companyLocal + ' ' + v.zone + (v.incoming ? ' · ' + v.incoming : '')] : []),
             '**Goal** — ' + md(v.goal), '**Outcome** — ' + md(result(v)));
         if (v.opened.length) lines.push('**Revisited** — ' + v.opened.map(x => md(x.title)).join(' · '));
         for (const f of v.findings) {
@@ -75,7 +77,8 @@ function card(v: JournalVisit) {
     const safeId = esc(v.id);
     return `<article id="${safeId}" data-actor="${esc(v.actor)}" data-day="${v.vienna.slice(0, 10)}" data-tags="${tags.join(' ')}">
     <div class="by"><b>${esc(v.person)}</b><span>${esc(v.role)}</span><strong>${esc(v.state)}</strong></div>
-    <small>${v.vienna} Vienna · ${v.local} ${v.zone} · ${v.scheduled}</small>
+    <small>${v.vienna} Vienna · ${v.local} ${v.zone} · ${v.scheduled}</small>${v.companyLocal ?
+        '<small>Company time · ' + v.companyLocal + ' ' + v.zone + (v.incoming ? ' · ' + v.incoming : '') + '</small>' : ''}
     <p class="goal">${esc(v.goal)}</p>
     <p>${esc(result(v))}</p>
     <small>${v.write}${v.checked ? ' · Checked ' + v.checked : ''}</small>
@@ -142,7 +145,9 @@ function html(data: Journal) {
     <body><main><header><small>Blue Finch Workshops · Private journal</small><h1>Team activity</h1>
     <p>${stats(data)}</p></header>
     <form id="filters"><input aria-label="Search visits" id="search" type="search" placeholder="Search work, steps or #issue">
-    <select aria-label="Team member" id="actor"><option value="">All people</option><option value="jo">Jo</option><option value="mina">Mina</option><option value="leo">Leo</option><option value="sam">Sam</option></select>
+    <select aria-label="Team member" id="actor"><option value="">All people</option>${Object.entries(team)
+        .filter(([id]) => data.visits.some(v => v.actor === id))
+        .map(([id, p]) => '<option value="' + id + '">' + esc(p.name.split(' ')[0]) + '</option>').join('')}</select>
     <select aria-label="Date in Vienna" id="day"><option value="">All dates</option>${dates.map(d=>'<option>'+d+'</option>').join('')}</select>
     <select aria-label="Visit type" id="kind"><option value="">All activity</option>${Object.entries({
         issue: 'GitHub issues', noissue: 'No GitHub issue', return: 'Revisited work', local: 'Private flags',

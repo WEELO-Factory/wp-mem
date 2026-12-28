@@ -4,11 +4,14 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import { DatabaseSync } from 'node:sqlite';
 import { setTimeout as delay } from 'node:timers/promises';
 import { github } from './github.ts';
-import { checkModel, observer, team, type Model, type Person } from './models.ts';
+import { checkModel, observer, people, team, type Model, type Person } from './models.ts';
 import { runtime } from './runtime.ts';
 import { assetBuild, workspace } from './browser.ts';
 import { enrollment, openProfile } from './profile.ts';
-import { people } from './calendar.ts';
+import { original } from './calendar.ts';
+import { companyDays } from './company.ts';
+import { inspectPilot, pilotWindow } from './budget.ts';
+import { prepareMail } from './mail.ts';
 import { scheduler, type Open } from './scheduler.ts';
 import { visitSchema } from './visit.ts';
 import { home, provision } from './credentials.ts';
@@ -25,10 +28,11 @@ function approvedPublicRepo() {
 }
 const tracker = github(undefined, approvedPublicRepo());
 
-const connect: Open = async (person, beforeWrite) => {
+const connect: Open = async (person, beforeWrite, company) => {
     const { context, page, expected } = await openProfile(person);
     try {
-        const browser = await workspace(page, person, expected, beforeWrite);
+        const mailbox = company ? await prepareMail(page, person, expected, company.delivery) : undefined;
+        const browser = await workspace(page, person, expected, beforeWrite, mailbox);
         return { browser, build: await assetBuild(page), close: () => context.close() };
     } catch (error) {
         await context.close();
@@ -36,10 +40,33 @@ const connect: Open = async (person, beforeWrite) => {
     }
 };
 
-async function doctor() {
+async function probe(company: boolean) {
+    let mailbox: number | undefined;
+    for (const person of company ? people : original) {
+        const { context, page, expected } = await openProfile(person);
+        try {
+            if (company) {
+                const id = await prepareMail(page, person, expected);
+                if (mailbox !== undefined && mailbox !== id) throw Error('Different shared mailboxes');
+                mailbox = id;
+            }
+            const browser = await workspace(page, person, expected, () => { throw Error('Read-only probe'); }, mailbox);
+            const frame = await browser.capture(person, AbortSignal.timeout(20000));
+            if (!frame.png.length) throw Error('No viewport');
+            console.log('OK', person, team[person].zone, await assetBuild(page));
+        } finally { await context.close(); }
+    }
+}
+
+function currentRoster(source: DatabaseSync | string) {
+    const pilot = typeof source === 'string' ? inspectPilot(source) : pilotWindow(source);
+    return pilot?.id === 3 ? people : original;
+}
+
+async function doctor(roster: readonly Person[]) {
     const models = new Set<Model>([...Object.values(team).map(p => p.model), observer]);
     const checks: [string, () => unknown][] = [
-        ['Enrolled accounts', () => people.forEach(enrollment)],
+        ['Enrolled accounts', () => roster.forEach(enrollment)],
         ...Array.from(models, (model): [string, () => unknown] => [model, () => checkModel(model)]),
         ['WEELO-Factory/wp-mem issues and blue-finch label (read)', () => {
             if (!tracker.list().canFile) console.log('Public issue filing off. New reports stay local for review.');
@@ -83,15 +110,23 @@ async function serve(control: ReturnType<typeof scheduler>, publish: ReturnType<
 }
 
 async function main() {
+    const file = join(home, 'observer.sqlite');
     if (command === 'doctor') {
-        if (!await doctor()) process.exitCode = 1;
+        let roster: readonly Person[];
+        try { roster = arg === 'company' ? people : currentRoster(file); }
+        catch {
+            console.error('Cannot safely read the Blue Finch ledger. Check the service and retry doctor.');
+            process.exitCode = 1;
+            return;
+        }
+        if (!await doctor(roster)) process.exitCode = 1;
         return;
     }
     mkdirSync(home, { mode: 0o700, recursive: true });
-    const db = new DatabaseSync(join(home, 'observer.sqlite'));
+    const db = new DatabaseSync(file);
     const worker = runtime(db, tracker, undefined, () => control.enabled());
     const control: ReturnType<typeof scheduler> = scheduler(db, worker, connect);
-    const publish = publisher(db, home, () => people.map(person => enrollment(person).login));
+    const publish = publisher(db, home, () => currentRoster(db).map(person => enrollment(person).login));
     const exportStatus = () => db.prepare('SELECT exported, failed FROM journal_export WHERE id=1').get();
     try {
         if (command === 'serve') return await serve(control, publish);
@@ -109,24 +144,22 @@ async function main() {
         }
         if (command === 'probe') {
             if (control.enabled()) throw Error('Pause before checking profiles');
-            for (const person of people) {
-                const session = await connect(person, () => { throw Error('Read-only probe'); });
-                try {
-                    const frame = await session.browser.capture(person, AbortSignal.timeout(20000));
-                    if (!frame.png.length) throw Error('No viewport');
-                    console.log('OK', person, team[person].zone, session.build);
-                } finally { await session.close(); }
-            }
+            await probe(arg === 'company' || pilotWindow(db)?.id === 3);
             return;
         }
         if (command === 'pause') control.setEnabled(false);
         else if (command === 'report') {
             console.log(JSON.stringify({ ...control.report(), journalExport: exportStatus() }, null, 2));
             return;
-        } else if (command === 'resume' || command === 'pilot' || command === 'week') {
-            if (!await doctor()) { process.exitCode = 1; return; }
+        } else if (command === 'resume' || command === 'pilot' || command === 'week' || command === 'company') {
+            if (!await doctor(command === 'company' ? people : currentRoster(db))) { process.exitCode = 1; return; }
             if (command === 'pilot') control.beginPilot();
             else if (command === 'week') control.beginPilot(7);
+            else if (command === 'company') {
+                if (control.enabled() || pilotWindow(db)?.id !== 2) throw Error('Company campaign unavailable');
+                await probe(true);
+                control.beginPilot(companyDays);
+            }
             else control.setEnabled(true);
         } else if (command === 'release') control.release(arg);
         else if (command === 'once' && people.includes(arg as Person)) {
@@ -138,7 +171,7 @@ async function main() {
             control.retry();
         } else if (command === 'retry') control.retry();
         else if (command !== 'status') {
-            console.error('Usage: blue-finch status | doctor | probe | pilot | week | journal | report | pause | resume | key PROVIDER < file | once PERSON < goal.txt | observe < visit.json | retry | release ID');
+            console.error('Usage: blue-finch status | doctor [company] | probe [company] | pilot | week | company | journal | report | pause | resume | key PROVIDER < file | once PERSON < goal.txt | observe < visit.json | retry | release ID');
             process.exitCode = 2;
             return;
         }

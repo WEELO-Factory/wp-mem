@@ -821,11 +821,14 @@ function wp_mem_mcp_blocks_sanitize_inline_html( string $html ): string {
 		remove_filter( 'safecss_filter_attr_allow_css', $style_allow, PHP_INT_MAX );
 	}
 
-	if ( class_exists( 'WP_HTML_Tag_Processor' ) && function_exists( 'wp_mem_document_sanitize_color_style' ) ) {
+	if ( class_exists( 'WP_HTML_Tag_Processor' ) ) {
 		$processor = new WP_HTML_Tag_Processor( $clean );
 		while ( $processor->next_tag() ) {
+			if ( 'A' === $processor->get_tag() ) {
+				wp_mem_secure_inline_link_rel( $processor );
+			}
 			$raw_style = $processor->get_attribute( 'style' );
-			if ( null === $raw_style ) {
+			if ( null === $raw_style || ! function_exists( 'wp_mem_document_sanitize_color_style' ) ) {
 				continue;
 			}
 			$safe_css = is_string( $raw_style ) ? wp_mem_document_sanitize_color_style( $raw_style ) : '';
