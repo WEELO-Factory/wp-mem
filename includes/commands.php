@@ -426,6 +426,83 @@ function wp_mem_commands_safe_title( $post ) {
 }
 
 /**
+ * Recursively resolve core/button blocks for the current viewer so restricted standalone
+ * button targets never leak labels into plain-text search or capture snippets.
+ *
+ * @param array<int, array<string, mixed>> $blocks Parsed blocks.
+ * @return array<int, array<string, mixed>>
+ */
+function wp_mem_commands_mask_button_blocks( array $blocks ) {
+	$out = array();
+	foreach ( $blocks as $block ) {
+		if ( ! is_array( $block ) ) {
+			continue;
+		}
+		if ( 'core/button' === ( $block['blockName'] ?? '' ) && function_exists( 'wp_mem_feature_25_render_button' ) ) {
+			$html     = (string) ( $block['innerHTML'] ?? '' );
+			$resolved = wp_mem_feature_25_render_button( $html, $block );
+			if ( '' === trim( (string) $resolved ) ) {
+				continue;
+			}
+			$block['innerHTML']    = (string) $resolved;
+			$block['innerContent'] = array( (string) $resolved );
+		} elseif ( ! empty( $block['innerBlocks'] ) && is_array( $block['innerBlocks'] ) ) {
+			$before               = count( $block['innerBlocks'] );
+			$block['innerBlocks'] = wp_mem_commands_mask_button_blocks( $block['innerBlocks'] );
+			if ( count( $block['innerBlocks'] ) !== $before && isset( $block['innerContent'] ) && is_array( $block['innerContent'] ) ) {
+				$keep    = count( $block['innerBlocks'] );
+				$seen    = 0;
+				$rebuilt = array();
+				foreach ( $block['innerContent'] as $chunk ) {
+					if ( null === $chunk ) {
+						if ( $seen < $keep ) {
+							$rebuilt[] = null;
+							++$seen;
+						}
+					} else {
+						$rebuilt[] = $chunk;
+					}
+				}
+				$block['innerContent'] = $rebuilt;
+			}
+		}
+		$out[] = $block;
+	}
+	return $out;
+}
+
+/**
+ * Convert viewer-filtered post body HTML into viewer-safe plain text for search matching
+ * and snippets, masking inaccessible inline mentions, private links, and standalone buttons.
+ *
+ * @param string $raw_body Viewer-filtered block HTML.
+ * @return string
+ */
+function wp_mem_commands_viewer_plain_body( $raw_body ) {
+	$body = (string) $raw_body;
+	if ( '' === trim( $body ) ) {
+		return '';
+	}
+
+	if ( false !== strpos( $body, 'wp-block-button__link' )
+		&& function_exists( 'parse_blocks' )
+		&& function_exists( 'serialize_blocks' )
+		&& function_exists( 'wp_mem_feature_25_render_button' ) ) {
+		$body = serialize_blocks( wp_mem_commands_mask_button_blocks( parse_blocks( $body ) ) );
+	}
+
+	if ( function_exists( 'wp_mem_mentions_render_resolved_html' ) ) {
+		$body = (string) wp_mem_mentions_render_resolved_html( $body );
+	}
+
+	if ( function_exists( 'wp_mem_feature_24_resolve_inline_links_html' ) ) {
+		$body = (string) wp_mem_feature_24_resolve_inline_links_html( $body );
+	}
+
+	return wp_mem_commands_plain_text( $body );
+}
+
+/**
  * Strip shortcodes, block comments, and HTML to plain normalized text.
  *
  * @param string $html Raw post or comment content.
@@ -1104,7 +1181,7 @@ function wp_mem_commands_rest_search( WP_REST_Request $request ) {
 		$raw_body   = function_exists( 'wp_mem_permissions_filter_blocks_for_viewer' )
 			? wp_mem_permissions_filter_blocks_for_viewer( (string) $post->post_content )
 			: (string) $post->post_content;
-		$plain_body = wp_mem_commands_plain_text( $raw_body );
+		$plain_body = wp_mem_commands_viewer_plain_body( $raw_body );
 
 		if ( $is_record ) {
 			if ( ! isset( $db_cache[ $db_id ] ) ) {
@@ -2798,7 +2875,7 @@ function wp_mem_commands_rest_capture_matches( WP_REST_Request $request ) {
 		$raw_body   = function_exists( 'wp_mem_permissions_filter_blocks_for_viewer' )
 			? wp_mem_permissions_filter_blocks_for_viewer( (string) $post->post_content )
 			: (string) $post->post_content;
-		$plain_body = wp_mem_commands_plain_text( $raw_body );
+		$plain_body = wp_mem_commands_viewer_plain_body( $raw_body );
 
 		$db_title    = '';
 		$context     = '';
@@ -3231,7 +3308,7 @@ function wp_mem_commands_rest_capture( WP_REST_Request $request ) {
 					'status'          => 409,
 					'currentVersion'  => $current_version,
 					'latestTitle'     => wp_mem_commands_safe_title( $target_post ),
-					'latestSnippet'   => wp_mem_commands_make_snippet( wp_mem_commands_plain_text( $latest_body ) ),
+					'latestSnippet'   => wp_mem_commands_make_snippet( wp_mem_commands_viewer_plain_body( $latest_body ) ),
 					'latestUpdatedAt' => $latest_dates['iso'],
 				)
 			);

@@ -1413,6 +1413,55 @@ test('#24 enforces workspace read checks, wider-audience label/path protection, 
     const deniedBacklinks = await restFetchAsCurrentUser(readerPage, `/wp-mem/v1/pages/${privateTargetId}/backlinks`);
     expect(deniedBacklinks.status).toBe(403);
 
+    // #544: context=edit on /wp-mem/v1/document/{id} still masks private links for unauthorized readers.
+    const ctxEditDoc = await restFetchAsCurrentUser(readerPage, `/wp-mem/v1/document/${publicSourceId}?context=edit`);
+    expect(ctxEditDoc.status).toBe(200);
+    expect(ctxEditDoc.body.html).toContain('Restricted page');
+    expect(ctxEditDoc.body.html).not.toContain('Guard491 Secret Budget');
+
+    // #548: Private post targets are included in link-targets for editors, masked for readers,
+    // and enforce backlink permissions.
+    const privatePost548 = await site.api('POST', '/wp/v2/posts', {
+        title: 'Guard548 Private Post',
+        content: paragraphBlock('Private post details.'),
+        status: 'private',
+    });
+    const postSource548Id = await site.createPage(
+        'Guard548 Internal Source',
+        paragraphBlock(
+            `See <a href="${privatePost548.link}" data-type="post" data-id="${privatePost548.id}">Guard548 Private Post</a> and <a href="${privatePost548.link}">post prose 548</a>.`
+        ),
+        { status: 'private', meta: { _wp_mem_audience: 'internal' } }
+    );
+    const edPostLookup = await restFetchAsCurrentUser(editorPage, '/wp-mem/v1/link-targets?search=Guard548&subtype=post');
+    expect(edPostLookup.status).toBe(200);
+    expect(
+        edPostLookup.body.pages.some(
+            (p) => p.id === privatePost548.id && p.subtype === 'post' && p.url.includes(`p=${privatePost548.id}`)
+        )
+    ).toBe(true);
+    const rdPostLookup = await restFetchAsCurrentUser(readerPage, '/wp-mem/v1/link-targets?search=Guard548&subtype=post');
+    expect(rdPostLookup.status).toBe(200);
+    expect(rdPostLookup.body.pages.map((p) => p.id)).not.toContain(privatePost548.id);
+
+    await site.open(editorPage, `read/${postSource548Id}`);
+    await expect(editorPage.locator('.wm-doc-body').getByRole('link', { name: 'Guard548 Private Post' })).toBeVisible();
+    const edPostBacklinks = await restFetchAsCurrentUser(editorPage, `/wp-mem/v1/pages/${privatePost548.id}/backlinks`);
+    expect(edPostBacklinks.status).toBe(200);
+    expect(edPostBacklinks.body.backlinks.map((b) => b.id)).toContain(postSource548Id);
+
+    await site.open(readerPage, `read/${postSource548Id}`);
+    await expect(readerPage.locator('.wm-doc-body')).toContainText('Restricted page');
+    await expect(readerPage.locator('.wm-doc-body')).not.toContainText('Guard548 Private Post');
+    await expect(readerPage.locator('.wm-doc-body')).toContainText('post prose 548');
+    await expect(readerPage.locator('.wm-doc-body').getByRole('link', { name: 'post prose 548' })).toHaveCount(0);
+    const rdPostCtxEdit = await restFetchAsCurrentUser(readerPage, `/wp-mem/v1/document/${postSource548Id}?context=edit`);
+    expect(rdPostCtxEdit.status).toBe(200);
+    expect(rdPostCtxEdit.body.html).not.toContain('Guard548 Private Post');
+    const rdPostBacklinks = await restFetchAsCurrentUser(readerPage, `/wp-mem/v1/pages/${privatePost548.id}/backlinks`);
+    expect(rdPostBacklinks.status).toBe(403);
+    await site.open(readerPage, `read/${publicSourceId}`);
+
     // Reader clicks the Internal link and sees Guard491 Public Hub in Backlinks and Related pages.
     await readerBody.getByRole('link', { name: 'Guard491 Internal' }).click();
     await expect(readerPage.locator('#wm-content h1')).toHaveText('Guard491 Internal');
