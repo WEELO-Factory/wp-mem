@@ -1,6 +1,6 @@
 # wp-mem · Notion parity
 
-[wp-mem 0.0.18](https://github.com/WEELO-Factory/wp-mem/tree/79f28fc08cf7f86b83040c5a98914d3deb3e7993) · 2026-12-28 09:00 UTC · [Refresh runs](https://github.com/WEELO-Factory/wp-mem/actions/workflows/parity.yml) · [History](https://github.com/WEELO-Factory/wp-mem/commits/parity/) · [Download interactive dashboard](https://github.com/WEELO-Factory/wp-mem/raw/refs/heads/parity/index.html)
+[wp-mem 0.0.18](https://github.com/WEELO-Factory/wp-mem/tree/1b877b4e9e7c7cea4e5873f065a76ca160a0a96d) · 2026-12-28 09:09 UTC · [Refresh runs](https://github.com/WEELO-Factory/wp-mem/actions/workflows/parity.yml) · [History](https://github.com/WEELO-Factory/wp-mem/commits/parity/) · [Download interactive dashboard](https://github.com/WEELO-Factory/wp-mem/raw/refs/heads/parity/index.html)
 
 **88 of 326 verified** · 89 features tracked · 97 issues completed · 279/279 QA checks confirmed
 
@@ -16,7 +16,7 @@
 
 Launch combines must-haves and launch settings. It overlaps the other groups. **88/88 launch features verified.** [Browse launch settings](#launch-queue) · [Must-haves](#must-have--73) · [Full catalog](https://github.com/WEELO-Factory/wp-mem/blob/main/FEATURES.md)
 
-**Test run** · 830 passed · 0 failed · 1 skipped. Of those, 732 passing tests link directly to catalog issues. [See the tests](https://github.com/WEELO-Factory/wp-mem/tree/79f28fc08cf7f86b83040c5a98914d3deb3e7993/tests)
+**Test run** · 831 passed · 0 failed · 1 skipped. Of those, 733 passing tests link directly to catalog issues. [See the tests](https://github.com/WEELO-Factory/wp-mem/tree/1b877b4e9e7c7cea4e5873f065a76ca160a0a96d/tests)
 
 A completed issue needs a passing test, completed QA checklist and `parity:verified` sign-off to count as verified. A failed linked test or `parity:gap` flags a gap. WP core shows the original WordPress 7.2 assessment. [How to update a feature](https://github.com/WEELO-Factory/wp-mem/blob/main/DEVELOPMENT.md#update-parity)
 
@@ -114,7 +114,7 @@ Every launch feature has an issue.
 | [141](https://www.notion.com/product/all-features#feature-2DRdxXVSe0kGt61xW9Hrkc) | Invite an outside collaborator to one page | Verified | [No](https://wordpress.org/documentation/article/roles-and-capabilities/) | 8/8 | 3/3 | [#60](https://github.com/WEELO-Factory/wp-mem/issues/60) |
 | [165](https://www.notion.com/product/all-features#feature-1c2yEA3CEhHfOYmLyk1aaV) | Edit the same page together in real time | Verified | [No](https://github.com/WordPress/WordPress/blob/7.2/wp-includes/js/dist/editor.js#L7249-L7267) | 12/12 | 3/3 | [#61](https://github.com/WEELO-Factory/wp-mem/issues/61) |
 | [228](https://www.notion.com/product/all-features#feature-7CLySdZfPFqFDgmv4ZRNcg) | Show other editors’ presence on the page | Verified | [Partial](https://developer.wordpress.org/reference/functions/wp_check_post_lock/) | 14/14 | 2/2 | [#62](https://github.com/WEELO-Factory/wp-mem/issues/62) |
-| [064](https://www.notion.com/product/all-features#feature-83um99e5JZpZDPpxyqmWv) | Discuss a page in comments | Verified | [Yes](https://wordpress.org/documentation/article/comments-in-wordpress/) | 9/9 | 3/3 | [#63](https://github.com/WEELO-Factory/wp-mem/issues/63) |
+| [064](https://www.notion.com/product/all-features#feature-83um99e5JZpZDPpxyqmWv) | Discuss a page in comments | Verified | [Yes](https://wordpress.org/documentation/article/comments-in-wordpress/) | 10/10 | 3/3 | [#63](https://github.com/WEELO-Factory/wp-mem/issues/63) |
 | [150](https://www.notion.com/product/all-features#feature-13BleDBSnHSwrBtN9QEFlB) | Attach comments to selected text | Verified | [Yes](https://wordpress.org/documentation/article/notes/) | 16/16 | 3/3 | [#64](https://github.com/WEELO-Factory/wp-mem/issues/64) |
 | [063](https://www.notion.com/product/all-features#feature-6gos27LV5Y2BOn6Nk04fFz) | Resolve and reopen discussion threads | Verified | [Yes](https://wordpress.org/documentation/article/notes/) | 9/9 | 3/3 | [#65](https://github.com/WEELO-Factory/wp-mem/issues/65) |
 | [183](https://www.notion.com/product/all-features#feature-61HS2yDhqHIKWewlCmvRWu) | Mention people, pages and dates in text | Verified | [Partial](https://wordpress.org/documentation/article/notes/) | 13/13 | 2/2 | [#66](https://github.com/WEELO-Factory/wp-mem/issues/66) |
