@@ -62,6 +62,9 @@ function wp_mem_bootstrap_load() {
 	}
 	$loaded = true;
 
+	require_once WP_MEM_DIR . 'includes/locks.php';
+	require_once WP_MEM_DIR . 'includes/meta-cas.php';
+
 	$patterns = array(
 		WP_MEM_DIR . 'includes/*.php',
 		WP_MEM_DIR . 'includes/features/*.php',

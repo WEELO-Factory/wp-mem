@@ -1013,3 +1013,31 @@ test('#602 forbids duplicate is_outside_webroot, neutralize_csv_cell, and trigge
 		`Expected triggerFileDownload to be defined only in src/admin/download.mjs, found in: ${downloadDefs.join(', ') || 'nowhere'}`
 	);
 });
+
+test('#600 forbids duplicate wp_options lock implementations outside the canonical lock layer', () => {
+	const allowedInsertIgnore = new Set(['includes/locks.php', 'includes/wiki-expiry.php']);
+	const allowedAcquireLock = new Set(['includes/locks.php']);
+	const phpFiles = [
+		join(REPO_ROOT, 'wp-mem.php'),
+		...listPhpFiles(join(REPO_ROOT, 'includes')),
+	];
+	const insertIgnore = /INSERT\s+IGNORE\s+INTO.*options/i;
+	const acquireLock = /function\s+\w*acquire\w*lock\w*\s*\(/i;
+	const violations = [];
+
+	for (const file of phpFiles) {
+		const relPath = relative(REPO_ROOT, file).replaceAll('\\', '/');
+		const content = readFileSync(file, 'utf8');
+		if (insertIgnore.test(content) && !allowedInsertIgnore.has(relPath)) {
+			violations.push(`${relPath} issues INSERT IGNORE INTO ... options`);
+		}
+		if (acquireLock.test(content) && !allowedAcquireLock.has(relPath)) {
+			violations.push(`${relPath} defines *_acquire_*lock*`);
+		}
+	}
+
+	assert.deepEqual(violations, []);
+	assert.match(readFileSync(join(REPO_ROOT, 'includes/locks.php'), 'utf8'), insertIgnore);
+	assert.match(readFileSync(join(REPO_ROOT, 'wp-mem.php'), 'utf8'), /includes\/locks\.php/);
+	assert.match(readFileSync(join(REPO_ROOT, 'wp-mem.php'), 'utf8'), /includes\/meta-cas\.php/);
+});

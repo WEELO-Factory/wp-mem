@@ -1333,12 +1333,6 @@ parameters:
 			path: includes/sharing-live.php
 
 		-
-			message: '#^Ternary operator condition is always false\.$#'
-			identifier: ternary.alwaysFalse
-			count: 1
-			path: includes/sharing-live.php
-
-		-
 			message: '#^Anonymous function has an unused use \$post_id\.$#'
 			identifier: closure.unusedUse
 			count: 1
