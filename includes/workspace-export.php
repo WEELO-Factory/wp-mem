@@ -3142,7 +3142,7 @@ function wp_mem_workspace_export_rest_delete( WP_REST_Request $request ) {
 	$staged    = wp_mem_workspace_export_load_staged( $export_id );
 	if ( is_wp_error( $staged ) ) {
 		$code = $staged->get_error_code();
-		if ( 'wp_mem_export_not_found' === $code || 'wp_mem_export_temp_public' === $code ) {
+		if ( 'wp_mem_forbidden' !== $code ) {
 			$legacy_deleted = wp_mem_workspace_export_delete_legacy_owned( $export_id );
 			if ( is_wp_error( $legacy_deleted ) ) {
 				return $legacy_deleted;
