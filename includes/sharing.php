@@ -691,7 +691,7 @@ function wp_mem_sharing_parse_enable_comments( WP_REST_Request $request ) {
 
 /**
  * Update only a document's WordPress comment_status without refiltering its
- * untouched stored content, title, or excerpt through KSES (#579).
+ * untouched stored content, title, or excerpt through KSES.
  *
  * Keeps all WordPress KSES filters registered throughout the request so any
  * unrelated or nested post saves still run normal sanitization. Preserves the
