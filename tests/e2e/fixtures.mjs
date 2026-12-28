@@ -94,7 +94,8 @@ export async function saveEditor(page) {
     await expect(confirmation.first()).toBeVisible();
 }
 
-async function serve(_fixtures, use, info) {
+// biome-ignore lint/correctness/noEmptyPattern: Playwright fixture functions must use object destructuring even when no fixtures are needed
+async function serve({}, use, info) {
     const root = process.env.WP_MEM_E2E_ROOT;
     const state = mkdtempSync(join(root, 'test-'));
     copyFileSync(join(root, 'site.sqlite'), join(state, 'site.sqlite'));
