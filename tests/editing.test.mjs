@@ -1305,7 +1305,7 @@ check(
 );
 
 // #5 – Regression #549: checklist editor never assigns unsanitized HTML to active-document innerHTML
-function loadFeature5Script({ withInertDoc = true, withWpDom = true, withHelpers = true } = {}) {
+function loadFeature5Script({ withInertDoc = true, withWpDom = true, withHelpers = true, inertChildren = [] } = {}) {
     const source = readFileSync(new URL('../assets/features/5.js', import.meta.url), 'utf8');
     const helpersSource = readFileSync(new URL('../assets/admin/helpers.js', import.meta.url), 'utf8');
     const activeInnerHtmlWrites = [];
@@ -1320,7 +1320,7 @@ function loadFeature5Script({ withInertDoc = true, withWpDom = true, withHelpers
             nodeType: 1,
             tagName: tag.toUpperCase(),
             attributes: [],
-            childNodes: [],
+            childNodes: inertChildren,
             children: [],
             parentNode: null,
             firstChild: null,
@@ -1551,6 +1551,31 @@ test('#5 checklist editor aligns link validation with canonical URL policy via w
             false,
             `Expected checklist URL policy to reject ${rejected}`,
         );
+    }
+});
+
+test('#5 checklist conversion protects new tabs even when a link already has rel tokens (#549)', () => {
+    for (const [target, rel, expected] of [
+        ['_blank', 'opener', 'noopener noreferrer'],
+        ['_blank', 'nofollow', 'nofollow noopener noreferrer'],
+        ['_BLANK', 'ugc OpEnEr\tNOOPENER noreferrer noopener', 'ugc noopener noreferrer'],
+        ['_blank', 'noopener noreferrer', 'noopener noreferrer'],
+        ['_self', 'nofollow', 'nofollow'],
+    ]) {
+        const attrs = { href: '/guide', rel, target };
+        const link = {
+            nodeType: 1,
+            tagName: 'A',
+            attributes: Object.entries(attrs).map(([name, value]) => ({ name, value })),
+            setAttribute(name, value) { attrs[name] = value; },
+            removeAttribute(name) { delete attrs[name]; },
+        };
+        const { registeredBlocks } = loadFeature5Script({ inertChildren: [link] });
+        const fromParagraph = registeredBlocks['wp-mem/checklist'].transforms.from.find(
+            (entry) => entry.blocks?.includes('core/paragraph')
+        );
+        fromParagraph.transform({ content: `<a href="/guide" rel="${rel}" target="${target}">Guide</a>` });
+        assert.deepEqual(attrs, { href: '/guide', target: target.toLowerCase(), rel: expected });
     }
 });
 

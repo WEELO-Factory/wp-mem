@@ -204,7 +204,7 @@ mcp_assert(
 // Simulate an unfiltered_html editor saving raw checklist markup directly to post_content.
 $p5_raw = $blocks_make_page(
 	'Checklist Raw Unfiltered #549',
-	'<!-- wp:wp-mem/checklist {"items":[{"id":"r1","text":"<img src=x onerror=\"synthetic\">Audit <strong>permissions</strong>, <em>italic</em>, <code>wp eval</code>, <s>old</s>, <mark style=\"background-color:#ffe082;position:fixed\" class=\"has-inline-color\">hi</mark>, <a href=\"https://docs.example.com/audit\" onclick=\"synthetic\">Guide</a>, and <a href=\"docs/setup\">Setup</a>","checked":false},{"id":"r2","text":"<script>synthetic()</script><a href=\"javascript:void(0)\">Fallback</a>","checked":false}]} /-->'
+	'<!-- wp:wp-mem/checklist {"items":[{"id":"r1","text":"<img src=x onerror=\"synthetic\">Audit <strong>permissions</strong>, <em>italic</em>, <code>wp eval</code>, <s>old</s>, <mark style=\"background-color:#ffe082;position:fixed\" class=\"has-inline-color\">hi</mark>, <a href=\"https://docs.example.com/audit\" target=\"_BLANK\" rel=\"ugc OpEnEr noopener\" onclick=\"synthetic\">Guide</a>, and <a href=\"docs/setup\">Setup</a>","checked":false},{"id":"r2","text":"<script>synthetic()</script><a href=\"javascript:void(0)\">Fallback</a>","checked":false}]} /-->'
 );
 $r549       = mcp_call( 'get-document-blocks', array( 'pageId' => $p5_raw ) );
 $r549_item1 = $r549['blocks'][0]['attrs']['items'][0] ?? array();
@@ -230,10 +230,18 @@ mcp_assert(
 	'#549 get-document-blocks preserves supported inline formatting on raw checklist items'
 );
 mcp_assert(
+	str_contains( $r1_html, 'rel="ugc noopener noreferrer"' ),
+	'#549 get-document-blocks secures new tabs while preserving unrelated link tokens'
+);
+mcp_assert(
 	false === stripos( $r2_html, '<script' ) && false === stripos( $r2_html, 'javascript:' ),
 	'#549 get-document-blocks strips script tags and javascript: URLs from raw checklist items'
 );
 
+mcp_assert(
+	str_contains( do_blocks( get_post_field( 'post_content', $p5_raw, 'raw' ) ), 'rel="ugc noopener noreferrer"' ),
+	'#549 native checklist rendering protects links before workspace filtering'
+);
 $rendered549 = wp_mem_document_render_content( get_post( $p5_raw ) );
 mcp_assert(
 	false === stripos( $rendered549, '<img' )
@@ -259,6 +267,7 @@ $tog549 = mcp_call(
 );
 mcp_assert(
 	true === ( $tog549['checked'] ?? false )
+		&& str_contains( (string) ( $tog549['items'][0]['html'] ?? '' ), 'rel="ugc noopener noreferrer"' )
 		&& false === stripos( (string) ( $tog549['items'][0]['html'] ?? '' ), '<img' ),
 	'#549 set-checklist-item persists toggle and returns sanitized item HTML'
 );

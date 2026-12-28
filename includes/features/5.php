@@ -386,6 +386,13 @@ function wp_mem_feature_5_render_checklist( $attributes, $content = '', $block =
 	};
 
 	$list_markup = $render_nodes( $tree );
+	if ( false !== stripos( $list_markup, '<a' ) ) {
+		$links = new WP_HTML_Tag_Processor( $list_markup );
+		while ( $links->next_tag( 'A' ) ) {
+			wp_mem_secure_inline_link_rel( $links );
+		}
+		$list_markup = $links->get_updated_html();
+	}
 
 	return sprintf(
 		'<div %1$s><ul class="wp-mem-checklist__list" role="list">%2$s</ul><p class="wp-mem-sr-only" aria-live="polite" data-wp-mem-status></p></div>',

@@ -201,7 +201,7 @@
             var attrs = Array.prototype.slice.call(node.attributes || []);
             var hasValidHref = false;
             var linkTarget = '';
-            var hasRel = false;
+            var linkRel = '';
             for (var j = 0; j < attrs.length; j += 1) {
                 var attrName = String(attrs[j].name || '').toLowerCase();
                 var attrVal = String(attrs[j].value || '');
@@ -215,16 +215,20 @@
                         }
                         continue;
                     }
-                    if (attrName === 'title' || attrName === 'rel') {
-                        if (attrName === 'rel' && attrVal.trim()) {
-                            hasRel = true;
-                        }
+                    if (attrName === 'title') {
                         continue;
                     }
-                    if (attrName === 'target' && ALLOWED_LINK_TARGETS[attrVal.trim()]) {
-                        linkTarget = attrVal.trim();
-                        node.setAttribute('target', linkTarget);
+                    if (attrName === 'rel') {
+                        linkRel = attrVal;
                         continue;
+                    }
+                    if (attrName === 'target') {
+                        var target = attrVal.trim().toLowerCase();
+                        if (Object.prototype.hasOwnProperty.call(ALLOWED_LINK_TARGETS, target)) {
+                            linkTarget = target;
+                            node.setAttribute('target', linkTarget);
+                            continue;
+                        }
                     }
                     if (attrName === 'data-type' && /^[a-zA-Z0-9_-]{1,64}$/.test(attrVal.trim())) {
                         continue;
@@ -269,8 +273,22 @@
             if (tag === 'A') {
                 if (!hasValidHref) {
                     unwrapInertElement(node);
-                } else if (linkTarget === '_blank' && !hasRel) {
-                    node.setAttribute('rel', 'noopener noreferrer');
+                    continue;
+                }
+                // Normalize after reading both attributes, regardless of their order.
+                var relTokens = linkRel.split(/\s+/).filter(function (token) {
+                    if (!token || /^opener$/i.test(token)) {
+                        return false;
+                    }
+                    return linkTarget !== '_blank' || !/^(noopener|noreferrer)$/i.test(token);
+                });
+                if (linkTarget === '_blank') {
+                    relTokens.push('noopener', 'noreferrer');
+                }
+                if (relTokens.length) {
+                    node.setAttribute('rel', relTokens.join(' '));
+                } else {
+                    node.removeAttribute('rel');
                 }
             }
         }

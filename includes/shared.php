@@ -651,6 +651,41 @@ if ( ! function_exists( 'wp_mem_is_safe_url' ) ) {
 	}
 }
 
+if ( ! function_exists( 'wp_mem_secure_inline_link_rel' ) ) {
+	/**
+	 * Protect new tabs without losing link annotations such as nofollow and ugc.
+	 * KSES allows the rel attribute but does not check its tokens against target.
+	 *
+	 * @param WP_HTML_Tag_Processor $tag Processor positioned at an anchor.
+	 */
+	function wp_mem_secure_inline_link_rel( WP_HTML_Tag_Processor $tag ): void {
+		$blank = '_blank' === strtolower( trim( (string) $tag->get_attribute( 'target' ) ) );
+		$rel   = $tag->get_attribute( 'rel' );
+		if ( ! $blank && ! is_string( $rel ) ) {
+			return;
+		}
+
+		$tokens = preg_split( '/\s+/', is_string( $rel ) ? $rel : '', -1, PREG_SPLIT_NO_EMPTY );
+		$keep   = array();
+		foreach ( $tokens as $token ) {
+			$key = strtolower( $token );
+			if ( 'opener' === $key || ( $blank && in_array( $key, array( 'noopener', 'noreferrer' ), true ) ) ) {
+				continue;
+			}
+			$keep[] = $token;
+		}
+		if ( $blank ) {
+			$keep[] = 'noopener';
+			$keep[] = 'noreferrer';
+		}
+		if ( $keep ) {
+			$tag->set_attribute( 'rel', implode( ' ', $keep ) );
+		} else {
+			$tag->remove_attribute( 'rel' );
+		}
+	}
+}
+
 if ( ! function_exists( 'wp_mem_extract_srcset_urls' ) ) {
 	/**
 	 * Extract candidate URLs from an HTML `srcset` attribute following the WHATWG HTML
