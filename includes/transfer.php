@@ -1534,7 +1534,7 @@ function wp_mem_transfer_extract_markdown_targets( $markdown, $allow_links = tru
 
 	while ( $i < $total ) {
 		$trimmed = trim( $lines[ $i ] );
-		if ( preg_match( '/^```/', $trimmed ) ) {
+		if ( $allow_links && preg_match( '/^```/', $trimmed ) ) {
 			$i++;
 			while ( $i < $total && ! preg_match( '/^```\s*$/', trim( $lines[ $i ] ) ) ) {
 				$i++;
