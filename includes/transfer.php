@@ -625,31 +625,139 @@ function wp_mem_transfer_clean_title( $name ) {
 }
 
 /**
- * Sanitize a link or image URL, permitting only safe schemes or relative paths.
+ * Sanitize a link or image URL, permitting only safe schemes or same-origin relative paths (#551).
  *
- * @param string $url Raw URL.
+ * Rejects protocol-relative URLs (`//...`), backslash-authority forms (`/\...`, `\/...`,
+ * `\\...`, `\...`), ASCII control characters, entity-obfuscated prefixes, and malformed
+ * or disallowed schemes.
+ *
+ * @param string $url          Raw URL.
+ * @param bool   $allow_mailto Whether to allow mailto: URLs (true for links, false for images).
  * @return string Safe URL or empty string.
  */
-function wp_mem_transfer_sanitize_link_url( $url ) {
+function wp_mem_transfer_sanitize_link_url( $url, $allow_mailto = true ) {
 	$url = trim( (string) $url );
 	if ( '' === $url ) {
 		return '';
 	}
 
-	if ( 0 === strpos( $url, '#' ) || 0 === strpos( $url, '/' ) ) {
+	if ( 1 === preg_match( '/[\x00-\x1F\x7F]/', $url ) ) {
+		return '';
+	}
+
+	if ( '\\' === $url[0] || 1 === preg_match( '#^[/\\\\][/\\\\]#', $url ) ) {
+		return '';
+	}
+
+	$decoded_probe = preg_replace( '/\s+/', '', html_entity_decode( $url, ENT_QUOTES | ENT_HTML5, 'UTF-8' ) );
+	if ( is_string( $decoded_probe ) && '' !== $decoded_probe ) {
+		if ( '\\' === $decoded_probe[0] || 1 === preg_match( '#^[/\\\\][/\\\\]#', $decoded_probe ) ) {
+			return '';
+		}
+		if ( 1 === preg_match( '/^(?:javascript|data|vbscript|file):/i', $decoded_probe ) ) {
+			return '';
+		}
+	}
+
+	if ( '#' === $url[0] || '?' === $url[0] || '/' === $url[0] ) {
 		return esc_url( $url );
 	}
 
 	$scheme = wp_parse_url( $url, PHP_URL_SCHEME );
 	if ( null === $scheme || '' === $scheme ) {
+		if ( 1 === preg_match( '#^[^/?\#]*:#', $url ) ) {
+			return '';
+		}
 		return esc_url( $url );
 	}
 
-	if ( in_array( strtolower( $scheme ), array( 'http', 'https', 'mailto' ), true ) ) {
-		return esc_url( $url, array( 'http', 'https', 'mailto' ) );
+	$scheme_lower = strtolower( (string) $scheme );
+	if ( in_array( $scheme_lower, array( 'http', 'https' ), true ) ) {
+		if ( 1 !== preg_match( '#^https?://[^/\\\\]#i', $url ) ) {
+			return '';
+		}
+		$host = wp_parse_url( $url, PHP_URL_HOST );
+		if ( ! is_string( $host ) || '' === trim( $host ) ) {
+			return '';
+		}
+		return esc_url( $url, array( 'http', 'https' ) );
+	}
+
+	if ( $allow_mailto && 'mailto' === $scheme_lower ) {
+		return esc_url( $url, array( 'mailto' ) );
 	}
 
 	return '';
+}
+
+/**
+ * Strip unsafe URL attributes from sanitized HTML fragments using WordPress core's
+ * WP_HTML_Tag_Processor (#550, #551).
+ *
+ * @param string $html Sanitized HTML fragment.
+ * @return string
+ */
+function wp_mem_transfer_strip_unsafe_html_urls( $html ) {
+	if ( ! is_string( $html ) || '' === $html || ! class_exists( 'WP_HTML_Tag_Processor' ) ) {
+		return (string) $html;
+	}
+
+	$is_safe = static function ( $value, $allow_contact ) {
+		if ( function_exists( 'wp_mem_document_is_safe_url' ) ) {
+			return wp_mem_document_is_safe_url( $value, $allow_contact );
+		}
+		$trimmed = trim( (string) $value );
+		if ( '' === $trimmed ) {
+			return true;
+		}
+		return '' !== wp_mem_transfer_sanitize_link_url( $trimmed, $allow_contact );
+	};
+
+	$processor       = new WP_HTML_Tag_Processor( $html );
+	$link_url_attrs  = array( 'href', 'cite', 'action' );
+	$media_url_attrs = array( 'src', 'poster', 'data' );
+
+	while ( $processor->next_tag() ) {
+		foreach ( $link_url_attrs as $attr ) {
+			$val = $processor->get_attribute( $attr );
+			if ( is_string( $val ) && ! $is_safe( $val, true ) ) {
+				$processor->remove_attribute( $attr );
+			}
+		}
+		foreach ( $media_url_attrs as $attr ) {
+			$val = $processor->get_attribute( $attr );
+			if ( is_string( $val ) && ! $is_safe( $val, false ) ) {
+				$processor->remove_attribute( $attr );
+			}
+		}
+		$raw_srcset = $processor->get_attribute( 'srcset' );
+		if ( is_string( $raw_srcset ) ) {
+			$candidates = array_filter(
+				array_map(
+					static function ( $entry ) {
+						$parts = preg_split( '/\s+/', trim( $entry ) );
+						return is_array( $parts ) && isset( $parts[0] ) ? $parts[0] : '';
+					},
+					explode( ',', $raw_srcset )
+				),
+				static function ( $candidate ) {
+					return '' !== $candidate;
+				}
+			);
+			$srcset_safe = ! empty( $candidates );
+			foreach ( $candidates as $candidate ) {
+				if ( ! $is_safe( $candidate, false ) ) {
+					$srcset_safe = false;
+					break;
+				}
+			}
+			if ( ! $srcset_safe ) {
+				$processor->remove_attribute( 'srcset' );
+			}
+		}
+	}
+
+	return $processor->get_updated_html();
 }
 
 /**
@@ -817,7 +925,8 @@ function wp_mem_transfer_allowed_inline_html() {
  */
 function wp_mem_transfer_sanitize_checklist_inline( $html ) {
 	if ( function_exists( 'wp_kses' ) ) {
-		return wp_kses( (string) $html, wp_mem_transfer_allowed_inline_html(), array( 'http', 'https', 'mailto', 'tel' ) );
+		$clean = wp_kses( (string) $html, wp_mem_transfer_allowed_inline_html(), array( 'http', 'https', 'mailto', 'tel' ) );
+		return wp_mem_transfer_strip_unsafe_html_urls( $clean );
 	}
 	return (string) $html;
 }
@@ -861,9 +970,9 @@ function wp_mem_transfer_sanitize_export_html( $html ) {
 			},
 			$clean
 		);
-		return is_string( $clean ) ? $clean : '';
+		return is_string( $clean ) ? wp_mem_transfer_strip_unsafe_html_urls( $clean ) : '';
 	}
-	return wp_kses_post( $html );
+	return wp_mem_transfer_strip_unsafe_html_urls( wp_kses_post( $html ) );
 }
 
 /**
@@ -1304,7 +1413,7 @@ function wp_mem_transfer_markdown_inline( $text, $link_rewriter = null, &$warnin
 				if ( is_callable( $link_rewriter ) ) {
 					$url = (string) call_user_func( $link_rewriter, $url, true );
 				}
-				$safe_url = wp_mem_transfer_sanitize_link_url( $url );
+				$safe_url = wp_mem_transfer_sanitize_link_url( $url, false );
 				if ( '' !== $safe_url ) {
 					$out .= $add_placeholder( '<img src="' . esc_attr( $safe_url ) . '" alt="' . esc_attr( $alt ) . '" />' );
 				} else {
@@ -2141,7 +2250,7 @@ function wp_mem_transfer_markdown_to_blocks( $markdown, $link_rewriter = null ) 
 				if ( is_callable( $link_rewriter ) ) {
 					$url = (string) call_user_func( $link_rewriter, $url, true );
 				}
-				$safe_url = wp_mem_transfer_sanitize_link_url( $url );
+				$safe_url = wp_mem_transfer_sanitize_link_url( $url, false );
 				if ( '' !== $safe_url ) {
 					$html     = '<figure class="wp-block-image"><img src="' . esc_attr( $safe_url ) . '" alt="' . esc_attr( $alt ) . '"/></figure>';
 					$blocks[] = wp_mem_transfer_serialize_block(

@@ -543,6 +543,24 @@ check(
     },
 );
 
+check(
+    6,
+    'applyInlineFormats',
+    'Rejects backslash-authority link hrefs while preserving existing marks (#550).',
+    {
+        text: 'Open Payroll link.',
+        marks: [{ type: 'bold', start: 0, end: 4 }],
+        operations: [{ type: 'link', start: 5, end: 12, href: '/\\evil.example/phish' }],
+    },
+    {
+        ok: false,
+        error: 'invalid_link_url',
+        text: 'Open Payroll link.',
+        html: '<strong>Open</strong> Payroll link.',
+        marks: [{ type: 'bold', start: 0, end: 4 }],
+    },
+);
+
 // #7 – Verify keyboard block insertion from the slash menu
 check(
     7,

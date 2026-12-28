@@ -256,6 +256,57 @@ mcp_assert( false !== strpos( $rendered6_colors, 'background-color:rgba(142, 209
 mcp_assert( false !== strpos( $rendered6_colors, 'background-color:rgba(0, 0, 0, 0)' ) && false !== strpos( $rendered6_colors, 'has-vivid-red-color' ), '#6 reader preserves text-color-only transparent mark and palette class' );
 mcp_assert( false !== strpos( $rendered6_colors, 'color:#cf2e2e' ), '#6 reader preserves custom text-color-only color' );
 mcp_assert( false !== strpos( $rendered6_colors, 'href="https://docs.example.com/colors"' ), '#6 reader preserves adjacent inline link' );
+
+// Regression #550: reject backslash/protocol-relative URLs in inline link abilities and strip them from rendered page HTML.
+foreach ( array( '/\\evil.example/phish', '//evil.example/phish', '\\/evil.example/phish', '\\\\evil.example/phish', 'https:/\\evil.example/phish' ) as $bad_url_550 ) {
+	mcp_denied(
+		'format-inline-text',
+		array(
+			'pageId'   => $p6_colors,
+			'blockRef' => $b6c,
+			'action'   => 'add',
+			'format'   => 'link',
+			'text'     => 'Alpha',
+			'url'      => $bad_url_550,
+		),
+		400
+	);
+}
+$p550_raw_html = '<p><a href="/\\evil.example/phish">Payroll</a> <a href="//evil.example/proto">Proto</a> <a href="/&#92;evil.example/entity">Entity</a> <img src="/\\evil.example/x.png" srcset="/\\evil.example/x.png 1x" alt="Remote" /> <a href="/docs/payroll">Safe Path</a> <a href="https://wordpress.org/documentation/">Safe Docs</a> <a href="#/read/' . $p6_colors . '">Safe Route</a></p>';
+$p550_clean    = wp_mem_document_sanitize_html( $p550_raw_html );
+mcp_assert( false === strpos( $p550_clean, 'evil.example' ), '#550 server reader sanitizer strips backslash, protocol-relative, entity-encoded, and srcset evil.example URLs' );
+mcp_assert( false !== strpos( $p550_clean, 'Payroll' ) && false !== strpos( $p550_clean, 'Proto' ) && false !== strpos( $p550_clean, 'Entity' ), '#550 server reader sanitizer preserves visible link text' );
+mcp_assert( false !== strpos( $p550_clean, 'href="/docs/payroll"' ) && false !== strpos( $p550_clean, 'href="https://wordpress.org/documentation/"' ) && false !== strpos( $p550_clean, 'href="#/read/' . $p6_colors . '"' ), '#550 server reader sanitizer preserves safe relative, HTTPS, and hash links' );
+
+$p550_page = wp_insert_post(
+	wp_slash(
+		array(
+			'post_type'    => 'page',
+			'post_title'   => 'Backslash Link Page 550',
+			'post_status'  => 'publish',
+			'post_content' => "<!-- wp:paragraph -->\n" . $p550_raw_html . "\n<!-- /wp:paragraph -->",
+			'post_author'  => 1,
+		)
+	)
+);
+mcp_assert( false !== strpos( get_post( $p550_page )->post_content, '/\\evil.example/phish' ), '#550 fixture stored literal backslash href in post_content' );
+$p550_read = mcp_call( 'get-document', array( 'pageId' => $p550_page ) );
+mcp_assert( false === strpos( $p550_read['html'], 'evil.example' ), '#550 get-document ability returns rendered HTML without backslash or protocol-relative hrefs' );
+mcp_assert( false !== strpos( $p550_read['html'], 'href="/docs/payroll"' ), '#550 get-document ability keeps safe root-relative links' );
+$p550_private = wp_insert_post(
+	wp_slash(
+		array(
+			'post_type'    => 'page',
+			'post_title'   => 'Private Backslash Page 550',
+			'post_status'  => 'private',
+			'post_content' => "<!-- wp:paragraph -->\n<p><a href=\"/\\evil.example/private\">Secret</a></p>\n<!-- /wp:paragraph -->",
+			'post_author'  => 1,
+		)
+	)
+);
+wp_set_current_user( 3 );
+mcp_denied( 'get-document', array( 'pageId' => $p550_private ), 403 );
+wp_set_current_user( 1 );
 mcp_feature( 6 );
 
 // ============================================================================

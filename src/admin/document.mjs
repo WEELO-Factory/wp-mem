@@ -1021,28 +1021,73 @@ export function sanitizeSafeColorStyle(rawStyle) {
 	return Array.from(kept.values()).join(';');
 }
 
-function isSafeLinkUrl(rawValue) {
+const SYNTHETIC_URL_ORIGIN = 'https://wp-mem.invalid';
+const SYNTHETIC_URL_BASE = `${SYNTHETIC_URL_ORIGIN}/workspace/page/`;
+
+/**
+ * Validate a link or media URL attribute in the workspace reader (#550).
+ *
+ * Allows empty values, same-origin relative URLs (`#`, `?`, `/`, `./`, `../`)
+ * that stay on the current origin under WHATWG URL parsing, and explicit
+ * `http://`, `https://`, `mailto:`, and `tel:` URLs. Rejects ASCII control
+ * characters, protocol-relative URLs (`//...`), backslash-authority forms
+ * (`/\...`, `\/...`, `\\...`, `\...`), and unsafe schemes.
+ *
+ * @param {string|null|undefined} rawValue
+ * @returns {boolean}
+ */
+export function isSafeLinkUrl(rawValue) {
 	const value = String(rawValue || '').trim();
 	if (!value) {
 		return true;
 	}
+	// Reject ASCII control characters (including embedded tabs/CR/LF) that browsers strip during URL parsing.
+	// biome-ignore lint/suspicious/noControlCharactersInRegex: reject ASCII control characters in URLs
+	if (/[\u0000-\u001F\u007F]/.test(value)) {
+		return false;
+	}
+	// Reject protocol-relative URLs (//host), backslash-authority forms (/\host, \/host, \\host), and leading backslashes.
+	if (value.startsWith('\\') || /^[/\\]{2}/.test(value)) {
+		return false;
+	}
 	if (
 		value.startsWith('#') ||
+		value.startsWith('?') ||
 		value.startsWith('/') ||
 		value.startsWith('./') ||
 		value.startsWith('../')
 	) {
-		return !value.startsWith('//');
+		try {
+			const resolved = new URL(value, SYNTHETIC_URL_BASE);
+			return resolved.origin === SYNTHETIC_URL_ORIGIN;
+		} catch {
+			return false;
+		}
 	}
-	// Strip ASCII control characters and whitespace before inspecting scheme.
-	// biome-ignore lint/suspicious/noControlCharactersInRegex: strip ASCII control characters before URL scheme check
-	const normalized = value.replace(/[\u0000-\u0020]+/g, '').toLowerCase();
-	return (
-		normalized.startsWith('http:') ||
-		normalized.startsWith('https:') ||
-		normalized.startsWith('mailto:') ||
-		normalized.startsWith('tel:')
-	);
+	const lower = value.toLowerCase();
+	if (lower.startsWith('http:') || lower.startsWith('https:')) {
+		if (!/^https?:\/\/[^/\\]/i.test(value)) {
+			return false;
+		}
+		try {
+			const parsed = new URL(value);
+			return (
+				(parsed.protocol === 'http:' || parsed.protocol === 'https:') &&
+				Boolean(parsed.hostname)
+			);
+		} catch {
+			return false;
+		}
+	}
+	if (lower.startsWith('mailto:') || lower.startsWith('tel:')) {
+		try {
+			const parsed = new URL(value);
+			return parsed.protocol === 'mailto:' || parsed.protocol === 'tel:';
+		} catch {
+			return false;
+		}
+	}
+	return false;
 }
 
 /**
@@ -1096,6 +1141,16 @@ export function sanitizeHtmlToFragment(rawHtml, doc) {
 						name === 'xlink:href'
 					) {
 						node.removeAttribute(attr.name);
+						continue;
+					}
+					if (name === 'srcset') {
+						const candidates = String(attr.value || '')
+							.split(',')
+							.map((entry) => entry.trim().split(/\s+/)[0] || '')
+							.filter(Boolean);
+						if (!candidates.length || candidates.some((candidate) => !isSafeLinkUrl(candidate))) {
+							node.removeAttribute(attr.name);
+						}
 						continue;
 					}
 					if (URL_ATTRS.has(name) && !isSafeLinkUrl(attr.value)) {

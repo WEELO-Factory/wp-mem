@@ -860,13 +860,13 @@ function wp_mem_mcp_blocks_validate_url( string $raw_url ) {
 		return new WP_Error( 'wp_mem_unsafe_url', __( 'Unsafe URL scheme is not allowed.', 'wp-mem' ), array( 'status' => 400 ) );
 	}
 
+	if ( str_starts_with( $url, '\\' ) || 1 === preg_match( '#^[/\\\\][/\\\\]#', $url ) ) {
+		return new WP_Error( 'wp_mem_unsafe_url', __( 'Protocol-relative URLs are not allowed.', 'wp-mem' ), array( 'status' => 400 ) );
+	}
 	if ( str_starts_with( $url, '#' ) ) {
 		return $url;
 	}
 	if ( str_starts_with( $url, '/' ) ) {
-		if ( str_starts_with( $url, '//' ) ) {
-			return new WP_Error( 'wp_mem_unsafe_url', __( 'Protocol-relative URLs are not allowed.', 'wp-mem' ), array( 'status' => 400 ) );
-		}
 		return $url;
 	}
 
@@ -876,6 +876,9 @@ function wp_mem_mcp_blocks_validate_url( string $raw_url ) {
 	}
 
 	if ( in_array( strtolower( $scheme ), array( 'http', 'https' ), true ) ) {
+		if ( 1 !== preg_match( '#^https?://[^/\\\\]#i', $url ) ) {
+			return new WP_Error( 'wp_mem_unsafe_url', __( 'HTTP(S) link URL must include a valid host.', 'wp-mem' ), array( 'status' => 400 ) );
+		}
 		$host = wp_parse_url( $url, PHP_URL_HOST );
 		if ( ! is_string( $host ) || '' === trim( $host ) ) {
 			return new WP_Error( 'wp_mem_unsafe_url', __( 'HTTP(S) link URL must include a valid host.', 'wp-mem' ), array( 'status' => 400 ) );

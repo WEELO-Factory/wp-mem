@@ -71,18 +71,28 @@ function isSafeLinkUrl(rawHref) {
             return false;
         }
     }
+    if (trimmed.startsWith('\\') || /^[/\\]{2}/.test(trimmed)) {
+        return false;
+    }
     if (
         trimmed.startsWith('#') ||
         trimmed.startsWith('?') ||
         trimmed.startsWith('./') ||
         trimmed.startsWith('../') ||
-        (trimmed.startsWith('/') && !trimmed.startsWith('//'))
+        trimmed.startsWith('/')
     ) {
         return true;
     }
     try {
         const parsed = new URL(trimmed);
-        return SAFE_LINK_PROTOCOLS.has(parsed.protocol.toLowerCase());
+        const protocol = parsed.protocol.toLowerCase();
+        if (!SAFE_LINK_PROTOCOLS.has(protocol)) {
+            return false;
+        }
+        if ((protocol === 'http:' || protocol === 'https:') && !/^https?:\/\/[^/\\]/i.test(trimmed)) {
+            return false;
+        }
+        return true;
     } catch {
         return false;
     }

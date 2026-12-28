@@ -1,7 +1,12 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { casesFor } from './support/unit.mjs';
-import { collectCsvPreservationWarnings, parseCsvPreview, validateCsvCells } from '../src/admin/transfer.mjs';
+import {
+    collectCsvPreservationWarnings,
+    isSafePreviewUrl,
+    parseCsvPreview,
+    validateCsvCells,
+} from '../src/admin/transfer.mjs';
 
 const check = casesFor('admin/transfer');
 
@@ -90,4 +95,54 @@ test('#72 CSV preview helpers report all cell errors past ten and flag values wh
             [2, 'Flag', 'yes', 'boolean'],
         ],
     );
+});
+
+test('#551 import preview isSafePreviewUrl blocks protocol-relative, backslash, control-char, and unsafe link/image URLs while preserving safe URLs', () => {
+    const safeLinkUrls = [
+        '/docs/guide',
+        '/wp-content/uploads/report.pdf',
+        '#highlights',
+        'https://wordpress.org/documentation/',
+        'http://example.org/spec',
+        'mailto:team@example.org',
+    ];
+    const safeImageUrls = [
+        '/wp-content/uploads/chart.png',
+        'https://example.org/chart.png',
+        'http://example.org/chart.png',
+    ];
+    const unsafeBoth = [
+        '',
+        '//evil.example',
+        '//evil.example/x.png',
+        '///evil.example/x.png',
+        '/\\evil.example',
+        '/\\evil.example/x.png',
+        '\\/evil.example/x.png',
+        '\\\\evil.example/x.png',
+        '\\evil.example/x.png',
+        '/\t/evil.example',
+        '/\n/evil.example/x.png',
+        '/\r\\evil.example/x.png',
+        'https:/\\evil.example/x.png',
+        'https:///evil.example/x.png',
+        'http:evil.example/x.png',
+        'javascript:alert(1)',
+        'data:image/png;base64,AAAA',
+        'vbscript:msgbox(1)',
+        'file:///etc/passwd',
+    ];
+
+    for (const url of safeLinkUrls) {
+        assert.equal(isSafePreviewUrl(url, { allowMailto: true, allowHash: true }), true, `Expected safe preview link: ${JSON.stringify(url)}`);
+    }
+    for (const url of safeImageUrls) {
+        assert.equal(isSafePreviewUrl(url, { allowMailto: false, allowHash: false }), true, `Expected safe preview image: ${JSON.stringify(url)}`);
+    }
+    for (const url of unsafeBoth) {
+        assert.equal(isSafePreviewUrl(url, { allowMailto: true, allowHash: true }), false, `Expected unsafe preview link: ${JSON.stringify(url)}`);
+        assert.equal(isSafePreviewUrl(url, { allowMailto: false, allowHash: false }), false, `Expected unsafe preview image: ${JSON.stringify(url)}`);
+    }
+    assert.equal(isSafePreviewUrl('mailto:team@example.org', { allowMailto: false, allowHash: false }), false);
+    assert.equal(isSafePreviewUrl('#section', { allowMailto: false, allowHash: false }), false);
 });

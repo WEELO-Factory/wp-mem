@@ -762,6 +762,68 @@ function wp_mem_document_allowed_html() {
 }
 
 /**
+ * Check whether an HTML URL attribute value is safe to emit in workspace reader output (#550).
+ *
+ * Rejects ASCII control characters, protocol-relative URLs (`//...`), backslash-authority
+ * forms (`/\...`, `\/...`, `\\...`, `\...`), malformed HTTP(S) URLs, and disallowed schemes
+ * while preserving same-origin relative paths and valid http/https/mailto/tel links.
+ *
+ * @param string $raw_url               Candidate URL attribute value.
+ * @param bool   $allow_contact_schemes Whether to allow mailto: and tel: schemes.
+ * @return bool
+ */
+function wp_mem_document_is_safe_url( $raw_url, $allow_contact_schemes = true ) {
+	$url = trim( (string) $raw_url );
+	if ( '' === $url ) {
+		return true;
+	}
+	if ( 1 === preg_match( '/[\x00-\x1F\x7F]/', $url ) ) {
+		return false;
+	}
+	if ( '\\' === $url[0] || 1 === preg_match( '#^[/\\\\][/\\\\]#', $url ) ) {
+		return false;
+	}
+
+	// Inspect entity-decoded, whitespace-stripped form to catch obfuscated schemes or authority prefixes.
+	$decoded_probe = preg_replace( '/\s+/', '', html_entity_decode( $url, ENT_QUOTES | ENT_HTML5, 'UTF-8' ) );
+	if ( is_string( $decoded_probe ) && '' !== $decoded_probe ) {
+		if ( '\\' === $decoded_probe[0] || 1 === preg_match( '#^[/\\\\][/\\\\]#', $decoded_probe ) ) {
+			return false;
+		}
+		if ( 1 === preg_match( '/^(?:javascript|data|vbscript|file):/i', $decoded_probe ) ) {
+			return false;
+		}
+	}
+
+	if ( '#' === $url[0] || '?' === $url[0] || '/' === $url[0] ) {
+		return true;
+	}
+
+	$scheme = wp_parse_url( $url, PHP_URL_SCHEME );
+	if ( null === $scheme || '' === $scheme ) {
+		if ( 1 === preg_match( '#^[^/?\#]*:#', $url ) ) {
+			return false;
+		}
+		return true;
+	}
+
+	$scheme_lower = strtolower( (string) $scheme );
+	if ( in_array( $scheme_lower, array( 'http', 'https' ), true ) ) {
+		if ( 1 !== preg_match( '#^https?://[^/\\\\]#i', $url ) ) {
+			return false;
+		}
+		$host = wp_parse_url( $url, PHP_URL_HOST );
+		return is_string( $host ) && '' !== trim( $host );
+	}
+
+	if ( $allow_contact_schemes && in_array( $scheme_lower, array( 'mailto', 'tel' ), true ) ) {
+		return true;
+	}
+
+	return false;
+}
+
+/**
  * Sanitize rendered page HTML so no arbitrary scripts, embeds, unsafe URLs, or arbitrary CSS survive.
  *
  * Removes dangerous element subtrees before running strict wp_kses filtering and
@@ -821,23 +883,62 @@ function wp_mem_document_sanitize_html( $html ) {
 		}
 	}
 
-	// Post-process every remaining style attribute with the narrow color-only validator.
-	$color_tags = array_fill_keys( wp_mem_document_color_style_tags(), true );
+	// Post-process every remaining style and URL attribute with WordPress core's HTML Tag Processor.
+	$color_tags         = array_fill_keys( wp_mem_document_color_style_tags(), true );
+	$link_url_attrs     = array( 'href', 'cite', 'action' );
+	$media_url_attrs    = array( 'src', 'poster', 'data' );
 	if ( class_exists( 'WP_HTML_Tag_Processor' ) ) {
 		$processor = new WP_HTML_Tag_Processor( $clean );
 		while ( $processor->next_tag() ) {
 			$raw_style = $processor->get_attribute( 'style' );
-			if ( null === $raw_style ) {
-				continue;
+			if ( null !== $raw_style ) {
+				$tag      = strtolower( (string) $processor->get_tag() );
+				$safe_css = ( is_string( $raw_style ) && isset( $color_tags[ $tag ] ) )
+					? wp_mem_document_sanitize_color_style( $raw_style )
+					: '';
+				if ( '' !== $safe_css ) {
+					$processor->set_attribute( 'style', $safe_css );
+				} else {
+					$processor->remove_attribute( 'style' );
+				}
 			}
-			$tag       = strtolower( (string) $processor->get_tag() );
-			$safe_css  = ( is_string( $raw_style ) && isset( $color_tags[ $tag ] ) )
-				? wp_mem_document_sanitize_color_style( $raw_style )
-				: '';
-			if ( '' !== $safe_css ) {
-				$processor->set_attribute( 'style', $safe_css );
-			} else {
-				$processor->remove_attribute( 'style' );
+
+			foreach ( $link_url_attrs as $url_attr ) {
+				$raw_val = $processor->get_attribute( $url_attr );
+				if ( is_string( $raw_val ) && ! wp_mem_document_is_safe_url( $raw_val, true ) ) {
+					$processor->remove_attribute( $url_attr );
+				}
+			}
+			foreach ( $media_url_attrs as $url_attr ) {
+				$raw_val = $processor->get_attribute( $url_attr );
+				if ( is_string( $raw_val ) && ! wp_mem_document_is_safe_url( $raw_val, false ) ) {
+					$processor->remove_attribute( $url_attr );
+				}
+			}
+			$raw_srcset = $processor->get_attribute( 'srcset' );
+			if ( is_string( $raw_srcset ) ) {
+				$candidates = array_filter(
+					array_map(
+						static function ( $entry ) {
+							$parts = preg_split( '/\s+/', trim( $entry ) );
+							return is_array( $parts ) && isset( $parts[0] ) ? $parts[0] : '';
+						},
+						explode( ',', $raw_srcset )
+					),
+					static function ( $candidate ) {
+						return '' !== $candidate;
+					}
+				);
+				$srcset_safe = ! empty( $candidates );
+				foreach ( $candidates as $candidate ) {
+					if ( ! wp_mem_document_is_safe_url( $candidate, false ) ) {
+						$srcset_safe = false;
+						break;
+					}
+				}
+				if ( ! $srcset_safe ) {
+					$processor->remove_attribute( 'srcset' );
+				}
 			}
 		}
 		$clean = $processor->get_updated_html();

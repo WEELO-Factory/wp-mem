@@ -414,6 +414,69 @@ export function formatByteSize(bytes) {
 	return `${(value / (1024 * 1024)).toFixed(1)} MB`;
 }
 
+const PREVIEW_URL_ORIGIN = 'https://wp-mem.invalid';
+const PREVIEW_URL_BASE = `${PREVIEW_URL_ORIGIN}/workspace/import/`;
+
+/**
+ * Validate a link or image URL for import preview rendering (#551).
+ *
+ * Rejects protocol-relative URLs (`//...`), backslash-authority forms (`/\...`,
+ * `\/...`, `\\...`, `\...`), ASCII control characters, malformed `http:`/`https:`
+ * URLs, and unsafe schemes.
+ *
+ * @param {string|null|undefined} rawValue
+ * @param {{ allowMailto?: boolean, allowHash?: boolean }} [options]
+ * @returns {boolean}
+ */
+export function isSafePreviewUrl(rawValue, options = {}) {
+	const { allowMailto = false, allowHash = false } = options || {};
+	const value = String(rawValue || '').trim();
+	if (!value) {
+		return false;
+	}
+	// biome-ignore lint/suspicious/noControlCharactersInRegex: reject ASCII control characters in preview URLs
+	if (/[\u0000-\u001F\u007F]/.test(value)) {
+		return false;
+	}
+	if (value.startsWith('\\') || /^[/\\]{2}/.test(value)) {
+		return false;
+	}
+	if (allowHash && value.startsWith('#')) {
+		return true;
+	}
+	if (value.startsWith('/')) {
+		try {
+			const resolved = new URL(value, PREVIEW_URL_BASE);
+			return resolved.origin === PREVIEW_URL_ORIGIN;
+		} catch {
+			return false;
+		}
+	}
+	const lower = value.toLowerCase();
+	if (lower.startsWith('http:') || lower.startsWith('https:')) {
+		if (!/^https?:\/\/[^/\\]/i.test(value)) {
+			return false;
+		}
+		try {
+			const parsed = new URL(value);
+			return (
+				(parsed.protocol === 'http:' || parsed.protocol === 'https:') &&
+				Boolean(parsed.hostname)
+			);
+		} catch {
+			return false;
+		}
+	}
+	if (allowMailto && lower.startsWith('mailto:')) {
+		try {
+			return new URL(value).protocol === 'mailto:';
+		} catch {
+			return false;
+		}
+	}
+	return false;
+}
+
 // ---------------------------------------------------------------------------
 export function sanitizePreviewFragment(html) {
 	const frag = document.createDocumentFragment();
@@ -463,14 +526,14 @@ export function sanitizePreviewFragment(html) {
 			const clean = document.createElement(tag.toLowerCase());
 			if (tag === 'A') {
 				const href = (child.getAttribute('href') || '').trim();
-				if (/^(https?:|mailto:|\/|#)/i.test(href)) {
+				if (isSafePreviewUrl(href, { allowMailto: true, allowHash: true })) {
 					clean.setAttribute('href', href);
 					clean.setAttribute('rel', 'noopener noreferrer');
 					clean.setAttribute('target', '_blank');
 				}
 			} else if (tag === 'IMG') {
 				const src = (child.getAttribute('src') || '').trim();
-				if (/^(https?:|\/)/i.test(src)) {
+				if (isSafePreviewUrl(src, { allowMailto: false, allowHash: false })) {
 					clean.setAttribute('src', src);
 				}
 				clean.setAttribute('alt', child.getAttribute('alt') || '');

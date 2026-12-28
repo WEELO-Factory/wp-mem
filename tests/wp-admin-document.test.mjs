@@ -1829,3 +1829,87 @@ test('#20 #38 preserve a credited network super admin without accepting other no
     assert.deepEqual(networkAdmin, { ownerId: 4, ownerName: 'An editor' });
     for (const owner of missing) assert.deepEqual(owner, { ownerId: 0, ownerName: null });
 });
+
+test('#550 reader isSafeLinkUrl and PHP wp_mem_document_is_safe_url reject backslash, protocol-relative, control-char, and malformed URLs while keeping safe links', () => {
+    assert.equal(typeof documentModule.isSafeLinkUrl, 'function');
+
+    const safeUrls = [
+        '',
+        '/docs/payroll',
+        '/wp-admin/admin.php?page=wp-mem#/read/42',
+        '#section-1',
+        '#/read/42',
+        '?page_id=42',
+        './sibling',
+        '../parent',
+        'https://wordpress.org/documentation/',
+        'http://example.org/spec',
+        'mailto:team@example.org',
+        'tel:+15551234567',
+    ];
+    const unsafeUrls = [
+        '/\\evil.example/phish',
+        '//evil.example/phish',
+        '///evil.example/phish',
+        '\\/evil.example/phish',
+        '\\\\evil.example/phish',
+        '\\evil.example/phish',
+        '/\t/evil.example/phish',
+        '/\n/evil.example/phish',
+        '/\r\\evil.example/phish',
+        'https:/\\evil.example/phish',
+        'https:///evil.example/phish',
+        'http:evil.example/phish',
+        'javascript:alert(1)',
+        'java\tscript:alert(1)',
+        'data:text/html,test',
+        'vbscript:msgbox(1)',
+        'file:///etc/passwd',
+    ];
+
+    for (const url of safeUrls) {
+        assert.equal(documentModule.isSafeLinkUrl(url), true, `Expected safe URL: ${JSON.stringify(url)}`);
+    }
+    for (const url of unsafeUrls) {
+        assert.equal(documentModule.isSafeLinkUrl(url), false, `Expected unsafe URL: ${JSON.stringify(url)}`);
+    }
+
+    const docPhp = fileURLToPath(new URL('../includes/document.php', import.meta.url));
+    const phpInput = {
+        safe: [...safeUrls, 'trend.jpg'],
+        unsafe: [
+            ...unsafeUrls,
+            '/&#92;evil.example/phish',
+            '/&#x5c;evil.example/phish',
+            '/&#9;/evil.example/phish',
+        ],
+    };
+    const phpResult = JSON.parse(
+        execFileSync(
+            'php',
+            [
+                '-r',
+                `
+                define('ABSPATH', '/');
+                function add_action() {}
+                function add_filter() {}
+                function wp_parse_url($url, $component = -1) { return parse_url($url, $component); }
+                require $argv[1];
+                $data = json_decode(stream_get_contents(STDIN), true, 512, JSON_THROW_ON_ERROR);
+                echo json_encode([
+                    'safe' => array_map(fn($u) => wp_mem_document_is_safe_url($u, true), $data['safe']),
+                    'unsafe' => array_map(fn($u) => wp_mem_document_is_safe_url($u, true), $data['unsafe']),
+                    'mediaMailto' => wp_mem_document_is_safe_url('mailto:team@example.org', false),
+                    'mediaTel' => wp_mem_document_is_safe_url('tel:+15551234567', false),
+                ], JSON_THROW_ON_ERROR);
+                `,
+                docPhp,
+            ],
+            { input: JSON.stringify(phpInput), encoding: 'utf8' }
+        )
+    );
+    assert.deepEqual(phpResult.safe, phpInput.safe.map(() => true));
+    assert.deepEqual(phpResult.unsafe, phpInput.unsafe.map(() => false));
+    assert.equal(phpResult.mediaMailto, false);
+    assert.equal(phpResult.mediaTel, false);
+});

@@ -19,14 +19,21 @@ export function isSafeUrl(href) {
     if (trimmed.length === 0 || /[\u0000-\u001F\u007F]/.test(trimmed)) {
         return false;
     }
-    if (trimmed.startsWith('//')) {
+    if (trimmed.startsWith('\\') || /^[/\\]{2}/.test(trimmed)) {
         return false;
     }
     const schemeMatch = EXPLICIT_SCHEME_RE.exec(trimmed);
     if (!schemeMatch) {
         return true;
     }
-    return SAFE_URL_PROTOCOLS.has(`${schemeMatch[1].toLowerCase()}:`);
+    const protocol = `${schemeMatch[1].toLowerCase()}:`;
+    if (!SAFE_URL_PROTOCOLS.has(protocol)) {
+        return false;
+    }
+    if ((protocol === 'http:' || protocol === 'https:') && !/^https?:\/\/[^/\\]/i.test(trimmed)) {
+        return false;
+    }
+    return true;
 }
 
 function getBaseName(fileName) {
