@@ -249,7 +249,32 @@ try {
 	wp_set_current_user( 1 );
 }
 
-// Once temp base is outside webroot again, export-workspace succeeds cleanly.
+// Once temp base is outside webroot again, delete-workspace-export can remove an owner's
+// pre-upgrade legacy webroot archive while still denying another admin, and export-workspace succeeds.
+$legacy_del_id = 'exp_' . str_repeat( 'e', 32 );
+mkdir( $legacy_dir, 0700, true );
+file_put_contents( $legacy_dir . '/' . $legacy_del_id . '.zip', 'PK-stranded-delete' );
+file_put_contents( $legacy_dir . '/' . $legacy_del_id . '.json', wp_json_encode( array( 'ownerUserId' => 1, 'expiresAtUnix' => time() + 600 ) ) );
+
+$other_admin_id = wp_insert_user(
+	array(
+		'user_login' => 'owner_other_559',
+		'user_email' => 'owner_other_559@example.test',
+		'user_pass'  => wp_generate_password( 20 ),
+		'role'       => 'administrator',
+	)
+);
+mcp_assert( ! is_wp_error( $other_admin_id ) && $other_admin_id > 0, 'Created second admin for #559 legacy delete check.' );
+wp_set_current_user( (int) $other_admin_id );
+mcp_denied( 'delete-workspace-export', array( 'exportId' => $legacy_del_id ), 403 );
+mcp_assert( file_exists( $legacy_dir . '/' . $legacy_del_id . '.zip' ), '#559 other admin must not delete owner legacy archive.' );
+
+wp_set_current_user( 1 );
+$legacy_del_res = mcp_call( 'delete-workspace-export', array( 'exportId' => $legacy_del_id ) );
+mcp_assert( true === ( $legacy_del_res['deleted'] ?? false ) && ! is_dir( $legacy_dir ), '#559 owner delete-workspace-export must remove stranded legacy webroot archive.' );
+$legacy_del_again = mcp_call( 'delete-workspace-export', array( 'exportId' => $legacy_del_id ) );
+mcp_assert( false === ( $legacy_del_again['deleted'] ?? true ), '#559 repeated delete-workspace-export remains idempotent.' );
+
 $recovered = mcp_call( 'export-workspace', array( 'includeDrafts' => false, 'includePrivate' => false ) );
 mcp_assert( ! empty( $recovered['exportId'] ), '#559 export-workspace recovers once temp dir is outside webroot.' );
 mcp_call( 'delete-workspace-export', array( 'exportId' => (string) $recovered['exportId'] ) );
