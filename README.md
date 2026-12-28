@@ -1,6 +1,6 @@
 # wp-mem · Notion parity
 
-[wp-mem 0.0.18](https://github.com/WEELO-Factory/wp-mem/tree/c0e3e10a47be4cde421016374d933c5ab50b8d22) · 2026-12-28 08:51 UTC · [Refresh runs](https://github.com/WEELO-Factory/wp-mem/actions/workflows/parity.yml) · [History](https://github.com/WEELO-Factory/wp-mem/commits/parity/) · [Download interactive dashboard](https://github.com/WEELO-Factory/wp-mem/raw/refs/heads/parity/index.html)
+[wp-mem 0.0.18](https://github.com/WEELO-Factory/wp-mem/tree/79f28fc08cf7f86b83040c5a98914d3deb3e7993) · 2026-12-28 09:00 UTC · [Refresh runs](https://github.com/WEELO-Factory/wp-mem/actions/workflows/parity.yml) · [History](https://github.com/WEELO-Factory/wp-mem/commits/parity/) · [Download interactive dashboard](https://github.com/WEELO-Factory/wp-mem/raw/refs/heads/parity/index.html)
 
 **88 of 326 verified** · 89 features tracked · 97 issues completed · 279/279 QA checks confirmed
 
@@ -16,7 +16,7 @@
 
 Launch combines must-haves and launch settings. It overlaps the other groups. **88/88 launch features verified.** [Browse launch settings](#launch-queue) · [Must-haves](#must-have--73) · [Full catalog](https://github.com/WEELO-Factory/wp-mem/blob/main/FEATURES.md)
 
-**Test run** · 829 passed · 0 failed · 1 skipped. Of those, 731 passing tests link directly to catalog issues. [See the tests](https://github.com/WEELO-Factory/wp-mem/tree/c0e3e10a47be4cde421016374d933c5ab50b8d22/tests)
+**Test run** · 830 passed · 0 failed · 1 skipped. Of those, 732 passing tests link directly to catalog issues. [See the tests](https://github.com/WEELO-Factory/wp-mem/tree/79f28fc08cf7f86b83040c5a98914d3deb3e7993/tests)
 
 A completed issue needs a passing test, completed QA checklist and `parity:verified` sign-off to count as verified. A failed linked test or `parity:gap` flags a gap. WP core shows the original WordPress 7.2 assessment. [How to update a feature](https://github.com/WEELO-Factory/wp-mem/blob/main/DEVELOPMENT.md#update-parity)
 
@@ -93,7 +93,7 @@ Every launch feature has an issue.
 | [045](https://www.notion.com/product/all-features#feature-017hIBOxTFwqatcDOYMcc3) | Kanban board grouped by status | Verified | [No](https://github.com/WordPress/WordPress/blob/7.2/wp-includes/view-config.php#L213-L344) | 6/6 | 3/3 | [#47](https://github.com/WEELO-Factory/wp-mem/issues/47) |
 | [056](https://www.notion.com/product/all-features#feature-183OdrCvuL5bqbd1km9B6d) | Plot dated records on a calendar | Verified | [No](https://wordpress.org/documentation/article/calendar-block/) | 5/5 | 3/3 | [#48](https://github.com/WEELO-Factory/wp-mem/issues/48) |
 | [312](https://www.notion.com/product/all-features#feature-11A6t8jv7Eaiu9szzij3WX) | Save view layouts, sorting and grouping | Verified | [Partial](https://github.com/WordPress/WordPress/blob/7.2/wp-includes/view-config.php#L213-L344) | 10/10 | 3/3 | [#49](https://github.com/WEELO-Factory/wp-mem/issues/49) |
-| [097](https://www.notion.com/product/all-features#feature-4XNLlNjfcwtQPS9pRMlJjq) | Filter operators for database fields | Verified | [Partial](https://github.com/WordPress/WordPress/blob/7.2/wp-includes/view-config.php#L213-L344) | 12/12 | 2/2 | [#50](https://github.com/WEELO-Factory/wp-mem/issues/50) |
+| [097](https://www.notion.com/product/all-features#feature-4XNLlNjfcwtQPS9pRMlJjq) | Filter operators for database fields | Verified | [Partial](https://github.com/WordPress/WordPress/blob/7.2/wp-includes/view-config.php#L213-L344) | 13/13 | 2/2 | [#50](https://github.com/WEELO-Factory/wp-mem/issues/50) |
 | [239](https://www.notion.com/product/all-features#feature-1xCb9CoS8zllTaDl2hLXco) | Apply common filters in one click | Verified | [Partial](https://github.com/WordPress/WordPress/blob/7.2/wp-includes/view-config.php#L213-L344) | 9/9 | 2/2 | [#51](https://github.com/WEELO-Factory/wp-mem/issues/51) |
 | [234](https://www.notion.com/product/all-features#feature-mLLimXQJ57cNz4oH66Ttt) | Choose the fields shown in each view | Verified | [Partial](https://developer.wordpress.org/block-editor/reference-guides/view-config-reference/) | 4/4 | 2/2 | [#52](https://github.com/WEELO-Factory/wp-mem/issues/52) |
 | [093](https://www.notion.com/product/all-features#feature-6NIci3yU4Pj52I668UwBJG) | Find a record within one database | Verified | [Partial](https://wordpress.org/documentation/article/pages-screen/) | 8/8 | 2/2 | [#53](https://github.com/WEELO-Factory/wp-mem/issues/53) |
