@@ -1256,9 +1256,8 @@ if ( ! function_exists( 'wp_mem_core_notes_rest_access' ) ) {
 		}
 
 		if ( '/wp/v2/comments' === $route && in_array( $request->get_method(), array( 'GET', 'HEAD' ), true ) ) {
-			$req_type = $request->get_param( 'type' );
-			$types    = array_filter( array_map( 'strval', (array) $req_type ) );
-			if ( array_intersect( $types, wp_mem_core_notes_private_comment_types() ) ) {
+			$scope = wp_mem_core_notes_query_type_scope( $request->get_param( 'type' ) ?? '' );
+			if ( ! empty( $scope['privateOnly'] ) ) {
 				if ( ! is_user_logged_in() ) {
 					return new WP_Error(
 						'rest_cannot_read',
@@ -1271,14 +1270,19 @@ if ( ! function_exists( 'wp_mem_core_notes_rest_access' ) ) {
 					$post_ids = function_exists( 'wp_mem_record_parse_id_list' )
 						? wp_mem_record_parse_id_list( $post_param )
 						: array_values( array_filter( array_map( 'intval', (array) $post_param ) ) );
+					$any_editable = false;
 					foreach ( $post_ids as $pid ) {
-						if ( ! wp_mem_core_notes_user_can_access_post( $pid ) ) {
-							return new WP_Error(
-								'rest_cannot_read',
-								__( 'Sorry, you are not allowed to read notes for this post.', 'wp-mem' ),
-								array( 'status' => 403 )
-							);
+						if ( wp_mem_core_notes_user_can_access_post( $pid ) ) {
+							$any_editable = true;
+							break;
 						}
+					}
+					if ( ! empty( $post_ids ) && ! $any_editable ) {
+						return new WP_Error(
+							'rest_cannot_read',
+							__( 'Sorry, you are not allowed to read notes for this post.', 'wp-mem' ),
+							array( 'status' => 403 )
+						);
 					}
 				}
 			}

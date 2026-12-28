@@ -227,6 +227,16 @@ $c_all_ids = array_map( 'intval', array_column( $c_all->get_data(), 'id' ) );
 mcp_assert( ! in_array( $c_note_cid, $c_all_ids, true ) && in_array( $own_note_cid, $c_all_ids, true ), '#555 type=all excludes revoked note while preserving editable note.' );
 mcp_assert( 1 === $rest_total( $c_all ), '#555 type=all X-WP-Total excludes revoked and non-editable notes.' );
 
+// Multi-post note query mixing an editable post and a readable non-editable post returns only the editable post's notes.
+$c_multi = $rest_call( 'GET', '/wp/v2/comments', array( 'post' => array( $own_draft, $public_page ), 'type' => 'note', 'status' => 'hold' ) );
+mcp_assert( 200 === $c_multi->get_status(), '#555 multi-post note collection keeps editable post instead of rejecting wholesale.' );
+$c_multi_ids = array_map( 'intval', array_column( $c_multi->get_data(), 'id' ) );
+mcp_assert( array( $own_note_cid ) === $c_multi_ids && 1 === $rest_total( $c_multi ), '#555 multi-post note collection returns and counts only editable post notes.' );
+
+// Post-scoped type=all on a readable non-editable page returns ordinary comments (none yet here) without rejecting wholesale or leaking private notes.
+$c_pub_all = $rest_call( 'GET', '/wp/v2/comments', array( 'post' => $public_page, 'type' => 'all', 'status' => array( 'hold', 'approve' ) ) );
+mcp_assert( 200 === $c_pub_all->get_status() && array() === $c_pub_all->get_data() && 0 === $rest_total( $c_pub_all ), '#555 post-scoped type=all on readable non-editable page excludes private notes and _wp_mem_private comments.' );
+
 // =========================================================================
 // #556 & #557 — Logged-in comment queries and REST totals enforce record/DB access
 // =========================================================================
@@ -303,6 +313,11 @@ $public_comment = (int) wp_insert_comment(
 		'comment_approved' => 1,
 	)
 );
+
+// Mixed type=all on readable non-editable public page returns the ordinary comment while excluding private notes and _wp_mem_private comments.
+wp_set_current_user( $contrib_id );
+$c_pub_mixed = $rest_call( 'GET', '/wp/v2/comments', array( 'post' => $public_page, 'type' => 'all', 'status' => array( 'hold', 'approve' ) ) );
+mcp_assert( 200 === $c_pub_mixed->get_status() && array( $public_comment ) === array_map( 'intval', array_column( $c_pub_mixed->get_data(), 'id' ) ) && 1 === $rest_total( $c_pub_mixed ), '#555 mixed type=all returns readable ordinary comment and excludes private note and _wp_mem_private comment.' );
 
 // Guest baseline: sees ONLY the public comment in get_comments, count, and REST.
 wp_set_current_user( 0 );
