@@ -419,6 +419,8 @@ try {
 	mcp_assert( ! str_contains( (string) get_post( $share_nested_id )->post_content, '<iframe' ) && str_contains( (string) get_post( $share_nested_id )->post_content, '<p>Nested share text</p>' ), '#579 unrelated nested save during enableComments still goes through KSES' );
 	mcp_assert( array( 'post_updated', 'save_post_post' ) === $share_hooks_579, '#579 enableComments fires native post_updated and save_post_post hooks' );
 	mcp_assert( false !== has_filter( 'content_save_pre', 'wp_filter_post_kses' ), '#579 KSES remains active after enableComments share link' );
+	$share_revs_579 = array_values( wp_get_post_revisions( $share_post_579 ) );
+	mcp_assert( count( $share_revs_579 ) >= 1 && $share_before_579 === (string) $share_revs_579[0]->post_content, '#579 initial revision saved during enableComments preserves stored HTML verbatim' );
 
 	// 2. Close comments, then enable comments while inviting a collaborator.
 	mcp_call( 'set-discussion-settings', array( 'pageId' => $share_post_579, 'commentsOpen' => false ) );

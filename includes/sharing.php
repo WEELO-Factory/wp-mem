@@ -741,25 +741,55 @@ function wp_mem_sharing_update_comment_status( $post_id, $open ) {
 			&& hash_equals( $token, $postarr['_wp_mem_comment_status_only_token'] );
 	};
 
-	$empty_guard = static function ( $maybe_empty, $postarr ) use ( $stored_non_empty, $matches_operation ) {
-		if ( $maybe_empty && $stored_non_empty && $matches_operation( $postarr ) ) {
+	$applied          = false;
+	$revision_applied = false;
+	$matches_revision = static function ( $arr, $unsanitized = null ) use ( &$applied, &$revision_applied, $post_id, $preserved_fields ) {
+		if ( ! $applied || $revision_applied || ! is_array( $arr ) ) {
+			return false;
+		}
+		$in_save_hook = ! function_exists( 'doing_action' )
+			|| doing_action( 'post_updated' )
+			|| doing_action( 'wp_after_insert_post' );
+		if ( ! $in_save_hook
+			|| 'revision' !== (string) ( $arr['post_type'] ?? '' )
+			|| (int) ( $arr['post_parent'] ?? 0 ) !== $post_id
+			|| ( $post_id . '-revision-v1' ) !== (string) ( $arr['post_name'] ?? '' ) ) {
+			return false;
+		}
+		if ( is_array( $unsanitized ) ) {
+			foreach ( array( 'post_title', 'post_content', 'post_excerpt' ) as $field ) {
+				if ( array_key_exists( $field, $unsanitized ) && (string) $unsanitized[ $field ] !== $preserved_fields[ $field ] ) {
+					return false;
+				}
+			}
+		}
+		return true;
+	};
+
+	$empty_guard = static function ( $maybe_empty, $postarr ) use ( $stored_non_empty, $matches_operation, $matches_revision ) {
+		if ( $maybe_empty && $stored_non_empty && ( $matches_operation( $postarr ) || $matches_revision( $postarr ) ) ) {
 			return false;
 		}
 		return $maybe_empty;
 	};
 
-	$applied       = false;
-	$preserve_data = static function ( $data, $postarr, $unsanitized_postarr = array(), $update = false ) use ( &$applied, $preserved_fields, $matches_operation ) {
-		if ( $applied || ! $update || ! is_array( $data ) ) {
+	$preserve_data = static function ( $data, $postarr, $unsanitized_postarr = array(), $update = false ) use ( &$applied, &$revision_applied, $preserved_fields, $matches_operation, $matches_revision ) {
+		if ( ! is_array( $data ) ) {
 			return $data;
 		}
-		if ( ! $matches_operation( $postarr ) ) {
+		if ( $update ) {
+			if ( $applied || ! $matches_operation( $postarr ) ) {
+				return $data;
+			}
+			if ( is_array( $unsanitized_postarr ) && ! empty( $unsanitized_postarr ) && ! $matches_operation( $unsanitized_postarr ) ) {
+				return $data;
+			}
+			$applied = true;
+		} elseif ( $matches_revision( $data, is_array( $unsanitized_postarr ) && ! empty( $unsanitized_postarr ) ? $unsanitized_postarr : null ) ) {
+			$revision_applied = true;
+		} else {
 			return $data;
 		}
-		if ( is_array( $unsanitized_postarr ) && ! empty( $unsanitized_postarr ) && ! $matches_operation( $unsanitized_postarr ) ) {
-			return $data;
-		}
-		$applied = true;
 		foreach ( $preserved_fields as $field => $slashed_value ) {
 			if ( array_key_exists( $field, $data ) ) {
 				$data[ $field ] = $slashed_value;

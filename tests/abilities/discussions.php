@@ -302,10 +302,17 @@ try {
 	mcp_assert( true === $kses_in_save_hook, '#579 KSES filters remain registered when save_post hooks run.' );
 	mcp_assert( false !== has_filter( 'content_save_pre', 'wp_filter_post_kses' ), '#579 KSES content filter remains active after toggling.' );
 
+	// First update on a fresh page may create an initial revision; verify any stored revision also preserved HTML verbatim.
+	$revs_after_open_579 = array_values( wp_get_post_revisions( $kses_page_579 ) );
+	mcp_assert( count( $revs_after_open_579 ) >= 1, '#579 initial revision created on first update of fresh page.' );
+	mcp_assert( $page_579_content_before === (string) $revs_after_open_579[0]->post_content, '#579 stored revision preserves block HTML verbatim.' );
+	mcp_assert( $page_579_excerpt_before === (string) $revs_after_open_579[0]->post_excerpt, '#579 stored revision preserves excerpt verbatim.' );
+
 	$closed_579 = mcp_call( 'set-discussion-settings', array( 'pageId' => $kses_page_579, 'commentsOpen' => false ) );
 	mcp_assert( false === ( $closed_579['commentsOpen'] ?? true ), '#579 scoped editor closes comments.' );
 	clean_post_cache( $kses_page_579 );
 	mcp_assert( $page_579_content_before === (string) get_post( $kses_page_579 )->post_content, '#579 closing comments preserves stored block HTML verbatim.' );
+	mcp_assert( count( $revs_after_open_579 ) === count( wp_get_post_revisions( $kses_page_579 ) ), '#579 subsequent comment toggle creates no spurious revision.' );
 
 	// Untitled page whose stored content is pure KSES-stripped markup still toggles without empty_content error.
 	wp_set_current_user( 1 );
