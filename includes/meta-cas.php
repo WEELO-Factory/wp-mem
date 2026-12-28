@@ -182,6 +182,66 @@ function wp_mem_meta_cas_insert_row( $post_id, $meta_key, $value ) {
 }
 
 /**
+ * Delete one postmeta row created by a lost first-write race.
+ *
+ * @param int    $post_id  Post ID.
+ * @param string $meta_key Meta key.
+ * @param int    $meta_id  Exact row ID to delete.
+ * @return bool
+ */
+function wp_mem_meta_cas_delete_row( $post_id, $meta_key, $meta_id ) {
+	if ( ! wp_mem_meta_cas_wpdb_ready() || (int) $meta_id <= 0 ) {
+		return false;
+	}
+
+	global $wpdb;
+	// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Remove only the duplicate row inserted by this request.
+	$deleted = $wpdb->query(
+		$wpdb->prepare(
+			"DELETE FROM {$wpdb->postmeta} WHERE meta_id = %d AND post_id = %d AND meta_key = %s",
+			(int) $meta_id,
+			(int) $post_id,
+			(string) $meta_key
+		)
+	);
+	wp_mem_meta_cas_forget_cache( $post_id );
+
+	return 1 === (int) $deleted;
+}
+
+/**
+ * Keep the earliest first-write row and drop a later duplicate from this request.
+ *
+ * @param int    $post_id  Post ID.
+ * @param string $meta_key Meta key.
+ * @param string $next     Value this request inserted.
+ * @param int    $meta_id  Row ID inserted by this request.
+ * @return bool
+ */
+function wp_mem_meta_cas_confirm_first_write( $post_id, $meta_key, $next, $meta_id ) {
+	$rows = wp_mem_meta_cas_read_rows( $post_id, $meta_key );
+	if ( ! is_array( $rows ) || empty( $rows ) ) {
+		return false;
+	}
+
+	$winner_id = (int) $rows[0]['meta_id'];
+	foreach ( $rows as $row ) {
+		$winner_id = min( $winner_id, (int) $row['meta_id'] );
+	}
+
+	if ( (int) $meta_id !== $winner_id ) {
+		wp_mem_meta_cas_delete_row( $post_id, $meta_key, $meta_id );
+		return false;
+	}
+
+	$fresh = wp_mem_meta_cas_read_rows( $post_id, $meta_key );
+	return is_array( $fresh )
+		&& 1 === count( $fresh )
+		&& (int) $fresh[0]['meta_id'] === (int) $meta_id
+		&& (string) $fresh[0]['meta_value'] === (string) $next;
+}
+
+/**
  * Compare-and-swap one existing postmeta row.
  *
  * @param int    $post_id  Post ID.
@@ -278,22 +338,49 @@ function wp_mem_meta_cas_blob( $post_id, $meta_key, $expected, $next ) {
 	}
 
 	$lock_key = wp_mem_meta_cas_lock_key( $post_id, $meta_key );
-	$result   = wp_mem_with_lock(
+	$handle   = wp_mem_lock_acquire(
 		$lock_key,
-		static function () use ( $post_id, $meta_key, $next ) {
-			$fresh = wp_mem_meta_cas_read_rows( $post_id, $meta_key );
-			if ( null === $fresh || count( $fresh ) > 0 ) {
-				return false;
-			}
-			return wp_mem_meta_cas_insert_row( $post_id, $meta_key, $next );
-		},
 		array(
 			'ttl'     => 15,
 			'wait_ms' => 250,
 		)
 	);
+	if ( false === $handle ) {
+		return false;
+	}
 
-	return true === $result;
+	try {
+		$renewed = wp_mem_lock_renew( $handle, array( 'ttl' => 15 ) );
+		if ( false === $renewed || ! wp_mem_lock_owns( $renewed ) ) {
+			return false;
+		}
+		$handle = $renewed;
+
+		$fresh = wp_mem_meta_cas_read_rows( $post_id, $meta_key );
+		if ( null === $fresh || count( $fresh ) > 0 ) {
+			return false;
+		}
+		if ( ! wp_mem_lock_owns( $handle ) ) {
+			return false;
+		}
+		if ( ! wp_mem_meta_cas_insert_row( $post_id, $meta_key, $next ) ) {
+			return false;
+		}
+
+		global $wpdb;
+		$meta_id = ( is_object( $wpdb ) && isset( $wpdb->insert_id ) ) ? (int) $wpdb->insert_id : 0;
+		if ( $meta_id <= 0 ) {
+			$written = wp_mem_meta_cas_read_rows( $post_id, $meta_key );
+			if ( ! is_array( $written ) || 1 !== count( $written ) ) {
+				return false;
+			}
+			$meta_id = (int) $written[0]['meta_id'];
+		}
+
+		return wp_mem_meta_cas_confirm_first_write( $post_id, $meta_key, $next, $meta_id );
+	} finally {
+		wp_mem_lock_release( $handle );
+	}
 }
 
 /**

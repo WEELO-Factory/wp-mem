@@ -17,6 +17,7 @@ $GLOBALS['postmeta_db'] = [];
 class WP_Mem_Test_Wpdb {
     public $options = 'wp_options';
     public $postmeta = 'wp_postmeta';
+    public $insert_id = 0;
     public function prepare($sql, ...$args) { return ['sql' => $sql, 'args' => $args]; }
     public function get_var($q) {
         $name = $q['args'][0];
@@ -27,7 +28,7 @@ class WP_Mem_Test_Wpdb {
         $rows = [];
         foreach ($GLOBALS['postmeta_db'] as $index => $row) {
             if ((int) $row['post_id'] === (int) $post_id && $row['meta_key'] === $meta_key) {
-                $rows[] = (object) ['meta_id' => $index + 1, 'meta_value' => $row['meta_value']];
+                $rows[] = (object) ['meta_id' => $row['meta_id'] ?? ( $index + 1 ), 'meta_value' => $row['meta_value']];
             }
         }
         return $rows;
@@ -43,11 +44,17 @@ class WP_Mem_Test_Wpdb {
         }
         if (str_contains($sql, 'INSERT INTO') && str_contains($sql, 'postmeta')) {
             [$post_id, $meta_key, $value] = $args;
+            $meta_id = 1;
+            foreach ($GLOBALS['postmeta_db'] as $existing) {
+                $meta_id = max($meta_id, (int) ( $existing['meta_id'] ?? 0 ) + 1);
+            }
             $GLOBALS['postmeta_db'][] = [
+                'meta_id' => $meta_id,
                 'post_id' => (int) $post_id,
                 'meta_key' => $meta_key,
                 'meta_value' => (string) $value,
             ];
+            $this->insert_id = $meta_id;
             return 1;
         }
         if (str_starts_with($sql, 'UPDATE') && str_contains($sql, 'options')) {
@@ -67,13 +74,26 @@ class WP_Mem_Test_Wpdb {
                 $stored = $row['meta_value'];
                 $hexMatches = null !== $stored && strtoupper(bin2hex((string) $stored)) === (string) $expected_hex;
                 $nullMatches = null === $stored && '' === (string) $expected;
-                if (($index + 1) === (int) $meta_id && ($hexMatches || $nullMatches)) {
+                $row_id = (int) ( $row['meta_id'] ?? ( $index + 1 ) );
+                if ($row_id === (int) $meta_id && ($hexMatches || $nullMatches)) {
                     $row['meta_value'] = (string) $next;
                     $updated++;
                 }
             }
             unset($row);
             return $updated;
+        }
+        if (str_starts_with($sql, 'DELETE') && str_contains($sql, 'postmeta')) {
+            [$meta_id, $post_id, $meta_key] = $args;
+            foreach ($GLOBALS['postmeta_db'] as $index => $row) {
+                $row_id = (int) ( $row['meta_id'] ?? ( $index + 1 ) );
+                if ($row_id === (int) $meta_id && (int) $row['post_id'] === (int) $post_id && $row['meta_key'] === $meta_key) {
+                    unset($GLOBALS['postmeta_db'][$index]);
+                    $GLOBALS['postmeta_db'] = array_values($GLOBALS['postmeta_db']);
+                    return 1;
+                }
+            }
+            return 0;
         }
         if (str_starts_with($sql, 'DELETE')) {
             [$name, $expected] = $args;
@@ -249,6 +269,25 @@ $nullInit = wp_mem_meta_cas_blob(10, '_null', null, 'fresh');
 $nullCas = wp_mem_meta_cas_blob(10, '_null', '', 'filled');
 $nullRows = array_values(array_filter($GLOBALS['postmeta_db'], fn($row) => (int) $row['post_id'] === 10));
 
+$raceDb = new class extends WP_Mem_Test_Wpdb {
+    public function query($q) {
+        $sql = $q['sql'];
+        if (str_contains($sql, 'INSERT INTO') && str_contains($sql, 'postmeta') && empty($GLOBALS['race_seeded'])) {
+            $GLOBALS['race_seeded'] = true;
+            $GLOBALS['postmeta_db'][] = [
+                'meta_id' => 1,
+                'post_id' => 11,
+                'meta_key' => '_race',
+                'meta_value' => 'other',
+            ];
+        }
+        return parent::query($q);
+    }
+};
+$GLOBALS['wpdb'] = $raceDb;
+$race = wp_mem_meta_cas_blob(11, '_race', null, 'mine');
+$raceRows = array_values(array_filter($GLOBALS['postmeta_db'], fn($row) => (int) $row['post_id'] === 11));
+
 echo json_encode([
     'init' => $init === true,
     'dup' => $dup === false,
@@ -269,6 +308,9 @@ echo json_encode([
     'nullCas' => $nullCas === true,
     'nullRowCount' => count($nullRows),
     'nullValue' => $nullRows[0]['meta_value'] ?? null,
+    'raceRejected' => $race === false,
+    'raceRowCount' => count($raceRows),
+    'raceValue' => $raceRows[0]['meta_value'] ?? null,
 ]);
 `);
 
@@ -292,5 +334,8 @@ echo json_encode([
         nullCas: true,
         nullRowCount: 1,
         nullValue: 'filled',
+        raceRejected: true,
+        raceRowCount: 1,
+        raceValue: 'other',
     });
 });
