@@ -34,7 +34,7 @@ function &wp_mem_lock_held_map() {
  * Production never installs a backend. Tests may inject one explicitly through
  * `wp_mem_lock_set_test_backend()`.
  *
- * @return array<string, callable>|null
+ * @return array<string, mixed>|null
  */
 function wp_mem_lock_test_backend() {
 	if ( isset( $GLOBALS['wp_mem_lock_test_backend'] ) && is_array( $GLOBALS['wp_mem_lock_test_backend'] ) ) {
@@ -46,7 +46,7 @@ function wp_mem_lock_test_backend() {
 /**
  * Install or clear the unit-test lock storage backend.
  *
- * @param array<string, callable>|null $backend Backend callbacks, or null to clear.
+ * @param array<string, mixed>|null $backend Backend callbacks, or null to clear.
  * @return void
  */
 function wp_mem_lock_set_test_backend( $backend ) {

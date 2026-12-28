@@ -21,7 +21,7 @@ if ( ! function_exists( 'wp_mem_lock_acquire' ) ) {
 /**
  * Return the optional unit-test postmeta backend.
  *
- * @return array<string, callable>|null
+ * @return array<string, mixed>|null
  */
 function wp_mem_meta_cas_test_backend() {
 	if ( isset( $GLOBALS['wp_mem_meta_cas_test_backend'] ) && is_array( $GLOBALS['wp_mem_meta_cas_test_backend'] ) ) {
@@ -33,7 +33,7 @@ function wp_mem_meta_cas_test_backend() {
 /**
  * Install or clear the unit-test postmeta CAS backend.
  *
- * @param array<string, callable>|null $backend Backend callbacks, or null to clear.
+ * @param array<string, mixed>|null $backend Backend callbacks, or null to clear.
  * @return void
  */
 function wp_mem_meta_cas_set_test_backend( $backend ) {
@@ -86,7 +86,7 @@ function wp_mem_meta_cas_forget_cache( $post_id ) {
  *
  * @param int    $post_id  Post ID.
  * @param string $meta_key Meta key.
- * @return array<int, string>|null List of raw meta values, or null on failure.
+ * @return list<array{meta_id: int, meta_value: string}>|null Stored rows, or null on failure.
  */
 function wp_mem_meta_cas_read_rows( $post_id, $meta_key ) {
 	$backend = wp_mem_meta_cas_test_backend();
@@ -167,7 +167,7 @@ function wp_mem_meta_cas_insert_row( $post_id, $meta_key, $value ) {
 	}
 
 	global $wpdb;
-	// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery -- First-write insert is serialized by the canonical option lock.
+	// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- First-write insert is serialized by the canonical option lock.
 	$inserted = $wpdb->query(
 		$wpdb->prepare(
 			"INSERT INTO {$wpdb->postmeta} ( post_id, meta_key, meta_value ) VALUES ( %d, %s, %s )",
