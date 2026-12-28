@@ -24,6 +24,14 @@ if ( ! defined( 'WP_MEM_GUESTS_MAX_PER_PAGE' ) ) {
 	define( 'WP_MEM_GUESTS_MAX_PER_PAGE', 100 );
 }
 
+if ( ! defined( 'WP_MEM_GUESTS_CANDIDATE_BATCH_SIZE' ) ) {
+	define( 'WP_MEM_GUESTS_CANDIDATE_BATCH_SIZE', 250 );
+}
+
+if ( ! defined( 'WP_MEM_GUESTS_CANDIDATE_MAX_BATCHES' ) ) {
+	define( 'WP_MEM_GUESTS_CANDIDATE_MAX_BATCHES', 20 );
+}
+
 /**
  * Pure non-negative integer coercion (safe without WordPress loaded).
  *
@@ -1497,41 +1505,80 @@ function wp_mem_guests_filter_config( $config ) {
 /**
  * Find candidate document IDs that currently have stored grants or invitations.
  *
- * Uses existing postmeta directly so grant storage is never duplicated.
+ * Uses existing postmeta directly in bounded batches and scopes non-administrators
+ * to their own authored documents (#561).
  *
- * @param int $page_id Optional single page ID filter.
+ * @param int $page_id   Optional single page ID filter.
+ * @param int $caller_id Optional caller user ID (defaults to current user).
  * @return int[]
  */
-function wp_mem_guests_find_candidate_page_ids( $page_id = 0 ) {
+function wp_mem_guests_find_candidate_page_ids( $page_id = 0, $caller_id = 0 ) {
 	$page_id = absint( $page_id );
 	if ( $page_id > 0 ) {
 		return array( $page_id );
 	}
 
-	$query = new WP_Query(
-		array(
-			'post_type'              => wp_mem_guests_document_types(),
-			'post_status'            => array( 'publish', 'private', 'draft', 'pending', 'future' ),
-			'posts_per_page'         => -1,
-			'fields'                 => 'ids',
-			'no_found_rows'          => true,
-			'update_post_term_cache' => false,
-			'update_post_meta_cache' => true,
-			'meta_query'             => array(
-				'relation' => 'OR',
-				array(
-					'key'     => '_wp_mem_sharing_grants',
-					'compare' => 'EXISTS',
-				),
-				array(
-					'key'     => '_wp_mem_sharing_invites',
-					'compare' => 'EXISTS',
-				),
+	$caller_id = $caller_id > 0
+		? absint( $caller_id )
+		: ( function_exists( 'get_current_user_id' ) ? absint( get_current_user_id() ) : 0 );
+
+	$batch_size  = defined( 'WP_MEM_GUESTS_CANDIDATE_BATCH_SIZE' ) ? (int) WP_MEM_GUESTS_CANDIDATE_BATCH_SIZE : 250;
+	$max_batches = defined( 'WP_MEM_GUESTS_CANDIDATE_MAX_BATCHES' ) ? (int) WP_MEM_GUESTS_CANDIDATE_MAX_BATCHES : 20;
+	if ( function_exists( 'apply_filters' ) ) {
+		$batch_size  = (int) apply_filters( 'wp_mem_guests_candidate_batch_size', $batch_size, $caller_id );
+		$max_batches = (int) apply_filters( 'wp_mem_guests_candidate_max_batches', $max_batches, $caller_id );
+	}
+	$batch_size  = max( 1, min( 500, $batch_size ) );
+	$max_batches = max( 1, $max_batches );
+
+	$base_args = array(
+		'post_type'              => wp_mem_guests_document_types(),
+		'post_status'            => array( 'publish', 'private', 'draft', 'pending', 'future' ),
+		'posts_per_page'         => $batch_size,
+		'fields'                 => 'ids',
+		'orderby'                => 'ID',
+		'order'                  => 'ASC',
+		'no_found_rows'          => true,
+		'update_post_term_cache' => false,
+		'update_post_meta_cache' => false,
+		'meta_query'             => array(
+			'relation' => 'OR',
+			array(
+				'key'     => '_wp_mem_sharing_grants',
+				'compare' => 'EXISTS',
 			),
-		)
+			array(
+				'key'     => '_wp_mem_sharing_invites',
+				'compare' => 'EXISTS',
+			),
+		),
 	);
 
-	return array_values( array_unique( array_filter( array_map( 'absint', is_array( $query->posts ) ? $query->posts : array() ) ) ) );
+	// Non-administrators can only manage guest access on documents they authored.
+	if ( $caller_id > 0 && ( ! function_exists( 'user_can' ) || ! user_can( $caller_id, 'manage_options' ) ) ) {
+		$base_args['author'] = $caller_id;
+	}
+
+	$ids  = array();
+	$seen = array();
+	for ( $batch = 1; $batch <= $max_batches; $batch++ ) {
+		$query_args          = $base_args;
+		$query_args['paged'] = $batch;
+		$query               = new WP_Query( $query_args );
+		$batch_posts         = is_array( $query->posts ) ? $query->posts : array();
+		foreach ( $batch_posts as $raw_id ) {
+			$id = absint( $raw_id );
+			if ( $id > 0 && ! isset( $seen[ $id ] ) ) {
+				$seen[ $id ] = true;
+				$ids[]       = $id;
+			}
+		}
+		if ( count( $batch_posts ) < $batch_size ) {
+			break;
+		}
+	}
+
+	return $ids;
 }
 
 /**
@@ -1812,7 +1859,7 @@ function wp_mem_guests_rest_list( WP_REST_Request $request ) {
 	$per_page = absint( $request->get_param( 'per_page' ) );
 	$guest    = sanitize_text_field( (string) $request->get_param( 'guest' ) );
 
-	$candidate_ids = wp_mem_guests_find_candidate_page_ids( $page_id );
+	$candidate_ids = wp_mem_guests_find_candidate_page_ids( $page_id, $caller_id );
 	$context       = wp_mem_guests_load_wp_context( $caller_id, $candidate_ids );
 
 	$inventory = wp_mem_guests_build_inventory(
@@ -1944,7 +1991,7 @@ function wp_mem_guests_rest_revoke_all( WP_REST_Request $request ) {
 		}
 	}
 
-	$candidate_ids = wp_mem_guests_find_candidate_page_ids();
+	$candidate_ids = wp_mem_guests_find_candidate_page_ids( 0, $caller_id );
 	$context       = wp_mem_guests_load_wp_context( $caller_id, $candidate_ids );
 
 	$result = wp_mem_guests_revoke_all(
@@ -1975,7 +2022,7 @@ function wp_mem_guests_rest_revoke_all( WP_REST_Request $request ) {
 						}
 					}
 				}
-				$fresh_ids  = wp_mem_guests_find_candidate_page_ids();
+				$fresh_ids  = wp_mem_guests_find_candidate_page_ids( 0, $caller_id );
 				$fresh_ctx  = wp_mem_guests_load_wp_context( $caller_id, $fresh_ids );
 				$fresh_dir  = wp_mem_guests_build_user_directory(
 					$fresh_ctx['pages'],

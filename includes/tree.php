@@ -21,6 +21,12 @@ if ( ! defined( 'WP_MEM_TREE_OPT_RECENTS' ) ) {
 if ( ! defined( 'WP_MEM_TREE_OPT_LAST_PAGE' ) ) {
 	define( 'WP_MEM_TREE_OPT_LAST_PAGE', 'wp_mem_tree_last_page' );
 }
+if ( ! defined( 'WP_MEM_WORKSPACE_POSTS_BATCH_SIZE' ) ) {
+	define( 'WP_MEM_WORKSPACE_POSTS_BATCH_SIZE', 250 );
+}
+if ( ! defined( 'WP_MEM_WORKSPACE_POSTS_MAX_BATCHES' ) ) {
+	define( 'WP_MEM_WORKSPACE_POSTS_MAX_BATCHES', 20 );
+}
 
 if ( function_exists( 'add_action' ) ) {
 	add_action( 'rest_api_init', 'wp_mem_tree_register_routes' );
@@ -372,19 +378,328 @@ function wp_mem_tree_page_title( $post ) {
 	return $title;
 }
 
-/** Iterate in a stable order so filtering out hidden items never cuts off later pages. */
-function wp_mem_workspace_posts( $args ) {
-	$batch_size = 250;
+/**
+ * Return normalized candidate post IDs from a user's site-scoped shared-pages index.
+ *
+ * Used strictly to narrow SQL candidate queries; callers still re-verify object
+ * access with wp_mem_tree_can_read_page() / wp_mem_sharing_can() on every result.
+ *
+ * @param int $user_id WordPress user ID.
+ * @param int $limit   Hard cap on IDs embedded in a SQL IN() clause.
+ * @return int[]
+ */
+function wp_mem_workspace_user_shared_ids( $user_id, $limit = 5000 ) {
+	$user_id = (int) $user_id;
+	if ( $user_id <= 0 || ! function_exists( 'get_user_option' ) ) {
+		return array();
+	}
+
+	$raw = get_user_option( 'wp_mem_shared_pages', $user_id );
+	if ( ! is_array( $raw ) ) {
+		return array();
+	}
+
+	$limit = max( 1, (int) $limit );
+	$ids   = array();
+	$seen  = array();
+	foreach ( $raw as $value ) {
+		$id = (int) $value;
+		if ( $id <= 0 || isset( $seen[ $id ] ) ) {
+			continue;
+		}
+		$seen[ $id ] = true;
+		$ids[]       = $id;
+		if ( count( $ids ) >= $limit ) {
+			break;
+		}
+	}
+
+	return $ids;
+}
+
+/**
+ * Build a defensive SQL WHERE fragment narrowing workspace post scans to candidates
+ * a viewer could potentially read (public, internal, authored, or explicitly shared).
+ *
+ * Returns an empty string for privileged editors/administrators who may read all
+ * non-public statuses across the requested post types, or when post types are outside
+ * the known workspace set. PHP callers still enforce full per-object authorization.
+ *
+ * @param int                         $user_id    Viewer user ID (0 for logged-out).
+ * @param string|string[]             $post_types Requested post type(s).
+ * @param array<string, string>|null  $tables     Optional table names ('posts', 'postmeta') for tests.
+ * @return string SQL fragment beginning with ' AND (...)' or empty string.
+ */
+function wp_mem_workspace_posts_visibility_where( $user_id, $post_types, $tables = null ) {
+	$allowed_types = array( 'page', 'post', 'wp_mem_record', 'wp_mem_db' );
+	$raw_types     = is_array( $post_types ) ? $post_types : array( $post_types );
+	$types         = array();
+	foreach ( $raw_types as $pt ) {
+		$pt = is_string( $pt ) ? trim( $pt ) : '';
+		if ( '' === $pt ) {
+			continue;
+		}
+		if ( ! in_array( $pt, $allowed_types, true ) ) {
+			return '';
+		}
+		$types[ $pt ] = $pt;
+	}
+	if ( empty( $types ) ) {
+		return '';
+	}
+	$types = array_values( $types );
+
+	if ( function_exists( 'has_filter' ) && has_filter( 'wp_mem_user_can_read_page' ) ) {
+		return '';
+	}
+
+	if ( is_array( $tables ) && ! empty( $tables['posts'] ) && ! empty( $tables['postmeta'] ) ) {
+		$posts_table    = $tables['posts'];
+		$postmeta_table = $tables['postmeta'];
+	} elseif ( isset( $GLOBALS['wpdb'] ) && is_object( $GLOBALS['wpdb'] ) && ! empty( $GLOBALS['wpdb']->posts ) && ! empty( $GLOBALS['wpdb']->postmeta ) ) {
+		$posts_table    = $GLOBALS['wpdb']->posts;
+		$postmeta_table = $GLOBALS['wpdb']->postmeta;
+	} else {
+		return '';
+	}
+
+	$user_id = (int) $user_id;
+	if ( $user_id <= 0 ) {
+		return " AND ({$posts_table}.post_status = 'publish' AND {$posts_table}.post_password = '')";
+	}
+
+	$is_scoped_guest = function_exists( 'wp_mem_guest_is_scoped_guest' ) && wp_mem_guest_is_scoped_guest( $user_id );
+	if ( $is_scoped_guest ) {
+		$shared_ids = wp_mem_workspace_user_shared_ids( $user_id );
+		$clauses    = array( "{$posts_table}.post_author = {$user_id}" );
+		if ( ! empty( $shared_ids ) ) {
+			$id_list   = implode( ',', $shared_ids );
+			$clauses[] = "{$posts_table}.ID IN ({$id_list})";
+			if ( in_array( 'wp_mem_record', $types, true ) || in_array( 'page', $types, true ) ) {
+				$str_ids   = "'" . implode( "','", $shared_ids ) . "'";
+				$clauses[] = "({$posts_table}.post_status = 'publish' AND EXISTS (SELECT 1 FROM {$postmeta_table} wp_mem_dbm WHERE wp_mem_dbm.post_id = {$posts_table}.ID AND wp_mem_dbm.meta_key = '_wp_mem_db' AND wp_mem_dbm.meta_value IN ({$str_ids})))";
+			}
+		}
+		return ' AND (' . implode( ' OR ', $clauses ) . ')';
+	}
+
+	if ( ! function_exists( 'user_can' ) ) {
+		return '';
+	}
+
+	$page_read_private = user_can( $user_id, 'read_private_pages' );
+	$page_edit_others  = user_can( $user_id, 'edit_others_pages' );
+	$post_read_private = user_can( $user_id, 'read_private_posts' );
+	$post_edit_others  = user_can( $user_id, 'edit_others_posts' );
+
+	$all_unrestricted = true;
+	$type_caps        = array();
+	foreach ( $types as $pt ) {
+		$can_read_private = 'post' === $pt ? $post_read_private : $page_read_private;
+		$can_edit_others  = 'post' === $pt ? $post_edit_others : $page_edit_others;
+		$type_caps[ $pt ] = array( $can_read_private, $can_edit_others );
+		if ( ! $can_read_private || ! $can_edit_others ) {
+			$all_unrestricted = false;
+		}
+	}
+	if ( $all_unrestricted ) {
+		return '';
+	}
+
+	$shared_ids     = wp_mem_workspace_user_shared_ids( $user_id );
+	$id_list        = ! empty( $shared_ids ) ? implode( ',', $shared_ids ) : '';
+	$is_blog_member = ! function_exists( 'is_user_member_of_blog' ) || is_user_member_of_blog( $user_id );
+	$internal_sql   = "EXISTS (SELECT 1 FROM {$postmeta_table} wp_mem_aud WHERE wp_mem_aud.post_id = {$posts_table}.ID AND wp_mem_aud.meta_key = '_wp_mem_audience' AND wp_mem_aud.meta_value = 'internal')";
+
+	$unique_sigs = array();
+	foreach ( $type_caps as $caps ) {
+		$unique_sigs[ ( $caps[0] ? '1' : '0' ) . ':' . ( $caps[1] ? '1' : '0' ) ] = true;
+	}
+
+	if ( 1 === count( $unique_sigs ) ) {
+		list( $can_read_private, $can_edit_others ) = $type_caps[ $types[0] ];
+		$clauses = array(
+			"{$posts_table}.post_status = 'publish'",
+			"{$posts_table}.post_author = {$user_id}",
+		);
+		if ( '' !== $id_list ) {
+			$clauses[] = "{$posts_table}.ID IN ({$id_list})";
+		}
+		if ( $can_read_private ) {
+			$clauses[] = "{$posts_table}.post_status = 'private'";
+		} elseif ( $is_blog_member ) {
+			$internal_types = array_values( array_intersect( $types, array( 'page', 'post' ) ) );
+			if ( ! empty( $internal_types ) ) {
+				$type_guard = count( $internal_types ) < count( $types )
+					? "{$posts_table}.post_type IN ('" . implode( "','", $internal_types ) . "') AND "
+					: '';
+				$clauses[]  = "({$type_guard}{$posts_table}.post_status = 'private' AND {$internal_sql})";
+			}
+		}
+		if ( $can_edit_others ) {
+			$clauses[] = "{$posts_table}.post_status IN ('draft','pending','future')";
+		}
+		return ' AND (' . implode( ' OR ', $clauses ) . ')';
+	}
+
+	$per_type_clauses = array();
+	foreach ( $types as $pt ) {
+		list( $can_read_private, $can_edit_others ) = $type_caps[ $pt ];
+		if ( $can_read_private && $can_edit_others ) {
+			$per_type_clauses[] = "{$posts_table}.post_type = '{$pt}'";
+			continue;
+		}
+		$sub = array(
+			"{$posts_table}.post_status = 'publish'",
+			"{$posts_table}.post_author = {$user_id}",
+		);
+		if ( '' !== $id_list ) {
+			$sub[] = "{$posts_table}.ID IN ({$id_list})";
+		}
+		if ( $can_read_private ) {
+			$sub[] = "{$posts_table}.post_status = 'private'";
+		} elseif ( $is_blog_member && in_array( $pt, array( 'page', 'post' ), true ) ) {
+			$sub[] = "({$posts_table}.post_status = 'private' AND {$internal_sql})";
+		}
+		if ( $can_edit_others ) {
+			$sub[] = "{$posts_table}.post_status IN ('draft','pending','future')";
+		}
+		$per_type_clauses[] = "({$posts_table}.post_type = '{$pt}' AND (" . implode( ' OR ', $sub ) . '))';
+	}
+
+	return ' AND (' . implode( ' OR ', $per_type_clauses ) . ')';
+}
+
+/**
+ * Fetch a single batch of workspace posts with an optional scoped posts_where clause.
+ *
+ * The filter is always removed before returning so it never leaks across generator yields.
+ *
+ * @param array<string, mixed> $args        get_posts() arguments.
+ * @param string               $extra_where Optional SQL WHERE fragment.
+ * @return mixed
+ */
+function wp_mem_workspace_posts_fetch_batch( array $args, $extra_where = '' ) {
+	if ( '' === $extra_where || ! function_exists( 'add_filter' ) || ! function_exists( 'remove_filter' ) ) {
+		return get_posts( $args );
+	}
+
+	$args['suppress_filters']    = false;
+	$args['wp_mem_scoped_batch'] = true;
+
+	$where_filter = static function ( $where, $query = null ) use ( $extra_where ) {
+		if ( class_exists( 'WP_Query' ) && $query instanceof WP_Query && ! $query->get( 'wp_mem_scoped_batch' ) ) {
+			return $where;
+		}
+		return $where . $extra_where;
+	};
+
+	add_filter( 'posts_where', $where_filter, 10, 2 );
+	try {
+		return get_posts( $args );
+	} finally {
+		remove_filter( 'posts_where', $where_filter, 10 );
+	}
+}
+
+/**
+ * Iterate workspace posts in bounded, deterministic batches, narrowing SQL to
+ * candidates a low-privilege user may read before PHP re-verifies each object (#561).
+ *
+ * @param array<string, mixed> $args    get_posts() arguments.
+ * @param array<string, mixed> $options Optional scan controls (batch_size, max_batches, max_rows, user_id, scope_for_user, extra_where, state).
+ * @return Generator<int, WP_Post>
+ */
+function wp_mem_workspace_posts( $args, $options = array() ) {
+	$default_batch_size  = defined( 'WP_MEM_WORKSPACE_POSTS_BATCH_SIZE' ) ? (int) WP_MEM_WORKSPACE_POSTS_BATCH_SIZE : 250;
+	$default_max_batches = defined( 'WP_MEM_WORKSPACE_POSTS_MAX_BATCHES' ) ? (int) WP_MEM_WORKSPACE_POSTS_MAX_BATCHES : 20;
+
+	$batch_size  = isset( $options['batch_size'] ) ? (int) $options['batch_size'] : $default_batch_size;
+	$max_batches = isset( $options['max_batches'] ) ? (int) $options['max_batches'] : $default_max_batches;
+
+	if ( function_exists( 'apply_filters' ) ) {
+		$batch_size  = (int) apply_filters( 'wp_mem_workspace_posts_batch_size', $batch_size, $args, $options );
+		$max_batches = (int) apply_filters( 'wp_mem_workspace_posts_max_batches', $max_batches, $args, $options );
+	}
+
+	$batch_size  = max( 1, min( 500, $batch_size ) );
+	$max_batches = max( 1, $max_batches );
+	$max_rows    = isset( $options['max_rows'] ) ? max( 1, (int) $options['max_rows'] ) : ( $batch_size * $max_batches );
+
+	// Keep posts_per_page constant across pages so WP_Query OFFSET math stays exact.
+	if ( $max_rows < $batch_size ) {
+		$batch_size = $max_rows;
+	}
+
+	$scope_for_user = ! array_key_exists( 'scope_for_user', $options ) || (bool) $options['scope_for_user'];
+	$user_id        = array_key_exists( 'user_id', $options ) && null !== $options['user_id']
+		? (int) $options['user_id']
+		: ( function_exists( 'get_current_user_id' ) ? (int) get_current_user_id() : 0 );
+
+	$extra_where = '';
+	if ( $scope_for_user ) {
+		$extra_where .= wp_mem_workspace_posts_visibility_where( $user_id, $args['post_type'] ?? array( 'page' ) );
+	}
+	if ( ! empty( $options['extra_where'] ) && is_string( $options['extra_where'] ) ) {
+		$extra_where .= $options['extra_where'];
+	}
+
+	$state = ( isset( $options['state'] ) && is_object( $options['state'] ) ) ? $options['state'] : null;
+	if ( $state ) {
+		$state->batches   = 0;
+		$state->scanned   = 0;
+		$state->truncated = false;
+	}
+
 	$args['posts_per_page'] = $batch_size;
-	$args['paged'] = 1;
-	do {
-		$posts = get_posts( $args );
+	$scanned                = 0;
+
+	for ( $page = 1; $page <= $max_batches; $page++ ) {
+		$args['paged'] = $page;
+		$posts         = wp_mem_workspace_posts_fetch_batch( $args, $extra_where );
 		if ( ! is_array( $posts ) ) {
 			return;
 		}
+
+		$count = count( $posts );
+		if ( $state ) {
+			++$state->batches;
+		}
+
+		$remaining = $max_rows - $scanned;
+		if ( $count > $remaining ) {
+			$slice    = array_slice( $posts, 0, $remaining );
+			$scanned += count( $slice );
+			if ( $state ) {
+				$state->scanned   = $scanned;
+				$state->truncated = true;
+			}
+			yield from $slice;
+			return;
+		}
+
+		$scanned += $count;
+		if ( $state ) {
+			$state->scanned = $scanned;
+		}
+
 		yield from $posts;
-		++$args['paged'];
-	} while ( count( $posts ) === $batch_size );
+
+		if ( $count < $batch_size ) {
+			return;
+		}
+
+		if ( $scanned >= $max_rows ) {
+			if ( $state ) {
+				$state->truncated = true;
+			}
+			return;
+		}
+	}
+
+	if ( $state ) {
+		$state->truncated = true;
+	}
 }
 
 /**
@@ -407,6 +722,9 @@ function wp_mem_tree_query_accessible_pages( $user_id ) {
 			'update_post_term_cache' => false,
 			'update_post_meta_cache' => true,
 			'suppress_filters'       => false,
+		),
+		array(
+			'user_id' => (int) $user_id,
 		)
 	);
 

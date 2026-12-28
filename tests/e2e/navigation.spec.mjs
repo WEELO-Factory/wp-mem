@@ -3463,6 +3463,127 @@ test('#36 shows search totals and loads further pages to reach the 28th match', 
     await expect(page.locator('#wm-content h1')).toHaveText('Paginated Match 01');
 });
 
+test('#36 keeps subscriber search, tree, wiki, inbox, and capture matches permission-filtered on a crowded workspace (#561)', async ({
+    site,
+}) => {
+    // Seed unshared private/draft pages and a private comment as admin.
+    for (let i = 1; i <= 12; i += 1) {
+        const status = i % 3 === 0 ? 'draft' : 'private';
+        const secretId = await site.createPage(
+            `Vault Secret 561-${i}`,
+            `<p>Confidential secret561phrase ${i}.</p>`,
+            i === 1 ? { status, comment_status: 'open' } : { status }
+        );
+        if (i === 1) {
+            await site.post('/wp/v2/comments', {
+                post: secretId,
+                content: 'Hidden secret561comment on private page.',
+            });
+        }
+    }
+
+    // Seed readable pages for subscriber: public, internal, directly shared, and a wiki with a shared leaf.
+    const publicId = await site.createPage(
+        'Public 561 Overview',
+        '<p>Visible token561readable summary.</p><!-- wp:wp-mem/checklist {"items":[{"id":"e561","text":"Subscriber visible checklist","checked":false}]} /-->',
+        { comment_status: 'open' }
+    );
+    await site.post('/wp/v2/comments', {
+        post: publicId,
+        content: 'Visible comment561readable discussion.',
+    });
+
+    const internalId = await site.createPage(
+        'Internal 561 Update',
+        '<p>Member token561readable notes.</p>',
+        { status: 'private', meta: { _wp_mem_audience: 'internal' } }
+    );
+
+    const sharedId = await site.createPage(
+        'Shared 561 Private Note',
+        '<p>Granted token561readable content.</p>',
+        { status: 'private' }
+    );
+    await site.post(`/wp-mem/v1/sharing/pages/${sharedId}/grants`, { user_id: 3, level: 'view' });
+
+    const wikiHomeId = await site.createPage('Wiki 561 Home', '<p>Shared handbook intro.</p>');
+    await site.post(`/wp-mem/v1/wiki/pages/${wikiHomeId}/home`, { enabled: true });
+    const wikiGuideId = await site.createPage('Wiki 561 Public Guide', '<p>Guide body.</p>', {
+        parent: wikiHomeId,
+    });
+    await site.post(`/wp-mem/v1/wiki/pages/${wikiGuideId}/section`, { section: 'guides' });
+    const wikiPrivateFolderId = await site.createPage('Wiki 561 Private Folder', '<p>Hidden folder.</p>', {
+        parent: wikiHomeId,
+        status: 'private',
+    });
+    const wikiSharedLeafId = await site.createPage('Wiki 561 Shared Leaf', '<p>Granted leaf.</p>', {
+        parent: wikiPrivateFolderId,
+        status: 'private',
+    });
+    await site.post(`/wp-mem/v1/sharing/pages/${wikiSharedLeafId}/grants`, { user_id: 3, level: 'view' });
+
+    const readerPage = await site.login('reader');
+    const readerNonceResp = await readerPage.request.get('/wp-admin/admin-ajax.php?action=rest-nonce');
+    expect(readerNonceResp.ok()).toBe(true);
+    const readerNonce = await readerNonceResp.text();
+
+    // 1. Sidebar tree shows only readable documents and omits all private/draft admin pages.
+    await site.open(readerPage, 'home');
+    const sidebar = readerPage.locator('#wm-sidebar');
+    await expect(sidebar).toContainText('Public 561 Overview');
+    await expect(sidebar).toContainText('Internal 561 Update');
+    await expect(sidebar).toContainText('Shared 561 Private Note');
+    await expect(sidebar).not.toContainText('Vault Secret 561-1');
+
+    // 2. Search returns public, internal, and shared pages + public comment, never private docs/comments.
+    await sidebar.locator('[data-wm-action="search"]').click();
+    const modal = readerPage.getByRole('dialog', { name: 'Search workspace' });
+    const results = modal.getByRole('menu', { name: 'Results and actions' });
+    await modal.getByRole('searchbox', { name: 'Search' }).fill('token561readable');
+    await expect(results).toContainText('Public 561 Overview');
+    await expect(results).toContainText('Internal 561 Update');
+    await expect(results).toContainText('Shared 561 Private Note');
+    await expect(results).not.toContainText('Vault Secret 561');
+
+    await modal.getByRole('searchbox', { name: 'Search' }).fill('secret561');
+    await expect(modal).toContainText('No matching results');
+    await expect(results).not.toContainText('Vault Secret 561');
+    await expect(results).not.toContainText('Hidden secret561comment');
+    await readerPage.keyboard.press('Escape');
+
+    // 3. Wiki home displays public guide and directly shared leaf without exposing private folder.
+    await site.open(readerPage, `read/${wikiHomeId}`);
+    const content = readerPage.locator('#wm-content');
+    await expect(content).toContainText('Wiki 561 Public Guide');
+    await expect(content).toContainText('Wiki 561 Shared Leaf');
+    await expect(content).not.toContainText('Wiki 561 Private Folder');
+
+    // 4. Inbox surfaces only readable follow-ups and excludes private admin pages.
+    await site.open(readerPage, 'inbox');
+    await expect(content).toContainText('Public 561 Overview');
+    await expect(content).not.toContainText('Vault Secret 561');
+
+    // 5. Direct REST permission boundaries: capture/matches returns readable match, guests and capture deny 403, invalid date returns 400.
+    const matchesResp = await readerPage.request.post('/?rest_route=/wp-mem/v1/capture/matches', {
+        headers: { 'X-WP-Nonce': readerNonce },
+        data: { kind: 'note', title: 'Shared 561 Private Note' },
+    });
+    expect(matchesResp.status()).toBe(200);
+    const matchesData = await matchesResp.json();
+    expect(matchesData.matches.map((m) => m.id)).toContain(sharedId);
+    expect(matchesData.matches.some((m) => String(m.title).includes('Vault Secret'))).toBe(false);
+
+    const guestsDenied = await readerPage.request.get('/?rest_route=/wp-mem/v1/guests', {
+        headers: { 'X-WP-Nonce': readerNonce },
+    });
+    expect(guestsDenied.status()).toBe(403);
+
+    const badDateResp = await readerPage.request.get('/?rest_route=/wp-mem/v1/search&from=2026-06-10&to=2026-06-01', {
+        headers: { 'X-WP-Nonce': readerNonce },
+    });
+    expect(badDateResp.status()).toBe(400);
+});
+
 // #37 — Jump to a page from the keyboard
 
 test('#37 opens the command palette from the keyboard, jumps to a page by title, and closes the palette', async ({
