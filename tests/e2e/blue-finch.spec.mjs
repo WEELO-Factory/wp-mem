@@ -1,6 +1,6 @@
 import { test, expect } from './fixtures.mjs';
 
-test('#40 shares a simulated email thread through wp-mem without sending WordPress mail (#526)', async ({ site, page }) => {
+test('#45 shares a simulated email thread in the editable table without sending WordPress mail (#526)', async ({ site, page }) => {
     const fields = [
         { id: 'subject', name: 'Subject' },
         { id: 'from', name: 'From address' },
