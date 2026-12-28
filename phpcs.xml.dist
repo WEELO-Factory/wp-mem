@@ -24,6 +24,14 @@
 	<rule ref="WordPress.DB.RestrictedClasses"/>
 	<rule ref="WordPress.DB.RestrictedFunctions"/>
 
+	<!-- Direct $wpdb queries stay in dedicated storage and lock modules. -->
+	<rule ref="WordPress.DB.DirectDatabaseQuery">
+		<exclude-pattern>includes/record-index.php</exclude-pattern>
+		<exclude-pattern>includes/record-query.php</exclude-pattern>
+		<exclude-pattern>includes/wiki-expiry.php</exclude-pattern>
+		<exclude-pattern>includes/sharing-live.php</exclude-pattern>
+	</rule>
+
 	<!-- High-signal PHP and WordPress correctness/safety sniffs. -->
 	<rule ref="WordPress.PHP.DevelopmentFunctions"/>
 	<rule ref="WordPress.PHP.DiscouragedPHPFunctions"/>

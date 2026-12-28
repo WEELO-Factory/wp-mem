@@ -31,7 +31,7 @@ jobs:
           status=0
           while IFS= read -r -d '' file; do
             php -l "$file" || status=1
-          done < <(find wp-mem.php includes -type f -name '*.php' -print0 | sort -z)
+          done < <(find wp-mem.php includes scripts tests -type f -name '*.php' -print0 | sort -z)
           exit "$status"
       - name: Run unit and parity tests
         run: node --test tests/*.test.mjs scripts/parity/*.test.mjs

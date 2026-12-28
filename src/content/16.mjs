@@ -115,6 +115,6 @@ function resolveBlock(block, assets, capabilities) {
     };
 }
 
-export function resolveInlineMedia({ blocks = [], assets = {}, capabilities = {} } = {}) {
+export function resolveInlineMedia({ blocks = [], assets = /** @type {any} */ ({}), capabilities = {} } = /** @type {any} */ ({})) {
     return blocks.map((block) => resolveBlock(block, assets, capabilities));
 }

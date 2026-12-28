@@ -137,7 +137,7 @@ export function buildBacklinkIndex(pages = [], redirects = []) {
     return index;
 }
 
-export function getBacklinks({ targetPageId, pages, redirects = [], viewer } = {}) {
+export function getBacklinks({ targetPageId, pages, redirects = [], viewer } = /** @type {any} */ ({})) {
     const pageList = Array.isArray(pages) ? pages : [];
     const pageById = new Map(pageList.map((page) => [page.id, page]));
 

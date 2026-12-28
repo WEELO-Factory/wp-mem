@@ -733,14 +733,17 @@ test('#495 a competing review shows a conflict and can be retried after refreshi
 
     // Hold the first request's lease in WordPress while the second reviewer submits in Chromium.
     const key = `wp_mem_wiki_review_lock_${id}`;
-    const claim = runWpPhp(server.state, `echo wp_mem_live_acquire_lock('${key}', time());`);
+    const claim = runWpPhp(
+        server.state,
+        `$value = (time() + 60) . ':' . bin2hex(random_bytes(16)); update_option('${key}', $value, false); echo $value;`,
+    );
     expect(claim).toMatch(/^\d+:[a-f0-9]+$/);
     try {
         await verify.click();
         await expect(review.locator('[data-wp-mem-wiki-feedback]')).toContainText('Refresh the page');
         await expect(badge).toHaveText('Needs review');
     } finally {
-        runWpPhp(server.state, `wp_mem_live_release_lock('${key}', '${claim}');`);
+        runWpPhp(server.state, `delete_option('${key}');`);
     }
 
     await page.reload();

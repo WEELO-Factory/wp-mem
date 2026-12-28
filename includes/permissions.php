@@ -2,7 +2,7 @@
 /**
  * Consistent four-level object permissions (read, comment, edit, manage)
  * across workspace pages, posts, databases, records, associated files,
- * views, search, and exports (#353).
+ * views, search, and exports.
  *
  * Builds directly on WordPress core per-object capabilities and the existing
  * _wp_mem_sharing_grants store without conferring site-wide roles or letting

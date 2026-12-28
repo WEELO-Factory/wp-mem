@@ -1,6 +1,6 @@
 <?php
 /**
- * Per-document resharing policy and delegated sharing controls (#355).
+ * Per-document resharing policy and delegated sharing controls.
  *
  * Separates distribution rights from read, comment, and edit rights so that
  * reading or editing a private document does not automatically confer the
@@ -542,7 +542,7 @@ function wp_mem_resharing_authorize_mutation( $post_or_id, $user_id, $action, ar
 
 /**
  * Derive available per-record actions for the Share UI and API responses from
- * the exact same authorization rules enforced on write mutations (#355).
+ * the exact same authorization rules enforced on write mutations.
  *
  * Ensures Share never offers an update or revoke control that the server would
  * reject (for example after an owner lowers a delegate's maximum sharing level),
@@ -670,7 +670,7 @@ function wp_mem_resharing_eligible_collaborators( $post_or_id ) {
 
 	$by_id = array();
 
-	// 1. Active scoped editors on this exact page.
+	// Active scoped editors on this exact page.
 	if ( function_exists( 'wp_mem_sharing_get_grants' ) ) {
 		$now = time();
 		foreach ( wp_mem_sharing_get_grants( $post->ID ) as $grant ) {
@@ -700,7 +700,7 @@ function wp_mem_resharing_eligible_collaborators( $post_or_id ) {
 		}
 	}
 
-	// 2. Site users with core edit_post capability on this page (excluding managers).
+	// Site users with core edit_post capability on this page (excluding managers).
 	if ( function_exists( 'get_users' ) ) {
 		$users = get_users(
 			array(

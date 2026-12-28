@@ -520,9 +520,10 @@ function trimCodePointDiff(before, after, baseOffset) {
 function tokenizeForDiff(text) {
     const tokens = [];
     const regex = /[\p{L}\p{N}]+|\s+|[^\p{L}\p{N}\s]/gu;
-    let match;
-    while ((match = regex.exec(text)) !== null) {
+    let match = regex.exec(text);
+    while (match !== null) {
         tokens.push({ value: match[0], offset: match.index });
+        match = regex.exec(text);
     }
     return tokens;
 }
@@ -531,7 +532,7 @@ function tokenizeForDiff(text) {
  * Compute minimal token-aware collaborative edit operations from `before` to `after`
  * in UTF-16 offsets (aligned to full Unicode code point boundaries).
  */
-export function diffCollaborativeText(before, after, meta = {}) {
+export function diffCollaborativeText(before, after, meta = /** @type {any} */ ({})) {
     if (typeof before !== 'string' || typeof after !== 'string') {
         throw new TypeError('diffCollaborativeText requires string inputs.');
     }
@@ -749,7 +750,7 @@ function serializeInlineSpans(text, spans, convertNewlines = true) {
  * Project a plain-text update onto an inline HTML fragment while preserving
  * formatting spans around edits. Returns null if the base HTML is unsupported.
  */
-export function applyFormattedTextUpdate(baseHtml, nextText, { convertNewlines = true } = {}) {
+export function applyFormattedTextUpdate(baseHtml, nextText, { convertNewlines = true } = /** @type {any} */ ({})) {
     const parsed = parseFormattedInlineHtml(baseHtml);
     if (!parsed.supported) {
         return null;

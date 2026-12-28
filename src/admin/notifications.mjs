@@ -1,5 +1,5 @@
 /**
- * Pure per-user notification preference logic (#351).
+ * Pure per-user notification preference logic.
  *
  * Safe to import under Node without DOM globals. Mirrors the server-side
  * preference matrix, legacy fallback rules, validation, and channel planner.
@@ -23,7 +23,7 @@ export function defaultPageOwnerPreferences() {
 
 /**
  * Resolve stored page-owner preferences while honoring prior legacy opt-outs and
- * inheriting each saved 0.0.9 reply channel when an explicit pageOwner channel is absent (#419).
+ * inheriting each saved 0.0.9 reply channel when an explicit pageOwner channel is absent.
  *
  * @param {Record<string, any> | null | undefined} raw
  * @param {{ emailOptIn?: unknown, replyEmails?: unknown }} [legacy]
@@ -256,7 +256,7 @@ export function isScopeEmailActive(scope = '', site = {}) {
 /**
  * Toggle a single event/channel entry in a UI draft immutably.
  *
- * @param {object} preferences
+ * @param {Record<string, any>} preferences
  * @param {'mentions'|'replies'} event
  * @param {'inbox'|'email'} channel
  * @param {boolean} enabled

@@ -34,10 +34,10 @@ function CapabilityList({ capabilities, catalog }) {
                 ['Workspace administration', groups.administration],
                 ['Workspace content', groups.content],
             ].map(([heading, items]) => (
-                <div key={heading}>
+                <div key={String(heading)}>
                     <strong>{heading}</strong>
                     <ul>
-                        {items.map((item) => (
+                        {(Array.isArray(items) ? items : []).map((item) => (
                             <li key={item.key}>
                                 <strong>{item.allowed ? 'Allowed' : 'Not allowed'}</strong> — {item.label}:{' '}
                                 {item.description}

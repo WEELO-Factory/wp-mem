@@ -1,10 +1,10 @@
 <?php
 /**
- * Portable complete workspace offline archive export (#361).
+ * Portable complete workspace offline archive export.
  *
  * Packages readable pages and posts with hierarchy, database schemas/views/records/relations,
  * original attachment bytes, rewritten offline relative links, and a machine-readable manifest
- * into a ZIP archive. Strictly separate from site backup/restore (#360): never exports
+ * into a ZIP archive. Strictly separate from site backup/restore: never exports
  * credentials, tokens, user secrets, site options, or unrelated site data.
  *
  * Loads safely in isolation under CLI unit tests without WordPress bootstrapped.
@@ -15,6 +15,8 @@
 if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
+
+require_once __DIR__ . '/shared.php';
 
 if ( ! defined( 'WP_MEM_WORKSPACE_EXPORT_FORMAT' ) ) {
 	define( 'WP_MEM_WORKSPACE_EXPORT_FORMAT', 'wp-mem-workspace-export' );
@@ -105,7 +107,7 @@ function wp_mem_workspace_export_rest_permission() {
 }
 
 /**
- * Register scoped REST endpoints for portable workspace export (#361).
+ * Register scoped REST endpoints for portable workspace export.
  */
 function wp_mem_workspace_export_register_routes(): void {
 	$namespace = 'wp-mem/v1';
@@ -576,6 +578,7 @@ function wp_mem_workspace_export_csv_line( array $cells ): string {
 				$str = "'" . $str;
 			}
 		}
+		$str = (string) wp_mem_neutralize_csv_cell( $str );
 		if ( preg_match( '/[,"\r\n]/', $str ) ) {
 			$str = '"' . str_replace( '"', '""', $str ) . '"';
 		}
@@ -676,7 +679,7 @@ function wp_mem_workspace_export_rewrite_html_links(
 			$fragment            = '' !== $frag ? '#' . $frag : '';
 		}
 
-		// 1. Direct URL match (exact or without query string).
+		// Direct URL match (exact or without query string).
 		$candidates = array( $trimmed, $base );
 		$no_query   = preg_replace( '/\?.*$/', '', $base );
 		if ( is_string( $no_query ) && $no_query !== $base ) {
@@ -696,7 +699,7 @@ function wp_mem_workspace_export_rewrite_html_links(
 			}
 		}
 
-		// 2. WordPress image class wp-image-<id>.
+		// WordPress image class wp-image-<id>.
 		if ( $el instanceof DOMElement ) {
 			$cls = $el->getAttribute( 'class' );
 			if ( preg_match( '/\bwp-image-(\d+)\b/', $cls, $m ) ) {
@@ -709,7 +712,7 @@ function wp_mem_workspace_export_rewrite_html_links(
 			}
 		}
 
-		// 3. WordPress workspace hash route (#/read/<id>, #/database/<id>) or query (?page_id=<id>, ?p=<id>).
+		// WordPress workspace hash route (#/read/<id>, #/database/<id>) or query (?page_id=<id>, ?p=<id>).
 		if ( preg_match( '/#\/(?:read|edit)\/(\d+)\b/', $trimmed, $m ) ) {
 			$did = (int) $m[1];
 			if ( isset( $doc_id_to_path[ $did ] ) ) {
@@ -1958,7 +1961,7 @@ function wp_mem_workspace_export_generate( array $args = array() ) {
 
 	$statuses = array( 'publish', 'private', 'draft', 'pending', 'future' );
 
-	// 1. Paginated enumeration of workspace pages and posts (excluding database records).
+	// Paginated enumeration of workspace pages and posts (excluding database records).
 	$raw_docs = wp_mem_workspace_export_paginate(
 		static function ( int $page, int $per_page ) use ( $statuses ): array {
 			$q = new WP_Query(
@@ -2002,7 +2005,7 @@ function wp_mem_workspace_export_generate( array $args = array() ) {
 		}
 	}
 
-	// 2. Paginated enumeration of workspace databases and their records.
+	// Paginated enumeration of workspace databases and their records.
 	$raw_dbs = wp_mem_workspace_export_paginate(
 		static function ( int $page, int $per_page ) use ( $statuses ): array {
 			$q = new WP_Query(
@@ -2081,7 +2084,7 @@ function wp_mem_workspace_export_generate( array $args = array() ) {
 		}
 	}
 
-	// 3. Allocate deterministic archive paths for pages (preserving hierarchy), posts, and databases.
+	// Allocate deterministic archive paths for pages (preserving hierarchy), posts, and databases.
 	$used_page_stems = array();
 	$page_paths      = array(); // pageId => ['stem' => ..., 'markdown' => ..., 'html' => ..., 'parentId' => ..., 'ancestors' => ...]
 
@@ -2205,7 +2208,7 @@ function wp_mem_workspace_export_generate( array $args = array() ) {
 		}
 	}
 
-	// 4. Discover all attachments referenced by exported objects (direct children + featured + inline).
+	// Discover all attachments referenced by exported objects (direct children + featured + inline).
 	$att_refs        = array(); // attId => [ ['type' => ..., 'id' => ...], ... ]
 	$direct_children = array(); // parentId => int[]
 
@@ -2497,7 +2500,7 @@ function wp_mem_workspace_export_generate( array $args = array() ) {
 			return true;
 		};
 
-		// 5. Add verified attachment binary files to ZIP.
+		// Add verified attachment binary files to ZIP.
 		foreach ( $exported_atts as $att_id => $att ) {
 			if ( ! $zip->addFile( $att['_realPath'], $att['archivePath'] ) ) {
 				throw new RuntimeException( 'Failed to package attachment file: ' . $att['archivePath'] );
@@ -2639,7 +2642,7 @@ function wp_mem_workspace_export_generate( array $args = array() ) {
 			);
 		};
 
-		// 6. Export pages and build hierarchy map.
+		// Export pages and build hierarchy map.
 		$manifest_pages = array();
 		$children_map   = array();
 		foreach ( $ordered_page_ids as $pid ) {
@@ -2685,7 +2688,7 @@ function wp_mem_workspace_export_generate( array $args = array() ) {
 			);
 		}
 
-		// 7. Export posts.
+		// Export posts.
 		$manifest_posts = array();
 		foreach ( $allowed_posts as $pid => $post ) {
 			$pp = $post_paths[ $pid ];
@@ -2709,7 +2712,7 @@ function wp_mem_workspace_export_generate( array $args = array() ) {
 			);
 		}
 
-		// 8. Export databases (schema, views, presets, templates, typed CSV, JSON records, record pages, relations).
+		// Export databases (schema, views, presets, templates, typed CSV, JSON records, record pages, relations).
 		$manifest_dbs       = array();
 		$db_relations_map   = array();
 		$total_record_count = 0;
@@ -2883,7 +2886,7 @@ function wp_mem_workspace_export_generate( array $args = array() ) {
 			);
 		}
 
-		// 9. Build manifest.json and index.html.
+		// Build manifest.json and index.html.
 		$manifest_atts  = array();
 		$att_rel_map    = array();
 		foreach ( $exported_atts as $att ) {

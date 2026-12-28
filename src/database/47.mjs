@@ -16,7 +16,7 @@ export function projectKanbanBoard({
     laneOrder = [],
     records = [],
     viewerId,
-} = {}) {
+} = /** @type {any} */ ({})) {
     const orderedStatuses = [];
     const seenStatuses = new Set();
     for (const status of Array.isArray(laneOrder) ? laneOrder : []) {
@@ -84,7 +84,7 @@ export function moveKanbanCard({
     targetStatus,
     permissions,
     viewerId,
-} = {}) {
+} = /** @type {any} */ ({})) {
     const clonedRecords = Array.isArray(records) ? structuredClone(records) : [];
     const validLanes = new Set(Array.isArray(laneOrder) ? laneOrder : []);
 

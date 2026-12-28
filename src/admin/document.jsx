@@ -510,9 +510,10 @@ function Reader({ page }) {
         });
         const { fragment } = sanitizeHtmlToFragment(page.html, document);
         for (const task of fragment.querySelectorAll('[data-wp-mem-checklist]')) {
-            if (!page.canEdit || Number(task.dataset.postId) !== Number(page.id)) {
-                task.dataset.editable = 'false';
-                for (const input of task.querySelectorAll('input')) input.disabled = true;
+            const checklist = /** @type {HTMLElement} */ (task);
+            if (!page.canEdit || Number(checklist.dataset.postId) !== Number(page.id)) {
+                checklist.dataset.editable = 'false';
+                for (const input of checklist.querySelectorAll('input')) input.disabled = true;
             }
         }
         body.current.replaceChildren(fragment);
@@ -628,7 +629,7 @@ function Reader({ page }) {
                 className="wm-doc-body wp-mem-reading-content"
                 ref={body}
                 onClick={(event) => {
-                    const href = event.target.closest('a')?.getAttribute('href');
+                    const href = /** @type {HTMLElement} */ (event.target).closest('a')?.getAttribute('href');
                     const workspacePageId = parseWorkspaceReadLink(href, location.origin);
                     if (workspacePageId) {
                         event.preventDefault();
