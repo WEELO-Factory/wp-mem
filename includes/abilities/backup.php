@@ -183,7 +183,7 @@ wp_mem_mcp_register(
 		'unresolvedIdentities'   => wp_mem_mcp_list( array( 'type' => 'object' ) ),
 		'impact'                 => array( 'type' => 'object' ),
 		'warnings'               => wp_mem_mcp_list( array( 'type' => 'object' ) ),
-		'confirmationToken'      => wp_mem_mcp_string( 'Short-lived user- and archive-bound token required to execute restore.' ),
+		'confirmationToken'      => wp_mem_mcp_string( 'Short-lived user-, archive- and duplicateHandling-bound token required to execute restore.' ),
 		'confirmationPhrase'     => wp_mem_mcp_string( 'Human confirmation phrase for UI prompts.' ),
 	)
 );
@@ -204,9 +204,9 @@ wp_mem_mcp_register(
 			'type'        => 'boolean',
 			'description' => 'Must be true to confirm writing restored workspace data.',
 		),
-		'confirmationToken' => wp_mem_mcp_string( 'Confirmation token returned by validate-workspace-backup for this archive.' ),
+		'confirmationToken' => wp_mem_mcp_string( 'Confirmation token returned by validate-workspace-backup for this archive and duplicateHandling strategy.' ),
 		'duplicateHandling' => wp_mem_mcp_string(
-			'Duplicate strategy: skip (default, safe retry), update, or duplicate.',
+			'Duplicate strategy matching the validated confirmationToken: skip (default, safe retry), update, or duplicate.',
 			array( 'skip', 'update', 'duplicate' )
 		),
 	),

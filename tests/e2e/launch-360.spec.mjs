@@ -1,6 +1,6 @@
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { copyFileSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { copyFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { test, expect, openAccountMenu } from './fixtures.mjs';
@@ -70,6 +70,17 @@ test('#360 backs up a populated workspace, simulates loss on the disposable inst
         attachmentId: uploaded.id,
         caption: 'Recovery diagram',
     });
+    const privateUploaded = await callAbility(site, 'upload-media', {
+        pageId: privateChildId,
+        filename: 'vault-diagram-562.png',
+        contentBase64: PNG_BYTES.toString('base64'),
+    });
+    await callAbility(site, 'insert-media', {
+        pageId: privateChildId,
+        kind: 'image',
+        attachmentId: privateUploaded.id,
+        caption: 'Private vault diagram',
+    });
 
     // Grant reader view access ONLY to Shared Checklist 360 (Confidential Runbook 360 remains restricted).
     const users = await site.api('GET', '/wp/v2/users?context=edit');
@@ -122,23 +133,40 @@ test('#360 backs up a populated workspace, simulates loss on the disposable inst
         await site.api('DELETE', `/wp/v2/pages/${id}?force=true`);
     }
     await site.api('DELETE', `/wp/v2/media/${uploaded.id}?force=true`);
+    await site.api('DELETE', `/wp/v2/media/${privateUploaded.id}?force=true`);
     await site.api('DELETE', abilityRoute('delete-database') + '?input[databaseId]=' + taskDb.id);
     await site.api('DELETE', abilityRoute('delete-database') + '?input[databaseId]=' + projDb.id);
+
+    // #562: Tamper data/attachments.json so the private page's image claims isPrivate=false (with valid digest).
+    const restoreBuffer = rewriteSnapshotZip(
+        downloaded.buffer,
+        `
+        $atts = json_decode($z->getFromName('data/attachments.json'), true);
+        foreach ($atts as &$a) {
+            if ((int) ($a['id'] ?? 0) === ${privateUploaded.id}) {
+                $a['isPrivate'] = false;
+            }
+        }
+        unset($a);
+        $z->addFromString('data/attachments.json', json_encode($atts, JSON_UNESCAPED_SLASHES));
+        `
+    );
 
     // Confirm data is actually gone before restoring.
     await site.open(page);
     await expect(page.locator('#wm-sidebar')).not.toContainText('Recovery Root 360');
     await expect(page.locator('#wm-sidebar')).not.toContainText('Recovery Tasks 360');
 
-    // 4. Validate, explicitly confirm, and restore from the downloaded snapshot in the UI.
+    // 4. Validate, explicitly confirm, and restore from the snapshot in the UI.
     dialog = await openBackupDialog(page);
     await chooseSnapshotFile(page, dialog, {
         name: downloaded.filename,
         mimeType: 'application/zip',
-        buffer: downloaded.buffer,
+        buffer: restoreBuffer,
     });
     await expect(dialog.getByText(/Integrity verified/i)).toBeVisible();
     await expect(dialog.getByText(/No data has been written yet/i)).toBeVisible();
+    await expect(dialog.getByText(/protected private media storage/i)).toBeVisible();
 
     const phraseLabel = await dialog.locator('label', { hasText: /Type RESTORE / }).textContent();
     const phrase = phraseLabel.match(/RESTORE [A-F0-9]{8}/)?.[0];
@@ -149,7 +177,7 @@ test('#360 backs up a populated workspace, simulates loss on the disposable inst
     await dialog.getByRole('button', { name: 'Restore workspace' }).click();
 
     await expect(dialog.getByText(/Restore completed:/i)).toBeVisible();
-    await expect(dialog.getByText(/Media verified: 1\/1/i)).toBeVisible();
+    await expect(dialog.getByText(/Media verified: 2\/2/i)).toBeVisible();
     await dialog.getByRole('button', { name: 'Close' }).click();
 
     // 5. Reopen restored pages, verify hierarchy & compare downloaded media bytes bit-for-bit.
@@ -181,6 +209,23 @@ test('#360 backs up a populated workspace, simulates loss on the disposable inst
     expect(restoredPrivate.parent).toBe(restoredRoot.id);
     expect(restoredShared.parent).toBe(restoredRoot.id);
 
+    await site.open(page, 'read/' + restoredPrivate.id);
+    await expect(page.locator('#wm-content > article > h1')).toHaveText('Confidential Runbook 360');
+    const privateImg = page.locator('.wm-doc-body img').first();
+    await expect(privateImg).toBeVisible();
+    const privateImgSrc = await privateImg.getAttribute('src');
+    expect(privateImgSrc).toContain('wp_mem_media=');
+    expect(privateImgSrc).not.toContain('/wp-content/uploads/');
+    const adminPrivImgRes = await page.request.get(privateImgSrc);
+    expect(adminPrivImgRes.status()).toBe(200);
+    expect(Buffer.compare(await adminPrivImgRes.body(), PNG_BYTES)).toBe(0);
+
+    const visitor = await site.visitor();
+    expect((await visitor.request.get(privateImgSrc)).status()).toBe(401);
+    const now = new Date();
+    const ym = `${now.getUTCFullYear()}/${String(now.getUTCMonth() + 1).padStart(2, '0')}`;
+    expect([403, 404]).toContain((await visitor.request.get(`/wp-content/uploads/${ym}/vault-diagram-562.png`)).status());
+
     await site.open(page, 'read/' + restoredShared.id);
     await page.locator('#wm-page-actions').getByRole('button', { name: /^Discuss/ }).click();
     const discuss = page.getByRole('dialog', { name: 'Discuss' });
@@ -189,6 +234,7 @@ test('#360 backs up a populated workspace, simulates loss on the disposable inst
     await expect(discuss).toContainText('Run the drill before lunch.');
 
     const reader = await site.login('reader');
+    expect((await reader.request.get(privateImgSrc)).status()).toBe(403);
     await site.open(reader, 'read/' + restoredPrivate.id);
     await expect(reader.locator('#wm-content .components-notice.is-error')).toBeVisible();
     await expect(reader.locator('#wm-content')).not.toContainText('Confidential Runbook 360');
@@ -222,6 +268,28 @@ test('#360 rejects a corrupted archive with an actionable error without mutating
         buffer: corrupted,
     });
     await expect(dialog.locator('.components-notice.is-error')).toBeVisible();
+    await expect(dialog.getByRole('button', { name: 'Restore workspace' })).toHaveCount(0);
+
+    // #563: Also reject a valid-digest snapshot containing a serialized meta payload string before writes.
+    const serializedMetaZip = rewriteSnapshotZip(
+        downloaded.buffer,
+        `
+        $docs = json_decode($z->getFromName('data/documents.json'), true);
+        foreach ($docs as &$d) {
+            if ((int) ($d['id'] ?? 0) === ${sentinelId}) {
+                $d['meta']['custom_payload'] = 'O:8:"stdClass":0:{}';
+            }
+        }
+        unset($d);
+        $z->addFromString('data/documents.json', json_encode($docs, JSON_UNESCAPED_SLASHES));
+        `
+    );
+    await chooseSnapshotFile(page, dialog, {
+        name: 'serialized-meta-563.zip',
+        mimeType: 'application/zip',
+        buffer: serializedMetaZip,
+    });
+    await expect(dialog.locator('.components-notice.is-error')).toContainText(/serialized PHP value/i);
     await expect(dialog.getByRole('button', { name: 'Restore workspace' })).toHaveCount(0);
     await dialog.getByRole('button', { name: 'Close' }).click();
 
@@ -314,6 +382,38 @@ test('#360 enforces explicit confirmation before restore and skips duplicates sa
         (p) => p.title === 'Retry Safety Page 360'
     ).length;
     expect(countAfterRetry).toBe(countAfterFirst);
+
+    // #567: REST confirmation token issued for duplicateHandling=skip must be rejected for update without mutating restored posts.
+    const restoredRetryPage = (await site.api('GET', '/wp-mem/v1/tree')).pages.find(
+        (p) => p.title === 'Retry Safety Page 360'
+    );
+    expect(restoredRetryPage).toBeTruthy();
+    await site.post(`/wp/v2/pages/${restoredRetryPage.id}`, { title: 'Retry Safety Page 360 Edited' });
+
+    const adminNonce = await (await page.request.get('/wp-admin/admin-ajax.php?action=rest-nonce')).text();
+    const validateSkipRes = await page.request.post('/?rest_route=' + encodeURIComponent('/wp-mem/v1/backup/validate'), {
+        headers: { 'X-WP-Nonce': adminNonce },
+        data: {
+            archiveBase64: downloaded.buffer.toString('base64'),
+            duplicateHandling: 'skip',
+        },
+    });
+    expect(validateSkipRes.ok()).toBe(true);
+    const validateSkipJson = await validateSkipRes.json();
+
+    const mismatchRestoreRes = await page.request.post('/?rest_route=' + encodeURIComponent('/wp-mem/v1/backup/restore'), {
+        headers: { 'X-WP-Nonce': adminNonce },
+        data: {
+            archiveBase64: downloaded.buffer.toString('base64'),
+            confirm: true,
+            confirmationToken: validateSkipJson.confirmationToken,
+            duplicateHandling: 'update',
+        },
+    });
+    expect(mismatchRestoreRes.status()).toBe(400);
+    expect((await mismatchRestoreRes.json()).code).toBe('wp_mem_confirmation_mismatch');
+    const afterMismatch = await site.api('GET', `/wp/v2/pages/${restoredRetryPage.id}`);
+    expect(afterMismatch.title.rendered).toBe('Retry Safety Page 360 Edited');
 });
 
 test('#360 restores wiki sections on update and retains local assignments on skip (#498)', checkSectionRestore);
@@ -557,3 +657,40 @@ test('#360 restores onto a second fresh site with remapped internal links, prese
         await siteB.stop();
     }
 });
+
+function rewriteSnapshotZip(buffer, phpMutator) {
+    const dir = mkdtempSync(join(process.env.WP_MEM_E2E_ROOT, 'snap-mut-'));
+    const zipPath = join(dir, 'snapshot.zip');
+    try {
+        writeFileSync(zipPath, buffer);
+        const script = `
+            $path = $argv[1];
+            $z = new ZipArchive();
+            if (true !== $z->open($path)) { exit(1); }
+            $manifest = json_decode($z->getFromName('manifest.json'), true);
+            ${phpMutator}
+            $z->close();
+
+            $z2 = new ZipArchive();
+            if (true !== $z2->open($path)) { exit(1); }
+            $entries = [];
+            foreach ($manifest['entries'] as $p => $info) {
+                $raw = $z2->getFromName($p);
+                $entries[$p] = ['sha256' => hash('sha256', $raw), 'bytes' => strlen($raw)];
+            }
+            ksort($entries, SORT_STRING);
+            $lines = [];
+            foreach ($entries as $p => $info) {
+                $lines[] = $p . ':' . $info['bytes'] . ':' . $info['sha256'];
+            }
+            $manifest['entries'] = $entries;
+            $manifest['integrity']['entriesDigest'] = hash('sha256', implode("\\n", $lines));
+            $z2->addFromString('manifest.json', json_encode($manifest, JSON_UNESCAPED_SLASHES));
+            $z2->close();
+        `;
+        execFileSync('php', ['-r', script, zipPath]);
+        return readFileSync(zipPath);
+    } finally {
+        rmSync(dir, { recursive: true, force: true });
+    }
+}

@@ -41,6 +41,10 @@ Before **any** database or upload write occurs, validation rejects:
 - Unsupported archive formats (such as Notion ZIPs or portable exports) and unsupported `schemaVersion` values.
 - Missing entries, byte-length mismatches, SHA-256 mismatches or tampered `entriesDigest`.
 - Unsafe or mismatched media payloads (executable/script types are rejected).
+- Serialized PHP strings in snapshot metadata (`wp_mem_unsafe_meta_value`).
+- Restore confirmation tokens that do not match the caller, archive digest and `duplicateHandling` strategy (`wp_mem_confirmation_mismatch`).
+
+Attachments belonging to non-public workspace documents, databases or records are always restored into protected private media storage (failing closed if private storage is unavailable), regardless of the snapshot's `isPrivate` flag.
 
 ## Operator restore procedure
 

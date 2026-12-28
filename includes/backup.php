@@ -749,6 +749,148 @@ function wp_mem_backup_get_status(): array {
 }
 
 /**
+ * Detect whether a string looks like a PHP serialized payload (including C:, E:,
+ * S:, signed lengths, trailing bytes and whitespace-padded forms).
+ *
+ * Works both with and without WordPress core's is_serialized() loaded.
+ *
+ * @param string $value Candidate string value.
+ * @return bool
+ */
+function wp_mem_backup_is_serialized_string( string $value ): bool {
+	if ( '' === $value ) {
+		return false;
+	}
+	$trimmed = trim( $value );
+	if ( '' === $trimmed ) {
+		return false;
+	}
+	if ( function_exists( 'is_serialized' ) && ( is_serialized( $value, false ) || is_serialized( $trimmed, false ) ) ) {
+		return true;
+	}
+	if ( 'N;' === $trimmed ) {
+		return true;
+	}
+	if ( strlen( $trimmed ) < 4 || ':' !== $trimmed[1] ) {
+		return false;
+	}
+	switch ( $trimmed[0] ) {
+		case 'b':
+			return 1 === preg_match( '/^b:[01];/', $trimmed );
+		case 'i':
+			return 1 === preg_match( '/^i:[+-]?\d+;/', $trimmed );
+		case 'd':
+			return 1 === preg_match( '/^d:(?:[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?|INF|-INF|NAN);/', $trimmed );
+		case 's':
+		case 'S':
+			return 1 === preg_match( '/^[sS]:[+-]?\d+:".*";/s', $trimmed );
+		case 'a':
+			return 1 === preg_match( '/^a:[+-]?\d+:\{.*\}/s', $trimmed );
+		case 'O':
+		case 'C':
+			return 1 === preg_match( '/^[OC]:[+-]?\d+:"[^"]*":[+-]?\d+:\{.*\}/s', $trimmed );
+		case 'E':
+			return 1 === preg_match( '/^E:[+-]?\d+:"[^"]+";/', $trimmed );
+		default:
+			return false;
+	}
+}
+
+/**
+ * Recursively check whether a metadata value contains any PHP serialized string.
+ *
+ * @param mixed $value Candidate metadata value.
+ * @return bool
+ */
+function wp_mem_backup_contains_serialized_string( $value ): bool {
+	if ( is_string( $value ) ) {
+		return wp_mem_backup_is_serialized_string( $value );
+	}
+	if ( is_array( $value ) ) {
+		foreach ( $value as $item ) {
+			if ( wp_mem_backup_contains_serialized_string( $item ) ) {
+				return true;
+			}
+		}
+	}
+	return false;
+}
+
+/**
+ * Determine whether a snapshot attachment's declared parent will restore as a
+ * publicly readable document (explicitly published, non-internal page or post).
+ *
+ * Unattached Media Library items (parentId <= 0) return true so intentionally
+ * public reuse stays public unless marked private. Non-public documents,
+ * databases, records and unknown positive parent IDs fail closed (false).
+ *
+ * @param array<string,mixed> $att  Attachment entry from data/attachments.json.
+ * @param array<string,mixed> $data Decoded snapshot payloads.
+ * @return bool
+ */
+function wp_mem_backup_attachment_parent_is_public( array $att, array $data ): bool {
+	$parent_id = (int) ( $att['parentId'] ?? 0 );
+	if ( $parent_id <= 0 ) {
+		return true;
+	}
+
+	foreach ( array( 'databases', 'records' ) as $nonpublic_bucket ) {
+		foreach ( (array) ( $data[ $nonpublic_bucket ] ?? array() ) as $item ) {
+			if ( is_array( $item ) && (int) ( $item['id'] ?? 0 ) === $parent_id ) {
+				return false;
+			}
+		}
+	}
+
+	$found_doc = false;
+	foreach ( (array) ( $data['documents'] ?? array() ) as $doc ) {
+		if ( ! is_array( $doc ) || (int) ( $doc['id'] ?? 0 ) !== $parent_id ) {
+			continue;
+		}
+		$found_doc = true;
+		$post_type = (string) ( $doc['postType'] ?? 'page' );
+		$status    = (string) ( $doc['status'] ?? 'private' );
+		$is_public = in_array( $post_type, array( 'page', 'post' ), true )
+			&& 'publish' === $status
+			&& ! empty( $doc['explicitPublic'] )
+			&& true !== ( $doc['internal'] ?? false );
+		if ( ! $is_public ) {
+			return false;
+		}
+	}
+
+	return $found_doc;
+}
+
+/**
+ * Determine whether a snapshot attachment must be restored into protected
+ * private storage rather than public uploads.
+ *
+ * Never trusts an empty/false isPrivate flag to downgrade attachments whose
+ * parent object is non-public or whose original URL used protected delivery.
+ *
+ * @param array<string,mixed> $att  Attachment entry from data/attachments.json.
+ * @param array<string,mixed> $data Decoded snapshot payloads.
+ * @return bool
+ */
+function wp_mem_backup_attachment_requires_private_storage( array $att, array $data ): bool {
+	if ( ! empty( $att['isPrivate'] ) ) {
+		return true;
+	}
+	$orig_url = (string) ( $att['originalUrl'] ?? '' );
+	if ( '' !== $orig_url && false !== strpos( $orig_url, 'wp_mem_media=' ) ) {
+		return true;
+	}
+	if ( ! wp_mem_backup_attachment_parent_is_public( $att, $data ) ) {
+		if ( function_exists( 'wp_mem_media_uses_wpcom_uploads' ) && wp_mem_media_uses_wpcom_uploads() ) {
+			return false;
+		}
+		return true;
+	}
+	return false;
+}
+
+/**
  * Collect safe non-secret post metadata for a workspace object (page, post, database or record).
  *
  * @param int      $post_id               Post ID.
@@ -816,7 +958,7 @@ function wp_mem_backup_collect_safe_post_meta( int $post_id, ?int &$excluded_sec
 			continue;
 		}
 		$value = maybe_unserialize( $values[0] );
-		if ( is_object( $value ) ) {
+		if ( is_object( $value ) || wp_mem_backup_contains_serialized_string( $value ) ) {
 			continue;
 		}
 		$safe[ $key ] = $value;
@@ -866,6 +1008,9 @@ function wp_mem_backup_restore_safe_post_meta( int $new_id, array $meta, array $
 		if ( in_array( $mkey, $disallowed, true ) || wp_mem_backup_is_secret_key( $mkey ) ) {
 			continue;
 		}
+		if ( is_object( $mval ) || wp_mem_backup_contains_serialized_string( $mval ) ) {
+			continue;
+		}
 		if ( '_thumbnail_id' === $mkey ) {
 			$old_thumb = is_numeric( $mval ) ? (int) $mval : 0;
 			if ( $old_thumb > 0 && isset( $att_map[ $old_thumb ] ) ) {
@@ -905,6 +1050,9 @@ function wp_mem_backup_restore_safe_post_meta( int $new_id, array $meta, array $
 				continue;
 			}
 			$mval = $clean_col;
+		}
+		if ( is_object( $mval ) || wp_mem_backup_contains_serialized_string( $mval ) ) {
+			continue;
 		}
 		update_post_meta( $new_id, $mkey, wp_slash( $mval ) );
 	}
@@ -2202,11 +2350,47 @@ function wp_mem_backup_inspect_archive_file( string $zip_path, bool $include_pay
 		$decoded[ $key ] = $value;
 	}
 
+	// Reject serialized PHP payloads in any snapshot metadata before writing anything.
+	foreach ( array( 'documents', 'databases', 'records' ) as $meta_bucket ) {
+		foreach ( $decoded[ $meta_bucket ] as $entry ) {
+			if ( ! is_array( $entry ) ) {
+				continue;
+			}
+			if ( is_array( $entry['meta'] ?? null ) ) {
+				foreach ( $entry['meta'] as $mkey => $mval ) {
+					if ( wp_mem_backup_contains_serialized_string( $mval ) ) {
+						return wp_mem_backup_error(
+							'wp_mem_unsafe_meta_value',
+							sprintf( 'Snapshot %s metadata "%s" contains a serialized PHP value, which is forbidden.', $meta_bucket, (string) $mkey ),
+							400
+						);
+					}
+				}
+			}
+			foreach ( array( 'trashTime', 'titleColumn', 'defaultView', 'modifiedAt' ) as $scalar_meta_field ) {
+				if ( isset( $entry[ $scalar_meta_field ] ) && is_string( $entry[ $scalar_meta_field ] ) && wp_mem_backup_is_serialized_string( $entry[ $scalar_meta_field ] ) ) {
+					return wp_mem_backup_error(
+						'wp_mem_unsafe_meta_value',
+						sprintf( 'Snapshot %s field "%s" contains a serialized PHP value, which is forbidden.', $meta_bucket, $scalar_meta_field ),
+						400
+					);
+				}
+			}
+		}
+	}
+
 	// Validate every attachment entry references an existing safe media file with matching SHA-256.
 	$media_bytes = array();
 	foreach ( $decoded['attachments'] as $att ) {
 		if ( ! is_array( $att ) || empty( $att['id'] ) || empty( $att['archivePath'] ) ) {
 			return wp_mem_backup_error( 'wp_mem_corrupt_payload', 'Attachment record is missing id or archivePath.', 400 );
+		}
+		if ( isset( $att['altText'] ) && is_string( $att['altText'] ) && wp_mem_backup_is_serialized_string( $att['altText'] ) ) {
+			return wp_mem_backup_error(
+				'wp_mem_unsafe_meta_value',
+				'Snapshot attachment field "altText" contains a serialized PHP value, which is forbidden.',
+				400
+			);
 		}
 		$mpath = (string) $att['archivePath'];
 		if ( 0 !== strpos( $mpath, 'media/' ) || ! isset( $raw_entries[ $mpath ] ) ) {
@@ -2384,16 +2568,21 @@ function wp_mem_backup_issue_confirmation_token( int $user_id, string $entries_d
  * @param string $token              Supplied confirmation token.
  * @param int    $user_id            Current administrator user ID.
  * @param string $entries_digest     Verified archive entries SHA-256 digest.
+ * @param string $duplicate_handling Normalized duplicate handling strategy ('skip'|'update'|'duplicate').
  * @param bool   $consume            Whether to delete the token after validation.
  * @return true|WP_Error
  */
-function wp_mem_backup_verify_confirmation_token( string $token, int $user_id, string $entries_digest, bool $consume = false ) {
+function wp_mem_backup_verify_confirmation_token( string $token, int $user_id, string $entries_digest, string $duplicate_handling = 'skip', bool $consume = false ) {
 	if ( '' === trim( $token ) || 0 !== strpos( $token, 'cfm_' ) ) {
 		return wp_mem_backup_error(
 			'wp_mem_confirmation_required',
 			'Validate the snapshot archive first and pass the returned confirmationToken with confirm=true.',
 			400
 		);
+	}
+	$expected_mode = wp_mem_backup_normalize_duplicate_handling( $duplicate_handling );
+	if ( wp_mem_backup_is_error( $expected_mode ) ) {
+		return $expected_mode;
 	}
 	if ( ! function_exists( 'get_transient' ) ) {
 		return wp_mem_backup_error( 'wp_mem_confirmation_required', 'Confirmation storage unavailable.', 500 );
@@ -2407,10 +2596,16 @@ function wp_mem_backup_verify_confirmation_token( string $token, int $user_id, s
 			400
 		);
 	}
-	if ( (int) ( $data['userId'] ?? 0 ) !== $user_id || ! hash_equals( (string) ( $data['entriesDigest'] ?? '' ), $entries_digest ) ) {
+	$stored_mode = (string) ( $data['duplicateHandling'] ?? '' );
+	if (
+		(int) ( $data['userId'] ?? 0 ) !== $user_id
+		|| ! hash_equals( (string) ( $data['entriesDigest'] ?? '' ), $entries_digest )
+		|| '' === $stored_mode
+		|| ! hash_equals( $stored_mode, $expected_mode )
+	) {
 		return wp_mem_backup_error(
 			'wp_mem_confirmation_mismatch',
-			'Restore confirmation token does not match this archive or user. Re-validate the archive before restoring.',
+			'Restore confirmation token does not match this archive, user or duplicate handling strategy. Re-validate the archive before restoring.',
 			400
 		);
 	}
@@ -2588,6 +2783,16 @@ function wp_mem_backup_validate_archive_file( string $zip_path, string $duplicat
 		$author_id = is_array( $att ) ? (int) ( $att['authorId'] ?? 0 ) : 0;
 		if ( $author_id > 0 && ! isset( $user_map[ $author_id ] ) ) {
 			++$author_fallbacks;
+		}
+		if ( is_array( $att ) && empty( $att['isPrivate'] ) && wp_mem_backup_attachment_requires_private_storage( $att, $data ) ) {
+			$warnings[] = array(
+				'code'         => 'attachment_privacy_enforced',
+				'attachmentId' => (int) ( $att['id'] ?? 0 ),
+				'message'      => sprintf(
+					'Attachment #%d is marked non-private in the snapshot but belongs to a non-public object; restore will store it in protected private media storage.',
+					(int) ( $att['id'] ?? 0 )
+				),
+			);
 		}
 	}
 
@@ -3310,6 +3515,7 @@ function wp_mem_backup_restore_archive_file( string $zip_path, array $options = 
 		(string) ( $options['confirmationToken'] ?? '' ),
 		$operator,
 		$digest,
+		$duplicate_handling,
 		true
 	);
 	if ( wp_mem_backup_is_error( $token_check ) ) {
@@ -3462,7 +3668,7 @@ function wp_mem_backup_restore_archive_file( string $zip_path, array $options = 
 			continue;
 		}
 
-		$restore_private = ! empty( $att['isPrivate'] ) && function_exists( 'wp_mem_media_with_private_upload' );
+		$restore_private = wp_mem_backup_attachment_requires_private_storage( $att, $data );
 		$do_restore_att  = static function () use ( $fname, $bytes, $mime, $att, $resolve_author ) {
 			$uploaded = wp_upload_bits( $fname, null, $bytes );
 			if ( ! is_array( $uploaded ) || ! empty( $uploaded['error'] ) || empty( $uploaded['file'] ) ) {
@@ -3496,9 +3702,17 @@ function wp_mem_backup_restore_archive_file( string $zip_path, array $options = 
 			);
 		};
 
-		$restored_att = $restore_private
-			? wp_mem_media_with_private_upload( 0, $do_restore_att, true )
-			: $do_restore_att();
+		if ( $restore_private ) {
+			$restored_att = function_exists( 'wp_mem_media_with_private_upload' )
+				? wp_mem_media_with_private_upload( 0, $do_restore_att, true )
+				: new WP_Error(
+					'wp_mem_private_media_storage_unavailable',
+					'Protected private media storage is unavailable; refusing to restore a private attachment into public uploads.',
+					array( 'status' => 503 )
+				);
+		} else {
+			$restored_att = $do_restore_att();
+		}
 
 		if ( is_wp_error( $restored_att ) ) {
 			$partial_errors[] = array(
@@ -3568,7 +3782,9 @@ function wp_mem_backup_restore_archive_file( string $zip_path, array $options = 
 			if ( ! in_array( $status, $allowed_status, true ) ) {
 				$status = 'private';
 			}
-			$explicit_public = ! empty( $doc['explicitPublic'] ) && in_array( $status, array( 'publish', 'future' ), true );
+			$explicit_public = ! empty( $doc['explicitPublic'] )
+				&& true !== ( $doc['internal'] ?? false )
+				&& in_array( $status, array( 'publish', 'future' ), true );
 
 			$postarr = array(
 				'post_type'      => $post_type,
@@ -4098,14 +4314,43 @@ function wp_mem_backup_restore_archive_file( string $zip_path, array $options = 
 		if ( ! is_array( $att ) || empty( $att['id'] ) || ! isset( $att_map[ (int) $att['id'] ] ) ) {
 			continue;
 		}
+		$new_att_id = (int) $att_map[ (int) $att['id'] ];
 		$old_parent = (int) ( $att['parentId'] ?? 0 );
-		if ( $old_parent > 0 && isset( $post_map[ $old_parent ] ) ) {
+		$new_parent = ( $old_parent > 0 && isset( $post_map[ $old_parent ] ) ) ? (int) $post_map[ $old_parent ] : 0;
+		if ( $new_parent > 0 ) {
 			wp_update_post(
 				array(
-					'ID'          => $att_map[ (int) $att['id'] ],
-					'post_parent' => $post_map[ $old_parent ],
+					'ID'          => $new_att_id,
+					'post_parent' => $new_parent,
 				)
 			);
+		}
+
+		// Defense in depth: ensure attachments parented to non-public objects (or marked private)
+		// are stored privately before comments and document content URLs are remapped.
+		$needs_private = wp_mem_backup_attachment_requires_private_storage( $att, $data )
+			|| ( $new_parent > 0 && function_exists( 'wp_mem_media_parent_requires_private_storage' ) && wp_mem_media_parent_requires_private_storage( $new_parent ) );
+		if ( $needs_private && function_exists( 'wp_mem_media_is_private_stored' ) && ! wp_mem_media_is_private_stored( $new_att_id ) ) {
+			$att_post = get_post( $new_att_id );
+			$migrated = ( $att_post instanceof WP_Post && function_exists( 'wp_mem_media_migrate_attachment_to_private' ) )
+				? wp_mem_media_migrate_attachment_to_private( $att_post )
+				: array( 'migrated' => false );
+			if ( ! empty( $migrated['migrated'] ) && ! empty( $migrated['newUrl'] ) ) {
+				if ( ! empty( $migrated['oldUrl'] ) ) {
+					$url_map[ (string) $migrated['oldUrl'] ] = (string) $migrated['newUrl'];
+				}
+				if ( ! empty( $att['originalUrl'] ) ) {
+					$url_map[ (string) $att['originalUrl'] ] = (string) $migrated['newUrl'];
+				}
+				$maps['urls'] = $url_map;
+			} else {
+				$partial_errors[] = array(
+					'phase'    => 'attachments',
+					'sourceId' => (int) $att['id'],
+					'code'     => 'wp_mem_private_media_migration_failed',
+					'message'  => sprintf( 'Attachment #%d could not be migrated into protected private storage after reparenting.', $new_att_id ),
+				);
+			}
 		}
 	}
 
