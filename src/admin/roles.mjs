@@ -1,5 +1,5 @@
 /**
- * Pure presentation helpers for workspace roles and effective capabilities (#356).
+ * Pure presentation helpers for workspace roles and effective capabilities.
  * WordPress remains the source of truth for capabilities, editable roles and persistence.
  */
 

@@ -1,5 +1,5 @@
 /**
- * Pure client helpers for recoverable workspace snapshots and operator restore (#360).
+ * Pure client helpers for recoverable workspace snapshots and operator restore.
  *
  * Node-safe: no top-level DOM/window reads.
  */

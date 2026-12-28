@@ -1,6 +1,6 @@
 <?php
 /**
- * Per-user, per-site notification preferences across discussion events and channels (#351).
+ * Per-user, per-site notification preferences across discussion events and channels.
  *
  * Extends WordPress core's site-wide Discussion Settings with self-only user controls
  * for mentions and replies across the workspace inbox and email channels while honoring
@@ -263,7 +263,7 @@ function wp_mem_notifications_get_preferences( $user_id ) {
  * pages they authored when they are not mentioned and not replying in the thread).
  *
  * Preserves legacy site-wide and per-user email opt-outs and inherits each saved 0.0.9
- * reply channel when an older stored option lacks that explicit pageOwner channel (#419),
+ * reply channel when an older stored option lacks that explicit pageOwner channel,
  * while keeping fresh-account defaults and the core 2x2 mentions/replies matrix separate.
  *
  * @param int $user_id WordPress user ID.

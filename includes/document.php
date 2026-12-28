@@ -1013,7 +1013,7 @@ function wp_mem_document_get_ancestors( $post ) {
 }
 
 /**
- * Iterate direct child pages of a parent in stable, bounded batches (#580).
+ * Iterate direct child pages of a parent in stable, bounded batches.
  *
  * Uses deterministic ordering (`menu_order`, `title`, `ID`) and bounded page
  * sizes so permission filtering or large folders never silently truncate
@@ -1110,7 +1110,7 @@ function wp_mem_document_get_children( $post ) {
 }
 
 /**
- * Build permission-filtered contextual related pages for a readable page (#379).
+ * Build permission-filtered contextual related pages for a readable page.
  *
  * Combines incoming backlinks (#26), outgoing page references (#25/#24),
  * readable sibling pages under the same readable parent, and co-referenced pages
@@ -1179,7 +1179,7 @@ function wp_mem_document_get_related_pages( $post, array $children = array() ) {
 		return true;
 	};
 
-	// 1. Incoming backlinks (pages that cite this page).
+	// Incoming backlinks (pages that cite this page).
 	$readable_hubs = array();
 	if ( function_exists( 'wp_mem_feature_26_get_visible_backlinks' ) ) {
 		foreach ( wp_mem_feature_26_get_visible_backlinks( $self_id ) as $bl ) {
@@ -1191,7 +1191,7 @@ function wp_mem_document_get_related_pages( $post, array $children = array() ) {
 		}
 	}
 
-	// 2. Outgoing page references from this page.
+	// Outgoing page references from this page.
 	$outgoing = get_post_meta( $self_id, '_wp_mem_outgoing_links', true );
 	if ( ( ! is_array( $outgoing ) || empty( $outgoing ) ) && function_exists( 'wp_mem_feature_26_extract_target_page_ids' ) ) {
 		$outgoing = wp_mem_feature_26_extract_target_page_ids( (string) $post->post_content, $self_id );
@@ -1205,7 +1205,7 @@ function wp_mem_document_get_related_pages( $post, array $children = array() ) {
 		}
 	}
 
-	// 3. Readable sibling pages under the same readable parent (bounded batches, no silent 30-row cutoff).
+	// Readable sibling pages under the same readable parent (bounded batches, no silent 30-row cutoff).
 	if ( (int) $post->post_parent > 0 ) {
 		$parent = wp_mem_document_get_page( (int) $post->post_parent );
 		if ( $parent instanceof WP_Post && 'page' === $parent->post_type && wp_mem_document_can_read( $parent ) ) {
@@ -1220,7 +1220,7 @@ function wp_mem_document_get_related_pages( $post, array $children = array() ) {
 		}
 	}
 
-	// 4. Co-referenced pages linked alongside this page in a readable citing hub (bounded to 20).
+	// Co-referenced pages linked alongside this page in a readable citing hub (bounded to 20).
 	foreach ( $readable_hubs as $hub ) {
 		if ( $also_linked_count >= WP_MEM_DOCUMENT_ALSO_LINKED_LIMIT ) {
 			break;

@@ -1,5 +1,5 @@
 /**
- * Pure state and validation helpers for parent initial-access policies (#354).
+ * Pure state and validation helpers for parent initial-access policies.
  *
  * Safe to import under Node with zero top-level DOM/window access.
  */
