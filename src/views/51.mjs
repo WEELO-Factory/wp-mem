@@ -22,7 +22,7 @@ export function saveQuickFilterPreset({
     schema,
     viewerId,
     canEditDatabase = true,
-} = {}) {
+} = /** @type {any} */ ({})) {
     if (!Array.isArray(presets)) {
         return { ok: false, error: 'invalid_presets' };
     }
@@ -99,7 +99,7 @@ export function deleteQuickFilterPreset({
     presetId,
     viewerId,
     canEditDatabase = true,
-} = {}) {
+} = /** @type {any} */ ({})) {
     if (!Array.isArray(presets)) {
         return { ok: false, error: 'invalid_presets' };
     }
@@ -132,7 +132,7 @@ export function applyQuickFilterPreset({
     activePresetId = null,
     records,
     viewerId,
-} = {}) {
+} = /** @type {any} */ ({})) {
     if (!Array.isArray(records)) {
         return { ok: false, error: 'invalid_records' };
     }

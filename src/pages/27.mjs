@@ -42,7 +42,7 @@ function flattenBlocks(blocks, output = []) {
     return output;
 }
 
-export function buildBlockDeepLink({ page, blockId } = {}) {
+export function buildBlockDeepLink({ page, blockId } = /** @type {any} */ ({})) {
     if (!page || typeof page.path !== 'string') {
         return { ok: false, error: 'not_found' };
     }
@@ -63,7 +63,7 @@ export function buildBlockDeepLink({ page, blockId } = {}) {
     };
 }
 
-export function resolveBlockDeepLink({ href, pages, viewer } = {}) {
+export function resolveBlockDeepLink({ href, pages, viewer } = /** @type {any} */ ({})) {
     if (typeof href !== 'string' || href.length === 0) {
         return { ok: false, error: 'invalid_href' };
     }

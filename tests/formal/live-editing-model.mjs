@@ -268,7 +268,7 @@ export const FIXED_PROTOCOL = Object.freeze({
 function buildInitialState(scenario) {
     const initBlocks = cloneBlocks(scenario.initialBlocks);
     const initVersion = hashBlocks(initBlocks);
-    const clients = scenario.clients.map((spec, idx) => ({
+    const clients = scenario.clients.map((_spec, idx) => ({
         id: idx,
         snapshot: { version: initVersion, blocks: cloneBlocks(initBlocks) },
         inputs: cloneBlocks(initBlocks),

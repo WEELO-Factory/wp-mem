@@ -19,12 +19,12 @@ function parseTimestamp(value) {
 /**
  * Search readable workspace pages, comments, and records, returning results ordered newest first.
  *
- * @param {object} input
- * @param {string} input.viewerId
+ * @param {object} [input]
+ * @param {string} [input.viewerId]
  * @param {string} [input.query]
- * @param {Array<object>} [input.items]
+ * @param {Array<Record<string, any>>} [input.items]
  */
-export function searchWorkspace({ viewerId, query = '', items = [] } = {}) {
+export function searchWorkspace({ viewerId, query = '', items = [] } = /** @type {any} */ ({})) {
     const rawQuery = typeof query === 'string' ? query : '';
     const normalizedQuery = rawQuery.trim().toLowerCase();
 

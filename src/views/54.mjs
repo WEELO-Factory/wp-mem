@@ -27,7 +27,7 @@ export function linkRelatedRecords({
     targetDatabaseId,
     targetRecordIds,
     viewerId,
-} = {}) {
+} = /** @type {any} */ ({})) {
     if (!Array.isArray(records)) {
         return { ok: false, error: 'invalid_records' };
     }
@@ -102,7 +102,7 @@ export function resolveRelatedRecords({
     relationField,
     targetDatabaseId,
     viewerId,
-} = {}) {
+} = /** @type {any} */ ({})) {
     if (
         !Array.isArray(records) ||
         !isNonEmptyString(sourceRecordId) ||
@@ -156,7 +156,7 @@ export function unlinkRelatedRecords({
     relationField,
     targetRecordIds,
     viewerId,
-} = {}) {
+} = /** @type {any} */ ({})) {
     if (!Array.isArray(records)) {
         return { ok: false, error: 'invalid_records' };
     }
@@ -224,7 +224,7 @@ export function updateRelatedRecords({
     targetDatabaseId,
     visibleTargetRecordIds,
     viewerId,
-} = {}) {
+} = /** @type {any} */ ({})) {
     if (!Array.isArray(records)) {
         return { ok: false, error: 'invalid_records' };
     }

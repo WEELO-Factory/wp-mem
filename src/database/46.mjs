@@ -14,7 +14,7 @@ export function buildCompactListView({
     selectedFields,
     maxVisibleFields,
     viewerId,
-} = {}) {
+} = /** @type {any} */ ({})) {
     if (!isPlainObject(database)) {
         throw new TypeError('database must be an object.');
     }
@@ -64,7 +64,7 @@ export function renameRecordInCompactList({
     recordId,
     newTitle,
     viewerId,
-} = {}) {
+} = /** @type {any} */ ({})) {
     if (!isPlainObject(database)) {
         throw new TypeError('database must be an object.');
     }

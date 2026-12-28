@@ -1308,7 +1308,6 @@ test('#63 public theme comments require a Comments block while workspace discuss
 });
 
 test('#63 toggling discussion or enabling comments while sharing preserves stored HTML for users without unfiltered_html (#579)', async ({
-    page,
     site,
 }) => {
     const ksesMarkup =
@@ -2425,7 +2424,7 @@ test('#67 clicking a second thread mention in inbox opens Discuss focused on tha
     await expect(editor.getByRole('dialog', { name: 'Discuss' })).toHaveCount(0);
 });
 
-test('#67 private note inbox alert opens Private notes focused on the target note and hides content after downgrade or revocation', async ({ page, site }) => {
+test('#67 private note inbox alert opens Private notes focused on the target note and hides content after downgrade or revocation', async ({ site }) => {
     const pageId = await site.createPage(
         'Editorial Draft',
         BLOCK('Confidential launch draft.'),

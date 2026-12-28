@@ -10,13 +10,13 @@ function cloneSelection(selection) {
  * Perform document-wide find across text blocks with next/previous wraparound navigation
  * without mutating document content or moving the editing selection.
  *
- * @param {object} input
+ * @param {object} [input]
  * @param {Array<{id: string, type: string, text: string}>} [input.blocks]
  * @param {{blockId: string, offset: number}|null} [input.selection]
  * @param {{open?: boolean, query?: string, activeIndex?: number|null}} [input.findState]
  * @param {'search'|'next'|'previous'|'close'} [input.action]
  */
-export function findInDocument({ blocks = [], selection = null, findState = {}, action = 'search' } = {}) {
+export function findInDocument({ blocks = [], selection = null, findState = /** @type {any} */ ({}), action = 'search' } = /** @type {any} */ ({})) {
     const preservedBlocks = cloneBlocks(blocks);
     const preservedSelection = cloneSelection(selection);
 

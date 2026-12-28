@@ -1166,8 +1166,8 @@ test('#24 finds readable Public, Internal, Private, and Draft pages with [[ and 
         await secondPara.click();
         await secondPara.evaluate((el, target) => {
             const walker = el.ownerDocument.createTreeWalker(el, NodeFilter.SHOW_TEXT);
-            let node;
-            while ((node = walker.nextNode())) {
+            let node = walker.nextNode();
+            while (node) {
                 const idx = node.textContent.indexOf(target);
                 if (idx !== -1) {
                     const range = el.ownerDocument.createRange();
@@ -1178,6 +1178,7 @@ test('#24 finds readable Public, Internal, Private, and Draft pages with [[ and 
                     sel.addRange(range);
                     return;
                 }
+                node = walker.nextNode();
             }
             throw new Error(`Phrase not found: ${target}`);
         }, phrase);
