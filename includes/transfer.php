@@ -1521,10 +1521,11 @@ function wp_mem_transfer_parse_notion_row_markdown( $markdown, $csv_columns ) {
  * Extract Markdown link and image target URLs while ignoring fenced code blocks
  * and inline code spans, matching wp_mem_transfer_markdown_to_blocks().
  *
- * @param string $markdown Markdown text.
+ * @param string $markdown    Markdown text.
+ * @param bool   $allow_links Whether to extract `[label](url)` links (false inside link labels).
  * @return string[]
  */
-function wp_mem_transfer_extract_markdown_targets( $markdown ) {
+function wp_mem_transfer_extract_markdown_targets( $markdown, $allow_links = true ) {
 	$normalized = str_replace( array( "\r\n", "\r" ), "\n", (string) $markdown );
 	$lines      = explode( "\n", $normalized );
 	$total      = count( $lines );
@@ -1533,7 +1534,7 @@ function wp_mem_transfer_extract_markdown_targets( $markdown ) {
 
 	while ( $i < $total ) {
 		$trimmed = trim( $lines[ $i ] );
-		if ( preg_match( '/^```/', $trimmed ) ) {
+		if ( $allow_links && preg_match( '/^```/', $trimmed ) ) {
 			$i++;
 			while ( $i < $total && ! preg_match( '/^```\s*$/', trim( $lines[ $i ] ) ) ) {
 				$i++;
@@ -1544,12 +1545,52 @@ function wp_mem_transfer_extract_markdown_targets( $markdown ) {
 			continue;
 		}
 
-		// Strip inline code spans before matching links/images so examples stay literal.
-		$line = preg_replace( '/`[^`]+`/', '', $lines[ $i ] );
-		if ( preg_match_all( '/!?\[[^\]]*\]\(([^)\s]+)(?:\s+"[^"]*")?\)/', (string) $line, $matches ) ) {
-			foreach ( $matches[1] as $target ) {
-				$targets[] = $target;
+		$line = $lines[ $i ];
+		$len  = strlen( $line );
+		$pos  = 0;
+		while ( $pos < $len ) {
+			$ch = $line[ $pos ];
+			if ( '\\' === $ch && $pos + 1 < $len ) {
+				$pos += 2;
+				continue;
 			}
+			if ( '`' === $ch ) {
+				$ticks = strspn( $line, '`', $pos );
+				$scan  = $pos + $ticks;
+				$found = -1;
+				while ( $scan < $len ) {
+					$next = strpos( $line, '`', $scan );
+					if ( false === $next ) {
+						break;
+					}
+					$close_ticks = strspn( $line, '`', $next );
+					if ( $close_ticks === $ticks ) {
+						$found = $next;
+						break;
+					}
+					$scan = $next + $close_ticks;
+				}
+				$pos = ( $found >= 0 ) ? ( $found + $ticks ) : ( $pos + $ticks );
+				continue;
+			}
+
+			$is_image = ( '!' === $ch && $pos + 1 < $len && '[' === $line[ $pos + 1 ] );
+			if ( $is_image || ( $allow_links && '[' === $ch ) ) {
+				$bracket = $is_image ? $pos + 1 : $pos;
+				$parsed  = wp_mem_transfer_md_parse_link_at( $line, $bracket );
+				if ( null !== $parsed && ( $is_image || '' !== $parsed['label'] ) ) {
+					$targets[] = $parsed['url'];
+					if ( ! $is_image && false !== strpos( $parsed['label'], '![' ) ) {
+						foreach ( wp_mem_transfer_extract_markdown_targets( $parsed['label'], false ) as $nested_target ) {
+							$targets[] = $nested_target;
+						}
+					}
+					$pos = $parsed['end'];
+					continue;
+				}
+			}
+
+			$pos++;
 		}
 		$i++;
 	}
@@ -4413,6 +4454,26 @@ function wp_mem_transfer_inspect_zip( $tmp_path, $include_contents = false ) {
 			$cursor = ( false === $slash ) ? '' : substr( $cursor, 0, $slash );
 		}
 
+		if ( null === $owner_page && null === $owner_record ) {
+			$linking_pages = array();
+			foreach ( $page_links_by_path as $page_path => $linked_targets ) {
+				if ( isset( $linked_targets[ $asset['path'] ] ) ) {
+					$linking_pages[] = $page_path;
+				}
+			}
+			$linking_records = array();
+			foreach ( $record_links_by_path as $rec_path => $linked_targets ) {
+				if ( isset( $linked_targets[ $asset['path'] ] ) ) {
+					$linking_records[] = $rec_path;
+				}
+			}
+			if ( 1 === count( $linking_pages ) && empty( $linking_records ) ) {
+				$owner_page = $linking_pages[0];
+			} elseif ( empty( $linking_pages ) && 1 === count( $linking_records ) ) {
+				$owner_record = $linking_records[0];
+			}
+		}
+
 		$asset['ownerPagePath']   = $owner_page;
 		$asset['ownerRecordPath'] = $owner_record;
 	}
@@ -4609,10 +4670,14 @@ function wp_mem_transfer_sideload_asset( $asset, $parent_id = 0 ) {
 			'size'     => strlen( $asset['bytes'] ),
 		);
 
-		$att_id = function_exists( 'wp_mem_media_with_private_upload' )
+		$parent_id     = max( 0, (int) $parent_id );
+		$uses_wpcom    = function_exists( 'wp_mem_media_uses_wpcom_uploads' ) && wp_mem_media_uses_wpcom_uploads();
+		$force_private = ( 0 === $parent_id && ! $uses_wpcom );
+		$att_id        = function_exists( 'wp_mem_media_with_private_upload' )
 			? wp_mem_media_with_private_upload(
 				$parent_id,
-				static fn() => media_handle_sideload( $file_array, $parent_id )
+				static fn() => media_handle_sideload( $file_array, $parent_id ),
+				$force_private
 			)
 			: media_handle_sideload( $file_array, $parent_id );
 		if ( is_wp_error( $att_id ) ) {
@@ -4880,13 +4945,15 @@ function wp_mem_transfer_rest_import( WP_REST_Request $request ) {
 			}
 
 			$new_id = wp_insert_post(
-				array(
-					'post_type'    => 'page',
-					'post_title'   => $page['title'],
-					'post_content' => '',
-					'post_status'  => $post_status,
-					'post_parent'  => $resolved_parent,
-					'post_author'  => get_current_user_id(),
+				wp_slash(
+					array(
+						'post_type'    => 'page',
+						'post_title'   => $page['title'],
+						'post_content' => '',
+						'post_status'  => $post_status,
+						'post_parent'  => $resolved_parent,
+						'post_author'  => get_current_user_id(),
+					)
 				),
 				true
 			);
@@ -4988,11 +5055,13 @@ function wp_mem_transfer_rest_import( WP_REST_Request $request ) {
 				continue;
 			}
 
-			$owner_id = $parent_id;
+			$owner_id = 0;
 			if ( null !== $asset['ownerPagePath'] && isset( $path_to_page_id[ $asset['ownerPagePath'] ] ) ) {
 				$owner_id = $path_to_page_id[ $asset['ownerPagePath'] ];
 			} elseif ( null !== $asset['ownerRecordPath'] && isset( $path_to_record_id[ $asset['ownerRecordPath'] ] ) ) {
 				$owner_id = $path_to_record_id[ $asset['ownerRecordPath'] ];
+			} elseif ( $parent_id > 0 && ( ! function_exists( 'wp_mem_media_is_public_document' ) || ! wp_mem_media_is_public_document( $parent_id ) ) ) {
+				$owner_id = $parent_id;
 			}
 
 			$uploaded = wp_mem_transfer_sideload_asset( $asset, $owner_id );
@@ -5142,9 +5211,11 @@ function wp_mem_transfer_rest_import( WP_REST_Request $request ) {
 			$page_id   = $path_to_page_id[ $page['path'] ];
 			$converted = wp_mem_transfer_markdown_to_blocks( $page['bodyMarkdown'], $make_rewriter( $page['path'] ) );
 			wp_update_post(
-				array(
-					'ID'           => $page_id,
-					'post_content' => $converted['blocks'],
+				wp_slash(
+					array(
+						'ID'           => $page_id,
+						'post_content' => $converted['blocks'],
+					)
 				)
 			);
 		}
@@ -5158,9 +5229,11 @@ function wp_mem_transfer_rest_import( WP_REST_Request $request ) {
 			$converted = wp_mem_transfer_markdown_to_blocks( $rp['bodyMarkdown'], $make_rewriter( $rp['path'] ) );
 			if ( '' !== $converted['blocks'] ) {
 				wp_update_post(
-					array(
-						'ID'           => $record_id,
-						'post_content' => $converted['blocks'],
+					wp_slash(
+						array(
+							'ID'           => $record_id,
+							'post_content' => $converted['blocks'],
+						)
 					)
 				);
 			}
