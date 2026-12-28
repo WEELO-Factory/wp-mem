@@ -12,6 +12,10 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
+if ( ! function_exists( 'wp_mem_lock_acquire' ) ) {
+	require_once __DIR__ . '/locks.php';
+}
+
 /**
  * Translate a string when WordPress l10n is loaded, or return it verbatim in CLI tests.
  *
@@ -640,38 +644,330 @@ function wp_mem_roles_is_effective_owner( $user ): bool {
 }
 
 /**
+ * Determine whether a stored WordPress capabilities meta array grants effective owner status.
+ *
+ * Pure helper shared by isolated unit tests and live user-meta write guards.
+ *
+ * @param mixed                $caps_map       Proposed or stored capabilities array.
+ * @param array<string, array> $all_roles      Registered role definitions.
+ * @param bool                 $is_super_admin Whether the target is a network super admin.
+ * @return bool
+ */
+function wp_mem_roles_caps_map_is_owner( $caps_map, array $all_roles, bool $is_super_admin = false ): bool {
+	$caps_array = is_array( $caps_map ) ? $caps_map : array();
+	$role_slugs = array();
+
+	foreach ( $caps_array as $key => $grant ) {
+		if ( is_string( $key ) && ! empty( $grant ) && isset( $all_roles[ $key ] ) ) {
+			$role_slugs[] = $key;
+		}
+	}
+
+	$effective = wp_mem_roles_resolve_effective_caps( $role_slugs, $all_roles, $caps_array, $is_super_admin );
+	return (bool) wp_mem_roles_summarize_capabilities( $effective )['isOwner'];
+}
+
+/**
+ * Return the per-site wp_options key used to serialize owner-role mutations.
+ *
+ * @param int|null $blog_id Optional site ID.
+ * @return string
+ */
+function wp_mem_roles_owner_lock_option_name( ?int $blog_id = null ): string {
+	$site_id = null !== $blog_id ? $blog_id : ( function_exists( 'get_current_blog_id' ) ? (int) get_current_blog_id() : 1 );
+	return 'wp_mem_roles_owner_lock_' . max( 1, $site_id );
+}
+
+/**
+ * Return process-local state for verified role writes, profile locks, and blocked meta writes.
+ *
+ * Lock lease ownership and reentrant hold depth live in the canonical lock layer
+ * (`includes/locks.php`).
+ *
+ * @return array<string, mixed>
+ */
+function &wp_mem_roles_lock_state(): array {
+	static $state = array(
+		'verified'       => array(),
+		'profile_locks'  => array(),
+		'blocked_meta'   => array(),
+		'blocked_delete' => array(),
+	);
+	return $state;
+}
+
+/**
+ * Mark or unmark a user's capability write as already verified under the active site owner lock.
+ *
+ * @param int  $site_id Site ID.
+ * @param int  $user_id User ID.
+ * @param bool $active  True to mark verified, false to unmark.
+ * @return void
+ */
+function wp_mem_roles_mark_verified_write( int $site_id, int $user_id, bool $active ): void {
+	$state = &wp_mem_roles_lock_state();
+	$key   = max( 1, $site_id ) . ':' . max( 0, $user_id );
+	if ( $active ) {
+		$state['verified'][ $key ] = (int) ( $state['verified'][ $key ] ?? 0 ) + 1;
+		return;
+	}
+	$remaining = (int) ( $state['verified'][ $key ] ?? 0 ) - 1;
+	if ( $remaining <= 0 ) {
+		unset( $state['verified'][ $key ] );
+	} else {
+		$state['verified'][ $key ] = $remaining;
+	}
+}
+
+/**
+ * Check whether the current process still owns the site owner lock and has verified a write for a user.
+ *
+ * @param int $site_id Site ID.
+ * @param int $user_id User ID.
+ * @return bool
+ */
+function wp_mem_roles_has_verified_write( int $site_id, int $user_id ): bool {
+	$state = &wp_mem_roles_lock_state();
+	$key   = max( 1, $site_id ) . ':' . max( 0, $user_id );
+	if ( empty( $state['verified'][ $key ] ) ) {
+		return false;
+	}
+	if ( null === wp_mem_lock_test_backend() && function_exists( 'wp_installing' ) && wp_installing() ) {
+		return true;
+	}
+	$option = wp_mem_roles_owner_lock_option_name( $site_id );
+	$held   = wp_mem_lock_held_map();
+	if ( ! isset( $held[ $option ]['handle'] ) ) {
+		return false;
+	}
+	return wp_mem_lock_owns( $held[ $option ]['handle'] );
+}
+
+/**
+ * Build a lock-contention error object (WP_Error under WordPress, structured array in isolated CLI).
+ *
+ * @return WP_Error|array<string, mixed>
+ */
+function wp_mem_roles_lock_busy_error() {
+	$message = wp_mem_roles_text( 'Another workspace owner role change is in progress. Try again in a moment.' );
+	if ( class_exists( 'WP_Error' ) ) {
+		return new WP_Error( 'wp_mem_role_change_busy', $message, array( 'status' => 409 ) );
+	}
+	return array(
+		'allowed' => false,
+		'code'    => 'wp_mem_role_change_busy',
+		'message' => $message,
+		'status'  => 409,
+	);
+}
+
+/**
+ * Build normalized acquisition options for the shared wp_options lock layer.
+ *
+ * @param int|null             $blog_id   Optional site ID.
+ * @param array<string, mixed> $overrides Optional overrides (`ttl`, `wait_ms`, `retry_ms`, `retry_delay_us`, `reentrant`, `now`).
+ * @return array<string, mixed>
+ */
+function wp_mem_roles_owner_lock_options( ?int $blog_id = null, array $overrides = array() ): array {
+	$ttl = isset( $overrides['ttl'] ) ? (int) $overrides['ttl'] : 15;
+	if ( function_exists( 'apply_filters' ) ) {
+		$ttl = (int) apply_filters( 'wp_mem_roles_owner_lock_ttl', $ttl, $blog_id );
+	}
+	$ttl = max( 1, min( 60, $ttl ) );
+
+	$wait_ms = isset( $overrides['wait_ms'] ) ? (int) $overrides['wait_ms'] : 4000;
+	if ( function_exists( 'apply_filters' ) ) {
+		$wait_ms = (int) apply_filters( 'wp_mem_roles_owner_lock_wait_ms', $wait_ms, $blog_id );
+	}
+	$wait_ms = max( 0, min( 15000, $wait_ms ) );
+
+	if ( isset( $overrides['retry_ms'] ) ) {
+		$retry_ms = (int) $overrides['retry_ms'];
+	} else {
+		$retry_delay_us = isset( $overrides['retry_delay_us'] ) ? (int) $overrides['retry_delay_us'] : 20000;
+		if ( function_exists( 'apply_filters' ) ) {
+			$retry_delay_us = (int) apply_filters( 'wp_mem_roles_owner_lock_retry_delay_us', $retry_delay_us, $blog_id );
+		}
+		$retry_ms = (int) round( max( 1000, min( 250000, $retry_delay_us ) ) / 1000 );
+	}
+	$retry_ms = max( 1, min( 250, $retry_ms ) );
+
+	$opts = array(
+		'ttl'       => $ttl,
+		'wait_ms'   => $wait_ms,
+		'retry_ms'  => $retry_ms,
+		'reentrant' => array_key_exists( 'reentrant', $overrides ) ? ! empty( $overrides['reentrant'] ) : true,
+	);
+	if ( isset( $overrides['now'] ) ) {
+		$opts['now'] = (int) $overrides['now'];
+	}
+
+	return $opts;
+}
+
+/**
+ * Enter the per-site owner-role lock backed by the canonical `includes/locks.php` layer.
+ *
+ * @param int|null             $blog_id   Optional site ID.
+ * @param array<string, mixed> $overrides Optional lock option overrides.
+ * @return array<string, mixed>|WP_Error Lock handle on success, or busy error on timeout.
+ */
+function wp_mem_roles_enter_owner_lock( ?int $blog_id = null, array $overrides = array() ) {
+	$option_name = wp_mem_roles_owner_lock_option_name( $blog_id );
+	if ( null === wp_mem_lock_test_backend() && function_exists( 'wp_installing' ) && wp_installing() ) {
+		return array(
+			'key'  => $option_name,
+			'noop' => true,
+		);
+	}
+
+	$handle = wp_mem_lock_acquire( $option_name, wp_mem_roles_owner_lock_options( $blog_id, $overrides ) );
+	if ( false === $handle ) {
+		return wp_mem_roles_lock_busy_error();
+	}
+
+	return $handle;
+}
+
+/**
+ * Check whether an owner-role lock handle is still owned in storage by this request.
+ *
+ * @param mixed $handle Handle returned by wp_mem_roles_enter_owner_lock().
+ * @return bool
+ */
+function wp_mem_roles_owner_lock_is_live( $handle ): bool {
+	if ( ! is_array( $handle ) || empty( $handle['key'] ) ) {
+		return false;
+	}
+	if ( ! empty( $handle['noop'] ) ) {
+		return true;
+	}
+	return wp_mem_lock_owns( $handle );
+}
+
+/**
+ * Leave a previously entered owner-role lock handle using balanced nested release.
+ *
+ * @param mixed $handle Handle returned by wp_mem_roles_enter_owner_lock().
+ * @return bool
+ */
+function wp_mem_roles_leave_owner_lock( $handle ): bool {
+	if ( ! is_array( $handle ) || empty( $handle['key'] ) ) {
+		return false;
+	}
+	if ( ! empty( $handle['noop'] ) ) {
+		return true;
+	}
+	wp_mem_lock_release( $handle );
+	return true;
+}
+
+/**
+ * Execute a callback while holding the per-site owner-role lock.
+ *
+ * @param int|null             $blog_id   Optional site ID.
+ * @param callable             $callback  Critical section callback receiving the lock handle.
+ * @param array<string, mixed> $overrides Optional lock option overrides.
+ * @return mixed Callback result or lock-busy error.
+ */
+function wp_mem_roles_with_owner_lock( ?int $blog_id, callable $callback, array $overrides = array() ) {
+	$handle = wp_mem_roles_enter_owner_lock( $blog_id, $overrides );
+	if ( ( function_exists( 'is_wp_error' ) && is_wp_error( $handle ) ) || ( is_array( $handle ) && isset( $handle['allowed'] ) && false === $handle['allowed'] ) ) {
+		return $handle;
+	}
+
+	try {
+		return $callback( $handle );
+	} finally {
+		wp_mem_roles_leave_owner_lock( $handle );
+	}
+}
+
+/**
+ * Load a fresh WP_User directly from the database, bypassing in-process user and meta caches.
+ *
+ * @param int      $user_id User ID.
+ * @param int|null $blog_id Optional site ID.
+ * @return WP_User|null
+ */
+function wp_mem_roles_refresh_user( int $user_id, ?int $blog_id = null ): ?WP_User {
+	if ( $user_id <= 0 || ! class_exists( 'WP_User' ) ) {
+		return null;
+	}
+	if ( function_exists( 'clean_user_cache' ) ) {
+		clean_user_cache( $user_id );
+	}
+	if ( function_exists( 'wp_cache_delete' ) ) {
+		wp_cache_delete( $user_id, 'user_meta' );
+	}
+	$user = new WP_User( $user_id, '', null !== $blog_id ? $blog_id : '' );
+	return $user->exists() ? $user : null;
+}
+
+/**
  * Return user IDs of all effective workspace owners who are members of the current site.
  *
  * Queries candidates by WordPress's manage_options capability and verifies live
  * effective owner capabilities (manage_options + promote_users) on each member.
+ * When $fresh is true, bypasses WP_User_Query and user_meta caches so concurrent
+ * requests see committed role updates immediately after acquiring the owner lock.
  *
  * @param int|null $blog_id Optional site ID.
+ * @param bool     $fresh   Whether to bypass cached user query and user meta state.
  * @return int[]
  */
-function wp_mem_roles_site_owner_ids( ?int $blog_id = null ): array {
+function wp_mem_roles_site_owner_ids( ?int $blog_id = null, bool $fresh = false ): array {
 	if ( ! function_exists( 'get_users' ) ) {
 		return array();
 	}
-	$blog_id    = null !== $blog_id ? $blog_id : (int) get_current_blog_id();
-	$candidates = get_users(
-		array(
-			'blog_id'    => $blog_id,
-			'capability' => 'manage_options',
-			'orderby'    => 'ID',
-			'order'      => 'ASC',
-		)
-	);
-
+	$blog_id   = null !== $blog_id ? $blog_id : (int) get_current_blog_id();
 	$owner_ids = array();
-	foreach ( $candidates as $candidate ) {
-		if ( ! ( $candidate instanceof WP_User ) ) {
-			continue;
+
+	if ( $fresh ) {
+		$candidate_ids = get_users(
+			array(
+				'blog_id'       => $blog_id,
+				'capability'    => 'manage_options',
+				'orderby'       => 'ID',
+				'order'         => 'ASC',
+				'cache_results' => false,
+				'fields'        => 'ID',
+			)
+		);
+
+		foreach ( $candidate_ids as $candidate_id ) {
+			$uid  = (int) $candidate_id;
+			$user = wp_mem_roles_refresh_user( $uid, $blog_id );
+			if ( ! ( $user instanceof WP_User ) || $uid <= 0 ) {
+				continue;
+			}
+			if ( ! wp_mem_roles_is_site_member( $uid, $blog_id ) ) {
+				continue;
+			}
+			if ( wp_mem_roles_is_effective_owner( $user ) ) {
+				$owner_ids[] = $uid;
+			}
 		}
-		if ( ! wp_mem_roles_is_site_member( (int) $candidate->ID, $blog_id ) ) {
-			continue;
-		}
-		if ( wp_mem_roles_is_effective_owner( $candidate ) ) {
-			$owner_ids[] = (int) $candidate->ID;
+	} else {
+		$candidates = get_users(
+			array(
+				'blog_id'    => $blog_id,
+				'capability' => 'manage_options',
+				'orderby'    => 'ID',
+				'order'      => 'ASC',
+			)
+		);
+
+		foreach ( $candidates as $candidate ) {
+			if ( ! ( $candidate instanceof WP_User ) ) {
+				continue;
+			}
+			if ( ! wp_mem_roles_is_site_member( (int) $candidate->ID, $blog_id ) ) {
+				continue;
+			}
+			if ( wp_mem_roles_is_effective_owner( $candidate ) ) {
+				$owner_ids[] = (int) $candidate->ID;
+			}
 		}
 	}
 
@@ -828,76 +1124,107 @@ function wp_mem_roles_format_member( WP_User $user, array $owner_ids = array(), 
 function wp_mem_roles_change_user_role( int $target_user_id, string $new_role, ?int $requested_site_id = null ) {
 	$actor_id = (int) get_current_user_id();
 	$site_id  = (int) get_current_blog_id();
-	$actor    = $actor_id > 0 ? get_userdata( $actor_id ) : null;
-	$target   = $target_user_id > 0 ? get_userdata( $target_user_id ) : null;
 
-	$all_roles      = wp_mem_roles_all_role_definitions();
-	$editable_slugs = wp_mem_roles_editable_role_slugs();
-	$owner_ids      = wp_mem_roles_site_owner_ids( $site_id );
-	$other_owners   = array_values( array_diff( $owner_ids, array( $target_user_id ) ) );
-
-	$actor_is_super  = $actor instanceof WP_User && wp_mem_roles_is_network_super_admin( (int) $actor->ID );
-	$target_is_super = $target instanceof WP_User && wp_mem_roles_is_network_super_admin( (int) $target->ID );
-
-	$decision = wp_mem_roles_evaluate_transition(
-		array(
-			'siteId'          => $site_id,
-			'requestedSiteId' => $requested_site_id,
-			'actor'           => array(
-				'id'               => $actor_id,
-				'isSiteMember'     => wp_mem_roles_is_site_member( $actor_id, $site_id ),
-				'isSuperAdmin'     => $actor_is_super,
-				'canPromoteUsers'  => current_user_can( 'promote_users' ),
-				'canPromoteTarget' => $target instanceof WP_User && current_user_can( 'promote_user', $target_user_id ),
-				'effectiveCaps'    => $actor instanceof WP_User ? wp_mem_roles_user_effective_caps( $actor ) : array(),
-			),
-			'target'          => array(
-				'id'            => $target_user_id,
-				'exists'        => $target instanceof WP_User && $target->exists(),
-				'isSiteMember'  => wp_mem_roles_is_site_member( $target_user_id, $site_id ),
-				'isSuperAdmin'  => $target_is_super,
-				'roles'         => $target instanceof WP_User ? array_values( (array) $target->roles ) : array(),
-				'effectiveCaps' => $target instanceof WP_User ? wp_mem_roles_user_effective_caps( $target ) : array(),
-				'userCaps'      => $target instanceof WP_User && is_array( $target->caps ) ? $target->caps : array(),
-			),
-			'targetRole'      => $new_role,
-			'allRoles'        => $all_roles,
-			'editableRoles'   => $editable_slugs,
-			'otherOwnerCount' => count( $other_owners ),
-		)
-	);
-
-	if ( empty( $decision['allowed'] ) ) {
-		return new WP_Error(
-			(string) $decision['code'],
-			(string) $decision['message'],
-			array( 'status' => (int) $decision['status'] )
-		);
+	// Fast-path pre-lock rejection for unauthenticated, unauthorized, or wrong-site callers.
+	if ( $actor_id <= 0 ) {
+		return new WP_Error( 'wp_mem_unauthenticated', wp_mem_roles_text( 'Sign in to manage workspace roles.' ), array( 'status' => 401 ) );
+	}
+	if ( ! current_user_can( 'promote_users' ) ) {
+		return new WP_Error( 'wp_mem_forbidden', wp_mem_roles_text( 'You do not have permission to change member roles.' ), array( 'status' => 403 ) );
+	}
+	if ( null !== $requested_site_id && $requested_site_id !== $site_id ) {
+		return new WP_Error( 'wp_mem_wrong_site', wp_mem_roles_text( 'Role changes are scoped to the current site.' ), array( 'status' => 403 ) );
 	}
 
-	$previous_roles = array_values( (array) $target->roles );
-	$role_slug      = (string) $decision['role'];
-	$changed        = array( $role_slug ) !== $previous_roles;
+	return wp_mem_roles_with_owner_lock(
+		$site_id,
+		static function ( $lock_handle ) use ( $actor_id, $target_user_id, $new_role, $requested_site_id, $site_id ) {
+			$actor  = wp_mem_roles_refresh_user( $actor_id, $site_id );
+			$target = wp_mem_roles_refresh_user( $target_user_id, $site_id );
 
-	if ( $changed ) {
-		// WordPress core role change: updates only site capabilities meta, leaving page grants untouched.
-		$target->set_role( $role_slug );
-		if ( function_exists( 'clean_user_cache' ) ) {
-			clean_user_cache( $target_user_id );
+			$actor_can_promote        = $actor instanceof WP_User && user_can( $actor, 'promote_users' );
+			$actor_can_promote_target = $actor_can_promote && $target instanceof WP_User && user_can( $actor, 'promote_user', $target_user_id );
+
+			$all_roles      = wp_mem_roles_all_role_definitions();
+			$editable_slugs = $actor_can_promote ? wp_mem_roles_editable_role_slugs() : array();
+			$owner_ids      = wp_mem_roles_site_owner_ids( $site_id, true );
+			$other_owners   = array_values( array_diff( $owner_ids, array( $target_user_id ) ) );
+
+			$actor_is_super  = $actor instanceof WP_User && wp_mem_roles_is_network_super_admin( (int) $actor->ID );
+			$target_is_super = $target instanceof WP_User && wp_mem_roles_is_network_super_admin( (int) $target->ID );
+
+			$decision = wp_mem_roles_evaluate_transition(
+				array(
+					'siteId'          => $site_id,
+					'requestedSiteId' => $requested_site_id,
+					'actor'           => array(
+						'id'               => $actor_id,
+						'isSiteMember'     => wp_mem_roles_is_site_member( $actor_id, $site_id ),
+						'isSuperAdmin'     => $actor_is_super,
+						'canPromoteUsers'  => $actor_can_promote,
+						'canPromoteTarget' => $actor_can_promote_target,
+						'effectiveCaps'    => $actor instanceof WP_User ? wp_mem_roles_user_effective_caps( $actor ) : array(),
+					),
+					'target'          => array(
+						'id'            => $target_user_id,
+						'exists'        => $target instanceof WP_User && $target->exists(),
+						'isSiteMember'  => wp_mem_roles_is_site_member( $target_user_id, $site_id ),
+						'isSuperAdmin'  => $target_is_super,
+						'roles'         => $target instanceof WP_User ? array_values( (array) $target->roles ) : array(),
+						'effectiveCaps' => $target instanceof WP_User ? wp_mem_roles_user_effective_caps( $target ) : array(),
+						'userCaps'      => $target instanceof WP_User ? $target->caps : array(),
+					),
+					'targetRole'      => $new_role,
+					'allRoles'        => $all_roles,
+					'editableRoles'   => $editable_slugs,
+					'otherOwnerCount' => count( $other_owners ),
+				)
+			);
+
+			if ( empty( $decision['allowed'] ) ) {
+				return new WP_Error(
+					(string) $decision['code'],
+					(string) $decision['message'],
+					array( 'status' => (int) $decision['status'] )
+				);
+			}
+
+			$previous_roles = array_values( (array) $target->roles );
+			$role_slug      = (string) $decision['role'];
+			$changed        = array( $role_slug ) !== $previous_roles;
+
+			if ( $changed ) {
+				if ( ! wp_mem_roles_owner_lock_is_live( $lock_handle ) ) {
+					return wp_mem_roles_lock_busy_error();
+				}
+				// WordPress core role change: updates only site capabilities meta, leaving page grants untouched.
+				wp_mem_roles_mark_verified_write( $site_id, $target_user_id, true );
+				try {
+					$target->set_role( $role_slug );
+				} finally {
+					wp_mem_roles_mark_verified_write( $site_id, $target_user_id, false );
+				}
+				if ( function_exists( 'clean_user_cache' ) ) {
+					clean_user_cache( $target_user_id );
+				}
+				if ( function_exists( 'wp_cache_delete' ) ) {
+					wp_cache_delete( $target_user_id, 'user_meta' );
+				}
+			}
+
+			$refreshed   = wp_mem_roles_refresh_user( $target_user_id, $site_id ) ?? new WP_User( $target_user_id );
+			$after_ids   = wp_mem_roles_site_owner_ids( $site_id, true );
+			$can_inspect = $actor instanceof WP_User && user_can( $actor, 'list_users' );
+
+			return array(
+				'siteId'              => $site_id,
+				'changed'             => $changed,
+				'previousRoles'       => $previous_roles,
+				'member'              => wp_mem_roles_format_member( $refreshed, $after_ids, $can_inspect ),
+				'ownerCount'          => count( $after_ids ),
+				'pageGrantsPreserved' => true,
+			);
 		}
-	}
-
-	$refreshed   = new WP_User( $target_user_id );
-	$after_ids   = wp_mem_roles_site_owner_ids( $site_id );
-	$can_inspect = current_user_can( 'list_users' );
-
-	return array(
-		'siteId'              => $site_id,
-		'changed'             => $changed,
-		'previousRoles'       => $previous_roles,
-		'member'              => wp_mem_roles_format_member( $refreshed, $after_ids, $can_inspect ),
-		'ownerCount'          => count( $after_ids ),
-		'pageGrantsPreserved' => true,
 	);
 }
 
@@ -938,7 +1265,66 @@ function wp_mem_roles_protect_last_owner_cap( array $caps, string $cap, int $use
 }
 
 /**
+ * WordPress core hook: acquire the site owner lock before wp-admin user profile updates
+ * that can change site roles (or target an effective owner) so overlapping profile
+ * submissions serialize cleanly and surface lock contention as a validation error.
+ *
+ * @param int $user_id Target user ID being edited.
+ * @return void
+ */
+function wp_mem_roles_profile_lock_begin( int $user_id ): void {
+	if ( $user_id <= 0 ) {
+		return;
+	}
+	$site_id      = (int) get_current_blog_id();
+	$can_change   = function_exists( 'current_user_can' ) && current_user_can( 'promote_users' ) && current_user_can( 'promote_user', $user_id );
+	$target       = wp_mem_roles_refresh_user( $user_id, $site_id );
+	$target_owner = $target instanceof WP_User && wp_mem_roles_is_site_member( $user_id, $site_id ) && wp_mem_roles_is_effective_owner( $target );
+	if ( ! $can_change && ! $target_owner ) {
+		return;
+	}
+
+	$state  = &wp_mem_roles_lock_state();
+	$handle = wp_mem_roles_enter_owner_lock( $site_id );
+	if ( is_wp_error( $handle ) ) {
+		$state['profile_locks'][ $user_id ] = array(
+			'handle' => null,
+			'busy'   => $handle,
+		);
+		return;
+	}
+
+	$state['profile_locks'][ $user_id ] = array(
+		'handle' => $handle,
+		'busy'   => null,
+	);
+}
+
+/**
+ * Release any owner lock acquired for a wp-admin profile update.
+ *
+ * @param int $user_id Target user ID.
+ * @return void
+ */
+function wp_mem_roles_profile_lock_end( int $user_id ): void {
+	if ( $user_id <= 0 ) {
+		return;
+	}
+	$state = &wp_mem_roles_lock_state();
+	if ( ! isset( $state['profile_locks'][ $user_id ] ) ) {
+		return;
+	}
+	$entry = $state['profile_locks'][ $user_id ];
+	unset( $state['profile_locks'][ $user_id ] );
+	if ( is_array( $entry['handle'] ?? null ) ) {
+		wp_mem_roles_leave_owner_lock( $entry['handle'] );
+	}
+}
+
+/**
  * WordPress core hook: prevent demoting the last workspace owner via wp-admin user profile forms.
+ *
+ * Reads fresh owner state from the database so concurrent profile saves cannot both pass validation.
  *
  * @param WP_Error $errors Validation error bag.
  * @param bool     $update Whether updating an existing user.
@@ -951,21 +1337,43 @@ function wp_mem_roles_protect_last_owner_profile( $errors, bool $update, $user )
 	}
 
 	$target_id = (int) $user->ID;
-	if ( ! wp_mem_roles_is_site_member( $target_id ) || ! wp_mem_roles_is_effective_owner( $target_id ) ) {
+	$site_id   = (int) get_current_blog_id();
+	$existing  = wp_mem_roles_refresh_user( $target_id, $site_id );
+	$next_role = (string) $user->role;
+
+	// WordPress user-edit.php submits the current role even when only email, password, or
+	// display name changed; WP_User::set_role() is a no-op when the single role is unchanged.
+	// Keep any acquired profile lock until profile_update (or error release) so a concurrent
+	// role change cannot interleave before wp_update_user() finishes.
+	if ( $existing instanceof WP_User && 1 === count( (array) $existing->roles ) && current( $existing->roles ) === $next_role ) {
 		return;
 	}
 
-	$existing = get_userdata( $target_id );
-	if ( ! ( $existing instanceof WP_User ) ) {
+	$state         = &wp_mem_roles_lock_state();
+	$profile_entry = $state['profile_locks'][ $target_id ] ?? null;
+	$busy          = is_array( $profile_entry ) ? ( $profile_entry['busy'] ?? null ) : null;
+	if ( $busy instanceof WP_Error ) {
+		$errors->add( $busy->get_error_code(), $busy->get_error_message() );
+		return;
+	}
+	if ( is_array( $profile_entry ) && is_array( $profile_entry['handle'] ?? null ) && ! wp_mem_roles_owner_lock_is_live( $profile_entry['handle'] ) ) {
+		$lost = wp_mem_roles_lock_busy_error();
+		if ( is_wp_error( $lost ) ) {
+			$errors->add( $lost->get_error_code(), $lost->get_error_message() );
+		}
+		return;
+	}
+
+	if ( ! ( $existing instanceof WP_User ) || ! wp_mem_roles_is_site_member( $target_id, $site_id ) || ! wp_mem_roles_is_effective_owner( $existing ) ) {
 		return;
 	}
 
 	$all_roles  = wp_mem_roles_all_role_definitions();
-	$next_roles = '' !== (string) $user->role ? array( (string) $user->role ) : array();
+	$next_roles = '' !== $next_role ? array( $next_role ) : array();
 	$next_caps  = wp_mem_roles_resolve_effective_caps(
 		$next_roles,
 		$all_roles,
-		is_array( $existing->caps ) ? $existing->caps : array(),
+		$existing->caps,
 		wp_mem_roles_is_network_super_admin( $target_id )
 	);
 
@@ -973,7 +1381,7 @@ function wp_mem_roles_protect_last_owner_profile( $errors, bool $update, $user )
 		return;
 	}
 
-	$other_owners = array_diff( wp_mem_roles_site_owner_ids(), array( $target_id ) );
+	$other_owners = array_diff( wp_mem_roles_site_owner_ids( $site_id, true ), array( $target_id ) );
 	if ( empty( $other_owners ) ) {
 		$errors->add(
 			'wp_mem_last_owner',
@@ -983,63 +1391,430 @@ function wp_mem_roles_protect_last_owner_profile( $errors, bool $update, $user )
 }
 
 /**
- * WordPress core hook: prevent demoting the last workspace owner via core /wp/v2/users REST updates.
+ * Release any profile lock immediately if profile validation failed and edit_user() will not save.
  *
- * @param mixed           $response Current callback response.
- * @param array           $handler  Matched route handler.
- * @param WP_REST_Request $request  REST request.
+ * @param mixed    $errors Validation error bag.
+ * @param bool     $update Whether updating an existing user.
+ * @param stdClass $user   Incoming user data.
+ * @return void
+ */
+function wp_mem_roles_profile_lock_release_on_errors( $errors, bool $update, $user ): void {
+	if ( ! $update || empty( $user->ID ) ) {
+		return;
+	}
+	if ( $errors instanceof WP_Error && $errors->has_errors() ) {
+		wp_mem_roles_profile_lock_end( (int) $user->ID );
+	}
+}
+
+/**
+ * WordPress core hook: serialize and guard core /wp/v2/users role updates and deletions
+ * under the per-site owner lock so concurrent core REST requests cannot leave zero owners.
+ *
+ * Runs on rest_dispatch_request (after core permission_callback) and wraps the matched
+ * handler callback inside the lock so check + write execute atomically across processes.
+ *
+ * @param mixed           $dispatch_result Current dispatch result (null to continue).
+ * @param WP_REST_Request $request         REST request.
+ * @param string          $route           Matched REST route pattern.
+ * @param array           $handler         Matched route handler.
  * @return mixed
  */
-function wp_mem_roles_protect_last_owner_rest( $response, array $handler, $request ) {
-	if ( is_wp_error( $response ) || ! ( $request instanceof WP_REST_Request ) ) {
-		return $response;
-	}
-	if ( ! in_array( $request->get_method(), array( 'POST', 'PUT', 'PATCH' ), true ) ) {
-		return $response;
-	}
-	if ( ! $request->has_param( 'roles' ) ) {
-		return $response;
+function wp_mem_roles_protect_last_owner_rest_dispatch( $dispatch_result, $request, string $route, array $handler ) {
+	if ( null !== $dispatch_result || ! ( $request instanceof WP_REST_Request ) ) {
+		return $dispatch_result;
 	}
 
-	$route = (string) $request->get_route();
-	if ( ! preg_match( '#^/wp/v2/users/(?:(?P<id>\d+)|me)$#D', $route, $matches ) ) {
-		return $response;
+	$method        = strtoupper( (string) $request->get_method() );
+	$is_role_write = in_array( $method, array( 'POST', 'PUT', 'PATCH' ), true ) && $request->has_param( 'roles' );
+	$is_delete     = 'DELETE' === $method;
+	if ( ! $is_role_write && ! $is_delete ) {
+		return $dispatch_result;
 	}
 
-	$target_id = isset( $matches['id'] ) && '' !== $matches['id'] ? (int) $matches['id'] : (int) get_current_user_id();
-	if ( $target_id <= 0 || ! wp_mem_roles_is_site_member( $target_id ) || ! wp_mem_roles_is_effective_owner( $target_id ) ) {
-		return $response;
+	$request_route = (string) $request->get_route();
+	$pattern       = '#^/wp/v2/users/(?:(?P<id>\d+)|me)$#D';
+	if ( ! preg_match( $pattern, $request_route, $matches ) ) {
+		return $dispatch_result;
 	}
 
-	$existing = get_userdata( $target_id );
-	if ( ! ( $existing instanceof WP_User ) ) {
-		return $response;
+	if ( empty( $handler['callback'] ) || ! is_callable( $handler['callback'] ) ) {
+		return $dispatch_result;
 	}
 
-	$incoming   = $request->get_param( 'roles' );
-	$next_roles = is_array( $incoming ) ? array_values( array_filter( $incoming, 'is_string' ) ) : array();
-	$all_roles  = wp_mem_roles_all_role_definitions();
-	$next_caps  = wp_mem_roles_resolve_effective_caps(
-		$next_roles,
-		$all_roles,
-		is_array( $existing->caps ) ? $existing->caps : array(),
-		wp_mem_roles_is_network_super_admin( $target_id )
+	$actor_id  = (int) get_current_user_id();
+	$target_id = isset( $matches['id'] ) && '' !== $matches['id'] ? (int) $matches['id'] : $actor_id;
+	if ( $target_id <= 0 ) {
+		return $dispatch_result;
+	}
+
+	$site_id = (int) get_current_blog_id();
+
+	return wp_mem_roles_with_owner_lock(
+		$site_id,
+		static function ( $lock_handle ) use ( $actor_id, $target_id, $site_id, $is_delete, $request, $handler ) {
+			$actor  = wp_mem_roles_refresh_user( $actor_id, $site_id );
+			$target = wp_mem_roles_refresh_user( $target_id, $site_id );
+
+			if ( $actor_id > 0 ) {
+				if ( $is_delete ) {
+					if ( ! ( $actor instanceof WP_User ) || ! user_can( $actor, 'delete_user', $target_id ) ) {
+						return new WP_Error(
+							'rest_user_cannot_delete',
+							wp_mem_roles_text( 'Sorry, you are not allowed to delete this user.' ),
+							array( 'status' => 403 )
+						);
+					}
+				} elseif ( ! ( $actor instanceof WP_User ) || ! user_can( $actor, 'promote_users' ) || ( $target instanceof WP_User && ! user_can( $actor, 'promote_user', $target_id ) ) ) {
+					return new WP_Error(
+						'rest_user_cannot_edit_roles',
+						wp_mem_roles_text( 'You do not have permission to change member roles.' ),
+						array( 'status' => 403 )
+					);
+				}
+			}
+
+			$was_owner     = $target instanceof WP_User && wp_mem_roles_is_site_member( $target_id, $site_id ) && wp_mem_roles_is_effective_owner( $target );
+			$previous_caps = $target instanceof WP_User ? $target->caps : null;
+
+			if ( $was_owner ) {
+				if ( $is_delete ) {
+					$other_owners = array_diff( wp_mem_roles_site_owner_ids( $site_id, true ), array( $target_id ) );
+					if ( empty( $other_owners ) ) {
+						return new WP_Error(
+							'wp_mem_last_owner',
+							wp_mem_roles_text( 'This site must keep at least one workspace owner. Promote another member to an owner role first.' ),
+							array( 'status' => 403 )
+						);
+					}
+				} else {
+					$incoming   = $request->get_param( 'roles' );
+					$next_roles = is_array( $incoming ) ? array_values( array_filter( $incoming, 'is_string' ) ) : array();
+					$all_roles  = wp_mem_roles_all_role_definitions();
+					$next_caps  = wp_mem_roles_resolve_effective_caps(
+						$next_roles,
+						$all_roles,
+						$target->caps,
+						wp_mem_roles_is_network_super_admin( $target_id )
+					);
+
+					if ( ! wp_mem_roles_summarize_capabilities( $next_caps )['isOwner'] ) {
+						$other_owners = array_diff( wp_mem_roles_site_owner_ids( $site_id, true ), array( $target_id ) );
+						if ( empty( $other_owners ) ) {
+							return new WP_Error(
+								'wp_mem_last_owner',
+								wp_mem_roles_text( 'This site must keep at least one workspace owner. Promote another member to an owner role first.' ),
+								array( 'status' => 409 )
+							);
+						}
+					}
+				}
+			}
+
+			if ( ! wp_mem_roles_owner_lock_is_live( $lock_handle ) ) {
+				return wp_mem_roles_lock_busy_error();
+			}
+
+			wp_mem_roles_mark_verified_write( $site_id, $target_id, true );
+			try {
+				$result = call_user_func( $handler['callback'], $request );
+			} finally {
+				wp_mem_roles_mark_verified_write( $site_id, $target_id, false );
+			}
+
+			if ( $was_owner && ! $is_delete && ! is_wp_error( $result ) ) {
+				$after_owners = wp_mem_roles_site_owner_ids( $site_id, true );
+				if ( empty( $after_owners ) ) {
+					global $wpdb;
+					$cap_key = isset( $wpdb ) && method_exists( $wpdb, 'get_blog_prefix' )
+						? $wpdb->get_blog_prefix( $site_id ) . 'capabilities'
+						: '';
+					if ( '' !== $cap_key ) {
+						wp_mem_roles_mark_verified_write( $site_id, $target_id, true );
+						try {
+							update_user_meta( $target_id, $cap_key, wp_slash( $previous_caps ) );
+							if ( function_exists( 'clean_user_cache' ) ) {
+								clean_user_cache( $target_id );
+							}
+							if ( function_exists( 'wp_cache_delete' ) ) {
+								wp_cache_delete( $target_id, 'user_meta' );
+							}
+							$restored = wp_mem_roles_refresh_user( $target_id, $site_id );
+							if ( $restored instanceof WP_User ) {
+								$restored->update_user_level_from_caps();
+							}
+						} finally {
+							wp_mem_roles_mark_verified_write( $site_id, $target_id, false );
+						}
+					}
+					return new WP_Error(
+						'wp_mem_last_owner',
+						wp_mem_roles_text( 'This site must keep at least one workspace owner. Promote another member to an owner role first.' ),
+						array( 'status' => 409 )
+					);
+				}
+			}
+
+			return $result;
+		}
+	);
+}
+
+/**
+ * Refresh cached user metadata and the global current user object after blocking
+ * an unauthorized or last-owner capability write/delete.
+ *
+ * @param int $user_id Target user ID.
+ * @param int $site_id Site ID.
+ * @return void
+ */
+function wp_mem_roles_reset_blocked_user_cache( int $user_id, int $site_id ): void {
+	if ( function_exists( 'clean_user_cache' ) ) {
+		clean_user_cache( $user_id );
+	}
+	if ( function_exists( 'wp_cache_delete' ) ) {
+		wp_cache_delete( $user_id, 'user_meta' );
+	}
+	if ( isset( $GLOBALS['current_user'] ) && $GLOBALS['current_user'] instanceof WP_User && (int) $GLOBALS['current_user']->ID === $user_id ) {
+		$GLOBALS['current_user']->for_site( $site_id );
+	}
+}
+
+/**
+ * Low-level WordPress user_meta write barrier: serialize and enforce last-owner protection
+ * for direct set_role(), add_role(), remove_role(), wp_update_user(), bulk role changes,
+ * or update_user_meta() calls that modify the current site's capabilities metadata.
+ *
+ * @param null|bool $check      Existing short-circuit decision.
+ * @param int       $object_id  Target user ID.
+ * @param string    $meta_key   User meta key.
+ * @param mixed     $meta_value Proposed unslashed meta value.
+ * @param mixed     $prev_value Previous value constraint.
+ * @return null|bool
+ */
+function wp_mem_roles_protect_last_owner_cap_meta_update( $check, int $object_id, string $meta_key, $meta_value, $prev_value ) {
+	if ( null !== $check || $object_id <= 0 ) {
+		return $check;
+	}
+	if ( function_exists( 'wp_installing' ) && wp_installing() ) {
+		return $check;
+	}
+
+	global $wpdb;
+	$site_id   = function_exists( 'get_current_blog_id' ) ? (int) get_current_blog_id() : 1;
+	$prefix    = isset( $wpdb ) && method_exists( $wpdb, 'get_blog_prefix' )
+		? $wpdb->get_blog_prefix( $site_id )
+		: '';
+	$cap_key   = '' !== $prefix ? $prefix . 'capabilities' : '';
+	$level_key = '' !== $prefix ? $prefix . 'user_level' : '';
+	if ( '' === $cap_key ) {
+		return $check;
+	}
+
+	$state     = &wp_mem_roles_lock_state();
+	$block_key = max( 1, $site_id ) . ':' . $object_id;
+
+	// When a capabilities write was just blocked, also block WP_User::update_user_level_from_caps()
+	// so user_level stays aligned with the preserved database capabilities across set_role/add_role/remove_role/add_cap/remove_cap.
+	if ( $meta_key === $level_key ) {
+		if ( ! empty( $state['blocked_meta'][ $block_key ] ) ) {
+			unset( $state['blocked_meta'][ $block_key ] );
+			wp_mem_roles_reset_blocked_user_cache( $object_id, $site_id );
+			return false;
+		}
+		return $check;
+	}
+
+	if ( $meta_key !== $cap_key ) {
+		return $check;
+	}
+
+	if ( wp_mem_roles_has_verified_write( $site_id, $object_id ) ) {
+		unset( $state['blocked_meta'][ $block_key ] );
+		return $check;
+	}
+
+	$all_roles     = wp_mem_roles_all_role_definitions();
+	$will_be_owner = wp_mem_roles_caps_map_is_owner( $meta_value, $all_roles, wp_mem_roles_is_network_super_admin( $object_id ) );
+
+	$locked = wp_mem_roles_with_owner_lock(
+		$site_id,
+		static function ( $lock_handle ) use ( $object_id, $site_id, $meta_key, $meta_value, $prev_value, $will_be_owner, $block_key, &$state ) {
+			if ( ! $will_be_owner ) {
+				$target = wp_mem_roles_refresh_user( $object_id, $site_id );
+				if ( $target instanceof WP_User && wp_mem_roles_is_site_member( $object_id, $site_id ) && wp_mem_roles_is_effective_owner( $target ) ) {
+					$other_owners = array_diff( wp_mem_roles_site_owner_ids( $site_id, true ), array( $object_id ) );
+					if ( empty( $other_owners ) ) {
+						$state['blocked_meta'][ $block_key ] = true;
+						wp_mem_roles_reset_blocked_user_cache( $object_id, $site_id );
+						return false;
+					}
+				}
+			}
+
+			if ( ! wp_mem_roles_owner_lock_is_live( $lock_handle ) ) {
+				$state['blocked_meta'][ $block_key ] = true;
+				wp_mem_roles_reset_blocked_user_cache( $object_id, $site_id );
+				return false;
+			}
+
+			unset( $state['blocked_meta'][ $block_key ] );
+			wp_mem_roles_mark_verified_write( $site_id, $object_id, true );
+			try {
+				$slashed_value = function_exists( 'wp_slash' ) ? wp_slash( $meta_value ) : $meta_value;
+				$slashed_prev  = '' !== $prev_value && null !== $prev_value && function_exists( 'wp_slash' )
+					? wp_slash( $prev_value )
+					: $prev_value;
+				$updated       = update_user_meta( $object_id, $meta_key, $slashed_value, $slashed_prev );
+			} finally {
+				wp_mem_roles_mark_verified_write( $site_id, $object_id, false );
+			}
+
+			return (bool) $updated;
+		}
 	);
 
-	if ( wp_mem_roles_summarize_capabilities( $next_caps )['isOwner'] ) {
-		return $response;
+	if ( is_wp_error( $locked ) ) {
+		$state['blocked_meta'][ $block_key ] = true;
+		wp_mem_roles_reset_blocked_user_cache( $object_id, $site_id );
+		return false;
 	}
 
-	$other_owners = array_diff( wp_mem_roles_site_owner_ids(), array( $target_id ) );
-	if ( empty( $other_owners ) ) {
-		return new WP_Error(
-			'wp_mem_last_owner',
-			wp_mem_roles_text( 'This site must keep at least one workspace owner. Promote another member to an owner role first.' ),
-			array( 'status' => 409 )
-		);
+	return (bool) $locked;
+}
+
+/**
+ * Low-level WordPress user_meta delete barrier: prevent deleting the last workspace owner's
+ * site capabilities metadata (and accompanying user_level meta on multisite removal) under
+ * concurrent requests.
+ *
+ * @param null|bool $check      Existing short-circuit decision.
+ * @param int       $object_id  Target user ID.
+ * @param string    $meta_key   User meta key.
+ * @param mixed     $meta_value Optional value filter.
+ * @param bool      $delete_all Whether deleting across all users.
+ * @return null|bool
+ */
+function wp_mem_roles_protect_last_owner_cap_meta_delete( $check, int $object_id, string $meta_key, $meta_value, bool $delete_all ) {
+	if ( null !== $check ) {
+		return $check;
+	}
+	if ( function_exists( 'wp_installing' ) && wp_installing() ) {
+		return $check;
 	}
 
-	return $response;
+	global $wpdb;
+	$site_id   = function_exists( 'get_current_blog_id' ) ? (int) get_current_blog_id() : 1;
+	$prefix    = isset( $wpdb ) && method_exists( $wpdb, 'get_blog_prefix' )
+		? $wpdb->get_blog_prefix( $site_id )
+		: '';
+	$cap_key   = '' !== $prefix ? $prefix . 'capabilities' : '';
+	$level_key = '' !== $prefix ? $prefix . 'user_level' : '';
+	if ( '' === $cap_key ) {
+		return $check;
+	}
+
+	$state     = &wp_mem_roles_lock_state();
+	$block_key = max( 1, $site_id ) . ':' . max( 0, $object_id );
+
+	// On multisite, remove_user_from_blog() deletes site capabilities and then user_level.
+	// If the capabilities delete was blocked for this user, preserve user_level as well.
+	if ( $meta_key === $level_key ) {
+		if ( ! $delete_all && $object_id > 0 && ! empty( $state['blocked_delete'][ $block_key ] ) ) {
+			unset( $state['blocked_delete'][ $block_key ] );
+			wp_mem_roles_reset_blocked_user_cache( $object_id, $site_id );
+			return false;
+		}
+		return $check;
+	}
+
+	if ( $meta_key !== $cap_key ) {
+		return $check;
+	}
+
+	$verified_id = $delete_all ? 0 : $object_id;
+	if ( ( $delete_all || $object_id > 0 ) && wp_mem_roles_has_verified_write( $site_id, $verified_id ) ) {
+		if ( ! $delete_all ) {
+			unset( $state['blocked_delete'][ $block_key ] );
+		}
+		return $check;
+	}
+
+	$locked = wp_mem_roles_with_owner_lock(
+		$site_id,
+		static function ( $lock_handle ) use ( $object_id, $site_id, $meta_key, $meta_value, $delete_all, $verified_id, $block_key, &$state ) {
+			if ( $delete_all ) {
+				if ( ! empty( wp_mem_roles_site_owner_ids( $site_id, true ) ) ) {
+					return false;
+				}
+			} elseif ( $object_id > 0 ) {
+				$target = wp_mem_roles_refresh_user( $object_id, $site_id );
+				if ( $target instanceof WP_User && wp_mem_roles_is_site_member( $object_id, $site_id ) && wp_mem_roles_is_effective_owner( $target ) ) {
+					$other_owners = array_diff( wp_mem_roles_site_owner_ids( $site_id, true ), array( $object_id ) );
+					if ( empty( $other_owners ) ) {
+						$state['blocked_delete'][ $block_key ] = true;
+						wp_mem_roles_reset_blocked_user_cache( $object_id, $site_id );
+						return false;
+					}
+				}
+			}
+
+			if ( ! wp_mem_roles_owner_lock_is_live( $lock_handle ) ) {
+				if ( ! $delete_all && $object_id > 0 ) {
+					$state['blocked_delete'][ $block_key ] = true;
+					wp_mem_roles_reset_blocked_user_cache( $object_id, $site_id );
+				}
+				return false;
+			}
+
+			if ( ! $delete_all && $object_id > 0 ) {
+				unset( $state['blocked_delete'][ $block_key ] );
+			}
+			wp_mem_roles_mark_verified_write( $site_id, $verified_id, true );
+			try {
+				$deleted = delete_metadata( 'user', $object_id, $meta_key, $meta_value, $delete_all );
+			} finally {
+				wp_mem_roles_mark_verified_write( $site_id, $verified_id, false );
+			}
+
+			return (bool) $deleted;
+		}
+	);
+
+	if ( is_wp_error( $locked ) ) {
+		if ( ! $delete_all && $object_id > 0 ) {
+			$state['blocked_delete'][ $block_key ] = true;
+			wp_mem_roles_reset_blocked_user_cache( $object_id, $site_id );
+		}
+		return false;
+	}
+
+	return (bool) $locked;
+}
+
+/**
+ * Re-sync user_level and user caches when a direct WP_User role helper was blocked
+ * by the low-level last-owner write barrier.
+ *
+ * @param int $user_id Target user ID.
+ * @return void
+ */
+function wp_mem_roles_restore_blocked_role_sync( int $user_id ): void {
+	if ( $user_id <= 0 ) {
+		return;
+	}
+	$site_id   = function_exists( 'get_current_blog_id' ) ? (int) get_current_blog_id() : 1;
+	$block_key = max( 1, $site_id ) . ':' . $user_id;
+	$state     = &wp_mem_roles_lock_state();
+	if ( empty( $state['blocked_meta'][ $block_key ] ) ) {
+		return;
+	}
+	unset( $state['blocked_meta'][ $block_key ] );
+	wp_mem_roles_reset_blocked_user_cache( $user_id, $site_id );
+	$preserved = wp_mem_roles_refresh_user( $user_id, $site_id );
+	if ( $preserved instanceof WP_User ) {
+		$preserved->update_user_level_from_caps();
+	}
 }
 
 /**
@@ -1304,10 +2079,19 @@ function wp_mem_roles_register_routes(): void {
 
 if ( function_exists( 'add_action' ) ) {
 	add_action( 'rest_api_init', 'wp_mem_roles_register_routes' );
+	add_action( 'edit_user_profile_update', 'wp_mem_roles_profile_lock_begin', 1, 1 );
+	add_action( 'personal_options_update', 'wp_mem_roles_profile_lock_begin', 1, 1 );
 	add_action( 'user_profile_update_errors', 'wp_mem_roles_protect_last_owner_profile', 10, 3 );
+	add_action( 'user_profile_update_errors', 'wp_mem_roles_profile_lock_release_on_errors', PHP_INT_MAX, 3 );
+	add_action( 'profile_update', 'wp_mem_roles_profile_lock_end', 10, 1 );
+	add_action( 'set_user_role', 'wp_mem_roles_restore_blocked_role_sync', 1, 1 );
+	add_action( 'add_user_role', 'wp_mem_roles_restore_blocked_role_sync', 1, 1 );
+	add_action( 'remove_user_role', 'wp_mem_roles_restore_blocked_role_sync', 1, 1 );
 }
 
 if ( function_exists( 'add_filter' ) ) {
 	add_filter( 'map_meta_cap', 'wp_mem_roles_protect_last_owner_cap', 10, 4 );
-	add_filter( 'rest_request_before_callbacks', 'wp_mem_roles_protect_last_owner_rest', 10, 3 );
+	add_filter( 'rest_dispatch_request', 'wp_mem_roles_protect_last_owner_rest_dispatch', 10, 4 );
+	add_filter( 'update_user_metadata', 'wp_mem_roles_protect_last_owner_cap_meta_update', 10, 5 );
+	add_filter( 'delete_user_metadata', 'wp_mem_roles_protect_last_owner_cap_meta_delete', 10, 5 );
 }
