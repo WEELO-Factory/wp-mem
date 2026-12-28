@@ -568,7 +568,8 @@ if ( ! function_exists( 'wp_mem_is_safe_url' ) ) {
 			return false;
 		}
 
-		$value = trim( $url );
+		$trimmed = preg_replace( '/^\s+|\s+$/u', '', $url );
+		$value   = is_string( $trimmed ) ? $trimmed : trim( $url );
 		if ( '' === $value ) {
 			return $allow_empty;
 		}
@@ -582,7 +583,7 @@ if ( ! function_exists( 'wp_mem_is_safe_url' ) ) {
 			return false;
 		}
 
-		$probe = strtolower( preg_replace( '/\s+/', '', $decoded ) ?? '' );
+		$probe = strtolower( preg_replace( '/\s+/u', '', $decoded ) ?? '' );
 		if ( 1 === preg_match( '/^(?:javascript|data|vbscript|file):/', $probe ) ) {
 			return false;
 		}

@@ -6,7 +6,7 @@
  * - `allowTel` (boolean, default false)
  */
 
-const NAMED_ENTITIES = {
+const NAMED_ENTITIES = Object.assign(Object.create(null), {
 	amp: '&',
 	lt: '<',
 	gt: '>',
@@ -18,7 +18,7 @@ const NAMED_ENTITIES = {
 	bsol: '\\',
 	tab: '\t',
 	newline: '\n',
-};
+});
 
 /**
  * Detect ASCII control characters, including DEL (0x7F).
@@ -60,7 +60,8 @@ export function decodeUrlEntities(value) {
 					return match;
 				}
 			}
-			return NAMED_ENTITIES[body.toLowerCase()] ?? match;
+			const name = body.toLowerCase();
+			return Object.hasOwn(NAMED_ENTITIES, name) ? NAMED_ENTITIES[name] : match;
 		});
 		if (next === decoded) {
 			break;
