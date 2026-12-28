@@ -548,7 +548,8 @@ function wp_mem_workspace_export_csv_cell( array $field_def, $value, array $reso
 }
 
 /**
- * Format an RFC 4180 CSV line (reusing wp_mem_transfer_format_csv_line when loaded).
+ * Format an RFC 4180 CSV line with spreadsheet formula neutralization
+ * (reusing wp_mem_transfer_format_csv_line when loaded).
  *
  * @param array<int, mixed> $cells Row cell values.
  * @return string
@@ -563,10 +564,17 @@ function wp_mem_workspace_export_csv_line( array $cells ): string {
 			$str = $cell ? 'true' : 'false';
 		} elseif ( null === $cell ) {
 			$str = '';
-		} elseif ( is_array( $cell ) || is_object( $cell ) ) {
-			$str = json_encode( $cell );
-		} else {
+		} elseif ( is_int( $cell ) || ( is_float( $cell ) && is_finite( $cell ) ) ) {
 			$str = (string) $cell;
+		} else {
+			if ( is_array( $cell ) || is_object( $cell ) ) {
+				$str = function_exists( 'wp_json_encode' ) ? (string) wp_json_encode( $cell ) : (string) json_encode( $cell );
+			} else {
+				$str = (string) $cell;
+			}
+			if ( '' !== $str && 1 === preg_match( '/^(?:[\t\r]|(?:[\x00-\x20]|\xEF\xBB\xBF|\xC2\xA0)*[=+\-@])/', $str ) ) {
+				$str = "'" . $str;
+			}
 		}
 		if ( preg_match( '/[,"\r\n]/', $str ) ) {
 			$str = '"' . str_replace( '"', '""', $str ) . '"';
@@ -761,6 +769,128 @@ function wp_mem_workspace_export_rewrite_html_links(
 // =========================================================================
 
 /**
+ * Normalize a filesystem path, resolving symlinks on the deepest existing ancestor
+ * so macOS (/var -> /private/var), symlinks into the webroot, and non-existent leaf
+ * directories compare reliably.
+ *
+ * @param string $path Candidate filesystem path.
+ * @return string Normalized forward-slash path (empty string on invalid input).
+ */
+function wp_mem_workspace_export_normalize_path( string $path ): string {
+	if ( function_exists( 'wp_mem_media_normalize_path' ) ) {
+		return wp_mem_media_normalize_path( $path );
+	}
+
+	$path = trim( $path );
+	if ( '' === $path || false !== strpos( $path, "\0" ) ) {
+		return '';
+	}
+	$replaced = str_replace( '\\', '/', $path );
+	$real     = @realpath( $path ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- open_basedir may warn on paths outside allowed directories; false return is handled.
+	if ( false !== $real ) {
+		return rtrim( str_replace( '\\', '/', $real ), '/' ) ?: '/';
+	}
+
+	$trimmed  = rtrim( $replaced, '/' );
+	$segments = array();
+	$current  = $trimmed;
+	while ( '' !== $current && '/' !== $current && ! preg_match( '/^[A-Za-z]:$/', $current ) ) {
+		$parent = dirname( $current );
+		if ( $parent === $current ) {
+			break;
+		}
+		array_unshift( $segments, basename( $current ) );
+		$current       = $parent;
+		$ancestor_real = @realpath( $current ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- open_basedir may warn when probing ancestor directories; false return is handled.
+		if ( false !== $ancestor_real ) {
+			$base = rtrim( str_replace( '\\', '/', $ancestor_real ), '/' );
+			return $base . '/' . implode( '/', $segments );
+		}
+	}
+
+	return '' !== $trimmed ? $trimmed : '/';
+}
+
+/**
+ * Determine whether a candidate export staging path lies strictly outside all
+ * web-accessible roots (ABSPATH, WP_CONTENT_DIR, uploads basedir, DOCUMENT_ROOT).
+ *
+ * @param string        $candidate Candidate directory path.
+ * @param string[]|null $roots     Optional explicit webroot list (for unit tests).
+ * @return bool
+ */
+function wp_mem_workspace_export_is_outside_webroot( string $candidate, ?array $roots = null ): bool {
+	$trimmed = trim( $candidate );
+	if ( '' === $trimmed || false !== strpos( $trimmed, "\0" ) ) {
+		return false;
+	}
+
+	$replaced = str_replace( '\\', '/', $trimmed );
+	if ( ! str_starts_with( $replaced, '/' ) && 1 !== preg_match( '/^[A-Za-z]:\//', $replaced ) ) {
+		return false;
+	}
+
+	if ( function_exists( 'wp_mem_media_is_outside_webroot' ) ) {
+		return wp_mem_media_is_outside_webroot( $candidate, $roots );
+	}
+
+	$raw_segments = explode( '/', $replaced );
+	if ( in_array( '..', $raw_segments, true ) ) {
+		return false;
+	}
+	if ( is_link( $candidate ) ) {
+		return false;
+	}
+
+	$norm = wp_mem_workspace_export_normalize_path( $candidate );
+	if ( '' === $norm || '/' === $norm ) {
+		return false;
+	}
+	$norm_with_slash = rtrim( $norm, '/' ) . '/';
+
+	if ( null === $roots ) {
+		$roots = array();
+		if ( defined( 'ABSPATH' ) && is_string( ABSPATH ) && '' !== ABSPATH ) {
+			$roots[] = ABSPATH;
+		}
+		if ( defined( 'WP_CONTENT_DIR' ) && is_string( WP_CONTENT_DIR ) && '' !== WP_CONTENT_DIR ) {
+			$roots[] = WP_CONTENT_DIR;
+		}
+		if ( function_exists( 'wp_get_upload_dir' ) ) {
+			$uploads = wp_get_upload_dir();
+			if ( is_array( $uploads ) && ! empty( $uploads['basedir'] ) ) {
+				$roots[] = (string) $uploads['basedir'];
+			}
+		} elseif ( function_exists( 'wp_upload_dir' ) ) {
+			$uploads = wp_upload_dir();
+			if ( is_array( $uploads ) && ! empty( $uploads['basedir'] ) ) {
+				$roots[] = (string) $uploads['basedir'];
+			}
+		}
+		if ( ! empty( $_SERVER['DOCUMENT_ROOT'] ) && is_string( $_SERVER['DOCUMENT_ROOT'] ) ) {
+			// phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized, WordPress.Security.ValidatedSanitizedInput.MissingUnslash -- Server filesystem path normalized by wp_mem_workspace_export_normalize_path(); wp_unslash() would strip Windows backslashes.
+			$roots[] = $_SERVER['DOCUMENT_ROOT'];
+		}
+	}
+
+	foreach ( $roots as $root ) {
+		if ( ! is_string( $root ) || '' === trim( $root ) ) {
+			continue;
+		}
+		$norm_root = wp_mem_workspace_export_normalize_path( $root );
+		if ( '' === $norm_root || '/' === $norm_root ) {
+			continue;
+		}
+		$root_prefix = rtrim( $norm_root, '/' ) . '/';
+		if ( $norm === $norm_root || str_starts_with( $norm_with_slash, $root_prefix ) ) {
+			return false;
+		}
+	}
+
+	return true;
+}
+
+/**
  * Return (and ensure) a private 0700 temp directory outside the webroot for export staging.
  *
  * @param string|null $override_base Optional base temp directory (for isolated tests).
@@ -775,6 +905,18 @@ function wp_mem_workspace_export_temp_dir( ?string $override_base = null ) {
 		$base = sys_get_temp_dir();
 	}
 
+	if ( ( null === $override_base || '' === $override_base ) && function_exists( 'apply_filters' ) ) {
+		$filtered_base = apply_filters( 'wp_mem_workspace_export_temp_base', $base );
+		if ( is_string( $filtered_base ) && '' !== trim( $filtered_base ) ) {
+			$base = $filtered_base;
+		}
+	}
+
+	$base = is_string( $base ) ? trim( $base ) : '';
+	if ( '' === $base ) {
+		return new WP_Error( 'wp_mem_export_temp_unavailable', __( 'Could not resolve a private temporary export directory.', 'wp-mem' ), array( 'status' => 500 ) );
+	}
+
 	$site_key = ( defined( 'ABSPATH' ) ? ABSPATH : __DIR__ ) . '|' . ( function_exists( 'get_current_blog_id' ) ? (string) get_current_blog_id() : '1' );
 	$dir      = rtrim( $base, '/\\' ) . '/wp-mem-exports-' . substr( hash( 'sha256', $site_key ), 0, 16 );
 
@@ -782,10 +924,30 @@ function wp_mem_workspace_export_temp_dir( ?string $override_base = null ) {
 		return new WP_Error( 'wp_mem_export_temp_unsafe', __( 'Export temporary directory cannot be a symbolic link.', 'wp-mem' ), array( 'status' => 500 ) );
 	}
 
+	if ( ! wp_mem_workspace_export_is_outside_webroot( $dir ) ) {
+		return new WP_Error(
+			'wp_mem_export_temp_public',
+			__( 'Refusing to stage private workspace exports inside the web-accessible root. Configure WP_TEMP_DIR outside the webroot.', 'wp-mem' ),
+			array( 'status' => 500 )
+		);
+	}
+
 	if ( ! is_dir( $dir ) ) {
 		if ( ! mkdir( $dir, 0700, true ) && ! is_dir( $dir ) ) {
 			return new WP_Error( 'wp_mem_export_temp_unavailable', __( 'Could not create private temporary export directory.', 'wp-mem' ), array( 'status' => 500 ) );
 		}
+	}
+
+	if ( is_link( $dir ) ) {
+		return new WP_Error( 'wp_mem_export_temp_unsafe', __( 'Export temporary directory cannot be a symbolic link.', 'wp-mem' ), array( 'status' => 500 ) );
+	}
+
+	if ( ! wp_mem_workspace_export_is_outside_webroot( $dir ) ) {
+		return new WP_Error(
+			'wp_mem_export_temp_public',
+			__( 'Refusing to stage private workspace exports inside the web-accessible root. Configure WP_TEMP_DIR outside the webroot.', 'wp-mem' ),
+			array( 'status' => 500 )
+		);
 	}
 
 	// Enforce owner-only directory permissions (0700).

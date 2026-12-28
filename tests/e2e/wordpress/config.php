@@ -14,6 +14,9 @@ if ( is_file( $state . '/wordpress.com' ) ) {
 } else {
     define( 'WP_MEM_PRIVATE_MEDIA_DIR', $state . '/protected-uploads' );
 }
+if ( is_file( $state . '/public-temp' ) ) {
+    define( 'WP_TEMP_DIR', ABSPATH . 'wp-content/' );
+}
 define( 'DB_NAME', 'wordpress' );
 define( 'DB_USER', 'wordpress' );
 define( 'DB_PASSWORD', '' );
