@@ -752,6 +752,46 @@ mcp_assert( str_contains( $md_post->post_content, '<strong>fast</strong>' ), 'Pe
 mcp_assert( str_contains( $md_post->post_content, 'https://wordpress.org/documentation/' ), 'Persisted Markdown keeps safe links.' );
 mcp_assert( ! str_contains( $md_post->post_content, 'javascript:' ), 'Persisted Markdown strips unsafe URLs.' );
 
+// Regression #551: Markdown preview and import strip protocol-relative and backslash links/images while keeping safe URLs.
+$md_551 = implode(
+	"\n",
+	array(
+		'# Import URL Safety',
+		'',
+		'Visit [Payroll](//evil.example), [Backslash](/\\evil.example/phish), [Mixed](\\\\/evil.example/phish), and [Double](\\\\\\\\evil.example/phish).',
+		'',
+		'![ProtoImg](//evil.example/x.png)',
+		'',
+		'Inline ![BackslashImg](/\\evil.example/y.png) and [Safe Path](/docs/guide) plus [WordPress](https://wordpress.org/documentation/).',
+	)
+);
+$preview_551 = mcp_call(
+	'preview-import',
+	array(
+		'filename' => 'url-safety-551.md',
+		'content'  => $md_551,
+	)
+);
+mcp_assert( ! str_contains( $preview_551['previewHtml'], 'evil.example' ), '#551 preview-import strips protocol-relative and backslash links and images.' );
+mcp_assert( str_contains( $preview_551['previewHtml'], 'Payroll' ) && str_contains( $preview_551['previewHtml'], 'ProtoImg' ), '#551 preview-import preserves visible text when stripping unsafe URLs.' );
+mcp_assert( str_contains( $preview_551['previewHtml'], 'href="/docs/guide"' ) && str_contains( $preview_551['previewHtml'], 'href="https://wordpress.org/documentation/"' ), '#551 preview-import preserves safe root-relative and HTTPS links.' );
+mcp_assert( in_array( 'unsafe_url', array_column( $preview_551['warnings'], 'code' ), true ), '#551 preview-import reports unsafe_url warning.' );
+
+$import_551 = mcp_call(
+	'import-content',
+	array(
+		'filename' => 'url-safety-551.md',
+		'content'  => $md_551,
+	)
+);
+$post_551 = get_post( $import_551['page']['id'] );
+mcp_assert( $post_551 instanceof WP_Post && ! str_contains( $post_551->post_content, 'evil.example' ), '#551 import-content persists content without protocol-relative or backslash URLs.' );
+mcp_assert( str_contains( $post_551->post_content, 'href="/docs/guide"' ) && str_contains( $post_551->post_content, 'href="https://wordpress.org/documentation/"' ), '#551 import-content preserves safe links.' );
+mcp_assert( in_array( 'unsafe_url', array_column( $import_551['warnings'], 'code' ), true ), '#551 import-content reports unsafe_url warning.' );
+
+$clean_export_551 = wp_mem_transfer_sanitize_export_html( '<p><a href="//evil.example">Proto</a> <a href="/\\evil.example">Slash</a> <a href="tel:+15551234567">Call</a> <img src="//evil.example/x.png" alt="Img" /> <img src="mailto:team@example.org" alt="MailImg" /> <a href="/docs/guide">Safe</a></p>' );
+mcp_assert( ! str_contains( $clean_export_551, 'evil.example' ) && ! str_contains( $clean_export_551, 'tel:+15551234567' ) && ! str_contains( $clean_export_551, 'mailto:team@example.org' ) && str_contains( $clean_export_551, 'href="/docs/guide"' ), '#551 export/preview HTML sanitizer strips protocol-relative, backslash, tel:, and image mailto: URLs directly.' );
+
 // QA #71 regression: mixed Markdown preserves intraword underscores, formatted link labels,
 // combined emphasis, nested lists, task lists (wp-mem/checklist), GFM tables, and warns on unsupported syntax.
 $mixed_md = implode(

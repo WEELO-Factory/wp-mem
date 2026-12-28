@@ -923,6 +923,91 @@ test('#71 imports mixed Markdown with snake_case, formatted links, nested lists,
     expect(pagesAfter).toBe(pagesBefore);
 });
 
+test('#71 import preview strips protocol-relative and backslash links and images without remote requests (#551)', async ({
+    page,
+    site,
+}) => {
+    const evilRequests = [];
+    page.on('request', (req) => {
+        if (req.url().includes('evil.example')) evilRequests.push(req.url());
+    });
+
+    const markdown = [
+        '# Import Preview Safety 551',
+        '',
+        'Open [Payroll](//evil.example) or [Backslash](/\\evil.example/phish) or [Safe Path](/docs/guide) or [Safe Docs](https://wordpress.org/documentation/).',
+        '',
+        '![RemoteImg](//evil.example/x.png)',
+        '',
+        'Inline ![BackslashImg](/\\evil.example/y.png)',
+    ].join('\n');
+
+    await site.open(page);
+    const dialog = await openImportDialog(page);
+    await chooseFile(page, dialog, {
+        name: 'preview-safety-551.md',
+        mimeType: 'text/markdown',
+        buffer: Buffer.from(markdown, 'utf8'),
+    });
+
+    await expect(dialog).toContainText('Payroll');
+    await expect(dialog).toContainText('Backslash');
+    await expect(dialog).toContainText('RemoteImg');
+    await expect(dialog).toContainText('BackslashImg');
+    await expect(dialog.locator('a[href*="evil.example"]')).toHaveCount(0);
+    await expect(dialog.locator('img[src*="evil.example"]')).toHaveCount(0);
+    await expect(dialog.locator('a', { hasText: 'Safe Path' })).toHaveAttribute('href', '/docs/guide');
+    await expect(dialog.locator('a', { hasText: 'Safe Docs' })).toHaveAttribute('href', 'https://wordpress.org/documentation/');
+    await expect(dialog.locator('a', { hasText: 'Safe Docs' })).toHaveAttribute('rel', 'noopener noreferrer');
+    await expect(dialog).toContainText('Removed an unsupported');
+
+    // Client-side defense-in-depth: even if previewHtml ever contained raw protocol-relative or backslash
+    // links/images, sanitizePreviewFragment strips them before mounting and triggers zero remote requests.
+    await page.route(
+        (url) => decodeURIComponent(url.toString()).includes('/wp-mem/v1/transfer/preview'),
+        async (route) => {
+            const response = await route.fetch();
+            const json = await response.json();
+            json.previewHtml = '<p><a href="//evil.example">RawProto</a> <a href="/\\evil.example/phish">RawSlash</a> <img src="//evil.example/raw.png" alt="RawImg" /> <img src="/\\evil.example/raw2.png" alt="RawImg2" /> <a href="/docs/clean">RawSafe</a></p>';
+            await route.fulfill({ response, json });
+        },
+        { times: 1 }
+    );
+    await chooseFile(page, dialog, {
+        name: 'preview-client-551.md',
+        mimeType: 'text/markdown',
+        buffer: Buffer.from('# Client Defense\n\nTrigger preview.', 'utf8'),
+    });
+    await expect(dialog).toContainText('RawProto');
+    await expect(dialog).toContainText('RawSlash');
+    await expect(dialog.locator('a[href*="evil.example"]')).toHaveCount(0);
+    await expect(dialog.locator('a', { hasText: 'RawProto' })).not.toHaveAttribute('href', /.+/);
+    await expect(dialog.locator('a', { hasText: 'RawProto' })).not.toHaveAttribute('target', /.+/);
+    await expect(dialog.locator('a', { hasText: 'RawSlash' })).not.toHaveAttribute('href', /.+/);
+    await expect(dialog.locator('img[src*="evil.example"]')).toHaveCount(0);
+    await expect(dialog.locator('img[alt="RawImg"]')).not.toHaveAttribute('src', /.+/);
+    await expect(dialog.locator('img[alt="RawImg2"]')).not.toHaveAttribute('src', /.+/);
+    await expect(dialog.locator('a', { hasText: 'RawSafe' })).toHaveAttribute('href', '/docs/clean');
+    expect(evilRequests).toEqual([]);
+
+    // Permission boundary: read-only subscriber cannot preview Markdown imports.
+    const readerPage = await site.login('reader');
+    await site.open(readerPage);
+    const previewDenied = await readerPage.evaluate(async (md) => {
+        try {
+            await wp.apiFetch({
+                path: '/wp-mem/v1/transfer/preview',
+                method: 'POST',
+                data: { filename: 'denied-551.md', content: md },
+            });
+            return 200;
+        } catch (err) {
+            return err?.data?.status ?? 0;
+        }
+    }, markdown);
+    expect(previewDenied).toBe(403);
+});
+
 test('#72 previews a CSV file with inferred column types, lets the user override a type, and creates a database', async ({
     page,
     site,

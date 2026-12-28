@@ -201,12 +201,14 @@ function isSafeHttpUrl(value) {
  * Canonical URL safety check.
  *
  * @param {unknown} rawUrl
- * @param {{ allowEmpty?: boolean, allowTel?: boolean }} [policy]
+ * @param {{ allowEmpty?: boolean, allowTel?: boolean, allowMailto?: boolean, allowHash?: boolean }} [policy]
  * @returns {boolean}
  */
 export function isSafeUrl(rawUrl, policy = {}) {
 	const allowEmpty = policy.allowEmpty === true;
 	const allowTel = policy.allowTel === true;
+	const allowMailto = policy.allowMailto !== false;
+	const allowHash = policy.allowHash !== false;
 
 	if (typeof rawUrl !== 'string') {
 		return false;
@@ -235,7 +237,10 @@ export function isSafeUrl(rawUrl, policy = {}) {
 	if (value.includes(' ') || decoded.includes(' ')) {
 		return false;
 	}
-	if (decoded.startsWith('#') || decoded.startsWith('?')) {
+	if (decoded.startsWith('#')) {
+		return allowHash;
+	}
+	if (decoded.startsWith('?')) {
 		return true;
 	}
 
@@ -246,7 +251,7 @@ export function isSafeUrl(rawUrl, policy = {}) {
 			return isSafeHttpUrl(decoded);
 		}
 		if (scheme === 'mailto') {
-			return decoded.length > 7;
+			return allowMailto && decoded.length > 7;
 		}
 		if (scheme === 'tel') {
 			return allowTel && decoded.length > 4;
@@ -261,7 +266,7 @@ export function isSafeUrl(rawUrl, policy = {}) {
  * Link-oriented alias that allows `tel:` unless the caller overrides policy.
  *
  * @param {unknown} rawUrl
- * @param {{ allowEmpty?: boolean, allowTel?: boolean }} [policy]
+ * @param {{ allowEmpty?: boolean, allowTel?: boolean, allowMailto?: boolean, allowHash?: boolean }} [policy]
  * @returns {boolean}
  */
 export function isSafeLinkUrl(rawUrl, policy = {}) {
@@ -269,26 +274,57 @@ export function isSafeLinkUrl(rawUrl, policy = {}) {
 }
 
 /**
- * Extract candidate URLs from an HTML `srcset` attribute.
+ * Extract candidate URLs from an HTML `srcset` attribute following the WHATWG HTML
+ * srcset parsing algorithm (preserving commas inside URLs such as `?resize=800,600`).
  *
  * @param {unknown} srcset
  * @returns {string[]}
  */
 export function extractSrcsetUrls(srcset) {
-	const value = String(srcset || '').trim();
-	if (!value) {
-		return [];
-	}
+	const input = typeof srcset === 'string' ? srcset : '';
+	const len = input.length;
 	const urls = [];
-	for (const candidate of value.split(',')) {
-		const trimmed = candidate.trim();
-		if (!trimmed) {
+	/** @param {string} ch */
+	const isAsciiSpace = (ch) => ch === ' ' || ch === '\t' || ch === '\n' || ch === '\f' || ch === '\r';
+	let pos = 0;
+
+	while (pos < len) {
+		while (pos < len && (isAsciiSpace(input[pos]) || input[pos] === ',')) {
+			pos += 1;
+		}
+		if (pos >= len) {
+			break;
+		}
+		const start = pos;
+		while (pos < len && !isAsciiSpace(input[pos])) {
+			pos += 1;
+		}
+		let url = input.slice(start, pos);
+		if (url.endsWith(',')) {
+			url = url.replace(/,+$/, '');
+			if (url) {
+				urls.push(url);
+			}
 			continue;
 		}
-		const url = trimmed.split(/\s+/, 1)[0];
 		if (url) {
 			urls.push(url);
 		}
+		let inParens = false;
+		while (pos < len) {
+			const ch = input[pos];
+			pos += 1;
+			if (inParens) {
+				if (ch === ')') {
+					inParens = false;
+				}
+			} else if (ch === '(') {
+				inParens = true;
+			} else if (ch === ',') {
+				break;
+			}
+		}
 	}
+
 	return urls;
 }

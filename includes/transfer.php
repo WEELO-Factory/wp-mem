@@ -629,20 +629,78 @@ function wp_mem_transfer_clean_title( $name ) {
 /**
  * Sanitize a link or image URL, permitting only safe schemes or relative paths.
  *
- * @param string $url Raw URL.
+ * @param string $url          Raw URL.
+ * @param bool   $allow_mailto Whether to allow mailto: URLs (true for links, false for images).
  * @return string Safe URL or empty string.
  */
-function wp_mem_transfer_sanitize_link_url( $url ) {
+function wp_mem_transfer_sanitize_link_url( $url, $allow_mailto = true ) {
 	$url = trim( (string) $url );
-	if ( ! wp_mem_is_safe_url( $url, array( 'allow_empty' => false, 'allow_tel' => false ) ) ) {
+	if ( ! wp_mem_is_safe_url( $url, array( 'allow_empty' => false, 'allow_tel' => false, 'allow_mailto' => $allow_mailto ) ) ) {
 		return '';
 	}
 
 	if ( function_exists( 'esc_url' ) ) {
-		return esc_url( $url, array( 'http', 'https', 'mailto' ) );
+		$protocols = $allow_mailto ? array( 'http', 'https', 'mailto' ) : array( 'http', 'https' );
+		return esc_url( $url, $protocols );
 	}
 
 	return $url;
+}
+
+/**
+ * Strip unsafe URL attributes from sanitized export and preview HTML fragments using
+ * WordPress core's WP_HTML_Tag_Processor and the canonical URL validator with an
+ * explicit, load-order-independent policy (disallowing tel:).
+ *
+ * @param string $html Sanitized HTML fragment.
+ * @return string
+ */
+function wp_mem_transfer_strip_unsafe_html_urls( $html ) {
+	$html = (string) $html;
+	if ( '' === $html || ! class_exists( 'WP_HTML_Tag_Processor' ) ) {
+		return $html;
+	}
+
+	$processor       = new WP_HTML_Tag_Processor( $html );
+	$link_url_attrs  = array( 'href', 'cite', 'action' );
+	$media_url_attrs = array( 'src', 'poster', 'data' );
+
+	while ( $processor->next_tag() ) {
+		foreach ( $link_url_attrs as $attr ) {
+			$val = $processor->get_attribute( $attr );
+			if ( null === $val ) {
+				continue;
+			}
+			if ( ! is_string( $val ) || ! wp_mem_is_safe_url( $val, array( 'allow_empty' => true, 'allow_tel' => false ) ) ) {
+				$processor->remove_attribute( $attr );
+			}
+		}
+		foreach ( $media_url_attrs as $attr ) {
+			$val = $processor->get_attribute( $attr );
+			if ( null === $val ) {
+				continue;
+			}
+			if ( ! is_string( $val ) || ! wp_mem_is_safe_url( $val, array( 'allow_empty' => true, 'allow_tel' => false, 'allow_mailto' => false ) ) ) {
+				$processor->remove_attribute( $attr );
+			}
+		}
+		$raw_srcset = $processor->get_attribute( 'srcset' );
+		if ( null !== $raw_srcset ) {
+			$candidates  = wp_mem_extract_srcset_urls( is_string( $raw_srcset ) ? $raw_srcset : '' );
+			$srcset_safe = ! empty( $candidates );
+			foreach ( $candidates as $candidate ) {
+				if ( ! wp_mem_is_safe_url( $candidate, array( 'allow_empty' => false, 'allow_tel' => false, 'allow_mailto' => false ) ) ) {
+					$srcset_safe = false;
+					break;
+				}
+			}
+			if ( ! $srcset_safe ) {
+				$processor->remove_attribute( 'srcset' );
+			}
+		}
+	}
+
+	return $processor->get_updated_html();
 }
 
 /**
@@ -838,7 +896,7 @@ function wp_mem_transfer_sanitize_export_html( $html ) {
 			'aria-disabled'   => true,
 			'id'              => true,
 		);
-		$clean = wp_kses( $html, $allowed, array( 'http', 'https', 'mailto', 'tel' ) );
+		$clean = wp_kses( $html, $allowed, array( 'http', 'https', 'mailto' ) );
 		// Ensure exported/preview checklist checkboxes are read-only while preserving checked state.
 		$clean = preg_replace_callback(
 			'/<input\b([^>]*?)(\/?)>/i',
@@ -854,9 +912,9 @@ function wp_mem_transfer_sanitize_export_html( $html ) {
 			},
 			$clean
 		);
-		return is_string( $clean ) ? $clean : '';
+		return is_string( $clean ) ? wp_mem_transfer_strip_unsafe_html_urls( $clean ) : '';
 	}
-	return wp_kses_post( $html );
+	return wp_mem_transfer_strip_unsafe_html_urls( wp_kses_post( $html ) );
 }
 
 /**
@@ -1297,7 +1355,7 @@ function wp_mem_transfer_markdown_inline( $text, $link_rewriter = null, &$warnin
 				if ( is_callable( $link_rewriter ) ) {
 					$url = (string) call_user_func( $link_rewriter, $url, true );
 				}
-				$safe_url = wp_mem_transfer_sanitize_link_url( $url );
+				$safe_url = wp_mem_transfer_sanitize_link_url( $url, false );
 				if ( '' !== $safe_url ) {
 					$out .= $add_placeholder( '<img src="' . esc_attr( $safe_url ) . '" alt="' . esc_attr( $alt ) . '" />' );
 				} else {
@@ -2175,7 +2233,7 @@ function wp_mem_transfer_markdown_to_blocks( $markdown, $link_rewriter = null ) 
 				if ( is_callable( $link_rewriter ) ) {
 					$url = (string) call_user_func( $link_rewriter, $url, true );
 				}
-				$safe_url = wp_mem_transfer_sanitize_link_url( $url );
+				$safe_url = wp_mem_transfer_sanitize_link_url( $url, false );
 				if ( '' !== $safe_url ) {
 					$html     = '<figure class="wp-block-image"><img src="' . esc_attr( $safe_url ) . '" alt="' . esc_attr( $alt ) . '"/></figure>';
 					$blocks[] = wp_mem_transfer_serialize_block(

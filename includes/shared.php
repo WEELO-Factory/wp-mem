@@ -571,17 +571,21 @@ if ( ! function_exists( 'wp_mem_is_safe_url' ) ) {
 	/**
 	 * Canonical URL safety check shared by document, transfer, and abilities.
 	 *
-	 * Policy options are explicit so `tel:` and empty values never depend on load order:
+	 * Policy options are explicit so `tel:`, `mailto:`, `#`, and empty values never depend on load order:
 	 * - `allow_empty` (bool, default false)
 	 * - `allow_tel` (bool, default false)
+	 * - `allow_mailto` (bool, default true)
+	 * - `allow_hash` (bool, default true)
 	 *
 	 * @param mixed                $url    Candidate URL.
 	 * @param array<string, mixed> $policy Safety policy.
 	 * @return bool
 	 */
 	function wp_mem_is_safe_url( $url, array $policy = array() ): bool {
-		$allow_empty = ! empty( $policy['allow_empty'] );
-		$allow_tel   = ! empty( $policy['allow_tel'] );
+		$allow_empty  = ! empty( $policy['allow_empty'] );
+		$allow_tel    = ! empty( $policy['allow_tel'] );
+		$allow_mailto = ! array_key_exists( 'allow_mailto', $policy ) || ! empty( $policy['allow_mailto'] );
+		$allow_hash   = ! array_key_exists( 'allow_hash', $policy ) || ! empty( $policy['allow_hash'] );
 
 		if ( ! is_string( $url ) || ! wp_mem_url_is_valid_utf8( $url ) ) {
 			return false;
@@ -622,7 +626,10 @@ if ( ! function_exists( 'wp_mem_is_safe_url' ) ) {
 			return false;
 		}
 
-		if ( str_starts_with( $decoded, '#' ) || str_starts_with( $decoded, '?' ) ) {
+		if ( str_starts_with( $decoded, '#' ) ) {
+			return $allow_hash;
+		}
+		if ( str_starts_with( $decoded, '?' ) ) {
 			return true;
 		}
 
@@ -632,7 +639,7 @@ if ( ! function_exists( 'wp_mem_is_safe_url' ) ) {
 				return wp_mem_is_safe_http_url( $decoded );
 			}
 			if ( 'mailto' === $scheme ) {
-				return strlen( $decoded ) > 7;
+				return $allow_mailto && strlen( $decoded ) > 7;
 			}
 			if ( 'tel' === $scheme ) {
 				return $allow_tel && strlen( $decoded ) > 4;
@@ -646,32 +653,53 @@ if ( ! function_exists( 'wp_mem_is_safe_url' ) ) {
 
 if ( ! function_exists( 'wp_mem_extract_srcset_urls' ) ) {
 	/**
-	 * Extract candidate URLs from an HTML `srcset` attribute.
+	 * Extract candidate URLs from an HTML `srcset` attribute following the WHATWG HTML
+	 * srcset parsing algorithm (preserving commas inside URLs such as `?resize=800,600`).
 	 *
 	 * @param mixed $srcset Raw srcset attribute value.
 	 * @return array<int, string>
 	 */
 	function wp_mem_extract_srcset_urls( $srcset ): array {
-		$srcset = trim( (string) $srcset );
-		if ( '' === $srcset ) {
-			return array();
-		}
+		$input = is_string( $srcset ) ? $srcset : '';
+		$len   = strlen( $input );
+		$urls  = array();
+		$pos   = 0;
 
-		$urls       = array();
-		$candidates = preg_split( '/\s*,\s*/', $srcset );
-		if ( ! is_array( $candidates ) ) {
-			return array();
-		}
-
-		foreach ( $candidates as $candidate ) {
-			$candidate = trim( (string) $candidate );
-			if ( '' === $candidate ) {
+		while ( $pos < $len ) {
+			while ( $pos < $len && ( ',' === $input[ $pos ] || false !== strpos( " \t\n\f\r", $input[ $pos ] ) ) ) {
+				++$pos;
+			}
+			if ( $pos >= $len ) {
+				break;
+			}
+			$start = $pos;
+			while ( $pos < $len && false === strpos( " \t\n\f\r", $input[ $pos ] ) ) {
+				++$pos;
+			}
+			$url = substr( $input, $start, $pos - $start );
+			if ( '' !== $url && ',' === substr( $url, -1 ) ) {
+				$url = rtrim( $url, ',' );
+				if ( '' !== $url ) {
+					$urls[] = $url;
+				}
 				continue;
 			}
-			$parts = preg_split( '/\s+/', $candidate, 2 );
-			$url   = is_array( $parts ) ? trim( (string) $parts[0] ) : '';
 			if ( '' !== $url ) {
 				$urls[] = $url;
+			}
+			$in_parens = false;
+			while ( $pos < $len ) {
+				$ch = $input[ $pos ];
+				++$pos;
+				if ( $in_parens ) {
+					if ( ')' === $ch ) {
+						$in_parens = false;
+					}
+				} elseif ( '(' === $ch ) {
+					$in_parens = true;
+				} elseif ( ',' === $ch ) {
+					break;
+				}
 			}
 		}
 

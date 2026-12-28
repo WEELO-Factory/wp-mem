@@ -598,6 +598,76 @@ test('#6 preserves distinct highlight background colors and text-color-only styl
     await assertColorsMatch(visitor.locator('p', { hasText: 'Compare amber alert' }).first());
 });
 
+test('#6 workspace reader strips backslash and protocol-relative hrefs while preserving safe links (#550)', async ({ site }) => {
+    const id = await site.createPage(
+        'Payroll Links 550',
+        '<!-- wp:paragraph --><p><a href="/\\evil.example/phish">Payroll</a> <a href="//evil.example/proto">Proto</a> <a href="/&#92;evil.example/entity">Entity</a> <a href="/docs/payroll">Safe Path</a> <a href="https://wordpress.org/documentation/">Safe Docs</a></p><!-- /wp:paragraph -->'
+    );
+    const privateId = await site.createPage(
+        'Private Payroll 550',
+        '<!-- wp:paragraph --><p><a href="/\\evil.example/secret">Private Link</a></p><!-- /wp:paragraph -->',
+        { status: 'private' }
+    );
+
+    const readerPage = await site.login('reader');
+    const evilRequests = [];
+    readerPage.on('request', (req) => {
+        if (req.url().includes('evil.example')) evilRequests.push(req.url());
+    });
+
+    await site.open(readerPage, `read/${id}`);
+    const body = readerPage.locator('.wm-doc-body');
+    await expect(body).toContainText('Payroll');
+    await expect(body).toContainText('Proto');
+    await expect(body).toContainText('Entity');
+
+    // Unsafe hrefs are stripped server-side and client-side; clicking Payroll keeps the reader on the workspace origin.
+    const startOrigin = new URL(readerPage.url()).origin;
+    await expect(body.locator('a[href*="evil.example"]')).toHaveCount(0);
+    await expect(body.locator('a', { hasText: 'Payroll' })).not.toHaveAttribute('href', /.+/);
+    await expect(body.locator('a', { hasText: 'Proto' })).not.toHaveAttribute('href', /.+/);
+    await expect(body.locator('a', { hasText: 'Entity' })).not.toHaveAttribute('href', /.+/);
+    await body.locator('a', { hasText: 'Payroll' }).click();
+    expect(new URL(readerPage.url()).origin).toBe(startOrigin);
+
+    // Safe root-relative and explicit HTTPS links remain intact.
+    await expect(body.locator('a', { hasText: 'Safe Path' })).toHaveAttribute('href', '/docs/payroll');
+    await expect(body.locator('a', { hasText: 'Safe Docs' })).toHaveAttribute('href', 'https://wordpress.org/documentation/');
+
+    // Client-side defense-in-depth: even if the API response ever carried raw backslash/protocol-relative markup,
+    // sanitizeHtmlToFragment strips it in the browser without issuing remote requests.
+    await readerPage.route(
+        (url) => decodeURIComponent(url.toString()).includes(`/wp-mem/v1/document/${id}`),
+        async (route) => {
+            const response = await route.fetch();
+            const json = await response.json();
+            json.html = '<p><a href="/\\evil.example/client">ClientBypass</a> <a href="//evil.example/client2">ClientProto</a> <img src="/\\evil.example/client.png" srcset="/\\evil.example/client.png 1x" alt="ClientImg" /> <img src="trend.jpg" srcset="/img.jpg?resize=800,600 800w, trend.jpg 1x" alt="ResponsiveImg" /> <a href="/docs/ok">ClientSafe</a></p>';
+            await route.fulfill({ response, json });
+        },
+        { times: 1 }
+    );
+    await readerPage.reload();
+    await expect(body).toContainText('ClientBypass');
+    await expect(body.locator('a[href*="evil.example"]')).toHaveCount(0);
+    await expect(body.locator('img[src*="evil.example"]')).toHaveCount(0);
+    await expect(body.locator('img[srcset*="evil.example"]')).toHaveCount(0);
+    await expect(body.locator('img[alt="ResponsiveImg"]')).toHaveAttribute('srcset', '/img.jpg?resize=800,600 800w, trend.jpg 1x');
+    await expect(body.locator('a', { hasText: 'ClientBypass' })).not.toHaveAttribute('href', /.+/);
+    await expect(body.locator('a', { hasText: 'ClientSafe' })).toHaveAttribute('href', '/docs/ok');
+    expect(evilRequests).toEqual([]);
+
+    // Permission boundary: unauthorized reader still cannot fetch a private page via the workspace document endpoint.
+    const deniedStatus = await readerPage.evaluate(async (pid) => {
+        try {
+            await wp.apiFetch({ path: `/wp-mem/v1/document/${pid}` });
+            return 200;
+        } catch (err) {
+            return err?.data?.status ?? 0;
+        }
+    }, privateId);
+    expect(deniedStatus).toBe(403);
+});
+
 // ---------------------------------------------------------------------------
 // #7 – Insert blocks with a slash menu
 // ---------------------------------------------------------------------------

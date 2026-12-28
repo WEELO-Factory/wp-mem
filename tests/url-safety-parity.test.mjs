@@ -10,7 +10,7 @@ const sharedPhp = fileURLToPath(new URL('../includes/shared.php', import.meta.ur
 /**
  * Shared PHP/JS URL-safety fixture (#601).
  *
- * @type {Array<{ url: string, allowEmpty?: boolean, allowTel?: boolean, expected: boolean }>}
+ * @type {Array<{ url: string, allowEmpty?: boolean, allowTel?: boolean, allowMailto?: boolean, allowHash?: boolean, expected: boolean }>}
  */
 const FIXTURES = [
 	{ url: '/docs/guide', expected: true },
@@ -30,6 +30,8 @@ const FIXTURES = [
 	{ url: 'https://ab--cd.com', expected: true },
 	{ url: 'https://xn--exmple-cua.com', expected: true },
 	{ url: 'mailto:editor@example.com', expected: true },
+	{ url: 'mailto:editor@example.com', allowMailto: false, expected: false },
+	{ url: '#section', allowHash: false, expected: false },
 	{ url: 'tel:+15551212', allowTel: false, expected: false },
 	{ url: 'tel:+15551212', allowTel: true, expected: true },
 	{ url: '', allowEmpty: false, expected: false },
@@ -40,12 +42,17 @@ const FIXTURES = [
 	{ url: 'https://\\evil.com', expected: false },
 	{ url: '/&#47;evil.com', expected: false },
 	{ url: '/&#92;evil.com', expected: false },
+	{ url: '/&#x2f;evil.com', expected: false },
+	{ url: '/&#x5c;evil.com', expected: false },
+	{ url: '/&sol;evil.com', expected: false },
+	{ url: '/&bsol;evil.com', expected: false },
 	{ url: 'javascript:alert(1)', expected: false },
 	{ url: 'javascript&nbsp;:alert(1)', expected: false },
 	{ url: 'javascript\u00a0:alert(1)', expected: false },
 	{ url: 'java&nbsp;script:alert(1)', expected: false },
 	{ url: '\u00a0javascript:alert(1)', expected: false },
 	{ url: 'java\u007fscript:alert(1)', expected: false },
+	{ url: '/docs/a\u007fb', expected: false },
 	{ url: '/docs/guide&constructor;x', expected: true },
 	{ url: 'https://example.com/path&constructor;x', expected: true },
 	{ url: 'foo bar:baz', expected: false },
@@ -64,6 +71,8 @@ function runPhp(cases) {
 			$policy = array(
 				'allow_empty' => ! empty($case['allowEmpty']),
 				'allow_tel' => ! empty($case['allowTel']),
+				'allow_mailto' => ! array_key_exists('allowMailto', $case) || ! empty($case['allowMailto']),
+				'allow_hash' => ! array_key_exists('allowHash', $case) || ! empty($case['allowHash']),
 			);
 			$out[] = wp_mem_is_safe_url((string) $case['url'], $policy);
 		}
@@ -85,6 +94,8 @@ test('#601 PHP and JS URL safety validators agree on the shared fixture', () => 
 		const policy = {
 			allowEmpty: fixture.allowEmpty === true,
 			allowTel: fixture.allowTel === true,
+			allowMailto: fixture.allowMailto !== false,
+			allowHash: fixture.allowHash !== false,
 		};
 		const js = isSafeUrl(fixture.url, policy);
 		const php = phpResults[i];
@@ -132,10 +143,18 @@ test('#601 PHP rejects invalid UTF-8 URLs that hide obfuscated javascript scheme
 	assert.deepEqual(JSON.parse(phpSafe), [false, false, false, false]);
 });
 
-test('#601 isSafeLinkUrl allows tel by default and extractSrcsetUrls splits candidates', () => {
+test('#601 isSafeLinkUrl allows tel by default and extractSrcsetUrls parses WHATWG candidates', () => {
 	assert.equal(isSafeLinkUrl('tel:+15551212'), true);
 	assert.equal(isSafeUrl('tel:+15551212'), false);
-	assert.deepEqual(extractSrcsetUrls('a.png 1x, /b.png 2x'), ['a.png', '/b.png']);
+	const srcsetSample =
+		'https://cdn.example.invalid/img.jpg?resize=800,600 800w, a.png 1x, /b.png 2x, /\\evil.example/x.png 3x';
+	const expectedSrcset = [
+		'https://cdn.example.invalid/img.jpg?resize=800,600',
+		'a.png',
+		'/b.png',
+		'/\\evil.example/x.png',
+	];
+	assert.deepEqual(extractSrcsetUrls(srcsetSample), expectedSrcset);
 
 	const phpSrcset = execFileSync(
 		'php',
@@ -147,9 +166,9 @@ test('#601 isSafeLinkUrl allows tel by default and extractSrcsetUrls splits cand
 			echo json_encode(wp_mem_extract_srcset_urls($argv[2]), JSON_THROW_ON_ERROR);
 			`,
 			sharedPhp,
-			'a.png 1x, /b.png 2x',
+			srcsetSample,
 		],
 		{ encoding: 'utf8' }
 	);
-	assert.deepEqual(JSON.parse(phpSrcset), ['a.png', '/b.png']);
+	assert.deepEqual(JSON.parse(phpSrcset), expectedSrcset);
 });

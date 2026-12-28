@@ -814,7 +814,8 @@ const FORBIDDEN_TAGS = new Set([
 	'CANVAS',
 ]);
 
-const URL_ATTRS = new Set(['href', 'src', 'poster', 'cite', 'action']);
+const LINK_URL_ATTRS = new Set(['href', 'cite', 'action']);
+const MEDIA_URL_ATTRS = new Set(['src', 'poster']);
 
 const COLOR_STYLE_TAGS = new Set([
 	'MARK',
@@ -923,12 +924,23 @@ export function sanitizeHtmlToFragment(rawHtml, doc) {
 						node.removeAttribute(attr.name);
 						continue;
 					}
-					if (URL_ATTRS.has(name) && !isSafeLinkUrl(attr.value, { allowEmpty: true, allowTel: true })) {
+					if (LINK_URL_ATTRS.has(name) && !isSafeLinkUrl(attr.value, { allowEmpty: true, allowTel: true })) {
+						node.removeAttribute(attr.name);
+					}
+					if (
+						MEDIA_URL_ATTRS.has(name) &&
+						!isSafeLinkUrl(attr.value, { allowEmpty: true, allowTel: false, allowMailto: false })
+					) {
 						node.removeAttribute(attr.name);
 					}
 					if (name === 'srcset') {
 						const srcsetUrls = extractSrcsetUrls(attr.value);
-						if (!srcsetUrls.length || srcsetUrls.some((url) => !isSafeLinkUrl(url, { allowEmpty: false, allowTel: false }))) {
+						if (
+							!srcsetUrls.length ||
+							srcsetUrls.some(
+								(url) => !isSafeLinkUrl(url, { allowEmpty: false, allowTel: false, allowMailto: false }),
+							)
+						) {
 							node.removeAttribute(attr.name);
 						}
 					}
