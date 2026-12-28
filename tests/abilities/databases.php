@@ -1820,3 +1820,243 @@ delete_post_meta( $legacy_cas_id, '_wp_mem_record_rev' );
 mcp_assert( true === wp_mem_record_compare_and_swap_revision( $legacy_cas_id, 1, 2 ), '#575 first CAS from implicit revision 1 must succeed.' );
 mcp_assert( false === wp_mem_record_compare_and_swap_revision( $legacy_cas_id, 1, 2 ), '#575 second CAS from implicit revision 1 must fail.' );
 mcp_assert( 2 === wp_mem_record_get_revision( $legacy_cas_id, true ), '#575 legacy record must now be at revision 2.' );
+
+// #573 & #574 deterministic interleaving 1: a newer edit commits on target B1 before target B2 fails during create-record.
+wp_set_current_user( 1 );
+$t3_rec = mcp_call( 'create-record', array( 'databaseId' => $atomic_target_id, 'title' => 'Target Three', 'visibility' => 'workspace' ) )['record'];
+$t4_rec = mcp_call( 'create-record', array( 'databaseId' => $atomic_target_id, 'title' => 'Target Four', 'visibility' => 'workspace' ) )['record'];
+$t3_id  = (int) $t3_rec['id'];
+$t4_id  = (int) $t4_rec['id'];
+$peer_src = mcp_call( 'create-record', array( 'databaseId' => $atomic_source_id, 'title' => 'Peer Source', 'visibility' => 'workspace' ) )['record'];
+$peer_src_id = (int) $peer_src['id'];
+$t3_rev_before = (int) $t3_rec['revision'];
+
+$interleaved_t3 = false;
+$t3_concurrent_res = null;
+$interleave_target_on_t4 = static function ( $check, $object_id, $meta_key ) use (
+	&$interleaved_t3,
+	&$t3_concurrent_res,
+	$atomic_target_id,
+	$t3_id,
+	$t4_id,
+	$peer_src_id,
+	$t3_rev_before
+) {
+	if ( (int) $object_id === $t4_id && '_wp_mem_fields' === $meta_key ) {
+		if ( ! $interleaved_t3 ) {
+			$interleaved_t3 = true;
+			$t3_current = mcp_call( 'get-record', array( 'databaseId' => $atomic_target_id, 'recordId' => $t3_id ) )['record'];
+			$t3_links   = $t3_current['fields']['sources'];
+			$t3_links[] = $peer_src_id;
+			$t3_concurrent_res = mcp_response(
+				'update-record',
+				array(
+					'databaseId' => $atomic_target_id,
+					'recordId'   => $t3_id,
+					'revision'   => $t3_rev_before + 1,
+					'title'      => 'Target Three Committed Newer',
+					'fields'     => array(
+						'notes'   => 'newer target edit must survive rollback',
+						'sources' => $t3_links,
+					),
+				)
+			);
+		}
+		return false;
+	}
+	return $check;
+};
+add_filter( 'update_post_metadata', $interleave_target_on_t4, 10, 3 );
+$failed_create_interleaved = mcp_response(
+	'create-record',
+	array(
+		'databaseId' => $atomic_source_id,
+		'title'      => 'Failing Interleaved Create',
+		'visibility' => 'workspace',
+		'fields'     => array( 'targets' => array( $t3_id, $t4_id ) ),
+	)
+);
+remove_filter( 'update_post_metadata', $interleave_target_on_t4, 10 );
+
+mcp_assert( 500 === $failed_create_interleaved->get_status(), '#573 interleaved failing create-record must return 500.' );
+mcp_assert( null !== $t3_concurrent_res && 200 === $t3_concurrent_res->get_status(), '#573 concurrent edit on first target must commit cleanly.' );
+$t3_after_interleaved = mcp_call( 'get-record', array( 'databaseId' => $atomic_target_id, 'recordId' => $t3_id ) )['record'];
+mcp_assert( 'Target Three Committed Newer' === $t3_after_interleaved['title'], '#573 rollback must preserve newer target title.' );
+mcp_assert( 'newer target edit must survive rollback' === $t3_after_interleaved['fields']['notes'], '#573 rollback must preserve newer target fields.' );
+mcp_assert( array( $peer_src_id ) === $t3_after_interleaved['fields']['sources'], '#573 rollback must keep newer reverse link while removing deleted source.' );
+mcp_assert( $t3_rev_before + 3 === (int) $t3_after_interleaved['revision'], '#573 target revision must advance monotonically without regressing.' );
+
+// #574 deterministic interleaving 2: a newer edit commits on target B1 before B2 fails during update-record (removing both [B1, B2]).
+$upd_src = mcp_call(
+	'create-record',
+	array(
+		'databaseId' => $atomic_source_id,
+		'title'      => 'Update Interleave Source',
+		'visibility' => 'workspace',
+		'fields'     => array( 'notes' => 'orig src', 'targets' => array( $t3_id, $t4_id ) ),
+	)
+)['record'];
+$upd_src_id  = (int) $upd_src['id'];
+$upd_src_rev = (int) $upd_src['revision'];
+$t3_pre_upd  = mcp_call( 'get-record', array( 'databaseId' => $atomic_target_id, 'recordId' => $t3_id ) )['record'];
+$t3_pre_rev  = (int) $t3_pre_upd['revision'];
+
+$interleaved_t3_upd = false;
+$t3_upd_res = null;
+$interleave_target_on_upd = static function ( $check, $object_id, $meta_key ) use (
+	&$interleaved_t3_upd,
+	&$t3_upd_res,
+	$atomic_target_id,
+	$t3_id,
+	$t4_id,
+	$t3_pre_rev
+) {
+	if ( (int) $object_id === $t4_id && '_wp_mem_fields' === $meta_key ) {
+		if ( ! $interleaved_t3_upd ) {
+			$interleaved_t3_upd = true;
+			$t3_upd_res = mcp_response(
+				'update-record',
+				array(
+					'databaseId' => $atomic_target_id,
+					'recordId'   => $t3_id,
+					'revision'   => $t3_pre_rev + 1,
+					'fields'     => array( 'notes' => 'target edit during update rollback' ),
+				)
+			);
+		}
+		return false;
+	}
+	return $check;
+};
+add_filter( 'update_post_metadata', $interleave_target_on_upd, 10, 3 );
+$failed_upd_target_race = mcp_response(
+	'update-record',
+	array(
+		'databaseId' => $atomic_source_id,
+		'recordId'   => $upd_src_id,
+		'revision'   => $upd_src_rev,
+		'title'      => 'Should Roll Back Cleanly',
+		'fields'     => array( 'targets' => array() ),
+	)
+);
+remove_filter( 'update_post_metadata', $interleave_target_on_upd, 10 );
+
+mcp_assert( 500 === $failed_upd_target_race->get_status(), '#574 interleaved failing update-record must return 500.' );
+mcp_assert( null !== $t3_upd_res && 200 === $t3_upd_res->get_status(), '#574 concurrent target edit must commit before B2 fails.' );
+$upd_src_after_t_race = mcp_call( 'get-record', array( 'databaseId' => $atomic_source_id, 'recordId' => $upd_src_id ) )['record'];
+$t3_after_t_race      = mcp_call( 'get-record', array( 'databaseId' => $atomic_target_id, 'recordId' => $t3_id ) )['record'];
+$t4_after_t_race      = mcp_call( 'get-record', array( 'databaseId' => $atomic_target_id, 'recordId' => $t4_id ) )['record'];
+mcp_assert( 'Update Interleave Source' === $upd_src_after_t_race['title'] && $upd_src_rev === (int) $upd_src_after_t_race['revision'], '#574 untouched source must roll back title and revision.' );
+mcp_assert( array( $t3_id, $t4_id ) === $upd_src_after_t_race['fields']['targets'], '#574 untouched source must restore original target links.' );
+mcp_assert( 'target edit during update rollback' === $t3_after_t_race['fields']['notes'], '#574 rollback must preserve newer target notes.' );
+mcp_assert( in_array( $peer_src_id, $t3_after_t_race['fields']['sources'], true ) && in_array( $upd_src_id, $t3_after_t_race['fields']['sources'], true ), '#574 rollback must preserve existing peer link and restore source link.' );
+mcp_assert( $t3_pre_rev + 3 === (int) $t3_after_t_race['revision'], '#574 target revision must stay strictly monotonic after surgical compensation.' );
+mcp_assert( array( $upd_src_id ) === $t4_after_t_race['fields']['sources'], '#574 failed second target must retain its original link.' );
+
+// #574 deterministic interleaving 3: a newer REST source edit commits while source rollback is pending.
+$interleaved_src_rest = false;
+$src_concurrent_res   = null;
+$interleave_src_on_t4 = static function ( $check, $object_id, $meta_key ) use (
+	&$interleaved_src_rest,
+	&$src_concurrent_res,
+	$atomic_source_id,
+	$upd_src_id,
+	$t4_id,
+	$upd_src_rev
+) {
+	if ( (int) $object_id === $t4_id && '_wp_mem_fields' === $meta_key ) {
+		if ( ! $interleaved_src_rest ) {
+			$interleaved_src_rest = true;
+			$src_concurrent_res = mcp_response(
+				'update-record',
+				array(
+					'databaseId' => $atomic_source_id,
+					'recordId'   => $upd_src_id,
+					'revision'   => $upd_src_rev + 1,
+					'title'      => 'Committed Newer Source REST',
+					'content'    => '<!-- wp:paragraph --><p>Committed newer body.</p><!-- /wp:paragraph -->',
+					'fields'     => array( 'notes' => 'committed newer source note' ),
+				)
+			);
+		}
+		return false;
+	}
+	return $check;
+};
+add_filter( 'update_post_metadata', $interleave_src_on_t4, 10, 3 );
+$failed_upd_src_race = mcp_response(
+	'update-record',
+	array(
+		'databaseId' => $atomic_source_id,
+		'recordId'   => $upd_src_id,
+		'revision'   => $upd_src_rev,
+		'title'      => 'Failed Source REST Write',
+		'content'    => '<!-- wp:paragraph --><p>Failed body.</p><!-- /wp:paragraph -->',
+		'fields'     => array( 'notes' => 'failed note', 'targets' => array() ),
+	)
+);
+remove_filter( 'update_post_metadata', $interleave_src_on_t4, 10 );
+
+mcp_assert( 500 === $failed_upd_src_race->get_status(), '#574 failing update-record with concurrent source edit must return 500.' );
+mcp_assert( null !== $src_concurrent_res && 200 === $src_concurrent_res->get_status(), '#574 concurrent newer source edit must succeed.' );
+$src_after_src_race = mcp_call( 'get-record', array( 'databaseId' => $atomic_source_id, 'recordId' => $upd_src_id ) )['record'];
+$t3_after_src_race  = mcp_call( 'get-record', array( 'databaseId' => $atomic_target_id, 'recordId' => $t3_id ) )['record'];
+$t4_after_src_race  = mcp_call( 'get-record', array( 'databaseId' => $atomic_target_id, 'recordId' => $t4_id ) )['record'];
+mcp_assert( 'Committed Newer Source REST' === $src_after_src_race['title'], '#574 rollback must not overwrite newer committed source title.' );
+mcp_assert( str_contains( (string) $src_after_src_race['content'], 'Committed newer body.' ), '#574 rollback must not overwrite newer committed source content.' );
+mcp_assert( 'committed newer source note' === $src_after_src_race['fields']['notes'], '#574 rollback must not overwrite newer committed source fields.' );
+mcp_assert( array( $t4_id ) === $src_after_src_race['fields']['targets'], '#574 rollback must keep link to target whose unlink failed while staying consistent with unlinked B1.' );
+mcp_assert( $upd_src_rev + 3 === (int) $src_after_src_race['revision'], '#574 source revision must advance monotonically and never regress.' );
+mcp_assert( array( $peer_src_id ) === $t3_after_src_race['fields']['sources'], '#574 target B1 must stay consistent with source without re-adding stale link.' );
+mcp_assert( array( $upd_src_id ) === $t4_after_src_race['fields']['sources'], '#574 target B2 whose unlink failed must stay linked to source.' );
+
+// #574 deterministic interleaving 4: a Gutenberg wp_update_post() save commits on source while rollback is pending.
+$gb_src = mcp_call(
+	'create-record',
+	array(
+		'databaseId' => $atomic_source_id,
+		'title'      => 'Gutenberg Race Source',
+		'visibility' => 'workspace',
+		'fields'     => array( 'notes' => 'gb orig', 'targets' => array( $t3_id ) ),
+	)
+)['record'];
+$gb_src_id  = (int) $gb_src['id'];
+$gb_src_rev = (int) $gb_src['revision'];
+$interleaved_gb = false;
+$interleave_gb_on_t3 = static function ( $check, $object_id, $meta_key ) use ( &$interleaved_gb, $gb_src_id, $t3_id ) {
+	if ( (int) $object_id === $t3_id && '_wp_mem_fields' === $meta_key ) {
+		if ( ! $interleaved_gb ) {
+			$interleaved_gb = true;
+			wp_update_post(
+				array(
+					'ID'           => $gb_src_id,
+					'post_title'   => 'Gutenberg Saved Title',
+					'post_content' => '<!-- wp:paragraph --><p>Saved in Gutenberg.</p><!-- /wp:paragraph -->',
+				)
+			);
+		}
+		return false;
+	}
+	return $check;
+};
+add_filter( 'update_post_metadata', $interleave_gb_on_t3, 10, 3 );
+$failed_gb_race = mcp_response(
+	'update-record',
+	array(
+		'databaseId' => $atomic_source_id,
+		'recordId'   => $gb_src_id,
+		'revision'   => $gb_src_rev,
+		'title'      => 'Should Not Overwrite Gutenberg',
+		'fields'     => array( 'targets' => array() ),
+	)
+);
+remove_filter( 'update_post_metadata', $interleave_gb_on_t3, 10 );
+
+mcp_assert( 500 === $failed_gb_race->get_status(), '#574 failing unlink with Gutenberg save must return 500.' );
+$gb_src_after = mcp_call( 'get-record', array( 'databaseId' => $atomic_source_id, 'recordId' => $gb_src_id ) )['record'];
+$t3_after_gb  = mcp_call( 'get-record', array( 'databaseId' => $atomic_target_id, 'recordId' => $t3_id ) )['record'];
+mcp_assert( 'Gutenberg Saved Title' === $gb_src_after['title'], '#574 rollback must not overwrite Gutenberg title.' );
+mcp_assert( str_contains( (string) $gb_src_after['content'], 'Saved in Gutenberg.' ), '#574 rollback must not overwrite Gutenberg content.' );
+mcp_assert( array( $t3_id ) === $gb_src_after['fields']['targets'], '#574 rollback must repair un-synced unlink on source while preserving Gutenberg save.' );
+mcp_assert( in_array( $gb_src_id, $t3_after_gb['fields']['sources'], true ), '#574 target B1 must remain linked to Gutenberg source.' );
+mcp_assert( $gb_src_rev + 3 === (int) $gb_src_after['revision'], '#574 source revision must remain strictly monotonic after Gutenberg save and repair.' );

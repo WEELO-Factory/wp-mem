@@ -25,6 +25,7 @@ $GLOBALS['fail_update_post'] = false;
 $GLOBALS['fail_meta_writes'] = array();
 $GLOBALS['on_post_saved'] = null;
 $GLOBALS['on_before_cas'] = null;
+$GLOBALS['on_before_lock'] = null;
 $GLOBALS['on_meta_write'] = null;
 
 function add_action( $tag, $cb, $p = 10, $args = 1 ) { $GLOBALS['actions'][$tag][] = $cb; }
@@ -56,6 +57,7 @@ function rest_ensure_response( $data ) { return new WP_REST_Response( $data, 200
 function wp_mem_entry_workspace_url() { return 'https://example.test/'; }
 function wp_mem_schema_version( $id ) { return 1; }
 function wp_strip_all_tags( $s ) { return strip_tags( (string) $s ); }
+function wp_html_excerpt( $s, $count, $more = '' ) { return substr( strip_tags( (string) $s ), 0, (int) $count ); }
 
 class WP_Post {
     public $ID;
@@ -126,6 +128,10 @@ class Fake_WPDB {
             $key = (string) $args[1];
             return array_key_exists( $key, $GLOBALS['meta'][$post_id] ?? array() ) ? (string) $GLOBALS['meta'][$post_id][$key] : null;
         }
+        if ( str_contains( $sql, 'FROM wp_options' ) ) {
+            $name = (string) $args[0];
+            return $GLOBALS['options'][$name] ?? null;
+        }
         return null;
     }
     public function query( $prepared ) {
@@ -147,12 +153,25 @@ class Fake_WPDB {
         }
         if ( str_contains( $sql, 'INSERT IGNORE INTO wp_options' ) ) {
             $name = (string) $args[0];
+            if ( is_callable( $GLOBALS['on_before_lock'] ) ) {
+                $cb = $GLOBALS['on_before_lock'];
+                $cb( $name );
+            }
             if ( isset( $GLOBALS['options'][$name] ) ) return 0;
             $GLOBALS['options'][$name] = (string) $args[1];
             return 1;
         }
+        if ( str_contains( $sql, 'UPDATE wp_options SET option_value' ) ) {
+            $next = (string) $args[0];
+            $name = (string) $args[1];
+            $expected = (string) $args[2];
+            if ( ! isset( $GLOBALS['options'][$name] ) || (string) $GLOBALS['options'][$name] !== $expected ) return 0;
+            $GLOBALS['options'][$name] = $next;
+            return 1;
+        }
         if ( str_contains( $sql, 'DELETE FROM wp_options' ) ) {
             $name = (string) $args[0];
+            if ( isset( $args[1] ) && (string) ( $GLOBALS['options'][$name] ?? '' ) !== (string) $args[1] ) return 0;
             unset( $GLOBALS['options'][$name] );
             return 1;
         }
@@ -446,11 +465,11 @@ $after_sync_fail = array(
     'b_rev' => wp_mem_record_get_revision( 50, true ),
 );
 
-// #575 Case 3: Concurrent PATCH wins CAS just before request A attempts CAS -> A fails with 409 and does not overwrite B.
+// #575 Case 3: Concurrent PATCH commits after request A passed initial pre-check and before A acquires lock/CAS -> A fails with 409.
 $raced_patch = false;
 $res_concurrent_winner = null;
-$GLOBALS['on_before_cas'] = function ( $post_id, $expected ) use ( &$raced_patch, &$res_concurrent_winner ) {
-    if ( ! $raced_patch && 40 === $post_id && '3' === $expected ) {
+$GLOBALS['on_before_lock'] = function ( $option_name ) use ( &$raced_patch, &$res_concurrent_winner ) {
+    if ( ! $raced_patch && 'wp_mem_rec_lock_40' === $option_name ) {
         $raced_patch = true;
         $res_concurrent_winner = wp_mem_databases_rest_update_record( new WP_REST_Request(
             array( 'id' => 10, 'recordId' => 40 ),
@@ -462,7 +481,7 @@ $res_concurrent_loser = wp_mem_databases_rest_update_record( new WP_REST_Request
     array( 'id' => 10, 'recordId' => 40 ),
     array( 'revision' => 3, 'title' => 'Loser title', 'fields' => array( 'notes' => 'loser' ) )
 ) );
-$GLOBALS['on_before_cas'] = null;
+$GLOBALS['on_before_lock'] = null;
 
 $after_race = array(
     'winner_status' => is_wp_error( $res_concurrent_winner ) ? $res_concurrent_winner->get_error_data()['status'] : $res_concurrent_winner->get_status(),
@@ -500,5 +519,109 @@ echo json_encode( compact( 'after_post_fail', 'after_sync_fail', 'after_race' ) 
         a_title: 'Winner title',
         a_notes: 'winner',
         a_rev: 4,
+    });
+});
+
+test('#573 and #574 conditional rollback preserves newer committed target and source edits without downgrading revisions', () => {
+    const result = runPhp(`
+seed_db( 10, 'DB A', array(
+    array( 'id' => 'notes', 'name' => 'Notes', 'type' => 'text', 'options' => array(), 'default' => '' ),
+    array( 'id' => 'rel_b', 'name' => 'Rel B', 'type' => 'relation', 'targetDb' => 11, 'reciprocalFieldId' => 'back_a', 'options' => array(), 'default' => array() ),
+) );
+seed_db( 11, 'DB B', array(
+    array( 'id' => 'notes', 'name' => 'Notes', 'type' => 'text', 'options' => array(), 'default' => '' ),
+    array( 'id' => 'back_a', 'name' => 'Back A', 'type' => 'relation', 'targetDb' => 10, 'reciprocalFieldId' => 'rel_b', 'options' => array(), 'default' => array() ),
+) );
+seed_record( 41, 10, 'Existing A', array( 'notes' => 'existing', 'rel_b' => array( 51 ) ), 1 );
+seed_record( 42, 10, 'Other A', array( 'notes' => 'other', 'rel_b' => array() ), 1 );
+seed_record( 51, 11, 'Target B1', array( 'notes' => 'b1 orig', 'back_a' => array( 41 ) ), 2 );
+seed_record( 52, 11, 'Target B2', array( 'notes' => 'b2 orig', 'back_a' => array() ), 2 );
+
+// Case 1 (#573): create-record links [B1, B2]; before B2 fails, a newer edit commits on B1 (rev 3 -> 4).
+$interleaved_target = false;
+$b1_edit_res = null;
+$GLOBALS['fail_meta_writes']['52:_wp_mem_fields'] = true;
+$GLOBALS['on_meta_write'] = function ( $id, $key ) use ( &$interleaved_target, &$b1_edit_res ) {
+    if ( ! $interleaved_target && 52 === $id && '_wp_mem_fields' === $key ) {
+        $interleaved_target = true;
+        $b1_edit_res = wp_mem_databases_rest_update_record( new WP_REST_Request(
+            array( 'id' => 11, 'recordId' => 51 ),
+            array( 'revision' => 3, 'title' => 'B1 Concurrent Title', 'fields' => array( 'notes' => 'b1 concurrent note', 'back_a' => array( 41, 100, 42 ) ) )
+        ) );
+    }
+};
+$create_fail = wp_mem_databases_rest_create_record( new WP_REST_Request(
+    array( 'id' => 10 ),
+    array( 'title' => 'Failing Create', 'fields' => array( 'rel_b' => array( 51, 52 ) ) )
+) );
+$GLOBALS['on_meta_write'] = null;
+unset( $GLOBALS['fail_meta_writes']['52:_wp_mem_fields'] );
+
+$case1 = array(
+    'create_status' => is_wp_error( $create_fail ) ? $create_fail->get_error_data()['status'] : 201,
+    'b1_edit_status' => is_wp_error( $b1_edit_res ) ? $b1_edit_res->get_error_data()['status'] : $b1_edit_res->get_status(),
+    'orphan_exists' => isset( $GLOBALS['posts'][100] ),
+    'b1_title' => get_post( 51 )->post_title,
+    'b1_notes' => get_post_meta( 51, '_wp_mem_fields', true )['notes'],
+    'b1_back_a' => get_post_meta( 51, '_wp_mem_fields', true )['back_a'],
+    'b1_rev' => wp_mem_record_get_revision( 51, true ),
+    'b2_back_a' => get_post_meta( 52, '_wp_mem_fields', true )['back_a'],
+);
+
+// Case 2 (#574): update-record on source A (41) switches [B1] -> [B2]; while rollback is pending,
+// a newer edit commits on source A (rev 2 -> 3) before B2 fails.
+$interleaved_source = false;
+$src_edit_res = null;
+$GLOBALS['fail_meta_writes']['52:_wp_mem_fields'] = true;
+$GLOBALS['on_meta_write'] = function ( $id, $key ) use ( &$interleaved_source, &$src_edit_res ) {
+    if ( ! $interleaved_source && 52 === $id && '_wp_mem_fields' === $key ) {
+        $interleaved_source = true;
+        $src_edit_res = wp_mem_databases_rest_update_record( new WP_REST_Request(
+            array( 'id' => 10, 'recordId' => 41 ),
+            array( 'revision' => 2, 'title' => 'Committed Newer Source', 'content' => '<p>Newer body</p>', 'fields' => array( 'notes' => 'newer source note' ) )
+        ) );
+    }
+};
+$update_fail = wp_mem_databases_rest_update_record( new WP_REST_Request(
+    array( 'id' => 10, 'recordId' => 41 ),
+    array( 'revision' => 1, 'title' => 'Failed Source Edit', 'content' => '<p>Failed body</p>', 'fields' => array( 'notes' => 'failed note', 'rel_b' => array( 52 ) ) )
+) );
+$GLOBALS['on_meta_write'] = null;
+unset( $GLOBALS['fail_meta_writes']['52:_wp_mem_fields'] );
+
+$case2 = array(
+    'update_status' => is_wp_error( $update_fail ) ? $update_fail->get_error_data()['status'] : 200,
+    'src_edit_status' => is_wp_error( $src_edit_res ) ? $src_edit_res->get_error_data()['status'] : $src_edit_res->get_status(),
+    'a_title' => get_post( 41 )->post_title,
+    'a_content' => get_post( 41 )->post_content,
+    'a_notes' => get_post_meta( 41, '_wp_mem_fields', true )['notes'],
+    'a_rel_b' => get_post_meta( 41, '_wp_mem_fields', true )['rel_b'],
+    'a_rev' => wp_mem_record_get_revision( 41, true ),
+    'b1_back_a' => get_post_meta( 51, '_wp_mem_fields', true )['back_a'],
+    'b2_back_a' => get_post_meta( 52, '_wp_mem_fields', true )['back_a'],
+);
+
+echo json_encode( compact( 'case1', 'case2' ) );
+`);
+    assert.deepEqual(result.case1, {
+        create_status: 500,
+        b1_edit_status: 200,
+        orphan_exists: false,
+        b1_title: 'B1 Concurrent Title',
+        b1_notes: 'b1 concurrent note',
+        b1_back_a: [41, 42],
+        b1_rev: 5,
+        b2_back_a: [],
+    });
+    assert.deepEqual(result.case2, {
+        update_status: 500,
+        src_edit_status: 200,
+        a_title: 'Committed Newer Source',
+        a_content: '<p>Newer body</p>',
+        a_notes: 'newer source note',
+        a_rel_b: [51],
+        a_rev: 5,
+        b1_back_a: [41, 42],
+        b2_back_a: [],
     });
 });

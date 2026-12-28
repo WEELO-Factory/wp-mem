@@ -2471,61 +2471,238 @@ function wp_mem_databases_restore_post_meta( $post_id, $meta_key, $had_meta, $ol
 }
 
 /**
- * Roll back previously modified reciprocal target records after a mid-sync failure (#573, #574).
+ * Normalize a relation field value into a unique list of positive integer record IDs.
  *
- * @param array<int, array<string, mixed>> $applied Snapshots keyed by target post ID.
- * @return void
+ * @param mixed $raw Raw stored field value.
+ * @return int[]
  */
-function wp_mem_databases_rollback_reciprocal_targets( array $applied ) {
-	foreach ( array_reverse( $applied, true ) as $tid => $snapshot ) {
-		$tid = (int) $tid;
-		wp_mem_databases_restore_post_meta(
-			$tid,
-			'_wp_mem_fields',
-			! empty( $snapshot['had_fields'] ),
-			$snapshot['fields'] ?? array(),
-			true
-		);
-		if ( isset( $snapshot['bumped_rev'] ) && null !== $snapshot['bumped_rev'] ) {
-			$target_prev_rev = ! empty( $snapshot['had_rev'] ) ? max( 1, (int) $snapshot['rev'] ) : 1;
-			if ( function_exists( 'wp_mem_record_compare_and_swap_revision' ) && (int) $snapshot['bumped_rev'] !== $target_prev_rev ) {
-				wp_mem_record_compare_and_swap_revision( $tid, (int) $snapshot['bumped_rev'], $target_prev_rev );
+function wp_mem_databases_normalize_relation_id_list( $raw ) {
+	if ( ! is_array( $raw ) ) {
+		return array();
+	}
+	$ids = array();
+	foreach ( $raw as $item ) {
+		$id = (int) $item;
+		if ( $id > 0 && ! in_array( $id, $ids, true ) ) {
+			$ids[] = $id;
+		}
+	}
+	return $ids;
+}
+
+/**
+ * Surgically add or remove a single ID in one relation field using revision CAS retries,
+ * preserving all other fields, metadata, and concurrent relation links.
+ *
+ * @param int    $record_id   Record whose relation field should be adjusted.
+ * @param string $field_id    Relation field ID on `$record_id`.
+ * @param int    $linked_id   Related record ID to add or remove.
+ * @param bool   $should_link True to ensure `$linked_id` is present, false to ensure absent.
+ * @return bool True if the relation field now reflects `$should_link`, false on storage error.
+ */
+function wp_mem_databases_adjust_relation_link_cas( $record_id, $field_id, $linked_id, $should_link ) {
+	$record_id = (int) $record_id;
+	$linked_id = (int) $linked_id;
+	$field_id  = (string) $field_id;
+	if ( $record_id <= 0 || $linked_id <= 0 || '' === $field_id ) {
+		return false;
+	}
+
+	for ( $attempt = 0; $attempt < 8; $attempt++ ) {
+		$lock = function_exists( 'wp_mem_record_acquire_lock' ) ? wp_mem_record_acquire_lock( $record_id ) : 'nolock';
+		if ( false === $lock ) {
+			continue;
+		}
+		try {
+			if ( function_exists( 'clean_post_cache' ) ) {
+				clean_post_cache( $record_id );
+			}
+			$cur_rev = function_exists( 'wp_mem_record_get_revision' )
+				? wp_mem_record_get_revision( $record_id, true )
+				: max( 1, (int) get_post_meta( $record_id, '_wp_mem_record_rev', true ) );
+			$raw_fields = get_post_meta( $record_id, '_wp_mem_fields', true );
+			$fields     = is_array( $raw_fields ) ? $raw_fields : array();
+			$list       = wp_mem_databases_normalize_relation_id_list( $fields[ $field_id ] ?? array() );
+			$has_link   = in_array( $linked_id, $list, true );
+
+			if ( $has_link === $should_link ) {
+				return true;
+			}
+
+			if ( $should_link ) {
+				$list[] = $linked_id;
 			} else {
-				wp_mem_databases_restore_post_meta( $tid, '_wp_mem_record_rev', ! empty( $snapshot['had_rev'] ), $snapshot['rev'] ?? 1, false );
+				$list = array_values(
+					array_filter(
+						$list,
+						static fn( $id ) => (int) $id !== $linked_id
+					)
+				);
+			}
+			$fields[ $field_id ] = $list;
+
+			$next_rev = $cur_rev + 1;
+			$claimed  = function_exists( 'wp_mem_record_compare_and_swap_revision' )
+				? wp_mem_record_compare_and_swap_revision( $record_id, $cur_rev, $next_rev )
+				: true;
+			if ( ! $claimed ) {
+				continue;
+			}
+
+			if ( wp_mem_databases_write_post_meta( $record_id, '_wp_mem_fields', $fields, true ) ) {
+				if ( function_exists( 'clean_post_cache' ) ) {
+					clean_post_cache( $record_id );
+				}
+				return true;
+			}
+
+			if ( function_exists( 'wp_mem_record_compare_and_swap_revision' ) ) {
+				wp_mem_record_compare_and_swap_revision( $record_id, $next_rev, $cur_rev );
+			}
+			return false;
+		} finally {
+			if ( is_string( $lock ) && 'nolock' !== $lock && function_exists( 'wp_mem_record_release_lock' ) ) {
+				wp_mem_record_release_lock( $record_id, $lock );
 			}
 		}
-		if ( ! empty( $snapshot['touched_meta'] ) ) {
-			wp_mem_databases_restore_post_meta(
-				$tid,
-				'_wp_mem_last_editor',
-				! empty( $snapshot['had_last_editor'] ),
-				$snapshot['last_editor'] ?? 0,
-				false
-			);
-			wp_mem_databases_restore_post_meta(
-				$tid,
-				'_wp_mem_modified_at',
-				! empty( $snapshot['had_modified_at'] ),
-				$snapshot['modified_at'] ?? '',
-				false
-			);
-		}
+	}
+
+	return false;
+}
+
+/**
+ * Roll back previously modified reciprocal target records conditionally after a failure (#573, #574).
+ *
+ * Always checks and claims the target's revision guard FIRST before restoring any snapshot.
+ * If a newer committed edit already advanced the target's revision, the snapshot is NEVER
+ * restored; instead, only the source record's own reverse-link membership is surgically
+ * reconciled against the source's persisted state while preserving all newer fields, links,
+ * metadata, and monotonic revisions.
+ *
+ * @param array<int, array<string, mixed>> $applied       Snapshots keyed by target post ID.
+ * @param int                              $source_id     Source record ID.
+ * @param bool                             $source_exists Whether the source record still exists.
+ * @return void
+ */
+function wp_mem_databases_rollback_reciprocal_targets( array $applied, $source_id = 0, $source_exists = true ) {
+	$source_id     = (int) $source_id;
+	$source_fields = array();
+	if ( $source_exists && $source_id > 0 ) {
 		if ( function_exists( 'clean_post_cache' ) ) {
-			clean_post_cache( $tid );
+			clean_post_cache( $source_id );
+		}
+		$source_post = get_post( $source_id );
+		if ( $source_post instanceof WP_Post ) {
+			$raw_source_fields = get_post_meta( $source_id, '_wp_mem_fields', true );
+			$source_fields     = is_array( $raw_source_fields ) ? $raw_source_fields : array();
+		} else {
+			$source_exists = false;
+		}
+	}
+
+	foreach ( array_reverse( $applied, true ) as $tid => $snapshot ) {
+		$tid = (int) $tid;
+		if ( $tid <= 0 || $tid === $source_id ) {
+			continue;
+		}
+
+		$deltas = is_array( $snapshot['deltas'] ?? null ) ? $snapshot['deltas'] : array();
+
+		// Determine whether the source's current persisted state matches the pre-sync state for every delta on this target.
+		$matches_pre_sync = true;
+		foreach ( $deltas as $delta ) {
+			$source_field = (string) ( $delta['source_field'] ?? '' );
+			$was_linked   = ( 'removed' === ( $delta['mode'] ?? '' ) );
+			$now_linked   = $source_exists && '' !== $source_field
+				&& in_array( $tid, wp_mem_databases_normalize_relation_id_list( $source_fields[ $source_field ] ?? array() ), true );
+			if ( $now_linked !== $was_linked ) {
+				$matches_pre_sync = false;
+				break;
+			}
+		}
+
+		$target_prev_rev = isset( $snapshot['prev_rev'] ) ? max( 1, (int) $snapshot['prev_rev'] ) : ( ! empty( $snapshot['had_rev'] ) ? max( 1, (int) $snapshot['rev'] ) : 1 );
+		$target_bumped   = isset( $snapshot['bumped_rev'] ) && null !== $snapshot['bumped_rev'] ? (int) $snapshot['bumped_rev'] : 0;
+
+		$full_restored = false;
+		if ( $matches_pre_sync && $target_bumped > 0 && $target_bumped !== $target_prev_rev ) {
+			$lock = function_exists( 'wp_mem_record_acquire_lock' ) ? wp_mem_record_acquire_lock( $tid ) : 'nolock';
+			if ( false !== $lock ) {
+				try {
+					// Claim revision rollback FIRST so a newer committed edit is never overwritten.
+					$reverted = function_exists( 'wp_mem_record_compare_and_swap_revision' )
+						? wp_mem_record_compare_and_swap_revision( $tid, $target_bumped, $target_prev_rev )
+						: false;
+					if ( $reverted ) {
+						wp_mem_databases_restore_post_meta(
+							$tid,
+							'_wp_mem_fields',
+							! empty( $snapshot['had_fields'] ),
+							$snapshot['fields'] ?? array(),
+							true
+						);
+						if ( ! empty( $snapshot['touched_meta'] ) ) {
+							wp_mem_databases_restore_post_meta(
+								$tid,
+								'_wp_mem_last_editor',
+								! empty( $snapshot['had_last_editor'] ),
+								$snapshot['last_editor'] ?? 0,
+								false
+							);
+							wp_mem_databases_restore_post_meta(
+								$tid,
+								'_wp_mem_modified_at',
+								! empty( $snapshot['had_modified_at'] ),
+								$snapshot['modified_at'] ?? '',
+								false
+							);
+						}
+						if ( function_exists( 'clean_post_cache' ) ) {
+							clean_post_cache( $tid );
+						}
+						$full_restored = true;
+					}
+				} finally {
+					if ( is_string( $lock ) && 'nolock' !== $lock && function_exists( 'wp_mem_record_release_lock' ) ) {
+						wp_mem_record_release_lock( $tid, $lock );
+					}
+				}
+			}
+		}
+
+		if ( $full_restored ) {
+			continue;
+		}
+
+		// A newer edit already committed on this target (or source moved on).
+		// Preserve all newer committed fields, metadata, and revisions; only reconcile
+		// this source record's own reverse-link membership against persisted source state.
+		foreach ( array_reverse( $deltas ) as $delta ) {
+			$rfid         = (string) ( $delta['field'] ?? '' );
+			$source_field = (string) ( $delta['source_field'] ?? '' );
+			$delta_src_id = (int) ( $delta['source_id'] ?? $source_id );
+			if ( '' === $rfid || $delta_src_id <= 0 ) {
+				continue;
+			}
+			$should_link = $source_exists && '' !== $source_field
+				&& in_array( $tid, wp_mem_databases_normalize_relation_id_list( $source_fields[ $source_field ] ?? array() ), true );
+			wp_mem_databases_adjust_relation_link_cas( $tid, $rfid, $delta_src_id, $should_link );
 		}
 	}
 }
 
 /**
- * Synchronize reciprocal relation links on target records atomically with rollback (#55, #573, #574).
+ * Synchronize reciprocal relation links on target records atomically with conditional rollback (#55, #573, #574).
  *
- * @param int                              $record_id  Source record ID.
- * @param array<string, mixed>             $old_fields Previous fields.
- * @param array<string, mixed>             $new_fields Next fields.
- * @param array<int, array<string, mixed>> $schema     Source schema.
+ * @param int                                   $record_id      Source record ID.
+ * @param array<string, mixed>                  $old_fields     Previous fields.
+ * @param array<string, mixed>                  $new_fields     Next fields.
+ * @param array<int, array<string, mixed>>      $schema         Source schema.
+ * @param bool                                  $defer_rollback When true, return applied snapshots via `$applied_out` so caller can roll back source first.
+ * @param array<int, array<string, mixed>>|null $applied_out    Optional output map of applied target snapshots.
  * @return true|WP_Error
  */
-function wp_mem_databases_sync_reciprocal_relations( $record_id, $old_fields, $new_fields, $schema ) {
+function wp_mem_databases_sync_reciprocal_relations( $record_id, $old_fields, $new_fields, $schema, $defer_rollback = false, &$applied_out = null ) {
 	$plan = array();
 
 	foreach ( $schema as $field ) {
@@ -2595,6 +2772,7 @@ function wp_mem_databases_sync_reciprocal_relations( $record_id, $old_fields, $n
 
 		if ( ! empty( $added ) || ! empty( $valid_removed ) ) {
 			$plan[] = array(
+				'sourceFieldId'     => $fid,
 				'targetDb'          => $target_db,
 				'reciprocalFieldId' => $reciprocal_id,
 				'added'             => $added,
@@ -2603,125 +2781,172 @@ function wp_mem_databases_sync_reciprocal_relations( $record_id, $old_fields, $n
 		}
 	}
 
-	$applied = array();
+	$applied     = array();
+	$applied_out = array();
+
+	$fail_sync = static function ( WP_Error $error ) use ( &$applied, &$applied_out, $defer_rollback, $record_id ) {
+		if ( $defer_rollback ) {
+			$applied_out = $applied;
+		} else {
+			wp_mem_databases_rollback_reciprocal_targets( $applied, (int) $record_id, true );
+		}
+		return $error;
+	};
 
 	foreach ( $plan as $step ) {
-		$target_db = (int) $step['targetDb'];
-		$rfid      = $step['reciprocalFieldId'];
+		$source_fid = (string) $step['sourceFieldId'];
+		$target_db  = (int) $step['targetDb'];
+		$rfid       = $step['reciprocalFieldId'];
 
 		foreach ( array( 'added', 'removed' ) as $mode ) {
 			foreach ( $step[ $mode ] as $tid ) {
-				$tid = (int) $tid;
-				if ( function_exists( 'clean_post_cache' ) ) {
-					clean_post_cache( $target_db );
-					clean_post_cache( $tid );
-				}
-				$tpost = get_post( $tid );
-				if ( ! ( $tpost instanceof WP_Post ) || ! in_array( $tpost->post_type, array( 'page', 'wp_mem_record' ), true ) ) {
-					if ( 'added' === $mode ) {
-						wp_mem_databases_rollback_reciprocal_targets( $applied );
-						return new WP_Error(
-							'wp_mem_reciprocal_target_unavailable',
-							__( 'A related record is no longer available for this reciprocal relation.', 'wp-mem' ),
-							array( 'status' => 409 )
-						);
-					}
-					continue;
-				}
-				if ( ! wp_mem_databases_can_edit_post( $tpost ) ) {
-					wp_mem_databases_rollback_reciprocal_targets( $applied );
-					return new WP_Error(
-						'wp_mem_reciprocal_forbidden',
-						__( 'You do not have permission to update a related record for this reciprocal relation.', 'wp-mem' ),
-						array( 'status' => 403 )
-					);
-				}
-
-				$had_fields_meta = function_exists( 'metadata_exists' ) ? metadata_exists( 'post', $tid, '_wp_mem_fields' ) : false;
-				$raw_tfields     = $had_fields_meta ? get_post_meta( $tid, '_wp_mem_fields', true ) : get_post_meta( $tid, '_wp_mem_fields', true );
-				if ( 'removed' === $mode && ! is_array( $raw_tfields ) ) {
-					continue;
-				}
-				$tfields = is_array( $raw_tfields ) ? $raw_tfields : array();
-				$list    = is_array( $tfields[ $rfid ] ?? null ) ? array_values( array_unique( array_map( 'intval', $tfields[ $rfid ] ) ) ) : array();
-
-				if ( 'added' === $mode ) {
-					if ( ! in_array( (int) $record_id, $list, true ) ) {
-						$list[] = (int) $record_id;
-					}
-				} else {
-					$list = array_values(
-						array_filter(
-							$list,
-							static function ( $id ) use ( $record_id ) {
-								return (int) $id !== (int) $record_id;
-							}
+				$tid  = (int) $tid;
+				$lock = ( $tid !== (int) $record_id && function_exists( 'wp_mem_record_acquire_lock' ) )
+					? wp_mem_record_acquire_lock( $tid )
+					: 'nolock';
+				if ( false === $lock ) {
+					return $fail_sync(
+						new WP_Error(
+							'wp_mem_reciprocal_sync_failed',
+							__( 'Could not lock a related record for this reciprocal relation.', 'wp-mem' ),
+							array( 'status' => 503 )
 						)
 					);
 				}
 
-				$tfields[ $rfid ] = $list;
-				if ( $had_fields_meta && maybe_serialize( $raw_tfields ) === maybe_serialize( $tfields ) ) {
-					continue;
-				}
-
-				$first_touch = ! isset( $applied[ $tid ] );
-				if ( $first_touch ) {
-					$had_rev         = function_exists( 'metadata_exists' ) ? metadata_exists( 'post', $tid, '_wp_mem_record_rev' ) : false;
-					$old_rev         = $had_rev ? get_post_meta( $tid, '_wp_mem_record_rev', true ) : null;
-					$had_last_editor = function_exists( 'metadata_exists' ) ? metadata_exists( 'post', $tid, '_wp_mem_last_editor' ) : false;
-					$old_last_editor = $had_last_editor ? get_post_meta( $tid, '_wp_mem_last_editor', true ) : null;
-					$had_modified_at = function_exists( 'metadata_exists' ) ? metadata_exists( 'post', $tid, '_wp_mem_modified_at' ) : false;
-					$old_modified_at = $had_modified_at ? get_post_meta( $tid, '_wp_mem_modified_at', true ) : null;
-					$snapshot        = array(
-						'had_fields'      => $had_fields_meta,
-						'fields'          => $raw_tfields,
-						'had_rev'         => $had_rev,
-						'rev'             => $old_rev,
-						'bumped_rev'      => null,
-						'touched_meta'    => false,
-						'had_last_editor' => $had_last_editor,
-						'last_editor'     => $old_last_editor,
-						'had_modified_at' => $had_modified_at,
-						'modified_at'     => $old_modified_at,
-					);
-				}
-
-				$written = wp_mem_databases_write_post_meta( $tid, '_wp_mem_fields', $tfields, true );
-				if ( ! $written ) {
-					wp_mem_databases_rollback_reciprocal_targets( $applied );
-					return new WP_Error(
-						'wp_mem_reciprocal_sync_failed',
-						__( 'Could not update a related record for this reciprocal relation.', 'wp-mem' ),
-						array( 'status' => 500 )
-					);
-				}
-
-				if ( $first_touch ) {
-					$applied[ $tid ] = $snapshot;
-				}
-
-				if ( $tid !== (int) $record_id ) {
-					$new_target_rev = function_exists( 'wp_mem_record_increment_revision' )
-						? wp_mem_record_increment_revision( $tid )
-						: false;
-					if ( false === $new_target_rev ) {
-						wp_mem_databases_rollback_reciprocal_targets( $applied );
-						return new WP_Error(
-							'wp_mem_reciprocal_sync_failed',
-							__( 'Could not update the revision of a related record.', 'wp-mem' ),
-							array( 'status' => 500 )
-						);
+				$step_error = null;
+				try {
+					if ( function_exists( 'clean_post_cache' ) ) {
+						clean_post_cache( $target_db );
+						clean_post_cache( $tid );
 					}
-					$applied[ $tid ]['bumped_rev']   = $new_target_rev;
-					$applied[ $tid ]['touched_meta'] = true;
-					update_post_meta( $tid, '_wp_mem_last_editor', get_current_user_id() );
-					update_post_meta( $tid, '_wp_mem_modified_at', current_time( 'mysql', true ) );
+					$tpost = get_post( $tid );
+					if ( ! ( $tpost instanceof WP_Post ) || ! in_array( $tpost->post_type, array( 'page', 'wp_mem_record' ), true ) ) {
+						if ( 'added' === $mode ) {
+							$step_error = new WP_Error(
+								'wp_mem_reciprocal_target_unavailable',
+								__( 'A related record is no longer available for this reciprocal relation.', 'wp-mem' ),
+								array( 'status' => 409 )
+							);
+						}
+					} elseif ( ! wp_mem_databases_can_edit_post( $tpost ) ) {
+						$step_error = new WP_Error(
+							'wp_mem_reciprocal_forbidden',
+							__( 'You do not have permission to update a related record for this reciprocal relation.', 'wp-mem' ),
+							array( 'status' => 403 )
+						);
+					} else {
+						$had_fields_meta = function_exists( 'metadata_exists' ) ? metadata_exists( 'post', $tid, '_wp_mem_fields' ) : false;
+						$raw_tfields     = get_post_meta( $tid, '_wp_mem_fields', true );
+						if ( ! ( 'removed' === $mode && ! is_array( $raw_tfields ) ) ) {
+							$tfields = is_array( $raw_tfields ) ? $raw_tfields : array();
+							$list    = wp_mem_databases_normalize_relation_id_list( $tfields[ $rfid ] ?? array() );
+
+							if ( 'added' === $mode ) {
+								if ( ! in_array( (int) $record_id, $list, true ) ) {
+									$list[] = (int) $record_id;
+								}
+							} else {
+								$list = array_values(
+									array_filter(
+										$list,
+										static fn( $id ) => (int) $id !== (int) $record_id
+									)
+								);
+							}
+
+							$tfields[ $rfid ] = $list;
+							if ( ! ( $had_fields_meta && maybe_serialize( $raw_tfields ) === maybe_serialize( $tfields ) ) ) {
+								$first_touch = ! isset( $applied[ $tid ] );
+								$prev_rev    = function_exists( 'wp_mem_record_get_revision' )
+									? wp_mem_record_get_revision( $tid, true )
+									: max( 1, (int) get_post_meta( $tid, '_wp_mem_record_rev', true ) );
+
+								if ( $first_touch ) {
+									$had_rev         = function_exists( 'metadata_exists' ) ? metadata_exists( 'post', $tid, '_wp_mem_record_rev' ) : false;
+									$old_rev         = $had_rev ? get_post_meta( $tid, '_wp_mem_record_rev', true ) : null;
+									$had_last_editor = function_exists( 'metadata_exists' ) ? metadata_exists( 'post', $tid, '_wp_mem_last_editor' ) : false;
+									$old_last_editor = $had_last_editor ? get_post_meta( $tid, '_wp_mem_last_editor', true ) : null;
+									$had_modified_at = function_exists( 'metadata_exists' ) ? metadata_exists( 'post', $tid, '_wp_mem_modified_at' ) : false;
+									$old_modified_at = $had_modified_at ? get_post_meta( $tid, '_wp_mem_modified_at', true ) : null;
+									$snapshot        = array(
+										'had_fields'      => $had_fields_meta,
+										'fields'          => $raw_tfields,
+										'had_rev'         => $had_rev,
+										'rev'             => $old_rev,
+										'prev_rev'        => $prev_rev,
+										'bumped_rev'      => null,
+										'touched_meta'    => false,
+										'had_last_editor' => $had_last_editor,
+										'last_editor'     => $old_last_editor,
+										'had_modified_at' => $had_modified_at,
+										'modified_at'     => $old_modified_at,
+										'deltas'          => array(),
+									);
+								}
+
+								// Claim target revision CAS BEFORE writing target fields so concurrent edits
+								// cannot race with this write window.
+								$claimed_rev = null;
+								if ( $tid !== (int) $record_id ) {
+									$claimed_rev = function_exists( 'wp_mem_record_increment_revision' )
+										? wp_mem_record_increment_revision( $tid )
+										: false;
+									if ( false === $claimed_rev ) {
+										$step_error = new WP_Error(
+											'wp_mem_reciprocal_sync_failed',
+											__( 'Could not update the revision of a related record.', 'wp-mem' ),
+											array( 'status' => 500 )
+										);
+									}
+								}
+
+								if ( null === $step_error ) {
+									$written = wp_mem_databases_write_post_meta( $tid, '_wp_mem_fields', $tfields, true );
+									if ( ! $written ) {
+										if ( null !== $claimed_rev && function_exists( 'wp_mem_record_compare_and_swap_revision' ) ) {
+											wp_mem_record_compare_and_swap_revision( $tid, (int) $claimed_rev, max( 1, (int) $claimed_rev - 1 ) );
+										}
+										$step_error = new WP_Error(
+											'wp_mem_reciprocal_sync_failed',
+											__( 'Could not update a related record for this reciprocal relation.', 'wp-mem' ),
+											array( 'status' => 500 )
+										);
+									} else {
+										if ( $first_touch ) {
+											$applied[ $tid ] = $snapshot;
+										}
+										$applied[ $tid ]['deltas'][] = array(
+											'field'        => $rfid,
+											'source_field' => $source_fid,
+											'mode'         => $mode,
+											'source_id'    => (int) $record_id,
+										);
+										if ( null !== $claimed_rev ) {
+											$applied[ $tid ]['bumped_rev']   = (int) $claimed_rev;
+											$applied[ $tid ]['touched_meta'] = true;
+											update_post_meta( $tid, '_wp_mem_last_editor', get_current_user_id() );
+											update_post_meta( $tid, '_wp_mem_modified_at', current_time( 'mysql', true ) );
+										}
+									}
+								}
+							}
+						}
+					}
+				} finally {
+					if ( is_string( $lock ) && 'nolock' !== $lock && function_exists( 'wp_mem_record_release_lock' ) ) {
+						wp_mem_record_release_lock( $tid, $lock );
+					}
+				}
+
+				if ( null !== $step_error ) {
+					return $fail_sync( $step_error );
 				}
 			}
 		}
 	}
 
+	$applied_out = $applied;
 	return true;
 }
 
@@ -4186,9 +4411,11 @@ function wp_mem_databases_rest_create_record( WP_REST_Request $request ) {
 	update_post_meta( $page_id, '_wp_mem_last_editor', $user_id );
 	update_post_meta( $page_id, '_wp_mem_modified_at', current_time( 'mysql', true ) );
 
-	$recip = wp_mem_databases_sync_reciprocal_relations( $page_id, array(), $checked['values'], $schema );
+	$applied_targets = array();
+	$recip           = wp_mem_databases_sync_reciprocal_relations( $page_id, array(), $checked['values'], $schema, true, $applied_targets );
 	if ( is_wp_error( $recip ) ) {
 		wp_delete_post( $page_id, true );
+		wp_mem_databases_rollback_reciprocal_targets( $applied_targets, $page_id, false );
 		return $recip;
 	}
 
@@ -4429,6 +4656,10 @@ function wp_mem_databases_rest_update_record( WP_REST_Request $request ) {
 
 	$had_title_is_empty = function_exists( 'metadata_exists' ) ? metadata_exists( 'post', $record_id, '_wp_mem_title_is_empty' ) : false;
 	$old_title_is_empty = $had_title_is_empty ? get_post_meta( $record_id, '_wp_mem_title_is_empty', true ) : null;
+	$had_last_editor    = function_exists( 'metadata_exists' ) ? metadata_exists( 'post', $record_id, '_wp_mem_last_editor' ) : false;
+	$old_last_editor    = $had_last_editor ? get_post_meta( $record_id, '_wp_mem_last_editor', true ) : null;
+	$had_modified_at    = function_exists( 'metadata_exists' ) ? metadata_exists( 'post', $record_id, '_wp_mem_modified_at' ) : false;
+	$old_modified_at    = $had_modified_at ? get_post_meta( $record_id, '_wp_mem_modified_at', true ) : null;
 	$old_post_snapshot  = array(
 		'ID'            => $record_id,
 		'post_title'    => $post->post_title,
@@ -4438,14 +4669,11 @@ function wp_mem_databases_rest_update_record( WP_REST_Request $request ) {
 		'post_date_gmt' => $post->post_date_gmt,
 	);
 
-	// Atomically claim the next revision via compare-and-swap before mutating storage (#575).
-	if ( $has_expected_revision ) {
-		$previous_revision = $expected_revision;
-		$next_revision     = $expected_revision + 1;
-		$claimed           = function_exists( 'wp_mem_record_compare_and_swap_revision' )
-			? wp_mem_record_compare_and_swap_revision( $record_id, $previous_revision, $next_revision )
-			: false;
-		if ( ! $claimed ) {
+	// Atomically lock source record, claim next revision via CAS, and persist source
+	// post + fields before syncing reciprocal targets (#574, #575).
+	$source_lock = function_exists( 'wp_mem_record_acquire_lock' ) ? wp_mem_record_acquire_lock( $record_id ) : 'nolock';
+	if ( false === $source_lock ) {
+		if ( $has_expected_revision && function_exists( 'wp_mem_record_get_revision' ) && wp_mem_record_get_revision( $record_id, true ) !== $expected_revision ) {
 			if ( function_exists( 'clean_post_cache' ) ) {
 				clean_post_cache( $record_id );
 			}
@@ -4462,108 +4690,253 @@ function wp_mem_databases_rest_update_record( WP_REST_Request $request ) {
 				)
 			);
 		}
-	} else {
-		$next_revision = function_exists( 'wp_mem_record_increment_revision' )
-			? wp_mem_record_increment_revision( $record_id )
-			: false;
-		if ( false === $next_revision ) {
-			return new WP_Error(
-				'wp_mem_record_save_failed',
-				__( 'Could not update the record revision.', 'wp-mem' ),
-				array( 'status' => 500 )
-			);
-		}
-		$previous_revision = max( 1, (int) $next_revision - 1 );
+		return new WP_Error(
+			'wp_mem_record_busy',
+			__( 'Another edit is saving this record. Retry shortly.', 'wp-mem' ),
+			array( 'status' => 503 )
+		);
 	}
 
 	$post_written        = false;
 	$fields_written      = false;
 	$title_empty_deleted = false;
+	$previous_revision   = 1;
+	$next_revision       = 2;
+	$source_write_error  = null;
 
-	$rollback_source = static function () use (
-		$record_id,
-		&$post_written,
-		&$fields_written,
-		&$title_empty_deleted,
-		$old_post_snapshot,
-		$had_old_fields_meta,
-		$old_fields_raw,
-		$had_title_is_empty,
-		$old_title_is_empty,
-		$next_revision,
-		$previous_revision
-	) {
-		if ( $fields_written ) {
-			wp_mem_databases_restore_post_meta( $record_id, '_wp_mem_fields', $had_old_fields_meta, $old_fields_raw, true );
+	try {
+		if ( $has_expected_revision ) {
+			$previous_revision = $expected_revision;
+			$next_revision     = $expected_revision + 1;
+			$claimed           = function_exists( 'wp_mem_record_compare_and_swap_revision' )
+				? wp_mem_record_compare_and_swap_revision( $record_id, $previous_revision, $next_revision )
+				: false;
+			if ( ! $claimed ) {
+				if ( function_exists( 'clean_post_cache' ) ) {
+					clean_post_cache( $record_id );
+				}
+				$latest_post   = get_post( $record_id );
+				$latest_record = $latest_post instanceof WP_Post
+					? wp_mem_databases_format_record( $latest_post, $db->ID, $schema, false )
+					: $prior_record;
+				$source_write_error = new WP_Error(
+					'wp_mem_revision_conflict',
+					__( 'This record was updated by someone else. Refreshing latest values.', 'wp-mem' ),
+					array(
+						'status' => 409,
+						'record' => $latest_record,
+					)
+				);
+			}
+		} else {
+			$next_revision = function_exists( 'wp_mem_record_increment_revision' )
+				? wp_mem_record_increment_revision( $record_id )
+				: false;
+			if ( false === $next_revision ) {
+				$source_write_error = new WP_Error(
+					'wp_mem_record_save_failed',
+					__( 'Could not update the record revision.', 'wp-mem' ),
+					array( 'status' => 500 )
+				);
+			} else {
+				$previous_revision = max( 1, (int) $next_revision - 1 );
+			}
 		}
-		if ( $title_empty_deleted ) {
-			wp_mem_databases_restore_post_meta( $record_id, '_wp_mem_title_is_empty', $had_title_is_empty, $old_title_is_empty, false );
-		}
-		if ( $post_written ) {
+
+		if ( null === $source_write_error && $needs_post ) {
+			// Preserve original post_author and post_date (#41, #48).
+			$post_update['post_author']   = (int) $post->post_author;
+			$post_update['post_date']     = $post->post_date;
+			$post_update['post_date_gmt'] = $post->post_date_gmt;
 			if ( function_exists( 'wp_mem_record_saved_hook_suppressed' ) ) {
 				wp_mem_record_saved_hook_suppressed( $record_id, true );
 			}
 			try {
-				wp_mem_databases_save_record_post( $old_post_snapshot, true );
+				$updated = wp_mem_databases_save_record_post( $post_update, true );
 			} finally {
 				if ( function_exists( 'wp_mem_record_saved_hook_suppressed' ) ) {
 					wp_mem_record_saved_hook_suppressed( $record_id, false );
 				}
 			}
-		}
-		if ( function_exists( 'wp_mem_record_compare_and_swap_revision' ) ) {
-			wp_mem_record_compare_and_swap_revision( $record_id, $next_revision, $previous_revision );
-		}
-		if ( function_exists( 'clean_post_cache' ) ) {
-			clean_post_cache( $record_id );
-		}
-	};
-
-	// Persist source post and fields BEFORE syncing reciprocal targets (#574).
-	if ( $needs_post ) {
-		// Preserve original post_author and post_date (#41, #48).
-		$post_update['post_author']   = (int) $post->post_author;
-		$post_update['post_date']     = $post->post_date;
-		$post_update['post_date_gmt'] = $post->post_date_gmt;
-		if ( function_exists( 'wp_mem_record_saved_hook_suppressed' ) ) {
-			wp_mem_record_saved_hook_suppressed( $record_id, true );
-		}
-		try {
-			$updated = wp_mem_databases_save_record_post( $post_update, true );
-		} finally {
-			if ( function_exists( 'wp_mem_record_saved_hook_suppressed' ) ) {
-				wp_mem_record_saved_hook_suppressed( $record_id, false );
+			if ( is_wp_error( $updated ) ) {
+				if ( function_exists( 'wp_mem_record_compare_and_swap_revision' ) ) {
+					wp_mem_record_compare_and_swap_revision( $record_id, $next_revision, $previous_revision );
+				}
+				if ( function_exists( 'clean_post_cache' ) ) {
+					clean_post_cache( $record_id );
+				}
+				$source_write_error = $updated;
+			} else {
+				$post_written = true;
+				if ( isset( $post_update['post_title'] ) && '' !== trim( (string) $post_update['post_title'] ) && $had_title_is_empty ) {
+					delete_post_meta( $record_id, '_wp_mem_title_is_empty' );
+					$title_empty_deleted = true;
+				}
 			}
 		}
-		if ( is_wp_error( $updated ) ) {
-			$rollback_source();
-			return $updated;
+
+		if ( null === $source_write_error ) {
+			if ( ! wp_mem_databases_write_post_meta( $record_id, '_wp_mem_fields', $next_fields, true ) ) {
+				// Roll back source post & revision conditionally inside the lock (CAS FIRST).
+				$can_restore = function_exists( 'wp_mem_record_compare_and_swap_revision' )
+					? wp_mem_record_compare_and_swap_revision( $record_id, $next_revision, $previous_revision )
+					: false;
+				if ( $can_restore ) {
+					if ( $title_empty_deleted ) {
+						wp_mem_databases_restore_post_meta( $record_id, '_wp_mem_title_is_empty', $had_title_is_empty, $old_title_is_empty, false );
+					}
+					if ( $post_written ) {
+						if ( function_exists( 'wp_mem_record_saved_hook_suppressed' ) ) {
+							wp_mem_record_saved_hook_suppressed( $record_id, true );
+						}
+						try {
+							wp_mem_databases_save_record_post( $old_post_snapshot, true );
+						} finally {
+							if ( function_exists( 'wp_mem_record_saved_hook_suppressed' ) ) {
+								wp_mem_record_saved_hook_suppressed( $record_id, false );
+							}
+						}
+					}
+				}
+				if ( function_exists( 'clean_post_cache' ) ) {
+					clean_post_cache( $record_id );
+				}
+				$source_write_error = new WP_Error(
+					'wp_mem_record_save_failed',
+					__( 'Could not save record fields.', 'wp-mem' ),
+					array( 'status' => 500 )
+				);
+			} else {
+				$fields_written = true;
+				update_post_meta( $record_id, '_wp_mem_last_editor', get_current_user_id() );
+				update_post_meta( $record_id, '_wp_mem_modified_at', current_time( 'mysql', true ) );
+			}
 		}
-		$post_written = true;
-		if ( isset( $post_update['post_title'] ) && '' !== trim( (string) $post_update['post_title'] ) && $had_title_is_empty ) {
-			delete_post_meta( $record_id, '_wp_mem_title_is_empty' );
-			$title_empty_deleted = true;
+	} finally {
+		if ( is_string( $source_lock ) && 'nolock' !== $source_lock && function_exists( 'wp_mem_record_release_lock' ) ) {
+			wp_mem_record_release_lock( $record_id, $source_lock );
 		}
 	}
 
-	if ( ! wp_mem_databases_write_post_meta( $record_id, '_wp_mem_fields', $next_fields, true ) ) {
-		$rollback_source();
-		return new WP_Error(
-			'wp_mem_record_save_failed',
-			__( 'Could not save record fields.', 'wp-mem' ),
-			array( 'status' => 500 )
-		);
+	if ( null !== $source_write_error ) {
+		return $source_write_error;
 	}
-	$fields_written = true;
 
-	$recip = wp_mem_databases_sync_reciprocal_relations( $record_id, $old_fields, $next_fields, $schema );
+	// Conditional source rollback when reciprocal sync fails: claims revision CAS FIRST
+	// under the source lock so a newer committed edit on source is NEVER overwritten.
+	$rollback_source = static function () use (
+		$record_id,
+		$post_written,
+		$fields_written,
+		$title_empty_deleted,
+		$old_post_snapshot,
+		$had_old_fields_meta,
+		$old_fields_raw,
+		$old_fields,
+		$next_fields,
+		$schema,
+		$had_title_is_empty,
+		$old_title_is_empty,
+		$had_last_editor,
+		$old_last_editor,
+		$had_modified_at,
+		$old_modified_at,
+		$next_revision,
+		$previous_revision
+	) {
+		$reverted = false;
+		$lock     = function_exists( 'wp_mem_record_acquire_lock' ) ? wp_mem_record_acquire_lock( $record_id ) : 'nolock';
+		if ( false !== $lock ) {
+			try {
+				$reverted = function_exists( 'wp_mem_record_compare_and_swap_revision' )
+					? wp_mem_record_compare_and_swap_revision( $record_id, $next_revision, $previous_revision )
+					: false;
+				if ( $reverted ) {
+					if ( $fields_written ) {
+						wp_mem_databases_restore_post_meta( $record_id, '_wp_mem_fields', $had_old_fields_meta, $old_fields_raw, true );
+						wp_mem_databases_restore_post_meta( $record_id, '_wp_mem_last_editor', $had_last_editor, $old_last_editor, false );
+						wp_mem_databases_restore_post_meta( $record_id, '_wp_mem_modified_at', $had_modified_at, $old_modified_at, false );
+					}
+					if ( $title_empty_deleted ) {
+						wp_mem_databases_restore_post_meta( $record_id, '_wp_mem_title_is_empty', $had_title_is_empty, $old_title_is_empty, false );
+					}
+					if ( $post_written ) {
+						if ( function_exists( 'wp_mem_record_saved_hook_suppressed' ) ) {
+							wp_mem_record_saved_hook_suppressed( $record_id, true );
+						}
+						try {
+							wp_mem_databases_save_record_post( $old_post_snapshot, true );
+						} finally {
+							if ( function_exists( 'wp_mem_record_saved_hook_suppressed' ) ) {
+								wp_mem_record_saved_hook_suppressed( $record_id, false );
+							}
+						}
+					}
+					if ( function_exists( 'clean_post_cache' ) ) {
+						clean_post_cache( $record_id );
+					}
+				}
+			} finally {
+				if ( is_string( $lock ) && 'nolock' !== $lock && function_exists( 'wp_mem_record_release_lock' ) ) {
+					wp_mem_record_release_lock( $record_id, $lock );
+				}
+			}
+		}
+
+		if ( $reverted || ! $fields_written ) {
+			return $reverted;
+		}
+
+		// A newer edit already committed on source while rollback was pending.
+		// Preserve all newer committed title, content, metadata, fields, and revision;
+		// only repair our own un-mirrored reciprocal relation links against live target state.
+		foreach ( $schema as $field ) {
+			if ( 'relation' !== ( $field['type'] ?? '' ) ) {
+				continue;
+			}
+			$fid           = (string) ( $field['id'] ?? '' );
+			$reciprocal_id = (string) ( $field['reciprocalFieldId'] ?? '' );
+			$target_db     = (int) ( $field['targetDb'] ?? 0 );
+			if ( '' === $fid || '' === $reciprocal_id || $target_db <= 0 ) {
+				continue;
+			}
+			$old_ids = wp_mem_databases_normalize_relation_id_list( $old_fields[ $fid ] ?? array() );
+			$new_ids = wp_mem_databases_normalize_relation_id_list( $next_fields[ $fid ] ?? array() );
+
+			foreach ( array_diff( $new_ids, $old_ids ) as $added_tid ) {
+				if ( function_exists( 'clean_post_cache' ) ) {
+					clean_post_cache( $added_tid );
+				}
+				$tfields  = get_post_meta( $added_tid, '_wp_mem_fields', true );
+				$t_links  = is_array( $tfields ) ? wp_mem_databases_normalize_relation_id_list( $tfields[ $reciprocal_id ] ?? array() ) : array();
+				if ( ! in_array( $record_id, $t_links, true ) ) {
+					wp_mem_databases_adjust_relation_link_cas( $record_id, $fid, $added_tid, false );
+				}
+			}
+
+			foreach ( array_diff( $old_ids, $new_ids ) as $removed_tid ) {
+				if ( function_exists( 'clean_post_cache' ) ) {
+					clean_post_cache( $removed_tid );
+				}
+				$tfields  = get_post_meta( $removed_tid, '_wp_mem_fields', true );
+				$t_links  = is_array( $tfields ) ? wp_mem_databases_normalize_relation_id_list( $tfields[ $reciprocal_id ] ?? array() ) : array();
+				if ( in_array( $record_id, $t_links, true ) ) {
+					wp_mem_databases_adjust_relation_link_cas( $record_id, $fid, $removed_tid, true );
+				}
+			}
+		}
+
+		return false;
+	};
+
+	$applied_targets = array();
+	$recip           = wp_mem_databases_sync_reciprocal_relations( $record_id, $old_fields, $next_fields, $schema, true, $applied_targets );
 	if ( is_wp_error( $recip ) ) {
 		$rollback_source();
+		wp_mem_databases_rollback_reciprocal_targets( $applied_targets, $record_id, true );
 		return $recip;
 	}
 
-	update_post_meta( $record_id, '_wp_mem_last_editor', get_current_user_id() );
-	update_post_meta( $record_id, '_wp_mem_modified_at', current_time( 'mysql', true ) );
 	if ( function_exists( 'clean_post_cache' ) ) {
 		clean_post_cache( $record_id );
 	}

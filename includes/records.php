@@ -272,6 +272,187 @@ function wp_mem_record_compare_and_swap_revision( $record_id, $expected_rev, $ne
 }
 
 /**
+ * Track per-record locks currently held by this PHP process so same-process
+ * hook re-entrancy never spins waiting for itself to release a lock.
+ *
+ * @param int       $record_id Record post ID.
+ * @param bool|null $held      True to mark held, false to unmark, null to query.
+ * @return bool
+ */
+function wp_mem_record_lock_held_locally( $record_id, $held = null ) {
+	static $local = array();
+
+	$id = (int) $record_id;
+	if ( $id <= 0 ) {
+		return false;
+	}
+	if ( true === $held ) {
+		$local[ $id ] = ( $local[ $id ] ?? 0 ) + 1;
+		return true;
+	}
+	if ( false === $held ) {
+		if ( ! empty( $local[ $id ] ) ) {
+			--$local[ $id ];
+			if ( $local[ $id ] <= 0 ) {
+				unset( $local[ $id ] );
+			}
+		}
+		return ! empty( $local[ $id ] );
+	}
+
+	return ! empty( $local[ $id ] );
+}
+
+/**
+ * Read a record write lock value directly from wp_options without stale cache.
+ *
+ * @param string $option_name Lock option name.
+ * @return string
+ */
+function wp_mem_record_read_lock_value( $option_name ) {
+	global $wpdb;
+
+	if ( is_object( $wpdb ) && ! empty( $wpdb->options ) && method_exists( $wpdb, 'prepare' ) && method_exists( $wpdb, 'get_var' ) ) {
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Fresh lock inspection for atomic record write serialization.
+		$raw = $wpdb->get_var(
+			$wpdb->prepare(
+				"SELECT option_value FROM {$wpdb->options} WHERE option_name = %s LIMIT 1",
+				$option_name
+			)
+		);
+		return is_string( $raw ) ? $raw : '';
+	}
+
+	return function_exists( 'get_option' ) ? (string) get_option( $option_name, '' ) : '';
+}
+
+/**
+ * Acquire a short-lived per-record write lock backed by wp_options UNIQUE(option_name).
+ *
+ * Keeps a single record's revision CAS and post/meta write (or conditional rollback)
+ * atomic with respect to concurrent REST/MCP writers in both MySQL and SQLite.
+ * Only one record lock is ever held at a time to avoid cross-record deadlocks.
+ *
+ * @param int $record_id Record post ID.
+ * @param int $ttl       Lease duration in seconds before a crashed writer's lock may be reclaimed.
+ * @return string|false Opaque lock token on success, or false if unavailable.
+ */
+function wp_mem_record_acquire_lock( $record_id, $ttl = 15 ) {
+	global $wpdb;
+
+	$id = (int) $record_id;
+	if ( $id <= 0 ) {
+		return false;
+	}
+
+	$use_db = is_object( $wpdb )
+		&& ! empty( $wpdb->options )
+		&& method_exists( $wpdb, 'prepare' )
+		&& method_exists( $wpdb, 'query' );
+
+	if ( ! $use_db ) {
+		wp_mem_record_lock_held_locally( $id, true );
+		return 'local:' . $id;
+	}
+
+	$option_name = 'wp_mem_rec_lock_' . $id;
+	$max_tries   = wp_mem_record_lock_held_locally( $id ) ? 1 : 20;
+
+	for ( $attempt = 0; $attempt < $max_tries; $attempt++ ) {
+		$now   = time();
+		$token = $now . ':' . bin2hex( random_bytes( 8 ) );
+
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Atomic UNIQUE(option_name) record write lock.
+		$inserted = $wpdb->query(
+			$wpdb->prepare(
+				"INSERT IGNORE INTO {$wpdb->options} ( option_name, option_value, autoload ) VALUES ( %s, %s, %s )",
+				$option_name,
+				$token,
+				'off'
+			)
+		);
+		if ( function_exists( 'wp_cache_delete' ) ) {
+			wp_cache_delete( $option_name, 'options' );
+			wp_cache_delete( 'notoptions', 'options' );
+		}
+		if ( 1 === (int) $inserted ) {
+			wp_mem_record_lock_held_locally( $id, true );
+			return $token;
+		}
+
+		// Reclaim an expired lock from a crashed worker via conditional UPDATE.
+		$existing = wp_mem_record_read_lock_value( $option_name );
+		if ( '' !== $existing ) {
+			$parts    = explode( ':', $existing, 2 );
+			$lock_ts  = (int) ( $parts[0] ?? 0 );
+			if ( $lock_ts > 0 && $lock_ts < $now - max( 1, (int) $ttl ) ) {
+				// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Conditional reclaim of expired record write lock.
+				$reclaimed = $wpdb->query(
+					$wpdb->prepare(
+						"UPDATE {$wpdb->options} SET option_value = %s WHERE option_name = %s AND option_value = %s",
+						$token,
+						$option_name,
+						$existing
+					)
+				);
+				if ( function_exists( 'wp_cache_delete' ) ) {
+					wp_cache_delete( $option_name, 'options' );
+					wp_cache_delete( 'notoptions', 'options' );
+				}
+				if ( 1 === (int) $reclaimed ) {
+					wp_mem_record_lock_held_locally( $id, true );
+					return $token;
+				}
+			}
+		}
+
+		if ( $attempt + 1 < $max_tries ) {
+			usleep( 10000 );
+		}
+	}
+
+	return false;
+}
+
+/**
+ * Release a per-record write lock only if this caller still owns the token.
+ *
+ * @param int    $record_id Record post ID.
+ * @param string $token     Token returned by wp_mem_record_acquire_lock().
+ * @return void
+ */
+function wp_mem_record_release_lock( $record_id, $token ) {
+	global $wpdb;
+
+	$id = (int) $record_id;
+	if ( $id <= 0 || ! is_string( $token ) || '' === $token ) {
+		return;
+	}
+
+	wp_mem_record_lock_held_locally( $id, false );
+
+	if ( str_starts_with( $token, 'local:' ) ) {
+		return;
+	}
+
+	$option_name = 'wp_mem_rec_lock_' . $id;
+	if ( is_object( $wpdb ) && ! empty( $wpdb->options ) && method_exists( $wpdb, 'prepare' ) && method_exists( $wpdb, 'query' ) ) {
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Conditional delete of owned record write lock.
+		$wpdb->query(
+			$wpdb->prepare(
+				"DELETE FROM {$wpdb->options} WHERE option_name = %s AND option_value = %s",
+				$option_name,
+				$token
+			)
+		);
+		if ( function_exists( 'wp_cache_delete' ) ) {
+			wp_cache_delete( $option_name, 'options' );
+			wp_cache_delete( 'notoptions', 'options' );
+		}
+	}
+}
+
+/**
  * Atomically increment a record's monotonic revision using compare-and-swap retries.
  *
  * @param int $record_id Record post ID.
