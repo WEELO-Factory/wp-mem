@@ -23,6 +23,7 @@ const FIXTURES = [
 	{ url: 'https://my_host.example.com', expected: true },
 	{ url: 'https://example.com.', expected: true },
 	{ url: 'https://exämple.com', expected: true },
+	{ url: 'https://İstanbul.com', expected: true },
 	{ url: 'https://xn--exmple-cua.com', expected: true },
 	{ url: 'mailto:editor@example.com', expected: true },
 	{ url: 'tel:+15551212', allowTel: false, expected: false },

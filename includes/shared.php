@@ -488,11 +488,6 @@ if ( ! function_exists( 'wp_mem_is_valid_url_host' ) ) {
 	 */
 	function wp_mem_is_valid_url_host( $host ): bool {
 		$host = trim( (string) $host );
-		if ( function_exists( 'mb_strtolower' ) ) {
-			$host = mb_strtolower( $host, 'UTF-8' );
-		} else {
-			$host = strtolower( $host );
-		}
 		if ( '' === $host || str_contains( $host, '\\' ) || str_contains( $host, ' ' ) ) {
 			return false;
 		}
@@ -522,7 +517,7 @@ if ( ! function_exists( 'wp_mem_is_valid_url_host' ) ) {
 
 		$labels = explode( '.', $host );
 		foreach ( $labels as $label ) {
-			$length = function_exists( 'mb_strlen' ) ? mb_strlen( $label, 'UTF-8' ) : strlen( $label );
+			$length = strlen( $label );
 			if ( $length < 1 || $length > 63 ) {
 				return false;
 			}
