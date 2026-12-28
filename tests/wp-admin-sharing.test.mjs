@@ -1352,7 +1352,7 @@ test('#61 PHP structured live block engine preserves formatting, list items, che
     assert.equal(data.inlineImgHtml, '<p>Inline <img src="badge.png" alt=""/> image</p>');
 });
 
-test('#63 PHP comment toggles suspend only post-field KSES during sanitization, restore filters before hooks and on failure, and enforce permissions (#579)', () => {
+test('#63 PHP comment toggles keep KSES registered, scope preservation to the target update across nested saves, and enforce permissions (#579)', () => {
     const permissionsPhp = fileURLToPath(new URL('../includes/permissions.php', import.meta.url));
     const resharingPhp = fileURLToPath(new URL('../includes/resharing.php', import.meta.url));
     const sharingPhp = fileURLToPath(new URL('../includes/sharing.php', import.meta.url));
@@ -1451,11 +1451,12 @@ test('#63 PHP comment toggles suspend only post-field KSES during sanitization, 
                     }
                 }
             }
+            function wp_slash($v) { return is_string($v) ? addslashes($v) : $v; }
+            function wp_unslash($v) { return is_string($v) ? stripslashes($v) : $v; }
 
-            $GLOBALS['__kses_calls'] = array();
-            function wp_filter_kses($v) { $GLOBALS['__kses_calls'][] = 'wp_filter_kses'; return strip_tags((string)$v); }
-            function wp_filter_post_kses($v) { $GLOBALS['__kses_calls'][] = 'wp_filter_post_kses'; return strip_tags((string)$v); }
-            function wp_filter_global_styles_post($v) { $GLOBALS['__kses_calls'][] = 'wp_filter_global_styles_post'; return $v; }
+            function wp_filter_kses($v) { return addslashes(strip_tags(stripslashes((string)$v))); }
+            function wp_filter_post_kses($v) { return addslashes(strip_tags(stripslashes((string)$v), '<p>')); }
+            function wp_filter_global_styles_post($v) { return $v; }
             function install_kses_filters(): void {
                 add_filter('title_save_pre', 'wp_filter_kses', 10);
                 add_filter('pre_comment_content', 'wp_filter_kses', 10);
@@ -1465,20 +1466,7 @@ test('#63 PHP comment toggles suspend only post-field KSES during sanitization, 
                 add_filter('excerpt_save_pre', 'wp_filter_post_kses', 10);
                 add_filter('content_filtered_save_pre', 'wp_filter_post_kses', 10);
             }
-            function clear_kses_filters(): void {
-                foreach (array(
-                    array('title_save_pre', 'wp_filter_kses', 10),
-                    array('pre_comment_content', 'wp_filter_kses', 10),
-                    array('content_save_pre', 'wp_filter_global_styles_post', 9),
-                    array('content_filtered_save_pre', 'wp_filter_global_styles_post', 9),
-                    array('content_save_pre', 'wp_filter_post_kses', 10),
-                    array('excerpt_save_pre', 'wp_filter_post_kses', 10),
-                    array('content_filtered_save_pre', 'wp_filter_post_kses', 10),
-                ) as $f) {
-                    remove_filter($f[0], $f[1], $f[2]);
-                }
-            }
-            function snapshot_kses_priorities(): array {
+            function snapshot_kses_and_temp_hooks(): array {
                 return array(
                     'title' => has_filter('title_save_pre', 'wp_filter_kses'),
                     'comment' => has_filter('pre_comment_content', 'wp_filter_kses'),
@@ -1487,7 +1475,8 @@ test('#63 PHP comment toggles suspend only post-field KSES during sanitization, 
                     'excerpt' => has_filter('excerpt_save_pre', 'wp_filter_post_kses'),
                     'filtered_gs' => has_filter('content_filtered_save_pre', 'wp_filter_global_styles_post'),
                     'filtered' => has_filter('content_filtered_save_pre', 'wp_filter_post_kses'),
-                    'post_data_hooks' => count($GLOBALS['__hooks']['wp_insert_post_data'][PHP_INT_MIN] ?? array()),
+                    'temp_data_hooks' => count($GLOBALS['__hooks']['wp_insert_post_data'][PHP_INT_MIN] ?? array()),
+                    'temp_empty_hooks' => count($GLOBALS['__hooks']['wp_insert_post_empty_content'][10] ?? array()),
                 );
             }
 
@@ -1503,8 +1492,19 @@ test('#63 PHP comment toggles suspend only post-field KSES during sanitization, 
             function wp_is_post_revision($id): bool { return false; }
 
             $GLOBALS['__posts'] = array(
-                101 => new WP_Post(array('ID' => 101, 'post_type' => 'page', 'post_author' => 1, 'comment_status' => 'closed')),
+                101 => new WP_Post(array(
+                    'ID' => 101, 'post_type' => 'page', 'post_author' => 1, 'comment_status' => 'closed',
+                    'post_content' => '<!-- wp:html --><iframe src="https://example.test/embed"></iframe><!-- /wp:html --><!-- wp:paragraph {"note":"a\\\\b"} --><p>O\\'Reilly</p><!-- /wp:paragraph -->',
+                )),
                 102 => new WP_Post(array('ID' => 102, 'post_type' => 'post', 'post_author' => 2, 'comment_status' => 'closed')),
+                103 => new WP_Post(array(
+                    'ID' => 103, 'post_type' => 'page', 'post_author' => 1, 'comment_status' => 'closed',
+                    'post_title' => '', 'post_excerpt' => '', 'post_content' => '<iframe src="https://example.test/only"></iframe>',
+                )),
+                104 => new WP_Post(array(
+                    'ID' => 104, 'post_type' => 'page', 'post_author' => 1, 'comment_status' => 'closed',
+                    'post_title' => 'Unrelated Page', 'post_content' => '<p>Initial</p>',
+                )),
             );
             $GLOBALS['__users'] = array(
                 1 => new WP_User(1, 'Admin', 'admin@example.test'),
@@ -1516,6 +1516,8 @@ test('#63 PHP comment toggles suspend only post-field KSES during sanitization, 
             $GLOBALS['__current_user'] = 1;
             $GLOBALS['__update_calls'] = 0;
             $GLOBALS['__throw_next_update'] = false;
+            $GLOBALS['__kses_observed_always_on'] = true;
+            $GLOBALS['__fired_hooks'] = array();
 
             function get_post($id) { return $GLOBALS['__posts'][(int)$id] ?? null; }
             function get_userdata($id) { return $GLOBALS['__users'][(int)$id] ?? false; }
@@ -1537,10 +1539,6 @@ test('#63 PHP comment toggles suspend only post-field KSES during sanitization, 
                 return isset($GLOBALS['__users'][$uid]);
             }
 
-            $GLOBALS['__comment_kses_during_sanitize'] = null;
-            $GLOBALS['__kses_during_save_post'] = null;
-            $GLOBALS['__fired_hooks'] = array();
-
             function wp_update_post(array $args, $wp_error = false) {
                 $GLOBALS['__update_calls']++;
                 if ($GLOBALS['__throw_next_update']) {
@@ -1551,18 +1549,41 @@ test('#63 PHP comment toggles suspend only post-field KSES during sanitization, 
                 if (!isset($GLOBALS['__posts'][$id])) {
                     return $wp_error ? new WP_Error('invalid_post', 'Invalid post ID.') : 0;
                 }
+                // Verify KSES remained registered before sanitize_post runs.
+                if (false === has_filter('content_save_pre', 'wp_filter_post_kses') || false === has_filter('title_save_pre', 'wp_filter_kses')) {
+                    $GLOBALS['__kses_observed_always_on'] = false;
+                }
                 $post = $GLOBALS['__posts'][$id];
                 $before = clone $post;
-                $GLOBALS['__comment_kses_during_sanitize'] = has_filter('pre_comment_content', 'wp_filter_kses');
+                $merged = array_merge(array(
+                    'ID' => $post->ID,
+                    'post_title' => wp_slash($post->post_title),
+                    'post_content' => wp_slash($post->post_content),
+                    'post_excerpt' => wp_slash($post->post_excerpt),
+                    'post_content_filtered' => wp_slash($post->post_content_filtered),
+                    'comment_status' => $post->comment_status,
+                ), $args);
+                $unsanitized_postarr = $merged;
+                $postarr = $merged;
+                $postarr['post_title'] = apply_filters('title_save_pre', $postarr['post_title']);
+                $postarr['post_content'] = apply_filters('content_save_pre', $postarr['post_content']);
+                $postarr['post_excerpt'] = apply_filters('excerpt_save_pre', $postarr['post_excerpt']);
+                $postarr['post_content_filtered'] = apply_filters('content_filtered_save_pre', $postarr['post_content_filtered']);
+
+                $maybe_empty = !$postarr['post_title'] && !$postarr['post_content'] && !$postarr['post_excerpt'];
+                if (apply_filters('wp_insert_post_empty_content', $maybe_empty, $postarr)) {
+                    return $wp_error ? new WP_Error('empty_content', 'Content, title, and excerpt are empty.') : 0;
+                }
+
                 $data = array(
-                    'post_title' => apply_filters('title_save_pre', $post->post_title),
-                    'post_content' => apply_filters('content_save_pre', $post->post_content),
-                    'post_excerpt' => apply_filters('excerpt_save_pre', $post->post_excerpt),
-                    'post_content_filtered' => apply_filters('content_filtered_save_pre', $post->post_content_filtered),
-                    'comment_status' => $args['comment_status'] ?? $post->comment_status,
+                    'post_title' => $postarr['post_title'],
+                    'post_content' => $postarr['post_content'],
+                    'post_excerpt' => $postarr['post_excerpt'],
+                    'post_content_filtered' => $postarr['post_content_filtered'],
+                    'comment_status' => $postarr['comment_status'],
                 );
-                $data = apply_filters('wp_insert_post_data', $data, $args);
-                foreach ($data as $k => $v) $post->$k = $v;
+                $data = apply_filters('wp_insert_post_data', $data, $postarr, $unsanitized_postarr, true);
+                foreach ($data as $k => $v) $post->$k = wp_unslash($v);
                 do_action('post_updated', $id, $post, $before);
                 do_action('save_post_' . $post->post_type, $id, $post, true);
                 do_action('save_post', $id, $post, true);
@@ -1574,43 +1595,64 @@ test('#63 PHP comment toggles suspend only post-field KSES during sanitization, 
             require $argv[3];
 
             add_action('post_updated', static function ($id) { $GLOBALS['__fired_hooks'][] = 'post_updated:' . $id; });
-            add_action('save_post', static function ($id) {
-                $GLOBALS['__fired_hooks'][] = 'save_post:' . $id;
-                $GLOBALS['__kses_during_save_post'] = snapshot_kses_priorities();
-            });
+            add_action('save_post', static function ($id) { $GLOBALS['__fired_hooks'][] = 'save_post:' . $id; });
 
             wp_mem_sharing_save_grants(101, array(
                 array('id' => 'grt_ed', 'page_id' => 101, 'user_id' => 3, 'email' => 'scoped@example.test', 'level' => 'edit', 'source' => 'direct', 'granted_by' => 1, 'granted_at' => time(), 'expires_at' => 0, 'revoked_at' => 0),
                 array('id' => 'grt_rd', 'page_id' => 101, 'user_id' => 4, 'email' => 'reader@example.test', 'level' => 'view', 'source' => 'direct', 'granted_by' => 1, 'granted_at' => time(), 'expires_at' => 0, 'revoked_at' => 0),
             ));
+            wp_mem_sharing_save_grants(103, array(
+                array('id' => 'grt_ed3', 'page_id' => 103, 'user_id' => 3, 'email' => 'scoped@example.test', 'level' => 'edit', 'source' => 'direct', 'granted_by' => 1, 'granted_at' => time(), 'expires_at' => 0, 'revoked_at' => 0),
+            ));
+
+            install_kses_filters();
 
             // 1. Reader without edit grant is denied 403 without invoking wp_update_post.
-            install_kses_filters();
             $GLOBALS['__current_user'] = 4;
             $denied = wp_mem_sharing_rest_discussion_settings(new WP_REST_Request(array('id' => 101, 'commentsOpen' => true)));
             $deniedUpdates = $GLOBALS['__update_calls'];
 
-            // 2. Scoped editor toggles comments open: preserves content/title/excerpt/filtered, keeps pre_comment_content active, restores post KSES before save_post.
+            // 2. Nested unrelated post save during wp_insert_post_empty_content still runs KSES
+            //    and does not consume or disrupt preservation of target page 101.
+            $nestedRan = false;
+            $nestedHook = static function ($maybe_empty, $postarr) use (&$nestedRan) {
+                if (!$nestedRan && (int)($postarr['ID'] ?? 0) === 101) {
+                    $nestedRan = true;
+                    wp_update_post(array(
+                        'ID' => 104,
+                        'post_content' => wp_slash('<iframe src="https://example.test/nested-strip"></iframe><p>Nested safe</p>'),
+                    ), true);
+                }
+                return $maybe_empty;
+            };
+            add_filter('wp_insert_post_empty_content', $nestedHook, 5, 2);
+
             $before101 = clone $GLOBALS['__posts'][101];
             $GLOBALS['__current_user'] = 3;
             $opened = wp_mem_sharing_rest_discussion_settings(new WP_REST_Request(array('id' => 101, 'commentsOpen' => true)));
-            $afterOpen101 = clone $GLOBALS['__posts'][101];
-            $ksesDuringSavePost = $GLOBALS['__kses_during_save_post'];
-            $ksesAfterOpen = snapshot_kses_priorities();
-            $commentKsesDuringSanitize = $GLOBALS['__comment_kses_during_sanitize'];
+            remove_filter('wp_insert_post_empty_content', $nestedHook, 5);
 
-            // 3. Author (non-unfiltered_html owner of post 102) enables comments while sharing.
+            $afterOpen101 = clone $GLOBALS['__posts'][101];
+            $unrelated104After = $GLOBALS['__posts'][104]->post_content;
+            $stateAfterOpen = snapshot_kses_and_temp_hooks();
+
+            // 3. Untitled page whose stored content is pure KSES-stripped markup does not fail empty_content.
+            $before103 = clone $GLOBALS['__posts'][103];
+            $opened103 = wp_mem_sharing_rest_discussion_settings(new WP_REST_Request(array('id' => 103, 'commentsOpen' => true)));
+            $afterOpen103 = clone $GLOBALS['__posts'][103];
+
+            // 4. Author (non-unfiltered_html owner of post 102) enables comments while sharing.
             $before102 = clone $GLOBALS['__posts'][102];
             $GLOBALS['__current_user'] = 2;
             $shareEnabled = wp_mem_sharing_enforce_comment_setting(102, 'comment', 2, true);
             $afterShare102 = clone $GLOBALS['__posts'][102];
-            $ksesAfterShare = snapshot_kses_priorities();
+            $stateAfterShare = snapshot_kses_and_temp_hooks();
 
-            // 4. Error return before wp_insert_post_data still restores KSES cleanly.
+            // 5. Missing post returns WP_Error and cleans up temporary hooks.
             $missingErr = wp_mem_sharing_update_comment_status(999, true);
-            $ksesAfterMissing = snapshot_kses_priorities();
+            $stateAfterMissing = snapshot_kses_and_temp_hooks();
 
-            // 5. Exception inside wp_update_post still restores KSES cleanly.
+            // 6. Exception inside wp_update_post cleans up temporary hooks.
             $GLOBALS['__throw_next_update'] = true;
             $caught = '';
             try {
@@ -1618,38 +1660,32 @@ test('#63 PHP comment toggles suspend only post-field KSES during sanitization, 
             } catch (RuntimeException $e) {
                 $caught = $e->getMessage();
             }
-            $ksesAfterThrow = snapshot_kses_priorities();
-
-            // 6. Admin with no KSES filters active never gets KSES filters added.
-            clear_kses_filters();
-            $GLOBALS['__current_user'] = 1;
-            $adminClosed = wp_mem_sharing_rest_discussion_settings(new WP_REST_Request(array('id' => 101, 'commentsOpen' => false)));
-            $ksesAfterAdmin = snapshot_kses_priorities();
+            $stateAfterThrow = snapshot_kses_and_temp_hooks();
 
             echo json_encode(array(
                 'deniedCode' => is_wp_error($denied) ? $denied->get_error_code() : '',
                 'deniedStatus' => is_wp_error($denied) ? ($denied->get_error_data()['status'] ?? 0) : 0,
                 'deniedUpdates' => $deniedUpdates,
+                'ksesAlwaysOn' => $GLOBALS['__kses_observed_always_on'],
+                'nestedRan' => $nestedRan,
+                'unrelated104After' => $unrelated104After,
                 'opened' => $opened,
-                'ksesCalls' => $GLOBALS['__kses_calls'],
                 'page101Preserved' => $before101->post_content === $afterOpen101->post_content
                     && $before101->post_title === $afterOpen101->post_title
                     && $before101->post_excerpt === $afterOpen101->post_excerpt
                     && $before101->post_content_filtered === $afterOpen101->post_content_filtered,
-                'commentKsesDuringSanitize' => $commentKsesDuringSanitize,
-                'ksesDuringSavePost' => $ksesDuringSavePost,
-                'ksesAfterOpen' => $ksesAfterOpen,
+                'stateAfterOpen' => $stateAfterOpen,
+                'opened103' => $opened103,
+                'page103Preserved' => $before103->post_content === $afterOpen103->post_content && 'open' === $afterOpen103->comment_status,
                 'shareEnabled' => true === $shareEnabled,
                 'post102Open' => 'open' === $afterShare102->comment_status,
                 'post102Preserved' => $before102->post_content === $afterShare102->post_content
                     && $before102->post_title === $afterShare102->post_title,
-                'ksesAfterShare' => $ksesAfterShare,
+                'stateAfterShare' => $stateAfterShare,
                 'missingErrCode' => is_wp_error($missingErr) ? $missingErr->get_error_code() : '',
-                'ksesAfterMissing' => $ksesAfterMissing,
+                'stateAfterMissing' => $stateAfterMissing,
                 'caught' => $caught,
-                'ksesAfterThrow' => $ksesAfterThrow,
-                'adminClosed' => $adminClosed,
-                'ksesAfterAdmin' => $ksesAfterAdmin,
+                'stateAfterThrow' => $stateAfterThrow,
                 'firedHooks' => $GLOBALS['__fired_hooks'],
             ));
             `,
@@ -1661,7 +1697,7 @@ test('#63 PHP comment toggles suspend only post-field KSES during sanitization, 
     );
 
     const r = JSON.parse(out);
-    const fullKses = {
+    const cleanState = {
         title: 10,
         comment: 10,
         content_gs: 9,
@@ -1669,50 +1705,43 @@ test('#63 PHP comment toggles suspend only post-field KSES during sanitization, 
         excerpt: 10,
         filtered_gs: 9,
         filtered: 10,
-        post_data_hooks: 0,
-    };
-    const noKses = {
-        title: false,
-        comment: false,
-        content_gs: false,
-        content: false,
-        excerpt: false,
-        filtered_gs: false,
-        filtered: false,
-        post_data_hooks: 0,
+        temp_data_hooks: 0,
+        temp_empty_hooks: 0,
     };
 
     assert.equal(r.deniedCode, 'wp_mem_forbidden');
     assert.equal(r.deniedStatus, 403);
     assert.equal(r.deniedUpdates, 0);
 
+    assert.equal(r.ksesAlwaysOn, true);
+    assert.equal(r.nestedRan, true);
+    assert.equal(r.unrelated104After, '<p>Nested safe</p>');
     assert.deepEqual(r.opened, { commentsOpen: true });
-    assert.deepEqual(r.ksesCalls, []);
     assert.equal(r.page101Preserved, true);
-    assert.equal(r.commentKsesDuringSanitize, 10);
-    assert.deepEqual(r.ksesDuringSavePost, fullKses);
-    assert.deepEqual(r.ksesAfterOpen, fullKses);
+    assert.deepEqual(r.stateAfterOpen, cleanState);
+
+    assert.deepEqual(r.opened103, { commentsOpen: true });
+    assert.equal(r.page103Preserved, true);
 
     assert.equal(r.shareEnabled, true);
     assert.equal(r.post102Open, true);
     assert.equal(r.post102Preserved, true);
-    assert.deepEqual(r.ksesAfterShare, fullKses);
+    assert.deepEqual(r.stateAfterShare, cleanState);
 
     assert.equal(r.missingErrCode, 'invalid_post');
-    assert.deepEqual(r.ksesAfterMissing, fullKses);
+    assert.deepEqual(r.stateAfterMissing, cleanState);
 
     assert.equal(r.caught, 'simulated update failure');
-    assert.deepEqual(r.ksesAfterThrow, fullKses);
-
-    assert.deepEqual(r.adminClosed, { commentsOpen: false });
-    assert.deepEqual(r.ksesAfterAdmin, noKses);
+    assert.deepEqual(r.stateAfterThrow, cleanState);
 
     assert.deepEqual(r.firedHooks, [
+        'post_updated:104',
+        'save_post:104',
         'post_updated:101',
         'save_post:101',
+        'post_updated:103',
+        'save_post:103',
         'post_updated:102',
         'save_post:102',
-        'post_updated:101',
-        'save_post:101',
     ]);
 });

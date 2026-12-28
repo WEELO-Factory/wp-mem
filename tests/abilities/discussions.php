@@ -240,18 +240,42 @@ mcp_assert( str_contains( $page_579_content_before, '<iframe src="https://exampl
 mcp_assert( ! user_can( 3, 'unfiltered_html' ), '#579 subscriber lacks unfiltered_html.' );
 
 // Scoped editor (subscriber with page-scoped edit grant) toggles comments open and closed.
-$edit_grant_579 = $grant_page_access( $kses_page_579, 3, 'edit' );
-$hooks_579      = array();
-$kses_in_hook   = null;
+// Also trigger an unrelated nested post save inside wp_insert_post_empty_content to confirm
+// KSES stays registered throughout and only the target status-only write preserves stored HTML.
+$edit_grant_579         = $grant_page_access( $kses_page_579, 3, 'edit' );
+$hooks_579              = array();
+$kses_in_empty_hook     = null;
+$kses_in_save_hook      = null;
+$nested_unrelated_id    = 0;
+$nested_save_triggered  = false;
+$on_empty_nested_579    = static function ( $maybe_empty, $postarr ) use ( $kses_page_579, &$kses_in_empty_hook, &$nested_unrelated_id, &$nested_save_triggered ) {
+	if ( ! $nested_save_triggered && (int) ( $postarr['ID'] ?? 0 ) === $kses_page_579 ) {
+		$nested_save_triggered = true;
+		$kses_in_empty_hook    = ( false !== has_filter( 'content_save_pre', 'wp_filter_post_kses' ) );
+		$nested_unrelated_id   = (int) wp_insert_post(
+			wp_slash(
+				array(
+					'post_type'    => 'page',
+					'post_title'   => 'Nested Unrelated Save 579',
+					'post_content' => '<iframe src="https://example.test/nested-strip"></iframe><p>Nested safe text</p>',
+					'post_status'  => 'draft',
+					'post_author'  => 3,
+				)
+			),
+			true
+		);
+	}
+	return $maybe_empty;
+};
 $on_updated_579 = static function ( $post_id ) use ( $kses_page_579, &$hooks_579 ) {
 	if ( (int) $post_id === $kses_page_579 ) {
 		$hooks_579[] = 'post_updated';
 	}
 };
-$on_save_579 = static function ( $post_id ) use ( $kses_page_579, &$hooks_579, &$kses_in_hook ) {
+$on_save_579 = static function ( $post_id ) use ( $kses_page_579, &$hooks_579, &$kses_in_save_hook ) {
 	if ( (int) $post_id === $kses_page_579 ) {
-		$hooks_579[]  = 'save_post_page';
-		$kses_in_hook = ( false !== has_filter( 'content_save_pre', 'wp_filter_post_kses' ) );
+		$hooks_579[]       = 'save_post_page';
+		$kses_in_save_hook = ( false !== has_filter( 'content_save_pre', 'wp_filter_post_kses' ) );
 	}
 };
 $on_after_579 = static function ( $post_id ) use ( $kses_page_579, &$hooks_579 ) {
@@ -259,6 +283,7 @@ $on_after_579 = static function ( $post_id ) use ( $kses_page_579, &$hooks_579 )
 		$hooks_579[] = 'wp_after_insert_post';
 	}
 };
+add_filter( 'wp_insert_post_empty_content', $on_empty_nested_579, 5, 2 );
 add_action( 'post_updated', $on_updated_579 );
 add_action( 'save_post_page', $on_save_579 );
 add_action( 'wp_after_insert_post', $on_after_579 );
@@ -271,13 +296,40 @@ try {
 	mcp_assert( $page_579_content_before === (string) $after_open_579->post_content, '#579 opening comments preserves stored block HTML verbatim.' );
 	mcp_assert( $page_579_excerpt_before === (string) $after_open_579->post_excerpt, '#579 opening comments preserves stored excerpt verbatim.' );
 	mcp_assert( array( 'post_updated', 'save_post_page', 'wp_after_insert_post' ) === $hooks_579, '#579 native WordPress post-update hooks fire.' );
-	mcp_assert( true === $kses_in_hook, '#579 KSES filters are restored before save_post hooks run.' );
+	mcp_assert( true === $nested_save_triggered && $nested_unrelated_id > 0, '#579 nested unrelated save executed during wp_insert_post_empty_content.' );
+	mcp_assert( true === $kses_in_empty_hook, '#579 KSES filters remain registered during wp_insert_post_empty_content.' );
+	mcp_assert( ! str_contains( (string) get_post( $nested_unrelated_id )->post_content, '<iframe' ) && str_contains( (string) get_post( $nested_unrelated_id )->post_content, '<p>Nested safe text</p>' ), '#579 unrelated nested save still goes through normal KSES sanitization.' );
+	mcp_assert( true === $kses_in_save_hook, '#579 KSES filters remain registered when save_post hooks run.' );
 	mcp_assert( false !== has_filter( 'content_save_pre', 'wp_filter_post_kses' ), '#579 KSES content filter remains active after toggling.' );
 
 	$closed_579 = mcp_call( 'set-discussion-settings', array( 'pageId' => $kses_page_579, 'commentsOpen' => false ) );
 	mcp_assert( false === ( $closed_579['commentsOpen'] ?? true ), '#579 scoped editor closes comments.' );
 	clean_post_cache( $kses_page_579 );
 	mcp_assert( $page_579_content_before === (string) get_post( $kses_page_579 )->post_content, '#579 closing comments preserves stored block HTML verbatim.' );
+
+	// Untitled page whose stored content is pure KSES-stripped markup still toggles without empty_content error.
+	wp_set_current_user( 1 );
+	$untitled_frame_579 = wp_insert_post(
+		wp_slash(
+			array(
+				'post_type'      => 'page',
+				'post_title'     => '',
+				'post_content'   => '<iframe src="https://example.test/untitled-frame" title="Untitled"></iframe>',
+				'post_excerpt'   => '',
+				'post_status'    => 'private',
+				'post_author'    => 1,
+				'comment_status' => 'closed',
+			)
+		),
+		true
+	);
+	mcp_assert( is_int( $untitled_frame_579 ) && $untitled_frame_579 > 0, '#579 created untitled pure-iframe fixture.' );
+	$untitled_before_579 = (string) get_post( $untitled_frame_579 )->post_content;
+	$grant_page_access( $untitled_frame_579, 3, 'edit' );
+	wp_set_current_user( 3 );
+	$untitled_opened_579 = mcp_call( 'set-discussion-settings', array( 'pageId' => $untitled_frame_579, 'commentsOpen' => true ) );
+	clean_post_cache( $untitled_frame_579 );
+	mcp_assert( true === ( $untitled_opened_579['commentsOpen'] ?? false ) && $untitled_before_579 === (string) get_post( $untitled_frame_579 )->post_content, '#579 untitled pure-iframe page toggles comments without empty_content failure.' );
 
 	// Subsequent ordinary content update by the same non-unfiltered_html user still goes through KSES.
 	$probe_post_579 = wp_insert_post(
@@ -295,6 +347,7 @@ try {
 	mcp_assert( is_int( $probe_post_579 ) && $probe_post_579 > 0, '#579 created KSES restoration probe.' );
 	mcp_assert( ! str_contains( (string) get_post( $probe_post_579 )->post_content, '<iframe' ), '#579 KSES still filters subsequent non-toggle writes.' );
 } finally {
+	remove_filter( 'wp_insert_post_empty_content', $on_empty_nested_579, 5 );
 	remove_action( 'post_updated', $on_updated_579 );
 	remove_action( 'save_post_page', $on_save_579 );
 	remove_action( 'wp_after_insert_post', $on_after_579 );

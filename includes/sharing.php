@@ -690,15 +690,15 @@ function wp_mem_sharing_parse_enable_comments( WP_REST_Request $request ) {
 }
 
 /**
- * Update only a document's WordPress comment_status without re-running KSES
- * over untouched post content, title, or excerpt (#579).
+ * Update only a document's WordPress comment_status without refiltering its
+ * untouched stored content, title, or excerpt through KSES (#579).
  *
- * Keeps native wp_update_post() hooks and cache invalidation intact while
- * preventing users without unfiltered_html (such as authors or page-scoped
- * editors) from having stored block HTML rewritten when toggling discussion
- * settings or enabling comments while sharing. Post-field KSES filters are
- * restored immediately after sanitize_post(..., 'db') via wp_insert_post_data
- * (and always in finally) so downstream save hooks run with normal filters.
+ * Keeps all WordPress KSES filters registered throughout the request so any
+ * unrelated or nested post saves still run normal sanitization. Preserves the
+ * already-stored fields solely for this exact status-only wp_update_post()
+ * operation via temporary hooks keyed to this call's post ID and per-operation
+ * token, keeping native WordPress update hooks, cache invalidation, and error
+ * handling intact.
  *
  * @param int  $post_id Document post ID.
  * @param bool $open    True to open comments, false to close them.
@@ -707,65 +707,75 @@ function wp_mem_sharing_parse_enable_comments( WP_REST_Request $request ) {
 function wp_mem_sharing_update_comment_status( $post_id, $open ) {
 	$post_id = absint( $post_id );
 	$status  = $open ? 'open' : 'closed';
+	$before  = function_exists( 'get_post' ) ? get_post( $post_id ) : null;
 
-	$post_kses_filters = array(
-		array( 'title_save_pre', 'wp_filter_kses' ),
-		array( 'content_save_pre', 'wp_filter_global_styles_post' ),
-		array( 'content_save_pre', 'wp_filter_post_kses' ),
-		array( 'excerpt_save_pre', 'wp_filter_post_kses' ),
-		array( 'content_filtered_save_pre', 'wp_filter_global_styles_post' ),
-		array( 'content_filtered_save_pre', 'wp_filter_post_kses' ),
+	$update_args = array(
+		'ID'             => $post_id,
+		'comment_status' => $status,
 	);
 
-	$suspended = array();
-	if ( function_exists( 'has_filter' ) && function_exists( 'remove_filter' ) && function_exists( 'add_filter' ) ) {
-		foreach ( $post_kses_filters as $entry ) {
-			list( $hook, $callback ) = $entry;
-			while ( false !== ( $priority = has_filter( $hook, $callback ) ) ) {
-				if ( ! remove_filter( $hook, $callback, $priority ) ) {
-					break;
-				}
-				$suspended[] = array( $hook, $callback, $priority );
-			}
-		}
+	if ( ! ( $before instanceof WP_Post ) || ! function_exists( 'add_filter' ) || ! function_exists( 'remove_filter' ) ) {
+		return wp_update_post( $update_args, true );
 	}
 
-	$restore_kses = static function () use ( &$suspended ) {
-		foreach ( $suspended as $entry ) {
-			add_filter( $entry[0], $entry[1], $entry[2] );
-		}
-		$suspended = array();
+	$token                                           = wp_mem_sharing_generate_token( 16 );
+	$update_args['_wp_mem_comment_status_only_token'] = $token;
+	$slash                                           = static function ( $value ) {
+		return function_exists( 'wp_slash' ) ? wp_slash( (string) $value ) : (string) $value;
+	};
+	$preserved_fields                                = array(
+		'post_title'            => $slash( $before->post_title ?? '' ),
+		'post_content'          => $slash( $before->post_content ?? '' ),
+		'post_excerpt'          => $slash( $before->post_excerpt ?? '' ),
+		'post_content_filtered' => $slash( $before->post_content_filtered ?? '' ),
+	);
+	$stored_non_empty                                = '' !== (string) ( $before->post_title ?? '' )
+		|| '' !== (string) ( $before->post_content ?? '' )
+		|| '' !== (string) ( $before->post_excerpt ?? '' );
+
+	$matches_operation = static function ( $postarr ) use ( $post_id, $token ) {
+		return is_array( $postarr )
+			&& (int) ( $postarr['ID'] ?? 0 ) === $post_id
+			&& isset( $postarr['_wp_mem_comment_status_only_token'] )
+			&& is_string( $postarr['_wp_mem_comment_status_only_token'] )
+			&& hash_equals( $token, $postarr['_wp_mem_comment_status_only_token'] );
 	};
 
-	$restore_on_data    = null;
-	$added_restore_hook = false;
-	if ( ! empty( $suspended ) && function_exists( 'add_filter' ) && function_exists( 'remove_filter' ) ) {
-		$restore_on_data = static function ( $data ) use ( &$restore_on_data, &$added_restore_hook, $restore_kses ) {
-			if ( $added_restore_hook ) {
-				remove_filter( 'wp_insert_post_data', $restore_on_data, PHP_INT_MIN );
-				$added_restore_hook = false;
-			}
-			$restore_kses();
+	$empty_guard = static function ( $maybe_empty, $postarr ) use ( $stored_non_empty, $matches_operation ) {
+		if ( $maybe_empty && $stored_non_empty && $matches_operation( $postarr ) ) {
+			return false;
+		}
+		return $maybe_empty;
+	};
+
+	$applied       = false;
+	$preserve_data = static function ( $data, $postarr, $unsanitized_postarr = array(), $update = false ) use ( &$applied, $preserved_fields, $matches_operation ) {
+		if ( $applied || ! $update || ! is_array( $data ) ) {
 			return $data;
-		};
-		add_filter( 'wp_insert_post_data', $restore_on_data, PHP_INT_MIN );
-		$added_restore_hook = true;
-	}
+		}
+		if ( ! $matches_operation( $postarr ) ) {
+			return $data;
+		}
+		if ( is_array( $unsanitized_postarr ) && ! empty( $unsanitized_postarr ) && ! $matches_operation( $unsanitized_postarr ) ) {
+			return $data;
+		}
+		$applied = true;
+		foreach ( $preserved_fields as $field => $slashed_value ) {
+			if ( array_key_exists( $field, $data ) ) {
+				$data[ $field ] = $slashed_value;
+			}
+		}
+		return $data;
+	};
+
+	add_filter( 'wp_insert_post_empty_content', $empty_guard, 10, 2 );
+	add_filter( 'wp_insert_post_data', $preserve_data, PHP_INT_MIN, 4 );
 
 	try {
-		return wp_update_post(
-			array(
-				'ID'             => $post_id,
-				'comment_status' => $status,
-			),
-			true
-		);
+		return wp_update_post( $update_args, true );
 	} finally {
-		if ( $added_restore_hook && $restore_on_data ) {
-			remove_filter( 'wp_insert_post_data', $restore_on_data, PHP_INT_MIN );
-			$added_restore_hook = false;
-		}
-		$restore_kses();
+		remove_filter( 'wp_insert_post_empty_content', $empty_guard, 10 );
+		remove_filter( 'wp_insert_post_data', $preserve_data, PHP_INT_MIN );
 	}
 }
 

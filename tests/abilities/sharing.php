@@ -360,7 +360,29 @@ mcp_assert( is_int( $share_post_579 ) && $share_post_579 > 0, '#579 created auth
 $share_before_579 = (string) get_post( $share_post_579 )->post_content;
 mcp_assert( str_contains( $share_before_579, '<iframe src="https://example.test/share-embed"' ), '#579 share fixture stores admin-authored iframe markup' );
 
-$share_hooks_579  = array();
+$share_hooks_579          = array();
+$share_nested_id          = 0;
+$share_nested_triggered   = false;
+$share_kses_in_empty_hook = null;
+$share_on_empty_nested    = static function ( $maybe_empty, $postarr ) use ( $share_post_579, $author_share_579, &$share_nested_id, &$share_nested_triggered, &$share_kses_in_empty_hook ) {
+	if ( ! $share_nested_triggered && (int) ( $postarr['ID'] ?? 0 ) === $share_post_579 ) {
+		$share_nested_triggered   = true;
+		$share_kses_in_empty_hook = ( false !== has_filter( 'content_save_pre', 'wp_filter_post_kses' ) );
+		$share_nested_id          = (int) wp_insert_post(
+			wp_slash(
+				array(
+					'post_type'    => 'post',
+					'post_title'   => 'Nested Share Save 579',
+					'post_content' => '<iframe src="https://example.test/nested-share-strip"></iframe><p>Nested share text</p>',
+					'post_status'  => 'draft',
+					'post_author'  => $author_share_579,
+				)
+			),
+			true
+		);
+	}
+	return $maybe_empty;
+};
 $share_on_updated = static function ( $post_id ) use ( $share_post_579, &$share_hooks_579 ) {
 	if ( (int) $post_id === $share_post_579 ) {
 		$share_hooks_579[] = 'post_updated';
@@ -371,6 +393,7 @@ $share_on_save = static function ( $post_id ) use ( $share_post_579, &$share_hoo
 		$share_hooks_579[] = 'save_post_post';
 	}
 };
+add_filter( 'wp_insert_post_empty_content', $share_on_empty_nested, 5, 2 );
 add_action( 'post_updated', $share_on_updated );
 add_action( 'save_post_post', $share_on_save );
 try {
@@ -379,7 +402,7 @@ try {
 	mcp_denied( 'create-share-link', array( 'pageId' => $share_post_579, 'level' => 'comment' ), 409 );
 	mcp_assert( ! comments_open( $share_post_579 ) && $share_before_579 === (string) get_post( $share_post_579 )->post_content, '#579 rejected comment link leaves post closed and HTML unchanged' );
 
-	// 1. Enable comments while creating a share link.
+	// 1. Enable comments while creating a share link (with an unrelated nested save in wp_insert_post_empty_content).
 	$share_link_579 = mcp_call(
 		'create-share-link',
 		array(
@@ -392,6 +415,8 @@ try {
 	clean_post_cache( $share_post_579 );
 	mcp_assert( true === ( $share_link_579['commentsOpen'] ?? false ) && comments_open( $share_post_579 ), '#579 author enables comments via create-share-link' );
 	mcp_assert( $share_before_579 === (string) get_post( $share_post_579 )->post_content, '#579 enableComments via create-share-link preserves stored HTML verbatim' );
+	mcp_assert( true === $share_nested_triggered && $share_nested_id > 0 && true === $share_kses_in_empty_hook, '#579 KSES stays registered during enableComments nested save' );
+	mcp_assert( ! str_contains( (string) get_post( $share_nested_id )->post_content, '<iframe' ) && str_contains( (string) get_post( $share_nested_id )->post_content, '<p>Nested share text</p>' ), '#579 unrelated nested save during enableComments still goes through KSES' );
 	mcp_assert( array( 'post_updated', 'save_post_post' ) === $share_hooks_579, '#579 enableComments fires native post_updated and save_post_post hooks' );
 	mcp_assert( false !== has_filter( 'content_save_pre', 'wp_filter_post_kses' ), '#579 KSES remains active after enableComments share link' );
 
@@ -458,6 +483,7 @@ try {
 	clean_post_cache( $share_post_579 );
 	mcp_assert( ! comments_open( $share_post_579 ) && $share_before_579 === (string) get_post( $share_post_579 )->post_content, '#579 denied delegate leaves post closed and HTML unchanged' );
 } finally {
+	remove_filter( 'wp_insert_post_empty_content', $share_on_empty_nested, 5 );
 	remove_action( 'post_updated', $share_on_updated );
 	remove_action( 'save_post_post', $share_on_save );
 	wp_set_current_user( 1 );
