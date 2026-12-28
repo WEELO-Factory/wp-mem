@@ -49,9 +49,9 @@ Start with a test site. These are ability inputs, separate from the server’s s
 
 ## Check media privacy
 
-Read the description of `wp-mem/upload-media`, `wp-mem/attach-file` or `wp-mem/import-content` before sending files. WordPress.com uses standard uploads by default. Anyone with the file URL can open it on a public site, even when the page is private. Tell the user about this before uploading. For a ZIP, check `wp-mem/preview-import` for the `public_media_url` warning before importing.
+Read the description of `wp-mem/upload-media`, `wp-mem/attach-file`, `wp-mem/import-content` or `wp-mem/restore-workspace-backup` before sending files. WordPress.com uses standard uploads by default. Anyone with the file URL can open it on a public site, even when the page is private. Tell the user about this before uploading or restoring. For a ZIP, check `wp-mem/preview-import` or `wp-mem/validate-workspace-backup` for the `public_media_url` warning before importing or restoring.
 
-Inspect `storage`, `isPrivate`, `publiclyRetrievable` and `uploadWarning` on the returned attachment or through `wp-mem/get-media`. Direct URL access and permission to read attachment metadata are separate. Self-hosted sites require [protected storage](wp-admin.md#protect-private-files) for nonpublic documents. A storage error must never trigger a retry with a public upload.
+Inspect `storage`, `isPrivate`, `publiclyRetrievable` and `uploadWarning` on the returned attachment or through `wp-mem/get-media`. Direct URL access and permission to read attachment metadata are separate. Self-hosted sites require [protected storage](wp-admin.md#protect-private-files) for nonpublic documents. On backup restore, attachments explicitly marked private (`isPrivate: true` or protected `?wp_mem_media=` URLs) always require protected storage and fail closed on WordPress.com too unless `WP_MEM_PRIVATE_MEDIA_DIR` is configured. A storage error must never trigger a retry with a public upload.
 
 ## Page ownership
 

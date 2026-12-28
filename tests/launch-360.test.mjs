@@ -1021,6 +1021,133 @@ function runBackupPhp(scenario, payload = {}) {
                     'validUpdateStatus'       => $validUpdate['status'] ?? '',
                     'titleUpdatedOnValid'     => $titleAfterValidUpdate === 'Public Page 562',
                 ];
+            } elseif ('hosted_media_562' === $scenario) {
+                // Local-only simulation of WordPress.com hosted upload policy without WP_MEM_PRIVATE_MEDIA_DIR.
+                function wp_mem_media_uses_wpcom_uploads(): bool { return true; }
+                function wp_mem_media_upload_warning(): string {
+                    return 'Anyone with the file URL can open it on a public site, even if the page is private. Avoid uploading confidential files.';
+                }
+                function wp_mem_media_private_storage_status(): array {
+                    return ['configured' => false, 'protected' => false, 'dir' => '', 'errorCode' => 'wp_mem_private_media_unconfigured'];
+                }
+                function wp_mem_media_with_private_upload(int $parent_id, callable $callback, bool $force_private = false) {
+                    if ($force_private) {
+                        return new WP_Error('wp_mem_private_media_unconfigured', 'Protected private media storage is not configured.', ['status' => 503]);
+                    }
+                    return $callback();
+                }
+
+                $rewriteSnapshot = static function ($sourceZip, $destName, callable $mutator) use ($tmpRoot) {
+                    $dest = $tmpRoot . '/' . $destName;
+                    copy($sourceZip, $dest);
+                    $z = new ZipArchive();
+                    $z->open($dest);
+                    $manifest = json_decode($z->getFromName('manifest.json'), true);
+                    $mutator($z, $manifest);
+                    $z->close();
+
+                    $z2 = new ZipArchive();
+                    $z2->open($dest);
+                    $entries = [];
+                    foreach ($manifest['entries'] as $path => $info) {
+                        $raw = $z2->getFromName($path);
+                        $entries[$path] = ['sha256' => hash('sha256', $raw), 'bytes' => strlen($raw)];
+                    }
+                    $manifest['entries'] = $entries;
+                    $manifest['integrity']['entriesDigest'] = wp_mem_backup_compute_entries_digest($entries);
+                    $z2->addFromString('manifest.json', json_encode($manifest, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
+                    $z2->close();
+                    return $dest;
+                };
+
+                $GLOBALS['state']['users'] = [
+                    1 => new WP_User(['ID' => 1, 'user_login' => 'admin', 'user_email' => 'admin@example.test', 'display_name' => 'Admin', 'roles' => ['administrator'], 'caps' => ['read', 'manage_options', 'edit_pages', 'upload_files']]),
+                ];
+                $GLOBALS['state']['currentUser'] = 1;
+                $privPage = wp_insert_post(['post_type' => 'page', 'post_title' => 'Hosted Private Page', 'post_status' => 'private', 'post_author' => 1]);
+                $up       = wp_upload_bits('hosted-note.png', null, $pngBytes);
+                $attId    = wp_insert_attachment(['post_title' => 'Hosted Image', 'post_mime_type' => 'image/png', 'post_author' => 1, 'post_parent' => $privPage], $up['file']);
+
+                $created = wp_mem_backup_create_snapshot(['storePrivate' => false, 'includeArchiveBase64' => true]);
+                $hostedZip = $tmpRoot . '/hosted-nonprivate.zip';
+                file_put_contents($hostedZip, base64_decode($created['archiveBase64']));
+
+                // 1. Hosted exception: non-private-marked attachment on a private page restores to standard uploads with public_media_url warning.
+                $resetTarget(false);
+                $valHosted = wp_mem_backup_validate_archive_file($hostedZip, 'skip');
+                $valHostedCodes = array_column($valHosted['warnings'] ?? [], 'code');
+                $restHosted = wp_mem_backup_restore_archive_file($hostedZip, [
+                    'confirm' => true,
+                    'confirmationToken' => $valHosted['confirmationToken'],
+                    'duplicateHandling' => 'skip',
+                ]);
+                $restHostedCodes = array_column($restHosted['warnings'] ?? [], 'code');
+                $hostedUploaded = !empty(glob($GLOBALS['state']['uploadDir'] . '/*hosted-note*'));
+
+                // 2. Explicitly private attachment (isPrivate=true) on WordPress.com STILL fails closed with zero public upload writes.
+                $explicitPrivateZip = $rewriteSnapshot($hostedZip, 'hosted-explicit-private.zip', static function ($z) use ($attId) {
+                    $atts = json_decode($z->getFromName('data/attachments.json'), true);
+                    foreach ($atts as &$a) {
+                        if ((int) $a['id'] === $attId) {
+                            $a['isPrivate'] = true;
+                        }
+                    }
+                    unset($a);
+                    $z->addFromString('data/attachments.json', json_encode($atts, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
+                });
+
+                $resetTarget(false);
+                foreach (glob($GLOBALS['state']['uploadDir'] . '/*') ?: [] as $f) {
+                    if (is_file($f)) @unlink($f);
+                }
+                $valPrivate = wp_mem_backup_validate_archive_file($explicitPrivateZip, 'skip');
+                $valPrivateCodes = array_column($valPrivate['warnings'] ?? [], 'code');
+                $restPrivate = wp_mem_backup_restore_archive_file($explicitPrivateZip, [
+                    'confirm' => true,
+                    'confirmationToken' => $valPrivate['confirmationToken'],
+                    'duplicateHandling' => 'skip',
+                ]);
+                $privateLeaked = !empty(glob($GLOBALS['state']['uploadDir'] . '/*hosted-note*'));
+
+                // 3. Protected URL (wp_mem_media=) even with isPrivate=false STILL fails closed on WordPress.com.
+                $protectedUrlZip = $rewriteSnapshot($hostedZip, 'hosted-protected-url.zip', static function ($z) use ($attId) {
+                    $atts = json_decode($z->getFromName('data/attachments.json'), true);
+                    foreach ($atts as &$a) {
+                        if ((int) $a['id'] === $attId) {
+                            $a['isPrivate'] = false;
+                            $a['originalUrl'] = 'http://source.example.test/?wp_mem_media=' . $attId;
+                        }
+                    }
+                    unset($a);
+                    $z->addFromString('data/attachments.json', json_encode($atts, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
+                });
+
+                $resetTarget(false);
+                foreach (glob($GLOBALS['state']['uploadDir'] . '/*') ?: [] as $f) {
+                    if (is_file($f)) @unlink($f);
+                }
+                $valUrl = wp_mem_backup_validate_archive_file($protectedUrlZip, 'skip');
+                $restUrl = wp_mem_backup_restore_archive_file($protectedUrlZip, [
+                    'confirm' => true,
+                    'confirmationToken' => $valUrl['confirmationToken'],
+                    'duplicateHandling' => 'skip',
+                ]);
+                $urlLeaked = !empty(glob($GLOBALS['state']['uploadDir'] . '/*hosted-note*'));
+
+                $output = [
+                    'valHostedHasPublicWarning'      => in_array('public_media_url', $valHostedCodes, true),
+                    'valHostedNoPrivateUnavailable'  => !in_array('private_media_storage_unavailable', $valHostedCodes, true),
+                    'restHostedStatus'               => $restHosted['status'] ?? '',
+                    'restHostedHasPublicWarning'     => in_array('public_media_url', $restHostedCodes, true),
+                    'hostedUploaded'                 => $hostedUploaded,
+                    'valPrivateWarnsUnavailable'     => in_array('private_media_storage_unavailable', $valPrivateCodes, true),
+                    'restPrivateStatus'              => $restPrivate['status'] ?? '',
+                    'restPrivateFailureCode'         => $restPrivate['partialFailures'][0]['code'] ?? '',
+                    'privateLeaked'                  => $privateLeaked,
+                    'restUrlStatus'                  => $restUrl['status'] ?? '',
+                    'restUrlFailureCode'             => $restUrl['partialFailures'][0]['code'] ?? '',
+                    'urlLeaked'                      => $urlLeaked,
+                ];
             }
         } finally {
             $rm = static function ($dir) use (&$rm) {
@@ -1232,4 +1359,22 @@ test('#360 enforces attachment privacy defaults (#562), rejects serialized meta 
     assert.equal(result.pagesNotDuplicated, true);
     assert.equal(result.validUpdateStatus, 'completed');
     assert.equal(result.titleUpdatedOnValid, true);
+});
+
+test('#360 warns on WordPress.com hosted restore exception while keeping explicitly private snapshot attachments fail-closed (#562)', () => {
+    const result = runBackupPhp('hosted_media_562');
+    assert.equal(result.valHostedHasPublicWarning, true);
+    assert.equal(result.valHostedNoPrivateUnavailable, true);
+    assert.equal(result.restHostedStatus, 'completed');
+    assert.equal(result.restHostedHasPublicWarning, true);
+    assert.equal(result.hostedUploaded, true);
+
+    assert.equal(result.valPrivateWarnsUnavailable, true);
+    assert.equal(result.restPrivateStatus, 'partial');
+    assert.equal(result.restPrivateFailureCode, 'wp_mem_private_media_unconfigured');
+    assert.equal(result.privateLeaked, false);
+
+    assert.equal(result.restUrlStatus, 'partial');
+    assert.equal(result.restUrlFailureCode, 'wp_mem_private_media_unconfigured');
+    assert.equal(result.urlLeaked, false);
 });

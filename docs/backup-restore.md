@@ -44,7 +44,7 @@ Before **any** database or upload write occurs, validation rejects:
 - Serialized PHP strings in snapshot metadata (`wp_mem_unsafe_meta_value`).
 - Restore confirmation tokens that do not match the caller, archive digest and `duplicateHandling` strategy (`wp_mem_confirmation_mismatch`).
 
-Attachments belonging to non-public workspace documents, databases or records are always restored into protected private media storage (failing closed if private storage is unavailable), regardless of the snapshot's `isPrivate` flag.
+On self-hosted sites (and whenever `WP_MEM_PRIVATE_MEDIA_DIR` is configured), attachments belonging to non-public workspace documents, databases or records are always restored into protected private media storage (failing closed if private storage is unavailable), regardless of the snapshot's `isPrivate` flag. On WordPress.com without an explicit `WP_MEM_PRIVATE_MEDIA_DIR`, WordPress.com uses standard uploads by default: attachments explicitly marked private in the snapshot (`isPrivate: true` or protected `?wp_mem_media=` URLs) still fail closed rather than falling back to public uploads, whereas non-private-marked attachments on non-public parents restore to standard WordPress uploads and emit the `public_media_url` warning because direct upload URLs may be accessible to anyone who has the URL.
 
 ## Operator restore procedure
 

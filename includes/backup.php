@@ -2779,19 +2779,55 @@ function wp_mem_backup_validate_archive_file( string $zip_path, string $duplicat
 			}
 		}
 	}
+	$warn_public_media_url     = false;
+	$warn_private_unavailable  = false;
+	$private_storage_protected = true;
+	if ( function_exists( 'wp_mem_media_private_storage_status' ) ) {
+		$storage_status            = wp_mem_media_private_storage_status();
+		$private_storage_protected = ! empty( $storage_status['protected'] );
+	}
+	$uses_wpcom_uploads = function_exists( 'wp_mem_media_uses_wpcom_uploads' ) && wp_mem_media_uses_wpcom_uploads();
+
 	foreach ( $data['attachments'] as $att ) {
 		$author_id = is_array( $att ) ? (int) ( $att['authorId'] ?? 0 ) : 0;
 		if ( $author_id > 0 && ! isset( $user_map[ $author_id ] ) ) {
 			++$author_fallbacks;
 		}
-		if ( is_array( $att ) && empty( $att['isPrivate'] ) && wp_mem_backup_attachment_requires_private_storage( $att, $data ) ) {
+		if ( ! is_array( $att ) ) {
+			continue;
+		}
+		$requires_private = wp_mem_backup_attachment_requires_private_storage( $att, $data );
+		if ( $requires_private ) {
+			if ( empty( $att['isPrivate'] ) ) {
+				$warnings[] = array(
+					'code'         => 'attachment_privacy_enforced',
+					'attachmentId' => (int) ( $att['id'] ?? 0 ),
+					'message'      => sprintf(
+						'Attachment #%d is marked non-private in the snapshot but belongs to a non-public object; restore will store it in protected private media storage.',
+						(int) ( $att['id'] ?? 0 )
+					),
+				);
+			}
+			if ( ! $private_storage_protected ) {
+				$warn_private_unavailable = true;
+			}
+		} elseif ( $uses_wpcom_uploads && ! wp_mem_backup_attachment_parent_is_public( $att, $data ) ) {
+			$warn_public_media_url = true;
+		}
+	}
+
+	if ( $warn_private_unavailable ) {
+		$warnings[] = array(
+			'code'    => 'private_media_storage_unavailable',
+			'message' => 'Protected private media storage is not available on this site. Snapshot attachments that require protected storage will fail closed and will not be written to public uploads.',
+		);
+	}
+	if ( $warn_public_media_url && function_exists( 'wp_mem_media_upload_warning' ) ) {
+		$upload_warning = wp_mem_media_upload_warning();
+		if ( '' !== $upload_warning ) {
 			$warnings[] = array(
-				'code'         => 'attachment_privacy_enforced',
-				'attachmentId' => (int) ( $att['id'] ?? 0 ),
-				'message'      => sprintf(
-					'Attachment #%d is marked non-private in the snapshot but belongs to a non-public object; restore will store it in protected private media storage.',
-					(int) ( $att['id'] ?? 0 )
-				),
+				'code'    => 'public_media_url',
+				'message' => $upload_warning,
 			);
 		}
 	}
@@ -3605,6 +3641,8 @@ function wp_mem_backup_restore_archive_file( string $zip_path, array $options = 
 	};
 
 	// Phase 1: Restore attachments and media bytes.
+	$uses_wpcom_uploads   = function_exists( 'wp_mem_media_uses_wpcom_uploads' ) && wp_mem_media_uses_wpcom_uploads();
+	$warned_hosted_public = false;
 	foreach ( $data['attachments'] as $att ) {
 		if ( ! is_array( $att ) || empty( $att['id'] ) ) {
 			continue;
@@ -3711,6 +3749,16 @@ function wp_mem_backup_restore_archive_file( string $zip_path, array $options = 
 					array( 'status' => 503 )
 				);
 		} else {
+			if ( $uses_wpcom_uploads && ! $warned_hosted_public && ! wp_mem_backup_attachment_parent_is_public( $att, $data ) && function_exists( 'wp_mem_media_upload_warning' ) ) {
+				$upload_warning = wp_mem_media_upload_warning();
+				if ( '' !== $upload_warning ) {
+					$warnings[]           = array(
+						'code'    => 'public_media_url',
+						'message' => $upload_warning,
+					);
+					$warned_hosted_public = true;
+				}
+			}
 			$restored_att = $do_restore_att();
 		}
 

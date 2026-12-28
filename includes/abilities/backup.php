@@ -132,6 +132,8 @@ wp_mem_mcp_register(
 	)
 );
 
+$wp_mem_backup_upload_warning = function_exists( 'wp_mem_media_upload_warning' ) ? wp_mem_media_upload_warning() : '';
+
 /**
  * 3. wp-mem/validate-workspace-backup
  *
@@ -142,7 +144,12 @@ wp_mem_mcp_register(
 	'validate-workspace-backup',
 	array( 360 ),
 	__( 'Validate workspace backup snapshot', 'wp-mem' ),
-	__( 'Validate a workspace snapshot archive (schema version, safe paths, entry SHA-256 checksums, media bytes, user resolution and duplicate impact) without writing to WordPress. Returns a confirmationToken required by restore-workspace-backup. Administrator only.', 'wp-mem' ),
+	trim(
+		__( 'Validate a workspace snapshot archive (schema version, safe paths, entry SHA-256 checksums, media bytes, user resolution and duplicate impact) without writing to WordPress. Returns a confirmationToken required by restore-workspace-backup. Administrator only.', 'wp-mem' )
+		. ( '' !== $wp_mem_backup_upload_warning
+			? ' ' . $wp_mem_backup_upload_warning . ' ' . __( 'Attachments explicitly marked private in the snapshot still require protected storage and fail closed unless WP_MEM_PRIVATE_MEDIA_DIR is configured.', 'wp-mem' )
+			: '' )
+	),
 	'set',
 	array(
 		'snapshotId'        => wp_mem_mcp_string( 'Stored private snapshot ID to validate (mutually exclusive with archiveBase64).' ),
@@ -195,7 +202,12 @@ wp_mem_mcp_register(
 	'restore-workspace-backup',
 	array( 360 ),
 	__( 'Restore workspace backup snapshot', 'wp-mem' ),
-	__( 'Restore a validated workspace snapshot onto this site with explicit confirmation. Remaps page hierarchy, database schemas, records, relations, media bytes, comments, access grants and workspace settings. Conservatively omits grants for unresolved users and supports idempotent retry with duplicateHandling=skip. Administrator only.', 'wp-mem' ),
+	trim(
+		__( 'Restore a validated workspace snapshot onto this site with explicit confirmation. Remaps page hierarchy, database schemas, records, relations, media bytes, comments, access grants and workspace settings. Conservatively omits grants for unresolved users and supports idempotent retry with duplicateHandling=skip. Administrator only.', 'wp-mem' )
+		. ( '' !== $wp_mem_backup_upload_warning
+			? ' ' . $wp_mem_backup_upload_warning . ' ' . __( 'Attachments explicitly marked private in the snapshot still require protected storage and fail closed unless WP_MEM_PRIVATE_MEDIA_DIR is configured.', 'wp-mem' )
+			: '' )
+	),
 	'destructive',
 	array(
 		'snapshotId'        => wp_mem_mcp_string( 'Stored private snapshot ID to restore (mutually exclusive with archiveBase64).' ),
