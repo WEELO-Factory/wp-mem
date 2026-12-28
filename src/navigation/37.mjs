@@ -13,13 +13,13 @@ function isPaletteShortcut(key) {
 /**
  * Simulate keyboard-driven command palette navigation across accessible pages.
  *
- * @param {object} input
- * @param {string} input.viewerId
+ * @param {object} [input]
+ * @param {string} [input.viewerId]
  * @param {string|null} [input.currentPageId]
  * @param {Array<{id: string, title: string, readers?: string[], deleted?: boolean}>} [input.pages]
  * @param {Array<{type: 'shortcut'|'input'|'key', key?: string, text?: string}>} [input.keys]
  */
-export function navigateCommandPalette({ viewerId, currentPageId = null, pages = [], keys = [] } = {}) {
+export function navigateCommandPalette({ viewerId, currentPageId = null, pages = [], keys = [] } = /** @type {any} */ ({})) {
     const accessiblePages = pages.filter((page) => isReadablePage(page, viewerId));
 
     let paletteOpen = false;

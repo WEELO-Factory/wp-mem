@@ -55,7 +55,9 @@ add_filter( 'mcp_adapter_default_server_config', static function ( $config ) {
             if (!evidence.has(id)) evidence.set(id, new Set());
             evidence.get(id).add(name);
         }
-        report.calls.forEach(slug => calls.add(slug));
+        for (const slug of report.calls) {
+            calls.add(slug);
+        }
         catalog = report.catalog;
         assertions += report.assertions;
         console.log('Passed ' + name + ' (' + report.assertions + ' assertions)');

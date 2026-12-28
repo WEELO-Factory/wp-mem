@@ -145,7 +145,7 @@ export function saveTypedRecord({
     values,
     actorId,
     timestamp,
-} = {}) {
+} = /** @type {any} */ ({})) {
     const preservedRecord = existingRecord ? structuredClone(existingRecord) : null;
     const schemaList = Array.isArray(schema) ? schema : [];
     const schemaByKey = new Map(schemaList.map((field) => [field.key, field]));

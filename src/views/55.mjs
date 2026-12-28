@@ -27,7 +27,7 @@ export function syncReciprocalRelation({
     field,
     nextLinkedIds,
     viewerId,
-} = {}) {
+} = /** @type {any} */ ({})) {
     if (!Array.isArray(records)) {
         return { ok: false, error: 'invalid_records' };
     }
@@ -196,7 +196,7 @@ export function configureReciprocalRelationSchema({
     sourceDatabaseId,
     fields,
     editorId,
-} = {}) {
+} = /** @type {any} */ ({})) {
     if (!Array.isArray(databases)) {
         return { ok: false, error: 'invalid_databases' };
     }

@@ -19,7 +19,7 @@ function generateDuplicateId(block, existingIds, nextNumericId) {
     return candidate;
 }
 
-export function editBlockSelection({ blocks = [], selection, action, afterId } = {}) {
+export function editBlockSelection({ blocks = [], selection, action, afterId } = /** @type {any} */ ({})) {
     const cloned = structuredClone(blocks);
     if (!selection || selection.startId === undefined || selection.endId === undefined) {
         return cloned;

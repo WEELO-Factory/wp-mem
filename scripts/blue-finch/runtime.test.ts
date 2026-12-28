@@ -35,12 +35,12 @@ function fake() {
             return ticket;
         },
         board() { return { id: 'organization-board', field: 'status', backlog: 'backlog-option' }; },
-        add(board, issue) {
+        add(_board, issue) {
             calls.push('add');
             if (!items.has(issue)) items.set(issue, 'todo');
             return issue;
         },
-        status(board, item) { calls.push('read'); return items.get(item)!; },
+        status(_board, item) { calls.push('read'); return items.get(item)!; },
         setBacklog(board, item) { calls.push('set'); items.set(item, board.backlog); },
     };
     return { tracker, issues, calls, items };
@@ -101,7 +101,7 @@ test('the actor remembers earlier checks while typed drafts stay out of the revi
 });
 
 test('out-of-bounds click stops the actor, still reviews the interrupted visit', async () => {
-    let outcome;
+    let outcome: string | undefined;
     const worker = runtime(':memory:', fake().tracker, async ({ model, input }) => {
         if (model !== observer) return { kind: 'click', x: 900, y: 30, text: '' };
         outcome = (input as { latest: Visit }).latest.outcome;

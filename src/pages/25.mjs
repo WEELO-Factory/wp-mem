@@ -42,7 +42,7 @@ function resolveReferenceLabel(block, targetPage) {
     return block.label;
 }
 
-export function resolvePageReferences({ blocks, pages, viewer } = {}) {
+export function resolvePageReferences({ blocks, pages, viewer } = /** @type {any} */ ({})) {
     const pageById = new Map((Array.isArray(pages) ? pages : []).map((page) => [page.id, page]));
     const referenceBlocks = collectReferenceBlocks(blocks);
     const resolved = [];

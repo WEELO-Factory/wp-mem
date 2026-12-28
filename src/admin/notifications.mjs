@@ -256,7 +256,7 @@ export function isScopeEmailActive(scope = '', site = {}) {
 /**
  * Toggle a single event/channel entry in a UI draft immutably.
  *
- * @param {object} preferences
+ * @param {Record<string, any>} preferences
  * @param {'mentions'|'replies'} event
  * @param {'inbox'|'email'} channel
  * @param {boolean} enabled

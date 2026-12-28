@@ -27,6 +27,17 @@ import { WikiInventory } from './wiki-inventory.jsx';
 import { filterWikiItemsByStatus, wikiExpirySummary, wikiReviewPayload } from './wiki-expiry.mjs';
 import { WikiReviewFields } from './wiki-review.jsx';
 
+/**
+ * @param {object} props
+ * @param {any} props.item
+ * @param {any} props.busy
+ * @param {any} props.draft
+ * @param {any} props.sections
+ * @param {any} props.onDraftChange
+ * @param {any} props.onSectionChange
+ * @param {any} props.onReview
+ * @param {any} props.onOpen
+ */
 function WikiRow({ item, busy, draft, sections, onDraftChange, onSectionChange, onReview, onOpen }) {
     const expirySummary = wikiExpirySummary(item);
     return (

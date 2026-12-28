@@ -127,13 +127,13 @@ function resolvePageSectionForHome(page, homePage, definitions, pageById) {
  * Preserves legacy default sections and curated behavior for legacy roots, while supporting
  * per-handbook custom sections and automatic uncategorized pages on opted-in wiki homes.
  *
- * @param {object} input
- * @param {string} input.viewerId
- * @param {string} input.rootPageId
- * @param {Array<object>} [input.pages]
+ * @param {object} [input]
+ * @param {string} [input.viewerId]
+ * @param {string} [input.rootPageId]
+ * @param {Array<Record<string, any>>} [input.pages]
  * @param {string} [input.section]
  */
-export function buildWikiIndex({ viewerId, rootPageId, pages = [], section = 'all' } = {}) {
+export function buildWikiIndex({ viewerId, rootPageId, pages = [], section = 'all' } = /** @type {any} */ ({})) {
     const pageById = new Map();
     for (const page of pages) {
         if (page) {
@@ -264,15 +264,15 @@ export function buildWikiIndex({ viewerId, rootPageId, pages = [], section = 'al
 /**
  * Add, rename, or remove a custom section on a single wiki handbook without affecting other handbooks (#498).
  *
- * @param {object} input
- * @param {string} input.actorId
- * @param {string} input.rootPageId
- * @param {'add'|'rename'|'remove'} input.action
+ * @param {object} [input]
+ * @param {string} [input.actorId]
+ * @param {string} [input.rootPageId]
+ * @param {'add'|'rename'|'remove'} [input.action]
  * @param {string} [input.label]
  * @param {string} [input.sectionKey]
- * @param {Array<object>} [input.pages]
+ * @param {Array<Record<string, any>>} [input.pages]
  */
-export function manageWikiSections({ actorId, rootPageId, action, label = '', sectionKey = '', pages = [] } = {}) {
+export function manageWikiSections({ actorId, rootPageId, action, label = '', sectionKey = '', pages = [] } = /** @type {any} */ ({})) {
     const cloned = pages.map(cloneWikiPage);
     const pageById = new Map(cloned.map((p) => [p.id, p]));
     const home = pageById.get(rootPageId);
@@ -388,13 +388,13 @@ export function manageWikiSections({ actorId, rootPageId, action, label = '', se
 /**
  * Assign, change, or clear a page's section independently of review status, authorship, parent, or publish state (#498).
  *
- * @param {object} input
- * @param {string} input.actorId
- * @param {string} input.pageId
- * @param {string|null} input.section
- * @param {Array<object>} [input.pages]
+ * @param {object} [input]
+ * @param {string} [input.actorId]
+ * @param {string} [input.pageId]
+ * @param {string|null} [input.section]
+ * @param {Array<Record<string, any>>} [input.pages]
  */
-export function setWikiPageSection({ actorId, pageId, section = '', pages = [] } = {}) {
+export function setWikiPageSection({ actorId, pageId, section = '', pages = [] } = /** @type {any} */ ({})) {
     const cloned = pages.map(cloneWikiPage);
     const pageById = new Map(cloned.map((p) => [p.id, p]));
     const target = pageById.get(pageId);
@@ -441,12 +441,12 @@ export function setWikiPageSection({ actorId, pageId, section = '', pages = [] }
 /**
  * Move a page to a new parent, clearing its section if the destination wiki has different sections (#498).
  *
- * @param {object} input
- * @param {string} input.pageId
- * @param {string|null} input.newParentId
- * @param {Array<object>} [input.pages]
+ * @param {object} [input]
+ * @param {string} [input.pageId]
+ * @param {string|null} [input.newParentId]
+ * @param {Array<Record<string, any>>} [input.pages]
  */
-export function moveWikiPage({ pageId, newParentId, pages = [] } = {}) {
+export function moveWikiPage({ pageId, newParentId, pages = [] } = /** @type {any} */ ({})) {
     const cloned = pages.map(cloneWikiPage);
     const pageById = new Map(cloned.map((p) => [p.id, p]));
     const target = pageById.get(pageId);
@@ -504,13 +504,13 @@ export function moveWikiPage({ pageId, newParentId, pages = [] } = {}) {
 /**
  * Update the review status of a wiki page if the actor is an authorized editor.
  *
- * @param {object} input
- * @param {string} input.actorId
- * @param {string} input.pageId
- * @param {'verified'|'needs_review'} input.status
+ * @param {object} [input]
+ * @param {string} [input.actorId]
+ * @param {string} [input.pageId]
+ * @param {'verified'|'needs_review'} [input.status]
  * @param {string} [input.reviewedAt]
  * @param {string|null} [input.note]
- * @param {Array<object>} [input.pages]
+ * @param {Array<Record<string, any>>} [input.pages]
  */
 export function setWikiReviewStatus({
     actorId,
@@ -519,7 +519,7 @@ export function setWikiReviewStatus({
     reviewedAt = null,
     note = null,
     pages = [],
-} = {}) {
+} = /** @type {any} */ ({})) {
     const targetPage = pages.find((page) => page?.id === pageId);
     if (!targetPage || targetPage.deleted) {
         return {
@@ -631,7 +631,7 @@ export function queryWikiInventory({
     page = 1,
     perPage = 20,
     pages = [],
-} = {}) {
+} = /** @type {any} */ ({})) {
     const pageById = new Map();
     for (const candidate of pages) {
         if (candidate) {

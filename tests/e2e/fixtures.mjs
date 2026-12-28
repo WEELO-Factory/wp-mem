@@ -94,7 +94,7 @@ export async function saveEditor(page) {
     await expect(confirmation.first()).toBeVisible();
 }
 
-async function serve({}, use, info) {
+async function serve(_fixtures, use, info) {
     const root = process.env.WP_MEM_E2E_ROOT;
     const state = mkdtempSync(join(root, 'test-'));
     copyFileSync(join(root, 'site.sqlite'), join(state, 'site.sqlite'));
@@ -117,7 +117,7 @@ async function serve({}, use, info) {
             emulateWordPressCom: () => writeFileSync(join(state, 'wordpress.com'), ''),
             splitPageCreateCapability: () => writeFileSync(join(state, 'split-page-create'), ''),
             denySelfEdit: () => writeFileSync(join(state, 'deny-self-edit'), ''),
-            useClassicEditor: () => writeFileSync(join(state, 'classic-editor'), ''),
+            enableClassicEditor: () => writeFileSync(join(state, 'classic-editor'), ''),
         });
     } finally {
         php.kill();
