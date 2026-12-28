@@ -129,15 +129,11 @@ test('#526 sign in with the verified username and look up the Keychain item by e
     await page.route(site + '/wp-login.php', route => route.fulfill({ contentType: 'text/html',
         body: '<a id="jetpack-sso-button" href="https://wordpress.com/log-in">Sign in</a>' }));
     await page.route('https://wordpress.com/log-in', route => route.fulfill({ contentType: 'text/html', body:
-        '<input id="usernameOrEmail"><input type="password">' +
+        '<input id="usernameOrEmail" oninput="window.identify(this.value)"><input type="password">' +
         '<button type="submit" onclick="this.textContent=\'Log in\';this.onclick=()=>location.href=\'' + site + '/\'">Continue</button>',
     }));
     const filled: string[] = [];
     await page.exposeFunction('identify', (value: string) => filled.push(value));
-    await page.addInitScript(() => document.addEventListener('input', event => {
-        const target = event.target as HTMLInputElement;
-        if (target.id === 'usernameOrEmail') (window as any).identify(target.value);
-    }));
     await authenticate(page, expected, (service, email) => {
         assert.equal(service, loginService);
         assert.equal(email, expected.email);

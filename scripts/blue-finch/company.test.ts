@@ -205,13 +205,16 @@ test('#526 repeated ticks, restart, pause and a lost delivery receipt keep the c
     startPilot(db, start - 7 * day, 7);
     const sent: string[] = [];
     let fail = false;
-    const open: Open = async (actor, mark, company) => {
+    const open: Open = async (actor, _mark, company) => {
         const m = company?.delivery;
         if (m) {
+            assert.equal(m.letter.fields.to, address(actor));
             m.begin();
+            assert.throws(() => m.begin(), /UNIQUE constraint failed: deliveries.visit/);
             sent.push(m.letter.title);
             if (fail) throw Error('Connection interrupted');
             m.saved(123);
+            m.saved(456);
         }
         return { build: 'test', async close() {}, browser: {
             async capture() { return { width:1180, height:840, observation:'Home', png:Buffer.alloc(1) }; },
@@ -231,7 +234,9 @@ test('#526 repeated ticks, restart, pause and a lost delivery receipt keep the c
     assert.equal(calls[0].localTime, new Intl.DateTimeFormat('en-GB', {
         timeZone: team[shifts[0].actor].zone, dateStyle:'full', timeStyle:'short',
     }).format(shifts[0].at));
-    assert.equal(afterRestart.report().visits[0].writeAttempted, 0);
+    const [saved] = afterRestart.report().visits;
+    assert.equal(saved.writeAttempted, 0);
+    assert.equal(saved.deliveredRecord, 123);
     const entry = journalData(db).visits[0];
     assert.equal(entry.incoming, 'Simulated mail delivered');
     assert.equal(entry.companyLocal?.slice(0,16), shifts[0].local);
@@ -249,6 +254,9 @@ test('#526 repeated ticks, restart, pause and a lost delivery receipt keep the c
     assert.equal(sent[1], deliveryFor(shifts[2])!.title);
     assert.equal(afterRestart.status().heldProfiles[0].actor, shifts[2].actor);
     assert.equal(afterRestart.status().heldProfiles[0].state, 'uncertain');
+    afterRestart.release(shifts[2].id);
+    await service().tick();
+    assert.equal(sent.length, 2);
     time = start + 9 * day;
     await afterRestart.tick();
     assert.equal(afterRestart.enabled(), false);
