@@ -140,21 +140,7 @@ function isValidUrlHost(hostname) {
 	if (isIpv4(host) || isIpv6(host)) {
 		return true;
 	}
-	if (
-		!host.split('.').every((label) => /^[\p{L}\p{N}_](?:[\p{L}\p{N}_-]{0,61}[\p{L}\p{N}_])?$/u.test(label))
-	) {
-		return false;
-	}
-	let ascii = '';
-	try {
-		ascii = new URL(`http://${host}`).hostname;
-	} catch {
-		return false;
-	}
-	if (!ascii || ascii.length > 253) {
-		return false;
-	}
-	return ascii.split('.').every((label) => label.length > 0 && label.length <= 63);
+	return host.split('.').every((label) => /^[\p{L}\p{N}_](?:[\p{L}\p{N}_-]{0,61}[\p{L}\p{N}_])?$/u.test(label));
 }
 
 /**
