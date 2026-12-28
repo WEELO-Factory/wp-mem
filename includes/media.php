@@ -1413,6 +1413,7 @@ function wp_mem_media_on_add_attachment( int $attachment_id ): void {
 		if ( isset( $wpdb ) && is_object( $wpdb ) && ! empty( $wpdb->posts ) ) {
 			$post = get_post( $attachment_id );
 			if ( $post instanceof WP_Post && false !== strpos( (string) $post->guid, WP_MEM_MEDIA_QUERY_VAR . '=pending' ) ) {
+				// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery -- GUID is not writable through wp_update_post(); cache is cleared immediately below.
 				$wpdb->update(
 					$wpdb->posts,
 					array( 'guid' => wp_mem_media_protected_url( $attachment_id ) ),
