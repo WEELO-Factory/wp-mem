@@ -630,7 +630,6 @@ function wp_mem_wiki_expiry_claim_reminder( $page_id, $claim_token, $now ) {
 	$claim_value = gmdate( 'Y-m-d\TH:i:s\Z', (int) $now ) . ':' . $claim_token;
 
 	if ( is_object( $wpdb ) && ! empty( $wpdb->options ) && method_exists( $wpdb, 'prepare' ) && method_exists( $wpdb, 'query' ) ) {
-		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Atomic UNIQUE(option_name) claim; core add_metadata() is non-atomic (SELECT COUNT + INSERT).
 		$inserted = $wpdb->query(
 			$wpdb->prepare(
 				"INSERT IGNORE INTO {$wpdb->options} ( option_name, option_value, autoload ) VALUES ( %s, %s, %s )",
@@ -670,7 +669,6 @@ function wp_mem_wiki_expiry_release_claim( $page_id, $claim_token ) {
 
 	$option_name = wp_mem_wiki_expiry_claim_option_name( $page_id, $claim_token );
 	if ( is_object( $wpdb ) && ! empty( $wpdb->options ) && method_exists( $wpdb, 'prepare' ) && method_exists( $wpdb, 'query' ) ) {
-		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Clean up per-cycle claim option directly alongside atomic INSERT IGNORE.
 		$wpdb->query(
 			$wpdb->prepare(
 				"DELETE FROM {$wpdb->options} WHERE option_name = %s",
