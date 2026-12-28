@@ -1820,19 +1820,59 @@ function wp_mem_databases_target_updates_locked( array $target_updates, array $l
 }
 
 /**
+ * Restore a database post's exact stored title and content after an aborted update
+ * without re-running wp_unslash() or content filters.
+ *
+ * @param array{ID: int, post_title: string, post_content: string} $prior_state Prior raw post fields.
+ * @return bool True when the prior state was restored cleanly.
+ */
+function wp_mem_databases_restore_post_fields( array $prior_state ) {
+	global $wpdb;
+	$post_id = (int) ( $prior_state['ID'] ?? 0 );
+	if ( $post_id <= 0 ) {
+		return false;
+	}
+	if ( is_object( $wpdb ) && ! empty( $wpdb->posts ) && method_exists( $wpdb, 'update' ) ) {
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Exact byte-preserving rollback of aborted title/description update.
+		$updated = $wpdb->update(
+			$wpdb->posts,
+			array(
+				'post_title'   => (string) ( $prior_state['post_title'] ?? '' ),
+				'post_content' => (string) ( $prior_state['post_content'] ?? '' ),
+			),
+			array( 'ID' => $post_id ),
+			array( '%s', '%s' ),
+			array( '%d' )
+		);
+		if ( function_exists( 'clean_post_cache' ) ) {
+			clean_post_cache( $post_id );
+		}
+		return false !== $updated;
+	}
+	$payload = function_exists( 'wp_slash' ) ? wp_slash( $prior_state ) : $prior_state;
+	return ! is_wp_error( wp_update_post( $payload, true ) );
+}
+
+/**
  * Roll back previously committed target database schema updates (#55, #572).
  *
  * @param array<int, array<string, mixed>> $committed Commit entries returned by wp_mem_schema_commit().
- * @return void
+ * @return bool True when every committed target rolled back cleanly.
  */
 function wp_mem_databases_rollback_reciprocal_commits( array $committed ) {
+	$all_ok = true;
 	foreach ( array_reverse( $committed ) as $entry ) {
 		if ( function_exists( 'wp_mem_schema_rollback_entry' ) ) {
-			wp_mem_schema_rollback_entry( $entry );
+			if ( ! wp_mem_schema_rollback_entry( $entry ) ) {
+				$all_ok = false;
+			}
 		} elseif ( ! empty( $entry['db_id'] ) && array_key_exists( 'schema', $entry ) ) {
-			update_post_meta( (int) $entry['db_id'], '_wp_mem_db_schema', $entry['schema'] );
+			if ( false === update_post_meta( (int) $entry['db_id'], '_wp_mem_db_schema', $entry['schema'] ) ) {
+				$all_ok = false;
+			}
 		}
 	}
+	return $all_ok;
 }
 
 /**
@@ -2071,13 +2111,15 @@ function wp_mem_databases_commit_reciprocal_schema( $target_updates, $source_db_
 				__( 'A related target database schema changed while saving. Reload before saving.', 'wp-mem' )
 			);
 			if ( is_wp_error( $result ) ) {
-				wp_mem_databases_rollback_reciprocal_commits( $committed );
+				$rolled_back = wp_mem_databases_rollback_reciprocal_commits( $committed );
 				if ( 'stale_schema' === $result->get_error_code() ) {
 					return $result;
 				}
 				return new WP_Error(
 					'wp_mem_reciprocal_save_failed',
-					__( 'Could not save the reciprocal relation on the target database. No changes were kept.', 'wp-mem' ),
+					$rolled_back
+						? __( 'Could not save the reciprocal relation on the target database. No changes were kept.', 'wp-mem' )
+						: __( 'Could not save the reciprocal relation on the target database. Reload both databases to verify their properties.', 'wp-mem' ),
 					array( 'status' => 500 )
 				);
 			}
@@ -3409,15 +3451,15 @@ function wp_mem_databases_rest_update( WP_REST_Request $request ) {
 			}
 
 			// Persist post title/description before committing schemas so a wp_update_post()
-			// error never leaves committed schema or reciprocal changes behind, and roll back
-			// the post fields if a subsequent schema CAS fails.
+			// error never leaves committed schema or reciprocal changes behind, and restore
+			// the exact stored bytes if a subsequent schema CAS fails.
 			$live_db          = get_post( (int) $db->ID );
 			$prior_post_state = null;
 			if ( $needs_post && ( $live_db instanceof WP_Post ) ) {
 				$title_diff   = array_key_exists( 'post_title', $post_update ) && $post_update['post_title'] !== $live_db->post_title;
 				$content_diff = array_key_exists( 'post_content', $post_update ) && $post_update['post_content'] !== $live_db->post_content;
 				if ( $title_diff || $content_diff ) {
-					$updated = wp_update_post( $post_update, true );
+					$updated = wp_update_post( function_exists( 'wp_slash' ) ? wp_slash( $post_update ) : $post_update, true );
 					if ( is_wp_error( $updated ) ) {
 						return $updated;
 					}
@@ -3428,7 +3470,7 @@ function wp_mem_databases_rest_update( WP_REST_Request $request ) {
 					);
 				}
 			} elseif ( $needs_post ) {
-				$updated = wp_update_post( $post_update, true );
+				$updated = wp_update_post( function_exists( 'wp_slash' ) ? wp_slash( $post_update ) : $post_update, true );
 				if ( is_wp_error( $updated ) ) {
 					return $updated;
 				}
@@ -3437,8 +3479,12 @@ function wp_mem_databases_rest_update( WP_REST_Request $request ) {
 			$committed_targets = array();
 			$committed         = wp_mem_databases_commit_reciprocal_schema( $schema_plan['target_updates'], (int) $db->ID, $committed_targets );
 			if ( is_wp_error( $committed ) ) {
-				if ( null !== $prior_post_state ) {
-					wp_update_post( $prior_post_state, true );
+				if ( null !== $prior_post_state && ! wp_mem_databases_restore_post_fields( $prior_post_state ) ) {
+					return new WP_Error(
+						'wp_mem_schema_rollback_failed',
+						__( 'Could not complete the schema update or restore prior database metadata. Reload before retrying.', 'wp-mem' ),
+						array( 'status' => 500 )
+					);
 				}
 				return $committed;
 			}
@@ -3447,9 +3493,14 @@ function wp_mem_databases_rest_update( WP_REST_Request $request ) {
 			if ( function_exists( 'wp_mem_schema_commit' ) ) {
 				$source_commit = wp_mem_schema_commit( (int) $db->ID, $expected_schema_version, $validated_schema );
 				if ( is_wp_error( $source_commit ) ) {
-					wp_mem_databases_rollback_reciprocal_commits( $committed_targets );
-					if ( null !== $prior_post_state ) {
-						wp_update_post( $prior_post_state, true );
+					$targets_rolled_back = wp_mem_databases_rollback_reciprocal_commits( $committed_targets );
+					$post_rolled_back    = null === $prior_post_state || wp_mem_databases_restore_post_fields( $prior_post_state );
+					if ( ! $targets_rolled_back || ! $post_rolled_back ) {
+						return new WP_Error(
+							'wp_mem_schema_rollback_failed',
+							__( 'Could not complete the schema update or fully restore prior database state. Reload before retrying.', 'wp-mem' ),
+							array( 'status' => 500 )
+						);
 					}
 					return $source_commit;
 				}
