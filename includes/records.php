@@ -5,6 +5,13 @@
  */
 defined( 'ABSPATH' ) || exit;
 
+if ( ! function_exists( 'wp_mem_lock_acquire' ) ) {
+	require_once __DIR__ . '/locks.php';
+}
+if ( ! function_exists( 'wp_mem_meta_cas_blob' ) ) {
+	require_once __DIR__ . '/meta-cas.php';
+}
+
 if ( function_exists( 'add_action' ) ) {
 	add_action( 'init', 'wp_mem_register_records', 9 );
 	add_filter( 'map_meta_cap', 'wp_mem_record_parent_caps', 10, 4 );
@@ -408,13 +415,259 @@ function wp_mem_record_public_comments( $query ) {
 	}
 }
 
+/**
+ * Track in-request suppression depth for wp_mem_record_saved() per record ID so
+ * REST record updates and rollbacks that already claim or restore _wp_mem_record_rev
+ * atomically do not double-bump the revision inside wp_update_post().
+ *
+ * @param int       $record_id Record post ID.
+ * @param bool|null $suppress  True to increment, false to decrement, null to query.
+ * @return bool True when the save_post_wp_mem_record hook is currently suppressed.
+ */
+function wp_mem_record_saved_hook_suppressed( $record_id, $suppress = null ) {
+	static $depth = array();
+
+	$id = (int) $record_id;
+	if ( $id <= 0 ) {
+		return false;
+	}
+
+	if ( true === $suppress ) {
+		$depth[ $id ] = ( $depth[ $id ] ?? 0 ) + 1;
+		return true;
+	}
+
+	if ( false === $suppress ) {
+		if ( ! empty( $depth[ $id ] ) ) {
+			--$depth[ $id ];
+			if ( $depth[ $id ] <= 0 ) {
+				unset( $depth[ $id ] );
+			}
+		}
+		return ! empty( $depth[ $id ] );
+	}
+
+	return ! empty( $depth[ $id ] );
+}
+
+/**
+ * Build the canonical wp_options lease lock key for a database record.
+ *
+ * @param int $record_id Record post ID.
+ * @return string
+ */
+function wp_mem_record_lock_key( $record_id ) {
+	return 'wp_mem_rec_lock_' . (int) $record_id;
+}
+
+/**
+ * Acquire the canonical lease lock for one database record via includes/locks.php.
+ *
+ * Supports nested reentrant holds when `$opts['reentrant']` is true, fails fast on
+ * non-reentrant same-request contention without spinning, and inherits malformed-row
+ * reclaim, token-checked release, and shutdown cleanup from the shared lock layer.
+ *
+ * @param int                      $record_id Record post ID.
+ * @param array<string, mixed>|int $opts      Options array (`ttl`, `wait_ms`, `retry_ms`, `reentrant`, `now`) or integer TTL.
+ * @return array<string, mixed>|false Lock handle on success, or false when busy/unavailable.
+ */
+function wp_mem_record_lock( $record_id, $opts = array() ) {
+	$id = (int) $record_id;
+	if ( $id <= 0 ) {
+		return false;
+	}
+
+	if ( is_int( $opts ) ) {
+		$opts = array( 'ttl' => $opts );
+	}
+
+	$key       = wp_mem_record_lock_key( $id );
+	$reentrant = ! empty( $opts['reentrant'] );
+	$ttl       = isset( $opts['ttl'] ) ? max( 1, (int) $opts['ttl'] ) : 15;
+	$wait_ms   = isset( $opts['wait_ms'] ) ? max( 0, (int) $opts['wait_ms'] ) : 200;
+	$retry_ms  = isset( $opts['retry_ms'] ) ? max( 1, (int) $opts['retry_ms'] ) : 10;
+
+	if ( ! wp_mem_lock_test_backend() && ! wp_mem_lock_wpdb_ready() ) {
+		return array(
+			'key'     => $key,
+			'token'   => 'local',
+			'value'   => 'local',
+			'expires' => 0,
+			'ttl'     => $ttl,
+			'depth'   => 1,
+			'local'   => true,
+		);
+	}
+
+	// Avoid spinning for wait_ms when a non-reentrant lock is already held in this same PHP request.
+	if ( ! $reentrant ) {
+		$held = wp_mem_lock_held_map();
+		if ( isset( $held[ $key ] ) ) {
+			$wait_ms = 0;
+		}
+	}
+
+	$lock_opts = array(
+		'ttl'       => $ttl,
+		'wait_ms'   => $wait_ms,
+		'retry_ms'  => $retry_ms,
+		'reentrant' => $reentrant,
+	);
+	if ( isset( $opts['now'] ) ) {
+		$lock_opts['now'] = (int) $opts['now'];
+	}
+
+	return wp_mem_lock_acquire( $key, $lock_opts );
+}
+
+/**
+ * Release a record lease lock obtained from wp_mem_record_lock().
+ *
+ * @param array<string, mixed>|false $handle Lock handle returned by wp_mem_record_lock().
+ * @return void
+ */
+function wp_mem_record_unlock( $handle ) {
+	if ( ! is_array( $handle ) || ! empty( $handle['local'] ) ) {
+		return;
+	}
+	wp_mem_lock_release( $handle );
+}
+
+/**
+ * Read a record's current monotonic revision, optionally bypassing the object cache.
+ *
+ * @param int  $record_id Record post ID.
+ * @param bool $fresh     Whether to read directly from storage.
+ * @return int Revision number (>= 1).
+ */
+function wp_mem_record_get_revision( $record_id, $fresh = false ) {
+	$id = (int) $record_id;
+	if ( $id <= 0 ) {
+		return 1;
+	}
+
+	if ( $fresh ) {
+		wp_mem_meta_cas_forget_cache( $id );
+		if ( wp_mem_meta_cas_test_backend() || wp_mem_meta_cas_wpdb_ready() ) {
+			$rows = wp_mem_meta_cas_read_rows( $id, '_wp_mem_record_rev' );
+			if ( is_array( $rows ) ) {
+				if ( empty( $rows ) ) {
+					return 1;
+				}
+				return max( 1, (int) $rows[0]['meta_value'] );
+			}
+		}
+	}
+
+	return max( 1, (int) get_post_meta( $id, '_wp_mem_record_rev', true ) );
+}
+
+/**
+ * Atomically compare-and-swap a record's `_wp_mem_record_rev` post meta via includes/meta-cas.php.
+ *
+ * Delegates existing-row CAS to `wp_mem_meta_cas_int()` / `wp_mem_meta_cas_blob()` and
+ * serializes first-write initialization from implicit revision 1 through the canonical
+ * postmeta CAS layer so strictly one concurrent writer succeeds in both MySQL and SQLite.
+ *
+ * @param int $record_id    Record post ID.
+ * @param int $expected_rev Expected current revision (>= 1).
+ * @param int $next_rev     Target revision (strictly greater than `$expected_rev`).
+ * @return bool True if the transition succeeded, false on conflict or storage error.
+ */
+function wp_mem_record_compare_and_swap_revision( $record_id, $expected_rev, $next_rev ) {
+	$id       = (int) $record_id;
+	$expected = (int) $expected_rev;
+	$next     = (int) $next_rev;
+	if ( $id <= 0 || $expected < 1 || $next <= $expected ) {
+		return false;
+	}
+
+	if ( ! wp_mem_meta_cas_test_backend() && ! wp_mem_meta_cas_wpdb_ready() ) {
+		if ( wp_mem_record_get_revision( $id, true ) !== $expected ) {
+			return false;
+		}
+		return false !== update_post_meta( $id, '_wp_mem_record_rev', $next );
+	}
+
+	$rows = wp_mem_meta_cas_read_rows( $id, '_wp_mem_record_rev' );
+	if ( null === $rows || count( $rows ) > 1 ) {
+		wp_mem_meta_cas_forget_cache( $id );
+		return false;
+	}
+
+	if ( 1 === count( $rows ) ) {
+		$stored = (string) $rows[0]['meta_value'];
+		if ( $stored === (string) $expected ) {
+			return wp_mem_meta_cas_int( $id, '_wp_mem_record_rev', $expected, $next );
+		}
+		if ( 1 === $expected && ( '' === $stored || '0' === $stored ) ) {
+			return wp_mem_meta_cas_blob( $id, '_wp_mem_record_rev', $stored, (string) $next );
+		}
+		wp_mem_meta_cas_forget_cache( $id );
+		return false;
+	}
+
+	// Missing row implies legacy revision 1; initialize atomically through wp_mem_meta_cas_int( ..., null, $next ).
+	if ( 1 !== $expected ) {
+		wp_mem_meta_cas_forget_cache( $id );
+		return false;
+	}
+
+	if ( wp_mem_meta_cas_int( $id, '_wp_mem_record_rev', null, $next ) ) {
+		return true;
+	}
+
+	// If a concurrent writer materialized a revision-1/empty/zero row before our first-write lock, retry CAS once.
+	$after = wp_mem_meta_cas_read_rows( $id, '_wp_mem_record_rev' );
+	if ( is_array( $after ) && 1 === count( $after ) ) {
+		$stored = (string) $after[0]['meta_value'];
+		if ( '1' === $stored ) {
+			return wp_mem_meta_cas_int( $id, '_wp_mem_record_rev', 1, $next );
+		}
+		if ( '' === $stored || '0' === $stored ) {
+			return wp_mem_meta_cas_blob( $id, '_wp_mem_record_rev', $stored, (string) $next );
+		}
+	}
+
+	wp_mem_meta_cas_forget_cache( $id );
+	return false;
+}
+
+/**
+ * Atomically increment a record's monotonic revision using compare-and-swap retries.
+ *
+ * @param int $record_id Record post ID.
+ * @return int|false The new revision number on success, or false on failure.
+ */
+function wp_mem_record_increment_revision( $record_id ) {
+	$id = (int) $record_id;
+	if ( $id <= 0 ) {
+		return false;
+	}
+
+	for ( $attempt = 0; $attempt < 20; $attempt++ ) {
+		$current = wp_mem_record_get_revision( $id, true );
+		$next    = $current + 1;
+		if ( wp_mem_record_compare_and_swap_revision( $id, $current, $next ) ) {
+			return $next;
+		}
+		if ( $attempt + 1 < 20 ) {
+			usleep( 5000 );
+		}
+	}
+
+	return false;
+}
+
 /** Invalidate open property editors when Gutenberg saves a title or body. */
 function wp_mem_record_saved( $id, $post, $update ) {
 	if ( ! $update || ( defined( 'DOING_AUTOSAVE' ) && DOING_AUTOSAVE ) ) {
 		return;
 	}
-	$revision = max( 1, (int) get_post_meta( $id, '_wp_mem_record_rev', true ) );
-	update_post_meta( $id, '_wp_mem_record_rev', $revision + 1 );
+	if ( wp_mem_record_saved_hook_suppressed( (int) $id ) ) {
+		return;
+	}
+	wp_mem_record_increment_revision( (int) $id );
 	update_post_meta( $id, '_wp_mem_last_editor', get_current_user_id() );
 	update_post_meta( $id, '_wp_mem_modified_at', current_time( 'mysql', true ) );
 }
