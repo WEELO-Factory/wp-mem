@@ -86,13 +86,42 @@ function hasAuthorityPrefix(value) {
 }
 
 /**
+ * Extract the raw HTTP(S) host from a URL without IDN punycode conversion.
+ *
+ * @param {string} url
+ * @returns {string}
+ */
+function extractHttpUrlHost(url) {
+	const schemePos = url.toLowerCase().indexOf('://');
+	if (schemePos === -1) {
+		return '';
+	}
+	let authority = url.slice(schemePos + 3).split(/[/?#]/, 1)[0] || '';
+	const at = authority.lastIndexOf('@');
+	if (at !== -1) {
+		authority = authority.slice(at + 1);
+	}
+	if (authority.startsWith('[')) {
+		const end = authority.indexOf(']');
+		return end === -1 ? '' : authority.slice(0, end + 1);
+	}
+	const colon = authority.lastIndexOf(':');
+	if (colon !== -1 && /^\d+$/.test(authority.slice(colon + 1))) {
+		authority = authority.slice(0, colon);
+	}
+	return authority;
+}
+
+/**
  * Validate an HTTP(S) host using the same rules as the PHP helper.
+ *
+ * Accepts ASCII and Unicode IDN labels, underscores, and a single trailing dot.
  *
  * @param {string} hostname
  * @returns {boolean}
  */
 function isValidUrlHost(hostname) {
-	const host = String(hostname || '')
+	let host = String(hostname || '')
 		.trim()
 		.toLowerCase();
 	if (!host || host.includes('\\') || host.includes(' ')) {
@@ -104,10 +133,24 @@ function isValidUrlHost(hostname) {
 		}
 		return isIpv6(host.slice(1, -1));
 	}
+	if (host.endsWith('.')) {
+		host = host.slice(0, -1);
+		if (!host || host.endsWith('.')) {
+			return false;
+		}
+	}
 	if (isIpv4(host) || isIpv6(host)) {
 		return true;
 	}
-	return /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)*[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(host);
+	if (host.length > 253) {
+		return false;
+	}
+	return host.split('.').every((label) => {
+		if (!label || label.length > 63) {
+			return false;
+		}
+		return /^[\p{L}\p{N}_](?:[\p{L}\p{N}_-]{0,61}[\p{L}\p{N}_])?$/u.test(label);
+	});
 }
 
 /**
@@ -157,8 +200,7 @@ function isSafeHttpUrl(value) {
 		if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
 			return false;
 		}
-		const hostname = parsed.hostname.replace(/^\[|\]$/g, '');
-		return isValidUrlHost(hostname) || isValidUrlHost(parsed.hostname);
+		return isValidUrlHost(extractHttpUrlHost(value));
 	} catch {
 		return false;
 	}

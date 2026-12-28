@@ -442,15 +442,57 @@ if ( ! function_exists( 'wp_mem_url_has_authority_prefix' ) ) {
 	}
 }
 
+if ( ! function_exists( 'wp_mem_extract_http_url_host' ) ) {
+	/**
+	 * Extract the raw HTTP(S) host from a URL without IDN punycode conversion.
+	 *
+	 * @param string $url Candidate URL.
+	 * @return string
+	 */
+	function wp_mem_extract_http_url_host( $url ): string {
+		$scheme_pos = stripos( $url, '://' );
+		if ( false === $scheme_pos ) {
+			return '';
+		}
+
+		$authority = substr( $url, $scheme_pos + 3 );
+		$authority = preg_split( '/[\/?#]/', $authority, 2 );
+		$authority = is_array( $authority ) ? (string) ( $authority[0] ?? '' ) : '';
+		$at        = strrpos( $authority, '@' );
+		if ( false !== $at ) {
+			$authority = substr( $authority, $at + 1 );
+		}
+
+		if ( str_starts_with( $authority, '[' ) ) {
+			$end = strpos( $authority, ']' );
+			return false === $end ? '' : substr( $authority, 0, $end + 1 );
+		}
+
+		$colon = strrpos( $authority, ':' );
+		if ( false !== $colon && ctype_digit( substr( $authority, $colon + 1 ) ) ) {
+			$authority = substr( $authority, 0, $colon );
+		}
+
+		return $authority;
+	}
+}
+
 if ( ! function_exists( 'wp_mem_is_valid_url_host' ) ) {
 	/**
 	 * Validate an HTTP(S) host extracted from a URL.
 	 *
-	 * @param string $host Host value from parse_url().
+	 * Accepts ASCII and Unicode IDN labels, underscores, and a single trailing dot.
+	 *
+	 * @param string $host Host value from the raw URL authority.
 	 * @return bool
 	 */
 	function wp_mem_is_valid_url_host( $host ): bool {
-		$host = strtolower( trim( (string) $host ) );
+		$host = trim( (string) $host );
+		if ( function_exists( 'mb_strtolower' ) ) {
+			$host = mb_strtolower( $host, 'UTF-8' );
+		} else {
+			$host = strtolower( $host );
+		}
 		if ( '' === $host || str_contains( $host, '\\' ) || str_contains( $host, ' ' ) ) {
 			return false;
 		}
@@ -463,11 +505,33 @@ if ( ! function_exists( 'wp_mem_is_valid_url_host' ) ) {
 			return false !== filter_var( $ip, FILTER_VALIDATE_IP, FILTER_FLAG_IPV6 );
 		}
 
+		if ( str_ends_with( $host, '.' ) ) {
+			$host = substr( $host, 0, -1 );
+			if ( '' === $host || str_ends_with( $host, '.' ) ) {
+				return false;
+			}
+		}
+
 		if ( false !== filter_var( $host, FILTER_VALIDATE_IP ) ) {
 			return true;
 		}
 
-		return 1 === preg_match( '/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)*[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/', $host );
+		if ( strlen( $host ) > 253 ) {
+			return false;
+		}
+
+		$labels = explode( '.', $host );
+		foreach ( $labels as $label ) {
+			$length = function_exists( 'mb_strlen' ) ? mb_strlen( $label, 'UTF-8' ) : strlen( $label );
+			if ( $length < 1 || $length > 63 ) {
+				return false;
+			}
+			if ( 1 !== preg_match( '/^[\p{L}\p{N}_](?:[\p{L}\p{N}_-]{0,61}[\p{L}\p{N}_])?$/u', $label ) ) {
+				return false;
+			}
+		}
+
+		return true;
 	}
 }
 
@@ -493,8 +557,7 @@ if ( ! function_exists( 'wp_mem_is_safe_http_url' ) ) {
 			return false;
 		}
 
-		$host = isset( $parts['host'] ) ? (string) $parts['host'] : '';
-		return wp_mem_is_valid_url_host( $host );
+		return wp_mem_is_valid_url_host( wp_mem_extract_http_url_host( $url ) );
 	}
 }
 
