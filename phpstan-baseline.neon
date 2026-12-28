@@ -1297,6 +1297,18 @@ parameters:
 			path: includes/sharing-live.php
 
 		-
+			message: '#^Anonymous function has an unused use \$post_id\.$#'
+			identifier: closure.unusedUse
+			count: 1
+			path: includes/sharing.php
+
+		-
+			message: '#^Anonymous function has an unused use \$preserved_fields\.$#'
+			identifier: closure.unusedUse
+			count: 1
+			path: includes/sharing.php
+
+		-
 			message: '#^Call to function is_array\(\) with array\<int, array\<string, mixed\>\> will always evaluate to true\.$#'
 			identifier: function.alreadyNarrowedType
 			count: 2
@@ -1357,6 +1369,12 @@ parameters:
 			path: includes/sharing.php
 
 		-
+			message: '#^Elseif condition is always false\.$#'
+			identifier: elseif.alwaysFalse
+			count: 1
+			path: includes/sharing.php
+
+		-
 			message: '#^Instanceof between WP_Comment and WP_Comment will always evaluate to true\.$#'
 			identifier: instanceof.alwaysTrue
 			count: 4
@@ -1381,6 +1399,12 @@ parameters:
 			path: includes/sharing.php
 
 		-
+			message: '#^Negated boolean expression is always true\.$#'
+			identifier: booleanNot.alwaysTrue
+			count: 1
+			path: includes/sharing.php
+
+		-
 			message: '#^Parameter \#1 \$array \(non\-empty\-list\<array\<string, mixed\>\>\) of array_values is already a list, call has no effect\.$#'
 			identifier: arrayValues.list
 			count: 1
@@ -1389,6 +1413,48 @@ parameters:
 		-
 			message: '#^Property WP_Post\:\:\$comment_status \(string\) on left side of \?\? is not nullable\.$#'
 			identifier: nullCoalesce.property
+			count: 1
+			path: includes/sharing.php
+
+		-
+			message: '#^Property WP_Post\:\:\$post_content \(string\) on left side of \?\? is not nullable\.$#'
+			identifier: nullCoalesce.property
+			count: 2
+			path: includes/sharing.php
+
+		-
+			message: '#^Property WP_Post\:\:\$post_content_filtered \(string\) on left side of \?\? is not nullable\.$#'
+			identifier: nullCoalesce.property
+			count: 1
+			path: includes/sharing.php
+
+		-
+			message: '#^Property WP_Post\:\:\$post_excerpt \(string\) on left side of \?\? is not nullable\.$#'
+			identifier: nullCoalesce.property
+			count: 2
+			path: includes/sharing.php
+
+		-
+			message: '#^Property WP_Post\:\:\$post_title \(string\) on left side of \?\? is not nullable\.$#'
+			identifier: nullCoalesce.property
+			count: 2
+			path: includes/sharing.php
+
+		-
+			message: '#^Result of \|\| is always true\.$#'
+			identifier: booleanOr.alwaysTrue
+			count: 1
+			path: includes/sharing.php
+
+		-
+			message: '#^Right side of \|\| is always false\.$#'
+			identifier: booleanOr.rightAlwaysFalse
+			count: 2
+			path: includes/sharing.php
+
+		-
+			message: '#^Unreachable statement \- code above always terminates\.$#'
+			identifier: deadCode.unreachable
 			count: 1
 			path: includes/sharing.php
 
