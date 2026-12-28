@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
+import { mkdtempSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
@@ -240,6 +243,167 @@ echo json_encode([
     assert.equal(result.sorted, true);
     assert.equal(result.locksCleared, true);
     assert.equal(result.failClosed, true);
+});
+
+function waitForFile(path, timeoutMs = 5000) {
+    const start = Date.now();
+    while (!existsSync(path)) {
+        if (Date.now() - start > timeoutMs) {
+            throw new Error(`Timed out waiting for ${path}`);
+        }
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
+    }
+}
+
+function sharedLockPhpPrelude(storePath) {
+    return `
+define('ABSPATH', ${JSON.stringify(ROOT + '/')});
+function add_action() {}
+function wp_cache_delete($k, $g = '') {}
+require ${JSON.stringify(ROOT + '/includes/locks.php')};
+
+function wp_mem_lock_store_mutate($fn) {
+    $path = ${JSON.stringify(storePath)};
+    $fh = fopen($path, 'c+');
+    flock($fh, LOCK_EX);
+    $raw = stream_get_contents($fh);
+    $rows = $raw ? json_decode($raw, true) : [];
+    if (!is_array($rows)) {
+        $rows = [];
+    }
+    $result = $fn($rows);
+    ftruncate($fh, 0);
+    rewind($fh);
+    fwrite($fh, json_encode($rows));
+    fflush($fh);
+    flock($fh, LOCK_UN);
+    fclose($fh);
+    return $result;
+}
+
+wp_mem_lock_set_test_backend([
+    'read' => function ($key) {
+        return wp_mem_lock_store_mutate(function (&$rows) use ($key) {
+            return $rows[$key] ?? '';
+        });
+    },
+    'insert' => function ($key, $value) {
+        return wp_mem_lock_store_mutate(function (&$rows) use ($key, $value) {
+            if (isset($rows[$key])) {
+                return 0;
+            }
+            $rows[$key] = (string) $value;
+            return 1;
+        });
+    },
+    'cas' => function ($key, $expected, $next) {
+        return wp_mem_lock_store_mutate(function (&$rows) use ($key, $expected, $next) {
+            if (($rows[$key] ?? null) !== $expected) {
+                return false;
+            }
+            $rows[$key] = (string) $next;
+            return true;
+        });
+    },
+    'delete' => function ($key, $expected) {
+        return wp_mem_lock_store_mutate(function (&$rows) use ($key, $expected) {
+            if (($rows[$key] ?? null) !== $expected) {
+                return false;
+            }
+            unset($rows[$key]);
+            return true;
+        });
+    },
+]);
+`;
+}
+
+test('#600 nested renewal inside reentrant with_lock releases so a second process can acquire', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'wp-mem-lock-'));
+    const store = join(dir, 'options.json');
+    const ready = join(dir, 'ready.json');
+    const done = join(dir, 'done.json');
+    writeFileSync(store, '{}');
+
+    const owner = spawn('php', ['-r', `${sharedLockPhpPrelude(store)}
+$key = 'wp_mem_qa_nested';
+$opts = ['reentrant' => true, 'ttl' => 30, 'now' => 100];
+wp_mem_with_lock($key, function () use ($key, $opts) {
+    $inner = wp_mem_lock_acquire($key, $opts);
+    $inner = wp_mem_lock_renew($inner, ['ttl' => 30, 'now' => 101]);
+    wp_mem_lock_release($inner);
+}, $opts);
+$row = wp_mem_lock_store_mutate(function (&$rows) use ($key) {
+    return $rows[$key] ?? '';
+});
+$held = wp_mem_lock_held_map();
+file_put_contents(${JSON.stringify(ready)}, json_encode([
+    'row' => $row,
+    'depth' => $held[$key]['depth'] ?? 0,
+]));
+$deadline = microtime(true) + 5;
+while (!file_exists(${JSON.stringify(done)}) && microtime(true) < $deadline) {
+    usleep(20000);
+}
+`], { stdio: ['ignore', 'pipe', 'pipe'] });
+
+    waitForFile(ready);
+    const afterWrapper = JSON.parse(readFileSync(ready, 'utf8'));
+
+    const challenger = execFileSync('php', ['-r', `${sharedLockPhpPrelude(store)}
+$key = 'wp_mem_qa_nested';
+$handle = wp_mem_lock_acquire($key, ['ttl' => 30, 'now' => 102]);
+echo json_encode([
+    'acquired' => is_array($handle),
+    'row' => wp_mem_lock_store_mutate(function (&$rows) use ($key) {
+        return $rows[$key] ?? '';
+    }),
+]);
+`], { encoding: 'utf8' });
+    writeFileSync(done, '1');
+
+    const ownerExit = await new Promise((resolve, reject) => {
+        owner.on('error', reject);
+        owner.on('close', (code) => resolve(code));
+    });
+    const second = JSON.parse(challenger);
+
+    assert.equal(ownerExit, 0);
+    assert.equal(afterWrapper.row, '');
+    assert.equal(afterWrapper.depth, 0);
+    assert.equal(second.acquired, true);
+    assert.notEqual(second.row, '');
+});
+
+test('#600 stale handle from a lost and re-acquired lock cannot release the new hold', () => {
+    const result = runLockPhp(`
+$wpdb = new WP_Mem_Test_Wpdb();
+$GLOBALS['wpdb'] = $wpdb;
+
+$first = wp_mem_lock_acquire('stale', ['ttl' => 10, 'now' => 100]);
+$old = $first;
+$reacquired = wp_mem_lock_acquire('stale', ['ttl' => 10, 'now' => 121]);
+wp_mem_lock_release($old);
+$stillOwned = is_array($reacquired) ? wp_mem_lock_owns($reacquired) : false;
+$rowAfterStale = $GLOBALS['options_db']['stale'] ?? '';
+if (is_array($reacquired)) {
+    wp_mem_lock_release($reacquired);
+}
+
+echo json_encode([
+    'first' => is_array($first),
+    'reacquired' => is_array($reacquired) && $reacquired['hold'] !== $old['hold'],
+    'staleRejected' => $stillOwned === true && $rowAfterStale !== '',
+    'released' => ($GLOBALS['options_db']['stale'] ?? '') === '',
+]);
+`);
+
+    assert.deepEqual(result, {
+        first: true,
+        reacquired: true,
+        staleRejected: true,
+        released: true,
+    });
 });
 
 test('#600 postmeta CAS updates matching rows and serializes first writes', () => {

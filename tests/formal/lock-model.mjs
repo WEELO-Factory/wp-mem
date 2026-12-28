@@ -3,8 +3,9 @@
  * implemented by includes/locks.php.
  *
  * Actors share one option row. Transitions cover acquire, reentrant acquire,
- * renew, guarded write (renew immediately before the write), release, crash,
- * clock ticks / TTL expiry, and injection of malformed option rows.
+ * renew, guarded write (renew immediately before the write), release of current
+ * and older handles, stale release after a lost hold, crash, clock ticks / TTL
+ * expiry, and injection of malformed option rows.
  */
 
 const DEFAULT_BOUNDS = {
@@ -21,7 +22,10 @@ function cloneState(state) {
         row: state.row ? { ...state.row } : null,
         writes: state.writes,
         lastWriter: state.lastWriter,
-        actors: state.actors.map((actor) => ({ ...actor })),
+        actors: state.actors.map((actor) => ({
+            ...actor,
+            handles: [...(actor.handles || [])],
+        })),
     };
 }
 
@@ -29,16 +33,23 @@ function ownerId(state) {
     if (!state.row || state.row.kind !== 'canonical') {
         return -1;
     }
-    const holder = state.actors.find((actor) => actor.token && actor.token === state.row.token);
+    const holder = state.actors.find(
+        (actor) =>
+            (actor.token && actor.token === state.row.token) ||
+            (actor.hold && state.row.hold && actor.hold === state.row.hold),
+    );
     return holder ? holder.id : -2;
 }
 
 function canonicalKey(state) {
     const row = state.row
-        ? `${state.row.kind}:${state.row.expires}:${ownerId(state)}`
+        ? `${state.row.kind}:${state.row.expires}:${ownerId(state)}:${state.row.hold || ''}`
         : 'none';
     const actors = state.actors
-        .map((actor) => `${actor.id}:${actor.phase}:${actor.depth}:${actor.crashed ? 1 : 0}:${actor.token ? 1 : 0}`)
+        .map(
+            (actor) =>
+                `${actor.id}:${actor.phase}:${actor.depth}:${actor.crashed ? 1 : 0}:${actor.token || ''}:${actor.hold || ''}:${(actor.handles || []).join(',')}:${actor.staleHold || ''}`,
+        )
         .join('|');
     return `${state.now}#${row}#${actors}#${Math.min(state.writes, 3)}#${state.lastWriter}`;
 }
@@ -54,6 +65,7 @@ function parseRow(row, now) {
         present: true,
         reclaimable: row.expires < now,
         ownedBy: row.token,
+        hold: row.hold || '',
     };
 }
 
@@ -75,6 +87,9 @@ function initialState(bounds) {
             id,
             phase: 'idle',
             token: '',
+            hold: '',
+            handles: [],
+            staleHold: '',
             depth: 0,
             crashed: false,
         })),
@@ -89,7 +104,7 @@ function checkSafety(state) {
             actor.depth > 0 &&
             parsed.present &&
             !parsed.reclaimable &&
-            parsed.ownedBy === actor.token,
+            (parsed.ownedBy === actor.token || (actor.hold && parsed.hold === actor.hold)),
     );
 
     if (holders.length > 1) {
@@ -100,7 +115,7 @@ function checkSafety(state) {
     }
 
     for (const actor of holders) {
-        if (!parsed.present || parsed.reclaimable || parsed.ownedBy !== actor.token) {
+        if (!parsed.present || parsed.reclaimable || (parsed.ownedBy !== actor.token && parsed.hold !== actor.hold)) {
             return {
                 invariant: 'HolderOwnsRow',
                 detail: `Actor ${actor.id} depth=${actor.depth} does not own the live row.`,
@@ -138,7 +153,7 @@ function checkSafety(state) {
                 detail: `Actor ${actor.id} has phase ${actor.phase} with depth 0.`,
             };
         }
-        if (actor.depth === 0 && actor.token) {
+        if (actor.depth === 0 && (actor.token || actor.hold || (actor.handles || []).length > 0)) {
             return {
                 invariant: 'ReentrantDepthSafety',
                 detail: `Actor ${actor.id} retained a token after depth reached 0.`,
@@ -182,19 +197,26 @@ function generateTransitions(state, bounds) {
         if (actor.depth === 0 && (!parsed.present || parsed.reclaimable)) {
             const next = cloneState(state);
             const token = `a${actor.id}t${state.now}`;
+            const hold = `a${actor.id}h${state.now}`;
             next.row = {
                 kind: 'canonical',
                 expires: state.now + bounds.ttl,
                 token,
+                hold,
                 raw: `${state.now + bounds.ttl}:${token}`,
             };
             next.actors[actor.id].phase = 'holding';
             next.actors[actor.id].token = token;
+            next.actors[actor.id].hold = hold;
+            next.actors[actor.id].handles = [token];
             next.actors[actor.id].depth = 1;
             for (const other of next.actors) {
                 if (other.id !== actor.id && other.token && other.token !== token) {
+                    other.staleHold = other.hold || other.staleHold;
                     other.depth = 0;
                     other.token = '';
+                    other.hold = '';
+                    other.handles = [];
                     other.phase = 'idle';
                 }
             }
@@ -215,9 +237,11 @@ function generateTransitions(state, bounds) {
                 kind: 'canonical',
                 expires: state.now + bounds.ttl,
                 token,
+                hold: actor.hold,
                 raw: `${state.now + bounds.ttl}:${token}`,
             };
             next.actors[actor.id].token = token;
+            next.actors[actor.id].handles = [actor.handles[0] || actor.token, token];
             next.actors[actor.id].phase = 'holding';
             nexts.push({ label: `Renew(${actor.id})`, state: next });
         }
@@ -235,9 +259,11 @@ function generateTransitions(state, bounds) {
                 kind: 'canonical',
                 expires: state.now + bounds.ttl,
                 token,
+                hold: actor.hold,
                 raw: `${state.now + bounds.ttl}:${token}`,
             };
             next.actors[actor.id].token = token;
+            next.actors[actor.id].handles = [actor.handles[0] || actor.token, token];
             next.actors[actor.id].phase = 'writing';
             next.writes += 1;
             next.lastWriter = actor.id;
@@ -253,13 +279,34 @@ function generateTransitions(state, bounds) {
 
         if (actor.depth === 1) {
             const next = cloneState(state);
-            if (parsed.ownedBy === actor.token) {
+            if (parsed.ownedBy === actor.token || (actor.hold && parsed.hold === actor.hold)) {
                 next.row = null;
             }
             next.actors[actor.id].depth = 0;
             next.actors[actor.id].token = '';
+            next.actors[actor.id].hold = '';
+            next.actors[actor.id].handles = [];
             next.actors[actor.id].phase = 'idle';
             nexts.push({ label: `Release(${actor.id})`, state: next });
+        }
+
+        if (actor.depth === 1 && (actor.handles || []).length > 1) {
+            const older = actor.handles[0];
+            const next = cloneState(state);
+            if (actor.hold && parsed.hold === actor.hold && older !== actor.token) {
+                next.row = null;
+            }
+            next.actors[actor.id].depth = 0;
+            next.actors[actor.id].token = '';
+            next.actors[actor.id].hold = '';
+            next.actors[actor.id].handles = [];
+            next.actors[actor.id].phase = 'idle';
+            nexts.push({ label: `ReleaseOlderHandle(${actor.id})`, state: next });
+        }
+
+        if (actor.staleHold && parsed.present && !parsed.reclaimable && parsed.hold !== actor.staleHold) {
+            const next = cloneState(state);
+            nexts.push({ label: `StaleRelease(${actor.id})`, state: next });
         }
 
         if (actor.depth > 0 || actor.phase !== 'idle') {
@@ -268,6 +315,8 @@ function generateTransitions(state, bounds) {
             next.actors[actor.id].phase = 'idle';
             next.actors[actor.id].depth = 0;
             next.actors[actor.id].token = '';
+            next.actors[actor.id].hold = '';
+            next.actors[actor.id].handles = [];
             nexts.push({ label: `Crash(${actor.id})`, state: next });
         }
     }
@@ -329,6 +378,8 @@ export function runLockModelCheck(overrides = {}) {
     let sawReentrant = false;
     let sawMalformedReclaim = false;
     let sawExpiryReclaim = false;
+    let sawOlderHandle = false;
+    let sawStaleRelease = false;
 
     const initialViolation = checkSafety(initial);
     if (initialViolation) {
@@ -340,6 +391,8 @@ export function runLockModelCheck(overrides = {}) {
             sawReentrant,
             sawMalformedReclaim,
             sawExpiryReclaim,
+            sawOlderHandle,
+            sawStaleRelease,
         };
     }
 
@@ -351,6 +404,12 @@ export function runLockModelCheck(overrides = {}) {
             transitionsExplored += 1;
             if (transition.label.startsWith('ReentrantAcquire(') || transition.label.startsWith('InnerRelease(')) {
                 sawReentrant = true;
+            }
+            if (transition.label.startsWith('ReleaseOlderHandle(')) {
+                sawOlderHandle = true;
+            }
+            if (transition.label.startsWith('StaleRelease(')) {
+                sawStaleRelease = true;
             }
             if (
                 transition.label.startsWith('Acquire(') &&
@@ -385,6 +444,8 @@ export function runLockModelCheck(overrides = {}) {
                     sawReentrant,
                     sawMalformedReclaim,
                     sawExpiryReclaim,
+                    sawOlderHandle,
+                    sawStaleRelease,
                 };
             }
 
@@ -402,6 +463,8 @@ export function runLockModelCheck(overrides = {}) {
                     sawReentrant,
                     sawMalformedReclaim,
                     sawExpiryReclaim,
+                    sawOlderHandle,
+                    sawStaleRelease,
                 };
             }
         }
@@ -418,22 +481,26 @@ export function runLockModelCheck(overrides = {}) {
             sawReentrant,
             sawMalformedReclaim,
             sawExpiryReclaim,
+            sawOlderHandle,
+            sawStaleRelease,
         };
     }
 
-    if (!sawReentrant || !sawMalformedReclaim || !sawExpiryReclaim) {
+    if (!sawReentrant || !sawMalformedReclaim || !sawExpiryReclaim || !sawOlderHandle || !sawStaleRelease) {
         return {
             ok: false,
             statesExplored: nodes.length,
             transitionsExplored,
             violation: {
                 invariant: 'Coverage',
-                detail: `Model missed required paths: reentrant=${sawReentrant} malformed=${sawMalformedReclaim} expiry=${sawExpiryReclaim}.`,
+                detail: `Model missed required paths: reentrant=${sawReentrant} malformed=${sawMalformedReclaim} expiry=${sawExpiryReclaim} olderHandle=${sawOlderHandle} staleRelease=${sawStaleRelease}.`,
                 trace: [],
             },
             sawReentrant,
             sawMalformedReclaim,
             sawExpiryReclaim,
+            sawOlderHandle,
+            sawStaleRelease,
         };
     }
 
@@ -445,6 +512,8 @@ export function runLockModelCheck(overrides = {}) {
         sawReentrant,
         sawMalformedReclaim,
         sawExpiryReclaim,
+        sawOlderHandle,
+        sawStaleRelease,
         holderAfterExplore: liveHolder(nodes[0].state),
     };
 }
