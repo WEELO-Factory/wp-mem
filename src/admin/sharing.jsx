@@ -94,7 +94,8 @@ export async function redeem(app) {
 }
 
 function editor() {
-    return document.querySelector('#wm-content iframe.wm-editor')?.contentWindow;
+    const frame = /** @type {HTMLIFrameElement | null} */ (document.querySelector('#wm-content iframe.wm-editor'));
+    return frame?.contentWindow;
 }
 function send(type, data) {
     editor()?.postMessage({ source: 'wp-mem-sharing-workspace', type, data }, location.origin);

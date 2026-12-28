@@ -38,8 +38,8 @@ function parseMarkupToBlocks(markup) {
     const blockPattern =
         /<!--\s+wp:([a-z][a-z0-9_-]*(?:\/[a-z][a-z0-9_-]*)?)(?:\s+(\{[\s\S]*?\}))?\s+(?:\/-->|-->([\s\S]*?)<!--\s+\/wp:\1\s+-->)/g;
 
-    let match;
-    while ((match = blockPattern.exec(source)) !== null) {
+    let match = blockPattern.exec(source);
+    while (match !== null) {
         const [, rawName, rawAttrs, innerHtml = ''] = match;
         const name = rawName.startsWith('core/') ? rawName.slice(5) : rawName;
         let attrs = {};
@@ -65,9 +65,10 @@ function parseMarkupToBlocks(markup) {
             const ordered = Boolean(attrs.ordered) || /<ol\b/i.test(innerHtml);
             const items = [];
             const itemPattern = /<li\b[^>]*>([\s\S]*?)<\/li>/gi;
-            let itemMatch;
-            while ((itemMatch = itemPattern.exec(innerHtml)) !== null) {
+            let itemMatch = itemPattern.exec(innerHtml);
+            while (itemMatch !== null) {
                 items.push(stripTags(itemMatch[1]));
+                itemMatch = itemPattern.exec(innerHtml);
             }
             blocks.push({ type: 'list', ordered, items });
         } else if (name === 'quote') {
@@ -91,6 +92,7 @@ function parseMarkupToBlocks(markup) {
         } else {
             blocks.push({ type: name, text: stripTags(innerHtml) });
         }
+        match = blockPattern.exec(source);
     }
 
     if (blocks.length === 0) {
@@ -114,7 +116,7 @@ export function createPage({
     nextId,
     createdAt,
     canAdd = true,
-} = {}) {
+} = /** @type {any} */ ({})) {
     const existingPages = structuredClone(pages);
     const existingCollections = structuredClone(collections);
 
@@ -201,7 +203,7 @@ export function createPage({
 /**
  * Reopen a stored page by ID, restoring its parsed block content and collection membership.
  */
-export function reopenPage({ pageId, storedPages = [], collections = [] } = {}) {
+export function reopenPage({ pageId, storedPages = [], collections = [] } = /** @type {any} */ ({})) {
     const storedPage = storedPages.find((page) => page.id === pageId);
     if (!storedPage) {
         return null;

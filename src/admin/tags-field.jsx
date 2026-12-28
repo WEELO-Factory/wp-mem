@@ -17,6 +17,9 @@ const tokenMessages = {
  * discarding them on Enter/Tab, attaches `aria-invalid` and `aria-describedby`
  * to the token input, and announces the allowed choices via Notice.
  */
+/**
+ * @param {{ label: any, value: any, options?: any, onChange: any, disabled?: boolean, placeholder?: any, help?: any }} props
+ */
 export function ValidatedTagsField({
     label,
     value,

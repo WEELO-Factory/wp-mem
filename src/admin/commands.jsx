@@ -1025,7 +1025,8 @@ function Search() {
             <Flex direction="column" expanded={false} justify="flex-start" gap={3} align="stretch">
                 <div
                     onKeyDown={(event) => {
-                        if (event.isComposing || event.target.tagName !== 'INPUT') return;
+                        const target = /** @type {HTMLElement} */ (event.target);
+                        if (event.nativeEvent.isComposing || target.tagName !== 'INPUT') return;
                         const buttons = list.current.querySelectorAll('button');
                         if (!buttons.length) return;
                         if (event.key === 'Enter') buttons[0].click();
@@ -1573,7 +1574,7 @@ export function Inbox() {
                                     const nav = inboxNavigation(item);
                                     if (!nav) return;
                                     if (nav.view === 'databases') app.go('databases');
-                                    else if (nav.options) app.go(nav.view, nav.id, nav.options);
+                                    else if (nav.view === 'read' && nav.options) app.go(nav.view, nav.id, nav.options);
                                     else app.go(nav.view, nav.id);
                                 }}
                             >

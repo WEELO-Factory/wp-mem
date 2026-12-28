@@ -52,7 +52,7 @@ function toggleMark(marks, type, start, end) {
     return [...marks, { type, start, end }];
 }
 
-export function runKeyboardCommands({ state, commands = [] } = {}) {
+export function runKeyboardCommands({ state, commands = [] } = /** @type {any} */ ({})) {
     const current = {
         region: state.region,
         activeBlockIndex: state.activeBlockIndex ?? 0,
@@ -160,7 +160,7 @@ export function runKeyboardCommands({ state, commands = [] } = {}) {
             continue;
         }
 
-        if (Object.prototype.hasOwnProperty.call(FORMAT_COMMAND_TO_MARK, command)) {
+        if (Object.hasOwn(FORMAT_COMMAND_TO_MARK, command)) {
             const markType = FORMAT_COMMAND_TO_MARK[command];
             const selection = current.selection;
             if (selection && selection.end > selection.start) {

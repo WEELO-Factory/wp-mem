@@ -82,7 +82,7 @@ export function wikiReviewPayload(item, status, draft = {}) {
 /**
  * Filter a wiki index section list by effective review status.
  *
- * @template {{ reviewStatus?: string|null }} T
+ * @template {Record<string, any>} T
  * @param {T[]|null|undefined} items
  * @param {string} statusFilter 'all' | 'verified' | 'needs_review' | 'unreviewed'
  * @returns {T[]}

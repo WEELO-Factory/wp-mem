@@ -34,7 +34,12 @@ function parseHexColor(color) {
     return null;
 }
 
-function relativeLuminance([r, g, b]) {
+/**
+ * @param {number[]} rgb
+ * @returns {number}
+ */
+function relativeLuminance(rgb) {
+    const [r, g, b] = rgb;
     const [rl, gl, bl] = [r, g, b].map((channel) => {
         const srgb = channel / 255;
         return srgb <= 0.03928 ? srgb / 12.92 : ((srgb + 0.055) / 1.055) ** 2.4;
@@ -60,9 +65,9 @@ export function resolveContrastMode({
     view = 'reading',
     forcedColors = false,
     highContrast = false,
-    baseTheme = {},
+    baseTheme = /** @type {any} */ ({}),
     page,
-} = {}) {
+} = /** @type {any} */ ({})) {
     const useHighContrast = Boolean(forcedColors) || Boolean(highContrast);
 
     return {
@@ -73,7 +78,7 @@ export function resolveContrastMode({
     };
 }
 
-export function auditContrastTokens({ minRatio = 7, pairs = {} } = {}) {
+export function auditContrastTokens({ minRatio = 7, pairs = {} } = /** @type {any} */ ({})) {
     const failingPairs = [];
 
     for (const [name, pair] of Object.entries(pairs)) {
@@ -97,7 +102,7 @@ export function auditContrastTokens({ minRatio = 7, pairs = {} } = {}) {
  * Compute foreground/background pairs for multi-selected blocks and their nested
  * descendants (paragraphs, list items, quote text, and links) under high contrast (#18).
  *
- * @param {object} tokens Contrast token map.
+ * @param {Record<string, any>} tokens Contrast token map.
  * @returns {Record<string, [string, string]>}
  */
 export function resolveSelectedContrastPairs(tokens = HIGH_CONTRAST_TOKENS) {
@@ -123,10 +128,12 @@ const SAFE_ANCHOR_HASH = routeRegex('safeAnchorHash');
  * @returns {string}
  */
 export function sanitizeContrastReturnHash(rawHash = '') {
+    // biome-ignore lint/suspicious/noControlCharactersInRegex: reject ASCII controls in return hashes
     if (typeof rawHash !== 'string' || /[\u0000-\u001F\u007F]/.test(rawHash)) {
         return '';
     }
     const candidate = rawHash.trim();
+    // biome-ignore lint/suspicious/noControlCharactersInRegex: reject ASCII controls and hash breakout characters
     if (!candidate || candidate[0] !== '#' || /[\u0000-\u0020\u007F<>"'\\]/.test(candidate)) {
         return '';
     }
@@ -149,7 +156,7 @@ export function resolveContrastReturnUrl({
     returnHash = '',
     fallbackUrl = 'https://example.test/',
     origin = 'https://example.test',
-} = {}) {
+} = /** @type {any} */ ({})) {
     const safeFallback = (() => {
         try {
             const parsed = new URL(fallbackUrl, origin);
@@ -164,6 +171,7 @@ export function resolveContrastReturnUrl({
     let base = safeFallback;
     if (typeof referer === 'string' && referer.trim()) {
         const rawReferer = referer.trim();
+        // biome-ignore lint/suspicious/noControlCharactersInRegex: reject ASCII controls in referer URLs
         if (/[\u0000-\u0020\u007F\\]/.test(rawReferer)) {
             return safeFallback;
         }

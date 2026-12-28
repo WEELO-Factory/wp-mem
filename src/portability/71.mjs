@@ -16,6 +16,7 @@ export function isSafeUrl(href) {
         return false;
     }
     const trimmed = href.trim();
+    // biome-ignore lint/suspicious/noControlCharactersInRegex: reject ASCII controls in URL targets
     if (trimmed.length === 0 || /[\u0000-\u001F\u007F]/.test(trimmed)) {
         return false;
     }

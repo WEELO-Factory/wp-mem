@@ -57,7 +57,7 @@ The [browser tests](tests/e2e/README.md#run-locally) exercise the UI in Chromium
 
 `composer lint` runs `php -l` on `wp-mem.php`, `includes/`, `scripts/`, and `tests/`, checks `phpcs:ignore` reasons, runs PHPCS, and analyses `wp-mem.php` plus `includes/` with PHPStan Level 5.
 
-See the workflows for [integration, browser and Blue Finch checks](.github/workflows/e2e.yml), [JavaScript lint and type checking](.github/workflows/js-lint.yml) and [PHP lint](.github/workflows/php-lint.yml).
+See the workflows for [integration, browser and Blue Finch checks](.github/workflows/e2e.yml), [JavaScript lint and type checking](.github/workflows/js-lint.yml) and [PHP lint](.github/workflows/php-lint.yml). Biome lints `src/`, `scripts/` and `tests/`. TypeScript `checkJs` covers `src/**/*.mjs` and `src/admin/*.jsx`.
 
 ## Verify merged work
 

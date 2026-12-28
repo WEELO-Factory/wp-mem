@@ -598,7 +598,7 @@ test('#470 PHP enqueues register wp-mem-helpers and declare it as a dependency f
 	function get_post_type_object($t) { return (object) array('cap' => (object) array('create_posts' => 'edit_pages')); }
 	function wp_unslash($v) { return $v; }
 	function sanitize_text_field($v) { return (string) $v; }
-	function sanitize_key($v) { return strtolower(preg_replace('/[^a-z0-9_\-]/i', '', (string) $v)); }
+	function sanitize_key($v) { return strtolower(preg_replace('/[^a-z0-9_-]/i', '', (string) $v)); }
 	$_GET['wp_mem_embed'] = '1';
 	$_GET['post_type'] = 'page';
 	$pagenow = 'post-new.php';

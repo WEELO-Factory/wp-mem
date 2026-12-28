@@ -10,14 +10,14 @@ function isReadablePage(page, viewerId) {
 /**
  * Record a page visit for a user, deduplicating and keeping most-recent-first order.
  *
- * @param {object} input
- * @param {string} input.viewerId
- * @param {string} input.pageId
- * @param {string} input.visitedAt
+ * @param {object} [input]
+ * @param {string} [input.viewerId]
+ * @param {string} [input.pageId]
+ * @param {string} [input.visitedAt]
  * @param {number} [input.maxItems]
  * @param {Record<string, Array<{pageId: string, visitedAt: string}>>} [input.historyByUser]
  */
-export function recordPageVisit({ viewerId, pageId, visitedAt, maxItems, historyByUser = {} } = {}) {
+export function recordPageVisit({ viewerId, pageId, visitedAt, maxItems, historyByUser = {} } = /** @type {any} */ ({})) {
     const nextHistoryByUser = {};
     for (const [userId, entries] of Object.entries(historyByUser ?? {})) {
         nextHistoryByUser[userId] = Array.isArray(entries)
@@ -40,13 +40,13 @@ export function recordPageVisit({ viewerId, pageId, visitedAt, maxItems, history
 /**
  * List accessible recently visited pages for a viewer, deduplicated and newest-first.
  *
- * @param {object} input
- * @param {string} input.viewerId
+ * @param {object} [input]
+ * @param {string} [input.viewerId]
  * @param {Array<{id: string, title: string, readers?: string[], deleted?: boolean}>} [input.pages]
  * @param {Record<string, Array<{pageId: string, visitedAt: string}>>} [input.historyByUser]
  * @param {number} [input.maxItems]
  */
-export function listRecentPages({ viewerId, pages = [], historyByUser = {}, maxItems } = {}) {
+export function listRecentPages({ viewerId, pages = [], historyByUser = /** @type {any} */ ({}), maxItems } = /** @type {any} */ ({})) {
     const pageById = new Map();
     for (const page of pages) {
         if (page) {

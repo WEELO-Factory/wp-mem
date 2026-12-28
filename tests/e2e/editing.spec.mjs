@@ -20,8 +20,8 @@ async function selectTextIn(locator, phrase) {
     await locator.evaluate((el, target) => {
         const doc = el.ownerDocument;
         const walker = doc.createTreeWalker(el, NodeFilter.SHOW_TEXT);
-        let node;
-        while ((node = walker.nextNode())) {
+        let node = walker.nextNode();
+        while (node) {
             const index = node.data.indexOf(target);
             if (index !== -1) {
                 const range = doc.createRange();
@@ -33,6 +33,7 @@ async function selectTextIn(locator, phrase) {
                 doc.dispatchEvent(new Event('selectionchange'));
                 return;
             }
+            node = walker.nextNode();
         }
         throw new Error(`Could not find text "${target}" in block.`);
     }, phrase);
