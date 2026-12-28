@@ -101,6 +101,7 @@ function WikiRow({ item, busy, draft, sections, onDraftChange, onSectionChange, 
     );
 }
 
+/** @returns {import('./wiki-inventory.mjs').WikiViewState} */
 function initialStateFromRoute(route) {
     if (route?.wikiState) {
         return normalizeWikiState(route.wikiState);
@@ -116,15 +117,15 @@ export function Wiki() {
     const { app, route, tree, revision, open, compact, syncWikiShortcuts } = useWorkspace();
     const [wikiState, setWikiState] = useState(() => initialStateFromRoute(route));
     const [localRefresh, setLocalRefresh] = useState(0);
-    const [drafts, setDrafts] = useState({});
-    const [verification, setVerification] = useState(null);
+    const [drafts, setDrafts] = useState(/** @type {Record<string, any>} */ ({}));
+    const [verification, setVerification] = useState(/** @type {{ id: number } | null} */ (null));
     const [statusFilter, setStatusFilter] = useState('all');
     const [rootDraft, setRootDraft] = useState(null);
     const [sectionFilter, setSectionFilter] = useState('all');
     const [busyKey, setBusyKey] = useState('');
     const [feedback, setFeedback] = useState('');
-    const containerRef = useRef();
-    const tabRefs = useRef({});
+    const containerRef = useRef(/** @type {HTMLDivElement | null} */ (null));
+    const tabRefs = useRef(/** @type {Record<string, HTMLElement | null>} */ ({}));
     const pendingFocusRef = useRef(null);
 
     // Re-hydrate view state when navigating back to Wiki or switching to a specific wiki route.
@@ -187,16 +188,18 @@ export function Wiki() {
             (target.kind === 'review' || target.kind === 'section'
                 ? containerRef.current.querySelector(`[data-wp-mem-wiki-row="${target.pageId}"] button`)
                 : null);
-        if (el && typeof el.focus === 'function') {
-            el.focus({ preventScroll: true });
+        if (el && typeof (/** @type {HTMLElement} */ (el).focus) === 'function') {
+            /** @type {HTMLElement} */ (el).focus({ preventScroll: true });
         }
     }, [data, busyKey]);
 
     const openWikiPage = useCallback(
         (pageId) => {
             // DataViews debounces onChangeView. A visible row can open before it reports the last keystrokes.
-            const search = containerRef.current?.querySelector(
-                '[data-wp-mem-wiki-dataviews] .dataviews-search input[type="search"]'
+            const search = /** @type {HTMLInputElement | null} */ (
+                containerRef.current?.querySelector(
+                    '[data-wp-mem-wiki-dataviews] .dataviews-search input[type="search"]'
+                )
             )?.value;
             const effectiveOrigin = wikiPageOrigin(wikiState, data, search);
             app.syncWikiState?.(effectiveOrigin);
@@ -206,7 +209,11 @@ export function Wiki() {
     );
 
     const saveReview = useCallback(
-        async (item, status, draft) => {
+        async (
+            /** @type {{ id: number, reviewNote?: string, reviewExpired?: boolean, reviewExpiresAt?: string, reviewExpiresAtInput?: string }} */ item,
+            /** @type {string} */ status,
+            draft
+        ) => {
             const pageId = item.id;
             setBusyKey(`${pageId}:${status}`);
             setFeedback('');
@@ -235,7 +242,11 @@ export function Wiki() {
     );
 
     const submitReview = useCallback(
-        (item, status, draft) => {
+        (
+            /** @type {{ id: number, reviewNote?: string, reviewExpired?: boolean, reviewExpiresAt?: string, reviewExpiresAtInput?: string }} */ item,
+            /** @type {string} */ status,
+            draft
+        ) => {
             if (wikiState.tab !== 'home' && status === 'verified') {
                 setVerification({ id: item.id });
                 return;

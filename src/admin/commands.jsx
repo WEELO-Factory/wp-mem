@@ -129,7 +129,7 @@ export function CoreCommands() {
     );
     window.wp.commands.useCommands(commands);
     const searchHook = useCallback(
-        ({ search }) => {
+        (/** @type {{ search?: string }} */ { search }) => {
             const term = search?.trim();
             // biome-ignore lint/correctness/useHookAtTopLevel: @wordpress/commands invokes loader.hook as a React hook inside CommandMenu
             const request = useRequest(app, term && query('/search', { q: term }), 0, 180);
@@ -925,9 +925,9 @@ function Search() {
     const { app, close, open, collections, tree, workspaceEmpty } = useWorkspace();
     const [state, dispatch] = useReducer(reduceWorkspaceSearch, undefined, createWorkspaceSearchState);
     const [filtersOpen, setFiltersOpen] = useState(false);
-    const list = useRef();
-    const searchRef = useRef();
-    const loadMoreRef = useRef();
+    const list = useRef(/** @type {HTMLDivElement | null} */ (null));
+    const searchRef = useRef(/** @type {(HTMLElement & { focus?: () => void, querySelector?: (selector: string) => HTMLElement | null }) | undefined} */ (undefined));
+    const loadMoreRef = useRef(/** @type {HTMLElement | undefined} */ (undefined));
     const pendingFocusRef = useRef('');
 
     const focusSearch = () => {
@@ -1210,7 +1210,7 @@ function Help() {
     const { app, appearance, close, header, route, tree } = useWorkspace();
     const pageAccess = usePageAccess();
     const [q, set] = useState('');
-    const searchRef = useRef();
+    const searchRef = useRef(/** @type {(HTMLElement & { focus?: () => void, querySelector?: (selector: string) => HTMLElement | null }) | undefined} */ (undefined));
     const hasAccessibleWiki = Array.isArray(tree.data?.wikiHomes)
         ? tree.data.wikiHomes.length > 0
         : Boolean(app.config.hasAccessibleWiki);
@@ -1280,8 +1280,8 @@ function Help() {
 }
 
 function FollowUpList({ followUps, pagination, busy, error, onPageChange, app }) {
-    const listRef = useRef();
-    const headingRef = useRef();
+    const listRef = useRef(/** @type {HTMLDivElement | null} */ (null));
+    const headingRef = useRef(/** @type {HTMLHeadingElement | null} */ (null));
     const pendingFocus = useRef(false);
     const [activeDir, setActiveDir] = useState('');
 

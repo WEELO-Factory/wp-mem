@@ -300,6 +300,9 @@ function PersonalInfo({ note, inline }) {
 
 // Moving shortcuts between the main list and the Wikis panel remounts their
 // buttons. Capture the key before React mutates the DOM and focus can be lost.
+/**
+ * @extends {Component<Record<string, any>>}
+ */
 class WorkspaceSidebar extends Component {
     nav = createRef();
 
@@ -358,7 +361,7 @@ function Navigation({ dismiss } = {}) {
         canCreatePost: app.config.canCreatePost,
         canAdmin: admin.canAccess,
     });
-    const touch = useRef();
+    const touch = useRef(/** @type {Touch | undefined} */ (undefined));
     const disclosureRef = useRef(null);
     disclosureRef.current = (event) => {
         if (treeBusy) return;
@@ -792,8 +795,8 @@ function useSidebarTree(app, revision, route) {
 }
 
 function Shell({ app, ready }) {
-    const [route, setRoute] = useState({ view: 'home', id: 0 });
-    const [header, setHeader] = useState({});
+    const [route, setRoute] = useState(/** @type {{ view: string, id: number, generation?: number, [key: string]: unknown }} */ ({ view: 'home', id: 0 }));
+    const [header, setHeader] = useState(/** @type {Record<string, any>} */ ({}));
     const [dialog, open] = useState(null);
     const [displayName, setDisplayName] = useState(app.config.userName);
     const AccountDialog = window.wpMemAccountConfig?.Dialog;
@@ -1057,13 +1060,14 @@ class WorkspaceBoundary extends Component {
     }
     componentDidCatch(error) {
         document.body.classList.remove('wp-mem-ready');
-        this.props.fail(error);
+        /** @type {{ fail: (reason?: unknown) => void }} */ (this.props).fail(error);
     }
     render() {
+        const { children } = /** @type {{ children?: import('react').ReactNode }} */ (this.props);
         return this.state.failed ? (
             <p>The workspace could not load. You can still open WordPress admin.</p>
         ) : (
-            this.props.children
+            children
         );
     }
 }

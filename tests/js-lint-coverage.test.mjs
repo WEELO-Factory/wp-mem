@@ -41,17 +41,33 @@ function matchesInclude(file, patterns) {
 test('#603 Biome covers src, scripts, and tests while excluding generated admin bundles', () => {
 	const includes = biome.files.includes;
 	assert.ok(includes.includes('src/**/*.mjs'));
+	assert.ok(includes.includes('src/**/*.ts'));
+	assert.ok(includes.includes('src/**/*.mts'));
+	assert.ok(includes.includes('src/**/*.cts'));
+	assert.ok(includes.includes('src/**/*.d.ts'));
 	assert.ok(includes.includes('scripts/**/*.ts'));
 	assert.ok(includes.includes('tests/**/*.mjs'));
 	assert.ok(includes.includes('!assets/admin/workspace.js'));
 	assert.ok(includes.includes('!assets/admin/helpers.mjs'));
 
 	const sources = ['src', 'scripts', 'tests'].flatMap((dir) => walk(join(rootDir, dir)));
-	const lintable = sources.filter((file) => /\.(mjs|js|jsx|ts|mts)$/.test(file) && !file.endsWith('.d.ts'));
+	const lintable = sources.filter((file) => /\.(mjs|js|jsx|ts|mts|cts)$/.test(file));
 	assert.ok(lintable.length > 200, 'expected the expanded lint set to cover the JS/TS tree');
 	for (const file of lintable) {
 		assert.equal(matchesInclude(file, includes), true, relative(rootDir, file));
 	}
+
+	const srcTypescript = sources.filter(
+		(file) => file.startsWith(join(rootDir, 'src')) && /\.(ts|mts|cts)$/.test(file),
+	);
+	assert.ok(
+		srcTypescript.some((file) => relative(rootDir, file) === 'src/admin/globals.d.ts'),
+		'expected src/admin/globals.d.ts in the source TypeScript set',
+	);
+	for (const file of srcTypescript) {
+		assert.equal(matchesInclude(file, includes), true, relative(rootDir, file));
+	}
+	assert.equal(matchesInclude(join(rootDir, 'src/admin/globals.d.ts'), includes), true);
 	for (const bundle of generatedBundles) {
 		assert.equal(includes.includes(`!${bundle}`), true, bundle);
 	}

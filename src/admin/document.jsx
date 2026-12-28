@@ -54,7 +54,7 @@ function Find({ target, inputRef, contentVersion, close }) {
     const [q, set] = useState('');
     const [matches, show] = useState([]);
     const [current, select] = useState(null);
-    const field = useRef();
+    const field = useRef(/** @type {HTMLElement | undefined} */ (undefined));
     useLayoutEffect(() => {
         const input = inputRef?.current || field.current?.querySelector('input');
         input?.focus({ preventScroll: true });
@@ -108,10 +108,10 @@ function Find({ target, inputRef, contentVersion, close }) {
 function WikiStatusBar({ page }) {
     const { app, route, syncWikiShortcuts } = useWorkspace();
     const [wiki, setWiki] = useState(page.wiki || {});
-    const [draft, setDraft] = useState({});
+    const [draft, setDraft] = useState(/** @type {Record<string, any>} */ ({}));
     const [busy, setBusy] = useState('');
     const [feedback, setFeedback] = useState('');
-    const barRef = useRef();
+    const barRef = useRef(/** @type {HTMLDivElement | null} */ (null));
     const pendingFocusRef = useRef('');
 
     useEffect(() => {
@@ -130,7 +130,7 @@ function WikiStatusBar({ page }) {
             action === 'section'
                 ? '[data-wp-mem-wiki-section-select]'
                 : `[data-wp-mem-wiki-action="${action}"]`;
-        const btn = barRef.current.querySelector(selector);
+        const btn = /** @type {HTMLElement | null} */ (barRef.current.querySelector(selector));
         if (btn && typeof btn.focus === 'function') {
             btn.focus({ preventScroll: true });
         }
@@ -409,10 +409,10 @@ function Reader({ page }) {
     const [calloutIcons, setCalloutIcons] = useState([]);
     const [codeBlocks, setCodeBlocks] = useState([]);
     const codeBlockGen = useRef(0);
-    const article = useRef();
-    const body = useRef();
+    const article = useRef(/** @type {HTMLElement | undefined} */ (undefined));
+    const body = useRef(/** @type {HTMLDivElement | null} */ (null));
     const scrolled = useRef('');
-    const findInput = useRef();
+    const findInput = useRef(/** @type {HTMLElement | undefined} */ (undefined));
     const findOpenRef = useRef(false);
     const findSnapshotRef = useRef(null);
     const preCaptureRef = useRef(null);
@@ -420,7 +420,7 @@ function Reader({ page }) {
     const pageIdRef = useRef(page.id);
 
     const focusFindInput = () => {
-        const input = findInput.current || article.current?.querySelector('.wm-find input');
+        const input = /** @type {HTMLInputElement | null} */ (findInput.current || article.current?.querySelector('.wm-find input'));
         if (!input) return;
         input.focus({ preventScroll: true });
         input.select?.();
@@ -528,7 +528,7 @@ function Reader({ page }) {
             const slot = callout.querySelector(':scope > .wp-mem-callout__icon');
             if (!slot) continue;
             slot.replaceChildren();
-            const icon = resolveCalloutIcon(callout.dataset.tone, callout.dataset.icon);
+            const icon = resolveCalloutIcon(/** @type {HTMLElement} */ (callout).dataset.tone, /** @type {HTMLElement} */ (callout).dataset.icon);
             iconSlots.push({ target: slot, icon, key: `${page.id}:${iconIdx++}:${icon}` });
         }
         setCalloutIcons(iconSlots);
@@ -682,18 +682,18 @@ function Editor({ initial }) {
     const { app, setHeader, toggle } = useWorkspace();
     const isPost = initial.postType === 'post';
     const [page, setPage] = useState(initial);
-    const [state, update] = useState({
+    const [state, update] = useState(/** @type {{ title: string, content: string, dirty: boolean, saving?: boolean }} */ ({
         title: initial.title || '',
         content: initial.rawContent || '',
         dirty: false,
-    });
+    }));
     const [discard, confirm] = useState(false);
     const [keepPrivate, setKeepPrivate] = useState(false);
     const [previewParentId, setPreviewParentId] = useState(Number(initial.parentId || 0));
     const [audiencePreview, setAudiencePreview] = useState(initial.initialAccessPreview || null);
     const keepPrivateRef = useRef(false);
     const pending = useRef(null);
-    const iframe = useRef();
+    const iframe = useRef(/** @type {HTMLIFrameElement | undefined} */ (undefined));
     const send = (command, extra = {}) =>
         iframe.current?.contentWindow?.postMessage({ type: 'wp-mem:workspace', command, ...extra }, location.origin);
     const togglePrivate = (value) => {

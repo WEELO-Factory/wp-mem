@@ -556,7 +556,7 @@ export function Database({
     const view = embedded ? embeddedView : route.savedView || '';
     const layoutOverride = embedded ? embeddedLayout : '';
     const selectView = useCallback(
-        (nextView, options) => {
+        (/** @type {string} */ nextView, options) => {
             if (embedded) {
                 setUnavailable(false);
                 setEmbeddedView(nextView);
@@ -567,7 +567,7 @@ export function Database({
         },
         [app, dbId, embedded]
     );
-    const replaceUnavailable = useCallback((nextView) => {
+    const replaceUnavailable = useCallback((/** @type {string} */ nextView) => {
         setUnavailable(false);
         setStoredViewId(nextView);
         setEmbeddedView(nextView);
@@ -689,14 +689,14 @@ function RecordsPane({
 }) {
     const { app, route, open, revision, setHeader } = useWorkspace();
     const [month, setMonth] = useState(() => (!embedded && route.month ? monthKeyToDate(route.month) : new Date()));
-    const [params, set] = useState(() => ({
+    const [params, set] = useState(/** @type {Record<string, any>} */ (() => ({
         page: 1,
         filters: [],
         search: '',
         presetId: '',
         ...(initialPerPage ? { perPage: initialPerPage } : {}),
         ...(layoutOverride ? { layout: layoutOverride } : {}),
-    }));
+    })));
     const [extra, setExtra] = useState([]);
     const [hasPersonalOverrides, setHasPersonalOverrides] = useState(false);
     const [clearFiltersToken, setClearFiltersToken] = useState(0);
@@ -1473,7 +1473,7 @@ function DatabaseForm({ db } = {}) {
     const [layout, setLayout] = useState('table');
     const [visibility, setVisibility] = useState(app.config.canPublishPages ? 'workspace' : 'private');
     const [fields, setFields] = useState(db?.fields || []);
-    const [pending, setPending] = useState({ type: 'text', options: [] });
+    const [pending, setPending] = useState(/** @type {Record<string, any>} */ ({ type: 'text', options: [] }));
     const merge = (key) => (value) => setPending((previous) => ({ ...previous, [key]: value }));
     const availableDatabases = collections.data?.databases || [];
     const targetDatabase = availableDatabases.find((item) => String(item.id) === String(pending.targetDb));
@@ -1602,7 +1602,7 @@ function DatabaseForm({ db } = {}) {
                             (pending.type === 'relation' && !pending.targetDb)
                         }
                         onClick={() => {
-                            const nextField = { ...pending, id };
+                            const nextField = /** @type {Record<string, any>} */ ({ ...pending, id });
                             if (pending.type === 'relation') {
                                 nextField.targetDb = Number(pending.targetDb);
                                 if (!canPairReciprocal || !nextField.reciprocalName?.trim()) {

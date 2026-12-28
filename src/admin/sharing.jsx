@@ -54,6 +54,7 @@ import {
 import { DelegateShareNotice, ResharingPolicyPanel } from './resharing.jsx';
 import { ParentInitialAccessPanel } from './initial-access.jsx';
 
+/** @type {import('react').Context<Record<string, any> | null>} */
 const Collaboration = createContext(null);
 const sizes = { __nextHasNoMarginBottom: true, __next40pxDefaultSize: true };
 
@@ -116,12 +117,12 @@ export function Sharing({ children }) {
         ? { discuss: false, edit: baseControls.edit, share: baseControls.share, presence: false }
         : baseControls;
     const [session_id] = useState(() => randomSessionId(app.config.userId));
-    const [state, update] = useState({});
-    const [anchor, select] = useState(null);
-    const [discussionTarget, setDiscussionTarget] = useState(null);
+    const [state, update] = useState(/** @type {Record<string, any>} */ ({}));
+    const [anchor, select] = useState(/** @type {Record<string, any> | null} */ (null));
+    const [discussionTarget, setDiscussionTarget] = useState(/** @type {Record<string, any> | null} */ (null));
     const consumedDiscussion = useRef(0);
-    const cursor = useRef({});
-    const draft = useRef(null);
+    const cursor = useRef(/** @type {Record<string, any>} */ ({}));
+    const draft = useRef(/** @type {Record<string, any> | null} */ (null));
     const base = useRef(0);
     const mode = presenceMode({ routeView: route.view, dialog });
     const routeViewRef = useRef(route.view);
@@ -800,8 +801,8 @@ function Live({ cursor, reportCursor }) {
         nativeCollab: null,
     });
     const [confirm, ask] = useState(false);
-    const session = useRef();
-    const pending = useRef();
+    const session = useRef(/** @type {{ dirty: () => boolean, compose: (value: unknown) => void, edit: (id: unknown, text: unknown) => void, close: () => void } | undefined} */ (undefined));
+    const pending = useRef(/** @type {((leave: boolean) => void) | undefined} */ (undefined));
     useEffect(() => {
         const editing = openLiveSession(app, id, render, {
             onRevoked: () => {
@@ -1021,7 +1022,7 @@ function Composer({ label, submit, scope = 'comment', autoFocus = false }) {
     const [content, set] = useState('');
     const [mentions, select] = useState([]);
     const [match, search] = useState(null);
-    const field = useRef();
+    const field = useRef(/** @type {HTMLDivElement | null} */ (null));
     const results = useResource(match && query('/sharing/mentions', { page_id: id, scope, q: match.query }), 0, 180);
     const { run, busy, error } = useSubmit();
     useEffect(() => {
@@ -1048,11 +1049,11 @@ function Composer({ label, submit, scope = 'comment', autoFocus = false }) {
                     placeholder="Type @ to mention a person, page or date"
                     onChange={(value) => {
                         set(value);
-                        search(extractMentionQuery(value, field.current.querySelector('textarea').selectionStart));
+                        search(extractMentionQuery(value, /** @type {HTMLTextAreaElement} */ (field.current.querySelector('textarea')).selectionStart));
                     }}
                     onKeyDown={(event) => {
                         if (!options.length || event.isComposing) return;
-                        if (event.key === 'ArrowDown') field.current.querySelector('[role="menu"] button')?.focus();
+                        if (event.key === 'ArrowDown') /** @type {HTMLElement | null} */ (field.current.querySelector('[role="menu"] button'))?.focus();
                         else if (event.key === 'Enter') choose(options[0]);
                         else if (event.key === 'Escape') search(null);
                         else return;

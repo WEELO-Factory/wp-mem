@@ -1,7 +1,9 @@
 import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState } from '@wordpress/element';
 import { Button, Flex, Modal, Notice, Spinner } from '@wordpress/components';
 
+/** @type {import('react').Context<Record<string, any> | null>} */
 export const Workspace = createContext(null);
+/** @returns {Record<string, any>} */
 export const useWorkspace = () => useContext(Workspace);
 
 // Subscribe once. Always call the handler from the last committed render.
@@ -14,13 +16,45 @@ export function useEvent(name, fn) {
     useLayoutEffect(() => app.on(name, (...args) => latest.current(...args)), [app, name]);
 }
 
+/**
+ * @typedef {{
+ *   path?: unknown,
+ *   refresh?: number,
+ *   serial?: number,
+ *   data?: Record<string, any>,
+ *   error?: { message?: string, code?: string, data?: { errors?: Record<string, unknown> } },
+ *   pending: boolean,
+ *   retry: () => void,
+ *   update: (change: (data: any) => any) => void,
+ * }} WpMemResource
+ */
+
+/**
+ * @param {unknown} path
+ * @param {unknown} [refresh]
+ * @param {number} [delay]
+ * @param {boolean} [keepPrevious]
+ * @returns {WpMemResource}
+ */
 export function useResource(path, refresh = 0, delay = 0, keepPrevious = false) {
     return useRequest(useWorkspace().app, path, refresh, delay, keepPrevious);
 }
 
 // Command loaders run under the WordPress command palette's own React root.
+/**
+ * @param {Record<string, any>} app
+ * @param {unknown} path
+ * @param {unknown} [refresh]
+ * @param {number} [delay]
+ * @param {boolean} [keepPrevious]
+ * @returns {WpMemResource}
+ */
 export function useRequest(app, path, refresh = 0, delay = 0, keepPrevious = false) {
-    const [state, set] = useState({});
+    const [state, set] = useState(
+        /** @type {{ path?: unknown, refresh?: unknown, serial?: number, data?: Record<string, any>, error?: { message?: string, code?: string, data?: { errors?: Record<string, unknown> } } }} */ (
+            {}
+        )
+    );
     const [serial, reload] = useState(0);
     useEffect(() => {
         if (!path) {
@@ -47,7 +81,7 @@ export function useRequest(app, path, refresh = 0, delay = 0, keepPrevious = fal
             controller.abort();
         };
     }, [app, path, refresh, serial, delay]);
-    return {
+    return /** @type {WpMemResource} */ ({
         ...((state.path === path || keepPrevious) && path ? state : {}),
         pending: !path || state.path !== path || state.refresh !== refresh || state.serial !== serial,
         retry: () => {
@@ -55,7 +89,7 @@ export function useRequest(app, path, refresh = 0, delay = 0, keepPrevious = fal
             reload((n) => n + 1);
         },
         update: (change) => set((previous) => ({ path, refresh, serial, data: change(previous.data) })),
-    };
+    });
 }
 
 export function Loading({ resource }) {
