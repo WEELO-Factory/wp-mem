@@ -690,6 +690,126 @@ function wp_mem_sharing_parse_enable_comments( WP_REST_Request $request ) {
 }
 
 /**
+ * Update only a document's WordPress comment_status without refiltering its
+ * untouched stored content, title, or excerpt through KSES (#579).
+ *
+ * Keeps all WordPress KSES filters registered throughout the request so any
+ * unrelated or nested post saves still run normal sanitization. Preserves the
+ * already-stored fields solely for this exact status-only wp_update_post()
+ * operation via temporary hooks keyed to this call's post ID and per-operation
+ * token, keeping native WordPress update hooks, cache invalidation, and error
+ * handling intact.
+ *
+ * @param int  $post_id Document post ID.
+ * @param bool $open    True to open comments, false to close them.
+ * @return int|WP_Error Updated post ID or WP_Error.
+ */
+function wp_mem_sharing_update_comment_status( $post_id, $open ) {
+	$post_id = absint( $post_id );
+	$status  = $open ? 'open' : 'closed';
+	$before  = function_exists( 'get_post' ) ? get_post( $post_id ) : null;
+
+	$update_args = array(
+		'ID'             => $post_id,
+		'comment_status' => $status,
+	);
+
+	if ( ! ( $before instanceof WP_Post ) || ! function_exists( 'add_filter' ) || ! function_exists( 'remove_filter' ) ) {
+		return wp_update_post( $update_args, true );
+	}
+
+	$token                                           = wp_mem_sharing_generate_token( 16 );
+	$update_args['_wp_mem_comment_status_only_token'] = $token;
+	$slash                                           = static function ( $value ) {
+		return function_exists( 'wp_slash' ) ? wp_slash( (string) $value ) : (string) $value;
+	};
+	$preserved_fields                                = array(
+		'post_title'            => $slash( $before->post_title ?? '' ),
+		'post_content'          => $slash( $before->post_content ?? '' ),
+		'post_excerpt'          => $slash( $before->post_excerpt ?? '' ),
+		'post_content_filtered' => $slash( $before->post_content_filtered ?? '' ),
+	);
+	$stored_non_empty                                = '' !== (string) ( $before->post_title ?? '' )
+		|| '' !== (string) ( $before->post_content ?? '' )
+		|| '' !== (string) ( $before->post_excerpt ?? '' );
+
+	$matches_operation = static function ( $postarr ) use ( $post_id, $token ) {
+		return is_array( $postarr )
+			&& (int) ( $postarr['ID'] ?? 0 ) === $post_id
+			&& isset( $postarr['_wp_mem_comment_status_only_token'] )
+			&& is_string( $postarr['_wp_mem_comment_status_only_token'] )
+			&& hash_equals( $token, $postarr['_wp_mem_comment_status_only_token'] );
+	};
+
+	$applied          = false;
+	$revision_applied = false;
+	$matches_revision = static function ( $arr, $unsanitized = null ) use ( &$applied, &$revision_applied, $post_id, $preserved_fields ) {
+		if ( ! $applied || $revision_applied || ! is_array( $arr ) ) {
+			return false;
+		}
+		$in_save_hook = ! function_exists( 'doing_action' )
+			|| doing_action( 'post_updated' )
+			|| doing_action( 'wp_after_insert_post' );
+		if ( ! $in_save_hook
+			|| 'revision' !== (string) ( $arr['post_type'] ?? '' )
+			|| (int) ( $arr['post_parent'] ?? 0 ) !== $post_id
+			|| ( $post_id . '-revision-v1' ) !== (string) ( $arr['post_name'] ?? '' ) ) {
+			return false;
+		}
+		if ( is_array( $unsanitized ) ) {
+			foreach ( array( 'post_title', 'post_content', 'post_excerpt' ) as $field ) {
+				if ( array_key_exists( $field, $unsanitized ) && (string) $unsanitized[ $field ] !== $preserved_fields[ $field ] ) {
+					return false;
+				}
+			}
+		}
+		return true;
+	};
+
+	$empty_guard = static function ( $maybe_empty, $postarr ) use ( $stored_non_empty, $matches_operation, $matches_revision ) {
+		if ( $maybe_empty && $stored_non_empty && ( $matches_operation( $postarr ) || $matches_revision( $postarr ) ) ) {
+			return false;
+		}
+		return $maybe_empty;
+	};
+
+	$preserve_data = static function ( $data, $postarr, $unsanitized_postarr = array(), $update = false ) use ( &$applied, &$revision_applied, $preserved_fields, $matches_operation, $matches_revision ) {
+		if ( ! is_array( $data ) ) {
+			return $data;
+		}
+		if ( $update ) {
+			if ( $applied || ! $matches_operation( $postarr ) ) {
+				return $data;
+			}
+			if ( is_array( $unsanitized_postarr ) && ! empty( $unsanitized_postarr ) && ! $matches_operation( $unsanitized_postarr ) ) {
+				return $data;
+			}
+			$applied = true;
+		} elseif ( $matches_revision( $data, is_array( $unsanitized_postarr ) && ! empty( $unsanitized_postarr ) ? $unsanitized_postarr : null ) ) {
+			$revision_applied = true;
+		} else {
+			return $data;
+		}
+		foreach ( $preserved_fields as $field => $slashed_value ) {
+			if ( array_key_exists( $field, $data ) ) {
+				$data[ $field ] = $slashed_value;
+			}
+		}
+		return $data;
+	};
+
+	add_filter( 'wp_insert_post_empty_content', $empty_guard, 10, 2 );
+	add_filter( 'wp_insert_post_data', $preserve_data, PHP_INT_MIN, 4 );
+
+	try {
+		return wp_update_post( $update_args, true );
+	} finally {
+		remove_filter( 'wp_insert_post_empty_content', $empty_guard, 10 );
+		remove_filter( 'wp_insert_post_data', $preserve_data, PHP_INT_MIN );
+	}
+}
+
+/**
  * Consult WordPress core's discussion setting before issuing or updating a
  * comment-level link, invitation, or grant (#59, #60).
  *
@@ -748,13 +868,7 @@ function wp_mem_sharing_enforce_comment_setting( $post_or_id, $level, $user_id, 
 				array( 'status' => 403 )
 			);
 		}
-		$updated = wp_update_post(
-			array(
-				'ID'             => $post->ID,
-				'comment_status' => 'open',
-			),
-			true
-		);
+		$updated = wp_mem_sharing_update_comment_status( $post->ID, true );
 		if ( is_wp_error( $updated ) || ! wp_mem_sharing_comments_open( $post->ID ) ) {
 			return new WP_Error(
 				'wp_mem_comments_enable_failed',
@@ -4156,13 +4270,7 @@ function wp_mem_sharing_rest_discussion_settings( WP_REST_Request $request ) {
 	}
 
 	$open   = (bool) $request->get_param( 'commentsOpen' );
-	$result = wp_update_post(
-		array(
-			'ID'             => $page_id,
-			'comment_status' => $open ? 'open' : 'closed',
-		),
-		true
-	);
+	$result = wp_mem_sharing_update_comment_status( $page_id, $open );
 
 	if ( is_wp_error( $result ) ) {
 		return $result;
