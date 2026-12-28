@@ -725,7 +725,7 @@ function wp_mem_live_walk_block(
 		return '' !== $label_prefix ? $label_prefix . ' · ' . $label : $label;
 	};
 
-	// 1. Paragraphs and headings (plain or inline-formatted).
+	// Paragraphs and headings (plain or inline-formatted).
 	if ( in_array( $name, array( 'core/paragraph', 'core/heading' ), true ) && ! $has_inner ) {
 		if ( preg_match( '~^(\s*<(p|h[1-6])(?:\s[^>]*)?>)(.*)(</\2>\s*)$~isD', $inner_html, $parts ) ) {
 			$kind   = strtolower( $parts[2] );
@@ -761,7 +761,7 @@ function wp_mem_live_walk_block(
 		return;
 	}
 
-	// 2. Lists (modern core/list-item innerBlocks including nested lists, plus legacy <ul>/<ol> lists).
+	// Lists (modern core/list-item innerBlocks including nested lists, plus legacy <ul>/<ol> lists).
 	if ( 'core/list' === $name ) {
 		$ordered     = ! empty( $block['attrs']['ordered'] ) || 1 === preg_match( '/^\s*<ol\b/i', $inner_html );
 		$item_prefix = $ordered ? 'Numbered list item ' : 'List item ';
@@ -945,7 +945,7 @@ function wp_mem_live_walk_block(
 		return;
 	}
 
-	// 3. wp-mem/checklist (attribute-backed items preserving id, checked state, and inline formatting).
+	// wp-mem/checklist (attribute-backed items preserving id, checked state, and inline formatting).
 	if ( 'wp-mem/checklist' === $name ) {
 		if ( ! isset( $block['attrs']['items'] ) || ! is_array( $block['attrs']['items'] ) ) {
 			$unsupported[] = wp_mem_live_describe_unsupported_block( $block, $top_index, '', $make_label( 'Checklist' ) );
@@ -988,7 +988,7 @@ function wp_mem_live_walk_block(
 		return;
 	}
 
-	// 4. core/quote (modern innerBlocks + optional <cite>, or legacy <blockquote><p>...</p><cite>...</cite></blockquote>).
+	// core/quote (modern innerBlocks + optional <cite>, or legacy <blockquote><p>...</p><cite>...</cite></blockquote>).
 	if ( 'core/quote' === $name ) {
 		if ( $has_inner ) {
 			$quote_prefix = $make_label( 'Quote' );
@@ -1119,7 +1119,7 @@ function wp_mem_live_walk_block(
 		return;
 	}
 
-	// 5. wp-mem/callout (HTML-backed <p>...</p> or attribute-backed attrs.text, or innerBlocks).
+	// wp-mem/callout (HTML-backed <p>...</p> or attribute-backed attrs.text, or innerBlocks).
 	if ( 'wp-mem/callout' === $name ) {
 		if ( $has_inner ) {
 			$callout_prefix = $make_label( 'Callout' );
@@ -1192,7 +1192,7 @@ function wp_mem_live_walk_block(
 		return;
 	}
 
-	// 6. core/details (Toggle summary + nested body blocks).
+	// core/details (Toggle summary + nested body blocks).
 	if ( 'core/details' === $name ) {
 		$summary_handled = false;
 		foreach ( $block['innerContent'] as $chunk_idx => $chunk ) {
@@ -1250,7 +1250,7 @@ function wp_mem_live_walk_block(
 		return;
 	}
 
-	// 7. core/code (literal escaped text preserving newlines and angle brackets).
+	// core/code (literal escaped text preserving newlines and angle brackets).
 	if ( 'core/code' === $name && ! $has_inner ) {
 		$code_label = $make_label( 'Code' );
 		if ( preg_match( '~^(\s*<pre(?:\s[^>]*)?>\s*<code(?:\s[^>]*)?>)(.*)(</code>\s*</pre>\s*)$~isD', $inner_html, $code_m ) && false === strpos( $code_m[2], '<' ) ) {
@@ -1281,7 +1281,7 @@ function wp_mem_live_walk_block(
 		return;
 	}
 
-	// 8. Layout container blocks (traverse innerBlocks without hiding nested content).
+	// Layout container blocks (traverse innerBlocks without hiding nested content).
 	if ( in_array( $name, array( 'core/group', 'core/columns', 'core/column' ), true ) && $has_inner ) {
 		foreach ( $block['innerBlocks'] as $ci => &$child ) {
 			$child_base = ! empty( $child['attrs']['wpMemBlockId'] )
@@ -1293,7 +1293,7 @@ function wp_mem_live_walk_block(
 		return;
 	}
 
-	// 9. All other blocks stay untouched and are explicitly explained to the editor.
+	// All other blocks stay untouched and are explicitly explained to the editor.
 	$unsupported[] = wp_mem_live_describe_unsupported_block( $block, $top_index );
 }
 

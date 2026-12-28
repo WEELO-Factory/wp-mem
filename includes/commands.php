@@ -427,7 +427,7 @@ function wp_mem_commands_safe_title( $post ) {
 
 /**
  * Recursively resolve core/button blocks for the current viewer so restricted standalone
- * button targets never leak labels into plain-text search or capture snippets (#546).
+ * button targets never leak labels into plain-text search or capture snippets.
  *
  * @param array<int, array<string, mixed>> $blocks Parsed blocks.
  * @return array<int, array<string, mixed>>
@@ -473,7 +473,7 @@ function wp_mem_commands_mask_button_blocks( array $blocks ) {
 
 /**
  * Convert viewer-filtered post body HTML into viewer-safe plain text for search matching
- * and snippets, masking inaccessible inline mentions, private links, and standalone buttons (#546).
+ * and snippets, masking inaccessible inline mentions, private links, and standalone buttons.
  *
  * @param string $raw_body Viewer-filtered block HTML.
  * @return string
@@ -534,7 +534,7 @@ function wp_mem_commands_is_empty_draft( $status, $content ) {
 }
 
 /**
- * Return sharing and audience metadata for a readable page or post search result (#454).
+ * Return sharing and audience metadata for a readable page or post search result.
  *
  * Reuses the same visibility and active grant/link checks as Recent and Document,
  * omitting fields when optional modules are unavailable rather than guessing.
@@ -1505,7 +1505,7 @@ function wp_mem_commands_can_update_capture_target( $post_or_id ) {
 }
 
 /**
- * Compute a deterministic concurrency version token for a capture update target (#381).
+ * Compute a deterministic concurrency version token for a capture update target.
  *
  * @param WP_Post $post Target post.
  * @return string 24-character hex digest.
@@ -1610,7 +1610,7 @@ function wp_mem_commands_token_matches_list( $token, array $haystack_tokens ) {
 }
 
 /**
- * Score how well an existing accessible note or record matches an in-progress Quick Capture draft (#381).
+ * Score how well an existing accessible note or record matches an in-progress Quick Capture draft.
  *
  * Pure function safe under CLI unit tests without WordPress bootstrapped.
  * Returns 0 when the candidate does not meet the relevance threshold.
@@ -1722,7 +1722,7 @@ function wp_mem_commands_score_capture_match( array $draft, array $candidate ) {
 }
 
 /**
- * Build non-overwriting Gutenberg paragraph blocks to append to an existing note or record (#381).
+ * Build non-overwriting Gutenberg paragraph blocks to append to an existing note or record.
  *
  * Preserves the existing item's title; omits a shorter/duplicate draft title when details exist,
  * and returns empty string if the draft adds no new text. Pure, CLI-safe.
@@ -1762,7 +1762,7 @@ function wp_mem_commands_build_append_blocks( $existing_title, $draft_title, $dr
 }
 
 /**
- * Check whether a WordPress user ID is a valid member of the current site for task ownership (#386).
+ * Check whether a WordPress user ID is a valid member of the current site for task ownership.
  *
  * @param int $owner_id Candidate WordPress user ID.
  * @return bool
@@ -1783,7 +1783,7 @@ function wp_mem_commands_is_valid_owner( $owner_id ) {
 }
 
 /**
- * Return the active WordPress site/blog ID for per-site isolation (#420).
+ * Return the active WordPress site/blog ID for per-site isolation.
  *
  * @return int
  */
@@ -1792,7 +1792,7 @@ function wp_mem_commands_current_blog_id() {
 }
 
 /**
- * Reject unsupported caller-supplied user or site selector keys on private draft routes (#420).
+ * Reject unsupported caller-supplied user or site selector keys on private draft routes.
  *
  * @param WP_REST_Request $request REST request.
  * @return true|WP_Error
@@ -1814,7 +1814,7 @@ function wp_mem_commands_reject_draft_scope_overrides( WP_REST_Request $request 
 }
 
 /**
- * Sanitize and validate a private Quick Capture task draft payload (#420).
+ * Sanitize and validate a private Quick Capture task draft payload.
  *
  * Pure/CLI-safe when validator callbacks are provided; uses WordPress validators at runtime.
  *
@@ -1905,7 +1905,7 @@ function wp_mem_commands_normalize_capture_draft( array $input, array $options =
 }
 
 /**
- * Persist a user's private per-site pending Quick Capture task draft (#420).
+ * Persist a user's private per-site pending Quick Capture task draft.
  *
  * Stored via per-site WordPress user option (`update_user_option(..., false)`) and never
  * copied into shared access-request records, inbox items, or emails.
@@ -1966,7 +1966,7 @@ function wp_mem_commands_save_capture_draft( $user_id, array $input, array $opti
 }
 
 /**
- * Read a user's private per-site pending Quick Capture task draft (#420).
+ * Read a user's private per-site pending Quick Capture task draft.
  *
  * Verifies per-site and per-account scope and re-checks readable database / owner references.
  *
@@ -2020,7 +2020,7 @@ function wp_mem_commands_get_capture_draft( $user_id, array $options = array() )
 }
 
 /**
- * Clear a user's private per-site pending Quick Capture task draft (#420).
+ * Clear a user's private per-site pending Quick Capture task draft.
  *
  * @param int $user_id WordPress user ID.
  * @return bool True when a stored draft existed and was removed.
@@ -2043,7 +2043,7 @@ function wp_mem_commands_delete_capture_draft( $user_id ) {
 }
 
 /**
- * GET /wp-mem/v1/capture/draft — Read the signed-in user's private pending task draft (#420).
+ * GET /wp-mem/v1/capture/draft — Read the signed-in user's private pending task draft.
  *
  * @param WP_REST_Request $request REST request.
  * @return WP_REST_Response|WP_Error
@@ -2062,7 +2062,7 @@ function wp_mem_commands_rest_get_capture_draft( WP_REST_Request $request ) {
 }
 
 /**
- * POST /wp-mem/v1/capture/draft — Save or update the signed-in user's private pending task draft (#420).
+ * POST /wp-mem/v1/capture/draft — Save or update the signed-in user's private pending task draft.
  *
  * @param WP_REST_Request $request REST request.
  * @return WP_REST_Response|WP_Error
@@ -2096,7 +2096,7 @@ function wp_mem_commands_rest_save_capture_draft( WP_REST_Request $request ) {
 }
 
 /**
- * DELETE /wp-mem/v1/capture/draft — Discard the signed-in user's private pending task draft (#420).
+ * DELETE /wp-mem/v1/capture/draft — Discard the signed-in user's private pending task draft.
  *
  * @param WP_REST_Request $request REST request.
  * @return WP_REST_Response|WP_Error
@@ -2118,7 +2118,7 @@ function wp_mem_commands_rest_delete_capture_draft( WP_REST_Request $request ) {
 }
 
 /**
- * Transition matching pending task-database access requests to a terminal state (#420).
+ * Transition matching pending task-database access requests to a terminal state.
  *
  * Pure, CLI-safe state helper.
  *
@@ -2175,7 +2175,7 @@ function wp_mem_commands_finish_access_requests( array $stored, $user_id, $datab
 }
 
 /**
- * Reconcile a user's stored pending access requests against current database existence and edit rights (#420).
+ * Reconcile a user's stored pending access requests against current database existence and edit rights.
  *
  * Pure, CLI-safe state helper. Marks requests fulfilled once edit access is present and closed
  * if the target database no longer exists, so stale entries never block fresh requests later.
@@ -2233,7 +2233,7 @@ function wp_mem_commands_reconcile_user_access_requests( array $stored, $user_id
 }
 
 /**
- * Find an active live pending access request for a requester and target database (#420).
+ * Find an active live pending access request for a requester and target database.
  *
  * Pure, CLI-safe lookup: only entries with status === 'pending' count as live.
  *
@@ -2263,7 +2263,7 @@ function wp_mem_commands_find_live_pending_access_request( array $stored, $user_
 }
 
 /**
- * Keep bounded access-request history while never evicting live pending requests (#420).
+ * Keep bounded access-request history while never evicting live pending requests.
  *
  * @param array<int, mixed> $stored Access request records, newest first.
  * @param int               $limit  Maximum stored records.
@@ -2289,7 +2289,7 @@ function wp_mem_commands_trim_access_requests( array $stored, $limit = 100 ) {
 }
 
 /**
- * Finish pending access requests for a database whenever sharing grants confer edit access (#420).
+ * Finish pending access requests for a database whenever sharing grants confer edit access.
  *
  * Fires immediately at grant time so a subsequent revocation leaves no stale pending request.
  *
@@ -2341,7 +2341,7 @@ function wp_mem_commands_on_sharing_grants_updated( $page_id, $grants = array() 
 }
 
 /**
- * Finish pending access requests when database ownership is transferred to the requester (#420).
+ * Finish pending access requests when database ownership is transferred to the requester.
  *
  * @param int    $post_id      Transferred post ID.
  * @param int    $from_user_id Previous owner user ID.
@@ -2374,7 +2374,7 @@ function wp_mem_commands_on_ownership_transferred( $post_id, $from_user_id, $to_
 }
 
 /**
- * Reconcile pending access requests when a user's WordPress role changes (#420).
+ * Reconcile pending access requests when a user's WordPress role changes.
  *
  * @param int             $user_id   Updated user ID.
  * @param string          $role      New role.
@@ -2411,7 +2411,7 @@ function wp_mem_commands_on_user_role_changed( $user_id, $role = '', $old_roles 
 }
 
 /**
- * Reconcile pending access requests when a role is added to a user (#420).
+ * Reconcile pending access requests when a role is added to a user.
  *
  * @param int    $user_id Updated user ID.
  * @param string $role    Added role.
@@ -2422,7 +2422,7 @@ function wp_mem_commands_on_user_role_added( $user_id, $role = '' ) {
 }
 
 /**
- * Close pending access requests targeting a database that is trashed or deleted (#420).
+ * Close pending access requests targeting a database that is trashed or deleted.
  *
  * @param int $post_id Trashed or deleted post ID.
  * @return void
@@ -2445,7 +2445,7 @@ function wp_mem_commands_on_database_removed( $post_id ) {
 }
 
 /**
- * Resolve recipient user IDs for a task database access request (#386).
+ * Resolve recipient user IDs for a task database access request.
  *
  * Includes site administrators (manage_options) and, when requesting edit access
  * to a specific database, that database's author if they still hold share/edit rights.
@@ -2559,7 +2559,7 @@ function wp_mem_commands_get_user_pending_access_requests( $user_id ) {
 }
 
 /**
- * Deliver an access-request notification into an authorized manager/admin's site-scoped Inbox (#386).
+ * Deliver an access-request notification into an authorized manager/admin's site-scoped Inbox.
  *
  * @param int                  $recipient_id Recipient WordPress user ID.
  * @param array<string, mixed> $record       Persisted request record.
@@ -2655,7 +2655,7 @@ function wp_mem_commands_add_access_request_inbox_item( $recipient_id, array $re
 }
 
 /**
- * Send a privacy-preserving email notification for a task database access request (#386).
+ * Send a privacy-preserving email notification for a task database access request.
  *
  * Never discloses non-public database titles in email text and respects test suppression settings.
  *
@@ -3062,7 +3062,7 @@ function wp_mem_commands_rest_capture_access_request( WP_REST_Request $request )
 		update_option( 'wp_mem_capture_access_requests', wp_mem_commands_trim_access_requests( $stored ), false );
 	}
 
-	// Deduplicate only genuinely live pending requests; fulfilled or closed requests allow a fresh request (#420).
+	// Deduplicate only genuinely live pending requests; fulfilled or closed requests allow a fresh request.
 	$existing = wp_mem_commands_find_live_pending_access_request( $stored, $user_id, $database_id );
 	if ( is_array( $existing ) ) {
 		return new WP_REST_Response(
@@ -3264,7 +3264,7 @@ function wp_mem_commands_rest_capture( WP_REST_Request $request ) {
 		}
 	}
 
-	// Intentional update mode (#381): append follow-up details to an authorized existing item without overwriting.
+	// Intentional update mode: append follow-up details to an authorized existing item without overwriting.
 	if ( $target_id > 0 ) {
 		if ( $database_id > 0 || $parent_id > 0 ) {
 			return new WP_Error(
@@ -3678,7 +3678,7 @@ function wp_mem_commands_resolve_inbox_target( array $entry, $page_id, $user_id 
 }
 
 /**
- * Check whether a database task status value represents completed/closed work (#397).
+ * Check whether a database task status value represents completed/closed work.
  *
  * Pure helper (safe in CLI unit tests without WordPress bootstrapped).
  *
@@ -3695,7 +3695,7 @@ function wp_mem_commands_is_completed_status( $status ) {
 }
 
 /**
- * Count unchecked checklist items inside parsed Gutenberg blocks (`wp-mem/checklist`) (#397).
+ * Count unchecked checklist items inside parsed Gutenberg blocks (`wp-mem/checklist`).
  *
  * @param array<int, mixed> $blocks Parsed block tree.
  * @return int
@@ -3764,7 +3764,7 @@ function wp_mem_commands_db_followup_fields( $db_id ) {
 }
 
 /**
- * Determine whether a non-database page represents a standalone task using existing task storage (#421).
+ * Determine whether a non-database page represents a standalone task using existing task storage.
  *
  * Pure helper (safe in CLI unit tests without WordPress bootstrapped).
  *

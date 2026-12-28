@@ -2382,7 +2382,7 @@ function wp_mem_mcp_content_template_payload( WP_Post $pattern, bool $include_co
 	);
 
 	// ------------------------------------------------------------------------
-	// 1. upload-media (#15, #16)
+	// upload-media (#15, #16)
 	// ------------------------------------------------------------------------
 	$warning = wp_mem_media_upload_warning();
 	wp_mem_mcp_register(
@@ -2438,7 +2438,7 @@ function wp_mem_mcp_content_template_payload( WP_Post $pattern, bool $include_co
 	);
 
 	// ------------------------------------------------------------------------
-	// 2. attach-file (#15)
+	// attach-file (#15)
 	// ------------------------------------------------------------------------
 	wp_mem_mcp_register(
 		'attach-file',
@@ -2553,7 +2553,7 @@ function wp_mem_mcp_content_template_payload( WP_Post $pattern, bool $include_co
 	);
 
 	// ------------------------------------------------------------------------
-	// 3. insert-media (#16)
+	// insert-media (#16)
 	// ------------------------------------------------------------------------
 	$resolved_media_item_schema = wp_mem_mcp_object(
 		array(
@@ -2803,7 +2803,7 @@ function wp_mem_mcp_content_template_payload( WP_Post $pattern, bool $include_co
 	);
 
 	// ------------------------------------------------------------------------
-	// 4. list-page-media (#15, #16)
+	// list-page-media (#15, #16)
 	// ------------------------------------------------------------------------
 	$gallery_child_schema = wp_mem_mcp_object(
 		array(
@@ -3025,7 +3025,7 @@ function wp_mem_mcp_content_template_payload( WP_Post $pattern, bool $include_co
 	);
 
 	// ------------------------------------------------------------------------
-	// 5. get-contrast (#18)
+	// get-contrast (#18)
 	// ------------------------------------------------------------------------
 	wp_mem_mcp_register(
 		'get-contrast',
@@ -3043,7 +3043,7 @@ function wp_mem_mcp_content_template_payload( WP_Post $pattern, bool $include_co
 	);
 
 	// ------------------------------------------------------------------------
-	// 6. set-contrast (#18)
+	// set-contrast (#18)
 	// ------------------------------------------------------------------------
 	wp_mem_mcp_register(
 		'set-contrast',
@@ -3082,7 +3082,7 @@ function wp_mem_mcp_content_template_payload( WP_Post $pattern, bool $include_co
 	);
 
 	// ------------------------------------------------------------------------
-	// 7. list-page-templates (#19)
+	// list-page-templates (#19)
 	// ------------------------------------------------------------------------
 	wp_mem_mcp_register(
 		'list-page-templates',
@@ -3150,7 +3150,7 @@ function wp_mem_mcp_content_template_payload( WP_Post $pattern, bool $include_co
 	);
 
 	// ------------------------------------------------------------------------
-	// 8. get-page-template (#19)
+	// get-page-template (#19)
 	// ------------------------------------------------------------------------
 	wp_mem_mcp_register(
 		'get-page-template',
@@ -3179,7 +3179,7 @@ function wp_mem_mcp_content_template_payload( WP_Post $pattern, bool $include_co
 	);
 
 	// ------------------------------------------------------------------------
-	// 9. create-page-template (#19)
+	// create-page-template (#19)
 	// ------------------------------------------------------------------------
 	wp_mem_mcp_register(
 		'create-page-template',
@@ -3308,7 +3308,7 @@ function wp_mem_mcp_content_template_payload( WP_Post $pattern, bool $include_co
 	);
 
 	// ------------------------------------------------------------------------
-	// 10. update-page-template (#19)
+	// update-page-template (#19)
 	// ------------------------------------------------------------------------
 	wp_mem_mcp_register(
 		'update-page-template',
@@ -3409,7 +3409,7 @@ function wp_mem_mcp_content_template_payload( WP_Post $pattern, bool $include_co
 	);
 
 	// ------------------------------------------------------------------------
-	// 11. apply-page-template (#19)
+	// apply-page-template (#19)
 	// ------------------------------------------------------------------------
 	wp_mem_mcp_register(
 		'apply-page-template',

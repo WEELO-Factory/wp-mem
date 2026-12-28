@@ -1,6 +1,6 @@
 <?php
 /**
- * Page-scoped guest onboarding and least-privilege isolation for wp-mem (#357).
+ * Page-scoped guest onboarding and least-privilege isolation for wp-mem.
  *
  * Extends the existing per-page invitation and grant records in includes/sharing.php
  * so an invited email recipient without a workspace account can establish their own
@@ -29,7 +29,7 @@ if ( ! defined( 'WP_MEM_GUEST_MIN_PASSWORD_LEN' ) ) {
 }
 
 /**
- * Return workspace object post types supported by scoped guest invitations (#357).
+ * Return workspace object post types supported by scoped guest invitations.
  *
  * Shares the same supported object types as the per-object permission model
  * (pages, posts, database records, and databases).
@@ -618,7 +618,7 @@ function wp_mem_guest_resource_allowed( array $context ) {
  * Extra individual capabilities (such as `upload_files` added by a plugin or
  * administrator) never drop scoped-guest isolation while the guest marker stays
  * in place. Only explicit promotion to a non-subscriber site role or network
- * super-admin status converts a guest into a regular site member (#547).
+ * super-admin status converts a guest into a regular site member.
  *
  * @param bool     $has_guest_marker Whether WP_MEM_GUEST_ACCOUNT_OPTION is set for this site.
  * @param string[] $roles            Assigned WordPress roles on this site.
@@ -643,7 +643,7 @@ function wp_mem_guest_is_scoped_account( $has_guest_marker, array $roles, $is_su
  *
  * Returns false if the user is not flagged as a guest or if an administrator later
  * promoted them to a non-subscriber site role or network super-admin status.
- * Extra capabilities on a guest-marked subscriber account never lift isolation (#547).
+ * Extra capabilities on a guest-marked subscriber account never lift isolation.
  *
  * @param int $user_id Optional user ID (defaults to current user).
  * @return bool
@@ -1232,7 +1232,7 @@ function wp_mem_guest_rest_guard( $response, $handler, $request ) {
 		return $response;
 	}
 
-	// Block global or unauthorized mention/user discovery routes for scoped guests (#554).
+	// Block global or unauthorized mention/user discovery routes for scoped guests.
 	if ( preg_match( '#^/wp-mem/v1/(?:sharing/mentions|mentions/suggest)(?:/|$)#i', $route ) ) {
 		$default_scope = false !== stripos( $route, '/sharing/mentions' ) ? 'comment' : 'body';
 		$page_id       = absint( $request->get_param( 'page_id' ) );

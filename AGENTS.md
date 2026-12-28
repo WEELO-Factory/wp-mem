@@ -52,13 +52,13 @@ Justify every extension in the issue or pull request. Name the core option you t
 
 For each new feature, describe how an agent can discover and complete the same task through WordPress.com MCP. Reuse an existing WordPress ability when it covers the workflow. Otherwise register the missing operations in [includes/abilities/](includes/abilities/) with [`wp_mem_mcp_register()`](includes/abilities.php).
 
-Use the same underlying WordPress operations and permission checks as the UI. Enforce access on each object, including in search results and exports. Keep the [MCP feature index](docs/wordpress-com-mcp.md#feature-index) in sync. A feature is incomplete until an authorized agent can perform it through WordPress.com MCP.
+Use the same underlying WordPress operations and permission checks as the UI. Enforce access on each object, including in search results and exports. Keep the [MCP feature index](docs/wordpress-com-mcp.md#feature-index) aligned with registered abilities. A feature is incomplete until an authorized agent can perform it through WordPress.com MCP.
 
 ## Test every change in behavior
 
 Every feature and bug fix needs **both unit and end-to-end tests**. Cover the expected result, failure cases and relevant permission boundaries. For a bug, reproduce the failure in a regression test and confirm the fix.
 
-- Add [unit tests](tests/README.md) for the underlying behavior. Prefix roadmap test names with the original feature issue number, such as `#4 `.
+- Add [unit tests](tests/README.md) for the underlying behavior. Roadmap tests keep the `#N ` issue-number prefix.
 - Exercise the user workflow in [Chromium against WordPress](tests/e2e/README.md#run-locally). [Rebuild the assets](docs/databases.md#build-and-verify) first when workspace sources change.
 - Exercise the agent workflow through [WordPress Abilities REST and MCP](docs/wordpress-com-mcp.md#verify-the-integration). Check discovery, execution and the resulting state. Test denied access too.
 

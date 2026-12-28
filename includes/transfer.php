@@ -3622,7 +3622,7 @@ function wp_mem_transfer_inspect_zip( $tmp_path, $include_contents = false ) {
 		return new WP_Error( 'wp_mem_empty_zip', __( 'The ZIP archive contains no entries.', 'wp-mem' ), array( 'status' => 400 ) );
 	}
 
-	// Guard against accidentally importing wp-mem portable exports (#361) or recoverable snapshots (#360)
+	// Guard against accidentally importing wp-mem portable exports or recoverable snapshots
 	// as Notion ZIP archives, before applying Notion entry parsing or entry-count limits.
 	$manifest_idx = $zip->locateName( 'manifest.json' );
 	if ( false !== $manifest_idx ) {
@@ -6202,6 +6202,8 @@ function wp_mem_transfer_format_csv_line( $cells ) {
 		} else {
 			$str = (string) $cell;
 		}
+
+		$str = (string) wp_mem_neutralize_csv_cell( $str );
 
 		if ( preg_match( '/[,"\r\n]/', $str ) ) {
 			$str = '"' . str_replace( '"', '""', $str ) . '"';

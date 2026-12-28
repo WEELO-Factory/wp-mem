@@ -1,5 +1,5 @@
 /**
- * Canonical URL safety helpers shared by admin, editing, and portability (#601).
+ * Canonical URL safety helpers shared by admin, editing, and portability.
  *
  * Policy options are explicit so empty values and `tel:` never depend on load order:
  * - `allowEmpty` (boolean, default false)

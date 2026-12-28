@@ -1,6 +1,6 @@
 <?php
 /**
- * WordPress Abilities for per-user notification preferences (#351).
+ * WordPress Abilities for per-user notification preferences.
  *
  * Exposes self-only read and update operations for the signed-in user's per-site
  * inbox and email choices across mentions and replies, reusing the same REST routes
@@ -109,7 +109,7 @@ function wp_mem_mcp_notifications_output_properties(): array {
 	);
 }
 
-// 1. Read the signed-in user's notification preferences (#69, #351).
+// Read the signed-in user's notification preferences (#69, #351).
 wp_mem_mcp_register(
 	'get-notification-preferences',
 	array( 69, 351 ),
@@ -127,7 +127,7 @@ wp_mem_mcp_register(
 	wp_mem_mcp_notifications_output_properties()
 );
 
-// 2. Update the signed-in user's notification preferences (#69, #351).
+// Update the signed-in user's notification preferences (#69, #351).
 wp_mem_mcp_register(
 	'set-notification-preferences',
 	array( 69, 351 ),

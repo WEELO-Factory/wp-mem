@@ -299,7 +299,7 @@ if ( ! function_exists( 'wp_mem_mentions_required_caller_level' ) ) {
 	/**
 	 * Return the document access level required for a caller to request mention suggestions.
 	 *
-	 * View-only readers cannot author comments, notes, or page body mentions (#554).
+	 * View-only readers cannot author comments, notes, or page body mentions.
 	 *
 	 * @param string $scope Normalized scope ('body'|'comment'|'note').
 	 * @return string 'comment'|'edit'
@@ -325,7 +325,7 @@ if ( ! function_exists( 'wp_mem_mentions_required_candidate_level' ) ) {
 
 if ( ! function_exists( 'wp_mem_mentions_can_suggest' ) ) {
 	/**
-	 * Shared caller authorization check for mention suggestion endpoints and MCP ability (#554).
+	 * Shared caller authorization check for mention suggestion endpoints and MCP ability.
 	 *
 	 * - Page-scoped requests require a valid workspace document (never databases) and
 	 *   authorship permission for the scope (`comment` for comments; `edit` for body/notes).
@@ -369,7 +369,7 @@ if ( ! function_exists( 'wp_mem_mentions_can_suggest' ) ) {
 if ( ! function_exists( 'wp_mem_mentions_self_only_person' ) ) {
 	/**
 	 * Build a self-only person suggestion for a scoped guest so mention endpoints
-	 * never enumerate other site accounts (#554).
+	 * never enumerate other site accounts.
 	 *
 	 * @param int    $user_id Current scoped guest user ID.
 	 * @param string $query   Sanitized mention search query without leading @.
@@ -476,8 +476,8 @@ if ( ! function_exists( 'wp_mem_mentions_rest_suggest' ) ) {
 		$user_id     = get_current_user_id();
 		$suggestions = array();
 
-		// 1. People: strictly exclude user_email from both search columns and response payload,
-		// keep scoped guests self-only (#554), and enforce page/discussion scope eligibility.
+		// People: strictly exclude user_email from both search columns and response payload,
+		// keep scoped guests self-only, and enforce page/discussion scope eligibility.
 		$is_scoped_guest = function_exists( 'wp_mem_guest_is_scoped_guest' ) && wp_mem_guest_is_scoped_guest( $user_id );
 		$use_page_scope  = $page_id > 0 && function_exists( 'wp_mem_sharing_can' );
 		if ( $is_scoped_guest ) {
@@ -493,6 +493,7 @@ if ( ! function_exists( 'wp_mem_mentions_rest_suggest' ) ) {
 				);
 			}
 		} elseif ( $use_page_scope || current_user_can( 'edit_posts' ) ) {
+
 			$user_query_args = array(
 				'blog_id' => get_current_blog_id(),
 				'number'  => $use_page_scope ? max( 40, $limit * 4 ) : $limit,
@@ -550,7 +551,7 @@ if ( ! function_exists( 'wp_mem_mentions_rest_suggest' ) ) {
 			}
 		}
 
-		// 2. Pages: query candidate pages and enforce unified object-level read check (including grants).
+		// Pages: query candidate pages and enforce unified object-level read check (including grants).
 		$post_types = apply_filters( 'wp_mem_mention_post_types', array( 'page' ) );
 		$post_query = new WP_Query(
 			array(
@@ -600,7 +601,7 @@ if ( ! function_exists( 'wp_mem_mentions_rest_suggest' ) ) {
 			}
 		}
 
-		// 3. Date: resolve exact and supported multiword prefix dates relative to today.
+		// Date: resolve exact and supported multiword prefix dates relative to today.
 		foreach ( wp_mem_mentions_suggest_dates( $date_query, $today, false ) as $date_item ) {
 			$suggestions[] = array(
 				'kind'  => 'date',

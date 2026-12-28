@@ -306,7 +306,7 @@ function wp_mem_index_matches( $db_id, $schema, $filters, $sort, $search, $windo
 		}
 	}
 	if ( $has_relation_sort ) {
-		// Relation targets are permission-filtered per viewer; sort after authorization to match fallback (#577).
+		// Relation targets are permission-filtered per viewer; sort after authorization to match fallback.
 		wp_mem_databases_sort_records( $records, $sort, $map );
 		foreach ( $records as $record ) {
 			$id             = $record['id'];

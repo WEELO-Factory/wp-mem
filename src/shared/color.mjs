@@ -1,5 +1,5 @@
 /**
- * Canonical CSS color validation and sanitization for workspace reading (#5, #6, #601).
+ * Canonical CSS color validation and sanitization for workspace reading.
  */
 
 const SAFE_COLOR_KEYWORDS = new Set([

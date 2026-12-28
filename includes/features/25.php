@@ -96,7 +96,7 @@ if ( ! function_exists( 'wp_mem_feature_25_find_trashed_page_by_path' ) ) {
 			return 0;
 		}
 
-		// 1. Check recorded old paths on trashed pages.
+		// Check recorded old paths on trashed pages.
 		if ( defined( 'WP_MEM_OLD_PAGE_PATH_META' ) ) {
 			$by_old = get_posts(
 				array(
@@ -116,7 +116,7 @@ if ( ! function_exists( 'wp_mem_feature_25_find_trashed_page_by_path' ) ) {
 			}
 		}
 
-		// 2. Match trashed pages by _wp_desired_post_slug or '{slug}__trashed' + ancestor path.
+		// Match trashed pages by _wp_desired_post_slug or '{slug}__trashed' + ancestor path.
 		$segments = explode( '/', $rel_path );
 		$leaf     = array_pop( $segments );
 		if ( '' === $leaf ) {
@@ -479,7 +479,7 @@ if ( ! function_exists( 'wp_mem_feature_25_resolve_url_to_page_info' ) ) {
 			return $not_page;
 		}
 
-		// 1. Live URL / hierarchical path lookup (pages and posts, including private/draft posts).
+		// Live URL / hierarchical path lookup (pages and posts, including private/draft posts).
 		$live_id = url_to_postid( $url_no_fragment );
 		if ( $live_id <= 0 ) {
 			$doc = get_page_by_path( $rel_path, OBJECT, array( 'page', 'post' ) );
@@ -498,7 +498,7 @@ if ( ! function_exists( 'wp_mem_feature_25_resolve_url_to_page_info' ) ) {
 			return $not_page;
 		}
 
-		// 2. Unambiguous previously moved path (#22).
+		// Unambiguous previously moved path (#22).
 		if ( function_exists( 'wp_mem_feature_22_resolve_old_path' ) ) {
 			$old = wp_mem_feature_22_resolve_old_path( $rel_path );
 			if ( 'unique' === $old['status'] && $old['page_id'] > 0 ) {
@@ -506,7 +506,7 @@ if ( ! function_exists( 'wp_mem_feature_25_resolve_url_to_page_info' ) ) {
 			}
 		}
 
-		// 3. Trashed page or post that previously lived at this path.
+		// Trashed page or post that previously lived at this path.
 		$trashed_id = wp_mem_feature_25_find_trashed_page_by_path( $rel_path );
 		if ( $trashed_id > 0 ) {
 			return array( 'is_internal_page' => true, 'page_id' => $trashed_id );

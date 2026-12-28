@@ -1,5 +1,5 @@
 /**
- * Shared DOM visibility, interactive overlay, and form-input guards (#470).
+ * Shared DOM visibility, interactive overlay, and form-input guards.
  *
  * Node-safe: no top-level DOM or window reads.
  */

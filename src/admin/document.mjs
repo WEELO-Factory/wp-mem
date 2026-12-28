@@ -628,7 +628,7 @@ export function restoreFindContext(snapshot, options = {}) {
 
 /**
  * Parse a same-origin workspace reader link (`#/read/{id}` or `https://site/#/read/{id}`)
- * into its target document ID so the reader can navigate without a full reload (#379).
+ * into its target document ID so the reader can navigate without a full reload.
  *
  * @param {string|null|undefined} href
  * @param {string} [expectedOrigin]
@@ -662,7 +662,7 @@ export function parseWorkspaceReadLink(href, expectedOrigin = '') {
 }
 
 /**
- * Format concise secondary context for a related page link in the workspace reader (#379).
+ * Format concise secondary context for a related page link in the workspace reader.
  *
  * @param {{ status?: string, statusLabel?: string, relationLabel?: string }|null|undefined} item
  * @returns {string}
