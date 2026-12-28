@@ -935,6 +935,7 @@ function wp_mem_admin_count_authored_content( int $user_id ): int {
 	if ( ! isset( $wpdb ) || ! is_object( $wpdb ) ) {
 		return 0;
 	}
+	// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- One-shot COUNT across mixed workspace post types; WP_Query would load unused post objects.
 	return (int) $wpdb->get_var(
 		$wpdb->prepare(
 			"SELECT COUNT(ID) FROM {$wpdb->posts} WHERE post_author = %d AND post_type IN (%s, %s, %s, %s, %s) AND post_status <> 'auto-draft'",
