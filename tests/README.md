@@ -43,3 +43,15 @@ Each `check(issue, operation, description, input, expected)` call registers one 
 For **Verify** issues, test the corresponding WordPress behavior before deciding to add code. For **Extend** and **Add** issues, use the cases to drive the smallest change that satisfies the acceptance criteria. Keep the issue examples and assertions in sync when a requirement changes.
 
 The tests cover individual decisions and transformations. Use the original issue checklists to verify end-to-end behavior in WordPress, including rendering, keyboard focus, mail delivery and multiple live sessions.
+
+## Test secret scanning
+
+The [secret scanning workflow](../.github/workflows/secret-scan.yml) runs [these tests](ci/secret-scan.test.mjs) separately with its pinned Gitleaks CLI. To run them locally, use Git, Bash, jq, Node.js 24 and Gitleaks 8.30.1.
+
+```sh
+scan_dir=$(mktemp -d)
+ln -s "$(command -v gitleaks)" "$scan_dir/gitleaks"
+RUNNER_TEMP="$scan_dir" node --test tests/ci/secret-scan.test.mjs
+```
+
+The tests create disposable repositories under `scan_dir` and use synthetic findings. They verify detection, clean scans, failed history reads and invalid reports without changing the working tree.
