@@ -307,6 +307,8 @@ $winDb = new class extends WP_Mem_Test_Wpdb {
 $GLOBALS['wpdb'] = $winDb;
 $win = wp_mem_meta_cas_blob(12, '_win', null, 'first');
 $winRows = array_values(array_filter($GLOBALS['postmeta_db'], fn($row) => (int) $row['post_id'] === 12));
+$winValues = array_map(fn($row) => $row['meta_value'], $winRows);
+sort($winValues);
 
 $backendRows = [];
 $GLOBALS['wpdb'] = new WP_Mem_Test_Wpdb();
@@ -372,7 +374,8 @@ wp_mem_meta_cas_set_test_backend([
 ]);
 $firstIdInit = wp_mem_meta_cas_blob(15, '_first', null, 'kept');
 $firstIdCount = count($firstIdRows);
-$firstIdValue = $firstIdRows[0]['meta_value'] ?? null;
+$firstIdValues = array_map(fn($row) => $row['meta_value'], $firstIdRows);
+sort($firstIdValues);
 wp_mem_meta_cas_set_test_backend(null);
 
 echo json_encode([
@@ -398,17 +401,17 @@ echo json_encode([
     'raceRejected' => $race === false,
     'raceRowCount' => count($raceRows),
     'raceValue' => $raceRows[0]['meta_value'] ?? null,
-    'winAccepted' => $win === true,
+    'winRejected' => $win === false,
     'winRowCount' => count($winRows),
-    'winValue' => $winRows[0]['meta_value'] ?? null,
+    'winValues' => $winValues,
     'backendInit' => $backendInit === true,
     'backendValue' => $backendRows[0]['meta_value'] ?? null,
     'unknownRejected' => $unknownInit === false,
     'unknownKept' => $unknownKept === 'kept',
     'unknownCount' => $unknownCount,
-    'firstIdAccepted' => $firstIdInit === true,
+    'firstIdRejected' => $firstIdInit === false,
     'firstIdCount' => $firstIdCount,
-    'firstIdValue' => $firstIdValue,
+    'firstIdValues' => $firstIdValues,
 ]);
 `);
 
@@ -435,16 +438,16 @@ echo json_encode([
         raceRejected: true,
         raceRowCount: 1,
         raceValue: 'other',
-        winAccepted: true,
-        winRowCount: 1,
-        winValue: 'first',
+        winRejected: true,
+        winRowCount: 2,
+        winValues: ['first', 'late'],
         backendInit: true,
         backendValue: 'stored',
         unknownRejected: true,
         unknownKept: true,
         unknownCount: 2,
-        firstIdAccepted: true,
-        firstIdCount: 1,
-        firstIdValue: 'kept',
+        firstIdRejected: true,
+        firstIdCount: 2,
+        firstIdValues: ['kept', 'late'],
     });
 });

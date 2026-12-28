@@ -223,7 +223,7 @@ function wp_mem_meta_cas_delete_row( $post_id, $meta_key, $meta_id ) {
 }
 
 /**
- * Keep the earliest first-write row and drop a later duplicate from this request.
+ * Confirm a first-write row without deleting metadata this request did not insert.
  *
  * @param int    $post_id  Post ID.
  * @param string $meta_key Meta key.
@@ -258,17 +258,9 @@ function wp_mem_meta_cas_confirm_first_write( $post_id, $meta_key, $next, $meta_
 		return false;
 	}
 
-	foreach ( $rows as $row ) {
-		if ( (int) $row['meta_id'] !== (int) $meta_id ) {
-			wp_mem_meta_cas_delete_row( $post_id, $meta_key, (int) $row['meta_id'] );
-		}
-	}
-
-	$fresh = wp_mem_meta_cas_read_rows( $post_id, $meta_key );
-	return is_array( $fresh )
-		&& 1 === count( $fresh )
-		&& (int) $fresh[0]['meta_id'] === (int) $meta_id
-		&& (string) $fresh[0]['meta_value'] === (string) $next;
+	return 1 === count( $rows )
+		&& (int) $rows[0]['meta_id'] === (int) $meta_id
+		&& (string) $rows[0]['meta_value'] === (string) $next;
 }
 
 /**
