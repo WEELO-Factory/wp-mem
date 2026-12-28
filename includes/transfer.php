@@ -6242,7 +6242,7 @@ function wp_mem_transfer_rest_export_page( WP_REST_Request $request ) {
 }
 
 /**
- * Format a single RFC 4180 CSV line.
+ * Format a single RFC 4180 CSV line with spreadsheet formula neutralization.
  *
  * @param array $cells Scalar cell values.
  * @return string
@@ -6254,13 +6254,25 @@ function wp_mem_transfer_format_csv_line( $cells ) {
 			$str = $cell ? 'true' : 'false';
 		} elseif ( null === $cell ) {
 			$str = '';
-		} elseif ( is_array( $cell ) || is_object( $cell ) ) {
-			$str = wp_json_encode( $cell );
-		} else {
+		} elseif ( is_int( $cell ) || ( is_float( $cell ) && is_finite( $cell ) ) ) {
 			$str = (string) $cell;
-		}
+		} else {
+			if ( is_array( $cell ) || is_object( $cell ) ) {
+				$raw = function_exists( 'wp_json_encode' ) ? (string) wp_json_encode( $cell ) : (string) json_encode( $cell );
+			} else {
+				$raw = (string) $cell;
+			}
 
-		$str = (string) wp_mem_neutralize_csv_cell( $str );
+			$str = (string) wp_mem_neutralize_csv_cell( $raw );
+			if (
+				'' !== $str
+				&& "'" !== $str[0]
+				&& ! is_numeric( trim( $str ) )
+				&& 1 === preg_match( '/^(?:[\t\r]|(?:[\x00-\x20]|\xEF\xBB\xBF|\xC2\xA0)+[=+\-@])/', $str )
+			) {
+				$str = "'" . $str;
+			}
+		}
 
 		if ( preg_match( '/[,"\r\n]/', $str ) ) {
 			$str = '"' . str_replace( '"', '""', $str ) . '"';
