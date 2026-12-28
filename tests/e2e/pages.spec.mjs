@@ -328,6 +328,7 @@ test('#20 shows draft sharing before collaboration loads and distinguishes edit 
 });
 
 test('#20 hides draft, private, and trashed pages from readers in workspace and frontend', async ({
+    page,
     site,
 }) => {
     await site.createPage('Launch Checklist', paragraphBlock('Public launch steps.'));
@@ -335,6 +336,17 @@ test('#20 hides draft, private, and trashed pages from readers in workspace and 
     const privateId = await site.createPage('Launch Budget', paragraphBlock('Private budget numbers.'), {
         status: 'private',
     });
+    const passwordId = await site.createPage('Launch Vault', paragraphBlock('Password protected launch details.'), {
+        password: 'vault-e2e-password',
+    });
+    const privatePasswordRes = await site.post('/wp/v2/pages', {
+        title: 'Launch Private Vault',
+        content: paragraphBlock('Private password protected launch details.'),
+        status: 'publish',
+        password: 'vault-private-password',
+    });
+    expect(privatePasswordRes.status).toBe('private');
+    const privatePasswordId = privatePasswordRes.id;
     const trashedId = await site.createPage('Old Launch Plan', paragraphBlock('Retired plan.'));
     await site.api('DELETE', `/wp/v2/pages/${trashedId}`);
 
@@ -345,6 +357,8 @@ test('#20 hides draft, private, and trashed pages from readers in workspace and 
     await expect(tree).toContainText('Launch Checklist');
     await expect(tree).not.toContainText('Launch Draft');
     await expect(tree).not.toContainText('Launch Budget');
+    await expect(tree).not.toContainText('Launch Vault');
+    await expect(tree).not.toContainText('Launch Private Vault');
     await expect(tree).not.toContainText('Old Launch Plan');
 
     // Workspace search modal also restricts results to readable published pages.
@@ -355,7 +369,40 @@ test('#20 hides draft, private, and trashed pages from readers in workspace and 
     await expect(resultsMenu).toContainText('Launch Checklist');
     await expect(resultsMenu).not.toContainText('Launch Draft');
     await expect(resultsMenu).not.toContainText('Launch Budget');
+    await expect(resultsMenu).not.toContainText('Launch Vault');
+    await expect(resultsMenu).not.toContainText('Launch Private Vault');
     await expect(resultsMenu).not.toContainText('Old Launch Plan');
+
+    // Regression #560: REST and workspace reader return identical unavailable error for private/public password-protected, private, and nonexistent IDs.
+    const unavailableProbes = [privatePasswordId, passwordId, privateId, 999999];
+    const probeResults = [];
+    for (const probeId of unavailableProbes) {
+        const res = await restFetchAsCurrentUser(readerPage, `/wp-mem/v1/document/${probeId}`);
+        expect(res.status).toBe(403);
+        expect(res.body?.code).toBe('wp_mem_document_unavailable');
+        expect(res.body?.message).toBe('This page is not available.');
+        probeResults.push({ status: res.status, code: res.body?.code, message: res.body?.message });
+    }
+    for (const entry of probeResults) {
+        expect(entry).toEqual(probeResults.at(-1));
+    }
+
+    for (const probeId of [privatePasswordId, passwordId, privateId, 999999]) {
+        await site.open(readerPage, `read/${probeId}`);
+        const errNotice = readerPage.locator('#wm-content .components-notice.is-error');
+        await expect(errNotice).toBeVisible();
+        await expect(errNotice).toContainText('This page is not available.');
+        await expect(errNotice).not.toContainText(/password/i);
+    }
+
+    // Admin still reads the private and published password-protected pages in the workspace.
+    await site.open(page, `read/${privatePasswordId}`);
+    await expect(page.locator('#wm-content h1')).toHaveText('Launch Private Vault');
+    await expect(page.locator('#wm-content')).toContainText('Private password protected launch details.');
+
+    await site.open(page, `read/${passwordId}`);
+    await expect(page.locator('#wm-content h1')).toHaveText('Launch Vault');
+    await expect(page.locator('#wm-content')).toContainText('Password protected launch details.');
 
     // Frontend hides draft and private pages from reader.
     await readerPage.goto(`/?page_id=${draftId}`);
@@ -442,6 +489,76 @@ test('#21 orders nested siblings by menu order then title, hides trashed childre
     await page.reload();
     await expect(page.locator('#wm-sidebar')).toBeVisible();
     await expect(page.locator('#wm-tree [data-wm-action="tree-open"]', { hasText: 'Atlas Brief' })).toBeVisible();
+});
+
+test('#21 displays more than 50 readable subpages and more than 30 readable siblings without hiding later pages (#580)', async ({
+    page,
+    site,
+}) => {
+    const parentId = await site.createPage('Large Handbook 580', paragraphBlock('Parent folder with 51+ subpages.'));
+
+    // Create earlier-sorting private and password-protected children alongside 51 readable public children.
+    await site.createPage('Item 00 Private', paragraphBlock('Hidden private child.'), {
+        parent: parentId,
+        status: 'private',
+        menu_order: 1,
+    });
+    await site.createPage('Item 00 Locked', paragraphBlock('Hidden locked child.'), {
+        parent: parentId,
+        password: 'e2e-child-pass',
+        menu_order: 1,
+    });
+
+    const childIds = [];
+    for (let batchStart = 1; batchStart <= 51; batchStart += 10) {
+        const batch = [];
+        for (let i = batchStart; i <= Math.min(51, batchStart + 9); i += 1) {
+            const label = `Item ${String(i).padStart(2, '0')}`;
+            batch.push(
+                site.createPage(label, paragraphBlock(`Body for ${label}.`), {
+                    parent: parentId,
+                    menu_order: 2,
+                })
+            );
+        }
+        childIds.push(...(await Promise.all(batch)));
+    }
+    const firstChildId = childIds[0];
+    const thirtyFirstId = childIds[30];
+    const fiftyFirstId = childIds[50];
+
+    // Reader sees all 51 readable subpages including Item 51 and zero hidden children.
+    const readerPage = await site.login('reader');
+    await site.open(readerPage, `read/${parentId}`);
+    const readerSubpages = readerPage.locator('#wm-content section').filter({ hasText: 'Subpages' }).getByRole('menuitem');
+    await expect(readerSubpages).toHaveCount(51);
+    await expect(readerSubpages.nth(50)).toHaveText('Item 51');
+    await expect(readerPage.locator('#wm-content')).not.toContainText('Item 00 Private');
+    await expect(readerPage.locator('#wm-content')).not.toContainText('Item 00 Locked');
+
+    // Navigate to Item 51 directly from Subpages, then verify Related pages lists all 50 readable siblings past 30.
+    await readerSubpages.nth(50).click();
+    await expect(readerPage).toHaveURL(new RegExp(`#/read/${fiftyFirstId}$`));
+    await expect(readerPage.locator('#wm-content h1')).toHaveText('Item 51');
+
+    await site.open(readerPage, `read/${firstChildId}`);
+    const readerRelated = readerPage.locator('[data-wp-mem-related-pages]');
+    await expect(readerRelated.getByRole('menuitem')).toHaveCount(50);
+    await expect(readerRelated).toContainText('Item 31');
+    await expect(readerRelated).toContainText('Item 51');
+    await expect(readerRelated).not.toContainText('Item 00 Private');
+    await expect(readerRelated).not.toContainText('Item 00 Locked');
+
+    // Clicking the 31st sibling in Related pages opens it cleanly.
+    await readerRelated.getByRole('menuitem', { name: /Item 31/ }).click();
+    await expect(readerPage).toHaveURL(new RegExp(`#/read/${thirtyFirstId}$`));
+    await expect(readerPage.locator('#wm-content h1')).toHaveText('Item 31');
+
+    // Admin sees all 53 children (including private and password-protected) on the parent page.
+    await site.open(page, `read/${parentId}`);
+    const adminSubpages = page.locator('#wm-content section').filter({ hasText: 'Subpages' }).getByRole('menuitem');
+    await expect(adminSubpages).toHaveCount(53);
+    await expect(adminSubpages.nth(52)).toHaveText('Item 51');
 });
 
 // ============================================================================
@@ -1295,6 +1412,55 @@ test('#24 enforces workspace read checks, wider-audience label/path protection, 
     expect(deniedDirect.status()).toBe(404);
     const deniedBacklinks = await restFetchAsCurrentUser(readerPage, `/wp-mem/v1/pages/${privateTargetId}/backlinks`);
     expect(deniedBacklinks.status).toBe(403);
+
+    // #544: context=edit on /wp-mem/v1/document/{id} still masks private links for unauthorized readers.
+    const ctxEditDoc = await restFetchAsCurrentUser(readerPage, `/wp-mem/v1/document/${publicSourceId}?context=edit`);
+    expect(ctxEditDoc.status).toBe(200);
+    expect(ctxEditDoc.body.html).toContain('Restricted page');
+    expect(ctxEditDoc.body.html).not.toContain('Guard491 Secret Budget');
+
+    // #548: Private post targets are included in link-targets for editors, masked for readers,
+    // and enforce backlink permissions.
+    const privatePost548 = await site.api('POST', '/wp/v2/posts', {
+        title: 'Guard548 Private Post',
+        content: paragraphBlock('Private post details.'),
+        status: 'private',
+    });
+    const postSource548Id = await site.createPage(
+        'Guard548 Internal Source',
+        paragraphBlock(
+            `See <a href="${privatePost548.link}" data-type="post" data-id="${privatePost548.id}">Guard548 Private Post</a> and <a href="${privatePost548.link}">post prose 548</a>.`
+        ),
+        { status: 'private', meta: { _wp_mem_audience: 'internal' } }
+    );
+    const edPostLookup = await restFetchAsCurrentUser(editorPage, '/wp-mem/v1/link-targets?search=Guard548&subtype=post');
+    expect(edPostLookup.status).toBe(200);
+    expect(
+        edPostLookup.body.pages.some(
+            (p) => p.id === privatePost548.id && p.subtype === 'post' && p.url.includes(`p=${privatePost548.id}`)
+        )
+    ).toBe(true);
+    const rdPostLookup = await restFetchAsCurrentUser(readerPage, '/wp-mem/v1/link-targets?search=Guard548&subtype=post');
+    expect(rdPostLookup.status).toBe(200);
+    expect(rdPostLookup.body.pages.map((p) => p.id)).not.toContain(privatePost548.id);
+
+    await site.open(editorPage, `read/${postSource548Id}`);
+    await expect(editorPage.locator('.wm-doc-body').getByRole('link', { name: 'Guard548 Private Post' })).toBeVisible();
+    const edPostBacklinks = await restFetchAsCurrentUser(editorPage, `/wp-mem/v1/pages/${privatePost548.id}/backlinks`);
+    expect(edPostBacklinks.status).toBe(200);
+    expect(edPostBacklinks.body.backlinks.map((b) => b.id)).toContain(postSource548Id);
+
+    await site.open(readerPage, `read/${postSource548Id}`);
+    await expect(readerPage.locator('.wm-doc-body')).toContainText('Restricted page');
+    await expect(readerPage.locator('.wm-doc-body')).not.toContainText('Guard548 Private Post');
+    await expect(readerPage.locator('.wm-doc-body')).toContainText('post prose 548');
+    await expect(readerPage.locator('.wm-doc-body').getByRole('link', { name: 'post prose 548' })).toHaveCount(0);
+    const rdPostCtxEdit = await restFetchAsCurrentUser(readerPage, `/wp-mem/v1/document/${postSource548Id}?context=edit`);
+    expect(rdPostCtxEdit.status).toBe(200);
+    expect(rdPostCtxEdit.body.html).not.toContain('Guard548 Private Post');
+    const rdPostBacklinks = await restFetchAsCurrentUser(readerPage, `/wp-mem/v1/pages/${privatePost548.id}/backlinks`);
+    expect(rdPostBacklinks.status).toBe(403);
+    await site.open(readerPage, `read/${publicSourceId}`);
 
     // Reader clicks the Internal link and sees Guard491 Public Hub in Backlinks and Related pages.
     await readerBody.getByRole('link', { name: 'Guard491 Internal' }).click();
