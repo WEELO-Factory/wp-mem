@@ -68,13 +68,16 @@ test('#561 wp_mem_workspace_posts_visibility_where narrows SQL by role, guest sc
 	// Admin / Editor with full private + edit_others caps need no visibility filter.
 	assert.equal(result.adminAll, '');
 
-	// Subscriber gets publish, own author, deduplicated shared IDs, and internal pages/posts only.
-	assert.match(result.subscriberDocs, /wp_posts\.post_status = 'publish'/);
+	// Subscriber gets publish, own author, deduplicated shared IDs, internal pages/posts, and parent-DB-gated records.
+	assert.match(result.subscriberDocs, /wp_posts\.post_type = 'page'/);
+	assert.match(result.subscriberDocs, /wp_posts\.post_type = 'post'/);
+	assert.match(result.subscriberDocs, /wp_posts\.post_type = 'wp_mem_record'/);
 	assert.match(result.subscriberDocs, /wp_posts\.post_author = 3/);
 	assert.match(result.subscriberDocs, /wp_posts\.ID IN \(301,302\)/);
-	assert.match(result.subscriberDocs, /wp_posts\.post_type IN \('page','post'\)/);
 	assert.match(result.subscriberDocs, /meta_key = '_wp_mem_audience' AND wp_mem_aud\.meta_value = 'internal'/);
-	assert.doesNotMatch(result.subscriberDocs, /'draft'/);
+	assert.match(result.subscriberDocs, /wp_mem_pdb\.post_type = 'wp_mem_db'/);
+	assert.match(result.subscriberDocs, /NOT EXISTS \(SELECT 1 FROM wp_postmeta wp_mem_rdb0/);
+	assert.doesNotMatch(result.subscriberDocs, /wp_posts\.post_status IN \('draft'/);
 
 	// Databases do not support internal audience metadata.
 	assert.match(result.subscriberDbs, /wp_posts\.post_status = 'publish'/);

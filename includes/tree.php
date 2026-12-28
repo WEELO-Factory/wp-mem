@@ -511,36 +511,21 @@ function wp_mem_workspace_posts_visibility_where( $user_id, $post_types, $tables
 	$is_blog_member = ! function_exists( 'is_user_member_of_blog' ) || is_user_member_of_blog( $user_id );
 	$internal_sql   = "EXISTS (SELECT 1 FROM {$postmeta_table} wp_mem_aud WHERE wp_mem_aud.post_id = {$posts_table}.ID AND wp_mem_aud.meta_key = '_wp_mem_audience' AND wp_mem_aud.meta_value = 'internal')";
 
-	$unique_sigs = array();
-	foreach ( $type_caps as $caps ) {
-		$unique_sigs[ ( $caps[0] ? '1' : '0' ) . ':' . ( $caps[1] ? '1' : '0' ) ] = true;
+	$parent_db_conds = array(
+		"wp_mem_pdb.post_status = 'publish'",
+		"wp_mem_pdb.post_author = {$user_id}",
+	);
+	if ( '' !== $id_list ) {
+		$parent_db_conds[] = "wp_mem_pdb.ID IN ({$id_list})";
 	}
-
-	if ( 1 === count( $unique_sigs ) ) {
-		list( $can_read_private, $can_edit_others ) = $type_caps[ $types[0] ];
-		$clauses = array(
-			"{$posts_table}.post_status = 'publish'",
-			"{$posts_table}.post_author = {$user_id}",
-		);
-		if ( '' !== $id_list ) {
-			$clauses[] = "{$posts_table}.ID IN ({$id_list})";
-		}
-		if ( $can_read_private ) {
-			$clauses[] = "{$posts_table}.post_status = 'private'";
-		} elseif ( $is_blog_member ) {
-			$internal_types = array_values( array_intersect( $types, array( 'page', 'post' ) ) );
-			if ( ! empty( $internal_types ) ) {
-				$type_guard = count( $internal_types ) < count( $types )
-					? "{$posts_table}.post_type IN ('" . implode( "','", $internal_types ) . "') AND "
-					: '';
-				$clauses[]  = "({$type_guard}{$posts_table}.post_status = 'private' AND {$internal_sql})";
-			}
-		}
-		if ( $can_edit_others ) {
-			$clauses[] = "{$posts_table}.post_status IN ('draft','pending','future')";
-		}
-		return ' AND (' . implode( ' OR ', $clauses ) . ')';
+	if ( $page_read_private ) {
+		$parent_db_conds[] = "wp_mem_pdb.post_status = 'private'";
 	}
+	if ( $page_edit_others ) {
+		$parent_db_conds[] = "wp_mem_pdb.post_status IN ('draft','pending','future')";
+	}
+	$readable_parent_db_sql = "EXISTS (SELECT 1 FROM {$postmeta_table} wp_mem_rdb INNER JOIN {$posts_table} wp_mem_pdb ON wp_mem_pdb.ID = (wp_mem_rdb.meta_value + 0) WHERE wp_mem_rdb.post_id = {$posts_table}.ID AND wp_mem_rdb.meta_key = '_wp_mem_db' AND wp_mem_pdb.post_type = 'wp_mem_db' AND wp_mem_pdb.post_status IN ('publish','private','draft','pending','future') AND (" . implode( ' OR ', $parent_db_conds ) . '))';
+	$not_legacy_record_sql  = "NOT EXISTS (SELECT 1 FROM {$postmeta_table} wp_mem_rdb0 WHERE wp_mem_rdb0.post_id = {$posts_table}.ID AND wp_mem_rdb0.meta_key = '_wp_mem_db' AND (wp_mem_rdb0.meta_value + 0) > 0)";
 
 	$per_type_clauses = array();
 	foreach ( $types as $pt ) {
@@ -549,10 +534,17 @@ function wp_mem_workspace_posts_visibility_where( $user_id, $post_types, $tables
 			$per_type_clauses[] = "{$posts_table}.post_type = '{$pt}'";
 			continue;
 		}
-		$sub = array(
-			"{$posts_table}.post_status = 'publish'",
-			"{$posts_table}.post_author = {$user_id}",
-		);
+		if ( 'page' === $pt ) {
+			$sub = array(
+				"({$posts_table}.post_status = 'publish' AND ({$not_legacy_record_sql} OR {$readable_parent_db_sql}))",
+				"{$posts_table}.post_author = {$user_id}",
+			);
+		} else {
+			$sub = array(
+				"{$posts_table}.post_status = 'publish'",
+				"{$posts_table}.post_author = {$user_id}",
+			);
+		}
 		if ( '' !== $id_list ) {
 			$sub[] = "{$posts_table}.ID IN ({$id_list})";
 		}
@@ -564,7 +556,14 @@ function wp_mem_workspace_posts_visibility_where( $user_id, $post_types, $tables
 		if ( $can_edit_others ) {
 			$sub[] = "{$posts_table}.post_status IN ('draft','pending','future')";
 		}
-		$per_type_clauses[] = "({$posts_table}.post_type = '{$pt}' AND (" . implode( ' OR ', $sub ) . '))';
+		$type_cond = '(' . implode( ' OR ', $sub ) . ')';
+		if ( 'wp_mem_record' === $pt ) {
+			$type_cond = "({$readable_parent_db_sql} AND {$type_cond})";
+		}
+		if ( 1 === count( $types ) ) {
+			return ' AND ' . $type_cond;
+		}
+		$per_type_clauses[] = "({$posts_table}.post_type = '{$pt}' AND {$type_cond})";
 	}
 
 	return ' AND (' . implode( ' OR ', $per_type_clauses ) . ')';

@@ -141,6 +141,26 @@ $wiki_shared_leaf = (int) mcp_call(
 	)
 )['id'];
 mcp_call( 'grant-page-access', array( 'pageId' => $wiki_shared_leaf, 'userId' => 3, 'level' => 'view' ) );
+$wiki_published_under_private = (int) mcp_call(
+	'create-document',
+	array(
+		'title'      => 'Wiki 561 Public Under Private',
+		'parentId'   => $wiki_private_folder,
+		'content'    => '<!-- wp:paragraph --><p>Published under private folder.</p><!-- /wp:paragraph -->',
+		'status'     => 'publish',
+		'visibility' => 'public',
+	)
+)['id'];
+$wiki_nested_public_grandchild = (int) mcp_call(
+	'create-document',
+	array(
+		'title'      => 'Wiki 561 Nested Grandchild',
+		'parentId'   => $wiki_published_under_private,
+		'content'    => '<!-- wp:paragraph --><p>Nested grandchild beneath unreadable folder.</p><!-- /wp:paragraph -->',
+		'status'     => 'publish',
+		'visibility' => 'public',
+	)
+)['id'];
 $wiki_hidden_leaf = (int) mcp_call(
 	'create-document',
 	array(
@@ -151,6 +171,20 @@ $wiki_hidden_leaf = (int) mcp_call(
 		'visibility' => 'private',
 	)
 )['id'];
+
+// Seed an UNSHARED private database full of workspace (publish) records to verify they are excluded in SQL.
+$unshared_db_id = (int) mcp_call( 'create-database', array( 'title' => 'Unshared 561 Vault DB', 'visibility' => 'private' ) )['database']['id'];
+$unshared_rec_ids = array();
+for ( $i = 1; $i <= 15; $i++ ) {
+	$unshared_rec_ids[] = (int) mcp_call(
+		'create-record',
+		array(
+			'databaseId' => $unshared_db_id,
+			'title'      => sprintf( 'Vault DB Record %02d', $i ),
+			'visibility' => 'workspace',
+		)
+	)['record']['id'];
+}
 
 // Seed a private database granted to user 3 with one workspace record and one private record.
 $shared_db_id = (int) mcp_call( 'create-database', array( 'title' => 'Shared 561 DB', 'visibility' => 'private' ) )['database']['id'];
@@ -269,6 +303,7 @@ mcp_assert( in_array( $shared_rec_id, $search_result_ids, true ), '#561 subscrib
 mcp_assert( ! in_array( $hidden_rec_id, $search_result_ids, true ), '#561 subscriber search hides private record in shared DB' );
 $leaked_private_scans = array_intersect( $private_page_ids, array_keys( $search_stats->post_ids ) );
 mcp_assert( empty( $leaked_private_scans ), '#561 subscriber search SQL never fetches unshared private/draft pages' );
+mcp_assert( empty( array_intersect( $unshared_rec_ids, array_keys( $search_stats->post_ids ) ) ), '#561 subscriber search SQL never fetches workspace records from unshared private databases' );
 mcp_assert( count( $search_stats->comment_ids ) <= 2, '#561 subscriber search SQL never scans comments on private pages' );
 
 // Verify subscriber search finds public comment and never leaks private comments.
@@ -295,9 +330,39 @@ $wiki_item_ids = array_map( static fn( $item ) => (int) $item['id'], $sub_wiki['
 mcp_assert( 0 === $wiki_stats->unbounded_queries, '#561 get-wiki-index executes zero posts_per_page=-1 queries' );
 mcp_assert( in_array( $wiki_public_child, $wiki_item_ids, true ), '#561 wiki index includes readable published child' );
 mcp_assert( in_array( $wiki_shared_leaf, $wiki_item_ids, true ), '#561 wiki home view preserves directly shared leaf under private folder' );
+mcp_assert( in_array( $wiki_published_under_private, $wiki_item_ids, true ), '#561 wiki home view includes published page under private folder' );
+mcp_assert( in_array( $wiki_nested_public_grandchild, $wiki_item_ids, true ), '#561 wiki home view expands nested readable descendants under unreadable folder' );
 mcp_assert( ! in_array( $wiki_hidden_leaf, $wiki_item_ids, true ) && ! in_array( $wiki_private_folder, $wiki_item_ids, true ), '#561 wiki index excludes private folder and unshared leaf' );
 mcp_assert( empty( array_intersect( $private_page_ids, array_keys( $wiki_stats->post_ids ) ) ), '#561 wiki index SQL never fetches unshared private/draft pages' );
 mcp_assert( empty( array_intersect( $unrelated_public_ids, array_keys( $wiki_stats->post_ids ) ) ), '#561 wiki index BFS never scans unrelated top-level public pages outside the handbook' );
+
+// Verify directly shared wiki leaves are not starved even when a tight cap limits the handbook walk.
+$tight_wiki_batch = static fn() => 2;
+$tight_wiki_max   = static fn() => 2;
+add_filter( 'wp_mem_workspace_posts_batch_size', $tight_wiki_batch, 99 );
+add_filter( 'wp_mem_workspace_posts_max_batches', $tight_wiki_max, 99 );
+try {
+	$tight_wiki     = mcp_call( 'get-wiki-index', array( 'rootPageId' => $wiki_home_id ) );
+	$tight_wiki_ids = array_map( static fn( $item ) => (int) $item['id'], $tight_wiki['items'] ?? array() );
+	mcp_assert( in_array( $wiki_shared_leaf, $tight_wiki_ids, true ), '#561 tightly capped wiki home still keeps directly shared leaf under private folder' );
+} finally {
+	remove_filter( 'wp_mem_workspace_posts_batch_size', $tight_wiki_batch, 99 );
+	remove_filter( 'wp_mem_workspace_posts_max_batches', $tight_wiki_max, 99 );
+}
+
+// Verify truncated subscriber search still narrows comments in SQL via comments_clauses so private comments never eat the budget.
+add_filter( 'wp_mem_workspace_posts_batch_size', $tight_wiki_batch, 99 );
+add_filter( 'wp_mem_workspace_posts_max_batches', $tight_wiki_max, 99 );
+try {
+	list( $trunc_comment_search, $trunc_comment_stats ) = $measure_scan(
+		static fn() => mcp_call( 'search-workspace', array( 'q' => 'comment561', 'type' => 'comment' ) )
+	);
+	mcp_assert( 1 === (int) $trunc_comment_search['total'], '#561 truncated subscriber search still finds readable comment' );
+	mcp_assert( count( $trunc_comment_stats->comment_ids ) <= 2, '#561 truncated subscriber comment search excludes private-page comments in SQL' );
+} finally {
+	remove_filter( 'wp_mem_workspace_posts_batch_size', $tight_wiki_batch, 99 );
+	remove_filter( 'wp_mem_workspace_posts_max_batches', $tight_wiki_max, 99 );
+}
 
 // Capture matching for Subscriber.
 list( $sub_matches, $match_stats ) = $measure_scan(

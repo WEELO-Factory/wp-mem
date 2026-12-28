@@ -776,11 +776,44 @@ function wp_mem_commands_search_comments( array $extra_args = array(), array $op
 	);
 	$base_args['number'] = $batch_size;
 
+	$extra_post_where = '';
+	if ( empty( $base_args['post__in'] )
+		&& function_exists( 'wp_mem_workspace_posts_visibility_where' )
+		&& function_exists( 'add_filter' )
+		&& function_exists( 'remove_filter' )
+		&& isset( $GLOBALS['wpdb'] ) && is_object( $GLOBALS['wpdb'] ) && ! empty( $GLOBALS['wpdb']->posts )
+	) {
+		$comment_user_id  = array_key_exists( 'user_id', $options ) && null !== $options['user_id']
+			? (int) $options['user_id']
+			: ( function_exists( 'get_current_user_id' ) ? (int) get_current_user_id() : 0 );
+		$extra_post_where = wp_mem_workspace_posts_visibility_where( $comment_user_id, $base_args['post_type'] );
+	}
+
 	$offset = 0;
 	for ( $batch = 0; $batch < $max_batches; $batch++ ) {
 		$query_args           = $base_args;
 		$query_args['offset'] = $offset;
-		$comments             = get_comments( $query_args );
+
+		if ( '' !== $extra_post_where ) {
+			$query_args['wp_mem_scoped_comment_batch'] = true;
+			$clauses_filter                            = static function ( $clauses, $query = null ) use ( $extra_post_where ) {
+				if ( class_exists( 'WP_Comment_Query' ) && $query instanceof WP_Comment_Query && empty( $query->query_vars['wp_mem_scoped_comment_batch'] ) ) {
+					return $clauses;
+				}
+				if ( is_array( $clauses ) && isset( $clauses['where'] ) ) {
+					$clauses['where'] .= $extra_post_where;
+				}
+				return $clauses;
+			};
+			add_filter( 'comments_clauses', $clauses_filter, 10, 2 );
+			try {
+				$comments = get_comments( $query_args );
+			} finally {
+				remove_filter( 'comments_clauses', $clauses_filter, 10 );
+			}
+		} else {
+			$comments = get_comments( $query_args );
+		}
 		if ( ! is_array( $comments ) ) {
 			return;
 		}
@@ -1297,13 +1330,13 @@ function wp_mem_commands_rest_search( WP_REST_Request $request ) {
 	if ( empty( $post_scan_state->truncated ) ) {
 		if ( empty( $page_cache ) ) {
 			$skip_comments = true;
-		} elseif ( count( $page_cache ) <= 2000 ) {
+		} else {
 			$comment_scan_args['post__in'] = array_map( 'intval', array_keys( $page_cache ) );
 		}
 	}
 
 	if ( ! $skip_comments ) {
-		foreach ( wp_mem_commands_search_comments( $comment_scan_args ) as $comment ) {
+		foreach ( wp_mem_commands_search_comments( $comment_scan_args, array( 'user_id' => get_current_user_id() ) ) as $comment ) {
 		if ( ! ( $comment instanceof WP_Comment ) ) {
 			continue;
 		}
