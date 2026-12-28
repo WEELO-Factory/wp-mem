@@ -1421,7 +1421,7 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 		}
 
 		/**
-		 * Compare two wiki entries deterministically for inventory sorting (#497).
+		 * Compare two wiki entries deterministically for inventory sorting.
 		 *
 		 * @param array  $a         First entry.
 		 * @param array  $b         Second entry.
@@ -1598,7 +1598,7 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 			$configured_root  = self::get_root_page_id();
 
 			// Explicit rootPageId requests stay strictly scoped (never falling back to another home).
-			// Default requests prefer the configured root when readable and otherwise fall back to the first readable home (#501).
+			// Default requests prefer the configured root when readable and otherwise fall back to the first readable home.
 			$resolved_root_id = $root_page_id > 0 ? (int) $root_page_id : (int) ( $homes[0]['id'] ?? 0 );
 
 			$view                 = self::sanitize_view( $options['view'] ?? '' );

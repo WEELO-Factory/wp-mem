@@ -819,7 +819,7 @@ function wp_mem_databases_resolve_requested_view( $db_id, $schema, $view_id ) {
 }
 
 /**
- * Resolve layout against schema types using the shared manifest rules (#471).
+ * Resolve layout against schema types using the shared manifest rules.
  *
  * @param string                           $layout Requested layout.
  * @param array<int, array<string, mixed>> $schema Database schema.
@@ -2177,7 +2177,7 @@ function wp_mem_databases_query_accessible_record_posts( $db_id ) {
  * @return array<int, array{id: int, name: string}>
  */
 function wp_mem_databases_list_people() {
-	// Never expose the site member directory to scoped guest accounts (#357).
+	// Never expose the site member directory to scoped guest accounts.
 	if ( function_exists( 'wp_mem_guest_is_scoped_guest' ) && wp_mem_guest_is_scoped_guest() ) {
 		$current = wp_get_current_user();
 		if ( ! ( $current instanceof WP_User ) || (int) $current->ID <= 0 ) {

@@ -1,5 +1,5 @@
 /**
- * Shared embedded editor frame detection and parent-frame messaging helpers (#470).
+ * Shared embedded editor frame detection and parent-frame messaging helpers.
  *
  * Node-safe: no top-level DOM or window reads.
  */

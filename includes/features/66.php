@@ -356,7 +356,7 @@ if ( ! function_exists( 'wp_mem_mentions_rest_suggest' ) ) {
 		$user_id     = get_current_user_id();
 		$suggestions = array();
 
-		// 1. People: strictly exclude user_email from both search columns and response payload,
+		// People: strictly exclude user_email from both search columns and response payload,
 		// and enforce page/discussion scope eligibility when page_id is supplied.
 		$use_page_scope = $page_id > 0 && function_exists( 'wp_mem_sharing_can' );
 		if ( $use_page_scope || current_user_can( 'edit_posts' ) ) {
@@ -417,7 +417,7 @@ if ( ! function_exists( 'wp_mem_mentions_rest_suggest' ) ) {
 			}
 		}
 
-		// 2. Pages: query candidate pages and enforce unified object-level read check (including grants).
+		// Pages: query candidate pages and enforce unified object-level read check (including grants).
 		$post_types = apply_filters( 'wp_mem_mention_post_types', array( 'page' ) );
 		$post_query = new WP_Query(
 			array(
@@ -467,7 +467,7 @@ if ( ! function_exists( 'wp_mem_mentions_rest_suggest' ) ) {
 			}
 		}
 
-		// 3. Date: resolve exact and supported multiword prefix dates relative to today.
+		// Date: resolve exact and supported multiword prefix dates relative to today.
 		foreach ( wp_mem_mentions_suggest_dates( $date_query, $today, false ) as $date_item ) {
 			$suggestions[] = array(
 				'kind'  => 'date',

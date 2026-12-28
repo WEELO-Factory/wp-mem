@@ -144,7 +144,7 @@ export function Wiki() {
         [app]
     );
 
-    // Reconcile server-clamped pagination back into React state and persisted browser history (#497).
+    // Reconcile server-clamped pagination back into React state and persisted browser history.
     useEffect(() => {
         if (index.pending || !data || wikiState.tab === 'home') return;
         const reconciled = reconcileWikiPagination(wikiState, data);

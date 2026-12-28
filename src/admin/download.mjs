@@ -1,5 +1,5 @@
 /**
- * Shared client-side binary download helpers (#470).
+ * Shared client-side binary download helpers.
  *
  * Node-safe: no top-level DOM or window reads.
  */

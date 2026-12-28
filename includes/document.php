@@ -1049,7 +1049,7 @@ function wp_mem_document_get_children( $post ) {
 }
 
 /**
- * Build permission-filtered contextual related pages for a readable page (#379).
+ * Build permission-filtered contextual related pages for a readable page.
  *
  * Combines incoming backlinks (#26), outgoing page references (#25/#24),
  * readable sibling pages under the same readable parent, and co-referenced pages
@@ -1114,7 +1114,7 @@ function wp_mem_document_get_related_pages( $post, array $children = array() ) {
 		);
 	};
 
-	// 1. Incoming backlinks (pages that cite this page).
+	// Incoming backlinks (pages that cite this page).
 	$readable_hubs = array();
 	if ( function_exists( 'wp_mem_feature_26_get_visible_backlinks' ) ) {
 		foreach ( wp_mem_feature_26_get_visible_backlinks( $self_id ) as $bl ) {
@@ -1126,7 +1126,7 @@ function wp_mem_document_get_related_pages( $post, array $children = array() ) {
 		}
 	}
 
-	// 2. Outgoing page references from this page.
+	// Outgoing page references from this page.
 	$outgoing = get_post_meta( $self_id, '_wp_mem_outgoing_links', true );
 	if ( ( ! is_array( $outgoing ) || empty( $outgoing ) ) && function_exists( 'wp_mem_feature_26_extract_target_page_ids' ) ) {
 		$outgoing = wp_mem_feature_26_extract_target_page_ids( (string) $post->post_content, $self_id );
@@ -1140,7 +1140,7 @@ function wp_mem_document_get_related_pages( $post, array $children = array() ) {
 		}
 	}
 
-	// 3. Readable sibling pages under the same readable parent.
+	// Readable sibling pages under the same readable parent.
 	if ( (int) $post->post_parent > 0 ) {
 		$parent = wp_mem_document_get_page( (int) $post->post_parent );
 		if ( $parent instanceof WP_Post && 'page' === $parent->post_type && wp_mem_document_can_read( $parent ) ) {
@@ -1170,7 +1170,7 @@ function wp_mem_document_get_related_pages( $post, array $children = array() ) {
 		}
 	}
 
-	// 4. Co-referenced pages linked alongside this page in a readable citing hub.
+	// Co-referenced pages linked alongside this page in a readable citing hub.
 	foreach ( $readable_hubs as $hub ) {
 		$hub_targets = get_post_meta( (int) $hub->ID, '_wp_mem_outgoing_links', true );
 		if ( ! is_array( $hub_targets ) || empty( $hub_targets ) ) {

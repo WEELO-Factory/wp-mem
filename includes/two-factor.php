@@ -1,6 +1,6 @@
 <?php
 /**
- * Optional second verification step at sign-in (#349).
+ * Optional second verification step at sign-in.
  *
  * Integrates with the maintained WordPress Two-Factor feature plugin
  * (WordPress/two-factor) and core authentication hooks while supplying

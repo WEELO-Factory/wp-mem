@@ -1,6 +1,6 @@
 <?php
 /**
- * Shared declarative definitions loaded from includes/workspace-manifest.json (#471).
+ * Shared declarative definitions loaded from includes/workspace-manifest.json.
  *
  * Single source of truth consumed by PHP and bundled into JS by esbuild so
  * platform modifier keys, route patterns, layout selection rules, and help

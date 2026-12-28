@@ -1,6 +1,6 @@
 <?php
 /**
- * Workspace administration: site defaults and safe member management (#352).
+ * Workspace administration: site defaults and safe member management.
  *
  * Builds on WordPress core Settings, Users, capabilities and the existing
  * wp-mem default dashboard setting. Role transitions belong to #356,

@@ -153,7 +153,7 @@ export function resolvePagePath({ pages = [], redirects = [], path = '', viewer 
     const pageList = Array.isArray(pages) ? pages : [];
     const pageById = new Map(pageList.map((page) => [page.id, page]));
 
-    // 1. Direct live path match takes precedence.
+    // Direct live path match takes precedence.
     const liveMatch = pageList.find((page) => page && page.status !== 'trash' && normalizePath(page.path) === requested);
     if (liveMatch) {
         if (!canViewPage(liveMatch, viewer)) {
@@ -162,7 +162,7 @@ export function resolvePagePath({ pages = [], redirects = [], path = '', viewer 
         return { ok: true, status: 200, redirected: false, pageId: liveMatch.id, path: liveMatch.path };
     }
 
-    // 2. Unambiguous recorded move redirect (single hop to current page path).
+    // Unambiguous recorded move redirect (single hop to current page path).
     const matchingTargetIds = new Set();
     for (const entry of Array.isArray(redirects) ? redirects : []) {
         if (!entry || normalizePath(entry.fromPath) !== requested) {
@@ -198,6 +198,6 @@ export function resolvePagePath({ pages = [], redirects = [], path = '', viewer 
         };
     }
 
-    // 3. Never guess an unrelated same-slug page.
+    // Never guess an unrelated same-slug page.
     return { ok: false, status: 404, error: 'not_found' };
 }

@@ -1,6 +1,6 @@
 <?php
 /**
- * Page-scoped guest onboarding and least-privilege isolation for wp-mem (#357).
+ * Page-scoped guest onboarding and least-privilege isolation for wp-mem.
  *
  * Extends the existing per-page invitation and grant records in includes/sharing.php
  * so an invited email recipient without a workspace account can establish their own
@@ -29,7 +29,7 @@ if ( ! defined( 'WP_MEM_GUEST_MIN_PASSWORD_LEN' ) ) {
 }
 
 /**
- * Return workspace object post types supported by scoped guest invitations (#357).
+ * Return workspace object post types supported by scoped guest invitations.
  *
  * Shares the same supported object types as the per-object permission model
  * (pages, posts, database records, and databases).
