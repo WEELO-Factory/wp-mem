@@ -690,6 +690,86 @@ function wp_mem_sharing_parse_enable_comments( WP_REST_Request $request ) {
 }
 
 /**
+ * Update only a document's WordPress comment_status without re-running KSES
+ * over untouched post content, title, or excerpt (#579).
+ *
+ * Keeps native wp_update_post() hooks and cache invalidation intact while
+ * preventing users without unfiltered_html (such as authors or page-scoped
+ * editors) from having stored block HTML rewritten when toggling discussion
+ * settings or enabling comments while sharing. Post-field KSES filters are
+ * restored immediately after sanitize_post(..., 'db') via wp_insert_post_data
+ * (and always in finally) so downstream save hooks run with normal filters.
+ *
+ * @param int  $post_id Document post ID.
+ * @param bool $open    True to open comments, false to close them.
+ * @return int|WP_Error Updated post ID or WP_Error.
+ */
+function wp_mem_sharing_update_comment_status( $post_id, $open ) {
+	$post_id = absint( $post_id );
+	$status  = $open ? 'open' : 'closed';
+
+	$post_kses_filters = array(
+		array( 'title_save_pre', 'wp_filter_kses' ),
+		array( 'content_save_pre', 'wp_filter_global_styles_post' ),
+		array( 'content_save_pre', 'wp_filter_post_kses' ),
+		array( 'excerpt_save_pre', 'wp_filter_post_kses' ),
+		array( 'content_filtered_save_pre', 'wp_filter_global_styles_post' ),
+		array( 'content_filtered_save_pre', 'wp_filter_post_kses' ),
+	);
+
+	$suspended = array();
+	if ( function_exists( 'has_filter' ) && function_exists( 'remove_filter' ) && function_exists( 'add_filter' ) ) {
+		foreach ( $post_kses_filters as $entry ) {
+			list( $hook, $callback ) = $entry;
+			while ( false !== ( $priority = has_filter( $hook, $callback ) ) ) {
+				if ( ! remove_filter( $hook, $callback, $priority ) ) {
+					break;
+				}
+				$suspended[] = array( $hook, $callback, $priority );
+			}
+		}
+	}
+
+	$restore_kses = static function () use ( &$suspended ) {
+		foreach ( $suspended as $entry ) {
+			add_filter( $entry[0], $entry[1], $entry[2] );
+		}
+		$suspended = array();
+	};
+
+	$restore_on_data    = null;
+	$added_restore_hook = false;
+	if ( ! empty( $suspended ) && function_exists( 'add_filter' ) && function_exists( 'remove_filter' ) ) {
+		$restore_on_data = static function ( $data ) use ( &$restore_on_data, &$added_restore_hook, $restore_kses ) {
+			if ( $added_restore_hook ) {
+				remove_filter( 'wp_insert_post_data', $restore_on_data, PHP_INT_MIN );
+				$added_restore_hook = false;
+			}
+			$restore_kses();
+			return $data;
+		};
+		add_filter( 'wp_insert_post_data', $restore_on_data, PHP_INT_MIN );
+		$added_restore_hook = true;
+	}
+
+	try {
+		return wp_update_post(
+			array(
+				'ID'             => $post_id,
+				'comment_status' => $status,
+			),
+			true
+		);
+	} finally {
+		if ( $added_restore_hook && $restore_on_data ) {
+			remove_filter( 'wp_insert_post_data', $restore_on_data, PHP_INT_MIN );
+			$added_restore_hook = false;
+		}
+		$restore_kses();
+	}
+}
+
+/**
  * Consult WordPress core's discussion setting before issuing or updating a
  * comment-level link, invitation, or grant (#59, #60).
  *
@@ -748,13 +828,7 @@ function wp_mem_sharing_enforce_comment_setting( $post_or_id, $level, $user_id, 
 				array( 'status' => 403 )
 			);
 		}
-		$updated = wp_update_post(
-			array(
-				'ID'             => $post->ID,
-				'comment_status' => 'open',
-			),
-			true
-		);
+		$updated = wp_mem_sharing_update_comment_status( $post->ID, true );
 		if ( is_wp_error( $updated ) || ! wp_mem_sharing_comments_open( $post->ID ) ) {
 			return new WP_Error(
 				'wp_mem_comments_enable_failed',
@@ -4156,13 +4230,7 @@ function wp_mem_sharing_rest_discussion_settings( WP_REST_Request $request ) {
 	}
 
 	$open   = (bool) $request->get_param( 'commentsOpen' );
-	$result = wp_update_post(
-		array(
-			'ID'             => $page_id,
-			'comment_status' => $open ? 'open' : 'closed',
-		),
-		true
-	);
+	$result = wp_mem_sharing_update_comment_status( $page_id, $open );
 
 	if ( is_wp_error( $result ) ) {
 		return $result;

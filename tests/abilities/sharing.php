@@ -328,6 +328,140 @@ $indep_id    = array_values( array_filter( $indep_grant['grants'], static fn( $g
 mcp_call( 'revoke-share-link', array( 'pageId' => $fresh_closed_link_page, 'linkId' => $fresh_comment_id ) );
 wp_set_current_user( 3 );
 mcp_denied( 'redeem-share-token', array( 'type' => 'link', 'token' => $fresh_comment_token, 'pageId' => $fresh_closed_link_page ), 403 );
+
+// #579 Regression: enabling comments while sharing as a document owner without unfiltered_html
+// preserves stored block HTML, fires native WordPress hooks, and keeps delegate restrictions intact.
+wp_set_current_user( 1 );
+$author_share_579 = (int) wp_insert_user(
+	array(
+		'user_login' => 'author_share_579',
+		'user_email' => 'author-share-579@example.test',
+		'user_pass'  => 'AuthorShare579Pass!',
+		'role'       => 'author',
+	)
+);
+mcp_assert( $author_share_579 > 0 && ! user_can( $author_share_579, 'unfiltered_html' ), '#579 created author owner without unfiltered_html for sharing test' );
+$share_kses_markup_579 = '<!-- wp:html --><iframe src="https://example.test/share-embed" title="Shared chart"></iframe><!-- /wp:html -->' . "\n\n"
+	. '<!-- wp:paragraph --><p>Shared document body.</p><!-- /wp:paragraph -->';
+$share_post_579 = wp_insert_post(
+	wp_slash(
+		array(
+			'post_type'      => 'post',
+			'post_title'     => 'Author Shared Post 579',
+			'post_content'   => $share_kses_markup_579,
+			'post_status'    => 'private',
+			'post_author'    => $author_share_579,
+			'comment_status' => 'closed',
+		)
+	),
+	true
+);
+mcp_assert( is_int( $share_post_579 ) && $share_post_579 > 0, '#579 created author-owned post with KSES-sensitive block HTML' );
+$share_before_579 = (string) get_post( $share_post_579 )->post_content;
+mcp_assert( str_contains( $share_before_579, '<iframe src="https://example.test/share-embed"' ), '#579 share fixture stores admin-authored iframe markup' );
+
+$share_hooks_579  = array();
+$share_on_updated = static function ( $post_id ) use ( $share_post_579, &$share_hooks_579 ) {
+	if ( (int) $post_id === $share_post_579 ) {
+		$share_hooks_579[] = 'post_updated';
+	}
+};
+$share_on_save = static function ( $post_id ) use ( $share_post_579, &$share_hooks_579 ) {
+	if ( (int) $post_id === $share_post_579 ) {
+		$share_hooks_579[] = 'save_post_post';
+	}
+};
+add_action( 'post_updated', $share_on_updated );
+add_action( 'save_post_post', $share_on_save );
+try {
+	wp_set_current_user( $author_share_579 );
+	// Without enableComments, closed post still returns 409 and leaves content untouched.
+	mcp_denied( 'create-share-link', array( 'pageId' => $share_post_579, 'level' => 'comment' ), 409 );
+	mcp_assert( ! comments_open( $share_post_579 ) && $share_before_579 === (string) get_post( $share_post_579 )->post_content, '#579 rejected comment link leaves post closed and HTML unchanged' );
+
+	// 1. Enable comments while creating a share link.
+	$share_link_579 = mcp_call(
+		'create-share-link',
+		array(
+			'pageId'         => $share_post_579,
+			'level'          => 'comment',
+			'label'          => 'Author enabled comment link',
+			'enableComments' => true,
+		)
+	);
+	clean_post_cache( $share_post_579 );
+	mcp_assert( true === ( $share_link_579['commentsOpen'] ?? false ) && comments_open( $share_post_579 ), '#579 author enables comments via create-share-link' );
+	mcp_assert( $share_before_579 === (string) get_post( $share_post_579 )->post_content, '#579 enableComments via create-share-link preserves stored HTML verbatim' );
+	mcp_assert( array( 'post_updated', 'save_post_post' ) === $share_hooks_579, '#579 enableComments fires native post_updated and save_post_post hooks' );
+	mcp_assert( false !== has_filter( 'content_save_pre', 'wp_filter_post_kses' ), '#579 KSES remains active after enableComments share link' );
+
+	// 2. Close comments, then enable comments while inviting a collaborator.
+	mcp_call( 'set-discussion-settings', array( 'pageId' => $share_post_579, 'commentsOpen' => false ) );
+	$share_invite_579 = mcp_call(
+		'create-page-invite',
+		array(
+			'pageId'         => $share_post_579,
+			'email'          => 'guest-579@example.test',
+			'level'          => 'comment',
+			'enableComments' => true,
+		)
+	);
+	clean_post_cache( $share_post_579 );
+	mcp_assert( true === ( $share_invite_579['commentsOpen'] ?? false ) && comments_open( $share_post_579 ), '#579 author enables comments via create-page-invite' );
+	mcp_assert( $share_before_579 === (string) get_post( $share_post_579 )->post_content, '#579 enableComments via create-page-invite preserves stored HTML verbatim' );
+
+	// 3. Close comments, then enable comments while granting direct page access.
+	mcp_call( 'set-discussion-settings', array( 'pageId' => $share_post_579, 'commentsOpen' => false ) );
+	$share_grant_579 = mcp_call(
+		'grant-page-access',
+		array(
+			'pageId'         => $share_post_579,
+			'userId'         => 3,
+			'level'          => 'comment',
+			'enableComments' => true,
+		)
+	);
+	clean_post_cache( $share_post_579 );
+	mcp_assert( true === ( $share_grant_579['commentsOpen'] ?? false ) && comments_open( $share_post_579 ), '#579 author enables comments via grant-page-access' );
+	mcp_assert( $share_before_579 === (string) get_post( $share_post_579 )->post_content, '#579 enableComments via grant-page-access preserves stored HTML verbatim' );
+
+	// 4. Downgrade grant to view, close comments, then enable comments while updating grant to comment.
+	$grant_579_id = (string) ( $share_grant_579['grants'][0]['id'] ?? '' );
+	mcp_assert( '' !== $grant_579_id, '#579 captured direct grant id for update-page-grant check' );
+	mcp_call( 'update-page-grant', array( 'pageId' => $share_post_579, 'grantId' => $grant_579_id, 'level' => 'view' ) );
+	mcp_call( 'set-discussion-settings', array( 'pageId' => $share_post_579, 'commentsOpen' => false ) );
+	$share_updated_grant_579 = mcp_call(
+		'update-page-grant',
+		array(
+			'pageId'         => $share_post_579,
+			'grantId'        => $grant_579_id,
+			'level'          => 'comment',
+			'enableComments' => true,
+		)
+	);
+	clean_post_cache( $share_post_579 );
+	mcp_assert( true === ( $share_updated_grant_579['commentsOpen'] ?? false ) && comments_open( $share_post_579 ), '#579 author enables comments via update-page-grant' );
+	mcp_assert( $share_before_579 === (string) get_post( $share_post_579 )->post_content, '#579 enableComments via update-page-grant preserves stored HTML verbatim' );
+
+	// 5. Close comments; a non-owner delegate is still denied 403 on enableComments=true.
+	mcp_call( 'set-discussion-settings', array( 'pageId' => $share_post_579, 'commentsOpen' => false ) );
+	mcp_call(
+		'set-resharing-policy',
+		array(
+			'pageId'    => $share_post_579,
+			'mode'      => 'delegates',
+			'delegates' => array( array( 'userId' => 2, 'maxLevel' => 'comment' ) ),
+		)
+	);
+	wp_set_current_user( 2 );
+	mcp_denied( 'create-share-link', array( 'pageId' => $share_post_579, 'level' => 'comment', 'enableComments' => true ), 403 );
+	clean_post_cache( $share_post_579 );
+	mcp_assert( ! comments_open( $share_post_579 ) && $share_before_579 === (string) get_post( $share_post_579 )->post_content, '#579 denied delegate leaves post closed and HTML unchanged' );
+} finally {
+	remove_action( 'post_updated', $share_on_updated );
+	remove_action( 'save_post_post', $share_on_save );
+	wp_set_current_user( 1 );
+}
 $still_reads = mcp_call( 'get-page-sharing', array( 'pageId' => $fresh_closed_link_page ) );
 mcp_assert( true === $still_reads['access']['read'], 'Independent direct grant survives share link revocation' );
 wp_set_current_user( 1 );

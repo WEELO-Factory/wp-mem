@@ -1351,3 +1351,368 @@ test('#61 PHP structured live block engine preserves formatting, list items, che
     assert.equal(data.imageHtml, '<figure class="wp-block-image"><img src="x.png" alt="x"/></figure>');
     assert.equal(data.inlineImgHtml, '<p>Inline <img src="badge.png" alt=""/> image</p>');
 });
+
+test('#63 PHP comment toggles suspend only post-field KSES during sanitization, restore filters before hooks and on failure, and enforce permissions (#579)', () => {
+    const permissionsPhp = fileURLToPath(new URL('../includes/permissions.php', import.meta.url));
+    const resharingPhp = fileURLToPath(new URL('../includes/resharing.php', import.meta.url));
+    const sharingPhp = fileURLToPath(new URL('../includes/sharing.php', import.meta.url));
+
+    const out = execFileSync(
+        'php',
+        [
+            '-r',
+            `
+            define('ABSPATH', __DIR__ . '/');
+            define('DAY_IN_SECONDS', 86400);
+            define('WP_MEM_DOCUMENT_TYPES', array('page', 'post', 'wp_mem_record'));
+
+            class WP_Post {
+                public int $ID; public string $post_type = 'page'; public string $post_status = 'private';
+                public int $post_author = 1; public string $post_title = 'Title <kept>';
+                public string $post_content = '<!-- wp:html --><iframe src="https://example.test/embed"></iframe><!-- /wp:html -->';
+                public string $post_excerpt = '<iframe src="https://example.test/excerpt"></iframe>';
+                public string $post_content_filtered = '<iframe src="https://example.test/filtered"></iframe>';
+                public string $post_password = ''; public string $post_modified_gmt = '2026-12-28 00:00:00';
+                public string $comment_status = 'closed';
+                public function __construct(array $p) { foreach ($p as $k => $v) $this->$k = $v; }
+            }
+            class WP_User {
+                public int $ID; public string $display_name; public string $user_email; public string $user_nicename;
+                public function __construct(int $id, string $n, string $e) { $this->ID=$id; $this->display_name=$n; $this->user_email=$e; $this->user_nicename=strtolower($n); }
+            }
+            class WP_Error {
+                public string $code; public string $message; public array $data;
+                public function __construct(string $c, string $m='', $d=array()) { $this->code=$c; $this->message=$m; $this->data=is_array($d)?$d:array(); }
+                public function get_error_code(): string { return $this->code; }
+                public function get_error_data() { return $this->data; }
+            }
+            class WP_REST_Request implements ArrayAccess {
+                private array $params;
+                public function __construct(array $params = array()) { $this->params = $params; }
+                public function get_param(string $key) { return $this->params[$key] ?? null; }
+                public function offsetExists($offset): bool { return array_key_exists($offset, $this->params); }
+                public function offsetGet($offset): mixed { return $this->params[$offset] ?? null; }
+                public function offsetSet($offset, $value): void { $this->params[$offset] = $value; }
+                public function offsetUnset($offset): void { unset($this->params[$offset]); }
+            }
+
+            $GLOBALS['__hooks'] = array();
+            function add_filter(string $tag, $cb, int $priority = 10, int $accepted_args = 1) {
+                $GLOBALS['__hooks'][$tag][$priority][] = $cb;
+                ksort($GLOBALS['__hooks'][$tag], SORT_NUMERIC);
+                return true;
+            }
+            function add_action(string $tag, $cb, int $priority = 10, int $accepted_args = 1) {
+                return add_filter($tag, $cb, $priority, $accepted_args);
+            }
+            function has_filter(string $tag, $cb = false) {
+                if (empty($GLOBALS['__hooks'][$tag])) return false;
+                if (false === $cb) return true;
+                foreach ($GLOBALS['__hooks'][$tag] as $prio => $cbs) {
+                    foreach ($cbs as $item) {
+                        if ($item === $cb) return $prio;
+                    }
+                }
+                return false;
+            }
+            function remove_filter(string $tag, $cb, int $priority = 10): bool {
+                if (empty($GLOBALS['__hooks'][$tag][$priority])) return false;
+                foreach ($GLOBALS['__hooks'][$tag][$priority] as $idx => $item) {
+                    if ($item === $cb) {
+                        unset($GLOBALS['__hooks'][$tag][$priority][$idx]);
+                        if (empty($GLOBALS['__hooks'][$tag][$priority])) unset($GLOBALS['__hooks'][$tag][$priority]);
+                        return true;
+                    }
+                }
+                return false;
+            }
+            function apply_filters(string $tag, $value, ...$args) {
+                if (empty($GLOBALS['__hooks'][$tag])) return $value;
+                $priorities = array_keys($GLOBALS['__hooks'][$tag]);
+                sort($priorities, SORT_NUMERIC);
+                foreach ($priorities as $prio) {
+                    foreach (array_values($GLOBALS['__hooks'][$tag][$prio] ?? array()) as $cb) {
+                        if (is_callable($cb)) {
+                            $value = $cb($value, ...$args);
+                        }
+                    }
+                }
+                return $value;
+            }
+            function do_action(string $tag, ...$args): void {
+                if (empty($GLOBALS['__hooks'][$tag])) return;
+                $priorities = array_keys($GLOBALS['__hooks'][$tag]);
+                sort($priorities, SORT_NUMERIC);
+                foreach ($priorities as $prio) {
+                    foreach (array_values($GLOBALS['__hooks'][$tag][$prio] ?? array()) as $cb) {
+                        if (is_callable($cb)) {
+                            $cb(...$args);
+                        }
+                    }
+                }
+            }
+
+            $GLOBALS['__kses_calls'] = array();
+            function wp_filter_kses($v) { $GLOBALS['__kses_calls'][] = 'wp_filter_kses'; return strip_tags((string)$v); }
+            function wp_filter_post_kses($v) { $GLOBALS['__kses_calls'][] = 'wp_filter_post_kses'; return strip_tags((string)$v); }
+            function wp_filter_global_styles_post($v) { $GLOBALS['__kses_calls'][] = 'wp_filter_global_styles_post'; return $v; }
+            function install_kses_filters(): void {
+                add_filter('title_save_pre', 'wp_filter_kses', 10);
+                add_filter('pre_comment_content', 'wp_filter_kses', 10);
+                add_filter('content_save_pre', 'wp_filter_global_styles_post', 9);
+                add_filter('content_filtered_save_pre', 'wp_filter_global_styles_post', 9);
+                add_filter('content_save_pre', 'wp_filter_post_kses', 10);
+                add_filter('excerpt_save_pre', 'wp_filter_post_kses', 10);
+                add_filter('content_filtered_save_pre', 'wp_filter_post_kses', 10);
+            }
+            function clear_kses_filters(): void {
+                foreach (array(
+                    array('title_save_pre', 'wp_filter_kses', 10),
+                    array('pre_comment_content', 'wp_filter_kses', 10),
+                    array('content_save_pre', 'wp_filter_global_styles_post', 9),
+                    array('content_filtered_save_pre', 'wp_filter_global_styles_post', 9),
+                    array('content_save_pre', 'wp_filter_post_kses', 10),
+                    array('excerpt_save_pre', 'wp_filter_post_kses', 10),
+                    array('content_filtered_save_pre', 'wp_filter_post_kses', 10),
+                ) as $f) {
+                    remove_filter($f[0], $f[1], $f[2]);
+                }
+            }
+            function snapshot_kses_priorities(): array {
+                return array(
+                    'title' => has_filter('title_save_pre', 'wp_filter_kses'),
+                    'comment' => has_filter('pre_comment_content', 'wp_filter_kses'),
+                    'content_gs' => has_filter('content_save_pre', 'wp_filter_global_styles_post'),
+                    'content' => has_filter('content_save_pre', 'wp_filter_post_kses'),
+                    'excerpt' => has_filter('excerpt_save_pre', 'wp_filter_post_kses'),
+                    'filtered_gs' => has_filter('content_filtered_save_pre', 'wp_filter_global_styles_post'),
+                    'filtered' => has_filter('content_filtered_save_pre', 'wp_filter_post_kses'),
+                    'post_data_hooks' => count($GLOBALS['__hooks']['wp_insert_post_data'][PHP_INT_MIN] ?? array()),
+                );
+            }
+
+            function is_wp_error($t): bool { return $t instanceof WP_Error; }
+            function absint($v): int { return abs((int)$v); }
+            function __(string $t): string { return $t; }
+            function rest_ensure_response($v) { return $v; }
+            function sanitize_text_field(string $s): string { return trim(strip_tags($s)); }
+            function sanitize_key(string $s): string { return preg_replace('/[^a-z0-9_\\-]/', '', strtolower($s)); }
+            function sanitize_email(string $s): string { return trim($s); }
+            function is_email(string $s): bool { return (bool)filter_var($s, FILTER_VALIDATE_EMAIL); }
+            function wp_salt(): string { return 'unit-salt'; }
+            function wp_is_post_revision($id): bool { return false; }
+
+            $GLOBALS['__posts'] = array(
+                101 => new WP_Post(array('ID' => 101, 'post_type' => 'page', 'post_author' => 1, 'comment_status' => 'closed')),
+                102 => new WP_Post(array('ID' => 102, 'post_type' => 'post', 'post_author' => 2, 'comment_status' => 'closed')),
+            );
+            $GLOBALS['__users'] = array(
+                1 => new WP_User(1, 'Admin', 'admin@example.test'),
+                2 => new WP_User(2, 'Author', 'author@example.test'),
+                3 => new WP_User(3, 'ScopedEditor', 'scoped@example.test'),
+                4 => new WP_User(4, 'Reader', 'reader@example.test'),
+            );
+            $GLOBALS['__meta'] = array();
+            $GLOBALS['__current_user'] = 1;
+            $GLOBALS['__update_calls'] = 0;
+            $GLOBALS['__throw_next_update'] = false;
+
+            function get_post($id) { return $GLOBALS['__posts'][(int)$id] ?? null; }
+            function get_userdata($id) { return $GLOBALS['__users'][(int)$id] ?? false; }
+            function get_user_by($f, $v) { foreach ($GLOBALS['__users'] as $u) if ($f==='email' && strtolower($u->user_email)===strtolower($v)) return $u; return false; }
+            function get_users() { return array_values($GLOBALS['__users']); }
+            function get_current_user_id(): int { return (int)$GLOBALS['__current_user']; }
+            function comments_open($id): bool { return ($GLOBALS['__posts'][(int)$id]->comment_status ?? 'closed') === 'open'; }
+            function post_password_required($p): bool { return false; }
+            function get_post_meta($id, $k, $s=false) { return $GLOBALS['__meta'][(int)$id][$k] ?? ''; }
+            function update_post_meta($id, $k, $v) { $GLOBALS['__meta'][(int)$id][$k] = $v; return true; }
+            function user_can($uid, $cap, $oid=0): bool {
+                if ($cap === 'manage_options') return $uid === 1;
+                if ($cap === 'edit_post') {
+                    if ($uid === 1) return true;
+                    $p = $GLOBALS['__posts'][(int)$oid] ?? null;
+                    return $p && 'post' === $p->post_type && $p->post_author === $uid;
+                }
+                if ($cap === 'read_post') return $uid === 1;
+                return isset($GLOBALS['__users'][$uid]);
+            }
+
+            $GLOBALS['__comment_kses_during_sanitize'] = null;
+            $GLOBALS['__kses_during_save_post'] = null;
+            $GLOBALS['__fired_hooks'] = array();
+
+            function wp_update_post(array $args, $wp_error = false) {
+                $GLOBALS['__update_calls']++;
+                if ($GLOBALS['__throw_next_update']) {
+                    $GLOBALS['__throw_next_update'] = false;
+                    throw new RuntimeException('simulated update failure');
+                }
+                $id = (int)($args['ID'] ?? 0);
+                if (!isset($GLOBALS['__posts'][$id])) {
+                    return $wp_error ? new WP_Error('invalid_post', 'Invalid post ID.') : 0;
+                }
+                $post = $GLOBALS['__posts'][$id];
+                $before = clone $post;
+                $GLOBALS['__comment_kses_during_sanitize'] = has_filter('pre_comment_content', 'wp_filter_kses');
+                $data = array(
+                    'post_title' => apply_filters('title_save_pre', $post->post_title),
+                    'post_content' => apply_filters('content_save_pre', $post->post_content),
+                    'post_excerpt' => apply_filters('excerpt_save_pre', $post->post_excerpt),
+                    'post_content_filtered' => apply_filters('content_filtered_save_pre', $post->post_content_filtered),
+                    'comment_status' => $args['comment_status'] ?? $post->comment_status,
+                );
+                $data = apply_filters('wp_insert_post_data', $data, $args);
+                foreach ($data as $k => $v) $post->$k = $v;
+                do_action('post_updated', $id, $post, $before);
+                do_action('save_post_' . $post->post_type, $id, $post, true);
+                do_action('save_post', $id, $post, true);
+                return $id;
+            }
+
+            require $argv[1];
+            require $argv[2];
+            require $argv[3];
+
+            add_action('post_updated', static function ($id) { $GLOBALS['__fired_hooks'][] = 'post_updated:' . $id; });
+            add_action('save_post', static function ($id) {
+                $GLOBALS['__fired_hooks'][] = 'save_post:' . $id;
+                $GLOBALS['__kses_during_save_post'] = snapshot_kses_priorities();
+            });
+
+            wp_mem_sharing_save_grants(101, array(
+                array('id' => 'grt_ed', 'page_id' => 101, 'user_id' => 3, 'email' => 'scoped@example.test', 'level' => 'edit', 'source' => 'direct', 'granted_by' => 1, 'granted_at' => time(), 'expires_at' => 0, 'revoked_at' => 0),
+                array('id' => 'grt_rd', 'page_id' => 101, 'user_id' => 4, 'email' => 'reader@example.test', 'level' => 'view', 'source' => 'direct', 'granted_by' => 1, 'granted_at' => time(), 'expires_at' => 0, 'revoked_at' => 0),
+            ));
+
+            // 1. Reader without edit grant is denied 403 without invoking wp_update_post.
+            install_kses_filters();
+            $GLOBALS['__current_user'] = 4;
+            $denied = wp_mem_sharing_rest_discussion_settings(new WP_REST_Request(array('id' => 101, 'commentsOpen' => true)));
+            $deniedUpdates = $GLOBALS['__update_calls'];
+
+            // 2. Scoped editor toggles comments open: preserves content/title/excerpt/filtered, keeps pre_comment_content active, restores post KSES before save_post.
+            $before101 = clone $GLOBALS['__posts'][101];
+            $GLOBALS['__current_user'] = 3;
+            $opened = wp_mem_sharing_rest_discussion_settings(new WP_REST_Request(array('id' => 101, 'commentsOpen' => true)));
+            $afterOpen101 = clone $GLOBALS['__posts'][101];
+            $ksesDuringSavePost = $GLOBALS['__kses_during_save_post'];
+            $ksesAfterOpen = snapshot_kses_priorities();
+            $commentKsesDuringSanitize = $GLOBALS['__comment_kses_during_sanitize'];
+
+            // 3. Author (non-unfiltered_html owner of post 102) enables comments while sharing.
+            $before102 = clone $GLOBALS['__posts'][102];
+            $GLOBALS['__current_user'] = 2;
+            $shareEnabled = wp_mem_sharing_enforce_comment_setting(102, 'comment', 2, true);
+            $afterShare102 = clone $GLOBALS['__posts'][102];
+            $ksesAfterShare = snapshot_kses_priorities();
+
+            // 4. Error return before wp_insert_post_data still restores KSES cleanly.
+            $missingErr = wp_mem_sharing_update_comment_status(999, true);
+            $ksesAfterMissing = snapshot_kses_priorities();
+
+            // 5. Exception inside wp_update_post still restores KSES cleanly.
+            $GLOBALS['__throw_next_update'] = true;
+            $caught = '';
+            try {
+                wp_mem_sharing_update_comment_status(101, false);
+            } catch (RuntimeException $e) {
+                $caught = $e->getMessage();
+            }
+            $ksesAfterThrow = snapshot_kses_priorities();
+
+            // 6. Admin with no KSES filters active never gets KSES filters added.
+            clear_kses_filters();
+            $GLOBALS['__current_user'] = 1;
+            $adminClosed = wp_mem_sharing_rest_discussion_settings(new WP_REST_Request(array('id' => 101, 'commentsOpen' => false)));
+            $ksesAfterAdmin = snapshot_kses_priorities();
+
+            echo json_encode(array(
+                'deniedCode' => is_wp_error($denied) ? $denied->get_error_code() : '',
+                'deniedStatus' => is_wp_error($denied) ? ($denied->get_error_data()['status'] ?? 0) : 0,
+                'deniedUpdates' => $deniedUpdates,
+                'opened' => $opened,
+                'ksesCalls' => $GLOBALS['__kses_calls'],
+                'page101Preserved' => $before101->post_content === $afterOpen101->post_content
+                    && $before101->post_title === $afterOpen101->post_title
+                    && $before101->post_excerpt === $afterOpen101->post_excerpt
+                    && $before101->post_content_filtered === $afterOpen101->post_content_filtered,
+                'commentKsesDuringSanitize' => $commentKsesDuringSanitize,
+                'ksesDuringSavePost' => $ksesDuringSavePost,
+                'ksesAfterOpen' => $ksesAfterOpen,
+                'shareEnabled' => true === $shareEnabled,
+                'post102Open' => 'open' === $afterShare102->comment_status,
+                'post102Preserved' => $before102->post_content === $afterShare102->post_content
+                    && $before102->post_title === $afterShare102->post_title,
+                'ksesAfterShare' => $ksesAfterShare,
+                'missingErrCode' => is_wp_error($missingErr) ? $missingErr->get_error_code() : '',
+                'ksesAfterMissing' => $ksesAfterMissing,
+                'caught' => $caught,
+                'ksesAfterThrow' => $ksesAfterThrow,
+                'adminClosed' => $adminClosed,
+                'ksesAfterAdmin' => $ksesAfterAdmin,
+                'firedHooks' => $GLOBALS['__fired_hooks'],
+            ));
+            `,
+            permissionsPhp,
+            resharingPhp,
+            sharingPhp,
+        ],
+        { encoding: 'utf8' },
+    );
+
+    const r = JSON.parse(out);
+    const fullKses = {
+        title: 10,
+        comment: 10,
+        content_gs: 9,
+        content: 10,
+        excerpt: 10,
+        filtered_gs: 9,
+        filtered: 10,
+        post_data_hooks: 0,
+    };
+    const noKses = {
+        title: false,
+        comment: false,
+        content_gs: false,
+        content: false,
+        excerpt: false,
+        filtered_gs: false,
+        filtered: false,
+        post_data_hooks: 0,
+    };
+
+    assert.equal(r.deniedCode, 'wp_mem_forbidden');
+    assert.equal(r.deniedStatus, 403);
+    assert.equal(r.deniedUpdates, 0);
+
+    assert.deepEqual(r.opened, { commentsOpen: true });
+    assert.deepEqual(r.ksesCalls, []);
+    assert.equal(r.page101Preserved, true);
+    assert.equal(r.commentKsesDuringSanitize, 10);
+    assert.deepEqual(r.ksesDuringSavePost, fullKses);
+    assert.deepEqual(r.ksesAfterOpen, fullKses);
+
+    assert.equal(r.shareEnabled, true);
+    assert.equal(r.post102Open, true);
+    assert.equal(r.post102Preserved, true);
+    assert.deepEqual(r.ksesAfterShare, fullKses);
+
+    assert.equal(r.missingErrCode, 'invalid_post');
+    assert.deepEqual(r.ksesAfterMissing, fullKses);
+
+    assert.equal(r.caught, 'simulated update failure');
+    assert.deepEqual(r.ksesAfterThrow, fullKses);
+
+    assert.deepEqual(r.adminClosed, { commentsOpen: false });
+    assert.deepEqual(r.ksesAfterAdmin, noKses);
+
+    assert.deepEqual(r.firedHooks, [
+        'post_updated:101',
+        'save_post:101',
+        'post_updated:102',
+        'save_post:102',
+        'post_updated:101',
+        'save_post:101',
+    ]);
+});
