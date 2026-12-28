@@ -4,10 +4,9 @@ import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 const databasesPhp = fileURLToPath(new URL('../includes/databases.php', import.meta.url));
-const sharingLivePhp = fileURLToPath(new URL('../includes/sharing-live.php', import.meta.url));
+const locksPhp = fileURLToPath(new URL('../includes/locks.php', import.meta.url));
 
-function runPhpHarness(scriptBody, { includeSharingLive = true } = {}) {
-    const requireSharing = includeSharingLive ? 'require $argv[2];' : '';
+function runPhpHarness(scriptBody) {
     const harness = `
 define('ABSPATH', dirname($argv[1]) . '/');
 
@@ -235,14 +234,6 @@ function update_post_meta($id, $key, $value) {
     return true;
 }
 
-function get_option($name, $default = false) { return $GLOBALS['options_db'][$name] ?? $default; }
-function add_option($name, $value, $dep = '', $autoload = false) {
-    if (array_key_exists($name, $GLOBALS['options_db'])) return false;
-    $GLOBALS['options_db'][$name] = (string) $value;
-    return true;
-}
-function delete_option($name) { unset($GLOBALS['options_db'][$name]); return true; }
-
 class MockWpdb {
     public $options = 'wp_options';
     public $queries = 0;
@@ -260,13 +251,15 @@ class MockWpdb {
         if (str_starts_with($sql, 'INSERT IGNORE')) {
             [$name, $value] = $args;
             if (isset($GLOBALS['options_db'][$name])) return 0;
-            $GLOBALS['options_db'][$name] = $value;
+            $GLOBALS['options_db'][$name] = (string) $value;
             return 1;
         }
         if (str_starts_with($sql, 'UPDATE')) {
             [$newVal, $name, $expected] = $args;
-            if (($GLOBALS['options_db'][$name] ?? null) === $expected) {
-                $GLOBALS['options_db'][$name] = $newVal;
+            $stored = array_key_exists($name, $GLOBALS['options_db']) ? $GLOBALS['options_db'][$name] : false;
+            $matches = $stored === $expected || ('' === $expected && null === $stored && array_key_exists($name, $GLOBALS['options_db']));
+            if ($matches) {
+                $GLOBALS['options_db'][$name] = (string) $newVal;
                 return 1;
             }
             return 0;
@@ -285,13 +278,13 @@ class MockWpdb {
 $wpdb = new MockWpdb();
 $GLOBALS['wpdb'] = $wpdb;
 
-${requireSharing}
+require $argv[2];
 require $argv[1];
 
 ${scriptBody}
 `;
 
-    const out = execFileSync('php', ['-r', harness, databasesPhp, sharingLivePhp], { encoding: 'utf8' });
+    const out = execFileSync('php', ['-r', harness, databasesPhp, locksPhp], { encoding: 'utf8' });
     return JSON.parse(out);
 }
 
@@ -302,9 +295,9 @@ test('#576 concurrent view, preset, and template creates serialize via lock and 
         // --- Views: prime stale cache, hold lock while Editor A commits View A, release on retry 1 ---
         get_post_meta(10, '_wp_mem_db_views', true);
         $viewLock = 'wp_mem_db_views_lock_10';
-        $viewClaim = wp_mem_live_acquire_lock($viewLock, time(), 60);
-        add_action('wp_mem_databases_lock_retry', static function ($dbId, $collection, $attempt) use (&$viewClaim, $viewLock) {
-            if ($dbId === 10 && $collection === 'views' && $attempt === 1 && $viewClaim) {
+        $viewClaim = wp_mem_lock_acquire($viewLock, ['ttl' => 60]);
+        add_action('wp_mem_databases_lock_retry', static function ($dbId, $collection, $attempt) use (&$viewClaim) {
+            if ($dbId === 10 && $collection === 'views' && $attempt === 1 && is_array($viewClaim)) {
                 $GLOBALS['meta_db'][10]['_wp_mem_db_views'][] = [
                     'id' => 'view_editor_a',
                     'name' => 'Editor A View',
@@ -319,21 +312,21 @@ test('#576 concurrent view, preset, and template creates serialize via lock and 
                     'visibleFields' => ['status', 'notes'],
                     'pageSize' => 25,
                 ];
-                wp_mem_live_release_lock($viewLock, $viewClaim);
+                wp_mem_lock_release($viewClaim);
                 $viewClaim = false;
             }
         }, 10, 3);
 
         $GLOBALS['uid'] = 2;
         $viewRes = wp_mem_databases_rest_create_view(new WP_REST_Request(['id' => 10], ['name' => 'Editor B View', 'visibility' => 'shared']));
-        if ($viewClaim) wp_mem_live_release_lock($viewLock, $viewClaim);
+        if (is_array($viewClaim)) wp_mem_lock_release($viewClaim);
 
         // --- Presets: prime stale cache, hold lock while Editor A commits Preset A, release on retry 1 ---
         get_post_meta(10, '_wp_mem_db_presets', true);
         $presetLock = 'wp_mem_db_presets_lock_10';
-        $presetClaim = wp_mem_live_acquire_lock($presetLock, time(), 60);
-        add_action('wp_mem_databases_lock_retry', static function ($dbId, $collection, $attempt) use (&$presetClaim, $presetLock) {
-            if ($dbId === 10 && $collection === 'presets' && $attempt === 1 && $presetClaim) {
+        $presetClaim = wp_mem_lock_acquire($presetLock, ['ttl' => 60]);
+        add_action('wp_mem_databases_lock_retry', static function ($dbId, $collection, $attempt) use (&$presetClaim) {
+            if ($dbId === 10 && $collection === 'presets' && $attempt === 1 && is_array($presetClaim)) {
                 $GLOBALS['meta_db'][10]['_wp_mem_db_presets'][] = [
                     'id' => 'preset_editor_a',
                     'name' => 'Editor A Preset',
@@ -341,7 +334,7 @@ test('#576 concurrent view, preset, and template creates serialize via lock and 
                     'ownerId' => 1,
                     'filters' => [['field' => 'status', 'op' => 'eq', 'value' => 'Done']],
                 ];
-                wp_mem_live_release_lock($presetLock, $presetClaim);
+                wp_mem_lock_release($presetClaim);
                 $presetClaim = false;
             }
         }, 10, 3);
@@ -350,14 +343,14 @@ test('#576 concurrent view, preset, and template creates serialize via lock and 
             ['id' => 10],
             ['name' => 'Editor B Preset', 'visibility' => 'shared', 'filters' => [['field' => 'status', 'op' => 'eq', 'value' => 'In progress']]]
         ));
-        if ($presetClaim) wp_mem_live_release_lock($presetLock, $presetClaim);
+        if (is_array($presetClaim)) wp_mem_lock_release($presetClaim);
 
         // --- Templates: prime stale cache, hold lock while Editor A commits Template A, release on retry 1 ---
         get_post_meta(10, '_wp_mem_db_templates', true);
         $tplLock = 'wp_mem_db_templates_lock_10';
-        $tplClaim = wp_mem_live_acquire_lock($tplLock, time(), 60);
-        add_action('wp_mem_databases_lock_retry', static function ($dbId, $collection, $attempt) use (&$tplClaim, $tplLock) {
-            if ($dbId === 10 && $collection === 'templates' && $attempt === 1 && $tplClaim) {
+        $tplClaim = wp_mem_lock_acquire($tplLock, ['ttl' => 60]);
+        add_action('wp_mem_databases_lock_retry', static function ($dbId, $collection, $attempt) use (&$tplClaim) {
+            if ($dbId === 10 && $collection === 'templates' && $attempt === 1 && is_array($tplClaim)) {
                 $GLOBALS['meta_db'][10]['_wp_mem_db_templates'][] = [
                     'id' => 'tpl_editor_a',
                     'dbId' => 10,
@@ -366,7 +359,7 @@ test('#576 concurrent view, preset, and template creates serialize via lock and 
                     'fields' => ['status' => 'Done'],
                     'content' => '<p>A</p>',
                 ];
-                wp_mem_live_release_lock($tplLock, $tplClaim);
+                wp_mem_lock_release($tplClaim);
                 $tplClaim = false;
             }
         }, 10, 3);
@@ -375,7 +368,7 @@ test('#576 concurrent view, preset, and template creates serialize via lock and 
             ['id' => 10],
             ['name' => 'Editor B Template', 'fields' => ['status' => 'In progress'], 'content' => '<p>B</p>']
         ));
-        if ($tplClaim) wp_mem_live_release_lock($tplLock, $tplClaim);
+        if (is_array($tplClaim)) wp_mem_lock_release($tplClaim);
 
         echo json_encode([
             'viewStatus' => $viewRes instanceof WP_REST_Response ? $viewRes->status : $viewRes->code,
@@ -411,10 +404,10 @@ test('#576 concurrent updates and deletes preserve sibling changes, reject stale
         // 1. Update view_table while Editor A concurrently adds view_sibling.
         get_post_meta(10, '_wp_mem_db_views', true);
         $vLock = 'wp_mem_db_views_lock_10';
-        $vClaim = wp_mem_live_acquire_lock($vLock, time(), 60);
+        $vClaim = wp_mem_lock_acquire($vLock, ['ttl' => 60]);
         $step = 'update_view';
-        add_action('wp_mem_databases_lock_retry', static function ($dbId, $collection, $attempt) use (&$vClaim, &$step, $vLock) {
-            if ($attempt !== 1 || !$vClaim) return;
+        add_action('wp_mem_databases_lock_retry', static function ($dbId, $collection, $attempt) use (&$vClaim, &$step) {
+            if ($attempt !== 1 || !is_array($vClaim)) return;
             if ($collection === 'views' && $step === 'update_view') {
                 $GLOBALS['meta_db'][10]['_wp_mem_db_views'][] = [
                     'id' => 'view_sibling',
@@ -430,7 +423,7 @@ test('#576 concurrent updates and deletes preserve sibling changes, reject stale
                     'visibleFields' => ['status'],
                     'pageSize' => 25,
                 ];
-                wp_mem_live_release_lock($vLock, $vClaim);
+                wp_mem_lock_release($vClaim);
                 $vClaim = false;
             } elseif ($collection === 'views' && $step === 'delete_last_shared') {
                 // Remove view_board and view_sibling so only view_table remains as shared view.
@@ -438,14 +431,14 @@ test('#576 concurrent updates and deletes preserve sibling changes, reject stale
                     $GLOBALS['meta_db'][10]['_wp_mem_db_views'],
                     static fn($v) => !in_array($v['id'], ['view_board', 'view_sibling'], true)
                 ));
-                wp_mem_live_release_lock($vLock, $vClaim);
+                wp_mem_lock_release($vClaim);
                 $vClaim = false;
             } elseif ($collection === 'views' && $step === 'update_deleted') {
                 $GLOBALS['meta_db'][10]['_wp_mem_db_views'] = array_values(array_filter(
                     $GLOBALS['meta_db'][10]['_wp_mem_db_views'],
                     static fn($v) => $v['id'] !== 'view_priv_u1'
                 ));
-                wp_mem_live_release_lock($vLock, $vClaim);
+                wp_mem_lock_release($vClaim);
                 $vClaim = false;
             }
         }, 10, 3);
@@ -462,25 +455,25 @@ test('#576 concurrent updates and deletes preserve sibling changes, reject stale
 
         // 2. Delete view_table while concurrent delete already removed other shared views -> 422 wp_mem_last_view.
         $step = 'delete_last_shared';
-        $vClaim = wp_mem_live_acquire_lock($vLock, time(), 60);
+        $vClaim = wp_mem_lock_acquire($vLock, ['ttl' => 60]);
         $delLastRes = wp_mem_databases_rest_delete_view(new WP_REST_Request(['id' => 10, 'viewId' => 'view_table']));
-        if ($vClaim) wp_mem_live_release_lock($vLock, $vClaim);
+        if (is_array($vClaim)) wp_mem_lock_release($vClaim);
 
         // 3. Update view_priv_u1 while concurrent delete removes it -> 404 wp_mem_view_not_found.
         $step = 'update_deleted';
-        $vClaim = wp_mem_live_acquire_lock($vLock, time(), 60);
+        $vClaim = wp_mem_lock_acquire($vLock, ['ttl' => 60]);
         $updGoneRes = wp_mem_databases_rest_update_view(new WP_REST_Request(
             ['id' => 10, 'viewId' => 'view_priv_u1'],
             ['name' => 'Resurrect Attempt']
         ));
-        if ($vClaim) wp_mem_live_release_lock($vLock, $vClaim);
+        if (is_array($vClaim)) wp_mem_lock_release($vClaim);
 
         // 4. Delete tpl_bug while Editor B concurrently creates tpl_concurrent -> tpl_concurrent preserved.
         get_post_meta(10, '_wp_mem_db_templates', true);
         $tLock = 'wp_mem_db_templates_lock_10';
-        $tClaim = wp_mem_live_acquire_lock($tLock, time(), 60);
-        add_action('wp_mem_databases_lock_retry', static function ($dbId, $collection, $attempt) use (&$tClaim, $tLock) {
-            if ($collection === 'templates' && $attempt === 1 && $tClaim) {
+        $tClaim = wp_mem_lock_acquire($tLock, ['ttl' => 60]);
+        add_action('wp_mem_databases_lock_retry', static function ($dbId, $collection, $attempt) use (&$tClaim) {
+            if ($collection === 'templates' && $attempt === 1 && is_array($tClaim)) {
                 $GLOBALS['meta_db'][10]['_wp_mem_db_templates'][] = [
                     'id' => 'tpl_concurrent',
                     'dbId' => 10,
@@ -489,25 +482,25 @@ test('#576 concurrent updates and deletes preserve sibling changes, reject stale
                     'fields' => ['status' => 'Done'],
                     'content' => '<p>Kept</p>',
                 ];
-                wp_mem_live_release_lock($tLock, $tClaim);
+                wp_mem_lock_release($tClaim);
                 $tClaim = false;
             }
         }, 10, 3);
 
         $delTplRes = wp_mem_databases_rest_delete_template(new WP_REST_Request(['id' => 10, 'templateId' => 'tpl_bug']));
-        if ($tClaim) wp_mem_live_release_lock($tLock, $tClaim);
+        if (is_array($tClaim)) wp_mem_lock_release($tClaim);
 
         // 5. Update preset_open while Editor B concurrently deletes preset_open -> 404 wp_mem_preset_not_found.
         get_post_meta(10, '_wp_mem_db_presets', true);
         $pLock = 'wp_mem_db_presets_lock_10';
-        $pClaim = wp_mem_live_acquire_lock($pLock, time(), 60);
-        add_action('wp_mem_databases_lock_retry', static function ($dbId, $collection, $attempt) use (&$pClaim, $pLock) {
-            if ($collection === 'presets' && $attempt === 1 && $pClaim) {
+        $pClaim = wp_mem_lock_acquire($pLock, ['ttl' => 60]);
+        add_action('wp_mem_databases_lock_retry', static function ($dbId, $collection, $attempt) use (&$pClaim) {
+            if ($collection === 'presets' && $attempt === 1 && is_array($pClaim)) {
                 $GLOBALS['meta_db'][10]['_wp_mem_db_presets'] = array_values(array_filter(
                     $GLOBALS['meta_db'][10]['_wp_mem_db_presets'],
                     static fn($p) => $p['id'] !== 'preset_open'
                 ));
-                wp_mem_live_release_lock($pLock, $pClaim);
+                wp_mem_lock_release($pClaim);
                 $pClaim = false;
             }
         }, 10, 3);
@@ -516,7 +509,7 @@ test('#576 concurrent updates and deletes preserve sibling changes, reject stale
             ['id' => 10, 'presetId' => 'preset_open'],
             ['name' => 'Resurrect Preset']
         ));
-        if ($pClaim) wp_mem_live_release_lock($pLock, $pClaim);
+        if (is_array($pClaim)) wp_mem_lock_release($pClaim);
 
         echo json_encode([
             'updViewStatus' => $updViewRes instanceof WP_REST_Response ? $updViewRes->status : $updViewRes->code,
@@ -565,9 +558,9 @@ test('#576 sustained lock contention returns 409 without mutating storage and is
         $pLock = 'wp_mem_db_presets_lock_10';
         $tLock = 'wp_mem_db_templates_lock_10';
 
-        $vClaim = wp_mem_live_acquire_lock($vLock, time(), 60);
-        $pClaim = wp_mem_live_acquire_lock($pLock, time(), 60);
-        $tClaim = wp_mem_live_acquire_lock($tLock, time(), 60);
+        $vClaim = wp_mem_lock_acquire($vLock, ['ttl' => 60]);
+        $pClaim = wp_mem_lock_acquire($pLock, ['ttl' => 60]);
+        $tClaim = wp_mem_lock_acquire($tLock, ['ttl' => 60]);
 
         $beforeWrites = $GLOBALS['meta_writes'];
         $fmt = static fn($r) => $r instanceof WP_Error
@@ -591,15 +584,15 @@ test('#576 sustained lock contention returns 409 without mutating storage and is
         $otherDbView = $fmt(wp_mem_databases_rest_create_view(new WP_REST_Request(['id' => 11], ['name' => 'Other DB View'])));
 
         // Releasing presets lock allows preset creation on DB 10 even while views and templates locks remain held.
-        wp_mem_live_release_lock($pLock, $pClaim);
+        wp_mem_lock_release($pClaim);
         $presetWhileViewsLocked = $fmt(wp_mem_databases_rest_create_preset(new WP_REST_Request(
             ['id' => 10],
             ['name' => 'Independent Preset', 'filters' => [['field' => 'status', 'op' => 'eq', 'value' => 'Done']]]
         )));
 
-        $ownersIntact = wp_mem_live_owns_lock($vLock, $vClaim) && wp_mem_live_owns_lock($tLock, $tClaim);
-        wp_mem_live_release_lock($vLock, $vClaim);
-        wp_mem_live_release_lock($tLock, $tClaim);
+        $ownersIntact = wp_mem_lock_owns($vClaim) && wp_mem_lock_owns($tClaim);
+        wp_mem_lock_release($vClaim);
+        wp_mem_lock_release($tClaim);
 
         echo json_encode([
             'busy' => $busy,
@@ -632,12 +625,12 @@ test('#576 expired lock recovers cleanly, lost lease before commit aborts with 4
 
         // 1. Expired lock is CAS-replaced and write succeeds; colliding generated ID is avoided.
         $vLock = 'wp_mem_db_views_lock_10';
-        $GLOBALS['options_db'][$vLock] = (time() - 120) . ':expiredtoken';
+        $GLOBALS['options_db'][$vLock] = (time() - 120) . ':' . str_repeat('a', 32);
         $GLOBALS['next_passwords'] = ['table', 'fresh999']; // 'view_table' already exists!
         $recovered = wp_mem_databases_rest_create_view(new WP_REST_Request(['id' => 10], ['name' => 'Recovered View']));
 
         // 2. Simulate lease stolen during critical section before commit -> renew fails -> 409, zero meta writes, thief keeps lock.
-        $thiefToken = time() . ':thief0001';
+        $thiefToken = (time() + 60) . ':' . str_repeat('b', 32);
         $stolen = false;
         $GLOBALS['on_get_meta'] = static function ($id, $key) use (&$stolen, $vLock, $thiefToken) {
             if (!$stolen && $id === 10 && $key === '_wp_mem_db_views' && isset($GLOBALS['options_db'][$vLock])) {
@@ -675,9 +668,9 @@ test('#576 permission boundaries return 403 or 404 before lock contention while 
         add_filter('wp_mem_databases_lock_max_attempts', static fn() => 1);
         add_filter('wp_mem_databases_lock_retry_delay_us', static fn() => 0);
 
-        $vClaim = wp_mem_live_acquire_lock('wp_mem_db_views_lock_10', time(), 60);
-        $pClaim = wp_mem_live_acquire_lock('wp_mem_db_presets_lock_10', time(), 60);
-        $tClaim = wp_mem_live_acquire_lock('wp_mem_db_templates_lock_10', time(), 60);
+        $vClaim = wp_mem_lock_acquire('wp_mem_db_views_lock_10', ['ttl' => 60]);
+        $pClaim = wp_mem_lock_acquire('wp_mem_db_presets_lock_10', ['ttl' => 60]);
+        $tClaim = wp_mem_lock_acquire('wp_mem_db_templates_lock_10', ['ttl' => 60]);
         $fmt = static fn($r) => $r instanceof WP_Error
             ? ['code' => $r->code, 'status' => $r->data['status'] ?? 0]
             : ['status' => $r->status];
@@ -720,9 +713,9 @@ test('#576 permission boundaries return 403 or 404 before lock contention while 
         $GLOBALS['uid'] = 3;
         $u3OwnPrivBusy = $fmt(wp_mem_databases_rest_create_view(new WP_REST_Request(['id' => 10], ['name' => 'My Priv', 'visibility' => 'private'])));
 
-        wp_mem_live_release_lock('wp_mem_db_views_lock_10', $vClaim);
-        wp_mem_live_release_lock('wp_mem_db_presets_lock_10', $pClaim);
-        wp_mem_live_release_lock('wp_mem_db_templates_lock_10', $tClaim);
+        wp_mem_lock_release($vClaim);
+        wp_mem_lock_release($pClaim);
+        wp_mem_lock_release($tClaim);
 
         echo json_encode([
             'denied' => [
@@ -746,30 +739,37 @@ test('#576 permission boundaries return 403 or 404 before lock contention while 
     assert.deepEqual(res.u3OwnPrivBusy, { code: 'wp_mem_view_busy', status: 409 });
 });
 
-test('#576 standalone fallback lock works cleanly when sharing-live.php is not loaded', () => {
+test('#576 collection locking fails closed with 409 when canonical lock storage is unavailable', () => {
     const res = runPhpHarness(`
         add_filter('wp_mem_databases_lock_max_attempts', static fn() => 1);
         add_filter('wp_mem_databases_lock_retry_delay_us', static fn() => 0);
         $GLOBALS['uid'] = 1;
 
-        $lock = wp_mem_databases_collection_lock_name(10, 'templates');
-        $held = wp_mem_databases_acquire_lock($lock, time(), 60);
-        $blocked = wp_mem_databases_rest_create_template(new WP_REST_Request(['id' => 10], ['name' => 'Blocked']));
-        wp_mem_databases_release_lock($lock, $held);
-        $created = wp_mem_databases_rest_create_template(new WP_REST_Request(['id' => 10], ['name' => 'Created']));
+        unset($GLOBALS['wpdb']);
+        $writesBefore = $GLOBALS['meta_writes'];
+        $viewBlocked = wp_mem_databases_rest_create_view(new WP_REST_Request(['id' => 10], ['name' => 'No Lock Storage']));
+        $presetBlocked = wp_mem_databases_rest_create_preset(new WP_REST_Request(
+            ['id' => 10],
+            ['name' => 'No Lock Storage', 'filters' => [['field' => 'status', 'op' => 'eq', 'value' => 'Done']]]
+        ));
+        $tplBlocked = wp_mem_databases_rest_create_template(new WP_REST_Request(['id' => 10], ['name' => 'No Lock Storage']));
 
         echo json_encode([
-            'liveLoaded' => function_exists('wp_mem_live_acquire_lock'),
-            'blockedCode' => $blocked instanceof WP_Error ? $blocked->code : 'ok',
-            'blockedStatus' => $blocked instanceof WP_Error ? ($blocked->data['status'] ?? 0) : 200,
-            'createdStatus' => $created instanceof WP_REST_Response ? $created->status : $created->code,
-            'locksLeft' => array_keys($GLOBALS['options_db']),
+            'viewCode' => $viewBlocked instanceof WP_Error ? $viewBlocked->code : 'ok',
+            'viewStatus' => $viewBlocked instanceof WP_Error ? ($viewBlocked->data['status'] ?? 0) : 200,
+            'presetCode' => $presetBlocked instanceof WP_Error ? $presetBlocked->code : 'ok',
+            'presetStatus' => $presetBlocked instanceof WP_Error ? ($presetBlocked->data['status'] ?? 0) : 200,
+            'tplCode' => $tplBlocked instanceof WP_Error ? $tplBlocked->code : 'ok',
+            'tplStatus' => $tplBlocked instanceof WP_Error ? ($tplBlocked->data['status'] ?? 0) : 200,
+            'writes' => $GLOBALS['meta_writes'] - $writesBefore,
         ]);
-    `, { includeSharingLive: false });
+    `);
 
-    assert.equal(res.liveLoaded, false);
-    assert.equal(res.blockedCode, 'wp_mem_template_busy');
-    assert.equal(res.blockedStatus, 409);
-    assert.equal(res.createdStatus, 201);
-    assert.deepEqual(res.locksLeft, []);
+    assert.equal(res.viewCode, 'wp_mem_view_busy');
+    assert.equal(res.viewStatus, 409);
+    assert.equal(res.presetCode, 'wp_mem_preset_busy');
+    assert.equal(res.presetStatus, 409);
+    assert.equal(res.tplCode, 'wp_mem_template_busy');
+    assert.equal(res.tplStatus, 409);
+    assert.equal(res.writes, 0);
 });

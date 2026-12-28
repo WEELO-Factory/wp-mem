@@ -1454,11 +1454,11 @@ $conc_base_preset = mcp_call(
 	)
 )['preset'];
 
-$conc_view_lock   = wp_mem_databases_collection_lock_name( $conc_db_id, 'views' );
-$conc_preset_lock = wp_mem_databases_collection_lock_name( $conc_db_id, 'presets' );
-$conc_view_claim  = wp_mem_live_acquire_lock( $conc_view_lock, time(), 60 );
-$conc_preset_claim = wp_mem_live_acquire_lock( $conc_preset_lock, time(), 60 );
-mcp_assert( is_string( $conc_view_claim ) && is_string( $conc_preset_claim ), '#576 expected clean acquisition of views and presets locks.' );
+$conc_view_lock    = wp_mem_databases_collection_lock_name( $conc_db_id, 'views' );
+$conc_preset_lock  = wp_mem_databases_collection_lock_name( $conc_db_id, 'presets' );
+$conc_view_claim   = wp_mem_lock_acquire( $conc_view_lock, array( 'ttl' => 60 ) );
+$conc_preset_claim = wp_mem_lock_acquire( $conc_preset_lock, array( 'ttl' => 60 ) );
+mcp_assert( is_array( $conc_view_claim ) && is_array( $conc_preset_claim ), '#576 expected clean acquisition of views and presets locks.' );
 try {
 	// Even with a stale notoptions cache entry, competing writers must receive 409 and never replace the holder.
 	wp_cache_set( 'notoptions', array( $conc_view_lock => true, $conc_preset_lock => true ), 'options' );
@@ -1503,19 +1503,19 @@ try {
 	);
 	mcp_denied( 'update-preset', array( 'databaseId' => $conc_db_id, 'presetId' => $conc_base_preset['id'], 'name' => 'Reader Hack' ), 403 );
 	mcp_denied( 'delete-preset', array( 'databaseId' => $conc_db_id, 'presetId' => $conc_base_preset['id'] ), 403 );
-	mcp_assert( wp_mem_live_owns_lock( $conc_view_lock, $conc_view_claim ) && wp_mem_live_owns_lock( $conc_preset_lock, $conc_preset_claim ), '#576 competing calls must not disturb active lock ownership.' );
+	mcp_assert( wp_mem_lock_owns( $conc_view_claim ) && wp_mem_lock_owns( $conc_preset_claim ), '#576 competing calls must not disturb active lock ownership.' );
 } finally {
 	wp_set_current_user( 1 );
-	wp_mem_live_release_lock( $conc_view_lock, $conc_view_claim );
-	wp_mem_live_release_lock( $conc_preset_lock, $conc_preset_claim );
+	wp_mem_lock_release( $conc_view_claim );
+	wp_mem_lock_release( $conc_preset_claim );
 }
 
 // Simulate stale post_meta cache + competing SQLite commit released on retry 1 for both views and presets.
 global $wpdb;
 $conc_cached_views = get_post_meta( $conc_db_id, '_wp_mem_db_views', true );
-$conc_view_claim   = wp_mem_live_acquire_lock( $conc_view_lock, time(), 60 );
-$conc_view_hook    = static function ( $db_id, $collection, $attempt ) use ( $conc_db_id, $conc_view_lock, &$conc_view_claim, $conc_cached_views, $wpdb ) {
-	if ( (int) $db_id === $conc_db_id && 'views' === $collection && 1 === (int) $attempt && $conc_view_claim ) {
+$conc_view_claim   = wp_mem_lock_acquire( $conc_view_lock, array( 'ttl' => 60 ) );
+$conc_view_hook    = static function ( $db_id, $collection, $attempt ) use ( $conc_db_id, &$conc_view_claim, $conc_cached_views, $wpdb ) {
+	if ( (int) $db_id === $conc_db_id && 'views' === $collection && 1 === (int) $attempt && is_array( $conc_view_claim ) ) {
 		$next   = is_array( $conc_cached_views ) ? $conc_cached_views : array();
 		$next[] = array(
 			'id'            => 'view_conc_a',
@@ -1536,7 +1536,7 @@ $conc_view_hook    = static function ( $db_id, $collection, $attempt ) use ( $co
 			array( 'meta_value' => maybe_serialize( $next ) ),
 			array( 'post_id' => $conc_db_id, 'meta_key' => '_wp_mem_db_views' )
 		);
-		wp_mem_live_release_lock( $conc_view_lock, $conc_view_claim );
+		wp_mem_lock_release( $conc_view_claim );
 		$conc_view_claim = false;
 	}
 };
@@ -1545,8 +1545,8 @@ try {
 	$conc_view_b = mcp_call( 'create-view', array( 'databaseId' => $conc_db_id, 'name' => 'Concurrent View B', 'visibility' => 'shared' ) );
 } finally {
 	remove_action( 'wp_mem_databases_lock_retry', $conc_view_hook, 10 );
-	if ( $conc_view_claim ) {
-		wp_mem_live_release_lock( $conc_view_lock, $conc_view_claim );
+	if ( is_array( $conc_view_claim ) ) {
+		wp_mem_lock_release( $conc_view_claim );
 	}
 }
 $conc_listed_views = array_column( mcp_call( 'list-views', array( 'databaseId' => $conc_db_id ) )['views'], 'name' );
@@ -1556,9 +1556,9 @@ mcp_assert(
 );
 
 $conc_cached_presets = get_post_meta( $conc_db_id, '_wp_mem_db_presets', true );
-$conc_preset_claim   = wp_mem_live_acquire_lock( $conc_preset_lock, time(), 60 );
-$conc_preset_hook    = static function ( $db_id, $collection, $attempt ) use ( $conc_db_id, $conc_preset_lock, &$conc_preset_claim, $conc_cached_presets, $wpdb ) {
-	if ( (int) $db_id === $conc_db_id && 'presets' === $collection && 1 === (int) $attempt && $conc_preset_claim ) {
+$conc_preset_claim   = wp_mem_lock_acquire( $conc_preset_lock, array( 'ttl' => 60 ) );
+$conc_preset_hook    = static function ( $db_id, $collection, $attempt ) use ( $conc_db_id, &$conc_preset_claim, $conc_cached_presets, $wpdb ) {
+	if ( (int) $db_id === $conc_db_id && 'presets' === $collection && 1 === (int) $attempt && is_array( $conc_preset_claim ) ) {
 		$next   = is_array( $conc_cached_presets ) ? $conc_cached_presets : array();
 		$next[] = array(
 			'id'         => 'preset_conc_a',
@@ -1572,7 +1572,7 @@ $conc_preset_hook    = static function ( $db_id, $collection, $attempt ) use ( $
 			array( 'meta_value' => maybe_serialize( $next ) ),
 			array( 'post_id' => $conc_db_id, 'meta_key' => '_wp_mem_db_presets' )
 		);
-		wp_mem_live_release_lock( $conc_preset_lock, $conc_preset_claim );
+		wp_mem_lock_release( $conc_preset_claim );
 		$conc_preset_claim = false;
 	}
 };
@@ -1589,8 +1589,8 @@ try {
 	);
 } finally {
 	remove_action( 'wp_mem_databases_lock_retry', $conc_preset_hook, 10 );
-	if ( $conc_preset_claim ) {
-		wp_mem_live_release_lock( $conc_preset_lock, $conc_preset_claim );
+	if ( is_array( $conc_preset_claim ) ) {
+		wp_mem_lock_release( $conc_preset_claim );
 	}
 	remove_filter( 'wp_mem_databases_lock_max_attempts', $conc_fast_try );
 	remove_filter( 'wp_mem_databases_lock_retry_delay_us', $conc_zero_wait );

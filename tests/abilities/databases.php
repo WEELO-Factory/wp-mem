@@ -1537,8 +1537,8 @@ add_filter( 'wp_mem_databases_lock_max_attempts', $tpl_fast_try );
 add_filter( 'wp_mem_databases_lock_retry_delay_us', $tpl_zero_wait );
 
 $tpl_lock  = wp_mem_databases_collection_lock_name( $incidents_id, 'templates' );
-$tpl_claim = wp_mem_live_acquire_lock( $tpl_lock, time(), 60 );
-mcp_assert( is_string( $tpl_claim ), '#576 expected clean acquisition of templates lock.' );
+$tpl_claim = wp_mem_lock_acquire( $tpl_lock, array( 'ttl' => 60 ) );
+mcp_assert( is_array( $tpl_claim ), '#576 expected clean acquisition of templates lock.' );
 try {
 	wp_cache_set( 'notoptions', array( $tpl_lock => true ), 'options' );
 	$t_create_busy = mcp_denied( 'create-database-template', array( 'databaseId' => $incidents_id, 'name' => 'Blocked Template' ), 409 );
@@ -1553,18 +1553,18 @@ try {
 	mcp_denied( 'create-database-template', array( 'databaseId' => $incidents_id, 'name' => 'Unauthorized Template' ), 403 );
 	mcp_denied( 'update-database-template', array( 'databaseId' => $incidents_id, 'templateId' => $incident_tpl_id, 'name' => 'Unauthorized Rename' ), 403 );
 	mcp_denied( 'delete-database-template', array( 'databaseId' => $incidents_id, 'templateId' => $incident_tpl_id ), 403 );
-	mcp_assert( wp_mem_live_owns_lock( $tpl_lock, $tpl_claim ), '#576 competing template calls must not disturb active lock ownership.' );
+	mcp_assert( wp_mem_lock_owns( $tpl_claim ), '#576 competing template calls must not disturb active lock ownership.' );
 } finally {
 	wp_set_current_user( 1 );
-	wp_mem_live_release_lock( $tpl_lock, $tpl_claim );
+	wp_mem_lock_release( $tpl_claim );
 }
 
 // Simulate stale post_meta cache + competing SQLite template commit released on retry 1.
 global $wpdb;
 $cached_tpls = get_post_meta( $incidents_id, '_wp_mem_db_templates', true );
-$tpl_claim   = wp_mem_live_acquire_lock( $tpl_lock, time(), 60 );
-$tpl_hook    = static function ( $db_id, $collection, $attempt ) use ( $incidents_id, $tpl_lock, &$tpl_claim, $cached_tpls, $wpdb ) {
-	if ( (int) $db_id === (int) $incidents_id && 'templates' === $collection && 1 === (int) $attempt && $tpl_claim ) {
+$tpl_claim   = wp_mem_lock_acquire( $tpl_lock, array( 'ttl' => 60 ) );
+$tpl_hook    = static function ( $db_id, $collection, $attempt ) use ( $incidents_id, &$tpl_claim, $cached_tpls, $wpdb ) {
+	if ( (int) $db_id === (int) $incidents_id && 'templates' === $collection && 1 === (int) $attempt && is_array( $tpl_claim ) ) {
 		$next   = is_array( $cached_tpls ) ? $cached_tpls : array();
 		$next[] = array(
 			'id'          => 'tpl_conc_a',
@@ -1579,7 +1579,7 @@ $tpl_hook    = static function ( $db_id, $collection, $attempt ) use ( $incident
 			array( 'meta_value' => maybe_serialize( $next ) ),
 			array( 'post_id' => $incidents_id, 'meta_key' => '_wp_mem_db_templates' )
 		);
-		wp_mem_live_release_lock( $tpl_lock, $tpl_claim );
+		wp_mem_lock_release( $tpl_claim );
 		$tpl_claim = false;
 	}
 };
@@ -1596,8 +1596,8 @@ try {
 	);
 } finally {
 	remove_action( 'wp_mem_databases_lock_retry', $tpl_hook, 10 );
-	if ( $tpl_claim ) {
-		wp_mem_live_release_lock( $tpl_lock, $tpl_claim );
+	if ( is_array( $tpl_claim ) ) {
+		wp_mem_lock_release( $tpl_claim );
 	}
 	remove_filter( 'wp_mem_databases_lock_max_attempts', $tpl_fast_try );
 	remove_filter( 'wp_mem_databases_lock_retry_delay_us', $tpl_zero_wait );

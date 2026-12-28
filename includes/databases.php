@@ -1356,7 +1356,7 @@ function wp_mem_databases_shared_view_ids( $views ) {
 }
 
 /**
- * Build the WordPress option key used to serialize writes to a database metadata collection (#576).
+ * Build the WordPress option key used to serialize writes to a database metadata collection.
  *
  * @param int    $db_id      Database post ID.
  * @param string $collection Collection key ('views', 'presets', or 'templates').
@@ -1367,7 +1367,7 @@ function wp_mem_databases_collection_lock_name( int $db_id, string $collection )
 }
 
 /**
- * Build the HTTP 409 conflict error when another writer holds a collection lock (#576).
+ * Build the HTTP 409 conflict error when another writer holds a collection lock.
  *
  * @param string $collection Collection key ('views', 'presets', or 'templates').
  * @return WP_Error
@@ -1395,7 +1395,7 @@ function wp_mem_databases_collection_busy_error( string $collection ) {
 }
 
 /**
- * Flush in-request post and post-meta object caches so locked writes read fresh storage (#576).
+ * Flush in-request post and post-meta object caches so locked writes read fresh storage.
  *
  * @param int $db_id Database post ID.
  * @return void
@@ -1419,7 +1419,7 @@ function wp_mem_databases_refresh_post_cache( int $db_id ): void {
 function wp_mem_databases_unique_collection_id( string $prefix, array $items ): string {
 	$existing = array();
 	foreach ( $items as $item ) {
-		if ( is_array( $item ) && isset( $item['id'] ) ) {
+		if ( isset( $item['id'] ) ) {
 			$existing[ (string) $item['id'] ] = true;
 		}
 	}
@@ -1435,91 +1435,14 @@ function wp_mem_databases_unique_collection_id( string $prefix, array $items ): 
 }
 
 /**
- * Acquire a per-database collection writer lock, delegating to wp_mem_live_acquire_lock() when loaded (#576).
+ * Serialize read-modify-write mutations to a database's views, presets or templates.
  *
- * @param string $lock Lock option name.
- * @param int    $now  Current Unix timestamp.
- * @param int    $ttl  Lease duration in seconds.
- * @return string|false
- */
-function wp_mem_databases_acquire_lock( string $lock, int $now, int $ttl = 60 ) {
-	if ( function_exists( 'wp_mem_live_acquire_lock' ) ) {
-		return wp_mem_live_acquire_lock( $lock, $now, $ttl );
-	}
-	$value = $now . ':' . bin2hex( random_bytes( 16 ) );
-	if ( ! function_exists( 'add_option' ) ) {
-		return $value;
-	}
-	if ( add_option( $lock, $value, '', false ) ) {
-		return $value;
-	}
-	$existing = function_exists( 'get_option' ) ? (string) get_option( $lock, '' ) : '';
-	$parts    = explode( ':', $existing, 2 );
-	$stamp    = is_numeric( $parts[0] ?? '' ) ? (int) $parts[0] : 0;
-	if ( '' === $existing || $stamp >= $now - $ttl ) {
-		return false;
-	}
-	if ( function_exists( 'delete_option' ) ) {
-		delete_option( $lock );
-	}
-	return add_option( $lock, $value, '', false ) ? $value : false;
-}
-
-/**
- * Verify and renew ownership of a per-database collection writer lock before committing (#576).
- *
- * @param string $lock  Lock option name.
- * @param string $claim Active lock token.
- * @param int    $now   Current Unix timestamp.
- * @return string|false
- */
-function wp_mem_databases_renew_lock( string $lock, string $claim, int $now ) {
-	if ( function_exists( 'wp_mem_live_renew_lock' ) ) {
-		return wp_mem_live_renew_lock( $lock, $claim, $now );
-	}
-	if ( '' === $claim ) {
-		return false;
-	}
-	if ( ! function_exists( 'add_option' ) ) {
-		return $claim;
-	}
-	if ( function_exists( 'get_option' ) && (string) get_option( $lock, '' ) !== $claim ) {
-		return false;
-	}
-	$next = $now . ':' . bin2hex( random_bytes( 16 ) );
-	if ( function_exists( 'delete_option' ) ) {
-		delete_option( $lock );
-	}
-	return add_option( $lock, $next, '', false ) ? $next : false;
-}
-
-/**
- * Release a per-database collection writer lock only if this request still owns it (#576).
- *
- * @param string $lock  Lock option name.
- * @param string $claim Active lock token.
- * @return void
- */
-function wp_mem_databases_release_lock( string $lock, string $claim ): void {
-	if ( function_exists( 'wp_mem_live_release_lock' ) ) {
-		wp_mem_live_release_lock( $lock, $claim );
-		return;
-	}
-	if ( '' === $claim || ! function_exists( 'delete_option' ) ) {
-		return;
-	}
-	if ( ! function_exists( 'get_option' ) || (string) get_option( $lock, '' ) === $claim ) {
-		delete_option( $lock );
-	}
-}
-
-/**
- * Serialize read-modify-write mutations to a database's views, presets or templates (#576).
- *
- * Retries briefly so overlapping writes serialize cleanly without dropping changes,
- * invalidates post/post_meta caches inside the critical section, and verifies lock
+ * Acquires the canonical per-database, per-collection lease lock via includes/locks.php,
+ * retries briefly so overlapping writes serialize cleanly without dropping changes,
+ * invalidates post/post_meta caches inside the critical section, and renews lock
  * ownership immediately before persisting metadata. Returns HTTP 409 when another
- * writer holds the lock beyond the retry window or supersedes an expired lease.
+ * writer holds the lock beyond the retry window, when lock storage is unavailable,
+ * or when a lease is superseded before commit.
  *
  * @param int      $db_id      Database post ID.
  * @param string   $collection Collection key ('views', 'presets', or 'templates').
@@ -1542,10 +1465,10 @@ function wp_mem_databases_with_collection_lock( int $db_id, string $collection, 
 	}
 	$delay_us = max( 0, min( 100000, $delay_us ) );
 
-	$claim = false;
+	$handle = false;
 	for ( $attempt = 1; $attempt <= $max_attempts; $attempt++ ) {
-		$claim = wp_mem_databases_acquire_lock( $lock, time(), 60 );
-		if ( false !== $claim ) {
+		$handle = wp_mem_lock_acquire( $lock, array( 'ttl' => 60 ) );
+		if ( false !== $handle ) {
 			break;
 		}
 		if ( $attempt < $max_attempts ) {
@@ -1558,23 +1481,23 @@ function wp_mem_databases_with_collection_lock( int $db_id, string $collection, 
 		}
 	}
 
-	if ( false === $claim ) {
+	if ( false === $handle ) {
 		return wp_mem_databases_collection_busy_error( $collection );
 	}
 
 	try {
 		wp_mem_databases_refresh_post_cache( $db_id );
-		$verify_lock = static function () use ( $lock, &$claim, $collection ) {
-			$renewed = wp_mem_databases_renew_lock( $lock, $claim, time() );
+		$verify_lock = static function () use ( &$handle, $collection ) {
+			$renewed = wp_mem_lock_renew( $handle );
 			if ( false === $renewed ) {
 				return wp_mem_databases_collection_busy_error( $collection );
 			}
-			$claim = $renewed;
+			$handle = $renewed;
 			return true;
 		};
 		return $callback( $verify_lock );
 	} finally {
-		wp_mem_databases_release_lock( $lock, $claim );
+		wp_mem_lock_release( $handle );
 	}
 }
 
@@ -3950,7 +3873,7 @@ function wp_mem_databases_rest_update_preset( WP_REST_Request $request ) {
 
 	// Reject definite permission failures before contending on the collection lock.
 	foreach ( wp_mem_databases_get_all_presets( $db->ID ) as $candidate ) {
-		if ( is_array( $candidate ) && (string) ( $candidate['id'] ?? '' ) === $preset_id ) {
+		if ( (string) ( $candidate['id'] ?? '' ) === $preset_id ) {
 			$allowed = wp_mem_databases_can_mutate_preset( $db, $candidate, $params, 'update' );
 			if ( is_wp_error( $allowed ) ) {
 				return $allowed;
@@ -4069,7 +3992,7 @@ function wp_mem_databases_rest_delete_preset( WP_REST_Request $request ) {
 
 	// Reject definite permission failures before contending on the collection lock.
 	foreach ( wp_mem_databases_get_all_presets( $db->ID ) as $candidate ) {
-		if ( is_array( $candidate ) && (string) ( $candidate['id'] ?? '' ) === $preset_id ) {
+		if ( (string) ( $candidate['id'] ?? '' ) === $preset_id ) {
 			$allowed = wp_mem_databases_can_mutate_preset( $db, $candidate, null, 'delete' );
 			if ( is_wp_error( $allowed ) ) {
 				return $allowed;

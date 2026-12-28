@@ -16,6 +16,21 @@ function runWpPhp(state, code) {
     });
 }
 
+function holdCanonicalLock(state, key) {
+    const value = runWpPhp(
+        state,
+        `$fresh = wp_mem_lock_fresh_value(time(), 60); if (1 !== wp_mem_lock_insert_row('${key}', $fresh['value'])) { exit(1); } echo $fresh['value'];`,
+    );
+    return value;
+}
+
+function releaseCanonicalLock(state, key, value) {
+    return runWpPhp(
+        state,
+        `echo wp_mem_lock_delete_row('${key}', '${value}') ? 'released' : 'missing';`,
+    );
+}
+
 async function createDb(site, title, extra = {}) {
     const res = await site.post('/wp-mem/v1/databases', { title, ...extra });
     return res.database;
@@ -55,8 +70,8 @@ test('#49 concurrent view, preset, and template saves surface conflicts safely a
     await viewDialog.getByLabel('View name').fill('Editor B View');
 
     const viewLock = `wp_mem_db_views_lock_${db.id}`;
-    const viewClaim = runWpPhp(server.state, `echo wp_mem_live_acquire_lock('${viewLock}', time(), 60);`);
-    expect(viewClaim).toMatch(/^\d+:[a-f0-9]+$/);
+    const viewClaim = holdCanonicalLock(server.state, viewLock);
+    expect(viewClaim).toMatch(/^\d+:[a-f0-9]{32}$/);
     try {
         await viewDialog.getByRole('button', { name: 'Save view' }).click();
         await expect(viewDialog).toContainText('Another view change is saving');
@@ -79,7 +94,7 @@ test('#49 concurrent view, preset, and template saves surface conflicts safely a
         expect(readerStatus).toBe(403);
         await readerPage.context().close();
     } finally {
-        runWpPhp(server.state, `wp_mem_live_release_lock('${viewLock}', '${viewClaim}');`);
+        expect(releaseCanonicalLock(server.state, viewLock, viewClaim)).toBe('released');
     }
 
     // Editor A completes their view creation before Editor B retries.
@@ -103,13 +118,13 @@ test('#49 concurrent view, preset, and template saves surface conflicts safely a
     await presetDialog.getByLabel('Status').selectOption('To do');
 
     const presetLock = `wp_mem_db_presets_lock_${db.id}`;
-    const presetClaim = runWpPhp(server.state, `echo wp_mem_live_acquire_lock('${presetLock}', time(), 60);`);
-    expect(presetClaim).toMatch(/^\d+:[a-f0-9]+$/);
+    const presetClaim = holdCanonicalLock(server.state, presetLock);
+    expect(presetClaim).toMatch(/^\d+:[a-f0-9]{32}$/);
     try {
         await presetDialog.getByRole('button', { name: 'Save quick filter' }).click();
         await expect(presetDialog).toContainText('Another quick filter change is saving');
     } finally {
-        runWpPhp(server.state, `wp_mem_live_release_lock('${presetLock}', '${presetClaim}');`);
+        expect(releaseCanonicalLock(server.state, presetLock, presetClaim)).toBe('released');
     }
 
     await site.post(`/wp-mem/v1/databases/${db.id}/presets`, {
@@ -132,13 +147,13 @@ test('#49 concurrent view, preset, and template saves surface conflicts safely a
     await tplDialog.getByLabel('Template name').fill('Editor B Template');
 
     const tplLock = `wp_mem_db_templates_lock_${db.id}`;
-    const tplClaim = runWpPhp(server.state, `echo wp_mem_live_acquire_lock('${tplLock}', time(), 60);`);
-    expect(tplClaim).toMatch(/^\d+:[a-f0-9]+$/);
+    const tplClaim = holdCanonicalLock(server.state, tplLock);
+    expect(tplClaim).toMatch(/^\d+:[a-f0-9]{32}$/);
     try {
         await tplDialog.getByRole('button', { name: 'Save template' }).click();
         await expect(tplDialog).toContainText('Another template change is saving');
     } finally {
-        runWpPhp(server.state, `wp_mem_live_release_lock('${tplLock}', '${tplClaim}');`);
+        expect(releaseCanonicalLock(server.state, tplLock, tplClaim)).toBe('released');
     }
 
     await site.post(`/wp-mem/v1/databases/${db.id}/templates`, {
