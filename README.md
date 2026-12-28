@@ -1,6 +1,6 @@
 # wp-mem · Notion parity
 
-[wp-mem 0.0.18](https://github.com/WEELO-Factory/wp-mem/tree/3e82a24cdd2c8c63ccb7dad245f4ab518b6288fd) · 2026-12-28 19:10 UTC · [Refresh runs](https://github.com/WEELO-Factory/wp-mem/actions/workflows/parity.yml) · [History](https://github.com/WEELO-Factory/wp-mem/commits/parity/) · [Download interactive dashboard](https://github.com/WEELO-Factory/wp-mem/raw/refs/heads/parity/index.html)
+[wp-mem 0.0.18](https://github.com/WEELO-Factory/wp-mem/tree/a3d2d25238788e54b5c8868cf6e92e7c07be627f) · 2026-12-28 19:20 UTC · [Refresh runs](https://github.com/WEELO-Factory/wp-mem/actions/workflows/parity.yml) · [History](https://github.com/WEELO-Factory/wp-mem/commits/parity/) · [Download interactive dashboard](https://github.com/WEELO-Factory/wp-mem/raw/refs/heads/parity/index.html)
 
 **88 of 326 verified** · 89 features tracked · 97 issues completed · 279/279 QA checks confirmed
 
@@ -16,7 +16,7 @@
 
 Launch combines must-haves and launch settings. It overlaps the other groups. **88/88 launch features verified.** [Browse launch settings](#launch-queue) · [Must-haves](#must-have--73) · [Full catalog](https://github.com/WEELO-Factory/wp-mem/blob/main/FEATURES.md)
 
-**Test run** · 899 passed · 0 failed · 1 skipped. Of those, 739 passing tests link directly to catalog issues. [See the tests](https://github.com/WEELO-Factory/wp-mem/tree/3e82a24cdd2c8c63ccb7dad245f4ab518b6288fd/tests)
+**Test run** · 946 passed · 0 failed · 1 skipped. Of those, 749 passing tests link directly to catalog issues. [See the tests](https://github.com/WEELO-Factory/wp-mem/tree/a3d2d25238788e54b5c8868cf6e92e7c07be627f/tests)
 
 A completed issue needs a passing test, completed QA checklist and `parity:verified` sign-off to count as verified. A failed linked test or `parity:gap` flags a gap. WP core shows the original WordPress 7.2 assessment. [How to update a feature](https://github.com/WEELO-Factory/wp-mem/blob/main/DEVELOPMENT.md#update-parity)
 
@@ -32,8 +32,8 @@ Every launch feature has an issue.
 | Notion | Feature | Status | WP core | Tests passed | QA checks | GitHub |
 | --- | --- | --- | --- | ---: | ---: | --- |
 | [003](https://www.notion.com/product/all-features#feature-1cWivCe8yw2h9dtDMz5dju) | Create a page inside a collection | Verified | [Partial](https://wordpress.org/documentation/article/create-pages/) | 4/4 | 3/3 | [#4](https://github.com/WEELO-Factory/wp-mem/issues/4) |
-| [041](https://www.notion.com/product/all-features#feature-70vWIKK86BS41uXw7MzyPC) | Headings, lists, checklists, toggles, quotes, dividers and callouts | Verified | [Partial](https://github.com/WordPress/WordPress/blob/7.2/wp-includes/blocks/blocks-json.php) | 8/8 | 3/3 | [#5](https://github.com/WEELO-Factory/wp-mem/issues/5) |
-| [251](https://www.notion.com/product/all-features#feature-3gvcaeFxRkq0Rxt3r1HDf8) | Inline text styles, links and code | Verified | [Yes](https://wordpress.org/documentation/article/wordpress-block-editor/) | 5/5 | 3/3 | [#6](https://github.com/WEELO-Factory/wp-mem/issues/6) |
+| [041](https://www.notion.com/product/all-features#feature-70vWIKK86BS41uXw7MzyPC) | Headings, lists, checklists, toggles, quotes, dividers and callouts | Verified | [Partial](https://github.com/WordPress/WordPress/blob/7.2/wp-includes/blocks/blocks-json.php) | 13/13 | 3/3 | [#5](https://github.com/WEELO-Factory/wp-mem/issues/5) |
+| [251](https://www.notion.com/product/all-features#feature-3gvcaeFxRkq0Rxt3r1HDf8) | Inline text styles, links and code | Verified | [Yes](https://wordpress.org/documentation/article/wordpress-block-editor/) | 8/8 | 3/3 | [#6](https://github.com/WEELO-Factory/wp-mem/issues/6) |
 | [281](https://www.notion.com/product/all-features#feature-4XVBRIYjxuD2TqYBnaRZbl) | Insert blocks with a slash menu | Verified | [Yes](https://wordpress.org/documentation/article/adding-a-new-block/) | 4/4 | 3/3 | [#7](https://github.com/WEELO-Factory/wp-mem/issues/7) |
 | [175](https://www.notion.com/product/all-features#feature-2Gr4SzDhf9dE4lvmwcKrWZ) | Type Markdown to format a block | Verified | [Yes](https://github.com/WordPress/WordPress/blob/7.2/wp-includes/js/dist/block-library.js#L52969-L52989) | 8/8 | 3/3 | [#8](https://github.com/WEELO-Factory/wp-mem/issues/8) |
 | [042](https://www.notion.com/product/all-features#feature-5ZLWe2TEnkDhKJY0Xn3M7x) | Actions on individual blocks | Verified | [Yes](https://wordpress.org/documentation/article/more-options/) | 5/5 | 3/3 | [#9](https://github.com/WEELO-Factory/wp-mem/issues/9) |
@@ -493,7 +493,7 @@ Every launch feature has an issue.
 
 | Notion | Feature | Status | WP core | Tests passed | QA checks | GitHub |
 | --- | --- | --- | --- | ---: | ---: | --- |
-| [039](https://www.notion.com/product/all-features#feature-4jjwgBvAQ298tlyaNOV2Pu) | **Launch** · Back up the workspace and recover from failure | Verified | [No](https://developer.wordpress.org/advanced-administration/security/backup/) | 4/4 | 4/4 | [#360](https://github.com/WEELO-Factory/wp-mem/issues/360) |
+| [039](https://www.notion.com/product/all-features#feature-4jjwgBvAQ298tlyaNOV2Pu) | **Launch** · Back up the workspace and recover from failure | Verified | [No](https://developer.wordpress.org/advanced-administration/security/backup/) | 6/6 | 4/4 | [#360](https://github.com/WEELO-Factory/wp-mem/issues/360) |
 | [321](https://www.notion.com/product/all-features#feature-4ZbMPxgAhtv19IPcLsglG3) | **Launch** · Export the complete workspace | Verified | [Partial](https://wordpress.org/documentation/article/tools-export-screen/) | 10/10 | 4/4 | [#361](https://github.com/WEELO-Factory/wp-mem/issues/361) |
 | [035](https://www.notion.com/product/all-features#feature-2jI5gO1uh6ygCftHMMzhO1) | Administrative audit trail | Untracked | [No](https://wordpress.org/documentation/article/revisions/) | — | — | [Create issue](https://github.com/WEELO-Factory/wp-mem/issues/new?title=Add+Administrative+audit+trail&body=%5BNotion+035+%E2%80%94+Administrative+audit+trail%5D%28https%3A%2F%2Fwww.notion.com%2Fproduct%2Fall-features%23feature-2jI5gO1uh6ygCftHMMzhO1%29%0A%0AMake+sensitive+changes+traceable+when+oversight+requirements+grow.%0A%0A%23%23+Acceptance+criteria%0A%0A-+%5B+%5D+Administrative+audit+trail%0A-+%5B+%5D+Compare+with+Notion+and+record+any+differences+in+a+comment.) |
 | [185](https://www.notion.com/product/all-features#feature-29BDxrl59Vme8YEqs6apoB) | Require multifactor authentication across an organization | Untracked | [No](https://developer.wordpress.org/advanced-administration/security/hardening/) | — | — | [Create issue](https://github.com/WEELO-Factory/wp-mem/issues/new?title=Add+Require+multifactor+authentication+across+an+organization&body=%5BNotion+185+%E2%80%94+Require+multifactor+authentication+across+an+organization%5D%28https%3A%2F%2Fwww.notion.com%2Fproduct%2Fall-features%23feature-29BDxrl59Vme8YEqs6apoB%29%0A%0AAdd+central+enforcement+for+organizations+with+a+sign-in+policy.%0A%0A%23%23+Acceptance+criteria%0A%0A-+%5B+%5D+Require+multifactor+authentication+across+an+organization%0A-+%5B+%5D+Compare+with+Notion+and+record+any+differences+in+a+comment.) |
