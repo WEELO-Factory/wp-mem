@@ -14,6 +14,9 @@ if ( ! defined( 'ABSPATH' ) ) {
 }
 
 require_once __DIR__ . '/shared.php';
+if ( ! function_exists( 'wp_mem_lock_acquire' ) && is_file( __DIR__ . '/locks.php' ) ) {
+	require_once __DIR__ . '/locks.php';
+}
 
 add_action( 'init', 'wp_mem_databases_register_types_and_block' );
 add_action( 'rest_api_init', 'wp_mem_databases_register_rest_routes' );
@@ -1658,11 +1661,343 @@ function wp_mem_databases_format_schema_for_reader( $schema ) {
 }
 
 /**
+ * Parse a strictly positive integer concurrency token (schemaVersion or revision).
+ *
+ * Accepts positive integers and canonical positive digit strings (for form/query requests),
+ * rejecting null, booleans, floats, arrays, zero, negative values, and non-numeric strings.
+ *
+ * @param mixed $raw Raw input value.
+ * @return int|null Positive integer token, or null when missing/invalid.
+ */
+function wp_mem_databases_parse_version_token( $raw ) {
+	if ( is_int( $raw ) ) {
+		return $raw >= 1 ? $raw : null;
+	}
+	if ( is_string( $raw ) && 1 === preg_match( '/^[1-9]\d*$/D', $raw ) ) {
+		$parsed = (int) $raw;
+		return ( (string) $parsed === $raw && $parsed >= 1 ) ? $parsed : null;
+	}
+	return null;
+}
+
+/**
+ * Require and validate a positive integer optimistic concurrency token at the REST boundary.
+ *
+ * @param array<string, mixed> $params          Request parameter array.
+ * @param string               $key             Parameter name ('schemaVersion' or 'revision').
+ * @param string               $missing_code    WP_Error code when omitted/null/empty.
+ * @param string               $missing_message Error message when omitted/null/empty.
+ * @param string               $invalid_code    WP_Error code when present but malformed.
+ * @param string               $invalid_message Error message when present but malformed.
+ * @return int|WP_Error Validated positive integer token or 422 WP_Error.
+ */
+function wp_mem_databases_require_version_token( array $params, $key, $missing_code, $missing_message, $invalid_code, $invalid_message ) {
+	if ( ! array_key_exists( $key, $params ) || null === $params[ $key ] || '' === $params[ $key ] ) {
+		return new WP_Error( $missing_code, $missing_message, array( 'status' => 422 ) );
+	}
+	$parsed = wp_mem_databases_parse_version_token( $params[ $key ] );
+	if ( null === $parsed ) {
+		return new WP_Error( $invalid_code, $invalid_message, array( 'status' => 422 ) );
+	}
+	return $parsed;
+}
+
+/**
+ * Build the canonical option lock key for a database schema.
+ *
+ * @param int $db_id Database post ID.
+ * @return string
+ */
+function wp_mem_databases_schema_lock_key( $db_id ) {
+	return 'wp_mem_db_schema_lock_' . (int) $db_id;
+}
+
+/**
+ * Lock one or more databases in ascending numeric ID order using the canonical lock layer.
+ *
+ * Deterministic ID ordering prevents AB/BA deadlocks when two databases add
+ * reciprocal relations to each other simultaneously. Fails closed if any lock
+ * cannot be acquired, releasing earlier holds in reverse order.
+ *
+ * @param int[] $db_ids Database post IDs to lock.
+ * @param int   $ttl    Lease TTL in seconds.
+ * @return array<int, array<string, mixed>>|false Acquired lock handles keyed by DB ID, or false if busy.
+ */
+function wp_mem_databases_lock_schemas( array $db_ids, $ttl = 60 ) {
+	if ( ! function_exists( 'wp_mem_lock_acquire' ) ) {
+		return false;
+	}
+	$sorted = array_values( array_unique( array_filter( array_map( 'intval', $db_ids ), static fn( $id ) => $id > 0 ) ) );
+	sort( $sorted, SORT_NUMERIC );
+	if ( empty( $sorted ) ) {
+		return array();
+	}
+	$acquired = array();
+
+	foreach ( $sorted as $db_id ) {
+		$handle = wp_mem_lock_acquire(
+			wp_mem_databases_schema_lock_key( $db_id ),
+			array( 'ttl' => max( 1, (int) $ttl ) )
+		);
+		if ( false === $handle ) {
+			wp_mem_databases_unlock_schemas( $acquired );
+			return false;
+		}
+		$acquired[ $db_id ] = $handle;
+	}
+
+	return $acquired;
+}
+
+/**
+ * Confirm this request still owns every held database schema lock handle.
+ *
+ * @param array<int, array<string, mixed>> $locks Lock handles keyed by DB ID.
+ * @return bool
+ */
+function wp_mem_databases_owns_schema_locks( array $locks ) {
+	if ( ! function_exists( 'wp_mem_lock_owns' ) ) {
+		return false;
+	}
+	foreach ( $locks as $handle ) {
+		if ( ! wp_mem_lock_owns( $handle ) ) {
+			return false;
+		}
+	}
+	return true;
+}
+
+/**
+ * Release previously acquired database schema lock handles in reverse order.
+ *
+ * @param array<int, array<string, mixed>> $locks Lock handles from wp_mem_databases_lock_schemas().
+ * @return void
+ */
+function wp_mem_databases_unlock_schemas( array $locks ) {
+	if ( ! function_exists( 'wp_mem_lock_release' ) ) {
+		return;
+	}
+	foreach ( array_reverse( $locks ) as $handle ) {
+		wp_mem_lock_release( $handle );
+	}
+}
+
+/**
+ * Collect distinct target database IDs that will be mutated by reciprocal relation
+ * fields, enforcing read/edit permissions before any target lock is acquired (#55).
+ *
+ * @param array<int, array<string, mixed>> $validated_schema Validated proposed source schema.
+ * @param int                              $source_db_id     Source database ID, or 0 on creation.
+ * @return int[]|WP_Error Sorted target database IDs needing locks, or permission/validation WP_Error.
+ */
+function wp_mem_databases_collect_reciprocal_lock_ids( array $validated_schema, $source_db_id = 0 ) {
+	$target_ids   = array();
+	$source_db_id = (int) $source_db_id;
+
+	foreach ( $validated_schema as $field ) {
+		if ( 'relation' !== ( $field['type'] ?? '' ) ) {
+			continue;
+		}
+		$target_db = (int) ( $field['targetDb'] ?? 0 );
+		if ( $target_db <= 0 || ( $source_db_id > 0 && $target_db === $source_db_id ) ) {
+			continue;
+		}
+
+		$reciprocal_name = trim( (string) ( $field['reciprocalName'] ?? '' ) );
+		$reciprocal_id   = wp_mem_databases_sanitize_id( (string) ( $field['reciprocalFieldId'] ?? '' ) );
+
+		if ( '' === $reciprocal_name && '' === $reciprocal_id ) {
+			continue;
+		}
+
+		$target_post = get_post( $target_db );
+		if ( ! ( $target_post instanceof WP_Post ) || 'wp_mem_db' !== $target_post->post_type || ! wp_mem_databases_can_read_post( $target_post ) ) {
+			return new WP_Error(
+				'invalid_relation_target',
+				sprintf( __( 'Relation field "%s" requires an accessible target database.', 'wp-mem' ), (string) ( $field['name'] ?? '' ) ),
+				array( 'status' => 422 )
+			);
+		}
+
+		$needs_target_write = ( '' !== $reciprocal_name && '' === $reciprocal_id );
+		if ( ! $needs_target_write && '' !== $reciprocal_id ) {
+			if ( function_exists( 'wp_cache_delete' ) ) {
+				wp_cache_delete( $target_db, 'post_meta' );
+			}
+			$target_map = wp_mem_databases_schema_map( wp_mem_databases_get_schema( $target_db ) );
+			if ( isset( $target_map[ $reciprocal_id ] )
+				&& 'relation' === ( $target_map[ $reciprocal_id ]['type'] ?? '' )
+				&& '' === wp_mem_databases_sanitize_id( (string) ( $target_map[ $reciprocal_id ]['reciprocalFieldId'] ?? '' ) ) ) {
+				$needs_target_write = true;
+			}
+		}
+
+		if ( $needs_target_write ) {
+			if ( ! wp_mem_databases_can_edit_post( $target_post ) ) {
+				return new WP_Error(
+					'wp_mem_reciprocal_forbidden',
+					__( 'You need edit access to both databases to create a two-way relation.', 'wp-mem' ),
+					array( 'status' => 403 )
+				);
+			}
+			$target_ids[] = $target_db;
+		}
+	}
+
+	$target_ids = array_values( array_unique( $target_ids ) );
+	sort( $target_ids, SORT_NUMERIC );
+	return $target_ids;
+}
+
+/**
+ * Snapshot a target database's live schema and schemaVersion together.
+ *
+ * Reads schemaVersion before and after loading the schema so a concurrent write
+ * during the snapshot is detected immediately rather than paired with stale fields.
+ *
+ * @param int $target_db Target database ID.
+ * @return array{original: array<int, array<string, mixed>>, next: array<int, array<string, mixed>>, map: array<string, array<string, mixed>>, version: int}|WP_Error
+ */
+function wp_mem_databases_snapshot_target_schema( $target_db ) {
+	$target_db = (int) $target_db;
+	if ( function_exists( 'wp_cache_delete' ) ) {
+		wp_cache_delete( $target_db, 'post_meta' );
+	}
+	$version_before = function_exists( 'wp_mem_schema_version_fresh' )
+		? wp_mem_schema_version_fresh( $target_db )
+		: wp_mem_schema_version( $target_db );
+	$orig           = wp_mem_databases_get_schema( $target_db );
+	$version_after  = function_exists( 'wp_mem_schema_version_fresh' )
+		? wp_mem_schema_version_fresh( $target_db )
+		: wp_mem_schema_version( $target_db );
+
+	if ( $version_before !== $version_after ) {
+		return new WP_Error(
+			'stale_schema',
+			__( 'A related target database schema changed while saving. Reload before saving.', 'wp-mem' ),
+			array( 'status' => 409 )
+		);
+	}
+
+	return array(
+		'original' => $orig,
+		'next'     => $orig,
+		'map'      => wp_mem_databases_schema_map( $orig ),
+		'version'  => $version_before,
+	);
+}
+
+/**
+ * Verify that every target database requiring a reciprocal schema write is held in $locks.
+ *
+ * Prevents committing a target that transitioned from paired to unpaired between
+ * pre-lock discovery and planning without holding its schema lock.
+ *
+ * @param array<int, array<string, mixed>> $target_updates Planned target mutations.
+ * @param array<int, array<string, mixed>> $locks          Currently held schema lock handles.
+ * @return bool
+ */
+function wp_mem_databases_target_updates_locked( array $target_updates, array $locks ) {
+	foreach ( $target_updates as $target_db => $update ) {
+		$target_db = (int) $target_db;
+		if ( ( $update['next'] ?? null ) === ( $update['original'] ?? null ) ) {
+			continue;
+		}
+		if ( ! isset( $locks[ $target_db ] ) ) {
+			return false;
+		}
+	}
+	return true;
+}
+
+/**
+ * Restore a database post's prior title and content after an aborted update.
+ *
+ * Uses WordPress core `wp_update_post()` with `wp_slash()` and temporarily
+ * suspends kses and empty-content guards so the exact prior title and
+ * description are restored without re-filtering or rejecting empty values.
+ *
+ * @param array{ID: int, post_title: string, post_content: string} $prior_state Prior raw post fields.
+ * @return bool True when the prior state was restored cleanly.
+ */
+function wp_mem_databases_restore_post_fields( array $prior_state ) {
+	$post_id = (int) $prior_state['ID'];
+	if ( $post_id <= 0 ) {
+		return false;
+	}
+
+	$payload = array(
+		'ID'           => $post_id,
+		'post_title'   => (string) $prior_state['post_title'],
+		'post_content' => (string) $prior_state['post_content'],
+	);
+
+	$suspend_kses   = function_exists( 'kses_remove_filters' ) && function_exists( 'kses_init_filters' )
+		&& ( ! function_exists( 'current_user_can' ) || ! current_user_can( 'unfiltered_html' ) );
+	$had_title_kses = ! $suspend_kses && function_exists( 'has_filter' ) && false !== has_filter( 'title_save_pre', 'wp_filter_kses' );
+	$allow_empty    = static fn() => false;
+
+	if ( $suspend_kses ) {
+		kses_remove_filters();
+	} elseif ( $had_title_kses ) {
+		remove_filter( 'title_save_pre', 'wp_filter_kses' );
+	}
+	if ( function_exists( 'add_filter' ) ) {
+		add_filter( 'wp_insert_post_empty_content', $allow_empty, PHP_INT_MAX );
+	}
+
+	try {
+		$slashed = function_exists( 'wp_slash' ) ? wp_slash( $payload ) : $payload;
+		$result  = wp_update_post( $slashed, true );
+	} finally {
+		if ( function_exists( 'remove_filter' ) ) {
+			remove_filter( 'wp_insert_post_empty_content', $allow_empty, PHP_INT_MAX );
+		}
+		if ( $suspend_kses ) {
+			kses_init_filters();
+		} elseif ( $had_title_kses ) {
+			add_filter( 'title_save_pre', 'wp_filter_kses' );
+		}
+	}
+
+	if ( is_wp_error( $result ) ) {
+		return false;
+	}
+	if ( function_exists( 'clean_post_cache' ) ) {
+		clean_post_cache( $post_id );
+	}
+	return true;
+}
+
+/**
+ * Roll back previously committed target database schema updates (#55).
+ *
+ * @param array<int, array<string, mixed>> $committed Commit entries returned by wp_mem_schema_commit().
+ * @return bool True when every committed target rolled back cleanly.
+ */
+function wp_mem_databases_rollback_reciprocal_commits( array $committed ) {
+	$all_ok = true;
+	foreach ( array_reverse( $committed ) as $entry ) {
+		if ( function_exists( 'wp_mem_schema_rollback_entry' ) ) {
+			if ( ! wp_mem_schema_rollback_entry( $entry ) ) {
+				$all_ok = false;
+			}
+		} elseif ( ! empty( $entry['db_id'] ) && array_key_exists( 'schema', $entry ) ) {
+			if ( false === update_post_meta( (int) $entry['db_id'], '_wp_mem_db_schema', $entry['schema'] ) ) {
+				$all_ok = false;
+			}
+		}
+	}
+	return $all_ok;
+}
+
+/**
  * Validate and plan two-way reciprocal relation schema changes across source and target databases (#55).
  *
  * Enforces edit capabilities on every target database whose schema must be modified BEFORE
  * mutating either database so unauthorized requests are rejected cleanly without silently
- * downgrading to a one-way relation.
+ * downgrading to a one-way relation, and captures each target database's schemaVersion for
+ * compare-and-swap verification at commit time.
  *
  * @param array<int, array<string, mixed>> $validated_schema Validated proposed source schema.
  * @param int                              $source_db_id     Existing source database ID, or 0 on creation.
@@ -1729,12 +2064,11 @@ function wp_mem_databases_plan_reciprocal_schema( $validated_schema, $source_db_
 			}
 
 			if ( ! isset( $target_updates[ $target_db ] ) ) {
-				$orig                         = wp_mem_databases_get_schema( $target_db );
-				$target_updates[ $target_db ] = array(
-					'original' => $orig,
-					'next'     => $orig,
-					'map'      => wp_mem_databases_schema_map( $orig ),
-				);
+				$snapshot = wp_mem_databases_snapshot_target_schema( $target_db );
+				if ( is_wp_error( $snapshot ) ) {
+					return $snapshot;
+				}
+				$target_updates[ $target_db ] = $snapshot;
 			}
 
 			$rfid = wp_mem_databases_sanitize_id( $reciprocal_name );
@@ -1765,10 +2099,19 @@ function wp_mem_databases_plan_reciprocal_schema( $validated_schema, $source_db_
 		}
 
 		if ( '' !== $reciprocal_id ) {
-			$target_schema = isset( $target_updates[ $target_db ] )
-				? $target_updates[ $target_db ]['next']
-				: ( $source_db_id > 0 && $target_db === $source_db_id ? $planned_schema : wp_mem_databases_get_schema( $target_db ) );
-			$target_map    = wp_mem_databases_schema_map( $target_schema );
+			$target_snapshot = null;
+			if ( isset( $target_updates[ $target_db ] ) ) {
+				$target_schema = $target_updates[ $target_db ]['next'];
+			} elseif ( $source_db_id > 0 && $target_db === $source_db_id ) {
+				$target_schema = $planned_schema;
+			} else {
+				$target_snapshot = wp_mem_databases_snapshot_target_schema( $target_db );
+				if ( is_wp_error( $target_snapshot ) ) {
+					return $target_snapshot;
+				}
+				$target_schema = $target_snapshot['next'];
+			}
+			$target_map = wp_mem_databases_schema_map( $target_schema );
 
 			if ( ! isset( $target_map[ $reciprocal_id ] ) || 'relation' !== ( $target_map[ $reciprocal_id ]['type'] ?? '' ) ) {
 				return new WP_Error(
@@ -1802,12 +2145,12 @@ function wp_mem_databases_plan_reciprocal_schema( $validated_schema, $source_db_
 					);
 				}
 				if ( ! isset( $target_updates[ $target_db ] ) ) {
-					$orig                         = wp_mem_databases_get_schema( $target_db );
-					$target_updates[ $target_db ] = array(
-						'original' => $orig,
-						'next'     => $orig,
-						'map'      => wp_mem_databases_schema_map( $orig ),
-					);
+					$target_updates[ $target_db ] = is_array( $target_snapshot )
+						? $target_snapshot
+						: wp_mem_databases_snapshot_target_schema( $target_db );
+					if ( is_wp_error( $target_updates[ $target_db ] ) ) {
+						return $target_updates[ $target_db ];
+					}
 				}
 				foreach ( $target_updates[ $target_db ]['next'] as &$tfield ) {
 					if ( (string) ( $tfield['id'] ?? '' ) === $reciprocal_id ) {
@@ -1830,16 +2173,31 @@ function wp_mem_databases_plan_reciprocal_schema( $validated_schema, $source_db_
 }
 
 /**
- * Commit planned target database schema updates with rollback on failure (#55).
+ * Commit planned target database schema updates with target schemaVersion CAS
+ * verification and full rollback (schema and version) on conflict or failure (#55).
  *
  * @param array<int, array<string, mixed>> $target_updates Planned target schema mutations.
  * @param int                              $source_db_id   Source database ID.
+ * @param array<int, array<string, mixed>> $committed_out  Optional output list of committed entries for caller-side rollback.
  * @return true|WP_Error
  */
-function wp_mem_databases_commit_reciprocal_schema( $target_updates, $source_db_id ) {
-	$committed = array();
+function wp_mem_databases_commit_reciprocal_schema( $target_updates, $source_db_id, &$committed_out = array() ) {
+	$committed     = array();
+	$committed_out = array();
+
+	$rollback_or_error = static function ( array $committed_entries, WP_Error $error ) {
+		if ( ! empty( $committed_entries ) && ! wp_mem_databases_rollback_reciprocal_commits( $committed_entries ) ) {
+			return new WP_Error(
+				'wp_mem_reciprocal_rollback_failed',
+				__( 'Could not complete the reciprocal schema update or restore earlier target changes. Reload both databases to verify their properties.', 'wp-mem' ),
+				array( 'status' => 500 )
+			);
+		}
+		return $error;
+	};
 
 	foreach ( $target_updates as $target_db => $update ) {
+		$target_db   = (int) $target_db;
 		$next_schema = $update['next'];
 		foreach ( $next_schema as &$tfield ) {
 			if ( 'relation' === ( $tfield['type'] ?? '' ) && 0 === (int) ( $tfield['targetDb'] ?? 0 ) ) {
@@ -1851,20 +2209,83 @@ function wp_mem_databases_commit_reciprocal_schema( $target_updates, $source_db_
 		if ( $next_schema === $update['original'] ) {
 			continue;
 		}
-		$saved = update_post_meta( (int) $target_db, '_wp_mem_db_schema', $next_schema );
-		if ( false === $saved ) {
-			foreach ( $committed as $rollback_db => $original_schema ) {
-				update_post_meta( (int) $rollback_db, '_wp_mem_db_schema', $original_schema );
-			}
-			return new WP_Error(
-				'wp_mem_reciprocal_save_failed',
-				__( 'Could not save the reciprocal relation on the target database. No changes were kept.', 'wp-mem' ),
-				array( 'status' => 500 )
+
+		$target_post = get_post( $target_db );
+		if ( ! ( $target_post instanceof WP_Post ) || 'wp_mem_db' !== $target_post->post_type || ! wp_mem_databases_can_edit_post( $target_post ) ) {
+			return $rollback_or_error(
+				$committed,
+				new WP_Error(
+					'wp_mem_reciprocal_forbidden',
+					__( 'You need edit access to both databases to create a two-way relation.', 'wp-mem' ),
+					array( 'status' => 403 )
+				)
 			);
 		}
-		$committed[ (int) $target_db ] = $update['original'];
+
+		$expected_target_version = (int) ( $update['version'] ?? 0 );
+		if ( $expected_target_version < 1 ) {
+			return $rollback_or_error(
+				$committed,
+				new WP_Error(
+					'stale_schema',
+					__( 'A related target database schema changed while saving. Reload before saving.', 'wp-mem' ),
+					array( 'status' => 409 )
+				)
+			);
+		}
+
+		if ( function_exists( 'wp_mem_schema_commit' ) ) {
+			$result = wp_mem_schema_commit(
+				$target_db,
+				$expected_target_version,
+				$next_schema,
+				__( 'A related target database schema changed while saving. Reload before saving.', 'wp-mem' )
+			);
+			if ( is_wp_error( $result ) ) {
+				if ( 'stale_schema' === $result->get_error_code() ) {
+					return $rollback_or_error( $committed, $result );
+				}
+				return $rollback_or_error(
+					$committed,
+					new WP_Error(
+						'wp_mem_reciprocal_save_failed',
+						__( 'Could not save the reciprocal relation on the target database. No changes were kept.', 'wp-mem' ),
+						array( 'status' => 500 )
+					)
+				);
+			}
+			$committed[] = $result;
+			continue;
+		}
+
+		if ( wp_mem_schema_version( $target_db ) !== $expected_target_version ) {
+			return $rollback_or_error(
+				$committed,
+				new WP_Error(
+					'stale_schema',
+					__( 'A related target database schema changed while saving. Reload before saving.', 'wp-mem' ),
+					array( 'status' => 409 )
+				)
+			);
+		}
+		$saved = update_post_meta( $target_db, '_wp_mem_db_schema', $next_schema );
+		if ( false === $saved ) {
+			return $rollback_or_error(
+				$committed,
+				new WP_Error(
+					'wp_mem_reciprocal_save_failed',
+					__( 'Could not save the reciprocal relation on the target database. No changes were kept.', 'wp-mem' ),
+					array( 'status' => 500 )
+				)
+			);
+		}
+		$committed[] = array(
+			'db_id'  => $target_db,
+			'schema' => $update['original'],
+		);
 	}
 
+	$committed_out = $committed;
 	return true;
 }
 
@@ -3430,51 +3851,82 @@ function wp_mem_databases_rest_create( WP_REST_Request $request ) {
 		$schema = wp_mem_databases_default_schema();
 	}
 
-	// Enforce two-sided reciprocal permissions BEFORE creating the source database (#55).
-	$plan = wp_mem_databases_plan_reciprocal_schema( $schema, 0 );
-	if ( is_wp_error( $plan ) ) {
-		return $plan;
-	}
-	$schema = $plan['schema'];
-
-	$post_id = wp_insert_post(
-		array(
-			'post_type'    => 'wp_mem_db',
-			'post_title'   => $title,
-			'post_content' => $description,
-			'post_status'  => wp_mem_databases_creation_status( $request->get_param( 'visibility' ) ),
-			'post_author'  => get_current_user_id(),
-		),
-		true
-	);
-
-	if ( is_wp_error( $post_id ) ) {
-		return $post_id;
+	// Enforce two-sided reciprocal permissions BEFORE locking or creating the source database (#55).
+	$target_lock_ids = wp_mem_databases_collect_reciprocal_lock_ids( $schema, 0 );
+	if ( is_wp_error( $target_lock_ids ) ) {
+		return $target_lock_ids;
 	}
 
-	$committed = wp_mem_databases_commit_reciprocal_schema( $plan['target_updates'], (int) $post_id );
-	if ( is_wp_error( $committed ) ) {
-		wp_delete_post( (int) $post_id, true );
-		return $committed;
-	}
-
-	$views   = wp_mem_databases_default_views( $schema, get_current_user_id() );
-	$presets = wp_mem_databases_default_presets( $schema, get_current_user_id() );
-
-	$requested_layout = sanitize_key( (string) ( $params['layout'] ?? 'table' ) );
-	$default_view_id  = $views[0]['id'];
-	foreach ( $views as $v ) {
-		if ( $v['layout'] === $requested_layout ) {
-			$default_view_id = $v['id'];
-			break;
+	$locks = array();
+	if ( ! empty( $target_lock_ids ) ) {
+		$locks = wp_mem_databases_lock_schemas( $target_lock_ids );
+		if ( false === $locks ) {
+			return new WP_Error(
+				'stale_schema',
+				__( 'A related target database schema changed while saving. Reload before saving.', 'wp-mem' ),
+				array( 'status' => 409 )
+			);
 		}
 	}
 
-	update_post_meta( $post_id, '_wp_mem_db_schema', $schema );
-	update_post_meta( $post_id, '_wp_mem_db_views', $views );
-	update_post_meta( $post_id, '_wp_mem_db_default_view', $default_view_id );
-	update_post_meta( $post_id, '_wp_mem_db_presets', $presets );
-	update_post_meta( $post_id, '_wp_mem_db_templates', array() );
+	try {
+		$plan = wp_mem_databases_plan_reciprocal_schema( $schema, 0 );
+		if ( is_wp_error( $plan ) ) {
+			return $plan;
+		}
+		if ( ! wp_mem_databases_target_updates_locked( $plan['target_updates'], $locks )
+			|| ( ! empty( $locks ) && ! wp_mem_databases_owns_schema_locks( $locks ) ) ) {
+			return new WP_Error(
+				'stale_schema',
+				__( 'A related target database schema changed while saving. Reload before saving.', 'wp-mem' ),
+				array( 'status' => 409 )
+			);
+		}
+		$schema = $plan['schema'];
+
+		$post_id = wp_insert_post(
+			array(
+				'post_type'    => 'wp_mem_db',
+				'post_title'   => $title,
+				'post_content' => $description,
+				'post_status'  => wp_mem_databases_creation_status( $request->get_param( 'visibility' ) ),
+				'post_author'  => get_current_user_id(),
+			),
+			true
+		);
+
+		if ( is_wp_error( $post_id ) ) {
+			return $post_id;
+		}
+
+		$committed = wp_mem_databases_commit_reciprocal_schema( $plan['target_updates'], (int) $post_id );
+		if ( is_wp_error( $committed ) ) {
+			wp_delete_post( (int) $post_id, true );
+			return $committed;
+		}
+
+		$views   = wp_mem_databases_default_views( $schema, get_current_user_id() );
+		$presets = wp_mem_databases_default_presets( $schema, get_current_user_id() );
+
+		$requested_layout = sanitize_key( (string) ( $params['layout'] ?? 'table' ) );
+		$default_view_id  = $views[0]['id'];
+		foreach ( $views as $v ) {
+			if ( $v['layout'] === $requested_layout ) {
+				$default_view_id = $v['id'];
+				break;
+			}
+		}
+
+		update_post_meta( $post_id, '_wp_mem_db_schema', $schema );
+		update_post_meta( $post_id, '_wp_mem_db_views', $views );
+		update_post_meta( $post_id, '_wp_mem_db_default_view', $default_view_id );
+		update_post_meta( $post_id, '_wp_mem_db_presets', $presets );
+		update_post_meta( $post_id, '_wp_mem_db_templates', array() );
+	} finally {
+		if ( ! empty( $locks ) ) {
+			wp_mem_databases_unlock_schemas( $locks );
+		}
+	}
 
 	$db_post = get_post( $post_id );
 	return new WP_REST_Response(
@@ -3607,112 +4059,234 @@ function wp_mem_databases_rest_update( WP_REST_Request $request ) {
 		$needs_post                  = true;
 	}
 
-	$schema_plan = null;
-	if ( array_key_exists( 'fields', $params ) ) {
-		if ( isset( $params['schemaVersion'] ) && (int) $params['schemaVersion'] !== wp_mem_schema_version( $db->ID ) ) {
+	$has_fields              = array_key_exists( 'fields', $params );
+	$expected_schema_version = null;
+	$validated_schema        = null;
+	$lock_ids                = array();
+
+	if ( $has_fields ) {
+		// Require a valid positive integer schemaVersion at the REST boundary.
+		$expected_schema_version = wp_mem_databases_require_version_token(
+			$params,
+			'schemaVersion',
+			'schema_version_required',
+			__( 'Provide the current schemaVersion when updating database fields.', 'wp-mem' ),
+			'invalid_schema_version',
+			__( 'schemaVersion must be a positive integer.', 'wp-mem' )
+		);
+		if ( is_wp_error( $expected_schema_version ) ) {
+			return $expected_schema_version;
+		}
+
+		$live_version = function_exists( 'wp_mem_schema_version_fresh' )
+			? wp_mem_schema_version_fresh( $db->ID )
+			: wp_mem_schema_version( $db->ID );
+		if ( $expected_schema_version !== $live_version ) {
 			return new WP_Error( 'stale_schema', __( 'The database properties have changed. Reload before saving.', 'wp-mem' ), array( 'status' => 409 ) );
 		}
+
 		$validated_schema = wp_mem_databases_validate_schema( $params['fields'] );
 		if ( is_wp_error( $validated_schema ) ) {
 			return $validated_schema;
 		}
 
-		// Preserve hidden relation target IDs in existing schema defaults when edited by a limited collaborator (#54).
-		$existing_map = wp_mem_databases_schema_map( wp_mem_databases_get_schema( $db->ID ) );
-		foreach ( $validated_schema as &$field ) {
-			if ( 'relation' === ( $field['type'] ?? '' ) && is_array( $field['default'] ?? null ) ) {
-				$prior = $existing_map[ $field['id'] ] ?? null;
-				if ( is_array( $prior )
-					&& 'relation' === ( $prior['type'] ?? '' )
-					&& (int) ( $prior['targetDb'] ?? 0 ) === (int) ( $field['targetDb'] ?? 0 )
-					&& is_array( $prior['default'] ?? null ) ) {
-					$field['default'] = wp_mem_databases_merge_relation_ids(
-						$prior['default'],
-						$field['default'],
-						(int) $field['targetDb']
+		// Pre-check reciprocal target permissions before locking so unauthorized
+		// requests always receive 403 rather than 409 lock contention (#55).
+		$target_lock_ids = wp_mem_databases_collect_reciprocal_lock_ids( $validated_schema, (int) $db->ID );
+		if ( is_wp_error( $target_lock_ids ) ) {
+			return $target_lock_ids;
+		}
+		$lock_ids = array_merge( array( (int) $db->ID ), $target_lock_ids );
+	}
+
+	if ( $has_fields ) {
+		$locks = wp_mem_databases_lock_schemas( $lock_ids );
+		if ( false === $locks ) {
+			return new WP_Error( 'stale_schema', __( 'The database properties have changed. Reload before saving.', 'wp-mem' ), array( 'status' => 409 ) );
+		}
+
+		try {
+			if ( function_exists( 'clean_post_cache' ) ) {
+				clean_post_cache( (int) $db->ID );
+			} elseif ( function_exists( 'wp_cache_delete' ) ) {
+				wp_cache_delete( (int) $db->ID, 'post_meta' );
+			}
+			$live_version = function_exists( 'wp_mem_schema_version_fresh' )
+				? wp_mem_schema_version_fresh( $db->ID )
+				: wp_mem_schema_version( $db->ID );
+			if ( $expected_schema_version !== $live_version ) {
+				return new WP_Error( 'stale_schema', __( 'The database properties have changed. Reload before saving.', 'wp-mem' ), array( 'status' => 409 ) );
+			}
+
+			// Preserve hidden relation target IDs in existing schema defaults when edited by a limited collaborator (#54).
+			$existing_map = wp_mem_databases_schema_map( wp_mem_databases_get_schema( $db->ID ) );
+			foreach ( $validated_schema as &$field ) {
+				if ( 'relation' === ( $field['type'] ?? '' ) && is_array( $field['default'] ?? null ) ) {
+					$prior = $existing_map[ $field['id'] ] ?? null;
+					if ( is_array( $prior )
+						&& 'relation' === ( $prior['type'] ?? '' )
+						&& (int) ( $prior['targetDb'] ?? 0 ) === (int) ( $field['targetDb'] ?? 0 )
+						&& is_array( $prior['default'] ?? null ) ) {
+						$field['default'] = wp_mem_databases_merge_relation_ids(
+							$prior['default'],
+							$field['default'],
+							(int) $field['targetDb']
+						);
+					}
+				}
+			}
+			unset( $field );
+
+			// Enforce two-sided reciprocal permissions and snapshot target versions under lock (#55).
+			$schema_plan = wp_mem_databases_plan_reciprocal_schema( $validated_schema, (int) $db->ID );
+			if ( is_wp_error( $schema_plan ) ) {
+				return $schema_plan;
+			}
+			if ( ! wp_mem_databases_target_updates_locked( $schema_plan['target_updates'], $locks )
+				|| ! wp_mem_databases_owns_schema_locks( $locks ) ) {
+				return new WP_Error(
+					'stale_schema',
+					__( 'A related target database schema changed while saving. Reload before saving.', 'wp-mem' ),
+					array( 'status' => 409 )
+				);
+			}
+
+			// Persist post title/description before committing schemas so a wp_update_post()
+			// error never leaves committed schema or reciprocal changes behind, and restore
+			// the exact stored bytes if a subsequent schema CAS fails.
+			$live_db          = get_post( (int) $db->ID );
+			$prior_post_state = null;
+			if ( $needs_post && ( $live_db instanceof WP_Post ) ) {
+				$title_diff   = array_key_exists( 'post_title', $post_update ) && $post_update['post_title'] !== $live_db->post_title;
+				$content_diff = array_key_exists( 'post_content', $post_update ) && $post_update['post_content'] !== $live_db->post_content;
+				if ( $title_diff || $content_diff ) {
+					$updated = wp_update_post( function_exists( 'wp_slash' ) ? wp_slash( $post_update ) : $post_update, true );
+					if ( is_wp_error( $updated ) ) {
+						return $updated;
+					}
+					$prior_post_state = array(
+						'ID'           => (int) $db->ID,
+						'post_title'   => (string) $live_db->post_title,
+						'post_content' => (string) $live_db->post_content,
 					);
 				}
-			}
-		}
-		unset( $field );
-
-		// Enforce two-sided reciprocal permissions BEFORE saving either database (#55).
-		$schema_plan = wp_mem_databases_plan_reciprocal_schema( $validated_schema, (int) $db->ID );
-		if ( is_wp_error( $schema_plan ) ) {
-			return $schema_plan;
-		}
-	}
-
-	if ( $needs_post ) {
-		$updated = wp_update_post( $post_update, true );
-		if ( is_wp_error( $updated ) ) {
-			return $updated;
-		}
-	}
-
-	if ( null !== $schema_plan ) {
-		$committed = wp_mem_databases_commit_reciprocal_schema( $schema_plan['target_updates'], (int) $db->ID );
-		if ( is_wp_error( $committed ) ) {
-			return $committed;
-		}
-
-		$validated_schema = $schema_plan['schema'];
-		update_post_meta( $db->ID, '_wp_mem_db_schema', $validated_schema );
-
-		// Prune removed field IDs from views' visibleFields so views stay valid.
-		$valid_ids = array_keys( wp_mem_databases_schema_map( $validated_schema ) );
-		$views     = wp_mem_databases_get_all_views( $db->ID, $validated_schema );
-		foreach ( $views as &$v ) {
-			if ( is_array( $v['visibleFields'] ?? null ) ) {
-				$v['visibleFields'] = array_values( array_intersect( $v['visibleFields'], $valid_ids ) );
-			}
-			foreach ( array( 'statusField', 'dateField', 'groupBy' ) as $key ) {
-				if ( ! in_array( $v[ $key ] ?? '', $valid_ids, true ) ) {
-					$v[ $key ] = '';
+			} elseif ( $needs_post ) {
+				$updated = wp_update_post( function_exists( 'wp_slash' ) ? wp_slash( $post_update ) : $post_update, true );
+				if ( is_wp_error( $updated ) ) {
+					return $updated;
 				}
 			}
-			foreach ( array( 'filters', 'sort' ) as $key ) {
-				$allowed = 'sort' === $key ? array_merge( $valid_ids, array( 'title', 'id', 'createdAt', 'modifiedAt' ) ) : $valid_ids;
-				$v[ $key ] = array_values( array_filter( $v[ $key ] ?? array(), static fn( $rule ) => in_array( $rule['field'], $allowed, true ) ) );
-			}
-		}
-		unset( $v );
-		update_post_meta( $db->ID, '_wp_mem_db_views', $views );
 
-		// Prune removed field IDs from quick filter presets while keeping private presets intact.
-		$presets = wp_mem_databases_get_all_presets( $db->ID );
-		if ( ! empty( $presets ) ) {
-			foreach ( $presets as &$p ) {
-				if ( is_array( $p['filters'] ?? null ) ) {
-					$p['filters'] = array_values(
-						array_filter(
-							$p['filters'],
-							static fn( $rule ) => is_array( $rule ) && in_array( (string) ( $rule['field'] ?? '' ), $valid_ids, true )
-						)
+			$committed_targets = array();
+			$committed         = wp_mem_databases_commit_reciprocal_schema( $schema_plan['target_updates'], (int) $db->ID, $committed_targets );
+			if ( is_wp_error( $committed ) ) {
+				if ( null !== $prior_post_state && ! wp_mem_databases_restore_post_fields( $prior_post_state ) ) {
+					return new WP_Error(
+						'wp_mem_schema_rollback_failed',
+						__( 'Could not complete the schema update or restore prior database metadata. Reload before retrying.', 'wp-mem' ),
+						array( 'status' => 500 )
 					);
 				}
+				return $committed;
 			}
-			unset( $p );
-			update_post_meta( $db->ID, '_wp_mem_db_presets', $presets );
-		}
 
-		// Reconcile stored entry templates against the updated schema while preserving hidden relation defaults and body blocks (#56).
-		$templates = wp_mem_databases_get_templates( $db->ID );
-		if ( ! empty( $templates ) ) {
-			$reconciled_templates = array();
-			foreach ( $templates as $tpl ) {
-				if ( ! is_array( $tpl ) ) {
-					continue;
+			$validated_schema = $schema_plan['schema'];
+			if ( function_exists( 'wp_mem_schema_commit' ) ) {
+				$source_commit = wp_mem_schema_commit( (int) $db->ID, $expected_schema_version, $validated_schema );
+				if ( is_wp_error( $source_commit ) ) {
+					$targets_rolled_back = wp_mem_databases_rollback_reciprocal_commits( $committed_targets );
+					$post_rolled_back    = null === $prior_post_state || wp_mem_databases_restore_post_fields( $prior_post_state );
+					if ( ! $targets_rolled_back || ! $post_rolled_back ) {
+						return new WP_Error(
+							'wp_mem_schema_rollback_failed',
+							__( 'Could not complete the schema update or fully restore prior database state. Reload before retrying.', 'wp-mem' ),
+							array( 'status' => 500 )
+						);
+					}
+					return $source_commit;
 				}
-				$tpl['fields']          = wp_mem_databases_reconcile_template_fields( $tpl['fields'] ?? array(), $validated_schema, false );
-				$reconciled_templates[] = $tpl;
+			} else {
+				update_post_meta( $db->ID, '_wp_mem_db_schema', $validated_schema );
 			}
-			update_post_meta( $db->ID, '_wp_mem_db_templates', $reconciled_templates );
-		}
-	}
 
-	if ( array_key_exists( 'defaultViewId', $params ) ) {
-		update_post_meta( $db->ID, '_wp_mem_db_default_view', sanitize_text_field( (string) $params['defaultViewId'] ) );
+			// Prune removed field IDs from views' visibleFields so views stay valid.
+			$valid_ids = array_keys( wp_mem_databases_schema_map( $validated_schema ) );
+			$views     = wp_mem_databases_get_all_views( $db->ID, $validated_schema );
+			foreach ( $views as &$v ) {
+				if ( is_array( $v['visibleFields'] ?? null ) ) {
+					$v['visibleFields'] = array_values( array_intersect( $v['visibleFields'], $valid_ids ) );
+				}
+				foreach ( array( 'statusField', 'dateField', 'groupBy' ) as $key ) {
+					if ( ! in_array( $v[ $key ] ?? '', $valid_ids, true ) ) {
+						$v[ $key ] = '';
+					}
+				}
+				foreach ( array( 'filters', 'sort' ) as $key ) {
+					$allowed = 'sort' === $key ? array_merge( $valid_ids, array( 'title', 'id', 'createdAt', 'modifiedAt' ) ) : $valid_ids;
+					$v[ $key ] = array_values( array_filter( $v[ $key ] ?? array(), static fn( $rule ) => in_array( $rule['field'], $allowed, true ) ) );
+				}
+			}
+			unset( $v );
+			update_post_meta( $db->ID, '_wp_mem_db_views', $views );
+
+			// Prune removed field IDs from quick filter presets while keeping private presets intact.
+			$presets = wp_mem_databases_get_all_presets( $db->ID );
+			if ( ! empty( $presets ) ) {
+				foreach ( $presets as &$p ) {
+					if ( is_array( $p['filters'] ?? null ) ) {
+						$p['filters'] = array_values(
+							array_filter(
+								$p['filters'],
+								static fn( $rule ) => is_array( $rule ) && in_array( (string) ( $rule['field'] ?? '' ), $valid_ids, true )
+							)
+						);
+					}
+				}
+				unset( $p );
+				update_post_meta( $db->ID, '_wp_mem_db_presets', $presets );
+			}
+
+			// Reconcile stored entry templates against the updated schema while preserving hidden relation defaults and body blocks (#56).
+			$templates = wp_mem_databases_get_templates( $db->ID );
+			if ( ! empty( $templates ) ) {
+				$reconciled_templates = array();
+				foreach ( $templates as $tpl ) {
+					if ( ! is_array( $tpl ) ) {
+						continue;
+					}
+					$tpl['fields']          = wp_mem_databases_reconcile_template_fields( $tpl['fields'] ?? array(), $validated_schema, false );
+					$reconciled_templates[] = $tpl;
+				}
+				update_post_meta( $db->ID, '_wp_mem_db_templates', $reconciled_templates );
+			}
+
+			if ( array_key_exists( 'defaultViewId', $params ) ) {
+				update_post_meta( $db->ID, '_wp_mem_db_default_view', sanitize_text_field( (string) $params['defaultViewId'] ) );
+			}
+		} finally {
+			wp_mem_databases_unlock_schemas( $locks );
+		}
+	} elseif ( $needs_post || array_key_exists( 'defaultViewId', $params ) ) {
+		// Serialize metadata-only updates with the per-database lock so concurrent
+		// renames cannot interleave with a schema PATCH that also carries title/description.
+		$locks = wp_mem_databases_lock_schemas( array( (int) $db->ID ) );
+		if ( false === $locks ) {
+			return new WP_Error( 'stale_schema', __( 'The database properties have changed. Reload before saving.', 'wp-mem' ), array( 'status' => 409 ) );
+		}
+		try {
+			if ( $needs_post ) {
+				$updated = wp_update_post( function_exists( 'wp_slash' ) ? wp_slash( $post_update ) : $post_update, true );
+				if ( is_wp_error( $updated ) ) {
+					return $updated;
+				}
+			}
+
+			if ( array_key_exists( 'defaultViewId', $params ) ) {
+				update_post_meta( $db->ID, '_wp_mem_db_default_view', sanitize_text_field( (string) $params['defaultViewId'] ) );
+			}
+		} finally {
+			wp_mem_databases_unlock_schemas( $locks );
+		}
 	}
 
 	$fresh = get_post( $db->ID );
@@ -4724,6 +5298,18 @@ function wp_mem_databases_rest_update_record( WP_REST_Request $request ) {
 
 	$params = $request->get_json_params();
 	$params = is_array( $params ) ? $params : $request->get_params();
+	// Require a valid positive integer revision at the REST boundary.
+	$validated_revision = wp_mem_databases_require_version_token(
+		$params,
+		'revision',
+		'revision_required',
+		__( 'Provide the current revision when updating a record.', 'wp-mem' ),
+		'invalid_revision',
+		__( 'revision must be a positive integer.', 'wp-mem' )
+	);
+	if ( is_wp_error( $validated_revision ) ) {
+		return $validated_revision;
+	}
 
 	$prior_record = wp_mem_databases_format_record( $post, $db->ID, $schema, false );
 

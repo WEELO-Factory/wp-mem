@@ -496,6 +496,132 @@ test('#41 rejects invalid values across all six typed properties while preservin
     expect(afterEdit.revision).toBeGreaterThan(record.revision);
 });
 
+test('#41 requires optimistic version fields on REST updates and rejects competing schema edits without discarding fields', async ({
+    page,
+    site,
+}) => {
+    const db = await createDatabase(site, { title: 'Concurrent Schema Lab' });
+    const record = await createRecord(site, db.id, {
+        title: 'Guarded Row',
+        fields: { status: 'To do', notes: 'Original note' },
+    });
+
+    await site.open(page, `database/${db.id}`);
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText('Concurrent Schema Lab');
+
+    // #568: Direct REST schema PATCH without schemaVersion and record PATCH without revision return 422 without mutating state.
+    const restChecks = await page.evaluate(
+        async ({ dbId, recordId, fields }) => {
+            const call = async (path, data) => {
+                try {
+                    await window.wp.apiFetch({ path, method: 'PATCH', data });
+                    return { status: 200 };
+                } catch (err) {
+                    return { status: err.data?.status, code: err.code };
+                }
+            };
+            const missingSchemaVer = await call(`/wp-mem/v1/databases/${dbId}`, {
+                fields: [...fields, { id: 'unversioned', name: 'Unversioned', type: 'text', default: '' }],
+            });
+            const missingRevision = await call(`/wp-mem/v1/databases/${dbId}/records/${recordId}`, {
+                fields: { notes: 'Unversioned overwrite' },
+            });
+            const titleOnlyOk = await call(`/wp-mem/v1/databases/${dbId}`, {
+                title: 'Concurrent Schema Lab v1',
+            });
+            return { missingSchemaVer, missingRevision, titleOnlyOk };
+        },
+        { dbId: db.id, recordId: record.id, fields: db.fields }
+    );
+    expect(restChecks.missingSchemaVer).toEqual({ status: 422, code: 'schema_version_required' });
+    expect(restChecks.missingRevision).toEqual({ status: 422, code: 'revision_required' });
+    expect(restChecks.titleOnlyOk).toEqual({ status: 200 });
+
+    // #568 permission boundary: read-only subscriber omitting version fields receives 403, not 422.
+    const readerPage = await site.login('reader');
+    await site.open(readerPage, `database/${db.id}`);
+    const readerChecks = await readerPage.evaluate(
+        async ({ dbId, recordId, fields }) => {
+            const call = async (path, data) => {
+                try {
+                    await window.wp.apiFetch({ path, method: 'PATCH', data });
+                    return { status: 200 };
+                } catch (err) {
+                    return { status: err.data?.status, code: err.code };
+                }
+            };
+            return {
+                schemaDenied: await call(`/wp-mem/v1/databases/${dbId}`, { fields }),
+                recordDenied: await call(`/wp-mem/v1/databases/${dbId}/records/${recordId}`, { title: 'Denied' }),
+            };
+        },
+        { dbId: db.id, recordId: record.id, fields: db.fields }
+    );
+    expect(readerChecks.schemaDenied.status).toBe(403);
+    expect(readerChecks.recordDenied.status).toBe(403);
+
+    // #571: Two editors open Database settings at the same schemaVersion; only the first save succeeds and the second sees a 409 error without losing Editor 1's property.
+    const editorPage = await site.login('editor');
+    await site.open(page, `database/${db.id}`);
+    await site.open(editorPage, `database/${db.id}`);
+
+    await page.getByRole('button', { name: 'Database options' }).click();
+    await page.getByRole('menuitem', { name: 'Database settings' }).click();
+    const adminDialog = page.getByRole('dialog', { name: 'Database settings' });
+
+    await editorPage.getByRole('button', { name: 'Database options' }).click();
+    await editorPage.getByRole('menuitem', { name: 'Database settings' }).click();
+    const editorDialog = editorPage.getByRole('dialog', { name: 'Database settings' });
+
+    await adminDialog.getByLabel('New property').fill('Budget Code');
+    await adminDialog.getByRole('button', { name: 'Add property' }).click();
+    await adminDialog.getByRole('button', { name: 'Save' }).click();
+    await expect(adminDialog).toBeHidden();
+
+    await editorDialog.getByLabel('New property').fill('Stale Field');
+    await editorDialog.getByRole('button', { name: 'Add property' }).click();
+    const staleResp = editorPage.waitForResponse((res) => {
+        const req = res.request();
+        const isPatch =
+            req.method() === 'PATCH' || (req.headers()['x-http-method-override'] || '').toUpperCase() === 'PATCH';
+        return isPatch && decodeURIComponent(res.url()).includes(`/wp-mem/v1/databases/${db.id}`);
+    });
+    await editorDialog.getByRole('button', { name: 'Save' }).click();
+    expect((await staleResp).status()).toBe(409);
+    await expect(editorDialog.locator('.components-notice.is-error')).toContainText(/changed|reload/i);
+
+    // Parallel REST schema PATCHes sharing the same schemaVersion produce strictly one 200 and one 409.
+    const currentDb = (await site.api('GET', `/wp-mem/v1/databases/${db.id}`)).database;
+    const parallelStatuses = await page.evaluate(
+        async ({ dbId, schemaVersion, fields }) => {
+            const send = async (id, name) => {
+                try {
+                    await window.wp.apiFetch({
+                        path: `/wp-mem/v1/databases/${dbId}`,
+                        method: 'PATCH',
+                        data: { schemaVersion, fields: [...fields, { id, name, type: 'text', default: '' }] },
+                    });
+                    return 200;
+                } catch (err) {
+                    return err.data?.status ?? 0;
+                }
+            };
+            return Promise.all([send('race_one', 'Race One'), send('race_two', 'Race Two')]);
+        },
+        { dbId: db.id, schemaVersion: currentDb.schemaVersion, fields: currentDb.fields }
+    );
+    expect([...parallelStatuses].sort()).toEqual([200, 409]);
+
+    await page.reload();
+    const finalDb = (await site.api('GET', `/wp-mem/v1/databases/${db.id}`)).database;
+    const finalFieldIds = finalDb.fields.map((f) => f.id);
+    expect(finalFieldIds).toContain('budget_code');
+    expect(finalFieldIds).not.toContain('stale_field');
+    expect(finalFieldIds.includes('race_one') !== finalFieldIds.includes('race_two')).toBe(true);
+    const finalRecord = (await site.api('GET', `/wp-mem/v1/databases/${db.id}/records/${record.id}`)).record;
+    expect(finalRecord.fields.notes).toBe('Original note');
+});
+
 // #42 — Open a database as its own page
 
 test('#42 creates a standalone database from the sidebar and opens it at its own workspace URL', async ({ page, site }) => {

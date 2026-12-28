@@ -78,7 +78,7 @@ mcp_assert( true === $listed_embeds['embeds'][0]['accessible'], 'Embed should be
 mcp_assert( 2 === count( $listed_embeds['embeds'][0]['records'] ), 'Expected both source records in live embed.' );
 
 // Updating the source record reflects live through the embed.
-$views_update_record( $embed_db['id'], $embed_r1['id'], array( 'fields' => array( 'status' => 'Review' ) ) );
+$embed_r1 = $views_update_record( $embed_db['id'], $embed_r1['id'], array( 'revision' => (int) $embed_r1['revision'], 'fields' => array( 'status' => 'Review' ) ) );
 $listed_after_edit = mcp_call( 'list-embedded-databases', array( 'pageId' => $doc_id ) );
 $found_r1 = array_values( array_filter( $listed_after_edit['embeds'][0]['records'], static fn( $r ) => $r['id'] === $embed_r1['id'] ) );
 mcp_assert( 1 === count( $found_r1 ) && 'Review' === $found_r1[0]['fields']['status'], 'Embedded database did not reflect live source record edit.' );
@@ -268,7 +268,7 @@ mcp_assert( array( $embed_r1['id'] ) === array_column( $two_embeds['embeds'][0][
 mcp_assert( array( $embed_r2['id'] ) === array_column( $two_embeds['embeds'][1]['records'], 'id' ), 'Completed view embed returned wrong rows.' );
 
 // Updating source record shifts it between linked views without duplicating rows.
-$views_update_record( $embed_db['id'], $embed_r1['id'], array( 'fields' => array( 'status' => 'Done' ) ) );
+$embed_r1 = $views_update_record( $embed_db['id'], $embed_r1['id'], array( 'revision' => (int) $embed_r1['revision'], 'fields' => array( 'status' => 'Done' ) ) );
 $two_embeds_moved = mcp_call( 'list-embedded-databases', array( 'pageId' => $doc_id ) );
 mcp_assert( empty( $two_embeds_moved['embeds'][0]['records'] ), 'Moved record should leave Active Only embed.' );
 mcp_assert( 2 === count( $two_embeds_moved['embeds'][1]['records'] ), 'Moved record should appear in Completed Only embed.' );
@@ -514,7 +514,7 @@ mcp_assert( array( $pr2['id'] ) === $lanes_by_key['In progress']['recordIds'], '
 mcp_assert( isset( $lanes_by_key[''] ) && true === $lanes_by_key['']['isUnassigned'] && array( $pr3['id'] ) === $lanes_by_key['']['recordIds'], 'Unassigned lane missing legacy card.' );
 
 // Move card via record update and verify board updates cleanly.
-$views_update_record( $proj_db['id'], $pr2['id'], array( 'fields' => array( 'status' => 'Done' ) ) );
+$pr2 = $views_update_record( $proj_db['id'], $pr2['id'], array( 'revision' => (int) $pr2['revision'], 'fields' => array( 'status' => 'Done' ) ) );
 $board_after = mcp_call( 'query-view', array( 'databaseId' => $proj_db['id'], 'viewId' => 'view_board' ) );
 $after_lanes = array_column( $board_after['projection']['lanes'], null, 'key' );
 mcp_assert( 0 === $after_lanes['In progress']['total'] && array( $pr2['id'] ) === $after_lanes['Done']['recordIds'], 'Board lanes did not reflect status move.' );
@@ -629,12 +629,12 @@ $pub_days = array_column( $dec_pub['projection']['days'], 'recordIds', 'date' );
 mcp_assert( 'publish_date' === $dec_pub['projection']['dateField'] && array( $cal_dec['id'] ) === ( $pub_days['2026-12-18'] ?? array() ), 'Switching calendar dateField failed.' );
 
 // Schedule undated record and move across months.
-$views_update_record( $cal_db['id'], $cal_undated['id'], array( 'fields' => array( 'due_date' => '2026-12-20' ) ) );
+$cal_undated = $views_update_record( $cal_db['id'], $cal_undated['id'], array( 'revision' => (int) $cal_undated['revision'], 'fields' => array( 'due_date' => '2026-12-20' ) ) );
 $dec_scheduled = mcp_call( 'query-view', array( 'databaseId' => $cal_db['id'], 'viewId' => 'view_calendar', 'month' => '2026-12' ) );
 $sched_days = array_column( $dec_scheduled['projection']['days'], 'recordIds', 'date' );
 mcp_assert( array( $cal_undated['id'] ) === ( $sched_days['2026-12-20'] ?? array() ) && 0 === $dec_scheduled['projection']['undated']['total'], 'Scheduling undated item did not update calendar.' );
 
-$views_update_record( $cal_db['id'], $cal_undated['id'], array( 'fields' => array( 'due_date' => '2027-01-15' ) ) );
+$cal_undated = $views_update_record( $cal_db['id'], $cal_undated['id'], array( 'revision' => (int) $cal_undated['revision'], 'fields' => array( 'due_date' => '2027-01-15' ) ) );
 $jan = mcp_call( 'query-view', array( 'databaseId' => $cal_db['id'], 'viewId' => 'view_calendar', 'month' => '2027-01' ) );
 $jan_days = array_column( $jan['projection']['days'], 'recordIds', 'date' );
 mcp_assert( array( $cal_jan['id'] ) === ( $jan_days['2027-01-10'] ?? array() ) && array( $cal_undated['id'] ) === ( $jan_days['2027-01-15'] ?? array() ), 'Rescheduled item missing from January calendar.' );
@@ -1257,7 +1257,7 @@ $fb_person  = wp_mem_record_meta_matches( $search_work_db['id'], $search_schema,
 mcp_assert( $idx_person === $fb_person && array( $st_aster['id'] ) === array_keys( $idx_person ), 'Indexed and fallback person search disagreed.' );
 
 // Renaming the related project updates search immediately.
-$views_update_record( $search_proj_db['id'], $proj_sailing['id'], array( 'title' => 'HarborWay' ) );
+$proj_sailing = $views_update_record( $search_proj_db['id'], $proj_sailing['id'], array( 'revision' => (int) $proj_sailing['revision'], 'title' => 'HarborWay' ) );
 $s_old = mcp_call( 'query-view', array( 'databaseId' => $search_work_db['id'], 'search' => 'Sailing' ) );
 $s_new = mcp_call( 'query-view', array( 'databaseId' => $search_work_db['id'], 'search' => 'HarborWay' ) );
 mcp_assert( empty( $s_old['records'] ) && 0 === $s_old['pagination']['total'], 'Old related record name still matched after rename.' );
