@@ -347,6 +347,64 @@ echo json_encode( compact(
     });
 });
 
+test('#575 legacy revision init handles concurrent revision 1 row appearance and transient init claim contention', () => {
+    const result = runPhp(`
+seed_db( 10, 'Tasks', array() );
+seed_record( 21, 10, 'Legacy appears at rev 1', array(), null );
+seed_record( 22, 10, 'Legacy init lock contention', array(), null );
+
+// Case 1: init claim held transiently on record 21 while another worker writes '1' (e.g. rollback) and releases.
+$GLOBALS['options']['wp_mem_rev_init_21'] = time() . ':winner';
+$init_tries_21 = 0;
+$GLOBALS['on_before_lock'] = function ( $name ) use ( &$init_tries_21 ) {
+    if ( 'wp_mem_rev_init_21' === $name ) {
+        ++$init_tries_21;
+        if ( 2 === $init_tries_21 ) {
+            $GLOBALS['meta'][21]['_wp_mem_record_rev'] = '1';
+            unset( $GLOBALS['options']['wp_mem_rev_init_21'] );
+        }
+    }
+};
+$cas_21_ok = wp_mem_record_compare_and_swap_revision( 21, 1, 2 );
+$rev_21 = wp_mem_record_get_revision( 21, true );
+
+// Case 2: concurrent initializer holds wp_mem_rev_init_22 transiently, writes '2', and releases;
+// wp_mem_record_increment_revision() waits and advances 2 -> 3 without failing with false.
+$GLOBALS['options']['wp_mem_rev_init_22'] = time() . ':other';
+$init_tries_22 = 0;
+$GLOBALS['on_before_lock'] = function ( $name ) use ( &$init_tries_22 ) {
+    if ( 'wp_mem_rev_init_22' === $name ) {
+        ++$init_tries_22;
+        if ( 3 === $init_tries_22 ) {
+            $GLOBALS['meta'][22]['_wp_mem_record_rev'] = '2';
+            unset( $GLOBALS['options']['wp_mem_rev_init_22'] );
+        }
+    }
+};
+$inc_22 = wp_mem_record_increment_revision( 22 );
+$GLOBALS['on_before_lock'] = null;
+$rev_22 = wp_mem_record_get_revision( 22, true );
+
+// Case 3: stale expired init claim (>15s) is reclaimed cleanly.
+seed_record( 23, 10, 'Legacy stale init claim', array(), null );
+$GLOBALS['options']['wp_mem_rev_init_23'] = ( time() - 60 ) . ':crashed';
+$cas_23_ok = wp_mem_record_compare_and_swap_revision( 23, 1, 2 );
+$rev_23 = wp_mem_record_get_revision( 23, true );
+$leftover_23 = isset( $GLOBALS['options']['wp_mem_rev_init_23'] );
+
+echo json_encode( compact( 'cas_21_ok', 'rev_21', 'inc_22', 'rev_22', 'cas_23_ok', 'rev_23', 'leftover_23' ) );
+`);
+    assert.deepEqual(result, {
+        cas_21_ok: true,
+        rev_21: 2,
+        inc_22: 3,
+        rev_22: 3,
+        cas_23_ok: true,
+        rev_23: 2,
+        leftover_23: false,
+    });
+});
+
 test('#573 create-record rolls back the new post and any synced target when reciprocal sync fails', () => {
     const result = runPhp(`
 seed_db( 10, 'DB A', array(

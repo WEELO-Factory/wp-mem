@@ -186,6 +186,23 @@ function wp_mem_record_compare_and_swap_revision( $record_id, $expected_rev, $ne
 			'_wp_mem_record_rev'
 		)
 	);
+	if ( '1' === (string) $existing ) {
+		// Row materialized with revision 1 after our initial UPDATE; retry conditional CAS directly.
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Retry conditional CAS when legacy row appeared at revision 1.
+		$retried = $wpdb->query(
+			$wpdb->prepare(
+				"UPDATE {$wpdb->postmeta} SET meta_value = %s WHERE post_id = %d AND meta_key = %s AND meta_value = %s",
+				(string) $next,
+				$id,
+				'_wp_mem_record_rev',
+				'1'
+			)
+		);
+		if ( function_exists( 'wp_cache_delete' ) ) {
+			wp_cache_delete( $id, 'post_meta' );
+		}
+		return false !== $retried && (int) $retried >= 1;
+	}
 	if ( null !== $existing && '' !== (string) $existing && '0' !== (string) $existing ) {
 		if ( function_exists( 'wp_cache_delete' ) ) {
 			wp_cache_delete( $id, 'post_meta' );
@@ -198,20 +215,92 @@ function wp_mem_record_compare_and_swap_revision( $record_id, $expected_rev, $ne
 	}
 
 	$init_option = 'wp_mem_rev_init_' . $id;
-	// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Atomic UNIQUE(option_name) claim for one-time revision row creation.
-	$claimed = $wpdb->query(
-		$wpdb->prepare(
-			"INSERT IGNORE INTO {$wpdb->options} ( option_name, option_value, autoload ) VALUES ( %s, %s, %s )",
-			$init_option,
-			(string) $next,
-			'off'
-		)
-	);
-	if ( function_exists( 'wp_cache_delete' ) ) {
-		wp_cache_delete( $init_option, 'options' );
-		wp_cache_delete( 'notoptions', 'options' );
+	$init_token  = '';
+	for ( $init_try = 0; $init_try < 10; $init_try++ ) {
+		$now       = time();
+		$candidate = $now . ':' . bin2hex( random_bytes( 8 ) );
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Atomic UNIQUE(option_name) claim for one-time revision row creation.
+		$claimed = $wpdb->query(
+			$wpdb->prepare(
+				"INSERT IGNORE INTO {$wpdb->options} ( option_name, option_value, autoload ) VALUES ( %s, %s, %s )",
+				$init_option,
+				$candidate,
+				'off'
+			)
+		);
+		if ( function_exists( 'wp_cache_delete' ) ) {
+			wp_cache_delete( $init_option, 'options' );
+			wp_cache_delete( 'notoptions', 'options' );
+		}
+		if ( 1 === (int) $claimed ) {
+			$init_token = $candidate;
+			break;
+		}
+
+		// Reclaim a stale init claim left behind by a crashed worker (> 15s).
+		$held_val = wp_mem_record_read_lock_value( $init_option );
+		if ( '' !== $held_val ) {
+			$parts   = explode( ':', $held_val, 2 );
+			$held_ts = (int) ( $parts[0] ?? 0 );
+			if ( $held_ts > 0 && $held_ts < $now - 15 ) {
+				// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Conditional reclaim of expired legacy revision init claim.
+				$reclaimed = $wpdb->query(
+					$wpdb->prepare(
+						"UPDATE {$wpdb->options} SET option_value = %s WHERE option_name = %s AND option_value = %s",
+						$candidate,
+						$init_option,
+						$held_val
+					)
+				);
+				if ( function_exists( 'wp_cache_delete' ) ) {
+					wp_cache_delete( $init_option, 'options' );
+					wp_cache_delete( 'notoptions', 'options' );
+				}
+				if ( 1 === (int) $reclaimed ) {
+					$init_token = $candidate;
+					break;
+				}
+			}
+		}
+
+		// Check if the winning initializer already inserted the revision row.
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Check whether winning initializer finished creating revision row.
+		$observed = $wpdb->get_var(
+			$wpdb->prepare(
+				"SELECT meta_value FROM {$wpdb->postmeta} WHERE post_id = %d AND meta_key = %s ORDER BY meta_id ASC LIMIT 1",
+				$id,
+				'_wp_mem_record_rev'
+			)
+		);
+		if ( '1' === (string) $observed ) {
+			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Retry conditional CAS once revision 1 row is visible.
+			$retried = $wpdb->query(
+				$wpdb->prepare(
+					"UPDATE {$wpdb->postmeta} SET meta_value = %s WHERE post_id = %d AND meta_key = %s AND meta_value = %s",
+					(string) $next,
+					$id,
+					'_wp_mem_record_rev',
+					'1'
+				)
+			);
+			if ( function_exists( 'wp_cache_delete' ) ) {
+				wp_cache_delete( $id, 'post_meta' );
+			}
+			return false !== $retried && (int) $retried >= 1;
+		}
+		if ( null !== $observed && '' !== (string) $observed && '0' !== (string) $observed ) {
+			if ( function_exists( 'wp_cache_delete' ) ) {
+				wp_cache_delete( $id, 'post_meta' );
+			}
+			return false;
+		}
+
+		if ( $init_try + 1 < 10 ) {
+			usleep( 10000 );
+		}
 	}
-	if ( 1 !== (int) $claimed ) {
+
+	if ( '' === $init_token ) {
 		if ( function_exists( 'wp_cache_delete' ) ) {
 			wp_cache_delete( $id, 'post_meta' );
 		}
@@ -240,8 +329,8 @@ function wp_mem_record_compare_and_swap_revision( $record_id, $expected_rev, $ne
 				array( '%d', '%s', '%s' )
 			);
 			$ok = ( 1 === (int) $inserted );
-		} elseif ( '' === (string) $recheck || '0' === (string) $recheck ) {
-			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Promote empty/zero revision meta to target revision.
+		} elseif ( '' === (string) $recheck || '0' === (string) $recheck || '1' === (string) $recheck ) {
+			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Promote empty/zero/1 revision meta to target revision.
 			$reupdated = $wpdb->query(
 				$wpdb->prepare(
 					"UPDATE {$wpdb->postmeta} SET meta_value = %s WHERE post_id = %d AND meta_key = %s AND meta_value = %s",
@@ -254,11 +343,12 @@ function wp_mem_record_compare_and_swap_revision( $record_id, $expected_rev, $ne
 			$ok = ( false !== $reupdated && (int) $reupdated >= 1 );
 		}
 	} finally {
-		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Release one-time revision initialization claim.
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Conditional release of owned revision initialization claim.
 		$wpdb->query(
 			$wpdb->prepare(
-				"DELETE FROM {$wpdb->options} WHERE option_name = %s",
-				$init_option
+				"DELETE FROM {$wpdb->options} WHERE option_name = %s AND option_value = %s",
+				$init_option,
+				$init_token
 			)
 		);
 		if ( function_exists( 'wp_cache_delete' ) ) {
@@ -464,11 +554,14 @@ function wp_mem_record_increment_revision( $record_id ) {
 		return false;
 	}
 
-	for ( $attempt = 0; $attempt < 8; $attempt++ ) {
+	for ( $attempt = 0; $attempt < 20; $attempt++ ) {
 		$current = wp_mem_record_get_revision( $id, true );
 		$next    = $current + 1;
 		if ( wp_mem_record_compare_and_swap_revision( $id, $current, $next ) ) {
 			return $next;
+		}
+		if ( $attempt + 1 < 20 ) {
+			usleep( 5000 );
 		}
 	}
 
