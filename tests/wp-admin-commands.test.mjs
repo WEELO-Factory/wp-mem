@@ -2154,7 +2154,7 @@ test('#39 help role and topic matrix aligns visible controls, includes wiki guid
     });
     assert.match(
         editorWithWikiTopics.find((t) => t.id === 'wiki').steps.join(' '),
-        /Open a readable handbook from the sidebar below Inbox.*Favorites.*Verified.*Needs review.*Mark editable wiki pages/
+        /Open a readable handbook from the sidebar below Search.*Favorites.*Verified.*Needs review.*Mark editable wiki pages/
     );
     const readerWithWikiTopics = buildHelpTopics({
         canCreate: false,
@@ -2165,7 +2165,7 @@ test('#39 help role and topic matrix aligns visible controls, includes wiki guid
     });
     assert.match(
         readerWithWikiTopics.find((t) => t.id === 'wiki').steps.join(' '),
-        /Open a readable handbook from the sidebar below Inbox.*Favorites.*Verified.*Needs review/
+        /Open a readable handbook from the sidebar below Search.*Favorites.*Verified.*Needs review/
     );
     assert.doesNotMatch(readerWithWikiTopics.find((t) => t.id === 'wiki').steps.join(' '), /Mark editable wiki pages|Wiki setup/);
     assert.equal(
@@ -2187,7 +2187,7 @@ test('#39 help role and topic matrix aligns visible controls, includes wiki guid
     assert.doesNotMatch(viewOnlyReader.find((t) => t.id === 'sharing').steps.join(' '), /\b(Share|Discuss)\b/);
     assert.doesNotMatch(viewOnlyReader.find((t) => t.id === 'editing').steps.join(' '), /\bNew page\b/);
     assert.match(viewOnlyReader.find((t) => t.id === 'wiki').steps.join(' '), /wiki shortcuts are hidden from the sidebar/);
-    assert.doesNotMatch(viewOnlyReader.find((t) => t.id === 'wiki').steps.join(' '), /Mark editable wiki pages|Wiki setup|Choose Team Wiki below Inbox/);
+    assert.doesNotMatch(viewOnlyReader.find((t) => t.id === 'wiki').steps.join(' '), /Mark editable wiki pages|Wiki setup|Open a readable handbook/);
     assert.equal(
         viewOnlyReader.find((t) => t.id === 'shortcuts').shortcuts.some((s) => s.label.includes('Quick capture')),
         false
@@ -2950,6 +2950,8 @@ test('#413 PHP and JS high-contrast return validators keep selected calendar mon
 
 test('#33 capture help explains the draft destination and access only to people who can capture', () => {
     const steps = (canCreate) => buildHelpTopics({ canCreate }).find(({ id }) => id === 'capture').steps.join(' ');
+    assert.match(steps(true), /Quick capture below Home/);
+    assert.doesNotMatch(steps(false), /Quick capture below Home/);
     assert.match(steps(true), /draft page under Personal.*can edit the draft.*Share/);
     assert.match(steps(true), /database you can edit.*New database/);
     assert.doesNotMatch(steps(false), /draft page under Personal/);

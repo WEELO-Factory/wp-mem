@@ -345,12 +345,13 @@ try {
     // #496 With no configured or accessible wiki, sidebar omits empty wiki shortcuts.
     assert.equal(q('#wm-sidebar [data-wm-action="wiki"]'), null);
     assert.equal(q('#wm-sidebar [data-wm-action="wiki-home"]'), null);
-    // Single explicit handbook appears below Inbox; when it disappears while focused, focus recovers to Inbox.
+    // Focus returns to Inbox when a focused handbook shortcut disappears.
     wikiHomesState = [{ id: 9, title: 'Review Handbook', kind: 'home', route: { view: 'read', id: 9 } }];
     app.emit('pages-changed');
     await settle();
     const singleWikiBtn = q('#wm-sidebar [data-wm-action="wiki-home"][data-wiki-home-id="9"]');
     assert(singleWikiBtn, 'Single readable handbook must appear in sidebar');
+    assert.equal(singleWikiBtn.previousElementSibling, q('#wm-sidebar [data-wm-action="search"]'));
     singleWikiBtn.focus();
     assert.equal(document.activeElement, singleWikiBtn);
     wikiHomesState = [];

@@ -352,7 +352,7 @@ function WikiShortcut({ item, dismiss }) {
 function Navigation({ dismiss } = {}) {
     const { app, route, tree, collections, unread, open, current, toggleBranch, setPin, treeBusy } = useWorkspace();
     const admin = adminCapabilities(app.config);
-    const { active } = frameState({
+    const { active, showNew } = frameState({
         active: route.view,
         canCreate: app.config.canCreate,
         canCreatePost: app.config.canCreatePost,
@@ -431,7 +431,6 @@ function Navigation({ dismiss } = {}) {
             case 'new': return row(id, 'New page', itemIcon('page'));
             case 'new-post': return row(id, 'New post', itemIcon('post'));
             case 'new-database': return row(id, 'New database', itemIcon('wp_mem_db'), () => open(id));
-            case 'capture': return row(id, 'Quick capture', pencil, () => open(id));
             default: return null;
         }
     });
@@ -472,8 +471,9 @@ function Navigation({ dismiss } = {}) {
                     className="wm-nav"
                 >
                     {row('home', 'Home', adminIcon('admin-home'))}
-                    {row('search', 'Search', adminIcon('search'), () => open('search'))}
+                    {showNew && row('capture', 'Quick capture', pencil, () => open('capture'))}
                     {row('inbox', unread ? 'Inbox (' + unread + ')' : 'Inbox', inbox)}
+                    {row('search', 'Search', adminIcon('search'), () => open('search'))}
                     {wikiShortcuts.length === 1 && renderWikiShortcut(wikiShortcuts[0])}
                     {create.length === 1 && create[0]}
                 </Flex>
