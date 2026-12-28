@@ -292,6 +292,276 @@ mcp_assert( 'revoked' === ( $inv_final['status'] ?? '' ) && ! empty( $inv_final[
 mcp_assert( ! isset( $index_final[ $inv_hash ] ), '#578 invite index entry removed once both writes confirm' );
 
 // =========================================================================
+// Concurrent redeem vs revoke barriers (links, invites, and multi-retry bulk)
+// =========================================================================
+
+// 1. Link revoke vs link redeem race (both directions):
+//    (a) Concurrent link revoke during redeem-share-token (link) right before grant save -> redeem fails 403, no active grant left.
+wp_set_current_user( 1 );
+$page_link_race = $make_private_page( 'Link Redeem Revoke Race 552', 1 );
+$link_res       = mcp_call( 'create-share-link', array( 'pageId' => $page_link_race, 'level' => 'view' ) );
+$link_id        = (string) $link_res['link']['id'];
+$link_query     = wp_parse_url( $link_res['url'], PHP_URL_QUERY );
+parse_str( is_string( $link_query ) ? $link_query : '', $link_parts );
+$link_tok = (string) ( $link_parts['wp_mem_share'] ?? '' );
+mcp_assert( '' !== $link_tok, '#552 extracted share link token' );
+
+$link_revoked_mid_redeem = false;
+$revoke_link_during_redeem = static function ( $check, $object_id, $meta_key ) use ( &$link_revoked_mid_redeem, &$revoke_link_during_redeem, $page_link_race ) {
+	if ( ! $link_revoked_mid_redeem && (int) $object_id === $page_link_race && '_wp_mem_sharing_grants' === $meta_key ) {
+		$link_revoked_mid_redeem = true;
+		remove_filter( 'add_post_metadata', $revoke_link_during_redeem, 10 );
+		remove_filter( 'update_post_metadata', $revoke_link_during_redeem, 10 );
+		$links                    = wp_mem_sharing_get_links( $page_link_race );
+		$next                     = $links;
+		$next[0]['revoked_at']    = time();
+		$next[0]['revoked_by']    = 1;
+		wp_mem_sharing_save_links( $page_link_race, $next, $links );
+	}
+	return $check;
+};
+add_filter( 'add_post_metadata', $revoke_link_during_redeem, 10, 3 );
+add_filter( 'update_post_metadata', $revoke_link_during_redeem, 10, 3 );
+
+wp_set_current_user( 3 );
+mcp_denied( 'redeem-share-token', array( 'type' => 'link', 'pageId' => $page_link_race, 'token' => $link_tok ), 403 );
+remove_filter( 'add_post_metadata', $revoke_link_during_redeem, 10 );
+remove_filter( 'update_post_metadata', $revoke_link_during_redeem, 10 );
+mcp_assert( true === $link_revoked_mid_redeem, '#552 link revoke hook ran mid-redeem' );
+mcp_assert( '' === wp_mem_sharing_active_grant_level( $page_link_race, 3 ), '#552 post-grant barrier revoked link grant when link was revoked mid-redeem' );
+
+//    (b) Concurrent link grant appended between initial grant scan and link save -> post-link sweep revokes it!
+wp_set_current_user( 1 );
+$page_link_sweep = $make_private_page( 'Link Post-Sweep Page 552', 1 );
+$link2_res       = mcp_call( 'create-share-link', array( 'pageId' => $page_link_sweep, 'level' => 'view' ) );
+$link2_id        = (string) $link2_res['link']['id'];
+
+$late_link_grant_injected = false;
+$inject_late_link_grant   = static function ( $check, $object_id, $meta_key ) use ( &$late_link_grant_injected, &$inject_late_link_grant, $page_link_sweep, $link2_id ) {
+	if ( ! $late_link_grant_injected && (int) $object_id === $page_link_sweep && '_wp_mem_sharing_links' === $meta_key ) {
+		$late_link_grant_injected = true;
+		remove_filter( 'update_post_metadata', $inject_late_link_grant, 10 );
+		$grants   = wp_mem_sharing_get_grants( $page_link_sweep );
+		$next     = $grants;
+		$next[]   = array(
+			'id'         => 'grt_late_link_552',
+			'page_id'    => $page_link_sweep,
+			'user_id'    => 3,
+			'email'      => 'reader@example.test',
+			'level'      => 'view',
+			'source'     => 'link',
+			'invite_id'  => '',
+			'link_id'    => $link2_id,
+			'granted_by' => 1,
+			'granted_at' => time(),
+			'expires_at' => 0,
+			'revoked_at' => 0,
+		);
+		wp_mem_sharing_save_grants( $page_link_sweep, $next, $grants );
+	}
+	return $check;
+};
+add_filter( 'update_post_metadata', $inject_late_link_grant, 10, 3 );
+$rev_link2 = mcp_call( 'revoke-share-link', array( 'pageId' => $page_link_sweep, 'linkId' => $link2_id ) );
+remove_filter( 'update_post_metadata', $inject_late_link_grant, 10 );
+mcp_assert( true === $late_link_grant_injected && true === $rev_link2['revoked'], '#552 link revoke completed after late redemption' );
+mcp_assert( '' === wp_mem_sharing_active_grant_level( $page_link_sweep, 3 ), '#552 post-link sweep revoked late-arriving link grant' );
+
+// 2. Invite revoke vs invite redeem race (both directions):
+//    (a) Concurrent invite revoke during redeem-share-token (invite) right before grant save -> redeem fails 403, no active grant left.
+wp_set_current_user( 1 );
+$page_inv_race = $make_private_page( 'Invite Redeem Revoke Race 552', 1 );
+$inv_race_res  = mcp_call( 'create-page-invite', array( 'pageId' => $page_inv_race, 'email' => 'reader@example.test', 'level' => 'view' ) );
+$inv_race_tok  = $extract_invite_token( $inv_race_res['url'] );
+
+$inv_revoked_mid_redeem   = false;
+$revoke_inv_during_redeem = static function ( $check, $object_id, $meta_key ) use ( &$inv_revoked_mid_redeem, &$revoke_inv_during_redeem, $page_inv_race ) {
+	if ( ! $inv_revoked_mid_redeem && (int) $object_id === $page_inv_race && '_wp_mem_sharing_grants' === $meta_key ) {
+		$inv_revoked_mid_redeem = true;
+		remove_filter( 'add_post_metadata', $revoke_inv_during_redeem, 10 );
+		remove_filter( 'update_post_metadata', $revoke_inv_during_redeem, 10 );
+		$invites                  = wp_mem_sharing_get_invites( $page_inv_race );
+		$next                     = $invites;
+		$next[0]['status']        = 'revoked';
+		$next[0]['revoked_at']    = time();
+		wp_mem_sharing_save_invites( $page_inv_race, $next, $invites );
+	}
+	return $check;
+};
+add_filter( 'add_post_metadata', $revoke_inv_during_redeem, 10, 3 );
+add_filter( 'update_post_metadata', $revoke_inv_during_redeem, 10, 3 );
+
+wp_set_current_user( 3 );
+mcp_denied( 'redeem-share-token', array( 'type' => 'invite', 'token' => $inv_race_tok ), 403 );
+remove_filter( 'add_post_metadata', $revoke_inv_during_redeem, 10 );
+remove_filter( 'update_post_metadata', $revoke_inv_during_redeem, 10 );
+mcp_assert( true === $inv_revoked_mid_redeem, '#552 invite revoke hook ran mid-redeem' );
+mcp_assert( '' === wp_mem_sharing_active_grant_level( $page_inv_race, 3 ), '#552 post-grant barrier revoked invite grant when invite was revoked mid-redeem' );
+
+//    (b) Concurrent invite grant appended right before invite revocation write -> post-invite sweep in revoke-guest-item revokes it!
+wp_set_current_user( 1 );
+$page_inv_sweep = $make_private_page( 'Invite Post-Sweep Page 552', 1 );
+$inv2_res       = mcp_call( 'create-page-invite', array( 'pageId' => $page_inv_sweep, 'email' => 'reader@example.test', 'level' => 'view' ) );
+$inv2_id        = (string) $inv2_res['invite']['id'];
+
+$late_inv_grant_injected = false;
+$inject_late_inv_grant   = static function ( $check, $object_id, $meta_key ) use ( &$late_inv_grant_injected, &$inject_late_inv_grant, $page_inv_sweep, $inv2_id ) {
+	if ( ! $late_inv_grant_injected && (int) $object_id === $page_inv_sweep && '_wp_mem_sharing_invites' === $meta_key ) {
+		$late_inv_grant_injected = true;
+		remove_filter( 'update_post_metadata', $inject_late_inv_grant, 10 );
+		$grants = wp_mem_sharing_get_grants( $page_inv_sweep );
+		$next   = $grants;
+		$next[] = array(
+			'id'         => 'grt_late_inv_552',
+			'page_id'    => $page_inv_sweep,
+			'user_id'    => 3,
+			'email'      => 'reader@example.test',
+			'level'      => 'view',
+			'source'     => 'invite',
+			'invite_id'  => $inv2_id,
+			'link_id'    => '',
+			'granted_by' => 1,
+			'granted_at' => time(),
+			'expires_at' => 0,
+			'revoked_at' => 0,
+		);
+		wp_mem_sharing_save_grants( $page_inv_sweep, $next, $grants );
+	}
+	return $check;
+};
+add_filter( 'update_post_metadata', $inject_late_inv_grant, 10, 3 );
+$rev_inv2 = mcp_call( 'revoke-guest-item', array( 'pageId' => $page_inv_sweep, 'recordKind' => 'invite', 'recordId' => $inv2_id ) );
+remove_filter( 'update_post_metadata', $inject_late_inv_grant, 10 );
+mcp_assert( true === $late_inv_grant_injected && true === $rev_inv2['revoked'], '#552 guest invite revoke completed after late redemption' );
+mcp_assert( '' === wp_mem_sharing_active_grant_level( $page_inv_sweep, 3 ), '#552 post-invite sweep revoked late-arriving invite grant' );
+
+// 3. Multi-conflict bulk retry accumulates linkedInviteIds across attempts:
+//    Attempt 1 hits grant conflict; Attempt 2 finds a newly added linked grant whose invite has a different
+//    email (only reachable via linkedInviteIds), saves grants, then hits invite conflict; Attempt 3 must still
+//    carry that second invite ID and mark it revoked!
+wp_set_current_user( 1 );
+$page_multi_bulk = $make_private_page( 'Multi-Retry Bulk Linked Invites 552', 1 );
+$now_mb          = time();
+wp_mem_sharing_save_invites(
+	$page_multi_bulk,
+	array(
+		array(
+			'id'          => 'inv_mb_1',
+			'page_id'     => $page_multi_bulk,
+			'email'       => 'alias-one-552@example.test',
+			'token_hash'  => 'hash_mb_1',
+			'level'       => 'view',
+			'invited_by'  => 1,
+			'created_at'  => $now_mb - 100,
+			'expires_at'  => $now_mb + 86400,
+			'status'      => 'accepted',
+			'accepted_by' => 0,
+			'accepted_at' => $now_mb - 90,
+			'revoked_at'  => 0,
+		),
+		array(
+			'id'          => 'inv_mb_2',
+			'page_id'     => $page_multi_bulk,
+			'email'       => 'alias-two-552@example.test',
+			'token_hash'  => 'hash_mb_2',
+			'level'       => 'view',
+			'invited_by'  => 1,
+			'created_at'  => $now_mb - 80,
+			'expires_at'  => $now_mb + 86400,
+			'status'      => 'pending',
+			'accepted_by' => 0,
+			'accepted_at' => 0,
+			'revoked_at'  => 0,
+		),
+	)
+);
+wp_mem_sharing_save_grants(
+	$page_multi_bulk,
+	array(
+		array(
+			'id'         => 'grt_mb_1',
+			'page_id'    => $page_multi_bulk,
+			'user_id'    => $guest_b,
+			'email'      => 'guest-b-552@example.test',
+			'level'      => 'view',
+			'source'     => 'invite',
+			'invite_id'  => 'inv_mb_1',
+			'link_id'    => '',
+			'granted_by' => 1,
+			'granted_at' => $now_mb - 90,
+			'expires_at' => 0,
+			'revoked_at' => 0,
+		),
+	)
+);
+
+$mb_stage    = 0;
+$inject_mb   = static function ( $check, $object_id, $meta_key ) use ( &$mb_stage, &$inject_mb, $page_multi_bulk, $guest_b, $now_mb ) {
+	if ( (int) $object_id !== $page_multi_bulk ) {
+		return $check;
+	}
+	if ( 0 === $mb_stage && '_wp_mem_sharing_grants' === $meta_key ) {
+		// Stage 0 -> 1: cause attempt 1 grant CAS conflict by appending a second linked grant (inv_mb_2).
+		$mb_stage = 1;
+		$cur      = wp_mem_sharing_get_grants( $page_multi_bulk );
+		$next     = $cur;
+		$next[]   = array(
+			'id'         => 'grt_mb_2',
+			'page_id'    => $page_multi_bulk,
+			'user_id'    => $guest_b,
+			'email'      => 'guest-b-552@example.test',
+			'level'      => 'view',
+			'source'     => 'invite',
+			'invite_id'  => 'inv_mb_2',
+			'link_id'    => '',
+			'granted_by' => 1,
+			'granted_at' => $now_mb - 10,
+			'expires_at' => 0,
+			'revoked_at' => 0,
+		);
+		wp_mem_sharing_save_grants( $page_multi_bulk, $next, $cur );
+		return $check;
+	}
+	if ( 1 === $mb_stage && '_wp_mem_sharing_invites' === $meta_key ) {
+		// Stage 1 -> 2: after attempt 2 commits grants (revoking both grt_mb_1 and grt_mb_2),
+		// cause an invite CAS conflict by appending an unrelated invite so attempt 3 must carry inv_mb_2!
+		$mb_stage = 2;
+		remove_filter( 'update_post_metadata', $inject_mb, 10 );
+		$cur    = wp_mem_sharing_get_invites( $page_multi_bulk );
+		$next   = $cur;
+		$next[] = array(
+			'id'          => 'inv_mb_other',
+			'page_id'     => $page_multi_bulk,
+			'email'       => 'unrelated-552@example.test',
+			'token_hash'  => 'hash_mb_other',
+			'level'       => 'view',
+			'invited_by'  => 1,
+			'created_at'  => $now_mb,
+			'expires_at'  => $now_mb + 86400,
+			'status'      => 'pending',
+			'accepted_by' => 0,
+			'accepted_at' => 0,
+			'revoked_at'  => 0,
+		);
+		wp_mem_sharing_save_invites( $page_multi_bulk, $next, $cur );
+		return $check;
+	}
+	return $check;
+};
+add_filter( 'update_post_metadata', $inject_mb, 10, 3 );
+$mb_res = mcp_call( 'revoke-guest-access', array( 'userId' => $guest_b ) );
+remove_filter( 'update_post_metadata', $inject_mb, 10 );
+
+mcp_assert( 2 === $mb_stage && true === $mb_res['complete'], '#552 multi-conflict bulk revoke completed cleanly' );
+$mb_invites = array();
+foreach ( wp_mem_sharing_get_invites( $page_multi_bulk ) as $inv ) {
+	$mb_invites[ (string) $inv['id'] ] = $inv;
+}
+mcp_assert( 'revoked' === ( $mb_invites['inv_mb_1']['status'] ?? '' ), '#552 multi-retry bulk revoke marked inv_mb_1 revoked' );
+mcp_assert( 'revoked' === ( $mb_invites['inv_mb_2']['status'] ?? '' ), '#552 multi-retry bulk revoke carried and marked inv_mb_2 revoked' );
+mcp_assert( 'pending' === ( $mb_invites['inv_mb_other']['status'] ?? '' ), '#552 multi-retry bulk revoke preserved concurrent unrelated invite' );
+
+// =========================================================================
 // Permission boundary checks
 // =========================================================================
 

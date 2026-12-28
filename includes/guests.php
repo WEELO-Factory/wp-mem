@@ -1763,11 +1763,20 @@ function wp_mem_guests_persist_wp_change( $caller_id, $page_id, array $change ) 
 		$grants_saved = true;
 	}
 
+	$revoked_invite_ids = array();
 	if ( ! empty( $change['invitesChanged'] ) ) {
 		$invites      = array_values( $change['invites'] );
 		$prev_invites = array_key_exists( 'previousInvites', $change ) && is_array( $change['previousInvites'] )
 			? array_values( $change['previousInvites'] )
 			: null;
+		foreach ( $invites as $inv ) {
+			if ( is_array( $inv ) && ( ! empty( $inv['revoked_at'] ) || 'revoked' === (string) ( $inv['status'] ?? '' ) ) ) {
+				$iid = trim( (string) ( $inv['id'] ?? '' ) );
+				if ( '' !== $iid ) {
+					$revoked_invite_ids[] = $iid;
+				}
+			}
+		}
 		$saved        = wp_mem_sharing_save_invites( $page_id, $invites, $prev_invites );
 		if ( ! $saved || wp_mem_sharing_get_invites( $page_id ) !== $invites ) {
 			// Grants already persisted above: still purge presence and shared index so
@@ -1786,6 +1795,22 @@ function wp_mem_guests_persist_wp_change( $caller_id, $page_id, array $change ) 
 					'grantsSaved' => $grants_saved,
 				)
 			);
+		}
+
+		// Post-invite sweep: revoke any grant appended by a redemption that raced
+		// between the grants write (or scan) and the invitation revocation write.
+		if ( ! empty( $revoked_invite_ids ) && function_exists( 'wp_mem_sharing_revoke_grants_for_sources' ) ) {
+			$post_sweep = wp_mem_sharing_revoke_grants_for_sources( $page_id, 'invite_id', $revoked_invite_ids, time() );
+			if ( is_wp_error( $post_sweep ) ) {
+				if ( $grants_saved ) {
+					wp_mem_guests_cleanup_affected_users( $page_id, $change );
+				}
+				return $post_sweep;
+			}
+			if ( ! empty( $post_sweep['affected_uids'] ) ) {
+				$existing_uids             = is_array( $change['affectedUserIds'] ?? null ) ? $change['affectedUserIds'] : array();
+				$change['affectedUserIds'] = array_values( array_unique( array_merge( $existing_uids, $post_sweep['affected_uids'] ) ) );
+			}
 		}
 	}
 
@@ -2109,8 +2134,14 @@ function wp_mem_guests_rest_revoke_all( WP_REST_Request $request ) {
 					)
 				);
 
-				// Ensure any originating invites linked to grants revoked in attempt 1
-				// are still marked revoked if invites had conflicted.
+				// Accumulate any originating invites linked to grants revoked on this
+				// or earlier attempts so subsequent invite-conflict retries never drop them.
+				if ( is_array( $fresh_change['linkedInviteIds'] ?? null ) && ! empty( $fresh_change['linkedInviteIds'] ) ) {
+					$carry_linked_invites = array_values(
+						array_unique( array_merge( $carry_linked_invites, $fresh_change['linkedInviteIds'] ) )
+					);
+				}
+
 				if ( ! empty( $carry_linked_invites ) ) {
 					$fresh_page    = $fresh_ctx['pages'][0];
 					$base_invites  = is_array( $fresh_change['invites'] ?? null ) ? $fresh_change['invites'] : $fresh_page['invites'];
