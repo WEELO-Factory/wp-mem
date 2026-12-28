@@ -187,6 +187,7 @@ function wp_mem_publish_restricted( $id ) {
 	// Match wp_publish_post(): change only status, then run core's hooks.
 	// wp_update_post() would filter the approved HTML as the anonymous cron user.
 	// A cancelled or rescheduled post must not be changed by an old callback.
+	// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery -- Compare-and-swap publish of a due restricted post; wp_update_post() would refilter HTML as the cron user.
 	$changed = $wpdb->update(
 		$wpdb->posts,
 		array( 'post_status' => 'private' ),

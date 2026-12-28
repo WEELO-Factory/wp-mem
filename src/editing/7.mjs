@@ -92,7 +92,7 @@ export function applySlashCommand({
     catalog = [],
     action = 'select',
     selectedIndex = 0,
-} = {}) {
+} = /** @type {any} */ ({})) {
     const nextBlocks = structuredClone(blocks);
     const activeIndex = nextBlocks.findIndex((block) => block.id === activeBlockId);
 

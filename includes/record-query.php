@@ -103,6 +103,12 @@ function wp_mem_index_predicate( $rule, $type ) {
 	if ( ! in_array( $op, array( 'is_empty', 'is_not_empty' ), true ) ) {
 		if ( in_array( $op, array( 'is_me', 'is_not_me' ), true ) ) {
 			$value = get_current_user_id();
+			if ( $value <= 0 ) {
+				if ( 'is_me' === $op ) {
+					return '0=1';
+				}
+				return "EXISTS (SELECT 1 FROM $table v WHERE $condition)";
+			}
 		}
 		if ( 'in' === $op || 'not_in' === $op ) {
 			$list = is_array( $value ) ? $value : array_map( 'trim', explode( ',', (string) $value ) );
@@ -111,6 +117,23 @@ function wp_mem_index_predicate( $rule, $type ) {
 				return 'in' === $op ? '0=1' : '1=1';
 			}
 			$condition .= $wpdb->prepare( ' AND v.text_value IN (' . implode( ',', array_fill( 0, count( $list ), '%s' ) ) . ')', $list );
+		} elseif ( in_array( $type, array( 'text', 'status' ), true ) && in_array( $op, array( 'eq', 'neq', 'contains', 'not_contains' ), true ) && '' === (string) $value ) {
+			if ( 'contains' === $op ) {
+				return '1=1';
+			}
+			if ( 'not_contains' === $op ) {
+				return '0=1';
+			}
+			// Empty values are omitted from the index, so eq "" matches empty rows and neq "" matches non-empty rows.
+			$negative = 'eq' === $op;
+			return ( $negative ? 'NOT ' : '' ) . "EXISTS (SELECT 1 FROM $table v WHERE $condition)";
+		} elseif ( 'number' === $type && ( is_bool( $value ) || ! is_numeric( $value ) || ! is_finite( (float) $value ) ) ) {
+			return '0=1';
+		} elseif ( 'date' === $type && ( ! is_scalar( $value ) || '' === (string) $value ) ) {
+			return '0=1';
+		} elseif ( 'person' === $type && in_array( $op, array( 'eq', 'neq' ), true ) && ( ! is_numeric( $value ) || (int) $value <= 0 ) ) {
+			$negative = 'eq' === $op;
+			return ( $negative ? 'NOT ' : '' ) . "EXISTS (SELECT 1 FROM $table v WHERE $condition)";
 		} elseif ( 'text' === $type && in_array( $op, array( 'contains', 'not_contains' ), true ) ) {
 			$condition .= $wpdb->prepare( ' AND LOWER(v.text_value) LIKE LOWER(%s)', '%' . $wpdb->esc_like( $value ) . '%' );
 		} else {
@@ -125,7 +148,13 @@ function wp_mem_index_predicate( $rule, $type ) {
 			}
 			if ( 'boolean' === $type ) {
 				$bool_val = is_string( $value ) ? strtolower( trim( $value ) ) : $value;
-				$value    = in_array( $bool_val, array( 'true', '1', true, 1 ), true ) ? 1 : 0;
+				if ( in_array( $bool_val, array( 'true', '1', true, 1 ), true ) ) {
+					$value = 1;
+				} elseif ( in_array( $bool_val, array( 'false', '0', false, 0 ), true ) ) {
+					$value = 0;
+				} else {
+					return '0=1';
+				}
 			}
 			if ( in_array( $type, array( 'number', 'boolean', 'person', 'relation' ), true ) ) {
 				// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQLPlaceholders.UnquotedComplexPlaceholder -- Operator comes from a fixed allowlist; %.17f is unquoted for numeric double precision.
@@ -210,23 +239,33 @@ function wp_mem_index_matches( $db_id, $schema, $filters, $sort, $search, $windo
 		}
 		$where[] = '(' . implode( ' OR ', $search_clauses ) . ')';
 	}
-	$core = array( 'title' => 'p.post_title', 'createdAt' => 'p.post_date_gmt', 'modifiedAt' => 'p.post_modified_gmt', 'id' => 'p.ID' );
-	foreach ( array_values( $sort ) as $i => $rule ) {
-		$field = $rule['field'];
-		if ( 'modifiedAt' === $field ) {
-			$joins[] = "LEFT JOIN $wpdb->postmeta t$i ON t$i.post_id=m.record_id AND t$i.meta_key='_wp_mem_modified_at'";
-			$column = "COALESCE(t$i.meta_value,p.post_modified_gmt)";
-		} elseif ( isset( $core[ $field ] ) ) {
-			$column = $core[ $field ];
-		} elseif ( isset( $map[ $field ] ) && 'relation' !== $map[ $field ]['type'] ) {
-			$alias   = 's' . $i;
-			$joins[] = $wpdb->prepare( 'LEFT JOIN %i %i ON %i.record_id=m.record_id AND %i.slot=0 AND %i.field_key=%s', $table, $alias, $alias, $alias, $alias, $field );
-			$column = "s$i." . ( in_array( $map[ $field ]['type'], array( 'number', 'person', 'boolean' ), true ) ? 'num_value' : 'text_value' );
-			$order[] = "CASE WHEN $column IS NULL THEN 1 ELSE 0 END";
-		} else {
-			continue;
+	$has_relation_sort = false;
+	foreach ( $sort as $rule ) {
+		$field = $rule['field'] ?? '';
+		if ( isset( $map[ $field ] ) && 'relation' === $map[ $field ]['type'] ) {
+			$has_relation_sort = true;
+			break;
 		}
-		$order[] = $column . ( 'desc' === $rule['direction'] ? ' DESC' : ' ASC' );
+	}
+	if ( ! $has_relation_sort ) {
+		$core = array( 'title' => 'p.post_title', 'createdAt' => 'p.post_date_gmt', 'modifiedAt' => 'p.post_modified_gmt', 'id' => 'p.ID' );
+		foreach ( array_values( $sort ) as $i => $rule ) {
+			$field = $rule['field'];
+			if ( 'modifiedAt' === $field ) {
+				$joins[] = "LEFT JOIN $wpdb->postmeta t$i ON t$i.post_id=m.record_id AND t$i.meta_key='_wp_mem_modified_at'";
+				$column = "COALESCE(t$i.meta_value,p.post_modified_gmt)";
+			} elseif ( isset( $core[ $field ] ) ) {
+				$column = $core[ $field ];
+			} elseif ( isset( $map[ $field ] ) ) {
+				$alias   = 's' . $i;
+				$joins[] = $wpdb->prepare( 'LEFT JOIN %i %i ON %i.record_id=m.record_id AND %i.slot=0 AND %i.field_key=%s', $table, $alias, $alias, $alias, $alias, $field );
+				$column = "s$i." . ( in_array( $map[ $field ]['type'], array( 'number', 'person', 'boolean' ), true ) ? 'num_value' : 'text_value' );
+				$order[] = "CASE WHEN $column IS NULL THEN 1 ELSE 0 END";
+			} else {
+				continue;
+			}
+			$order[] = $column . ( 'desc' === $rule['direction'] ? ' DESC' : ' ASC' );
+		}
 	}
 	$order[] = 'p.ID ASC';
 	$sql = "SELECT p.ID,$label AS bucket FROM $table m INNER JOIN $wpdb->posts p ON p.ID=m.record_id "
@@ -244,19 +283,34 @@ function wp_mem_index_matches( $db_id, $schema, $filters, $sort, $search, $windo
 	$candidates = array_column( $rows, 'bucket', 'ID' );
 	unset( $rows );
 	$matches = array();
+	$records = array();
+	$buckets = array();
 	foreach ( array_chunk( $candidates, 200, true ) as $batch ) {
 		_prime_post_caches( array_keys( $batch ), false, true );
 		foreach ( $batch as $id => $bucket ) {
 			if ( (int) get_post_meta( $id, '_wp_mem_db', true ) !== (int) $db_id || ! wp_mem_databases_can_read_post( $id ) ) {
 				continue;
 			}
-			if ( $private_filters || '' !== $search ) {
+			if ( $private_filters || '' !== $search || $has_relation_sort ) {
 				$record = wp_mem_databases_format_record( get_post( $id ), $db_id, $schema );
-				if ( ! wp_mem_record_matches( $record, $private_filters, $map, $search ) ) {
+				if ( ( $private_filters || '' !== $search ) && ! wp_mem_record_matches( $record, $private_filters, $map, $search ) ) {
+					continue;
+				}
+				if ( $has_relation_sort ) {
+					$records[]      = $record;
+					$buckets[ $id ] = (string) $bucket;
 					continue;
 				}
 			}
 			$matches[ $id ] = (string) $bucket;
+		}
+	}
+	if ( $has_relation_sort ) {
+		// Relation targets are permission-filtered per viewer; sort after authorization to match fallback.
+		wp_mem_databases_sort_records( $records, $sort, $map );
+		foreach ( $records as $record ) {
+			$id             = $record['id'];
+			$matches[ $id ] = $buckets[ $id ];
 		}
 	}
 	return $matches;

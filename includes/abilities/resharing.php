@@ -1,6 +1,6 @@
 <?php
 /**
- * WordPress.com MCP abilities for per-document resharing policy controls (#355).
+ * WordPress.com MCP abilities for per-document resharing policy controls.
  *
  * @package wp-mem
  */
@@ -109,7 +109,7 @@ function wp_mem_mcp_resharing_set_policy( array $input ) {
 	return wp_mem_mcp_request( 'POST', '/sharing/pages/' . (int) $input['pageId'] . '/resharing-policy', $body );
 }
 
-// 1. Inspect the per-document resharing policy and effective caller limits.
+// Inspect the per-document resharing policy and effective caller limits.
 wp_mem_mcp_register(
 	'get-resharing-policy',
 	array( 355 ),
@@ -128,7 +128,7 @@ wp_mem_mcp_register(
 	)
 );
 
-// 2. Update the per-document resharing policy (owner or site administrator only).
+// Update the per-document resharing policy (owner or site administrator only).
 wp_mem_mcp_register(
 	'set-resharing-policy',
 	array( 355 ),

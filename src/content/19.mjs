@@ -1,4 +1,4 @@
-export function saveUnsyncedTemplate({ templates = [], id, name, pageTemplate, blocks = [] } = {}) {
+export function saveUnsyncedTemplate({ templates = [], id, name, pageTemplate, blocks = [] } = /** @type {any} */ ({})) {
     const nextTemplates = structuredClone(templates);
     const entry = {
         id,
@@ -24,7 +24,7 @@ export function createPageFromTemplate({
     templateId,
     pageId,
     title,
-} = {}) {
+} = /** @type {any} */ ({})) {
     const nextTemplates = structuredClone(templates);
     const nextPages = structuredClone(pages);
 
@@ -58,7 +58,7 @@ export function createPageFromTemplate({
     };
 }
 
-export function editPageContent({ templates = [], pages = [], pageId, blockIndex, text } = {}) {
+export function editPageContent({ templates = [], pages = [], pageId, blockIndex, text } = /** @type {any} */ ({})) {
     const nextTemplates = structuredClone(templates);
     const nextPages = structuredClone(pages);
 
@@ -87,10 +87,10 @@ export function editPageContent({ templates = [], pages = [], pageId, blockIndex
  * inline preview object points strictly to that attachment URL; rejects unavailable
  * attachments, non-PDF objects, mismatched URLs, and arbitrary embedded markup.
  *
- * @param {{ block?: object, attachments?: Record<string, { accessible?: boolean, mimeType?: string, url?: string }> }} input
+ * @param {{ block?: Record<string, any>, attachments?: Record<string, { accessible?: boolean, mimeType?: string, url?: string }> }} input
  * @returns {{ ok: boolean, error: string|null, displayPreview: boolean }}
  */
-export function validateTemplateFileBlock({ block = null, attachments = {} } = {}) {
+export function validateTemplateFileBlock({ block = null, attachments = {} } = /** @type {any} */ ({})) {
     if (!block || typeof block !== 'object') {
         return { ok: false, error: 'invalid-block', displayPreview: false };
     }

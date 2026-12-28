@@ -1802,3 +1802,178 @@ test('#58 changes page size in DataViews View options and paginates Board lanes 
     await expect(todoLane).not.toContainText('Todo 01');
     await expect(doneLane.locator('.components-card')).toHaveCount(3);
 });
+
+test('#49 sorts a saved view by a relation field consistently in the workspace and hides private targets (#577)', async ({
+    page,
+    site,
+}) => {
+    const projects = await createDb(site, 'Linked Projects');
+    const alpha = await createRecord(site, projects.id, 'Alpha Project', {}, { visibility: 'workspace' });
+    const omega = await createRecord(site, projects.id, 'Omega Project', {}, { visibility: 'workspace' });
+    const secret = await createRecord(site, projects.id, 'Secret Project', {}, { visibility: 'private' });
+
+    const tasks = await createDb(site, 'Relation Sort Tasks', {
+        fields: [
+            { id: 'status', name: 'Status', type: 'status', options: ['To do', 'Done'], default: 'To do' },
+            { id: 'project', name: 'Project', type: 'relation', targetDb: projects.id },
+        ],
+    });
+    await createRecord(site, tasks.id, 'Task Omega', { project: [omega.id] });
+    await createRecord(site, tasks.id, 'Task Alpha', { project: [alpha.id] });
+    await createRecord(site, tasks.id, 'Task Secret', { project: [secret.id] });
+    await createRecord(site, tasks.id, 'Task Unlinked', { project: [] });
+
+    await openDatabase(page, site, tasks.id, 'Relation Sort Tasks');
+
+    // Create a saved view sorted by the relation field descending via the UI.
+    await openDbOption(page, 'New view');
+    const dialog = page.getByRole('dialog', { name: 'New view' });
+    await dialog.getByLabel('View name').fill('By Project Desc');
+    await dialog.getByRole('button', { name: 'Sort and group' }).click();
+    await dialog.getByLabel('Sort by').selectOption('project');
+    await dialog.getByLabel('Direction').selectOption('desc');
+    await dialog.getByRole('button', { name: 'Save view' }).click();
+    await expect(dialog).toBeHidden();
+    await waitIdle(page);
+
+    const rowTitles = page.locator('.dataviews-view-table tbody tr.dataviews-view-table__row button[type="button"].is-link');
+    const expectedDesc = [
+        { id: String(alpha.id), title: 'Task Alpha' },
+        { id: String(omega.id), title: 'Task Omega' },
+        { id: String(secret.id), title: 'Task Secret' },
+    ]
+        .sort((a, b) => b.id.localeCompare(a.id, 'en', { sensitivity: 'base' }))
+        .map((item) => item.title)
+        .concat('Task Unlinked');
+    await expect(rowTitles).toHaveText(expectedDesc);
+
+    // Subscriber cannot read Secret Project, so Task Secret sorts as empty alongside Task Unlinked.
+    const readerPage = await site.login('reader');
+    await openDatabase(readerPage, site, tasks.id, 'Relation Sort Tasks');
+    await readerPage.getByLabel('Saved view').selectOption({ label: 'By Project Desc' });
+    await waitIdle(readerPage);
+    const readerTitles = readerPage.locator(
+        '.dataviews-view-table tbody tr.dataviews-view-table__row button[type="button"].is-link'
+    );
+    const expectedReaderDesc = [
+        { id: String(alpha.id), title: 'Task Alpha' },
+        { id: String(omega.id), title: 'Task Omega' },
+    ]
+        .sort((a, b) => b.id.localeCompare(a.id, 'en', { sensitivity: 'base' }))
+        .map((item) => item.title)
+        .concat(['Task Secret', 'Task Unlinked']);
+    await expect(readerTitles).toHaveText(expectedReaderDesc);
+});
+
+test('#50 handles empty filter operands, replaceFilters=false, and unknown presetId consistently (#565, #569, #570)', async ({
+    page,
+    site,
+}) => {
+    const db = await createDb(site, 'Query Guardrails');
+    await createRecord(site, db.id, 'Zero Empty', { status: 'Done', priority: 0, notes: '' });
+    await createRecord(site, db.id, 'Five Hello', { status: 'To do', priority: 5, notes: 'hello' });
+    await createRecord(site, db.id, 'Done World', { status: 'Done', priority: 2, notes: 'world' });
+    await createRecord(site, db.id, 'Secret Done', { status: 'Done', priority: 0, notes: '' }, { visibility: 'private' });
+
+    const doneView = (
+        await site.post(`/wp-mem/v1/databases/${db.id}/views`, {
+            name: 'Done Only',
+            filters: [{ field: 'status', op: 'eq', value: 'Done' }],
+        })
+    ).view;
+    const privPreset = (
+        await site.post(`/wp-mem/v1/databases/${db.id}/presets`, {
+            name: 'Admin Only Preset',
+            visibility: 'private',
+            filters: [{ field: 'status', op: 'eq', value: 'To do' }],
+        })
+    ).preset;
+
+    await openDatabase(page, site, db.id, 'Query Guardrails');
+
+    // Advanced filter with empty Notes contains "" keeps records with empty Notes visible.
+    await page.getByRole('button', { name: 'Advanced filters' }).click();
+    const filterDialog = page.getByRole('dialog', { name: 'Advanced filters' });
+    await filterDialog.getByRole('button', { name: 'Add filter' }).click();
+    await filterDialog.getByLabel('Property').first().selectOption('notes');
+    await filterDialog.getByLabel('Condition').first().selectOption('contains');
+    await filterDialog.getByRole('button', { name: 'Apply' }).click();
+    await expect(filterDialog).toBeHidden();
+    await waitIdle(page);
+    await expect(tableBodyRows(page)).toHaveCount(4);
+
+    // REST GET checks from the signed-in browser session for #565, #569, and #570.
+    const adminChecks = await page.evaluate(
+        async ({ dbId, viewId }) => {
+            const nonce = await (await fetch('/wp-admin/admin-ajax.php?action=rest-nonce')).text();
+            const get = async (params) => {
+                const qs = new URLSearchParams(params).toString();
+                const res = await fetch(`/?rest_route=${encodeURIComponent(`/wp-mem/v1/databases/${dbId}`)}&${qs}`, {
+                    headers: { 'X-WP-Nonce': nonce },
+                });
+                return { status: res.status, body: await res.json() };
+            };
+            const keepFalse = await get({
+                viewId,
+                replaceFilters: 'false',
+                filters: JSON.stringify([{ field: 'notes', op: 'contains', value: 'world' }]),
+            });
+            const replaceTrue = await get({
+                viewId,
+                replaceFilters: 'true',
+                filters: JSON.stringify([{ field: 'status', op: 'eq', value: 'To do' }]),
+            });
+            const unknownPreset = await get({ presetId: 'preset_does_not_exist' });
+            const numEqEmpty = await get({
+                filters: JSON.stringify([{ field: 'priority', op: 'eq', value: '' }]),
+            });
+            const textEqEmpty = await get({
+                filters: JSON.stringify([{ field: 'notes', op: 'eq', value: '' }]),
+            });
+            return {
+                keepFalseTitles: keepFalse.body.records?.map((r) => r.title),
+                replaceTrueTitles: replaceTrue.body.records?.map((r) => r.title),
+                unknownPresetStatus: unknownPreset.status,
+                unknownPresetCode: unknownPreset.body.code,
+                numEqEmptyCount: numEqEmpty.body.pagination?.total,
+                textEqEmptyTitles: textEqEmpty.body.records?.map((r) => r.title),
+            };
+        },
+        { dbId: db.id, viewId: doneView.id }
+    );
+    expect(adminChecks.keepFalseTitles).toEqual(['Done World']);
+    expect(adminChecks.replaceTrueTitles).toEqual(['Five Hello']);
+    expect(adminChecks.unknownPresetStatus).toBe(404);
+    expect(adminChecks.unknownPresetCode).toBe('wp_mem_preset_not_found');
+    expect(adminChecks.numEqEmptyCount).toBe(0);
+    expect(adminChecks.textEqEmptyTitles).toEqual(['Zero Empty', 'Secret Done']);
+
+    // Permission boundary: subscriber sees 3 records on empty Notes contains "" and gets 403 for admin's private preset.
+    const readerPage = await site.login('reader');
+    await openDatabase(readerPage, site, db.id, 'Query Guardrails');
+    const readerChecks = await readerPage.evaluate(
+        async ({ dbId, presetId }) => {
+            const nonce = await (await fetch('/wp-admin/admin-ajax.php?action=rest-nonce')).text();
+            const get = async (params) => {
+                const qs = new URLSearchParams(params).toString();
+                const res = await fetch(`/?rest_route=${encodeURIComponent(`/wp-mem/v1/databases/${dbId}`)}&${qs}`, {
+                    headers: { 'X-WP-Nonce': nonce },
+                });
+                return { status: res.status, body: await res.json() };
+            };
+            const priv = await get({ presetId });
+            const containsEmpty = await get({
+                filters: JSON.stringify([{ field: 'notes', op: 'contains', value: '' }]),
+            });
+            return {
+                privStatus: priv.status,
+                containsEmptyCount: containsEmpty.body.pagination?.total,
+                containsEmptyTitles: containsEmpty.body.records?.map((r) => r.title),
+            };
+        },
+        { dbId: db.id, presetId: privPreset.id }
+    );
+    expect(readerChecks.privStatus).toBe(403);
+    expect(readerChecks.containsEmptyCount).toBe(3);
+    expect(readerChecks.containsEmptyTitles).not.toContain('Secret Done');
+});

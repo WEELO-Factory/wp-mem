@@ -1,7 +1,7 @@
 <?php
 /**
  * Workspace roles, effective capability inspection, role changes, and last-owner
- * protection backed by WordPress core roles and capability checks (#356).
+ * protection backed by WordPress core roles and capability checks.
  *
  * Loads safely in isolation under CLI unit tests without WordPress bootstrapped.
  *
