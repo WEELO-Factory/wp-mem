@@ -1,11 +1,11 @@
 /**
  * Partition visible workspace pages into Personal (owner-only) and Shared sections.
  *
- * @param {object} input
- * @param {string} input.viewerId
+ * @param {object} [input]
+ * @param {string} [input.viewerId]
  * @param {Array<{id: string, title: string, ownerId: string, sharedWith?: string[], deleted?: boolean}>} [input.pages]
  */
-export function partitionSidebarSections({ viewerId, pages = [] } = {}) {
+export function partitionSidebarSections({ viewerId, pages = [] } = /** @type {any} */ ({})) {
     const personal = [];
     const shared = [];
 

@@ -1,6 +1,6 @@
 <?php
 /**
- * WordPress.com MCP abilities for portable complete workspace export (#361).
+ * WordPress.com MCP abilities for portable complete workspace export.
  *
  * Exposes owner-only generation, retrieval, and cleanup of portable offline workspace
  * ZIP archives (pages, hierarchy, databases, views, records, relations, original

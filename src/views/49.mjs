@@ -140,7 +140,7 @@ function canAccessView(view, viewerId) {
     return isNonEmptyString(viewerId) && view.ownerId === viewerId;
 }
 
-export function saveDatabaseView({ views, view, viewerId } = {}) {
+export function saveDatabaseView({ views, view, viewerId } = /** @type {any} */ ({})) {
     if (!Array.isArray(views)) {
         return { ok: false, error: 'invalid_views' };
     }
@@ -238,7 +238,7 @@ function formatGroupKeyLabel(key, people) {
     return String(key);
 }
 
-export function renderDatabaseView({ views, viewId, records, viewerId, people } = {}) {
+export function renderDatabaseView({ views, viewId, records, viewerId, people } = /** @type {any} */ ({})) {
     if (!Array.isArray(views)) {
         return { ok: false, error: 'invalid_views' };
     }

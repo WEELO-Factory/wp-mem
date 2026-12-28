@@ -14,7 +14,7 @@ const sizes = { __nextHasNoMarginBottom: true, __next40pxDefaultSize: true };
 
 /**
  * Parent initial-access policy manager rendered inside the Share page dialog
- * for authorized page managers (#354).
+ * for authorized page managers.
  */
 export function ParentInitialAccessPanel({ pageId }) {
     const { app } = useWorkspace();
@@ -212,7 +212,7 @@ export function ParentInitialAccessPanel({ pageId }) {
 }
 
 /**
- * Effective initial-access preview banner shown before creating a new page (#354).
+ * Effective initial-access preview banner shown before creating a new page.
  */
 export function NewPageAudienceBar({ preview, keepPrivate, onTogglePrivate }) {
     const effective = effectiveCreationPreview(preview, keepPrivate);

@@ -233,6 +233,7 @@ function validateArchivePath(rawPath) {
     if (typeof rawPath !== 'string' || rawPath.trim().length === 0) {
         return { ok: false, reason: 'Archive entry path is empty' };
     }
+    // biome-ignore lint/suspicious/noControlCharactersInRegex: reject ASCII controls in archive entry paths
     if (/[\0\r\n]/.test(rawPath) || /[\u0000-\u001F\u007F]/.test(rawPath)) {
         return { ok: false, reason: 'Archive entry path contains control characters' };
     }
@@ -250,6 +251,7 @@ function validateArchivePath(rawPath) {
 }
 
 function sanitizeAssetFileName(rawName) {
+    // biome-ignore lint/suspicious/noControlCharactersInRegex: strip ASCII controls from asset file names
     const cleaned = rawName.replace(/[\\/\u0000-\u001F\u007F]/g, '').trim();
     if (!cleaned || cleaned === '.' || cleaned === '..') {
         return 'attachment';

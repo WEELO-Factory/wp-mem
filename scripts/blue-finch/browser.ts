@@ -61,7 +61,7 @@ export function access(url: URL, method: string, data: unknown, actor: Person, u
 
 function policy(request: Request, actor: Person, userId: number): Access {
     if (request.isNavigationRequest() || request.headers()['x-http-method-override']) return 'block';
-    let body;
+    let body: unknown;
     if (request.method() !== 'GET') {
         if (!request.headers()['content-type']?.startsWith('application/json')) return 'block';
         try { body = JSON.parse(request.postData() ?? ''); } catch { return 'block'; }
