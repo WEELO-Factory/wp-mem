@@ -511,22 +511,43 @@ if ( ! function_exists( 'wp_mem_is_valid_url_host' ) ) {
 			return true;
 		}
 
-		if ( strlen( $host ) > 253 ) {
-			return false;
-		}
-
 		$labels = explode( '.', $host );
 		foreach ( $labels as $label ) {
-			$length = strlen( $label );
-			if ( $length < 1 || $length > 63 ) {
-				return false;
-			}
 			if ( 1 !== preg_match( '/^[\p{L}\p{N}_](?:[\p{L}\p{N}_-]{0,61}[\p{L}\p{N}_])?$/u', $label ) ) {
 				return false;
 			}
 		}
 
+		$ascii = wp_mem_idn_host_to_ascii( $host );
+		if ( '' === $ascii || strlen( $ascii ) > 253 ) {
+			return false;
+		}
+
+		foreach ( explode( '.', $ascii ) as $ascii_label ) {
+			$length = strlen( $ascii_label );
+			if ( $length < 1 || $length > 63 ) {
+				return false;
+			}
+		}
+
 		return true;
+	}
+}
+
+if ( ! function_exists( 'wp_mem_idn_host_to_ascii' ) ) {
+	/**
+	 * Convert an IDN host to its ASCII/punycode form for DNS length checks.
+	 *
+	 * @param string $host Raw host.
+	 * @return string ASCII host, or empty string when conversion fails.
+	 */
+	function wp_mem_idn_host_to_ascii( $host ): string {
+		if ( function_exists( 'idn_to_ascii' ) ) {
+			$ascii = idn_to_ascii( $host, IDNA_DEFAULT, INTL_IDNA_VARIANT_UTS46 );
+			return is_string( $ascii ) ? strtolower( $ascii ) : '';
+		}
+
+		return 1 === preg_match( '/^[\x00-\x7F]+$/', $host ) ? strtolower( $host ) : '';
 	}
 }
 

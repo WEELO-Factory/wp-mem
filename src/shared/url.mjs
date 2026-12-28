@@ -140,26 +140,21 @@ function isValidUrlHost(hostname) {
 	if (isIpv4(host) || isIpv6(host)) {
 		return true;
 	}
-	if (utf8Length(host) > 253) {
+	if (
+		!host.split('.').every((label) => /^[\p{L}\p{N}_](?:[\p{L}\p{N}_-]{0,61}[\p{L}\p{N}_])?$/u.test(label))
+	) {
 		return false;
 	}
-	return host.split('.').every((label) => {
-		const length = utf8Length(label);
-		if (!label || length > 63) {
-			return false;
-		}
-		return /^[\p{L}\p{N}_](?:[\p{L}\p{N}_-]{0,61}[\p{L}\p{N}_])?$/u.test(label);
-	});
-}
-
-/**
- * Measure a host string in UTF-8 bytes, matching PHP `strlen()`.
- *
- * @param {string} value
- * @returns {number}
- */
-function utf8Length(value) {
-	return new TextEncoder().encode(value).length;
+	let ascii = '';
+	try {
+		ascii = new URL(`http://${host}`).hostname;
+	} catch {
+		return false;
+	}
+	if (!ascii || ascii.length > 253) {
+		return false;
+	}
+	return ascii.split('.').every((label) => label.length > 0 && label.length <= 63);
 }
 
 /**
