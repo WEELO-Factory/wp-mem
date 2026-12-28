@@ -16,6 +16,8 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
+require_once __DIR__ . '/shared.php';
+
 if ( ! defined( 'WP_MEM_WORKSPACE_EXPORT_FORMAT' ) ) {
 	define( 'WP_MEM_WORKSPACE_EXPORT_FORMAT', 'wp-mem-workspace-export' );
 }
@@ -568,6 +570,7 @@ function wp_mem_workspace_export_csv_line( array $cells ): string {
 		} else {
 			$str = (string) $cell;
 		}
+		$str = (string) wp_mem_neutralize_csv_cell( $str );
 		if ( preg_match( '/[,"\r\n]/', $str ) ) {
 			$str = '"' . str_replace( '"', '""', $str ) . '"';
 		}

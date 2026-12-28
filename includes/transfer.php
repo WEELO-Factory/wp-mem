@@ -10,6 +10,8 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
+require_once __DIR__ . '/shared.php';
+
 if ( ! defined( 'WP_MEM_TRANSFER_MAX_TEXT_BYTES' ) ) {
 	define( 'WP_MEM_TRANSFER_MAX_TEXT_BYTES', 2 * 1024 * 1024 ); // 2 MB
 }
@@ -6208,6 +6210,8 @@ function wp_mem_transfer_format_csv_line( $cells ) {
 		} else {
 			$str = (string) $cell;
 		}
+
+		$str = (string) wp_mem_neutralize_csv_cell( $str );
 
 		if ( preg_match( '/[,"\r\n]/', $str ) ) {
 			$str = '"' . str_replace( '"', '""', $str ) . '"';

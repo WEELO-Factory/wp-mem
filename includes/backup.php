@@ -16,6 +16,8 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
+require_once __DIR__ . '/shared.php';
+
 if ( ! defined( 'WP_MEM_BACKUP_FORMAT' ) ) {
 	define( 'WP_MEM_BACKUP_FORMAT', 'wp-mem-workspace-snapshot' );
 }
@@ -388,33 +390,7 @@ function wp_mem_backup_rest_permission() {
  * @return bool
  */
 function wp_mem_backup_is_outside_webroot( string $path ): bool {
-	$real_path = realpath( $path );
-	$check     = false !== $real_path ? $real_path : $path;
-	$norm      = rtrim( str_replace( '\\', '/', $check ), '/' ) . '/';
-
-	$roots = array();
-	if ( defined( 'ABSPATH' ) ) {
-		$real_abs = realpath( ABSPATH );
-		$roots[]  = rtrim( str_replace( '\\', '/', false !== $real_abs ? $real_abs : ABSPATH ), '/' ) . '/';
-	}
-	if ( defined( 'WP_CONTENT_DIR' ) ) {
-		$real_content = realpath( WP_CONTENT_DIR );
-		$roots[]      = rtrim( str_replace( '\\', '/', false !== $real_content ? $real_content : WP_CONTENT_DIR ), '/' ) . '/';
-	}
-	if ( function_exists( 'wp_upload_dir' ) ) {
-		$uploads = wp_upload_dir();
-		if ( ! empty( $uploads['basedir'] ) ) {
-			$real_up = realpath( $uploads['basedir'] );
-			$roots[] = rtrim( str_replace( '\\', '/', false !== $real_up ? $real_up : $uploads['basedir'] ), '/' ) . '/';
-		}
-	}
-
-	foreach ( $roots as $root ) {
-		if ( 0 === strpos( $norm, $root ) ) {
-			return false;
-		}
-	}
-	return true;
+	return wp_mem_is_outside_webroot( $path );
 }
 
 /**

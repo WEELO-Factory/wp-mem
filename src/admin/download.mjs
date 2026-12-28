@@ -54,3 +54,15 @@ export function triggerBinaryDownload(filename, blobOrMimeType, base64) {
 	anchor.remove();
 	setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
+
+/**
+ * Trigger a browser download from text or other Blob-compatible content.
+ *
+ * @param {string} filename
+ * @param {string} mimeType
+ * @param {BlobPart} content
+ */
+export function triggerFileDownload(filename, mimeType, content) {
+	const blob = new Blob([content], { type: mimeType || 'text/plain; charset=utf-8' });
+	triggerBinaryDownload(filename, blob);
+}
