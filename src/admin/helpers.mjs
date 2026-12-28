@@ -1,5 +1,5 @@
 /**
- * Browser bundle entrypoint for shared wp-mem helpers (#470).
+ * Browser bundle entrypoint for shared wp-mem helpers.
  *
  * Built into:
  * - assets/admin/helpers.js  (classic IIFE exposing window.wpMemHelpers)

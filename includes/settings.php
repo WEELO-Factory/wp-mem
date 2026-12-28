@@ -17,7 +17,7 @@ function wp_mem_default_admin_mode() {
 
 /**
  * Persist the site-scoped default post-login opening mode without altering any
- * user's explicit personal opening preference (#352).
+ * user's explicit personal opening preference.
  *
  * Shared by Settings → wp-mem and Workspace Administration.
  *

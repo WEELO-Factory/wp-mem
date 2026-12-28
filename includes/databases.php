@@ -860,7 +860,7 @@ function wp_mem_databases_resolve_requested_preset( $db_id, $schema, $preset_id 
 }
 
 /**
- * Parse a REST or query boolean flag without treating string "false" or "0" as true (#565).
+ * Parse a REST or query boolean flag without treating string "false" or "0" as true.
  *
  * @param mixed $value Raw boolean value.
  * @return bool
@@ -879,7 +879,7 @@ function wp_mem_databases_parse_bool_flag( $value ) {
 }
 
 /**
- * Resolve layout against schema types using the shared manifest rules (#471).
+ * Resolve layout against schema types using the shared manifest rules.
  *
  * @param string                           $layout Requested layout.
  * @param array<int, array<string, mixed>> $schema Database schema.
@@ -2240,7 +2240,7 @@ function wp_mem_databases_query_accessible_record_posts( $db_id ) {
  * @return array<int, array{id: int, name: string}>
  */
 function wp_mem_databases_list_people() {
-	// Never expose the site member directory to scoped guest accounts (#357).
+	// Never expose the site member directory to scoped guest accounts.
 	if ( function_exists( 'wp_mem_guest_is_scoped_guest' ) && wp_mem_guest_is_scoped_guest() ) {
 		$current = wp_get_current_user();
 		if ( ! ( $current instanceof WP_User ) || (int) $current->ID <= 0 ) {

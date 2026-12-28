@@ -424,7 +424,7 @@ function wp_mem_sharing_active_grant_level( $page_id, $user_id ) {
 	$best      = '';
 	$best_rank = 0;
 
-	// 1. Persisted per-user grants bound strictly to this page_id.
+	// Persisted per-user grants bound strictly to this page_id.
 	$grants = wp_mem_sharing_get_grants( $page_id );
 	if ( function_exists( 'wp_mem_permissions_evaluate_grants' ) ) {
 		$best      = wp_mem_permissions_evaluate_grants( $grants, $page_id, $user_id, $now );
@@ -455,7 +455,7 @@ function wp_mem_sharing_active_grant_level( $page_id, $user_id ) {
 		}
 	}
 
-	// 2. Active share link token presented on current request for this exact page_id.
+	// Active share link token presented on current request for this exact page_id.
 	if ( $user_id === (int) get_current_user_id() ) {
 		$raw_token = wp_mem_sharing_request_token();
 		if ( '' !== $raw_token ) {
@@ -691,7 +691,7 @@ function wp_mem_sharing_parse_enable_comments( WP_REST_Request $request ) {
 
 /**
  * Update only a document's WordPress comment_status without refiltering its
- * untouched stored content, title, or excerpt through KSES (#579).
+ * untouched stored content, title, or excerpt through KSES.
  *
  * Keeps all WordPress KSES filters registered throughout the request so any
  * unrelated or nested post saves still run normal sanitization. Preserves the
@@ -4578,7 +4578,7 @@ function wp_mem_sharing_rest_mentions( WP_REST_Request $request ) {
 	$q          = trim( sanitize_text_field( $raw_no_at ) );
 	$q_lower    = strtolower( $q );
 
-	// 1. People eligible for this discussion scope (self-only for scoped guests, editors for private notes, readable collaborators otherwise).
+	// People eligible for this discussion scope (self-only for scoped guests, editors for private notes, readable collaborators otherwise).
 	$people          = array();
 	$is_scoped_guest = function_exists( 'wp_mem_guest_is_scoped_guest' ) && wp_mem_guest_is_scoped_guest( $user_id );
 	if ( $is_scoped_guest ) {
@@ -4629,7 +4629,7 @@ function wp_mem_sharing_rest_mentions( WP_REST_Request $request ) {
 		}
 	}
 
-	// 2. Accessible pages matching query.
+	// Accessible pages matching query.
 	$pages      = array();
 	$query_args = array(
 		'post_type'      => array( 'page', 'post' ),
@@ -4663,7 +4663,7 @@ function wp_mem_sharing_rest_mentions( WP_REST_Request $request ) {
 		}
 	}
 
-	// 3. Explicit unambiguous calendar dates (including multiword phrases and prefixes).
+	// Explicit unambiguous calendar dates (including multiword phrases and prefixes).
 	$today = function_exists( 'wp_date' ) ? wp_date( 'Y-m-d' ) : current_time( 'Y-m-d' );
 	$dates = array();
 	if ( function_exists( 'wp_mem_mentions_suggest_dates' ) ) {

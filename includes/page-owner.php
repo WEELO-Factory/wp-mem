@@ -1,6 +1,6 @@
 <?php
 /**
- * A page has a single owner, the author credited by WordPress (#494).
+ * A page has a single owner, the author credited by WordPress.
  *
  * @package wp-mem
  */

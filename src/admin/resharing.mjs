@@ -1,5 +1,5 @@
 /**
- * Pure presentation and option-clamping helpers for per-document resharing policy (#355).
+ * Pure presentation and option-clamping helpers for per-document resharing policy.
  *
  * Safe to import under Node with zero DOM/window dependencies.
  */
@@ -106,7 +106,7 @@ export function formatShareItemSummary(item) {
 
 /**
  * Derive Share row UI controls from the server-computed per-record `actions`
- * object (falling back cleanly for legacy payloads without `actions`) (#355).
+ * object (falling back cleanly for legacy payloads without `actions`).
  *
  * @param {Record<string, any>} item
  * @param {{ group?: string, resharing?: object | null, isDatabase?: boolean, commentsOpen?: boolean }} options

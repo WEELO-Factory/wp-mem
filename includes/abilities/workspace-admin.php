@@ -1,6 +1,6 @@
 <?php
 /**
- * WordPress.com MCP abilities for workspace administration (#352).
+ * WordPress.com MCP abilities for workspace administration.
  *
  * Exposes site-scoped defaults and safe member management with separate
  * WordPress core capability checks per operation. Role transitions belong
@@ -86,7 +86,7 @@ function wp_mem_mcp_admin_settings_output_schema(): array {
 	);
 }
 
-// 1. Inspect current site-scoped workspace defaults (manage_options).
+// Inspect current site-scoped workspace defaults (manage_options).
 wp_mem_mcp_register(
 	'get-workspace-settings',
 	array( 69, 352 ),
@@ -104,7 +104,7 @@ wp_mem_mcp_register(
 	wp_mem_mcp_admin_settings_output_schema()
 );
 
-// 2. Update safe site-scoped workspace defaults without touching personal overrides (manage_options).
+// Update safe site-scoped workspace defaults without touching personal overrides (manage_options).
 wp_mem_mcp_register(
 	'update-workspace-settings',
 	array( 69, 352 ),
@@ -164,7 +164,7 @@ wp_mem_mcp_register(
 	)
 );
 
-// 3. List, search and paginate members of the current site (list_users).
+// List, search and paginate members of the current site (list_users).
 wp_mem_mcp_register(
 	'list-workspace-members',
 	array( 352 ),
@@ -216,7 +216,7 @@ wp_mem_mcp_register(
 	)
 );
 
-// 4. Add a new workspace member with the site's default role (create_users).
+// Add a new workspace member with the site's default role (create_users).
 wp_mem_mcp_register(
 	'add-workspace-member',
 	array( 352 ),
@@ -261,7 +261,7 @@ wp_mem_mcp_register(
 	)
 );
 
-// 5. Safely remove a workspace member from this site (delete_users / remove_users + object check).
+// Safely remove a workspace member from this site (delete_users / remove_users + object check).
 wp_mem_mcp_register(
 	'remove-workspace-member',
 	array( 352 ),
