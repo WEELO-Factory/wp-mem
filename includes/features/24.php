@@ -167,7 +167,7 @@ if ( ! function_exists( 'wp_mem_feature_24_get_readable_target_page' ) ) {
 		}
 
 		$post = get_post( $target_id );
-		if ( ! ( $post instanceof WP_Post ) || 'page' !== $post->post_type ) {
+		if ( ! ( $post instanceof WP_Post ) || ! in_array( $post->post_type, array( 'page', 'post' ), true ) ) {
 			return null;
 		}
 
@@ -365,10 +365,11 @@ if ( ! function_exists( 'wp_mem_feature_24_reference_target' ) ) {
 			);
 		}
 
-		$wider = wp_mem_feature_24_source_has_wider_audience( $source, $target );
+		$wider    = wp_mem_feature_24_source_has_wider_audience( $source, $target );
+		$id_param = 'post' === $target->post_type ? 'p' : 'page_id';
 
 		return array(
-			'url'      => add_query_arg( 'page_id', (int) $target->ID, home_url( '/' ) ),
+			'url'      => add_query_arg( $id_param, (int) $target->ID, home_url( '/' ) ),
 			'label'    => $wider ? __( 'Restricted page', 'wp-mem' ) : $safe_title,
 			'isPublic' => false,
 		);
@@ -404,16 +405,45 @@ if ( ! function_exists( 'wp_mem_feature_24_parse_exclude_ids' ) ) {
 	}
 }
 
+if ( ! function_exists( 'wp_mem_feature_24_parse_subtypes' ) ) {
+	/**
+	 * Normalize requested workspace target subtypes into a subset of ['page', 'post'].
+	 *
+	 * @param mixed $raw Single subtype, comma-separated list, or array.
+	 * @return string[]
+	 */
+	function wp_mem_feature_24_parse_subtypes( $raw ) {
+		$allowed = array( 'page', 'post' );
+		if ( empty( $raw ) ) {
+			return $allowed;
+		}
+		$items  = is_array( $raw ) ? $raw : explode( ',', (string) $raw );
+		$parsed = array();
+		foreach ( $items as $item ) {
+			foreach ( explode( ',', (string) $item ) as $part ) {
+				$token = strtolower( trim( $part ) );
+				if ( 'any' === $token ) {
+					return $allowed;
+				}
+				if ( in_array( $token, $allowed, true ) && ! in_array( $token, $parsed, true ) ) {
+					$parsed[] = $token;
+				}
+			}
+		}
+		return empty( $parsed ) ? $allowed : $parsed;
+	}
+}
+
 if ( ! function_exists( 'wp_mem_feature_24_search_link_targets' ) ) {
 	/**
-	 * Search readable, non-trashed ordinary workspace pages for linking.
+	 * Search readable, non-trashed ordinary workspace pages and posts for linking.
 	 *
 	 * Paginates through candidate matches in deterministic batches so many inaccessible
-	 * matches ordered before a readable page never hide the readable match, and never
+	 * matches ordered before a readable document never hide the readable match, and never
 	 * discloses inaccessible titles, paths, or counts.
 	 *
-	 * @param array<string, mixed> $input Search arguments: query, limit, page, excludePageId, excludePageIds, sourcePageId.
-	 * @return array{query:string,count:int,pages:array<int,array<string,mixed>>}
+	 * @param array<string, mixed> $input Search arguments: query, limit, page, excludePageId, excludePageIds, sourcePageId, subtypes.
+	 * @return array{query:string,count:int,pages:array<int,array<string,mixed>>,subtypes:string[]}
 	 */
 	function wp_mem_feature_24_search_link_targets( array $input = array() ) {
 		$query       = isset( $input['query'] ) ? trim( (string) $input['query'] ) : '';
@@ -424,6 +454,7 @@ if ( ! function_exists( 'wp_mem_feature_24_search_link_targets' ) ) {
 		if ( $single_excl > 0 ) {
 			$excluded[ $single_excl ] = true;
 		}
+		$post_types = wp_mem_feature_24_parse_subtypes( $input['subtypes'] ?? array() );
 
 		$source_id   = isset( $input['sourcePageId'] ) ? absint( $input['sourcePageId'] ) : 0;
 		$source_post = $source_id > 0 ? wp_mem_feature_24_get_editable_source_post( $source_id ) : null;
@@ -437,7 +468,7 @@ if ( ! function_exists( 'wp_mem_feature_24_search_link_targets' ) ) {
 
 		do {
 			$wp_args = array(
-				'post_type'              => 'page',
+				'post_type'              => $post_types,
 				'post_status'            => array( 'publish', 'private', 'draft', 'pending', 'future' ),
 				'posts_per_page'         => $batch_size,
 				'paged'                  => $batch_page,
@@ -489,7 +520,7 @@ if ( ! function_exists( 'wp_mem_feature_24_search_link_targets' ) ) {
 						? wp_mem_document_visibility( $readable )
 						: ( 'publish' === $readable->post_status ? 'public' : 'private' ),
 					'type'            => 'post',
-					'subtype'         => 'page',
+					'subtype'         => (string) $readable->post_type,
 					'completionLabel' => $reference['label'],
 				);
 
@@ -505,9 +536,10 @@ if ( ! function_exists( 'wp_mem_feature_24_search_link_targets' ) ) {
 		$results = array_slice( $matched, $offset, $limit );
 
 		return array(
-			'query' => $query,
-			'count' => count( $results ),
-			'pages' => array_values( $results ),
+			'query'    => $query,
+			'count'    => count( $results ),
+			'pages'    => array_values( $results ),
+			'subtypes' => $post_types,
 		);
 	}
 }
@@ -651,7 +683,7 @@ if ( ! function_exists( 'wp_mem_feature_24_protect_link_attributes' ) ) {
 				$href = trim( (string) $processor->get_attribute( 'href' ) );
 				$type = strtolower( trim( (string) $processor->get_attribute( 'data-type' ) ) );
 				$id   = $processor->get_attribute( 'data-id' );
-				if ( 'page' === $type && is_numeric( $id ) && (int) $target->ID === absint( $id ) ) {
+				if ( in_array( $type, array( 'page', 'post' ), true ) && is_numeric( $id ) && (int) $target->ID === absint( $id ) ) {
 					$processor->remove_attribute( 'data-type' );
 					$processor->remove_attribute( 'data-id' );
 					$processor->remove_attribute( 'href' );
@@ -661,11 +693,11 @@ if ( ! function_exists( 'wp_mem_feature_24_protect_link_attributes' ) ) {
 			}
 			foreach ( $processor->get_attribute_names_with_prefix( '' ) ?? array() as $name ) {
 				$value = $processor->get_attribute( $name );
-				// A numeric title or a page called "Page" must not break the
+				// A numeric title or a page called "Page" or "Post" must not break the
 				// saved link's canonical WordPress identity.
 				if ( $outer && (
 					'href' === $name ||
-					( 'data-type' === $name && 'page' === strtolower( (string) $value ) ) ||
+					( 'data-type' === $name && in_array( strtolower( (string) $value ), array( 'page', 'post' ), true ) ) ||
 					( 'data-id' === $name && (string) $target->ID === $value )
 				) ) {
 					continue;
@@ -1206,7 +1238,7 @@ if ( ! function_exists( 'wp_mem_feature_24_page_reference_url' ) ) {
 		}
 		if ( isset( $parts['query'] ) ) {
 			parse_str( $parts['query'], $query );
-			if ( isset( $query['page_id'] ) || isset( $query['wp_mem_page'] ) ) {
+			if ( isset( $query['page_id'] ) || isset( $query['p'] ) || isset( $query['wp_mem_page'] ) ) {
 				return '?' . $parts['query'];
 			}
 		}
@@ -1229,8 +1261,10 @@ if ( ! function_exists( 'wp_mem_feature_24_resolve_anchor_target' ) ) {
 
 		$href = isset( $attrs['href'] ) ? trim( (string) $attrs['href'] ) : '';
 
-		// Prefer explicit Gutenberg page entity attributes when present.
-		if ( isset( $attrs['data-type'], $attrs['data-id'] ) && 'page' === strtolower( trim( $attrs['data-type'] ) ) && is_numeric( $attrs['data-id'] ) ) {
+		// Prefer explicit Gutenberg page/post entity attributes when present.
+		if ( isset( $attrs['data-type'], $attrs['data-id'] )
+			&& in_array( strtolower( trim( $attrs['data-type'] ) ), array( 'page', 'post' ), true )
+			&& is_numeric( $attrs['data-id'] ) ) {
 			$pid  = absint( $attrs['data-id'] );
 			$post = $pid > 0 && function_exists( 'get_post' ) ? get_post( $pid ) : null;
 			if ( ! $post ) {
@@ -1239,7 +1273,7 @@ if ( ! function_exists( 'wp_mem_feature_24_resolve_anchor_target' ) ) {
 					'page_id'          => 0,
 				);
 			}
-			if ( 'page' === $post->post_type && ! wp_mem_feature_24_is_record( $post ) ) {
+			if ( in_array( $post->post_type, array( 'page', 'post' ), true ) && ! wp_mem_feature_24_is_record( $post ) ) {
 				return array(
 					'is_internal_page' => true,
 					'page_id'          => $pid,
@@ -1340,7 +1374,7 @@ if ( ! function_exists( 'wp_mem_feature_24_is_target_url' ) ) {
 			return false;
 		}
 		parse_str( $parts['query'] ?? '', $query );
-		$id = $query['wp_mem_page'] ?? $query['page_id'] ?? null;
+		$id = $query['wp_mem_page'] ?? $query['page_id'] ?? $query['p'] ?? null;
 		return ( is_numeric( $id ) && (int) $id === (int) $target_id ) || null !== wp_mem_feature_24_workspace_route_parts( $url, $target_id );
 	}
 }
@@ -1461,7 +1495,9 @@ if ( ! function_exists( 'wp_mem_feature_24_resolve_inline_links_html' ) ) {
 
 if ( ! function_exists( 'wp_mem_feature_24_filter_rendered_block' ) ) {
 	/**
-	 * Filter rendered Gutenberg blocks to resolve and protect inline page links.
+	 * Filter rendered Gutenberg blocks to resolve and protect inline page/post links.
+	 *
+	 * Rendered HTML is always viewer-specific, including on REST requests with context=edit.
 	 *
 	 * @param string $block_content Rendered block HTML.
 	 * @param array  $block         Parsed block array.
@@ -1469,10 +1505,6 @@ if ( ! function_exists( 'wp_mem_feature_24_filter_rendered_block' ) ) {
 	 */
 	function wp_mem_feature_24_filter_rendered_block( $block_content, $block = array() ) {
 		if ( function_exists( 'is_admin' ) && is_admin() ) {
-			return $block_content;
-		}
-		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only REST context check; core REST server enforces request authentication.
-		if ( defined( 'REST_REQUEST' ) && REST_REQUEST && isset( $_GET['context'] ) && 'edit' === $_GET['context'] ) {
 			return $block_content;
 		}
 
@@ -1487,7 +1519,8 @@ if ( ! function_exists( 'wp_mem_feature_24_filter_rendered_block' ) ) {
 
 if ( ! function_exists( 'wp_mem_feature_24_filter_classic_content' ) ) {
 	/**
-	 * Filter non-block classic page content so inline page links obey the same privacy rules.
+	 * Filter rendered content (including classic content and wp_trim_excerpt() when do_blocks is unhooked)
+	 * so inline page and post links obey the same privacy rules.
 	 *
 	 * @param string $content Rendered post content.
 	 * @return string
@@ -1496,14 +1529,24 @@ if ( ! function_exists( 'wp_mem_feature_24_filter_classic_content' ) ) {
 		if ( function_exists( 'is_admin' ) && is_admin() ) {
 			return $content;
 		}
-		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only REST context check; core REST server enforces request authentication.
-		if ( defined( 'REST_REQUEST' ) && REST_REQUEST && isset( $_GET['context'] ) && 'edit' === $_GET['context'] ) {
-			return $content;
-		}
-		if ( function_exists( 'has_blocks' ) && has_blocks( $content ) ) {
+		if ( ( ! function_exists( 'doing_filter' ) || ! doing_filter( 'get_the_excerpt' ) )
+			&& function_exists( 'has_blocks' )
+			&& has_blocks( $content ) ) {
 			return $content;
 		}
 		return wp_mem_feature_24_resolve_inline_links_html( $content );
+	}
+}
+
+if ( ! function_exists( 'wp_mem_feature_24_filter_excerpt' ) ) {
+	/**
+	 * Filter manual or generated excerpts so inline links to restricted pages/posts are masked.
+	 *
+	 * @param string $excerpt Post excerpt.
+	 * @return string
+	 */
+	function wp_mem_feature_24_filter_excerpt( $excerpt ) {
+		return wp_mem_feature_24_resolve_inline_links_html( $excerpt );
 	}
 }
 
@@ -1566,7 +1609,7 @@ if ( ! function_exists( 'wp_mem_feature_24_protect_saved_links' ) ) {
 				}
 
 				$target = function_exists( 'get_post' ) ? get_post( (int) $target_info['page_id'] ) : null;
-				if ( ! ( $target instanceof WP_Post ) || 'page' !== $target->post_type || wp_mem_feature_24_is_record( $target ) ) {
+				if ( ! ( $target instanceof WP_Post ) || ! in_array( $target->post_type, array( 'page', 'post' ), true ) || wp_mem_feature_24_is_record( $target ) ) {
 					return $full_match;
 				}
 
@@ -1581,10 +1624,11 @@ if ( ! function_exists( 'wp_mem_feature_24_protect_saved_links' ) ) {
 
 				// Keep the canonical destination separate from text that may
 				// contain private labels. A title can itself be "Read" or the ID.
-				$wider = wp_mem_feature_24_source_has_wider_audience( $source_snapshot, $target, $audience_override );
-				$route = wp_mem_feature_24_workspace_route_parts( $href, $target->ID ) ?? array(
+				$wider    = wp_mem_feature_24_source_has_wider_audience( $source_snapshot, $target, $audience_override );
+				$id_param = 'post' === $target->post_type ? 'p' : 'page_id';
+				$route    = wp_mem_feature_24_workspace_route_parts( $href, $target->ID ) ?? array(
 					'base'   => '',
-					'route'  => add_query_arg( 'page_id', (int) $target->ID, home_url( '/' ) ),
+					'route'  => add_query_arg( $id_param, (int) $target->ID, home_url( '/' ) ),
 					'suffix' => wp_mem_feature_24_extract_fragment( $href ),
 				);
 				$safe_url = $wider && ( '' !== $route['base'] || '' !== $route['suffix'] )
@@ -1660,6 +1704,7 @@ if ( ! function_exists( 'wp_mem_feature_24_rest_search' ) ) {
 				'page'           => (int) $request->get_param( 'page' ),
 				'excludePageIds' => $exclude_ids,
 				'sourcePageId'   => (int) $request->get_param( 'source_id' ),
+				'subtypes'       => $request->get_param( 'subtype' ),
 			)
 		);
 
@@ -1708,6 +1753,10 @@ if ( ! function_exists( 'wp_mem_feature_24_register_rest_routes' ) ) {
 						'default'           => 0,
 						'sanitize_callback' => 'absint',
 					),
+					'subtype'   => array(
+						'default'           => '',
+						'sanitize_callback' => 'wp_mem_feature_24_parse_subtypes',
+					),
 				),
 			)
 		);
@@ -1749,5 +1798,6 @@ if ( function_exists( 'add_action' ) ) {
 	add_action( 'enqueue_block_editor_assets', 'wp_mem_feature_24_enqueue_editor_assets' );
 	add_filter( 'render_block', 'wp_mem_feature_24_filter_rendered_block', 15, 2 );
 	add_filter( 'the_content', 'wp_mem_feature_24_filter_classic_content', 20 );
+	add_filter( 'get_the_excerpt', 'wp_mem_feature_24_filter_excerpt', 20 );
 	add_filter( 'wp_insert_post_data', 'wp_mem_feature_24_protect_saved_links', 25, 2 );
 }
