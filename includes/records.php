@@ -96,46 +96,82 @@ function wp_mem_record_can_read_comment_post( $post, $allow_admin_trashed = fals
 }
 
 /**
+ * Track internal comment lookup depth so nested WordPress core queries used for
+ * comment authorization do not recurse or filter candidate discovery.
+ *
+ * @param int $delta +1 to enter an internal lookup, -1 to leave, 0 to check state.
+ * @return bool True while an internal authorization lookup is in progress.
+ */
+function wp_mem_comment_query_bypass( $delta = 0 ) {
+	static $depth = 0;
+	$depth        = max( 0, $depth + (int) $delta );
+	return $depth > 0;
+}
+
+/**
  * Return distinct post IDs of databases and records (including legacy page records)
- * that currently have at least one comment row.
+ * that currently have at least one comment row or database meta link.
+ *
+ * Uses WordPress core comment and post query APIs under the shared re-entrancy guard
+ * so no direct SQL queries or PHPCS suppressions are required.
  *
  * @param bool $include_legacy_pages Whether to also check legacy page records with _wp_mem_db meta.
  * @return int[]
  */
 function wp_mem_record_commented_post_ids( $include_legacy_pages = true ) {
-	global $wpdb;
-	if ( ! isset( $wpdb ) ) {
+	if ( ! function_exists( 'get_comments' ) ) {
 		return array();
 	}
 
-	$ids = $wpdb->get_col(
-		$wpdb->prepare(
-			"SELECT DISTINCT c.comment_post_ID
-			FROM {$wpdb->comments} c
-			INNER JOIN {$wpdb->posts} p ON p.ID = c.comment_post_ID
-			WHERE p.post_type IN (%s, %s)",
-			'wp_mem_record',
-			'wp_mem_db'
-		)
-	);
-	$ids = array_map( 'intval', (array) $ids );
-
-	if ( $include_legacy_pages ) {
-		$legacy = $wpdb->get_col(
-			$wpdb->prepare(
-				"SELECT DISTINCT c.comment_post_ID
-				FROM {$wpdb->comments} c
-				INNER JOIN {$wpdb->posts} p ON p.ID = c.comment_post_ID
-				INNER JOIN {$wpdb->postmeta} pm ON pm.post_id = p.ID AND pm.meta_key = %s
-				WHERE p.post_type = %s AND pm.meta_value != '' AND pm.meta_value != '0'",
-				'_wp_mem_db',
-				'page'
+	$ids = array();
+	wp_mem_comment_query_bypass( 1 );
+	try {
+		$comments = get_comments(
+			array(
+				'post_type'                 => array( 'wp_mem_record', 'wp_mem_db' ),
+				'status'                    => 'any',
+				'type'                      => 'all',
+				'orderby'                   => 'none',
+				'no_found_rows'             => true,
+				'update_comment_meta_cache' => false,
+				'update_comment_post_cache' => true,
 			)
 		);
-		$ids = array_merge( $ids, array_map( 'intval', (array) $legacy ) );
+		foreach ( $comments as $comment ) {
+			if ( (int) $comment->comment_post_ID > 0 ) {
+				$ids[] = (int) $comment->comment_post_ID;
+			}
+		}
+
+		if ( $include_legacy_pages && function_exists( 'get_posts' ) ) {
+			$legacy_pages = get_posts(
+				array(
+					'post_type'              => 'page',
+					'post_status'            => array( 'publish', 'private', 'draft', 'pending', 'future', 'trash' ),
+					'posts_per_page'         => -1,
+					'fields'                 => 'ids',
+					'no_found_rows'          => true,
+					'update_post_term_cache' => false,
+					'meta_query'             => array(
+						array(
+							'key'     => '_wp_mem_db',
+							'value'   => array( '', '0' ),
+							'compare' => 'NOT IN',
+						),
+					),
+				)
+			);
+			foreach ( $legacy_pages as $legacy_id ) {
+				if ( (int) $legacy_id > 0 ) {
+					$ids[] = (int) $legacy_id;
+				}
+			}
+		}
+	} finally {
+		wp_mem_comment_query_bypass( -1 );
 	}
 
-	$ids = array_values( array_unique( array_filter( $ids ) ) );
+	$ids = array_values( array_unique( $ids ) );
 	sort( $ids, SORT_NUMERIC );
 	return $ids;
 }
@@ -246,12 +282,11 @@ function wp_mem_record_filter_comment_query_vars( array $query_vars, array $cont
 
 /** Exclude inaccessible workspace database and record discussions from comment queries and counts. */
 function wp_mem_record_public_comments( $query ) {
-	static $filtering = false;
-	if ( $filtering || ( function_exists( 'wp_doing_cron' ) && wp_doing_cron() ) ) {
+	if ( wp_mem_comment_query_bypass() || ( function_exists( 'wp_doing_cron' ) && wp_doing_cron() ) ) {
 		return;
 	}
 
-	$filtering = true;
+	wp_mem_comment_query_bypass( 1 );
 	try {
 		$vars                = is_array( $query->query_vars ) ? $query->query_vars : array();
 		$allow_admin_trashed = wp_mem_record_query_allows_admin_trashed( $vars );
@@ -369,7 +404,7 @@ function wp_mem_record_public_comments( $query ) {
 			)
 		);
 	} finally {
-		$filtering = false;
+		wp_mem_comment_query_bypass( -1 );
 	}
 }
 

@@ -914,7 +914,7 @@ if ( ! function_exists( 'wp_mem_core_notes_user_can_access_post' ) ) {
 	 * Check whether a user currently holds edit permission for private notes on a post.
 	 *
 	 * Never grants access solely from comment authorship: former editors whose edit
-	 * grant was downgraded or revoked lose access to private notes on that post (#555).
+	 * grant was downgraded or revoked lose access to private notes on that post.
 	 *
 	 * @param int $post_id Target post ID (0 for orphaned comments).
 	 * @param int $user_id Optional user ID (defaults to current user).
@@ -1018,18 +1018,19 @@ if ( ! function_exists( 'wp_mem_core_notes_filter_comment_query' ) ) {
 	/**
 	 * Enforce editor-only authorization on private notes, reactions, and _wp_mem_private
 	 * comments inside WP_Comment_Query so unauthorized callers (including former editors)
-	 * cannot read or count them through get_comments() or /wp/v2/comments (#555).
+	 * cannot read or count them through get_comments() or /wp/v2/comments.
 	 *
 	 * @param WP_Comment_Query $query Active comment query.
 	 * @return void
 	 */
 	function wp_mem_core_notes_filter_comment_query( $query ) {
 		static $filtering = false;
-		if ( $filtering || ( function_exists( 'wp_doing_cron' ) && wp_doing_cron() ) ) {
+		$bypassing        = function_exists( 'wp_mem_comment_query_bypass' ) && wp_mem_comment_query_bypass();
+		if ( $filtering || $bypassing || ( function_exists( 'wp_doing_cron' ) && wp_doing_cron() ) ) {
 			return;
 		}
 
-		$vars = is_array( $query->query_vars ) ? $query->query_vars : array();
+		$vars = $query->query_vars;
 		if ( is_array( $vars['comment__in'] ?? null ) && array( 0 ) === array_map( 'intval', $vars['comment__in'] ) ) {
 			return;
 		}
@@ -1047,8 +1048,10 @@ if ( ! function_exists( 'wp_mem_core_notes_filter_comment_query' ) ) {
 		}
 
 		$filtering = true;
+		if ( function_exists( 'wp_mem_comment_query_bypass' ) ) {
+			wp_mem_comment_query_bypass( 1 );
+		}
 		try {
-			global $wpdb;
 			$user_id            = function_exists( 'get_current_user_id' ) ? (int) get_current_user_id() : 0;
 			$post_id            = absint( $vars['post_id'] ?? 0 );
 			$post_in            = function_exists( 'wp_mem_record_parse_id_list' )
@@ -1129,24 +1132,39 @@ if ( ! function_exists( 'wp_mem_core_notes_filter_comment_query' ) ) {
 						}
 					} elseif ( empty( $editable ) ) {
 						$add_type_not_in( $scope['privateTypes'] );
-					} elseif ( ! empty( $non_editable ) && isset( $wpdb ) ) {
-						$type_placeholders = implode( ', ', array_fill( 0, count( $scope['privateTypes'] ), '%s' ) );
-						$post_placeholders = implode( ', ', array_fill( 0, count( $non_editable ), '%d' ) );
-						$params            = array_merge( $scope['privateTypes'], $non_editable );
-						// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared,WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare -- Dynamic placeholder list built strictly from count of sanitized scalars.
-						$sql  = $wpdb->prepare( "SELECT comment_ID FROM {$wpdb->comments} WHERE comment_type IN ({$type_placeholders}) AND comment_post_ID IN ({$post_placeholders})", $params );
-						$rows = $wpdb->get_col( $sql ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- Prepared immediately above.
-						foreach ( (array) $rows as $cid ) {
+					} elseif ( ! empty( $non_editable ) && function_exists( 'get_comments' ) ) {
+						$rows = get_comments(
+							array(
+								'post__in'                  => $non_editable,
+								'type__in'                  => $scope['privateTypes'],
+								'status'                    => 'any',
+								'fields'                    => 'ids',
+								'orderby'                   => 'none',
+								'no_found_rows'             => true,
+								'update_comment_meta_cache' => false,
+								'update_comment_post_cache' => false,
+							)
+						);
+						foreach ( $rows as $cid ) {
 							$denied_comment_ids[] = (int) $cid;
 						}
 					}
-				} elseif ( isset( $wpdb ) ) {
-					$type_placeholders = implode( ', ', array_fill( 0, count( $scope['privateTypes'] ), '%s' ) );
-					// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared,WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare -- Dynamic placeholder list built strictly from count of fixed note type strings.
-					$sql  = $wpdb->prepare( "SELECT comment_ID, comment_post_ID FROM {$wpdb->comments} WHERE comment_type IN ({$type_placeholders})", $scope['privateTypes'] );
-					$rows = $wpdb->get_results( $sql ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- Prepared immediately above.
+				} elseif ( function_exists( 'get_comments' ) ) {
+					$rows = get_comments(
+						array(
+							'type__in'                  => $scope['privateTypes'],
+							'status'                    => 'any',
+							'orderby'                   => 'none',
+							'no_found_rows'             => true,
+							'update_comment_meta_cache' => false,
+							'update_comment_post_cache' => true,
+						)
+					);
 					if ( ! empty( $rows ) ) {
-						$row_post_ids = array_map( static function ( $row ) { return (int) $row->comment_post_ID; }, $rows );
+						$row_post_ids = array();
+						foreach ( $rows as $row ) {
+							$row_post_ids[] = (int) $row->comment_post_ID;
+						}
 						$prime_posts( $row_post_ids );
 						$allowed_count = 0;
 						foreach ( $rows as $row ) {
@@ -1169,32 +1187,32 @@ if ( ! function_exists( 'wp_mem_core_notes_filter_comment_query' ) ) {
 				}
 			}
 
-			if ( ! empty( $scope['canMatchMetaFlag'] ) && isset( $wpdb ) ) {
+			if ( ! empty( $scope['canMatchMetaFlag'] ) && function_exists( 'get_comments' ) ) {
+				$meta_args = array(
+					'status'                    => 'any',
+					'type'                      => 'all',
+					'orderby'                   => 'none',
+					'no_found_rows'             => true,
+					'update_comment_meta_cache' => false,
+					'update_comment_post_cache' => true,
+					'meta_query'                => array(
+						array(
+							'key'     => '_wp_mem_private',
+							'value'   => array( '', '0' ),
+							'compare' => 'NOT IN',
+						),
+					),
+				);
 				if ( $post_id > 0 ) {
-					$meta_rows = $wpdb->get_results(
-						$wpdb->prepare(
-							"SELECT c.comment_ID, c.comment_post_ID
-							FROM {$wpdb->commentmeta} cm
-							INNER JOIN {$wpdb->comments} c ON c.comment_ID = cm.comment_id
-							WHERE cm.meta_key = %s AND cm.meta_value != '' AND cm.meta_value != '0' AND c.comment_post_ID = %d",
-							'_wp_mem_private',
-							$post_id
-						)
-					);
-				} else {
-					$meta_rows = $wpdb->get_results(
-						$wpdb->prepare(
-							"SELECT c.comment_ID, c.comment_post_ID
-							FROM {$wpdb->commentmeta} cm
-							INNER JOIN {$wpdb->comments} c ON c.comment_ID = cm.comment_id
-							WHERE cm.meta_key = %s AND cm.meta_value != '' AND cm.meta_value != '0'",
-							'_wp_mem_private'
-						)
-					);
+					$meta_args['post_id'] = $post_id;
 				}
+				$meta_rows = get_comments( $meta_args );
 
 				if ( ! empty( $meta_rows ) ) {
-					$meta_post_ids = array_map( static function ( $row ) { return (int) $row->comment_post_ID; }, $meta_rows );
+					$meta_post_ids = array();
+					foreach ( $meta_rows as $row ) {
+						$meta_post_ids[] = (int) $row->comment_post_ID;
+					}
 					$prime_posts( $meta_post_ids );
 					foreach ( $meta_rows as $row ) {
 						if ( ! $can_access_post( (int) $row->comment_post_ID ) ) {
@@ -1215,6 +1233,9 @@ if ( ! function_exists( 'wp_mem_core_notes_filter_comment_query' ) ) {
 
 			$query->query_vars = $vars;
 		} finally {
+			if ( function_exists( 'wp_mem_comment_query_bypass' ) ) {
+				wp_mem_comment_query_bypass( -1 );
+			}
 			$filtering = false;
 		}
 	}
@@ -1224,7 +1245,7 @@ if ( ! function_exists( 'wp_mem_core_notes_rest_access' ) ) {
 	/**
 	 * Block direct /wp/v2/comments REST reads of private editorial notes, reactions,
 	 * and _wp_mem_private comments when the caller no longer holds edit permission
-	 * on the owning post, overriding core's author-based read fallback (#555).
+	 * on the owning post, overriding core's author-based read fallback.
 	 *
 	 * @param mixed           $response Existing REST response or WP_Error.
 	 * @param array           $handler  Matched route handler.
@@ -1232,7 +1253,7 @@ if ( ! function_exists( 'wp_mem_core_notes_rest_access' ) ) {
 	 * @return mixed
 	 */
 	function wp_mem_core_notes_rest_access( $response, $handler, $request ) {
-		if ( is_wp_error( $response ) || ! ( $request instanceof WP_REST_Request ) || 'OPTIONS' === $request->get_method() ) {
+		if ( is_wp_error( $response ) || 'OPTIONS' === $request->get_method() ) {
 			return $response;
 		}
 
