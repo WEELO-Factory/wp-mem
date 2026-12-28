@@ -24,6 +24,8 @@ function runPhp(code, payload = {}) {
         $GLOBALS['__update_hook'] = null;
         $GLOBALS['__option_read_hook'] = null;
         $GLOBALS['__user_option_read_hook'] = null;
+        $GLOBALS['__fail_options'] = $input['failOptions'] ?? [];
+        $GLOBALS['__fail_user_options'] = $input['failUserOptions'] ?? [];
         $GLOBALS['__postmeta_rows'] = [];
 
         function absint($v) { return abs((int) $v); }
@@ -97,6 +99,9 @@ function runPhp(code, payload = {}) {
             return array_key_exists($key, $GLOBALS['__options']) ? $GLOBALS['__options'][$key] : $default;
         }
         function update_option($key, $value, $autoload = null) {
+            if (!empty($GLOBALS['__fail_options'][$key])) {
+                return false;
+            }
             $GLOBALS['__options'][$key] = $value;
             return true;
         }
@@ -107,6 +112,9 @@ function runPhp(code, payload = {}) {
             return $GLOBALS['__user_options'][(int) $user_id][$key] ?? [];
         }
         function update_user_option($user_id, $key, $value) {
+            if (!empty($GLOBALS['__fail_user_options'][$key])) {
+                return false;
+            }
             $GLOBALS['__user_options'][(int) $user_id][$key] = $value;
             return true;
         }
@@ -751,4 +759,83 @@ test('#552 per-user shared-pages index reconciles against committed grants under
     assert.equal(res.lockClearedAfter, true, 'Per-user lock must be released after reconciliation');
     assert.equal(res.busyReconcile, false, 'Busy per-user lock must fail closed');
     assert.deepEqual(res.afterBusy, [99, 12], 'Busy lock must not corrupt wp_mem_shared_pages');
+});
+
+test('#552 #578 legacy duplicate sharing postmeta rows consolidate fail-closed and option write failures propagate', () => {
+    const g1Active = { id: 'g1', page_id: 30, user_id: 3, level: 'view', source: 'direct', revoked_at: 0 };
+    const g1Revoked = { id: 'g1', page_id: 30, user_id: 3, level: 'view', source: 'direct', revoked_at: NOW };
+    const g2Active = { id: 'g2', page_id: 30, user_id: 4, level: 'edit', source: 'direct', revoked_at: 0 };
+
+    const res = runPhp(
+        `
+        // Seed two legacy duplicate wp_postmeta rows for page 30 grants.
+        $GLOBALS['__postmeta_rows'][] = [
+            'meta_id' => 10,
+            'post_id' => 30,
+            'meta_key' => '_wp_mem_sharing_grants',
+            'meta_value' => serialize([$input['g1Active']]),
+        ];
+        $GLOBALS['__postmeta_rows'][] = [
+            'meta_id' => 11,
+            'post_id' => 30,
+            'meta_key' => '_wp_mem_sharing_grants',
+            'meta_value' => serialize([$input['g1Revoked'], $input['g2Active']]),
+        ];
+
+        $mutation = wp_mem_sharing_mutate_meta(
+            30,
+            'grants',
+            static function (array $grants) use ($input) {
+                $changed = false;
+                foreach ($grants as &$g) {
+                    if (($g['id'] ?? '') === 'g2' && empty($g['revoked_at'])) {
+                        $g['revoked_at'] = $input['now'] + 5;
+                        $changed = true;
+                    }
+                }
+                unset($g);
+                return ['changed' => $changed, 'values' => $grants];
+            }
+        );
+
+        $rows30 = array_values(array_filter(
+            $GLOBALS['__postmeta_rows'],
+            static fn($r) => (int) $r['post_id'] === 30 && $r['meta_key'] === '_wp_mem_sharing_grants'
+        ));
+
+        // Option write failure on invite index must return false, never true.
+        $GLOBALS['__fail_options'] = ['wp_mem_sharing_invite_index' => true];
+        $indexWriteFailed = wp_mem_sharing_update_invite_index(['hash_fail' => 30]);
+
+        // User-option write failure on shared-pages index must return false, never true.
+        $GLOBALS['__fail_user_options'] = ['wp_mem_shared_pages' => true];
+        $userIndexWriteFailed = wp_mem_sharing_reconcile_user_shared_index(3, 30);
+
+        echo json_encode([
+            'saved' => !is_wp_error($mutation) && !empty($mutation['saved']),
+            'rowCount30' => count($rows30),
+            'grants30' => wp_mem_sharing_get_grants(30),
+            'indexWriteFailed' => $indexWriteFailed,
+            'userIndexWriteFailed' => $userIndexWriteFailed,
+        ], JSON_THROW_ON_ERROR);
+        `,
+        {
+            useWpdb: true,
+            g1Active,
+            g1Revoked,
+            g2Active,
+            now: NOW,
+            userOptions: {
+                3: { wp_mem_shared_pages: [30] },
+            },
+        }
+    );
+
+    assert.equal(res.saved, true, 'Duplicate legacy rows must consolidate so revocation succeeds');
+    assert.equal(res.rowCount30, 1, 'Duplicate rows must be collapsed to one surviving row');
+    assert.equal(res.grants30.length, 2);
+    assert.equal(res.grants30[0].revoked_at, NOW, 'Consolidation must preserve revoked state fail-closed');
+    assert.equal(res.grants30[1].revoked_at, NOW + 5, 'Target grant g2 must be revoked');
+    assert.equal(res.indexWriteFailed, false, 'Failed invite index update_option must return false');
+    assert.equal(res.userIndexWriteFailed, false, 'Failed user shared-pages update_user_option must return false');
 });

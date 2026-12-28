@@ -1180,7 +1180,7 @@ function wp_mem_initial_access_apply_for_new_page( WP_Post $post, int $creator_i
 		&& function_exists( 'wp_mem_sharing_update_user_shared_index' )
 		&& function_exists( 'wp_mem_sharing_generate_id' ) ) {
 
-		$grants = wp_mem_sharing_get_grants( $post_id );
+		$planned_entries = array();
 		foreach ( $plan['grants'] as $entry ) {
 			$uid   = (int) $entry['userId'];
 			$level = wp_mem_initial_access_normalize_level( $entry['level'] );
@@ -1188,40 +1188,107 @@ function wp_mem_initial_access_apply_for_new_page( WP_Post $post, int $creator_i
 			if ( null === $user || empty( $user['canRead'] ) || '' === $level || $uid === $creator_id ) {
 				continue;
 			}
-
-			$already_has = false;
-			foreach ( $grants as $existing ) {
-				if ( is_array( $existing ) && absint( $existing['user_id'] ?? 0 ) === $uid && empty( $existing['revoked_at'] ) ) {
-					$already_has = true;
-					break;
-				}
-			}
-			if ( $already_has ) {
-				continue;
-			}
-
-			// Issue an independent direct page grant — never reuse link_id or invite_id.
-			$grants[] = array(
-				'id'         => wp_mem_sharing_generate_id( 'grt' ),
-				'page_id'    => $post_id,
-				'user_id'    => $uid,
-				'email'      => $user['email'],
-				'level'      => $level,
-				'source'     => 'direct',
-				'invite_id'  => '',
-				'link_id'    => '',
-				'granted_by' => $creator_id,
-				'granted_at' => $now,
-				'expires_at' => 0,
-				'revoked_at' => 0,
+			$planned_entries[] = array(
+				'uid'   => $uid,
+				'email' => $user['email'],
+				'level' => $level,
 			);
-			$applied_user_ids[] = $uid;
 		}
 
-		if ( ! empty( $applied_user_ids ) ) {
-			wp_mem_sharing_save_grants( $post_id, $grants );
-			foreach ( $applied_user_ids as $uid ) {
-				wp_mem_sharing_update_user_shared_index( $uid, $post_id, true );
+		if ( ! empty( $planned_entries ) ) {
+			$grants_persisted = false;
+			if ( function_exists( 'wp_mem_sharing_mutate_meta' ) ) {
+				$mutation = wp_mem_sharing_mutate_meta(
+					$post_id,
+					'grants',
+					static function ( array $current_grants ) use ( $planned_entries, $post_id, $creator_id, $now ) {
+						$added_uids = array();
+						foreach ( $planned_entries as $item ) {
+							$uid         = (int) $item['uid'];
+							$already_has = false;
+							foreach ( $current_grants as $existing ) {
+								if ( absint( $existing['user_id'] ?? 0 ) === $uid && empty( $existing['revoked_at'] ) ) {
+									$already_has = true;
+									break;
+								}
+							}
+							if ( $already_has ) {
+								continue;
+							}
+							// Issue an independent direct page grant — never reuse link_id or invite_id.
+							$current_grants[] = array(
+								'id'         => wp_mem_sharing_generate_id( 'grt' ),
+								'page_id'    => $post_id,
+								'user_id'    => $uid,
+								'email'      => $item['email'],
+								'level'      => $item['level'],
+								'source'     => 'direct',
+								'invite_id'  => '',
+								'link_id'    => '',
+								'granted_by' => $creator_id,
+								'granted_at' => $now,
+								'expires_at' => 0,
+								'revoked_at' => 0,
+							);
+							$added_uids[] = $uid;
+						}
+						return array(
+							'changed'    => ! empty( $added_uids ),
+							'values'     => $current_grants,
+							'added_uids' => $added_uids,
+						);
+					}
+				);
+				if ( ! is_wp_error( $mutation ) ) {
+					$grants_persisted = true;
+					$applied_user_ids = is_array( $mutation['added_uids'] ?? null ) ? $mutation['added_uids'] : array();
+				}
+			} else {
+				$grants     = wp_mem_sharing_get_grants( $post_id );
+				$added_uids = array();
+				foreach ( $planned_entries as $item ) {
+					$uid         = (int) $item['uid'];
+					$already_has = false;
+					foreach ( $grants as $existing ) {
+						if ( is_array( $existing ) && absint( $existing['user_id'] ?? 0 ) === $uid && empty( $existing['revoked_at'] ) ) {
+							$already_has = true;
+							break;
+						}
+					}
+					if ( $already_has ) {
+						continue;
+					}
+					// Issue an independent direct page grant — never reuse link_id or invite_id.
+					$grants[]     = array(
+						'id'         => wp_mem_sharing_generate_id( 'grt' ),
+						'page_id'    => $post_id,
+						'user_id'    => $uid,
+						'email'      => $item['email'],
+						'level'      => $item['level'],
+						'source'     => 'direct',
+						'invite_id'  => '',
+						'link_id'    => '',
+						'granted_by' => $creator_id,
+						'granted_at' => $now,
+						'expires_at' => 0,
+						'revoked_at' => 0,
+					);
+					$added_uids[] = $uid;
+				}
+				if ( ! empty( $added_uids ) && wp_mem_sharing_save_grants( $post_id, $grants ) ) {
+					$grants_persisted = true;
+					$applied_user_ids = $added_uids;
+				}
+			}
+
+			if ( $grants_persisted ) {
+				foreach ( $applied_user_ids as $uid ) {
+					if ( function_exists( 'wp_mem_sharing_reconcile_user_shared_index' ) ) {
+						wp_mem_sharing_reconcile_user_shared_index( $uid, $post_id );
+					} else {
+						wp_mem_sharing_update_user_shared_index( $uid, $post_id, true );
+					}
+				}
 			}
 		}
 	}

@@ -927,3 +927,160 @@ mcp_assert( in_array( $page_keep, $listed_shared_ids, true ) && ! in_array( $pag
 mcp_denied( 'get-document', array( 'pageId' => $page_reconcile ), 403 );
 $kept_doc = mcp_call( 'get-document', array( 'pageId' => $page_keep ) );
 mcp_assert( $page_keep === (int) $kept_doc['id'], '#552 user 3 retains access to unrelated page_keep' );
+
+// =========================================================================
+// Legacy duplicate postmeta consolidation, shared-index 409 retry, & initial-access guard
+// =========================================================================
+
+wp_set_current_user( 1 );
+$page_dup = $make_private_page( 'Legacy Duplicate Meta Rows 552', 1 );
+$now_dup  = time();
+$wpdb->insert(
+	$wpdb->postmeta,
+	array(
+		'post_id'    => $page_dup,
+		'meta_key'   => '_wp_mem_sharing_grants',
+		'meta_value' => maybe_serialize(
+			array(
+				array(
+					'id'         => 'grt_dup_1',
+					'page_id'    => $page_dup,
+					'user_id'    => 3,
+					'email'      => 'reader@example.test',
+					'level'      => 'view',
+					'source'     => 'direct',
+					'invite_id'  => '',
+					'link_id'    => '',
+					'granted_by' => 1,
+					'granted_at' => $now_dup - 60,
+					'expires_at' => 0,
+					'revoked_at' => 0,
+				),
+			)
+		),
+	)
+);
+$wpdb->insert(
+	$wpdb->postmeta,
+	array(
+		'post_id'    => $page_dup,
+		'meta_key'   => '_wp_mem_sharing_grants',
+		'meta_value' => maybe_serialize(
+			array(
+				array(
+					'id'         => 'grt_dup_1',
+					'page_id'    => $page_dup,
+					'user_id'    => 3,
+					'email'      => 'reader@example.test',
+					'level'      => 'view',
+					'source'     => 'direct',
+					'invite_id'  => '',
+					'link_id'    => '',
+					'granted_by' => 1,
+					'granted_at' => $now_dup - 60,
+					'expires_at' => 0,
+					'revoked_at' => $now_dup - 10,
+				),
+				array(
+					'id'         => 'grt_dup_2',
+					'page_id'    => $page_dup,
+					'user_id'    => $guest_b,
+					'email'      => 'guest-b-552@example.test',
+					'level'      => 'edit',
+					'source'     => 'direct',
+					'invite_id'  => '',
+					'link_id'    => '',
+					'granted_by' => 1,
+					'granted_at' => $now_dup - 30,
+					'expires_at' => 0,
+					'revoked_at' => 0,
+				),
+			)
+		),
+	)
+);
+wp_cache_delete( $page_dup, 'post_meta' );
+
+$dup_rev = mcp_call( 'revoke-guest-item', array( 'pageId' => $page_dup, 'recordKind' => 'grant', 'recordId' => 'grt_dup_2' ) );
+mcp_assert( true === $dup_rev['revoked'] && 'ended' === $dup_rev['state'], '#552 revocation consolidated legacy duplicate rows and revoked grt_dup_2' );
+$dup_row_count = (int) $wpdb->get_var(
+	$wpdb->prepare(
+		"SELECT COUNT(*) FROM {$wpdb->postmeta} WHERE post_id = %d AND meta_key = %s",
+		$page_dup,
+		'_wp_mem_sharing_grants'
+	)
+);
+mcp_assert( 1 === $dup_row_count, '#552 legacy duplicate postmeta rows collapsed to strictly one row' );
+wp_set_current_user( 3 );
+mcp_denied( 'get-document', array( 'pageId' => $page_dup ), 403 );
+wp_set_current_user( $guest_b );
+mcp_denied( 'get-document', array( 'pageId' => $page_dup ), 403 );
+
+// Busy per-user shared-index lock returns 409 on grant create & invite/link redeem, then heals on retry.
+wp_set_current_user( 1 );
+$page_ulock_grant = $make_private_page( 'User Lock Grant Page 552', 1 );
+$page_ulock_inv   = $make_private_page( 'User Lock Invite Page 552', 1 );
+$page_ulock_lnk   = $make_private_page( 'User Lock Link Page 552', 1 );
+$ulock_inv_res    = mcp_call( 'create-page-invite', array( 'pageId' => $page_ulock_inv, 'email' => 'reader@example.test', 'level' => 'view' ) );
+$ulock_inv_tok    = $extract_invite_token( $ulock_inv_res['url'] );
+$ulock_lnk_res    = mcp_call( 'create-share-link', array( 'pageId' => $page_ulock_lnk, 'level' => 'view' ) );
+$ulock_lnk_q      = wp_parse_url( $ulock_lnk_res['url'], PHP_URL_QUERY );
+parse_str( is_string( $ulock_lnk_q ) ? $ulock_lnk_q : '', $ulock_lnk_parts );
+$ulock_lnk_tok    = (string) ( $ulock_lnk_parts['wp_mem_share'] ?? '' );
+
+$held_user_lock = wp_mem_lock_acquire( 'wp_mem_sharing_user_index_lock_3', array( 'ttl' => 30 ) );
+mcp_assert( is_array( $held_user_lock ), '#552 acquired per-user index lock for contention test' );
+try {
+	mcp_denied( 'grant-page-access', array( 'pageId' => $page_ulock_grant, 'userId' => 3, 'level' => 'view' ), 409 );
+	wp_set_current_user( 3 );
+	mcp_denied( 'redeem-share-token', array( 'type' => 'invite', 'token' => $ulock_inv_tok ), 409 );
+	mcp_denied( 'redeem-share-token', array( 'type' => 'link', 'pageId' => $page_ulock_lnk, 'token' => $ulock_lnk_tok ), 409 );
+	wp_set_current_user( 1 );
+} finally {
+	wp_mem_lock_release( $held_user_lock );
+}
+
+// Retrying after lock release reconciles wp_mem_shared_pages cleanly for all three paths.
+mcp_call( 'grant-page-access', array( 'pageId' => $page_ulock_grant, 'userId' => 3, 'level' => 'view' ) );
+wp_set_current_user( 3 );
+$retry_inv_red = mcp_call( 'redeem-share-token', array( 'type' => 'invite', 'token' => $ulock_inv_tok ) );
+$retry_lnk_red = mcp_call( 'redeem-share-token', array( 'type' => 'link', 'pageId' => $page_ulock_lnk, 'token' => $ulock_lnk_tok ) );
+mcp_assert( true === $retry_inv_red['redeemed'] && true === $retry_lnk_red['redeemed'], '#552 invite and link redemptions healed shared index on retry' );
+$shared_after_ulock = array_column( mcp_call( 'list-shared-pages' )['pages'], 'id' );
+mcp_assert(
+	in_array( $page_ulock_grant, $shared_after_ulock, true )
+	&& in_array( $page_ulock_inv, $shared_after_ulock, true )
+	&& in_array( $page_ulock_lnk, $shared_after_ulock, true ),
+	'#552 all three retried grants appear in list-shared-pages'
+);
+
+// Initial access must not record appliedUserIds or pollute wp_mem_shared_pages when grant persistence fails.
+wp_set_current_user( 1 );
+$page_parent_ia = $make_private_page( 'Initial Access Parent 552', 1 );
+mcp_call( 'grant-page-access', array( 'pageId' => $page_parent_ia, 'userId' => 3, 'level' => 'view' ) );
+$fail_ia_grants = static function ( $check, $object_id, $meta_key ) {
+	return '_wp_mem_sharing_grants' === $meta_key ? false : $check;
+};
+add_filter( 'add_post_metadata', $fail_ia_grants, 10, 3 );
+add_filter( 'update_post_metadata', $fail_ia_grants, 10, 3 );
+$child_ia = wp_insert_post(
+	wp_slash(
+		array(
+			'post_type'    => 'page',
+			'post_title'   => 'Initial Access Child Fail 552',
+			'post_content' => '<!-- wp:paragraph --><p>Child secret.</p><!-- /wp:paragraph -->',
+			'post_status'  => 'private',
+			'post_author'  => 1,
+			'post_parent'  => $page_parent_ia,
+		)
+	),
+	true
+);
+remove_filter( 'add_post_metadata', $fail_ia_grants, 10 );
+remove_filter( 'update_post_metadata', $fail_ia_grants, 10 );
+mcp_assert( is_int( $child_ia ) && $child_ia > 0, '#552 created child page under shared parent' );
+$ia_marker = get_post_meta( $child_ia, WP_MEM_INITIAL_ACCESS_APPLIED_META, true );
+mcp_assert( is_array( $ia_marker ) && empty( $ia_marker['appliedUserIds'] ), '#552 failed initial-access grant save did not record false appliedUserIds' );
+wp_cache_delete( 3, 'user_meta' );
+$user3_shared_ia = get_user_option( 'wp_mem_shared_pages', 3 );
+mcp_assert( ! is_array( $user3_shared_ia ) || ! in_array( $child_ia, $user3_shared_ia, true ), '#552 failed initial-access grant save did not pollute wp_mem_shared_pages' );

@@ -184,14 +184,80 @@ function wp_mem_sharing_request_token() {
 }
 
 /**
+ * Merge records across one or more decoded sharing metadata rows, preserving
+ * every distinct record ID and preferring revoked state (fail-closed) when the
+ * same ID appears across legacy duplicate rows.
+ *
+ * @param array<int, mixed> $row_lists List of decoded metadata rows.
+ * @return array<int, array<string, mixed>>
+ */
+function wp_mem_sharing_merge_meta_rows( array $row_lists ) {
+	$merged      = array();
+	$index_by_id = array();
+
+	foreach ( $row_lists as $decoded ) {
+		if ( ! is_array( $decoded ) ) {
+			continue;
+		}
+		foreach ( $decoded as $rec ) {
+			if ( ! is_array( $rec ) ) {
+				continue;
+			}
+			$rec_id = isset( $rec['id'] ) ? (string) $rec['id'] : '';
+			if ( '' === $rec_id ) {
+				$merged[] = $rec;
+				continue;
+			}
+			if ( ! array_key_exists( $rec_id, $index_by_id ) ) {
+				$index_by_id[ $rec_id ] = count( $merged );
+				$merged[]               = $rec;
+				continue;
+			}
+			$existing_idx = $index_by_id[ $rec_id ];
+			$existing_rec = $merged[ $existing_idx ];
+			$existing_rev = ! empty( $existing_rec['revoked_at'] )
+				|| 'revoked' === strtolower( trim( (string) ( $existing_rec['status'] ?? '' ) ) );
+			$incoming_rev = ! empty( $rec['revoked_at'] )
+				|| 'revoked' === strtolower( trim( (string) ( $rec['status'] ?? '' ) ) );
+			if ( $incoming_rev && ! $existing_rev ) {
+				$merged[ $existing_idx ] = $rec;
+			}
+		}
+	}
+
+	return $merged;
+}
+
+/**
+ * Read a sharing post-meta list, merging legacy duplicate rows fail-closed
+ * when more than one row exists for the key.
+ *
+ * @param int    $page_id  Page ID.
+ * @param string $meta_key Sharing post-meta key.
+ * @return array<int, array<string, mixed>>
+ */
+function wp_mem_sharing_get_meta_list( $page_id, $meta_key ) {
+	$rows = get_post_meta( absint( $page_id ), $meta_key, false );
+	if ( ! is_array( $rows ) || empty( $rows ) ) {
+		return array();
+	}
+	if ( is_array( $rows[0] ) && array_values( $rows[0] ) !== $rows[0] ) {
+		return array_values( $rows );
+	}
+	if ( 1 === count( $rows ) ) {
+		return is_array( $rows[0] ) ? array_values( $rows[0] ) : array();
+	}
+	return wp_mem_sharing_merge_meta_rows( $rows );
+}
+
+/**
  * Read persisted grants array for a page.
  *
  * @param int $page_id Page ID.
  * @return array<int, array<string, mixed>>
  */
 function wp_mem_sharing_get_grants( $page_id ) {
-	$raw = get_post_meta( absint( $page_id ), '_wp_mem_sharing_grants', true );
-	return is_array( $raw ) ? array_values( $raw ) : array();
+	return wp_mem_sharing_get_meta_list( $page_id, '_wp_mem_sharing_grants' );
 }
 
 /**
@@ -223,6 +289,82 @@ function wp_mem_sharing_run_locked( $lock_key, callable $fn ) {
 			'retry_ms' => 20,
 		)
 	);
+}
+
+/**
+ * Consolidate legacy duplicate wp_postmeta rows for a sharing key into the
+ * lowest-meta_id row under the canonical per-key first-write lease lock.
+ *
+ * Merges distinct records across duplicate rows while preferring any revoked
+ * state (fail-closed) before deleting the extra rows.
+ *
+ * @param int    $page_id  Page ID.
+ * @param string $meta_key Sharing post-meta key.
+ * @return list<array{meta_id: int, meta_value: string}>|null
+ */
+function wp_mem_sharing_consolidate_duplicate_meta_rows( $page_id, $meta_key ) {
+	if (
+		! function_exists( 'wp_mem_meta_cas_lock_key' )
+		|| ! function_exists( 'wp_mem_meta_cas_read_rows' )
+		|| ! function_exists( 'wp_mem_meta_cas_update_row' )
+		|| ! function_exists( 'wp_mem_meta_cas_delete_row' )
+	) {
+		return null;
+	}
+
+	$lock_key = wp_mem_meta_cas_lock_key( $page_id, $meta_key );
+	$result   = wp_mem_sharing_run_locked(
+		$lock_key,
+		static function () use ( $page_id, $meta_key ) {
+			$fresh = wp_mem_meta_cas_read_rows( $page_id, $meta_key );
+			if ( null === $fresh || count( $fresh ) <= 1 ) {
+				return $fresh;
+			}
+
+			usort(
+				$fresh,
+				static function ( array $a, array $b ) {
+					return (int) $a['meta_id'] <=> (int) $b['meta_id'];
+				}
+			);
+
+			$winner  = $fresh[0];
+			$decoded = array();
+			foreach ( $fresh as $row ) {
+				$decoded[] = maybe_unserialize( $row['meta_value'] );
+			}
+			$merged = wp_mem_sharing_merge_meta_rows( $decoded );
+
+			$merged_blob = (string) maybe_serialize( $merged );
+			if ( $merged_blob !== (string) $winner['meta_value'] ) {
+				$updated = wp_mem_meta_cas_update_row(
+					$page_id,
+					$meta_key,
+					(string) $winner['meta_value'],
+					$merged_blob,
+					(int) $winner['meta_id']
+				);
+				if ( ! $updated ) {
+					return false;
+				}
+			}
+
+			$extra_rows = array_slice( $fresh, 1 );
+			foreach ( $extra_rows as $dup ) {
+				if ( ! wp_mem_meta_cas_delete_row( $page_id, $meta_key, (int) $dup['meta_id'] ) ) {
+					return false;
+				}
+			}
+
+			if ( function_exists( 'wp_cache_delete' ) ) {
+				wp_cache_delete( $page_id, 'post_meta' );
+			}
+
+			return wp_mem_meta_cas_read_rows( $page_id, $meta_key );
+		}
+	);
+
+	return is_array( $result ) ? $result : null;
 }
 
 /**
@@ -261,8 +403,14 @@ function wp_mem_sharing_save_meta_cas( $page_id, $meta_key, $values, $prev_value
 			wp_cache_delete( $page_id, 'post_meta' );
 		}
 		$rows = wp_mem_meta_cas_read_rows( $page_id, $meta_key );
-		if ( null === $rows || count( $rows ) > 1 ) {
+		if ( null === $rows ) {
 			return false;
+		}
+		if ( count( $rows ) > 1 ) {
+			$rows = wp_mem_sharing_consolidate_duplicate_meta_rows( $page_id, $meta_key );
+			if ( null === $rows || count( $rows ) > 1 ) {
+				return false;
+			}
 		}
 
 		$next_blob = (string) maybe_serialize( $normalized );
@@ -465,8 +613,7 @@ function wp_mem_sharing_save_grants( $page_id, $grants, $prev_grants = null ) {
  * @return array<int, array<string, mixed>>
  */
 function wp_mem_sharing_get_links( $page_id ) {
-	$raw = get_post_meta( absint( $page_id ), '_wp_mem_sharing_links', true );
-	return is_array( $raw ) ? array_values( $raw ) : array();
+	return wp_mem_sharing_get_meta_list( $page_id, '_wp_mem_sharing_links' );
 }
 
 /**
@@ -490,8 +637,7 @@ function wp_mem_sharing_save_links( $page_id, $links, $prev_links = null ) {
  * @return array<int, array<string, mixed>>
  */
 function wp_mem_sharing_get_invites( $page_id ) {
-	$raw = get_post_meta( absint( $page_id ), '_wp_mem_sharing_invites', true );
-	return is_array( $raw ) ? array_values( $raw ) : array();
+	return wp_mem_sharing_get_meta_list( $page_id, '_wp_mem_sharing_invites' );
 }
 
 /**
@@ -694,7 +840,16 @@ function wp_mem_sharing_update_invite_index( array $add_map = array(), array $re
 				}
 			}
 			if ( $dirty ) {
-				update_option( 'wp_mem_sharing_invite_index', $index, false );
+				if ( ! update_option( 'wp_mem_sharing_invite_index', $index, false ) ) {
+					if ( function_exists( 'wp_cache_delete' ) ) {
+						wp_cache_delete( 'wp_mem_sharing_invite_index', 'options' );
+						wp_cache_delete( 'notoptions', 'options' );
+					}
+					$stored = get_option( 'wp_mem_sharing_invite_index', array() );
+					if ( ! is_array( $stored ) || $stored !== $index ) {
+						return false;
+					}
+				}
 			}
 			return true;
 		}
@@ -847,7 +1002,16 @@ function wp_mem_sharing_update_user_shared_index( $user_id, $page_id, $add = tru
 			}
 
 			if ( $ids !== $before ) {
-				update_user_option( $user_id, 'wp_mem_shared_pages', $ids );
+				if ( ! update_user_option( $user_id, 'wp_mem_shared_pages', $ids ) ) {
+					if ( function_exists( 'wp_cache_delete' ) ) {
+						wp_cache_delete( $user_id, 'user_meta' );
+					}
+					$stored     = get_user_option( 'wp_mem_shared_pages', $user_id );
+					$stored_ids = is_array( $stored ) ? array_values( array_unique( array_filter( array_map( 'absint', $stored ) ) ) ) : array();
+					if ( $stored_ids !== $ids ) {
+						return false;
+					}
+				}
 			}
 			return true;
 		}
@@ -904,7 +1068,16 @@ function wp_mem_sharing_reconcile_user_shared_index( $user_id, $page_id ) {
 			}
 
 			if ( $ids !== $before ) {
-				update_user_option( $user_id, 'wp_mem_shared_pages', $ids );
+				if ( ! update_user_option( $user_id, 'wp_mem_shared_pages', $ids ) ) {
+					if ( function_exists( 'wp_cache_delete' ) ) {
+						wp_cache_delete( $user_id, 'user_meta' );
+					}
+					$stored     = get_user_option( 'wp_mem_shared_pages', $user_id );
+					$stored_ids = is_array( $stored ) ? array_values( array_unique( array_filter( array_map( 'absint', $stored ) ) ) ) : array();
+					if ( $stored_ids !== $ids ) {
+						return false;
+					}
+				}
 			}
 			return true;
 		}
@@ -4436,7 +4609,13 @@ function wp_mem_sharing_rest_create_grant( WP_REST_Request $request ) {
 		return $grant_mutation;
 	}
 	$grants = $grant_mutation['values'];
-	wp_mem_sharing_reconcile_user_shared_index( $target_user->ID, $page_id );
+	if ( ! wp_mem_sharing_reconcile_user_shared_index( $target_user->ID, $page_id ) ) {
+		return new WP_Error(
+			'wp_mem_persist_failed',
+			__( 'Shared pages index could not be updated. Refresh and retry.', 'wp-mem' ),
+			array( 'status' => 409 )
+		);
+	}
 
 	if ( ! wp_mem_sharing_can( $page_id, 'edit', $target_user->ID ) ) {
 		wp_mem_sharing_remove_presence( $page_id, $target_user->ID );
@@ -4826,8 +5005,14 @@ function wp_mem_sharing_redeem_invite_for_user( $raw_token, $page_id, $user_id )
 				array( 'status' => 403 )
 			);
 		}
+	}
 
-		wp_mem_sharing_reconcile_user_shared_index( $user_id, $resolved_page_id );
+	if ( ! wp_mem_sharing_reconcile_user_shared_index( $user_id, $resolved_page_id ) ) {
+		return new WP_Error(
+			'wp_mem_persist_failed',
+			__( 'Shared pages index could not be updated. Refresh and retry.', 'wp-mem' ),
+			array( 'status' => 409 )
+		);
 	}
 
 	$matrix = wp_mem_sharing_access_matrix( $resolved_page_id, $user_id );
@@ -4986,14 +5171,26 @@ function wp_mem_sharing_rest_redeem( WP_REST_Request $request ) {
 		// while the grant write was in flight, revoke link grants and fail closed.
 		if ( ! $link_still_active() ) {
 			$cleanup = wp_mem_sharing_revoke_grants_for_sources( $page_id, 'link_id', array( $link_id ), time() );
-			wp_mem_sharing_reconcile_user_shared_index( $user_id, $page_id );
+			if ( ! wp_mem_sharing_reconcile_user_shared_index( $user_id, $page_id ) ) {
+			return new WP_Error(
+				'wp_mem_persist_failed',
+				__( 'Shared pages index could not be updated. Refresh and retry.', 'wp-mem' ),
+				array( 'status' => 409 )
+			);
+		}
 			if ( is_wp_error( $cleanup ) ) {
 				return $cleanup;
 			}
 			return wp_mem_sharing_forbidden( __( 'This share link has been revoked.', 'wp-mem' ) );
 		}
 
-		wp_mem_sharing_reconcile_user_shared_index( $user_id, $page_id );
+		if ( ! wp_mem_sharing_reconcile_user_shared_index( $user_id, $page_id ) ) {
+			return new WP_Error(
+				'wp_mem_persist_failed',
+				__( 'Shared pages index could not be updated. Refresh and retry.', 'wp-mem' ),
+				array( 'status' => 409 )
+			);
+		}
 
 		$effective_level = wp_mem_sharing_effective_grant_level( $page_id, $level );
 		$matrix          = wp_mem_sharing_access_matrix( $page_id, $user_id );
