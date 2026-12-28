@@ -320,15 +320,27 @@
             return false;
         }
         if (
+            value.indexOf('//') === 0 ||
+            value.indexOf('/\\') === 0 ||
+            value.charAt(0) === '\\'
+        ) {
+            return false;
+        }
+        if (
             value.charAt(0) === '#' ||
             value.charAt(0) === '?' ||
+            value.charAt(0) === '/' ||
             value.indexOf('./') === 0 ||
-            value.indexOf('../') === 0 ||
-            (value.charAt(0) === '/' && value.charAt(1) !== '/' && value.charAt(1) !== '\\')
+            value.indexOf('../') === 0
         ) {
             return true;
         }
         var normalized = value.replace(/[\u0000-\u0020]+/g, '').toLowerCase();
+        var colon = normalized.indexOf(':');
+        var firstSep = normalized.search(/[/?#]/);
+        if (colon === -1 || (firstSep !== -1 && colon > firstSep)) {
+            return true;
+        }
         return (
             normalized.indexOf('http:') === 0 ||
             normalized.indexOf('https:') === 0 ||

@@ -1096,6 +1096,11 @@ try {
                                 '<mark style="background-color:#ffe082;position:fixed" class="has-inline-color">hi</mark>, ' +
                                 '<mark style="background-color:rgba(0, 0, 0, 0)" class="has-inline-color has-vivid-red-color">ink</mark>, ' +
                                 '<a href="https://docs.example.com/spec" target="_blank" data-type="URL" data-id="https://docs.example.com/spec" onclick="window.__m=2">Spec</a>, ' +
+                                '<a href="docs/setup">Setup</a>, ' +
+                                '<a href="notes.html">Notes</a>, ' +
+                                '<a href="//evil.example/x">ProtoRel</a>, ' +
+                                '<a href="\\\\evil.example/x">SlashRel</a>, ' +
+                                '<a href="javascript://example.com/%0aalert(1)">JsComment</a>, ' +
                                 '<a href="java&#x09;script:alert(1)">BadLink</a> &lt;img&gt;',
                             checked: false,
                         },
@@ -1117,12 +1122,15 @@ try {
                     '<mark style="background-color:#ffe082" class="has-inline-color">hi</mark>, ' +
                     '<mark style="background-color:rgba(0, 0, 0, 0)" class="has-inline-color has-vivid-red-color">ink</mark>, ' +
                     '<a href="https://docs.example.com/spec" target="_blank" data-type="URL" data-id="https://docs.example.com/spec" rel="noopener noreferrer">Spec</a>, ' +
+                    '<a href="docs/setup">Setup</a>, ' +
+                    '<a href="notes.html">Notes</a>, ' +
+                    'ProtoRel, SlashRel, JsComment, ' +
                     'BadLink &lt;img&gt;'
             );
             assert.equal(richTexts[1].value, '');
             assert.equal(
                 checkboxes[0]['aria-label'],
-                'Toggle completion for Ship bold, italic, wp eval, old, hi, ink, Spec, BadLink <img>'
+                'Toggle completion for Ship bold, italic, wp eval, old, hi, ink, Spec, Setup, Notes, ProtoRel, SlashRel, JsComment, BadLink <img>'
             );
             assert.equal(checkboxes[1]['aria-label'], 'Toggle completion for Task 2');
 
