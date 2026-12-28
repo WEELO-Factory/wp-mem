@@ -957,7 +957,9 @@ function wp_mem_document_render_with_previews( $post ) {
 		}
 	}
 
-	if ( 'page' === $post->post_type && function_exists( 'wp_mem_feature_26_maybe_append_backlinks' ) ) {
+	if ( in_array( $post->post_type, array( 'page', 'post' ), true )
+		&& ( ! function_exists( 'wp_mem_permissions_record_db_id' ) || 0 === wp_mem_permissions_record_db_id( $post ) )
+		&& function_exists( 'wp_mem_feature_26_maybe_append_backlinks' ) ) {
 		$rendered = wp_mem_feature_26_maybe_append_backlinks( $rendered, $post );
 	}
 
