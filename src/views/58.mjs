@@ -28,7 +28,7 @@ export function loadDatabaseViewPage({
     visibleFields,
     offset = 0,
     pageSize = null,
-} = {}) {
+} = /** @type {any} */ ({})) {
     if (!Array.isArray(records)) {
         return { ok: false, error: 'invalid_records' };
     }

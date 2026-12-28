@@ -22,7 +22,7 @@ function canAccessTemplate(template, viewerId) {
     return true;
 }
 
-export function listRowTemplateOptions({ databaseId, templates = [], viewerId } = {}) {
+export function listRowTemplateOptions({ databaseId, templates = [], viewerId } = /** @type {any} */ ({})) {
     const options = [{ id: null, name: 'Blank page', isBlank: true }];
     if (!isNonEmptyString(databaseId) || !Array.isArray(templates)) {
         return options;
@@ -57,10 +57,10 @@ export function addDatabaseRow({
     templateId = null,
     newRecordId,
     title,
-    overrides = {},
+    overrides = /** @type {any} */ ({}),
     viewerId,
     schema,
-} = {}) {
+} = /** @type {any} */ ({})) {
     if (!isNonEmptyString(databaseId)) {
         return { ok: false, error: 'invalid_database_id' };
     }

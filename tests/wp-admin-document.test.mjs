@@ -1415,7 +1415,7 @@ test('#16 mountPdfPreviews mounts only server-validated PDF slots once, removes 
                 removed: false,
                 replacedWith: null,
                 getAttribute(name) {
-                    return Object.prototype.hasOwnProperty.call(this.attrs, name) ? this.attrs[name] : null;
+                    return Object.hasOwn(this.attrs, name) ? this.attrs[name] : null;
                 },
                 setAttribute(name, val) {
                     this.attrs[name] = String(val);

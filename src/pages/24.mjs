@@ -1,6 +1,6 @@
 import { canViewPage } from './20.mjs';
 
-export function searchLinkTargets({ pages, query = '', viewer, limit = null, excludePageId = null } = {}) {
+export function searchLinkTargets({ pages, query = '', viewer, limit = null, excludePageId = null } = /** @type {any} */ ({})) {
     const pageList = Array.isArray(pages) ? pages : [];
     const normalizedQuery = typeof query === 'string' ? query.trim().toLowerCase() : '';
 
@@ -42,7 +42,7 @@ function sliceSegment(segment, from, to) {
     return { ...structuredClone(segment), text };
 }
 
-export function applyInternalLink({ segments, selection, targetPageId, pages, viewer } = {}) {
+export function applyInternalLink({ segments, selection, targetPageId, pages, viewer } = /** @type {any} */ ({})) {
     const pageList = Array.isArray(pages) ? pages : [];
     const targetPage = pageList.find((page) => page.id === targetPageId);
 

@@ -1,8 +1,8 @@
 <?php
 /**
- * Recoverable workspace snapshots and validated operator restore (#360).
+ * Recoverable workspace snapshots and validated operator restore.
  *
- * Separate from portable owner exports (#361). Produces versioned,
+ * Separate from portable owner exports. Produces versioned,
  * integrity-checked private archives built on WordPress content, metadata,
  * comment and media APIs, with pre-write validation, impact previews,
  * explicit confirmation, reference remapping and conservative identity handling.
@@ -15,6 +15,8 @@
 if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
+
+require_once __DIR__ . '/shared.php';
 
 if ( ! defined( 'WP_MEM_BACKUP_FORMAT' ) ) {
 	define( 'WP_MEM_BACKUP_FORMAT', 'wp-mem-workspace-snapshot' );
@@ -388,33 +390,7 @@ function wp_mem_backup_rest_permission() {
  * @return bool
  */
 function wp_mem_backup_is_outside_webroot( string $path ): bool {
-	$real_path = realpath( $path );
-	$check     = false !== $real_path ? $real_path : $path;
-	$norm      = rtrim( str_replace( '\\', '/', $check ), '/' ) . '/';
-
-	$roots = array();
-	if ( defined( 'ABSPATH' ) ) {
-		$real_abs = realpath( ABSPATH );
-		$roots[]  = rtrim( str_replace( '\\', '/', false !== $real_abs ? $real_abs : ABSPATH ), '/' ) . '/';
-	}
-	if ( defined( 'WP_CONTENT_DIR' ) ) {
-		$real_content = realpath( WP_CONTENT_DIR );
-		$roots[]      = rtrim( str_replace( '\\', '/', false !== $real_content ? $real_content : WP_CONTENT_DIR ), '/' ) . '/';
-	}
-	if ( function_exists( 'wp_upload_dir' ) ) {
-		$uploads = wp_upload_dir();
-		if ( ! empty( $uploads['basedir'] ) ) {
-			$real_up = realpath( $uploads['basedir'] );
-			$roots[] = rtrim( str_replace( '\\', '/', false !== $real_up ? $real_up : $uploads['basedir'] ), '/' ) . '/';
-		}
-	}
-
-	foreach ( $roots as $root ) {
-		if ( 0 === strpos( $norm, $root ) ) {
-			return false;
-		}
-	}
-	return true;
+	return wp_mem_is_outside_webroot( $path );
 }
 
 /**
@@ -1381,7 +1357,7 @@ function wp_mem_backup_create_snapshot( array $options = array() ) {
 		$referenced_uids[] = (int) $current_user->ID;
 	}
 
-	// 1. Pages and posts (with hierarchy and non-secret metadata).
+	// Pages and posts (with hierarchy and non-secret metadata).
 	$doc_posts = get_posts(
 		array(
 			'post_type'      => array( 'page', 'post' ),
@@ -1475,7 +1451,7 @@ function wp_mem_backup_create_snapshot( array $options = array() ) {
 		}
 	}
 
-	// 2. Databases (schema, views, default view, presets, templates, safe metadata and access rules).
+	// Databases (schema, views, default view, presets, templates, safe metadata and access rules).
 	$db_posts  = get_posts(
 		array(
 			'post_type'      => 'wp_mem_db',
@@ -1573,7 +1549,7 @@ function wp_mem_backup_create_snapshot( array $options = array() ) {
 		}
 	}
 
-	// 3. Database records (fields, relations, metadata and access rules).
+	// Database records (fields, relations, metadata and access rules).
 	$record_posts = get_posts(
 		array(
 			'post_type'      => 'wp_mem_record',
@@ -1672,7 +1648,7 @@ function wp_mem_backup_create_snapshot( array $options = array() ) {
 		}
 	}
 
-	// 4. Attachments and actual binary bytes.
+	// Attachments and actual binary bytes.
 	$att_posts = get_posts(
 		array(
 			'post_type'      => 'attachment',
@@ -1759,7 +1735,7 @@ function wp_mem_backup_create_snapshot( array $options = array() ) {
 		);
 	}
 
-	// 5. Comments on workspace pages, posts and records.
+	// Comments on workspace pages, posts and records.
 	$comments = array();
 	if ( ! empty( $all_post_ids ) ) {
 		$raw_comments = get_comments(
@@ -1809,7 +1785,7 @@ function wp_mem_backup_create_snapshot( array $options = array() ) {
 		}
 	}
 
-	// 6. Supported workspace settings (never secrets).
+	// Supported workspace settings (never secrets).
 	$settings = array(
 		'defaultAdminMode' => function_exists( 'wp_mem_default_admin_mode' )
 			? wp_mem_default_admin_mode()
@@ -1830,7 +1806,7 @@ function wp_mem_backup_create_snapshot( array $options = array() ) {
 		}
 	}
 
-	// 7. Assemble payload files and compute per-entry SHA-256 digests.
+	// Assemble payload files and compute per-entry SHA-256 digests.
 	$data_payloads = array(
 		'data/users.json'       => $users,
 		'data/documents.json'   => $documents,
@@ -2171,7 +2147,7 @@ function wp_mem_backup_inspect_archive_file( string $zip_path, bool $include_pay
 		}
 
 		// Pass 2: Check top-level manifest.json format BEFORE enforcing snapshot-only path allowlists
-		// so portable workspace exports (#361) and Notion ZIPs receive a clear format mismatch error.
+		// so portable workspace exports and Notion ZIPs receive a clear format mismatch error.
 		if ( -1 === $manifest_index ) {
 			if ( $has_data_entries ) {
 				return wp_mem_backup_error( 'wp_mem_missing_manifest', 'Snapshot archive is missing manifest.json.', 400 );
@@ -3194,7 +3170,7 @@ function wp_mem_backup_remap_url( string $raw_url, array $maps ): string {
 		return null;
 	};
 
-	// 1. Exact URL map lookup (attachment URLs and document permalinks), with optional non-route #fragment.
+	// Exact URL map lookup (attachment URLs and document permalinks), with optional non-route #fragment.
 	if ( ! empty( $url_map ) ) {
 		if ( isset( $url_map[ $url ] ) ) {
 			return $finalize( $url_map[ $url ] );
@@ -3218,7 +3194,7 @@ function wp_mem_backup_remap_url( string $raw_url, array $maps ): string {
 		}
 	}
 
-	// 2. Relative internal workspace references (no scheme/authority).
+	// Relative internal workspace references (no scheme/authority).
 	if ( 0 === strpos( $url, '#/' ) ) {
 		$remapped_frag = $remap_route_fragment( substr( $url, 1 ) );
 		return null !== $remapped_frag ? $finalize( '#' . $remapped_frag ) : $raw_url;
@@ -3259,7 +3235,7 @@ function wp_mem_backup_remap_url( string $raw_url, array $maps ): string {
 		return $raw_url;
 	}
 
-	// 3. Absolute HTTP(S) URL: ONLY remap when matching a recognized source site base.
+	// Absolute HTTP(S) URL: ONLY remap when matching a recognized source site base.
 	if ( empty( $source_bases ) ) {
 		return $raw_url;
 	}

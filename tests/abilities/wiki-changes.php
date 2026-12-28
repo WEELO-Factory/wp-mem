@@ -187,8 +187,8 @@ foreach ( array( $manual, $wiki(), $inventory['items'][0] ) as $entry ) {
 
 // Two requests can both have cached an absent option before either inserts the lock.
 $lock  = 'wp_mem_wiki_review_lock_' . $id;
-$claim = wp_mem_live_acquire_lock( $lock, time() );
-mcp_assert( is_string( $claim ), '#38 a finished decision releases the page' );
+$claim = wp_mem_lock_acquire( $lock, array( 'ttl' => 60 ) );
+mcp_assert( is_array( $claim ), '#38 a finished decision releases the page' );
 $previous_form = $_POST;
 $clear_review = static function ( $status ) use ( $id ) {
 	$_POST = array(
@@ -201,7 +201,7 @@ $clear_review = static function ( $status ) use ( $id ) {
 };
 try {
 	wp_cache_set( 'notoptions', array( $lock => true ), 'options' );
-	mcp_assert( false === wp_mem_live_acquire_lock( $lock, time() ) && wp_mem_live_owns_lock( $lock, $claim ), '#38 a cached miss cannot replace the first reviewer' );
+	mcp_assert( false === wp_mem_lock_acquire( $lock, array( 'ttl' => 60 ) ) && wp_mem_lock_owns( $claim ), '#38 a cached miss cannot replace the first reviewer' );
 	$decision = $ref + array( 'status' => 'verified', 'expiresAt' => $deadline );
 	$conflict = mcp_denied( 'review-wiki-page', $decision, 409 );
 	mcp_assert( 'wp_mem_review_busy' === $conflict['code'], '#38 the agent can identify a competing save' );
@@ -214,7 +214,7 @@ try {
 	mcp_assert( 'needs_review' === $unchanged['reviewStatus'] && 'Check the dates' === $unchanged['reviewNote'] && ! $unchanged['reviewExpiresAt'], '#38 a competing review or reset cannot partially write' );
 } finally {
 	$_POST = $previous_form;
-	wp_mem_live_release_lock( $lock, $claim );
+	wp_mem_lock_release( $claim );
 }
 mcp_call( 'review-wiki-page', $decision );
 $retry = $wiki();

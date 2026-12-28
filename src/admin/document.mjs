@@ -5,6 +5,11 @@
  * Pure functions are safe to import in Node without a DOM.
  */
 
+import { isSafeColorValue, sanitizeSafeColorStyle } from '../shared/color.mjs';
+import { extractSrcsetUrls, isSafeLinkUrl } from '../shared/url.mjs';
+
+export { isSafeColorValue, sanitizeSafeColorStyle };
+
 /**
  * Determine the resolved workspace document view for a page request.
  *
@@ -623,7 +628,7 @@ export function restoreFindContext(snapshot, options = {}) {
 
 /**
  * Parse a same-origin workspace reader link (`#/read/{id}` or `https://site/#/read/{id}`)
- * into its target document ID so the reader can navigate without a full reload (#379).
+ * into its target document ID so the reader can navigate without a full reload.
  *
  * @param {string|null|undefined} href
  * @param {string} [expectedOrigin]
@@ -657,7 +662,7 @@ export function parseWorkspaceReadLink(href, expectedOrigin = '') {
 }
 
 /**
- * Format concise secondary context for a related page link in the workspace reader (#379).
+ * Format concise secondary context for a related page link in the workspace reader.
  *
  * @param {{ status?: string, statusLabel?: string, relationLabel?: string }|null|undefined} item
  * @returns {string}
@@ -837,33 +842,6 @@ const COLOR_STYLE_TAGS = new Set([
 	'A',
 ]);
 
-const SAFE_COLOR_KEYWORDS = new Set([
-	'transparent', 'currentcolor',
-	'aliceblue', 'antiquewhite', 'aqua', 'aquamarine', 'azure', 'beige', 'bisque', 'black',
-	'blanchedalmond', 'blue', 'blueviolet', 'brown', 'burlywood', 'cadetblue', 'chartreuse',
-	'chocolate', 'coral', 'cornflowerblue', 'cornsilk', 'crimson', 'cyan', 'darkblue',
-	'darkcyan', 'darkgoldenrod', 'darkgray', 'darkgreen', 'darkgrey', 'darkkhaki',
-	'darkmagenta', 'darkolivegreen', 'darkorange', 'darkorchid', 'darkred', 'darksalmon',
-	'darkseagreen', 'darkslateblue', 'darkslategray', 'darkslategrey', 'darkturquoise',
-	'darkviolet', 'deeppink', 'deepskyblue', 'dimgray', 'dimgrey', 'dodgerblue', 'firebrick',
-	'floralwhite', 'forestgreen', 'fuchsia', 'gainsboro', 'ghostwhite', 'gold', 'goldenrod',
-	'gray', 'green', 'greenyellow', 'grey', 'honeydew', 'hotpink', 'indianred', 'indigo',
-	'ivory', 'khaki', 'lavender', 'lavenderblush', 'lawngreen', 'lemonchiffon', 'lightblue',
-	'lightcoral', 'lightcyan', 'lightgoldenrodyellow', 'lightgray', 'lightgreen', 'lightgrey',
-	'lightpink', 'lightsalmon', 'lightseagreen', 'lightskyblue', 'lightslategray',
-	'lightslategrey', 'lightsteelblue', 'lightyellow', 'lime', 'limegreen', 'linen',
-	'magenta', 'maroon', 'mediumaquamarine', 'mediumblue', 'mediumorchid', 'mediumpurple',
-	'mediumseagreen', 'mediumslateblue', 'mediumspringgreen', 'mediumturquoise',
-	'mediumvioletred', 'midnightblue', 'mintcream', 'mistyrose', 'moccasin', 'navajowhite',
-	'navy', 'oldlace', 'olive', 'olivedrab', 'orange', 'orangered', 'orchid', 'palegoldenrod',
-	'palegreen', 'paleturquoise', 'palevioletred', 'papayawhip', 'peachpuff', 'peru', 'pink',
-	'plum', 'powderblue', 'purple', 'rebeccapurple', 'red', 'rosybrown', 'royalblue',
-	'saddlebrown', 'salmon', 'sandybrown', 'seagreen', 'seashell', 'sienna', 'silver',
-	'skyblue', 'slateblue', 'slategray', 'slategrey', 'snow', 'springgreen', 'steelblue',
-	'tan', 'teal', 'thistle', 'tomato', 'turquoise', 'violet', 'wheat', 'white', 'whitesmoke',
-	'yellow', 'yellowgreen',
-]);
-
 const CALLOUT_TONE_ICONS = {
 	info: 'info',
 	warning: 'alert',
@@ -890,159 +868,6 @@ export function resolveCalloutIcon(tone = '', icon = '') {
 	}
 	const toneKey = String(tone || '').trim().toLowerCase();
 	return CALLOUT_TONE_ICONS[toneKey] || 'info';
-}
-
-function isValidRgbChannel(token) {
-	if (/^(?:\d+(?:\.\d+)?|\.\d+)%$/.test(token)) {
-		const num = Number.parseFloat(token.slice(0, -1));
-		return num >= 0 && num <= 100;
-	}
-	if (/^(?:\d+(?:\.\d+)?|\.\d+)$/.test(token)) {
-		const num = Number.parseFloat(token);
-		return num >= 0 && num <= 255;
-	}
-	return false;
-}
-
-function isValidAlphaChannel(token) {
-	if (/^(?:\d+(?:\.\d+)?|\.\d+)%$/.test(token)) {
-		const num = Number.parseFloat(token.slice(0, -1));
-		return num >= 0 && num <= 100;
-	}
-	if (/^(?:\d+(?:\.\d+)?|\.\d+)$/.test(token)) {
-		const num = Number.parseFloat(token);
-		return num >= 0 && num <= 1;
-	}
-	return false;
-}
-
-/**
- * Validate a single CSS color value for the reader's narrow foreground/background allowlist (#5, #6).
- *
- * @param {string} rawValue
- * @returns {boolean}
- */
-export function isSafeColorValue(rawValue) {
-	const value = String(rawValue || '').trim();
-	if (!value || value.length > 80) {
-		return false;
-	}
-	// biome-ignore lint/suspicious/noControlCharactersInRegex: reject ASCII control characters in CSS color values
-	if (/[\u0000-\u001F\u007F;\\!{}'"<>]|\/\*|\*\//.test(value)) {
-		return false;
-	}
-	if (/^#(?:[0-9a-f]{3}|[0-9a-f]{4}|[0-9a-f]{6}|[0-9a-f]{8})$/i.test(value)) {
-		return true;
-	}
-	if (/^var\(\s*--wp--preset--color--[a-z0-9-]+\s*\)$/i.test(value)) {
-		return true;
-	}
-	const rgbMatch = value.match(/^rgba?\(\s*([^()]+?)\s*\)$/i);
-	if (rgbMatch) {
-		const inner = rgbMatch[1].trim();
-		if (inner.includes(',')) {
-			const parts = inner.split(',').map((p) => p.trim());
-			if (parts.length !== 3 && parts.length !== 4) return false;
-			if (!isValidRgbChannel(parts[0]) || !isValidRgbChannel(parts[1]) || !isValidRgbChannel(parts[2])) {
-				return false;
-			}
-			return parts.length === 3 || isValidAlphaChannel(parts[3]);
-		}
-		const spaceParts = inner.match(/^([^\s/]+)\s+([^\s/]+)\s+([^\s/]+)(?:\s*\/\s*([^\s/]+))?$/);
-		if (!spaceParts) return false;
-		if (
-			!isValidRgbChannel(spaceParts[1]) ||
-			!isValidRgbChannel(spaceParts[2]) ||
-			!isValidRgbChannel(spaceParts[3])
-		) {
-			return false;
-		}
-		return !spaceParts[4] || isValidAlphaChannel(spaceParts[4]);
-	}
-	const hslMatch = value.match(/^hsla?\(\s*([^()]+?)\s*\)$/i);
-	if (hslMatch) {
-		const inner = hslMatch[1].trim();
-		let h = '';
-		let s = '';
-		let l = '';
-		let a = '';
-		if (inner.includes(',')) {
-			const parts = inner.split(',').map((p) => p.trim());
-			if (parts.length !== 3 && parts.length !== 4) return false;
-			[h, s, l] = parts;
-			a = parts.length === 4 ? parts[3] : '';
-		} else {
-			const spaceParts = inner.match(/^([^\s/]+)\s+([^\s/]+)\s+([^\s/]+)(?:\s*\/\s*([^\s/]+))?$/);
-			if (!spaceParts) return false;
-			[, h, s, l, a = ''] = spaceParts;
-		}
-		if (!/^(?:\d+(?:\.\d+)?|\.\d+)(?:deg)?$/i.test(h)) return false;
-		const hue = Number.parseFloat(h.replace(/deg$/i, ''));
-		if (hue < 0 || hue > 360) return false;
-		for (const pct of [s, l]) {
-			if (!/^(?:\d+(?:\.\d+)?|\.\d+)%$/.test(pct)) return false;
-			const num = Number.parseFloat(pct.slice(0, -1));
-			if (num < 0 || num > 100) return false;
-		}
-		return !a || isValidAlphaChannel(a);
-	}
-	const lower = value.toLowerCase();
-	return /^[a-z]+$/.test(lower) && SAFE_COLOR_KEYWORDS.has(lower);
-}
-
-/**
- * Filter an inline style attribute down to validated `color` and `background-color`
- * declarations only (#5, #6).
- *
- * @param {string} rawStyle
- * @returns {string}
- */
-export function sanitizeSafeColorStyle(rawStyle) {
-	const input = String(rawStyle || '').trim();
-	if (!input) {
-		return '';
-	}
-	const kept = new Map();
-	for (const rawDecl of input.split(';')) {
-		const decl = rawDecl.trim();
-		if (!decl) continue;
-		const colon = decl.indexOf(':');
-		if (colon === -1) continue;
-		const prop = decl.slice(0, colon).trim().toLowerCase();
-		const val = decl.slice(colon + 1).trim();
-		if (prop !== 'color' && prop !== 'background-color') {
-			continue;
-		}
-		if (!isSafeColorValue(val)) {
-			continue;
-		}
-		kept.set(prop, `${prop}:${val}`);
-	}
-	return Array.from(kept.values()).join(';');
-}
-
-function isSafeLinkUrl(rawValue) {
-	const value = String(rawValue || '').trim();
-	if (!value) {
-		return true;
-	}
-	if (
-		value.startsWith('#') ||
-		value.startsWith('/') ||
-		value.startsWith('./') ||
-		value.startsWith('../')
-	) {
-		return !value.startsWith('//');
-	}
-	// Strip ASCII control characters and whitespace before inspecting scheme.
-	// biome-ignore lint/suspicious/noControlCharactersInRegex: strip ASCII control characters before URL scheme check
-	const normalized = value.replace(/[\u0000-\u0020]+/g, '').toLowerCase();
-	return (
-		normalized.startsWith('http:') ||
-		normalized.startsWith('https:') ||
-		normalized.startsWith('mailto:') ||
-		normalized.startsWith('tel:')
-	);
 }
 
 /**
@@ -1098,8 +923,14 @@ export function sanitizeHtmlToFragment(rawHtml, doc) {
 						node.removeAttribute(attr.name);
 						continue;
 					}
-					if (URL_ATTRS.has(name) && !isSafeLinkUrl(attr.value)) {
+					if (URL_ATTRS.has(name) && !isSafeLinkUrl(attr.value, { allowEmpty: true, allowTel: true })) {
 						node.removeAttribute(attr.name);
+					}
+					if (name === 'srcset') {
+						const srcsetUrls = extractSrcsetUrls(attr.value);
+						if (!srcsetUrls.length || srcsetUrls.some((url) => !isSafeLinkUrl(url, { allowEmpty: false, allowTel: false }))) {
+							node.removeAttribute(attr.name);
+						}
 					}
 				}
 				if (node.tagName === 'A' && node.getAttribute('target') === '_blank') {

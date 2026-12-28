@@ -1069,7 +1069,7 @@ test('#16 renders a safe PDF preview in both native frontend and workspace reade
     }
 });
 
-test('#16 authorizes private PDF previews in workspace reader while stripping arbitrary embeds and denied attachments', async ({ page, site }) => {
+test('#16 authorizes private PDF previews in workspace reader while stripping arbitrary embeds and denied attachments', async ({ site }) => {
     const hubId = await site.createPage('Private PDF Hub', '', { status: 'private' });
     const siblingId = await site.createPage('Private Sibling Vault', '', { status: 'private' });
 

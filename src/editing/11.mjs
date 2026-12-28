@@ -69,7 +69,7 @@ export function reorderBlocks({
     targetId,
     position = 'before',
     surface = 'canvas',
-} = {}) {
+} = /** @type {any} */ ({})) {
     const original = structuredClone(blocks);
 
     if (!VALID_POSITIONS.has(position)) {
@@ -296,9 +296,10 @@ function parseImgAttributes(html) {
     }
     const attrs = {};
     const attrPattern = /([a-zA-Z0-9:-]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`/]+))/g;
-    let match;
-    while ((match = attrPattern.exec(imgMatch[1])) !== null) {
+    let match = attrPattern.exec(imgMatch[1]);
+    while (match !== null) {
         attrs[match[1].toLowerCase()] = decodeHtml(match[2] ?? match[3] ?? match[4] ?? '');
+        match = attrPattern.exec(imgMatch[1]);
     }
     return {
         url: attrs.src ?? '',
@@ -450,7 +451,7 @@ function collectReadingOrder(nodes, result = []) {
  * Reopen serialized WordPress block markup into a nested block tree and
  * pre-order reading order list.
  */
-export function reopenBlockTree({ savedMarkup = '' } = {}) {
+export function reopenBlockTree({ savedMarkup = '' } = /** @type {any} */ ({})) {
     const forest = parseBlockForest(String(savedMarkup ?? ''));
     const blocks = forest.map(mapRawBlockToTreeNode);
     return {

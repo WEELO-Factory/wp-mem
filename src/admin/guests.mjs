@@ -1,6 +1,6 @@
 /**
  * Pure presentation and grouping helpers for the workspace guest access
- * inventory (#358). Safe to import under Node with zero DOM/window access.
+ * inventory. Safe to import under Node with zero DOM/window access.
  */
 
 export function stateLabel(state, stateReason) {

@@ -60,7 +60,7 @@ function resolvePersonName(people, id) {
     return '';
 }
 
-function recordMatchesQuery(record, normalizedNeedle, { schema, accessibleItems, people } = {}) {
+function recordMatchesQuery(record, normalizedNeedle, { schema, accessibleItems, people } = /** @type {any} */ ({})) {
     const texts = [];
     if (isPlainObject(record.fields)) {
         for (const [fieldName, fieldValue] of Object.entries(record.fields)) {
@@ -109,7 +109,7 @@ export function searchDatabaseRecords({
     schema,
     items,
     people,
-} = {}) {
+} = /** @type {any} */ ({})) {
     if (!isNonEmptyString(databaseId)) {
         return { ok: false, error: 'invalid_database_id' };
     }

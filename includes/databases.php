@@ -819,7 +819,67 @@ function wp_mem_databases_resolve_requested_view( $db_id, $schema, $view_id ) {
 }
 
 /**
- * Resolve layout against schema types using the shared manifest rules (#471).
+ * Validate a requested quick filter preset ID against a database's presets and current user visibility (#51, #569).
+ * Never falls back silently for unknown, deleted, invalid, or another user's private preset IDs.
+ *
+ * @param int                              $db_id     Database post ID.
+ * @param array<int, array<string, mixed>> $schema    Database schema.
+ * @param string                           $preset_id Requested preset identifier (empty means none).
+ * @return array<string, mixed>|null|WP_Error Null when empty, formatted preset array when accessible, or WP_Error.
+ */
+function wp_mem_databases_resolve_requested_preset( $db_id, $schema, $preset_id ) {
+	$preset_id = trim( (string) $preset_id );
+	if ( '' === $preset_id ) {
+		return null;
+	}
+	if ( ! wp_mem_databases_is_safe_view_id( $preset_id ) ) {
+		return new WP_Error(
+			'invalid_preset_id',
+			__( 'Invalid preset identifier.', 'wp-mem' ),
+			array( 'status' => 422 )
+		);
+	}
+	foreach ( wp_mem_databases_get_all_presets( (int) $db_id ) as $preset ) {
+		if ( ! is_array( $preset ) || (string) ( $preset['id'] ?? '' ) !== $preset_id ) {
+			continue;
+		}
+		if ( 'private' === (string) ( $preset['visibility'] ?? 'shared' ) && (int) ( $preset['ownerId'] ?? 0 ) !== get_current_user_id() ) {
+			return new WP_Error(
+				'wp_mem_preset_forbidden',
+				__( 'You do not have access to this private preset.', 'wp-mem' ),
+				array( 'status' => 403 )
+			);
+		}
+		return wp_mem_databases_format_preset( $preset, $schema );
+	}
+	return new WP_Error(
+		'wp_mem_preset_not_found',
+		__( 'Quick filter preset not found in this database.', 'wp-mem' ),
+		array( 'status' => 404 )
+	);
+}
+
+/**
+ * Parse a REST or query boolean flag without treating string "false" or "0" as true.
+ *
+ * @param mixed $value Raw boolean value.
+ * @return bool
+ */
+function wp_mem_databases_parse_bool_flag( $value ) {
+	if ( function_exists( 'rest_sanitize_boolean' ) ) {
+		return (bool) rest_sanitize_boolean( $value );
+	}
+	if ( is_string( $value ) ) {
+		$lower = strtolower( trim( $value ) );
+		if ( in_array( $lower, array( 'false', '0', '' ), true ) ) {
+			return false;
+		}
+	}
+	return (bool) $value;
+}
+
+/**
+ * Resolve layout against schema types using the shared manifest rules.
  *
  * @param string                           $layout Requested layout.
  * @param array<int, array<string, mixed>> $schema Database schema.
@@ -1850,10 +1910,11 @@ function wp_mem_databases_matches_filter( $record, $rule, $schema_map, $current_
 
 	switch ( $type ) {
 		case 'date':
-			if ( $is_empty || ! is_string( $val ) ) {
+			$target_str = is_scalar( $target ) ? (string) $target : '';
+			if ( $is_empty || ! is_string( $val ) || '' === $target_str ) {
 				return false;
 			}
-			$cmp = strcmp( $val, (string) $target );
+			$cmp = strcmp( $val, $target_str );
 			if ( 'on' === $op ) {
 				return 0 === $cmp;
 			}
@@ -1872,7 +1933,7 @@ function wp_mem_databases_matches_filter( $record, $rule, $schema_map, $current_
 			return false;
 
 		case 'number':
-			if ( $is_empty || ! is_numeric( $val ) || ! is_numeric( $target ) ) {
+			if ( $is_empty || is_bool( $val ) || ! is_numeric( $val ) || is_bool( $target ) || ! is_numeric( $target ) || ! is_finite( (float) $target ) ) {
 				return false;
 			}
 			$a = (float) $val;
@@ -1924,11 +1985,13 @@ function wp_mem_databases_matches_filter( $record, $rule, $schema_map, $current_
 			}
 			if ( 'in' === $op ) {
 				$list = is_array( $target ) ? $target : array_map( 'trim', explode( ',', (string) $target ) );
-				return in_array( $sval, $list, true );
+				$list = array_values( array_filter( array_map( 'strval', $list ), static fn( $item ) => '' !== $item ) );
+				return ! empty( $list ) && in_array( $sval, $list, true );
 			}
 			if ( 'not_in' === $op ) {
 				$list = is_array( $target ) ? $target : array_map( 'trim', explode( ',', (string) $target ) );
-				return ! in_array( $sval, $list, true );
+				$list = array_values( array_filter( array_map( 'strval', $list ), static fn( $item ) => '' !== $item ) );
+				return empty( $list ) || ! in_array( $sval, $list, true );
 			}
 			return false;
 
@@ -2177,7 +2240,7 @@ function wp_mem_databases_query_accessible_record_posts( $db_id ) {
  * @return array<int, array{id: int, name: string}>
  */
 function wp_mem_databases_list_people() {
-	// Never expose the site member directory to scoped guest accounts (#357).
+	// Never expose the site member directory to scoped guest accounts.
 	if ( function_exists( 'wp_mem_guest_is_scoped_guest' ) && wp_mem_guest_is_scoped_guest() ) {
 		$current = wp_get_current_user();
 		if ( ! ( $current instanceof WP_User ) || (int) $current->ID <= 0 ) {
@@ -2246,30 +2309,25 @@ function wp_mem_databases_execute_view_query( $db_post, $args = array(), $export
 	}
 
 	// Combine view filters + ad-hoc filters + preset filters.
-	$filters = is_array( $active_view['filters'] ?? null ) ? $active_view['filters'] : array();
+	$filters         = is_array( $active_view['filters'] ?? null ) ? $active_view['filters'] : array();
+	$replace_filters = wp_mem_databases_parse_bool_flag( $args['replaceFilters'] ?? false );
 	if ( isset( $args['filters'] ) && is_array( $args['filters'] ) ) {
 		$validated = wp_mem_databases_validate_filters( $args['filters'], $schema );
 		if ( is_wp_error( $validated ) ) {
 			return $validated;
 		}
-		$filters = ! empty( $args['replaceFilters'] ) ? $validated : array_merge( $filters, $validated );
+		$filters = $replace_filters ? $validated : array_merge( $filters, $validated );
+	} elseif ( $replace_filters ) {
+		$filters = array();
 	}
 
-	$preset_id = sanitize_text_field( (string) ( $args['presetId'] ?? '' ) );
-	if ( '' !== $preset_id ) {
-		$all_presets = wp_mem_databases_get_all_presets( $db_post->ID );
-		foreach ( $all_presets as $preset ) {
-			if ( (string) ( $preset['id'] ?? '' ) === $preset_id ) {
-				if ( 'private' === (string) ( $preset['visibility'] ?? 'shared' ) && (int) ( $preset['ownerId'] ?? 0 ) !== get_current_user_id() ) {
-					return new WP_Error( 'wp_mem_preset_forbidden', __( 'You do not have access to this private preset.', 'wp-mem' ), array( 'status' => 403 ) );
-				}
-				$formatted_preset = wp_mem_databases_format_preset( $preset, $schema );
-				if ( ! empty( $formatted_preset['filters'] ) ) {
-					$filters = array_merge( $filters, $formatted_preset['filters'] );
-				}
-				break;
-			}
-		}
+	$preset_id     = trim( (string) ( $args['presetId'] ?? '' ) );
+	$active_preset = wp_mem_databases_resolve_requested_preset( $db_post->ID, $schema, $preset_id );
+	if ( is_wp_error( $active_preset ) ) {
+		return $active_preset;
+	}
+	if ( is_array( $active_preset ) && ! empty( $active_preset['filters'] ) ) {
+		$filters = array_merge( $filters, $active_preset['filters'] );
 	}
 
 	$sort = is_array( $active_view['sort'] ?? null ) ? $active_view['sort'] : array();
@@ -2349,20 +2407,22 @@ function wp_mem_record_matches( $record, $filters, $schema_map, $search ) {
 	return true;
 }
 
-/** Preserve existing data access while upgrading, rebuilding or lacking CREATE TABLE. */
-function wp_mem_record_meta_matches( $db_id, $schema, $filters, $sort, $search, $window ) {
-	$schema_map = wp_mem_databases_schema_map( $schema );
-	$matched = array();
-	foreach ( wp_mem_databases_query_accessible_record_posts( $db_id ) as $post ) {
-		$record = wp_mem_databases_format_record( $post, $db_id, $schema );
-		if ( wp_mem_record_matches( $record, $filters, $schema_map, $search ) ) {
-			$matched[] = $record;
-		}
-	}
-	// Sort full filtered result set before slicing, breaking ties deterministically by record ID (#58).
+/**
+ * Sort formatted records in place using validated sort rules, empty values last,
+ * and deterministic record ID tie-breaking (#58, #577).
+ *
+ * Shared by the metadata fallback and indexed relation sorts so both paths agree
+ * without exposing inaccessible relation targets.
+ *
+ * @param array<int, array<string, mixed>>    $records    Formatted records to sort in place.
+ * @param array<int, array<string, string>>   $sort       Validated sort rules.
+ * @param array<string, array<string, mixed>> $schema_map Schema map keyed by field ID.
+ * @return void
+ */
+function wp_mem_databases_sort_records( array &$records, array $sort, array $schema_map ) {
 	usort(
-		$matched,
-		function ( $a, $b ) use ( $sort, $schema_map ) {
+		$records,
+		static function ( $a, $b ) use ( $sort, $schema_map ) {
 			foreach ( $sort as $rule ) {
 				$field = $rule['field'];
 				$dir   = ( 'desc' === ( $rule['direction'] ?? 'asc' ) ) ? -1 : 1;
@@ -2404,6 +2464,20 @@ function wp_mem_record_meta_matches( $db_id, $schema, $filters, $sort, $search, 
 			return (int) $a['id'] <=> (int) $b['id'];
 		}
 	);
+}
+
+/** Preserve existing data access while upgrading, rebuilding or lacking CREATE TABLE. */
+function wp_mem_record_meta_matches( $db_id, $schema, $filters, $sort, $search, $window ) {
+	$schema_map = wp_mem_databases_schema_map( $schema );
+	$matched = array();
+	foreach ( wp_mem_databases_query_accessible_record_posts( $db_id ) as $post ) {
+		$record = wp_mem_databases_format_record( $post, $db_id, $schema );
+		if ( wp_mem_record_matches( $record, $filters, $schema_map, $search ) ) {
+			$matched[] = $record;
+		}
+	}
+	// Sort full filtered result set before slicing, breaking ties deterministically by record ID (#58).
+	wp_mem_databases_sort_records( $matched, $sort, $schema_map );
 
 	$matches = array();
 	foreach ( $matched as $record ) {
@@ -2550,6 +2624,12 @@ function wp_mem_databases_register_rest_routes() {
 				'methods'             => WP_REST_Server::READABLE,
 				'callback'            => 'wp_mem_databases_rest_get',
 				'permission_callback' => 'wp_mem_databases_rest_auth',
+				'args'                => array(
+					'replaceFilters' => array(
+						'type'    => 'boolean',
+						'default' => false,
+					),
+				),
 			),
 			array(
 				'methods'             => WP_REST_Server::EDITABLE,
@@ -2919,7 +2999,7 @@ function wp_mem_databases_rest_get( WP_REST_Request $request ) {
 		'presetId'       => (string) $request->get_param( 'presetId' ),
 		'page'           => (int) $request->get_param( 'page' ),
 		'perPage'        => (int) $request->get_param( 'perPage' ),
-		'replaceFilters' => (bool) $request->get_param( 'replaceFilters' ),
+		'replaceFilters' => wp_mem_databases_parse_bool_flag( $request->get_param( 'replaceFilters' ) ),
 	);
 	if ( null !== $filters ) {
 		$query_args['filters'] = $filters;

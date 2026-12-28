@@ -299,7 +299,7 @@ export function inboxFollowUpTarget(item) {
 }
 
 /**
- * Build a concise, screen-reader-friendly metadata summary for an Inbox follow-up item (#397).
+ * Build a concise, screen-reader-friendly metadata summary for an Inbox follow-up item.
  *
  * @param {{ overdue?: boolean, dueDate?: string, kind?: string, openCount?: number, status?: string, databaseName?: string, assignedToMe?: boolean } | null | undefined} item
  * @returns {string}
@@ -442,7 +442,7 @@ export function searchResultNavigation(item) {
 }
 
 /**
- * Format the compact sharing status for a workspace search result, matching Recently visited (#454).
+ * Format the compact sharing status for a workspace search result, matching Recently visited.
  *
  * Applies only to readable page and post results that carry server-evaluated sharing metadata.
  *
@@ -460,7 +460,7 @@ export function searchResultSharingLabel(item) {
 }
 
 /**
- * Build title, sharing suffix, and secondary info for a workspace search result row (#454).
+ * Build title, sharing suffix, and secondary info for a workspace search result row.
  *
  * Keeps the full title separate from the sharing suffix (matching Recently visited)
  * while preserving the empty-draft marker and permission-filtered snippet.
@@ -586,7 +586,7 @@ export function activeSearchFilters(params = {}, authors = []) {
 export const SEARCH_DEBOUNCE_MS = 200;
 
 /**
- * Build the workspace search REST path for normalized filters and pagination offset (#455).
+ * Build the workspace search REST path for normalized filters and pagination offset.
  *
  * Returns null when the date range is invalid so no network request is scheduled.
  *
@@ -658,7 +658,7 @@ function appendSearchResults(previous, batch) {
     return next;
 }
 
-/** Preserve loaded pages through retries and ignore results for previous searches (#455). */
+/** Preserve loaded pages through retries and ignore results for previous searches. */
 export function reduceWorkspaceSearch(state, action) {
     if (action?.requestId != null && action.requestId !== state.requestId) return state;
     switch (action?.type) {
@@ -724,7 +724,7 @@ export function reduceWorkspaceSearch(state, action) {
 }
 
 /**
- * Format accessible status text for workspace search loading and result counts (#455).
+ * Format accessible status text for workspace search loading and result counts.
  *
  * @param {ReturnType<typeof createWorkspaceSearchState>} state
  * @returns {string}

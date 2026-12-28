@@ -1,8 +1,8 @@
 <?php
 /**
- * WordPress.com MCP abilities for recoverable workspace snapshots and operator restore (#360).
+ * WordPress.com MCP abilities for recoverable workspace snapshots and operator restore.
  *
- * Distinct from portable owner exports (#361). Every operation requires administrator
+ * Distinct from portable owner exports. Every operation requires administrator
  * permissions (manage_options) and uses the same underlying /wp-mem/v1/backup/* routes
  * and validation checks as the workspace UI.
  *

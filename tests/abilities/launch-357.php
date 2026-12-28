@@ -526,5 +526,202 @@ wp_set_current_user( 0 );
 $trash_db_attempt = wp_mem_guest_complete_onboarding( $trash_db_tok, $trash_db['id'], 'Trash Guest', 'TrashPass357!' );
 mcp_assert( is_wp_error( $trash_db_attempt ) && 'wp_mem_invite_invalid' === $trash_db_attempt->get_error_code(), 'Trashed database invitation fails closed' );
 
+// -------------------------------------------------------------------------
+// 9. #547: Extra capabilities on a guest-marked account must not drop
+//    scoped-guest isolation or open ungranted Internal pages.
+// -------------------------------------------------------------------------
+
+wp_set_current_user( 1 );
+$internal_547_id = $make_page(
+	'Internal Staff Handbook 547',
+	$block( 'InternalSecretToken547' ),
+	'private',
+	array(
+		'meta_input' => array(
+			'_wp_mem_audience' => 'internal',
+		),
+	)
+);
+mcp_assert( wp_mem_is_internal_document( get_post( $internal_547_id ) ), '#547 fixture page must be Internal' );
+
+// Ordinary site subscriber (user 3) can read the Internal page.
+wp_set_current_user( 3 );
+$sub_internal_doc = mcp_call( 'get-document', array( 'pageId' => $internal_547_id ) );
+mcp_assert( 'Internal Staff Handbook 547' === $sub_internal_doc['title'], '#547 ordinary subscriber can read Internal page' );
+
+// Invite a fresh guest to $shared_id (view) and complete onboarding.
+wp_set_current_user( 1 );
+$cap_guest_email  = 'cap-guest-547@example.test';
+$cap_guest_invite = mcp_call(
+	'create-page-invite',
+	array(
+		'pageId' => $shared_id,
+		'email'  => $cap_guest_email,
+		'level'  => 'view',
+	)
+);
+$cap_guest_token = $extract_token( $cap_guest_invite['url'], 'wp_mem_invite' );
+
+wp_set_current_user( 0 );
+$cap_guest_onboard = wp_mem_guest_complete_onboarding( $cap_guest_token, $shared_id, 'Upload Guest 547', 'CapGuestPass547!' );
+mcp_assert( is_array( $cap_guest_onboard ) && ! empty( $cap_guest_onboard['created'] ), '#547 onboarded fresh guest' );
+$cap_guest_id = (int) $cap_guest_onboard['userId'];
+mcp_assert( wp_mem_guest_is_scoped_guest( $cap_guest_id ), '#547 fresh guest starts scoped' );
+
+// Add upload_files directly while leaving the guest marker in place.
+$cap_guest_user = new WP_User( $cap_guest_id );
+$cap_guest_user->add_cap( 'upload_files' );
+clean_user_cache( $cap_guest_id );
+
+mcp_assert( user_can( $cap_guest_id, 'upload_files' ), '#547 guest holds upload_files capability' );
+mcp_assert( wp_mem_guest_is_scoped_guest( $cap_guest_id ), '#547 guest with upload_files remains a scoped guest' );
+
+wp_set_current_user( $cap_guest_id );
+mcp_denied( 'get-document', array( 'pageId' => $internal_547_id ), 403 );
+mcp_assert( 403 === rest_do_request( new WP_REST_Request( 'GET', '/wp/v2/pages/' . $internal_547_id ) )->get_status(), '#547 guest with upload_files cannot read ungranted Internal page via /wp/v2/pages' );
+mcp_assert( 403 === rest_do_request( new WP_REST_Request( 'GET', '/wp/v2/users' ) )->get_status(), '#547 guest with upload_files still cannot enumerate /wp/v2/users' );
+mcp_assert( ! in_array( $internal_547_id, array_column( mcp_call( 'get-tree' )['pages'], 'id' ), true ), '#547 ungranted Internal page stays absent from guest tree' );
+$guest_internal_search = mcp_call( 'search-workspace', array( 'q' => 'InternalSecretToken547' ) );
+mcp_assert( 0 === (int) ( $guest_internal_search['total'] ?? -1 ) && empty( $guest_internal_search['results'] ), '#547 ungranted Internal page returns zero search hits for guest' );
+mcp_assert( false === strpos( wp_json_encode( $guest_internal_search ), 'Internal Staff Handbook 547' ), '#547 ungranted Internal page title stays absent from guest search' );
+mcp_assert( 'External Review Brief 357' === mcp_call( 'get-document', array( 'pageId' => $shared_id ) )['title'], '#547 guest retains explicit granted page access' );
+
+// An explicit grant on the Internal page works, and revoking it re-blocks access immediately.
+wp_set_current_user( 1 );
+$int_grant_res = mcp_call( 'grant-page-access', array( 'pageId' => $internal_547_id, 'userId' => $cap_guest_id, 'level' => 'view' ) );
+$int_grant_id  = '';
+foreach ( $int_grant_res['grants'] as $g ) {
+	if ( (int) ( $g['userId'] ?? 0 ) === $cap_guest_id ) {
+		$int_grant_id = (string) $g['id'];
+	}
+}
+mcp_assert( '' !== $int_grant_id, '#547 explicit Internal grant recorded' );
+wp_set_current_user( $cap_guest_id );
+mcp_assert( 'Internal Staff Handbook 547' === mcp_call( 'get-document', array( 'pageId' => $internal_547_id ) )['title'], '#547 guest can read explicitly granted Internal page' );
+wp_set_current_user( 1 );
+mcp_call( 'revoke-page-grant', array( 'pageId' => $internal_547_id, 'grantId' => $int_grant_id ) );
+wp_set_current_user( $cap_guest_id );
+mcp_denied( 'get-document', array( 'pageId' => $internal_547_id ), 403 );
+
+// Explicitly promoting a guest to a member role (editor) lifts scoped-guest isolation.
+wp_set_current_user( 1 );
+$promo_guest_email  = 'promo-guest-547@example.test';
+$promo_guest_invite = mcp_call( 'create-page-invite', array( 'pageId' => $shared_id, 'email' => $promo_guest_email, 'level' => 'view' ) );
+$promo_guest_token  = $extract_token( $promo_guest_invite['url'], 'wp_mem_invite' );
+wp_set_current_user( 0 );
+$promo_guest_id = (int) wp_mem_guest_complete_onboarding( $promo_guest_token, $shared_id, 'Promoted Guest 547', 'PromoPass547!' )['userId'];
+mcp_assert( wp_mem_guest_is_scoped_guest( $promo_guest_id ), '#547 guest starts scoped before role promotion' );
+wp_set_current_user( 1 );
+( new WP_User( $promo_guest_id ) )->set_role( 'editor' );
+clean_user_cache( $promo_guest_id );
+mcp_assert( ! wp_mem_guest_is_scoped_guest( $promo_guest_id ), '#547 explicit role promotion to editor lifts scoped-guest isolation' );
+wp_set_current_user( $promo_guest_id );
+mcp_assert( 'Internal Staff Handbook 547' === mcp_call( 'get-document', array( 'pageId' => $internal_547_id ) )['title'], '#547 promoted editor can read Internal page' );
+
+// -------------------------------------------------------------------------
+// 10. #554: Scoped guests cannot enumerate site users through mention APIs
+//     or MCP suggest-mentions (view-only, database, comment, edit, Internal).
+// -------------------------------------------------------------------------
+
+// 10a. View-only guest on granted page ($shared_id) and granted database ($private_db) is denied all mention discovery.
+wp_set_current_user( 1 );
+$view_db_grant = mcp_call( 'grant-page-access', array( 'pageId' => $private_db['id'], 'userId' => $cap_guest_id, 'level' => 'view' ) );
+wp_set_current_user( $cap_guest_id );
+
+foreach ( array( $shared_id, (int) $private_db['id'] ) as $target_id ) {
+	$req_sm = new WP_REST_Request( 'GET', '/wp-mem/v1/sharing/mentions' );
+	$req_sm->set_param( 'page_id', $target_id );
+	mcp_assert( 403 === rest_do_request( $req_sm )->get_status(), "#554 view-only guest denied /sharing/mentions on object {$target_id}" );
+
+	$req_ms = new WP_REST_Request( 'GET', '/wp-mem/v1/mentions/suggest' );
+	$req_ms->set_param( 'page_id', $target_id );
+	$req_ms->set_param( 'scope', 'comment' );
+	mcp_assert( 403 === rest_do_request( $req_ms )->get_status(), "#554 view-only guest denied /mentions/suggest on object {$target_id}" );
+
+	mcp_denied( 'suggest-mentions', array( 'pageId' => $target_id, 'query' => '' ), 403 );
+}
+mcp_assert( 403 === rest_do_request( new WP_REST_Request( 'GET', '/wp-mem/v1/mentions/suggest' ) )->get_status(), '#554 view-only guest denied global /mentions/suggest' );
+mcp_denied( 'suggest-mentions', array( 'query' => '' ), 403 );
+
+// Even an edit-level guest on a database cannot use mention discovery on a database ID.
+wp_set_current_user( 1 );
+mcp_call( 'grant-page-access', array( 'pageId' => $private_db['id'], 'userId' => $cap_guest_id, 'level' => 'edit' ) );
+wp_set_current_user( $cap_guest_id );
+$req_db_sm = new WP_REST_Request( 'GET', '/wp-mem/v1/sharing/mentions' );
+$req_db_sm->set_param( 'page_id', (int) $private_db['id'] );
+$req_db_sm->set_param( 'scope', 'body' );
+mcp_assert( 403 === rest_do_request( $req_db_sm )->get_status(), '#554 edit-level database guest denied /sharing/mentions on database' );
+mcp_denied( 'suggest-mentions', array( 'pageId' => (int) $private_db['id'], 'scope' => 'body', 'query' => '' ), 403 );
+
+// 10b. Comment-level guest on an Internal page (where ordinary site members also have read) sees ONLY self in people[].
+wp_set_current_user( 1 );
+$mention_guest_email  = 'mention-guest-554@example.test';
+$mention_guest_invite = mcp_call(
+	'create-page-invite',
+	array(
+		'pageId' => $internal_547_id,
+		'email'  => $mention_guest_email,
+		'level'  => 'comment',
+	)
+);
+$mention_guest_token = $extract_token( $mention_guest_invite['url'], 'wp_mem_invite' );
+
+wp_set_current_user( 0 );
+$mention_guest_id = (int) wp_mem_guest_complete_onboarding( $mention_guest_token, $internal_547_id, 'Guest Commenter 554', 'MentionPass554!' )['userId'];
+mcp_assert( wp_mem_guest_is_scoped_guest( $mention_guest_id ), '#554 comment guest is scoped' );
+
+// Even if edit_posts is added directly while guest marker stays set (#547 + #554), global stays 403 and page-scoped stays self-only.
+( new WP_User( $mention_guest_id ) )->add_cap( 'edit_posts' );
+clean_user_cache( $mention_guest_id );
+mcp_assert( wp_mem_guest_is_scoped_guest( $mention_guest_id ), '#554+#547 guest with edit_posts stays scoped' );
+
+wp_set_current_user( $mention_guest_id );
+mcp_assert( 403 === rest_do_request( new WP_REST_Request( 'GET', '/wp-mem/v1/mentions/suggest' ) )->get_status(), '#554+#547 scoped guest with edit_posts still denied global /mentions/suggest' );
+mcp_denied( 'suggest-mentions', array( 'query' => '' ), 403 );
+mcp_denied( 'suggest-mentions', array( 'pageId' => $internal_547_id, 'scope' => 'note', 'query' => '' ), 403 );
+mcp_denied( 'suggest-mentions', array( 'pageId' => $internal_547_id, 'scope' => 'body', 'query' => '' ), 403 );
+
+$guest_sm_req = new WP_REST_Request( 'GET', '/wp-mem/v1/sharing/mentions' );
+$guest_sm_req->set_param( 'page_id', $internal_547_id );
+$guest_sm_req->set_param( 'scope', 'comment' );
+$guest_sm_req->set_param( 'q', '' );
+$guest_sm_res = rest_do_request( $guest_sm_req );
+mcp_assert( 200 === $guest_sm_res->get_status(), '#554 comment guest can fetch /sharing/mentions on granted Internal page' );
+$guest_sm_data = $guest_sm_res->get_data();
+mcp_assert(
+	array( $mention_guest_id ) === array_column( $guest_sm_data['people'] ?? array(), 'id' ),
+	'#554 /sharing/mentions returns ONLY self for scoped guest on Internal page'
+);
+mcp_assert(
+	array( $internal_547_id ) === array_column( $guest_sm_data['pages'] ?? array(), 'id' ),
+	'#554 /sharing/mentions pages[] contains only granted page'
+);
+
+$guest_sm_other = new WP_REST_Request( 'GET', '/wp-mem/v1/sharing/mentions' );
+$guest_sm_other->set_param( 'page_id', $internal_547_id );
+$guest_sm_other->set_param( 'scope', 'comment' );
+$guest_sm_other->set_param( 'q', 'editor' );
+$guest_sm_other_res = rest_do_request( $guest_sm_other );
+mcp_assert( 200 === $guest_sm_other_res->get_status() && empty( $guest_sm_other_res->get_data()['people'] ), '#554 searching for another member returns empty people[] for guest' );
+
+$guest_ms_req = new WP_REST_Request( 'GET', '/wp-mem/v1/mentions/suggest' );
+$guest_ms_req->set_param( 'page_id', $internal_547_id );
+$guest_ms_req->set_param( 'scope', 'comment' );
+$guest_ms_req->set_param( 'q', '' );
+$guest_ms_res = rest_do_request( $guest_ms_req );
+mcp_assert( 200 === $guest_ms_res->get_status(), '#554 comment guest can fetch /mentions/suggest on granted Internal page' );
+$guest_ms_people = array_values( array_filter( $guest_ms_res->get_data()['suggestions'] ?? array(), static fn( $s ) => 'person' === ( $s['kind'] ?? '' ) ) );
+mcp_assert( array( $mention_guest_id ) === array_column( $guest_ms_people, 'id' ), '#554 /mentions/suggest returns ONLY self in person suggestions for scoped guest' );
+
+$guest_mcp_sugg = mcp_call( 'suggest-mentions', array( 'pageId' => $internal_547_id, 'scope' => 'comment', 'query' => '' ) );
+mcp_assert( array( $mention_guest_id ) === array_column( $guest_mcp_sugg['people'] ?? array(), 'id' ), '#554 MCP suggest-mentions returns ONLY self for scoped guest on Internal page' );
+$guest_mcp_editor = mcp_call( 'suggest-mentions', array( 'pageId' => $internal_547_id, 'scope' => 'comment', 'query' => 'editor' ) );
+mcp_assert( empty( $guest_mcp_editor['people'] ), '#554 MCP suggest-mentions hides other members when guest queries by name' );
+
+// 10c. Ordinary site member (reader, user 3) still discovers eligible collaborators on the Internal page.
+wp_set_current_user( 3 );
+$member_mcp_sugg = mcp_call( 'suggest-mentions', array( 'pageId' => $internal_547_id, 'scope' => 'comment', 'query' => 'editor' ) );
+mcp_assert( in_array( 2, array_column( $member_mcp_sugg['people'] ?? array(), 'id' ), true ), '#554 ordinary member still discovers eligible collaborators on Internal page' );
+
 wp_set_current_user( 1 );
 mcp_feature( 357 );
