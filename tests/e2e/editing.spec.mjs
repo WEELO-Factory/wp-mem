@@ -282,7 +282,7 @@ test('#5 toggles checklist items interactively in reading view and editor and pe
     ]);
 });
 
-test('#5 renders checklists as read-only for a subscriber without edit permission', async ({ site }) => {
+test('#5 renders checklists as read-only for a subscriber and sanitizes unsafe checklist HTML in the editor (#549)', async ({ site }) => {
     const content = [
         '<!-- wp:wp-mem/checklist {"items":[{"id":"t1","text":"Book conference room","checked":true},{"id":"t2","text":"Send meeting summary","checked":false}]} /-->',
         '<!-- wp:wp-mem/callout {"tone":"info","icon":"info"} --><p>Read-only notice.</p><!-- /wp:wp-mem/callout -->',
@@ -299,6 +299,127 @@ test('#5 renders checklists as read-only for a subscriber without edit permissio
     await expect(checklist.getByRole('checkbox', { name: 'Send meeting summary' })).not.toBeChecked();
     await expect(checklist.getByRole('checkbox', { name: 'Send meeting summary' })).toBeDisabled();
     await expect(readerPage.locator('.wm-doc-body aside.wp-mem-callout')).toContainText('Read-only notice.');
+
+    // #549: Admin saves a checklist with synthetic unsafe item HTML alongside supported inline formatting.
+    const marker = 'window.__wpMem549Triggered = (window.__wpMem549Triggered || 0) + 1';
+    const items = [
+        {
+            id: 't1',
+            text:
+                `<img src="x" onerror="${marker}">Review <strong>bold</strong>, <em>italic</em>, ` +
+                `<code>wp eval</code>, <s>done</s>, ` +
+                `<mark style="background-color:#ffe082;position:fixed" class="has-inline-color">highlight</mark>, ` +
+                `and <a href="https://docs.example.com/spec" onclick="${marker}">Spec</a>`,
+            checked: false,
+        },
+        {
+            id: 't2',
+            text: `<svg onload="${marker}"><script>${marker}</script></svg><iframe srcdoc="<script>${marker}</script>"></iframe>`,
+            checked: false,
+        },
+        {
+            id: 't3',
+            text: `<a href="javascript:void(0)" onclick="${marker}">Plain fallback</a>`,
+            checked: true,
+        },
+    ];
+    const sanitizedId = await site.createPage(
+        'Checklist Editor Sanitization',
+        `<!-- wp:wp-mem/checklist ${JSON.stringify({ items })} /-->`
+    );
+
+    // Open in Gutenberg as a second editor (editor user) to verify cross-editor protection.
+    const editorPage = await site.login('editor');
+    const canvas = await site.editor(editorPage, sanitizedId);
+    const editorChecklist = canvas.locator('.wp-mem-checklist');
+    await expect(editorChecklist).toBeVisible();
+
+    const outerTriggered = await editorPage.evaluate(() => window.__wpMem549Triggered || 0);
+    const canvasTriggered = await editorChecklist.evaluate(
+        (el) => el.ownerDocument.defaultView.__wpMem549Triggered || 0
+    );
+    expect(outerTriggered).toBe(0);
+    expect(canvasTriggered).toBe(0);
+
+    await expect(editorChecklist.locator('img, script, iframe, style')).toHaveCount(0);
+    await expect(editorChecklist.locator('.wp-mem-checklist__text').locator('img, svg, script, iframe, style')).toHaveCount(0);
+    const unsafeAttrs = await editorChecklist.evaluate((el) => {
+        const found = [];
+        for (const node of el.querySelectorAll('*')) {
+            for (const attr of node.attributes) {
+                if (attr.name.toLowerCase().startsWith('on')) {
+                    found.push(`${node.tagName}:${attr.name}`);
+                }
+            }
+        }
+        return found;
+    });
+    expect(unsafeAttrs).toEqual([]);
+
+    await expect(
+        editorChecklist.getByRole('checkbox', {
+            name: 'Toggle completion for Review bold, italic, wp eval, done, highlight, and Spec',
+        })
+    ).not.toBeChecked();
+    await expect(editorChecklist.getByRole('checkbox', { name: 'Toggle completion for Task 2' })).not.toBeChecked();
+    await expect(
+        editorChecklist.getByRole('checkbox', { name: 'Toggle completion for Plain fallback' })
+    ).toBeChecked();
+
+    const firstText = editorChecklist.locator('.wp-mem-checklist__text').first();
+    await expect(firstText.locator('strong')).toHaveText('bold');
+    await expect(firstText.locator('em')).toHaveText('italic');
+    await expect(firstText.locator('code')).toHaveText('wp eval');
+    await expect(firstText.locator('s')).toHaveText('done');
+    await expect(firstText.locator('a')).toHaveText('Spec');
+    await expect(firstText.locator('a')).toHaveAttribute('href', 'https://docs.example.com/spec');
+    const markStyle = await firstText.locator('mark').evaluate((el) => {
+        const cs = el.ownerDocument.defaultView.getComputedStyle(el);
+        return {
+            text: el.textContent,
+            attrStyle: el.getAttribute('style') || '',
+            backgroundColor: cs.backgroundColor,
+            position: cs.position,
+        };
+    });
+    expect(markStyle.text).toBe('highlight');
+    expect(markStyle.attrStyle).not.toContain('position');
+    expect(markStyle.backgroundColor).toBe('rgb(255, 224, 130)');
+    expect(markStyle.position).toBe('static');
+    await expect(editorChecklist.locator('.wp-mem-checklist__text').nth(2).locator('a')).toHaveCount(0);
+    await expect(editorChecklist.locator('.wp-mem-checklist__text').nth(2)).toHaveText('Plain fallback');
+
+    // Toggling and saving persists the sanitized checklist with all supported formatting intact.
+    await editorChecklist
+        .getByRole('checkbox', {
+            name: 'Toggle completion for Review bold, italic, wp eval, done, highlight, and Spec',
+        })
+        .click();
+    await saveEditor(editorPage);
+
+    // Subscriber sees sanitized reading view with formatting preserved and cannot toggle via REST.
+    await site.open(readerPage, `read/${sanitizedId}`);
+    const readChecklist = readerPage.locator('.wm-doc-body [data-wp-mem-checklist="true"]');
+    await expect(readChecklist).toHaveAttribute('data-editable', 'false');
+    await expect(readChecklist.locator('img, svg, script, iframe')).toHaveCount(0);
+    const readFirst = readChecklist.locator('.wp-mem-checklist__text').first();
+    await expect(readFirst.locator('strong')).toHaveText('bold');
+    await expect(readFirst.locator('em')).toHaveText('italic');
+    await expect(readFirst.locator('code')).toHaveText('wp eval');
+    await expect(readFirst.locator('s')).toHaveText('done');
+    await expect(readFirst.locator('mark')).toHaveText('highlight');
+    await expect(readFirst.locator('a')).toHaveAttribute('href', 'https://docs.example.com/spec');
+    await expect(readChecklist.locator('input[type="checkbox"]').first()).toBeChecked();
+    await expect(readChecklist.locator('input[type="checkbox"]').first()).toBeDisabled();
+
+    const readerNonce = await (
+        await readerPage.context().request.get('/wp-admin/admin-ajax.php?action=rest-nonce')
+    ).text();
+    const deniedToggle = await readerPage.context().request.post('/?rest_route=/wp-mem/v1/checklist/toggle', {
+        headers: { 'X-WP-Nonce': readerNonce },
+        data: { post_id: sanitizedId, block_index: 0, item_id: 't1', checked: false },
+    });
+    expect(deniedToggle.status()).toBe(403);
 });
 
 test('#5 preserves callout icons, custom colors, nested callout content, and checklist Enter split and exit', async ({ page, site }) => {

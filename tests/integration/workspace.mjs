@@ -977,6 +977,192 @@ try {
     await renderCheck(false);
     assert.equal(edits.meta[key], true, 'Editors who skip publish checks can still opt in');
     renderer.unmount();
+
+    // Regression #549: checklist editor parses and sanitizes HTML only in inert documents
+    // while preserving all supported inline formatting across render and transforms.
+    {
+        const feat5Dom = new JSDOM('<!doctype html><html><body></body></html>', {
+            url: 'http://127.0.0.1/',
+        });
+        const activeWrites = [];
+        const origCreate = feat5Dom.window.document.createElement.bind(feat5Dom.window.document);
+        const innerHtmlDesc = Object.getOwnPropertyDescriptor(
+            feat5Dom.window.Element.prototype,
+            'innerHTML'
+        );
+        feat5Dom.window.document.createElement = function (tag) {
+            const el = origCreate(tag);
+            Object.defineProperty(el, 'innerHTML', {
+                get() {
+                    return innerHtmlDesc.get.call(this);
+                },
+                set(v) {
+                    activeWrites.push({ tag, v });
+                    return innerHtmlDesc.set.call(this, v);
+                },
+            });
+            return el;
+        };
+
+        const runChecklistScenario = (includeWpDom) => {
+            const blocks = {};
+            const richTexts = [];
+            const checkboxes = [];
+            feat5Dom.window.wp = {
+                dom: includeWpDom
+                    ? {
+                          safeHTML(html) {
+                              const inert = feat5Dom.window.document.implementation.createHTMLDocument('');
+                              inert.body.innerHTML = html;
+                              for (const el of Array.from(inert.body.getElementsByTagName('*'))) {
+                                  if (el.tagName === 'SCRIPT') el.remove();
+                                  else {
+                                      for (const a of Array.from(el.attributes)) {
+                                          if (a.name.startsWith('on')) el.removeAttribute(a.name);
+                                      }
+                                  }
+                              }
+                              return inert.body.innerHTML;
+                          },
+                      }
+                    : undefined,
+                blocks: {
+                    registerBlockType(name, cfg) {
+                        blocks[name] = cfg;
+                    },
+                    createBlock(name, attrs, inner) {
+                        return { name, attributes: attrs, innerBlocks: inner || [] };
+                    },
+                },
+                element: {
+                    createElement(type, props, ...children) {
+                        if (type === 'RichText') richTexts.push(props);
+                        if (type === 'CheckboxControl') checkboxes.push(props);
+                        return { type, props, children };
+                    },
+                    Fragment: 'Fragment',
+                    useEffect() {},
+                    useLayoutEffect() {},
+                    useRef(v) {
+                        return { current: v };
+                    },
+                },
+                blockEditor: {
+                    useBlockProps(p) {
+                        return p;
+                    },
+                    useInnerBlocksProps(p) {
+                        return p;
+                    },
+                    InnerBlocks: { Content: 'InnerBlocksContent' },
+                    RichText: 'RichText',
+                    InspectorControls: 'InspectorControls',
+                    BlockControls: 'BlockControls',
+                },
+                components: {
+                    PanelBody: 'PanelBody',
+                    SelectControl: 'SelectControl',
+                    Button: 'Button',
+                    Fill: 'Fill',
+                    ToolbarGroup: 'ToolbarGroup',
+                    ToolbarDropdownMenu: 'ToolbarDropdownMenu',
+                    CheckboxControl: 'CheckboxControl',
+                },
+                i18n: {
+                    __(s) {
+                        return s;
+                    },
+                    sprintf(fmt, ...args) {
+                        return fmt.replace(/%[sd]/g, () => args.shift());
+                    },
+                },
+            };
+
+            new Function('window', 'document', readFileSync(new URL('../../assets/features/5.js', import.meta.url), 'utf8'))(
+                feat5Dom.window,
+                feat5Dom.window.document
+            );
+
+            const checklist = blocks['wp-mem/checklist'];
+            const callout = blocks['wp-mem/callout'];
+            checklist.edit({
+                attributes: {
+                    items: [
+                        {
+                            id: 't1',
+                            text:
+                                '<img src=x onerror="window.__m=1">Ship <strong>bold</strong>, <em>italic</em>, ' +
+                                '<code>wp eval</code>, <s>old</s>, ' +
+                                '<mark style="background-color:#ffe082;position:fixed" class="has-inline-color">hi</mark>, ' +
+                                '<mark style="background-color:rgba(0, 0, 0, 0)" class="has-inline-color has-vivid-red-color">ink</mark>, ' +
+                                '<a href="https://docs.example.com/spec" target="_blank" data-type="URL" data-id="https://docs.example.com/spec" onclick="window.__m=2">Spec</a>, ' +
+                                '<a href="java&#x09;script:alert(1)">BadLink</a> &lt;img&gt;',
+                            checked: false,
+                        },
+                        {
+                            id: 't2',
+                            text: '<svg onload="window.__m=3"><script>window.__m=4</script></svg><iframe srcdoc="<script>1</script>"></iframe><style>body{display:none}</style>',
+                            checked: true,
+                        },
+                    ],
+                },
+                setAttributes() {},
+                isSelected: false,
+                clientId: 'c1',
+            });
+
+            assert.equal(
+                richTexts[0].value,
+                'Ship <strong>bold</strong>, <em>italic</em>, <code>wp eval</code>, <s>old</s>, ' +
+                    '<mark style="background-color:#ffe082" class="has-inline-color">hi</mark>, ' +
+                    '<mark style="background-color:rgba(0, 0, 0, 0)" class="has-inline-color has-vivid-red-color">ink</mark>, ' +
+                    '<a href="https://docs.example.com/spec" target="_blank" data-type="URL" data-id="https://docs.example.com/spec" rel="noopener noreferrer">Spec</a>, ' +
+                    'BadLink &lt;img&gt;'
+            );
+            assert.equal(richTexts[1].value, '');
+            assert.equal(
+                checkboxes[0]['aria-label'],
+                'Toggle completion for Ship bold, italic, wp eval, old, hi, ink, Spec, BadLink <img>'
+            );
+            assert.equal(checkboxes[1]['aria-label'], 'Toggle completion for Task 2');
+
+            const fromList = checklist.transforms.from[0].transform(
+                {
+                    ordered: false,
+                    values:
+                        '<li><img src=x onerror="window.__m=5">Top <strong>task</strong>' +
+                        '<ul><li><script>window.__m=6</script>Sub <a href="https://docs.example.com/sub">link</a></li></ul></li>',
+                },
+                []
+            );
+            assert.deepEqual(fromList.attributes.items, [
+                { id: 't1', text: 'Top <strong>task</strong>', checked: false },
+                { id: 't2', text: 'Sub <a href="https://docs.example.com/sub">link</a>', checked: false, depth: 1 },
+            ]);
+
+            const fromQuote = callout.transforms.from[1].transform(
+                {
+                    value:
+                        '<p><img src=x onerror="window.__m=7">First <em>para</em></p>' +
+                        '<p><a href="javascript:void(0)">Second</a></p>',
+                },
+                []
+            );
+            assert.deepEqual(
+                fromQuote.innerBlocks.map((b) => b.attributes.content),
+                ['First <em>para</em>', 'Second']
+            );
+        };
+
+        try {
+            runChecklistScenario(true);
+            runChecklistScenario(false);
+            assert.deepEqual(activeWrites, []);
+        } finally {
+            feat5Dom.window.close();
+        }
+    }
+
     assert.deepEqual(failed, []);
     assert.deepEqual(errors, []);
     console.log(

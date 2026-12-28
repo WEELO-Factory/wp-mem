@@ -1,3 +1,7 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import test from 'node:test';
+import { runInNewContext } from 'node:vm';
 import { casesFor } from './support/unit.mjs';
 
 const check = casesFor('editing');
@@ -1243,3 +1247,232 @@ check(
         readingOrder: ['paragraph', 'heading', 'toggle', 'paragraph', 'image', 'list'],
     },
 );
+
+// #5 – Regression #549: checklist editor never assigns unsanitized HTML to active-document innerHTML
+function loadFeature5Script({ withInertDoc = true, withWpDom = true } = {}) {
+    const source = readFileSync(new URL('../assets/features/5.js', import.meta.url), 'utf8');
+    const activeInnerHtmlWrites = [];
+    const inertInnerHtmlWrites = [];
+    const wpSafeHtmlCalls = [];
+    const registeredBlocks = {};
+    const renderedElements = [];
+
+    function makeInertElement(tag, initialHtml = '') {
+        let html = initialHtml;
+        return {
+            nodeType: 1,
+            tagName: tag.toUpperCase(),
+            attributes: [],
+            childNodes: [],
+            children: [],
+            parentNode: null,
+            firstChild: null,
+            get innerHTML() {
+                return html;
+            },
+            set innerHTML(val) {
+                inertInnerHtmlWrites.push({ tag, val });
+                html = String(val);
+            },
+            get textContent() {
+                return html.replace(/<[^>]*>/g, '');
+            },
+            querySelectorAll() {
+                return [];
+            },
+            removeAttribute() {},
+            setAttribute() {},
+            removeChild() {},
+            insertBefore() {},
+        };
+    }
+
+    const document = {
+        readyState: 'complete',
+        addEventListener() {},
+        querySelectorAll() {
+            return [];
+        },
+        createElement(tag) {
+            return {
+                tagName: tag.toUpperCase(),
+                set innerHTML(val) {
+                    activeInnerHtmlWrites.push({ tag, val });
+                },
+                get innerHTML() {
+                    return '';
+                },
+                textContent: '',
+                children: [],
+                querySelectorAll() {
+                    return [];
+                },
+            };
+        },
+        implementation: withInertDoc
+            ? {
+                  createHTMLDocument() {
+                      return {
+                          body: makeInertElement('body'),
+                          createElement(tag) {
+                              return makeInertElement(tag);
+                          },
+                      };
+                  },
+              }
+            : {},
+    };
+
+    const window = {
+        document,
+        wp: {
+            dom: withWpDom
+                ? {
+                      safeHTML(val) {
+                          wpSafeHtmlCalls.push(val);
+                          return String(val)
+                              .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, '')
+                              .replace(/\son[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, '');
+                      },
+                  }
+                : undefined,
+            blocks: {
+                registerBlockType(name, config) {
+                    registeredBlocks[name] = config;
+                },
+                createBlock(name, attrs, inner) {
+                    return { name, attributes: attrs, innerBlocks: inner || [] };
+                },
+            },
+            element: {
+                createElement(type, props, ...children) {
+                    const node = { type, props, children };
+                    renderedElements.push(node);
+                    return node;
+                },
+                Fragment: 'Fragment',
+                useEffect() {},
+                useLayoutEffect() {},
+                useRef(v) {
+                    return { current: v };
+                },
+            },
+            blockEditor: {
+                useBlockProps(p) {
+                    return p;
+                },
+                useInnerBlocksProps(p) {
+                    return p;
+                },
+                InnerBlocks: { Content: 'InnerBlocksContent' },
+                RichText: 'RichText',
+                InspectorControls: 'InspectorControls',
+                BlockControls: 'BlockControls',
+            },
+            components: {
+                PanelBody: 'PanelBody',
+                SelectControl: 'SelectControl',
+                Button: 'Button',
+                Fill: 'Fill',
+                ToolbarGroup: 'ToolbarGroup',
+                ToolbarDropdownMenu: 'ToolbarDropdownMenu',
+                CheckboxControl: 'CheckboxControl',
+            },
+            i18n: {
+                __(s) {
+                    return s;
+                },
+                sprintf(fmt, ...args) {
+                    return fmt.replace(/%[sd]/g, () => args.shift());
+                },
+            },
+        },
+    };
+
+    runInNewContext(source, { window, document });
+    return {
+        registeredBlocks,
+        renderedElements,
+        activeInnerHtmlWrites,
+        inertInnerHtmlWrites,
+        wpSafeHtmlCalls,
+    };
+}
+
+test('#5 checklist editor parses item, list, and legacy paragraph HTML only in inert documents (#549)', () => {
+    const env = loadFeature5Script({ withInertDoc: true, withWpDom: true });
+    const checklist = env.registeredBlocks['wp-mem/checklist'];
+    const callout = env.registeredBlocks['wp-mem/callout'];
+    assert.ok(checklist && callout);
+
+    checklist.edit({
+        attributes: {
+            items: [
+                {
+                    id: 't1',
+                    text: '<img src=x onerror="synthetic">Review <strong>docs</strong>',
+                    checked: false,
+                },
+            ],
+        },
+        setAttributes() {},
+        isSelected: false,
+        clientId: 'c1',
+    });
+
+    checklist.transforms.from[0].transform(
+        { ordered: false, values: '<li><img src=x onerror="synthetic">Item</li>' },
+        [],
+    );
+    callout.transforms.from[1].transform(
+        { value: '<p><img src=x onerror="synthetic">Para</p>' },
+        [],
+    );
+
+    assert.deepEqual(env.activeInnerHtmlWrites, []);
+    assert.ok(env.inertInnerHtmlWrites.length >= 3);
+    assert.ok(env.wpSafeHtmlCalls.length >= 3);
+});
+
+test('#5 checklist editor falls back safely without touching active-document innerHTML when inert document API is absent (#549)', () => {
+    const env = loadFeature5Script({ withInertDoc: false, withWpDom: false });
+    const checklist = env.registeredBlocks['wp-mem/checklist'];
+    const callout = env.registeredBlocks['wp-mem/callout'];
+
+    checklist.edit({
+        attributes: {
+            items: [
+                {
+                    id: 't1',
+                    text: '<img src=x onerror="synthetic">Fallback text',
+                    checked: false,
+                },
+            ],
+        },
+        setAttributes() {},
+        isSelected: false,
+        clientId: 'c1',
+    });
+
+    const richText = env.renderedElements.find((n) => n.type === 'RichText');
+    assert.equal(richText.props.value, 'Fallback text');
+
+    const checkbox = env.renderedElements.find((n) => n.type === 'CheckboxControl');
+    assert.equal(checkbox.props['aria-label'], 'Toggle completion for Fallback text');
+
+    const quoteBlock = callout.transforms.from[1].transform(
+        { value: '<p><img src=x onerror="synthetic">Fallback para</p>' },
+        [],
+    );
+    assert.equal(quoteBlock.innerBlocks[0].attributes.content, 'Fallback para');
+    assert.deepEqual(env.activeInnerHtmlWrites, []);
+});
+
+test('#5 registers wp-dom as a dependency for the checklist editor script (#549)', () => {
+    const php = readFileSync(new URL('../includes/features/5.php', import.meta.url), 'utf8');
+    const match = php.match(
+        /wp_register_script\(\s*'wp-mem-feature-5-editor',[\s\S]*?array\(([^)]*)\)/,
+    );
+    assert.ok(match, 'Expected wp-mem-feature-5-editor registration in includes/features/5.php');
+    assert.match(match[1], /'wp-dom'/);
+});

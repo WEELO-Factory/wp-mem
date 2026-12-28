@@ -19,6 +19,453 @@
     var MAX_CHECKLIST_DEPTH = 5;
     var SELECTION_MARKER = '\u0086';
 
+    var ALLOWED_INLINE_TAGS = {
+        A: true,
+        B: true,
+        BR: true,
+        CITE: true,
+        CODE: true,
+        DEL: true,
+        EM: true,
+        I: true,
+        MARK: true,
+        S: true,
+        SPAN: true,
+        STRONG: true,
+        U: true,
+    };
+
+    var REMOVED_UNSAFE_TAGS = {
+        APPLET: true,
+        AREA: true,
+        AUDIO: true,
+        BASE: true,
+        BUTTON: true,
+        CANVAS: true,
+        EMBED: true,
+        FIELDSET: true,
+        FORM: true,
+        FRAME: true,
+        FRAMESET: true,
+        HEAD: true,
+        IFRAME: true,
+        IMG: true,
+        INPUT: true,
+        LABEL: true,
+        LEGEND: true,
+        LINK: true,
+        MAP: true,
+        MATH: true,
+        META: true,
+        NOSCRIPT: true,
+        OBJECT: true,
+        OPTGROUP: true,
+        OPTION: true,
+        PICTURE: true,
+        SCRIPT: true,
+        SELECT: true,
+        SOURCE: true,
+        STYLE: true,
+        SVG: true,
+        TEMPLATE: true,
+        TEXTAREA: true,
+        TITLE: true,
+        TRACK: true,
+        VIDEO: true,
+    };
+
+    var ALLOWED_LINK_TARGETS = {
+        _blank: true,
+        _self: true,
+        _parent: true,
+        _top: true,
+    };
+
+    var SAFE_COLOR_KEYWORDS = (function () {
+        var names = (
+            'transparent currentcolor aliceblue antiquewhite aqua aquamarine azure beige bisque black blanchedalmond ' +
+            'blue blueviolet brown burlywood cadetblue chartreuse chocolate coral cornflowerblue cornsilk crimson cyan ' +
+            'darkblue darkcyan darkgoldenrod darkgray darkgreen darkgrey darkkhaki darkmagenta darkolivegreen darkorange ' +
+            'darkorchid darkred darksalmon darkseagreen darkslateblue darkslategray darkslategrey darkturquoise darkviolet ' +
+            'deeppink deepskyblue dimgray dimgrey dodgerblue firebrick floralwhite forestgreen fuchsia gainsboro ghostwhite ' +
+            'gold goldenrod gray green greenyellow grey honeydew hotpink indianred indigo ivory khaki lavender lavenderblush ' +
+            'lawngreen lemonchiffon lightblue lightcoral lightcyan lightgoldenrodyellow lightgray lightgreen lightgrey ' +
+            'lightpink lightsalmon lightseagreen lightskyblue lightslategray lightslategrey lightsteelblue lightyellow lime ' +
+            'limegreen linen magenta maroon mediumaquamarine mediumblue mediumorchid mediumpurple mediumseagreen ' +
+            'mediumslateblue mediumspringgreen mediumturquoise mediumvioletred midnightblue mintcream mistyrose moccasin ' +
+            'navajowhite navy oldlace olive olivedrab orange orangered orchid palegoldenrod palegreen paleturquoise ' +
+            'palevioletred papayawhip peachpuff peru pink plum powderblue purple rebeccapurple red rosybrown royalblue ' +
+            'saddlebrown salmon sandybrown seagreen seashell sienna silver skyblue slateblue slategray slategrey snow ' +
+            'springgreen steelblue tan teal thistle tomato turquoise violet wheat white whitesmoke yellow yellowgreen'
+        ).split(' ');
+        var map = {};
+        for (var i = 0; i < names.length; i += 1) {
+            map[names[i]] = true;
+        }
+        return map;
+    })();
+
+    function createInertHtmlDocument() {
+        if (
+            typeof document !== 'undefined' &&
+            document &&
+            document.implementation &&
+            typeof document.implementation.createHTMLDocument === 'function'
+        ) {
+            return document.implementation.createHTMLDocument('');
+        }
+        return null;
+    }
+
+    function runWpSafeHtml(html) {
+        var value = String(html || '');
+        if (
+            typeof window !== 'undefined' &&
+            window &&
+            window.wp &&
+            window.wp.dom &&
+            typeof window.wp.dom.safeHTML === 'function'
+        ) {
+            return window.wp.dom.safeHTML(value);
+        }
+        return value;
+    }
+
+    function parseInertHtml(html) {
+        var doc = createInertHtmlDocument();
+        if (!doc || !doc.body) {
+            return null;
+        }
+        doc.body.innerHTML = String(html || '');
+        return doc;
+    }
+
+    function isValidRgbChannel(token) {
+        if (/^(?:\d+(?:\.\d+)?|\.\d+)%$/.test(token)) {
+            var pct = parseFloat(token.slice(0, -1));
+            return pct >= 0 && pct <= 100;
+        }
+        if (/^(?:\d+(?:\.\d+)?|\.\d+)$/.test(token)) {
+            var num = parseFloat(token);
+            return num >= 0 && num <= 255;
+        }
+        return false;
+    }
+
+    function isValidAlphaChannel(token) {
+        if (/^(?:\d+(?:\.\d+)?|\.\d+)%$/.test(token)) {
+            var pct = parseFloat(token.slice(0, -1));
+            return pct >= 0 && pct <= 100;
+        }
+        if (/^(?:\d+(?:\.\d+)?|\.\d+)$/.test(token)) {
+            var num = parseFloat(token);
+            return num >= 0 && num <= 1;
+        }
+        return false;
+    }
+
+    function isSafeColorValue(rawValue) {
+        var value = String(rawValue || '').trim();
+        if (!value || value.length > 80) {
+            return false;
+        }
+        if (/[\u0000-\u001F\u007F;\\!{}'"<>]|\/\*|\*\//.test(value)) {
+            return false;
+        }
+        if (/^#(?:[0-9a-f]{3}|[0-9a-f]{4}|[0-9a-f]{6}|[0-9a-f]{8})$/i.test(value)) {
+            return true;
+        }
+        if (/^var\(\s*--wp--preset--color--[a-z0-9-]+\s*\)$/i.test(value)) {
+            return true;
+        }
+        var rgbMatch = value.match(/^rgba?\(\s*([^()]+?)\s*\)$/i);
+        if (rgbMatch) {
+            var rgbInner = rgbMatch[1].trim();
+            if (rgbInner.indexOf(',') !== -1) {
+                var rgbParts = rgbInner.split(',').map(function (p) {
+                    return p.trim();
+                });
+                if (rgbParts.length !== 3 && rgbParts.length !== 4) {
+                    return false;
+                }
+                if (
+                    !isValidRgbChannel(rgbParts[0]) ||
+                    !isValidRgbChannel(rgbParts[1]) ||
+                    !isValidRgbChannel(rgbParts[2])
+                ) {
+                    return false;
+                }
+                return rgbParts.length === 3 || isValidAlphaChannel(rgbParts[3]);
+            }
+            var rgbSpace = rgbInner.match(/^([^\s/]+)\s+([^\s/]+)\s+([^\s/]+)(?:\s*\/\s*([^\s/]+))?$/);
+            if (!rgbSpace) {
+                return false;
+            }
+            if (
+                !isValidRgbChannel(rgbSpace[1]) ||
+                !isValidRgbChannel(rgbSpace[2]) ||
+                !isValidRgbChannel(rgbSpace[3])
+            ) {
+                return false;
+            }
+            return !rgbSpace[4] || isValidAlphaChannel(rgbSpace[4]);
+        }
+        var hslMatch = value.match(/^hsla?\(\s*([^()]+?)\s*\)$/i);
+        if (hslMatch) {
+            var hslInner = hslMatch[1].trim();
+            var h = '';
+            var s = '';
+            var l = '';
+            var a = '';
+            if (hslInner.indexOf(',') !== -1) {
+                var hslParts = hslInner.split(',').map(function (p) {
+                    return p.trim();
+                });
+                if (hslParts.length !== 3 && hslParts.length !== 4) {
+                    return false;
+                }
+                h = hslParts[0];
+                s = hslParts[1];
+                l = hslParts[2];
+                a = hslParts.length === 4 ? hslParts[3] : '';
+            } else {
+                var hslSpace = hslInner.match(/^([^\s/]+)\s+([^\s/]+)\s+([^\s/]+)(?:\s*\/\s*([^\s/]+))?$/);
+                if (!hslSpace) {
+                    return false;
+                }
+                h = hslSpace[1];
+                s = hslSpace[2];
+                l = hslSpace[3];
+                a = hslSpace[4] || '';
+            }
+            if (!/^(?:\d+(?:\.\d+)?|\.\d+)(?:deg)?$/i.test(h)) {
+                return false;
+            }
+            var hue = parseFloat(h.replace(/deg$/i, ''));
+            if (hue < 0 || hue > 360) {
+                return false;
+            }
+            var pcts = [s, l];
+            for (var i = 0; i < pcts.length; i += 1) {
+                if (!/^(?:\d+(?:\.\d+)?|\.\d+)%$/.test(pcts[i])) {
+                    return false;
+                }
+                var num = parseFloat(pcts[i].slice(0, -1));
+                if (num < 0 || num > 100) {
+                    return false;
+                }
+            }
+            return !a || isValidAlphaChannel(a);
+        }
+        var lower = value.toLowerCase();
+        return /^[a-z]+$/.test(lower) && Boolean(SAFE_COLOR_KEYWORDS[lower]);
+    }
+
+    function sanitizeSafeColorStyle(rawStyle) {
+        var input = String(rawStyle || '').trim();
+        if (!input) {
+            return '';
+        }
+        var kept = {};
+        var order = [];
+        var parts = input.split(';');
+        for (var i = 0; i < parts.length; i += 1) {
+            var decl = parts[i].trim();
+            if (!decl) {
+                continue;
+            }
+            var colon = decl.indexOf(':');
+            if (colon === -1) {
+                continue;
+            }
+            var prop = decl.slice(0, colon).trim().toLowerCase();
+            var val = decl.slice(colon + 1).trim();
+            if (prop !== 'color' && prop !== 'background-color') {
+                continue;
+            }
+            if (!isSafeColorValue(val)) {
+                continue;
+            }
+            if (!Object.prototype.hasOwnProperty.call(kept, prop)) {
+                order.push(prop);
+            }
+            kept[prop] = prop + ':' + val;
+        }
+        var result = [];
+        for (var j = 0; j < order.length; j += 1) {
+            result.push(kept[order[j]]);
+        }
+        return result.join(';');
+    }
+
+    function sanitizeClassList(rawClass) {
+        var tokens = String(rawClass || '')
+            .trim()
+            .split(/\s+/);
+        var kept = [];
+        for (var i = 0; i < tokens.length; i += 1) {
+            if (/^[a-zA-Z_-][a-zA-Z0-9_-]*$/.test(tokens[i])) {
+                kept.push(tokens[i]);
+            }
+        }
+        return kept.join(' ');
+    }
+
+    function isSafeLinkUrl(rawValue) {
+        var value = String(rawValue || '').trim();
+        if (!value) {
+            return false;
+        }
+        if (/[\u0000-\u001F\u007F]/.test(value)) {
+            return false;
+        }
+        if (
+            value.charAt(0) === '#' ||
+            value.charAt(0) === '?' ||
+            value.indexOf('./') === 0 ||
+            value.indexOf('../') === 0 ||
+            (value.charAt(0) === '/' && value.charAt(1) !== '/' && value.charAt(1) !== '\\')
+        ) {
+            return true;
+        }
+        var normalized = value.replace(/[\u0000-\u0020]+/g, '').toLowerCase();
+        return (
+            normalized.indexOf('http:') === 0 ||
+            normalized.indexOf('https:') === 0 ||
+            normalized.indexOf('mailto:') === 0 ||
+            normalized.indexOf('tel:') === 0
+        );
+    }
+
+    function unwrapInertElement(node) {
+        var parent = node.parentNode;
+        if (!parent) {
+            return;
+        }
+        while (node.firstChild) {
+            parent.insertBefore(node.firstChild, node);
+        }
+        parent.removeChild(node);
+    }
+
+    function sanitizeInertNodeChildren(root) {
+        var children = Array.prototype.slice.call(root.childNodes || []);
+        for (var i = 0; i < children.length; i += 1) {
+            var node = children[i];
+            if (node.nodeType === 3) {
+                continue;
+            }
+            if (node.nodeType !== 1) {
+                if (node.parentNode) {
+                    node.parentNode.removeChild(node);
+                }
+                continue;
+            }
+            var tag = String(node.tagName || '').toUpperCase();
+            if (REMOVED_UNSAFE_TAGS[tag]) {
+                if (node.parentNode) {
+                    node.parentNode.removeChild(node);
+                }
+                continue;
+            }
+            if (!ALLOWED_INLINE_TAGS[tag]) {
+                sanitizeInertNodeChildren(node);
+                unwrapInertElement(node);
+                continue;
+            }
+            sanitizeInertNodeChildren(node);
+            var attrs = Array.prototype.slice.call(node.attributes || []);
+            var hasValidHref = false;
+            var linkTarget = '';
+            var hasRel = false;
+            for (var j = 0; j < attrs.length; j += 1) {
+                var attrName = String(attrs[j].name || '').toLowerCase();
+                var attrVal = String(attrs[j].value || '');
+                if (tag === 'A') {
+                    if (attrName === 'href') {
+                        if (isSafeLinkUrl(attrVal)) {
+                            hasValidHref = true;
+                            node.setAttribute('href', attrVal.trim());
+                        } else {
+                            node.removeAttribute(attrs[j].name);
+                        }
+                        continue;
+                    }
+                    if (attrName === 'title' || attrName === 'rel') {
+                        if (attrName === 'rel' && attrVal.trim()) {
+                            hasRel = true;
+                        }
+                        continue;
+                    }
+                    if (attrName === 'target' && ALLOWED_LINK_TARGETS[attrVal.trim()]) {
+                        linkTarget = attrVal.trim();
+                        node.setAttribute('target', linkTarget);
+                        continue;
+                    }
+                    if (attrName === 'data-type' && /^[a-zA-Z0-9_-]{1,64}$/.test(attrVal.trim())) {
+                        continue;
+                    }
+                    if (attrName === 'data-id' && (/^\d+$/.test(attrVal.trim()) || isSafeLinkUrl(attrVal))) {
+                        continue;
+                    }
+                    if (attrName === 'class') {
+                        var safeLinkClass = sanitizeClassList(attrVal);
+                        if (safeLinkClass) {
+                            node.setAttribute('class', safeLinkClass);
+                        } else {
+                            node.removeAttribute(attrs[j].name);
+                        }
+                        continue;
+                    }
+                } else if (tag === 'MARK' || tag === 'SPAN') {
+                    if (attrName === 'style') {
+                        var safeCss = sanitizeSafeColorStyle(attrVal);
+                        if (safeCss) {
+                            node.setAttribute('style', safeCss);
+                        } else {
+                            node.removeAttribute(attrs[j].name);
+                        }
+                        continue;
+                    }
+                    if (attrName === 'class') {
+                        var safeClass = sanitizeClassList(attrVal);
+                        if (safeClass) {
+                            node.setAttribute('class', safeClass);
+                        } else {
+                            node.removeAttribute(attrs[j].name);
+                        }
+                        continue;
+                    }
+                    if (tag === 'MARK' && attrName === 'data-color' && isSafeColorValue(attrVal)) {
+                        continue;
+                    }
+                }
+                node.removeAttribute(attrs[j].name);
+            }
+            if (tag === 'A') {
+                if (!hasValidHref) {
+                    unwrapInertElement(node);
+                } else if (linkTarget === '_blank' && !hasRel) {
+                    node.setAttribute('rel', 'noopener noreferrer');
+                }
+            }
+        }
+    }
+
+    function sanitizeChecklistInlineHtml(html) {
+        var raw = String(html || '');
+        if (!raw || raw.indexOf('<') === -1) {
+            return raw;
+        }
+        var safeInput = runWpSafeHtml(raw);
+        var doc = parseInertHtml(safeInput);
+        if (!doc || !doc.body) {
+            return raw.replace(/<[^>]*>/g, '');
+        }
+        sanitizeInertNodeChildren(doc.body);
+        return doc.body.innerHTML;
+    }
+
     function stripSelectionMarker(html) {
         return String(html || '').split(SELECTION_MARKER).join('');
     }
@@ -71,7 +518,7 @@
     function makeChecklistItem(id, text, checked, depth, listOrdered) {
         var entry = {
             id: id,
-            text: text,
+            text: sanitizeChecklistInlineHtml(text),
             checked: Boolean(checked),
         };
         if (depth > 0) {
@@ -173,8 +620,16 @@
     }
 
     function collectListHtmlItems(listValuesHtml, entries, depth, ordered) {
-        var container = document.createElement(ordered ? 'ol' : 'ul');
-        container.innerHTML = listValuesHtml || '';
+        var raw = String(listValuesHtml || '');
+        if (!raw) {
+            return;
+        }
+        var doc = createInertHtmlDocument();
+        if (!doc) {
+            return;
+        }
+        var container = doc.createElement(ordered ? 'ol' : 'ul');
+        container.innerHTML = runWpSafeHtml(raw);
         collectListElementItems(container, entries, depth || 0, Boolean(ordered));
     }
 
@@ -183,20 +638,24 @@
         if (!raw) {
             return [];
         }
-        var container = document.createElement('div');
-        container.innerHTML = raw;
-        var paragraphs = container.querySelectorAll('p');
+        var doc = parseInertHtml(runWpSafeHtml(raw));
+        if (!doc || !doc.body) {
+            var fallback = sanitizeChecklistInlineHtml(raw).trim();
+            return fallback ? [fallback] : [];
+        }
+        var paragraphs = doc.body.querySelectorAll('p');
         if (paragraphs.length > 0) {
             var parts = [];
             for (var i = 0; i < paragraphs.length; i += 1) {
-                var part = paragraphs[i].innerHTML.trim();
+                var part = sanitizeChecklistInlineHtml(paragraphs[i].innerHTML).trim();
                 if (part) {
                     parts.push(part);
                 }
             }
             return parts;
         }
-        return [raw];
+        var cleaned = sanitizeChecklistInlineHtml(raw).trim();
+        return cleaned ? [cleaned] : [];
     }
 
     function normalizeChecklistItems(rawItems) {
@@ -271,9 +730,18 @@
     }
 
     function extractPlainText(html) {
-        var div = document.createElement('div');
-        div.innerHTML = html || '';
-        return (div.textContent || div.innerText || '').trim();
+        var sanitized = sanitizeChecklistInlineHtml(html);
+        if (!sanitized) {
+            return '';
+        }
+        if (sanitized.indexOf('<') === -1 && sanitized.indexOf('&') === -1) {
+            return sanitized.trim();
+        }
+        var doc = parseInertHtml(sanitized);
+        if (!doc || !doc.body) {
+            return sanitized.replace(/<[^>]*>/g, '').trim();
+        }
+        return (doc.body.textContent || '').trim();
     }
 
     function focusEditableAt(editable, position) {
@@ -446,11 +914,13 @@
                 transform: function (content) {
                     return createBlock('wp-mem/checklist', {
                         items: [
-                            {
-                                id: 't1',
-                                text: stripSelectionMarker(richTextToHtml(content)),
-                                checked: def.checked,
-                            },
+                            makeChecklistItem(
+                                't1',
+                                stripSelectionMarker(richTextToHtml(content)),
+                                def.checked,
+                                0,
+                                false,
+                            ),
                         ],
                     });
                 },
@@ -524,11 +994,13 @@
                         transform: function (attributes) {
                             return createBlock('wp-mem/checklist', {
                                 items: [
-                                    {
-                                        id: 't1',
-                                        text: richTextToHtml(attributes && attributes.content),
-                                        checked: false,
-                                    },
+                                    makeChecklistItem(
+                                        't1',
+                                        richTextToHtml(attributes && attributes.content),
+                                        false,
+                                        0,
+                                        false,
+                                    ),
                                 ],
                             });
                         },
