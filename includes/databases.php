@@ -4455,9 +4455,8 @@ function wp_mem_databases_rest_update_record( WP_REST_Request $request ) {
 
 	$params = $request->get_json_params();
 	$params = is_array( $params ) ? $params : $request->get_params();
-
 	// Require a valid positive integer revision at the REST boundary (#568).
-	$expected_revision = wp_mem_databases_require_version_token(
+	$validated_revision = wp_mem_databases_require_version_token(
 		$params,
 		'revision',
 		'revision_required',
@@ -4465,22 +4464,25 @@ function wp_mem_databases_rest_update_record( WP_REST_Request $request ) {
 		'invalid_revision',
 		__( 'revision must be a positive integer.', 'wp-mem' )
 	);
-	if ( is_wp_error( $expected_revision ) ) {
-		return $expected_revision;
+	if ( is_wp_error( $validated_revision ) ) {
+		return $validated_revision;
 	}
+	$params['revision'] = $validated_revision;
 
 	$prior_record = wp_mem_databases_format_record( $post, $db->ID, $schema, false );
-	// Optimistic revision check (#40, #568).
-	$current_rev = (int) $prior_record['revision'];
-	if ( $expected_revision !== $current_rev ) {
-		return new WP_Error(
-			'wp_mem_revision_conflict',
-			__( 'This record was updated by someone else. Refreshing latest values.', 'wp-mem' ),
-			array(
-				'status' => 409,
-				'record' => $prior_record,
-			)
-		);
+	// Optimistic revision check (#40) if caller supplies expected revision.
+	if ( isset( $params['revision'] ) && is_numeric( $params['revision'] ) ) {
+		$current_rev = (int) $prior_record['revision'];
+		if ( (int) $params['revision'] !== $current_rev ) {
+			return new WP_Error(
+				'wp_mem_revision_conflict',
+				__( 'This record was updated by someone else. Refreshing latest values.', 'wp-mem' ),
+				array(
+					'status' => 409,
+					'record' => $prior_record,
+				)
+			);
+		}
 	}
 
 	$old_fields = get_post_meta( $record_id, '_wp_mem_fields', true );

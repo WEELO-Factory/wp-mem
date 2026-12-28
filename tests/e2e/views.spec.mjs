@@ -1097,6 +1097,96 @@ test('#54 opens linked targets by keyboard, reflects renames by stable ID and pr
     expect(ownerRest.record.fields.tasks).toHaveLength(2);
 });
 
+test('#55 preserves concurrent target-database schema edits when adding a two-way relation', async ({ page, site }) => {
+    const targetDb = await createDb(site, 'Target Initiatives');
+    const sourceDb = await createDb(site, 'Source Deliverables');
+
+    await openDatabase(page, site, sourceDb.id, 'Source Deliverables');
+
+    // Race a target DB schema PATCH (adding 'Budget') against a source DB PATCH adding a two-way relation to target DB.
+    const race = await page.evaluate(
+        async ({ srcId, srcVer, srcFields, tgtId, tgtVer, tgtFields }) => {
+            const send = async (path, data) => {
+                try {
+                    const body = await window.wp.apiFetch({ path, method: 'PATCH', data });
+                    return { status: 200, database: body.database };
+                } catch (err) {
+                    return { status: err.data?.status ?? 0, code: err.code };
+                }
+            };
+            const [targetRes, sourceRes] = await Promise.all([
+                send(`/wp-mem/v1/databases/${tgtId}`, {
+                    schemaVersion: tgtVer,
+                    fields: [...tgtFields, { id: 'budget', name: 'Budget', type: 'number', default: null }],
+                }),
+                send(`/wp-mem/v1/databases/${srcId}`, {
+                    schemaVersion: srcVer,
+                    fields: [
+                        ...srcFields,
+                        {
+                            id: 'initiative',
+                            name: 'Initiative',
+                            type: 'relation',
+                            targetDb: tgtId,
+                            reciprocalName: 'Linked deliverables',
+                        },
+                    ],
+                }),
+            ]);
+            return { targetRes, sourceRes };
+        },
+        {
+            srcId: sourceDb.id,
+            srcVer: sourceDb.schemaVersion,
+            srcFields: sourceDb.fields,
+            tgtId: targetDb.id,
+            tgtVer: targetDb.schemaVersion,
+            tgtFields: targetDb.fields,
+        }
+    );
+
+    // Neither write may silently discard the other: either both serialize cleanly onto fresh target schema, or the loser gets 409.
+    expect([200, 409]).toContain(race.targetRes.status);
+    expect([200, 409]).toContain(race.sourceRes.status);
+    expect(race.targetRes.status === 200 || race.sourceRes.status === 200).toBe(true);
+
+    let tgtAfter = (await site.api('GET', `/wp-mem/v1/databases/${targetDb.id}`)).database;
+    let srcAfter = (await site.api('GET', `/wp-mem/v1/databases/${sourceDb.id}`)).database;
+    if (race.targetRes.status === 200) {
+        expect(tgtAfter.fields.some((f) => f.id === 'budget')).toBe(true);
+    }
+    if (race.sourceRes.status === 200) {
+        expect(srcAfter.fields.some((f) => f.id === 'initiative')).toBe(true);
+        expect(tgtAfter.fields.some((f) => f.id === 'linked_deliverables')).toBe(true);
+    }
+
+    // If either side received 409, retrying with the refreshed schemaVersion preserves both changes cleanly in the workspace UI.
+    if (race.targetRes.status === 409) {
+        await site.api('PATCH', `/wp-mem/v1/databases/${targetDb.id}`, {
+            schemaVersion: tgtAfter.schemaVersion,
+            fields: [...tgtAfter.fields, { id: 'budget', name: 'Budget', type: 'number', default: null }],
+        });
+    }
+    if (race.sourceRes.status === 409) {
+        await openDatabase(page, site, sourceDb.id, 'Source Deliverables');
+        await openDbOption(page, 'Database settings');
+        const settings = page.getByRole('dialog', { name: 'Database settings' });
+        await settings.getByLabel('New property').fill('Initiative');
+        await settings.getByLabel('Type').selectOption('relation');
+        await settings.getByLabel('Related database').selectOption(String(targetDb.id));
+        await settings.getByLabel('Reciprocal field name (optional)').fill('Linked deliverables');
+        await settings.getByRole('button', { name: 'Add property' }).click();
+        await settings.getByRole('button', { name: 'Save' }).click();
+        await expect(settings).toBeHidden();
+    }
+
+    await openDatabase(page, site, targetDb.id, 'Target Initiatives');
+    await openDbOption(page, 'Database settings');
+    const finalTargetDialog = page.getByRole('dialog', { name: 'Database settings' });
+    await expect(finalTargetDialog).toContainText('Budget');
+    await expect(finalTargetDialog).toContainText('Linked deliverables');
+});
+
 test('#55 creates a reciprocal relation field and mirrors links on both databases', async ({ page, site }) => {
     const projects = await createDb(site, 'Programs');
     const apollo = await createRecord(
@@ -1342,96 +1432,6 @@ test('#55 disables unavailable reciprocal setup, rejects one-sided REST pairing 
     await expect(page.locator('#wm-content')).not.toContainText('Apollo Program');
     await site.open(page, `read/${specTwo.id}`);
     await expect(page.getByRole('link', { name: 'Open Apollo Program', exact: true })).toBeVisible();
-});
-
-test('#55 preserves concurrent target-database schema edits when adding a two-way relation', async ({ page, site }) => {
-    const targetDb = await createDb(site, 'Target Initiatives');
-    const sourceDb = await createDb(site, 'Source Deliverables');
-
-    await openDatabase(page, site, sourceDb.id, 'Source Deliverables');
-
-    // Race a target DB schema PATCH (adding 'Budget') against a source DB PATCH adding a two-way relation to target DB.
-    const race = await page.evaluate(
-        async ({ srcId, srcVer, srcFields, tgtId, tgtVer, tgtFields }) => {
-            const send = async (path, data) => {
-                try {
-                    const body = await window.wp.apiFetch({ path, method: 'PATCH', data });
-                    return { status: 200, database: body.database };
-                } catch (err) {
-                    return { status: err.data?.status ?? 0, code: err.code };
-                }
-            };
-            const [targetRes, sourceRes] = await Promise.all([
-                send(`/wp-mem/v1/databases/${tgtId}`, {
-                    schemaVersion: tgtVer,
-                    fields: [...tgtFields, { id: 'budget', name: 'Budget', type: 'number', default: null }],
-                }),
-                send(`/wp-mem/v1/databases/${srcId}`, {
-                    schemaVersion: srcVer,
-                    fields: [
-                        ...srcFields,
-                        {
-                            id: 'initiative',
-                            name: 'Initiative',
-                            type: 'relation',
-                            targetDb: tgtId,
-                            reciprocalName: 'Linked deliverables',
-                        },
-                    ],
-                }),
-            ]);
-            return { targetRes, sourceRes };
-        },
-        {
-            srcId: sourceDb.id,
-            srcVer: sourceDb.schemaVersion,
-            srcFields: sourceDb.fields,
-            tgtId: targetDb.id,
-            tgtVer: targetDb.schemaVersion,
-            tgtFields: targetDb.fields,
-        }
-    );
-
-    // Neither write may silently discard the other: either both serialize cleanly onto fresh target schema, or the loser gets 409.
-    expect([200, 409]).toContain(race.targetRes.status);
-    expect([200, 409]).toContain(race.sourceRes.status);
-    expect(race.targetRes.status === 200 || race.sourceRes.status === 200).toBe(true);
-
-    let tgtAfter = (await site.api('GET', `/wp-mem/v1/databases/${targetDb.id}`)).database;
-    let srcAfter = (await site.api('GET', `/wp-mem/v1/databases/${sourceDb.id}`)).database;
-    if (race.targetRes.status === 200) {
-        expect(tgtAfter.fields.some((f) => f.id === 'budget')).toBe(true);
-    }
-    if (race.sourceRes.status === 200) {
-        expect(srcAfter.fields.some((f) => f.id === 'initiative')).toBe(true);
-        expect(tgtAfter.fields.some((f) => f.id === 'linked_deliverables')).toBe(true);
-    }
-
-    // If either side received 409, retrying with the refreshed schemaVersion preserves both changes cleanly in the workspace UI.
-    if (race.targetRes.status === 409) {
-        await site.api('PATCH', `/wp-mem/v1/databases/${targetDb.id}`, {
-            schemaVersion: tgtAfter.schemaVersion,
-            fields: [...tgtAfter.fields, { id: 'budget', name: 'Budget', type: 'number', default: null }],
-        });
-    }
-    if (race.sourceRes.status === 409) {
-        await openDatabase(page, site, sourceDb.id, 'Source Deliverables');
-        await openDbOption(page, 'Database settings');
-        const settings = page.getByRole('dialog', { name: 'Database settings' });
-        await settings.getByLabel('New property').fill('Initiative');
-        await settings.getByLabel('Type').selectOption('relation');
-        await settings.getByLabel('Related database').selectOption(String(targetDb.id));
-        await settings.getByLabel('Reciprocal field name (optional)').fill('Linked deliverables');
-        await settings.getByRole('button', { name: 'Add property' }).click();
-        await settings.getByRole('button', { name: 'Save' }).click();
-        await expect(settings).toBeHidden();
-    }
-
-    await openDatabase(page, site, targetDb.id, 'Target Initiatives');
-    await openDbOption(page, 'Database settings');
-    const finalTargetDialog = page.getByRole('dialog', { name: 'Database settings' });
-    await expect(finalTargetDialog).toContainText('Budget');
-    await expect(finalTargetDialog).toContainText('Linked deliverables');
 });
 
 test('#56 creates a recurring entry template with default properties and page content', async ({ page, site }) => {
