@@ -38,7 +38,7 @@ export function abilityIndexSyncErrors(registered, markdown) {
     const registeredSet = new Set(registered);
     const errors = [];
     for (const slug of registered) {
-        if (!markdown.includes(`wp-mem/${slug}`) && !markdown.includes(`\`${slug}\``)) {
+        if (!documented.has(slug)) {
             errors.push(`Registered ability wp-mem/${slug} is missing from docs/wordpress-com-mcp.md`);
         }
     }
@@ -69,5 +69,17 @@ test('#605 MCP feature-index check reports missing and lingering ability names',
     assert.deepEqual(errors, [
         'Registered ability wp-mem/brand-new-ability is missing from docs/wordpress-com-mcp.md',
         'docs/wordpress-com-mcp.md still lists removed ability removed-ability',
+    ]);
+});
+
+test('#605 MCP feature-index check does not treat a longer ability name as documenting a shorter prefix', () => {
+    const markdown = [
+        'Call `wp-mem/get-document-blocks`.',
+        INDEX_MARKER,
+        '| Catalog | Feature | MCP issue | Abilities under `wp-mem/` | Passing suites |',
+        '| 041 | Blocks | #266 | `get-document-blocks` | [blocks](../tests/abilities/blocks.php) |',
+    ].join('\n');
+    assert.deepEqual(abilityIndexSyncErrors(['get-document', 'get-document-blocks'], markdown), [
+        'Registered ability wp-mem/get-document is missing from docs/wordpress-com-mcp.md',
     ]);
 });
