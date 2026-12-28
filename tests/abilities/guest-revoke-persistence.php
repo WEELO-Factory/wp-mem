@@ -561,10 +561,120 @@ mcp_assert( 'revoked' === ( $mb_invites['inv_mb_1']['status'] ?? '' ), '#552 mul
 mcp_assert( 'revoked' === ( $mb_invites['inv_mb_2']['status'] ?? '' ), '#552 multi-retry bulk revoke carried and marked inv_mb_2 revoked' );
 mcp_assert( 'pending' === ( $mb_invites['inv_mb_other']['status'] ?? '' ), '#552 multi-retry bulk revoke preserved concurrent unrelated invite' );
 
+// 4. Retrying a grant revocation after a failed post-invite sweep revokes any sibling
+//    active grant from the same originating invite rather than reporting alreadyEnded.
+wp_set_current_user( 1 );
+$page_retry_sweep = $make_private_page( 'Grant Retry Post-Sweep Recovery 552', 1 );
+$now_rs           = time();
+wp_mem_sharing_save_invites(
+	$page_retry_sweep,
+	array(
+		array(
+			'id'          => 'inv_rs_1',
+			'page_id'     => $page_retry_sweep,
+			'email'       => 'reader@example.test',
+			'token_hash'  => 'hash_rs_1',
+			'level'       => 'view',
+			'invited_by'  => 1,
+			'created_at'  => $now_rs - 100,
+			'expires_at'  => $now_rs + 86400,
+			'status'      => 'revoked',
+			'accepted_by' => 3,
+			'accepted_at' => $now_rs - 90,
+			'revoked_at'  => $now_rs - 5,
+		),
+	)
+);
+wp_mem_sharing_save_grants(
+	$page_retry_sweep,
+	array(
+		array(
+			'id'         => 'grt_rs_ended',
+			'page_id'    => $page_retry_sweep,
+			'user_id'    => 3,
+			'email'      => 'reader@example.test',
+			'level'      => 'view',
+			'source'     => 'invite',
+			'invite_id'  => 'inv_rs_1',
+			'link_id'    => '',
+			'granted_by' => 1,
+			'granted_at' => $now_rs - 90,
+			'expires_at' => 0,
+			'revoked_at' => $now_rs - 5,
+		),
+		array(
+			'id'         => 'grt_rs_racing',
+			'page_id'    => $page_retry_sweep,
+			'user_id'    => 3,
+			'email'      => 'reader@example.test',
+			'level'      => 'view',
+			'source'     => 'invite',
+			'invite_id'  => 'inv_rs_1',
+			'link_id'    => '',
+			'granted_by' => 1,
+			'granted_at' => $now_rs - 4,
+			'expires_at' => 0,
+			'revoked_at' => 0,
+		),
+	)
+);
+
+// Defense-in-depth: even before retry cleanup, revoked originating invite denies active grant access.
+mcp_assert( '' === wp_mem_sharing_active_grant_level( $page_retry_sweep, 3 ), '#552 revoked originating invite blocks grant access fail-closed' );
+
+// Retrying revoke-guest-item on grt_rs_ended cleans up the sibling racing grant grt_rs_racing too.
+$rs_retry = mcp_call(
+	'revoke-guest-item',
+	array(
+		'pageId'     => $page_retry_sweep,
+		'recordKind' => 'grant',
+		'recordId'   => 'grt_rs_ended',
+	)
+);
+mcp_assert( true === $rs_retry['revoked'] && false === $rs_retry['alreadyEnded'], '#552 grant retry swept sibling active grant from same invite' );
+$rs_grants_after = wp_mem_sharing_get_grants( $page_retry_sweep );
+mcp_assert( ! empty( $rs_grants_after[1]['revoked_at'] ), '#552 sibling racing grant marked revoked on grant retry' );
+
+// 5. Redemption post-grant barrier surfaces 409 when cleanup write fails, while still denying access fail-closed.
+wp_set_current_user( 1 );
+$page_barrier_fail = $make_private_page( 'Redemption Barrier Fail 552', 1 );
+$inv_bf_res        = mcp_call( 'create-page-invite', array( 'pageId' => $page_barrier_fail, 'email' => 'reader@example.test', 'level' => 'view' ) );
+$inv_bf_tok        = $extract_invite_token( $inv_bf_res['url'] );
+
+$bf_stage = 0;
+$fail_barrier_cleanup = static function ( $check, $object_id, $meta_key ) use ( &$bf_stage, $page_barrier_fail ) {
+	if ( (int) $object_id !== $page_barrier_fail || '_wp_mem_sharing_grants' !== $meta_key ) {
+		return $check;
+	}
+	if ( 0 === $bf_stage ) {
+		// Allow initial grant insert, while concurrently marking the invite revoked.
+		$bf_stage = 1;
+		$invites               = wp_mem_sharing_get_invites( $page_barrier_fail );
+		$next                  = $invites;
+		$next[0]['status']     = 'revoked';
+		$next[0]['revoked_at'] = time();
+		wp_mem_sharing_save_invites( $page_barrier_fail, $next, $invites );
+		return $check;
+	}
+	// Fail the follow-up barrier revocation write.
+	return false;
+};
+add_filter( 'add_post_metadata', $fail_barrier_cleanup, 10, 3 );
+add_filter( 'update_post_metadata', $fail_barrier_cleanup, 10, 3 );
+
+wp_set_current_user( 3 );
+mcp_denied( 'redeem-share-token', array( 'type' => 'invite', 'token' => $inv_bf_tok ), 409 );
+remove_filter( 'add_post_metadata', $fail_barrier_cleanup, 10 );
+remove_filter( 'update_post_metadata', $fail_barrier_cleanup, 10 );
+mcp_assert( 1 === $bf_stage, '#552 barrier failure hook triggered' );
+mcp_assert( '' === wp_mem_sharing_active_grant_level( $page_barrier_fail, 3 ), '#552 failed barrier cleanup still leaves user with zero active access' );
+mcp_denied( 'get-document', array( 'pageId' => $page_barrier_fail ), 403 );
+
 // =========================================================================
 // Permission boundary checks
 // =========================================================================
 
+wp_set_current_user( 1 );
 $page_perm = $make_private_page( 'Permission Boundary 552 578', 1 );
 mcp_call( 'grant-page-access', array( 'pageId' => $page_perm, 'userId' => 3, 'level' => 'edit' ) );
 $perm_grant_id = (string) ( wp_mem_sharing_get_grants( $page_perm )[0]['id'] ?? '' );

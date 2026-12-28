@@ -717,7 +717,50 @@ function wp_mem_sharing_active_grant_level( $page_id, $user_id ) {
 	$best_rank = 0;
 
 	// 1. Persisted per-user grants bound strictly to this page_id.
+	// Defense-in-depth: ignore any grant whose originating invite or link is
+	// explicitly marked revoked in page metadata.
 	$grants = wp_mem_sharing_get_grants( $page_id );
+	if ( ! empty( $grants ) ) {
+		$revoked_invites = array();
+		$revoked_links   = array();
+		foreach ( wp_mem_sharing_get_invites( $page_id ) as $inv ) {
+			if ( is_array( $inv ) && ( ! empty( $inv['revoked_at'] ) || 'revoked' === strtolower( trim( (string) ( $inv['status'] ?? '' ) ) ) ) ) {
+				$iid = (string) ( $inv['id'] ?? '' );
+				if ( '' !== $iid ) {
+					$revoked_invites[ $iid ] = true;
+				}
+			}
+		}
+		foreach ( wp_mem_sharing_get_links( $page_id ) as $lnk ) {
+			if ( is_array( $lnk ) && ! empty( $lnk['revoked_at'] ) ) {
+				$lid = (string) ( $lnk['id'] ?? '' );
+				if ( '' !== $lid ) {
+					$revoked_links[ $lid ] = true;
+				}
+			}
+		}
+		if ( ! empty( $revoked_invites ) || ! empty( $revoked_links ) ) {
+			$grants = array_values(
+				array_filter(
+					$grants,
+					static function ( $grant ) use ( $revoked_invites, $revoked_links ) {
+						if ( ! is_array( $grant ) ) {
+							return false;
+						}
+						$iid = (string) ( $grant['invite_id'] ?? '' );
+						if ( '' !== $iid && isset( $revoked_invites[ $iid ] ) ) {
+							return false;
+						}
+						$lid = (string) ( $grant['link_id'] ?? '' );
+						if ( '' !== $lid && isset( $revoked_links[ $lid ] ) ) {
+							return false;
+						}
+						return true;
+					}
+				)
+			);
+		}
+	}
 	if ( function_exists( 'wp_mem_permissions_evaluate_grants' ) ) {
 		$best      = wp_mem_permissions_evaluate_grants( $grants, $page_id, $user_id, $now );
 		$best_rank = '' !== $best && isset( $ranks[ $best ] ) ? $ranks[ $best ] : 0;
@@ -4330,7 +4373,10 @@ function wp_mem_sharing_redeem_invite_for_user( $raw_token, $page_id, $user_id )
 		// Post-grant barrier: if a concurrent revocation marked the invite revoked
 		// while the grant write was in flight, immediately revoke this grant and fail closed.
 		if ( ! $invite_still_accepted() ) {
-			wp_mem_sharing_revoke_grants_for_sources( $resolved_page_id, 'invite_id', array( $invite_id ), time() );
+			$cleanup = wp_mem_sharing_revoke_grants_for_sources( $resolved_page_id, 'invite_id', array( $invite_id ), time() );
+			if ( is_wp_error( $cleanup ) ) {
+				return $cleanup;
+			}
 			return new WP_Error(
 				'wp_mem_invite_revoked',
 				__( 'This invitation has been revoked.', 'wp-mem' ),
@@ -4496,7 +4542,10 @@ function wp_mem_sharing_rest_redeem( WP_REST_Request $request ) {
 		// Post-grant barrier: if a concurrent revocation marked the share link revoked
 		// while the grant write was in flight, revoke link grants and fail closed.
 		if ( ! $link_still_active() ) {
-			wp_mem_sharing_revoke_grants_for_sources( $page_id, 'link_id', array( $link_id ), time() );
+			$cleanup = wp_mem_sharing_revoke_grants_for_sources( $page_id, 'link_id', array( $link_id ), time() );
+			if ( is_wp_error( $cleanup ) ) {
+				return $cleanup;
+			}
 			return wp_mem_sharing_forbidden( __( 'This share link has been revoked.', 'wp-mem' ) );
 		}
 

@@ -849,9 +849,24 @@ function wp_mem_guests_revoke_single( array $page, $record_kind, $record_id, $no
 
 		if ( $revoked_at > 0 || ( $expires_at > 0 && $expires_at <= $now ) ) {
 			// If a previous attempt revoked the grant before its originating invite
-			// finished saving, allow retrying the same grant revocation to finish
-			// marking the originating invite revoked.
+			// finished saving or before a post-invite sweep revoked a racing grant,
+			// allow retrying the same grant revocation to finish cleanup.
 			if ( $revoked_at > 0 && '' !== $invite_id ) {
+				foreach ( $grants as &$sibling_grant ) {
+					if ( is_array( $sibling_grant ) && (string) ( $sibling_grant['invite_id'] ?? '' ) === $invite_id && empty( $sibling_grant['revoked_at'] ) ) {
+						$sg_exp = wp_mem_guests_absint( $sibling_grant['expires_at'] ?? 0 );
+						if ( 0 === $sg_exp || $sg_exp > $now ) {
+							$sibling_grant['revoked_at'] = $now;
+							$grants_changed              = true;
+							$sg_uid                      = wp_mem_guests_absint( $sibling_grant['user_id'] ?? 0 );
+							if ( $sg_uid > 0 ) {
+								$affected_user_ids[] = $sg_uid;
+							}
+						}
+					}
+				}
+				unset( $sibling_grant );
+
 				foreach ( $invites as &$invite ) {
 					if ( is_array( $invite ) && (string) ( $invite['id'] ?? '' ) === $invite_id ) {
 						if ( empty( $invite['revoked_at'] ) || 'revoked' !== ( $invite['status'] ?? '' ) ) {
@@ -869,11 +884,18 @@ function wp_mem_guests_revoke_single( array $page, $record_kind, $record_id, $no
 				unset( $invite );
 			}
 
+			$any_changed = $grants_changed || $invites_changed;
+			foreach ( array_unique( $affected_user_ids ) as $auid ) {
+				if ( ! wp_mem_guests_has_active_grant( $grants, $page_id, $auid, $now ) ) {
+					$remove_shared_users[] = $auid;
+				}
+			}
+
 			$retained = $target_uid > 0 && wp_mem_guests_has_active_grant( $grants, $page_id, $target_uid, $now );
 			return array(
 				'ok'                 => true,
-				'revoked'            => $invites_changed,
-				'alreadyEnded'       => ! $invites_changed,
+				'revoked'            => $any_changed,
+				'alreadyEnded'       => ! $any_changed,
 				'pageId'             => $page_id,
 				'recordKind'         => 'grant',
 				'recordId'           => $record_id,
@@ -881,15 +903,15 @@ function wp_mem_guests_revoke_single( array $page, $record_kind, $record_id, $no
 				'stateReason'        => $revoked_at > 0 ? 'revoked' : 'expired',
 				'retainedPageAccess' => $retained,
 				'accountPreserved'   => true,
-				'grantsChanged'      => false,
+				'grantsChanged'      => $grants_changed,
 				'invitesChanged'     => $invites_changed,
 				'grants'             => $grants,
 				'invites'            => $invites,
 				'previousGrants'     => $previous_grants,
 				'previousInvites'    => $previous_invites,
 				'removedTokenHashes' => array_values( array_unique( $removed_hashes ) ),
-				'affectedUserIds'    => array(),
-				'removeSharedUsers'  => array(),
+				'affectedUserIds'    => array_values( array_unique( $affected_user_ids ) ),
+				'removeSharedUsers'  => array_values( array_unique( $remove_shared_users ) ),
 			);
 		}
 
