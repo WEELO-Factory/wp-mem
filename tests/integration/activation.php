@@ -123,8 +123,14 @@ if ( 'activate' === $phase ) {
 	restore_current_blog();
 	wp_mem_activation_check( null === activate_plugin( $plugin, '', true ), 'Network activation failed.' );
 	wp_mem_activation_check( get_current_blog_id() === $main && 'private' === get_post_status( $first ), 'Main site context or privacy changed.' );
+	wp_mem_activation_check( wp_mem_settings_update_default_mode( 'native' )['ok'], 'Could not save the main site default.' );
+	wp_mem_switch_set_mode( 1, 'workspace' );
 	switch_to_blog( $site );
 	wp_mem_activation_check( 'private' === get_post_status( $second ) && 'publish' === get_post_status( $home ), 'Wrong privacy policy on second site.' );
+	wp_mem_activation_check( 'workspace' === wp_mem_default_admin_mode(), 'Main site default leaked to the second site.' );
+	wp_mem_activation_check( false === get_user_option( WP_MEM_MODE_OPTION, 1 ), 'Main site override leaked to the second site.' );
+	wp_mem_switch_set_mode( 1, 'native' );
+	wp_mem_activation_check( 'native' === wp_mem_switch_get_mode( 1 ), 'Second site override did not take effect.' );
 
 	// #494 A network administrator can be credited on a site without a local role.
 	$author = wpmu_create_user( 'networkcredit', wp_generate_password(), 'networkcredit@example.test' );
@@ -143,5 +149,6 @@ if ( 'activate' === $phase ) {
 	$reminder = wp_mem_wiki_expiry_handle_cron( $network_page_id );
 	wp_mem_activation_check( $author === $reminder['ownerId'] && $reminder['inboxSent'], 'Network author did not receive the reminder.' );
 	restore_current_blog();
-	echo "Passed multisite privacy and page ownership checks.\n";
+	wp_mem_activation_check( 'native' === wp_mem_default_admin_mode() && 'workspace' === wp_mem_switch_get_mode( 1 ), 'Second site changes affected the main site opening mode.' );
+	echo "Passed multisite privacy, opening mode and page ownership checks.\n";
 }
